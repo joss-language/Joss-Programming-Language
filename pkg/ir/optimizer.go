@@ -376,7 +376,23 @@ func cloneInstructionWithRemap(caller *Function, inst Instruction, valMap map[Va
 // ForwardLocalLoads rastrea los valores disponibles (almacenados o cargados) en punteros locales
 // de tipo AllocaInst dentro del mismo bloque básico, reemplazando cargas redundantes consecutivas
 // por un MoveInst o reuso del valor existente.
-func forwardBlocksLocalLoads(blocks []*BasicBlock) {
+func collectAllocaIDs(blocks []*BasicBlock, ids map[int]bool) {
+	for _, blk := range blocks {
+		for _, inst := range blk.Instructions {
+			switch i := inst.(type) {
+			case *AllocaInst:
+				if i.Dest != nil {
+					ids[i.Dest.ID] = true
+				}
+			case *TryCatchInst:
+				collectAllocaIDs(i.TryBlocks, ids)
+				collectAllocaIDs(i.CatchBlocks, ids)
+			}
+		}
+	}
+}
+
+func forwardBlocksLocalLoads(blocks []*BasicBlock, allocaIDs map[int]bool) {
 	for _, blk := range blocks {
 		availMap := make(map[int]Value) // allocaTempID -> latest Value available in this basic block
 
@@ -384,13 +400,13 @@ func forwardBlocksLocalLoads(blocks []*BasicBlock) {
 		for _, inst := range blk.Instructions {
 			switch i := inst.(type) {
 			case *StoreInst:
-				if ptrTemp, ok := i.Ptr.(*TempValue); ok {
+				if ptrTemp, ok := i.Ptr.(*TempValue); ok && allocaIDs[ptrTemp.ID] {
 					availMap[ptrTemp.ID] = i.Val
 				}
 				newInsts = append(newInsts, inst)
 
 			case *LoadInst:
-				if ptrTemp, ok := i.Ptr.(*TempValue); ok {
+				if ptrTemp, ok := i.Ptr.(*TempValue); ok && allocaIDs[ptrTemp.ID] {
 					if existingVal, exists := availMap[ptrTemp.ID]; exists && i.Dest != nil && existingVal != nil && i.Dest.Type().Kind == existingVal.Type().Kind {
 						// Transformar en MoveInst directo: %dest = move %existingVal
 						newInsts = append(newInsts, &MoveInst{
@@ -405,8 +421,8 @@ func forwardBlocksLocalLoads(blocks []*BasicBlock) {
 				newInsts = append(newInsts, inst)
 
 			case *TryCatchInst:
-				forwardBlocksLocalLoads(i.TryBlocks)
-				forwardBlocksLocalLoads(i.CatchBlocks)
+				forwardBlocksLocalLoads(i.TryBlocks, allocaIDs)
+				forwardBlocksLocalLoads(i.CatchBlocks, allocaIDs)
 				// Un bloque try/catch puede reasignar locales antes de lanzar o dentro del try/catch
 				availMap = make(map[int]Value)
 				newInsts = append(newInsts, inst)
@@ -428,7 +444,9 @@ func forwardBlocksLocalLoads(blocks []*BasicBlock) {
 }
 
 func ForwardLocalLoads(fn *Function) {
-	forwardBlocksLocalLoads(fn.Blocks)
+	allocaIDs := make(map[int]bool)
+	collectAllocaIDs(fn.Blocks, allocaIDs)
+	forwardBlocksLocalLoads(fn.Blocks, allocaIDs)
 }
 
 // canReachWithout returns true if 'from' can reach 'to' without passing through 'avoid'.
@@ -677,6 +695,8 @@ func EliminateRedundantArrayGets(fn *Function) {
 // EliminateDeadAllocasAndStores elimina variables locales (alloca) y sus escrituras (store)
 // cuando el puntero asignado nunca es leído por ninguna instrucción LoadInst de la función.
 func EliminateDeadAllocasAndStores(fn *Function) {
+	allocaIDs := make(map[int]bool)
+	collectAllocaIDs(fn.Blocks, allocaIDs)
 	loadCount := make(map[int]int)
 	var scanLoads func(blocks []*BasicBlock)
 	scanLoads = func(blocks []*BasicBlock) {
@@ -710,7 +730,7 @@ func EliminateDeadAllocasAndStores(fn *Function) {
 						continue
 					}
 				case *StoreInst:
-					if ptrTemp, okPtr := i.Ptr.(*TempValue); okPtr && loadCount[ptrTemp.ID] == 0 {
+					if ptrTemp, okPtr := i.Ptr.(*TempValue); okPtr && allocaIDs[ptrTemp.ID] && loadCount[ptrTemp.ID] == 0 {
 						continue
 					}
 				case *TryCatchInst:
@@ -863,8 +883,9 @@ func remapInstructionValues(inst Instruction, valMap map[Value]Value) {
 	switch i := inst.(type) {
 	case *StoreInst:
 		i.Val = remap(i.Val)
+		i.Ptr = remap(i.Ptr)
 	case *LoadInst:
-		// Do not remap i.Ptr (must remain AllocaInst pointer)
+		i.Ptr = remap(i.Ptr)
 	case *MoveInst:
 		i.Src = remap(i.Src)
 	case *BinaryInst:
@@ -1179,6 +1200,35 @@ func EliminateDeadFunctions(prog *Program) {
 	enqueue("__joss_init")
 	enqueue("__joss_init_static_globals")
 	enqueue("__joss_http_dispatch")
+	// These functions are invoked through callbacks registered by the LLVM
+	// prologue, so their edges are not represented by ordinary IR CallInsts.
+	for _, name := range []string{
+		"__joss_gc_next_threshold",
+		"__joss_gc_should_manage",
+		"__joss_gc_should_collect",
+		"__joss_gc_sweep",
+		"__joss_gc_trace",
+		"__joss_gc_allocate",
+		"__joss_gc_mark_candidate",
+		"__joss_gc_scan_range",
+		"__joss_gc_scan_roots",
+		"__joss_arena_create",
+		"__joss_arena_alloc",
+		"__joss_arena_reset",
+		"__joss_arena_bytes_used",
+		"__joss_arena_destroy",
+		"__joss_owned_scope_create",
+		"__joss_owned_scope_destroy",
+		"__joss_buffer_create",
+		"__joss_buffer_grow",
+		"__joss_buffer_destroy",
+		"__joss_raw_allocate",
+		"__joss_raw_resize",
+		"__joss_raw_reallocate",
+		"__joss_raw_release",
+	} {
+		enqueue(name)
+	}
 	for name := range prog.Functions {
 		if len(name) >= 12 && name[:12] == "joss_export_" {
 			enqueue(name)

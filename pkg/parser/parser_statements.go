@@ -254,6 +254,18 @@ func (p *Parser) parseStatementInternal() Statement {
 	if p.curToken.Type == EXTERN {
 		return p.parseExternLibraryStatement()
 	}
+	if p.curToken.Type == UNSAFE || (p.curToken.Type == IDENT && p.curToken.Literal == "unsafe" && p.peekToken.Type == LBRACE) {
+		return p.parseUnsafeBlockStatement()
+	}
+	if p.curToken.Type == REGION {
+		return p.parseRegionStatement()
+	}
+	if p.curToken.Type == EXPLICIT {
+		return p.parseLetStatement()
+	}
+	if p.curToken.Type == ASTERISK && isTypeStart(p.peekToken) && p.peekToken.Type != VAR {
+		return p.parseLetStatement()
+	}
 	// Check for 'let' keyword variable declaration: let int $x = 10, let $x = 10, let ($a, $b) = val
 	if p.curToken.Type == LET || p.curToken.Literal == "let" {
 		if p.peekToken.Type == LPAREN {
@@ -1456,8 +1468,9 @@ func (p *Parser) parseExternLibraryStatement() Statement {
 		}
 
 		if p.curToken.Type == FUNCTION {
-			method := p.parseMethodStatement()
+			method := p.parseMethodStatement(true)
 			if method != nil {
+				method.IsAbstract = false
 				method.Visibility = vis
 				stmt.Functions = append(stmt.Functions, method)
 			}
@@ -1468,4 +1481,35 @@ func (p *Parser) parseExternLibraryStatement() Statement {
 	}
 
 	return stmt
+}
+
+func (p *Parser) parseUnsafeBlockStatement() Statement {
+	tok := p.curToken
+	if !p.expectPeek(LBRACE) {
+		return nil
+	}
+	body := p.parseBlockStatement()
+	return &UnsafeBlockStatement{Token: tok, Body: body}
+}
+
+func (p *Parser) parseRegionStatement() Statement {
+	tok := p.curToken
+	if !p.expectPeek(VAR) || !p.expectPeek(IDENT) {
+		return nil
+	}
+	name := &Identifier{Token: p.curToken, Value: p.curToken.Literal}
+	var capExpr Expression
+	if p.peekToken.Type == LPAREN {
+		p.nextToken() // '('
+		p.nextToken() // expr
+		capExpr = p.parseExpression(LOWEST)
+		if !p.expectPeek(RPAREN) {
+			return nil
+		}
+	}
+	if !p.expectPeek(LBRACE) {
+		return nil
+	}
+	body := p.parseBlockStatement()
+	return &RegionStatement{Token: tok, Name: name, Capacity: capExpr, Body: body}
 }

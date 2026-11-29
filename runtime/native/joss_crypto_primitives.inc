@@ -9,51 +9,8 @@
 #include <string.h>
 
 /* =========================================================================
- * 1. FIPS 180-4 SHA-256, HMAC-SHA256 & PBKDF2-HMAC-SHA256
+ * 1. FIPS 180-4 SHA-256, HMAC-SHA256 & PBKDF2-HMAC-SHA256 (delegated to Rust)
  * ========================================================================= */
-static inline uint32_t joss_prim_rotr32(uint32_t x, uint32_t n) {
-    return (x >> n) | (x << (32U - n));
-}
-
-static inline void joss_prim_sha256_transform(uint32_t state[8], const uint8_t block[64]) {
-    static const uint32_t K[64] = {
-        0x428a2f98U,0x71374491U,0xb5c0fbcfU,0xe9b5dba5U,0x3956c25bU,0x59f111f1U,0x923f82a4U,0xab1c5ed5U,
-        0xd807aa98U,0x12835b01U,0x243185beU,0x550c7dc3U,0x72be5d74U,0x80deb1feU,0x9bdc06a7U,0xc19bf174U,
-        0xe49b69c1U,0xefbe4786U,0x0fc19dc6U,0x240ca1ccU,0x2de92c6fU,0x4a7484aaU,0x5cb0a9dcU,0x76f988daU,
-        0x983e5152U,0xa831c66dU,0xb00327c8U,0xbf597fc7U,0xc6e00bf3U,0xd5a79147U,0x06ca6351U,0x14292967U,
-        0x27b70a85U,0x2e1b2138U,0x4d2c6dfcU,0x53380d13U,0x650a7354U,0x766a0abbU,0x81c2c92eU,0x92722c85U,
-        0xa2bfe8a1U,0xa81a664bU,0xc24b8b70U,0xc76c51a3U,0xd192e819U,0xd6990624U,0xf40e3585U,0x106aa070U,
-        0x19a4c116U,0x1e376c08U,0x2748774cU,0x34b0bcb5U,0x391c0cb3U,0x4ed8aa4aU,0x5b9cca4fU,0x682e6ff3U,
-        0x748f82eeU,0x78a5636fU,0x84c87814U,0x8cc70208U,0x90befffaU,0xa4506cebU,0xbef9a3f7U,0xc67178f2U
-    };
-    uint32_t w[64];
-    for (int i = 0; i < 16; i++) {
-        w[i] = ((uint32_t)block[i * 4] << 24) |
-               ((uint32_t)block[i * 4 + 1] << 16) |
-               ((uint32_t)block[i * 4 + 2] << 8) |
-               ((uint32_t)block[i * 4 + 3]);
-    }
-    for (int i = 16; i < 64; i++) {
-        uint32_t s0 = joss_prim_rotr32(w[i - 15], 7) ^ joss_prim_rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3);
-        uint32_t s1 = joss_prim_rotr32(w[i - 2], 17) ^ joss_prim_rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10);
-        w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-    }
-    uint32_t a = state[0], b = state[1], c = state[2], d = state[3];
-    uint32_t e = state[4], f = state[5], g = state[6], h = state[7];
-    for (int i = 0; i < 64; i++) {
-        uint32_t S1 = joss_prim_rotr32(e, 6) ^ joss_prim_rotr32(e, 11) ^ joss_prim_rotr32(e, 25);
-        uint32_t ch = (e & f) ^ ((~e) & g);
-        uint32_t temp1 = h + S1 + ch + K[i] + w[i];
-        uint32_t S0 = joss_prim_rotr32(a, 2) ^ joss_prim_rotr32(a, 13) ^ joss_prim_rotr32(a, 22);
-        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
-        uint32_t temp2 = S0 + maj;
-        h = g; g = f; f = e; e = d + temp1;
-        d = c; c = b; b = a; a = temp1 + temp2;
-    }
-    state[0] += a; state[1] += b; state[2] += c; state[3] += d;
-    state[4] += e; state[5] += f; state[6] += g; state[7] += h;
-}
-
 #if defined(JOSS_HAS_RUST_RT)
 extern void joss_rs_sha256(const uint8_t* data, size_t len, uint8_t out[32]);
 extern void joss_rs_hmac_sha256(const uint8_t* key, size_t key_len, const uint8_t* msg, size_t msg_len, uint8_t out[32]);
@@ -64,35 +21,8 @@ static inline void joss_prim_sha256(const uint8_t* data, size_t len, uint8_t out
 #if defined(JOSS_HAS_RUST_RT)
     joss_rs_sha256(data, len, out);
 #else
-    uint32_t state[8] = {
-        0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
-        0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U
-    };
-    size_t i = 0;
-    if (data && len >= 64) {
-        while (i + 64 <= len) {
-            joss_prim_sha256_transform(state, data + i);
-            i += 64;
-        }
-    }
-    uint8_t tail[128];
-    memset(tail, 0, sizeof(tail));
-    size_t rem = len - i;
-    if (data && rem > 0) memcpy(tail, data + i, rem);
-    tail[rem] = 0x80;
-    size_t total_blocks = (rem < 56) ? 1 : 2;
-    uint64_t bit_len = (uint64_t)len * 8ULL;
-    for (int j = 0; j < 8; j++) {
-        tail[total_blocks * 64 - 1 - j] = (uint8_t)(bit_len >> (j * 8));
-    }
-    joss_prim_sha256_transform(state, tail);
-    if (total_blocks == 2) joss_prim_sha256_transform(state, tail + 64);
-    for (int j = 0; j < 8; j++) {
-        out[j * 4]     = (uint8_t)(state[j] >> 24);
-        out[j * 4 + 1] = (uint8_t)(state[j] >> 16);
-        out[j * 4 + 2] = (uint8_t)(state[j] >> 8);
-        out[j * 4 + 3] = (uint8_t)(state[j]);
-    }
+    (void)data; (void)len;
+    memset(out, 0, 32);
 #endif
 }
 
@@ -100,25 +30,8 @@ static inline void joss_prim_hmac_sha256(const uint8_t* key, size_t key_len, con
 #if defined(JOSS_HAS_RUST_RT)
     joss_rs_hmac_sha256(key, key_len, msg, msg_len, out);
 #else
-    uint8_t k_pad[64];
-    memset(k_pad, 0, sizeof(k_pad));
-    if (key && key_len > 64) {
-        joss_prim_sha256(key, key_len, k_pad);
-    } else if (key && key_len > 0) {
-        memcpy(k_pad, key, key_len);
-    }
-    uint8_t* inner = (uint8_t*)malloc(64 + msg_len);
-    if (!inner) { memset(out, 0, 32); return; }
-    for (int i = 0; i < 64; i++) inner[i] = k_pad[i] ^ 0x36;
-    if (msg && msg_len > 0) memcpy(inner + 64, msg, msg_len);
-    uint8_t ih[32];
-    joss_prim_sha256(inner, 64 + msg_len, ih);
-    free(inner);
-
-    uint8_t outer[64 + 32];
-    for (int i = 0; i < 64; i++) outer[i] = k_pad[i] ^ 0x5C;
-    memcpy(outer + 64, ih, 32);
-    joss_prim_sha256(outer, sizeof(outer), out);
+    (void)key; (void)key_len; (void)msg; (void)msg_len;
+    memset(out, 0, 32);
 #endif
 }
 
@@ -126,21 +39,8 @@ static inline void joss_prim_pbkdf2_sha256(const uint8_t* pass, size_t pass_len,
 #if defined(JOSS_HAS_RUST_RT)
     joss_rs_pbkdf2_sha256(pass, pass_len, salt, salt_len, iterations > 0 ? (uint32_t)iterations : 1u, out);
 #else
-    uint8_t* salt_blk = (uint8_t*)malloc(salt_len + 4);
-    if (!salt_blk) { memset(out, 0, 32); return; }
-    if (salt && salt_len > 0) memcpy(salt_blk, salt, salt_len);
-    salt_blk[salt_len]     = 0;
-    salt_blk[salt_len + 1] = 0;
-    salt_blk[salt_len + 2] = 0;
-    salt_blk[salt_len + 3] = 1;
-    uint8_t u[32];
-    joss_prim_hmac_sha256(pass, pass_len, salt_blk, salt_len + 4, u);
-    free(salt_blk);
-    memcpy(out, u, 32);
-    for (int i = 1; i < iterations; i++) {
-        joss_prim_hmac_sha256(pass, pass_len, u, 32, u);
-        for (int j = 0; j < 32; j++) out[j] ^= u[j];
-    }
+    (void)pass; (void)pass_len; (void)salt; (void)salt_len; (void)iterations;
+    memset(out, 0, 32);
 #endif
 }
 

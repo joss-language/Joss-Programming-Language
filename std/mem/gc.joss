@@ -1,0 +1,372 @@
+// Canonical pure-Joss Mark-and-Sweep Garbage Collector (`std/mem/gc.joss`).
+// Backed by `JossOS::allocRaw` / `JossOS::freeRaw` for deterministic memory
+// reclamation without relying on C11's GC implementation.
+public class JossGC {
+    public array<int> $ptrs = []
+    public array<int> $sizes = []
+    public array<int> $marks = []
+    public array<int> $roots = []
+    public int $bytesLive = 0
+    public int $collections = 0
+
+    public func Init(): void {
+        $this->ptrs = []
+        $this->sizes = []
+        $this->marks = []
+        $this->roots = []
+        $this->bytesLive = 0
+        $this->collections = 0
+    }
+
+    public func alloc(int $bytes): int {
+        int $sz = ($bytes > 0) ? $bytes : 16
+        int $ptr = JossOS::allocRaw($sz)
+        ($ptr == 0) ? {
+            return 0
+        }
+        array_push($this->ptrs, $ptr)
+        array_push($this->sizes, $sz)
+        array_push($this->marks, 0)
+        $this->bytesLive = $this->bytesLive + $sz
+        return $ptr
+    }
+
+    public func addRoot(int $ptr) : void {
+        ($ptr != 0) ? {
+            array_push($this->roots, $ptr)
+        }
+    }
+
+    public func markPtr(int $ptr) : void {
+        int $n = count($this->ptrs)
+        int $i = 0
+        while ($i < $n) {
+            ($this->ptrs [$i] == $ptr) ? {
+                $this->marks [$i] = 1
+                return
+            }
+            $i = $i + 1
+        }
+    }
+
+    public func collect() : int {
+        int $n = count($this->ptrs)
+        int $i = 0
+        while ($i < $n) {
+            $this->marks [$i] = 0
+            $i = $i + 1
+        }
+
+        int $rn = count($this->roots)
+        int $r = 0
+        while ($r < $rn) {
+            $this->markPtr(intval($this->roots [$r]))
+            $r = $r + 1
+        }
+
+        array<int> $keptPtrs = []
+        array<int> $keptSizes = []
+        array<int> $keptMarks = []
+        int $freed = 0
+        int $newBytes = 0
+        $i = 0
+        while ($i < $n) {
+            int $p = intval($this->ptrs [$i])
+            int $s = intval($this->sizes [$i])
+            int $m = intval($this->marks [$i])
+            ($m == 1) ? {
+                array_push($keptPtrs, $p)
+                array_push($keptSizes, $s)
+                array_push($keptMarks, 0)
+                $newBytes = $newBytes + $s
+            } : {
+                JossOS::freeRaw($p)
+                $freed = $freed + 1
+            }
+            $i = $i + 1
+        }
+
+        $this->ptrs = $keptPtrs
+        $this->sizes = $keptSizes
+        $this->marks = $keptMarks
+        $this->bytesLive = $newBytes
+        $this->collections = $this->collections + 1
+        return $freed
+    }
+
+    public func liveCount(): int {
+        return count($this->ptrs)
+    }
+
+    public func freeAll(): void {
+        $this->roots = []
+        $this->collect()
+    }
+}
+
+// Allocation-free policy called by the native collector after sweeping.
+public func __joss_gc_next_threshold(int $liveBytes): int {
+    ($liveBytes < 16777216) ? {
+        return 33554432
+    }
+    ($liveBytes > 4611686018427387903) ? {
+        return 9223372036854775807
+    }
+    return $liveBytes * 2
+}
+
+// Canonical ownership decision for allocations outside an active arena.
+// Kept allocation-free because the runtime calls it from its allocation path.
+public func __joss_gc_should_manage(int $stackBottom, int $multithreaded, int $collecting) : int {
+    ($stackBottom == 0) ? {
+        return 0
+    }
+    ($multithreaded != 0) ? {
+        return 0
+    }
+    ($collecting != 0) ? {
+        return 0
+    }
+    return 1
+}
+
+public func __joss_gc_should_collect(int $bytesLive, int $threshold, int $collecting, int $multithreaded, int $stackBottom) : int {
+    ($stackBottom == 0) ? {
+        return 0
+    }
+    (($collecting != 0) || ($multithreaded != 0)) ? {
+        return 0
+    }
+    return($bytesLive >= $threshold) ? 1 : 0
+}
+
+public func __joss_gc_free_object(int $header, int $kind) : void {
+    int $payload = $header + 24
+    ($kind == 1) ? {
+        int $items = __joss_mem_read_word($payload + 24)
+        ($items != 0) ? {
+            JossOS::freeRaw($items)
+        }
+    }
+    ($kind == 2) ? {
+        int $entryMeta = __joss_mem_read_word($payload + 24)
+        int $entryLen = $entryMeta % 4294967296
+        int $entries = __joss_mem_read_word($payload + 40)
+        int $i = 0
+        while (($entries != 0) && ($i < $entryLen)) {
+            int $entry = $entries + ($i * 24)
+            int $key = __joss_mem_read_word($entry)
+            int $flags = __joss_mem_read_word($entry + 8)
+            int $deleted = intval($flags / 4294967296) % 256
+            int $owned = intval($flags / 1099511627776) % 256
+            (($deleted == 0) && ($owned != 0) && ($key != 0)) ? {
+                JossOS::freeRaw($key)
+            }
+            $i = $i + 1
+        }
+        (($entries != 0) && ($entries != ($payload + 56))) ? {
+            JossOS::freeRaw($entries)
+        }
+        int $slots = __joss_mem_read_word($payload + 48)
+        ($slots != 0) ? {
+            JossOS::freeRaw($slots)
+        }
+    }
+    JossOS::freeRaw($header)
+}
+
+// Actual sweep of the runtime collector. Arguments are addresses of the
+// collector's head and counters; destruction and accounting happen in Joss.
+public func __joss_gc_sweep(int $headSlot, int $objectsLiveSlot, int $bytesLiveSlot, int $totalFreedSlot) : int {
+    int $objectsLive = __joss_mem_read_word($objectsLiveSlot)
+    int $bytesLive = __joss_mem_read_word($bytesLiveSlot)
+    int $totalFreed = __joss_mem_read_word($totalFreedSlot)
+    int $linkSlot = $headSlot
+    int $header = __joss_mem_read_word($headSlot)
+    int $freed = 0
+    while ($header != 0) {
+        int $next = __joss_mem_read_word($header)
+        int $size = __joss_mem_read_word($header + 8)
+        int $kindAndMark = __joss_mem_read_word($header + 16)
+        int $kind = $kindAndMark % 4294967296
+        int $marked = intval($kindAndMark / 4294967296)
+        ($marked != 0) ? {
+            __joss_mem_write_word($header + 16, $kind)
+            $linkSlot = $header
+        } : {
+            __joss_mem_write_word($linkSlot, $next)
+            $objectsLive = ($objectsLive > 0) ? ($objectsLive - 1) : 0
+            $bytesLive = ($bytesLive >= $size) ? ($bytesLive - $size) : 0
+            $totalFreed = $totalFreed + 1
+            $freed = $freed + 1
+            __joss_gc_free_object($header, $kind)
+        }
+        $header = $next
+    }
+    __joss_mem_write_word($objectsLiveSlot, $objectsLive)
+    __joss_mem_write_word($bytesLiveSlot, $bytesLive)
+    __joss_mem_write_word($totalFreedSlot, $totalFreed)
+    return $freed
+}
+
+public func __joss_gc_mark_candidate(int $head, int $candidate) : int {
+    ($candidate == 0) ? {
+        return 0
+    }
+    int $header = $head
+    while ($header != 0) {
+        (($header + 24) == $candidate) ? {
+            int $kindAndMark = __joss_mem_read_word($header + 16)
+            int $kind = $kindAndMark % 4294967296
+            int $marked = intval($kindAndMark / 4294967296)
+            ($marked == 0) ? {
+                __joss_mem_write_word($header + 16, $kind + 4294967296)
+                return 1
+            }
+            return 0
+        }
+        $header = __joss_mem_read_word($header)
+    }
+    return 0
+}
+
+// Scans a bounded native memory range for conservative roots. C only captures
+// register/stack boundaries; alignment, traversal and candidate marking live
+// in Joss so the collector owns its root-discovery policy.
+public func __joss_gc_scan_range(int $head, int $start, int $end) : int {
+    int $low = ($start <= $end) ? $start : $end
+    int $high = ($start <= $end) ? $end : $start
+    (($high - $low) > 16777216) ? {
+        return 0
+    }
+    int $remainder = $low % 8
+    ($remainder != 0) ? {
+        $low = $low + (8 - $remainder)
+    }
+    $high = $high - ($high % 8)
+    int $marked = 0
+    while (($low + 8) <= $high) {
+        $marked = $marked + __joss_gc_mark_candidate($head, __joss_mem_read_word($low))
+        $low = $low + 8
+    }
+    return $marked
+}
+
+// Registered globals are stored as an array of addresses-to-slots. Closure
+// registries are arrays of {function pointer, environment map} pairs.
+public func __joss_gc_scan_roots(int $head, int $roots, int $rootCount, int $tlsEnvs, int $tlsCount, int $globalEnvs, int $globalCount) : int {
+    int $marked = 0
+    int $i = 0
+    while (($roots != 0) && ($i < $rootCount)) {
+        int $slot = __joss_mem_read_word($roots + ($i * 8))
+        ($slot != 0) ? {
+            $marked = $marked + __joss_gc_mark_candidate($head, __joss_mem_read_word($slot))
+        }
+        $i = $i + 1
+    }
+    $i = 0
+    while (($tlsEnvs != 0) && ($i < $tlsCount)) {
+        $marked = $marked + __joss_gc_mark_candidate($head, __joss_mem_read_word($tlsEnvs + ($i * 16) + 8))
+        $i = $i + 1
+    }
+    $i = 0
+    while (($globalEnvs != 0) && ($i < $globalCount)) {
+        $marked = $marked + __joss_gc_mark_candidate($head, __joss_mem_read_word($globalEnvs + ($i * 16) + 8))
+        $i = $i + 1
+    }
+    return $marked
+}
+
+public func __joss_gc_trace_children(int $head, int $payload, int $kind, int $size) : int {
+    int $marked = 0
+    ($kind == 1) ? {
+        int $len = __joss_mem_read_word($payload + 8)
+        int $items = __joss_mem_read_word($payload + 24)
+        int $i = 0
+        while (($items != 0) && ($i < $len)) {
+            $marked = $marked + __joss_gc_mark_candidate($head, __joss_mem_read_word($items + ($i * 8)))
+            $i = $i + 1
+        }
+    }
+    ($kind == 2) ? {
+        int $entryMeta = __joss_mem_read_word($payload + 24)
+        int $entryLen = $entryMeta % 4294967296
+        int $entries = __joss_mem_read_word($payload + 40)
+        int $i = 0
+        while (($entries != 0) && ($i < $entryLen)) {
+            int $entry = $entries + ($i * 24)
+            int $flags = __joss_mem_read_word($entry + 8)
+            int $deleted = intval($flags / 4294967296) % 256
+            ($deleted == 0) ? {
+                $marked = $marked + __joss_gc_mark_candidate($head, __joss_mem_read_word($entry))
+                $marked = $marked + __joss_gc_mark_candidate($head, __joss_mem_read_word($entry + 16))
+            }
+            $i = $i + 1
+        }
+    }
+    ($kind == 3) ? {
+        $marked = $marked + __joss_gc_mark_candidate($head, __joss_mem_read_word($payload + 32))
+        int $fieldCount = __joss_mem_read_word($payload + 16)
+        int $i = 0
+        while ($i < $fieldCount) {
+            $marked = $marked + __joss_gc_mark_candidate($head, __joss_mem_read_word($payload + 40 + ($i * 8)))
+            $i = $i + 1
+        }
+    }
+    ($kind == 4) ? {
+        $marked = $marked + __joss_gc_mark_candidate($head, __joss_mem_read_word($payload + 8))
+    }
+    ($kind == 6) ? {
+        int $payloadBytes = ($size > 24) ? ($size - 24) : 0
+        int $offset = 0
+        while (($offset + 8) <= $payloadBytes) {
+            $marked = $marked + __joss_gc_mark_candidate($head, __joss_mem_read_word($payload + $offset))
+            $offset = $offset + 8
+        }
+    }
+    return $marked
+}
+
+// Roots arrive with mark=1 from the low-level register/stack scanner. Joss
+// consumes that frontier, marks children, and repeats until the graph closes.
+public func __joss_gc_trace(int $head) : int {
+    int $visited = 0
+    int $progress = 1
+    while ($progress != 0) {
+        $progress = 0
+        int $header = $head
+        while ($header != 0) {
+            int $kindAndMark = __joss_mem_read_word($header + 16)
+            int $kind = $kindAndMark % 4294967296
+            int $mark = intval($kindAndMark / 4294967296)
+            ($mark == 1) ? {
+                __joss_mem_write_word($header + 16, $kind + 8589934592)
+                int $size = __joss_mem_read_word($header + 8)
+                $progress = $progress + __joss_gc_trace_children($head, $header + 24, $kind, $size)
+                $visited = $visited + 1
+            }
+            $header = __joss_mem_read_word($header)
+        }
+    }
+    return $visited
+}
+
+public func __joss_gc_allocate(int $kind, int $payloadBytes, int $headSlot, int $objectsLiveSlot, int $bytesLiveSlot, int $totalAllocsSlot) : int {
+    int $size = ($payloadBytes > 0) ? $payloadBytes : 1
+    int $total = 24 + $size
+    int $header = JossOS::allocRaw($total)
+    ($header == 0) ? {
+        return 0
+    }
+    ($kind != 5) ? {
+        JossOS::zeroRaw($header, $total)
+    }
+    __joss_mem_write_word($header, __joss_mem_read_word($headSlot))
+    __joss_mem_write_word($header + 8, $total)
+    __joss_mem_write_word($header + 16, $kind)
+    __joss_mem_write_word($headSlot, $header)
+    __joss_mem_write_word($objectsLiveSlot, __joss_mem_read_word($objectsLiveSlot) + 1)
+    __joss_mem_write_word($bytesLiveSlot, __joss_mem_read_word($bytesLiveSlot) + $total)
+    __joss_mem_write_word($totalAllocsSlot, __joss_mem_read_word($totalAllocsSlot) + 1)
+    return $header + 24
+}

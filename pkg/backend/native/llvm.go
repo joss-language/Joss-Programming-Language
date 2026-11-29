@@ -17,7 +17,7 @@ type nominalClassMeta struct {
 	SlotByName map[string]int
 }
 
-// LLVMEmitter traduce un ir.Program válido a LLVM IR textual (.ll).
+// LLVMEmitter traduce un ir.Program vÃ¡lido a LLVM IR textual (.ll).
 type LLVMEmitter struct {
 	stringConstants  map[string]string // texto -> @.str.N
 	nextStringID     int
@@ -53,7 +53,7 @@ func (e *LLVMEmitter) Emit(prog *ir.Program) (string, error) {
 	e.program = prog
 	e.classFieldTables = make(map[string]nominalClassMeta)
 
-	// Preparar tablas nominales de campos por clase (offsets fijos en tiempo de compilación)
+	// Preparar tablas nominales de campos por clase (offsets fijos en tiempo de compilaciÃ³n)
 	if len(prog.ClassLayouts) > 0 {
 		clsNames := make([]string, 0, len(prog.ClassLayouts))
 		for name := range prog.ClassLayouts {
@@ -133,6 +133,19 @@ func (e *LLVMEmitter) Emit(prog *ir.Program) (string, error) {
 	buf.WriteString("declare void @joss_trace_pop()\n")
 	buf.WriteString("declare void @joss_trace_set_line(i64)\n")
 	buf.WriteString("declare void @joss_gc_init(i8*)\n")
+	buf.WriteString("declare void @joss_gc_set_policy(i64 (i64)*)\n")
+	buf.WriteString("declare void @joss_gc_set_manage_policy(i64 (i64, i64, i64)*)\n")
+	buf.WriteString("declare void @joss_gc_set_sweep_policy(i64 (i64, i64, i64, i64)*)\n")
+	buf.WriteString("declare void @joss_gc_set_trace_policy(i64 (i64)*)\n")
+	buf.WriteString("declare void @joss_gc_set_alloc_policy(i64 (i64, i64, i64, i64, i64, i64)*)\n")
+	buf.WriteString("declare void @joss_gc_set_collect_policy(i64 (i64, i64, i64, i64, i64)*)\n")
+	buf.WriteString("declare void @joss_gc_set_mark_policy(i64 (i64, i64)*)\n")
+	buf.WriteString("declare void @joss_gc_set_scan_policy(i64 (i64, i64, i64)*)\n")
+	buf.WriteString("declare void @joss_gc_set_roots_policy(i64 (i64, i64, i64, i64, i64, i64, i64)*)\n")
+	buf.WriteString("declare void @joss_arena_set_policy(i64 (i64)*, i64 (i64, i64)*, i64 (i64)*, i64 (i64)*, void (i64)*)\n")
+	buf.WriteString("declare void @joss_owned_scope_set_policy(i64 (i64, i64)*, void (i64)*)\n")
+	buf.WriteString("declare void @joss_buffer_set_policy(i64 (i64)*, i64 (i64, i64)*, void (i64)*)\n")
+	buf.WriteString("declare void @joss_raw_memory_set_policy(i64 (i64, i64)*, i64 (i64, i64, i64)*, i64 (i64, i64)*, void (i64)*)\n")
 	buf.WriteString("declare void @joss_gc_add_root(i8**)\n")
 	buf.WriteString("declare i8* @llvm.frameaddress(i32)\n")
 	buf.WriteString("declare i8* @joss_try_push()\n")
@@ -402,258 +415,220 @@ slow:
 		"joss_router_list_custom_middlewares": {ret: "i8*", args: nil},
 		"fn_Schema_create":                    {ret: "i64", args: []string{"i8*", "i8*"}},
 		"fn_Schema_table":                     {ret: "i64", args: []string{"i8*", "i8*"}},
-		"fn_Schema_drop":                      {ret: "i64", args: []string{"i8*"}},
-		"fn_Schema_dropIfExists":              {ret: "i64", args: []string{"i8*"}},
-		"fn_Schema_rename":                    {ret: "i64", args: []string{"i8*", "i8*"}},
-		"fn_Schema_hasTable":                  {ret: "i64", args: []string{"i8*"}},
-		"fn_Schema_hasColumn":                 {ret: "i64", args: []string{"i8*", "i8*"}},
-		"fn_Schema_hasForeign":                {ret: "i64", args: []string{"i8*", "i8*"}},
-		"fn_Console_green":                    {ret: "i8*", args: []string{"i64"}},
-		"fn_Console_red":                      {ret: "i8*", args: []string{"i64"}},
-		"fn_Console_yellow":                   {ret: "i8*", args: []string{"i64"}},
-		"fn_Console_blue":                     {ret: "i8*", args: []string{"i64"}},
-		"fn_Console_cyan":                     {ret: "i8*", args: []string{"i64"}},
-		"fn_Console_magenta":                  {ret: "i8*", args: []string{"i64"}},
-		"fn_Console_gray":                     {ret: "i8*", args: []string{"i64"}},
-		"fn_Console_bold":                     {ret: "i8*", args: []string{"i64"}},
-		"fn_Console_clear":                    {ret: "i8*", args: []string{}},
-		"fn_Console_color":                    {ret: "i8*", args: []string{"i64", "i64"}},
-		"fn_Plugin_call":                      {ret: "i64", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_Plugin_path":                      {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Plugin_platform":                  {ret: "i8*", args: nil},
-		"fn_Plugin_stream":                    {ret: "i64", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_System_sleep":                     {ret: "i64", args: []string{"i64"}},
-		"fn_System_env":                       {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_System_log":                       {ret: "void", args: []string{"i64"}},
-		"fn_System_now":                       {ret: "i8*", args: []string{"i64"}},
-		"fn_Process_constructor":              {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_Process_start":                    {ret: "i64", args: []string{"i8*"}},
-		"fn_Process_wait":                     {ret: "i64", args: []string{"i8*"}},
-		"fn_Process_kill":                     {ret: "i64", args: []string{"i8*"}},
-		"fn_Process_pid":                      {ret: "i64", args: []string{"i8*"}},
-		"fn_Cron_schedule":                    {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Cron_runDue":                      {ret: "i64", args: nil},
-		"fn_WebSocket_publish":                {ret: "i64", args: []string{"i8*", "i8*"}},
-		"fn_WebSocket_subscriberCount":        {ret: "i64", args: []string{"i8*"}},
-		"fn_Cache_put":                        {ret: "i64", args: []string{"i8*", "i64", "i64"}},
-		"fn_Cache_has":                        {ret: "i64", args: []string{"i8*"}},
-		"fn_Cache_get":                        {ret: "i64", args: []string{"i8*", "i64"}},
-		"fn_Cache_forget":                     {ret: "i64", args: []string{"i8*"}},
-		"fn_Memory_rss":                       {ret: "i64", args: nil},
-		"fn_Memory_arenaUsed":                 {ret: "i64", args: nil},
-		"fn_Memory_gcStats":                   {ret: "i8*", args: nil},
-		"fn_Memory_gcCollect":                 {ret: "i64", args: nil},
-		"fn_Memory_trim":                      {ret: "i64", args: nil},
-		"fn_Memory_sizeOf":                    {ret: "i64", args: []string{"i64"}},
-		"fn_Memory_snapshot":                  {ret: "i8*", args: nil},
-		"fn_Memory_diff":                      {ret: "i8*", args: []string{"i8*"}},
-		"fn_Memory_report":                    {ret: "i8*", args: nil},
-		"fn_Memory_checkGrowth":               {ret: "i64", args: []string{"i8*", "i64", "i8*"}},
-		"fn_Response_json":                    {ret: "i8*", args: []string{"i64", "i64"}},
-		"fn_Response_raw":                     {ret: "i8*", args: []string{"i8*", "i64", "i8*"}},
-		"fn_Response_error":                   {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_Response_download":                {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Response_stream":                  {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Response_redirect":                {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_Response_back":                    {ret: "i8*", args: nil},
-		"fn_WebResponse_with":                 {ret: "i8*", args: []string{"i8*", "i8*", "i64"}},
-		"fn_WebResponse_withCookie":           {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
-		"with":                                {ret: "i8*", args: []string{"i8*", "i8*", "i64"}},
-		"withCookie":                          {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
-		"joss_bytes_new":                      {ret: "i8*", args: []string{"i8*", "i64"}},
-		"joss_dev_view_chunk":                 {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_Http_request":                     {ret: "i8*", args: []string{"i8*", "i8*", "i8*", "i8*"}},
-		"fn_Http_get":                         {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Http_post":                        {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_Http_json":                        {ret: "i64", args: []string{"i8*", "i8*", "i64", "i8*"}},
-		"joss_ws_wrap":                        {ret: "i8*", args: []string{"i8*"}},
-		"joss_ws_obj_send":                    {ret: "i64", args: []string{"i8*", "i8*"}},
-		"joss_ws_obj_on_message":              {ret: "i64", args: []string{"i8*", "i64"}},
-		"joss_ws_obj_on_close":                {ret: "i64", args: []string{"i8*", "i64"}},
-		"joss_ws_obj_subscribe":               {ret: "i64", args: []string{"i8*", "i8*"}},
-		"joss_ws_obj_close":                   {ret: "i64", args: []string{"i8*"}},
-		"joss_ws_run_loop":                    {ret: "i8*", args: []string{"i8*"}},
-		"fn_Sitemap_add":                      {ret: "void", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_Sitemap_provider":                 {ret: "i8*", args: []string{"i8*"}},
-		"fn_Sitemap_exclude":                  {ret: "void", args: []string{"i8*"}},
-		"fn_Sitemap_xsl":                      {ret: "i8*", args: nil},
-		"fn_DateInterval_days":                {ret: "i8*", args: []string{"i64"}},
-		"fn_DateInterval_hours":               {ret: "i8*", args: []string{"i64"}},
-		"fn_DateInterval_minutes":             {ret: "i8*", args: []string{"i64"}},
-		"fn_DateInterval_seconds":             {ret: "i8*", args: []string{"i64"}},
-		"fn_DateInterval_totalSeconds":        {ret: "i64", args: []string{"i8*"}},
-		"fn_DateTime_now":                     {ret: "i8*", args: nil},
-		"fn_DateTime_create":                  {ret: "i8*", args: []string{"i64", "i64", "i64"}},
-		"fn_DateTime_parse":                   {ret: "i8*", args: []string{"i8*"}},
-		"fn_DateTime_timestamp":               {ret: "i64", args: []string{"i8*"}},
-		"fn_DateTime_format":                  {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_DateTime_iso":                     {ret: "i8*", args: []string{"i8*"}},
-		"fn_DateTime_year":                    {ret: "i64", args: []string{"i8*"}},
-		"fn_DateTime_month":                   {ret: "i64", args: []string{"i8*"}},
-		"fn_DateTime_day":                     {ret: "i64", args: []string{"i8*"}},
-		"fn_DateTime_hour":                    {ret: "i64", args: []string{"i8*"}},
-		"fn_DateTime_minute":                  {ret: "i64", args: []string{"i8*"}},
-		"fn_DateTime_second":                  {ret: "i64", args: []string{"i8*"}},
-		"fn_DateTime_add":                     {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_DateTime_sub":                     {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_DateTime_diff":                    {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_FileStream_open":                  {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_FileStream_read":                  {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_FileStream_write":                 {ret: "i64", args: []string{"i8*", "i8*"}},
-		"fn_FileStream_seek":                  {ret: "i64", args: []string{"i8*", "i64", "i64"}},
-		"fn_FileStream_size":                  {ret: "i64", args: []string{"i8*"}},
-		"fn_FileStream_flush":                 {ret: "void", args: []string{"i8*"}},
-		"fn_FileStream_close":                 {ret: "void", args: []string{"i8*"}},
-		"fn_StreamReader_open":                {ret: "i8*", args: []string{"i8*"}},
-		"fn_StreamReader_readLine":            {ret: "i8*", args: []string{"i8*"}},
-		"fn_StreamReader_readToEnd":           {ret: "i8*", args: []string{"i8*"}},
-		"fn_StreamReader_close":               {ret: "void", args: []string{"i8*"}},
-		"fn_StreamWriter_open":                {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_StreamWriter_write":               {ret: "i64", args: []string{"i8*", "i8*"}},
-		"fn_StreamWriter_writeLine":           {ret: "i64", args: []string{"i8*", "i8*"}},
-		"fn_StreamWriter_flush":               {ret: "void", args: []string{"i8*"}},
-		"fn_StreamWriter_close":               {ret: "void", args: []string{"i8*"}},
-		"fn_Sitemap_generate":                 {ret: "i8*", args: []string{"i8*"}},
-		"fn_IndexNow_key":                     {ret: "i8*", args: nil},
-		"fn_IndexNow_submit":                  {ret: "i64", args: []string{"i8*"}},
-		"fn_SmtpClient_send":                  {ret: "i64", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_Mail_send":                        {ret: "i64", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_Zip_extract":                      {ret: "i64", args: []string{"i8*", "i8*"}},
-		"fn_Model_registerClass":              {ret: "void", args: []string{"i8*", "i8*"}},
-		"fn_Model_registerMethod":             {ret: "void", args: []string{"i8*", "i8*", "i8*", "i64"}},
-		"fn_Model_newInstance":                {ret: "i8*", args: []string{"i8*"}},
-		"fn_Model_query":                      {ret: "i8*", args: []string{"i8*"}},
-		"fn_Model_all":                        {ret: "i8*", args: []string{"i8*"}},
-		"fn_Model_create":                     {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Model_firstOrNew":                 {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_Model_firstOrCreate":              {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_Model_updateOrCreate":             {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_Model_getAttr":                    {ret: "i64", args: []string{"i8*", "i8*"}},
-		"fn_Model_setAttr":                    {ret: "void", args: []string{"i8*", "i8*", "i64"}},
-		"fn_Model_fill":                       {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Model_forceFill":                  {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Model_where":                      {ret: "i8*", args: []string{"i8*", "i8*", "i64", "i64", "i64"}},
-		"fn_Model_orWhere":                    {ret: "i8*", args: []string{"i8*", "i8*", "i64", "i64", "i64"}},
-		"fn_Model_whereIn":                    {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_Model_whereNull":                  {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Model_whereNotNull":               {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Model_orderBy":                    {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_Model_orderByAsc":                 {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Model_orderByDesc":                {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Model_limit":                      {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_Model_offset":                     {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_Model_withTrashed":                {ret: "i8*", args: []string{"i8*"}},
-		"fn_Model_onlyTrashed":                {ret: "i8*", args: []string{"i8*"}},
-		"fn_Model_withoutTrashed":             {ret: "i8*", args: []string{"i8*"}},
-		"fn_Model_withoutGlobalScope":         {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Model_withoutGlobalScopes":        {ret: "i8*", args: []string{"i8*"}},
-		"fn_Model_scope":                      {ret: "i8*", args: []string{"i8*", "i8*", "i64", "i64"}},
-		"fn_Model_with":                       {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_Model_load":                       {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_Model_loadMissing":                {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_Model_get":                        {ret: "i8*", args: []string{"i8*"}},
-		"fn_Model_first":                      {ret: "i8*", args: []string{"i8*"}},
-		"fn_Model_find":                       {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_Model_count":                      {ret: "i64", args: []string{"i8*"}},
-		"fn_Model_exists":                     {ret: "i64", args: []string{"i8*"}},
-		"fn_Model_save":                       {ret: "i64", args: []string{"i8*"}},
-		"fn_Model_refresh":                    {ret: "i8*", args: []string{"i8*"}},
-		"fn_Model_delete":                     {ret: "i64", args: []string{"i8*"}},
-		"fn_Model_forceDelete":                {ret: "i64", args: []string{"i8*"}},
-		"fn_Model_restore":                    {ret: "i64", args: []string{"i8*"}},
-		"fn_Model_isDirty":                    {ret: "i64", args: []string{"i8*", "i8*"}},
-		"fn_Model_isClean":                    {ret: "i64", args: []string{"i8*", "i8*"}},
-		"fn_Model_wasChanged":                 {ret: "i64", args: []string{"i8*", "i8*"}},
-		"fn_Model_getOriginal":                {ret: "i64", args: []string{"i8*", "i8*"}},
-		"fn_Model_getChanges":                 {ret: "i8*", args: []string{"i8*"}},
-		"fn_Model_toMap":                      {ret: "i8*", args: []string{"i8*"}},
-		"fn_Model_toJSON":                     {ret: "i8*", args: []string{"i8*"}},
-		"fn_Model_hasOne":                     {ret: "i8*", args: []string{"i8*", "i8*", "i8*", "i8*"}},
-		"fn_Model_hasMany":                    {ret: "i8*", args: []string{"i8*", "i8*", "i8*", "i8*"}},
-		"fn_Model_belongsTo":                  {ret: "i8*", args: []string{"i8*", "i8*", "i8*", "i8*"}},
-		"fn_Model_belongsToMany":              {ret: "i8*", args: []string{"i8*", "i8*", "i8*", "i8*", "i8*", "i8*", "i8*"}},
-		"fn_Model_attach":                     {ret: "i64", args: []string{"i8*", "i64"}},
-		"fn_Model_detach":                     {ret: "i64", args: []string{"i8*", "i64", "i64"}},
-		"fn_Model_sync":                       {ret: "i64", args: []string{"i8*", "i64"}},
-		"fn_Window_open":                      {ret: "i8*", args: []string{"i8*", "i64", "i64"}},
-		"fn_Window_setTitle":                  {ret: "void", args: []string{"i8*", "i8*"}},
-		"fn_Window_setSize":                   {ret: "void", args: []string{"i8*", "i64", "i64"}},
-		"fn_Window_setMinSize":                {ret: "void", args: []string{"i8*", "i64", "i64"}},
-		"fn_Window_setResizable":              {ret: "void", args: []string{"i8*", "i64"}},
-		"fn_Window_setFrameless":              {ret: "void", args: []string{"i8*", "i64"}},
-		"fn_Window_setAlwaysOnTop":            {ret: "void", args: []string{"i8*", "i64"}},
-		"fn_Window_setTheme":                  {ret: "void", args: []string{"i8*", "i8*"}},
-		"fn_Window_navigate":                  {ret: "void", args: []string{"i8*", "i8*"}},
-		"fn_Window_setHtml":                   {ret: "void", args: []string{"i8*", "i8*"}},
-		"fn_Window_eval":                      {ret: "void", args: []string{"i8*", "i8*"}},
-		"fn_Window_bind":                      {ret: "void", args: []string{"i8*", "i8*", "i64"}},
-		"fn_Window_dispatch":                  {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_Window_maximize":                  {ret: "void", args: []string{"i8*"}},
-		"fn_Window_minimize":                  {ret: "void", args: []string{"i8*"}},
-		"fn_Window_show":                      {ret: "void", args: []string{"i8*"}},
-		"fn_Window_hide":                      {ret: "void", args: []string{"i8*"}},
-		"fn_Window_close":                     {ret: "void", args: []string{"i8*"}},
-		"fn_Window_run":                       {ret: "void", args: []string{"i8*"}},
-		"fn_Window_pollEvents":                {ret: "i64", args: []string{"i8*"}},
-		"fn_Window_render":                    {ret: "void", args: []string{"i8*", "i8*"}},
-		"fn_Window_on":                        {ret: "void", args: []string{"i8*", "i8*", "i64"}},
-		"fn_Window_getTitle":                  {ret: "i8*", args: []string{"i8*"}},
-		"fn_Window_getWidth":                  {ret: "i64", args: []string{"i8*"}},
-		"fn_Window_getHeight":                 {ret: "i64", args: []string{"i8*"}},
-		"fn_Window_isVisible":                 {ret: "i64", args: []string{"i8*"}},
-		"fn_Redis_connect":                    {ret: "i64", args: []string{"i8*", "i8*", "i64"}},
-		"fn_Redis_set":                        {ret: "i64", args: []string{"i8*", "i64", "i64"}},
-		"fn_Redis_get":                        {ret: "i8*", args: []string{"i8*"}},
-		"fn_Redis_del":                        {ret: "i64", args: []string{"i8*"}},
-		"fn_Redis_forget":                     {ret: "i64", args: []string{"i8*"}},
-		"fn_Redis_has":                        {ret: "i64", args: []string{"i8*"}},
-		"fn_Redis_ttl":                        {ret: "i64", args: []string{"i8*"}},
-		"fn_Redis_flush":                      {ret: "i64", args: []string{}},
-		"fn_Blueprint_id":                     {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_increments":             {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_integer":                {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_tinyInteger":            {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_smallInteger":           {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_mediumInteger":          {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_bigInteger":             {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_unsignedInteger":        {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_unsignedBigInteger":     {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_float":                  {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_double":                 {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_decimal":                {ret: "i8*", args: []string{"i8*", "i8*", "i64", "i64"}},
-		"fn_Blueprint_char":                   {ret: "i8*", args: []string{"i8*", "i8*", "i64"}},
-		"fn_Blueprint_string":                 {ret: "i8*", args: []string{"i8*", "i8*", "i64"}},
-		"fn_Blueprint_text":                   {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_mediumText":             {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_longText":               {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_date":                   {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_dateTime":               {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_time":                   {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_timestamp":              {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_timestamps":             {ret: "i8*", args: []string{"i8*"}},
-		"fn_Blueprint_softDeletes":            {ret: "i8*", args: []string{"i8*"}},
-		"fn_Blueprint_boolean":                {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_json":                   {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_enum":                   {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_Blueprint_nullable":               {ret: "i8*", args: []string{"i8*"}},
-		"fn_Blueprint_unsigned":               {ret: "i8*", args: []string{"i8*"}},
-		"fn_Blueprint_unique":                 {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_Blueprint_default":                {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_Blueprint_comment":                {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_dropColumn":             {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_Blueprint_renameColumn":           {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_Blueprint_index":                  {ret: "i8*", args: []string{"i8*", "i64", "i8*"}},
-		"fn_Blueprint_uniqueIndex":            {ret: "i8*", args: []string{"i8*", "i64", "i8*"}},
-		"fn_Blueprint_dropIndex":              {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_foreign":                {ret: "i8*", args: []string{"i8*", "i64", "i8*"}},
-		"fn_Blueprint_references":             {ret: "i8*", args: []string{"i8*", "i64"}},
-		"fn_Blueprint_on":                     {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_onDelete":               {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_onUpdate":               {ret: "i8*", args: []string{"i8*", "i8*"}},
-		"fn_Blueprint_dropForeign":            {ret: "i8*", args: []string{"i8*", "i8*"}},
+		// Console ANSI helpers migrated to pure Joss (std/system/console_host.joss)
+		"fn_Plugin_call":     {ret: "i64", args: []string{"i8*", "i8*", "i8*"}},
+		"fn_Plugin_path":     {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Plugin_platform": {ret: "i8*", args: nil},
+		"fn_Plugin_stream":   {ret: "i64", args: []string{"i8*", "i8*", "i8*"}},
+		// System::sleep/env/log migrated to pure Joss (std/system/system.joss)
+		"fn_System_now":                   {ret: "i8*", args: []string{"i64"}},
+		"fn_Process_constructor":          {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
+		"fn_Process_start":                {ret: "i64", args: []string{"i8*"}},
+		"fn_Process_wait":                 {ret: "i64", args: []string{"i8*"}},
+		"fn_Process_kill":                 {ret: "i64", args: []string{"i8*"}},
+		"fn_Process_pid":                  {ret: "i64", args: []string{"i8*"}},
+		"fn_Cron_schedule":                {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
+		"fn_Cron_runDue":                  {ret: "i64", args: nil},
+		"fn_WebSocket_publish":            {ret: "i64", args: []string{"i8*", "i8*"}},
+		"fn_WebSocket_subscriberCount":    {ret: "i64", args: []string{"i8*"}},
+		"fn_Cache_put":                    {ret: "i64", args: []string{"i8*", "i64", "i64"}},
+		"fn_Cache_has":                    {ret: "i64", args: []string{"i8*"}},
+		"fn_Cache_get":                    {ret: "i64", args: []string{"i8*", "i64"}},
+		"fn_Cache_forget":                 {ret: "i64", args: []string{"i8*"}},
+		"fn_Memory_rss":                   {ret: "i64", args: nil},
+		"fn_Memory_arenaUsed":             {ret: "i64", args: nil},
+		"fn_Memory_gcStats":               {ret: "i8*", args: nil},
+		"fn_Memory_gcCollect":             {ret: "i64", args: nil},
+		"fn_Memory_trim":                  {ret: "i64", args: nil},
+		"fn_Memory_sizeOf":                {ret: "i64", args: []string{"i64"}},
+		"fn_Memory_diff":                  {ret: "i8*", args: []string{"i8*"}},
+		"fn_Memory_checkGrowth":           {ret: "i64", args: []string{"i8*", "i64", "i8*"}},
+		"joss_bytes_new":                  {ret: "i8*", args: []string{"i8*", "i64"}},
+		"joss_dev_view_chunk":             {ret: "i8*", args: []string{"i8*", "i64"}},
+		"fn_Http_request":                 {ret: "i8*", args: []string{"i8*", "i8*", "i8*", "i8*"}},
+		"joss_ws_wrap":                    {ret: "i8*", args: []string{"i8*"}},
+		"joss_ws_obj_send":                {ret: "i64", args: []string{"i8*", "i8*"}},
+		"joss_ws_obj_on_message":          {ret: "i64", args: []string{"i8*", "i64"}},
+		"joss_ws_obj_on_close":            {ret: "i64", args: []string{"i8*", "i64"}},
+		"joss_ws_obj_subscribe":           {ret: "i64", args: []string{"i8*", "i8*"}},
+		"joss_ws_obj_close":               {ret: "i64", args: []string{"i8*"}},
+		"joss_ws_run_loop":                {ret: "i8*", args: []string{"i8*"}},
+		"fn_Sitemap_add":                  {ret: "void", args: []string{"i8*", "i8*", "i8*"}},
+		"fn_Sitemap_provider":             {ret: "i8*", args: []string{"i8*"}},
+		"fn_Sitemap_exclude":              {ret: "void", args: []string{"i8*"}},
+		"fn_DateInterval_days":            {ret: "i8*", args: []string{"i64"}},
+		"fn_DateInterval_hours":           {ret: "i8*", args: []string{"i64"}},
+		"fn_DateInterval_minutes":         {ret: "i8*", args: []string{"i64"}},
+		"fn_DateInterval_seconds":         {ret: "i8*", args: []string{"i64"}},
+		"fn_DateInterval_totalSeconds":    {ret: "i64", args: []string{"i8*"}},
+		"fn_DateTime_now":                 {ret: "i8*", args: nil},
+		"fn_DateTime_create":              {ret: "i8*", args: []string{"i64", "i64", "i64"}},
+		"fn_DateTime_parse":               {ret: "i8*", args: []string{"i8*"}},
+		"fn_DateTime_timestamp":           {ret: "i64", args: []string{"i8*"}},
+		"fn_DateTime_format":              {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_DateTime_iso":                 {ret: "i8*", args: []string{"i8*"}},
+		"fn_DateTime_year":                {ret: "i64", args: []string{"i8*"}},
+		"fn_DateTime_month":               {ret: "i64", args: []string{"i8*"}},
+		"fn_DateTime_day":                 {ret: "i64", args: []string{"i8*"}},
+		"fn_DateTime_hour":                {ret: "i64", args: []string{"i8*"}},
+		"fn_DateTime_minute":              {ret: "i64", args: []string{"i8*"}},
+		"fn_DateTime_second":              {ret: "i64", args: []string{"i8*"}},
+		"fn_DateTime_add":                 {ret: "i8*", args: []string{"i8*", "i64"}},
+		"fn_DateTime_sub":                 {ret: "i8*", args: []string{"i8*", "i64"}},
+		"fn_DateTime_diff":                {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_FileStream_open":              {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_FileStream_read":              {ret: "i8*", args: []string{"i8*", "i64"}},
+		"fn_FileStream_write":             {ret: "i64", args: []string{"i8*", "i8*"}},
+		"fn_FileStream_seek":              {ret: "i64", args: []string{"i8*", "i64", "i64"}},
+		"fn_FileStream_size":              {ret: "i64", args: []string{"i8*"}},
+		"fn_FileStream_flush":             {ret: "void", args: []string{"i8*"}},
+		"fn_FileStream_close":             {ret: "void", args: []string{"i8*"}},
+		"fn_StreamReader_open":            {ret: "i8*", args: []string{"i8*"}},
+		"fn_StreamReader_readLine":        {ret: "i8*", args: []string{"i8*"}},
+		"fn_StreamReader_readToEnd":       {ret: "i8*", args: []string{"i8*"}},
+		"fn_StreamReader_close":           {ret: "void", args: []string{"i8*"}},
+		"fn_StreamWriter_open":            {ret: "i8*", args: []string{"i8*", "i64"}},
+		"fn_StreamWriter_write":           {ret: "i64", args: []string{"i8*", "i8*"}},
+		"fn_StreamWriter_writeLine":       {ret: "i64", args: []string{"i8*", "i8*"}},
+		"fn_StreamWriter_flush":           {ret: "void", args: []string{"i8*"}},
+		"fn_StreamWriter_close":           {ret: "void", args: []string{"i8*"}},
+		"fn_Sitemap_generate":             {ret: "i8*", args: []string{"i8*"}},
+		"fn_Zip_extract":                  {ret: "i64", args: []string{"i8*", "i8*"}},
+		"fn_Model_registerClass":          {ret: "void", args: []string{"i8*", "i8*"}},
+		"fn_Model_registerMethod":         {ret: "void", args: []string{"i8*", "i8*", "i8*", "i64"}},
+		"fn_Model_newInstance":            {ret: "i8*", args: []string{"i8*"}},
+		"fn_Model_query":                  {ret: "i8*", args: []string{"i8*"}},
+		"fn_Model_all":                    {ret: "i8*", args: []string{"i8*"}},
+		"fn_Model_create":                 {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Model_firstOrNew":             {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
+		"fn_Model_firstOrCreate":          {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
+		"fn_Model_updateOrCreate":         {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
+		"fn_Model_getAttr":                {ret: "i64", args: []string{"i8*", "i8*"}},
+		"fn_Model_setAttr":                {ret: "void", args: []string{"i8*", "i8*", "i64"}},
+		"fn_Model_fill":                   {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Model_forceFill":              {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Model_where":                  {ret: "i8*", args: []string{"i8*", "i8*", "i64", "i64", "i64"}},
+		"fn_Model_orWhere":                {ret: "i8*", args: []string{"i8*", "i8*", "i64", "i64", "i64"}},
+		"fn_Model_whereIn":                {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
+		"fn_Model_whereNull":              {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Model_whereNotNull":           {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Model_orderBy":                {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
+		"fn_Model_orderByAsc":             {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Model_orderByDesc":            {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Model_limit":                  {ret: "i8*", args: []string{"i8*", "i64"}},
+		"fn_Model_offset":                 {ret: "i8*", args: []string{"i8*", "i64"}},
+		"fn_Model_withTrashed":            {ret: "i8*", args: []string{"i8*"}},
+		"fn_Model_onlyTrashed":            {ret: "i8*", args: []string{"i8*"}},
+		"fn_Model_withoutTrashed":         {ret: "i8*", args: []string{"i8*"}},
+		"fn_Model_withoutGlobalScope":     {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Model_withoutGlobalScopes":    {ret: "i8*", args: []string{"i8*"}},
+		"fn_Model_scope":                  {ret: "i8*", args: []string{"i8*", "i8*", "i64", "i64"}},
+		"fn_Model_with":                   {ret: "i8*", args: []string{"i8*", "i64"}},
+		"fn_Model_load":                   {ret: "i8*", args: []string{"i8*", "i64"}},
+		"fn_Model_loadMissing":            {ret: "i8*", args: []string{"i8*", "i64"}},
+		"fn_Model_get":                    {ret: "i8*", args: []string{"i8*"}},
+		"fn_Model_first":                  {ret: "i8*", args: []string{"i8*"}},
+		"fn_Model_find":                   {ret: "i8*", args: []string{"i8*", "i64"}},
+		"fn_Model_count":                  {ret: "i64", args: []string{"i8*"}},
+		"fn_Model_exists":                 {ret: "i64", args: []string{"i8*"}},
+		"fn_Model_save":                   {ret: "i64", args: []string{"i8*"}},
+		"fn_Model_refresh":                {ret: "i8*", args: []string{"i8*"}},
+		"fn_Model_delete":                 {ret: "i64", args: []string{"i8*"}},
+		"fn_Model_forceDelete":            {ret: "i64", args: []string{"i8*"}},
+		"fn_Model_restore":                {ret: "i64", args: []string{"i8*"}},
+		"fn_Model_isDirty":                {ret: "i64", args: []string{"i8*", "i8*"}},
+		"fn_Model_isClean":                {ret: "i64", args: []string{"i8*", "i8*"}},
+		"fn_Model_wasChanged":             {ret: "i64", args: []string{"i8*", "i8*"}},
+		"fn_Model_getOriginal":            {ret: "i64", args: []string{"i8*", "i8*"}},
+		"fn_Model_getChanges":             {ret: "i8*", args: []string{"i8*"}},
+		"fn_Model_toMap":                  {ret: "i8*", args: []string{"i8*"}},
+		"fn_Model_toJSON":                 {ret: "i8*", args: []string{"i8*"}},
+		"fn_Model_hasOne":                 {ret: "i8*", args: []string{"i8*", "i8*", "i8*", "i8*"}},
+		"fn_Model_hasMany":                {ret: "i8*", args: []string{"i8*", "i8*", "i8*", "i8*"}},
+		"fn_Model_belongsTo":              {ret: "i8*", args: []string{"i8*", "i8*", "i8*", "i8*"}},
+		"fn_Model_belongsToMany":          {ret: "i8*", args: []string{"i8*", "i8*", "i8*", "i8*", "i8*", "i8*", "i8*"}},
+		"fn_Model_attach":                 {ret: "i64", args: []string{"i8*", "i64"}},
+		"fn_Model_detach":                 {ret: "i64", args: []string{"i8*", "i64", "i64"}},
+		"fn_Model_sync":                   {ret: "i64", args: []string{"i8*", "i64"}},
+		"fn_Window_open":                  {ret: "i8*", args: []string{"i8*", "i64", "i64"}},
+		"fn_Window_setTitle":              {ret: "void", args: []string{"i8*", "i8*"}},
+		"fn_Window_setSize":               {ret: "void", args: []string{"i8*", "i64", "i64"}},
+		"fn_Window_setMinSize":            {ret: "void", args: []string{"i8*", "i64", "i64"}},
+		"fn_Window_setResizable":          {ret: "void", args: []string{"i8*", "i64"}},
+		"fn_Window_setFrameless":          {ret: "void", args: []string{"i8*", "i64"}},
+		"fn_Window_setAlwaysOnTop":        {ret: "void", args: []string{"i8*", "i64"}},
+		"fn_Window_setTheme":              {ret: "void", args: []string{"i8*", "i8*"}},
+		"fn_Window_navigate":              {ret: "void", args: []string{"i8*", "i8*"}},
+		"fn_Window_setHtml":               {ret: "void", args: []string{"i8*", "i8*"}},
+		"fn_Window_eval":                  {ret: "void", args: []string{"i8*", "i8*"}},
+		"fn_Window_bind":                  {ret: "void", args: []string{"i8*", "i8*", "i64"}},
+		"fn_Window_dispatch":              {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
+		"fn_Window_maximize":              {ret: "void", args: []string{"i8*"}},
+		"fn_Window_minimize":              {ret: "void", args: []string{"i8*"}},
+		"fn_Window_show":                  {ret: "void", args: []string{"i8*"}},
+		"fn_Window_hide":                  {ret: "void", args: []string{"i8*"}},
+		"fn_Window_close":                 {ret: "void", args: []string{"i8*"}},
+		"fn_Window_run":                   {ret: "void", args: []string{"i8*"}},
+		"fn_Window_pollEvents":            {ret: "i64", args: []string{"i8*"}},
+		"fn_Window_render":                {ret: "void", args: []string{"i8*", "i8*"}},
+		"fn_Window_on":                    {ret: "void", args: []string{"i8*", "i8*", "i64"}},
+		"fn_Window_getTitle":              {ret: "i8*", args: []string{"i8*"}},
+		"fn_Window_getWidth":              {ret: "i64", args: []string{"i8*"}},
+		"fn_Window_getHeight":             {ret: "i64", args: []string{"i8*"}},
+		"fn_Window_isVisible":             {ret: "i64", args: []string{"i8*"}},
+		"fn_Redis_connect":                {ret: "i64", args: []string{"i8*", "i8*", "i64"}},
+		"fn_Redis_set":                    {ret: "i64", args: []string{"i8*", "i64", "i64"}},
+		"fn_Redis_get":                    {ret: "i8*", args: []string{"i8*"}},
+		"fn_Redis_del":                    {ret: "i64", args: []string{"i8*"}},
+		"fn_Redis_forget":                 {ret: "i64", args: []string{"i8*"}},
+		"fn_Redis_has":                    {ret: "i64", args: []string{"i8*"}},
+		"fn_Redis_ttl":                    {ret: "i64", args: []string{"i8*"}},
+		"fn_Redis_flush":                  {ret: "i64", args: []string{}},
+		"fn_Blueprint_id":                 {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_increments":         {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_integer":            {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_tinyInteger":        {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_smallInteger":       {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_mediumInteger":      {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_bigInteger":         {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_unsignedInteger":    {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_unsignedBigInteger": {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_float":              {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_double":             {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_decimal":            {ret: "i8*", args: []string{"i8*", "i8*", "i64", "i64"}},
+		"fn_Blueprint_char":               {ret: "i8*", args: []string{"i8*", "i8*", "i64"}},
+		"fn_Blueprint_string":             {ret: "i8*", args: []string{"i8*", "i8*", "i64"}},
+		"fn_Blueprint_text":               {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_mediumText":         {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_longText":           {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_date":               {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_dateTime":           {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_time":               {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_timestamp":          {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_timestamps":         {ret: "i8*", args: []string{"i8*"}},
+		"fn_Blueprint_softDeletes":        {ret: "i8*", args: []string{"i8*"}},
+		"fn_Blueprint_boolean":            {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_json":               {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_enum":               {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
+		"fn_Blueprint_nullable":           {ret: "i8*", args: []string{"i8*"}},
+		"fn_Blueprint_unsigned":           {ret: "i8*", args: []string{"i8*"}},
+		"fn_Blueprint_unique":             {ret: "i8*", args: []string{"i8*", "i64"}},
+		"fn_Blueprint_default":            {ret: "i8*", args: []string{"i8*", "i64"}},
+		"fn_Blueprint_comment":            {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_dropColumn":         {ret: "i8*", args: []string{"i8*", "i64"}},
+		"fn_Blueprint_renameColumn":       {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
+		"fn_Blueprint_index":              {ret: "i8*", args: []string{"i8*", "i64", "i8*"}},
+		"fn_Blueprint_uniqueIndex":        {ret: "i8*", args: []string{"i8*", "i64", "i8*"}},
+		"fn_Blueprint_dropIndex":          {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_foreign":            {ret: "i8*", args: []string{"i8*", "i64", "i8*"}},
+		"fn_Blueprint_references":         {ret: "i8*", args: []string{"i8*", "i64"}},
+		"fn_Blueprint_on":                 {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_onDelete":           {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_onUpdate":           {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_dropForeign":        {ret: "i8*", args: []string{"i8*", "i8*"}},
 	}
 
-	// Pre-escanear instrucciones para declarar símbolos C externos, builtins y host services
+	// Pre-escanear instrucciones para declarar sÃ­mbolos C externos, builtins y host services
 	externDecls := make(map[string]string)
 	registerCallDecl := func(sym string, dest *ir.TempValue, retT ir.Type, args []ir.Value, argTypes []ir.Type) {
 		if fixedDecls[sym] || prog.Functions[sym] != nil {
@@ -1007,6 +982,29 @@ func computeReachableFunctions(prog *ir.Program) map[string]bool {
 	}
 
 	enqueue("main")
+	enqueue("__joss_gc_next_threshold")
+	enqueue("__joss_gc_should_manage")
+	enqueue("__joss_gc_sweep")
+	enqueue("__joss_gc_trace")
+	enqueue("__joss_gc_allocate")
+	enqueue("__joss_gc_should_collect")
+	enqueue("__joss_gc_mark_candidate")
+	enqueue("__joss_gc_scan_range")
+	enqueue("__joss_gc_scan_roots")
+	enqueue("__joss_arena_create")
+	enqueue("__joss_arena_alloc")
+	enqueue("__joss_arena_reset")
+	enqueue("__joss_arena_bytes_used")
+	enqueue("__joss_arena_destroy")
+	enqueue("__joss_owned_scope_create")
+	enqueue("__joss_owned_scope_destroy")
+	enqueue("__joss_buffer_create")
+	enqueue("__joss_buffer_grow")
+	enqueue("__joss_buffer_destroy")
+	enqueue("__joss_raw_allocate")
+	enqueue("__joss_raw_resize")
+	enqueue("__joss_raw_reallocate")
+	enqueue("__joss_raw_release")
 	enqueue("__joss_init_static_globals")
 	for name := range prog.Functions {
 		if strings.HasPrefix(name, "joss_export_") {
@@ -1119,7 +1117,7 @@ func (e *LLVMEmitter) emitFunction(buf *bytes.Buffer, fn *ir.Function) error {
 	dpEligible := isAutoDPEligible(fn) && len(fn.Blocks) > 0
 	e.currentFnTraced = !dpEligible && fnShouldTrace(fn)
 
-	// Parámetros
+	// ParÃ¡metros
 	paramStrs := make([]string, len(fn.Params))
 	for i, p := range fn.Params {
 		paramStrs[i] = fmt.Sprintf("%s %s", MapLLVMType(p.ValueType), e.formatValue(p))
@@ -1153,6 +1151,45 @@ func (e *LLVMEmitter) emitFunction(buf *bytes.Buffer, fn *ir.Function) error {
 		if bi == 0 && fn.Name == "main" {
 			buf.WriteString("    %__gc_fp = call i8* @llvm.frameaddress(i32 0)\n")
 			buf.WriteString("    call void @joss_gc_init(i8* %__gc_fp)\n")
+			if e.program.Functions["__joss_gc_next_threshold"] != nil {
+				buf.WriteString("    call void @joss_gc_set_policy(i64 (i64)* @__joss_gc_next_threshold)\n")
+			}
+			if e.program.Functions["__joss_gc_should_manage"] != nil {
+				buf.WriteString("    call void @joss_gc_set_manage_policy(i64 (i64, i64, i64)* @__joss_gc_should_manage)\n")
+			}
+			if e.program.Functions["__joss_gc_sweep"] != nil {
+				buf.WriteString("    call void @joss_gc_set_sweep_policy(i64 (i64, i64, i64, i64)* @__joss_gc_sweep)\n")
+			}
+			if e.program.Functions["__joss_gc_trace"] != nil {
+				buf.WriteString("    call void @joss_gc_set_trace_policy(i64 (i64)* @__joss_gc_trace)\n")
+			}
+			if e.program.Functions["__joss_gc_allocate"] != nil {
+				buf.WriteString("    call void @joss_gc_set_alloc_policy(i64 (i64, i64, i64, i64, i64, i64)* @__joss_gc_allocate)\n")
+			}
+			if e.program.Functions["__joss_gc_should_collect"] != nil {
+				buf.WriteString("    call void @joss_gc_set_collect_policy(i64 (i64, i64, i64, i64, i64)* @__joss_gc_should_collect)\n")
+			}
+			if e.program.Functions["__joss_gc_mark_candidate"] != nil {
+				buf.WriteString("    call void @joss_gc_set_mark_policy(i64 (i64, i64)* @__joss_gc_mark_candidate)\n")
+			}
+			if e.program.Functions["__joss_gc_scan_range"] != nil {
+				buf.WriteString("    call void @joss_gc_set_scan_policy(i64 (i64, i64, i64)* @__joss_gc_scan_range)\n")
+			}
+			if e.program.Functions["__joss_gc_scan_roots"] != nil {
+				buf.WriteString("    call void @joss_gc_set_roots_policy(i64 (i64, i64, i64, i64, i64, i64, i64)* @__joss_gc_scan_roots)\n")
+			}
+			if e.program.Functions["__joss_arena_create"] != nil && e.program.Functions["__joss_arena_alloc"] != nil && e.program.Functions["__joss_arena_reset"] != nil && e.program.Functions["__joss_arena_bytes_used"] != nil && e.program.Functions["__joss_arena_destroy"] != nil {
+				buf.WriteString("    call void @joss_arena_set_policy(i64 (i64)* @__joss_arena_create, i64 (i64, i64)* @__joss_arena_alloc, i64 (i64)* @__joss_arena_reset, i64 (i64)* @__joss_arena_bytes_used, void (i64)* @__joss_arena_destroy)\n")
+			}
+			if e.program.Functions["__joss_owned_scope_create"] != nil && e.program.Functions["__joss_owned_scope_destroy"] != nil {
+				buf.WriteString("    call void @joss_owned_scope_set_policy(i64 (i64, i64)* @__joss_owned_scope_create, void (i64)* @__joss_owned_scope_destroy)\n")
+			}
+			if e.program.Functions["__joss_buffer_create"] != nil && e.program.Functions["__joss_buffer_grow"] != nil && e.program.Functions["__joss_buffer_destroy"] != nil {
+				buf.WriteString("    call void @joss_buffer_set_policy(i64 (i64)* @__joss_buffer_create, i64 (i64, i64)* @__joss_buffer_grow, void (i64)* @__joss_buffer_destroy)\n")
+			}
+			if e.program.Functions["__joss_raw_allocate"] != nil && e.program.Functions["__joss_raw_resize"] != nil && e.program.Functions["__joss_raw_reallocate"] != nil && e.program.Functions["__joss_raw_release"] != nil {
+				buf.WriteString("    call void @joss_raw_memory_set_policy(i64 (i64, i64)* @__joss_raw_allocate, i64 (i64, i64, i64)* @__joss_raw_resize, i64 (i64, i64)* @__joss_raw_reallocate, void (i64)* @__joss_raw_release)\n")
+			}
 			if len(e.program.Globals) > 0 {
 				gNames := make([]string, 0, len(e.program.Globals))
 				for gn := range e.program.Globals {
@@ -1743,11 +1780,11 @@ func (e *LLVMEmitter) emitInstruction(inst ir.Instruction) (string, error) {
 		if srcT.IsFloat() && dstT.IsInteger() {
 			return fmt.Sprintf("%s = fptosi %s %s to %s", destVal, srcLLVM, srcVal, dstLLVM), nil
 		}
-		if srcLLVM == "i64" && dstLLVM == "i8*" {
-			return fmt.Sprintf("%s = inttoptr i64 %s to i8*", destVal, srcVal), nil
+		if srcLLVM == "i64" && strings.HasSuffix(dstLLVM, "*") {
+			return fmt.Sprintf("%s = inttoptr i64 %s to %s", destVal, srcVal, dstLLVM), nil
 		}
-		if srcLLVM == "i8*" && dstLLVM == "i64" {
-			return fmt.Sprintf("%s = ptrtoint i8* %s to i64", destVal, srcVal), nil
+		if strings.HasSuffix(srcLLVM, "*") && dstLLVM == "i64" {
+			return fmt.Sprintf("%s = ptrtoint %s %s to i64", destVal, srcLLVM, srcVal), nil
 		}
 		if srcLLVM == "i1" && dstLLVM == "i64" {
 			return fmt.Sprintf("%s = zext i1 %s to i64", destVal, srcVal), nil
@@ -1894,7 +1931,7 @@ func (e *LLVMEmitter) emitInstruction(inst ir.Instruction) (string, error) {
 		return strings.Join(lines, "\n"), nil
 	}
 
-	return "", fmt.Errorf("llvm emitter: instrucción no soportada %s", inst)
+	return "", fmt.Errorf("llvm emitter: instrucciÃ³n no soportada %s", inst)
 }
 
 func (e *LLVMEmitter) resolveNominalFieldSlot(obj ir.Value, fieldName string) int {
@@ -2213,20 +2250,9 @@ func normalizeLLVMHostServiceArgs(className, methodName string, args []ir.Value)
 			if len(args) == 1 {
 				return []ir.Value{args[0], ir.NewConstInt(200, ir.TypeI64)}
 			}
-		case "raw":
-			if len(args) == 1 {
-				return []ir.Value{args[0], ir.NewConstInt(200, ir.TypeI64), ir.NewConstString("text/html; charset=utf-8")}
-			}
-			if len(args) == 2 {
-				return []ir.Value{args[0], args[1], ir.NewConstString("text/html; charset=utf-8")}
-			}
 		case "error":
 			if len(args) == 1 {
 				return []ir.Value{args[0], ir.NewConstInt(500, ir.TypeI64)}
-			}
-		case "download":
-			if len(args) == 1 {
-				return []ir.Value{args[0], ir.NewConstString("")}
 			}
 		case "stream":
 			if len(args) == 1 {

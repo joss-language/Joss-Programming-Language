@@ -338,7 +338,7 @@ func TestNativeJosSecurityFullProjectCompilationAndExecution(t *testing.T) {
 		// Launch live HTTP server without JOSS_NATIVE_CHECK_ONLY
 		srvCmd := exec.Command(winExe)
 		srvCmd.Dir = josSecurityDir
-		srvCmd.Env = append(os.Environ(), "PORT=8000")
+		srvCmd.Env = append(os.Environ(), "HOST=127.0.0.1", "PORT=8000")
 		var srvBuf bytes.Buffer
 		srvCmd.Stdout = &srvBuf
 		srvCmd.Stderr = &srvBuf

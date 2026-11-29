@@ -595,3 +595,108 @@ func (els *ExternLibraryStatement) String() string {
 	out.WriteString("}")
 	return out.String()
 }
+
+// UnsafeBlockStatement: unsafe { ... }
+type UnsafeBlockStatement struct {
+	Token Token
+	Body  *BlockStatement
+}
+
+func (ubs *UnsafeBlockStatement) statementNode()       {}
+func (ubs *UnsafeBlockStatement) TokenLiteral() string { return ubs.Token.Literal }
+func (ubs *UnsafeBlockStatement) String() string {
+	if ubs.Body == nil {
+		return "unsafe {}"
+	}
+	return "unsafe " + ubs.Body.String()
+}
+
+// RegionStatement: region $arena(65536) { ... }
+type RegionStatement struct {
+	Token    Token
+	Name     *Identifier
+	Capacity Expression // optional
+	Body     *BlockStatement
+}
+
+func (rs *RegionStatement) statementNode()       {}
+func (rs *RegionStatement) TokenLiteral() string { return rs.Token.Literal }
+func (rs *RegionStatement) String() string {
+	var out bytes.Buffer
+	out.WriteString("region ")
+	if rs.Name != nil {
+		out.WriteString(rs.Name.String())
+	}
+	if rs.Capacity != nil {
+		out.WriteString("(" + rs.Capacity.String() + ")")
+	}
+	if rs.Body != nil {
+		out.WriteString(" " + rs.Body.String())
+	}
+	return out.String()
+}
+
+// MoveExpression: move $x
+type MoveExpression struct {
+	Token  Token
+	Target Expression
+}
+
+func (me *MoveExpression) expressionNode()      {}
+func (me *MoveExpression) TokenLiteral() string { return me.Token.Literal }
+func (me *MoveExpression) String() string {
+	if me.Target == nil {
+		return "move"
+	}
+	return "move " + me.Target.String()
+}
+
+// AddrOfExpression: &$x
+type AddrOfExpression struct {
+	Token  Token
+	Target Expression
+}
+
+func (ae *AddrOfExpression) expressionNode()      {}
+func (ae *AddrOfExpression) TokenLiteral() string { return ae.Token.Literal }
+func (ae *AddrOfExpression) String() string {
+	if ae.Target == nil {
+		return "&"
+	}
+	return "&" + ae.Target.String()
+}
+
+// DerefExpression: *$p
+type DerefExpression struct {
+	Token  Token
+	Target Expression
+}
+
+func (de *DerefExpression) expressionNode()      {}
+func (de *DerefExpression) TokenLiteral() string { return de.Token.Literal }
+func (de *DerefExpression) String() string {
+	if de.Target == nil {
+		return "*"
+	}
+	return "*" + de.Target.String()
+}
+
+// SizeOfExpression: sizeof(T) or sizeof($x)
+type SizeOfExpression struct {
+	Token  Token
+	Target string
+}
+
+func (se *SizeOfExpression) expressionNode()      {}
+func (se *SizeOfExpression) TokenLiteral() string { return se.Token.Literal }
+func (se *SizeOfExpression) String() string       { return "sizeof(" + se.Target + ")" }
+
+// AlignOfExpression: alignof(T)
+type AlignOfExpression struct {
+	Token  Token
+	Target string
+}
+
+func (ae *AlignOfExpression) expressionNode()      {}
+func (ae *AlignOfExpression) TokenLiteral() string { return ae.Token.Literal }
+func (ae *AlignOfExpression) String() string       { return "alignof(" + ae.Target + ")" }

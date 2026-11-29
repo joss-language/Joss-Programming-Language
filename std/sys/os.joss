@@ -1,0 +1,49 @@
+// Canonical pure-Joss OS FFI layer (`std/sys/os.joss`).
+// Provides direct C-ABI memory allocation without going through Joss's GC runtime.
+extern "C" library "c" {
+public func malloc(int $size): int
+public func realloc(int $ptr, int $size): int
+public func free(int $ptr): void
+public func memset(int $ptr, int $value, int $size): int
+public func memcpy(int $destination, int $source, int $size): int
+}
+
+public class JossOS {
+    public static func allocRaw(int $bytes): int {
+        int $res = 0
+        unsafe {
+            $res = malloc($bytes)
+        }
+        return $res
+    }
+
+    public static func freeRaw(int $ptr): void {
+        unsafe {
+            free($ptr)
+        }
+    }
+
+    public static func reallocRaw(int $ptr, int $bytes): int {
+        int $res = 0
+        unsafe {
+            $res = realloc($ptr, $bytes)
+        }
+        return $res
+    }
+
+    public static func zeroRaw(int $ptr, int $bytes): void {
+        (($ptr != 0) && ($bytes > 0)) ? {
+            unsafe {
+                memset($ptr, 0, $bytes)
+            }
+        }
+    }
+
+    public static func copyRaw(int $destination, int $source, int $bytes) : void {
+        (($destination != 0) && ($source != 0) && ($bytes > 0)) ? {
+            unsafe {
+                memcpy($destination, $source, $bytes)
+            }
+        }
+    }
+}

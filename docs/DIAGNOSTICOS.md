@@ -70,6 +70,11 @@ A diferencia de los mensajes de error genéricos de herramientas antiguas, cada 
 | `JOSS-ARITH-003` | Aritmética | Una operación exige una conversión numérica implícita que puede perder precisión. | `9007199254740993 / 1`<br>`1 + 0.5`<br>`0.1 + 1.00m` | Usar operandos del mismo tipo y convertir explícitamente; para dinero, conservar toda la operación en `decimal`. |
 | `JOSS-CALL-001` | Llamadas | Cantidad incorrecta de argumentos respecto a los parámetros de la firma conocida. | `public func f(int $a, int $b) {}`<br>`f(1)` | Proporcionar todos los argumentos obligatorios requeridos por la función. |
 | `JOSS-MEMBER-001` | Miembros | Se intenta invocar un método que no existe en la clase receptora resuelta. | `$usuario->metodoInexistente()` | Comprobar el nombre del método en la definición de la clase o en el catálogo nativo. |
+| `JOSS-MEM-001` | Memoria | Se usa una variable `own<T>` después de transferirla con `move`. | `var $b = move $a; print($a)` | Usar el propietario original solamente antes de `move`. |
+| `JOSS-MEM-002` | Memoria | Se intenta mover dos veces el mismo valor propietario. | `move $a; move $a` | Transferir cada valor `own<T>` una sola vez. |
+| `JOSS-MEM-003` | Memoria | Un puntero prestado intenta sobrevivir a la `region` que posee su almacenamiento. También se detectan retornos indirectos y asignaciones a bindings exteriores. | `region $r { explicit *int $p = &$x; return $p; }` | Mantener el puntero dentro de la región o devolver una copia con ownership propio. |
+| `JOSS-MEM-004` | Memoria | Una operación de puntero crudo se usa fuera de `unsafe`. | `int $x = 1; explicit *int $p = &$x` | Encapsular creación, conversión y desreferencia del puntero en `unsafe { ... }`. |
+| `JOSS-MEM-005` | Memoria | Un tipo de ancho fijo se declara sin el modificador `explicit`. | `u8 $byte = 65` | Escribir `explicit u8 $byte = 65`. |
 | `JOSS-ACCESS-001` | Visibilidad | Se intenta usar una clase o función declarada como `private` desde otro archivo. | Llamar a una función privada de otro archivo. | Declarar la función o clase como `public` si debe ser compartida en el proyecto. |
 | `JOSS-ACCESS-002` | Visibilidad | Intento de acceder a una propiedad o método `private` o `protected` fuera de su ámbito autorizado. | `$cuenta->saldo` (siendo privado) | Acceder a través de métodos públicos autorizados (getters/setters). |
 

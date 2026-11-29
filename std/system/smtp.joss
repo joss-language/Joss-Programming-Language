@@ -1,8 +1,13 @@
 // Canonical pure-Joss RFC 5321 SMTP wire client over micro-kernel __joss_tcp_*.
-// Zero manual C allocations; all temporary buffers live in the per-request arena.
+// Replaces `fn_SmtpClient_send` and `fn_Mail_send` from `joss_session_rt.inc`.
 public class SmtpWire {
     private static func readCode(int $fd): int {
         string $line = __joss_tcp_read_line($fd)
+        int $guard = 0
+        while (strlen($line) >= 4 && substr($line, 3, 1) == "-" && $guard < 64) {
+            $line = __joss_tcp_read_line($fd)
+            $guard = $guard + 1
+        }
         (strlen($line) < 3) ? {
             return 0
         }
@@ -21,56 +26,81 @@ public class SmtpWire {
         ($fd < 0) ? {
             return false
         }
+        defer __joss_tcp_close($fd)
         int $banner = SmtpWire::readCode($fd)
         ($banner < 200 || $banner >= 400) ? {
-            __joss_tcp_close($fd)
             return false
         }
-        int $ehlo = SmtpWire::sendCmd($fd, "EHLO joss.local")
+        int $ehlo = SmtpWire::sendCmd($fd, "EHLO localhost")
         ($ehlo < 200 || $ehlo >= 400) ? {
-            __joss_tcp_close($fd)
             return false
         }
-        (strlen($user) > 0) ? {
+        (strlen($user) > 0 && strlen($pass) > 0) ? {
             int $auth = SmtpWire::sendCmd($fd, "AUTH LOGIN")
-            ($auth != 334) ? {
-                __joss_tcp_close($fd)
-                return false
-            }
-            int $uResp = SmtpWire::sendCmd($fd, base64_encode($user))
-            ($uResp != 334) ? {
-                __joss_tcp_close($fd)
-                return false
-            }
-            int $pResp = SmtpWire::sendCmd($fd, base64_encode($pass))
-            ($pResp < 200 || $pResp >= 300) ? {
-                __joss_tcp_close($fd)
-                return false
+            ($auth == 334) ? {
+                int $uResp = SmtpWire::sendCmd($fd, base64_encode($user))
+                ($uResp != 334) ? {
+                    return false
+                }
+                int $pResp = SmtpWire::sendCmd($fd, base64_encode($pass))
+                ($pResp < 200 || $pResp >= 300) ? {
+                    return false
+                }
             }
         }
         int $mf = SmtpWire::sendCmd($fd, "MAIL FROM:<" . $from . ">")
         ($mf < 200 || $mf >= 300) ? {
-            __joss_tcp_close($fd)
             return false
         }
         int $rcpt = SmtpWire::sendCmd($fd, "RCPT TO:<" . $to . ">")
         ($rcpt < 200 || $rcpt >= 300) ? {
-            __joss_tcp_close($fd)
             return false
         }
         int $dataCode = SmtpWire::sendCmd($fd, "DATA")
         ($dataCode != 354) ? {
-            __joss_tcp_close($fd)
             return false
         }
-        string $msg = "From: " . $from . "\r\nTo: " . $to . "\r\nSubject: " . $subject . "\r\nMIME-Version: 1.0\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n" . $body . "\r\n.\r\n"
+        string $msg = "From: " . $from . "\r\nTo: " . $to . "\r\nSubject: " . $subject . "\r\n\r\n" . $body . "\r\n.\r\n"
         (__joss_tcp_write($fd, $msg) < 0) ? {
-            __joss_tcp_close($fd)
             return false
         }
         int $okCode = SmtpWire::readCode($fd)
         SmtpWire::sendCmd($fd, "QUIT")
-        __joss_tcp_close($fd)
         return $okCode >= 200 && $okCode < 300
     }
+}
+
+public func __joss_host_SmtpClient_send(string $to, string $subject, string $body) : bool {
+    (strlen($to) == 0) ? {
+        return false
+    }
+    string $host = env("MAIL_HOST", "")
+    (strlen($host) == 0) ? {
+        $host = env("SMTP_HOST", "127.0.0.1")
+    }
+    string $portStr = env("MAIL_PORT", "")
+    (strlen($portStr) == 0) ? {
+        $portStr = env("SMTP_PORT", "25")
+    }
+    int $port = intval($portStr)
+    ($port <= 0) ? {
+        $port = 25
+    }
+    string $from = env("MAIL_FROM_ADDRESS", "")
+    (strlen($from) == 0) ? {
+        $from = "noreply@joss.local"
+    }
+    string $user = env("MAIL_USERNAME", "")
+    (strlen($user) == 0) ? {
+        $user = env("SMTP_USER", "")
+    }
+    string $pass = env("MAIL_PASSWORD", "")
+    (strlen($pass) == 0) ? {
+        $pass = env("SMTP_PASS", "")
+    }
+    return SmtpWire::sendPlain($host, $port, $user, $pass, $from, $to, $subject, $body, 5000)
+}
+
+public func __joss_host_Mail_send(string $to, string $subject, string $body) : bool {
+    return __joss_host_SmtpClient_send($to, $subject, $body)
 }

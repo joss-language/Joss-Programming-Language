@@ -282,6 +282,16 @@ func (r *Runtime) callBuiltinIO(name string, args []interface{}) (interface{}, b
 		}
 		return "", true
 
+	case "__joss_arena_is_active":
+		return false, true
+	case "__joss_cron_invoke":
+		if len(args) == 1 {
+			r.applyFunction(args[0], nil)
+		}
+		return nil, true
+	case "__joss_http_request_begin", "__joss_http_request_end":
+		// The Go reference dispatcher owns the request lifetime through Fork and Free.
+		return nil, true
 	case "__joss_http_serve_concurrent":
 		if len(args) >= 2 {
 			if srvInst, ok := args[0].(*Instance); ok && srvInst != nil {
@@ -500,6 +510,25 @@ func (r *Runtime) callBuiltinIO(name string, args []interface{}) (interface{}, b
 	case "__joss_session_last_error":
 		return "", true
 
+	case "__joss_flash_put":
+		if len(args) == 2 {
+			key, _ := args[0].(string)
+			session, _ := r.Variables["$__session"].(*Instance)
+			if key != "" && session != nil && session.Fields != nil {
+				flash, _ := session.Fields["_flash"].(map[string]interface{})
+				if flash == nil {
+					flash = make(map[string]interface{})
+					session.Fields["_flash"] = flash
+				}
+				flash[key] = args[1]
+			}
+		}
+		return nil, true
+	case "__joss_http_append_header":
+		if len(args) < 2 {
+			return "", true
+		}
+		return appendNativeHTTPHeader(fmt.Sprintf("%v", args[0]), fmt.Sprintf("%v", args[1])), true
 	case "__joss_http_inject_header":
 		if len(args) >= 2 {
 			respStr := fmt.Sprintf("%v", args[0])

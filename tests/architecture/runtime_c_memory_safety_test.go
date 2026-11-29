@@ -9,6 +9,180 @@ import (
 	"testing"
 )
 
+func TestArchitecture_RuntimeCMiniGCIsPolicyBridgeOnly(t *testing.T) {
+	path := filepath.Join("..", "..", "runtime", "native", "joss_rt.c")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	content := string(raw)
+	for _, forbidden := range []string{
+		"gc_ptr_table_rebuild",
+		"gc_ptr_table_insert",
+		"gc_find_header",
+		"gc_trace_children",
+		"gc_free_object",
+		"JossGCWorklist",
+	} {
+		if strings.Contains(content, forbidden) {
+			t.Fatalf("C runtime reintroduced Mini-GC semantics %q; ownership belongs to std/mem/gc.joss", forbidden)
+		}
+	}
+	for _, required := range []string{
+		"joss_gc_set_alloc_policy",
+		"joss_gc_set_scan_policy",
+		"joss_gc_set_roots_policy",
+		"joss_gc_set_trace_policy",
+		"joss_gc_set_sweep_policy",
+	} {
+		if !strings.Contains(content, required) {
+			t.Fatalf("C Mini-GC ABI bridge is missing %q", required)
+		}
+	}
+}
+
+func TestArchitecture_RuntimeCArenaIsPolicyBridgeOnly(t *testing.T) {
+	path := filepath.Join("..", "..", "runtime", "native", "joss_rt.c")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	content := string(raw)
+	for _, forbidden := range []string{
+		"arena_new_chunk",
+		"arena->default_chunk_cap",
+		"arena->head",
+		"JossArenaChunk* cur",
+		"JossReqTrackList",
+		"joss_req_track_ptr",
+		"joss_req_retrack_addr",
+		"joss_req_untrack_ptr",
+	} {
+		if strings.Contains(content, forbidden) {
+			t.Fatalf("C runtime reintroduced arena ownership %q; ownership belongs to std/mem/arena.joss or Rust", forbidden)
+		}
+	}
+	if !strings.Contains(content, "joss_arena_set_policy") {
+		t.Fatal("C arena ABI bridge is missing joss_arena_set_policy")
+	}
+}
+
+func TestArchitecture_RuntimeCDoesNotOwnPermanentObjectSlabs(t *testing.T) {
+	path := filepath.Join("..", "..", "runtime", "native", "joss_rt.c")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	src := string(raw)
+	for _, forbidden := range []string{
+		"g_tls_str_slab",
+		"g_tls_map_slab",
+		"g_tls_nom_slab",
+		"allocating map slab",
+		"nominal object slab",
+	} {
+		if strings.Contains(src, forbidden) {
+			t.Fatalf("runtime C must not retain permanent allocation slab %q; allocation ownership belongs to Joss", forbidden)
+		}
+	}
+}
+
+func TestArchitecture_RuntimeCOwnedScopeUsesJossPolicy(t *testing.T) {
+	path := filepath.Join("..", "..", "runtime", "native", "joss_rt.c")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	src := string(raw)
+	for _, required := range []string{
+		"joss_owned_scope_set_policy",
+		"g_joss_owned_scope_create_policy",
+		"g_joss_owned_scope_destroy_policy",
+	} {
+		if !strings.Contains(src, required) {
+			t.Fatalf("owned-scope ABI bridge is missing Joss policy hook %q", required)
+		}
+	}
+}
+
+func TestArchitecture_RuntimeCBufferUsesJossOwnershipPolicy(t *testing.T) {
+	path := filepath.Join("..", "..", "runtime", "native", "joss_rt.c")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	src := string(raw)
+	for _, required := range []string{
+		"joss_buffer_set_policy",
+		"g_joss_buffer_create_policy",
+		"g_joss_buffer_grow_policy",
+		"g_joss_buffer_destroy_policy",
+	} {
+		if !strings.Contains(src, required) {
+			t.Fatalf("ByteBuffer ABI bridge is missing Joss ownership hook %q", required)
+		}
+	}
+}
+
+func TestArchitecture_RuntimeCRawHeapIsJossPolicyBridgeOnly(t *testing.T) {
+	path := filepath.Join("..", "..", "runtime", "native", "joss_rt.c")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	src := string(raw)
+	for _, required := range []string{
+		"joss_raw_memory_set_policy",
+		"g_joss_raw_allocate_policy",
+		"g_joss_raw_resize_policy",
+		"g_joss_raw_reallocate_policy",
+		"g_joss_raw_release_policy",
+	} {
+		if !strings.Contains(src, required) {
+			t.Fatalf("raw-memory ABI bridge is missing Joss policy hook %q", required)
+		}
+	}
+	rawCalls := regexp.MustCompile(`\b(?:malloc|calloc|realloc|free)\s*\(`).FindAllStringIndex(src, -1)
+	if len(rawCalls) != 5 {
+		t.Fatalf("joss_rt.c must keep exactly five bootstrap libc calls inside the raw-policy bridge, got %d", len(rawCalls))
+	}
+}
+
+func TestArchitecture_AllNativeHeapCallsRouteThroughJossPolicy(t *testing.T) {
+	path := filepath.Join("..", "..", "runtime", "native", "joss_rt.h")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	src := string(raw)
+	for _, macro := range []string{
+		"#define malloc(size)",
+		"#define calloc(count, size)",
+		"#define realloc(ptr, size)",
+		"#define free(ptr)",
+	} {
+		if !strings.Contains(src, macro) {
+			t.Fatalf("native heap operation is not routed through Joss policy: %s", macro)
+		}
+	}
+	for _, file := range []string{
+		"joss_web_rt.c",
+		"joss_db_rt.c",
+		"joss_concurrency_rt.c",
+		"joss_crypto_rt.c",
+		"joss_gui_rt.c",
+	} {
+		modulePath := filepath.Join("..", "..", "runtime", "native", file)
+		moduleRaw, readErr := os.ReadFile(modulePath)
+		if readErr != nil {
+			t.Fatalf("read %s: %v", modulePath, readErr)
+		}
+		if !strings.Contains(string(moduleRaw), "#define JOSS_USE_RAW_POLICY_MACROS 1") {
+			t.Fatalf("%s does not opt into the Joss raw-memory policy", file)
+		}
+	}
+}
+
 // TestArchitecture_RuntimeCMemorySafetyGate analyzes every C11 runtime source
 // file in runtime/native/*.c and *.inc and hard-fails the test suite (blocking
 // CI and builds) if any banned unsafe C function, leaky per-request allocation

@@ -619,6 +619,7 @@ public class Main {
 		bool $afterCreate = Schema::hasTable("items")
 		bool $hasTitle = Schema::hasColumn("items", "title")
 		bool $hasQtyPre = Schema::hasColumn("items", "qty")
+		print("BAD_IDENTIFIER:" . strval(Schema::rename("items", "invalid..name")))
 
 		Schema::table("items", func(Blueprint $table): void {
 			$table->integer("qty")
@@ -655,6 +656,9 @@ public class Main {
 			t.Fatalf("schema_ddl_c11 execution failed: %v\noutput:\n%s", err, string(outBytes))
 		}
 		got := strings.TrimSpace(string(outBytes))
+		if !strings.Contains(got, "BAD_IDENTIFIER:false") {
+			t.Fatalf("invalid identifier was accepted: %s", got)
+		}
 		want := "SCHEMA_DDL:false|true|true|false|true|false|true|true|false"
 		if !strings.Contains(got, want) {
 			t.Fatalf("unexpected Schema DDL output\nwant contains: %s\ngot:\n%s", want, got)
@@ -664,6 +668,9 @@ public class Main {
 		logged := append([]string(nil), (*sqlLog)...)
 		mu.Unlock()
 		joinedSQL := strings.Join(logged, "\n")
+		if strings.Contains(joinedSQL, "invalid..name") {
+			t.Fatal("invalid identifier reached the database")
+		}
 		for _, wantSQL := range []string{
 			"CREATE TABLE IF NOT EXISTS items",
 			"ALTER TABLE items ADD COLUMN qty",

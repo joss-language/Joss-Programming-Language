@@ -1,9 +1,19 @@
 // Standard Library: system-level behavior expressed once in Joss.
 
-public func __joss_host_System_log(mixed $value): void {
+public func __joss_host_System_log(mixed $value = null): void {
     print("[System Log] " . strval($value))
 }
 
 public func __joss_host_System_now(int $days = 0): string {
     return now("Y-m-d H:i:s", $days)
+}
+
+public func __joss_host_System_env(string $key, mixed $defVal = ""): string {
+    string $defStr = ($defVal != null) ? strval($defVal) : ""
+    return env($key, $defStr)
+}
+
+public func __joss_host_System_sleep(int $seconds): int {
+    sleep($seconds)
+    return 1
 }

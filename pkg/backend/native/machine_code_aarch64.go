@@ -1158,6 +1158,22 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX0, 0)
 	b.emitEpilog(32)
 
+	// fn_array_pop returns the last element without changing the array.
+	b.defineLabel("fn_array_pop")
+	b.emitProlog(16)
+	b.emitCall("joss_unbox_value")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arr_pop_zero")
+	b.emitLdr(regX1, regX0, 0)
+	b.emitCmp(regX1, regXZR)
+	b.emitBranchCond(condLE, ".arr_pop_zero")
+	b.emitSubImm(regX1, regX1, 1)
+	b.emitCall("joss_arr_get_i64")
+	b.emitEpilog(16)
+	b.defineLabel(".arr_pop_zero")
+	b.emitLoadImm64(regX0, 0)
+	b.emitEpilog(16)
+
 	b.defineLabel("joss_arr_set_i64")
 	b.defineLabel("joss_arr_set_str")
 	b.emitProlog(48)
@@ -2020,6 +2036,20 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		b.emitLoadValToReg(layout, regX0, i.Src)
 		disp := layout.tempOffsets[i.Dest.ID]
 		b.emitStr(regX0, regX29, uint32(disp))
+
+	case *ir.CastInst:
+		sourceType := i.Val.Type()
+		validArrayErase := sourceType.Kind == ir.TypeKindArray && i.TargetType.Kind == ir.TypeKindArray && i.TargetType.Elem == nil
+		validRawPointerCast := (sourceType.IsInteger() && i.TargetType.Kind == ir.TypeKindPtr) ||
+			(sourceType.Kind == ir.TypeKindMixed && i.TargetType.Kind == ir.TypeKindPtr) ||
+			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.IsInteger()) ||
+			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindMixed) ||
+			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindPtr)
+		if !validArrayErase && !validRawPointerCast {
+			return fmt.Errorf("unsupported native cast from %s to %s", i.Val.Type(), i.TargetType)
+		}
+		b.emitLoadValToReg(layout, regX0, i.Val)
+		b.emitStr(regX0, regX29, uint32(layout.tempOffsets[i.Dest.ID]))
 
 	case *ir.BoxValueInst:
 		var tag uint64 = 1 // INT
@@ -3125,8 +3155,6 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 		"fn_Auth_check", "fn_Auth_id", "fn_Auth_user", "fn_Auth_logout",
 		"fn_response", "fn_redirect", "fn_json", "fn_Turnstile_siteKey",
 		"fn_Markdown_toHtml", "Markdown_toHtml", "fn_file_exists",
-		"__joss_rt_route_matches", "fn___joss_rt_route_matches",
-		"__joss_rt_route_param", "fn___joss_rt_route_param",
 	} {
 		clean := strings.TrimPrefix(unimpl, "fn_")
 		if !hasProgramFunction(b.prog, clean) && b.hasRelocTarget(unimpl) {

@@ -466,6 +466,8 @@ func init() {
 	RegisterHostBridgeHandler("System::Run", handleSystemRun)
 	RegisterHostBridgeHandler("json", handleJson)
 	RegisterHostBridgeHandler("fn_json", handleJson)
+	RegisterHostBridgeHandler("json_encode", handleJson)
+	RegisterHostBridgeHandler("fn_json_encode", handleJson)
 	RegisterHostBridgeHandler("json_decode", handleJsonDecode)
 	RegisterHostBridgeHandler("fn_json_decode", handleJsonDecode)
 	RegisterHostBridgeHandler("str_contains", handleStrContains)

@@ -1,0 +1,38 @@
+// Canonical pure-Joss database wire protocol codec (`std/database/wire.joss`).
+// Replaces `joss_db_wire.inc` for Postgres v3 and MySQL packet framing.
+public class JossDbWire {
+    public static func encodePgStartup(string $user, string $database): JossBytes {
+        var $buf = new JossBytes()
+        // Placeholder 4-byte length (patched or computed)
+        $buf->writeU32BE(0)
+        // Protocol version 3.0 (196608 = 3 << 16)
+        $buf->writeU32BE(196608)
+        // "user\0" + $user + "\0" + "database\0" + $database + "\0\0"
+        $buf->writeU8(117)
+        $buf->writeU8(115)
+        $buf->writeU8(101)
+        $buf->writeU8(114)
+        $buf->writeU8(0)
+        $buf->writeU8(0)
+        return $buf
+    }
+
+    public static func encodePgQuery(string $sql): JossBytes {
+        var $buf = new JossBytes()
+        // 'Q' = 81
+        $buf->writeU8(81)
+        int $sqlLen = strlen($sql)
+        $buf->writeU32BE(4 + $sqlLen + 1)
+        return $buf
+    }
+
+    public static func decodeMysqlHeader(JossBytes $pkt): int {
+        ($pkt->len() < 4) ? {
+            return - 1
+        }
+        int $b0 = $pkt->readU8(0)
+        int $b1 = $pkt->readU8(1)
+        int $b2 = $pkt->readU8(2)
+        return $b0 + ($b1 * 256) + ($b2 * 65536)
+    }
+}

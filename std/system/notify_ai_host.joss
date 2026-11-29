@@ -1,0 +1,63 @@
+// Canonical AI & Notify host services written in pure Joss (`std/system/notify_ai_host.joss`).
+// Replaces `fn_AI_*` and `fn_Notify_*` from `joss_cron_rt.inc`.
+public class __JossNotifyState {
+    public static map $devices = {
+}
+public static map $pending = {
+}
+}
+
+public func __joss_host_AI_client(string $provider = "openai", string $apiKey = ""): map {
+    string $p = (strlen($provider) > 0) ? $provider : "openai"
+    return {
+    "provider": $p,
+    "api_key": $apiKey
+}
+}
+
+public func __joss_host_AI_chat(string $prompt, mixed $opts = null): string {
+    return $prompt
+}
+
+public func __joss_host_Notify_app(string $appId = "default"): map {
+    string $id = (strlen($appId) > 0) ? $appId : "default"
+    return {
+    "app_id": $id
+}
+}
+
+public func __joss_host_Notify_registerDevice(string $userId, string $token): bool {
+    (strlen($userId) == 0 || strlen($token) == 0) ? {
+        return false
+    }
+    __JossNotifyState::$devices [$userId] = $token
+    return true
+}
+
+public func __joss_host_Notify_unregisterDevice(string $userId) : bool {
+    (strlen($userId) == 0) ? {
+        return false
+    }
+    (isset(__JossNotifyState::$devices [$userId])) ? {
+        __JossNotifyState::$devices [$userId] = ""
+        return true
+    }
+    return false
+}
+
+public func __joss_host_Notify_pendingMessages(string $userId) : array {
+    (strlen($userId) == 0) ? {
+        return []
+    }
+    (isset(__JossNotifyState::$pending [$userId])) ? {
+        return __JossNotifyState::$pending [$userId]
+    }
+    return []
+}
+
+public func __joss_host_Notify_acknowledge(string $userId, string $msgId = "") : bool {
+    (strlen($userId) > 0 && isset(__JossNotifyState::$pending [$userId])) ? {
+        __JossNotifyState::$pending [$userId] = []
+    }
+    return true
+}

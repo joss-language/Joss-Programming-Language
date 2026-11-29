@@ -33,12 +33,32 @@ func compileAndRunNativeMemoryProbe(t *testing.T, name, src string) (string, str
 	if prep.HasErrors() {
 		t.Fatalf("analyze errors: %v", prep.Diagnostics)
 	}
-	irProg, err := ir.NewLowerer(prep, nil).LowerProgram(name)
+	reach := analyzer.BuildReachabilityGraph(prep, analyzer.ReachabilityOptions{Entrypoint: name + ".joss"})
+	if !reach.IsFunctionReachable("__joss_gc_should_manage") {
+		t.Fatal("pure-Joss memory policies are not reachable")
+	}
+	irProg, err := ir.NewLowerer(prep, reach).LowerProgram(name)
 	if err != nil {
 		t.Fatalf("lower error: %v", err)
 	}
+	for _, required := range []string{"__joss_gc_should_manage", "__joss_gc_allocate", "__joss_gc_scan_range", "__joss_gc_scan_roots", "__joss_gc_trace", "__joss_gc_sweep"} {
+		if irProg.Functions[required] == nil {
+			var gcUnitDetails []string
+			for _, unit := range prep.Units {
+				if strings.Contains(filepath.ToSlash(unit.Path), "mem/gc.joss") {
+					gcUnitDetails = append(gcUnitDetails, fmt.Sprintf("%s reachable=%v statements=%d", unit.Path, reach.IsFileReachable(unit.Path), len(unit.Program.Statements)))
+					for _, stmt := range unit.Program.Statements {
+						if fn, ok := stmt.(*parser.MethodStatement); ok && fn.Name != nil {
+							gcUnitDetails = append(gcUnitDetails, fn.Name.Value)
+						}
+					}
+				}
+			}
+			t.Fatalf("missing required pure-Joss memory policy %s: %v\nIR:\n%s", required, gcUnitDetails, irProg.Dump())
+		}
+	}
 	if err := ir.NewVerifier().Verify(irProg); err != nil {
-		t.Fatalf("verify error: %v", err)
+		t.Fatalf("verify error: %v\nIR:\n%s", err, irProg.Dump())
 	}
 	outPath := filepath.Join(t.TempDir(), name)
 	if runtime.GOOS == "windows" {
@@ -49,7 +69,7 @@ func compileAndRunNativeMemoryProbe(t *testing.T, name, src string) (string, str
 		Backend:    backend.BackendLLVM,
 		OutputPath: outPath,
 	}); err != nil {
-		t.Fatalf("native build failed: %v", err)
+		t.Fatalf("native build failed: %v\nIR:\n%s", err, irProg.Dump())
 	}
 	cmd := exec.Command(outPath)
 	var stdout, stderr strings.Builder
@@ -144,4 +164,430 @@ runMemoryProbe()
 		t.Fatalf("expected Spanish memory growth warning on stderr, got: %q", stderr)
 	}
 	fmt.Printf("Memory guard verified:\n%s\nExpected alert sample:\n%s\n", strings.TrimSpace(stdout), strings.TrimSpace(stderr))
+}
+
+func TestNative_MemoryRegionExplicitAndOwnership(t *testing.T) {
+	src := `
+public func runRegionProbe(): void {
+	explicit u8 $tag = 65
+	own<int> $owner = 42
+	int $moved = move $owner
+	int $sz = sizeof(explicit u8)
+	int $i = 0
+	while ($i < 1000) {
+		region $arena(4096) {
+			int $x = $i + 1
+			($x == 0) ? {
+				print("FAIL_REGION")
+			}
+		}
+		$i = $i + 1
+	}
+	print($tag)
+	print($moved)
+	print($sz)
+	print("REGION_OK")
+}
+runRegionProbe()
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "region_ownership", src)
+	if !strings.Contains(stdout, "65") || !strings.Contains(stdout, "42") || !strings.Contains(stdout, "REGION_OK") {
+		t.Fatalf("expected 65, 42, REGION_OK, got stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_PureJossOSMemory(t *testing.T) {
+	src := `
+public func runOSMemProbe(): void {
+	int $buf = JossOS::allocRaw(1024)
+	JossOS::freeRaw($buf)
+	print("OS_FFI_OK")
+}
+runOSMemProbe()
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "os_ffi_mem", src)
+	if !strings.Contains(stdout, "OS_FFI_OK") {
+		t.Fatalf("expected OS_FFI_OK, got stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_UnsafeRawPointerLoadStore(t *testing.T) {
+	src := `
+public func runPointerProbe(): void {
+	int $address = JossOS::allocRaw(16)
+	unsafe {
+		explicit *int $word = $address;
+		(*$word) = 123456789
+		int $loaded = *$word
+		($loaded == 123456789) ? {
+			print("RAW_POINTER_OK")
+		} : {
+			print("FAIL_RAW_POINTER")
+		}
+	}
+	JossOS::freeRaw($address)
+}
+runPointerProbe()
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "unsafe_raw_pointer", src)
+	if strings.Contains(stdout, "FAIL_") || !strings.Contains(stdout, "RAW_POINTER_OK") {
+		t.Fatalf("expected RAW_POINTER_OK, got stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_PureJossRuntimeArenaABI(t *testing.T) {
+	src := `
+public func runRuntimeArenaProbe(): void {
+	int $arena = __joss_arena_create(4096)
+	int $first = __joss_arena_alloc($arena, 128)
+	int $large = __joss_arena_alloc($arena, 20000)
+	int $used = __joss_arena_bytes_used($arena)
+	int $shrunk = __joss_arena_reset($arena)
+	int $after = __joss_arena_bytes_used($arena)
+	int $reused = __joss_arena_alloc($arena, 128)
+	(($arena != 0) && ($first != 0) && ($large != 0) && ($used >= 20128) && ($shrunk == 1) && ($after == 0) && ($reused != 0)) ? {
+		print("RUNTIME_ARENA_ABI_OK")
+	} : {
+		print("FAIL_RUNTIME_ARENA_ABI")
+	}
+	__joss_arena_destroy($arena)
+}
+runRuntimeArenaProbe()
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "pure_joss_runtime_arena_abi", src)
+	if strings.Contains(stdout, "FAIL_") || !strings.Contains(stdout, "RUNTIME_ARENA_ABI_OK") {
+		t.Fatalf("expected RUNTIME_ARENA_ABI_OK, got stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_PureJossByteBuffer(t *testing.T) {
+	src := `
+public func runBufferProbe(): void {
+	var $buf = new JossBuffer(16)
+	$buf->ensure(100)
+	int $c = $buf->cap()
+	$buf->free()
+	print($c)
+	print("BUFFER_OK")
+}
+runBufferProbe()
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "pure_joss_buffer", src)
+	if !strings.Contains(stdout, "128") || !strings.Contains(stdout, "BUFFER_OK") {
+		t.Fatalf("expected 128 and BUFFER_OK, got stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_PureJossCollectionsAndArena(t *testing.T) {
+	src := `
+public func runCollProbe(): void {
+	var $arena = new JossRawArena(4096)
+	int $p1 = $arena->alloc(24)
+	int $p2 = $arena->alloc(32)
+	$arena->reset()
+	$arena->free()
+
+	var $vec = new JossRawVec(4)
+	$vec->reserve(32)
+	int $vc = $vec->cap
+	$vec->free()
+
+	(($p1 != 0) && ($p2 > $p1) && ($vc >= 32)) ? {
+		print("COLL_ARENA_OK")
+	}
+}
+runCollProbe()
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "pure_joss_collections", src)
+	if !strings.Contains(stdout, "COLL_ARENA_OK") {
+		t.Fatalf("expected COLL_ARENA_OK, got stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_PureJossMultiChunkArenaLifecycle(t *testing.T) {
+	src := `
+public func runArenaLifecycleProbe(): void {
+	var $arena = new JossArena(4096)
+	int $first = $arena->alloc(128)
+	int $large = $arena->alloc(5000)
+	int $beforeReset = $arena->used
+	$arena->reset()
+	int $afterReset = $arena->used
+	int $reused = $arena->alloc(128)
+	(($first != 0) && ($large != 0) && ($large != $first) && ($beforeReset >= 5128) && ($afterReset == 0) && ($reused == $first)) ? {
+		print("JOSS_ARENA_LIFECYCLE_OK")
+	} : {
+		print("FAIL_JOSS_ARENA_LIFECYCLE")
+	}
+	$arena->destroy()
+}
+runArenaLifecycleProbe()
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "pure_joss_arena_lifecycle", src)
+	if strings.Contains(stdout, "FAIL_") || !strings.Contains(stdout, "JOSS_ARENA_LIFECYCLE_OK") {
+		t.Fatalf("expected JOSS_ARENA_LIFECYCLE_OK, got stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_PureJossGarbageCollector(t *testing.T) {
+	src := `
+public func runGCProbe(): void {
+	var $gc = new JossGC()
+	int $i = 0
+	while ($i < 200) {
+		int $p = $gc->alloc(64)
+		($i < 10) ? {
+			$gc->addRoot($p)
+		}
+		$i = $i + 1
+	}
+	int $freed = $gc->collect()
+	int $live = $gc->liveCount()
+	$gc->freeAll()
+	print($freed)
+	print($live)
+	print("PURE_GC_OK")
+}
+runGCProbe()
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "pure_joss_gc", src)
+	if !strings.Contains(stdout, "190") || !strings.Contains(stdout, "10") || !strings.Contains(stdout, "PURE_GC_OK") {
+		t.Fatalf("expected 190, 10, PURE_GC_OK, got stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_RuntimeGCCollectsUnreachableCycleThroughJossTrace(t *testing.T) {
+	src := `
+public func makeUnreachableCycle(): void {
+	array<mixed> $left = []
+	array<mixed> $right = []
+	array_push($left, $right)
+	array_push($right, $left)
+}
+
+public func clobberStack(): int {
+	int $sum = 0
+	int $i = 0
+	while ($i < 2048) {
+		$sum = $sum + $i
+		$i = $i + 1
+	}
+	return $sum
+}
+
+public func runCycleProbe(): void {
+	int $i = 0
+	while ($i < 1000) {
+		makeUnreachableCycle()
+		$i = $i + 1
+	}
+	clobberStack()
+	int $freed = Memory::gcCollect()
+	($freed >= 100) ? {
+		print("JOSS_TRACE_CYCLE_OK")
+	} : {
+		print("FAIL_JOSS_TRACE_CYCLE")
+	}
+}
+runCycleProbe()
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "joss_trace_cycle", src)
+	if strings.Contains(stdout, "FAIL_") || !strings.Contains(stdout, "JOSS_TRACE_CYCLE_OK") {
+		t.Fatalf("expected JOSS_TRACE_CYCLE_OK, got stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_RuntimeGCPreservesRegisteredStaticRootsThroughJossScanner(t *testing.T) {
+	src := `
+public class RootHolder {
+	public static array<mixed> $items = []
+
+	public static func seed(): void {
+		array<mixed> $child = [98765]
+		array_push(RootHolder::$items, $child)
+	}
+
+	public static func valid(): bool {
+		return (count(RootHolder::$items) == 1) && (RootHolder::$items[0][0] == 98765)
+	}
+}
+
+public func makeRootNoise(): void {
+	int $i = 0
+	while ($i < 500) {
+		array<mixed> $left = []
+		array<mixed> $right = []
+		array_push($left, $right)
+		array_push($right, $left)
+		$i = $i + 1
+	}
+}
+
+RootHolder::seed()
+makeRootNoise()
+Memory::gcCollect()
+(RootHolder::valid()) ? {
+	print("JOSS_STATIC_ROOT_OK")
+} : {
+	print("FAIL_JOSS_STATIC_ROOT")
+}
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "joss_static_root", src)
+	if strings.Contains(stdout, "FAIL_") || !strings.Contains(stdout, "JOSS_STATIC_ROOT_OK") {
+		t.Fatalf("expected JOSS_STATIC_ROOT_OK, got stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_PureJossBytes(t *testing.T) {
+	src := `
+public func runBytesProbe(): void {
+	var $buf = new JossBytes()
+	$buf->writeU16BE(4660)
+	$buf->writeU32LE(305419896)
+	int $be = $buf->readU16BE(0)
+	int $le = $buf->readU32LE(2)
+	int $idx = $buf->indexOfByte(52)
+	var $sub = $buf->slice(2, 2)
+	print($be)
+	print($le)
+	print($idx)
+	print($sub->len())
+	print("PURE_BYTES_OK")
+}
+runBytesProbe()
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "pure_joss_bytes", src)
+	if !strings.Contains(stdout, "4660") || !strings.Contains(stdout, "305419896") || !strings.Contains(stdout, "1") || !strings.Contains(stdout, "2") || !strings.Contains(stdout, "PURE_BYTES_OK") {
+		t.Fatalf("expected 4660, 305419896, 1, 2, PURE_BYTES_OK, got stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_DeferLIFO(t *testing.T) {
+	src := `
+public func logStep(string $s): void {
+	print($s)
+}
+public func runDeferProbe(): void {
+	defer logStep("DEFER_1")
+	defer logStep("DEFER_2")
+	print("BODY")
+}
+runDeferProbe()
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "defer_lifo", src)
+	iBody := strings.Index(stdout, "BODY")
+	i2 := strings.Index(stdout, "DEFER_2")
+	i1 := strings.Index(stdout, "DEFER_1")
+	if iBody < 0 || i2 < 0 || i1 < 0 || !(iBody < i2 && i2 < i1) {
+		t.Fatalf("expected BODY -> DEFER_2 -> DEFER_1, got stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_PureJossStringBuilderAndDbWire(t *testing.T) {
+	src := `
+public func runWireProbe(): void {
+	var $sb = new JossStringBuilder()
+	$sb->append("SELECT ")
+	$sb->append("1")
+	print($sb->toString())
+	var $pkt = JossDbWire::encodePgQuery("SELECT 1")
+	print($pkt->readU8(0))
+	print($pkt->readU32BE(1))
+	print("WIRE_OK")
+}
+runWireProbe()
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "pure_joss_wire", src)
+	if !strings.Contains(stdout, "SELECT 1") || !strings.Contains(stdout, "81") || !strings.Contains(stdout, "13") || !strings.Contains(stdout, "WIRE_OK") {
+		t.Fatalf("expected SELECT 1, 81, 13, WIRE_OK, got stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_PureJossWebBuiltinsAndConsole(t *testing.T) {
+	src := `
+public func runWebBuiltinsProbe(): void {
+	print(html_escape("<b>\"a&b\"</b>"))
+	print(rawurlencode("hello world/a+b"))
+	print(rawurlencode("café/🍓"))
+	mixed $urlText = "mañana +"
+	print(urlencode($urlText))
+	print(urldecode("hello+world%2Fa%2Bb"))
+	print(rawurldecode("caf%C3%A9%2F%F0%9F%8D%93"))
+	print(urldecode("mañana+%2B"))
+	print(chr(65))
+	print(trim("  hi  "))
+	mixed $trimmed = "\x0b\x0ccaso\x0c\x0b"
+	print("[" . trim($trimmed) . "]")
+	print("[" . trim("|| café ||", "|") . "]")
+	print(strtolower("AbC"))
+	print(strtoupper("xYz"))
+	mixed $mixedCase = "MiXeD"
+	print(strtolower($mixedCase))
+	print(strtoupper($mixedCase))
+	print(Console::green("OK"))
+	print(is_numeric(" -1.25E+3 ") ? "EXP_OK" : "EXP_FAIL")
+	print(is_numeric("1e-") ? "EXP_FAIL" : "INVALID_OK")
+	print("BUILTINS_OK")
+}
+runWebBuiltinsProbe()
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "pure_joss_web_builtins", src)
+	if !strings.Contains(stdout, "&lt;b&gt;&quot;a&amp;b&quot;&lt;/b&gt;") ||
+		!strings.Contains(stdout, "hello%20world%2Fa%2Bb") ||
+		!strings.Contains(stdout, "caf%C3%A9%2F%F0%9F%8D%93") ||
+		!strings.Contains(stdout, "ma%C3%B1ana%20%2B") ||
+		!strings.Contains(stdout, "hello world/a+b") ||
+		!strings.Contains(stdout, "café/🍓") ||
+		!strings.Contains(stdout, "mañana +") ||
+		!strings.Contains(stdout, "A") ||
+		!strings.Contains(stdout, "hi") ||
+		!strings.Contains(stdout, "[caso]") ||
+		!strings.Contains(stdout, "[ café ]") ||
+		!strings.Contains(stdout, "abc") ||
+		!strings.Contains(stdout, "XYZ") ||
+		!strings.Contains(stdout, "mixed") ||
+		!strings.Contains(stdout, "MIXED") ||
+		!strings.Contains(stdout, "\x1b[32mOK\x1b[0m") ||
+		!strings.Contains(stdout, "EXP_OK") || !strings.Contains(stdout, "INVALID_OK") ||
+		!strings.Contains(stdout, "BUILTINS_OK") {
+		t.Fatalf("unexpected web builtins/console output: stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_CollectionLengthAndAppendAliases(t *testing.T) {
+	source := `
+array<int> $numbers = [10];
+$numbers = append($numbers, 20);
+array $values = ["one"];
+$values = append($values, 2);
+mixed $bag = {"first": 1, "second": 2};
+int $sum = 0;
+foreach ($numbers as $item) {
+	$sum = $sum + $item;
+}
+print(len($numbers));
+print(len($values));
+print(len($bag));
+print($sum);
+print($values[1]);
+array<string> $words = ["first", "last"];
+print(end($words));
+print(len($words));
+print(end($values));
+print(end([]) == null ? "empty" : "unexpected");
+print(in_array("last", $words) ? "text" : "missing");
+print(in_array(20, $numbers) ? "int" : "missing");
+print(in_array("2", $values) ? "mixed" : "missing");
+mixed $wrapped = $words;
+print(in_array("first", $wrapped) ? "wrapped" : "missing");
+print(in_array("absent", $wrapped) ? "unexpected" : "absent");
+array<float> $fractions = [1.25, 2.5];
+print(in_array(2.5, $fractions) ? "float" : "missing");
+array<bool> $flags = [true, false];
+print(in_array(true, $flags) ? "bool" : "missing");
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "collection_aliases", source)
+	if got := strings.Fields(stdout); strings.Join(got, " ") != "2 2 2 30 2 last 2 2 empty text int mixed wrapped absent float bool" || stderr != "" {
+		t.Fatalf("collection aliases output=%q stderr=%q", stdout, stderr)
+	}
 }

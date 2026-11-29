@@ -4,6 +4,93 @@ import (
 	"testing"
 )
 
+func TestOptimizerPreservesExternalPointerStoresAndLoads(t *testing.T) {
+	prog := NewProgram("raw_pointer_effects")
+	fn := NewFunction("main", TypeI64)
+	address := fn.AddParam("address", TypeI64)
+	raw := fn.NewTemp(PtrType(TypeI64), "raw")
+	fn.EntryBlock.AddInstruction(&CastInst{Dest: raw, Val: address, TargetType: PtrType(TypeI64)})
+	fn.EntryBlock.AddInstruction(&StoreInst{Val: NewConstInt(42, TypeI64), Ptr: raw})
+	loaded := fn.NewTemp(TypeI64, "loaded")
+	fn.EntryBlock.AddInstruction(&LoadInst{Dest: loaded, Ptr: raw})
+	fn.EntryBlock.SetTerminator(&ReturnTerminator{Val: loaded})
+	prog.AddFunction(fn)
+
+	OptimizeProgram(prog)
+
+	var haveStore, haveLoad bool
+	for _, inst := range fn.EntryBlock.Instructions {
+		switch i := inst.(type) {
+		case *StoreInst:
+			haveStore = i.Ptr == raw
+		case *LoadInst:
+			haveLoad = i.Ptr == raw
+		}
+	}
+	if !haveStore || !haveLoad {
+		t.Fatalf("external pointer effects were optimized away:\n%s", prog.Dump())
+	}
+	if err := NewVerifier().Verify(prog); err != nil {
+		t.Fatalf("optimized raw-pointer IR is invalid: %v\n%s", err, prog.Dump())
+	}
+}
+
+func TestEliminateDeadFunctionsPreservesPureJossMemoryCallbacks(t *testing.T) {
+	prog := NewProgram("memory_callbacks")
+	mainFn := NewFunction("main", TypeI64)
+	mainFn.EntryBlock.SetTerminator(&ReturnTerminator{Val: NewConstInt(0, TypeI64)})
+	prog.AddFunction(mainFn)
+
+	for _, name := range []string{
+		"__joss_gc_should_manage",
+		"__joss_gc_allocate",
+		"__joss_gc_scan_range",
+		"__joss_gc_scan_roots",
+		"__joss_gc_trace",
+		"__joss_gc_sweep",
+		"__joss_arena_create",
+		"__joss_arena_destroy",
+		"__joss_owned_scope_create",
+		"__joss_owned_scope_destroy",
+		"__joss_buffer_create",
+		"__joss_buffer_grow",
+		"__joss_buffer_destroy",
+		"__joss_raw_allocate",
+		"__joss_raw_resize",
+		"__joss_raw_reallocate",
+		"__joss_raw_release",
+	} {
+		fn := NewFunction(name, TypeI64)
+		fn.EntryBlock.SetTerminator(&ReturnTerminator{Val: NewConstInt(0, TypeI64)})
+		prog.AddFunction(fn)
+	}
+
+	EliminateDeadFunctions(prog)
+	for _, name := range []string{
+		"__joss_gc_should_manage",
+		"__joss_gc_allocate",
+		"__joss_gc_scan_range",
+		"__joss_gc_scan_roots",
+		"__joss_gc_trace",
+		"__joss_gc_sweep",
+		"__joss_arena_create",
+		"__joss_arena_destroy",
+		"__joss_owned_scope_create",
+		"__joss_owned_scope_destroy",
+		"__joss_buffer_create",
+		"__joss_buffer_grow",
+		"__joss_buffer_destroy",
+		"__joss_raw_allocate",
+		"__joss_raw_resize",
+		"__joss_raw_reallocate",
+		"__joss_raw_release",
+	} {
+		if prog.Functions[name] == nil {
+			t.Fatalf("optimizer removed callback-only memory function %s", name)
+		}
+	}
+}
+
 func TestHoistLoopInvariantLoads(t *testing.T) {
 	fn := NewFunction("test_loop", TypeI64)
 	p0 := fn.AddParam("high", TypeI64)

@@ -1,0 +1,157 @@
+// Canonical HTTP Response helper methods written in pure Joss (`std/http/response_host.joss`).
+// Replaces `fn_Response_json`, `fn_Response_error`, and `fn_Response_stream` from `joss_services_rt.inc`.
+public func __joss_host_Response_json(mixed $data, int $status = 200): WebResponse {
+    return json($data, $status)
+}
+
+public func __joss_host_Response_error(mixed $msg, int $status = 500): WebResponse {
+    string $m = ($msg == null) ? "" : strval($msg)
+    (strlen($m) == 0) ? {
+        $m = "Internal Server Error"
+    }
+    int $st = ($status >= 100 && $status <= 599) ? $status : 500
+    return Response::raw($m, $st, "text/plain; charset=utf-8")
+}
+
+public func __joss_host_Response_stream(mixed $body, mixed $contentType = "text/plain; charset=utf-8") : WebResponse {
+    string $ct = ($contentType == null) ? "text/plain; charset=utf-8" : strval($contentType)
+    return Response::raw($body, 200, $ct)
+}
+
+public func __joss_host_Response_redirect(mixed $url, int $status = 302): WebResponse {
+    return redirect($url, $status)
+}
+
+public func __joss_host_Response_back(): WebResponse {
+    map $headers = Request::input("_headers", {
+})
+return redirect($headers ["referer"] ?? "/", 302)
+}
+
+public func __joss_builtin_back(): mixed {
+    return __joss_host_Response_back()
+}
+
+public func __joss_builtin_redirect(mixed $url, mixed $status = 302): string {
+    return __joss_http_redirect(($url == null) ? "" : strval($url), intval($status))
+}
+
+public func __joss_http_redirect(string $location, int $code): string {
+    (strlen($location) == 0) ? {
+        $location = "/"
+    }
+    ($code < 300 || $code > 399) ? {
+        $code = 302
+    }
+    return "HTTP/1.1 " . $code . " Found\r\nLocation: " . $location . "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+}
+
+public func __joss_host_Response_download(mixed $path, mixed $filename = "") : WebResponse {
+    string $name = ($filename == null) ? "" : strval($filename)
+    (strlen($name) == 0) ? {
+        $name = "download.bin"
+    }
+    mixed $content = file_get_contents(($path == null) ? "" : strval($path))
+    return Response::raw($content, 200, {
+    "Content-Type" : "application/octet-stream",
+    "Content-Disposition" : "attachment; filename=\"" . $name . "\""
+})
+}
+
+private func __joss_http_raw(mixed $body, mixed $status, mixed $contentType): string {
+    int $code = intval($status)
+    ($code < 100 || $code > 599) ? {
+        $code = 200
+    }
+    string $head = "HTTP/1.1 " . $code . " OK\r\n"
+    bool $hasType = false
+    (is_map($contentType)) ? {
+        foreach ($contentType as $key => $value) {
+            string $name = strval($key)
+            ($name != "" && $value != null) ? {
+                $head = $head . $name . ": " . strval($value) . "\r\n"
+                (strtolower($name) == "content-type") ? {
+                    $hasType = true
+                }
+            }
+        }
+    } : {
+        string $type = ($contentType == null) ? "" : strval($contentType)
+        ($type != "") ? {
+            $head = $head . "Content-Type: " . $type . "\r\n"
+            $hasType = true
+        }
+    }
+    (!$hasType) ? {
+        $head = $head . "Content-Type: text/plain; charset=utf-8\r\n"
+    }
+    int $size = __joss_binary_length($body)
+    ($size >= 0) ? {
+        $head = $head . "Content-Length: " . $size . "\r\n"
+    }
+    string $text = ($body == null) ? "" : strval($body)
+    return $head . "Connection: close\r\n\r\n" . $text
+}
+
+public func __joss_host_Response_raw(mixed $body, mixed $status = 200, mixed $contentType = "text/html; charset=utf-8") : WebResponse {
+    mixed $message = __joss_http_raw($body, $status, $contentType)
+    return $message
+}
+
+public func __joss_builtin_response(mixed $body, mixed $status = 200, mixed $contentType = "", mixed $headers = null) : string {
+    bool $binary = __joss_binary_length($body) >= 0
+    string $text = ($body == null) ? "" : strval($body)
+    (!$binary && str_starts_with($text, "HTTP/1.1 ")) ? {
+        return $text
+    }
+    string $type = ($contentType == null) ? "" : strval($contentType)
+    ($type == "") ? {
+        $type = ($binary) ? "application/octet-stream" : "text/html; charset=utf-8"
+    }
+    (is_map($headers)) ? {
+        map $merged = {
+    }
+    bool $hasType = false
+    foreach ($headers as $key => $value) {
+        string $name = strval($key)
+        $merged [$name] = $value
+        (strtolower($name) == "content-type" && $value != null) ? {
+            $hasType = true
+        }
+    }
+    (!$hasType) ? {
+        $merged ["Content-Type"] = $type
+    }
+    return __joss_http_raw($body, $status, $merged)
+}
+return __joss_http_raw($body, $status, $type)
+}
+
+public func __joss_host_WebResponse_withCookie(mixed $response, mixed $key, mixed $value) : string {
+    string $text = ($response == null) ? "" : strval($response)
+    ($response == null || $key == null) ? {
+        return $text
+    }
+    string $name = strval($key)
+    string $cookie = ($value == null) ? "" : strval($value)
+    int $ttl = 0
+    ($cookie != "") ? {
+        $ttl = intval(env("JWT_TTL_SECONDS", env("SESSION_TTL_SECONDS", "2592000")))
+        ($ttl <= 0) ? {
+            $ttl = 2592000
+        }
+    }
+    string $header = "Set-Cookie: " . $name . "=" . $cookie . "; Path=/; HttpOnly; SameSite=Lax; Max-Age=" . $ttl
+    (strtolower(env("APP_ENV", "")) == "production" || strtolower(env("SESSION_SECURE", "")) == "true") ? {
+        $header = $header . "; Secure"
+    }
+    return __joss_http_append_header($text, $header)
+}
+
+public func __joss_host_WebResponse_with(mixed $response, mixed $key, mixed $value) : string {
+    string $name = ($key == null) ? "" : strval($key)
+    ($name != "") ? {
+        __joss_flash_put($name, ($value == null) ? "" : strval($value))
+    }
+    return($response == null) ? "" : strval($response)
+}

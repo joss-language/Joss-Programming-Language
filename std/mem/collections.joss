@@ -1,0 +1,85 @@
+// Canonical pure-Joss low-level collections, bump-pointer Arena, and GC stats
+// (`std/mem/collections.joss`) backed directly by `JossOS::allocRaw`/`freeRaw`.
+public class JossRawArena {
+    public int $base = 0
+    public int $cap = 0
+    public int $used = 0
+    public int $resets = 0
+
+    public func Init(int $capacity = 65536): void {
+        int $c = ($capacity > 0) ? $capacity : 65536
+        $this->base = JossOS::allocRaw($c)
+        $this->cap = ($this->base != 0) ? $c : 0
+        $this->used = 0
+        $this->resets = 0
+    }
+
+    public func alloc(int $bytes): int {
+        int $aligned = intval(($bytes + 15) / 16) * 16
+        ($aligned <= 0) ? {
+            $aligned = 16
+        }
+        ($this->used + $aligned > $this->cap) ? {
+            return 0
+        }
+        int $ptr = $this->base + $this->used
+        $this->used = $this->used + $aligned
+        return $ptr
+    }
+
+    public func reset() : void {
+        $this->used = 0
+        $this->resets = $this->resets + 1
+    }
+
+    public func free() : void {
+        ($this->base != 0) ? {
+            JossOS::freeRaw($this->base)
+            $this->base = 0
+        }
+        $this->cap = 0
+        $this->used = 0
+    }
+}
+
+public class JossRawVec {
+    public int $ptr = 0
+    public int $len = 0
+    public int $cap = 0
+
+    public func Init(int $initialCap = 8) : void {
+        int $c = ($initialCap > 0) ? $initialCap : 8
+        $this->ptr = JossOS::allocRaw($c * 8)
+        $this->cap = ($this->ptr != 0) ? $c : 0
+        $this->len = 0
+    }
+
+    public func reserve(int $minCap): bool {
+        ($minCap <= $this->cap) ? {
+            return true
+        }
+        int $newCap = ($this->cap > 0) ? ($this->cap * 2) : 8
+        while ($newCap < $minCap) {
+            $newCap = $newCap * 2
+        }
+        int $newPtr = JossOS::allocRaw($newCap * 8)
+        ($newPtr == 0) ? {
+            return false
+        }
+        ($this->ptr != 0) ? {
+            JossOS::freeRaw($this->ptr)
+        }
+        $this->ptr = $newPtr
+        $this->cap = $newCap
+        return true
+    }
+
+    public func free() : void {
+        ($this->ptr != 0) ? {
+            JossOS::freeRaw($this->ptr)
+            $this->ptr = 0
+        }
+        $this->cap = 0
+        $this->len = 0
+    }
+}

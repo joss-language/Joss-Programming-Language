@@ -528,3 +528,38 @@ echo "S=" . ($r["status"] ?? 0) . ",OK=" . ($r["ok"] ?? false) . ",RAWBOOL=" . t
 		t.Fatalf("unexpected output: got %q, want %q", got, want)
 	}
 }
+
+func TestNative_HTTPJSONUsesJossOwner(t *testing.T) {
+	type request struct {
+		method, contentType, accept, body string
+	}
+	requests := make(chan request, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "read failed", http.StatusBadRequest)
+			return
+		}
+		requests <- request{r.Method, r.Header.Get("Content-Type"), r.Header.Get("Accept"), string(body)}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"result":"decoded"}`)
+	}))
+	defer server.Close()
+	source := fmt.Sprintf(`
+mixed $result = Http::json("", %q, {"message": "hello"}, {"accept": "application/vnd.test+json"});
+print($result["result"]);
+`, server.URL)
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "http_json_owner", source)
+	if strings.TrimSpace(stdout) != "decoded" || stderr != "" {
+		t.Fatalf("Http::json output=%q stderr=%q", stdout, stderr)
+	}
+	select {
+	case got := <-requests:
+		want := request{"POST", "application/json", "application/vnd.test+json", `{"message":"hello"}`}
+		if got != want {
+			t.Fatalf("request=%+v, want %+v", got, want)
+		}
+	default:
+		t.Fatal("Http::json sent no request")
+	}
+}

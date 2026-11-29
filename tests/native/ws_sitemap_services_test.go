@@ -358,7 +358,7 @@ public class Main {
 			}
 		}
 		string $portStr = env("PORT", "8080")
-		var $server = Socket::listen("0.0.0.0", $portStr)
+		var $server = Socket::listen("127.0.0.1", $portStr)
 		guard ($server != null) : {
 			return
 		}
@@ -449,6 +449,7 @@ public class Main {
 
 		Cron::schedule("* * * * *", func() {
 			$cronState["matched"] = intval($cronState["matched"]) + 1
+			print(__joss_arena_is_active() ? "CRON_ARENA_ACTIVE" : "CRON_ARENA_MISSING")
 			print("CRON_MATCHED:" . $label)
 		})
 		Cron::schedule("0 0 1 1 *", func() {
@@ -477,6 +478,9 @@ public class Main {
 		}
 		if !strings.Contains(got, "CRON_MATCHED:MINUTE_JOB") {
 			t.Fatalf("expected matching cron closure to execute in output:\n%s", got)
+		}
+		if !strings.Contains(got, "CRON_ARENA_ACTIVE") || strings.Contains(got, "CRON_ARENA_MISSING") {
+			t.Fatalf("scheduled job ran without its Joss-managed arena: %s", got)
 		}
 		now := time.Now()
 		isJan1Midnight := now.Month() == time.January && now.Day() == 1 && now.Hour() == 0 && now.Minute() == 0

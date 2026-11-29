@@ -12,53 +12,84 @@ func (l *Lowerer) lowerJossHostServiceCalls() {
 		for _, block := range blocks {
 			instructions := make([]Instruction, 0, len(block.Instructions))
 			for _, instruction := range block.Instructions {
-				if call, ok := instruction.(*CallRuntimeInst); ok {
-					owner := "__joss_host_" + call.Func
-					if ownerFn := l.prog.Functions[owner]; ownerFn != nil {
-						hostCall := &CallHostServiceInst{Dest: call.Dest, Args: call.Args}
-						if args, matches := hostServiceOwnerArguments(ownerFn, hostCall); matches {
-							instructions = append(instructions, &CallInst{
-								Dest: call.Dest, Callee: owner, Args: args,
-							})
-							continue
+				var owner *Function
+				var ownerCall CallHostServiceInst
+				var classMethod string
+				switch call := instruction.(type) {
+				case *CallInst:
+					if (call.Callee == "withCookie" || call.Callee == "WebResponse_withCookie") && l.prog.Functions[call.Callee] == nil {
+						owner = l.prog.Functions["__joss_host_WebResponse_withCookie"]
+						ownerCall = CallHostServiceInst{Dest: call.Dest, Args: call.Args}
+					}
+					if (call.Callee == "with" || call.Callee == "WebResponse_with") && l.prog.Functions[call.Callee] == nil {
+						owner = l.prog.Functions["__joss_host_WebResponse_with"]
+						ownerCall = CallHostServiceInst{Dest: call.Dest, Args: call.Args}
+					}
+				case *CallRuntimeInst:
+					owner = l.prog.Functions["__joss_host_"+call.Func]
+					ownerCall = CallHostServiceInst{Dest: call.Dest, Args: call.Args}
+				case *CallBuiltinInst:
+					switch call.BuiltinID {
+					case "len":
+						call.BuiltinID = "count"
+					case "append":
+						call.BuiltinID = "array_push"
+					case "end":
+						call.BuiltinID = "array_pop"
+					}
+					if call.BuiltinID == "__joss_http_check_middleware" {
+						// Provide the native helper with a compiler-owned callback.
+						// Source arguments cannot supply the function address.
+						null := NewConstNull(PtrType(TypeVoid))
+						args := []Value{null, null, null, null}
+						if len(call.Args) >= 3 {
+							copy(args[:3], call.Args[:3])
+							if l.prog.Functions["__joss_http_redirect"] != nil {
+								args[3] = NewConstFnPtr("__joss_http_redirect", PtrType(TypeVoid))
+							}
+						}
+						call.Args = args
+					}
+					owner = l.prog.Functions["__joss_builtin_"+call.BuiltinID]
+					if call.BuiltinID == "in_array" && len(call.Args) == 2 {
+						array := call.Args[1].Type()
+						if array.Kind == TypeKindArray && array.Elem != nil {
+							var typedOwner string
+							switch array.Elem.Kind {
+							case TypeKindBool:
+								typedOwner = "__joss_in_array_bool"
+							case TypeKindF64:
+								typedOwner = "__joss_in_array_float"
+							}
+							if typed := l.prog.Functions[typedOwner]; typed != nil {
+								owner = typed
+							}
 						}
 					}
-				}
-				if builtin, ok := instruction.(*CallBuiltinInst); ok && builtin.BuiltinID == "json_decode" {
-					owner := l.prog.Functions["__joss_builtin_json_decode"]
-					if owner != nil && len(builtin.Args) == len(owner.Params) &&
-						builtin.Dest != nil && owner.ReturnType.Equal(builtin.Dest.Type()) &&
-						len(builtin.Args) == 1 && hostServiceArgumentMatches(owner.Params[0].Type(), builtin.Args[0].Type()) {
-						instructions = append(instructions, &CallInst{
-							Dest: builtin.Dest, Callee: owner.Name, Args: builtin.Args,
-						})
-						continue
+					ownerCall = CallHostServiceInst{Dest: call.Dest, Args: call.Args}
+				case *CallHostServiceInst:
+					if call.ClassName == "Cron" && call.MethodName == "schedule" && len(call.Args) >= 2 {
+						var runner Value = NewConstNull(PtrType(TypeVoid))
+						if l.prog.Functions["__joss_cron_run_scoped"] != nil {
+							runner = NewConstFnPtr("__joss_cron_run_scoped", PtrType(TypeVoid))
+						}
+						call.Args = []Value{call.Args[0], call.Args[1], runner}
+					}
+					classMethod = call.ClassName + "_" + call.MethodName
+					owner = l.prog.Functions["__joss_host_"+classMethod]
+					ownerCall = *call
+					if call.ClassName == "Request" {
+						// The Joss facade reads the same request context directly.
+						ownerCall.Recv = nil
 					}
 				}
-				if call, ok := instruction.(*CallHostServiceInst); ok {
-					owner := "__joss_host_" + call.ClassName + "_" + call.MethodName
-					ownerCall := call
-					if call.ClassName == "Request" && call.Recv != nil {
-						// Request is a request-scoped facade. Its object receiver is
-						// compatibility syntax; canonical Joss owners read the same
-						// request context through Request::input.
-						copy := *call
-						copy.Recv = nil
-						ownerCall = &copy
-					}
-					if fn := l.prog.Functions[owner]; hostServiceOwnerMatches(fn, ownerCall) {
-						args, _ := hostServiceOwnerArguments(fn, ownerCall)
-						instructions = append(instructions, &CallInst{
-							Dest: call.Dest, Callee: owner, Args: args,
-						})
-						continue
-					}
-					classMethod := call.ClassName + "_" + call.MethodName
-					if fn := l.prog.Functions[classMethod]; hostServiceOwnerMatches(fn, ownerCall) {
-						args, _ := hostServiceOwnerArguments(fn, ownerCall)
-						instructions = append(instructions, &CallInst{
-							Dest: call.Dest, Callee: classMethod, Args: args,
-						})
+				if replacement, ok := hostServiceOwnerCall(fn, owner, &ownerCall); ok {
+					instructions = append(instructions, replacement...)
+					continue
+				}
+				if method := l.prog.Functions[classMethod]; method != nil {
+					if args, ok := hostServiceOwnerArguments(method, &ownerCall); ok {
+						instructions = append(instructions, &CallInst{Dest: ownerCall.Dest, Callee: classMethod, Args: args})
 						continue
 					}
 				}
@@ -119,4 +150,77 @@ func hostServiceOwnerArguments(owner *Function, call *CallHostServiceInst) ([]Va
 
 func hostServiceArgumentMatches(parameter, argument Type) bool {
 	return parameter.Kind == TypeKindMixed || parameter.Equal(argument)
+}
+
+// hostServiceOwnerCall adapts arguments and return types via CastInst when
+// a pure-Joss owner has compatible but non-identical static types.
+func hostServiceOwnerCall(fn *Function, owner *Function, call *CallHostServiceInst) ([]Instruction, bool) {
+	if owner == nil || call == nil {
+		return nil, false
+	}
+	rawArgs := make([]Value, 0, len(call.Args)+1)
+	if call.Recv != nil {
+		rawArgs = append(rawArgs, call.Recv)
+	}
+	rawArgs = append(rawArgs, call.Args...)
+	if len(rawArgs) > len(owner.Params) {
+		return nil, false
+	}
+	args := make([]Value, 0, len(owner.Params))
+	var preInsts []Instruction
+	for index, arg := range rawArgs {
+		if arg == nil {
+			return nil, false
+		}
+		paramType := owner.Params[index].Type()
+		if paramType.Kind == TypeKindMixed && isScalarBoxedKind(arg.Type().Kind) {
+			boxed := fn.NewTemp(TypeMixed, "host_arg")
+			preInsts = append(preInsts, &BoxValueInst{Dest: boxed, Val: arg})
+			args = append(args, boxed)
+			continue
+		}
+		if hostServiceArgumentMatches(paramType, arg.Type()) {
+			args = append(args, arg)
+			continue
+		}
+		if !hostServiceArrayErasure(paramType, arg.Type()) {
+			return nil, false
+		}
+		casted := fn.NewTemp(paramType, "host_arg")
+		preInsts = append(preInsts, &CastInst{Dest: casted, Val: arg, TargetType: paramType})
+		args = append(args, casted)
+	}
+	for index := len(rawArgs); index < len(owner.Params); index++ {
+		if index >= len(owner.DefaultArgs) || owner.DefaultArgs[index] == nil {
+			return nil, false
+		}
+		defaultValue := owner.DefaultArgs[index]
+		paramType := owner.Params[index].Type()
+		if !hostServiceArgumentMatches(paramType, defaultValue.Type()) {
+			return nil, false
+		}
+		args = append(args, defaultValue)
+	}
+	callDest := call.Dest
+	var resultCast *CastInst
+	switch {
+	case callDest == nil && owner.ReturnType.Kind != TypeKindVoid:
+		callDest = fn.NewTemp(owner.ReturnType, "host_discard")
+	case callDest != nil && !owner.ReturnType.Equal(callDest.Type()):
+		if !hostServiceArrayErasure(callDest.Type(), owner.ReturnType) {
+			return nil, false
+		}
+		callDest = fn.NewTemp(owner.ReturnType, "host_ret")
+		resultCast = &CastInst{Dest: call.Dest, Val: callDest, TargetType: call.Dest.Type()}
+	}
+	replacement := append(preInsts, &CallInst{Dest: callDest, Callee: owner.Name, Args: args})
+	if resultCast != nil {
+		replacement = append(replacement, resultCast)
+	}
+	return replacement, true
+}
+
+// Erasing an array's element type preserves the runtime pointer and layout.
+func hostServiceArrayErasure(destination, source Type) bool {
+	return destination.Kind == TypeKindArray && destination.Elem == nil && source.Kind == TypeKindArray
 }

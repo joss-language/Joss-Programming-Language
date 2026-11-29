@@ -81,13 +81,13 @@ Los emisores tampoco fabrican adaptadores vacíos para métodos faltantes de
 una implementación Joss o una primitiva nativa real, o la compilación falla con
 `JOSS-NATIVE-001`.
 
-Cuando un servicio está declarado como llamada de plataforma pero el módulo
-fuente ofrece `__joss_host_<Clase>_<metodo>`, el lowering común solo reemplaza
-`CallHostService` por una llamada Joss directa si coinciden cantidad y tipos de
-argumentos, receptor y tipo de retorno. El receptor de instancia se pasa como
-primer argumento del owner. Los emisores JIT y AOT consumen esa misma función;
-si el contrato no coincide, la llamada de plataforma se conserva y la
-validación del backend debe demostrar que esa ruta está implementada.
+El lowering común enlaza llamadas a servicios y built-ins con sus funciones
+Joss `__joss_host_<Clase>_<metodo>` y `__joss_builtin_<nombre>` cuando sus
+firmas son compatibles. Puede completar argumentos opcionales, empaquetar
+escalares para parámetros `mixed` y adaptar un array tipado a `array`
+conservando su representación. El receptor de instancia se pasa como primer
+argumento. La fachada `Request` consulta directamente el contexto de la
+petición. Los emisores JIT y AOT consumen la misma llamada IR.
 
 `semanticanalyzer.LoadProject` conserva cada archivo como una `analyzer.SourceUnit` (incluyendo `main.joss`, `routes.joss`, `api.joss` y todos los archivos `.joss` bajo `app/`); no concatena ASTs perdiendo el origen. Primero registra declaraciones globales de funciones, clases, interfaces y enums, después valida contratos nominales y finalmente analiza cada método con un scope léxico independiente. Las clases nativas provienen de `Runtime.RegisterNativeClasses`; los plugins aportan sus índices de símbolos JP v2.
 
@@ -152,6 +152,27 @@ de loops buscan saltos directos en el AST planificado y hoy no atraviesan todos
 los ternarios/match, un límite registrado en la auditoría.
 
 Las referencias seguras no exponen punteros de Go: `core.VariableReference` conserva el binding de valor/tipo/constancia durante una llamada y el evaluator desreferencia automáticamente. Una referencia no es un valor Joss almacenable ni cruza fronteras async/plugin.
+
+Los punteros crudos `*T` pertenecen únicamente al pipeline nativo y requieren
+un bloque `unsafe`. El IR los representa mediante `LoadInst`, `StoreInst` y
+`CastInst`; el optimizador sólo puede eliminar o reenviar stores cuyo destino
+sea un `AllocaInst` conocido. La memoria externa, los chunks del arena y los
+headers del mini-GC conservan siempre sus efectos laterales.
+
+La política efectiva de memoria nativa vive en `std/mem/`: `arena.joss` crea,
+crece, mide, reinicia y destruye arenas y `JossOwnedScope`; `gc.joss` asigna,
+descubre raíces, marca, traza y barre el Mini-GC; `buffer.joss` controla la
+creación, redimensión con copia y destrucción de `ByteBuffer`/`StringBuilder`;
+y `raw.joss` gobierna la reserva, cero, redimensión y liberación del heap usado
+por todos los módulos nativos. El prólogo LLVM registra estos callbacks antes
+de ejecutar código de usuario. C sólo conserva el puente ABI, el estado TLS,
+la captura física de registros/límites de pila y cinco llamadas libc de
+bootstrap encapsuladas; no contiene un allocator de arenas, slabs permanentes
+ni una segunda implementación mark-and-sweep. Las llamadas existentes a
+`malloc/calloc/realloc/free` en DB, HTTP, sesiones, WebSocket, GUI y
+concurrencia se redirigen a la política Joss. Los buffers crecientes de arrays
+y mapas por request se copian al arena y no mantienen una lista paralela de
+asignaciones.
 
 `joss build` compila siempre a través de la ruta nativa AOT (`PreparedProgram → Joss Native IR → ir.VerifyProgram → Native Backend / LLVM -O3`), generando ejecutables nativos reales autocontenidos (PE `.exe`, ELF, Mach-O) en `build/` sin serializar AST ni embeber runtime Go:
 - **Programas CLI puros**: Se compilan a código máquina puro / LLVM `-O3` (~14 KB - 32 KB) sin DLLs complementarias.

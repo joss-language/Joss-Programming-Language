@@ -393,7 +393,7 @@ func (b *MachineCodeBuilder) hostServiceAvailable(className, methodName string) 
 
 func jitBuiltinBridgeHandler(id string) (string, bool) {
 	switch id {
-	case "json", "json_decode", "rsa_sign_sha256",
+	case "json", "json_encode", "json_decode", "rsa_sign_sha256",
 		"rawurlencode", "rawurldecode", "gmdate", "date", "sha256_base64", "sha1_base64",
 		"__joss_db_is_connected", "__joss_db_query", "__joss_db_execute":
 		return id, true
@@ -1019,166 +1019,6 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBytes(0x31, 0xC0, 0xC3) // xor eax, eax; ret
 	b.defineLabel(".strcmp_diff")
 	b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3) // mov eax, 1; ret
-
-	// __joss_rt_route_matches(rcx = path, rdx = pattern) -> rax = 1 (match), 0 (no match)
-	if b.hasRelocTarget("__joss_rt_route_matches", "fn___joss_rt_route_matches") {
-		b.defineLabel("__joss_rt_route_matches")
-		b.defineLabel("fn___joss_rt_route_matches")
-		b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
-		b.emitJeLabel(".rm_nomatch")
-		b.emitBytes(0x48, 0x85, 0xD2) // test rdx, rdx
-		b.emitJeLabel(".rm_nomatch")
-		b.emitBytes(0x49, 0x89, 0xC9) // mov r9, rcx (p = path)
-		b.emitBytes(0x49, 0x89, 0xD2) // mov r10, rdx (pat = pattern)
-
-		b.defineLabel(".rm_loop")
-		b.emitBytes(0x41, 0x0F, 0xB6, 0x02) // movzx eax, byte ptr [r10] (*pat)
-		b.emitBytes(0x84, 0xC0)             // test al, al
-		b.emitJeLabel(".rm_pat_end")
-		b.emitBytes(0x3C, 0x7B) // cmp al, '{'
-		b.emitJneLabel(".rm_literal")
-
-		// Placeholder '{...}': scan r10 until '}'
-		b.defineLabel(".rm_skip_ph")
-		b.emitBytes(0x49, 0xFF, 0xC2)       // inc r10
-		b.emitBytes(0x41, 0x0F, 0xB6, 0x02) // movzx eax, byte ptr [r10]
-		b.emitBytes(0x84, 0xC0)             // test al, al
-		b.emitJeLabel(".rm_nomatch")
-		b.emitBytes(0x3C, 0x7D) // cmp al, '}'
-		b.emitJneLabel(".rm_skip_ph")
-		b.emitBytes(0x49, 0xFF, 0xC2) // inc r10 (skip '}')
-
-		// Match non-empty segment in r9 until '/', '?', or '\0'
-		b.emitBytes(0x41, 0x0F, 0xB6, 0x01) // movzx eax, byte ptr [r9]
-		b.emitBytes(0x84, 0xC0)             // test al, al
-		b.emitJeLabel(".rm_nomatch")
-		b.emitBytes(0x3C, 0x2F) // cmp al, '/'
-		b.emitJeLabel(".rm_nomatch")
-		b.emitBytes(0x3C, 0x3F) // cmp al, '?'
-		b.emitJeLabel(".rm_nomatch")
-
-		b.defineLabel(".rm_scan_seg")
-		b.emitBytes(0x49, 0xFF, 0xC1)       // inc r9
-		b.emitBytes(0x41, 0x0F, 0xB6, 0x01) // movzx eax, byte ptr [r9]
-		b.emitBytes(0x84, 0xC0)             // test al, al
-		b.emitJeLabel(".rm_loop")
-		b.emitBytes(0x3C, 0x2F) // cmp al, '/'
-		b.emitJeLabel(".rm_loop")
-		b.emitBytes(0x3C, 0x3F) // cmp al, '?'
-		b.emitJeLabel(".rm_loop")
-		b.emitJmpLabel(".rm_scan_seg")
-
-		b.defineLabel(".rm_literal")
-		b.emitBytes(0x41, 0x0F, 0xB6, 0x09) // movzx ecx, byte ptr [r9] (*p)
-		b.emitBytes(0x38, 0xC8)             // cmp al, cl
-		b.emitJneLabel(".rm_nomatch")
-		b.emitBytes(0x49, 0xFF, 0xC1) // inc r9
-		b.emitBytes(0x49, 0xFF, 0xC2) // inc r10
-		b.emitJmpLabel(".rm_loop")
-
-		b.defineLabel(".rm_pat_end")
-		b.emitBytes(0x41, 0x0F, 0xB6, 0x01) // movzx eax, byte ptr [r9]
-		b.emitBytes(0x84, 0xC0)             // test al, al
-		b.emitJeLabel(".rm_match")
-		b.emitBytes(0x3C, 0x3F) // cmp al, '?'
-		b.emitJeLabel(".rm_match")
-		b.emitBytes(0x3C, 0x2F) // cmp al, '/'
-		b.emitJneLabel(".rm_nomatch")
-		b.emitBytes(0x41, 0x0F, 0xB6, 0x41, 0x01) // movzx eax, byte ptr [r9 + 1]
-		b.emitBytes(0x84, 0xC0)                   // test al, al
-		b.emitJeLabel(".rm_match")
-		b.emitBytes(0x3C, 0x3F) // cmp al, '?'
-		b.emitJeLabel(".rm_match")
-
-		b.defineLabel(".rm_nomatch")
-		b.emitBytes(0x31, 0xC0, 0xC3) // xor eax, eax; ret
-
-		b.defineLabel(".rm_match")
-		b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3) // mov eax, 1; ret
-	}
-
-	// __joss_rt_route_param(rcx = path, rdx = pattern, r8 = paramIdx) -> rax = newStr
-	if b.hasRelocTarget("__joss_rt_route_param", "fn___joss_rt_route_param") {
-		b.defineLabel("__joss_rt_route_param")
-		b.defineLabel("fn___joss_rt_route_param")
-		b.emitBytes(0x55, 0x48, 0x89, 0xE5)                               // push rbp; mov rbp, rsp
-		b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57) // push rbx, r12..r15
-		b.emitBytes(0x56, 0x57)                                           // push rsi, rdi
-		b.emitBytes(0x48, 0x83, 0xEC, 0x28)                               // sub rsp, 40 (shadow space)
-
-		b.emitBytes(0x48, 0x89, 0xCE) // mov rsi, rcx (p = path)
-		b.emitBytes(0x49, 0x89, 0xD2) // mov r10, rdx (pat = pattern)
-		b.emitBytes(0x4D, 0x89, 0xC6) // mov r14, r8  (targetIdx)
-		b.emitBytes(0x45, 0x31, 0xFF) // xor r15d, r15d (currIdx = 0)
-
-		b.defineLabel(".rp_loop")
-		b.emitBytes(0x41, 0x0F, 0xB6, 0x02) // movzx eax, byte ptr [r10]
-		b.emitBytes(0x84, 0xC0)             // test al, al
-		b.emitJeLabel(".rp_not_found")
-		b.emitBytes(0x3C, 0x7B) // cmp al, '{'
-		b.emitJneLabel(".rp_literal")
-
-		// Skip '{...}' in r10
-		b.defineLabel(".rp_skip_ph")
-		b.emitBytes(0x49, 0xFF, 0xC2)       // inc r10
-		b.emitBytes(0x41, 0x0F, 0xB6, 0x02) // movzx eax, byte ptr [r10]
-		b.emitBytes(0x84, 0xC0)             // test al, al
-		b.emitJeLabel(".rp_not_found")
-		b.emitBytes(0x3C, 0x7D) // cmp al, '}'
-		b.emitJneLabel(".rp_skip_ph")
-		b.emitBytes(0x49, 0xFF, 0xC2) // inc r10 (skip '}')
-
-		// rbx = start = rsi
-		b.emitBytes(0x48, 0x89, 0xF3) // mov rbx, rsi
-
-		b.defineLabel(".rp_scan_val")
-		b.emitBytes(0x0F, 0xB6, 0x06) // movzx eax, byte ptr [rsi]
-		b.emitBytes(0x84, 0xC0)       // test al, al
-		b.emitJeLabel(".rp_val_ended")
-		b.emitBytes(0x3C, 0x2F) // cmp al, '/'
-		b.emitJeLabel(".rp_val_ended")
-		b.emitBytes(0x3C, 0x3F) // cmp al, '?'
-		b.emitJeLabel(".rp_val_ended")
-		b.emitBytes(0x48, 0xFF, 0xC6) // inc rsi
-		b.emitJmpLabel(".rp_scan_val")
-
-		b.defineLabel(".rp_val_ended")
-		b.emitBytes(0x4D, 0x39, 0xFE) // cmp r14, r15 (targetIdx == currIdx?)
-		b.emitJneLabel(".rp_next_param")
-
-		// Matched parameter! len in r14 = rsi - rbx
-		b.emitBytes(0x49, 0x89, 0xF6)       // mov r14, rsi
-		b.emitBytes(0x49, 0x29, 0xDE)       // sub r14, rbx (len)
-		b.emitBytes(0x4D, 0x8D, 0x4E, 0x01) // lea r9, [r14 + 1]
-		b.emitBytes(0x4C, 0x89, 0xC9)       // mov rcx, r9 (len + 1)
-		b.emitCallLabel("__joss_os_alloc")  // rax = dest buffer
-
-		b.emitBytes(0x48, 0x89, 0xC7) // mov rdi, rax (dest)
-		b.emitBytes(0x48, 0x89, 0xDE) // mov rsi, rbx (start)
-		b.emitBytes(0x4C, 0x89, 0xF1) // mov rcx, r14 (len)
-		b.emitBytes(0xF3, 0xA4)       // rep movsb
-		b.emitBytes(0xC6, 0x07, 0x00) // mov byte ptr [rdi], 0
-		b.emitJmpLabel(".rp_exit")
-
-		b.defineLabel(".rp_next_param")
-		b.emitBytes(0x49, 0xFF, 0xC7) // inc r15 (currIdx++)
-		b.emitJmpLabel(".rp_loop")
-
-		b.defineLabel(".rp_literal")
-		b.emitBytes(0x48, 0xFF, 0xC6) // inc rsi
-		b.emitBytes(0x49, 0xFF, 0xC2) // inc r10
-		b.emitJmpLabel(".rp_loop")
-
-		b.defineLabel(".rp_not_found")
-		b.emitLeaRCXString("")
-		b.emitBytes(0x48, 0x89, 0xC8) // mov rax, rcx
-
-		b.defineLabel(".rp_exit")
-		b.emitBytes(0x48, 0x83, 0xC4, 0x28)                               // add rsp, 40
-		b.emitBytes(0x5F, 0x5E)                                           // pop rdi, rsi
-		b.emitBytes(0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B) // pop r15..r12, rbx
-		b.emitBytes(0x5D, 0xC3)                                           // pop rbp; ret
-	}
 
 	// joss_str_concat(rcx = a, rdx = b) -> rax = newStr
 	b.defineLabel("joss_str_concat")
@@ -3614,6 +3454,20 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 
 	case *ir.MoveInst:
 		b.emitLoadValToRAX(layout, i.Src)
+		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+
+	case *ir.CastInst:
+		sourceType := i.Val.Type()
+		validArrayErase := sourceType.Kind == ir.TypeKindArray && i.TargetType.Kind == ir.TypeKindArray && i.TargetType.Elem == nil
+		validRawPointerCast := (sourceType.IsInteger() && i.TargetType.Kind == ir.TypeKindPtr) ||
+			(sourceType.Kind == ir.TypeKindMixed && i.TargetType.Kind == ir.TypeKindPtr) ||
+			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.IsInteger()) ||
+			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindMixed) ||
+			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindPtr)
+		if !validArrayErase && !validRawPointerCast {
+			return fmt.Errorf("unsupported native cast from %s to %s", i.Val.Type(), i.TargetType)
+		}
+		b.emitLoadValToRAX(layout, i.Val)
 		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
 
 	case *ir.BoxValueInst:

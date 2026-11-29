@@ -18,37 +18,25 @@
 #include <stdlib.h>
 #include <string.h>
 
-#if defined(_WIN32)
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <winsock2.h>
-#include <ws2tcpip.h>
-typedef SOCKET joss_wire_sock_t;
-#define JOSS_WIRE_INVALID_SOCK INVALID_SOCKET
-static void joss_wire_close(joss_wire_sock_t s) { if (s != INVALID_SOCKET) closesocket(s); }
-static void joss_wire_net_init(void) {
-    static int inited = 0;
-    if (!inited) {
-        WSADATA wsa;
-        (void)WSAStartup(MAKEWORD(2, 2), &wsa);
-        inited = 1;
-    }
-}
-#else
-#include <unistd.h>
-#include <sys/types.h>
-#include <sys/socket.h>
-#include <netdb.h>
-#include <arpa/inet.h>
-typedef int joss_wire_sock_t;
-#define JOSS_WIRE_INVALID_SOCK (-1)
-static void joss_wire_close(joss_wire_sock_t s) { if (s >= 0) close(s); }
-static void joss_wire_net_init(void) {}
+typedef int64_t joss_wire_sock_t;
+#define JOSS_WIRE_INVALID_SOCK (-1LL)
+
+#if defined(JOSS_HAS_RUST_RT)
+extern int64_t joss_rs_tcp_connect(const char* host, int64_t port, int64_t timeout_ms);
+extern int64_t joss_rs_tcp_write(int64_t fd, const uint8_t* data, size_t len);
+extern int64_t joss_rs_tcp_read(int64_t fd, uint8_t* buf, size_t max_bytes);
+extern int64_t joss_rs_tcp_close(int64_t fd);
 #endif
 
+static void joss_wire_close(joss_wire_sock_t s) {
+#if defined(JOSS_HAS_RUST_RT)
+    if (s >= 0) (void)joss_rs_tcp_close(s);
+#else
+    (void)s;
+#endif
+}
+
 static joss_wire_sock_t joss_wire_connect(const char* host, const char* port) {
-    joss_wire_net_init();
     char host_buf[256];
     char port_buf[32];
     if (host && strchr(host, ':') != NULL) {
@@ -64,144 +52,61 @@ static joss_wire_sock_t joss_wire_connect(const char* host, const char* port) {
             }
         }
     }
-    struct addrinfo hints;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    struct addrinfo* res = NULL;
-    if (getaddrinfo(host, port, &hints, &res) != 0 || !res) return JOSS_WIRE_INVALID_SOCK;
-    joss_wire_sock_t fd = JOSS_WIRE_INVALID_SOCK;
-    for (struct addrinfo* p = res; p != NULL; p = p->ai_next) {
-        fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
-        if (fd == JOSS_WIRE_INVALID_SOCK) continue;
-        if (connect(fd, p->ai_addr, (int)p->ai_addrlen) == 0) break;
-        joss_wire_close(fd);
-        fd = JOSS_WIRE_INVALID_SOCK;
-    }
-    freeaddrinfo(res);
-    return fd;
+#if defined(JOSS_HAS_RUST_RT)
+    int64_t pnum = (port && port[0]) ? (int64_t)strtol(port, NULL, 10) : 0;
+    if (pnum <= 0 || pnum > 65535) return JOSS_WIRE_INVALID_SOCK;
+    return joss_rs_tcp_connect(host ? host : "127.0.0.1", pnum, 5000);
+#else
+    (void)port;
+    return JOSS_WIRE_INVALID_SOCK;
+#endif
 }
 
 static int joss_wire_send_all(joss_wire_sock_t fd, const uint8_t* buf, size_t len) {
-    size_t sent = 0;
-    while (sent < len) {
-        int n = (int)send(fd, (const char*)(buf + sent), (int)(len - sent), 0);
-        if (n <= 0) return -1;
-        sent += (size_t)n;
-    }
-    return 0;
+#if defined(JOSS_HAS_RUST_RT)
+    return (joss_rs_tcp_write(fd, buf, len) == (int64_t)len) ? 0 : -1;
+#else
+    (void)fd; (void)buf; (void)len;
+    return -1;
+#endif
 }
 
 static int joss_wire_recv_all(joss_wire_sock_t fd, uint8_t* buf, size_t len) {
+#if defined(JOSS_HAS_RUST_RT)
     size_t got = 0;
     while (got < len) {
-        int n = (int)recv(fd, (char*)(buf + got), (int)(len - got), 0);
+        int64_t n = joss_rs_tcp_read(fd, buf + got, len - got);
         if (n <= 0) return -1;
         got += (size_t)n;
     }
     return 0;
+#else
+    (void)fd; (void)buf; (void)len;
+    return -1;
+#endif
 }
 
-/* --- Minimal SHA-1 (RFC 3174) for mysql_native_password --- */
-static uint32_t joss_sha1_rol(uint32_t v, unsigned bits) {
-    return (v << bits) | (v >> (32U - bits));
-}
+/* --- SHA-1 & SHA-256 delegated to Rust (`runtime/rust/src/crypto.rs`) / primitives --- */
+#if defined(JOSS_HAS_RUST_RT)
+extern void joss_rs_sha1(const uint8_t* data, size_t len, uint8_t out[20]);
+extern void joss_rs_sha256(const uint8_t* data, size_t len, uint8_t out[32]);
+#endif
 
 static void joss_wire_sha1(const uint8_t* data, size_t len, uint8_t out[20]) {
-    uint32_t h0 = 0x67452301U, h1 = 0xEFCDAB89U, h2 = 0x98BADCFEU, h3 = 0x10325476U, h4 = 0xC3D2E1F0U;
-    uint64_t bit_len = (uint64_t)len * 8ULL;
-    size_t padded_len = ((len + 9 + 63) / 64) * 64;
-    uint8_t* msg = (uint8_t*)calloc(1, padded_len);
-    if (!msg) { memset(out, 0, 20); return; }
-    if (len > 0) memcpy(msg, data, len);
-    msg[len] = 0x80;
-    for (int i = 0; i < 8; i++) msg[padded_len - 1 - i] = (uint8_t)(bit_len >> (i * 8));
-    for (size_t off = 0; off < padded_len; off += 64) {
-        uint32_t w[80];
-        for (int i = 0; i < 16; i++) {
-            w[i] = ((uint32_t)msg[off + i*4] << 24) | ((uint32_t)msg[off + i*4 + 1] << 16) |
-                   ((uint32_t)msg[off + i*4 + 2] << 8) | (uint32_t)msg[off + i*4 + 3];
-        }
-        for (int i = 16; i < 80; i++) w[i] = joss_sha1_rol(w[i-3] ^ w[i-8] ^ w[i-14] ^ w[i-16], 1);
-        uint32_t a = h0, b = h1, c = h2, d = h3, e = h4;
-        for (int i = 0; i < 80; i++) {
-            uint32_t f, k;
-            if (i < 20)      { f = (b & c) | ((~b) & d); k = 0x5A827999U; }
-            else if (i < 40) { f = b ^ c ^ d;            k = 0x6ED9EBA1U; }
-            else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8F1BBCDCU; }
-            else             { f = b ^ c ^ d;            k = 0xCA62C1D6U; }
-            uint32_t tmp = joss_sha1_rol(a, 5) + f + e + k + w[i];
-            e = d; d = c; c = joss_sha1_rol(b, 30); b = a; a = tmp;
-        }
-        h0 += a; h1 += b; h2 += c; h3 += d; h4 += e;
-    }
-    free(msg);
-    uint32_t hs[5] = {h0, h1, h2, h3, h4};
-    for (int i = 0; i < 5; i++) {
-        out[i*4]   = (uint8_t)(hs[i] >> 24);
-        out[i*4+1] = (uint8_t)(hs[i] >> 16);
-        out[i*4+2] = (uint8_t)(hs[i] >> 8);
-        out[i*4+3] = (uint8_t)(hs[i]);
-    }
-}
-
-/* --- Minimal SHA-256 (FIPS 180-4) for MySQL 8 caching_sha2_password --- */
-static uint32_t joss_sha256_ror(uint32_t v, unsigned bits) {
-    return (v >> bits) | (v << (32U - bits));
+#if defined(JOSS_HAS_RUST_RT)
+    joss_rs_sha1(data, len, out);
+#else
+    (void)data; (void)len;
+    memset(out, 0, 20);
+#endif
 }
 
 static void joss_wire_sha256(const uint8_t* data, size_t len, uint8_t out[32]) {
-    static const uint32_t k[64] = {
-        0x428a2f98U,0x71374491U,0xb5c0fbcfU,0xe9b5dba5U,0x3956c25bU,0x59f111f1U,0x923f82a4U,0xab1c5ed5U,
-        0xd807aa98U,0x12835b01U,0x243185beU,0x550c7dc3U,0x72be5d74U,0x80deb1feU,0x9bdc06a7U,0xc19bf174U,
-        0xe49b69c1U,0xefbe4786U,0x0fc19dc6U,0x240ca1ccU,0x2de92c6fU,0x4a7484aaU,0x5cb0a9dcU,0x76f988daU,
-        0x983e5152U,0xa831c66dU,0xb00327c8U,0xbf597fc7U,0xc6e00bf3U,0xd5a79147U,0x06ca6351U,0x14292967U,
-        0x27b70a85U,0x2e1b2138U,0x4d2c6dfcU,0x53380d13U,0x650a7354U,0x766a0abbU,0x81c2c92eU,0x92722c85U,
-        0xa2bfe8a1U,0xa81a664bU,0xc24b8b70U,0xc76c51a3U,0xd192e819U,0xd6990624U,0xf40e3585U,0x106aa070U,
-        0x19a4c116U,0x1e376c08U,0x2748774cU,0x34b0bcb5U,0x391c0cb3U,0x4ed8aa4aU,0x5b9cca4fU,0x682e6ff3U,
-        0x748f82eeU,0x78a5636fU,0x84c87814U,0x8cc70208U,0x90befffaU,0xa4506cebU,0xbef9a3f7U,0xc67178f2U
-    };
-    uint32_t h[8] = {
-        0x6a09e667U,0xbb67ae85U,0x3c6ef372U,0xa54ff53aU,
-        0x510e527fU,0x9b05688cU,0x1f83d9abU,0x5be0cd19U
-    };
-    uint64_t bit_len = (uint64_t)len * 8ULL;
-    size_t padded_len = ((len + 9 + 63) / 64) * 64;
-    uint8_t* msg = (uint8_t*)calloc(1, padded_len);
-    if (!msg) { memset(out, 0, 32); return; }
-    if (len > 0) memcpy(msg, data, len);
-    msg[len] = 0x80;
-    for (int i = 0; i < 8; i++) msg[padded_len - 1 - i] = (uint8_t)(bit_len >> (i * 8));
-    for (size_t off = 0; off < padded_len; off += 64) {
-        uint32_t w[64];
-        for (int i = 0; i < 16; i++) {
-            w[i] = ((uint32_t)msg[off + i*4] << 24) | ((uint32_t)msg[off + i*4 + 1] << 16) |
-                   ((uint32_t)msg[off + i*4 + 2] << 8) | (uint32_t)msg[off + i*4 + 3];
-        }
-        for (int i = 16; i < 64; i++) {
-            uint32_t s0 = joss_sha256_ror(w[i-15], 7) ^ joss_sha256_ror(w[i-15], 18) ^ (w[i-15] >> 3);
-            uint32_t s1 = joss_sha256_ror(w[i-2], 17) ^ joss_sha256_ror(w[i-2], 19) ^ (w[i-2] >> 10);
-            w[i] = w[i-16] + s0 + w[i-7] + s1;
-        }
-        uint32_t a=h[0], b=h[1], c=h[2], d=h[3], e=h[4], f=h[5], g=h[6], hh=h[7];
-        for (int i = 0; i < 64; i++) {
-            uint32_t S1 = joss_sha256_ror(e, 6) ^ joss_sha256_ror(e, 11) ^ joss_sha256_ror(e, 25);
-            uint32_t ch = (e & f) ^ ((~e) & g);
-            uint32_t t1 = hh + S1 + ch + k[i] + w[i];
-            uint32_t S0 = joss_sha256_ror(a, 2) ^ joss_sha256_ror(a, 13) ^ joss_sha256_ror(a, 22);
-            uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
-            uint32_t t2 = S0 + maj;
-            hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
-        }
-        h[0]+=a; h[1]+=b; h[2]+=c; h[3]+=d; h[4]+=e; h[5]+=f; h[6]+=g; h[7]+=hh;
-    }
-    free(msg);
-    for (int i = 0; i < 8; i++) {
-        out[i*4]   = (uint8_t)(h[i] >> 24);
-        out[i*4+1] = (uint8_t)(h[i] >> 16);
-        out[i*4+2] = (uint8_t)(h[i] >> 8);
-        out[i*4+3] = (uint8_t)(h[i]);
-    }
+#if defined(JOSS_HAS_RUST_RT)
+    joss_rs_sha256(data, len, out);
+#else
+    joss_prim_sha256(data, len, out);
+#endif
 }
 
 /* --- SQL Binding Substitution with Safe Escaping --- */

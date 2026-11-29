@@ -65,9 +65,9 @@ var builtinDefinitions = joinBuiltinGroups(
 	builtinGroup(builtinDate, typesystem.String, "date", "gmdate"),
 	builtinGroup(builtinDate, typesystem.Mixed, "strtotime", "sleep", "usleep"),
 
-	builtinGroup(builtinIO, typesystem.Void, "__joss_http_serve_concurrent", "__joss_http_parse_multipart"),
-	builtinGroup(builtinIO, typesystem.Bool, "file_exists", "is_dir", "is_file", "toon_verify"),
-	builtinGroup(builtinIO, typesystem.String, "env", "config", "view", "toon_encode", "__joss_http_dispatch", "__joss_get_embedded_asset", "__joss_socket_peer_ip", "__joss_http_check_middleware", "__joss_session_last_error", "__joss_tcp_read", "__joss_tcp_read_line"),
+	builtinGroup(builtinIO, typesystem.Void, "__joss_cron_invoke", "__joss_http_request_begin", "__joss_http_request_end", "__joss_http_serve_concurrent", "__joss_http_parse_multipart", "__joss_flash_put"),
+	builtinGroup(builtinIO, typesystem.Bool, "file_exists", "is_dir", "is_file", "toon_verify", "__joss_arena_is_active"),
+	builtinGroup(builtinIO, typesystem.String, "env", "config", "view", "toon_encode", "__joss_http_dispatch", "__joss_http_append_header", "__joss_get_embedded_asset", "__joss_socket_peer_ip", "__joss_http_check_middleware", "__joss_session_last_error", "__joss_tcp_read", "__joss_tcp_read_line"),
 	builtinGroup(builtinIO, typesystem.Map, "__joss_session_load", "__joss_jwt_parse_verified"),
 	[]builtinDefinition{{name: "json", domain: builtinIO, returnType: typesystem.Type{Kind: typesystem.Class, Name: "WebResponse"}}},
 	builtinGroup(builtinIO, typesystem.Array, "__joss_db_query", "__joss_db_get_table"),
@@ -85,7 +85,7 @@ var builtinDefinitions = joinBuiltinGroups(
 	builtinGroup(builtinSerialization, typesystem.String, "json_encode"),
 	builtinGroup(builtinSerialization, typesystem.Mixed, "json_decode"),
 
-	builtinGroup(builtinString, typesystem.Int, "strlen", "rand", "ord", "__joss_string_byte_at"),
+	builtinGroup(builtinString, typesystem.Int, "strlen", "rand", "ord", "__joss_string_byte_at", "__joss_binary_length"),
 	[]builtinDefinition{{name: "strpos", domain: builtinString, returnType: typesystem.Parse("int|bool")}},
 	builtinGroup(builtinString, typesystem.Float, "round", "floor", "ceil", "abs"),
 	builtinGroup(builtinString, typesystem.Bool, "password_verify", "jwt_verify", "totp_verify"),

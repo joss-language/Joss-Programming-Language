@@ -10,6 +10,7 @@
 #endif
 #endif
 
+#define JOSS_USE_RAW_POLICY_MACROS 1
 #include "joss_rt.h"
 #include "joss_crypto_primitives.inc"
 
@@ -52,6 +53,7 @@
  * Active Request & Session Context
  * ========================================================================= */
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+static _Thread_local bool g_joss_request_managed_by_joss = false;
 static _Thread_local void* g_joss_active_request = NULL;
 static _Thread_local void* g_joss_active_session = NULL;
 static _Thread_local void* g_joss_session_flash = NULL;
@@ -61,6 +63,7 @@ static _Thread_local char  g_joss_session_last_err[256] = {0};
 static _Thread_local char* g_tls_temp_uploads[64];
 static _Thread_local int   g_tls_temp_upload_count = 0;
 #else
+static __thread bool g_joss_request_managed_by_joss = false;
 static __thread void* g_joss_active_request = NULL;
 static __thread void* g_joss_active_session = NULL;
 static __thread void* g_joss_session_flash = NULL;
@@ -203,122 +206,11 @@ const char* joss_substr(const char* s, int64_t start, int64_t length) {
     return out;
 }
 
-const char* joss_trim(const char* s) {
-    s = unbox_web_cstr(s);
-    if (!s) return "";
-    while (*s && isspace((unsigned char)*s)) s++;
-    size_t n = strlen(s);
-    while (n > 0 && isspace((unsigned char)s[n - 1])) n--;
-    char* out = (char*)joss_req_alloc(n + 1);
-    if (!out) return "";
-    memcpy(out, s, n);
-    out[n] = '\0';
-    return out;
-}
+/* joss_trim, joss_strtolower, joss_strtoupper migrated to pure Joss (std/strings/web_builtins.joss) */
 
-const char* joss_strtolower(const char* s) {
-    s = unbox_web_cstr(s);
-    if (!s) return "";
-    size_t n = strlen(s);
-    char* out = (char*)joss_req_alloc(n + 1);
-    if (!out) return "";
-    for (size_t i = 0; i < n; i++) out[i] = (char)tolower((unsigned char)s[i]);
-    out[n] = '\0';
-    return out;
-}
+/* joss_urldecode & joss_rawurldecode migrated to pure Joss (std/strings/web_builtins.joss) */
 
-const char* joss_strtoupper(const char* s) {
-    s = unbox_web_cstr(s);
-    if (!s) return "";
-    size_t n = strlen(s);
-    char* out = (char*)joss_req_alloc(n + 1);
-    if (!out) return "";
-    for (size_t i = 0; i < n; i++) out[i] = (char)toupper((unsigned char)s[i]);
-    out[n] = '\0';
-    return out;
-}
-
-const char* joss_urldecode(const char* s) {
-    s = unbox_web_cstr(s);
-    if (!s) return "";
-    size_t n = strlen(s);
-    char* out = (char*)joss_req_alloc(n + 1);
-    if (!out) return "";
-    size_t j = 0;
-    for (size_t i = 0; i < n; i++) {
-        if (s[i] == '+') {
-            out[j++] = ' ';
-        } else if (s[i] == '%' && i + 2 < n && isxdigit((unsigned char)s[i + 1]) && isxdigit((unsigned char)s[i + 2])) {
-            char hex[3] = {s[i + 1], s[i + 2], '\0'};
-            out[j++] = (char)strtol(hex, NULL, 16);
-            i += 2;
-        } else {
-            out[j++] = s[i];
-        }
-    }
-    out[j] = '\0';
-    return out;
-}
-
-const char* joss_rawurldecode(const char* s) {
-    return joss_urldecode(s);
-}
-
-void* joss_explode(const char* sep, const char* subj) {
-    sep = unbox_web_cstr(sep);
-    subj = unbox_web_cstr(subj);
-    void* arr = joss_arr_new(4);
-    if (!subj) return arr;
-    if (!sep || !*sep) {
-        const char* p = subj;
-        while (*p) {
-            const char* start = p++;
-            while (*p && ((unsigned char)*p & 0xC0) == 0x80) {
-                p++;
-            }
-            size_t rlen = (size_t)(p - start);
-            char* ch = (char*)joss_req_alloc(rlen + 1);
-            if (ch) {
-                memcpy(ch, start, rlen);
-                ch[rlen] = '\0';
-                joss_arr_push_str(arr, ch);
-            }
-        }
-        return arr;
-    }
-    size_t sep_len = strlen(sep);
-    size_t subj_len = strlen(subj);
-    char* buf = (char*)joss_req_alloc(subj_len + 1);
-    if (!buf) return arr;
-    memcpy(buf, subj, subj_len + 1);
-
-    char* cur = buf;
-    if (sep_len == 1) {
-        char delim = sep[0];
-        for (;;) {
-            char* p = strchr(cur, delim);
-            if (!p) {
-                joss_arr_push_str(arr, cur);
-                break;
-            }
-            *p = '\0';
-            joss_arr_push_str(arr, cur);
-            cur = p + 1;
-        }
-        return arr;
-    }
-    for (;;) {
-        char* p = strstr(cur, sep);
-        if (!p) {
-            joss_arr_push_str(arr, cur);
-            break;
-        }
-        *p = '\0';
-        joss_arr_push_str(arr, cur);
-        cur = p + sep_len;
-    }
-    return arr;
-}
+/* joss_explode migrated to pure Joss (std/strings/strings.joss) */
 
 /* =========================================================================
  * Container, Type & Truthiness Helpers
@@ -328,18 +220,6 @@ int64_t joss_count(void* container) {
     int64_t v = joss_unbox_value((int64_t)(uintptr_t)container);
     if (joss_is_map_ptr(v)) return joss_map_len((void*)(uintptr_t)v);
     if (joss_is_arr_ptr(v)) return joss_arr_len((void*)(uintptr_t)v);
-    return 0;
-}
-
-int64_t len(void* container) {
-    if (!container) return 0;
-    int64_t v = joss_unbox_value((int64_t)(uintptr_t)container);
-    if (joss_is_map_ptr(v)) return joss_map_len((void*)(uintptr_t)v);
-    if (joss_is_arr_ptr(v)) return joss_arr_len((void*)(uintptr_t)v);
-    uint64_t u = (uint64_t)v;
-    if (u >= JOSS_MIN_PTR_ADDR && (u >> JOSS_PTR_VA_BITS) == 0) {
-        return joss_strlen((const char*)(uintptr_t)u);
-    }
     return 0;
 }
 
@@ -452,9 +332,13 @@ double joss_floatval(int64_t v) {
 /* =========================================================================
  * RFC 3174 SHA-1 + Base64 (WebSocket Sec-WebSocket-Accept)
  * ========================================================================= */
+#if defined(JOSS_HAS_RUST_RT)
+extern void joss_rs_sha1(const uint8_t* data, size_t len, uint8_t out[20]);
+#else
 static uint32_t sha1_rol(uint32_t v, unsigned int bits) {
     return (v << bits) | (v >> (32U - bits));
 }
+#endif
 
 const char* joss_sha1_base64(const char* s) {
     size_t msg_len = 0;
@@ -465,6 +349,10 @@ const char* joss_sha1_base64(const char* s) {
         src = (const uint8_t*)s;
         msg_len = strlen(s);
     }
+    uint8_t digest[20];
+#if defined(JOSS_HAS_RUST_RT)
+    joss_rs_sha1(src, msg_len, digest);
+#else
     size_t padded_len = ((msg_len + 8U) / 64U + 1U) * 64U;
     uint8_t* msg = (uint8_t*)calloc(1, padded_len);
     if (!msg) return "";
@@ -474,7 +362,6 @@ const char* joss_sha1_base64(const char* s) {
     for (int i = 0; i < 8; i++) {
         msg[padded_len - 1U - (size_t)i] = (uint8_t)((bit_len >> (i * 8)) & 0xFFU);
     }
-
     uint32_t h0 = 0x67452301U, h1 = 0xEFCDAB89U, h2 = 0x98BADCFEU, h3 = 0x10325476U, h4 = 0xC3D2E1F0U;
     for (size_t offset = 0; offset < padded_len; offset += 64U) {
         uint32_t w[80];
@@ -500,8 +387,6 @@ const char* joss_sha1_base64(const char* s) {
         h0 += a; h1 += b; h2 += c; h3 += d; h4 += e;
     }
     free(msg);
-
-    uint8_t digest[20];
     uint32_t hs[5] = {h0, h1, h2, h3, h4};
     for (int i = 0; i < 5; i++) {
         digest[i * 4]     = (uint8_t)((hs[i] >> 24) & 0xFFU);
@@ -509,21 +394,10 @@ const char* joss_sha1_base64(const char* s) {
         digest[i * 4 + 2] = (uint8_t)((hs[i] >> 8) & 0xFFU);
         digest[i * 4 + 3] = (uint8_t)(hs[i] & 0xFFU);
     }
-
-    static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+#endif
     char* out = (char*)joss_req_alloc(32);
     if (!out) return "";
-    size_t j = 0;
-    for (size_t i = 0; i < 20; i += 3) {
-        uint32_t v = ((uint32_t)digest[i] << 16) |
-                     (i + 1 < 20 ? ((uint32_t)digest[i + 1] << 8) : 0U) |
-                     (i + 2 < 20 ? (uint32_t)digest[i + 2] : 0U);
-        out[j++] = b64[(v >> 18) & 0x3FU];
-        out[j++] = b64[(v >> 12) & 0x3FU];
-        out[j++] = (i + 1 < 20) ? b64[(v >> 6) & 0x3FU] : '=';
-        out[j++] = (i + 2 < 20) ? b64[v & 0x3FU] : '=';
-    }
-    out[j] = '\0';
+    (void)joss_prim_base64_encode(digest, 20, out);
     return out;
 }
 
@@ -953,58 +827,6 @@ const char* joss_json(int64_t data, int64_t status) {
     return out;
 }
 
-const char* fn_Response_raw(const char* body, int64_t status, const char* content_type);
-
-const char* joss_response(const char* body, int64_t status, const char* content_type) {
-    size_t bin_len = 0;
-    if (joss_bytes_unwrap(body, &bin_len)) {
-        const char* ct = unbox_web_cstr(content_type);
-        return fn_Response_raw(body, status, (ct && *ct) ? ct : "application/octet-stream");
-    }
-    if (!body) body = "";
-    if (strncmp(body, "HTTP/1.1 ", 9) == 0) return body;
-    const char* ct = unbox_web_cstr(content_type);
-    if (ct && *ct) {
-        return fn_Response_raw(body, status, ct);
-    }
-    status = joss_intval(status);
-    if (status < 100 || status > 599) status = 200;
-    JOSS_AUTO_SB JossStringBuilder* sb = joss_sb_new();
-    joss_sb_append(sb, "HTTP/1.1 ");
-    joss_sb_append_i64(sb, status);
-    joss_sb_append(sb, " OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n");
-    joss_sb_append(sb, body);
-    char* out = joss_sb_to_req_string(sb);
-    return out;
-}
-
-const char* joss_redirect(const char* url, int64_t status) {
-    url = unbox_web_cstr(url);
-    if (!url || !*url) url = "/";
-    status = joss_intval(status);
-    if (status < 300 || status > 399) status = 302;
-    JOSS_AUTO_SB JossStringBuilder* sb = joss_sb_new();
-    joss_sb_append(sb, "HTTP/1.1 ");
-    joss_sb_append_i64(sb, status);
-    joss_sb_append(sb, " Found\r\nLocation: ");
-    joss_sb_append(sb, url);
-    joss_sb_append(sb, "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-    char* out = joss_sb_to_req_string(sb);
-    return out;
-}
-
-const char* joss_back(void) {
-    const char* ref = "/";
-    if (g_joss_active_request && joss_is_map_ptr((int64_t)(uintptr_t)g_joss_active_request)) {
-        int64_t hdrs = joss_map_get_i64(g_joss_active_request, "_headers");
-        if (joss_is_map_ptr(hdrs)) {
-            const char* r = joss_map_get_str((void*)(uintptr_t)hdrs, "referer");
-            if (r && *r) ref = r;
-        }
-    }
-    return joss_redirect(ref, 302);
-}
-
 const char* joss_view(const char* name, void* data) {
     (void)data;
     return name ? name : "";
@@ -1199,92 +1021,15 @@ const char* joss___joss_http_dispatch(const char* method, const char* path, void
         joss_ws_hub_unsubscribe_all(sock);
         joss_unregister_wrapped_socket((intptr_t)joss_unbox_value((int64_t)(uintptr_t)req));
         joss_ws_close_socket(sock);
-        joss_req_state_reset();
-        joss_req_arena_reset();
+        if (!g_joss_request_managed_by_joss) {
+            joss_req_state_reset();
+            joss_req_arena_reset();
+        }
         return "__JOSS_WEBSOCKET_HANDLED__";
     }
     (void)path;
     (void)req;
     return "";
-}
-
-/* =========================================================================
- * Dynamic Route Matching & Parameter Extraction ({param})
- * ========================================================================= */
-int64_t joss___joss_rt_route_matches(const char* pattern, const char* path) {
-    if (!pattern || !path) return 0;
-    if (strcmp(pattern, path) == 0) return 1;
-    if (!strchr(pattern, '{') && strchr(path, '{')) {
-        const char* tmp = pattern;
-        pattern = path;
-        path = tmp;
-    }
-    const char* p = pattern;
-    const char* s = path;
-    while (*p && *s) {
-        if (*p == '{') {
-            while (*p && *p != '}') p++;
-            if (*p == '}') p++;
-            if (*s == '/') return 0;
-            while (*s && *s != '/') s++;
-        } else {
-            if (*p != *s) return 0;
-            p++;
-            s++;
-        }
-    }
-    return (*p == '\0' && *s == '\0') ? 1 : 0;
-}
-
-const char* joss___joss_rt_route_param(const char* pattern, const char* path, const char* name) {
-    if (!pattern || !path) return "";
-    if (!strchr(pattern, '{') && strchr(path, '{')) {
-        const char* tmp = pattern;
-        pattern = path;
-        path = tmp;
-    }
-    uintptr_t u_name = (uintptr_t)name;
-    int by_index = (u_name < 0x10000ULL);
-    int64_t target_idx = (int64_t)u_name;
-    size_t name_len = by_index ? 0 : strlen(name);
-    const char* p = pattern;
-    const char* s = path;
-    int64_t cur_idx = 0;
-    while (*p && *s) {
-        if (*p == '{') {
-            p++;
-            const char* pname = p;
-            while (*p && *p != '}') p++;
-            size_t plen = (size_t)(p - pname);
-            if (*p == '}') p++;
-            const char* s_start = s;
-            while (*s && *s != '/') s++;
-            int matched = by_index ? (cur_idx == target_idx)
-                                   : (plen == name_len && strncmp(pname, name, name_len) == 0);
-            cur_idx++;
-            if (matched) {
-                size_t vlen = (size_t)(s - s_start);
-                char* out = (char*)joss_req_alloc(vlen + 1);
-                if (!out) return "";
-                memcpy(out, s_start, vlen);
-                out[vlen] = '\0';
-                return out;
-            }
-        } else {
-            if (*p != *s) return "";
-            p++;
-            s++;
-        }
-    }
-    return "";
-}
-
-int64_t __joss_rt_route_matches(const char* pattern, const char* path) {
-    return joss___joss_rt_route_matches(pattern, path);
-}
-
-const char* __joss_rt_route_param(const char* pattern, const char* path, const char* name) {
-    return joss___joss_rt_route_param(pattern, path, name);
 }
 
 /* =========================================================================
@@ -1383,52 +1128,7 @@ int64_t joss___joss_tcp_connect(const char* host_raw, int64_t port, int64_t time
 #if defined(JOSS_HAS_RUST_RT)
     return joss_rs_tcp_connect(host, port, timeout_ms);
 #else
-#if defined(_WIN32)
-    static bool s_tcp_wsa = false;
-    if (!s_tcp_wsa) {
-        WSADATA wd;
-        if (WSAStartup(MAKEWORD(2, 2), &wd) == 0) s_tcp_wsa = true;
-    }
-#endif
-    char port_str[16];
-    snprintf(port_str, sizeof(port_str), "%lld", (long long)port);
-    struct addrinfo hints;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    struct addrinfo* res = NULL;
-    if (getaddrinfo(host, port_str, &hints, &res) != 0 || !res) return -1;
-
-    int64_t out_fd = -1;
-    for (struct addrinfo* rp = res; rp != NULL; rp = rp->ai_next) {
-#if defined(_WIN32)
-        SOCKET s = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-        if (s == INVALID_SOCKET) continue;
-        DWORD tv = (DWORD)timeout_ms;
-        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
-        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof(tv));
-        if (connect(s, rp->ai_addr, (int)rp->ai_addrlen) == 0) {
-            out_fd = (int64_t)(uintptr_t)s;
-            break;
-        }
-        closesocket(s);
-#else
-        int s = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-        if (s < 0) continue;
-        struct timeval tv;
-        tv.tv_sec = timeout_ms / 1000;
-        tv.tv_usec = (timeout_ms % 1000) * 1000;
-        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-        if (connect(s, rp->ai_addr, rp->ai_addrlen) == 0) {
-            out_fd = (int64_t)s;
-            break;
-        }
-        close(s);
-#endif
-    }
-    freeaddrinfo(res);
-    return out_fd;
+    return -1;
 #endif
 }
 
@@ -1440,17 +1140,8 @@ int64_t joss___joss_tcp_write(int64_t fd, const char* data_raw) {
 #if defined(JOSS_HAS_RUST_RT)
     return joss_rs_tcp_write(fd, (const uint8_t*)data, len);
 #else
-    size_t sent = 0;
-    while (sent < len) {
-#if defined(_WIN32)
-        int n = send((SOCKET)(uintptr_t)fd, data + sent, (int)(len - sent), 0);
-#else
-        ssize_t n = send((int)fd, data + sent, len - sent, 0);
-#endif
-        if (n <= 0) return -1;
-        sent += (size_t)n;
-    }
-    return (int64_t)sent;
+    (void)len;
+    return -1;
 #endif
 }
 
@@ -1464,17 +1155,7 @@ const char* joss___joss_tcp_read(int64_t fd, int64_t max_bytes) {
     buf[got > 0 ? (size_t)got : 0U] = '\0';
     return buf;
 #else
-    size_t got = 0;
-    while (got < (size_t)max_bytes) {
-#if defined(_WIN32)
-        int n = recv((SOCKET)(uintptr_t)fd, buf + got, (int)((size_t)max_bytes - got), 0);
-#else
-        ssize_t n = recv((int)fd, buf + got, (size_t)max_bytes - got, 0);
-#endif
-        if (n <= 0) break;
-        got += (size_t)n;
-    }
-    buf[got] = '\0';
+    buf[0] = '\0';
     return buf;
 #endif
 }
@@ -1488,19 +1169,7 @@ const char* joss___joss_tcp_read_line(int64_t fd) {
     stack_buf[(size_t)n] = '\0';
     return joss_req_strdup(stack_buf);
 #else
-    JOSS_AUTO_SB JossStringBuilder* sb = joss_sb_new();
-    for (size_t i = 0; i < (1U << 20); i++) {
-        char c = 0;
-#if defined(_WIN32)
-        int n = recv((SOCKET)(uintptr_t)fd, &c, 1, 0);
-#else
-        ssize_t n = recv((int)fd, &c, 1, 0);
-#endif
-        if (n <= 0) break;
-        if (c == '\n') break;
-        if (c != '\r') joss_buf_append_byte(sb, (uint8_t)c);
-    }
-    return joss_sb_to_req_string(sb);
+    return "";
 #endif
 }
 
@@ -1508,20 +1177,30 @@ int64_t joss___joss_tcp_close(int64_t fd) {
     if (fd < 0) return 0;
 #if defined(JOSS_HAS_RUST_RT)
     return joss_rs_tcp_close(fd);
-#elif defined(_WIN32)
-    closesocket((SOCKET)(uintptr_t)fd);
-    return 1;
 #else
-    close((int)fd);
-    return 1;
+    return 0;
 #endif
 }
 
 /* =========================================================================
  * POSIX TCP Socket Server (with SO_REUSEADDR & TCP_NODELAY)
  * ========================================================================= */
+#if defined(__unix__) || defined(__APPLE__) || defined(_WIN32)
+static bool joss_socket_bind_address(const char* host, struct in_addr* address) {
+    const char* name = unbox_web_cstr(host);
+    if (!name || !*name) name = "0.0.0.0";
+    struct addrinfo hints = {0};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo* results = NULL;
+    if (getaddrinfo(name, NULL, &hints, &results) != 0 || !results) return false;
+    *address = ((const struct sockaddr_in*)results->ai_addr)->sin_addr;
+    freeaddrinfo(results);
+    return true;
+}
+#endif
+
 void* fn_Socket_listen(const char* host, const char* port) {
-    (void)host;
 #if defined(__unix__) || defined(__APPLE__)
     signal(SIGPIPE, SIG_IGN);
     int p = port ? atoi(port) : 8000;
@@ -1533,9 +1212,8 @@ void* fn_Socket_listen(const char* host, const char* port) {
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = INADDR_ANY;
     addr.sin_port = htons((uint16_t)p);
-    if (bind(fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
+    if (!joss_socket_bind_address(host, &addr.sin_addr) || bind(fd, (struct sockaddr*)&addr, sizeof(addr)) < 0) {
         close(fd);
         return NULL;
     }
@@ -1567,9 +1245,8 @@ void* fn_Socket_listen(const char* host, const char* port) {
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = INADDR_ANY;
     addr.sin_port = htons((uint16_t)p);
-    if (bind(fd, (struct sockaddr*)&addr, sizeof(addr)) == SOCKET_ERROR) {
+    if (!joss_socket_bind_address(host, &addr.sin_addr) || bind(fd, (struct sockaddr*)&addr, sizeof(addr)) == SOCKET_ERROR) {
         closesocket(fd);
         return NULL;
     }
@@ -1579,6 +1256,7 @@ void* fn_Socket_listen(const char* host, const char* port) {
     }
     return (void*)(uintptr_t)(fd + 1);
 #else
+    (void)host;
     (void)port;
     return NULL;
 #endif
@@ -1723,8 +1401,10 @@ void fn_Socket_close(void* sock) {
 #else
     (void)sock;
 #endif
-    joss_req_state_reset();
-    joss_req_arena_reset();
+    if (!g_joss_request_managed_by_joss) {
+        joss_req_state_reset();
+        joss_req_arena_reset();
+    }
 }
 
 const char* joss___joss_socket_peer_ip(void* sock) {
@@ -2000,6 +1680,22 @@ typedef struct {
 #endif
 } JossHttpWorkerPool;
 
+bool joss___joss_arena_is_active(void) {
+    return joss_req_arena_is_active();
+}
+
+void joss___joss_http_request_begin(void) {
+    g_joss_request_managed_by_joss = true;
+    joss_req_arena_begin();
+    joss_req_state_reset();
+}
+
+void joss___joss_http_request_end(void) {
+    g_joss_request_managed_by_joss = false;
+    joss_req_state_reset();
+    joss_req_arena_reset();
+}
+
 #if defined(__unix__) || defined(__APPLE__)
 static void* joss_http_worker_main(void* arg) {
     JossHttpWorkerPool* pool = (JossHttpWorkerPool*)arg;
@@ -2018,14 +1714,9 @@ static void* joss_http_worker_main(void* arg) {
         pthread_cond_signal(&pool->not_full);
         pthread_mutex_unlock(&pool->mu);
 
-        joss_req_arena_begin();
-        joss_try_reset();
-        joss_req_state_reset();
         if (pool->handler) {
             pool->handler(client);
         }
-        joss_req_state_reset();
-        joss_req_arena_reset();
     }
     return NULL;
 }
@@ -2047,14 +1738,9 @@ static DWORD WINAPI joss_http_worker_main(LPVOID arg) {
         WakeConditionVariable(&pool->not_full);
         LeaveCriticalSection(&pool->cs);
 
-        joss_req_arena_begin();
-        joss_try_reset();
-        joss_req_state_reset();
         if (pool->handler) {
             pool->handler(client);
         }
-        joss_req_state_reset();
-        joss_req_arena_reset();
     }
     return 0;
 }
@@ -2305,50 +1991,12 @@ const char* joss_session(const char* key, int64_t defVal) {
     return "";
 }
 
-void* with(void* recv, const char* k, int64_t v) {
-    recv = (void*)unbox_web_cstr((const char*)recv);
-    k = unbox_web_cstr(k);
-    if (k && k[0]) {
-        const char* sv = joss_strval(v);
-        if (!g_joss_session_flash) g_joss_session_flash = joss_map_new();
-        joss_map_set_str(g_joss_session_flash, k, sv ? sv : "");
-        if (!g_joss_new_flash) g_joss_new_flash = joss_map_new();
-        joss_map_set_str(g_joss_new_flash, k, sv ? sv : "");
-    }
-    return recv;
-}
-
-void* withCookie(void* recv, const char* k, const char* v) {
-    recv = (void*)unbox_web_cstr((const char*)recv);
-    k = unbox_web_cstr(k);
-    v = unbox_web_cstr(v);
-    if (!recv || !k) return recv;
-    const char* resp = (const char*)recv;
-    const char* sep = strstr(resp, "\r\n\r\n");
-    if (!sep) return recv;
-    JOSS_AUTO_SB JossStringBuilder* sb = joss_sb_new();
-    size_t head_len = (size_t)(sep - resp);
-    joss_buf_append_bytes(sb, (const uint8_t*)resp, (int64_t)head_len);
-    joss_sb_append(sb, "\r\nSet-Cookie: ");
-    joss_sb_append(sb, k);
-    joss_sb_append(sb, "=");
-    joss_sb_append(sb, v ? v : "");
-    joss_sb_append(sb, "; Path=/; HttpOnly; SameSite=Lax; Max-Age=");
-    if (!v || !v[0]) {
-        joss_sb_append(sb, "0");
-    } else {
-        int64_t ttl = strtoll(joss_env("JWT_TTL_SECONDS", joss_env("SESSION_TTL_SECONDS", "2592000")), NULL, 10);
-        if (ttl <= 0) ttl = 2592000;
-        joss_sb_append_i64(sb, ttl);
-    }
-    const char* app_env = joss_env("APP_ENV", "");
-    const char* sess_sec = joss_env("SESSION_SECURE", "");
-    if ((app_env && strcasecmp(app_env, "production") == 0) || (sess_sec && strcasecmp(sess_sec, "true") == 0)) {
-        joss_sb_append(sb, "; Secure");
-    }
-    joss_sb_append(sb, sep);
-    char* out = joss_sb_to_req_string(sb);
-    return out;
+void joss___joss_flash_put(const char* key, const char* value) {
+    if (!key || !*key) return;
+    if (!g_joss_session_flash) g_joss_session_flash = joss_map_new();
+    joss_map_set_str(g_joss_session_flash, key, value ? value : "");
+    if (!g_joss_new_flash) g_joss_new_flash = joss_map_new();
+    joss_map_set_str(g_joss_new_flash, key, value ? value : "");
 }
 
 typedef int64_t (*JossUnaryCb)(int64_t);
@@ -2391,30 +2039,14 @@ void* onChallenge(void* recv, int64_t cb) {
                 if (!sec || !sec[0]) sec = joss_env("APP_KEY", "");
                 if (!sec || !sec[0]) sec = "joss_ephemeral_jwt_key";
                 tok = payload;
-                /* Sign HS256 inline using joss_prim_hmac_sha256 */
-                static const char B64U[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-                const char* hdr_json = "{\"alg\":\"HS256\",\"typ\":\"JWT\"}";
-                char h_b64[64];
-                joss_prim_base64_encode_alphabet((const uint8_t*)hdr_json, strlen(hdr_json), B64U, false, h_b64);
-                size_t plen = strlen(payload);
-                char* p_b64 = (char*)joss_req_alloc(plen * 2 + 16);
-                if (p_b64) {
-                    joss_prim_base64_encode_alphabet((const uint8_t*)payload, plen, B64U, false, p_b64);
-                    size_t mlen = strlen(h_b64) + 1 + strlen(p_b64);
-                    char* msg = (char*)joss_req_alloc(mlen + 1);
-                    if (msg) {
-                        snprintf(msg, mlen + 1, "%s.%s", h_b64, p_b64);
-                        uint8_t mac[32];
-                        joss_prim_hmac_sha256((const uint8_t*)sec, strlen(sec), (const uint8_t*)msg, mlen, mac);
-                        char s_b64[64];
-                        joss_prim_base64_encode_alphabet(mac, 32, B64U, false, s_b64);
-                        char* full = (char*)joss_req_alloc(mlen + 1 + strlen(s_b64) + 1);
-                        if (full) {
-                            snprintf(full, mlen + 1 + strlen(s_b64) + 1, "%s.%s", msg, s_b64);
-                            tok = full;
-                        }
-                    }
+#if defined(JOSS_HAS_RUST_RT)
+                extern ptrdiff_t joss_rs_jwt_sign(const char* payload, const char* secret, char* out_buf, size_t out_cap);
+                size_t jwt_cap = strlen(payload) * 2 + 256;
+                char* full = (char*)joss_req_alloc(jwt_cap);
+                if (full && joss_rs_jwt_sign(payload, sec, full, jwt_cap) > 0) {
+                    tok = full;
                 }
+#endif
             }
             int64_t res = ((JossUnaryCb)fn)((int64_t)(uintptr_t)tok);
             joss_map_set_i64(obj, "_response", res);

@@ -123,7 +123,7 @@ string $s3 = "x" . "";
 echo $s3;
 string $s4 = "" . "";
 echo "[" . $s4 . "]";
-string $unicode = "¡Hola, " . "Joss ÑÁÉÍÓÚ 🚀!";
+string $unicode = "Â¡Hola, " . "Joss Ã‘ÃÃ‰ÃÃ“Ãš ðŸš€!";
 echo $unicode;
 echo strlen($unicode);
 
@@ -646,12 +646,11 @@ echo $sum;
 		assertStandaloneDifferentialParity(t, "Level_8_Foreach", foreachSrc)
 
 		deferSrc := `
-public func cleanup(): void {}
-defer cleanup();
+select { default: print("x"); }
 `
 		err := tryLowerSourceToIR(deferSrc)
 		if err == nil {
-			t.Fatalf("expected JOSS-NATIVE-001 on unsupported defer statement")
+			t.Fatalf("expected JOSS-NATIVE-001 on unsupported select statement")
 		}
 		if !strings.Contains(err.Error(), "JOSS-NATIVE-001") {
 			t.Fatalf("expected JOSS-NATIVE-001 diagnostic, got: %v", err)

@@ -373,6 +373,13 @@ func (r *Runtime) callBuiltinString(name string, args []interface{}) (interface{
 		}
 		return "", true
 
+	case "__joss_binary_length":
+		if len(args) == 1 {
+			if data, ok := args[0].(string); ok && strings.IndexByte(data, 0) >= 0 {
+				return len(data), true
+			}
+		}
+		return -1, true
 	case "strlen":
 		if len(args) > 0 {
 			if args[0] == nil {

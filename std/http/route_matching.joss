@@ -1,0 +1,68 @@
+private func __joss_route_segment_end(string $path, int $index, int $length): int {
+    while ($index < $length && substr($path, $index, 1) != "/") {
+        $index = $index + 1
+    }
+    return $index
+}
+
+private func __joss_route_placeholder_end(string $pattern, int $index, int $length): int {
+    while ($index < $length && substr($pattern, $index, 1) != "}") {
+        $index = $index + 1
+    }
+    return($index < $length) ? $index + 1 : $index
+}
+
+public func __joss_route_matches(string $path, string $pattern): bool {
+    ($path == $pattern) ? {
+        return true
+    }
+    int $pathLength = strlen($path)
+    int $patternLength = strlen($pattern)
+    int $pathIndex = 0
+    int $patternIndex = 0
+    while ($pathIndex < $pathLength && $patternIndex < $patternLength) {
+        string $expected = substr($pattern, $patternIndex, 1)
+        ($expected == "{") ? {
+            int $end = __joss_route_segment_end($path, $pathIndex, $pathLength)
+            ($end == $pathIndex) ? {
+                return false
+            }
+            $pathIndex = $end
+            $patternIndex = __joss_route_placeholder_end($pattern, $patternIndex + 1, $patternLength)
+        } : {
+            ($expected != substr($path, $pathIndex, 1)) ? {
+                return false
+            }
+            $pathIndex = $pathIndex + 1
+            $patternIndex = $patternIndex + 1
+        }
+    }
+    return $pathIndex == $pathLength && $patternIndex == $patternLength
+}
+
+public func __joss_route_param(string $path, string $pattern, int $target) : string {
+    int $pathLength = strlen($path)
+    int $patternLength = strlen($pattern)
+    int $pathIndex = 0
+    int $patternIndex = 0
+    int $parameter = 0
+    while ($pathIndex < $pathLength && $patternIndex < $patternLength) {
+        string $expected = substr($pattern, $patternIndex, 1)
+        ($expected == "{") ? {
+            int $end = __joss_route_segment_end($path, $pathIndex, $pathLength)
+            ($parameter == $target) ? {
+                return substr($path, $pathIndex, $end - $pathIndex)
+            }
+            $parameter = $parameter + 1
+            $pathIndex = $end
+            $patternIndex = __joss_route_placeholder_end($pattern, $patternIndex + 1, $patternLength)
+        } : {
+            ($expected != substr($path, $pathIndex, 1)) ? {
+                return ""
+            }
+            $pathIndex = $pathIndex + 1
+            $patternIndex = $patternIndex + 1
+        }
+    }
+    return ""
+}

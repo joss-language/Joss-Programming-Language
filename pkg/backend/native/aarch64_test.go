@@ -492,3 +492,23 @@ func TestARM64_ServerStart_FullEmission(t *testing.T) {
 		}
 	}
 }
+
+func TestARM64_ArrayLastCompiles(t *testing.T) {
+	program := ir.NewProgram("array_last_arm64")
+	main := ir.NewFunction("main", ir.TypeI64)
+	values := main.NewTemp(ir.ArrayType(ir.TypeI64), "values")
+	main.EntryBlock.AddInstruction(&ir.NewArrayInst{
+		Dest: values, ElemType: ir.TypeI64,
+		Elements: []ir.Value{ir.NewConstInt(5, ir.TypeI64), ir.NewConstInt(7, ir.TypeI64)},
+	})
+	last := main.NewTemp(ir.TypeI64, "last")
+	main.EntryBlock.AddInstruction(&ir.CallBuiltinInst{
+		Dest: last, BuiltinID: "array_pop", Args: []ir.Value{values},
+	})
+	main.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: last})
+	program.AddFunction(main)
+	builder := backend.NewARM64Builder(backend.Target{OS: "linux", Arch: "arm64"}, false)
+	if _, _, err := builder.Compile(program); err != nil {
+		t.Fatal(err)
+	}
+}

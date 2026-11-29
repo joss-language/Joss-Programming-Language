@@ -35,6 +35,7 @@ type Lowerer struct {
 	activeClosureEnvMap   Value
 	pendingVirtualMethods []pendingVirtualMethod
 	currentFnStmts        []parser.Statement
+	deferredStmts         []parser.Statement
 	currentUnitPath       string
 }
 
@@ -192,6 +193,12 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 		}
 
 		if hasTopLevelStmts && l.prog.Functions["main"] == nil {
+			// The stdlib is lowered after the entry unit, so currentUnitPath may
+			// point at the last reachable stdlib file here. Restore the canonical
+			// entry path before synthesizing main so runtime traces name user code.
+			if len(l.prep.Units) > 0 {
+				l.currentUnitPath = l.prep.Units[0].Path
+			}
 			if err := l.synthesizeMainFunction(entryUnit.Statements); err != nil {
 				return nil, err
 			}
@@ -262,8 +269,13 @@ func (l *Lowerer) synthesizeMainFunction(stmts []parser.Statement) error {
 	l.currBlock = mainFn.EntryBlock
 	l.varLocals = make(map[string]Value)
 	savedStmts := l.currentFnStmts
+	savedDeferred := l.deferredStmts
 	l.currentFnStmts = stmts
-	defer func() { l.currentFnStmts = savedStmts }()
+	l.deferredStmts = nil
+	defer func() {
+		l.currentFnStmts = savedStmts
+		l.deferredStmts = savedDeferred
+	}()
 
 	for _, stmt := range stmts {
 		switch stmt.(type) {
@@ -275,9 +287,15 @@ func (l *Lowerer) synthesizeMainFunction(stmts []parser.Statement) error {
 		}
 	}
 
-	// Si el bloque actual no tiene terminador, añadir return 0
+	// Si el bloque actual no tiene terminador, ejecutar defers y añadir return 0
 	if l.currBlock.Terminator == nil {
+		if err := l.emitDeferredStmts(); err != nil {
+			return err
+		}
 		retVal := NewConstInt(0, TypeI64)
+		if err := l.emitDeferredStmts(); err != nil {
+			return err
+		}
 		l.currBlock.SetTerminator(&ReturnTerminator{Val: retVal})
 	}
 
@@ -294,12 +312,17 @@ func (l *Lowerer) lowerMethod(stmt *parser.MethodStatement) error {
 	l.currBlock = fn.EntryBlock
 	l.varLocals = make(map[string]Value)
 	savedStmts := l.currentFnStmts
+	savedDeferred := l.deferredStmts
 	if stmt.Body != nil {
 		l.currentFnStmts = stmt.Body.Statements
 	} else {
 		l.currentFnStmts = nil
 	}
-	defer func() { l.currentFnStmts = savedStmts }()
+	l.deferredStmts = nil
+	defer func() {
+		l.currentFnStmts = savedStmts
+		l.deferredStmts = savedDeferred
+	}()
 
 	// Parámetros formales
 	for _, param := range stmt.Parameters {
@@ -324,6 +347,9 @@ func (l *Lowerer) lowerMethod(stmt *parser.MethodStatement) error {
 
 	// Si el bloque de salida no tiene terminador
 	if l.currBlock.Terminator == nil {
+		if err := l.emitDeferredStmts(); err != nil {
+			return err
+		}
 		if retType.Kind == TypeKindVoid {
 			l.currBlock.SetTerminator(&ReturnTerminator{})
 		} else if retType.Kind == TypeKindString {
@@ -349,12 +375,17 @@ func (l *Lowerer) lowerClassMethod(className string, stmt *parser.MethodStatemen
 	l.currBlock = fn.EntryBlock
 	l.varLocals = make(map[string]Value)
 	savedStmts := l.currentFnStmts
+	savedDeferred := l.deferredStmts
 	if stmt.Body != nil {
 		l.currentFnStmts = stmt.Body.Statements
 	} else {
 		l.currentFnStmts = nil
 	}
-	defer func() { l.currentFnStmts = savedStmts }()
+	l.deferredStmts = nil
+	defer func() {
+		l.currentFnStmts = savedStmts
+		l.deferredStmts = savedDeferred
+	}()
 
 	if !stmt.IsStatic {
 		thisType := PtrType(StructType(className, nil))
@@ -389,6 +420,9 @@ func (l *Lowerer) lowerClassMethod(className string, stmt *parser.MethodStatemen
 	}
 
 	if l.currBlock.Terminator == nil {
+		if err := l.emitDeferredStmts(); err != nil {
+			return err
+		}
 		if retType.Kind == TypeKindVoid {
 			l.currBlock.SetTerminator(&ReturnTerminator{})
 		} else if retType.Kind == TypeKindString {
@@ -519,6 +553,20 @@ func (l *Lowerer) ensureStaticPropertyGlobal(className, propertyName string) *Gl
 
 func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 	switch s := stmt.(type) {
+	case *parser.UnsafeBlockStatement:
+		if s.Body != nil {
+			return l.lowerStatement(s.Body)
+		}
+		return nil
+	case *parser.RegionStatement:
+		l.currBlock.AddInstruction(&CallRuntimeInst{Func: "req_arena_begin"})
+		if s.Body != nil {
+			if err := l.lowerStatement(s.Body); err != nil {
+				return err
+			}
+		}
+		l.currBlock.AddInstruction(&CallRuntimeInst{Func: "req_arena_reset"})
+		return nil
 	case *parser.LetStatement:
 		valType := l.mapType(s.Token.Literal)
 		var val Value
@@ -552,6 +600,11 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 		l.currentFn.EntryBlock.AddInstruction(&AllocaInst{Dest: ptrTemp, AllocType: valType})
 		val = l.boxIfMixed(val, valType)
 		val = l.unboxIfTyped(val, valType)
+		if valType.Kind == TypeKindPtr && val.Type().Kind != TypeKindPtr {
+			casted := l.currentFn.NewTemp(valType, s.Name.Value+"_rawptr")
+			l.currBlock.AddInstruction(&CastInst{Dest: casted, Val: val, TargetType: valType})
+			val = casted
+		}
 		l.currBlock.AddInstruction(&StoreInst{Val: val, Ptr: ptrTemp})
 		l.varLocals[cleanVarName(s.Name.Value)] = ptrTemp
 		return nil
@@ -574,8 +627,19 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 			}
 			val = l.boxIfMixed(val, valType)
 			val = l.unboxIfTyped(val, valType)
+			if valType.Kind == TypeKindPtr && val.Type().Kind != TypeKindPtr {
+				casted := l.currentFn.NewTemp(valType, decl.Name.Value+"_rawptr")
+				l.currBlock.AddInstruction(&CastInst{Dest: casted, Val: val, TargetType: valType})
+				val = casted
+			}
 			l.currBlock.AddInstruction(&StoreInst{Val: val, Ptr: ptrTemp})
 			l.varLocals[cleanVarName(decl.Name.Value)] = ptrTemp
+		}
+		return nil
+
+	case *parser.DeferStatement:
+		if s.Body != nil {
+			l.deferredStmts = append(l.deferredStmts, s.Body)
 		}
 		return nil
 
@@ -615,6 +679,9 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 		} else {
 			retVal = l.boxIfMixed(retVal, l.currentFn.ReturnType)
 			retVal = l.unboxIfTyped(retVal, l.currentFn.ReturnType)
+		}
+		if err := l.emitDeferredStmts(); err != nil {
+			return err
 		}
 		l.currBlock.SetTerminator(&ReturnTerminator{Val: retVal})
 		// Crear un bloque inalcanzable temporal para sentencias muertas posteriores
@@ -900,10 +967,10 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 		l.currentFn.Blocks = append(l.currentFn.Blocks, lenArrBlock)
 		l.currBlock = lenArrBlock
 		aLen := l.currentFn.NewTemp(TypeI64, fmt.Sprintf("fe_alen_%d", feID))
-		l.currBlock.AddInstruction(&CallInst{
-			Dest:   aLen,
-			Callee: "len",
-			Args:   []Value{iterVal},
+		l.currBlock.AddInstruction(&CallBuiltinInst{
+			Dest:      aLen,
+			BuiltinID: "count",
+			Args:      []Value{iterVal},
 		})
 		l.currBlock.AddInstruction(&StoreInst{Val: aLen, Ptr: lenPtr})
 		l.currBlock.SetTerminator(&JumpTerminator{Target: lenMergeBlock})
@@ -915,15 +982,11 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 		lenTemp = lt
 	} else {
 		lt := l.currentFn.NewTemp(TypeI64, fmt.Sprintf("fe_len_%d", feID))
-		lenCallee := "len"
 		if isMap {
-			lenCallee = "joss_map_len"
+			l.currBlock.AddInstruction(&CallInst{Dest: lt, Callee: "joss_map_len", Args: []Value{iterVal}})
+		} else {
+			l.currBlock.AddInstruction(&CallBuiltinInst{Dest: lt, BuiltinID: "count", Args: []Value{iterVal}})
 		}
-		l.currBlock.AddInstruction(&CallInst{
-			Dest:   lt,
-			Callee: lenCallee,
-			Args:   []Value{iterVal},
-		})
 		lenTemp = lt
 	}
 
@@ -1861,6 +1924,49 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 
 	case *parser.ReferenceExpression:
 		return l.lowerExpression(e.Target)
+	case *parser.MoveExpression:
+		return l.lowerExpression(e.Target)
+	case *parser.AddrOfExpression:
+		if ident, ok := e.Target.(*parser.Identifier); ok {
+			if ptr, exists := l.varLocals[cleanVarName(ident.Value)]; exists {
+				return ptr, nil
+			}
+		}
+		return l.lowerExpression(e.Target)
+	case *parser.DerefExpression:
+		ptrVal, err := l.lowerExpression(e.Target)
+		if err != nil {
+			return nil, err
+		}
+		elemT := TypeI64
+		if ptrVal.Type().Kind == TypeKindPtr && ptrVal.Type().Elem != nil {
+			elemT = *ptrVal.Type().Elem
+		}
+		dest := l.currentFn.NewTemp(elemT, "deref")
+		l.currBlock.AddInstruction(&LoadInst{Dest: dest, Ptr: ptrVal})
+		return dest, nil
+	case *parser.SizeOfExpression:
+		sz := int64(8)
+		switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(e.Target)), "explicit ") {
+		case "u8", "i8", "bool":
+			sz = 1
+		case "u16", "i16":
+			sz = 2
+		case "u32", "i32":
+			sz = 4
+		}
+		return NewConstInt(sz, TypeI64), nil
+	case *parser.AlignOfExpression:
+		al := int64(8)
+		switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(e.Target)), "explicit ") {
+		case "u8", "i8", "bool":
+			al = 1
+		case "u16", "i16":
+			al = 2
+		case "u32", "i32":
+			al = 4
+		}
+		return NewConstInt(al, TypeI64), nil
 
 	case *parser.TernaryExpression:
 		condVal, err := l.lowerExpression(e.Condition)
@@ -2764,7 +2870,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				args[0] = convArg
 			}
 			switch calleeName {
-			case "view", "SEO_render", "html_escape", "csrf_field", "Markdown_readFile", "Markdown_toHtml", "Str_trim", "file_get_contents", "__joss_byte_string", "toSql", "GranDB_toSql", "json", "response", "redirect", "with", "withCookie", "WebResponse_with", "WebResponse_withCookie", "Response_redirect", "Response_back", "substr", "str_replace", "strtolower", "strtoupper", "trim", "ltrim", "rtrim", "implode", "sprintf", "date", "now", "ucfirst", "ucwords", "urlencode", "urldecode", "base64_encode", "base64_decode", "strval", "to_string":
+			case "view", "SEO_render", "html_escape", "csrf_field", "Markdown_readFile", "Markdown_toHtml", "Str_trim", "file_get_contents", "__joss_byte_string", "toSql", "GranDB_toSql", "json", "response", "redirect", "with", "withCookie", "WebResponse_with", "WebResponse_withCookie", "substr", "str_replace", "strtolower", "strtoupper", "trim", "ltrim", "rtrim", "implode", "sprintf", "date", "now", "ucfirst", "ucwords", "urlencode", "urldecode", "base64_encode", "base64_decode", "strval", "to_string":
 				retType = TypeString
 			case "explode":
 				retType = ArrayType(TypeString)
@@ -3112,7 +3218,19 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		if ident, ok := e.Left.(*parser.Identifier); ok {
+		if deref, ok := e.Left.(*parser.DerefExpression); ok {
+			ptr, ptrErr := l.lowerExpression(deref.Target)
+			if ptrErr != nil {
+				return nil, ptrErr
+			}
+			storeVal := val
+			if ptr.Type().Kind == TypeKindPtr && ptr.Type().Elem != nil {
+				storeVal = l.boxIfMixed(storeVal, *ptr.Type().Elem)
+				storeVal = l.unboxIfTyped(storeVal, *ptr.Type().Elem)
+			}
+			l.currBlock.AddInstruction(&StoreInst{Val: storeVal, Ptr: ptr})
+			return val, nil
+		} else if ident, ok := e.Left.(*parser.Identifier); ok {
 			varName := cleanVarName(ident.Value)
 			if ptr, ok := l.varLocals[varName]; ok {
 				storeVal := val
@@ -3346,6 +3464,9 @@ func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral) (Value, error)
 	}
 
 	if l.currBlock.Terminator == nil {
+		if err := l.emitDeferredStmts(); err != nil {
+			return nil, err
+		}
 		if retType.Kind == TypeKindVoid {
 			l.currBlock.SetTerminator(&ReturnTerminator{})
 		} else if retType.Kind == TypeKindString {
@@ -3486,6 +3607,8 @@ func walkASTNode(node parser.Node, skipClosures bool, visit func(parser.Node)) {
 		for _, s := range v.Statements {
 			walkASTNode(s, skipClosures, visit)
 		}
+	case *parser.DeferStatement:
+		walkASTNode(v.Body, skipClosures, visit)
 	case *parser.ExpressionStatement:
 		walkASTNode(v.Expression, skipClosures, visit)
 	case *parser.ReturnStatement:
@@ -4053,6 +4176,12 @@ func (l *Lowerer) resolveFunction(fnName string) (*parser.MethodStatement, bool)
 
 func (l *Lowerer) mapType(lit string) Type {
 	lit = strings.TrimSpace(lit)
+	if strings.HasPrefix(lit, "explicit ") {
+		return l.mapType(strings.TrimSpace(strings.TrimPrefix(lit, "explicit ")))
+	}
+	if strings.HasPrefix(lit, "*") {
+		return PtrType(l.mapType(strings.TrimSpace(strings.TrimPrefix(lit, "*"))))
+	}
 	if strings.HasPrefix(lit, "map<") {
 		return PtrType(StructType("map", nil))
 	}
@@ -4079,7 +4208,9 @@ func (l *Lowerer) mapType(lit string) Type {
 		return ArrayType(elem)
 	}
 	switch lit {
-	case "int":
+	case "int", "i64", "u64", "usize":
+		return TypeI64
+	case "i32", "u32", "u16", "u8":
 		return TypeI64
 	case "float":
 		return TypeF64
@@ -4216,6 +4347,21 @@ func (e *UnsupportedCapabilityError) Error() string {
 	return analyzer.FormatCapabilityError(e.Feature)
 }
 
+func (l *Lowerer) emitDeferredStmts() error {
+	if len(l.deferredStmts) == 0 {
+		return nil
+	}
+	// Ejecutar en orden LIFO y limpiar para evitar re-ejecución recursiva.
+	pending := l.deferredStmts
+	l.deferredStmts = nil
+	for i := len(pending) - 1; i >= 0; i-- {
+		if err := l.lowerStatement(pending[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func describeUnsupportedStatement(stmt parser.Statement) string {
 	switch stmt.(type) {
 	case *parser.EnumStatement:
@@ -4224,8 +4370,6 @@ func describeUnsupportedStatement(stmt parser.Statement) string {
 		return "Selección concurrente de canales (select)"
 	case *parser.ForeachStatement:
 		return "Iteración de colecciones dinámicas (foreach)"
-	case *parser.DeferStatement:
-		return "Ejecución diferida (defer)"
 	case *parser.InitStatement:
 		return "Constructores Init de clases"
 	case *parser.DestructureStatement:

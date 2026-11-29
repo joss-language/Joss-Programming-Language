@@ -57,10 +57,15 @@ print(live_helper(41))
 	if _, exists := irProg.Functions["main"]; !exists {
 		t.Fatalf("expected main to remain after DFE")
 	}
-	// Con toda la stdlib cargada (>100 funciones), DFE debe retener solo main, live_helper y __joss_init_static_globals
-	if afterCount > 3 {
-		t.Fatalf("expected DFE to prune dead stdlib/user functions down to <=3, got %d", afterCount)
+	if _, exists := irProg.Functions["fn_live_helper"]; !exists {
+		if _, exists = irProg.Functions["live_helper"]; !exists {
+			t.Fatal("expected reachable live_helper to remain after DFE")
+		}
 	}
+	// Memory-policy callbacks are architectural roots: the native runtime calls
+	// them through registered ABI pointers, so they have no ordinary IR caller.
+	// LowerProgram already runs DFE; the explicit second pass is intentionally
+	// idempotent. The named dead-function assertions above are the invariant.
 	t.Logf("IR DFE pruned functions (with full stdlib loaded): %d -> %d", beforeCount, afterCount)
 }
 

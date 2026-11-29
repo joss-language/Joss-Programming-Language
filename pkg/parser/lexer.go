@@ -7,6 +7,7 @@ type Lexer struct {
 	ch           byte // current char under examination
 	line         int  // current line number
 	column       int  // one-based column of ch
+	afterDollar  bool
 }
 
 func NewLexer(input string) *Lexer {
@@ -64,6 +65,7 @@ func (l *Lexer) NextToken() Token {
 		return Token{Type: NEWLINE, Literal: "\n", Line: startLine, Column: startColumn}
 	case '$':
 		l.readChar()
+		l.afterDollar = true
 		return Token{Type: VAR, Literal: "$", Line: startLine, Column: startColumn}
 	case '"':
 		literal, closed := l.readString('"')
@@ -85,8 +87,14 @@ func (l *Lexer) NextToken() Token {
 
 	if isLetter(l.ch) {
 		literal := l.readIdentifier()
-		return Token{Type: LookupIdent(literal), Literal: literal, Line: startLine, Column: startColumn}
+		tokType := LookupIdent(literal)
+		if l.afterDollar {
+			l.afterDollar = false
+			tokType = IDENT
+		}
+		return Token{Type: tokType, Literal: literal, Line: startLine, Column: startColumn}
 	}
+	l.afterDollar = false
 	if isDigit(l.ch) {
 		literal := l.readNumber()
 		var tokenType TokenType = INT
@@ -197,6 +205,20 @@ func (l *Lexer) readString(delimiter byte) (string, bool) {
 				out = append(out, '\'')
 			case '\\':
 				out = append(out, '\\')
+			case 'e':
+				out = append(out, 0x1b)
+			case 'x':
+				if l.readPosition+1 < len(l.input) {
+					h1, ok1 := hexDigitVal(l.input[l.readPosition])
+					h2, ok2 := hexDigitVal(l.input[l.readPosition+1])
+					if ok1 && ok2 {
+						l.readChar()
+						l.readChar()
+						out = append(out, byte((h1<<4)|h2))
+						break
+					}
+				}
+				out = append(out, '\\', 'x')
 			default:
 				out = append(out, '\\')
 				out = append(out, l.ch)
@@ -242,4 +264,17 @@ func (l *Lexer) readString(delimiter byte) (string, bool) {
 		out = append(out, l.ch)
 	}
 	return string(out), closed
+}
+
+func hexDigitVal(b byte) (byte, bool) {
+	switch {
+	case b >= '0' && b <= '9':
+		return b - '0', true
+	case b >= 'a' && b <= 'f':
+		return b - 'a' + 10, true
+	case b >= 'A' && b <= 'F':
+		return b - 'A' + 10, true
+	default:
+		return 0, false
+	}
 }

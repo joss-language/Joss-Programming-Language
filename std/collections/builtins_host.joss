@@ -1,0 +1,80 @@
+// Canonical collection & type predicate built-ins written in pure Joss (`std/collections/builtins_host.joss`).
+// Replaces `joss_is_numeric` and `joss_in_array` from `joss_builtins_rt.inc`.
+public func __joss_builtin_is_numeric(mixed $v): bool {
+    string $s = trim(strval($v))
+    int $n = strlen($s)
+    ($n == 0) ? {
+        return false
+    }
+    int $i = 0
+    string $first = substr($s, 0, 1)
+    ($first == "-" || $first == "+") ? {
+        $i = 1
+        ($n == 1) ? {
+            return false
+        }
+    }
+    bool $seenDot = false
+    bool $seenDigit = false
+    bool $seenExponent = false
+    while ($i < $n) {
+        string $ch = substr($s, $i, 1)
+        int $c = __joss_string_byte_at($ch, 0)
+        $i = $i + 1
+        ($c >= 48 && $c <= 57) ? {
+            $seenDigit = true
+            continue
+        }
+        ($ch == "." &&!$seenDot &&!$seenExponent) ? {
+            $seenDot = true
+            continue
+        }
+        (($ch == "e" || $ch == "E") && $seenDigit &&!$seenExponent) ? {
+            $seenExponent = true
+            $seenDigit = false
+            string $sign = substr($s, $i, 1)
+            ($sign == "+" || $sign == "-") ? {
+                $i = $i + 1
+            }
+            continue
+        }
+        return false
+    }
+    return $seenDigit
+}
+
+public func __joss_builtin_in_array(mixed $needle, mixed $haystack) : bool {
+    (!is_array($haystack)) ? {
+        return false
+    }
+    int $n = count($haystack)
+    string $ns = strval($needle)
+    int $i = 0
+    while ($i < $n) {
+        (strval($haystack [$i]) == $ns) ? {
+            return true
+        }
+        $i = $i + 1
+    }
+    return false
+}
+
+public func __joss_in_array_float(mixed $needle, array<float> $items) : bool {
+    string $target = strval($needle)
+    foreach ($items as $item) {
+        (strval($item) == $target) ? {
+            return true
+        }
+    }
+    return false
+}
+
+public func __joss_in_array_bool(mixed $needle, array<bool> $items) : bool {
+    string $target = strval($needle)
+    foreach ($items as $item) {
+        (strval($item) == $target) ? {
+            return true
+        }
+    }
+    return false
+}

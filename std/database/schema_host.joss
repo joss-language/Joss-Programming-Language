@@ -1,0 +1,192 @@
+// Canonical Schema DDL host functions written in pure Joss (`std/database/schema_host.joss`).
+// Replaces `fn_Schema_drop`, `dropIfExists`, `rename`, `hasTable`, `hasColumn`, `hasForeign` from `joss_builtins_rt.inc`.
+private func __joss_schema_dialect(): string {
+    string $drv = env("DB", "")
+    (strlen($drv) == 0) ? {
+        $drv = env("DB_MOTOR", "")
+    }
+    (strlen($drv) == 0) ? {
+        $drv = env("DB_CONNECTION", "")
+    }
+    (strlen($drv) == 0) ? {
+        $drv = env("DB_DRIVER", "")
+    }
+    string $dl = strtolower($drv)
+    ($dl == "sqlite" || $dl == "sqlite3") ? {
+        return "sqlite"
+    }
+    ($dl == "pgsql" || $dl == "postgres" || $dl == "postgresql") ? {
+        return "postgres"
+    }
+    ($dl == "mysql" || $dl == "mariadb") ? {
+        return "mysql"
+    }
+    ($dl == "sqlsrv" || $dl == "mssql" || $dl == "odbc") ? {
+        return "sqlsrv"
+    }
+    (strlen(env("DB_HOST", "")) > 0) ? {
+        return "mysql"
+    }
+    string $dbPath = env("DB_DATABASE", "")
+    (strlen($dbPath) == 0) ? {
+        $dbPath = env("DB_PATH", "")
+    }
+    (strlen($dbPath) > 0 || file_exists("database.sqlite")) ? {
+        return "sqlite"
+    }
+    return "mysql"
+}
+
+private func __joss_schema_prefixed_table(string $table) : string {
+    (strlen($table) == 0) ? {
+        return ""
+    }
+    string $prefix = env("PREFIX", "")
+    (strlen($prefix) == 0) ? {
+        $prefix = env("DB_PREFIX", "")
+    }
+    (strlen($prefix) > 0 &&!str_starts_with($table, $prefix)) ? {
+        return $prefix . $table
+    }
+    return $table
+}
+
+private func __joss_schema_valid_identifier(string $value) : bool {
+    (strlen($value) == 0) ? {
+        return false
+    }
+    bool $start = true
+    int $i = 0
+    while ($i < strlen($value)) {
+        string $part = substr($value, $i, 1)
+        ($part == ".") ? {
+            ($start) ? {
+                return false
+            }
+            $start = true
+        } : {
+            bool $letter = str_contains("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_", $part)
+            (!$letter && ($start ||!str_contains("0123456789", $part))) ? {
+                return false
+            }
+            $start = false
+        }
+        $i = $i + 1
+    }
+    return!$start
+}
+
+public func __joss_host_Schema_drop(string $table) : bool {
+    (strlen($table) == 0) ? {
+        return false
+    }
+    string $tbl = __joss_schema_prefixed_table($table)
+    (!__joss_schema_valid_identifier($tbl)) ? {
+        return false
+    }
+    return __joss_db_execute("DROP TABLE " . $tbl, []) >= 0
+}
+
+public func __joss_host_Schema_dropIfExists(string $table) : bool {
+    (strlen($table) == 0) ? {
+        return false
+    }
+    string $tbl = __joss_schema_prefixed_table($table)
+    (!__joss_schema_valid_identifier($tbl)) ? {
+        return false
+    }
+    return __joss_db_execute("DROP TABLE IF EXISTS " . $tbl, []) >= 0
+}
+
+public func __joss_host_Schema_rename(string $from, string $to) : bool {
+    (strlen($from) == 0 || strlen($to) == 0) ? {
+        return false
+    }
+    string $f = __joss_schema_prefixed_table($from)
+    string $t = __joss_schema_prefixed_table($to)
+    (!__joss_schema_valid_identifier($f) ||!__joss_schema_valid_identifier($t)) ? {
+        return false
+    }
+    return __joss_db_execute("ALTER TABLE " . $f . " RENAME TO " . $t, []) >= 0
+}
+
+public func __joss_host_Schema_hasTable(string $table) : bool {
+    (strlen($table) == 0) ? {
+        return false
+    }
+    string $tbl = __joss_schema_prefixed_table($table)
+    string $d = __joss_schema_dialect()
+    string $sql = "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name=?"
+    ($d == "sqlite") ? {
+        $sql = "SELECT name FROM sqlite_master WHERE type='table' AND name=?"
+    } : {
+        ($d == "postgres") ? {
+            $sql = "SELECT table_name FROM information_schema.tables WHERE table_name=?"
+        }
+    }
+    array $rows = __joss_db_query($sql, [$tbl])
+    return count($rows) > 0
+}
+
+public func __joss_host_Schema_hasColumn(string $table, string $column) : bool {
+    (strlen($table) == 0 || strlen($column) == 0) ? {
+        return false
+    }
+    string $tbl = __joss_schema_prefixed_table($table)
+    (!__joss_schema_valid_identifier($tbl)) ? {
+        return false
+    }
+    string $d = __joss_schema_dialect()
+    ($d == "sqlite") ? {
+        array $rows = __joss_db_query("PRAGMA table_info(" . $tbl . ")", [])
+        int $n = count($rows)
+        int $i = 0
+        while ($i < $n) {
+            mixed $r = $rows [$i]
+            (is_map($r) && strval($r ["name"]) == $column) ? {
+                return true
+            }
+            $i = $i + 1
+        }
+        return false
+    }
+    string $sql = "SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name=? AND column_name=?"
+    ($d == "postgres") ? {
+        return count(__joss_db_query("SELECT column_name FROM information_schema.columns WHERE table_name=? AND column_name=?", [$tbl, $column])) > 0
+    }
+    array $rows = __joss_db_query($sql, [$tbl, $column])
+    return count($rows) > 0
+}
+
+public func __joss_host_Schema_hasForeign(string $table, string $constraintName) : bool {
+    (strlen($table) == 0 || strlen($constraintName) == 0) ? {
+        return false
+    }
+    string $tbl = __joss_schema_prefixed_table($table)
+    string $d = __joss_schema_dialect()
+    ($d == "sqlite") ? {
+        array $rows = __joss_db_query("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", [$tbl])
+        (count($rows) == 0) ? {
+            return false
+        }
+        mixed $r = $rows [0]
+        (!is_map($r)) ? {
+            return false
+        }
+        string $def = strval($r ["sql"])
+        (strlen($def) == 0) ? {
+            return false
+        }
+        return str_contains($def, "CONSTRAINT `" . $constraintName . "`") || str_contains($def, "CONSTRAINT \"" . $constraintName . "\"") || str_contains($def, "CONSTRAINT " . $constraintName . " ")
+    }
+    string $sql = "SELECT constraint_name FROM information_schema.table_constraints WHERE table_schema = DATABASE() AND table_name = ? AND constraint_name = ? AND constraint_type = 'FOREIGN KEY'"
+    ($d == "postgres") ? {
+        $sql = "SELECT constraint_name FROM information_schema.table_constraints WHERE table_schema = current_schema() AND table_name = ? AND constraint_name = ? AND constraint_type = 'FOREIGN KEY'"
+    } : {
+        ($d == "sqlsrv") ? {
+            $sql = "SELECT fk.name FROM sys.foreign_keys fk JOIN sys.tables t ON t.object_id = fk.parent_object_id WHERE t.name = ? AND fk.name = ?"
+        }
+    }
+    array $rows = __joss_db_query($sql, [$tbl, $constraintName])
+    return count($rows) > 0
+}

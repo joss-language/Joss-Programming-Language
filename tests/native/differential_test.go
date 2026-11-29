@@ -1370,3 +1370,15 @@ func TestDifferential_Algorithms_Quicksort(t *testing.T) {
 	`
 	assertDifferential(t, "quicksort_algorithm", source)
 }
+
+func TestDifferential_NativeCaseConversion(t *testing.T) {
+	assertDifferential(t, "native_case_conversion", `
+		public func printCase(mixed $text): void {
+			echo strtolower($text);
+			echo strtoupper($text);
+		}
+		echo strtolower("AbC 42");
+		echo strtoupper("xYz 42");
+		printCase("MiXeD 42");
+	`)
+}

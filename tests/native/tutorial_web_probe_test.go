@@ -99,7 +99,7 @@ func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, outExe)
-	cmd.Env = append(os.Environ(), "PORT=18999")
+	cmd.Env = append(os.Environ(), "HOST=127.0.0.1", "PORT=18999")
 	var outBuf bytes.Buffer
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &outBuf

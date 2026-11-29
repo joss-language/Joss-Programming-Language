@@ -3,7 +3,7 @@ package parser
 import "strings"
 
 func isTypeStart(token Token) bool {
-	return token.Type == IDENT || token.Type == NULL || token.Type == NIL
+	return token.Type == IDENT || token.Type == NULL || token.Type == NIL || token.Type == ASTERISK || token.Type == EXPLICIT
 }
 
 func isTypeContinuation(tokenType TokenType) bool {
@@ -35,6 +35,22 @@ func (p *Parser) parseTypeReference() Token {
 }
 
 func (p *Parser) parseSingleType() string {
+	if p.curToken.Type == EXPLICIT {
+		p.nextToken()
+		if !isTypeStart(p.curToken) {
+			p.addError(p.curToken, "Se esperaba un tipo después de `explicit`.")
+			return ""
+		}
+		return "explicit " + p.parseSingleType()
+	}
+	if p.curToken.Type == ASTERISK {
+		p.nextToken()
+		if !isTypeStart(p.curToken) {
+			p.addError(p.curToken, "Se esperaba un tipo después de `*`.")
+			return ""
+		}
+		return "*" + p.parseSingleType()
+	}
 	name := p.curToken.Literal
 	if p.peekToken.Type == LT {
 		p.nextToken() // consume '<'

@@ -182,10 +182,35 @@ cuerpo (función/ciclo) delimita un bloque.
 - `Console::*`: módulo nativo para colores ANSI (`Console::green`, `Console::red`, `Console::bold`, etc.).
 - `joss repl`: entorno interactivo por terminal (Read-Eval-Print Loop).
 
+## Memoria explícita y punteros `unsafe`
+
+Joss mantiene referencias seguras (`ref`) separadas de los punteros crudos. Los
+tipos de sistema `own<T>`, `region`, `slice<T>`, `u8`, `u16`, `u32`, `u64`,
+`i32`, `usize` y `*T` deben declararse explícitamente. Una dirección cruda sólo
+puede crearse, convertirse, leerse o escribirse dentro de `unsafe { ... }`.
+
+<!-- joss-check: requiere memoria nativa y bloque unsafe -->
+```joss
+int $address = JossOS::allocRaw(16)
+unsafe {
+    explicit *int $word = $address
+    (*$word) = 42
+    int $value = *$word
+}
+JossOS::freeRaw($address)
+```
+
+El compilador conserva las escrituras mediante punteros como efectos laterales:
+las pasadas de forwarding y eliminación de variables muertas sólo operan sobre
+punteros creados por `alloca`, nunca sobre memoria externa. Una dirección de una
+`region` no puede escapar del bloque y un `own<T>` queda inválido después de
+`move`.
+
 ## Ausencias y compatibilidad
 
-No hay imports fuente, namespaces, exports de archivos, traits,
-protocolos, ownership, punteros manuales, `switch`, `for` clásico ni syntax sugar de funciones flecha.
+No hay imports fuente, namespaces, exports de archivos, traits, protocolos,
+`switch`, `for` clásico ni syntax sugar de funciones flecha. Los punteros
+manuales existen exclusivamente como operación explícita dentro de `unsafe`.
 `ref` sólo sirve como parámetro/argumento temporal y no es un puntero almacenable.
 
 `function`, `import`, `@import`, `use`, `Use`, `Import`,

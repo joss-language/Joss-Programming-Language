@@ -1,0 +1,45 @@
+// Canonical IndexNow host service written in pure Joss (`std/http/indexnow_host.joss`).
+// Replaces `fn_IndexNow_key` and `fn_IndexNow_submit` from `joss_session_rt.inc`.
+public func __joss_host_IndexNow_key(): string {
+    return env("INDEXNOW_KEY", "")
+}
+
+public func __joss_host_IndexNow_submit(mixed $urls): bool {
+    string $key = env("INDEXNOW_KEY", "")
+    (strlen($key) == 0) ? {
+        return false
+    }
+    string $endpoint = env("INDEXNOW_ENDPOINT", "https://api.indexnow.org/indexnow")
+    (strlen($endpoint) == 0) ? {
+        $endpoint = "https://api.indexnow.org/indexnow"
+    }
+    string $appUrl = env("APP_URL", "http://localhost")
+    string $host = $appUrl
+    (str_contains($host, "://")) ? {
+        array $sp = explode("://", $host)
+        (count($sp) > 1) ? {
+            $host = strval($sp [1])
+        }
+    }
+    (str_contains($host, "/")) ? {
+        array $hp = explode("/", $host)
+        (count($hp) > 0) ? {
+            $host = strval($hp [0])
+        }
+    }
+    map $payload = {
+    "host" : $host,
+    "key" : $key,
+    "urlList" : $urls
+}
+map $headers = {
+"Content-Type" : "application/json"
+}
+string $bodyJson = json_encode($payload)
+mixed $resp = Http::request("POST", $endpoint, $bodyJson, $headers)
+(is_map($resp)) ? {
+    int $st = intval($resp ["status"])
+    return $st >= 200 && $st < 300
+}
+return false
+}

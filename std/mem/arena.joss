@@ -1,0 +1,273 @@
+// Canonical pure-Joss memory region & arena helpers (`std/mem/arena.joss`).
+
+public class JossArena {
+    public int $capacity = 65536
+    public int $used = 0
+    public array<int> $chunks = []
+    public array<int> $chunkCaps = []
+    public array<int> $chunkUsed = []
+    public int $current = 0
+
+    public func Init(int $capacity = 65536): void {
+        (count($this->chunks) > 0) ? {
+            $this->destroy()
+        }
+        $this->capacity = ($capacity >= 4096) ? $capacity : 4096
+        $this->used = 0
+        $this->chunks = []
+        $this->chunkCaps = []
+        $this->chunkUsed = []
+        $this->current = 0
+        int $base = JossOS::allocRaw($this->capacity)
+        ($base != 0) ? {
+            array_push($this->chunks, $base)
+            array_push($this->chunkCaps, $this->capacity)
+            array_push($this->chunkUsed, 0)
+        }
+    }
+
+    public func alloc(int $bytes) : int {
+        int $requested = ($bytes > 0) ? $bytes : 8
+        int $aligned = intval(($requested + 7) / 8) * 8
+        (count($this->chunks) == 0) ? {
+            $this->Init($this->capacity)
+        }
+        (count($this->chunks) == 0) ? {
+            return 0
+        }
+
+        int $cap = intval($this->chunkCaps [$this->current])
+        int $offset = intval($this->chunkUsed [$this->current])
+        (($offset + $aligned) > $cap) ? {
+            int $nextCap = ($aligned > $this->capacity) ? $aligned : $this->capacity
+            int $next = JossOS::allocRaw($nextCap)
+            ($next == 0) ? {
+                return 0
+            }
+            array_push($this->chunks, $next)
+            array_push($this->chunkCaps, $nextCap)
+            array_push($this->chunkUsed, 0)
+            $this->current = count($this->chunks) - 1
+            $cap = $nextCap
+            $offset = 0
+        }
+        int $ptr = intval($this->chunks [$this->current]) + $offset
+        $this->chunkUsed [$this->current] = $offset + $aligned
+        $this->used = $this->used + $aligned
+        return $ptr
+    }
+
+    public func reset() : void {
+        int $n = count($this->chunks)
+        ($n == 0) ? {
+            $this->used = 0
+            $this->current = 0
+            return
+        }
+
+        int $first = intval($this->chunks [0])
+        int $firstCap = intval($this->chunkCaps [0])
+        int $i = 1
+        while ($i < $n) {
+            JossOS::freeRaw(intval($this->chunks [$i]))
+            $i = $i + 1
+        }
+        (($firstCap > ($this->capacity * 4)) || ($first == 0)) ? {
+            ($first != 0) ? {
+                JossOS::freeRaw($first)
+            }
+            $first = JossOS::allocRaw($this->capacity)
+            $firstCap = $this->capacity
+        } : {
+            JossOS::zeroRaw($first, intval($this->chunkUsed [0]))
+        }
+        $this->chunks = []
+        $this->chunkCaps = []
+        $this->chunkUsed = []
+        ($first != 0) ? {
+            array_push($this->chunks, $first)
+            array_push($this->chunkCaps, $firstCap)
+            array_push($this->chunkUsed, 0)
+        }
+        $this->used = 0
+        $this->current = 0
+    }
+
+    public func destroy() : void {
+        int $n = count($this->chunks)
+        int $i = 0
+        while ($i < $n) {
+            int $ptr = intval($this->chunks [$i])
+            ($ptr != 0) ? {
+                JossOS::freeRaw($ptr)
+            }
+            $i = $i + 1
+        }
+        $this->chunks = []
+        $this->chunkCaps = []
+        $this->chunkUsed = []
+        $this->used = 0
+        $this->current = 0
+    }
+}
+
+// Runtime arena ABI, implemented entirely in Joss over raw libc allocation.
+// Layout (64-bit words): arena=[head, defaultCap], chunk=[next, used, cap, data...].
+// These functions deliberately allocate no Joss objects, so the native runtime
+// can call them while an arena is already active without allocator recursion.
+public func __joss_mem_read_word(int $address) : int {
+    int $result = 0
+    unsafe {
+        explicit * int $word = $address
+        $result = * $word
+    }
+    return $result
+}
+
+public func __joss_mem_write_word(int $address, int $value) : void {
+    unsafe {
+        explicit * int $word = $address
+        (* $word) = $value
+    }
+}
+
+public func __joss_arena_new_chunk(int $capacity) : int {
+    int $chunk = JossOS::allocRaw(24 + $capacity)
+    ($chunk == 0) ? {
+        return 0
+    }
+    __joss_mem_write_word($chunk, 0)
+    __joss_mem_write_word($chunk + 8, 0)
+    __joss_mem_write_word($chunk + 16, $capacity)
+    return $chunk
+}
+
+public func __joss_arena_create(int $initialCapacity) : int {
+    int $capacity = ($initialCapacity >= 4096) ? $initialCapacity : 4096
+    int $arena = JossOS::allocRaw(16)
+    ($arena == 0) ? {
+        return 0
+    }
+    int $head = __joss_arena_new_chunk($capacity)
+    ($head == 0) ? {
+        JossOS::freeRaw($arena)
+        return 0
+    }
+    __joss_mem_write_word($arena, $head)
+    __joss_mem_write_word($arena + 8, $capacity)
+    return $arena
+}
+
+public func __joss_arena_alloc(int $arena, int $bytes) : int {
+    ($arena == 0) ? {
+        return 0
+    }
+    int $requested = ($bytes > 0) ? $bytes : 8
+    int $aligned = intval(($requested + 7) / 8) * 8
+    int $head = __joss_mem_read_word($arena)
+    int $used = ($head != 0) ? __joss_mem_read_word($head + 8) : 0
+    int $capacity = ($head != 0) ? __joss_mem_read_word($head + 16) : 0
+    (($head == 0) || (($used + $aligned) > $capacity)) ? {
+        int $defaultCapacity = __joss_mem_read_word($arena + 8)
+        int $nextCapacity = ($aligned > $defaultCapacity) ? $aligned : $defaultCapacity
+        int $next = __joss_arena_new_chunk($nextCapacity)
+        ($next == 0) ? {
+            return 0
+        }
+        __joss_mem_write_word($next, $head)
+        __joss_mem_write_word($arena, $next)
+        $head = $next
+        $used = 0
+    }
+    int $ptr = $head + 24 + $used
+    __joss_mem_write_word($head + 8, $used + $aligned)
+    return $ptr
+}
+
+public func __joss_arena_bytes_used(int $arena) : int {
+    ($arena == 0) ? {
+        return 0
+    }
+    int $total = 0
+    int $chunk = __joss_mem_read_word($arena)
+    while ($chunk != 0) {
+        $total = $total + __joss_mem_read_word($chunk + 8)
+        $chunk = __joss_mem_read_word($chunk)
+    }
+    return $total
+}
+
+public func __joss_arena_reset(int $arena) : int {
+    ($arena == 0) ? {
+        return 0
+    }
+    int $defaultCapacity = __joss_mem_read_word($arena + 8)
+    int $head = __joss_mem_read_word($arena)
+    ($head == 0) ? {
+        int $fresh = __joss_arena_new_chunk($defaultCapacity)
+        __joss_mem_write_word($arena, $fresh)
+        return 0
+    }
+    int $chunk = __joss_mem_read_word($head)
+    while ($chunk != 0) {
+        int $next = __joss_mem_read_word($chunk)
+        JossOS::freeRaw($chunk)
+        $chunk = $next
+    }
+    int $capacity = __joss_mem_read_word($head + 16)
+    int $used = __joss_mem_read_word($head + 8)
+    ($capacity > ($defaultCapacity * 4)) ? {
+        JossOS::freeRaw($head)
+        $head = __joss_arena_new_chunk($defaultCapacity)
+        __joss_mem_write_word($arena, $head)
+        return 1
+    }
+    __joss_mem_write_word($head, 0)
+    __joss_mem_write_word($head + 8, 0)
+    JossOS::zeroRaw($head + 24, $used)
+    return 0
+}
+
+public func __joss_arena_destroy(int $arena) : void {
+    ($arena == 0) ? {
+        return
+    }
+    int $chunk = __joss_mem_read_word($arena)
+    while ($chunk != 0) {
+        int $next = __joss_mem_read_word($chunk)
+        JossOS::freeRaw($chunk)
+        $chunk = $next
+    }
+    JossOS::freeRaw($arena)
+}
+
+// Persistent snapshot scope policy. Layout (64-bit words):
+// [owned arena, previous request arena, previous active flag]. C retains only
+// the thread-local context switch required by its ABI; allocation ownership and
+// deterministic destruction live here beside the canonical arena policy.
+public func __joss_owned_scope_create(int $previousArena, int $previousActive) : int {
+    int $scope = JossOS::allocRaw(24)
+    ($scope == 0) ? {
+        return 0
+    }
+    int $arena = __joss_arena_create(256)
+    ($arena == 0) ? {
+        JossOS::freeRaw($scope)
+        return 0
+    }
+    __joss_mem_write_word($scope, $arena)
+    __joss_mem_write_word($scope + 8, $previousArena)
+    __joss_mem_write_word($scope + 16, $previousActive)
+    return $scope
+}
+
+public func __joss_owned_scope_destroy(int $scope) : void {
+    ($scope == 0) ? {
+        return
+    }
+    int $arena = __joss_mem_read_word($scope)
+    ($arena != 0) ? {
+        __joss_arena_destroy($arena)
+    }
+    JossOS::freeRaw($scope)
+}

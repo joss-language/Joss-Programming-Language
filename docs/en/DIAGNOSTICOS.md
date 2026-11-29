@@ -70,6 +70,11 @@ Unlike generic error messages in older tools, every Joss diagnostic is designed 
 | `JOSS-ARITH-003` | Arithmetic | An operation requires an implicit numeric conversion that may lose precision. | `9007199254740993 / 1`<br>`1 + 0.5`<br>`0.1 + 1.00m` | Use operands of the same type and convert explicitly; for money, keep the entire operation in `decimal`. |
 | `JOSS-CALL-001` | Calls | Wrong number of arguments for the parameters of the known signature. | `public func f(int $a, int $b) {}`<br>`f(1)` | Provide all mandatory arguments required by the function. |
 | `JOSS-MEMBER-001` | Members | Attempting to invoke a method that does not exist on the resolved receiver class. | `$usuario->metodoInexistente()` | Check the method name in the class definition or in the native catalog. |
+| `JOSS-MEM-001` | Memory | An `own<T>` variable is used after ownership was transferred with `move`. | `var $b = move $a; print($a)` | Use the original owner only before `move`. |
+| `JOSS-MEM-002` | Memory | The same owned value is moved twice. | `move $a; move $a` | Transfer each `own<T>` value only once. |
+| `JOSS-MEM-003` | Memory | A borrowed pointer attempts to outlive the `region` that owns its storage. Indirect returns and assignments to outer bindings are also detected. | `region $r { explicit *int $p = &$x; return $p; }` | Keep the pointer inside the region or return an independently owned copy. |
+| `JOSS-MEM-004` | Memory | A raw-pointer operation is used outside `unsafe`. | `int $x = 1; explicit *int $p = &$x` | Wrap pointer creation, conversion, and dereference in `unsafe { ... }`. |
+| `JOSS-MEM-005` | Memory | A fixed-width type is declared without the `explicit` modifier. | `u8 $byte = 65` | Write `explicit u8 $byte = 65`. |
 | `JOSS-ACCESS-001` | Visibility | Attempting to use a class or function declared as `private` from another file. | Calling a private function from another file. | Declare the function or class as `public` if it must be shared across the project. |
 | `JOSS-ACCESS-002` | Visibility | Attempting to access a `private` or `protected` property or method outside its authorized scope. | `$cuenta->saldo` (being private) | Access through authorized public methods (getters/setters). |
 

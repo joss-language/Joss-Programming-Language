@@ -6,6 +6,12 @@
 #include <string.h>
 
 int main(void) {
+    extern const char* joss_db_rewrite_pg_placeholders(const char* sql);
+    assert(strcmp(joss_db_rewrite_pg_placeholders("SELECT ?, 'it''s ?', ?"),
+                  "SELECT $1, 'it''s ?', $2") == 0);
+    assert(strcmp(joss_db_rewrite_pg_placeholders("SELECT 'caf\xC3\xA9 ?', ?"),
+                  "SELECT 'caf\xC3\xA9 ?', $1") == 0);
+
     /* 1. Test Tagged Dynamic Values */
     JossBoxedValue* bi = joss_box_i64(250000);
     assert((bi->header >> 32) == JOSS_BOX_MAGIC);
@@ -197,10 +203,10 @@ int main(void) {
     joss_trace_pop();
     assert(joss_trace_depth() == 0);
 
-    /* 11. Test Mini Garbage Collector (Mark-and-Sweep + Cycle Collection)
-     * Conservative C-stack scanning is incompatible with ASan's instrumented stack
-     * redzones; GC is verified under -O2 (Joss CI), UBSan, and TSan. */
-#if !defined(JOSS_UNDER_ASAN)
+    /* 11. The Mini-GC semantics are implemented by std/mem/gc.joss and tested
+     * through native Joss binaries. This standalone C harness can only exercise
+     * them when those callbacks are explicitly linked and registered. */
+#if !defined(JOSS_UNDER_ASAN) && defined(JOSS_HAS_JOSS_MEMORY_POLICIES)
 #if defined(__GNUC__) || defined(__clang__)
     joss_gc_init(__builtin_frame_address(0));
 #else
@@ -243,7 +249,7 @@ int main(void) {
     assert(joss_nominal_get_slot(live_root, 0) == 12345);
     void* survived_child = (void*)(uintptr_t)joss_nominal_get_slot(live_root, 1);
     assert(joss_arr_len(survived_child) == 1 && joss_arr_get_i64(survived_child, 0) == 98765);
-#endif /* !JOSS_UNDER_ASAN */
+#endif /* !JOSS_UNDER_ASAN && JOSS_HAS_JOSS_MEMORY_POLICIES */
 
     /* 12. Test Cache OwnedScope (put + get + forget) & Session Snapshot Reclamation */
     extern int64_t fn_Cache_put(const char* key, int64_t val, int64_t ttl_seconds);

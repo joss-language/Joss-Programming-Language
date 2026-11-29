@@ -70,7 +70,7 @@ func TestLowerer_SupportsTryCatchAndInterfaces(t *testing.T) {
 	}
 }
 
-func TestLowerer_RejectsUnsupportedDeferCapability(t *testing.T) {
+func TestLowerer_SupportsDeferStatement(t *testing.T) {
 	src := `
 		public func cleanup(): void {}
 		defer cleanup();
@@ -83,17 +83,11 @@ func TestLowerer_RejectsUnsupportedDeferCapability(t *testing.T) {
 
 	prep := analyzer.PrepareProgram([]analyzer.SourceUnit{{Path: "test.joss", Program: prog}}, analyzer.NewEnvironment())
 	lowerer := ir.NewLowerer(prep, nil)
-	_, err := lowerer.LowerProgram("test")
-	if err == nil {
-		t.Fatalf("expected LowerProgram to fail on defer statement")
+	irProg, err := lowerer.LowerProgram("test")
+	if err != nil {
+		t.Fatalf("expected LowerProgram to support defer statement, got %v", err)
 	}
-
-	capErr, ok := err.(*ir.UnsupportedCapabilityError)
-	if !ok {
-		t.Fatalf("expected error to be *ir.UnsupportedCapabilityError, got: %T (%v)", err, err)
-	}
-
-	if capErr.Feature == "" {
-		t.Errorf("expected feature description in capability error")
+	if irProg == nil {
+		t.Fatalf("expected non-nil IR program")
 	}
 }

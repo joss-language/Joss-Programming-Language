@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -41,7 +42,7 @@ func startBuiltServer(t *testing.T, exePath string, port int, extraEnv []string)
 	t.Helper()
 	cmd := exec.Command(exePath)
 	cmd.Dir = filepath.Dir(exePath)
-	env := append(cmd.Environ(), fmt.Sprintf("PORT=%d", port))
+	env := append(cmd.Environ(), "HOST=127.0.0.1", fmt.Sprintf("PORT=%d", port))
 	env = append(env, extraEnv...)
 	cmd.Env = env
 	var logs bytes.Buffer
@@ -165,6 +166,34 @@ Router::get("/ads.txt", func() {
 	return Response::raw("ads-closure-ok", 200, "text/plain; charset=utf-8")
 })
 
+Router::get("/redirect-probe", func() {
+	return Response::redirect("/target", 308)
+})
+
+Router::get("/back-probe", func() {
+	return Response::back()
+})
+
+Router::get("/builtin-redirect-defaults", func() {
+	return redirect("", 200)
+})
+
+Router::get("/builtin-back-probe", func() {
+	return back()
+})
+
+Router::get("/response-headers-probe", func() {
+	return response(file_get_contents("fixture.bin"), 202, "application/octet-stream", {"X-Download-Probe": "present"})
+})
+
+Router::post("/api/arena-probe", func() {
+	return "arena:" . strval(Memory::arenaUsed())
+})
+
+Router::get("/download-probe", func() {
+	return Response::download("fixture.bin")->withCookie("pref", "dark")
+})
+
 Router::get("/hi/{name}", func(string $name) {
 	return "hi:" . $name
 })
@@ -194,6 +223,28 @@ public class Main {
 		t.Fatalf("LowerAndVerify failed: %v", err)
 	}
 
+	dispatch := irProg.Dump()
+	if !strings.Contains(dispatch, "call_builtin __joss_http_request_begin(") ||
+		!strings.Contains(dispatch, "call_builtin __joss_http_request_end(") {
+		t.Fatal("the Joss worker handler must begin and end the request arena")
+	}
+	if !strings.Contains(dispatch, "call @__joss_route_matches(") || !strings.Contains(dispatch, "call @__joss_route_param(") ||
+		strings.Contains(dispatch, "call @__joss_rt_route_") {
+		t.Fatal("HTTP dispatch must use the Joss route matcher and parameter extractor")
+	}
+
+	if !strings.Contains(dispatch, "call @__joss_host_Response_redirect(") ||
+		!strings.Contains(dispatch, "call @__joss_host_Response_back(") ||
+		!strings.Contains(dispatch, "call @__joss_builtin_back(") ||
+		!strings.Contains(dispatch, "call @__joss_builtin_redirect(") {
+		for _, line := range strings.Split(dispatch, "\n") {
+			if strings.Contains(line, "Response_redirect") || strings.Contains(line, "Response_back") || strings.Contains(line, "Response::") {
+				t.Log(line)
+			}
+		}
+		t.Fatal("HTTP dispatch must use the Joss response redirect and back helpers")
+	}
+
 	outExe := filepath.Join(t.TempDir(), "http_conc_mw")
 	if runtime.GOOS == "windows" {
 		outExe += ".exe"
@@ -204,6 +255,15 @@ public class Main {
 		OutputPath: outExe,
 	}); err != nil {
 		t.Fatalf("BuildProgram failed: %v", err)
+	}
+
+	payload := []byte{'a', 0, 0xff, 'b'}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(outExe), "fixture.bin"), payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(dispatch, "call @__joss_host_Response_download(") ||
+		!strings.Contains(dispatch, "call @__joss_host_Response_raw(") {
+		t.Fatal("HTTP dispatch must use the Joss download and raw response helpers")
 	}
 
 	const jwtSecret = "super-secret-espiral2-key-123456"
@@ -227,6 +287,102 @@ public class Main {
 			return http.ErrUseLastResponse
 		},
 	}
+	t.Run("binary_download", func(t *testing.T) {
+		resp, err := clientNoRedirect.Get(base1 + "/download-probe")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != 200 || !bytes.Equal(body, payload) ||
+			resp.Header.Get("Content-Type") != "application/octet-stream" ||
+			resp.Header.Get("Content-Disposition") != `attachment; filename="download.bin"` ||
+			!strings.Contains(strings.Join(resp.Header.Values("Set-Cookie"), "\n"), "pref=dark; Path=/; HttpOnly; SameSite=Lax; Max-Age=") {
+			t.Fatalf("download status=%d, headers=%v, body=%x", resp.StatusCode, resp.Header, body)
+		}
+	})
+
+	t.Run("response_with_custom_headers", func(t *testing.T) {
+		resp, err := clientNoRedirect.Get(base1 + "/response-headers-probe")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusAccepted || !bytes.Equal(body, payload) ||
+			resp.Header.Get("Content-Type") != "application/octet-stream" ||
+			resp.Header.Get("X-Download-Probe") != "present" {
+			t.Fatalf("response status=%d, headers=%v, body=%x", resp.StatusCode, resp.Header, body)
+		}
+	})
+
+	t.Run("request_arenas_reuse_after_large_bodies", func(t *testing.T) {
+		probe := func(payload string) int64 {
+			t.Helper()
+			resp, err := clientNoRedirect.Post(base1+"/api/arena-probe", "text/plain", strings.NewReader(payload))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var used int64
+			if _, err := fmt.Sscanf(string(body), "arena:%d", &used); resp.StatusCode != 200 || err != nil {
+				t.Fatalf("arena probe status=%d body=%q parse error=%v", resp.StatusCode, body, err)
+			}
+			return used
+		}
+		baseline := probe("small")
+		if baseline <= 0 {
+			t.Fatalf("expected an active request arena, got %d bytes", baseline)
+		}
+		large := strings.Repeat("x", 128*1024)
+		peak := probe(large)
+		if peak <= baseline {
+			t.Fatalf("large body did not exercise the arena: baseline=%d large=%d", baseline, peak)
+		}
+		for i := 0; i < 128; i++ {
+			probe(large)
+			if used := probe("small"); used > baseline+32*1024 {
+				t.Fatalf("small request %d retained arena bytes: baseline=%d current=%d", i, baseline, used)
+			}
+		}
+	})
+
+	t.Run("response_redirects", func(t *testing.T) {
+		for _, tc := range []struct {
+			path, referer, location string
+			status                  int
+		}{
+			{"/redirect-probe", "", "/target", 308},
+			{"/back-probe", "", "/", 302},
+			{"/back-probe", "/previous", "/previous", 302},
+			{"/builtin-back-probe", "/previous", "/previous", 302},
+			{"/builtin-redirect-defaults", "", "/", 302},
+		} {
+			req, err := http.NewRequest(http.MethodGet, base1+tc.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Referer", tc.referer)
+			resp, err := clientNoRedirect.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if location := resp.Header.Get("Location"); resp.StatusCode != tc.status || location != tc.location {
+				t.Fatalf("%s returned status %d and Location %q, want %d and %q", tc.path, resp.StatusCode, location, tc.status, tc.location)
+			}
+		}
+	})
 
 	t.Run("concurrent_16_requests", func(t *testing.T) {
 		const n = 16

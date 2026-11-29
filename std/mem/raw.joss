@@ -1,0 +1,40 @@
+// Canonical raw-memory policy used by the native ABI bridge before values are
+// wrapped by arenas, owned scopes or the Mini-GC. libc remains only the system
+// primitive; allocation, zeroing, resize/copy and release decisions live here.
+public func __joss_raw_allocate(int $bytes, int $zeroed): int {
+    int $size = ($bytes > 0) ? $bytes : 1
+    int $ptr = JossOS::allocRaw($size)
+    (($ptr != 0) && ($zeroed != 0)) ? {
+        JossOS::zeroRaw($ptr, $size)
+    }
+    return $ptr
+}
+
+public func __joss_raw_resize(int $ptr, int $oldBytes, int $newBytes) : int {
+    int $size = ($newBytes > 0) ? $newBytes : 1
+    int $next = JossOS::allocRaw($size)
+    ($next == 0) ? {
+        return 0
+    }
+    int $copyBytes = ($oldBytes < $size) ? $oldBytes : $size
+    (($ptr != 0) && ($copyBytes > 0)) ? {
+        JossOS::copyRaw($next, $ptr, $copyBytes)
+    }
+    ($ptr != 0) ? {
+        JossOS::freeRaw($ptr)
+    }
+    return $next
+}
+
+// Compatibility resize for native modules whose legacy ABI does not expose
+// the previous allocation size. The ownership decision still resides in Joss.
+public func __joss_raw_reallocate(int $ptr, int $newBytes) : int {
+    int $size = ($newBytes > 0) ? $newBytes : 1
+    return JossOS::reallocRaw($ptr, $size)
+}
+
+public func __joss_raw_release(int $ptr) : void {
+    ($ptr != 0) ? {
+        JossOS::freeRaw($ptr)
+    }
+}

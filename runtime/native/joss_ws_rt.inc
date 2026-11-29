@@ -85,6 +85,7 @@ static bool joss_ws_send_control_frame(joss_socket_t sock, uint8_t first_byte, c
 
 #if defined(JOSS_HAS_RUST_RT)
 extern ptrdiff_t joss_rs_ws_accept_key(const char* client_key, char* out_buf, size_t out_cap);
+extern void      joss_rs_ws_unmask(uint8_t* payload, size_t len, const uint8_t mask4[4]);
 #endif
 
 /* RFC 6455 Section 4.2.2: Sec-WebSocket-Accept = Base64(SHA1(key + GUID)) */
@@ -186,9 +187,13 @@ static int joss_ws_read_frame_ex(joss_socket_t sock, bool* out_fin, int* out_opc
             return -1;
         }
         if (masked) {
+#if defined(JOSS_HAS_RUST_RT)
+            joss_rs_ws_unmask((uint8_t*)payload, (size_t)payload_len, mask);
+#else
             for (size_t i = 0; i < (size_t)payload_len; i++) {
                 payload[i] = (char)((uint8_t)payload[i] ^ mask[i & 3U]);
             }
+#endif
         }
     }
     payload[payload_len] = '\0';

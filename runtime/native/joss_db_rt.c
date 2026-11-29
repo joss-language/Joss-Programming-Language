@@ -1,4 +1,4 @@
-﻿//go:build ignore
+//go:build ignore
 #if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
 #define _DARWIN_C_SOURCE
 #include <strings.h>
@@ -12,6 +12,7 @@
 #include <strings.h>
 #endif
 
+#define JOSS_USE_RAW_POLICY_MACROS 1
 #include "joss_rt.h"
 
 #include <ctype.h>
@@ -1097,6 +1098,40 @@ static void* sqlite_mem_query(const char* sql, void* bindings) {
 }
 #endif
 
+#if defined(JOSS_HAS_RUST_RT)
+extern ptrdiff_t joss_rs_sql_rewrite_placeholders(const char* sql, const char* dialect, char* out_buf, size_t out_cap);
+#endif
+
+const char* joss_db_rewrite_pg_placeholders(const char* sql) {
+    if (!sql) return "";
+#if defined(JOSS_HAS_RUST_RT)
+    // The Rust helper expands each non-ASCII input byte into a code point.
+    // Keep those queries on the byte-preserving path until its ABI can handle UTF-8.
+    const unsigned char* ascii_end = (const unsigned char*)sql;
+    while (*ascii_end && *ascii_end < 128) ascii_end++;
+    if (!*ascii_end) {
+        size_t cap = (size_t)(ascii_end - (const unsigned char*)sql) * 4U + 32U;
+        char* out = (char*)joss_req_alloc(cap);
+        if (out && joss_rs_sql_rewrite_placeholders(sql, "postgres", out, cap) >= 0) {
+            return out;
+        }
+    }
+#endif
+    JOSS_AUTO_SB JossStringBuilder* sb = joss_sb_new();
+    int idx = 1;
+    bool in_quote = false;
+    for (const char* p = sql; *p; p++) {
+        if (*p == '\'') in_quote = !in_quote;
+        if (*p == '?' && !in_quote) {
+            joss_buf_append_byte(sb, '$');
+            joss_sb_append_i64(sb, idx++);
+        } else {
+            joss_buf_append_byte(sb, (uint8_t)*p);
+        }
+    }
+    return joss_sb_to_req_string(sb);
+}
+
 /* =========================================================================
  * 2. PostgreSQL Native Driver (libpq, parameterized $1..$N)
  * ========================================================================= */
@@ -1129,28 +1164,11 @@ static PGconn* joss_get_pg(void) {
     return g_joss_pg;
 }
 
-static char* rewrite_pg_placeholders(const char* sql) {
-    JOSS_AUTO_SB JossStringBuilder* sb = joss_sb_new();
-    int idx = 1;
-    bool in_quote = false;
-    for (const char* p = sql; *p; p++) {
-        if (*p == '\'') in_quote = !in_quote;
-        if (*p == '?' && !in_quote) {
-            joss_buf_append_byte(sb, '$');
-            joss_sb_append_i64(sb, idx++);
-        } else {
-            joss_buf_append_byte(sb, (uint8_t)*p);
-        }
-    }
-    char* out = joss_sb_to_string(sb);
-    return out;
-}
-
 static void* pg_query(const char* sql, void* bindings) {
     void* rows = joss_arr_new(4);
     PGconn* conn = joss_get_pg();
     if (!conn || !sql) return rows;
-    JOSS_AUTO_PTR char* pg_sql = rewrite_pg_placeholders(sql);
+    const char* pg_sql = joss_db_rewrite_pg_placeholders(sql);
     int nParams = bindings ? (int)joss_arr_len(bindings) : 0;
     JOSS_AUTO_PTR const char** paramValues = nParams > 0 ? (const char**)calloc((size_t)nParams, sizeof(char*)) : NULL;
     for (int i = 0; i < nParams; i++) {
@@ -1186,7 +1204,7 @@ static void* pg_query(const char* sql, void* bindings) {
 static int64_t pg_execute(const char* sql, void* bindings) {
     PGconn* conn = joss_get_pg();
     if (!conn || !sql) return 0;
-    JOSS_AUTO_PTR char* pg_sql = rewrite_pg_placeholders(sql);
+    const char* pg_sql = joss_db_rewrite_pg_placeholders(sql);
     int nParams = bindings ? (int)joss_arr_len(bindings) : 0;
     JOSS_AUTO_PTR const char** paramValues = nParams > 0 ? (const char**)calloc((size_t)nParams, sizeof(char*)) : NULL;
     for (int i = 0; i < nParams; i++) {

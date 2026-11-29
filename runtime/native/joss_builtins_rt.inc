@@ -55,47 +55,7 @@ int64_t joss_sleep(int64_t seconds) {
     return 0;
 }
 
-int64_t fn_System_sleep(int64_t seconds) {
-    joss_sleep(joss_unbox_value(seconds));
-    return 1;
-}
-
-const char* fn_System_env(const char* key, int64_t defVal) {
-    key = unbox_web_cstr(key);
-    const char* def_str = "";
-    if (joss_is_not_null(defVal)) {
-        const char* s = joss_strval(defVal);
-        if (s) def_str = s;
-    }
-    return joss_env(key, def_str);
-}
-
-void fn_System_log(int64_t msg) {
-    const char* s = joss_strval(msg);
-    printf("[System Log] %s\n", s ? s : "");
-    fflush(stdout);
-}
-
-const char* fn_System_now(int64_t days_offset) {
-    int64_t offset = joss_is_not_null(days_offset) ? joss_intval(days_offset) : 0;
-    time_t now = time(NULL);
-    struct tm tm_val;
-#if defined(_WIN32)
-    localtime_s(&tm_val, &now);
-#else
-    localtime_r(&now, &tm_val);
-#endif
-    if (offset != 0) {
-        tm_val.tm_mday += (int)offset;
-        tm_val.tm_isdst = -1;
-        mktime(&tm_val);
-    }
-    char buf[80];
-    snprintf(buf, sizeof(buf), "%04d-%02d-%02d %02d:%02d:%02d",
-             tm_val.tm_year + 1900, tm_val.tm_mon + 1, tm_val.tm_mday,
-             tm_val.tm_hour, tm_val.tm_min, tm_val.tm_sec);
-    return joss_req_strdup(buf);
-}
+/* fn_System_sleep/env/log/now migrated to pure Joss (std/system/system.joss) */
 
 #if !defined(_WIN32)
 static char* joss_proc_strdup_heap(const char* s) {
@@ -404,13 +364,7 @@ int64_t joss_round(int64_t val_bits) {
     return joss_double_to_i64_bits(r);
 }
 
-const char* joss_config(const char* key, const char* def) {
-    key = unbox_web_cstr(key);
-    def = unbox_web_cstr(def);
-    if (!key) return def ? def : "";
-    const char* v = joss_env(key, def ? def : "");
-    return v ? v : (def ? def : "");
-}
+/* joss_config migrated to pure Joss (std/strings/web_builtins.joss) */
 
 const char* joss_toon_encode(const char* data) {
     data = unbox_web_cstr(data);
@@ -425,11 +379,7 @@ int64_t joss_toon_verify(const char* token) {
 }
 
 /* --- Console Host Class --- */
-void fn_Console_log(const char* msg) {
-    msg = unbox_web_cstr(msg);
-    printf("%s\n", msg ? msg : "");
-    fflush(stdout);
-}
+/* fn_Console_log migrated to pure Joss (std/system/console_host.joss) */
 
 void fn_Console_error(const char* msg) {
     msg = unbox_web_cstr(msg);
@@ -445,44 +395,7 @@ const char* fn_Console_readLine(void) {
     return joss_req_strdup(buf);
 }
 
-static const char* joss_console_wrap_ansi(const char* code, int64_t text_raw) {
-    if (!code) code = "";
-    if (text_raw == 0) {
-        return joss_req_strdup(code);
-    }
-    const char* text = joss_strval(text_raw);
-    if (!text) text = "";
-    size_t clen = strlen(code);
-    size_t tlen = strlen(text);
-    const char* reset = "\033[0m";
-    size_t rlen = 4;
-    char* out = (char*)joss_req_alloc(clen + tlen + rlen + 1);
-    if (!out) return text;
-    memcpy(out, code, clen);
-    memcpy(out + clen, text, tlen);
-    memcpy(out + clen + tlen, reset, rlen);
-    out[clen + tlen + rlen] = '\0';
-    return out;
-}
-
-const char* fn_Console_green(int64_t text)   { return joss_console_wrap_ansi("\033[32m", text); }
-const char* fn_Console_red(int64_t text)     { return joss_console_wrap_ansi("\033[31m", text); }
-const char* fn_Console_yellow(int64_t text)  { return joss_console_wrap_ansi("\033[33m", text); }
-const char* fn_Console_blue(int64_t text)    { return joss_console_wrap_ansi("\033[34m", text); }
-const char* fn_Console_cyan(int64_t text)    { return joss_console_wrap_ansi("\033[36m", text); }
-const char* fn_Console_magenta(int64_t text) { return joss_console_wrap_ansi("\033[35m", text); }
-const char* fn_Console_gray(int64_t text)    { return joss_console_wrap_ansi("\033[90m", text); }
-const char* fn_Console_bold(int64_t text)    { return joss_console_wrap_ansi("\033[1m", text); }
-const char* fn_Console_clear(void)           { return joss_req_strdup("\033[2J\033[H"); }
-
-const char* fn_Console_color(int64_t text_raw, int64_t code_raw) {
-    const char* text = text_raw ? joss_strval(text_raw) : "";
-    const char* code = code_raw ? joss_strval(code_raw) : "";
-    if (!code || !code[0]) return joss_req_strdup(text ? text : "");
-    char prefix[64];
-    snprintf(prefix, sizeof(prefix), "\033[%sm", code);
-    return joss_console_wrap_ansi(prefix, text_raw);
-}
+/* Console ANSI helpers migrated to pure Joss (std/system/console_host.joss) */
 
 /* --- FileStream, StreamReader & StreamWriter Host Classes --- */
 #define JOSS_FILESTREAM_MAGIC 0x4A4653545631ULL
@@ -1022,10 +935,7 @@ int64_t fn_Lang_setLocale(const char* loc) {
     return 1;
 }
 
-const char* fn_Lang_get(const char* key) {
-    key = unbox_web_cstr(key);
-    return key ? key : "";
-}
+/* fn_Lang_get migrated to pure Joss (std/system/lang_host.joss) */
 
 /* --- WebSocket Connection Object ($ws) & Event Loop --- */
 void* joss_ws_wrap(void* sock_val) {
@@ -1147,44 +1057,7 @@ const char* joss_ws_run_loop(void* ws_ptr) {
     return "__JOSS_WEBSOCKET_HANDLED__";
 }
 
-/* --- Http::json & Schema Host Services --- */
-int64_t joss_json_decode(const char* s);
-
-int64_t fn_Http_json(const char* method, const char* url, int64_t payload, void* headers) {
-    method = unbox_web_cstr(method);
-    url = unbox_web_cstr(url);
-    if (!method || !method[0]) method = "POST";
-    if (!url || !url[0]) return 0;
-
-    const char* body_json = "";
-    if (joss_is_not_null(payload)) {
-        if (joss_is_map_ptr(payload) || joss_is_arr_ptr(payload)) {
-            body_json = joss_json_encode(payload);
-        } else {
-            body_json = unbox_web_cstr((const char*)(uintptr_t)payload);
-            if (!body_json) body_json = "";
-        }
-    }
-
-    int64_t hdr_raw = joss_unbox_value((int64_t)(uintptr_t)headers);
-    void* hdrs = (hdr_raw && joss_is_map_ptr(hdr_raw)) ? (void*)(uintptr_t)hdr_raw : joss_map_new();
-    if (!joss_array_key_exists("Content-Type", hdrs) && !joss_array_key_exists("content-type", hdrs)) {
-        joss_map_set_str(hdrs, "Content-Type", "application/json");
-    }
-    if (!joss_array_key_exists("Accept", hdrs) && !joss_array_key_exists("accept", hdrs)) {
-        joss_map_set_str(hdrs, "Accept", "application/json");
-    }
-
-    void* resp = fn_Http_request(method, url, body_json, hdrs);
-    if (!resp || !joss_is_map_ptr((int64_t)(uintptr_t)resp)) return 0;
-    const char* resp_body = joss_map_get_str(resp, "body");
-    if (!resp_body || !resp_body[0]) return 0;
-    return joss_json_decode(resp_body);
-}
-
-static void* joss_schema_db_query(const char* sql, void* bindings) {
-    return g_joss_schema_db_query ? g_joss_schema_db_query(sql, bindings) : joss_arr_new(0);
-}
+/* fn_Http_json migrated to pure Joss (std/http/client_host.joss) */
 
 static int64_t joss_schema_db_exec(const char* sql, void* bindings) {
     return g_joss_schema_db_exec ? g_joss_schema_db_exec(sql, bindings) : -1;
@@ -1436,173 +1309,14 @@ int64_t fn_Schema_table(const char* table, void* callback) {
     return 1;
 }
 
-int64_t fn_Schema_drop(const char* table) {
-    table = unbox_web_cstr(table);
-    if (!table || !table[0]) return 0;
-    char full_table[192];
-    const char* tbl = joss_schema_prefixed_table(table, full_table, sizeof(full_table));
-    char sql[256];
-    snprintf(sql, sizeof(sql), "DROP TABLE %s", tbl);
-    return joss_schema_db_exec(sql, joss_arr_new(0)) >= 0 ? 1 : 0;
-}
-
-int64_t fn_Schema_dropIfExists(const char* table) {
-    table = unbox_web_cstr(table);
-    if (!table || !table[0]) return 0;
-    char full_table[192];
-    const char* tbl = joss_schema_prefixed_table(table, full_table, sizeof(full_table));
-    char sql[256];
-    snprintf(sql, sizeof(sql), "DROP TABLE IF EXISTS %s", tbl);
-    return joss_schema_db_exec(sql, joss_arr_new(0)) >= 0 ? 1 : 0;
-}
-
-int64_t fn_Schema_rename(const char* from, const char* to) {
-    from = unbox_web_cstr(from);
-    to = unbox_web_cstr(to);
-    if (!from || !from[0] || !to || !to[0]) return 0;
-    char full_from[192], full_to[192];
-    const char* f = joss_schema_prefixed_table(from, full_from, sizeof(full_from));
-    const char* t = joss_schema_prefixed_table(to, full_to, sizeof(full_to));
-    char sql[448];
-    snprintf(sql, sizeof(sql), "ALTER TABLE %s RENAME TO %s", f, t);
-    return joss_schema_db_exec(sql, joss_arr_new(0)) >= 0 ? 1 : 0;
-}
-
-int64_t fn_Schema_hasTable(const char* table) {
-    table = unbox_web_cstr(table);
-    if (!table || !table[0]) return 0;
-    char full_table[192];
-    const char* tbl = joss_schema_prefixed_table(table, full_table, sizeof(full_table));
-    const char* d = joss_schema_dialect();
-    char sql[256];
-    if (strcmp(d, "sqlite") == 0) {
-        snprintf(sql, sizeof(sql), "SELECT name FROM sqlite_master WHERE type='table' AND name='%s'", tbl);
-    } else if (strcmp(d, "postgres") == 0) {
-        snprintf(sql, sizeof(sql), "SELECT table_name FROM information_schema.tables WHERE table_name='%s'", tbl);
-    } else {
-        snprintf(sql, sizeof(sql), "SHOW TABLES LIKE '%s'", tbl);
-    }
-    void* rows = joss_schema_db_query(sql, joss_arr_new(0));
-    return (rows && joss_arr_len(rows) > 0) ? 1 : 0;
-}
-
-int64_t fn_Schema_hasColumn(const char* table, const char* column) {
-    table = unbox_web_cstr(table);
-    column = unbox_web_cstr(column);
-    if (!table || !table[0] || !column || !column[0]) return 0;
-    char full_table[192];
-    const char* tbl = joss_schema_prefixed_table(table, full_table, sizeof(full_table));
-    const char* d = joss_schema_dialect();
-    char sql[256];
-    if (strcmp(d, "sqlite") == 0) {
-        snprintf(sql, sizeof(sql), "PRAGMA table_info(%s)", tbl);
-        void* rows = joss_schema_db_query(sql, joss_arr_new(0));
-        int64_t n = rows ? joss_arr_len(rows) : 0;
-        for (int64_t i = 0; i < n; i++) {
-            void* r = (void*)(uintptr_t)joss_arr_get_i64(rows, i);
-            if (joss_is_map_ptr((int64_t)(uintptr_t)r) && strcmp(joss_map_get_str(r, "name"), column) == 0) return 1;
-        }
-        return 0;
-    } else if (strcmp(d, "postgres") == 0) {
-        snprintf(sql, sizeof(sql), "SELECT column_name FROM information_schema.columns WHERE table_name='%s' AND column_name='%s'", tbl, column);
-    } else {
-        snprintf(sql, sizeof(sql), "SHOW COLUMNS FROM %s LIKE '%s'", tbl, column);
-    }
-    void* rows = joss_schema_db_query(sql, joss_arr_new(0));
-    return (rows && joss_arr_len(rows) > 0) ? 1 : 0;
-}
-
-int64_t fn_Schema_hasForeign(const char* table, const char* constraint_name) {
-    table = unbox_web_cstr(table);
-    constraint_name = unbox_web_cstr(constraint_name);
-    if (!table || !table[0] || !constraint_name || !constraint_name[0]) return 0;
-    char full_table[192];
-    const char* tbl = joss_schema_prefixed_table(table, full_table, sizeof(full_table));
-    const char* d = joss_schema_dialect();
-    if (strcmp(d, "sqlite") == 0) {
-        void* params = joss_arr_new(1);
-        joss_arr_push_i64(params, (int64_t)(uintptr_t)tbl);
-        void* rows = joss_schema_db_query("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", params);
-        if (!rows || joss_arr_len(rows) == 0) return 0;
-        void* r = (void*)(uintptr_t)joss_arr_get_i64(rows, 0);
-        if (!joss_is_map_ptr((int64_t)(uintptr_t)r)) return 0;
-        const char* def = joss_map_get_str(r, "sql");
-        if (!def || !def[0]) return 0;
-        char pat1[256], pat2[256], pat3[256];
-        snprintf(pat1, sizeof(pat1), "CONSTRAINT `%s`", constraint_name);
-        snprintf(pat2, sizeof(pat2), "CONSTRAINT \"%s\"", constraint_name);
-        snprintf(pat3, sizeof(pat3), "CONSTRAINT %s ", constraint_name);
-        return (strstr(def, pat1) || strstr(def, pat2) || strstr(def, pat3)) ? 1 : 0;
-    }
-    void* params = joss_arr_new(2);
-    joss_arr_push_i64(params, (int64_t)(uintptr_t)tbl);
-    joss_arr_push_i64(params, (int64_t)(uintptr_t)constraint_name);
-    const char* sql = NULL;
-    if (strcmp(d, "postgres") == 0) {
-        sql = "SELECT constraint_name FROM information_schema.table_constraints WHERE table_schema = current_schema() AND table_name = ? AND constraint_name = ? AND constraint_type = 'FOREIGN KEY'";
-    } else if (strcmp(d, "sqlserver") == 0) {
-        sql = "SELECT fk.name FROM sys.foreign_keys fk JOIN sys.tables t ON t.object_id = fk.parent_object_id WHERE t.name = ? AND fk.name = ?";
-    } else {
-        sql = "SELECT constraint_name FROM information_schema.table_constraints WHERE table_schema = DATABASE() AND table_name = ? AND constraint_name = ? AND constraint_type = 'FOREIGN KEY'";
-    }
-    void* rows = joss_schema_db_query(sql, params);
-    return (rows && joss_arr_len(rows) > 0) ? 1 : 0;
-}
+/* fn_Schema_drop/dropIfExists/rename/hasTable/hasColumn/hasForeign migrated to pure Joss (std/database/schema_host.joss) */
 
 /* --- Additional C11 Web/Utility Builtins for Full App Linking --- */
-void* joss_end(void* arr) {
-    if (!arr) return NULL;
-    int64_t n = joss_count(arr);
-    if (n <= 0) return NULL;
-    return (void*)(intptr_t)joss_arr_get_i64(arr, n - 1);
-}
+/* joss_is_numeric, joss_in_array migrated to pure Joss (std/collections/builtins_host.joss) */
 
-int64_t joss_is_numeric(const char* s) {
-    s = unbox_web_cstr(s);
-    if (!s || !s[0]) return 0;
-    char* endp = NULL;
-    (void)strtod(s, &endp);
-    return (endp && *endp == '\0') ? 1 : 0;
-}
+/* joss_html_escape migrated to pure Joss (std/strings/web_builtins.joss) */
 
-const char* joss_html_escape(const char* s) {
-    s = unbox_web_cstr(s);
-    if (!s) return "";
-    size_t len = strlen(s);
-    size_t cap = len * 6 + 1;
-    char* out = (char*)joss_req_alloc(cap);
-    if (!out) return s;
-    size_t j = 0;
-    for (size_t i = 0; i < len; i++) {
-        switch (s[i]) {
-            case '&': memcpy(out + j, "&amp;", 5); j += 5; break;
-            case '<': memcpy(out + j, "&lt;", 4); j += 4; break;
-            case '>': memcpy(out + j, "&gt;", 4); j += 4; break;
-            case '"': memcpy(out + j, "&quot;", 6); j += 6; break;
-            case '\'': memcpy(out + j, "&#39;", 5); j += 5; break;
-            default: out[j++] = s[i]; break;
-        }
-    }
-    out[j] = '\0';
-    return out;
-}
-
-void* joss_append(void* arr, void* val) {
-    if (!arr) arr = joss_arr_new(4);
-    joss_arr_push_i64(arr, (int64_t)(intptr_t)val);
-    return arr;
-}
-
-int64_t joss_len(void* v) {
-    if (!v) return 0;
-    int64_t raw = joss_unbox_value((int64_t)(uintptr_t)v);
-    if (!raw) return 0;
-    if (joss_is_arr_ptr(raw) || joss_is_map_ptr(raw)) {
-        return joss_count((void*)(uintptr_t)raw);
-    }
-    const char* s = unbox_web_cstr((const char*)v);
-    return s ? (int64_t)strlen(s) : 0;
-}
+/* joss_append & joss_len migrated to pure Joss (std/collections/builtins_host.joss) */
 
 int64_t joss_unlink(const char* path) {
     path = unbox_web_cstr(path);
@@ -1622,47 +1336,9 @@ int64_t joss_mkdir(const char* path, int64_t mode, int64_t recursive) {
 #endif
 }
 
-int64_t joss_in_array(void* needle, void* haystack) {
-    if (!haystack) return 0;
-    int64_t n = joss_count(haystack);
-    const char* ns = unbox_web_cstr((const char*)needle);
-    for (int64_t i = 0; i < n; i++) {
-        void* item = (void*)(intptr_t)joss_arr_get_i64(haystack, i);
-        if (item == needle) return 1;
-        const char* is = unbox_web_cstr((const char*)item);
-        if (ns && is && strcmp(ns, is) == 0) return 1;
-    }
-    return 0;
-}
+/* joss_in_array migrated to pure Joss (std/collections/builtins_host.joss) */
 
-const char* joss_rawurlencode(const char* s);
-
-const char* joss_urlencode(const char* s) {
-    return joss_rawurlencode(s);
-}
-
-const char* joss_rawurlencode(const char* s) {
-    s = unbox_web_cstr(s);
-    if (!s) return "";
-    size_t len = strlen(s);
-    char* out = (char*)joss_req_alloc(len * 3 + 1);
-    if (!out) return s;
-    static const char hex[] = "0123456789ABCDEF";
-    size_t j = 0;
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)s[i];
-        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-            c == '-' || c == '_' || c == '.' || c == '~') {
-            out[j++] = (char)c;
-        } else {
-            out[j++] = '%';
-            out[j++] = hex[c >> 4];
-            out[j++] = hex[c & 0x0F];
-        }
-    }
-    out[j] = '\0';
-    return out;
-}
+/* joss_urlencode & joss_rawurlencode migrated to pure Joss (std/strings/web_builtins.joss) */
 
 const char* joss_gmdate(const char* fmt, int64_t ts) {
     fmt = unbox_web_cstr(fmt);
@@ -2230,16 +1906,7 @@ void fn_Sitemap_exclude(void* paths) {
     joss_global_unlock(JOSS_LOCK_SITEMAP);
 }
 
-const char* fn_Sitemap_xsl(void) {
-    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-           "<xsl:stylesheet version=\"2.0\" xmlns:xsl=\"http://www.w3.org/1999/XSL/Transform\" "
-           "xmlns:sitemap=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
-           "<xsl:output method=\"html\" version=\"1.0\" encoding=\"UTF-8\" indent=\"yes\"/>\n"
-           "<xsl:template match=\"/\"><html lang=\"es\"><head><title>Sitemap</title></head>"
-           "<body><h1>Sitemap XML</h1><ul><xsl:for-each select=\"sitemap:urlset/sitemap:url\">"
-           "<li><a href=\"{sitemap:loc}\"><xsl:value-of select=\"sitemap:loc\"/></a></li>"
-           "</xsl:for-each></ul></body></html></xsl:template></xsl:stylesheet>\n";
-}
+/* fn_Sitemap_xsl migrated to pure Joss (std/http/sitemap_host.joss) */
 
 const char* fn_Sitemap_generate(const char* base_url) {
     base_url = unbox_web_cstr(base_url);
@@ -2311,4 +1978,3 @@ const char* fn_Sitemap_generate(const char* base_url) {
     char* out = joss_sb_to_req_string(sb);
     return out;
 }
-

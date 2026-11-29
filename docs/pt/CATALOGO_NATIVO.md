@@ -906,19 +906,26 @@ Contratos: [funciones globales](FUNCIONES_GLOBALES.md). Variantes que comparten 
 se explican juntas allí; esta lista conserva todas las grafías registradas.
 
 - `__`
+- `__joss_arena_is_active`
+- `__joss_binary_length`
 - `__joss_byte_string`
+- `__joss_cron_invoke`
 - `__joss_db_execute`
 - `__joss_db_get_table`
 - `__joss_db_is_connected`
 - `__joss_db_query`
 - `__joss_db_set_table`
 - `__joss_file_get_bytes`
+- `__joss_flash_put`
 - `__joss_get_embedded_asset`
+- `__joss_http_append_header`
 - `__joss_http_check_middleware`
 - `__joss_http_dispatch`
 - `__joss_http_inject_header`
 - `__joss_http_parse_multipart`
 - `__joss_http_read_request`
+- `__joss_http_request_begin`
+- `__joss_http_request_end`
 - `__joss_http_serve_concurrent`
 - `__joss_jwt_parse_verified`
 - `__joss_local_utc_offset`
@@ -1069,4 +1076,4 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `values`
 - `view`
 
-Total: 55 clases, 557 métodos y 163 built-ins.
+Total: 55 clases, 557 métodos y 170 built-ins.

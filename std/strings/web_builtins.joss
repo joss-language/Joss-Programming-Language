@@ -1,0 +1,181 @@
+// Canonical web string built-ins written in pure Joss (`std/strings/web_builtins.joss`).
+// Replaces `joss_html_escape`, `joss_urlencode`, `joss_rawurlencode` from `joss_builtins_rt.inc`.
+public func __joss_builtin_html_escape(mixed $v): string {
+    string $s = ($v == null) ? "" : strval($v)
+    string $r = str_replace("&", "&amp;", $s)
+    $r = str_replace("<", "&lt;", $r)
+    $r = str_replace(">", "&gt;", $r)
+    $r = str_replace("\"", "&quot;", $r)
+    $r = str_replace("'", "&#39;", $r)
+    return $r
+}
+
+public func __joss_builtin_rawurlencode(mixed $v): string {
+    string $s = ($v == null) ? "" : strval($v)
+    string $hex = "0123456789ABCDEF"
+    string $out = ""
+    int $i = 0
+    int $c = __joss_string_byte_at($s, $i)
+    while ($c != 0) {
+        bool $safe = ($c >= 65 && $c <= 90) || ($c >= 97 && $c <= 122) || ($c >= 48 && $c <= 57) || $c == 45 || $c == 95 || $c == 46 || $c == 126
+        ($safe) ? {
+            $out = $out . __joss_byte_string($c)
+        } : {
+            int $hi = intval($c / 16) % 16
+            int $lo = $c % 16
+            $out = $out . "%" . substr($hex, $hi, 1) . substr($hex, $lo, 1)
+        }
+        $i = $i + 1
+        $c = __joss_string_byte_at($s, $i)
+    }
+    return $out
+}
+
+public func __joss_builtin_urlencode(mixed $v): string {
+    return __joss_builtin_rawurlencode($v)
+}
+
+public func __joss_builtin_config(string $key, string $def = ""): string {
+    (strlen($key) == 0) ? {
+        return $def
+    }
+    return env($key, $def)
+}
+
+public func __joss_builtin_base64_encode(string $s) : string {
+    string $tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    int $n = strlen($s)
+    string $out = ""
+    int $i = 0
+    while ($i < $n) {
+        int $b0 = __joss_string_byte_at(substr($s, $i, 1), 0)
+        int $b1 = ($i + 1 < $n) ? __joss_string_byte_at(substr($s, $i + 1, 1), 0) : 0
+        int $b2 = ($i + 2 < $n) ? __joss_string_byte_at(substr($s, $i + 2, 1), 0) : 0
+        int $v = ($b0 * 65536) + ($b1 * 256) + $b2
+        int $c0 = intval($v / 262144) % 64
+        int $c1 = intval($v / 4096) % 64
+        int $c2 = intval($v / 64) % 64
+        int $c3 = $v % 64
+        $out = $out . substr($tbl, $c0, 1) . substr($tbl, $c1, 1)
+        ($i + 1 < $n) ? {
+            $out = $out . substr($tbl, $c2, 1)
+        } : {
+            $out = $out . "="
+        }
+        ($i + 2 < $n) ? {
+            $out = $out . substr($tbl, $c3, 1)
+        } : {
+            $out = $out . "="
+        }
+        $i = $i + 3
+    }
+    return $out
+}
+
+public func __joss_builtin_chr(int $code): string {
+    return __joss_byte_string($code)
+}
+
+private func __joss_hex_val(int $c): int {
+    ($c >= 48 && $c <= 57) ? {
+        return $c - 48
+    }
+    ($c >= 65 && $c <= 70) ? {
+        return $c - 55
+    }
+    ($c >= 97 && $c <= 102) ? {
+        return $c - 87
+    }
+    return - 1
+}
+
+public func __joss_builtin_urldecode(mixed $v) : string {
+    string $s = ($v == null) ? "" : strval($v)
+    int $n = strlen($s)
+    string $out = ""
+    int $i = 0
+    while ($i < $n) {
+        string $ch = substr($s, $i, 1)
+        ($ch == "+") ? {
+            $out = $out . " "
+            $i = $i + 1
+        } : {
+            ($ch == "%" && $i + 2 < $n) ? {
+                int $h1 = __joss_hex_val(__joss_string_byte_at(substr($s, $i + 1, 1), 0))
+                int $h2 = __joss_hex_val(__joss_string_byte_at(substr($s, $i + 2, 1), 0))
+                ($h1 >= 0 && $h2 >= 0) ? {
+                    $out = $out . __joss_byte_string(($h1 * 16) + $h2)
+                    $i = $i + 3
+                } : {
+                    $out = $out . $ch
+                    $i = $i + 1
+                }
+            } : {
+                $out = $out . $ch
+                $i = $i + 1
+            }
+        }
+    }
+    return $out
+}
+
+public func __joss_builtin_rawurldecode(mixed $v) : string {
+    return __joss_builtin_urldecode($v)
+}
+
+private func __joss_trim_contains(string $character, mixed $cutset) : bool {
+    ($cutset != null) ? {
+        return str_contains(strval($cutset), $character)
+    }
+    int $c = __joss_string_byte_at($character, 0)
+    return $c == 32 || ($c >= 9 && $c <= 13)
+}
+
+public func __joss_builtin_trim(mixed $v, mixed $cutset = null) : string {
+    string $s = ($v == null) ? "" : strval($v)
+    int $start = 0
+    int $end = strlen($s)
+    while ($start < $end && __joss_trim_contains(substr($s, $start, 1), $cutset)) {
+        $start = $start + 1
+    }
+    while ($end > $start && __joss_trim_contains(substr($s, $end - 1, 1), $cutset)) {
+        $end = $end - 1
+    }
+    return substr($s, $start, $end - $start)
+}
+
+public func __joss_builtin_strtolower(mixed $v): string {
+    string $s = ($v == null) ? "" : strval($v)
+    int $n = strlen($s)
+    string $out = ""
+    int $i = 0
+    while ($i < $n) {
+        string $ch = substr($s, $i, 1)
+        int $c = __joss_string_byte_at($ch, 0)
+        ($c >= 65 && $c <= 90) ? {
+            $out = $out . __joss_byte_string($c + 32)
+        } : {
+            $out = $out . $ch
+        }
+        $i = $i + 1
+    }
+    return $out
+}
+
+public func __joss_builtin_strtoupper(mixed $v): string {
+    string $s = ($v == null) ? "" : strval($v)
+    int $n = strlen($s)
+    string $out = ""
+    int $i = 0
+    while ($i < $n) {
+        string $ch = substr($s, $i, 1)
+        int $c = __joss_string_byte_at($ch, 0)
+        ($c >= 97 && $c <= 122) ? {
+            $out = $out . __joss_byte_string($c - 32)
+        } : {
+            $out = $out . $ch
+        }
+        $i = $i + 1
+    }
+    return $out
+}

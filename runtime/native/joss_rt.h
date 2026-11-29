@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <stdlib.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -85,6 +86,7 @@ JossArena* joss_arena_create(size_t initial_cap);
 void*      joss_arena_alloc(JossArena* arena, size_t size);
 void       joss_arena_reset(JossArena* arena);
 void       joss_arena_destroy(JossArena* arena);
+size_t     joss_arena_bytes_used(const JossArena* arena);
 
 void       joss_req_arena_begin(void);
 void       joss_req_arena_reset(void);
@@ -97,6 +99,16 @@ void*      joss_req_alloc_zeroed(size_t size);
 char*      joss_req_strdup(const char* s);
 
 typedef struct JossOwnedScope JossOwnedScope;
+void            joss_raw_memory_set_policy(int64_t (*allocate_policy)(int64_t, int64_t),
+                                           int64_t (*resize_policy)(int64_t, int64_t, int64_t),
+                                           int64_t (*reallocate_policy)(int64_t, int64_t),
+                                           void (*release_policy)(int64_t));
+void*           joss_policy_malloc(size_t size);
+void*           joss_policy_calloc(size_t count, size_t size);
+void*           joss_policy_realloc(void* ptr, size_t size);
+void            joss_policy_free(void* ptr);
+void            joss_owned_scope_set_policy(int64_t (*create_policy)(int64_t, int64_t),
+                                            void (*destroy_policy)(int64_t));
 JossOwnedScope* joss_owned_scope_begin(void);
 void            joss_owned_scope_end(JossOwnedScope* scope);
 void            joss_owned_scope_destroy(JossOwnedScope* scope);
@@ -158,6 +170,9 @@ char*           joss_buf_to_cstr(const JossByteBuffer* buf);
 JossByteSlice   joss_buf_as_slice(const JossByteBuffer* buf);
 
 typedef JossByteBuffer JossStringBuilder;
+void joss_buffer_set_policy(int64_t (*create_policy)(int64_t),
+                            int64_t (*grow_policy)(int64_t, int64_t),
+                            void (*destroy_policy)(int64_t));
 JossStringBuilder* joss_sb_new(void);
 void               joss_sb_append(JossStringBuilder* sb, const char* s);
 void               joss_sb_append_i64(JossStringBuilder* sb, int64_t v);
@@ -271,7 +286,7 @@ int64_t     fn_WebSocket_unsubscribe(const char* channel, int64_t sock_fd);
 int64_t     fn_WebSocket_publish(const char* channel, const char* message);
 int64_t     fn_WebSocket_subscriberCount(const char* channel);
 
-void*       fn_Cron_schedule(const char* expr, void* callback);
+void*       fn_Cron_schedule(const char* expr, void* callback, void (*runner)(int64_t));
 int64_t     fn_Cron_runDue(void);
 
 #ifdef __cplusplus
@@ -279,5 +294,15 @@ int64_t     fn_Cron_runDue(void);
 #endif
 
 #include "joss_raii.h"
+
+/* Every native module routes general heap operations through the Pure-Joss
+ * policy after startup. joss_rt.c defines JOSS_RAW_POLICY_IMPLEMENTATION so
+ * the four libc bootstrap calls inside the bridge itself remain reachable. */
+#if defined(JOSS_USE_RAW_POLICY_MACROS) && !defined(JOSS_RAW_POLICY_IMPLEMENTATION)
+#define malloc(size)         joss_policy_malloc((size))
+#define calloc(count, size)  joss_policy_calloc((count), (size))
+#define realloc(ptr, size)   joss_policy_realloc((ptr), (size))
+#define free(ptr)            joss_policy_free((ptr))
+#endif
 
 #endif /* JOSS_RT_H */

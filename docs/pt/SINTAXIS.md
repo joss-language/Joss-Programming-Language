@@ -182,10 +182,34 @@ corpo (função/laço) delimita um bloco.
 - `Console::*`: módulo nativo para cores ANSI (`Console::green`, `Console::red`, `Console::bold`, etc.).
 - `joss repl`: ambiente interativo de terminal (Read-Eval-Print Loop).
 
+## Memória explícita e ponteiros `unsafe`
+
+Joss mantém referências seguras (`ref`) separadas de ponteiros crus. Os tipos
+de sistema `own<T>`, `region`, `slice<T>`, `u8`, `u16`, `u32`, `u64`, `i32`,
+`usize` e `*T` devem ser declarados explicitamente. Um endereço cru só pode ser
+criado, convertido, lido ou escrito dentro de `unsafe { ... }`.
+
+<!-- joss-check: requiere memoria nativa y bloque unsafe -->
+```joss
+int $address = JossOS::allocRaw(16)
+unsafe {
+    explicit *int $word = $address
+    (*$word) = 42
+    int $value = *$word
+}
+JossOS::freeRaw($address)
+```
+
+O compilador preserva escritas por ponteiro como efeitos laterais: forwarding
+e eliminação de variáveis mortas só operam sobre ponteiros criados por `alloca`,
+nunca sobre memória externa. Um endereço de uma `region` não pode escapar do
+bloco e um `own<T>` fica inválido depois de `move`.
+
 ## Ausências e compatibilidade
 
-Não há imports fonte, namespaces, exports de arquivos, traits,
-protocolos, ownership, ponteiros manuais, `switch`, `for` clássico nem syntax sugar de arrow functions.
+Não há imports fonte, namespaces, exports de arquivos, traits, protocolos,
+`switch`, `for` clássico nem syntax sugar de arrow functions. Ponteiros manuais
+existem exclusivamente como operação explícita dentro de `unsafe`.
 `ref` serve apenas como parâmetro/argumento temporário e não é um ponteiro armazenável.
 
 `function`, `import`, `@import`, `use`, `Use`, `Import`,

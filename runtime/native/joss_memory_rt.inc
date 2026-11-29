@@ -1,71 +1,10 @@
 ﻿/* =========================================================================
  * Rust-Inspired Memory Diagnostics & Watchdog API (Memory::*)
  * ========================================================================= */
-#if defined(__APPLE__)
-#include <mach/mach.h>
-#include <malloc/malloc.h>
-#elif defined(__unix__)
-#include <unistd.h>
-#endif
-
-#if defined(_WIN32)
-#include <malloc.h>
-typedef struct {
-    DWORD  cb;
-    DWORD  PageFaultCount;
-    SIZE_T PeakWorkingSetSize;
-    SIZE_T WorkingSetSize;
-    SIZE_T QuotaPeakPagedPoolUsage;
-    SIZE_T QuotaPagedPoolUsage;
-    SIZE_T QuotaPeakNonPagedPoolUsage;
-    SIZE_T QuotaNonPagedPoolUsage;
-    SIZE_T PagefileUsage;
-    SIZE_T PeakPagefileUsage;
-} JossWinProcMemCounters;
-typedef BOOL (WINAPI *JossK32GetProcMemInfoFn)(HANDLE, JossWinProcMemCounters*, DWORD);
-#endif
 
 int64_t fn_Memory_rss(void) {
 #if defined(JOSS_HAS_RUST_RT)
     return joss_rs_memory_rss();
-#elif defined(_WIN32)
-    static JossK32GetProcMemInfoFn s_fn = NULL;
-    static int s_tried = 0;
-    if (!s_tried) {
-        s_tried = 1;
-        HMODULE k32 = GetModuleHandleA("kernel32.dll");
-        if (k32) {
-            FARPROC p = GetProcAddress(k32, "K32GetProcessMemoryInfo");
-            if (p) memcpy(&s_fn, &p, sizeof(s_fn));
-        }
-    }
-    if (s_fn) {
-        JossWinProcMemCounters pmc;
-        memset(&pmc, 0, sizeof(pmc));
-        pmc.cb = sizeof(pmc);
-        if (s_fn(GetCurrentProcess(), &pmc, sizeof(pmc))) {
-            return (int64_t)pmc.WorkingSetSize;
-        }
-    }
-    return 0;
-#elif defined(__APPLE__)
-    struct mach_task_basic_info info;
-    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
-    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) == KERN_SUCCESS) {
-        return (int64_t)info.resident_size;
-    }
-    return 0;
-#elif defined(__unix__)
-    JOSS_AUTO_FILE FILE* f = fopen("/proc/self/statm", "r");
-    if (!f) return 0;
-    unsigned long long size_pages = 0, rss_pages = 0;
-    int matched = fscanf(f, "%llu %llu", &size_pages, &rss_pages);
-    if (matched == 2) {
-        long page_sz = sysconf(_SC_PAGESIZE);
-        if (page_sz <= 0) page_sz = 4096;
-        return (int64_t)(rss_pages * (unsigned long long)page_sz);
-    }
-    return 0;
 #else
     return 0;
 #endif
@@ -95,15 +34,6 @@ int64_t fn_Memory_gcCollect(void) {
 int64_t fn_Memory_trim(void) {
 #if defined(JOSS_HAS_RUST_RT)
     return joss_rs_memory_trim();
-#elif defined(__GLIBC__)
-    return malloc_trim(0) ? 1 : 0;
-#elif defined(__APPLE__)
-    malloc_zone_pressure_relief(NULL, 0);
-    return 1;
-#elif defined(_WIN32)
-    int r = _heapmin();
-    SIZE_T c = HeapCompact(GetProcessHeap(), 0);
-    return (r == 0 || c > 0) ? 1 : 0;
 #else
     return 0;
 #endif
@@ -153,17 +83,7 @@ int64_t fn_Memory_sizeOf(int64_t val) {
     return 8;
 }
 
-void* fn_Memory_snapshot(void) {
-    JossGCStats st;
-    joss_gc_stats(&st);
-    void* m = joss_map_new();
-    joss_map_set_i64(m, "rss_bytes",       fn_Memory_rss());
-    joss_map_set_i64(m, "arena_bytes",     (int64_t)joss_req_arena_bytes_used());
-    joss_map_set_i64(m, "gc_bytes_live",   (int64_t)st.bytes_live);
-    joss_map_set_i64(m, "gc_objects_live", (int64_t)st.objects_live);
-    joss_map_set_i64(m, "gc_collections",  (int64_t)st.collections);
-    return m;
-}
+/* fn_Memory_snapshot & fn_Memory_report migrated to pure Joss (std/mem/diagnostics.joss) */
 
 void* fn_Memory_diff(void* before_map) {
     JossGCStats st;
@@ -188,22 +108,6 @@ void* fn_Memory_diff(void* before_map) {
     joss_map_set_i64(m, "gc_bytes_delta",   cur_gcb - b_gcb);
     joss_map_set_i64(m, "gc_objects_delta", cur_gco - b_gco);
     return m;
-}
-
-const char* fn_Memory_report(void) {
-    JossGCStats st;
-    joss_gc_stats(&st);
-    int64_t rss = fn_Memory_rss();
-    size_t arena = joss_req_arena_bytes_used();
-    char buf[256];
-    snprintf(buf, sizeof(buf),
-             "Memory[RSS: %.2f MB | Arena: %.2f KB | GC live: %zu objs (%.2f KB) | GC runs: %zu]",
-             (double)rss / (1024.0 * 1024.0),
-             (double)arena / 1024.0,
-             st.objects_live,
-             (double)st.bytes_live / 1024.0,
-             st.collections);
-    return joss_req_strdup(buf);
 }
 
 int64_t fn_Memory_checkGrowth(void* before_map, int64_t max_delta_bytes, const char* label) {

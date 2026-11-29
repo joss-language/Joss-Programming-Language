@@ -140,3 +140,67 @@ func TestHostServiceOwnerBindingUsesConstantOptionalDefault(t *testing.T) {
 		t.Fatalf("owner default argument = %v, want integer zero", args[0])
 	}
 }
+
+func TestBuiltinOwnerAdaptsOnlyCompatibleArguments(t *testing.T) {
+	program := NewProgram("builtin_owner")
+	owner := NewFunction("__joss_builtin_probe", TypeI64)
+	owner.AddParam("items", Type{Kind: TypeKindArray})
+	owner.AddParam("value", TypeMixed)
+	program.Functions[owner.Name] = owner
+
+	main := NewFunction("main", TypeI64)
+	items := main.AddParam("items", ArrayType(TypeI64))
+	valid := &CallBuiltinInst{
+		BuiltinID: "probe", Dest: main.NewTemp(TypeI64, "result"),
+		Args: []Value{items, NewConstInt(42, TypeI64)},
+	}
+	invalid := &CallBuiltinInst{
+		BuiltinID: "probe", Dest: main.NewTemp(TypeI64, "invalid"),
+		Args: []Value{NewConstString("not an array"), items},
+	}
+	main.EntryBlock.AddInstruction(valid)
+	main.EntryBlock.AddInstruction(invalid)
+	main.EntryBlock.SetTerminator(&ReturnTerminator{Val: valid.Dest})
+	program.Functions[main.Name] = main
+
+	(&Lowerer{prog: program}).lowerJossHostServiceCalls()
+	instructions := main.EntryBlock.Instructions
+	if len(instructions) != 4 || instructions[3] != invalid {
+		t.Fatalf("expected two adaptations, a Joss call and the incompatible builtin: %v", instructions)
+	}
+	cast, castOK := instructions[0].(*CastInst)
+	box, boxOK := instructions[1].(*BoxValueInst)
+	call, callOK := instructions[2].(*CallInst)
+	if !castOK || !boxOK || !callOK || cast.Val != items || !cast.TargetType.Equal(owner.Params[0].Type()) ||
+		box.Val != valid.Args[1] || call.Callee != owner.Name || call.Dest != valid.Dest ||
+		call.Args[0] != cast.Dest || call.Args[1] != box.Dest {
+		t.Fatalf("wrong owner call adaptations: %v", instructions)
+	}
+}
+
+func TestMiddlewareRedirectCallbackIsCompilerOwned(t *testing.T) {
+	program := NewProgram("middleware_callback")
+	owner := NewFunction("__joss_http_redirect", TypeString)
+	owner.AddParam("location", TypeString)
+	owner.AddParam("status", TypeI64)
+	program.Functions[owner.Name] = owner
+
+	main := NewFunction("main", TypeI64)
+	program.Functions[main.Name] = main
+	spec := NewConstString("auth")
+	arg := NewConstNull(PtrType(TypeVoid))
+	call := &CallBuiltinInst{
+		Dest:      main.NewTemp(TypeString, "middleware"),
+		BuiltinID: "__joss_http_check_middleware",
+		Args:      []Value{spec, arg, arg, NewConstInt(7, TypeI64)},
+	}
+	main.EntryBlock.AddInstruction(call)
+	(&Lowerer{prog: program}).lowerJossHostServiceCalls()
+	if len(call.Args) != 4 || call.Args[0] != spec {
+		t.Fatalf("incorrect middleware call arguments: %v", call.Args)
+	}
+	callback, ok := call.Args[3].(*ConstFnPtr)
+	if !ok || callback.FnName != owner.Name {
+		t.Fatalf("middleware callback = %v, want %s", call.Args[3], owner.Name)
+	}
+}

@@ -38,6 +38,32 @@ func TestUnimplementedFrameworkSymbolPolicyIsNarrow(t *testing.T) {
 	}
 }
 
+func TestRawPointerCastsCompileOnBothMachineBackends(t *testing.T) {
+	for _, target := range []Target{
+		{OS: "linux", Arch: "amd64"},
+		{OS: "linux", Arch: "arm64"},
+	} {
+		t.Run(target.DashString(), func(t *testing.T) {
+			program := ir.NewProgram("raw_pointer_cast")
+			main := ir.NewFunction("main", ir.TypeI64)
+			ptr := main.NewTemp(ir.PtrType(ir.TypeI64), "ptr")
+			main.EntryBlock.AddInstruction(&ir.CastInst{Dest: ptr, Val: ir.NewConstInt(4096, ir.TypeI64), TargetType: ir.PtrType(ir.TypeI64)})
+			addr := main.NewTemp(ir.TypeI64, "addr")
+			main.EntryBlock.AddInstruction(&ir.CastInst{Dest: addr, Val: ptr, TargetType: ir.TypeI64})
+			mixedPtr := main.NewTemp(ir.PtrType(ir.TypeI64), "mixed_ptr")
+			main.EntryBlock.AddInstruction(&ir.CastInst{Dest: mixedPtr, Val: ir.NewConstInt(8192, ir.TypeMixed), TargetType: ir.PtrType(ir.TypeI64)})
+			mixed := main.NewTemp(ir.TypeMixed, "mixed")
+			main.EntryBlock.AddInstruction(&ir.CastInst{Dest: mixed, Val: mixedPtr, TargetType: ir.TypeMixed})
+			main.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: addr})
+			program.AddFunction(main)
+
+			if _, _, err := SelectCodeEmitter(target, false).Compile(program); err != nil {
+				t.Fatalf("raw pointer casts must compile on %s: %v", target.DashString(), err)
+			}
+		})
+	}
+}
+
 func TestAOTRejectsMissingFrameworkMethodInsteadOfEmittingPlaceholder(t *testing.T) {
 	program := ir.NewProgram("missing_framework_method")
 	main := ir.NewFunction("main", ir.TypeI64)

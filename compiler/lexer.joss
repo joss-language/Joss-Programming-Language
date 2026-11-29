@@ -1,0 +1,120 @@
+// Pure-Joss Lexer (`compiler/lexer.joss`) — Step 1 of Joss self-hosting (`joss0 -> joss1`).
+// Tokenizes Joss source into `TYPE:LITERAL` lines with 1:1 parity against `pkg/parser/lexer.go`.
+public class JossLexer {
+    public string $input = ""
+    public int $pos = 0
+    public int $len = 0
+
+    public func Init(string $source): void {
+        $this->input = $source
+        $this->pos = 0
+        $this->len = strlen($source)
+    }
+
+    private func isSpace(string $ch): bool {
+        return($ch == " ") || ($ch == "\t") || ($ch == "\r")
+    }
+
+    private func isDigit(string $ch): bool {
+        int $o = ord($ch)
+        return($o >= 48) && ($o <= 57)
+    }
+
+    private func isLetter(string $ch): bool {
+        int $o = ord($ch)
+        return(($o >= 65) && ($o <= 90)) || (($o >= 97) && ($o <= 122)) || ($ch == "_")
+    }
+
+    public func tokenize(): array<string> {
+        array<string> $tokens = []
+        while ($this->pos < $this->len) {
+            string $ch = substr($this->input, $this->pos, 1)
+            ($this->isSpace($ch)) ? {
+                $this->pos = $this->pos + 1
+                continue
+            }
+            ($ch == "\n") ? {
+                array_push($tokens, "NEWLINE:\\n")
+                $this->pos = $this->pos + 1
+                continue
+            }
+            ($ch == "$") ? {
+                array_push($tokens, "VAR:$")
+                $this->pos = $this->pos + 1
+                continue
+            }
+            ($ch == "(") ? {
+                array_push($tokens, "LPAREN:(")
+                $this->pos = $this->pos + 1
+                continue
+            }
+            ($ch == ")") ? {
+                array_push($tokens, "RPAREN:)")
+                $this->pos = $this->pos + 1
+                continue
+            }
+            ($ch == "{") ? {
+                array_push($tokens, "LBRACE:{")
+                $this->pos = $this->pos + 1
+                continue
+            }
+            ($ch == "}") ? {
+                array_push($tokens, "RBRACE:}")
+                $this->pos = $this->pos + 1
+                continue
+            }
+            ($ch == "=") ? {
+                (($this->pos + 1 < $this->len) && (substr($this->input, $this->pos + 1, 1) == "=")) ? {
+                    array_push($tokens, "EQ:==")
+                    $this->pos = $this->pos + 2
+                    continue
+                }
+                array_push($tokens, "ASSIGN:=")
+                $this->pos = $this->pos + 1
+                continue
+            }
+            ($ch == "\"") ? {
+                $this->pos = $this->pos + 1
+                int $start = $this->pos
+                while (($this->pos < $this->len) && (substr($this->input, $this->pos, 1) != "\"")) {
+                    $this->pos = $this->pos + 1
+                }
+                string $lit = substr($this->input, $start, $this->pos - $start)
+                ($this->pos < $this->len) ? {
+                    $this->pos = $this->pos + 1
+                }
+                array_push($tokens, "STRING:" . $lit)
+                continue
+            }
+            ($this->isDigit($ch)) ? {
+                int $start = $this->pos
+                while (($this->pos < $this->len) && $this->isDigit(substr($this->input, $this->pos, 1))) {
+                    $this->pos = $this->pos + 1
+                }
+                array_push($tokens, "INT:" . substr($this->input, $start, $this->pos - $start))
+                continue
+            }
+            ($this->isLetter($ch)) ? {
+                int $start = $this->pos
+                while ($this->pos < $this->len) {
+                    string $c = substr($this->input, $this->pos, 1)
+                    ($this->isLetter($c) || $this->isDigit($c)) ? {
+                        $this->pos = $this->pos + 1
+                    } : {
+                        break
+                    }
+                }
+                string $ident = substr($this->input, $start, $this->pos - $start)
+                string $kind = "IDENT"
+                (($ident == "public") || ($ident == "func") || ($ident == "return") || ($ident == "var") || ($ident == "print")) ? {
+                    $kind = strtoupper($ident)
+                }
+                array_push($tokens, $kind . ":" . $ident)
+                continue
+            }
+            array_push($tokens, "SYM:" . $ch)
+            $this->pos = $this->pos + 1
+        }
+        return $tokens
+    }
+}

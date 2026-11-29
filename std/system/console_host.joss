@@ -1,0 +1,57 @@
+// Canonical Console ANSI styling host functions written in pure Joss (`std/system/console_host.joss`).
+// Replaces `joss_console_wrap_ansi` and `fn_Console_green..color` from `joss_builtins_rt.inc`.
+private func __joss_console_wrap_ansi(string $code, mixed $text = null): string {
+    ($text == null) ? {
+        return $code
+    }
+    return $code . strval($text) . "\x1b[0m"
+}
+
+public func __joss_host_Console_green(mixed $text = null) : string {
+    return __joss_console_wrap_ansi("\x1b[32m", $text)
+}
+
+public func __joss_host_Console_red(mixed $text = null): string {
+    return __joss_console_wrap_ansi("\x1b[31m", $text)
+}
+
+public func __joss_host_Console_yellow(mixed $text = null): string {
+    return __joss_console_wrap_ansi("\x1b[33m", $text)
+}
+
+public func __joss_host_Console_blue(mixed $text = null): string {
+    return __joss_console_wrap_ansi("\x1b[34m", $text)
+}
+
+public func __joss_host_Console_cyan(mixed $text = null): string {
+    return __joss_console_wrap_ansi("\x1b[36m", $text)
+}
+
+public func __joss_host_Console_magenta(mixed $text = null): string {
+    return __joss_console_wrap_ansi("\x1b[35m", $text)
+}
+
+public func __joss_host_Console_gray(mixed $text = null): string {
+    return __joss_console_wrap_ansi("\x1b[90m", $text)
+}
+
+public func __joss_host_Console_bold(mixed $text = null): string {
+    return __joss_console_wrap_ansi("\x1b[1m", $text)
+}
+
+public func __joss_host_Console_clear(): string {
+    return "\x1b[2J\x1b[H"
+}
+
+public func __joss_host_Console_color(mixed $text, mixed $code): string {
+    string $codeStr = ($code == null) ? "" : strval($code)
+    (strlen($codeStr) == 0) ? {
+        return($text == null) ? "" : strval($text)
+    }
+    string $prefix = "\x1b[" . $codeStr . "m"
+    return __joss_console_wrap_ansi($prefix, $text)
+}
+
+public func __joss_host_Console_log(mixed $msg = null) : void {
+    print(($msg != null) ? strval($msg) : "")
+}

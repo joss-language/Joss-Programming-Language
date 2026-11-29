@@ -292,3 +292,44 @@ echo $request["email"];
 		})
 	}
 }
+
+func TestMultiArch_PureJossRouteMatching(t *testing.T) {
+	source := `
+echo __joss_route_matches("/teams/blue/users/ada", "/teams/{team}/users/{user}");
+echo __joss_route_matches("/teams//users/ada", "/teams/{team}/users/{user}");
+echo __joss_route_param("/teams/blue/users/ada", "/teams/{team}/users/{user}", 0);
+echo __joss_route_param("/teams/blue/users/ada", "/teams/{team}/users/{user}", 1);
+echo __joss_route_matches("/café/José/users/ana", "/café/{team}/users/{user}");
+echo __joss_route_matches("/cafê/José/users/ana", "/café/{team}/users/{user}");
+echo __joss_route_param("/café/José/users/ana", "/café/{team}/users/{user}", 0);
+echo __joss_route_param("/café/José/users/ana", "/café/{team}/users/{user}", 1);
+`
+	p := parser.NewParser(parser.NewLexer(source))
+	prog := p.ParseProgram()
+	if len(p.Errors()) > 0 {
+		t.Fatalf("parser errors: %v", p.Errors())
+	}
+	units := append(std.GetStdlibUnits(), analyzer.SourceUnit{Path: "route_matching.joss", Program: prog})
+	prep := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
+	if prep.HasErrors() {
+		t.Fatalf("analyzer errors: %v", prep.Diagnostics)
+	}
+	reach := analyzer.BuildReachabilityGraph(prep, analyzer.ReachabilityOptions{Entrypoint: "route_matching.joss"})
+	program, err := ir.LowerAndVerify(prep, "route_matching", reach)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, stderr := compileAndRunNativeMemoryProbe(t, "route_matching_unicode", source)
+	want := "true\nfalse\nblue\nada\ntrue\nfalse\nJosé\nana"
+	if output := strings.TrimSpace(strings.ReplaceAll(got, "\r\n", "\n")); output != want || stderr != "" {
+		t.Fatalf("route matcher output = %q, want %q; stderr = %q", output, want, stderr)
+	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		t.Run(arch, func(t *testing.T) {
+			emitter := backend.SelectCodeEmitter(backend.Target{OS: "linux", Arch: arch}, false)
+			if _, _, err := emitter.Compile(program); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

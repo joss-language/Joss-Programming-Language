@@ -22,26 +22,31 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang libsqlite3-dev libpq-dev libmysqlclient-dev libssl-dev
 
+      - name: Build Rust runtime for C11 tests
+        run: cargo build --release --manifest-path runtime/rust/Cargo.toml --target-dir "$RUNNER_TEMP/joss-rust"
+
       - name: Run joss_rt_test under ASan + UBSan (-Wall -Wextra -Werror)
         run: |
           clang -Wall -Wextra -Werror -O1 -g -DJOSS_UNDER_ASAN \
-            -DJOSS_DB_DISABLE_PG -DJOSS_DB_DISABLE_MYSQL -DJOSS_DB_DISABLE_ODBC \
+            -DJOSS_HAS_RUST_RT=1 -DJOSS_DB_DISABLE_PG -DJOSS_DB_DISABLE_MYSQL -DJOSS_DB_DISABLE_ODBC \
             -fsanitize=address,undefined -fno-sanitize=alignment -fno-omit-frame-pointer \
             runtime/native/joss_rt.c runtime/native/joss_web_rt.c \
             runtime/native/joss_concurrency_rt.c runtime/native/joss_db_rt.c \
             runtime/native/joss_crypto_rt.c runtime/native/joss_rt_test.c \
-            -lsqlite3 -lcrypto -pthread -o /tmp/joss_rt_asan
+            "$RUNNER_TEMP/joss-rust/release/libjoss_rt_rs.a" \
+            -lsqlite3 -lcrypto -pthread -ldl -lm -o /tmp/joss_rt_asan
           ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0:abort_on_error=1 /tmp/joss_rt_asan
 
       - name: Run joss_rt_test under ThreadSanitizer (TSan)
         run: |
           clang -Wall -Wextra -Werror -O1 -g \
-            -DJOSS_DB_DISABLE_PG -DJOSS_DB_DISABLE_MYSQL -DJOSS_DB_DISABLE_ODBC \
+            -DJOSS_HAS_RUST_RT=1 -DJOSS_DB_DISABLE_PG -DJOSS_DB_DISABLE_MYSQL -DJOSS_DB_DISABLE_ODBC \
             -fsanitize=thread -fno-omit-frame-pointer \
             runtime/native/joss_rt.c runtime/native/joss_web_rt.c \
             runtime/native/joss_concurrency_rt.c runtime/native/joss_db_rt.c \
             runtime/native/joss_crypto_rt.c runtime/native/joss_rt_test.c \
-            -lsqlite3 -lcrypto -pthread -o /tmp/joss_rt_tsan
+            "$RUNNER_TEMP/joss-rust/release/libjoss_rt_rs.a" \
+            -lsqlite3 -lcrypto -pthread -ldl -lm -o /tmp/joss_rt_tsan
           TSAN_OPTIONS=halt_on_error=1 /tmp/joss_rt_tsan
 
   static-gates-and-native-guard:

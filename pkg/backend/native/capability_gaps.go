@@ -246,7 +246,7 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 		case strings.HasPrefix(clean, "joss___joss_rt_"),
 			strings.HasPrefix(trimmed, "__joss_rt_"):
 			switch trimmed {
-			case "__joss_rt_strlen", "__joss_rt_strcmp", "__joss_rt_throw", "__joss_rt_route_matches", "__joss_rt_route_param":
+			case "__joss_rt_strlen", "__joss_rt_strcmp", "__joss_rt_throw":
 			default:
 				report("llvm runtime " + name + " (requires BackendLLVM C11 runtime)")
 			}
@@ -272,7 +272,7 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 			return
 		}
 		switch clean {
-		case "file_exists", "Markdown_toHtml", "redirect", "json", "response", "__joss_rt_route_matches", "__joss_rt_route_param":
+		case "file_exists", "Markdown_toHtml", "redirect", "json", "response":
 			report("arm64 intrinsic " + clean + " (not yet implemented for ARM64; silent stub disabled)")
 		}
 	}

@@ -1,0 +1,68 @@
+// Canonical pure-Joss memory diagnostics helpers (`std/mem/diagnostics.joss`).
+// Replaces C11 snapshot/diff/report logic in `joss_memory_rt.inc` with pure Joss.
+public class JossMemDiagnostics {
+    public static func snapshotMap(int $rssBytes, int $arenaBytes, int $gcLiveBytes): map {
+        return {
+        "rss": $rssBytes,
+        "arena": $arenaBytes,
+        "gc_live": $gcLiveBytes
+    }
+}
+
+public static func diffMap(map $before, int $rssNow, int $arenaNow, int $gcNow): map {
+    int $rssBefore = isset($before ["rss"]) ? intval($before ["rss"]) : 0
+    int $arenaBefore = isset($before ["arena"]) ? intval($before ["arena"]) : 0
+    int $gcBefore = isset($before ["gc_live"]) ? intval($before ["gc_live"]) : 0
+    return {
+    "rss_delta": $rssNow - $rssBefore,
+    "arena_delta": $arenaNow - $arenaBefore,
+    "gc_delta": $gcNow - $gcBefore
+}
+}
+
+public static func withinLimit(map $diff, int $limitBytes): bool {
+    int $rssDelta = isset($diff ["rss_delta"]) ? intval($diff ["rss_delta"]) : 0
+    return $rssDelta <= $limitBytes
+}
+}
+
+public func __joss_host_Memory_snapshot(): map<string, int> {
+    var $st = Memory::gcStats()
+    int $gcBytes = isset($st ["bytes_live"]) ? intval($st ["bytes_live"]) : 0
+    int $gcObjs = isset($st ["objects_live"]) ? intval($st ["objects_live"]) : 0
+    int $gcRuns = isset($st ["collections"]) ? intval($st ["collections"]) : 0
+    return {
+    "rss_bytes": Memory::rss(),
+    "arena_bytes": Memory::arenaUsed(),
+    "gc_bytes_live": $gcBytes,
+    "gc_objects_live": $gcObjs,
+    "gc_collections": $gcRuns
+}
+}
+
+public func __joss_host_Memory_diff(map<string, int> $before): map<string, int> {
+    var $now = __joss_host_Memory_snapshot()
+    int $bRss = isset($before ["rss_bytes"]) ? intval($before ["rss_bytes"]) : 0
+    int $bArena = isset($before ["arena_bytes"]) ? intval($before ["arena_bytes"]) : 0
+    int $bGcb = isset($before ["gc_bytes_live"]) ? intval($before ["gc_bytes_live"]) : 0
+    int $bGco = isset($before ["gc_objects_live"]) ? intval($before ["gc_objects_live"]) : 0
+    return {
+    "rss_delta": intval($now ["rss_bytes"]) - $bRss,
+    "arena_delta": intval($now ["arena_bytes"]) - $bArena,
+    "gc_bytes_delta": intval($now ["gc_bytes_live"]) - $bGcb,
+    "gc_objects_delta": intval($now ["gc_objects_live"]) - $bGco
+}
+}
+
+public func __joss_host_Memory_report(): string {
+    var $st = Memory::gcStats()
+    int $rss = Memory::rss()
+    int $arena = Memory::arenaUsed()
+    int $gcObjs = isset($st ["objects_live"]) ? intval($st ["objects_live"]) : 0
+    int $gcBytes = isset($st ["bytes_live"]) ? intval($st ["bytes_live"]) : 0
+    int $gcRuns = isset($st ["collections"]) ? intval($st ["collections"]) : 0
+    float $rssMb = floatval($rss) / 1048576.0
+    float $arenaKb = floatval($arena) / 1024.0
+    float $gcKb = floatval($gcBytes) / 1024.0
+    return "Memory[RSS: " . strval($rssMb) . " MB | Arena: " . strval($arenaKb) . " KB | GC live: " . strval($gcObjs) . " objs (" . strval($gcKb) . " KB) | GC runs: " . strval($gcRuns) . "]"
+}

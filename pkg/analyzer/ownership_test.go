@@ -1,0 +1,152 @@
+package analyzer
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/jossecurity/joss/pkg/parser"
+)
+
+func analyzeMemorySnippet(t *testing.T, src string) *PreparedProgram {
+	t.Helper()
+	p := parser.NewParser(parser.NewLexer(src))
+	prog := p.ParseProgram()
+	if len(p.Errors()) > 0 {
+		t.Fatalf("unexpected parse errors: %v", p.Errors())
+	}
+	return PrepareProgram([]SourceUnit{{Path: "mem_test.joss", Program: prog}}, Environment{})
+}
+
+func hasDiagCode(prep *PreparedProgram, code string) bool {
+	for _, d := range prep.Diagnostics {
+		if d.Code == code {
+			return true
+		}
+	}
+	return false
+}
+
+func TestMemorySafetyDiagnostics(t *testing.T) {
+	t.Run("JOSS-MEM-001_use_after_move", func(t *testing.T) {
+		prep := analyzeMemorySnippet(t, `
+public func f(): void {
+	own<int> $a = 10
+	var $b = move $a
+	print($a)
+	print($b)
+}
+`)
+		if !hasDiagCode(prep, "JOSS-MEM-001") {
+			t.Fatalf("expected JOSS-MEM-001, got %v", prep.Diagnostics)
+		}
+	})
+
+	t.Run("JOSS-MEM-002_double_move", func(t *testing.T) {
+		prep := analyzeMemorySnippet(t, `
+public func f(): void {
+	own<int> $a = 10
+	var $b = move $a
+	var $c = move $a
+	print($b)
+	print($c)
+}
+`)
+		if !hasDiagCode(prep, "JOSS-MEM-002") {
+			t.Fatalf("expected JOSS-MEM-002, got %v", prep.Diagnostics)
+		}
+	})
+
+	t.Run("JOSS-MEM-003_region_escape", func(t *testing.T) {
+		prep := analyzeMemorySnippet(t, `
+public func f(): *int {
+	region $arena(4096) {
+		int $x = 5
+		unsafe {
+			return &$x
+		}
+	}
+}
+`)
+		if !hasDiagCode(prep, "JOSS-MEM-003") {
+			t.Fatalf("expected JOSS-MEM-003, got %v", prep.Diagnostics)
+		}
+	})
+
+	t.Run("JOSS-MEM-003_region_escape_through_local", func(t *testing.T) {
+		prep := analyzeMemorySnippet(t, `
+public func f(): *int {
+	region $arena(4096) {
+		int $x = 5
+		unsafe {
+			explicit *int $p = &$x
+			return $p
+		}
+	}
+}
+`)
+		if !hasDiagCode(prep, "JOSS-MEM-003") {
+			t.Fatalf("expected indirect JOSS-MEM-003, got %v", prep.Diagnostics)
+		}
+	})
+
+	t.Run("JOSS-MEM-003_region_escape_to_outer_binding", func(t *testing.T) {
+		prep := analyzeMemorySnippet(t, `
+public func f(): void {
+	explicit *int $outside = 0
+	region $arena(4096) {
+		int $x = 5
+		unsafe {
+			$outside = &$x
+		}
+	}
+}
+`)
+		if !hasDiagCode(prep, "JOSS-MEM-003") {
+			t.Fatalf("expected outer-binding JOSS-MEM-003, got %v", prep.Diagnostics)
+		}
+	})
+
+	t.Run("JOSS-MEM-004_pointer_outside_unsafe", func(t *testing.T) {
+		prep := analyzeMemorySnippet(t, `
+public func f(): void {
+	int $x = 5
+	*int $p = &$x
+	print(*$p)
+}
+`)
+		if !hasDiagCode(prep, "JOSS-MEM-004") {
+			t.Fatalf("expected JOSS-MEM-004, got %v", prep.Diagnostics)
+		}
+	})
+
+	t.Run("JOSS-MEM-005_fixed_width_requires_explicit", func(t *testing.T) {
+		prep := analyzeMemorySnippet(t, `
+public func f(): void {
+	u8 $b = 65
+	print($b)
+}
+`)
+		if !hasDiagCode(prep, "JOSS-MEM-005") {
+			t.Fatalf("expected JOSS-MEM-005, got %v", prep.Diagnostics)
+		}
+	})
+
+	t.Run("valid_explicit_unsafe_region", func(t *testing.T) {
+		prep := analyzeMemorySnippet(t, `
+public func f(): void {
+	region $arena(4096) {
+		explicit u8 $b = 65
+		unsafe {
+			explicit *u8 $p = &$b
+			*$p = 66
+		}
+	}
+}
+`)
+		for _, d := range prep.Diagnostics {
+			if strings.HasPrefix(d.Code, "JOSS-MEM-") {
+				t.Fatalf("unexpected JOSS-MEM diagnostic: %v", d)
+			}
+		}
+	})
+}

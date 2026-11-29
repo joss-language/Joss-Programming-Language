@@ -105,140 +105,7 @@ int64_t fn_Cache_forget(const char* key) {
 }
 
 /* Markdown::readFile and Markdown::toHtml now live in Pure Joss (std/markdown/markdown.joss). */
-
-const char* fn_Response_json(int64_t data, int64_t status) {
-    return joss_json(data, status);
-}
-
-const char* fn_Response_raw(const char* body, int64_t status, const char* content_type) {
-    size_t bin_len = 0;
-    const uint8_t* bin_data = joss_bytes_unwrap(body, &bin_len);
-    if (!bin_data) {
-        body = unbox_web_cstr(body);
-        if (!body) body = "";
-    }
-    status = joss_intval(status);
-    if (status < 100 || status > 599) status = 200;
-    JOSS_AUTO_SB JossStringBuilder* sb = joss_sb_new();
-    joss_sb_append(sb, "HTTP/1.1 ");
-    joss_sb_append_i64(sb, status);
-    joss_sb_append(sb, " OK\r\n");
-    int has_ct = 0;
-    int64_t hv = (int64_t)(uintptr_t)content_type;
-    if (joss_is_map_ptr(hv)) {
-        /* Headers map: emit every header (parity with Response::raw in pkg/core). */
-        int64_t n = joss_map_len((void*)content_type);
-        for (int64_t i = 0; i < n; i++) {
-            const char* k = unbox_web_cstr(joss_map_key_at((void*)content_type, i));
-            const char* v = unbox_web_cstr((const char*)(uintptr_t)joss_map_val_at((void*)content_type, i));
-            if (!k || !*k || !v) continue;
-            if (strcasecmp(k, "Content-Type") == 0) has_ct = 1;
-            joss_sb_append(sb, k);
-            joss_sb_append(sb, ": ");
-            joss_sb_append(sb, v);
-            joss_sb_append(sb, "\r\n");
-        }
-    } else {
-        content_type = unbox_web_cstr(content_type);
-        if (content_type && *content_type) {
-            joss_sb_append(sb, "Content-Type: ");
-            joss_sb_append(sb, content_type);
-            joss_sb_append(sb, "\r\n");
-            has_ct = 1;
-        }
-    }
-    if (!has_ct) joss_sb_append(sb, "Content-Type: text/plain; charset=utf-8\r\n");
-    if (bin_data) {
-        joss_sb_append(sb, "Content-Length: ");
-        joss_sb_append_i64(sb, (int64_t)bin_len);
-        joss_sb_append(sb, "\r\nConnection: close\r\n\r\n");
-        joss_buf_append_bytes(sb, bin_data, (int64_t)bin_len);
-        void* out = joss_bytes_new(sb->data, (size_t)sb->len);
-        return (const char*)out;
-    }
-    joss_sb_append(sb, "Connection: close\r\n\r\n");
-    joss_sb_append(sb, body);
-    char* out = joss_sb_to_req_string(sb);
-    return out;
-}
-
-const char* fn_Response_error(const char* msg, int64_t status) {
-    msg = unbox_web_cstr(msg);
-    status = joss_intval(status);
-    if (status < 100 || status > 599) status = 500;
-    return fn_Response_raw(msg ? msg : "Internal Server Error", status, "text/plain; charset=utf-8");
-}
-
-const char* fn_Response_download(const char* path, const char* filename) {
-    path = unbox_web_cstr(path);
-    filename = unbox_web_cstr(filename);
-    const char* content = joss_file_get_contents(path);
-    if (!filename || !*filename) filename = "download.bin";
-    size_t bin_len = 0;
-    const uint8_t* bin_data = joss_bytes_unwrap(content, &bin_len);
-    JOSS_AUTO_SB JossStringBuilder* sb = joss_sb_new();
-    joss_sb_append(sb, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"");
-    joss_sb_append(sb, filename);
-    joss_sb_append(sb, "\"\r\nConnection: close\r\n\r\n");
-    if (bin_data) {
-        joss_buf_append_bytes(sb, bin_data, (int64_t)bin_len);
-        void* out = joss_bytes_new(sb->data, (size_t)sb->len);
-        return (const char*)out;
-    }
-    joss_sb_append(sb, content ? content : "");
-    char* out = joss_sb_to_req_string(sb);
-    return out;
-}
-
-const char* fn_Response_stream(const char* body, const char* content_type) {
-    return fn_Response_raw(body, 200, content_type);
-}
-
-const char* fn_Response_redirect(const char* url, int64_t status) {
-    return joss_redirect(url, status);
-}
-
-const char* fn_Response_back(void) {
-    return joss_back();
-}
-
-void* fn_WebResponse_with(void* resp, const char* key, int64_t value) {
-    return with(resp, key, value);
-}
-
-void* fn_WebResponse_withCookie(void* resp, const char* name, const char* value) {
-    return withCookie(resp, unbox_web_cstr(name), unbox_web_cstr(value));
-}
-
-#if defined(_WIN32)
-static int joss_win_run_hidden_cmd(const char* cmd) {
-    if (!cmd || !*cmd) return -1;
-    const char* comspec = getenv("COMSPEC");
-    if (!comspec || !*comspec) comspec = "cmd.exe";
-    size_t clen = strlen(comspec) + strlen(cmd) + 16;
-    char* cmdline = (char*)malloc(clen);
-    if (!cmdline) return -1;
-    snprintf(cmdline, clen, "\"%s\" /c %s", comspec, cmd);
-
-    STARTUPINFOA si;
-    PROCESS_INFORMATION pi;
-    memset(&si, 0, sizeof(si));
-    memset(&pi, 0, sizeof(pi));
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-
-    BOOL ok = CreateProcessA(NULL, cmdline, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
-    free(cmdline);
-    if (!ok) return -1;
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD exit_code = 1;
-    GetExitCodeProcess(pi.hProcess, &exit_code);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-    return (int)exit_code;
-}
-#endif
+/* fn_Response_json, fn_Response_error, fn_Response_stream migrated to pure Joss (std/http/response_host.joss). */
 
 #if defined(JOSS_HAS_RUST_RT)
 extern uint8_t* joss_rs_system_run_alloc(const char* cmd, size_t* out_len);
@@ -263,68 +130,10 @@ static char* joss_system_run_bytes(const char* cmd, size_t* out_len) {
     joss_rs_bytes_free(raw, n);
     if (out_len) *out_len = n;
     return out;
-#elif defined(_WIN32)
-    const char* comspec = getenv("COMSPEC");
-    if (!comspec || !*comspec) comspec = "cmd.exe";
-    size_t clen = strlen(comspec) + strlen(cmd) + 16;
-    char* cmdline = (char*)malloc(clen);
-    if (!cmdline) return NULL;
-    snprintf(cmdline, clen, "\"%s\" /c %s", comspec, cmd);
-
-    SECURITY_ATTRIBUTES sa;
-    memset(&sa, 0, sizeof(sa));
-    sa.nLength = sizeof(sa);
-    sa.bInheritHandle = TRUE;
-    HANDLE hRead = NULL, hWrite = NULL;
-    if (!CreatePipe(&hRead, &hWrite, &sa, 0)) {
-        free(cmdline);
-        return NULL;
-    }
-    SetHandleInformation(hRead, HANDLE_FLAG_INHERIT, 0);
-
-    STARTUPINFOA si;
-    PROCESS_INFORMATION pi;
-    memset(&si, 0, sizeof(si));
-    memset(&pi, 0, sizeof(pi));
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-    si.hStdOutput = hWrite;
-    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-
-    BOOL ok = CreateProcessA(NULL, cmdline, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
-    free(cmdline);
-    CloseHandle(hWrite);
-    if (!ok) {
-        CloseHandle(hRead);
-        return NULL;
-    }
-
-    JOSS_AUTO_SB JossStringBuilder* sb = joss_sb_new();
-    char buf[4096];
-    DWORD nread = 0;
-    while (ReadFile(hRead, buf, sizeof(buf), &nread, NULL) && nread > 0) {
-        joss_buf_append_bytes(sb, (const uint8_t*)buf, (int64_t)nread);
-    }
-    CloseHandle(hRead);
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-    if (out_len) *out_len = (size_t)sb->len;
-    return joss_sb_to_req_string(sb);
 #else
-    FILE* pipe = popen(cmd, "r");
-    if (!pipe) return NULL;
-    JOSS_AUTO_SB JossStringBuilder* sb = joss_sb_new();
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), pipe)) > 0) {
-        joss_buf_append_bytes(sb, (const uint8_t*)buf, (int64_t)n);
-    }
-    pclose(pipe);
-    if (out_len) *out_len = (size_t)sb->len;
-    return joss_sb_to_req_string(sb);
+    (void)cmd;
+    (void)out_len;
+    return NULL;
 #endif
 }
 
@@ -739,13 +548,5 @@ void* fn_Http_request(const char* method, const char* url, const char* body, voi
     return res_map;
 }
 
-const char* fn_Http_get(const char* url, void* headers) {
-    void* res = fn_Http_request("GET", url, "", headers);
-    return joss_map_get_str(res, "body");
-}
-
-const char* fn_Http_post(const char* url, const char* body, void* headers) {
-    void* res = fn_Http_request("POST", url, body, headers);
-    return joss_map_get_str(res, "body");
-}
+/* fn_Http_get & fn_Http_post migrated to pure Joss (std/http/client_host.joss) */
 

@@ -182,10 +182,34 @@ body (function/loop) delimits a block.
 - `Console::*`: native module for ANSI colors (`Console::green`, `Console::red`, `Console::bold`, etc.).
 - `joss repl`: interactive terminal environment (Read-Eval-Print Loop).
 
+## Explicit Memory and `unsafe` Pointers
+
+Joss keeps safe references (`ref`) separate from raw pointers. System types
+`own<T>`, `region`, `slice<T>`, `u8`, `u16`, `u32`, `u64`, `i32`, `usize`, and
+`*T` must be declared explicitly. A raw address may only be created, converted,
+read, or written inside `unsafe { ... }`.
+
+<!-- joss-check: requiere memoria nativa y bloque unsafe -->
+```joss
+int $address = JossOS::allocRaw(16)
+unsafe {
+    explicit *int $word = $address
+    (*$word) = 42
+    int $value = *$word
+}
+JossOS::freeRaw($address)
+```
+
+The compiler preserves pointer writes as side effects: forwarding and dead
+variable elimination only operate on pointers created by `alloca`, never on
+external memory. An address from a `region` cannot escape its block, and an
+`own<T>` becomes invalid after `move`.
+
 ## Omissions and Compatibility
 
-There are no source imports, namespaces, file exports, traits,
-protocols, ownership, manual pointers, `switch`, classic `for`, or arrow function syntax sugar.
+There are no source imports, namespaces, file exports, traits, protocols,
+`switch`, classic `for`, or arrow function syntax sugar. Manual pointers exist
+exclusively as an explicit operation inside `unsafe`.
 `ref` only serves as a temporary parameter/argument and is not a storable pointer.
 
 `function`, `import`, `@import`, `use`, `Use`, `Import`,

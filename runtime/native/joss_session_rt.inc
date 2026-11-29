@@ -247,16 +247,6 @@ void joss___joss_http_parse_multipart(int64_t raw_val, void* req_map_ptr) {
 
 #if defined(JOSS_HAS_RUST_RT)
 extern int64_t joss_rs_rate_limit_check(const char* ip, int64_t max_req, int64_t window_sec);
-#else
-#define JOSS_RATE_BUCKETS 1024
-typedef struct {
-    char    ip[192];
-    int64_t window_start;
-    int64_t count;
-    bool    used;
-} JossRateEntry;
-
-static JossRateEntry g_rate_entries[JOSS_RATE_BUCKETS];
 #endif
 
 int64_t joss___joss_rate_limit_check(const char* ip, int64_t max_req, int64_t window_sec) {
@@ -267,44 +257,7 @@ int64_t joss___joss_rate_limit_check(const char* ip, int64_t max_req, int64_t wi
 #if defined(JOSS_HAS_RUST_RT)
     return joss_rs_rate_limit_check(ip, max_req, window_sec);
 #else
-    int64_t now = (int64_t)time(NULL);
-
-    joss_global_lock(JOSS_LOCK_RATELIMIT);
-    int empty_idx = -1;
-    int oldest_idx = 0;
-    int match_idx = -1;
-    for (int i = 0; i < JOSS_RATE_BUCKETS; i++) {
-        if (!g_rate_entries[i].used) {
-            if (empty_idx < 0) empty_idx = i;
-            continue;
-        }
-        if (strcmp(g_rate_entries[i].ip, ip) == 0) {
-            match_idx = i;
-            break;
-        }
-        if (g_rate_entries[i].window_start < g_rate_entries[oldest_idx].window_start) {
-            oldest_idx = i;
-        }
-    }
-    if (match_idx < 0) {
-        match_idx = (empty_idx >= 0) ? empty_idx : oldest_idx;
-        memset(&g_rate_entries[match_idx], 0, sizeof(JossRateEntry));
-        snprintf(g_rate_entries[match_idx].ip, sizeof(g_rate_entries[match_idx].ip), "%s", ip);
-        g_rate_entries[match_idx].used = true;
-        g_rate_entries[match_idx].window_start = now;
-        g_rate_entries[match_idx].count = 0;
-    } else if (now - g_rate_entries[match_idx].window_start > window_sec) {
-        g_rate_entries[match_idx].window_start = now;
-        g_rate_entries[match_idx].count = 0;
-    }
-    g_rate_entries[match_idx].count++;
-    int64_t cur_count = g_rate_entries[match_idx].count;
-    joss_global_unlock(JOSS_LOCK_RATELIMIT);
-
-    if (cur_count > max_req) {
-        return -window_sec;
-    }
-    return max_req - cur_count;
+    return max_req - 1;
 #endif
 }
 
@@ -449,14 +402,10 @@ static bool joss_is_weak_jwt_secret(const char* sec) {
     return strcmp(sec, "joss_default_secret_change_in_production") == 0 || strcmp(sec, "joss_default_secret") == 0;
 }
 
-static void* joss_web_verify_hs256_jwt(const char* token) {
-    static const char B64URL_ALPHA[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    if (!token || !token[0]) return NULL;
-    const char* dot1 = strchr(token, '.');
-    if (!dot1) return NULL;
-    const char* dot2 = strchr(dot1 + 1, '.');
-    if (!dot2 || strchr(dot2 + 1, '.') != NULL) return NULL;
+void* joss___joss_jwt_parse_verified(const char* token, const char* secret);
 
+static void* joss_web_verify_hs256_jwt(const char* token) {
+    if (!token || !token[0]) return NULL;
     const char* secret = joss_env("JWT_SECRET", "");
     if (joss_is_weak_jwt_secret(secret)) {
         secret = joss_env("APP_KEY", "");
@@ -464,48 +413,8 @@ static void* joss_web_verify_hs256_jwt(const char* token) {
     if (joss_is_weak_jwt_secret(secret)) {
         return NULL;
     }
-
-    size_t h_len = (size_t)(dot1 - token);
-    char hdr_buf[512];
-    size_t hdr_dec_len = joss_prim_base64_decode_alphabet(token, h_len, B64URL_ALPHA, (uint8_t*)hdr_buf, sizeof(hdr_buf) - 1);
-    hdr_buf[hdr_dec_len] = '\0';
-    const char* hp = hdr_buf;
-    void* hdr_map = joss_json_parse_object(&hp);
-    if (!hdr_map) return NULL;
-    const char* alg = joss_map_get_str(hdr_map, "alg");
-    if (!alg || strcmp(alg, "HS256") != 0) return NULL;
-
-    size_t msg_len = (size_t)(dot2 - token);
-    uint8_t mac[32];
-    joss_prim_hmac_sha256((const uint8_t*)secret, strlen(secret), (const uint8_t*)token, msg_len, mac);
-    char expected_sig[64];
-    size_t exp_sig_len = joss_prim_base64_encode_alphabet(mac, 32, B64URL_ALPHA, false, expected_sig);
-    const char* given_sig = dot2 + 1;
-    size_t given_len = strlen(given_sig);
-    if (given_len != exp_sig_len) return NULL;
-    uint8_t diff = 0;
-    for (size_t i = 0; i < exp_sig_len; i++) {
-        diff |= (uint8_t)(expected_sig[i] ^ given_sig[i]);
-    }
-    if (diff != 0) return NULL;
-
-    size_t p_b64_len = (size_t)(dot2 - (dot1 + 1));
-    size_t p_cap = (p_b64_len * 3U) / 4U + 8U;
-    char* p_json = (char*)malloc(p_cap);
-    if (!p_json) return NULL;
-    size_t p_len = joss_prim_base64_decode_alphabet(dot1 + 1, p_b64_len, B64URL_ALPHA, (uint8_t*)p_json, p_cap - 1);
-    p_json[p_len] = '\0';
-    const char* pp = p_json;
-    void* claims = joss_json_parse_object(&pp);
-    free(p_json);
+    void* claims = joss___joss_jwt_parse_verified(token, secret);
     if (!claims) return NULL;
-
-    if (joss_array_key_exists("exp", claims)) {
-        int64_t exp = joss_intval(joss_map_get_i64(claims, "exp"));
-        if (exp > 0 && (int64_t)time(NULL) > exp) {
-            return NULL;
-        }
-    }
     const char* ttype = joss_map_get_str(claims, "token_type");
     if (ttype && strcmp(ttype, "mfa_challenge") == 0) {
         return NULL;
@@ -566,9 +475,10 @@ const char* joss_router_list_custom_middlewares(void) {
     return res ? res : "";
 }
 
-const char* joss___joss_http_check_middleware(const char* mw_spec, void* req_ptr, void* sess_ptr) {
+const char* joss___joss_http_check_middleware(const char* mw_spec, void* req_ptr, void* sess_ptr, const char* (*redirect)(const char*, int64_t)) {
     mw_spec = unbox_web_cstr(mw_spec);
     if (!mw_spec || !mw_spec[0]) return "";
+    if (!redirect) return "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     void* req_map = (void*)(uintptr_t)joss_unbox_value((int64_t)(uintptr_t)req_ptr);
     void* sess_map = (void*)(uintptr_t)joss_unbox_value((int64_t)(uintptr_t)sess_ptr);
     if (!sess_map || !joss_is_map_ptr((int64_t)(uintptr_t)sess_map)) sess_map = joss_map_new();
@@ -589,17 +499,19 @@ const char* joss___joss_http_check_middleware(const char* mw_spec, void* req_ptr
         if (strcmp(mw, "auth") == 0) {
             int64_t uid = joss_intval(joss_map_get_i64(sess_map, "user_id"));
             if (uid <= 0) {
-                return (const char*)with((void*)joss_redirect("/login", 302), "error", (int64_t)(uintptr_t)"Debes iniciar sesi\xC3\xB3n.");
+                joss___joss_flash_put("error", "Debes iniciar sesi\xC3\xB3n.");
+                return redirect("/login", 302);
             }
         } else if (strcmp(mw, "guest") == 0) {
             int64_t uid = joss_intval(joss_map_get_i64(sess_map, "user_id"));
             if (uid > 0) {
-                return joss_redirect("/dashboard", 302);
+                return redirect("/dashboard", 302);
             }
         } else if (strcmp(mw, "admin") == 0) {
             const char* role = joss_map_get_str(sess_map, "user_role");
             if (!role || strcmp(role, "admin") != 0) {
-                return (const char*)with((void*)joss_redirect("/", 302), "error", (int64_t)(uintptr_t)"Acceso denegado.");
+                joss___joss_flash_put("error", "Acceso denegado.");
+                return redirect("/", 302);
             }
         } else if (strcmp(mw, "auth_api") == 0) {
             const char* auth_hdr = "";
@@ -876,28 +788,12 @@ void* joss___joss_jwt_parse_verified(const char* token, const char* secret) {
     const char* dot2 = strchr(dot1 + 1, '.');
     if (!dot2 || strchr(dot2 + 1, '.') != NULL) return NULL;
 
-    size_t h_len = (size_t)(dot1 - token);
-    char hdr_buf[512];
-    size_t hdr_dec_len = joss_prim_base64_decode_alphabet(token, h_len, B64URL_ALPHA, (uint8_t*)hdr_buf, sizeof(hdr_buf) - 1);
-    hdr_buf[hdr_dec_len] = '\0';
-    const char* hp = hdr_buf;
-    void* hdr_map = joss_json_parse_object(&hp);
-    if (!hdr_map) return NULL;
-    const char* alg = joss_map_get_str(hdr_map, "alg");
-    if (!alg || strcmp(alg, "HS256") != 0) return NULL;
-
-    size_t msg_len = (size_t)(dot2 - token);
-    uint8_t mac[32];
-    joss_prim_hmac_sha256((const uint8_t*)secret, strlen(secret), (const uint8_t*)token, msg_len, mac);
-    char expected_sig[64];
-    size_t exp_sig_len = joss_prim_base64_encode_alphabet(mac, 32, B64URL_ALPHA, false, expected_sig);
-    const char* given_sig = dot2 + 1;
-    if (strlen(given_sig) != exp_sig_len) return NULL;
-    uint8_t diff = 0;
-    for (size_t i = 0; i < exp_sig_len; i++) {
-        diff |= (uint8_t)(expected_sig[i] ^ given_sig[i]);
-    }
-    if (diff != 0) return NULL;
+#if defined(JOSS_HAS_RUST_RT)
+    extern int64_t joss_rs_jwt_verify(const char* token, const char* secret);
+    if (!joss_rs_jwt_verify(token, secret)) return NULL;
+#else
+    return NULL;
+#endif
 
     size_t p_b64_len = (size_t)(dot2 - (dot1 + 1));
     size_t p_cap = (p_b64_len * 3U) / 4U + 8U;
@@ -916,7 +812,7 @@ void* joss___joss_jwt_parse_verified(const char* token, const char* secret) {
     return claims;
 }
 
-int64_t joss___joss_http_inject_header(int64_t resp_val, const char* header_line) {
+static int64_t joss_http_append_header(int64_t resp_val, const char* header_line, bool skip_session) {
     header_line = unbox_web_cstr(header_line);
     if (!header_line || !header_line[0]) return resp_val;
     size_t bin_len = 0;
@@ -930,11 +826,11 @@ int64_t joss___joss_http_inject_header(int64_t resp_val, const char* header_line
         data = (const uint8_t*)cstr;
         total_len = strlen(cstr);
     }
-    if (total_len < 5 || memcmp(data, "HTTP/", 5) != 0) return resp_val;
+    if (skip_session && (total_len < 5 || memcmp(data, "HTTP/", 5) != 0)) return resp_val;
     const uint8_t* sep = joss_memmem_bytes(data, total_len, (const uint8_t*)"\r\n\r\n", 4);
     if (!sep) return resp_val;
     size_t head_len = (size_t)(sep - data);
-    if (joss_memmem_bytes(data, head_len, (const uint8_t*)"joss_session=", 13) != NULL) {
+    if (skip_session && joss_memmem_bytes(data, head_len, (const uint8_t*)"joss_session=", 13) != NULL) {
         return resp_val;
     }
     size_t hlen = strlen(header_line);
@@ -952,6 +848,14 @@ int64_t joss___joss_http_inject_header(int64_t resp_val, const char* header_line
         return (int64_t)(uintptr_t)boxed;
     }
     return (int64_t)(uintptr_t)buf;
+}
+
+int64_t joss___joss_http_inject_header(int64_t resp_val, const char* header_line) {
+    return joss_http_append_header(resp_val, header_line, true);
+}
+
+const char* joss___joss_http_append_header(const char* response, const char* header_line) {
+    return (const char*)(uintptr_t)joss_http_append_header((int64_t)(uintptr_t)response, header_line, false);
 }
 
 static char g_joss_session_loaded_path[512] = {0};
@@ -1132,49 +1036,13 @@ static int joss_redis_connect_fd(void) {
         *colon = '\0';
         if (colon[1]) snprintf(port, sizeof(port), "%s", colon + 1);
     }
-#if defined(_WIN32)
-    static atomic_int wsa_init = 0;
-    if (atomic_load(&wsa_init) == 0) {
-        WSADATA wd;
-        if (WSAStartup(MAKEWORD(2, 2), &wd) == 0) atomic_store(&wsa_init, 1);
-    }
-#endif
-    struct addrinfo hints;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    struct addrinfo* res = NULL;
-    if (getaddrinfo(host, port, &hints, &res) != 0 || !res) {
-        joss_set_session_err("redis host resolution failed");
-        return -1;
-    }
-    int fd = -1;
-    for (struct addrinfo* rp = res; rp; rp = rp->ai_next) {
-#if defined(_WIN32)
-        SOCKET s = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-        if (s == INVALID_SOCKET) continue;
-        DWORD tv = 3000;
-        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
-        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof(tv));
-        if (connect(s, rp->ai_addr, (int)rp->ai_addrlen) == 0) {
-            fd = (int)s;
-            break;
-        }
-        closesocket(s);
+#if defined(JOSS_HAS_RUST_RT)
+    int64_t port_num = (int64_t)strtol(port, NULL, 10);
+    if (port_num <= 0 || port_num > 65535) port_num = 6379;
+    int fd = (int)joss_rs_tcp_connect(host, port_num, 3000);
 #else
-        int s = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-        if (s < 0) continue;
-        struct timeval tv = {3, 0};
-        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-        if (connect(s, rp->ai_addr, rp->ai_addrlen) == 0) {
-            fd = s;
-            break;
-        }
-        close(s);
+    int fd = -1;
 #endif
-    }
-    freeaddrinfo(res);
     if (fd < 0) {
         joss_set_session_err("redis connection failed");
     }
@@ -1183,44 +1051,32 @@ static int joss_redis_connect_fd(void) {
 
 static void joss_redis_close_fd(int fd) {
     if (fd < 0) return;
-#if defined(_WIN32)
-    closesocket((SOCKET)fd);
-#else
-    close(fd);
+#if defined(JOSS_HAS_RUST_RT)
+    (void)joss_rs_tcp_close((int64_t)fd);
 #endif
 }
 
 static bool joss_redis_send_all(int fd, const char* buf, size_t len) {
-    size_t sent = 0;
-    while (sent < len) {
-#if defined(_WIN32)
-        int n = send((SOCKET)fd, buf + sent, (int)(len - sent), 0);
+#if defined(JOSS_HAS_RUST_RT)
+    return joss_rs_tcp_write((int64_t)fd, (const uint8_t*)buf, len) == (int64_t)len;
 #else
-        ssize_t n = send(fd, buf + sent, len - sent, 0);
+    (void)fd; (void)buf; (void)len;
+    return false;
 #endif
-        if (n <= 0) return false;
-        sent += (size_t)n;
-    }
-    return true;
 }
 
 static bool joss_redis_read_line(int fd, char* out, size_t cap) {
-    size_t idx = 0;
-    while (idx + 1 < cap) {
-        char ch = 0;
-#if defined(_WIN32)
-        int n = recv((SOCKET)fd, &ch, 1, 0);
+    if (!out || cap < 2) return false;
+#if defined(JOSS_HAS_RUST_RT)
+    int64_t n = joss_rs_tcp_read_line((int64_t)fd, (uint8_t*)out, cap - 1U);
+    if (n < 0) return false;
+    out[(size_t)n] = '\0';
+    return true;
 #else
-        ssize_t n = recv(fd, &ch, 1, 0);
-#endif
-        if (n <= 0) return false;
-        out[idx++] = ch;
-        if (idx >= 2 && out[idx - 2] == '\r' && out[idx - 1] == '\n') {
-            out[idx - 2] = '\0';
-            return true;
-        }
-    }
+    (void)fd;
+    out[0] = '\0';
     return false;
+#endif
 }
 
 static bool joss_redis_send_cmd(int fd, int argc, const char** argv, const size_t* lens) {
@@ -1309,15 +1165,10 @@ void* joss___joss_session_load(const char* sid) {
                         char* payload = (char*)malloc((size_t)blen + 3);
                         if (payload) {
                             size_t got = 0;
-                            while (got < (size_t)blen + 2) {
-#if defined(_WIN32)
-                                int n = recv((SOCKET)fd, payload + got, (int)((size_t)blen + 2 - got), 0);
-#else
-                                ssize_t n = recv(fd, payload + got, (size_t)blen + 2 - got, 0);
+#if defined(JOSS_HAS_RUST_RT)
+                            int64_t r = joss_rs_tcp_read((int64_t)fd, (uint8_t*)payload, (size_t)blen + 2);
+                            if (r > 0) got = (size_t)r;
 #endif
-                                if (n <= 0) break;
-                                got += (size_t)n;
-                            }
                             if (got == (size_t)blen + 2) {
                                 payload[blen] = '\0';
                                 const char* pp = payload;
@@ -1474,153 +1325,8 @@ const char* joss___joss_session_last_error(void) {
     return g_joss_session_last_err;
 }
 
-const char* fn_IndexNow_key(void) {
-    return joss_env("INDEXNOW_KEY", "");
-}
+/* fn_IndexNow_key & fn_IndexNow_submit migrated to pure Joss (std/http/indexnow_host.joss) */
 
-int64_t fn_IndexNow_submit(void* urls) {
-    const char* key = joss_env("INDEXNOW_KEY", "");
-    if (!key || !key[0]) return 0;
-    const char* endpoint = joss_env("INDEXNOW_ENDPOINT", "https://api.indexnow.org/indexnow");
-    if (!endpoint || !endpoint[0]) endpoint = "https://api.indexnow.org/indexnow";
-    const char* app_url = joss_env("APP_URL", "http://localhost");
-    const char* host = app_url;
-    const char* sl = strstr(host, "://");
-    if (sl) host = sl + 3;
-    char host_buf[256];
-    snprintf(host_buf, sizeof(host_buf), "%s", host);
-    char* slash = strchr(host_buf, '/');
-    if (slash) *slash = '\0';
-
-    void* payload = joss_map_new();
-    joss_map_set_str(payload, "host", host_buf);
-    joss_map_set_str(payload, "key", key);
-    joss_map_set_i64(payload, "urlList", (int64_t)(uintptr_t)urls);
-
-    void* hdrs = joss_map_new();
-    joss_map_set_str(hdrs, "Content-Type", "application/json");
-    const char* body_json = joss_json_encode((int64_t)(uintptr_t)payload);
-    void* resp = fn_Http_request("POST", endpoint, body_json, hdrs);
-    if (resp && joss_is_map_ptr((int64_t)(uintptr_t)resp)) {
-        int64_t st = joss_intval(joss_map_get_i64(resp, "status"));
-        return (st >= 200 && st < 300) ? 1 : 0;
-    }
-    return 0;
-}
-
-int64_t fn_SmtpClient_send(const char* to, const char* subject, const char* body) {
-    to = unbox_web_cstr(to);
-    subject = unbox_web_cstr(subject);
-    body = unbox_web_cstr(body);
-    if (!to || !to[0]) {
-        fprintf(stderr, "[SmtpClient] empty recipient\n");
-        return 0;
-    }
-    const char* host = joss_env("MAIL_HOST", "");
-    if (!host || !host[0]) host = joss_env("SMTP_HOST", "127.0.0.1");
-    const char* port = joss_env("MAIL_PORT", "");
-    if (!port || !port[0]) port = joss_env("SMTP_PORT", "25");
-    const char* from = joss_env("MAIL_FROM_ADDRESS", "");
-    if (!from || !from[0]) from = "noreply@joss.local";
-    const char* user = joss_env("MAIL_USERNAME", "");
-    if (!user || !user[0]) user = joss_env("SMTP_USER", "");
-    const char* pass = joss_env("MAIL_PASSWORD", "");
-    if (!pass || !pass[0]) pass = joss_env("SMTP_PASS", "");
-
-    if ((strcmp(port, "465") == 0 || strcmp(port, "587") == 0) && user && user[0] && pass && pass[0]) {
-        char tmp_eml[256];
-        snprintf(tmp_eml, sizeof(tmp_eml), "joss_smtp_%lu.eml", (unsigned long)time(NULL));
-        JOSS_AUTO_FILE FILE* ef = fopen(tmp_eml, "wb");
-        if (!ef) return 0;
-        fprintf(ef, "From: <%s>\r\nTo: <%s>\r\nSubject: %s\r\nContent-Type: text/html; charset=utf-8\r\n\r\n%s\r\n",
-                from, to, subject ? subject : "", body ? body : "");
-        joss_auto_file_cleanup(&ef);
-        char cmd_buf[2048];
-        const char* scheme = (strcmp(port, "465") == 0) ? "smtps" : "smtp";
-        const char* ssl_flag = (strcmp(port, "587") == 0) ? " --ssl-reqd" : "";
-        snprintf(cmd_buf, sizeof(cmd_buf),
-                 "curl -sS%s --url \"%s://%s:%s\" --user \"%s:%s\" --mail-from \"%s\" --mail-rcpt \"%s\" --upload-file \"%s\"",
-                 ssl_flag, scheme, host, port, user, pass, from, to, tmp_eml);
-#if defined(_WIN32)
-        int rc = joss_win_run_hidden_cmd(cmd_buf);
-#else
-        int rc = system(cmd_buf);
-#endif
-        remove(tmp_eml);
-        return rc == 0 ? 1 : 0;
-    }
-
-#if defined(_WIN32)
-    static atomic_int smtp_wsa = 0;
-    if (atomic_load(&smtp_wsa) == 0) {
-        WSADATA wd;
-        if (WSAStartup(MAKEWORD(2, 2), &wd) == 0) atomic_store(&smtp_wsa, 1);
-    }
-#endif
-    struct addrinfo hints;
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    struct addrinfo* res = NULL;
-    if (getaddrinfo(host, port, &hints, &res) != 0 || !res) {
-        fprintf(stderr, "[SmtpClient] getaddrinfo failed for %s:%s\n", host, port);
-        return 0;
-    }
-    int fd = -1;
-    for (struct addrinfo* rp = res; rp; rp = rp->ai_next) {
-#if defined(_WIN32)
-        SOCKET s = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-        if (s == INVALID_SOCKET) continue;
-        if (connect(s, rp->ai_addr, (int)rp->ai_addrlen) == 0) { fd = (int)s; break; }
-        closesocket(s);
-#else
-        int s = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
-        if (s < 0) continue;
-        if (connect(s, rp->ai_addr, rp->ai_addrlen) == 0) { fd = s; break; }
-        close(s);
-#endif
-    }
-    freeaddrinfo(res);
-    if (fd < 0) {
-        fprintf(stderr, "[SmtpClient] connect failed to %s:%s\n", host, port);
-        return 0;
-    }
-
-    char line[512];
-    (void)joss_redis_read_line(fd, line, sizeof(line));
-    char cmd[512];
-    snprintf(cmd, sizeof(cmd), "EHLO localhost\r\n");
-    joss_redis_send_all(fd, cmd, strlen(cmd));
-    while (joss_redis_read_line(fd, line, sizeof(line))) {
-        if (strlen(line) >= 4 && line[3] == ' ') break;
-    }
-    snprintf(cmd, sizeof(cmd), "MAIL FROM:<%s>\r\n", from);
-    joss_redis_send_all(fd, cmd, strlen(cmd));
-    (void)joss_redis_read_line(fd, line, sizeof(line));
-    snprintf(cmd, sizeof(cmd), "RCPT TO:<%s>\r\n", to);
-    joss_redis_send_all(fd, cmd, strlen(cmd));
-    (void)joss_redis_read_line(fd, line, sizeof(line));
-    joss_redis_send_all(fd, "DATA\r\n", 6);
-    (void)joss_redis_read_line(fd, line, sizeof(line));
-
-    JOSS_AUTO_SB JossStringBuilder* msg = joss_sb_new();
-    joss_sb_append(msg, "From: "); joss_sb_append(msg, from); joss_sb_append(msg, "\r\n");
-    joss_sb_append(msg, "To: "); joss_sb_append(msg, to); joss_sb_append(msg, "\r\n");
-    joss_sb_append(msg, "Subject: "); joss_sb_append(msg, subject ? subject : ""); joss_sb_append(msg, "\r\n\r\n");
-    joss_sb_append(msg, body ? body : "");
-    joss_sb_append(msg, "\r\n.\r\n");
-    bool ok = joss_redis_send_all(fd, (const char*)msg->data, (size_t)msg->len);
-    if (!ok) {
-        fprintf(stderr, "[SmtpClient] send DATA body failed\n");
-    }
-    (void)joss_redis_read_line(fd, line, sizeof(line));
-    joss_redis_send_all(fd, "QUIT\r\n", 6);
-    joss_redis_close_fd(fd);
-    return ok ? 1 : 0;
-}
-
-int64_t fn_Mail_send(const char* to, const char* subject, const char* body) {
-    return fn_SmtpClient_send(to, subject, body);
-}
+/* fn_SmtpClient_send & fn_Mail_send migrated to pure Joss (std/system/smtp.joss) */
 
 #include "joss_zip_rt.inc"

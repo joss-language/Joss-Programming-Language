@@ -127,7 +127,7 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 
 	// Http client, System::Run, String, Crypto & Date host bridge intrinsics
 	for _, fnName := range []string{
-		"fn_Http_json", "fn_Http_request", "fn_Http_get", "fn_Http_post", "fn_System_Run", "fn_json_decode",
+		"fn_Http_json", "fn_Http_request", "fn_Http_get", "fn_Http_post", "fn_System_Run", "fn_json_encode", "fn_json_decode",
 		"fn_rsa_sign_sha256", "fn_rawurlencode", "fn_rawurldecode",
 		"fn_gmdate", "fn_date", "fn_sha256_base64", "fn_sha1_base64",
 	} {

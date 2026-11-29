@@ -1,0 +1,119 @@
+// Canonical pure-Joss growable byte buffer (`std/mem/buffer.joss`).
+// Backed directly by `JossOS::allocRaw` / `JossOS::freeRaw` with deterministic
+// growth and explicit `free()` (zero GC overhead).
+public class JossBuffer {
+    public int $ptr = 0
+    public int $len = 0
+    public int $cap = 0
+
+    public func Init(int $initialCap = 64): void {
+        int $c = ($initialCap > 0) ? $initialCap : 64
+        $this->ptr = JossOS::allocRaw($c)
+        $this->len = 0
+        $this->cap = ($this->ptr != 0) ? $c : 0
+    }
+
+    public func len(): int {
+        return $this->len
+    }
+
+    public func cap(): int {
+        return $this->cap
+    }
+
+    public func ensure(int $extra): bool {
+        int $needed = $this->len + $extra
+        ($needed <= $this->cap) ? {
+            return true
+        }
+        int $newCap = ($this->cap > 0) ? ($this->cap * 2) : 64
+        while ($newCap < $needed) {
+            $newCap = $newCap * 2
+        }
+        int $newPtr = JossOS::allocRaw($newCap)
+        ($newPtr == 0) ? {
+            return false
+        }
+        ($this->ptr != 0) ? {
+            JossOS::copyRaw($newPtr, $this->ptr, $this->len)
+            JossOS::freeRaw($this->ptr)
+        }
+        $this->ptr = $newPtr
+        $this->cap = $newCap
+        return true
+    }
+
+    public func reset() : void {
+        $this->len = 0
+    }
+
+    public func free() : void {
+        ($this->ptr != 0) ? {
+            JossOS::freeRaw($this->ptr)
+            $this->ptr = 0
+        }
+        $this->len = 0
+        $this->cap = 0
+    }
+}
+
+// Runtime ByteBuffer ABI policy. Layout: [data pointer, length, capacity].
+// C reads and writes bytes through this stable layout, while Joss exclusively
+// owns allocation, growth/copy and deterministic release.
+public func __joss_buffer_create(int $initialCapacity) : int {
+    int $capacity = ($initialCapacity >= 16) ? $initialCapacity : 16
+    int $buffer = JossOS::allocRaw(24)
+    ($buffer == 0) ? {
+        return 0
+    }
+    int $data = JossOS::allocRaw($capacity)
+    ($data == 0) ? {
+        JossOS::freeRaw($buffer)
+        return 0
+    }
+    JossOS::zeroRaw($data, $capacity)
+    __joss_mem_write_word($buffer, $data)
+    __joss_mem_write_word($buffer + 8, 0)
+    __joss_mem_write_word($buffer + 16, $capacity)
+    return $buffer
+}
+
+public func __joss_buffer_grow(int $buffer, int $requiredCapacity) : int {
+    ($buffer == 0) ? {
+        return 0
+    }
+    int $capacity = __joss_mem_read_word($buffer + 16)
+    ($requiredCapacity <= $capacity) ? {
+        return 1
+    }
+    int $nextCapacity = ($capacity > 0) ? ($capacity * 2) : 16
+    while ($nextCapacity < $requiredCapacity) {
+        $nextCapacity = $nextCapacity * 2
+    }
+    int $next = JossOS::allocRaw($nextCapacity)
+    ($next == 0) ? {
+        return 0
+    }
+    int $data = __joss_mem_read_word($buffer)
+    int $length = __joss_mem_read_word($buffer + 8)
+    (($data != 0) && ($length > 0)) ? {
+        JossOS::copyRaw($next, $data, $length)
+    }
+    ($data != 0) ? {
+        JossOS::freeRaw($data)
+    }
+    __joss_mem_write_word($buffer, $next)
+    __joss_mem_write_word($buffer + 16, $nextCapacity)
+    return 1
+}
+
+public func __joss_buffer_destroy(int $buffer) : void {
+    ($buffer == 0) ? {
+        return
+    }
+    int $data = __joss_mem_read_word($buffer)
+    ($data != 0) ? {
+        JossOS::freeRaw($data)
+    }
+    JossOS::freeRaw($buffer)
+}

@@ -1,0 +1,33 @@
+// Canonical pure-Joss Cron Scheduler registry (`std/system/cron_scheduler.joss`).
+
+public class JossCronScheduler {
+    public static array<string> $exprs = []
+
+    public static func register(string $expr): int {
+        array_push(JossCronScheduler::$exprs, $expr)
+        return count(JossCronScheduler::$exprs)
+    }
+
+    public static func count(): int {
+        return count(JossCronScheduler::$exprs)
+    }
+
+    public static func clear(): void {
+        JossCronScheduler::$exprs = []
+    }
+}
+
+public func __joss_cron_run_scoped(mixed $callback): void {
+    bool $ownsArena =!__joss_arena_is_active()
+    ($ownsArena) ? {
+        __joss_http_request_begin()
+    }
+    try {
+        __joss_cron_invoke($callback)
+    }  catch ($cronError) {
+        // A failed job must release its arena and allow the next job to run.
+    }
+    ($ownsArena) ? {
+        __joss_http_request_end()
+    }
+}

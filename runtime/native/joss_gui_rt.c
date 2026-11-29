@@ -21,6 +21,7 @@
 #endif
 #endif
 
+#define JOSS_USE_RAW_POLICY_MACROS 1
 #include "joss_rt.h"
 
 #include <ctype.h>

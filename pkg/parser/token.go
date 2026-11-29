@@ -30,6 +30,7 @@ const (
 	MINUS                = "-"
 	BANG                 = "!"
 	ASTERISK             = "*"
+	AMPERSAND            = "&"
 	SLASH                = "/"
 	PERCENT              = "%"
 
@@ -119,6 +120,12 @@ const (
 	AWAIT      = "AWAIT"
 	RECORD     = "RECORD"
 	EXTERN     = "EXTERN"
+	UNSAFE     = "UNSAFE"
+	EXPLICIT   = "EXPLICIT"
+	REGION     = "REGION"
+	MOVE       = "MOVE"
+	SIZEOF     = "SIZEOF"
+	ALIGNOF    = "ALIGNOF"
 
 	// Modifiers & Visibility
 	PUBLIC    = "PUBLIC"
@@ -174,6 +181,11 @@ var keywords = map[string]TokenType{
 	"await":      AWAIT,
 	"record":     RECORD,
 	"extern":     EXTERN,
+	"explicit":   EXPLICIT,
+	"region":     REGION,
+	"move":       MOVE,
+	"sizeof":     SIZEOF,
+	"alignof":    ALIGNOF,
 	"defer":      DEFER,
 	"abstract":   ABSTRACT,
 	"enum":       ENUM,
@@ -263,7 +275,7 @@ var symbolDefinitions = []SymbolDefinition{
 	{PLUS_ASSIGN, PLUS_ASSIGN, SymbolOperator}, {MINUS_ASSIGN, MINUS_ASSIGN, SymbolOperator},
 	{ASTERISK_ASSIGN, ASTERISK_ASSIGN, SymbolOperator}, {SLASH_ASSIGN, SLASH_ASSIGN, SymbolOperator},
 	{ASSIGN, ASSIGN, SymbolOperator}, {PLUS, PLUS, SymbolOperator}, {MINUS, MINUS, SymbolOperator},
-	{BANG, BANG, SymbolOperator}, {ASTERISK, ASTERISK, SymbolOperator}, {SLASH, SLASH, SymbolOperator},
+	{BANG, BANG, SymbolOperator}, {ASTERISK, ASTERISK, SymbolOperator}, {AMPERSAND, AMPERSAND, SymbolOperator}, {SLASH, SLASH, SymbolOperator},
 	{PERCENT, PERCENT, SymbolOperator}, {LT, LT, SymbolOperator}, {GT, GT, SymbolOperator},
 	{DOT, DOT, SymbolOperator}, {TYPE_UNION, TYPE_UNION, SymbolOperator},
 	{COMMA, COMMA, SymbolDelimiter}, {SEMICOLON, SEMICOLON, SymbolDelimiter}, {COLON, COLON, SymbolDelimiter},

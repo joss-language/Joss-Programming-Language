@@ -40,6 +40,16 @@ const (
 	Class    Kind = "class"
 	Union    Kind = "union"
 	Callable Kind = "callable"
+	U8       Kind = "u8"
+	U16      Kind = "u16"
+	U32      Kind = "u32"
+	U64      Kind = "u64"
+	I32      Kind = "i32"
+	Usize    Kind = "usize"
+	Ptr      Kind = "ptr"
+	Own      Kind = "own"
+	Slice    Kind = "slice"
+	Region   Kind = "region"
 )
 
 // Type represents a semantic type. Name is populated for class types.
@@ -81,6 +91,24 @@ func (t Type) String() string {
 			return fmt.Sprintf("channel<%s>", t.Element.String())
 		}
 		return string(Channel)
+	}
+	if t.Kind == Ptr {
+		if t.Element != nil {
+			return "*" + t.Element.String()
+		}
+		return "*u8"
+	}
+	if t.Kind == Own {
+		if t.Element != nil {
+			return fmt.Sprintf("own<%s>", t.Element.String())
+		}
+		return string(Own)
+	}
+	if t.Kind == Slice {
+		if t.Element != nil {
+			return fmt.Sprintf("slice<%s>", t.Element.String())
+		}
+		return string(Slice)
 	}
 	if t.Kind == "" {
 		return string(Unknown)
@@ -218,6 +246,39 @@ func Parse(name string) Type {
 	}
 
 	lower := strings.ToLower(name)
+	if strings.HasPrefix(lower, "explicit ") {
+		return Parse(strings.TrimSpace(name[len("explicit "):]))
+	}
+	if strings.HasPrefix(name, "*") {
+		elem := Parse(strings.TrimSpace(name[1:]))
+		return Type{Kind: Ptr, Element: &elem}
+	}
+	if strings.HasPrefix(lower, "own<") && strings.HasSuffix(name, ">") {
+		inner := strings.TrimSpace(name[4 : len(name)-1])
+		elem := Parse(inner)
+		return Type{Kind: Own, Element: &elem}
+	}
+	if strings.HasPrefix(lower, "slice<") && strings.HasSuffix(name, ">") {
+		inner := strings.TrimSpace(name[6 : len(name)-1])
+		elem := Parse(inner)
+		return Type{Kind: Slice, Element: &elem}
+	}
+	switch lower {
+	case "u8":
+		return Type{Kind: U8}
+	case "u16":
+		return Type{Kind: U16}
+	case "u32":
+		return Type{Kind: U32}
+	case "u64":
+		return Type{Kind: U64}
+	case "i32":
+		return Type{Kind: I32}
+	case "usize":
+		return Type{Kind: Usize}
+	case "region":
+		return Type{Kind: Region}
+	}
 	if strings.HasPrefix(lower, "array<") && strings.HasSuffix(name, ">") {
 		inner := strings.TrimSpace(name[6 : len(name)-1])
 		elem := Parse(inner)
@@ -355,6 +416,12 @@ func Assignable(destination, source Type) bool {
 				return false
 			}
 		}
+		return true
+	}
+	if destination.Kind == Own && destination.Element != nil && Assignable(*destination.Element, source) {
+		return true
+	}
+	if (destination.Kind == U8 || destination.Kind == U16 || destination.Kind == U32 || destination.Kind == U64 || destination.Kind == I32 || destination.Kind == Usize) && source.Kind == Int {
 		return true
 	}
 	if destination.Kind == Union {

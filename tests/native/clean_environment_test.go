@@ -21,7 +21,7 @@ import (
 
 // TestCleanEnvironment001_JossBuildWithoutGoGCCClangMSVC (JOSS-CLEAN-ENVIRONMENT-001)
 // prepares an isolated environment where Go, GCC, Clang, MSVC, MinGW, CMake, and Ninja
-// are NOT installed in PATH — only the `joss` binary exists — and verifies that
+// are NOT installed in PATH â€” only the `joss` binary exists â€” and verifies that
 // `joss build hello.joss` produces a working native `hello.exe` that runs on a clean machine.
 func TestCleanEnvironment001_JossBuildWithoutGoGCCClangMSVC(t *testing.T) {
 	repoRoot, err := filepath.Abs(filepath.Join("..", ".."))
@@ -299,17 +299,16 @@ func TestCleanEnvironment003_NoExternalToolchainInvocationRegression(t *testing.
 func TestCleanEnvironment004_NoGoFallbackAndExplicitJOSSNative001(t *testing.T) {
 	// 1. Unsupported language feature -> JOSS-NATIVE-001
 	unsupportedSrc := `
-		public func cleanup(): void {}
-		defer cleanup();
+		select { default: print("x"); }
 	`
 	p := jossparser.NewParser(jossparser.NewLexer(unsupportedSrc))
 	prog := p.ParseProgram()
-	units := []analyzer.SourceUnit{{Path: "unsupported_defer.joss", Program: prog}}
+	units := []analyzer.SourceUnit{{Path: "unsupported_select.joss", Program: prog}}
 	prep := analyzer.PrepareProgram(units, analyzer.NewEnvironment())
 	lowerer := ir.NewLowerer(prep, nil)
-	_, err := lowerer.LowerProgram("unsupported_defer")
+	_, err := lowerer.LowerProgram("unsupported_select")
 	if err == nil {
-		t.Fatal("expected unsupported feature 'defer' to fail lowering with JOSS-NATIVE-001")
+		t.Fatal("expected unsupported feature 'select' to fail lowering with JOSS-NATIVE-001")
 	}
 	if !strings.Contains(err.Error(), "JOSS-NATIVE-001") {
 		t.Errorf("expected JOSS-NATIVE-001 diagnostic, got: %v", err)

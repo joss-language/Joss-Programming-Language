@@ -1,0 +1,31 @@
+// Canonical pure-Joss string helpers (`std/strings/helpers.joss`).
+
+public class JossStringHelpers {
+    public static func repeatStr(string $s, int $times): string {
+        string $out = ""
+        int $i = 0
+        while ($i < $times) {
+            $out = $out . $s
+            $i = $i + 1
+        }
+        return $out
+    }
+
+    public static func padLeft(string $s, int $width, string $pad = " "): string {
+        int $cur = strlen($s)
+        ($cur >= $width) ? {
+            return $s
+        }
+        string $ch = (strlen($pad) > 0) ? substr($pad, 0, 1) : " "
+        return JossStringHelpers::repeatStr($ch, $width - $cur) . $s
+    }
+
+    public static func padRight(string $s, int $width, string $pad = " ") : string {
+        int $cur = strlen($s)
+        ($cur >= $width) ? {
+            return $s
+        }
+        string $ch = (strlen($pad) > 0) ? substr($pad, 0, 1) : " "
+        return $s . JossStringHelpers::repeatStr($ch, $width - $cur)
+    }
+}

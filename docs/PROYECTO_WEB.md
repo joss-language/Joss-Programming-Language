@@ -5,6 +5,12 @@ Referencia técnica: [Motor de vistas](VISTAS.md), [Servidor nativo](SERVIDOR.md
 
 ---
 
+El servidor nativo de LLVM enlaza el socket IPv4 a la dirección indicada en `HOST` o `JOSS_HOST`. Usa `HOST=127.0.0.1` para limitar un servidor de pruebas al equipo local.
+
+El despacho nativo HTTP y WebSocket comparte las funciones Joss de coincidencia de rutas y extracción de parámetros en `std/http/route_matching.joss`.
+
+Las descargas nativas con `Response::download` usan `Content-Disposition: attachment` y reutilizan el envío binario de `Response::raw`.
+
 ## ¿Qué vas a construir aquí?
 
 Una **aplicación web** es un programa que corre en un servidor escuchando peticiones de red (generalmente de un navegador o una aplicación móvil) y responde con páginas HTML interactivas o datos en formato JSON.

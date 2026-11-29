@@ -178,7 +178,7 @@ print(fib(28));
 			defer cancel()
 			cmd := exec.CommandContext(ctx, binPath)
 			cmd.Dir = webDir
-			cmd.Env = append(os.Environ(), "PORT="+port, "DISABLE_WATCHDOG=true", "APP_ENV=production")
+			cmd.Env = append(os.Environ(), "HOST=127.0.0.1", "PORT="+port, "DISABLE_WATCHDOG=true", "APP_ENV=production")
 			tStart := time.Now()
 			if err := cmd.Start(); err != nil {
 				t.Fatalf("%s start failed: %v", label, err)

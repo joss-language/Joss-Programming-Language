@@ -1,0 +1,27 @@
+// Canonical pure-Joss bounded in-memory Cache (`std/system/cache.joss`).
+
+public class JossCache {
+    public static map $store = {
+}
+
+public static func put(string $key, mixed $val): void {
+    JossCache::$store [$key] = $val
+}
+
+public static func get(string $key, mixed $defVal = null): mixed {
+    return(isset(JossCache::$store [$key]) && (JossCache::$store [$key] != null)) ? JossCache::$store [$key] : $defVal
+}
+
+public static func has(string $key): bool {
+    return isset(JossCache::$store [$key]) && (JossCache::$store [$key] != null)
+}
+
+public static func forget(string $key): void {
+    JossCache::$store [$key] = null
+}
+
+public static func flush(): void {
+    JossCache::$store = {
+}
+}
+}

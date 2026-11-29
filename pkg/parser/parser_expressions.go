@@ -718,8 +718,8 @@ func (p *Parser) parseParameter() *Parameter {
 		p.nextToken()
 	}
 
-	// Optional type: T $value, T|null $value or T? $value.
-	if isTypeStart(p.curToken) && (p.peekToken.Type == VAR || isTypeContinuation(p.peekToken.Type)) {
+	// Optional type: T $value, T|null $value, T? $value, *T $value, explicit T $value.
+	if isTypeStart(p.curToken) && (p.peekToken.Type == VAR || isTypeContinuation(p.peekToken.Type) || p.curToken.Type == EXPLICIT || (p.curToken.Type == ASTERISK && p.peekToken.Type != VAR)) {
 		param.Type = p.parseTypeReference()
 		if !p.expectPeek(VAR) {
 			return nil
@@ -751,6 +751,64 @@ func (p *Parser) parseReferenceExpression() Expression {
 	p.nextToken()
 	expression.Target = p.parseExpression(PREFIX)
 	return expression
+}
+
+func (p *Parser) parseAddrOfExpression() Expression {
+	exp := &AddrOfExpression{Token: p.curToken}
+	p.nextToken()
+	exp.Target = p.parseExpression(PREFIX)
+	return exp
+}
+
+func (p *Parser) parseDerefExpression() Expression {
+	exp := &DerefExpression{Token: p.curToken}
+	p.nextToken()
+	exp.Target = p.parseExpression(PREFIX)
+	return exp
+}
+
+func (p *Parser) parseMoveExpression() Expression {
+	exp := &MoveExpression{Token: p.curToken}
+	p.nextToken()
+	exp.Target = p.parseExpression(PREFIX)
+	return exp
+}
+
+func (p *Parser) parseSizeOfExpression() Expression {
+	tok := p.curToken
+	if !p.expectPeek(LPAREN) {
+		return nil
+	}
+	p.nextToken()
+	target := ""
+	if isTypeStart(p.curToken) {
+		target = p.parseTypeReference().Literal
+	} else {
+		expr := p.parseExpression(LOWEST)
+		if expr != nil {
+			target = expr.String()
+		}
+	}
+	if !p.expectPeek(RPAREN) {
+		return nil
+	}
+	return &SizeOfExpression{Token: tok, Target: target}
+}
+
+func (p *Parser) parseAlignOfExpression() Expression {
+	tok := p.curToken
+	if !p.expectPeek(LPAREN) {
+		return nil
+	}
+	p.nextToken()
+	target := ""
+	if isTypeStart(p.curToken) {
+		target = p.parseTypeReference().Literal
+	}
+	if !p.expectPeek(RPAREN) {
+		return nil
+	}
+	return &AlignOfExpression{Token: tok, Target: target}
 }
 
 func (p *Parser) parseNewExpression() Expression {

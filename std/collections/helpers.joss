@@ -1,0 +1,39 @@
+// Canonical pure-Joss collection helpers (`std/collections/helpers.joss`).
+
+public class JossCollectionHelpers {
+    public static func rangeInts(int $start, int $end): array<int> {
+        array<int> $out = []
+        int $i = $start
+        while ($i <= $end) {
+            array_push($out, $i)
+            $i = $i + 1
+        }
+        return $out
+    }
+
+    public static func containsStr(array<string> $items, string $needle): bool {
+        int $n = count($items)
+        int $i = 0
+        while ($i < $n) {
+            (strval($items [$i]) == $needle) ? {
+                return true
+            }
+            $i = $i + 1
+        }
+        return false
+    }
+
+    public static func joinStrings(array<string> $items, string $sep) : string {
+        int $n = count($items)
+        string $out = ""
+        int $i = 0
+        while ($i < $n) {
+            ($i > 0) ? {
+                $out = $out . $sep
+            }
+            $out = $out . strval($items [$i])
+            $i = $i + 1
+        }
+        return $out
+    }
+}

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 
@@ -171,6 +172,17 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 
 	rtDir := filepath.Dir(rtCPath)
 	rtHeaderBytes, _ := os.ReadFile(filepath.Join(rtDir, "joss_rt.h"))
+	// Include every `.inc` translation-unit fragment in the cache key so edits to
+	// fragments (e.g. joss_builtins_rt.inc) never reuse stale cached objects.
+	if incFiles, globErr := filepath.Glob(filepath.Join(rtDir, "*.inc")); globErr == nil {
+		sort.Strings(incFiles)
+		for _, incPath := range incFiles {
+			if incBytes, readErr := os.ReadFile(incPath); readErr == nil {
+				rtHeaderBytes = append(rtHeaderBytes, []byte("\n---INC "+filepath.Base(incPath)+"---\n")...)
+				rtHeaderBytes = append(rtHeaderBytes, incBytes...)
+			}
+		}
+	}
 	objCacheDir := filepath.Join(os.TempDir(), "joss-rt-obj-cache")
 	_ = os.MkdirAll(objCacheDir, 0755)
 
@@ -251,6 +263,9 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 
 	dbDrivers := detectNeededDBDrivers(llvmIR, needsDB)
 	var dbDefines []string
+	if rustStaticLib != "" {
+		dbDefines = append(dbDefines, "-DJOSS_HAS_RUST_RT=1")
+	}
 	if needsDB {
 		if !dbDrivers.sqlite {
 			dbDefines = append(dbDefines, "-DJOSS_DB_DISABLE_SQLITE")
@@ -306,7 +321,7 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 		linkArgs = append(linkArgs, rustStaticLib)
 	}
 	for _, lib := range opts.StaticLibs {
-		if lib != "" {
+		if lib != "" && lib != "c" && lib != "libc" {
 			linkArgs = append(linkArgs, lib)
 		}
 	}
@@ -527,7 +542,7 @@ func detectNeededDBDrivers(llvmIR string, needsDB bool) dbDriverSelection {
 	if hasPG || hasMySQL || hasODBC || hasSQLite {
 		return dbDriverSelection{sqlite: true, postgres: hasPG, mysql: hasMySQL, odbc: hasODBC}
 	}
-	// Si no se puede determinar estáticamente, habilitar todos los disponibles
+	// Si no se puede determinar estÃ¡ticamente, habilitar todos los disponibles
 	return dbDriverSelection{sqlite: true, postgres: true, mysql: true, odbc: true}
 }
 
@@ -542,22 +557,22 @@ func llvmNeedsWebRuntime(llvmIR string) bool {
 		"@joss_rand", "@joss_ord", "@joss_round", "@joss_floor", "@joss_ceil",
 		"@joss_config", "@joss_toon_",
 		"@joss_strval", "@joss_to_string", "@joss_str_concat_i64",
-		"@joss_strpos", "@joss_substr", "@joss_trim", "@joss_strtolower", "@joss_strtoupper",
-		"@joss_urldecode", "@joss_rawurldecode", "@joss_urlencode", "@joss_explode", "@joss_count",
+		"@joss_strpos", "@joss_substr",
+		"@joss_explode", "@joss_count",
 		"@joss_is_truthy", "@joss_is_array", "@joss_is_map", "@joss_is_string", "@joss_is_null",
 		"@joss_boolval", "@joss_array_push", "@joss_floatval", "@joss_decimal",
-		"@joss_sha1_base64", "@joss_sha256_base64", "@joss_md5", "@joss_gmdate", "@joss_rawurlencode", "@joss_rsa_sign_sha256",
+		"@joss_sha1_base64", "@joss_sha256_base64", "@joss_md5", "@joss_gmdate", "@joss_rsa_sign_sha256",
 		"@joss_time", "@joss_date", "@joss_strtotime",
 		"@fn_Schema_", "@fn_Sitemap_", "@fn_Cron_", "@fn_IndexNow_", "@fn_Mail_", "@fn_SmtpClient_",
-		"@joss_env", "@joss_file_", "@joss_json", "@joss_response", "@joss_redirect",
-		"@joss_back", "@joss_view", "@joss_dev_view_chunk", "@joss_request", "@joss_session", "@joss_is_empty",
+		"@joss_env", "@joss_file_", "@joss_json",
+		"@joss_view", "@joss_dev_view_chunk", "@joss_request", "@joss_session", "@joss_is_empty",
 		"@joss_json_decode", "@joss_set_active_session", "@joss_get_active_session", "@joss_get_active_request",
 		"@joss___joss_rt_", "@joss___joss_http_", "@joss___joss_get_embedded_",
 		"@joss___joss_socket_", "@joss___joss_tcp_", "@joss___joss_rate_", "@joss___joss_session_", "@joss___joss_jwt_",
 		"@joss___joss_ws_", "@joss_register_plugin_dispatcher",
 		"@joss___joss_byte_string", "@joss___joss_string_byte_at",
 		"@joss___joss_local_utc_offset", "@joss___joss_timezone_data",
-		"@with(", "@withCookie(", "@onSuccess(", "@onChallenge(", "@onFail(",
+		"@joss___joss_http_append_header", "@joss___joss_flash_put", "@onSuccess(", "@onChallenge(", "@onFail(",
 		"@response(", "@html_escape(", "@csrf_field(",
 	}
 	for _, m := range markers {

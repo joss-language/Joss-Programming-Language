@@ -1,0 +1,23 @@
+// Canonical pure-Joss WebSocket Pub/Sub Hub (`std/websocket/hub.joss`).
+
+public class JossWsHub {
+    public static map $channels = {
+}
+
+public static func publish(string $channel, string $message): void {
+    JossWsHub::$channels [$channel] = $message
+}
+
+public static func lastMessage(string $channel): string {
+    return isset(JossWsHub::$channels [$channel]) ? strval(JossWsHub::$channels [$channel]) : ""
+}
+
+public static func hasChannel(string $channel): bool {
+    return isset(JossWsHub::$channels [$channel])
+}
+
+public static func clear(): void {
+    JossWsHub::$channels = {
+}
+}
+}

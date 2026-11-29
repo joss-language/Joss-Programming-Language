@@ -1,0 +1,29 @@
+// Canonical pure-Joss string builder & helpers (`std/mem/string.joss`).
+// Replaces C string-builder and manipulation helpers in `joss_rt.c` / `joss_builtins_rt.inc`.
+public class JossStringBuilder {
+    public array<string> $parts = []
+    public int $count = 0
+
+    public func Init(): void {
+        $this->parts = []
+        $this->count = 0
+    }
+
+    public func append(string $s): void {
+        $this->parts [] = $s
+        $this->count = $this->count + 1
+    }
+
+    public func len(): int {
+        return $this->count
+    }
+
+    public func reset(): void {
+        $this->parts = []
+        $this->count = 0
+    }
+
+    public func toString(): string {
+        return implode("", $this->parts)
+    }
+}

@@ -265,7 +265,36 @@ func BuildReachabilityGraph(prepared *PreparedProgram, opts ReachabilityOptions)
 	// shim in the native IR.
 	if graph.RuntimeCapabilities[CapServer] || graph.RuntimeCapabilities[CapHTTP] {
 		ctx.markFunctionLive("__joss_host_SEO_render")
+		ctx.markFunctionLive("__joss_route_matches")
+		ctx.markFunctionLive("__joss_route_param")
+		ctx.markFunctionLive("__joss_http_redirect")
+		ctx.markFunctionLive("__joss_host_WebResponse_withCookie")
+		ctx.markFunctionLive("__joss_host_WebResponse_with")
 	}
+
+	ctx.markFunctionLive("__joss_gc_next_threshold")
+	ctx.markFunctionLive("__joss_gc_should_manage")
+	ctx.markFunctionLive("__joss_gc_should_collect")
+	ctx.markFunctionLive("__joss_gc_sweep")
+	ctx.markFunctionLive("__joss_gc_trace")
+	ctx.markFunctionLive("__joss_gc_allocate")
+	ctx.markFunctionLive("__joss_gc_mark_candidate")
+	ctx.markFunctionLive("__joss_gc_scan_range")
+	ctx.markFunctionLive("__joss_gc_scan_roots")
+	ctx.markFunctionLive("__joss_arena_create")
+	ctx.markFunctionLive("__joss_arena_alloc")
+	ctx.markFunctionLive("__joss_arena_reset")
+	ctx.markFunctionLive("__joss_arena_bytes_used")
+	ctx.markFunctionLive("__joss_arena_destroy")
+	ctx.markFunctionLive("__joss_owned_scope_create")
+	ctx.markFunctionLive("__joss_owned_scope_destroy")
+	ctx.markFunctionLive("__joss_buffer_create")
+	ctx.markFunctionLive("__joss_buffer_grow")
+	ctx.markFunctionLive("__joss_buffer_destroy")
+	ctx.markFunctionLive("__joss_raw_allocate")
+	ctx.markFunctionLive("__joss_raw_resize")
+	ctx.markFunctionLive("__joss_raw_reallocate")
+	ctx.markFunctionLive("__joss_raw_release")
 
 	// Transitive expansion for all marked classes and functions
 	ctx.expandTransitive()
@@ -526,12 +555,19 @@ func (ctx *reachabilityContext) inspectCall(call *parser.CallExpression) {
 	if call == nil {
 		return
 	}
-	if identifier, ok := call.Function.(*parser.Identifier); ok && identifier.Value == "json_decode" {
-		// json_decode is lowered through a canonical Joss owner when the stdlib
-		// is present. Keep that owner before lowering/pruning, just like owners of
-		// static native methods.
-		if _, exists := ctx.funcDeclMap["__joss_builtin_json_decode"]; exists {
-			ctx.markFunctionLive("__joss_builtin_json_decode")
+	if identifier, ok := call.Function.(*parser.Identifier); ok {
+		if identifier.Value == "__joss_http_check_middleware" {
+			ctx.markFunctionLive("__joss_http_redirect")
+		}
+		if identifier.Value == "in_array" {
+			ctx.markFunctionLive("__joss_in_array_bool")
+			ctx.markFunctionLive("__joss_in_array_float")
+		}
+		// Built-ins with a canonical pure-Joss owner (`__joss_builtin_<name>`) in
+		// stdlib must be retained before lowering/pruning.
+		ownerName := "__joss_builtin_" + identifier.Value
+		if _, exists := ctx.funcDeclMap[ownerName]; exists {
+			ctx.markFunctionLive(ownerName)
 		}
 	}
 
@@ -582,6 +618,9 @@ func (ctx *reachabilityContext) inspectCall(call *parser.CallExpression) {
 					}
 				}
 				ctx.graph.detectNativeCapability(className, methodName)
+				if className == "Cron" && methodName == "schedule" {
+					ctx.markFunctionLive("__joss_cron_run_scoped")
+				}
 				ctx.markMethodLive(className, methodName)
 				if className == "View" && methodName == "render" {
 					ctx.markFunctionLive("__joss_host_SEO_render")

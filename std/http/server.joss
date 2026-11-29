@@ -71,7 +71,13 @@ public class HttpServer {
         }
 
         __joss_http_serve_concurrent($server, func(Socket $client) : void {
-            HttpServer::handleClient($client)
+            __joss_http_request_begin()
+            defer __joss_http_request_end()
+            try {
+                HttpServer::handleClient($client)
+            }  catch ($requestError) {
+                $client->close()
+            }
         })
     }
 

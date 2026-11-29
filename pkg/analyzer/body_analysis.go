@@ -65,6 +65,7 @@ func (a *Analyzer) analyzeSourceBodies(units []SourceUnit, global *scope) {
 				}
 			}
 			a.reportUnused(fileScope)
+			a.checkProgramMemorySafety(unit)
 		})
 	}
 }
@@ -173,6 +174,17 @@ func (a *Analyzer) analyzeStatement(statement parser.Statement, current *scope) 
 	switch node := statement.(type) {
 	case *parser.LetStatement:
 		a.analyzeDeclaration(node, current, true)
+	case *parser.UnsafeBlockStatement:
+		if node.Body != nil {
+			return a.analyzeStatement(node.Body, newScope(current))
+		}
+	case *parser.RegionStatement:
+		if node.Capacity != nil {
+			a.inferExpression(node.Capacity, current)
+		}
+		if node.Body != nil {
+			return a.analyzeStatement(node.Body, newScope(current))
+		}
 	case *parser.MultiLetStatement:
 		a.analyzeMultiDeclaration(node, current, true)
 	case *parser.DestructureStatement:

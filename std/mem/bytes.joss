@@ -1,0 +1,117 @@
+// Canonical pure-Joss binary buffer with endianness helpers (`std/mem/bytes.joss`).
+// Used by wire protocols (Postgres, MySQL, WebSocket, HTTP) and binary codecs.
+public class JossBytes {
+    public array $data = []
+    public int $len = 0
+
+    public func Init(int $initialCap = 0): void {
+        $this->data = []
+        $this->len = 0
+    }
+
+    public func len(): int {
+        return $this->len
+    }
+
+    public func reset(): void {
+        $this->data = []
+        $this->len = 0
+    }
+
+    public func writeU8(int $v): void {
+        int $b = $v % 256
+        ($b < 0) ? {
+            $b = $b + 256
+        }
+        $this->data [] = $b
+        $this->len = $this->len + 1
+    }
+
+    public func writeU16BE(int $v) : void {
+        $this->writeU8(intval($v / 256))
+        $this->writeU8($v)
+    }
+
+    public func writeU16LE(int $v): void {
+        $this->writeU8($v)
+        $this->writeU8(intval($v / 256))
+    }
+
+    public func writeU32BE(int $v): void {
+        $this->writeU8(intval($v / 16777216))
+        $this->writeU8(intval($v / 65536))
+        $this->writeU8(intval($v / 256))
+        $this->writeU8($v)
+    }
+
+    public func writeU32LE(int $v): void {
+        $this->writeU8($v)
+        $this->writeU8(intval($v / 256))
+        $this->writeU8(intval($v / 65536))
+        $this->writeU8(intval($v / 16777216))
+    }
+
+    public func readU8(int $offset): int {
+        ($offset < 0 || $offset >= $this->len) ? {
+            return 0
+        }
+        return $this->data [$offset]
+    }
+
+    public func readU16BE(int $offset) : int {
+        int $b0 = $this->readU8($offset)
+        int $b1 = $this->readU8($offset + 1)
+        return($b0 * 256) + $b1
+    }
+
+    public func readU16LE(int $offset): int {
+        int $b0 = $this->readU8($offset)
+        int $b1 = $this->readU8($offset + 1)
+        return $b0 + ($b1 * 256)
+    }
+
+    public func readU32BE(int $offset): int {
+        int $b0 = $this->readU8($offset)
+        int $b1 = $this->readU8($offset + 1)
+        int $b2 = $this->readU8($offset + 2)
+        int $b3 = $this->readU8($offset + 3)
+        return($b0 * 16777216) + ($b1 * 65536) + ($b2 * 256) + $b3
+    }
+
+    public func readU32LE(int $offset): int {
+        int $b0 = $this->readU8($offset)
+        int $b1 = $this->readU8($offset + 1)
+        int $b2 = $this->readU8($offset + 2)
+        int $b3 = $this->readU8($offset + 3)
+        return $b0 + ($b1 * 256) + ($b2 * 65536) + ($b3 * 16777216)
+    }
+
+    public func indexOfByte(int $b, int $from = 0): int {
+        int $target = $b % 256
+        ($target < 0) ? {
+            $target = $target + 256
+        }
+        int $i = ($from > 0) ? $from : 0
+        while ($i < $this->len) {
+            ($this->data [$i] == $target) ? {
+                return $i
+            }
+            $i = $i + 1
+        }
+        return - 1
+    }
+
+    public func slice(int $start, int $length) : JossBytes {
+        var $out = new JossBytes()
+        int $i = ($start > 0) ? $start : 0
+        int $end = $i + $length
+        ($end > $this->len) ? {
+            $end = $this->len
+        }
+        while ($i < $end) {
+            $out->writeU8($this->data [$i])
+            $i = $i + 1
+        }
+        return $out
+    }
+}

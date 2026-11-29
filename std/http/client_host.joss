@@ -1,0 +1,52 @@
+// Canonical HTTP client helper methods written in pure Joss (`std/http/client_host.joss`).
+// Replaces `fn_Http_get`, `fn_Http_post` (`joss_services_rt.inc`) and `fn_Http_json` (`joss_builtins_rt.inc`).
+public func __joss_host_Http_get(string $url, mixed $headers = null): string {
+    mixed $res = Http::request("GET", $url, "", $headers)
+    (is_map($res) && isset($res ["body"])) ? {
+        return strval($res ["body"])
+    }
+    return ""
+}
+
+public func __joss_host_Http_post(string $url, string $body = "", mixed $headers = null) : string {
+    mixed $res = Http::request("POST", $url, $body, $headers)
+    (is_map($res) && isset($res ["body"])) ? {
+        return strval($res ["body"])
+    }
+    return ""
+}
+
+public func __joss_host_Http_json(mixed $method, mixed $url, mixed $payload = null, mixed $headers = null) : mixed {
+    string $verb = ($method == null) ? "" : strval($method)
+    ($verb == "") ? {
+        $verb = "POST"
+    }
+    string $target = ($url == null) ? "" : strval($url)
+    ($target == "") ? {
+        return null
+    }
+    string $body = ""
+    ($payload != null) ? {
+        $body = (is_map($payload) || is_array($payload)) ? json_encode($payload) : strval($payload)
+    }
+    map $requestHeaders = {
+}
+(is_map($headers)) ? {
+    $requestHeaders = $headers
+}
+(!isset($requestHeaders ["Content-Type"]) &&!isset($requestHeaders ["content-type"])) ? {
+    $requestHeaders ["Content-Type"] = "application/json"
+}
+(!isset($requestHeaders ["Accept"]) &&!isset($requestHeaders ["accept"])) ? {
+    $requestHeaders ["Accept"] = "application/json"
+}
+mixed $response = Http::request($verb, $target, $body, $requestHeaders)
+(!is_map($response) ||!isset($response ["body"])) ? {
+    return null
+}
+string $responseBody = strval($response ["body"])
+($responseBody == "") ? {
+    return null
+}
+return json_decode($responseBody)
+}

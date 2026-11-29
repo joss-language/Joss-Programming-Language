@@ -1,6 +1,7 @@
 package native_test
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -154,5 +155,35 @@ print(tokenize_and_count("var $x = 10 + 20;"));
 	}
 	if interpOut != llvmOut || interpOut != "7" {
 		t.Fatalf("selfhost lexer mismatch: interp=%q llvm=%q want=\"7\"", interpOut, llvmOut)
+	}
+}
+
+func TestNative_SelfHostLexer_JossVsGo(t *testing.T) {
+	lexerBytes, err := os.ReadFile(filepath.Join("..", "..", "compiler", "lexer.joss"))
+	if err != nil {
+		t.Fatalf("read compiler/lexer.joss: %v", err)
+	}
+	src := string(lexerBytes) + `
+
+public func runSelfHostLexer(): void {
+	var $lx = new JossLexer("public func main() { var $x = 42 }")
+	array<string> $toks = $lx->tokenize()
+	int $n = count($toks)
+	int $i = 0
+	while ($i < $n) {
+		print($toks[$i])
+		$i = $i + 1
+	}
+	print("SELFHOST_LEXER_OK")
+}
+runSelfHostLexer()
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "selfhost_lexer", src)
+	if !strings.Contains(stdout, "PUBLIC:public") ||
+		!strings.Contains(stdout, "VAR:$") ||
+		!strings.Contains(stdout, "IDENT:x") ||
+		!strings.Contains(stdout, "INT:42") ||
+		!strings.Contains(stdout, "SELFHOST_LEXER_OK") {
+		t.Fatalf("selfhost lexer parity failed: stdout=%q stderr=%q", stdout, stderr)
 	}
 }

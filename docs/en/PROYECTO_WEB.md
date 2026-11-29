@@ -5,6 +5,12 @@ Technical reference: [View engine](VISTAS.md), [Native server](SERVIDOR.md), [Gr
 
 ---
 
+The native LLVM server binds its IPv4 socket to the address specified in `HOST` or `JOSS_HOST`. Set `HOST=127.0.0.1` to restrict a test server to the local machine.
+
+Native HTTP and WebSocket dispatch share the Joss route matching and parameter extraction functions in `std/http/route_matching.joss`.
+
+Native downloads with `Response::download` use `Content-Disposition: attachment` and reuse the binary response path of `Response::raw`.
+
 ## What Will You Build Here?
 
 A **web application** is a program that runs on a server listening to network requests (usually from a browser or mobile application) and responds with interactive HTML pages or data in JSON format.

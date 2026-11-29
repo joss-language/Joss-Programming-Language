@@ -1,4 +1,4 @@
-﻿//go:build ignore
+//go:build ignore
 #if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
 #define _DARWIN_C_SOURCE
 #elif defined(__unix__)
@@ -10,6 +10,7 @@
 #endif
 #endif
 
+#define JOSS_RAW_POLICY_IMPLEMENTATION 1
 #include "joss_rt.h"
 
 #include <inttypes.h>
@@ -230,6 +231,74 @@ static bool  joss_req_is_active(void);
 static bool  joss_gc_should_manage(void);
 static void* joss_gc_alloc(uint32_t kind, size_t size);
 
+typedef int64_t (*JossRawAllocatePolicy)(int64_t, int64_t);
+typedef int64_t (*JossRawResizePolicy)(int64_t, int64_t, int64_t);
+typedef int64_t (*JossRawReallocatePolicy)(int64_t, int64_t);
+typedef void (*JossRawReleasePolicy)(int64_t);
+static JossRawAllocatePolicy g_joss_raw_allocate_policy = NULL;
+static JossRawResizePolicy g_joss_raw_resize_policy = NULL;
+static JossRawReallocatePolicy g_joss_raw_reallocate_policy = NULL;
+static JossRawReleasePolicy g_joss_raw_release_policy = NULL;
+static void* joss_raw_allocate(size_t size, bool zeroed);
+static void joss_raw_release(void* ptr);
+
+void joss_raw_memory_set_policy(JossRawAllocatePolicy allocate_policy,
+                                JossRawResizePolicy resize_policy,
+                                JossRawReallocatePolicy reallocate_policy,
+                                JossRawReleasePolicy release_policy) {
+    g_joss_raw_allocate_policy = allocate_policy;
+    g_joss_raw_resize_policy = resize_policy;
+    g_joss_raw_reallocate_policy = reallocate_policy;
+    g_joss_raw_release_policy = release_policy;
+}
+
+void* joss_policy_malloc(size_t size) {
+    return joss_raw_allocate(size, false);
+}
+
+void* joss_policy_calloc(size_t count, size_t size) {
+    if (size != 0 && count > SIZE_MAX / size) return NULL;
+    return joss_raw_allocate(count * size, true);
+}
+
+void* joss_policy_realloc(void* ptr, size_t size) {
+    size_t actual = size ? size : 1U;
+    if (g_joss_raw_reallocate_policy) {
+        return (void*)(uintptr_t)g_joss_raw_reallocate_policy((int64_t)(uintptr_t)ptr, (int64_t)actual);
+    }
+    return realloc(ptr, actual);
+}
+
+void joss_policy_free(void* ptr) {
+    joss_raw_release(ptr);
+}
+
+static void* joss_raw_allocate(size_t size, bool zeroed) {
+    size_t actual = size ? size : 1U;
+    if (g_joss_raw_allocate_policy) {
+        return (void*)(uintptr_t)g_joss_raw_allocate_policy((int64_t)actual, zeroed ? 1 : 0);
+    }
+    return zeroed ? calloc(1, actual) : malloc(actual);
+}
+
+static void* joss_raw_resize(void* ptr, size_t old_size, size_t new_size) {
+    size_t actual = new_size ? new_size : 1U;
+    if (g_joss_raw_resize_policy) {
+        return (void*)(uintptr_t)g_joss_raw_resize_policy(
+            (int64_t)(uintptr_t)ptr, (int64_t)old_size, (int64_t)actual);
+    }
+    return realloc(ptr, actual);
+}
+
+static void joss_raw_release(void* ptr) {
+    if (!ptr) return;
+    if (g_joss_raw_release_policy) {
+        g_joss_raw_release_policy((int64_t)(uintptr_t)ptr);
+        return;
+    }
+    free(ptr);
+}
+
 JossBoxedValue* joss_box_value(uint64_t tag, uint64_t payload) {
     JossBoxedValue* box;
     if (__builtin_expect(joss_req_is_active(), 0)) {
@@ -237,7 +306,7 @@ JossBoxedValue* joss_box_value(uint64_t tag, uint64_t payload) {
     } else if (joss_gc_should_manage()) {
         box = (JossBoxedValue*)joss_gc_alloc(JOSS_GC_BOX, sizeof(JossBoxedValue));
     } else {
-        box = (JossBoxedValue*)calloc(1, sizeof(JossBoxedValue));
+        box = (JossBoxedValue*)joss_raw_allocate(sizeof(JossBoxedValue), true);
     }
     if (!box) {
         joss_panic("out of memory boxing value");
@@ -353,33 +422,13 @@ bool joss_is_not_null(int64_t v) {
     return true;
 }
 
-static _Thread_local char*  g_tls_str_slab = NULL;
-static _Thread_local size_t g_tls_str_used = 0;
-static _Thread_local size_t g_tls_str_cap  = 0;
-
 static bool joss_req_is_active(void);
 
 static inline char* joss_tls_str_alloc(size_t n) {
-    if (__builtin_expect(joss_req_is_active(), 0)) {
-        return (char*)joss_req_alloc(n);
-    }
-    if (joss_gc_should_manage()) {
-        return (char*)joss_gc_alloc(JOSS_GC_RAW, n ? n : 1);
-    }
-    if (__builtin_expect(n > 4096, 0)) {
-        return (char*)malloc(n);
-    }
-    if (__builtin_expect(g_tls_str_used + n > g_tls_str_cap, 0)) {
-        size_t cap = 262144; /* 256 KB per slab */
-        char* slab = (char*)malloc(cap);
-        if (!slab) return (char*)malloc(n);
-        g_tls_str_slab = slab;
-        g_tls_str_used = 0;
-        g_tls_str_cap = cap;
-    }
-    char* p = g_tls_str_slab + g_tls_str_used;
-    g_tls_str_used += n;
-    return p;
+    /* Allocation ownership belongs to the active Pure-Joss arena or Mini-GC.
+     * joss_req_alloc retains only a bootstrap malloc fallback for the standalone
+     * C ABI harness, before any Joss policy can be registered. */
+    return (char*)joss_req_alloc(n ? n : 1);
 }
 
 const char* joss_i64_to_str(int64_t v) {
@@ -420,6 +469,40 @@ const char* joss_f64_to_string(double d) {
 /* =========================================================================
  * Arena Allocator + Per-Request Heap Tracker
  * ========================================================================= */
+typedef int64_t (*JossArenaCreatePolicy)(int64_t);
+typedef int64_t (*JossArenaAllocPolicy)(int64_t, int64_t);
+typedef int64_t (*JossArenaResetPolicy)(int64_t);
+typedef int64_t (*JossArenaUsedPolicy)(int64_t);
+typedef void (*JossArenaDestroyPolicy)(int64_t);
+
+static JossArenaCreatePolicy  g_joss_arena_create_policy = NULL;
+static JossArenaAllocPolicy   g_joss_arena_alloc_policy = NULL;
+static JossArenaResetPolicy   g_joss_arena_reset_policy = NULL;
+static JossArenaUsedPolicy    g_joss_arena_used_policy = NULL;
+static JossArenaDestroyPolicy g_joss_arena_destroy_policy = NULL;
+typedef int64_t (*JossOwnedScopeCreatePolicy)(int64_t, int64_t);
+typedef void (*JossOwnedScopeDestroyPolicy)(int64_t);
+static JossOwnedScopeCreatePolicy g_joss_owned_scope_create_policy = NULL;
+static JossOwnedScopeDestroyPolicy g_joss_owned_scope_destroy_policy = NULL;
+
+void joss_arena_set_policy(JossArenaCreatePolicy create_policy,
+                           JossArenaAllocPolicy alloc_policy,
+                           JossArenaResetPolicy reset_policy,
+                           JossArenaUsedPolicy used_policy,
+                           JossArenaDestroyPolicy destroy_policy) {
+    g_joss_arena_create_policy = create_policy;
+    g_joss_arena_alloc_policy = alloc_policy;
+    g_joss_arena_reset_policy = reset_policy;
+    g_joss_arena_used_policy = used_policy;
+    g_joss_arena_destroy_policy = destroy_policy;
+}
+
+void joss_owned_scope_set_policy(JossOwnedScopeCreatePolicy create_policy,
+                                 JossOwnedScopeDestroyPolicy destroy_policy) {
+    g_joss_owned_scope_create_policy = create_policy;
+    g_joss_owned_scope_destroy_policy = destroy_policy;
+}
+
 #if defined(JOSS_HAS_RUST_RT)
 extern void*  joss_rs_arena_new(size_t default_cap);
 extern void*  joss_rs_arena_alloc(void* arena, size_t size);
@@ -428,6 +511,9 @@ extern size_t joss_rs_arena_bytes_used(const void* arena);
 extern void   joss_rs_arena_destroy(void* arena);
 
 JossArena* joss_arena_create(size_t initial_cap) {
+    if (g_joss_arena_create_policy) {
+        return (JossArena*)(uintptr_t)g_joss_arena_create_policy((int64_t)initial_cap);
+    }
     if (initial_cap < 4096) initial_cap = 4096;
     JossArena* a = (JossArena*)joss_rs_arena_new(initial_cap);
     if (!a) joss_panic("out of memory creating Rust arena");
@@ -435,6 +521,9 @@ JossArena* joss_arena_create(size_t initial_cap) {
 }
 
 void* joss_arena_alloc(JossArena* arena, size_t size) {
+    if (g_joss_arena_alloc_policy) {
+        return (void*)(uintptr_t)g_joss_arena_alloc_policy((int64_t)(uintptr_t)arena, (int64_t)size);
+    }
     if (!arena) joss_panic("null arena");
     void* ptr = joss_rs_arena_alloc(arena, size ? size : 8U);
     if (!ptr) joss_panic("out of memory in Rust arena");
@@ -442,113 +531,75 @@ void* joss_arena_alloc(JossArena* arena, size_t size) {
 }
 
 void joss_arena_reset(JossArena* arena) {
+    if (g_joss_arena_reset_policy) {
+        (void)g_joss_arena_reset_policy((int64_t)(uintptr_t)arena);
+        return;
+    }
     if (arena) joss_rs_arena_reset(arena);
 }
 
 void joss_arena_destroy(JossArena* arena) {
+    if (g_joss_arena_destroy_policy) {
+        g_joss_arena_destroy_policy((int64_t)(uintptr_t)arena);
+        return;
+    }
     if (arena) joss_rs_arena_destroy(arena);
 }
 #else
-static JossArenaChunk* arena_new_chunk(size_t cap) {
-    JossArenaChunk* c = (JossArenaChunk*)calloc(1, sizeof(JossArenaChunk) + cap);
-    if (!c) {
-        joss_panic("out of memory allocating arena chunk");
-    }
-    c->cap = cap;
-    c->used = 0;
-    c->next = NULL;
-    return c;
-}
-
 JossArena* joss_arena_create(size_t initial_cap) {
-    if (initial_cap < 4096) {
-        initial_cap = 4096;
+    if (g_joss_arena_create_policy) {
+        return (JossArena*)(uintptr_t)g_joss_arena_create_policy((int64_t)initial_cap);
     }
-    JossArena* a = (JossArena*)calloc(1, sizeof(JossArena));
-    if (!a) {
-        joss_panic("out of memory creating arena");
-    }
-    a->default_chunk_cap = initial_cap;
-    a->head = arena_new_chunk(initial_cap);
-    return a;
+    joss_panic("arena requires the Pure Joss policy or Rust runtime");
+    return NULL;
 }
 
 void* joss_arena_alloc(JossArena* arena, size_t size) {
-    if (!arena) {
-        joss_panic("null arena");
+    if (g_joss_arena_alloc_policy) {
+        return (void*)(uintptr_t)g_joss_arena_alloc_policy((int64_t)(uintptr_t)arena, (int64_t)size);
     }
-    if (size == 0) {
-        size = 8;
-    }
-    size_t aligned = (size + 7U) & ~((size_t)7U);
-    JossArenaChunk* cur = arena->head;
-    if (!cur || cur->used + aligned > cur->cap) {
-        size_t next_cap = arena->default_chunk_cap;
-        if (aligned > next_cap) {
-            next_cap = aligned;
-        }
-        JossArenaChunk* next = arena_new_chunk(next_cap);
-        next->next = cur;
-        arena->head = next;
-        cur = next;
-    }
-    void* ptr = cur->data + cur->used;
-    cur->used += aligned;
-    return ptr;
+    (void)arena;
+    (void)size;
+    joss_panic("arena allocation requires the Pure Joss policy or Rust runtime");
+    return NULL;
 }
 
 void joss_arena_reset(JossArena* arena) {
-    if (!arena || !arena->head) {
+    if (g_joss_arena_reset_policy) {
+        (void)g_joss_arena_reset_policy((int64_t)(uintptr_t)arena);
         return;
     }
-    JossArenaChunk* cur = arena->head->next;
-    while (cur) {
-        JossArenaChunk* nxt = cur->next;
-        free(cur);
-        cur = nxt;
-    }
-    arena->head->next = NULL;
-    /* Shrink oversized head chunk back to default_chunk_cap so large single-request
-     * spikes do not remain permanently pinned in worker thread RSS. */
-    if (arena->head->cap > arena->default_chunk_cap * 4U) {
-        free(arena->head);
-        arena->head = arena_new_chunk(arena->default_chunk_cap);
-        return;
-    }
-    if (arena->head->used > 0) {
-        memset(arena->head->data, 0, arena->head->used);
-        arena->head->used = 0;
-    }
+    if (arena) joss_panic("arena reset requires the Pure Joss policy or Rust runtime");
 }
 
 void joss_arena_destroy(JossArena* arena) {
-    if (!arena) {
+    if (g_joss_arena_destroy_policy) {
+        g_joss_arena_destroy_policy((int64_t)(uintptr_t)arena);
         return;
     }
-    JossArenaChunk* cur = arena->head;
-    while (cur) {
-        JossArenaChunk* nxt = cur->next;
-        free(cur);
-        cur = nxt;
-    }
-    free(arena);
+    if (arena) joss_panic("arena destroy requires the Pure Joss policy or Rust runtime");
 }
 #endif /* JOSS_HAS_RUST_RT */
 
-typedef struct {
-    void** items;
-    size_t len;
-    size_t cap;
-} JossReqTrackList;
+size_t joss_arena_bytes_used(const JossArena* arena) {
+    if (!arena) return 0;
+    if (g_joss_arena_used_policy) {
+        int64_t used = g_joss_arena_used_policy((int64_t)(uintptr_t)arena);
+        return used > 0 ? (size_t)used : 0;
+    }
+#if defined(JOSS_HAS_RUST_RT)
+    return joss_rs_arena_bytes_used(arena);
+#else
+    return 0;
+#endif
+}
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-static _Thread_local JossArena*       tls_req_arena = NULL;
-static _Thread_local bool             tls_req_active = false;
-static _Thread_local JossReqTrackList tls_req_tracked = { NULL, 0, 0 };
+static _Thread_local JossArena* tls_req_arena = NULL;
+static _Thread_local bool       tls_req_active = false;
 #else
-static __thread JossArena*       tls_req_arena = NULL;
-static __thread bool             tls_req_active = false;
-static __thread JossReqTrackList tls_req_tracked = { NULL, 0, 0 };
+static __thread JossArena* tls_req_arena = NULL;
+static __thread bool       tls_req_active = false;
 #endif
 
 static bool joss_req_is_active(void) {
@@ -570,96 +621,47 @@ void joss_req_arena_resume(bool prev_active) {
 }
 
 struct JossOwnedScope {
-    JossArena*       arena;
-    JossReqTrackList tracked;
-    JossArena*       prev_arena;
-    JossReqTrackList prev_tracked;
-    bool             prev_active;
+    JossArena* arena;
+    JossArena* prev_arena;
+    bool       prev_active;
 };
 
 JossOwnedScope* joss_owned_scope_begin(void) {
-    JossOwnedScope* sc = (JossOwnedScope*)calloc(1, sizeof(JossOwnedScope));
-    if (!sc) joss_panic("out of memory creating owned scope");
-#if defined(JOSS_HAS_RUST_RT)
-    sc->arena = (JossArena*)joss_rs_arena_new(256);
-    if (!sc->arena) joss_panic("out of memory creating owned scope Rust arena");
-#else
-    sc->arena = (JossArena*)calloc(1, sizeof(JossArena));
-    if (!sc->arena) joss_panic("out of memory creating owned scope arena");
-    sc->arena->default_chunk_cap = 256;
-    sc->arena->head = arena_new_chunk(256);
-#endif
-    sc->prev_arena = tls_req_arena;
-    sc->prev_tracked = tls_req_tracked;
-    sc->prev_active = tls_req_active;
+    JossOwnedScope* sc;
+    if (g_joss_owned_scope_create_policy) {
+        sc = (JossOwnedScope*)(uintptr_t)g_joss_owned_scope_create_policy(
+            (int64_t)(uintptr_t)tls_req_arena, tls_req_active ? 1 : 0);
+    } else {
+        sc = (JossOwnedScope*)joss_raw_allocate(sizeof(JossOwnedScope), true);
+        if (sc) {
+            sc->arena = joss_arena_create(256);
+            sc->prev_arena = tls_req_arena;
+            sc->prev_active = tls_req_active;
+        }
+    }
+    if (!sc || !sc->arena) joss_panic("out of memory creating owned scope");
     tls_req_arena = sc->arena;
-    tls_req_tracked.items = NULL;
-    tls_req_tracked.len = 0;
-    tls_req_tracked.cap = 0;
     tls_req_active = true;
     return sc;
 }
 
 void joss_owned_scope_end(JossOwnedScope* scope) {
     if (!scope) return;
-    scope->tracked = tls_req_tracked;
     tls_req_arena = scope->prev_arena;
-    tls_req_tracked = scope->prev_tracked;
     tls_req_active = scope->prev_active;
 }
 
 void joss_owned_scope_destroy(JossOwnedScope* scope) {
     if (!scope) return;
-    for (size_t i = 0; i < scope->tracked.len; i++) {
-        if (scope->tracked.items[i]) {
-            free(scope->tracked.items[i]);
-            scope->tracked.items[i] = NULL;
-        }
+    if (g_joss_owned_scope_destroy_policy) {
+        g_joss_owned_scope_destroy_policy((int64_t)(uintptr_t)scope);
+        return;
     }
-    free(scope->tracked.items);
-    scope->tracked.items = NULL;
-    scope->tracked.len = 0;
-    scope->tracked.cap = 0;
     if (scope->arena) {
         joss_arena_destroy(scope->arena);
         scope->arena = NULL;
     }
-    free(scope);
-}
-
-static void joss_req_track_ptr(void* p) {
-    if (!p || !tls_req_active) return;
-    if (tls_req_tracked.len >= tls_req_tracked.cap) {
-        size_t ncap = tls_req_tracked.cap ? tls_req_tracked.cap * 2 : 64;
-        void** next = (void**)realloc(tls_req_tracked.items, ncap * sizeof(void*));
-        if (!next) return;
-        tls_req_tracked.items = next;
-        tls_req_tracked.cap = ncap;
-    }
-    tls_req_tracked.items[tls_req_tracked.len++] = p;
-}
-
-static void joss_req_retrack_addr(uintptr_t old_addr, void* new_p) {
-    if (!tls_req_active || old_addr == (uintptr_t)new_p) return;
-    for (size_t i = tls_req_tracked.len; i > 0; i--) {
-        if ((uintptr_t)tls_req_tracked.items[i - 1] == old_addr) {
-            tls_req_tracked.items[i - 1] = new_p;
-            return;
-        }
-    }
-    if (new_p) {
-        joss_req_track_ptr(new_p);
-    }
-}
-
-static void joss_req_untrack_ptr(void* p) {
-    if (!p || !tls_req_active) return;
-    for (size_t i = tls_req_tracked.len; i > 0; i--) {
-        if (tls_req_tracked.items[i - 1] == p) {
-            tls_req_tracked.items[i - 1] = NULL;
-            return;
-        }
-    }
+    joss_raw_release(scope);
 }
 
 void joss_req_arena_begin(void) {
@@ -672,30 +674,11 @@ void joss_req_arena_begin(void) {
 static void joss_memory_watchdog_tick(void);
 
 void joss_req_arena_reset(void) {
-    for (size_t i = 0; i < tls_req_tracked.len; i++) {
-        if (tls_req_tracked.items[i]) {
-            free(tls_req_tracked.items[i]);
-            tls_req_tracked.items[i] = NULL;
-        }
-    }
-    tls_req_tracked.len = 0;
     bool shrunk = false;
-    if (tls_req_tracked.cap > 256U && tls_req_tracked.items) {
-        free(tls_req_tracked.items);
-        tls_req_tracked.items = NULL;
-        tls_req_tracked.cap = 0;
-        shrunk = true;
-    }
     if (tls_req_arena) {
-#if defined(JOSS_HAS_RUST_RT)
-        if (joss_rs_arena_bytes_used(tls_req_arena) > 262144U) {
+        if (joss_arena_bytes_used(tls_req_arena) > 262144U) {
             shrunk = true;
         }
-#else
-        if (tls_req_arena->head && tls_req_arena->head->cap > tls_req_arena->default_chunk_cap * 4U) {
-            shrunk = true;
-        }
-#endif
         joss_arena_reset(tls_req_arena);
     }
     tls_req_active = false;
@@ -708,15 +691,7 @@ void joss_req_arena_reset(void) {
 
 size_t joss_req_arena_bytes_used(void) {
     if (!tls_req_arena) return 0;
-#if defined(JOSS_HAS_RUST_RT)
-    return joss_rs_arena_bytes_used(tls_req_arena);
-#else
-    size_t total = 0;
-    for (JossArenaChunk* c = tls_req_arena->head; c != NULL; c = c->next) {
-        total += c->used;
-    }
-    return total;
-#endif
+    return joss_arena_bytes_used(tls_req_arena);
 }
 
 void* joss_req_alloc(size_t size) {
@@ -726,7 +701,7 @@ void* joss_req_alloc(size_t size) {
     if (joss_gc_should_manage()) {
         return joss_gc_alloc(JOSS_GC_RAW, size ? size : 1);
     }
-    return malloc(size ? size : 1);
+    return joss_raw_allocate(size, false);
 }
 
 void* joss_req_alloc_zeroed(size_t size) {
@@ -739,7 +714,7 @@ void* joss_req_alloc_zeroed(size_t size) {
     if (joss_gc_should_manage()) {
         return joss_gc_alloc(JOSS_GC_STRUCT, sz);
     }
-    return calloc(1, sz);
+    return joss_raw_allocate(sz, true);
 }
 
 static const char* unbox_cstr_rt(const char* s);
@@ -757,17 +732,37 @@ char* joss_req_strdup(const char* s) {
 /* =========================================================================
  * Bounds-Checked ByteBuffer & StringBuilder
  * ========================================================================= */
+typedef int64_t (*JossBufferCreatePolicy)(int64_t);
+typedef int64_t (*JossBufferGrowPolicy)(int64_t, int64_t);
+typedef void (*JossBufferDestroyPolicy)(int64_t);
+static JossBufferCreatePolicy g_joss_buffer_create_policy = NULL;
+static JossBufferGrowPolicy g_joss_buffer_grow_policy = NULL;
+static JossBufferDestroyPolicy g_joss_buffer_destroy_policy = NULL;
+
+void joss_buffer_set_policy(JossBufferCreatePolicy create_policy,
+                            JossBufferGrowPolicy grow_policy,
+                            JossBufferDestroyPolicy destroy_policy) {
+    g_joss_buffer_create_policy = create_policy;
+    g_joss_buffer_grow_policy = grow_policy;
+    g_joss_buffer_destroy_policy = destroy_policy;
+}
+
 JossByteBuffer* joss_buf_new(int64_t initial_cap) {
     if (initial_cap < 16) {
         initial_cap = 16;
     }
-    JossByteBuffer* buf = (JossByteBuffer*)calloc(1, sizeof(JossByteBuffer));
+    if (g_joss_buffer_create_policy) {
+        JossByteBuffer* buf = (JossByteBuffer*)(uintptr_t)g_joss_buffer_create_policy(initial_cap);
+        if (!buf) joss_panic("out of memory creating Joss-owned ByteBuffer");
+        return buf;
+    }
+    JossByteBuffer* buf = (JossByteBuffer*)joss_raw_allocate(sizeof(JossByteBuffer), true);
     if (!buf) {
         joss_panic("out of memory creating ByteBuffer");
     }
-    buf->data = (uint8_t*)calloc((size_t)initial_cap, 1);
+    buf->data = (uint8_t*)joss_raw_allocate((size_t)initial_cap, true);
     if (!buf->data) {
-        free(buf);
+        joss_raw_release(buf);
         joss_panic("out of memory allocating ByteBuffer data");
     }
     buf->cap = initial_cap;
@@ -779,11 +774,15 @@ void joss_buf_free(JossByteBuffer* buf) {
     if (!buf) {
         return;
     }
-    free(buf->data);
+    if (g_joss_buffer_destroy_policy) {
+        g_joss_buffer_destroy_policy((int64_t)(uintptr_t)buf);
+        return;
+    }
+    joss_raw_release(buf->data);
     buf->data = NULL;
     buf->len = 0;
     buf->cap = 0;
-    free(buf);
+    joss_raw_release(buf);
 }
 
 int64_t joss_buf_len(const JossByteBuffer* buf) {
@@ -818,7 +817,13 @@ static void joss_buf_ensure(JossByteBuffer* buf, int64_t extra) {
     while (new_cap < buf->len + extra) {
         new_cap *= 2;
     }
-    uint8_t* next = (uint8_t*)realloc(buf->data, (size_t)new_cap);
+    if (g_joss_buffer_grow_policy) {
+        if (!g_joss_buffer_grow_policy((int64_t)(uintptr_t)buf, new_cap)) {
+            joss_panic("out of memory growing Joss-owned ByteBuffer");
+        }
+        return;
+    }
+    uint8_t* next = (uint8_t*)joss_raw_resize(buf->data, (size_t)buf->cap, (size_t)new_cap);
     if (!next) {
         joss_panic("out of memory growing ByteBuffer");
     }
@@ -850,7 +855,7 @@ void joss_buf_append_cstr(JossByteBuffer* buf, const char* s) {
 
 char* joss_buf_to_cstr(const JossByteBuffer* buf) {
     int64_t n = buf ? buf->len : 0;
-    char* out = (char*)malloc((size_t)n + 1);
+    char* out = (char*)joss_raw_allocate((size_t)n + 1, false);
     if (!out) {
         joss_panic("out of memory converting ByteBuffer to string");
     }
@@ -1073,13 +1078,13 @@ char* joss_str_concat(const char* a, const char* b) {
             bdb = (const uint8_t*)b;
             blb = b ? strlen(b) : 0;
         }
-        char* tmp = (char*)malloc(bla + blb + 1);
+        char* tmp = (char*)joss_raw_allocate(bla + blb + 1, false);
         if (!tmp) joss_panic("out of memory in binary string concat");
         if (bla > 0 && bda) memcpy(tmp, bda, bla);
         if (blb > 0 && bdb) memcpy(tmp + bla, bdb, blb);
         tmp[bla + blb] = '\0';
         void* boxed = joss_bytes_new(tmp, bla + blb);
-        free(tmp);
+        joss_raw_release(tmp);
         return (char*)boxed;
     }
     a = unbox_cstr_rt(a);
@@ -1123,24 +1128,31 @@ void* joss_arr_new(int64_t initial_cap) {
     } else if (joss_gc_should_manage()) {
         a = (JossArray*)joss_gc_alloc(JOSS_GC_ARRAY, sizeof(JossArray));
     } else {
-        a = (JossArray*)calloc(1, sizeof(JossArray));
+        a = (JossArray*)joss_raw_allocate(sizeof(JossArray), true);
     }
     if (!a) joss_panic("out of memory allocating array");
     a->magic = JOSS_ARR_MAGIC;
     a->cap = initial_cap;
-    a->items = (int64_t*)calloc((size_t)initial_cap, sizeof(int64_t));
+    a->items = joss_req_is_active()
+        ? (int64_t*)joss_req_alloc_zeroed((size_t)initial_cap * sizeof(int64_t))
+        : (int64_t*)joss_raw_allocate((size_t)initial_cap * sizeof(int64_t), true);
     if (!a->items) joss_panic("out of memory allocating array items");
-    joss_req_track_ptr(a->items);
     joss_atomic_update_bounds(&g_joss_arr_min, &g_joss_arr_max, (uintptr_t)a);
     return a;
 }
 
 static void arr_grow(JossArray* a) {
     int64_t new_cap = a->cap > 0 ? a->cap * 2 : 8;
-    uintptr_t old_addr = (uintptr_t)a->items;
-    int64_t* next = (int64_t*)realloc(a->items, (size_t)new_cap * sizeof(int64_t));
+    int64_t* next;
+    if (joss_req_is_active()) {
+        next = (int64_t*)joss_req_alloc_zeroed((size_t)new_cap * sizeof(int64_t));
+        if (next && a->items && a->len > 0) {
+            memcpy(next, a->items, (size_t)a->len * sizeof(int64_t));
+        }
+    } else {
+        next = (int64_t*)joss_raw_resize(a->items, (size_t)a->cap * sizeof(int64_t), (size_t)new_cap * sizeof(int64_t));
+    }
     if (!next) joss_panic("out of memory growing array");
-    joss_req_retrack_addr(old_addr, next);
     a->items = next;
     a->cap = new_cap;
 }
@@ -1259,6 +1271,7 @@ void* joss_arr_push_ret(void* arr, int64_t val) {
 
 int64_t joss_array_pop(void* arr) {
     arr = unbox_ptr(arr);
+    if (!joss_is_arr_ptr((int64_t)(uintptr_t)arr)) return 0;
     JossArray* a = (JossArray*)arr;
     if (!a || a->len <= 0) return 0;
     return a->items[a->len - 1];
@@ -1290,32 +1303,18 @@ typedef struct {
     JossMapEntry  inline_entries[JOSS_MAP_INLINE_CAP];
 } JossMap;
 
-static _Thread_local JossMap* g_tls_map_slab = NULL;
-static _Thread_local size_t   g_tls_map_used = 0;
-static _Thread_local size_t   g_tls_map_cap  = 0;
-
 static inline JossMap* joss_map_alloc_raw(void) {
-    if (__builtin_expect(joss_req_is_active(), 0)) {
-        JossMap* m = (JossMap*)joss_req_alloc(sizeof(JossMap));
-        joss_atomic_update_bounds(&g_joss_map_min, &g_joss_map_max, (uintptr_t)m);
-        return m;
+    JossMap* m;
+    if (joss_req_is_active()) {
+        m = (JossMap*)joss_req_alloc_zeroed(sizeof(JossMap));
+    } else if (joss_gc_should_manage()) {
+        m = (JossMap*)joss_gc_alloc(JOSS_GC_MAP, sizeof(JossMap));
+    } else {
+        m = (JossMap*)joss_req_alloc_zeroed(sizeof(JossMap));
     }
-    if (joss_gc_should_manage()) {
-        JossMap* m = (JossMap*)joss_gc_alloc(JOSS_GC_MAP, sizeof(JossMap));
-        joss_atomic_update_bounds(&g_joss_map_min, &g_joss_map_max, (uintptr_t)m);
-        return m;
-    }
-    if (__builtin_expect(g_tls_map_used >= g_tls_map_cap, 0)) {
-        size_t cap = 2048; /* ~512 KB per slab -> 1 atomic bounds update per 2048 objects */
-        JossMap* slab = (JossMap*)malloc(cap * sizeof(JossMap));
-        if (!slab) joss_panic("out of memory allocating map slab");
-        joss_atomic_update_bounds(&g_joss_map_min, &g_joss_map_max, (uintptr_t)&slab[0]);
-        joss_atomic_update_bounds(&g_joss_map_min, &g_joss_map_max, (uintptr_t)&slab[cap - 1]);
-        g_tls_map_slab = slab;
-        g_tls_map_used = 0;
-        g_tls_map_cap = cap;
-    }
-    return &g_tls_map_slab[g_tls_map_used++];
+    if (!m) joss_panic("out of memory allocating map");
+    joss_atomic_update_bounds(&g_joss_map_min, &g_joss_map_max, (uintptr_t)m);
+    return m;
 }
 
 static inline uint32_t fnv1a_hash(const char* s) {
@@ -1332,16 +1331,19 @@ static void joss_map_rehash(JossMap* m, int32_t new_slot_cap) {
     if (new_slot_cap < 16) new_slot_cap = 16;
     if (m->entries == m->inline_entries) {
         int32_t ncap = 16;
-        JossMapEntry* heap_e = (JossMapEntry*)malloc((size_t)ncap * sizeof(JossMapEntry));
+        JossMapEntry* heap_e = joss_req_is_active()
+            ? (JossMapEntry*)joss_req_alloc_zeroed((size_t)ncap * sizeof(JossMapEntry))
+            : (JossMapEntry*)joss_raw_allocate((size_t)ncap * sizeof(JossMapEntry), false);
         if (!heap_e) joss_panic("out of memory promoting map entries");
-        joss_req_track_ptr(heap_e);
         if (m->entry_len > 0) {
             memcpy(heap_e, m->inline_entries, (size_t)m->entry_len * sizeof(JossMapEntry));
         }
         m->entries = heap_e;
         m->entry_cap = ncap;
     }
-    int32_t* new_slots = (int32_t*)malloc((size_t)new_slot_cap * sizeof(int32_t));
+    int32_t* new_slots = joss_req_is_active()
+        ? (int32_t*)joss_req_alloc((size_t)new_slot_cap * sizeof(int32_t))
+        : (int32_t*)joss_raw_allocate((size_t)new_slot_cap * sizeof(int32_t), false);
     if (!new_slots) joss_panic("out of memory rehashing map");
     for (int32_t i = 0; i < new_slot_cap; i++) new_slots[i] = -1;
 
@@ -1361,10 +1363,8 @@ static void joss_map_rehash(JossMap* m, int32_t new_slot_cap) {
         live++;
     }
     if (m->slots) {
-        joss_req_untrack_ptr(m->slots);
-        free(m->slots);
+        if (!joss_req_is_active()) joss_raw_release(m->slots);
     }
-    joss_req_track_ptr(new_slots);
     m->slots = new_slots;
     m->slot_cap = new_slot_cap;
     m->entry_len = live;
@@ -1425,10 +1425,16 @@ static inline void joss_map_set_internal(JossMap* m, const char* key, int64_t va
             uint32_t insert_pos = (first_tomb >= 0) ? (uint32_t)first_tomb : pos;
             if (m->entry_len >= m->entry_cap) {
                 int32_t ncap = m->entry_cap * 2;
-                uintptr_t old_addr = (uintptr_t)m->entries;
-                JossMapEntry* ne = (JossMapEntry*)realloc(m->entries, (size_t)ncap * sizeof(JossMapEntry));
+                JossMapEntry* ne;
+                if (joss_req_is_active()) {
+                    ne = (JossMapEntry*)joss_req_alloc_zeroed((size_t)ncap * sizeof(JossMapEntry));
+                    if (ne && m->entries && m->entry_len > 0) {
+                        memcpy(ne, m->entries, (size_t)m->entry_len * sizeof(JossMapEntry));
+                    }
+                } else {
+                    ne = (JossMapEntry*)joss_raw_resize(m->entries, (size_t)m->entry_cap * sizeof(JossMapEntry), (size_t)ncap * sizeof(JossMapEntry));
+                }
                 if (!ne) joss_panic("out of memory growing map entries");
-                joss_req_retrack_addr(old_addr, ne);
                 m->entries = ne;
                 m->entry_cap = ncap;
             }
@@ -1542,7 +1548,7 @@ void joss_map_delete_i64(void* mp, const char* key) {
         for (int32_t i = 0; i < m->entry_len; i++) {
             JossMapEntry* e = &m->entries[i];
             if (!e->deleted && (e->key == key || strcmp(e->key, key) == 0)) {
-                if (e->key_owned) free(e->key);
+                if (e->key_owned) joss_raw_release(e->key);
                 e->key = NULL;
                 e->deleted = 1;
                 m->count--;
@@ -1561,7 +1567,7 @@ void joss_map_delete_i64(void* mp, const char* key) {
         if (idx >= 0) {
             JossMapEntry* e = &m->entries[idx];
             if (e->key == key || (e->hash == h && strcmp(e->key, key) == 0)) {
-                if (e->key_owned) free(e->key);
+                if (e->key_owned) joss_raw_release(e->key);
                 e->key = NULL;
                 e->deleted = 1;
                 m->slots[pos] = -2;
@@ -1590,16 +1596,6 @@ typedef struct JossNominalObj {
 static _Atomic(uintptr_t) g_joss_nom_min = UINTPTR_MAX;
 static _Atomic(uintptr_t) g_joss_nom_max = 0;
 
-#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-static _Thread_local uint8_t* g_tls_nom_slab = NULL;
-static _Thread_local size_t   g_tls_nom_used = 0;
-static _Thread_local size_t   g_tls_nom_cap  = 0;
-#else
-static __thread uint8_t* g_tls_nom_slab = NULL;
-static __thread size_t   g_tls_nom_used = 0;
-static __thread size_t   g_tls_nom_cap  = 0;
-#endif
-
 static inline JossNominalObj* joss_nom_alloc_raw(size_t bytes) {
     size_t aligned = (bytes + 7U) & ~((size_t)7U);
     if (__builtin_expect(joss_req_is_active(), 0)) {
@@ -1613,24 +1609,9 @@ static inline JossNominalObj* joss_nom_alloc_raw(size_t bytes) {
         joss_atomic_update_bounds(&g_joss_nom_min, &g_joss_nom_max, (uintptr_t)o);
         return o;
     }
-    if (__builtin_expect(aligned > 4096, 0)) {
-        JossNominalObj* o = (JossNominalObj*)calloc(1, aligned);
-        if (!o) joss_panic("out of memory allocating nominal object");
-        joss_atomic_update_bounds(&g_joss_nom_min, &g_joss_nom_max, (uintptr_t)o);
-        return o;
-    }
-    if (__builtin_expect(g_tls_nom_used + aligned > g_tls_nom_cap, 0)) {
-        size_t cap = 262144; /* 256 KB per TLS slab */
-        uint8_t* slab = (uint8_t*)calloc(1, cap);
-        if (!slab) joss_panic("out of memory allocating nominal object slab");
-        joss_atomic_update_bounds(&g_joss_nom_min, &g_joss_nom_max, (uintptr_t)slab);
-        joss_atomic_update_bounds(&g_joss_nom_min, &g_joss_nom_max, (uintptr_t)(slab + cap - 8));
-        g_tls_nom_slab = slab;
-        g_tls_nom_used = 0;
-        g_tls_nom_cap = cap;
-    }
-    JossNominalObj* o = (JossNominalObj*)(g_tls_nom_slab + g_tls_nom_used);
-    g_tls_nom_used += aligned;
+    JossNominalObj* o = (JossNominalObj*)joss_req_alloc_zeroed(aligned);
+    if (!o) joss_panic("out of memory allocating nominal object");
+    joss_atomic_update_bounds(&g_joss_nom_min, &g_joss_nom_max, (uintptr_t)o);
     return o;
 }
 
@@ -1789,6 +1770,11 @@ int64_t joss_min(int64_t a, int64_t b) {
 
 int64_t joss_max(int64_t a, int64_t b) {
     return a > b ? a : b;
+}
+
+int64_t joss___joss_binary_length(int64_t val) {
+    size_t len = 0;
+    return joss_bytes_unwrap((const void*)(uintptr_t)val, &len) ? (int64_t)len : -1;
 }
 
 int64_t joss_strlen(const char* s) {
@@ -2131,75 +2117,82 @@ static size_t        g_gc_total_freed   = 0;
 static size_t        g_gc_collections   = 0;
 static size_t        g_gc_threshold     = JOSS_GC_DEFAULT_THRESHOLD;
 
-static void***       g_gc_roots         = NULL;
-static size_t        g_gc_root_count    = 0;
-static size_t        g_gc_root_cap      = 0;
-static atomic_flag   g_gc_roots_lock    = ATOMIC_FLAG_INIT;
+static void**      g_gc_root_storage[JOSS_GC_MAX_ROOTS];
+static void***     g_gc_roots      = g_gc_root_storage;
+static size_t      g_gc_root_count = 0;
+static atomic_flag g_gc_roots_lock = ATOMIC_FLAG_INIT;
 
-/* Open-addressing hash table mapping payload pointer -> JossGCHeader* */
-static JossGCHeader** g_gc_ptr_table    = NULL;
-static size_t         g_gc_ptr_cap      = 0;
-static size_t         g_gc_ptr_used     = 0;
+typedef int64_t (*JossGCThresholdPolicy)(int64_t);
+typedef int64_t (*JossGCManagePolicy)(int64_t, int64_t, int64_t);
+typedef int64_t (*JossGCSweepPolicy)(int64_t, int64_t, int64_t, int64_t);
+typedef int64_t (*JossGCTracePolicy)(int64_t);
+typedef int64_t (*JossGCAllocPolicy)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
+typedef int64_t (*JossGCCollectPolicy)(int64_t, int64_t, int64_t, int64_t, int64_t);
+typedef int64_t (*JossGCMarkPolicy)(int64_t, int64_t);
+typedef int64_t (*JossGCScanPolicy)(int64_t, int64_t, int64_t);
+typedef int64_t (*JossGCRootsPolicy)(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t);
+static JossGCThresholdPolicy g_gc_threshold_policy = NULL;
+static JossGCManagePolicy g_gc_manage_policy = NULL;
+static JossGCSweepPolicy g_gc_sweep_policy = NULL;
+static JossGCTracePolicy g_gc_trace_policy = NULL;
+static JossGCAllocPolicy g_gc_alloc_policy = NULL;
+static JossGCCollectPolicy g_gc_collect_policy = NULL;
+static JossGCMarkPolicy g_gc_mark_policy = NULL;
+static JossGCScanPolicy g_gc_scan_policy = NULL;
+static JossGCRootsPolicy g_gc_roots_policy = NULL;
 
-static inline size_t gc_ptr_hash(uintptr_t p, size_t mask) {
-    uint64_t x = (uint64_t)(p >> 3) * 11400714819323198485ULL;
-    return (size_t)(x ^ (x >> 32)) & mask;
+void joss_gc_set_policy(JossGCThresholdPolicy policy) {
+    g_gc_threshold_policy = policy;
 }
 
-static void gc_ptr_table_rebuild(size_t new_cap) {
-    if (new_cap < 1024) new_cap = 1024;
-    JossGCHeader** tbl = (JossGCHeader**)calloc(new_cap, sizeof(JossGCHeader*));
-    if (!tbl) return;
-    size_t mask = new_cap - 1;
-    size_t used = 0;
-    for (JossGCHeader* h = g_gc_head; h != NULL; h = h->next) {
-        uintptr_t payload = (uintptr_t)(h + 1);
-        size_t pos = gc_ptr_hash(payload, mask);
-        while (tbl[pos] != NULL) {
-            pos = (pos + 1U) & mask;
-        }
-        tbl[pos] = h;
-        used++;
-    }
-    free(g_gc_ptr_table);
-    g_gc_ptr_table = tbl;
-    g_gc_ptr_cap   = new_cap;
-    g_gc_ptr_used  = used;
+void joss_gc_set_manage_policy(JossGCManagePolicy policy) {
+    g_gc_manage_policy = policy;
 }
 
-static void gc_ptr_table_insert(JossGCHeader* h) {
-    if (!g_gc_ptr_table || (g_gc_ptr_used + 1) * 10 >= g_gc_ptr_cap * 6) {
-        size_t next_cap = g_gc_ptr_cap ? g_gc_ptr_cap * 2 : 2048;
-        while (next_cap < g_gc_objects_live * 2) next_cap *= 2;
-        gc_ptr_table_rebuild(next_cap);
-        return; /* rebuild already inserted g_gc_head including h */
-    }
-    size_t mask = g_gc_ptr_cap - 1;
-    uintptr_t payload = (uintptr_t)(h + 1);
-    size_t pos = gc_ptr_hash(payload, mask);
-    while (g_gc_ptr_table[pos] != NULL) {
-        pos = (pos + 1U) & mask;
-    }
-    g_gc_ptr_table[pos] = h;
-    g_gc_ptr_used++;
+void joss_gc_set_sweep_policy(JossGCSweepPolicy policy) {
+    g_gc_sweep_policy = policy;
 }
 
-static inline JossGCHeader* gc_find_header(uintptr_t ptr) {
-    if (!g_gc_ptr_table || ptr < JOSS_MIN_PTR_ADDR || (ptr & 7U) != 0) {
-        return NULL;
+void joss_gc_set_trace_policy(JossGCTracePolicy policy) {
+    g_gc_trace_policy = policy;
+}
+
+void joss_gc_set_alloc_policy(JossGCAllocPolicy policy) {
+    g_gc_alloc_policy = policy;
+}
+
+void joss_gc_set_collect_policy(JossGCCollectPolicy policy) {
+    g_gc_collect_policy = policy;
+}
+
+void joss_gc_set_mark_policy(JossGCMarkPolicy policy) {
+    g_gc_mark_policy = policy;
+}
+
+void joss_gc_set_scan_policy(JossGCScanPolicy policy) {
+    g_gc_scan_policy = policy;
+}
+
+void joss_gc_set_roots_policy(JossGCRootsPolicy policy) {
+    g_gc_roots_policy = policy;
+}
+
+static bool joss_gc_should_collect_now(void) {
+    if (g_gc_collect_policy) {
+        return g_gc_collect_policy((int64_t)g_gc_bytes_live, (int64_t)g_gc_threshold,
+                                   g_gc_in_collect ? 1 : 0, g_gc_multithreaded ? 1 : 0,
+                                   (int64_t)(uintptr_t)g_gc_stack_bottom) != 0;
     }
-    size_t mask = g_gc_ptr_cap - 1;
-    size_t pos = gc_ptr_hash(ptr, mask);
-    for (;;) {
-        JossGCHeader* h = g_gc_ptr_table[pos];
-        if (!h) return NULL;
-        if ((uintptr_t)(h + 1) == ptr) return h;
-        pos = (pos + 1U) & mask;
-    }
+    return false;
 }
 
 static bool joss_gc_should_manage(void) {
-    return g_gc_stack_bottom != NULL && !g_gc_multithreaded && !g_gc_in_collect;
+    if (g_gc_manage_policy) {
+        return g_gc_manage_policy((int64_t)(uintptr_t)g_gc_stack_bottom,
+                                  g_gc_multithreaded ? 1 : 0,
+                                  g_gc_in_collect ? 1 : 0) != 0;
+    }
+    return false;
 }
 
 void joss_gc_init(void* stack_bottom) {
@@ -2222,17 +2215,6 @@ void joss_gc_add_root(void** root_slot) {
             atomic_flag_clear_explicit(&g_gc_roots_lock, memory_order_release);
             return;
         }
-    }
-    if (g_gc_root_count >= g_gc_root_cap) {
-        size_t ncap = g_gc_root_cap ? g_gc_root_cap * 2 : 16;
-        if (ncap > JOSS_GC_MAX_ROOTS) ncap = JOSS_GC_MAX_ROOTS;
-        void*** next = (void***)realloc(g_gc_roots, ncap * sizeof(void**));
-        if (!next) {
-            atomic_flag_clear_explicit(&g_gc_roots_lock, memory_order_release);
-            return;
-        }
-        g_gc_roots = next;
-        g_gc_root_cap = ncap;
     }
     g_gc_roots[g_gc_root_count++] = root_slot;
     atomic_flag_clear_explicit(&g_gc_roots_lock, memory_order_release);
@@ -2257,161 +2239,30 @@ void joss_gc_stats(JossGCStats* out) {
     out->threshold_bytes = g_gc_threshold;
 }
 
-typedef struct {
-    JossGCHeader** items;
-    size_t         len;
-    size_t         cap;
-} JossGCWorklist;
-
-static void gc_worklist_push(JossGCWorklist* wl, JossGCHeader* h) {
-    if (!h || h->marked) return;
-    h->marked = 1;
-    if (wl->len >= wl->cap) {
-        size_t ncap = wl->cap ? wl->cap * 2 : 256;
-        JossGCHeader** next = (JossGCHeader**)realloc(wl->items, ncap * sizeof(JossGCHeader*));
-        if (!next) return;
-        wl->items = next;
-        wl->cap = ncap;
-    }
-    wl->items[wl->len++] = h;
-}
-
-static inline void gc_mark_word(JossGCWorklist* wl, uintptr_t word) {
-    JossGCHeader* h = gc_find_header(word);
-    if (h && !h->marked) {
-        gc_worklist_push(wl, h);
-    }
-}
-
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((no_sanitize("address")))
 #endif
-static void gc_scan_range(JossGCWorklist* wl, const void* start, const void* end) {
-    uintptr_t a = (uintptr_t)start;
-    uintptr_t b = (uintptr_t)end;
-    if (a > b) {
-        uintptr_t tmp = a;
-        a = b;
-        b = tmp;
-    }
-    /* Defensive guard: never scan across disjoint/unmapped address regions (>16 MB) */
-    if (b - a > (16U * 1024U * 1024U)) {
-        return;
-    }
-    a = (a + 7U) & ~((uintptr_t)7U);
-    b &= ~((uintptr_t)7U);
-    for (uintptr_t p = a; p + sizeof(uintptr_t) <= b; p += sizeof(uintptr_t)) {
-        /* Direct aligned volatile load avoids ASan's __asan_memcpy interceptor
-         * tripping on stack redzones inside this no_sanitize("address") scanner. */
-        uintptr_t word = *(const volatile uintptr_t*)p;
-        gc_mark_word(wl, word);
-    }
-}
-
-static void gc_trace_children(JossGCWorklist* wl) {
-    while (wl->len > 0) {
-        JossGCHeader* h = wl->items[--wl->len];
-        void* payload = (void*)(h + 1);
-        switch (h->kind) {
-            case JOSS_GC_ARRAY: {
-                const JossArray* arr = (const JossArray*)payload;
-                if (arr->items && arr->len > 0) {
-                    for (int64_t i = 0; i < arr->len; i++) {
-                        gc_mark_word(wl, (uintptr_t)(uint64_t)arr->items[i]);
-                    }
-                }
-                break;
-            }
-            case JOSS_GC_MAP: {
-                const JossMap* m = (const JossMap*)payload;
-                if (m->entries && m->entry_len > 0) {
-                    for (int32_t i = 0; i < m->entry_len; i++) {
-                        if (!m->entries[i].deleted) {
-                            if (m->entries[i].key) {
-                                gc_mark_word(wl, (uintptr_t)m->entries[i].key);
-                            }
-                            gc_mark_word(wl, (uintptr_t)(uint64_t)m->entries[i].val);
-                        }
-                    }
-                }
-                break;
-            }
-            case JOSS_GC_NOMINAL: {
-                const JossNominalObj* o = (const JossNominalObj*)payload;
-                if (o->overflow_map) {
-                    gc_mark_word(wl, (uintptr_t)o->overflow_map);
-                }
-                for (int64_t i = 0; i < o->num_fields; i++) {
-                    gc_mark_word(wl, (uintptr_t)(uint64_t)o->fields[i]);
-                }
-                break;
-            }
-            case JOSS_GC_BOX: {
-                const JossBoxedValue* b = (const JossBoxedValue*)payload;
-                gc_mark_word(wl, (uintptr_t)b->payload);
-                break;
-            }
-            case JOSS_GC_STRUCT: {
-                size_t payload_bytes = h->size > sizeof(JossGCHeader) ? (h->size - sizeof(JossGCHeader)) : 0;
-                const uint8_t* base = (const uint8_t*)payload;
-                for (size_t off = 0; off + sizeof(uintptr_t) <= payload_bytes; off += sizeof(uintptr_t)) {
-                    uintptr_t word = 0;
-                    memcpy(&word, base + off, sizeof(uintptr_t));
-                    gc_mark_word(wl, word);
-                }
-                break;
-            }
-            default:
-                break;
-        }
-    }
-}
-
-static void gc_free_object(JossGCHeader* h) {
-    void* payload = (void*)(h + 1);
-    switch (h->kind) {
-        case JOSS_GC_ARRAY: {
-            JossArray* arr = (JossArray*)payload;
-            free(arr->items);
-            arr->items = NULL;
-            break;
-        }
-        case JOSS_GC_MAP: {
-            JossMap* m = (JossMap*)payload;
-            if (m->entries) {
-                for (int32_t i = 0; i < m->entry_len; i++) {
-                    if (!m->entries[i].deleted && m->entries[i].key_owned && m->entries[i].key) {
-                        free(m->entries[i].key);
-                    }
-                }
-                if (m->entries != m->inline_entries) {
-                    free(m->entries);
-                }
-            }
-            free(m->slots);
-            break;
-        }
-        default:
-            break;
-    }
-    free(h);
+static void gc_scan_range(const void* start, const void* end) {
+    (void)g_gc_scan_policy((int64_t)(uintptr_t)g_gc_head,
+                           (int64_t)(uintptr_t)start,
+                           (int64_t)(uintptr_t)end);
 }
 
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noinline))
 #endif
 size_t joss_gc_collect(void) {
-    if (!g_gc_stack_bottom || g_gc_multithreaded || g_gc_in_collect || !g_gc_head) {
+    if (!g_gc_stack_bottom || g_gc_multithreaded || g_gc_in_collect || !g_gc_head ||
+        !g_gc_scan_policy || !g_gc_roots_policy || !g_gc_trace_policy ||
+        !g_gc_sweep_policy || !g_gc_threshold_policy) {
         return 0;
     }
     g_gc_in_collect = true;
 
-    JossGCWorklist wl = { NULL, 0, 0 };
-
     /* 1. Spill callee-saved CPU registers to stack via portable setjmp */
     jmp_buf regs;
     (void)setjmp(regs);
-    gc_scan_range(&wl, &regs, (const uint8_t*)&regs + sizeof(regs));
+    gc_scan_range(&regs, (const uint8_t*)&regs + sizeof(regs));
 
     /* 2. Conservatively scan C stack from current frame to stack bottom */
 #if defined(__GNUC__) || defined(__clang__)
@@ -2420,99 +2271,54 @@ size_t joss_gc_collect(void) {
     volatile uintptr_t stack_top_marker = 0;
     const void* stack_top = (const void*)&stack_top_marker;
 #endif
-    gc_scan_range(&wl, stack_top, g_gc_stack_bottom);
+    gc_scan_range(stack_top, g_gc_stack_bottom);
 
-    /* 3. Scan explicitly registered global roots */
-    for (size_t i = 0; i < g_gc_root_count; i++) {
-        if (g_gc_roots[i]) {
-            uintptr_t word = 0;
-            memcpy(&word, g_gc_roots[i], sizeof(uintptr_t));
-            gc_mark_word(&wl, word);
-        }
-    }
+    /* 3-4. Root registry and closure layout traversal live in Joss. */
+    (void)g_gc_roots_policy((int64_t)(uintptr_t)g_gc_head,
+                            (int64_t)(uintptr_t)g_gc_roots,
+                            (int64_t)g_gc_root_count,
+                            (int64_t)(uintptr_t)g_tls_closure_envs,
+                            (int64_t)g_tls_closure_env_count,
+                            (int64_t)(uintptr_t)g_global_closure_envs,
+                            (int64_t)g_global_closure_env_count);
 
-    /* 4. Scan closure environments as roots */
-    for (int i = 0; i < g_tls_closure_env_count; i++) {
-        if (g_tls_closure_envs[i].env_map) {
-            gc_mark_word(&wl, (uintptr_t)g_tls_closure_envs[i].env_map);
-        }
-    }
-    for (int i = 0; i < g_global_closure_env_count; i++) {
-        if (g_global_closure_envs[i].env_map) {
-            gc_mark_word(&wl, (uintptr_t)g_global_closure_envs[i].env_map);
-        }
-    }
+    /* 5. Transitive mark phase: object graph semantics live in Joss. */
+    (void)g_gc_trace_policy((int64_t)(uintptr_t)g_gc_head);
 
-    /* 5. Transitive mark phase */
-    gc_trace_children(&wl);
-    free(wl.items);
-
-    /* 6. Sweep phase */
-    size_t freed_count = 0;
-    JossGCHeader** pp = &g_gc_head;
-    while (*pp != NULL) {
-        JossGCHeader* cur = *pp;
-        if (cur->marked) {
-            cur->marked = 0;
-            pp = &cur->next;
-        } else {
-            *pp = cur->next;
-            g_gc_objects_live--;
-            if (g_gc_bytes_live >= cur->size) {
-                g_gc_bytes_live -= cur->size;
-            } else {
-                g_gc_bytes_live = 0;
-            }
-            g_gc_total_freed++;
-            freed_count++;
-            gc_free_object(cur);
-        }
-    }
-
-    if (freed_count > 0) {
-        size_t target_cap = 2048;
-        while (target_cap < g_gc_objects_live * 2) target_cap *= 2;
-        gc_ptr_table_rebuild(target_cap);
-    }
+    /* 6. Sweep phase: compiled programs delegate ownership/accounting to Joss. */
+    int64_t swept = g_gc_sweep_policy((int64_t)(uintptr_t)&g_gc_head,
+                                      (int64_t)(uintptr_t)&g_gc_objects_live,
+                                      (int64_t)(uintptr_t)&g_gc_bytes_live,
+                                      (int64_t)(uintptr_t)&g_gc_total_freed);
+    size_t freed_count = swept > 0 ? (size_t)swept : 0;
 
     g_gc_collections++;
-    size_t next_threshold = g_gc_bytes_live * 2;
-    if (next_threshold < JOSS_GC_DEFAULT_THRESHOLD) {
-        next_threshold = JOSS_GC_DEFAULT_THRESHOLD;
-    }
-    g_gc_threshold = next_threshold;
+    int64_t live = g_gc_bytes_live > INT64_MAX ? INT64_MAX : (int64_t)g_gc_bytes_live;
+    g_gc_threshold = (size_t)g_gc_threshold_policy(live);
     g_gc_in_collect = false;
     return freed_count;
 }
 
 static void* joss_gc_alloc(uint32_t kind, size_t size) {
-    if (g_gc_bytes_live >= g_gc_threshold && !g_gc_in_collect && !g_gc_multithreaded && g_gc_stack_bottom) {
+    if (joss_gc_should_collect_now()) {
         (void)joss_gc_collect();
     }
-    size_t total = sizeof(JossGCHeader) + size;
-    JossGCHeader* h = (kind == JOSS_GC_RAW)
-        ? (JossGCHeader*)malloc(total)
-        : (JossGCHeader*)calloc(1, total);
-    if (!h) {
-        /* Last-resort collection on OOM */
-        if (!g_gc_in_collect && !g_gc_multithreaded && g_gc_stack_bottom) {
-            (void)joss_gc_collect();
-            h = (kind == JOSS_GC_RAW)
-                ? (JossGCHeader*)malloc(total)
-                : (JossGCHeader*)calloc(1, total);
-        }
-        if (!h) joss_panic("out of memory in Joss Mini GC");
+    if (!g_gc_alloc_policy) joss_panic("Joss Mini GC policy is not registered");
+    int64_t payload = g_gc_alloc_policy((int64_t)kind, (int64_t)(size ? size : 1),
+                                        (int64_t)(uintptr_t)&g_gc_head,
+                                        (int64_t)(uintptr_t)&g_gc_objects_live,
+                                        (int64_t)(uintptr_t)&g_gc_bytes_live,
+                                        (int64_t)(uintptr_t)&g_gc_total_allocs);
+    if (payload == 0 && !g_gc_in_collect && !g_gc_multithreaded && g_gc_stack_bottom) {
+        (void)joss_gc_collect();
+        payload = g_gc_alloc_policy((int64_t)kind, (int64_t)(size ? size : 1),
+                                    (int64_t)(uintptr_t)&g_gc_head,
+                                    (int64_t)(uintptr_t)&g_gc_objects_live,
+                                    (int64_t)(uintptr_t)&g_gc_bytes_live,
+                                    (int64_t)(uintptr_t)&g_gc_total_allocs);
     }
-    h->next   = g_gc_head;
-    h->size   = total;
-    h->kind   = kind;
-    h->marked = 0;
-    g_gc_head = h;
-    g_gc_objects_live++;
-    g_gc_bytes_live += total;
-    g_gc_total_allocs++;
-    gc_ptr_table_insert(h);
-    return (void*)(h + 1);
+    if (payload == 0) joss_panic("out of memory in Joss Mini GC");
+    return (void*)(uintptr_t)payload;
 }
 
 #include "joss_memory_rt.inc"
