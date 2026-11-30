@@ -4,7 +4,6 @@
 //! binaries with zero DLLs, zero garbage-collector overhead, and compile-time
 //! memory & thread safety guaranteed by Rust's borrow checker.
 
-pub mod arena;
 pub mod builtins_rt;
 pub mod collections;
 pub mod concurrency;
@@ -14,7 +13,6 @@ pub mod db_rt;
 pub mod gui_bridge;
 pub mod http_server;
 pub mod jwt_totp;
-pub mod memory;
 pub mod multipart;
 pub mod net_tcp;
 pub mod ratelimit;

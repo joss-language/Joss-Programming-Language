@@ -54,15 +54,8 @@ static void joss_tune_os_allocator(void) {
 }
 #endif
 
-#if defined(JOSS_HAS_RUST_RT)
-extern int64_t joss_rs_memory_rss(void);
-extern int64_t joss_rs_memory_trim(void);
-#endif
-
 static void joss_os_trim_heap(void) {
-#if defined(JOSS_HAS_RUST_RT)
-    (void)joss_rs_memory_trim();
-#elif defined(__GLIBC__)
+#if defined(__GLIBC__)
     (void)malloc_trim(0);
 #elif defined(__APPLE__)
     malloc_zone_pressure_relief(NULL, 0);
@@ -525,54 +518,11 @@ void joss_owned_scope_set_policy(JossOwnedScopeCreatePolicy create_policy,
     g_joss_owned_scope_destroy_policy = destroy_policy;
 }
 
-#if defined(JOSS_HAS_RUST_RT)
-extern void*  joss_rs_arena_new(size_t default_cap);
-extern void*  joss_rs_arena_alloc(void* arena, size_t size);
-extern void   joss_rs_arena_reset(void* arena);
-extern size_t joss_rs_arena_bytes_used(const void* arena);
-extern void   joss_rs_arena_destroy(void* arena);
-
 JossArena* joss_arena_create(size_t initial_cap) {
     if (g_joss_arena_create_policy) {
         return (JossArena*)(uintptr_t)g_joss_arena_create_policy((int64_t)initial_cap);
     }
-    if (initial_cap < 4096) initial_cap = 4096;
-    JossArena* a = (JossArena*)joss_rs_arena_new(initial_cap);
-    if (!a) joss_panic("out of memory creating Rust arena");
-    return a;
-}
-
-void* joss_arena_alloc(JossArena* arena, size_t size) {
-    if (g_joss_arena_alloc_policy) {
-        return (void*)(uintptr_t)g_joss_arena_alloc_policy((int64_t)(uintptr_t)arena, (int64_t)size);
-    }
-    if (!arena) joss_panic("null arena");
-    void* ptr = joss_rs_arena_alloc(arena, size ? size : 8U);
-    if (!ptr) joss_panic("out of memory in Rust arena");
-    return ptr;
-}
-
-void joss_arena_reset(JossArena* arena) {
-    if (g_joss_arena_reset_policy) {
-        (void)g_joss_arena_reset_policy((int64_t)(uintptr_t)arena);
-        return;
-    }
-    if (arena) joss_rs_arena_reset(arena);
-}
-
-void joss_arena_destroy(JossArena* arena) {
-    if (g_joss_arena_destroy_policy) {
-        g_joss_arena_destroy_policy((int64_t)(uintptr_t)arena);
-        return;
-    }
-    if (arena) joss_rs_arena_destroy(arena);
-}
-#else
-JossArena* joss_arena_create(size_t initial_cap) {
-    if (g_joss_arena_create_policy) {
-        return (JossArena*)(uintptr_t)g_joss_arena_create_policy((int64_t)initial_cap);
-    }
-    joss_panic("arena requires the Pure Joss policy or Rust runtime");
+    joss_panic("arena requires the Pure Joss policy");
     return NULL;
 }
 
@@ -582,7 +532,7 @@ void* joss_arena_alloc(JossArena* arena, size_t size) {
     }
     (void)arena;
     (void)size;
-    joss_panic("arena allocation requires the Pure Joss policy or Rust runtime");
+    joss_panic("arena allocation requires the Pure Joss policy");
     return NULL;
 }
 
@@ -591,7 +541,7 @@ void joss_arena_reset(JossArena* arena) {
         (void)g_joss_arena_reset_policy((int64_t)(uintptr_t)arena);
         return;
     }
-    if (arena) joss_panic("arena reset requires the Pure Joss policy or Rust runtime");
+    if (arena) joss_panic("arena reset requires the Pure Joss policy");
 }
 
 void joss_arena_destroy(JossArena* arena) {
@@ -599,9 +549,8 @@ void joss_arena_destroy(JossArena* arena) {
         g_joss_arena_destroy_policy((int64_t)(uintptr_t)arena);
         return;
     }
-    if (arena) joss_panic("arena destroy requires the Pure Joss policy or Rust runtime");
+    if (arena) joss_panic("arena destroy requires the Pure Joss policy");
 }
-#endif /* JOSS_HAS_RUST_RT */
 
 size_t joss_arena_bytes_used(const JossArena* arena) {
     if (!arena) return 0;
@@ -609,11 +558,7 @@ size_t joss_arena_bytes_used(const JossArena* arena) {
         int64_t used = g_joss_arena_used_policy((int64_t)(uintptr_t)arena);
         return used > 0 ? (size_t)used : 0;
     }
-#if defined(JOSS_HAS_RUST_RT)
-    return joss_rs_arena_bytes_used(arena);
-#else
     return 0;
-#endif
 }
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
@@ -2370,11 +2315,7 @@ static void* joss_gc_alloc(uint32_t kind, size_t size) {
 }
 
 int64_t joss_memory_rss_raw(void) {
-#if defined(JOSS_HAS_RUST_RT)
-    return joss_rs_memory_rss();
-#else
     return 0;
-#endif
 }
 
 int64_t joss_memory_arena_used_raw(void) {
@@ -2400,11 +2341,7 @@ int64_t joss_memory_gc_collect_raw(void) {
 }
 
 int64_t joss_memory_trim_raw(void) {
-#if defined(JOSS_HAS_RUST_RT)
-    return joss_rs_memory_trim();
-#else
     return 0;
-#endif
 }
 
 /* Temporary layout reader. The size policy is exposed through the Joss owner;
