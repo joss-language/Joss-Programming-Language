@@ -20,6 +20,7 @@ func TestStdlib_LoadsCanonicalUnits(t *testing.T) {
 
 	foundGranDB := false
 	foundMemMap := false
+	foundMemArr := false
 	for _, u := range units {
 		if u.Path == "<std/database/grandb.joss>" {
 			foundGranDB = true
@@ -33,6 +34,12 @@ func TestStdlib_LoadsCanonicalUnits(t *testing.T) {
 				t.Fatalf("El programa parseado de <std/mem/map.joss> está vacío")
 			}
 		}
+		if u.Path == "<std/mem/array.joss>" {
+			foundMemArr = true
+			if u.Program == nil || len(u.Program.Statements) == 0 {
+				t.Fatalf("El programa parseado de <std/mem/array.joss> está vacío")
+			}
+		}
 	}
 
 	if !foundGranDB {
@@ -40,6 +47,9 @@ func TestStdlib_LoadsCanonicalUnits(t *testing.T) {
 	}
 	if !foundMemMap {
 		t.Fatalf("No se encontró la unidad <std/mem/map.joss> en la biblioteca estándar")
+	}
+	if !foundMemArr {
+		t.Fatalf("No se encontró la unidad <std/mem/array.joss> en la biblioteca estándar")
 	}
 }
 

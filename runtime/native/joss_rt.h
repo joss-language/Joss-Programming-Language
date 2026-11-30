@@ -186,6 +186,20 @@ void joss_map_set_policy(JossMapCreatePolicy create_policy,
                          JossMapGetPolicy get_policy,
                          JossMapDeletePolicy delete_policy,
                          JossMapLenPolicy len_policy);
+
+typedef int64_t (*JossArrayCreatePolicy)(int64_t);
+typedef void    (*JossArrayPushPolicy)(int64_t, int64_t);
+typedef int64_t (*JossArrayGetPolicy)(int64_t, int64_t);
+typedef void    (*JossArraySetPolicy)(int64_t, int64_t, int64_t);
+typedef int64_t (*JossArrayLenPolicy)(int64_t);
+typedef int64_t (*JossArrayPopPolicy)(int64_t);
+
+void joss_array_set_policy(JossArrayCreatePolicy create_policy,
+                          JossArrayPushPolicy push_policy,
+                          JossArrayGetPolicy get_policy,
+                          JossArraySetPolicy set_policy,
+                          JossArrayLenPolicy len_policy,
+                          JossArrayPopPolicy pop_policy);
 JossStringBuilder* joss_sb_new(void);
 void               joss_sb_append(JossStringBuilder* sb, const char* s);
 void               joss_sb_append_i64(JossStringBuilder* sb, int64_t v);

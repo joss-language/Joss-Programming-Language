@@ -1100,7 +1100,31 @@ typedef struct {
     int64_t* items;
 } JossArray;
 
+static JossArrayCreatePolicy g_joss_array_create_policy = NULL;
+static JossArrayPushPolicy   g_joss_array_push_policy = NULL;
+static JossArrayGetPolicy    g_joss_array_get_policy = NULL;
+static JossArraySetPolicy    g_joss_array_set_policy = NULL;
+static JossArrayLenPolicy    g_joss_array_len_policy = NULL;
+static JossArrayPopPolicy    g_joss_array_pop_policy = NULL;
+
+void joss_array_set_policy(JossArrayCreatePolicy create_policy,
+                          JossArrayPushPolicy push_policy,
+                          JossArrayGetPolicy get_policy,
+                          JossArraySetPolicy set_policy,
+                          JossArrayLenPolicy len_policy,
+                          JossArrayPopPolicy pop_policy) {
+    g_joss_array_create_policy = create_policy;
+    g_joss_array_push_policy = push_policy;
+    g_joss_array_get_policy = get_policy;
+    g_joss_array_set_policy = set_policy;
+    g_joss_array_len_policy = len_policy;
+    g_joss_array_pop_policy = pop_policy;
+}
+
 void* joss_arr_new(int64_t initial_cap) {
+    if (g_joss_array_create_policy) {
+        return (void*)(uintptr_t)g_joss_array_create_policy(initial_cap);
+    }
     if (initial_cap < 8) initial_cap = 8;
     JossArray* a;
     if (__builtin_expect(joss_req_is_active(), 0)) {
@@ -1148,6 +1172,10 @@ static const char* unbox_cstr(const char* s) {
 }
 
 void joss_arr_push_i64(void* arr, int64_t val) {
+    if (g_joss_array_push_policy) {
+        g_joss_array_push_policy((int64_t)(uintptr_t)arr, val);
+        return;
+    }
     if (!arr) joss_panic("null array");
     JossArray* a = (JossArray*)arr;
     if (__builtin_expect(a->magic != JOSS_ARR_MAGIC, 0)) {
@@ -1163,6 +1191,9 @@ void joss_arr_push_str(void* arr, const char* val) {
 }
 
 int64_t joss_arr_get_i64(void* arr, int64_t idx) {
+    if (g_joss_array_get_policy) {
+        return g_joss_array_get_policy((int64_t)(uintptr_t)arr, idx);
+    }
     if (!arr) return 0;
     JossArray* a = (JossArray*)arr;
     if (__builtin_expect(a->magic == JOSS_ARR_MAGIC, 1)) {
@@ -1196,6 +1227,10 @@ const char* joss_arr_get_str(void* arr, int64_t idx) {
 }
 
 void joss_arr_set_i64(void* arr, int64_t idx, int64_t val) {
+    if (g_joss_array_set_policy) {
+        g_joss_array_set_policy((int64_t)(uintptr_t)arr, idx, val);
+        return;
+    }
     if (!arr) return;
     JossArray* a = (JossArray*)arr;
     if (__builtin_expect(a->magic == JOSS_ARR_MAGIC, 1)) {
@@ -1231,6 +1266,9 @@ void joss_arr_set_str(void* arr, int64_t idx, const char* val) {
 }
 
 int64_t joss_arr_len(void* arr) {
+    if (g_joss_array_len_policy) {
+        return g_joss_array_len_policy((int64_t)(uintptr_t)arr);
+    }
     arr = unbox_ptr(arr);
     if (!arr) return 0;
     if (joss_is_map_ptr((int64_t)(uintptr_t)arr)) {
@@ -1251,6 +1289,9 @@ void* joss_arr_push_ret(void* arr, int64_t val) {
 }
 
 int64_t joss_array_pop(void* arr) {
+    if (g_joss_array_pop_policy) {
+        return g_joss_array_pop_policy((int64_t)(uintptr_t)arr);
+    }
     arr = unbox_ptr(arr);
     if (!joss_is_arr_ptr((int64_t)(uintptr_t)arr)) return 0;
     JossArray* a = (JossArray*)arr;
