@@ -344,6 +344,7 @@ int64_t joss_ord(const char* s) {
     return (int64_t)(unsigned char)s[0];
 }
 
+/* joss_floor, joss_ceil & joss_round migrated to pure Joss (std/math/math.joss) */
 int64_t joss_floor(int64_t val_bits) {
     double d = joss_i64_to_double_bits(val_bits);
     int64_t i = (int64_t)d;

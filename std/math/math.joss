@@ -59,6 +59,16 @@ public func __joss_host_Math_ceil(float $value): float {
     return($value > $truncatedFloat) ? floatval($truncated + 1) : $truncatedFloat
 }
 
+public func __joss_host_Math_floor(float $value): float {
+    int $truncated = intval($value)
+    float $truncatedFloat = floatval($truncated)
+    return($value < $truncatedFloat) ? floatval($truncated - 1) : $truncatedFloat
+}
+
+public func __joss_host_Math_round(float $value): float {
+    return($value >= 0.0) ? floatval(intval($value + 0.5)) : floatval(intval($value - 0.5))
+}
+
 public func __joss_host_Math_abs(float $value): float {
     return($value < 0.0) ? (0.0 - $value) : $value
 }
