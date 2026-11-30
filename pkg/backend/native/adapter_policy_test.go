@@ -546,6 +546,34 @@ func TestArrayKeyExistsBuiltinEmitsForAMD64AndARM64(t *testing.T) {
 	}
 }
 
+func TestValueKindBuiltinEmitsForAMD64AndARM64(t *testing.T) {
+	program := ir.NewProgram("strict_value_kind")
+	main := ir.NewFunction("main", ir.TypeI64)
+	kind := main.NewTemp(ir.TypeI64, "kind")
+	main.EntryBlock.AddInstruction(&ir.CallBuiltinInst{
+		Dest:      kind,
+		BuiltinID: "__joss_value_kind",
+		Args:      []ir.Value{ir.NewConstBool(false)},
+	})
+	main.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: kind})
+	program.AddFunction(main)
+	if err := ir.NewVerifier().Verify(program); err != nil {
+		t.Fatalf("test IR is invalid: %v", err)
+	}
+
+	for _, target := range []Target{{OS: "windows", Arch: "amd64"}, {OS: "linux", Arch: "arm64"}} {
+		t.Run(target.DashString(), func(t *testing.T) {
+			binary, _, err := SelectCodeEmitter(target, false).Compile(program)
+			if err != nil {
+				t.Fatalf("__joss_value_kind emission failed for %s: %v", target, err)
+			}
+			if len(binary) == 0 {
+				t.Fatalf("__joss_value_kind emitted an empty binary for %s", target)
+			}
+		})
+	}
+}
+
 func TestUnresolvedRuntimeSymbolsFailForBothNativeBackends(t *testing.T) {
 	t.Run("amd64", func(t *testing.T) {
 		b := NewMachineCodeBuilder(Target{OS: "linux", Arch: "amd64"}, false)

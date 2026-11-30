@@ -10,12 +10,14 @@
 extern "C" {
 #endif
 
+typedef void (*JossNullaryCallbackFn)(void);
+
 /* =========================================================================
  * 1. Tagged Dynamic Value Representation (Phase 1)
  * ========================================================================= */
 #define JOSS_BOX_MAGIC 0x8192A3B4ULL
 #if UINTPTR_MAX > 0xFFFFFFFFULL
-#define JOSS_MIN_PTR_ADDR 0x100000ULL
+#define JOSS_MIN_PTR_ADDR 0x100000000ULL
 /* Linux AArch64 user-space virtual addresses span 48 bits (up to 0x0000FFFFFFFFFFFF). */
 #define JOSS_PTR_VA_BITS  48
 #else
@@ -58,6 +60,7 @@ bool            joss_is_boxed_ptr(int64_t val);
 JossBoxedValue* joss_box_i64(int64_t v);
 JossBoxedValue* joss_box_f64(double v);
 JossBoxedValue* joss_box_bool(bool v);
+int64_t         joss_value_kind(int64_t value);
 JossBoxedValue* joss_box_str(const char* s);
 void*           joss_bytes_new(const void* data, size_t len);
 const uint8_t*  joss_bytes_unwrap(const void* val, size_t* out_len);
@@ -90,6 +93,7 @@ size_t     joss_arena_bytes_used(const JossArena* arena);
 
 void       joss_req_arena_begin(void);
 void       joss_req_arena_reset(void);
+void       joss_req_arena_release(void);
 bool       joss_req_arena_pause(void);
 void       joss_req_arena_resume(bool prev_active);
 bool       joss_req_arena_is_active(void);
@@ -132,17 +136,14 @@ void   joss_gc_set_multithreaded(bool enabled);
 size_t joss_gc_collect(void);
 void   joss_gc_stats(JossGCStats* out);
 
-/* Rust-inspired Memory Diagnostics & Watchdog API (Memory::*) */
-int64_t     fn_Memory_rss(void);
-int64_t     fn_Memory_arenaUsed(void);
-void*       fn_Memory_gcStats(void);
-int64_t     fn_Memory_gcCollect(void);
-int64_t     fn_Memory_trim(void);
-int64_t     fn_Memory_sizeOf(int64_t val);
-void*       fn_Memory_snapshot(void);
-void*       fn_Memory_diff(void* before_map);
-const char* fn_Memory_report(void);
-int64_t     fn_Memory_checkGrowth(void* before_map, int64_t max_delta_bytes, const char* label);
+/* Raw observability primitives. Memory::* policy and formatting live in Joss. */
+void        joss_memory_set_watchdog_policy(void (*policy)(void));
+int64_t     joss_memory_rss_raw(void);
+int64_t     joss_memory_arena_used_raw(void);
+int64_t     joss_memory_gc_stat_raw(int64_t index);
+int64_t     joss_memory_gc_collect_raw(void);
+int64_t     joss_memory_trim_raw(void);
+int64_t     joss_memory_size_of_raw(int64_t val);
 
 /* =========================================================================
  * 3. Bounds-Checked ByteSlice / ByteBuffer / StringBuilder
@@ -285,9 +286,6 @@ int64_t     fn_WebSocket_subscribe(const char* channel, int64_t sock_fd);
 int64_t     fn_WebSocket_unsubscribe(const char* channel, int64_t sock_fd);
 int64_t     fn_WebSocket_publish(const char* channel, const char* message);
 int64_t     fn_WebSocket_subscriberCount(const char* channel);
-
-void*       fn_Cron_schedule(const char* expr, void* callback, void (*runner)(int64_t));
-int64_t     fn_Cron_runDue(void);
 
 #ifdef __cplusplus
 }

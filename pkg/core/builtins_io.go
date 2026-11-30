@@ -62,6 +62,8 @@ func (r *Runtime) callBuiltinIO(name string, args []interface{}) (interface{}, b
 			}
 		}
 		return "", true
+	case "__joss_zip_extract":
+		return r.executeZipMethod(nil, "extract", args), true
 
 	case "view":
 		return r.executeViewMethod(nil, "render", args), true

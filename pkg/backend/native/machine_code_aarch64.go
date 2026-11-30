@@ -1658,6 +1658,14 @@ func (b *ARM64Builder) emitNativeByteString() {
 }
 
 func (b *ARM64Builder) emitNativeIntval() {
+	b.defineLabel("fn_boolval")
+	b.emitCmpImm(regX0, 0)
+	b.emitLoadImm64(regX0, 0)
+	b.emitBranchCond(condEQ, ".boolval_done")
+	b.emitLoadImm64(regX0, 1)
+	b.defineLabel(".boolval_done")
+	b.emitRet(regX30)
+
 	// Preserve integer inputs and parse a signed decimal prefix from strings.
 	b.defineLabel("fn_intval")
 	b.emitProlog(48)
@@ -2044,7 +2052,9 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			(sourceType.Kind == ir.TypeKindMixed && i.TargetType.Kind == ir.TypeKindPtr) ||
 			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.IsInteger()) ||
 			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindMixed) ||
-			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindPtr)
+			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindPtr) ||
+			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindString) ||
+			(sourceType.Kind == ir.TypeKindString && i.TargetType.Kind == ir.TypeKindPtr)
 		if !validArrayErase && !validRawPointerCast {
 			return fmt.Errorf("unsupported native cast from %s to %s", i.Val.Type(), i.TargetType)
 		}
@@ -2284,7 +2294,9 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			}
 			return nil
 		}
-		if isExtendedStdlibCallee(i.BuiltinID) || !isNativeBuiltin(i.BuiltinID) {
+		// Value-kind depends on the full array/map representation helpers emitted
+		// with the extended stdlib on ARM64, even though it is a native builtin.
+		if i.BuiltinID == "__joss_value_kind" || isExtendedStdlibCallee(i.BuiltinID) || !isNativeBuiltin(i.BuiltinID) {
 			b.usesExtendedStdlib = true
 		}
 		for idx := 0; idx < 8; idx++ {
@@ -2298,6 +2310,11 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			}
 		}
 		fnLabel := "fn_" + i.BuiltinID
+		if i.BuiltinID == "__joss_zip_extract" {
+			fnLabel = "joss_rs_zip_extract"
+		} else if i.BuiltinID == "cerr" {
+			fnLabel = "fn_Console_error"
+		}
 		if i.BuiltinID == "is_not_null" || i.BuiltinID == "joss_is_not_null" {
 			fnLabel = "joss_is_not_null"
 		} else if i.BuiltinID == "to_string" || i.BuiltinID == "strval" {
@@ -3329,6 +3346,74 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.defineLabel(".arm64_is_arr_false")
 	b.emitLoadImm64(regX0, 0)
 	b.emitEpilog(16)
+
+	// fn___joss_value_kind(x0 = tagged/mixed value) -> x0 = canonical kind.
+	b.defineLabel("fn___joss_value_kind")
+	b.emitProlog(32)
+	b.emitStr(regX0, regX29, 16)
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm64_value_kind_null")
+	b.emitCall("fn_is_map")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condNE, ".arm64_value_kind_map")
+	b.emitLdr(regX0, regX29, 16)
+	b.emitCall("fn_is_array")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condNE, ".arm64_value_kind_array")
+	b.emitLdr(regX0, regX29, 16)
+	b.emitLoadImm64(regX1, 0x400000)
+	b.emitCmp(regX0, regX1)
+	b.emitBranchCond(condLT, ".arm64_value_kind_int")
+	b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+	b.emitCmp(regX16, regXZR)
+	b.emitBranchCond(condNE, ".arm64_value_kind_int")
+	b.emitLdr(regX2, regX0, 0)
+	b.emitInst(0xD360FC43) // lsr x3, x2, #32
+	b.emitLoadImm64(regX4, 0x8192A3B4)
+	b.emitCmp(regX3, regX4)
+	b.emitBranchCond(condNE, ".arm64_value_kind_string")
+	b.emitInst(0x92407C42) // and x2, x2, #0xFFFFFFFF (tag)
+	b.emitLoadImm64(regX4, 3)
+	b.emitCmp(regX2, regX4)
+	b.emitBranchCond(condEQ, ".arm64_value_kind_bool")
+	b.emitLoadImm64(regX4, 2)
+	b.emitCmp(regX2, regX4)
+	b.emitBranchCond(condEQ, ".arm64_value_kind_float")
+	b.emitLoadImm64(regX4, 4)
+	b.emitCmp(regX2, regX4)
+	b.emitBranchCond(condEQ, ".arm64_value_kind_string")
+	b.emitLoadImm64(regX4, 8)
+	b.emitCmp(regX2, regX4)
+	b.emitBranchCond(condEQ, ".arm64_value_kind_string")
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condEQ, ".arm64_value_kind_null")
+	b.emitLoadImm64(regX4, 1)
+	b.emitCmp(regX2, regX4)
+	b.emitBranchCond(condEQ, ".arm64_value_kind_int")
+	b.emitLoadImm64(regX0, 8)
+	b.emitBranch(".arm64_value_kind_done")
+	b.defineLabel(".arm64_value_kind_null")
+	b.emitLoadImm64(regX0, 0)
+	b.emitBranch(".arm64_value_kind_done")
+	b.defineLabel(".arm64_value_kind_int")
+	b.emitLoadImm64(regX0, 1)
+	b.emitBranch(".arm64_value_kind_done")
+	b.defineLabel(".arm64_value_kind_float")
+	b.emitLoadImm64(regX0, 2)
+	b.emitBranch(".arm64_value_kind_done")
+	b.defineLabel(".arm64_value_kind_bool")
+	b.emitLoadImm64(regX0, 3)
+	b.emitBranch(".arm64_value_kind_done")
+	b.defineLabel(".arm64_value_kind_string")
+	b.emitLoadImm64(regX0, 4)
+	b.emitBranch(".arm64_value_kind_done")
+	b.defineLabel(".arm64_value_kind_array")
+	b.emitLoadImm64(regX0, 6)
+	b.emitBranch(".arm64_value_kind_done")
+	b.defineLabel(".arm64_value_kind_map")
+	b.emitLoadImm64(regX0, 7)
+	b.defineLabel(".arm64_value_kind_done")
+	b.emitEpilog(32)
 
 	// String and Math helper passthroughs
 	b.defineLabel("fn_trim")

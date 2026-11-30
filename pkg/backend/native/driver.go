@@ -46,7 +46,15 @@ func programRequiresC11WebRuntime(prog *ir.Program) bool {
 	if prog == nil {
 		return false
 	}
-	return prog.Functions["__joss_http_dispatch"] != nil
+	if prog.Functions["__joss_http_dispatch"] != nil {
+		return true
+	}
+	for name := range prog.Functions {
+		if strings.HasPrefix(name, "__joss_host_Cache_") {
+			return true
+		}
+	}
+	return false
 }
 
 // BuildResult contiene la información del ejecutable generado y artefactos de trace.

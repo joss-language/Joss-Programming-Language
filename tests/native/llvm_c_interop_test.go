@@ -17,6 +17,7 @@ import (
 	core "github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
 	"github.com/jossecurity/joss/pkg/parser"
+	"github.com/jossecurity/joss/std"
 )
 
 func compileAndRunLLVM(t *testing.T, source string, name string, staticLibs []string) (string, string, int, error) {
@@ -32,7 +33,7 @@ func compileAndRunLLVM(t *testing.T, source string, name string, staticLibs []st
 		t.Fatalf("parser errors in %s: %v", name, p.Errors())
 	}
 
-	units := []analyzer.SourceUnit{{Path: name + ".joss", Program: prog}}
+	units := append([]analyzer.SourceUnit{{Path: name + ".joss", Program: prog}}, std.GetStdlibUnits()...)
 	prep := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
 	if prep.HasErrors() {
 		t.Fatalf("analyzer errors in %s: %v", name, prep.Diagnostics)

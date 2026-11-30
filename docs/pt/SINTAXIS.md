@@ -103,8 +103,11 @@ Resulta em `1`, `true` e `true`. A primeira expressão é `(8 * 5) % 3`.
 - `==`/`!=`: comparação numérica quando aplicável; fallback mediante
   representação textual para outros valores. Para coleções prefira
   `===`/`!==`, baseados em comparação estrutural.
-- `===`: distingue inteiro, float, string e decimal; normaliza variantes
-  numéricas internas do Go antes de comparar.
+- `===`/`!==`: comparação estrita por tipo e valor, sem coerção. `null ===
+  null` é verdadeiro; `false`, `0`, `""`, `"0"` e `null` são valores distintos.
+  Duas strings são comparadas como strings e nunca são iguais a um número ou
+  bool. Arrays e mapas são comparados estruturalmente, aplicando esta mesma
+  regra a cada elemento. `match` usa exatamente esta semântica.
 - `<=>`: retorna `-1`, `0` ou `1`; compara números, strings, nulos e
   finalmente representações textuais.
 - `??`: avalia a direita somente se a esquerda produzir `null`. Os erros ao

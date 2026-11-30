@@ -32,7 +32,7 @@ jobs:
             -fsanitize=address,undefined -fno-sanitize=alignment -fno-omit-frame-pointer \
             runtime/native/joss_rt.c runtime/native/joss_web_rt.c \
             runtime/native/joss_concurrency_rt.c runtime/native/joss_db_rt.c \
-            runtime/native/joss_crypto_rt.c runtime/native/joss_rt_test.c \
+            runtime/native/joss_rt_test.c \
             "$RUNNER_TEMP/joss-rust/release/libjoss_rt_rs.a" \
             -lsqlite3 -lcrypto -pthread -ldl -lm -o /tmp/joss_rt_asan
           ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0:abort_on_error=1 /tmp/joss_rt_asan
@@ -44,7 +44,7 @@ jobs:
             -fsanitize=thread -fno-omit-frame-pointer \
             runtime/native/joss_rt.c runtime/native/joss_web_rt.c \
             runtime/native/joss_concurrency_rt.c runtime/native/joss_db_rt.c \
-            runtime/native/joss_crypto_rt.c runtime/native/joss_rt_test.c \
+            runtime/native/joss_rt_test.c \
             "$RUNNER_TEMP/joss-rust/release/libjoss_rt_rs.a" \
             -lsqlite3 -lcrypto -pthread -ldl -lm -o /tmp/joss_rt_tsan
           TSAN_OPTIONS=halt_on_error=1 /tmp/joss_rt_tsan

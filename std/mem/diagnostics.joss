@@ -1,29 +1,48 @@
 // Canonical pure-Joss memory diagnostics helpers (`std/mem/diagnostics.joss`).
 // Replaces C11 snapshot/diff/report logic in `joss_memory_rt.inc` with pure Joss.
+extern "C" library "" {
+public func joss_memory_rss_raw(): int
+public func joss_memory_arena_used_raw(): int
+public func joss_memory_gc_stat_raw(int $index): int
+public func joss_memory_gc_collect_raw(): int
+public func joss_memory_trim_raw(): int
+public func joss_memory_size_of_raw(mixed $value): int
+}
+
 public class JossMemDiagnostics {
-    public static func snapshotMap(int $rssBytes, int $arenaBytes, int $gcLiveBytes): map {
-        return {
-        "rss": $rssBytes,
-        "arena": $arenaBytes,
-        "gc_live": $gcLiveBytes
-    }
+    public static int $watchdogTicks = 0
+    public static int $lastWarning = 0
 }
 
-public static func diffMap(map $before, int $rssNow, int $arenaNow, int $gcNow): map {
-    int $rssBefore = isset($before ["rss"]) ? intval($before ["rss"]) : 0
-    int $arenaBefore = isset($before ["arena"]) ? intval($before ["arena"]) : 0
-    int $gcBefore = isset($before ["gc_live"]) ? intval($before ["gc_live"]) : 0
+public func __joss_host_Memory_rss(): int {
+    return joss_memory_rss_raw()
+}
+
+public func __joss_host_Memory_arenaUsed(): int {
+    return joss_memory_arena_used_raw()
+}
+
+public func __joss_host_Memory_gcStats(): map<string, int> {
     return {
-    "rss_delta": $rssNow - $rssBefore,
-    "arena_delta": $arenaNow - $arenaBefore,
-    "gc_delta": $gcNow - $gcBefore
+    "objects_live": joss_memory_gc_stat_raw(0),
+    "bytes_live": joss_memory_gc_stat_raw(1),
+    "total_allocs": joss_memory_gc_stat_raw(2),
+    "total_freed": joss_memory_gc_stat_raw(3),
+    "collections": joss_memory_gc_stat_raw(4),
+    "threshold_bytes": joss_memory_gc_stat_raw(5)
 }
 }
 
-public static func withinLimit(map $diff, int $limitBytes): bool {
-    int $rssDelta = isset($diff ["rss_delta"]) ? intval($diff ["rss_delta"]) : 0
-    return $rssDelta <= $limitBytes
+public func __joss_host_Memory_gcCollect(): int {
+    return joss_memory_gc_collect_raw()
 }
+
+public func __joss_host_Memory_trim(): bool {
+    return joss_memory_trim_raw() != 0
+}
+
+public func __joss_host_Memory_sizeOf(mixed $value): int {
+    return joss_memory_size_of_raw($value)
 }
 
 public func __joss_host_Memory_snapshot(): map<string, int> {
@@ -65,4 +84,43 @@ public func __joss_host_Memory_report(): string {
     float $arenaKb = floatval($arena) / 1024.0
     float $gcKb = floatval($gcBytes) / 1024.0
     return "Memory[RSS: " . strval($rssMb) . " MB | Arena: " . strval($arenaKb) . " KB | GC live: " . strval($gcObjs) . " objs (" . strval($gcKb) . " KB) | GC runs: " . strval($gcRuns) . "]"
+}
+
+public func __joss_host_Memory_checkGrowth(map<string, int> $before, int $maxDeltaBytes, string $label = "memory_check"): bool {
+    var $delta = __joss_host_Memory_diff($before)
+    int $rssDelta = intval($delta ["rss_delta"])
+    int $gcDelta = intval($delta ["gc_bytes_delta"])
+    int $arenaDelta = intval($delta ["arena_delta"])
+    (($rssDelta > $maxDeltaBytes) || ($gcDelta > $maxDeltaBytes)) ? {
+        cerr("Advertencia ⚠️ se ha detectado falla en la memoria (" . $label . ") en [RSS: " . strval(intval($rssDelta / 1024)) . " KB | GC live: " . strval(intval($gcDelta / 1024)) . " KB | Arena: " . strval(intval($arenaDelta / 1024)) . " KB | Limite: " . strval(intval($maxDeltaBytes / 1024)) . " KB], se está detectando un crecimiento.")
+        return false
+    }
+    return true
+}
+
+// Called by the request lifecycle bridge. Threshold parsing, trim policy,
+// throttling and diagnostics are owned by Joss; C only triggers the callback.
+public func __joss_memory_watchdog_tick() : void {
+    JossMemDiagnostics::$watchdogTicks = JossMemDiagnostics::$watchdogTicks + 1
+    ((JossMemDiagnostics::$watchdogTicks % 256) != 0) ? {
+        return
+    }
+    int $trimMb = intval(env("MEMORY_AUTO_TRIM_MB", "128"))
+    int $warnMb = intval(env("MEMORY_WARN_MB", "256"))
+    (($trimMb <= 0) && ($warnMb <= 0)) ? {
+        return
+    }
+    int $rss = joss_memory_rss_raw()
+    ($rss <= 0) ? {
+        return
+    }
+    (($trimMb > 0) && ($rss >= ($trimMb * 1048576))) ? {
+        joss_memory_trim_raw()
+        $rss = joss_memory_rss_raw()
+    }
+    int $now = time()
+    (($warnMb > 0) && ($rss >= ($warnMb * 1048576)) && (($now - JossMemDiagnostics::$lastWarning) >= 30)) ? {
+        JossMemDiagnostics::$lastWarning = $now
+        print("Advertencia: crecimiento de memoria (Server Watchdog) [RSS: " . strval(intval($rss / 1048576)) . " MB | Umbral: " . strval($warnMb) . " MB | Arena: " . strval(intval(joss_memory_arena_used_raw() / 1024)) . " KB]")
+    }
 }

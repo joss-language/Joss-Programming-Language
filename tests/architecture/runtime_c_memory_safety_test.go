@@ -67,6 +67,279 @@ func TestArchitecture_RuntimeCArenaIsPolicyBridgeOnly(t *testing.T) {
 	}
 }
 
+func TestArchitecture_CacheOwnershipAndTTLLiveInJoss(t *testing.T) {
+	ownerPath := filepath.Join("..", "..", "std", "system", "cache.joss")
+	raw, err := os.ReadFile(ownerPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", ownerPath, err)
+	}
+	owner := string(raw)
+	for _, required := range []string{
+		"func __joss_host_Cache_put(",
+		"func __joss_host_Cache_get(",
+		"func __joss_host_Cache_has(",
+		"func __joss_host_Cache_forget(",
+		"joss_owned_scope_begin()",
+		"joss_owned_scope_destroy(",
+		"map<string, int> $expiry",
+		"map<string, int> $owners",
+	} {
+		if !strings.Contains(owner, required) {
+			t.Fatalf("pure-Joss Cache policy is missing %q", required)
+		}
+	}
+	cPath := filepath.Join("..", "..", "runtime", "native", "joss_services_rt.inc")
+	cRaw, err := os.ReadFile(cPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", cPath, err)
+	}
+	for _, legacy := range []string{"fn_Cache_put(", "fn_Cache_get(", "fn_Cache_has(", "fn_Cache_forget(", "g_joss_cache_values"} {
+		if strings.Contains(string(cRaw), legacy) {
+			t.Fatalf("legacy C Cache policy must stay deleted: %s", legacy)
+		}
+	}
+}
+
+func TestArchitecture_JSONVerificationLivesInJoss(t *testing.T) {
+	ownerPath := filepath.Join("..", "..", "std", "json", "decoder.joss")
+	raw, err := os.ReadFile(ownerPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", ownerPath, err)
+	}
+	owner := string(raw)
+	for _, required := range []string{"func verify(", "func __joss_builtin_json_verify("} {
+		if !strings.Contains(owner, required) {
+			t.Fatalf("pure-Joss JSON verification is missing %q", required)
+		}
+	}
+	cPath := filepath.Join("..", "..", "runtime", "native", "joss_web_rt.c")
+	cRaw, err := os.ReadFile(cPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", cPath, err)
+	}
+	if strings.Contains(string(cRaw), "joss_json_verify(") {
+		t.Fatal("JSON verification policy must not be reintroduced in C")
+	}
+}
+
+func TestArchitecture_PublicJSONSerializationLivesInJoss(t *testing.T) {
+	ownerPath := filepath.Join("..", "..", "std", "json", "encoder.joss")
+	raw, err := os.ReadFile(ownerPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", ownerPath, err)
+	}
+	owner := string(raw)
+	for _, required := range []string{
+		"class JSONEncoder",
+		"func __joss_builtin_json_encode(",
+		"func __joss_builtin_json(",
+	} {
+		if !strings.Contains(owner, required) {
+			t.Fatalf("pure-Joss JSON serialization is missing %q", required)
+		}
+	}
+	cPath := filepath.Join("..", "..", "runtime", "native", "joss_web_rt.c")
+	cRaw, err := os.ReadFile(cPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", cPath, err)
+	}
+	cSource := string(cRaw)
+	for _, forbidden := range []string{"const char* joss_json(", "const char* joss_json_encode("} {
+		if strings.Contains(cSource, forbidden) {
+			t.Fatalf("public JSON policy must not be reintroduced in C: %q", forbidden)
+		}
+	}
+}
+
+func TestArchitecture_SitemapPolicyLivesInJoss(t *testing.T) {
+	ownerPath := filepath.Join("..", "..", "std", "http", "sitemap_host.joss")
+	raw, err := os.ReadFile(ownerPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", ownerPath, err)
+	}
+	owner := string(raw)
+	for _, required := range []string{
+		"func __joss_host_Sitemap_add(",
+		"func __joss_host_Sitemap_provider(",
+		"func __joss_host_Sitemap_exclude(",
+		"func __joss_host_Sitemap_generate(",
+		"func __joss_host_Sitemap_xsl(",
+	} {
+		if !strings.Contains(owner, required) {
+			t.Fatalf("pure-Joss Sitemap policy is missing %q", required)
+		}
+	}
+	cPath := filepath.Join("..", "..", "runtime", "native", "joss_builtins_rt.inc")
+	cRaw, err := os.ReadFile(cPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", cPath, err)
+	}
+	for _, forbidden := range []string{
+		"fn_Sitemap_add(", "fn_Sitemap_provider(", "fn_Sitemap_exclude(",
+		"fn_Sitemap_generate(", "g_sitemap_entries", "g_sitemap_providers",
+	} {
+		if strings.Contains(string(cRaw), forbidden) {
+			t.Fatalf("legacy C Sitemap policy must stay deleted: %s", forbidden)
+		}
+	}
+}
+
+func TestArchitecture_MemoryClassPolicyLivesInJoss(t *testing.T) {
+	legacy := filepath.Join("..", "..", "runtime", "native", "joss_memory_rt.inc")
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy C memory policy module must stay deleted: %s", legacy)
+	}
+	jossPath := filepath.Join("..", "..", "std", "mem", "diagnostics.joss")
+	raw, err := os.ReadFile(jossPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", jossPath, err)
+	}
+	policy := string(raw)
+	for _, method := range []string{"rss", "arenaUsed", "gcStats", "gcCollect", "trim", "sizeOf", "snapshot", "diff", "report", "checkGrowth"} {
+		owner := "__joss_host_Memory_" + method
+		if !strings.Contains(policy, "func "+owner+"(") {
+			t.Fatalf("Memory::%s policy must have a pure-Joss owner %s", method, owner)
+		}
+	}
+	cPath := filepath.Join("..", "..", "runtime", "native", "joss_rt.c")
+	cRaw, err := os.ReadFile(cPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", cPath, err)
+	}
+	for _, legacySymbol := range []string{"fn_Memory_rss", "fn_Memory_arenaUsed", "fn_Memory_gcStats", "fn_Memory_gcCollect", "fn_Memory_trim", "fn_Memory_sizeOf", "fn_Memory_snapshot", "fn_Memory_diff", "fn_Memory_report", "fn_Memory_checkGrowth"} {
+		if strings.Contains(string(cRaw), legacySymbol+"(") {
+			t.Fatalf("legacy C Memory policy symbol %s must stay deleted", legacySymbol)
+		}
+	}
+}
+
+func TestArchitecture_ZipPolicyLivesInJossAndRust(t *testing.T) {
+	legacy := filepath.Join("..", "..", "runtime", "native", "joss_zip_rt.inc")
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy C ZIP adapter must stay deleted: %s", legacy)
+	}
+	ownerPath := filepath.Join("..", "..", "std", "system", "zip_host.joss")
+	raw, err := os.ReadFile(ownerPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", ownerPath, err)
+	}
+	owner := string(raw)
+	if !strings.Contains(owner, "func __joss_host_Zip_extract(") || !strings.Contains(owner, "__joss_zip_extract(") {
+		t.Fatal("Zip::extract policy must remain in Joss and delegate only its low-level primitive")
+	}
+	rustPath := filepath.Join("..", "..", "runtime", "rust", "src", "zip_rt.rs")
+	rustRaw, err := os.ReadFile(rustPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", rustPath, err)
+	}
+	if !strings.Contains(string(rustRaw), "joss_rs_zip_extract") {
+		t.Fatal("Rust ZIP primitive joss_rs_zip_extract is missing")
+	}
+}
+
+func TestArchitecture_JWTAndTOTPPolicyLivesInJossAndRust(t *testing.T) {
+	ownerPath := filepath.Join("..", "..", "std", "auth", "crypto_host.joss")
+	raw, err := os.ReadFile(ownerPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", ownerPath, err)
+	}
+	owner := string(raw)
+	for _, name := range []string{"jwt_sign", "jwt_verify", "totp_generate", "totp_verify"} {
+		if !strings.Contains(owner, "func __joss_builtin_"+name+"(") {
+			t.Fatalf("%s policy must have a pure-Joss builtin owner", name)
+		}
+		if !strings.Contains(owner, "joss_rs_"+name+"(") {
+			t.Fatalf("%s owner must delegate only its low-level primitive to Rust", name)
+		}
+	}
+
+	legacy := filepath.Join("..", "..", "runtime", "native", "joss_crypto_rt.c")
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy C crypto adapter must stay deleted: %s", legacy)
+	}
+}
+
+func TestArchitecture_SHA256PolicyLivesInJossAndRust(t *testing.T) {
+	ownerPath := filepath.Join("..", "..", "std", "auth", "crypto_host.joss")
+	raw, err := os.ReadFile(ownerPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", ownerPath, err)
+	}
+	owner := string(raw)
+	if !strings.Contains(owner, "func __joss_builtin_sha256(") || !strings.Contains(owner, "joss_rs_sha256(") {
+		t.Fatal("sha256 policy must remain in Joss and delegate only its low-level primitive to Rust")
+	}
+	for _, name := range []string{"password_hash", "password_verify"} {
+		if !strings.Contains(owner, "func __joss_builtin_"+name+"(") {
+			t.Fatalf("%s policy must have a pure-Joss builtin owner", name)
+		}
+	}
+}
+
+func TestArchitecture_CronExpressionPolicyLivesInJoss(t *testing.T) {
+	ownerPath := filepath.Join("..", "..", "std", "system", "cron_host.joss")
+	raw, err := os.ReadFile(ownerPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", ownerPath, err)
+	}
+	owner := string(raw)
+	for _, required := range []string{"class CronExpr", "func __joss_cron_matches_raw(", "CronExpr::isValid", "CronExpr::matches"} {
+		if !strings.Contains(owner, required) {
+			t.Fatalf("pure-Joss Cron expression policy is missing %q", required)
+		}
+	}
+	legacy := filepath.Join("..", "..", "runtime", "native", "joss_cron_rt.inc")
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy C Cron scheduler must stay deleted: %s", legacy)
+	}
+	schedulerPath := filepath.Join("..", "..", "std", "system", "cron_scheduler.joss")
+	schedulerRaw, err := os.ReadFile(schedulerPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", schedulerPath, err)
+	}
+	scheduler := string(schedulerRaw)
+	for _, required := range []string{"func __joss_host_Cron_schedule(", "func __joss_host_Cron_runDue(", "func __joss_runtime_shutdown(", "JossCronScheduler::shutdown", "await($ticker)", "$callback()"} {
+		if !strings.Contains(scheduler, required) {
+			t.Fatalf("pure-Joss Cron scheduler is missing %q", required)
+		}
+	}
+}
+
+func TestArchitecture_FutureOwnsClosureUntilAwait(t *testing.T) {
+	path := filepath.Join("..", "..", "runtime", "native", "joss_concurrency_rt.c")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	src := string(raw)
+	for _, required := range []string{"JOSS_FUTURE_MAGIC", "closure_ref", "rust_handle", "joss_policy_free(future)"} {
+		if !strings.Contains(src, required) {
+			t.Fatalf("Future ABI ownership is missing %q", required)
+		}
+	}
+}
+
+func TestArchitecture_HTTPRequestEndReleasesWorkerArena(t *testing.T) {
+	path := filepath.Join("..", "..", "runtime", "native", "joss_web_rt.c")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	src := string(raw)
+	start := strings.Index(src, "void joss___joss_http_request_end(void)")
+	if start < 0 {
+		t.Fatal("HTTP request-end lifecycle function is missing")
+	}
+	end := strings.Index(src[start:], "\n}")
+	if end < 0 {
+		t.Fatal("HTTP request-end lifecycle function is malformed")
+	}
+	body := src[start : start+end]
+	if !strings.Contains(body, "joss_req_arena_release()") {
+		t.Fatal("long-lived HTTP workers must destroy their request arena instead of retaining one arena per worker")
+	}
+}
+
 func TestArchitecture_RuntimeCDoesNotOwnPermanentObjectSlabs(t *testing.T) {
 	path := filepath.Join("..", "..", "runtime", "native", "joss_rt.c")
 	raw, err := os.ReadFile(path)
@@ -169,7 +442,6 @@ func TestArchitecture_AllNativeHeapCallsRouteThroughJossPolicy(t *testing.T) {
 		"joss_web_rt.c",
 		"joss_db_rt.c",
 		"joss_concurrency_rt.c",
-		"joss_crypto_rt.c",
 		"joss_gui_rt.c",
 	} {
 		modulePath := filepath.Join("..", "..", "runtime", "native", file)
@@ -253,18 +525,15 @@ func TestArchitecture_RuntimeCMemorySafetyGate(t *testing.T) {
 	// joss_req_alloc_zeroed / joss_sb_to_req_string / JossOwnedScope instead.
 	maxRawAllocs := map[string]int{
 		"joss_rt.c":                  32,
-		"joss_memory_rt.inc":         0,
 		"joss_web_rt.c":              17,
 		"joss_services_rt.inc":       5,
 		"joss_ws_rt.inc":             7,
-		"joss_cron_rt.inc":           0,
+		"joss_plugin_rt.inc":         0,
 		"joss_builtins_rt.inc":       10,
 		"joss_session_rt.inc":        5,
-		"joss_zip_rt.inc":            8,
 		"joss_concurrency_rt.c":      14,
 		"joss_db_rt.c":               16,
 		"joss_db_wire.inc":           20,
-		"joss_crypto_rt.c":           1,
 		"joss_crypto_primitives.inc": 2,
 		"joss_gui_rt.c":              5,
 	}

@@ -81,6 +81,71 @@ func runNativeLLVM(t *testing.T, name, source string, env []string) string {
 	return strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n"))
 }
 
+func TestParity_JSONVerifyUsesPureJossParser(t *testing.T) {
+	source := `
+print(json_verify("{\"ok\":true,\"items\":[1,2,null]}"));
+print(json_verify("null"));
+print(json_verify("{\"broken\":}"));
+print(json_verify("[1,2] trailing"));
+print(json_verify(""));
+`
+	want := "true\ntrue\nfalse\nfalse\nfalse"
+	if got := runGoInterpreter(t, source); got != want {
+		t.Fatalf("interpreter json_verify = %q, want %q", got, want)
+	}
+	if got := runNativeLLVM(t, "json_verify_pure_joss", source, nil); got != want {
+		t.Fatalf("native json_verify = %q, want %q", got, want)
+	}
+}
+
+func TestParity_JSONEncodeUsesPureJossPolicy(t *testing.T) {
+	source := `
+mixed $payload = {"text": "quote\" slash\\ line\n", "items": [null, true, false, 7, 1.5], "nested": {"ok": "sí"}};
+print(__joss_value_kind($payload["items"][2]));
+print(json_encode($payload));
+print(JSON::stringify(["a", 2]));
+`
+	want := "3\n{\"items\":[null,true,false,7,1.5],\"nested\":{\"ok\":\"sí\"},\"text\":\"quote\\\" slash\\\\ line\\n\"}\n[\"a\",2]"
+	if got := runGoInterpreter(t, source); got != want {
+		t.Fatalf("interpreter JSON encode = %q, want %q", got, want)
+	}
+	if got := runNativeLLVM(t, "json_encode_pure_joss", source, nil); got != want {
+		t.Fatalf("native JSON encode = %q, want %q", got, want)
+	}
+}
+
+func TestParity_StrictEqualityHasNoCoercion(t *testing.T) {
+	source := `
+mixed $nullValue = null;
+mixed $falseValue = false;
+mixed $zeroValue = 0;
+mixed $emptyValue = "";
+mixed $stringValue = "joss";
+print($nullValue === null);
+print($nullValue !== $falseValue);
+print($falseValue !== $zeroValue);
+print($zeroValue !== "0");
+print($emptyValue !== false);
+print($stringValue === "joss");
+print(1 !== 1.0);
+print([1, "x", false] === [1, "x", false]);
+print({"a": 1, "b": false} === {"b": false, "a": 1});
+print([1, 2] !== [1, 3]);
+print(__joss_value_kind($falseValue));
+mixed $boxedValues = [null, true, false];
+print(__joss_value_kind($boxedValues[2]));
+print($boxedValues[2] === null);
+print($boxedValues[2] === false);
+`
+	want := "true\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\n3\n3\nfalse\ntrue"
+	if got := runGoInterpreter(t, source); got != want {
+		t.Fatalf("interpreter strict equality = %q, want %q", got, want)
+	}
+	if got := runNativeLLVM(t, "strict_equality_no_coercion", source, nil); got != want {
+		t.Fatalf("native strict equality = %q, want %q", got, want)
+	}
+}
+
 func TestParity_GoVsNative_JWTAndRFC6238TOTP(t *testing.T) {
 	source := `
 string $jwt = jwt_sign("{\"sub\":42,\"role\":\"admin\"}", "super-secret-key-2026");
@@ -249,6 +314,14 @@ print(Cache::has("k1"));
 print(strval(Cache::get("k1", "miss")));
 Cache::forget("k1");
 print(Cache::has("k1"));
+Cache::put("nested", {"name": "joss", "values": [1, 2]}, 60);
+mixed $nested = Cache::get("nested", {});
+print(strval($nested["name"]));
+print(strval($nested["values"][1]));
+Cache::forget("nested");
+Cache::put("expires", "gone", 1);
+sleep(2);
+print(Cache::has("expires"));
 
 print(Math::abs(-42.5) > 42.0);
 print(JSON::encode({"ok": true}));
@@ -259,7 +332,7 @@ print(WebSocket::publish("news", "ping"));
 print(WebSocket::subscriberCount("news"));
 `
 	out := runNativeLLVM(t, "full_host_services_native", source, nil)
-	for _, want := range []string{"true", "v1", "false", `"ok":`, "4", `<h1 id="hola">Hola</h1>`, "<table>", "<th>A</th>", "<td>1</td>", "1"} {
+	for _, want := range []string{"true", "v1", "false", "joss", "2", `"ok":`, "4", `<h1 id="hola">Hola</h1>`, "<table>", "<th>A</th>", "<td>1</td>", "1"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("expected %q in native output, got:\n%s", want, out)
 		}

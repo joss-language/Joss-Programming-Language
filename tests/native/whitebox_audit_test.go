@@ -471,12 +471,12 @@ print("LOOP_NESTED_SUM:" . strval($sum));
 	})
 
 	t.Run("unboxed_int_pointer_threshold_crash_or_garbage", func(t *testing.T) {
-		// In joss_rt.c:470-472, 535-540, 854-858, joss_print_mixed/strval/intval treat any
-		// unboxed integer >= JOSS_MIN_PTR_ADDR (0x100000 = 1048576) as a C string pointer!
+		// Values around the 64-bit pointer floor must remain integers. Typed
+		// conversions must never reinterpret them as C string pointers.
 		src := `
-int $below = 1048575;
-int $atThresh = 1048576;
-int $big = 16777216;
+int $below = 4294967295;
+int $atThresh = 4294967296;
+int $big = 8589934592;
 print("BELOW:" . strval($below));
 print("AT_STR:" . strval($atThresh));
 print("BIG_INT:" . strval(intval($big)));
@@ -1801,10 +1801,10 @@ print("SMTP_EMPTY:" . strval(SmtpClient::send("", "Subj", "Body")));
 
 	t.Run("cron_rundue_and_sitemap_xsl_signature_gaps", func(t *testing.T) {
 		dir := t.TempDir()
-		// 1. joss_web_rt.c:3278 implements fn_Cron_runDue(void), yet pkg/core/native.go:195 omits "runDue"
+		// 1. Cron::runDue is implemented by the canonical pure-Joss scheduler.
 		_ = os.WriteFile(filepath.Join(dir, "cron_gap.joss"), []byte("print(strval(Cron::runDue()));\n"), 0644)
 		if _, out, err := wbBuildWithCLI(t, dir, "cron_gap.joss", "cron_gap", "llvm"); err != nil {
-			t.Errorf("Cron::runDue() rejected despite C11 fn_Cron_runDue existing: %v\n%s", err, out)
+			t.Errorf("Cron::runDue() rejected despite its pure-Joss owner: %v\n%s", err, out)
 		}
 		// 2. pkg/core/native_signatures.go:262 lists Sitemap::xsl, but return-type map omits "Sitemap::xsl": "string"
 		_ = os.WriteFile(filepath.Join(dir, "xsl_gap.joss"), []byte("print(strval(str_contains(Sitemap::xsl(), \"xsl:stylesheet\")));\n"), 0644)

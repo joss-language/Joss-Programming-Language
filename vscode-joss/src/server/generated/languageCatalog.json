@@ -111,6 +111,8 @@
     "__joss_tcp_read_line",
     "__joss_tcp_write",
     "__joss_timezone_data",
+    "__joss_value_kind",
+    "__joss_zip_extract",
     "abs",
     "all",
     "any",

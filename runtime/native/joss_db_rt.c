@@ -1600,7 +1600,7 @@ extern int64_t     joss_boolval(int64_t v);
 extern int64_t     joss_intval(int64_t v);
 extern double      joss_floatval(int64_t v);
 extern int64_t     joss_array_key_exists(const char* key, void* m);
-extern const char* joss_json_encode(int64_t data);
+extern const char* joss_internal_json_encode_snapshot(int64_t data);
 extern int64_t     joss_json_decode(const char* s);
 
 #define JOSS_MODEL_MAGIC 0x4A4F53534D4F444CULL
@@ -1874,13 +1874,13 @@ static int64_t joss_model_db_value(JossModelMeta* meta, const char* field, int64
     if (!meta || !field || !meta->casts || !joss_array_key_exists(field, meta->casts)) {
         int64_t u = joss_unbox_value(val);
         if (joss_is_map_ptr(u) || joss_is_arr_ptr(u)) {
-            return (int64_t)(uintptr_t)joss_box_str(joss_json_encode(val));
+            return (int64_t)(uintptr_t)joss_box_str(joss_internal_json_encode_snapshot(val));
         }
         return val;
     }
     const char* cast = joss_model_cstr((const void*)(uintptr_t)joss_map_get_i64(meta->casts, field));
     if (strcmp(cast, "json") == 0 || strcmp(cast, "array") == 0 || strcmp(cast, "object") == 0) {
-        return (int64_t)(uintptr_t)joss_box_str(joss_json_encode(val));
+        return (int64_t)(uintptr_t)joss_box_str(joss_internal_json_encode_snapshot(val));
     }
     if (strcmp(cast, "bool") == 0) {
         return (int64_t)(uintptr_t)joss_box_i64(joss_boolval(val) ? 1 : 0);
@@ -3034,7 +3034,7 @@ void* fn_Model_toMap(void* self_raw) {
 
 const char* fn_Model_toJSON(void* self_raw) {
     void* mp = fn_Model_toMap(self_raw);
-    return joss_json_encode((int64_t)(uintptr_t)mp);
+    return joss_internal_json_encode_snapshot((int64_t)(uintptr_t)mp);
 }
 
 /* Relations */

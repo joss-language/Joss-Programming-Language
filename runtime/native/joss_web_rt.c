@@ -144,9 +144,9 @@ static const char* unbox_web_cstr(const char* s) {
 int64_t joss_strpos(const char* haystack, const char* needle) {
     haystack = unbox_web_cstr(haystack);
     needle = unbox_web_cstr(needle);
-    if (!haystack || !needle) return 0;
+    if (!haystack || !needle) return (int64_t)(uintptr_t)joss_box_bool(false);
     const char* found = strstr(haystack, needle);
-    if (!found) return 0;
+    if (!found) return (int64_t)(uintptr_t)joss_box_bool(false);
     int64_t rune_idx = 0;
     for (const char* p = haystack; p < found; p++) {
         if (((unsigned char)*p & 0xC0) != 0x80) {
@@ -302,22 +302,6 @@ const char* joss___joss_byte_string(int64_t b) {
     out[0] = (char)ch;
     out[1] = '\0';
     return out;
-}
-
-int64_t joss___joss_string_byte_at(const char* s, int64_t idx) {
-    idx = joss_unbox_value(idx);
-    if (!s || idx < 0) return 0;
-    size_t blen = 0;
-    const uint8_t* bdata = joss_bytes_unwrap(s, &blen);
-    if (bdata) {
-        if ((size_t)idx >= blen) return 0;
-        return (int64_t)bdata[idx];
-    }
-    s = unbox_web_cstr(s);
-    if (!s) return 0;
-    size_t n = strlen(s);
-    if ((size_t)idx >= n) return 0;
-    return (int64_t)(unsigned char)s[idx];
 }
 
 double joss_floatval(int64_t v) {
@@ -736,10 +720,12 @@ const char* joss_file_get_contents(const char* path) {
     return "";
 }
 
-/* =========================================================================
- * JSON Serialization & HTTP Responses (200, 302, Cookies, Flash)
- * ========================================================================= */
-static void json_escape_append(JossStringBuilder* sb, const char* s) {
+/* Transitional snapshot encoder used only by the legacy C session store.
+ * Public json_encode()/JSON::encode/json() policy lives in std/json/encoder.joss.
+ * Delete this helper together with joss_session_rt.inc persistence. */
+static void joss_session_json_encode_value(JossStringBuilder* sb, int64_t val);
+
+static void joss_session_json_escape_append(JossStringBuilder* sb, const char* s) {
     joss_buf_append_byte(sb, '"');
     if (s) {
         for (const char* p = s; *p; p++) {
@@ -756,20 +742,17 @@ static void json_escape_append(JossStringBuilder* sb, const char* s) {
     joss_buf_append_byte(sb, '"');
 }
 
-static void json_encode_value(JossStringBuilder* sb, int64_t val) {
-    if (val == 0) {
-        joss_sb_append(sb, "null");
-        return;
-    }
+static void joss_session_json_encode_value(JossStringBuilder* sb, int64_t val) {
+    if (val == 0) { joss_sb_append(sb, "null"); return; }
     if (joss_is_map_ptr(val)) {
         void* m = (void*)(uintptr_t)val;
         int64_t n = joss_map_len(m);
         joss_buf_append_byte(sb, '{');
         for (int64_t i = 0; i < n; i++) {
             if (i > 0) joss_buf_append_byte(sb, ',');
-            json_escape_append(sb, joss_map_key_at(m, i));
+            joss_session_json_escape_append(sb, joss_map_key_at(m, i));
             joss_buf_append_byte(sb, ':');
-            json_encode_value(sb, joss_map_val_at(m, i));
+            joss_session_json_encode_value(sb, joss_map_val_at(m, i));
         }
         joss_buf_append_byte(sb, '}');
         return;
@@ -780,7 +763,7 @@ static void json_encode_value(JossStringBuilder* sb, int64_t val) {
         joss_buf_append_byte(sb, '[');
         for (int64_t i = 0; i < n; i++) {
             if (i > 0) joss_buf_append_byte(sb, ',');
-            json_encode_value(sb, joss_arr_get_i64(a, i));
+            joss_session_json_encode_value(sb, joss_arr_get_i64(a, i));
         }
         joss_buf_append_byte(sb, ']');
         return;
@@ -790,41 +773,41 @@ static void json_encode_value(JossStringBuilder* sb, int64_t val) {
         uint32_t tag = (uint32_t)(box->header & 0xFFFFFFFFULL);
         if (tag == JOSS_TAG_NULL) { joss_sb_append(sb, "null"); return; }
         if (tag == JOSS_TAG_BOOL) { joss_sb_append(sb, box->payload ? "true" : "false"); return; }
-        if (tag == JOSS_TAG_INT)  { joss_sb_append_i64(sb, (int64_t)box->payload); return; }
+        if (tag == JOSS_TAG_INT) { joss_sb_append_i64(sb, (int64_t)box->payload); return; }
         if (tag == JOSS_TAG_FLOAT) {
             double d = 0.0;
             memcpy(&d, &box->payload, sizeof(d));
             joss_sb_append(sb, joss_f64_to_string(d));
             return;
         }
-        if (tag == JOSS_TAG_STRING) { json_escape_append(sb, unbox_web_cstr((const char*)(uintptr_t)box->payload)); return; }
-        if (tag == JOSS_TAG_BYTES) {
-            const JossBytesBuf* bb = (const JossBytesBuf*)(uintptr_t)box->payload;
-            json_escape_append(sb, bb ? (const char*)bb->data : "");
+        if (tag == JOSS_TAG_STRING) {
+            joss_session_json_escape_append(sb, unbox_web_cstr((const char*)(uintptr_t)box->payload));
             return;
         }
-        json_encode_value(sb, (int64_t)box->payload);
+        if (tag == JOSS_TAG_BYTES) {
+            const JossBytesBuf* bb = (const JossBytesBuf*)(uintptr_t)box->payload;
+            joss_session_json_escape_append(sb, bb ? (const char*)bb->data : "");
+            return;
+        }
+        joss_session_json_encode_value(sb, (int64_t)box->payload);
         return;
     }
     uint64_t u = (uint64_t)val;
     if (u >= JOSS_MIN_PTR_ADDR && (u >> JOSS_PTR_VA_BITS) == 0) {
-        json_escape_append(sb, (const char*)(uintptr_t)u);
+        joss_session_json_escape_append(sb, (const char*)(uintptr_t)u);
         return;
     }
     joss_sb_append_i64(sb, val);
 }
 
-const char* joss_json(int64_t data, int64_t status) {
-    status = joss_intval(status);
-    if (status < 100 || status > 599) status = 200;
+/* Transitional ABI for legacy ORM/session persistence only. Public JSON
+ * serialization is owned by std/json/encoder.joss. Remove this symbol when
+ * Model casts and session snapshots no longer execute inside C. */
+const char* joss_internal_json_encode_snapshot(int64_t value) {
     JOSS_AUTO_SB JossStringBuilder* sb = joss_sb_new();
-    joss_sb_append(sb, "HTTP/1.1 ");
-    joss_sb_append_i64(sb, status);
-    joss_sb_append(sb, status == 200 ? " OK\r\n" : " Status\r\n");
-    joss_sb_append(sb, "Content-Type: application/json; charset=utf-8\r\nConnection: close\r\n\r\n");
-    json_encode_value(sb, data);
-    char* out = joss_sb_to_req_string(sb);
-    return out;
+    if (!sb) return "null";
+    joss_session_json_encode_value(sb, value);
+    return joss_sb_to_req_string(sb);
 }
 
 const char* joss_view(const char* name, void* data) {
@@ -1693,7 +1676,10 @@ void joss___joss_http_request_begin(void) {
 void joss___joss_http_request_end(void) {
     g_joss_request_managed_by_joss = false;
     joss_req_state_reset();
-    joss_req_arena_reset();
+    /* Worker threads are long-lived. Retaining one 64 KB arena per worker
+     * made RSS climb in steps while the pool warmed up. HTTP requests own the
+     * whole arena, so destroy it deterministically at request completion. */
+    joss_req_arena_release();
 }
 
 #if defined(__unix__) || defined(__APPLE__)
@@ -2149,19 +2135,6 @@ int64_t joss_file_put_contents(const char* path, const char* content) {
     return (wr == n) ? 1 : 0;
 }
 
-const char* joss_json_encode(int64_t data) {
-    JOSS_AUTO_SB JossStringBuilder* sb = joss_sb_new();
-    json_encode_value(sb, data);
-    char* out = joss_sb_to_req_string(sb);
-    return out;
-}
-
-int64_t joss_json_verify(const char* s) {
-    if (!s) return 0;
-    while (*s && isspace((unsigned char)*s)) s++;
-    return (*s == '{' || *s == '[' || *s == '"' || isdigit((unsigned char)*s) || *s == '-' || *s == 't' || *s == 'f' || *s == 'n') ? 1 : 0;
-}
-
 double joss_decimal(int64_t v) {
     return joss_floatval(v);
 }
@@ -2173,7 +2146,7 @@ double joss_decimal(int64_t v) {
  * ========================================================================= */
 #include "joss_services_rt.inc"
 #include "joss_ws_rt.inc"
-#include "joss_cron_rt.inc"
+#include "joss_plugin_rt.inc"
 #if defined(JOSS_NO_DB)
 void fn_Model_registerClass(const char* name, const char* meta_json) {
     (void)name;

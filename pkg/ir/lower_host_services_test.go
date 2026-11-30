@@ -2,6 +2,36 @@ package ir
 
 import "testing"
 
+func TestRuntimeShutdownIsInjectedBeforeEveryMainReturn(t *testing.T) {
+	program := NewProgram("shutdown")
+	shutdown := NewFunction("__joss_runtime_shutdown", TypeVoid)
+	shutdown.EntryBlock.SetTerminator(&ReturnTerminator{})
+	program.AddFunction(shutdown)
+
+	mainFn := NewFunction("main", TypeI64)
+	mainFn.EntryBlock.SetTerminator(&ReturnTerminator{Val: NewConstInt(0, TypeI64)})
+	second := mainFn.NewBlock("early_return")
+	second.SetTerminator(&ReturnTerminator{Val: NewConstInt(1, TypeI64)})
+	program.AddFunction(mainFn)
+
+	lowerer := &Lowerer{prog: program}
+	lowerer.injectRuntimeShutdownCalls()
+	lowerer.injectRuntimeShutdownCalls()
+	lowerer.PruneUnreachableFunctions()
+	if program.Functions["__joss_runtime_shutdown"] == nil {
+		t.Fatal("IR reachability pruning removed the shutdown hook after main was wired to it")
+	}
+	for _, block := range mainFn.Blocks {
+		if len(block.Instructions) != 1 {
+			t.Fatalf("shutdown hook must be inserted exactly once in %s: %#v", block.Label, block.Instructions)
+		}
+		call, ok := block.Instructions[0].(*CallInst)
+		if !ok || call.Callee != "__joss_runtime_shutdown" {
+			t.Fatalf("main return in %s is not preceded by shutdown: %#v", block.Label, block.Instructions[0])
+		}
+	}
+}
+
 func TestHostServiceOwnerBindingRequiresMatchingCallContract(t *testing.T) {
 	program := NewProgram("owner_contract")
 	owner := NewFunction("__joss_host_System_log", TypeVoid)

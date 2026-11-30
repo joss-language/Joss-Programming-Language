@@ -1,0 +1,195 @@
+// Canonical pure-Joss policy for native JWT and TOTP services.
+// Rust owns only the low-level cryptographic primitives and writes into
+// caller-owned buffers; Joss validates inputs, owns buffers and builds values.
+extern "C" library "" {
+public func joss_rs_sha256(int $input, int $length, int $output): void
+public func joss_rs_csprng_bytes(int $output, int $length): int
+public func joss_rs_pbkdf2_sha256(int $password, int $passwordLength, int $salt, int $saltLength, int $iterations, int $output): void
+public func joss_rs_password_verify_pbkdf2(string $hash, string $password): int
+public func joss_bcrypt_verify_raw(string $hash, string $password): int
+public func joss_rs_jwt_sign(string $payload, string $secret, int $output, int $capacity): int
+public func joss_rs_jwt_verify(string $token, string $secret): int
+public func joss_rs_totp_generate(string $secret, int $unixTime, int $output): int
+public func joss_rs_totp_verify(string $secret, string $code, int $unixTime): int
+}
+
+private func __joss_crypto_input_length(mixed $value): int {
+    int $binaryLength = __joss_binary_length($value)
+    ($binaryLength >= 0) ? {
+        return $binaryLength
+    }
+    int $length = 0
+    while (__joss_string_byte_at($value, $length) != 0) {
+        $length++
+    }
+    return $length
+}
+
+private func __joss_crypto_copy_input(mixed $value, int $length) : int {
+    ($length == 0) ? {
+        return 0
+    }
+    int $buffer = JossOS::allocRaw($length)
+    ($buffer == 0) ? {
+        return 0
+    }
+    int $scratch = JossOS::allocRaw(8)
+    ($scratch == 0) ? {
+        JossOS::freeRaw($buffer)
+        return 0
+    }
+    int $index = 0
+    while ($index < $length) {
+        __joss_mem_write_word($scratch, __joss_string_byte_at($value, $index))
+        JossOS::copyRaw($buffer + $index, $scratch, 1)
+        $index++
+    }
+    JossOS::freeRaw($scratch)
+    return $buffer
+}
+
+private func __joss_crypto_buffer_hex(int $buffer, int $length) : string {
+    const string $digits = "0123456789abcdef"
+    string $output = ""
+    int $scratch = JossOS::allocRaw(8)
+    ($scratch == 0) ? {
+        return ""
+    }
+    defer JossOS::freeRaw($scratch)
+    int $index = 0
+    while ($index < $length) {
+        JossOS::zeroRaw($scratch, 8)
+        JossOS::copyRaw($scratch, $buffer + $index, 1)
+        int $byte = __joss_mem_read_word($scratch)
+        $output = $output . substr($digits, intval($byte / 16), 1) . substr($digits, $byte % 16, 1)
+        $index++
+    }
+    return $output
+}
+
+private func __joss_crypto_buffer_string(int $buffer, int $length) : string {
+    string $output = ""
+    int $scratch = JossOS::allocRaw(8)
+    ($scratch == 0) ? {
+        return ""
+    }
+    defer JossOS::freeRaw($scratch)
+    int $index = 0
+    while ($index < $length) {
+        JossOS::zeroRaw($scratch, 8)
+        JossOS::copyRaw($scratch, $buffer + $index, 1)
+        int $byte = __joss_mem_read_word($scratch)
+        $output = $output . __joss_byte_string($byte)
+        $index++
+    }
+    return $output
+}
+
+public func __joss_builtin_sha256(mixed $value) : string {
+    int $length = __joss_crypto_input_length($value)
+    int $input = __joss_crypto_copy_input($value, $length)
+    (($length > 0) && ($input == 0)) ? {
+        return ""
+    }
+    ($input != 0) ? {
+        defer JossOS::freeRaw($input)
+    }
+    int $digest = JossOS::allocRaw(32)
+    ($digest == 0) ? {
+        return ""
+    }
+    defer JossOS::freeRaw($digest)
+    joss_rs_sha256($input, $length, $digest)
+    return __joss_crypto_buffer_hex($digest, 32)
+}
+
+public func __joss_builtin_password_hash(mixed $password) : string {
+    const int $iterations = 100000
+    int $passwordLength = __joss_crypto_input_length($password)
+    int $passwordBytes = __joss_crypto_copy_input($password, $passwordLength)
+    (($passwordLength > 0) && ($passwordBytes == 0)) ? {
+        return ""
+    }
+    ($passwordBytes != 0) ? {
+        defer JossOS::freeRaw($passwordBytes)
+    }
+    int $salt = JossOS::allocRaw(16)
+    int $digest = JossOS::allocRaw(32)
+    (($salt == 0) || ($digest == 0)) ? {
+        ($salt != 0) ? {
+            JossOS::freeRaw($salt)
+        }
+        ($digest != 0) ? {
+            JossOS::freeRaw($digest)
+        }
+        return ""
+    }
+    defer JossOS::freeRaw($salt)
+    defer JossOS::freeRaw($digest)
+    (joss_rs_csprng_bytes($salt, 16) == 0) ? {
+        return ""
+    }
+    joss_rs_pbkdf2_sha256($passwordBytes, $passwordLength, $salt, 16, $iterations, $digest)
+    return "$pbkdf2-sha256$" . strval($iterations) . "$" . __joss_crypto_buffer_hex($salt, 16) . "$" . __joss_crypto_buffer_hex($digest, 32)
+}
+
+public func __joss_builtin_password_verify(mixed $hash, mixed $password) : bool {
+    string $hashText = strval($hash)
+    string $passwordText = strval($password)
+    (strlen($hashText) == 0) ? {
+        return false
+    }
+    bool $isBcrypt = substr($hashText, 0, 2) == "$2" && (substr($hashText, 2, 1) == "a" || substr($hashText, 2, 1) == "b" || substr($hashText, 2, 1) == "y") && substr($hashText, 3, 1) == "$"
+    ($isBcrypt) ? {
+        return joss_bcrypt_verify_raw($hashText, $passwordText) != 0
+    }
+    return joss_rs_password_verify_pbkdf2($hashText, $passwordText) != 0
+}
+
+public func __joss_builtin_jwt_sign(mixed $payload, mixed $secret) : string {
+    string $payloadText = strval($payload)
+    string $secretText = strval($secret)
+    (strlen($payloadText) == 0) ? {
+        $payloadText = "{}"
+    }
+    int $capacity = (strlen($payloadText) * 2) + 256
+    int $buffer = JossOS::allocRaw($capacity)
+    ($buffer == 0) ? {
+        return ""
+    }
+    defer JossOS::freeRaw($buffer)
+    int $length = joss_rs_jwt_sign($payloadText, $secretText, $buffer, $capacity)
+    (($length < 0) || ($length >= $capacity)) ? {
+        return ""
+    }
+    return __joss_crypto_buffer_string($buffer, $length)
+}
+
+public func __joss_builtin_jwt_verify(mixed $token, mixed $secret) : bool {
+    string $tokenText = strval($token)
+    (strlen($tokenText) == 0) ? {
+        return false
+    }
+    return joss_rs_jwt_verify($tokenText, strval($secret)) != 0
+}
+
+public func __joss_builtin_totp_generate(mixed $secret, int $unixTime = 0) : string {
+    string $secretText = strval($secret)
+    int $buffer = JossOS::allocRaw(7)
+    ($buffer == 0) ? {
+        return "000000"
+    }
+    defer JossOS::freeRaw($buffer)
+    (joss_rs_totp_generate($secretText, $unixTime, $buffer) == 0) ? {
+        return "000000"
+    }
+    return __joss_crypto_buffer_string($buffer, 6)
+}
+
+public func __joss_builtin_totp_verify(mixed $secret, mixed $code, int $unixTime = 0) : bool {
+    string $codeText = strval($code)
+    (strlen($codeText) != 6) ? {
+        return false
+    }
+    return joss_rs_totp_verify(strval($secret), $codeText, $unixTime) != 0
+}

@@ -47,7 +47,7 @@ var builtinDefinitions = joinBuiltinGroups(
 		"isset", "empty", "is_string", "is_numeric", "is_int", "is_integer", "is_float", "is_double", "is_decimal",
 		"is_array", "is_map", "is_null", "in_array", "array_key_exists", "any", "all"),
 	builtinGroup(builtinCollections, typesystem.Void, "map_delete"),
-	builtinGroup(builtinCollections, typesystem.Int, "intval", "boolval", "len", "count"),
+	builtinGroup(builtinCollections, typesystem.Int, "intval", "boolval", "len", "count", "__joss_value_kind"),
 	builtinGroup(builtinCollections, typesystem.Float, "floatval", "doubleval"),
 	builtinGroup(builtinCollections, typesystem.Decimal, "decimal"),
 	builtinGroup(builtinCollections, typesystem.String, "strval"),
@@ -66,7 +66,7 @@ var builtinDefinitions = joinBuiltinGroups(
 	builtinGroup(builtinDate, typesystem.Mixed, "strtotime", "sleep", "usleep"),
 
 	builtinGroup(builtinIO, typesystem.Void, "__joss_cron_invoke", "__joss_http_request_begin", "__joss_http_request_end", "__joss_http_serve_concurrent", "__joss_http_parse_multipart", "__joss_flash_put"),
-	builtinGroup(builtinIO, typesystem.Bool, "file_exists", "is_dir", "is_file", "toon_verify", "__joss_arena_is_active"),
+	builtinGroup(builtinIO, typesystem.Bool, "file_exists", "is_dir", "is_file", "toon_verify", "__joss_arena_is_active", "__joss_zip_extract"),
 	builtinGroup(builtinIO, typesystem.String, "env", "config", "view", "toon_encode", "__joss_http_dispatch", "__joss_http_append_header", "__joss_get_embedded_asset", "__joss_socket_peer_ip", "__joss_http_check_middleware", "__joss_session_last_error", "__joss_tcp_read", "__joss_tcp_read_line"),
 	builtinGroup(builtinIO, typesystem.Map, "__joss_session_load", "__joss_jwt_parse_verified"),
 	[]builtinDefinition{{name: "json", domain: builtinIO, returnType: typesystem.Type{Kind: typesystem.Class, Name: "WebResponse"}}},

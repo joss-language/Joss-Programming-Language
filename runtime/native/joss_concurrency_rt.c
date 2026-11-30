@@ -20,6 +20,13 @@
 typedef int64_t (*JossTaskFn)(void);
 typedef int64_t (*JossRustTaskRunner)(int64_t);
 
+#define JOSS_FUTURE_MAGIC UINT64_C(0x4A4F535346555452)
+typedef struct {
+    uint64_t magic;
+    int64_t rust_handle;
+    int64_t closure_ref;
+} JossFutureBox;
+
 extern bool    joss_rs_dp_get(int64_t fn_id, int64_t a0, int64_t a1, int64_t* out_val);
 extern void    joss_rs_dp_put(int64_t fn_id, int64_t a0, int64_t a1, int64_t val);
 extern int64_t joss_rs_async_spawn(JossRustTaskRunner runner, int64_t fn_handle, bool detached);
@@ -60,7 +67,14 @@ void joss_dp_put(int64_t fn_id, int64_t a0, int64_t a1, int64_t val) {
 }
 int64_t joss_async(int64_t fn_ptr) {
     joss_gc_set_multithreaded(true);
-    return joss_rs_async_spawn(joss_rs_task_trampoline, fn_ptr, false);
+    int64_t rust_handle = joss_rs_async_spawn(joss_rs_task_trampoline, fn_ptr, false);
+    if (!rust_handle) return 0;
+    JossFutureBox* future = (JossFutureBox*)joss_policy_malloc(sizeof(JossFutureBox));
+    if (!future) joss_panic("out of memory allocating Future owner");
+    future->magic = JOSS_FUTURE_MAGIC;
+    future->rust_handle = rust_handle;
+    future->closure_ref = fn_ptr;
+    return (int64_t)(uintptr_t)future;
 }
 void joss_async_detached(int64_t fn_ptr) {
     joss_gc_set_multithreaded(true);
@@ -70,7 +84,17 @@ int64_t joss_await(int64_t fut_handle) {
     fut_handle = joss_unbox_value(fut_handle);
     uint64_t u = (uint64_t)fut_handle;
     if (u < JOSS_MIN_PTR_ADDR || (u >> JOSS_PTR_VA_BITS) != 0) return fut_handle;
-    return joss_rs_async_await(fut_handle);
+    JossFutureBox* future = (JossFutureBox*)(uintptr_t)u;
+    if (future->magic != JOSS_FUTURE_MAGIC || !future->rust_handle) {
+        return joss_rs_async_await(fut_handle);
+    }
+    int64_t rust_handle = future->rust_handle;
+    future->rust_handle = 0;
+    int64_t result = joss_rs_async_await(rust_handle);
+    future->magic = 0;
+    future->closure_ref = 0;
+    joss_policy_free(future);
+    return result;
 }
 int64_t joss_make_chan(int64_t capacity) { return joss_rs_make_chan(capacity); }
 void joss_send(int64_t ch_handle, int64_t val) {

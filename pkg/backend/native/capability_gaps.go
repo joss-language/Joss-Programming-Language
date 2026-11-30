@@ -323,6 +323,14 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 	for _, function := range program.Functions {
 		scanBlocks(function.Blocks)
 	}
+	if backend != BackendLLVM {
+		for name := range program.Functions {
+			const prefix = "__joss_host_Cache_"
+			if strings.HasPrefix(name, prefix) {
+				report("host service Cache::" + strings.TrimPrefix(name, prefix) + " (Pure-Joss ownership policy requires BackendLLVM arena and mutex ABI)")
+			}
+		}
+	}
 	if len(gaps) == 0 {
 		return nil
 	}

@@ -1226,6 +1226,7 @@ func EliminateDeadFunctions(prog *Program) {
 		"__joss_raw_resize",
 		"__joss_raw_reallocate",
 		"__joss_raw_release",
+		"__joss_memory_watchdog_tick",
 	} {
 		enqueue(name)
 	}

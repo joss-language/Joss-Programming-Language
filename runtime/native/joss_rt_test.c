@@ -251,10 +251,8 @@ int main(void) {
     assert(joss_arr_len(survived_child) == 1 && joss_arr_get_i64(survived_child, 0) == 98765);
 #endif /* !JOSS_UNDER_ASAN && JOSS_HAS_JOSS_MEMORY_POLICIES */
 
-    /* 12. Test Cache OwnedScope (put + get + forget) & Session Snapshot Reclamation */
-    extern int64_t fn_Cache_put(const char* key, int64_t val, int64_t ttl_seconds);
-    extern int64_t fn_Cache_get(const char* key, int64_t defVal);
-    extern int64_t fn_Cache_forget(const char* key);
+    /* 12. Test OwnedScope reclamation & Session Snapshot Reclamation.
+     * Cache policy itself is Pure Joss and is covered by native Joss tests. */
     extern void*   joss___joss_session_load(const char* sid);
     extern int64_t joss___joss_session_save(const char* sid, void* data_ptr);
     extern int64_t joss___joss_session_destroy(const char* sid);
@@ -268,14 +266,11 @@ int main(void) {
     big_val[sizeof(big_val) - 1] = '\0';
 
     for (int i = 0; i < 2000; i++) {
-        joss_req_arena_begin();
-        assert(fn_Cache_put("hot_key", (int64_t)(uintptr_t)big_val, 60) == 1);
-        int64_t got = fn_Cache_get("hot_key", 0);
-        const char* got_s = joss_strval(got);
-        assert(got_s != NULL && strlen(got_s) == sizeof(big_val) - 1);
-        assert(fn_Cache_forget("hot_key") == 1);
-        joss_req_arena_reset();
-        assert(joss_req_arena_bytes_used() == 0);
+        JossOwnedScope* owner = joss_owned_scope_begin();
+        const char* snapshot = joss_req_strdup(big_val);
+        joss_owned_scope_end(owner);
+        assert(snapshot != NULL && strlen(snapshot) == sizeof(big_val) - 1);
+        joss_owned_scope_destroy(owner);
     }
 
 #if defined(_WIN32)

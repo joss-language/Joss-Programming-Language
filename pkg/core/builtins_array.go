@@ -55,6 +55,27 @@ func (r *Runtime) callBuiltinArray(name string, args []interface{}) (interface{}
 		}
 		return false, true
 
+	case "__joss_value_kind":
+		if len(args) != 1 || args[0] == nil {
+			return int64(0), true
+		}
+		switch args[0].(type) {
+		case bool:
+			return int64(3), true
+		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+			return int64(1), true
+		case float32, float64, decimal.Decimal:
+			return int64(2), true
+		case string, []byte:
+			return int64(4), true
+		case []interface{}:
+			return int64(6), true
+		case map[string]interface{}:
+			return int64(7), true
+		default:
+			return int64(8), true
+		}
+
 	case "is_numeric":
 		if len(args) == 1 {
 			if args[0] == nil {

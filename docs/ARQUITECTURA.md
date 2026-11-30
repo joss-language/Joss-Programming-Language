@@ -44,7 +44,8 @@ El runtime nativo vive en `runtime/native/` en C11 estándar con enlace selectiv
 - `joss_web_rt.c`: servidor HTTP/TCP concurrente, WebSockets, sesiones, streams y helpers web.
 - `joss_concurrency_rt.c`: `async`/`await`, `Future` y `channel<T>` sobre hilos POSIX/Win32.
 - `joss_db_rt.c`: soporte nativo para SQLite, PostgreSQL, MySQL/MariaDB y ODBC/SQL Server.
-- `joss_crypto_rt.c`: hashing, HMAC, AES-256 y primitivas criptográficas sobre OpenSSL.
+- `std/auth/crypto_host.joss`: política de SHA-256, PBKDF2, JWT y TOTP en Joss puro; delega únicamente primitivas criptográficas y CSPRNG al runtime Rust. La verificación bcrypt heredada permanece temporalmente como primitiva ABI de bajo nivel en el núcleo C.
+- `std/system/cron_host.joss` y `std/system/cron_scheduler.joss`: validación, aliases, matching, registro, ticker e invocación de callbacks Cron en Joss puro. `Future` usa una caja ABI de ownership y `__joss_runtime_shutdown` detiene y espera el ticker antes del desmontaje; `joss_cron_rt.inc` fue eliminado.
 - `joss_gui_rt.c`: ventanas nativas de escritorio (WebView2 / WebKitGTK / WKWebView).
 
 La ruta nativa centraliza lowering y verificación en `ir.LowerAndVerify`.
@@ -76,6 +77,10 @@ y ARM64 compilan el parser; los mapas homogéneos de strings tienen helpers
 tipados. Los mapas dinámicos heterogéneos aún pierden la etiqueta de tipo en el
 IR/backend nativo, por lo que los argumentos `mixed` y leer un string de un
 objeto JSON en AOT/JIT no tienen paridad completa y siguen pendientes.
+La política de igualdad estricta vive en `std/mem/value_semantics.joss`:
+`===` y `!==` comparan tipo y valor sin coerción, incluidas colecciones
+recursivas. Los runtimes nativos sólo exponen la primitiva de representación
+`__joss_value_kind`; no duplican la política semántica.
 Los emisores tampoco fabrican adaptadores vacíos para métodos faltantes de
 `Router`, `Schema`, `Plugin`, `GranDB` o `HttpServer`: cada llamada debe tener
 una implementación Joss o una primitiva nativa real, o la compilación falla con
@@ -173,6 +178,12 @@ ni una segunda implementación mark-and-sweep. Las llamadas existentes a
 concurrencia se redirigen a la política Joss. Los buffers crecientes de arrays
 y mapas por request se copian al arena y no mantienen una lista paralela de
 asignaciones.
+
+`std/system/cache.joss` controla también el ciclo de vida completo de Cache:
+TTL, exclusión concurrente, clonación profunda y un `JossOwnedScope` por
+snapshot. Sobrescribir, expirar, olvidar o vaciar una entrada destruye su scope;
+`Cache::get` clona el valor al arena activo o al Mini-GC del caller. Los antiguos
+`fn_Cache_*` y sus tablas globales fueron eliminados de C.
 
 `joss build` compila siempre a través de la ruta nativa AOT (`PreparedProgram → Joss Native IR → ir.VerifyProgram → Native Backend / LLVM -O3`), generando ejecutables nativos reales autocontenidos (PE `.exe`, ELF, Mach-O) en `build/` sin serializar AST ni embeber runtime Go:
 - **Programas CLI puros**: Se compilan a código máquina puro / LLVM `-O3` (~14 KB - 32 KB) sin DLLs complementarias.

@@ -440,10 +440,8 @@ func TestArchitecture_LLVMExternalSymbolsExistInC11Runtime(t *testing.T) {
 	cCorpus := allC.String()
 
 	requiredSymbols := []string{
-		"fn_Memory_rss", "fn_Memory_arenaUsed", "fn_Memory_gcStats", "fn_Memory_gcCollect",
-		"fn_Memory_trim", "fn_Memory_sizeOf", "fn_Memory_diff",
-		"fn_Memory_checkGrowth",
-		"fn_Cache_put", "fn_Cache_get", "fn_Cache_has", "fn_Cache_forget",
+		"joss_memory_rss_raw", "joss_memory_arena_used_raw", "joss_memory_gc_stat_raw",
+		"joss_memory_gc_collect_raw", "joss_memory_trim_raw", "joss_memory_size_of_raw",
 		"joss_req_arena_begin", "joss_req_arena_reset", "joss_req_alloc", "joss_req_alloc_zeroed",
 		"joss_req_strdup", "joss_sb_to_req_string",
 		"joss_owned_scope_begin", "joss_owned_scope_end", "joss_owned_scope_destroy",

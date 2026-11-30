@@ -44,7 +44,8 @@ The native runtime lives in `runtime/native/` in standard C11 with selective lin
 - `joss_web_rt.c`: concurrent HTTP/TCP server, WebSockets, sessions, streams, and web helpers.
 - `joss_concurrency_rt.c`: `async`/`await`, `Future`, and `channel<T>` on POSIX/Win32 threads.
 - `joss_db_rt.c`: native support for SQLite, PostgreSQL, MySQL/MariaDB, and ODBC/SQL Server.
-- `joss_crypto_rt.c`: hashing, HMAC, AES-256, and cryptographic primitives over OpenSSL.
+- `std/auth/crypto_host.joss`: pure-Joss SHA-256, PBKDF2, JWT, and TOTP policy; it delegates only cryptographic primitives and CSPRNG to the Rust runtime. Legacy bcrypt verification temporarily remains as a low-level ABI primitive in the C core.
+- `std/system/cron_host.joss` and `std/system/cron_scheduler.joss`: pure-Joss Cron validation, aliases, matching, registry, ticker, and callback invocation. `Future` uses an ABI ownership box and `__joss_runtime_shutdown` stops and awaits the ticker before teardown; `joss_cron_rt.inc` has been deleted.
 - `joss_gui_rt.c`: native desktop windows (WebView2 / WebKitGTK / WKWebView).
 
 The native path centralizes lowering and verification in `ir.LowerAndVerify`.
@@ -76,6 +77,10 @@ emitters compile the parser; homogeneous string maps use typed helpers.
 Heterogeneous dynamic maps still lose their type tags in native IR/backend, so
 `mixed` arguments and reading a string from a JSON object do not yet have full
 JIT/AOT parity and remain pending.
+Strict equality policy lives in `std/mem/value_semantics.joss`: `===` and `!==`
+compare type and value without coercion, including recursive collections. The
+native runtimes expose only the `__joss_value_kind` representation primitive;
+they do not duplicate semantic policy.
 The emitters also no longer fabricate empty adapters for missing `Router`,
 `Schema`, `Plugin`, `GranDB`, or `HttpServer` methods. Every call must have a
 Joss implementation or a real native primitive; otherwise compilation fails
@@ -172,6 +177,12 @@ mark-and-sweep implementation. Existing `malloc/calloc/realloc/free` calls in
 DB, HTTP, sessions, WebSocket, GUI, and concurrency are redirected to the Joss
 policy. Growing request-scoped array and map buffers are copied into the arena
 and keep no parallel allocation list.
+
+`std/system/cache.joss` also controls the complete Cache lifecycle: TTL,
+concurrent exclusion, deep cloning, and one `JossOwnedScope` per snapshot.
+Overwriting, expiring, forgetting, or flushing an entry destroys its scope;
+`Cache::get` clones the value into the caller's active arena or Mini-GC. The
+former `fn_Cache_*` functions and their global tables were removed from C.
 
 `joss build` always compiles through the native AOT path (`PreparedProgram → Joss Native IR → ir.VerifyProgram → Native Backend / LLVM -O3`), generating real self-contained native executables (PE `.exe`, ELF, Mach-O) in `build/` without serializing the AST or embedding a Go runtime:
 - **Pure CLI programs**: Compiled to pure machine code / LLVM `-O3` (~14 KB - 32 KB) with no companion DLLs.

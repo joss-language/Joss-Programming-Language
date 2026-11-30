@@ -1,7 +1,56 @@
 // Canonical 5-field RFC/Vixie Cron expression matcher written in pure Joss.
 // Supports '*', '*/step', 'a-b', 'a-b/step', and comma-separated lists.
 public class CronExpr {
-    private static func matchField(string $field, int $value): bool {
+    private static func normalize(string $expr): string {
+        string $normalized = trim($expr)
+        while (str_contains($normalized, "  ")) {
+            $normalized = str_replace("  ", " ", $normalized)
+        }
+        string $alias = strtolower($normalized)
+        return($alias == "hourly" || $alias == "@hourly") ? "0 * * * *" : ($alias == "daily" || $alias == "@daily") ? "0 0 * * *" : ($alias == "weekly" || $alias == "@weekly") ? "0 0 * * 0" : ($alias == "monthly" || $alias == "@monthly") ? "0 0 1 * *" : ($alias == "yearly" || $alias == "@yearly" || $alias == "@annually") ? "0 0 1 1 *" : $normalized
+    }
+
+    private static func validField(string $field): bool {
+        string $clean = trim($field)
+        (strlen($clean) == 0) ? {
+            return false
+        }
+        array<string> $parts = explode(",", $clean)
+        foreach ($parts as $rawPart) {
+            string $part = trim(strval($rawPart))
+            (strlen($part) == 0) ? {
+                return false
+            }
+            string $range = $part
+            var $slash = strpos($part, "/")
+            ($slash != false) ? {
+                int $sidx = intval($slash)
+                string $stepText = substr($part, $sidx + 1, strlen($part) - $sidx - 1)
+                (!is_numeric($stepText) || intval($stepText) <= 0) ? {
+                    return false
+                }
+                $range = substr($part, 0, $sidx)
+            }
+            ($range != "*") ? {
+                var $dash = strpos($range, "-")
+                ($dash != false) ? {
+                    int $didx = intval($dash)
+                    string $low = substr($range, 0, $didx)
+                    string $high = substr($range, $didx + 1, strlen($range) - $didx - 1)
+                    (!is_numeric($low) ||!is_numeric($high) || intval($low) > intval($high)) ? {
+                        return false
+                    }
+                } : {
+                    (!is_numeric($range)) ? {
+                        return false
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    private static func matchField(string $field, int $value) : bool {
         string $clean = trim($field)
         ($clean == "*" || strlen($clean) == 0) ? {
             return true
@@ -47,8 +96,8 @@ public class CronExpr {
     }
 
     public static func matches(string $expr, int $minute, int $hour, int $day, int $month, int $dow) : bool {
-        array<string> $fields = explode(" ", trim($expr))
-        (count($fields) < 5) ? {
+        array<string> $fields = explode(" ", CronExpr::normalize($expr))
+        (count($fields) != 5) ? {
             return false
         }
         bool $mOk = CronExpr::matchField(strval($fields [0]), $minute)
@@ -58,4 +107,27 @@ public class CronExpr {
         bool $wOk = CronExpr::matchField(strval($fields [4]), $dow)
         return $mOk && $hOk && $dOk && $moOk && $wOk
     }
+
+    public static func isValid(string $expr) : bool {
+        array<string> $fields = explode(" ", CronExpr::normalize($expr))
+        (count($fields) != 5) ? {
+            return false
+        }
+        foreach ($fields as $field) {
+            (!CronExpr::validField(strval($field))) ? {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+public func __joss_cron_matches_raw(string $expr, int $minute, int $hour, int $day, int $month, int $dow) : int {
+    (!CronExpr::isValid($expr)) ? {
+        return - 1
+    }
+    (($minute < 0) || ($hour < 0) || ($day < 0) || ($month < 0) || ($dow < 0)) ? {
+        return 1
+    }
+    return CronExpr::matches($expr, $minute, $hour, $day, $month, $dow) ? 1 : 0
 }

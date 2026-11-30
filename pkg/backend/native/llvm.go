@@ -146,6 +146,7 @@ func (e *LLVMEmitter) Emit(prog *ir.Program) (string, error) {
 	buf.WriteString("declare void @joss_owned_scope_set_policy(i64 (i64, i64)*, void (i64)*)\n")
 	buf.WriteString("declare void @joss_buffer_set_policy(i64 (i64)*, i64 (i64, i64)*, void (i64)*)\n")
 	buf.WriteString("declare void @joss_raw_memory_set_policy(i64 (i64, i64)*, i64 (i64, i64, i64)*, i64 (i64, i64)*, void (i64)*)\n")
+	buf.WriteString("declare void @joss_memory_set_watchdog_policy(void ()*)\n")
 	buf.WriteString("declare void @joss_gc_add_root(i8**)\n")
 	buf.WriteString("declare i8* @llvm.frameaddress(i32)\n")
 	buf.WriteString("declare i8* @joss_try_push()\n")
@@ -314,7 +315,6 @@ slow:
 	buf.WriteString("declare i64 @joss_min(i64, i64)\n")
 	buf.WriteString("declare i64 @joss_max(i64, i64)\n")
 	buf.WriteString("declare i64 @joss_strlen(i8*)\n")
-	buf.WriteString("declare i1 @joss_str_contains(i8*, i8*)\n")
 	buf.WriteString("declare i1 @joss_str_eq(i8*, i8*)\n")
 	buf.WriteString("declare i1 @joss_dp_get(i64, i64, i64, i64*)\n")
 	buf.WriteString("declare void @joss_dp_put(i64, i64, i64, i64)\n")
@@ -346,7 +346,7 @@ slow:
 		"joss_buf_append_byte": true, "joss_buf_append_cstr": true, "joss_buf_to_cstr": true,
 		"joss_sb_new": true, "joss_sb_append": true, "joss_sb_append_i64": true, "joss_sb_to_string": true,
 		"joss_intval": true, "joss_abs": true, "joss_min": true, "joss_max": true,
-		"joss_strlen": true, "joss_str_contains": true, "joss_str_eq": true,
+		"joss_strlen": true, "joss_str_eq": true,
 		"joss_dp_get": true, "joss_dp_put": true,
 		"joss_async": true, "joss_async_detached": true, "joss_await": true,
 		"joss_make_chan": true, "joss_send": true, "joss_recv": true, "joss_close": true,
@@ -355,7 +355,7 @@ slow:
 	e.varargSyms = make(map[string]bool)
 	e.symRetTypes = map[string]string{
 		"joss_intval": "i64", "joss_abs": "i64", "joss_min": "i64", "joss_max": "i64",
-		"joss_strlen": "i64", "joss_str_contains": "i1", "joss_str_eq": "i1",
+		"joss_strlen": "i64", "joss_str_eq": "i1",
 		"joss_print_i64": "void", "joss_print_f64": "void", "joss_print_bool": "void",
 		"joss_print_string": "void", "joss_print_mixed": "void", "joss_panic": "void",
 		"joss_str_concat":      "i8*",
@@ -372,7 +372,6 @@ slow:
 		"joss_min":                  {"i64", "i64"},
 		"joss_max":                  {"i64", "i64"},
 		"joss_strlen":               {"i8*"},
-		"joss_str_contains":         {"i8*", "i8*"},
 		"joss_str_eq":               {"i8*", "i8*"},
 		"joss_print_i64":            {"i64"},
 		"joss_print_f64":            {"double"},
@@ -427,22 +426,8 @@ slow:
 		"fn_Process_wait":                 {ret: "i64", args: []string{"i8*"}},
 		"fn_Process_kill":                 {ret: "i64", args: []string{"i8*"}},
 		"fn_Process_pid":                  {ret: "i64", args: []string{"i8*"}},
-		"fn_Cron_schedule":                {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_Cron_runDue":                  {ret: "i64", args: nil},
 		"fn_WebSocket_publish":            {ret: "i64", args: []string{"i8*", "i8*"}},
 		"fn_WebSocket_subscriberCount":    {ret: "i64", args: []string{"i8*"}},
-		"fn_Cache_put":                    {ret: "i64", args: []string{"i8*", "i64", "i64"}},
-		"fn_Cache_has":                    {ret: "i64", args: []string{"i8*"}},
-		"fn_Cache_get":                    {ret: "i64", args: []string{"i8*", "i64"}},
-		"fn_Cache_forget":                 {ret: "i64", args: []string{"i8*"}},
-		"fn_Memory_rss":                   {ret: "i64", args: nil},
-		"fn_Memory_arenaUsed":             {ret: "i64", args: nil},
-		"fn_Memory_gcStats":               {ret: "i8*", args: nil},
-		"fn_Memory_gcCollect":             {ret: "i64", args: nil},
-		"fn_Memory_trim":                  {ret: "i64", args: nil},
-		"fn_Memory_sizeOf":                {ret: "i64", args: []string{"i64"}},
-		"fn_Memory_diff":                  {ret: "i8*", args: []string{"i8*"}},
-		"fn_Memory_checkGrowth":           {ret: "i64", args: []string{"i8*", "i64", "i8*"}},
 		"joss_bytes_new":                  {ret: "i8*", args: []string{"i8*", "i64"}},
 		"joss_dev_view_chunk":             {ret: "i8*", args: []string{"i8*", "i64"}},
 		"fn_Http_request":                 {ret: "i8*", args: []string{"i8*", "i8*", "i8*", "i8*"}},
@@ -453,9 +438,6 @@ slow:
 		"joss_ws_obj_subscribe":           {ret: "i64", args: []string{"i8*", "i8*"}},
 		"joss_ws_obj_close":               {ret: "i64", args: []string{"i8*"}},
 		"joss_ws_run_loop":                {ret: "i8*", args: []string{"i8*"}},
-		"fn_Sitemap_add":                  {ret: "void", args: []string{"i8*", "i8*", "i8*"}},
-		"fn_Sitemap_provider":             {ret: "i8*", args: []string{"i8*"}},
-		"fn_Sitemap_exclude":              {ret: "void", args: []string{"i8*"}},
 		"fn_DateInterval_days":            {ret: "i8*", args: []string{"i64"}},
 		"fn_DateInterval_hours":           {ret: "i8*", args: []string{"i64"}},
 		"fn_DateInterval_minutes":         {ret: "i8*", args: []string{"i64"}},
@@ -492,8 +474,6 @@ slow:
 		"fn_StreamWriter_writeLine":       {ret: "i64", args: []string{"i8*", "i8*"}},
 		"fn_StreamWriter_flush":           {ret: "void", args: []string{"i8*"}},
 		"fn_StreamWriter_close":           {ret: "void", args: []string{"i8*"}},
-		"fn_Sitemap_generate":             {ret: "i8*", args: []string{"i8*"}},
-		"fn_Zip_extract":                  {ret: "i64", args: []string{"i8*", "i8*"}},
 		"fn_Model_registerClass":          {ret: "void", args: []string{"i8*", "i8*"}},
 		"fn_Model_registerMethod":         {ret: "void", args: []string{"i8*", "i8*", "i8*", "i64"}},
 		"fn_Model_newInstance":            {ret: "i8*", args: []string{"i8*"}},
@@ -733,7 +713,7 @@ slow:
 						(ci.Args[0].Type().Kind == ir.TypeKindBool || ci.Args[0].Type().IsFloat() || ci.Args[0].Type().IsInteger()) {
 						continue
 					}
-					rtFunc := "joss_" + ci.BuiltinID
+					rtFunc := llvmBuiltinRuntimeName(ci.BuiltinID)
 					retT := ir.TypeVoid
 					if ci.Dest != nil {
 						retT = ci.Dest.ValueType
@@ -1005,6 +985,7 @@ func computeReachableFunctions(prog *ir.Program) map[string]bool {
 	enqueue("__joss_raw_resize")
 	enqueue("__joss_raw_reallocate")
 	enqueue("__joss_raw_release")
+	enqueue("__joss_memory_watchdog_tick")
 	enqueue("__joss_init_static_globals")
 	for name := range prog.Functions {
 		if strings.HasPrefix(name, "joss_export_") {
@@ -1189,6 +1170,9 @@ func (e *LLVMEmitter) emitFunction(buf *bytes.Buffer, fn *ir.Function) error {
 			}
 			if e.program.Functions["__joss_raw_allocate"] != nil && e.program.Functions["__joss_raw_resize"] != nil && e.program.Functions["__joss_raw_reallocate"] != nil && e.program.Functions["__joss_raw_release"] != nil {
 				buf.WriteString("    call void @joss_raw_memory_set_policy(i64 (i64, i64)* @__joss_raw_allocate, i64 (i64, i64, i64)* @__joss_raw_resize, i64 (i64, i64)* @__joss_raw_reallocate, void (i64)* @__joss_raw_release)\n")
+			}
+			if e.program.Functions["__joss_memory_watchdog_tick"] != nil {
+				buf.WriteString("    call void @joss_memory_set_watchdog_policy(void ()* @__joss_memory_watchdog_tick)\n")
 			}
 			if len(e.program.Globals) > 0 {
 				gNames := make([]string, 0, len(e.program.Globals))
@@ -1520,7 +1504,7 @@ func (e *LLVMEmitter) emitInstruction(inst ir.Instruction) (string, error) {
 		if i.BuiltinID == "async" && (i.Dest == nil || !e.currentFnUsed[i.Dest.ID]) {
 			return e.emitDirectCall("joss_async_detached", nil, args, fmt.Sprintf("cb_%p", i)), nil
 		}
-		return e.emitDirectCall("joss_"+i.BuiltinID, i.Dest, args, fmt.Sprintf("cb_%p", i)), nil
+		return e.emitDirectCall(llvmBuiltinRuntimeName(i.BuiltinID), i.Dest, args, fmt.Sprintf("cb_%p", i)), nil
 
 	case *ir.CallPrimitiveMethodInst:
 		return e.emitDirectCall(resolveLLVMPrimitiveMethodSym(i.TypeKind, i.MethodName), i.Dest, i.Args, fmt.Sprintf("cp_%p", i)), nil
@@ -2240,6 +2224,19 @@ func normalizeLLVMBuiltinArgs(builtinID string, args []ir.Value) []ir.Value {
 		}
 	}
 	return args
+}
+
+func llvmBuiltinRuntimeName(builtinID string) string {
+	if builtinID == "__joss_value_kind" {
+		return "joss_value_kind"
+	}
+	if builtinID == "__joss_zip_extract" {
+		return "joss_rs_zip_extract"
+	}
+	if builtinID == "cerr" {
+		return "fn_Console_error"
+	}
+	return "joss_" + builtinID
 }
 
 func normalizeLLVMHostServiceArgs(className, methodName string, args []ir.Value) []ir.Value {

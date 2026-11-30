@@ -4,10 +4,19 @@ public func str_contains(string $haystack, string $needle): bool {
     ($needle == "") ? {
         return true
     }
-    (substr($haystack, 0, strlen($needle)) == $needle) ? {
-        return true
+    int $haystackLength = strlen($haystack)
+    int $needleLength = strlen($needle)
+    ($needleLength > $haystackLength) ? {
+        return false
     }
-    return strpos($haystack, $needle) !== false
+    int $offset = 0
+    while ($offset <= $haystackLength - $needleLength) {
+        (substr($haystack, $offset, $needleLength) == $needle) ? {
+            return true
+        }
+        $offset = $offset + 1
+    }
+    return false
 }
 
 public func str_starts_with(string $haystack, string $needle) : bool {

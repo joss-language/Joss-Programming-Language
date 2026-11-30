@@ -1,0 +1,101 @@
+// Canonical JSON serialization policy. Containers, scalar classification,
+// escaping and HTTP response construction live in Joss; the runtime only
+// supplies the ordinary string/collection primitives used below.
+public class JSONEncoder {
+    private static func hexDigit(int $value): string {
+        string $digits = "0123456789abcdef"
+        return substr($digits, $value, 1)
+    }
+
+    private static func escape(string $value): string {
+        string $result = "\""
+        int $index = 0
+        int $length = strlen($value)
+        while ($index < $length) {
+            string $character = substr($value, $index, 1)
+            int $byte = __joss_string_byte_at($character, 0)
+            ($character == "\"") ? {
+                $result = $result . "\\\""
+            }
+            : ($character == "\\") ? {
+                $result = $result . "\\\\"
+            }
+            : ($byte == 8) ? {
+                $result = $result . "\\b"
+            }
+            : ($byte == 12) ? {
+                $result = $result . "\\f"
+            }
+            : ($byte == 10) ? {
+                $result = $result . "\\n"
+            }
+            : ($byte == 13) ? {
+                $result = $result . "\\r"
+            }
+            : ($byte == 9) ? {
+                $result = $result . "\\t"
+            }
+            : ($byte >= 0 && $byte < 32) ? {
+                $result = $result . "\\u00" . JSONEncoder::hexDigit(intval($byte / 16)) . JSONEncoder::hexDigit($byte % 16)
+            }
+            : {
+                $result = $result . $character
+            }
+            $index = $index + 1
+        }
+        return $result . "\""
+    }
+
+    private static func encodeValue(mixed $value): string {
+        ($value === null) ? {
+            return "null"
+        }
+        (is_string($value)) ? {
+            return JSONEncoder::escape(strval($value))
+        }
+        (is_array($value)) ? {
+            string $result = "["
+            bool $first = true
+            foreach ($value as $item) {
+                (!$first) ? {
+                    $result = $result . ","
+                }
+                $result = $result . JSONEncoder::encodeValue($item)
+                $first = false
+            }
+            return $result . "]"
+        }
+        (is_map($value)) ? {
+            string $result = "{"
+            bool $first = true
+            foreach ($value as $key => $item) {
+                (!$first) ? {
+                    $result = $result . ","
+                }
+                $result = $result . JSONEncoder::escape(strval($key)) . ":" . JSONEncoder::encodeValue($item)
+                $first = false
+            }
+            return $result . "}"
+        }
+        (__joss_value_kind($value) == 3) ? {
+            return boolval($value) ? "true" : "false"
+        }
+        string $scalar = strval($value)
+        (is_numeric($value)) ? {
+            return $scalar
+        }
+        return JSONEncoder::escape($scalar)
+    }
+
+    public static func encode(mixed $value) : string {
+        return JSONEncoder::encodeValue($value)
+    }
+}
+
+public func __joss_builtin_json_encode(mixed $value, mixed $pretty = false) : string {
+    return JSONEncoder::encode($value)
+}
+
+public func __joss_builtin_json(mixed $data, int $status = 200) : WebResponse {
+    return __joss_host_Response_raw(JSONEncoder::encode($data), $status, "application/json; charset=utf-8")
+}

@@ -91,33 +91,28 @@ print($del);
 	t.Logf("[GranDB Native SQLite3] Real CRUD verified on disk (%s), binary=%d bytes", dbFile, res.ExecutableSize)
 }
 
-func TestNative_OpenSSL_PBKDF2AndSHA256(t *testing.T) {
+func TestNative_RustPrimitives_PBKDF2AndSHA256(t *testing.T) {
 	nc := backend.NewNativeCompiler()
 	if !nc.HasNativeToolchain() {
 		t.Skip("clang not available on PATH")
 	}
 
 	source := `
-extern "C" library "" {
-	public func joss_password_hash(string $password): string;
-	public func joss_password_verify(string $hash, string $password): int;
-}
-
 string $digest = sha256("joss");
 print($digest);
 
-string $h = joss_password_hash("Sup3rS3cret!");
+string $h = password_hash("Sup3rS3cret!");
 print(strlen($h));
-print(joss_password_verify($h, "Sup3rS3cret!"));
-print(joss_password_verify($h, "WrongPass"));
+print(password_verify($h, "Sup3rS3cret!"));
+print(password_verify($h, "WrongPass"));
 `
 	llvmOut, llvmErr, exitCode, runErr := compileAndRunLLVM(t, source, "openssl_crypto", nil)
 	if runErr != nil || exitCode != 0 {
 		t.Fatalf("LLVM openssl_crypto failed (exit=%d, err=%v, stderr=%s)", exitCode, runErr, llvmErr)
 	}
 	lines := strings.Split(llvmOut, "\n")
-	if len(lines) != 4 || len(lines[0]) != 64 || lines[1] != "119" || lines[2] != "1" || lines[3] != "0" {
-		t.Fatalf("unexpected OpenSSL crypto output:\ngot:\n%s", llvmOut)
+	if len(lines) != 4 || lines[0] != "5d08c17929884fb7c199d17ed77fce23847382ad1ea0486f68aa9b7ffeabb63c" || lines[1] != "119" || lines[2] != "true" || lines[3] != "false" {
+		t.Fatalf("unexpected Rust/Joss crypto output:\ngot:\n%s", llvmOut)
 	}
-	t.Logf("[OpenSSL Native Crypto] SHA-256=%s, PBKDF2-HMAC-SHA256(100k) len=%s verify OK", lines[0], lines[1])
+	t.Logf("[Joss + Rust Native Crypto] SHA-256=%s, PBKDF2-HMAC-SHA256(100k) len=%s verify OK", lines[0], lines[1])
 }

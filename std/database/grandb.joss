@@ -66,9 +66,9 @@ public class GranDB {
             int $index = 0
             while ($index < strlen($part)) {
                 string $character = substr($part, $index, 1)
-                bool $valid = strpos("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_", $character) !== false
+                bool $valid = str_contains("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_", $character)
                 ($index > 0) ? {
-                    $valid = $valid || strpos("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789$", $character) !== false
+                    $valid = $valid || str_contains("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789$", $character)
                 }
                 (!$valid) ? {
                     throw "GranDB Error: identificador SQL inválido"

@@ -68,13 +68,6 @@ func (l *Lowerer) lowerJossHostServiceCalls() {
 					}
 					ownerCall = CallHostServiceInst{Dest: call.Dest, Args: call.Args}
 				case *CallHostServiceInst:
-					if call.ClassName == "Cron" && call.MethodName == "schedule" && len(call.Args) >= 2 {
-						var runner Value = NewConstNull(PtrType(TypeVoid))
-						if l.prog.Functions["__joss_cron_run_scoped"] != nil {
-							runner = NewConstFnPtr("__joss_cron_run_scoped", PtrType(TypeVoid))
-						}
-						call.Args = []Value{call.Args[0], call.Args[1], runner}
-					}
 					classMethod = call.ClassName + "_" + call.MethodName
 					owner = l.prog.Functions["__joss_host_"+classMethod]
 					ownerCall = *call
@@ -207,7 +200,7 @@ func hostServiceOwnerCall(fn *Function, owner *Function, call *CallHostServiceIn
 	case callDest == nil && owner.ReturnType.Kind != TypeKindVoid:
 		callDest = fn.NewTemp(owner.ReturnType, "host_discard")
 	case callDest != nil && !owner.ReturnType.Equal(callDest.Type()):
-		if !hostServiceArrayErasure(callDest.Type(), owner.ReturnType) {
+		if !hostServiceArrayErasure(callDest.Type(), owner.ReturnType) && !hostServicePointerCompat(callDest.Type(), owner.ReturnType) {
 			return nil, false
 		}
 		callDest = fn.NewTemp(owner.ReturnType, "host_ret")
@@ -223,4 +216,12 @@ func hostServiceOwnerCall(fn *Function, owner *Function, call *CallHostServiceIn
 // Erasing an array's element type preserves the runtime pointer and layout.
 func hostServiceArrayErasure(destination, source Type) bool {
 	return destination.Kind == TypeKindArray && destination.Elem == nil && source.Kind == TypeKindArray
+}
+
+// Pointer-backed host facade types (e.g. WebResponse) share i8* representation with string/mixed.
+func hostServicePointerCompat(destination, source Type) bool {
+	isPtrLike := func(t Type) bool {
+		return t.Kind == TypeKindString || t.Kind == TypeKindMixed || t.Kind == TypeKindPtr || t.Kind == TypeKindStruct
+	}
+	return isPtrLike(destination) && isPtrLike(source)
 }

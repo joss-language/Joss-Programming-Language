@@ -1,0 +1,53 @@
+// Canonical strict-value semantics. The native primitive reports only the
+// runtime representation kind; equality policy and recursive traversal stay
+// in Joss so every execution mode shares one definition.
+public func __joss_builtin_strict_equal(mixed $left, mixed $right): bool {
+    int $leftKind = __joss_value_kind($left)
+    int $rightKind = __joss_value_kind($right)
+    ($leftKind != $rightKind) ? {
+        return false
+    }
+    ($leftKind == 0) ? {
+        return true
+    }
+    ($leftKind == 3) ? {
+        return boolval($left) == boolval($right)
+    }
+    ($leftKind == 1) ? {
+        return intval($left) == intval($right)
+    }
+    ($leftKind == 2) ? {
+        return floatval($left) == floatval($right)
+    }
+    ($leftKind == 4) ? {
+        return strval($left) == strval($right)
+    }
+    ($leftKind == 6) ? {
+        (count($left) != count($right)) ? {
+            return false
+        }
+        int $index = 0
+        while ($index < count($left)) {
+            (!__joss_builtin_strict_equal($left [$index], $right [$index])) ? {
+                return false
+            }
+            $index = $index + 1
+        }
+        return true
+    }
+    ($leftKind == 7) ? {
+        (count($left) != count($right)) ? {
+            return false
+        }
+        foreach ($left as $key => $value) {
+            (!array_key_exists($key, $right)) ? {
+                return false
+            }
+            (!__joss_builtin_strict_equal($value, $right [$key])) ? {
+                return false
+            }
+        }
+        return true
+    }
+    return $left == $right
+}

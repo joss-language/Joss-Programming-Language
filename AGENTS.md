@@ -51,7 +51,7 @@ No asuma que un comentario, un archivo histórico o una tesis describe el compor
 - `pkg/ir`: Representación intermedia canónica (*Joss Native IR*), lowering de `PreparedProgram`, instrucciones SSA/3AC y verificador de tipos de bajo nivel (`ir.Verifier` con verificación de dominancia SSA).
 - `pkg/backend/native`: Generadores de código nativo (`x86_64` y `AArch64`) y emisor de LLVM IR (`llvm.go`, incluyendo `Auto-DP`). **Nunca** debe importar `os/exec` (protegido por `TestAuditZeroExternalProcessesAndZeroGoRuntime` y `TestCleanEnvironment003`).
 - `pkg/backend/llvm`: Integración externa con `clang` + `lld` registrada mediante `native.RegisterExternalLLVMCompiler`; compila y enlaza condicionalmente los módulos de `runtime/native/` y librerías C del sistema (`-lsqlite3`, `-lpq`, `-lmariadb`/`-lmysqlclient`, `-lodbc`, `-lcrypto`, `-pthread`).
-- `runtime/native`: Runtime modular en C11 sin runtime Go ni DLLs propias de Joss (`joss_rt.{h,c}`, `joss_web_rt.c`, `joss_concurrency_rt.c`, `joss_db_rt.c`, `joss_crypto_rt.c`, `joss_gui_rt.c`).
+- `runtime/native`: Runtime modular en C11 sin runtime Go ni DLLs propias de Joss (`joss_rt.{h,c}`, `joss_web_rt.c`, `joss_concurrency_rt.c`, `joss_db_rt.c`, `joss_gui_rt.c`). La política criptográfica vive en `std/auth/crypto_host.joss` y usa primitivas Rust.
 - `pkg/golite`: Prototipo de compilación/reutilización controlada de algoritmos Go compatibles hacia el pipeline nativo.
 - `pkg/bytecode`: Serialización comprimida del AST (`JOSSBC2Z`) para plugins `.jp`, no para ejecutables nativos AOT.
 - `pkg/pluginruntime`, `pkg/pluginpkg`, `pkg/plugincompiler`: Runtime, paquetes y JPBC de plugins.
@@ -215,7 +215,7 @@ go run ./tools/docsi18n --check
 clang -Wall -Wextra -Werror -O2 \
   runtime/native/joss_rt.c runtime/native/joss_web_rt.c \
   runtime/native/joss_concurrency_rt.c runtime/native/joss_db_rt.c \
-  runtime/native/joss_crypto_rt.c runtime/native/joss_rt_test.c \
+  runtime/native/joss_rt_test.c \
   -lsqlite3 -lcrypto -pthread -o /tmp/joss_rt_test && /tmp/joss_rt_test
 
 # Nota: En entornos sin acceso a red / caché parcial de módulos Go, usar:
@@ -353,15 +353,15 @@ Cada responsabilidad del runtime nativo vive en su propio módulo; **no mezclar 
 2. **`runtime/native/joss_web_rt.c` + `joss_redis_rt.inc` + `joss_zip_rt.inc` (HTTP, Sockets, JSON, Sesiones, Caché, Redis, ZIP)**:
    - Contexto de request/sesión `_Thread_local`, sockets con `TCP_NODELAY`, `SO_RCVTIMEO`/`SO_SNDTIMEO`, tope 10 MB de lectura, guarda anti-path-traversal (`..`, `%2e`, `%5c`, null-byte), serializador/parser JSON, redirects/cookies, SHA-1+Base64 (RFC 3174), fechas (`joss_date`, `joss_strtotime`), sesiones con eviction TTL/LRU (`SESSION_MAX_ENTRIES`) y persistencia atómica con reintentos.
    - Conecta el Arena al ciclo de vida de cada conexión en `fn_Socket_accept`, `fn_Socket_receive` y `fn_Socket_close`.
-   - `joss_redis_rt.inc` contiene el cliente RESP2 TCP (`fn_Redis_*`) y `joss_zip_rt.inc` contiene el extractor ZIP/DEFLATE/CRC-32 (`Zip::extract`).
+   - `joss_redis_rt.inc` contiene el cliente RESP2 TCP (`fn_Redis_*`). La política `Zip::extract` vive en `std/system/zip_host.joss` y delega la extracción segura a Rust.
 3. **`runtime/native/joss_concurrency_rt.c` (Gorutinas Nativas + Auto-DP)**:
    - Pool de hilos multi-core sobre `pthread`/Win32 para `async { ... }` / `await` (`joss_async`, `joss_async_detached`, `joss_await`) y canales acotados (`joss_make_chan`, `joss_send`, `joss_recv`, `joss_close` con liberación de buffer al drenar).
    - Caché `_Thread_local` sin bloqueos para **Programación Dinámica Automática (`Auto-DP`)** (`joss_dp_get`, `joss_dp_put`, 8192 slots con reserva perezosa).
 4. **`runtime/native/joss_db_rt.c` + `joss_db_wire.inc` (GranDB Nativo Multi-Motor)**:
    - Drivers C nativos parametrizados para **SQLite3** (`sqlite3.h` con `PRAGMA journal_mode=WAL` y `busy_timeout=5000`), **PostgreSQL** (`libpq-fe.h`, reescritura `?` → `$1..$N`, `PQexecParams`), **MySQL/MariaDB** (`mysql.h`, `MYSQL_STMT`) y **SQL Server / ODBC** (`sql.h`/`sqlext.h`, `SQLPrepare`/`SQLBindParameter`), además de tablas *in-memory* de respaldo.
    - Nunca duplicar lógica SQL en `joss_web_rt.c`; toda consulta nueva de BD pasa por `joss_db_rt.c`.
-5. **`runtime/native/joss_crypto_rt.c` + `joss_crypto_primitives.inc` (Criptografía Real OpenSSL EVP)**:
-   - `joss_sha256` (EVP SHA-256), `joss_random_hex` (CSPRNG `RAND_bytes`), `joss_password_hash` (`PBKDF2-HMAC-SHA256`, 100,000 iteraciones + salt aleatorio) y `joss_password_verify` (comparación en tiempo constante con `CRYPTO_memcmp`).
+5. **`std/auth/crypto_host.joss` + primitivas Rust (Criptografía Nativa)**:
+   - Joss controla buffers, formato y política de `sha256`, `password_hash`/`password_verify`, JWT y TOTP. Rust aporta SHA-256, PBKDF2-HMAC-SHA256, CSPRNG, JWT HS256 y RFC 6238; bcrypt heredado permanece temporalmente como primitiva ABI de bajo nivel en `joss_crypto_primitives.inc`.
    - Prohibido introducir hashes débiles, RNG no criptográfico para secretos o claves hardcodeadas.
 
 **Regla de calidad C**: Todo cambio en `runtime/native/*.c` y `*.inc` debe compilar con `clang -Wall -Wextra -Werror -O2` (**0 warnings**) y pasar `runtime/native/joss_rt_test.c`.

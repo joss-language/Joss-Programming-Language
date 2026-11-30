@@ -17,7 +17,20 @@ public class JSONDecoder {
     return $value
 }
 
-private static func skipWhitespace(string $source, map $state, int $length) : void {
+public static func verify(string $source) : bool {
+    string $input = trim($source)
+    (substr($input, 0, 1) == "﻿") ? {
+        $input = substr($input, 1)
+    }
+    int $length = strlen($input)
+    map $state = {"index" : 0, "invalid": false
+}
+JSONDecoder::parseValue($input, $state, $length)
+JSONDecoder::skipWhitespace($input, $state, $length)
+return $state ["invalid"] != true && intval($state ["index"]) == $length
+}
+
+private static func skipWhitespace(string $source, map $state, int $length): void {
     while (intval($state ["index"]) < $length) {
         string $character = substr($source, intval($state ["index"]), 1)
         ($character == " " || $character == "\t" || $character == "\r" || $character == "\n") ? {
@@ -479,6 +492,10 @@ public func __joss_builtin_json_decode(string $source) : mixed {
     return JSONDecoder::decode($source)
 }
 
+public func __joss_builtin_json_verify(string $source) : bool {
+    return JSONDecoder::verify($source)
+}
+
 public func __joss_host_JSON_parse(string $source) : mixed {
     return JSONDecoder::decode($source)
 }
@@ -488,9 +505,9 @@ public func __joss_host_JSON_decode(string $source) : mixed {
 }
 
 public func __joss_host_JSON_encode(mixed $value) : string {
-    return json_encode($value)
+    return JSONEncoder::encode($value)
 }
 
 public func __joss_host_JSON_stringify(mixed $value) : string {
-    return json_encode($value)
+    return JSONEncoder::encode($value)
 }

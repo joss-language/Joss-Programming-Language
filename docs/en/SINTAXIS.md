@@ -103,8 +103,11 @@ Produces `1`, `true`, and `true`. The first expression is `(8 * 5) % 3`.
 - `==`/`!=`: numeric comparison when applicable; fallback via
   textual representation for other values. For collections prefer
   `===`/`!==`, based on structural comparison.
-- `===`: distinguishes integer, float, string, and decimal; normalizes internal
-  Go numeric variants before comparing.
+- `===`/`!==`: strict comparison by type and value, without coercion. `null ===
+  null` is true; `false`, `0`, `""`, `"0"`, and `null` are distinct values.
+  Two strings are compared as strings and are never equal to a number or bool.
+  Arrays and maps are compared structurally, applying this same rule to every
+  element. `match` uses exactly these semantics.
 - `<=>`: returns `-1`, `0`, or `1`; compares numbers, strings, nulls, and
   finally textual representations.
 - `??`: evaluates the right side only if the left side produces `null`. Errors when

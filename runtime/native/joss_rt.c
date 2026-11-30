@@ -12,6 +12,7 @@
 
 #define JOSS_RAW_POLICY_IMPLEMENTATION 1
 #include "joss_rt.h"
+#include "joss_crypto_primitives.inc"
 
 #include <inttypes.h>
 #include <setjmp.h>
@@ -340,6 +341,27 @@ JossBoxedValue* joss_box_f64(double v) {
 
 JossBoxedValue* joss_box_bool(bool v) {
     return joss_box_value(JOSS_TAG_BOOL, v ? 1ULL : 0ULL);
+}
+
+int64_t joss_value_kind(int64_t value) {
+    if (value == 0) return 0; /* null */
+    if (joss_is_arr_ptr(value)) return 6;
+    if (joss_is_map_ptr(value)) return 7;
+    if (joss_is_boxed_ptr(value)) {
+        const JossBoxedValue* box = (const JossBoxedValue*)(uintptr_t)(uint64_t)value;
+        switch ((uint32_t)(box->header & 0xFFFFFFFFULL)) {
+            case JOSS_TAG_NULL: return 0;
+            case JOSS_TAG_INT: return 1;
+            case JOSS_TAG_FLOAT: return 2;
+            case JOSS_TAG_BOOL: return 3;
+            case JOSS_TAG_STRING:
+            case JOSS_TAG_BYTES: return 4;
+            default: return 8;
+        }
+    }
+    uint64_t raw = (uint64_t)value;
+    if (raw >= JOSS_MIN_PTR_ADDR && (raw >> JOSS_PTR_VA_BITS) == 0) return 4;
+    return 1;
 }
 
 JossBoxedValue* joss_box_str(const char* s) {
@@ -671,7 +693,12 @@ void joss_req_arena_begin(void) {
     tls_req_active = true;
 }
 
-static void joss_memory_watchdog_tick(void);
+typedef void (*JossMemoryWatchdogPolicy)(void);
+static JossMemoryWatchdogPolicy g_joss_memory_watchdog_policy = NULL;
+
+void joss_memory_set_watchdog_policy(JossMemoryWatchdogPolicy policy) {
+    g_joss_memory_watchdog_policy = policy;
+}
 
 void joss_req_arena_reset(void) {
     bool shrunk = false;
@@ -686,7 +713,16 @@ void joss_req_arena_reset(void) {
     if (shrunk || (++tls_reset_count & 255U) == 0U) {
         joss_os_trim_heap();
     }
-    joss_memory_watchdog_tick();
+    if (g_joss_memory_watchdog_policy) g_joss_memory_watchdog_policy();
+}
+
+void joss_req_arena_release(void) {
+    if (tls_req_arena) {
+        joss_arena_destroy(tls_req_arena);
+        tls_req_arena = NULL;
+    }
+    tls_req_active = false;
+    if (g_joss_memory_watchdog_policy) g_joss_memory_watchdog_policy();
 }
 
 size_t joss_req_arena_bytes_used(void) {
@@ -1777,6 +1813,26 @@ int64_t joss___joss_binary_length(int64_t val) {
     return joss_bytes_unwrap((const void*)(uintptr_t)val, &len) ? (int64_t)len : -1;
 }
 
+int64_t joss___joss_string_byte_at(const char* s, int64_t idx) {
+    idx = joss_unbox_value(idx);
+    if (!s || idx < 0) return 0;
+    size_t blen = 0;
+    const uint8_t* bdata = joss_bytes_unwrap(s, &blen);
+    if (bdata) {
+        if ((size_t)idx >= blen) return 0;
+        return (int64_t)bdata[idx];
+    }
+    s = unbox_cstr(s);
+    if (!s) return 0;
+    size_t n = strlen(s);
+    if ((size_t)idx >= n) return 0;
+    return (int64_t)(unsigned char)s[idx];
+}
+
+int64_t joss_bcrypt_verify_raw(const char* hash, const char* password) {
+    return joss_prim_bcrypt_verify(unbox_cstr(hash), unbox_cstr(password));
+}
+
 int64_t joss_strlen(const char* s) {
     size_t blen = 0;
     if (joss_bytes_unwrap(s, &blen)) {
@@ -1792,14 +1848,6 @@ int64_t joss_strlen(const char* s) {
     }
     return runes;
 }
-
-int joss_str_contains(const char* s, const char* sub) {
-    s = unbox_cstr(s);
-    sub = unbox_cstr(sub);
-    if (!s || !sub) return 0;
-    return strstr(s, sub) != NULL ? 1 : 0;
-}
-
 
 int64_t joss_map_len(void* m) {
     m = unbox_ptr(m);
@@ -2321,4 +2369,81 @@ static void* joss_gc_alloc(uint32_t kind, size_t size) {
     return (void*)(uintptr_t)payload;
 }
 
-#include "joss_memory_rt.inc"
+int64_t joss_memory_rss_raw(void) {
+#if defined(JOSS_HAS_RUST_RT)
+    return joss_rs_memory_rss();
+#else
+    return 0;
+#endif
+}
+
+int64_t joss_memory_arena_used_raw(void) {
+    return (int64_t)joss_req_arena_bytes_used();
+}
+
+int64_t joss_memory_gc_stat_raw(int64_t index) {
+    JossGCStats st;
+    joss_gc_stats(&st);
+    switch (index) {
+        case 0: return (int64_t)st.objects_live;
+        case 1: return (int64_t)st.bytes_live;
+        case 2: return (int64_t)st.total_allocs;
+        case 3: return (int64_t)st.total_freed;
+        case 4: return (int64_t)st.collections;
+        case 5: return (int64_t)st.threshold_bytes;
+        default: return 0;
+    }
+}
+
+int64_t joss_memory_gc_collect_raw(void) {
+    return (int64_t)joss_gc_collect();
+}
+
+int64_t joss_memory_trim_raw(void) {
+#if defined(JOSS_HAS_RUST_RT)
+    return joss_rs_memory_trim();
+#else
+    return 0;
+#endif
+}
+
+/* Temporary layout reader. The size policy is exposed through the Joss owner;
+ * this raw helper disappears with the value-layout migration in Phase 2. */
+int64_t joss_memory_size_of_raw(int64_t val) {
+    if (val == 0) return 0;
+    size_t blen = 0;
+    if (joss_bytes_unwrap((const void*)(uintptr_t)val, &blen)) {
+        return (int64_t)(sizeof(JossBoxedValue) + sizeof(JossBytesBuf) + blen + 1);
+    }
+    if (joss_is_arr_ptr(val)) {
+        const JossArray* a = (const JossArray*)(uintptr_t)(uint64_t)val;
+        return (int64_t)(sizeof(JossArray) + (size_t)a->cap * sizeof(int64_t));
+    }
+    if (joss_is_nominal_ptr(val)) {
+        const JossNominalObj* o = (const JossNominalObj*)(uintptr_t)(uint64_t)val;
+        int64_t base = (int64_t)(sizeof(JossNominalObj) + (size_t)o->num_fields * sizeof(int64_t));
+        if (o->overflow_map) base += joss_memory_size_of_raw((int64_t)(uintptr_t)o->overflow_map);
+        return base;
+    }
+    if (joss_is_map_ptr(val)) {
+        const JossMap* m = (const JossMap*)(uintptr_t)(uint64_t)val;
+        size_t sz = sizeof(JossMap);
+        if (m->entries && m->entries != m->inline_entries) sz += (size_t)m->entry_cap * sizeof(JossMapEntry);
+        if (m->slots) sz += (size_t)m->slot_cap * sizeof(int32_t);
+        return (int64_t)sz;
+    }
+    if (joss_is_boxed_ptr(val)) {
+        const JossBoxedValue* b = (const JossBoxedValue*)(uintptr_t)(uint64_t)val;
+        uint32_t tag = (uint32_t)(b->header & 0xFFFFFFFFULL);
+        if (tag == JOSS_TAG_STRING && b->payload >= JOSS_MIN_PTR_ADDR) {
+            return (int64_t)(sizeof(JossBoxedValue) + strlen((const char*)(uintptr_t)b->payload) + 1);
+        }
+        return (int64_t)sizeof(JossBoxedValue);
+    }
+    uint64_t u = (uint64_t)val;
+    if (u >= JOSS_MIN_PTR_ADDR && (u >> JOSS_PTR_VA_BITS) == 0) {
+        return (int64_t)(strlen((const char*)(uintptr_t)u) + 1);
+    }
+    return 8;
+}
+

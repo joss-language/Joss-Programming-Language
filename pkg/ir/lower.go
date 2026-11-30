@@ -220,6 +220,7 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 	// Prune dead functions for every execution mode. Restricting this to HTTP
 	// projects left unrelated standard-library methods in CLI IR and could pull
 	// in unavailable platform services (for example DB calls beside pure toSql).
+	l.injectRuntimeShutdownCalls()
 	l.PruneUnreachableFunctions()
 	if err := l.lowerStaticPropertyInitializer(); err != nil {
 		return nil, err
@@ -230,6 +231,33 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 	}
 
 	return l.prog, nil
+}
+
+// injectRuntimeShutdownCalls makes process-lifetime cleanup part of canonical
+// IR, so LLVM and both direct machine-code backends share the same semantics.
+// The hook is optional and is retained only by reachable stdlib subsystems.
+func (l *Lowerer) injectRuntimeShutdownCalls() {
+	if l.prog == nil || l.prog.Functions["__joss_runtime_shutdown"] == nil {
+		return
+	}
+	mainFn := l.prog.Functions["main"]
+	if mainFn == nil {
+		return
+	}
+	for _, block := range mainFn.Blocks {
+		if _, ok := block.Terminator.(*ReturnTerminator); !ok {
+			continue
+		}
+		alreadyPresent := false
+		if n := len(block.Instructions); n > 0 {
+			if call, ok := block.Instructions[n-1].(*CallInst); ok && call.Callee == "__joss_runtime_shutdown" {
+				alreadyPresent = true
+			}
+		}
+		if !alreadyPresent {
+			block.AddInstruction(&CallInst{Callee: "__joss_runtime_shutdown"})
+		}
+	}
 }
 
 func (l *Lowerer) registerExternLibrary(stmt *parser.ExternLibraryStatement) {
@@ -1701,6 +1729,26 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			return dest, nil
 		}
 
+		_, strictOwnerDeclared := l.prep.Environment.Functions["__joss_builtin_strict_equal"]
+		if (e.Operator == "===" || e.Operator == "!==") &&
+			(l.prog.Functions["__joss_builtin_strict_equal"] != nil || strictOwnerDeclared) {
+			strictResult := l.currentFn.NewTemp(TypeBool, "strict_eq")
+			l.currBlock.AddInstruction(&CallInst{
+				Dest:   strictResult,
+				Callee: "__joss_builtin_strict_equal",
+				Args: []Value{
+					l.boxIfMixed(left, TypeMixed),
+					l.boxIfMixed(right, TypeMixed),
+				},
+			})
+			if e.Operator == "!==" {
+				dest := l.currentFn.NewTemp(TypeBool, "strict_ne")
+				l.currBlock.AddInstruction(&UnaryInst{Op: OpNot, Dest: dest, Val: strictResult})
+				return dest, nil
+			}
+			return strictResult, nil
+		}
+
 		op, isCmp := mapInfixOp(e.Operator)
 		if isCmp {
 			cmpLeft := left
@@ -2916,6 +2964,12 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		if ext, ok := l.externDecls[calleeName]; ok {
 			retType = ext.RetType
 		}
+		// intval(int) is an identity conversion. Keeping it in IR as a runtime
+		// call is unsafe for large untagged integers because the legacy C ABI
+		// cannot distinguish them from raw pointers. Typed values need no cast.
+		if calleeName == "intval" && len(args) == 1 && args[0].Type().IsInteger() {
+			return args[0], nil
+		}
 		var dest *TempValue
 		if retType.Kind != TypeKindVoid {
 			dest = l.currentFn.NewTemp(retType, "call_ret")
@@ -2926,7 +2980,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			for idx, a := range args {
 				if calleeName == "floatval" || calleeName == "boolval" || calleeName == "abs" || calleeName == "min" || calleeName == "max" || calleeName == "chr" || (idx > 0 && (calleeName == "substr" || calleeName == "array_slice")) {
 					unboxedArgs[idx] = l.unboxIfMixed(a)
-				} else if idx == 0 && (calleeName == "is_string" || calleeName == "is_array" || calleeName == "is_map") {
+				} else if idx == 0 && (calleeName == "is_string" || calleeName == "is_array" || calleeName == "is_map" || calleeName == "__joss_value_kind") {
 					unboxedArgs[idx] = l.boxIfMixed(a, TypeMixed)
 				} else {
 					unboxedArgs[idx] = a
@@ -3119,7 +3173,11 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			} else if ext, ok := l.externDecls[calleeName]; ok {
 				externArgs := make([]Value, len(args))
 				for idx, a := range args {
-					externArgs[idx] = l.unboxIfMixed(a)
+					if idx < len(ext.ArgTypes) && ext.ArgTypes[idx].Kind == TypeKindMixed {
+						externArgs[idx] = l.boxIfMixed(a, TypeMixed)
+					} else {
+						externArgs[idx] = l.unboxIfMixed(a)
+					}
 				}
 				l.currBlock.AddInstruction(&ExternCallInst{
 					Dest:     dest,

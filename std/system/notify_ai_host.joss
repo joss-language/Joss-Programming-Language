@@ -1,5 +1,5 @@
 // Canonical AI & Notify host services written in pure Joss (`std/system/notify_ai_host.joss`).
-// Replaces `fn_AI_*` and `fn_Notify_*` from `joss_cron_rt.inc`.
+// Replaces the retired native `fn_AI_*` and `fn_Notify_*` services.
 public class __JossNotifyState {
     public static map $devices = {
 }

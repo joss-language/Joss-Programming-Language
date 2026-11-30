@@ -55,7 +55,7 @@ Measured on `fib(25)` (`TestPhase8_SizeAndPerformanceComparison`, `linux/amd64`)
 - **Excepciones nativas (`setjmp`/`longjmp`)**: desenrollado real a través de funciones y closures en `joss_rt.c` + `pkg/backend/native/llvm.go`.
 - **Auth + MFA reales (Go ↔ Nativo byte a byte)**: `password_hash` / `password_verify` (`PBKDF2-HMAC-SHA256`, 100k iteraciones, tiempo constante), `jwt_sign` / `jwt_verify` (**JWT HS256**), y `totp_generate` / `totp_verify` (**RFC 6238 TOTP**, vector oficial `287082` en `t=59`).
 - **Memoria HTTP sin fugas**: Request-Scoped Arena Allocator `_Thread_local` en `joss_rt.{h,c}` + `joss_web_rt.c`.
-- **Poda agresiva**: IR Dead Function & Global Elimination (`OptimizeProgram`), linkage `internal` en LLVM IR, compilación selectiva de módulos C (`joss_web_rt.c`, `joss_concurrency_rt.c`, `joss_db_rt.c`, `joss_crypto_rt.c`) y drivers SQL individuales (`-DJOSS_DB_DISABLE_*` + `-Wl,--as-needed -Wl,--gc-sections -Wl,--icf=safe -Wl,--strip-all`).
+- **Poda agresiva**: IR Dead Function & Global Elimination (`OptimizeProgram`), linkage `internal` en LLVM IR, compilación selectiva de módulos C (`joss_web_rt.c`, `joss_concurrency_rt.c`, `joss_db_rt.c`) y drivers SQL individuales (`-DJOSS_DB_DISABLE_*` + `-Wl,--as-needed -Wl,--gc-sections -Wl,--icf=safe -Wl,--strip-all`). La política criptográfica reside en `std/auth/crypto_host.joss` y llama directamente a primitivas Rust.
 - **Nuevo proyecto de pruebas**: `ejemplos/test-nativo-suite/` (Auto-DP, `async`/`await`, Auth PBKDF2/JWT, MFA TOTP RFC 6238 y GranDB SQLite con `ROLLBACK`).
 
 ### Benchmarks v3.6.8.3 (medidos en Linux x86_64)

@@ -270,9 +270,15 @@ func BuildReachabilityGraph(prepared *PreparedProgram, opts ReachabilityOptions)
 		ctx.markFunctionLive("__joss_http_redirect")
 		ctx.markFunctionLive("__joss_host_WebResponse_withCookie")
 		ctx.markFunctionLive("__joss_host_WebResponse_with")
+		ctx.markFunctionLive("__joss_memory_watchdog_tick")
 	}
 
 	ctx.markFunctionLive("__joss_gc_next_threshold")
+	// `json(...)` is lowered from a response-producing builtin after reachability
+	// pruning. Keep its pure-Joss policy owner even when parser call metadata is
+	// represented as a builtin rather than an ordinary function identifier.
+	ctx.markFunctionLive("__joss_builtin_json")
+	ctx.markFunctionLive("__joss_builtin_strict_equal")
 	ctx.markFunctionLive("__joss_gc_should_manage")
 	ctx.markFunctionLive("__joss_gc_should_collect")
 	ctx.markFunctionLive("__joss_gc_sweep")
@@ -620,6 +626,7 @@ func (ctx *reachabilityContext) inspectCall(call *parser.CallExpression) {
 				ctx.graph.detectNativeCapability(className, methodName)
 				if className == "Cron" && methodName == "schedule" {
 					ctx.markFunctionLive("__joss_cron_run_scoped")
+					ctx.markFunctionLive("__joss_runtime_shutdown")
 				}
 				ctx.markMethodLive(className, methodName)
 				if className == "View" && methodName == "render" {

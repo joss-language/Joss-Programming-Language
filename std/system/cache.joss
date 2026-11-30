@@ -1,27 +1,166 @@
 // Canonical pure-Joss bounded in-memory Cache (`std/system/cache.joss`).
+// C only switches the thread-local arena context; ownership, TTL, cloning,
+// locking and deterministic snapshot destruction are controlled here.
+extern "C" library "" {
+public func joss_owned_scope_begin(): int
+public func joss_owned_scope_end(int $scope): void
+public func joss_owned_scope_destroy(int $scope): void
+public func joss_req_arena_pause(): bool
+public func joss_req_arena_resume(bool $previous): void
+}
 
 public class JossCache {
-    public static map $store = {
+    private static map $store = {
+}
+private static map<string, int> $expiry = {
+}
+private static map<string, int> $owners = {
+}
+private static int $lock = 0
+
+private static func lockHandle(): int {
+    (JossCache::$lock == 0) ? {
+        JossCache::$lock = joss_rs_mutex_new()
+    }
+    return JossCache::$lock
 }
 
-public static func put(string $key, mixed $val): void {
-    JossCache::$store [$key] = $val
+private static func cloneValue(mixed $value) : mixed {
+    ($value == null) ? {
+        return null
+    }
+    (is_string($value)) ? {
+        string $text = strval($value)
+        return substr($text, 0, strlen($text))
+    }
+    (is_array($value)) ? {
+        array $copy = []
+        foreach ($value as $item) {
+            $copy [] = JossCache::cloneValue($item)
+        }
+        return $copy
+    }
+    (is_map($value)) ? {
+        map $copy = {
+    }
+    foreach ($value as $key => $item) {
+        $copy [strval($key)] = JossCache::cloneValue($item)
+    }
+    return $copy
+}
+string $scalar = strval($value)
+($scalar == "true") ? {
+    return true
+}
+($scalar == "false") ? {
+    return false
+}
+(is_numeric($scalar)) ? {
+    (str_contains($scalar, ".") || str_contains(strtolower($scalar), "e")) ? {
+        return floatval($scalar)
+    }
+    return intval($scalar)
+}
+return substr($scalar, 0, strlen($scalar))
 }
 
-public static func get(string $key, mixed $defVal = null): mixed {
-    return(isset(JossCache::$store [$key]) && (JossCache::$store [$key] != null)) ? JossCache::$store [$key] : $defVal
+private static func removeLocked(string $key) : void {
+    int $owner = JossCache::$owners [$key] ?? 0
+    map_delete(JossCache::$store, $key)
+    map_delete(JossCache::$expiry, $key)
+    map_delete(JossCache::$owners, $key)
+    ($owner != 0) ? {
+        joss_owned_scope_destroy($owner)
+    }
 }
 
-public static func has(string $key): bool {
-    return isset(JossCache::$store [$key]) && (JossCache::$store [$key] != null)
+private static func hasLocked(string $key) : bool {
+    (!isset(JossCache::$store [$key])) ? {
+        return false
+    }
+    int $expiresAt = JossCache::$expiry [$key] ?? 0
+    (($expiresAt > 0) && (time() > $expiresAt)) ? {
+        JossCache::removeLocked($key)
+        return false
+    }
+    return true
 }
 
-public static func forget(string $key): void {
-    JossCache::$store [$key] = null
+public static func put(string $key, mixed $value, int $ttlSeconds = 0) : bool {
+    int $lock = JossCache::lockHandle()
+    joss_rs_mutex_lock($lock)
+    int $scope = joss_owned_scope_begin()
+    mixed $snapshot = JossCache::cloneValue($value)
+    joss_owned_scope_end($scope)
+    bool $previous = joss_req_arena_pause()
+    JossCache::removeLocked($key)
+    JossCache::$store [$key] = $snapshot
+    JossCache::$expiry [$key] = ($ttlSeconds > 0) ? time() + $ttlSeconds : 0
+    JossCache::$owners [$key] = $scope
+    joss_req_arena_resume($previous)
+    joss_rs_mutex_unlock($lock)
+    return true
 }
 
-public static func flush(): void {
+public static func get(string $key, mixed $defaultValue = null) : mixed {
+    int $lock = JossCache::lockHandle()
+    joss_rs_mutex_lock($lock)
+    mixed $result = JossCache::hasLocked($key) ? JossCache::cloneValue(JossCache::$store [$key]) : $defaultValue
+    joss_rs_mutex_unlock($lock)
+    return $result
+}
+
+public static func has(string $key) : bool {
+    int $lock = JossCache::lockHandle()
+    joss_rs_mutex_lock($lock)
+    bool $result = JossCache::hasLocked($key)
+    joss_rs_mutex_unlock($lock)
+    return $result
+}
+
+public static func forget(string $key) : bool {
+    int $lock = JossCache::lockHandle()
+    joss_rs_mutex_lock($lock)
+    bool $previous = joss_req_arena_pause()
+    JossCache::removeLocked($key)
+    joss_req_arena_resume($previous)
+    joss_rs_mutex_unlock($lock)
+    return true
+}
+
+public static func flush() : void {
+    int $lock = JossCache::lockHandle()
+    joss_rs_mutex_lock($lock)
+    bool $previous = joss_req_arena_pause()
+    foreach (JossCache::$owners as $owner) {
+        int $scope = $owner
+        ($scope != 0) ? {
+            joss_owned_scope_destroy($scope)
+        }
+    }
     JossCache::$store = {
 }
+JossCache::$expiry = {
 }
+JossCache::$owners = {
+}
+joss_req_arena_resume($previous)
+joss_rs_mutex_unlock($lock)
+}
+}
+
+public func __joss_host_Cache_put(string $key, mixed $value, int $ttlSeconds = 0) : bool {
+    return JossCache::put($key, $value, $ttlSeconds)
+}
+
+public func __joss_host_Cache_get(string $key, mixed $defaultValue = null) : mixed {
+    return JossCache::get($key, $defaultValue)
+}
+
+public func __joss_host_Cache_has(string $key) : bool {
+    return JossCache::has($key)
+}
+
+public func __joss_host_Cache_forget(string $key) : bool {
+    return JossCache::forget($key)
 }

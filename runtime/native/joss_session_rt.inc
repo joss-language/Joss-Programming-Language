@@ -969,7 +969,7 @@ static bool joss_file_sessions_persist_locked(const char* path) {
     static _Atomic(uint64_t) s_sess_tmp_seq = 0;
     joss_mkdir_parents(path);
     JOSS_AUTO_SB JossStringBuilder* sb = joss_sb_new();
-    json_encode_value(sb, (int64_t)(uintptr_t)(g_joss_session_mem_store ? g_joss_session_mem_store : joss_map_new()));
+    joss_session_json_encode_value(sb, (int64_t)(uintptr_t)(g_joss_session_mem_store ? g_joss_session_mem_store : joss_map_new()));
     uint64_t seq = atomic_fetch_add_explicit(&s_sess_tmp_seq, 1ULL, memory_order_relaxed);
     char tmp_path[560];
     snprintf(tmp_path, sizeof(tmp_path), "%s.%llu.%lu.tmp", path, (unsigned long long)seq, (unsigned long)time(NULL));
@@ -1258,7 +1258,7 @@ int64_t joss___joss_session_save(const char* sid, void* data_ptr) {
     bool ok = false;
     if (joss_redis_auth_and_select(fd)) {
         JOSS_AUTO_SB JossStringBuilder* jsb = joss_sb_new();
-        json_encode_value(jsb, (int64_t)(uintptr_t)copy);
+        joss_session_json_encode_value(jsb, (int64_t)(uintptr_t)copy);
         char rkey[320];
         snprintf(rkey, sizeof(rkey), "session:%s", sid);
         int64_t sess_ttl = strtoll(joss_env("SESSION_TTL_SECONDS", "2592000"), NULL, 10);
@@ -1329,4 +1329,3 @@ const char* joss___joss_session_last_error(void) {
 
 /* fn_SmtpClient_send & fn_Mail_send migrated to pure Joss (std/system/smtp.joss) */
 
-#include "joss_zip_rt.inc"

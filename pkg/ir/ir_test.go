@@ -7,6 +7,7 @@ import (
 	"github.com/jossecurity/joss/pkg/analyzer"
 	"github.com/jossecurity/joss/pkg/ir"
 	"github.com/jossecurity/joss/pkg/parser"
+	"github.com/jossecurity/joss/pkg/typesystem"
 )
 
 func compileSourceToIR(t *testing.T, source string) (*ir.Program, string) {
@@ -36,6 +37,38 @@ func compileSourceToIR(t *testing.T, source string) (*ir.Program, string) {
 	}
 
 	return irProg, irProg.Dump()
+}
+
+func TestLowerer_IntvalOfLargeTypedIntegerIsIdentity(t *testing.T) {
+	p := parser.NewParser(parser.NewLexer(`
+var $minute = 29932907
+int $same = intval($minute)
+print($same)
+`))
+	program := p.ParseProgram()
+	if len(p.Errors()) > 0 {
+		t.Fatalf("parser errors: %v", p.Errors())
+	}
+	env := analyzer.NewEnvironment()
+	env.Builtins["intval"] = analyzer.Callable{
+		Name:       "intval",
+		Parameters: []analyzer.Parameter{{Name: "value", Type: typesystem.Type{Kind: typesystem.Mixed}}},
+		ReturnType: typesystem.Type{Kind: typesystem.Int},
+	}
+	prep := analyzer.PrepareProgram([]analyzer.SourceUnit{{Path: "intval_identity.joss", Program: program}}, env)
+	if prep.HasErrors() {
+		t.Fatalf("semantic errors: %v", prep.Diagnostics)
+	}
+	lowerer := ir.NewLowerer(prep, nil)
+	lowerer.OptLevel = 0
+	irProgram, err := lowerer.LowerProgram("intval_identity")
+	if err != nil {
+		t.Fatalf("lowering failed: %v", err)
+	}
+	dump := irProgram.Dump()
+	if strings.Contains(dump, "call_builtin intval") {
+		t.Fatalf("typed intval must not cross the ambiguous raw-pointer ABI:\n%s", dump)
+	}
 }
 
 func TestIR_BasicArithmeticAndReturn(t *testing.T) {

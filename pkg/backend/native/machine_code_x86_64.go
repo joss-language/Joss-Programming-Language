@@ -540,7 +540,7 @@ func (b *MachineCodeBuilder) validateProgramCalls(prog *ir.Program) error {
 func isNativeBuiltin(id string) bool {
 	switch id {
 	case "strlen", "len", "count", "array_push", "append", "to_string", "strval", "is_not_null",
-		"abs", "min", "max", "intval", "floatval", "boolval", "is_string", "array_pop", "array_key_exists", "time", "microtime", "array_fill",
+		"abs", "min", "max", "intval", "floatval", "boolval", "is_string", "__joss_value_kind", "array_pop", "array_key_exists", "time", "microtime", "array_fill",
 		"__joss_local_utc_offset", "__joss_timezone_data", "__joss_string_byte_at", "__joss_byte_string",
 		"file_get_contents", "__joss_file_get_bytes", "async", "await",
 		"env", "request", "csrf_field", "html_escape", "view",
@@ -2366,6 +2366,70 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel(".is_str_done")
 	b.emitBytes(0xC3)
 
+	// fn___joss_value_kind(rcx = tagged/mixed value) -> rax = canonical kind.
+	// Policy stays in std/mem/value_semantics.joss; this exposes representation only.
+	b.defineLabel("fn___joss_value_kind")
+	b.emitBytes(0x56)             // push rsi
+	b.emitBytes(0x48, 0x89, 0xCE) // mov rsi, rcx
+	b.emitBytes(0x48, 0x85, 0xF6) // test rsi, rsi
+	b.emitJeLabel(".value_kind_null")
+	b.emitCallLabel("fn_is_map")
+	b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
+	b.emitJneLabel(".value_kind_map")
+	b.emitBytes(0x48, 0x89, 0xF1) // mov rcx, rsi
+	b.emitCallLabel("fn_is_array")
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJneLabel(".value_kind_array")
+	b.emitBytes(0x48, 0x89, 0xF1)                         // mov rcx, rsi
+	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x40, 0x00) // cmp rcx, 0x400000
+	b.emitJlLabel(".value_kind_int")
+	b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+	b.emitJneLabel(".value_kind_int")
+	b.emitBytes(0x4C, 0x8B, 0x11)                         // mov r10, [rcx]
+	b.emitBytes(0x4D, 0x89, 0xD3)                         // mov r11, r10
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x20)                   // shr r11, 32
+	b.emitBytes(0x41, 0x81, 0xFB, 0xB4, 0xA3, 0x92, 0x81) // cmp r11d, 0x8192A3B4
+	b.emitJneLabel(".value_kind_string")
+	b.emitBytes(0x45, 0x89, 0xD3)       // mov r11d, r10d (tag)
+	b.emitBytes(0x41, 0x83, 0xFB, 0x03) // cmp r11d, 3
+	b.emitJeLabel(".value_kind_bool")
+	b.emitBytes(0x41, 0x83, 0xFB, 0x02) // cmp r11d, 2
+	b.emitJeLabel(".value_kind_float")
+	b.emitBytes(0x41, 0x83, 0xFB, 0x04) // cmp r11d, 4
+	b.emitJeLabel(".value_kind_string")
+	b.emitBytes(0x41, 0x83, 0xFB, 0x08) // cmp r11d, 8
+	b.emitJeLabel(".value_kind_string")
+	b.emitBytes(0x41, 0x83, 0xFB, 0x00) // cmp r11d, 0
+	b.emitJeLabel(".value_kind_null")
+	b.emitBytes(0x41, 0x83, 0xFB, 0x01) // cmp r11d, 1
+	b.emitJeLabel(".value_kind_int")
+	b.emitBytes(0xB8, 0x08, 0x00, 0x00, 0x00) // mov eax, 8
+	b.emitJmpLabel(".value_kind_done")
+	b.defineLabel(".value_kind_null")
+	b.emitBytes(0x31, 0xC0) // xor eax, eax
+	b.emitJmpLabel(".value_kind_done")
+	b.defineLabel(".value_kind_int")
+	b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x00)
+	b.emitJmpLabel(".value_kind_done")
+	b.defineLabel(".value_kind_float")
+	b.emitBytes(0xB8, 0x02, 0x00, 0x00, 0x00)
+	b.emitJmpLabel(".value_kind_done")
+	b.defineLabel(".value_kind_bool")
+	b.emitBytes(0xB8, 0x03, 0x00, 0x00, 0x00)
+	b.emitJmpLabel(".value_kind_done")
+	b.defineLabel(".value_kind_string")
+	b.emitBytes(0xB8, 0x04, 0x00, 0x00, 0x00)
+	b.emitJmpLabel(".value_kind_done")
+	b.defineLabel(".value_kind_array")
+	b.emitBytes(0xB8, 0x06, 0x00, 0x00, 0x00)
+	b.emitJmpLabel(".value_kind_done")
+	b.defineLabel(".value_kind_map")
+	b.emitBytes(0xB8, 0x07, 0x00, 0x00, 0x00)
+	b.defineLabel(".value_kind_done")
+	b.emitBytes(0x5E) // pop rsi
+	b.emitBytes(0xC3)
+
 	// fn_floatval(rcx = intVal) -> rax = float64 bits
 	b.defineLabel("fn_floatval")
 	b.emitBytes(0xF2, 0x48, 0x0F, 0x2A, 0xC1) // cvtsi2sd xmm0, rcx
@@ -3463,7 +3527,9 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			(sourceType.Kind == ir.TypeKindMixed && i.TargetType.Kind == ir.TypeKindPtr) ||
 			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.IsInteger()) ||
 			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindMixed) ||
-			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindPtr)
+			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindPtr) ||
+			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindString) ||
+			(sourceType.Kind == ir.TypeKindString && i.TargetType.Kind == ir.TypeKindPtr)
 		if !validArrayErase && !validRawPointerCast {
 			return fmt.Errorf("unsupported native cast from %s to %s", i.Val.Type(), i.TargetType)
 		}
@@ -3753,6 +3819,11 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 
 	case *ir.CallBuiltinInst:
 		fnLabel := "fn_" + i.BuiltinID
+		if i.BuiltinID == "__joss_zip_extract" {
+			fnLabel = "joss_rs_zip_extract"
+		} else if i.BuiltinID == "cerr" {
+			fnLabel = "fn_Console_error"
+		}
 		if i.BuiltinID == "is_not_null" || i.BuiltinID == "joss_is_not_null" {
 			fnLabel = "joss_is_not_null"
 		} else if i.BuiltinID == "to_string" || i.BuiltinID == "strval" {
