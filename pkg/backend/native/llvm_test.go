@@ -106,6 +106,11 @@ func TestLLVM_MainRegistersPureJossMemoryPolicies(t *testing.T) {
 		{name: "__joss_buffer_create", params: 1, ret: ir.TypeI64},
 		{name: "__joss_buffer_grow", params: 2, ret: ir.TypeI64},
 		{name: "__joss_buffer_destroy", params: 1, ret: ir.TypeVoid},
+		{name: "__joss_map_new", params: 0, ret: ir.TypeI64},
+		{name: "__joss_map_set_i64", params: 3, ret: ir.TypeVoid},
+		{name: "__joss_map_get_i64", params: 2, ret: ir.TypeI64},
+		{name: "__joss_map_delete_i64", params: 2, ret: ir.TypeVoid},
+		{name: "__joss_map_len", params: 1, ret: ir.TypeI64},
 		{name: "__joss_raw_allocate", params: 2, ret: ir.TypeI64},
 		{name: "__joss_raw_resize", params: 3, ret: ir.TypeI64},
 		{name: "__joss_raw_reallocate", params: 2, ret: ir.TypeI64},
@@ -144,6 +149,7 @@ func TestLLVM_MainRegistersPureJossMemoryPolicies(t *testing.T) {
 		"call void @joss_arena_set_policy(i64 (i64)* @__joss_arena_create, i64 (i64, i64)* @__joss_arena_alloc, i64 (i64)* @__joss_arena_reset, i64 (i64)* @__joss_arena_bytes_used, void (i64)* @__joss_arena_destroy)",
 		"call void @joss_owned_scope_set_policy(i64 (i64, i64)* @__joss_owned_scope_create, void (i64)* @__joss_owned_scope_destroy)",
 		"call void @joss_buffer_set_policy(i64 (i64)* @__joss_buffer_create, i64 (i64, i64)* @__joss_buffer_grow, void (i64)* @__joss_buffer_destroy)",
+		"call void @joss_map_set_policy(i64 ()* @__joss_map_new, void (i64, i64, i64)* @__joss_map_set_i64, i64 (i64, i64)* @__joss_map_get_i64, void (i64, i64)* @__joss_map_delete_i64, i64 (i64)* @__joss_map_len)",
 		"call void @joss_raw_memory_set_policy(i64 (i64, i64)* @__joss_raw_allocate, i64 (i64, i64, i64)* @__joss_raw_resize, i64 (i64, i64)* @__joss_raw_reallocate, void (i64)* @__joss_raw_release)",
 	} {
 		if !strings.Contains(ll, want) {

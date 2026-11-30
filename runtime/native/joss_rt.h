@@ -174,6 +174,18 @@ typedef JossByteBuffer JossStringBuilder;
 void joss_buffer_set_policy(int64_t (*create_policy)(int64_t),
                             int64_t (*grow_policy)(int64_t, int64_t),
                             void (*destroy_policy)(int64_t));
+
+typedef int64_t (*JossMapCreatePolicy)(void);
+typedef void    (*JossMapSetPolicy)(int64_t, int64_t, int64_t);
+typedef int64_t (*JossMapGetPolicy)(int64_t, int64_t);
+typedef void    (*JossMapDeletePolicy)(int64_t, int64_t);
+typedef int64_t (*JossMapLenPolicy)(int64_t);
+
+void joss_map_set_policy(JossMapCreatePolicy create_policy,
+                         JossMapSetPolicy set_policy,
+                         JossMapGetPolicy get_policy,
+                         JossMapDeletePolicy delete_policy,
+                         JossMapLenPolicy len_policy);
 JossStringBuilder* joss_sb_new(void);
 void               joss_sb_append(JossStringBuilder* sb, const char* s);
 void               joss_sb_append_i64(JossStringBuilder* sb, int64_t v);

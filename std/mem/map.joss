@@ -1,0 +1,217 @@
+// Canonical pure-Joss Map implementation (`std/mem/map.joss`).
+// Provides the runtime Map behavior previously implemented in C (`joss_rt.c`).
+extern "C" library "c" {
+public func strcmp(int $s1, int $s2): int
+public func strlen(int $s): int
+}
+
+public func __joss_map_hash(int $str): int {
+    ($str == 0) ? {
+        return 0
+    }
+    // djb2 hash: hash = ((hash << 5) + hash) + byte
+    int $h = 5381
+    int $len = strlen($str)
+    int $i = 0
+    while ($i < $len) {
+        // Read byte at $str + $i
+        int $wordAddr = ($str + $i) - (($str + $i) % 8)
+        int $word = __joss_mem_read_word($wordAddr)
+        int $shift = (($str + $i) % 8) * 8
+        int $byte = 0
+        unsafe {
+            $byte = ($word >> $shift) & 255
+        }
+
+        $h = (($h << 5) + $h) + $byte
+        $i = $i + 1
+    }
+    return $h
+}
+
+public func __joss_map_new() : int {
+    // 32 bytes for Map header: [magic, count, cap, entries]
+    int $map = JossOS::allocRaw(32)
+    ($map == 0) ? {
+        return 0
+    }
+    // Set Magic (0x4A0550024A055002)
+    __joss_mem_write_word($map, 5333758788417531906)
+    __joss_mem_write_word($map + 8, 0) // count = 0
+    __joss_mem_write_word($map + 16, 8) // cap = 8
+
+    // Allocate entries (8 * 32 = 256 bytes)
+    // Entry: [key, hash, val, deleted]
+    int $entries = JossOS::allocRaw(256)
+    JossOS::zeroRaw($entries, 256)
+    __joss_mem_write_word($map + 24, $entries)
+
+    return $map
+}
+
+public func __joss_map_len(int $map) : int {
+    ($map == 0) ? {
+        return 0
+    }
+    return __joss_mem_read_word($map + 8)
+}
+
+public func __joss_map_grow(int $map) : void {
+    int $oldCap = __joss_mem_read_word($map + 16)
+    int $oldEntries = __joss_mem_read_word($map + 24)
+    int $newCap = $oldCap * 2
+    int $newEntries = JossOS::allocRaw($newCap * 32)
+    JossOS::zeroRaw($newEntries, $newCap * 32)
+
+    int $i = 0
+    while ($i < $oldCap) {
+        int $entry = $oldEntries + ($i * 32)
+        int $entryKey = __joss_mem_read_word($entry)
+        int $deleted = __joss_mem_read_word($entry + 24)
+        (($entryKey != 0) && ($deleted == 0)) ? {
+            int $val = __joss_mem_read_word($entry + 16)
+            int $h = __joss_mem_read_word($entry + 8)
+            int $idx = $h % $newCap
+            ($idx < 0) ? {
+                $idx = - $idx
+            }
+            while (__joss_mem_read_word($newEntries + ($idx * 32)) != 0) {
+                $idx = ($idx + 1) % $newCap
+            }
+            int $dest = $newEntries + ($idx * 32)
+            __joss_mem_write_word($dest, $entryKey)
+            __joss_mem_write_word($dest + 8, $h)
+            __joss_mem_write_word($dest + 16, $val)
+            __joss_mem_write_word($dest + 24, 0)
+        }
+        $i = $i + 1
+    }
+
+    JossOS::freeRaw($oldEntries)
+    __joss_mem_write_word($map + 16, $newCap)
+    __joss_mem_write_word($map + 24, $newEntries)
+}
+
+public func __joss_map_set_i64(int $map, int $key, int $val) : void {
+    (($map == 0) || ($key == 0)) ? {
+        return
+    }
+    int $count = __joss_mem_read_word($map + 8)
+    int $cap = __joss_mem_read_word($map + 16)
+
+    (($count * 2) >= $cap) ? {
+        __joss_map_grow($map)
+        $cap = __joss_mem_read_word($map + 16)
+    }
+
+    int $entries = __joss_mem_read_word($map + 24)
+    int $h = __joss_map_hash($key)
+    int $idx = $h % $cap
+    ($idx < 0) ? {
+        $idx = - $idx
+    }
+
+    int $firstDeleted = - 1
+    int $probes = 0
+    while ($probes < $cap) {
+        int $entry = $entries + ($idx * 32)
+        int $entryKey = __joss_mem_read_word($entry)
+        ($entryKey == 0) ? {
+            int $insertTarget = ($firstDeleted >= 0) ? $firstDeleted : $entry
+            __joss_mem_write_word($insertTarget, $key)
+            __joss_mem_write_word($insertTarget + 8, $h)
+            __joss_mem_write_word($insertTarget + 16, $val)
+            __joss_mem_write_word($insertTarget + 24, 0)
+            __joss_mem_write_word($map + 8, $count + 1)
+            return
+        }
+        int $deleted = __joss_mem_read_word($entry + 24)
+        ($deleted != 0) ? {
+            ($firstDeleted < 0) ? {
+                $firstDeleted = $entry
+            }
+        } : {
+            (strcmp($entryKey, $key) == 0) ? {
+                __joss_mem_write_word($entry + 16, $val)
+                return
+            }
+        }
+        $idx = ($idx + 1) % $cap
+        $probes = $probes + 1
+    }
+}
+
+public func __joss_map_get_i64(int $map, int $key) : int {
+    (($map == 0) || ($key == 0)) ? {
+        return 0
+    }
+    int $cap = __joss_mem_read_word($map + 16)
+    ($cap == 0) ? {
+        return 0
+    }
+    int $entries = __joss_mem_read_word($map + 24)
+    int $h = __joss_map_hash($key)
+    int $idx = $h % $cap
+    ($idx < 0) ? {
+        $idx = - $idx
+    }
+    int $probes = 0
+    while ($probes < $cap) {
+        int $entry = $entries + ($idx * 32)
+        int $entryKey = __joss_mem_read_word($entry)
+        ($entryKey == 0) ? {
+            return 0
+        }
+        int $deleted = __joss_mem_read_word($entry + 24)
+        (($deleted == 0) && (strcmp($entryKey, $key) == 0)) ? {
+            return __joss_mem_read_word($entry + 16)
+        }
+        $idx = ($idx + 1) % $cap
+        $probes = $probes + 1
+    }
+    return 0
+}
+
+public func __joss_map_delete_i64(int $map, int $key) : void {
+    (($map == 0) || ($key == 0)) ? {
+        return
+    }
+    int $cap = __joss_mem_read_word($map + 16)
+    ($cap == 0) ? {
+        return
+    }
+    int $entries = __joss_mem_read_word($map + 24)
+    int $h = __joss_map_hash($key)
+    int $idx = $h % $cap
+    ($idx < 0) ? {
+        $idx = - $idx
+    }
+    int $probes = 0
+    while ($probes < $cap) {
+        int $entry = $entries + ($idx * 32)
+        int $entryKey = __joss_mem_read_word($entry)
+        ($entryKey == 0) ? {
+            return
+        }
+        int $deleted = __joss_mem_read_word($entry + 24)
+        (($deleted == 0) && (strcmp($entryKey, $key) == 0)) ? {
+            __joss_mem_write_word($entry + 24, 1)
+            int $count = __joss_mem_read_word($map + 8)
+            __joss_mem_write_word($map + 8, $count - 1)
+            return
+        }
+        $idx = ($idx + 1) % $cap
+        $probes = $probes + 1
+    }
+}
+
+public func __joss_map_destroy(int $map) : void {
+    ($map == 0) ? {
+        return
+    }
+    int $entries = __joss_mem_read_word($map + 24)
+    ($entries != 0) ? {
+        JossOS::freeRaw($entries)
+    }
+    JossOS::freeRaw($map)
+}

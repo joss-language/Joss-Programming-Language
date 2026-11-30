@@ -1353,7 +1353,28 @@ static void joss_map_rehash(JossMap* m, int32_t new_slot_cap) {
     m->count = live;
 }
 
+static JossMapCreatePolicy g_joss_map_create_policy = NULL;
+static JossMapSetPolicy    g_joss_map_set_policy = NULL;
+static JossMapGetPolicy    g_joss_map_get_policy = NULL;
+static JossMapDeletePolicy g_joss_map_delete_policy = NULL;
+static JossMapLenPolicy    g_joss_map_len_policy = NULL;
+
+void joss_map_set_policy(JossMapCreatePolicy create_policy,
+                         JossMapSetPolicy set_policy,
+                         JossMapGetPolicy get_policy,
+                         JossMapDeletePolicy delete_policy,
+                         JossMapLenPolicy len_policy) {
+    g_joss_map_create_policy = create_policy;
+    g_joss_map_set_policy = set_policy;
+    g_joss_map_get_policy = get_policy;
+    g_joss_map_delete_policy = delete_policy;
+    g_joss_map_len_policy = len_policy;
+}
+
 void* joss_map_new(void) {
+    if (g_joss_map_create_policy) {
+        return (void*)(uintptr_t)g_joss_map_create_policy();
+    }
     JossMap* m = joss_map_alloc_raw();
     m->magic = JOSS_MAP_MAGIC;
     m->class_name = NULL;
@@ -1472,6 +1493,10 @@ static inline int64_t joss_map_get_internal(JossMap* m, const char* key) {
 }
 
 void joss_map_set_i64(void* mp, const char* key, int64_t val) {
+    if (g_joss_map_set_policy) {
+        g_joss_map_set_policy((int64_t)(uintptr_t)mp, (int64_t)(uintptr_t)key, val);
+        return;
+    }
     if (!mp || !key) return;
     JossMap* m = (JossMap*)mp;
     if (__builtin_expect(m->magic != JOSS_MAP_MAGIC, 0)) {
@@ -1487,6 +1512,9 @@ void joss_map_set_i64(void* mp, const char* key, int64_t val) {
 }
 
 int64_t joss_map_get_i64(void* mp, const char* key) {
+    if (g_joss_map_get_policy) {
+        return g_joss_map_get_policy((int64_t)(uintptr_t)mp, (int64_t)(uintptr_t)key);
+    }
     if (!mp || !key) return 0;
     JossMap* m = (JossMap*)mp;
     if (__builtin_expect(m->magic == JOSS_MAP_MAGIC, 1)) {
@@ -1520,6 +1548,10 @@ const char* joss_map_get_str(void* mp, const char* key) {
 }
 
 void joss_map_delete_i64(void* mp, const char* key) {
+    if (g_joss_map_delete_policy) {
+        g_joss_map_delete_policy((int64_t)(uintptr_t)mp, (int64_t)(uintptr_t)key);
+        return;
+    }
     mp = unbox_ptr(mp);
     key = unbox_cstr(key);
     if (!mp || !key || !joss_is_map_ptr((int64_t)(uintptr_t)mp)) return;
@@ -1795,6 +1827,9 @@ int64_t joss_strlen(const char* s) {
 }
 
 int64_t joss_map_len(void* m) {
+    if (g_joss_map_len_policy) {
+        return g_joss_map_len_policy((int64_t)(uintptr_t)m);
+    }
     m = unbox_ptr(m);
     if (!m) return 0;
     if (joss_is_arr_ptr((int64_t)(uintptr_t)m)) {
