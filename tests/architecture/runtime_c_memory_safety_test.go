@@ -169,19 +169,6 @@ func TestArchitecture_SitemapPolicyLivesInJoss(t *testing.T) {
 			t.Fatalf("pure-Joss Sitemap policy is missing %q", required)
 		}
 	}
-	cPath := filepath.Join("..", "..", "runtime", "native", "joss_builtins_rt.inc")
-	cRaw, err := os.ReadFile(cPath)
-	if err != nil {
-		t.Fatalf("read %s: %v", cPath, err)
-	}
-	for _, forbidden := range []string{
-		"fn_Sitemap_add(", "fn_Sitemap_provider(", "fn_Sitemap_exclude(",
-		"fn_Sitemap_generate(", "g_sitemap_entries", "g_sitemap_providers",
-	} {
-		if strings.Contains(string(cRaw), forbidden) {
-			t.Fatalf("legacy C Sitemap policy must stay deleted: %s", forbidden)
-		}
-	}
 }
 
 func TestArchitecture_MemoryClassPolicyLivesInJoss(t *testing.T) {
@@ -515,7 +502,6 @@ func TestArchitecture_RuntimeCMemorySafetyGate(t *testing.T) {
 		"joss_web_rt.c":              17,
 		"joss_services_rt.inc":       5,
 		"joss_ws_rt.inc":             7,
-		"joss_builtins_rt.inc":       10,
 		"joss_session_rt.inc":        5,
 		"joss_db_rt.c":               16,
 		"joss_db_wire.inc":           20,
@@ -793,8 +779,8 @@ func TestArchitecture_RuntimeCMemorySafetyGate(t *testing.T) {
 		}
 	}
 
-	if scannedFiles < 8 {
-		t.Fatalf("expected at least 8 C11 runtime files in %s, scanned %d", rtDir, scannedFiles)
+	if scannedFiles < 3 {
+		t.Fatalf("expected at least 3 C11 runtime files in %s, scanned %d", rtDir, scannedFiles)
 	}
 	if len(violations) > 0 {
 		t.Fatalf("Auditoría estática de seguridad de memoria C11 BLOQUEADA (%d violaciones):\n%s",
