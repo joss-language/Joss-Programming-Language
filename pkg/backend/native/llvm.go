@@ -147,6 +147,8 @@ func (e *LLVMEmitter) Emit(prog *ir.Program) (string, error) {
 	buf.WriteString("declare void @joss_buffer_set_policy(i64 (i64)*, i64 (i64, i64)*, void (i64)*)\n")
 	buf.WriteString("declare void @joss_map_set_policy(i64 ()*, void (i64, i64, i64)*, i64 (i64, i64)*, void (i64, i64)*, i64 (i64)*)\n")
 	buf.WriteString("declare void @joss_array_set_policy(i64 (i64)*, void (i64, i64)*, i64 (i64, i64)*, void (i64, i64, i64)*, i64 (i64)*, i64 (i64)*)\n")
+	buf.WriteString("declare void @joss_box_set_policy(i64 (i64, i64)*, i64 (i64)*, i64 (i64)*)\n")
+	buf.WriteString("declare void @joss_nominal_set_policy(i64 (i64, i64, i64)*, i64 (i64, i64)*, void (i64, i64, i64)*, i1 (i64)*)\n")
 	buf.WriteString("declare void @joss_raw_memory_set_policy(i64 (i64, i64)*, i64 (i64, i64, i64)*, i64 (i64, i64)*, void (i64)*)\n")
 	buf.WriteString("declare void @joss_memory_set_watchdog_policy(void ()*)\n")
 	buf.WriteString("declare void @joss_gc_add_root(i8**)\n")
@@ -1173,6 +1175,12 @@ func (e *LLVMEmitter) emitFunction(buf *bytes.Buffer, fn *ir.Function) error {
 			}
 			if e.program.Functions["__joss_arr_new"] != nil && e.program.Functions["__joss_arr_push_i64"] != nil && e.program.Functions["__joss_arr_get_i64"] != nil && e.program.Functions["__joss_arr_set_i64"] != nil && e.program.Functions["__joss_arr_len"] != nil && e.program.Functions["__joss_arr_pop"] != nil {
 				buf.WriteString("    call void @joss_array_set_policy(i64 (i64)* @__joss_arr_new, void (i64, i64)* @__joss_arr_push_i64, i64 (i64, i64)* @__joss_arr_get_i64, void (i64, i64, i64)* @__joss_arr_set_i64, i64 (i64)* @__joss_arr_len, i64 (i64)* @__joss_arr_pop)\n")
+			}
+			if e.program.Functions["__joss_box_value"] != nil && e.program.Functions["__joss_unbox_value"] != nil && e.program.Functions["__joss_value_kind"] != nil {
+				buf.WriteString("    call void @joss_box_set_policy(i64 (i64, i64)* @__joss_box_value, i64 (i64)* @__joss_unbox_value, i64 (i64)* @__joss_value_kind)\n")
+			}
+			if e.program.Functions["__joss_nominal_obj_new"] != nil && e.program.Functions["__joss_nominal_get_slot"] != nil && e.program.Functions["__joss_nominal_set_slot"] != nil && e.program.Functions["__joss_is_nominal_ptr"] != nil {
+				buf.WriteString("    call void @joss_nominal_set_policy(i64 (i64, i64, i64)* @__joss_nominal_obj_new, i64 (i64, i64)* @__joss_nominal_get_slot, void (i64, i64, i64)* @__joss_nominal_set_slot, i1 (i64)* @__joss_is_nominal_ptr)\n")
 			}
 			if e.program.Functions["__joss_raw_allocate"] != nil && e.program.Functions["__joss_raw_resize"] != nil && e.program.Functions["__joss_raw_reallocate"] != nil && e.program.Functions["__joss_raw_release"] != nil {
 				buf.WriteString("    call void @joss_raw_memory_set_policy(i64 (i64, i64)* @__joss_raw_allocate, i64 (i64, i64, i64)* @__joss_raw_resize, i64 (i64, i64)* @__joss_raw_reallocate, void (i64)* @__joss_raw_release)\n")

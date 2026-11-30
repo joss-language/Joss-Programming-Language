@@ -1,0 +1,55 @@
+// Canonical pure-Joss nominal object behavior (`std/mem/nominal.joss`).
+// Replaces C implementation (`joss_rt.c`) of JossNominalObj.
+public func __joss_nominal_obj_new(int $className, int $numFields, int $fieldNames): int {
+    int $n = ($numFields > 0) ? $numFields : 0
+    // Header is 40 bytes: [magic, class_name, num_fields, field_names, overflow_map] + fields
+    int $bytes = 40 + ($n * 8)
+    // Align to 8 bytes
+    int $aligned = ($bytes + 7) - (($bytes + 7) % 8)
+
+    int $obj = JossOS::allocRaw($aligned)
+    ($obj == 0) ? {
+        return 0
+    }
+    JossOS::zeroRaw($obj, $aligned)
+
+    // Set Magic (JOSS_NOMINAL_MAGIC = 0x6E6F6D696E616C01 = 7957695015098936321)
+    __joss_mem_write_word($obj, 7957695015098936321)
+    __joss_mem_write_word($obj + 8, $className)
+    __joss_mem_write_word($obj + 16, $n)
+    __joss_mem_write_word($obj + 24, $fieldNames)
+    __joss_mem_write_word($obj + 32, 0)
+
+    return $obj
+}
+
+public func __joss_is_nominal_ptr(int $v) : bool {
+    (($v >= 65536) && (($v % 8) == 0)) ? {
+        int $magic = __joss_mem_read_word($v)
+        ($magic == 7957695015098936321) ? {
+            return true
+        }
+    }
+    return false
+}
+
+public func __joss_nominal_get_slot(int $obj, int $slotIdx) : int {
+    (($obj == 0) || ($slotIdx < 0)) ? {
+        return 0
+    }
+    int $numFields = __joss_mem_read_word($obj + 16)
+    ($slotIdx < $numFields) ? {
+        return __joss_mem_read_word($obj + 40 + ($slotIdx * 8))
+    }
+    return 0
+}
+
+public func __joss_nominal_set_slot(int $obj, int $slotIdx, int $val) : void {
+    (($obj == 0) || ($slotIdx < 0)) ? {
+        return
+    }
+    int $numFields = __joss_mem_read_word($obj + 16)
+    ($slotIdx < $numFields) ? {
+        __joss_mem_write_word($obj + 40 + ($slotIdx * 8), $val)
+    }
+}

@@ -293,7 +293,20 @@ static void joss_raw_release(void* ptr) {
     free(ptr);
 }
 
+static JossBoxCreatePolicy g_joss_box_create_policy = NULL;
+static JossUnboxPolicy     g_joss_box_unbox_policy = NULL;
+static JossValueKindPolicy g_joss_box_kind_policy = NULL;
+
+void joss_box_set_policy(JossBoxCreatePolicy create_policy, JossUnboxPolicy unbox_policy, JossValueKindPolicy kind_policy) {
+    g_joss_box_create_policy = create_policy;
+    g_joss_box_unbox_policy = unbox_policy;
+    g_joss_box_kind_policy = kind_policy;
+}
+
 JossBoxedValue* joss_box_value(uint64_t tag, uint64_t payload) {
+    if (g_joss_box_create_policy) {
+        return (JossBoxedValue*)(uintptr_t)g_joss_box_create_policy((int64_t)tag, (int64_t)payload);
+    }
     JossBoxedValue* box;
     if (__builtin_expect(joss_req_is_active(), 0)) {
         box = (JossBoxedValue*)joss_req_alloc(sizeof(JossBoxedValue));
@@ -312,6 +325,9 @@ JossBoxedValue* joss_box_value(uint64_t tag, uint64_t payload) {
 }
 
 int64_t joss_unbox_value(int64_t val) {
+    if (g_joss_box_unbox_policy) {
+        return g_joss_box_unbox_policy(val);
+    }
     if (!joss_is_boxed_ptr(val)) {
         return val;
     }
@@ -337,6 +353,9 @@ JossBoxedValue* joss_box_bool(bool v) {
 }
 
 int64_t joss_value_kind(int64_t value) {
+    if (g_joss_box_kind_policy) {
+        return g_joss_box_kind_policy(value);
+    }
     if (value == 0) return 0; /* null */
     if (joss_is_arr_ptr(value)) return 6;
     if (joss_is_map_ptr(value)) return 7;
@@ -1669,7 +1688,25 @@ static inline JossNominalObj* joss_nom_alloc_raw(size_t bytes) {
     return o;
 }
 
+static JossNominalNewPolicy     g_joss_nominal_new_policy = NULL;
+static JossNominalGetSlotPolicy g_joss_nominal_get_policy = NULL;
+static JossNominalSetSlotPolicy g_joss_nominal_set_policy = NULL;
+static JossNominalIsPtrPolicy   g_joss_nominal_is_ptr_policy = NULL;
+
+void joss_nominal_set_policy(JossNominalNewPolicy new_policy,
+                             JossNominalGetSlotPolicy get_policy,
+                             JossNominalSetSlotPolicy set_policy,
+                             JossNominalIsPtrPolicy is_ptr_policy) {
+    g_joss_nominal_new_policy = new_policy;
+    g_joss_nominal_get_policy = get_policy;
+    g_joss_nominal_set_policy = set_policy;
+    g_joss_nominal_is_ptr_policy = is_ptr_policy;
+}
+
 void* joss_nominal_obj_new(const char* class_name, int64_t num_fields, const char* const* field_names) {
+    if (g_joss_nominal_new_policy) {
+        return (void*)(uintptr_t)g_joss_nominal_new_policy((int64_t)(uintptr_t)class_name, num_fields, (int64_t)(uintptr_t)field_names);
+    }
     if (num_fields < 0) num_fields = 0;
     size_t bytes = sizeof(JossNominalObj) + (size_t)num_fields * sizeof(int64_t);
     JossNominalObj* o = joss_nom_alloc_raw(bytes);
@@ -1682,6 +1719,9 @@ void* joss_nominal_obj_new(const char* class_name, int64_t num_fields, const cha
 }
 
 bool joss_is_nominal_ptr(int64_t v) {
+    if (g_joss_nominal_is_ptr_policy) {
+        return g_joss_nominal_is_ptr_policy(v);
+    }
     uintptr_t u = (uintptr_t)(uint64_t)v;
     if (u < JOSS_MIN_PTR_ADDR || (u & 7U) != 0) return false;
     uintptr_t mn = atomic_load_explicit(&g_joss_nom_min, memory_order_relaxed);
@@ -1691,6 +1731,9 @@ bool joss_is_nominal_ptr(int64_t v) {
 }
 
 int64_t joss_nominal_get_slot(void* obj, int64_t slot_idx) {
+    if (g_joss_nominal_get_policy) {
+        return g_joss_nominal_get_policy((int64_t)(uintptr_t)obj, slot_idx);
+    }
     if (!obj || slot_idx < 0) return 0;
     JossNominalObj* o = (JossNominalObj*)obj;
     if (__builtin_expect(o->magic == JOSS_NOMINAL_MAGIC && slot_idx < o->num_fields, 1)) {
@@ -1700,6 +1743,10 @@ int64_t joss_nominal_get_slot(void* obj, int64_t slot_idx) {
 }
 
 void joss_nominal_set_slot(void* obj, int64_t slot_idx, int64_t val) {
+    if (g_joss_nominal_set_policy) {
+        g_joss_nominal_set_policy((int64_t)(uintptr_t)obj, slot_idx, val);
+        return;
+    }
     if (!obj || slot_idx < 0) return;
     JossNominalObj* o = (JossNominalObj*)obj;
     if (__builtin_expect(o->magic == JOSS_NOMINAL_MAGIC && slot_idx < o->num_fields, 1)) {

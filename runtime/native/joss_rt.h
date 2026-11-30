@@ -54,6 +54,12 @@ typedef struct {
     uint8_t  data[];
 } JossBytesBuf;
 
+typedef int64_t (*JossBoxCreatePolicy)(int64_t, int64_t);
+typedef int64_t (*JossUnboxPolicy)(int64_t);
+typedef int64_t (*JossValueKindPolicy)(int64_t);
+
+void joss_box_set_policy(JossBoxCreatePolicy create_policy, JossUnboxPolicy unbox_policy, JossValueKindPolicy kind_policy);
+
 JossBoxedValue* joss_box_value(uint64_t tag, uint64_t payload);
 int64_t         joss_unbox_value(int64_t val);
 bool            joss_is_boxed_ptr(int64_t val);
@@ -253,7 +259,17 @@ bool        joss_is_map_ptr(int64_t v);
 bool        joss_is_nominal_ptr(int64_t v);
 
 void*       joss_obj_new(const char* class_name);
-void*       joss_nominal_obj_new(const char* class_name, int64_t num_fields, const char* const* field_names);
+typedef int64_t (*JossNominalNewPolicy)(int64_t, int64_t, int64_t);
+typedef int64_t (*JossNominalGetSlotPolicy)(int64_t, int64_t);
+typedef void    (*JossNominalSetSlotPolicy)(int64_t, int64_t, int64_t);
+typedef bool    (*JossNominalIsPtrPolicy)(int64_t);
+
+void joss_nominal_set_policy(JossNominalNewPolicy new_policy,
+                             JossNominalGetSlotPolicy get_policy,
+                             JossNominalSetSlotPolicy set_policy,
+                             JossNominalIsPtrPolicy is_ptr_policy);
+
+void* joss_nominal_obj_new(const char* class_name, int64_t num_fields, const char* const* field_names);
 int64_t     joss_nominal_get_slot(void* obj, int64_t slot_idx);
 void        joss_nominal_set_slot(void* obj, int64_t slot_idx, int64_t val);
 void        joss_obj_set_field_i64(void* obj, const char* field, int64_t val);
