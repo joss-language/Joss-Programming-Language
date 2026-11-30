@@ -445,7 +445,6 @@ func TestArchitecture_LLVMExternalSymbolsExistInC11Runtime(t *testing.T) {
 		"joss_req_arena_begin", "joss_req_arena_reset", "joss_req_alloc", "joss_req_alloc_zeroed",
 		"joss_req_strdup", "joss_sb_to_req_string",
 		"joss_owned_scope_begin", "joss_owned_scope_end", "joss_owned_scope_destroy",
-		"joss_async", "joss_async_detached", "joss_await",
 		"joss_gc_init", "joss_gc_collect", "joss_gc_add_root",
 	}
 	for _, sym := range requiredSymbols {

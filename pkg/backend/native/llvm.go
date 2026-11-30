@@ -320,13 +320,12 @@ slow:
 	buf.WriteString("declare i1 @joss_str_eq(i8*, i8*)\n")
 	buf.WriteString("declare i1 @joss_dp_get(i64, i64, i64, i64*)\n")
 	buf.WriteString("declare void @joss_dp_put(i64, i64, i64, i64)\n")
-	buf.WriteString("declare i64 @joss_async(i64)\n")
-	buf.WriteString("declare void @joss_async_detached(i64)\n")
-	buf.WriteString("declare i64 @joss_await(i64)\n")
-	buf.WriteString("declare i64 @joss_make_chan(i64)\n")
-	buf.WriteString("declare void @joss_send(i64, i64)\n")
-	buf.WriteString("declare i64 @joss_recv(i64)\n")
-	buf.WriteString("declare void @joss_close(i64)\n")
+	buf.WriteString("declare i64 @joss_rs_async_spawn(i64, i64, i1)\n")
+	buf.WriteString("declare i64 @joss_rs_async_await(i64)\n")
+	buf.WriteString("declare i64 @joss_rs_make_chan(i64)\n")
+	buf.WriteString("declare void @joss_rs_send(i64, i64)\n")
+	buf.WriteString("declare i64 @joss_rs_recv(i64)\n")
+	buf.WriteString("declare void @joss_rs_close(i64)\n")
 
 	fixedDecls := map[string]bool{
 		"joss_print_i64": true, "joss_print_f64": true, "joss_print_bool": true,
@@ -350,8 +349,8 @@ slow:
 		"joss_intval": true, "joss_abs": true, "joss_min": true, "joss_max": true,
 		"joss_strlen": true, "joss_str_eq": true,
 		"joss_dp_get": true, "joss_dp_put": true,
-		"joss_async": true, "joss_async_detached": true, "joss_await": true,
-		"joss_make_chan": true, "joss_send": true, "joss_recv": true, "joss_close": true,
+		"joss_rs_async_spawn": true, "joss_rs_async_await": true,
+		"joss_rs_make_chan": true, "joss_rs_send": true, "joss_rs_recv": true, "joss_rs_close": true,
 	}
 
 	e.varargSyms = make(map[string]bool)
@@ -365,8 +364,8 @@ slow:
 		"joss_closure_alloc": "i8*", "joss_closure_prepare_call": "i8*",
 		"joss_is_not_null": "i1", "joss_i64_to_str": "i8*", "joss_f64_to_string": "i8*",
 		"joss_dp_get": "i1", "joss_dp_put": "void",
-		"joss_async": "i64", "joss_async_detached": "void", "joss_await": "i64",
-		"joss_make_chan": "i64", "joss_send": "void", "joss_recv": "i64", "joss_close": "void",
+		"joss_rs_async_spawn": "i64", "joss_rs_async_await": "i64",
+		"joss_rs_make_chan": "i64", "joss_rs_send": "void", "joss_rs_recv": "i64", "joss_rs_close": "void",
 	}
 	e.symArgTypes = map[string][]string{
 		"joss_intval":               {"i64"},
@@ -389,13 +388,12 @@ slow:
 		"joss_is_not_null":          {"i64"},
 		"joss_i64_to_str":           {"i64"},
 		"joss_f64_to_string":        {"double"},
-		"joss_async":                {"i64"},
-		"joss_async_detached":       {"i64"},
-		"joss_await":                {"i64"},
-		"joss_make_chan":            {"i64"},
-		"joss_send":                 {"i64", "i64"},
-		"joss_recv":                 {"i64"},
-		"joss_close":                {"i64"},
+		"joss_rs_async_spawn":       {"i64", "i64", "i1"},
+		"joss_rs_async_await":       {"i64"},
+		"joss_rs_make_chan":         {"i64"},
+		"joss_rs_send":              {"i64", "i64"},
+		"joss_rs_recv":              {"i64"},
+		"joss_rs_close":             {"i64"},
 	}
 
 	knownExternalSigs := map[string]struct {
@@ -1509,8 +1507,13 @@ func (e *LLVMEmitter) emitInstruction(inst ir.Instruction) (string, error) {
 			}
 		}
 		args := normalizeLLVMBuiltinArgs(i.BuiltinID, i.Args)
-		if i.BuiltinID == "async" && (i.Dest == nil || !e.currentFnUsed[i.Dest.ID]) {
-			return e.emitDirectCall("joss_async_detached", nil, args, fmt.Sprintf("cb_%p", i)), nil
+		if i.BuiltinID == "async" {
+			detached := int64(0)
+			if i.Dest == nil || !e.currentFnUsed[i.Dest.ID] {
+				detached = 1
+			}
+			args = append(args, ir.NewConstInt(detached, ir.TypeBool))
+			return e.emitDirectCall("joss_rs_async_spawn", i.Dest, args, fmt.Sprintf("cb_%p", i)), nil
 		}
 		return e.emitDirectCall(llvmBuiltinRuntimeName(i.BuiltinID), i.Dest, args, fmt.Sprintf("cb_%p", i)), nil
 
@@ -2243,6 +2246,18 @@ func llvmBuiltinRuntimeName(builtinID string) string {
 	}
 	if builtinID == "cerr" {
 		return "fn_Console_error"
+	}
+	switch builtinID {
+	case "await":
+		return "joss_rs_async_await"
+	case "make_chan":
+		return "joss_rs_make_chan"
+	case "send":
+		return "joss_rs_send"
+	case "recv":
+		return "joss_rs_recv"
+	case "close":
+		return "joss_rs_close"
 	}
 	return "joss_" + builtinID
 }
