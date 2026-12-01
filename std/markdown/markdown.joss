@@ -322,24 +322,26 @@ public class Markdown {
         guard (str_contains($line, "|")) : {
             return false
         }
-        int $n = strlen($line)
         int $i = 0
         bool $inTicks = false
-        while ($i < $n) {
-            string $ch = substr($line, $i, 1)
-            ($ch == "\\" && ($i + 1) < $n) ? {
+        int $b = __joss_string_byte_at($line, $i)
+        while ($b != 0) {
+            ($b == 92 && __joss_string_byte_at($line, $i + 1) != 0) ? {
                 $i = $i + 2
+                $b = __joss_string_byte_at($line, $i)
                 continue
             }
-            ($ch == "`") ? {
+            ($b == 96) ? {
                 $inTicks =!$inTicks
                 $i++
+                $b = __joss_string_byte_at($line, $i)
                 continue
             }
-            (!$inTicks && $ch == "|") ? {
+            (!$inTicks && $b == 124) ? {
                 return true
             }
             $i++
+            $b = __joss_string_byte_at($line, $i)
         }
         return false
     }
@@ -402,8 +404,8 @@ public class Markdown {
             guard ($cl > 0) : {
                 return $none
             }
-            bool $leftColon = (substr($cell, 0, 1) == ":")
-            bool $rightColon = ($cl > 1 && substr($cell, $cl - 1, 1) == ":")
+            bool $leftColon = (__joss_string_byte_at($cell, 0) == 58)
+            bool $rightColon = ($cl > 1 && __joss_string_byte_at($cell, $cl - 1) == 58)
             int $db = ($leftColon) ? 1 : 0
             int $de = ($rightColon) ? ($cl - 1) : $cl
             guard ($de > $db) : {
@@ -411,7 +413,7 @@ public class Markdown {
             }
             int $k = $db
             while ($k < $de) {
-                guard (substr($cell, $k, 1) == "-") : {
+                guard (__joss_string_byte_at($cell, $k) == 45) : {
                     return $none
                 }
                 $k++
@@ -440,70 +442,59 @@ public class Markdown {
     }
 
     private static func isHorizontalRule(string $trimmed) : bool {
-        int $n = strlen($trimmed)
-        guard ($n >= 3) : {
-            return false
-        }
-        string $first = substr($trimmed, 0, 1)
-        guard ($first == "-" || $first == "*" || $first == "_") : {
+        int $first = __joss_string_byte_at($trimmed, 0)
+        guard ($first == 45 || $first == 42 || $first == 95) : {
             return false
         }
         int $count = 0
         int $i = 0
-        while ($i < $n) {
-            string $ch = substr($trimmed, $i, 1)
-            ($ch == $first) ? {
+        int $b = __joss_string_byte_at($trimmed, $i)
+        while ($b != 0) {
+            ($b == $first) ? {
                 $count++
             } : {
-                guard ($ch == " " || $ch == "\t") : {
+                guard ($b == 32 || $b == 9) : {
                     return false
                 }
             }
             $i++
+            $b = __joss_string_byte_at($trimmed, $i)
         }
         return $count >= 3
     }
 
     private static func orderedListContentStart(string $trimmed) : int {
-        int $n = strlen($trimmed)
         int $i = 0
-        while ($i < $n) {
-            string $ch = substr($trimmed, $i, 1)
-            bool $isDigit = ($ch == "0" || $ch == "1" || $ch == "2" || $ch == "3" || $ch == "4" || $ch == "5" || $ch == "6" || $ch == "7" || $ch == "8" || $ch == "9")
-            (!$isDigit) ? {
-                break
-            }
+        int $b = __joss_string_byte_at($trimmed, $i)
+        while ($b >= 48 && $b <= 57) {
             $i++
+            $b = __joss_string_byte_at($trimmed, $i)
         }
-        ($i > 0 && ($i + 1) < $n) ? {
-            string $sep = substr($trimmed, $i, 1)
-            string $sp = substr($trimmed, $i + 1, 1)
-            (($sep == "." || $sep == ")") && $sp == " ") ? {
-                return $i + 2
-            }
+        ($i > 0 && ($b == 46 || $b == 41) && __joss_string_byte_at($trimmed, $i + 1) == 32) ? {
+            return $i + 2
         }
         return 0
     }
 
     private static func slugify(string $text) : string {
         string $lower = strtolower($text)
-        int $n = strlen($lower)
         array<string> $parts = []
         bool $prevDash = true
         int $i = 0
-        while ($i < $n) {
-            string $ch = substr($lower, $i, 1)
-            bool $isAlnum = str_contains("abcdefghijklmnopqrstuvwxyz0123456789", $ch)
+        int $b = __joss_string_byte_at($lower, $i)
+        while ($b != 0) {
+            bool $isAlnum = ($b >= 97 && $b <= 122) || ($b >= 48 && $b <= 57)
             ($isAlnum) ? {
-                array_push($parts, $ch)
+                array_push($parts, __joss_byte_string($b))
                 $prevDash = false
             } : {
-                (!$prevDash && ($ch == " " || $ch == "-" || $ch == "_" || $ch == ".")) ? {
+                (!$prevDash && ($b == 32 || $b == 45 || $b == 95 || $b == 46)) ? {
                     array_push($parts, "-")
                     $prevDash = true
                 }
             }
             $i++
+            $b = __joss_string_byte_at($lower, $i)
         }
         return implode("", $parts)
     }

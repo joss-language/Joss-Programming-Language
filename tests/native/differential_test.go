@@ -862,6 +862,86 @@ print(str_repeat("x", -2));
 	}
 }
 
+func TestDifferential_Fase1LinearStdlibPerformance(t *testing.T) {
+	const source = `
+string $jsonIn = "{\"msg\":\"caf\\u00e9\\n\\t🙂\",\"num\":-42.5e1,\"items\":[" . str_repeat("\"ok\",", 149) . "\"ok\"]}"
+mixed $decoded = json_decode($jsonIn)
+print(is_map($decoded))
+print($decoded["msg"])
+print(count($decoded["items"]))
+print($decoded["items"][149])
+print(json_verify($jsonIn))
+print(json_verify("{bad"))
+
+string $md = "# Title\n\n---\n\n1. First item\n2. Second item\n\n| Col A | Col B |\n| :--- | ---: |\n| ` + "`code`" + ` | **bold** |\n"
+string $html = Markdown::toHtml($md)
+print(str_contains($html, "<h1"))
+print(str_contains($html, "<hr"))
+print(str_contains($html, "<ol>"))
+print(str_contains($html, "<table>"))
+print(str_contains($html, "<code>code</code>"))
+print(str_contains($html, "<strong>bold</strong>"))
+
+print(__joss_route_matches("/users/42/posts/hello-world", "/users/{id}/posts/{slug}"))
+print(__joss_route_param("/users/42/posts/hello-world", "/users/{id}/posts/{slug}", 0))
+print(__joss_route_param("/users/42/posts/hello-world", "/users/{id}/posts/{slug}", 1))
+
+string $digest = sha256(str_repeat("joss-native-speed-", 50))
+print(strlen($digest))
+print($digest)
+`
+	p := parser.NewParser(parser.NewLexer(source))
+	mainProgram := p.ParseProgram()
+	if issues := p.Diagnostics(); len(issues) > 0 {
+		t.Fatalf("parse failed: %v", issues)
+	}
+	units := append([]analyzer.SourceUnit{{Path: "main.joss", Program: mainProgram}}, std.GetStdlibUnits()...)
+	prepared := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
+	if prepared.HasErrors() {
+		t.Fatalf("analyze failed: %v", prepared.Diagnostics)
+	}
+	program, err := ir.LowerAndVerify(prepared, "fase1_linear_stdlib_perf", nil)
+	if err != nil {
+		t.Fatalf("lower failed: %v", err)
+	}
+	outputPath := filepath.Join(t.TempDir(), "fase1_linear_stdlib_perf")
+	if backend.HostTarget().OS == "windows" {
+		outputPath += ".exe"
+	}
+	if _, err := backend.BuildProgram(program, backend.BuildOptions{Target: backend.HostTarget(), Backend: backend.BackendLLVM, OutputPath: outputPath}); err != nil {
+		t.Fatalf("native build failed: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	outBytes, err := exec.CommandContext(ctx, outputPath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("native run failed: %v, output=%q", err, string(outBytes))
+	}
+	nativeOut := strings.TrimSpace(strings.ReplaceAll(string(outBytes), "\r\n", "\n"))
+	wantOut := strings.Join([]string{
+		"true",
+		"café\n\t🙂",
+		"150",
+		"ok",
+		"true",
+		"false",
+		"true",
+		"true",
+		"true",
+		"true",
+		"true",
+		"true",
+		"true",
+		"42",
+		"hello-world",
+		"64",
+		"b1249caa399cf2fcef6f69be1d39165982c576fdfcae551276cbbcf48a918d39",
+	}, "\n")
+	if nativeOut != wantOut {
+		t.Fatalf("fase1 native output mismatch:\ngot:\n%s\nwant:\n%s", nativeOut, wantOut)
+	}
+}
+
 func TestDifferential_ArrayKeyExists(t *testing.T) {
 	const source = `
 	var $values = {"present_null": null, "present_false": false, "present_zero": 0}

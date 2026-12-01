@@ -64,16 +64,17 @@ public class GranDB {
                 continue
             }
             int $index = 0
-            while ($index < strlen($part)) {
-                string $character = substr($part, $index, 1)
-                bool $valid = str_contains("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_", $character)
+            int $b = __joss_string_byte_at($part, $index)
+            while ($b != 0) {
+                bool $valid = ($b >= 65 && $b <= 90) || ($b >= 97 && $b <= 122) || ($b == 95)
                 ($index > 0) ? {
-                    $valid = $valid || str_contains("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789$", $character)
+                    $valid = $valid || ($b >= 48 && $b <= 57) || ($b == 36)
                 }
                 (!$valid) ? {
                     throw "GranDB Error: identificador SQL inválido"
                 }
                 $index++
+                $b = __joss_string_byte_at($part, $index)
             }
         }
         return $normalized
@@ -139,7 +140,7 @@ public class GranDB {
         ($whereCount == 0) ? {
             return ""
         }
-        string $sql = " WHERE "
+        array<string> $parts = [" WHERE "]
         int $index = 0
         while ($index < $whereCount) {
             map $where = $this->wheres [$index]
@@ -148,14 +149,14 @@ public class GranDB {
                 throw "GranDB Error: conector SQL inválido"
             }
             ($index > 0) ? {
-                $sql = $sql . " " . $boolean . " "
+                $parts [] = " " . $boolean . " "
             }
             string $column = $this->assertIdentifier(strval($where ["col"]))
             bool $rawOperator = array_key_exists("raw_op", $where) && $where ["raw_op"]
             ($rawOperator) ? {
                 string $operator = strval($where ["op"])
                 (($operator == "IS NULL" || $operator == "IS NOT NULL" || $operator == "BETWEEN ? AND ?" || $operator == "NOT BETWEEN ? AND ?")) ? {
-                    $sql = $sql . $column . " " . $operator
+                    $parts [] = $column . " " . $operator
                 } : {
                     bool $validIn = str_starts_with($operator, "IN (") || str_starts_with($operator, "NOT IN (")
                     (!$validIn || substr($operator, - 1) != ")") ? {
@@ -166,22 +167,23 @@ public class GranDB {
                         throw "GranDB Error: lista IN vacía"
                     }
                     int $p = 0
-                    while ($p < strlen($placeholders)) {
-                        string $char = substr($placeholders, $p, 1)
-                        ($char != "?" && $char != "," && $char != " ") ? {
+                    int $pb = __joss_string_byte_at($placeholders, $p)
+                    while ($pb != 0) {
+                        ($pb != 63 && $pb != 44 && $pb != 32) ? {
                             throw "GranDB Error: operador SQL interno inválido"
                         }
                         $p++
+                        $pb = __joss_string_byte_at($placeholders, $p)
                     }
-                    $sql = $sql . $column . " " . $operator
+                    $parts [] = $column . " " . $operator
                 }
             } : {
                 string $operator = $this->assertComparisonOperator(strval($where ["op"]))
-                $sql = $sql . $column . " " . $operator . " ?"
+                $parts [] = $column . " " . $operator . " ?"
             }
             $index++
         }
-        return $sql
+        return implode("", $parts)
     }
 
     public func setTable(string $name) : GranDB {
@@ -598,6 +600,24 @@ public class GranDB {
     }
 
     public func count() : int {
+        ($this->tableName == "") ? {
+            return 0
+        }
+        (__joss_db_is_connected() && count($this->groups) == 0) ? {
+            var $clone = new GranDB()
+            $clone->tableName = $this->tableName
+            $clone->selectCols = "COUNT(*) AS cnt"
+            $clone->wheres = $this->wheres
+            $clone->bindings = $this->bindings
+            $clone->joins = $this->joins
+            $clone->havings = $this->havings
+            var $rows = __joss_db_query($clone->toSql(), $this->bindings)
+            (count($rows) == 0) ? {
+                return 0
+            }
+            var $row = $rows [0]
+            return intval($row ["cnt"] ?? ($row ["count"] ?? ($row ["COUNT(*)"] ?? 0)))
+        }
         var $rows = $this->get()
         return count($rows)
     }
@@ -655,7 +675,12 @@ public class GranDB {
     }
 
     public func first() : mixed {
+        int $prevLimit = $this->limitVal
+        ($prevLimit <= 0) ? {
+            $this->limitVal = 1
+        }
         var $rows = $this->get()
+        $this->limitVal = $prevLimit
         return(count($rows) > 0) ? $rows [0] : null
     }
 
@@ -1014,7 +1039,7 @@ public func simplePaginate(int $perPage = 15, int $page = 1) : map {
         $items [] = $rows [$i]
         $i++
     }
-    return {"data" : $items, "per_page" : $perPage, "current_page" : $page, "has_more": $hasMore
+    return {"data" : $items, "per_page" : $perPage, "current_page" : $page, "has_more" : $hasMore
 }
 }
 }

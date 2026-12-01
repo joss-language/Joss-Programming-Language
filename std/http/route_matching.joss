@@ -1,68 +1,80 @@
-private func __joss_route_segment_end(string $path, int $index, int $length): int {
-    while ($index < $length && substr($path, $index, 1) != "/") {
+private func __joss_route_segment_end(string $path, int $index): int {
+    int $b = __joss_string_byte_at($path, $index)
+    while ($b != 0 && $b != 47) {
         $index = $index + 1
+        $b = __joss_string_byte_at($path, $index)
     }
     return $index
 }
 
-private func __joss_route_placeholder_end(string $pattern, int $index, int $length): int {
-    while ($index < $length && substr($pattern, $index, 1) != "}") {
+private func __joss_route_placeholder_end(string $pattern, int $index): int {
+    int $b = __joss_string_byte_at($pattern, $index)
+    while ($b != 0 && $b != 125) {
         $index = $index + 1
+        $b = __joss_string_byte_at($pattern, $index)
     }
-    return($index < $length) ? $index + 1 : $index
+    return($b == 125) ? $index + 1 : $index
 }
 
 public func __joss_route_matches(string $path, string $pattern): bool {
     ($path == $pattern) ? {
         return true
     }
-    int $pathLength = strlen($path)
-    int $patternLength = strlen($pattern)
     int $pathIndex = 0
     int $patternIndex = 0
-    while ($pathIndex < $pathLength && $patternIndex < $patternLength) {
-        string $expected = substr($pattern, $patternIndex, 1)
-        ($expected == "{") ? {
-            int $end = __joss_route_segment_end($path, $pathIndex, $pathLength)
+    int $pb = __joss_string_byte_at($pattern, $patternIndex)
+    int $sb = __joss_string_byte_at($path, $pathIndex)
+    while ($sb != 0 && $pb != 0) {
+        ($pb == 123) ? {
+            int $end = __joss_route_segment_end($path, $pathIndex)
             ($end == $pathIndex) ? {
                 return false
             }
             $pathIndex = $end
-            $patternIndex = __joss_route_placeholder_end($pattern, $patternIndex + 1, $patternLength)
+            $patternIndex = __joss_route_placeholder_end($pattern, $patternIndex + 1)
         } : {
-            ($expected != substr($path, $pathIndex, 1)) ? {
+            ($pb != $sb) ? {
                 return false
             }
             $pathIndex = $pathIndex + 1
             $patternIndex = $patternIndex + 1
         }
+        $pb = __joss_string_byte_at($pattern, $patternIndex)
+        $sb = __joss_string_byte_at($path, $pathIndex)
     }
-    return $pathIndex == $pathLength && $patternIndex == $patternLength
+    return $sb == 0 && $pb == 0
 }
 
 public func __joss_route_param(string $path, string $pattern, int $target) : string {
-    int $pathLength = strlen($path)
-    int $patternLength = strlen($pattern)
     int $pathIndex = 0
     int $patternIndex = 0
     int $parameter = 0
-    while ($pathIndex < $pathLength && $patternIndex < $patternLength) {
-        string $expected = substr($pattern, $patternIndex, 1)
-        ($expected == "{") ? {
-            int $end = __joss_route_segment_end($path, $pathIndex, $pathLength)
+    int $pb = __joss_string_byte_at($pattern, $patternIndex)
+    int $sb = __joss_string_byte_at($path, $pathIndex)
+    while ($sb != 0 && $pb != 0) {
+        ($pb == 123) ? {
+            int $end = __joss_route_segment_end($path, $pathIndex)
             ($parameter == $target) ? {
-                return substr($path, $pathIndex, $end - $pathIndex)
+                array<string> $seg = []
+                int $k = $pathIndex
+                while ($k < $end) {
+                    $seg [] = __joss_byte_string(__joss_string_byte_at($path, $k))
+                    $k = $k + 1
+                }
+                return implode("", $seg)
             }
             $parameter = $parameter + 1
             $pathIndex = $end
-            $patternIndex = __joss_route_placeholder_end($pattern, $patternIndex + 1, $patternLength)
+            $patternIndex = __joss_route_placeholder_end($pattern, $patternIndex + 1)
         } : {
-            ($expected != substr($path, $pathIndex, 1)) ? {
+            ($pb != $sb) ? {
                 return ""
             }
             $pathIndex = $pathIndex + 1
             $patternIndex = $patternIndex + 1
         }
+        $pb = __joss_string_byte_at($pattern, $patternIndex)
+        $sb = __joss_string_byte_at($path, $pathIndex)
     }
     return ""
 }
