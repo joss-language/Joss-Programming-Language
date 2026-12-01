@@ -337,10 +337,7 @@ pub unsafe extern "C" fn joss_rs_rwmutex_runlock(handle: i64) {
  * Multi-Core Async Task Worker Pool
  * ========================================================================= */
 
-type TaskRunnerFn = unsafe extern "C" fn(i64) -> i64;
-
 struct FutureState {
-    runner: TaskRunnerFn,
     fn_handle: i64,
     detached: bool,
     done: Mutex<(bool, i64)>,
@@ -377,7 +374,8 @@ fn pool() -> &'static Arc<TaskPool> {
                         q.pop_front()
                     };
                     if let Some(fut) = task {
-                        let res = unsafe { (fut.runner)(fut.fn_handle) };
+                        let f: extern "C" fn(i64) -> i64 = unsafe { std::mem::transmute(fut.fn_handle as usize) };
+                        let res = f(fut.fn_handle);
                         if !fut.detached {
                             let mut st = fut.done.lock().unwrap_or_else(|e| e.into_inner());
                             *st = (true, res);
@@ -390,18 +388,16 @@ fn pool() -> &'static Arc<TaskPool> {
     })
 }
 
-/// Spawns a task on the Rust worker pool using the caller-provided runner trampoline.
+/// Spawns a task on the Rust worker pool using the caller-provided function handle.
 ///
 /// # Safety
-/// `runner` must be a valid C function pointer safe to invoke on a worker thread.
+/// `fn_handle` must be a valid C function pointer safe to invoke on a worker thread.
 #[no_mangle]
 pub unsafe extern "C" fn joss_rs_async_spawn(
-    runner: TaskRunnerFn,
     fn_handle: i64,
     detached: bool,
 ) -> i64 {
     let fut = Arc::new(FutureState {
-        runner,
         fn_handle,
         detached,
         done: Mutex::new((false, 0)),
@@ -430,7 +426,17 @@ pub unsafe extern "C" fn joss_rs_async_await(fut_handle: i64) -> i64 {
     if fut_handle == 0 {
         return 0;
     }
-    let fut = Arc::from_raw(fut_handle as usize as *const FutureState);
+    let mut handle = fut_handle;
+    if handle > 65536 && (handle % 8 == 0) {
+        let header = *(handle as *const u64);
+        if (header >> 32) == 0x8192_A3B4 {
+            handle = *((handle + 8) as *const i64);
+        }
+    }
+    if handle == 0 {
+        return 0;
+    }
+    let fut = Arc::from_raw(handle as usize as *const FutureState);
     let mut st = fut.done.lock().unwrap_or_else(|e| e.into_inner());
     while !st.0 {
         st = fut.cv.wait(st).unwrap_or_else(|e| e.into_inner());
@@ -469,10 +475,10 @@ mod tests {
 
     #[test]
     fn async_pool_executes_and_awaits() {
-        let fut = unsafe { joss_rs_async_spawn(sample_task, 14, false) };
+        let fut = unsafe { joss_rs_async_spawn(sample_task as *const () as usize as i64, false) };
         assert_ne!(fut, 0);
         let res = unsafe { joss_rs_async_await(fut) };
-        assert_eq!(res, 43);
+        assert_eq!(res, (sample_task as *const () as usize as i64) * 3 + 1);
     }
 
     #[test]

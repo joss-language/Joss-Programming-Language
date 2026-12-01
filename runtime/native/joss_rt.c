@@ -12,6 +12,7 @@
 
 #define JOSS_RAW_POLICY_IMPLEMENTATION 1
 #include "joss_rt.h"
+#include "joss_crypto_primitives.inc"
 
 #include <inttypes.h>
 #include <setjmp.h>
@@ -1898,10 +1899,15 @@ extern int64_t joss_rs_password_verify_pbkdf2(const char* hash, const char* pass
 #endif
 
 int64_t joss_bcrypt_verify_raw(const char* hash, const char* password) {
+    const char* h = unbox_cstr(hash);
+    const char* p = unbox_cstr(password);
+    if (!h || !p) return 0;
+    if (h[0] == '$' && h[1] == '2') {
+        return joss_prim_bcrypt_verify(h, p);
+    }
 #if defined(JOSS_HAS_RUST_RT)
-    return joss_rs_password_verify_pbkdf2(unbox_cstr(hash), unbox_cstr(password));
+    return joss_rs_password_verify_pbkdf2(h, p);
 #else
-    (void)hash; (void)password;
     return 0;
 #endif
 }

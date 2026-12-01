@@ -22,6 +22,7 @@ var embeddedNativeFiles = []string{
 	"joss_session_rt.inc",
 	"joss_db_rt.c",
 	"joss_db_wire.inc",
+	"joss_crypto_primitives.inc",
 }
 
 // ExtractNativeRuntime materializa los archivos del runtime C11 embebidos en targetDir

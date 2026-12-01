@@ -322,7 +322,7 @@ slow:
 	buf.WriteString("declare i1 @joss_str_eq(i8*, i8*)\n")
 	buf.WriteString("declare i1 @joss_rs_dp_get(i64, i64, i64, i64*)\n")
 	buf.WriteString("declare void @joss_rs_dp_put(i64, i64, i64, i64)\n")
-	buf.WriteString("declare i64 @joss_rs_async_spawn(i64, i64, i1)\n")
+	buf.WriteString("declare i64 @joss_rs_async_spawn(i64, i1)\n")
 	buf.WriteString("declare i64 @joss_rs_async_await(i64)\n")
 	buf.WriteString("declare i64 @joss_rs_make_chan(i64)\n")
 	buf.WriteString("declare void @joss_rs_send(i64, i64)\n")
@@ -390,7 +390,7 @@ slow:
 		"joss_is_not_null":          {"i64"},
 		"joss_i64_to_str":           {"i64"},
 		"joss_f64_to_string":        {"double"},
-		"joss_rs_async_spawn":       {"i64", "i64", "i1"},
+		"joss_rs_async_spawn":       {"i64", "i1"},
 		"joss_rs_async_await":       {"i64"},
 		"joss_rs_make_chan":         {"i64"},
 		"joss_rs_send":              {"i64", "i64"},

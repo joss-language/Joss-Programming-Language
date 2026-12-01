@@ -1595,6 +1595,9 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	if b.hasRelocTarget("fn___joss_byte_string") {
 		b.emitNativeByteString()
 	}
+	if b.hasRelocTarget("fn___joss_binary_length") {
+		b.emitNativeBinaryLength()
+	}
 	if b.hasRelocTarget("fn_intval") {
 		b.emitNativeIntval()
 	}
@@ -1655,6 +1658,12 @@ func (b *ARM64Builder) emitNativeByteString() {
 	b.emitStrb(regXZR, regX0, 1)
 	b.emitLdr(regX19, regSP, 16)
 	b.emitEpilog(32)
+}
+
+func (b *ARM64Builder) emitNativeBinaryLength() {
+	b.defineLabel("fn___joss_binary_length")
+	b.emitLoadImm64(regX0, ^uint64(0))
+	b.emitRet(regX30)
 }
 
 func (b *ARM64Builder) emitNativeIntval() {
@@ -2054,7 +2063,11 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindMixed) ||
 			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindPtr) ||
 			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindString) ||
-			(sourceType.Kind == ir.TypeKindString && i.TargetType.Kind == ir.TypeKindPtr)
+			(sourceType.Kind == ir.TypeKindString && i.TargetType.Kind == ir.TypeKindPtr) ||
+			(sourceType.Kind == ir.TypeKindString && i.TargetType.Kind == ir.TypeKindMixed) ||
+			(sourceType.Kind == ir.TypeKindMixed && i.TargetType.Kind == ir.TypeKindString) ||
+			(sourceType.IsInteger() && i.TargetType.Kind == ir.TypeKindMixed) ||
+			(sourceType.Kind == ir.TypeKindMixed && i.TargetType.IsInteger())
 		if !validArrayErase && !validRawPointerCast {
 			return fmt.Errorf("unsupported native cast from %s to %s", i.Val.Type(), i.TargetType)
 		}

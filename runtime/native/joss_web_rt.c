@@ -22,6 +22,8 @@ static inline void joss_prim_sha256(const uint8_t* data, size_t len, uint8_t out
 #if defined(JOSS_HAS_RUST_RT)
     joss_rs_sha256(data, len, out);
 #else
+    (void)data;
+    (void)len;
     memset(out, 0, 32);
 #endif
 }
@@ -1780,7 +1782,23 @@ int64_t joss___joss_http_read_request(void* sock) {
 typedef void (*JossConnHandlerFn)(void* client_sock);
 
 #ifdef JOSS_BUILD_GUI
-extern void joss_gui_launch_url(const char* title, const char* url, int64_t width, int64_t height);
+#if defined(JOSS_HAS_RUST_RT)
+extern int64_t joss_rs_gui_open(const char* title, int64_t width, int64_t height);
+extern int64_t joss_rs_gui_navigate(int64_t handle, const char* url);
+extern int64_t joss_rs_gui_run(int64_t handle);
+
+void joss_gui_launch_url(const char* title, const char* url, int64_t width, int64_t height) {
+    int64_t h = joss_rs_gui_open(title, width, height);
+    if (h > 0) {
+        joss_rs_gui_navigate(h, url);
+        joss_rs_gui_run(h);
+    }
+}
+#else
+void joss_gui_launch_url(const char* title, const char* url, int64_t width, int64_t height) {
+    (void)title; (void)url; (void)width; (void)height;
+}
+#endif
 
 static bool joss_should_launch_gui_window(void) {
     const char* prog_start = getenv("JOSS_PROGRAM_START");

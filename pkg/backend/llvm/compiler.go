@@ -301,9 +301,9 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 		defines []string
 	}{
 		{"joss_web_rt.c", needsWeb, webDefines},
-		{"joss_concurrency_rt.c", needsConcurrency, rtDefines},
+		{"joss_concurrency_rt.c", needsConcurrency && rustStaticLib == "", rtDefines},
 		{"joss_db_rt.c", needsDB, dbDefines},
-		{"joss_gui_rt.c", needsGUI, nil},
+		{"joss_gui_rt.c", needsGUI && rustStaticLib == "", nil},
 	}
 	for _, u := range optionalUnits {
 		if !u.include {

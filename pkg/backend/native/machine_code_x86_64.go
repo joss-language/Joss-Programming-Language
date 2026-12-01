@@ -2291,14 +2291,17 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel("fn_is_map")
 	b.emitCallLabel("joss_unbox_value")                   // rax = unboxed val
 	b.emitBytes(0x45, 0x31, 0xD2)                         // xor r10d, r10d
-	b.emitBytes(0x48, 0x81, 0xF8, 0x00, 0x00, 0x40, 0x00) // cmp rax, 0x400000
+	b.emitBytes(0x48, 0x81, 0xF8, 0x00, 0x00, 0x01, 0x00) // cmp rax, 0x10000
 	b.emitJlLabel(".is_map_ret")
-	b.emitBytes(0x49, 0x89, 0xC3)       // mov r11, rax
-	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+	b.emitBytes(0x48, 0xF7, 0xC0, 0x07, 0x00, 0x00, 0x00) // test rax, 7
 	b.emitJneLabel(".is_map_ret")
+	b.emitBytes(0x49, 0xBB, 0x02, 0x50, 0x05, 0x4A, 0x02, 0x50, 0x05, 0x4A) // mov r11, 0x4A0550024A055002
+	b.emitBytes(0x4C, 0x39, 0x18)                                           // cmp [rax], r11
+	b.emitJeLabel(".is_map_yes")
 	b.emitBytes(0x49, 0xBB, 0x21, 0x50, 0x41, 0x4D, 0x53, 0x53, 0x4F, 0x4A) // mov r11, 0x4A4F53534D415021
 	b.emitBytes(0x4C, 0x39, 0x18)                                           // cmp [rax], r11
 	b.emitJneLabel(".is_map_ret")
+	b.defineLabel(".is_map_yes")
 	b.emitBytes(0x41, 0xBA, 0x01, 0x00, 0x00, 0x00) // mov r10d, 1
 	b.defineLabel(".is_map_ret")
 	b.emitBytes(0x4C, 0x89, 0xD0) // mov rax, r10
@@ -2309,18 +2312,13 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel("fn_is_array")
 	b.emitCallLabel("joss_unbox_value")                   // rax = unboxed val
 	b.emitBytes(0x45, 0x31, 0xD2)                         // xor r10d, r10d
-	b.emitBytes(0x48, 0x81, 0xF8, 0x00, 0x00, 0x40, 0x00) // cmp rax, 0x400000
+	b.emitBytes(0x48, 0x81, 0xF8, 0x00, 0x00, 0x01, 0x00) // cmp rax, 0x10000
 	b.emitJlLabel(".is_arr_ret")
-	b.emitBytes(0x49, 0x89, 0xC3)       // mov r11, rax
-	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+	b.emitBytes(0x48, 0xF7, 0xC0, 0x07, 0x00, 0x00, 0x00) // test rax, 7
 	b.emitJneLabel(".is_arr_ret")
-	b.emitBytes(0x49, 0xBB, 0x21, 0x50, 0x41, 0x4D, 0x53, 0x53, 0x4F, 0x4A) // mov r11, 0x4A4F53534D415021
+	b.emitBytes(0x49, 0xBB, 0x01, 0x40, 0x1A, 0xA1, 0x01, 0x40, 0x1A, 0xA1) // mov r11, 0xA11A4001A11A4001
 	b.emitBytes(0x4C, 0x39, 0x18)                                           // cmp [rax], r11
-	b.emitJeLabel(".is_arr_ret")
-	b.emitBytes(0x4C, 0x8B, 0x18)                         // mov r11, [rax]
-	b.emitBytes(0x49, 0xC1, 0xEB, 0x20)                   // shr r11, 32
-	b.emitBytes(0x41, 0x81, 0xFB, 0xB4, 0xA3, 0x92, 0x81) // cmp r11d, 0x8192A3B4
-	b.emitJeLabel(".is_arr_ret")
+	b.emitJeLabel(".is_arr_yes")
 	b.emitBytes(0x48, 0x8B, 0x08)       // mov rcx, [rax + 0] (len)
 	b.emitBytes(0x48, 0x8B, 0x50, 0x08) // mov rdx, [rax + 8] (cap)
 	b.emitBytes(0x48, 0x83, 0xFA, 0x01) // cmp rdx, 1
@@ -2331,11 +2329,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitJlLabel(".is_arr_ret")
 	b.emitBytes(0x48, 0x39, 0xCA) // cmp rdx, rcx (reject if cap < len)
 	b.emitJlLabel(".is_arr_ret")
-	b.emitBytes(0x4C, 0x8B, 0x58, 0x10)                   // mov r11, [rax + 16] (dataPtr)
-	b.emitBytes(0x49, 0x81, 0xFB, 0x00, 0x00, 0x40, 0x00) // cmp r11, 0x400000
-	b.emitJlLabel(".is_arr_ret")
-	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
-	b.emitJneLabel(".is_arr_ret")
+	b.defineLabel(".is_arr_yes")
 	b.emitBytes(0x41, 0xBA, 0x01, 0x00, 0x00, 0x00) // mov r10d, 1
 	b.defineLabel(".is_arr_ret")
 	b.emitBytes(0x4C, 0x89, 0xD0) // mov rax, r10
@@ -2976,6 +2970,9 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	if b.hasRelocTarget("fn___joss_byte_string") {
 		b.emitNativeByteString()
 	}
+	if b.hasRelocTarget("fn___joss_binary_length") {
+		b.emitNativeBinaryLength()
+	}
 	if b.hasRelocTarget("__joss_file_get_bytes") || (b.target.OS != "windows" && b.hasRelocTarget("__joss_timezone_data")) {
 		b.emitNativeFileBytes()
 	}
@@ -3027,6 +3024,11 @@ func (b *MachineCodeBuilder) emitNativeByteString() {
 	b.emitCallLabel("__joss_os_alloc")
 	b.emitBytes(0x44, 0x88, 0x20, 0xC6, 0x40, 0x01, 0x00) // [rax]=byte; [rax+1]=NUL
 	b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x41, 0x5C, 0x5D, 0xC3)
+}
+
+func (b *MachineCodeBuilder) emitNativeBinaryLength() {
+	b.defineLabel("fn___joss_binary_length")
+	b.emitBytes(0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0xC3) // mov rax, -1; ret
 }
 
 // emitNativeTime emits the small target clock primitive used by time().
@@ -3529,7 +3531,11 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindMixed) ||
 			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindPtr) ||
 			(sourceType.Kind == ir.TypeKindPtr && i.TargetType.Kind == ir.TypeKindString) ||
-			(sourceType.Kind == ir.TypeKindString && i.TargetType.Kind == ir.TypeKindPtr)
+			(sourceType.Kind == ir.TypeKindString && i.TargetType.Kind == ir.TypeKindPtr) ||
+			(sourceType.Kind == ir.TypeKindString && i.TargetType.Kind == ir.TypeKindMixed) ||
+			(sourceType.Kind == ir.TypeKindMixed && i.TargetType.Kind == ir.TypeKindString) ||
+			(sourceType.IsInteger() && i.TargetType.Kind == ir.TypeKindMixed) ||
+			(sourceType.Kind == ir.TypeKindMixed && i.TargetType.IsInteger())
 		if !validArrayErase && !validRawPointerCast {
 			return fmt.Errorf("unsupported native cast from %s to %s", i.Val.Type(), i.TargetType)
 		}
