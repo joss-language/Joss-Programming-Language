@@ -60,7 +60,13 @@ func runInterpreterWithUnits(t *testing.T, source string, additionalUnits []anal
 // compileAndRunNative compila código Joss mediante la ruta oficial de compilador nativo (joss build)
 // y ejecuta el binario resultante.
 func compileAndRunNative(t *testing.T, source string, name string) (string, int, error) {
-	return compileAndRunNativeWithUnits(t, source, name, nil)
+	var stringUnits []analyzer.SourceUnit
+	for _, unit := range std.GetStdlibUnits() {
+		if unit.Path == "<std/strings/strings.joss>" || unit.Path == "<std/strings/web_builtins.joss>" {
+			stringUnits = append(stringUnits, unit)
+		}
+	}
+	return compileAndRunNativeWithUnits(t, source, name, stringUnits)
 }
 
 func compileAndRunNativeWithUnits(t *testing.T, source string, name string, additionalUnits []analyzer.SourceUnit) (string, int, error) {

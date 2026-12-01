@@ -1756,13 +1756,53 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			isStrictBoolMixed := (e.Operator == "===" || e.Operator == "!==") &&
 				((cmpLeft.Type().Kind == TypeKindMixed && cmpRight.Type().Kind == TypeKindBool) ||
 					(cmpRight.Type().Kind == TypeKindMixed && cmpLeft.Type().Kind == TypeKindBool))
-			if !isStrictBoolMixed {
-				if cmpLeft.Type().Kind == TypeKindMixed && cmpRight.Type().Kind != TypeKindString && cmpRight.Type().Kind != TypeKindMixed {
-					cmpLeft = l.unboxIfMixed(cmpLeft)
+			if isStrictBoolMixed {
+				mixedVal := cmpLeft
+				boolVal := cmpRight
+				if cmpRight.Type().Kind == TypeKindMixed {
+					mixedVal = cmpRight
+					boolVal = cmpLeft
 				}
-				if cmpRight.Type().Kind == TypeKindMixed && cmpLeft.Type().Kind != TypeKindString && cmpLeft.Type().Kind != TypeKindMixed {
-					cmpRight = l.unboxIfMixed(cmpRight)
+				kindTemp := l.currentFn.NewTemp(TypeI64, "strict_kind")
+				l.currBlock.AddInstruction(&CallBuiltinInst{
+					Dest:      kindTemp,
+					BuiltinID: "__joss_value_kind",
+					Args:      []Value{mixedVal},
+				})
+				isBoolKind := l.currentFn.NewTemp(TypeBool, "strict_is_bool")
+				l.currBlock.AddInstruction(&CompareInst{
+					Op:    OpCmpEq,
+					Dest:  isBoolKind,
+					Left:  kindTemp,
+					Right: NewConstInt(3, TypeI64),
+				})
+				unboxedMixed := l.unboxIfMixed(mixedVal)
+				valEq := l.currentFn.NewTemp(TypeBool, "strict_bool_eq")
+				l.currBlock.AddInstruction(&CompareInst{
+					Op:    OpCmpEq,
+					Dest:  valEq,
+					Left:  unboxedMixed,
+					Right: boolVal,
+				})
+				eqRes := l.currentFn.NewTemp(TypeBool, "strict_eq_res")
+				l.currBlock.AddInstruction(&BinaryInst{
+					Op:    OpAnd,
+					Dest:  eqRes,
+					Left:  isBoolKind,
+					Right: valEq,
+				})
+				if e.Operator == "!==" {
+					neRes := l.currentFn.NewTemp(TypeBool, "strict_ne_res")
+					l.currBlock.AddInstruction(&UnaryInst{Op: OpNot, Dest: neRes, Val: eqRes})
+					return neRes, nil
 				}
+				return eqRes, nil
+			}
+			if cmpLeft.Type().Kind == TypeKindMixed && cmpRight.Type().Kind != TypeKindString && cmpRight.Type().Kind != TypeKindMixed {
+				cmpLeft = l.unboxIfMixed(cmpLeft)
+			}
+			if cmpRight.Type().Kind == TypeKindMixed && cmpLeft.Type().Kind != TypeKindString && cmpLeft.Type().Kind != TypeKindMixed {
+				cmpRight = l.unboxIfMixed(cmpRight)
 			}
 			destType := TypeBool
 			if op == OpSpaceship {

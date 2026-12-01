@@ -1,6 +1,7 @@
 package native_test
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/md5"
 	"crypto/sha256"
@@ -228,6 +229,7 @@ func startMockPGServerWithQueryHandler(
 					copy(cMsg[5:], cmdTag)
 					_, _ = conn.Write(cMsg)
 				}
+				var pendingSQL string
 				var pendingCols []string
 				var pendingRows [][]string
 				for {
@@ -262,17 +264,47 @@ func startMockPGServerWithQueryHandler(
 							return
 						}
 						parts := strings.SplitN(string(qbody), "\x00", 3)
-						sqlText := ""
+						pendingSQL = ""
 						if len(parts) >= 2 {
-							sqlText = parts[1]
+							pendingSQL = parts[1]
+						}
+						_, _ = conn.Write([]byte{'1', 0, 0, 0, 4}) // ParseComplete
+					case 'B':
+						resolvedSQL := pendingSQL
+						// Parse PG v3 Bind message: portal\0 stmt\0 int16 nFmt fmt... int16 nParams (int32 len bytes)...
+						pos := 0
+						for z := 0; z < 2 && pos < len(qbody); z++ {
+							nul := bytes.IndexByte(qbody[pos:], 0)
+							if nul < 0 {
+								pos = len(qbody)
+								break
+							}
+							pos += nul + 1
+						}
+						if pos+2 <= len(qbody) {
+							nFmt := int(binary.BigEndian.Uint16(qbody[pos : pos+2]))
+							pos += 2 + nFmt*2
+						}
+						if pos+2 <= len(qbody) {
+							nParams := int(binary.BigEndian.Uint16(qbody[pos : pos+2]))
+							pos += 2
+							for pIdx := 1; pIdx <= nParams && pos+4 <= len(qbody); pIdx++ {
+								pLen := int(int32(binary.BigEndian.Uint32(qbody[pos : pos+4])))
+								pos += 4
+								val := ""
+								if pLen >= 0 && pos+pLen <= len(qbody) {
+									val = string(qbody[pos : pos+pLen])
+									pos += pLen
+								}
+								placeholder := fmt.Sprintf("$%d", pIdx)
+								resolvedSQL = strings.ReplaceAll(resolvedSQL, placeholder, "'"+val+"'")
+							}
 						}
 						pendingCols = []string{"ok"}
 						pendingRows = [][]string{{"1"}}
 						if onQuery != nil {
-							pendingCols, pendingRows = onQuery(sqlText)
+							pendingCols, pendingRows = onQuery(resolvedSQL)
 						}
-						_, _ = conn.Write([]byte{'1', 0, 0, 0, 4}) // ParseComplete
-					case 'B':
 						_, _ = conn.Write([]byte{'2', 0, 0, 0, 4}) // BindComplete
 					case 'D':
 						if len(pendingCols) > 0 {

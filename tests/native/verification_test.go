@@ -55,11 +55,11 @@ func prepareGranDBStdlibTestProgram(t *testing.T, source string, name string) *i
 
 	units := []analyzer.SourceUnit{{Path: name + ".joss", Program: program}}
 	for _, unit := range std.GetStdlibUnits() {
-		if unit.Path == "<std/database/grandb.joss>" || unit.Path == "<std/strings/strings.joss>" {
+		if unit.Path == "<std/database/grandb.joss>" || unit.Path == "<std/strings/strings.joss>" || unit.Path == "<std/strings/web_builtins.joss>" {
 			units = append(units, unit)
 		}
 	}
-	if len(units) != 3 {
+	if len(units) != 4 {
 		t.Fatalf("canonical GranDB/string modules are incomplete: found %d units", len(units))
 	}
 	prepared := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
