@@ -69,6 +69,9 @@ func EnsureRustRuntime(rtDir, targetOS, targetArch string) string {
 		filepath.Join(filepath.Dir(rtDir), "rust", "target", triple, "release", "libjoss_rt_rs.a"),
 		filepath.Join(rtDir, assetName),
 	}
+	if targetOS == runtime.GOOS && targetArch == runtime.GOARCH {
+		candidates = append(candidates, filepath.Join(filepath.Dir(rtDir), "rust", "target", "release", "libjoss_rt_rs.a"))
+	}
 	if exePath, err := os.Executable(); err == nil {
 		exeDir := filepath.Dir(exePath)
 		candidates = append(candidates,
