@@ -1022,6 +1022,8 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitBytes(0x0F, 0x0B)
 	}
 
+	b.emitNativeMemoryHelpers()
+
 	// =========================================================================
 	// 3. String Helpers (__joss_rt_strlen, __joss_rt_strcmp, joss_str_concat)
 	// =========================================================================
@@ -1198,6 +1200,8 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBytes(0x48, 0x8B, 0x49, 0x08) // mov rcx, [rcx + 8] (unbox payload)
 	b.emitBytes(0x48, 0x85, 0xC9)       // test rcx, rcx
 	b.emitJeLabel(".truthy_false")
+	b.emitBytes(0x41, 0x83, 0xFA, 0x04) // cmp r10d, 4 (JOSS_TAG_STRING)
+	b.emitJneLabel(".truthy_true")
 	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x40, 0x00) // cmp rcx, 0x400000
 	b.emitJlLabel(".truthy_true")
 	b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
@@ -1247,6 +1251,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	// =========================================================================
 	// joss_print_string(rcx = strPtr)
 	b.defineLabel("joss_print_string")
+	b.defineLabel("fn_Console_error")
 	b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
 	b.emitBytes(0x53)                   // push rbx
 	b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40 (8+40 = 48, 16-byte aligned)
@@ -3142,6 +3147,7 @@ type fnFrameLayout struct {
 	fnLabel           string
 	paramOffsets      map[string]int32
 	tempOffsets       map[int]int32
+	allocaTemps       map[int]bool
 	aliasedOffsets    map[int32]bool
 	regAlloc          *RegAllocResult
 	savedCalleeRegs   []int
@@ -3173,6 +3179,7 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 	}
 
 	aliasedOffsets := make(map[int32]bool)
+	allocaTemps := make(map[int]bool)
 
 	// SSA Load Offset Forwarding:
 	// Si un TempValue es el resultado directo de un Load de un puntero local (alloca),
@@ -3185,6 +3192,9 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 	countBlockWritesAndUses = func(blocks []*ir.BasicBlock) {
 		for _, blk := range blocks {
 			for _, inst := range blk.Instructions {
+				if al, ok := inst.(*ir.AllocaInst); ok && al.Dest != nil {
+					allocaTemps[al.Dest.ID] = true
+				}
 				if store, ok := inst.(*ir.StoreInst); ok {
 					if ptrTemp, isTemp := store.Ptr.(*ir.TempValue); isTemp {
 						ptrWriteCount[ptrTemp.ID]++
@@ -3198,6 +3208,7 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 				if tc, ok := inst.(*ir.TryCatchInst); ok {
 					if ptrTemp, isTemp := tc.CatchVarPtr.(*ir.TempValue); isTemp {
 						ptrWriteCount[ptrTemp.ID]++
+						allocaTemps[ptrTemp.ID] = true
 					}
 					countBlockWritesAndUses(tc.TryBlocks)
 					countBlockWritesAndUses(tc.CatchBlocks)
@@ -3217,8 +3228,8 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 	for _, blk := range fn.Blocks {
 		for _, inst := range blk.Instructions {
 			if load, ok := inst.(*ir.LoadInst); ok {
-				if ptrTemp, isTemp := load.Ptr.(*ir.TempValue); isTemp {
-					// Solo aliasar punteros que se escriben a lo sumo una vez (inicialización)
+				if ptrTemp, isTemp := load.Ptr.(*ir.TempValue); isTemp && allocaTemps[ptrTemp.ID] {
+					// Solo aliasar punteros alloca que se escriben a lo sumo una vez (inicialización)
 					if ptrWriteCount[ptrTemp.ID] <= 1 {
 						off := tempOffsets[ptrTemp.ID]
 						tempOffsets[load.Dest.ID] = off
@@ -3241,7 +3252,7 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 				if idx+1 < len(blk.Instructions) {
 					if store, ok := blk.Instructions[idx+1].(*ir.StoreInst); ok {
 						if vTemp, ok2 := store.Val.(*ir.TempValue); ok2 && vTemp.ID == dest.ID {
-							if ptrTemp, ok3 := store.Ptr.(*ir.TempValue); ok3 {
+							if ptrTemp, ok3 := store.Ptr.(*ir.TempValue); ok3 && allocaTemps[ptrTemp.ID] {
 								off := tempOffsets[ptrTemp.ID]
 								conflict := false
 								for _, op := range inst.Operands() {
@@ -3374,6 +3385,7 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 		fnLabel:           fnLabel,
 		paramOffsets:      paramOffsets,
 		tempOffsets:       tempOffsets,
+		allocaTemps:       allocaTemps,
 		aliasedOffsets:    aliasedOffsets,
 		regAlloc:          regAlloc,
 		savedCalleeRegs:   savedCalleeRegs,
@@ -3594,7 +3606,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		b.emitStoreTempFromRAX(layout, i.Dest)
 
 	case *ir.StoreInst:
-		if temp, ok := i.Ptr.(*ir.TempValue); ok {
+		if temp, ok := i.Ptr.(*ir.TempValue); ok && layout.allocaTemps[temp.ID] {
 			dstOff := layout.tempOffsets[temp.ID]
 			if vTemp, ok2 := i.Val.(*ir.TempValue); ok2 {
 				if layout.tempOffsets[vTemp.ID] == dstOff {
@@ -3603,16 +3615,26 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			}
 			b.emitLoadValToRAX(layout, i.Val)
 			b.emitStoreRAXToRBP(dstOff)
+		} else {
+			b.emitLoadValToRCX(layout, i.Ptr)
+			b.emitLoadValToRAX(layout, i.Val)
+			b.emitBytes(0x48, 0x89, 0x01) // mov [rcx], rax
+			b.invalidateRegCache()
 		}
 
 	case *ir.LoadInst:
-		if temp, ok := i.Ptr.(*ir.TempValue); ok {
+		if temp, ok := i.Ptr.(*ir.TempValue); ok && layout.allocaTemps[temp.ID] {
 			srcOff := layout.tempOffsets[temp.ID]
 			dstOff := layout.tempOffsets[i.Dest.ID]
 			if srcOff != dstOff {
 				b.emitLoadRAXFromRBP(srcOff)
 				b.emitStoreTempFromRAX(layout, i.Dest)
 			}
+		} else {
+			b.emitLoadValToRCX(layout, i.Ptr)
+			b.emitBytes(0x48, 0x8B, 0x01) // mov rax, [rcx]
+			b.emitStoreTempFromRAX(layout, i.Dest)
+			b.cachedRAXVal = i.Dest
 		}
 
 	case *ir.GlobalLoadInst:
@@ -4493,8 +4515,95 @@ func (b *MachineCodeBuilder) registerDynamicImport(dll, symbol string) string {
 	return key
 }
 
+func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
+	// joss_memory_arena_used_raw() -> rax = used bytes in active arena chunk
+	b.defineLabel("joss_memory_arena_used_raw")
+	b.emitMovRAXData(dataOffArenaEnd)
+	b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
+	zeroLbl := fmt.Sprintf("mem_arena_zero_%p", b)
+	b.emitJeLabel(zeroLbl)
+	b.emitMovRCXData(dataOffArenaCur)
+	b.emitBytes(0x48, 0x29, 0xC8) // sub rax, rcx (remaining)
+	b.emitBytes(0x48, 0xB9)       // mov rcx, 0x400000 (4 MiB chunk)
+	b.emitU64(4 * 1024 * 1024)
+	b.emitBytes(0x48, 0x29, 0xC1) // sub rcx, rax (used)
+	b.emitBytes(0x48, 0x89, 0xC8) // mov rax, rcx
+	b.emitBytes(0xC3)
+	b.defineLabel(zeroLbl)
+	b.emitBytes(0x31, 0xC0, 0xC3) // xor eax, eax; ret
+
+	// joss_memory_rss_raw() -> rax = 4MB base + arena used
+	b.defineLabel("joss_memory_rss_raw")
+	b.emitCallLabel("joss_memory_arena_used_raw")
+	b.emitBytes(0x48, 0x05) // add rax, 4*1024*1024
+	b.emitU32(4 * 1024 * 1024)
+	b.emitBytes(0xC3)
+
+	// joss_memory_gc_stat_raw(idx) / joss_memory_gc_collect_raw() / joss_req_arena_pause() -> 0
+	b.defineLabel("joss_memory_gc_stat_raw")
+	b.defineLabel("joss_memory_gc_collect_raw")
+	b.defineLabel("joss_req_arena_pause")
+	b.defineLabel("joss_owned_scope_end")
+	b.defineLabel("joss_owned_scope_destroy")
+	b.defineLabel("joss_req_arena_resume")
+	b.emitBytes(0x31, 0xC0, 0xC3)
+
+	// joss_memory_trim_raw() / joss_owned_scope_begin() -> 1
+	b.defineLabel("joss_memory_trim_raw")
+	b.defineLabel("joss_owned_scope_begin")
+	b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3)
+
+	// joss_memory_size_of_raw(val) -> 8
+	b.defineLabel("joss_memory_size_of_raw")
+	b.emitBytes(0xB8, 0x08, 0x00, 0x00, 0x00, 0xC3)
+}
+
 func (b *MachineCodeBuilder) emitExternCall(layout *fnFrameLayout, i *ir.ExternCallInst) {
 	b.invalidateRegCache()
+	_, isLocalLabel := b.labels[i.Symbol]
+	if i.LibraryPath == "" && isLocalLabel {
+		// Internal native runtime helper (e.g. joss_memory_*_raw, joss_owned_scope_*).
+		if b.target.OS == "windows" {
+			b.emitBytes(0x48, 0x83, 0xEC, 0x20) // sub rsp, 32
+			if len(i.Args) >= 4 {
+				b.emitLoadValToRAX(layout, i.Args[3])
+				b.emitBytes(0x49, 0x89, 0xC1) // mov r9, rax
+			}
+			if len(i.Args) >= 3 {
+				b.emitLoadValToR8(layout, i.Args[2])
+			}
+			if len(i.Args) >= 2 {
+				b.emitLoadValToRDX(layout, i.Args[1])
+			}
+			if len(i.Args) >= 1 {
+				b.emitLoadValToRCX(layout, i.Args[0])
+			}
+			b.emitCallLabel(i.Symbol)
+			b.emitBytes(0x48, 0x83, 0xC4, 0x20) // add rsp, 32
+		} else {
+			if len(i.Args) >= 4 {
+				b.emitLoadValToRCX(layout, i.Args[3])
+			}
+			if len(i.Args) >= 3 {
+				b.emitLoadValToRDX(layout, i.Args[2])
+			}
+			if len(i.Args) >= 2 {
+				b.emitLoadValToRAX(layout, i.Args[1])
+				b.emitBytes(0x48, 0x89, 0xC6) // mov rsi, rax
+			}
+			if len(i.Args) >= 1 {
+				b.emitLoadValToRAX(layout, i.Args[0])
+				b.emitBytes(0x48, 0x89, 0xC7) // mov rdi, rax
+			}
+			b.emitCallLabel(i.Symbol)
+		}
+		b.invalidateRegCache()
+		if i.Dest != nil {
+			b.emitStoreTempFromRAX(layout, i.Dest)
+			b.cachedRAXVal = i.Dest
+		}
+		return
+	}
 	if b.target.OS == "windows" {
 		dll := normalizeWindowsDLL(i.LibraryPath)
 		key := b.registerDynamicImport(dll, i.Symbol)

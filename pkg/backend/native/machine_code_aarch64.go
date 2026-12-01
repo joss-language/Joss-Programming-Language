@@ -284,6 +284,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 
 	// joss_print_string(x0 = strPtr)
 	b.defineLabel("joss_print_string")
+	b.defineLabel("fn_Console_error")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".print_str_null")
 	b.emitProlog(32)
@@ -494,9 +495,15 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX4, 0x8192A3B4)
 	b.emitCmp(regX3, regX4)
 	b.emitBranchCond(condNE, ".truthy_check_cstr")
+	b.emitInst(0x92407C42) // and x2, x2, #0xFFFFFFFF (extract 32-bit tag)
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condEQ, ".truthy_false") // tag == 0 -> JOSS_TAG_NULL
 	b.emitLdr(regX0, regX0, 8)
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".truthy_false")
+	b.emitLoadImm64(regX4, 4) // JOSS_TAG_STRING
+	b.emitCmp(regX2, regX4)
+	b.emitBranchCond(condNE, ".truthy_true")
 	b.emitLoadImm64(regX1, 0x400000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".truthy_true")
@@ -641,6 +648,8 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	}
 	b.emitSyscall()
 	b.emitEpilog(32)
+
+	b.emitNativeMemoryHelpers()
 
 	// joss_to_string / fn_to_string / fn_strval (x0 = val)
 	b.defineLabel("joss_to_string")
@@ -1830,6 +1839,7 @@ func (b *ARM64Builder) emitNativeFileBytes() {
 type arm64FrameLayout struct {
 	frameSize         int32
 	tempOffsets       map[int]int32
+	allocaTemps       map[int]bool
 	paramOffsets      map[string]int32
 	regAlloc          *RegAllocResult
 	savedCalleeRegs   []int
@@ -1840,6 +1850,7 @@ type arm64FrameLayout struct {
 func (b *ARM64Builder) computeFrameLayout(fn *ir.Function) *arm64FrameLayout {
 	layout := &arm64FrameLayout{
 		tempOffsets:       make(map[int]int32),
+		allocaTemps:       make(map[int]bool),
 		paramOffsets:      make(map[string]int32),
 		calleeSaveOffsets: make(map[int]int32),
 	}
@@ -1857,6 +1868,7 @@ func (b *ARM64Builder) computeFrameLayout(fn *ir.Function) *arm64FrameLayout {
 				case *ir.AllocaInst:
 					if ii.Dest != nil {
 						excludedTemps[ii.Dest.ID] = true
+						layout.allocaTemps[ii.Dest.ID] = true
 					}
 				case *ir.LoadInst:
 					if pt, ok := ii.Ptr.(*ir.TempValue); ok {
@@ -2109,18 +2121,25 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		b.emitStr(regX0, regX29, uint32(disp))
 
 	case *ir.StoreInst:
-		if temp, ok := i.Ptr.(*ir.TempValue); ok {
+		if temp, ok := i.Ptr.(*ir.TempValue); ok && layout.allocaTemps[temp.ID] {
 			dstOff := layout.tempOffsets[temp.ID]
 			b.emitLoadValToReg(layout, regX0, i.Val)
 			b.emitStr(regX0, regX29, uint32(dstOff))
+		} else {
+			b.emitLoadValToReg(layout, regX1, i.Ptr)
+			b.emitLoadValToReg(layout, regX0, i.Val)
+			b.emitStr(regX0, regX1, 0)
 		}
 
 	case *ir.LoadInst:
-		if temp, ok := i.Ptr.(*ir.TempValue); ok {
+		if temp, ok := i.Ptr.(*ir.TempValue); ok && layout.allocaTemps[temp.ID] {
 			srcOff := layout.tempOffsets[temp.ID]
-			dstOff := layout.tempOffsets[i.Dest.ID]
 			b.emitLdr(regX0, regX29, uint32(srcOff))
-			b.emitStr(regX0, regX29, uint32(dstOff))
+			b.emitStoreTempReg(layout, regX0, i.Dest)
+		} else {
+			b.emitLoadValToReg(layout, regX1, i.Ptr)
+			b.emitLdr(regX0, regX1, 0)
+			b.emitStoreTempReg(layout, regX0, i.Dest)
 		}
 
 	case *ir.GlobalLoadInst:
@@ -2862,6 +2881,49 @@ func (b *ARM64Builder) registerDynamicImport(dll, symbol string) string {
 	return key
 }
 
+func (b *ARM64Builder) emitNativeMemoryHelpers() {
+	b.defineLabel("joss_memory_arena_used_raw")
+	b.emitLoadDataAddr(regX1, dataOffArenaEnd)
+	b.emitLdr(regX0, regX1, 0)
+	b.emitCmp(regX0, regXZR)
+	zeroLbl := fmt.Sprintf("arm_mem_arena_zero_%p", b)
+	b.emitBranchCond(condEQ, zeroLbl)
+	b.emitLoadDataAddr(regX2, dataOffArenaCur)
+	b.emitLdr(regX2, regX2, 0)
+	b.emitSub(regX0, regX0, regX2) // remaining
+	b.emitLoadImm64(regX3, 4*1024*1024)
+	b.emitSub(regX0, regX3, regX0) // used
+	b.emitRet(regX30)
+	b.defineLabel(zeroLbl)
+	b.emitLoadImm64(regX0, 0)
+	b.emitRet(regX30)
+
+	b.defineLabel("joss_memory_rss_raw")
+	b.emitProlog(16)
+	b.emitCall("joss_memory_arena_used_raw")
+	b.emitLoadImm64(regX1, 4*1024*1024)
+	b.emitAdd(regX0, regX0, regX1)
+	b.emitEpilog(16)
+
+	b.defineLabel("joss_memory_gc_stat_raw")
+	b.defineLabel("joss_memory_gc_collect_raw")
+	b.defineLabel("joss_req_arena_pause")
+	b.defineLabel("joss_owned_scope_end")
+	b.defineLabel("joss_owned_scope_destroy")
+	b.defineLabel("joss_req_arena_resume")
+	b.emitLoadImm64(regX0, 0)
+	b.emitRet(regX30)
+
+	b.defineLabel("joss_memory_trim_raw")
+	b.defineLabel("joss_owned_scope_begin")
+	b.emitLoadImm64(regX0, 1)
+	b.emitRet(regX30)
+
+	b.defineLabel("joss_memory_size_of_raw")
+	b.emitLoadImm64(regX0, 8)
+	b.emitRet(regX30)
+}
+
 func (b *ARM64Builder) emitExternCall(layout *arm64FrameLayout, i *ir.ExternCallInst) {
 	maxRegArgs := len(i.Args)
 	if maxRegArgs > 8 {
@@ -2869,6 +2931,14 @@ func (b *ARM64Builder) emitExternCall(layout *arm64FrameLayout, i *ir.ExternCall
 	}
 	for idx := maxRegArgs - 1; idx >= 0; idx-- {
 		b.emitLoadValToReg(layout, uint32(idx), i.Args[idx])
+	}
+
+	if _, isLocal := b.labels[i.Symbol]; isLocal && i.LibraryPath == "" {
+		b.emitCall(i.Symbol)
+		if i.Dest != nil {
+			b.emitStoreTempReg(layout, regX0, i.Dest)
+		}
+		return
 	}
 
 	if b.target.OS == "windows" {
