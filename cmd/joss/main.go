@@ -659,14 +659,32 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 		fmt.Printf("Error de compilación nativa AOT: %v\n", err)
 		return "", fmt.Errorf("error preparando IR: %w", err)
 	}
-	bKind := native.BackendNative
-	if strings.ToLower(backendName) == "llvm" {
+	bKind := native.BackendAuto
+	switch strings.ToLower(backendName) {
+	case "native":
+		bKind = native.BackendNative
+	case "llvm":
 		bKind = native.BackendLLVM
+	case "standalone":
+		bKind = native.BackendStandalone
+	default:
+		bKind = native.BackendAuto
+	}
+
+	if bKind == native.BackendLLVM {
 		ensureNativeToolchainReady()
 	}
 	if err := native.ValidateAOTCapabilitiesForBackend(irProg, target, bKind); err != nil {
-		fmt.Printf("Error de capacidades AOT: %v\n", err)
-		return "", fmt.Errorf("capacidades AOT no disponibles: %w", err)
+		if bKind == native.BackendAuto && ensureNativeToolchainReady() {
+			if llvmErr := native.ValidateAOTCapabilitiesForBackend(irProg, target, native.BackendLLVM); llvmErr == nil {
+				bKind = native.BackendLLVM
+				err = nil
+			}
+		}
+		if err != nil {
+			fmt.Printf("Error de capacidades AOT: %v\n", err)
+			return "", fmt.Errorf("capacidades AOT no disponibles: %w", err)
+		}
 	}
 	if _, err := os.Stat("assets/css"); err == nil {
 		core.CompileStyles()
