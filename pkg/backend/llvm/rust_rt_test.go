@@ -27,6 +27,7 @@ func TestEnsureRustRuntime_ZeroInstallAutoDownloadAndCache(t *testing.T) {
 	t.Setenv("USERPROFILE", tmpHome)
 	t.Setenv("JOSS_DISABLE_RUST_RT", "")
 	t.Setenv("JOSS_NO_AUTO_TOOLCHAIN", "")
+	t.Setenv("JOSS_RUST_RT_LIB", "")
 	t.Setenv("JOSS_RUST_RT_BASE_URL", srv.URL)
 
 	emptyRtDir := filepath.Join(t.TempDir(), "native")

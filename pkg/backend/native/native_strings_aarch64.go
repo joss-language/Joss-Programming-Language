@@ -128,7 +128,10 @@ func (b *ARM64Builder) emitNativeStrposARM64() {
 	b.emitCall("joss_box_value")
 	b.emitBranch(".arm64_strpos_done")
 	b.defineLabel(".arm64_strpos_missing")
-	b.emitLoadImm64(regX0, 0) // false is represented as zero in native IR
+	// Box false as JOSS_TAG_BOOL(3) so strict !== false comparisons match C11/interpreter semantics
+	b.emitLoadImm64(regX1, 0)
+	b.emitLoadImm64(regX0, 3)
+	b.emitCall("joss_box_value")
 	b.defineLabel(".arm64_strpos_done")
 	for i, reg := range []uint32{regX19, regX20, regX21, regX22, regX23} {
 		b.emitLdr(reg, regX29, uint32(16+i*8))

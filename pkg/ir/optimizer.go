@@ -1257,6 +1257,7 @@ func EliminateDeadFunctions(prog *Program) {
 				case *CallHostServiceInst:
 					enqueue(i.ClassName + "_" + i.MethodName)
 					enqueue("__joss_host_" + i.ClassName + "_" + i.MethodName)
+					enqueue("__joss_native_" + i.ClassName + "_" + i.MethodName)
 					if i.ClassName == "View" && i.MethodName == "render" {
 						enqueue("view")
 					}

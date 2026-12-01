@@ -70,9 +70,15 @@ func (l *Lowerer) lowerJossHostServiceCalls() {
 				case *CallHostServiceInst:
 					classMethod = call.ClassName + "_" + call.MethodName
 					owner = l.prog.Functions["__joss_host_"+classMethod]
+					if owner == nil {
+						owner = l.prog.Functions["__joss_native_"+classMethod]
+					}
 					ownerCall = *call
-					if call.ClassName == "Request" {
-						// The Joss facade reads the same request context directly.
+					if call.ClassName == "Request" || (call.ClassName == "Window" && call.MethodName == "open") {
+						// Static facade calls do not pass a receiver object.
+						ownerCall.Recv = nil
+					}
+					if ownerCall.Recv != nil && len(ownerCall.Args) > 0 && ownerCall.Args[0] == ownerCall.Recv {
 						ownerCall.Recv = nil
 					}
 				}

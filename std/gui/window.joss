@@ -1,49 +1,330 @@
 // Canonical autocompiled Joss-first GUI Window controller (`std/gui/window.joss`).
-// Maintains window state, geometry, theme, visibility, and JS bindings in pure Joss
-// so desktop apps compile directly from Joss -> Joss without C11 wrapper bloat.
+// Maintains window state, geometry, theme, visibility, IPC bindings, and event handlers
+// in pure Joss, delegating native OS window operations to the Rust GUI bridge (`joss_rs_gui_*`).
+extern "C" library "" {
+public func joss_rs_gui_open(string $title, int $width, int $height): int
+public func joss_rs_gui_set_title(int $handle, string $title): int
+public func joss_rs_gui_set_size(int $handle, int $width, int $height): int
+public func joss_rs_gui_navigate(int $handle, string $url): int
+public func joss_rs_gui_set_html(int $handle, string $html): int
+public func joss_rs_gui_eval(int $handle, string $script): int
+public func joss_rs_gui_run(int $handle): int
+public func joss_rs_gui_close(int $handle): int
+}
+
 public class __JossGuiRegistry {
     public static int $nextId = 1
     public static map $windows = {
 }
 }
 
-public func __joss_gui_Window_create(string $title, int $width = 1024, int $height = 720): int {
-    int $id = __JossGuiRegistry::$nextId
-    __JossGuiRegistry::$nextId = $id + 1
-    string $safeTitle = trim($title)
-    (strlen($safeTitle) == 0) ? {
-        $safeTitle = "Joss App"
-    }
-    int $w = ($width > 0) ? $width : 1024
-    int $h = ($height > 0) ? $height : 720
-    map $state = {
-    "id" : $id,
-    "title": $safeTitle,
-    "width": $w,
-    "height": $h,
-    "minWidth": 320,
-    "minHeight": 240,
-    "resizable": true,
-    "frameless": false,
-    "alwaysOnTop": false,
-    "visible": true,
-    "theme": "system",
-    "url": "",
-    "html": ""
-}
-string $key = strval($id)
-__JossGuiRegistry::$windows [$key] = $state
-return $id
+private func __joss_gui_is_headless(): bool {
+    string $hl = env("JOSS_GUI_HEADLESS", "")
+    return $hl == "1" || $hl == "true"
 }
 
-public func __joss_gui_Window_setTitle(int $id, string $title): bool {
+public func __joss_native_Window_open(string $title = "Joss Application", int $width = 1024, int $height = 768): map {
+    string $safeTitle = (strlen($title) > 0) ? $title : "Joss Application"
+    int $w = ($width > 0) ? $width : 1024
+    int $h = ($height > 0) ? $height : 768
+    int $handle = 0
+    (!__joss_gui_is_headless()) ? {
+        $handle = joss_rs_gui_open($safeTitle, $w, $h)
+    }
+    map $bindings = {
+}
+map $handlers = {
+}
+map $state = {
+"handle" : $handle,
+"title": $safeTitle,
+"width": $w,
+"height": $h,
+"minWidth": 0,
+"minHeight": 0,
+"resizable": true,
+"frameless": false,
+"alwaysOnTop": false,
+"maximized": false,
+"minimized": false,
+"visible": true,
+"theme": "system",
+"url": "",
+"html": "",
+"bindings": $bindings,
+"handlers": $handlers
+}
+return $state
+}
+
+public func __joss_native_Window_setTitle(mixed $win, string $title): void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    $state ["title"] = $title
+    int $handle = intval($state ["handle"] ?? 0)
+    ($handle > 0) ? {
+        joss_rs_gui_set_title($handle, $title)
+    }
+}
+
+public func __joss_native_Window_setSize(mixed $win, int $width, int $height) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    ($width > 0) ? {
+        $state ["width"] = $width
+    }
+    ($height > 0) ? {
+        $state ["height"] = $height
+    }
+    int $handle = intval($state ["handle"] ?? 0)
+    ($handle > 0) ? {
+        joss_rs_gui_set_size($handle, intval($state ["width"]), intval($state ["height"]))
+    }
+}
+
+public func __joss_native_Window_setMinSize(mixed $win, int $width, int $height) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    $state ["minWidth"] = $width
+    $state ["minHeight"] = $height
+}
+
+public func __joss_native_Window_setResizable(mixed $win, bool $resizable) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    $state ["resizable"] = $resizable
+}
+
+public func __joss_native_Window_setFrameless(mixed $win, bool $frameless) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    $state ["frameless"] = $frameless
+}
+
+public func __joss_native_Window_setAlwaysOnTop(mixed $win, bool $alwaysOnTop) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    $state ["alwaysOnTop"] = $alwaysOnTop
+}
+
+public func __joss_native_Window_setTheme(mixed $win, string $theme) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    $state ["theme"] = $theme
+}
+
+public func __joss_native_Window_navigate(mixed $win, string $url) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    $state ["url"] = $url
+    int $handle = intval($state ["handle"] ?? 0)
+    ($handle > 0) ? {
+        joss_rs_gui_navigate($handle, $url)
+    }
+}
+
+public func __joss_native_Window_setHtml(mixed $win, string $html) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    $state ["html"] = $html
+    int $handle = intval($state ["handle"] ?? 0)
+    ($handle > 0) ? {
+        joss_rs_gui_set_html($handle, $html)
+    }
+}
+
+public func __joss_native_Window_eval(mixed $win, string $script) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    int $handle = intval($state ["handle"] ?? 0)
+    ($handle > 0) ? {
+        joss_rs_gui_eval($handle, $script)
+    }
+}
+
+public func __joss_native_Window_bind(mixed $win, string $name, mixed $handler) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    map $bindings = $state ["bindings"]
+    $bindings [$name] = $handler
+}
+
+public func __joss_native_Window_dispatch(mixed $win, string $name, string $payload = "") : string {
+    ($win == null) ? {
+        return ""
+    }
+    map $state = $win
+    map $bindings = $state ["bindings"]
+    (!isset($bindings [$name])) ? {
+        return ""
+    }
+    mixed $handler = $bindings [$name]
+    ($handler == null) ? {
+        return ""
+    }
+    mixed $res = $handler($payload)
+    ($res == null) ? {
+        return ""
+    }
+    return strval($res)
+}
+
+public func __joss_native_Window_maximize(mixed $win) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    $state ["maximized"] = true
+    $state ["minimized"] = false
+}
+
+public func __joss_native_Window_minimize(mixed $win) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    $state ["minimized"] = true
+    $state ["maximized"] = false
+}
+
+public func __joss_native_Window_show(mixed $win) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    $state ["visible"] = true
+}
+
+public func __joss_native_Window_hide(mixed $win) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    $state ["visible"] = false
+}
+
+public func __joss_native_Window_close(mixed $win) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    $state ["visible"] = false
+    int $handle = intval($state ["handle"] ?? 0)
+    ($handle > 0) ? {
+        joss_rs_gui_close($handle)
+        $state ["handle"] = 0
+    }
+    map $handlers = $state ["handlers"]
+    (isset($handlers ["close"])) ? {
+        mixed $cb = $handlers ["close"]
+        ($cb != null) ? {
+            $cb()
+        }
+    }
+}
+
+public func __joss_native_Window_run(mixed $win) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    int $handle = intval($state ["handle"] ?? 0)
+    ($handle > 0) ? {
+        joss_rs_gui_run($handle)
+    }
+}
+
+public func __joss_native_Window_pollEvents(mixed $win) : bool {
+    return false
+}
+
+public func __joss_native_Window_render(mixed $win, mixed $view = null) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    ($view != null) ? {
+        $state ["html"] = strval($view)
+    }
+}
+
+public func __joss_native_Window_on(mixed $win, string $event, mixed $handler) : void {
+    ($win == null) ? {
+        return
+    }
+    map $state = $win
+    map $handlers = $state ["handlers"]
+    $handlers [$event] = $handler
+}
+
+public func __joss_native_Window_getTitle(mixed $win) : string {
+    ($win == null) ? {
+        return ""
+    }
+    map $state = $win
+    return strval($state ["title"] ?? "")
+}
+
+public func __joss_native_Window_getWidth(mixed $win) : int {
+    ($win == null) ? {
+        return 0
+    }
+    map $state = $win
+    return intval($state ["width"] ?? 0)
+}
+
+public func __joss_native_Window_getHeight(mixed $win) : int {
+    ($win == null) ? {
+        return 0
+    }
+    map $state = $win
+    return intval($state ["height"] ?? 0)
+}
+
+public func __joss_native_Window_isVisible(mixed $win) : bool {
+    ($win == null) ? {
+        return false
+    }
+    map $state = $win
+    return($state ["visible"] ?? false) == true
+}
+
+public func __joss_gui_Window_create(string $title, int $width = 1024, int $height = 720) : int {
+    int $id = __JossGuiRegistry::$nextId
+    __JossGuiRegistry::$nextId = $id + 1
+    string $key = strval($id)
+    __JossGuiRegistry::$windows [$key] = __joss_native_Window_open($title, $width, $height)
+    return $id
+}
+
+public func __joss_gui_Window_setTitle(int $id, string $title) : bool {
     string $key = strval($id)
     (!isset(__JossGuiRegistry::$windows [$key])) ? {
         return false
     }
-    map $state = __JossGuiRegistry::$windows [$key]
-    $state ["title"] = $title
-    __JossGuiRegistry::$windows [$key] = $state
+    __joss_native_Window_setTitle(__JossGuiRegistry::$windows [$key], $title)
     return true
 }
 
@@ -52,8 +333,7 @@ public func __joss_gui_Window_getTitle(int $id) : string {
     (!isset(__JossGuiRegistry::$windows [$key])) ? {
         return ""
     }
-    map $state = __JossGuiRegistry::$windows [$key]
-    return strval($state ["title"])
+    return __joss_native_Window_getTitle(__JossGuiRegistry::$windows [$key])
 }
 
 public func __joss_gui_Window_setSize(int $id, int $width, int $height) : bool {
@@ -61,14 +341,7 @@ public func __joss_gui_Window_setSize(int $id, int $width, int $height) : bool {
     (!isset(__JossGuiRegistry::$windows [$key])) ? {
         return false
     }
-    map $state = __JossGuiRegistry::$windows [$key]
-    ($width > 0) ? {
-        $state ["width"] = $width
-    }
-    ($height > 0) ? {
-        $state ["height"] = $height
-    }
-    __JossGuiRegistry::$windows [$key] = $state
+    __joss_native_Window_setSize(__JossGuiRegistry::$windows [$key], $width, $height)
     return true
 }
 
@@ -77,9 +350,7 @@ public func __joss_gui_Window_setTheme(int $id, string $theme) : bool {
     (!isset(__JossGuiRegistry::$windows [$key])) ? {
         return false
     }
-    map $state = __JossGuiRegistry::$windows [$key]
-    $state ["theme"] = $theme
-    __JossGuiRegistry::$windows [$key] = $state
+    __joss_native_Window_setTheme(__JossGuiRegistry::$windows [$key], $theme)
     return true
 }
 
@@ -88,9 +359,7 @@ public func __joss_gui_Window_navigate(int $id, string $url) : bool {
     (!isset(__JossGuiRegistry::$windows [$key])) ? {
         return false
     }
-    map $state = __JossGuiRegistry::$windows [$key]
-    $state ["url"] = $url
-    __JossGuiRegistry::$windows [$key] = $state
+    __joss_native_Window_navigate(__JossGuiRegistry::$windows [$key], $url)
     return true
 }
 
@@ -99,9 +368,7 @@ public func __joss_gui_Window_setHtml(int $id, string $html) : bool {
     (!isset(__JossGuiRegistry::$windows [$key])) ? {
         return false
     }
-    map $state = __JossGuiRegistry::$windows [$key]
-    $state ["html"] = $html
-    __JossGuiRegistry::$windows [$key] = $state
+    __joss_native_Window_setHtml(__JossGuiRegistry::$windows [$key], $html)
     return true
 }
 
@@ -110,8 +377,6 @@ public func __joss_gui_Window_close(int $id) : bool {
     (!isset(__JossGuiRegistry::$windows [$key])) ? {
         return false
     }
-    map $state = __JossGuiRegistry::$windows [$key]
-    $state ["visible"] = false
-    __JossGuiRegistry::$windows [$key] = $state
+    __joss_native_Window_close(__JossGuiRegistry::$windows [$key])
     return true
 }

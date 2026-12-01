@@ -640,6 +640,9 @@ func (ctx *reachabilityContext) inspectCall(call *parser.CallExpression) {
 				if _, exists := ctx.funcDeclMap["__joss_host_"+className+"_"+methodName]; exists {
 					ctx.markFunctionLive("__joss_host_" + className + "_" + methodName)
 				}
+				if _, exists := ctx.funcDeclMap["__joss_native_"+className+"_"+methodName]; exists {
+					ctx.markFunctionLive("__joss_native_" + className + "_" + methodName)
+				}
 				return
 			}
 		} else if member.Token.Literal == "->" {
@@ -681,10 +684,12 @@ func (ctx *reachabilityContext) inspectCall(call *parser.CallExpression) {
 					// Joss owner. Retain that owner when a live instance call uses it,
 					// even though the native class has no source ClassStatement.
 					if _, hasSourceClass := ctx.classDeclMap[cName]; !hasSourceClass {
-						ownerName := "__joss_host_" + cName + "_" + methodName
-						if _, exists := ctx.funcDeclMap[ownerName]; exists {
-							ctx.markFunctionLive(ownerName)
-							ctx.graph.detectNativeCapability(cName, methodName)
+						for _, prefix := range []string{"__joss_host_", "__joss_native_"} {
+							ownerName := prefix + cName + "_" + methodName
+							if _, exists := ctx.funcDeclMap[ownerName]; exists {
+								ctx.markFunctionLive(ownerName)
+								ctx.graph.detectNativeCapability(cName, methodName)
+							}
 						}
 					}
 				}

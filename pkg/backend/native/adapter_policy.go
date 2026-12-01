@@ -37,7 +37,7 @@ func hasJossHostServiceImplementation(program *ir.Program, className, methodName
 	if programHasJossHostService(program, className, methodName) {
 		return true
 	}
-	if program != nil && program.Functions["__joss_host_"+className+"_"+methodName] != nil {
+	if program != nil && (program.Functions["__joss_host_"+className+"_"+methodName] != nil || program.Functions["__joss_native_"+className+"_"+methodName] != nil) {
 		return true
 	}
 	// Legacy Server::start delegates to the canonical Pure Joss HTTP server.
@@ -49,6 +49,10 @@ func jossHostServiceFunctionName(program *ir.Program, className, methodName stri
 		owner := "__joss_host_" + className + "_" + methodName
 		if program.Functions[owner] != nil {
 			return owner
+		}
+		nativeOwner := "__joss_native_" + className + "_" + methodName
+		if program.Functions[nativeOwner] != nil {
+			return nativeOwner
 		}
 	}
 	return className + "_" + methodName

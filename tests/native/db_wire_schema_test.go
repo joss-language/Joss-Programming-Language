@@ -650,6 +650,7 @@ public class Main {
 			"DB_USERNAME=pguser",
 			"DB_PASSWORD=pgpass123",
 			"DB_DATABASE=appdb",
+			"DB_SSLMODE=disable",
 		)
 		outBytes, err := cmd.CombinedOutput()
 		if err != nil {

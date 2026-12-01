@@ -453,7 +453,7 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 					if i.ClassName == "Plugin" && (i.MethodName == "call" || i.MethodName == "stream" || i.MethodName == "load") {
 						hasPluginUsage = true
 					}
-					for _, mName := range []string{i.ClassName + "_" + i.MethodName, "__joss_host_" + i.ClassName + "_" + i.MethodName} {
+					for _, mName := range []string{i.ClassName + "_" + i.MethodName, "__joss_host_" + i.ClassName + "_" + i.MethodName, "__joss_native_" + i.ClassName + "_" + i.MethodName} {
 						enqueue(mName)
 					}
 					if i.ClassName == "View" && i.MethodName == "render" {

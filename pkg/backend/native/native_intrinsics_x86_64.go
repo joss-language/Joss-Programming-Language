@@ -1573,7 +1573,9 @@ func (b *MachineCodeBuilder) emitNativeStrpos() {
 	b.emitCallLabel("joss_box_value")
 	b.emitJmpLabel(".strpos_done")
 	b.defineLabel(".strpos_missing")
-	b.emitBytes(0x31, 0xC0) // false => 0
+	b.emitBytes(0x31, 0xD2)                   // xor edx, edx (false = 0)
+	b.emitBytes(0xB9, 0x03, 0x00, 0x00, 0x00) // mov ecx, 3 (JOSS_TAG_BOOL)
+	b.emitCallLabel("joss_box_value")
 	b.defineLabel(".strpos_done")
 	b.emitBytes(0x48, 0x83, 0xC4, 0x20)
 	b.emitBytes(0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0xC3)

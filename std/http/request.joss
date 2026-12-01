@@ -24,29 +24,20 @@ public class HttpRequestParser {
     string $head = substr($raw, 0, $headerEndIndex)
     string $body = substr($raw, $headerEndIndex + 4)
     $request ["_body"] = $body
-
-    mixed $firstLineEnd = strpos($head, "\r\n")
-    string $firstLine = ""
-    string $headerLines = ""
-    ($firstLineEnd !== false) ? {
-        int $flEnd = intval($firstLineEnd)
-        $firstLine = substr($head, 0, $flEnd)
-        $headerLines = substr($head, $flEnd + 2)
-    } : {
-        $firstLine = $head
+    var $lines = explode("\r\n", $head)
+    guard (count($lines) > 0) : {
+        $request ["_error"] = "missing_request_line"
+        return $request
     }
 
-    mixed $sp1 = strpos($firstLine, " ")
-    guard ($sp1 !== false) : {
+    var $parts = explode(" ", trim($lines [0]))
+    guard (count($parts) >= 2) : {
         $request ["_error"] = "malformed_request_line"
         return $request
     }
-    int $sp1Idx = intval($sp1)
-    $request ["_method"] = strtoupper(trim(substr($firstLine, 0, $sp1Idx)))
-    string $restLine = trim(substr($firstLine, $sp1Idx + 1))
-    mixed $sp2 = strpos($restLine, " ")
-    string $target = ($sp2 !== false) ? substr($restLine, 0, intval($sp2)) : $restLine
 
+    $request ["_method"] = strtoupper(trim($parts [0]))
+    string $target = trim($parts [1])
     mixed $queryStart = strpos($target, "?")
     ($queryStart !== false) ? {
         int $queryStartIndex = intval($queryStart)
@@ -61,49 +52,38 @@ public class HttpRequestParser {
 
 var $cookies = {
 }
-
-string $remHeaders = $headerLines
-while (strlen($remHeaders) > 0) {
-    mixed $nextNl = strpos($remHeaders, "\r\n")
-    string $line = ""
-    ($nextNl !== false) ? {
-        int $nlIdx = intval($nextNl)
-        $line = trim(substr($remHeaders, 0, $nlIdx))
-        $remHeaders = substr($remHeaders, $nlIdx + 2)
-    } : {
-        $line = trim($remHeaders)
-        $remHeaders = ""
-    }
-    ($line != "") ? {
-        mixed $colon = strpos($line, ":")
-        ($colon !== false && intval($colon) > 0) ? {
-            int $colonIndex = intval($colon)
-            string $name = strtolower(trim(substr($line, 0, $colonIndex)))
-            string $value = trim(substr($line, $colonIndex + 1))
-            $headers [$name] = $value
-            ($name == "host") ? {
-                $request ["_host"] = $value
-            }
-            ($name == "x-forwarded-proto") ? {
-                $request ["_scheme"] = strtolower($value)
-            }
-            ($name == "referer") ? {
-                $request ["_referer"] = $value
-            }
-            ($name == "cookie") ? {
-                var $cookiePairs = explode(";", $value)
-                foreach ($cookiePairs as $cookiePair) {
-                    mixed $equals = strpos($cookiePair, "=")
-                    ($equals !== false && intval($equals) > 0) ? {
-                        int $equalsIndex = intval($equals)
-                        string $cookieName = trim(substr($cookiePair, 0, $equalsIndex))
-                        string $cookieValue = trim(substr($cookiePair, $equalsIndex + 1))
-                        $cookies [$cookieName] = $cookieValue
-                    }
+int $lineIndex = 1
+while ($lineIndex < count($lines)) {
+    string $line = trim($lines [$lineIndex])
+    mixed $colon = strpos($line, ":")
+    ($colon !== false && intval($colon) > 0) ? {
+        int $colonIndex = intval($colon)
+        string $name = strtolower(trim(substr($line, 0, $colonIndex)))
+        string $value = trim(substr($line, $colonIndex + 1))
+        $headers [$name] = $value
+        ($name == "host") ? {
+            $request ["_host"] = $value
+        }
+        ($name == "x-forwarded-proto") ? {
+            $request ["_scheme"] = strtolower($value)
+        }
+        ($name == "referer") ? {
+            $request ["_referer"] = $value
+        }
+        ($name == "cookie") ? {
+            var $cookiePairs = explode(";", $value)
+            foreach ($cookiePairs as $cookiePair) {
+                mixed $equals = strpos($cookiePair, "=")
+                ($equals !== false && intval($equals) > 0) ? {
+                    int $equalsIndex = intval($equals)
+                    string $cookieName = trim(substr($cookiePair, 0, $equalsIndex))
+                    string $cookieValue = trim(substr($cookiePair, $equalsIndex + 1))
+                    $cookies [$cookieName] = $cookieValue
                 }
             }
         }
     }
+    $lineIndex++
 }
 
 $request ["_headers"] = $headers

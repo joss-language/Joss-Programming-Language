@@ -157,12 +157,12 @@ echo count(Request::all());
 echo count(Request::except(["email"]));`
 	var requestUnit []analyzer.SourceUnit
 	for _, unit := range std.GetStdlibUnits() {
-		if unit.Path == "<std/http/request.joss>" || unit.Path == "<std/strings/strings.joss>" {
+		if unit.Path == "<std/http/request.joss>" || unit.Path == "<std/strings/strings.joss>" || unit.Path == "<std/strings/web_builtins.joss>" {
 			requestUnit = append(requestUnit, unit)
 		}
 	}
-	if len(requestUnit) != 2 {
-		t.Fatalf("embedded HTTP request and string module count = %d, want 2", len(requestUnit))
+	if len(requestUnit) != 3 {
+		t.Fatalf("embedded HTTP request and string module count = %d, want 3", len(requestUnit))
 	}
 	interpOut, interpSuccess, interpErr := runInterpreterWithUnits(t, source, requestUnit)
 	if !interpSuccess {
@@ -300,12 +300,12 @@ echo JSONDecoder::decode("01") == null;
 echo JSONDecoder::decode("-0.5E+2") != null;`
 	var jsonUnits []analyzer.SourceUnit
 	for _, unit := range std.GetStdlibUnits() {
-		if unit.Path == "<std/json/decoder.joss>" {
+		if unit.Path == "<std/json/decoder.joss>" || unit.Path == "<std/strings/strings.joss>" || unit.Path == "<std/strings/web_builtins.joss>" {
 			jsonUnits = append(jsonUnits, unit)
 		}
 	}
-	if len(jsonUnits) != 1 {
-		t.Fatalf("JSON Standard Library decoder units = %d, want 1", len(jsonUnits))
+	if len(jsonUnits) != 3 {
+		t.Fatalf("JSON Standard Library decoder units = %d, want 3", len(jsonUnits))
 	}
 	interpOut, interpSuccess, interpErr := runInterpreter(t, source)
 	if !interpSuccess {
