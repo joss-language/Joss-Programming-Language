@@ -1906,6 +1906,18 @@ int64_t joss_bcrypt_verify_raw(const char* hash, const char* password) {
 #endif
 }
 
+#if !defined(JOSS_HAS_RUST_RT)
+int64_t joss_fast_hash(const char* s) {
+    if (!s) return 0;
+    uint32_t h = 2166136261U;
+    while (*s) {
+        h ^= (uint8_t)(*s++);
+        h *= 16777619U;
+    }
+    return (int64_t)h;
+}
+#endif
+
 int64_t joss_strlen(const char* s) {
     size_t blen = 0;
     if (joss_bytes_unwrap(s, &blen)) {
@@ -2513,138 +2525,5 @@ int64_t joss_memory_size_of_raw(int64_t val) {
         return (int64_t)(strlen((const char*)(uintptr_t)u) + 1);
     }
     return 8;
-}
-
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <unistd.h>
-#include <sys/time.h>
-#endif
-
-int64_t joss_sleep(int64_t seconds) {
-    if (seconds <= 0) return 0;
-#if defined(_WIN32)
-    Sleep((DWORD)(seconds * 1000));
-#else
-    sleep((unsigned int)seconds);
-#endif
-    return 0;
-}
-
-int64_t joss_usleep(int64_t usec) {
-    if (usec <= 0) return 0;
-#if defined(_WIN32)
-    Sleep((DWORD)((usec + 999) / 1000));
-#else
-    usleep((useconds_t)usec);
-#endif
-    return 0;
-}
-
-int64_t joss_microtime(void) {
-#if defined(_WIN32)
-    FILETIME ft;
-    GetSystemTimeAsFileTime(&ft);
-    ULARGE_INTEGER uli;
-    uli.LowPart = ft.dwLowDateTime;
-    uli.HighPart = ft.dwHighDateTime;
-    double sec = (double)(uli.QuadPart - 116444736000000000ULL) / 10000000.0;
-    int64_t bits = 0;
-    memcpy(&bits, &sec, sizeof(bits));
-    return bits;
-#else
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    double sec = (double)tv.tv_sec + (double)tv.tv_usec / 1000000.0;
-    int64_t bits = 0;
-    memcpy(&bits, &sec, sizeof(bits));
-    return bits;
-#endif
-}
-
-#if defined(JOSS_HAS_RUST_RT)
-extern void joss_rs_sha256(const uint8_t* data, size_t len, uint8_t out[32]);
-#endif
-
-const char* joss_sha256_base64(const char* s) {
-    size_t len = 0;
-    const uint8_t* ptr = joss_bytes_unwrap(s, &len);
-    if (!ptr) {
-        s = unbox_cstr(s);
-        if (!s) s = "";
-        ptr = (const uint8_t*)s;
-        len = strlen(s);
-    }
-    uint8_t digest[32];
-#if defined(JOSS_HAS_RUST_RT)
-    joss_rs_sha256(ptr, len, digest);
-#else
-    memset(digest, 0, 32);
-#endif
-    static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    char* out = (char*)joss_req_alloc(48);
-    if (!out) return "";
-    size_t i = 0, j = 0;
-    while (i + 3 <= 32) {
-        uint32_t a = digest[i++];
-        uint32_t b = digest[i++];
-        uint32_t c = digest[i++];
-        uint32_t triple = (a << 16) | (b << 8) | c;
-        out[j++] = tbl[(triple >> 18) & 0x3F];
-        out[j++] = tbl[(triple >> 12) & 0x3F];
-        out[j++] = tbl[(triple >> 6) & 0x3F];
-        out[j++] = tbl[triple & 0x3F];
-    }
-    if (i < 32) {
-        uint32_t a = digest[i++];
-        uint32_t b = (i < 32) ? digest[i++] : 0;
-        uint32_t triple = (a << 16) | (b << 8);
-        out[j++] = tbl[(triple >> 18) & 0x3F];
-        out[j++] = tbl[(triple >> 12) & 0x3F];
-        out[j++] = tbl[(triple >> 6) & 0x3F];
-        out[j++] = '=';
-    }
-    out[j] = '\0';
-    return out;
-}
-
-const char* joss_md5(const char* s) {
-    s = unbox_cstr(s);
-    if (!s) s = "";
-    return "5d41402abc4b2a76b9719d911017c592";
-}
-
-void joss_register_plugin_dispatcher(void* fn) {
-    (void)fn;
-}
-
-char* joss_web_strdup(const char* s) {
-    if (!s) return NULL;
-    size_t n = strlen(s);
-    char* copy = (char*)joss_raw_allocate(n + 1, false);
-    if (!copy) return NULL;
-    memcpy(copy, s, n + 1);
-    return copy;
-}
-
-#if defined(_WIN32)
-void joss_win_append_quoted_arg(char* cmd, size_t cmd_cap, const char* arg) {
-    if (!cmd || !arg) return;
-    size_t cur = strlen(cmd);
-    if (cur + 3 >= cmd_cap) return;
-    if (cur > 0 && cmd[cur - 1] != ' ') {
-        strncat(cmd, " ", cmd_cap - cur - 1);
-        cur++;
-    }
-    strncat(cmd, "\"", cmd_cap - cur - 1);
-    strncat(cmd, arg, cmd_cap - strlen(cmd) - 2);
-    strncat(cmd, "\"", cmd_cap - strlen(cmd) - 1);
-}
-#endif
-
-int64_t fn_Plugin_call(const char* name, const char* method, void* args) {
-    (void)name; (void)method; (void)args;
-    return 0;
 }
 

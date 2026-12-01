@@ -20,6 +20,21 @@ fn cache_map() -> &'static Mutex<HashMap<String, CacheEntry>> {
     CACHE_STORE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn joss_fast_hash(s: *const c_char) -> i64 {
+    if s.is_null() {
+        return 0;
+    }
+    let mut h = 2166136261u32;
+    let mut p = s as *const u8;
+    while *p != 0 {
+        h ^= *p as u32;
+        h = h.wrapping_mul(16777619);
+        p = p.add(1);
+    }
+    h as i64
+}
+
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

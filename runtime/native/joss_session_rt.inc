@@ -773,29 +773,6 @@ int64_t joss_json_decode(const char* s) {
     return joss_json_parse_any(&p);
 }
 
-static inline size_t joss_prim_base64_decode_alphabet(const char* in, size_t in_len, const char alphabet[65], uint8_t* out, size_t out_cap) {
-    size_t out_len = 0;
-    uint32_t buf = 0;
-    int bits = 0;
-    for (size_t i = 0; i < in_len; i++) {
-        char ch = in[i];
-        int val = -1;
-        for (int k = 0; k < 64; k++) {
-            if (alphabet[k] == ch) { val = k; break; }
-        }
-        if (ch == '=') break;
-        if (val >= 0) {
-            buf = (buf << 6) | (uint32_t)val;
-            bits += 6;
-            if (bits >= 8) {
-                bits -= 8;
-                if (out_len < out_cap) out[out_len++] = (uint8_t)((buf >> bits) & 0xFF);
-            }
-        }
-    }
-    return out_len;
-}
-
 void* joss___joss_jwt_parse_verified(const char* token, const char* secret) {
     static const char B64URL_ALPHA[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     token = unbox_web_cstr(token);

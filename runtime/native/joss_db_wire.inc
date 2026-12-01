@@ -57,15 +57,31 @@ static inline void joss_prim_pbkdf2_sha256(const uint8_t* pass, size_t pass_len,
 static inline void joss_prim_base64_encode(const uint8_t* in, size_t len, char* out) {
     static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     size_t i = 0, j = 0;
-    while (i < len) {
+    while (i + 3 <= len) {
         uint32_t a = in[i++];
-        uint32_t b = (i < len) ? in[i++] : 0;
-        uint32_t c = (i < len) ? in[i++] : 0;
+        uint32_t b = in[i++];
+        uint32_t c = in[i++];
         uint32_t triple = (a << 16) | (b << 8) | c;
         out[j++] = tbl[(triple >> 18) & 0x3F];
         out[j++] = tbl[(triple >> 12) & 0x3F];
-        out[j++] = (i > len + 1) ? '=' : tbl[(triple >> 6) & 0x3F];
-        out[j++] = (i > len) ? '=' : tbl[triple & 0x3F];
+        out[j++] = tbl[(triple >> 6) & 0x3F];
+        out[j++] = tbl[triple & 0x3F];
+    }
+    if (len - i == 2) {
+        uint32_t a = in[i++];
+        uint32_t b = in[i++];
+        uint32_t triple = (a << 16) | (b << 8);
+        out[j++] = tbl[(triple >> 18) & 0x3F];
+        out[j++] = tbl[(triple >> 12) & 0x3F];
+        out[j++] = tbl[(triple >> 6) & 0x3F];
+        out[j++] = '=';
+    } else if (len - i == 1) {
+        uint32_t a = in[i++];
+        uint32_t triple = (a << 16);
+        out[j++] = tbl[(triple >> 18) & 0x3F];
+        out[j++] = tbl[(triple >> 12) & 0x3F];
+        out[j++] = '=';
+        out[j++] = '=';
     }
     out[j] = '\0';
 }

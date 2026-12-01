@@ -1,32 +1,15 @@
 // Canonical pure-Joss Map implementation (`std/mem/map.joss`).
 // Provides the runtime Map behavior previously implemented in C (`joss_rt.c`).
-extern "C" library "c" {
+extern "C" library "" {
 public func strcmp(int $s1, int $s2): int
-public func strlen(int $s): int
+public func joss_fast_hash(int $s): int
 }
 
 public func __joss_map_hash(int $str): int {
     ($str == 0) ? {
         return 0
     }
-    // djb2 hash: hash = ((hash << 5) + hash) + byte
-    int $h = 5381
-    int $len = strlen($str)
-    int $i = 0
-    while ($i < $len) {
-        // Read byte at $str + $i
-        int $wordAddr = ($str + $i) - (($str + $i) % 8)
-        int $word = __joss_mem_read_word($wordAddr)
-        int $shift = (($str + $i) % 8) * 8
-        int $byte = 0
-        unsafe {
-            $byte = ($word >> $shift) & 255
-        }
-
-        $h = (($h << 5) + $h) + $byte
-        $i = $i + 1
-    }
-    return $h
+    return joss_fast_hash($str)
 }
 
 public func __joss_map_new() : int {
@@ -38,12 +21,12 @@ public func __joss_map_new() : int {
     // Set Magic (0x4A0550024A055002)
     __joss_mem_write_word($map, 5333758788417531906)
     __joss_mem_write_word($map + 8, 0) // count = 0
-    __joss_mem_write_word($map + 16, 8) // cap = 8
+    __joss_mem_write_word($map + 16, 16) // cap = 16
 
-    // Allocate entries (8 * 32 = 256 bytes)
+    // Allocate entries (16 * 32 = 512 bytes)
     // Entry: [key, hash, val, deleted]
-    int $entries = JossOS::allocRaw(256)
-    JossOS::zeroRaw($entries, 256)
+    int $entries = JossOS::allocRaw(512)
+    JossOS::zeroRaw($entries, 512)
     __joss_mem_write_word($map + 24, $entries)
 
     return $map
@@ -105,7 +88,7 @@ public func __joss_map_set_i64(int $map, int $key, int $val) : void {
     }
 
     int $entries = __joss_mem_read_word($map + 24)
-    int $h = __joss_map_hash($key)
+    int $h = joss_fast_hash($key)
     int $idx = $h % $cap
     ($idx < 0) ? {
         $idx = - $idx
@@ -131,7 +114,8 @@ public func __joss_map_set_i64(int $map, int $key, int $val) : void {
                 $firstDeleted = $entry
             }
         } : {
-            (strcmp($entryKey, $key) == 0) ? {
+            int $entryHash = __joss_mem_read_word($entry + 8)
+            (($entryHash == $h) && (strcmp($entryKey, $key) == 0)) ? {
                 __joss_mem_write_word($entry + 16, $val)
                 return
             }
@@ -150,7 +134,7 @@ public func __joss_map_get_i64(int $map, int $key) : int {
         return 0
     }
     int $entries = __joss_mem_read_word($map + 24)
-    int $h = __joss_map_hash($key)
+    int $h = joss_fast_hash($key)
     int $idx = $h % $cap
     ($idx < 0) ? {
         $idx = - $idx
@@ -163,7 +147,8 @@ public func __joss_map_get_i64(int $map, int $key) : int {
             return 0
         }
         int $deleted = __joss_mem_read_word($entry + 24)
-        (($deleted == 0) && (strcmp($entryKey, $key) == 0)) ? {
+        int $entryHash = __joss_mem_read_word($entry + 8)
+        (($deleted == 0) && ($entryHash == $h) && (strcmp($entryKey, $key) == 0)) ? {
             return __joss_mem_read_word($entry + 16)
         }
         $idx = ($idx + 1) % $cap
@@ -181,7 +166,7 @@ public func __joss_map_delete_i64(int $map, int $key) : void {
         return
     }
     int $entries = __joss_mem_read_word($map + 24)
-    int $h = __joss_map_hash($key)
+    int $h = joss_fast_hash($key)
     int $idx = $h % $cap
     ($idx < 0) ? {
         $idx = - $idx
@@ -194,7 +179,8 @@ public func __joss_map_delete_i64(int $map, int $key) : void {
             return
         }
         int $deleted = __joss_mem_read_word($entry + 24)
-        (($deleted == 0) && (strcmp($entryKey, $key) == 0)) ? {
+        int $entryHash = __joss_mem_read_word($entry + 8)
+        (($deleted == 0) && ($entryHash == $h) && (strcmp($entryKey, $key) == 0)) ? {
             __joss_mem_write_word($entry + 24, 1)
             int $count = __joss_mem_read_word($map + 8)
             __joss_mem_write_word($map + 8, $count - 1)

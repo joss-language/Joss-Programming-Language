@@ -12,21 +12,158 @@
 
 #define JOSS_USE_RAW_POLICY_MACROS 1
 #include "joss_rt.h"
+#include <string.h>
 
-static inline void joss_simple_b64(const uint8_t* in, size_t len, char* out) {
+#if defined(JOSS_HAS_RUST_RT)
+extern void joss_rs_sha256(const uint8_t* data, size_t len, uint8_t out[32]);
+#endif
+
+static inline void joss_prim_sha256(const uint8_t* data, size_t len, uint8_t out[32]) {
+#if defined(JOSS_HAS_RUST_RT)
+    joss_rs_sha256(data, len, out);
+#else
+    memset(out, 0, 32);
+#endif
+}
+
+static inline uint32_t joss_prim_rotl32(uint32_t x, uint32_t n) {
+    return (x << n) | (x >> (32U - n));
+}
+
+static inline void joss_prim_md5_transform(uint32_t state[4], const uint8_t block[64]) {
+    static const uint32_t K[64] = {
+        0xd76aa478U,0xe8c7b756U,0x242070dbU,0xc1bdceeeU,0xf57c0fafU,0x4787c62aU,0xa8304613U,0xfd469501U,
+        0x698098d8U,0x8b44f7afU,0xffff5bb1U,0x895cd7beU,0x6b901122U,0xfd987193U,0xa679438eU,0x49b40821U,
+        0xf61e2562U,0xc040b340U,0x265e5a51U,0xe9b6c7aaU,0xd62f105dU,0x02441453U,0xd8a1e681U,0xe7d3fbc8U,
+        0x21e1cde6U,0xc33707d6U,0xf4d50d87U,0x455a14edU,0xa9e3e905U,0xfcefa3f8U,0x676f02d9U,0x8d2a4c8aU,
+        0xfffa3942U,0x8771f681U,0x6d9d6122U,0xfde5380cU,0xa4beea44U,0x4bdecfa9U,0xf6bb4b60U,0xbebfbc70U,
+        0x289b7ec6U,0xeaa127faU,0xd4ef3085U,0x04881d05U,0xd9d4d039U,0xe6db99e5U,0x1fa27cf8U,0xc4ac5665U,
+        0xf4292244U,0x432aff97U,0xab9423a7U,0xfc93a039U,0x655b59c3U,0x8f0ccc92U,0xffeff47dU,0x85845dd1U,
+        0x6fa87e4fU,0xfe2ce6e0U,0xa3014314U,0x4e0811a1U,0xf7537e82U,0xbd3af235U,0x2ad7d2bbU,0xeb86d391U
+    };
+    static const uint32_t S[64] = {
+        7,12,17,22, 7,12,17,22, 7,12,17,22, 7,12,17,22,
+        5, 9,14,20, 5, 9,14,20, 5, 9,14,20, 5, 9,14,20,
+        4,11,16,23, 4,11,16,23, 4,11,16,23, 4,11,16,23,
+        6,10,15,21, 6,10,15,21, 6,10,15,21, 6,10,15,21
+    };
+    uint32_t M[16];
+    for (int i = 0; i < 16; i++) {
+        M[i] = (uint32_t)block[i * 4] |
+               ((uint32_t)block[i * 4 + 1] << 8) |
+               ((uint32_t)block[i * 4 + 2] << 16) |
+               ((uint32_t)block[i * 4 + 3] << 24);
+    }
+    uint32_t A = state[0], B = state[1], C = state[2], D = state[3];
+    for (int i = 0; i < 64; i++) {
+        uint32_t F, g;
+        if (i < 16) {
+            F = (B & C) | ((~B) & D);
+            g = (uint32_t)i;
+        } else if (i < 32) {
+            F = (D & B) | ((~D) & C);
+            g = (uint32_t)((5 * i + 1) % 16);
+        } else if (i < 48) {
+            F = B ^ C ^ D;
+            g = (uint32_t)((3 * i + 5) % 16);
+        } else {
+            F = C ^ (B | (~D));
+            g = (uint32_t)((7 * i) % 16);
+        }
+        uint32_t dTemp = D;
+        D = C;
+        C = B;
+        B = B + joss_prim_rotl32(A + F + K[i] + M[g], S[i]);
+        A = dTemp;
+    }
+    state[0] += A;
+    state[1] += B;
+    state[2] += C;
+    state[3] += D;
+}
+
+static inline void joss_prim_md5(const uint8_t* data, size_t len, uint8_t out[16]) {
+    uint32_t state[4] = {0x67452301U, 0xefcdab89U, 0x98badcfeU, 0x10325476U};
+    size_t i = 0;
+    if (data && len >= 64) {
+        while (i + 64 <= len) {
+            joss_prim_md5_transform(state, data + i);
+            i += 64;
+        }
+    }
+    uint8_t tail[128];
+    memset(tail, 0, sizeof(tail));
+    size_t rem = len - i;
+    if (data && rem > 0) memcpy(tail, data + i, rem);
+    tail[rem] = 0x80;
+    size_t total_blocks = (rem < 56) ? 1 : 2;
+    uint64_t bit_len = (uint64_t)len * 8ULL;
+    for (int j = 0; j < 8; j++) {
+        tail[total_blocks * 64 - 8 + j] = (uint8_t)(bit_len >> (j * 8));
+    }
+    joss_prim_md5_transform(state, tail);
+    if (total_blocks == 2) joss_prim_md5_transform(state, tail + 64);
+    for (int j = 0; j < 4; j++) {
+        out[j * 4]     = (uint8_t)(state[j] & 0xFFU);
+        out[j * 4 + 1] = (uint8_t)((state[j] >> 8) & 0xFFU);
+        out[j * 4 + 2] = (uint8_t)((state[j] >> 16) & 0xFFU);
+        out[j * 4 + 3] = (uint8_t)((state[j] >> 24) & 0xFFU);
+    }
+}
+
+static inline void joss_prim_base64_encode(const uint8_t* in, size_t len, char* out) {
     static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     size_t i = 0, j = 0;
-    while (i < len) {
+    while (i + 3 <= len) {
         uint32_t a = in[i++];
-        uint32_t b = (i < len) ? in[i++] : 0;
-        uint32_t c = (i < len) ? in[i++] : 0;
+        uint32_t b = in[i++];
+        uint32_t c = in[i++];
         uint32_t triple = (a << 16) | (b << 8) | c;
         out[j++] = tbl[(triple >> 18) & 0x3F];
         out[j++] = tbl[(triple >> 12) & 0x3F];
-        out[j++] = (i > len + 1) ? '=' : tbl[(triple >> 6) & 0x3F];
-        out[j++] = (i > len) ? '=' : tbl[triple & 0x3F];
+        out[j++] = tbl[(triple >> 6) & 0x3F];
+        out[j++] = tbl[triple & 0x3F];
+    }
+    if (len - i == 2) {
+        uint32_t a = in[i++];
+        uint32_t b = in[i++];
+        uint32_t triple = (a << 16) | (b << 8);
+        out[j++] = tbl[(triple >> 18) & 0x3F];
+        out[j++] = tbl[(triple >> 12) & 0x3F];
+        out[j++] = tbl[(triple >> 6) & 0x3F];
+        out[j++] = '=';
+    } else if (len - i == 1) {
+        uint32_t a = in[i++];
+        uint32_t triple = (a << 16);
+        out[j++] = tbl[(triple >> 18) & 0x3F];
+        out[j++] = tbl[(triple >> 12) & 0x3F];
+        out[j++] = '=';
+        out[j++] = '=';
     }
     out[j] = '\0';
+}
+
+static inline size_t joss_prim_base64_decode_alphabet(const char* in, size_t in_len, const char alphabet[65], uint8_t* out, size_t out_cap) {
+    size_t out_len = 0;
+    uint32_t buf = 0;
+    int bits = 0;
+    for (size_t i = 0; i < in_len; i++) {
+        char ch = in[i];
+        int val = -1;
+        for (int k = 0; k < 64; k++) {
+            if (alphabet[k] == ch) { val = k; break; }
+        }
+        if (ch == '=') break;
+        if (val >= 0) {
+            buf = (buf << 6) | (uint32_t)val;
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                if (out_len < out_cap) out[out_len++] = (uint8_t)((buf >> bits) & 0xFF);
+            }
+        }
+    }
+    return out_len;
 }
 
 #include <ctype.h>
@@ -396,7 +533,7 @@ const char* joss_sha1_base64(const char* s) {
 #endif
     char* out = (char*)joss_req_alloc(32);
     if (!out) return "";
-    joss_simple_b64(digest, 20, out);
+    joss_prim_base64_encode(digest, 20, out);
     return out;
 }
 
@@ -2161,6 +2298,7 @@ double joss_decimal(int64_t v) {
  * ========================================================================= */
 #include "joss_services_rt.inc"
 #include "joss_ws_rt.inc"
+#include "joss_plugin_rt.inc"
 #if defined(JOSS_NO_DB)
 void fn_Model_registerClass(const char* name, const char* meta_json) {
     (void)name;
@@ -2168,4 +2306,5 @@ void fn_Model_registerClass(const char* name, const char* meta_json) {
 }
 #endif
 
+#include "joss_builtins_rt.inc"
 #include "joss_session_rt.inc"

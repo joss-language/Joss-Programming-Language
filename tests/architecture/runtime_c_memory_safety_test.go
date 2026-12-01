@@ -502,6 +502,8 @@ func TestArchitecture_RuntimeCMemorySafetyGate(t *testing.T) {
 		"joss_web_rt.c":              17,
 		"joss_services_rt.inc":       5,
 		"joss_ws_rt.inc":             7,
+		"joss_plugin_rt.inc":         0,
+		"joss_builtins_rt.inc":       10,
 		"joss_session_rt.inc":        5,
 		"joss_db_rt.c":               16,
 		"joss_db_wire.inc":           20,
