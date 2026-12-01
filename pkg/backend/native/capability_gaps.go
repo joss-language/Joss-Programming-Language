@@ -281,10 +281,6 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 		for _, block := range blocks {
 			for _, instruction := range block.Instructions {
 				switch call := instruction.(type) {
-				case *ir.AllocBufferInst, *ir.FreeBufferInst, *ir.BufferLenInst, *ir.BufferGetInst, *ir.BufferSetInst:
-					if backend != BackendLLVM {
-						report("bytebuffer native runtime (requires BackendLLVM)")
-					}
 				case *ir.CallBuiltinInst:
 					checkProductShim(call.BuiltinID)
 					checkARM64Stub(call.BuiltinID)

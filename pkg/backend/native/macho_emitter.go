@@ -37,6 +37,11 @@ func PrepareMachOLayout(textLen int, rodataLen int) *MachOImageLayout {
 // EmitMachO64Executable serializes a 64-bit Mach-O executable image for macOS (amd64/arm64)
 // with __PAGEZERO, __TEXT, __DATA, LC_LOAD_DYLINKER, LC_LOAD_DYLIB (libSystem.B.dylib), and LC_MAIN.
 func EmitMachO64Executable(layout *MachOImageLayout, textBytes []byte, rodataBytes []byte, dataSize uint32, arch string) []byte {
+	return EmitMachO64ExecutableWithDylibs(layout, textBytes, rodataBytes, dataSize, nil, arch)
+}
+
+// EmitMachO64ExecutableWithDylibs serializes a 64-bit Mach-O executable image with additional LC_LOAD_DYLIB commands.
+func EmitMachO64ExecutableWithDylibs(layout *MachOImageLayout, textBytes []byte, rodataBytes []byte, dataSize uint32, extraDylibs []string, arch string) []byte {
 	var out bytes.Buffer
 
 	cpuType := machoCpuAmd64
@@ -64,18 +69,31 @@ func EmitMachO64Executable(layout *MachOImageLayout, textBytes []byte, rodataByt
 
 	dylinkerPath := "/usr/lib/dyld\x00"
 	dylinkerCmdSize := alignUpU32(12+uint32(len(dylinkerPath)), 8)
-	dylibPath := "/usr/lib/libSystem.B.dylib\x00"
-	dylibCmdSize := alignUpU32(24+uint32(len(dylibPath)), 8)
+
+	dylibs := []string{"/usr/lib/libSystem.B.dylib"}
+	dylibSeen := map[string]bool{"/usr/lib/libSystem.B.dylib": true}
+	for _, d := range extraDylibs {
+		if d == "" || d == "c" || d == "libc" || dylibSeen[d] {
+			continue
+		}
+		dylibSeen[d] = true
+		dylibs = append(dylibs, d)
+	}
+	var totalDylibCmdSize uint32
+	for _, d := range dylibs {
+		totalDylibCmdSize += alignUpU32(24+uint32(len(d)+1), 8)
+	}
 	const mainCmdSize uint32 = 24
 
-	sizeofcmds := uint32(72 + 152 + 152 + dylinkerCmdSize + dylibCmdSize + mainCmdSize)
+	ncmds := uint32(5 + len(dylibs))
+	sizeofcmds := uint32(72 + 152 + 152 + dylinkerCmdSize + totalDylibCmdSize + mainCmdSize)
 
 	// 1. Mach-O 64 Header (32 bytes)
 	_ = binary.Write(&out, binary.LittleEndian, macho64Magic)
 	_ = binary.Write(&out, binary.LittleEndian, cpuType)
 	_ = binary.Write(&out, binary.LittleEndian, cpuSubType)
 	_ = binary.Write(&out, binary.LittleEndian, machoFileType)
-	_ = binary.Write(&out, binary.LittleEndian, uint32(6))          // ncmds: 6
+	_ = binary.Write(&out, binary.LittleEndian, ncmds)              // ncmds
 	_ = binary.Write(&out, binary.LittleEndian, sizeofcmds)         // sizeofcmds
 	_ = binary.Write(&out, binary.LittleEndian, uint32(0x00200085)) // flags: MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE
 	_ = binary.Write(&out, binary.LittleEndian, uint32(0))          // reserved
@@ -164,16 +182,20 @@ func EmitMachO64Executable(layout *MachOImageLayout, textBytes []byte, rodataByt
 		out.Write(make([]byte, pad))
 	}
 
-	// 6. Load Command 5: LC_LOAD_DYLIB (/usr/lib/libSystem.B.dylib)
-	_ = binary.Write(&out, binary.LittleEndian, lcLoadDylib)
-	_ = binary.Write(&out, binary.LittleEndian, dylibCmdSize)
-	_ = binary.Write(&out, binary.LittleEndian, uint32(24))         // name offset
-	_ = binary.Write(&out, binary.LittleEndian, uint32(2))          // timestamp
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0x05280000)) // current_version
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0x00010000)) // compatibility_version
-	out.WriteString(dylibPath)
-	if pad := int(dylibCmdSize) - 24 - len(dylibPath); pad > 0 {
-		out.Write(make([]byte, pad))
+	// 6. Load Command(s): LC_LOAD_DYLIB (libSystem.B.dylib + external dylibs)
+	for _, d := range dylibs {
+		dp := d + "\x00"
+		cmdSz := alignUpU32(24+uint32(len(dp)), 8)
+		_ = binary.Write(&out, binary.LittleEndian, lcLoadDylib)
+		_ = binary.Write(&out, binary.LittleEndian, cmdSz)
+		_ = binary.Write(&out, binary.LittleEndian, uint32(24))         // name offset
+		_ = binary.Write(&out, binary.LittleEndian, uint32(2))          // timestamp
+		_ = binary.Write(&out, binary.LittleEndian, uint32(0x05280000)) // current_version
+		_ = binary.Write(&out, binary.LittleEndian, uint32(0x00010000)) // compatibility_version
+		out.WriteString(dp)
+		if pad := int(cmdSz) - 24 - len(dp); pad > 0 {
+			out.Write(make([]byte, pad))
+		}
 	}
 
 	// 7. Load Command 6: LC_MAIN (24 bytes)

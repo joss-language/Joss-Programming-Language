@@ -86,6 +86,7 @@ type MachineCodeBuilder struct {
 	dynamicImports     []PEImportSpec
 	dynamicImportSeen  map[string]bool
 	dynamicIATRVAs     map[string]uint32
+	elfRelocs          []ELFRelocPatch
 	asmListing         bytes.Buffer
 	inlineLabelID      int
 	embeddedEnv        string
@@ -196,13 +197,27 @@ func (b *MachineCodeBuilder) Compile(prog *ir.Program) ([]byte, string, error) {
 		if err := b.applyRelocations(textBytes, machoLayout.TextRVA, machoLayout.RODataRVA, machoLayout.DataRVA, nil); err != nil {
 			return nil, "", err
 		}
-		machoBytes := EmitMachO64Executable(machoLayout, textBytes, rodataBytes, dataFixedSize, b.target.Arch)
+		var dylibs []string
+		for _, imp := range b.dynamicImports {
+			if imp.DLL != "" {
+				dylibs = append(dylibs, imp.DLL)
+			}
+		}
+		machoBytes := EmitMachO64ExecutableWithDylibs(machoLayout, textBytes, rodataBytes, dataFixedSize, dylibs, b.target.Arch)
 		return machoBytes, b.asmListing.String(), nil
 	}
 
 	elfLayout := PrepareELFLayout(len(textBytes), len(rodataBytes))
 	if err := b.applyRelocations(textBytes, elfLayout.TextRVA, elfLayout.RODataRVA, elfLayout.DataRVA, nil); err != nil {
 		return nil, "", err
+	}
+	if len(b.elfRelocs) > 0 {
+		var elfImports []ELFImportSpec
+		for _, imp := range b.dynamicImports {
+			elfImports = append(elfImports, ELFImportSpec{Library: imp.DLL, Symbol: imp.Symbol})
+		}
+		elfBytes := EmitELF64DynamicExecutable(elfLayout, textBytes, rodataBytes, dataFixedSize, elfImports, b.elfRelocs, b.target.Arch)
+		return elfBytes, b.asmListing.String(), nil
 	}
 	elfBytes := EmitELF64Executable(elfLayout, textBytes, rodataBytes, dataFixedSize, b.target.Arch)
 	return elfBytes, b.asmListing.String(), nil
@@ -3128,6 +3143,9 @@ type fnFrameLayout struct {
 	paramOffsets      map[string]int32
 	tempOffsets       map[int]int32
 	aliasedOffsets    map[int32]bool
+	regAlloc          *RegAllocResult
+	savedCalleeRegs   []int
+	calleeSaveOffsets map[int]int32
 	frameSize         uint32
 	inTryDepth        int
 	deferredSlowPaths []func()
@@ -3284,6 +3302,68 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 	scanCallArgs(fn.Blocks)
 
 	callAreaBytes := uint32(32 + (maxCallArgs-4)*8)
+
+	// Linear-Scan Register Allocation (Fase 6) for scalar SSA temps.
+	var regAlloc *RegAllocResult
+	var savedCalleeRegs []int
+	calleeSaveOffsets := make(map[int]int32)
+	hasTryCatch := false
+	excludedTemps := make(map[int]bool)
+	for _, blk := range fn.Blocks {
+		for _, inst := range blk.Instructions {
+			switch ii := inst.(type) {
+			case *ir.TryCatchInst:
+				hasTryCatch = true
+			case *ir.AllocaInst:
+				if ii.Dest != nil {
+					excludedTemps[ii.Dest.ID] = true
+				}
+			case *ir.LoadInst:
+				if pt, ok := ii.Ptr.(*ir.TempValue); ok {
+					excludedTemps[pt.ID] = true
+				}
+				if ii.Dest != nil {
+					off := tempOffsets[ii.Dest.ID]
+					if aliasedOffsets[off] {
+						excludedTemps[ii.Dest.ID] = true
+					}
+				}
+			case *ir.StoreInst:
+				if pt, ok := ii.Ptr.(*ir.TempValue); ok {
+					excludedTemps[pt.ID] = true
+				}
+			}
+			if res := inst.Result(); res != nil {
+				if res.Type().Kind == ir.TypeKindF64 || res.Type().Kind == ir.TypeKindDecimal {
+					excludedTemps[res.ID] = true
+				}
+				off := tempOffsets[res.ID]
+				if aliasedOffsets[off] {
+					excludedTemps[res.ID] = true
+				}
+			}
+		}
+	}
+	if !hasTryCatch {
+		regAlloc = AllocateRegisters(fn, X86_64CalleeSavedPool)
+		usedSet := make(map[int]bool)
+		for id, iv := range regAlloc.Intervals {
+			if excludedTemps[id] {
+				iv.Spilled = true
+				iv.Reg = -1
+			} else if !iv.Spilled && iv.Reg >= 0 {
+				usedSet[iv.Reg] = true
+			}
+		}
+		for _, r := range X86_64CalleeSavedPool {
+			if usedSet[r] {
+				savedCalleeRegs = append(savedCalleeRegs, r)
+				calleeSaveOffsets[r] = -slotIdx * 8
+				slotIdx++
+			}
+		}
+	}
+
 	localsBytes := uint32(slotIdx-1) * 8
 	frameSize := alignUpU32(localsBytes+callAreaBytes, 16)
 	if frameSize < 32 {
@@ -3291,11 +3371,14 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 	}
 
 	layout := &fnFrameLayout{
-		fnLabel:        fnLabel,
-		paramOffsets:   paramOffsets,
-		tempOffsets:    tempOffsets,
-		aliasedOffsets: aliasedOffsets,
-		frameSize:      frameSize,
+		fnLabel:           fnLabel,
+		paramOffsets:      paramOffsets,
+		tempOffsets:       tempOffsets,
+		aliasedOffsets:    aliasedOffsets,
+		regAlloc:          regAlloc,
+		savedCalleeRegs:   savedCalleeRegs,
+		calleeSaveOffsets: calleeSaveOffsets,
+		frameSize:         frameSize,
 	}
 
 	// Prologue: push rbp; mov rbp, rsp; sub rsp, frameSize
@@ -3307,6 +3390,7 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 		b.emitBytes(0x48, 0x81, 0xEC) // sub rsp, imm32
 		b.emitU32(frameSize)
 	}
+	b.emitSaveCalleeRegs(layout)
 
 	// Spill incoming register/stack parameters into their frame slots
 	for idx, p := range fn.Params {
@@ -3334,7 +3418,8 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 	}
 
 	// Default epilogue fallthrough
-	b.emitBytes(0x31, 0xC0)                   // xor eax, eax
+	b.emitBytes(0x31, 0xC0) // xor eax, eax
+	b.emitRestoreCalleeRegs(layout)
 	b.emitBytes(0x48, 0x89, 0xEC, 0x5D, 0xC3) // mov rsp, rbp; pop rbp; ret
 
 	// Out-of-line deferred cold/slow paths
@@ -3506,7 +3591,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		} else {
 			b.emitBytes(0x31, 0xC0) // xor eax, eax
 		}
-		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+		b.emitStoreTempFromRAX(layout, i.Dest)
 
 	case *ir.StoreInst:
 		if temp, ok := i.Ptr.(*ir.TempValue); ok {
@@ -3526,7 +3611,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			dstOff := layout.tempOffsets[i.Dest.ID]
 			if srcOff != dstOff {
 				b.emitLoadRAXFromRBP(srcOff)
-				b.emitStoreRAXToRBP(dstOff)
+				b.emitStoreTempFromRAX(layout, i.Dest)
 			}
 		}
 
@@ -3536,7 +3621,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			return fmt.Errorf("native backend: global no registrada %q", i.GlobalName)
 		}
 		b.emitMovRAXData(offset)
-		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+		b.emitStoreTempFromRAX(layout, i.Dest)
 
 	case *ir.GlobalStoreInst:
 		offset, ok := nativeGlobalOffset(b.prog, i.GlobalName)
@@ -3548,7 +3633,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 
 	case *ir.MoveInst:
 		b.emitLoadValToRAX(layout, i.Src)
-		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+		b.emitStoreTempFromRAX(layout, i.Dest)
 
 	case *ir.CastInst:
 		sourceType := i.Val.Type()
@@ -3568,7 +3653,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			return fmt.Errorf("unsupported native cast from %s to %s", i.Val.Type(), i.TargetType)
 		}
 		b.emitLoadValToRAX(layout, i.Val)
-		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+		b.emitStoreTempFromRAX(layout, i.Dest)
 
 	case *ir.BoxValueInst:
 		var tag uint32 = 1 // INT
@@ -3591,13 +3676,13 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		b.emitBytes(0xB9)             // mov ecx, tag
 		b.emitU32(tag)
 		b.emitCallLabel("joss_box_value")
-		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+		b.emitStoreTempFromRAX(layout, i.Dest)
 
 	case *ir.UnboxValueInst:
 		b.emitLoadValToRAX(layout, i.Val)
 		b.emitBytes(0x48, 0x89, 0xC1) // mov rcx, rax
 		b.emitCallLabel("joss_unbox_value")
-		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+		b.emitStoreTempFromRAX(layout, i.Dest)
 
 	case *ir.BinaryInst:
 		isFloat := (i.Dest != nil && (i.Dest.Type().Kind == ir.TypeKindF64 || i.Dest.Type().Kind == ir.TypeKindDecimal)) ||
@@ -3728,7 +3813,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 				b.emitBytes(0x48, 0x31, 0xC8) // xor rax, rcx
 			}
 		}
-		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+		b.emitStoreTempFromRAX(layout, i.Dest)
 		b.cachedRAXVal = i.Dest
 
 	case *ir.CompareInst:
@@ -3743,7 +3828,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 				b.emitBytes(0x0F, 0x95, 0xC0) // setne al
 			}
 			b.emitBytes(0x48, 0x0F, 0xB6, 0xC0) // movzx rax, al
-			b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+			b.emitStoreTempFromRAX(layout, i.Dest)
 			return nil
 		}
 
@@ -3775,7 +3860,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 				b.emitBytes(0x0F, 0x93, 0xC0) // setae al
 			}
 			b.emitBytes(0x48, 0x0F, 0xB6, 0xC0) // movzx rax, al
-			b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+			b.emitStoreTempFromRAX(layout, i.Dest)
 			return nil
 		}
 
@@ -3819,7 +3904,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			b.emitBytes(0x48, 0xC7, 0xC2, 0xFF, 0xFF, 0xFF, 0xFF) // mov rdx, -1
 			b.emitBytes(0x48, 0x0F, 0x4C, 0xC2)                   // cmovl rax, rdx
 		}
-		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+		b.emitStoreTempFromRAX(layout, i.Dest)
 
 	case *ir.UnaryInst:
 		b.emitLoadValToRAX(layout, i.Val)
@@ -3849,7 +3934,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			b.emitBytes(0x31, 0xC0) // xor eax, eax (truthy -> not is 0)
 			b.defineLabel(lblNotDone)
 		}
-		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+		b.emitStoreTempFromRAX(layout, i.Dest)
 
 	case *ir.CallBuiltinInst:
 		if (i.BuiltinID == "__joss_bit_and" || i.BuiltinID == "__joss_bit_or" || i.BuiltinID == "__joss_bit_xor") && len(i.Args) == 2 {
@@ -3865,7 +3950,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			}
 			b.invalidateRegCache()
 			if i.Dest != nil {
-				b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+				b.emitStoreTempFromRAX(layout, i.Dest)
 				b.cachedRAXVal = i.Dest
 			}
 			return nil
@@ -3899,7 +3984,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			b.emitBytes(0x0F, 0x05) // syscall
 			b.invalidateRegCache()
 			if i.Dest != nil {
-				b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+				b.emitStoreTempFromRAX(layout, i.Dest)
 				b.cachedRAXVal = i.Dest
 			}
 			return nil
@@ -3925,14 +4010,14 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		} else if i.BuiltinID == "intval" && len(i.Args) > 0 && (i.Args[0].Type().IsInteger() || i.Args[0].Type().Kind == ir.TypeKindBool) {
 			b.emitLoadValToRAX(layout, i.Args[0])
 			if i.Dest != nil {
-				b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+				b.emitStoreTempFromRAX(layout, i.Dest)
 			}
 			return nil
 		} else if i.BuiltinID == "intval" && len(i.Args) > 0 && (i.Args[0].Type().Kind == ir.TypeKindF64 || i.Args[0].Type().Kind == ir.TypeKindDecimal) {
 			b.emitLoadValToXMM0(layout, i.Args[0])
 			b.emitBytes(0xF2, 0x48, 0x0F, 0x2C, 0xC0) // cvttsd2si rax, xmm0 (truncate toward zero)
 			if i.Dest != nil {
-				b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+				b.emitStoreTempFromRAX(layout, i.Dest)
 			}
 			return nil
 		} else if i.BuiltinID == "floatval" && len(i.Args) > 0 {
@@ -3942,14 +4027,14 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			} else if argKind == ir.TypeKindF64 || argKind == ir.TypeKindDecimal {
 				b.emitLoadValToRAX(layout, i.Args[0])
 				if i.Dest != nil {
-					b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+					b.emitStoreTempFromRAX(layout, i.Dest)
 				}
 				return nil
 			}
 		}
 		b.emitCallWithArgs(layout, fnLabel, i.Args)
 		if i.Dest != nil {
-			b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+			b.emitStoreTempFromRAX(layout, i.Dest)
 		}
 	case *ir.CallPrimitiveMethodInst:
 		if isNativePrimitiveMethod(i.TypeKind, i.MethodName) {
@@ -3977,7 +4062,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			if fnLabel != "" {
 				b.emitCallWithArgs(layout, fnLabel, i.Args)
 				if i.Dest != nil {
-					b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+					b.emitStoreTempFromRAX(layout, i.Dest)
 				}
 				return nil
 			}
@@ -3988,7 +4073,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		if i.ClassName == "Server" && i.MethodName == "start" {
 			b.emitCallWithArgs(layout, "fn_Server_start", i.Args)
 			if i.Dest != nil {
-				b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+				b.emitStoreTempFromRAX(layout, i.Dest)
 			}
 			return nil
 		}
@@ -3996,7 +4081,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			fnLabel := "fn_" + jossHostServiceFunctionName(b.prog, i.ClassName, i.MethodName)
 			b.emitCallWithArgs(layout, fnLabel, i.Args)
 			if i.Dest != nil {
-				b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+				b.emitStoreTempFromRAX(layout, i.Dest)
 			}
 			return nil
 		}
@@ -4004,7 +4089,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			if b.isJITMode && !b.hasNativeIntrinsic(i.ClassName, i.MethodName) && !hasJossHostServiceImplementation(b.prog, i.ClassName, i.MethodName) {
 				b.emitCallHostBridgeWithArgs(layout, i.ClassName+"::"+i.MethodName, i.Args)
 				if i.Dest != nil {
-					b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+					b.emitStoreTempFromRAX(layout, i.Dest)
 				}
 				return nil
 			}
@@ -4014,7 +4099,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			}
 			b.emitCallWithArgs(layout, fnLabel, i.Args)
 			if i.Dest != nil {
-				b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+				b.emitStoreTempFromRAX(layout, i.Dest)
 			}
 			return nil
 		}
@@ -4037,7 +4122,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			b.emitCallWithArgs(layout, rtFn, i.Args)
 			if i.Dest != nil {
 				b.emitBytes(0x31, 0xC0)
-				b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+				b.emitStoreTempFromRAX(layout, i.Dest)
 			}
 			return nil
 		}
@@ -4060,14 +4145,14 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		} else if i.Callee == "intval" && len(i.Args) > 0 && (i.Args[0].Type().IsInteger() || i.Args[0].Type().Kind == ir.TypeKindBool) {
 			b.emitLoadValToRAX(layout, i.Args[0])
 			if i.Dest != nil {
-				b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+				b.emitStoreTempFromRAX(layout, i.Dest)
 			}
 			return nil
 		} else if i.Callee == "intval" && len(i.Args) > 0 && (i.Args[0].Type().Kind == ir.TypeKindF64 || i.Args[0].Type().Kind == ir.TypeKindDecimal) {
 			b.emitLoadValToXMM0(layout, i.Args[0])
 			b.emitBytes(0xF2, 0x48, 0x0F, 0x2C, 0xC0) // cvttsd2si rax, xmm0 (truncate toward zero)
 			if i.Dest != nil {
-				b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+				b.emitStoreTempFromRAX(layout, i.Dest)
 			}
 			return nil
 		} else if i.Callee == "floatval" && len(i.Args) > 0 {
@@ -4077,20 +4162,20 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			} else if argKind == ir.TypeKindF64 || argKind == ir.TypeKindDecimal {
 				b.emitLoadValToRAX(layout, i.Args[0])
 				if i.Dest != nil {
-					b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+					b.emitStoreTempFromRAX(layout, i.Dest)
 				}
 				return nil
 			}
 		}
 		b.emitCallWithArgs(layout, fnLabel, i.Args)
 		if i.Dest != nil {
-			b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+			b.emitStoreTempFromRAX(layout, i.Dest)
 		}
 
 	case *ir.CallIndirectInst:
 		b.emitCallIndirectWithArgs(layout, i.CalleeVal, i.Args)
 		if i.Dest != nil {
-			b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+			b.emitStoreTempFromRAX(layout, i.Dest)
 		}
 
 	case *ir.CallRuntimeInst:
@@ -4109,7 +4194,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		} else if isNativeBuiltinHelper(i.Func) || isSupportedRuntimeCallee(i.Func) {
 			b.emitCallWithArgs(layout, "fn_"+i.Func, i.Args)
 			if i.Dest != nil {
-				b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+				b.emitStoreTempFromRAX(layout, i.Dest)
 			}
 			return nil
 		} else if i.Func == "str_concat" {
@@ -4120,7 +4205,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			b.emitCallWithArgs(layout, "joss_"+i.Func, i.Args)
 		}
 		if i.Dest != nil {
-			b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+			b.emitStoreTempFromRAX(layout, i.Dest)
 		}
 
 	case *ir.NewObjectInst:
@@ -4155,7 +4240,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		b.defineLabel(lblDone)
 		b.emitLeaRCXString(i.ClassName)
 		b.emitBytes(0x48, 0x89, 0x08) // mov [rax], rcx (class name at [rax+0])
-		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+		b.emitStoreTempFromRAX(layout, i.Dest)
 		b.cachedRAXVal = i.Dest
 
 		layout.deferredSlowPaths = append(layout.deferredSlowPaths, func() {
@@ -4185,7 +4270,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 				b.emitBytes(0x48, 0x8B, 0x81)
 				b.emitU32(uint32(fixedOffset))
 			}
-			b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+			b.emitStoreTempFromRAX(layout, i.Dest)
 			b.cachedRAXVal = i.Dest
 			b.cachedRCXVal = savedRCX
 		} else {
@@ -4196,7 +4281,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			} else {
 				b.emitCallLabel("joss_obj_get_field_i64")
 			}
-			b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+			b.emitStoreTempFromRAX(layout, i.Dest)
 		}
 
 	case *ir.StoreFieldInst:
@@ -4231,11 +4316,11 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		b.emitBytes(0x48, 0xC7, 0xC1) // mov rcx, len
 		b.emitU32(uint32(len(i.Elements)))
 		b.emitCallLabel("joss_arr_new")
-		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+		b.emitStoreTempFromRAX(layout, i.Dest)
 		for _, el := range i.Elements {
 			b.emitLoadValToRAX(layout, el)
 			b.emitBytes(0x48, 0x89, 0xC2) // mov rdx, rax (val)
-			b.emitLoadRAXFromRBP(layout.tempOffsets[i.Dest.ID])
+			b.emitLoadValToRAX(layout, i.Dest)
 			b.emitBytes(0x48, 0x89, 0xC1) // mov rcx, rax (arr)
 			b.emitCallLabel("joss_arr_push_i64")
 		}
@@ -4245,7 +4330,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		b.emitLoadValToRDX(layout, i.Index)
 		helperName := b.selectArrayGetHelper(i.Dest.Type())
 		b.emitCallLabel(helperName)
-		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+		b.emitStoreTempFromRAX(layout, i.Dest)
 
 	case *ir.ArraySetInst:
 		b.emitLoadValToR8(layout, i.Val)
@@ -4255,7 +4340,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 
 	case *ir.NewMapInst:
 		b.emitCallLabel("joss_map_new")
-		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+		b.emitStoreTempFromRAX(layout, i.Dest)
 		for _, pair := range i.Pairs {
 			helper := "joss_map_set_i64"
 			if pair[1].Type().Kind == ir.TypeKindString {
@@ -4270,7 +4355,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			helper = "joss_map_get_str"
 		}
 		b.emitCallWithArgs(layout, helper, []ir.Value{i.Map, i.Key})
-		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+		b.emitStoreTempFromRAX(layout, i.Dest)
 
 	case *ir.MapSetInst:
 		helper := "joss_map_set_i64"
@@ -4280,6 +4365,96 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		b.emitCallWithArgs(layout, helper, []ir.Value{i.Map, i.Key, i.Val})
 	case *ir.MapDeleteInst:
 		b.emitCallWithArgs(layout, "joss_map_delete_i64", []ir.Value{i.Map, i.Key})
+
+	case *ir.AllocBufferInst:
+		// Header: 24 bytes [0]=dataPtr, [8]=len(0), [16]=cap(>=16)
+		b.emitLoadValToRAX(layout, i.Cap)
+		b.emitBytes(0x48, 0x83, 0xF8, 0x10) // cmp rax, 16
+		jgeCapLbl := fmt.Sprintf("buf_cap_ok_%p", i)
+		b.emitJgeLabel(jgeCapLbl)
+		b.emitBytes(0x48, 0xC7, 0xC0, 0x10, 0x00, 0x00, 0x00) // mov rax, 16
+		b.defineLabel(jgeCapLbl)
+		b.emitBytes(0x50)             // push rax (save cap)
+		b.emitBytes(0x48, 0x89, 0xC1) // mov rcx, rax
+		b.emitCallLabel("__joss_os_alloc")
+		b.emitBytes(0x50)                          // push rax (save dataPtr)
+		b.emitBytes(0x48, 0xC7, 0xC1, 24, 0, 0, 0) // mov rcx, 24
+		b.emitCallLabel("__joss_os_alloc")
+		b.emitBytes(0x5A)                               // pop rdx (dataPtr)
+		b.emitBytes(0x59)                               // pop rcx (cap)
+		b.emitBytes(0x48, 0x89, 0x10)                   // mov [rax], rdx
+		b.emitBytes(0x48, 0xC7, 0x40, 0x08, 0, 0, 0, 0) // mov qword ptr [rax+8], 0
+		b.emitBytes(0x48, 0x89, 0x48, 0x10)             // mov [rax+16], rcx
+		b.invalidateRegCache()
+		if i.Dest != nil {
+			b.emitStoreTempFromRAX(layout, i.Dest)
+			b.cachedRAXVal = i.Dest
+		}
+
+	case *ir.FreeBufferInst:
+		// Arena-backed buffer; explicit free is a safe no-op.
+
+	case *ir.BufferLenInst:
+		b.emitLoadValToRAX(layout, i.Buf)
+		b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
+		zLbl := fmt.Sprintf("buflen_zero_%p", i)
+		doneLbl := fmt.Sprintf("buflen_done_%p", i)
+		b.emitJeLabel(zLbl)
+		b.emitBytes(0x48, 0x8B, 0x40, 0x08) // mov rax, [rax+8]
+		b.emitJmpLabel(doneLbl)
+		b.defineLabel(zLbl)
+		b.emitBytes(0x31, 0xC0) // xor eax, eax
+		b.defineLabel(doneLbl)
+		b.invalidateRegCache()
+		if i.Dest != nil {
+			b.emitStoreTempFromRAX(layout, i.Dest)
+			b.cachedRAXVal = i.Dest
+		}
+
+	case *ir.BufferGetInst:
+		b.emitLoadValToRDX(layout, i.Index)
+		b.emitLoadValToRCX(layout, i.Buf)
+		zeroLbl := fmt.Sprintf("bufget_zero_%p", i)
+		doneLbl := fmt.Sprintf("bufget_done_%p", i)
+		b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
+		b.emitJeLabel(zeroLbl)
+		b.emitBytes(0x48, 0x83, 0xFA, 0x00) // cmp rdx, 0
+		b.emitJlLabel(zeroLbl)
+		b.emitBytes(0x48, 0x3B, 0x51, 0x08) // cmp rdx, [rcx+8]
+		b.emitJgeLabel(zeroLbl)
+		b.emitBytes(0x48, 0x8B, 0x09)             // mov rcx, [rcx] (dataPtr)
+		b.emitBytes(0x48, 0x0F, 0xB6, 0x04, 0x11) // movzx rax, byte ptr [rcx+rdx]
+		b.emitJmpLabel(doneLbl)
+		b.defineLabel(zeroLbl)
+		b.emitBytes(0x31, 0xC0)
+		b.defineLabel(doneLbl)
+		b.invalidateRegCache()
+		if i.Dest != nil {
+			b.emitStoreTempFromRAX(layout, i.Dest)
+			b.cachedRAXVal = i.Dest
+		}
+
+	case *ir.BufferSetInst:
+		b.emitLoadValToRAX(layout, i.Val)
+		b.emitLoadValToRDX(layout, i.Index)
+		b.emitLoadValToRCX(layout, i.Buf)
+		skipLbl := fmt.Sprintf("bufset_skip_%p", i)
+		noGrowLbl := fmt.Sprintf("bufset_nogrow_%p", i)
+		b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
+		b.emitJeLabel(skipLbl)
+		b.emitBytes(0x48, 0x83, 0xFA, 0x00) // cmp rdx, 0
+		b.emitJlLabel(skipLbl)
+		b.emitBytes(0x48, 0x3B, 0x51, 0x10) // cmp rdx, [rcx+16] (cap)
+		b.emitJgeLabel(skipLbl)
+		b.emitBytes(0x4C, 0x8B, 0x01)       // mov r8, [rcx] (dataPtr)
+		b.emitBytes(0x41, 0x88, 0x04, 0x10) // mov byte ptr [r8+rdx], al
+		b.emitBytes(0x48, 0x83, 0xC2, 0x01) // add rdx, 1
+		b.emitBytes(0x48, 0x3B, 0x51, 0x08) // cmp rdx, [rcx+8] (len)
+		b.emitJleLabel(noGrowLbl)
+		b.emitBytes(0x48, 0x89, 0x51, 0x08) // mov [rcx+8], rdx
+		b.defineLabel(noGrowLbl)
+		b.defineLabel(skipLbl)
+		b.invalidateRegCache()
 
 	case *ir.ExternCallInst:
 		b.emitExternCall(layout, i)
@@ -4412,16 +4587,35 @@ func (b *MachineCodeBuilder) emitExternCall(layout *fnFrameLayout, i *ir.ExternC
 		b.emitBytes(0x31, 0xC0) // xor eax, eax (0 XMM varargs)
 		if _, ok := b.labels[i.Symbol]; ok {
 			b.emitCallLabel(i.Symbol)
+		} else if b.target.OS == "linux" && i.Symbol != "" {
+			lib := i.LibraryPath
+			if lib == "" || lib == "c" || lib == "libc" {
+				lib = "libc.so.6"
+			}
+			b.registerDynamicImport(lib, i.Symbol)
+			b.emitBytes(0xFF, 0x15) // call qword ptr [rip + disp32]
+			patchOff := uint32(b.text.Len())
+			b.emitU32(0)
+			b.elfRelocs = append(b.elfRelocs, ELFRelocPatch{
+				TextOffset: patchOff,
+				Symbol:     i.Symbol,
+				IsARM64:    false,
+			})
+		} else if b.target.OS == "darwin" && i.Symbol != "" {
+			lib := i.LibraryPath
+			if lib == "" || lib == "c" || lib == "libc" {
+				lib = "/usr/lib/libSystem.B.dylib"
+			}
+			b.registerDynamicImport(lib, i.Symbol)
 		}
 	}
 
 	b.invalidateRegCache()
 	if i.Dest != nil {
-		dstOff := layout.tempOffsets[i.Dest.ID]
 		if i.RetType.Kind == ir.TypeKindF64 {
 			b.emitBytes(0x66, 0x48, 0x0F, 0x7E, 0xC0) // movq rax, xmm0
 		}
-		b.emitStoreRAXToRBP(dstOff)
+		b.emitStoreTempFromRAX(layout, i.Dest)
 		b.cachedRAXVal = i.Dest
 	}
 }
@@ -4447,6 +4641,7 @@ func (b *MachineCodeBuilder) emitTerminator(fn *ir.Function, layout *fnFrameLayo
 			b.emitBytes(0x48, 0x83, 0xE9, byte(layout.inTryDepth)) // sub rcx, inTryDepth
 			b.emitMovDataRCX(dataOffTryDepth)
 		}
+		b.emitRestoreCalleeRegs(layout)
 		b.emitBytes(0x48, 0x89, 0xEC, 0x5D, 0xC3) // mov rsp, rbp; pop rbp; ret
 
 	case *ir.JumpTerminator:
@@ -4558,6 +4753,62 @@ func (b *MachineCodeBuilder) isSafeCacheVal(layout *fnFrameLayout, val ir.Value)
 	return false
 }
 
+func (b *MachineCodeBuilder) emitMovX64(dst, src int) {
+	if dst == src {
+		return
+	}
+	rex := byte(0x48)
+	if dst >= 8 {
+		rex |= 0x01
+	}
+	if src >= 8 {
+		rex |= 0x04
+	}
+	b.emitBytes(rex, 0x89, 0xC0|byte((src&7)<<3)|byte(dst&7))
+}
+
+func (b *MachineCodeBuilder) emitSaveCalleeRegs(layout *fnFrameLayout) {
+	if layout == nil {
+		return
+	}
+	for _, r := range layout.savedCalleeRegs {
+		off := layout.calleeSaveOffsets[r]
+		rex := byte(0x48)
+		if r >= 8 {
+			rex |= 0x04
+		}
+		b.emitBytes(rex, 0x89, 0x85|byte((r&7)<<3))
+		b.emitU32(uint32(off))
+	}
+}
+
+func (b *MachineCodeBuilder) emitRestoreCalleeRegs(layout *fnFrameLayout) {
+	if layout == nil {
+		return
+	}
+	for i := len(layout.savedCalleeRegs) - 1; i >= 0; i-- {
+		r := layout.savedCalleeRegs[i]
+		off := layout.calleeSaveOffsets[r]
+		rex := byte(0x48)
+		if r >= 8 {
+			rex |= 0x04
+		}
+		b.emitBytes(rex, 0x8B, 0x85|byte((r&7)<<3))
+		b.emitU32(uint32(off))
+	}
+}
+
+func (b *MachineCodeBuilder) emitStoreTempFromRAX(layout *fnFrameLayout, dest *ir.TempValue) {
+	if dest == nil {
+		return
+	}
+	if reg, ok := layout.regAlloc.AssignedReg(dest.ID); ok {
+		b.emitMovX64(reg, 0)
+		return
+	}
+	b.emitStoreRAXToRBP(layout.tempOffsets[dest.ID])
+}
+
 func (b *MachineCodeBuilder) emitLoadValToRAX(layout *fnFrameLayout, val ir.Value) {
 	if b.cachedRAXVal != nil && b.cachedRAXVal == val && b.isSafeCacheVal(layout, val) {
 		return
@@ -4569,7 +4820,11 @@ func (b *MachineCodeBuilder) emitLoadValToRAX(layout *fnFrameLayout, val ir.Valu
 	}()
 	switch v := val.(type) {
 	case *ir.TempValue:
-		b.emitLoadRAXFromRBP(layout.tempOffsets[v.ID])
+		if reg, ok := layout.regAlloc.AssignedReg(v.ID); ok {
+			b.emitMovX64(0, reg)
+		} else {
+			b.emitLoadRAXFromRBP(layout.tempOffsets[v.ID])
+		}
 	case *ir.ParamValue:
 		b.emitLoadRAXFromRBP(layout.paramOffsets[cleanName(v.Name)])
 	case *ir.ConstInt:
@@ -4625,7 +4880,11 @@ func (b *MachineCodeBuilder) emitLoadValToRCX(layout *fnFrameLayout, val ir.Valu
 	}()
 	switch v := val.(type) {
 	case *ir.TempValue:
-		b.emitLoadRCXFromRBP(layout.tempOffsets[v.ID])
+		if reg, ok := layout.regAlloc.AssignedReg(v.ID); ok {
+			b.emitMovX64(1, reg)
+		} else {
+			b.emitLoadRCXFromRBP(layout.tempOffsets[v.ID])
+		}
 	case *ir.ParamValue:
 		b.emitLoadRCXFromRBP(layout.paramOffsets[cleanName(v.Name)])
 	case *ir.ConstInt:
@@ -4673,7 +4932,11 @@ func (b *MachineCodeBuilder) emitLoadValToRCX(layout *fnFrameLayout, val ir.Valu
 func (b *MachineCodeBuilder) emitLoadValToRDX(layout *fnFrameLayout, val ir.Value) {
 	switch v := val.(type) {
 	case *ir.TempValue:
-		b.emitLoadRDXFromRBP(layout.tempOffsets[v.ID])
+		if reg, ok := layout.regAlloc.AssignedReg(v.ID); ok {
+			b.emitMovX64(2, reg)
+		} else {
+			b.emitLoadRDXFromRBP(layout.tempOffsets[v.ID])
+		}
 	case *ir.ParamValue:
 		b.emitLoadRDXFromRBP(layout.paramOffsets[cleanName(v.Name)])
 	case *ir.ConstInt:
@@ -4721,7 +4984,11 @@ func (b *MachineCodeBuilder) emitLoadValToRDX(layout *fnFrameLayout, val ir.Valu
 func (b *MachineCodeBuilder) emitLoadValToR8(layout *fnFrameLayout, val ir.Value) {
 	switch v := val.(type) {
 	case *ir.TempValue:
-		b.emitLoadR8FromRBP(layout.tempOffsets[v.ID])
+		if reg, ok := layout.regAlloc.AssignedReg(v.ID); ok {
+			b.emitMovX64(8, reg)
+		} else {
+			b.emitLoadR8FromRBP(layout.tempOffsets[v.ID])
+		}
 	case *ir.ParamValue:
 		b.emitLoadR8FromRBP(layout.paramOffsets[cleanName(v.Name)])
 	case *ir.ConstInt:

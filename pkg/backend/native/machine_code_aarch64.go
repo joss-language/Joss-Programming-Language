@@ -103,6 +103,7 @@ type ARM64Builder struct {
 	dynamicImports          []PEImportSpec
 	dynamicImportSeen       map[string]bool
 	dynamicIATRVAs          map[string]uint32
+	elfRelocs               []ELFRelocPatch
 	stringPool              map[string]uint32
 	asmListing              strings.Builder
 	needsHostBridge         bool
@@ -1827,24 +1828,49 @@ func (b *ARM64Builder) emitNativeFileBytes() {
 // -----------------------------------------------------------------------------
 
 type arm64FrameLayout struct {
-	frameSize    int32
-	tempOffsets  map[int]int32
-	paramOffsets map[string]int32
-	inTryDepth   int
+	frameSize         int32
+	tempOffsets       map[int]int32
+	paramOffsets      map[string]int32
+	regAlloc          *RegAllocResult
+	savedCalleeRegs   []int
+	calleeSaveOffsets map[int]int32
+	inTryDepth        int
 }
 
 func (b *ARM64Builder) computeFrameLayout(fn *ir.Function) *arm64FrameLayout {
 	layout := &arm64FrameLayout{
-		tempOffsets:  make(map[int]int32),
-		paramOffsets: make(map[string]int32),
+		tempOffsets:       make(map[int]int32),
+		paramOffsets:      make(map[string]int32),
+		calleeSaveOffsets: make(map[int]int32),
 	}
 
+	hasTryCatch := false
+	excludedTemps := make(map[int]bool)
 	offset := int32(16 + len(fn.Params)*8)
 	var scanBlocks func(blocks []*ir.BasicBlock)
 	scanBlocks = func(blocks []*ir.BasicBlock) {
 		for _, blk := range blocks {
 			for _, inst := range blk.Instructions {
+				switch ii := inst.(type) {
+				case *ir.TryCatchInst:
+					hasTryCatch = true
+				case *ir.AllocaInst:
+					if ii.Dest != nil {
+						excludedTemps[ii.Dest.ID] = true
+					}
+				case *ir.LoadInst:
+					if pt, ok := ii.Ptr.(*ir.TempValue); ok {
+						excludedTemps[pt.ID] = true
+					}
+				case *ir.StoreInst:
+					if pt, ok := ii.Ptr.(*ir.TempValue); ok {
+						excludedTemps[pt.ID] = true
+					}
+				}
 				if res := inst.Result(); res != nil {
+					if res.Type().Kind == ir.TypeKindF64 || res.Type().Kind == ir.TypeKindDecimal {
+						excludedTemps[res.ID] = true
+					}
 					if _, exists := layout.tempOffsets[res.ID]; !exists {
 						layout.tempOffsets[res.ID] = offset
 						offset += 8
@@ -1866,8 +1892,62 @@ func (b *ARM64Builder) computeFrameLayout(fn *ir.Function) *arm64FrameLayout {
 		}
 	}
 	scanBlocks(fn.Blocks)
+
+	if !hasTryCatch {
+		regAlloc := AllocateRegisters(fn, ARM64CalleeSavedPool)
+		usedSet := make(map[int]bool)
+		for id, iv := range regAlloc.Intervals {
+			if excludedTemps[id] {
+				iv.Spilled = true
+				iv.Reg = -1
+			} else if !iv.Spilled && iv.Reg >= 0 {
+				usedSet[iv.Reg] = true
+			}
+		}
+		for _, r := range ARM64CalleeSavedPool {
+			if usedSet[r] {
+				layout.savedCalleeRegs = append(layout.savedCalleeRegs, r)
+				layout.calleeSaveOffsets[r] = offset
+				offset += 8
+			}
+		}
+		layout.regAlloc = regAlloc
+	}
+
 	layout.frameSize = (offset + 15) & ^15
 	return layout
+}
+
+func (b *ARM64Builder) emitSaveCalleeRegs(layout *arm64FrameLayout) {
+	if layout == nil {
+		return
+	}
+	for _, r := range layout.savedCalleeRegs {
+		b.emitStr(uint32(r), regX29, uint32(layout.calleeSaveOffsets[r]))
+	}
+}
+
+func (b *ARM64Builder) emitRestoreCalleeRegs(layout *arm64FrameLayout) {
+	if layout == nil {
+		return
+	}
+	for i := len(layout.savedCalleeRegs) - 1; i >= 0; i-- {
+		r := layout.savedCalleeRegs[i]
+		b.emitLdr(uint32(r), regX29, uint32(layout.calleeSaveOffsets[r]))
+	}
+}
+
+func (b *ARM64Builder) emitStoreTempReg(layout *arm64FrameLayout, srcReg uint32, dest *ir.TempValue) {
+	if dest == nil {
+		return
+	}
+	if reg, ok := layout.regAlloc.AssignedReg(dest.ID); ok {
+		if uint32(reg) != srcReg {
+			b.emitMovReg(uint32(reg), srcReg)
+		}
+		return
+	}
+	b.emitStr(srcReg, regX29, uint32(layout.tempOffsets[dest.ID]))
 }
 
 func (b *ARM64Builder) emitIRFunction(fn *ir.Function) error {
@@ -1876,6 +1956,7 @@ func (b *ARM64Builder) emitIRFunction(fn *ir.Function) error {
 
 	layout := b.computeFrameLayout(fn)
 	b.emitProlog(layout.frameSize)
+	b.emitSaveCalleeRegs(layout)
 
 	for i, param := range fn.Params {
 		if i < 8 {
@@ -1997,8 +2078,14 @@ func (b *ARM64Builder) emitLoadValToReg(layout *arm64FrameLayout, reg uint32, va
 	case *ir.ConstNull:
 		b.emitLoadImm64(reg, 0)
 	case *ir.TempValue:
-		disp := layout.tempOffsets[v.ID]
-		b.emitLdr(reg, regX29, uint32(disp))
+		if allocReg, ok := layout.regAlloc.AssignedReg(v.ID); ok {
+			if uint32(allocReg) != reg {
+				b.emitMovReg(reg, uint32(allocReg))
+			}
+		} else {
+			disp := layout.tempOffsets[v.ID]
+			b.emitLdr(reg, regX29, uint32(disp))
+		}
 	case *ir.ParamValue:
 		disp, ok := layout.paramOffsets[cleanName(v.Name)]
 		if !ok {
@@ -2043,7 +2130,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		}
 		b.emitLoadDataAddr(regX1, offset)
 		b.emitLdr(regX0, regX1, 0)
-		b.emitStr(regX0, regX29, uint32(layout.tempOffsets[i.Dest.ID]))
+		b.emitStoreTempReg(layout, regX0, i.Dest)
 
 	case *ir.GlobalStoreInst:
 		offset, ok := nativeGlobalOffset(b.prog, i.GlobalName)
@@ -2077,7 +2164,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			return fmt.Errorf("unsupported native cast from %s to %s", i.Val.Type(), i.TargetType)
 		}
 		b.emitLoadValToReg(layout, regX0, i.Val)
-		b.emitStr(regX0, regX29, uint32(layout.tempOffsets[i.Dest.ID]))
+		b.emitStoreTempReg(layout, regX0, i.Dest)
 
 	case *ir.BoxValueInst:
 		var tag uint64 = 1 // INT
@@ -2098,12 +2185,12 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		b.emitLoadValToReg(layout, regX1, i.Val)
 		b.emitLoadImm64(regX0, tag)
 		b.emitCall("joss_box_value")
-		b.emitStr(regX0, regX29, uint32(layout.tempOffsets[i.Dest.ID]))
+		b.emitStoreTempReg(layout, regX0, i.Dest)
 
 	case *ir.UnboxValueInst:
 		b.emitLoadValToReg(layout, regX0, i.Val)
 		b.emitCall("joss_unbox_value")
-		b.emitStr(regX0, regX29, uint32(layout.tempOffsets[i.Dest.ID]))
+		b.emitStoreTempReg(layout, regX0, i.Dest)
 
 	case *ir.BinaryInst:
 		isFloat := (i.Dest != nil && (i.Dest.Type().Kind == ir.TypeKindF64 || i.Dest.Type().Kind == ir.TypeKindDecimal)) ||
@@ -2288,7 +2375,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 				b.emitInst(0xCA010000) // EOR X0, X0, X1
 			}
 			if i.Dest != nil {
-				b.emitStr(regX0, regX29, uint32(layout.tempOffsets[i.Dest.ID]))
+				b.emitStoreTempReg(layout, regX0, i.Dest)
 			}
 			return nil
 		}
@@ -2307,7 +2394,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			b.emitLoadValToReg(layout, sysNumReg, i.Args[0])
 			b.emitSyscall()
 			if i.Dest != nil {
-				b.emitStr(regX0, regX29, uint32(layout.tempOffsets[i.Dest.ID]))
+				b.emitStoreTempReg(layout, regX0, i.Dest)
 			}
 			return nil
 		}
@@ -2326,7 +2413,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 				goto callBuiltinNormally
 			}
 			if i.Dest != nil {
-				b.emitStr(regX0, regX29, uint32(layout.tempOffsets[i.Dest.ID]))
+				b.emitStoreTempReg(layout, regX0, i.Dest)
 			}
 			return nil
 		}
@@ -2334,7 +2421,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		if i.BuiltinID == "intval" && len(i.Args) > 0 && (i.Args[0].Type().IsInteger() || i.Args[0].Type().Kind == ir.TypeKindBool) {
 			b.emitLoadValToReg(layout, regX0, i.Args[0])
 			if i.Dest != nil {
-				b.emitStr(regX0, regX29, uint32(layout.tempOffsets[i.Dest.ID]))
+				b.emitStoreTempReg(layout, regX0, i.Dest)
 			}
 			return nil
 		}
@@ -2343,7 +2430,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			b.emitFmovFromGen(0, regX0)
 			b.emitFcvtzs(regX0, 0)
 			if i.Dest != nil {
-				b.emitStr(regX0, regX29, uint32(layout.tempOffsets[i.Dest.ID]))
+				b.emitStoreTempReg(layout, regX0, i.Dest)
 			}
 			return nil
 		}
@@ -2453,7 +2540,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 				goto callNormally
 			}
 			if i.Dest != nil {
-				b.emitStr(regX0, regX29, uint32(layout.tempOffsets[i.Dest.ID]))
+				b.emitStoreTempReg(layout, regX0, i.Dest)
 			}
 			return nil
 		}
@@ -2461,7 +2548,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		if i.Callee == "intval" && len(i.Args) > 0 && (i.Args[0].Type().IsInteger() || i.Args[0].Type().Kind == ir.TypeKindBool) {
 			b.emitLoadValToReg(layout, regX0, i.Args[0])
 			if i.Dest != nil {
-				b.emitStr(regX0, regX29, uint32(layout.tempOffsets[i.Dest.ID]))
+				b.emitStoreTempReg(layout, regX0, i.Dest)
 			}
 			return nil
 		}
@@ -2470,7 +2557,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			b.emitFmovFromGen(0, regX0)
 			b.emitFcvtzs(regX0, 0)
 			if i.Dest != nil {
-				b.emitStr(regX0, regX29, uint32(layout.tempOffsets[i.Dest.ID]))
+				b.emitStoreTempReg(layout, regX0, i.Dest)
 			}
 			return nil
 		}
@@ -2662,6 +2749,96 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		b.emitLoadValToReg(layout, regX1, i.Key)
 		b.emitCall("joss_map_delete_i64")
 
+	case *ir.AllocBufferInst:
+		// Header: 24 bytes [0]=dataPtr, [8]=len(0), [16]=cap(>=16)
+		b.emitLoadValToReg(layout, regX0, i.Cap)
+		b.emitLoadImm64(regX1, 16)
+		b.emitCmp(regX0, regX1)
+		okLbl := fmt.Sprintf("arm_buf_cap_ok_%p", i)
+		b.emitBranchCond(condGE, okLbl)
+		b.emitMovReg(regX0, regX1)
+		b.defineLabel(okLbl)
+		b.emitSubImm(regSP, regSP, 16)
+		b.emitStr(regX0, regSP, 0) // [sp+0] = cap
+		b.emitCall("__joss_os_alloc")
+		b.emitStr(regX0, regSP, 8) // [sp+8] = dataPtr
+		b.emitLoadImm64(regX0, 24)
+		b.emitCall("__joss_os_alloc")
+		b.emitLdr(regX1, regSP, 8) // dataPtr
+		b.emitLdr(regX2, regSP, 0) // cap
+		b.emitAddImm(regSP, regSP, 16)
+		b.emitStr(regX1, regX0, 0)
+		b.emitStr(regXZR, regX0, 8)
+		b.emitStr(regX2, regX0, 16)
+		if i.Dest != nil {
+			b.emitStoreTempReg(layout, regX0, i.Dest)
+		}
+
+	case *ir.FreeBufferInst:
+		// Arena-backed buffer; explicit free is a safe no-op.
+
+	case *ir.BufferLenInst:
+		b.emitLoadValToReg(layout, regX0, i.Buf)
+		b.emitCmp(regX0, regXZR)
+		zLbl := fmt.Sprintf("arm_buflen_zero_%p", i)
+		doneLbl := fmt.Sprintf("arm_buflen_done_%p", i)
+		b.emitBranchCond(condEQ, zLbl)
+		b.emitLdr(regX0, regX0, 8)
+		b.emitBranch(doneLbl)
+		b.defineLabel(zLbl)
+		b.emitLoadImm64(regX0, 0)
+		b.defineLabel(doneLbl)
+		if i.Dest != nil {
+			b.emitStoreTempReg(layout, regX0, i.Dest)
+		}
+
+	case *ir.BufferGetInst:
+		b.emitLoadValToReg(layout, regX1, i.Index)
+		b.emitLoadValToReg(layout, regX0, i.Buf)
+		zLbl := fmt.Sprintf("arm_bufget_zero_%p", i)
+		doneLbl := fmt.Sprintf("arm_bufget_done_%p", i)
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, zLbl)
+		b.emitCmp(regX1, regXZR)
+		b.emitBranchCond(condLT, zLbl)
+		b.emitLdr(regX2, regX0, 8) // len
+		b.emitCmp(regX1, regX2)
+		b.emitBranchCond(condGE, zLbl)
+		b.emitLdr(regX2, regX0, 0) // dataPtr
+		b.emitAdd(regX2, regX2, regX1)
+		b.emitLdrb(regX0, regX2, 0)
+		b.emitBranch(doneLbl)
+		b.defineLabel(zLbl)
+		b.emitLoadImm64(regX0, 0)
+		b.defineLabel(doneLbl)
+		if i.Dest != nil {
+			b.emitStoreTempReg(layout, regX0, i.Dest)
+		}
+
+	case *ir.BufferSetInst:
+		b.emitLoadValToReg(layout, regX3, i.Val)
+		b.emitLoadValToReg(layout, regX1, i.Index)
+		b.emitLoadValToReg(layout, regX0, i.Buf)
+		skipLbl := fmt.Sprintf("arm_bufset_skip_%p", i)
+		noGrowLbl := fmt.Sprintf("arm_bufset_nogrow_%p", i)
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, skipLbl)
+		b.emitCmp(regX1, regXZR)
+		b.emitBranchCond(condLT, skipLbl)
+		b.emitLdr(regX2, regX0, 16) // cap
+		b.emitCmp(regX1, regX2)
+		b.emitBranchCond(condGE, skipLbl)
+		b.emitLdr(regX2, regX0, 0) // dataPtr
+		b.emitAdd(regX4, regX2, regX1)
+		b.emitStrb(regX3, regX4, 0)
+		b.emitAddImm(regX1, regX1, 1)
+		b.emitLdr(regX2, regX0, 8) // len
+		b.emitCmp(regX1, regX2)
+		b.emitBranchCond(condLE, noGrowLbl)
+		b.emitStr(regX1, regX0, 8)
+		b.defineLabel(noGrowLbl)
+		b.defineLabel(skipLbl)
+
 	case *ir.ExternCallInst:
 		b.emitExternCall(layout, i)
 
@@ -2711,11 +2888,33 @@ func (b *ARM64Builder) emitExternCall(layout *arm64FrameLayout, i *ir.ExternCall
 		b.emitInst(0xD63F0200) // blr x16
 	} else if _, ok := b.labels[i.Symbol]; ok {
 		b.emitCall(i.Symbol)
+	} else if b.target.OS == "linux" && i.Symbol != "" {
+		lib := i.LibraryPath
+		if lib == "" || lib == "c" || lib == "libc" {
+			lib = "libc.so.6"
+		}
+		b.registerDynamicImport(lib, i.Symbol)
+		patchOffset := uint32(b.text.Len())
+		b.emitInst(uint32(0xD2800000) | 16)             // MOVZ X16, #0
+		b.emitInst(uint32(0xF2800000) | (1 << 21) | 16) // MOVK X16, #0, LSL #16
+		b.emitInst(uint32(0xF2800000) | (2 << 21) | 16) // MOVK X16, #0, LSL #32
+		b.elfRelocs = append(b.elfRelocs, ELFRelocPatch{
+			TextOffset: patchOffset,
+			Symbol:     i.Symbol,
+			IsARM64:    true,
+		})
+		b.emitInst(0xF9400210) // ldr x16, [x16]
+		b.emitInst(0xD63F0200) // blr x16
+	} else if b.target.OS == "darwin" && i.Symbol != "" {
+		lib := i.LibraryPath
+		if lib == "" || lib == "c" || lib == "libc" {
+			lib = "/usr/lib/libSystem.B.dylib"
+		}
+		b.registerDynamicImport(lib, i.Symbol)
 	}
 
 	if i.Dest != nil {
-		disp := layout.tempOffsets[i.Dest.ID]
-		b.emitStr(regX0, regX29, uint32(disp))
+		b.emitStoreTempReg(layout, regX0, i.Dest)
 	}
 }
 
@@ -2734,6 +2933,7 @@ func (b *ARM64Builder) emitTerminator(fn *ir.Function, layout *arm64FrameLayout,
 			b.emitSub(regX2, regX2, regX3)
 			b.emitStr(regX2, regX1, 0)
 		}
+		b.emitRestoreCalleeRegs(layout)
 		b.emitEpilog(layout.frameSize)
 
 	case *ir.JumpTerminator:
@@ -3686,13 +3886,27 @@ func (b *ARM64Builder) Compile(prog *ir.Program) ([]byte, string, error) {
 		if err := b.applyRelocations(textBytes, machoLayout.TextRVA, machoLayout.RODataRVA, machoLayout.DataRVA); err != nil {
 			return nil, "", err
 		}
-		machoBytes := EmitMachO64Executable(machoLayout, textBytes, rodataBytes, dataFixedSize, "arm64")
+		var dylibs []string
+		for _, imp := range b.dynamicImports {
+			if imp.DLL != "" {
+				dylibs = append(dylibs, imp.DLL)
+			}
+		}
+		machoBytes := EmitMachO64ExecutableWithDylibs(machoLayout, textBytes, rodataBytes, dataFixedSize, dylibs, "arm64")
 		return machoBytes, b.asmListing.String(), nil
 	}
 
 	elfLayout := PrepareELFLayout(len(textBytes), len(rodataBytes))
 	if err := b.applyRelocations(textBytes, elfLayout.TextRVA, elfLayout.RODataRVA, elfLayout.DataRVA); err != nil {
 		return nil, "", err
+	}
+	if len(b.elfRelocs) > 0 {
+		var elfImports []ELFImportSpec
+		for _, imp := range b.dynamicImports {
+			elfImports = append(elfImports, ELFImportSpec{Library: imp.DLL, Symbol: imp.Symbol})
+		}
+		elfBytes := EmitELF64DynamicExecutable(elfLayout, textBytes, rodataBytes, dataFixedSize, elfImports, b.elfRelocs, "arm64")
+		return elfBytes, b.asmListing.String(), nil
 	}
 	elfBytes := EmitELF64Executable(elfLayout, textBytes, rodataBytes, dataFixedSize, "arm64")
 	return elfBytes, b.asmListing.String(), nil
