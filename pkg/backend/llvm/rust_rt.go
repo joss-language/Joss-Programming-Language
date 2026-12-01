@@ -53,6 +53,11 @@ func EnsureRustRuntime(rtDir, targetOS, targetArch string) string {
 	if os.Getenv("JOSS_DISABLE_RUST_RT") == "1" {
 		return ""
 	}
+	if explicit := os.Getenv("JOSS_RUST_RT_LIB"); explicit != "" {
+		if info, statErr := os.Stat(explicit); statErr == nil && info.Size() > 0 {
+			return explicit
+		}
+	}
 	if targetOS == "" {
 		targetOS = runtime.GOOS
 	}

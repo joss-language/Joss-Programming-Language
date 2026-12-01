@@ -65,7 +65,9 @@ jobs:
           sudo apt-get install -y clang lld libsqlite3-dev libssl-dev
 
       - name: Build Rust runtime staticlib
-        run: cargo build --release --manifest-path runtime/rust/Cargo.toml
+        run: |
+          cargo build --release --manifest-path runtime/rust/Cargo.toml
+          echo "JOSS_RUST_RT_LIB=$PWD/runtime/rust/target/release/libjoss_rt_rs.a" >> "$GITHUB_ENV"
 
       - name: Run all 15 Architecture, C11, Go, Joss Stdlib & Strict RAII Gates
         run: go test -v ./tests/architecture

@@ -148,8 +148,10 @@ jobs:
           if [ "${{ runner.os }}" = "Windows" ]; then
             rustup target add x86_64-pc-windows-gnu
             cargo build --release --manifest-path runtime/rust/Cargo.toml --target x86_64-pc-windows-gnu
+            echo "JOSS_RUST_RT_LIB=$(cygpath -w "$PWD/runtime/rust/target/x86_64-pc-windows-gnu/release/libjoss_rt_rs.a")" >> "$GITHUB_ENV"
           else
             cargo build --release --manifest-path runtime/rust/Cargo.toml
+            echo "JOSS_RUST_RT_LIB=$PWD/runtime/rust/target/release/libjoss_rt_rs.a" >> "$GITHUB_ENV"
           fi
 
       - name: Architectural Contract Gate
