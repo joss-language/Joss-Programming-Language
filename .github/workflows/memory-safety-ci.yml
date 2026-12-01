@@ -31,7 +31,7 @@ jobs:
             -DJOSS_HAS_RUST_RT=1 -DJOSS_DB_DISABLE_PG -DJOSS_DB_DISABLE_MYSQL -DJOSS_DB_DISABLE_ODBC \
             -fsanitize=address,undefined -fno-sanitize=alignment -fno-omit-frame-pointer \
             runtime/native/joss_rt.c runtime/native/joss_web_rt.c \
-            runtime/native/joss_db_rt.c \
+            runtime/native/joss_concurrency_rt.c runtime/native/joss_db_rt.c \
             runtime/native/joss_rt_test.c \
             "$RUNNER_TEMP/joss-rust/release/libjoss_rt_rs.a" \
             -lsqlite3 -lcrypto -pthread -ldl -lm -o /tmp/joss_rt_asan
@@ -43,7 +43,7 @@ jobs:
             -DJOSS_HAS_RUST_RT=1 -DJOSS_DB_DISABLE_PG -DJOSS_DB_DISABLE_MYSQL -DJOSS_DB_DISABLE_ODBC \
             -fsanitize=thread -fno-omit-frame-pointer \
             runtime/native/joss_rt.c runtime/native/joss_web_rt.c \
-            runtime/native/joss_db_rt.c \
+            runtime/native/joss_concurrency_rt.c runtime/native/joss_db_rt.c \
             runtime/native/joss_rt_test.c \
             "$RUNNER_TEMP/joss-rust/release/libjoss_rt_rs.a" \
             -lsqlite3 -lcrypto -pthread -ldl -lm -o /tmp/joss_rt_tsan
