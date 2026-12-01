@@ -4,26 +4,14 @@ public func str_contains(string $haystack, string $needle): bool {
     ($needle == "") ? {
         return true
     }
-    int $haystackLength = strlen($haystack)
-    int $needleLength = strlen($needle)
-    ($needleLength > $haystackLength) ? {
-        return false
-    }
-    int $offset = 0
-    while ($offset <= $haystackLength - $needleLength) {
-        (substr($haystack, $offset, $needleLength) == $needle) ? {
-            return true
-        }
-        $offset = $offset + 1
-    }
-    return false
+    return strpos($haystack, $needle) !== false
 }
 
 public func str_starts_with(string $haystack, string $needle) : bool {
     return substr($haystack, 0, strlen($needle)) == $needle
 }
 
-public func str_ends_with(string $haystack, string $needle) : bool {
+public func str_ends_with(string $haystack, string $needle): bool {
     int $haystackLength = strlen($haystack)
     int $needleLength = strlen($needle)
     ($needleLength > $haystackLength) ? {
@@ -35,39 +23,42 @@ public func str_ends_with(string $haystack, string $needle) : bool {
 public func str_replace(string $search, string $replacement, string $subject) : string {
     int $subjectLength = strlen($subject)
     int $searchLength = strlen($search)
-    string $result = ""
     int $cursor = 0
 
     ($searchLength == 0) ? {
-        $result = $replacement
+        array<string> $pieces = [$replacement]
         while ($cursor < $subjectLength) {
-            $result = $result . substr($subject, $cursor, 1) . $replacement
+            $pieces [] = substr($subject, $cursor, 1)
+            $pieces [] = $replacement
             $cursor = $cursor + 1
         }
-        return $result
+        return implode("", $pieces)
     }
+
+    mixed $firstHit = strpos($subject, $search)
+    ($firstHit === false) ? {
+        return $subject
+    }
+
+    array<string> $chunks = []
+    int $firstIdx = intval($firstHit)
+    $chunks [] = substr($subject, 0, $firstIdx)
+    $cursor = $firstIdx + $searchLength
 
     while ($cursor <= $subjectLength) {
         string $remaining = substr($subject, $cursor)
-        int $matchIndex = - 1
-        (substr($remaining, 0, $searchLength) == $search) ? {
-            $matchIndex = 0
-        } : {
-            mixed $relative = strpos($remaining, $search)
-            ($relative !== false) ? {
-                $matchIndex = intval($relative)
-            }
-        }
-        ($matchIndex < 0) ? {
-            $result = $result . $remaining
+        mixed $relative = strpos($remaining, $search)
+        ($relative === false) ? {
+            $chunks [] = $remaining
             $cursor = $subjectLength + 1
         } : {
-            $result = $result . substr($remaining, 0, $matchIndex) . $replacement
+            int $matchIndex = intval($relative)
+            $chunks [] = substr($remaining, 0, $matchIndex)
             $cursor = $cursor + $matchIndex + $searchLength
         }
     }
 
-    return $result
+    return implode($replacement, $chunks)
 }
 
 public func explode(string $separator, string $subject) : array<string> {
@@ -129,26 +120,51 @@ public func explode(string $separator, string $subject) : array<string> {
 }
 
 public func implode(string $separator, array<mixed> $parts) : string {
-    string $separatorText = $separator
-    string $result = ""
-    int $index = 0
     int $length = count($parts)
+    ($length == 0) ? {
+        return ""
+    }
+    ($length == 1) ? {
+        return strval($parts [0])
+    }
+    array<string> $layer = []
+    int $index = 0
     while ($index < $length) {
-        ($index > 0) ? {
-            $result = $result . $separatorText
-        }
-        $result = $result . strval($parts [$index])
+        $layer [] = strval($parts [$index])
         $index = $index + 1
     }
-    return $result
+    while (count($layer) > 1) {
+        array<string> $next = []
+        int $n = count($layer)
+        int $j = 0
+        while ($j < $n) {
+            (($j + 1) < $n) ? {
+                $next [] = $layer [$j] . $separator . $layer [$j + 1]
+            } : {
+                $next [] = $layer [$j]
+            }
+            $j = $j + 2
+        }
+        $layer = $next
+    }
+    return $layer [0]
 }
 
 public func str_repeat(string $text, int $count) : string {
+    ($count <= 0 || strlen($text) == 0) ? {
+        return ""
+    }
     string $result = ""
-    int $index = 0
-    while ($index < $count) {
-        $result = $result . $text
-        $index = $index + 1
+    string $chunk = $text
+    int $remaining = $count
+    while ($remaining > 0) {
+        (($remaining % 2) == 1) ? {
+            $result = $result . $chunk
+        }
+        $remaining = intval($remaining / 2)
+        ($remaining > 0) ? {
+            $chunk = $chunk . $chunk
+        }
     }
     return $result
 }

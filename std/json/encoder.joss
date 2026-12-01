@@ -54,28 +54,18 @@ public class JSONEncoder {
             return JSONEncoder::escape(strval($value))
         }
         (is_array($value)) ? {
-            string $result = "["
-            bool $first = true
+            array<string> $parts = []
             foreach ($value as $item) {
-                (!$first) ? {
-                    $result = $result . ","
-                }
-                $result = $result . JSONEncoder::encodeValue($item)
-                $first = false
+                $parts [] = JSONEncoder::encodeValue($item)
             }
-            return $result . "]"
+            return "[" . implode(",", $parts) . "]"
         }
         (is_map($value)) ? {
-            string $result = "{"
-            bool $first = true
+            array<string> $parts = []
             foreach ($value as $key => $item) {
-                (!$first) ? {
-                    $result = $result . ","
-                }
-                $result = $result . JSONEncoder::escape(strval($key)) . ":" . JSONEncoder::encodeValue($item)
-                $first = false
+                $parts [] = JSONEncoder::escape(strval($key)) . ":" . JSONEncoder::encodeValue($item)
             }
-            return $result . "}"
+            return "{" . implode(",", $parts) . "}"
         }
         (__joss_value_kind($value) == 3) ? {
             return boolval($value) ? "true" : "false"

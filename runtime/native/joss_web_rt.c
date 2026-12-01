@@ -314,7 +314,45 @@ const char* joss_substr(const char* s, int64_t start, int64_t length) {
     s = unbox_web_cstr(s);
     start = joss_unbox_value(start);
     if (length != INT64_MIN) length = joss_unbox_value(length);
-    if (!s) return "";
+    if (!s || !*s) return "";
+
+    /* Fast path: non-negative start and (non-negative length or to-end).
+     * Avoids scanning the entire string to count total_runes first. */
+    if (start >= 0 && (length == INT64_MIN || length >= 0)) {
+        if (length == 0) return "";
+        const char* start_ptr = s;
+        int64_t cur_rune = 0;
+        while (*start_ptr && cur_rune < start) {
+            start_ptr++;
+            while (*start_ptr && ((unsigned char)*start_ptr & 0xC0) == 0x80) {
+                start_ptr++;
+            }
+            cur_rune++;
+        }
+        if (!*start_ptr) return "";
+        size_t byte_len;
+        if (length == INT64_MIN) {
+            byte_len = strlen(start_ptr);
+        } else {
+            const char* end_ptr = start_ptr;
+            int64_t taken = 0;
+            while (*end_ptr && taken < length) {
+                end_ptr++;
+                while (*end_ptr && ((unsigned char)*end_ptr & 0xC0) == 0x80) {
+                    end_ptr++;
+                }
+                taken++;
+            }
+            byte_len = (size_t)(end_ptr - start_ptr);
+        }
+        if (byte_len == 0) return "";
+        char* out = (char*)joss_req_alloc(byte_len + 1);
+        if (!out) return "";
+        memcpy(out, start_ptr, byte_len);
+        out[byte_len] = '\0';
+        return out;
+    }
+
     int64_t total_runes = 0;
     for (const char* p = s; *p; p++) {
         if (((unsigned char)*p & 0xC0) != 0x80) {

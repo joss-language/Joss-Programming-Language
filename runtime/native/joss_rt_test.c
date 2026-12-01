@@ -12,6 +12,7 @@ typedef void (*JossArenaResetPolicy)(int64_t);
 typedef int64_t (*JossArenaUsedPolicy)(int64_t);
 typedef void (*JossArenaDestroyPolicy)(int64_t);
 extern void joss_arena_set_policy(JossArenaCreatePolicy, JossArenaAllocPolicy, JossArenaResetPolicy, JossArenaUsedPolicy, JossArenaDestroyPolicy);
+extern const char* joss_substr(const char* s, int64_t start, int64_t length);
 
 typedef struct TestArenaNode {
     void* ptr;
@@ -389,6 +390,20 @@ int main(void) {
         assert(strcmp(scoped_s, "inside_raii_scope") == 0);
         joss_owned_scope_end(auto_sc);
         /* All 4 resources automatically destroyed on closing brace! */
+    }
+
+    /* 15. Test joss_substr fast path (start >= 0) and negative-index fallback + UTF-8 */
+    {
+        assert(strcmp(joss_substr("abcdef", 0, 3), "abc") == 0);
+        assert(strcmp(joss_substr("abcdef", 2, 2), "cd") == 0);
+        assert(strcmp(joss_substr("abcdef", 2, INT64_MIN), "cdef") == 0);
+        assert(strcmp(joss_substr("abcdef", 0, 0), "") == 0);
+        assert(strcmp(joss_substr("abcdef", 99, 5), "") == 0);
+        assert(strcmp(joss_substr("abcdef", 4, 99), "ef") == 0);
+        assert(strcmp(joss_substr("caf\xC3\xA9", 0, 3), "caf") == 0);
+        assert(strcmp(joss_substr("caf\xC3\xA9", 3, 1), "\xC3\xA9") == 0);
+        assert(strcmp(joss_substr("caf\xC3\xA9", -1, 1), "\xC3\xA9") == 0);
+        assert(strcmp(joss_substr("abcdef", 1, -1), "bcde") == 0);
     }
 
     printf("joss_rt_test: ALL PASSED\n");

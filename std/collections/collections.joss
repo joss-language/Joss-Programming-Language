@@ -11,15 +11,7 @@ public class Stack {
             return null
         } : {
         }
-        var $last = $this->items [$n - 1]
-        array<mixed> $next = []
-        var $i = 0
-        while ($i < ($n - 1)) {
-            $next = array_push($next, $this->items [$i])
-            $i = $i + 1
-        }
-        $this->items = $next
-        return $last
+        return array_pop($this->items)
     }
 
     public func peek(): mixed {
@@ -42,42 +34,46 @@ public class Stack {
 
 public class Queue {
     private array<mixed> $items = []
+    private int $head = 0
 
     public func enqueue(mixed $item): void {
         $this->items = array_push($this->items, $item)
     }
 
     public func dequeue(): mixed {
-        var $n = count($this->items)
-        ($n == 0) ? {
+        int $n = count($this->items)
+        ($this->head >= $n) ? {
             return null
-        } : {
         }
-        var $first = $this->items [0]
-        array<mixed> $next = []
-        var $i = 1
-        while ($i < $n) {
-            $next = array_push($next, $this->items [$i])
-            $i = $i + 1
+        var $first = $this->items [$this->head]
+        $this->head = $this->head + 1
+        ($this->head >= 64 && ($this->head * 2) >= $n) ? {
+            array<mixed> $next = []
+            int $i = $this->head
+            while ($i < $n) {
+                $next = array_push($next, $this->items [$i])
+                $i = $i + 1
+            }
+            $this->items = $next
+            $this->head = 0
         }
-        $this->items = $next
         return $first
     }
 
-    public func peek(): mixed {
-        var $n = count($this->items)
-        ($n == 0) ? {
+    public func peek() : mixed {
+        int $n = count($this->items)
+        ($this->head >= $n) ? {
             return null
-        } : {
         }
-        return $this->items [0]
+        return $this->items [$this->head]
     }
 
-    public func size(): int {
-        return count($this->items)
+    public func size() : int {
+        int $rem = count($this->items) - $this->head
+        return($rem > 0) ? $rem : 0
     }
 
-    public func isEmpty(): bool {
-        return count($this->items) == 0
+    public func isEmpty() : bool {
+        return $this->size() == 0
     }
 }

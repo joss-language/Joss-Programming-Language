@@ -802,8 +802,12 @@ func TestDifferential_PureJossStringPredicates(t *testing.T) {
 	const source = `
 print(str_contains("abc", "b"));
 print(str_contains("abc", "a"));
+print(str_contains("abc", "z"));
 print(str_contains("café", "é"));
 print(str_contains("abc", ""));
+string $big = str_repeat("abcdefghij", 2000);
+print(str_contains($big, "NOT_PRESENT"));
+print(str_contains($big, "fghijabc"));
 print(str_starts_with("café", "ca"));
 print(str_starts_with("café", "café"));
 print(str_starts_with("abc", "abcd"));

@@ -664,7 +664,12 @@ void joss_memory_set_watchdog_policy(JossMemoryWatchdogPolicy policy) {
     g_joss_memory_watchdog_policy = policy;
 }
 
+static _Thread_local const char* tls_byte_at_str = NULL;
+static _Thread_local size_t      tls_byte_at_len = 0;
+
 void joss_req_arena_reset(void) {
+    tls_byte_at_str = NULL;
+    tls_byte_at_len = 0;
     bool shrunk = false;
     if (tls_req_arena) {
         if (joss_arena_bytes_used(tls_req_arena) > 262144U) {
@@ -681,6 +686,8 @@ void joss_req_arena_reset(void) {
 }
 
 void joss_req_arena_release(void) {
+    tls_byte_at_str = NULL;
+    tls_byte_at_len = 0;
     if (tls_req_arena) {
         joss_arena_destroy(tls_req_arena);
         tls_req_arena = NULL;
@@ -1889,7 +1896,17 @@ int64_t joss___joss_string_byte_at(const char* s, int64_t idx) {
     }
     s = unbox_cstr(s);
     if (!s) return 0;
-    size_t n = strlen(s);
+    if (idx == 0) {
+        return (int64_t)(unsigned char)s[0];
+    }
+    size_t n;
+    if (s == tls_byte_at_str && tls_byte_at_str[tls_byte_at_len] == '\0') {
+        n = tls_byte_at_len;
+    } else {
+        n = strlen(s);
+        tls_byte_at_str = s;
+        tls_byte_at_len = n;
+    }
     if ((size_t)idx >= n) return 0;
     return (int64_t)(unsigned char)s[idx];
 }

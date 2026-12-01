@@ -13,22 +13,22 @@ public func __joss_builtin_html_escape(mixed $v): string {
 public func __joss_builtin_rawurlencode(mixed $v): string {
     string $s = ($v == null) ? "" : strval($v)
     string $hex = "0123456789ABCDEF"
-    string $out = ""
+    array<string> $parts = []
     int $i = 0
     int $c = __joss_string_byte_at($s, $i)
     while ($c != 0) {
         bool $safe = ($c >= 65 && $c <= 90) || ($c >= 97 && $c <= 122) || ($c >= 48 && $c <= 57) || $c == 45 || $c == 95 || $c == 46 || $c == 126
         ($safe) ? {
-            $out = $out . __joss_byte_string($c)
+            $parts [] = __joss_byte_string($c)
         } : {
             int $hi = intval($c / 16) % 16
             int $lo = $c % 16
-            $out = $out . "%" . substr($hex, $hi, 1) . substr($hex, $lo, 1)
+            $parts [] = "%" . substr($hex, $hi, 1) . substr($hex, $lo, 1)
         }
         $i = $i + 1
         $c = __joss_string_byte_at($s, $i)
     }
-    return $out
+    return implode("", $parts)
 }
 
 public func __joss_builtin_urlencode(mixed $v): string {
@@ -44,35 +44,30 @@ public func __joss_builtin_config(string $key, string $def = ""): string {
 
 public func __joss_builtin_base64_encode(string $s) : string {
     string $tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-    int $n = strlen($s)
-    string $out = ""
+    array<string> $parts = []
     int $i = 0
-    while ($i < $n) {
-        int $b0 = __joss_string_byte_at(substr($s, $i, 1), 0)
-        int $b1 = ($i + 1 < $n) ? __joss_string_byte_at(substr($s, $i + 1, 1), 0) : 0
-        int $b2 = ($i + 2 < $n) ? __joss_string_byte_at(substr($s, $i + 2, 1), 0) : 0
+    int $b0 = __joss_string_byte_at($s, $i)
+    while ($b0 != 0) {
+        int $b1 = __joss_string_byte_at($s, $i + 1)
+        int $b2 = ($b1 != 0) ? __joss_string_byte_at($s, $i + 2) : 0
         int $v = ($b0 * 65536) + ($b1 * 256) + $b2
         int $c0 = intval($v / 262144) % 64
         int $c1 = intval($v / 4096) % 64
         int $c2 = intval($v / 64) % 64
         int $c3 = $v % 64
-        $out = $out . substr($tbl, $c0, 1) . substr($tbl, $c1, 1)
-        ($i + 1 < $n) ? {
-            $out = $out . substr($tbl, $c2, 1)
-        } : {
-            $out = $out . "="
-        }
-        ($i + 2 < $n) ? {
-            $out = $out . substr($tbl, $c3, 1)
-        } : {
-            $out = $out . "="
+        string $p2 = ($b1 != 0) ? substr($tbl, $c2, 1) : "="
+        string $p3 = ($b2 != 0) ? substr($tbl, $c3, 1) : "="
+        $parts [] = substr($tbl, $c0, 1) . substr($tbl, $c1, 1) . $p2 . $p3
+        ($b1 == 0 || $b2 == 0) ? {
+            break
         }
         $i = $i + 3
+        $b0 = __joss_string_byte_at($s, $i)
     }
-    return $out
+    return implode("", $parts)
 }
 
-public func __joss_builtin_chr(int $code): string {
+public func __joss_builtin_chr(int $code) : string {
     return __joss_byte_string($code)
 }
 
@@ -91,32 +86,37 @@ private func __joss_hex_val(int $c): int {
 
 public func __joss_builtin_urldecode(mixed $v) : string {
     string $s = ($v == null) ? "" : strval($v)
-    int $n = strlen($s)
-    string $out = ""
+    (!str_contains($s, "%") &&!str_contains($s, "+")) ? {
+        return $s
+    }
+    array<string> $parts = []
     int $i = 0
-    while ($i < $n) {
-        string $ch = substr($s, $i, 1)
-        ($ch == "+") ? {
-            $out = $out . " "
+    int $c = __joss_string_byte_at($s, $i)
+    while ($c != 0) {
+        ($c == 43) ? {
+            $parts [] = " "
             $i = $i + 1
         } : {
-            ($ch == "%" && $i + 2 < $n) ? {
-                int $h1 = __joss_hex_val(__joss_string_byte_at(substr($s, $i + 1, 1), 0))
-                int $h2 = __joss_hex_val(__joss_string_byte_at(substr($s, $i + 2, 1), 0))
+            ($c == 37) ? {
+                int $b1 = __joss_string_byte_at($s, $i + 1)
+                int $b2 = ($b1 != 0) ? __joss_string_byte_at($s, $i + 2) : 0
+                int $h1 = __joss_hex_val($b1)
+                int $h2 = __joss_hex_val($b2)
                 ($h1 >= 0 && $h2 >= 0) ? {
-                    $out = $out . __joss_byte_string(($h1 * 16) + $h2)
+                    $parts [] = __joss_byte_string(($h1 * 16) + $h2)
                     $i = $i + 3
                 } : {
-                    $out = $out . $ch
+                    $parts [] = "%"
                     $i = $i + 1
                 }
             } : {
-                $out = $out . $ch
+                $parts [] = __joss_byte_string($c)
                 $i = $i + 1
             }
         }
+        $c = __joss_string_byte_at($s, $i)
     }
-    return $out
+    return implode("", $parts)
 }
 
 public func __joss_builtin_rawurldecode(mixed $v) : string {
@@ -144,38 +144,64 @@ public func __joss_builtin_trim(mixed $v, mixed $cutset = null) : string {
     return substr($s, $start, $end - $start)
 }
 
-public func __joss_builtin_strtolower(mixed $v): string {
+public func __joss_builtin_strtolower(mixed $v) : string {
     string $s = ($v == null) ? "" : strval($v)
-    int $n = strlen($s)
-    string $out = ""
     int $i = 0
-    while ($i < $n) {
-        string $ch = substr($s, $i, 1)
-        int $c = __joss_string_byte_at($ch, 0)
+    int $c = __joss_string_byte_at($s, $i)
+    bool $needsChange = false
+    while ($c != 0) {
         ($c >= 65 && $c <= 90) ? {
-            $out = $out . __joss_byte_string($c + 32)
-        } : {
-            $out = $out . $ch
+            $needsChange = true
+            break
         }
         $i = $i + 1
+        $c = __joss_string_byte_at($s, $i)
     }
-    return $out
+    (!$needsChange) ? {
+        return $s
+    }
+    array<string> $parts = []
+    int $j = 0
+    int $b = __joss_string_byte_at($s, $j)
+    while ($b != 0) {
+        ($b >= 65 && $b <= 90) ? {
+            $parts [] = __joss_byte_string($b + 32)
+        } : {
+            $parts [] = __joss_byte_string($b)
+        }
+        $j = $j + 1
+        $b = __joss_string_byte_at($s, $j)
+    }
+    return implode("", $parts)
 }
 
-public func __joss_builtin_strtoupper(mixed $v): string {
+public func __joss_builtin_strtoupper(mixed $v) : string {
     string $s = ($v == null) ? "" : strval($v)
-    int $n = strlen($s)
-    string $out = ""
     int $i = 0
-    while ($i < $n) {
-        string $ch = substr($s, $i, 1)
-        int $c = __joss_string_byte_at($ch, 0)
+    int $c = __joss_string_byte_at($s, $i)
+    bool $needsChange = false
+    while ($c != 0) {
         ($c >= 97 && $c <= 122) ? {
-            $out = $out . __joss_byte_string($c - 32)
-        } : {
-            $out = $out . $ch
+            $needsChange = true
+            break
         }
         $i = $i + 1
+        $c = __joss_string_byte_at($s, $i)
     }
-    return $out
+    (!$needsChange) ? {
+        return $s
+    }
+    array<string> $parts = []
+    int $j = 0
+    int $b = __joss_string_byte_at($s, $j)
+    while ($b != 0) {
+        ($b >= 97 && $b <= 122) ? {
+            $parts [] = __joss_byte_string($b - 32)
+        } : {
+            $parts [] = __joss_byte_string($b)
+        }
+        $j = $j + 1
+        $b = __joss_string_byte_at($s, $j)
+    }
+    return implode("", $parts)
 }

@@ -102,7 +102,12 @@ public class HttpServer {
 
     public static func handle(mixed $raw, mixed $client = null, string $peerIp = "127.0.0.1") : string {
         string $rawText = strval($raw)
-        var $lines = explode("\r\n", $rawText)
+        string $headText = $rawText
+        mixed $reqHdrEnd = strpos($rawText, "\r\n\r\n")
+        ($reqHdrEnd !== false && intval($reqHdrEnd) >= 0) ? {
+            $headText = substr($rawText, 0, intval($reqHdrEnd))
+        }
+        var $lines = explode("\r\n", $headText)
         guard (count($lines) > 0) : {
             return "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
         }
@@ -115,173 +120,144 @@ public class HttpServer {
         string $_method = $reqLine [0]
         string $path = $reqLine [1]
         var $requestData = HttpRequestParser::parse($rawText)
-        var $pathParts = explode("?", $path)
-        (count($pathParts) > 0) ? {
-            $path = $pathParts [0]
+        mixed $qPos = strpos($path, "?")
+        ($qPos !== false && intval($qPos) >= 0) ? {
+            $path = substr($path, 0, intval($qPos))
         }
 
-        // Parse HTTP request headers
-        var $upgradeHeader = ""
-        var $connectionHeader = ""
-        var $secKey = ""
-        var $idx = 1
-        var $numLines = count($lines)
-        while ($idx < $numLines) {
-            var $line = $lines [$idx]
-            (strlen($line) == 0) ? {
-                break
-            }
-            var $lowerLine = strtolower($line)
-            (str_contains($lowerLine, "upgrade:")) ? {
-                var $uParts = explode(":", $line)
-                (count($uParts) >= 2) ? {
-                    $upgradeHeader = trim($uParts [1])
-                }
-            }
-            (str_contains($lowerLine, "connection:")) ? {
-                var $cParts = explode(":", $line)
-                (count($cParts) >= 2) ? {
-                    $connectionHeader = trim($cParts [1])
-                }
-            }
-            (str_contains($lowerLine, "sec-websocket-key:")) ? {
-                var $kParts = explode(":", $line)
-                (count($kParts) >= 2) ? {
-                    $secKey = trim($kParts [1])
-                }
-            }
-            $idx++
+        var $headers = $requestData ["_headers"] ?? {
+    }
+    var $upgradeHeader = strval($headers ["upgrade"] ?? "")
+    var $connectionHeader = strval($headers ["connection"] ?? "")
+    var $secKey = strval($headers ["sec-websocket-key"] ?? "")
+
+    // WebSocket Upgrade detection
+    var $isWebSocket = WebSocketProtocol::isUpgradeRequest($upgradeHeader, $connectionHeader)
+    ($isWebSocket) ? {
+        guard ($secKey != "" && $client != null) : {
+            return "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
+        }
+        Socket $wsSocket = $client
+        $wsSocket->send(WebSocketProtocol::handshakeResponse($secKey))
+        map $websocketSession = __joss_empty_request_session()
+        __joss_http_dispatch("__websocket__", $path, $wsSocket, $websocketSession, "")
+        return "__JOSS_WEBSOCKET_HANDLED__"
+    }
+
+    string $appEnv = strtolower(trim(env("APP_ENV", "")))
+    bool $isProd = ($appEnv == "production" || $appEnv == "prod")
+    string $hrUrl = trim(env("JOSS_HOT_RELOAD_URL", ""))
+    bool $isHotReload = (!$isProd) && (strlen($hrUrl) > 0) && (env("JOSS_HOT_RELOAD", "") != "false")
+
+    // Health & live-reload endpoints are strictly disabled in compiled production binaries
+    ($isHotReload) ? {
+        guard ($path != "/__joss_health") : {
+            return "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-cache, no-store\r\nConnection: close\r\n\r\n" . time()
         }
 
-        // WebSocket Upgrade detection
-        var $isWebSocket = WebSocketProtocol::isUpgradeRequest($upgradeHeader, $connectionHeader)
-        ($isWebSocket) ? {
-            guard ($secKey != "" && $client != null) : {
-                return "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
-            }
-            Socket $wsSocket = $client
-            $wsSocket->send(WebSocketProtocol::handshakeResponse($secKey))
-            map $websocketSession = __joss_empty_request_session()
-            __joss_http_dispatch("__websocket__", $path, $wsSocket, $websocketSession, "")
-            return "__JOSS_WEBSOCKET_HANDLED__"
+        // Live script for Hot-Reload DOM diffing / morphing
+        guard ($path != "/__joss_live.js") : {
+            return "HTTP/1.1 200 OK\r\nContent-Type: application/javascript; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n" . HotReload::liveJs()
         }
 
-        string $appEnv = strtolower(trim(env("APP_ENV", "")))
-        bool $isProd = ($appEnv == "production" || $appEnv == "prod")
-        string $hrUrl = trim(env("JOSS_HOT_RELOAD_URL", ""))
-        bool $isHotReload = (!$isProd) && (strlen($hrUrl) > 0) && (env("JOSS_HOT_RELOAD", "") != "false")
+        // WebSocket endpoint for Hot-Reload compatibility
+        guard ($path != "/__hot_reload") : {
+            return "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-cache, no-store\r\nConnection: close\r\n\r\nok"
+        }
+    }
 
-        // Health & live-reload endpoints are strictly disabled in compiled production binaries
-        ($isHotReload) ? {
-            guard ($path != "/__joss_health") : {
-                return "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-cache, no-store\r\nConnection: close\r\n\r\n" . time()
-            }
+    // Early /favicon.ico fallback
+    ($path == "/favicon.ico") ? {
+        (file_exists("public/favicon.ico")) ? {
+            return "HTTP/1.1 200 OK\r\nContent-Type: image/x-icon\r\nCache-Control: public, max-age=86400\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . file_get_contents("public/favicon.ico")
+        }
+        (file_exists("public/favicon.svg")) ? {
+            return "HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\nCache-Control: public, max-age=86400\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . file_get_contents("public/favicon.svg")
+        }
+        (file_exists("assets/logo.png")) ? {
+            return "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nCache-Control: public, max-age=86400\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . file_get_contents("assets/logo.png")
+        }
+        (file_exists("assets/logo.ico")) ? {
+            return "HTTP/1.1 200 OK\r\nContent-Type: image/x-icon\r\nCache-Control: public, max-age=86400\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . file_get_contents("assets/logo.ico")
+        }
+    }
 
-            // Live script for Hot-Reload DOM diffing / morphing
-            guard ($path != "/__joss_live.js") : {
-                return "HTTP/1.1 200 OK\r\nContent-Type: application/javascript; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n" . HotReload::liveJs()
-            }
+    // IndexNow verification key endpoint (/<INDEXNOW_KEY>.txt)
+    string $indexNowKey = trim(env("INDEXNOW_KEY", ""))
+    (strlen($indexNowKey) > 0 && $path == ("/" . $indexNowKey . ".txt")) ? {
+        return "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $indexNowKey
+    }
 
-            // WebSocket endpoint for Hot-Reload compatibility
-            guard ($path != "/__hot_reload") : {
-                return "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-cache, no-store\r\nConnection: close\r\n\r\nok"
+    bool $unsafeStatic = HttpServer::isUnsafeStaticPath($path)
+    bool $isLegacyPublicPrefix = (str_starts_with($path, "/public/") || $path == "/public")
+
+    // 1. Static assets embedded directly in the standalone executable binary (.rodata)
+    // In Hot-Reload dev mode, prefer live disk assets so CSS/SCSS/JS updates apply instantly without recompiling.
+    (!$unsafeStatic &&!$isLegacyPublicPrefix &&!$isHotReload) ? {
+        var $embedded = __joss_get_embedded_asset($path)
+        guard ($embedded == "" || $embedded == null) : {
+            var $mime = Mime::fromPath($path)
+            string $cacheCtrl = HttpServer::staticCacheHeader($path)
+            return "HTTP/1.1 200 OK\r\nContent-Type: " . $mime . "\r\nCache-Control: " . $cacheCtrl . "\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $embedded
+        }
+    }
+
+    // 2. Dynamic disk-backed assets:
+    //    - /assets/css/*.css -> first check ephemeral SCSS cache assets/.joss_cache/css/, then assets/css/
+    //    - /assets/...       -> serve directly from assets/
+    //    - /<file>           -> serve directly from public/<file> (without /public/ prefix)
+    var $isStatic = (!$unsafeStatic) && (!$isLegacyPublicPrefix) && (str_starts_with($path, "/assets/") || str_contains($path, "."))
+    var $foundStatic = false
+    var $staticContent = ""
+    var $staticMime = ""
+    ($isStatic) ? {
+        string $filePath = (str_starts_with($path, "/")) ? substr($path, 1, strlen($path) - 1) : $path
+        (str_starts_with($filePath, "assets/css/") && str_ends_with(strtolower($filePath), ".css")) ? {
+            string $cachedCss = "assets/.joss_cache/css/" . substr($filePath, 11, strlen($filePath) - 11)
+            (file_exists($cachedCss)) ? {
+                $foundStatic = true
+                $staticContent = file_get_contents($cachedCss)
+                $staticMime = "text/css; charset=utf-8"
             }
         }
-
-        // Early /favicon.ico fallback
-        ($path == "/favicon.ico") ? {
-            (file_exists("public/favicon.ico")) ? {
-                return "HTTP/1.1 200 OK\r\nContent-Type: image/x-icon\r\nCache-Control: public, max-age=86400\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . file_get_contents("public/favicon.ico")
-            }
-            (file_exists("public/favicon.svg")) ? {
-                return "HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\nCache-Control: public, max-age=86400\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . file_get_contents("public/favicon.svg")
-            }
-            (file_exists("assets/logo.png")) ? {
-                return "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nCache-Control: public, max-age=86400\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . file_get_contents("assets/logo.png")
-            }
-            (file_exists("assets/logo.ico")) ? {
-                return "HTTP/1.1 200 OK\r\nContent-Type: image/x-icon\r\nCache-Control: public, max-age=86400\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . file_get_contents("assets/logo.ico")
+        (!$foundStatic && str_starts_with($filePath, "assets/")) ? {
+            (file_exists($filePath)) ? {
+                $foundStatic = true
+                $staticContent = file_get_contents($filePath)
+                $staticMime = Mime::fromPath($filePath)
             }
         }
-
-        // IndexNow verification key endpoint (/<INDEXNOW_KEY>.txt)
-        string $indexNowKey = trim(env("INDEXNOW_KEY", ""))
-        (strlen($indexNowKey) > 0 && $path == ("/" . $indexNowKey . ".txt")) ? {
-            return "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $indexNowKey
-        }
-
-        bool $unsafeStatic = HttpServer::isUnsafeStaticPath($path)
-        bool $isLegacyPublicPrefix = (str_starts_with($path, "/public/") || $path == "/public")
-
-        // 1. Static assets embedded directly in the standalone executable binary (.rodata)
-        // In Hot-Reload dev mode, prefer live disk assets so CSS/SCSS/JS updates apply instantly without recompiling.
-        (!$unsafeStatic &&!$isLegacyPublicPrefix &&!$isHotReload) ? {
-            var $embedded = __joss_get_embedded_asset($path)
-            guard ($embedded == "" || $embedded == null) : {
-                var $mime = Mime::fromPath($path)
-                string $cacheCtrl = HttpServer::staticCacheHeader($path)
-                return "HTTP/1.1 200 OK\r\nContent-Type: " . $mime . "\r\nCache-Control: " . $cacheCtrl . "\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $embedded
-            }
-        }
-
-        // 2. Dynamic disk-backed assets:
-        //    - /assets/css/*.css -> first check ephemeral SCSS cache assets/.joss_cache/css/, then assets/css/
-        //    - /assets/...       -> serve directly from assets/
-        //    - /<file>           -> serve directly from public/<file> (without /public/ prefix)
-        var $isStatic = (!$unsafeStatic) && (!$isLegacyPublicPrefix) && (str_starts_with($path, "/assets/") || str_contains($path, "."))
-        var $foundStatic = false
-        var $staticContent = ""
-        var $staticMime = ""
-        ($isStatic) ? {
-            string $filePath = (str_starts_with($path, "/")) ? substr($path, 1, strlen($path) - 1) : $path
-            (str_starts_with($filePath, "assets/css/") && str_ends_with(strtolower($filePath), ".css")) ? {
-                string $cachedCss = "assets/.joss_cache/css/" . substr($filePath, 11, strlen($filePath) - 11)
-                (file_exists($cachedCss)) ? {
-                    $foundStatic = true
-                    $staticContent = file_get_contents($cachedCss)
-                    $staticMime = "text/css; charset=utf-8"
-                }
-            }
-            (!$foundStatic && str_starts_with($filePath, "assets/")) ? {
-                (file_exists($filePath)) ? {
+        (!$foundStatic &&!str_starts_with($filePath, "assets/")) ? {
+            var $publicFile = "public/" . $filePath
+            (file_exists($publicFile)) ? {
+                $foundStatic = true
+                $staticContent = file_get_contents($publicFile)
+                $staticMime = Mime::fromPath($publicFile)
+            } : {
+                // Allow direct uploads/ or project-relative non-public static paths (e.g. /uploads/...)
+                (str_starts_with($filePath, "uploads/") && file_exists($filePath)) ? {
                     $foundStatic = true
                     $staticContent = file_get_contents($filePath)
                     $staticMime = Mime::fromPath($filePath)
                 }
             }
-            (!$foundStatic &&!str_starts_with($filePath, "assets/")) ? {
-                var $publicFile = "public/" . $filePath
-                (file_exists($publicFile)) ? {
-                    $foundStatic = true
-                    $staticContent = file_get_contents($publicFile)
-                    $staticMime = Mime::fromPath($publicFile)
-                } : {
-                    // Allow direct uploads/ or project-relative non-public static paths (e.g. /uploads/...)
-                    (str_starts_with($filePath, "uploads/") && file_exists($filePath)) ? {
-                        $foundStatic = true
-                        $staticContent = file_get_contents($filePath)
-                        $staticMime = Mime::fromPath($filePath)
-                    }
-                }
-            }
         }
-        guard (!$foundStatic) : {
-            string $cacheCtrl = ($isHotReload) ? "no-cache" : HttpServer::staticCacheHeader($path)
-            return "HTTP/1.1 200 OK\r\nContent-Type: " . $staticMime . "\r\nCache-Control: " . $cacheCtrl . "\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $staticContent
-        }
-
-        // Fallback to embedded static assets in Hot-Reload mode if not present on disk
-        (!$unsafeStatic &&!$isLegacyPublicPrefix && $isHotReload) ? {
-            var $embeddedDev = __joss_get_embedded_asset($path)
-            guard ($embeddedDev == "" || $embeddedDev == null) : {
-                var $mimeDev = Mime::fromPath($path)
-                return "HTTP/1.1 200 OK\r\nContent-Type: " . $mimeDev . "\r\nCache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $embeddedDev
-            }
-        }
-
-        // Keep request session state in the canonical Joss Session store.
-        var $headers = $requestData ["_headers"] ?? {
     }
+    guard (!$foundStatic) : {
+        string $cacheCtrl = ($isHotReload) ? "no-cache" : HttpServer::staticCacheHeader($path)
+        return "HTTP/1.1 200 OK\r\nContent-Type: " . $staticMime . "\r\nCache-Control: " . $cacheCtrl . "\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $staticContent
+    }
+
+    // Fallback to embedded static assets in Hot-Reload mode if not present on disk
+    (!$unsafeStatic &&!$isLegacyPublicPrefix && $isHotReload) ? {
+        var $embeddedDev = __joss_get_embedded_asset($path)
+        guard ($embeddedDev == "" || $embeddedDev == null) : {
+            var $mimeDev = Mime::fromPath($path)
+            return "HTTP/1.1 200 OK\r\nContent-Type: " . $mimeDev . "\r\nCache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $embeddedDev
+        }
+    }
+
+    // Keep request session state in the canonical Joss Session store.
     string $trustProxy = strtolower(trim(env("TRUST_PROXY", "true")))
     string $xff = ($trustProxy != "false" && $trustProxy != "0") ? strval($headers ["x-forwarded-for"] ?? "") : ""
     string $clientIp = $peerIp
@@ -460,10 +436,15 @@ guard ($dispatched == "" || $dispatched == null) : {
     ($xfProto == "https") ? {
         $respStr = __joss_http_inject_header($respStr, "Strict-Transport-Security: max-age=31536000; includeSubDomains")
     }
-    (str_contains($respStr, "Content-Type: text/html") &&!str_contains($respStr, "Cache-Control:")) ? {
+    string $respHeaders = $respStr
+    mixed $hdrSep = strpos($respStr, "\r\n\r\n")
+    ($hdrSep !== false && intval($hdrSep) >= 0) ? {
+        $respHeaders = substr($respStr, 0, intval($hdrSep))
+    }
+    (str_contains($respHeaders, "Content-Type: text/html") &&!str_contains($respHeaders, "Cache-Control:")) ? {
         $respStr = __joss_http_inject_header($respStr, "Cache-Control: no-store, no-cache, must-revalidate")
     }
-    ($clearStaleJwtCookie &&!str_contains($respStr, "Set-Cookie: joss_token=")) ? {
+    ($clearStaleJwtCookie &&!str_contains($respHeaders, "Set-Cookie: joss_token=")) ? {
         $respStr = __joss_http_inject_header($respStr, "Set-Cookie: joss_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
     }
     return __joss_http_inject_header($respStr, $webSession->getCookieHeader())

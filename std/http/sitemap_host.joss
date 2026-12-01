@@ -35,7 +35,7 @@ private func __joss_sitemap_xml_escape(string $value) : string {
     return $value
 }
 
-private func __joss_sitemap_append_entry(string $xml, string $baseUrl, mixed $raw) : string {
+private func __joss_sitemap_format_entry(string $baseUrl, mixed $raw) : string {
     string $loc = ""
     string $changefreq = "weekly"
     string $priority = "0.8"
@@ -47,13 +47,13 @@ private func __joss_sitemap_append_entry(string $xml, string $baseUrl, mixed $ra
         $loc = strval($raw)
     }
     ($loc == "" || __joss_sitemap_excluded($loc)) ? {
-        return $xml
+        return ""
     }
     string $absolute = $loc
     (substr($loc, 0, 7) != "http://" && substr($loc, 0, 8) != "https://") ? {
         $absolute = $baseUrl . $loc
     }
-    return $xml . "  <url><loc>" . __joss_sitemap_xml_escape($absolute) . "</loc><changefreq>" . __joss_sitemap_xml_escape($changefreq) . "</changefreq><priority>" . __joss_sitemap_xml_escape($priority) . "</priority></url>\n"
+    return "  <url><loc>" . __joss_sitemap_xml_escape($absolute) . "</loc><changefreq>" . __joss_sitemap_xml_escape($changefreq) . "</changefreq><priority>" . __joss_sitemap_xml_escape($priority) . "</priority></url>\n"
 }
 
 public func __joss_host_Sitemap_add(mixed $loc, mixed $changefreq = null, mixed $priority = null) : void {
@@ -96,29 +96,40 @@ public func __joss_host_Sitemap_generate(mixed $baseUrl = null) : string {
     ($base == "") ? {
         $base = "http://localhost"
     }
-    string $xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-    $xml = $xml . "<?xml-stylesheet type=\"text/xsl\" href=\"/sitemap.xsl\"?>\n"
-    $xml = $xml . "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
+    array<string> $chunks = [
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n",
+    "<?xml-stylesheet type=\"text/xsl\" href=\"/sitemap.xsl\"?>\n",
+    "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
+    ]
 
     foreach (__JossSitemapState::$entries as $entry) {
-        $xml = __joss_sitemap_append_entry($xml, $base, $entry)
+        string $row = __joss_sitemap_format_entry($base, $entry)
+        ($row != "") ? {
+            $chunks [] = $row
+        }
     }
     foreach (__JossSitemapState::$providers as $provider) {
         mixed $provided = $provider()
         (is_array($provided)) ? {
             foreach ($provided as $item) {
-                $xml = __joss_sitemap_append_entry($xml, $base, $item)
+                string $row = __joss_sitemap_format_entry($base, $item)
+                ($row != "") ? {
+                    $chunks [] = $row
+                }
             }
         }
     }
     (count(__JossSitemapState::$entries) == 0 && count(__JossSitemapState::$providers) == 0) ? {
         array<string> $defaults = ["/", "/lenguaje", "/docs", "/blog", "/creador", "/catalogs", "/pub"]
         foreach ($defaults as $path) {
-            $xml = __joss_sitemap_append_entry($xml, $base, $path)
+            string $row = __joss_sitemap_format_entry($base, $path)
+            ($row != "") ? {
+                $chunks [] = $row
+            }
         }
     }
-    $xml = $xml . "</urlset>\n"
-    return substr($xml, 0, strlen($xml))
+    $chunks [] = "</urlset>\n"
+    return implode("", $chunks)
 }
 
 public func __joss_host_Sitemap_xsl() : string {
