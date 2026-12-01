@@ -102,56 +102,18 @@ public class HttpServer {
 
     public static func handle(mixed $raw, mixed $client = null, string $peerIp = "127.0.0.1") : string {
         string $rawText = strval($raw)
-        var $lines = explode("\r\n", $rawText)
-        guard (count($lines) > 0) : {
-            return "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
-        }
-
-        var $reqLine = explode(" ", $lines [0])
-        guard (count($reqLine) >= 2) : {
-            return "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
-        }
-
-        string $_method = $reqLine [0]
-        string $path = $reqLine [1]
         var $requestData = HttpRequestParser::parse($rawText)
-        var $pathParts = explode("?", $path)
-        (count($pathParts) > 0) ? {
-            $path = $pathParts [0]
+        guard ($requestData ["_error"] == null) : {
+            return "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
         }
 
-        // Parse HTTP request headers
-        var $upgradeHeader = ""
-        var $connectionHeader = ""
-        var $secKey = ""
-        var $idx = 1
-        var $numLines = count($lines)
-        while ($idx < $numLines) {
-            var $line = $lines [$idx]
-            (strlen($line) == 0) ? {
-                break
-            }
-            var $lowerLine = strtolower($line)
-            (str_contains($lowerLine, "upgrade:")) ? {
-                var $uParts = explode(":", $line)
-                (count($uParts) >= 2) ? {
-                    $upgradeHeader = trim($uParts [1])
-                }
-            }
-            (str_contains($lowerLine, "connection:")) ? {
-                var $cParts = explode(":", $line)
-                (count($cParts) >= 2) ? {
-                    $connectionHeader = trim($cParts [1])
-                }
-            }
-            (str_contains($lowerLine, "sec-websocket-key:")) ? {
-                var $kParts = explode(":", $line)
-                (count($kParts) >= 2) ? {
-                    $secKey = trim($kParts [1])
-                }
-            }
-            $idx++
-        }
+        string $_method = $requestData ["_method"]
+        string $path = $requestData ["_path"]
+        var $headers = $requestData ["_headers"]
+
+        var $upgradeHeader = $headers ["upgrade"] ?? ""
+        var $connectionHeader = $headers ["connection"] ?? ""
+        var $secKey = $headers ["sec-websocket-key"] ?? ""
 
         // WebSocket Upgrade detection
         var $isWebSocket = WebSocketProtocol::isUpgradeRequest($upgradeHeader, $connectionHeader)
@@ -280,7 +242,7 @@ public class HttpServer {
         }
 
         // Keep request session state in the canonical Joss Session store.
-        var $headers = $requestData ["_headers"] ?? {
+        $headers = $requestData ["_headers"] ?? {
     }
     string $trustProxy = strtolower(trim(env("TRUST_PROXY", "true")))
     string $xff = ($trustProxy != "false" && $trustProxy != "0") ? strval($headers ["x-forwarded-for"] ?? "") : ""
