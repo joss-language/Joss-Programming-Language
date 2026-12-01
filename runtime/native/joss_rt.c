@@ -1918,6 +1918,40 @@ int64_t joss_fast_hash(const char* s) {
 }
 #endif
 
+#if defined(JOSS_HAS_RUST_RT)
+extern int64_t joss_rs_mutex_new(void);
+extern void    joss_rs_mutex_lock(int64_t m);
+extern void    joss_rs_mutex_unlock(int64_t m);
+extern int64_t joss_rs_rwmutex_new(void);
+extern void    joss_rs_rwmutex_rlock(int64_t m);
+extern void    joss_rs_rwmutex_runlock(int64_t m);
+extern void*   joss_rs_wg_new(void);
+extern void    joss_rs_wg_add(void* wg, int64_t delta);
+extern void    joss_rs_wg_wait(void* wg);
+extern int64_t joss_rs_make_chan(int64_t cap);
+extern int64_t joss_rs_send(int64_t ch, int64_t val);
+extern int64_t joss_rs_recv(int64_t ch);
+extern int64_t joss_rs_close(int64_t ch);
+
+void*   fn_Mutex_new(void) { return (void*)(uintptr_t)joss_rs_mutex_new(); }
+void    fn_Mutex_lock(void* m) { joss_rs_mutex_lock((int64_t)(uintptr_t)m); }
+void    fn_Mutex_unlock(void* m) { joss_rs_mutex_unlock((int64_t)(uintptr_t)m); }
+
+void*   fn_RWMutex_new(void) { return (void*)(uintptr_t)joss_rs_rwmutex_new(); }
+void    fn_RWMutex_rLock(void* m) { joss_rs_rwmutex_rlock((int64_t)(uintptr_t)m); }
+void    fn_RWMutex_rUnlock(void* m) { joss_rs_rwmutex_runlock((int64_t)(uintptr_t)m); }
+
+void*   fn_WaitGroup_new(void) { return joss_rs_wg_new(); }
+void    fn_WaitGroup_add(void* wg, int64_t delta) { joss_rs_wg_add(wg, delta); }
+void    fn_WaitGroup_done(void* wg) { joss_rs_wg_add(wg, -1); }
+void    fn_WaitGroup_wait(void* wg) { joss_rs_wg_wait(wg); }
+
+int64_t joss_make_chan(int64_t cap) { return joss_rs_make_chan(cap); }
+void    joss_send(int64_t ch, int64_t val) { joss_rs_send(ch, val); }
+int64_t joss_recv(int64_t ch) { return joss_rs_recv(ch); }
+void    joss_close(int64_t ch) { joss_rs_close(ch); }
+#endif
+
 int64_t joss_strlen(const char* s) {
     size_t blen = 0;
     if (joss_bytes_unwrap(s, &blen)) {
@@ -2457,8 +2491,41 @@ static void* joss_gc_alloc(uint32_t kind, size_t size) {
     return (void*)(uintptr_t)payload;
 }
 
+#if defined(_WIN32)
+#include <psapi.h>
+#elif defined(__APPLE__)
+#include <mach/mach.h>
+#elif defined(__unix__)
+#include <unistd.h>
+#endif
+
 int64_t joss_memory_rss_raw(void) {
-    return 0;
+#if defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS pmc;
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) {
+        return (int64_t)pmc.WorkingSetSize;
+    }
+    return 4 * 1024 * 1024;
+#elif defined(__APPLE__)
+    mach_task_basic_info_data_t info;
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) == KERN_SUCCESS) {
+        return (int64_t)info.resident_size;
+    }
+    return 4 * 1024 * 1024;
+#elif defined(__unix__)
+    JOSS_AUTO_FILE FILE* f = fopen("/proc/self/statm", "r");
+    if (f) {
+        long pages = 0;
+        long resident = 0;
+        if (fscanf(f, "%ld %ld", &pages, &resident) == 2) {
+            return (int64_t)resident * (int64_t)sysconf(_SC_PAGESIZE);
+        }
+    }
+    return 4 * 1024 * 1024;
+#else
+    return 4 * 1024 * 1024;
+#endif
 }
 
 int64_t joss_memory_arena_used_raw(void) {

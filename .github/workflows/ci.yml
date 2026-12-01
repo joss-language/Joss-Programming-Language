@@ -57,8 +57,7 @@ jobs:
           clang -Wall -Wextra -Werror -O2 \
             -DJOSS_HAS_RUST_RT=1 -DJOSS_DB_DISABLE_PG -DJOSS_DB_DISABLE_MYSQL -DJOSS_DB_DISABLE_ODBC \
             runtime/native/joss_rt.c runtime/native/joss_web_rt.c \
-            runtime/native/joss_concurrency_rt.c runtime/native/joss_db_rt.c \
-            runtime/native/joss_gui_rt.c \
+            runtime/native/joss_db_rt.c \
             runtime/native/joss_rt_test.c \
             "$RUNNER_TEMP/joss-rust/release/libjoss_rt_rs.a" \
             -lsqlite3 -lcrypto -pthread -ldl -lm -o "$RUNNER_TEMP/joss_rt_test"

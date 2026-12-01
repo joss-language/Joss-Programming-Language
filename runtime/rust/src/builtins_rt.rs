@@ -20,6 +20,8 @@ fn cache_map() -> &'static Mutex<HashMap<String, CacheEntry>> {
     CACHE_STORE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// # Safety
+/// `s` must either be null or point to a valid null-terminated C string.
 #[no_mangle]
 pub unsafe extern "C" fn joss_fast_hash(s: *const c_char) -> i64 {
     if s.is_null() {
