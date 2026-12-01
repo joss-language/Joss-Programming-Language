@@ -142,6 +142,16 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Build Rust runtime staticlib
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            rustup target add x86_64-pc-windows-gnu
+            cargo build --release --manifest-path runtime/rust/Cargo.toml --target x86_64-pc-windows-gnu
+          else
+            cargo build --release --manifest-path runtime/rust/Cargo.toml
+          fi
+
       - name: Architectural Contract Gate
         run: go test -v -count=1 ./tests/architecture
 

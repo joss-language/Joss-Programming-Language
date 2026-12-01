@@ -64,6 +64,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang lld libsqlite3-dev libssl-dev
 
+      - name: Build Rust runtime staticlib
+        run: cargo build --release --manifest-path runtime/rust/Cargo.toml
+
       - name: Run all 15 Architecture, C11, Go, Joss Stdlib & Strict RAII Gates
         run: go test -v ./tests/architecture
 
