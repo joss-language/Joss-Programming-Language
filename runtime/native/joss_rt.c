@@ -2622,7 +2622,7 @@ void joss_register_plugin_dispatcher(void* fn) {
 char* joss_web_strdup(const char* s) {
     if (!s) return NULL;
     size_t n = strlen(s);
-    char* copy = (char*)malloc(n + 1);
+    char* copy = (char*)joss_raw_allocate(n + 1, false);
     if (!copy) return NULL;
     memcpy(copy, s, n + 1);
     return copy;
