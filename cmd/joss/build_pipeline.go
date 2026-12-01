@@ -14,15 +14,17 @@ import (
 
 // ProjectBuildConfig stores user overrides and build configurations.
 type ProjectBuildConfig struct {
-	Mode         string
-	TargetOS     string
-	TargetArch   string
-	Profile      string
-	PruneFiles   bool
-	PruneMethods bool
-	KeepClasses  []string
-	KeepSymbols  []string
-	KeepFiles    []string
+	Mode          string
+	TargetOS      string
+	TargetArch    string
+	Profile       string
+	PruneFiles    bool
+	PruneMethods  bool
+	KeepClasses   []string
+	KeepSymbols   []string
+	KeepFiles     []string
+	LLVMEnabled   bool
+	LLVMLibraries []string
 }
 
 // LoadProjectBuildConfig parses joss.yaml if present for build directives.
@@ -69,6 +71,15 @@ func LoadProjectBuildConfig() ProjectBuildConfig {
 	cfg.KeepClasses = parseManifestStringList(content, "keep_classes")
 	cfg.KeepSymbols = parseManifestStringList(content, "keep_symbols")
 	cfg.KeepFiles = parseManifestStringList(content, "keep_files")
+	if llvmVal := packageManifestValue(content, "build", "llvm"); llvmVal == "true" {
+		cfg.LLVMEnabled = true
+	} else if strings.Contains(content, "\nllvm: true") || strings.HasPrefix(strings.TrimSpace(content), "llvm: true") {
+		cfg.LLVMEnabled = true
+	}
+	cfg.LLVMLibraries = parseManifestStringList(content, "libraries")
+	if len(cfg.LLVMLibraries) == 0 {
+		cfg.LLVMLibraries = parseManifestStringList(content, "native_libs")
+	}
 
 	return cfg
 }

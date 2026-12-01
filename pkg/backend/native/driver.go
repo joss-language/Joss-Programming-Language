@@ -35,6 +35,8 @@ type BuildOptions struct {
 	GUI           bool
 	SeedTables    map[string][]map[string]string
 	StaticLibs    []string
+	ProjectDir    string
+	LLVMManifest  *LLVMManifestConfig
 }
 
 // programRequiresC11WebRuntime identifies applications lowered with the native
@@ -224,7 +226,22 @@ func BuildProgram(prog *ir.Program, opts BuildOptions) (*BuildResult, error) {
 	// runtime C11, que sólo implementa BackendLLVM.
 	selectedBackend := opts.Backend
 	if selectedBackend == "" || selectedBackend == BackendAuto {
-		if programRequiresC11WebRuntime(prog) {
+		var manifest LLVMManifestConfig
+		if opts.LLVMManifest != nil {
+			manifest = *opts.LLVMManifest
+		} else {
+			manifest = LoadLLVMManifestFromDir(opts.ProjectDir)
+		}
+		needsLLVMBridge, err := ValidateAndResolveLLVMBridge(prog, manifest)
+		if err != nil {
+			return nil, err
+		}
+		if needsLLVMBridge {
+			if !NewNativeCompiler().HasNativeToolchain() {
+				return nil, fmt.Errorf("%s\n\nEl puente LLVM declarado en joss.yaml requiere el toolchain LLVM/Zig de Joss", analyzer.FormatCapabilityError("LLVM extern bridge"))
+			}
+			selectedBackend = BackendLLVM
+		} else if programRequiresC11WebRuntime(prog) {
 			if !NewNativeCompiler().HasNativeToolchain() {
 				return nil, fmt.Errorf("%s\n\nLa aplicación HTTP requiere BackendLLVM y el runtime C11 nativo; instala o distribuye el toolchain LLVM/Zig de Joss", analyzer.FormatCapabilityError("HTTP runtime C11"))
 			}
