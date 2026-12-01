@@ -12,7 +12,6 @@
 #define JOSS_WIRE_UNUSED
 #endif
 
-#include "joss_crypto_primitives.inc"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,7 +25,81 @@ extern int64_t joss_rs_tcp_connect(const char* host, int64_t port, int64_t timeo
 extern int64_t joss_rs_tcp_write(int64_t fd, const uint8_t* data, size_t len);
 extern int64_t joss_rs_tcp_read(int64_t fd, uint8_t* buf, size_t max_bytes);
 extern int64_t joss_rs_tcp_close(int64_t fd);
+extern void    joss_rs_sha256(const uint8_t* data, size_t len, uint8_t out[32]);
+extern void    joss_rs_hmac_sha256(const uint8_t* key, size_t key_len, const uint8_t* msg, size_t msg_len, uint8_t out[32]);
+extern void    joss_rs_pbkdf2_sha256(const uint8_t* pass, size_t pass_len, const uint8_t* salt, size_t salt_len, uint32_t iterations, uint8_t out[32]);
 #endif
+
+static inline void joss_prim_sha256(const uint8_t* data, size_t len, uint8_t out[32]) {
+#if defined(JOSS_HAS_RUST_RT)
+    joss_rs_sha256(data, len, out);
+#else
+    memset(out, 0, 32);
+#endif
+}
+
+static inline void joss_prim_hmac_sha256(const uint8_t* key, size_t key_len, const uint8_t* msg, size_t msg_len, uint8_t out[32]) {
+#if defined(JOSS_HAS_RUST_RT)
+    joss_rs_hmac_sha256(key, key_len, msg, msg_len, out);
+#else
+    memset(out, 0, 32);
+#endif
+}
+
+static inline void joss_prim_pbkdf2_sha256(const uint8_t* pass, size_t pass_len, const uint8_t* salt, size_t salt_len, uint32_t iterations, uint8_t out[32]) {
+#if defined(JOSS_HAS_RUST_RT)
+    joss_rs_pbkdf2_sha256(pass, pass_len, salt, salt_len, iterations, out);
+#else
+    memset(out, 0, 32);
+#endif
+}
+
+static inline void joss_prim_base64_encode(const uint8_t* in, size_t len, char* out) {
+    static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t i = 0, j = 0;
+    while (i < len) {
+        uint32_t a = in[i++];
+        uint32_t b = (i < len) ? in[i++] : 0;
+        uint32_t c = (i < len) ? in[i++] : 0;
+        uint32_t triple = (a << 16) | (b << 8) | c;
+        out[j++] = tbl[(triple >> 18) & 0x3F];
+        out[j++] = tbl[(triple >> 12) & 0x3F];
+        out[j++] = (i > len + 1) ? '=' : tbl[(triple >> 6) & 0x3F];
+        out[j++] = (i > len) ? '=' : tbl[triple & 0x3F];
+    }
+    out[j] = '\0';
+}
+
+static inline size_t joss_prim_base64_decode(const char* in, uint8_t* out, size_t out_cap) {
+    size_t in_len = strlen(in);
+    size_t out_len = 0;
+    uint32_t buf = 0;
+    int bits = 0;
+    for (size_t i = 0; i < in_len; i++) {
+        char ch = in[i];
+        int val = -1;
+        if (ch >= 'A' && ch <= 'Z') val = ch - 'A';
+        else if (ch >= 'a' && ch <= 'z') val = ch - 'a' + 26;
+        else if (ch >= '0' && ch <= '9') val = ch - '0' + 52;
+        else if (ch == '+') val = 62;
+        else if (ch == '/') val = 63;
+        else if (ch == '=') break;
+        if (val >= 0) {
+            buf = (buf << 6) | (uint32_t)val;
+            bits += 6;
+            if (bits >= 8) {
+                bits -= 8;
+                if (out_len < out_cap) out[out_len++] = (uint8_t)((buf >> bits) & 0xFF);
+            }
+        }
+    }
+    return out_len;
+}
+
+static inline void joss_prim_md5(const uint8_t* data, size_t len, uint8_t out[16]) {
+    (void)data; (void)len;
+    memset(out, 0, 16);
+}
 
 static void joss_wire_close(joss_wire_sock_t s) {
 #if defined(JOSS_HAS_RUST_RT)

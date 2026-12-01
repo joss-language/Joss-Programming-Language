@@ -320,8 +320,8 @@ slow:
 	buf.WriteString("declare i64 @joss_max(i64, i64)\n")
 	buf.WriteString("declare i64 @joss_strlen(i8*)\n")
 	buf.WriteString("declare i1 @joss_str_eq(i8*, i8*)\n")
-	buf.WriteString("declare i1 @joss_dp_get(i64, i64, i64, i64*)\n")
-	buf.WriteString("declare void @joss_dp_put(i64, i64, i64, i64)\n")
+	buf.WriteString("declare i1 @joss_rs_dp_get(i64, i64, i64, i64*)\n")
+	buf.WriteString("declare void @joss_rs_dp_put(i64, i64, i64, i64)\n")
 	buf.WriteString("declare i64 @joss_rs_async_spawn(i64, i64, i1)\n")
 	buf.WriteString("declare i64 @joss_rs_async_await(i64)\n")
 	buf.WriteString("declare i64 @joss_rs_make_chan(i64)\n")
@@ -350,7 +350,7 @@ slow:
 		"joss_sb_new": true, "joss_sb_append": true, "joss_sb_append_i64": true, "joss_sb_to_string": true,
 		"joss_intval": true, "joss_abs": true, "joss_min": true, "joss_max": true,
 		"joss_strlen": true, "joss_str_eq": true,
-		"joss_dp_get": true, "joss_dp_put": true,
+		"joss_rs_dp_get": true, "joss_rs_dp_put": true,
 		"joss_rs_async_spawn": true, "joss_rs_async_await": true,
 		"joss_rs_make_chan": true, "joss_rs_send": true, "joss_rs_recv": true, "joss_rs_close": true,
 	}
@@ -365,7 +365,7 @@ slow:
 		"joss_closure_env_set": "void", "joss_closure_env_get": "i8*",
 		"joss_closure_alloc": "i8*", "joss_closure_prepare_call": "i8*",
 		"joss_is_not_null": "i1", "joss_i64_to_str": "i8*", "joss_f64_to_string": "i8*",
-		"joss_dp_get": "i1", "joss_dp_put": "void",
+		"joss_rs_dp_get": "i1", "joss_rs_dp_put": "void",
 		"joss_rs_async_spawn": "i64", "joss_rs_async_await": "i64",
 		"joss_rs_make_chan": "i64", "joss_rs_send": "void", "joss_rs_recv": "i64", "joss_rs_close": "void",
 	}
@@ -1121,7 +1121,7 @@ func (e *LLVMEmitter) emitFunction(buf *bytes.Buffer, fn *ir.Function) error {
 		}
 		buf.WriteString("dp_entry:\n")
 		buf.WriteString("    %dp_out = alloca i64, align 8\n")
-		buf.WriteString(fmt.Sprintf("    %%dp_hit = call i1 @joss_dp_get(i64 %d, i64 %s, i64 %s, i64* %%dp_out)\n",
+		buf.WriteString(fmt.Sprintf("    %%dp_hit = call i1 @joss_rs_dp_get(i64 %d, i64 %s, i64 %s, i64* %%dp_out)\n",
 			e.activeDPFnID, e.activeDPParam0, e.activeDPParam1))
 		buf.WriteString(fmt.Sprintf("    br i1 %%dp_hit, label %%dp_ret, label %%%s\n", fn.Blocks[0].Label))
 		buf.WriteString("dp_ret:\n")
@@ -1968,7 +1968,7 @@ func (e *LLVMEmitter) emitTerminator(fn *ir.Function, term ir.Terminator) (strin
 		retLLVM := MapLLVMType(fn.ReturnType)
 		pre, valExpr := e.coerceLLVM(t.Val, retLLVM, fmt.Sprintf("ret_%p", t))
 		if e.activeDPFnID > 0 && retLLVM == "i64" {
-			return fmt.Sprintf("%scall void @joss_dp_put(i64 %d, i64 %s, i64 %s, i64 %s)\n\t%sret i64 %s",
+			return fmt.Sprintf("%scall void @joss_rs_dp_put(i64 %d, i64 %s, i64 %s, i64 %s)\n\t%sret i64 %s",
 				pre, e.activeDPFnID, e.activeDPParam0, e.activeDPParam1, valExpr, popPrefix, valExpr), nil
 		}
 		return fmt.Sprintf("%s%sret %s %s", pre, popPrefix, retLLVM, valExpr), nil

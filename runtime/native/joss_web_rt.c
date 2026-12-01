@@ -12,7 +12,22 @@
 
 #define JOSS_USE_RAW_POLICY_MACROS 1
 #include "joss_rt.h"
-#include "joss_crypto_primitives.inc"
+
+static inline void joss_simple_b64(const uint8_t* in, size_t len, char* out) {
+    static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t i = 0, j = 0;
+    while (i < len) {
+        uint32_t a = in[i++];
+        uint32_t b = (i < len) ? in[i++] : 0;
+        uint32_t c = (i < len) ? in[i++] : 0;
+        uint32_t triple = (a << 16) | (b << 8) | c;
+        out[j++] = tbl[(triple >> 18) & 0x3F];
+        out[j++] = tbl[(triple >> 12) & 0x3F];
+        out[j++] = (i > len + 1) ? '=' : tbl[(triple >> 6) & 0x3F];
+        out[j++] = (i > len) ? '=' : tbl[triple & 0x3F];
+    }
+    out[j] = '\0';
+}
 
 #include <ctype.h>
 #include <stdio.h>
@@ -381,7 +396,7 @@ const char* joss_sha1_base64(const char* s) {
 #endif
     char* out = (char*)joss_req_alloc(32);
     if (!out) return "";
-    (void)joss_prim_base64_encode(digest, 20, out);
+    joss_simple_b64(digest, 20, out);
     return out;
 }
 
@@ -2146,7 +2161,6 @@ double joss_decimal(int64_t v) {
  * ========================================================================= */
 #include "joss_services_rt.inc"
 #include "joss_ws_rt.inc"
-#include "joss_plugin_rt.inc"
 #if defined(JOSS_NO_DB)
 void fn_Model_registerClass(const char* name, const char* meta_json) {
     (void)name;
@@ -2154,5 +2168,4 @@ void fn_Model_registerClass(const char* name, const char* meta_json) {
 }
 #endif
 
-#include "joss_builtins_rt.inc"
 #include "joss_session_rt.inc"
