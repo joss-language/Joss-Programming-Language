@@ -702,7 +702,7 @@ slow:
 					}
 					registerCallDecl(rtFunc, ci.Dest, retT, ci.Args, nil)
 				case *ir.CallBuiltinInst:
-					if prog.Functions[ci.BuiltinID] != nil {
+					if prog.Functions[ci.BuiltinID] != nil || prog.Functions["__joss_builtin_"+ci.BuiltinID] != nil {
 						continue
 					}
 					if ci.BuiltinID == "intval" && len(ci.Args) == 1 && (ci.Args[0].Type().IsFloat() || ci.Args[0].Type().IsInteger() || ci.Args[0].Type().Kind == ir.TypeKindBool) {
@@ -1050,6 +1050,7 @@ func computeReachableFunctions(prog *ir.Program) map[string]bool {
 					}
 				case *ir.CallBuiltinInst:
 					enqueue(ci.BuiltinID)
+					enqueue("__joss_builtin_" + ci.BuiltinID)
 					for _, a := range ci.Args {
 						inspectValue(a)
 					}
@@ -1477,6 +1478,9 @@ func (e *LLVMEmitter) emitInstruction(inst ir.Instruction) (string, error) {
 	case *ir.CallBuiltinInst:
 		if e.program.Functions[i.BuiltinID] != nil {
 			return e.emitDirectCall(i.BuiltinID, i.Dest, i.Args, fmt.Sprintf("cb_%p", i)), nil
+		}
+		if e.program.Functions["__joss_builtin_"+i.BuiltinID] != nil {
+			return e.emitDirectCall("__joss_builtin_"+i.BuiltinID, i.Dest, i.Args, fmt.Sprintf("cb_%p", i)), nil
 		}
 		if i.BuiltinID == "intval" && len(i.Args) == 1 && i.Dest != nil {
 			if i.Args[0].Type().IsFloat() {
