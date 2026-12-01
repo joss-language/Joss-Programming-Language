@@ -1,0 +1,235 @@
+// Pure-Joss SQLite3 / Database runtime (`std/database/db_native.joss`).
+// Replaces C11 `__joss_db_is_connected`, `__joss_db_query`, `__joss_db_execute` in `joss_db_rt.c`.
+extern "C" library "sqlite3" {
+public func sqlite3_open(string $filename, int $ppDb): int
+public func sqlite3_close(int $db): int
+public func sqlite3_prepare_v2(int $db, string $sql, int $nByte, int $ppStmt, int $pzTail): int
+public func sqlite3_step(int $stmt): int
+public func sqlite3_column_count(int $stmt): int
+public func sqlite3_column_name(int $stmt, int $iCol): int
+public func sqlite3_column_type(int $stmt, int $iCol): int
+public func sqlite3_column_int64(int $stmt, int $iCol): int
+public func sqlite3_column_text(int $stmt, int $iCol): int
+public func sqlite3_bind_null(int $stmt, int $idx): int
+public func sqlite3_bind_int64(int $stmt, int $idx, int $val): int
+public func sqlite3_bind_text(int $stmt, int $idx, string $val, int $nByte, int $destructor): int
+public func sqlite3_finalize(int $stmt): int
+public func sqlite3_changes(int $db): int
+}
+
+public class JossDbState {
+    public static int $dbHandle = 0
+    public static bool $initialized = false
+    public static bool $connected = false
+    public static string $driver = ""
+
+    public static func openSQLite(string $path): bool {
+        JossDbState::$initialized = true
+        JossDbState::$driver = "sqlite"
+        JossDbState::$connected = false
+        JossDbState::$dbHandle = 0
+        int $ppDb = JossOS::allocRaw(8)
+        guard ($ppDb != 0) : {
+            return false
+        }
+        __joss_mem_write_word($ppDb, 0)
+        int $rc = 1
+        unsafe {
+            $rc = sqlite3_open($path, $ppDb)
+        }
+        int $h = __joss_mem_read_word($ppDb)
+        JossOS::freeRaw($ppDb)
+        ($rc == 0 && $h != 0) ? {
+            JossDbState::$dbHandle = $h
+            JossDbState::$connected = true
+            return true
+        }
+        return false
+    }
+}
+
+public func __joss_cstr_to_string(int $ptr) : string {
+    guard ($ptr != 0) : {
+        return ""
+    }
+    string $out = ""
+    int $i = 0
+    while ($i < 65536) {
+        int $b = __joss_bit_and(__joss_mem_read_word($ptr + $i), 255)
+        ($b == 0) ? {
+            break
+        }
+        $out = $out . chr($b)
+        $i = $i + 1
+    }
+    return $out
+}
+
+private func __joss_db_ensure_connected() : bool {
+    (JossDbState::$initialized) ? {
+        return JossDbState::$connected
+    }
+    JossDbState::$initialized = true
+    string $drv = strtolower(env("DB", env("DB_MOTOR", env("DB_CONNECTION", env("DB_DRIVER", "")))))
+    string $dbPath = env("DB_DATABASE", env("DB_PATH", ""))
+    (($drv == "" && strlen($dbPath) == 0 && file_exists("database.sqlite"))) ? {
+        $drv = "sqlite"
+        $dbPath = "database.sqlite"
+    }
+    (($drv == "sqlite" || $drv == "sqlite3") && strlen($dbPath) == 0) ? {
+        $dbPath = "database.sqlite"
+    }
+    (($drv == "sqlite" || $drv == "sqlite3") && strlen($dbPath) > 0) ? {
+        JossDbState::$driver = "sqlite"
+        int $ppDb = JossOS::allocRaw(8)
+        ($ppDb != 0) ? {
+            __joss_mem_write_word($ppDb, 0)
+            int $rc = 1
+            unsafe {
+                $rc = sqlite3_open($dbPath, $ppDb)
+            }
+            int $h = __joss_mem_read_word($ppDb)
+            JossOS::freeRaw($ppDb)
+            ($rc == 0 && $h != 0) ? {
+                JossDbState::$dbHandle = $h
+                JossDbState::$connected = true
+            }
+        }
+    }
+    return JossDbState::$connected
+}
+
+public func __joss_db_is_connected() : bool {
+    return __joss_db_ensure_connected()
+}
+
+private func __joss_db_bind_params(int $stmt, array $bindings) : void {
+    int $total = count($bindings)
+    int $i = 0
+    while ($i < $total) {
+        var $val = $bindings [$i]
+        int $idx = $i + 1
+        ($val === null) ? {
+            unsafe {
+                sqlite3_bind_null($stmt, $idx)
+            }
+        } : {
+            (is_int($val) || $val === true || $val === false) ? {
+                int $iv = intval($val)
+                unsafe {
+                    sqlite3_bind_int64($stmt, $idx, $iv)
+                }
+            } : {
+                string $sv = strval($val)
+                unsafe {
+                    sqlite3_bind_text($stmt, $idx, $sv, - 1, 0)
+                }
+            }
+        }
+        $i = $i + 1
+    }
+}
+
+public func __joss_db_query(string $sql, array $bindings = []) : array {
+    guard (__joss_db_ensure_connected() && JossDbState::$dbHandle != 0) : {
+        return []
+    }
+    int $ppStmt = JossOS::allocRaw(8)
+    guard ($ppStmt != 0) : {
+        return []
+    }
+    __joss_mem_write_word($ppStmt, 0)
+    int $rc = 1
+    unsafe {
+        $rc = sqlite3_prepare_v2(JossDbState::$dbHandle, $sql, - 1, $ppStmt, 0)
+    }
+    int $stmt = __joss_mem_read_word($ppStmt)
+    JossOS::freeRaw($ppStmt)
+    guard ($rc == 0 && $stmt != 0) : {
+        return []
+    }
+    __joss_db_bind_params($stmt, $bindings)
+    array $rows = []
+    while (true) {
+        int $step = 0
+        unsafe {
+            $step = sqlite3_step($stmt)
+        }
+        ($step != 100) ? {
+            break
+        }
+        int $cols = 0
+        unsafe {
+            $cols = sqlite3_column_count($stmt)
+        }
+        map<string, mixed> $row = {
+    }
+    int $c = 0
+    while ($c < $cols) {
+        int $namePtr = 0
+        int $ctype = 5
+        unsafe {
+            $namePtr = sqlite3_column_name($stmt, $c)
+            $ctype = sqlite3_column_type($stmt, $c)
+        }
+        string $colName = __joss_cstr_to_string($namePtr)
+        ($ctype == 5) ? {
+            $row [$colName] = null
+        } : {
+            ($ctype == 1) ? {
+                int $iv = 0
+                unsafe {
+                    $iv = sqlite3_column_int64($stmt, $c)
+                }
+                $row [$colName] = $iv
+            } : {
+                int $txtPtr = 0
+                unsafe {
+                    $txtPtr = sqlite3_column_text($stmt, $c)
+                }
+                $row [$colName] = __joss_cstr_to_string($txtPtr)
+            }
+        }
+        $c = $c + 1
+    }
+    $rows [] = $row
+}
+unsafe {
+    sqlite3_finalize($stmt)
+}
+return $rows
+}
+
+public func __joss_db_execute(string $sql, array $bindings = []) : int {
+    guard (__joss_db_ensure_connected() && JossDbState::$dbHandle != 0) : {
+        return 0
+    }
+    int $ppStmt = JossOS::allocRaw(8)
+    guard ($ppStmt != 0) : {
+        return 0
+    }
+    __joss_mem_write_word($ppStmt, 0)
+    int $rc = 1
+    unsafe {
+        $rc = sqlite3_prepare_v2(JossDbState::$dbHandle, $sql, - 1, $ppStmt, 0)
+    }
+    int $stmt = __joss_mem_read_word($ppStmt)
+    JossOS::freeRaw($ppStmt)
+    guard ($rc == 0 && $stmt != 0) : {
+        return 0
+    }
+    __joss_db_bind_params($stmt, $bindings)
+    int $step = 0
+    unsafe {
+        $step = sqlite3_step($stmt)
+        sqlite3_finalize($stmt)
+    }
+    ($step != 101 && $step != 100) ? {
+        return 0
+    }
+    int $ch = 0
+    unsafe {
+        $ch = sqlite3_changes(JossDbState::$dbHandle)
+    }
+    return $ch
+}

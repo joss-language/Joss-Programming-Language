@@ -6,6 +6,14 @@ public func realloc(int $ptr, int $size): int
 public func free(int $ptr): void
 public func memset(int $ptr, int $value, int $size): int
 public func memcpy(int $destination, int $source, int $size): int
+public func fopen(string $path, string $mode): int
+public func fread(int $buf, int $size, int $count, int $stream): int
+public func fwrite(string $buf, int $size, int $count, int $stream): int
+public func fseek(int $stream, int $offset, int $whence): int
+public func ftell(int $stream): int
+public func fflush(int $stream): int
+public func fclose(int $stream): int
+public func system(string $cmd): int
 }
 
 public class JossOS {
@@ -45,5 +53,69 @@ public class JossOS {
                 memcpy($destination, $source, $bytes)
             }
         }
+    }
+
+    public static func fopenRaw(string $path, string $mode) : int {
+        int $res = 0
+        unsafe {
+            $res = fopen($path, $mode)
+        }
+        return $res
+    }
+
+    public static func freadRaw(int $buf, int $size, int $count, int $stream): int {
+        int $res = 0
+        unsafe {
+            $res = fread($buf, $size, $count, $stream)
+        }
+        return $res
+    }
+
+    public static func fwriteRaw(int $buf, int $size, int $count, int $stream): int {
+        int $res = 0
+        unsafe {
+            $res = fwrite($buf, $size, $count, $stream)
+        }
+        return $res
+    }
+
+    public static func fseekRaw(int $stream, int $offset, int $whence): int {
+        int $res = - 1
+        unsafe {
+            $res = fseek($stream, $offset, $whence)
+        }
+        return $res
+    }
+
+    public static func ftellRaw(int $stream): int {
+        int $res = - 1
+        unsafe {
+            $res = ftell($stream)
+        }
+        return $res
+    }
+
+    public static func fflushRaw(int $stream): int {
+        int $res = - 1
+        unsafe {
+            $res = fflush($stream)
+        }
+        return $res
+    }
+
+    public static func fcloseRaw(int $stream): int {
+        int $res = - 1
+        unsafe {
+            $res = fclose($stream)
+        }
+        return $res
+    }
+
+    public static func systemRaw(string $cmd): int {
+        int $res = - 1
+        unsafe {
+            $res = system($cmd)
+        }
+        return $res
     }
 }

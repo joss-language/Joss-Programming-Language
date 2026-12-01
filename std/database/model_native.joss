@@ -1,0 +1,393 @@
+// Pure-Joss Model ORM runtime (`std/database/model_native.joss`).
+// Replaces C11 `fn_Model_*` helpers in `joss_db_rt.c` by delegating to `GranDB`.
+public class JossModelRegistry {
+    public static map $classes = {
+}
+public static map $methods = {
+}
+}
+
+public func Model_registerClass(string $className, string $metaJson): void {
+    var $decoded = __joss_host_JSON_decode($metaJson)
+    map $meta = is_map($decoded) ? $decoded : {
+    }
+    ($meta ["table"] == null || strval($meta ["table"]) == "") ? {
+        $meta ["table"] = strtolower($className) . "s"
+    }
+    ($meta ["primaryKey"] == null || strval($meta ["primaryKey"]) == "") ? {
+        $meta ["primaryKey"] = "id"
+    }
+    JossModelRegistry::$classes [$className] = $meta
+}
+
+public func Model_registerMethod(string $className, string $methodName, mixed $fnPtr, int $arity) : void {
+    JossModelRegistry::$methods [$className . "::" . $methodName] = $fnPtr
+}
+
+private func __joss_model_meta(string $className) : map {
+    (isset(JossModelRegistry::$classes [$className])) ? {
+        return JossModelRegistry::$classes [$className]
+    }
+    Model_registerClass($className, "{}")
+    return JossModelRegistry::$classes [$className]
+}
+
+public func Model_newInstance(string $className) : map {
+    map $meta = __joss_model_meta($className)
+    map $inst = {
+    "__class": $className,
+    "__table": strval($meta ["table"]),
+    "__pk": strval($meta ["primaryKey"]),
+    "__exists": false,
+    "__attrs" : {
+    },
+    "__wheres": [],
+    "__orders": [],
+    "__limit": - 1,
+    "__offset": - 1
+}
+return $inst
+}
+
+public func Model_query(string $className): map {
+    return Model_newInstance($className)
+}
+
+public func Model_getAttr(map $self, string $name): mixed {
+    map $attrs = isset($self ["__attrs"]) ? $self ["__attrs"] : {
+    }
+    return isset($attrs [$name]) ? $attrs [$name] : null
+}
+
+public func Model_setAttr(map $self, string $name, mixed $val): void {
+    map $attrs = isset($self ["__attrs"]) ? $self ["__attrs"] : {
+    }
+    $attrs [$name] = $val
+    $self ["__attrs"] = $attrs
+}
+
+public func Model_fill(map $self, map $attrs): map {
+    map $cur = isset($self ["__attrs"]) ? $self ["__attrs"] : {
+    }
+    foreach ($attrs as $k => $v) {
+        $cur [strval($k)] = $v
+    }
+    $self ["__attrs"] = $cur
+    return $self
+}
+
+public func Model_forceFill(map $self, map $attrs): map {
+    return Model_fill($self, $attrs)
+}
+
+public func Model_where(map $self, string $col, mixed $arg2, mixed $arg3 = null, int $hasArg3 = 0): map {
+    array $wheres = isset($self ["__wheres"]) ? $self ["__wheres"] : []
+    string $op = ($hasArg3 != 0) ? strval($arg2) : "="
+    mixed $val = ($hasArg3 != 0) ? $arg3 : $arg2
+    $wheres [] = {"bool": "AND", "col": $col, "op": $op, "val": $val
+}
+$self ["__wheres"] = $wheres
+return $self
+}
+
+public func Model_orWhere(map $self, string $col, mixed $arg2, mixed $arg3 = null, int $hasArg3 = 0): map {
+    array $wheres = isset($self ["__wheres"]) ? $self ["__wheres"] : []
+    string $op = ($hasArg3 != 0) ? strval($arg2) : "="
+    mixed $val = ($hasArg3 != 0) ? $arg3 : $arg2
+    $wheres [] = {"bool": "OR", "col": $col, "op": $op, "val": $val
+}
+$self ["__wheres"] = $wheres
+return $self
+}
+
+public func Model_whereIn(map $self, string $col, array $arr): map {
+    array $wheres = isset($self ["__wheres"]) ? $self ["__wheres"] : []
+    $wheres [] = {"bool": "AND", "col": $col, "op": "IN", "val": $arr
+}
+$self ["__wheres"] = $wheres
+return $self
+}
+
+public func Model_whereNull(map $self, string $col): map {
+    array $wheres = isset($self ["__wheres"]) ? $self ["__wheres"] : []
+    $wheres [] = {"bool": "AND", "col": $col, "op": "IS NULL", "val": null
+}
+$self ["__wheres"] = $wheres
+return $self
+}
+
+public func Model_whereNotNull(map $self, string $col): map {
+    array $wheres = isset($self ["__wheres"]) ? $self ["__wheres"] : []
+    $wheres [] = {"bool": "AND", "col": $col, "op": "IS NOT NULL", "val": null
+}
+$self ["__wheres"] = $wheres
+return $self
+}
+
+public func Model_orderBy(map $self, string $col, string $dir = "ASC"): map {
+    array $orders = isset($self ["__orders"]) ? $self ["__orders"] : []
+    $orders [] = {"col": $col, "dir": $dir
+}
+$self ["__orders"] = $orders
+return $self
+}
+
+public func Model_orderByAsc(map $self, string $col): map {
+    return Model_orderBy($self, $col, "ASC")
+}
+
+public func Model_orderByDesc(map $self, string $col): map {
+    return Model_orderBy($self, $col, "DESC")
+}
+
+public func Model_limit(map $self, int $n): map {
+    $self ["__limit"] = $n
+    return $self
+}
+
+public func Model_offset(map $self, int $n): map {
+    $self ["__offset"] = $n
+    return $self
+}
+
+public func Model_withTrashed(map $self): map {
+    return $self
+}
+
+public func Model_onlyTrashed(map $self): map {
+    return $self
+}
+
+public func Model_withoutTrashed(map $self): map {
+    return $self
+}
+
+public func Model_withoutGlobalScope(map $self, string $name): map {
+    return $self
+}
+
+public func Model_withoutGlobalScopes(map $self): map {
+    return $self
+}
+
+public func Model_scope(map $self, string $name, mixed $arg1 = null, int $hasArg1 = 0): map {
+    return $self
+}
+
+public func Model_with(map $self, mixed $rels): map {
+    return $self
+}
+
+private func __joss_model_to_grandb(map $self): GranDB {
+    var $db = new GranDB()
+    $db->table(strval($self ["__table"]))
+    array $wheres = isset($self ["__wheres"]) ? $self ["__wheres"] : []
+    foreach ($wheres as $w) {
+        string $op = strval($w ["op"])
+        string $col = strval($w ["col"])
+        ($op == "IN") ? {
+            $db->whereIn($col, $w ["val"])
+        } : {
+            ($op == "IS NULL") ? {
+                $db->whereNull($col)
+            } : {
+                ($op == "IS NOT NULL") ? {
+                    $db->whereNotNull($col)
+                } : {
+                    (strval($w ["bool"]) == "OR") ? {
+                        $db->orWhere($col, $op, $w ["val"])
+                    } : {
+                        $db->where($col, $op, $w ["val"])
+                    }
+                }
+            }
+        }
+    }
+    array $orders = isset($self ["__orders"]) ? $self ["__orders"] : []
+    foreach ($orders as $o) {
+        $db->orderBy(strval($o ["col"]), strval($o ["dir"]))
+    }
+    int $lim = isset($self ["__limit"]) ? intval($self ["__limit"]) : - 1
+    ($lim >= 0) ? {
+        $db->limit($lim)
+    }
+    int $off = isset($self ["__offset"]) ? intval($self ["__offset"]) : - 1
+    ($off >= 0) ? {
+        $db->offset($off)
+    }
+    return $db
+}
+
+public func Model_get(map $self) : array {
+    var $db = __joss_model_to_grandb($self)
+    array $rows = $db->get()
+    string $cls = strval($self ["__class"])
+    array $out = []
+    foreach ($rows as $row) {
+        map $inst = Model_newInstance($cls)
+        (is_map($row)) ? {
+            $inst ["__attrs"] = $row
+        }
+        $inst ["__exists"] = true
+        $out [] = $inst
+    }
+    return $out
+}
+
+public func Model_all(string $className) : array {
+    return Model_get(Model_query($className))
+}
+
+public func Model_first(map $self) : mixed {
+    Model_limit($self, 1)
+    array $items = Model_get($self)
+    (count($items) > 0) ? {
+        return $items [0]
+    }
+    return null
+}
+
+public func Model_find(map $self, mixed $idVal) : mixed {
+    string $pk = isset($self ["__pk"]) ? strval($self ["__pk"]) : "id"
+    Model_where($self, $pk, $idVal, null, 0)
+    return Model_first($self)
+}
+
+public func Model_count(map $self): int {
+    var $db = __joss_model_to_grandb($self)
+    return $db->count()
+}
+
+public func Model_exists(map $self): bool {
+    return Model_count($self) > 0
+}
+
+public func Model_save(map $self): bool {
+    var $db = new GranDB()
+    $db->table(strval($self ["__table"]))
+    map $attrs = isset($self ["__attrs"]) ? $self ["__attrs"] : {
+    }
+    string $pk = isset($self ["__pk"]) ? strval($self ["__pk"]) : "id"
+    bool $exists = isset($self ["__exists"]) && ($self ["__exists"] === true)
+    ($exists && isset($attrs [$pk])) ? {
+        $db->where($pk, "=", $attrs [$pk])
+        $db->update($attrs)
+        return true
+    }
+    $db->insert($attrs)
+    $self ["__exists"] = true
+    return true
+}
+
+public func Model_create(string $className, map $attrs) : map {
+    map $inst = Model_newInstance($className)
+    Model_fill($inst, $attrs)
+    Model_save($inst)
+    return $inst
+}
+
+public func Model_firstOrNew(string $className, map $search, map $vals = {
+}): map {
+    map $q = Model_query($className)
+    foreach ($search as $k => $v) {
+        Model_where($q, strval($k), $v, null, 0)
+    }
+    var $found = Model_first($q)
+    ($found != null) ? {
+        return $found
+    }
+    map $created = Model_newInstance($className)
+    Model_fill($created, $search)
+    Model_fill($created, $vals)
+    return $created
+}
+
+public func Model_firstOrCreate(string $className, map $search, map $vals = {
+}) : map {
+    map $q = Model_query($className)
+    foreach ($search as $k => $v) {
+        Model_where($q, strval($k), $v, null, 0)
+    }
+    var $found = Model_first($q)
+    ($found != null) ? {
+        return $found
+    }
+    map $created = Model_newInstance($className)
+    Model_fill($created, $search)
+    Model_fill($created, $vals)
+    Model_save($created)
+    return $created
+}
+
+public func Model_updateOrCreate(string $className, map $search, map $vals = {
+}) : map {
+    map $q = Model_query($className)
+    foreach ($search as $k => $v) {
+        Model_where($q, strval($k), $v, null, 0)
+    }
+    var $found = Model_first($q)
+    ($found != null) ? {
+        Model_fill($found, $vals)
+        Model_save($found)
+        return $found
+    }
+    map $created = Model_newInstance($className)
+    Model_fill($created, $search)
+    Model_fill($created, $vals)
+    Model_save($created)
+    return $created
+}
+
+public func Model_delete(map $self) : bool {
+    var $db = new GranDB()
+    $db->table(strval($self ["__table"]))
+    map $attrs = isset($self ["__attrs"]) ? $self ["__attrs"] : {
+    }
+    string $pk = isset($self ["__pk"]) ? strval($self ["__pk"]) : "id"
+    (isset($attrs [$pk])) ? {
+        $db->where($pk, "=", $attrs [$pk])
+        $db->delete()
+        return true
+    }
+    return false
+}
+
+public func Model_restore(map $self) : bool {
+    return true
+}
+
+public func Model_forceDelete(map $self): bool {
+    return Model_delete($self)
+}
+
+public func Model_toArray(map $self): map {
+    return isset($self ["__attrs"]) ? $self ["__attrs"] : {
+    }
+}
+
+public func Model_toJson(map $self): string {
+    return __joss_host_JSON_encode(Model_toArray($self))
+}
+
+public func Model_fresh(map $self): mixed {
+    map $attrs = isset($self ["__attrs"]) ? $self ["__attrs"] : {
+    }
+    string $pk = isset($self ["__pk"]) ? strval($self ["__pk"]) : "id"
+    (isset($attrs [$pk])) ? {
+        return Model_find(Model_query(strval($self ["__class"])), $attrs [$pk])
+    }
+    return $self
+}
+
+public func Model_refresh(map $self) : map {
+    var $f = Model_fresh($self)
+    (is_map($f) && isset($f ["__attrs"])) ? {
+        $self ["__attrs"] = $f ["__attrs"]
+    }
+    return $self
+}
+
+public func Model_update(map $self, map $vals) : bool {
+    Model_fill($self, $vals)
+    return Model_save($self)
+}

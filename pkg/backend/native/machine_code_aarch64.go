@@ -573,6 +573,24 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX0, 0)
 	b.emitRet(regX30)
 
+	// fn_is_int(x0 = val) -> x0 = 1 if unboxed int or boxed int (0x8192A3B400000001), 0 otherwise
+	b.defineLabel("fn_is_int")
+	b.emitLoadImm64(regX1, 0x400000)
+	b.emitCmp(regX0, regX1)
+	b.emitBranchCond(condLT, ".is_int_true")
+	b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+	b.emitCmp(regX16, regXZR)
+	b.emitBranchCond(condNE, ".is_int_true")
+	b.emitLdr(regX2, regX0, 0)
+	b.emitLoadImm64(regX3, 0x8192A3B400000001)
+	b.emitCmp(regX2, regX3)
+	b.emitBranchCond(condEQ, ".is_int_true")
+	b.emitLoadImm64(regX0, 0)
+	b.emitRet(regX30)
+	b.defineLabel(".is_int_true")
+	b.emitLoadImm64(regX0, 1)
+	b.emitRet(regX30)
+
 	// __joss_os_alloc(x0 = size) -> x0 = zeroed memory pointer
 	// Fast 4 MiB bump-pointer arena for allocations <= 65536 bytes (parity with x86_64);
 	// falls back to direct mmap for larger allocations.
@@ -2473,6 +2491,10 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			fnLabel = "joss_zip_extract"
 		} else if i.BuiltinID == "cerr" {
 			fnLabel = "fn_Console_error"
+		} else if i.BuiltinID == "json_decode" && hasProgramFunction(b.prog, "__joss_host_JSON_decode") {
+			fnLabel = "fn___joss_host_JSON_decode"
+		} else if i.BuiltinID == "json_encode" && hasProgramFunction(b.prog, "__joss_host_JSON_encode") {
+			fnLabel = "fn___joss_host_JSON_encode"
 		}
 		if i.BuiltinID == "is_not_null" || i.BuiltinID == "joss_is_not_null" {
 			fnLabel = "joss_is_not_null"
@@ -3538,12 +3560,19 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.emitLoadImm64(regX0, 1)
 	b.emitRet(regX30)
 
+	b.defineLabel("joss_panic")
+	b.emitProlog(16)
+	b.emitCall("joss_print_string")
+	b.emitLoadImm64(regX0, 1)
+	b.emitCall("__joss_os_exit")
+	b.emitEpilog(16)
+
 	// Unimplemented intrinsics on ARM64 are rejected by validateSharedBackendCapabilities.
 	// Never emit silent true/false/empty placeholders.
 	for _, unimpl := range []string{
 		"fn_Auth_check", "fn_Auth_id", "fn_Auth_user", "fn_Auth_logout",
 		"fn_response", "fn_redirect", "fn_json", "fn_Turnstile_siteKey",
-		"fn_Markdown_toHtml", "Markdown_toHtml", "fn_file_exists",
+		"fn_Markdown_toHtml", "Markdown_toHtml",
 	} {
 		clean := strings.TrimPrefix(unimpl, "fn_")
 		if !hasProgramFunction(b.prog, clean) && b.hasRelocTarget(unimpl) {
@@ -3555,6 +3584,79 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 
 	b.defineLabel("fn_Markdown_readFile")
 	b.emitBranch("fn_file_get_contents")
+
+	// fn_file_exists(x0 = pathPtr) -> x0 = 1 if exists, 0 otherwise
+	b.defineLabel("fn_file_exists")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".fe_arm64_false")
+	if b.target.OS == "windows" {
+		b.emitProlog(16)
+		key := b.registerDynamicImport("KERNEL32.dll", "GetFileAttributesA")
+		patchOffset := b.text.Len()
+		b.emitInst(uint32(0xD2800000) | 16)
+		b.emitInst(uint32(0xF2800000) | (1 << 21) | 16)
+		b.emitInst(uint32(0xF2800000) | (2 << 21) | 16)
+		b.relocs = append(b.relocs, arm64Reloc{
+			kind:          arm64RelocDynamicIAT,
+			patchOffset:   patchOffset,
+			dynamicIATKey: key,
+		})
+		b.emitInst(0xF9400210) // ldr x16, [x16]
+		b.emitInst(0xD63F0200) // blr x16
+		b.emitLoadImm64(regX1, 0xFFFFFFFF)
+		b.emitInst(0x2A0003E0) // mov w0, w0 (zero-extend 32-bit result)
+		b.emitCmp(regX0, regX1)
+		b.emitBranchCond(condEQ, ".fe_arm64_win_false")
+		b.emitLoadImm64(regX0, 1)
+		b.emitEpilog(16)
+		b.defineLabel(".fe_arm64_win_false")
+		b.emitLoadImm64(regX0, 0)
+		b.emitEpilog(16)
+	} else {
+		b.emitProlog(32)
+		b.emitStr(regX19, regX29, 16)
+		b.emitMovReg(regX19, regX0)
+		atFdcwd := uint64(0xFFFFFFFFFFFFFF9C)
+		sysOpenat := uint64(56)
+		sysClose := uint64(57)
+		if b.target.OS == "darwin" {
+			atFdcwd = 0xFFFFFFFFFFFFFFFE
+			sysOpenat = 0x20001CE
+			sysClose = 0x2000006
+		}
+		b.emitLoadImm64(regX0, atFdcwd)
+		b.emitMovReg(regX1, regX19)
+		b.emitLoadImm64(regX2, 0)
+		b.emitLoadImm64(regX3, 0)
+		if b.target.OS == "darwin" {
+			b.emitLoadImm64(regX16, sysOpenat)
+		} else {
+			b.emitLoadImm64(regX8, sysOpenat)
+		}
+		b.emitSyscall()
+		if b.target.OS == "darwin" {
+			b.emitBranchCond(condCS, ".fe_arm64_posix_false")
+		} else {
+			b.emitCmp(regX0, regXZR)
+			b.emitBranchCond(condLT, ".fe_arm64_posix_false")
+		}
+		b.emitLoadImm64(regX1, 0) // close(fd)
+		if b.target.OS == "darwin" {
+			b.emitLoadImm64(regX16, sysClose)
+		} else {
+			b.emitLoadImm64(regX8, sysClose)
+		}
+		b.emitSyscall()
+		b.emitLoadImm64(regX0, 1)
+		b.emitLdr(regX19, regX29, 16)
+		b.emitEpilog(32)
+		b.defineLabel(".fe_arm64_posix_false")
+		b.emitLdr(regX19, regX29, 16)
+		b.emitEpilog(32)
+	}
+	b.defineLabel(".fe_arm64_false")
+	b.emitLoadImm64(regX0, 0)
+	b.emitRet(regX30)
 
 	if b.hasRelocTarget("__joss_grandb_get_tables", "fn___joss_db_get_table", "fn___joss_db_set_table") {
 		// GranDB QueryBuilder in AArch64 machine code

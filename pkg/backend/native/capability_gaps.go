@@ -62,7 +62,7 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 		if !isDatabaseHostBridgeRuntime(name) {
 			return
 		}
-		if backend == BackendLLVM {
+		if backend == BackendLLVM || hasProgramFunction(program, name) {
 			return
 		}
 		if jitMode && jit.SupportsInProcessHostBridge() && jit.HasHostBridgeHandler(name) {
@@ -272,7 +272,7 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 			return
 		}
 		switch clean {
-		case "file_exists", "Markdown_toHtml", "redirect", "json", "response":
+		case "Markdown_toHtml", "redirect", "json", "response":
 			report("arm64 intrinsic " + clean + " (not yet implemented for ARM64; silent stub disabled)")
 		}
 	}
@@ -285,7 +285,7 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 					checkProductShim(call.BuiltinID)
 					checkARM64Stub(call.BuiltinID)
 					if call.BuiltinID == "json_decode" {
-						if backend != BackendLLVM && (!jitMode || !jit.SupportsInProcessHostBridge() || !jit.HasHostBridgeHandler("json_decode")) {
+						if backend != BackendLLVM && !hasProgramFunction(program, "__joss_host_JSON_decode") && (!jitMode || !jit.SupportsInProcessHostBridge() || !jit.HasHostBridgeHandler("json_decode")) {
 							report("builtin json_decode (native implementation unavailable; JIT host callback unavailable)")
 						}
 					}

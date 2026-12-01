@@ -511,7 +511,7 @@ func (b *MachineCodeBuilder) validateProgramCalls(prog *ir.Program) error {
 						report("primitive method " + i.TypeKind + "::" + i.MethodName)
 					}
 				case *ir.CallBuiltinInst:
-					if !b.isJITMode && isDatabaseHostBridgeRuntime(i.BuiltinID) {
+					if !b.isJITMode && isDatabaseHostBridgeRuntime(i.BuiltinID) && !hasProgramFunction(b.prog, i.BuiltinID) {
 						report("standalone database runtime " + i.BuiltinID + " (HostBridge is unavailable in AOT)")
 						continue
 					}
@@ -530,7 +530,7 @@ func (b *MachineCodeBuilder) validateProgramCalls(prog *ir.Program) error {
 						b.usesExtendedStdlib = true
 					}
 				case *ir.CallRuntimeInst:
-					if !b.isJITMode && isDatabaseHostBridgeRuntime(i.Func) {
+					if !b.isJITMode && isDatabaseHostBridgeRuntime(i.Func) && !hasProgramFunction(b.prog, i.Func) {
 						report("standalone database runtime " + i.Func + " (HostBridge is unavailable in AOT)")
 						continue
 					}
@@ -538,7 +538,7 @@ func (b *MachineCodeBuilder) validateProgramCalls(prog *ir.Program) error {
 						b.usesExtendedStdlib = true
 					}
 				case *ir.CallInst:
-					if !b.isJITMode && isDatabaseHostBridgeRuntime(i.Callee) {
+					if !b.isJITMode && isDatabaseHostBridgeRuntime(i.Callee) && !hasProgramFunction(b.prog, i.Callee) {
 						report("standalone database runtime " + i.Callee + " (HostBridge is unavailable in AOT)")
 						continue
 					}
@@ -2408,6 +2408,24 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel(".is_str_done")
 	b.emitBytes(0xC3)
 
+	// fn_is_int(rcx = val) -> rax = 1 if unboxed int (< 0x400000 or high bits != 0) or boxed int (0x8192A3B400000001), 0 otherwise
+	b.defineLabel("fn_is_int")
+	b.emitBytes(0x31, 0xC0)                               // xor eax, eax
+	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x40, 0x00) // cmp rcx, 0x400000
+	b.emitJlLabel(".is_int_true")
+	b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+	b.emitJneLabel(".is_int_true")
+	b.emitBytes(0x4C, 0x8B, 0x11) // mov r10, [rcx]
+	b.emitBytes(0x49, 0xBB)       // movabs r11, 0x8192A3B400000001
+	b.emitU64(0x8192A3B400000001)
+	b.emitBytes(0x4D, 0x39, 0xDA) // cmp r10, r11
+	b.emitJneLabel(".is_int_done")
+	b.defineLabel(".is_int_true")
+	b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x00) // mov eax, 1
+	b.defineLabel(".is_int_done")
+	b.emitBytes(0xC3)
+
 	// fn___joss_value_kind(rcx = tagged/mixed value) -> rax = canonical kind.
 	// Policy stays in std/mem/value_semantics.joss; this exposes representation only.
 	b.defineLabel("fn___joss_value_kind")
@@ -4016,6 +4034,10 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			fnLabel = "joss_zip_extract"
 		} else if i.BuiltinID == "cerr" {
 			fnLabel = "fn_Console_error"
+		} else if i.BuiltinID == "json_decode" && hasProgramFunction(b.prog, "__joss_host_JSON_decode") {
+			fnLabel = "fn___joss_host_JSON_decode"
+		} else if i.BuiltinID == "json_encode" && hasProgramFunction(b.prog, "__joss_host_JSON_encode") {
+			fnLabel = "fn___joss_host_JSON_encode"
 		}
 		if i.BuiltinID == "is_not_null" || i.BuiltinID == "joss_is_not_null" {
 			fnLabel = "joss_is_not_null"
@@ -4496,6 +4518,9 @@ func normalizeWindowsDLL(lib string) string {
 	}
 	if strings.EqualFold(trimmed, "c") || strings.EqualFold(trimmed, "libc") {
 		return "ucrtbase.dll"
+	}
+	if strings.EqualFold(trimmed, "sqlite3") || strings.EqualFold(trimmed, "libsqlite3") {
+		return "winsqlite3.dll"
 	}
 	if !strings.HasSuffix(strings.ToLower(trimmed), ".dll") {
 		return trimmed + ".dll"

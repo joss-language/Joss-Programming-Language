@@ -76,6 +76,12 @@ func EmitMachO64ExecutableWithDylibs(layout *MachOImageLayout, textBytes []byte,
 		if d == "" || d == "c" || d == "libc" || dylibSeen[d] {
 			continue
 		}
+		if d == "sqlite3" || d == "libsqlite3" {
+			d = "/usr/lib/libsqlite3.dylib"
+		}
+		if dylibSeen[d] {
+			continue
+		}
 		dylibSeen[d] = true
 		dylibs = append(dylibs, d)
 	}

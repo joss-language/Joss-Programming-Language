@@ -112,6 +112,9 @@ func IsCoreOSLibrary(lib string) bool {
 		"ole32", "ole32.dll",
 		"ucrtbase", "ucrtbase.dll",
 		"msvcrt", "msvcrt.dll",
+		"sqlite3", "sqlite3.dll", "winsqlite3", "winsqlite3.dll",
+		"libsqlite3", "libsqlite3.so.0", "libsqlite3.dylib",
+		"winhttp", "winhttp.dll",
 		"libsystem.b.dylib", "libsystem.dylib", "libc.so.6":
 		return true
 	}

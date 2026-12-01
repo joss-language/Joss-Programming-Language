@@ -37,7 +37,7 @@ private func __joss_schema_dialect(): string {
     return "mysql"
 }
 
-private func __joss_schema_prefixed_table(string $table) : string {
+public func __joss_schema_prefixed_table(string $table) : string {
     (strlen($table) == 0) ? {
         return ""
     }

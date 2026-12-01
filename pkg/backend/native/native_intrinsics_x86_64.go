@@ -221,7 +221,7 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 		// Database callbacks are a JIT-only host boundary. Standalone AOT has no
 		// Go SQL runtime, so capability validation rejects these calls before
 		// emission instead of leaving unresolved host-bridge relocations behind.
-		if b.isJITMode {
+		if b.isJITMode && !hasProgramFunction(b.prog, "__joss_db_is_connected") {
 			// __joss_db_is_connected() -> rax = 1 if connected, 0 if not
 			b.defineLabel("fn___joss_db_is_connected")
 			b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp

@@ -154,6 +154,8 @@ func EmitELF64DynamicExecutable(layout *ELFImageLayout, textBytes []byte, rodata
 		lib := imp.Library
 		if lib == "" || lib == "c" || lib == "libc" {
 			lib = "libc.so.6"
+		} else if lib == "sqlite3" || lib == "libsqlite3" {
+			lib = "libsqlite3.so.0"
 		}
 		if !libSeen[lib] {
 			libSeen[lib] = true
