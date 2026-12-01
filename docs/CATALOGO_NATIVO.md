@@ -939,6 +939,7 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `__joss_storage_get`
 - `__joss_storage_put`
 - `__joss_string_byte_at`
+- `__joss_syscall`
 - `__joss_tcp_close`
 - `__joss_tcp_connect`
 - `__joss_tcp_read`
@@ -1078,4 +1079,4 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `values`
 - `view`
 
-Total: 55 clases, 557 métodos y 172 built-ins.
+Total: 55 clases, 557 métodos y 173 built-ins.

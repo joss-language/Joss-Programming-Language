@@ -14,6 +14,7 @@ func OptimizeProgram(prog *Program) {
 	// Pase 2: Forwarding de cargas locales en cada bloque básico
 	for _, fn := range prog.Functions {
 		ForwardLocalLoads(fn)
+		EliminateRedundantBoxing(fn)
 	}
 
 	// Pase 3: Elevación de cargas de memoria invariantes en bucles (LICM)
@@ -65,7 +66,7 @@ func InlineLeafFunctions(prog *Program) {
 		hasDisallowedInst := false
 		for _, inst := range bb.Instructions {
 			switch inst.(type) {
-			case *AllocaInst, *StoreInst, *LoadInst, *MoveInst, *BinaryInst, *CompareInst, *UnaryInst, *ArrayGetInst, *ArraySetInst, *LoadFieldInst, *StoreFieldInst:
+			case *AllocaInst, *StoreInst, *LoadInst, *MoveInst, *BinaryInst, *CompareInst, *UnaryInst, *ArrayGetInst, *ArraySetInst, *LoadFieldInst, *StoreFieldInst, *BoxValueInst, *UnboxValueInst:
 				// Permitidas para inlining ultrarrápido
 			default:
 				hasDisallowedInst = true
@@ -75,7 +76,7 @@ func InlineLeafFunctions(prog *Program) {
 			continue
 		}
 
-		if len(bb.Instructions) <= 30 {
+		if len(bb.Instructions) <= 40 {
 			candidates[name] = &inlineCandidate{
 				fn:     fn,
 				bb:     bb,
@@ -1301,6 +1302,34 @@ func EliminateDeadFunctions(prog *Program) {
 	for name := range prog.Globals {
 		if !liveGlobals[name] {
 			delete(prog.Globals, name)
+		}
+	}
+}
+
+// EliminateRedundantBoxing replaces unbox(box(x)) with a direct move when
+// the unboxed destination type matches the original unboxed value's type.
+func EliminateRedundantBoxing(fn *Function) {
+	if fn == nil {
+		return
+	}
+	for _, bb := range fn.Blocks {
+		boxedFrom := make(map[int]Value)
+		for idx, inst := range bb.Instructions {
+			switch i := inst.(type) {
+			case *BoxValueInst:
+				if i.Dest != nil && i.Val != nil {
+					boxedFrom[i.Dest.ID] = i.Val
+				}
+			case *UnboxValueInst:
+				if i.Dest == nil || i.Val == nil {
+					continue
+				}
+				if tv, ok := i.Val.(*TempValue); ok {
+					if orig, found := boxedFrom[tv.ID]; found && orig.Type().Kind == i.Dest.Type().Kind {
+						bb.Instructions[idx] = &MoveInst{Dest: i.Dest, Src: orig}
+					}
+				}
+			}
 		}
 	}
 }

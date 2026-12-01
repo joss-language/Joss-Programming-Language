@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"testing"
+
+	"github.com/jossecurity/joss/pkg/ir"
 )
 
 func TestPEEmitter_DynamicMultiDLLImports_AMD64AndARM64(t *testing.T) {
@@ -100,5 +102,43 @@ func TestELF64Emitter_AMD64AndARM64(t *testing.T) {
 		if gotMachine != wantMachine {
 			t.Fatalf("%s e_machine = 0x%x, want 0x%x", arch, gotMachine, wantMachine)
 		}
+	}
+}
+
+func TestNativeSyscallIntrinsic_X86_64AndAArch64(t *testing.T) {
+	prog := ir.NewProgram("syscall_test")
+	fn := ir.NewFunction("main", ir.TypeI64)
+	bb := fn.EntryBlock
+	res := fn.NewTemp(ir.TypeI64, "sys_res")
+	bb.AddInstruction(&ir.CallBuiltinInst{
+		Dest:      res,
+		BuiltinID: "__joss_syscall",
+		Args:      []ir.Value{&ir.ConstInt{Val: 39, ValueType: ir.TypeI64}}, // getpid
+	})
+	bb.SetTerminator(&ir.ReturnTerminator{Val: res})
+	prog.AddFunction(fn)
+
+	x64Bin, _, err := SelectCodeEmitter(Target{OS: "linux", Arch: "amd64"}, false).Compile(prog)
+	if err != nil {
+		t.Fatalf("linux/amd64 syscall compile failed: %v", err)
+	}
+	if !bytes.Contains(x64Bin, []byte{0x0F, 0x05}) {
+		t.Fatalf("linux/amd64 binary missing syscall opcode 0F 05")
+	}
+
+	armLinuxBin, _, err := SelectCodeEmitter(Target{OS: "linux", Arch: "arm64"}, false).Compile(prog)
+	if err != nil {
+		t.Fatalf("linux/arm64 syscall compile failed: %v", err)
+	}
+	if !bytes.Contains(armLinuxBin, []byte{0x01, 0x00, 0x00, 0xD4}) {
+		t.Fatalf("linux/arm64 binary missing svc #0 opcode")
+	}
+
+	armDarwinBin, _, err := SelectCodeEmitter(Target{OS: "darwin", Arch: "arm64"}, false).Compile(prog)
+	if err != nil {
+		t.Fatalf("darwin/arm64 syscall compile failed: %v", err)
+	}
+	if !bytes.Contains(armDarwinBin, []byte{0x01, 0x10, 0x00, 0xD4}) {
+		t.Fatalf("darwin/arm64 binary missing svc #0x80 opcode")
 	}
 }

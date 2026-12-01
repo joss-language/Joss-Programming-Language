@@ -568,7 +568,7 @@ func isNativeBuiltin(id string) bool {
 		"joss_map_len", "joss_map_key_at", "joss_map_val_at",
 		"__joss_db_get_table", "__joss_db_set_table", "__joss_db_is_connected",
 		"__joss_db_query", "__joss_db_execute",
-		"__joss_storage_get", "__joss_storage_put", "__joss_storage_delete":
+		"__joss_storage_get", "__joss_storage_put", "__joss_storage_delete", "__joss_syscall":
 		return true
 	}
 	return false
@@ -3851,6 +3851,40 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
 
 	case *ir.CallBuiltinInst:
+		if i.BuiltinID == "__joss_syscall" && len(i.Args) >= 1 {
+			b.invalidateRegCache()
+			// x86_64 syscall ABI: RAX=num, RDI=a1, RSI=a2, RDX=a3, R10=a4, R8=a5, R9=a6
+			if len(i.Args) >= 7 {
+				b.emitLoadValToRAX(layout, i.Args[6])
+				b.emitBytes(0x49, 0x89, 0xC1) // mov r9, rax
+			}
+			if len(i.Args) >= 6 {
+				b.emitLoadValToR8(layout, i.Args[5])
+			}
+			if len(i.Args) >= 5 {
+				b.emitLoadValToRAX(layout, i.Args[4])
+				b.emitBytes(0x49, 0x89, 0xC2) // mov r10, rax
+			}
+			if len(i.Args) >= 4 {
+				b.emitLoadValToRDX(layout, i.Args[3])
+			}
+			if len(i.Args) >= 3 {
+				b.emitLoadValToRAX(layout, i.Args[2])
+				b.emitBytes(0x48, 0x89, 0xC6) // mov rsi, rax
+			}
+			if len(i.Args) >= 2 {
+				b.emitLoadValToRAX(layout, i.Args[1])
+				b.emitBytes(0x48, 0x89, 0xC7) // mov rdi, rax
+			}
+			b.emitLoadValToRAX(layout, i.Args[0])
+			b.emitBytes(0x0F, 0x05) // syscall
+			b.invalidateRegCache()
+			if i.Dest != nil {
+				b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+				b.cachedRAXVal = i.Dest
+			}
+			return nil
+		}
 		fnLabel := "fn_" + i.BuiltinID
 		if i.BuiltinID == "__joss_zip_extract" {
 			fnLabel = "joss_rs_zip_extract"

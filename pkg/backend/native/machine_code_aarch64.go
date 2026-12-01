@@ -2276,6 +2276,25 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		b.emitStr(regX2, regX29, uint32(disp))
 
 	case *ir.CallBuiltinInst:
+		if i.BuiltinID == "__joss_syscall" && len(i.Args) >= 1 {
+			maxSysArgs := len(i.Args) - 1
+			if maxSysArgs > 6 {
+				maxSysArgs = 6
+			}
+			for idx := maxSysArgs - 1; idx >= 0; idx-- {
+				b.emitLoadValToReg(layout, uint32(idx), i.Args[idx+1])
+			}
+			sysNumReg := uint32(8) // X8 on Linux/Android
+			if b.target.OS == "darwin" {
+				sysNumReg = 16 // X16 on Darwin
+			}
+			b.emitLoadValToReg(layout, sysNumReg, i.Args[0])
+			b.emitSyscall()
+			if i.Dest != nil {
+				b.emitStr(regX0, regX29, uint32(layout.tempOffsets[i.Dest.ID]))
+			}
+			return nil
+		}
 		if i.BuiltinID == "floatval" && len(i.Args) > 0 {
 			arg := i.Args[0]
 			b.emitLoadValToReg(layout, regX0, arg)

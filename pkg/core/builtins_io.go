@@ -545,6 +545,9 @@ func (r *Runtime) callBuiltinIO(name string, args []interface{}) (interface{}, b
 		}
 		return "", true
 
+	case "__joss_syscall":
+		return int64(0), true
+
 	case "__joss_jwt_parse_verified":
 		if len(args) >= 1 {
 			claims, valid := r.parseJWT(fmt.Sprintf("%v", args[0]))
