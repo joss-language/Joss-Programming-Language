@@ -24,16 +24,18 @@ type MachOImageLayout struct {
 
 // PrepareMachOLayout computes section layouts for a 64-bit Mach-O executable.
 func PrepareMachOLayout(textLen int, rodataLen int) *MachOImageLayout {
-	rodataRVA := alignUpU32(uint32(textLen), 16)
+	rodataRel := alignUpU32(uint32(textLen), 16)
+	rodataRVA := 0x1000 + rodataRel
 	dataRVA := alignUpU32(rodataRVA+uint32(rodataLen)+16, machoPageAlign)
 	return &MachOImageLayout{
 		TextRVA:   0x1000,
-		RODataRVA: rodataRVA + 0x1000,
-		DataRVA:   dataRVA + 0x1000,
+		RODataRVA: rodataRVA,
+		DataRVA:   dataRVA,
 	}
 }
 
-// EmitMachO64Executable serializes a 64-bit Mach-O executable image for macOS.
+// EmitMachO64Executable serializes a 64-bit Mach-O executable image for macOS (amd64/arm64)
+// with __PAGEZERO, __TEXT, __DATA, LC_LOAD_DYLINKER, LC_LOAD_DYLIB (libSystem.B.dylib), and LC_MAIN.
 func EmitMachO64Executable(layout *MachOImageLayout, textBytes []byte, rodataBytes []byte, dataSize uint32, arch string) []byte {
 	var out bytes.Buffer
 
@@ -44,70 +46,161 @@ func EmitMachO64Executable(layout *MachOImageLayout, textBytes []byte, rodataByt
 		cpuSubType = 0x00000000 // CPU_SUBTYPE_ARM64_ALL
 	}
 
+	textSegSize := uint64(layout.DataRVA)
+	if textSegSize < 0x2000 {
+		textSegSize = 0x2000
+	}
+	dataSegSize := uint64(alignUpU32(dataSize, machoPageAlign))
+	if dataSegSize < 0x1000 {
+		dataSegSize = 0x1000
+	}
+
+	const (
+		lcSegment64    uint32 = 0x19
+		lcLoadDylib    uint32 = 0x0C
+		lcLoadDylinker uint32 = 0x0E
+		lcMain         uint32 = 0x80000028
+	)
+
+	dylinkerPath := "/usr/lib/dyld\x00"
+	dylinkerCmdSize := alignUpU32(12+uint32(len(dylinkerPath)), 8)
+	dylibPath := "/usr/lib/libSystem.B.dylib\x00"
+	dylibCmdSize := alignUpU32(24+uint32(len(dylibPath)), 8)
+	const mainCmdSize uint32 = 24
+
+	sizeofcmds := uint32(72 + 152 + 152 + dylinkerCmdSize + dylibCmdSize + mainCmdSize)
+
 	// 1. Mach-O 64 Header (32 bytes)
 	_ = binary.Write(&out, binary.LittleEndian, macho64Magic)
 	_ = binary.Write(&out, binary.LittleEndian, cpuType)
 	_ = binary.Write(&out, binary.LittleEndian, cpuSubType)
 	_ = binary.Write(&out, binary.LittleEndian, machoFileType)
-	_ = binary.Write(&out, binary.LittleEndian, uint32(2))          // ncmds: 2 (LC_SEGMENT_64 __PAGEZERO, LC_SEGMENT_64 __TEXT)
-	_ = binary.Write(&out, binary.LittleEndian, uint32(72+152))     // sizeofcmds
+	_ = binary.Write(&out, binary.LittleEndian, uint32(6))          // ncmds: 6
+	_ = binary.Write(&out, binary.LittleEndian, sizeofcmds)         // sizeofcmds
 	_ = binary.Write(&out, binary.LittleEndian, uint32(0x00200085)) // flags: MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE
 	_ = binary.Write(&out, binary.LittleEndian, uint32(0))          // reserved
 
 	// 2. Load Command 1: LC_SEGMENT_64 __PAGEZERO (72 bytes)
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0x19)) // LC_SEGMENT_64
-	_ = binary.Write(&out, binary.LittleEndian, uint32(72))   // cmdsize
+	_ = binary.Write(&out, binary.LittleEndian, lcSegment64)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(72))
 	var segZeroName [16]byte
 	copy(segZeroName[:], "__PAGEZERO")
 	out.Write(segZeroName[:])
-	_ = binary.Write(&out, binary.LittleEndian, uint64(0))     // vmaddr
-	_ = binary.Write(&out, binary.LittleEndian, machoBaseAddr) // vmsize (4 GB)
-	_ = binary.Write(&out, binary.LittleEndian, uint64(0))     // fileoff
-	_ = binary.Write(&out, binary.LittleEndian, uint64(0))     // filesize
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))     // maxprot (NONE)
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))     // initprot (NONE)
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))     // nsects
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))     // flags
+	_ = binary.Write(&out, binary.LittleEndian, uint64(0))
+	_ = binary.Write(&out, binary.LittleEndian, machoBaseAddr)
+	_ = binary.Write(&out, binary.LittleEndian, uint64(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint64(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
 
-	// 3. Load Command 2: LC_SEGMENT_64 __TEXT (152 bytes = 72 header + 80 section)
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0x19)) // LC_SEGMENT_64
-	_ = binary.Write(&out, binary.LittleEndian, uint32(152))  // cmdsize (72 + 80)
+	// 3. Load Command 2: LC_SEGMENT_64 __TEXT (152 bytes = 72 + 80)
+	_ = binary.Write(&out, binary.LittleEndian, lcSegment64)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(152))
 	var segTextName [16]byte
 	copy(segTextName[:], "__TEXT")
 	out.Write(segTextName[:])
-	_ = binary.Write(&out, binary.LittleEndian, machoBaseAddr)          // vmaddr
-	_ = binary.Write(&out, binary.LittleEndian, uint64(0x1000))         // vmsize
-	_ = binary.Write(&out, binary.LittleEndian, uint64(0))              // fileoff
-	_ = binary.Write(&out, binary.LittleEndian, uint64(len(textBytes))) // filesize
-	_ = binary.Write(&out, binary.LittleEndian, uint32(7))              // maxprot: rwx
-	_ = binary.Write(&out, binary.LittleEndian, uint32(5))              // initprot: r-x
-	_ = binary.Write(&out, binary.LittleEndian, uint32(1))              // nsects: 1 (__text)
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))              // flags
+	_ = binary.Write(&out, binary.LittleEndian, machoBaseAddr)
+	_ = binary.Write(&out, binary.LittleEndian, textSegSize)
+	_ = binary.Write(&out, binary.LittleEndian, uint64(0))
+	_ = binary.Write(&out, binary.LittleEndian, textSegSize)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(7)) // maxprot: rwx
+	_ = binary.Write(&out, binary.LittleEndian, uint32(5)) // initprot: r-x
+	_ = binary.Write(&out, binary.LittleEndian, uint32(1)) // nsects: 1 (__text)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
 
-	// Section 1: __text (80 bytes)
 	var sectTextName [16]byte
 	copy(sectTextName[:], "__text")
 	out.Write(sectTextName[:])
-	out.Write(segTextName[:])                                                         // segname "__TEXT"
-	_ = binary.Write(&out, binary.LittleEndian, machoBaseAddr+uint64(layout.TextRVA)) // addr
-	_ = binary.Write(&out, binary.LittleEndian, uint64(len(textBytes)))               // size
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0x1000))                       // offset in file
-	_ = binary.Write(&out, binary.LittleEndian, uint32(4))                            // align: 2^4 = 16
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))                            // reloff
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))                            // nreloc
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0x80000400))                   // flags: S_REGULAR | S_ATTR_SOME_INSTRUCTIONS | S_ATTR_PURE_INSTRUCTIONS
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))                            // reserved1
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))                            // reserved2
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))                            // reserved3
+	out.Write(segTextName[:])
+	_ = binary.Write(&out, binary.LittleEndian, machoBaseAddr+uint64(layout.TextRVA))
+	_ = binary.Write(&out, binary.LittleEndian, uint64(len(textBytes)))
+	_ = binary.Write(&out, binary.LittleEndian, layout.TextRVA)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(4)) // align: 2^4 = 16
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0x80000400))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+
+	// 4. Load Command 3: LC_SEGMENT_64 __DATA (152 bytes = 72 + 80)
+	_ = binary.Write(&out, binary.LittleEndian, lcSegment64)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(152))
+	var segDataName [16]byte
+	copy(segDataName[:], "__DATA")
+	out.Write(segDataName[:])
+	_ = binary.Write(&out, binary.LittleEndian, machoBaseAddr+textSegSize)
+	_ = binary.Write(&out, binary.LittleEndian, dataSegSize)
+	_ = binary.Write(&out, binary.LittleEndian, textSegSize)
+	_ = binary.Write(&out, binary.LittleEndian, dataSegSize)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(3)) // maxprot: rw-
+	_ = binary.Write(&out, binary.LittleEndian, uint32(3)) // initprot: rw-
+	_ = binary.Write(&out, binary.LittleEndian, uint32(1)) // nsects: 1 (__data)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+
+	var sectDataName [16]byte
+	copy(sectDataName[:], "__data")
+	out.Write(sectDataName[:])
+	out.Write(segDataName[:])
+	_ = binary.Write(&out, binary.LittleEndian, machoBaseAddr+uint64(layout.DataRVA))
+	_ = binary.Write(&out, binary.LittleEndian, dataSegSize)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(textSegSize))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(3)) // align: 2^3 = 8
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+
+	// 5. Load Command 4: LC_LOAD_DYLINKER (/usr/lib/dyld)
+	_ = binary.Write(&out, binary.LittleEndian, lcLoadDylinker)
+	_ = binary.Write(&out, binary.LittleEndian, dylinkerCmdSize)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(12)) // name offset
+	out.WriteString(dylinkerPath)
+	if pad := int(dylinkerCmdSize) - 12 - len(dylinkerPath); pad > 0 {
+		out.Write(make([]byte, pad))
+	}
+
+	// 6. Load Command 5: LC_LOAD_DYLIB (/usr/lib/libSystem.B.dylib)
+	_ = binary.Write(&out, binary.LittleEndian, lcLoadDylib)
+	_ = binary.Write(&out, binary.LittleEndian, dylibCmdSize)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(24))         // name offset
+	_ = binary.Write(&out, binary.LittleEndian, uint32(2))          // timestamp
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0x05280000)) // current_version
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0x00010000)) // compatibility_version
+	out.WriteString(dylibPath)
+	if pad := int(dylibCmdSize) - 24 - len(dylibPath); pad > 0 {
+		out.Write(make([]byte, pad))
+	}
+
+	// 7. Load Command 6: LC_MAIN (24 bytes)
+	_ = binary.Write(&out, binary.LittleEndian, lcMain)
+	_ = binary.Write(&out, binary.LittleEndian, mainCmdSize)
+	_ = binary.Write(&out, binary.LittleEndian, uint64(layout.TextRVA)) // entryoff
+	_ = binary.Write(&out, binary.LittleEndian, uint64(0))              // stacksize
 
 	// Pad header to 0x1000
 	if out.Len() < int(machoPageAlign) {
 		out.Write(make([]byte, int(machoPageAlign)-out.Len()))
 	}
 
-	// Write code
+	// Write .text
 	out.Write(textBytes)
+
+	// Pad to RODataRVA and write rodata
+	if uint32(out.Len()) < layout.RODataRVA {
+		out.Write(make([]byte, int(layout.RODataRVA)-out.Len()))
+	}
 	out.Write(rodataBytes)
+
+	// Pad to textSegSize and write __DATA
+	if uint64(out.Len()) < textSegSize {
+		out.Write(make([]byte, int(textSegSize)-out.Len()))
+	}
+	out.Write(make([]byte, int(dataSegSize)))
 
 	return out.Bytes()
 }

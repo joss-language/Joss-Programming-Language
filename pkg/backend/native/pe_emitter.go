@@ -3,6 +3,7 @@ package native
 import (
 	"bytes"
 	"encoding/binary"
+	"strings"
 )
 
 const (
@@ -27,36 +28,42 @@ const (
 	iatSlotCount
 )
 
-// PEImageLayout holds the computed RVAs and binary buffers for a Windows x86_64 PE32+ executable.
+// PEImportSpec identifies a dynamic DLL function import for PE32+ binaries.
+type PEImportSpec struct {
+	DLL    string
+	Symbol string
+}
+
+// PEImportKey returns the canonical lookup key for a DLL + symbol pair.
+func PEImportKey(dll, symbol string) string {
+	return strings.ToLower(strings.TrimSpace(dll)) + ":" + symbol
+}
+
+// PEImageLayout holds the computed RVAs and binary buffers for a Windows PE32+ executable.
 type PEImageLayout struct {
-	TextRVA   uint32
-	RDataRVA  uint32
-	DataRVA   uint32
-	IATRVAs   [iatSlotCount]uint32
-	RODataRVA uint32
-	RDataBuf  []byte
+	TextRVA        uint32
+	RDataRVA       uint32
+	DataRVA        uint32
+	IATRVAs        [iatSlotCount]uint32
+	DynamicIATRVAs map[string]uint32
+	IDTOffset      uint32
+	IDTSize        uint32
+	IATOffset      uint32
+	IATSize        uint32
+	RODataRVA      uint32
+	RDataBuf       []byte
 }
 
 // PreparePERData constructs the .rdata section containing the Import Table
 // (IAT, Import Directory Table, ILT, Hint/Name table) followed by read-only program data (rodata).
-// Only KERNEL32.dll is imported (zero external dependencies, zero joss_host.dll).
 func PreparePERData(textLen int, rodata []byte, withHostBridge bool) *PEImageLayout {
+	return PreparePERDataWithImports(textLen, rodata, withHostBridge, nil)
+}
+
+// PreparePERDataWithImports constructs the .rdata section with both the core
+// KERNEL32.dll IAT slots and any dynamic DLL/symbol imports declared via `extern`.
+func PreparePERDataWithImports(textLen int, rodata []byte, withHostBridge bool, extraImports []PEImportSpec) *PEImageLayout {
 	rdataRVA := alignUpU32(peTextRVA+uint32(textLen), peSectionAlignment)
-
-	// [0x00 .. 0x40): IAT for KERNEL32 (64b)
-	// [0x40 .. 0x68): IDT (2 * 20 = 40b)
-	// [0x68 .. 0xA8): ILT (64b)
-	// [0xA8 ..     ): Names & Hint/Names
-	iatOffset := uint32(0x00)
-	iltOffset := uint32(0x68)
-	strOffset := uint32(0xA8)
-
-	var tail bytes.Buffer
-	dll1NameRVA := rdataRVA + strOffset
-	tail.WriteString("KERNEL32.dll\x00")
-	if tail.Len()%2 != 0 {
-		tail.WriteByte(0)
-	}
 
 	funcNames := [7]string{
 		"GetStdHandle",
@@ -67,18 +74,95 @@ func PreparePERData(textLen int, rodata []byte, withHostBridge bool) *PEImageLay
 		"LoadLibraryA",
 		"GetProcAddress",
 	}
+	builtinK32Index := make(map[string]int, 7)
+	for i, n := range funcNames {
+		builtinK32Index[n] = i
+	}
+
+	type dllGroup struct {
+		dllName string
+		symbols []string
+		seen    map[string]bool
+	}
+	var extraGroups []*dllGroup
+	groupByKey := make(map[string]*dllGroup)
+	for _, spec := range extraImports {
+		dll := strings.TrimSpace(spec.DLL)
+		sym := strings.TrimSpace(spec.Symbol)
+		if dll == "" || sym == "" {
+			continue
+		}
+		lowerDLL := strings.ToLower(dll)
+		if lowerDLL == "kernel32.dll" {
+			if _, isCore := builtinK32Index[sym]; isCore {
+				continue
+			}
+		}
+		grp, ok := groupByKey[lowerDLL]
+		if !ok {
+			grp = &dllGroup{dllName: dll, seen: make(map[string]bool)}
+			groupByKey[lowerDLL] = grp
+			extraGroups = append(extraGroups, grp)
+		}
+		if !grp.seen[sym] {
+			grp.seen[sym] = true
+			grp.symbols = append(grp.symbols, sym)
+		}
+	}
+
+	// Calculate section offsets inside .rdata:
+	// [IAT blocks] -> [IDT (1 + len(extraGroups) + 1)*20] -> [ILT blocks] -> [Strings/HintNames] -> [rodata]
+	baseIATSlots := uint32(8) // 7 KERNEL32 + 1 terminator/JIT bridge
+	totalIATBytes := baseIATSlots * 8
+	for _, grp := range extraGroups {
+		totalIATBytes += uint32(len(grp.symbols)+1) * 8
+	}
+	idtOffset := totalIATBytes
+	idtSize := uint32(1+len(extraGroups)+1) * 20
+	iltOffset := idtOffset + idtSize
+	totalILTBytes := totalIATBytes
+	strOffset := iltOffset + totalILTBytes
+
+	var tail bytes.Buffer
+	dll1NameRVA := rdataRVA + strOffset
+	tail.WriteString("KERNEL32.dll\x00")
+	if tail.Len()%2 != 0 {
+		tail.WriteByte(0)
+	}
 
 	var hintNameRVAs [7]uint32
 	for i := 0; i < 7; i++ {
-		name := funcNames[i]
 		if tail.Len()%2 != 0 {
 			tail.WriteByte(0)
 		}
 		hintNameRVAs[i] = rdataRVA + strOffset + uint32(tail.Len())
-		_ = binary.Write(&tail, binary.LittleEndian, uint16(0)) // Hint = 0
-		tail.WriteString(name)
+		_ = binary.Write(&tail, binary.LittleEndian, uint16(0))
+		tail.WriteString(funcNames[i])
 		tail.WriteByte(0)
 	}
+
+	extraDLLNameRVAs := make([]uint32, len(extraGroups))
+	extraHintRVAs := make([][]uint32, len(extraGroups))
+	for gi, grp := range extraGroups {
+		if tail.Len()%2 != 0 {
+			tail.WriteByte(0)
+		}
+		extraDLLNameRVAs[gi] = rdataRVA + strOffset + uint32(tail.Len())
+		tail.WriteString(grp.dllName)
+		tail.WriteByte(0)
+
+		extraHintRVAs[gi] = make([]uint32, len(grp.symbols))
+		for si, sym := range grp.symbols {
+			if tail.Len()%2 != 0 {
+				tail.WriteByte(0)
+			}
+			extraHintRVAs[gi][si] = rdataRVA + strOffset + uint32(tail.Len())
+			_ = binary.Write(&tail, binary.LittleEndian, uint16(0))
+			tail.WriteString(sym)
+			tail.WriteByte(0)
+		}
+	}
+
 	for tail.Len()%8 != 0 {
 		tail.WriteByte(0)
 	}
@@ -88,32 +172,62 @@ func PreparePERData(textLen int, rodata []byte, withHostBridge bool) *PEImageLay
 
 	var rdata bytes.Buffer
 	var iatRVAs [iatSlotCount]uint32
+	dynamicIATRVAs := make(map[string]uint32)
 
-	// 1. IAT
+	// 1. IAT blocks
 	for i := 0; i < 7; i++ {
-		iatRVAs[i] = rdataRVA + iatOffset + uint32(i*8)
+		iatRVAs[i] = rdataRVA + uint32(i*8)
 		_ = binary.Write(&rdata, binary.LittleEndian, uint64(hintNameRVAs[i]))
 	}
-	// Slot 7 is reserved for JIT in-memory HostBridge pointer (populated only in RAM)
-	iatRVAs[IATJITHostBridge] = rdataRVA + iatOffset + uint32(int(IATJITHostBridge)*8)
-	_ = binary.Write(&rdata, binary.LittleEndian, uint64(0)) // Terminate KERNEL32 IAT (or null in standalone PE)
+	iatRVAs[IATJITHostBridge] = rdataRVA + uint32(int(IATJITHostBridge)*8)
+	_ = binary.Write(&rdata, binary.LittleEndian, uint64(0))
 
-	// 2. Import Directory Table
-	// Entry 0: KERNEL32.dll
-	_ = binary.Write(&rdata, binary.LittleEndian, rdataRVA+iltOffset) // OriginalFirstThunk (ILT RVA)
+	for i, name := range funcNames {
+		dynamicIATRVAs[PEImportKey("KERNEL32.dll", name)] = iatRVAs[i]
+	}
+
+	extraIATOffsets := make([]uint32, len(extraGroups))
+	for gi, grp := range extraGroups {
+		extraIATOffsets[gi] = uint32(rdata.Len())
+		for si, sym := range grp.symbols {
+			slotRVA := rdataRVA + uint32(rdata.Len())
+			dynamicIATRVAs[PEImportKey(grp.dllName, sym)] = slotRVA
+			_ = binary.Write(&rdata, binary.LittleEndian, uint64(extraHintRVAs[gi][si]))
+		}
+		_ = binary.Write(&rdata, binary.LittleEndian, uint64(0))
+	}
+
+	// 2. Import Directory Table (IDT)
+	_ = binary.Write(&rdata, binary.LittleEndian, rdataRVA+iltOffset) // OriginalFirstThunk
 	_ = binary.Write(&rdata, binary.LittleEndian, uint32(0))          // TimeDateStamp
 	_ = binary.Write(&rdata, binary.LittleEndian, uint32(0))          // ForwarderChain
 	_ = binary.Write(&rdata, binary.LittleEndian, dll1NameRVA)        // Name RVA
-	_ = binary.Write(&rdata, binary.LittleEndian, rdataRVA+iatOffset) // FirstThunk (IAT RVA)
+	_ = binary.Write(&rdata, binary.LittleEndian, rdataRVA)           // FirstThunk (IAT RVA at 0x00)
 
-	// Null terminator IDT entry (20 bytes)
-	rdata.Write(make([]byte, 20))
+	curILTOff := iltOffset + baseIATSlots*8
+	extraILTOffsets := make([]uint32, len(extraGroups))
+	for gi, grp := range extraGroups {
+		extraILTOffsets[gi] = curILTOff
+		_ = binary.Write(&rdata, binary.LittleEndian, rdataRVA+curILTOff)
+		_ = binary.Write(&rdata, binary.LittleEndian, uint32(0))
+		_ = binary.Write(&rdata, binary.LittleEndian, uint32(0))
+		_ = binary.Write(&rdata, binary.LittleEndian, extraDLLNameRVAs[gi])
+		_ = binary.Write(&rdata, binary.LittleEndian, rdataRVA+extraIATOffsets[gi])
+		curILTOff += uint32(len(grp.symbols)+1) * 8
+	}
+	rdata.Write(make([]byte, 20)) // Null terminator IDT entry
 
-	// 3. ILT
+	// 3. ILT blocks
 	for i := 0; i < 7; i++ {
 		_ = binary.Write(&rdata, binary.LittleEndian, uint64(hintNameRVAs[i]))
 	}
 	_ = binary.Write(&rdata, binary.LittleEndian, uint64(0))
+	for gi, grp := range extraGroups {
+		for si := range grp.symbols {
+			_ = binary.Write(&rdata, binary.LittleEndian, uint64(extraHintRVAs[gi][si]))
+		}
+		_ = binary.Write(&rdata, binary.LittleEndian, uint64(0))
+	}
 
 	// 4. Strings + Hint/Name table
 	rdata.Write(tail.Bytes())
@@ -127,12 +241,17 @@ func PreparePERData(textLen int, rodata []byte, withHostBridge bool) *PEImageLay
 	dataRVA := alignUpU32(rdataRVA+uint32(rdata.Len()), peSectionAlignment)
 
 	return &PEImageLayout{
-		TextRVA:   peTextRVA,
-		RDataRVA:  rdataRVA,
-		DataRVA:   dataRVA,
-		IATRVAs:   iatRVAs,
-		RODataRVA: rodataRVA,
-		RDataBuf:  rdata.Bytes(),
+		TextRVA:        peTextRVA,
+		RDataRVA:       rdataRVA,
+		DataRVA:        dataRVA,
+		IATRVAs:        iatRVAs,
+		DynamicIATRVAs: dynamicIATRVAs,
+		IDTOffset:      idtOffset,
+		IDTSize:        idtSize,
+		IATOffset:      0,
+		IATSize:        totalIATBytes,
+		RODataRVA:      rodataRVA,
+		RDataBuf:       rdata.Bytes(),
 	}
 }
 
@@ -147,7 +266,12 @@ func EmitPE32PlusExecutable(layout *PEImageLayout, textBytes []byte, dataSize ui
 func EmitPE32PlusExecutableForArch(layout *PEImageLayout, textBytes []byte, dataSize uint32, guiSubsystem bool, withHostBridge bool, arch string) []byte {
 	const headersFileSize = 0x0200 // 512 bytes (DOS 64 + PE 4 + COFF 20 + Opt 240 + 3*40 SecHdr = 448 <= 512)
 	var idtOffsetInRDat, idtSize, iatOffsetInRDat, iatSize uint32
-	if withHostBridge {
+	if layout.IDTSize > 0 {
+		idtOffsetInRDat = layout.IDTOffset
+		idtSize = layout.IDTSize
+		iatOffsetInRDat = layout.IATOffset
+		iatSize = layout.IATSize
+	} else if withHostBridge {
 		idtOffsetInRDat = 0x50
 		idtSize = 60
 		iatOffsetInRDat = 0x00

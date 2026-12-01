@@ -269,7 +269,7 @@ func cloneInstructionWithRemap(caller *Function, inst Instruction, valMap map[Va
 		for idx, a := range i.Args {
 			newArgs[idx] = remap(a)
 		}
-		return &ExternCallInst{Dest: newDest, Symbol: i.Symbol, Args: newArgs, RetType: i.RetType, ArgTypes: i.ArgTypes}
+		return &ExternCallInst{Dest: newDest, Symbol: i.Symbol, LibraryPath: i.LibraryPath, CallingConv: i.CallingConv, Args: newArgs, RetType: i.RetType, ArgTypes: i.ArgTypes}
 
 	case *LoadFieldInst:
 		newDest := caller.NewTemp(i.Dest.Type(), i.Dest.Hint)

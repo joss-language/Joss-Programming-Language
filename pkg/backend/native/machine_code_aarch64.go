@@ -79,13 +79,15 @@ const (
 	arm64RelocDataOffset                        // Puntero a ROData (MOVZ + MOVK + MOVK)
 	arm64RelocDataSection                       // Puntero a .data (MOVZ + MOVK + MOVK)
 	arm64RelocCodeAddr                          // Puntero a etiqueta de .text (MOVZ + MOVK + MOVK)
+	arm64RelocDynamicIAT                        // Puntero a IAT dinámico Windows ARM64 (MOVZ + MOVK + MOVK)
 )
 
 type arm64Reloc struct {
-	kind        arm64RelocKind
-	patchOffset int
-	targetLabel string
-	targetOff   uint32
+	kind          arm64RelocKind
+	patchOffset   int
+	targetLabel   string
+	targetOff     uint32
+	dynamicIATKey string
 }
 
 // ARM64Builder produce código máquina nativo AArch64 (ARMv8-A) directamente desde Joss Native IR.
@@ -98,6 +100,9 @@ type ARM64Builder struct {
 	rodata                  bytes.Buffer
 	labels                  map[string]int
 	relocs                  []arm64Reloc
+	dynamicImports          []PEImportSpec
+	dynamicImportSeen       map[string]bool
+	dynamicIATRVAs          map[string]uint32
 	stringPool              map[string]uint32
 	asmListing              strings.Builder
 	needsHostBridge         bool
@@ -2622,12 +2627,61 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		b.emitLoadValToReg(layout, regX1, i.Key)
 		b.emitCall("joss_map_delete_i64")
 
+	case *ir.ExternCallInst:
+		b.emitExternCall(layout, i)
+
 	case *ir.ThrowInst:
 		b.emitLoadValToReg(layout, regX0, i.Val)
 		b.emitCall("__joss_rt_throw")
 	}
 
 	return nil
+}
+
+func (b *ARM64Builder) registerDynamicImport(dll, symbol string) string {
+	key := PEImportKey(dll, symbol)
+	if b.dynamicImportSeen == nil {
+		b.dynamicImportSeen = make(map[string]bool)
+	}
+	if !b.dynamicImportSeen[key] {
+		b.dynamicImportSeen[key] = true
+		b.dynamicImports = append(b.dynamicImports, PEImportSpec{DLL: dll, Symbol: symbol})
+	}
+	return key
+}
+
+func (b *ARM64Builder) emitExternCall(layout *arm64FrameLayout, i *ir.ExternCallInst) {
+	maxRegArgs := len(i.Args)
+	if maxRegArgs > 8 {
+		maxRegArgs = 8
+	}
+	for idx := maxRegArgs - 1; idx >= 0; idx-- {
+		b.emitLoadValToReg(layout, uint32(idx), i.Args[idx])
+	}
+
+	if b.target.OS == "windows" {
+		dll := normalizeWindowsDLL(i.LibraryPath)
+		key := b.registerDynamicImport(dll, i.Symbol)
+		patchOffset := b.text.Len()
+		// MOVZ X16, #0; MOVK X16, #0, LSL #16; MOVK X16, #0, LSL #32
+		b.emitInst(uint32(0xD2800000) | 16)
+		b.emitInst(uint32(0xF2800000) | (1 << 21) | 16)
+		b.emitInst(uint32(0xF2800000) | (2 << 21) | 16)
+		b.relocs = append(b.relocs, arm64Reloc{
+			kind:          arm64RelocDynamicIAT,
+			patchOffset:   patchOffset,
+			dynamicIATKey: key,
+		})
+		b.emitInst(0xF9400210) // ldr x16, [x16]
+		b.emitInst(0xD63F0200) // blr x16
+	} else if _, ok := b.labels[i.Symbol]; ok {
+		b.emitCall(i.Symbol)
+	}
+
+	if i.Dest != nil {
+		disp := layout.tempOffsets[i.Dest.ID]
+		b.emitStr(regX0, regX29, uint32(disp))
+	}
 }
 
 func (b *ARM64Builder) emitTerminator(fn *ir.Function, layout *arm64FrameLayout, term ir.Terminator) error {
@@ -3518,6 +3572,14 @@ func (b *ARM64Builder) applyRelocationsAt(textBytes []byte, textRVA, rodataRVA, 
 		case arm64RelocCodeAddr:
 			absAddr := baseAddr + uint64(targetAddr)
 			b.patchMovzMovk64(textBytes, rel.patchOffset, absAddr)
+
+		case arm64RelocDynamicIAT:
+			rva, ok := b.dynamicIATRVAs[rel.dynamicIATKey]
+			if !ok {
+				return fmt.Errorf("símbolo IAT ARM64 dinámico no resuelto: %s", rel.dynamicIATKey)
+			}
+			absAddr := baseAddr + uint64(rva)
+			b.patchMovzMovk64(textBytes, rel.patchOffset, absAddr)
 		}
 	}
 	return nil
@@ -3575,7 +3637,8 @@ func (b *ARM64Builder) Compile(prog *ir.Program) ([]byte, string, error) {
 	rodataBytes := b.rodata.Bytes()
 
 	if b.target.OS == "windows" {
-		peLayout := PreparePERData(len(textBytes), rodataBytes, false)
+		peLayout := PreparePERDataWithImports(len(textBytes), rodataBytes, false, b.dynamicImports)
+		b.dynamicIATRVAs = peLayout.DynamicIATRVAs
 		if err := b.applyRelocations(textBytes, peLayout.TextRVA, peLayout.RODataRVA, peLayout.DataRVA); err != nil {
 			return nil, "", err
 		}

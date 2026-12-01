@@ -44,6 +44,7 @@ type externDecl struct {
 	RetType     Type
 	ArgTypes    []Type
 	LibraryPath string
+	CallingConv string
 }
 
 type loopContext struct {
@@ -276,11 +277,16 @@ func (l *Lowerer) registerExternLibrary(stmt *parser.ExternLibraryStatement) {
 		for _, p := range fn.Parameters {
 			argTypes = append(argTypes, l.mapType(p.Type.Literal))
 		}
+		callingConv := strings.TrimSpace(stmt.ABI)
+		if callingConv == "" {
+			callingConv = "C"
+		}
 		l.externDecls[fn.Name.Value] = externDecl{
 			Symbol:      fn.Name.Value,
 			RetType:     retType,
 			ArgTypes:    argTypes,
 			LibraryPath: stmt.LibraryPath,
+			CallingConv: callingConv,
 		}
 	}
 }
@@ -3220,11 +3226,13 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 					}
 				}
 				l.currBlock.AddInstruction(&ExternCallInst{
-					Dest:     dest,
-					Symbol:   ext.Symbol,
-					Args:     externArgs,
-					RetType:  ext.RetType,
-					ArgTypes: ext.ArgTypes,
+					Dest:        dest,
+					Symbol:      ext.Symbol,
+					LibraryPath: ext.LibraryPath,
+					CallingConv: ext.CallingConv,
+					Args:        externArgs,
+					RetType:     ext.RetType,
+					ArgTypes:    ext.ArgTypes,
 				})
 			} else {
 				// Check if calleeName is a local closure variable

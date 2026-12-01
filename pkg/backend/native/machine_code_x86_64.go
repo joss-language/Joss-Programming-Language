@@ -57,14 +57,16 @@ const (
 	relocROData
 	relocData
 	relocIAT
+	relocDynamicIAT
 )
 
 type machineReloc struct {
-	kind        relocKind
-	patchOffset int
-	targetLabel string
-	targetOff   uint32
-	iatSlot     WinImportSlot
+	kind          relocKind
+	patchOffset   int
+	targetLabel   string
+	targetOff     uint32
+	iatSlot       WinImportSlot
+	dynamicIATKey string
 }
 
 // MachineCodeBuilder compiles a verified *ir.Program directly into native x86_64 machine code
@@ -81,6 +83,9 @@ type MachineCodeBuilder struct {
 	stringPool         map[string]uint32
 	labels             map[string]int
 	relocs             []machineReloc
+	dynamicImports     []PEImportSpec
+	dynamicImportSeen  map[string]bool
+	dynamicIATRVAs     map[string]uint32
 	asmListing         bytes.Buffer
 	inlineLabelID      int
 	embeddedEnv        string
@@ -177,7 +182,8 @@ func (b *MachineCodeBuilder) Compile(prog *ir.Program) ([]byte, string, error) {
 	rodataBytes := b.rodata.Bytes()
 
 	if b.target.OS == "windows" {
-		peLayout := PreparePERData(len(textBytes), rodataBytes, false)
+		peLayout := PreparePERDataWithImports(len(textBytes), rodataBytes, false, b.dynamicImports)
+		b.dynamicIATRVAs = peLayout.DynamicIATRVAs
 		if err := b.applyRelocations(textBytes, peLayout.TextRVA, peLayout.RODataRVA, peLayout.DataRVA, peLayout.IATRVAs[:]); err != nil {
 			return nil, "", err
 		}
@@ -307,6 +313,13 @@ func (b *MachineCodeBuilder) CompileInMemory(prog *ir.Program) (InMemoryExecutab
 	for i := 0; i < int(iatSlotCount); i++ {
 		iatRVAs[i] = dataRVA + iatBaseOff + uint32(i*8)
 	}
+	dynIATBaseOff := uint32(0x880)
+	if len(b.dynamicImports) > 0 {
+		b.dynamicIATRVAs = make(map[string]uint32, len(b.dynamicImports))
+		for idx, spec := range b.dynamicImports {
+			b.dynamicIATRVAs[PEImportKey(spec.DLL, spec.Symbol)] = dataRVA + dynIATBaseOff + uint32(idx*8)
+		}
+	}
 
 	// 5. Resolve relative RIP relocations
 	if err := b.applyRelocations(textBytes, textRVA, rodataRVA, dataRVA, iatRVAs[:]); err != nil {
@@ -327,7 +340,15 @@ func (b *MachineCodeBuilder) CompileInMemory(prog *ir.Program) (InMemoryExecutab
 
 	for i, ptr := range iatPointers {
 		slotOff := dataRVA + iatBaseOff + uint32(i*8)
-		binary.LittleEndian.PutUint64(fullImage[slotOff:], uint64(ptr))
+		binary.LittleEndian.PutUint64(fullImage[slotOff:slotOff+8], uint64(ptr))
+	}
+	for idx, spec := range b.dynamicImports {
+		addr, err := resolveDynamicImportAddress(spec.DLL, spec.Symbol)
+		if err != nil {
+			return nil, err
+		}
+		slotOff := dataRVA + dynIATBaseOff + uint32(idx*8)
+		binary.LittleEndian.PutUint64(fullImage[slotOff:slotOff+8], uint64(addr))
 	}
 
 	// 7. Allocate executable memory page and copy full image
@@ -656,6 +677,12 @@ func (b *MachineCodeBuilder) applyRelocations(textBytes []byte, textRVA, rodataR
 				return fmt.Errorf("slot IAT fuera de rango: %d", r.iatSlot)
 			}
 			targetRVA = int64(iatRVAs[r.iatSlot])
+		case relocDynamicIAT:
+			rva, ok := b.dynamicIATRVAs[r.dynamicIATKey]
+			if !ok {
+				return fmt.Errorf("símbolo IAT dinámico no resuelto: %s", r.dynamicIATKey)
+			}
+			targetRVA = int64(rva)
 		}
 		disp := int32(targetRVA - ripNext)
 		binary.LittleEndian.PutUint32(textBytes[r.patchOffset:r.patchOffset+4], uint32(disp))
@@ -4201,12 +4228,149 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 	case *ir.MapDeleteInst:
 		b.emitCallWithArgs(layout, "joss_map_delete_i64", []ir.Value{i.Map, i.Key})
 
+	case *ir.ExternCallInst:
+		b.emitExternCall(layout, i)
+
 	case *ir.ThrowInst:
 		b.emitLoadValToRAX(layout, i.Val)
 		b.emitBytes(0x48, 0x89, 0xC1) // mov rcx, rax
 		b.emitCallLabel("__joss_rt_throw")
 	}
 	return nil
+}
+
+func normalizeWindowsDLL(lib string) string {
+	trimmed := strings.TrimSpace(lib)
+	if trimmed == "" {
+		return "KERNEL32.dll"
+	}
+	if strings.EqualFold(trimmed, "c") || strings.EqualFold(trimmed, "libc") {
+		return "ucrtbase.dll"
+	}
+	if !strings.HasSuffix(strings.ToLower(trimmed), ".dll") {
+		return trimmed + ".dll"
+	}
+	return trimmed
+}
+
+func (b *MachineCodeBuilder) registerDynamicImport(dll, symbol string) string {
+	key := PEImportKey(dll, symbol)
+	if b.dynamicImportSeen == nil {
+		b.dynamicImportSeen = make(map[string]bool)
+	}
+	if !b.dynamicImportSeen[key] {
+		b.dynamicImportSeen[key] = true
+		b.dynamicImports = append(b.dynamicImports, PEImportSpec{DLL: dll, Symbol: symbol})
+	}
+	return key
+}
+
+func (b *MachineCodeBuilder) emitExternCall(layout *fnFrameLayout, i *ir.ExternCallInst) {
+	b.invalidateRegCache()
+	if b.target.OS == "windows" {
+		dll := normalizeWindowsDLL(i.LibraryPath)
+		key := b.registerDynamicImport(dll, i.Symbol)
+
+		stackArgs := 0
+		if len(i.Args) > 4 {
+			stackArgs = len(i.Args) - 4
+		}
+		allocBytes := uint32(32 + stackArgs*8)
+		if allocBytes%16 != 0 {
+			allocBytes += 8
+		}
+		b.emitBytes(0x48, 0x81, 0xEC) // sub rsp, imm32
+		b.emitU32(allocBytes)
+
+		for idx := len(i.Args) - 1; idx >= 4; idx-- {
+			b.emitLoadValToRAX(layout, i.Args[idx])
+			stackOff := uint32(32 + (idx-4)*8)
+			b.emitBytes(0x48, 0x89, 0x84, 0x24) // mov [rsp + disp32], rax
+			b.emitU32(stackOff)
+		}
+		if len(i.Args) >= 4 {
+			b.emitLoadValToRAX(layout, i.Args[3])
+			b.emitBytes(0x49, 0x89, 0xC1) // mov r9, rax
+			if i.Args[3].Type().Kind == ir.TypeKindF64 {
+				b.emitBytes(0x66, 0x49, 0x0F, 0x6E, 0xD9) // movq xmm3, r9
+			}
+		} else {
+			b.emitBytes(0x45, 0x31, 0xC9) // xor r9d, r9d
+		}
+		if len(i.Args) >= 3 {
+			b.emitLoadValToR8(layout, i.Args[2])
+			if i.Args[2].Type().Kind == ir.TypeKindF64 {
+				b.emitBytes(0x66, 0x49, 0x0F, 0x6E, 0xD0) // movq xmm2, r8
+			}
+		} else {
+			b.emitBytes(0x45, 0x31, 0xC0) // xor r8d, r8d
+		}
+		if len(i.Args) >= 2 {
+			b.emitLoadValToRDX(layout, i.Args[1])
+			if i.Args[1].Type().Kind == ir.TypeKindF64 {
+				b.emitBytes(0x66, 0x48, 0x0F, 0x6E, 0xCA) // movq xmm1, rdx
+			}
+		} else {
+			b.emitBytes(0x31, 0xD2) // xor edx, edx
+		}
+		if len(i.Args) >= 1 {
+			b.emitLoadValToRCX(layout, i.Args[0])
+			if i.Args[0].Type().Kind == ir.TypeKindF64 {
+				b.emitBytes(0x66, 0x48, 0x0F, 0x6E, 0xC1) // movq xmm0, rcx
+			}
+		} else {
+			b.emitBytes(0x31, 0xC9) // xor ecx, ecx
+		}
+
+		b.emitBytes(0xFF, 0x15) // call qword ptr [rip + disp32]
+		patchOff := b.text.Len()
+		b.emitU32(0)
+		b.relocs = append(b.relocs, machineReloc{
+			kind:          relocDynamicIAT,
+			patchOffset:   patchOff,
+			dynamicIATKey: key,
+		})
+
+		b.emitBytes(0x48, 0x81, 0xC4) // add rsp, imm32
+		b.emitU32(allocBytes)
+	} else {
+		// System V AMD64 ABI (Linux/macOS): RDI, RSI, RDX, RCX, R8, R9
+		if len(i.Args) >= 6 {
+			b.emitLoadValToRAX(layout, i.Args[5])
+			b.emitBytes(0x49, 0x89, 0xC1) // mov r9, rax
+		}
+		if len(i.Args) >= 5 {
+			b.emitLoadValToR8(layout, i.Args[4])
+		}
+		if len(i.Args) >= 4 {
+			b.emitLoadValToRCX(layout, i.Args[3])
+		}
+		if len(i.Args) >= 3 {
+			b.emitLoadValToRDX(layout, i.Args[2])
+		}
+		if len(i.Args) >= 2 {
+			b.emitLoadValToRAX(layout, i.Args[1])
+			b.emitBytes(0x48, 0x89, 0xC6) // mov rsi, rax
+		}
+		if len(i.Args) >= 1 {
+			b.emitLoadValToRAX(layout, i.Args[0])
+			b.emitBytes(0x48, 0x89, 0xC7) // mov rdi, rax
+		}
+		b.emitBytes(0x31, 0xC0) // xor eax, eax (0 XMM varargs)
+		if _, ok := b.labels[i.Symbol]; ok {
+			b.emitCallLabel(i.Symbol)
+		}
+	}
+
+	b.invalidateRegCache()
+	if i.Dest != nil {
+		dstOff := layout.tempOffsets[i.Dest.ID]
+		if i.RetType.Kind == ir.TypeKindF64 {
+			b.emitBytes(0x66, 0x48, 0x0F, 0x7E, 0xC0) // movq rax, xmm0
+		}
+		b.emitStoreRAXToRBP(dstOff)
+		b.cachedRAXVal = i.Dest
+	}
 }
 
 func (b *MachineCodeBuilder) selectArrayGetHelper(t ir.Type) string {

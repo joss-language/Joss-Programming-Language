@@ -720,11 +720,13 @@ func (i *BufferSetInst) String() string {
 
 // ExternCallInst: %dst = extern_call @symbol(%arg1, ...)
 type ExternCallInst struct {
-	Dest     *TempValue // nil si void
-	Symbol   string
-	Args     []Value
-	RetType  Type
-	ArgTypes []Type
+	Dest        *TempValue // nil si void
+	Symbol      string
+	LibraryPath string
+	CallingConv string
+	Args        []Value
+	RetType     Type
+	ArgTypes    []Type
 }
 
 func (i *ExternCallInst) Opcode() Opcode     { return OpExternCall }
