@@ -1,0 +1,33 @@
+// Pure-Joss native socket primitives migrated from historical ASM (WS2_32.dll).
+public class JossNativeSocket {
+    public static func startup(): int {
+        int $wsaBuf = JossWin32::allocZeroed(512)
+        ($wsaBuf == 0) ? {
+            return - 1
+        }
+        defer JossWin32::free($wsaBuf)
+        int $res = - 1
+        unsafe {
+            // MAKEWORD(2, 2) = 0x0202 = 514
+            $res = WSAStartup(514, $wsaBuf)
+        }
+        return $res
+    }
+
+    public static func createTcpSocket() : int {
+        int $res = - 1
+        unsafe {
+            // AF_INET=2, SOCK_STREAM=1, IPPROTO_TCP=6
+            $res = socket(2, 1, 6)
+        }
+        return $res
+    }
+
+    public static func closeSocket(int $fd): int {
+        int $res = 0
+        unsafe {
+            $res = closesocket($fd)
+        }
+        return $res
+    }
+}

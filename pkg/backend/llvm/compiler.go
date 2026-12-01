@@ -239,7 +239,20 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 		return fallbackObj
 	}
 
-	rustStaticLib := EnsureRustRuntime(rtDir, opts.Target.OS, opts.Target.Arch)
+	llvmWithoutModelReg := strings.ReplaceAll(llvmIR, "@fn_Model_registerClass", "")
+	needsDB := strings.Contains(llvmIR, "joss___joss_db_") || strings.Contains(llvmIR, "@fn_Schema_") || strings.Contains(llvmIR, "@fn_Blueprint_") || strings.Contains(llvmIR, "@fn_GranDB_") || strings.Contains(llvmIR, "@fn_DB_") || strings.Contains(llvmWithoutModelReg, "@fn_Model_")
+	needsGUI := opts.GUI || strings.Contains(llvmIR, "@fn_Window_")
+	needsCrypto := strings.Contains(llvmIR, "joss_sha256") || strings.Contains(llvmIR, "joss_password_") || strings.Contains(llvmIR, "joss_random_hex") || strings.Contains(llvmIR, "joss_jwt_") || strings.Contains(llvmIR, "joss_totp_") || strings.Contains(llvmIR, "joss_rsa_sign_")
+	needsWeb := needsDB || needsGUI || llvmNeedsWebRuntime(llvmIR) || strings.Contains(llvmIR, "@joss_set_active_request") || strings.Contains(llvmIR, "@joss_register_embedded_asset_resolver")
+	needsThreads := strings.Contains(llvmIR, "@joss_async") || strings.Contains(llvmIR, "@joss_make_chan") ||
+		strings.Contains(llvmIR, "@fn_Mutex_") || strings.Contains(llvmIR, "@fn_RWMutex_") || strings.Contains(llvmIR, "@fn_WaitGroup_")
+	needsConcurrency := needsThreads || strings.Contains(llvmIR, "@joss_dp_get") || strings.Contains(llvmIR, "@joss_dp_put")
+
+	needsRust := needsGUI || needsCrypto || needsDB || strings.Contains(llvmIR, "joss_rs_") || strings.Contains(llvmIR, "joss_bcrypt_verify_raw")
+	rustStaticLib := ""
+	if needsRust {
+		rustStaticLib = EnsureRustRuntime(rtDir, opts.Target.OS, opts.Target.Arch)
+	}
 	var rtDefines []string
 	if rustStaticLib != "" {
 		rtDefines = append(rtDefines, "-DJOSS_HAS_RUST_RT=1")
@@ -251,15 +264,6 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 	}
 	lldPath := tc.LLDPath
 	runClang := runCC
-
-	llvmWithoutModelReg := strings.ReplaceAll(llvmIR, "@fn_Model_registerClass", "")
-	needsDB := strings.Contains(llvmIR, "joss___joss_db_") || strings.Contains(llvmIR, "@fn_Schema_") || strings.Contains(llvmIR, "@fn_Blueprint_") || strings.Contains(llvmIR, "@fn_GranDB_") || strings.Contains(llvmIR, "@fn_DB_") || strings.Contains(llvmWithoutModelReg, "@fn_Model_")
-	needsGUI := opts.GUI || strings.Contains(llvmIR, "@fn_Window_")
-	needsCrypto := strings.Contains(llvmIR, "joss_sha256") || strings.Contains(llvmIR, "joss_password_") || strings.Contains(llvmIR, "joss_random_hex") || strings.Contains(llvmIR, "joss_jwt_") || strings.Contains(llvmIR, "joss_totp_") || strings.Contains(llvmIR, "joss_rsa_sign_")
-	needsWeb := needsDB || needsGUI || llvmNeedsWebRuntime(llvmIR) || strings.Contains(llvmIR, "@joss_set_active_request") || strings.Contains(llvmIR, "@joss_register_embedded_asset_resolver")
-	needsThreads := strings.Contains(llvmIR, "@joss_async") || strings.Contains(llvmIR, "@joss_make_chan") ||
-		strings.Contains(llvmIR, "@fn_Mutex_") || strings.Contains(llvmIR, "@fn_RWMutex_") || strings.Contains(llvmIR, "@fn_WaitGroup_")
-	needsConcurrency := needsThreads || strings.Contains(llvmIR, "@joss_dp_get") || strings.Contains(llvmIR, "@joss_dp_put")
 
 	dbDrivers := detectNeededDBDrivers(llvmIR, needsDB)
 	var dbDefines []string
