@@ -7,6 +7,9 @@ public func joss_owned_scope_end(int $scope): void
 public func joss_owned_scope_destroy(int $scope): void
 public func joss_req_arena_pause(): bool
 public func joss_req_arena_resume(bool $previous): void
+public func fn_Mutex_new(): int
+public func fn_Mutex_lock(int $handle): void
+public func fn_Mutex_unlock(int $handle): void
 }
 
 public class JossCache {
@@ -20,7 +23,7 @@ private static int $lock = 0
 
 private static func lockHandle(): int {
     (JossCache::$lock == 0) ? {
-        JossCache::$lock = joss_rs_mutex_new()
+        JossCache::$lock = fn_Mutex_new()
     }
     return JossCache::$lock
 }
@@ -88,7 +91,7 @@ private static func hasLocked(string $key) : bool {
 
 public static func put(string $key, mixed $value, int $ttlSeconds = 0) : bool {
     int $lock = JossCache::lockHandle()
-    joss_rs_mutex_lock($lock)
+    fn_Mutex_lock($lock)
     int $scope = joss_owned_scope_begin()
     mixed $snapshot = JossCache::cloneValue($value)
     joss_owned_scope_end($scope)
@@ -98,39 +101,39 @@ public static func put(string $key, mixed $value, int $ttlSeconds = 0) : bool {
     JossCache::$expiry [$key] = ($ttlSeconds > 0) ? time() + $ttlSeconds : 0
     JossCache::$owners [$key] = $scope
     joss_req_arena_resume($previous)
-    joss_rs_mutex_unlock($lock)
+    fn_Mutex_unlock($lock)
     return true
 }
 
 public static func get(string $key, mixed $defaultValue = null) : mixed {
     int $lock = JossCache::lockHandle()
-    joss_rs_mutex_lock($lock)
+    fn_Mutex_lock($lock)
     mixed $result = JossCache::hasLocked($key) ? JossCache::cloneValue(JossCache::$store [$key]) : $defaultValue
-    joss_rs_mutex_unlock($lock)
+    fn_Mutex_unlock($lock)
     return $result
 }
 
 public static func has(string $key) : bool {
     int $lock = JossCache::lockHandle()
-    joss_rs_mutex_lock($lock)
+    fn_Mutex_lock($lock)
     bool $result = JossCache::hasLocked($key)
-    joss_rs_mutex_unlock($lock)
+    fn_Mutex_unlock($lock)
     return $result
 }
 
 public static func forget(string $key) : bool {
     int $lock = JossCache::lockHandle()
-    joss_rs_mutex_lock($lock)
+    fn_Mutex_lock($lock)
     bool $previous = joss_req_arena_pause()
     JossCache::removeLocked($key)
     joss_req_arena_resume($previous)
-    joss_rs_mutex_unlock($lock)
+    fn_Mutex_unlock($lock)
     return true
 }
 
 public static func flush() : void {
     int $lock = JossCache::lockHandle()
-    joss_rs_mutex_lock($lock)
+    fn_Mutex_lock($lock)
     bool $previous = joss_req_arena_pause()
     foreach (JossCache::$owners as $owner) {
         int $scope = $owner
@@ -145,7 +148,7 @@ JossCache::$expiry = {
 JossCache::$owners = {
 }
 joss_req_arena_resume($previous)
-joss_rs_mutex_unlock($lock)
+fn_Mutex_unlock($lock)
 }
 }
 

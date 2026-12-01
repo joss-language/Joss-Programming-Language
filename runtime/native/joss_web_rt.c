@@ -14,159 +14,7 @@
 #include "joss_rt.h"
 #include <string.h>
 
-#if defined(JOSS_HAS_RUST_RT)
-extern void joss_rs_sha256(const uint8_t* data, size_t len, uint8_t out[32]);
-#endif
-
-static inline void joss_prim_sha256(const uint8_t* data, size_t len, uint8_t out[32]) {
-#if defined(JOSS_HAS_RUST_RT)
-    joss_rs_sha256(data, len, out);
-#else
-    (void)data;
-    (void)len;
-    memset(out, 0, 32);
-#endif
-}
-
-static inline uint32_t joss_prim_rotl32(uint32_t x, uint32_t n) {
-    return (x << n) | (x >> (32U - n));
-}
-
-static inline void joss_prim_md5_transform(uint32_t state[4], const uint8_t block[64]) {
-    static const uint32_t K[64] = {
-        0xd76aa478U,0xe8c7b756U,0x242070dbU,0xc1bdceeeU,0xf57c0fafU,0x4787c62aU,0xa8304613U,0xfd469501U,
-        0x698098d8U,0x8b44f7afU,0xffff5bb1U,0x895cd7beU,0x6b901122U,0xfd987193U,0xa679438eU,0x49b40821U,
-        0xf61e2562U,0xc040b340U,0x265e5a51U,0xe9b6c7aaU,0xd62f105dU,0x02441453U,0xd8a1e681U,0xe7d3fbc8U,
-        0x21e1cde6U,0xc33707d6U,0xf4d50d87U,0x455a14edU,0xa9e3e905U,0xfcefa3f8U,0x676f02d9U,0x8d2a4c8aU,
-        0xfffa3942U,0x8771f681U,0x6d9d6122U,0xfde5380cU,0xa4beea44U,0x4bdecfa9U,0xf6bb4b60U,0xbebfbc70U,
-        0x289b7ec6U,0xeaa127faU,0xd4ef3085U,0x04881d05U,0xd9d4d039U,0xe6db99e5U,0x1fa27cf8U,0xc4ac5665U,
-        0xf4292244U,0x432aff97U,0xab9423a7U,0xfc93a039U,0x655b59c3U,0x8f0ccc92U,0xffeff47dU,0x85845dd1U,
-        0x6fa87e4fU,0xfe2ce6e0U,0xa3014314U,0x4e0811a1U,0xf7537e82U,0xbd3af235U,0x2ad7d2bbU,0xeb86d391U
-    };
-    static const uint32_t S[64] = {
-        7,12,17,22, 7,12,17,22, 7,12,17,22, 7,12,17,22,
-        5, 9,14,20, 5, 9,14,20, 5, 9,14,20, 5, 9,14,20,
-        4,11,16,23, 4,11,16,23, 4,11,16,23, 4,11,16,23,
-        6,10,15,21, 6,10,15,21, 6,10,15,21, 6,10,15,21
-    };
-    uint32_t M[16];
-    for (int i = 0; i < 16; i++) {
-        M[i] = (uint32_t)block[i * 4] |
-               ((uint32_t)block[i * 4 + 1] << 8) |
-               ((uint32_t)block[i * 4 + 2] << 16) |
-               ((uint32_t)block[i * 4 + 3] << 24);
-    }
-    uint32_t A = state[0], B = state[1], C = state[2], D = state[3];
-    for (int i = 0; i < 64; i++) {
-        uint32_t F, g;
-        if (i < 16) {
-            F = (B & C) | ((~B) & D);
-            g = (uint32_t)i;
-        } else if (i < 32) {
-            F = (D & B) | ((~D) & C);
-            g = (uint32_t)((5 * i + 1) % 16);
-        } else if (i < 48) {
-            F = B ^ C ^ D;
-            g = (uint32_t)((3 * i + 5) % 16);
-        } else {
-            F = C ^ (B | (~D));
-            g = (uint32_t)((7 * i) % 16);
-        }
-        uint32_t dTemp = D;
-        D = C;
-        C = B;
-        B = B + joss_prim_rotl32(A + F + K[i] + M[g], S[i]);
-        A = dTemp;
-    }
-    state[0] += A;
-    state[1] += B;
-    state[2] += C;
-    state[3] += D;
-}
-
-static inline void joss_prim_md5(const uint8_t* data, size_t len, uint8_t out[16]) {
-    uint32_t state[4] = {0x67452301U, 0xefcdab89U, 0x98badcfeU, 0x10325476U};
-    size_t i = 0;
-    if (data && len >= 64) {
-        while (i + 64 <= len) {
-            joss_prim_md5_transform(state, data + i);
-            i += 64;
-        }
-    }
-    uint8_t tail[128];
-    memset(tail, 0, sizeof(tail));
-    size_t rem = len - i;
-    if (data && rem > 0) memcpy(tail, data + i, rem);
-    tail[rem] = 0x80;
-    size_t total_blocks = (rem < 56) ? 1 : 2;
-    uint64_t bit_len = (uint64_t)len * 8ULL;
-    for (int j = 0; j < 8; j++) {
-        tail[total_blocks * 64 - 8 + j] = (uint8_t)(bit_len >> (j * 8));
-    }
-    joss_prim_md5_transform(state, tail);
-    if (total_blocks == 2) joss_prim_md5_transform(state, tail + 64);
-    for (int j = 0; j < 4; j++) {
-        out[j * 4]     = (uint8_t)(state[j] & 0xFFU);
-        out[j * 4 + 1] = (uint8_t)((state[j] >> 8) & 0xFFU);
-        out[j * 4 + 2] = (uint8_t)((state[j] >> 16) & 0xFFU);
-        out[j * 4 + 3] = (uint8_t)((state[j] >> 24) & 0xFFU);
-    }
-}
-
-static inline void joss_prim_base64_encode(const uint8_t* in, size_t len, char* out) {
-    static const char tbl[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    size_t i = 0, j = 0;
-    while (i + 3 <= len) {
-        uint32_t a = in[i++];
-        uint32_t b = in[i++];
-        uint32_t c = in[i++];
-        uint32_t triple = (a << 16) | (b << 8) | c;
-        out[j++] = tbl[(triple >> 18) & 0x3F];
-        out[j++] = tbl[(triple >> 12) & 0x3F];
-        out[j++] = tbl[(triple >> 6) & 0x3F];
-        out[j++] = tbl[triple & 0x3F];
-    }
-    if (len - i == 2) {
-        uint32_t a = in[i++];
-        uint32_t b = in[i++];
-        uint32_t triple = (a << 16) | (b << 8);
-        out[j++] = tbl[(triple >> 18) & 0x3F];
-        out[j++] = tbl[(triple >> 12) & 0x3F];
-        out[j++] = tbl[(triple >> 6) & 0x3F];
-        out[j++] = '=';
-    } else if (len - i == 1) {
-        uint32_t a = in[i++];
-        uint32_t triple = (a << 16);
-        out[j++] = tbl[(triple >> 18) & 0x3F];
-        out[j++] = tbl[(triple >> 12) & 0x3F];
-        out[j++] = '=';
-        out[j++] = '=';
-    }
-    out[j] = '\0';
-}
-
-static inline size_t joss_prim_base64_decode_alphabet(const char* in, size_t in_len, const char alphabet[65], uint8_t* out, size_t out_cap) {
-    size_t out_len = 0;
-    uint32_t buf = 0;
-    int bits = 0;
-    for (size_t i = 0; i < in_len; i++) {
-        char ch = in[i];
-        int val = -1;
-        for (int k = 0; k < 64; k++) {
-            if (alphabet[k] == ch) { val = k; break; }
-        }
-        if (ch == '=') break;
-        if (val >= 0) {
-            buf = (buf << 6) | (uint32_t)val;
-            bits += 6;
-            if (bits >= 8) {
-                bits -= 8;
-                if (out_len < out_cap) out[out_len++] = (uint8_t)((buf >> bits) & 0xFF);
-            }
-        }
-    }
-    return out_len;
-}
+#include "joss_crypto_primitives.inc"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -508,13 +356,9 @@ double joss_floatval(int64_t v) {
 /* =========================================================================
  * RFC 3174 SHA-1 + Base64 (WebSocket Sec-WebSocket-Accept)
  * ========================================================================= */
-#if defined(JOSS_HAS_RUST_RT)
-extern void joss_rs_sha1(const uint8_t* data, size_t len, uint8_t out[20]);
-#else
 static uint32_t sha1_rol(uint32_t v, unsigned int bits) {
     return (v << bits) | (v >> (32U - bits));
 }
-#endif
 
 const char* joss_sha1_base64(const char* s) {
     size_t msg_len = 0;
@@ -526,9 +370,6 @@ const char* joss_sha1_base64(const char* s) {
         msg_len = strlen(s);
     }
     uint8_t digest[20];
-#if defined(JOSS_HAS_RUST_RT)
-    joss_rs_sha1(src, msg_len, digest);
-#else
     size_t padded_len = ((msg_len + 8U) / 64U + 1U) * 64U;
     uint8_t* msg = (uint8_t*)calloc(1, padded_len);
     if (!msg) return "";
@@ -570,7 +411,6 @@ const char* joss_sha1_base64(const char* s) {
         digest[i * 4 + 2] = (uint8_t)((hs[i] >> 8) & 0xFFU);
         digest[i * 4 + 3] = (uint8_t)(hs[i] & 0xFFU);
     }
-#endif
     char* out = (char*)joss_req_alloc(32);
     if (!out) return "";
     joss_prim_base64_encode(digest, 20, out);
@@ -1288,23 +1128,45 @@ static void joss_ws_close_socket(joss_socket_t sock) {
 /* =========================================================================
  * Minimal Micro-Kernel TCP Client Primitives (for pure-Joss Redis/SMTP/HTTP)
  * ========================================================================= */
-#if defined(JOSS_HAS_RUST_RT)
-extern int64_t joss_rs_tcp_connect(const char* host, int64_t port, int64_t timeout_ms);
-extern int64_t joss_rs_tcp_write(int64_t fd, const uint8_t* data, size_t len);
-extern int64_t joss_rs_tcp_read(int64_t fd, uint8_t* buf, size_t max_bytes);
-extern int64_t joss_rs_tcp_read_line(int64_t fd, uint8_t* buf, size_t cap);
-extern int64_t joss_rs_tcp_close(int64_t fd);
-#endif
-
 int64_t joss___joss_tcp_connect(const char* host_raw, int64_t port, int64_t timeout_ms) {
     const char* host = unbox_web_cstr(host_raw);
     if (!host || !*host || port <= 0 || port > 65535) return -1;
     if (timeout_ms <= 0) timeout_ms = 3000;
-#if defined(JOSS_HAS_RUST_RT)
-    return joss_rs_tcp_connect(host, port, timeout_ms);
-#else
-    return -1;
+#if defined(_WIN32)
+    static int wsa_ok = 0;
+    if (!wsa_ok) { WSADATA w; WSAStartup(MAKEWORD(2, 2), &w); wsa_ok = 1; }
 #endif
+    char port_str[16];
+    snprintf(port_str, sizeof(port_str), "%lld", (long long)port);
+    struct addrinfo hints, *res = NULL, *rp = NULL;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host, port_str, &hints, &res) != 0 || !res) return -1;
+    int64_t fd = -1;
+    for (rp = res; rp; rp = rp->ai_next) {
+#if defined(_WIN32)
+        SOCKET s = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (s == INVALID_SOCKET) continue;
+        DWORD tv = (DWORD)timeout_ms;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof(tv));
+        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof(tv));
+        if (connect(s, rp->ai_addr, (int)rp->ai_addrlen) == 0) { fd = (int64_t)s; break; }
+        closesocket(s);
+#else
+        int s = socket(rp->ai_family, rp->ai_socktype, rp->ai_protocol);
+        if (s < 0) continue;
+        struct timeval tv;
+        tv.tv_sec = timeout_ms / 1000;
+        tv.tv_usec = (timeout_ms % 1000) * 1000;
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        if (connect(s, rp->ai_addr, rp->ai_addrlen) == 0) { fd = (int64_t)s; break; }
+        close(s);
+#endif
+    }
+    freeaddrinfo(res);
+    return fd;
 }
 
 int64_t joss___joss_tcp_write(int64_t fd, const char* data_raw) {
@@ -1312,12 +1174,17 @@ int64_t joss___joss_tcp_write(int64_t fd, const char* data_raw) {
     const char* data = unbox_web_cstr(data_raw);
     if (!data) return 0;
     size_t len = strlen(data);
-#if defined(JOSS_HAS_RUST_RT)
-    return joss_rs_tcp_write(fd, (const uint8_t*)data, len);
+    size_t sent = 0;
+    while (sent < len) {
+#if defined(_WIN32)
+        int n = send((SOCKET)fd, data + sent, (int)(len - sent), 0);
 #else
-    (void)len;
-    return -1;
+        ssize_t n = send((int)fd, data + sent, len - sent, 0);
 #endif
+        if (n <= 0) return -1;
+        sent += (size_t)n;
+    }
+    return (int64_t)sent;
 }
 
 const char* joss___joss_tcp_read(int64_t fd, int64_t max_bytes) {
@@ -1325,36 +1192,47 @@ const char* joss___joss_tcp_read(int64_t fd, int64_t max_bytes) {
     if (max_bytes > (64LL << 20)) max_bytes = (64LL << 20);
     char* buf = (char*)joss_req_alloc((size_t)max_bytes + 1U);
     if (!buf) return "";
-#if defined(JOSS_HAS_RUST_RT)
-    int64_t got = joss_rs_tcp_read(fd, (uint8_t*)buf, (size_t)max_bytes);
-    buf[got > 0 ? (size_t)got : 0U] = '\0';
-    return buf;
+    size_t got = 0;
+    while (got < (size_t)max_bytes) {
+#if defined(_WIN32)
+        int n = recv((SOCKET)fd, buf + got, (int)((size_t)max_bytes - got), 0);
 #else
-    buf[0] = '\0';
-    return buf;
+        ssize_t n = recv((int)fd, buf + got, (size_t)max_bytes - got, 0);
 #endif
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    buf[got] = '\0';
+    return buf;
 }
 
 const char* joss___joss_tcp_read_line(int64_t fd) {
     if (fd < 0) return "";
-#if defined(JOSS_HAS_RUST_RT)
     char stack_buf[4096];
-    int64_t n = joss_rs_tcp_read_line(fd, (uint8_t*)stack_buf, sizeof(stack_buf) - 1U);
-    if (n <= 0) return "";
-    stack_buf[(size_t)n] = '\0';
-    return joss_req_strdup(stack_buf);
+    size_t pos = 0;
+    while (pos + 1 < sizeof(stack_buf)) {
+        char ch = 0;
+#if defined(_WIN32)
+        int n = recv((SOCKET)fd, &ch, 1, 0);
 #else
-    return "";
+        ssize_t n = recv((int)fd, &ch, 1, 0);
 #endif
+        if (n <= 0) break;
+        stack_buf[pos++] = ch;
+        if (ch == '\n') break;
+    }
+    stack_buf[pos] = '\0';
+    return pos > 0 ? joss_req_strdup(stack_buf) : "";
 }
 
 int64_t joss___joss_tcp_close(int64_t fd) {
     if (fd < 0) return 0;
-#if defined(JOSS_HAS_RUST_RT)
-    return joss_rs_tcp_close(fd);
+#if defined(_WIN32)
+    closesocket((SOCKET)fd);
 #else
-    return 0;
+    close((int)fd);
 #endif
+    return 0;
 }
 
 /* =========================================================================
@@ -1820,23 +1698,9 @@ int64_t joss___joss_http_read_request(void* sock) {
 typedef void (*JossConnHandlerFn)(void* client_sock);
 
 #ifdef JOSS_BUILD_GUI
-#if defined(JOSS_HAS_RUST_RT)
-extern int64_t joss_rs_gui_open(const char* title, int64_t width, int64_t height);
-extern int64_t joss_rs_gui_navigate(int64_t handle, const char* url);
-extern int64_t joss_rs_gui_run(int64_t handle);
-
-void joss_gui_launch_url(const char* title, const char* url, int64_t width, int64_t height) {
-    int64_t h = joss_rs_gui_open(title, width, height);
-    if (h > 0) {
-        joss_rs_gui_navigate(h, url);
-        joss_rs_gui_run(h);
-    }
-}
-#else
 void joss_gui_launch_url(const char* title, const char* url, int64_t width, int64_t height) {
     (void)title; (void)url; (void)width; (void)height;
 }
-#endif
 
 static bool joss_should_launch_gui_window(void) {
     const char* prog_start = getenv("JOSS_PROGRAM_START");
@@ -2233,14 +2097,31 @@ void* onChallenge(void* recv, int64_t cb) {
                 if (!sec || !sec[0]) sec = joss_env("APP_KEY", "");
                 if (!sec || !sec[0]) sec = "joss_ephemeral_jwt_key";
                 tok = payload;
-#if defined(JOSS_HAS_RUST_RT)
-                extern ptrdiff_t joss_rs_jwt_sign(const char* payload, const char* secret, char* out_buf, size_t out_cap);
-                size_t jwt_cap = strlen(payload) * 2 + 256;
-                char* full = (char*)joss_req_alloc(jwt_cap);
-                if (full && joss_rs_jwt_sign(payload, sec, full, jwt_cap) > 0) {
-                    tok = full;
+                {
+                    static const char hdr[] = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9";
+                    size_t plen = strlen(payload);
+                    size_t b64cap = ((plen + 2U) / 3U) * 4U + 8U;
+                    char* pb64 = (char*)joss_req_alloc(b64cap);
+                    if (pb64) {
+                        joss_prim_base64_encode((const uint8_t*)payload, plen, pb64);
+                        for (char* q = pb64; *q; q++) {
+                            if (*q == '+') *q = '-';
+                            else if (*q == '/') *q = '_';
+                            else if (*q == '=') { *q = '\0'; break; }
+                        }
+                        char* sign_in = joss_str_concat(joss_str_concat(hdr, "."), pb64);
+                        uint8_t sig[32];
+                        joss_prim_hmac_sha256((const uint8_t*)sec, strlen(sec), (const uint8_t*)sign_in, strlen(sign_in), sig);
+                        char sb64[64];
+                        joss_prim_base64_encode(sig, 32, sb64);
+                        for (char* q = sb64; *q; q++) {
+                            if (*q == '+') *q = '-';
+                            else if (*q == '/') *q = '_';
+                            else if (*q == '=') { *q = '\0'; break; }
+                        }
+                        tok = joss_str_concat(joss_str_concat(sign_in, "."), sb64);
+                    }
                 }
-#endif
             }
             int64_t res = ((JossUnaryCb)fn)((int64_t)(uintptr_t)tok);
             joss_map_set_i64(obj, "_response", res);

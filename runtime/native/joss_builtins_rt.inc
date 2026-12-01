@@ -1834,3 +1834,342 @@ const char* joss_rsa_sign_sha256(const char* data, const char* priv_key) {
 }
 
 /* Sitemap policy and state live in std/http/sitemap_host.joss. */
+
+/* =========================================================================
+ * Pure-C11 ZIP Extractor (STORE + RFC 1951 DEFLATE + CRC32 + Zip-Slip)
+ * Temporary until Phase 8 migrates ZIP/streams to pure Joss.
+ * ========================================================================= */
+static uint16_t joss_zip_u16(const uint8_t* p) {
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint32_t joss_zip_u32(const uint8_t* p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint32_t joss_zip_crc32(const uint8_t* data, size_t len) {
+    uint32_t crc = 0xFFFFFFFFU;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= (uint32_t)data[i];
+        for (int b = 0; b < 8; b++) {
+            crc = (crc & 1U) ? ((crc >> 1) ^ 0xEDB88320U) : (crc >> 1);
+        }
+    }
+    return ~crc;
+}
+
+typedef struct {
+    const uint8_t* data;
+    size_t len;
+    size_t pos;
+    uint32_t bit_buf;
+    unsigned int bit_cnt;
+} JossZipBits;
+
+static int joss_zip_bits(JossZipBits* br, unsigned int n, uint32_t* out) {
+    while (br->bit_cnt < n) {
+        if (br->pos >= br->len) return 0;
+        br->bit_buf |= ((uint32_t)br->data[br->pos++]) << br->bit_cnt;
+        br->bit_cnt += 8U;
+    }
+    *out = br->bit_buf & ((n == 32U) ? 0xFFFFFFFFU : ((1U << n) - 1U));
+    br->bit_buf >>= n;
+    br->bit_cnt -= n;
+    return 1;
+}
+
+typedef struct {
+    uint16_t counts[16];
+    uint16_t symbols[320];
+} JossZipHuff;
+
+static int joss_zip_huff_build(JossZipHuff* t, const uint8_t* lengths, size_t n) {
+    memset(t->counts, 0, sizeof(t->counts));
+    for (size_t i = 0; i < n; i++) {
+        if (lengths[i] >= 16U) return 0;
+        if (lengths[i] > 0) t->counts[lengths[i]]++;
+    }
+    uint16_t offsets[16];
+    uint16_t total = 0;
+    for (int b = 1; b < 16; b++) {
+        offsets[b] = total;
+        total += t->counts[b];
+    }
+    if (total > 320U) return 0;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t l = lengths[i];
+        if (l > 0) t->symbols[offsets[l]++] = (uint16_t)i;
+    }
+    return 1;
+}
+
+static int joss_zip_huff_decode(JossZipBits* br, const JossZipHuff* t, uint16_t* sym_out) {
+    int code = 0, first = 0, idx = 0;
+    for (int len = 1; len < 16; len++) {
+        uint32_t bit = 0;
+        if (!joss_zip_bits(br, 1, &bit)) return 0;
+        code |= (int)bit;
+        int count = (int)t->counts[len];
+        if (code - count < first) {
+            *sym_out = t->symbols[idx + (code - first)];
+            return 1;
+        }
+        idx += count;
+        first += count;
+        first <<= 1;
+        code <<= 1;
+    }
+    return 0;
+}
+
+static int joss_zip_inflate(const uint8_t* src, size_t src_len, uint8_t* dst, size_t dst_cap, size_t* out_len) {
+    static const uint16_t len_base[29] = {
+        3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258
+    };
+    static const uint8_t len_extra[29] = {
+        0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0
+    };
+    static const uint16_t dist_base[30] = {
+        1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577
+    };
+    static const uint8_t dist_extra[30] = {
+        0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13
+    };
+    static const uint8_t cl_order[19] = {16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15};
+
+    JossZipBits br = {src, src_len, 0, 0, 0};
+    size_t op = 0;
+    uint32_t bfinal = 0;
+    do {
+        uint32_t btype = 0;
+        if (!joss_zip_bits(&br, 1, &bfinal) || !joss_zip_bits(&br, 2, &btype)) return 0;
+        if (btype == 0) {
+            br.bit_buf = 0; br.bit_cnt = 0;
+            if (br.pos + 4 > br.len) return 0;
+            uint16_t ulen = joss_zip_u16(br.data + br.pos);
+            uint16_t nlen = joss_zip_u16(br.data + br.pos + 2);
+            br.pos += 4;
+            if ((uint16_t)(ulen ^ 0xFFFFU) != nlen || br.pos + ulen > br.len || op + ulen > dst_cap) return 0;
+            memcpy(dst + op, br.data + br.pos, ulen);
+            op += ulen;
+            br.pos += ulen;
+        } else if (btype == 1 || btype == 2) {
+            JossZipHuff lit_t, dist_t;
+            uint8_t lit_lens[288], dist_lens[32];
+            if (btype == 1) {
+                for (int i = 0; i <= 143; i++) lit_lens[i] = 8;
+                for (int i = 144; i <= 255; i++) lit_lens[i] = 9;
+                for (int i = 256; i <= 279; i++) lit_lens[i] = 7;
+                for (int i = 280; i <= 287; i++) lit_lens[i] = 8;
+                for (int i = 0; i < 32; i++) dist_lens[i] = 5;
+                if (!joss_zip_huff_build(&lit_t, lit_lens, 288) || !joss_zip_huff_build(&dist_t, dist_lens, 32)) return 0;
+            } else {
+                uint32_t hlit = 0, hdist = 0, hclen = 0;
+                if (!joss_zip_bits(&br, 5, &hlit) || !joss_zip_bits(&br, 5, &hdist) || !joss_zip_bits(&br, 4, &hclen)) return 0;
+                hlit += 257; hdist += 1; hclen += 4;
+                if (hlit > 286 || hdist > 30) return 0;
+                uint8_t cl_lens[19];
+                memset(cl_lens, 0, sizeof(cl_lens));
+                for (uint32_t i = 0; i < hclen; i++) {
+                    uint32_t v = 0;
+                    if (!joss_zip_bits(&br, 3, &v)) return 0;
+                    cl_lens[cl_order[i]] = (uint8_t)v;
+                }
+                JossZipHuff cl_t;
+                if (!joss_zip_huff_build(&cl_t, cl_lens, 19)) return 0;
+                uint8_t all_lens[320];
+                memset(all_lens, 0, sizeof(all_lens));
+                size_t idx = 0, total = (size_t)(hlit + hdist);
+                while (idx < total) {
+                    uint16_t sym = 0;
+                    if (!joss_zip_huff_decode(&br, &cl_t, &sym)) return 0;
+                    if (sym < 16) {
+                        all_lens[idx++] = (uint8_t)sym;
+                    } else {
+                        uint32_t rep = 0;
+                        uint8_t val = 0;
+                        if (sym == 16) {
+                            if (idx == 0 || !joss_zip_bits(&br, 2, &rep)) return 0;
+                            val = all_lens[idx - 1]; rep += 3;
+                        } else if (sym == 17) {
+                            if (!joss_zip_bits(&br, 3, &rep)) return 0;
+                            rep += 3;
+                        } else {
+                            if (!joss_zip_bits(&br, 7, &rep)) return 0;
+                            rep += 11;
+                        }
+                        if (idx + rep > total) return 0;
+                        for (uint32_t r = 0; r < rep; r++) all_lens[idx++] = val;
+                    }
+                }
+                if (!joss_zip_huff_build(&lit_t, all_lens, hlit) || !joss_zip_huff_build(&dist_t, all_lens + hlit, hdist)) return 0;
+            }
+            for (;;) {
+                uint16_t sym = 0;
+                if (!joss_zip_huff_decode(&br, &lit_t, &sym)) return 0;
+                if (sym < 256) {
+                    if (op >= dst_cap) return 0;
+                    dst[op++] = (uint8_t)sym;
+                } else if (sym == 256) {
+                    break;
+                } else {
+                    if (sym > 285) return 0;
+                    uint32_t li = sym - 257U, lex = 0;
+                    if (!joss_zip_bits(&br, len_extra[li], &lex)) return 0;
+                    size_t mlen = (size_t)len_base[li] + (size_t)lex;
+                    uint16_t dsym = 0;
+                    if (!joss_zip_huff_decode(&br, &dist_t, &dsym) || dsym >= 30) return 0;
+                    uint32_t dex = 0;
+                    if (!joss_zip_bits(&br, dist_extra[dsym], &dex)) return 0;
+                    size_t dist = (size_t)dist_base[dsym] + (size_t)dex;
+                    if (dist == 0 || dist > op || op + mlen > dst_cap) return 0;
+                    for (size_t k = 0; k < mlen; k++) {
+                        dst[op] = dst[op - dist];
+                        op++;
+                    }
+                }
+            }
+        } else {
+            return 0;
+        }
+    } while (!bfinal);
+    *out_len = op;
+    return 1;
+}
+
+static void joss_zip_mkdir_p(const char* path) {
+    char tmp[1024];
+    snprintf(tmp, sizeof(tmp), "%s", path);
+    for (char* p = tmp + 1; *p; p++) {
+        if (*p == '/' || *p == '\\') {
+            char c = *p;
+            *p = '\0';
+#if defined(_WIN32)
+            _mkdir(tmp);
+#else
+            mkdir(tmp, 0755);
+#endif
+            *p = c;
+        }
+    }
+#if defined(_WIN32)
+    _mkdir(tmp);
+#else
+    mkdir(tmp, 0755);
+#endif
+}
+
+static int joss_zip_safe_name(const char* name, char* norm, size_t cap) {
+    if (!name || !name[0]) return 0;
+    if (name[0] == '/' || name[0] == '\\') return 0;
+    if (isalpha((unsigned char)name[0]) && name[1] == ':') return 0;
+    size_t len = strlen(name);
+    if (len >= cap) return 0;
+    for (size_t i = 0; i < len; i++) {
+        norm[i] = (name[i] == '\\') ? '/' : name[i];
+    }
+    norm[len] = '\0';
+    const char* p = norm;
+    while (*p) {
+        const char* slash = strchr(p, '/');
+        size_t slen = slash ? (size_t)(slash - p) : strlen(p);
+        if (slen == 2 && p[0] == '.' && p[1] == '.') return 0;
+        if (!slash) break;
+        p = slash + 1;
+    }
+    return 1;
+}
+
+JOSS_DEFINE_AUTO_CLEANUP(uint8_t*, joss_auto_zip_buf, joss_policy_free)
+
+bool joss_zip_extract(const char* zip_path, const char* dest_dir) {
+    zip_path = unbox_web_cstr(zip_path);
+    dest_dir = unbox_web_cstr(dest_dir);
+    if (!zip_path || !*zip_path || !dest_dir || !*dest_dir) return false;
+    JOSS_AUTO_FILE FILE* f = fopen(zip_path, "rb");
+    if (!f) return false;
+    if (fseek(f, 0, SEEK_END) != 0) return false;
+    long fsz = ftell(f);
+    if (fsz < 22 || fsz > (256L * 1024L * 1024L)) return false;
+    rewind(f);
+    JOSS_AUTO(joss_auto_zip_buf) uint8_t* data = (uint8_t*)joss_policy_malloc((size_t)fsz);
+    if (!data) return false;
+    if (fread(data, 1, (size_t)fsz, f) != (size_t)fsz) return false;
+
+    size_t sz = (size_t)fsz;
+    size_t eocd = sz;
+    size_t min_off = (sz > 65557U) ? (sz - 65557U) : 0U;
+    for (size_t i = sz - 22U; ; i--) {
+        if (joss_zip_u32(data + i) == 0x06054B50U) { eocd = i; break; }
+        if (i == min_off) break;
+    }
+    if (eocd == sz) return false;
+
+    uint16_t entries = joss_zip_u16(data + eocd + 10);
+    uint32_t cd_off = joss_zip_u32(data + eocd + 16);
+    if (entries > 10000U || (size_t)cd_off >= sz) return false;
+
+    joss_zip_mkdir_p(dest_dir);
+    size_t pos = (size_t)cd_off;
+    uint64_t total_uncomp = 0;
+    for (uint16_t e = 0; e < entries; e++) {
+        if (pos + 46U > sz || joss_zip_u32(data + pos) != 0x02014B50U) return false;
+        uint16_t method = joss_zip_u16(data + pos + 10);
+        uint32_t crc_exp = joss_zip_u32(data + pos + 16);
+        uint32_t comp_sz = joss_zip_u32(data + pos + 20);
+        uint32_t uncomp_sz = joss_zip_u32(data + pos + 24);
+        uint16_t name_len = joss_zip_u16(data + pos + 28);
+        uint16_t extra_len = joss_zip_u16(data + pos + 30);
+        uint16_t cmt_len = joss_zip_u16(data + pos + 32);
+        uint32_t lfh_off = joss_zip_u32(data + pos + 42);
+        if (pos + 46U + name_len + extra_len + cmt_len > sz) return false;
+        if (uncomp_sz > 64U * 1024U * 1024U || total_uncomp + uncomp_sz > 256ULL * 1024ULL * 1024ULL) {
+            return false;
+        }
+        total_uncomp += uncomp_sz;
+
+        char raw_name[512], norm_name[512];
+        size_t copy_n = (name_len < sizeof(raw_name) - 1U) ? name_len : (sizeof(raw_name) - 1U);
+        memcpy(raw_name, data + pos + 46U, copy_n);
+        raw_name[copy_n] = '\0';
+        pos += 46U + name_len + extra_len + cmt_len;
+
+        if (!joss_zip_safe_name(raw_name, norm_name, sizeof(norm_name))) return false;
+        char full_path[1024];
+        snprintf(full_path, sizeof(full_path), "%s/%s", dest_dir, norm_name);
+        size_t nlen = strlen(norm_name);
+        if (nlen > 0 && norm_name[nlen - 1U] == '/') {
+            joss_zip_mkdir_p(full_path);
+            continue;
+        }
+        if ((size_t)lfh_off + 30U > sz || joss_zip_u32(data + lfh_off) != 0x04034B50U) return false;
+        uint16_t l_nlen = joss_zip_u16(data + lfh_off + 26);
+        uint16_t l_elen = joss_zip_u16(data + lfh_off + 28);
+        size_t data_off = (size_t)lfh_off + 30U + l_nlen + l_elen;
+        if (data_off + comp_sz > sz) return false;
+
+        char parent[1024];
+        snprintf(parent, sizeof(parent), "%s", full_path);
+        char* last_sl = strrchr(parent, '/');
+        if (last_sl) { *last_sl = '\0'; joss_zip_mkdir_p(parent); }
+
+        JOSS_AUTO(joss_auto_zip_buf) uint8_t* out_buf = (uint8_t*)joss_policy_malloc(uncomp_sz > 0 ? uncomp_sz : 1U);
+        if (!out_buf) return false;
+        if (method == 0) {
+            if (comp_sz != uncomp_sz) return false;
+            if (uncomp_sz > 0) memcpy(out_buf, data + data_off, uncomp_sz);
+        } else if (method == 8) {
+            size_t inf_len = 0;
+            if (!joss_zip_inflate(data + data_off, comp_sz, out_buf, uncomp_sz, &inf_len) || inf_len != uncomp_sz) {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        if (joss_zip_crc32(out_buf, uncomp_sz) != crc_exp) return false;
+        JOSS_AUTO_FILE FILE* outf = fopen(full_path, "wb");
+        if (!outf) return false;
+        if (uncomp_sz > 0 && fwrite(out_buf, 1, uncomp_sz, outf) != uncomp_sz) return false;
+    }
+    return true;
+}

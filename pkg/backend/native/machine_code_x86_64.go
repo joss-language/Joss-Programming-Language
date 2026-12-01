@@ -568,7 +568,8 @@ func isNativeBuiltin(id string) bool {
 		"joss_map_len", "joss_map_key_at", "joss_map_val_at",
 		"__joss_db_get_table", "__joss_db_set_table", "__joss_db_is_connected",
 		"__joss_db_query", "__joss_db_execute",
-		"__joss_storage_get", "__joss_storage_put", "__joss_storage_delete", "__joss_syscall":
+		"__joss_storage_get", "__joss_storage_put", "__joss_storage_delete", "__joss_syscall",
+		"__joss_bit_and", "__joss_bit_or", "__joss_bit_xor":
 		return true
 	}
 	return false
@@ -3851,6 +3852,24 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
 
 	case *ir.CallBuiltinInst:
+		if (i.BuiltinID == "__joss_bit_and" || i.BuiltinID == "__joss_bit_or" || i.BuiltinID == "__joss_bit_xor") && len(i.Args) == 2 {
+			b.emitLoadValToRCX(layout, i.Args[1])
+			b.emitLoadValToRAX(layout, i.Args[0])
+			switch i.BuiltinID {
+			case "__joss_bit_and":
+				b.emitBytes(0x48, 0x21, 0xC8) // and rax, rcx
+			case "__joss_bit_or":
+				b.emitBytes(0x48, 0x09, 0xC8) // or rax, rcx
+			case "__joss_bit_xor":
+				b.emitBytes(0x48, 0x31, 0xC8) // xor rax, rcx
+			}
+			b.invalidateRegCache()
+			if i.Dest != nil {
+				b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
+				b.cachedRAXVal = i.Dest
+			}
+			return nil
+		}
 		if i.BuiltinID == "__joss_syscall" && len(i.Args) >= 1 {
 			b.invalidateRegCache()
 			// x86_64 syscall ABI: RAX=num, RDI=a1, RSI=a2, RDX=a3, R10=a4, R8=a5, R9=a6
@@ -3887,7 +3906,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		}
 		fnLabel := "fn_" + i.BuiltinID
 		if i.BuiltinID == "__joss_zip_extract" {
-			fnLabel = "joss_rs_zip_extract"
+			fnLabel = "joss_zip_extract"
 		} else if i.BuiltinID == "cerr" {
 			fnLabel = "fn_Console_error"
 		}

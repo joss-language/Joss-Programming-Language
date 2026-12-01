@@ -1,16 +1,33 @@
-// Canonical pure-Joss policy for native JWT and TOTP services.
-// Rust owns only the low-level cryptographic primitives and writes into
-// caller-owned buffers; Joss validates inputs, owns buffers and builds values.
+// Canonical pure-Joss cryptographic primitives and auth services (`std/auth/crypto_host.joss`).
+// Zero Rust dependency: SHA-256, SHA-1, HMAC, PBKDF2-SHA256, JWT HS256, and TOTP
+// execute directly in linear O(N) pure Joss using 1-instruction native bitwise intrinsics;
+// CSPRNG uses OS entropy (`joss_csprng_bytes`).
 extern "C" library "" {
-public func joss_rs_sha256(int $input, int $length, int $output): void
-public func joss_rs_csprng_bytes(int $output, int $length): int
-public func joss_rs_pbkdf2_sha256(int $password, int $passwordLength, int $salt, int $saltLength, int $iterations, int $output): void
-public func joss_rs_password_verify_pbkdf2(string $hash, string $password): int
+public func joss_csprng_bytes(int $output, int $length): int
 public func joss_bcrypt_verify_raw(string $hash, string $password): int
-public func joss_rs_jwt_sign(string $payload, string $secret, int $output, int $capacity): int
-public func joss_rs_jwt_verify(string $token, string $secret): int
-public func joss_rs_totp_generate(string $secret, int $unixTime, int $output): int
-public func joss_rs_totp_verify(string $secret, string $code, int $unixTime): int
+}
+
+public class __JossSha256Consts {
+    public static array<int> $k = [
+    1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
+    3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
+    3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
+    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
+    666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+    2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
+    430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
+    1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298
+    ]
+}
+
+private func __joss_rotr32(int $x, int $n): int {
+    int $u = __joss_bit_and($x, 4294967295)
+    return __joss_bit_and(__joss_bit_or($u >> $n, $u << (32 - $n)), 4294967295)
+}
+
+private func __joss_rotl32(int $x, int $n): int {
+    int $u = __joss_bit_and($x, 4294967295)
+    return __joss_bit_and(__joss_bit_or($u << $n, $u >> (32 - $n)), 4294967295)
 }
 
 private func __joss_crypto_input_length(mixed $value): int {
@@ -25,112 +42,611 @@ private func __joss_crypto_input_length(mixed $value): int {
     return $length
 }
 
-private func __joss_crypto_copy_input(mixed $value, int $length) : int {
-    ($length == 0) ? {
-        return 0
+private func __joss_str_to_bytes(mixed $value) : array<int> {
+    int $length = __joss_crypto_input_length($value)
+    array<int> $bytes = []
+    int $i = 0
+    while ($i < $length) {
+        $bytes [] = __joss_bit_and(__joss_string_byte_at($value, $i), 255)
+        $i++
     }
-    int $buffer = JossOS::allocRaw($length)
-    ($buffer == 0) ? {
-        return 0
-    }
-    int $scratch = JossOS::allocRaw(8)
-    ($scratch == 0) ? {
-        JossOS::freeRaw($buffer)
-        return 0
-    }
-    int $index = 0
-    while ($index < $length) {
-        __joss_mem_write_word($scratch, __joss_string_byte_at($value, $index))
-        JossOS::copyRaw($buffer + $index, $scratch, 1)
-        $index++
-    }
-    JossOS::freeRaw($scratch)
-    return $buffer
+    return $bytes
 }
 
-private func __joss_crypto_buffer_hex(int $buffer, int $length) : string {
+private func __joss_bytes_to_hex(array<int> $bytes): string {
     const string $digits = "0123456789abcdef"
     array<string> $parts = []
-    int $scratch = JossOS::allocRaw(8)
-    ($scratch == 0) ? {
-        return ""
-    }
-    defer JossOS::freeRaw($scratch)
-    int $index = 0
-    while ($index < $length) {
-        JossOS::zeroRaw($scratch, 8)
-        JossOS::copyRaw($scratch, $buffer + $index, 1)
-        int $byte = __joss_mem_read_word($scratch)
-        $parts [] = substr($digits, intval($byte / 16), 1) . substr($digits, $byte % 16, 1)
-        $index++
+    int $n = count($bytes)
+    int $i = 0
+    while ($i < $n) {
+        int $b = __joss_bit_and($bytes [$i], 255)
+        $parts [] = substr($digits, intval($b / 16), 1) . substr($digits, $b % 16, 1)
+        $i++
     }
     return implode("", $parts)
 }
 
-private func __joss_crypto_buffer_string(int $buffer, int $length) : string {
-    array<string> $parts = []
-    int $scratch = JossOS::allocRaw(8)
-    ($scratch == 0) ? {
-        return ""
+private func __joss_hex_nibble(int $ch): int {
+    (($ch >= 48) && ($ch <= 57)) ? {
+        return $ch - 48
     }
-    defer JossOS::freeRaw($scratch)
-    int $index = 0
-    while ($index < $length) {
-        JossOS::zeroRaw($scratch, 8)
-        JossOS::copyRaw($scratch, $buffer + $index, 1)
-        int $byte = __joss_mem_read_word($scratch)
-        $parts [] = __joss_byte_string($byte)
-        $index++
+    (($ch >= 97) && ($ch <= 102)) ? {
+        return($ch - 97) + 10
+    }
+    (($ch >= 65) && ($ch <= 70)) ? {
+        return($ch - 65) + 10
+    }
+    return - 1
+}
+
+private func __joss_hex_to_bytes(string $hex) : array<int> {
+    int $n = strlen($hex)
+    array<int> $out = []
+    (($n % 2) != 0) ? {
+        return $out
+    }
+    int $i = 0
+    while ($i < $n) {
+        int $hi = __joss_hex_nibble(__joss_string_byte_at($hex, $i))
+        int $lo = __joss_hex_nibble(__joss_string_byte_at($hex, $i + 1))
+        (($hi < 0) || ($lo < 0)) ? {
+            array<int> $empty = []
+            return $empty
+        }
+        $out [] = __joss_bit_or($hi << 4, $lo)
+        $i = $i + 2
+    }
+    return $out
+}
+
+private func __joss_sha256_compress(array<int> $st, array<int> $w) : void {
+    array<int> $k = __JossSha256Consts::$k
+    int $i = 16
+    while ($i < 64) {
+        int $w15 = $w [$i - 15]
+        int $w2 = $w [$i - 2]
+        int $s0 = __joss_bit_xor(__joss_bit_xor(__joss_rotr32($w15, 7), __joss_rotr32($w15, 18)), $w15 >> 3)
+        int $s1 = __joss_bit_xor(__joss_bit_xor(__joss_rotr32($w2, 17), __joss_rotr32($w2, 19)), $w2 >> 10)
+        $w [$i] = __joss_bit_and($w [$i - 16] + $s0 + $w [$i - 7] + $s1, 4294967295)
+        $i++
+    }
+    int $a = $st [0]
+    int $b = $st [1]
+    int $c = $st [2]
+    int $d = $st [3]
+    int $e = $st [4]
+    int $f = $st [5]
+    int $g = $st [6]
+    int $h = $st [7]
+
+    $i = 0
+    while ($i < 64) {
+        int $S1 = __joss_bit_xor(__joss_bit_xor(__joss_rotr32($e, 6), __joss_rotr32($e, 11)), __joss_rotr32($e, 25))
+        int $ch = __joss_bit_xor(__joss_bit_and($e, $f), __joss_bit_and(__joss_bit_xor($e, 4294967295), $g))
+        int $temp1 = __joss_bit_and($h + $S1 + $ch + $k [$i] + $w [$i], 4294967295)
+        int $S0 = __joss_bit_xor(__joss_bit_xor(__joss_rotr32($a, 2), __joss_rotr32($a, 13)), __joss_rotr32($a, 22))
+        int $maj = __joss_bit_xor(__joss_bit_xor(__joss_bit_and($a, $b), __joss_bit_and($a, $c)), __joss_bit_and($b, $c))
+        int $temp2 = __joss_bit_and($S0 + $maj, 4294967295)
+
+        $h = $g
+        $g = $f
+        $f = $e
+        $e = __joss_bit_and($d + $temp1, 4294967295)
+        $d = $c
+        $c = $b
+        $b = $a
+        $a = __joss_bit_and($temp1 + $temp2, 4294967295)
+        $i++
+    }
+
+    $st [0] = __joss_bit_and($st [0] + $a, 4294967295)
+    $st [1] = __joss_bit_and($st [1] + $b, 4294967295)
+    $st [2] = __joss_bit_and($st [2] + $c, 4294967295)
+    $st [3] = __joss_bit_and($st [3] + $d, 4294967295)
+    $st [4] = __joss_bit_and($st [4] + $e, 4294967295)
+    $st [5] = __joss_bit_and($st [5] + $f, 4294967295)
+    $st [6] = __joss_bit_and($st [6] + $g, 4294967295)
+    $st [7] = __joss_bit_and($st [7] + $h, 4294967295)
+}
+
+private func __joss_sha256_bytes(array<int> $msg) : array<int> {
+    array<int> $st = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
+    int $origLen = count($msg)
+    array<int> $padded = []
+    int $i = 0
+    while ($i < $origLen) {
+        $padded [] = __joss_bit_and($msg [$i], 255)
+        $i++
+    }
+    $padded [] = 128
+    while ((count($padded) % 64) != 56) {
+        $padded [] = 0
+    }
+    int $bitLen = $origLen * 8
+    int $shift = 56
+    while ($shift >= 0) {
+        $padded [] = __joss_bit_and($bitLen >> $shift, 255)
+        $shift = $shift - 8
+    }
+
+    int $totalBytes = count($padded)
+    int $offset = 0
+    array<int> $w = []
+    $i = 0
+    while ($i < 64) {
+        $w [] = 0
+        $i++
+    }
+    while ($offset < $totalBytes) {
+        $i = 0
+        while ($i < 16) {
+            int $bIdx = $offset + ($i * 4)
+            $w [$i] = __joss_bit_or(__joss_bit_or($padded [$bIdx] << 24, $padded [$bIdx + 1] << 16), __joss_bit_or($padded [$bIdx + 2] << 8, $padded [$bIdx + 3]))
+            $i++
+        }
+        __joss_sha256_compress($st, $w)
+        $offset = $offset + 64
+    }
+
+    array<int> $out = []
+    $i = 0
+    while ($i < 8) {
+        int $wv = $st [$i]
+        $out [] = __joss_bit_and($wv >> 24, 255)
+        $out [] = __joss_bit_and($wv >> 16, 255)
+        $out [] = __joss_bit_and($wv >> 8, 255)
+        $out [] = __joss_bit_and($wv, 255)
+        $i++
+    }
+    return $out
+}
+
+private func __joss_sha1_bytes(array<int> $msg) : array<int> {
+    int $h0 = 1732584193
+    int $h1 = 4023233417
+    int $h2 = 2562383102
+    int $h3 = 271733878
+    int $h4 = 3285377520
+
+    int $origLen = count($msg)
+    array<int> $padded = []
+    int $i = 0
+    while ($i < $origLen) {
+        $padded [] = __joss_bit_and($msg [$i], 255)
+        $i++
+    }
+    $padded [] = 128
+    while ((count($padded) % 64) != 56) {
+        $padded [] = 0
+    }
+    int $bitLen = $origLen * 8
+    int $shift = 56
+    while ($shift >= 0) {
+        $padded [] = __joss_bit_and($bitLen >> $shift, 255)
+        $shift = $shift - 8
+    }
+
+    int $totalBytes = count($padded)
+    int $offset = 0
+    array<int> $w = []
+    $i = 0
+    while ($i < 80) {
+        $w [] = 0
+        $i++
+    }
+
+    while ($offset < $totalBytes) {
+        $i = 0
+        while ($i < 16) {
+            int $bIdx = $offset + ($i * 4)
+            $w [$i] = __joss_bit_or(__joss_bit_or($padded [$bIdx] << 24, $padded [$bIdx + 1] << 16), __joss_bit_or($padded [$bIdx + 2] << 8, $padded [$bIdx + 3]))
+            $i++
+        }
+        $i = 16
+        while ($i < 80) {
+            $w [$i] = __joss_rotl32(__joss_bit_xor(__joss_bit_xor($w [$i - 3], $w [$i - 8]), __joss_bit_xor($w [$i - 14], $w [$i - 16])), 1)
+            $i++
+        }
+
+        int $a = $h0
+        int $b = $h1
+        int $c = $h2
+        int $d = $h3
+        int $e = $h4
+
+        $i = 0
+        while ($i < 80) {
+            int $f = 0
+            int $k = 0
+            ($i < 20) ? {
+                $f = __joss_bit_or(__joss_bit_and($b, $c), __joss_bit_and(__joss_bit_xor($b, 4294967295), $d))
+                $k = 1518500249
+            }
+            (($i >= 20) && ($i < 40)) ? {
+                $f = __joss_bit_xor(__joss_bit_xor($b, $c), $d)
+                $k = 1859775393
+            }
+            (($i >= 40) && ($i < 60)) ? {
+                $f = __joss_bit_or(__joss_bit_or(__joss_bit_and($b, $c), __joss_bit_and($b, $d)), __joss_bit_and($c, $d))
+                $k = 2400959708
+            }
+            ($i >= 60) ? {
+                $f = __joss_bit_xor(__joss_bit_xor($b, $c), $d)
+                $k = 3395469782
+            }
+            int $temp = __joss_bit_and(__joss_rotl32($a, 5) + $f + $e + $k + $w [$i], 4294967295)
+            $e = $d
+            $d = $c
+            $c = __joss_rotl32($b, 30)
+            $b = $a
+            $a = $temp
+            $i++
+        }
+
+        $h0 = __joss_bit_and($h0 + $a, 4294967295)
+        $h1 = __joss_bit_and($h1 + $b, 4294967295)
+        $h2 = __joss_bit_and($h2 + $c, 4294967295)
+        $h3 = __joss_bit_and($h3 + $d, 4294967295)
+        $h4 = __joss_bit_and($h4 + $e, 4294967295)
+        $offset = $offset + 64
+    }
+
+    array<int> $words = [$h0, $h1, $h2, $h3, $h4]
+    array<int> $out = []
+    $i = 0
+    while ($i < 5) {
+        int $wv = $words [$i]
+        $out [] = __joss_bit_and($wv >> 24, 255)
+        $out [] = __joss_bit_and($wv >> 16, 255)
+        $out [] = __joss_bit_and($wv >> 8, 255)
+        $out [] = __joss_bit_and($wv, 255)
+        $i++
+    }
+    return $out
+}
+
+private func __joss_hmac_sha256_bytes(array<int> $key, array<int> $msg) : array<int> {
+    array<int> $k = $key
+    (count($k) > 64) ? {
+        $k = __joss_sha256_bytes($k)
+    }
+    array<int> $ipad = []
+    array<int> $opad = []
+    int $i = 0
+    int $klen = count($k)
+    while ($i < 64) {
+        int $kb = ($i < $klen) ? __joss_bit_and($k [$i], 255) : 0
+        $ipad [] = __joss_bit_xor($kb, 54)
+        $opad [] = __joss_bit_xor($kb, 92)
+        $i++
+    }
+    int $mlen = count($msg)
+    $i = 0
+    while ($i < $mlen) {
+        $ipad [] = __joss_bit_and($msg [$i], 255)
+        $i++
+    }
+    array<int> $inner = __joss_sha256_bytes($ipad)
+    $i = 0
+    while ($i < 32) {
+        $opad [] = $inner [$i]
+        $i++
+    }
+    return __joss_sha256_bytes($opad)
+}
+
+private func __joss_hmac_sha1_bytes(array<int> $key, array<int> $msg) : array<int> {
+    array<int> $k = $key
+    (count($k) > 64) ? {
+        $k = __joss_sha1_bytes($k)
+    }
+    array<int> $ipad = []
+    array<int> $opad = []
+    int $i = 0
+    int $klen = count($k)
+    while ($i < 64) {
+        int $kb = ($i < $klen) ? __joss_bit_and($k [$i], 255) : 0
+        $ipad [] = __joss_bit_xor($kb, 54)
+        $opad [] = __joss_bit_xor($kb, 92)
+        $i++
+    }
+    int $mlen = count($msg)
+    $i = 0
+    while ($i < $mlen) {
+        $ipad [] = __joss_bit_and($msg [$i], 255)
+        $i++
+    }
+    array<int> $inner = __joss_sha1_bytes($ipad)
+    $i = 0
+    while ($i < 20) {
+        $opad [] = $inner [$i]
+        $i++
+    }
+    return __joss_sha1_bytes($opad)
+}
+
+private func __joss_pbkdf2_sha256_bytes(array<int> $pass, array<int> $salt, int $iterations) : array<int> {
+    int $iters = ($iterations > 0) ? $iterations : 1
+    array<int> $k = $pass
+    (count($k) > 64) ? {
+        $k = __joss_sha256_bytes($k)
+    }
+    array<int> $w = []
+    int $i = 0
+    while ($i < 64) {
+        $w [] = 0
+        $i++
+    }
+    int $klen = count($k)
+    array<int> $ipadWords = []
+    array<int> $opadWords = []
+    $i = 0
+    while ($i < 16) {
+        int $b0 = (($i * 4) < $klen) ? __joss_bit_and($k [$i * 4], 255) : 0
+        int $b1 = ((($i * 4) + 1) < $klen) ? __joss_bit_and($k [($i * 4) + 1], 255) : 0
+        int $b2 = ((($i * 4) + 2) < $klen) ? __joss_bit_and($k [($i * 4) + 2], 255) : 0
+        int $b3 = ((($i * 4) + 3) < $klen) ? __joss_bit_and($k [($i * 4) + 3], 255) : 0
+        int $kw = __joss_bit_or(__joss_bit_or($b0 << 24, $b1 << 16), __joss_bit_or($b2 << 8, $b3))
+        $ipadWords [] = __joss_bit_xor($kw, 909522486)
+        $opadWords [] = __joss_bit_xor($kw, 1549556828)
+        $i++
+    }
+
+    // Precompute SHA-256 midstates for ipad and opad
+    array<int> $ipadMid = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
+    $i = 0
+    while ($i < 16) {
+        $w [$i] = $ipadWords [$i]
+        $i++
+    }
+    __joss_sha256_compress($ipadMid, $w)
+
+    array<int> $opadMid = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
+    $i = 0
+    while ($i < 16) {
+        $w [$i] = $opadWords [$i]
+        $i++
+    }
+    __joss_sha256_compress($opadMid, $w)
+
+    // U_1 = HMAC(pass, salt || 0x00000001)
+    array<int> $seed = []
+    int $slen = count($salt)
+    $i = 0
+    while ($i < $slen) {
+        $seed [] = __joss_bit_and($salt [$i], 255)
+        $i++
+    }
+    $seed [] = 0
+    $seed [] = 0
+    $seed [] = 0
+    $seed [] = 1
+
+    array<int> $uBytes = __joss_hmac_sha256_bytes($k, $seed)
+    array<int> $u = []
+    array<int> $t = []
+    $i = 0
+    while ($i < 8) {
+        int $uw = __joss_bit_or(__joss_bit_or($uBytes [$i * 4] << 24, $uBytes [($i * 4) + 1] << 16), __joss_bit_or($uBytes [($i * 4) + 2] << 8, $uBytes [($i * 4) + 3]))
+        $u [] = $uw
+        $t [] = $uw
+        $i++
+    }
+
+    array<int> $st = [0, 0, 0, 0, 0, 0, 0, 0]
+    int $iter = 1
+    while ($iter < $iters) {
+        // Inner: sha256(ipad || u_32bytes), length = 64 + 32 = 96 bytes = 768 bits
+        $i = 0
+        while ($i < 8) {
+            $st [$i] = $ipadMid [$i]
+            $w [$i] = $u [$i]
+            $i++
+        }
+        $w [8] = 2147483648
+        $w [9] = 0
+        $w [10] = 0
+        $w [11] = 0
+        $w [12] = 0
+        $w [13] = 0
+        $w [14] = 0
+        $w [15] = 768
+        __joss_sha256_compress($st, $w)
+
+        // Outer: sha256(opad || inner_32bytes), length = 96 bytes = 768 bits
+        $i = 0
+        while ($i < 8) {
+            $w [$i] = $st [$i]
+            $st [$i] = $opadMid [$i]
+            $i++
+        }
+        $w [8] = 2147483648
+        $w [9] = 0
+        $w [10] = 0
+        $w [11] = 0
+        $w [12] = 0
+        $w [13] = 0
+        $w [14] = 0
+        $w [15] = 768
+        __joss_sha256_compress($st, $w)
+
+        $i = 0
+        while ($i < 8) {
+            $u [$i] = $st [$i]
+            $t [$i] = __joss_bit_xor($t [$i], $st [$i])
+            $i++
+        }
+        $iter++
+    }
+
+    array<int> $out = []
+    $i = 0
+    while ($i < 8) {
+        int $wv = $t [$i]
+        $out [] = __joss_bit_and($wv >> 24, 255)
+        $out [] = __joss_bit_and($wv >> 16, 255)
+        $out [] = __joss_bit_and($wv >> 8, 255)
+        $out [] = __joss_bit_and($wv, 255)
+        $i++
+    }
+    return $out
+}
+
+private func __joss_const_time_eq(string $a, string $b) : bool {
+    int $la = strlen($a)
+    int $lb = strlen($b)
+    ($la != $lb) ? {
+        return false
+    }
+    int $diff = 0
+    int $i = 0
+    while ($i < $la) {
+        $diff = __joss_bit_or($diff, __joss_bit_xor(__joss_string_byte_at($a, $i), __joss_string_byte_at($b, $i)))
+        $i++
+    }
+    return $diff == 0
+}
+
+private func __joss_base64url_encode_bytes(array<int> $bytes) : string {
+    const string $alpha = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    array<string> $parts = []
+    int $n = count($bytes)
+    int $i = 0
+    while ($i < $n) {
+        int $b0 = __joss_bit_and($bytes [$i], 255)
+        bool $has1 = ($i + 1) < $n
+        bool $has2 = ($i + 2) < $n
+        int $b1 = $has1 ? __joss_bit_and($bytes [$i + 1], 255) : 0
+        int $b2 = $has2 ? __joss_bit_and($bytes [$i + 2], 255) : 0
+        int $triple = __joss_bit_or(__joss_bit_or($b0 << 16, $b1 << 8), $b2)
+
+        $parts [] = substr($alpha, __joss_bit_and($triple >> 18, 63), 1)
+        $parts [] = substr($alpha, __joss_bit_and($triple >> 12, 63), 1)
+        ($has1) ? {
+            $parts [] = substr($alpha, __joss_bit_and($triple >> 6, 63), 1)
+        }
+        ($has2) ? {
+            $parts [] = substr($alpha, __joss_bit_and($triple, 63), 1)
+        }
+        $i = $i + 3
     }
     return implode("", $parts)
+}
+
+private func __joss_base64url_val(int $ch) : int {
+    (($ch >= 65) && ($ch <= 90)) ? {
+        return $ch - 65
+    }
+    (($ch >= 97) && ($ch <= 122)) ? {
+        return($ch - 97) + 26
+    }
+    (($ch >= 48) && ($ch <= 57)) ? {
+        return($ch - 48) + 52
+    }
+    (($ch == 45) || ($ch == 43)) ? {
+        return 62
+    }
+    (($ch == 95) || ($ch == 47)) ? {
+        return 63
+    }
+    return - 1
+}
+
+private func __joss_base64url_decode_str(string $s) : string {
+    int $n = strlen($s)
+    array<string> $parts = []
+    int $buf = 0
+    int $bits = 0
+    int $i = 0
+    while ($i < $n) {
+        int $ch = __joss_string_byte_at($s, $i)
+        ($ch == 61) ? {
+            break
+        }
+        int $v = __joss_base64url_val($ch)
+        ($v >= 0) ? {
+            $buf = __joss_bit_or($buf << 6, $v)
+            $bits = $bits + 6
+            ($bits >= 8) ? {
+                $bits = $bits - 8
+                $parts [] = __joss_byte_string(__joss_bit_and($buf >> $bits, 255))
+                $buf = __joss_bit_and($buf, (1 << $bits) - 1)
+            }
+        }
+        $i++
+    }
+    return implode("", $parts)
+}
+
+private func __joss_base32_decode(string $secret) : array<int> {
+    string $upper = strtoupper($secret)
+    int $n = strlen($upper)
+    array<int> $out = []
+    int $buffer = 0
+    int $bitsLeft = 0
+    int $i = 0
+    while ($i < $n) {
+        int $ch = __joss_string_byte_at($upper, $i)
+        int $val = - 1
+        (($ch >= 65) && ($ch <= 90)) ? {
+            $val = $ch - 65
+        }
+        (($ch >= 50) && ($ch <= 55)) ? {
+            $val = ($ch - 50) + 26
+        }
+        ($val >= 0) ? {
+            $buffer = __joss_bit_or($buffer << 5, $val)
+            $bitsLeft = $bitsLeft + 5
+            ($bitsLeft >= 8) ? {
+                $bitsLeft = $bitsLeft - 8
+                $out [] = __joss_bit_and($buffer >> $bitsLeft, 255)
+                $buffer = __joss_bit_and($buffer, (1 << $bitsLeft) - 1)
+            }
+        }
+        $i++
+    }
+    return $out
+}
+
+private func __joss_csprng_read(int $length) : array<int> {
+    array<int> $out = []
+    int $buf = JossOS::allocRaw($length)
+    ($buf == 0) ? {
+        return $out
+    }
+    defer JossOS::freeRaw($buf)
+    (joss_csprng_bytes($buf, $length) == 0) ? {
+        return $out
+    }
+    int $scratch = JossOS::allocRaw(8)
+    ($scratch == 0) ? {
+        return $out
+    }
+    defer JossOS::freeRaw($scratch)
+    int $i = 0
+    while ($i < $length) {
+        JossOS::zeroRaw($scratch, 8)
+        JossOS::copyRaw($scratch, $buf + $i, 1)
+        $out [] = __joss_bit_and(__joss_mem_read_word($scratch), 255)
+        $i++
+    }
+    return $out
 }
 
 public func __joss_builtin_sha256(mixed $value) : string {
-    int $length = __joss_crypto_input_length($value)
-    int $input = __joss_crypto_copy_input($value, $length)
-    (($length > 0) && ($input == 0)) ? {
-        return ""
-    }
-    ($input != 0) ? {
-        defer JossOS::freeRaw($input)
-    }
-    int $digest = JossOS::allocRaw(32)
-    ($digest == 0) ? {
-        return ""
-    }
-    defer JossOS::freeRaw($digest)
-    joss_rs_sha256($input, $length, $digest)
-    return __joss_crypto_buffer_hex($digest, 32)
+    array<int> $msg = __joss_str_to_bytes($value)
+    return __joss_bytes_to_hex(__joss_sha256_bytes($msg))
 }
 
 public func __joss_builtin_password_hash(mixed $password) : string {
     const int $iterations = 100000
-    int $passwordLength = __joss_crypto_input_length($password)
-    int $passwordBytes = __joss_crypto_copy_input($password, $passwordLength)
-    (($passwordLength > 0) && ($passwordBytes == 0)) ? {
+    array<int> $salt = __joss_csprng_read(16)
+    (count($salt) != 16) ? {
         return ""
     }
-    ($passwordBytes != 0) ? {
-        defer JossOS::freeRaw($passwordBytes)
-    }
-    int $salt = JossOS::allocRaw(16)
-    int $digest = JossOS::allocRaw(32)
-    (($salt == 0) || ($digest == 0)) ? {
-        ($salt != 0) ? {
-            JossOS::freeRaw($salt)
-        }
-        ($digest != 0) ? {
-            JossOS::freeRaw($digest)
-        }
-        return ""
-    }
-    defer JossOS::freeRaw($salt)
-    defer JossOS::freeRaw($digest)
-    (joss_rs_csprng_bytes($salt, 16) == 0) ? {
-        return ""
-    }
-    joss_rs_pbkdf2_sha256($passwordBytes, $passwordLength, $salt, 16, $iterations, $digest)
-    return "$pbkdf2-sha256$" . strval($iterations) . "$" . __joss_crypto_buffer_hex($salt, 16) . "$" . __joss_crypto_buffer_hex($digest, 32)
+    array<int> $passBytes = __joss_str_to_bytes($password)
+    array<int> $digest = __joss_pbkdf2_sha256_bytes($passBytes, $salt, $iterations)
+    return "$pbkdf2-sha256$" . strval($iterations) . "$" . __joss_bytes_to_hex($salt) . "$" . __joss_bytes_to_hex($digest)
 }
 
 public func __joss_builtin_password_verify(mixed $hash, mixed $password) : bool {
@@ -143,7 +659,24 @@ public func __joss_builtin_password_verify(mixed $hash, mixed $password) : bool 
     ($isBcrypt) ? {
         return joss_bcrypt_verify_raw($hashText, $passwordText) != 0
     }
-    return joss_rs_password_verify_pbkdf2($hashText, $passwordText) != 0
+    array<string> $parts = explode("$", $hashText)
+    (count($parts) != 5) ? {
+        return false
+    }
+    ($parts [1] != "pbkdf2-sha256") ? {
+        return false
+    }
+    int $iterations = intval($parts [2])
+    ($iterations <= 0) ? {
+        return false
+    }
+    array<int> $salt = __joss_hex_to_bytes($parts [3])
+    (count($salt) == 0) ? {
+        return false
+    }
+    array<int> $passBytes = __joss_str_to_bytes($passwordText)
+    string $expectedHex = __joss_bytes_to_hex(__joss_pbkdf2_sha256_bytes($passBytes, $salt, $iterations))
+    return __joss_const_time_eq($expectedHex, strtolower($parts [4]))
 }
 
 public func __joss_builtin_jwt_sign(mixed $payload, mixed $secret) : string {
@@ -152,17 +685,12 @@ public func __joss_builtin_jwt_sign(mixed $payload, mixed $secret) : string {
     (strlen($payloadText) == 0) ? {
         $payloadText = "{}"
     }
-    int $capacity = (strlen($payloadText) * 2) + 256
-    int $buffer = JossOS::allocRaw($capacity)
-    ($buffer == 0) ? {
-        return ""
-    }
-    defer JossOS::freeRaw($buffer)
-    int $length = joss_rs_jwt_sign($payloadText, $secretText, $buffer, $capacity)
-    (($length < 0) || ($length >= $capacity)) ? {
-        return ""
-    }
-    return __joss_crypto_buffer_string($buffer, $length)
+    // {"alg":"HS256","typ":"JWT"}
+    const string $headerB64 = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
+    string $payloadB64 = __joss_base64url_encode_bytes(__joss_str_to_bytes($payloadText))
+    string $signingInput = $headerB64 . "." . $payloadB64
+    array<int> $sig = __joss_hmac_sha256_bytes(__joss_str_to_bytes($secretText), __joss_str_to_bytes($signingInput))
+    return $signingInput . "." . __joss_base64url_encode_bytes($sig)
 }
 
 public func __joss_builtin_jwt_verify(mixed $token, mixed $secret) : bool {
@@ -170,20 +698,47 @@ public func __joss_builtin_jwt_verify(mixed $token, mixed $secret) : bool {
     (strlen($tokenText) == 0) ? {
         return false
     }
-    return joss_rs_jwt_verify($tokenText, strval($secret)) != 0
+    array<string> $parts = explode(".", $tokenText)
+    (count($parts) != 3) ? {
+        return false
+    }
+    string $signingInput = $parts [0] . "." . $parts [1]
+    array<int> $sig = __joss_hmac_sha256_bytes(__joss_str_to_bytes(strval($secret)), __joss_str_to_bytes($signingInput))
+    string $expectedB64 = __joss_base64url_encode_bytes($sig)
+    (!__joss_const_time_eq($expectedB64, $parts [2])) ? {
+        return false
+    }
+    string $payloadJson = __joss_base64url_decode_str($parts [1])
+    (str_contains($payloadJson, "\"exp\"")) ? {
+        mixed $decoded = json_decode($payloadJson)
+        (is_map($decoded) && isset($decoded ["exp"])) ? {
+            int $exp = intval($decoded ["exp"])
+            (($exp > 0) && ($exp < time())) ? {
+                return false
+            }
+        }
+    }
+    return true
 }
 
 public func __joss_builtin_totp_generate(mixed $secret, int $unixTime = 0) : string {
-    string $secretText = strval($secret)
-    int $buffer = JossOS::allocRaw(7)
-    ($buffer == 0) ? {
-        return "000000"
+    int $ts = ($unixTime > 0) ? $unixTime : time()
+    int $counter = intval($ts / 30)
+    array<int> $key = __joss_base32_decode(strval($secret))
+    array<int> $msg = []
+    int $shift = 56
+    while ($shift >= 0) {
+        $msg [] = __joss_bit_and($counter >> $shift, 255)
+        $shift = $shift - 8
     }
-    defer JossOS::freeRaw($buffer)
-    (joss_rs_totp_generate($secretText, $unixTime, $buffer) == 0) ? {
-        return "000000"
+    array<int> $hmac = __joss_hmac_sha1_bytes($key, $msg)
+    int $offset = __joss_bit_and($hmac [19], 15)
+    int $code = __joss_bit_or(__joss_bit_or(__joss_bit_and($hmac [$offset], 127) << 24, __joss_bit_and($hmac [$offset + 1], 255) << 16), __joss_bit_or(__joss_bit_and($hmac [$offset + 2], 255) << 8, __joss_bit_and($hmac [$offset + 3], 255))) % 1000000
+    string $s = strval($code)
+    while (strlen($s) < 6) {
+        $s = "0" . $s
     }
-    return __joss_crypto_buffer_string($buffer, 6)
+    return $s
 }
 
 public func __joss_builtin_totp_verify(mixed $secret, mixed $code, int $unixTime = 0) : bool {
@@ -191,5 +746,18 @@ public func __joss_builtin_totp_verify(mixed $secret, mixed $code, int $unixTime
     (strlen($codeText) != 6) ? {
         return false
     }
-    return joss_rs_totp_verify(strval($secret), $codeText, $unixTime) != 0
+    int $ts = ($unixTime > 0) ? $unixTime : time()
+    string $secretText = strval($secret)
+    int $step = - 1
+    while ($step <= 1) {
+        int $t = $ts + ($step * 30)
+        ($t >= 0) ? {
+            string $cand = __joss_builtin_totp_generate($secretText, $t)
+            (__joss_const_time_eq($cand, $codeText)) ? {
+                return true
+            }
+        }
+        $step++
+    }
+    return false
 }

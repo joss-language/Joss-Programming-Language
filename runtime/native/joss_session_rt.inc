@@ -245,20 +245,34 @@ void joss___joss_http_parse_multipart(int64_t raw_val, void* req_map_ptr) {
     }
 }
 
-#if defined(JOSS_HAS_RUST_RT)
-extern int64_t joss_rs_rate_limit_check(const char* ip, int64_t max_req, int64_t window_sec);
-#endif
-
 int64_t joss___joss_rate_limit_check(const char* ip, int64_t max_req, int64_t window_sec) {
     ip = unbox_web_cstr(ip);
     if (!ip || !ip[0]) ip = "127.0.0.1";
     if (max_req <= 0) max_req = 60;
     if (window_sec <= 0) window_sec = 60;
-#if defined(JOSS_HAS_RUST_RT)
-    return joss_rs_rate_limit_check(ip, max_req, window_sec);
-#else
-    return max_req - 1;
-#endif
+    typedef struct { char ip[64]; int64_t window_start; int64_t count; } JossRlSlot;
+    static JossRlSlot slots[64];
+    static size_t rr = 0;
+    int64_t now = (int64_t)time(NULL);
+    joss_global_lock(0);
+    int found = -1;
+    for (int i = 0; i < 64; i++) {
+        if (slots[i].ip[0] && strcmp(slots[i].ip, ip) == 0) { found = i; break; }
+    }
+    if (found < 0) {
+        found = (int)(rr++ & 63U);
+        snprintf(slots[found].ip, sizeof(slots[found].ip), "%s", ip);
+        slots[found].window_start = now;
+        slots[found].count = 0;
+    }
+    if (now - slots[found].window_start >= window_sec) {
+        slots[found].window_start = now;
+        slots[found].count = 0;
+    }
+    slots[found].count++;
+    int64_t rem = max_req - slots[found].count;
+    joss_global_unlock(0);
+    return rem < 0 ? -1 : rem;
 }
 
 /* Minimal recursive-descent C11 JSON parser (used for JWT claims & file sessions) */
@@ -788,12 +802,25 @@ void* joss___joss_jwt_parse_verified(const char* token, const char* secret) {
     const char* dot2 = strchr(dot1 + 1, '.');
     if (!dot2 || strchr(dot2 + 1, '.') != NULL) return NULL;
 
-#if defined(JOSS_HAS_RUST_RT)
-    extern int64_t joss_rs_jwt_verify(const char* token, const char* secret);
-    if (!joss_rs_jwt_verify(token, secret)) return NULL;
-#else
-    return NULL;
-#endif
+    {
+        size_t sign_len = (size_t)(dot2 - token);
+        uint8_t sig[32];
+        joss_prim_hmac_sha256((const uint8_t*)secret, strlen(secret), (const uint8_t*)token, sign_len, sig);
+        char expected_b64[64];
+        joss_prim_base64_encode(sig, 32, expected_b64);
+        for (char* q = expected_b64; *q; q++) {
+            if (*q == '+') *q = '-';
+            else if (*q == '/') *q = '_';
+            else if (*q == '=') { *q = '\0'; break; }
+        }
+        const char* actual_b64 = dot2 + 1;
+        size_t elen = strlen(expected_b64);
+        size_t alen = strlen(actual_b64);
+        if (elen != alen) return NULL;
+        unsigned char diff = 0;
+        for (size_t k = 0; k < elen; k++) diff |= (unsigned char)(expected_b64[k] ^ actual_b64[k]);
+        if (diff != 0) return NULL;
+    }
 
     size_t p_b64_len = (size_t)(dot2 - (dot1 + 1));
     size_t p_cap = (p_b64_len * 3U) / 4U + 8U;
@@ -1036,13 +1063,9 @@ static int joss_redis_connect_fd(void) {
         *colon = '\0';
         if (colon[1]) snprintf(port, sizeof(port), "%s", colon + 1);
     }
-#if defined(JOSS_HAS_RUST_RT)
     int64_t port_num = (int64_t)strtol(port, NULL, 10);
     if (port_num <= 0 || port_num > 65535) port_num = 6379;
-    int fd = (int)joss_rs_tcp_connect(host, port_num, 3000);
-#else
-    int fd = -1;
-#endif
+    int fd = (int)joss___joss_tcp_connect(host, port_num, 3000);
     if (fd < 0) {
         joss_set_session_err("redis connection failed");
     }
@@ -1050,33 +1073,39 @@ static int joss_redis_connect_fd(void) {
 }
 
 static void joss_redis_close_fd(int fd) {
-    if (fd < 0) return;
-#if defined(JOSS_HAS_RUST_RT)
-    (void)joss_rs_tcp_close((int64_t)fd);
-#endif
+    if (fd >= 0) (void)joss___joss_tcp_close((int64_t)fd);
 }
 
 static bool joss_redis_send_all(int fd, const char* buf, size_t len) {
-#if defined(JOSS_HAS_RUST_RT)
-    return joss_rs_tcp_write((int64_t)fd, (const uint8_t*)buf, len) == (int64_t)len;
+    size_t sent = 0;
+    while (sent < len) {
+#if defined(_WIN32)
+        int n = send((SOCKET)fd, buf + sent, (int)(len - sent), 0);
 #else
-    (void)fd; (void)buf; (void)len;
-    return false;
+        ssize_t n = send(fd, buf + sent, len - sent, 0);
 #endif
+        if (n <= 0) return false;
+        sent += (size_t)n;
+    }
+    return true;
 }
 
 static bool joss_redis_read_line(int fd, char* out, size_t cap) {
     if (!out || cap < 2) return false;
-#if defined(JOSS_HAS_RUST_RT)
-    int64_t n = joss_rs_tcp_read_line((int64_t)fd, (uint8_t*)out, cap - 1U);
-    if (n < 0) return false;
-    out[(size_t)n] = '\0';
-    return true;
+    size_t pos = 0;
+    while (pos + 1 < cap) {
+        char ch = 0;
+#if defined(_WIN32)
+        int n = recv((SOCKET)fd, &ch, 1, 0);
 #else
-    (void)fd;
-    out[0] = '\0';
-    return false;
+        ssize_t n = recv(fd, &ch, 1, 0);
 #endif
+        if (n <= 0) return false;
+        out[pos++] = ch;
+        if (ch == '\n') break;
+    }
+    out[pos] = '\0';
+    return pos > 0;
 }
 
 static bool joss_redis_send_cmd(int fd, int argc, const char** argv, const size_t* lens) {
@@ -1165,10 +1194,16 @@ void* joss___joss_session_load(const char* sid) {
                         char* payload = (char*)malloc((size_t)blen + 3);
                         if (payload) {
                             size_t got = 0;
-#if defined(JOSS_HAS_RUST_RT)
-                            int64_t r = joss_rs_tcp_read((int64_t)fd, (uint8_t*)payload, (size_t)blen + 2);
-                            if (r > 0) got = (size_t)r;
+                            size_t want = (size_t)blen + 2U;
+                            while (got < want) {
+#if defined(_WIN32)
+                                int r = recv((SOCKET)fd, payload + got, (int)(want - got), 0);
+#else
+                                ssize_t r = recv(fd, payload + got, want - got, 0);
 #endif
+                                if (r <= 0) break;
+                                got += (size_t)r;
+                            }
                             if (got == (size_t)blen + 2) {
                                 payload[blen] = '\0';
                                 const char* pp = payload;

@@ -1,10 +1,5 @@
 // Canonical pure-Joss Cron scheduler and process-lifetime ownership.
-extern "C" library "" {
-public func joss_rs_mutex_new(): int
-public func joss_rs_mutex_lock(int $handle): void
-public func joss_rs_mutex_unlock(int $handle): void
-}
-
+// Uses fn_Mutex_* declared in std/system/cache.joss.
 public class JossCronScheduler {
     public static array<string> $exprs = []
     private static array $jobs = []
@@ -15,7 +10,7 @@ public class JossCronScheduler {
 
     private static func lockHandle(): int {
         (JossCronScheduler::$lock == 0) ? {
-            JossCronScheduler::$lock = joss_rs_mutex_new()
+            JossCronScheduler::$lock = fn_Mutex_new()
         }
         return JossCronScheduler::$lock
     }
@@ -34,9 +29,9 @@ public class JossCronScheduler {
 
     private static func isRunning() : bool {
         int $lock = JossCronScheduler::lockHandle()
-        joss_rs_mutex_lock($lock)
+        fn_Mutex_lock($lock)
         bool $running =!JossCronScheduler::$stopping
-        joss_rs_mutex_unlock($lock)
+        fn_Mutex_unlock($lock)
         return $running
     }
 
@@ -44,7 +39,7 @@ public class JossCronScheduler {
         array<int> $parts = JossCronScheduler::currentParts()
         array $due = []
         int $lock = JossCronScheduler::lockHandle()
-        joss_rs_mutex_lock($lock)
+        fn_Mutex_lock($lock)
         int $index = 0
         int $total = count(JossCronScheduler::$jobs)
         while ($index < $total) {
@@ -60,7 +55,7 @@ public class JossCronScheduler {
             }
             $index++
         }
-        joss_rs_mutex_unlock($lock)
+        fn_Mutex_unlock($lock)
         foreach ($due as $callback) {
             __joss_cron_run_scoped($callback)
         }
@@ -78,10 +73,10 @@ public class JossCronScheduler {
 
     public static func clear(): void {
         int $lock = JossCronScheduler::lockHandle()
-        joss_rs_mutex_lock($lock)
+        fn_Mutex_lock($lock)
         JossCronScheduler::$exprs = []
         JossCronScheduler::$jobs = []
-        joss_rs_mutex_unlock($lock)
+        fn_Mutex_unlock($lock)
     }
 
     public static func schedule(string $expr, mixed $callback): bool {
@@ -89,9 +84,9 @@ public class JossCronScheduler {
             return false
         }
         int $lock = JossCronScheduler::lockHandle()
-        joss_rs_mutex_lock($lock)
+        fn_Mutex_lock($lock)
         (JossCronScheduler::$stopping) ? {
-            joss_rs_mutex_unlock($lock)
+            fn_Mutex_unlock($lock)
             return false
         }
         JossCronScheduler::$jobs [] = {"expr" : $expr, "callback" : $callback, "last_minute": ""
@@ -101,7 +96,7 @@ public class JossCronScheduler {
     ($startTicker) ? {
         JossCronScheduler::$tickerStarted = true
     }
-    joss_rs_mutex_unlock($lock)
+    fn_Mutex_unlock($lock)
     ($startTicker) ? {
         JossCronScheduler::$ticker = async {
             while (JossCronScheduler::isRunning()) {
@@ -122,19 +117,19 @@ public static func runDue() : int {
 
 public static func shutdown() : void {
     int $lock = JossCronScheduler::lockHandle()
-    joss_rs_mutex_lock($lock)
+    fn_Mutex_lock($lock)
     JossCronScheduler::$stopping = true
     mixed $ticker = JossCronScheduler::$ticker
-    joss_rs_mutex_unlock($lock)
+    fn_Mutex_unlock($lock)
     ($ticker != null) ? {
         await($ticker)
     }
-    joss_rs_mutex_lock($lock)
+    fn_Mutex_lock($lock)
     JossCronScheduler::$jobs = []
     JossCronScheduler::$exprs = []
     JossCronScheduler::$ticker = null
     JossCronScheduler::$tickerStarted = false
-    joss_rs_mutex_unlock($lock)
+    fn_Mutex_unlock($lock)
 }
 }
 

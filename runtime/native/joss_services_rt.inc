@@ -8,34 +8,31 @@
 /* Markdown::readFile and Markdown::toHtml now live in Pure Joss (std/markdown/markdown.joss). */
 /* fn_Response_json, fn_Response_error, fn_Response_stream migrated to pure Joss (std/http/response_host.joss). */
 
-#if defined(JOSS_HAS_RUST_RT)
-extern uint8_t* joss_rs_system_run_alloc(const char* cmd, size_t* out_len);
-extern void     joss_rs_bytes_free(uint8_t* ptr, size_t len);
-#endif
-
 static char* joss_system_run_bytes(const char* cmd, size_t* out_len) {
     if (out_len) *out_len = 0;
     cmd = unbox_web_cstr(cmd);
     if (!cmd || !*cmd) return NULL;
-#if defined(JOSS_HAS_RUST_RT)
-    size_t n = 0;
-    uint8_t* raw = joss_rs_system_run_alloc(cmd, &n);
-    if (!raw) return NULL;
-    char* out = (char*)joss_req_alloc(n + 1U);
-    if (!out) {
-        joss_rs_bytes_free(raw, n);
-        return NULL;
-    }
-    if (n > 0) memcpy(out, raw, n);
-    out[n] = '\0';
-    joss_rs_bytes_free(raw, n);
-    if (out_len) *out_len = n;
-    return out;
+#if defined(_WIN32)
+    FILE* fp = _popen(cmd, "rb");
 #else
-    (void)cmd;
-    (void)out_len;
-    return NULL;
+    FILE* fp = popen(cmd, "r");
 #endif
+    if (!fp) return NULL;
+    JOSS_AUTO_SB JossStringBuilder* sb = joss_sb_new();
+    char buf[4096];
+    size_t n = 0;
+    while ((n = fread(buf, 1, sizeof(buf), fp)) > 0) {
+        joss_buf_append_bytes(sb, (const uint8_t*)buf, n);
+    }
+#if defined(_WIN32)
+    _pclose(fp);
+#else
+    pclose(fp);
+#endif
+    size_t total = (size_t)joss_buf_len(sb);
+    const char* s = joss_sb_to_req_string(sb);
+    if (out_len) *out_len = total;
+    return (char*)s;
 }
 
 static bool joss_http_write_temp_file(const uint8_t* data, size_t len, char* out_path, size_t out_cap);

@@ -22,30 +22,25 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang libsqlite3-dev libpq-dev libmysqlclient-dev libssl-dev
 
-      - name: Build Rust runtime for C11 tests
-        run: cargo build --release --manifest-path runtime/rust/Cargo.toml --target-dir "$RUNNER_TEMP/joss-rust"
-
       - name: Run joss_rt_test under ASan + UBSan (-Wall -Wextra -Werror)
         run: |
           clang -Wall -Wextra -Werror -O1 -g -DJOSS_UNDER_ASAN \
-            -DJOSS_HAS_RUST_RT=1 -DJOSS_DB_DISABLE_PG -DJOSS_DB_DISABLE_MYSQL -DJOSS_DB_DISABLE_ODBC \
+            -DJOSS_DB_DISABLE_PG -DJOSS_DB_DISABLE_MYSQL -DJOSS_DB_DISABLE_ODBC \
             -fsanitize=address,undefined -fno-sanitize=alignment -fno-omit-frame-pointer \
             runtime/native/joss_rt.c runtime/native/joss_web_rt.c \
             runtime/native/joss_db_rt.c \
             runtime/native/joss_rt_test.c \
-            "$RUNNER_TEMP/joss-rust/release/libjoss_rt_rs.a" \
             -lsqlite3 -lcrypto -pthread -ldl -lm -o /tmp/joss_rt_asan
           ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0:abort_on_error=1 /tmp/joss_rt_asan
 
       - name: Run joss_rt_test under ThreadSanitizer (TSan)
         run: |
           clang -Wall -Wextra -Werror -O1 -g \
-            -DJOSS_HAS_RUST_RT=1 -DJOSS_DB_DISABLE_PG -DJOSS_DB_DISABLE_MYSQL -DJOSS_DB_DISABLE_ODBC \
+            -DJOSS_DB_DISABLE_PG -DJOSS_DB_DISABLE_MYSQL -DJOSS_DB_DISABLE_ODBC \
             -fsanitize=thread -fno-omit-frame-pointer \
             runtime/native/joss_rt.c runtime/native/joss_web_rt.c \
             runtime/native/joss_db_rt.c \
             runtime/native/joss_rt_test.c \
-            "$RUNNER_TEMP/joss-rust/release/libjoss_rt_rs.a" \
             -lsqlite3 -lcrypto -pthread -ldl -lm -o /tmp/joss_rt_tsan
           TSAN_OPTIONS=halt_on_error=1 /tmp/joss_rt_tsan
 
@@ -64,29 +59,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang lld libsqlite3-dev libssl-dev
 
-      - name: Build Rust runtime staticlib
-        run: |
-          cargo build --release --manifest-path runtime/rust/Cargo.toml
-          echo "JOSS_RUST_RT_LIB=$PWD/runtime/rust/target/release/libjoss_rt_rs.a" >> "$GITHUB_ENV"
-
       - name: Run all 15 Architecture, C11, Go, Joss Stdlib & Strict RAII Gates
         run: go test -v ./tests/architecture
 
       - name: Run Native Memory::* Diagnostics & Leak Growth Guard
         run: go test -v ./tests/native -run "TestNative_MemoryDiagnosticsAndLeakGuard|TestPureC11"
-
-  rust-runtime-ci:
-    name: Rust Staticlib Micro-Kernel (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Run cargo test, strict clippy & release staticlib build
-        run: |
-          cargo test --manifest-path runtime/rust/Cargo.toml
-          cargo clippy --manifest-path runtime/rust/Cargo.toml -- -D warnings
-          cargo build --manifest-path runtime/rust/Cargo.toml --release

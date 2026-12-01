@@ -214,17 +214,9 @@ func TestArchitecture_ZipPolicyLivesInJossAndRust(t *testing.T) {
 	if !strings.Contains(owner, "func __joss_host_Zip_extract(") || !strings.Contains(owner, "__joss_zip_extract(") {
 		t.Fatal("Zip::extract policy must remain in Joss and delegate only its low-level primitive")
 	}
-	rustPath := filepath.Join("..", "..", "runtime", "rust", "src", "zip_rt.rs")
-	rustRaw, err := os.ReadFile(rustPath)
-	if err != nil {
-		t.Fatalf("read %s: %v", rustPath, err)
-	}
-	if !strings.Contains(string(rustRaw), "joss_rs_zip_extract") {
-		t.Fatal("Rust ZIP primitive joss_rs_zip_extract is missing")
-	}
 }
 
-func TestArchitecture_JWTAndTOTPPolicyLivesInJossAndRust(t *testing.T) {
+func TestArchitecture_JWTAndTOTPPolicyLivesInPureJoss(t *testing.T) {
 	ownerPath := filepath.Join("..", "..", "std", "auth", "crypto_host.joss")
 	raw, err := os.ReadFile(ownerPath)
 	if err != nil {
@@ -235,9 +227,9 @@ func TestArchitecture_JWTAndTOTPPolicyLivesInJossAndRust(t *testing.T) {
 		if !strings.Contains(owner, "func __joss_builtin_"+name+"(") {
 			t.Fatalf("%s policy must have a pure-Joss builtin owner", name)
 		}
-		if !strings.Contains(owner, "joss_rs_"+name+"(") {
-			t.Fatalf("%s owner must delegate only its low-level primitive to Rust", name)
-		}
+	}
+	if strings.Contains(owner, "joss_rs_") {
+		t.Fatal("crypto_host.joss must not reference Rust joss_rs_* symbols")
 	}
 
 	legacy := filepath.Join("..", "..", "runtime", "native", "joss_crypto_rt.c")
@@ -246,20 +238,27 @@ func TestArchitecture_JWTAndTOTPPolicyLivesInJossAndRust(t *testing.T) {
 	}
 }
 
-func TestArchitecture_SHA256PolicyLivesInJossAndRust(t *testing.T) {
+func TestArchitecture_SHA256PolicyLivesInPureJoss(t *testing.T) {
 	ownerPath := filepath.Join("..", "..", "std", "auth", "crypto_host.joss")
 	raw, err := os.ReadFile(ownerPath)
 	if err != nil {
 		t.Fatalf("read %s: %v", ownerPath, err)
 	}
 	owner := string(raw)
-	if !strings.Contains(owner, "func __joss_builtin_sha256(") || !strings.Contains(owner, "joss_rs_sha256(") {
-		t.Fatal("sha256 policy must remain in Joss and delegate only its low-level primitive to Rust")
+	if !strings.Contains(owner, "func __joss_builtin_sha256(") || !strings.Contains(owner, "__joss_sha256_bytes(") {
+		t.Fatal("sha256 policy must live in pure Joss")
 	}
 	for _, name := range []string{"password_hash", "password_verify"} {
 		if !strings.Contains(owner, "func __joss_builtin_"+name+"(") {
 			t.Fatalf("%s policy must have a pure-Joss builtin owner", name)
 		}
+	}
+}
+
+func TestArchitecture_ZeroRustInRepository(t *testing.T) {
+	rustDir := filepath.Join("..", "..", "runtime", "rust")
+	if _, err := os.Stat(rustDir); !os.IsNotExist(err) {
+		t.Fatalf("runtime/rust must be completely deleted: %s", rustDir)
 	}
 }
 

@@ -1911,10 +1911,6 @@ int64_t joss___joss_string_byte_at(const char* s, int64_t idx) {
     return (int64_t)(unsigned char)s[idx];
 }
 
-#if defined(JOSS_HAS_RUST_RT)
-extern int64_t joss_rs_password_verify_pbkdf2(const char* hash, const char* password);
-#endif
-
 int64_t joss_bcrypt_verify_raw(const char* hash, const char* password) {
     const char* h = unbox_cstr(hash);
     const char* p = unbox_cstr(password);
@@ -1922,14 +1918,33 @@ int64_t joss_bcrypt_verify_raw(const char* hash, const char* password) {
     if (h[0] == '$' && h[1] == '2') {
         return joss_prim_bcrypt_verify(h, p);
     }
-#if defined(JOSS_HAS_RUST_RT)
-    return joss_rs_password_verify_pbkdf2(h, p);
-#else
     return 0;
+}
+
+int64_t joss_csprng_bytes(int64_t output_ptr, int64_t length) {
+    if (output_ptr == 0 || length <= 0) return 0;
+    uint8_t* dst = (uint8_t*)(uintptr_t)output_ptr;
+#if defined(_WIN32)
+    typedef long (WINAPI *PFN_BCryptGenRandom)(void*, uint8_t*, unsigned long, unsigned long);
+    static PFN_BCryptGenRandom p_bcrypt = NULL;
+    static int init_done = 0;
+    if (!init_done) {
+        HMODULE mod = LoadLibraryA("bcrypt.dll");
+        if (mod) p_bcrypt = (PFN_BCryptGenRandom)GetProcAddress(mod, "BCryptGenRandom");
+        init_done = 1;
+    }
+    if (p_bcrypt && p_bcrypt(NULL, dst, (unsigned long)length, 0x00000002UL) == 0) {
+        return 1;
+    }
+    return 0;
+#else
+    JOSS_AUTO_FILE FILE* f = fopen("/dev/urandom", "rb");
+    if (!f) return 0;
+    size_t got = fread(dst, 1, (size_t)length, f);
+    return (got == (size_t)length) ? 1 : 0;
 #endif
 }
 
-#if !defined(JOSS_HAS_RUST_RT)
 int64_t joss_fast_hash(const char* s) {
     if (!s) return 0;
     uint32_t h = 2166136261U;
@@ -1939,40 +1954,368 @@ int64_t joss_fast_hash(const char* s) {
     }
     return (int64_t)h;
 }
-#endif
 
-#if defined(JOSS_HAS_RUST_RT)
-extern int64_t joss_rs_mutex_new(void);
-extern void    joss_rs_mutex_lock(int64_t m);
-extern void    joss_rs_mutex_unlock(int64_t m);
-extern int64_t joss_rs_rwmutex_new(void);
-extern void    joss_rs_rwmutex_rlock(int64_t m);
-extern void    joss_rs_rwmutex_runlock(int64_t m);
-extern void*   joss_rs_wg_new(void);
-extern void    joss_rs_wg_add(void* wg, int64_t delta);
-extern void    joss_rs_wg_wait(void* wg);
-extern int64_t joss_rs_make_chan(int64_t cap);
-extern int64_t joss_rs_send(int64_t ch, int64_t val);
-extern int64_t joss_rs_recv(int64_t ch);
-extern int64_t joss_rs_close(int64_t ch);
+/* --- Auto-DP thread-local memoization cache (replaces Rust dp_get/dp_put) --- */
+#define JOSS_DP_SLOTS 8192U
+#define JOSS_DP_MASK (JOSS_DP_SLOTS - 1U)
+typedef struct {
+    uint64_t key_hash;
+    int64_t  fn_id;
+    int64_t  a0;
+    int64_t  a1;
+    int64_t  val;
+    uint8_t  occupied;
+} JossDpEntry;
 
-void*   fn_Mutex_new(void) { return (void*)(uintptr_t)joss_rs_mutex_new(); }
-void    fn_Mutex_lock(void* m) { joss_rs_mutex_lock((int64_t)(uintptr_t)m); }
-void    fn_Mutex_unlock(void* m) { joss_rs_mutex_unlock((int64_t)(uintptr_t)m); }
+static _Thread_local JossDpEntry* tls_dp_table = NULL;
 
-void*   fn_RWMutex_new(void) { return (void*)(uintptr_t)joss_rs_rwmutex_new(); }
-void    fn_RWMutex_rLock(void* m) { joss_rs_rwmutex_rlock((int64_t)(uintptr_t)m); }
-void    fn_RWMutex_rUnlock(void* m) { joss_rs_rwmutex_runlock((int64_t)(uintptr_t)m); }
+static inline uint64_t joss_dp_hash(int64_t fn_id, int64_t a0, int64_t a1) {
+    uint64_t h = (uint64_t)fn_id * 0x9E3779B97F4A7C15ULL;
+    h ^= (uint64_t)a0 * 0xBF58476D1CE4E5B9ULL;
+    h ^= h >> 30;
+    h ^= (uint64_t)a1 * 0x94D049BB133111EBULL;
+    h ^= h >> 27;
+    return h == 0 ? 1ULL : h;
+}
 
-void*   fn_WaitGroup_new(void) { return joss_rs_wg_new(); }
-void    fn_WaitGroup_add(void* wg, int64_t delta) { joss_rs_wg_add(wg, delta); }
-void    fn_WaitGroup_done(void* wg) { joss_rs_wg_add(wg, -1); }
-void    fn_WaitGroup_wait(void* wg) { joss_rs_wg_wait(wg); }
+bool joss_dp_get(int64_t fn_id, int64_t a0, int64_t a1, int64_t* out_val) {
+    if (!tls_dp_table) return false;
+    uint64_t h = joss_dp_hash(fn_id, a0, a1);
+    JossDpEntry* e = &tls_dp_table[(size_t)(h & JOSS_DP_MASK)];
+    if (e->occupied && e->key_hash == h && e->fn_id == fn_id && e->a0 == a0 && e->a1 == a1) {
+        if (out_val) *out_val = e->val;
+        return true;
+    }
+    return false;
+}
 
-int64_t joss_make_chan(int64_t cap) { return joss_rs_make_chan(cap); }
-void    joss_send(int64_t ch, int64_t val) { joss_rs_send(ch, val); }
-int64_t joss_recv(int64_t ch) { return joss_rs_recv(ch); }
-void    joss_close(int64_t ch) { joss_rs_close(ch); }
+void joss_dp_put(int64_t fn_id, int64_t a0, int64_t a1, int64_t val) {
+    if (!tls_dp_table) {
+        tls_dp_table = (JossDpEntry*)joss_policy_calloc(JOSS_DP_SLOTS, sizeof(JossDpEntry));
+        if (!tls_dp_table) return;
+    }
+    uint64_t h = joss_dp_hash(fn_id, a0, a1);
+    JossDpEntry* e = &tls_dp_table[(size_t)(h & JOSS_DP_MASK)];
+    e->key_hash = h;
+    e->fn_id = fn_id;
+    e->a0 = a0;
+    e->a1 = a1;
+    e->val = val;
+    e->occupied = 1;
+}
+
+/* --- Cross-platform Mutex / RWMutex / WaitGroup / Channel / Async --- */
+#if defined(_WIN32)
+typedef struct { CRITICAL_SECTION cs; } JossMutexObj;
+typedef struct { SRWLOCK lock; } JossRWMutexObj;
+typedef struct { CRITICAL_SECTION cs; CONDITION_VARIABLE cv; int64_t count; } JossWaitGroupObj;
+typedef struct {
+    CRITICAL_SECTION cs;
+    CONDITION_VARIABLE not_empty;
+    CONDITION_VARIABLE not_full;
+    int64_t* buf;
+    size_t cap;
+    size_t head;
+    size_t len;
+    int closed;
+} JossChanObj;
+typedef struct {
+    HANDLE thread;
+    CRITICAL_SECTION cs;
+    CONDITION_VARIABLE cv;
+    int done;
+    int64_t fn_ptr;
+    int64_t result;
+} JossAsyncTask;
+
+static DWORD WINAPI joss_async_win_entry(LPVOID arg) {
+    JossAsyncTask* t = (JossAsyncTask*)arg;
+    typedef int64_t (*JossThunk)(void);
+    void* raw_fn = joss_closure_prepare_call((void*)(uintptr_t)t->fn_ptr);
+    JossThunk fn = (JossThunk)(raw_fn ? raw_fn : (void*)(uintptr_t)t->fn_ptr);
+    int64_t res = fn ? fn() : 0;
+    joss_closure_env_tls_reset();
+    EnterCriticalSection(&t->cs);
+    t->result = res;
+    t->done = 1;
+    WakeAllConditionVariable(&t->cv);
+    LeaveCriticalSection(&t->cs);
+    return 0;
+}
+
+void* fn_Mutex_new(void) {
+    JossMutexObj* m = (JossMutexObj*)joss_policy_calloc(1, sizeof(JossMutexObj));
+    if (m) InitializeCriticalSection(&m->cs);
+    return m;
+}
+void fn_Mutex_lock(void* p) { if (p) EnterCriticalSection(&((JossMutexObj*)p)->cs); }
+void fn_Mutex_unlock(void* p) { if (p) LeaveCriticalSection(&((JossMutexObj*)p)->cs); }
+
+void* fn_RWMutex_new(void) {
+    JossRWMutexObj* rw = (JossRWMutexObj*)joss_policy_calloc(1, sizeof(JossRWMutexObj));
+    if (rw) InitializeSRWLock(&rw->lock);
+    return rw;
+}
+void fn_RWMutex_rLock(void* p) { if (p) AcquireSRWLockShared(&((JossRWMutexObj*)p)->lock); }
+void fn_RWMutex_rUnlock(void* p) { if (p) ReleaseSRWLockShared(&((JossRWMutexObj*)p)->lock); }
+
+void* fn_WaitGroup_new(void) {
+    JossWaitGroupObj* wg = (JossWaitGroupObj*)joss_policy_calloc(1, sizeof(JossWaitGroupObj));
+    if (wg) { InitializeCriticalSection(&wg->cs); InitializeConditionVariable(&wg->cv); }
+    return wg;
+}
+void fn_WaitGroup_add(void* p, int64_t delta) {
+    if (!p) return;
+    JossWaitGroupObj* wg = (JossWaitGroupObj*)p;
+    EnterCriticalSection(&wg->cs);
+    wg->count += delta;
+    if (wg->count <= 0) { wg->count = 0; WakeAllConditionVariable(&wg->cv); }
+    LeaveCriticalSection(&wg->cs);
+}
+void fn_WaitGroup_done(void* p) { fn_WaitGroup_add(p, -1); }
+void fn_WaitGroup_wait(void* p) {
+    if (!p) return;
+    JossWaitGroupObj* wg = (JossWaitGroupObj*)p;
+    EnterCriticalSection(&wg->cs);
+    while (wg->count > 0) SleepConditionVariableCS(&wg->cv, &wg->cs, INFINITE);
+    LeaveCriticalSection(&wg->cs);
+}
+
+int64_t joss_make_chan(int64_t cap) {
+    size_t c = cap > 0 ? (size_t)cap : 16;
+    JossChanObj* ch = (JossChanObj*)joss_policy_calloc(1, sizeof(JossChanObj));
+    if (!ch) return 0;
+    ch->buf = (int64_t*)joss_policy_calloc(c, sizeof(int64_t));
+    if (!ch->buf) { joss_policy_free(ch); return 0; }
+    ch->cap = c;
+    InitializeCriticalSection(&ch->cs);
+    InitializeConditionVariable(&ch->not_empty);
+    InitializeConditionVariable(&ch->not_full);
+    return (int64_t)(uintptr_t)ch;
+}
+void joss_send(int64_t ch_h, int64_t val) {
+    JossChanObj* ch = (JossChanObj*)(uintptr_t)ch_h;
+    if (!ch) return;
+    EnterCriticalSection(&ch->cs);
+    while (ch->len >= ch->cap && !ch->closed) SleepConditionVariableCS(&ch->not_full, &ch->cs, INFINITE);
+    if (!ch->closed) {
+        size_t tail = (ch->head + ch->len) % ch->cap;
+        ch->buf[tail] = val;
+        ch->len++;
+        WakeConditionVariable(&ch->not_empty);
+    }
+    LeaveCriticalSection(&ch->cs);
+}
+int64_t joss_recv(int64_t ch_h) {
+    JossChanObj* ch = (JossChanObj*)(uintptr_t)ch_h;
+    if (!ch) return 0;
+    EnterCriticalSection(&ch->cs);
+    while (ch->len == 0 && !ch->closed) SleepConditionVariableCS(&ch->not_empty, &ch->cs, INFINITE);
+    int64_t val = 0;
+    if (ch->len > 0) {
+        val = ch->buf[ch->head];
+        ch->head = (ch->head + 1) % ch->cap;
+        ch->len--;
+        WakeConditionVariable(&ch->not_full);
+    }
+    LeaveCriticalSection(&ch->cs);
+    return val;
+}
+void joss_close(int64_t ch_h) {
+    JossChanObj* ch = (JossChanObj*)(uintptr_t)ch_h;
+    if (!ch) return;
+    EnterCriticalSection(&ch->cs);
+    ch->closed = 1;
+    WakeAllConditionVariable(&ch->not_empty);
+    WakeAllConditionVariable(&ch->not_full);
+    LeaveCriticalSection(&ch->cs);
+}
+int64_t joss_async_spawn(int64_t fn_ptr, bool detached) {
+    joss_gc_set_multithreaded(true);
+    JossAsyncTask* t = (JossAsyncTask*)joss_policy_calloc(1, sizeof(JossAsyncTask));
+    if (!t) return 0;
+    InitializeCriticalSection(&t->cs);
+    InitializeConditionVariable(&t->cv);
+    t->fn_ptr = fn_ptr;
+    t->thread = CreateThread(NULL, 0, joss_async_win_entry, t, 0, NULL);
+    if (!t->thread) {
+        DeleteCriticalSection(&t->cs);
+        joss_policy_free(t);
+        return 0;
+    }
+    if (detached) { CloseHandle(t->thread); t->thread = NULL; }
+    return (int64_t)(uintptr_t)t;
+}
+int64_t joss_async_await(int64_t handle) {
+    handle = joss_unbox_value(handle);
+    JossAsyncTask* t = (JossAsyncTask*)(uintptr_t)handle;
+    if (!t) return 0;
+    EnterCriticalSection(&t->cs);
+    while (!t->done) SleepConditionVariableCS(&t->cv, &t->cs, INFINITE);
+    int64_t res = t->result;
+    LeaveCriticalSection(&t->cs);
+    if (t->thread) { WaitForSingleObject(t->thread, INFINITE); CloseHandle(t->thread); }
+    DeleteCriticalSection(&t->cs);
+    joss_policy_free(t);
+    return res;
+}
+#else
+typedef struct { pthread_mutex_t mu; } JossMutexObj;
+typedef struct { pthread_rwlock_t rw; } JossRWMutexObj;
+typedef struct { pthread_mutex_t mu; pthread_cond_t cv; int64_t count; } JossWaitGroupObj;
+typedef struct {
+    pthread_mutex_t mu;
+    pthread_cond_t not_empty;
+    pthread_cond_t not_full;
+    int64_t* buf;
+    size_t cap;
+    size_t head;
+    size_t len;
+    int closed;
+} JossChanObj;
+typedef struct {
+    pthread_t thread;
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    int done;
+    int detached;
+    int64_t fn_ptr;
+    int64_t result;
+} JossAsyncTask;
+
+static void* joss_async_posix_entry(void* arg) {
+    JossAsyncTask* t = (JossAsyncTask*)arg;
+    typedef int64_t (*JossThunk)(void);
+    void* raw_fn = joss_closure_prepare_call((void*)(uintptr_t)t->fn_ptr);
+    JossThunk fn = (JossThunk)(raw_fn ? raw_fn : (void*)(uintptr_t)t->fn_ptr);
+    int64_t res = fn ? fn() : 0;
+    joss_closure_env_tls_reset();
+    pthread_mutex_lock(&t->mu);
+    t->result = res;
+    t->done = 1;
+    pthread_cond_broadcast(&t->cv);
+    pthread_mutex_unlock(&t->mu);
+    return NULL;
+}
+
+void* fn_Mutex_new(void) {
+    JossMutexObj* m = (JossMutexObj*)joss_policy_calloc(1, sizeof(JossMutexObj));
+    if (m) pthread_mutex_init(&m->mu, NULL);
+    return m;
+}
+void fn_Mutex_lock(void* p) { if (p) pthread_mutex_lock(&((JossMutexObj*)p)->mu); }
+void fn_Mutex_unlock(void* p) { if (p) pthread_mutex_unlock(&((JossMutexObj*)p)->mu); }
+
+void* fn_RWMutex_new(void) {
+    JossRWMutexObj* rw = (JossRWMutexObj*)joss_policy_calloc(1, sizeof(JossRWMutexObj));
+    if (rw) pthread_rwlock_init(&rw->rw, NULL);
+    return rw;
+}
+void fn_RWMutex_rLock(void* p) { if (p) pthread_rwlock_rdlock(&((JossRWMutexObj*)p)->rw); }
+void fn_RWMutex_rUnlock(void* p) { if (p) pthread_rwlock_unlock(&((JossRWMutexObj*)p)->rw); }
+
+void* fn_WaitGroup_new(void) {
+    JossWaitGroupObj* wg = (JossWaitGroupObj*)joss_policy_calloc(1, sizeof(JossWaitGroupObj));
+    if (wg) { pthread_mutex_init(&wg->mu, NULL); pthread_cond_init(&wg->cv, NULL); }
+    return wg;
+}
+void fn_WaitGroup_add(void* p, int64_t delta) {
+    if (!p) return;
+    JossWaitGroupObj* wg = (JossWaitGroupObj*)p;
+    pthread_mutex_lock(&wg->mu);
+    wg->count += delta;
+    if (wg->count <= 0) { wg->count = 0; pthread_cond_broadcast(&wg->cv); }
+    pthread_mutex_unlock(&wg->mu);
+}
+void fn_WaitGroup_done(void* p) { fn_WaitGroup_add(p, -1); }
+void fn_WaitGroup_wait(void* p) {
+    if (!p) return;
+    JossWaitGroupObj* wg = (JossWaitGroupObj*)p;
+    pthread_mutex_lock(&wg->mu);
+    while (wg->count > 0) pthread_cond_wait(&wg->cv, &wg->mu);
+    pthread_mutex_unlock(&wg->mu);
+}
+
+int64_t joss_make_chan(int64_t cap) {
+    size_t c = cap > 0 ? (size_t)cap : 16;
+    JossChanObj* ch = (JossChanObj*)joss_policy_calloc(1, sizeof(JossChanObj));
+    if (!ch) return 0;
+    ch->buf = (int64_t*)joss_policy_calloc(c, sizeof(int64_t));
+    if (!ch->buf) { joss_policy_free(ch); return 0; }
+    ch->cap = c;
+    pthread_mutex_init(&ch->mu, NULL);
+    pthread_cond_init(&ch->not_empty, NULL);
+    pthread_cond_init(&ch->not_full, NULL);
+    return (int64_t)(uintptr_t)ch;
+}
+void joss_send(int64_t ch_h, int64_t val) {
+    JossChanObj* ch = (JossChanObj*)(uintptr_t)ch_h;
+    if (!ch) return;
+    pthread_mutex_lock(&ch->mu);
+    while (ch->len >= ch->cap && !ch->closed) pthread_cond_wait(&ch->not_full, &ch->mu);
+    if (!ch->closed) {
+        size_t tail = (ch->head + ch->len) % ch->cap;
+        ch->buf[tail] = val;
+        ch->len++;
+        pthread_cond_signal(&ch->not_empty);
+    }
+    pthread_mutex_unlock(&ch->mu);
+}
+int64_t joss_recv(int64_t ch_h) {
+    JossChanObj* ch = (JossChanObj*)(uintptr_t)ch_h;
+    if (!ch) return 0;
+    pthread_mutex_lock(&ch->mu);
+    while (ch->len == 0 && !ch->closed) pthread_cond_wait(&ch->not_empty, &ch->mu);
+    int64_t val = 0;
+    if (ch->len > 0) {
+        val = ch->buf[ch->head];
+        ch->head = (ch->head + 1) % ch->cap;
+        ch->len--;
+        pthread_cond_signal(&ch->not_full);
+    }
+    pthread_mutex_unlock(&ch->mu);
+    return val;
+}
+void joss_close(int64_t ch_h) {
+    JossChanObj* ch = (JossChanObj*)(uintptr_t)ch_h;
+    if (!ch) return;
+    pthread_mutex_lock(&ch->mu);
+    ch->closed = 1;
+    pthread_cond_broadcast(&ch->not_empty);
+    pthread_cond_broadcast(&ch->not_full);
+    pthread_mutex_unlock(&ch->mu);
+}
+int64_t joss_async_spawn(int64_t fn_ptr, bool detached) {
+    joss_gc_set_multithreaded(true);
+    JossAsyncTask* t = (JossAsyncTask*)joss_policy_calloc(1, sizeof(JossAsyncTask));
+    if (!t) return 0;
+    pthread_mutex_init(&t->mu, NULL);
+    pthread_cond_init(&t->cv, NULL);
+    t->fn_ptr = fn_ptr;
+    t->detached = detached ? 1 : 0;
+    if (pthread_create(&t->thread, NULL, joss_async_posix_entry, t) != 0) {
+        pthread_mutex_destroy(&t->mu);
+        pthread_cond_destroy(&t->cv);
+        joss_policy_free(t);
+        return 0;
+    }
+    if (detached) pthread_detach(t->thread);
+    return (int64_t)(uintptr_t)t;
+}
+int64_t joss_async_await(int64_t handle) {
+    handle = joss_unbox_value(handle);
+    JossAsyncTask* t = (JossAsyncTask*)(uintptr_t)handle;
+    if (!t) return 0;
+    pthread_mutex_lock(&t->mu);
+    while (!t->done) pthread_cond_wait(&t->cv, &t->mu);
+    int64_t res = t->result;
+    pthread_mutex_unlock(&t->mu);
+    if (!t->detached) pthread_join(t->thread, NULL);
+    pthread_mutex_destroy(&t->mu);
+    pthread_cond_destroy(&t->cv);
+    joss_policy_free(t);
+    return res;
+}
 #endif
 
 int64_t joss_strlen(const char* s) {

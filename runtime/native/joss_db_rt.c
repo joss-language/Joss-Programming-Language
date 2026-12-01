@@ -1098,25 +1098,8 @@ static void* sqlite_mem_query(const char* sql, void* bindings) {
 }
 #endif
 
-#if defined(JOSS_HAS_RUST_RT)
-extern ptrdiff_t joss_rs_sql_rewrite_placeholders(const char* sql, const char* dialect, char* out_buf, size_t out_cap);
-#endif
-
 const char* joss_db_rewrite_pg_placeholders(const char* sql) {
     if (!sql) return "";
-#if defined(JOSS_HAS_RUST_RT)
-    // The Rust helper expands each non-ASCII input byte into a code point.
-    // Keep those queries on the byte-preserving path until its ABI can handle UTF-8.
-    const unsigned char* ascii_end = (const unsigned char*)sql;
-    while (*ascii_end && *ascii_end < 128) ascii_end++;
-    if (!*ascii_end) {
-        size_t cap = (size_t)(ascii_end - (const unsigned char*)sql) * 4U + 32U;
-        char* out = (char*)joss_req_alloc(cap);
-        if (out && joss_rs_sql_rewrite_placeholders(sql, "postgres", out, cap) >= 0) {
-            return out;
-        }
-    }
-#endif
     JOSS_AUTO_SB JossStringBuilder* sb = joss_sb_new();
     int idx = 1;
     bool in_quote = false;

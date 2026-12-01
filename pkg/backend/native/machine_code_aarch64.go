@@ -2276,6 +2276,22 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		b.emitStr(regX2, regX29, uint32(disp))
 
 	case *ir.CallBuiltinInst:
+		if (i.BuiltinID == "__joss_bit_and" || i.BuiltinID == "__joss_bit_or" || i.BuiltinID == "__joss_bit_xor") && len(i.Args) == 2 {
+			b.emitLoadValToReg(layout, regX0, i.Args[0])
+			b.emitLoadValToReg(layout, regX1, i.Args[1])
+			switch i.BuiltinID {
+			case "__joss_bit_and":
+				b.emitInst(0x8A010000) // AND X0, X0, X1
+			case "__joss_bit_or":
+				b.emitInst(0xAA010000) // ORR X0, X0, X1
+			case "__joss_bit_xor":
+				b.emitInst(0xCA010000) // EOR X0, X0, X1
+			}
+			if i.Dest != nil {
+				b.emitStr(regX0, regX29, uint32(layout.tempOffsets[i.Dest.ID]))
+			}
+			return nil
+		}
 		if i.BuiltinID == "__joss_syscall" && len(i.Args) >= 1 {
 			maxSysArgs := len(i.Args) - 1
 			if maxSysArgs > 6 {
@@ -2348,7 +2364,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		}
 		fnLabel := "fn_" + i.BuiltinID
 		if i.BuiltinID == "__joss_zip_extract" {
-			fnLabel = "joss_rs_zip_extract"
+			fnLabel = "joss_zip_extract"
 		} else if i.BuiltinID == "cerr" {
 			fnLabel = "fn_Console_error"
 		}

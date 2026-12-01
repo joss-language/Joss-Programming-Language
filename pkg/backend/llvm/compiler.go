@@ -246,18 +246,9 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 	needsWeb := needsDB || needsGUI || llvmNeedsWebRuntime(llvmIR) || strings.Contains(llvmIR, "@joss_set_active_request") || strings.Contains(llvmIR, "@joss_register_embedded_asset_resolver")
 	needsThreads := strings.Contains(llvmIR, "@joss_async") || strings.Contains(llvmIR, "@joss_make_chan") ||
 		strings.Contains(llvmIR, "@fn_Mutex_") || strings.Contains(llvmIR, "@fn_RWMutex_") || strings.Contains(llvmIR, "@fn_WaitGroup_")
-	needsConcurrency := needsThreads || strings.Contains(llvmIR, "@joss_dp_get") || strings.Contains(llvmIR, "@joss_dp_put")
+	_ = needsThreads || strings.Contains(llvmIR, "@joss_dp_get") || strings.Contains(llvmIR, "@joss_dp_put")
 
-	needsRust := needsGUI || needsCrypto || needsDB || strings.Contains(llvmIR, "joss_rs_") || strings.Contains(llvmIR, "joss_bcrypt_verify_raw")
-	rustStaticLib := ""
-	if needsRust {
-		rustStaticLib = EnsureRustRuntime(rtDir, opts.Target.OS, opts.Target.Arch)
-	}
-	var rtDefines []string
-	if rustStaticLib != "" {
-		rtDefines = append(rtDefines, "-DJOSS_HAS_RUST_RT=1")
-	}
-	resolvedRtObj := resolveCUnit(hotOptLevel, rtCPath, rtObjPath, rtDefines...)
+	resolvedRtObj := resolveCUnit(hotOptLevel, rtCPath, rtObjPath)
 	linkArgs := []string{"-o", outputPath, progObjPath, resolvedRtObj}
 	if bundledLib != "" {
 		linkArgs = append(linkArgs, "-L"+bundledLib)
@@ -267,9 +258,6 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 
 	dbDrivers := detectNeededDBDrivers(llvmIR, needsDB)
 	var dbDefines []string
-	if rustStaticLib != "" {
-		dbDefines = append(dbDefines, "-DJOSS_HAS_RUST_RT=1")
-	}
 	if needsDB {
 		if !dbDrivers.sqlite {
 			dbDefines = append(dbDefines, "-DJOSS_DB_DISABLE_SQLITE")
@@ -286,9 +274,6 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 	}
 
 	var webDefines []string
-	if rustStaticLib != "" {
-		webDefines = append(webDefines, "-DJOSS_HAS_RUST_RT=1")
-	}
 	if !needsCrypto {
 		webDefines = append(webDefines, "-DJOSS_DISABLE_OPENSSL_SIGN")
 	}
@@ -305,9 +290,7 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 		defines []string
 	}{
 		{"joss_web_rt.c", needsWeb, webDefines},
-		{"joss_concurrency_rt.c", needsConcurrency && rustStaticLib == "", rtDefines},
 		{"joss_db_rt.c", needsDB, dbDefines},
-		{"joss_gui_rt.c", needsGUI && rustStaticLib == "", nil},
 	}
 	for _, u := range optionalUnits {
 		if !u.include {
@@ -319,9 +302,6 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 			resolvedObj := resolveCUnit(optLevel, srcPath, objPath, u.defines...)
 			linkArgs = append(linkArgs, resolvedObj)
 		}
-	}
-	if rustStaticLib != "" {
-		linkArgs = append(linkArgs, rustStaticLib)
 	}
 	for _, lib := range opts.StaticLibs {
 		if lib != "" && lib != "c" && lib != "libc" {
@@ -433,23 +413,8 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 	if needsWeb && effectiveOS == "windows" {
 		linkArgs = append(linkArgs, "-lws2_32", "-lbcrypt", "-lcrypt32")
 	}
-	if rustStaticLib != "" {
-		targetOS := opts.Target.OS
-		if targetOS == "" {
-			targetOS = runtime.GOOS
-		}
-		switch targetOS {
-		case "windows":
-			if tc.UseZigCC {
-				linkArgs = append(linkArgs, "-lws2_32", "-luserenv", "-lntdll", "-lbcrypt", "-lapi-ms-win-core-synch-l1-2-0", "-lunwind")
-			} else {
-				linkArgs = append(linkArgs, "-lws2_32", "-luserenv", "-lntdll", "-lbcrypt", "-lsynchronization")
-			}
-		case "linux":
-			linkArgs = append(linkArgs, "-lpthread", "-ldl", "-lm")
-		case "darwin":
-			linkArgs = append(linkArgs, "-framework", "Security")
-		}
+	if needsThreads && (effectiveOS == "linux" || effectiveOS == "android") {
+		linkArgs = append(linkArgs, "-lpthread")
 	}
 	if needsGUI {
 		targetOS := opts.Target.OS

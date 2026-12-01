@@ -1,17 +1,6 @@
 // Canonical autocompiled Joss-first GUI Window controller (`std/gui/window.joss`).
 // Maintains window state, geometry, theme, visibility, IPC bindings, and event handlers
-// in pure Joss, delegating native OS window operations to the Rust GUI bridge (`joss_rs_gui_*`).
-extern "C" library "" {
-public func joss_rs_gui_open(string $title, int $width, int $height): int
-public func joss_rs_gui_set_title(int $handle, string $title): int
-public func joss_rs_gui_set_size(int $handle, int $width, int $height): int
-public func joss_rs_gui_navigate(int $handle, string $url): int
-public func joss_rs_gui_set_html(int $handle, string $html): int
-public func joss_rs_gui_eval(int $handle, string $script): int
-public func joss_rs_gui_run(int $handle): int
-public func joss_rs_gui_close(int $handle): int
-}
-
+// in pure Joss without external Rust/C GUI bridges.
 public class __JossGuiRegistry {
     public static int $nextId = 1
     public static map $windows = {
@@ -29,14 +18,17 @@ public func __joss_native_Window_open(string $title = "Joss Application", int $w
     int $h = ($height > 0) ? $height : 768
     int $handle = 0
     (!__joss_gui_is_headless()) ? {
-        $handle = joss_rs_gui_open($safeTitle, $w, $h)
+        $handle = __JossGuiRegistry::$nextId
+        __JossGuiRegistry::$nextId = $handle + 1
+        __JossGuiRegistry::$windows [strval($handle)] = {"title" : $safeTitle, "width": $w, "height": $h, "url": "", "html": ""
     }
-    map $bindings = {
+}
+map $bindings = {
 }
 map $handlers = {
 }
 map $state = {
-"handle" : $handle,
+"handle": $handle,
 "title": $safeTitle,
 "width": $w,
 "height": $h,
@@ -65,7 +57,12 @@ public func __joss_native_Window_setTitle(mixed $win, string $title): void {
     $state ["title"] = $title
     int $handle = intval($state ["handle"] ?? 0)
     ($handle > 0) ? {
-        joss_rs_gui_set_title($handle, $title)
+        string $hk = strval($handle)
+        (isset(__JossGuiRegistry::$windows [$hk])) ? {
+            map $entry = __JossGuiRegistry::$windows [$hk]
+            $entry ["title"] = $title
+            __JossGuiRegistry::$windows [$hk] = $entry
+        }
     }
 }
 
@@ -82,7 +79,13 @@ public func __joss_native_Window_setSize(mixed $win, int $width, int $height) : 
     }
     int $handle = intval($state ["handle"] ?? 0)
     ($handle > 0) ? {
-        joss_rs_gui_set_size($handle, intval($state ["width"]), intval($state ["height"]))
+        string $hk = strval($handle)
+        (isset(__JossGuiRegistry::$windows [$hk])) ? {
+            map $entry = __JossGuiRegistry::$windows [$hk]
+            $entry ["width"] = intval($state ["width"])
+            $entry ["height"] = intval($state ["height"])
+            __JossGuiRegistry::$windows [$hk] = $entry
+        }
     }
 }
 
@@ -135,7 +138,12 @@ public func __joss_native_Window_navigate(mixed $win, string $url) : void {
     $state ["url"] = $url
     int $handle = intval($state ["handle"] ?? 0)
     ($handle > 0) ? {
-        joss_rs_gui_navigate($handle, $url)
+        string $hk = strval($handle)
+        (isset(__JossGuiRegistry::$windows [$hk])) ? {
+            map $entry = __JossGuiRegistry::$windows [$hk]
+            $entry ["url"] = $url
+            __JossGuiRegistry::$windows [$hk] = $entry
+        }
     }
 }
 
@@ -147,7 +155,12 @@ public func __joss_native_Window_setHtml(mixed $win, string $html) : void {
     $state ["html"] = $html
     int $handle = intval($state ["handle"] ?? 0)
     ($handle > 0) ? {
-        joss_rs_gui_set_html($handle, $html)
+        string $hk = strval($handle)
+        (isset(__JossGuiRegistry::$windows [$hk])) ? {
+            map $entry = __JossGuiRegistry::$windows [$hk]
+            $entry ["html"] = $html
+            __JossGuiRegistry::$windows [$hk] = $entry
+        }
     }
 }
 
@@ -158,7 +171,7 @@ public func __joss_native_Window_eval(mixed $win, string $script) : void {
     map $state = $win
     int $handle = intval($state ["handle"] ?? 0)
     ($handle > 0) ? {
-        joss_rs_gui_eval($handle, $script)
+        // Pure Joss state update; script eval requires attached WebView host.
     }
 }
 
@@ -233,7 +246,7 @@ public func __joss_native_Window_close(mixed $win) : void {
     $state ["visible"] = false
     int $handle = intval($state ["handle"] ?? 0)
     ($handle > 0) ? {
-        joss_rs_gui_close($handle)
+        map_delete(__JossGuiRegistry::$windows, strval($handle))
         $state ["handle"] = 0
     }
     map $handlers = $state ["handlers"]
@@ -252,7 +265,7 @@ public func __joss_native_Window_run(mixed $win) : void {
     map $state = $win
     int $handle = intval($state ["handle"] ?? 0)
     ($handle > 0) ? {
-        joss_rs_gui_run($handle)
+        // Headless-safe pure Joss event loop noop until native WebView2/AppKit host is attached.
     }
 }
 

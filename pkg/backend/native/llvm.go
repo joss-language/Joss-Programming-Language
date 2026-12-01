@@ -320,14 +320,14 @@ slow:
 	buf.WriteString("declare i64 @joss_max(i64, i64)\n")
 	buf.WriteString("declare i64 @joss_strlen(i8*)\n")
 	buf.WriteString("declare i1 @joss_str_eq(i8*, i8*)\n")
-	buf.WriteString("declare i1 @joss_rs_dp_get(i64, i64, i64, i64*)\n")
-	buf.WriteString("declare void @joss_rs_dp_put(i64, i64, i64, i64)\n")
-	buf.WriteString("declare i64 @joss_rs_async_spawn(i64, i1)\n")
-	buf.WriteString("declare i64 @joss_rs_async_await(i64)\n")
-	buf.WriteString("declare i64 @joss_rs_make_chan(i64)\n")
-	buf.WriteString("declare void @joss_rs_send(i64, i64)\n")
-	buf.WriteString("declare i64 @joss_rs_recv(i64)\n")
-	buf.WriteString("declare void @joss_rs_close(i64)\n")
+	buf.WriteString("declare i1 @joss_dp_get(i64, i64, i64, i64*)\n")
+	buf.WriteString("declare void @joss_dp_put(i64, i64, i64, i64)\n")
+	buf.WriteString("declare i64 @joss_async_spawn(i64, i1)\n")
+	buf.WriteString("declare i64 @joss_async_await(i64)\n")
+	buf.WriteString("declare i64 @joss_make_chan(i64)\n")
+	buf.WriteString("declare void @joss_send(i64, i64)\n")
+	buf.WriteString("declare i64 @joss_recv(i64)\n")
+	buf.WriteString("declare void @joss_close(i64)\n")
 
 	fixedDecls := map[string]bool{
 		"joss_print_i64": true, "joss_print_f64": true, "joss_print_bool": true,
@@ -350,9 +350,9 @@ slow:
 		"joss_sb_new": true, "joss_sb_append": true, "joss_sb_append_i64": true, "joss_sb_to_string": true,
 		"joss_intval": true, "joss_abs": true, "joss_min": true, "joss_max": true,
 		"joss_strlen": true, "joss_str_eq": true,
-		"joss_rs_dp_get": true, "joss_rs_dp_put": true,
-		"joss_rs_async_spawn": true, "joss_rs_async_await": true,
-		"joss_rs_make_chan": true, "joss_rs_send": true, "joss_rs_recv": true, "joss_rs_close": true,
+		"joss_dp_get": true, "joss_dp_put": true,
+		"joss_async_spawn": true, "joss_async_await": true,
+		"joss_make_chan": true, "joss_send": true, "joss_recv": true, "joss_close": true,
 	}
 
 	e.varargSyms = make(map[string]bool)
@@ -365,9 +365,9 @@ slow:
 		"joss_closure_env_set": "void", "joss_closure_env_get": "i8*",
 		"joss_closure_alloc": "i8*", "joss_closure_prepare_call": "i8*",
 		"joss_is_not_null": "i1", "joss_i64_to_str": "i8*", "joss_f64_to_string": "i8*",
-		"joss_rs_dp_get": "i1", "joss_rs_dp_put": "void",
-		"joss_rs_async_spawn": "i64", "joss_rs_async_await": "i64",
-		"joss_rs_make_chan": "i64", "joss_rs_send": "void", "joss_rs_recv": "i64", "joss_rs_close": "void",
+		"joss_dp_get": "i1", "joss_dp_put": "void",
+		"joss_async_spawn": "i64", "joss_async_await": "i64",
+		"joss_make_chan": "i64", "joss_send": "void", "joss_recv": "i64", "joss_close": "void",
 	}
 	e.symArgTypes = map[string][]string{
 		"joss_intval":               {"i64"},
@@ -390,12 +390,12 @@ slow:
 		"joss_is_not_null":          {"i64"},
 		"joss_i64_to_str":           {"i64"},
 		"joss_f64_to_string":        {"double"},
-		"joss_rs_async_spawn":       {"i64", "i1"},
-		"joss_rs_async_await":       {"i64"},
-		"joss_rs_make_chan":         {"i64"},
-		"joss_rs_send":              {"i64", "i64"},
-		"joss_rs_recv":              {"i64"},
-		"joss_rs_close":             {"i64"},
+		"joss_async_spawn":          {"i64", "i1"},
+		"joss_async_await":          {"i64"},
+		"joss_make_chan":            {"i64"},
+		"joss_send":                 {"i64", "i64"},
+		"joss_recv":                 {"i64"},
+		"joss_close":                {"i64"},
 	}
 
 	knownExternalSigs := map[string]struct {
@@ -1122,7 +1122,7 @@ func (e *LLVMEmitter) emitFunction(buf *bytes.Buffer, fn *ir.Function) error {
 		}
 		buf.WriteString("dp_entry:\n")
 		buf.WriteString("    %dp_out = alloca i64, align 8\n")
-		buf.WriteString(fmt.Sprintf("    %%dp_hit = call i1 @joss_rs_dp_get(i64 %d, i64 %s, i64 %s, i64* %%dp_out)\n",
+		buf.WriteString(fmt.Sprintf("    %%dp_hit = call i1 @joss_dp_get(i64 %d, i64 %s, i64 %s, i64* %%dp_out)\n",
 			e.activeDPFnID, e.activeDPParam0, e.activeDPParam1))
 		buf.WriteString(fmt.Sprintf("    br i1 %%dp_hit, label %%dp_ret, label %%%s\n", fn.Blocks[0].Label))
 		buf.WriteString("dp_ret:\n")
@@ -1492,6 +1492,17 @@ func (e *LLVMEmitter) emitInstruction(inst ir.Instruction) (string, error) {
 				return fmt.Sprintf("%s%s = add i64 %s, 0", pre, e.formatValue(i.Dest), vStr), nil
 			}
 		}
+		if (i.BuiltinID == "__joss_bit_and" || i.BuiltinID == "__joss_bit_or" || i.BuiltinID == "__joss_bit_xor") && len(i.Args) == 2 && i.Dest != nil {
+			pre1, aStr := e.coerceLLVM(i.Args[0], "i64", fmt.Sprintf("ba_%p", i))
+			pre2, bStr := e.coerceLLVM(i.Args[1], "i64", fmt.Sprintf("bb_%p", i))
+			op := "xor"
+			if i.BuiltinID == "__joss_bit_and" {
+				op = "and"
+			} else if i.BuiltinID == "__joss_bit_or" {
+				op = "or"
+			}
+			return fmt.Sprintf("%s%s%s = %s i64 %s, %s", pre1, pre2, e.formatValue(i.Dest), op, aStr, bStr), nil
+		}
 		if (i.BuiltinID == "floatval" || i.BuiltinID == "decimal") && len(i.Args) == 1 && i.Dest != nil {
 			if i.Args[0].Type().IsInteger() {
 				pre, vStr := e.coerceLLVM(i.Args[0], "i64", fmt.Sprintf("fvi_%p", i))
@@ -1525,7 +1536,7 @@ func (e *LLVMEmitter) emitInstruction(inst ir.Instruction) (string, error) {
 				detached = 1
 			}
 			args = append(args, ir.NewConstInt(detached, ir.TypeBool))
-			return e.emitDirectCall("joss_rs_async_spawn", i.Dest, args, fmt.Sprintf("cb_%p", i)), nil
+			return e.emitDirectCall("joss_async_spawn", i.Dest, args, fmt.Sprintf("cb_%p", i)), nil
 		}
 		return e.emitDirectCall(llvmBuiltinRuntimeName(i.BuiltinID), i.Dest, args, fmt.Sprintf("cb_%p", i)), nil
 
@@ -1972,7 +1983,7 @@ func (e *LLVMEmitter) emitTerminator(fn *ir.Function, term ir.Terminator) (strin
 		retLLVM := MapLLVMType(fn.ReturnType)
 		pre, valExpr := e.coerceLLVM(t.Val, retLLVM, fmt.Sprintf("ret_%p", t))
 		if e.activeDPFnID > 0 && retLLVM == "i64" {
-			return fmt.Sprintf("%scall void @joss_rs_dp_put(i64 %d, i64 %s, i64 %s, i64 %s)\n\t%sret i64 %s",
+			return fmt.Sprintf("%scall void @joss_dp_put(i64 %d, i64 %s, i64 %s, i64 %s)\n\t%sret i64 %s",
 				pre, e.activeDPFnID, e.activeDPParam0, e.activeDPParam1, valExpr, popPrefix, valExpr), nil
 		}
 		return fmt.Sprintf("%s%sret %s %s", pre, popPrefix, retLLVM, valExpr), nil
@@ -2254,22 +2265,22 @@ func llvmBuiltinRuntimeName(builtinID string) string {
 		return "joss_value_kind"
 	}
 	if builtinID == "__joss_zip_extract" {
-		return "joss_rs_zip_extract"
+		return "joss_zip_extract"
 	}
 	if builtinID == "cerr" {
 		return "fn_Console_error"
 	}
 	switch builtinID {
 	case "await":
-		return "joss_rs_async_await"
+		return "joss_async_await"
 	case "make_chan":
-		return "joss_rs_make_chan"
+		return "joss_make_chan"
 	case "send":
-		return "joss_rs_send"
+		return "joss_send"
 	case "recv":
-		return "joss_rs_recv"
+		return "joss_recv"
 	case "close":
-		return "joss_rs_close"
+		return "joss_close"
 	}
 	return "joss_" + builtinID
 }

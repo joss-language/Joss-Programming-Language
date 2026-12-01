@@ -908,6 +908,9 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `__`
 - `__joss_arena_is_active`
 - `__joss_binary_length`
+- `__joss_bit_and`
+- `__joss_bit_or`
+- `__joss_bit_xor`
 - `__joss_byte_string`
 - `__joss_cron_invoke`
 - `__joss_db_execute`
@@ -1079,4 +1082,4 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `values`
 - `view`
 
-Total: 55 clases, 557 métodos y 173 built-ins.
+Total: 55 clases, 557 métodos y 176 built-ins.
