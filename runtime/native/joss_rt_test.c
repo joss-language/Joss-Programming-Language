@@ -6,7 +6,72 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef int64_t (*JossArenaCreatePolicy)(int64_t);
+typedef int64_t (*JossArenaAllocPolicy)(int64_t, int64_t);
+typedef void (*JossArenaResetPolicy)(int64_t);
+typedef int64_t (*JossArenaUsedPolicy)(int64_t);
+typedef void (*JossArenaDestroyPolicy)(int64_t);
+extern void joss_arena_set_policy(JossArenaCreatePolicy, JossArenaAllocPolicy, JossArenaResetPolicy, JossArenaUsedPolicy, JossArenaDestroyPolicy);
+
+typedef struct TestArenaNode {
+    void* ptr;
+    struct TestArenaNode* next;
+} TestArenaNode;
+
+typedef struct TestArena {
+    TestArenaNode* head;
+    int64_t used;
+} TestArena;
+
+static int64_t test_arena_create(int64_t cap) {
+    (void)cap;
+    TestArena* a = (TestArena*)calloc(1, sizeof(TestArena));
+    return (int64_t)(uintptr_t)a;
+}
+
+static int64_t test_arena_alloc(int64_t handle, int64_t size) {
+    TestArena* a = (TestArena*)(uintptr_t)handle;
+    if (!a) return 0;
+    size_t n = size > 0 ? (size_t)size : 1U;
+    void* mem = calloc(1, n);
+    TestArenaNode* node = (TestArenaNode*)malloc(sizeof(TestArenaNode));
+    if (node) {
+        node->ptr = mem;
+        node->next = a->head;
+        a->head = node;
+    }
+    a->used += (int64_t)n;
+    return (int64_t)(uintptr_t)mem;
+}
+
+static void test_arena_reset(int64_t handle) {
+    TestArena* a = (TestArena*)(uintptr_t)handle;
+    if (!a) return;
+    TestArenaNode* cur = a->head;
+    while (cur) {
+        TestArenaNode* nxt = cur->next;
+        free(cur->ptr);
+        free(cur);
+        cur = nxt;
+    }
+    a->head = NULL;
+    a->used = 0;
+}
+
+static int64_t test_arena_used(int64_t handle) {
+    TestArena* a = (TestArena*)(uintptr_t)handle;
+    return a ? a->used : 0;
+}
+
+static void test_arena_destroy(int64_t handle) {
+    TestArena* a = (TestArena*)(uintptr_t)handle;
+    if (!a) return;
+    test_arena_reset(handle);
+    free(a);
+}
+
 int main(void) {
+    joss_arena_set_policy(test_arena_create, test_arena_alloc, test_arena_reset, test_arena_used, test_arena_destroy);
     extern const char* joss_db_rewrite_pg_placeholders(const char* sql);
     assert(strcmp(joss_db_rewrite_pg_placeholders("SELECT ?, 'it''s ?', ?"),
                   "SELECT $1, 'it''s ?', $2") == 0);
