@@ -194,6 +194,9 @@ string $path = "Storage/sessions/" . $id . ".json"
         return $decoded
     }
 }
+(isset(JossSessionRuntimeState::$memorySessions [$id])) ? {
+    return JossSessionRuntimeState::$memorySessions [$id]
+}
 return {
 }
 }
@@ -215,8 +218,12 @@ public func __joss_session_save(string $id, mixed $driverOrData, mixed $maybeDat
         fn_Mutex_unlock(JossSessionRuntimeState::$lock)
         return true
     }
+    JossSessionRuntimeState::$memorySessions [$id] = $data
+    mkdir("Storage")
+    mkdir("Storage/sessions")
     string $path = "Storage/sessions/" . $id . ".json"
-    return file_put_contents($path, json_encode($data))
+    file_put_contents($path, json_encode($data))
+    return true
 }
 
 public func __joss_jwt_parse_verified(string $token, string $secret) : mixed {
@@ -253,7 +260,7 @@ public func __joss_http_check_middleware(string $name, map $req, map $sess) : st
     return ""
 }
 
-public func joss_ws_obj_send(Socket $ws, string $msg): bool {
+public func joss_ws_obj_send(Socket $ws, string $msg) : bool {
     guard ($ws != null) : {
         return false
     }
