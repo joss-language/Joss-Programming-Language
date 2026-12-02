@@ -1253,8 +1253,43 @@ func EliminateDeadFunctions(prog *Program) {
 				switch i := inst.(type) {
 				case *CallInst:
 					enqueue(i.Callee)
+					if len(i.Callee) > 3 && i.Callee[:3] == "fn_" {
+						enqueue(i.Callee[3:])
+					}
+					if i.Callee == "strtotime" {
+						enqueue("__joss_strtotime")
+					} else if i.Callee == "base64_decode" {
+						enqueue("__joss_base64url_decode_str")
+					} else if i.Callee == "file_put_contents" {
+						enqueue("__joss_file_put_contents")
+					} else if i.Callee == "unlink" {
+						enqueue("__joss_unlink")
+					} else if i.Callee == "md5" {
+						enqueue("__joss_md5")
+					} else if i.Callee == "whereLike" {
+						enqueue("whereLike")
+					} else if i.Callee == "orWhereLike" {
+						enqueue("orWhereLike")
+					} else if i.Callee == "orderByDesc" {
+						enqueue("orderByDesc")
+					} else if i.Callee == "paginate" {
+						enqueue("paginate")
+					}
+				case *CallRuntimeInst:
+					enqueue(i.Func)
 				case *CallBuiltinInst:
 					enqueue(i.BuiltinID)
+					if i.BuiltinID == "strtotime" {
+						enqueue("__joss_strtotime")
+					} else if i.BuiltinID == "base64_decode" {
+						enqueue("__joss_base64url_decode_str")
+					} else if i.BuiltinID == "file_put_contents" {
+						enqueue("__joss_file_put_contents")
+					} else if i.BuiltinID == "unlink" {
+						enqueue("__joss_unlink")
+					} else if i.BuiltinID == "md5" {
+						enqueue("__joss_md5")
+					}
 				case *CallHostServiceInst:
 					enqueue(i.ClassName + "_" + i.MethodName)
 					enqueue("__joss_host_" + i.ClassName + "_" + i.MethodName)

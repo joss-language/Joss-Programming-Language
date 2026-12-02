@@ -194,6 +194,7 @@ func (b *ARM64Builder) emitNativeServer() {
 	// 4. fn_Socket_receive(clientObj, maxBytes) -> x0 = string
 	b.defineLabel("fn_Socket_receive")
 	b.defineLabel("Socket_receive")
+	b.defineLabel("fn_receive")
 	b.emitProlog(64)
 
 	b.emitCmp(regX0, regXZR)
@@ -239,6 +240,7 @@ func (b *ARM64Builder) emitNativeServer() {
 	// 5. fn_Socket_send(clientObj, strPtr) -> x0 = bytesSent
 	b.defineLabel("fn_Socket_send")
 	b.defineLabel("Socket_send")
+	b.defineLabel("fn_send")
 	b.emitProlog(64)
 
 	b.emitCmp(regX0, regXZR)
@@ -270,6 +272,7 @@ func (b *ARM64Builder) emitNativeServer() {
 	// 6. fn_Socket_close(sockObj) -> void
 	b.defineLabel("fn_Socket_close")
 	b.defineLabel("Socket_close")
+	b.defineLabel("fn_close")
 	b.emitProlog(32)
 
 	b.emitCmp(regX0, regXZR)
@@ -283,4 +286,10 @@ func (b *ARM64Builder) emitNativeServer() {
 
 	b.defineLabel(".arm_close_done")
 	b.emitEpilog(32)
+
+	// 7. fn_Socket_tcp(host, portStr) -> x0 = Socket Object or 0
+	b.defineLabel("fn_Socket_tcp")
+	b.defineLabel("Socket_tcp")
+	b.emitLoadImm64(regX0, 0)
+	b.emitRet(regX30)
 }

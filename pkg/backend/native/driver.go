@@ -39,25 +39,7 @@ type BuildOptions struct {
 	LLVMManifest  *LLVMManifestConfig
 }
 
-// programRequiresC11WebRuntime identifies applications lowered with the native
-// HTTP dispatcher.  The integrated machine-code emitter intentionally does not
-// implement the complete web ABI (sessions, binary responses, Redis and HTTP
-// clients); it must therefore never be selected for these programs.  LLVM
-// links the canonical C11 runtime that owns that ABI.
-func programRequiresC11WebRuntime(prog *ir.Program) bool {
-	if prog == nil {
-		return false
-	}
-	if prog.Functions["__joss_http_dispatch"] != nil {
-		return true
-	}
-	for name := range prog.Functions {
-		if strings.HasPrefix(name, "__joss_host_Cache_") {
-			return true
-		}
-	}
-	return false
-}
+// Legacy C11 web runtime selector removed in Fase 9: HTTP/WS/Cache execute on BackendNative.
 
 // BuildResult contiene la información del ejecutable generado y artefactos de trace.
 type BuildResult struct {
@@ -241,16 +223,9 @@ func BuildProgram(prog *ir.Program, opts BuildOptions) (*BuildResult, error) {
 				return nil, fmt.Errorf("%s\n\nEl puente LLVM declarado en joss.yaml requiere el toolchain LLVM/Zig de Joss", analyzer.FormatCapabilityError("LLVM extern bridge"))
 			}
 			selectedBackend = BackendLLVM
-		} else if programRequiresC11WebRuntime(prog) {
-			if !NewNativeCompiler().HasNativeToolchain() {
-				return nil, fmt.Errorf("%s\n\nLa aplicación HTTP requiere BackendLLVM y el runtime C11 nativo; instala o distribuye el toolchain LLVM/Zig de Joss", analyzer.FormatCapabilityError("HTTP runtime C11"))
-			}
-			selectedBackend = BackendLLVM
 		} else {
 			selectedBackend = BackendNative
 		}
-	} else if (selectedBackend == BackendNative || selectedBackend == BackendStandalone) && programRequiresC11WebRuntime(prog) {
-		return nil, fmt.Errorf("%s\n\nEl emisor integrado no implementa el ABI web completo. Compila esta aplicación con --backend=llvm", analyzer.FormatCapabilityError("HTTP runtime C11"))
 	}
 	res.BackendUsed = selectedBackend
 

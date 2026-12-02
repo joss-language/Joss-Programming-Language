@@ -552,7 +552,7 @@ private func __joss_base64url_val(int $ch) : int {
     return - 1
 }
 
-private func __joss_base64url_decode_str(string $s) : string {
+public func __joss_base64url_decode_str(string $s) : string {
     int $n = strlen($s)
     array<string> $parts = []
     int $buf = 0
@@ -760,4 +760,95 @@ public func __joss_builtin_totp_verify(mixed $secret, mixed $code, int $unixTime
         $step++
     }
     return false
+}
+
+private func __joss_md5_rol32(int $x, int $n) : int {
+    int $u = __joss_bit_and($x, 4294967295)
+    return __joss_bit_and(__joss_bit_or($u << $n, $u >> (32 - $n)), 4294967295)
+}
+
+public func __joss_md5(string $input) : string {
+    array<int> $bytes = []
+    int $origLen = strlen($input)
+    int $i = 0
+    while ($i < $origLen) {
+        $bytes [] = __joss_string_byte_at($input, $i)
+        $i++
+    }
+    $bytes [] = 128
+    while ((count($bytes) % 64) != 56) {
+        $bytes [] = 0
+    }
+    int $bitLen = $origLen * 8
+    int $k = 0
+    while ($k < 8) {
+        $bytes [] = __joss_bit_and($bitLen >> ($k * 8), 255)
+        $k++
+    }
+    array<int> $s = [7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21]
+    array<int> $K = [3614090360, 3905402710, 606105819, 3250441966, 4118548399, 1200080426, 2821735955, 4249261313, 1770035416, 2336552879, 4294925233, 2304563134, 1804603682, 4254626195, 2792965006, 1236535329, 4129170786, 3225465664, 643717713, 3921069994, 3593408605, 38016083, 3634488961, 3889429448, 568446438, 3275163606, 4107603335, 1163531501, 2850285829, 4243563512, 1735328473, 2368359562, 4294588738, 2272392833, 1839030562, 4259657740, 2763975236, 1272893353, 4139469664, 3200236656, 681279174, 3936430074, 3572445317, 76029189, 3654602809, 3873151461, 530742520, 3299628645, 4096336452, 1126891415, 2878612391, 4237533241, 1700485571, 2399980690, 4293915773, 2240044497, 1873313359, 4264355552, 2734768916, 1309151649, 4149444226, 3174756917, 718787259, 3951481745]
+    int $a0 = 1732584193
+    int $b0 = 4023233417
+    int $c0 = 2562383102
+    int $d0 = 271733878
+    int $chunk = 0
+    while ($chunk < count($bytes)) {
+        array<int> $M = []
+        int $j = 0
+        while ($j < 16) {
+            int $base = $chunk + ($j * 4)
+            int $w = __joss_bit_or(__joss_bit_or($bytes [$base], $bytes [$base + 1] << 8), __joss_bit_or($bytes [$base + 2] << 16, $bytes [$base + 3] << 24))
+            $M [] = $w
+            $j++
+        }
+        int $A = $a0
+        int $B = $b0
+        int $C = $c0
+        int $D = $d0
+        int $r = 0
+        while ($r < 64) {
+            int $F = 0
+            int $g = 0
+            ($r < 16) ? {
+                $F = __joss_bit_or(__joss_bit_and($B, $C), __joss_bit_and(__joss_bit_xor($B, 4294967295), $D))
+                $g = $r
+            } : {
+                ($r < 32) ? {
+                    $F = __joss_bit_or(__joss_bit_and($D, $B), __joss_bit_and(__joss_bit_xor($D, 4294967295), $C))
+                    $g = ((5 * $r) + 1) % 16
+                } : {
+                    ($r < 48) ? {
+                        $F = __joss_bit_xor(__joss_bit_xor($B, $C), $D)
+                        $g = ((3 * $r) + 5) % 16
+                    } : {
+                        $F = __joss_bit_xor($C, __joss_bit_or($B, __joss_bit_xor($D, 4294967295)))
+                        $g = (7 * $r) % 16
+                    }
+                }
+            }
+            int $sum = __joss_bit_and($F + $A + $K [$r] + $M [$g], 4294967295)
+            $A = $D
+            $D = $C
+            $C = $B
+            $B = __joss_bit_and($B + __joss_md5_rol32($sum, $s [$r]), 4294967295)
+            $r++
+        }
+        $a0 = __joss_bit_and($a0 + $A, 4294967295)
+        $b0 = __joss_bit_and($b0 + $B, 4294967295)
+        $c0 = __joss_bit_and($c0 + $C, 4294967295)
+        $d0 = __joss_bit_and($d0 + $D, 4294967295)
+        $chunk = $chunk + 64
+    }
+    array<int> $outWords = [$a0, $b0, $c0, $d0]
+    string $hexChars = "0123456789abcdef"
+    string $hex = ""
+    foreach ($outWords as $w) {
+        int $bIdx = 0
+        while ($bIdx < 4) {
+            int $byteVal = __joss_bit_and($w >> ($bIdx * 8), 255)
+            $hex = $hex . substr($hexChars, $byteVal >> 4, 1) . substr($hexChars, __joss_bit_and($byteVal, 15), 1)
+            $bIdx++
+        }
+    }
+    return $hex
 }

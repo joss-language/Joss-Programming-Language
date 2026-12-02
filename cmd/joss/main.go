@@ -675,16 +675,8 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 		ensureNativeToolchainReady()
 	}
 	if err := native.ValidateAOTCapabilitiesForBackend(irProg, target, bKind); err != nil {
-		if bKind == native.BackendAuto && ensureNativeToolchainReady() {
-			if llvmErr := native.ValidateAOTCapabilitiesForBackend(irProg, target, native.BackendLLVM); llvmErr == nil {
-				bKind = native.BackendLLVM
-				err = nil
-			}
-		}
-		if err != nil {
-			fmt.Printf("Error de capacidades AOT: %v\n", err)
-			return "", fmt.Errorf("capacidades AOT no disponibles: %w", err)
-		}
+		fmt.Printf("Error de capacidades AOT: %v\n", err)
+		return "", fmt.Errorf("capacidades AOT no disponibles: %w", err)
 	}
 	if _, err := os.Stat("assets/css"); err == nil {
 		core.CompileStyles()

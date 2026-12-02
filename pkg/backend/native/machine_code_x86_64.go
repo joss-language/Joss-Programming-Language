@@ -258,7 +258,7 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 	b.emitToStringStub()
 	b.emitF64ToStringStub()
 	if b.usesExtendedStdlib {
-		if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen") {
+		if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen", "fn_Socket_tcp", "Socket_tcp") {
 			b.emitNativeServer()
 		}
 		if b.hasRelocTarget("fn___joss_storage_get", "fn___joss_storage_put", "fn___joss_storage_delete") {
@@ -401,7 +401,7 @@ func isSupportedHostService(target Target, className, methodName string) bool {
 		return false
 	}
 	switch methodName {
-	case "listen", "accept", "receive", "send", "close":
+	case "tcp", "listen", "accept", "receive", "send", "close":
 	default:
 		return false
 	}
@@ -1064,6 +1064,29 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBytes(0x31, 0xC0, 0xC3) // xor eax, eax; ret
 	b.defineLabel(".strcmp_diff")
 	b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3) // mov eax, 1; ret
+
+	// __joss_memeq(rcx = a, rdx = b, r8 = len) -> rax = 1 if equal, 0 if different
+	b.defineLabel("__joss_memeq")
+	if b.target.OS != "windows" {
+		b.emitBytes(0x49, 0x89, 0xD0) // mov r8, rdx (arg3)
+		b.emitBytes(0x48, 0x89, 0xF2) // mov rdx, rsi (arg2)
+		b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi (arg1)
+	}
+	b.defineLabel(".memeq_loop")
+	b.emitBytes(0x4D, 0x85, 0xC0) // test r8, r8
+	b.emitJeLabel(".memeq_eq")
+	b.emitBytes(0x8A, 0x01)       // mov al, [rcx]
+	b.emitBytes(0x44, 0x8A, 0x0A) // mov r9b, [rdx]
+	b.emitBytes(0x44, 0x38, 0xC8) // cmp al, r9b
+	b.emitJneLabel(".memeq_ne")
+	b.emitBytes(0x48, 0xFF, 0xC1) // inc rcx
+	b.emitBytes(0x48, 0xFF, 0xC2) // inc rdx
+	b.emitBytes(0x49, 0xFF, 0xC8) // dec r8
+	b.emitJmpLabel(".memeq_loop")
+	b.defineLabel(".memeq_eq")
+	b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3) // mov eax, 1; ret
+	b.defineLabel(".memeq_ne")
+	b.emitBytes(0x31, 0xC0, 0xC3) // xor eax, eax; ret
 
 	// joss_str_concat(rcx = a, rdx = b) -> rax = newStr
 	b.defineLabel("joss_str_concat")
@@ -3099,6 +3122,139 @@ func (b *MachineCodeBuilder) emitNativeBinaryLength() {
 
 // emitNativeTime emits the small target clock primitive used by time().
 func (b *MachineCodeBuilder) emitNativeTime() {
+	// fn_rand(min, max) -> rax in [min, max]
+	b.defineLabel("fn_rand")
+	if b.target.OS != "windows" {
+		b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi
+		b.emitBytes(0x48, 0x89, 0xF2) // mov rdx, rsi
+	}
+	b.emitBytes(0x49, 0x89, 0xC8) // mov r8, rcx (min)
+	b.emitBytes(0x49, 0x89, 0xD1) // mov r9, rdx (max)
+	b.emitBytes(0x4D, 0x39, 0xC1) // cmp r9, r8
+	b.emitJgeLabel(".rand_range_ok")
+	b.emitBytes(0x49, 0xC7, 0xC0, 0x00, 0x00, 0x00, 0x00) // mov r8, 0
+	b.emitBytes(0x49, 0xC7, 0xC1, 0xFF, 0xFF, 0xFF, 0x7F) // mov r9, 0x7FFFFFFF
+	b.defineLabel(".rand_range_ok")
+	b.emitBytes(0x4D, 0x29, 0xC1) // sub r9, r8
+	b.emitBytes(0x49, 0xFF, 0xC1) // inc r9 (span = max - min + 1)
+	b.emitBytes(0x0F, 0x31)       // rdtsc (eax = low, edx = high)
+	b.emitBytes(0x48, 0xC1, 0xE2, 0x20)
+	b.emitBytes(0x48, 0x09, 0xD0) // or rax, rdx
+	b.emitBytes(0x48, 0xB9)       // mov rcx, 6364136223846793005
+	b.emitU64(6364136223846793005)
+	b.emitBytes(0x48, 0x0F, 0xAF, 0xC1) // imul rax, rcx
+	b.emitBytes(0x48, 0xC1, 0xE8, 0x10) // shr rax, 16
+	b.emitBytes(0x31, 0xD2)             // xor edx, edx
+	b.emitBytes(0x49, 0xF7, 0xF1)       // div r9 (rdx = rax % span)
+	b.emitBytes(0x4A, 0x8D, 0x04, 0x02) // lea rax, [rdx + r8]
+	b.emitBytes(0xC3)                   // ret
+
+	// fn_sleep(seconds) -> 0
+	if b.hasRelocTarget("fn_sleep") {
+		b.defineLabel("fn_sleep")
+		if b.target.OS == "windows" {
+			b.emitBytes(0x48, 0x83, 0xEC, 0x28)                   // sub rsp, 40
+			b.emitBytes(0x48, 0x69, 0xC9, 0xE8, 0x03, 0x00, 0x00) // imul rcx, rcx, 1000
+			key := b.registerDynamicImport("KERNEL32.dll", "Sleep")
+			b.emitBytes(0xFF, 0x15)
+			patchOff := b.text.Len()
+			b.emitU32(0)
+			b.relocs = append(b.relocs, machineReloc{kind: relocDynamicIAT, patchOffset: patchOff, dynamicIATKey: key})
+			b.emitBytes(0x31, 0xC0)             // xor eax, eax
+			b.emitBytes(0x48, 0x83, 0xC4, 0x28) // add rsp, 40
+			b.emitBytes(0xC3)
+		} else {
+			b.emitBytes(0x31, 0xC0, 0xC3)
+		}
+	}
+
+	// fn_usleep(micros) -> 0
+	if b.hasRelocTarget("fn_usleep") {
+		b.defineLabel("fn_usleep")
+		if b.target.OS == "windows" {
+			b.emitBytes(0x48, 0x83, 0xEC, 0x28)       // sub rsp, 40
+			b.emitBytes(0x48, 0x89, 0xC8)             // mov rax, rcx
+			b.emitBytes(0x31, 0xD2)                   // xor edx, edx
+			b.emitBytes(0xB9, 0xE8, 0x03, 0x00, 0x00) // mov ecx, 1000
+			b.emitBytes(0x48, 0xF7, 0xF1)             // div rcx
+			b.emitBytes(0x48, 0x89, 0xC1)             // mov rcx, rax
+			key := b.registerDynamicImport("KERNEL32.dll", "Sleep")
+			b.emitBytes(0xFF, 0x15)
+			patchOff := b.text.Len()
+			b.emitU32(0)
+			b.relocs = append(b.relocs, machineReloc{kind: relocDynamicIAT, patchOffset: patchOff, dynamicIATKey: key})
+			b.emitBytes(0x31, 0xC0)             // xor eax, eax
+			b.emitBytes(0x48, 0x83, 0xC4, 0x28) // add rsp, 40
+			b.emitBytes(0xC3)
+		} else {
+			// Linux/Darwin: return 0 (or nanosleep)
+			b.emitBytes(0x31, 0xC0, 0xC3)
+		}
+	}
+
+	// fn_ceil / fn_floor / fn_round (rcx/rdi = f64 bits -> rax = f64 bits)
+	for _, m := range []struct {
+		lbl  string
+		mode byte
+	}{
+		{"fn_round", 0x00},
+		{"fn_floor", 0x01},
+		{"fn_ceil", 0x02},
+	} {
+		if b.hasRelocTarget(m.lbl) {
+			b.defineLabel(m.lbl)
+			if b.target.OS != "windows" {
+				b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi
+			}
+			b.emitBytes(0x66, 0x48, 0x0F, 0x6E, 0xC1)         // movq xmm0, rcx
+			b.emitBytes(0x66, 0x0F, 0x3A, 0x0B, 0xC0, m.mode) // roundsd xmm0, xmm0, mode
+			b.emitBytes(0x66, 0x48, 0x0F, 0x7E, 0xC0)         // movq rax, xmm0
+			b.emitBytes(0xC3)
+		}
+	}
+
+	// fn_chr(code) -> rax = 1-byte null-terminated string
+	if b.hasRelocTarget("fn_chr") {
+		b.defineLabel("fn_chr")
+		b.emitBytes(0x53, 0x48, 0x83, 0xEC, 0x20) // push rbx; sub rsp, 32
+		if b.target.OS != "windows" {
+			b.emitBytes(0x48, 0x89, 0xFB) // mov rbx, rdi
+			b.emitBytes(0xBF, 0x02, 0x00, 0x00, 0x00)
+		} else {
+			b.emitBytes(0x48, 0x89, 0xCB) // mov rbx, rcx
+			b.emitBytes(0xB9, 0x02, 0x00, 0x00, 0x00)
+		}
+		b.emitCallLabel("__joss_os_alloc")
+		b.emitBytes(0x88, 0x18)             // mov [rax], bl
+		b.emitBytes(0xC6, 0x40, 0x01, 0x00) // mov byte ptr [rax+1], 0
+		b.emitBytes(0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3)
+	}
+
+	// fn_mkdir(path, mode) -> 1/0
+	if b.hasRelocTarget("fn_mkdir") {
+		b.defineLabel("fn_mkdir")
+		if b.target.OS == "windows" {
+			b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
+			b.emitBytes(0x31, 0xD2)             // xor edx, edx
+			key := b.registerDynamicImport("KERNEL32.dll", "CreateDirectoryA")
+			b.emitBytes(0xFF, 0x15)
+			patchOff := b.text.Len()
+			b.emitU32(0)
+			b.relocs = append(b.relocs, machineReloc{kind: relocDynamicIAT, patchOffset: patchOff, dynamicIATKey: key})
+			b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0xC3)
+		} else {
+			b.emitBytes(0xBE, 0xED, 0x01, 0x00, 0x00) // mov esi, 0755
+			if b.target.OS == "darwin" {
+				b.emitBytes(0xB8, 0x88, 0x00, 0x00, 0x02, 0x0F, 0x05)
+			} else {
+				b.emitBytes(0xB8, 0x53, 0x00, 0x00, 0x00, 0x0F, 0x05)
+			}
+			b.emitBytes(0x48, 0x85, 0xC0)
+			b.emitBytes(0x0F, 0x94, 0xC0)
+			b.emitBytes(0x48, 0x0F, 0xB6, 0xC0, 0xC3)
+		}
+	}
+
 	b.defineLabel("fn_time")
 	if b.target.OS == "linux" || b.target.OS == "android" {
 		b.asmListing.WriteString("; time(): CLOCK_REALTIME via clock_gettime syscall\n")
@@ -4038,6 +4194,16 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			fnLabel = "fn___joss_host_JSON_decode"
 		} else if i.BuiltinID == "json_encode" && hasProgramFunction(b.prog, "__joss_host_JSON_encode") {
 			fnLabel = "fn___joss_host_JSON_encode"
+		} else if i.BuiltinID == "strtotime" && hasProgramFunction(b.prog, "__joss_strtotime") {
+			fnLabel = "fn___joss_strtotime"
+		} else if i.BuiltinID == "base64_decode" && hasProgramFunction(b.prog, "__joss_base64url_decode_str") {
+			fnLabel = "fn___joss_base64url_decode_str"
+		} else if i.BuiltinID == "file_put_contents" && hasProgramFunction(b.prog, "__joss_file_put_contents") {
+			fnLabel = "fn___joss_file_put_contents"
+		} else if i.BuiltinID == "unlink" && hasProgramFunction(b.prog, "__joss_unlink") {
+			fnLabel = "fn___joss_unlink"
+		} else if i.BuiltinID == "md5" && hasProgramFunction(b.prog, "__joss_md5") {
+			fnLabel = "fn___joss_md5"
 		}
 		if i.BuiltinID == "is_not_null" || i.BuiltinID == "joss_is_not_null" {
 			fnLabel = "joss_is_not_null"
@@ -4171,11 +4337,25 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			return nil
 		}
 		fnLabel := "fn_" + i.Callee
-		if strings.HasPrefix(i.Callee, "__joss_rt_") || strings.HasPrefix(i.Callee, "joss_") {
+		if strings.HasPrefix(i.Callee, "fn_") {
+			fnLabel = i.Callee
+		} else if b.prog.Functions[i.Callee] != nil {
+			fnLabel = "fn_" + i.Callee
+		} else if strings.HasPrefix(i.Callee, "__joss_rt_") || strings.HasPrefix(i.Callee, "joss_") {
 			fnLabel = i.Callee
 		}
 		if i.Callee == "is_not_null" || i.Callee == "joss_is_not_null" {
 			fnLabel = "joss_is_not_null"
+		} else if i.Callee == "strtotime" && hasProgramFunction(b.prog, "__joss_strtotime") {
+			fnLabel = "fn___joss_strtotime"
+		} else if i.Callee == "base64_decode" && hasProgramFunction(b.prog, "__joss_base64url_decode_str") {
+			fnLabel = "fn___joss_base64url_decode_str"
+		} else if i.Callee == "file_put_contents" && hasProgramFunction(b.prog, "__joss_file_put_contents") {
+			fnLabel = "fn___joss_file_put_contents"
+		} else if i.Callee == "unlink" && hasProgramFunction(b.prog, "__joss_unlink") {
+			fnLabel = "fn___joss_unlink"
+		} else if i.Callee == "md5" && hasProgramFunction(b.prog, "__joss_md5") {
+			fnLabel = "fn___joss_md5"
 		} else if i.Callee == "to_string" || i.Callee == "strval" {
 			if len(i.Args) == 1 && i.Args[0].Type().Kind == ir.TypeKindBool {
 				fnLabel = "joss_bool_to_str"
@@ -4223,6 +4403,27 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		}
 
 	case *ir.CallRuntimeInst:
+		if i.Func == "joss_register_plugin_dispatcher" {
+			return nil
+		}
+		if strings.Contains(i.Func, "__joss_http_dispatch") {
+			if b.prog.Functions["__joss_http_dispatch"] != nil {
+				b.emitCallWithArgs(layout, "fn___joss_http_dispatch", i.Args)
+			} else {
+				b.emitLeaRAXString("")
+			}
+			if i.Dest != nil {
+				b.emitStoreTempFromRAX(layout, i.Dest)
+			}
+			return nil
+		}
+		if i.Func == "joss_ws_wrap" && len(i.Args) >= 1 {
+			b.emitLoadValToRAX(layout, i.Args[0])
+			if i.Dest != nil {
+				b.emitStoreTempFromRAX(layout, i.Dest)
+			}
+			return nil
+		}
 		if i.Func == "is_not_null" || i.Func == "joss_is_not_null" {
 			b.emitCallWithArgs(layout, "joss_is_not_null", i.Args)
 		} else if i.Func == "to_string" || i.Func == "strval" {
@@ -4235,7 +4436,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			} else {
 				b.emitCallWithArgs(layout, "joss_to_string", i.Args)
 			}
-		} else if isNativeBuiltinHelper(i.Func) || isSupportedRuntimeCallee(i.Func) {
+		} else if b.prog.Functions[i.Func] != nil || isNativeBuiltinHelper(i.Func) || isSupportedRuntimeCallee(i.Func) {
 			b.emitCallWithArgs(layout, "fn_"+i.Func, i.Args)
 			if i.Dest != nil {
 				b.emitStoreTempFromRAX(layout, i.Dest)
@@ -4581,6 +4782,94 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	// joss_memory_size_of_raw(val) -> 8
 	b.defineLabel("joss_memory_size_of_raw")
 	b.emitBytes(0xB8, 0x08, 0x00, 0x00, 0x00, 0xC3)
+
+	// joss_csprng_bytes(output, length) -> 0 on success
+	b.defineLabel("joss_csprng_bytes")
+	if b.target.OS == "windows" {
+		b.emitBytes(0x48, 0x83, 0xEC, 0x28)             // sub rsp, 40
+		b.emitBytes(0x49, 0x89, 0xD0)                   // mov r8, rdx (cbBuffer = length)
+		b.emitBytes(0x48, 0x89, 0xCA)                   // mov rdx, rcx (pbBuffer = output)
+		b.emitBytes(0x31, 0xC9)                         // xor ecx, ecx (hAlgorithm = NULL)
+		b.emitBytes(0x41, 0xB9, 0x02, 0x00, 0x00, 0x00) // mov r9d, 2 (BCRYPT_USE_SYSTEM_PREFERRED_RNG)
+		key := b.registerDynamicImport("bcrypt.dll", "BCryptGenRandom")
+		b.emitBytes(0xFF, 0x15)
+		patchOff := b.text.Len()
+		b.emitU32(0)
+		b.relocs = append(b.relocs, machineReloc{kind: relocDynamicIAT, patchOffset: patchOff, dynamicIATKey: key})
+		b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0xC3)
+	} else if b.target.OS == "linux" || b.target.OS == "android" {
+		// sys_getrandom(rdi = buf, rsi = buflen, rdx = flags=0) = 318
+		b.emitBytes(0x31, 0xD2)                               // xor edx, edx
+		b.emitBytes(0xB8, 0x3E, 0x01, 0x00, 0x00, 0x0F, 0x05) // mov eax, 318; syscall
+		b.emitBytes(0x31, 0xC0, 0xC3)
+	} else {
+		b.emitBytes(0x31, 0xC0, 0xC3)
+	}
+
+	// joss_bcrypt_verify_raw(hash, password) -> 0
+	b.defineLabel("joss_bcrypt_verify_raw")
+	b.emitBytes(0x31, 0xC0, 0xC3)
+
+	// fn_Mutex_new() -> rax = 8-byte zeroed mutex handle
+	b.defineLabel("fn_Mutex_new")
+	b.emitBytes(0x48, 0x83, 0xEC, 0x28)       // sub rsp, 40
+	b.emitBytes(0xB9, 0x08, 0x00, 0x00, 0x00) // mov ecx, 8
+	if b.target.OS != "windows" {
+		b.emitBytes(0xBF, 0x08, 0x00, 0x00, 0x00) // mov edi, 8
+	}
+	b.emitCallLabel("__joss_os_alloc")
+	b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0xC3) // add rsp, 40; ret
+
+	// fn_Mutex_lock(ptr)
+	b.defineLabel("fn_Mutex_lock")
+	if b.target.OS != "windows" {
+		b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi
+	}
+	b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
+	lockDoneLbl := fmt.Sprintf("mutex_lock_done_%p", b)
+	b.emitJeLabel(lockDoneLbl)
+	lockSpinLbl := fmt.Sprintf("mutex_lock_spin_%p", b)
+	b.defineLabel(lockSpinLbl)
+	b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x00) // mov eax, 1
+	b.emitBytes(0x87, 0x01)                   // xchg [rcx], eax
+	b.emitBytes(0x85, 0xC0)                   // test eax, eax
+	b.emitJneLabel(lockSpinLbl)
+	b.defineLabel(lockDoneLbl)
+	b.emitBytes(0xC3)
+
+	// fn_Mutex_unlock(ptr)
+	b.defineLabel("fn_Mutex_unlock")
+	if b.target.OS != "windows" {
+		b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi
+	}
+	b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
+	unlockDoneLbl := fmt.Sprintf("mutex_unlock_done_%p", b)
+	b.emitJeLabel(unlockDoneLbl)
+	b.emitBytes(0xC7, 0x01, 0x00, 0x00, 0x00, 0x00) // mov dword ptr [rcx], 0
+	b.defineLabel(unlockDoneLbl)
+	b.emitBytes(0xC3)
+
+	// joss_bytes_new(dataPtr, len) -> rax = 24-byte buffer header [dataPtr, len, cap]
+	if b.hasRelocTarget("joss_bytes_new") {
+		b.defineLabel("joss_bytes_new")
+		b.emitBytes(0x53, 0x41, 0x54, 0x48, 0x83, 0xEC, 0x28) // push rbx; push r12; sub rsp, 40
+		if b.target.OS != "windows" {
+			b.emitBytes(0x48, 0x89, 0xFB) // mov rbx, rdi (dataPtr)
+			b.emitBytes(0x49, 0x89, 0xF4) // mov r12, rsi (len)
+		} else {
+			b.emitBytes(0x48, 0x89, 0xCB) // mov rbx, rcx (dataPtr)
+			b.emitBytes(0x49, 0x89, 0xD4) // mov r12, rdx (len)
+		}
+		b.emitBytes(0x48, 0xC7, 0xC1, 24, 0, 0, 0) // mov rcx, 24
+		if b.target.OS != "windows" {
+			b.emitBytes(0x48, 0xC7, 0xC7, 24, 0, 0, 0)
+		}
+		b.emitCallLabel("__joss_os_alloc")
+		b.emitBytes(0x48, 0x89, 0x18)       // [rax] = dataPtr
+		b.emitBytes(0x4C, 0x89, 0x60, 0x08) // [rax+8] = len
+		b.emitBytes(0x4C, 0x89, 0x60, 0x10) // [rax+16] = cap (len)
+		b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x41, 0x5C, 0x5B, 0xC3)
+	}
 }
 
 func (b *MachineCodeBuilder) emitExternCall(layout *fnFrameLayout, i *ir.ExternCallInst) {

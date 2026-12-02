@@ -427,6 +427,30 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 				switch i := inst.(type) {
 				case *CallInst:
 					enqueue(i.Callee)
+					if strings.HasPrefix(i.Callee, "fn_") {
+						enqueue(strings.TrimPrefix(i.Callee, "fn_"))
+					}
+					if i.Callee == "strtotime" {
+						enqueue("__joss_strtotime")
+					} else if i.Callee == "base64_decode" {
+						enqueue("__joss_base64url_decode_str")
+					} else if i.Callee == "json_decode" {
+						enqueue("__joss_host_JSON_decode")
+					} else if i.Callee == "file_put_contents" {
+						enqueue("__joss_file_put_contents")
+					} else if i.Callee == "unlink" {
+						enqueue("__joss_unlink")
+					} else if i.Callee == "md5" {
+						enqueue("__joss_md5")
+					} else if i.Callee == "whereLike" {
+						enqueue("whereLike")
+					} else if i.Callee == "orWhereLike" {
+						enqueue("orWhereLike")
+					} else if i.Callee == "orderByDesc" {
+						enqueue("orderByDesc")
+					} else if i.Callee == "paginate" {
+						enqueue("paginate")
+					}
 					if isPluginDispatchCallee(i.Callee) {
 						hasPluginUsage = true
 					}
@@ -437,6 +461,19 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 					}
 				case *CallBuiltinInst:
 					enqueue(i.BuiltinID)
+					if i.BuiltinID == "strtotime" {
+						enqueue("__joss_strtotime")
+					} else if i.BuiltinID == "base64_decode" {
+						enqueue("__joss_base64url_decode_str")
+					} else if i.BuiltinID == "json_decode" {
+						enqueue("__joss_host_JSON_decode")
+					} else if i.BuiltinID == "file_put_contents" {
+						enqueue("__joss_file_put_contents")
+					} else if i.BuiltinID == "unlink" {
+						enqueue("__joss_unlink")
+					} else if i.BuiltinID == "md5" {
+						enqueue("__joss_md5")
+					}
 					for _, arg := range i.Args {
 						if fp, ok := arg.(*ConstFnPtr); ok {
 							enqueue(fp.FnName)

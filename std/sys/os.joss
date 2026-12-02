@@ -14,6 +14,7 @@ public func ftell(int $stream): int
 public func fflush(int $stream): int
 public func fclose(int $stream): int
 public func system(string $cmd): int
+public func remove(string $path): int
 }
 
 public class JossOS {
@@ -115,6 +116,14 @@ public class JossOS {
         int $res = - 1
         unsafe {
             $res = system($cmd)
+        }
+        return $res
+    }
+
+    public static func removeRaw(string $path): int {
+        int $res = - 1
+        unsafe {
+            $res = remove($path)
         }
         return $res
     }

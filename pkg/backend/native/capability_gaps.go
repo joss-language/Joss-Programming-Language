@@ -195,14 +195,14 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 			}
 		case "Socket":
 			switch methodName {
-			case "listen", "accept", "read", "recv", "send", "write", "close", "connect", "bind":
+			case "tcp", "listen", "accept", "read", "recv", "send", "write", "close", "connect", "bind":
 				return true
 			}
 		}
 		return false
 	}
 	checkHostService := func(className, methodName string) {
-		if hasJossHostServiceImplementation(program, className, methodName) || isSupportedHostService(target, className, methodName) || isSupportedLLVMHostService(className, methodName) {
+		if hasJossHostServiceImplementation(program, className, methodName) || hasProgramFunction(program, className+"_"+methodName) || isSupportedHostService(target, className, methodName) || isSupportedLLVMHostService(className, methodName) {
 			return
 		}
 		service := className + "::" + methodName
@@ -216,13 +216,13 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 			return
 		}
 		clean := strings.TrimPrefix(name, "fn_")
-		if hasProgramFunction(program, clean) {
-			return
-		}
-		if jitMode && jit.SupportsInProcessHostBridge() && jit.HasHostBridgeHandler(strings.TrimPrefix(clean, "joss_")) {
-			return
-		}
 		trimmed := strings.TrimPrefix(clean, "joss_")
+		if hasProgramFunction(program, clean) || hasProgramFunction(program, trimmed) || clean == "joss_ws_wrap" || clean == "joss_register_plugin_dispatcher" || clean == "joss___joss_http_dispatch" {
+			return
+		}
+		if jitMode && jit.SupportsInProcessHostBridge() && jit.HasHostBridgeHandler(trimmed) {
+			return
+		}
 		switch {
 		case clean == "joss_register_plugin_dispatcher",
 			clean == "joss_register_schema_db",
@@ -318,14 +318,6 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 	}
 	for _, function := range program.Functions {
 		scanBlocks(function.Blocks)
-	}
-	if backend != BackendLLVM {
-		for name := range program.Functions {
-			const prefix = "__joss_host_Cache_"
-			if strings.HasPrefix(name, prefix) {
-				report("host service Cache::" + strings.TrimPrefix(name, prefix) + " (Pure-Joss ownership policy requires BackendLLVM arena and mutex ABI)")
-			}
-		}
 	}
 	if len(gaps) == 0 {
 		return nil

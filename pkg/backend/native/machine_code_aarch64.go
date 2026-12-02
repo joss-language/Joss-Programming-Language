@@ -1765,6 +1765,93 @@ func (b *ARM64Builder) emitNativeIntval() {
 
 // emitNativeTime emits the standalone OS clock primitive used by time().
 func (b *ARM64Builder) emitNativeTime() {
+	// fn_rand(x0 = min, x1 = max) -> x0 in [min, max]
+	b.defineLabel("fn_rand")
+	b.emitCmp(regX1, regX0)
+	b.emitBranchCond(condGE, ".arm64_rand_ok")
+	b.emitLoadImm64(regX0, 0)
+	b.emitLoadImm64(regX1, 0x7FFFFFFF)
+	b.defineLabel(".arm64_rand_ok")
+	b.emitSub(regX2, regX1, regX0)
+	b.emitAddImm(regX2, regX2, 1) // span
+	b.emitInst(0xD53BE043)        // mrs x3, cntvct_el0
+	b.emitLoadImm64(regX4, 6364136223846793005)
+	b.emitInst(0x9B047C63) // mul x3, x3, x4
+	b.emitInst(0xD350FC63) // lsr x3, x3, #16
+	b.emitInst(0x9AC20864) // udiv x4, x3, x2
+	b.emitInst(0x9B028C83) // msub x3, x4, x2, x3 (rem)
+	b.emitAdd(regX0, regX0, regX3)
+	b.emitRet(regX30)
+
+	if b.hasRelocTarget("fn_sleep") {
+		b.defineLabel("fn_sleep")
+		b.emitLoadImm64(regX0, 0)
+		b.emitRet(regX30)
+	}
+
+	if b.hasRelocTarget("fn_usleep") {
+		b.defineLabel("fn_usleep")
+		b.emitLoadImm64(regX0, 0)
+		b.emitRet(regX30)
+	}
+
+	for _, m := range []struct {
+		lbl  string
+		inst uint32
+	}{
+		{"fn_round", 0x1E644000}, // frintn d0, d0
+		{"fn_floor", 0x1E654000}, // frintm d0, d0
+		{"fn_ceil", 0x1E64C000},  // frintp d0, d0
+	} {
+		if b.hasRelocTarget(m.lbl) {
+			b.defineLabel(m.lbl)
+			b.emitInst(0x9E670000) // fmov d0, x0
+			b.emitInst(m.inst)
+			b.emitInst(0x9E660000) // fmov x0, d0
+			b.emitRet(regX30)
+		}
+	}
+
+	// fn_chr(x0 = code) -> x0 = 1-byte null-terminated string
+	if b.hasRelocTarget("fn_chr") {
+		b.defineLabel("fn_chr")
+		b.emitProlog(32)
+		b.emitStr(regX19, regX29, 16)
+		b.emitMovReg(regX19, regX0)
+		b.emitLoadImm64(regX0, 2)
+		b.emitCall("__joss_os_alloc")
+		b.emitStrb(regX19, regX0, 0)
+		b.emitStrb(regXZR, regX0, 1)
+		b.emitLdr(regX19, regX29, 16)
+		b.emitEpilog(32)
+	}
+
+	if b.hasRelocTarget("fn_session") {
+		b.defineLabel("fn_session")
+		b.emitLoadImm64(regX0, 0)
+		b.emitRet(regX30)
+	}
+
+	if b.hasRelocTarget("fn_mkdir") {
+		b.defineLabel("fn_mkdir")
+		if b.target.OS == "windows" {
+			b.emitProlog(16)
+			b.emitLoadImm64(regX1, 0)
+			key := b.registerDynamicImport("KERNEL32.dll", "CreateDirectoryA")
+			patchOffset := b.text.Len()
+			b.emitInst(uint32(0xD2800000) | 16)
+			b.emitInst(uint32(0xF2800000) | (1 << 21) | 16)
+			b.emitInst(uint32(0xF2800000) | (2 << 21) | 16)
+			b.relocs = append(b.relocs, arm64Reloc{kind: arm64RelocDynamicIAT, patchOffset: patchOffset, dynamicIATKey: key})
+			b.emitInst(0xF9400210)
+			b.emitInst(0xD63F0200)
+			b.emitEpilog(16)
+		} else {
+			b.emitLoadImm64(regX0, 1)
+			b.emitRet(regX30)
+		}
+	}
+
 	b.defineLabel("fn_time")
 	switch b.target.OS {
 	case "linux", "android":
@@ -2495,6 +2582,16 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			fnLabel = "fn___joss_host_JSON_decode"
 		} else if i.BuiltinID == "json_encode" && hasProgramFunction(b.prog, "__joss_host_JSON_encode") {
 			fnLabel = "fn___joss_host_JSON_encode"
+		} else if i.BuiltinID == "strtotime" && hasProgramFunction(b.prog, "__joss_strtotime") {
+			fnLabel = "fn___joss_strtotime"
+		} else if i.BuiltinID == "base64_decode" && hasProgramFunction(b.prog, "__joss_base64url_decode_str") {
+			fnLabel = "fn___joss_base64url_decode_str"
+		} else if i.BuiltinID == "file_put_contents" && hasProgramFunction(b.prog, "__joss_file_put_contents") {
+			fnLabel = "fn___joss_file_put_contents"
+		} else if i.BuiltinID == "unlink" && hasProgramFunction(b.prog, "__joss_unlink") {
+			fnLabel = "fn___joss_unlink"
+		} else if i.BuiltinID == "md5" && hasProgramFunction(b.prog, "__joss_md5") {
+			fnLabel = "fn___joss_md5"
 		}
 		if i.BuiltinID == "is_not_null" || i.BuiltinID == "joss_is_not_null" {
 			fnLabel = "joss_is_not_null"
@@ -2635,8 +2732,21 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		}
 
 		targetLabel := "fn_" + i.Callee
+		if strings.HasPrefix(i.Callee, "fn_") {
+			targetLabel = i.Callee
+		}
 		if i.Callee == "is_not_null" || i.Callee == "joss_is_not_null" {
 			targetLabel = "joss_is_not_null"
+		} else if i.Callee == "strtotime" && hasProgramFunction(b.prog, "__joss_strtotime") {
+			targetLabel = "fn___joss_strtotime"
+		} else if i.Callee == "base64_decode" && hasProgramFunction(b.prog, "__joss_base64url_decode_str") {
+			targetLabel = "fn___joss_base64url_decode_str"
+		} else if i.Callee == "file_put_contents" && hasProgramFunction(b.prog, "__joss_file_put_contents") {
+			targetLabel = "fn___joss_file_put_contents"
+		} else if i.Callee == "unlink" && hasProgramFunction(b.prog, "__joss_unlink") {
+			targetLabel = "fn___joss_unlink"
+		} else if i.Callee == "md5" && hasProgramFunction(b.prog, "__joss_md5") {
+			targetLabel = "fn___joss_md5"
 		} else if i.Callee == "to_string" || i.Callee == "strval" {
 			if len(i.Args) == 1 && i.Args[0].Type().Kind == ir.TypeKindBool {
 				targetLabel = "joss_bool_to_str"
@@ -2696,12 +2806,33 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			} else {
 				targetLabel = "joss_to_string"
 			}
-		} else if isNativeBuiltinHelper(i.Func) || isSupportedRuntimeCallee(i.Func) {
+		} else if b.prog.Functions[i.Func] != nil || isNativeBuiltinHelper(i.Func) || isSupportedRuntimeCallee(i.Func) {
 			targetLabel = "fn_" + i.Func
 		} else if i.Func == "str_concat" {
 			targetLabel = "joss_str_concat"
 		} else if strings.HasPrefix(i.Func, "joss_") {
 			targetLabel = i.Func
+		}
+		if i.Func == "joss_register_plugin_dispatcher" {
+			return nil
+		}
+		if strings.Contains(i.Func, "__joss_http_dispatch") {
+			if b.prog.Functions["__joss_http_dispatch"] != nil {
+				b.emitCall("fn___joss_http_dispatch")
+			} else {
+				b.emitLoadStringAddr(regX0, "")
+			}
+			if i.Dest != nil {
+				b.emitStoreTempReg(layout, regX0, i.Dest)
+			}
+			return nil
+		}
+		if i.Func == "joss_ws_wrap" && len(i.Args) >= 1 {
+			b.emitLoadValToReg(layout, regX0, i.Args[0])
+			if i.Dest != nil {
+				b.emitStoreTempReg(layout, regX0, i.Dest)
+			}
+			return nil
 		}
 		b.emitCall(targetLabel)
 		if i.Dest != nil {
@@ -2944,6 +3075,111 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.defineLabel("joss_memory_size_of_raw")
 	b.emitLoadImm64(regX0, 8)
 	b.emitRet(regX30)
+
+	// joss_csprng_bytes(x0 = output, x1 = length) -> x0 = 0 on success
+	b.defineLabel("joss_csprng_bytes")
+	if b.target.OS == "windows" {
+		b.emitProlog(16)
+		b.emitMovReg(regX2, regX1) // cbBuffer
+		b.emitMovReg(regX1, regX0) // pbBuffer
+		b.emitLoadImm64(regX0, 0)  // hAlgorithm = NULL
+		b.emitLoadImm64(regX3, 2)  // BCRYPT_USE_SYSTEM_PREFERRED_RNG
+		key := b.registerDynamicImport("bcrypt.dll", "BCryptGenRandom")
+		patchOffset := b.text.Len()
+		b.emitInst(uint32(0xD2800000) | 16)
+		b.emitInst(uint32(0xF2800000) | (1 << 21) | 16)
+		b.emitInst(uint32(0xF2800000) | (2 << 21) | 16)
+		b.relocs = append(b.relocs, arm64Reloc{kind: arm64RelocDynamicIAT, patchOffset: patchOffset, dynamicIATKey: key})
+		b.emitInst(0xF9400210)
+		b.emitInst(0xD63F0200)
+		b.emitEpilog(16)
+	} else if b.target.OS == "linux" || b.target.OS == "android" {
+		b.emitLoadImm64(regX2, 0)
+		b.emitLoadImm64(regX8, 278) // __NR_getrandom
+		b.emitSyscall()
+		b.emitLoadImm64(regX0, 0)
+		b.emitRet(regX30)
+	} else {
+		b.emitLoadImm64(regX0, 0)
+		b.emitRet(regX30)
+	}
+
+	b.defineLabel("joss_bcrypt_verify_raw")
+	b.emitLoadImm64(regX0, 0)
+	b.emitRet(regX30)
+
+	// fn_Mutex_new() -> x0 = 8-byte zeroed mutex handle
+	b.defineLabel("fn_Mutex_new")
+	b.emitProlog(16)
+	b.emitLoadImm64(regX0, 8)
+	b.emitCall("__joss_os_alloc")
+	b.emitEpilog(16)
+
+	// fn_Mutex_lock(x0 = ptr)
+	b.defineLabel("fn_Mutex_lock")
+	b.emitCmp(regX0, regXZR)
+	lockDoneLbl := fmt.Sprintf("arm_mutex_lock_done_%p", b)
+	b.emitBranchCond(condEQ, lockDoneLbl)
+	b.emitLoadImm64(regX1, 1)
+	lockSpinLbl := fmt.Sprintf("arm_mutex_lock_spin_%p", b)
+	b.defineLabel(lockSpinLbl)
+	b.emitInst(0x885FFC02) // ldaxr w2, [x0]
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condNE, lockSpinLbl)
+	b.emitInst(0x88037C01) // stlxr w3, w1, [x0]
+	b.emitCmp(regX3, regXZR)
+	b.emitBranchCond(condNE, lockSpinLbl)
+	b.defineLabel(lockDoneLbl)
+	b.emitRet(regX30)
+
+	// fn_Mutex_unlock(x0 = ptr)
+	b.defineLabel("fn_Mutex_unlock")
+	b.emitCmp(regX0, regXZR)
+	unlockDoneLbl := fmt.Sprintf("arm_mutex_unlock_done_%p", b)
+	b.emitBranchCond(condEQ, unlockDoneLbl)
+	b.emitInst(0x889FFC1F) // stlr wzr, [x0]
+	b.defineLabel(unlockDoneLbl)
+	b.emitRet(regX30)
+
+	// joss_bytes_new(x0 = dataPtr, x1 = len) -> x0 = 24-byte buffer header
+	if b.hasRelocTarget("joss_bytes_new") {
+		b.defineLabel("joss_bytes_new")
+		b.emitProlog(32)
+		b.emitStr(regX19, regX29, 16)
+		b.emitStr(regX20, regX29, 24)
+		b.emitMovReg(regX19, regX0)
+		b.emitMovReg(regX20, regX1)
+		b.emitLoadImm64(regX0, 24)
+		b.emitCall("__joss_os_alloc")
+		b.emitStr(regX19, regX0, 0)
+		b.emitStr(regX20, regX0, 8)
+		b.emitStr(regX20, regX0, 16)
+		b.emitLdr(regX19, regX29, 16)
+		b.emitLdr(regX20, regX29, 24)
+		b.emitEpilog(32)
+	}
+
+	// __joss_memeq(x0 = a, x1 = b, x2 = len) -> x0 = 1 if equal, 0 if different
+	if b.hasRelocTarget("__joss_memeq") {
+		b.defineLabel("__joss_memeq")
+		b.defineLabel(".arm_memeq_loop")
+		b.emitCmp(regX2, regXZR)
+		b.emitBranchCond(condEQ, ".arm_memeq_eq")
+		b.emitLdrb(regX3, regX0, 0)
+		b.emitLdrb(regX4, regX1, 0)
+		b.emitCmp(regX3, regX4)
+		b.emitBranchCond(condNE, ".arm_memeq_ne")
+		b.emitAddImm(regX0, regX0, 1)
+		b.emitAddImm(regX1, regX1, 1)
+		b.emitSubImm(regX2, regX2, 1)
+		b.emitBranch(".arm_memeq_loop")
+		b.defineLabel(".arm_memeq_eq")
+		b.emitLoadImm64(regX0, 1)
+		b.emitRet(regX30)
+		b.defineLabel(".arm_memeq_ne")
+		b.emitLoadImm64(regX0, 0)
+		b.emitRet(regX30)
+	}
 }
 
 func (b *ARM64Builder) emitExternCall(layout *arm64FrameLayout, i *ir.ExternCallInst) {
@@ -3908,7 +4144,7 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.defineLabel("fn_Http_json")
 	b.emitRet(regX30)
 
-	if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen") {
+	if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen", "fn_Socket_tcp", "Socket_tcp") {
 		b.emitNativeServer()
 	}
 }

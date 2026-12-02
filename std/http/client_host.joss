@@ -1,6 +1,74 @@
 // Canonical HTTP client helper methods written in pure Joss (`std/http/client_host.joss`).
-// Replaces `fn_Http_get`, `fn_Http_post` (`joss_services_rt.inc`) and `fn_Http_json` (`joss_builtins_rt.inc`).
-public func __joss_host_Http_get(string $url, mixed $headers = null): string {
+// Replaces `fn_Http_get`, `fn_Http_post`, `fn_Http_request` (`joss_services_rt.inc`) and `fn_Http_json` (`joss_builtins_rt.inc`).
+public func __joss_host_Http_request(string $method, string $url, string $body = "", mixed $headers = null): map {
+    string $verb = (strlen(trim($method)) > 0) ? strtoupper(trim($method)) : "GET"
+    string $target = trim($url)
+    guard (strlen($target) > 0) : {
+        return {"status": 0, "body": "", "headers" : {
+        }, "error": "empty url"
+    }
+}
+bool $isHttps = str_starts_with($target, "https://")
+string $rest = $isHttps ? substr($target, 8) : (str_starts_with($target, "http://") ? substr($target, 7) : $target)
+var $slashPos = strpos($rest, "/")
+int $slashIdx = ($slashPos === false) ? - 1 : intval($slashPos)
+string $hostPort = ($slashIdx >= 0) ? substr($rest, 0, $slashIdx) : $rest
+string $path = ($slashIdx >= 0) ? substr($rest, $slashIdx) : "/"
+string $host = $hostPort
+int $port = $isHttps ? 443 : 80
+var $colonPos = strpos($hostPort, ":")
+int $colonIdx = ($colonPos === false) ? - 1 : intval($colonPos)
+($colonIdx >= 0) ? {
+    $host = substr($hostPort, 0, $colonIdx)
+    $port = intval(substr($hostPort, $colonIdx + 1))
+}
+var $sock = Socket::tcp($host, strval($port))
+guard ($sock != null) : {
+    return {"status": 0, "body": "", "headers" : {
+    }, "error": "connect failed"
+}
+}
+string $req = $verb . " " . $path . " HTTP/1.1\r\nHost: " . $hostPort . "\r\nConnection: close\r\n"
+(is_map($headers)) ? {
+    foreach ($headers as $hk => $hv) {
+        $req = $req . strval($hk) . ": " . strval($hv) . "\r\n"
+    }
+}
+(strlen($body) > 0) ? {
+    $req = $req . "Content-Length: " . strval(strlen($body)) . "\r\n"
+}
+$req = $req . "\r\n" . $body
+$sock->send($req)
+string $raw = ""
+while (true) {
+    string $chunk = strval($sock->receive(32768))
+    (strlen($chunk) == 0) ? {
+        break
+    }
+    $raw = $raw . $chunk
+    (strlen($raw) > 8388608) ? {
+        break
+    }
+}
+$sock->close()
+var $sepPos = strpos($raw, "\r\n\r\n")
+int $sep = ($sepPos === false) ? - 1 : intval($sepPos)
+string $hdrBlock = ($sep >= 0) ? substr($raw, 0, $sep) : $raw
+string $respBody = ($sep >= 0) ? substr($raw, $sep + 4) : ""
+int $status = 0
+var $nlPos = strpos($hdrBlock, "\n")
+int $firstNl = ($nlPos === false) ? - 1 : intval($nlPos)
+string $statusLine = ($firstNl >= 0) ? substr($hdrBlock, 0, $firstNl) : $hdrBlock
+var $sp = explode(" ", trim($statusLine))
+(count($sp) >= 2) ? {
+    $status = intval($sp [1])
+}
+return {"status" : $status, "body" : $respBody, "headers" : {
+}
+}
+}
+
+public func __joss_host_Http_get(string $url, mixed $headers = null) : string {
     mixed $res = Http::request("GET", $url, "", $headers)
     (is_map($res) && isset($res ["body"])) ? {
         return strval($res ["body"])

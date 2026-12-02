@@ -295,6 +295,7 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 	// 5. fn_Socket_receive(clientObj, maxBytes) -> rax = string buffer
 	b.defineLabel("fn_Socket_receive")
 	b.defineLabel("Socket_receive")
+	b.defineLabel("fn_receive")
 	b.emitBytes(0x55, 0x48, 0x89, 0xE5)                   // push rbp; mov rbp, rsp
 	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56) // push rbx, r12..r14
 	b.emitBytes(0x48, 0x83, 0xEC, 0x30)                   // sub rsp, 48
@@ -394,6 +395,7 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 	// 6. fn_Socket_send(clientObj, strPtr) -> rax = bytesSent
 	b.defineLabel("fn_Socket_send")
 	b.defineLabel("Socket_send")
+	b.defineLabel("fn_send")
 	b.emitBytes(0x55, 0x48, 0x89, 0xE5)                   // push rbp; mov rbp, rsp
 	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56) // push rbx, r12..r14
 	b.emitBytes(0x48, 0x83, 0xEC, 0x30)                   // sub rsp, 48
@@ -460,9 +462,15 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 		b.emitBytes(0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3)
 	}
 
-	// 7. fn_Socket_close(sockObj) -> void
+	// 7. fn_Socket_tcp(host, portStr) -> rax = Socket Object or 0
+	b.defineLabel("fn_Socket_tcp")
+	b.defineLabel("Socket_tcp")
+	b.emitBytes(0x31, 0xC0, 0xC3) // stub return 0 (Socket_listen/accept/receive/send/close own server I/O)
+
+	// 8. fn_Socket_close(sockObj) -> void
 	b.defineLabel("fn_Socket_close")
 	b.defineLabel("Socket_close")
+	b.defineLabel("fn_close")
 	b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
 	b.emitBytes(0x48, 0x83, 0xEC, 0x20) // sub rsp, 32
 

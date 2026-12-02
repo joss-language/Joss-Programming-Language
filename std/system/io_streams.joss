@@ -209,3 +209,18 @@ public func __joss_host_Process_kill(map $proc): bool {
 public func __joss_host_Process_pid(map $proc): int {
     return isset($proc ["pid"]) ? intval($proc ["pid"]) : 0
 }
+
+public func __joss_file_put_contents(string $path, string $data): bool {
+    map $sw = __joss_host_FileStream_open($path, "w")
+    int $fp = isset($sw ["handle"]) ? intval($sw ["handle"]) : 0
+    guard ($fp != 0) : {
+        return false
+    }
+    __joss_host_FileStream_write($sw, $data)
+    __joss_host_FileStream_close($sw)
+    return true
+}
+
+public func __joss_unlink(string $path): bool {
+    return JossOS::removeRaw($path) == 0
+}

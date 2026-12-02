@@ -217,6 +217,9 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 	l.lowerRequestSessionContext()
 	l.lowerRequestSEOContext()
 	l.lowerJossHostServiceCalls()
+	if err := l.lowerMissingReachableStdlibCalls(); err != nil {
+		return nil, err
+	}
 
 	// Prune dead functions for every execution mode. Restricting this to HTTP
 	// projects left unrelated standard-library methods in CLI IR and could pull
@@ -3037,11 +3040,24 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				unboxedArgs[0].Type().Elem.Kind == TypeKindMixed {
 				unboxedArgs[1] = l.boxIfMixed(unboxedArgs[1], TypeMixed)
 			}
-			l.currBlock.AddInstruction(&CallBuiltinInst{
-				Dest:      dest,
-				BuiltinID: calleeName,
-				Args:      unboxedArgs,
-			})
+			emittedJsonDecode := false
+			if calleeName == "json_decode" {
+				if fnStmt, ok := l.resolveFunction("__joss_host_JSON_decode"); ok && fnStmt != nil {
+					l.currBlock.AddInstruction(&CallInst{
+						Dest:   dest,
+						Callee: "__joss_host_JSON_decode",
+						Args:   unboxedArgs,
+					})
+					emittedJsonDecode = true
+				}
+			}
+			if !emittedJsonDecode {
+				l.currBlock.AddInstruction(&CallBuiltinInst{
+					Dest:      dest,
+					BuiltinID: calleeName,
+					Args:      unboxedArgs,
+				})
+			}
 		} else if isPrimitive {
 			parts := strings.Split(targetID, "::")
 			typeKind := ""
@@ -5027,4 +5043,178 @@ func isBlueprintMethod(name string) bool {
 		return true
 	}
 	return false
+}
+
+// lowerMissingReachableStdlibCalls ensures any stdlib helper referenced via
+// synthesized IR calls (e.g. __joss_host_JSON_decode, __joss_host_Blueprint_*)
+// is lowered even if the AST-level reachability graph skipped its source unit.
+func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
+	if l.prep == nil {
+		return nil
+	}
+	type unitMethod struct {
+		unitPath  string
+		className string
+		method    *parser.MethodStatement
+	}
+	index := make(map[string]unitMethod)
+	for _, unit := range l.prep.Units {
+		if unit.Program == nil {
+			continue
+		}
+		for _, stmt := range unit.Program.Statements {
+			switch s := stmt.(type) {
+			case *parser.MethodStatement:
+				if s.Name != nil {
+					if _, exists := index[s.Name.Value]; !exists {
+						index[s.Name.Value] = unitMethod{unitPath: unit.Path, method: s}
+					}
+				}
+			case *parser.ClassStatement:
+				if s.Name != nil && s.Body != nil {
+					for _, member := range s.Body.Statements {
+						if m, ok := member.(*parser.MethodStatement); ok && m.Name != nil && !m.IsAbstract && m.Body != nil {
+							qName := s.Name.Value + "_" + m.Name.Value
+							if _, exists := index[qName]; !exists {
+								index[qName] = unitMethod{unitPath: unit.Path, className: s.Name.Value, method: m}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	var scanBlocks func([]*BasicBlock, map[string]bool)
+	scanBlocks = func(blocks []*BasicBlock, missing map[string]bool) {
+		for _, bb := range blocks {
+			for _, inst := range bb.Instructions {
+				switch c := inst.(type) {
+				case *CallInst:
+					if c.Callee == "strtotime" && l.prog.Functions["__joss_strtotime"] == nil {
+						if _, ok := index["__joss_strtotime"]; ok {
+							missing["__joss_strtotime"] = true
+						}
+					}
+					if c.Callee == "base64_decode" && l.prog.Functions["__joss_base64url_decode_str"] == nil {
+						if _, ok := index["__joss_base64url_decode_str"]; ok {
+							missing["__joss_base64url_decode_str"] = true
+						}
+					}
+					if c.Callee == "file_put_contents" && l.prog.Functions["__joss_file_put_contents"] == nil {
+						if _, ok := index["__joss_file_put_contents"]; ok {
+							missing["__joss_file_put_contents"] = true
+						}
+					}
+					if c.Callee == "unlink" && l.prog.Functions["__joss_unlink"] == nil {
+						if _, ok := index["__joss_unlink"]; ok {
+							missing["__joss_unlink"] = true
+						}
+					}
+					if c.Callee == "md5" && l.prog.Functions["__joss_md5"] == nil {
+						if _, ok := index["__joss_md5"]; ok {
+							missing["__joss_md5"] = true
+						}
+					}
+					if l.prog.Functions[c.Callee] == nil {
+						lookup := strings.TrimPrefix(c.Callee, "fn_")
+						if _, ok := index[c.Callee]; ok {
+							missing[c.Callee] = true
+						} else if lookup != c.Callee && l.prog.Functions[lookup] == nil {
+							if _, ok2 := index[lookup]; ok2 {
+								missing[lookup] = true
+							}
+						}
+					}
+				case *CallRuntimeInst:
+					if l.prog.Functions[c.Func] == nil {
+						if _, ok := index[c.Func]; ok {
+							missing[c.Func] = true
+						} else {
+							trimmed := strings.TrimPrefix(c.Func, "joss_")
+							if _, ok2 := index[trimmed]; ok2 && l.prog.Functions[trimmed] == nil {
+								missing[trimmed] = true
+							}
+						}
+					}
+				case *CallBuiltinInst:
+					if c.BuiltinID == "strtotime" && l.prog.Functions["__joss_strtotime"] == nil {
+						if _, ok := index["__joss_strtotime"]; ok {
+							missing["__joss_strtotime"] = true
+						}
+					}
+					if c.BuiltinID == "base64_decode" && l.prog.Functions["__joss_base64url_decode_str"] == nil {
+						if _, ok := index["__joss_base64url_decode_str"]; ok {
+							missing["__joss_base64url_decode_str"] = true
+						}
+					}
+					if c.BuiltinID == "file_put_contents" && l.prog.Functions["__joss_file_put_contents"] == nil {
+						if _, ok := index["__joss_file_put_contents"]; ok {
+							missing["__joss_file_put_contents"] = true
+						}
+					}
+					if c.BuiltinID == "unlink" && l.prog.Functions["__joss_unlink"] == nil {
+						if _, ok := index["__joss_unlink"]; ok {
+							missing["__joss_unlink"] = true
+						}
+					}
+					if c.BuiltinID == "md5" && l.prog.Functions["__joss_md5"] == nil {
+						if _, ok := index["__joss_md5"]; ok {
+							missing["__joss_md5"] = true
+						}
+					}
+					if l.prog.Functions[c.BuiltinID] == nil {
+						if _, ok := index[c.BuiltinID]; ok {
+							missing[c.BuiltinID] = true
+						}
+					}
+				case *CallHostServiceInst:
+					h1 := "__joss_host_" + c.ClassName + "_" + c.MethodName
+					h2 := c.ClassName + "_" + c.MethodName
+					if l.prog.Functions[h1] == nil {
+						if _, ok := index[h1]; ok {
+							missing[h1] = true
+						}
+					}
+					if l.prog.Functions[h2] == nil {
+						if _, ok := index[h2]; ok {
+							missing[h2] = true
+						}
+					}
+				case *TryCatchInst:
+					scanBlocks(c.TryBlocks, missing)
+					scanBlocks(c.CatchBlocks, missing)
+				}
+			}
+		}
+	}
+	for {
+		missing := make(map[string]bool)
+		for _, fn := range l.prog.Functions {
+			scanBlocks(fn.Blocks, missing)
+		}
+		if len(missing) == 0 {
+			break
+		}
+		progressed := false
+		for name := range missing {
+			um := index[name]
+			prevUnit := l.currentUnitPath
+			l.currentUnitPath = um.unitPath
+			var err error
+			if um.className != "" {
+				err = l.lowerClassMethod(um.className, um.method)
+			} else {
+				err = l.lowerMethod(um.method)
+			}
+			l.currentUnitPath = prevUnit
+			if err != nil {
+				return err
+			}
+			progressed = true
+		}
+		if !progressed {
+			break
+		}
+	}
+	return nil
 }

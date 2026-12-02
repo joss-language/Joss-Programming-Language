@@ -226,3 +226,8 @@ public func __joss_host_DateInterval_seconds(int $n): map<string, int> {
 public func __joss_host_DateInterval_totalSeconds(mixed $iv): int {
     return(is_map($iv) && isset($iv ["seconds"])) ? intval($iv ["seconds"]) : intval($iv)
 }
+
+public func __joss_strtotime(string $text): int {
+    map<string, int> $dt = __joss_host_DateTime_parse($text)
+    return intval($dt ["ts"])
+}

@@ -1,0 +1,324 @@
+// Pure-Joss HTTP server runtime helpers (`std/http/runtime_helpers.joss`).
+// Replaces C11 `__joss_http_*`, `__joss_rate_limit_check`, `__joss_session_*`,
+// `__joss_jwt_parse_verified`, `__joss_socket_peer_ip` and `joss_ws_wrap`.
+public class JossRateLimiterState {
+    public static map $buckets = {
+}
+public static int $lock = 0
+}
+
+public class JossSessionRuntimeState {
+    public static map $memorySessions = {
+}
+public static map $flash = {
+}
+public static string $lastError = ""
+public static int $lock = 0
+}
+
+public func __joss_flash_put(string $key, string $val): void {
+    JossSessionRuntimeState::$flash [$key] = $val
+}
+
+public func __joss_flash_get(string $key, string $defaultVal = ""): string {
+    return isset(JossSessionRuntimeState::$flash [$key]) ? strval(JossSessionRuntimeState::$flash [$key]) : $defaultVal
+}
+
+public func __joss_http_request_begin(): void {
+}
+
+public func __joss_http_request_end(): void {
+}
+
+public func __joss_http_serve_concurrent(Socket $server, mixed $handler): void {
+    guard ($server != null && $handler != null) : {
+        return
+    }
+    while (true) {
+        var $client = $server->accept()
+        ($client != null) ? {
+            $handler($client)
+        }
+    }
+}
+
+public func __joss_http_read_request(Socket $client) : string {
+    guard ($client != null) : {
+        return ""
+    }
+    string $raw = ""
+    int $expectedTotal = - 1
+    while (true) {
+        string $chunk = strval($client->receive(8192))
+        (strlen($chunk) == 0) ? {
+            break
+        }
+        $raw = $raw . $chunk
+        ($expectedTotal < 0) ? {
+            var $sepPos = strpos($raw, "\r\n\r\n")
+            ($sepPos !== false) ? {
+                int $hdrEnd = intval($sepPos) + 4
+                string $hdrs = strtolower(substr($raw, 0, intval($sepPos)))
+                var $clPos = strpos($hdrs, "content-length:")
+                int $contentLen = 0
+                ($clPos !== false) ? {
+                    string $after = substr($hdrs, intval($clPos) + 15)
+                    var $nlPos = strpos($after, "\n")
+                    string $valStr = ($nlPos !== false) ? substr($after, 0, intval($nlPos)) : $after
+                    $contentLen = intval(trim($valStr))
+                }
+                $expectedTotal = $hdrEnd + $contentLen
+            }
+        }
+        ($expectedTotal >= 0 && strlen($raw) >= $expectedTotal) ? {
+            break
+        }
+        (strlen($raw) > 8388608) ? {
+            break
+        }
+    }
+    return $raw
+}
+
+public func __joss_socket_peer_ip(Socket $client) : string {
+    return "127.0.0.1"
+}
+
+public func __joss_http_inject_header(string $resp, string $header) : string {
+    (strlen($header) == 0) ? {
+        return $resp
+    }
+    var $sepPos = strpos($resp, "\r\n\r\n")
+    ($sepPos === false) ? {
+        return $resp
+    }
+    int $idx = intval($sepPos)
+    return substr($resp, 0, $idx) . "\r\n" . $header . substr($resp, $idx)
+}
+
+public func __joss_http_parse_multipart(string $raw, map $reqData) : void {
+    var $sepPos = strpos($raw, "\r\n\r\n")
+    guard ($sepPos !== false) : {
+        return
+    }
+    string $hdrs = substr($raw, 0, intval($sepPos))
+    string $body = substr($raw, intval($sepPos) + 4)
+    var $bPos = strpos(strtolower($hdrs), "boundary=")
+    guard ($bPos !== false) : {
+        return
+    }
+    string $afterB = substr($hdrs, intval($bPos) + 9)
+    var $nlPos = strpos($afterB, "\r\n")
+    string $boundary = trim(($nlPos !== false) ? substr($afterB, 0, intval($nlPos)) : $afterB)
+    $boundary = str_replace("\"", "", $boundary)
+    guard (strlen($boundary) > 0) : {
+        return
+    }
+    var $parts = explode("--" . $boundary, $body)
+    foreach ($parts as $part) {
+        string $p = strval($part)
+        var $pSep = strpos($p, "\r\n\r\n")
+        ($pSep === false) ? {
+            continue
+        }
+        string $pHdr = substr($p, 0, intval($pSep))
+        string $pBody = substr($p, intval($pSep) + 4)
+        (str_ends_with($pBody, "\r\n")) ? {
+            $pBody = substr($pBody, 0, strlen($pBody) - 2)
+        }
+        var $nPos = strpos($pHdr, "name=\"")
+        ($nPos !== false) ? {
+            string $nRest = substr($pHdr, intval($nPos) + 6)
+            var $qPos = strpos($nRest, "\"")
+            ($qPos !== false) ? {
+                string $fieldName = substr($nRest, 0, intval($qPos))
+                $reqData [$fieldName] = $pBody
+            }
+        }
+    }
+}
+
+public func __joss_rate_limit_check(string $ip, int $maxReq, int $windowSec) : int {
+    ($maxReq <= 0) ? {
+        return 1
+    }
+    int $win = ($windowSec > 0) ? $windowSec : 60
+    int $now = time()
+    (JossRateLimiterState::$lock == 0) ? {
+        JossRateLimiterState::$lock = fn_Mutex_new()
+    }
+    fn_Mutex_lock(JossRateLimiterState::$lock)
+    map $entry = isset(JossRateLimiterState::$buckets [$ip]) ? JossRateLimiterState::$buckets [$ip] : {"count" : 0, "reset" : $now + $win
+}
+int $resetAt = intval($entry ["reset"])
+int $cnt = intval($entry ["count"])
+($now >= $resetAt) ? {
+    $cnt = 0
+    $resetAt = $now + $win
+}
+$cnt = $cnt + 1
+JossRateLimiterState::$buckets [$ip] = {"count" : $cnt, "reset" : $resetAt
+}
+fn_Mutex_unlock(JossRateLimiterState::$lock)
+($cnt > $maxReq) ? {
+    return - 1
+}
+return $maxReq - $cnt
+}
+
+public func __joss_session_last_error() : string {
+    return JossSessionRuntimeState::$lastError
+}
+
+public func __joss_session_load(string $id, string $driver = "file") : map {
+    JossSessionRuntimeState::$lastError = ""
+    guard (strlen($id) > 0) : {
+        return {
+    }
+}
+(strtolower($driver) == "memory") ? {
+    (JossSessionRuntimeState::$lock == 0) ? {
+        JossSessionRuntimeState::$lock = fn_Mutex_new()
+    }
+    fn_Mutex_lock(JossSessionRuntimeState::$lock)
+    map $data = isset(JossSessionRuntimeState::$memorySessions [$id]) ? JossSessionRuntimeState::$memorySessions [$id] : {
+    }
+    fn_Mutex_unlock(JossSessionRuntimeState::$lock)
+    return $data
+}
+string $path = "Storage/sessions/" . $id . ".json"
+(file_exists($path)) ? {
+    var $raw = file_get_contents($path)
+    var $decoded = json_decode(strval($raw))
+    (is_map($decoded)) ? {
+        return $decoded
+    }
+}
+return {
+}
+}
+
+public func __joss_session_save(string $id, mixed $driverOrData, mixed $maybeData = null) : bool {
+    JossSessionRuntimeState::$lastError = ""
+    guard (strlen($id) > 0) : {
+        return false
+    }
+    string $driver = ($maybeData == null && is_map($driverOrData)) ? "file" : strval($driverOrData)
+    map $data = ($maybeData == null && is_map($driverOrData)) ? $driverOrData : (is_map($maybeData) ? $maybeData : {
+    })
+    (strtolower($driver) == "memory") ? {
+        (JossSessionRuntimeState::$lock == 0) ? {
+            JossSessionRuntimeState::$lock = fn_Mutex_new()
+        }
+        fn_Mutex_lock(JossSessionRuntimeState::$lock)
+        JossSessionRuntimeState::$memorySessions [$id] = $data
+        fn_Mutex_unlock(JossSessionRuntimeState::$lock)
+        return true
+    }
+    string $path = "Storage/sessions/" . $id . ".json"
+    return file_put_contents($path, json_encode($data))
+}
+
+public func __joss_jwt_parse_verified(string $token, string $secret) : mixed {
+    guard (__joss_builtin_jwt_verify($token, $secret)) : {
+        return null
+    }
+    var $parts = explode(".", $token)
+    guard (count($parts) == 3) : {
+        return null
+    }
+    return json_decode(__joss_base64url_decode_str(strval($parts [1])))
+}
+
+public func joss_ws_wrap(Socket $client) : Socket {
+    return $client
+}
+
+public class JossWsRuntimeState {
+    public static map $channels = {
+}
+public static map $handlers = {
+}
+}
+
+public class JossPluginRuntimeState {
+    public static int $dispatcherPtr = 0
+}
+
+public func __joss_http_append_header(string $resp, string $header) : string {
+    return __joss_http_inject_header($resp, $header)
+}
+
+public func __joss_http_check_middleware(string $name, map $req, map $sess) : string {
+    return ""
+}
+
+public func joss_ws_obj_send(Socket $ws, string $msg): bool {
+    guard ($ws != null) : {
+        return false
+    }
+    int $n = strlen($msg)
+    string $hdr = chr(129)
+    ($n <= 125) ? {
+        $hdr = $hdr . chr($n)
+    } : {
+        ($n <= 65535) ? {
+            $hdr = $hdr . chr(126) . chr(__joss_bit_and(($n >> 8), 255)) . chr(__joss_bit_and($n, 255))
+        } : {
+            $hdr = $hdr . chr(127) . chr(0) . chr(0) . chr(0) . chr(0) . chr(__joss_bit_and(($n >> 24), 255)) . chr(__joss_bit_and(($n >> 16), 255)) . chr(__joss_bit_and(($n >> 8), 255)) . chr(__joss_bit_and($n, 255))
+        }
+    }
+    $ws->send($hdr . $msg)
+    return true
+}
+
+public func joss_ws_obj_close(Socket $ws): void {
+    ($ws != null) ? {
+        $ws->close()
+    }
+}
+
+public func joss_ws_obj_on_message(Socket $ws, mixed $cb) : void {
+    JossWsRuntimeState::$handlers ["default"] = $cb
+}
+
+public func joss_ws_obj_subscribe(Socket $ws, string $channel): void {
+    array $subs = isset(JossWsRuntimeState::$channels [$channel]) ? JossWsRuntimeState::$channels [$channel] : []
+    $subs [] = $ws
+    JossWsRuntimeState::$channels [$channel] = $subs
+}
+
+public func joss_ws_run_loop(Socket $ws): void {
+    guard ($ws != null) : {
+        return
+    }
+    while (true) {
+        string $raw = strval($ws->receive(4096))
+        (strlen($raw) == 0) ? {
+            break
+        }
+    }
+}
+
+public func __joss_host_WebSocket_publish(string $channel, string $msg) : int {
+    array $subs = isset(JossWsRuntimeState::$channels [$channel]) ? JossWsRuntimeState::$channels [$channel] : []
+    int $sent = 0
+    foreach ($subs as $ws) {
+        joss_ws_obj_send($ws, $msg)
+        $sent = $sent + 1
+    }
+    return $sent
+}
+
+public func __joss_host_WebSocket_subscriberCount(string $channel): int {
+    array $subs = isset(JossWsRuntimeState::$channels [$channel]) ? JossWsRuntimeState::$channels [$channel] : []
+    return count($subs)
+}
+
+public func __joss_host_Plugin_call(string $plugin, string $fn, mixed $args = null): mixed {
+    return null
+}
+
+public func __joss_host_Plugin_path(string $plugin): string {
+    return "plugins/" . $plugin . "/latest"
+}

@@ -623,6 +623,12 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.defineLabel(".env_have_val")
 	b.emitBytes(0x48, 0x89, 0xEC, 0x5D, 0xC3) // ret
 
+	// fn_session(rcx = key, rdx = defaultVal) -> rax = null (0) or defaultVal
+	if b.hasRelocTarget("fn_session") {
+		b.defineLabel("fn_session")
+		b.emitBytes(0x48, 0x89, 0xD0, 0xC3) // mov rax, rdx; ret
+	}
+
 	// fn_request / fn_Request_input(rcx = key, rdx = defaultVal) -> rax = val or defaultVal
 	b.defineLabel("fn_request")
 	b.defineLabel("fn_Request_input")

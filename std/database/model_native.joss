@@ -391,3 +391,19 @@ public func Model_update(map $self, map $vals) : bool {
     Model_fill($self, $vals)
     return Model_save($self)
 }
+
+public func whereLike(GranDB $db, string $col, string $val): GranDB {
+    return $db->whereLike($col, $val)
+}
+
+public func orWhereLike(GranDB $db, string $col, string $val): GranDB {
+    return $db->orWhereLike($col, $val)
+}
+
+public func orderByDesc(GranDB $db, string $col): GranDB {
+    return $db->orderByDesc($col)
+}
+
+public func paginate(GranDB $db, int $perPage = 15, int $page = 1): map {
+    return $db->paginate($perPage, $page)
+}
