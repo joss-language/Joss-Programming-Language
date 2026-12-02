@@ -32,58 +32,110 @@ public class JossNativeSocket {
     }
 }
 
-public class JossTcpTable {
-    public static map $sockets = {
+extern "C" library "ws2_32.dll" {
+public func connect(int $fd, int $addrPtr, int $addrLen): int
+public func inet_addr(string $ip): int
 }
-public static int $nextId = 100
+
+public class JossTcpTable {
+    public static bool $wsaReady = false
 }
 
 public func __joss_tcp_connect(string $host, int $port, int $timeoutMs = 3000): int {
-    var $sock = Socket::tcp($host, strval($port))
-    guard ($sock != null) : {
+    (!JossTcpTable::$wsaReady) ? {
+        JossNativeSocket::startup()
+        JossTcpTable::$wsaReady = true
+    }
+    int $fd = JossNativeSocket::createTcpSocket()
+    ($fd < 0) ? {
         return - 1
     }
-    int $id = JossTcpTable::$nextId
-    JossTcpTable::$nextId = $id + 1
-    JossTcpTable::$sockets [strval($id)] = $sock
-    return $id
-}
-
-public func __joss_tcp_write(int $fd, string $data): int {
-    string $k = strval($fd)
-    guard (isset(JossTcpTable::$sockets [$k])) : {
+    int $ipAddr = 0
+    unsafe {
+        $ipAddr = inet_addr($host)
+    }
+    // sockaddr_in (16 bytes): [0..1]=AF_INET(2), [2..3]=htons(port), [4..7]=sin_addr
+    int $sa = JossOS::allocRaw(24)
+    __joss_mem_write_word($sa, 0)
+    __joss_mem_write_word($sa + 8, 0)
+    int $portBE = __joss_bit_or((__joss_bit_and($port, 255) << 8), __joss_bit_and($port >> 8, 255))
+    int $word0 = __joss_bit_or(2, __joss_bit_or($portBE << 16, ($ipAddr << 32)))
+    __joss_mem_write_word($sa, $word0)
+    int $rc = - 1
+    unsafe {
+        $rc = connect($fd, $sa, 16)
+    }
+    JossOS::freeRaw($sa)
+    ($rc != 0) ? {
+        JossNativeSocket::closeSocket($fd)
         return - 1
     }
-    var $sock = JossTcpTable::$sockets [$k]
-    return intval($sock->send($data))
+    return $fd
 }
 
-public func __joss_tcp_read_line(int $fd): string {
-    string $k = strval($fd)
-    guard (isset(JossTcpTable::$sockets [$k])) : {
+public func __joss_tcp_write(int $fd, string $data) : int {
+    ($fd < 0) ? {
+        return - 1
+    }
+    int $n = strlen($data)
+    ($n == 0) ? {
+        return 0
+    }
+    int $buf = JossOS::allocRaw($n + 16)
+    int $i = 0
+    while ($i < $n) {
+        __joss_mem_write_word($buf + $i, __joss_string_byte_at($data, $i))
+        $i = $i + 1
+    }
+    int $sent = 0
+    while ($sent < $n) {
+        int $rc = - 1
+        unsafe {
+            $rc = send($fd, $buf + $sent, $n - $sent, 0)
+        }
+        ($rc <= 0) ? {
+            break
+        }
+        $sent = $sent + $rc
+    }
+    JossOS::freeRaw($buf)
+    return $sent
+}
+
+public func __joss_tcp_read_bytes(int $fd, int $n) : string {
+    ($fd < 0 || $n <= 0) ? {
         return ""
     }
-    var $sock = JossTcpTable::$sockets [$k]
-    return strval($sock->receive(4096))
-}
-
-public func __joss_tcp_read_bytes(int $fd, int $n): string {
-    string $k = strval($fd)
-    guard (isset(JossTcpTable::$sockets [$k])) : {
+    int $buf = JossOS::allocRaw($n + 16)
+    int $rc = - 1
+    unsafe {
+        $rc = recv($fd, $buf, $n, 0)
+    }
+    ($rc <= 0) ? {
+        JossOS::freeRaw($buf)
         return ""
     }
-    var $sock = JossTcpTable::$sockets [$k]
-    return strval($sock->receive($n))
+    string $out = ""
+    int $i = 0
+    while ($i < $rc) {
+        int $b = __joss_bit_and(__joss_mem_read_word($buf + $i), 255)
+        $out = $out . chr($b)
+        $i = $i + 1
+    }
+    JossOS::freeRaw($buf)
+    return $out
 }
 
-public func __joss_tcp_read(int $fd, int $n = 4096): string {
+public func __joss_tcp_read_line(int $fd) : string {
+    return __joss_tcp_read_bytes($fd, 4096)
+}
+
+public func __joss_tcp_read(int $fd, int $n = 4096) : string {
     return __joss_tcp_read_bytes($fd, $n)
 }
 
-public func __joss_tcp_close(int $fd): void {
-    string $k = strval($fd)
-    (isset(JossTcpTable::$sockets [$k])) ? {
-        var $sock = JossTcpTable::$sockets [$k]
-        $sock->close()
+public func __joss_tcp_close(int $fd) : void {
+    ($fd >= 0) ? {
+        JossNativeSocket::closeSocket($fd)
     }
 }

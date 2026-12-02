@@ -84,6 +84,19 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 	l.buildAllClassLayouts()
 	l.registerStaticClassProperties()
 
+	// Pre-pasada: registrar todos los bloques extern antes de bajar funciones/clases
+	// para que las llamadas extern cross-file (p.ej. std/net -> std/sys/win32) se resuelvan siempre.
+	for _, unit := range l.prep.Units {
+		if unit.Program == nil {
+			continue
+		}
+		for _, stmt := range unit.Program.Statements {
+			if extStmt, ok := stmt.(*parser.ExternLibraryStatement); ok {
+				l.registerExternLibrary(extStmt)
+			}
+		}
+	}
+
 	// Procesar unidades fuente
 	for _, unit := range l.prep.Units {
 		// Si hay reachability graph, validar si el archivo es alcanzable
