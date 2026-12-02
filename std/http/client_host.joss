@@ -174,13 +174,43 @@ return {"status" : $status, "body" : $respBody, "headers" : {
 }
 }
 
-public func __joss_host_Http_request(string $method, string $url, string $body = "", mixed $headers = null): map {
-    string $verb = (strlen(trim($method)) > 0) ? strtoupper(trim($method)) : "GET"
-    string $target = trim($url)
-    guard (strlen($target) > 0) : {
-        return {"status": 0, "body": "", "headers" : {
-        }, "error": "empty url"
+public func __joss_host_Http_request(string $method, string $url, mixed $bodyOrOpts = "", mixed $headers = null): map {
+    string $body = ""
+    mixed $hdrs = $headers
+    (is_map($bodyOrOpts)) ? {
+        (isset($bodyOrOpts ["headers"]) && is_map($bodyOrOpts ["headers"])) ? {
+            $hdrs = $bodyOrOpts ["headers"]
+        }
+        (isset($bodyOrOpts ["body"])) ? {
+            $body = strval($bodyOrOpts ["body"])
+        } : {
+            (isset($bodyOrOpts ["form"])) ? {
+                $body = strval($bodyOrOpts ["form"])
+                (!is_map($hdrs)) ? {
+                    $hdrs = {"Content-Type" : "application/x-www-form-urlencoded"
+                }
+            }
+        } : {
+            (isset($bodyOrOpts ["json"])) ? {
+                $body = is_string($bodyOrOpts ["json"]) ? strval($bodyOrOpts ["json"]) : json_encode($bodyOrOpts ["json"])
+                (!is_map($hdrs)) ? {
+                    $hdrs = {"Content-Type" : "application/json"
+                }
+            }
+        }
     }
+}
+} : {
+    ($bodyOrOpts != null) ? {
+        $body = strval($bodyOrOpts)
+    }
+}
+string $verb = (strlen(trim($method)) > 0) ? strtoupper(trim($method)) : "GET"
+string $target = trim($url)
+guard (strlen($target) > 0) : {
+    return {"status" : 0, "body" : "", "headers" : {
+    }, "error": "empty url"
+}
 }
 bool $isHttps = str_starts_with($target, "https://")
 string $rest = $isHttps ? substr($target, 8) : (str_starts_with($target, "http://") ? substr($target, 7) : $target)
@@ -197,7 +227,7 @@ int $colonIdx = ($colonPos === false) ? - 1 : intval($colonPos)
     $port = intval(substr($hostPort, $colonIdx + 1))
 }
 ($isHttps || strlen($host) > 0) ? {
-    return __joss_winhttp_request($verb, $host, $port, $path, $isHttps, $body, $headers)
+    return __joss_winhttp_request($verb, $host, $port, $path, $isHttps, $body, $hdrs)
 }
 var $sock = Socket::tcp($host, strval($port))
 guard ($sock != null) : {
