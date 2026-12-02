@@ -73,17 +73,16 @@ JossOS::freeRaw($pathW)
     }, "error": "WinHttpOpenRequest failed"
 }
 }
+int $hdrW = 0
+int $hdrLen = 0
 (is_map($headers)) ? {
     string $hdrStr = ""
     foreach ($headers as $hk => $hv) {
         $hdrStr = $hdrStr . strval($hk) . ": " . strval($hv) . "\r\n"
     }
     (strlen($hdrStr) > 0) ? {
-        int $hdrW = __joss_to_utf16le($hdrStr)
-        unsafe {
-            WinHttpAddRequestHeaders($hReq, $hdrW, strlen($hdrStr), 536870912)
-        }
-        JossOS::freeRaw($hdrW)
+        $hdrW = __joss_to_utf16le($hdrStr)
+        $hdrLen = strlen($hdrStr)
     }
 }
 int $bodyLen = strlen($body)
@@ -98,7 +97,10 @@ int $bodyPtr = 0
 }
 int $sent = 0
 unsafe {
-    $sent = WinHttpSendRequest($hReq, 0, 0, $bodyPtr, $bodyLen, $bodyLen, 0)
+    $sent = WinHttpSendRequest($hReq, $hdrW, $hdrLen, $bodyPtr, $bodyLen, $bodyLen, 0)
+}
+($hdrW != 0) ? {
+    JossOS::freeRaw($hdrW)
 }
 ($bodyPtr != 0) ? {
     JossOS::freeRaw($bodyPtr)
