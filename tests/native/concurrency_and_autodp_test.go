@@ -64,7 +64,7 @@ print(grid_paths(15, 15));
 	}
 	res, err := backend.BuildProgram(irProg, backend.BuildOptions{
 		Target:     backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH},
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: outExe,
 	})
 	if err != nil {

@@ -57,7 +57,7 @@ print(fib(35));
 	}
 	if _, err := backend.BuildProgram(irProg, backend.BuildOptions{
 		Target:     target,
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: jossLLVMBin,
 	}); err != nil {
 		t.Fatalf("BuildProgram(LLVM) failed: %v", err)

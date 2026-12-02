@@ -49,7 +49,7 @@ HttpServer::logResponse("GET /__joss_health HTTP/1.1\r\nHost: localhost\r\n\r\n"
 	}
 	if _, err := backend.BuildProgram(irProg, backend.BuildOptions{
 		Target:     backend.HostTarget(),
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: outExe,
 	}); err != nil {
 		t.Fatalf("BuildProgram failed: %v", err)

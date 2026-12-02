@@ -908,7 +908,7 @@ print($digest)
 	if backend.HostTarget().OS == "windows" {
 		outputPath += ".exe"
 	}
-	if _, err := backend.BuildProgram(program, backend.BuildOptions{Target: backend.HostTarget(), Backend: backend.BackendLLVM, OutputPath: outputPath}); err != nil {
+	if _, err := backend.BuildProgram(program, backend.BuildOptions{Target: backend.HostTarget(), Backend: backend.BackendAuto, OutputPath: outputPath}); err != nil {
 		t.Fatalf("native build failed: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

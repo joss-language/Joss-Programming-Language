@@ -133,7 +133,7 @@ print("HIDDEN_OMITTED:" . strval(!array_key_exists("email", $m)) . "|HAS_NAME:" 
 	outExe := filepath.Join(tmpDir, "model_parity_bin")
 	res, err := backend.BuildProgram(irProg, backend.BuildOptions{
 		Target:     backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH},
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: outExe,
 	})
 	if err != nil {

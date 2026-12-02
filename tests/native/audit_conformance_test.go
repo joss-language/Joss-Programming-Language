@@ -472,11 +472,12 @@ echo helper(8);
 		"GetProcAddress:KERNEL32.dll": true,
 	}
 	allowedOSCRT := map[string]bool{
-		"malloc:ucrtbase.dll":  true,
-		"realloc:ucrtbase.dll": true,
-		"free:ucrtbase.dll":    true,
-		"memset:ucrtbase.dll":  true,
-		"memcpy:ucrtbase.dll":  true,
+		"malloc:ucrtbase.dll":        true,
+		"realloc:ucrtbase.dll":       true,
+		"free:ucrtbase.dll":          true,
+		"memset:ucrtbase.dll":        true,
+		"memcpy:ucrtbase.dll":        true,
+		"BCryptGenRandom:bcrypt.dll": true,
 	}
 	foundExpected := 0
 	for _, imp := range imports {

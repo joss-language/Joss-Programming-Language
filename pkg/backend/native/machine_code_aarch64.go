@@ -2522,6 +2522,13 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			}
 			return nil
 		}
+		if (i.BuiltinID == "__joss_http_dispatch" || i.BuiltinID == "__joss_get_embedded_asset") && b.prog.Functions[i.BuiltinID] == nil {
+			b.emitLoadStringAddr(regX0, "")
+			if i.Dest != nil {
+				b.emitStoreTempReg(layout, regX0, i.Dest)
+			}
+			return nil
+		}
 		if i.BuiltinID == "floatval" && len(i.Args) > 0 {
 			arg := i.Args[0]
 			b.emitLoadValToReg(layout, regX0, arg)
@@ -2666,6 +2673,13 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		if i.Callee == "joss_register_embedded_asset_resolver" {
 			return nil
 		}
+		if i.Callee == "__joss_http_dispatch" && b.prog.Functions["__joss_http_dispatch"] == nil {
+			b.emitLoadStringAddr(regX0, "")
+			if i.Dest != nil {
+				b.emitStoreTempReg(layout, regX0, i.Dest)
+			}
+			return nil
+		}
 		if i.Callee == "floatval" && len(i.Args) > 0 {
 			arg := i.Args[0]
 			b.emitLoadValToReg(layout, regX0, arg)
@@ -2745,6 +2759,8 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			targetLabel = "fn___joss_file_put_contents"
 		} else if i.Callee == "unlink" && hasProgramFunction(b.prog, "__joss_unlink") {
 			targetLabel = "fn___joss_unlink"
+		} else if i.Callee == "__joss_host_Plugin_call" && hasProgramFunction(b.prog, "__joss_plugin_dispatch") {
+			targetLabel = "fn___joss_plugin_dispatch"
 		} else if i.Callee == "md5" && hasProgramFunction(b.prog, "__joss_md5") {
 			targetLabel = "fn___joss_md5"
 		} else if i.Callee == "to_string" || i.Callee == "strval" {

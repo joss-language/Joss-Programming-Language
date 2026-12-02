@@ -69,7 +69,7 @@ print(fib(25));
 	t1 := time.Now()
 	resLLVM, err := backend.BuildProgram(irProg, backend.BuildOptions{
 		Target:     backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH},
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: llvmExe,
 	})
 	llvmCompileDur := time.Since(t1)

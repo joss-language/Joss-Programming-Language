@@ -66,7 +66,7 @@ func compileAndRunNativeMemoryProbe(t *testing.T, name, src string) (string, str
 	}
 	if _, err := backend.BuildProgram(irProg, backend.BuildOptions{
 		Target:     backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH},
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: outPath,
 	}); err != nil {
 		t.Fatalf("native build failed: %v\nIR:\n%s", err, irProg.Dump())

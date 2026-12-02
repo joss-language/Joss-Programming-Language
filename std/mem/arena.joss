@@ -271,3 +271,8 @@ public func __joss_owned_scope_destroy(int $scope) : void {
     }
     JossOS::freeRaw($scope)
 }
+
+public func __joss_arena_is_active() : bool {
+    return false
+}
+

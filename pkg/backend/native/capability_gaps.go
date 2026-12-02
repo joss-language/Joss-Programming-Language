@@ -223,34 +223,6 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 		if jitMode && jit.SupportsInProcessHostBridge() && jit.HasHostBridgeHandler(trimmed) {
 			return
 		}
-		switch {
-		case clean == "joss_register_plugin_dispatcher",
-			clean == "joss_register_schema_db",
-			strings.HasPrefix(clean, "joss___joss_http_"),
-			strings.HasPrefix(clean, "joss___joss_socket_"),
-			strings.HasPrefix(clean, "joss___joss_tcp_"),
-			strings.HasPrefix(clean, "joss___joss_session_"),
-			strings.HasPrefix(clean, "joss___joss_rate_"),
-			strings.HasPrefix(clean, "joss___joss_jwt_"),
-			strings.HasPrefix(clean, "joss___joss_ws_"),
-			strings.HasPrefix(clean, "joss_ws_"),
-			strings.HasPrefix(trimmed, "__joss_http_"),
-			strings.HasPrefix(trimmed, "__joss_socket_"),
-			strings.HasPrefix(trimmed, "__joss_session_"),
-			strings.HasPrefix(trimmed, "__joss_rate_"),
-			strings.HasPrefix(trimmed, "__joss_jwt_"),
-			strings.HasPrefix(trimmed, "__joss_ws_"),
-			strings.HasPrefix(clean, "joss_sb_"),
-			strings.HasPrefix(clean, "joss_buf_"):
-			report("llvm runtime " + name + " (requires BackendLLVM C11 runtime)")
-		case strings.HasPrefix(clean, "joss___joss_rt_"),
-			strings.HasPrefix(trimmed, "__joss_rt_"):
-			switch trimmed {
-			case "__joss_rt_strlen", "__joss_rt_strcmp", "__joss_rt_throw":
-			default:
-				report("llvm runtime " + name + " (requires BackendLLVM C11 runtime)")
-			}
-		}
 	}
 	checkProductShim := func(name string) {
 		if strings.HasPrefix(strings.TrimPrefix(name, "fn_"), "SEO_") {

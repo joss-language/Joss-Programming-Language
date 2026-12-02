@@ -39,7 +39,7 @@ func (r *Runtime) ExecutePrepared(prep *semanticanalyzer.PreparedProgram) {
 
 	// Register declarations across all units in the semantic model
 	for _, unit := range prep.Units {
-		if unit.Program == nil {
+		if unit.Program == nil || isNativeOnlyStdlibUnit(unit.Path) {
 			continue
 		}
 		for _, stmt := range unit.Program.Statements {

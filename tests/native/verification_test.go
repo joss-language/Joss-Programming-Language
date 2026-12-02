@@ -195,7 +195,7 @@ func TestVerification_BackendSelection(t *testing.T) {
 	compiler := backend.NewNativeCompiler()
 	outLLVM := filepath.Join(tempDir, "llvm.exe")
 	_, errLLVM := backend.BuildProgram(irProg, backend.BuildOptions{
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: outLLVM,
 	})
 

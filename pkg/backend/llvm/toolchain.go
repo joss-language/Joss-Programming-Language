@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/jossecurity/joss/pkg/version"
-	runtimeassets "github.com/jossecurity/joss/runtime"
 	"github.com/ulikunitz/xz"
 )
 
@@ -163,46 +162,6 @@ func ManagedToolchainDir() string {
 		return ""
 	}
 	return filepath.Join(home, ".joss", "toolchain", runtime.GOOS+"-"+runtime.GOARCH)
-}
-
-// EnsureRuntimeC devuelve la ruta a joss_rt.c:
-// 1. Hint explícito (opts.RuntimeSource)
-// 2. Checkout local (runtime/native/joss_rt.c)
-// 3. Junto al ejecutable (<exe_dir>/runtime/native/joss_rt.c)
-// 4. Extracción automática del runtime C11 embebido dentro del binario de Joss (~/.joss/cache/runtime/<version>/)
-func EnsureRuntimeC(hint string) (string, error) {
-	if hint != "" {
-		if _, err := os.Stat(hint); err == nil {
-			return hint, nil
-		}
-	}
-	if cwd, err := os.Getwd(); err == nil {
-		dir := cwd
-		for i := 0; i < 6; i++ {
-			candidate := filepath.Join(dir, "runtime", "native", "joss_rt.c")
-			if _, statErr := os.Stat(candidate); statErr == nil {
-				return candidate, nil
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				break
-			}
-			dir = parent
-		}
-	}
-	if exePath, err := os.Executable(); err == nil {
-		candidate := filepath.Join(filepath.Dir(exePath), "runtime", "native", "joss_rt.c")
-		if _, statErr := os.Stat(candidate); statErr == nil {
-			return candidate, nil
-		}
-	}
-
-	cacheBase := os.TempDir()
-	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
-		cacheBase = filepath.Join(home, ".joss", "cache")
-	}
-	targetDir := filepath.Join(cacheBase, "runtime", version.Version)
-	return runtimeassets.ExtractNativeRuntime(targetDir)
 }
 
 // EnsureToolchain garantiza que exista un toolchain nativo listo; si no hay ninguno

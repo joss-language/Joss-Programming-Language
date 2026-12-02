@@ -18,7 +18,7 @@ fuentes .joss
   ▼                       ▼                          ▼
 `joss run`             `joss server/program`     `joss build`
 Joss Native JIT        Joss Native HTTP/GUI      Joss Native AOT
-(Tier-1 / Tier-2 LLVM) (`std/http` + C11)        (Código Máquina / LLVM -O3)
+(AMD64 / ARM64)        (`std/http` + extern OS)  (Código Máquina / LLVM opcional)
 ```
 
 ```mermaid
@@ -32,17 +32,20 @@ flowchart TD
     N -->|sin errores| PP["PreparedProgram"]
     PP --> IR["LowerAndVerify: Joss Native IR (SSA/3AC)"]
     IR --> V["IR Verifier (Dominancia SSA)"]
-    V --> JIT["Joss Native JIT (Tier-1 AMD64/ARM64 · Tier-2 LLVM)"]
-    V --> NB["Native Backend (`pkg/backend/native` + `pkg/backend/llvm`)"]
-    NB --> EXE["Ejecutable Nativo Standalone + Runtime Modular C11"]
+    V --> JIT["Joss Native JIT (AMD64 / ARM64)"]
+    V --> NB["Native Backend (`pkg/backend/native` · `pkg/backend/llvm` opcional)"]
+    NB --> EXE["Ejecutable Nativo Standalone (100% Joss puro, 0 Rust, 0 C11)"]
 ```
 
-Todos os comandos de execução e compilação do usuário (`joss run`, `joss server start`, `joss program start`, `joss build`, `joss test`, `joss eval`, `joss repl` e `joss emit-ir`) operam **100% sobre Joss Native**. Os pacotes legados do motor de execução Go (`pkg/server`, `cmd/runner`, `legacy_build.go` e `go-webview2`) foram aposentados permanentemente (garantido por `TestArchitecture_ZeroGoRuntimeEngineOrLegacyRunner`). A flag `--native` é mantida apenas como alias de compatibilidade sem efeito adicional.
+Todos os comandos de execução e compilação do usuário (`joss run`, `joss server start`, `joss program start`, `joss build`, `joss test`, `joss eval`, `joss repl` e `joss emit-ir`) operam **100% sobre Joss Native (`BackendNative` x86_64 e AArch64)** com **zero Rust e zero runtime C11 no núcleo** (garantido por `TestArchitecture_ZeroRustAndZeroCInCore` e `TestArchitecture_ZeroGoRuntimeEngineOrLegacyRunner`).
 
-O runtime nativo vive em `runtime/native/` em C11 padrão com vinculação seletiva por capacidades detectadas no IR:
-- `joss_rt.c` / `joss_rt.h`: núcleo de tipos, strings, arrays, `JossMap` dinâmico de endereçamento aberto $O(1)$ com slab inline TLS e formatação numérica.
-- `joss_web_rt.c`: servidor HTTP/TCP concorrente, WebSockets, sessões, streams e helpers web.
-- `joss_concurrency_rt.c`: `async`/`await`, `Future` e `channel<T>` sobre threads POSIX/Win32.
+O runtime completo vive em **Joss puro (`std/*.joss`)** apoiado em vínculos `extern` declarativos para DLLs e syscalls do sistema operacional (`kernel32.dll`, `ws2_32.dll`, `bcrypt.dll`, `winsqlite3.dll`, `libc`, `libsqlite3`):
+- `std/sys/os.joss`, `std/mem/arena.joss`, `std/mem/gc.joss`: alocador Arena per-request, Mini-GC e primitivas do sistema operacional.
+- `std/net/socket_native.joss`, `std/http/server.joss`, `std/http/runtime_helpers.joss`, `std/http/client_host.joss`: servidor HTTP/TCP concorrente, WebSockets, sessões, rate-limiting e cliente HTTP em Joss puro.
+- `std/auth/crypto_host.joss`: SHA-256, PBKDF2, HMAC, MD5, JWT e TOTP em Joss puro, com CSPRNG direto do SO (`BCryptGenRandom` / `getrandom`).
+- `std/database/db_native.joss`, `std/database/blueprint.joss`, `std/database/model_native.joss`, `std/database/grandb.joss`: SQLite nativo via FFI, Schema DDL e Model ORM.
+- `std/date/datetime.joss`, `std/json/decoder.joss`, `std/system/io_streams.joss`, `std/system/cron_host.joss`, `std/system/cron_scheduler.joss`: datas, JSON, streams de arquivos e tarefas Cron em Joss puro.
+- **Ponte LLVM opcional (`pkg/backend/llvm`)**: ativada apenas quando o projeto declara explicitamente `llvm: true` e suas bibliotecas externas em `joss.yaml` (`libraries: [...]`), emitindo LLVM IR autocontido sobre `libc` sem nenhum arquivo `.c` próprio do Joss.
 - `joss_db_rt.c`: suporte nativo para SQLite, PostgreSQL, MySQL/MariaDB e ODBC/SQL Server.
 - `std/auth/crypto_host.joss`: política de SHA-256, PBKDF2, JWT e TOTP em Joss puro; delega apenas primitivas criptográficas e CSPRNG ao runtime Rust. A verificação bcrypt legada permanece temporariamente como primitiva ABI de baixo nível no núcleo C.
 - `std/system/cron_host.joss` e `std/system/cron_scheduler.joss`: validação, aliases, matching, registro, ticker e invocação de callbacks Cron em Joss puro. `Future` usa uma caixa ABI de ownership e `__joss_runtime_shutdown` interrompe e aguarda o ticker antes do encerramento; `joss_cron_rt.inc` foi removido.

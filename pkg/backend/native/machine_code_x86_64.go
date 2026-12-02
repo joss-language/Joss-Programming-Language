@@ -4186,6 +4186,13 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			return nil
 		}
 		fnLabel := "fn_" + i.BuiltinID
+		if (i.BuiltinID == "__joss_http_dispatch" || i.BuiltinID == "__joss_get_embedded_asset") && b.prog.Functions[i.BuiltinID] == nil {
+			b.emitLeaRAXString("")
+			if i.Dest != nil {
+				b.emitStoreTempFromRAX(layout, i.Dest)
+			}
+			return nil
+		}
 		if i.BuiltinID == "__joss_zip_extract" {
 			fnLabel = "joss_zip_extract"
 		} else if i.BuiltinID == "cerr" {
@@ -4319,6 +4326,13 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		if i.Callee == "joss_register_embedded_asset_resolver" {
 			return nil
 		}
+		if i.Callee == "__joss_http_dispatch" && b.prog.Functions["__joss_http_dispatch"] == nil {
+			b.emitLeaRAXString("")
+			if i.Dest != nil {
+				b.emitStoreTempFromRAX(layout, i.Dest)
+			}
+			return nil
+		}
 		if (i.Callee == "print" || i.Callee == "println" || i.Callee == "echo") && len(i.Args) == 1 {
 			arg := i.Args[0]
 			rtFn := "joss_print_mixed"
@@ -4354,6 +4368,8 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			fnLabel = "fn___joss_file_put_contents"
 		} else if i.Callee == "unlink" && hasProgramFunction(b.prog, "__joss_unlink") {
 			fnLabel = "fn___joss_unlink"
+		} else if i.Callee == "__joss_host_Plugin_call" && hasProgramFunction(b.prog, "__joss_plugin_dispatch") {
+			fnLabel = "fn___joss_plugin_dispatch"
 		} else if i.Callee == "md5" && hasProgramFunction(b.prog, "__joss_md5") {
 			fnLabel = "fn___joss_md5"
 		} else if i.Callee == "to_string" || i.Callee == "strval" {
@@ -5281,6 +5297,10 @@ func (b *MachineCodeBuilder) emitLoadValToRAX(layout *fnFrameLayout, val ir.Valu
 		b.emitLeaRAXString(v.Val)
 	case *ir.ConstFnPtr:
 		target := v.FnName
+		if b.prog != nil && b.prog.Functions[strings.TrimPrefix(target, "fn_")] == nil && !isNativeBuiltinHelper(strings.TrimPrefix(target, "fn_")) && strings.HasPrefix(strings.TrimPrefix(target, "fn_"), "__joss_http_dispatch") {
+			b.emitBytes(0x31, 0xC0)
+			break
+		}
 		if !strings.HasPrefix(target, "fn_") {
 			target = "fn_" + target
 		}

@@ -1,6 +1,8 @@
 package core
 
 import (
+	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/jossecurity/joss/pkg/parser"
@@ -144,10 +146,29 @@ func (r *Runtime) installStandardBindings() {
 	r.Variables["JOSS_VERSION"] = version.Version
 }
 
+func isNativeOnlyStdlibUnit(path string) bool {
+	p := strings.Trim(filepath.ToSlash(path), "<>")
+	for _, suffix := range []string{
+		"std/database/db_native.joss",
+		"std/date/datetime.joss",
+		"std/database/blueprint.joss",
+		"std/database/model_native.joss",
+		"std/http/runtime_helpers.joss",
+		"std/http/client_host.joss",
+		"std/system/io_streams.joss",
+		"std/net/socket_native.joss",
+	} {
+		if strings.HasSuffix(p, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *Runtime) loadStdlib() {
 	units := std.GetStdlibUnits()
 	for _, unit := range units {
-		if unit.Program == nil {
+		if unit.Program == nil || isNativeOnlyStdlibUnit(unit.Path) {
 			continue
 		}
 		for _, stmt := range unit.Program.Statements {

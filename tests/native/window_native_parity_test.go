@@ -114,7 +114,7 @@ print("GUI_SERVER_DONE");
 	}
 	_, err = backend.BuildProgram(irProg, backend.BuildOptions{
 		Target:     backend.HostTarget(),
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: outExe,
 		GUI:        true,
 	})

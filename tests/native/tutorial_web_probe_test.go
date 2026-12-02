@@ -78,7 +78,7 @@ func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 	}
 
 	target := backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}
-	if err := backend.ValidateAOTCapabilitiesForBackend(irProg, target, backend.BackendLLVM); err != nil {
+	if err := backend.ValidateAOTCapabilitiesForBackend(irProg, target, backend.BackendAuto); err != nil {
 		t.Fatalf("ValidateAOTCapabilitiesForBackend(BackendLLVM) failed:\n%v", err)
 	}
 
@@ -88,7 +88,7 @@ func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 	}
 	res, err := backend.BuildProgram(irProg, backend.BuildOptions{
 		Target:     target,
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: outExe,
 	})
 	if err != nil {

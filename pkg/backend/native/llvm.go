@@ -121,58 +121,8 @@ func (e *LLVMEmitter) Emit(prog *ir.Program) (string, error) {
 		buf.WriteString("\n")
 	}
 
-	// Declarar funciones de runtime requeridas
-	buf.WriteString("; Declaraciones de Runtime Nativo Joss\n")
-	buf.WriteString("declare void @joss_print_i64(i64)\n")
-	buf.WriteString("declare void @joss_print_f64(double)\n")
-	buf.WriteString("declare void @joss_print_bool(i1)\n")
-	buf.WriteString("declare void @joss_print_string(i8*)\n")
-	buf.WriteString("declare void @joss_print_mixed(i64)\n")
-	buf.WriteString("declare void @joss_panic(i8*)\n")
-	buf.WriteString("declare void @joss_trace_push(i8*, i8*, i64)\n")
-	buf.WriteString("declare void @joss_trace_pop()\n")
-	buf.WriteString("declare void @joss_trace_set_line(i64)\n")
-	buf.WriteString("declare void @joss_gc_init(i8*)\n")
-	buf.WriteString("declare void @joss_gc_set_policy(i64 (i64)*)\n")
-	buf.WriteString("declare void @joss_gc_set_manage_policy(i64 (i64, i64, i64)*)\n")
-	buf.WriteString("declare void @joss_gc_set_sweep_policy(i64 (i64, i64, i64, i64)*)\n")
-	buf.WriteString("declare void @joss_gc_set_trace_policy(i64 (i64)*)\n")
-	buf.WriteString("declare void @joss_gc_set_alloc_policy(i64 (i64, i64, i64, i64, i64, i64)*)\n")
-	buf.WriteString("declare void @joss_gc_set_collect_policy(i64 (i64, i64, i64, i64, i64)*)\n")
-	buf.WriteString("declare void @joss_gc_set_mark_policy(i64 (i64, i64)*)\n")
-	buf.WriteString("declare void @joss_gc_set_scan_policy(i64 (i64, i64, i64)*)\n")
-	buf.WriteString("declare void @joss_gc_set_roots_policy(i64 (i64, i64, i64, i64, i64, i64, i64)*)\n")
-	buf.WriteString("declare void @joss_arena_set_policy(i64 (i64)*, i64 (i64, i64)*, i64 (i64)*, i64 (i64)*, void (i64)*)\n")
-	buf.WriteString("declare void @joss_owned_scope_set_policy(i64 (i64, i64)*, void (i64)*)\n")
-	buf.WriteString("declare void @joss_buffer_set_policy(i64 (i64)*, i64 (i64, i64)*, void (i64)*)\n")
-	buf.WriteString("declare void @joss_map_set_policy(i64 ()*, void (i64, i64, i64)*, i64 (i64, i64)*, void (i64, i64)*, i64 (i64)*)\n")
-	buf.WriteString("declare void @joss_array_set_policy(i64 (i64)*, void (i64, i64)*, i64 (i64, i64)*, void (i64, i64, i64)*, i64 (i64)*, i64 (i64)*)\n")
-	buf.WriteString("declare void @joss_box_set_policy(i64 (i64, i64)*, i64 (i64)*, i64 (i64)*)\n")
-	buf.WriteString("declare void @joss_nominal_set_policy(i64 (i64, i64, i64)*, i64 (i64, i64)*, void (i64, i64, i64)*, i1 (i64)*)\n")
-	buf.WriteString("declare void @joss_raw_memory_set_policy(i64 (i64, i64)*, i64 (i64, i64, i64)*, i64 (i64, i64)*, void (i64)*)\n")
-	buf.WriteString("declare void @joss_memory_set_watchdog_policy(void ()*)\n")
-	buf.WriteString("declare void @joss_gc_add_root(i8**)\n")
-	buf.WriteString("declare i8* @llvm.frameaddress(i32)\n")
-	buf.WriteString("declare i8* @joss_try_push()\n")
-	buf.WriteString("declare void @joss_try_pop()\n")
-	buf.WriteString("declare i8* @joss_catch_msg()\n")
-	buf.WriteString("declare void @joss_throw(i8*)\n")
-	if e.TargetOS == "windows" {
-		if e.TargetArch == "arm64" {
-			buf.WriteString("declare i32 @__intrinsic_setjmpex(i8*, i8*) returns_twice\n")
-		} else {
-			buf.WriteString("declare i32 @setjmp(i8*, i8*) returns_twice\n")
-		}
-	} else {
-		buf.WriteString("declare i32 @setjmp(i8*) returns_twice\n")
-	}
-	buf.WriteString("declare i8* @joss_str_concat(i8*, i8*)\n")
-	buf.WriteString("declare i8* @joss_obj_new(i8*)\n")
-	buf.WriteString("declare i8* @joss_nominal_obj_new(i8*, i64, i8**)\n")
-	buf.WriteString("declare void @joss_obj_set_field_i64(i8*, i8*, i64)\n")
-	buf.WriteString("declare i64 @joss_obj_get_field_i64(i8*, i8*)\n")
-	buf.WriteString("declare void @joss_obj_set_field_str(i8*, i8*, i8*)\n")
-	buf.WriteString("declare i8* @joss_obj_get_field_str(i8*, i8*)\n")
+	// Emitir shims libc autocontenidos para compilación LLVM opcional sin runtime C11
+	emitOptionalLLVMRuntimeShims(&buf, e.TargetOS, e.TargetArch)
 	buf.WriteString(`define internal i64 @__joss_fast_obj_get(i8* %obj, i64 %slot, i8* %field) alwaysinline {
 entry:
 	%isnull = icmp eq i8* %obj, null
@@ -224,13 +174,6 @@ slow:
 	ret void
 }
 `)
-	buf.WriteString("declare i8* @joss_arr_new(i64)\n")
-	buf.WriteString("declare void @joss_arr_push_i64(i8*, i64)\n")
-	buf.WriteString("declare void @joss_arr_push_str(i8*, i8*)\n")
-	buf.WriteString("declare i64 @joss_arr_get_i64(i8*, i64)\n")
-	buf.WriteString("declare i8* @joss_arr_get_str(i8*, i64)\n")
-	buf.WriteString("declare void @joss_arr_set_i64(i8*, i64, i64)\n")
-	buf.WriteString("declare void @joss_arr_set_str(i8*, i64, i8*)\n")
 	buf.WriteString(`define internal i64 @__joss_fast_arr_get(i8* %arr, i64 %idx) alwaysinline {
 entry:
 	%isnull = icmp eq i8* %arr, null
@@ -286,48 +229,6 @@ slow:
 	ret void
 }
 `)
-	buf.WriteString("declare i64 @joss_arr_len(i8*)\n")
-	buf.WriteString("declare i8* @joss_map_new()\n")
-	buf.WriteString("declare void @joss_map_set_i64(i8*, i8*, i64)\n")
-	buf.WriteString("declare i64 @joss_map_get_i64(i8*, i8*)\n")
-	buf.WriteString("declare void @joss_map_set_str(i8*, i8*, i8*)\n")
-	buf.WriteString("declare i8* @joss_map_get_str(i8*, i8*)\n\n")
-	buf.WriteString("declare void @joss_map_delete_i64(i8*, i8*)\n")
-	buf.WriteString("declare i8* @joss_box_value(i64, i64)\n")
-	buf.WriteString("declare i64 @joss_unbox_value(i64)\n")
-	buf.WriteString("declare void @joss_closure_env_set(i8*, i8*)\n")
-	buf.WriteString("declare i8* @joss_closure_env_get(i8*)\n")
-	buf.WriteString("declare i8* @joss_closure_alloc(i8*, i8*)\n")
-	buf.WriteString("declare i8* @joss_closure_prepare_call(i8*)\n")
-	buf.WriteString("declare i1 @joss_is_not_null(i64)\n")
-	buf.WriteString("declare i8* @joss_i64_to_str(i64)\n")
-	buf.WriteString("declare i8* @joss_f64_to_string(double)\n")
-	buf.WriteString("declare i8* @joss_buf_new(i64)\n")
-	buf.WriteString("declare void @joss_buf_free(i8*)\n")
-	buf.WriteString("declare i64 @joss_buf_len(i8*)\n")
-	buf.WriteString("declare i8 @joss_buf_get(i8*, i64)\n")
-	buf.WriteString("declare void @joss_buf_set(i8*, i64, i8)\n")
-	buf.WriteString("declare void @joss_buf_append_byte(i8*, i8)\n")
-	buf.WriteString("declare void @joss_buf_append_cstr(i8*, i8*)\n")
-	buf.WriteString("declare i8* @joss_buf_to_cstr(i8*)\n")
-	buf.WriteString("declare i8* @joss_sb_new()\n")
-	buf.WriteString("declare void @joss_sb_append(i8*, i8*)\n")
-	buf.WriteString("declare void @joss_sb_append_i64(i8*, i64)\n")
-	buf.WriteString("declare i8* @joss_sb_to_string(i8*)\n")
-	buf.WriteString("declare i64 @joss_intval(i64)\n")
-	buf.WriteString("declare i64 @joss_abs(i64)\n")
-	buf.WriteString("declare i64 @joss_min(i64, i64)\n")
-	buf.WriteString("declare i64 @joss_max(i64, i64)\n")
-	buf.WriteString("declare i64 @joss_strlen(i8*)\n")
-	buf.WriteString("declare i1 @joss_str_eq(i8*, i8*)\n")
-	buf.WriteString("declare i1 @joss_dp_get(i64, i64, i64, i64*)\n")
-	buf.WriteString("declare void @joss_dp_put(i64, i64, i64, i64)\n")
-	buf.WriteString("declare i64 @joss_async_spawn(i64, i1)\n")
-	buf.WriteString("declare i64 @joss_async_await(i64)\n")
-	buf.WriteString("declare i64 @joss_make_chan(i64)\n")
-	buf.WriteString("declare void @joss_send(i64, i64)\n")
-	buf.WriteString("declare i64 @joss_recv(i64)\n")
-	buf.WriteString("declare void @joss_close(i64)\n")
 
 	fixedDecls := map[string]bool{
 		"joss_print_i64": true, "joss_print_f64": true, "joss_print_bool": true,
@@ -353,10 +254,19 @@ slow:
 		"joss_dp_get": true, "joss_dp_put": true,
 		"joss_async_spawn": true, "joss_async_await": true,
 		"joss_make_chan": true, "joss_send": true, "joss_recv": true, "joss_close": true,
+		"malloc": true, "calloc": true, "realloc": true, "free": true,
+		"strlen": true, "strcmp": true, "memcpy": true,
+		"puts": true, "printf": true, "snprintf": true, "exit": true,
 	}
 
-	e.varargSyms = make(map[string]bool)
+	e.varargSyms = map[string]bool{
+		"printf":   true,
+		"snprintf": true,
+	}
 	e.symRetTypes = map[string]string{
+		"malloc": "i8*", "calloc": "i8*", "realloc": "i8*", "free": "void",
+		"strlen": "i64", "strcmp": "i32", "memcpy": "i8*",
+		"puts": "i32", "printf": "i32", "snprintf": "i32", "exit": "void",
 		"joss_intval": "i64", "joss_abs": "i64", "joss_min": "i64", "joss_max": "i64",
 		"joss_strlen": "i64", "joss_str_eq": "i1",
 		"joss_print_i64": "void", "joss_print_f64": "void", "joss_print_bool": "void",
@@ -370,6 +280,17 @@ slow:
 		"joss_make_chan": "i64", "joss_send": "void", "joss_recv": "i64", "joss_close": "void",
 	}
 	e.symArgTypes = map[string][]string{
+		"malloc":                    {"i64"},
+		"calloc":                    {"i64", "i64"},
+		"realloc":                   {"i8*", "i64"},
+		"free":                      {"i8*"},
+		"strlen":                    {"i8*"},
+		"strcmp":                    {"i8*", "i8*"},
+		"memcpy":                    {"i8*", "i8*", "i64"},
+		"puts":                      {"i8*"},
+		"printf":                    {"i8*"},
+		"snprintf":                  {"i8*", "i64", "i8*"},
+		"exit":                      {"i32"},
 		"joss_intval":               {"i64"},
 		"joss_abs":                  {"i64"},
 		"joss_min":                  {"i64", "i64"},

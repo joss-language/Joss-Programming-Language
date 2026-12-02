@@ -21,13 +21,11 @@ func handleToolchainCommand(args []string) int {
 			if tc.RootDir != "" {
 				fmt.Printf("  Raíz: %s\n", tc.RootDir)
 			}
-			if rtPath, err := llvmbackend.EnsureRuntimeC(""); err == nil {
-				fmt.Printf("✓ Runtime C11 embebido listo: %s\n", rtPath)
-			}
+			fmt.Println("✓ Runtime nativo 100% Joss puro listo (cero C11 / cero Rust)")
 			return 0
 		}
-		fmt.Println("ℹ️  No hay toolchain LLVM/C local instalado todavía.")
-		fmt.Println("   Ejecuta 'joss toolchain install' o 'joss build <archivo> --native' para instalarlo automáticamente en ~/.joss/toolchain/.")
+		fmt.Println("ℹ️  Backend nativo Joss activo por defecto (x86_64/AArch64 sin dependencias externas).")
+		fmt.Println("   El toolchain LLVM opcional (para joss.yaml con llvm: true) no está instalado; ejecuta 'joss toolchain install' si lo necesitas.")
 		return 0
 
 	case "install":

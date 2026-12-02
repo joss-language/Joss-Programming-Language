@@ -159,7 +159,7 @@ func TestNativeCapabilityGapDetection(t *testing.T) {
 	}
 }
 
-func TestBuildRejectsMissingAOTCapabilityBeforePreparingProjectAssets(t *testing.T) {
+func TestBuildAcceptsPureJossServicesAndPreparesProjectAssets(t *testing.T) {
 	project := t.TempDir()
 	t.Chdir(project)
 
@@ -176,12 +176,9 @@ func TestBuildRejectsMissingAOTCapabilityBeforePreparingProjectAssets(t *testing
 		t.Fatal(err)
 	}
 
-	_, err := buildNativeProgram("main.joss", "", "windows-amd64", false, false, false, false, "native")
-	if err == nil || !strings.Contains(err.Error(), "Cache::get") {
-		t.Fatalf("build should reject the missing AOT service capability, got %v", err)
-	}
-	if _, err := os.Stat(filepath.Join("public", "css", "probe.css")); !os.IsNotExist(err) {
-		t.Fatalf("AOT preflight should reject before compiling project styles; stat error = %v", err)
+	// Cache is implemented in pure Joss (std/*.joss), so the AOT preflight must accept it.
+	if _, err := buildNativeProgram("main.joss", "", "windows-amd64", false, false, false, false, "native"); err != nil {
+		t.Fatalf("pure-Joss Cache service must build natively, got %v", err)
 	}
 }
 

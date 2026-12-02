@@ -113,7 +113,7 @@ print(fib(28));
 	}
 	if _, err := backend.BuildProgram(irProg, backend.BuildOptions{
 		Target:     target,
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: cliBin,
 	}); err != nil {
 		t.Fatalf("compile CLI failed: %v", err)
@@ -175,7 +175,7 @@ print($row["name"]);
 	}
 	if _, err := backend.BuildProgram(irProg2, backend.BuildOptions{
 		Target:     target,
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: dbBin,
 	}); err != nil {
 		t.Fatalf("compile DB failed: %v", err)

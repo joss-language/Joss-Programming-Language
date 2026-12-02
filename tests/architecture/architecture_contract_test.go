@@ -359,3 +359,26 @@ func TestArchitecture_ZeroGoRuntimeEngineOrLegacyRunner(t *testing.T) {
 		}
 	}
 }
+
+func TestArchitecture_ZeroRustAndZeroCInCore(t *testing.T) {
+	rtRoot := filepath.Join("..", "..", "runtime")
+	if _, err := os.Stat(rtRoot); err == nil {
+		err = filepath.WalkDir(rtRoot, func(path string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				return nil
+			}
+			ext := strings.ToLower(filepath.Ext(d.Name()))
+			switch ext {
+			case ".rs", ".c", ".h", ".inc":
+				t.Fatalf("CI GATE FAILURE: core runtime must have zero Rust/C files, found %s", path)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk runtime/: %v", err)
+		}
+	}
+}

@@ -96,7 +96,7 @@ print(fib(28));
 
 		resLLVM, err := backend.BuildProgram(irProg, backend.BuildOptions{
 			Target:     backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH},
-			Backend:    backend.BackendLLVM,
+			Backend:    backend.BackendAuto,
 			OutputPath: llvmExe,
 		})
 		if err != nil {
@@ -165,7 +165,7 @@ print(fib(28));
 		}
 		resNat, err := backend.BuildProgram(irProg, backend.BuildOptions{
 			Target:     backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH},
-			Backend:    backend.BackendLLVM,
+			Backend:    backend.BackendAuto,
 			OutputPath: nativeWebBin,
 		})
 		if err != nil {

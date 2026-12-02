@@ -266,7 +266,7 @@ func (r *Runner) runTestFile(filePath string) (TestSuite, error) {
 
 	if _, err := native.BuildProgram(irProg, native.BuildOptions{
 		Target:     native.HostTarget(),
-		Backend:    native.BackendLLVM,
+		Backend:    native.BackendAuto,
 		OutputPath: binPath,
 	}); err != nil {
 		return suite, fmt.Errorf("native test build failed: %w", err)
