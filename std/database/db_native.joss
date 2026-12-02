@@ -79,6 +79,15 @@ private func __joss_db_ensure_connected() : bool {
     (($drv == "sqlite" || $drv == "sqlite3") && strlen($dbPath) == 0) ? {
         $dbPath = "database.sqlite"
     }
+    (($drv == "mysql" || $drv == "mariadb")) ? {
+        JossDbState::$driver = "mysql"
+        string $host = env("DB_HOST", "127.0.0.1:3306")
+        string $user = env("DB_USER", env("DB_USERNAME", "root"))
+        string $pass = env("DB_PASS", env("DB_PASSWORD", ""))
+        string $dbName = env("DB_NAME", env("DB_DATABASE", ""))
+        JossDbState::$connected = __joss_mysql_connect($host, $user, $pass, $dbName)
+        return JossDbState::$connected
+    }
     (($drv == "sqlite" || $drv == "sqlite3") && strlen($dbPath) > 0) ? {
         JossDbState::$driver = "sqlite"
         int $ppDb = JossOS::allocRaw(8)
@@ -131,7 +140,13 @@ private func __joss_db_bind_params(int $stmt, array $bindings) : void {
 }
 
 public func __joss_db_query(string $sql, array $bindings = []) : array {
-    guard (__joss_db_ensure_connected() && JossDbState::$dbHandle != 0) : {
+    guard (__joss_db_ensure_connected()) : {
+        return []
+    }
+    (JossDbState::$driver == "mysql") ? {
+        return __joss_mysql_query($sql, $bindings)
+    }
+    guard (JossDbState::$dbHandle != 0) : {
         return []
     }
     int $ppStmt = JossOS::allocRaw(8)
@@ -201,7 +216,13 @@ return $rows
 }
 
 public func __joss_db_execute(string $sql, array $bindings = []) : int {
-    guard (__joss_db_ensure_connected() && JossDbState::$dbHandle != 0) : {
+    guard (__joss_db_ensure_connected()) : {
+        return 0
+    }
+    (JossDbState::$driver == "mysql") ? {
+        return __joss_mysql_execute($sql, $bindings)
+    }
+    guard (JossDbState::$dbHandle != 0) : {
         return 0
     }
     int $ppStmt = JossOS::allocRaw(8)

@@ -2,6 +2,7 @@
 // Uses Windows WinHTTP (winhttp.dll) natively for full HTTP/HTTPS + TLS 1.3 support.
 extern "C" library "winhttp.dll" {
 public func WinHttpOpen(int $agentW, int $accessType, int $proxyW, int $bypassW, int $flags): int
+public func WinHttpSetTimeouts(int $hInternet, int $resolveTimeout, int $connectTimeout, int $sendTimeout, int $receiveTimeout): int
 public func WinHttpConnect(int $hSession, int $serverW, int $port, int $reserved): int
 public func WinHttpOpenRequest(int $hConnect, int $verbW, int $pathW, int $versionW, int $referrerW, int $acceptTypes, int $flags): int
 public func WinHttpAddRequestHeaders(int $hReq, int $headersW, int $len, int $modifiers): int
@@ -36,6 +37,9 @@ public func __joss_winhttp_request(string $verb, string $host, int $port, string
         return {"status" : 0, "body": "", "headers" : {
         }, "error": "WinHttpOpen failed"
     }
+}
+unsafe {
+    WinHttpSetTimeouts($hSession, 3000, 3000, 5000, 5000)
 }
 int $hostW = __joss_to_utf16le($host)
 int $hConnect = 0

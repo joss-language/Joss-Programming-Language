@@ -2930,8 +2930,11 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
 		b.emitBytes(0x53)                   // push rbx
 		b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
-		b.emitBytes(0x48, 0x89, 0xCB)       // mov rbx, rcx (taskBox)
-		b.emitBytes(0x48, 0x8B, 0x0B)       // mov rcx, [rbx + 0] (closure or fnPtr)
+		b.emitCallLabel("joss_unbox_value")
+		b.emitBytes(0x48, 0x89, 0xC3) // mov rbx, rax (unboxed taskBox)
+		b.emitBytes(0x48, 0x85, 0xDB) // test rbx, rbx
+		b.emitJeLabel(".await_ret_zero")
+		b.emitBytes(0x48, 0x8B, 0x0B) // mov rcx, [rbx + 0] (closure or fnPtr)
 		b.emitCallLabel("joss_closure_prepare_call")
 		b.emitBytes(0xFF, 0xD0)             // call rax
 		b.emitBytes(0x48, 0x89, 0x43, 0x08) // mov [rbx + 8], rax (result)
@@ -2967,7 +2970,10 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
 		b.emitBytes(0x53)                   // push rbx
 		b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
-		b.emitBytes(0x48, 0x89, 0xCB)       // mov rbx, rcx (taskBox)
+		b.emitCallLabel("joss_unbox_value")
+		b.emitBytes(0x48, 0x89, 0xC3) // mov rbx, rax (unboxed taskBox)
+		b.emitBytes(0x48, 0x85, 0xDB) // test rbx, rbx
+		b.emitJeLabel(".await_ret_zero")
 		if b.target.OS == "windows" {
 			b.emitBytes(0x48, 0x8B, 0x4B, 0x10) // mov rcx, [rbx + 16] (hThread)
 			b.emitBytes(0x48, 0x85, 0xC9)       // test rcx, rcx
@@ -2981,7 +2987,11 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 			b.emitBytes(0x48, 0xC7, 0x43, 0x10, 0x00, 0x00, 0x00, 0x00) // mov qword ptr [rbx + 16], 0
 		}
 		b.defineLabel(".await_load_res")
-		b.emitBytes(0x48, 0x8B, 0x43, 0x08)             // mov rax, [rbx + 8] (result)
+		b.emitBytes(0x48, 0x8B, 0x43, 0x08) // mov rax, [rbx + 8] (result)
+		b.emitJmpLabel(".await_epilogue")
+		b.defineLabel(".await_ret_zero")
+		b.emitBytes(0x31, 0xC0) // xor eax, eax
+		b.defineLabel(".await_epilogue")
 		b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x5B, 0x5D) // add rsp, 40; pop rbx; pop rbp
 		b.defineLabel(".await_ret_null")
 		b.emitBytes(0xC3)

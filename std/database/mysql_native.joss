@@ -1,0 +1,390 @@
+// Pure-Joss MySQL / MariaDB wire-protocol client (`std/database/mysql_native.joss`).
+// 100% pure Joss over Socket::tcp — zero ASM, zero C11, zero Rust.
+public class JossMySQLState {
+    public static mixed $sock = null
+    public static bool $connected = false
+    public static string $host = "127.0.0.1"
+    public static int $port = 3306
+    public static string $user = "root"
+    public static string $pass = ""
+    public static string $db = ""
+}
+
+private func __joss_mysql_rol32(int $v, int $n): int {
+    int $x = __joss_bit_and($v, 4294967295)
+    int $left = __joss_bit_and($x * (1 << $n), 4294967295)
+    int $right = $x >> (32 - $n)
+    return __joss_bit_or($left, $right)
+}
+
+private func __joss_mysql_sha1_bytes(string $msg): array<int> {
+    int $mlen = strlen($msg)
+    array<int> $bytes = []
+    int $i = 0
+    while ($i < $mlen) {
+        $bytes [] = __joss_string_byte_at($msg, $i)
+        $i = $i + 1
+    }
+    $bytes [] = 128
+    while ((count($bytes) % 64) != 56) {
+        $bytes [] = 0
+    }
+    int $bitLen = $mlen * 8
+    int $s = 56
+    while ($s >= 0) {
+        $bytes [] = __joss_bit_and($bitLen >> $s, 255)
+        $s = $s - 8
+    }
+    int $h0 = 1732584193
+    int $h1 = 4023233417
+    int $h2 = 2562383102
+    int $h3 = 271733878
+    int $h4 = 3285377520
+    int $total = count($bytes)
+    int $off = 0
+    while ($off < $total) {
+        array<int> $w = []
+        int $j = 0
+        while ($j < 16) {
+            int $p = $off + $j * 4
+            int $word = ($bytes [$p] << 24) + ($bytes [$p + 1] << 16) + ($bytes [$p + 2] << 8) + $bytes [$p + 3]
+            $w [] = __joss_bit_and($word, 4294967295)
+            $j = $j + 1
+        }
+        while ($j < 80) {
+            int $t = __joss_bit_xor(__joss_bit_xor(__joss_bit_xor($w [$j - 3], $w [$j - 8]), $w [$j - 14]), $w [$j - 16])
+            $w [] = __joss_mysql_rol32($t, 1)
+            $j = $j + 1
+        }
+        int $a = $h0
+        int $b = $h1
+        int $c = $h2
+        int $d = $h3
+        int $e = $h4
+        $j = 0
+        while ($j < 80) {
+            int $f = 0
+            int $k = 0
+            ($j < 20) ? {
+                $f = __joss_bit_or(__joss_bit_and($b, $c), __joss_bit_and(__joss_bit_xor($b, 4294967295), $d))
+                $k = 1518500249
+            } : {
+                ($j < 40) ? {
+                    $f = __joss_bit_xor(__joss_bit_xor($b, $c), $d)
+                    $k = 1859775393
+                } : {
+                    ($j < 60) ? {
+                        $f = __joss_bit_or(__joss_bit_or(__joss_bit_and($b, $c), __joss_bit_and($b, $d)), __joss_bit_and($c, $d))
+                        $k = 2400959708
+                    } : {
+                        $f = __joss_bit_xor(__joss_bit_xor($b, $c), $d)
+                        $k = 3395469782
+                    }
+                }
+            }
+            int $temp = __joss_bit_and(__joss_mysql_rol32($a, 5) + $f + $e + $k + $w [$j], 4294967295)
+            $e = $d
+            $d = $c
+            $c = __joss_mysql_rol32($b, 30)
+            $b = $a
+            $a = $temp
+            $j = $j + 1
+        }
+        $h0 = __joss_bit_and($h0 + $a, 4294967295)
+        $h1 = __joss_bit_and($h1 + $b, 4294967295)
+        $h2 = __joss_bit_and($h2 + $c, 4294967295)
+        $h3 = __joss_bit_and($h3 + $d, 4294967295)
+        $h4 = __joss_bit_and($h4 + $e, 4294967295)
+        $off = $off + 64
+    }
+    array<int> $hs = [$h0, $h1, $h2, $h3, $h4]
+    array<int> $out = []
+    int $hi = 0
+    while ($hi < 5) {
+        int $hv = $hs [$hi]
+        $out [] = __joss_bit_and($hv >> 24, 255)
+        $out [] = __joss_bit_and($hv >> 16, 255)
+        $out [] = __joss_bit_and($hv >> 8, 255)
+        $out [] = __joss_bit_and($hv, 255)
+        $hi = $hi + 1
+    }
+    return $out
+}
+
+private func __joss_mysql_bytes_to_str(array<int> $arr): string {
+    string $out = ""
+    int $i = 0
+    int $n = count($arr)
+    while ($i < $n) {
+        $out = $out . chr($arr [$i])
+        $i = $i + 1
+    }
+    return $out
+}
+
+private func __joss_mysql_read_exact(mixed $sock, int $n): string {
+    string $buf = ""
+    while (strlen($buf) < $n) {
+        int $rem = $n - strlen($buf)
+        string $chunk = strval($sock->receive($rem))
+        (strlen($chunk) == 0) ? {
+            break
+        }
+        $buf = $buf . $chunk
+    }
+    return $buf
+}
+
+private func __joss_mysql_read_packet(mixed $sock) : string {
+    string $hdr = __joss_mysql_read_exact($sock, 4)
+    (strlen($hdr) < 4) ? {
+        return ""
+    }
+    int $b0 = __joss_string_byte_at($hdr, 0)
+    int $b1 = __joss_string_byte_at($hdr, 1)
+    int $b2 = __joss_string_byte_at($hdr, 2)
+    int $plen = $b0 + ($b1 << 8) + ($b2 << 16)
+    ($plen <= 0) ? {
+        return ""
+    }
+    return __joss_mysql_read_exact($sock, $plen)
+}
+
+private func __joss_mysql_write_packet(mixed $sock, int $seq, string $payload) : void {
+    int $n = strlen($payload)
+    string $hdr = chr(__joss_bit_and($n, 255)) . chr(__joss_bit_and($n >> 8, 255)) . chr(__joss_bit_and($n >> 16, 255)) . chr(__joss_bit_and($seq, 255))
+    $sock->send($hdr . $payload)
+}
+
+private func __joss_mysql_read_lenenc(string $pkt, int $pos) : map {
+    int $n = strlen($pkt)
+    ($pos >= $n) ? {
+        return {"val" : 0, "next": $pos
+    }
+}
+int $fb = __joss_string_byte_at($pkt, $pos)
+($fb < 251) ? {
+    return {"val" : $fb, "next": $pos + 1
+}
+}
+($fb == 252 && $pos + 3 <= $n) ? {
+    int $v = __joss_string_byte_at($pkt, $pos + 1) + (__joss_string_byte_at($pkt, $pos + 2) << 8)
+    return {"val" : $v, "next": $pos + 3
+}
+}
+($fb == 253 && $pos + 4 <= $n) ? {
+    int $v = __joss_string_byte_at($pkt, $pos + 1) + (__joss_string_byte_at($pkt, $pos + 2) << 8) + (__joss_string_byte_at($pkt, $pos + 3) << 16)
+    return {"val" : $v, "next": $pos + 4
+}
+}
+return {"val": 0, "next": $pos + 1
+}
+}
+
+private func __joss_mysql_read_lenenc_str(string $pkt, int $pos): map {
+    map $lenInfo = __joss_mysql_read_lenenc($pkt, $pos)
+    int $slen = intval($lenInfo ["val"])
+    int $start = intval($lenInfo ["next"])
+    string $val = ($slen > 0) ? substr($pkt, $start, $slen) : ""
+    return {"val": $val, "next": $start + $slen
+}
+}
+
+public func __joss_mysql_connect(string $hostPort, string $user, string $pass, string $db): bool {
+    string $host = trim($hostPort)
+    int $port = 3306
+    var $cp = strpos($host, ":")
+    int $ci = ($cp === false) ? - 1 : intval($cp)
+    ($ci >= 0) ? {
+        $port = intval(substr($host, $ci + 1))
+        $host = substr($host, 0, $ci)
+    }
+    (strlen($host) == 0) ? {
+        $host = "127.0.0.1"
+    }
+    JossMySQLState::$host = $host
+    JossMySQLState::$port = $port
+    JossMySQLState::$user = $user
+    JossMySQLState::$pass = $pass
+    JossMySQLState::$db = $db
+    JossMySQLState::$connected = false
+    var $sock = Socket::tcp($host, strval($port))
+    guard ($sock != null) : {
+        return false
+    }
+    string $hs = __joss_mysql_read_packet($sock)
+    int $hsLen = strlen($hs)
+    ($hsLen < 20 || __joss_string_byte_at($hs, 0) != 10) ? {
+        $sock->close()
+        return false
+    }
+    // Skip server version (NUL-terminated)
+    int $pos = 1
+    while ($pos < $hsLen && __joss_string_byte_at($hs, $pos) != 0) {
+        $pos = $pos + 1
+    }
+    $pos = $pos + 1 + 4
+    // auth_plugin_data_part_1 (8 bytes)
+    string $salt = substr($hs, $pos, 8)
+    $pos = $pos + 8 + 1 + 2 + 1 + 2 + 2 + 1 + 10
+    // auth_plugin_data_part_2 (12 bytes)
+    ($pos + 12 <= $hsLen) ? {
+        $salt = $salt . substr($hs, $pos, 12)
+    }
+    // Compute mysql_native_password token
+    string $authResp = ""
+    (strlen($pass) > 0) ? {
+        array<int> $s1 = __joss_mysql_sha1_bytes($pass)
+        array<int> $s2 = __joss_mysql_sha1_bytes(__joss_mysql_bytes_to_str($s1))
+        array<int> $s3 = __joss_mysql_sha1_bytes($salt . __joss_mysql_bytes_to_str($s2))
+        array<int> $tok = []
+        int $ti = 0
+        while ($ti < 20) {
+            $tok [] = __joss_bit_xor($s1 [$ti], $s3 [$ti])
+            $ti = $ti + 1
+        }
+        $authResp = __joss_mysql_bytes_to_str($tok)
+    }
+    // Capability flags: CLIENT_LONG_PASSWORD(1) | CLIENT_PROTOCOL_41(512) | CLIENT_SECURE_CONNECTION(32768) | CLIENT_CONNECT_WITH_DB(8) | CLIENT_PLUGIN_AUTH(524288) = 0x00088209
+    string $resp = chr(9) . chr(130) . chr(8) . chr(0)
+    // max_packet_size = 16MB (0x01000000)
+    $resp = $resp . chr(0) . chr(0) . chr(0) . chr(1)
+    // charset utf8mb4 (45)
+    $resp = $resp . chr(45)
+    // 23 zero reserved bytes
+    int $zi = 0
+    while ($zi < 23) {
+        $resp = $resp . chr(0)
+        $zi = $zi + 1
+    }
+    $resp = $resp . $user . chr(0)
+    $resp = $resp . chr(strlen($authResp)) . $authResp
+    $resp = $resp . $db . chr(0)
+    $resp = $resp . "mysql_native_password" . chr(0)
+    __joss_mysql_write_packet($sock, 1, $resp)
+    string $okPkt = __joss_mysql_read_packet($sock)
+    (strlen($okPkt) > 0 && __joss_string_byte_at($okPkt, 0) == 0) ? {
+        JossMySQLState::$sock = $sock
+        JossMySQLState::$connected = true
+        return true
+    }
+    $sock->close()
+    return false
+}
+
+private func __joss_mysql_escape_str(string $s) : string {
+    string $out = str_replace("\\", "\\\\", $s)
+    $out = str_replace("'", "\\'", $out)
+    $out = str_replace("\n", "\\n", $out)
+    $out = str_replace("\r", "\\r", $out)
+    return "'" . $out . "'"
+}
+
+private func __joss_mysql_interpolate(string $sql, array $bindings) : string {
+    int $bCount = count($bindings)
+    ($bCount == 0) ? {
+        return $sql
+    }
+    string $out = ""
+    int $n = strlen($sql)
+    int $i = 0
+    int $bi = 0
+    while ($i < $n) {
+        int $ch = __joss_string_byte_at($sql, $i)
+        ($ch == 63 && $bi < $bCount) ? {
+            var $v = $bindings [$bi]
+            $bi = $bi + 1
+            ($v === null) ? {
+                $out = $out . "NULL"
+            } : {
+                (is_int($v) || $v === true || $v === false) ? {
+                    $out = $out . strval(intval($v))
+                } : {
+                    $out = $out . __joss_mysql_escape_str(strval($v))
+                }
+            }
+        } : {
+            $out = $out . chr($ch)
+        }
+        $i = $i + 1
+    }
+    return $out
+}
+
+public func __joss_mysql_query(string $sql, array $bindings) : array {
+    array $rows = []
+    guard (JossMySQLState::$connected && JossMySQLState::$sock != null) : {
+        return $rows
+    }
+    string $fullSql = __joss_mysql_interpolate($sql, $bindings)
+    __joss_mysql_write_packet(JossMySQLState::$sock, 0, chr(3) . $fullSql)
+    string $first = __joss_mysql_read_packet(JossMySQLState::$sock)
+    (strlen($first) == 0) ? {
+        return $rows
+    }
+    int $fb = __joss_string_byte_at($first, 0)
+    ($fb == 0 || $fb == 255) ? {
+        return $rows
+    }
+    map $cntInfo = __joss_mysql_read_lenenc($first, 0)
+    int $colCount = intval($cntInfo ["val"])
+    array<string> $colNames = []
+    int $c = 0
+    while ($c < $colCount) {
+        string $colPkt = __joss_mysql_read_packet(JossMySQLState::$sock)
+        // Skip catalog, schema, table, org_table, read name
+        map $p1 = __joss_mysql_read_lenenc_str($colPkt, 0)
+        map $p2 = __joss_mysql_read_lenenc_str($colPkt, intval($p1 ["next"]))
+        map $p3 = __joss_mysql_read_lenenc_str($colPkt, intval($p2 ["next"]))
+        map $p4 = __joss_mysql_read_lenenc_str($colPkt, intval($p3 ["next"]))
+        map $p5 = __joss_mysql_read_lenenc_str($colPkt, intval($p4 ["next"]))
+        $colNames [] = strval($p5 ["val"])
+        $c = $c + 1
+    }
+    // Read EOF packet after column definitions
+    __joss_mysql_read_packet(JossMySQLState::$sock)
+    // Read result rows until EOF (0xFE) or ERR (0xFF)
+    while (true) {
+        string $rowPkt = __joss_mysql_read_packet(JossMySQLState::$sock)
+        int $rlen = strlen($rowPkt)
+        ($rlen == 0) ? {
+            break
+        }
+        int $r0 = __joss_string_byte_at($rowPkt, 0)
+        (($r0 == 254 && $rlen < 9) || $r0 == 255) ? {
+            break
+        }
+        map<string, mixed> $row = {
+    }
+    int $pos = 0
+    int $ci = 0
+    while ($ci < $colCount) {
+        string $cname = $colNames [$ci]
+        ($pos < $rlen && __joss_string_byte_at($rowPkt, $pos) == 251) ? {
+            $row [$cname] = null
+            $pos = $pos + 1
+        } : {
+            map $cell = __joss_mysql_read_lenenc_str($rowPkt, $pos)
+            $row [$cname] = strval($cell ["val"])
+            $pos = intval($cell ["next"])
+        }
+        $ci = $ci + 1
+    }
+    $rows [] = $row
+}
+return $rows
+}
+
+public func __joss_mysql_execute(string $sql, array $bindings) : int {
+    guard (JossMySQLState::$connected && JossMySQLState::$sock != null) : {
+        return 0
+    }
+    string $fullSql = __joss_mysql_interpolate($sql, $bindings)
+    __joss_mysql_write_packet(JossMySQLState::$sock, 0, chr(3) . $fullSql)
+    string $resp = __joss_mysql_read_packet(JossMySQLState::$sock)
+    (strlen($resp) > 0 && __joss_string_byte_at($resp, 0) == 0) ? {
+        map $aff = __joss_mysql_read_lenenc($resp, 1)
+        return intval($aff ["val"])
+    }
+    return 0
+}
