@@ -125,11 +125,25 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.emitNativeStringUpper()
 	b.emitNativeStringLower()
 
+	// Pure-Joss thunks for gmdate and rsa_sign_sha256
+	b.defineLabel("fn_gmdate")
+	if b.prog != nil && b.prog.Functions["__joss_gmdate"] != nil {
+		b.emitJmpLabel("fn___joss_gmdate")
+	} else {
+		b.emitBytes(0x48, 0x89, 0xC8, 0xC3) // mov rax, rcx; ret
+	}
+	b.defineLabel("fn_rsa_sign_sha256")
+	if b.prog != nil && b.prog.Functions["__joss_rsa_sign_sha256"] != nil {
+		b.emitJmpLabel("fn___joss_rsa_sign_sha256")
+	} else {
+		b.emitBytes(0x48, 0x89, 0xC8, 0xC3) // mov rax, rcx; ret
+	}
+
 	// Http client, System::Run, String, Crypto & Date host bridge intrinsics
 	for _, fnName := range []string{
 		"fn_Http_json", "fn_Http_request", "fn_Http_get", "fn_Http_post", "fn_System_Run", "fn_json_encode", "fn_json_decode",
-		"fn_rsa_sign_sha256", "fn_rawurlencode", "fn_rawurldecode",
-		"fn_gmdate", "fn_date", "fn_sha256_base64", "fn_sha1_base64",
+		"fn_rawurlencode", "fn_rawurldecode",
+		"fn_date", "fn_sha256_base64", "fn_sha1_base64",
 	} {
 		b.defineLabel(fnName)
 		if b.isJITMode {

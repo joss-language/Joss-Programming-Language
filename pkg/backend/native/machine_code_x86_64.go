@@ -328,7 +328,7 @@ func (b *MachineCodeBuilder) CompileInMemory(prog *ir.Program) (InMemoryExecutab
 	for i := 0; i < int(iatSlotCount); i++ {
 		iatRVAs[i] = dataRVA + iatBaseOff + uint32(i*8)
 	}
-	dynIATBaseOff := uint32(0x880)
+	dynIATBaseOff := dataFixedSize
 	if len(b.dynamicImports) > 0 {
 		b.dynamicIATRVAs = make(map[string]uint32, len(b.dynamicImports))
 		for idx, spec := range b.dynamicImports {
@@ -341,8 +341,8 @@ func (b *MachineCodeBuilder) CompileInMemory(prog *ir.Program) (InMemoryExecutab
 		return nil, err
 	}
 
-	// 6. Build combined contiguous memory block: [text] + [padding] + [rodata] + [padding] + [data]
-	totalSize := dataRVA + dataFixedSize
+	// 6. Build combined contiguous memory block: [text] + [padding] + [rodata] + [padding] + [data] + [dynamic IAT]
+	totalSize := dataRVA + dataFixedSize + uint32(len(b.dynamicImports))*8
 	fullImage := make([]byte, totalSize)
 
 	// Copy .text
@@ -4208,6 +4208,10 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			fnLabel = "fn___joss_unlink"
 		} else if i.BuiltinID == "md5" && hasProgramFunction(b.prog, "__joss_md5") {
 			fnLabel = "fn___joss_md5"
+		} else if i.BuiltinID == "gmdate" && hasProgramFunction(b.prog, "__joss_gmdate") {
+			fnLabel = "fn___joss_gmdate"
+		} else if i.BuiltinID == "rsa_sign_sha256" && hasProgramFunction(b.prog, "__joss_rsa_sign_sha256") {
+			fnLabel = "fn___joss_rsa_sign_sha256"
 		}
 		if i.BuiltinID == "is_not_null" || i.BuiltinID == "joss_is_not_null" {
 			fnLabel = "joss_is_not_null"
@@ -4371,6 +4375,10 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			fnLabel = "fn___joss_csrf_field"
 		} else if i.Callee == "md5" && hasProgramFunction(b.prog, "__joss_md5") {
 			fnLabel = "fn___joss_md5"
+		} else if i.Callee == "gmdate" && hasProgramFunction(b.prog, "__joss_gmdate") {
+			fnLabel = "fn___joss_gmdate"
+		} else if i.Callee == "rsa_sign_sha256" && hasProgramFunction(b.prog, "__joss_rsa_sign_sha256") {
+			fnLabel = "fn___joss_rsa_sign_sha256"
 		} else if i.Callee == "to_string" || i.Callee == "strval" {
 			if len(i.Args) == 1 && i.Args[0].Type().Kind == ir.TypeKindBool {
 				fnLabel = "joss_bool_to_str"
@@ -5751,6 +5759,17 @@ func (b *MachineCodeBuilder) emitToStringStub() {
 	b.emitBytes(0x48, 0x89, 0xC8, 0xC3) // mov rax, rcx; ret
 	b.defineLabel("joss_i64_to_str")
 	b.defineLabel("fn_joss_i64_to_str")
+	// Unbox JossBoxedValue if a boxed map/mixed value reached joss_i64_to_str directly
+	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x40, 0x00) // cmp rcx, 0x400000
+	b.emitJlLabel(".tostr_not_ptr")
+	b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+	b.emitJneLabel(".tostr_not_ptr")
+	b.emitBytes(0x4C, 0x8B, 0x11)                         // mov r10, [rcx]
+	b.emitBytes(0x4D, 0x89, 0xD3)                         // mov r11, r10
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x20)                   // shr r11, 32
+	b.emitBytes(0x41, 0x81, 0xFB, 0xB4, 0xA3, 0x92, 0x81) // cmp r11d, 0x8192A3B4
+	b.emitJeLabel("joss_to_string")
 	b.defineLabel(".tostr_not_ptr")
 	b.emitBytes(0x55, 0x48, 0x89, 0xE5)       // push rbp; mov rbp, rsp
 	b.emitBytes(0x53, 0x57, 0x56)             // push rbx; push rdi; push rsi

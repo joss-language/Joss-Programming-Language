@@ -269,6 +269,25 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.defineLabel(".arm_send_ret")
 	b.emitEpilog(64)
 
+	// 5b. fn___joss_socket_send_raw(clientObj, bufPtr, len) -> x0 = bytesSent
+	b.defineLabel("fn___joss_socket_send_raw")
+	b.emitProlog(32)
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_send_raw_zero")
+	b.emitCmp(regX1, regXZR)
+	b.emitBranchCond(condEQ, ".arm_send_raw_zero")
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condLE, ".arm_send_raw_zero")
+	b.emitLdr(regX0, regX0, 8) // clientFd
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_send_raw_zero")
+	emitSyscallNum(sysWrite)
+	b.emitBranch(".arm_send_raw_ret")
+	b.defineLabel(".arm_send_raw_zero")
+	b.emitLoadImm64(regX0, 0)
+	b.defineLabel(".arm_send_raw_ret")
+	b.emitEpilog(32)
+
 	// 6. fn_Socket_close(sockObj) -> void
 	b.defineLabel("fn_Socket_close")
 	b.defineLabel("Socket_close")

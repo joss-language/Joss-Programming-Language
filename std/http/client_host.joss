@@ -39,7 +39,7 @@ public func __joss_winhttp_request(string $verb, string $host, int $port, string
     }
 }
 unsafe {
-    WinHttpSetTimeouts($hSession, 3000, 3000, 5000, 5000)
+    WinHttpSetTimeouts($hSession, 5000, 5000, 15000, 15000)
 }
 int $hostW = __joss_to_utf16le($host)
 int $hConnect = 0
@@ -140,66 +140,119 @@ int $status = __joss_mem_read_word($statusBuf)
 JossOS::freeRaw($statusBuf)
 JossOS::freeRaw($statusLenBuf)
 
-int $chunkBuf = JossOS::allocRaw(32784)
+int $cap = 65536
+int $allBuf = JossOS::allocRaw($cap + 32)
+int $totalBytes = 0
+bool $hasNull = false
 int $readBuf = JossOS::allocRaw(16)
-string $respBody = ""
 while (true) {
+    ($totalBytes + 32768 > $cap) ? {
+        int $newCap = $cap * 2
+        ($newCap > 8388608) ? {
+            break
+        }
+        int $newBuf = JossOS::allocRaw($newCap + 32)
+        int $cp = 0
+        while ($cp < $totalBytes) {
+            __joss_mem_write_word($newBuf + $cp, __joss_mem_read_word($allBuf + $cp))
+            $cp = $cp + 8
+        }
+        JossOS::freeRaw($allBuf)
+        $allBuf = $newBuf
+        $cap = $newCap
+    }
     __joss_mem_write_word($readBuf, 0)
     int $ok = 0
     unsafe {
-        $ok = WinHttpReadData($hReq, $chunkBuf, 32768, $readBuf)
+        $ok = WinHttpReadData($hReq, $allBuf + $totalBytes, 32768, $readBuf)
     }
     ($ok == 0) ? {
         break
     }
-    int $nRead = __joss_mem_read_word($readBuf)
+    int $nRead = __joss_bit_and(__joss_mem_read_word($readBuf), 4294967295)
     ($nRead <= 0) ? {
         break
     }
-    __joss_mem_write_word($chunkBuf + $nRead, 0)
-    $respBody = $respBody . __joss_cstr_to_string($chunkBuf)
-    (strlen($respBody) > 8388608) ? {
+    (!$hasNull) ? {
+        int $si = 0
+        while ($si < $nRead) {
+            int $b = __joss_bit_and(__joss_mem_read_word($allBuf + $totalBytes + $si), 255)
+            ($b == 0) ? {
+                $hasNull = true
+                break
+            }
+            $si = $si + 1
+        }
+    }
+    $totalBytes = $totalBytes + $nRead
+    ($totalBytes > 8388608) ? {
         break
     }
 }
-JossOS::freeRaw($chunkBuf)
 JossOS::freeRaw($readBuf)
+string $respBody = ""
+($totalBytes > 0) ? {
+    ($hasNull) ? {
+        $respBody = "__JOSS_BIN_B64__:" . __joss_b64_encode_raw($allBuf, $totalBytes)
+    } : {
+        __joss_mem_write_word($allBuf + $totalBytes, 0)
+        unsafe {
+            $respBody = _strdup($allBuf)
+        }
+    }
+}
+JossOS::freeRaw($allBuf)
 unsafe {
     WinHttpCloseHandle($hReq)
     WinHttpCloseHandle($hConnect)
     WinHttpCloseHandle($hSession)
 }
-return {"status" : $status, "body" : $respBody, "headers" : {
+return {"status" : $status, "success" : ($status >= 200 && $status < 300), "body" : $respBody, "headers" : {
 }
 }
 }
 
-public func __joss_host_Http_request(string $method, string $url, mixed $bodyOrOpts = "", mixed $headers = null): map {
+public func __joss_host_Http_request(string $method, string $url, mixed $bodyOrOpts = "", mixed $headers = null) : map {
     string $body = ""
-    mixed $hdrs = $headers
-    (is_map($bodyOrOpts)) ? {
-        (isset($bodyOrOpts ["headers"]) && is_map($bodyOrOpts ["headers"])) ? {
-            $hdrs = $bodyOrOpts ["headers"]
+    map $hdrs = {
+}
+(is_map($headers)) ? {
+    foreach ($headers as $hk0 => $hv0) {
+        $hdrs [strval($hk0)] = strval($hv0)
+    }
+}
+(is_map($bodyOrOpts)) ? {
+    (isset($bodyOrOpts ["headers"]) && is_map($bodyOrOpts ["headers"])) ? {
+        foreach ($bodyOrOpts ["headers"] as $hk1 => $hv1) {
+            $hdrs [strval($hk1)] = strval($hv1)
         }
-        (isset($bodyOrOpts ["body"])) ? {
-            $body = strval($bodyOrOpts ["body"])
-        } : {
-            (isset($bodyOrOpts ["form"])) ? {
-                $body = strval($bodyOrOpts ["form"])
-                (!is_map($hdrs)) ? {
-                    $hdrs = {"Content-Type" : "application/x-www-form-urlencoded"
+    }
+    (isset($bodyOrOpts ["body"])) ? {
+        $body = strval($bodyOrOpts ["body"])
+    } : {
+        (isset($bodyOrOpts ["form"])) ? {
+            var $formVal = $bodyOrOpts ["form"]
+            (is_map($formVal)) ? {
+                array<string> $pairs = []
+                foreach ($formVal as $fk => $fv) {
+                    $pairs [] = urlencode(strval($fk)) . "=" . urlencode(strval($fv))
                 }
+                $body = implode("&", $pairs)
+            } : {
+                $body = strval($formVal)
+            }
+            (!isset($hdrs ["Content-Type"]) &&!isset($hdrs ["content-type"])) ? {
+                $hdrs ["Content-Type"] = "application/x-www-form-urlencoded"
             }
         } : {
             (isset($bodyOrOpts ["json"])) ? {
                 $body = is_string($bodyOrOpts ["json"]) ? strval($bodyOrOpts ["json"]) : json_encode($bodyOrOpts ["json"])
-                (!is_map($hdrs)) ? {
-                    $hdrs = {"Content-Type" : "application/json"
+                (!isset($hdrs ["Content-Type"]) &&!isset($hdrs ["content-type"])) ? {
+                    $hdrs ["Content-Type"] = "application/json"
                 }
             }
         }
     }
-}
 } : {
     ($bodyOrOpts != null) ? {
         $body = strval($bodyOrOpts)
@@ -209,7 +262,7 @@ string $verb = (strlen(trim($method)) > 0) ? strtoupper(trim($method)) : "GET"
 string $target = trim($url)
 guard (strlen($target) > 0) : {
     return {"status" : 0, "body" : "", "headers" : {
-    }, "error": "empty url"
+    }, "error" : "empty url"
 }
 }
 bool $isHttps = str_starts_with($target, "https://")
@@ -231,8 +284,8 @@ int $colonIdx = ($colonPos === false) ? - 1 : intval($colonPos)
 }
 var $sock = Socket::tcp($host, strval($port))
 guard ($sock != null) : {
-    return {"status" : 0, "body": "", "headers" : {
-    }, "error": "connect failed"
+    return {"status" : 0, "body" : "", "headers" : {
+    }, "error" : "connect failed"
 }
 }
 string $req = $verb . " " . $path . " HTTP/1.1\r\nHost: " . $hostPort . "\r\nConnection: close\r\n"
@@ -270,7 +323,7 @@ var $sp = explode(" ", trim($statusLine))
 (count($sp) >= 2) ? {
     $status = intval($sp [1])
 }
-return {"status" : $status, "body" : $respBody, "headers" : {
+return {"status" : $status, "success" : ($status >= 200 && $status < 300), "body" : $respBody, "headers" : {
 }
 }
 }

@@ -95,7 +95,14 @@ public class HttpServer {
         string $response = HttpServer::handle($raw, $client, $peerIp)
         ($response != "__JOSS_WEBSOCKET_HANDLED__") ? {
             HttpServer::logResponse($rawCheck, $response)
-            $client->send($response)
+            var $binPos = strpos($response, "\r\n\r\n__JOSS_BIN_B64__:")
+            ($binPos !== false && intval($binPos) >= 0) ? {
+                int $bp = intval($binPos)
+                $client->send(substr($response, 0, $bp + 4))
+                __joss_send_b64_binary($client, substr($response, $bp + 21))
+            } : {
+                $client->send($response)
+            }
             $client->close()
         }
     }

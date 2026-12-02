@@ -86,10 +86,21 @@ private func __joss_http_raw(mixed $body, mixed $status, mixed $contentType): st
         $head = $head . "Content-Type: text/plain; charset=utf-8\r\n"
     }
     int $size = __joss_binary_length($body)
+    string $text = ($body == null) ? "" : strval($body)
+    ($size < 0 && str_starts_with($text, "__JOSS_BIN_B64__:")) ? {
+        int $bLen = strlen($text) - 17
+        int $pad = 0
+        ($bLen >= 1 && substr($text, strlen($text) - 1, 1) == "=") ? {
+            $pad = $pad + 1
+        }
+        ($bLen >= 2 && substr($text, strlen($text) - 2, 1) == "=") ? {
+            $pad = $pad + 1
+        }
+        $size = intval($bLen / 4) * 3 - $pad
+    }
     ($size >= 0) ? {
         $head = $head . "Content-Length: " . $size . "\r\n"
     }
-    string $text = ($body == null) ? "" : strval($body)
     return $head . "Connection: close\r\n\r\n" . $text
 }
 

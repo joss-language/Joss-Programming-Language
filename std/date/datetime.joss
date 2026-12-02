@@ -231,3 +231,71 @@ public func __joss_strtotime(string $text): int {
     map<string, int> $dt = __joss_host_DateTime_parse($text)
     return intval($dt ["ts"])
 }
+
+public func __joss_gmdate(string $fmt = "D, d M Y H:i:s", int $ts = 0): string {
+    int $t = ($ts <= 0) ? time() : $ts
+    map<string, int> $p = __joss_dt_parts_from_epoch($t, 0)
+    int $y = $p ["year"]
+    int $m = $p ["month"]
+    int $d = $p ["day"]
+    int $h = $p ["hour"]
+    int $mi = $p ["minute"]
+    int $s = $p ["second"]
+    // Day of week: 1970-01-01 was Thursday (4). 0=Sun..6=Sat
+    int $days = intval($t / 86400)
+    ($t < 0 && ($t % 86400) != 0) ? {
+        $days = $days - 1
+    }
+    int $dow = (($days + 4) % 7 + 7) % 7
+    array<string> $dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    array<string> $monNames = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    string $dayName = ($dow >= 0 && $dow < 7) ? $dayNames [$dow] : "Thu"
+    string $monName = ($m >= 1 && $m <= 12) ? $monNames [$m] : "Jan"
+    string $yStr = strval($y)
+    string $mStr = ($m < 10) ? ("0" . strval($m)) : strval($m)
+    string $dStr = ($d < 10) ? ("0" . strval($d)) : strval($d)
+    string $hStr = ($h < 10) ? ("0" . strval($h)) : strval($h)
+    string $miStr = ($mi < 10) ? ("0" . strval($mi)) : strval($mi)
+    string $sStr = ($s < 10) ? ("0" . strval($s)) : strval($s)
+    string $out = ""
+    int $n = strlen($fmt)
+    int $i = 0
+    while ($i < $n) {
+        string $ch = substr($fmt, $i, 1)
+        ($ch == "D") ? {
+            $out = $out . $dayName
+        } : {
+            ($ch == "M") ? {
+                $out = $out . $monName
+            } : {
+                ($ch == "Y") ? {
+                    $out = $out . $yStr
+                } : {
+                    ($ch == "m") ? {
+                        $out = $out . $mStr
+                    } : {
+                        ($ch == "d") ? {
+                            $out = $out . $dStr
+                        } : {
+                            ($ch == "H") ? {
+                                $out = $out . $hStr
+                            } : {
+                                ($ch == "i") ? {
+                                    $out = $out . $miStr
+                                } : {
+                                    ($ch == "s") ? {
+                                        $out = $out . $sStr
+                                    } : {
+                                        $out = $out . $ch
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        $i = $i + 1
+    }
+    return $out
+}

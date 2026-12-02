@@ -5133,6 +5133,16 @@ func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
 							missing["__joss_md5"] = true
 						}
 					}
+					if c.Callee == "gmdate" && l.prog.Functions["__joss_gmdate"] == nil {
+						if _, ok := index["__joss_gmdate"]; ok {
+							missing["__joss_gmdate"] = true
+						}
+					}
+					if c.Callee == "rsa_sign_sha256" && l.prog.Functions["__joss_rsa_sign_sha256"] == nil {
+						if _, ok := index["__joss_rsa_sign_sha256"]; ok {
+							missing["__joss_rsa_sign_sha256"] = true
+						}
+					}
 					if l.prog.Functions[c.Callee] == nil {
 						lookup := strings.TrimPrefix(c.Callee, "fn_")
 						if _, ok := index[c.Callee]; ok {
@@ -5149,6 +5159,16 @@ func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
 							missing["__joss_csrf_field"] = true
 						}
 					}
+					if (c.Func == "gmdate" || c.Func == "joss_gmdate") && l.prog.Functions["__joss_gmdate"] == nil {
+						if _, ok := index["__joss_gmdate"]; ok {
+							missing["__joss_gmdate"] = true
+						}
+					}
+					if (c.Func == "rsa_sign_sha256" || c.Func == "joss_rsa_sign_sha256") && l.prog.Functions["__joss_rsa_sign_sha256"] == nil {
+						if _, ok := index["__joss_rsa_sign_sha256"]; ok {
+							missing["__joss_rsa_sign_sha256"] = true
+						}
+					}
 					if l.prog.Functions[c.Func] == nil {
 						if _, ok := index[c.Func]; ok {
 							missing[c.Func] = true
@@ -5163,6 +5183,16 @@ func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
 					if c.BuiltinID == "csrf_field" && l.prog.Functions["__joss_csrf_field"] == nil {
 						if _, ok := index["__joss_csrf_field"]; ok {
 							missing["__joss_csrf_field"] = true
+						}
+					}
+					if c.BuiltinID == "gmdate" && l.prog.Functions["__joss_gmdate"] == nil {
+						if _, ok := index["__joss_gmdate"]; ok {
+							missing["__joss_gmdate"] = true
+						}
+					}
+					if c.BuiltinID == "rsa_sign_sha256" && l.prog.Functions["__joss_rsa_sign_sha256"] == nil {
+						if _, ok := index["__joss_rsa_sign_sha256"]; ok {
+							missing["__joss_rsa_sign_sha256"] = true
 						}
 					}
 					if c.BuiltinID == "strtotime" && l.prog.Functions["__joss_strtotime"] == nil {

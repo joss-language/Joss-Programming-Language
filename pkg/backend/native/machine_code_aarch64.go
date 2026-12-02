@@ -727,6 +727,18 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBranchCond(condEQ, ".tostr_ret_fast")
 	b.defineLabel("joss_i64_to_str")
 	b.defineLabel("fn_joss_i64_to_str")
+	// Unbox JossBoxedValue if a boxed map/mixed value reached joss_i64_to_str directly
+	b.emitLoadImm64(regX1, 0x400000)
+	b.emitCmp(regX0, regX1)
+	b.emitBranchCond(condLT, ".tostr_convert_int")
+	b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+	b.emitCmp(regX16, regXZR)
+	b.emitBranchCond(condNE, ".tostr_convert_int")
+	b.emitLdr(regX2, regX0, 0)
+	b.emitInst(0xD360FC43) // lsr x3, x2, #32
+	b.emitLoadImm64(regX4, 0x8192A3B4)
+	b.emitCmp(regX3, regX4)
+	b.emitBranchCond(condEQ, "joss_to_string")
 	b.defineLabel(".tostr_convert_int")
 
 	b.emitProlog(64)
@@ -2599,6 +2611,10 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			fnLabel = "fn___joss_unlink"
 		} else if i.BuiltinID == "md5" && hasProgramFunction(b.prog, "__joss_md5") {
 			fnLabel = "fn___joss_md5"
+		} else if i.BuiltinID == "gmdate" && hasProgramFunction(b.prog, "__joss_gmdate") {
+			fnLabel = "fn___joss_gmdate"
+		} else if i.BuiltinID == "rsa_sign_sha256" && hasProgramFunction(b.prog, "__joss_rsa_sign_sha256") {
+			fnLabel = "fn___joss_rsa_sign_sha256"
 		}
 		if i.BuiltinID == "is_not_null" || i.BuiltinID == "joss_is_not_null" {
 			fnLabel = "joss_is_not_null"
@@ -2763,6 +2779,10 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			targetLabel = "fn___joss_plugin_dispatch"
 		} else if i.Callee == "md5" && hasProgramFunction(b.prog, "__joss_md5") {
 			targetLabel = "fn___joss_md5"
+		} else if i.Callee == "gmdate" && hasProgramFunction(b.prog, "__joss_gmdate") {
+			targetLabel = "fn___joss_gmdate"
+		} else if i.Callee == "rsa_sign_sha256" && hasProgramFunction(b.prog, "__joss_rsa_sign_sha256") {
+			targetLabel = "fn___joss_rsa_sign_sha256"
 		} else if i.Callee == "to_string" || i.Callee == "strval" {
 			if len(i.Args) == 1 && i.Args[0].Type().Kind == ir.TypeKindBool {
 				targetLabel = "joss_bool_to_str"

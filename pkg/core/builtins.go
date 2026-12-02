@@ -75,7 +75,7 @@ var builtinDefinitions = joinBuiltinGroups(
 		{name: "__joss_timezone_data", domain: builtinIO, returnType: typesystem.Type{Kind: typesystem.Array, Element: &typesystem.Type{Kind: typesystem.Int}}},
 		{name: "__joss_file_get_bytes", domain: builtinIO, returnType: typesystem.Type{Kind: typesystem.Array, Element: &typesystem.Type{Kind: typesystem.Int}}},
 	},
-	builtinGroup(builtinIO, typesystem.Int, "__joss_db_execute", "__joss_rate_limit_check", "__joss_session_save", "__joss_session_destroy", "__joss_tcp_connect", "__joss_tcp_write", "__joss_tcp_close", "__joss_syscall"),
+	builtinGroup(builtinIO, typesystem.Int, "__joss_db_execute", "__joss_rate_limit_check", "__joss_session_save", "__joss_session_destroy", "__joss_tcp_connect", "__joss_tcp_write", "__joss_tcp_close", "__joss_syscall", "__joss_socket_send_raw"),
 	builtinGroup(builtinIO, typesystem.Bool, "__joss_db_set_table", "__joss_db_is_connected", "__joss_storage_put", "__joss_storage_delete"),
 	builtinGroup(builtinIO, typesystem.Mixed,
 		"back", "response", "request", "session", "redirect", "file_get_contents", "file_put_contents", "unlink",

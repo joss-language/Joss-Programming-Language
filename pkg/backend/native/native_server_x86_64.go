@@ -462,6 +462,46 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 		b.emitBytes(0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3)
 	}
 
+	// 6b. fn___joss_socket_send_raw(clientObj, bufPtr, len) -> rax = bytesSent
+	b.defineLabel("fn___joss_socket_send_raw")
+	b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
+	b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40 (Win64 shadow space + align)
+	if b.target.OS == "windows" {
+		b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
+		b.emitJeLabel(".sock_raw_zero")
+		b.emitBytes(0x48, 0x85, 0xD2) // test rdx, rdx
+		b.emitJeLabel(".sock_raw_zero")
+		b.emitBytes(0x4D, 0x85, 0xC0) // test r8, r8
+		b.emitJleLabel(".sock_raw_zero")
+		b.emitBytes(0x48, 0x8B, 0x49, 0x08) // mov rcx, [rcx + 8] (clientSock)
+		b.emitBytes(0x48, 0x85, 0xC9)       // test rcx, rcx
+		b.emitJeLabel(".sock_raw_zero")
+		b.emitBytes(0x45, 0x31, 0xC9) // xor r9d, r9d (flags = 0)
+		b.emitMovRAXData(dataOffSend)
+		b.emitBytes(0xFF, 0xD0) // call send(clientSock, bufPtr, len, 0)
+		b.emitJmpLabel(".sock_raw_ret")
+		b.defineLabel(".sock_raw_zero")
+		b.emitBytes(0x48, 0x31, 0xC0)
+		b.defineLabel(".sock_raw_ret")
+	} else {
+		b.emitBytes(0x48, 0x85, 0xFF) // test rdi, rdi
+		b.emitJeLabel(".sock_posix_raw_zero")
+		b.emitBytes(0x48, 0x85, 0xF6) // test rsi, rsi
+		b.emitJeLabel(".sock_posix_raw_zero")
+		b.emitBytes(0x48, 0x85, 0xD2) // test rdx, rdx
+		b.emitJleLabel(".sock_posix_raw_zero")
+		b.emitBytes(0x48, 0x8B, 0x7F, 0x08) // mov rdi, [rdi + 8] (clientFd)
+		b.emitBytes(0x48, 0x85, 0xFF)
+		b.emitJeLabel(".sock_posix_raw_zero")
+		b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x00) // mov eax, 1 (sys_write)
+		b.emitBytes(0x0F, 0x05)                   // syscall
+		b.emitJmpLabel(".sock_posix_raw_ret")
+		b.defineLabel(".sock_posix_raw_zero")
+		b.emitBytes(0x48, 0x31, 0xC0)
+		b.defineLabel(".sock_posix_raw_ret")
+	}
+	b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x5D, 0xC3)
+
 	// 7. fn_Socket_tcp(host, portStr) -> rax = Socket Object or 0
 	b.defineLabel("fn_Socket_tcp")
 	b.defineLabel("Socket_tcp")

@@ -151,6 +151,7 @@ func isNativeOnlyStdlibUnit(path string) bool {
 	for _, suffix := range []string{
 		"std/database/db_native.joss",
 		"std/database/mysql_native.joss",
+		"std/auth/rsa_native.joss",
 		"std/date/datetime.joss",
 		"std/database/blueprint.joss",
 		"std/database/model_native.joss",
