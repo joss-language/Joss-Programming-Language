@@ -1,5 +1,173 @@
-// Canonical HTTP client helper methods written in pure Joss (`std/http/client_host.joss`).
-// Replaces `fn_Http_get`, `fn_Http_post`, `fn_Http_request` (`joss_services_rt.inc`) and `fn_Http_json` (`joss_builtins_rt.inc`).
+// Canonical HTTP/HTTPS client helper methods written in pure Joss (`std/http/client_host.joss`).
+// Uses Windows WinHTTP (winhttp.dll) natively for full HTTP/HTTPS + TLS 1.3 support.
+extern "C" library "winhttp.dll" {
+public func WinHttpOpen(int $agentW, int $accessType, int $proxyW, int $bypassW, int $flags): int
+public func WinHttpConnect(int $hSession, int $serverW, int $port, int $reserved): int
+public func WinHttpOpenRequest(int $hConnect, int $verbW, int $pathW, int $versionW, int $referrerW, int $acceptTypes, int $flags): int
+public func WinHttpAddRequestHeaders(int $hReq, int $headersW, int $len, int $modifiers): int
+public func WinHttpSendRequest(int $hReq, int $headersW, int $hdrLen, int $optData, int $optLen, int $totalLen, int $context): int
+public func WinHttpReceiveResponse(int $hReq, int $reserved): int
+public func WinHttpQueryHeaders(int $hReq, int $infoLevel, int $nameW, int $buf, int $bufLenPtr, int $idxPtr): int
+public func WinHttpReadData(int $hReq, int $buf, int $toRead, int $readPtr): int
+public func WinHttpCloseHandle(int $h): int
+}
+
+public func __joss_to_utf16le(string $s): int {
+    int $n = strlen($s)
+    int $buf = JossOS::allocRaw(($n + 4) * 2 + 8)
+    int $i = 0
+    while ($i < $n) {
+        int $b = __joss_string_byte_at($s, $i)
+        __joss_mem_write_word($buf + $i * 2, $b)
+        $i = $i + 1
+    }
+    __joss_mem_write_word($buf + $n * 2, 0)
+    return $buf
+}
+
+public func __joss_winhttp_request(string $verb, string $host, int $port, string $path, bool $isHttps, string $body, mixed $headers): map {
+    int $agentW = __joss_to_utf16le("Joss-Native/1.0")
+    int $hSession = 0
+    unsafe {
+        $hSession = WinHttpOpen($agentW, 0, 0, 0, 0)
+    }
+    JossOS::freeRaw($agentW)
+    ($hSession == 0) ? {
+        return {"status" : 0, "body": "", "headers" : {
+        }, "error": "WinHttpOpen failed"
+    }
+}
+int $hostW = __joss_to_utf16le($host)
+int $hConnect = 0
+unsafe {
+    $hConnect = WinHttpConnect($hSession, $hostW, $port, 0)
+}
+JossOS::freeRaw($hostW)
+($hConnect == 0) ? {
+    unsafe {
+        WinHttpCloseHandle($hSession)
+    }
+    return {"status" : 0, "body": "", "headers" : {
+    }, "error": "WinHttpConnect failed"
+}
+}
+int $verbW = __joss_to_utf16le($verb)
+int $pathW = __joss_to_utf16le($path)
+int $flags = $isHttps ? 8388608 : 0
+int $hReq = 0
+unsafe {
+    $hReq = WinHttpOpenRequest($hConnect, $verbW, $pathW, 0, 0, 0, $flags)
+}
+JossOS::freeRaw($verbW)
+JossOS::freeRaw($pathW)
+($hReq == 0) ? {
+    unsafe {
+        WinHttpCloseHandle($hConnect)
+        WinHttpCloseHandle($hSession)
+    }
+    return {"status" : 0, "body": "", "headers" : {
+    }, "error": "WinHttpOpenRequest failed"
+}
+}
+(is_map($headers)) ? {
+    string $hdrStr = ""
+    foreach ($headers as $hk => $hv) {
+        $hdrStr = $hdrStr . strval($hk) . ": " . strval($hv) . "\r\n"
+    }
+    (strlen($hdrStr) > 0) ? {
+        int $hdrW = __joss_to_utf16le($hdrStr)
+        unsafe {
+            WinHttpAddRequestHeaders($hReq, $hdrW, strlen($hdrStr), 536870912)
+        }
+        JossOS::freeRaw($hdrW)
+    }
+}
+int $bodyLen = strlen($body)
+int $bodyPtr = 0
+($bodyLen > 0) ? {
+    $bodyPtr = JossOS::allocRaw($bodyLen + 8)
+    int $bi = 0
+    while ($bi < $bodyLen) {
+        __joss_mem_write_word($bodyPtr + $bi, __joss_string_byte_at($body, $bi))
+        $bi = $bi + 1
+    }
+}
+int $sent = 0
+unsafe {
+    $sent = WinHttpSendRequest($hReq, 0, 0, $bodyPtr, $bodyLen, $bodyLen, 0)
+}
+($bodyPtr != 0) ? {
+    JossOS::freeRaw($bodyPtr)
+}
+($sent == 0) ? {
+    unsafe {
+        WinHttpCloseHandle($hReq)
+        WinHttpCloseHandle($hConnect)
+        WinHttpCloseHandle($hSession)
+    }
+    return {"status" : 0, "body" : "", "headers" : {
+    }, "error" : "WinHttpSendRequest failed"
+}
+}
+int $recvd = 0
+unsafe {
+    $recvd = WinHttpReceiveResponse($hReq, 0)
+}
+($recvd == 0) ? {
+    unsafe {
+        WinHttpCloseHandle($hReq)
+        WinHttpCloseHandle($hConnect)
+        WinHttpCloseHandle($hSession)
+    }
+    return {"status" : 0, "body" : "", "headers" : {
+    }, "error": "WinHttpReceiveResponse failed"
+}
+}
+int $statusBuf = JossOS::allocRaw(16)
+int $statusLenBuf = JossOS::allocRaw(16)
+__joss_mem_write_word($statusBuf, 0)
+__joss_mem_write_word($statusLenBuf, 4)
+unsafe {
+    WinHttpQueryHeaders($hReq, 536870931, 0, $statusBuf, $statusLenBuf, 0)
+}
+int $status = __joss_mem_read_word($statusBuf)
+JossOS::freeRaw($statusBuf)
+JossOS::freeRaw($statusLenBuf)
+
+int $chunkBuf = JossOS::allocRaw(32784)
+int $readBuf = JossOS::allocRaw(16)
+string $respBody = ""
+while (true) {
+    __joss_mem_write_word($readBuf, 0)
+    int $ok = 0
+    unsafe {
+        $ok = WinHttpReadData($hReq, $chunkBuf, 32768, $readBuf)
+    }
+    ($ok == 0) ? {
+        break
+    }
+    int $nRead = __joss_mem_read_word($readBuf)
+    ($nRead <= 0) ? {
+        break
+    }
+    __joss_mem_write_word($chunkBuf + $nRead, 0)
+    $respBody = $respBody . __joss_cstr_to_string($chunkBuf)
+    (strlen($respBody) > 8388608) ? {
+        break
+    }
+}
+JossOS::freeRaw($chunkBuf)
+JossOS::freeRaw($readBuf)
+unsafe {
+    WinHttpCloseHandle($hReq)
+    WinHttpCloseHandle($hConnect)
+    WinHttpCloseHandle($hSession)
+}
+return {"status" : $status, "body" : $respBody, "headers" : {
+}
+}
+}
+
 public func __joss_host_Http_request(string $method, string $url, string $body = "", mixed $headers = null): map {
     string $verb = (strlen(trim($method)) > 0) ? strtoupper(trim($method)) : "GET"
     string $target = trim($url)
@@ -22,9 +190,12 @@ int $colonIdx = ($colonPos === false) ? - 1 : intval($colonPos)
     $host = substr($hostPort, 0, $colonIdx)
     $port = intval(substr($hostPort, $colonIdx + 1))
 }
+($isHttps || strlen($host) > 0) ? {
+    return __joss_winhttp_request($verb, $host, $port, $path, $isHttps, $body, $headers)
+}
 var $sock = Socket::tcp($host, strval($port))
 guard ($sock != null) : {
-    return {"status": 0, "body": "", "headers" : {
+    return {"status" : 0, "body": "", "headers" : {
     }, "error": "connect failed"
 }
 }

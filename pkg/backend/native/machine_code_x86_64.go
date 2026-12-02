@@ -2931,7 +2931,8 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitBytes(0x53)                   // push rbx
 		b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
 		b.emitBytes(0x48, 0x89, 0xCB)       // mov rbx, rcx (taskBox)
-		b.emitBytes(0x48, 0x8B, 0x03)       // mov rax, [rbx + 0] (fnPtr)
+		b.emitBytes(0x48, 0x8B, 0x0B)       // mov rcx, [rbx + 0] (closure or fnPtr)
+		b.emitCallLabel("joss_closure_prepare_call")
 		b.emitBytes(0xFF, 0xD0)             // call rax
 		b.emitBytes(0x48, 0x89, 0x43, 0x08) // mov [rbx + 8], rax (result)
 		b.emitBytes(0x31, 0xC0)             // xor eax, eax
@@ -2945,29 +2946,13 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitBytes(0x48, 0x89, 0xCB)             // mov rbx, rcx (fnPtr)
 		b.emitBytes(0xB9, 0x18, 0x00, 0x00, 0x00) // mov ecx, 24 (taskBox)
 		b.emitCallLabel("__joss_os_alloc")
-		b.emitBytes(0x49, 0x89, 0xC4)       // mov r12, rax (taskBox)
-		b.emitBytes(0x49, 0x89, 0x1C, 0x24) // mov [r12 + 0], rbx (fnPtr)
-		if b.target.OS == "windows" {
-			b.emitMovRAXData(dataOffCreateThread)
-			b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
-			b.emitJeLabel(".async_sync_fallback")
-			// CreateThread(NULL=0, 0, __joss_thread_trampoline, taskBox, 0, NULL=0)
-			b.emitBytes(0x31, 0xC9)                                           // xor ecx, ecx
-			b.emitBytes(0x31, 0xD2)                                           // xor edx, edx
-			b.emitLeaR8Label("__joss_thread_trampoline")                      // r8 = trampoline
-			b.emitBytes(0x4D, 0x89, 0xE1)                                     // mov r9, r12 (taskBox)
-			b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x20, 0x00, 0x00, 0x00, 0x00) // mov qword ptr [rsp+32], 0
-			b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x28, 0x00, 0x00, 0x00, 0x00) // mov qword ptr [rsp+40], 0
-			b.emitMovRAXData(dataOffCreateThread)
-			b.emitBytes(0xFF, 0xD0)       // call rax
-			b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
-			b.emitJeLabel(".async_sync_fallback")
-			b.emitBytes(0x49, 0x89, 0x44, 0x24, 0x10) // mov [r12 + 16], rax (hThread)
-			b.emitBytes(0x4C, 0x89, 0xE0)             // mov rax, r12
-			b.emitJmpLabel(".async_done")
-		}
+		b.emitBytes(0x49, 0x89, 0xC4)                                     // mov r12, rax (taskBox)
+		b.emitBytes(0x49, 0x89, 0x1C, 0x24)                               // mov [r12 + 0], rbx (fnPtr)
+		b.emitBytes(0x49, 0xC7, 0x44, 0x24, 0x10, 0x00, 0x00, 0x00, 0x00) // mov qword ptr [r12 + 16], 0 (hThread)
 		b.defineLabel(".async_sync_fallback")
-		b.emitBytes(0xFF, 0xD3)                   // call rbx (fnPtr)
+		b.emitBytes(0x48, 0x89, 0xD9) // mov rcx, rbx (closure or fnPtr)
+		b.emitCallLabel("joss_closure_prepare_call")
+		b.emitBytes(0xFF, 0xD0)                   // call rax
 		b.emitBytes(0x49, 0x89, 0x44, 0x24, 0x08) // mov [r12 + 8], rax (result)
 		b.emitBytes(0x4C, 0x89, 0xE0)             // mov rax, r12
 		b.defineLabel(".async_done")
