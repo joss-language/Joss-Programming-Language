@@ -139,3 +139,58 @@ public func __joss_tcp_close(int $fd) : void {
         JossNativeSocket::closeSocket($fd)
     }
 }
+
+public func __joss_tcp_write_byte_array(int $fd, array<int> $bytes) : int {
+    ($fd < 0) ? {
+        return - 1
+    }
+    int $n = count($bytes)
+    ($n == 0) ? {
+        return 0
+    }
+    int $buf = JossOS::allocRaw($n + 16)
+    int $i = 0
+    while ($i < $n) {
+        __joss_mem_write_word($buf + $i, __joss_bit_and(intval($bytes [$i]), 255))
+        $i = $i + 1
+    }
+    int $sent = 0
+    while ($sent < $n) {
+        int $rc = - 1
+        unsafe {
+            $rc = send($fd, $buf + $sent, $n - $sent, 0)
+        }
+        ($rc <= 0) ? {
+            break
+        }
+        $sent = $sent + $rc
+    }
+    JossOS::freeRaw($buf)
+    return $sent
+}
+
+public func __joss_tcp_read_byte_array(int $fd, int $n) : array<int> {
+    array<int> $out = []
+    ($fd < 0 || $n <= 0) ? {
+        return $out
+    }
+    int $buf = JossOS::allocRaw($n + 16)
+    int $got = 0
+    while ($got < $n) {
+        int $rc = - 1
+        unsafe {
+            $rc = recv($fd, $buf + $got, $n - $got, 0)
+        }
+        ($rc <= 0) ? {
+            break
+        }
+        $got = $got + $rc
+    }
+    int $i = 0
+    while ($i < $got) {
+        $out [] = __joss_bit_and(__joss_mem_read_word($buf + $i), 255)
+        $i = $i + 1
+    }
+    JossOS::freeRaw($buf)
+    return $out
+}

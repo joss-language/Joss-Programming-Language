@@ -50,9 +50,6 @@ public class JSONEncoder {
         ($value === null) ? {
             return "null"
         }
-        (is_string($value)) ? {
-            return JSONEncoder::escape(strval($value))
-        }
         (is_array($value)) ? {
             array<string> $parts = []
             foreach ($value as $item) {
@@ -69,6 +66,9 @@ public class JSONEncoder {
         }
         (__joss_value_kind($value) == 3) ? {
             return boolval($value) ? "true" : "false"
+        }
+        (is_string($value)) ? {
+            return JSONEncoder::escape(strval($value))
         }
         string $scalar = strval($value)
         (is_numeric($value)) ? {
