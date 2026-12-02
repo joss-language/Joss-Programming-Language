@@ -2832,6 +2832,17 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		if i.Func == "joss_register_plugin_dispatcher" {
 			return nil
 		}
+		if i.Func == "joss_dev_view_chunk" {
+			if b.prog.Functions["__joss_dev_view_chunk"] != nil {
+				b.emitCall("fn___joss_dev_view_chunk")
+			} else {
+				b.emitLoadStringAddr(regX0, "")
+			}
+			if i.Dest != nil {
+				b.emitStoreTempReg(layout, regX0, i.Dest)
+			}
+			return nil
+		}
 		if strings.Contains(i.Func, "__joss_http_dispatch") {
 			if b.prog.Functions["__joss_http_dispatch"] != nil {
 				b.emitCall("fn___joss_http_dispatch")

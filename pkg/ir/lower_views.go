@@ -2057,16 +2057,17 @@ func (l *Lowerer) synthesizeEmbeddedAssetsFunction() error {
 						return filepath.SkipDir
 					}
 					slashPath := filepath.ToSlash(path)
+					lowerSlash := strings.ToLower(slashPath)
 					if fi.IsDir() {
 						for _, ep := range skipEphemeralPrefixes {
-							if slashPath+"/" == ep || strings.HasPrefix(slashPath+"/", ep) {
+							if lowerSlash+"/" == ep || strings.HasPrefix(lowerSlash+"/", ep) {
 								return filepath.SkipDir
 							}
 						}
 						return nil
 					}
 					for _, ep := range skipEphemeralPrefixes {
-						if strings.HasPrefix(slashPath, ep) {
+						if strings.HasPrefix(lowerSlash, ep) {
 							return nil
 						}
 					}

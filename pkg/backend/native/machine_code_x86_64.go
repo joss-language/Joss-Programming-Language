@@ -4422,6 +4422,17 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		if i.Func == "joss_register_plugin_dispatcher" {
 			return nil
 		}
+		if i.Func == "joss_dev_view_chunk" {
+			if b.prog.Functions["__joss_dev_view_chunk"] != nil {
+				b.emitCallWithArgs(layout, "fn___joss_dev_view_chunk", i.Args)
+			} else {
+				b.emitLeaRAXString("")
+			}
+			if i.Dest != nil {
+				b.emitStoreTempFromRAX(layout, i.Dest)
+			}
+			return nil
+		}
 		if strings.Contains(i.Func, "__joss_http_dispatch") {
 			if b.prog.Functions["__joss_http_dispatch"] != nil {
 				b.emitCallWithArgs(layout, "fn___joss_http_dispatch", i.Args)
