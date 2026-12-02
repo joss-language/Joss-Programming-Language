@@ -4192,6 +4192,8 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			fnLabel = "joss_zip_extract"
 		} else if i.BuiltinID == "cerr" {
 			fnLabel = "fn_Console_error"
+		} else if i.BuiltinID == "csrf_field" && hasProgramFunction(b.prog, "__joss_csrf_field") {
+			fnLabel = "fn___joss_csrf_field"
 		} else if i.BuiltinID == "json_decode" && hasProgramFunction(b.prog, "__joss_host_JSON_decode") {
 			fnLabel = "fn___joss_host_JSON_decode"
 		} else if i.BuiltinID == "json_encode" && hasProgramFunction(b.prog, "__joss_host_JSON_encode") {
@@ -4365,6 +4367,8 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			fnLabel = "fn___joss_unlink"
 		} else if i.Callee == "__joss_host_Plugin_call" && hasProgramFunction(b.prog, "__joss_plugin_dispatch") {
 			fnLabel = "fn___joss_plugin_dispatch"
+		} else if i.Callee == "csrf_field" && hasProgramFunction(b.prog, "__joss_csrf_field") {
+			fnLabel = "fn___joss_csrf_field"
 		} else if i.Callee == "md5" && hasProgramFunction(b.prog, "__joss_md5") {
 			fnLabel = "fn___joss_md5"
 		} else if i.Callee == "to_string" || i.Callee == "strval" {

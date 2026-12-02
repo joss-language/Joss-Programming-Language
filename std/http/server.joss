@@ -349,6 +349,7 @@ string $initCsrf = strval($webSession->get("csrf_token", ""))
     string $newCsrf = sha256(strval(rand()) . "_" . strval(time()) . "_" . $webSession->getId())
     $webSession->put("csrf_token", $newCsrf)
 }
+JossSessionRuntimeState::$activeCsrf = strval($webSession->get("csrf_token", ""))
 
 bool $wantsJson = HttpServer::isJsonRequest($path, $headers)
 string $deceptionEnv = strtolower(trim(env("SECURITY_DECEPTION", "")))

@@ -1201,6 +1201,7 @@ func EliminateDeadFunctions(prog *Program) {
 	enqueue("__joss_init")
 	enqueue("__joss_init_static_globals")
 	enqueue("__joss_http_dispatch")
+	enqueue("__joss_csrf_field")
 	// These functions are invoked through callbacks registered by the LLVM
 	// prologue, so their edges are not represented by ordinary IR CallInsts.
 	for _, name := range []string{

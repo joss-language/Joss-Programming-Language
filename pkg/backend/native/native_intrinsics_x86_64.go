@@ -728,7 +728,11 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 
 	// fn_csrf_field() -> HTML hidden input
 	b.defineLabel("fn_csrf_field")
-	b.emitLeaRAXString(`<input type="hidden" name="_token" value="joss_csrf_token">`)
+	if b.prog != nil && b.prog.Functions["__joss_csrf_field"] != nil {
+		b.emitJmpLabel("fn___joss_csrf_field")
+	} else {
+		b.emitLeaRAXString(`<input type="hidden" name="_token" value="joss_csrf_token">`)
+	}
 	b.emitBytes(0xC3)
 
 	// isset(rcx = val) -> rax = 1 if val != 0, 0 if val == 0 (null)

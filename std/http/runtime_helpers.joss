@@ -13,6 +13,7 @@ public class JossSessionRuntimeState {
 public static map $flash = {
 }
 public static string $lastError = ""
+public static string $activeCsrf = ""
 public static int $lock = 0
 }
 
@@ -328,4 +329,9 @@ public func __joss_host_Plugin_call(string $plugin, string $fn, mixed $args = nu
 
 public func __joss_host_Plugin_path(string $plugin): string {
     return "plugins/" . $plugin . "/latest"
+}
+
+public func __joss_csrf_field(): string {
+    string $tok = JossSessionRuntimeState::$activeCsrf
+    return "<input type=\"hidden\" name=\"_token\" value=\"" . $tok . "\">"
 }

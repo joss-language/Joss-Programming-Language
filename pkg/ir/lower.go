@@ -5108,6 +5108,11 @@ func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
 							missing["__joss_strtotime"] = true
 						}
 					}
+					if c.Callee == "csrf_field" && l.prog.Functions["__joss_csrf_field"] == nil {
+						if _, ok := index["__joss_csrf_field"]; ok {
+							missing["__joss_csrf_field"] = true
+						}
+					}
 					if c.Callee == "base64_decode" && l.prog.Functions["__joss_base64url_decode_str"] == nil {
 						if _, ok := index["__joss_base64url_decode_str"]; ok {
 							missing["__joss_base64url_decode_str"] = true
@@ -5139,6 +5144,11 @@ func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
 						}
 					}
 				case *CallRuntimeInst:
+					if (c.Func == "csrf_field" || c.Func == "joss_csrf_field") && l.prog.Functions["__joss_csrf_field"] == nil {
+						if _, ok := index["__joss_csrf_field"]; ok {
+							missing["__joss_csrf_field"] = true
+						}
+					}
 					if l.prog.Functions[c.Func] == nil {
 						if _, ok := index[c.Func]; ok {
 							missing[c.Func] = true
@@ -5150,6 +5160,11 @@ func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
 						}
 					}
 				case *CallBuiltinInst:
+					if c.BuiltinID == "csrf_field" && l.prog.Functions["__joss_csrf_field"] == nil {
+						if _, ok := index["__joss_csrf_field"]; ok {
+							missing["__joss_csrf_field"] = true
+						}
+					}
 					if c.BuiltinID == "strtotime" && l.prog.Functions["__joss_strtotime"] == nil {
 						if _, ok := index["__joss_strtotime"]; ok {
 							missing["__joss_strtotime"] = true
