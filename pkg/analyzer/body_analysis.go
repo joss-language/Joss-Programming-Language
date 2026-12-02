@@ -174,16 +174,18 @@ func (a *Analyzer) analyzeStatement(statement parser.Statement, current *scope) 
 	switch node := statement.(type) {
 	case *parser.LetStatement:
 		a.analyzeDeclaration(node, current, true)
+	case *parser.BlockStatement:
+		return a.analyzeBlock(node, newScope(current))
 	case *parser.UnsafeBlockStatement:
 		if node.Body != nil {
-			return a.analyzeStatement(node.Body, newScope(current))
+			a.markUsedInBlock(node.Body, current)
 		}
 	case *parser.RegionStatement:
 		if node.Capacity != nil {
 			a.inferExpression(node.Capacity, current)
 		}
 		if node.Body != nil {
-			return a.analyzeStatement(node.Body, newScope(current))
+			return a.analyzeBlock(node.Body, newScope(current))
 		}
 	case *parser.MultiLetStatement:
 		a.analyzeMultiDeclaration(node, current, true)
@@ -503,6 +505,49 @@ func (a *Analyzer) applyNarrowedScope(target *scope, source *scope) {
 			if existing, ok := target.resolve(name); ok {
 				existing.Type = sym.Type
 			}
+		}
+	}
+}
+
+func (a *Analyzer) markUsedInBlock(block *parser.BlockStatement, current *scope) {
+	if block == nil || current == nil {
+		return
+	}
+	var walkExpr func(e parser.Expression)
+	walkExpr = func(e parser.Expression) {
+		if e == nil {
+			return
+		}
+		switch node := e.(type) {
+		case *parser.Identifier:
+			name := cleanName(node.Value)
+			if sym, ok := current.resolve(name); ok {
+				sym.Used = true
+			}
+		case *parser.AssignExpression:
+			walkExpr(node.Left)
+			walkExpr(node.Value)
+		case *parser.InfixExpression:
+			walkExpr(node.Left)
+			walkExpr(node.Right)
+		case *parser.CallExpression:
+			walkExpr(node.Function)
+			for _, arg := range node.Arguments {
+				walkExpr(arg)
+			}
+		case *parser.PrefixExpression:
+			walkExpr(node.Right)
+		case *parser.ReferenceExpression:
+			walkExpr(node.Target)
+		case *parser.DerefExpression:
+			walkExpr(node.Target)
+		}
+	}
+	for _, s := range block.Statements {
+		if es, ok := s.(*parser.ExpressionStatement); ok {
+			walkExpr(es.Expression)
+		} else if ls, ok := s.(*parser.LetStatement); ok {
+			walkExpr(ls.Value)
 		}
 	}
 }

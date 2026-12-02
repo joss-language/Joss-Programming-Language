@@ -156,16 +156,8 @@ func SupportsNativeTarget(t Target) bool {
 	if t.OS == "" && t.Arch == "" {
 		t = HostTarget()
 	}
-	archs, ok := SupportedTargets[t.OS]
-	if !ok {
-		return false
-	}
-	for _, a := range archs {
-		if a == t.Arch {
-			return true
-		}
-	}
-	return false
+	capability, ok := LookupTargetCapabilities(t)
+	return ok && capability.AOT
 }
 
 // Compile translates an *ir.Program into a complete standalone executable binary image ([]byte)

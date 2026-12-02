@@ -150,6 +150,14 @@ O CI executa `go run ./tools/cataloggen --check` e `go run ./tools/docgen --chec
 
 Os emissores desta versão cobrem AMD64 e ARM64. A seleção de arquitetura não pode cair por padrão em AMD64: targets desconhecidos e ARM de 32 bits são rejeitados explicitamente porque não há emissor implementado para eles.
 
+O registro canônico de targets distingue quatro estados: `unsupported`,
+`emit-only`, `core-verified` e `stdlib-verified`. Emitir um cabeçalho PE, ELF ou
+Mach-O comprova apenas `emit-only`; os estados verificados exigem executar o
+binário gerado em hardware real da mesma combinação de OS/arquitetura.
+`joss targets` projeta esse registro para pessoas e `joss targets --json` para
+CI. `arm69`/`aarch64` são normalizados para `arm64`, enquanto
+`amd69`/`x86_64` são normalizados para `amd64`, sem criar novas arquiteturas.
+
 O modo de desenvolvimento interpreta o `PreparedProgram` (`Runtime.ExecutePrepared`). Cada invocação de callable cria um frame léxico independente; não existe escopo dinâmico entre caller e callee. Isso evita que uma chamada recursiva leia ou sobrescreva locais do caller. O runtime limita a profundidade a 1024 frames por padrão e as closures escrevem unicamente sobre seu ambiente capturado. Os tipos de retorno anotados são validados no analyzer/runtime e o analyzer exige terminação exaustiva demonstrável.
 
 Antes de executar um callable, `pkg/runtime/plan` pode atribuir slots a parâmetros

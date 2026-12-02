@@ -93,14 +93,8 @@ func SelectCodeEmitter(target Target, guiMode bool) NativeCodeEmitter {
 		os = "windows"
 	}
 	target = Target{OS: os, Arch: arch}
-	archSupported := false
-	for _, supportedArch := range SupportedTargets[target.OS] {
-		if supportedArch == target.Arch {
-			archSupported = true
-			break
-		}
-	}
-	if !archSupported {
+	capability, known := LookupTargetCapabilities(target)
+	if !known || !capability.AOT {
 		return &unsupportedCodeEmitter{target: target}
 	}
 	if target.Arch == "arm64" {

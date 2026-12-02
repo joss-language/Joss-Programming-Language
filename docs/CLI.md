@@ -19,6 +19,7 @@ joss repl
 joss server start
 joss program start
 joss build [archivo.joss] [opciones]
+joss targets [--json] [--target=os-arch]
 joss emit-ir [archivo.joss] [-o salida.ir]
 joss analyze [archivo.joss]
 joss update [-f|--canary|--stable]
@@ -39,6 +40,7 @@ joss update [-f|--canary|--stable]
   - `--native`: Aceptado por compatibilidad con scripts existentes (Joss Native es el único motor activo).
   - `build package [ruta]`: Empaqueta extensiones y plugins en paquetes `.jp` (v2) firmados con Ed25519 conteniendo bytecode puro.
   - `build web`: Prepara assets y distribución estática para despliegue web.
+- `targets`: Muestra la matriz canónica de soporte nativo. Distingue `emit-only`, `core-verified` y `stdlib-verified`; una compilación cruzada o una cabecera válida nunca promueven por sí solas un target a verificado. `--json` produce el reporte estable para CI y `--target=<os>-<arch>` filtra una combinación.
 - `emit-ir [archivo.joss] [-o salida.ir]`: Emite la representación intermedia canónica (Joss Native IR) en formato textual determinista tras el análisis semántico y lowering.
 - `analyze [archivo]`: Analiza el proyecto a través de `semanticanalyzer.LoadProject` (incluyendo la entrada, `routes.joss`, `api.joss` y `app/**/*.joss`). Devuelve código distinto de cero si existen errores y conserva archivo/línea/columna. Consulte [ANALIZADOR.md](ANALIZADOR.md).
 - `update`: Usa el actualizador implementado por el CLI (`--canary`, `--stable`, `-f`).

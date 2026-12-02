@@ -102,6 +102,8 @@ func main() {
 	command := os.Args[1]
 
 	switch command {
+	case "targets":
+		handleTargetsCommand(os.Args[2:])
 	case "plugin":
 		runPluginCommand(os.Args[2:])
 	case "update":

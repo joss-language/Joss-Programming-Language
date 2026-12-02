@@ -150,6 +150,14 @@ CI runs `go run ./tools/cataloggen --check` and `go run ./tools/docgen --check`;
 
 The emitters in this version cover AMD64 and ARM64. Architecture selection cannot fall back to AMD64 by default: unknown targets and 32-bit ARM are rejected explicitly because no emitter is implemented for them.
 
+The canonical target registry distinguishes four states: `unsupported`,
+`emit-only`, `core-verified`, and `stdlib-verified`. Emitting a PE, ELF, or
+Mach-O header proves only `emit-only`; verified states require executing the
+generated binary on real hardware with the same OS/architecture combination.
+`joss targets` projects this registry for people and `joss targets --json` for
+CI. `arm69`/`aarch64` normalize to `arm64`, while `amd69`/`x86_64` normalize to
+`amd64`, without introducing new architectures.
+
 Development mode interprets the `PreparedProgram` (`Runtime.ExecutePrepared`). Each callable invocation creates an independent lexical frame; there is no dynamic scope between caller and callee. This prevents a recursive call from reading or overwriting caller locals. The runtime limits depth to 1024 frames by default, and closures write only to their captured environment. Annotated return types are validated in both analyzer and runtime, and the analyzer requires provably exhaustive termination.
 
 Before executing a callable, `pkg/runtime/plan` may assign slots to parameters
