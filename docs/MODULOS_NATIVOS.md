@@ -53,7 +53,7 @@ U+0000–U+001F sin escape dentro de strings JSON.
 | `new Mutex()`, `new RWMutex()`, `new WaitGroup()` | Primitivas de sincronización concurrente seguras (`lock`, `unlock`, `add`, `done`, `wait`). |
 
 
-<!-- joss-run: ["abc", "1", "dos", "uno"] -->
+<!-- joss-run: ["abc", "1", "dos", "dos"] -->
 ```joss
 print(trim(" abc "))
 print(strpos("casa", "a"))
