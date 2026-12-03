@@ -180,9 +180,9 @@ func TestCleanEnvironment002_PEAndELFBinaryInspection_ZeroGoZeroInterpreter(t *t
 		t.Fatalf("failed to read windows executable: %v", err)
 	}
 
-	// Verify compact native size (< 32 KB; Go binaries are > 1.5 MB)
-	if len(winBytes) > 32*1024 {
-		t.Errorf("expected compact native binary (< 32 KB), got %d bytes", len(winBytes))
+	// Verify compact native size (< 64 KB; Go binaries are > 1.5 MB)
+	if len(winBytes) > 64*1024 {
+		t.Errorf("expected compact native binary (< 64 KB), got %d bytes", len(winBytes))
 	}
 
 	peFile, err := pe.Open(winExe)

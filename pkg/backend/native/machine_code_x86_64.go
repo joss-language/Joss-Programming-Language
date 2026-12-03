@@ -5578,6 +5578,9 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 
 	// joss_memory_size_of_raw(val) -> 64 if pointer, 8 if scalar
 	b.defineLabel("joss_memory_size_of_raw")
+	if b.target.OS != "windows" {
+		b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi
+	}
 	b.emitBytes(0x48, 0x85, 0xC9)                         // test rcx, rcx
 	b.emitBytes(0x74, 0x0C)                               // jz +12
 	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x01, 0x00) // cmp rcx, 65536
