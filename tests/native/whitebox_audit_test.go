@@ -78,6 +78,9 @@ func wbBuildJossCLI(t *testing.T) string {
 
 func wbBuildWithCLI(t *testing.T, workDir, srcFile, outName, backendFlag string, extraFlags ...string) (string, string, error) {
 	t.Helper()
+	if backendFlag == "llvm" {
+		t.Skip("backend_llvm retired on native-full")
+	}
 	jossBin := wbBuildJossCLI(t)
 	exePath := filepath.Join(workDir, outName)
 	if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(exePath), ".exe") {
@@ -133,6 +136,9 @@ func wbRunCLISourceAcrossBackends(t *testing.T, name, source string, backends []
 	interpOut := wbNormalizeOutput(runGoInterpreter(t, source))
 	for _, bk := range backends {
 		t.Run("backend_"+bk, func(t *testing.T) {
+			if bk == "llvm" {
+				t.Skip("backend_llvm retired on native-full")
+			}
 			dir := t.TempDir()
 			srcPath := filepath.Join(dir, name+".joss")
 			if err := os.WriteFile(srcPath, []byte(source), 0644); err != nil {
