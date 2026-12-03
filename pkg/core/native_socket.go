@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -62,6 +63,32 @@ func (r *Runtime) executeSocketMethod(instance *Instance, method string, args []
 		if err != nil {
 			r.checkSocketCancellation(err)
 			panic(&JossError{Type: "SocketError", Message: fmt.Sprintf("Socket::connect failed: %v", err), File: r.CurrentFile})
+		}
+		inst := instance
+		if inst == nil || inst.Class == nil || inst.Class.Name == nil || inst.Class.Name.Value != "Socket" {
+			inst = &Instance{Class: r.Classes["Socket"], Fields: make(map[string]interface{})}
+		}
+		inst.Fields["_conn"] = conn
+		return inst
+
+	case "tls":
+		host := "127.0.0.1"
+		port := "443"
+		if len(args) > 0 {
+			host = fmt.Sprintf("%v", args[0])
+		}
+		if len(args) > 1 {
+			port = fmt.Sprintf("%v", args[1])
+		}
+		addr := net.JoinHostPort(host, port)
+		dialer := &tls.Dialer{
+			NetDialer: &net.Dialer{},
+			Config:    &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12},
+		}
+		conn, err := dialer.DialContext(r.socketContext(), "tcp", addr)
+		if err != nil {
+			r.checkSocketCancellation(err)
+			return nil
 		}
 		inst := instance
 		if inst == nil || inst.Class == nil || inst.Class.Name == nil || inst.Class.Name.Value != "Socket" {

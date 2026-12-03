@@ -1,6 +1,11 @@
 // Pure-Joss HTTP server runtime helpers (`std/http/runtime_helpers.joss`).
 // Replaces C11 `__joss_http_*`, `__joss_rate_limit_check`, `__joss_session_*`,
 // `__joss_jwt_parse_verified`, `__joss_socket_peer_ip` and `joss_ws_wrap`.
+extern "C" library "" {
+public func joss_req_arena_begin(): int
+public func joss_req_arena_reset(): void
+}
+
 public class JossRateLimiterState {
     public static map $buckets = {
 }
@@ -26,9 +31,12 @@ public func __joss_flash_get(string $key, string $defaultVal = ""): string {
 }
 
 public func __joss_http_request_begin(): void {
+    joss_req_arena_begin()
 }
 
 public func __joss_http_request_end(): void {
+    joss_req_arena_reset()
+    __joss_memory_watchdog_tick()
 }
 
 public func __joss_http_serve_concurrent(Socket $server, mixed $handler): void {
@@ -158,8 +166,11 @@ int $cnt = intval($entry ["count"])
     $resetAt = $now + $win
 }
 $cnt = $cnt + 1
-JossRateLimiterState::$buckets [$ip] = {"count" : $cnt, "reset" : $resetAt
+bool $prevArena = joss_req_arena_pause()
+string $ipOwned = substr($ip, 0, strlen($ip))
+JossRateLimiterState::$buckets [$ipOwned] = {"count" : $cnt, "reset" : $resetAt
 }
+joss_req_arena_resume($prevArena)
 fn_Mutex_unlock(JossRateLimiterState::$lock)
 ($cnt > $maxReq) ? {
     return - 1
@@ -215,11 +226,21 @@ public func __joss_session_save(string $id, mixed $driverOrData, mixed $maybeDat
             JossSessionRuntimeState::$lock = fn_Mutex_new()
         }
         fn_Mutex_lock(JossSessionRuntimeState::$lock)
-        JossSessionRuntimeState::$memorySessions [$id] = $data
+        bool $prevArena = joss_req_arena_pause()
+        string $idOwned = substr($id, 0, strlen($id))
+        var $decodedOwned = json_decode(json_encode($data))
+        JossSessionRuntimeState::$memorySessions [$idOwned] = is_map($decodedOwned) ? $decodedOwned : {
+        }
+        joss_req_arena_resume($prevArena)
         fn_Mutex_unlock(JossSessionRuntimeState::$lock)
         return true
     }
-    JossSessionRuntimeState::$memorySessions [$id] = $data
+    bool $prevArenaFile = joss_req_arena_pause()
+    string $idOwnedFile = substr($id, 0, strlen($id))
+    var $decodedOwnedFile = json_decode(json_encode($data))
+    JossSessionRuntimeState::$memorySessions [$idOwnedFile] = is_map($decodedOwnedFile) ? $decodedOwnedFile : {
+    }
+    joss_req_arena_resume($prevArenaFile)
     mkdir("Storage")
     mkdir("Storage/sessions")
     string $path = "Storage/sessions/" . $id . ".json"

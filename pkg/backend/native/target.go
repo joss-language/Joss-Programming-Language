@@ -61,6 +61,12 @@ type TargetCapabilities struct {
 	Reasons          []string     `json:"reasons,omitempty"`
 }
 
+// CoreVerified reports whether binaries for the target have passed execution
+// probes on real hardware. Format emission alone is deliberately insufficient.
+func (c TargetCapabilities) CoreVerified() bool {
+	return c.Level == SupportCoreVerified || c.Level == SupportStdlibVerified
+}
+
 var targetCapabilityRegistry = map[string]TargetCapabilities{
 	"windows-amd64": {
 		Target: Target{OS: "windows", Arch: "amd64"}, Level: SupportCoreVerified,
@@ -71,7 +77,8 @@ var targetCapabilityRegistry = map[string]TargetCapabilities{
 	"windows-arm64": {
 		Target: Target{OS: "windows", Arch: "arm64"}, Level: SupportEmitOnly,
 		Format: "PE32+", ABI: "Windows AArch64", AOT: true,
-		Reasons: []string{"allocator, console and socket ABI require real Windows ARM64 execution"},
+		Services: []string{"console", "files", "memory", "sockets"},
+		Reasons:  []string{"core Win32 and Winsock imports, including resolver/connect, are emitted but require real Windows ARM64 execution"},
 	},
 	"linux-amd64": {
 		Target: Target{OS: "linux", Arch: "amd64"}, Level: SupportCoreVerified,
@@ -82,22 +89,26 @@ var targetCapabilityRegistry = map[string]TargetCapabilities{
 	"linux-arm64": {
 		Target: Target{OS: "linux", Arch: "arm64"}, Level: SupportEmitOnly,
 		Format: "ELF64", ABI: "AAPCS64", AOT: true, JIT: true,
-		Reasons: []string{"awaiting execution and memory verification on real Linux ARM64 hardware"},
+		Services: []string{"console", "files", "memory", "sockets"},
+		Reasons:  []string{"core Linux syscalls and libc resolver binding are emitted; awaiting execution and memory verification on real Linux ARM64 hardware"},
 	},
 	"darwin-amd64": {
 		Target: Target{OS: "darwin", Arch: "amd64"}, Level: SupportEmitOnly,
 		Format: "Mach-O 64", ABI: "System V AMD64", AOT: true, JIT: true,
-		Reasons: []string{"Mach-O extern binding and socket ABI are incomplete"},
+		Services: []string{"console", "files", "memory", "sockets", "extern-ffi"},
+		Reasons:  []string{"Darwin sockets, dyld extern binding, and ad-hoc signing are emitted but require real macOS Intel execution"},
 	},
 	"darwin-arm64": {
 		Target: Target{OS: "darwin", Arch: "arm64"}, Level: SupportEmitOnly,
 		Format: "Mach-O 64", ABI: "AAPCS64", AOT: true, JIT: true,
-		Reasons: []string{"Mach-O extern binding and standalone execution signing are incomplete"},
+		Services: []string{"console", "files", "memory", "sockets", "extern-ffi"},
+		Reasons:  []string{"Darwin sockets, dyld extern binding, PIE relocations, and ad-hoc signing are emitted but require real Apple Silicon execution"},
 	},
 	"android-arm64": {
 		Target: Target{OS: "android", Arch: "arm64"}, Level: SupportEmitOnly,
 		Format: "ELF64", ABI: "AAPCS64 Android", AOT: true,
-		Reasons: []string{"awaiting execution on real Android ARM64 hardware"},
+		Services: []string{"console", "files", "memory", "sockets"},
+		Reasons:  []string{"Linux-compatible core syscalls and Android libc resolver binding are emitted; awaiting execution on real Android ARM64 hardware"},
 	},
 }
 
@@ -108,10 +119,25 @@ func LookupTargetCapabilities(target Target) (TargetCapabilities, bool) {
 	if !ok {
 		return TargetCapabilities{Target: normalized, Level: SupportUnsupported}, false
 	}
-	capability.ExecutableOnHost = normalized == HostTarget()
+	capability.ExecutableOnHost = normalized == normalizeTarget(HostTarget()) && capability.CoreVerified()
 	capability.Services = append([]string(nil), capability.Services...)
 	capability.Reasons = append([]string(nil), capability.Reasons...)
 	return capability, true
+}
+
+// ResolveBuildTarget normalizes aliases and rejects targets absent from the
+// canonical capability registry. All build backends call this before creating
+// artifacts so the CLI, integrated emitter and LLVM bridge cannot disagree.
+func ResolveBuildTarget(target Target) (Target, TargetCapabilities, error) {
+	if target.OS == "" && target.Arch == "" {
+		target = HostTarget()
+	}
+	normalized := normalizeTarget(target)
+	capability, ok := LookupTargetCapabilities(normalized)
+	if !ok || !capability.AOT {
+		return normalized, capability, fmt.Errorf("JOSS-NATIVE-001: target no soportado %s", normalized.String())
+	}
+	return normalized, capability, nil
 }
 
 // KnownTargetCapabilities returns all targets in stable OS/architecture order.

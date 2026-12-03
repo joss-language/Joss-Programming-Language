@@ -2,6 +2,8 @@ package native
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"debug/macho"
 	"encoding/binary"
 	"runtime"
 	"testing"
@@ -71,14 +73,15 @@ func TestMachO64Emitter_CompleteLoadCommands_AMD64AndARM64(t *testing.T) {
 			t.Fatalf("%s magic = 0x%x, want 0x%x", arch, magic, macho64Magic)
 		}
 		ncmds := binary.LittleEndian.Uint32(bin[16:20])
-		if ncmds != 6 {
-			t.Fatalf("%s ncmds = %d, want 6", arch, ncmds)
+		if ncmds != 8 {
+			t.Fatalf("%s ncmds = %d, want 8 with __LINKEDIT and LC_CODE_SIGNATURE", arch, ncmds)
 		}
-		for _, expected := range []string{"__PAGEZERO", "__TEXT", "__DATA", "/usr/lib/dyld", "/usr/lib/libSystem.B.dylib"} {
+		for _, expected := range []string{"__PAGEZERO", "__TEXT", "__DATA", "__LINKEDIT", "/usr/lib/dyld", "/usr/lib/libSystem.B.dylib"} {
 			if !bytes.Contains(bin, []byte(expected)) {
 				t.Fatalf("%s Mach-O missing %q", arch, expected)
 			}
 		}
+		verifyMachOAdHocSignature(t, bin)
 	}
 }
 
@@ -177,7 +180,7 @@ func TestELF64DynamicLinking_X86_64AndAArch64(t *testing.T) {
 	}
 }
 
-func TestMachO64MultiDylib_X86_64AndAArch64(t *testing.T) {
+func TestMachOExternEmitsDyldBinding_X86_64AndAArch64(t *testing.T) {
 	prog := ir.NewProgram("macho_dyn_test")
 	fn := ir.NewFunction("main", ir.TypeI64)
 	bb := fn.EntryBlock
@@ -197,12 +200,91 @@ func TestMachO64MultiDylib_X86_64AndAArch64(t *testing.T) {
 		if err != nil {
 			t.Fatalf("darwin/%s dynamic compile failed: %v", arch, err)
 		}
+		parsed, err := macho.NewFile(bytes.NewReader(bin))
+		if err != nil {
+			t.Fatalf("darwin/%s malformed Mach-O: %v", arch, err)
+		}
+		_ = parsed.Close()
 		ncmds := binary.LittleEndian.Uint32(bin[16:20])
-		if ncmds != 7 {
-			t.Fatalf("darwin/%s ncmds = %d, want 7 (with extra LC_LOAD_DYLIB)", arch, ncmds)
+		if ncmds != 10 {
+			t.Fatalf("darwin/%s ncmds = %d, want 10 with dyld binding and code signature", arch, ncmds)
 		}
 		if !bytes.Contains(bin, []byte("/usr/lib/libSystem.B.dylib\x00")) || !bytes.Contains(bin, []byte("/usr/lib/libsqlite3.dylib\x00")) {
 			t.Fatalf("darwin/%s missing expected LC_LOAD_DYLIB entries", arch)
+		}
+		if !bytes.Contains(bin, []byte("_sqlite3_libversion_number\x00")) {
+			t.Fatalf("darwin/%s missing dyld bind symbol", arch)
+		}
+		var bindOff, bindSize uint32
+		offset := uint32(32)
+		for command := uint32(0); command < ncmds; command++ {
+			cmd := binary.LittleEndian.Uint32(bin[offset : offset+4])
+			cmdSize := binary.LittleEndian.Uint32(bin[offset+4 : offset+8])
+			if cmd == 0x80000022 {
+				bindOff = binary.LittleEndian.Uint32(bin[offset+16 : offset+20])
+				bindSize = binary.LittleEndian.Uint32(bin[offset+20 : offset+24])
+			}
+			offset += cmdSize
+		}
+		if bindOff == 0 || bindSize == 0 || uint64(bindOff)+uint64(bindSize) > uint64(len(bin)) {
+			t.Fatalf("darwin/%s invalid dyld bind range off=%d size=%d file=%d", arch, bindOff, bindSize, len(bin))
+		}
+		bind := bin[bindOff : bindOff+bindSize]
+		if !bytes.Contains(bind, []byte("_sqlite3_libversion_number\x00")) || bind[len(bind)-1] != 0 {
+			t.Fatalf("darwin/%s malformed dyld bind opcode stream", arch)
+		}
+		if arch == "amd64" && !bytes.Contains(bin, []byte{0xFF, 0x15}) {
+			t.Fatal("darwin/amd64 extern is missing RIP-relative call through bound pointer")
+		}
+		if arch == "arm64" && !bytes.Contains(bin, []byte{0x00, 0x02, 0x3F, 0xD6}) {
+			t.Fatal("darwin/arm64 extern is missing BLR X16 through bound pointer")
+		}
+		verifyMachOAdHocSignature(t, bin)
+	}
+}
+
+func verifyMachOAdHocSignature(t *testing.T, bin []byte) {
+	t.Helper()
+	ncmds := binary.LittleEndian.Uint32(bin[16:20])
+	offset := uint32(32)
+	var signatureOff, signatureSize uint32
+	for command := uint32(0); command < ncmds; command++ {
+		cmd := binary.LittleEndian.Uint32(bin[offset : offset+4])
+		cmdSize := binary.LittleEndian.Uint32(bin[offset+4 : offset+8])
+		if cmd == 0x1D {
+			signatureOff = binary.LittleEndian.Uint32(bin[offset+8 : offset+12])
+			signatureSize = binary.LittleEndian.Uint32(bin[offset+12 : offset+16])
+		}
+		offset += cmdSize
+	}
+	if signatureOff == 0 || signatureSize == 0 || uint64(signatureOff)+uint64(signatureSize) != uint64(len(bin)) {
+		t.Fatalf("invalid LC_CODE_SIGNATURE range off=%d size=%d file=%d", signatureOff, signatureSize, len(bin))
+	}
+	signature := bin[signatureOff:]
+	if binary.BigEndian.Uint32(signature[0:4]) != 0xFADE0CC0 || binary.BigEndian.Uint32(signature[8:12]) != 1 {
+		t.Fatal("invalid embedded-signature SuperBlob")
+	}
+	codeDirectoryOffset := binary.BigEndian.Uint32(signature[16:20])
+	codeDirectory := signature[codeDirectoryOffset:]
+	if binary.BigEndian.Uint32(codeDirectory[0:4]) != 0xFADE0C02 {
+		t.Fatal("missing SHA-256 CodeDirectory")
+	}
+	hashOffset := binary.BigEndian.Uint32(codeDirectory[16:20])
+	codeSlots := binary.BigEndian.Uint32(codeDirectory[28:32])
+	codeLimit := binary.BigEndian.Uint32(codeDirectory[32:36])
+	if codeLimit != signatureOff || codeDirectory[36] != sha256.Size || codeDirectory[37] != 2 || codeDirectory[39] != 12 {
+		t.Fatalf("invalid CodeDirectory geometry limit=%d slots=%d", codeLimit, codeSlots)
+	}
+	for slot := uint32(0); slot < codeSlots; slot++ {
+		start := slot * 4096
+		end := start + 4096
+		if end > codeLimit {
+			end = codeLimit
+		}
+		want := sha256.Sum256(bin[start:end])
+		hashStart := hashOffset + slot*sha256.Size
+		if !bytes.Equal(codeDirectory[hashStart:hashStart+sha256.Size], want[:]) {
+			t.Fatalf("CodeDirectory page hash %d does not match", slot)
 		}
 	}
 }

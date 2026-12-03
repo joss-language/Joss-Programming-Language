@@ -29,6 +29,19 @@ func PrepareELFLayout(textLen int, rodataLen int) *ELFImageLayout {
 	}
 }
 
+// PrepareDynamicELFLayout reserves space for .interp, .dynstr, .dynsym, .hash, .rela.dyn, and .dynamic
+// before aligning DataRVA so text relocations and the emitted RW segment always agree.
+func PrepareDynamicELFLayout(textLen int, rodataLen int, dynamicImportCount int) *ELFImageLayout {
+	rodataRVA := alignUpU32(elfTextRVA+uint32(textLen), 16)
+	reserve := uint32(512 + dynamicImportCount*128)
+	dataRVA := alignUpU32(rodataRVA+uint32(rodataLen)+16+reserve, elfPageAlign)
+	return &ELFImageLayout{
+		TextRVA:   elfTextRVA,
+		RODataRVA: rodataRVA,
+		DataRVA:   dataRVA,
+	}
+}
+
 // EmitELF64Executable serializes a Linux x86_64 or arm64 ELF64 executable.
 func EmitELF64Executable(layout *ELFImageLayout, textBytes []byte, rodataBytes []byte, dataSize uint32, arch ...string) []byte {
 	var out bytes.Buffer
@@ -152,6 +165,9 @@ func EmitELF64DynamicExecutable(layout *ELFImageLayout, textBytes []byte, rodata
 	symIdxMap := make(map[string]int)
 	for _, imp := range imports {
 		lib := imp.Library
+		if len(lib) >= 4 && (lib[len(lib)-4:] == ".dll" || lib[len(lib)-4:] == ".DLL") {
+			continue
+		}
 		if lib == "" || lib == "c" || lib == "libc" {
 			lib = "libc.so.6"
 		} else if lib == "sqlite3" || lib == "libsqlite3" {

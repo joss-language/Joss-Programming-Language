@@ -103,7 +103,7 @@ func main() {
 
 	switch command {
 	case "targets":
-		handleTargetsCommand(os.Args[2:])
+		os.Exit(handleTargetsCommand(os.Args[2:]))
 	case "plugin":
 		runPluginCommand(os.Args[2:])
 	case "update":

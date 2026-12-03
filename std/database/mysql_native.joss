@@ -1,7 +1,7 @@
 // Binary-safe pure-Joss MySQL / MariaDB wire-protocol client (`std/database/mysql_native.joss`).
 // 100% pure Joss over __joss_tcp_* (ws2_32.dll) — zero ASM, zero C11, zero Rust.
 public class JossMySQLState {
-    public static int $fd = 0
+    public static mixed $fd = null
     public static bool $connected = false
     public static string $host = "127.0.0.1"
     public static int $port = 3306
@@ -157,7 +157,7 @@ private func __joss_mysql_append_str(array<int> $dst, string $s): array<int> {
     return $dst
 }
 
-private func __joss_mysql_read_pkt(int $fd): array<int> {
+private func __joss_mysql_read_pkt(mixed $fd): array<int> {
     array<int> $hdr = __joss_tcp_read_byte_array($fd, 4)
     (count($hdr) < 4) ? {
         return []
@@ -169,7 +169,7 @@ private func __joss_mysql_read_pkt(int $fd): array<int> {
     return __joss_tcp_read_byte_array($fd, $plen)
 }
 
-private func __joss_mysql_write_pkt(int $fd, int $seq, array<int> $payload) : void {
+private func __joss_mysql_write_pkt(mixed $fd, int $seq, array<int> $payload) : void {
     int $n = count($payload)
     array<int> $pkt = [__joss_bit_and($n, 255), __joss_bit_and($n >> 8, 255), __joss_bit_and($n >> 16, 255), __joss_bit_and($seq, 255)]
     $pkt = __joss_mysql_append_bytes($pkt, $payload)
@@ -259,8 +259,8 @@ public func __joss_mysql_connect(string $hostPort, string $user, string $pass, s
     JossMySQLState::$db = $db
     JossMySQLState::$connected = false
     JossMySQLState::$lastError = ""
-    int $fd = __joss_tcp_connect($host, $port, 3000)
-    ($fd < 0) ? {
+    mixed $fd = __joss_tcp_connect($host, $port, 3000)
+    ($fd == null) ? {
         JossMySQLState::$lastError = "tcp_connect failed"
         return false
     }
@@ -393,7 +393,7 @@ private func __joss_mysql_interpolate(string $sql, array $bindings) : string {
 
 public func __joss_mysql_query(string $sql, array $bindings) : array {
     array $rows = []
-    guard (JossMySQLState::$connected && JossMySQLState::$fd > 0) : {
+    guard (JossMySQLState::$connected && JossMySQLState::$fd != null) : {
         return $rows
     }
     string $fullSql = __joss_mysql_interpolate($sql, $bindings)
@@ -456,7 +456,7 @@ return $rows
 }
 
 public func __joss_mysql_execute(string $sql, array $bindings) : int {
-    guard (JossMySQLState::$connected && JossMySQLState::$fd > 0) : {
+    guard (JossMySQLState::$connected && JossMySQLState::$fd != null) : {
         return 0
     }
     string $fullSql = __joss_mysql_interpolate($sql, $bindings)

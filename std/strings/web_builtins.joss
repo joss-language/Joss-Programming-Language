@@ -71,6 +71,12 @@ public func __joss_builtin_chr(int $code) : string {
     return __joss_byte_string($code)
 }
 
+// `ord` is language policy, not an ISA-specific service. Keep the behavior in
+// Joss and delegate only the representation primitive that reads one byte.
+public func __joss_builtin_ord(string $value): int {
+    return __joss_string_byte_at($value, 0)
+}
+
 private func __joss_hex_val(int $c): int {
     ($c >= 48 && $c <= 57) ? {
         return $c - 48

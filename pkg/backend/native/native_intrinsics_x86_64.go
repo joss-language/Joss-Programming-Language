@@ -143,7 +143,7 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	for _, fnName := range []string{
 		"fn_Http_json", "fn_Http_request", "fn_Http_get", "fn_Http_post", "fn_System_Run", "fn_json_encode", "fn_json_decode",
 		"fn_rawurlencode", "fn_rawurldecode",
-		"fn_date", "fn_sha256_base64", "fn_sha1_base64",
+		"fn_date", "fn_sha1_base64",
 	} {
 		b.defineLabel(fnName)
 		if b.isJITMode {
@@ -168,6 +168,13 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 				b.emitBytes(0x48, 0x89, 0xC8, 0xC3) // mov rax, rcx; ret
 			}
 		}
+	}
+
+	b.defineLabel("fn_sha256_base64")
+	if hasProgramFunction(b.prog, "__joss_sha256_base64") || hasProgramFunction(b.prog, "sha256_base64") {
+		b.emitJmpLabel("fn___joss_sha256_base64")
+	} else {
+		b.emitBytes(0x48, 0x89, 0xC8, 0xC3)
 	}
 
 	if b.hasRelocTarget("__joss_grandb_get_tables", "fn___joss_db_get_table", "fn___joss_db_set_table", "fn___joss_db_is_connected", "fn___joss_db_query", "fn___joss_db_execute") {
@@ -832,7 +839,7 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 
 	// Markdown::readFile(rcx = pathPtr) -> dynamically reads file from disk via OS API
 	// with automatic fallback from "assets/docs/es/<file>" to "assets/docs/<file>".
-	if b.hasRelocTarget("fn_Markdown_readFile", "fn_Markdown_toHtml", "Markdown_toHtml") {
+	if b.hasRelocTarget("fn_Markdown_readFile", "fn_Markdown_toHtml", "Markdown_toHtml") && !hasProgramFunction(b.prog, "Markdown_toHtml") && !hasProgramFunction(b.prog, "fn_Markdown_toHtml") {
 		b.defineLabel("fn_Markdown_readFile")
 		b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
 		b.emitBytes(0x41, 0x54, 0x41, 0x55) // push r12; push r13

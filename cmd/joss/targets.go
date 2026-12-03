@@ -9,7 +9,7 @@ import (
 	"github.com/jossecurity/joss/pkg/backend/native"
 )
 
-func handleTargetsCommand(args []string) {
+func handleTargetsCommand(args []string) int {
 	asJSON := false
 	targetFilter := ""
 	for i := 0; i < len(args); i++ {
@@ -23,7 +23,7 @@ func handleTargetsCommand(args []string) {
 			targetFilter = args[i]
 		default:
 			fmt.Fprintf(os.Stderr, "Uso: joss targets [--json] [--target=os-arch]\n")
-			return
+			return 2
 		}
 	}
 
@@ -32,12 +32,12 @@ func handleTargetsCommand(args []string) {
 		target, err := native.ParseTarget(targetFilter)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "JOSS-NATIVE-001: %v\n", err)
-			return
+			return 1
 		}
 		capability, ok := native.LookupTargetCapabilities(target)
 		if !ok {
 			fmt.Fprintf(os.Stderr, "JOSS-NATIVE-001: target no soportado %s\n", target.DashString())
-			return
+			return 1
 		}
 		capabilities = []native.TargetCapabilities{capability}
 	}
@@ -50,10 +50,10 @@ func handleTargetsCommand(args []string) {
 		encoded, err := json.MarshalIndent(payload, "", "  ")
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "no se pudo serializar capacidades: %v\n", err)
-			return
+			return 1
 		}
 		fmt.Println(string(encoded))
-		return
+		return 0
 	}
 
 	fmt.Printf("Host detectado: %s\n", native.HostTarget().DashString())
@@ -69,4 +69,5 @@ func handleTargetsCommand(args []string) {
 			fmt.Printf("  - %s\n", reason)
 		}
 	}
+	return 0
 }

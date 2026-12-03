@@ -75,28 +75,14 @@ type NativeCodeEmitter interface {
 
 // SelectCodeEmitter devuelve el generador nativo correspondiente a la arquitectura objetivo.
 func SelectCodeEmitter(target Target, guiMode bool) NativeCodeEmitter {
-	if target.OS == "" && target.Arch == "" {
-		target = HostTarget()
-	}
-	arch := strings.ToLower(target.Arch)
-	switch arch {
-	case "aarch64":
-		arch = "arm64"
-	case "x86_64", "x64":
-		arch = "amd64"
-	}
-	os := strings.ToLower(target.OS)
-	switch os {
-	case "macos", "mac", "osx":
-		os = "darwin"
-	case "win":
-		os = "windows"
-	}
-	target = Target{OS: os, Arch: arch}
-	capability, known := LookupTargetCapabilities(target)
-	if !known || !capability.AOT {
+	resolved, _, err := ResolveBuildTarget(target)
+	if err != nil {
+		if target.OS == "" && target.Arch == "" {
+			target = HostTarget()
+		}
 		return &unsupportedCodeEmitter{target: target}
 	}
+	target = resolved
 	if target.Arch == "arm64" {
 		return NewARM64Builder(target, guiMode)
 	}
@@ -111,7 +97,7 @@ func SelectCodeEmitter(target Target, guiMode bool) NativeCodeEmitter {
 type unsupportedCodeEmitter struct{ target Target }
 
 func (e *unsupportedCodeEmitter) Compile(_ *ir.Program) ([]byte, string, error) {
-	return nil, "", fmt.Errorf("backend nativo: target no soportado %s (emisores disponibles: amd64, arm64)", e.target)
+	return nil, "", fmt.Errorf("JOSS-NATIVE-001: target no soportado %s (emisores disponibles: amd64, arm64)", e.target)
 }
 
 func (e *unsupportedCodeEmitter) CompileInMemory(_ *ir.Program) (InMemoryExecutable, error) {
@@ -135,10 +121,11 @@ func BuildProgram(prog *ir.Program, opts BuildOptions) (*BuildResult, error) {
 	}
 
 	// 2. Resolver target y rutas de salida
-	target := opts.Target
-	if target.OS == "" {
-		target = HostTarget()
+	target, _, targetErr := ResolveBuildTarget(opts.Target)
+	if targetErr != nil {
+		return nil, targetErr
 	}
+	opts.Target = target
 
 	baseName := prog.Name
 	if baseName == "" {
@@ -257,8 +244,8 @@ func BuildProgram(prog *ir.Program, opts BuildOptions) (*BuildResult, error) {
 			return nil, fmt.Errorf("el backend externo 'llvm' no está habilitado sin toolchain externo (clang/gcc); usa el compilador nativo integrado de 'joss build'")
 		}
 		llvmEmitter := NewLLVMEmitter()
-		llvmEmitter.TargetOS = opts.Target.OS
-		llvmEmitter.TargetArch = opts.Target.Arch
+		llvmEmitter.TargetOS = target.OS
+		llvmEmitter.TargetArch = target.Arch
 		llvmIR, err := llvmEmitter.Emit(prog)
 		if err != nil {
 			return nil, fmt.Errorf("error generando LLVM IR: %w", err)
@@ -270,6 +257,9 @@ func BuildProgram(prog *ir.Program, opts BuildOptions) (*BuildResult, error) {
 			}
 			outDir := filepath.Dir(outExe)
 			for _, lib := range prog.ExternLibraries {
+				if IsCoreOSLibrary(lib) {
+					continue
+				}
 				resolved := lib
 				if !filepath.IsAbs(lib) {
 					if _, err := os.Stat(lib); err != nil && outDir != "" {

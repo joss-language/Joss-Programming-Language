@@ -163,9 +163,7 @@ func (b *ARM64Builder) CompileInMemory(prog *ir.Program) (InMemoryExecutable, er
 		return nil, fmt.Errorf("ARM64 in-memory JIT requires the current ARM64 target (host %s, requested %s)", host, b.target)
 	}
 	if runtime.GOOS == "windows" {
-		if err := validateWindowsARM64JITCapabilities(prog); err != nil {
-			return nil, err
-		}
+		return nil, fmt.Errorf("JOSS-NATIVE-001: Windows ARM64 JIT no está disponible hasta implementar resolución IAT en memoria; use AOT")
 	}
 	if err := b.emitProgram(prog, true); err != nil {
 		return nil, err
@@ -237,12 +235,20 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 
 	// __joss_os_init
 	b.defineLabel("__joss_os_init")
+	b.emitInst(0x910003E0) // mov x0, sp
+	b.emitLoadDataAddr(regX1, dataOffStackBottom)
+	b.emitStr(regX0, regX1, 0)
+	b.emitLoadImm64(regX0, 1048576)
+	b.emitLoadDataAddr(regX1, dataOffGCThreshold)
+	b.emitStr(regX0, regX1, 0)
 	b.emitRet(regX30)
 
 	// __joss_os_exit(x0 = exit_code)
 	b.defineLabel("__joss_os_exit")
 	if b.isJITMode {
 		b.emitRet(regX30)
+	} else if b.target.OS == "windows" {
+		b.emitDynamicImportCall("KERNEL32.dll", "ExitProcess")
 	} else if b.target.OS == "darwin" {
 		b.emitLoadImm64(regX16, 1)
 		b.emitSyscall()
@@ -256,14 +262,35 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 
 	// __joss_os_write(x0 = fd, x1 = buf, x2 = count)
 	b.defineLabel("__joss_os_write")
-	if b.target.OS == "darwin" {
+	if b.target.OS == "windows" {
+		b.emitProlog(48)
+		b.emitStr(regX1, regX29, 16) // buffer
+		b.emitStr(regX2, regX29, 24) // byte count
+		b.emitStr(regXZR, regX29, 32)
+		b.emitCmpImm(regX0, 2)
+		b.emitBranchCond(condEQ, ".os_write_stderr")
+		b.emitLoadImm64(regX0, uint64(0xFFFFFFF5)) // STD_OUTPUT_HANDLE (-11)
+		b.emitBranch(".os_write_handle")
+		b.defineLabel(".os_write_stderr")
+		b.emitLoadImm64(regX0, uint64(0xFFFFFFF4)) // STD_ERROR_HANDLE (-12)
+		b.defineLabel(".os_write_handle")
+		b.emitDynamicImportCall("KERNEL32.dll", "GetStdHandle")
+		b.emitLdr(regX1, regX29, 16)
+		b.emitLdr(regX2, regX29, 24)
+		b.emitAddImm(regX3, regX29, 32) // lpNumberOfBytesWritten
+		b.emitLoadImm64(regX4, 0)       // lpOverlapped
+		b.emitDynamicImportCall("KERNEL32.dll", "WriteFile")
+		b.emitLdr(regX0, regX29, 32)
+		b.emitEpilog(48)
+	} else if b.target.OS == "darwin" {
 		b.emitLoadImm64(regX16, 4)
 		b.emitSyscall()
+		b.emitRet(regX30)
 	} else {
 		b.emitLoadImm64(regX8, 64)
 		b.emitSyscall()
+		b.emitRet(regX30)
 	}
-	b.emitRet(regX30)
 
 	// __joss_rt_strlen(x0 = strPtr) -> x0 = len
 	b.defineLabel("__joss_rt_strlen")
@@ -397,7 +424,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX1, 0x10000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".arm64_unbox_done")
-	b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".arm64_unbox_done")
 	b.emitLdr(regX2, regX0, 0)
@@ -418,7 +445,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX1, 0x10000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".print_mixed_int")
-	b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".print_mixed_int")
 	b.emitLdr(regX2, regX0, 0)
@@ -487,7 +514,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX1, 0x400000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".truthy_true")
-	b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".truthy_true")
 	b.emitLdr(regX2, regX0, 0)
@@ -507,7 +534,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX1, 0x400000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".truthy_true")
-	b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".truthy_true")
 	b.defineLabel(".truthy_check_cstr")
@@ -544,7 +571,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitLoadImm64(regX1, 0x10000)
 		b.emitCmp(regX0, regX1)
 		b.emitBranchCond(condLT, ".arm64_not_null_true")
-		b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+		b.emitInst(0xD370FC10) // lsr x16, x0, #48
 		b.emitCmp(regX16, regXZR)
 		b.emitBranchCond(condNE, ".arm64_not_null_true")
 		b.emitLdr(regX2, regX0, 0)
@@ -564,7 +591,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX1, 0x400000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".is_str_false")
-	b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".is_str_false")
 	b.emitLoadImm64(regX0, 1)
@@ -578,7 +605,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX1, 0x400000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".is_int_true")
-	b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".is_int_true")
 	b.emitLdr(regX2, regX0, 0)
@@ -593,7 +620,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 
 	// __joss_os_alloc(x0 = size) -> x0 = zeroed memory pointer
 	// Fast 4 MiB bump-pointer arena for allocations <= 65536 bytes (parity with x86_64);
-	// falls back to direct mmap for larger allocations.
+	// falls back to the platform page allocator for larger allocations.
 	b.defineLabel("__joss_os_alloc")
 	b.emitProlog(32)
 	b.emitLoadImm64(regX1, 16)
@@ -623,49 +650,151 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitEpilog(32)
 
 	b.defineLabel(".os_alloc_refill")
-	b.emitStr(regX0, regSP, 16)      // save aligned requested size
-	b.emitLoadImm64(regX1, 0x400000) // 4 MiB chunk
-	b.emitLoadImm64(regX0, 0)        // addr = NULL
-	b.emitLoadImm64(regX2, 3)        // PROT_READ | PROT_WRITE
-	if b.target.OS == "darwin" {
-		b.emitLoadImm64(regX3, 0x1002) // MAP_PRIVATE | MAP_ANON
-		b.emitLoadImm64(regX4, 0xFFFFFFFFFFFFFFFF)
-		b.emitLoadImm64(regX5, 0)
-		b.emitLoadImm64(regX16, 197) // SYS_mmap on Darwin
-	} else {
-		b.emitLoadImm64(regX3, 0x22) // MAP_PRIVATE | MAP_ANONYMOUS
-		b.emitLoadImm64(regX4, 0xFFFFFFFFFFFFFFFF)
-		b.emitLoadImm64(regX5, 0)
-		b.emitLoadImm64(regX8, 222) // SYS_mmap on Linux AArch64
-	}
-	b.emitSyscall()
-	b.emitLdr(regX1, regSP, 16)    // x1 = aligned requested size
-	b.emitAdd(regX2, regX0, regX1) // new arenaCur = chunk + size
+	b.emitSubImm(regSP, regSP, 32)
+	b.emitStr(regX19, regSP, 0)
+	b.emitStr(regX20, regSP, 8)
+	b.emitStr(regX21, regSP, 16)
+	b.emitMovReg(regX19, regX0) // save aligned size
+	b.emitLoadDataAddr(regX4, dataOffActiveArena)
+	b.emitLdr(regX20, regX4, 0)
+	b.emitCmp(regX20, regXZR)
+	b.emitBranchCond(condNE, ".arm_refill_have_arena")
+	b.emitMovReg(regX0, regX19)
+	b.emitCall("__joss_gc_alloc")
+	b.emitLdr(regX19, regSP, 0)
+	b.emitLdr(regX20, regSP, 8)
+	b.emitLdr(regX21, regSP, 16)
+	b.emitAddImm(regSP, regSP, 32)
+	b.emitEpilog(32)
+	b.defineLabel(".arm_refill_have_arena")
+	b.emitLdr(regX2, regX20, 8) // curChunk
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condEQ, ".arm_refill_no_prev")
 	b.emitLoadDataAddr(regX4, dataOffArenaCur)
-	b.emitStr(regX2, regX4, 0)
-	b.emitLoadImm64(regX3, 0x400000)
-	b.emitAdd(regX5, regX0, regX3) // new arenaEnd = chunk + 4 MiB
+	b.emitLdr(regX3, regX4, 0)
+	b.emitStr(regX3, regX2, 16)
+	b.defineLabel(".arm_refill_no_prev")
+	b.emitLoadImm64(regX0, 0x40000) // 256 KiB chunk
+	b.emitCall("__joss_os_alloc_pages")
+	b.emitMovReg(regX21, regX0) // chunk
+	b.emitLdr(regX1, regX20, 0) // headChunk
+	b.emitStr(regX1, regX21, 0) // chunk.next = headChunk
+	b.emitLoadImm64(regX2, 0x40000)
+	b.emitAdd(regX3, regX21, regX2) // endPtr
+	b.emitStr(regX3, regX21, 8)
+	b.emitAddImm(regX4, regX21, 32)
+	b.emitAdd(regX4, regX4, regX19) // curPtr
+	b.emitStr(regX4, regX21, 16)
+	b.emitStr(regX2, regX21, 24) // allocSize
+	b.emitStr(regX21, regX20, 0) // headChunk = chunk
+	b.emitStr(regX21, regX20, 8) // curChunk = chunk
+	b.emitLdr(regX5, regX20, 24)
+	b.emitAddImm(regX5, regX5, 1)
+	b.emitStr(regX5, regX20, 24)
+	b.emitLoadDataAddr(regX6, dataOffArenaCur)
+	b.emitStr(regX4, regX6, 0)
 	b.emitLoadDataAddr(regX6, dataOffArenaEnd)
-	b.emitStr(regX5, regX6, 0)
+	b.emitStr(regX3, regX6, 0)
+	b.emitAddImm(regX0, regX21, 32)
+	b.emitLdr(regX19, regSP, 0)
+	b.emitLdr(regX20, regSP, 8)
+	b.emitLdr(regX21, regSP, 16)
+	b.emitAddImm(regSP, regSP, 32)
 	b.emitEpilog(32)
 
 	b.defineLabel(".os_alloc_direct")
-	b.emitMovReg(regX1, regX0) // len = size
-	b.emitLoadImm64(regX0, 0)  // addr = NULL
-	b.emitLoadImm64(regX2, 3)  // PROT_READ | PROT_WRITE
-	if b.target.OS == "darwin" {
-		b.emitLoadImm64(regX3, 0x1002) // MAP_PRIVATE | MAP_ANON
-		b.emitLoadImm64(regX4, 0xFFFFFFFFFFFFFFFF)
-		b.emitLoadImm64(regX5, 0)
-		b.emitLoadImm64(regX16, 197) // SYS_mmap on Darwin
-	} else {
-		b.emitLoadImm64(regX3, 0x22) // MAP_PRIVATE | MAP_ANONYMOUS
-		b.emitLoadImm64(regX4, 0xFFFFFFFFFFFFFFFF)
-		b.emitLoadImm64(regX5, 0)
-		b.emitLoadImm64(regX8, 222) // SYS_mmap on Linux AArch64
-	}
-	b.emitSyscall()
+	b.emitSubImm(regSP, regSP, 32)
+	b.emitStr(regX19, regSP, 0)
+	b.emitStr(regX20, regSP, 8)
+	b.emitMovReg(regX19, regX0)
+	b.emitLoadDataAddr(regX4, dataOffActiveArena)
+	b.emitLdr(regX20, regX4, 0)
+	b.emitCmp(regX20, regXZR)
+	b.emitBranchCond(condEQ, ".arm_direct_global")
+	// Inside an arena: allocate page-aligned chunk with 32-byte header and link to arena
+	b.emitAddImm(regX0, regX19, 32)
+	b.emitLoadImm64(regX1, 4095)
+	b.emitAdd(regX0, regX0, regX1)
+	b.emitInst(0x9274CC00)      // and x0, x0, #-4096
+	b.emitMovReg(regX19, regX0) // totalAlloc
+	b.emitCall("__joss_os_alloc_pages")
+	b.emitLdr(regX1, regX20, 0)
+	b.emitStr(regX1, regX0, 0)
+	b.emitAdd(regX2, regX0, regX19)
+	b.emitStr(regX2, regX0, 8)
+	b.emitStr(regX2, regX0, 16)
+	b.emitStr(regX19, regX0, 24)
+	b.emitStr(regX0, regX20, 0)
+	b.emitLdr(regX3, regX20, 24)
+	b.emitAddImm(regX3, regX3, 1)
+	b.emitStr(regX3, regX20, 24)
+	b.emitAddImm(regX0, regX0, 32)
+	b.emitLdr(regX19, regSP, 0)
+	b.emitLdr(regX20, regSP, 8)
+	b.emitAddImm(regSP, regSP, 32)
 	b.emitEpilog(32)
+	b.defineLabel(".arm_direct_global")
+	b.emitMovReg(regX0, regX19)
+	b.emitCall("__joss_gc_alloc")
+	b.emitLdr(regX19, regSP, 0)
+	b.emitLdr(regX20, regSP, 8)
+	b.emitAddImm(regSP, regSP, 32)
+	b.emitEpilog(32)
+
+	// __joss_os_alloc_pages(x0 = size) -> x0 = zeroed page-aligned pointer
+	b.defineLabel("__joss_os_alloc_pages")
+	b.emitProlog(16)
+	if b.target.OS == "windows" {
+		b.emitMovReg(regX1, regX0)
+		b.emitLoadImm64(regX0, 0)
+		b.emitLoadImm64(regX2, 0x3000)
+		b.emitLoadImm64(regX3, 0x04)
+		b.emitDynamicImportCall("KERNEL32.dll", "VirtualAlloc")
+	} else if b.target.OS == "darwin" {
+		b.emitMovReg(regX1, regX0)
+		b.emitLoadImm64(regX0, 0)
+		b.emitLoadImm64(regX2, 3)
+		b.emitLoadImm64(regX3, 0x1002)
+		b.emitLoadImm64(regX4, 0xFFFFFFFFFFFFFFFF)
+		b.emitLoadImm64(regX5, 0)
+		b.emitLoadImm64(regX16, 197)
+		b.emitSyscall()
+	} else {
+		b.emitMovReg(regX1, regX0)
+		b.emitLoadImm64(regX0, 0)
+		b.emitLoadImm64(regX2, 3)
+		b.emitLoadImm64(regX3, 0x22)
+		b.emitLoadImm64(regX4, 0xFFFFFFFFFFFFFFFF)
+		b.emitLoadImm64(regX5, 0)
+		b.emitLoadImm64(regX8, 222)
+		b.emitSyscall()
+	}
+	b.emitEpilog(16)
+
+	// __joss_os_free_pages(x0 = ptr, x1 = size) -> void
+	b.defineLabel("__joss_os_free_pages")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_free_pages_ret")
+	b.emitProlog(16)
+	if b.target.OS == "windows" {
+		b.emitLoadImm64(regX1, 0)
+		b.emitLoadImm64(regX2, 0x8000) // MEM_RELEASE
+		b.emitDynamicImportCall("KERNEL32.dll", "VirtualFree")
+	} else if b.target.OS == "darwin" {
+		b.emitCmp(regX1, regXZR)
+		b.emitBranchCond(condEQ, ".arm_free_pages_done")
+		b.emitLoadImm64(regX16, 73) // SYS_munmap
+		b.emitSyscall()
+	} else {
+		b.emitCmp(regX1, regXZR)
+		b.emitBranchCond(condEQ, ".arm_free_pages_done")
+		b.emitLoadImm64(regX8, 215) // SYS_munmap
+		b.emitSyscall()
+	}
+	b.defineLabel(".arm_free_pages_done")
+	b.emitEpilog(16)
+	b.defineLabel(".arm_free_pages_ret")
+	b.emitRet(regX30)
 
 	b.emitNativeMemoryHelpers()
 
@@ -673,13 +802,13 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel("joss_to_string")
 	b.defineLabel("fn_to_string")
 	b.defineLabel("fn_strval")
-	// Unbox if 0x10000 <= x0 < (1 << 47)
+	// Unbox if 0x10000 <= x0 < (1 << 48)
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".tostr_convert_int")
 	b.emitLoadImm64(regX1, 0x10000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".tostr_convert_int")
-	b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".tostr_convert_int")
 	b.emitLdr(regX2, regX0, 0)
@@ -722,7 +851,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX1, 0x400000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".tostr_convert_int")
-	b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condEQ, ".tostr_ret_fast")
 	b.defineLabel("joss_i64_to_str")
@@ -731,7 +860,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX1, 0x400000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".tostr_convert_int")
-	b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".tostr_convert_int")
 	b.emitLdr(regX2, regX0, 0)
@@ -982,12 +1111,12 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX4, 0x10000)
 	b.emitCmp(regX3, regX4)
 	b.emitBranchCond(condLT, ".obj_get_next")
-	b.emitInst(0xD36FFC70) // lsr x16, x3, #47
+	b.emitInst(0xD370FC70) // lsr x16, x3, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".obj_get_next")
 	b.emitCmp(regX1, regX4)
 	b.emitBranchCond(condLT, ".obj_get_next")
-	b.emitInst(0xD36FFC30) // lsr x16, x1, #47
+	b.emitInst(0xD370FC30) // lsr x16, x1, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".obj_get_next")
 	b.emitMovReg(regX0, regX3)
@@ -1041,12 +1170,12 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX4, 0x10000)
 	b.emitCmp(regX3, regX4)
 	b.emitBranchCond(condLT, ".obj_set_next")
-	b.emitInst(0xD36FFC70) // lsr x16, x3, #47
+	b.emitInst(0xD370FC70) // lsr x16, x3, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".obj_set_next")
 	b.emitCmp(regX1, regX4)
 	b.emitBranchCond(condLT, ".obj_set_next")
-	b.emitInst(0xD36FFC30) // lsr x16, x1, #47
+	b.emitInst(0xD370FC30) // lsr x16, x1, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".obj_set_next")
 	b.emitMovReg(regX0, regX3)
@@ -1093,20 +1222,80 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel("joss_arr_new")
 	b.emitProlog(32)
 	b.emitStr(regX19, regSP, 16)
+	b.emitStr(regX20, regSP, 24)
 	b.emitMovReg(regX19, regX0) // requested capacity
-	b.emitLoadImm64(regX1, 16)
+	b.emitLoadImm64(regX1, 64)
 	b.emitCmp(regX19, regX1)
 	b.emitBranchCond(condCS, ".arm64_array_capacity_ready")
 	b.emitMovReg(regX19, regX1)
 	b.defineLabel(".arm64_array_capacity_ready")
+	b.emitLoadImm64(regX0, 24) // [len, cap, dataPtr]
+	b.emitCall("__joss_os_alloc")
+	b.emitMovReg(regX20, regX0)
 	b.emitLoadImm64(regX1, 8)
 	b.emitMul(regX0, regX19, regX1)
-	b.emitAddImm(regX0, regX0, 16) // length word + capacity word + elements
 	b.emitCall("__joss_os_alloc")
-	b.emitStr(regXZR, regX0, 0) // length = 0
-	b.emitStr(regX19, regX0, 8) // capacity
+	b.emitStr(regXZR, regX20, 0) // length = 0
+	b.emitStr(regX19, regX20, 8) // capacity
+	b.emitStr(regX0, regX20, 16) // dataPtr
+	b.emitMovReg(regX0, regX20)
 	b.emitLdr(regX19, regSP, 16)
+	b.emitLdr(regX20, regSP, 24)
 	b.emitEpilog(32)
+
+	// __joss_arr_ensure_cap(x0 = hdr, x1 = needed_cap)
+	b.defineLabel("__joss_arr_ensure_cap")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arr_ensure_ret")
+	b.emitLdr(regX2, regX0, 8) // current cap
+	b.emitCmp(regX1, regX2)
+	b.emitBranchCond(condLS, ".arr_ensure_ret")
+	b.emitProlog(48)
+	b.emitStr(regX19, regSP, 16)
+	b.emitStr(regX20, regSP, 24)
+	b.emitStr(regX21, regSP, 32)
+	b.emitStr(regX22, regSP, 40)
+	b.emitMovReg(regX19, regX0)
+	b.emitAdd(regX20, regX2, regX2) // cap * 2
+	b.emitCmp(regX20, regX1)
+	b.emitBranchCond(condCS, ".arr_ensure_min_ok")
+	b.emitMovReg(regX20, regX1)
+	b.defineLabel(".arr_ensure_min_ok")
+	b.emitLoadImm64(regX2, 16)
+	b.emitCmp(regX20, regX2)
+	b.emitBranchCond(condCS, ".arr_ensure_cap_ok")
+	b.emitMovReg(regX20, regX2)
+	b.defineLabel(".arr_ensure_cap_ok")
+	b.emitLoadImm64(regX2, 8)
+	b.emitMul(regX0, regX20, regX2)
+	b.emitCall("__joss_os_alloc")
+	b.emitMovReg(regX21, regX0)  // newData
+	b.emitLdr(regX2, regX19, 0)  // len
+	b.emitLdr(regX3, regX19, 16) // oldData
+	b.emitCmp(regX3, regXZR)
+	b.emitBranchCond(condEQ, ".arr_ensure_copy_done")
+	b.emitLoadImm64(regX4, 0)
+	b.defineLabel(".arr_ensure_copy_loop")
+	b.emitCmp(regX4, regX2)
+	b.emitBranchCond(condCS, ".arr_ensure_copy_done")
+	b.emitLoadImm64(regX6, 8)
+	b.emitMul(regX5, regX4, regX6)
+	b.emitAdd(regX6, regX3, regX5)
+	b.emitLdr(regX7, regX6, 0)
+	b.emitAdd(regX6, regX21, regX5)
+	b.emitStr(regX7, regX6, 0)
+	b.emitAddImm(regX4, regX4, 1)
+	b.emitBranch(".arr_ensure_copy_loop")
+	b.defineLabel(".arr_ensure_copy_done")
+	b.emitStr(regX20, regX19, 8)
+	b.emitStr(regX21, regX19, 16)
+	b.emitLdr(regX19, regSP, 16)
+	b.emitLdr(regX20, regSP, 24)
+	b.emitLdr(regX21, regSP, 32)
+	b.emitLdr(regX22, regSP, 40)
+	b.emitEpilog(48)
+	b.defineLabel(".arr_ensure_ret")
+	b.emitRet(regX30)
 
 	b.defineLabel("joss_map_new")
 	b.emitProlog(16)
@@ -1158,16 +1347,26 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel("fn_array_push")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arr_push_ret")
-	b.emitLdr(regX2, regX0, 0) // len
-	b.emitLoadImm64(regX3, 8)
-	b.emitMul(regX4, regX2, regX3)
-	b.emitLoadImm64(regX5, 16)
-	b.emitAdd(regX4, regX4, regX5)
-	b.emitAdd(regX4, regX0, regX4)
-	b.emitStr(regX1, regX4, 0)
-	b.emitLoadImm64(regX3, 1)
-	b.emitAdd(regX2, regX2, regX3)
-	b.emitStr(regX2, regX0, 0)
+	b.emitProlog(32)
+	b.emitStr(regX19, regSP, 16)
+	b.emitStr(regX20, regSP, 24)
+	b.emitMovReg(regX19, regX0)
+	b.emitMovReg(regX20, regX1)
+	b.emitLdr(regX1, regX19, 0)
+	b.emitAddImm(regX1, regX1, 1)
+	b.emitMovReg(regX0, regX19)
+	b.emitCall("__joss_arr_ensure_cap")
+	b.emitLdr(regX2, regX19, 0)  // len
+	b.emitLdr(regX3, regX19, 16) // dataPtr
+	b.emitLoadImm64(regX4, 8)
+	b.emitMul(regX4, regX2, regX4)
+	b.emitAdd(regX4, regX3, regX4)
+	b.emitStr(regX20, regX4, 0)
+	b.emitAddImm(regX2, regX2, 1)
+	b.emitStr(regX2, regX19, 0)
+	b.emitLdr(regX19, regSP, 16)
+	b.emitLdr(regX20, regSP, 24)
+	b.emitEpilog(32)
 	b.defineLabel(".arr_push_ret")
 	b.emitRet(regX30)
 
@@ -1184,7 +1383,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX2, 0x10000)
 	b.emitCmp(regX1, regX2)
 	b.emitBranchCond(condLT, ".arr_get_by_idx")
-	b.emitInst(0xD36FFC30) // lsr x16, x1, #47
+	b.emitInst(0xD370FC30) // lsr x16, x1, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".arr_get_by_idx")
 	b.emitCall("joss_map_get_i64")
@@ -1192,11 +1391,13 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel(".arr_get_by_idx")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arr_get_zero")
-	b.emitLoadImm64(regX3, 8)
-	b.emitMul(regX4, regX1, regX3)
-	b.emitLoadImm64(regX5, 16)
-	b.emitAdd(regX4, regX4, regX5)
-	b.emitAdd(regX4, regX0, regX4)
+	b.emitLdr(regX2, regX0, 0) // len
+	b.emitCmp(regX1, regX2)
+	b.emitBranchCond(condCS, ".arr_get_zero")
+	b.emitLdr(regX3, regX0, 16) // dataPtr
+	b.emitLoadImm64(regX4, 8)
+	b.emitMul(regX4, regX1, regX4)
+	b.emitAdd(regX4, regX3, regX4)
 	b.emitLdr(regX0, regX4, 0)
 	b.emitEpilog(32)
 	b.defineLabel(".arr_get_zero")
@@ -1234,7 +1435,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX3, 0x10000)
 	b.emitCmp(regX1, regX3)
 	b.emitBranchCond(condLT, ".arr_set_by_idx")
-	b.emitInst(0xD36FFC30) // lsr x16, x1, #47
+	b.emitInst(0xD370FC30) // lsr x16, x1, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".arr_set_by_idx")
 	b.emitCall("joss_map_set_i64")
@@ -1242,11 +1443,26 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel(".arr_set_by_idx")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arr_set_ret")
-	b.emitLoadImm64(regX3, 8)
-	b.emitMul(regX4, regX1, regX3)
-	b.emitLoadImm64(regX5, 16)
-	b.emitAdd(regX4, regX4, regX5)
-	b.emitAdd(regX4, regX0, regX4)
+	b.emitCmp(regX1, regXZR)
+	b.emitBranchCond(condLT, ".arr_set_ret")
+	b.emitStr(regX0, regSP, 32)
+	b.emitStr(regX1, regSP, 16)
+	b.emitStr(regX2, regSP, 24)
+	b.emitAddImm(regX1, regX1, 1)
+	b.emitCall("__joss_arr_ensure_cap")
+	b.emitLdr(regX0, regSP, 32)
+	b.emitLdr(regX1, regSP, 16)
+	b.emitLdr(regX2, regSP, 24)
+	b.emitLdr(regX3, regX0, 0)
+	b.emitAddImm(regX4, regX1, 1)
+	b.emitCmp(regX4, regX3)
+	b.emitBranchCond(condLS, ".arr_set_len_ok")
+	b.emitStr(regX4, regX0, 0)
+	b.defineLabel(".arr_set_len_ok")
+	b.emitLdr(regX3, regX0, 16) // dataPtr
+	b.emitLoadImm64(regX4, 8)
+	b.emitMul(regX4, regX1, regX4)
+	b.emitAdd(regX4, regX3, regX4)
 	b.emitStr(regX2, regX4, 0)
 	b.defineLabel(".arr_set_ret")
 	b.emitEpilog(48)
@@ -1281,12 +1497,12 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX4, 0x10000)
 	b.emitCmp(regX3, regX4)
 	b.emitBranchCond(condLT, ".map_delete_next")
-	b.emitInst(0xD36FFC70) // lsr x16, x3, #47
+	b.emitInst(0xD370FC70) // lsr x16, x3, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".map_delete_next")
 	b.emitCmp(regX1, regX4)
 	b.emitBranchCond(condLT, ".map_delete_next")
-	b.emitInst(0xD36FFC30) // lsr x16, x1, #47
+	b.emitInst(0xD370FC30) // lsr x16, x1, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".map_delete_next")
 	b.emitMovReg(regX0, regX3)
@@ -1315,6 +1531,41 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel(".map_delete_null")
 	b.emitRet(regX30)
 
+	if b.hasRelocTarget("fn_async", "fn_await") {
+		b.defineLabel("fn_async")
+		b.emitProlog(32)
+		b.emitStr(regX19, regSP, 16)
+		b.emitStr(regX20, regSP, 24)
+		b.emitMovReg(regX19, regX0) // fnPtr
+		b.emitLoadImm64(regX0, 24)
+		b.emitCall("__joss_os_alloc")
+		b.emitMovReg(regX20, regX0) // taskBox
+		b.emitStr(regX19, regX20, 0)
+		b.emitStr(regXZR, regX20, 16)
+		b.emitMovReg(regX0, regX19)
+		b.emitCall("joss_closure_prepare_call")
+		b.emitInst(0xD63F0000) // blr x0
+		b.emitStr(regX0, regX20, 8)
+		b.emitMovReg(regX0, regX20)
+		b.emitLdr(regX19, regSP, 16)
+		b.emitLdr(regX20, regSP, 24)
+		b.emitEpilog(32)
+
+		b.defineLabel("fn_await")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm_await_null")
+		b.emitProlog(16)
+		b.emitCall("joss_unbox_value")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm_await_zero")
+		b.emitLdr(regX0, regX0, 8)
+		b.emitEpilog(16)
+		b.defineLabel(".arm_await_zero")
+		b.emitEpilog(16)
+		b.defineLabel(".arm_await_null")
+		b.emitLoadImm64(regX0, 0)
+		b.emitRet(regX30)
+	}
 	if b.hasRelocTarget("joss_closure_alloc", "joss_closure_prepare_call") {
 		// joss_closure_alloc(x0 = fn_ptr, x1 = env_map) -> x0 = closureBox*
 		b.defineLabel("joss_closure_alloc")
@@ -1352,7 +1603,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitLoadImm64(regX1, 0x10000)
 		b.emitCmp(regX0, regX1)
 		b.emitBranchCond(condLT, "joss_unbox_value")
-		b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+		b.emitInst(0xD370FC10) // lsr x16, x0, #48
 		b.emitCmp(regX16, regXZR)
 		b.emitBranchCond(condNE, "joss_unbox_value")
 		b.emitLdr(regX2, regX0, 0)
@@ -1551,12 +1802,12 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX4, 0x10000)
 	b.emitCmp(regX3, regX4)
 	b.emitBranchCond(condLT, ".ake_arm_next")
-	b.emitInst(0xD36FFC70) // lsr x16, x3, #47
+	b.emitInst(0xD370FC70) // lsr x16, x3, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".ake_arm_next")
 	b.emitCmp(regX1, regX4)
 	b.emitBranchCond(condLT, ".ake_arm_next")
-	b.emitInst(0xD36FFC30) // lsr x16, x1, #47
+	b.emitInst(0xD370FC30) // lsr x16, x1, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".ake_arm_next")
 	b.emitMovReg(regX0, regX3)
@@ -1643,6 +1894,93 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	if b.hasRelocTarget("fn___joss_binary_length") {
 		b.emitNativeBinaryLength()
 	}
+	b.defineLabel("fn_floatval")
+	b.emitProlog(16)
+	b.emitCall("joss_unbox_value")
+	b.emitLoadImm64(regX1, 0x10000)
+	b.emitCmp(regX0, regX1)
+	b.emitBranchCond(condLT, ".fval_as_int")
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
+	b.emitCmp(regX16, regXZR)
+	b.emitBranchCond(condNE, ".fval_as_int")
+	b.emitCall("fn_floatval_str")
+	b.emitEpilog(16)
+	b.defineLabel(".fval_as_int")
+	b.emitScvtf(0, regX0)
+	b.emitFmovToGen(regX0, 0)
+	b.emitEpilog(16)
+
+	b.defineLabel("fn_floatval_str")
+	b.emitLoadImm64(regX1, 0x10000)
+	b.emitCmp(regX0, regX1)
+	b.emitBranchCond(condGE, ".fval_str_ptr_ok")
+	b.emitLoadImm64(regX0, 0)
+	b.emitRet(regX30)
+	b.defineLabel(".fval_str_ptr_ok")
+	b.emitInst(0xD370FC10)
+	b.emitCmp(regX16, regXZR)
+	b.emitBranchCond(condEQ, ".fval_str_parse")
+	b.emitLoadImm64(regX0, 0)
+	b.emitRet(regX30)
+	b.defineLabel(".fval_str_parse")
+	b.emitLoadImm64(regX1, 0) // intAcc = 0
+	b.emitLoadImm64(regX2, 0) // sign = 0 (positive)
+	b.emitLdrb(regX3, regX0, 0)
+	b.emitCmpImm(regX3, 45) // '-'
+	b.emitBranchCond(condNE, ".fval_str_chk_plus")
+	b.emitLoadImm64(regX2, 1)
+	b.emitAddImm(regX0, regX0, 1)
+	b.emitBranch(".fval_str_int_loop")
+	b.defineLabel(".fval_str_chk_plus")
+	b.emitCmpImm(regX3, 43) // '+'
+	b.emitBranchCond(condNE, ".fval_str_int_loop")
+	b.emitAddImm(regX0, regX0, 1)
+	b.defineLabel(".fval_str_int_loop")
+	b.emitLdrb(regX3, regX0, 0)
+	b.emitCmpImm(regX3, 48)
+	b.emitBranchCond(condLT, ".fval_str_chk_dot")
+	b.emitCmpImm(regX3, 57)
+	b.emitBranchCond(condGT, ".fval_str_chk_dot")
+	b.emitLoadImm64(regX4, 10)
+	b.emitMul(regX1, regX1, regX4)
+	b.emitSubImm(regX3, regX3, 48)
+	b.emitAdd(regX1, regX1, regX3)
+	b.emitAddImm(regX0, regX0, 1)
+	b.emitBranch(".fval_str_int_loop")
+	b.defineLabel(".fval_str_chk_dot")
+	b.emitScvtf(0, regX1) // d0 = float(intAcc)
+	b.emitLdrb(regX3, regX0, 0)
+	b.emitCmpImm(regX3, 46) // '.'
+	b.emitBranchCond(condNE, ".fval_str_apply_sign")
+	b.emitAddImm(regX0, regX0, 1)
+	b.emitLoadImm64(regX4, 0) // fracAcc = 0
+	b.emitLoadImm64(regX5, 1) // scale = 1
+	b.defineLabel(".fval_str_frac_loop")
+	b.emitLdrb(regX3, regX0, 0)
+	b.emitCmpImm(regX3, 48)
+	b.emitBranchCond(condLT, ".fval_str_frac_done")
+	b.emitCmpImm(regX3, 57)
+	b.emitBranchCond(condGT, ".fval_str_frac_done")
+	b.emitLoadImm64(regX6, 10)
+	b.emitMul(regX4, regX4, regX6)
+	b.emitSubImm(regX3, regX3, 48)
+	b.emitAdd(regX4, regX4, regX3)
+	b.emitMul(regX5, regX5, regX6)
+	b.emitAddImm(regX0, regX0, 1)
+	b.emitBranch(".fval_str_frac_loop")
+	b.defineLabel(".fval_str_frac_done")
+	b.emitScvtf(1, regX4)
+	b.emitScvtf(2, regX5)
+	b.emitFdiv(1, 1, 2)
+	b.emitFadd(0, 0, 1)
+	b.defineLabel(".fval_str_apply_sign")
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condEQ, ".fval_str_ret")
+	b.emitInst(0x1E614000) // fneg d0, d0
+	b.defineLabel(".fval_str_ret")
+	b.emitFmovToGen(regX0, 0)
+	b.emitRet(regX30)
+
 	if b.hasRelocTarget("fn_intval") {
 		b.emitNativeIntval()
 	}
@@ -1727,7 +2065,7 @@ func (b *ARM64Builder) emitNativeIntval() {
 	b.emitLoadImm64(regX1, 0x10000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".intval_return_input")
-	b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".intval_return_input")
 	b.emitStr(regX19, regSP, 16)
@@ -2082,6 +2420,9 @@ func (b *ARM64Builder) emitStoreTempReg(layout *arm64FrameLayout, srcReg uint32,
 func (b *ARM64Builder) emitIRFunction(fn *ir.Function) error {
 	fnLabel := "fn_" + fn.Name
 	b.defineLabel(fnLabel)
+	if fnLabel != fn.Name {
+		b.defineLabel(fn.Name)
+	}
 
 	layout := b.computeFrameLayout(fn)
 	b.emitProlog(layout.frameSize)
@@ -2279,8 +2620,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 
 	case *ir.MoveInst:
 		b.emitLoadValToReg(layout, regX0, i.Src)
-		disp := layout.tempOffsets[i.Dest.ID]
-		b.emitStr(regX0, regX29, uint32(disp))
+		b.emitStoreTempReg(layout, regX0, i.Dest)
 
 	case *ir.CastInst:
 		sourceType := i.Val.Type()
@@ -2352,8 +2692,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 				b.emitFadd(2, 0, 1)
 			}
 			b.emitFmovToGen(regX2, 2)
-			disp := layout.tempOffsets[i.Dest.ID]
-			b.emitStr(regX2, regX29, uint32(disp))
+			b.emitStoreTempReg(layout, regX2, i.Dest)
 			return nil
 		}
 
@@ -2387,8 +2726,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			b.emitAdd(regX2, regX0, regX1)
 		}
 
-		disp := layout.tempOffsets[i.Dest.ID]
-		b.emitStr(regX2, regX29, uint32(disp))
+		b.emitStoreTempReg(layout, regX2, i.Dest)
 
 	case *ir.UnaryInst:
 		b.emitLoadValToReg(layout, regX0, i.Val)
@@ -2412,8 +2750,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			b.emitLoadImm64(regX1, 1)
 			b.defineLabel(endLabel)
 		}
-		disp := layout.tempOffsets[i.Dest.ID]
-		b.emitStr(regX1, regX29, uint32(disp))
+		b.emitStoreTempReg(layout, regX1, i.Dest)
 
 	case *ir.CompareInst:
 		_, leftIsNull := i.Left.(*ir.ConstNull)
@@ -2435,8 +2772,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			b.defineLabel(trueLabel)
 			b.emitLoadImm64(regX2, 1)
 			b.defineLabel(endLabel)
-			disp := layout.tempOffsets[i.Dest.ID]
-			b.emitStr(regX2, regX29, uint32(disp))
+			b.emitStoreTempReg(layout, regX2, i.Dest)
 			return nil
 		}
 
@@ -2467,8 +2803,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			b.emitLoadImm64(regX2, 1)
 			b.emitSub(regX2, regXZR, regX2)
 			b.defineLabel(endLabel)
-			disp := layout.tempOffsets[i.Dest.ID]
-			b.emitStr(regX2, regX29, uint32(disp))
+			b.emitStoreTempReg(layout, regX2, i.Dest)
 			return nil
 		}
 
@@ -2495,8 +2830,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		b.defineLabel(trueLabel)
 		b.emitLoadImm64(regX2, 1)
 		b.defineLabel(endLabel)
-		disp := layout.tempOffsets[i.Dest.ID]
-		b.emitStr(regX2, regX29, uint32(disp))
+		b.emitStoreTempReg(layout, regX2, i.Dest)
 
 	case *ir.CallBuiltinInst:
 		if (i.BuiltinID == "__joss_bit_and" || i.BuiltinID == "__joss_bit_or" || i.BuiltinID == "__joss_bit_xor") && len(i.Args) == 2 {
@@ -2631,8 +2965,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		}
 		b.emitCall(fnLabel)
 		if i.Dest != nil {
-			disp := layout.tempOffsets[i.Dest.ID]
-			b.emitStr(regX0, regX29, uint32(disp))
+			b.emitStoreTempReg(layout, regX0, i.Dest)
 		}
 
 	case *ir.CallPrimitiveMethodInst:
@@ -2655,8 +2988,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			}
 			b.emitCall(fnLabel)
 			if i.Dest != nil {
-				disp := layout.tempOffsets[i.Dest.ID]
-				b.emitStr(regX0, regX29, uint32(disp))
+				b.emitStoreTempReg(layout, regX0, i.Dest)
 			}
 			return nil
 		}
@@ -2678,8 +3010,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			}
 			b.emitCall(fnLabel)
 			if i.Dest != nil {
-				disp := layout.tempOffsets[i.Dest.ID]
-				b.emitStr(regX0, regX29, uint32(disp))
+				b.emitStoreTempReg(layout, regX0, i.Dest)
 			}
 			return nil
 		}
@@ -2742,9 +3073,8 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 				b.emitCall("joss_print_mixed")
 			}
 			if i.Dest != nil {
-				disp := layout.tempOffsets[i.Dest.ID]
 				b.emitLoadImm64(regX0, 0)
-				b.emitStr(regX0, regX29, uint32(disp))
+				b.emitStoreTempReg(layout, regX0, i.Dest)
 			}
 			return nil
 		}
@@ -2797,8 +3127,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		b.emitCall(targetLabel)
 
 		if i.Dest != nil {
-			disp := layout.tempOffsets[i.Dest.ID]
-			b.emitStr(regX0, regX29, uint32(disp))
+			b.emitStoreTempReg(layout, regX0, i.Dest)
 		}
 
 	case *ir.CallIndirectInst:
@@ -2814,8 +3143,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		}
 		b.emitBlr(regX9)
 		if i.Dest != nil {
-			disp := layout.tempOffsets[i.Dest.ID]
-			b.emitStr(regX0, regX29, uint32(disp))
+			b.emitStoreTempReg(layout, regX0, i.Dest)
 		}
 
 	case *ir.CallRuntimeInst:
@@ -2883,22 +3211,19 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		}
 		b.emitCall(targetLabel)
 		if i.Dest != nil {
-			disp := layout.tempOffsets[i.Dest.ID]
-			b.emitStr(regX0, regX29, uint32(disp))
+			b.emitStoreTempReg(layout, regX0, i.Dest)
 		}
 
 	case *ir.NewObjectInst:
 		b.emitLoadStringAddr(regX0, i.ClassName)
 		b.emitCall("joss_obj_new")
-		disp := layout.tempOffsets[i.Dest.ID]
-		b.emitStr(regX0, regX29, uint32(disp))
+		b.emitStoreTempReg(layout, regX0, i.Dest)
 
 	case *ir.LoadFieldInst:
 		b.emitLoadValToReg(layout, regX0, i.Obj)
 		b.emitLoadStringAddr(regX1, i.FieldName)
 		b.emitCall("joss_obj_get_field_i64")
-		disp := layout.tempOffsets[i.Dest.ID]
-		b.emitStr(regX0, regX29, uint32(disp))
+		b.emitStoreTempReg(layout, regX0, i.Dest)
 
 	case *ir.StoreFieldInst:
 		b.emitLoadValToReg(layout, regX0, i.Obj)
@@ -2909,11 +3234,10 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 	case *ir.NewArrayInst:
 		b.emitLoadImm64(regX0, uint64(len(i.Elements)))
 		b.emitCall("joss_arr_new")
-		disp := layout.tempOffsets[i.Dest.ID]
-		b.emitStr(regX0, regX29, uint32(disp))
+		b.emitStoreTempReg(layout, regX0, i.Dest)
 		for _, el := range i.Elements {
 			b.emitLoadValToReg(layout, regX1, el)
-			b.emitLdr(regX0, regX29, uint32(disp))
+			b.emitLoadValToReg(layout, regX0, i.Dest)
 			b.emitCall("joss_arr_push_i64")
 		}
 
@@ -2921,8 +3245,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		b.emitLoadValToReg(layout, regX0, i.Array)
 		b.emitLoadValToReg(layout, regX1, i.Index)
 		b.emitCall("joss_arr_get_i64")
-		disp := layout.tempOffsets[i.Dest.ID]
-		b.emitStr(regX0, regX29, uint32(disp))
+		b.emitStoreTempReg(layout, regX0, i.Dest)
 
 	case *ir.ArraySetInst:
 		b.emitLoadValToReg(layout, regX0, i.Array)
@@ -2933,12 +3256,11 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 	case *ir.NewMapInst:
 		b.emitLoadImm64(regX0, uint64(len(i.Pairs)))
 		b.emitCall("joss_map_new")
-		disp := layout.tempOffsets[i.Dest.ID]
-		b.emitStr(regX0, regX29, uint32(disp))
+		b.emitStoreTempReg(layout, regX0, i.Dest)
 		for _, pair := range i.Pairs {
 			b.emitLoadValToReg(layout, regX1, pair[0])
 			b.emitLoadValToReg(layout, regX2, pair[1])
-			b.emitLdr(regX0, regX29, uint32(disp))
+			b.emitLoadValToReg(layout, regX0, i.Dest)
 			helper := "joss_map_set_i64"
 			if pair[1].Type().Kind == ir.TypeKindString {
 				helper = "joss_map_set_str"
@@ -2954,8 +3276,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			helper = "joss_map_get_str"
 		}
 		b.emitCall(helper)
-		disp := layout.tempOffsets[i.Dest.ID]
-		b.emitStr(regX0, regX29, uint32(disp))
+		b.emitStoreTempReg(layout, regX0, i.Dest)
 
 	case *ir.MapSetInst:
 		b.emitLoadValToReg(layout, regX0, i.Map)
@@ -2994,7 +3315,8 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		}
 
 	case *ir.FreeBufferInst:
-		// Arena-backed buffer; explicit free is a safe no-op.
+		b.emitLoadValToReg(layout, regX0, i.Buf)
+		b.emitCall("joss_buf_free")
 
 	case *ir.BufferLenInst:
 		b.emitLoadValToReg(layout, regX0, i.Buf)
@@ -3081,45 +3403,846 @@ func (b *ARM64Builder) registerDynamicImport(dll, symbol string) string {
 	return key
 }
 
+func (b *ARM64Builder) emitDynamicImportCall(dll, symbol string) {
+	if b.target.OS == "windows" {
+		dll = normalizeWindowsDLL(dll)
+	} else if b.target.OS == "darwin" {
+		dll = normalizeMachODylib(dll)
+	} else if dll == "" || dll == "c" || dll == "libc" {
+		if b.target.OS == "android" {
+			dll = "libc.so"
+		} else {
+			dll = "libc.so.6"
+		}
+	}
+	key := b.registerDynamicImport(dll, symbol)
+	patchOffset := b.text.Len()
+	// MOVZ/MOVK sequence is patched with the absolute IAT slot address.
+	b.emitInst(uint32(0xD2800000) | regX16)
+	b.emitInst(uint32(0xF2800000) | (1 << 21) | regX16)
+	b.emitInst(uint32(0xF2800000) | (2 << 21) | regX16)
+	if b.target.OS == "linux" || b.target.OS == "android" {
+		b.elfRelocs = append(b.elfRelocs, ELFRelocPatch{TextOffset: uint32(patchOffset), Symbol: symbol, IsARM64: true})
+	} else {
+		b.relocs = append(b.relocs, arm64Reloc{
+			kind: arm64RelocDynamicIAT, patchOffset: patchOffset, dynamicIATKey: key,
+		})
+	}
+	b.emitInst(0xF9400210) // ldr x16, [x16]
+	b.emitInst(0xD63F0200) // blr x16
+}
+
 func (b *ARM64Builder) emitNativeMemoryHelpers() {
-	b.defineLabel("joss_memory_arena_used_raw")
-	b.emitLoadDataAddr(regX1, dataOffArenaEnd)
+	b.defineLabel("joss_buf_free")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_buf_free_ret")
+	b.emitStr(regXZR, regX0, 0)
+	b.emitStr(regXZR, regX0, 8)
+	b.emitStr(regXZR, regX0, 16)
+	b.defineLabel(".arm_buf_free_ret")
+	b.emitRet(regX30)
+
+	// __joss_arena_sync_out() -> clobbers x0..x3
+	b.defineLabel("__joss_arena_sync_out")
+	b.emitLoadDataAddr(regX1, dataOffActiveArena)
 	b.emitLdr(regX0, regX1, 0)
 	b.emitCmp(regX0, regXZR)
-	zeroLbl := fmt.Sprintf("arm_mem_arena_zero_%p", b)
-	b.emitBranchCond(condEQ, zeroLbl)
+	b.emitBranchCond(condNE, ".arm_sync_out_have")
+	b.emitLoadDataAddr(regX0, dataOffGlobalArena)
+	b.defineLabel(".arm_sync_out_have")
+	b.emitLdr(regX1, regX0, 8)
+	b.emitCmp(regX1, regXZR)
+	b.emitBranchCond(condEQ, ".arm_sync_out_ret")
 	b.emitLoadDataAddr(regX2, dataOffArenaCur)
-	b.emitLdr(regX2, regX2, 0)
-	b.emitSub(regX0, regX0, regX2) // remaining
-	b.emitLoadImm64(regX3, 4*1024*1024)
-	b.emitSub(regX0, regX3, regX0) // used
+	b.emitLdr(regX3, regX2, 0)
+	b.emitStr(regX3, regX1, 16)
+	b.defineLabel(".arm_sync_out_ret")
 	b.emitRet(regX30)
-	b.defineLabel(zeroLbl)
+
+	// __joss_arena_switch_to(x0 = targetArena or 0 for global)
+	b.defineLabel("__joss_arena_switch_to")
+	b.emitProlog(32)
+	b.emitStr(regX19, regSP, 16)
+	b.emitMovReg(regX19, regX0)
+	b.emitCall("__joss_arena_sync_out")
+	b.emitCmp(regX19, regXZR)
+	b.emitBranchCond(condNE, ".arm_switch_set")
+	b.emitLoadDataAddr(regX1, dataOffActiveArena)
+	b.emitStr(regXZR, regX1, 0)
+	b.emitLoadDataAddr(regX19, dataOffGlobalArena)
+	b.emitBranch(".arm_switch_load")
+	b.defineLabel(".arm_switch_set")
+	b.emitLoadDataAddr(regX1, dataOffActiveArena)
+	b.emitStr(regX19, regX1, 0)
+	b.defineLabel(".arm_switch_load")
+	b.emitLdr(regX1, regX19, 8)
+	b.emitCmp(regX1, regXZR)
+	b.emitBranchCond(condEQ, ".arm_switch_empty")
+	b.emitLdr(regX2, regX1, 16)
+	b.emitLoadDataAddr(regX3, dataOffArenaCur)
+	b.emitStr(regX2, regX3, 0)
+	b.emitLdr(regX2, regX1, 8)
+	b.emitLoadDataAddr(regX3, dataOffArenaEnd)
+	b.emitStr(regX2, regX3, 0)
+	b.emitLdr(regX19, regSP, 16)
+	b.emitEpilog(32)
+	b.defineLabel(".arm_switch_empty")
+	b.emitLoadDataAddr(regX3, dataOffArenaCur)
+	b.emitStr(regXZR, regX3, 0)
+	b.emitLoadDataAddr(regX3, dataOffArenaEnd)
+	b.emitStr(regXZR, regX3, 0)
+	b.emitLdr(regX19, regSP, 16)
+	b.emitEpilog(32)
+
+	b.defineLabel("joss_memory_arena_used_raw")
+	b.emitProlog(16)
+	b.emitCall("__joss_arena_sync_out")
+	b.emitLoadDataAddr(regX1, dataOffActiveArena)
+	b.emitLdr(regX2, regX1, 0)
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condNE, ".arm_arena_used_have")
+	b.emitLoadDataAddr(regX2, dataOffReqArena)
+	b.defineLabel(".arm_arena_used_have")
 	b.emitLoadImm64(regX0, 0)
+	b.emitLdr(regX3, regX2, 0)
+	b.defineLabel(".arm_arena_used_loop")
+	b.emitCmp(regX3, regXZR)
+	b.emitBranchCond(condEQ, ".arm_arena_used_inline")
+	b.emitLdr(regX4, regX3, 16)
+	b.emitSub(regX4, regX4, regX3)
+	b.emitSubImm(regX4, regX4, 32)
+	b.emitCmp(regX4, regXZR)
+	b.emitBranchCond(condLE, ".arm_arena_used_next")
+	b.emitAdd(regX0, regX0, regX4)
+	b.defineLabel(".arm_arena_used_next")
+	b.emitLdr(regX3, regX3, 0)
+	b.emitBranch(".arm_arena_used_loop")
+	b.defineLabel(".arm_arena_used_inline")
+	b.emitLdr(regX3, regX2, 8)
+	b.emitCmp(regX3, regXZR)
+	b.emitBranchCond(condEQ, ".arm_arena_used_ret")
+	b.emitLdr(regX4, regX3, 24)
+	b.emitCmp(regX4, regXZR)
+	b.emitBranchCond(condNE, ".arm_arena_used_ret")
+	b.emitLdr(regX4, regX3, 16)
+	b.emitSub(regX4, regX4, regX3)
+	b.emitSubImm(regX4, regX4, 32)
+	b.emitCmp(regX4, regXZR)
+	b.emitBranchCond(condLE, ".arm_arena_used_ret")
+	b.emitAdd(regX0, regX0, regX4)
+	b.defineLabel(".arm_arena_used_ret")
+	b.emitEpilog(16)
+
+	b.defineLabel("joss_req_arena_begin")
+	b.emitProlog(16)
+	b.emitLoadDataAddr(regX0, dataOffReqArena)
+	b.emitCall("__joss_arena_switch_to")
+	b.emitLoadDataAddr(regX1, dataOffReqArenaActive)
+	b.emitLoadImm64(regX0, 1)
+	b.emitStr(regX0, regX1, 0)
+	b.emitEpilog(16)
+
+	b.defineLabel("joss_req_arena_reset")
+	b.emitProlog(48)
+	b.emitStr(regX19, regSP, 16)
+	b.emitStr(regX20, regSP, 24)
+	b.emitStr(regX21, regSP, 32)
+	b.emitStr(regX22, regSP, 40)
+	b.emitCall("__joss_arena_sync_out")
+	b.emitLoadDataAddr(regX19, dataOffReqArena)
+	b.emitLoadImm64(regX20, 0) // kept = 0
+	b.emitLdr(regX21, regX19, 0)
+	b.defineLabel(".arm_req_reset_loop")
+	b.emitCmp(regX21, regXZR)
+	b.emitBranchCond(condEQ, ".arm_req_reset_done")
+	b.emitLdr(regX22, regX21, 0) // nxt
+	b.emitCmp(regX20, regXZR)
+	b.emitBranchCond(condNE, ".arm_req_reset_free")
+	b.emitLdr(regX1, regX21, 24)
+	b.emitLoadImm64(regX2, 0x40000)
+	b.emitCmp(regX1, regX2)
+	b.emitBranchCond(condNE, ".arm_req_reset_free")
+	b.emitMovReg(regX20, regX21)
+	b.emitBranch(".arm_req_reset_next")
+	b.defineLabel(".arm_req_reset_free")
+	b.emitMovReg(regX0, regX21)
+	b.emitLdr(regX1, regX21, 24)
+	b.emitCall("__joss_os_free_pages")
+	b.defineLabel(".arm_req_reset_next")
+	b.emitMovReg(regX21, regX22)
+	b.emitBranch(".arm_req_reset_loop")
+	b.defineLabel(".arm_req_reset_done")
+	b.emitCmp(regX20, regXZR)
+	b.emitBranchCond(condEQ, ".arm_req_reset_empty")
+	b.emitAddImm(regX1, regX20, 32)
+	b.emitLdr(regX2, regX20, 16)
+	b.defineLabel(".arm_req_reset_zero_loop")
+	b.emitCmp(regX1, regX2)
+	b.emitBranchCond(condCS, ".arm_req_reset_zero_done")
+	b.emitStr(regXZR, regX1, 0)
+	b.emitAddImm(regX1, regX1, 8)
+	b.emitBranch(".arm_req_reset_zero_loop")
+	b.defineLabel(".arm_req_reset_zero_done")
+	b.emitStr(regXZR, regX20, 0)
+	b.emitAddImm(regX1, regX20, 32)
+	b.emitStr(regX1, regX20, 16)
+	b.emitStr(regX20, regX19, 0)
+	b.emitStr(regX20, regX19, 8)
+	b.emitLoadImm64(regX2, 1)
+	b.emitStr(regX2, regX19, 24)
+	b.emitLoadDataAddr(regX3, dataOffActiveArena)
+	b.emitLdr(regX4, regX3, 0)
+	b.emitCmp(regX4, regX19)
+	b.emitBranchCond(condNE, ".arm_req_reset_ret")
+	b.emitLoadDataAddr(regX3, dataOffArenaCur)
+	b.emitStr(regX1, regX3, 0)
+	b.emitLdr(regX2, regX20, 8)
+	b.emitLoadDataAddr(regX3, dataOffArenaEnd)
+	b.emitStr(regX2, regX3, 0)
+	b.emitBranch(".arm_req_reset_ret")
+	b.defineLabel(".arm_req_reset_empty")
+	b.emitStr(regXZR, regX19, 0)
+	b.emitStr(regXZR, regX19, 8)
+	b.emitStr(regXZR, regX19, 24)
+	b.emitLoadDataAddr(regX3, dataOffActiveArena)
+	b.emitLdr(regX4, regX3, 0)
+	b.emitCmp(regX4, regX19)
+	b.emitBranchCond(condNE, ".arm_req_reset_ret")
+	b.emitLoadDataAddr(regX3, dataOffArenaCur)
+	b.emitStr(regXZR, regX3, 0)
+	b.emitLoadDataAddr(regX3, dataOffArenaEnd)
+	b.emitStr(regXZR, regX3, 0)
+	b.defineLabel(".arm_req_reset_ret")
+	b.emitLoadImm64(regX0, 0)
+	b.emitLdr(regX19, regSP, 16)
+	b.emitLdr(regX20, regSP, 24)
+	b.emitLdr(regX21, regSP, 32)
+	b.emitLdr(regX22, regSP, 40)
+	b.emitEpilog(48)
+
+	b.defineLabel("joss_req_arena_release")
+	b.emitProlog(48)
+	b.emitStr(regX19, regSP, 16)
+	b.emitStr(regX20, regSP, 24)
+	b.emitStr(regX21, regSP, 32)
+	b.emitLoadDataAddr(regX19, dataOffReqArena)
+	b.emitLoadDataAddr(regX1, dataOffActiveArena)
+	b.emitLdr(regX2, regX1, 0)
+	b.emitCmp(regX2, regX19)
+	b.emitBranchCond(condNE, ".arm_req_rel_loop_init")
+	b.emitLoadImm64(regX0, 0)
+	b.emitCall("__joss_arena_switch_to")
+	b.defineLabel(".arm_req_rel_loop_init")
+	b.emitLdr(regX20, regX19, 0)
+	b.defineLabel(".arm_req_rel_loop")
+	b.emitCmp(regX20, regXZR)
+	b.emitBranchCond(condEQ, ".arm_req_rel_done")
+	b.emitLdr(regX21, regX20, 0)
+	b.emitMovReg(regX0, regX20)
+	b.emitLdr(regX1, regX20, 24)
+	b.emitCall("__joss_os_free_pages")
+	b.emitMovReg(regX20, regX21)
+	b.emitBranch(".arm_req_rel_loop")
+	b.defineLabel(".arm_req_rel_done")
+	b.emitStr(regXZR, regX19, 0)
+	b.emitStr(regXZR, regX19, 8)
+	b.emitStr(regXZR, regX19, 24)
+	b.emitLoadDataAddr(regX1, dataOffReqArenaActive)
+	b.emitStr(regXZR, regX1, 0)
+	b.emitLoadImm64(regX0, 0)
+	b.emitLdr(regX19, regSP, 16)
+	b.emitLdr(regX20, regSP, 24)
+	b.emitLdr(regX21, regSP, 32)
+	b.emitEpilog(48)
+
+	b.defineLabel("joss_req_arena_pause")
+	b.emitLoadDataAddr(regX1, dataOffReqArenaActive)
+	b.emitLdr(regX0, regX1, 0)
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_req_pause_ret")
+	b.emitProlog(32)
+	b.emitStr(regX0, regSP, 16)
+	b.emitLoadImm64(regX0, 0)
+	b.emitCall("__joss_arena_switch_to")
+	b.emitLoadDataAddr(regX1, dataOffReqArenaActive)
+	b.emitStr(regXZR, regX1, 0)
+	b.emitLdr(regX0, regSP, 16)
+	b.emitEpilog(32)
+	b.defineLabel(".arm_req_pause_ret")
+	b.emitRet(regX30)
+
+	b.defineLabel("joss_req_arena_resume")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_req_resume_ret")
+	b.emitProlog(16)
+	b.emitLoadDataAddr(regX0, dataOffReqArena)
+	b.emitCall("__joss_arena_switch_to")
+	b.emitLoadDataAddr(regX1, dataOffReqArenaActive)
+	b.emitLoadImm64(regX2, 1)
+	b.emitStr(regX2, regX1, 0)
+	b.emitLoadImm64(regX0, 0)
+	b.emitEpilog(16)
+	b.defineLabel(".arm_req_resume_ret")
+	b.emitLoadImm64(regX0, 0)
+	b.emitRet(regX30)
+
+	b.defineLabel("joss_owned_scope_begin")
+	b.emitProlog(32)
+	b.emitStr(regX19, regSP, 16)
+	b.emitLoadImm64(regX0, 4096)
+	b.emitCall("__joss_os_alloc_pages")
+	b.emitMovReg(regX19, regX0)
+	b.emitLoadImm64(regX1, 4096)
+	b.emitAdd(regX2, regX19, regX1)
+	b.emitStr(regX2, regX19, 56) // endPtr
+	b.emitAddImm(regX2, regX19, 80)
+	b.emitStr(regX2, regX19, 64) // curPtr
+	b.emitAddImm(regX2, regX19, 48)
+	b.emitStr(regX2, regX19, 8) // curChunk
+	b.emitLoadDataAddr(regX1, dataOffActiveArena)
+	b.emitLdr(regX2, regX1, 0)
+	b.emitStr(regX2, regX19, 32)
+	b.emitLoadDataAddr(regX1, dataOffReqArenaActive)
+	b.emitLdr(regX2, regX1, 0)
+	b.emitStr(regX2, regX19, 40)
+	b.emitMovReg(regX0, regX19)
+	b.emitCall("__joss_arena_switch_to")
+	b.emitLoadDataAddr(regX1, dataOffReqArenaActive)
+	b.emitStr(regXZR, regX1, 0)
+	b.emitMovReg(regX0, regX19)
+	b.emitLdr(regX19, regSP, 16)
+	b.emitEpilog(32)
+
+	b.defineLabel("joss_owned_scope_end")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_scope_end_ret")
+	b.emitProlog(32)
+	b.emitStr(regX19, regSP, 16)
+	b.emitMovReg(regX19, regX0)
+	b.emitLdr(regX0, regX19, 32)
+	b.emitCall("__joss_arena_switch_to")
+	b.emitLdr(regX1, regX19, 40)
+	b.emitLoadDataAddr(regX2, dataOffReqArenaActive)
+	b.emitStr(regX1, regX2, 0)
+	b.emitLoadImm64(regX0, 0)
+	b.emitLdr(regX19, regSP, 16)
+	b.emitEpilog(32)
+	b.defineLabel(".arm_scope_end_ret")
+	b.emitLoadImm64(regX0, 0)
+	b.emitRet(regX30)
+
+	b.defineLabel("joss_owned_scope_destroy")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_scope_destroy_ret")
+	b.emitProlog(48)
+	b.emitStr(regX19, regSP, 16)
+	b.emitStr(regX20, regSP, 24)
+	b.emitStr(regX21, regSP, 32)
+	b.emitMovReg(regX19, regX0)
+	b.emitLoadDataAddr(regX1, dataOffActiveArena)
+	b.emitLdr(regX2, regX1, 0)
+	b.emitCmp(regX2, regX19)
+	b.emitBranchCond(condNE, ".arm_scope_destroy_chunks")
+	b.emitLdr(regX0, regX19, 32)
+	b.emitCall("__joss_arena_switch_to")
+	b.emitLdr(regX1, regX19, 40)
+	b.emitLoadDataAddr(regX2, dataOffReqArenaActive)
+	b.emitStr(regX1, regX2, 0)
+	b.defineLabel(".arm_scope_destroy_chunks")
+	b.emitLdr(regX20, regX19, 0)
+	b.defineLabel(".arm_scope_destroy_loop")
+	b.emitCmp(regX20, regXZR)
+	b.emitBranchCond(condEQ, ".arm_scope_destroy_self")
+	b.emitLdr(regX21, regX20, 0)
+	b.emitMovReg(regX0, regX20)
+	b.emitLdr(regX1, regX20, 24)
+	b.emitCall("__joss_os_free_pages")
+	b.emitMovReg(regX20, regX21)
+	b.emitBranch(".arm_scope_destroy_loop")
+	b.defineLabel(".arm_scope_destroy_self")
+	b.emitMovReg(regX0, regX19)
+	b.emitLoadImm64(regX1, 4096)
+	b.emitCall("__joss_os_free_pages")
+	b.emitLoadImm64(regX0, 0)
+	b.emitLdr(regX19, regSP, 16)
+	b.emitLdr(regX20, regSP, 24)
+	b.emitLdr(regX21, regSP, 32)
+	b.emitEpilog(48)
+	b.defineLabel(".arm_scope_destroy_ret")
+	b.emitLoadImm64(regX0, 0)
+	b.emitRet(regX30)
+
+	// __joss_gc_alloc(x0 = alignedSize) -> x0 = zeroed payload ptr (with 24-byte GC header)
+	b.defineLabel("__joss_gc_alloc")
+	b.emitProlog(48)
+	b.emitStr(regX19, regSP, 16)
+	b.emitStr(regX20, regSP, 24)
+	b.emitStr(regX21, regSP, 32)
+	b.emitMovReg(regX19, regX0)
+	b.emitLoadImm64(regX1, 4096)
+	b.emitCmp(regX19, regX1)
+	b.emitBranchCond(condGT, ".arm_gc_alloc_large")
+	// Scan freelist (up to 16 nodes)
+	b.emitLoadImm64(regX20, 0) // prev
+	b.emitLoadDataAddr(regX1, dataOffGCFreeList)
+	b.emitLdr(regX0, regX1, 0)
+	b.emitLoadImm64(regX2, 16)
+	b.defineLabel(".arm_gc_free_scan")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_gc_alloc_slab")
+	b.emitLdr(regX3, regX0, 8)
+	b.emitCmp(regX3, regX19)
+	b.emitBranchCond(condCS, ".arm_gc_free_reuse")
+	b.emitMovReg(regX20, regX0)
+	b.emitLdr(regX0, regX0, 0)
+	b.emitSubImm(regX2, regX2, 1)
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condNE, ".arm_gc_free_scan")
+	b.emitBranch(".arm_gc_alloc_slab")
+	b.defineLabel(".arm_gc_free_reuse")
+	b.emitLdr(regX4, regX0, 0) // nxt
+	b.emitCmp(regX20, regXZR)
+	b.emitBranchCond(condNE, ".arm_gc_free_unlink_prev")
+	b.emitLoadDataAddr(regX1, dataOffGCFreeList)
+	b.emitStr(regX4, regX1, 0)
+	b.emitBranch(".arm_gc_free_zero")
+	b.defineLabel(".arm_gc_free_unlink_prev")
+	b.emitStr(regX4, regX20, 0)
+	b.defineLabel(".arm_gc_free_zero")
+	b.emitAddImm(regX1, regX0, 24)
+	b.emitLdr(regX2, regX0, 8)
+	b.emitAdd(regX2, regX1, regX2)
+	b.defineLabel(".arm_gc_free_zero_loop")
+	b.emitCmp(regX1, regX2)
+	b.emitBranchCond(condCS, ".arm_gc_alloc_link")
+	b.emitStr(regXZR, regX1, 0)
+	b.emitAddImm(regX1, regX1, 8)
+	b.emitBranch(".arm_gc_free_zero_loop")
+
+	b.defineLabel(".arm_gc_alloc_slab")
+	b.emitAddImm(regX21, regX19, 24) // total
+	b.emitLoadDataAddr(regX1, dataOffGCSlabCur)
+	b.emitLdr(regX0, regX1, 0)
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_gc_slab_refill")
+	b.emitAdd(regX2, regX0, regX21)
+	b.emitLoadDataAddr(regX3, dataOffGCSlabEnd)
+	b.emitLdr(regX4, regX3, 0)
+	b.emitCmp(regX2, regX4)
+	b.emitBranchCond(condHI, ".arm_gc_slab_refill")
+	b.emitStr(regX2, regX1, 0)
+	b.emitStr(regX19, regX0, 8)
+	b.emitStr(regXZR, regX0, 16)
+	b.emitBranch(".arm_gc_alloc_link")
+
+	b.defineLabel(".arm_gc_slab_refill")
+	b.emitLoadImm64(regX0, 0x40000)
+	b.emitCall("__joss_os_alloc_pages")
+	b.emitAdd(regX2, regX0, regX21)
+	b.emitLoadDataAddr(regX1, dataOffGCSlabCur)
+	b.emitStr(regX2, regX1, 0)
+	b.emitLoadImm64(regX3, 0x40000)
+	b.emitAdd(regX4, regX0, regX3)
+	b.emitLoadDataAddr(regX5, dataOffGCSlabEnd)
+	b.emitStr(regX4, regX5, 0)
+	b.emitStr(regX19, regX0, 8)
+	b.emitStr(regXZR, regX0, 16)
+	b.emitBranch(".arm_gc_alloc_link")
+
+	b.defineLabel(".arm_gc_alloc_large")
+	b.emitAddImm(regX0, regX19, 24)
+	b.emitLoadImm64(regX1, 4095)
+	b.emitAdd(regX0, regX0, regX1)
+	b.emitInst(0x9274CC00) // and x0, x0, #-4096
+	b.emitMovReg(regX19, regX0)
+	b.emitCall("__joss_os_alloc_pages")
+	b.emitSubImm(regX19, regX19, 24)
+	b.emitStr(regX19, regX0, 8)
+	b.emitLoadImm64(regX2, 2)
+	b.emitStr(regX2, regX0, 16)
+
+	b.defineLabel(".arm_gc_alloc_link")
+	b.emitMovReg(regX20, regX0) // hdr
+	b.emitLoadDataAddr(regX1, dataOffGCHead)
+	b.emitLdr(regX2, regX1, 0)
+	b.emitStr(regX2, regX20, 0)
+	b.emitStr(regX20, regX1, 0)
+	b.emitLoadDataAddr(regX1, dataOffGCObjectsLive)
+	b.emitLdr(regX2, regX1, 0)
+	b.emitAddImm(regX2, regX2, 1)
+	b.emitStr(regX2, regX1, 0)
+	b.emitLdr(regX3, regX20, 8)
+	b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
+	b.emitLdr(regX2, regX1, 0)
+	b.emitAdd(regX2, regX2, regX3)
+	b.emitStr(regX2, regX1, 0)
+	b.emitLoadDataAddr(regX1, dataOffGCTotalAllocs)
+	b.emitLdr(regX2, regX1, 0)
+	b.emitAddImm(regX2, regX2, 1)
+	b.emitStr(regX2, regX1, 0)
+	b.emitAddImm(regX0, regX20, 24)
+	b.emitLdr(regX19, regSP, 16)
+	b.emitLdr(regX20, regSP, 24)
+	b.emitLdr(regX21, regSP, 32)
+	b.emitEpilog(48)
+
+	// __joss_gc_mark_ptr(x0 = candidate, x1 = depth)
+	b.defineLabel("__joss_gc_mark_ptr")
+	b.emitLoadImm64(regX2, 0x10000)
+	b.emitCmp(regX0, regX2)
+	b.emitBranchCond(condLT, ".arm_gc_mark_ret")
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
+	b.emitCmp(regX16, regXZR)
+	b.emitBranchCond(condNE, ".arm_gc_mark_ret")
+	b.emitLoadDataAddr(regX3, dataOffGCHead)
+	b.emitLdr(regX2, regX3, 0)
+	b.defineLabel(".arm_gc_mark_find_loop")
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condEQ, ".arm_gc_mark_ret")
+	b.emitAddImm(regX4, regX2, 24)
+	b.emitCmp(regX0, regX4)
+	b.emitBranchCond(condCC, ".arm_gc_mark_find_next")
+	b.emitLdr(regX5, regX2, 8)
+	b.emitAdd(regX5, regX4, regX5)
+	b.emitCmp(regX0, regX5)
+	b.emitBranchCond(condCS, ".arm_gc_mark_find_next")
+	b.emitLdr(regX6, regX2, 16)
+	b.emitLoadImm64(regX7, 1)
+	b.emitAndW(regX8, regX6, regX7)
+	b.emitCmp(regX8, regXZR)
+	b.emitBranchCond(condNE, ".arm_gc_mark_ret")
+	b.emitInst(0xAA0700C6) // orr x6, x6, x7
+	b.emitStr(regX6, regX2, 16)
+	b.emitCmpImm(regX1, 24)
+	b.emitBranchCond(condCS, ".arm_gc_mark_ret")
+	b.emitProlog(48)
+	b.emitStr(regX19, regSP, 16)
+	b.emitStr(regX20, regSP, 24)
+	b.emitStr(regX21, regSP, 32)
+	b.emitMovReg(regX19, regX4) // cur
+	b.emitMovReg(regX20, regX5) // end
+	b.emitAddImm(regX21, regX1, 1)
+	b.defineLabel(".arm_gc_mark_scan")
+	b.emitAddImm(regX3, regX19, 8)
+	b.emitCmp(regX3, regX20)
+	b.emitBranchCond(condHI, ".arm_gc_mark_scan_done")
+	b.emitLdr(regX0, regX19, 0)
+	b.emitMovReg(regX1, regX21)
+	b.emitCall("__joss_gc_mark_ptr")
+	b.emitAddImm(regX19, regX19, 8)
+	b.emitBranch(".arm_gc_mark_scan")
+	b.defineLabel(".arm_gc_mark_scan_done")
+	b.emitLdr(regX19, regSP, 16)
+	b.emitLdr(regX20, regSP, 24)
+	b.emitLdr(regX21, regSP, 32)
+	b.emitEpilog(48)
+	b.defineLabel(".arm_gc_mark_ret")
+	b.emitRet(regX30)
+	b.defineLabel(".arm_gc_mark_find_next")
+	b.emitLdr(regX2, regX2, 0)
+	b.emitBranch(".arm_gc_mark_find_loop")
+
+	// joss_memory_gc_collect_raw() -> x0 = freed count
+	b.defineLabel("joss_memory_gc_collect_raw")
+	b.emitLoadDataAddr(regX1, dataOffGCCollecting)
+	b.emitLdr(regX0, regX1, 0)
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_gc_collect_go")
+	b.emitLoadImm64(regX0, 0)
+	b.emitRet(regX30)
+	b.defineLabel(".arm_gc_collect_go")
+	b.emitLoadImm64(regX2, 1)
+	b.emitStr(regX2, regX1, 0)
+	b.emitProlog(112)
+	b.emitStr(regX19, regSP, 16)
+	b.emitStr(regX20, regSP, 24)
+	b.emitStr(regX21, regSP, 32)
+	b.emitStr(regX22, regSP, 40)
+	b.emitStr(regX23, regSP, 48)
+	b.emitStr(regX24, regSP, 56)
+	b.emitStr(regX25, regSP, 64)
+	b.emitStr(regX26, regSP, 72)
+	b.emitStr(regX27, regSP, 80)
+	b.emitStr(regX28, regSP, 88)
+	// Scan stack [sp .. dataOffStackBottom]
+	b.emitInst(0x910003F3) // mov x19, sp
+	b.emitLoadDataAddr(regX1, dataOffStackBottom)
+	b.emitLdr(regX20, regX1, 0)
+	b.defineLabel(".arm_gc_scan_stack")
+	b.emitCmp(regX19, regX20)
+	b.emitBranchCond(condCS, ".arm_gc_scan_globals")
+	b.emitLdr(regX0, regX19, 0)
+	b.emitLoadImm64(regX1, 0)
+	b.emitCall("__joss_gc_mark_ptr")
+	b.emitAddImm(regX19, regX19, 8)
+	b.emitBranch(".arm_gc_scan_stack")
+	b.defineLabel(".arm_gc_scan_globals")
+	b.emitLoadDataAddr(regX19, nativeGlobalDataStart)
+	b.emitLoadDataAddr(regX20, dataFixedSize)
+	b.defineLabel(".arm_gc_scan_global_loop")
+	b.emitCmp(regX19, regX20)
+	b.emitBranchCond(condCS, ".arm_gc_scan_rt")
+	b.emitLdr(regX0, regX19, 0)
+	b.emitLoadImm64(regX1, 0)
+	b.emitCall("__joss_gc_mark_ptr")
+	b.emitAddImm(regX19, regX19, 8)
+	b.emitBranch(".arm_gc_scan_global_loop")
+	b.defineLabel(".arm_gc_scan_rt")
+	b.emitLoadDataAddr(regX19, dataOffClosureEnvs)
+	b.emitLoadDataAddr(regX20, dataOffActiveRequest+8)
+	b.defineLabel(".arm_gc_scan_rt_loop")
+	b.emitCmp(regX19, regX20)
+	b.emitBranchCond(condCS, ".arm_gc_sweep")
+	b.emitLdr(regX0, regX19, 0)
+	b.emitLoadImm64(regX1, 0)
+	b.emitCall("__joss_gc_mark_ptr")
+	b.emitAddImm(regX19, regX19, 8)
+	b.emitBranch(".arm_gc_scan_rt_loop")
+
+	// Sweep: x19 = prev, x20 = cur, x21 = freedCount, x22 = nxt
+	b.defineLabel(".arm_gc_sweep")
+	b.emitLoadImm64(regX19, 0)
+	b.emitLoadImm64(regX21, 0)
+	b.emitLoadDataAddr(regX1, dataOffGCHead)
+	b.emitLdr(regX20, regX1, 0)
+	b.defineLabel(".arm_gc_sweep_loop")
+	b.emitCmp(regX20, regXZR)
+	b.emitBranchCond(condEQ, ".arm_gc_sweep_done")
+	b.emitLdr(regX22, regX20, 0)
+	b.emitLdr(regX2, regX20, 16)
+	b.emitLoadImm64(regX3, 1)
+	b.emitAndW(regX4, regX2, regX3)
+	b.emitCmp(regX4, regXZR)
+	b.emitBranchCond(condEQ, ".arm_gc_sweep_unmarked")
+	b.emitLoadImm64(regX3, 0xFFFFFFFFFFFFFFFE)
+	b.emitInst(0x927FF042) // and x2, x2, #-2
+	b.emitStr(regX2, regX20, 16)
+	b.emitMovReg(regX19, regX20)
+	b.emitBranch(".arm_gc_sweep_next")
+	b.defineLabel(".arm_gc_sweep_unmarked")
+	b.emitCmp(regX19, regXZR)
+	b.emitBranchCond(condNE, ".arm_gc_sweep_unlink_prev")
+	b.emitLoadDataAddr(regX1, dataOffGCHead)
+	b.emitStr(regX22, regX1, 0)
+	b.emitBranch(".arm_gc_sweep_stats")
+	b.defineLabel(".arm_gc_sweep_unlink_prev")
+	b.emitStr(regX22, regX19, 0)
+	b.defineLabel(".arm_gc_sweep_stats")
+	b.emitAddImm(regX21, regX21, 1)
+	b.emitLoadDataAddr(regX1, dataOffGCObjectsLive)
+	b.emitLdr(regX3, regX1, 0)
+	b.emitSubImm(regX3, regX3, 1)
+	b.emitStr(regX3, regX1, 0)
+	b.emitLdr(regX4, regX20, 8)
+	b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
+	b.emitLdr(regX3, regX1, 0)
+	b.emitSub(regX3, regX3, regX4)
+	b.emitStr(regX3, regX1, 0)
+	b.emitLoadDataAddr(regX1, dataOffGCTotalFreed)
+	b.emitLdr(regX3, regX1, 0)
+	b.emitAdd(regX3, regX3, regX4)
+	b.emitStr(regX3, regX1, 0)
+	b.emitLdr(regX2, regX20, 16)
+	b.emitLoadImm64(regX3, 2)
+	b.emitAndW(regX5, regX2, regX3)
+	b.emitCmp(regX5, regXZR)
+	b.emitBranchCond(condEQ, ".arm_gc_sweep_freelist")
+	b.emitMovReg(regX0, regX20)
+	b.emitAddImm(regX1, regX4, 24)
+	b.emitCall("__joss_os_free_pages")
+	b.emitBranch(".arm_gc_sweep_next")
+	b.defineLabel(".arm_gc_sweep_freelist")
+	b.emitLoadDataAddr(regX1, dataOffGCFreeList)
+	b.emitLdr(regX3, regX1, 0)
+	b.emitStr(regX3, regX20, 0)
+	b.emitStr(regX20, regX1, 0)
+	b.defineLabel(".arm_gc_sweep_next")
+	b.emitMovReg(regX20, regX22)
+	b.emitBranch(".arm_gc_sweep_loop")
+
+	b.defineLabel(".arm_gc_sweep_done")
+	b.emitLoadDataAddr(regX1, dataOffGCCollections)
+	b.emitLdr(regX2, regX1, 0)
+	b.emitAddImm(regX2, regX2, 1)
+	b.emitStr(regX2, regX1, 0)
+	b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
+	b.emitLdr(regX2, regX1, 0)
+	b.emitAdd(regX2, regX2, regX2)
+	b.emitLoadImm64(regX3, 1048576)
+	b.emitCmp(regX2, regX3)
+	b.emitBranchCond(condCS, ".arm_gc_thresh_ok")
+	b.emitMovReg(regX2, regX3)
+	b.defineLabel(".arm_gc_thresh_ok")
+	b.emitLoadDataAddr(regX1, dataOffGCThreshold)
+	b.emitStr(regX2, regX1, 0)
+	b.emitLoadDataAddr(regX1, dataOffGCCollecting)
+	b.emitStr(regXZR, regX1, 0)
+	b.emitMovReg(regX0, regX21)
+	b.emitLdr(regX19, regSP, 16)
+	b.emitLdr(regX20, regSP, 24)
+	b.emitLdr(regX21, regSP, 32)
+	b.emitLdr(regX22, regSP, 40)
+	b.emitLdr(regX23, regSP, 48)
+	b.emitLdr(regX24, regSP, 56)
+	b.emitLdr(regX25, regSP, 64)
+	b.emitLdr(regX26, regSP, 72)
+	b.emitLdr(regX27, regSP, 80)
+	b.emitLdr(regX28, regSP, 88)
+	b.emitEpilog(112)
+
+	b.defineLabel("joss_memory_gc_stat_raw")
+	b.emitCmpImm(regX0, 0)
+	b.emitBranchCond(condEQ, ".arm_gc_stat_0")
+	b.emitCmpImm(regX0, 1)
+	b.emitBranchCond(condEQ, ".arm_gc_stat_1")
+	b.emitCmpImm(regX0, 2)
+	b.emitBranchCond(condEQ, ".arm_gc_stat_2")
+	b.emitCmpImm(regX0, 3)
+	b.emitBranchCond(condEQ, ".arm_gc_stat_3")
+	b.emitCmpImm(regX0, 4)
+	b.emitBranchCond(condEQ, ".arm_gc_stat_4")
+	b.emitCmpImm(regX0, 5)
+	b.emitBranchCond(condEQ, ".arm_gc_stat_5")
+	b.emitLoadImm64(regX0, 0)
+	b.emitRet(regX30)
+	b.defineLabel(".arm_gc_stat_0")
+	b.emitLoadDataAddr(regX1, dataOffGCObjectsLive)
+	b.emitLdr(regX0, regX1, 0)
+	b.emitRet(regX30)
+	b.defineLabel(".arm_gc_stat_1")
+	b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
+	b.emitLdr(regX0, regX1, 0)
+	b.emitRet(regX30)
+	b.defineLabel(".arm_gc_stat_2")
+	b.emitLoadDataAddr(regX1, dataOffGCTotalAllocs)
+	b.emitLdr(regX0, regX1, 0)
+	b.emitRet(regX30)
+	b.defineLabel(".arm_gc_stat_3")
+	b.emitLoadDataAddr(regX1, dataOffGCTotalFreed)
+	b.emitLdr(regX0, regX1, 0)
+	b.emitRet(regX30)
+	b.defineLabel(".arm_gc_stat_4")
+	b.emitLoadDataAddr(regX1, dataOffGCCollections)
+	b.emitLdr(regX0, regX1, 0)
+	b.emitRet(regX30)
+	b.defineLabel(".arm_gc_stat_5")
+	b.emitLoadDataAddr(regX1, dataOffGCThreshold)
+	b.emitLdr(regX0, regX1, 0)
 	b.emitRet(regX30)
 
 	b.defineLabel("joss_memory_rss_raw")
-	b.emitProlog(16)
-	b.emitCall("joss_memory_arena_used_raw")
-	b.emitLoadImm64(regX1, 4*1024*1024)
-	b.emitAdd(regX0, regX0, regX1)
-	b.emitEpilog(16)
-
-	b.defineLabel("joss_memory_gc_stat_raw")
-	b.defineLabel("joss_memory_gc_collect_raw")
-	b.defineLabel("joss_req_arena_pause")
-	b.defineLabel("joss_owned_scope_end")
-	b.defineLabel("joss_owned_scope_destroy")
-	b.defineLabel("joss_req_arena_resume")
-	b.emitLoadImm64(regX0, 0)
-	b.emitRet(regX30)
+	if b.target.OS == "windows" {
+		b.emitProlog(96)
+		b.emitLoadImm64(regX0, 72)
+		b.emitStr(regX0, regSP, 16)
+		b.emitLoadImm64(regX0, 0xFFFFFFFFFFFFFFFF)
+		b.emitAddImm(regX1, regSP, 16)
+		b.emitLoadImm64(regX2, 72)
+		b.emitDynamicImportCall("KERNEL32.dll", "K32GetProcessMemoryInfo")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm_rss_win_fallback")
+		b.emitLdr(regX0, regSP, 32) // WorkingSetSize at +16
+		b.emitEpilog(96)
+		b.defineLabel(".arm_rss_win_fallback")
+		b.emitCall("joss_memory_arena_used_raw")
+		b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
+		b.emitLdr(regX1, regX1, 0)
+		b.emitAdd(regX0, regX0, regX1)
+		b.emitLoadImm64(regX1, 4*1024*1024)
+		b.emitAdd(regX0, regX0, regX1)
+		b.emitEpilog(96)
+	} else if b.target.OS == "linux" || b.target.OS == "android" {
+		b.emitProlog(160)
+		b.emitStr(regX19, regSP, 16)
+		b.emitLoadImm64(regX0, 0xFFFFFFFFFFFFFF9C) // -100 AT_FDCWD
+		b.emitLoadStringAddr(regX1, "/proc/self/statm")
+		b.emitLoadImm64(regX2, 0)
+		b.emitLoadImm64(regX3, 0)
+		b.emitLoadImm64(regX8, 56) // SYS_openat
+		b.emitSyscall()
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condLT, ".arm_rss_linux_fallback")
+		b.emitMovReg(regX19, regX0) // fd
+		b.emitAddImm(regX1, regSP, 24)
+		b.emitLoadImm64(regX2, 127)
+		b.emitLoadImm64(regX8, 63) // SYS_read
+		b.emitSyscall()
+		b.emitStr(regX0, regSP, 152) // save bytesRead
+		b.emitMovReg(regX0, regX19)
+		b.emitLoadImm64(regX8, 57) // SYS_close
+		b.emitSyscall()
+		b.emitLdr(regX1, regSP, 152)
+		b.emitCmp(regX1, regXZR)
+		b.emitBranchCond(condLE, ".arm_rss_linux_fallback")
+		b.emitAddImm(regX2, regSP, 24)
+		b.emitAdd(regX3, regX2, regX1)
+		b.emitStrb(regXZR, regX3, 0)
+		b.defineLabel(".arm_rss_skip_f1")
+		b.emitLdrb(regX4, regX2, 0)
+		b.emitCmpImm(regX4, 32)
+		b.emitBranchCond(condLS, ".arm_rss_skip_ws")
+		b.emitAddImm(regX2, regX2, 1)
+		b.emitBranch(".arm_rss_skip_f1")
+		b.defineLabel(".arm_rss_skip_ws")
+		b.emitLdrb(regX4, regX2, 0)
+		b.emitCmpImm(regX4, 0)
+		b.emitBranchCond(condEQ, ".arm_rss_linux_fallback")
+		b.emitCmpImm(regX4, 32)
+		b.emitBranchCond(condHI, ".arm_rss_parse_f2")
+		b.emitAddImm(regX2, regX2, 1)
+		b.emitBranch(".arm_rss_skip_ws")
+		b.defineLabel(".arm_rss_parse_f2")
+		b.emitLoadImm64(regX0, 0)
+		b.defineLabel(".arm_rss_f2_loop")
+		b.emitLdrb(regX4, regX2, 0)
+		b.emitCmpImm(regX4, 48)
+		b.emitBranchCond(condLT, ".arm_rss_f2_done")
+		b.emitCmpImm(regX4, 57)
+		b.emitBranchCond(condGT, ".arm_rss_f2_done")
+		b.emitLoadImm64(regX5, 10)
+		b.emitMul(regX0, regX0, regX5)
+		b.emitSubImm(regX4, regX4, 48)
+		b.emitAdd(regX0, regX0, regX4)
+		b.emitAddImm(regX2, regX2, 1)
+		b.emitBranch(".arm_rss_f2_loop")
+		b.defineLabel(".arm_rss_f2_done")
+		b.emitInst(0xD374CC00) // lsl x0, x0, #12 (pages * 4096)
+		b.emitLdr(regX19, regSP, 16)
+		b.emitEpilog(160)
+		b.defineLabel(".arm_rss_linux_fallback")
+		b.emitCall("joss_memory_arena_used_raw")
+		b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
+		b.emitLdr(regX1, regX1, 0)
+		b.emitAdd(regX0, regX0, regX1)
+		b.emitLoadImm64(regX1, 4*1024*1024)
+		b.emitAdd(regX0, regX0, regX1)
+		b.emitLdr(regX19, regSP, 16)
+		b.emitEpilog(160)
+	} else {
+		b.emitProlog(16)
+		b.emitCall("joss_memory_arena_used_raw")
+		b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
+		b.emitLdr(regX1, regX1, 0)
+		b.emitAdd(regX0, regX0, regX1)
+		b.emitLoadImm64(regX1, 4*1024*1024)
+		b.emitAdd(regX0, regX0, regX1)
+		b.emitEpilog(16)
+	}
 
 	b.defineLabel("joss_memory_trim_raw")
-	b.defineLabel("joss_owned_scope_begin")
+	b.emitProlog(16)
+	b.emitCall("joss_memory_gc_collect_raw")
 	b.emitLoadImm64(regX0, 1)
-	b.emitRet(regX30)
+	b.emitEpilog(16)
 
 	b.defineLabel("joss_memory_size_of_raw")
+	b.emitCmpImm(regX0, 0)
+	b.emitBranchCond(condEQ, ".sz_8")
+	b.emitCmpImm(regX0, 65536)
+	b.emitBranchCond(condLS, ".sz_8")
+	b.emitLoadImm64(regX0, 64)
+	b.emitRet(regX30)
+	b.defineLabel(".sz_8")
 	b.emitLoadImm64(regX0, 8)
 	b.emitRet(regX30)
 
@@ -3146,6 +4269,11 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 		b.emitSyscall()
 		b.emitLoadImm64(regX0, 0)
 		b.emitRet(regX30)
+	} else if b.target.OS == "darwin" {
+		b.emitProlog(16)
+		b.emitDynamicImportCall("/usr/lib/libSystem.B.dylib", "arc4random_buf")
+		b.emitLoadImm64(regX0, 0)
+		b.emitEpilog(16)
 	} else {
 		b.emitLoadImm64(regX0, 0)
 		b.emitRet(regX30)
@@ -3230,20 +4358,71 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 }
 
 func (b *ARM64Builder) emitExternCall(layout *arm64FrameLayout, i *ir.ExternCallInst) {
-	maxRegArgs := len(i.Args)
-	if maxRegArgs > 8 {
-		maxRegArgs = 8
-	}
-	for idx := maxRegArgs - 1; idx >= 0; idx-- {
-		b.emitLoadValToReg(layout, uint32(idx), i.Args[idx])
-	}
-
 	if _, isLocal := b.labels[i.Symbol]; isLocal && i.LibraryPath == "" {
+		maxRegArgs := len(i.Args)
+		if maxRegArgs > 8 {
+			maxRegArgs = 8
+		}
+		for idx := maxRegArgs - 1; idx >= 0; idx-- {
+			b.emitLoadValToReg(layout, uint32(idx), i.Args[idx])
+		}
 		b.emitCall(i.Symbol)
 		if i.Dest != nil {
 			b.emitStoreTempReg(layout, regX0, i.Dest)
 		}
 		return
+	}
+
+	// AAPCS64 assigns integer/pointer arguments to X0-X7 and floating-point
+	// arguments to D0-D7 independently. Values overflowing either bank are
+	// placed on the stack in source order, with SP kept 16-byte aligned.
+	type aapcsArgLocation struct {
+		value      ir.Value
+		register   int
+		stackIndex int
+		isFloat    bool
+	}
+	locations := make([]aapcsArgLocation, 0, len(i.Args))
+	integerRegister, floatRegister, stackCount := 0, 0, 0
+	for _, arg := range i.Args {
+		isFloat := arg.Type().Kind == ir.TypeKindF64 || arg.Type().Kind == ir.TypeKindDecimal
+		location := aapcsArgLocation{value: arg, register: -1, stackIndex: -1, isFloat: isFloat}
+		if isFloat && floatRegister < 8 {
+			location.register = floatRegister
+			floatRegister++
+		} else if !isFloat && integerRegister < 8 {
+			location.register = integerRegister
+			integerRegister++
+		} else {
+			location.stackIndex = stackCount
+			stackCount++
+		}
+		locations = append(locations, location)
+	}
+	stackBytes := uint32(stackCount * 8)
+	if stackBytes%16 != 0 {
+		stackBytes += 8
+	}
+	if stackBytes > 0 {
+		b.emitSubImm(regSP, regSP, stackBytes)
+		for _, location := range locations {
+			if location.stackIndex < 0 {
+				continue
+			}
+			b.emitLoadValToReg(layout, regX16, location.value)
+			b.emitStr(regX16, regSP, uint32(location.stackIndex*8))
+		}
+	}
+	for _, location := range locations {
+		if location.register < 0 {
+			continue
+		}
+		b.emitLoadValToReg(layout, regX16, location.value)
+		if location.isFloat {
+			b.emitFmovFromGen(uint32(location.register), regX16)
+		} else {
+			b.emitMovReg(uint32(location.register), regX16)
+		}
 	}
 
 	if b.target.OS == "windows" {
@@ -3263,10 +4442,14 @@ func (b *ARM64Builder) emitExternCall(layout *arm64FrameLayout, i *ir.ExternCall
 		b.emitInst(0xD63F0200) // blr x16
 	} else if _, ok := b.labels[i.Symbol]; ok {
 		b.emitCall(i.Symbol)
-	} else if b.target.OS == "linux" && i.Symbol != "" {
+	} else if (b.target.OS == "linux" || b.target.OS == "android") && i.Symbol != "" {
 		lib := i.LibraryPath
 		if lib == "" || lib == "c" || lib == "libc" {
-			lib = "libc.so.6"
+			if b.target.OS == "android" {
+				lib = "libc.so"
+			} else {
+				lib = "libc.so.6"
+			}
 		}
 		b.registerDynamicImport(lib, i.Symbol)
 		patchOffset := uint32(b.text.Len())
@@ -3285,10 +4468,25 @@ func (b *ARM64Builder) emitExternCall(layout *arm64FrameLayout, i *ir.ExternCall
 		if lib == "" || lib == "c" || lib == "libc" {
 			lib = "/usr/lib/libSystem.B.dylib"
 		}
-		b.registerDynamicImport(lib, i.Symbol)
+		key := b.registerDynamicImport(lib, i.Symbol)
+		patchOffset := b.text.Len()
+		b.emitInst(uint32(0xD2800000) | 16)
+		b.emitInst(uint32(0xF2800000) | (1 << 21) | 16)
+		b.emitInst(uint32(0xF2800000) | (2 << 21) | 16)
+		b.relocs = append(b.relocs, arm64Reloc{
+			kind: arm64RelocDynamicIAT, patchOffset: patchOffset, dynamicIATKey: key,
+		})
+		b.emitInst(0xF9400210) // ldr x16, [x16]
+		b.emitInst(0xD63F0200) // blr x16
+	}
+	if stackBytes > 0 {
+		b.emitAddImm(regSP, regSP, stackBytes)
 	}
 
 	if i.Dest != nil {
+		if i.RetType.Kind == ir.TypeKindF64 || i.RetType.Kind == ir.TypeKindDecimal {
+			b.emitFmovToGen(regX0, 0)
+		}
 		b.emitStoreTempReg(layout, regX0, i.Dest)
 	}
 }
@@ -3399,6 +4597,10 @@ func (b *ARM64Builder) emitNativeFileGetContents() {
 		return
 	}
 	b.nativeFileReaderEmitted = true
+	if b.target.OS == "windows" {
+		b.emitWindowsARM64FileGetContents()
+		return
+	}
 	// fn_file_get_contents(x0 = pathPtr) -> x0 = heap-allocated string buffer, or ""
 	b.defineLabel("fn_file_get_contents")
 	b.emitCmp(regX0, regXZR)
@@ -3513,6 +4715,94 @@ func (b *ARM64Builder) emitNativeFileGetContents() {
 	b.emitLoadImm64(regX1, 0)
 	b.emitRet(regX30)
 
+}
+
+func (b *ARM64Builder) emitWindowsARM64FileGetContents() {
+	// File policy stays in Joss; this is only the minimal Win32 file ABI adapter.
+	b.defineLabel("fn_file_get_contents")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".fgc_arm64_win_fail_fast")
+	b.emitProlog(96)
+	b.emitStr(regX19, regX29, 16)
+	b.emitStr(regX20, regX29, 24)
+	b.emitStr(regX21, regX29, 32)
+	b.emitStr(regX22, regX29, 40)
+	b.emitMovReg(regX19, regX0)
+	b.emitLoadDataAddr(regX1, dataOffLastFileSize)
+	b.emitStr(regXZR, regX1, 0)
+
+	// CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+	//             FILE_ATTRIBUTE_NORMAL, NULL)
+	b.emitMovReg(regX0, regX19)
+	b.emitLoadImm64(regX1, 0x80000000)
+	b.emitLoadImm64(regX2, 1)
+	b.emitLoadImm64(regX3, 0)
+	b.emitLoadImm64(regX4, 3)
+	b.emitLoadImm64(regX5, 0x80)
+	b.emitLoadImm64(regX6, 0)
+	b.emitDynamicImportCall("KERNEL32.dll", "CreateFileA")
+	b.emitLoadImm64(regX1, ^uint64(0))
+	b.emitCmp(regX0, regX1)
+	b.emitBranchCond(condEQ, ".fgc_arm64_win_fail")
+	b.emitMovReg(regX20, regX0)
+
+	// GetFileSizeEx(handle, &size). Restrict reads to DWORD-sized buffers.
+	b.emitStr(regXZR, regX29, 48)
+	b.emitMovReg(regX0, regX20)
+	b.emitAddImm(regX1, regX29, 48)
+	b.emitDynamicImportCall("KERNEL32.dll", "GetFileSizeEx")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".fgc_arm64_win_close_fail")
+	b.emitLdr(regX21, regX29, 48)
+	b.emitLoadImm64(regX1, 0x7FFFFFFF)
+	b.emitCmp(regX21, regX1)
+	b.emitBranchCond(condHI, ".fgc_arm64_win_close_fail")
+
+	b.emitAddImm(regX0, regX21, 1)
+	b.emitCall("__joss_os_alloc")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".fgc_arm64_win_close_fail")
+	b.emitMovReg(regX22, regX0)
+
+	// ReadFile(handle, buffer, size, &bytesRead, NULL)
+	b.emitStr(regXZR, regX29, 56)
+	b.emitMovReg(regX0, regX20)
+	b.emitMovReg(regX1, regX22)
+	b.emitMovReg(regX2, regX21)
+	b.emitAddImm(regX3, regX29, 56)
+	b.emitLoadImm64(regX4, 0)
+	b.emitDynamicImportCall("KERNEL32.dll", "ReadFile")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".fgc_arm64_win_close_fail")
+	b.emitMovReg(regX0, regX20)
+	b.emitDynamicImportCall("KERNEL32.dll", "CloseHandle")
+
+	b.emitLdr(regX21, regX29, 56)
+	b.emitAdd(regX1, regX22, regX21)
+	b.emitStrb(regXZR, regX1, 0)
+	b.emitLoadDataAddr(regX1, dataOffLastFileSize)
+	b.emitStr(regX21, regX1, 0)
+	b.emitMovReg(regX0, regX22)
+	b.emitMovReg(regX1, regX21)
+	b.emitBranch(".fgc_arm64_win_done")
+
+	b.defineLabel(".fgc_arm64_win_close_fail")
+	b.emitMovReg(regX0, regX20)
+	b.emitDynamicImportCall("KERNEL32.dll", "CloseHandle")
+	b.defineLabel(".fgc_arm64_win_fail")
+	b.emitLoadStringAddr(regX0, "")
+	b.emitLoadImm64(regX1, 0)
+	b.defineLabel(".fgc_arm64_win_done")
+	b.emitLdr(regX19, regX29, 16)
+	b.emitLdr(regX20, regX29, 24)
+	b.emitLdr(regX21, regX29, 32)
+	b.emitLdr(regX22, regX29, 40)
+	b.emitEpilog(96)
+
+	b.defineLabel(".fgc_arm64_win_fail_fast")
+	b.emitLoadStringAddr(regX0, "")
+	b.emitLoadImm64(regX1, 0)
+	b.emitRet(regX30)
 }
 
 func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
@@ -4058,7 +5348,7 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.emitLoadImm64(regX1, 0x400000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".arm64_is_map_false")
-	b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".arm64_is_map_false")
 	b.emitLdr(regX2, regX0, 0)
@@ -4084,7 +5374,7 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.emitLoadImm64(regX1, 0x400000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".arm64_is_arr_false")
-	b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".arm64_is_arr_false")
 	b.emitLdr(regX4, regX0, 8) // cap
@@ -4121,7 +5411,7 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.emitLoadImm64(regX1, 0x400000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".arm64_value_kind_int")
-	b.emitInst(0xD36FFC10) // lsr x16, x0, #47
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".arm64_value_kind_int")
 	b.emitLdr(regX2, regX0, 0)
@@ -4191,7 +5481,7 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.defineLabel("fn_Http_json")
 	b.emitRet(regX30)
 
-	if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen", "fn_Socket_tcp", "Socket_tcp") {
+	if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen", "fn_Socket_tcp", "Socket_tcp", "fn_Socket_tls", "Socket_tls") {
 		b.emitNativeServer()
 	}
 }
@@ -4208,6 +5498,23 @@ func (b *ARM64Builder) patchMovzMovk64(textBytes []byte, patchOffset int, absAdd
 	binary.LittleEndian.PutUint32(textBytes[patchOffset:patchOffset+4], inst0)
 	binary.LittleEndian.PutUint32(textBytes[patchOffset+4:patchOffset+8], inst1)
 	binary.LittleEndian.PutUint32(textBytes[patchOffset+8:patchOffset+12], inst2)
+}
+
+// patchAdrpAdd replaces the three-instruction absolute-address placeholder
+// with a position-independent ADRP+ADD pair and a NOP. Mach-O ARM64 is emitted
+// as PIE, so embedding machoBaseAddr in MOVZ/MOVK would break under ASLR.
+func (b *ARM64Builder) patchAdrpAdd(textBytes []byte, patchOffset int, instRVA, targetRVA uint32) {
+	original := binary.LittleEndian.Uint32(textBytes[patchOffset : patchOffset+4])
+	reg := original & 0x1F
+	pageDelta := (int64(targetRVA&^0xFFF) - int64(instRVA&^0xFFF)) >> 12
+	imm := uint64(pageDelta) & 0x1FFFFF
+	immLo := imm & 0x3
+	immHi := (imm >> 2) & 0x7FFFF
+	adrp := uint32(0x90000000) | uint32(immLo<<29) | uint32(immHi<<5) | reg
+	add := uint32(0x91000000) | ((targetRVA & 0xFFF) << 10) | (reg << 5) | reg
+	binary.LittleEndian.PutUint32(textBytes[patchOffset:patchOffset+4], adrp)
+	binary.LittleEndian.PutUint32(textBytes[patchOffset+4:patchOffset+8], add)
+	binary.LittleEndian.PutUint32(textBytes[patchOffset+8:patchOffset+12], 0xD503201F)
 }
 
 func (b *ARM64Builder) applyRelocations(textBytes []byte, textRVA, rodataRVA, dataRVA uint32) error {
@@ -4252,24 +5559,38 @@ func (b *ARM64Builder) applyRelocationsAt(textBytes []byte, textRVA, rodataRVA, 
 			binary.LittleEndian.PutUint32(textBytes[rel.patchOffset:rel.patchOffset+4], patched)
 
 		case arm64RelocDataOffset:
-			absAddr := baseAddr + uint64(rodataRVA+rel.targetOff)
-			b.patchMovzMovk64(textBytes, rel.patchOffset, absAddr)
+			targetRVA := rodataRVA + rel.targetOff
+			if b.target.OS == "darwin" {
+				b.patchAdrpAdd(textBytes, rel.patchOffset, instAddr, targetRVA)
+			} else {
+				b.patchMovzMovk64(textBytes, rel.patchOffset, baseAddr+uint64(targetRVA))
+			}
 
 		case arm64RelocDataSection:
-			absAddr := baseAddr + uint64(dataRVA+rel.targetOff)
-			b.patchMovzMovk64(textBytes, rel.patchOffset, absAddr)
+			targetRVA := dataRVA + rel.targetOff
+			if b.target.OS == "darwin" {
+				b.patchAdrpAdd(textBytes, rel.patchOffset, instAddr, targetRVA)
+			} else {
+				b.patchMovzMovk64(textBytes, rel.patchOffset, baseAddr+uint64(targetRVA))
+			}
 
 		case arm64RelocCodeAddr:
-			absAddr := baseAddr + uint64(targetAddr)
-			b.patchMovzMovk64(textBytes, rel.patchOffset, absAddr)
+			if b.target.OS == "darwin" {
+				b.patchAdrpAdd(textBytes, rel.patchOffset, instAddr, targetAddr)
+			} else {
+				b.patchMovzMovk64(textBytes, rel.patchOffset, baseAddr+uint64(targetAddr))
+			}
 
 		case arm64RelocDynamicIAT:
 			rva, ok := b.dynamicIATRVAs[rel.dynamicIATKey]
 			if !ok {
 				return fmt.Errorf("símbolo IAT ARM64 dinámico no resuelto: %s", rel.dynamicIATKey)
 			}
-			absAddr := baseAddr + uint64(rva)
-			b.patchMovzMovk64(textBytes, rel.patchOffset, absAddr)
+			if b.target.OS == "darwin" {
+				b.patchAdrpAdd(textBytes, rel.patchOffset, instAddr, rva)
+			} else {
+				b.patchMovzMovk64(textBytes, rel.patchOffset, baseAddr+uint64(rva))
+			}
 		}
 	}
 	return nil
@@ -4311,7 +5632,7 @@ func (b *ARM64Builder) emitProgram(prog *ir.Program, jitMode bool) error {
 
 	if b.usesExtendedStdlib {
 		b.emitGranDBAndStdlibARM64()
-	} else if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen") {
+	} else if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen", "fn_Socket_tcp", "Socket_tcp", "fn_Socket_tls", "Socket_tls") {
 		b.emitNativeServer()
 	}
 	return nil
@@ -4337,21 +5658,21 @@ func (b *ARM64Builder) Compile(prog *ir.Program) ([]byte, string, error) {
 	}
 
 	if b.target.OS == "darwin" {
-		machoLayout := PrepareMachOLayout(len(textBytes), len(rodataBytes))
+		machoLayout := PrepareMachOLayoutWithImports(len(textBytes), len(rodataBytes), dataFixedSize, b.dynamicImports)
+		b.dynamicIATRVAs = machoLayout.DynamicIATRVAs
 		if err := b.applyRelocations(textBytes, machoLayout.TextRVA, machoLayout.RODataRVA, machoLayout.DataRVA); err != nil {
 			return nil, "", err
 		}
-		var dylibs []string
-		for _, imp := range b.dynamicImports {
-			if imp.DLL != "" {
-				dylibs = append(dylibs, imp.DLL)
-			}
-		}
-		machoBytes := EmitMachO64ExecutableWithDylibs(machoLayout, textBytes, rodataBytes, dataFixedSize, dylibs, "arm64")
+		machoBytes := EmitMachO64DynamicExecutable(machoLayout, textBytes, rodataBytes, dataFixedSize, b.dynamicImports, "arm64")
 		return machoBytes, b.asmListing.String(), nil
 	}
 
-	elfLayout := PrepareELFLayout(len(textBytes), len(rodataBytes))
+	var elfLayout *ELFImageLayout
+	if len(b.elfRelocs) > 0 {
+		elfLayout = PrepareDynamicELFLayout(len(textBytes), len(rodataBytes), len(b.dynamicImports))
+	} else {
+		elfLayout = PrepareELFLayout(len(textBytes), len(rodataBytes))
+	}
 	if err := b.applyRelocations(textBytes, elfLayout.TextRVA, elfLayout.RODataRVA, elfLayout.DataRVA); err != nil {
 		return nil, "", err
 	}

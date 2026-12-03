@@ -2,6 +2,7 @@ package native
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 )
 
@@ -17,21 +18,37 @@ const (
 
 // MachOImageLayout holds the computed RVAs for a 64-bit Mach-O binary (macOS amd64/arm64).
 type MachOImageLayout struct {
-	TextRVA   uint32
-	RODataRVA uint32
-	DataRVA   uint32
+	TextRVA          uint32
+	RODataRVA        uint32
+	DataRVA          uint32
+	DynamicIATRVAs   map[string]uint32
+	DynamicImportEnd uint32
 }
 
 // PrepareMachOLayout computes section layouts for a 64-bit Mach-O executable.
 func PrepareMachOLayout(textLen int, rodataLen int) *MachOImageLayout {
+	return PrepareMachOLayoutWithImports(textLen, rodataLen, 0, nil)
+}
+
+// PrepareMachOLayoutWithImports reserves non-lazy pointer slots in __DATA for
+// dyld-bound extern symbols. Keys intentionally match PE/ELF import keys so the
+// ISA relocation paths can share their dynamic-import registry.
+func PrepareMachOLayoutWithImports(textLen int, rodataLen int, dataSize uint32, imports []PEImportSpec) *MachOImageLayout {
 	rodataRel := alignUpU32(uint32(textLen), 16)
 	rodataRVA := 0x1000 + rodataRel
 	dataRVA := alignUpU32(rodataRVA+uint32(rodataLen)+16, machoPageAlign)
-	return &MachOImageLayout{
-		TextRVA:   0x1000,
-		RODataRVA: rodataRVA,
-		DataRVA:   dataRVA,
+	layout := &MachOImageLayout{
+		TextRVA:        0x1000,
+		RODataRVA:      rodataRVA,
+		DataRVA:        dataRVA,
+		DynamicIATRVAs: make(map[string]uint32, len(imports)),
 	}
+	gotRVA := dataRVA + alignUpU32(dataSize, 8)
+	for index, spec := range imports {
+		layout.DynamicIATRVAs[PEImportKey(spec.DLL, spec.Symbol)] = gotRVA + uint32(index*8)
+	}
+	layout.DynamicImportEnd = gotRVA + uint32(len(imports)*8)
+	return layout
 }
 
 // EmitMachO64Executable serializes a 64-bit Mach-O executable image for macOS (amd64/arm64)
@@ -42,6 +59,16 @@ func EmitMachO64Executable(layout *MachOImageLayout, textBytes []byte, rodataByt
 
 // EmitMachO64ExecutableWithDylibs serializes a 64-bit Mach-O executable image with additional LC_LOAD_DYLIB commands.
 func EmitMachO64ExecutableWithDylibs(layout *MachOImageLayout, textBytes []byte, rodataBytes []byte, dataSize uint32, extraDylibs []string, arch string) []byte {
+	return emitMachO64Executable(layout, textBytes, rodataBytes, dataSize, extraDylibs, nil, arch)
+}
+
+// EmitMachO64DynamicExecutable emits dyld bind metadata for the import pointer
+// slots reserved by PrepareMachOLayoutWithImports.
+func EmitMachO64DynamicExecutable(layout *MachOImageLayout, textBytes []byte, rodataBytes []byte, dataSize uint32, imports []PEImportSpec, arch string) []byte {
+	return emitMachO64Executable(layout, textBytes, rodataBytes, dataSize, nil, imports, arch)
+}
+
+func emitMachO64Executable(layout *MachOImageLayout, textBytes []byte, rodataBytes []byte, dataSize uint32, extraDylibs []string, imports []PEImportSpec, arch string) []byte {
 	var out bytes.Buffer
 
 	cpuType := machoCpuAmd64
@@ -55,16 +82,22 @@ func EmitMachO64ExecutableWithDylibs(layout *MachOImageLayout, textBytes []byte,
 	if textSegSize < 0x2000 {
 		textSegSize = 0x2000
 	}
-	dataSegSize := uint64(alignUpU32(dataSize, machoPageAlign))
+	requiredDataSize := dataSize
+	if layout.DynamicImportEnd > layout.DataRVA && layout.DynamicImportEnd-layout.DataRVA > requiredDataSize {
+		requiredDataSize = layout.DynamicImportEnd - layout.DataRVA
+	}
+	dataSegSize := uint64(alignUpU32(requiredDataSize, machoPageAlign))
 	if dataSegSize < 0x1000 {
 		dataSegSize = 0x1000
 	}
 
 	const (
-		lcSegment64    uint32 = 0x19
-		lcLoadDylib    uint32 = 0x0C
-		lcLoadDylinker uint32 = 0x0E
-		lcMain         uint32 = 0x80000028
+		lcSegment64     uint32 = 0x19
+		lcLoadDylib     uint32 = 0x0C
+		lcLoadDylinker  uint32 = 0x0E
+		lcMain          uint32 = 0x80000028
+		lcDyldInfoOnly  uint32 = 0x80000022
+		lcCodeSignature uint32 = 0x1D
 	)
 
 	dylinkerPath := "/usr/lib/dyld\x00"
@@ -85,14 +118,37 @@ func EmitMachO64ExecutableWithDylibs(layout *MachOImageLayout, textBytes []byte,
 		dylibSeen[d] = true
 		dylibs = append(dylibs, d)
 	}
+	normalizedImportLibraries := make([]string, len(imports))
+	for index, imp := range imports {
+		d := normalizeMachODylib(imp.DLL)
+		normalizedImportLibraries[index] = d
+		if !dylibSeen[d] {
+			dylibSeen[d] = true
+			dylibs = append(dylibs, d)
+		}
+	}
+	dylibOrdinals := make(map[string]uint64, len(dylibs))
+	for index, dylib := range dylibs {
+		dylibOrdinals[dylib] = uint64(index + 1)
+	}
+	bindInfo := buildMachOBindInfo(layout, imports, normalizedImportLibraries, dylibOrdinals)
 	var totalDylibCmdSize uint32
 	for _, d := range dylibs {
 		totalDylibCmdSize += alignUpU32(24+uint32(len(d)+1), 8)
 	}
 	const mainCmdSize uint32 = 24
 
-	ncmds := uint32(5 + len(dylibs))
-	sizeofcmds := uint32(72 + 152 + 152 + dylinkerCmdSize + totalDylibCmdSize + mainCmdSize)
+	linkEditFileOff := uint64(textSegSize) + dataSegSize
+	signatureOff := alignUpU32(uint32(linkEditFileOff)+uint32(len(bindInfo)), 16)
+	signatureSize := adHocSignatureSize(signatureOff)
+	linkEditSize := uint64(signatureOff) - linkEditFileOff + uint64(signatureSize)
+
+	ncmds := uint32(7 + len(dylibs)) // base commands + __LINKEDIT + LC_CODE_SIGNATURE
+	sizeofcmds := uint32(72 + 152 + 152 + dylinkerCmdSize + totalDylibCmdSize + mainCmdSize + 72 + 16)
+	if len(bindInfo) > 0 {
+		ncmds++
+		sizeofcmds += 48
+	}
 
 	// 1. Mach-O 64 Header (32 bytes)
 	_ = binary.Write(&out, binary.LittleEndian, macho64Magic)
@@ -204,6 +260,38 @@ func EmitMachO64ExecutableWithDylibs(layout *MachOImageLayout, textBytes []byte,
 		}
 	}
 
+	// __LINKEDIT contains dyld bind opcodes (when needed) and the ad-hoc code signature.
+	_ = binary.Write(&out, binary.LittleEndian, lcSegment64)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(72))
+	var linkEditName [16]byte
+	copy(linkEditName[:], "__LINKEDIT")
+	out.Write(linkEditName[:])
+	_ = binary.Write(&out, binary.LittleEndian, machoBaseAddr+linkEditFileOff)
+	_ = binary.Write(&out, binary.LittleEndian, uint64(alignUpU32(uint32(linkEditSize), machoPageAlign)))
+	_ = binary.Write(&out, binary.LittleEndian, linkEditFileOff)
+	_ = binary.Write(&out, binary.LittleEndian, linkEditSize)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(1)) // maxprot: r--
+	_ = binary.Write(&out, binary.LittleEndian, uint32(1)) // initprot: r--
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+
+	if len(bindInfo) > 0 {
+		_ = binary.Write(&out, binary.LittleEndian, lcDyldInfoOnly)
+		_ = binary.Write(&out, binary.LittleEndian, uint32(48))
+		_ = binary.Write(&out, binary.LittleEndian, uint32(0)) // rebase_off
+		_ = binary.Write(&out, binary.LittleEndian, uint32(0)) // rebase_size
+		_ = binary.Write(&out, binary.LittleEndian, uint32(linkEditFileOff))
+		_ = binary.Write(&out, binary.LittleEndian, uint32(len(bindInfo)))
+		for index := 0; index < 6; index++ {
+			_ = binary.Write(&out, binary.LittleEndian, uint32(0))
+		}
+	}
+
+	_ = binary.Write(&out, binary.LittleEndian, lcCodeSignature)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(16))
+	_ = binary.Write(&out, binary.LittleEndian, signatureOff)
+	_ = binary.Write(&out, binary.LittleEndian, signatureSize)
+
 	// 7. Load Command 6: LC_MAIN (24 bytes)
 	_ = binary.Write(&out, binary.LittleEndian, lcMain)
 	_ = binary.Write(&out, binary.LittleEndian, mainCmdSize)
@@ -229,6 +317,134 @@ func EmitMachO64ExecutableWithDylibs(layout *MachOImageLayout, textBytes []byte,
 		out.Write(make([]byte, int(textSegSize)-out.Len()))
 	}
 	out.Write(make([]byte, int(dataSegSize)))
+	if len(bindInfo) > 0 {
+		out.Write(bindInfo)
+	}
+	if out.Len() < int(signatureOff) {
+		out.Write(make([]byte, int(signatureOff)-out.Len()))
+	}
+	out.Write(buildAdHocSignature(out.Bytes(), signatureOff, textSegSize))
 
 	return out.Bytes()
+}
+
+func adHocSignatureSize(codeLimit uint32) uint32 {
+	const (
+		codeDirectoryHeaderSize = 88
+		identifierSize          = 12 // "joss.native" + NUL
+		superBlobHeaderSize     = 20 // header + one index
+	)
+	hashOffset := alignUpU32(codeDirectoryHeaderSize+identifierSize, 4)
+	codeSlots := (codeLimit + machoPageAlign - 1) / machoPageAlign
+	return superBlobHeaderSize + hashOffset + codeSlots*sha256.Size
+}
+
+func buildAdHocSignature(file []byte, codeLimit uint32, textSegSize uint64) []byte {
+	const (
+		csMagicEmbeddedSignature = 0xFADE0CC0
+		csMagicCodeDirectory     = 0xFADE0C02
+		codeDirectoryVersion     = 0x00020400
+		csAdhoc                  = 0x00000002
+		csExecSegMainBinary      = 0x00000001
+		codeDirectoryHeaderSize  = 88
+	)
+	identifier := []byte("joss.native\x00")
+	hashOffset := alignUpU32(codeDirectoryHeaderSize+uint32(len(identifier)), 4)
+	codeSlots := (codeLimit + machoPageAlign - 1) / machoPageAlign
+	codeDirectorySize := hashOffset + codeSlots*sha256.Size
+	totalSize := uint32(20) + codeDirectorySize
+
+	var out bytes.Buffer
+	writeBE := func(value any) { _ = binary.Write(&out, binary.BigEndian, value) }
+	writeBE(uint32(csMagicEmbeddedSignature))
+	writeBE(totalSize)
+	writeBE(uint32(1)) // one CodeDirectory slot
+	writeBE(uint32(0)) // CSSLOT_CODEDIRECTORY
+	writeBE(uint32(20))
+
+	writeBE(uint32(csMagicCodeDirectory))
+	writeBE(codeDirectorySize)
+	writeBE(uint32(codeDirectoryVersion))
+	writeBE(uint32(csAdhoc))
+	writeBE(hashOffset)
+	writeBE(uint32(codeDirectoryHeaderSize))
+	writeBE(uint32(0)) // nSpecialSlots
+	writeBE(codeSlots)
+	writeBE(codeLimit)
+	out.WriteByte(sha256.Size)
+	out.WriteByte(2)  // CS_HASHTYPE_SHA256
+	out.WriteByte(0)  // platform
+	out.WriteByte(12) // 4 KiB pages
+	writeBE(uint32(0))
+	writeBE(uint32(0))
+	writeBE(uint32(0))
+	writeBE(uint32(0))
+	writeBE(uint64(0))
+	writeBE(uint64(0))
+	writeBE(textSegSize)
+	writeBE(uint64(csExecSegMainBinary))
+	out.Write(identifier)
+	for out.Len() < 20+int(hashOffset) {
+		out.WriteByte(0)
+	}
+	for slot := uint32(0); slot < codeSlots; slot++ {
+		start := slot * machoPageAlign
+		end := start + machoPageAlign
+		if end > codeLimit {
+			end = codeLimit
+		}
+		digest := sha256.Sum256(file[start:end])
+		out.Write(digest[:])
+	}
+	return out.Bytes()
+}
+
+func normalizeMachODylib(library string) string {
+	if library == "" || library == "c" || library == "libc" || library == "libSystem" || library == "/usr/lib/libSystem.B.dylib" {
+		return "/usr/lib/libSystem.B.dylib"
+	}
+	if library == "sqlite3" || library == "libsqlite3" {
+		return "/usr/lib/libsqlite3.dylib"
+	}
+	return library
+}
+
+func appendMachOULEB(dst []byte, value uint64) []byte {
+	for {
+		part := byte(value & 0x7f)
+		value >>= 7
+		if value != 0 {
+			part |= 0x80
+		}
+		dst = append(dst, part)
+		if value == 0 {
+			return dst
+		}
+	}
+}
+
+func buildMachOBindInfo(layout *MachOImageLayout, imports []PEImportSpec, libraries []string, ordinals map[string]uint64) []byte {
+	if len(imports) == 0 {
+		return nil
+	}
+	bind := make([]byte, 0, len(imports)*32)
+	for index, imp := range imports {
+		ordinal := ordinals[libraries[index]]
+		if ordinal <= 15 {
+			bind = append(bind, 0x10|byte(ordinal)) // SET_DYLIB_ORDINAL_IMM
+		} else {
+			bind = append(bind, 0x20) // SET_DYLIB_ORDINAL_ULEB
+			bind = appendMachOULEB(bind, ordinal)
+		}
+		bind = append(bind, 0x40) // SET_SYMBOL_TRAILING_FLAGS_IMM
+		bind = append(bind, '_')
+		bind = append(bind, imp.Symbol...)
+		bind = append(bind, 0)
+		bind = append(bind, 0x51) // SET_TYPE_IMM | BIND_TYPE_POINTER
+		bind = append(bind, 0x72) // SET_SEGMENT_AND_OFFSET_ULEB | __DATA index
+		key := PEImportKey(imp.DLL, imp.Symbol)
+		bind = appendMachOULEB(bind, uint64(layout.DynamicIATRVAs[key]-layout.DataRVA))
+		bind = append(bind, 0x90) // DO_BIND
+	}
+	return append(bind, 0x00) // DONE
 }

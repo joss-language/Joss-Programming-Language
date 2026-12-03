@@ -208,6 +208,29 @@ func TestBuiltinOwnerAdaptsOnlyCompatibleArguments(t *testing.T) {
 	}
 }
 
+func TestBuiltinOrdBindsToCanonicalJossOwner(t *testing.T) {
+	program := NewProgram("ord_owner")
+	owner := NewFunction("__joss_builtin_ord", TypeI64)
+	owner.AddParam("value", TypeString)
+	program.Functions[owner.Name] = owner
+
+	main := NewFunction("main", TypeI64)
+	result := main.NewTemp(TypeI64, "ord")
+	main.EntryBlock.AddInstruction(&CallBuiltinInst{
+		BuiltinID: "ord",
+		Dest:      result,
+		Args:      []Value{NewConstString("J")},
+	})
+	main.EntryBlock.SetTerminator(&ReturnTerminator{Val: result})
+	program.Functions[main.Name] = main
+
+	(&Lowerer{prog: program}).lowerJossHostServiceCalls()
+	call, ok := main.EntryBlock.Instructions[0].(*CallInst)
+	if !ok || call.Callee != owner.Name || call.Dest != result {
+		t.Fatalf("ord did not bind to its pure-Joss owner: %#v", main.EntryBlock.Instructions[0])
+	}
+}
+
 func TestMiddlewareRedirectCallbackIsCompilerOwned(t *testing.T) {
 	program := NewProgram("middleware_callback")
 	owner := NewFunction("__joss_http_redirect", TypeString)

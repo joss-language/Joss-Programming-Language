@@ -3443,10 +3443,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			}
 			isMapCol := colVal.Type().Kind == TypeKindPtr && colVal.Type().Elem != nil && colVal.Type().Elem.Name == "map"
 			if idxVal.Type().Kind == TypeKindString || isMapCol {
-				mapVal := val
-				if isMapCol && len(colVal.Type().Elem.Fields) > 0 && colVal.Type().Elem.Fields[0].Kind == TypeKindMixed {
-					mapVal = l.boxIfMixed(val, TypeMixed)
-				}
+				mapVal := l.boxIfMixed(val, TypeMixed)
 				l.currBlock.AddInstruction(&MapSetInst{
 					Val: mapVal,
 					Map: colVal,

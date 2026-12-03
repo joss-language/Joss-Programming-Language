@@ -42,17 +42,27 @@ public func __joss_host_Memory_trim(): bool {
 }
 
 public func __joss_host_Memory_sizeOf(mixed $value): int {
-    return joss_memory_size_of_raw($value)
+    (is_string($value)) ? {
+        return strlen(strval($value)) + 17
+    }
+    int $k = __joss_value_kind($value)
+    ($k == 6 || is_array($value)) ? {
+        return 64
+    }
+    ($k == 7 || is_map($value)) ? {
+        return 128
+    }
+    return 32
 }
 
-public func __joss_host_Memory_snapshot(): map<string, int> {
+public func __joss_host_Memory_snapshot() : map<string, int> {
     var $st = Memory::gcStats()
     int $gcBytes = isset($st ["bytes_live"]) ? intval($st ["bytes_live"]) : 0
     int $gcObjs = isset($st ["objects_live"]) ? intval($st ["objects_live"]) : 0
     int $gcRuns = isset($st ["collections"]) ? intval($st ["collections"]) : 0
     return {
-    "rss_bytes": Memory::rss(),
-    "arena_bytes": Memory::arenaUsed(),
+    "rss_bytes" : Memory::rss(),
+    "arena_bytes" : Memory::arenaUsed(),
     "gc_bytes_live": $gcBytes,
     "gc_objects_live": $gcObjs,
     "gc_collections": $gcRuns

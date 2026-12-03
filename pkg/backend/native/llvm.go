@@ -782,7 +782,8 @@ func isAutoDPEligible(fn *ir.Function) bool {
 		for _, inst := range blk.Instructions {
 			switch i := inst.(type) {
 			case *ir.AllocaInst, *ir.LoadInst, *ir.StoreInst, *ir.MoveInst,
-				*ir.BinaryInst, *ir.UnaryInst, *ir.CompareInst, *ir.CastInst:
+				*ir.BinaryInst, *ir.UnaryInst, *ir.CompareInst, *ir.CastInst,
+				*ir.BoxValueInst, *ir.UnboxValueInst:
 				// Pure local computation
 			case *ir.CallInst:
 				if i.Callee != fn.Name {

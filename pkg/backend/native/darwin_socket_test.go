@@ -1,0 +1,69 @@
+package native
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/jossecurity/joss/pkg/ir"
+)
+
+func TestDarwinAMD64ServerUsesDarwinSocketABI(t *testing.T) {
+	program := ir.NewProgram("darwin_socket_abi")
+	main := ir.NewFunction("main", ir.TypeI64)
+	main.EntryBlock.AddInstruction(&ir.CallHostServiceInst{
+		ClassName: "Socket", MethodName: "listen",
+		Args: []ir.Value{ir.NewConstString("0.0.0.0"), ir.NewConstInt(8080, ir.TypeI64)},
+	})
+	main.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstInt(0, ir.TypeI64)})
+	program.AddFunction(main)
+
+	binary, _, err := SelectCodeEmitter(Target{OS: "darwin", Arch: "amd64"}, false).Compile(program)
+	if err != nil {
+		t.Fatalf("compile Darwin AMD64: %v", err)
+	}
+
+	// mov eax, Darwin syscall; syscall. These cover socket, bind, listen,
+	// accept, read, write and close. Linux numbers must not leak into this path.
+	for name, opcode := range map[string][]byte{
+		"socket": {0xB8, 0x61, 0x00, 0x00, 0x02, 0x0F, 0x05},
+		"bind":   {0xB8, 0x68, 0x00, 0x00, 0x02, 0x0F, 0x05},
+		"listen": {0xB8, 0x6A, 0x00, 0x00, 0x02, 0x0F, 0x05},
+		"accept": {0xB8, 0x1E, 0x00, 0x00, 0x02, 0x0F, 0x05},
+		"read":   {0xB8, 0x03, 0x00, 0x00, 0x02, 0x0F, 0x05},
+		"write":  {0xB8, 0x04, 0x00, 0x00, 0x02, 0x0F, 0x05},
+		"close":  {0xB8, 0x06, 0x00, 0x00, 0x02, 0x0F, 0x05},
+	} {
+		if !bytes.Contains(binary, opcode) {
+			t.Errorf("Darwin AMD64 server is missing %s syscall opcode", name)
+		}
+	}
+	if !bytes.Contains(binary, []byte{0x66, 0xC7, 0x45, 0xA0, 0x10, 0x02}) {
+		t.Error("Darwin AMD64 sockaddr_in is missing sin_len=16 and AF_INET=2")
+	}
+}
+
+func TestDarwinCSPRNGUsesArc4RandomBufOnAMD64AndARM64(t *testing.T) {
+	for _, target := range []Target{
+		{OS: "darwin", Arch: "amd64"},
+		{OS: "darwin", Arch: "arm64"},
+	} {
+		program := ir.NewProgram("darwin_csprng")
+		main := ir.NewFunction("main", ir.TypeI64)
+		res := main.NewTemp(ir.TypeI64, "res")
+		main.EntryBlock.AddInstruction(&ir.CallRuntimeInst{
+			Dest: res,
+			Func: "joss_csprng_bytes",
+			Args: []ir.Value{ir.NewConstInt(0, ir.TypeI64), ir.NewConstInt(16, ir.TypeI64)},
+		})
+		main.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: res})
+		program.AddFunction(main)
+
+		binary, _, err := SelectCodeEmitter(target, false).Compile(program)
+		if err != nil {
+			t.Fatalf("compile %s: %v", target, err)
+		}
+		if !bytes.Contains(binary, []byte("_arc4random_buf\x00")) {
+			t.Errorf("%s CSPRNG missing _arc4random_buf dyld binding", target)
+		}
+	}
+}

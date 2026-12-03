@@ -248,12 +248,22 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 			report("arm64 intrinsic " + clean + " (not yet implemented for ARM64; silent stub disabled)")
 		}
 	}
+	checkTargetBuiltin := func(name string) {
+		clean := strings.TrimPrefix(name, "fn_")
+		if target.OS == "windows" && target.Arch == "arm64" && backend != BackendLLVM {
+			switch clean {
+			case "__joss_syscall":
+				report("builtin __joss_syscall (POSIX syscall ABI is unavailable on Windows ARM64)")
+			}
+		}
+	}
 	var scanBlocks func([]*ir.BasicBlock)
 	scanBlocks = func(blocks []*ir.BasicBlock) {
 		for _, block := range blocks {
 			for _, instruction := range block.Instructions {
 				switch call := instruction.(type) {
 				case *ir.CallBuiltinInst:
+					checkTargetBuiltin(call.BuiltinID)
 					checkProductShim(call.BuiltinID)
 					checkARM64Stub(call.BuiltinID)
 					if call.BuiltinID == "json_decode" {
@@ -264,11 +274,13 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 					checkDatabaseCall(call.BuiltinID)
 					checkLLVMOnlyRuntimeCall(call.BuiltinID)
 				case *ir.CallRuntimeInst:
+					checkTargetBuiltin(call.Func)
 					checkDatabaseCall(call.Func)
 					checkProductShim(call.Func)
 					checkARM64Stub(call.Func)
 					checkLLVMOnlyRuntimeCall(call.Func)
 				case *ir.CallInst:
+					checkTargetBuiltin(call.Callee)
 					checkDatabaseCall(call.Callee)
 					checkProductShim(call.Callee)
 					checkARM64Stub(call.Callee)

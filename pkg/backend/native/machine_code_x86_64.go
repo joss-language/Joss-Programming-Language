@@ -34,6 +34,7 @@ const (
 	dataOffCreateThread     uint32 = 0x0668
 	dataOffWaitSingleObject uint32 = 0x0670
 	dataOffGetEnvVar        uint32 = 0x0678
+	dataOffHeapFree         uint32 = 0x0680
 	dataOffWs2_32           uint32 = 0x06C0
 	dataOffWSAStartup       uint32 = 0x06C8
 	dataOffSocket           uint32 = 0x06D0
@@ -47,6 +48,23 @@ const (
 	dataOffClosureEnvs      uint32 = 0x0710
 	dataOffActiveSession    uint32 = 0x0718
 	dataOffActiveRequest    uint32 = 0x0720
+	dataOffActiveArena      uint32 = 0x0740
+	dataOffGlobalArena      uint32 = 0x0750 // 32 bytes: [0]=headChunk, [8]=curChunk, [16]=bytesUsed, [24]=chunkCount
+	dataOffReqArena         uint32 = 0x0770 // 32 bytes: [0]=headChunk, [8]=curChunk, [16]=bytesUsed, [24]=chunkCount
+	dataOffReqArenaActive   uint32 = 0x0790 // 0 or 1
+	dataOffStackBottom      uint32 = 0x0798
+	dataOffGCHead           uint32 = 0x07A0
+	dataOffGCObjectsLive    uint32 = 0x07A8
+	dataOffGCBytesLive      uint32 = 0x07B0
+	dataOffGCTotalAllocs    uint32 = 0x07B8
+	dataOffGCTotalFreed     uint32 = 0x07C0
+	dataOffGCCollections    uint32 = 0x07C8
+	dataOffGCThreshold      uint32 = 0x07D0
+	dataOffGCCollecting     uint32 = 0x07D8
+	dataOffGCFreeList       uint32 = 0x07E0
+	dataOffGCSlabCur        uint32 = 0x07E8
+	dataOffGCSlabEnd        uint32 = 0x07F0
+	dataOffK32GetProcMem    uint32 = 0x07F8
 	dataFixedSize           uint32 = 0x1000 // 4096 bytes reserved for runtime + globals
 )
 
@@ -185,21 +203,21 @@ func (b *MachineCodeBuilder) Compile(prog *ir.Program) ([]byte, string, error) {
 	}
 
 	if b.target.OS == "darwin" {
-		machoLayout := PrepareMachOLayout(len(textBytes), len(rodataBytes))
+		machoLayout := PrepareMachOLayoutWithImports(len(textBytes), len(rodataBytes), dataFixedSize, b.dynamicImports)
+		b.dynamicIATRVAs = machoLayout.DynamicIATRVAs
 		if err := b.applyRelocations(textBytes, machoLayout.TextRVA, machoLayout.RODataRVA, machoLayout.DataRVA, nil); err != nil {
 			return nil, "", err
 		}
-		var dylibs []string
-		for _, imp := range b.dynamicImports {
-			if imp.DLL != "" {
-				dylibs = append(dylibs, imp.DLL)
-			}
-		}
-		machoBytes := EmitMachO64ExecutableWithDylibs(machoLayout, textBytes, rodataBytes, dataFixedSize, dylibs, b.target.Arch)
+		machoBytes := EmitMachO64DynamicExecutable(machoLayout, textBytes, rodataBytes, dataFixedSize, b.dynamicImports, b.target.Arch)
 		return machoBytes, b.asmListing.String(), nil
 	}
 
-	elfLayout := PrepareELFLayout(len(textBytes), len(rodataBytes))
+	var elfLayout *ELFImageLayout
+	if len(b.elfRelocs) > 0 {
+		elfLayout = PrepareDynamicELFLayout(len(textBytes), len(rodataBytes), len(b.dynamicImports))
+	} else {
+		elfLayout = PrepareELFLayout(len(textBytes), len(rodataBytes))
+	}
 	if err := b.applyRelocations(textBytes, elfLayout.TextRVA, elfLayout.RODataRVA, elfLayout.DataRVA, nil); err != nil {
 		return nil, "", err
 	}
@@ -250,7 +268,7 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 	b.emitToStringStub()
 	b.emitF64ToStringStub()
 	if b.usesExtendedStdlib {
-		if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen", "fn_Socket_tcp", "Socket_tcp") {
+		if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen", "fn_Socket_tcp", "Socket_tcp", "fn_Socket_tls", "Socket_tls") {
 			b.emitNativeServer()
 		}
 		if b.hasRelocTarget("fn___joss_storage_get", "fn___joss_storage_put", "fn___joss_storage_delete") {
@@ -393,18 +411,21 @@ func isSupportedHostService(target Target, className, methodName string) bool {
 		return false
 	}
 	switch methodName {
-	case "tcp", "listen", "accept", "receive", "send", "close":
+	case "tcp", "tls":
+		if target.Arch == "amd64" {
+			return target.OS == "windows" || target.OS == "linux" || target.OS == "darwin"
+		}
+		return target.Arch == "arm64" && (target.OS == "windows" || target.OS == "linux" || target.OS == "darwin" || target.OS == "android")
+	case "listen", "accept", "receive", "send", "close":
 	default:
 		return false
 	}
-	// Socket intrinsics use Winsock on Windows AMD64, Linux syscalls on AMD64,
-	// and Linux or Darwin syscalls on ARM64. Other target combinations must fail
-	// closed until their native socket ABI is implemented.
+	// Socket intrinsics use Winsock on Windows and platform syscalls/libc on Unix.
 	switch target.Arch {
 	case "amd64":
-		return target.OS == "windows" || target.OS == "linux" || target.OS == "android"
+		return target.OS == "windows" || target.OS == "linux" || target.OS == "android" || target.OS == "darwin"
 	case "arm64":
-		return target.OS == "linux" || target.OS == "android" || target.OS == "darwin"
+		return target.OS == "windows" || target.OS == "linux" || target.OS == "android" || target.OS == "darwin"
 	default:
 		return false
 	}
@@ -762,6 +783,10 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	// 2. OS Abstraction Layer (__joss_os_init, __joss_os_write, __joss_os_alloc, __joss_os_exit)
 	// =========================================================================
 	b.defineLabel("__joss_os_init")
+	b.emitBytes(0x48, 0x89, 0xE2) // mov rdx, rsp
+	b.emitMovDataRDX(dataOffStackBottom)
+	b.emitBytes(0xBA, 0x00, 0x00, 0x10, 0x00) // mov edx, 1048576 (1 MiB)
+	b.emitMovDataRDX(dataOffGCThreshold)
 	if b.target.OS == "windows" {
 		b.emitBytes(0x55)                   // push rbp
 		b.emitBytes(0x48, 0x89, 0xE5)       // mov rbp, rsp
@@ -816,6 +841,16 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitLeaRDXString("GetEnvironmentVariableA")
 		b.emitCallIAT(IATGetProcAddress)
 		b.emitMovDataRAX(dataOffGetEnvVar)
+
+		b.emitMovRCXData(dataOffKernel32)
+		b.emitLeaRDXString("HeapFree")
+		b.emitCallIAT(IATGetProcAddress)
+		b.emitMovDataRAX(dataOffHeapFree)
+
+		b.emitMovRCXData(dataOffKernel32)
+		b.emitLeaRDXString("K32GetProcessMemoryInfo")
+		b.emitCallIAT(IATGetProcAddress)
+		b.emitMovDataRAX(dataOffK32GetProcMem)
 
 		// Initialize Winsock (ws2_32.dll) if needed
 		if b.usesExtendedStdlib {
@@ -898,6 +933,67 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitBytes(0x5F, 0x5E, 0xC3) // pop rdi; pop rsi; ret
 	}
 
+	// __joss_os_alloc_pages(rcx = size) -> rax = zeroed page-aligned pointer
+	b.defineLabel("__joss_os_alloc_pages")
+	if b.target.OS == "windows" {
+		b.emitBytes(0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x20) // push rbp; mov rbp, rsp; sub rsp, 32
+		b.emitBytes(0x49, 0x89, 0xC8)                               // mov r8, rcx (dwBytes)
+		b.emitBytes(0xBA, 0x08, 0x00, 0x00, 0x00)                   // mov edx, 8 (HEAP_ZERO_MEMORY)
+		b.emitMovRCXData(dataOffHeap)
+		b.emitCallIAT(IATHeapAlloc)
+		b.emitBytes(0x48, 0x89, 0xEC, 0x5D, 0xC3) // mov rsp, rbp; pop rbp; ret
+	} else {
+		b.emitBytes(0x56, 0x57)                   // push rsi; push rdi
+		b.emitBytes(0x48, 0x89, 0xCE)             // mov rsi, rcx (len)
+		b.emitBytes(0x31, 0xFF)                   // xor edi, edi (addr = NULL)
+		b.emitBytes(0xBA, 0x03, 0x00, 0x00, 0x00) // mov edx, 3 (PROT_READ|PROT_WRITE)
+		if b.target.OS == "darwin" {
+			b.emitBytes(0x41, 0xBA, 0x02, 0x10, 0x00, 0x00)       // mov r10d, 0x1002
+			b.emitBytes(0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF) // mov r8, -1
+			b.emitBytes(0x45, 0x31, 0xC9)                         // xor r9d, r9d
+			b.emitBytes(0xB8, 0xC5, 0x00, 0x00, 0x02)             // mov eax, 0x20000C5
+		} else {
+			b.emitBytes(0x41, 0xBA, 0x22, 0x00, 0x00, 0x00)       // mov r10d, 0x22
+			b.emitBytes(0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF) // mov r8, -1
+			b.emitBytes(0x45, 0x31, 0xC9)                         // xor r9d, r9d
+			b.emitBytes(0xB8, 0x09, 0x00, 0x00, 0x00)             // mov eax, 9 (sys_mmap)
+		}
+		b.emitBytes(0x0F, 0x05)       // syscall
+		b.emitBytes(0x5F, 0x5E, 0xC3) // pop rdi; pop rsi; ret
+	}
+
+	// __joss_os_free_pages(rcx = ptr, rdx = size) -> void
+	b.defineLabel("__joss_os_free_pages")
+	b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
+	b.emitJeLabel(".os_free_pages_ret")
+	if b.target.OS == "windows" {
+		b.emitBytes(0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x20) // push rbp; mov rbp, rsp; sub rsp, 32
+		b.emitBytes(0x49, 0x89, 0xC8)                               // mov r8, rcx (lpMem)
+		b.emitBytes(0x31, 0xD2)                                     // xor edx, edx (dwFlags = 0)
+		b.emitMovRCXData(dataOffHeap)
+		b.emitMovRAXData(dataOffHeapFree)
+		b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
+		b.emitJeLabel(".os_free_win_done")
+		b.emitBytes(0xFF, 0xD0) // call rax
+		b.defineLabel(".os_free_win_done")
+		b.emitBytes(0x48, 0x89, 0xEC, 0x5D, 0xC3)
+	} else {
+		b.emitBytes(0x48, 0x85, 0xD2) // test rdx, rdx
+		b.emitJeLabel(".os_free_pages_ret")
+		b.emitBytes(0x56, 0x57)       // push rsi; push rdi
+		b.emitBytes(0x48, 0x89, 0xCF) // mov rdi, rcx
+		b.emitBytes(0x48, 0x89, 0xD6) // mov rsi, rdx
+		if b.target.OS == "darwin" {
+			b.emitBytes(0xB8, 0x49, 0x00, 0x00, 0x02) // mov eax, 0x2000049 (sys_munmap)
+		} else {
+			b.emitBytes(0xB8, 0x0B, 0x00, 0x00, 0x00) // mov eax, 11 (sys_munmap)
+		}
+		b.emitBytes(0x0F, 0x05) // syscall
+		b.emitBytes(0x5F, 0x5E) // pop rdi; pop rsi
+	}
+	b.defineLabel(".os_free_pages_ret")
+	b.emitBytes(0xC3)
+
 	// __joss_os_alloc(rcx = size) -> rax = zeroed memory pointer
 	b.defineLabel("__joss_os_alloc")
 	b.emitBytes(0x48, 0x83, 0xF9, 0x10) // cmp rcx, 16
@@ -920,79 +1016,71 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBytes(0x4C, 0x39, 0xC2) // cmp rdx, r8
 	b.emitJaLabel(".os_alloc_refill")
 	b.emitMovDataRDX(dataOffArenaCur)
-	b.emitBytes(0xC3) // ret (6-instruction fast path!)
+	b.emitBytes(0xC3) // ret (fast path)
 
 	b.defineLabel(".os_alloc_refill")
-	if b.target.OS == "windows" {
-		b.emitBytes(0x55)                   // push rbp
-		b.emitBytes(0x48, 0x89, 0xE5)       // mov rbp, rsp
-		b.emitBytes(0x53)                   // push rbx
-		b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
-		b.emitBytes(0x48, 0x89, 0xCB)       // mov rbx, rcx (save requested size)
-		// Allocate 4 MiB chunk (0x400000) from Process Heap
-		b.emitBytes(0x49, 0xC7, 0xC0, 0x00, 0x00, 0x40, 0x00) // mov r8, 0x400000
-		b.emitBytes(0xBA, 0x08, 0x00, 0x00, 0x00)             // mov edx, 8 (HEAP_ZERO_MEMORY)
-		b.emitMovRCXData(dataOffHeap)
-		b.emitCallIAT(IATHeapAlloc)
-		b.emitBytes(0x48, 0x8D, 0x14, 0x18)                   // lea rdx, [rax + rbx] (new arenaCur)
-		b.emitMovDataRDX(dataOffArenaCur)                     // arenaCur = chunk + size
-		b.emitBytes(0x48, 0x8D, 0x90, 0x00, 0x00, 0x40, 0x00) // lea rdx, [rax + 0x400000] (arenaEnd)
-		b.emitMovDataRDX(dataOffArenaEnd)
-		b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x5B, 0x5D, 0xC3) // add rsp, 40; pop rbx; pop rbp; ret
+	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55) // push rbx; push r12; push r13
+	b.emitBytes(0x48, 0x83, 0xEC, 0x20)       // sub rsp, 32
+	b.emitBytes(0x48, 0x89, 0xCB)             // mov rbx, rcx (save aligned size)
+	b.emitMovRAXData(dataOffActiveArena)
+	b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
+	b.emitJneLabel(".refill_have_arena")
+	b.emitBytes(0x48, 0x89, 0xD9) // mov rcx, rbx
+	b.emitCallLabel("__joss_gc_alloc")
+	b.emitBytes(0x48, 0x83, 0xC4, 0x20, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0xC3)
+	b.defineLabel(".refill_have_arena")
+	b.emitBytes(0x49, 0x89, 0xC4)             // mov r12, rax (arena)
+	b.emitBytes(0x49, 0x8B, 0x4C, 0x24, 0x08) // mov rcx, [r12 + 8] (curChunk)
+	b.emitBytes(0x48, 0x85, 0xC9)             // test rcx, rcx
+	b.emitJeLabel(".refill_no_prev")
+	b.emitMovRAXData(dataOffArenaCur)
+	b.emitBytes(0x48, 0x89, 0x41, 0x10) // mov [rcx + 16], rax
+	b.defineLabel(".refill_no_prev")
+	b.emitBytes(0xB9, 0x00, 0x00, 0x04, 0x00) // mov ecx, 0x40000 (256 KiB)
+	b.emitCallLabel("__joss_os_alloc_pages")
+	b.emitBytes(0x49, 0x8B, 0x0C, 0x24)                         // mov rcx, [r12 + 0] (headChunk)
+	b.emitBytes(0x48, 0x89, 0x08)                               // mov [rax + 0], rcx
+	b.emitBytes(0x48, 0x8D, 0x90, 0x00, 0x00, 0x04, 0x00)       // lea rdx, [rax + 0x40000]
+	b.emitBytes(0x48, 0x89, 0x50, 0x08)                         // mov [rax + 8], rdx
+	b.emitBytes(0x4C, 0x8D, 0x6C, 0x18, 0x20)                   // lea r13, [rax + rbx + 32]
+	b.emitBytes(0x4C, 0x89, 0x68, 0x10)                         // mov [rax + 16], r13
+	b.emitBytes(0x48, 0xC7, 0x40, 0x18, 0x00, 0x00, 0x04, 0x00) // mov qword ptr [rax + 24], 0x40000
+	b.emitBytes(0x49, 0x89, 0x04, 0x24)                         // mov [r12 + 0], rax
+	b.emitBytes(0x49, 0x89, 0x44, 0x24, 0x08)                   // mov [r12 + 8], rax
+	b.emitBytes(0x49, 0xFF, 0x44, 0x24, 0x18)                   // inc qword ptr [r12 + 24]
+	b.emitBytes(0x4C, 0x89, 0xEA)                               // mov rdx, r13
+	b.emitMovDataRDX(dataOffArenaCur)
+	b.emitBytes(0x48, 0x8D, 0x90, 0x00, 0x00, 0x04, 0x00) // lea rdx, [rax + 0x40000]
+	b.emitMovDataRDX(dataOffArenaEnd)
+	b.emitBytes(0x48, 0x83, 0xC0, 0x20) // add rax, 32
+	b.emitBytes(0x48, 0x83, 0xC4, 0x20, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0xC3)
 
-		b.defineLabel(".os_alloc_direct")
-		b.emitBytes(0x55)                         // push rbp
-		b.emitBytes(0x48, 0x89, 0xE5)             // mov rbp, rsp
-		b.emitBytes(0x48, 0x83, 0xEC, 0x20)       // sub rsp, 32
-		b.emitBytes(0x49, 0x89, 0xC8)             // mov r8, rcx (dwBytes)
-		b.emitBytes(0xBA, 0x08, 0x00, 0x00, 0x00) // mov edx, 8 (HEAP_ZERO_MEMORY)
-		b.emitMovRCXData(dataOffHeap)
-		b.emitCallIAT(IATHeapAlloc)
-		b.emitBytes(0x48, 0x89, 0xEC, 0x5D, 0xC3) // mov rsp, rbp; pop rbp; ret
-	} else {
-		// Linux / Darwin x86_64: refill 4 MiB chunk via sys_mmap
-		b.emitBytes(0x53, 0x56, 0x57)                         // push rbx; push rsi; push rdi
-		b.emitBytes(0x48, 0x89, 0xCB)                         // mov rbx, rcx (save size)
-		b.emitBytes(0x31, 0xFF)                               // xor edi, edi (addr = NULL)
-		b.emitBytes(0x48, 0xC7, 0xC6, 0x00, 0x00, 0x40, 0x00) // mov rsi, 0x400000 (4 MiB)
-		b.emitBytes(0xBA, 0x03, 0x00, 0x00, 0x00)             // mov edx, 3 (PROT_READ|PROT_WRITE)
-		if b.target.OS == "darwin" {
-			b.emitBytes(0x41, 0xBA, 0x02, 0x10, 0x00, 0x00)       // mov r10d, 0x1002 (MAP_PRIVATE|MAP_ANON)
-			b.emitBytes(0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF) // mov r8, -1 (fd)
-			b.emitBytes(0x45, 0x31, 0xC9)                         // xor r9d, r9d (offset = 0)
-			b.emitBytes(0xB8, 0xC5, 0x00, 0x00, 0x02)             // mov eax, 0x20000C5 (Darwin sys_mmap = 197)
-		} else {
-			b.emitBytes(0x41, 0xBA, 0x22, 0x00, 0x00, 0x00)       // mov r10d, 0x22 (MAP_PRIVATE|MAP_ANONYMOUS)
-			b.emitBytes(0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF) // mov r8, -1 (fd)
-			b.emitBytes(0x45, 0x31, 0xC9)                         // xor r9d, r9d (offset = 0)
-			b.emitBytes(0xB8, 0x09, 0x00, 0x00, 0x00)             // mov eax, 9 (Linux sys_mmap)
-		}
-		b.emitBytes(0x0F, 0x05)             // syscall
-		b.emitBytes(0x48, 0x8D, 0x14, 0x18) // lea rdx, [rax + rbx]
-		b.emitMovDataRDX(dataOffArenaCur)
-		b.emitBytes(0x48, 0x8D, 0x90, 0x00, 0x00, 0x40, 0x00) // lea rdx, [rax + 0x400000]
-		b.emitMovDataRDX(dataOffArenaEnd)
-		b.emitBytes(0x5F, 0x5E, 0x5B, 0xC3) // pop rdi; pop rsi; pop rbx; ret
-
-		b.defineLabel(".os_alloc_direct")
-		b.emitBytes(0x56, 0x57)                   // push rsi; push rdi
-		b.emitBytes(0x48, 0x89, 0xCE)             // mov rsi, rcx (len)
-		b.emitBytes(0x31, 0xFF)                   // xor edi, edi (addr = NULL)
-		b.emitBytes(0xBA, 0x03, 0x00, 0x00, 0x00) // mov edx, 3 (PROT_READ|PROT_WRITE)
-		if b.target.OS == "darwin" {
-			b.emitBytes(0x41, 0xBA, 0x02, 0x10, 0x00, 0x00)       // mov r10d, 0x1002
-			b.emitBytes(0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF) // mov r8, -1
-			b.emitBytes(0x45, 0x31, 0xC9)                         // xor r9d, r9d
-			b.emitBytes(0xB8, 0xC5, 0x00, 0x00, 0x02)             // mov eax, 0x20000C5
-		} else {
-			b.emitBytes(0x41, 0xBA, 0x22, 0x00, 0x00, 0x00)       // mov r10d, 0x22
-			b.emitBytes(0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF) // mov r8, -1
-			b.emitBytes(0x45, 0x31, 0xC9)                         // xor r9d, r9d
-			b.emitBytes(0xB8, 0x09, 0x00, 0x00, 0x00)             // mov eax, 9
-		}
-		b.emitBytes(0x0F, 0x05)       // syscall
-		b.emitBytes(0x5F, 0x5E, 0xC3) // pop rdi; pop rsi; ret
-	}
+	b.defineLabel(".os_alloc_direct")
+	b.emitBytes(0x53, 0x41, 0x54)       // push rbx; push r12
+	b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
+	b.emitBytes(0x48, 0x89, 0xCB)       // mov rbx, rcx
+	b.emitMovRAXData(dataOffActiveArena)
+	b.emitBytes(0x49, 0x89, 0xC4) // mov r12, rax
+	b.emitBytes(0x4D, 0x85, 0xE4) // test r12, r12
+	b.emitJeLabel(".os_alloc_direct_global")
+	b.emitBytes(0x48, 0x8D, 0x8B, 0x1F, 0x10, 0x00, 0x00) // lea rcx, [rbx + 32 + 4095]
+	b.emitBytes(0x48, 0x81, 0xE1, 0x00, 0xF0, 0xFF, 0xFF) // and rcx, -4096
+	b.emitBytes(0x48, 0x89, 0xCB)                         // mov rbx, rcx (totalAlloc)
+	b.emitCallLabel("__joss_os_alloc_pages")
+	b.emitBytes(0x49, 0x8B, 0x0C, 0x24)       // mov rcx, [r12 + 0]
+	b.emitBytes(0x48, 0x89, 0x08)             // mov [rax + 0], rcx
+	b.emitBytes(0x48, 0x8D, 0x14, 0x18)       // lea rdx, [rax + rbx]
+	b.emitBytes(0x48, 0x89, 0x50, 0x08)       // mov [rax + 8], rdx
+	b.emitBytes(0x48, 0x89, 0x50, 0x10)       // mov [rax + 16], rdx
+	b.emitBytes(0x48, 0x89, 0x58, 0x18)       // mov [rax + 24], rbx
+	b.emitBytes(0x49, 0x89, 0x04, 0x24)       // mov [r12 + 0], rax
+	b.emitBytes(0x49, 0xFF, 0x44, 0x24, 0x18) // inc qword ptr [r12 + 24]
+	b.emitBytes(0x48, 0x83, 0xC0, 0x20)       // add rax, 32
+	b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x41, 0x5C, 0x5B, 0xC3)
+	b.defineLabel(".os_alloc_direct_global")
+	b.emitBytes(0x48, 0x89, 0xD9) // mov rcx, rbx
+	b.emitCallLabel("__joss_gc_alloc")
+	b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x41, 0x5C, 0x5B, 0xC3)
 
 	// __joss_os_exit(rcx = exitCode)
 	b.defineLabel("__joss_os_exit")
@@ -1203,7 +1291,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x40, 0x00) // cmp rcx, 0x400000
 	b.emitJlLabel(".truthy_true")
 	b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
-	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
 	b.emitJneLabel(".truthy_true")
 	b.emitBytes(0x4C, 0x8B, 0x11)                         // mov r10, [rcx]
 	b.emitBytes(0x4D, 0x89, 0xD3)                         // mov r11, r10
@@ -1220,7 +1308,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x40, 0x00) // cmp rcx, 0x400000
 	b.emitJlLabel(".truthy_true")
 	b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
-	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
 	b.emitJneLabel(".truthy_true")
 	b.defineLabel(".truthy_cstr")
 	b.emitBytes(0x80, 0x39, 0x00) // cmp byte ptr [rcx], 0
@@ -1248,7 +1336,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x01, 0x00) // cmp rcx, 0x10000
 		b.emitJlLabel(".not_null_true")
 		b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
-		b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+		b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
 		b.emitJneLabel(".not_null_true")
 		b.emitBytes(0x4C, 0x8B, 0x11) // mov r10, [rcx]
 		b.emitBytes(0x49, 0xBB)       // movabs r11, 0x8192A3B400000000
@@ -1358,7 +1446,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x01, 0x00) // cmp rcx, 0x10000
 	b.emitJlLabel(".unbox_done")
 	b.emitBytes(0x49, 0x89, 0xCB)                         // mov r11, rcx
-	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F)                   // shr r11, 47
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x30)                   // shr r11, 48
 	b.emitJneLabel(".unbox_done")                         // non-user-space pointer
 	b.emitBytes(0x4C, 0x8B, 0x11)                         // mov r10, [rcx]
 	b.emitBytes(0x4D, 0x89, 0xD3)                         // mov r11, r10
@@ -1376,7 +1464,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x01, 0x00) // cmp rcx, 0x10000
 	b.emitJlLabel("joss_print_i64")
 	b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
-	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
 	b.emitJneLabel("joss_print_i64")
 	b.emitBytes(0x4C, 0x8B, 0x11)                         // mov r10, [rcx]
 	b.emitBytes(0x4D, 0x89, 0xD3)                         // mov r11, r10
@@ -1627,7 +1715,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x01, 0x00) // cmp rcx, 0x10000
 		b.emitJlLabel("joss_unbox_value")
 		b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
-		b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+		b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
 		b.emitJneLabel("joss_unbox_value")
 		b.emitBytes(0x4C, 0x8B, 0x11) // mov r10, [rcx]
 		b.emitBytes(0x49, 0xBB)       // movabs r11, 0x8192A3B400000009
@@ -2279,7 +2367,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x01, 0x00) // cmp rcx, 0x10000
 	b.emitJlLabel(".intval_done")
 	b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
-	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
 	b.emitJneLabel(".intval_done")
 	b.emitBytes(0x4C, 0x8B, 0x11)                         // mov r10, [rcx]
 	b.emitBytes(0x4D, 0x89, 0xD3)                         // mov r11, r10
@@ -2302,7 +2390,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x01, 0x00) // cmp rcx, 0x10000
 	b.emitJlLabel(".intval_done")
 	b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
-	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
 	b.emitJneLabel(".intval_done")
 	b.defineLabel(".intval_not_boxed")
 	b.emitBytes(0x31, 0xC0)                         // xor eax, eax (acc = 0)
@@ -2404,7 +2492,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x40, 0x00) // cmp rcx, 0x400000
 	b.emitJlLabel(".is_str_done")
 	b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
-	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
 	b.emitJneLabel(".is_str_done")
 	b.emitBytes(0x4C, 0x8B, 0x11)                                           // mov r10, [rcx]
 	b.emitBytes(0x49, 0xBB, 0x21, 0x50, 0x41, 0x4D, 0x53, 0x53, 0x4F, 0x4A) // mov r11, 0x4A4F53534D415021
@@ -2429,7 +2517,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x40, 0x00) // cmp rcx, 0x400000
 	b.emitJlLabel(".is_int_true")
 	b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
-	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
 	b.emitJneLabel(".is_int_true")
 	b.emitBytes(0x4C, 0x8B, 0x11) // mov r10, [rcx]
 	b.emitBytes(0x49, 0xBB)       // movabs r11, 0x8192A3B400000001
@@ -2459,7 +2547,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x40, 0x00) // cmp rcx, 0x400000
 	b.emitJlLabel(".value_kind_int")
 	b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
-	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
 	b.emitJneLabel(".value_kind_int")
 	b.emitBytes(0x4C, 0x8B, 0x11)                         // mov r10, [rcx]
 	b.emitBytes(0x4D, 0x89, 0xD3)                         // mov r11, r10
@@ -2602,7 +2690,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 
 	// fn_microtime(rcx = asFloat) -> rax = float64 bits (seconds)
 	b.defineLabel("fn_microtime")
-	if b.target.OS == "linux" {
+	if b.target.OS == "linux" || b.target.OS == "android" {
 		// Linux x86-64: syscall 228 (sys_clock_gettime(CLOCK_MONOTONIC=1, rsp-16))
 		b.emitBytes(0x48, 0x83, 0xEC, 0x18)                                     // sub rsp, 24
 		b.emitBytes(0xBF, 0x01, 0x00, 0x00, 0x00)                               // mov edi, 1 (CLOCK_MONOTONIC)
@@ -3321,6 +3409,9 @@ type fnFrameLayout struct {
 func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 	fnLabel := "fn_" + fn.Name
 	b.defineLabel(fnLabel)
+	if fnLabel != fn.Name {
+		b.defineLabel(fn.Name)
+	}
 
 	// Compute stack frame layout:
 	// - Parameters 0..N-1 are stored in local slots [rbp - 8], [rbp - 16], ...
@@ -4663,7 +4754,10 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		}
 
 	case *ir.FreeBufferInst:
-		// Arena-backed buffer; explicit free is a safe no-op.
+		b.emitLoadValToRAX(layout, i.Buf)
+		b.emitBytes(0x48, 0x89, 0xC1) // mov rcx, rax
+		b.emitCallLabel("joss_buf_free")
+		b.invalidateRegCache()
 
 	case *ir.BufferLenInst:
 		b.emitLoadValToRAX(layout, i.Buf)
@@ -4768,46 +4862,728 @@ func (b *MachineCodeBuilder) registerDynamicImport(dll, symbol string) string {
 }
 
 func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
-	// joss_memory_arena_used_raw() -> rax = used bytes in active arena chunk
-	b.defineLabel("joss_memory_arena_used_raw")
-	b.emitMovRAXData(dataOffArenaEnd)
+	// joss_buf_free(rcx = buf) -> void (clears buffer header [dataPtr, len, cap])
+	b.defineLabel("joss_buf_free")
+	b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
+	b.emitJeLabel(".buf_free_ret")
+	b.emitBytes(0x48, 0xC7, 0x01, 0, 0, 0, 0)       // mov qword ptr [rcx], 0
+	b.emitBytes(0x48, 0xC7, 0x41, 0x08, 0, 0, 0, 0) // mov qword ptr [rcx+8], 0
+	b.emitBytes(0x48, 0xC7, 0x41, 0x10, 0, 0, 0, 0) // mov qword ptr [rcx+16], 0
+	b.defineLabel(".buf_free_ret")
+	b.emitBytes(0xC3)
+
+	// __joss_arena_sync_out() -> clobbers rax, rcx, rdx
+	b.defineLabel("__joss_arena_sync_out")
+	b.emitMovRAXData(dataOffActiveArena)
 	b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
-	zeroLbl := fmt.Sprintf("mem_arena_zero_%p", b)
-	b.emitJeLabel(zeroLbl)
-	b.emitMovRCXData(dataOffArenaCur)
-	b.emitBytes(0x48, 0x29, 0xC8) // sub rax, rcx (remaining)
-	b.emitBytes(0x48, 0xB9)       // mov rcx, 0x400000 (4 MiB chunk)
-	b.emitU64(4 * 1024 * 1024)
-	b.emitBytes(0x48, 0x29, 0xC1) // sub rcx, rax (used)
-	b.emitBytes(0x48, 0x89, 0xC8) // mov rax, rcx
-	b.emitBytes(0xC3)
-	b.defineLabel(zeroLbl)
-	b.emitBytes(0x31, 0xC0, 0xC3) // xor eax, eax; ret
-
-	// joss_memory_rss_raw() -> rax = 4MB base + arena used
-	b.defineLabel("joss_memory_rss_raw")
-	b.emitCallLabel("joss_memory_arena_used_raw")
-	b.emitBytes(0x48, 0x05) // add rax, 4*1024*1024
-	b.emitU32(4 * 1024 * 1024)
+	b.emitJneLabel(".sync_out_have_arena")
+	b.emitLeaRDXData(dataOffGlobalArena)
+	b.emitBytes(0x48, 0x89, 0xD0) // mov rax, rdx
+	b.defineLabel(".sync_out_have_arena")
+	b.emitBytes(0x48, 0x8B, 0x48, 0x08) // mov rcx, [rax + 8] (curChunk)
+	b.emitBytes(0x48, 0x85, 0xC9)       // test rcx, rcx
+	b.emitJeLabel(".sync_out_ret")
+	b.emitMovRAXData(dataOffArenaCur)
+	b.emitBytes(0x48, 0x89, 0x41, 0x10) // mov [rcx + 16], rax
+	b.defineLabel(".sync_out_ret")
 	b.emitBytes(0xC3)
 
-	// joss_memory_gc_stat_raw(idx) / joss_memory_gc_collect_raw() / joss_req_arena_pause() -> 0
-	b.defineLabel("joss_memory_gc_stat_raw")
-	b.defineLabel("joss_memory_gc_collect_raw")
+	// __joss_arena_switch_to(rcx = targetArena or 0 for global)
+	b.defineLabel("__joss_arena_switch_to")
+	b.emitBytes(0x41, 0x54)       // push r12
+	b.emitBytes(0x49, 0x89, 0xCC) // mov r12, rcx
+	b.emitCallLabel("__joss_arena_sync_out")
+	b.emitBytes(0x4D, 0x85, 0xE4) // test r12, r12
+	b.emitJneLabel(".switch_set_active")
+	b.emitBytes(0x31, 0xD2) // xor edx, edx
+	b.emitMovDataRDX(dataOffActiveArena)
+	b.emitLeaRDXData(dataOffGlobalArena)
+	b.emitBytes(0x49, 0x89, 0xD4) // mov r12, rdx
+	b.emitJmpLabel(".switch_load_chunk")
+	b.defineLabel(".switch_set_active")
+	b.emitBytes(0x4C, 0x89, 0xE2) // mov rdx, r12
+	b.emitMovDataRDX(dataOffActiveArena)
+	b.defineLabel(".switch_load_chunk")
+	b.emitBytes(0x49, 0x8B, 0x4C, 0x24, 0x08) // mov rcx, [r12 + 8] (curChunk)
+	b.emitBytes(0x48, 0x85, 0xC9)             // test rcx, rcx
+	b.emitJeLabel(".switch_empty")
+	b.emitBytes(0x48, 0x8B, 0x51, 0x10) // mov rdx, [rcx + 16] (curPtr)
+	b.emitMovDataRDX(dataOffArenaCur)
+	b.emitBytes(0x48, 0x8B, 0x51, 0x08) // mov rdx, [rcx + 8] (endPtr)
+	b.emitMovDataRDX(dataOffArenaEnd)
+	b.emitBytes(0x41, 0x5C, 0xC3) // pop r12; ret
+	b.defineLabel(".switch_empty")
+	b.emitBytes(0x31, 0xD2) // xor edx, edx
+	b.emitMovDataRDX(dataOffArenaCur)
+	b.emitMovDataRDX(dataOffArenaEnd)
+	b.emitBytes(0x41, 0x5C, 0xC3) // pop r12; ret
+
+	// joss_memory_arena_used_raw() -> rax = used bytes in active (or request) arena
+	b.defineLabel("joss_memory_arena_used_raw")
+	b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
+	b.emitCallLabel("__joss_arena_sync_out")
+	b.emitMovRAXData(dataOffActiveArena)
+	b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
+	b.emitJneLabel(".arena_used_have")
+	b.emitLeaRDXData(dataOffReqArena)
+	b.emitBytes(0x48, 0x89, 0xD0) // mov rax, rdx
+	b.defineLabel(".arena_used_have")
+	b.emitBytes(0x48, 0x89, 0xC2) // mov rdx, rax (arena)
+	b.emitBytes(0x31, 0xC0)       // xor eax, eax (total = 0)
+	b.emitBytes(0x48, 0x8B, 0x0A) // mov rcx, [rdx + 0] (headChunk)
+	b.defineLabel(".arena_used_loop")
+	b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
+	b.emitJeLabel(".arena_used_check_inline")
+	b.emitBytes(0x4C, 0x8B, 0x41, 0x10) // mov r8, [rcx + 16] (curPtr)
+	b.emitBytes(0x49, 0x29, 0xC8)       // sub r8, rcx
+	b.emitBytes(0x49, 0x83, 0xE8, 0x20) // sub r8, 32
+	b.emitBytes(0x49, 0x83, 0xF8, 0x00) // cmp r8, 0
+	b.emitJleLabel(".arena_used_next")
+	b.emitBytes(0x4C, 0x01, 0xC0) // add rax, r8
+	b.defineLabel(".arena_used_next")
+	b.emitBytes(0x48, 0x8B, 0x09) // mov rcx, [rcx + 0]
+	b.emitJmpLabel(".arena_used_loop")
+	b.defineLabel(".arena_used_check_inline")
+	b.emitBytes(0x48, 0x8B, 0x4A, 0x08) // mov rcx, [rdx + 8] (curChunk)
+	b.emitBytes(0x48, 0x85, 0xC9)       // test rcx, rcx
+	b.emitJeLabel(".arena_used_ret")
+	b.emitBytes(0x48, 0x83, 0x79, 0x18, 0x00) // cmp qword ptr [rcx + 24], 0 (inline?)
+	b.emitJneLabel(".arena_used_ret")
+	b.emitBytes(0x4C, 0x8B, 0x41, 0x10) // mov r8, [rcx + 16]
+	b.emitBytes(0x49, 0x29, 0xC8)       // sub r8, rcx
+	b.emitBytes(0x49, 0x83, 0xE8, 0x20) // sub r8, 32
+	b.emitBytes(0x49, 0x83, 0xF8, 0x00) // cmp r8, 0
+	b.emitJleLabel(".arena_used_ret")
+	b.emitBytes(0x4C, 0x01, 0xC0) // add rax, r8
+	b.defineLabel(".arena_used_ret")
+	b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0xC3)
+
+	// joss_req_arena_begin() -> 1
+	b.defineLabel("joss_req_arena_begin")
+	b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
+	b.emitLeaRDXData(dataOffReqArena)
+	b.emitBytes(0x48, 0x89, 0xD1) // mov rcx, rdx
+	b.emitCallLabel("__joss_arena_switch_to")
+	b.emitBytes(0xBA, 0x01, 0x00, 0x00, 0x00)
+	b.emitMovDataRDX(dataOffReqArenaActive)
+	b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x00)
+	b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0xC3)
+
+	// joss_req_arena_reset() -> 0 (frees extra chunks, zeroes kept chunk)
+	b.defineLabel("joss_req_arena_reset")
+	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55) // push rbx; push r12; push r13
+	b.emitBytes(0x48, 0x83, 0xEC, 0x20)       // sub rsp, 32
+	b.emitCallLabel("__joss_arena_sync_out")
+	b.emitLeaRDXData(dataOffReqArena)
+	b.emitBytes(0x49, 0x89, 0xD4)       // mov r12, rdx (reqArena)
+	b.emitBytes(0x45, 0x31, 0xED)       // xor r13d, r13d (kept = 0)
+	b.emitBytes(0x49, 0x8B, 0x1C, 0x24) // mov rbx, [r12 + 0] (headChunk)
+	b.defineLabel(".req_reset_loop")
+	b.emitBytes(0x48, 0x85, 0xDB) // test rbx, rbx
+	b.emitJeLabel(".req_reset_done")
+	b.emitBytes(0x48, 0x8B, 0x0B)             // mov rcx, [rbx + 0] (nxt)
+	b.emitBytes(0x48, 0x89, 0x4C, 0x24, 0x18) // mov [rsp+24], rcx
+	b.emitBytes(0x4D, 0x85, 0xED)             // test r13, r13
+	b.emitJneLabel(".req_reset_free")
+	b.emitBytes(0x48, 0x81, 0x7B, 0x18, 0x00, 0x00, 0x04, 0x00) // cmp qword ptr [rbx + 24], 0x40000
+	b.emitJneLabel(".req_reset_free")
+	b.emitBytes(0x49, 0x89, 0xDD) // mov r13, rbx (keep first 256K chunk)
+	b.emitJmpLabel(".req_reset_next")
+	b.defineLabel(".req_reset_free")
+	b.emitBytes(0x48, 0x89, 0xD9)       // mov rcx, rbx
+	b.emitBytes(0x48, 0x8B, 0x53, 0x18) // mov rdx, [rbx + 24]
+	b.emitCallLabel("__joss_os_free_pages")
+	b.defineLabel(".req_reset_next")
+	b.emitBytes(0x48, 0x8B, 0x5C, 0x24, 0x18) // mov rbx, [rsp+24]
+	b.emitJmpLabel(".req_reset_loop")
+	b.defineLabel(".req_reset_done")
+	b.emitBytes(0x4D, 0x85, 0xED) // test r13, r13
+	b.emitJeLabel(".req_reset_empty")
+	b.emitBytes(0x49, 0x8D, 0x4D, 0x20) // lea rcx, [r13 + 32]
+	b.emitBytes(0x49, 0x8B, 0x55, 0x10) // mov rdx, [r13 + 16] (curPtr)
+	b.defineLabel(".req_reset_zero_loop")
+	b.emitBytes(0x48, 0x39, 0xD1) // cmp rcx, rdx
+	b.emitJaeLabel(".req_reset_zero_done")
+	b.emitBytes(0x48, 0xC7, 0x01, 0, 0, 0, 0) // mov qword ptr [rcx], 0
+	b.emitBytes(0x48, 0x83, 0xC1, 0x08)       // add rcx, 8
+	b.emitJmpLabel(".req_reset_zero_loop")
+	b.defineLabel(".req_reset_zero_done")
+	b.emitBytes(0x49, 0xC7, 0x45, 0x00, 0, 0, 0, 0) // mov qword ptr [r13 + 0], 0
+	b.emitBytes(0x49, 0x8D, 0x45, 0x20)             // lea rax, [r13 + 32]
+	b.emitBytes(0x49, 0x89, 0x45, 0x10)             // mov [r13 + 16], rax
+	b.emitBytes(0x4D, 0x89, 0x2C, 0x24)             // mov [r12 + 0], r13
+	b.emitBytes(0x4D, 0x89, 0x6C, 0x24, 0x08)       // mov [r12 + 8], r13
+	b.emitBytes(0x49, 0xC7, 0x44, 0x24, 0x18, 1, 0, 0, 0)
+	b.emitMovRAXData(dataOffActiveArena)
+	b.emitBytes(0x4C, 0x39, 0xE0) // cmp rax, r12
+	b.emitJneLabel(".req_reset_ret")
+	b.emitBytes(0x49, 0x8D, 0x55, 0x20) // lea rdx, [r13 + 32]
+	b.emitMovDataRDX(dataOffArenaCur)
+	b.emitBytes(0x49, 0x8B, 0x55, 0x08) // mov rdx, [r13 + 8]
+	b.emitMovDataRDX(dataOffArenaEnd)
+	b.emitJmpLabel(".req_reset_ret")
+	b.defineLabel(".req_reset_empty")
+	b.emitBytes(0x49, 0xC7, 0x04, 0x24, 0, 0, 0, 0)
+	b.emitBytes(0x49, 0xC7, 0x44, 0x24, 0x08, 0, 0, 0, 0)
+	b.emitBytes(0x49, 0xC7, 0x44, 0x24, 0x18, 0, 0, 0, 0)
+	b.emitMovRAXData(dataOffActiveArena)
+	b.emitBytes(0x4C, 0x39, 0xE0) // cmp rax, r12
+	b.emitJneLabel(".req_reset_ret")
+	b.emitBytes(0x31, 0xD2)
+	b.emitMovDataRDX(dataOffArenaCur)
+	b.emitMovDataRDX(dataOffArenaEnd)
+	b.defineLabel(".req_reset_ret")
+	b.emitBytes(0x31, 0xC0)
+	b.emitBytes(0x48, 0x83, 0xC4, 0x20, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0xC3)
+
+	// joss_req_arena_release() -> 0 (frees all request chunks and switches back to global heap)
+	b.defineLabel("joss_req_arena_release")
+	b.emitBytes(0x53, 0x41, 0x54)       // push rbx; push r12
+	b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
+	b.emitLeaRDXData(dataOffReqArena)
+	b.emitBytes(0x49, 0x89, 0xD4) // mov r12, rdx
+	b.emitMovRAXData(dataOffActiveArena)
+	b.emitBytes(0x4C, 0x39, 0xE0) // cmp rax, r12
+	b.emitJneLabel(".req_rel_free_loop_init")
+	b.emitBytes(0x31, 0xC9) // xor ecx, ecx
+	b.emitCallLabel("__joss_arena_switch_to")
+	b.defineLabel(".req_rel_free_loop_init")
+	b.emitBytes(0x49, 0x8B, 0x1C, 0x24) // mov rbx, [r12 + 0]
+	b.defineLabel(".req_rel_loop")
+	b.emitBytes(0x48, 0x85, 0xDB)
+	b.emitJeLabel(".req_rel_done")
+	b.emitBytes(0x48, 0x8B, 0x0B)
+	b.emitBytes(0x48, 0x89, 0x4C, 0x24, 0x18)
+	b.emitBytes(0x48, 0x89, 0xD9)
+	b.emitBytes(0x48, 0x8B, 0x53, 0x18)
+	b.emitCallLabel("__joss_os_free_pages")
+	b.emitBytes(0x48, 0x8B, 0x5C, 0x24, 0x18)
+	b.emitJmpLabel(".req_rel_loop")
+	b.defineLabel(".req_rel_done")
+	b.emitBytes(0x49, 0xC7, 0x04, 0x24, 0, 0, 0, 0)
+	b.emitBytes(0x49, 0xC7, 0x44, 0x24, 0x08, 0, 0, 0, 0)
+	b.emitBytes(0x49, 0xC7, 0x44, 0x24, 0x18, 0, 0, 0, 0)
+	b.emitBytes(0x31, 0xD2)
+	b.emitMovDataRDX(dataOffReqArenaActive)
+	b.emitBytes(0x31, 0xC0)
+	b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x41, 0x5C, 0x5B, 0xC3)
+
+	// joss_req_arena_pause() -> bool (0 or 1)
 	b.defineLabel("joss_req_arena_pause")
-	b.defineLabel("joss_owned_scope_end")
-	b.defineLabel("joss_owned_scope_destroy")
+	b.emitMovRAXData(dataOffReqArenaActive)
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJeLabel(".req_pause_ret")
+	b.emitBytes(0x50, 0x48, 0x83, 0xEC, 0x20) // push rax; sub rsp, 32
+	b.emitBytes(0x31, 0xC9)                   // xor ecx, ecx
+	b.emitCallLabel("__joss_arena_switch_to")
+	b.emitBytes(0x31, 0xD2)
+	b.emitMovDataRDX(dataOffReqArenaActive)
+	b.emitBytes(0x48, 0x83, 0xC4, 0x20, 0x58) // add rsp, 32; pop rax
+	b.defineLabel(".req_pause_ret")
+	b.emitBytes(0xC3)
+
+	// joss_req_arena_resume(rcx/rdi = previous) -> void
 	b.defineLabel("joss_req_arena_resume")
+	if b.target.OS != "windows" {
+		b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi
+	}
+	b.emitBytes(0x48, 0x85, 0xC9)
+	b.emitJeLabel(".req_resume_ret")
+	b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
+	b.emitLeaRDXData(dataOffReqArena)
+	b.emitBytes(0x48, 0x89, 0xD1)
+	b.emitCallLabel("__joss_arena_switch_to")
+	b.emitBytes(0xBA, 0x01, 0x00, 0x00, 0x00)
+	b.emitMovDataRDX(dataOffReqArenaActive)
+	b.emitBytes(0x48, 0x83, 0xC4, 0x28)
+	b.defineLabel(".req_resume_ret")
 	b.emitBytes(0x31, 0xC0, 0xC3)
 
-	// joss_memory_trim_raw() / joss_owned_scope_begin() -> 1
-	b.defineLabel("joss_memory_trim_raw")
+	// joss_owned_scope_begin() -> rax = scope handle (4 KiB page)
 	b.defineLabel("joss_owned_scope_begin")
-	b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3)
+	b.emitBytes(0x53, 0x48, 0x83, 0xEC, 0x20) // push rbx; sub rsp, 32
+	b.emitBytes(0xB9, 0x00, 0x10, 0x00, 0x00) // mov ecx, 4096
+	b.emitCallLabel("__joss_os_alloc_pages")
+	b.emitBytes(0x48, 0x89, 0xC3)                   // mov rbx, rax (scope)
+	b.emitBytes(0x48, 0x8D, 0x93, 0x00, 0x10, 0, 0) // lea rdx, [rbx + 4096]
+	b.emitBytes(0x48, 0x89, 0x53, 0x38)             // mov [rbx + 56], rdx (endPtr)
+	b.emitBytes(0x48, 0x8D, 0x53, 0x50)             // lea rdx, [rbx + 80]
+	b.emitBytes(0x48, 0x89, 0x53, 0x40)             // mov [rbx + 64], rdx (curPtr)
+	b.emitBytes(0x48, 0x8D, 0x53, 0x30)             // lea rdx, [rbx + 48]
+	b.emitBytes(0x48, 0x89, 0x53, 0x08)             // mov [rbx + 8], rdx (curChunk)
+	b.emitMovRAXData(dataOffActiveArena)
+	b.emitBytes(0x48, 0x89, 0x43, 0x20) // mov [rbx + 32], rax (prevActiveArena)
+	b.emitMovRAXData(dataOffReqArenaActive)
+	b.emitBytes(0x48, 0x89, 0x43, 0x28) // mov [rbx + 40], rax (prevReqArenaActive)
+	b.emitBytes(0x48, 0x89, 0xD9)       // mov rcx, rbx
+	b.emitCallLabel("__joss_arena_switch_to")
+	b.emitBytes(0x31, 0xD2)
+	b.emitMovDataRDX(dataOffReqArenaActive)
+	b.emitBytes(0x48, 0x89, 0xD8) // mov rax, rbx
+	b.emitBytes(0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3)
 
-	// joss_memory_size_of_raw(val) -> 8
+	// joss_owned_scope_end(rcx/rdi = scope) -> void
+	b.defineLabel("joss_owned_scope_end")
+	if b.target.OS != "windows" {
+		b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi
+	}
+	b.emitBytes(0x48, 0x85, 0xC9)
+	b.emitJeLabel(".scope_end_ret")
+	b.emitBytes(0x53, 0x48, 0x83, 0xEC, 0x20) // push rbx; sub rsp, 32
+	b.emitBytes(0x48, 0x89, 0xCB)             // mov rbx, rcx
+	b.emitBytes(0x48, 0x8B, 0x4B, 0x20)       // mov rcx, [rbx + 32]
+	b.emitCallLabel("__joss_arena_switch_to")
+	b.emitBytes(0x48, 0x8B, 0x53, 0x28) // mov rdx, [rbx + 40]
+	b.emitMovDataRDX(dataOffReqArenaActive)
+	b.emitBytes(0x48, 0x83, 0xC4, 0x20, 0x5B)
+	b.defineLabel(".scope_end_ret")
+	b.emitBytes(0x31, 0xC0, 0xC3)
+
+	// joss_owned_scope_destroy(rcx/rdi = scope) -> void
+	b.defineLabel("joss_owned_scope_destroy")
+	if b.target.OS != "windows" {
+		b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi
+	}
+	b.emitBytes(0x48, 0x85, 0xC9)
+	b.emitJeLabel(".scope_destroy_ret")
+	b.emitBytes(0x53, 0x41, 0x54)       // push rbx; push r12
+	b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
+	b.emitBytes(0x49, 0x89, 0xCC)       // mov r12, rcx
+	b.emitMovRAXData(dataOffActiveArena)
+	b.emitBytes(0x4C, 0x39, 0xE0) // cmp rax, r12
+	b.emitJneLabel(".scope_destroy_free_chunks")
+	b.emitBytes(0x49, 0x8B, 0x4C, 0x24, 0x20) // mov rcx, [r12 + 32]
+	b.emitCallLabel("__joss_arena_switch_to")
+	b.emitBytes(0x49, 0x8B, 0x54, 0x24, 0x28) // mov rdx, [r12 + 40]
+	b.emitMovDataRDX(dataOffReqArenaActive)
+	b.defineLabel(".scope_destroy_free_chunks")
+	b.emitBytes(0x49, 0x8B, 0x1C, 0x24) // mov rbx, [r12 + 0]
+	b.defineLabel(".scope_destroy_loop")
+	b.emitBytes(0x48, 0x85, 0xDB)
+	b.emitJeLabel(".scope_destroy_self")
+	b.emitBytes(0x48, 0x8B, 0x0B)
+	b.emitBytes(0x48, 0x89, 0x4C, 0x24, 0x18)
+	b.emitBytes(0x48, 0x89, 0xD9)
+	b.emitBytes(0x48, 0x8B, 0x53, 0x18)
+	b.emitCallLabel("__joss_os_free_pages")
+	b.emitBytes(0x48, 0x8B, 0x5C, 0x24, 0x18)
+	b.emitJmpLabel(".scope_destroy_loop")
+	b.defineLabel(".scope_destroy_self")
+	b.emitBytes(0x4C, 0x89, 0xE1)             // mov rcx, r12
+	b.emitBytes(0xBA, 0x00, 0x10, 0x00, 0x00) // mov edx, 4096
+	b.emitCallLabel("__joss_os_free_pages")
+	b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x41, 0x5C, 0x5B)
+	b.defineLabel(".scope_destroy_ret")
+	b.emitBytes(0x31, 0xC0, 0xC3)
+
+	// __joss_gc_alloc(rcx = alignedSize) -> rax = zeroed payload ptr (with 24-byte GC header)
+	b.defineLabel("__joss_gc_alloc")
+	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55)             // push rbx; push r12; push r13
+	b.emitBytes(0x48, 0x83, 0xEC, 0x20)                   // sub rsp, 32
+	b.emitBytes(0x48, 0x89, 0xCB)                         // mov rbx, rcx (alignedSize)
+	b.emitBytes(0x48, 0x81, 0xFB, 0x00, 0x10, 0x00, 0x00) // cmp rbx, 4096
+	b.emitJgLabel(".gc_alloc_large")
+	// Scan freelist (up to 16 nodes) for block with payloadSize >= rbx
+	b.emitBytes(0x45, 0x31, 0xE4) // xor r12d, r12d (prev = 0)
+	b.emitMovRAXData(dataOffGCFreeList)
+	b.emitBytes(0xB9, 0x10, 0x00, 0x00, 0x00) // mov ecx, 16 (max steps)
+	b.defineLabel(".gc_free_scan")
+	b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
+	b.emitJeLabel(".gc_alloc_slab")
+	b.emitBytes(0x48, 0x39, 0x58, 0x08) // cmp [rax + 8], rbx
+	b.emitJaeLabel(".gc_free_reuse")
+	b.emitBytes(0x49, 0x89, 0xC4) // mov r12, rax
+	b.emitBytes(0x48, 0x8B, 0x00) // mov rax, [rax + 0]
+	b.emitBytes(0xFF, 0xC9)       // dec ecx
+	b.emitJneLabel(".gc_free_scan")
+	b.emitJmpLabel(".gc_alloc_slab")
+	b.defineLabel(".gc_free_reuse")
+	b.emitBytes(0x48, 0x8B, 0x10) // mov rdx, [rax + 0] (nxt)
+	b.emitBytes(0x4D, 0x85, 0xE4) // test r12, r12
+	b.emitJneLabel(".gc_free_unlink_prev")
+	b.emitMovDataRDX(dataOffGCFreeList)
+	b.emitJmpLabel(".gc_free_zero")
+	b.defineLabel(".gc_free_unlink_prev")
+	b.emitBytes(0x49, 0x89, 0x14, 0x24) // mov [r12 + 0], rdx
+	b.defineLabel(".gc_free_zero")
+	b.emitBytes(0x48, 0x8D, 0x48, 0x18) // lea rcx, [rax + 24]
+	b.emitBytes(0x48, 0x8B, 0x50, 0x08) // mov rdx, [rax + 8] (payloadSize)
+	b.emitBytes(0x48, 0x01, 0xCA)       // add rdx, rcx (end)
+	b.defineLabel(".gc_free_zero_loop")
+	b.emitBytes(0x48, 0x39, 0xD1)
+	b.emitJaeLabel(".gc_alloc_link")
+	b.emitBytes(0x48, 0xC7, 0x01, 0, 0, 0, 0)
+	b.emitBytes(0x48, 0x83, 0xC1, 0x08)
+	b.emitJmpLabel(".gc_free_zero_loop")
+
+	b.defineLabel(".gc_alloc_slab")
+	b.emitBytes(0x4C, 0x8D, 0x6B, 0x18) // lea r13, [rbx + 24] (total)
+	b.emitMovRAXData(dataOffGCSlabCur)
+	b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
+	b.emitJeLabel(".gc_slab_refill")
+	b.emitBytes(0x4A, 0x8D, 0x14, 0x28) // lea rdx, [rax + r13]
+	b.emitBytes(0x4C, 0x8B, 0x05)       // mov r8, [rip + dataOffGCSlabEnd]
+	patchGCSlabEnd := b.text.Len()
+	b.emitU32(0)
+	b.relocs = append(b.relocs, machineReloc{kind: relocData, patchOffset: patchGCSlabEnd, targetOff: dataOffGCSlabEnd})
+	b.emitBytes(0x4C, 0x39, 0xC2) // cmp rdx, r8
+	b.emitJaLabel(".gc_slab_refill")
+	b.emitMovDataRDX(dataOffGCSlabCur)
+	b.emitBytes(0x48, 0x89, 0x58, 0x08)             // mov [rax + 8], rbx
+	b.emitBytes(0x48, 0xC7, 0x40, 0x10, 0, 0, 0, 0) // mov qword ptr [rax + 16], 0
+	b.emitJmpLabel(".gc_alloc_link")
+
+	b.defineLabel(".gc_slab_refill")
+	b.emitBytes(0xB9, 0x00, 0x00, 0x04, 0x00) // mov ecx, 0x40000
+	b.emitCallLabel("__joss_os_alloc_pages")
+	b.emitBytes(0x4A, 0x8D, 0x14, 0x28) // lea rdx, [rax + r13]
+	b.emitMovDataRDX(dataOffGCSlabCur)
+	b.emitBytes(0x48, 0x8D, 0x90, 0x00, 0x00, 0x04, 0x00) // lea rdx, [rax + 0x40000]
+	b.emitMovDataRDX(dataOffGCSlabEnd)
+	b.emitBytes(0x48, 0x89, 0x58, 0x08)             // mov [rax + 8], rbx
+	b.emitBytes(0x48, 0xC7, 0x40, 0x10, 0, 0, 0, 0) // mov qword ptr [rax + 16], 0
+	b.emitJmpLabel(".gc_alloc_link")
+
+	b.defineLabel(".gc_alloc_large")
+	b.emitBytes(0x48, 0x8D, 0x8B, 0x17, 0x10, 0x00, 0x00) // lea rcx, [rbx + 24 + 4095]
+	b.emitBytes(0x48, 0x81, 0xE1, 0x00, 0xF0, 0xFF, 0xFF) // and rcx, -4096
+	b.emitBytes(0x48, 0x89, 0xCB)                         // mov rbx, rcx (totalAlloc)
+	b.emitCallLabel("__joss_os_alloc_pages")
+	b.emitBytes(0x48, 0x83, 0xEB, 0x18)             // sub rbx, 24 (payloadSize)
+	b.emitBytes(0x48, 0x89, 0x58, 0x08)             // mov [rax + 8], rbx
+	b.emitBytes(0x48, 0xC7, 0x40, 0x10, 2, 0, 0, 0) // mov qword ptr [rax + 16], 2 (dedicated OS pages)
+
+	b.defineLabel(".gc_alloc_link")
+	b.emitBytes(0x48, 0x89, 0xC2) // mov rdx, rax
+	b.emitMovRAXData(dataOffGCHead)
+	b.emitBytes(0x48, 0x89, 0x02) // mov [rdx + 0], rax
+	b.emitMovDataRDX(dataOffGCHead)
+	b.emitBytes(0x49, 0x89, 0xD4) // mov r12, rdx (hdr)
+	b.emitMovRAXData(dataOffGCObjectsLive)
+	b.emitBytes(0x48, 0xFF, 0xC0)
+	b.emitBytes(0x48, 0x89, 0xC2)
+	b.emitMovDataRDX(dataOffGCObjectsLive)
+	b.emitMovRAXData(dataOffGCBytesLive)
+	b.emitBytes(0x49, 0x03, 0x44, 0x24, 0x08) // add rax, [r12 + 8]
+	b.emitBytes(0x48, 0x89, 0xC2)
+	b.emitMovDataRDX(dataOffGCBytesLive)
+	b.emitMovRAXData(dataOffGCTotalAllocs)
+	b.emitBytes(0x48, 0xFF, 0xC0)
+	b.emitBytes(0x48, 0x89, 0xC2)
+	b.emitMovDataRDX(dataOffGCTotalAllocs)
+	b.emitBytes(0x49, 0x8D, 0x44, 0x24, 0x18) // lea rax, [r12 + 24]
+	b.emitBytes(0x48, 0x83, 0xC4, 0x20, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0xC3)
+
+	// __joss_gc_mark_ptr(rcx = candidate, rdx = depth)
+	b.defineLabel("__joss_gc_mark_ptr")
+	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x01, 0x00) // cmp rcx, 0x10000
+	b.emitJlLabel(".gc_mark_ret")
+	b.emitBytes(0x48, 0x89, 0xC8)       // mov rax, rcx
+	b.emitBytes(0x48, 0xC1, 0xE8, 0x30) // shr rax, 48
+	b.emitBytes(0x48, 0x85, 0xC0)       // test rax, rax
+	b.emitJneLabel(".gc_mark_ret")
+	b.emitMovRAXData(dataOffGCHead)
+	b.defineLabel(".gc_mark_find_loop")
+	b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
+	b.emitJeLabel(".gc_mark_ret")
+	b.emitBytes(0x4C, 0x8D, 0x40, 0x18) // lea r8, [rax + 24]
+	b.emitBytes(0x4C, 0x39, 0xC1)       // cmp rcx, r8
+	b.emitJbLabel(".gc_mark_find_next")
+	b.emitBytes(0x4D, 0x89, 0xC1)       // mov r9, r8
+	b.emitBytes(0x4C, 0x03, 0x48, 0x08) // add r9, [rax + 8]
+	b.emitBytes(0x4C, 0x39, 0xC9)       // cmp rcx, r9
+	b.emitJaeLabel(".gc_mark_find_next")
+	b.emitBytes(0x48, 0xF7, 0x40, 0x10, 1, 0, 0, 0) // test qword ptr [rax + 16], 1
+	b.emitJneLabel(".gc_mark_ret")
+	b.emitBytes(0x48, 0x83, 0x48, 0x10, 1) // or qword ptr [rax + 16], 1
+	b.emitBytes(0x48, 0x83, 0xFA, 24)      // cmp rdx, 24
+	b.emitJaeLabel(".gc_mark_ret")
+	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55) // push rbx; push r12; push r13
+	b.emitBytes(0x48, 0x83, 0xEC, 0x20)       // sub rsp, 32
+	b.emitBytes(0x4C, 0x89, 0xC3)             // mov rbx, r8 (cur)
+	b.emitBytes(0x4D, 0x89, 0xCC)             // mov r12, r9 (end)
+	b.emitBytes(0x4C, 0x8D, 0x6A, 0x01)       // lea r13, [rdx + 1]
+	b.defineLabel(".gc_mark_scan_children")
+	b.emitBytes(0x48, 0x8D, 0x43, 0x08) // lea rax, [rbx + 8]
+	b.emitBytes(0x4C, 0x39, 0xE0)       // cmp rax, r12
+	b.emitJaLabel(".gc_mark_scan_done")
+	b.emitBytes(0x48, 0x8B, 0x0B) // mov rcx, [rbx]
+	b.emitBytes(0x4C, 0x89, 0xEA) // mov rdx, r13
+	b.emitCallLabel("__joss_gc_mark_ptr")
+	b.emitBytes(0x48, 0x83, 0xC3, 0x08) // add rbx, 8
+	b.emitJmpLabel(".gc_mark_scan_children")
+	b.defineLabel(".gc_mark_scan_done")
+	b.emitBytes(0x48, 0x83, 0xC4, 0x20, 0x41, 0x5D, 0x41, 0x5C, 0x5B)
+	b.defineLabel(".gc_mark_ret")
+	b.emitBytes(0xC3)
+	b.defineLabel(".gc_mark_find_next")
+	b.emitBytes(0x48, 0x8B, 0x00) // mov rax, [rax + 0]
+	b.emitJmpLabel(".gc_mark_find_loop")
+
+	// joss_memory_gc_collect_raw() -> rax = freed object count
+	b.defineLabel("joss_memory_gc_collect_raw")
+	b.emitMovRAXData(dataOffGCCollecting)
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJeLabel(".gc_collect_go")
+	b.emitBytes(0x31, 0xC0, 0xC3)
+	b.defineLabel(".gc_collect_go")
+	b.emitBytes(0xBA, 0x01, 0x00, 0x00, 0x00)
+	b.emitMovDataRDX(dataOffGCCollecting)
+	b.emitBytes(0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57) // 8 pushes
+	b.emitBytes(0x48, 0x83, 0xEC, 0x28)                                                 // sub rsp, 40
+	// Scan stack [rsp .. dataOffStackBottom]
+	b.emitBytes(0x49, 0x89, 0xE4) // mov r12, rsp
+	b.emitMovRAXData(dataOffStackBottom)
+	b.emitBytes(0x49, 0x89, 0xC5) // mov r13, rax
+	b.defineLabel(".gc_scan_stack_loop")
+	b.emitBytes(0x4D, 0x39, 0xEC) // cmp r12, r13
+	b.emitJaeLabel(".gc_scan_globals")
+	b.emitBytes(0x49, 0x8B, 0x0C, 0x24) // mov rcx, [r12]
+	b.emitBytes(0x31, 0xD2)             // xor edx, edx
+	b.emitCallLabel("__joss_gc_mark_ptr")
+	b.emitBytes(0x49, 0x83, 0xC4, 0x08) // add r12, 8
+	b.emitJmpLabel(".gc_scan_stack_loop")
+	// Scan global data [nativeGlobalDataStart .. dataFixedSize]
+	b.defineLabel(".gc_scan_globals")
+	b.emitLeaRDXData(nativeGlobalDataStart)
+	b.emitBytes(0x49, 0x89, 0xD4) // mov r12, rdx
+	b.emitLeaRDXData(dataFixedSize)
+	b.emitBytes(0x49, 0x89, 0xD5) // mov r13, rdx
+	b.defineLabel(".gc_scan_global_loop")
+	b.emitBytes(0x4D, 0x39, 0xEC)
+	b.emitJaeLabel(".gc_scan_rt_roots")
+	b.emitBytes(0x49, 0x8B, 0x0C, 0x24)
+	b.emitBytes(0x31, 0xD2)
+	b.emitCallLabel("__joss_gc_mark_ptr")
+	b.emitBytes(0x49, 0x83, 0xC4, 0x08)
+	b.emitJmpLabel(".gc_scan_global_loop")
+	// Scan runtime roots [0x0710 .. 0x0728] (ClosureEnvs, ActiveSession, ActiveRequest)
+	b.defineLabel(".gc_scan_rt_roots")
+	b.emitLeaRDXData(dataOffClosureEnvs)
+	b.emitBytes(0x49, 0x89, 0xD4)
+	b.emitLeaRDXData(dataOffActiveRequest + 8)
+	b.emitBytes(0x49, 0x89, 0xD5)
+	b.defineLabel(".gc_scan_rt_loop")
+	b.emitBytes(0x4D, 0x39, 0xEC)
+	b.emitJaeLabel(".gc_sweep_start")
+	b.emitBytes(0x49, 0x8B, 0x0C, 0x24)
+	b.emitBytes(0x31, 0xD2)
+	b.emitCallLabel("__joss_gc_mark_ptr")
+	b.emitBytes(0x49, 0x83, 0xC4, 0x08)
+	b.emitJmpLabel(".gc_scan_rt_loop")
+
+	// Sweep phase: r12 = prev, rbx = cur, r13 = freedCount
+	b.defineLabel(".gc_sweep_start")
+	b.emitBytes(0x45, 0x31, 0xE4) // xor r12d, r12d
+	b.emitBytes(0x45, 0x31, 0xED) // xor r13d, r13d
+	b.emitMovRAXData(dataOffGCHead)
+	b.emitBytes(0x48, 0x89, 0xC3) // mov rbx, rax
+	b.defineLabel(".gc_sweep_loop")
+	b.emitBytes(0x48, 0x85, 0xDB)
+	b.emitJeLabel(".gc_sweep_done")
+	b.emitBytes(0x48, 0x8B, 0x0B)             // mov rcx, [rbx + 0] (nxt)
+	b.emitBytes(0x48, 0x89, 0x4C, 0x24, 0x18) // mov [rsp+24], rcx
+	b.emitBytes(0x48, 0xF7, 0x43, 0x10, 1, 0, 0, 0)
+	b.emitJeLabel(".gc_sweep_unmarked")
+	// Marked: clear bit 0, advance prev
+	b.emitBytes(0x48, 0x83, 0x63, 0x10, 0xFE) // and qword ptr [rbx + 16], -2
+	b.emitBytes(0x49, 0x89, 0xDC)             // mov r12, rbx
+	b.emitJmpLabel(".gc_sweep_next")
+	b.defineLabel(".gc_sweep_unmarked")
+	b.emitBytes(0x48, 0x89, 0xCA) // mov rdx, rcx (nxt)
+	b.emitBytes(0x4D, 0x85, 0xE4) // test r12, r12
+	b.emitJneLabel(".gc_sweep_unlink_prev")
+	b.emitMovDataRDX(dataOffGCHead)
+	b.emitJmpLabel(".gc_sweep_update_stats")
+	b.defineLabel(".gc_sweep_unlink_prev")
+	b.emitBytes(0x49, 0x89, 0x14, 0x24) // mov [r12 + 0], rdx
+	b.defineLabel(".gc_sweep_update_stats")
+	b.emitBytes(0x49, 0xFF, 0xC5) // inc r13 (freedCount++)
+	b.emitMovRAXData(dataOffGCObjectsLive)
+	b.emitBytes(0x48, 0xFF, 0xC8)
+	b.emitBytes(0x48, 0x89, 0xC2)
+	b.emitMovDataRDX(dataOffGCObjectsLive)
+	b.emitMovRAXData(dataOffGCBytesLive)
+	b.emitBytes(0x48, 0x2B, 0x43, 0x08) // sub rax, [rbx + 8]
+	b.emitBytes(0x48, 0x89, 0xC2)
+	b.emitMovDataRDX(dataOffGCBytesLive)
+	b.emitMovRAXData(dataOffGCTotalFreed)
+	b.emitBytes(0x48, 0x03, 0x43, 0x08) // add rax, [rbx + 8]
+	b.emitBytes(0x48, 0x89, 0xC2)
+	b.emitMovDataRDX(dataOffGCTotalFreed)
+	b.emitBytes(0x48, 0xF7, 0x43, 0x10, 2, 0, 0, 0) // dedicated OS pages?
+	b.emitJeLabel(".gc_sweep_to_freelist")
+	b.emitBytes(0x48, 0x89, 0xD9)       // mov rcx, rbx
+	b.emitBytes(0x48, 0x8B, 0x53, 0x08) // mov rdx, [rbx + 8]
+	b.emitBytes(0x48, 0x83, 0xC2, 0x18) // add rdx, 24
+	b.emitCallLabel("__joss_os_free_pages")
+	b.emitJmpLabel(".gc_sweep_next")
+	b.defineLabel(".gc_sweep_to_freelist")
+	b.emitMovRAXData(dataOffGCFreeList)
+	b.emitBytes(0x48, 0x89, 0x03) // mov [rbx + 0], rax
+	b.emitBytes(0x48, 0x89, 0xDA) // mov rdx, rbx
+	b.emitMovDataRDX(dataOffGCFreeList)
+	b.defineLabel(".gc_sweep_next")
+	b.emitBytes(0x48, 0x8B, 0x5C, 0x24, 0x18) // mov rbx, [rsp+24]
+	b.emitJmpLabel(".gc_sweep_loop")
+
+	b.defineLabel(".gc_sweep_done")
+	b.emitMovRAXData(dataOffGCCollections)
+	b.emitBytes(0x48, 0xFF, 0xC0)
+	b.emitBytes(0x48, 0x89, 0xC2)
+	b.emitMovDataRDX(dataOffGCCollections)
+	b.emitMovRAXData(dataOffGCBytesLive)
+	b.emitBytes(0x48, 0xD1, 0xE0)                   // shl rax, 1
+	b.emitBytes(0x48, 0x3D, 0x00, 0x00, 0x10, 0x00) // cmp rax, 1048576
+	b.emitJaeLabel(".gc_thresh_ok")
+	b.emitBytes(0xB8, 0x00, 0x00, 0x10, 0x00)
+	b.defineLabel(".gc_thresh_ok")
+	b.emitBytes(0x48, 0x89, 0xC2)
+	b.emitMovDataRDX(dataOffGCThreshold)
+	b.emitBytes(0x31, 0xD2)
+	b.emitMovDataRDX(dataOffGCCollecting)
+	b.emitBytes(0x4C, 0x89, 0xE8) // mov rax, r13 (freedCount)
+	b.emitBytes(0x48, 0x83, 0xC4, 0x28)
+	b.emitBytes(0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5F, 0x5E, 0x5D, 0x5B, 0xC3)
+
+	// joss_memory_gc_stat_raw(rcx/rdi = idx) -> rax
+	b.defineLabel("joss_memory_gc_stat_raw")
+	if b.target.OS != "windows" {
+		b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi
+	}
+	b.emitBytes(0x48, 0x83, 0xF9, 0x00)
+	b.emitJeLabel(".gc_stat_0")
+	b.emitBytes(0x48, 0x83, 0xF9, 0x01)
+	b.emitJeLabel(".gc_stat_1")
+	b.emitBytes(0x48, 0x83, 0xF9, 0x02)
+	b.emitJeLabel(".gc_stat_2")
+	b.emitBytes(0x48, 0x83, 0xF9, 0x03)
+	b.emitJeLabel(".gc_stat_3")
+	b.emitBytes(0x48, 0x83, 0xF9, 0x04)
+	b.emitJeLabel(".gc_stat_4")
+	b.emitBytes(0x48, 0x83, 0xF9, 0x05)
+	b.emitJeLabel(".gc_stat_5")
+	b.emitBytes(0x31, 0xC0, 0xC3)
+	b.defineLabel(".gc_stat_0")
+	b.emitMovRAXData(dataOffGCObjectsLive)
+	b.emitBytes(0xC3)
+	b.defineLabel(".gc_stat_1")
+	b.emitMovRAXData(dataOffGCBytesLive)
+	b.emitBytes(0xC3)
+	b.defineLabel(".gc_stat_2")
+	b.emitMovRAXData(dataOffGCTotalAllocs)
+	b.emitBytes(0xC3)
+	b.defineLabel(".gc_stat_3")
+	b.emitMovRAXData(dataOffGCTotalFreed)
+	b.emitBytes(0xC3)
+	b.defineLabel(".gc_stat_4")
+	b.emitMovRAXData(dataOffGCCollections)
+	b.emitBytes(0xC3)
+	b.defineLabel(".gc_stat_5")
+	b.emitMovRAXData(dataOffGCThreshold)
+	b.emitBytes(0xC3)
+
+	// joss_memory_rss_raw() -> rax = real process RSS in bytes
+	b.defineLabel("joss_memory_rss_raw")
+	if b.target.OS == "windows" {
+		b.emitBytes(0x48, 0x83, 0xEC, 0x68) // sub rsp, 104
+		b.emitMovRAXData(dataOffK32GetProcMem)
+		b.emitBytes(0x48, 0x85, 0xC0)
+		b.emitJeLabel(".rss_win_fallback")
+		b.emitBytes(0xC7, 0x44, 0x24, 0x20, 72, 0, 0, 0)      // mov dword ptr [rsp+32], 72
+		b.emitBytes(0x48, 0xC7, 0xC1, 0xFF, 0xFF, 0xFF, 0xFF) // mov rcx, -1
+		b.emitBytes(0x48, 0x8D, 0x54, 0x24, 0x20)             // lea rdx, [rsp+32]
+		b.emitBytes(0x41, 0xB8, 72, 0, 0, 0)                  // mov r8d, 72
+		b.emitBytes(0xFF, 0xD0)                               // call rax
+		b.emitBytes(0x85, 0xC0)
+		b.emitJeLabel(".rss_win_fallback")
+		b.emitBytes(0x48, 0x8B, 0x44, 0x24, 0x30) // mov rax, [rsp+32+16] (WorkingSetSize)
+		b.emitBytes(0x48, 0x83, 0xC4, 0x68, 0xC3)
+		b.defineLabel(".rss_win_fallback")
+		b.emitBytes(0x48, 0x83, 0xC4, 0x68)
+	} else if b.target.OS == "linux" || b.target.OS == "android" {
+		b.emitBytes(0x53, 0x56, 0x57)               // push rbx; push rsi; push rdi
+		b.emitBytes(0x48, 0x81, 0xEC, 136, 0, 0, 0) // sub rsp, 136
+		b.emitBytes(0xBF, 0x9C, 0xFF, 0xFF, 0xFF)   // mov edi, -100 (AT_FDCWD)
+		b.emitLeaRSIString("/proc/self/statm")
+		b.emitBytes(0x31, 0xD2)                   // xor edx, edx
+		b.emitBytes(0x45, 0x31, 0xD2)             // xor r10d, r10d
+		b.emitBytes(0xB8, 0x01, 0x01, 0x00, 0x00) // mov eax, 257 (SYS_openat)
+		b.emitBytes(0x0F, 0x05)
+		b.emitBytes(0x48, 0x83, 0xF8, 0x00)
+		b.emitJlLabel(".rss_linux_fallback")
+		b.emitBytes(0x48, 0x89, 0xC3)   // mov rbx, rax (fd)
+		b.emitBytes(0x48, 0x89, 0xDF)   // mov rdi, rbx
+		b.emitBytes(0x48, 0x89, 0xE6)   // mov rsi, rsp
+		b.emitBytes(0xBA, 127, 0, 0, 0) // mov edx, 127
+		b.emitBytes(0x31, 0xC0)         // xor eax, eax (SYS_read)
+		b.emitBytes(0x0F, 0x05)
+		b.emitBytes(0x48, 0x89, 0xC3)             // mov rbx, rax (bytesRead)
+		b.emitBytes(0xB8, 0x03, 0x00, 0x00, 0x00) // mov eax, 3 (SYS_close)
+		b.emitBytes(0x0F, 0x05)
+		b.emitBytes(0x48, 0x83, 0xFB, 0x00)
+		b.emitJleLabel(".rss_linux_fallback")
+		b.emitBytes(0xC6, 0x04, 0x1C, 0x00) // mov byte ptr [rsp+rbx], 0
+		b.emitBytes(0x48, 0x89, 0xE6)       // mov rsi, rsp
+		// Skip first field (size)
+		b.defineLabel(".rss_skip_f1")
+		b.emitBytes(0x0F, 0xB6, 0x06)
+		b.emitBytes(0x3C, 0x20)
+		b.emitJleLabel(".rss_skip_ws")
+		b.emitBytes(0x48, 0xFF, 0xC6)
+		b.emitJmpLabel(".rss_skip_f1")
+		b.defineLabel(".rss_skip_ws")
+		b.emitBytes(0x0F, 0xB6, 0x06)
+		b.emitBytes(0x84, 0xC0)
+		b.emitJeLabel(".rss_linux_fallback")
+		b.emitBytes(0x3C, 0x20)
+		b.emitJaLabel(".rss_parse_f2")
+		b.emitBytes(0x48, 0xFF, 0xC6)
+		b.emitJmpLabel(".rss_skip_ws")
+		b.defineLabel(".rss_parse_f2")
+		b.emitBytes(0x31, 0xC0) // xor eax, eax
+		b.defineLabel(".rss_f2_loop")
+		b.emitBytes(0x0F, 0xB6, 0x16)
+		b.emitBytes(0x80, 0xEA, 0x30)
+		b.emitBytes(0x80, 0xFA, 0x09)
+		b.emitJaLabel(".rss_f2_done")
+		b.emitBytes(0x48, 0x6B, 0xC0, 10)
+		b.emitBytes(0x48, 0x01, 0xD0)
+		b.emitBytes(0x48, 0xFF, 0xC6)
+		b.emitJmpLabel(".rss_f2_loop")
+		b.defineLabel(".rss_f2_done")
+		b.emitBytes(0x48, 0xC1, 0xE0, 12) // shl rax, 12 (pages * 4096)
+		b.emitBytes(0x48, 0x81, 0xC4, 136, 0, 0, 0)
+		b.emitBytes(0x5F, 0x5E, 0x5B, 0xC3)
+		b.defineLabel(".rss_linux_fallback")
+		b.emitBytes(0x48, 0x81, 0xC4, 136, 0, 0, 0)
+		b.emitBytes(0x5F, 0x5E, 0x5B)
+	}
+	b.emitBytes(0x48, 0x83, 0xEC, 0x28)
+	b.emitCallLabel("joss_memory_arena_used_raw")
+	b.emitBytes(0x48, 0x03, 0x05)
+	patchGCBytes := b.text.Len()
+	b.emitU32(0)
+	b.relocs = append(b.relocs, machineReloc{kind: relocData, patchOffset: patchGCBytes, targetOff: dataOffGCBytesLive})
+	b.emitBytes(0x48, 0x05)
+	b.emitU32(4 * 1024 * 1024)
+	b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0xC3)
+
+	// joss_memory_trim_raw() -> 1 (runs GC sweep)
+	b.defineLabel("joss_memory_trim_raw")
+	b.emitBytes(0x48, 0x83, 0xEC, 0x28)
+	b.emitCallLabel("joss_memory_gc_collect_raw")
+	b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x00)
+	b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0xC3)
+
+	// joss_memory_size_of_raw(val) -> 64 if pointer, 8 if scalar
 	b.defineLabel("joss_memory_size_of_raw")
-	b.emitBytes(0xB8, 0x08, 0x00, 0x00, 0x00, 0xC3)
+	b.emitBytes(0x48, 0x85, 0xC9)                         // test rcx, rcx
+	b.emitBytes(0x74, 0x0C)                               // jz +12
+	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x01, 0x00) // cmp rcx, 65536
+	b.emitBytes(0x72, 0x05)                               // jb +5
+	b.emitBytes(0xB8, 0x40, 0x00, 0x00, 0x00, 0xC3)       // mov eax, 64; ret
+	b.emitBytes(0xB8, 0x08, 0x00, 0x00, 0x00, 0xC3)       // mov eax, 8; ret
 
 	// joss_csprng_bytes(output, length) -> 0 on success
 	b.defineLabel("joss_csprng_bytes")
@@ -4827,6 +5603,16 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		// sys_getrandom(rdi = buf, rsi = buflen, rdx = flags=0) = 318
 		b.emitBytes(0x31, 0xD2)                               // xor edx, edx
 		b.emitBytes(0xB8, 0x3E, 0x01, 0x00, 0x00, 0x0F, 0x05) // mov eax, 318; syscall
+		b.emitBytes(0x31, 0xC0, 0xC3)
+	} else if b.target.OS == "darwin" {
+		// Darwin: arc4random_buf(rdi = buf, rsi = buflen) from libSystem
+		b.emitBytes(0x48, 0x83, 0xEC, 0x08) // sub rsp, 8 (align stack to 16)
+		key := b.registerDynamicImport("/usr/lib/libSystem.B.dylib", "arc4random_buf")
+		b.emitBytes(0xFF, 0x15)
+		patchOff := b.text.Len()
+		b.emitU32(0)
+		b.relocs = append(b.relocs, machineReloc{kind: relocDynamicIAT, patchOffset: patchOff, dynamicIATKey: key})
+		b.emitBytes(0x48, 0x83, 0xC4, 0x08) // add rsp, 8
 		b.emitBytes(0x31, 0xC0, 0xC3)
 	} else {
 		b.emitBytes(0x31, 0xC0, 0xC3)
@@ -5011,35 +5797,88 @@ func (b *MachineCodeBuilder) emitExternCall(layout *fnFrameLayout, i *ir.ExternC
 		b.emitBytes(0x48, 0x81, 0xC4) // add rsp, imm32
 		b.emitU32(allocBytes)
 	} else {
-		// System V AMD64 ABI (Linux/macOS): RDI, RSI, RDX, RCX, R8, R9
-		if len(i.Args) >= 6 {
-			b.emitLoadValToRAX(layout, i.Args[5])
-			b.emitBytes(0x49, 0x89, 0xC1) // mov r9, rax
+		// System V AMD64 classifies integer/pointer and floating-point
+		// arguments independently. Overflow from either register bank is placed
+		// on the stack in source order; RSP remains 16-byte aligned at call.
+		type sysVArgLocation struct {
+			value      ir.Value
+			register   int
+			stackIndex int
+			isFloat    bool
 		}
-		if len(i.Args) >= 5 {
-			b.emitLoadValToR8(layout, i.Args[4])
+		locations := make([]sysVArgLocation, 0, len(i.Args))
+		integerRegister, floatRegister, stackCount := 0, 0, 0
+		for _, arg := range i.Args {
+			isFloat := arg.Type().Kind == ir.TypeKindF64 || arg.Type().Kind == ir.TypeKindDecimal
+			location := sysVArgLocation{value: arg, register: -1, stackIndex: -1, isFloat: isFloat}
+			if isFloat && floatRegister < 8 {
+				location.register = floatRegister
+				floatRegister++
+			} else if !isFloat && integerRegister < 6 {
+				location.register = integerRegister
+				integerRegister++
+			} else {
+				location.stackIndex = stackCount
+				stackCount++
+			}
+			locations = append(locations, location)
 		}
-		if len(i.Args) >= 4 {
-			b.emitLoadValToRCX(layout, i.Args[3])
+
+		stackBytes := uint32(stackCount * 8)
+		if stackBytes%16 != 0 {
+			stackBytes += 8
 		}
-		if len(i.Args) >= 3 {
-			b.emitLoadValToRDX(layout, i.Args[2])
+		if stackBytes > 0 {
+			b.emitBytes(0x48, 0x81, 0xEC) // sub rsp, imm32
+			b.emitU32(stackBytes)
+			for _, location := range locations {
+				if location.stackIndex < 0 {
+					continue
+				}
+				b.emitLoadValToRAX(layout, location.value)
+				b.emitBytes(0x48, 0x89, 0x84, 0x24) // mov [rsp + disp32], rax
+				b.emitU32(uint32(location.stackIndex * 8))
+			}
 		}
-		if len(i.Args) >= 2 {
-			b.emitLoadValToRAX(layout, i.Args[1])
-			b.emitBytes(0x48, 0x89, 0xC6) // mov rsi, rax
+		for _, location := range locations {
+			if location.register < 0 {
+				continue
+			}
+			b.emitLoadValToRAX(layout, location.value)
+			if location.isFloat {
+				// movq xmmN, rax
+				b.emitBytes(0x66, 0x48, 0x0F, 0x6E, byte(0xC0+location.register*8))
+				continue
+			}
+			switch location.register {
+			case 0:
+				b.emitBytes(0x48, 0x89, 0xC7) // rdi
+			case 1:
+				b.emitBytes(0x48, 0x89, 0xC6) // rsi
+			case 2:
+				b.emitBytes(0x48, 0x89, 0xC2) // rdx
+			case 3:
+				b.emitBytes(0x48, 0x89, 0xC1) // rcx
+			case 4:
+				b.emitBytes(0x49, 0x89, 0xC0) // r8
+			case 5:
+				b.emitBytes(0x49, 0x89, 0xC1) // r9
+			}
 		}
-		if len(i.Args) >= 1 {
-			b.emitLoadValToRAX(layout, i.Args[0])
-			b.emitBytes(0x48, 0x89, 0xC7) // mov rdi, rax
-		}
-		b.emitBytes(0x31, 0xC0) // xor eax, eax (0 XMM varargs)
+		// SysV variadic calls communicate the number of vector registers in AL;
+		// setting it is harmless for fixed-signature callees.
+		b.emitBytes(0xB8)
+		b.emitU32(uint32(floatRegister))
 		if _, ok := b.labels[i.Symbol]; ok {
 			b.emitCallLabel(i.Symbol)
-		} else if b.target.OS == "linux" && i.Symbol != "" {
+		} else if (b.target.OS == "linux" || b.target.OS == "android") && i.Symbol != "" {
 			lib := i.LibraryPath
 			if lib == "" || lib == "c" || lib == "libc" {
-				lib = "libc.so.6"
+				if b.target.OS == "android" {
+					lib = "libc.so"
+				} else {
+					lib = "libc.so.6"
+				}
 			}
 			b.registerDynamicImport(lib, i.Symbol)
 			b.emitBytes(0xFF, 0x15) // call qword ptr [rip + disp32]
@@ -5055,7 +5894,17 @@ func (b *MachineCodeBuilder) emitExternCall(layout *fnFrameLayout, i *ir.ExternC
 			if lib == "" || lib == "c" || lib == "libc" {
 				lib = "/usr/lib/libSystem.B.dylib"
 			}
-			b.registerDynamicImport(lib, i.Symbol)
+			key := b.registerDynamicImport(lib, i.Symbol)
+			b.emitBytes(0xFF, 0x15) // call qword ptr [rip + dyld-bound pointer]
+			patchOff := b.text.Len()
+			b.emitU32(0)
+			b.relocs = append(b.relocs, machineReloc{
+				kind: relocDynamicIAT, patchOffset: patchOff, dynamicIATKey: key,
+			})
+		}
+		if stackBytes > 0 {
+			b.emitBytes(0x48, 0x81, 0xC4) // add rsp, imm32
+			b.emitU32(stackBytes)
 		}
 	}
 
@@ -5706,11 +6555,11 @@ func (b *MachineCodeBuilder) emitToStringStub() {
 	b.defineLabel("joss_to_string")
 	b.defineLabel("fn_to_string")
 	b.defineLabel("fn_strval")
-	// Unbox or return string pointer only if 0x400000 <= rcx < (1 << 47)
+	// Unbox or return string pointer only if 0x400000 <= rcx < (1 << 48)
 	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x40, 0x00) // cmp rcx, 0x400000
 	b.emitJlLabel(".tostr_not_ptr")
 	b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
-	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
 	b.emitJneLabel(".tostr_not_ptr")    // negative / non-canonical / float-bit value -> int conversion fallback
 	// Check JossBoxedValue magic header (0x8192A3B4 << 32)
 	b.emitBytes(0x4C, 0x8B, 0x11)                         // mov r10, [rcx]
@@ -5755,7 +6604,7 @@ func (b *MachineCodeBuilder) emitToStringStub() {
 	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x40, 0x00) // cmp rcx, 0x400000
 	b.emitJlLabel(".tostr_not_ptr")
 	b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
-	b.emitBytes(0x49, 0xC1, 0xEB, 0x2F) // shr r11, 47
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
 	b.emitJneLabel(".tostr_not_ptr")
 	b.emitBytes(0x4C, 0x8B, 0x11)                         // mov r10, [rcx]
 	b.emitBytes(0x4D, 0x89, 0xD3)                         // mov r11, r10

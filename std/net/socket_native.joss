@@ -1,196 +1,83 @@
-// Pure-Joss native socket primitives migrated from historical ASM (WS2_32.dll).
-public class JossNativeSocket {
-    public static func startup(): int {
-        int $wsaBuf = JossWin32::allocZeroed(512)
-        ($wsaBuf == 0) ? {
-            return - 1
-        }
-        defer JossWin32::free($wsaBuf)
-        int $res = - 1
-        unsafe {
-            // MAKEWORD(2, 2) = 0x0202 = 514
-            $res = WSAStartup(514, $wsaBuf)
-        }
-        return $res
-    }
-
-    public static func createTcpSocket() : int {
-        int $res = - 1
-        unsafe {
-            // AF_INET=2, SOCK_STREAM=1, IPPROTO_TCP=6
-            $res = socket(2, 1, 6)
-        }
-        return $res
-    }
-
-    public static func closeSocket(int $fd): int {
-        int $res = 0
-        unsafe {
-            $res = closesocket($fd)
-        }
-        return $res
-    }
+// Canonical cross-platform TCP policy in pure Joss.
+//
+// The ISA backends own only the physical Socket primitives (resolver, connect,
+// send, receive, close). Buffer conversion, retry loops and protocol framing
+// remain here so Windows, Linux, macOS and Android share one implementation.
+public func __joss_tcp_connect(string $host, int $port, int $timeoutMs = 3000): mixed {
+    // The timeout is retained in the stable stdlib contract. Platform adapters
+    // will apply it through socket options once non-blocking connect is exposed.
+    return Socket::tcp($host, strval($port))
 }
 
-extern "C" library "ws2_32.dll" {
-public func connect(int $fd, int $addrPtr, int $addrLen): int
-public func inet_addr(string $ip): int
-}
-
-public class JossTcpTable {
-    public static bool $wsaReady = false
-}
-
-public func __joss_tcp_connect(string $host, int $port, int $timeoutMs = 3000): int {
-    (!JossTcpTable::$wsaReady) ? {
-        JossNativeSocket::startup()
-        JossTcpTable::$wsaReady = true
-    }
-    int $fd = JossNativeSocket::createTcpSocket()
-    ($fd < 0) ? {
+public func __joss_tcp_write(mixed $socket, string $data): int {
+    ($socket == null) ? {
         return - 1
     }
-    int $ipAddr = 0
-    unsafe {
-        $ipAddr = inet_addr($host)
+    int $total = 0
+    int $length = strlen($data)
+    while ($total < $length) {
+        string $remaining = ($total == 0) ? $data : substr($data, $total)
+        int $written = intval($socket->send($remaining))
+        ($written <= 0) ? {
+            return($total > 0) ? $total : - 1
+        }
+        $total = $total + $written
     }
-    // sockaddr_in (16 bytes): [0..1]=AF_INET(2), [2..3]=htons(port), [4..7]=sin_addr
-    int $sa = JossOS::allocRaw(24)
-    __joss_mem_write_word($sa, 0)
-    __joss_mem_write_word($sa + 8, 0)
-    int $portBE = __joss_bit_or((__joss_bit_and($port, 255) << 8), __joss_bit_and($port >> 8, 255))
-    int $word0 = __joss_bit_or(2, __joss_bit_or($portBE << 16, ($ipAddr << 32)))
-    __joss_mem_write_word($sa, $word0)
-    int $rc = - 1
-    unsafe {
-        $rc = connect($fd, $sa, 16)
-    }
-    JossOS::freeRaw($sa)
-    ($rc != 0) ? {
-        JossNativeSocket::closeSocket($fd)
-        return - 1
-    }
-    return $fd
+    return $total
 }
 
-public func __joss_tcp_write(int $fd, string $data) : int {
-    ($fd < 0) ? {
-        return - 1
-    }
-    int $n = strlen($data)
-    ($n == 0) ? {
-        return 0
-    }
-    int $buf = JossOS::allocRaw($n + 16)
-    int $i = 0
-    while ($i < $n) {
-        __joss_mem_write_word($buf + $i, __joss_string_byte_at($data, $i))
-        $i = $i + 1
-    }
-    int $sent = 0
-    while ($sent < $n) {
-        int $rc = - 1
-        unsafe {
-            $rc = send($fd, $buf + $sent, $n - $sent, 0)
-        }
-        ($rc <= 0) ? {
-            break
-        }
-        $sent = $sent + $rc
-    }
-    JossOS::freeRaw($buf)
-    return $sent
-}
-
-public func __joss_tcp_read_bytes(int $fd, int $n) : string {
-    ($fd < 0 || $n <= 0) ? {
+public func __joss_tcp_read_bytes(mixed $socket, int $n) : string {
+    ($socket == null || $n <= 0) ? {
         return ""
     }
-    int $buf = JossOS::allocRaw($n + 16)
-    int $rc = - 1
-    unsafe {
-        $rc = recv($fd, $buf, $n, 0)
-    }
-    ($rc <= 0) ? {
-        JossOS::freeRaw($buf)
-        return ""
-    }
-    string $out = ""
-    int $i = 0
-    while ($i < $rc) {
-        int $b = __joss_bit_and(__joss_mem_read_word($buf + $i), 255)
-        $out = $out . chr($b)
-        $i = $i + 1
-    }
-    JossOS::freeRaw($buf)
-    return $out
+    return strval($socket->receive($n))
 }
 
-public func __joss_tcp_read_line(int $fd) : string {
-    return __joss_tcp_read_bytes($fd, 4096)
+public func __joss_tcp_read_line(mixed $socket) : string {
+    return __joss_tcp_read_bytes($socket, 4096)
 }
 
-public func __joss_tcp_read(int $fd, int $n = 4096) : string {
-    return __joss_tcp_read_bytes($fd, $n)
+public func __joss_tcp_read(mixed $socket, int $n = 4096) : string {
+    return __joss_tcp_read_bytes($socket, $n)
 }
 
-public func __joss_tcp_close(int $fd) : void {
-    ($fd >= 0) ? {
-        JossNativeSocket::closeSocket($fd)
+public func __joss_tcp_close(mixed $socket): void {
+    ($socket != null) ? {
+        $socket->close()
     }
 }
 
-public func __joss_tcp_write_byte_array(int $fd, array<int> $bytes) : int {
-    ($fd < 0) ? {
+public func __joss_tcp_write_byte_array(mixed $socket, array<int> $bytes) : int {
+    ($socket == null) ? {
         return - 1
     }
-    int $n = count($bytes)
-    ($n == 0) ? {
-        return 0
-    }
-    int $buf = JossOS::allocRaw($n + 16)
+    string $wire = ""
     int $i = 0
-    while ($i < $n) {
-        __joss_mem_write_word($buf + $i, __joss_bit_and(intval($bytes [$i]), 255))
+    int $length = count($bytes)
+    while ($i < $length) {
+        $wire = $wire . chr(__joss_bit_and(intval($bytes [$i]), 255))
         $i = $i + 1
     }
-    int $sent = 0
-    while ($sent < $n) {
-        int $rc = - 1
-        unsafe {
-            $rc = send($fd, $buf + $sent, $n - $sent, 0)
-        }
-        ($rc <= 0) ? {
-            break
-        }
-        $sent = $sent + $rc
-    }
-    JossOS::freeRaw($buf)
-    return $sent
+    return __joss_tcp_write($socket, $wire)
 }
 
-public func __joss_tcp_read_byte_array(int $fd, int $n) : array<int> {
+public func __joss_tcp_read_byte_array(mixed $socket, int $n) : array<int> {
     array<int> $out = []
-    ($fd < 0 || $n <= 0) ? {
+    ($socket == null || $n <= 0) ? {
         return $out
     }
-    int $buf = JossOS::allocRaw($n + 16)
-    int $got = 0
-    while ($got < $n) {
-        int $rc = - 1
-        unsafe {
-            $rc = recv($fd, $buf + $got, $n - $got, 0)
-        }
-        ($rc <= 0) ? {
+    string $wire = ""
+    while (strlen($wire) < $n) {
+        string $chunk = __joss_tcp_read_bytes($socket, $n - strlen($wire))
+        (strlen($chunk) == 0) ? {
             break
         }
-        $got = $got + $rc
+        $wire = $wire . $chunk
     }
     int $i = 0
-    while ($i < $got) {
-        $out [] = __joss_bit_and(__joss_mem_read_word($buf + $i), 255)
+    while ($i < strlen($wire)) {
+        $out [] = __joss_string_byte_at($wire, $i)
         $i = $i + 1
     }
-    JossOS::freeRaw($buf)
     return $out
 }

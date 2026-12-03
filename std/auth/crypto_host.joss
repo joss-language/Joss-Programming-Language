@@ -615,7 +615,7 @@ private func __joss_csprng_read(int $length) : array<int> {
         return $out
     }
     defer JossOS::freeRaw($buf)
-    (joss_csprng_bytes($buf, $length) == 0) ? {
+    (joss_csprng_bytes($buf, $length) != 0) ? {
         return $out
     }
     int $scratch = JossOS::allocRaw(8)
@@ -636,6 +636,33 @@ private func __joss_csprng_read(int $length) : array<int> {
 public func __joss_builtin_sha256(mixed $value) : string {
     array<int> $msg = __joss_str_to_bytes($value)
     return __joss_bytes_to_hex(__joss_sha256_bytes($msg))
+}
+
+public func __joss_builtin_sha256_base64(mixed $value) : string {
+    array<int> $msg = __joss_str_to_bytes(strval($value))
+    array<int> $digest = __joss_sha256_bytes($msg)
+    const string $b64Chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    array<string> $parts = []
+    int $i = 0
+    while ($i < 30) {
+        int $b0 = $digest [$i]
+        int $b1 = $digest [$i + 1]
+        int $b2 = $digest [$i + 2]
+        int $n = __joss_bit_or(__joss_bit_or($b0 << 16, $b1 << 8), $b2)
+        $parts [] = substr($b64Chars, __joss_bit_and($n >> 18, 63), 1)
+        $parts [] = substr($b64Chars, __joss_bit_and($n >> 12, 63), 1)
+        $parts [] = substr($b64Chars, __joss_bit_and($n >> 6, 63), 1)
+        $parts [] = substr($b64Chars, __joss_bit_and($n, 63), 1)
+        $i = $i + 3
+    }
+    int $rb0 = $digest [30]
+    int $rb1 = $digest [31]
+    int $rn = __joss_bit_or($rb0 << 16, $rb1 << 8)
+    $parts [] = substr($b64Chars, __joss_bit_and($rn >> 18, 63), 1)
+    $parts [] = substr($b64Chars, __joss_bit_and($rn >> 12, 63), 1)
+    $parts [] = substr($b64Chars, __joss_bit_and($rn >> 6, 63), 1)
+    $parts [] = "="
+    return implode("", $parts)
 }
 
 public func __joss_builtin_password_hash(mixed $password) : string {

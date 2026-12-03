@@ -157,6 +157,7 @@ var migratedNativeMethods = map[string][]NativeMethodDefinition{
 	},
 	"Socket": {
 		withNativeEffects(nativeMethodWithArity("tcp", "Socket", nativeParam("host", "string"), nativeParam("port", "string")), "network", "io", "blocking"),
+		withNativeEffects(nativeMethodWithArity("tls", "Socket", nativeParam("host", "string"), nativeParam("port", "string")), "network", "io", "blocking"),
 		withNativeEffects(nativeMethodWithArity("connect", "Socket", nativeParam("host", "string"), nativeParam("port", "string")), "network", "io", "blocking"),
 		withNativeEffects(nativeMethodWithArity("listen", "Socket", nativeParam("host", "string"), nativeParam("port", "string")), "network", "io", "blocking"),
 		withNativeEffects(nativeMethodWithArity("accept", "Socket"), "network", "io", "blocking"),
