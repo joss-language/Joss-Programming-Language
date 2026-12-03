@@ -731,6 +731,7 @@ Implementación: [executeSmtpClientMethod](../pkg/core/smtp_native.go#L12).
 | `receive` | `string` |
 | `send` | `int` |
 | `tcp` | `Socket` |
+| `tls` | `Socket` |
 
 ## Stack
 
@@ -1083,4 +1084,4 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `values`
 - `view`
 
-Total: 55 clases, 557 métodos y 177 built-ins.
+Total: 55 clases, 558 métodos y 177 built-ins.

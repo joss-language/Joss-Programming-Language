@@ -805,7 +805,8 @@
       "port",
       "receive",
       "send",
-      "tcp"
+      "tcp",
+      "tls"
     ],
     "Stack": [
       "peek",

@@ -56,15 +56,22 @@ The native path centralizes lowering and verification in `ir.LowerAndVerify`.
 input and preserve whether an error occurred during lowering or verification.
 JIT and AOT share x86_64 instruction emission; they differ only in publishing
 code to memory or an executable container. The in-memory JIT also has an ARM64
-Unix path with relocations and RX code pages separated from RW data pages. On
-Windows ARM64, the invoker currently accepts only pure IR: arithmetic, control
-flow, and direct calls to Joss functions. Unsupported calls, exceptions, heap
-operations, host services, and runtime primitives fail with
-`JOSS-NATIVE-001` until their Windows ABI is emitted.
+Unix path with relocations and RX code pages separated from RW data pages.
+Windows ARM64 has `emit-only` AOT support for memory, console output, files,
+and process termination through Win32 imports (`VirtualAlloc`, `WriteFile`,
+`CreateFileA`, and `ExitProcess`), but JIT fails with `JOSS-NATIVE-001` until
+in-memory IAT resolution exists. POSIX primitives without a Windows adapter,
+including `__joss_syscall`, fail before PE emission, so a Windows binary never
+embeds Unix syscalls.
 
-The native socket ABI covers Windows AMD64, Linux/Android AMD64, and Linux,
-Android, and macOS ARM64. Windows ARM64 and macOS AMD64 explicitly fail when
-compiling a `Socket` service that has no platform emitter yet.
+The server socket ABI covers Windows AMD64/ARM64, Linux/Android AMD64, macOS
+AMD64, and Linux, Android, and macOS ARM64. macOS AMD64/ARM64 emit native BSD/Darwin
+syscalls, the native `sockaddr_in` layout, and CSPRNG via `arc4random_buf`. On Windows ARM64, `listen`, `accept`, `recv`,
+`send`, `close`, name resolution, and `connect` use Winsock. For secure outbound
+connections (`https://`), `Socket::tls` dynamically loads the available runtime TLS
+provider (`LoadLibraryA`/`GetProcAddress` on Windows, `dlopen`/`dlsym` on Linux,
+Android, and macOS) with certificate and SNI verification, failing explicitly when no
+TLS adapter is present without breaking plain HTTP binary startup.
 `joss server` keeps the Go HTTP backend across supervised restarts. `--native`
 forces the Joss server and exits with a diagnostic when JIT lacks a required
 capability.
@@ -201,7 +208,11 @@ former `fn_Cache_*` functions and their global tables were removed from C.
 
 A global runtime symbol without an implementation for the target stops compilation with an unresolved-symbol error. The CLI performs AOT capability validation before preparing CSS or querying external data, so an incomplete target fails before those side effects. Transitional pass-through adapters are reserved for the `Router`, `Schema`, `Plugin`, `GranDB`, and `HttpServer` method families; they do not stand in for Standard Library functions and do not prove functional parity for those services. `Auth`, `SEO`, and `Turnstile` placeholders no longer hide missing logic: these calls require a Joss implementation and fail with `JOSS-NATIVE-001` when one is absent. AOT parity for `strpos`, `substr`, `urldecode`, and other primitives must be checked separately on AMD64 and ARM64 before an HTTP flow is considered complete.
 
-The native primitives `Socket::listen`, `Socket::accept`, `Socket::receive`, `Socket::send`, and `Socket::close` are checked against their ABI: AMD64 on Windows and Linux; ARM64 on Linux and macOS. The compiler rejects these calls on other combinations until the corresponding operating-system implementation exists. In JIT mode, HostBridge callbacks remain limited to Windows AMD64; programs without callbacks can use native socket primitives on supported targets.
+The native primitives `Socket::listen`, `Socket::accept`, `Socket::receive`, `Socket::send`, `Socket::close`, and `Socket::tcp` are checked against their ABI. `Socket::tcp` delegates only resolution (`getaddrinfo`) and `connect` to the system: Winsock on Windows, libc plus a syscall on Linux/Android, and libSystem plus a syscall on macOS; HTTP/TLS remains in Joss. In JIT mode, HostBridge callbacks remain limited to Windows AMD64; programs without callbacks can use native socket primitives on supported targets.
+
+AMD64 `extern` calls classify integer/pointer and `float` arguments independently under SysV, use RDI–R9 and XMM0–XMM7, spill overflow arguments to the stack in source order, and preserve 16-byte alignment. AAPCS64 applies the same independent classification to X0–X7 and D0–D7, including floating return in D0 and aligned overflow spills. On Mach-O, the ISA backend calls through non-lazy GOT slots in `__DATA` and emits `__LINKEDIT` plus `dyld` bind metadata; adding only `LC_LOAD_DYLIB` is not treated as valid linking.
+
+Every emitted Mach-O includes integrated ad-hoc signing (`LC_CODE_SIGNATURE`, SuperBlob, and a SHA-256 CodeDirectory over 4 KiB pages). On ARM64, code, rodata, data, and GOT addresses use PC-relative `ADRP+ADD`, not absolute addresses that conflict with PIE and ASLR. These format properties do not promote a target to verified without execution on real macOS hardware.
 
 Likewise, JPBC only defines plugin execution. When documenting
 “compilation”, state which of the representations is being used.
