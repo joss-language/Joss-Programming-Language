@@ -8,7 +8,9 @@ public class OCIStorage {
         $keyPath,
         "./" . $keyPath,
         "../" . $keyPath,
-        "../../" . $keyPath
+        "../../" . $keyPath,
+        "assets/oci/private_key.pem",
+        "./assets/oci/private_key.pem"
         ]
         foreach ($candidates as $cand) {
             (file_exists($cand)) ? {
@@ -30,6 +32,7 @@ public class OCIStorage {
     public static func getObject(mixed $userId, mixed $objectPath): mixed {
         var $pemKey = OCIStorage::getPrivateKey()
         (!$pemKey || $pemKey == "") ? {
+            print("[Storage OCI Error] operation=get user_id=" . strval($userId) . " object=" . strval($objectPath) . " reason=private_key_missing_or_empty\n")
             return null
         } : {
         }
@@ -41,6 +44,11 @@ public class OCIStorage {
         var $user = env("OCI_USER_ID") ?? ""
         var $fingerprint = env("OCI_FINGERPRINT") ?? ""
 
+        (empty($ns) || empty($bucket) || empty($tenancy) || empty($user) || empty($fingerprint)) ? {
+            print("[Storage OCI Error] operation=get user_id=" . strval($userId) . " object=" . strval($objectPath) . " reason=incomplete_configuration namespace=" . (!empty($ns) ? "present" : "missing") . " bucket=" . (!empty($bucket) ? "present" : "missing") . " tenancy=" . (!empty($tenancy) ? "present" : "missing") . " api_user=" . (!empty($user) ? "present" : "missing") . " fingerprint=" . (!empty($fingerprint) ? "present" : "missing") . "\n")
+            return null
+        }
+
         var $host = "objectstorage." . $region . ".oraclecloud.com"
         var $objTarget = strval($userId) . "/" . strval($objectPath)
         var $escapedTarget = rawurlencode($objTarget)
@@ -51,6 +59,7 @@ public class OCIStorage {
         var $signingString = "date: " . $date . "\n(request-target): get " . $targetPath . "\nhost: " . $host
         var $signature = rsa_sign_sha256($signingString, $pemKey)
         (!$signature || $signature == "") ? {
+            print("[Storage OCI Error] operation=get user_id=" . strval($userId) . " object=" . strval($objectPath) . " reason=request_signing_failed\n")
             return null
         } : {
         }
@@ -74,6 +83,8 @@ public class OCIStorage {
     return $res ["body"] ?? null
 } : {
 }
+var $status = ($res && isset($res ["status"])) ? intval($res ["status"]) : 0
+print("[Storage OCI Error] operation=get user_id=" . strval($userId) . " object=" . strval($objectPath) . " http_status=" . $status . " reason=object_request_failed\n")
 return null
 }
 
@@ -243,6 +254,7 @@ public class UserStorage {
             }
         }
 
+        print("[Storage Miss] provider=" . strval($provider) . " user_id=" . $uid . " object=" . $obj . " reason=remote_and_local_object_not_found\n")
         return null
     }
 

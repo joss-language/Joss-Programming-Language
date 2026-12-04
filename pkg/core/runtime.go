@@ -454,7 +454,7 @@ func (r *Runtime) GetDB() *sql.DB {
 
 	// Connect to DB lazily
 	dbDriver := "mysql"
-	if val, ok := r.Env["DB"]; ok {
+	if val, ok := r.Env["DB"]; ok && strings.TrimSpace(val) != "" {
 		dbDriver = normalizeDatabaseDriver(val)
 	}
 

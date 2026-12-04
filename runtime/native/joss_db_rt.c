@@ -26,6 +26,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include "joss_sqlite_win32.inc"
 #else
 #include <sys/stat.h>
 #endif
@@ -123,6 +124,12 @@ static sqlite3* g_joss_sqlite = NULL;
 static char     g_joss_sqlite_path[512] = {0};
 
 static sqlite3* joss_get_sqlite(void) {
+#if defined(_WIN32)
+    if (!joss_winsqlite_init()) {
+        fprintf(stderr, "[Database Error] driver=sqlite platform=windows reason=winsqlite3_unavailable\n");
+        return NULL;
+    }
+#endif
     const char* db_path = getenv("DB_DATABASE");
     if (!db_path || !*db_path) db_path = joss_env("DB_DATABASE", "");
     if (!db_path || !*db_path) db_path = joss_env("DB_PATH", "");

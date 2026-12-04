@@ -295,6 +295,11 @@ func handleServerStart(args []string) {
 		}
 	}
 
+	if err := prepareServerDatabase(); err != nil {
+		fmt.Printf("[Database Error] No se iniciará el servidor: %v\n", err)
+		os.Exit(1)
+	}
+
 	runServerSupervisor("main.joss", "", gui, extraArgs, noWatch, mode)
 }
 

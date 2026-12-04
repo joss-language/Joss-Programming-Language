@@ -499,6 +499,7 @@ func TestArchitecture_RuntimeCMemorySafetyGate(t *testing.T) {
 	// joss_req_alloc_zeroed / joss_sb_to_req_string / JossOwnedScope instead.
 	maxRawAllocs := map[string]int{
 		"joss_crypto_primitives.inc": 0,
+		"joss_sqlite_win32.inc":      0,
 		"joss_rt.c":                  32,
 		"joss_web_rt.c":              17,
 		"joss_services_rt.inc":       5,

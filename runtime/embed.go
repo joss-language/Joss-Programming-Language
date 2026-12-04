@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 )
 
-//go:embed native/joss_rt.h native/joss_raii.h native/joss_rt.c native/joss_web_rt.c native/joss_services_rt.inc native/joss_ws_rt.inc native/joss_plugin_rt.inc native/joss_builtins_rt.inc native/joss_session_rt.inc native/joss_db_rt.c native/joss_db_wire.inc native/joss_crypto_primitives.inc
+//go:embed native/joss_rt.h native/joss_raii.h native/joss_rt.c native/joss_web_rt.c native/joss_services_rt.inc native/joss_ws_rt.inc native/joss_plugin_rt.inc native/joss_builtins_rt.inc native/joss_session_rt.inc native/joss_db_rt.c native/joss_db_wire.inc native/joss_sqlite_win32.inc native/joss_crypto_primitives.inc
 var NativeFS embed.FS
 
 var embeddedNativeFiles = []string{
@@ -22,6 +22,7 @@ var embeddedNativeFiles = []string{
 	"joss_session_rt.inc",
 	"joss_db_rt.c",
 	"joss_db_wire.inc",
+	"joss_sqlite_win32.inc",
 	"joss_crypto_primitives.inc",
 }
 
