@@ -3,3 +3,5 @@ env.joss
 env.enc
 database.sqlite
 log.txt
+storage/
+.sqlite
