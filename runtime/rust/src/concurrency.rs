@@ -34,18 +34,17 @@ fn dp_hash(fn_id: i64, a0: i64, a1: i64) -> u64 {
     h ^= h >> 30;
     h ^= (a1 as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
     h ^= h >> 27;
-    if h == 0 { 1 } else { h }
+    if h == 0 {
+        1
+    } else {
+        h
+    }
 }
 
 /// # Safety
 /// `out_val` must either be null or point to a valid writable `i64`.
 #[no_mangle]
-pub unsafe extern "C" fn joss_rs_dp_get(
-    fn_id: i64,
-    a0: i64,
-    a1: i64,
-    out_val: *mut i64,
-) -> bool {
+pub unsafe extern "C" fn joss_rs_dp_get(fn_id: i64, a0: i64, a1: i64, out_val: *mut i64) -> bool {
     let h = dp_hash(fn_id, a0, a1);
     let idx = (h as usize) & DP_MASK;
     TLS_DP.with(|cell| {
@@ -70,7 +69,8 @@ pub extern "C" fn joss_rs_dp_put(fn_id: i64, a0: i64, a1: i64, val: i64) {
     let idx = (h as usize) & DP_MASK;
     TLS_DP.with(|cell| {
         let mut borrow = cell.borrow_mut();
-        let table = borrow.get_or_insert_with(|| vec![DpEntry::default(); DP_SLOTS].into_boxed_slice());
+        let table =
+            borrow.get_or_insert_with(|| vec![DpEntry::default(); DP_SLOTS].into_boxed_slice());
         table[idx] = DpEntry {
             key_hash: h,
             fn_id,
@@ -129,7 +129,10 @@ impl RustChannel {
     pub fn recv(&self) -> i64 {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         while guard.buf.is_empty() && !guard.closed {
-            guard = self.not_empty.wait(guard).unwrap_or_else(|e| e.into_inner());
+            guard = self
+                .not_empty
+                .wait(guard)
+                .unwrap_or_else(|e| e.into_inner());
         }
         let val = guard.buf.pop_front().unwrap_or(0);
         if guard.closed && guard.buf.is_empty() {
@@ -337,7 +340,10 @@ pub unsafe extern "C" fn joss_rs_rwmutex_runlock(handle: i64) {
  * Multi-Core Async Task Worker Pool
  * ========================================================================= */
 
+type TaskRunnerFn = unsafe extern "C" fn(i64) -> i64;
+
 struct FutureState {
+    runner: TaskRunnerFn,
     fn_handle: i64,
     detached: bool,
     done: Mutex<(bool, i64)>,
@@ -374,8 +380,7 @@ fn pool() -> &'static Arc<TaskPool> {
                         q.pop_front()
                     };
                     if let Some(fut) = task {
-                        let f: extern "C" fn(i64) -> i64 = unsafe { std::mem::transmute(fut.fn_handle as usize) };
-                        let res = f(fut.fn_handle);
+                        let res = unsafe { (fut.runner)(fut.fn_handle) };
                         if !fut.detached {
                             let mut st = fut.done.lock().unwrap_or_else(|e| e.into_inner());
                             *st = (true, res);
@@ -388,16 +393,18 @@ fn pool() -> &'static Arc<TaskPool> {
     })
 }
 
-/// Spawns a task on the Rust worker pool using the caller-provided function handle.
+/// Spawns a task on the Rust worker pool using a runner and an opaque closure handle.
 ///
 /// # Safety
-/// `fn_handle` must be a valid C function pointer safe to invoke on a worker thread.
+/// `runner` must be a valid C function pointer safe to invoke on a worker thread.
 #[no_mangle]
 pub unsafe extern "C" fn joss_rs_async_spawn(
+    runner: TaskRunnerFn,
     fn_handle: i64,
     detached: bool,
 ) -> i64 {
     let fut = Arc::new(FutureState {
+        runner,
         fn_handle,
         detached,
         done: Mutex::new((false, 0)),
@@ -475,10 +482,10 @@ mod tests {
 
     #[test]
     fn async_pool_executes_and_awaits() {
-        let fut = unsafe { joss_rs_async_spawn(sample_task as *const () as usize as i64, false) };
+        let fut = unsafe { joss_rs_async_spawn(sample_task, 14, false) };
         assert_ne!(fut, 0);
         let res = unsafe { joss_rs_async_await(fut) };
-        assert_eq!(res, (sample_task as *const () as usize as i64) * 3 + 1);
+        assert_eq!(res, 43);
     }
 
     #[test]

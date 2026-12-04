@@ -299,6 +299,7 @@ slow:
 	buf.WriteString("declare i8* @joss_closure_env_get(i8*)\n")
 	buf.WriteString("declare i8* @joss_closure_alloc(i8*, i8*)\n")
 	buf.WriteString("declare i8* @joss_closure_prepare_call(i8*)\n")
+	buf.WriteString("declare void @joss_closure_env_tls_reset()\n")
 	buf.WriteString("declare i1 @joss_is_not_null(i64)\n")
 	buf.WriteString("declare i8* @joss_i64_to_str(i64)\n")
 	buf.WriteString("declare i8* @joss_f64_to_string(double)\n")
@@ -323,12 +324,22 @@ slow:
 	buf.WriteString("declare i1 @joss_str_eq(i8*, i8*)\n")
 	buf.WriteString("declare i1 @joss_rs_dp_get(i64, i64, i64, i64*)\n")
 	buf.WriteString("declare void @joss_rs_dp_put(i64, i64, i64, i64)\n")
-	buf.WriteString("declare i64 @joss_rs_async_spawn(i64, i1)\n")
+	buf.WriteString("declare i64 @joss_rs_async_spawn(i64 (i64)*, i64, i1)\n")
 	buf.WriteString("declare i64 @joss_rs_async_await(i64)\n")
 	buf.WriteString("declare i64 @joss_rs_make_chan(i64)\n")
 	buf.WriteString("declare void @joss_rs_send(i64, i64)\n")
 	buf.WriteString("declare i64 @joss_rs_recv(i64)\n")
 	buf.WriteString("declare void @joss_rs_close(i64)\n")
+	buf.WriteString(`define internal i64 @__joss_async_task_trampoline(i64 %closure) {
+entry:
+	%closure_ptr = inttoptr i64 %closure to i8*
+	%prepared = call i8* @joss_closure_prepare_call(i8* %closure_ptr)
+	%task_fn = bitcast i8* %prepared to i64 ()*
+	%result = call i64 %task_fn()
+	call void @joss_closure_env_tls_reset()
+	ret i64 %result
+}
+`)
 
 	fixedDecls := map[string]bool{
 		"joss_print_i64": true, "joss_print_f64": true, "joss_print_bool": true,
@@ -343,7 +354,7 @@ slow:
 		"joss_map_set_str": true, "joss_map_get_str": true, "joss_map_delete_i64": true,
 		"joss_box_value": true, "joss_unbox_value": true,
 		"joss_closure_env_set": true, "joss_closure_env_get": true,
-		"joss_closure_alloc": true, "joss_closure_prepare_call": true,
+		"joss_closure_alloc": true, "joss_closure_prepare_call": true, "joss_closure_env_tls_reset": true,
 		"joss_is_not_null": true, "joss_i64_to_str": true, "joss_f64_to_string": true, "joss_decimal": true,
 		"joss_buf_new": true, "joss_buf_free": true, "joss_buf_len": true,
 		"joss_buf_get": true, "joss_buf_set": true,
@@ -364,40 +375,41 @@ slow:
 		"joss_print_string": "void", "joss_print_mixed": "void", "joss_panic": "void",
 		"joss_str_concat":      "i8*",
 		"joss_closure_env_set": "void", "joss_closure_env_get": "i8*",
-		"joss_closure_alloc": "i8*", "joss_closure_prepare_call": "i8*",
+		"joss_closure_alloc": "i8*", "joss_closure_prepare_call": "i8*", "joss_closure_env_tls_reset": "void",
 		"joss_is_not_null": "i1", "joss_i64_to_str": "i8*", "joss_f64_to_string": "i8*", "joss_decimal": "double",
 		"joss_rs_dp_get": "i1", "joss_rs_dp_put": "void",
 		"joss_rs_async_spawn": "i64", "joss_rs_async_await": "i64",
 		"joss_rs_make_chan": "i64", "joss_rs_send": "void", "joss_rs_recv": "i64", "joss_rs_close": "void",
 	}
 	e.symArgTypes = map[string][]string{
-		"joss_intval":               {"i64"},
-		"joss_abs":                  {"i64"},
-		"joss_min":                  {"i64", "i64"},
-		"joss_max":                  {"i64", "i64"},
-		"joss_strlen":               {"i8*"},
-		"joss_str_eq":               {"i8*", "i8*"},
-		"joss_print_i64":            {"i64"},
-		"joss_print_f64":            {"double"},
-		"joss_print_bool":           {"i1"},
-		"joss_print_string":         {"i8*"},
-		"joss_print_mixed":          {"i64"},
-		"joss_panic":                {"i8*"},
-		"joss_str_concat":           {"i8*", "i8*"},
-		"joss_closure_env_set":      {"i8*", "i8*"},
-		"joss_closure_env_get":      {"i8*"},
-		"joss_closure_alloc":        {"i8*", "i8*"},
-		"joss_closure_prepare_call": {"i8*"},
-		"joss_is_not_null":          {"i64"},
-		"joss_i64_to_str":           {"i64"},
-		"joss_f64_to_string":        {"double"},
-		"joss_decimal":              {"i64"},
-		"joss_rs_async_spawn":       {"i64", "i1"},
-		"joss_rs_async_await":       {"i64"},
-		"joss_rs_make_chan":         {"i64"},
-		"joss_rs_send":              {"i64", "i64"},
-		"joss_rs_recv":              {"i64"},
-		"joss_rs_close":             {"i64"},
+		"joss_intval":                {"i64"},
+		"joss_abs":                   {"i64"},
+		"joss_min":                   {"i64", "i64"},
+		"joss_max":                   {"i64", "i64"},
+		"joss_strlen":                {"i8*"},
+		"joss_str_eq":                {"i8*", "i8*"},
+		"joss_print_i64":             {"i64"},
+		"joss_print_f64":             {"double"},
+		"joss_print_bool":            {"i1"},
+		"joss_print_string":          {"i8*"},
+		"joss_print_mixed":           {"i64"},
+		"joss_panic":                 {"i8*"},
+		"joss_str_concat":            {"i8*", "i8*"},
+		"joss_closure_env_set":       {"i8*", "i8*"},
+		"joss_closure_env_get":       {"i8*"},
+		"joss_closure_alloc":         {"i8*", "i8*"},
+		"joss_closure_prepare_call":  {"i8*"},
+		"joss_closure_env_tls_reset": {},
+		"joss_is_not_null":           {"i64"},
+		"joss_i64_to_str":            {"i64"},
+		"joss_f64_to_string":         {"double"},
+		"joss_decimal":               {"i64"},
+		"joss_rs_async_spawn":        {"i64", "i1"},
+		"joss_rs_async_await":        {"i64"},
+		"joss_rs_make_chan":          {"i64"},
+		"joss_rs_send":               {"i64", "i64"},
+		"joss_rs_recv":               {"i64"},
+		"joss_rs_close":              {"i64"},
 	}
 
 	knownExternalSigs := map[string]struct {
@@ -1530,8 +1542,15 @@ func (e *LLVMEmitter) emitInstruction(inst ir.Instruction) (string, error) {
 			if i.Dest == nil || !e.currentFnUsed[i.Dest.ID] {
 				detached = 1
 			}
-			args = append(args, ir.NewConstInt(detached, ir.TypeBool))
-			return e.emitDirectCall("joss_rs_async_spawn", i.Dest, args, fmt.Sprintf("cb_%p", i)), nil
+			if len(args) != 1 {
+				return "", fmt.Errorf("llvm emitter: async requires exactly one closure handle")
+			}
+			pre, closure := e.coerceLLVM(args[0], "i64", fmt.Sprintf("async_%p", i))
+			call := fmt.Sprintf("call i64 @joss_rs_async_spawn(i64 (i64)* @__joss_async_task_trampoline, i64 %s, i1 %t)", closure, detached != 0)
+			if i.Dest != nil {
+				call = fmt.Sprintf("%s = %s", e.formatValue(i.Dest), call)
+			}
+			return pre + call, nil
 		}
 		return e.emitDirectCall(llvmBuiltinRuntimeName(i.BuiltinID), i.Dest, args, fmt.Sprintf("cb_%p", i)), nil
 
