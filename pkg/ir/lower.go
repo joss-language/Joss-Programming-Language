@@ -4646,10 +4646,7 @@ func (l *Lowerer) boxIfMixed(val Value, targetType Type) Value {
 	if val == nil || targetType.Kind != TypeKindMixed {
 		return val
 	}
-	// Raw string constants can live below JOSS_MIN_PTR_ADDR in non-PIE native
-	// executables. Box them when crossing a mixed boundary so runtime type
-	// predicates never mistake their address for an integer or callable.
-	if val.Type().Kind != TypeKindString && !isScalarBoxedKind(val.Type().Kind) {
+	if !isScalarBoxedKind(val.Type().Kind) {
 		return val
 	}
 	boxed := l.currentFn.NewTemp(TypeMixed, "boxed")

@@ -208,27 +208,6 @@ func TestBuiltinOwnerAdaptsOnlyCompatibleArguments(t *testing.T) {
 	}
 }
 
-func TestBoxIfMixedBoxesNativeStringPointers(t *testing.T) {
-	fn := NewFunction("main", TypeVoid)
-	lowerer := &Lowerer{currentFn: fn, currBlock: fn.EntryBlock}
-	value := NewConstString("id")
-
-	boxed := lowerer.boxIfMixed(value, TypeMixed)
-	if boxed == value {
-		t.Fatal("string crossing a mixed boundary was left as a raw pointer")
-	}
-	if boxed.Type().Kind != TypeKindMixed {
-		t.Fatalf("boxed string type = %s, want mixed", boxed.Type())
-	}
-	if len(fn.EntryBlock.Instructions) != 1 {
-		t.Fatalf("boxing emitted %d instructions, want 1", len(fn.EntryBlock.Instructions))
-	}
-	box, ok := fn.EntryBlock.Instructions[0].(*BoxValueInst)
-	if !ok || box.Val != value || box.Dest != boxed {
-		t.Fatalf("boxing instruction = %#v, want BoxValueInst for %v", fn.EntryBlock.Instructions[0], value)
-	}
-}
-
 func TestMiddlewareRedirectCallbackIsCompilerOwned(t *testing.T) {
 	program := NewProgram("middleware_callback")
 	owner := NewFunction("__joss_http_redirect", TypeString)
