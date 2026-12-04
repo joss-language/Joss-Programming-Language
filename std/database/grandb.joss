@@ -356,12 +356,12 @@ public class GranDB {
         return $this->where($col, "LIKE", $pattern)
     }
 
-    public func orWhereLike(string $col, string $val): GranDB {
+    public func orWhereLike(string $col, string $val) : GranDB {
         var $pattern = (strpos($val, "%") !== false) ? $val : ("%" . $val . "%")
         return $this->orWhere($col, "LIKE", $pattern)
     }
 
-    public func whereIn(string $col, array $values): GranDB {
+    public func whereIn(string $col, array $values) : GranDB {
         array<string> $placeholders = []
         var $len = count($values)
         var $i = 0
@@ -375,7 +375,7 @@ public class GranDB {
         return $this
     }
 
-    public func whereNotIn(string $col, array $values): GranDB {
+    public func whereNotIn(string $col, array $values) : GranDB {
         array<string> $placeholders = []
         var $len = count($values)
         var $i = 0
