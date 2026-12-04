@@ -1,6 +1,7 @@
 package architecture_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,9 @@ func readMarketplaceSource(t *testing.T, parts ...string) string {
 	path := filepath.Join(append([]string{"..", "..", "ejemplos", "Joss-Red-JosSecurity"}, parts...)...)
 	raw, err := os.ReadFile(path)
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			t.Skipf("skipping external JosSecurity contract: %s is not available", path)
+		}
 		t.Fatalf("read %s: %v", path, err)
 	}
 	return string(raw)
