@@ -152,7 +152,10 @@ func (t Type) IsInteger() bool {
 }
 
 func (t Type) IsFloat() bool {
-	return t.Kind == TypeKindF32 || t.Kind == TypeKindF64
+	// Decimal is represented as an IEEE-754 double at the native ABI boundary.
+	// Treating it as a floating type here keeps arithmetic and coercion emission
+	// on the fadd/fmul/fdiv path instead of producing invalid integer LLVM ops.
+	return t.Kind == TypeKindF32 || t.Kind == TypeKindF64 || t.Kind == TypeKindDecimal
 }
 
 // Constructores de tipos canónicos en IR

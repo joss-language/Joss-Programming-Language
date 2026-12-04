@@ -15,6 +15,7 @@
 #include "joss_crypto_primitives.inc"
 
 #include <inttypes.h>
+#include <math.h>
 #include <setjmp.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -1858,12 +1859,32 @@ int64_t joss_intval(int64_t v) {
             const char* s = (const char*)(uintptr_t)b->payload;
             return s ? (int64_t)strtoll(s, NULL, 10) : 0;
         }
+        if (tag == JOSS_TAG_FLOAT) {
+            double d = 0.0;
+            memcpy(&d, &b->payload, sizeof(d));
+            if (isfinite(d) && d <= (double)INT64_MAX && d >= (double)INT64_MIN) {
+                return (int64_t)d;
+            }
+            return 0;
+        }
         return (int64_t)b->payload;
     }
     uint64_t u = (uint64_t)v;
     if (u >= JOSS_MIN_PTR_ADDR && (u >> JOSS_PTR_VA_BITS) == 0) {
         const char* s = (const char*)(uintptr_t)u;
         return (int64_t)strtoll(s, NULL, 10);
+    }
+    /* JSON numbers decoded by the native Joss parser are unboxed IEEE-754
+       bits in a mixed map. Recover the numeric value before treating it as
+       an integer; small integer payloads have an all-zero exponent and are
+       left untouched. */
+    uint64_t exponent = (u >> 52) & 0x7FFULL;
+    if (exponent != 0 && exponent != 0x7FFULL) {
+        double d = 0.0;
+        memcpy(&d, &u, sizeof(d));
+        if (isfinite(d) && d <= (double)INT64_MAX && d >= (double)INT64_MIN) {
+            return (int64_t)d;
+        }
     }
     return v;
 }

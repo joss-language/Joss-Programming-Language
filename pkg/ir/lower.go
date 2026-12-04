@@ -889,6 +889,8 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 			l.currBlock.AddInstruction(&CallRuntimeInst{Func: "print_string", Args: []Value{NewConstString("<nil>")}})
 		} else if val.Type().Kind == TypeKindMixed {
 			l.currBlock.AddInstruction(&CallRuntimeInst{Func: "print_mixed", Args: []Value{val}})
+		} else if val.Type().Kind == TypeKindF64 || val.Type().Kind == TypeKindF32 || val.Type().Kind == TypeKindDecimal {
+			l.currBlock.AddInstruction(&CallRuntimeInst{Func: "print_f64", Args: []Value{val}})
 		} else {
 			l.currBlock.AddInstruction(&CallRuntimeInst{Func: "print_i64", Args: []Value{val}})
 		}
@@ -2769,6 +2771,18 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				}
 			}
 		}
+		// Keep numeric conversion built-ins typed even when a project call
+		// resolution record is unavailable (for example in a standalone AOT
+		// probe). Decimal values are IEEE-754 doubles in the native IR.
+		if calleeName == "decimal" {
+			retType = TypeDecimal
+			isBuiltin = true
+			targetID = "decimal"
+		} else if calleeName == "floatval" || calleeName == "doubleval" {
+			retType = TypeF64
+			isBuiltin = true
+			targetID = calleeName
+		}
 		if !isBuiltin && !isHost && !isPrimitive && (retType.Kind == TypeKindI64 || retType.Kind == TypeKindMixed) {
 			if ident, ok := e.Function.(*parser.Identifier); ok {
 				if ptr, ok := l.varLocals[cleanVarName(ident.Value)]; ok {
@@ -2966,6 +2980,8 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				retType = ArrayType(TypeI64)
 			case "floatval", "microtime":
 				retType = TypeF64
+			case "decimal":
+				retType = TypeDecimal
 			case "async":
 				retType = TypeI64
 			case "await":
@@ -4312,6 +4328,8 @@ func (l *Lowerer) mapType(lit string) Type {
 		return TypeI64
 	case "float":
 		return TypeF64
+	case "decimal":
+		return TypeDecimal
 	case "bool":
 		return TypeBool
 	case "string":

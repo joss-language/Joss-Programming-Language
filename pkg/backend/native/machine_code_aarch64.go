@@ -2271,7 +2271,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		b.emitStr(regX2, regX29, uint32(disp))
 
 	case *ir.CallBuiltinInst:
-		if i.BuiltinID == "floatval" && len(i.Args) > 0 {
+		if (i.BuiltinID == "floatval" || i.BuiltinID == "decimal") && len(i.Args) > 0 {
 			arg := i.Args[0]
 			b.emitLoadValToReg(layout, regX0, arg)
 			switch arg.Type().Kind {
@@ -2401,7 +2401,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		if i.Callee == "joss_register_embedded_asset_resolver" {
 			return nil
 		}
-		if i.Callee == "floatval" && len(i.Args) > 0 {
+		if (i.Callee == "floatval" || i.Callee == "decimal") && len(i.Args) > 0 {
 			arg := i.Args[0]
 			b.emitLoadValToReg(layout, regX0, arg)
 			switch arg.Type().Kind {

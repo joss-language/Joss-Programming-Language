@@ -12,6 +12,7 @@
 
 #define JOSS_USE_RAW_POLICY_MACROS 1
 #include "joss_rt.h"
+#include <math.h>
 #include <string.h>
 
 #if defined(JOSS_HAS_RUST_RT)
@@ -501,6 +502,12 @@ double joss_floatval(int64_t v) {
     if (u >= JOSS_MIN_PTR_ADDR && (u >> JOSS_PTR_VA_BITS) == 0) {
         const char* s = joss_strval(v);
         return s ? strtod(s, NULL) : 0.0;
+    }
+    uint64_t exponent = (u >> 52) & 0x7FFULL;
+    if (exponent != 0 && exponent != 0x7FFULL) {
+        double d = 0.0;
+        memcpy(&d, &u, sizeof(d));
+        if (isfinite(d)) return d;
     }
     return (double)v;
 }

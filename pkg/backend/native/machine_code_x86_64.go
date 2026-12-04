@@ -1307,6 +1307,14 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBytes(0xC3)
 
 	// joss_print_mixed(rcx = val) -> checks JossBoxedValue magic header before falling back to string/int
+	// joss_print_f64(rcx = IEEE-754 bits) -> format then print as text.
+	b.defineLabel("joss_print_f64")
+	b.emitCallLabel("joss_f64_to_string")
+	b.emitBytes(0x48, 0x89, 0xC1) // mov rcx, rax
+	b.emitCallLabel("joss_print_string")
+	b.emitBytes(0xC3)
+
+	// joss_print_mixed(rcx = val) -> checks JossBoxedValue magic header before falling back to string/int
 	b.defineLabel("joss_print_mixed")
 	b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
 	b.emitJeLabel("joss_print_i64")
@@ -2225,7 +2233,13 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitJneLabel(".intval_not_boxed")
 	b.emitBytes(0x44, 0x89, 0xD0)       // mov eax, r10d (tag)
 	b.emitBytes(0x48, 0x8B, 0x49, 0x08) // mov rcx, [rcx + 8] (payload)
-	b.emitBytes(0x83, 0xF8, 0x04)       // cmp eax, 4 (JOSS_TAG_STRING)
+	b.emitBytes(0x83, 0xF8, 0x02)       // cmp eax, 2 (JOSS_TAG_FLOAT)
+	b.emitJneLabel(".intval_not_float")
+	b.emitBytes(0x66, 0x48, 0x0F, 0x6E, 0xC1) // movq xmm0, rcx (IEEE-754 payload)
+	b.emitBytes(0xF2, 0x48, 0x0F, 0x2C, 0xC0) // cvttsd2si rax, xmm0
+	b.emitJmpLabel(".intval_done")
+	b.defineLabel(".intval_not_float")
+	b.emitBytes(0x83, 0xF8, 0x04) // cmp eax, 4 (JOSS_TAG_STRING)
 	b.emitJeLabel(".intval_boxed_str")
 	b.emitBytes(0x83, 0xF8, 0x00) // cmp eax, 0 (JOSS_TAG_NULL)
 	b.emitJeLabel(".intval_boxed_null")
@@ -3855,7 +3869,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 				b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
 			}
 			return nil
-		} else if i.BuiltinID == "floatval" && len(i.Args) > 0 {
+		} else if (i.BuiltinID == "floatval" || i.BuiltinID == "decimal") && len(i.Args) > 0 {
 			argKind := i.Args[0].Type().Kind
 			if argKind == ir.TypeKindString {
 				fnLabel = "fn_floatval_str"
@@ -3990,7 +4004,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 				b.emitStoreRAXToRBP(layout.tempOffsets[i.Dest.ID])
 			}
 			return nil
-		} else if i.Callee == "floatval" && len(i.Args) > 0 {
+		} else if (i.Callee == "floatval" || i.Callee == "decimal") && len(i.Args) > 0 {
 			argKind := i.Args[0].Type().Kind
 			if argKind == ir.TypeKindString {
 				fnLabel = "fn_floatval_str"

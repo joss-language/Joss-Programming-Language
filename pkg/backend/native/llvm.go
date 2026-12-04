@@ -302,6 +302,7 @@ slow:
 	buf.WriteString("declare i1 @joss_is_not_null(i64)\n")
 	buf.WriteString("declare i8* @joss_i64_to_str(i64)\n")
 	buf.WriteString("declare i8* @joss_f64_to_string(double)\n")
+	buf.WriteString("declare double @joss_decimal(i64)\n")
 	buf.WriteString("declare i8* @joss_buf_new(i64)\n")
 	buf.WriteString("declare void @joss_buf_free(i8*)\n")
 	buf.WriteString("declare i64 @joss_buf_len(i8*)\n")
@@ -343,7 +344,7 @@ slow:
 		"joss_box_value": true, "joss_unbox_value": true,
 		"joss_closure_env_set": true, "joss_closure_env_get": true,
 		"joss_closure_alloc": true, "joss_closure_prepare_call": true,
-		"joss_is_not_null": true, "joss_i64_to_str": true, "joss_f64_to_string": true,
+		"joss_is_not_null": true, "joss_i64_to_str": true, "joss_f64_to_string": true, "joss_decimal": true,
 		"joss_buf_new": true, "joss_buf_free": true, "joss_buf_len": true,
 		"joss_buf_get": true, "joss_buf_set": true,
 		"joss_buf_append_byte": true, "joss_buf_append_cstr": true, "joss_buf_to_cstr": true,
@@ -364,7 +365,7 @@ slow:
 		"joss_str_concat":      "i8*",
 		"joss_closure_env_set": "void", "joss_closure_env_get": "i8*",
 		"joss_closure_alloc": "i8*", "joss_closure_prepare_call": "i8*",
-		"joss_is_not_null": "i1", "joss_i64_to_str": "i8*", "joss_f64_to_string": "i8*",
+		"joss_is_not_null": "i1", "joss_i64_to_str": "i8*", "joss_f64_to_string": "i8*", "joss_decimal": "double",
 		"joss_rs_dp_get": "i1", "joss_rs_dp_put": "void",
 		"joss_rs_async_spawn": "i64", "joss_rs_async_await": "i64",
 		"joss_rs_make_chan": "i64", "joss_rs_send": "void", "joss_rs_recv": "i64", "joss_rs_close": "void",
@@ -390,6 +391,7 @@ slow:
 		"joss_is_not_null":          {"i64"},
 		"joss_i64_to_str":           {"i64"},
 		"joss_f64_to_string":        {"double"},
+		"joss_decimal":              {"i64"},
 		"joss_rs_async_spawn":       {"i64", "i1"},
 		"joss_rs_async_await":       {"i64"},
 		"joss_rs_make_chan":         {"i64"},
@@ -1493,6 +1495,10 @@ func (e *LLVMEmitter) emitInstruction(inst ir.Instruction) (string, error) {
 			}
 		}
 		if (i.BuiltinID == "floatval" || i.BuiltinID == "decimal") && len(i.Args) == 1 && i.Dest != nil {
+			if i.BuiltinID == "decimal" && i.Args[0].Type().Kind == ir.TypeKindString {
+				pre, vStr := e.coerceLLVM(i.Args[0], "i64", fmt.Sprintf("decstr_%p", i))
+				return fmt.Sprintf("%s%s = call double @joss_decimal(i64 %s)", pre, e.formatValue(i.Dest), vStr), nil
+			}
 			if i.Args[0].Type().IsInteger() {
 				pre, vStr := e.coerceLLVM(i.Args[0], "i64", fmt.Sprintf("fvi_%p", i))
 				return fmt.Sprintf("%s%s = sitofp i64 %s to double", pre, e.formatValue(i.Dest), vStr), nil
@@ -2430,9 +2436,15 @@ func (e *LLVMEmitter) coerceLLVM(val ir.Value, targetLLVM string, tag string) (s
 	case srcLLVM == "i64" && targetLLVM == "i1":
 		return fmt.Sprintf("%s = icmp ne i64 %s, 0\n\t", tmp, valStr), tmp
 	case srcLLVM == "double" && targetLLVM == "i64":
-		return fmt.Sprintf("%s = bitcast double %s to i64\n\t", tmp, valStr), tmp
+		if val.Type().Kind == ir.TypeKindMixed {
+			return fmt.Sprintf("%s = bitcast double %s to i64\n\t", tmp, valStr), tmp
+		}
+		return fmt.Sprintf("%s = fptosi double %s to i64\n\t", tmp, valStr), tmp
 	case srcLLVM == "i64" && targetLLVM == "double":
-		return fmt.Sprintf("%s = bitcast i64 %s to double\n\t", tmp, valStr), tmp
+		if val.Type().Kind == ir.TypeKindMixed {
+			return fmt.Sprintf("%s = bitcast i64 %s to double\n\t", tmp, valStr), tmp
+		}
+		return fmt.Sprintf("%s = sitofp i64 %s to double\n\t", tmp, valStr), tmp
 	case srcLLVM == "i8*" && targetLLVM == "i1":
 		return fmt.Sprintf("%s = icmp ne i8* %s, null\n\t", tmp, valStr), tmp
 	case srcLLVM == "i1" && targetLLVM == "i8*":
