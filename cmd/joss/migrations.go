@@ -81,7 +81,9 @@ func performMigrations(rt *core.Runtime) error {
 			if upMethod != nil {
 				fmt.Println(i18n.Tr("migrateRunningUp", i18n.M{"class": migrationClass.Name.Value}))
 				wrapped := string(data) + fmt.Sprintf("\nvar $__joss_mig = new %s();\n$__joss_mig->up();\n", migrationClass.Name.Value)
-				_, _, exitCode, execErr := executeInlineSourceNative(file, wrapped, false)
+				// Schema migrations require the complete C11 database runtime, so
+				// bypass the Tier-1 in-memory emitter and execute through LLVM.
+				_, _, exitCode, execErr := executeInlineSourceNative(file, wrapped, true)
 				if execErr != nil || exitCode != 0 {
 					return fmt.Errorf("ejecutando migracion nativa %s (exit=%d): %v", filename, exitCode, execErr)
 				}

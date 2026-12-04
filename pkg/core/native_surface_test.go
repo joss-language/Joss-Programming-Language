@@ -19,7 +19,7 @@ func TestDocumentedNativeSurfaceIsRegistered(t *testing.T) {
 		"Response":    {"json", "error", "redirect", "back", "raw", "stream"},
 		"Schema":      {"create", "table", "rename", "drop", "dropIfExists", "hasTable", "hasColumn", "hasForeign"},
 		"System":      {"env", "Run", "load_driver", "driver_call", "log", "sleep", "now"},
-		"Blueprint":   {"id", "string", "timestamps", "nullable", "unique", "default", "dropColumn", "renameColumn", "index", "uniqueIndex", "dropIndex", "foreign", "references", "on", "onDelete", "onUpdate"},
+		"Blueprint":   {"id", "string", "timestamps", "nullable", "unique", "default", "after", "dropColumn", "renameColumn", "index", "uniqueIndex", "dropIndex", "foreign", "references", "on", "onDelete", "onUpdate"},
 		"MFA":         {"generateTOTP", "verifyTOTP", "generateRecoveryCodes", "verifyRecoveryCode"},
 		"TwoFactor":   {"verify", "required"},
 		"UserStorage": {"put", "get", "getToFile", "delete"},

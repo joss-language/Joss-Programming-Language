@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -87,6 +88,9 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 	if opts.Target.Arch == "" {
 		opts.Target.Arch = runtime.GOARCH
 	}
+	effectiveOS := opts.Target.OS
+	pieCompileArgs, pieLinkArgs := positionIndependentExecutableArgs(effectiveOS)
+	systemIncludeDirs := nativeLinuxSystemIncludeDirs(opts.Target.OS, opts.Target.Arch, runtime.GOOS, runtime.GOARCH)
 	rtCPath, err := EnsureRuntimeC(opts.RuntimeSource)
 	if err != nil {
 		return err
@@ -152,6 +156,12 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 
 	compileArgsWithOpt := func(opt, src, obj string, extra ...string) []string {
 		args := []string{"-c", opt, "-ffunction-sections", "-fdata-sections", "-Wno-override-module"}
+		args = append(args, pieCompileArgs...)
+		for _, includeDir := range systemIncludeDirs {
+			if fi, statErr := os.Stat(includeDir); statErr == nil && fi.IsDir() {
+				args = append(args, "-idirafter", includeDir)
+			}
+		}
 		if !opts.Debug && strings.HasSuffix(src, ".c") {
 			args = append(args, "-fvisibility=hidden", "-fmerge-all-constants", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables")
 		}
@@ -198,7 +208,7 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 		}
 		h := sha256.New()
 		h.Write([]byte(compilerIdentity + "\n"))
-		h.Write([]byte(fmt.Sprintf("zig=%v triple=%s zigTriple=%s opt=%s debug=%v\n", tc.UseZigCC, triple, zigTriple, opt, opts.Debug)))
+		h.Write([]byte(fmt.Sprintf("zig=%v triple=%s zigTriple=%s opt=%s debug=%v pie=%s systemIncludeMode=idirafter systemIncludes=%s\n", tc.UseZigCC, triple, zigTriple, opt, opts.Debug, strings.Join(pieCompileArgs, ","), strings.Join(systemIncludeDirs, ","))))
 		h.Write([]byte("extra=" + strings.Join(extra, " ") + "\n"))
 		h.Write(rtHeaderBytes)
 		h.Write([]byte("\n---SRC---\n"))
@@ -246,8 +256,14 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 	}
 	resolvedRtObj := resolveCUnit(hotOptLevel, rtCPath, rtObjPath, rtDefines...)
 	linkArgs := []string{"-o", outputPath, progObjPath, resolvedRtObj}
+	linkArgs = append(linkArgs, pieLinkArgs...)
 	if bundledLib != "" {
 		linkArgs = append(linkArgs, "-L"+bundledLib)
+	}
+	for _, libDir := range nativeLinuxSystemLibraryDirs(opts.Target.OS, opts.Target.Arch, runtime.GOOS, runtime.GOARCH) {
+		if fi, statErr := os.Stat(libDir); statErr == nil && fi.IsDir() {
+			linkArgs = append(linkArgs, "-L"+libDir)
+		}
 	}
 	lldPath := tc.LLDPath
 	runClang := runCC
@@ -323,10 +339,6 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 		if lib != "" && lib != "c" && lib != "libc" {
 			linkArgs = append(linkArgs, lib)
 		}
-	}
-	effectiveOS := opts.Target.OS
-	if effectiveOS == "" {
-		effectiveOS = runtime.GOOS
 	}
 	if effectiveOS == "linux" || effectiveOS == "android" {
 		linkArgs = append(linkArgs, "-Wl,--as-needed")
@@ -434,18 +446,7 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 		if targetOS == "" {
 			targetOS = runtime.GOOS
 		}
-		switch targetOS {
-		case "windows":
-			if tc.UseZigCC {
-				linkArgs = append(linkArgs, "-lws2_32", "-luserenv", "-lntdll", "-lbcrypt", "-lapi-ms-win-core-synch-l1-2-0", "-lunwind")
-			} else {
-				linkArgs = append(linkArgs, "-lws2_32", "-luserenv", "-lntdll", "-lbcrypt", "-lsynchronization")
-			}
-		case "linux":
-			linkArgs = append(linkArgs, "-lpthread", "-ldl", "-lm")
-		case "darwin":
-			linkArgs = append(linkArgs, "-framework", "Security")
-		}
+		linkArgs = append(linkArgs, rustRuntimeSystemLinkArgs(targetOS, tc.UseZigCC)...)
 	}
 	if needsGUI {
 		targetOS := opts.Target.OS
@@ -497,6 +498,75 @@ func compileLLVMWithToolchain(tc ToolchainInfo, llvmIR, outputPath string, opts 
 		linkArgs = append(linkArgs, "--target="+triple)
 	}
 	return runClang(linkArgs...)
+}
+
+func rustRuntimeSystemLinkArgs(targetOS string, useZigCC bool) []string {
+	switch targetOS {
+	case "windows":
+		if useZigCC {
+			return []string{"-lws2_32", "-luserenv", "-lntdll", "-lbcrypt", "-lapi-ms-win-core-synch-l1-2-0", "-lunwind"}
+		}
+		return []string{"-lws2_32", "-luserenv", "-lntdll", "-lbcrypt", "-lsynchronization"}
+	case "linux":
+		// A Rust staticlib built with the stock Linux target references the
+		// platform unwinder even when Joss C/LLVM units disable unwind tables.
+		// Keep it after the archive so lld can resolve the _Unwind_* symbols.
+		return []string{"-lpthread", "-ldl", "-lm", "-lunwind"}
+	case "darwin":
+		return []string{"-framework", "Security"}
+	default:
+		return nil
+	}
+}
+
+func positionIndependentExecutableArgs(targetOS string) (compileArgs, linkArgs []string) {
+	switch targetOS {
+	case "linux", "android":
+		return []string{"-fPIE"}, []string{"-pie"}
+	default:
+		return nil, nil
+	}
+}
+
+func nativeLinuxSystemLibraryDirs(targetOS, targetArch, hostOS, hostArch string) []string {
+	if targetOS != "linux" || hostOS != "linux" || targetArch != hostArch {
+		return nil
+	}
+	multiarch := ""
+	switch targetArch {
+	case "amd64":
+		multiarch = "x86_64-linux-gnu"
+	case "arm64":
+		multiarch = "aarch64-linux-gnu"
+	case "arm":
+		multiarch = "arm-linux-gnueabihf"
+	default:
+		return []string{"/usr/local/lib", "/usr/lib", "/lib"}
+	}
+	return []string{
+		path.Join("/usr/lib", multiarch),
+		path.Join("/lib", multiarch),
+		"/usr/local/lib",
+		"/usr/lib",
+		"/lib",
+	}
+}
+
+func nativeLinuxSystemIncludeDirs(targetOS, targetArch, hostOS, hostArch string) []string {
+	if targetOS != "linux" || hostOS != "linux" || targetArch != hostArch {
+		return nil
+	}
+	dirs := []string{"/usr/local/include", "/usr/include"}
+	switch targetArch {
+	case "amd64":
+		return append(dirs, "/usr/include/x86_64-linux-gnu")
+	case "arm64":
+		return append(dirs, "/usr/include/aarch64-linux-gnu")
+	case "arm":
+		return append(dirs, "/usr/include/arm-linux-gnueabihf")
+	default:
+		return dirs
+	}
 }
 
 type dbDriverSelection struct {

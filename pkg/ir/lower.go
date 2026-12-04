@@ -4646,7 +4646,10 @@ func (l *Lowerer) boxIfMixed(val Value, targetType Type) Value {
 	if val == nil || targetType.Kind != TypeKindMixed {
 		return val
 	}
-	if !isScalarBoxedKind(val.Type().Kind) {
+	// Raw string constants can live below JOSS_MIN_PTR_ADDR in non-PIE native
+	// executables. Box them when crossing a mixed boundary so runtime type
+	// predicates never mistake their address for an integer or callable.
+	if val.Type().Kind != TypeKindString && !isScalarBoxedKind(val.Type().Kind) {
 		return val
 	}
 	boxed := l.currentFn.NewTemp(TypeMixed, "boxed")
@@ -5035,7 +5038,7 @@ func isBlueprintMethod(name string) bool {
 		"bigInteger", "unsignedInteger", "unsignedBigInteger", "float", "double", "decimal",
 		"char", "string", "text", "mediumText", "longText", "date", "dateTime", "time",
 		"timestamp", "timestamps", "softDeletes", "boolean", "json", "enum", "nullable",
-		"unsigned", "unique", "default", "comment", "dropColumn", "renameColumn", "index",
+		"unsigned", "unique", "default", "comment", "after", "dropColumn", "renameColumn", "index",
 		"uniqueIndex", "dropIndex", "foreign", "references", "on", "onDelete", "onUpdate",
 		"dropForeign":
 		return true

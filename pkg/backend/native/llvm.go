@@ -611,6 +611,7 @@ entry:
 		"fn_Blueprint_unique":             {ret: "i8*", args: []string{"i8*", "i64"}},
 		"fn_Blueprint_default":            {ret: "i8*", args: []string{"i8*", "i64"}},
 		"fn_Blueprint_comment":            {ret: "i8*", args: []string{"i8*", "i8*"}},
+		"fn_Blueprint_after":              {ret: "i8*", args: []string{"i8*", "i8*"}},
 		"fn_Blueprint_dropColumn":         {ret: "i8*", args: []string{"i8*", "i64"}},
 		"fn_Blueprint_renameColumn":       {ret: "i8*", args: []string{"i8*", "i8*", "i8*"}},
 		"fn_Blueprint_index":              {ret: "i8*", args: []string{"i8*", "i64", "i8*"}},

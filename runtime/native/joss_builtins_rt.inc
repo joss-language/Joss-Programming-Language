@@ -1097,6 +1097,7 @@ static void* joss_bp_add_col(void* bp, const char* name, const char* type_sql, b
     joss_map_set_i64(col, "nullable", is_pk ? 0 : 0);
     joss_map_set_i64(col, "unique", 0);
     joss_map_set_str(col, "default", "");
+    joss_map_set_str(col, "after", "");
     joss_arr_push_i64(cols, (int64_t)(uintptr_t)col);
     joss_map_set_i64(bp, "_last_col", (int64_t)(uintptr_t)col);
     return bp;
@@ -1198,6 +1199,24 @@ void* fn_Blueprint_default(void* bp, int64_t val) {
 }
 void* fn_Blueprint_unsigned(void* bp) { return bp; }
 void* fn_Blueprint_comment(void* bp, const char* text) { (void)text; return bp; }
+static bool joss_blueprint_valid_identifier(const char* value) {
+    if (!value || !value[0]) return false;
+    for (size_t i = 0; value[i]; i++) {
+        unsigned char ch = (unsigned char)value[i];
+        bool letter = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_';
+        if (!letter && (i == 0 || (!(ch >= '0' && ch <= '9') && ch != '$'))) return false;
+    }
+    return true;
+}
+void* fn_Blueprint_after(void* bp, const char* column) {
+    bp = (void*)(uintptr_t)joss_unbox_value((int64_t)(uintptr_t)bp);
+    column = unbox_web_cstr(column);
+    int64_t lv = bp ? joss_map_get_i64(bp, "_last_col") : 0;
+    if (joss_is_map_ptr(lv) && joss_blueprint_valid_identifier(column)) {
+        joss_map_set_str((void*)(uintptr_t)lv, "after", joss_web_strdup(column));
+    }
+    return bp;
+}
 void* fn_Blueprint_dropColumn(void* bp, int64_t cols) { (void)cols; return bp; }
 void* fn_Blueprint_renameColumn(void* bp, const char* from_col, const char* to_col) { (void)from_col; (void)to_col; return bp; }
 void* fn_Blueprint_index(void* bp, int64_t cols, const char* name) { (void)cols; (void)name; return bp; }
@@ -1225,13 +1244,14 @@ static const char* joss_schema_prefixed_table(const char* table, char* buf, size
     return buf;
 }
 
-static void joss_schema_append_col_def(JossStringBuilder* sb, void* col) {
+static void joss_schema_append_col_def(JossStringBuilder* sb, void* col, bool allow_after) {
     const char* cname = joss_map_get_str(col, "name");
     const char* ctype = joss_map_get_str(col, "type");
     bool is_pk = joss_map_get_i64(col, "pk") != 0;
     bool nullable = joss_map_get_i64(col, "nullable") != 0;
     bool uniq = joss_map_get_i64(col, "unique") != 0;
     const char* defv = joss_map_get_str(col, "default");
+    const char* after = joss_map_get_str(col, "after");
     joss_sb_append(sb, cname);
     joss_sb_append(sb, " ");
     joss_sb_append(sb, ctype);
@@ -1251,6 +1271,10 @@ static void joss_schema_append_col_def(JossStringBuilder* sb, void* col) {
                 joss_sb_append(sb, "'");
             }
         }
+    }
+    if (allow_after && after && after[0] && strcmp(joss_schema_dialect(), "mysql") == 0) {
+        joss_sb_append(sb, " AFTER ");
+        joss_sb_append(sb, after);
     }
 }
 
@@ -1274,7 +1298,7 @@ int64_t fn_Schema_create(const char* table, void* callback) {
     for (int64_t i = 0; i < n; i++) {
         if (i > 0) joss_sb_append(sb, ", ");
         void* col = (void*)(uintptr_t)joss_arr_get_i64(cols, i);
-        if (joss_is_map_ptr((int64_t)(uintptr_t)col)) joss_schema_append_col_def(sb, col);
+        if (joss_is_map_ptr((int64_t)(uintptr_t)col)) joss_schema_append_col_def(sb, col, false);
     }
     joss_sb_append(sb, ")");
     char* sql = joss_sb_to_string(sb);
@@ -1302,7 +1326,7 @@ int64_t fn_Schema_table(const char* table, void* callback) {
         joss_sb_append(sb, "ALTER TABLE ");
         joss_sb_append(sb, tbl);
         joss_sb_append(sb, " ADD COLUMN ");
-        joss_schema_append_col_def(sb, col);
+        joss_schema_append_col_def(sb, col, true);
         char* sql = joss_sb_to_string(sb);
         joss_schema_db_exec(sql, joss_arr_new(0));
         free(sql);

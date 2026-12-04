@@ -62,6 +62,7 @@ Implementación: [executeBlueprintMethod](../pkg/core/schema_blueprint.go#L41).
 
 | Método | Retorno publicado al analizador |
 |---|---|
+| `after` | `Blueprint` |
 | `bigInteger` | `Blueprint` |
 | `boolean` | `Blueprint` |
 | `char` | `Blueprint` |
@@ -1078,4 +1079,4 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `values`
 - `view`
 
-Total: 55 clases, 557 métodos y 172 built-ins.
+Total: 55 clases, 558 métodos y 172 built-ins.

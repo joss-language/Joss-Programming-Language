@@ -224,6 +224,12 @@ func (r *Runtime) executeBlueprintMethod(instance *Instance, method string, args
 		if len(args) > 0 {
 			modCol(fmt.Sprintf("comment('%s')", args[0].(string)))
 		}
+	case "after":
+		if len(args) > 0 {
+			if column, ok := args[0].(string); ok {
+				modCol("after(" + column + ")")
+			}
+		}
 
 	// Table commands
 	case "dropColumn":

@@ -105,7 +105,9 @@ func bootstrapFrameworkSchema(rt *core.Runtime) error {
 		return fmt.Errorf("no se pudo cargar std/database/framework_schema.joss")
 	}
 	source += "\nFrameworkSchema::bootstrap();\n"
-	_, stderr, exitCode, err := executeInlineSourceNative("<std/database/framework_schema.joss>", source, false)
+	// Schema and GranDB require the complete C11 runtime. Captured execution
+	// deliberately skips the Tier-1 in-memory emitter and uses Tier-2 LLVM.
+	_, stderr, exitCode, err := executeInlineSourceNative("<std/database/framework_schema.joss>", source, true)
 	if err != nil || exitCode != 0 {
 		return fmt.Errorf("bootstrap Joss del esquema framework falló (exit=%d): %v%s", exitCode, err, stderr)
 	}
