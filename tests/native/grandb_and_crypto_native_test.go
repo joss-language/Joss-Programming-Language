@@ -22,10 +22,6 @@ func TestNative_GranDB_RealSQLiteCRUD(t *testing.T) {
 	if !nc.HasNativeToolchain() {
 		t.Skip("clang not available on PATH")
 	}
-	if runtime.GOOS == "windows" {
-		t.Skip("SQLite3 C development library not preinstalled on Windows CI runner")
-	}
-
 	tmpDir := t.TempDir()
 	dbFile := filepath.Join(tmpDir, "app.sqlite")
 
@@ -84,6 +80,7 @@ print($del);
 		t.Fatalf("running grandb_sqlite_bin failed: %v\n%s", err, string(out))
 	}
 	got := strings.TrimSpace(string(out))
+	got = strings.ReplaceAll(got, "\r\n", "\n")
 	want := "1\nAlice\n1\nAlice Updated\n1"
 	if got != want {
 		t.Fatalf("GranDB SQLite CRUD mismatch:\ngot:\n%s\nwant:\n%s", got, want)

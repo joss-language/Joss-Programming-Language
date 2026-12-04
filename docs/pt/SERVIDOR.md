@@ -10,16 +10,19 @@ com `main.joss`, rotas e `Server::start()`.
 por um erro de inicialização (por exemplo, porque a porta já está em uso), o
 supervisor também sai em vez de continuar aguardando.
 
-`joss server start` supervisiona o processo do servidor. Ao pressionar `q` ou
-`Ctrl+C`, encerra o processo filho e libera seus sockets; se o processo termina
-por um erro de inicialização (por exemplo, porque a porta já está em uso), o
-supervisor também sai em vez de continuar aguardando.
-
 ```bash
 joss server start
 ```
 A porta de tempo de execução padrão é 8000. O modelo gerado grava
 `PORT="80"` em `env.joss`, para que o aplicativo use 80 até você alterá-lo.
+
+Antes de compilar o processo nativo, o supervisor abre o banco configurado,
+cria de forma idempotente as tabelas internas de migrações, Auth, MFA e Cron e
+executa as migrações pendentes do projeto. Um projeto novo usa `DB="sqlite"` e
+`DB_PATH="database.sqlite"`, portanto seus dados ficam armazenados localmente
+desde a primeira inicialização. Se a conexão persistente falhar, o servidor não
+inicia nem substitui silenciosamente o banco por memória. Mudar depois para
+MySQL, PostgreSQL ou SQL Server mantém o mesmo fluxo de migrações.
 
 ## Capacidades
 

@@ -52,30 +52,43 @@ public class GranDB {
         ($allowWildcard && $normalized == "*") ? {
             return "*"
         }
-        var $parts = explode(".", $normalized)
-        (count($parts) == 0) ? {
+        int $length = strlen($normalized)
+        ($length == 0) ? {
             throw "GranDB Error: identificador SQL inválido"
         }
-        foreach ($parts as $part) {
-            (strlen($part) == 0) ? {
-                throw "GranDB Error: identificador SQL inválido"
-            }
-            ($allowWildcard && $part == "*") ? {
-                continue
-            }
-            int $index = 0
-            int $b = __joss_string_byte_at($part, $index)
-            while ($b != 0) {
-                bool $valid = ($b >= 65 && $b <= 90) || ($b >= 97 && $b <= 122) || ($b == 95)
-                ($index > 0) ? {
-                    $valid = $valid || ($b >= 48 && $b <= 57) || ($b == 36)
-                }
-                (!$valid) ? {
+        int $index = 0
+        int $segmentIndex = 0
+        while ($index < $length) {
+            int $b = __joss_string_byte_at($normalized, $index)
+            ($b == 46) ? {
+                ($segmentIndex == 0) ? {
                     throw "GranDB Error: identificador SQL inválido"
                 }
+                $segmentIndex = 0
                 $index++
-                $b = __joss_string_byte_at($part, $index)
+                continue
             }
+            ($allowWildcard && $b == 42 && $segmentIndex == 0) ? {
+                int $next = __joss_string_byte_at($normalized, $index + 1)
+                ($next != 0 && $next != 46) ? {
+                    throw "GranDB Error: identificador SQL inválido"
+                }
+                $segmentIndex++
+                $index++
+                continue
+            }
+            bool $valid = ($b >= 65 && $b <= 90) || ($b >= 97 && $b <= 122) || ($b == 95)
+            ($segmentIndex > 0) ? {
+                $valid = $valid || ($b >= 48 && $b <= 57) || ($b == 36)
+            }
+            (!$valid) ? {
+                throw "GranDB Error: identificador SQL inválido"
+            }
+            $segmentIndex++
+            $index++
+        }
+        ($segmentIndex == 0) ? {
+            throw "GranDB Error: identificador SQL inválido"
         }
         return $normalized
     }
@@ -343,12 +356,12 @@ public class GranDB {
         return $this->where($col, "LIKE", $pattern)
     }
 
-    public func orWhereLike(string $col, string $val): GranDB {
+    public func orWhereLike(string $col, string $val) : GranDB {
         var $pattern = (strpos($val, "%") !== false) ? $val : ("%" . $val . "%")
         return $this->orWhere($col, "LIKE", $pattern)
     }
 
-    public func whereIn(string $col, array $values): GranDB {
+    public func whereIn(string $col, array $values) : GranDB {
         array<string> $placeholders = []
         var $len = count($values)
         var $i = 0
@@ -362,7 +375,7 @@ public class GranDB {
         return $this
     }
 
-    public func whereNotIn(string $col, array $values): GranDB {
+    public func whereNotIn(string $col, array $values) : GranDB {
         array<string> $placeholders = []
         var $len = count($values)
         var $i = 0

@@ -11,7 +11,16 @@ O nome pode ser escrito como `create_products`, `create_products_table` ou
 `product`; todas as três maneiras normalizam a tabela lógica para `products` e geram
 `CreateProductsTable`. A grafia do comando é `make:migration`.
 
-O gerador cria uma classe que estende `Migration`, com `up()` e `down()`. O executor executa migrações pendentes em ordem de nome e registra o lote na tabela de migração com o prefixo configurado.```joss
+O gerador cria uma classe que estende `Migration`, com `up()` e `down()`. O executor executa migrações pendentes em ordem de nome e registra o lote na tabela de migração com o prefixo configurado.
+
+Em um projeto novo, `joss server start` e `joss migrate` executam primeiro o
+bootstrap canônico `std/database/framework_schema.joss` por Joss Native. Ele
+cria de forma idempotente as tabelas de migrações, Auth, MFA e Cron com o
+prefixo configurado; Go apenas abre a conexão, verifica o esquema e registra
+os lotes. A mesma definição Joss se adapta a SQLite, MySQL, PostgreSQL e SQL
+Server por meio de `Schema`/`Blueprint`.
+
+```joss
 public class CreateProductsTable extends Migration {
     public func up() {
         Schema::create("products", func(Blueprint $table) {

@@ -64,6 +64,19 @@ func TestSchemaHasForeignChecksMySQLConstraintWithPrefix(t *testing.T) {
 	}
 }
 
+func TestBlueprintAfterIsMySQLOnlyAndValidatesIdentifier(t *testing.T) {
+	r := NewRuntime()
+	if got := r.buildColumnDefinition("user_id", "integer|nullable|after(id)", "mysql"); got != "user_id INTEGER NULL AFTER id" {
+		t.Fatalf("MySQL column with after = %q", got)
+	}
+	if got := r.buildColumnDefinition("user_id", "integer|nullable|after(id)", "sqlite"); got != "user_id INTEGER NULL" {
+		t.Fatalf("SQLite column unexpectedly preserved after = %q", got)
+	}
+	if got := r.buildColumnDefinition("user_id", "integer|after(id;DROP)", "mysql"); strings.Contains(got, "AFTER") {
+		t.Fatalf("unsafe after identifier reached SQL: %q", got)
+	}
+}
+
 func TestSchemaCommandsExecuteOnSQLite(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	if err != nil {

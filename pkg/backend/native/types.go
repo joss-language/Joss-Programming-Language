@@ -23,7 +23,7 @@ func MapLLVMType(t ir.Type) string {
 		return "i64"
 	case ir.TypeKindF32:
 		return "float"
-	case ir.TypeKindF64:
+	case ir.TypeKindF64, ir.TypeKindDecimal:
 		return "double"
 	case ir.TypeKindString:
 		return "i8*"

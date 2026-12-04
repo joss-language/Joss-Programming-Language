@@ -12,33 +12,7 @@ import (
 
 func runMigrations() {
 	fmt.Println(i18n.Tr("migrateStarting"))
-
-	defer func() {
-		if r := recover(); r != nil {
-			fmt.Println()
-			fmt.Println(i18n.Tr("migrateExecError", i18n.M{"error": r}))
-			os.Exit(1)
-		}
-	}()
-
-	// 1. Initialize Runtime
-	rt := core.NewRuntime()
-	rt.LoadEnv(nil)
-
-	if rt.GetDB() == nil {
-		fmt.Println(i18n.Tr("dbConnError"))
-		return
-	}
-	fmt.Println(i18n.Tr("migrateDbSuccess"))
-
-	// Ensure migration table exists
-	if err := rt.EnsureMigrationTable(); err != nil {
-		fmt.Println(i18n.Tr("migrateTableCreateError", i18n.M{"error": err}))
-		os.Exit(1)
-	}
-	rt.EnsureAuthTables()
-
-	if err := performMigrations(rt); err != nil {
+	if err := prepareServerDatabase(); err != nil {
 		fmt.Println(i18n.Tr("migrateRunError", i18n.M{"error": err}))
 		os.Exit(1)
 	}
@@ -107,7 +81,9 @@ func performMigrations(rt *core.Runtime) error {
 			if upMethod != nil {
 				fmt.Println(i18n.Tr("migrateRunningUp", i18n.M{"class": migrationClass.Name.Value}))
 				wrapped := string(data) + fmt.Sprintf("\nvar $__joss_mig = new %s();\n$__joss_mig->up();\n", migrationClass.Name.Value)
-				_, _, exitCode, execErr := executeInlineSourceNative(file, wrapped, false)
+				// Schema migrations require the complete C11 database runtime, so
+				// bypass the Tier-1 in-memory emitter and execute through LLVM.
+				_, _, exitCode, execErr := executeInlineSourceNative(file, wrapped, true)
 				if execErr != nil || exitCode != 0 {
 					return fmt.Errorf("ejecutando migracion nativa %s (exit=%d): %v", filename, exitCode, execErr)
 				}

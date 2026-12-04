@@ -66,7 +66,11 @@ jobs:
       - name: 📥 Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          # This job only needs the selected commit. A full tag fetch
+          # fails on case-insensitive Windows runners while the repository still
+          # contains historical tags that differ only by case.
+          fetch-depth: 1
+          fetch-tags: false
 
       - name: 🏷️ Resolve release metadata
         id: meta
@@ -145,13 +149,26 @@ jobs:
       - name: 📥 Checkout repository
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          # Avoid fetching historical tags that differ only by case; the files
+          # ref backend cannot represent both names on Windows.
+          fetch-depth: 1
+          fetch-tags: false
 
       - name: 🐹 Set up Go
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: 🦀 Build Rust runtime staticlib for native tests
+        shell: bash
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          cargo build --release --manifest-path runtime/rust/Cargo.toml --target x86_64-pc-windows-gnu
+          rust_rt_posix="$PWD/runtime/rust/target/x86_64-pc-windows-gnu/release/libjoss_rt_rs.a"
+          test -s "$rust_rt_posix"
+          rust_rt_lib="$(cygpath -w "$rust_rt_posix")"
+          echo "JOSS_RUST_RT_LIB=$rust_rt_lib" >> "$GITHUB_ENV"
 
       - name: 🔨 Build multi-platform archives (build_all.ps1)
         id: build_dist

@@ -201,6 +201,7 @@ snapshot. Sobrescribir, expirar, olvidar o vaciar una entrada destruye su scope;
 `fn_Cache_*` y sus tablas globales fueron eliminados de C.
 
 `joss build` compila siempre a través de la ruta nativa AOT (`PreparedProgram → Joss Native IR → ir.VerifyProgram → Native Backend / LLVM -O3`), generando ejecutables nativos reales autocontenidos (PE `.exe`, ELF, Mach-O) en `build/` sin serializar AST ni embeber runtime Go:
+- **Importes y decimal**: `decimal` se representa como `double` únicamente en la frontera ABI nativa; el lowerer y el backend emiten operaciones `fadd`/`fmul`/`fdiv` y conversiones explícitas. Los números decodificados desde JSON mixto se normalizan antes de usarse como enteros, evitando interpretar los bits IEEE-754 como un `int64`.
 - **Programas CLI puros**: Se compilan a código máquina puro / LLVM `-O3` (~14 KB - 32 KB) sin DLLs complementarias.
 - **Aplicaciones con servicios web/DB/GUI**: Enlazan selectivamente los módulos C11 de `runtime/native/` requeridos por el programa y sellan el VFS/configuración encriptada con AES-256 (`env.enc`).
 

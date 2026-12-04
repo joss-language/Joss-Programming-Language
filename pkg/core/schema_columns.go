@@ -228,6 +228,12 @@ func (r *Runtime) buildColumnDefinition(name, typeStr, driver string) string {
 					def += fmt.Sprintf(" COMMENT %s", val)
 				}
 			}
+			if strings.HasPrefix(mod, "after(") && strings.HasSuffix(mod, ")") {
+				column := strings.TrimSuffix(strings.TrimPrefix(mod, "after("), ")")
+				if sqlIdentifierPart.MatchString(column) {
+					def += " AFTER " + column
+				}
+			}
 		}
 	}
 

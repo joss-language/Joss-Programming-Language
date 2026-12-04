@@ -454,7 +454,7 @@ func (r *Runtime) GetDB() *sql.DB {
 
 	// Connect to DB lazily
 	dbDriver := "mysql"
-	if val, ok := r.Env["DB"]; ok {
+	if val, ok := r.Env["DB"]; ok && strings.TrimSpace(val) != "" {
 		dbDriver = normalizeDatabaseDriver(val)
 	}
 
@@ -473,11 +473,6 @@ func (r *Runtime) GetDB() *sql.DB {
 				fmt.Printf("[Security] Error setting busy_timeout: %v\n", err)
 			}
 		}
-
-		r.EnsureCronTable()
-		r.EnsureMigrationTable()
-		r.EnsureAuthTables()
-		r.EnsureMFATables()
 
 		// Connection Pooling Settings
 		db.SetMaxOpenConns(25)

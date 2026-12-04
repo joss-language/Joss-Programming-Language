@@ -10,16 +10,19 @@ stops the child process and releases its sockets; if the process exits because
 of a startup error (for example, a port is already in use), the supervisor
 also exits instead of waiting indefinitely.
 
-`joss server start` supervises the server process. Pressing `q` or `Ctrl+C`
-stops the child process and releases its sockets; if the process exits because
-of a startup error (for example, a port is already in use), the supervisor
-also exits instead of waiting indefinitely.
-
 ```bash
 joss server start
 ```
 The default runtime port is 8000. The generated template writes
 `PORT="80"` in `env.joss`, so that application uses 80 until you change it.
+
+Before compiling the native process, the supervisor opens the configured
+database, idempotently creates the internal migration, Auth, MFA, and Cron
+tables, and runs pending project migrations. A new project uses `DB="sqlite"`
+and `DB_PATH="database.sqlite"`, so its data is stored locally from the first
+startup. If the persistent connection fails, the server does not start or
+silently replace the database with memory. Switching later to MySQL,
+PostgreSQL, or SQL Server keeps the same migration flow.
 
 ## Capabilities
 

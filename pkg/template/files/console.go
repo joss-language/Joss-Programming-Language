@@ -118,6 +118,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         jq \
     && rm -rf /var/lib/apt/lists/*
 
+# Toolchain Rust estable para el runtime nativo en ARM64 y amd64.
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+    | sh -s -- -y --profile minimal
+ENV PATH="/root/.cargo/bin:${PATH}"
+
 # Descargar e instalar la versión release oficial de Joss CLI
 RUN set -eux; \
     arch="$(dpkg --print-architecture)"; \
@@ -139,6 +144,13 @@ WORKDIR /app
 
 # Copiar el código del proyecto
 COPY . .
+
+RUN mkdir -p /tmp/joss-rust-src \
+    && curl -fsSL https://github.com/joss-language/Joss-Programming-Language/archive/refs/heads/main.tar.gz \
+       | tar -xz --strip-components=1 -C /tmp/joss-rust-src \
+    && cargo build --manifest-path /tmp/joss-rust-src/runtime/rust/Cargo.toml --release \
+    && test -s /tmp/joss-rust-src/runtime/rust/target/release/libjoss_rt_rs.a
+ENV JOSS_RUST_RT_LIB=/tmp/joss-rust-src/runtime/rust/target/release/libjoss_rt_rs.a
 
 # Instalar dependencias/plugins si joss.yaml las declara
 RUN joss pub install || true

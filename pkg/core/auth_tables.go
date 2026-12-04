@@ -98,6 +98,11 @@ func (r *Runtime) ensureAuthTables(usersTable, rolesTable, prefix string) bool {
 		hasCol, _ := r.executeSchemaMethod(nil, "hasColumn", []interface{}{"users", colName}).(bool)
 		if !hasCol {
 			if err := r.addInternalSchemaColumn("users", schemaColumn{name: colName, definition: colType}); err != nil {
+				// Some dialect metadata APIs can lag immediately after CREATE TABLE;
+				// a duplicate means the desired idempotent state already exists.
+				if strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+					continue
+				}
 				fmt.Printf("[Auth] Error agregando users.%s: %v\n", colName, err)
 				return false
 			}
