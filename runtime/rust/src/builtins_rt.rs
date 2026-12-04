@@ -28,11 +28,9 @@ pub unsafe extern "C" fn joss_fast_hash(s: *const c_char) -> i64 {
         return 0;
     }
     let mut h = 2166136261u32;
-    let mut p = s as *const u8;
-    while *p != 0 {
-        h ^= *p as u32;
+    for &byte in CStr::from_ptr(s).to_bytes() {
+        h ^= byte as u32;
         h = h.wrapping_mul(16777619);
-        p = p.add(1);
     }
     h as i64
 }
