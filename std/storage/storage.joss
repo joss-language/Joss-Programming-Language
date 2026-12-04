@@ -69,7 +69,7 @@ public class OCIStorage {
 
         var $url = "https://" . $host . $targetPath
         var $headers = {
-        "Host": $host,
+        "Host" : $host,
         "Date": $date,
         "Authorization": $authHeader,
         "Accept": "*/*"

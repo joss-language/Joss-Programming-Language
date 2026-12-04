@@ -49,3 +49,13 @@ func GetStdlibUnits() []semanticanalyzer.SourceUnit {
 	})
 	return units
 }
+
+// FrameworkSchemaSource returns the canonical Joss-only framework schema
+// bootstrap used by the CLI before project migrations.
+func FrameworkSchemaSource() string {
+	data, err := stdlibFS.ReadFile("database/framework_schema.joss")
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}

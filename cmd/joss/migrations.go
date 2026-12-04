@@ -12,33 +12,7 @@ import (
 
 func runMigrations() {
 	fmt.Println(i18n.Tr("migrateStarting"))
-
-	defer func() {
-		if r := recover(); r != nil {
-			fmt.Println()
-			fmt.Println(i18n.Tr("migrateExecError", i18n.M{"error": r}))
-			os.Exit(1)
-		}
-	}()
-
-	// 1. Initialize Runtime
-	rt := core.NewRuntime()
-	rt.LoadEnv(nil)
-
-	if rt.GetDB() == nil {
-		fmt.Println(i18n.Tr("dbConnError"))
-		return
-	}
-	fmt.Println(i18n.Tr("migrateDbSuccess"))
-
-	// Ensure migration table exists
-	if err := rt.EnsureMigrationTable(); err != nil {
-		fmt.Println(i18n.Tr("migrateTableCreateError", i18n.M{"error": err}))
-		os.Exit(1)
-	}
-	rt.EnsureAuthTables()
-
-	if err := performMigrations(rt); err != nil {
+	if err := prepareServerDatabase(); err != nil {
 		fmt.Println(i18n.Tr("migrateRunError", i18n.M{"error": err}))
 		os.Exit(1)
 	}

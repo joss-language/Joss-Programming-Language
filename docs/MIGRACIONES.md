@@ -16,6 +16,13 @@ El nombre puede escribirse como `create_products`, `create_products_table` o
 
 El generador crea una clase que extiende `Migration`, con `up()` y `down()`. El runner ejecuta migraciones pendientes en orden de nombre y registra el batch en la tabla de migraciones con el prefijo configurado.
 
+En un proyecto nuevo, `joss server start` y `joss migrate` ejecutan primero el
+bootstrap canónico `std/database/framework_schema.joss` por Joss Native. Ese
+bootstrap crea, de forma idempotente y con el prefijo configurado, las tablas de
+migraciones, Auth, MFA y Cron; Go sólo abre la conexión, verifica el esquema y
+registra los batches. La misma definición Joss se adapta a SQLite, MySQL,
+PostgreSQL y SQL Server mediante `Schema`/`Blueprint`.
+
 ```joss
 public class CreateProductsTable extends Migration {
     public func up() {

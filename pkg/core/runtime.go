@@ -474,11 +474,6 @@ func (r *Runtime) GetDB() *sql.DB {
 			}
 		}
 
-		r.EnsureCronTable()
-		r.EnsureMigrationTable()
-		r.EnsureAuthTables()
-		r.EnsureMFATables()
-
 		// Connection Pooling Settings
 		db.SetMaxOpenConns(25)
 		db.SetMaxIdleConns(25)
