@@ -132,7 +132,11 @@ func verifyFrameworkSchema(db *sql.DB, env map[string]string) error {
 		return `"` + name + `"`
 	}
 	for _, table := range []string{"migration", "roles", "users", "password_resets", "user_social_accounts", "cron", "user_mfa_methods", "user_recovery_codes", "security_logs", "user_mfa_challenges"} {
-		rows, err := db.Query("SELECT 1 FROM " + quote(prefix+table) + " LIMIT 0")
+		query := "SELECT 1 FROM " + quote(prefix+table) + " LIMIT 0"
+		if driver == "sqlserver" || driver == "mssql" {
+			query = "SELECT TOP 0 1 FROM " + quote(prefix+table)
+		}
+		rows, err := db.Query(query)
 		if err != nil {
 			return fmt.Errorf("el bootstrap Joss no creó %s%s: %w", prefix, table, err)
 		}
