@@ -25,6 +25,12 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Install native Linux toolchain dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld libsqlite3-dev libssl-dev libunwind-dev
+
       - name: Auto-format Go code
         id: gofmt
         shell: bash
@@ -141,6 +147,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Install native Linux toolchain dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld libsqlite3-dev libssl-dev libunwind-dev
 
       - name: Build Rust runtime staticlib
         shell: bash

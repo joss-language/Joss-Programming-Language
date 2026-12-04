@@ -20,7 +20,7 @@ jobs:
       - name: Install C11 runtime dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang libsqlite3-dev libpq-dev libmysqlclient-dev libssl-dev
+          sudo apt-get install -y clang libsqlite3-dev libpq-dev libmysqlclient-dev libssl-dev libunwind-dev
 
       - name: Build Rust runtime for C11 tests
         run: cargo build --release --manifest-path runtime/rust/Cargo.toml --target-dir "$RUNNER_TEMP/joss-rust"
@@ -62,7 +62,7 @@ jobs:
       - name: Install Clang + SQLite + OpenSSL
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld libsqlite3-dev libssl-dev
+          sudo apt-get install -y clang lld libsqlite3-dev libssl-dev libunwind-dev
 
       - name: Build Rust runtime staticlib
         run: |
