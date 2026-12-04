@@ -31,7 +31,13 @@ func (a *Analyzer) inferCall(call *parser.CallExpression, current *scope) typesy
 				return builtin.ReturnType
 			}
 			a.checkCall(builtin, call.Arguments, current, identifier.Token)
-			a.recordResolvedCall(call, "builtin::"+name, CallKindBuiltin, builtin.ReturnType)
+			returnType := builtin.ReturnType
+			if name == "abs" && len(call.Arguments) == 1 && a.facts != nil {
+				if argumentType, ok := a.facts.InferredTypes[call.Arguments[0]]; ok && argumentType.Kind == typesystem.Int {
+					returnType = argumentType
+				}
+			}
+			a.recordResolvedCall(call, "builtin::"+name, CallKindBuiltin, returnType)
 			if name == "send" && len(call.Arguments) >= 2 {
 				chanType := a.inferExpression(call.Arguments[0], current)
 				valType := a.inferExpression(call.Arguments[1], current)
@@ -47,7 +53,7 @@ func (a *Analyzer) inferCall(call *parser.CallExpression, current *scope) typesy
 					return *chanType.Element
 				}
 			}
-			return builtin.ReturnType
+			return returnType
 		}
 		if function, exists := a.functions[name]; exists {
 			if function.callable.Visibility == "private" && function.file != a.file {

@@ -1596,7 +1596,7 @@ func (e *LLVMEmitter) emitInstruction(inst ir.Instruction) (string, error) {
 				pre, ev := e.coerceLLVM(el, "i8*", fmt.Sprintf("na_%p_%d", i, idx))
 				lines = append(lines, fmt.Sprintf("%scall void @joss_arr_push_str(i8* %s, i8* %s)", pre, e.formatValue(i.Dest), ev))
 			} else {
-				pre, ev := e.coerceLLVM(el, "i64", fmt.Sprintf("na_%p_%d", i, idx))
+				pre, ev := e.coerceLLVMStorageWord(el, fmt.Sprintf("na_%p_%d", i, idx))
 				lines = append(lines, fmt.Sprintf("%scall void @joss_arr_push_i64(i8* %s, i64 %s)", pre, e.formatValue(i.Dest), ev))
 			}
 		}
@@ -1624,7 +1624,7 @@ func (e *LLVMEmitter) emitInstruction(inst ir.Instruction) (string, error) {
 			preVal, valVal := e.coerceLLVM(i.Val, "i8*", fmt.Sprintf("as_v_%p", i))
 			return fmt.Sprintf("%s%s%scall void @joss_arr_set_str(i8* %s, i64 %s, i8* %s)", preArr, preIdx, preVal, arrVal, idxVal, valVal), nil
 		}
-		preVal, valVal := e.coerceLLVM(i.Val, "i64", fmt.Sprintf("as_v_%p", i))
+		preVal, valVal := e.coerceLLVMStorageWord(i.Val, fmt.Sprintf("as_v_%p", i))
 		return fmt.Sprintf("%s%s%scall void @__joss_fast_arr_set(i8* %s, i64 %s, i64 %s)", preArr, preIdx, preVal, arrVal, idxVal, valVal), nil
 
 	case *ir.NewMapInst:
@@ -2459,6 +2459,25 @@ func (e *LLVMEmitter) coerceLLVM(val ir.Value, targetLLVM string, tag string) (s
 		return fmt.Sprintf("%s = %s %s %s to i64\n\t", tmp, extOp, srcLLVM, valStr), tmp
 	}
 	return "", valStr
+}
+
+// coerceLLVMStorageWord preserves the in-memory representation used by typed
+// arrays. Floating-point elements occupy one 64-bit slot as IEEE-754 bits;
+// converting them numerically to i64 would corrupt the value before a later
+// ArrayGetInst reinterprets that slot as double.
+func (e *LLVMEmitter) coerceLLVMStorageWord(val ir.Value, tag string) (string, string) {
+	valStr := e.formatValue(val)
+	tmp := fmt.Sprintf("%%storage_%s", tag)
+	switch MapLLVMType(val.Type()) {
+	case "double":
+		return fmt.Sprintf("%s = bitcast double %s to i64\n\t", tmp, valStr), tmp
+	case "float":
+		bits := tmp + "_bits"
+		return fmt.Sprintf("%s = bitcast float %s to i32\n\t%s = zext i32 %s to i64\n\t", bits, valStr, tmp, bits), tmp
+	case "i1":
+		return fmt.Sprintf("%s = zext i1 %s to i64\n\t", tmp, valStr), tmp
+	}
+	return e.coerceLLVM(val, "i64", tag)
 }
 
 func (e *LLVMEmitter) emitDirectCall(sym string, dest *ir.TempValue, args []ir.Value, tag string) string {

@@ -91,6 +91,21 @@ int $result = value()
 	}
 }
 
+func TestPrepareProgramPreservesIntegerAbsReturnType(t *testing.T) {
+	p := parser.NewParser(parser.NewLexer(`var $value = abs(-42)`))
+	program := p.ParseProgram()
+	environment := NewEnvironment()
+	environment.Builtins["abs"] = Callable{Name: "abs", ReturnType: typesystem.Type{Kind: typesystem.Float}, Variadic: true}
+
+	prepared := PrepareProgram([]SourceUnit{{Path: "abs.joss", Program: program}}, environment)
+	assignment := program.Statements[0].(*parser.LetStatement)
+	call := assignment.Value.(*parser.CallExpression)
+	fact, exists := prepared.Facts.ResolvedCalls[call]
+	if !exists || fact.ReturnType.Kind != typesystem.Int {
+		t.Fatalf("integer abs resolved return = %#v, exists=%v; want int", fact, exists)
+	}
+}
+
 func TestPrepareProgramDetachesInputContainers(t *testing.T) {
 	p := parser.NewParser(parser.NewLexer(`public func value(): int { return 1 }`))
 	units := []SourceUnit{{Path: "value.joss", Program: p.ParseProgram()}}

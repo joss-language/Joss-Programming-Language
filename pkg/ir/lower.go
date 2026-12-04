@@ -2992,8 +2992,12 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				if len(args) > 0 {
 					retType = args[0].Type()
 				}
-			case "abs", "intval", "strlen", "len", "count":
+			case "intval", "strlen", "len", "count":
 				retType = TypeI64
+			case "abs":
+				if len(args) > 0 && args[0].Type().IsInteger() {
+					retType = args[0].Type()
+				}
 			case "boolval", "str_contains", "contains":
 				retType = TypeBool
 			case "min", "max":
