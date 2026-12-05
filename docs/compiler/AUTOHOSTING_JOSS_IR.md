@@ -17,6 +17,7 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   Las pruebas verifican las firmas exactas de ambas secuencias, no solo su tamaño.
 - `std/compiler/runtime.joss` centraliza helpers puros de bytes y truthiness usados por las fases del compilador.
   Incluye `BinaryWriter` little-endian para construir contenedores ejecutables sin depender de C, Rust o LLVM.
+- `PEContainer` construye el primer layout PE32+ determinista de una sección `.text`; todavía no incluye imports dinámicos.
 
 Estos módulos se cargan desde el `embed` canónico de `std/std.go` y se ejecutan mediante el mismo runtime Joss que usa el resto de la biblioteca estándar.
 

@@ -37,6 +37,12 @@ public class BinaryWriter {
         return $this
     }
 
+    public func u64(int $value): BinaryWriter {
+        $this->u32($value)
+        $this->u32(intval($value / 4294967296))
+        return $this
+    }
+
     public func pad(int $count, int $value = 0): BinaryWriter {
         int $index = 0
         while ($index < $count) {

@@ -106,3 +106,36 @@ public class NativeCodegen {
         return $bytes
     }
 }
+
+public class PEContainer {
+    public func emit(array<int> $text, string $architecture = "amd64"): array<int> {
+        BinaryWriter $writer = new BinaryWriter()
+        int $textLength = count($text)
+        int $textRaw = intval(($textLength + 511) / 512) * 512
+        ($textRaw == 0) ? { $textRaw = 512 }
+        int $machine = 34404
+        ($architecture == "arm64" || $architecture == "aarch64") ? { $machine = 43620 }
+
+        // DOS header: MZ and e_lfanew = 0x40.
+        $writer->u16(23117)->pad(58)->u32(64)
+        // PE signature and one-section COFF header.
+        $writer->u8(80)->u8(69)->u8(0)->u8(0)
+        $writer->u16($machine)->u16(1)->u32(0)->u32(0)->u32(0)->u16(240)->u16(34)
+        // PE32+ optional header.
+        $writer->u16(523)->u8(1)->u8(0)->u32($textRaw)->u32(0)->u32(0)
+        $writer->u32(4096)->u32(4096)->u64(5368709120)->u32(4096)->u32(512)
+        $writer->u16(6)->u16(0)->u16(0)->u16(0)->u16(6)->u16(0)
+        $writer->u32(0)->u32(8192)->u32(512)->u32(0)->u16(3)->u16(256)
+        $writer->u64(4194304)->u64(65536)->u64(16777216)->u64(65536)->u32(0)->u32(16)
+        // Data directories: no imports in the bootstrap artifact.
+        $writer->pad(128)
+        // .text section header.
+        $writer->u8(46)->u8(116)->u8(101)->u8(120)->u8(116)->pad(3)
+        $writer->u32($textLength)->u32(4096)->u32($textRaw)->u32(512)
+        $writer->u32(0)->u32(0)->u16(0)->u16(0)->u32(1610612768)
+        $writer->pad(512 - count($writer->bytes))
+        foreach ($text as $byte) { $writer->u8($byte) }
+        $writer->pad($textRaw - $textLength)
+        return $writer->bytes
+    }
+}
