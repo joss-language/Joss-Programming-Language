@@ -87,6 +87,12 @@ public func windowsImportDemo(): string {
     array<int> $image = $container->emitExit(12)
     return strval($image[0]) . ":" . strval($image[64]) . ":" . strval($image[512]) . ":" . strval($image[1024]) . ":" . strval(count($image))
 }
+
+public func driverDemo(): string {
+    SelfHostedCompiler $compiler = new SelfHostedCompiler()
+    array<int> $image = $compiler->compile("return 4", "elf", "amd64")
+    return strval($image[0]) . ":" . strval($image[4096])
+}
 `
 	p := parser.NewParser(parser.NewLexer(source))
 	program := p.ParseProgram()
@@ -145,5 +151,9 @@ public func windowsImportDemo(): string {
 	windowsFn := runtime.Functions["windowsImportDemo"]
 	if windows := runtime.CallMethodEvaluated(windowsFn, nil, nil); windows != "77:80:185:70:1536" {
 		t.Fatalf("self-hosted Windows import container returned %v", windows)
+	}
+	driverFn := runtime.Functions["driverDemo"]
+	if driver := runtime.CallMethodEvaluated(driverFn, nil, nil); driver != "127:184" {
+		t.Fatalf("self-hosted compiler driver returned %v", driver)
 	}
 }

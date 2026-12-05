@@ -1,0 +1,21 @@
+// Driver único del compilador autoalojado. La selección de formato y destino
+// ocurre dentro de Joss; el CLI no necesita un flag --backend.
+
+public class SelfHostedCompiler {
+    public string $error = ""
+
+    public func compile(string $source, string $format = "elf", string $architecture = "amd64"): array<int> {
+        $this->error = ""
+        CompilerFrontend $frontend = new CompilerFrontend()
+        IRProgram $program = $frontend->compile($source, "selfhost")
+        NativeCodegen $codegen = new NativeCodegen()
+        string $normalized = strtolower($format)
+        ($normalized == "pe" || $normalized == "windows") ? {
+            return $codegen->emitPE($program)
+        }
+        ($normalized == "macho" || $normalized == "macos" || $normalized == "darwin") ? {
+            return $codegen->emitMachO($program, $architecture)
+        }
+        return $codegen->emitELF($program, $architecture)
+    }
+}
