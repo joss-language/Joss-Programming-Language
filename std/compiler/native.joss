@@ -167,3 +167,25 @@ public class ELFContainer {
         return $writer->bytes
     }
 }
+
+public class MachOContainer {
+    public func emit(array<int> $text, string $architecture = "amd64"): array<int> {
+        BinaryWriter $writer = new BinaryWriter()
+        int $textLength = count($text)
+        int $textRaw = intval(($textLength + 4095) / 4096) * 4096
+        ($textRaw == 0) ? { $textRaw = 4096 }
+        int $cpu = 16777223
+        ($architecture == "arm64" || $architecture == "aarch64") ? { $cpu = 16777228 }
+        // mach_header_64 plus one LC_SEGMENT_64 and LC_MAIN.
+        $writer->u32(4277009103)->u32($cpu)->u32(0)->u32(2)->u32(2)->u32(96)->u32(2097285)->u32(0)
+        $writer->u32(25)->u32(72)
+        $writer->pad(16)
+        $writer->u64(4294967296)->u64(8192)->u64(0)->u64(8192)
+        $writer->u32(7)->u32(5)->u32(0)->u32(0)
+        $writer->u32(2147483688)->u32(24)->u64(4096)->u64(0)
+        $writer->pad(4096 - count($writer->bytes))
+        foreach ($text as $byte) { $writer->u8($byte) }
+        $writer->pad($textRaw - $textLength)
+        return $writer->bytes
+    }
+}

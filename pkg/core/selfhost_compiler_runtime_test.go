@@ -57,6 +57,12 @@ public func elfDemo(): string {
     array<int> $image = $container->emit([184, 0, 0, 0, 0, 195])
     return strval($image[0]) . ":" . strval($image[1]) . ":" . strval($image[4]) . ":" . strval(count($image))
 }
+
+public func machoDemo(): string {
+    MachOContainer $container = new MachOContainer()
+    array<int> $image = $container->emit([195], "arm64")
+    return strval($image[0]) . ":" . strval($image[1]) . ":" . strval($image[4]) . ":" . strval(count($image))
+}
 `
 	p := parser.NewParser(parser.NewLexer(source))
 	program := p.ParseProgram()
@@ -99,5 +105,9 @@ public func elfDemo(): string {
 	elfFn := runtime.Functions["elfDemo"]
 	if elf := runtime.CallMethodEvaluated(elfFn, nil, nil); elf != "127:69:2:8192" {
 		t.Fatalf("self-hosted ELF container returned %v", elf)
+	}
+	machoFn := runtime.Functions["machoDemo"]
+	if macho := runtime.CallMethodEvaluated(machoFn, nil, nil); macho != "207:250:12:8192" {
+		t.Fatalf("self-hosted Mach-O container returned %v", macho)
 	}
 }
