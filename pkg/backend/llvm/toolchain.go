@@ -122,7 +122,9 @@ func probeToolchainDir(dir, prefix string) ToolchainInfo {
 	}
 	for _, cand := range zigCandidates {
 		if fi, statErr := os.Stat(cand); statErr == nil && !fi.IsDir() {
-			if libInfo, libErr := os.Stat(filepath.Join(dir, "lib", "zig")); libErr != nil || !libInfo.IsDir() {
+			// Official Zig distributions keep the compiler support tree under
+			// lib/std/zig; requiring lib/zig would reject valid releases.
+			if libInfo, libErr := os.Stat(filepath.Join(dir, "lib", "std", "zig")); libErr != nil || !libInfo.IsDir() {
 				continue
 			}
 			return ToolchainInfo{
