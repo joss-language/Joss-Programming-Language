@@ -16,3 +16,33 @@ public class CompilerRuntime {
         return true
     }
 }
+
+public class BinaryWriter {
+    public array<int> $bytes = []
+
+    public func u8(int $value): BinaryWriter {
+        $this->bytes = CompilerRuntime::appendByte($this->bytes, $value)
+        return $this
+    }
+
+    public func u16(int $value): BinaryWriter {
+        $this->u8($value)
+        $this->u8(intval($value / 256))
+        return $this
+    }
+
+    public func u32(int $value): BinaryWriter {
+        $this->u16($value)
+        $this->u16(intval($value / 65536))
+        return $this
+    }
+
+    public func pad(int $count, int $value = 0): BinaryWriter {
+        int $index = 0
+        while ($index < $count) {
+            $this->u8($value)
+            $index = $index + 1
+        }
+        return $this
+    }
+}

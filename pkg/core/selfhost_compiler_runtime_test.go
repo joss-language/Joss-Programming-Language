@@ -30,6 +30,13 @@ public func parseDemo(): string {
     CompilerParser $parser = new CompilerParser($tokens)
     return $debug . "=" . strval($parser->parseReturnValue())
 }
+
+public func binaryDemo(): string {
+    BinaryWriter $writer = new BinaryWriter()
+    $writer->u16(23117)
+    $writer->u32(305419896)
+    return strval($writer->bytes[0]) . ":" . strval($writer->bytes[1]) . ":" . strval($writer->bytes[2]) . ":" . strval($writer->bytes[5])
+}
 `
 	p := parser.NewParser(parser.NewLexer(source))
 	program := p.ParseProgram()
@@ -56,5 +63,9 @@ public func parseDemo(): string {
 	result, ok := runtime.CallMethodEvaluated(fn, nil, nil).(string)
 	if !ok || !strings.Contains(result, "; Joss Native IR: demo") || !strings.Contains(result, "add 7 5") || !strings.Contains(result, "return 12") || !strings.Contains(result, "x86_64:6:184:195") || !strings.Contains(result, "aarch64:8:128:214") {
 		t.Fatalf("self-hosted frontend produced unexpected IR: %v", result)
+	}
+	binaryFn := runtime.Functions["binaryDemo"]
+	if binary := runtime.CallMethodEvaluated(binaryFn, nil, nil); binary != "77:90:120:18" {
+		t.Fatalf("self-hosted binary writer returned %v", binary)
 	}
 }

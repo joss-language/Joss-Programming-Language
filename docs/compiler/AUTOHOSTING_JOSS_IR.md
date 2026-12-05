@@ -16,6 +16,7 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   También emite la forma equivalente AArch64 (`mov w0, #imm16; ret`).
   Las pruebas verifican las firmas exactas de ambas secuencias, no solo su tamaño.
 - `std/compiler/runtime.joss` centraliza helpers puros de bytes y truthiness usados por las fases del compilador.
+  Incluye `BinaryWriter` little-endian para construir contenedores ejecutables sin depender de C, Rust o LLVM.
 
 Estos módulos se cargan desde el `embed` canónico de `std/std.go` y se ejecutan mediante el mismo runtime Joss que usa el resto de la biblioteca estándar.
 
