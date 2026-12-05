@@ -1,0 +1,25 @@
+// Frontend bootstrap del compilador autoalojado.
+// La salida ya es IR canónica; las fases siguientes reemplazarán el cuerpo
+// provisional por declaraciones y expresiones reales sin cambiar su contrato.
+
+public class CompilerFrontend {
+    public string $error = ""
+
+    public func compile(string $source, string $moduleName): IRProgram {
+        $this->error = ""
+        CompilerLexer $lexer = new CompilerLexer($source)
+        array<CompilerToken> $tokens = $lexer->tokenize()
+        ($tokens == null || count($tokens) == 0) ? {
+            $this->error = "el lexer no produjo tokens"
+            return new IRProgram($moduleName)
+        }
+
+        IRProgram $program = new IRProgram($moduleName)
+        IRFunction $main = new IRFunction("main", "int")
+        IRBlock $entry = $main->blocks[0]
+        $entry->terminate("return", [0])
+        $program->addFunction($main)
+        $program->requireRuntime("core")
+        return $program
+    }
+}

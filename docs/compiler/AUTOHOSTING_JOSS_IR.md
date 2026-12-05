@@ -1,0 +1,25 @@
+# IR y backend autoalojados en Joss
+
+<!-- joss-check: El ejemplo requiere la biblioteca estándar embebida y el runtime de Joss. -->
+
+Esta fase inicia el autoalojamiento del compilador sin cambiar la selección automática de backend de `joss`. El usuario no necesita indicar un backend.
+
+## Componentes actuales
+
+- `std/compiler/ir.joss` define `IRInstruction`, `IRBlock`, `IRFunction` e `IRProgram`.
+- `std/compiler/verifier.joss` valida que el programa tenga funciones, bloques y terminadores.
+- `std/compiler/token.joss` y `std/compiler/lexer.joss` contienen el primer lexer escrito en Joss.
+- `std/compiler/frontend.joss` convierte una fuente en un `IRProgram` bootstrap.
+- `std/compiler/native.joss` emite una imagen x86_64 mínima directamente como bytes (`mov eax, imm32; ret`).
+
+Estos módulos se cargan desde el `embed` canónico de `std/std.go` y se ejecutan mediante el mismo runtime Joss que usa el resto de la biblioteca estándar.
+
+## Ruta de migración
+
+1. Completar el lexer en Joss usando las definiciones canónicas de `pkg/parser/token.go`.
+2. Añadir parser Pratt y lowering de declaraciones y expresiones a `IRInstruction`.
+3. Extender el verificador con tipos, CFG y dominancia.
+4. Completar emisores de bytes para x86_64 y AArch64 y sus contenedores ELF, PE y Mach-O.
+5. Usar el compilador actual solo como bootstrap hasta que `stage1` compile de nuevo su propio código.
+
+LLVM queda como integración opcional para desarrolladores; no forma parte del camino automático del usuario.

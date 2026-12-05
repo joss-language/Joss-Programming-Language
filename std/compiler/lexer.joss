@@ -1,0 +1,76 @@
+// Lexer mínimo del compilador autoalojado. Mantiene la política léxica en Joss
+// y deja al parser la interpretación de keywords y precedencias.
+
+public class CompilerLexer {
+    public string $source = ""
+    public int $cursor = 0
+    public int $line = 1
+    public array<CompilerToken> $tokens = []
+
+    Init(string $source) {
+        $this->source = $source
+    }
+
+    public func tokenize(): array<CompilerToken> {
+        $this->tokens = []
+        $this->cursor = 0
+        $this->line = 1
+        int $length = strlen($this->source)
+        while ($this->cursor < $length) {
+            string $char = substr($this->source, $this->cursor, 1)
+            ($char == " " || $char == "\t" || $char == "\r") ? {
+                $this->cursor = $this->cursor + 1
+                continue
+            }
+            ($char == "\n") ? {
+                $this->line = $this->line + 1
+                $this->cursor = $this->cursor + 1
+                continue
+            }
+            (is_numeric($char)) ? {
+                $this->scanNumber()
+                continue
+            }
+            ($this->isIdentifierStart($char)) ? {
+                $this->scanIdentifier()
+                continue
+            }
+            string $pair = substr($this->source, $this->cursor, 2)
+            ($pair == "==" || $pair == "&&" || $pair == "||" || $pair == "??" || $pair == "->" || $pair == "::") ? {
+                $this->tokens = array_push($this->tokens, new CompilerToken("symbol", $pair, $this->line))
+                $this->cursor = $this->cursor + 2
+                continue
+            }
+            $this->tokens = array_push($this->tokens, new CompilerToken("symbol", $char, $this->line))
+            $this->cursor = $this->cursor + 1
+        }
+        $this->tokens = array_push($this->tokens, new CompilerToken("eof", "", $this->line))
+        return $this->tokens
+    }
+
+    private func isIdentifierStart(string $char): bool {
+        return $char == "_" || ($char >= "a" && $char <= "z") || ($char >= "A" && $char <= "Z")
+    }
+
+    private func isIdentifierPart(string $char): bool {
+        return $this->isIdentifierStart($char) || is_numeric($char)
+    }
+
+    private func scanNumber(): void {
+        int $start = $this->cursor
+        int $length = strlen($this->source)
+        while ($this->cursor < $length && is_numeric(substr($this->source, $this->cursor, 1))) {
+            $this->cursor = $this->cursor + 1
+        }
+        $this->tokens = array_push($this->tokens, new CompilerToken("number", substr($this->source, $start, $this->cursor - $start), $this->line))
+    }
+
+    private func scanIdentifier(): void {
+        int $start = $this->cursor
+        int $length = strlen($this->source)
+        while ($this->cursor < $length && $this->isIdentifierPart(substr($this->source, $this->cursor, 1))) {
+            $this->cursor = $this->cursor + 1
+        }
+        $this->tokens = array_push($this->tokens, new CompilerToken("identifier", substr($this->source, $start, $this->cursor - $start), $this->line))
+    }
+}

@@ -1,0 +1,44 @@
+// Verificador estructural mínimo para el IR autoalojado.
+// Las reglas de tipos y dominancia se añadirán sobre esta frontera estable.
+
+public class IRVerifier {
+    public string $error = ""
+
+    public func verify(IRProgram $program): bool {
+        $this->error = ""
+        ($program == null) ? {
+            $this->error = "program es null"
+            return false
+        }
+        ($program->name == "") ? {
+            $this->error = "program no tiene nombre"
+            return false
+        }
+        foreach ($program->functions as $function) {
+            (!$this->verifyFunction($function)) ? { return false }
+        }
+        return true
+    }
+
+    public func verifyFunction(IRFunction $function): bool {
+        ($function == null || $function->name == "") ? {
+            $this->error = "función inválida"
+            return false
+        }
+        (count($function->blocks) == 0) ? {
+            $this->error = "función sin bloques: " . $function->name
+            return false
+        }
+        foreach ($function->blocks as $block) {
+            ($block == null || $block->label == "") ? {
+                $this->error = "bloque inválido en: " . $function->name
+                return false
+            }
+            ($block->terminator == "") ? {
+                $this->error = "bloque sin terminador: " . $block->label
+                return false
+            }
+        }
+        return true
+    }
+}

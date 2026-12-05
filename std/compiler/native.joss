@@ -1,0 +1,89 @@
+// Emisión directa de una imagen mínima x86_64 escrita en Joss.
+// No produce ensamblador ni invoca LLVM, C o Rust. El contenedor ejecutable
+// (PE/ELF/Mach-O) se añadirá encima de esta imagen en la siguiente fase.
+
+public class NativeImage {
+    public string $architecture = ""
+    public array<int> $bytes = []
+
+    Init(string $architecture, array<int> $bytes) {
+        $this->architecture = $architecture
+        $this->bytes = $bytes
+    }
+
+    public func size(): int {
+        return count($this->bytes)
+    }
+}
+
+public class NativeCodegen {
+    public string $error = ""
+
+    public func emit(IRProgram $program): NativeImage {
+        $this->error = ""
+        ($program == null) ? {
+            $this->error = "program es null"
+            return new NativeImage("x86_64", [])
+        }
+        foreach ($program->functions as $function) {
+            ($function->name == "main") ? {
+                return $this->emitMain($function)
+            }
+        }
+        $this->error = "program sin función main"
+        return new NativeImage("x86_64", [])
+    }
+
+    public func emitForArchitecture(IRProgram $program, string $architecture): NativeImage {
+        ($architecture == "aarch64" || $architecture == "arm64") ? {
+            (count($program->functions) == 0) ? {
+                $this->error = "program sin funciones"
+                return new NativeImage("aarch64", [])
+            }
+            IRFunction $main = $program->functions[0]
+            foreach ($program->functions as $function) {
+                ($function->name == "main") ? { $main = $function }
+            }
+            return new NativeImage("aarch64", $this->returnAArch64($main))
+        }
+        return $this->emit($program)
+    }
+
+    public func emitMain(IRFunction $function): NativeImage {
+        ($function == null || count($function->blocks) == 0) ? {
+            $this->error = "main sin bloque de entrada"
+            return new NativeImage("x86_64", [])
+        }
+        IRBlock $entry = $function->blocks[0]
+        ($entry->terminator == "") ? {
+            $this->error = "main sin terminador"
+            return new NativeImage("x86_64", [])
+        }
+        int $value = 0
+        (count($entry->terminatorOperands) > 0) ? {
+            $value = intval($entry->terminatorOperands[0])
+        }
+        return new NativeImage("x86_64", $this->returnInt32($value))
+    }
+
+    private func returnInt32(int $value): array<int> {
+        // mov eax, imm32; ret
+        array<int> $bytes = [184]
+        int $unsigned = $value
+        ($unsigned < 0) ? { $unsigned = $unsigned + 4294967296 }
+        $bytes [] = $unsigned % 256
+        $unsigned = intval($unsigned / 256)
+        $bytes [] = $unsigned % 256
+        $unsigned = intval($unsigned / 256)
+        $bytes [] = $unsigned % 256
+        $unsigned = intval($unsigned / 256)
+        $bytes [] = $unsigned % 256
+        $bytes [] = 195
+        return $bytes
+    }
+
+    private func returnAArch64(IRFunction $function): array<int> {
+        // mov w0, #0; ret, codificado little-endian.
+        return [0, 0, 128, 82, 192, 3, 95, 214]
+    }
+}
