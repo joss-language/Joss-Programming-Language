@@ -26,7 +26,20 @@ public class CompilerParser {
                     $this->error = "return requiere un entero"
                     return 0
                 }
-                return intval($value->lexeme)
+                int $result = intval($value->lexeme)
+                ($index + 3 < count($this->tokens)) ? {
+                    CompilerToken $operator = $this->tokens[$index + 2]
+                    CompilerToken $right = $this->tokens[$index + 3]
+                    ($right->kind == "number") ? {
+                        int $rhs = intval($right->lexeme)
+                        ($operator->lexeme == "+") ? { $result = $result + $rhs }
+                        ($operator->lexeme == "-") ? { $result = $result - $rhs }
+                        ($operator->lexeme == "*") ? { $result = $result * $rhs }
+                        ($operator->lexeme == "/" && $rhs != 0) ? { $result = intval($result / $rhs) }
+                        ($operator->lexeme == "%" && $rhs != 0) ? { $result = $result % $rhs }
+                    }
+                }
+                return $result
             }
             $index = $index + 1
         }
