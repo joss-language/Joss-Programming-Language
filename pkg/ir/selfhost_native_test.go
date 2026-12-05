@@ -22,7 +22,7 @@ func TestSelfHostedNativeModuleParses(t *testing.T) {
 	if len(p.Errors()) > 0 {
 		t.Fatalf("self-hosted native parser errors: %v", p.Errors())
 	}
-	if len(program.Statements) != 2 {
-		t.Fatalf("expected image and codegen classes, got %d statements", len(program.Statements))
+	if len(program.Statements) != 5 {
+		t.Fatalf("expected native image, codegen and three container classes, got %d statements", len(program.Statements))
 	}
 }
