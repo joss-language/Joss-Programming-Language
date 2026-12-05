@@ -104,6 +104,13 @@ public func verifierDemo(): string {
     IRVerifier $verifier = new IRVerifier()
     return $verifier->verify($program) ? "bad" : $verifier->error
 }
+
+public func executorDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("return 7 + 5", "executor_demo")
+    IRExecutor $executor = new IRExecutor()
+    return strval($executor->execute($program))
+}
 `
 	p := parser.NewParser(parser.NewLexer(source))
 	program := p.ParseProgram()
@@ -170,5 +177,9 @@ public func verifierDemo(): string {
 	verifierFn := runtime.Functions["verifierDemo"]
 	if verifier := runtime.CallMethodEvaluated(verifierFn, nil, nil); verifier != "opcode desconocido: wat" {
 		t.Fatalf("self-hosted IR verifier returned %v", verifier)
+	}
+	executorFn := runtime.Functions["executorDemo"]
+	if result := runtime.CallMethodEvaluated(executorFn, nil, nil); result != "12" {
+		t.Fatalf("self-hosted IR executor returned %v", result)
 	}
 }

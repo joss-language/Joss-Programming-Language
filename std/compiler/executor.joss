@@ -1,0 +1,68 @@
+// Ejecutor pequeño y puro para validar la semántica del IR antes de emitir
+// código máquina. No reemplaza al backend: funciona como oráculo portable.
+
+public class IRExecutor {
+    public string $error = ""
+    private array<string> $names = []
+    private array<int> $values = []
+
+    public func execute(IRProgram $program, string $functionName = "main"): int {
+        $this->error = ""
+        $this->names = []
+        $this->values = []
+        ($program == null) ? {
+            $this->error = "program es null"
+            return 0
+        }
+        foreach ($program->functions as $function) {
+            ($function->name == $functionName) ? { return $this->executeFunction($function) }
+        }
+        $this->error = "función no encontrada: " . $functionName
+        return 0
+    }
+
+    private func executeFunction(IRFunction $function): int {
+        ($function == null || count($function->blocks) == 0) ? {
+            $this->error = "función sin bloques"
+            return 0
+        }
+        IRBlock $block = $function->blocks[0]
+        foreach ($block->instructions as $instruction) {
+            int $left = $this->resolve($instruction->operands[0])
+            int $right = 0
+            ($instruction->opcode != "nop") ? { $right = $this->resolve($instruction->operands[1]) }
+            int $value = 0
+            ($instruction->opcode == "add") ? { $value = $left + $right }
+            ($instruction->opcode == "sub") ? { $value = $left - $right }
+            ($instruction->opcode == "mul") ? { $value = $left * $right }
+            ($instruction->opcode == "div" && $right != 0) ? { $value = intval($left / $right) }
+            ($instruction->opcode == "mod" && $right != 0) ? { $value = $left % $right }
+            ($instruction->opcode == "div" && $right == 0) ? { $this->error = "división por cero" }
+            ($instruction->opcode == "mod" && $right == 0) ? { $this->error = "módulo por cero" }
+            $this->bind($instruction->result, $value)
+        }
+        (count($block->terminatorOperands) == 0) ? {
+            $this->error = "return sin valor"
+            return 0
+        }
+        return $this->resolve($block->terminatorOperands[0])
+    }
+
+    private func resolve(mixed $operand): int {
+        (str_starts_with(strval($operand), "%")) ? {
+            int $index = 0
+            while ($index < count($this->names)) {
+                ($this->names[$index] == strval($operand)) ? { return $this->values[$index] }
+                $index = $index + 1
+            }
+            $this->error = "temporal no definido: " . strval($operand)
+            return 0
+        }
+        return intval($operand)
+    }
+
+    private func bind(string $name, int $value): void {
+        $this->names = array_push($this->names, $name)
+        $this->values = array_push($this->values, $value)
+    }
+}
