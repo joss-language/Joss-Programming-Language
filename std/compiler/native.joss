@@ -56,6 +56,12 @@ public class NativeCodegen {
         return $this->emit($program)
     }
 
+    public func emitPE(IRProgram $program): array<int> {
+        NativeImage $image = $this->emit($program)
+        PEContainer $container = new PEContainer()
+        return $container->emit($image->bytes, "amd64")
+    }
+
     public func emitMain(IRFunction $function): NativeImage {
         ($function == null || count($function->blocks) == 0) ? {
             $this->error = "main sin bloque de entrada"
