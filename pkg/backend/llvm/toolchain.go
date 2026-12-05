@@ -122,6 +122,9 @@ func probeToolchainDir(dir, prefix string) ToolchainInfo {
 	}
 	for _, cand := range zigCandidates {
 		if fi, statErr := os.Stat(cand); statErr == nil && !fi.IsDir() {
+			if libInfo, libErr := os.Stat(filepath.Join(dir, "lib", "zig")); libErr != nil || !libInfo.IsDir() {
+				continue
+			}
 			return ToolchainInfo{
 				Kind:         prefix + "-zig",
 				CompilerPath: cand,
@@ -158,11 +161,22 @@ func probeToolchainDir(dir, prefix string) ToolchainInfo {
 
 // ManagedToolchainDir devuelve ~/.joss/toolchain/<os>-<arch>
 func ManagedToolchainDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
+	home := effectiveJossHome()
+	if strings.TrimSpace(home) == "" {
 		return ""
 	}
 	return filepath.Join(home, ".joss", "toolchain", runtime.GOOS+"-"+runtime.GOARCH)
+}
+
+func effectiveJossHome() string {
+	if home := strings.TrimSpace(os.Getenv("JOSS_HOME")); home != "" {
+		return home
+	}
+	if home := strings.TrimSpace(os.Getenv("HOME")); home != "" {
+		return home
+	}
+	home, _ := os.UserHomeDir()
+	return strings.TrimSpace(home)
 }
 
 // EnsureRuntimeC devuelve la ruta a joss_rt.c:
@@ -198,7 +212,11 @@ func EnsureRuntimeC(hint string) (string, error) {
 	}
 
 	cacheBase := os.TempDir()
-	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+	// Prefer the explicit test/application home on every host. On Windows,
+	// os.UserHomeDir follows USERPROFILE and ignores HOME, which made isolated
+	// builds write embedded runtime files into the developer's real cache.
+	home := effectiveJossHome()
+	if strings.TrimSpace(home) != "" {
 		cacheBase = filepath.Join(home, ".joss", "cache")
 	}
 	targetDir := filepath.Join(cacheBase, "runtime", version.Version)

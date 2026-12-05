@@ -58,6 +58,9 @@ func TestResolveToolchain_PrefersBundledZigOverSystem(t *testing.T) {
 	if err := os.WriteFile(fakeZig, []byte("#!/bin/sh\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(fakeDir, "lib", "zig"), 0755); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("JOSS_TOOLCHAIN_DIR", fakeDir)
 
 	tc := ResolveToolchain()
