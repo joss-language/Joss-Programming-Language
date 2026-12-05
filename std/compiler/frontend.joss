@@ -17,7 +17,9 @@ public class CompilerFrontend {
         IRProgram $program = new IRProgram($moduleName)
         IRFunction $main = new IRFunction("main", "int")
         IRBlock $entry = $main->blocks[0]
-        $entry->terminate("return", [0])
+        CompilerParser $parser = new CompilerParser($tokens)
+        int $returnValue = $parser->parseReturnValue()
+        $entry->terminate("return", [$returnValue])
         $program->addFunction($main)
         $program->requireRuntime("core")
         return $program

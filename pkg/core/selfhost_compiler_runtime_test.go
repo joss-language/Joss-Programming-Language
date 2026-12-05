@@ -13,11 +13,22 @@ func TestSelfHostedFrontendExecutesThroughJossRuntime(t *testing.T) {
 	source := `
 public func compileDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
-    IRProgram $program = $frontend->compile("int $x = 1", "demo")
+    IRProgram $program = $frontend->compile("return 7", "demo")
     NativeCodegen $codegen = new NativeCodegen()
     NativeImage $image = $codegen->emit($program)
     NativeImage $armImage = $codegen->emitForArchitecture($program, "aarch64")
     return $program->dump() . "|" . $image->architecture . ":" . strval($image->size()) . "|" . $armImage->architecture . ":" . strval($armImage->size())
+}
+
+public func parseDemo(): string {
+    CompilerLexer $lexer = new CompilerLexer("return 7")
+    array<CompilerToken> $tokens = $lexer->tokenize()
+    string $debug = ""
+    foreach ($tokens as $token) {
+        $debug = $debug . "[" . $token->kind . ":" . $token->lexeme . "]"
+    }
+    CompilerParser $parser = new CompilerParser($tokens)
+    return $debug . "=" . strval($parser->parseReturnValue())
 }
 `
 	p := parser.NewParser(parser.NewLexer(source))
@@ -38,8 +49,12 @@ public func compileDemo(): string {
 	if fn == nil {
 		t.Fatal("compileDemo was not registered")
 	}
+	parseFn := runtime.Functions["parseDemo"]
+	if parsed := runtime.CallMethodEvaluated(parseFn, nil, nil); !strings.HasSuffix(parsed.(string), "=7") {
+		t.Fatalf("self-hosted parser returned %v, want tokenized return 7", parsed)
+	}
 	result, ok := runtime.CallMethodEvaluated(fn, nil, nil).(string)
-	if !ok || !strings.Contains(result, "; Joss Native IR: demo") || !strings.Contains(result, "return 0") || !strings.Contains(result, "x86_64:6") || !strings.Contains(result, "aarch64:8") {
+	if !ok || !strings.Contains(result, "; Joss Native IR: demo") || !strings.Contains(result, "return 7") || !strings.Contains(result, "x86_64:6") || !strings.Contains(result, "aarch64:8") {
 		t.Fatalf("self-hosted frontend produced unexpected IR: %v", result)
 	}
 }

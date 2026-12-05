@@ -44,7 +44,9 @@ public class NativeCodegen {
             foreach ($program->functions as $function) {
                 ($function->name == "main") ? { $main = $function }
             }
-            return new NativeImage("aarch64", $this->returnAArch64($main))
+            int $value = 0
+            (count($main->blocks) > 0 && count($main->blocks[0]->terminatorOperands) > 0) ? { $value = intval($main->blocks[0]->terminatorOperands[0]) }
+            return new NativeImage("aarch64", $this->returnAArch64($value))
         }
         return $this->emit($program)
     }
@@ -82,8 +84,20 @@ public class NativeCodegen {
         return $bytes
     }
 
-    private func returnAArch64(IRFunction $function): array<int> {
-        // mov w0, #0; ret, codificado little-endian.
-        return [0, 0, 128, 82, 192, 3, 95, 214]
+    private func returnAArch64(int $value): array<int> {
+        // mov w0, #imm16; ret, codificado little-endian.
+        int $encoded = 1384120320 + ($value * 32)
+        array<int> $bytes = []
+        $bytes [] = $encoded % 256
+        $encoded = intval($encoded / 256)
+        $bytes [] = $encoded % 256
+        $encoded = intval($encoded / 256)
+        $bytes [] = $encoded % 256
+        $bytes [] = intval($encoded / 256)
+        $bytes [] = 192
+        $bytes [] = 3
+        $bytes [] = 95
+        $bytes [] = 214
+        return $bytes
     }
 }

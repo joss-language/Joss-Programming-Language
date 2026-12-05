@@ -1,0 +1,35 @@
+// Parser Pratt bootstrap del compilador autoalojado.
+// Esta primera regla materializa return de enteros; las demás reglas se
+// añadirán sobre la misma secuencia de tokens y el mismo contrato de IR.
+
+public class CompilerParser {
+    public array<CompilerToken> $tokens = []
+    public int $cursor = 0
+    public string $error = ""
+
+    Init(array<CompilerToken> $tokens) {
+        $this->tokens = $tokens
+    }
+
+    public func parseReturnValue(): int {
+        $this->error = ""
+        int $index = 0
+        while ($index < count($this->tokens)) {
+            CompilerToken $token = $this->tokens[$index]
+            ($token->lexeme == "return") ? {
+                ($index + 1 >= count($this->tokens)) ? {
+                    $this->error = "return sin valor"
+                    return 0
+                }
+                CompilerToken $value = $this->tokens[$index + 1]
+                ($value->kind != "number") ? {
+                    $this->error = "return requiere un entero"
+                    return 0
+                }
+                return intval($value->lexeme)
+            }
+            $index = $index + 1
+        }
+        return 0
+    }
+}

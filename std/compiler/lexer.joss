@@ -49,11 +49,11 @@ public class CompilerLexer {
     }
 
     private func isIdentifierStart(string $char): bool {
-        return $char == "_" || ($char >= "a" && $char <= "z") || ($char >= "A" && $char <= "Z")
+        return str_contains("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_", $char)
     }
 
     private func isIdentifierPart(string $char): bool {
-        return $this->isIdentifierStart($char) || is_numeric($char)
+        return $this->isIdentifierStart($char) || str_contains("0123456789", $char)
     }
 
     private func scanNumber(): void {

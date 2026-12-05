@@ -10,7 +10,9 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
 - `std/compiler/verifier.joss` valida que el programa tenga funciones, bloques y terminadores.
 - `std/compiler/token.joss` y `std/compiler/lexer.joss` contienen el primer lexer escrito en Joss.
 - `std/compiler/frontend.joss` convierte una fuente en un `IRProgram` bootstrap.
+- `std/compiler/parser.joss` reconoce la primera regla Pratt (`return` con entero) y propaga el valor al terminador del bloque.
 - `std/compiler/native.joss` emite una imagen x86_64 mínima directamente como bytes (`mov eax, imm32; ret`).
+  También emite la forma equivalente AArch64 (`mov w0, #imm16; ret`).
 
 Estos módulos se cargan desde el `embed` canónico de `std/std.go` y se ejecutan mediante el mismo runtime Joss que usa el resto de la biblioteca estándar.
 
