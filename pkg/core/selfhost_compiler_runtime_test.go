@@ -123,6 +123,12 @@ public func executorTempDemo(): string {
     NativeImage $image = $codegen->emit($program)
     return strval($image->byte(0)) . ":" . strval($image->byte(1)) . ":" . strval($image->byte(5))
 }
+
+public func invalidDriverDemo(): string {
+    SelfHostedCompiler $compiler = new SelfHostedCompiler()
+    array<int> $image = $compiler->compile("return", "elf", "amd64")
+    return strval(count($image)) . ":" . $compiler->error
+}
 `
 	p := parser.NewParser(parser.NewLexer(source))
 	program := p.ParseProgram()
@@ -197,5 +203,9 @@ public func executorTempDemo(): string {
 	executorTempFn := runtime.Functions["executorTempDemo"]
 	if result := runtime.CallMethodEvaluated(executorTempFn, nil, nil); result != "184:12:195" {
 		t.Fatalf("native codegen did not consume IR temporary: %v", result)
+	}
+	invalidFn := runtime.Functions["invalidDriverDemo"]
+	if result := runtime.CallMethodEvaluated(invalidFn, nil, nil); result != "0:return requiere un entero" {
+		t.Fatalf("self-hosted driver did not propagate parser error: %v", result)
 	}
 }

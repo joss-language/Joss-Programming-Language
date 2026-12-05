@@ -19,6 +19,10 @@ public class CompilerFrontend {
         IRBlock $entry = $main->blocks[0]
         CompilerParser $parser = new CompilerParser($tokens)
         int $returnValue = $parser->parseReturnValue()
+        ($parser->error != "") ? {
+            $this->error = $parser->error
+            return $program
+        }
         ($parser->lastOperator != "") ? {
             string $opcode = "add"
             ($parser->lastOperator == "-") ? { $opcode = "sub" }
