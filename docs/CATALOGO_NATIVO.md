@@ -662,7 +662,7 @@ Implementación: [executeSQLiteMethod](../pkg/core/native_sqlite.go#L15).
 
 ## Schema
 
-Implementación: [executeSchemaMethod](../pkg/core/schema.go#L126).
+Implementación: [executeSchemaMethod](../pkg/core/schema.go#L144).
 
 | Método | Retorno publicado al analizador |
 |---|---|
