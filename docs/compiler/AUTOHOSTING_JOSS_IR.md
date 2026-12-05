@@ -21,6 +21,7 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
 - `ELFContainer` construye el layout ELF64 equivalente para x86_64 y AArch64, también sin imports dinámicos en esta fase.
 - `MachOContainer` construye el header Mach-O 64 y comandos de carga iniciales para macOS AMD64/ARM64.
 - `NativeCodegen::emitUnixText` genera entrypoints Linux con `exit` por syscall para x86_64 y AArch64; `emitELF` los inserta en ELF64.
+- `NativeCodegen::emitDarwinText` genera las variantes de salida macOS y `emitMachO` las inserta en Mach-O 64.
 
 Estos módulos se cargan desde el `embed` canónico de `std/std.go` y se ejecutan mediante el mismo runtime Joss que usa el resto de la biblioteca estándar.
 

@@ -67,6 +67,11 @@ public class NativeCodegen {
         return $container->emit($this->emitUnixText($program, $architecture), $architecture)
     }
 
+    public func emitMachO(IRProgram $program, string $architecture = "amd64"): array<int> {
+        MachOContainer $container = new MachOContainer()
+        return $container->emit($this->emitDarwinText($program, $architecture), $architecture)
+    }
+
     public func emitUnixText(IRProgram $program, string $architecture = "amd64"): array<int> {
         int $value = $this->mainValue($program)
         BinaryWriter $writer = new BinaryWriter()
@@ -77,6 +82,19 @@ public class NativeCodegen {
         }
         // _start: mov eax,60; mov edi,imm32; syscall.
         $writer->u8(184)->u32(60)->u8(191)->u32($value)->u8(15)->u8(5)
+        return $writer->bytes
+    }
+
+    public func emitDarwinText(IRProgram $program, string $architecture = "amd64"): array<int> {
+        int $value = $this->mainValue($program)
+        BinaryWriter $writer = new BinaryWriter()
+        ($architecture == "arm64" || $architecture == "aarch64") ? {
+            int $movValue = 1384120320 + ($value * 32)
+            $writer->u32($movValue)->u32(3531604016)->u32(3556769793)
+            return $writer->bytes
+        }
+        // macOS x86_64: mov eax, 0x2000001; mov edi, imm32; syscall.
+        $writer->u8(184)->u32(33554433)->u8(191)->u32($value)->u8(15)->u8(5)
         return $writer->bytes
     }
 

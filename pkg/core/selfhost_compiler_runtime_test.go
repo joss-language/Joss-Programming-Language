@@ -72,6 +72,15 @@ public func unixEntryDemo(): string {
     array<int> $arm = $codegen->emitUnixText($program, "aarch64")
     return strval($x86[0]) . ":" . strval($x86[5]) . ":" . strval($x86[11]) . ":" . strval($arm[0]) . ":" . strval($arm[8])
 }
+
+public func darwinEntryDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("return 12", "darwin_demo")
+    NativeCodegen $codegen = new NativeCodegen()
+    array<int> $x86 = $codegen->emitDarwinText($program, "amd64")
+    array<int> $arm = $codegen->emitDarwinText($program, "aarch64")
+    return strval($x86[0]) . ":" . strval($x86[5]) . ":" . strval($x86[11]) . ":" . strval($arm[0]) . ":" . strval($arm[8])
+}
 `
 	p := parser.NewParser(parser.NewLexer(source))
 	program := p.ParseProgram()
@@ -122,5 +131,9 @@ public func unixEntryDemo(): string {
 	unixFn := runtime.Functions["unixEntryDemo"]
 	if unix := runtime.CallMethodEvaluated(unixFn, nil, nil); unix != "184:191:5:128:1" {
 		t.Fatalf("self-hosted Unix entrypoint returned %v", unix)
+	}
+	darwinFn := runtime.Functions["darwinEntryDemo"]
+	if darwin := runtime.CallMethodEvaluated(darwinFn, nil, nil); darwin != "184:191:5:128:1" {
+		t.Fatalf("self-hosted Darwin entrypoint returned %v", darwin)
 	}
 }
