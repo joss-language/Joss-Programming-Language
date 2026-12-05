@@ -427,6 +427,13 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 				switch i := inst.(type) {
 				case *CallInst:
 					enqueue(i.Callee)
+					// Native lowering uses the ABI-prefixed symbol for calls,
+					// while functions are stored canonically without `fn_`.
+					// Keep the canonical owner alive or route handlers vanish
+					// after DFE even though the dispatcher references them.
+					if strings.HasPrefix(i.Callee, "fn_") {
+						enqueue(strings.TrimPrefix(i.Callee, "fn_"))
+					}
 					if isPluginDispatchCallee(i.Callee) {
 						hasPluginUsage = true
 					}

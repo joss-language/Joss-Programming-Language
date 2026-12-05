@@ -2,6 +2,23 @@ package ir
 
 import "testing"
 
+func TestPruneUnreachableFunctionsKeepsABIPrefixedRouteHandler(t *testing.T) {
+	program := NewProgram("route_handler")
+	mainFn := NewFunction("main", TypeI64)
+	mainFn.EntryBlock.AddInstruction(&CallInst{Callee: "fn_HomeController_index"})
+	mainFn.EntryBlock.SetTerminator(&ReturnTerminator{Val: NewConstInt(0, TypeI64)})
+	program.AddFunction(mainFn)
+
+	handler := NewFunction("HomeController_index", TypeVoid)
+	handler.EntryBlock.SetTerminator(&ReturnTerminator{})
+	program.AddFunction(handler)
+
+	(&Lowerer{prog: program}).PruneUnreachableFunctions()
+	if program.Functions["HomeController_index"] == nil {
+		t.Fatal("DFE removed the canonical route handler referenced through fn_ ABI name")
+	}
+}
+
 func TestRuntimeShutdownIsInjectedBeforeEveryMainReturn(t *testing.T) {
 	program := NewProgram("shutdown")
 	shutdown := NewFunction("__joss_runtime_shutdown", TypeVoid)
