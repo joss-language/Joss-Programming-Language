@@ -14,6 +14,11 @@ public class NativeImage {
     public func size(): int {
         return count($this->bytes)
     }
+
+    public func byte(int $index): int {
+        ($index < 0 || $index >= count($this->bytes)) ? { return -1 }
+        return $this->bytes[$index]
+    }
 }
 
 public class NativeCodegen {

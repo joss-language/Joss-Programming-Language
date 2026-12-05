@@ -17,7 +17,7 @@ public func compileDemo(): string {
     NativeCodegen $codegen = new NativeCodegen()
     NativeImage $image = $codegen->emit($program)
     NativeImage $armImage = $codegen->emitForArchitecture($program, "aarch64")
-    return $program->dump() . "|" . $image->architecture . ":" . strval($image->size()) . "|" . $armImage->architecture . ":" . strval($armImage->size())
+    return $program->dump() . "|" . $image->architecture . ":" . strval($image->size()) . ":" . strval($image->byte(0)) . ":" . strval($image->byte(5)) . "|" . $armImage->architecture . ":" . strval($armImage->size()) . ":" . strval($armImage->byte(0)) . ":" . strval($armImage->byte(7))
 }
 
 public func parseDemo(): string {
@@ -54,7 +54,7 @@ public func parseDemo(): string {
 		t.Fatalf("self-hosted parser returned %v, want tokenized return 7", parsed)
 	}
 	result, ok := runtime.CallMethodEvaluated(fn, nil, nil).(string)
-	if !ok || !strings.Contains(result, "; Joss Native IR: demo") || !strings.Contains(result, "add 7 5") || !strings.Contains(result, "return 12") || !strings.Contains(result, "x86_64:6") || !strings.Contains(result, "aarch64:8") {
+	if !ok || !strings.Contains(result, "; Joss Native IR: demo") || !strings.Contains(result, "add 7 5") || !strings.Contains(result, "return 12") || !strings.Contains(result, "x86_64:6:184:195") || !strings.Contains(result, "aarch64:8:128:214") {
 		t.Fatalf("self-hosted frontend produced unexpected IR: %v", result)
 	}
 }
