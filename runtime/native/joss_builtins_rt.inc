@@ -1287,12 +1287,21 @@ int64_t fn_Schema_create(const char* table, void* callback) {
     void* bp = joss_obj_new("Blueprint");
     joss_map_set_str(bp, "_table", joss_web_strdup(tbl));
     joss_map_set_i64(bp, "_cols", (int64_t)(uintptr_t)joss_arr_new(8));
-    ((void (*)(void*))cb)(bp);
+    /* Joss closures use the uniform int64_t boxed-value ABI. Passing the
+       blueprint as a raw C pointer makes the callback silently receive the
+       wrong value on native targets. */
+    (void)((int64_t (*)(int64_t))cb)((int64_t)(uintptr_t)bp);
     void* cols = (void*)(uintptr_t)joss_map_get_i64(bp, "_cols");
     int64_t n = cols ? joss_arr_len(cols) : 0;
     if (n <= 0) return 0;
     JOSS_AUTO_SB JossStringBuilder* sb = joss_sb_new();
-    joss_sb_append(sb, "CREATE TABLE IF NOT EXISTS ");
+    if (strcmp(joss_schema_dialect(), "sqlserver") == 0) {
+        /* SQL Server has no CREATE TABLE IF NOT EXISTS. The bridge performs
+           an existence check before executing this statement. */
+        joss_sb_append(sb, "CREATE TABLE ");
+    } else {
+        joss_sb_append(sb, "CREATE TABLE IF NOT EXISTS ");
+    }
     joss_sb_append(sb, tbl);
     joss_sb_append(sb, " (");
     for (int64_t i = 0; i < n; i++) {
@@ -1303,6 +1312,7 @@ int64_t fn_Schema_create(const char* table, void* callback) {
     joss_sb_append(sb, ")");
     char* sql = joss_sb_to_string(sb);
     int64_t rc = joss_schema_db_exec(sql, joss_arr_new(0));
+    if (rc < 0) fprintf(stderr, "[GranDB][Schema] CREATE failed: %s\n", sql ? sql : "<null>");
     free(sql);
     return rc >= 0 ? 1 : 0;
 }
@@ -1316,7 +1326,7 @@ int64_t fn_Schema_table(const char* table, void* callback) {
     void* bp = joss_obj_new("Blueprint");
     joss_map_set_str(bp, "_table", joss_web_strdup(tbl));
     joss_map_set_i64(bp, "_cols", (int64_t)(uintptr_t)joss_arr_new(4));
-    ((void (*)(void*))cb)(bp);
+    (void)((int64_t (*)(int64_t))cb)((int64_t)(uintptr_t)bp);
     void* cols = (void*)(uintptr_t)joss_map_get_i64(bp, "_cols");
     int64_t n = cols ? joss_arr_len(cols) : 0;
     for (int64_t i = 0; i < n; i++) {

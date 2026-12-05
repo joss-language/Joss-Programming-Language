@@ -226,6 +226,7 @@ static joss_wire_sock_t joss_wire_connect(const char* host, const char* port) {
     return joss_rs_tcp_connect(host ? host : "127.0.0.1", pnum, 5000);
 #else
     (void)port;
+    fprintf(stderr, "[GranDB][wire] runtime de sockets no disponible: compile con JOSS_HAS_RUST_RT\n");
     return JOSS_WIRE_INVALID_SOCK;
 #endif
 }
@@ -951,6 +952,10 @@ static JOSS_WIRE_UNUSED void* pg_wire_query(const char* sql, void* bindings) {
         } else if (tag == 'Z') {
             free(body);
             break;
+        } else if (tag == 'E' && blen > 0) {
+            /* Preserve the server diagnostic instead of silently returning an
+               empty result set; this is essential for native/wire debugging. */
+            fprintf(stderr, "[GranDB][PostgreSQL] server error: %.*s\n", (int)blen, (const char*)body);
         }
         free(body);
     }
