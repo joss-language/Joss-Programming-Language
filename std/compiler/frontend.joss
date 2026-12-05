@@ -19,6 +19,15 @@ public class CompilerFrontend {
         IRBlock $entry = $main->blocks[0]
         CompilerParser $parser = new CompilerParser($tokens)
         int $returnValue = $parser->parseReturnValue()
+        ($parser->lastOperator != "") ? {
+            string $opcode = "add"
+            ($parser->lastOperator == "-") ? { $opcode = "sub" }
+            ($parser->lastOperator == "*") ? { $opcode = "mul" }
+            ($parser->lastOperator == "/") ? { $opcode = "div" }
+            ($parser->lastOperator == "%") ? { $opcode = "mod" }
+            string $temp = $main->newTemp()
+            $entry->add($opcode, $temp, [$parser->lastLeft, $parser->lastRight])
+        }
         $entry->terminate("return", [$returnValue])
         $program->addFunction($main)
         $program->requireRuntime("core")

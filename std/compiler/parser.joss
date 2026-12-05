@@ -6,6 +6,9 @@ public class CompilerParser {
     public array<CompilerToken> $tokens = []
     public int $cursor = 0
     public string $error = ""
+    public int $lastLeft = 0
+    public int $lastRight = 0
+    public string $lastOperator = ""
 
     Init(array<CompilerToken> $tokens) {
         $this->tokens = $tokens
@@ -13,6 +16,7 @@ public class CompilerParser {
 
     public func parseReturnValue(): int {
         $this->error = ""
+        $this->lastOperator = ""
         int $index = 0
         while ($index < count($this->tokens)) {
             CompilerToken $token = $this->tokens[$index]
@@ -32,6 +36,9 @@ public class CompilerParser {
                     CompilerToken $right = $this->tokens[$index + 3]
                     ($right->kind == "number") ? {
                         int $rhs = intval($right->lexeme)
+                        $this->lastLeft = $result
+                        $this->lastRight = $rhs
+                        $this->lastOperator = $operator->lexeme
                         ($operator->lexeme == "+") ? { $result = $result + $rhs }
                         ($operator->lexeme == "-") ? { $result = $result - $rhs }
                         ($operator->lexeme == "*") ? { $result = $result * $rhs }

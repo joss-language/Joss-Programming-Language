@@ -54,7 +54,7 @@ public func parseDemo(): string {
 		t.Fatalf("self-hosted parser returned %v, want tokenized return 7", parsed)
 	}
 	result, ok := runtime.CallMethodEvaluated(fn, nil, nil).(string)
-	if !ok || !strings.Contains(result, "; Joss Native IR: demo") || !strings.Contains(result, "return 12") || !strings.Contains(result, "x86_64:6") || !strings.Contains(result, "aarch64:8") {
+	if !ok || !strings.Contains(result, "; Joss Native IR: demo") || !strings.Contains(result, "add 7 5") || !strings.Contains(result, "return 12") || !strings.Contains(result, "x86_64:6") || !strings.Contains(result, "aarch64:8") {
 		t.Fatalf("self-hosted frontend produced unexpected IR: %v", result)
 	}
 }

@@ -20,7 +20,7 @@ Estos módulos se cargan desde el `embed` canónico de `std/std.go` y se ejecuta
 ## Ruta de migración
 
 1. Completar el lexer en Joss usando las definiciones canónicas de `pkg/parser/token.go`.
-2. Añadir parser Pratt y lowering de declaraciones y expresiones a `IRInstruction`.
+2. Añadir parser Pratt y lowering de declaraciones y expresiones a `IRInstruction`; la primera operación binaria ya se materializa en el bloque de entrada.
 3. Extender el verificador con tipos, CFG y dominancia.
 4. Completar emisores de bytes para x86_64 y AArch64 y sus contenedores ELF, PE y Mach-O.
 5. Usar el compilador actual solo como bootstrap hasta que `stage1` compile de nuevo su propio código.
