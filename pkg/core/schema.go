@@ -97,7 +97,25 @@ func (r *Runtime) ensureInternalSchemaTable(table string, columns []schemaColumn
 		}
 		definitions = append(definitions, r.buildColumnDefinition(quotedColumn, column.definition, driver))
 	}
-	_, err = r.databaseExecutor().Exec(fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (%s)", quotedTable, strings.Join(definitions, ", ")))
+	return r.createTableIfMissing(quotedTable, table, strings.Join(definitions, ", "), driver)
+}
+
+// createTableIfMissing uses portable existence checks. SQL Server does not
+// implement CREATE TABLE IF NOT EXISTS, unlike MySQL/PostgreSQL/SQLite.
+func (r *Runtime) createTableIfMissing(quotedTable, table, definition, driver string) error {
+	if driver == "sqlserver" {
+		var exists int
+		err := r.databaseExecutor().QueryRow("SELECT CASE WHEN OBJECT_ID(?) IS NULL THEN 0 ELSE 1 END", table).Scan(&exists)
+		if err != nil {
+			return err
+		}
+		if exists != 0 {
+			return nil
+		}
+		_, err = r.databaseExecutor().Exec(fmt.Sprintf("CREATE TABLE %s (%s)", quotedTable, definition))
+		return err
+	}
+	_, err := r.databaseExecutor().Exec(fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (%s)", quotedTable, definition))
 	return err
 }
 
@@ -194,10 +212,10 @@ func (r *Runtime) executeSchemaMethod(instance *Instance, method string, args []
 				definitions = append(definitions, constraint)
 			}
 
-			query := fmt.Sprintf("CREATE TABLE IF NOT EXISTS %s (%s)", quotedTable, strings.Join(definitions, ", "))
+			query := fmt.Sprintf("CREATE TABLE %s (%s)", quotedTable, strings.Join(definitions, ", "))
 
 			fmt.Printf("[Schema] Ejecutando: %s\n", query)
-			_, err = r.databaseExecutor().Exec(query)
+			err = r.createTableIfMissing(quotedTable, tableName, strings.Join(definitions, ", "), dbDriver)
 			if err != nil {
 				fmt.Printf("[Schema] Error creando tabla %s: %v\n", tableName, err)
 				return false
@@ -419,6 +437,14 @@ func (r *Runtime) executeSchemaMethod(instance *Instance, method string, args []
 		}
 	}
 	return nil
+}
+
+// ExecuteSchemaHasTable exposes the same dialect-aware check used by the Joss
+// Schema::hasTable builtin to command runners.
+func (r *Runtime) ExecuteSchemaHasTable(table string) (bool, bool) {
+	v := r.executeSchemaMethod(nil, "hasTable", []interface{}{table})
+	b, ok := v.(bool)
+	return b, ok
 }
 
 func buildForeignConstraint(command schemaCommand, tableName, driver string) (string, error) {
