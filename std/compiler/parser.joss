@@ -9,6 +9,8 @@ public class CompilerParser {
     public int $lastLeft = 0
     public int $lastRight = 0
     public string $lastOperator = ""
+    public array<string> $localNames = []
+    public array<int> $localValues = []
 
     Init(array<CompilerToken> $tokens) {
         $this->tokens = $tokens
@@ -17,6 +19,7 @@ public class CompilerParser {
     public func parseReturnValue(): int {
         $this->error = ""
         $this->lastOperator = ""
+        $this->collectIntegerDeclarations()
         int $index = 0
         while ($index < count($this->tokens)) {
             CompilerToken $token = $this->tokens[$index]
@@ -26,16 +29,26 @@ public class CompilerParser {
                     return 0
                 }
                 CompilerToken $value = $this->tokens[$index + 1]
-                ($value->kind != "number") ? {
+                ($value->kind != "number" && $value->lexeme != "$") ? {
                     $this->error = "return requiere un entero"
                     return 0
                 }
-                int $result = intval($value->lexeme)
-                ($index + 3 < count($this->tokens)) ? {
-                    CompilerToken $operator = $this->tokens[$index + 2]
-                    CompilerToken $right = $this->tokens[$index + 3]
-                    ($right->kind == "number") ? {
-                        int $rhs = intval($right->lexeme)
+                int $result = 0
+                int $valueWidth = 1
+                ($value->kind == "number") ? { $result = intval($value->lexeme) } : {
+                    $valueWidth = 2
+                    ($index + 2 < count($this->tokens)) ? {
+                        $result = $this->lookupLocal($this->tokens[$index + 2]->lexeme)
+                    }
+                }
+                ($index + $valueWidth + 2 < count($this->tokens)) ? {
+                    CompilerToken $operator = $this->tokens[$index + $valueWidth + 1]
+                    CompilerToken $right = $this->tokens[$index + $valueWidth + 2]
+                    ($right->kind == "number" || $right->lexeme == "$") ? {
+                        int $rhs = 0
+                        ($right->kind == "number") ? { $rhs = intval($right->lexeme) } : {
+                            ($index + $valueWidth + 3 < count($this->tokens)) ? { $rhs = $this->lookupLocal($this->tokens[$index + $valueWidth + 3]->lexeme) }
+                        }
                         $this->lastLeft = $result
                         $this->lastRight = $rhs
                         $this->lastOperator = $operator->lexeme
@@ -48,6 +61,31 @@ public class CompilerParser {
                 }
                 return $result
             }
+            $index = $index + 1
+        }
+        return 0
+    }
+
+    private func collectIntegerDeclarations(): void {
+        int $index = 0
+        while ($index + 4 < count($this->tokens)) {
+            CompilerToken $type = $this->tokens[$index]
+            CompilerToken $dollar = $this->tokens[$index + 1]
+            CompilerToken $name = $this->tokens[$index + 2]
+            CompilerToken $equals = $this->tokens[$index + 3]
+            CompilerToken $value = $this->tokens[$index + 4]
+            ($type->lexeme == "int" && $dollar->lexeme == "$" && $name->kind == "identifier" && $equals->lexeme == "=" && $value->kind == "number") ? {
+                $this->localNames = array_push($this->localNames, $name->lexeme)
+                $this->localValues = array_push($this->localValues, intval($value->lexeme))
+            }
+            $index = $index + 1
+        }
+    }
+
+    private func lookupLocal(string $name): int {
+        int $index = 0
+        while ($index < count($this->localNames)) {
+            ($this->localNames[$index] == $name) ? { return $this->localValues[$index] }
             $index = $index + 1
         }
         return 0

@@ -13,7 +13,7 @@ func TestSelfHostedFrontendExecutesThroughJossRuntime(t *testing.T) {
 	source := `
 public func compileDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
-    IRProgram $program = $frontend->compile("return 7 + 5", "demo")
+    IRProgram $program = $frontend->compile("int $x = 7; return $x + 5", "demo")
     NativeCodegen $codegen = new NativeCodegen()
     NativeImage $image = $codegen->emit($program)
     NativeImage $armImage = $codegen->emitForArchitecture($program, "aarch64")
