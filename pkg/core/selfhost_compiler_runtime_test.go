@@ -93,6 +93,17 @@ public func driverDemo(): string {
     array<int> $image = $compiler->compile("return 4", "elf", "amd64")
     return strval($image[0]) . ":" . strval($image[4096])
 }
+
+public func verifierDemo(): string {
+    IRProgram $program = new IRProgram("invalid")
+    IRFunction $function = new IRFunction("broken", "int")
+    IRBlock $block = $function->blocks[0]
+    $block->add("wat", "%t0", [1, 2])
+    $block->terminate("return", [0])
+    $program->addFunction($function)
+    IRVerifier $verifier = new IRVerifier()
+    return $verifier->verify($program) ? "bad" : $verifier->error
+}
 `
 	p := parser.NewParser(parser.NewLexer(source))
 	program := p.ParseProgram()
@@ -155,5 +166,9 @@ public func driverDemo(): string {
 	driverFn := runtime.Functions["driverDemo"]
 	if driver := runtime.CallMethodEvaluated(driverFn, nil, nil); driver != "127:184" {
 		t.Fatalf("self-hosted compiler driver returned %v", driver)
+	}
+	verifierFn := runtime.Functions["verifierDemo"]
+	if verifier := runtime.CallMethodEvaluated(verifierFn, nil, nil); verifier != "opcode desconocido: wat" {
+		t.Fatalf("self-hosted IR verifier returned %v", verifier)
 	}
 }

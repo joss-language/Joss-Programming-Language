@@ -8,6 +8,10 @@ public class SelfHostedCompiler {
         $this->error = ""
         CompilerFrontend $frontend = new CompilerFrontend()
         IRProgram $program = $frontend->compile($source, "selfhost")
+        ($frontend->error != "") ? {
+            $this->error = $frontend->error
+            return []
+        }
         NativeCodegen $codegen = new NativeCodegen()
         string $normalized = strtolower($format)
         ($normalized == "pe" || $normalized == "windows") ? {

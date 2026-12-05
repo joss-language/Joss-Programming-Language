@@ -38,7 +38,43 @@ public class IRVerifier {
                 $this->error = "bloque sin terminador: " . $block->label
                 return false
             }
+            foreach ($block->instructions as $instruction) {
+                (!$this->verifyInstruction($instruction)) ? { return false }
+            }
+            (!$this->isKnownTerminator($block->terminator)) ? {
+                $this->error = "terminador desconocido en: " . $block->label
+                return false
+            }
         }
         return true
+    }
+
+    private func verifyInstruction(IRInstruction $instruction): bool {
+        ($instruction == null || $instruction->opcode == "") ? {
+            $this->error = "instrucción inválida"
+            return false
+        }
+        (!$this->isKnownOpcode($instruction->opcode)) ? {
+            $this->error = "opcode desconocido: " . $instruction->opcode
+            return false
+        }
+        ($instruction->opcode != "nop" && $instruction->result == "") ? {
+            $this->error = "instrucción sin resultado: " . $instruction->opcode
+            return false
+        }
+        int $operandCount = count($instruction->operands)
+        (($instruction->opcode == "add" || $instruction->opcode == "sub" || $instruction->opcode == "mul" || $instruction->opcode == "div" || $instruction->opcode == "mod") && $operandCount != 2) ? {
+            $this->error = "aridad inválida para: " . $instruction->opcode
+            return false
+        }
+        return true
+    }
+
+    private func isKnownOpcode(string $opcode): bool {
+        return $opcode == "nop" || $opcode == "add" || $opcode == "sub" || $opcode == "mul" || $opcode == "div" || $opcode == "mod"
+    }
+
+    private func isKnownTerminator(string $terminator): bool {
+        return str_starts_with($terminator, "return") || str_starts_with($terminator, "jump") || str_starts_with($terminator, "branch")
     }
 }

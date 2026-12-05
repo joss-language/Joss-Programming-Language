@@ -31,6 +31,8 @@ public class CompilerFrontend {
         $entry->terminate("return", [$returnValue])
         $program->addFunction($main)
         $program->requireRuntime("core")
+        IRVerifier $verifier = new IRVerifier()
+        (!$verifier->verify($program)) ? { $this->error = $verifier->error }
         return $program
     }
 }
