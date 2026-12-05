@@ -12,6 +12,7 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
 - `NativeCodegen` usa ese ejecutor para resolver retornos SSA básicos; no vuelve a interpretar el terminador ni duplica la semántica aritmética.
 - `std/compiler/token.joss` y `std/compiler/lexer.joss` contienen el primer lexer escrito en Joss.
 - `std/compiler/frontend.joss` convierte una fuente en un `IRProgram` bootstrap.
+- Los errores sintácticos del parser se propagan al driver y producen una imagen vacía, nunca un ejecutable que oculte un retorno cero.
 - `std/compiler/parser.joss` reconoce la primera regla Pratt (`return` con expresión entera binaria) y propaga el valor al terminador del bloque.
   También recoge declaraciones locales enteras simples para resolver `return $x + N` durante el bootstrap.
 - `std/compiler/native.joss` emite una imagen x86_64 mínima directamente como bytes (`mov eax, imm32; ret`).
