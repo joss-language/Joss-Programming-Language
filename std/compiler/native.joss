@@ -57,7 +57,6 @@ public class NativeCodegen {
     }
 
     public func emitPE(IRProgram $program): array<int> {
-        NativeImage $image = $this->emit($program)
         PEContainer $container = new PEContainer()
         return $container->emitExit($this->mainValue($program))
     }
@@ -108,20 +107,21 @@ public class NativeCodegen {
             $this->error = "main sin terminador"
             return new NativeImage("x86_64", [])
         }
-        int $value = 0
-        (count($entry->terminatorOperands) > 0) ? {
-            $value = intval($entry->terminatorOperands[0])
-        }
+        IRExecutor $executor = new IRExecutor()
+        // El valor se evalúa sobre la función original para conservar los
+        // temporales SSA; no se vuelve a interpretar la semántica en Go.
+        IRProgram $program = new IRProgram("native")
+        $program->addFunction($function)
+        int $value = $executor->execute($program)
+        ($executor->error != "") ? { $this->error = $executor->error }
         return new NativeImage("x86_64", $this->returnInt32($value))
     }
 
     private func mainValue(IRProgram $program): int {
-        foreach ($program->functions as $function) {
-            ($function->name == "main" && count($function->blocks) > 0 && count($function->blocks[0]->terminatorOperands) > 0) ? {
-                return intval($function->blocks[0]->terminatorOperands[0])
-            }
-        }
-        return 0
+        IRExecutor $executor = new IRExecutor()
+        int $value = $executor->execute($program)
+        ($executor->error != "") ? { $this->error = $executor->error }
+        return $value
     }
 
     private func returnInt32(int $value): array<int> {

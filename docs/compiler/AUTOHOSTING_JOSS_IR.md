@@ -9,6 +9,7 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
 - `std/compiler/ir.joss` define `IRInstruction`, `IRBlock`, `IRFunction` e `IRProgram`.
 - `std/compiler/verifier.joss` valida que el programa tenga funciones, bloques y terminadores.
 - `std/compiler/executor.joss` ejecuta el subconjunto aritmético del IR como oráculo semántico portable, separado de la emisión nativa.
+- `NativeCodegen` usa ese ejecutor para resolver retornos SSA básicos; no vuelve a interpretar el terminador ni duplica la semántica aritmética.
 - `std/compiler/token.joss` y `std/compiler/lexer.joss` contienen el primer lexer escrito en Joss.
 - `std/compiler/frontend.joss` convierte una fuente en un `IRProgram` bootstrap.
 - `std/compiler/parser.joss` reconoce la primera regla Pratt (`return` con expresión entera binaria) y propaga el valor al terminador del bloque.

@@ -111,6 +111,18 @@ public func executorDemo(): string {
     IRExecutor $executor = new IRExecutor()
     return strval($executor->execute($program))
 }
+
+public func executorTempDemo(): string {
+    IRProgram $program = new IRProgram("temp_demo")
+    IRFunction $function = new IRFunction("main", "int")
+    IRBlock $block = $function->blocks[0]
+    $block->add("add", "%t0", [7, 5])
+    $block->terminate("return", ["%t0"])
+    $program->addFunction($function)
+    NativeCodegen $codegen = new NativeCodegen()
+    NativeImage $image = $codegen->emit($program)
+    return strval($image->byte(0)) . ":" . strval($image->byte(1)) . ":" . strval($image->byte(5))
+}
 `
 	p := parser.NewParser(parser.NewLexer(source))
 	program := p.ParseProgram()
@@ -181,5 +193,9 @@ public func executorDemo(): string {
 	executorFn := runtime.Functions["executorDemo"]
 	if result := runtime.CallMethodEvaluated(executorFn, nil, nil); result != "12" {
 		t.Fatalf("self-hosted IR executor returned %v", result)
+	}
+	executorTempFn := runtime.Functions["executorTempDemo"]
+	if result := runtime.CallMethodEvaluated(executorTempFn, nil, nil); result != "184:12:195" {
+		t.Fatalf("native codegen did not consume IR temporary: %v", result)
 	}
 }
