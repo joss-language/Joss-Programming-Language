@@ -63,6 +63,15 @@ public func machoDemo(): string {
     array<int> $image = $container->emit([195], "arm64")
     return strval($image[0]) . ":" . strval($image[1]) . ":" . strval($image[4]) . ":" . strval(count($image))
 }
+
+public func unixEntryDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("return 12", "unix_demo")
+    NativeCodegen $codegen = new NativeCodegen()
+    array<int> $x86 = $codegen->emitUnixText($program, "amd64")
+    array<int> $arm = $codegen->emitUnixText($program, "aarch64")
+    return strval($x86[0]) . ":" . strval($x86[5]) . ":" . strval($x86[11]) . ":" . strval($arm[0]) . ":" . strval($arm[8])
+}
 `
 	p := parser.NewParser(parser.NewLexer(source))
 	program := p.ParseProgram()
@@ -109,5 +118,9 @@ public func machoDemo(): string {
 	machoFn := runtime.Functions["machoDemo"]
 	if macho := runtime.CallMethodEvaluated(machoFn, nil, nil); macho != "207:250:12:8192" {
 		t.Fatalf("self-hosted Mach-O container returned %v", macho)
+	}
+	unixFn := runtime.Functions["unixEntryDemo"]
+	if unix := runtime.CallMethodEvaluated(unixFn, nil, nil); unix != "184:191:5:128:1" {
+		t.Fatalf("self-hosted Unix entrypoint returned %v", unix)
 	}
 }
