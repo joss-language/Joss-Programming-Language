@@ -73,14 +73,14 @@ public class NativeCodegen {
         array<int> $bytes = [184]
         int $unsigned = $value
         ($unsigned < 0) ? { $unsigned = $unsigned + 4294967296 }
-        $bytes [] = $unsigned % 256
+        $bytes = CompilerRuntime::appendByte($bytes, $unsigned)
         $unsigned = intval($unsigned / 256)
-        $bytes [] = $unsigned % 256
+        $bytes = CompilerRuntime::appendByte($bytes, $unsigned)
         $unsigned = intval($unsigned / 256)
-        $bytes [] = $unsigned % 256
+        $bytes = CompilerRuntime::appendByte($bytes, $unsigned)
         $unsigned = intval($unsigned / 256)
-        $bytes [] = $unsigned % 256
-        $bytes [] = 195
+        $bytes = CompilerRuntime::appendByte($bytes, $unsigned)
+        $bytes = CompilerRuntime::appendByte($bytes, 195)
         return $bytes
     }
 
@@ -88,16 +88,16 @@ public class NativeCodegen {
         // mov w0, #imm16; ret, codificado little-endian.
         int $encoded = 1384120320 + ($value * 32)
         array<int> $bytes = []
-        $bytes [] = $encoded % 256
+        $bytes = CompilerRuntime::appendByte($bytes, $encoded)
         $encoded = intval($encoded / 256)
-        $bytes [] = $encoded % 256
+        $bytes = CompilerRuntime::appendByte($bytes, $encoded)
         $encoded = intval($encoded / 256)
-        $bytes [] = $encoded % 256
-        $bytes [] = intval($encoded / 256)
-        $bytes [] = 192
-        $bytes [] = 3
-        $bytes [] = 95
-        $bytes [] = 214
+        $bytes = CompilerRuntime::appendByte($bytes, $encoded)
+        $bytes = CompilerRuntime::appendByte($bytes, $encoded)
+        $bytes = CompilerRuntime::appendByte($bytes, 192)
+        $bytes = CompilerRuntime::appendByte($bytes, 3)
+        $bytes = CompilerRuntime::appendByte($bytes, 95)
+        $bytes = CompilerRuntime::appendByte($bytes, 214)
         return $bytes
     }
 }

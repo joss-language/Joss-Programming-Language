@@ -13,6 +13,7 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
 - `std/compiler/parser.joss` reconoce la primera regla Pratt (`return` con entero) y propaga el valor al terminador del bloque.
 - `std/compiler/native.joss` emite una imagen x86_64 mínima directamente como bytes (`mov eax, imm32; ret`).
   También emite la forma equivalente AArch64 (`mov w0, #imm16; ret`).
+- `std/compiler/runtime.joss` centraliza helpers puros de bytes y truthiness usados por las fases del compilador.
 
 Estos módulos se cargan desde el `embed` canónico de `std/std.go` y se ejecutan mediante el mismo runtime Joss que usa el resto de la biblioteca estándar.
 

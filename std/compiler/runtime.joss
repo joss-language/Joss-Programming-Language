@@ -1,0 +1,18 @@
+// Primitivas de soporte del compilador escritas en Joss.
+// Las capas superiores usan estas funciones en lugar de helpers host ad-hoc.
+
+public class CompilerRuntime {
+    public static func appendByte(array<int> $bytes, int $value): array<int> {
+        int $normalized = $value % 256
+        ($normalized < 0) ? { $normalized = $normalized + 256 }
+        return array_push($bytes, $normalized)
+    }
+
+    public static func truthy(mixed $value): bool {
+        ($value == null || $value == false) ? { return false }
+        (is_numeric($value) && $value == 0) ? { return false }
+        (is_string($value) && strlen($value) == 0) ? { return false }
+        (is_array($value) && count($value) == 0) ? { return false }
+        return true
+    }
+}
