@@ -18,6 +18,7 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
 - `std/compiler/runtime.joss` centraliza helpers puros de bytes y truthiness usados por las fases del compilador.
   Incluye `BinaryWriter` little-endian para construir contenedores ejecutables sin depender de C, Rust o LLVM.
 - `NativeCodegen::emitPE` conecta el IR con `PEContainer`, que construye el primer layout PE32+ determinista de una sección `.text`; todavía no incluye imports dinámicos.
+- `ELFContainer` construye el layout ELF64 equivalente para x86_64 y AArch64, también sin imports dinámicos en esta fase.
 
 Estos módulos se cargan desde el `embed` canónico de `std/std.go` y se ejecutan mediante el mismo runtime Joss que usa el resto de la biblioteca estándar.
 

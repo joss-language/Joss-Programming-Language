@@ -51,6 +51,12 @@ public func codegenPEDemo(): string {
     array<int> $image = $codegen->emitPE($program)
     return strval($image[0]) . ":" . strval($image[64]) . ":" . strval(count($image))
 }
+
+public func elfDemo(): string {
+    ELFContainer $container = new ELFContainer()
+    array<int> $image = $container->emit([184, 0, 0, 0, 0, 195])
+    return strval($image[0]) . ":" . strval($image[1]) . ":" . strval($image[4]) . ":" . strval(count($image))
+}
 `
 	p := parser.NewParser(parser.NewLexer(source))
 	program := p.ParseProgram()
@@ -89,5 +95,9 @@ public func codegenPEDemo(): string {
 	codegenPEFn := runtime.Functions["codegenPEDemo"]
 	if pe := runtime.CallMethodEvaluated(codegenPEFn, nil, nil); pe != "77:80:1024" {
 		t.Fatalf("self-hosted codegen PE returned %v", pe)
+	}
+	elfFn := runtime.Functions["elfDemo"]
+	if elf := runtime.CallMethodEvaluated(elfFn, nil, nil); elf != "127:69:2:8192" {
+		t.Fatalf("self-hosted ELF container returned %v", elf)
 	}
 }

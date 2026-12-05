@@ -145,3 +145,25 @@ public class PEContainer {
         return $writer->bytes
     }
 }
+
+public class ELFContainer {
+    public func emit(array<int> $text, string $architecture = "amd64"): array<int> {
+        BinaryWriter $writer = new BinaryWriter()
+        int $textLength = count($text)
+        int $textRaw = intval(($textLength + 4095) / 4096) * 4096
+        ($textRaw == 0) ? { $textRaw = 4096 }
+        int $machine = 62
+        ($architecture == "arm64" || $architecture == "aarch64") ? { $machine = 183 }
+
+        // ELF64 little-endian executable with one RX PT_LOAD segment.
+        $writer->u8(127)->u8(69)->u8(76)->u8(70)->u8(2)->u8(1)->u8(1)->pad(9)
+        $writer->u16(2)->u16($machine)->u32(1)->u64(4198400)->u64(64)->u64(0)
+        $writer->u32(0)->u16(64)->u16(56)->u16(1)->u16(0)->u16(0)->u16(0)
+        $writer->u32(1)->u32(5)->u64(0)->u64(4194304)->u64(4194304)
+        $writer->u64(4096 + $textRaw)->u64(4096 + $textRaw)->u64(4096)
+        $writer->pad(4096 - count($writer->bytes))
+        foreach ($text as $byte) { $writer->u8($byte) }
+        $writer->pad($textRaw - $textLength)
+        return $writer->bytes
+    }
+}
