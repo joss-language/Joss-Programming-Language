@@ -59,7 +59,7 @@ public class NativeCodegen {
     public func emitPE(IRProgram $program): array<int> {
         NativeImage $image = $this->emit($program)
         PEContainer $container = new PEContainer()
-        return $container->emit($image->bytes, "amd64")
+        return $container->emitExit($this->mainValue($program))
     }
 
     public func emitELF(IRProgram $program, string $architecture = "amd64"): array<int> {
@@ -187,6 +187,54 @@ public class PEContainer {
         $writer->pad(512 - count($writer->bytes))
         foreach ($text as $byte) { $writer->u8($byte) }
         $writer->pad($textRaw - $textLength)
+        return $writer->bytes
+    }
+
+    public func emitExit(int $value): array<int> {
+        BinaryWriter $writer = new BinaryWriter()
+        // x86_64 Windows entrypoint: mov ecx, imm32; call [rip+IAT].
+        array<int> $text = [185]
+        $text = CompilerRuntime::appendByte($text, $value)
+        $text = CompilerRuntime::appendByte($text, intval($value / 256))
+        $text = CompilerRuntime::appendByte($text, intval($value / 65536))
+        $text = CompilerRuntime::appendByte($text, intval($value / 16777216))
+        $text = CompilerRuntime::appendByte($text, 255)
+        $text = CompilerRuntime::appendByte($text, 21)
+        $text = CompilerRuntime::appendByte($text, 245)
+        $text = CompilerRuntime::appendByte($text, 31)
+        $text = CompilerRuntime::appendByte($text, 0)
+        $text = CompilerRuntime::appendByte($text, 0)
+        int $textRaw = 512
+        int $rdataRVA = 8192
+        int $rdataRaw = 512
+        // DOS + PE + COFF (two sections) + PE32+ optional header.
+        $writer->u16(23117)->pad(58)->u32(64)
+        $writer->u8(80)->u8(69)->u8(0)->u8(0)
+        $writer->u16(34404)->u16(2)->u32(0)->u32(0)->u32(0)->u16(240)->u16(34)
+        $writer->u16(523)->u8(1)->u8(0)->u32($textRaw)->u32($rdataRaw)->u32(0)
+        $writer->u32(4096)->u32(4096)->u64(5368709120)->u32(4096)->u32(512)
+        $writer->u16(6)->u16(0)->u16(0)->u16(0)->u16(6)->u16(0)
+        $writer->u32(0)->u32(12288)->u32(512)->u32(0)->u16(3)->u16(256)
+        $writer->u64(4194304)->u64(65536)->u64(16777216)->u64(65536)->u32(0)->u32(16)
+        // Import directory (index 1) and IAT directory (index 12).
+        $writer->u32(0)->u32(0)->u32(8208)->u32(40)
+        $writer->pad(80)
+        $writer->u32(8192)->u32(16)
+        $writer->pad(24)
+        // .text and .rdata section headers.
+        $writer->u8(46)->u8(116)->u8(101)->u8(120)->u8(116)->pad(3)->u32(11)->u32(4096)->u32($textRaw)->u32(512)->u32(0)->u32(0)->u16(0)->u16(0)->u32(1610612768)
+        $writer->u8(46)->u8(114)->u8(100)->u8(97)->u8(116)->u8(97)->u8(0)->u8(0)->u32(84)->u32($rdataRVA)->u32($rdataRaw)->u32(1024)->u32(0)->u32(0)->u16(0)->u16(0)->u32(1073741888)
+        $writer->pad(512 - count($writer->bytes))
+        foreach ($text as $byte) { $writer->u8($byte) }
+        $writer->pad($textRaw - count($text))
+        // .rdata: IAT, INT, import descriptors, DLL name and hint/name.
+        BinaryWriter $rdata = new BinaryWriter()
+        $rdata->u64(8262)->u64(0)->u64(8262)->u64(0)
+        $rdata->u32(8200)->u32(0)->u32(0)->u32(8248)->u32(8192)->pad(20)
+        $rdata->u8(75)->u8(69)->u8(82)->u8(78)->u8(69)->u8(76)->u8(51)->u8(50)->u8(46)->u8(100)->u8(108)->u8(108)->u8(0)->pad(1)
+        $rdata->u16(0)->u8(69)->u8(120)->u8(105)->u8(116)->u8(80)->u8(114)->u8(111)->u8(99)->u8(101)->u8(115)->u8(115)->u8(0)
+        foreach ($rdata->bytes as $byte) { $writer->u8($byte) }
+        $writer->pad($rdataRaw - count($rdata->bytes))
         return $writer->bytes
     }
 }

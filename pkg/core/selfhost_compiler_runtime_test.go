@@ -81,6 +81,12 @@ public func darwinEntryDemo(): string {
     array<int> $arm = $codegen->emitDarwinText($program, "aarch64")
     return strval($x86[0]) . ":" . strval($x86[5]) . ":" . strval($x86[11]) . ":" . strval($arm[0]) . ":" . strval($arm[8])
 }
+
+public func windowsImportDemo(): string {
+    PEContainer $container = new PEContainer()
+    array<int> $image = $container->emitExit(12)
+    return strval($image[0]) . ":" . strval($image[64]) . ":" . strval($image[512]) . ":" . strval($image[1024]) . ":" . strval(count($image))
+}
 `
 	p := parser.NewParser(parser.NewLexer(source))
 	program := p.ParseProgram()
@@ -117,7 +123,7 @@ public func darwinEntryDemo(): string {
 		t.Fatalf("self-hosted PE container returned %v", pe)
 	}
 	codegenPEFn := runtime.Functions["codegenPEDemo"]
-	if pe := runtime.CallMethodEvaluated(codegenPEFn, nil, nil); pe != "77:80:1024" {
+	if pe := runtime.CallMethodEvaluated(codegenPEFn, nil, nil); pe != "77:80:1536" {
 		t.Fatalf("self-hosted codegen PE returned %v", pe)
 	}
 	elfFn := runtime.Functions["elfDemo"]
@@ -135,5 +141,9 @@ public func darwinEntryDemo(): string {
 	darwinFn := runtime.Functions["darwinEntryDemo"]
 	if darwin := runtime.CallMethodEvaluated(darwinFn, nil, nil); darwin != "184:191:5:128:1" {
 		t.Fatalf("self-hosted Darwin entrypoint returned %v", darwin)
+	}
+	windowsFn := runtime.Functions["windowsImportDemo"]
+	if windows := runtime.CallMethodEvaluated(windowsFn, nil, nil); windows != "77:80:185:70:1536" {
+		t.Fatalf("self-hosted Windows import container returned %v", windows)
 	}
 }
