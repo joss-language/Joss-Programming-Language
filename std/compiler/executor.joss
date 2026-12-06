@@ -54,6 +54,9 @@ public class IRExecutor {
                 ($instruction->opcode == "mod" && $right != 0) ? { $value = $left % $right }
                 ($instruction->opcode == "shl") ? { $value = $this->shiftLeft($left, $right) }
                 ($instruction->opcode == "shr") ? { $value = $this->shiftRight($left, $right) }
+                ($instruction->opcode == "bit_and") ? { $value = $this->bitAnd($left, $right) }
+                ($instruction->opcode == "bit_xor") ? { $value = $this->bitXor($left, $right) }
+                ($instruction->opcode == "bit_or") ? { $value = $this->bitOr($left, $right) }
                 ($instruction->opcode == "eq") ? { $value = ($left == $right) ? 1 : 0 }
                 ($instruction->opcode == "ne") ? { $value = ($left != $right) ? 1 : 0 }
                 ($instruction->opcode == "lt") ? { $value = ($left < $right) ? 1 : 0 }
@@ -130,6 +133,42 @@ public class IRExecutor {
             $index = $index + 1
         }
         return $value
+    }
+
+    private func bitAnd(int $left, int $right): int {
+        int $result = 0
+        int $place = 1
+        while ($left > 0 && $right > 0) {
+            (($left % 2 == 1) && ($right % 2 == 1)) ? { $result = $result + $place }
+            $left = intval($left / 2)
+            $right = intval($right / 2)
+            $place = $place * 2
+        }
+        return $result
+    }
+
+    private func bitOr(int $left, int $right): int {
+        int $result = 0
+        int $place = 1
+        while ($left > 0 || $right > 0) {
+            (($left % 2 == 1) || ($right % 2 == 1)) ? { $result = $result + $place }
+            $left = intval($left / 2)
+            $right = intval($right / 2)
+            $place = $place * 2
+        }
+        return $result
+    }
+
+    private func bitXor(int $left, int $right): int {
+        int $result = 0
+        int $place = 1
+        while ($left > 0 || $right > 0) {
+            (($left % 2) != ($right % 2)) ? { $result = $result + $place }
+            $left = intval($left / 2)
+            $right = intval($right / 2)
+            $place = $place * 2
+        }
+        return $result
     }
 
     private func findBlockIndex(IRFunction $function, string $label): int {

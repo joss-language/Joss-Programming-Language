@@ -45,6 +45,8 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   reasignaciones escalares incompatibles antes de generar el IR.
   Los desplazamientos enteros `<<` y `>>` se normalizan en el frontend y bajan a
   `shl`/`shr`, con emisión nativa para x86_64 y AArch64.
+  Las operaciones bit a bit `&`, `^` y `|` siguen la precedencia canónica y bajan a
+  `bit_and`/`bit_xor`/`bit_or` en ambas arquitecturas.
 - `std/compiler/frontend.joss` conserva las operaciones anidadas como una
   secuencia SSA (`%t0`, `%t1`, ...); el terminador devuelve la última temporal
   y los emisores x86_64/AArch64 la evalúan mediante el mismo `IRExecutor`.

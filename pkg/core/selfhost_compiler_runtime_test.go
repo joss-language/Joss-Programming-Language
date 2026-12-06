@@ -150,6 +150,16 @@ public func shiftDemo(): string {
     return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size()) . ":" . $program->functions[0]->blocks[0]->instructions[0]->opcode
 }
 
+public func bitwiseDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("return (12 & 10) | 1", "bitwise")
+    IRExecutor $executor = new IRExecutor()
+    NativeCodegen $codegen = new NativeCodegen()
+    NativeImage $x86 = $codegen->emit($program)
+    NativeImage $arm = $codegen->emitForArchitecture($program, "aarch64")
+    return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size()) . ":" . $program->functions[0]->blocks[0]->instructions[1]->opcode
+}
+
 public func parseNegativeLocalDemo(): string {
     CompilerLexer $lexer = new CompilerLexer("int $offset = -3; return $offset + 5")
     CompilerParser $parser = new CompilerParser($lexer->tokenize())
@@ -474,6 +484,10 @@ public func cfgVerifierDemo(): string {
 	shiftFn := runtime.Functions["shiftDemo"]
 	if result := runtime.CallMethodEvaluated(shiftFn, nil, nil); result != "12:17:28:shl" {
 		t.Fatalf("self-hosted shift did not execute natively: %v", result)
+	}
+	bitwiseFn := runtime.Functions["bitwiseDemo"]
+	if result := runtime.CallMethodEvaluated(bitwiseFn, nil, nil); result != "9:28:48:bit_or" {
+		t.Fatalf("self-hosted bitwise operators did not execute natively: %v", result)
 	}
 	negativeLocalFn := runtime.Functions["parseNegativeLocalDemo"]
 	if result := runtime.CallMethodEvaluated(negativeLocalFn, nil, nil); result != "2:%t0" {

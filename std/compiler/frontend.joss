@@ -32,6 +32,9 @@ public class CompilerFrontend {
             ($operation->operator == "%") ? { $opcode = "mod" }
             ($operation->operator == "<<") ? { $opcode = "shl" }
             ($operation->operator == ">>") ? { $opcode = "shr" }
+            ($operation->operator == "&") ? { $opcode = "bit_and" }
+            ($operation->operator == "^") ? { $opcode = "bit_xor" }
+            ($operation->operator == "|") ? { $opcode = "bit_or" }
             ($operation->operator == "==") ? { $opcode = "eq" }
             ($operation->operator == "!=") ? { $opcode = "ne" }
             ($operation->operator == "<") ? { $opcode = "lt" }
