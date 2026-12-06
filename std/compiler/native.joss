@@ -67,7 +67,7 @@ public class NativeCodegen {
         return $this->emit($program)
     }
 
-    public func emitPE(IRProgram $program): array<int> {
+    public func emitPE(IRProgram $program, string $architecture = "amd64"): array<int> {
         PEContainer $container = new PEContainer()
         (count($program->functions) == 0) ? {
             $this->error = "program sin funciones"
@@ -82,7 +82,14 @@ public class NativeCodegen {
             return []
         }
         BinaryWriter $writer = new BinaryWriter()
-        (!$this->emitX86Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
+        ($architecture == "arm64" || $architecture == "aarch64") ? {
+            (!$this->emitAArch64Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
+        } : {
+            (!$this->emitX86Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
+        }
+        ($architecture == "arm64" || $architecture == "aarch64") ? {
+            return $container->emit($writer->bytes, $architecture)
+        }
         return $container->emitExit($writer->bytes)
     }
 

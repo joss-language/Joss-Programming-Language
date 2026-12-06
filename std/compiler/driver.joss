@@ -15,7 +15,7 @@ public class SelfHostedCompiler {
         NativeCodegen $codegen = new NativeCodegen()
         string $normalized = strtolower($format)
         ($normalized == "pe" || $normalized == "windows") ? {
-            return $codegen->emitPE($program)
+            return $codegen->emitPE($program, $architecture)
         }
         ($normalized == "macho" || $normalized == "macos" || $normalized == "darwin") ? {
             return $codegen->emitMachO($program, $architecture)

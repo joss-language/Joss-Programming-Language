@@ -70,6 +70,14 @@ public func codegenPEDemo(): string {
     return strval($image[0]) . ":" . strval($image[64]) . ":" . strval(count($image))
 }
 
+public func codegenPEArmDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("return 3", "pe_arm_demo")
+    NativeCodegen $codegen = new NativeCodegen()
+    array<int> $image = $codegen->emitPE($program, "aarch64")
+    return strval($image[0]) . ":" . strval($image[4]) . ":" . strval($image[512]) . ":" . strval($image[513])
+}
+
 public func directContainerDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
     IRProgram $program = $frontend->compile("return 3", "pe_direct")
@@ -272,6 +280,10 @@ public func cfgVerifierDemo(): string {
 	codegenPEFn := runtime.Functions["codegenPEDemo"]
 	if pe := runtime.CallMethodEvaluated(codegenPEFn, nil, nil); pe != "77:80:1536" {
 		t.Fatalf("self-hosted codegen PE returned %v", pe)
+	}
+	codegenPEArmFn := runtime.Functions["codegenPEArmDemo"]
+	if pe := runtime.CallMethodEvaluated(codegenPEArmFn, nil, nil); pe != "77:0:3:0" {
+		t.Fatalf("self-hosted AArch64 PE codegen returned %v", pe)
 	}
 	directContainerFn := runtime.Functions["directContainerDemo"]
 	if direct := runtime.CallMethodEvaluated(directContainerFn, nil, nil); direct != "184:137:193" {

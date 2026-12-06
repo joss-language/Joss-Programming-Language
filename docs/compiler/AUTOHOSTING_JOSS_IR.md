@@ -39,9 +39,9 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
 - `std/compiler/runtime.joss` centraliza helpers puros de bytes y truthiness usados por las fases del compilador.
   Incluye `BinaryWriter` little-endian para construir contenedores ejecutables sin depender de C, Rust o LLVM.
 - `NativeCodegen::emitPE` conecta el texto x86_64 generado desde SSA con
-  `PEContainer`, que construye un layout PE32+ con IAT/INT para
-  `KERNEL32!ExitProcess`; la forma legacy con un entero inmediato se conserva
-  solo como API de compatibilidad del contenedor.
+  `PEContainer`, que construye un layout PE32+ y selecciona la máquina
+  x86_64/AArch64 desde Joss; la forma legacy con un entero inmediato se
+  conserva solo como API de compatibilidad del contenedor.
 - `ELFContainer` construye el layout ELF64 equivalente para x86_64 y AArch64, también sin imports dinámicos en esta fase.
 - `MachOContainer` construye el header Mach-O 64 y comandos de carga iniciales para macOS AMD64/ARM64.
 - `NativeCodegen::emitUnixText` genera entrypoints Linux con `exit` por syscall para x86_64 y AArch64 a partir del mismo emisor SSA; `emitELF` los inserta en ELF64.
