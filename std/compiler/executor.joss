@@ -64,6 +64,7 @@ public class IRExecutor {
                 ($instruction->opcode == "gt") ? { $value = ($left > $right) ? 1 : 0 }
                 ($instruction->opcode == "ge") ? { $value = ($left >= $right) ? 1 : 0 }
                 ($instruction->opcode == "not") ? { $value = ($left == 0) ? 1 : 0 }
+                ($instruction->opcode == "bit_not") ? { $value = 0 - $left - 1 }
                 ($instruction->opcode == "select") ? {
                     ($left != 0) ? { $value = $right }
                     ($left == 0) ? { $value = $third }

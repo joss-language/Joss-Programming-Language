@@ -107,6 +107,10 @@ public class IRVerifier {
             $this->error = "aridad inválida para: not"
             return false
         }
+        ($instruction->opcode == "bit_not" && $operandCount != 1) ? {
+            $this->error = "aridad inválida para: bit_not"
+            return false
+        }
         ($instruction->opcode == "select" && $operandCount != 3) ? {
             $this->error = "aridad inválida para: select"
             return false
@@ -270,7 +274,7 @@ public class IRVerifier {
     }
 
     private func isKnownOpcode(string $opcode): bool {
-        return $opcode == "nop" || $opcode == "add" || $opcode == "sub" || $opcode == "mul" || $opcode == "div" || $opcode == "mod" || $opcode == "shl" || $opcode == "shr" || $opcode == "bit_and" || $opcode == "bit_xor" || $opcode == "bit_or" || $opcode == "eq" || $opcode == "ne" || $opcode == "lt" || $opcode == "le" || $opcode == "gt" || $opcode == "ge" || $opcode == "not" || $opcode == "select"
+        return $opcode == "nop" || $opcode == "add" || $opcode == "sub" || $opcode == "mul" || $opcode == "div" || $opcode == "mod" || $opcode == "shl" || $opcode == "shr" || $opcode == "bit_and" || $opcode == "bit_xor" || $opcode == "bit_or" || $opcode == "eq" || $opcode == "ne" || $opcode == "lt" || $opcode == "le" || $opcode == "gt" || $opcode == "ge" || $opcode == "not" || $opcode == "bit_not" || $opcode == "select"
     }
 
     private func isKnownTerminator(string $terminator): bool {

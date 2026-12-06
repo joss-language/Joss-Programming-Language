@@ -47,6 +47,8 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   `shl`/`shr`, con emisión nativa para x86_64 y AArch64.
   Las operaciones bit a bit `&`, `^` y `|` siguen la precedencia canónica y bajan a
   `bit_and`/`bit_xor`/`bit_or` en ambas arquitecturas.
+  La negación bitwise `~` se representa como `bit_not` unario con resultado entero
+  de complemento a dos.
 - `std/compiler/frontend.joss` conserva las operaciones anidadas como una
   secuencia SSA (`%t0`, `%t1`, ...); el terminador devuelve la última temporal
   y los emisores x86_64/AArch64 la evalúan mediante el mismo `IRExecutor`.

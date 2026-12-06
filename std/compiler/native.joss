@@ -286,6 +286,11 @@ public class NativeCodegen {
             $writer->u8(131)->u8(240)->u8(1)
             return true
         }
+        ($instruction != null && $instruction->opcode == "bit_not" && count($instruction->operands) == 1) ? {
+            (!$this->emitX86Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
+            $writer->u8(247)->u8(208)
+            return true
+        }
         ($instruction != null && $instruction->opcode == "select" && count($instruction->operands) == 3) ? {
             (!$this->emitX86Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
             $writer->u8(133)->u8(192)
@@ -368,6 +373,11 @@ public class NativeCodegen {
         ($instruction != null && $instruction->opcode == "not" && count($instruction->operands) == 1) ? {
             (!$this->emitAArch64Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
             $writer->u32(1375731744)
+            return true
+        }
+        ($instruction != null && $instruction->opcode == "bit_not" && count($instruction->operands) == 1) ? {
+            (!$this->emitAArch64Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
+            $writer->u32(706741216)
             return true
         }
         ($instruction != null && $instruction->opcode == "select" && count($instruction->operands) == 3) ? {
