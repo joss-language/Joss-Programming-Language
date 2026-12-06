@@ -111,19 +111,27 @@ public class CompilerParser {
             return 0
         }
         $cursor = $cursor + 1
-        ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "{") ? {
-            $this->error = "else requiere bloque"
-            return 0
+        int $falseValue = 0
+        string $falseOperand = ""
+        ($cursor < count($this->tokens) && $this->tokens[$cursor]->lexeme == "if") ? {
+            $falseValue = $this->parseConditionalReturn($cursor)
+            ($this->error != "") ? { return 0 }
+            $falseOperand = $this->lastOperand
+        } : {
+            ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "{") ? {
+                $this->error = "else requiere bloque"
+                return 0
+            }
+            $cursor = $cursor + 1
+            ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "return") ? {
+                $this->error = "else requiere return falso"
+                return 0
+            }
+            $this->expressionCursor = $cursor + 1
+            $falseValue = $this->parseExpression(0)
+            ($this->error != "") ? { return 0 }
+            $falseOperand = $this->lastOperand
         }
-        $cursor = $cursor + 1
-        ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "return") ? {
-            $this->error = "else requiere return falso"
-            return 0
-        }
-        $this->expressionCursor = $cursor + 1
-        int $falseValue = $this->parseExpression(0)
-        ($this->error != "") ? { return 0 }
-        string $falseOperand = $this->lastOperand
         string $resultOperand = "%t" . strval($this->nextOperation)
         CompilerExpressionOp $operation = new CompilerExpressionOp("select", $resultOperand, $conditionOperand, $trueOperand, $falseOperand)
         $this->operations = array_push($this->operations, $operation)

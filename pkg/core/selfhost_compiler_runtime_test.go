@@ -197,6 +197,16 @@ public func controlFlowDemo(): string {
     return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size()) . ":" . $program->functions[0]->blocks[0]->instructions[1]->opcode
 }
 
+public func nestedControlFlowDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("if (0) { return 1 } else if (2 < 3) { return 2 } else { return 3 }", "nested_control_flow")
+    IRExecutor $executor = new IRExecutor()
+    NativeCodegen $codegen = new NativeCodegen()
+    NativeImage $x86 = $codegen->emit($program)
+    NativeImage $arm = $codegen->emitForArchitecture($program, "aarch64")
+    return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size()) . ":" . $program->functions[0]->blocks[0]->instructions[2]->opcode
+}
+
 public func parseNegativeLocalDemo(): string {
     CompilerLexer $lexer = new CompilerLexer("int $offset = -3; return $offset + 5")
     CompilerParser $parser = new CompilerParser($lexer->tokenize())
@@ -541,6 +551,10 @@ public func cfgVerifierDemo(): string {
 	controlFlowFn := runtime.Functions["controlFlowDemo"]
 	if result := runtime.CallMethodEvaluated(controlFlowFn, nil, nil); result != "17:46:48:select" {
 		t.Fatalf("self-hosted if/else did not execute natively: %v", result)
+	}
+	nestedControlFlowFn := runtime.Functions["nestedControlFlowDemo"]
+	if result := runtime.CallMethodEvaluated(nestedControlFlowFn, nil, nil); result != "2:69:68:select" {
+		t.Fatalf("self-hosted nested if/else did not execute natively: %v", result)
 	}
 	negativeLocalFn := runtime.Functions["parseNegativeLocalDemo"]
 	if result := runtime.CallMethodEvaluated(negativeLocalFn, nil, nil); result != "2:%t0" {
