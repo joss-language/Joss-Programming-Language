@@ -102,6 +102,14 @@ public class CompilerParser {
             ($operator->lexeme == "&") ? { $left = $this->bitAnd($left, $right) }
             ($operator->lexeme == "^") ? { $left = $this->bitXor($left, $right) }
             ($operator->lexeme == "|") ? { $left = $this->bitOr($left, $right) }
+            ($operator->lexeme == "&&") ? {
+                $left = ($left != 0 && $right != 0) ? 1 : 0
+                $this->lastValueType = "bool"
+            }
+            ($operator->lexeme == "||") ? {
+                $left = ($left != 0 || $right != 0) ? 1 : 0
+                $this->lastValueType = "bool"
+            }
             ($operator->lexeme == "==") ? { $left = ($left == $right) ? 1 : 0 }
             ($operator->lexeme == "!=") ? { $left = ($left != $right) ? 1 : 0 }
             ($operator->lexeme == "<") ? { $left = ($left < $right) ? 1 : 0 }
@@ -220,7 +228,9 @@ public class CompilerParser {
         ($operator == "==" || $operator == "!=" || $operator == "<" || $operator == "<=" || $operator == ">" || $operator == ">=") ? { return 5 }
         ($operator == "&") ? { return 4 }
         ($operator == "^") ? { return 3 }
+        ($operator == "&&") ? { return 3 }
         ($operator == "|") ? { return 2 }
+        ($operator == "||") ? { return 2 }
         ($operator == "+" || $operator == "-") ? { return 10 }
         ($operator == "*" || $operator == "/" || $operator == "%" || $operator == "<<" || $operator == ">>") ? { return 20 }
         return -1

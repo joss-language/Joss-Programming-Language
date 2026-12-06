@@ -57,6 +57,8 @@ public class IRExecutor {
                 ($instruction->opcode == "bit_and") ? { $value = $this->bitAnd($left, $right) }
                 ($instruction->opcode == "bit_xor") ? { $value = $this->bitXor($left, $right) }
                 ($instruction->opcode == "bit_or") ? { $value = $this->bitOr($left, $right) }
+                ($instruction->opcode == "logic_and") ? { $value = ($left != 0 && $right != 0) ? 1 : 0 }
+                ($instruction->opcode == "logic_or") ? { $value = ($left != 0 || $right != 0) ? 1 : 0 }
                 ($instruction->opcode == "eq") ? { $value = ($left == $right) ? 1 : 0 }
                 ($instruction->opcode == "ne") ? { $value = ($left != $right) ? 1 : 0 }
                 ($instruction->opcode == "lt") ? { $value = ($left < $right) ? 1 : 0 }

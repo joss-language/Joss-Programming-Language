@@ -333,6 +333,11 @@ public class NativeCodegen {
             $writer->u8(9)->u8(200)
             return true
         }
+        ($instruction->opcode == "logic_and" || $instruction->opcode == "logic_or") ? {
+            ($instruction->opcode == "logic_and") ? { $writer->u8(33)->u8(200); return true }
+            $writer->u8(9)->u8(200)
+            return true
+        }
         ($instruction->opcode == "eq" || $instruction->opcode == "ne" || $instruction->opcode == "lt" || $instruction->opcode == "le" || $instruction->opcode == "gt" || $instruction->opcode == "ge") ? {
             $writer->u8(57)->u8(200)
             ($instruction->opcode == "eq") ? { $writer->u8(15)->u8(148)->u8(192) }
@@ -413,6 +418,8 @@ public class NativeCodegen {
         ($instruction->opcode == "bit_and") ? { $writer->u32(167837696); return true }
         ($instruction->opcode == "bit_xor") ? { $writer->u32(1241579520); return true }
         ($instruction->opcode == "bit_or") ? { $writer->u32(704708608); return true }
+        ($instruction->opcode == "logic_and") ? { $writer->u32(167837696); return true }
+        ($instruction->opcode == "logic_or") ? { $writer->u32(704708608); return true }
         ($instruction->opcode == "eq") ? { $writer->u32(446629856); return true }
         ($instruction->opcode == "ne") ? { $writer->u32(446633952); return true }
         ($instruction->opcode == "lt") ? { $writer->u32(446666720); return true }
