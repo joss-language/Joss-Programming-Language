@@ -281,6 +281,11 @@ public class NativeCodegen {
     }
 
     private func emitX86Instruction(IRFunction $function, IRInstruction $instruction, BinaryWriter $writer): bool {
+        ($instruction != null && $instruction->opcode == "not" && count($instruction->operands) == 1) ? {
+            (!$this->emitX86Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
+            $writer->u8(131)->u8(240)->u8(1)
+            return true
+        }
         ($instruction == null || count($instruction->operands) != 2) ? {
             $this->error = "instrucción x86 no soportada"
             return false
@@ -335,6 +340,11 @@ public class NativeCodegen {
     }
 
     private func emitAArch64Instruction(IRFunction $function, IRInstruction $instruction, BinaryWriter $writer): bool {
+        ($instruction != null && $instruction->opcode == "not" && count($instruction->operands) == 1) ? {
+            (!$this->emitAArch64Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
+            $writer->u32(1375731744)
+            return true
+        }
         ($instruction == null || count($instruction->operands) != 2) ? {
             $this->error = "instrucción AArch64 no soportada"
             return false

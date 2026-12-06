@@ -33,6 +33,8 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   IR `bool` (representada en el ABI nativo como `0/1`, sin perder el contrato semántico).
   Las comparaciones escalares (`==`, `!=`, `<`, `<=`, `>` y `>=`) también bajan a
   operaciones SSA y se emiten en x86_64 y AArch64 como resultados booleanos.
+  La negación lógica `!` se representa como una operación unaria `not` con la
+  misma semántica booleana y emisión nativa en ambas arquitecturas.
 - `std/compiler/frontend.joss` conserva las operaciones anidadas como una
   secuencia SSA (`%t0`, `%t1`, ...); el terminador devuelve la última temporal
   y los emisores x86_64/AArch64 la evalúan mediante el mismo `IRExecutor`.

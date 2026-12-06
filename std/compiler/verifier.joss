@@ -103,6 +103,10 @@ public class IRVerifier {
             $this->error = "aridad inválida para: " . $instruction->opcode
             return false
         }
+        ($instruction->opcode == "not" && $operandCount != 1) ? {
+            $this->error = "aridad inválida para: not"
+            return false
+        }
         foreach ($instruction->operands as $operand) {
             string $value = strval($operand)
             (!$this->isTemporary($value) && !is_numeric($value)) ? {
@@ -262,7 +266,7 @@ public class IRVerifier {
     }
 
     private func isKnownOpcode(string $opcode): bool {
-        return $opcode == "nop" || $opcode == "add" || $opcode == "sub" || $opcode == "mul" || $opcode == "div" || $opcode == "mod" || $opcode == "eq" || $opcode == "ne" || $opcode == "lt" || $opcode == "le" || $opcode == "gt" || $opcode == "ge"
+        return $opcode == "nop" || $opcode == "add" || $opcode == "sub" || $opcode == "mul" || $opcode == "div" || $opcode == "mod" || $opcode == "eq" || $opcode == "ne" || $opcode == "lt" || $opcode == "le" || $opcode == "gt" || $opcode == "ge" || $opcode == "not"
     }
 
     private func isKnownTerminator(string $terminator): bool {

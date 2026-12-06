@@ -120,6 +120,19 @@ public class CompilerParser {
             $this->lastOperand = "-" . $this->lastOperand
             return 0 - $value
         }
+        ($token->lexeme == "!") ? {
+            $this->expressionCursor = $this->expressionCursor + 1
+            int $value = $this->parsePrimary()
+            ($this->error != "") ? { return 0 }
+            string $operand = $this->lastOperand
+            string $resultOperand = "%t" . strval($this->nextOperation)
+            CompilerExpressionOp $operation = new CompilerExpressionOp("not", $resultOperand, $operand, "")
+            $this->operations = array_push($this->operations, $operation)
+            $this->nextOperation = $this->nextOperation + 1
+            $this->lastOperand = $resultOperand
+            $this->lastValueType = "bool"
+            return ($value == 0) ? 1 : 0
+        }
         ($token->kind == "number") ? {
             $this->expressionCursor = $this->expressionCursor + 1
                 $this->lastOperand = $token->lexeme
