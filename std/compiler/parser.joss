@@ -23,8 +23,10 @@ public class CompilerParser {
     public int $lastLeft = 0
     public int $lastRight = 0
     public string $lastOperator = ""
+    public string $lastValueType = "int"
     public array<string> $localNames = []
     public array<int> $localValues = []
+    public array<string> $localTypes = []
     public array<CompilerExpressionOp> $operations = []
     private int $expressionCursor = 0
     private int $nextOperation = 0
@@ -39,6 +41,8 @@ public class CompilerParser {
         $this->lastOperator = ""
         $this->localNames = []
         $this->localValues = []
+        $this->localTypes = []
+        $this->lastValueType = "int"
         $this->operations = []
         $this->nextOperation = 0
         $this->lastOperand = ""
@@ -112,10 +116,12 @@ public class CompilerParser {
         ($token->kind == "number") ? {
             $this->expressionCursor = $this->expressionCursor + 1
                 $this->lastOperand = $token->lexeme
+            $this->lastValueType = "int"
             return intval($token->lexeme)
         }
         ($token->lexeme == "true" || $token->lexeme == "false") ? {
             $this->expressionCursor = $this->expressionCursor + 1
+            $this->lastValueType = "bool"
             ($token->lexeme == "true") ? { $this->lastOperand = "1"; return 1 }
             $this->lastOperand = "0"
             return 0
@@ -132,6 +138,7 @@ public class CompilerParser {
                 return 0
             }
             $this->lastOperand = strval($this->lookupLocal($name))
+            $this->lastValueType = $this->lookupLocalType($name)
             return $this->lookupLocal($name)
         }
         ($token->lexeme == "(") ? {
@@ -174,6 +181,7 @@ public class CompilerParser {
                     ($negative) ? { $localValue = 0 - $localValue }
                 }
                 $this->localValues = array_push($this->localValues, $localValue)
+                $this->localTypes = array_push($this->localTypes, $isBoolean ? "bool" : "int")
             }
             $index = $index + 1
         }
@@ -190,6 +198,15 @@ public class CompilerParser {
 
     private func hasLocal(string $name): bool {
         return in_array($name, $this->localNames)
+    }
+
+    private func lookupLocalType(string $name): string {
+        int $index = 0
+        while ($index < count($this->localNames)) {
+            ($this->localNames[$index] == $name) ? { return $this->localTypes[$index] }
+            $index = $index + 1
+        }
+        return "int"
     }
 
 }

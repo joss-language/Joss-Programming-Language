@@ -67,6 +67,12 @@ public func parseBooleanLocalDemo(): string {
     return strval($parser->parseReturnValue()) . ":" . $parser->lastOperandText()
 }
 
+public func typedBooleanIRDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("bool $flag = true; return $flag", "typed_bool")
+    return $program->dump()
+}
+
 public func parseNegativeLocalDemo(): string {
     CompilerLexer $lexer = new CompilerLexer("int $offset = -3; return $offset + 5")
     CompilerParser $parser = new CompilerParser($lexer->tokenize())
@@ -355,6 +361,10 @@ public func cfgVerifierDemo(): string {
 	booleanLocalFn := runtime.Functions["parseBooleanLocalDemo"]
 	if result := runtime.CallMethodEvaluated(booleanLocalFn, nil, nil); result != "1:1" {
 		t.Fatalf("self-hosted parser rejected boolean local: %v", result)
+	}
+	typedBooleanFn := runtime.Functions["typedBooleanIRDemo"]
+	if result := runtime.CallMethodEvaluated(typedBooleanFn, nil, nil).(string); !strings.Contains(result, "func @main -> bool") || !strings.Contains(result, "return 1") {
+		t.Fatalf("self-hosted IR lost boolean return type: %v", result)
 	}
 	negativeLocalFn := runtime.Functions["parseNegativeLocalDemo"]
 	if result := runtime.CallMethodEvaluated(negativeLocalFn, nil, nil); result != "2:%t0" {

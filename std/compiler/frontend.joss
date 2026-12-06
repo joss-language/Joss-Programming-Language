@@ -23,6 +23,7 @@ public class CompilerFrontend {
             $this->error = $parser->error
             return $program
         }
+        ($parser->lastValueType == "bool") ? { $main->returnType = "bool" }
         foreach ($parser->operations as $operation) {
             string $opcode = "add"
             ($operation->operator == "-") ? { $opcode = "sub" }
