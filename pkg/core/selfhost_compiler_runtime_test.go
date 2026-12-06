@@ -131,6 +131,16 @@ public func verifierDemo(): string {
     return $verifier->verify($program) ? "bad" : $verifier->error
 }
 
+public func verifierTerminatorContractDemo(): string {
+    IRProgram $program = new IRProgram("invalid_terminator")
+    IRFunction $function = new IRFunction("broken", "int")
+    IRBlock $block = $function->blocks[0]
+    $block->terminate("return_extra", [1])
+    $program->addFunction($function)
+    IRVerifier $verifier = new IRVerifier()
+    return $verifier->verify($program) ? "bad" : $verifier->error
+}
+
 public func executorDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
     IRProgram $program = $frontend->compile("return 7 + 5", "executor_demo")
@@ -294,6 +304,10 @@ public func cfgVerifierDemo(): string {
 	verifierFn := runtime.Functions["verifierDemo"]
 	if verifier := runtime.CallMethodEvaluated(verifierFn, nil, nil); verifier != "opcode desconocido: wat" {
 		t.Fatalf("self-hosted IR verifier returned %v", verifier)
+	}
+	terminatorFn := runtime.Functions["verifierTerminatorContractDemo"]
+	if result := runtime.CallMethodEvaluated(terminatorFn, nil, nil); result != "terminador desconocido en: entry" {
+		t.Fatalf("self-hosted IR verifier accepted malformed terminator: %v", result)
 	}
 	executorFn := runtime.Functions["executorDemo"]
 	if result := runtime.CallMethodEvaluated(executorFn, nil, nil); result != "12" {

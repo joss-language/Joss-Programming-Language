@@ -47,6 +47,7 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
 - `NativeCodegen::emitUnixText` genera entrypoints Linux con `exit` por syscall para x86_64 y AArch64 a partir del mismo emisor SSA; `emitELF` los inserta en ELF64.
 - `NativeCodegen::emitDarwinText` genera las variantes de salida macOS desde SSA y `emitMachO` las inserta en Mach-O 64.
 - `std/compiler/driver.joss` expone `SelfHostedCompiler::compile`, que elige ELF, PE o Mach-O y la arquitectura automáticamente desde Joss.
+- El verificador exige terminadores exactos (`return`, `jump`, `branch`) y hace cumplir la aridad del retorno: las funciones escalares devuelven exactamente un valor y `void` no devuelve operandos.
 
 Estos módulos se cargan desde el `embed` canónico de `std/std.go` y se ejecutan mediante el mismo runtime Joss que usa el resto de la biblioteca estándar.
 

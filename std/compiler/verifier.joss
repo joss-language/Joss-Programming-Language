@@ -71,7 +71,7 @@ public class IRVerifier {
                 $this->error = "terminador desconocido en: " . $block->label
                 return false
             }
-            (!$this->verifyTerminatorTargets($block)) ? { return false }
+            (!$this->verifyTerminatorTargets($block, $function->returnType)) ? { return false }
         }
         (!$this->verifyDominance($function)) ? { return false }
         return true
@@ -111,7 +111,7 @@ public class IRVerifier {
         return true
     }
 
-    private func verifyTerminatorTargets(IRBlock $block): bool {
+    private func verifyTerminatorTargets(IRBlock $block, string $returnType): bool {
         string $opcode = explode(" ", trim($block->terminator))[0]
         int $count = count($block->terminatorOperands)
         ($opcode == "jump") ? {
@@ -125,6 +125,14 @@ public class IRVerifier {
                 $this->error = "destino inválido en branch: " . $block->label
                 return false
             }
+        }
+        ($opcode == "return" && $returnType != "void" && $count != 1) ? {
+            $this->error = "retorno escalar requerido: " . $block->label
+            return false
+        }
+        ($opcode == "return" && $returnType == "void" && $count > 0) ? {
+            $this->error = "void no puede retornar valor: " . $block->label
+            return false
         }
         ($opcode == "return" && $count > 1) ? {
             $this->error = "return con demasiados operandos: " . $block->label
@@ -239,7 +247,8 @@ public class IRVerifier {
     }
 
     private func isKnownTerminator(string $terminator): bool {
-        return str_starts_with($terminator, "return") || str_starts_with($terminator, "jump") || str_starts_with($terminator, "branch")
+        string $opcode = explode(" ", trim($terminator))[0]
+        return $opcode == "return" || $opcode == "jump" || $opcode == "branch"
     }
 
     private func isTemporary(string $value): bool {
