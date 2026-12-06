@@ -16,8 +16,10 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
 - `std/compiler/token.joss` y `std/compiler/lexer.joss` contienen el primer lexer escrito en Joss.
 - `std/compiler/frontend.joss` convierte una fuente en un `IRProgram` bootstrap.
 - Los errores sintácticos del parser se propagan al driver y producen una imagen vacía, nunca un ejecutable que oculte un retorno cero.
-- `std/compiler/parser.joss` reconoce la primera regla Pratt (`return` con expresión entera binaria) y propaga el valor al terminador del bloque.
-  También recoge declaraciones locales enteras simples para resolver `return $x + N` durante el bootstrap.
+- `std/compiler/parser.joss` reconoce una expresión Pratt entera con precedencia
+  de suma, resta, multiplicación, división y módulo, además de paréntesis.
+  Propaga el resultado al terminador del bloque y recoge declaraciones locales
+  enteras simples para resolver `return $x + N` durante el bootstrap.
 - `std/compiler/native.joss` emite una imagen x86_64 mínima directamente como bytes (`mov eax, imm32; ret`).
   También emite la forma equivalente AArch64 (`mov w0, #imm16; ret`).
   Las pruebas verifican las firmas exactas de ambas secuencias, no solo su tamaño.

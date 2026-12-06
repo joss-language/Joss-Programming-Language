@@ -31,6 +31,18 @@ public func parseDemo(): string {
     return $debug . "=" . strval($parser->parseReturnValue())
 }
 
+public func parsePrecedenceDemo(): string {
+    CompilerLexer $lexer = new CompilerLexer("return 2 + 3 * 4")
+    CompilerParser $parser = new CompilerParser($lexer->tokenize())
+    return strval($parser->parseReturnValue())
+}
+
+public func parseParenthesesDemo(): string {
+    CompilerLexer $lexer = new CompilerLexer("return (2 + 3) * 4")
+    CompilerParser $parser = new CompilerParser($lexer->tokenize())
+    return strval($parser->parseReturnValue())
+}
+
 public func binaryDemo(): string {
     BinaryWriter $writer = new BinaryWriter()
     $writer->u16(23117)
@@ -179,6 +191,14 @@ public func cfgVerifierDemo(): string {
 	parseFn := runtime.Functions["parseDemo"]
 	if parsed := runtime.CallMethodEvaluated(parseFn, nil, nil); !strings.HasSuffix(parsed.(string), "=7") {
 		t.Fatalf("self-hosted parser returned %v, want tokenized return 7", parsed)
+	}
+	precedenceFn := runtime.Functions["parsePrecedenceDemo"]
+	if result := runtime.CallMethodEvaluated(precedenceFn, nil, nil); result != "14" {
+		t.Fatalf("self-hosted Pratt precedence returned %v, want 14", result)
+	}
+	parenthesesFn := runtime.Functions["parseParenthesesDemo"]
+	if result := runtime.CallMethodEvaluated(parenthesesFn, nil, nil); result != "20" {
+		t.Fatalf("self-hosted Pratt parentheses returned %v, want 20", result)
 	}
 	result, ok := runtime.CallMethodEvaluated(fn, nil, nil).(string)
 	if !ok || !strings.Contains(result, "; Joss Native IR: demo") || !strings.Contains(result, "add 7 5") || !strings.Contains(result, "return 12") || !strings.Contains(result, "x86_64:6:184:195") || !strings.Contains(result, "aarch64:8:128:214") {

@@ -1,6 +1,6 @@
 // Parser Pratt bootstrap del compilador autoalojado.
-// Esta primera regla materializa return de enteros; las demás reglas se
-// añadirán sobre la misma secuencia de tokens y el mismo contrato de IR.
+// Esta fase cubre expresiones enteras, declaraciones locales simples y
+// precedencia canónica sin delegar la decisión al parser Go.
 
 public class CompilerParser {
     public array<CompilerToken> $tokens = []
@@ -11,6 +11,7 @@ public class CompilerParser {
     public string $lastOperator = ""
     public array<string> $localNames = []
     public array<int> $localValues = []
+    private int $expressionCursor = 0
 
     Init(array<CompilerToken> $tokens) {
         $this->tokens = $tokens
@@ -24,46 +25,86 @@ public class CompilerParser {
         while ($index < count($this->tokens)) {
             CompilerToken $token = $this->tokens[$index]
             ($token->lexeme == "return") ? {
-                ($index + 1 >= count($this->tokens)) ? {
+                $this->expressionCursor = $index + 1
+                ($this->expressionCursor >= count($this->tokens)) ? {
                     $this->error = "return sin valor"
                     return 0
                 }
-                CompilerToken $value = $this->tokens[$index + 1]
-                ($value->kind != "number" && $value->lexeme != "$") ? {
-                    $this->error = "return requiere un entero"
-                    return 0
-                }
-                int $result = 0
-                int $valueWidth = 1
-                ($value->kind == "number") ? { $result = intval($value->lexeme) } : {
-                    $valueWidth = 2
-                    ($index + 2 < count($this->tokens)) ? {
-                        $result = $this->lookupLocal($this->tokens[$index + 2]->lexeme)
-                    }
-                }
-                ($index + $valueWidth + 2 < count($this->tokens)) ? {
-                    CompilerToken $operator = $this->tokens[$index + $valueWidth + 1]
-                    CompilerToken $right = $this->tokens[$index + $valueWidth + 2]
-                    ($right->kind == "number" || $right->lexeme == "$") ? {
-                        int $rhs = 0
-                        ($right->kind == "number") ? { $rhs = intval($right->lexeme) } : {
-                            ($index + $valueWidth + 3 < count($this->tokens)) ? { $rhs = $this->lookupLocal($this->tokens[$index + $valueWidth + 3]->lexeme) }
-                        }
-                        $this->lastLeft = $result
-                        $this->lastRight = $rhs
-                        $this->lastOperator = $operator->lexeme
-                        ($operator->lexeme == "+") ? { $result = $result + $rhs }
-                        ($operator->lexeme == "-") ? { $result = $result - $rhs }
-                        ($operator->lexeme == "*") ? { $result = $result * $rhs }
-                        ($operator->lexeme == "/" && $rhs != 0) ? { $result = intval($result / $rhs) }
-                        ($operator->lexeme == "%" && $rhs != 0) ? { $result = $result % $rhs }
-                    }
-                }
-                return $result
+                return $this->parseExpression(0)
             }
             $index = $index + 1
         }
+        $this->error = "no se encontró return"
         return 0
+    }
+
+    private func parseExpression(int $minimumPrecedence): int {
+        int $left = $this->parsePrimary()
+        ($this->error != "") ? { return 0 }
+        while ($this->expressionCursor < count($this->tokens)) {
+            CompilerToken $operator = $this->tokens[$this->expressionCursor]
+            int $precedence = $this->precedence($operator->lexeme)
+            ($precedence < $minimumPrecedence) ? { break }
+            $this->expressionCursor = $this->expressionCursor + 1
+            int $right = $this->parseExpression($precedence + 1)
+            ($this->error != "") ? { return 0 }
+            $this->lastLeft = $left
+            $this->lastRight = $right
+            $this->lastOperator = $operator->lexeme
+            ($operator->lexeme == "+") ? { $left = $left + $right }
+            ($operator->lexeme == "-") ? { $left = $left - $right }
+            ($operator->lexeme == "*") ? { $left = $left * $right }
+            ($operator->lexeme == "/" && $right != 0) ? { $left = intval($left / $right) }
+            ($operator->lexeme == "%" && $right != 0) ? { $left = $left % $right }
+            (($operator->lexeme == "/" || $operator->lexeme == "%") && $right == 0) ? {
+                $this->error = "división por cero"
+                return 0
+            }
+        }
+        return $left
+    }
+
+    private func parsePrimary(): int {
+        ($this->expressionCursor >= count($this->tokens)) ? {
+            $this->error = "return requiere un entero"
+            return 0
+        }
+        CompilerToken $token = $this->tokens[$this->expressionCursor]
+        ($token->kind == "number") ? {
+            $this->expressionCursor = $this->expressionCursor + 1
+            return intval($token->lexeme)
+        }
+        ($token->lexeme == "$") ? {
+            ($this->expressionCursor + 1 >= count($this->tokens)) ? {
+                $this->error = "variable incompleta"
+                return 0
+            }
+            string $name = $this->tokens[$this->expressionCursor + 1]->lexeme
+            $this->expressionCursor = $this->expressionCursor + 2
+            (!$this->hasLocal($name)) ? {
+                $this->error = "variable no definida: $" . $name
+                return 0
+            }
+            return $this->lookupLocal($name)
+        }
+        ($token->lexeme == "(") ? {
+            $this->expressionCursor = $this->expressionCursor + 1
+            int $value = $this->parseExpression(0)
+            ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != ")") ? {
+                $this->error = "paréntesis sin cerrar"
+                return 0
+            }
+            $this->expressionCursor = $this->expressionCursor + 1
+            return $value
+        }
+        $this->error = "return requiere un entero"
+        return 0
+    }
+
+    private func precedence(string $operator): int {
+        ($operator == "+" || $operator == "-") ? { return 10 }
+        ($operator == "*" || $operator == "/" || $operator == "%") ? { return 20 }
+        return -1
     }
 
     private func collectIntegerDeclarations(): void {
@@ -89,5 +130,9 @@ public class CompilerParser {
             $index = $index + 1
         }
         return 0
+    }
+
+    private func hasLocal(string $name): bool {
+        return in_array($name, $this->localNames)
     }
 }
