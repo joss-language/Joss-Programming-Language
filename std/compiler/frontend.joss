@@ -30,6 +30,12 @@ public class CompilerFrontend {
             ($operation->operator == "*") ? { $opcode = "mul" }
             ($operation->operator == "/") ? { $opcode = "div" }
             ($operation->operator == "%") ? { $opcode = "mod" }
+            ($operation->operator == "==") ? { $opcode = "eq" }
+            ($operation->operator == "!=") ? { $opcode = "ne" }
+            ($operation->operator == "<") ? { $opcode = "lt" }
+            ($operation->operator == "<=") ? { $opcode = "le" }
+            ($operation->operator == ">") ? { $opcode = "gt" }
+            ($operation->operator == ">=") ? { $opcode = "ge" }
             array<mixed> $operands = []
             $operands = array_push($operands, $operation->left)
             $operands = array_push($operands, $operation->right)

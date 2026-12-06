@@ -31,6 +31,8 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   enteras y booleanas simples para resolver `return $x + N` durante el bootstrap.
   El tipo escalar de retorno se conserva: un `return` booleano produce una función
   IR `bool` (representada en el ABI nativo como `0/1`, sin perder el contrato semántico).
+  Las comparaciones escalares (`==`, `!=`, `<`, `<=`, `>` y `>=`) también bajan a
+  operaciones SSA y se emiten en x86_64 y AArch64 como resultados booleanos.
 - `std/compiler/frontend.joss` conserva las operaciones anidadas como una
   secuencia SSA (`%t0`, `%t1`, ...); el terminador devuelve la última temporal
   y los emisores x86_64/AArch64 la evalúan mediante el mismo `IRExecutor`.

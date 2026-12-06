@@ -92,6 +92,13 @@ public class CompilerParser {
             ($operator->lexeme == "*") ? { $left = $left * $right }
             ($operator->lexeme == "/" && $right != 0) ? { $left = intval($left / $right) }
             ($operator->lexeme == "%" && $right != 0) ? { $left = $left % $right }
+            ($operator->lexeme == "==") ? { $left = ($left == $right) ? 1 : 0 }
+            ($operator->lexeme == "!=") ? { $left = ($left != $right) ? 1 : 0 }
+            ($operator->lexeme == "<") ? { $left = ($left < $right) ? 1 : 0 }
+            ($operator->lexeme == "<=") ? { $left = ($left <= $right) ? 1 : 0 }
+            ($operator->lexeme == ">") ? { $left = ($left > $right) ? 1 : 0 }
+            ($operator->lexeme == ">=") ? { $left = ($left >= $right) ? 1 : 0 }
+            (($operator->lexeme == "==" || $operator->lexeme == "!=" || $operator->lexeme == "<" || $operator->lexeme == "<=" || $operator->lexeme == ">" || $operator->lexeme == ">=")) ? { $this->lastValueType = "bool" }
             (($operator->lexeme == "/" || $operator->lexeme == "%") && $right == 0) ? {
                 $this->error = "división por cero"
                 return 0
@@ -156,6 +163,7 @@ public class CompilerParser {
     }
 
     private func precedence(string $operator): int {
+        ($operator == "==" || $operator == "!=" || $operator == "<" || $operator == "<=" || $operator == ">" || $operator == ">=") ? { return 5 }
         ($operator == "+" || $operator == "-") ? { return 10 }
         ($operator == "*" || $operator == "/" || $operator == "%") ? { return 20 }
         return -1

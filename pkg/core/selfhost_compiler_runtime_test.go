@@ -73,6 +73,16 @@ public func typedBooleanIRDemo(): string {
     return $program->dump()
 }
 
+public func comparisonDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("return 7 >= 3", "comparison")
+    IRExecutor $executor = new IRExecutor()
+    NativeCodegen $codegen = new NativeCodegen()
+    NativeImage $x86 = $codegen->emit($program)
+    NativeImage $arm = $codegen->emitForArchitecture($program, "aarch64")
+    return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size()) . ":" . $program->functions[0]->blocks[0]->instructions[0]->opcode
+}
+
 public func parseNegativeLocalDemo(): string {
     CompilerLexer $lexer = new CompilerLexer("int $offset = -3; return $offset + 5")
     CompilerParser $parser = new CompilerParser($lexer->tokenize())
@@ -365,6 +375,10 @@ public func cfgVerifierDemo(): string {
 	typedBooleanFn := runtime.Functions["typedBooleanIRDemo"]
 	if result := runtime.CallMethodEvaluated(typedBooleanFn, nil, nil).(string); !strings.Contains(result, "func @main -> bool") || !strings.Contains(result, "return 1") {
 		t.Fatalf("self-hosted IR lost boolean return type: %v", result)
+	}
+	comparisonFn := runtime.Functions["comparisonDemo"]
+	if result := runtime.CallMethodEvaluated(comparisonFn, nil, nil); result != "1:23:28:ge" {
+		t.Fatalf("self-hosted comparison did not execute natively: %v", result)
 	}
 	negativeLocalFn := runtime.Functions["parseNegativeLocalDemo"]
 	if result := runtime.CallMethodEvaluated(negativeLocalFn, nil, nil); result != "2:%t0" {

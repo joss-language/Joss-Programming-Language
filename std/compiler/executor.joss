@@ -49,6 +49,12 @@ public class IRExecutor {
                 ($instruction->opcode == "mul") ? { $value = $left * $right }
                 ($instruction->opcode == "div" && $right != 0) ? { $value = intval($left / $right) }
                 ($instruction->opcode == "mod" && $right != 0) ? { $value = $left % $right }
+                ($instruction->opcode == "eq") ? { $value = ($left == $right) ? 1 : 0 }
+                ($instruction->opcode == "ne") ? { $value = ($left != $right) ? 1 : 0 }
+                ($instruction->opcode == "lt") ? { $value = ($left < $right) ? 1 : 0 }
+                ($instruction->opcode == "le") ? { $value = ($left <= $right) ? 1 : 0 }
+                ($instruction->opcode == "gt") ? { $value = ($left > $right) ? 1 : 0 }
+                ($instruction->opcode == "ge") ? { $value = ($left >= $right) ? 1 : 0 }
                 ($instruction->opcode == "div" && $right == 0) ? { $this->error = "división por cero" }
                 ($instruction->opcode == "mod" && $right == 0) ? { $this->error = "módulo por cero" }
                 ($this->error != "") ? { return 0 }
