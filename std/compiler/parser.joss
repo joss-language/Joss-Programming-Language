@@ -57,6 +57,7 @@ public class CompilerParser {
         int $index = 0
         while ($index < count($this->tokens)) {
             CompilerToken $token = $this->tokens[$index]
+            ($token->lexeme == "if") ? { return $this->parseConditionalReturn($index) }
             ($token->lexeme == "return") ? {
                 $this->expressionCursor = $index + 1
                 ($this->expressionCursor >= count($this->tokens)) ? {
@@ -69,6 +70,66 @@ public class CompilerParser {
         }
         $this->error = "no se encontró return"
         return 0
+    }
+
+    private func parseConditionalReturn(int $ifIndex): int {
+        int $cursor = $ifIndex + 1
+        ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "(") ? {
+            $this->error = "if requiere condición"
+            return 0
+        }
+        $cursor = $cursor + 1
+        $this->expressionCursor = $cursor
+        int $conditionValue = $this->parseExpression(0)
+        ($this->error != "") ? { return 0 }
+        string $conditionOperand = $this->lastOperand
+        ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != ")") ? {
+            $this->error = "if requiere ')'"
+            return 0
+        }
+        $cursor = $this->expressionCursor + 1
+        ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "{") ? {
+            $this->error = "if requiere bloque"
+            return 0
+        }
+        $cursor = $cursor + 1
+        ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "return") ? {
+            $this->error = "if requiere return verdadero"
+            return 0
+        }
+        $this->expressionCursor = $cursor + 1
+        int $trueValue = $this->parseExpression(0)
+        ($this->error != "") ? { return 0 }
+        string $trueOperand = $this->lastOperand
+        ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != "}") ? {
+            $this->error = "bloque if sin cerrar"
+            return 0
+        }
+        $cursor = $this->expressionCursor + 1
+        ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "else") ? {
+            $this->error = "if requiere else"
+            return 0
+        }
+        $cursor = $cursor + 1
+        ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "{") ? {
+            $this->error = "else requiere bloque"
+            return 0
+        }
+        $cursor = $cursor + 1
+        ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "return") ? {
+            $this->error = "else requiere return falso"
+            return 0
+        }
+        $this->expressionCursor = $cursor + 1
+        int $falseValue = $this->parseExpression(0)
+        ($this->error != "") ? { return 0 }
+        string $falseOperand = $this->lastOperand
+        string $resultOperand = "%t" . strval($this->nextOperation)
+        CompilerExpressionOp $operation = new CompilerExpressionOp("select", $resultOperand, $conditionOperand, $trueOperand, $falseOperand)
+        $this->operations = array_push($this->operations, $operation)
+        $this->nextOperation = $this->nextOperation + 1
+        $this->lastOperand = $resultOperand
+        return ($conditionValue != 0) ? $trueValue : $falseValue
     }
 
     public func lastOperandText(): string {

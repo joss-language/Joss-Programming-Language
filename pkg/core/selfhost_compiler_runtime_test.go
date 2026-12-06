@@ -187,6 +187,16 @@ public func logicalCompoundDemo(): string {
     return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size()) . ":" . $program->functions[0]->blocks[0]->instructions[3]->opcode
 }
 
+public func controlFlowDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("if (2 < 3) { return 17 } else { return 29 }", "control_flow")
+    IRExecutor $executor = new IRExecutor()
+    NativeCodegen $codegen = new NativeCodegen()
+    NativeImage $x86 = $codegen->emit($program)
+    NativeImage $arm = $codegen->emitForArchitecture($program, "aarch64")
+    return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size()) . ":" . $program->functions[0]->blocks[0]->instructions[1]->opcode
+}
+
 public func parseNegativeLocalDemo(): string {
     CompilerLexer $lexer = new CompilerLexer("int $offset = -3; return $offset + 5")
     CompilerParser $parser = new CompilerParser($lexer->tokenize())
@@ -527,6 +537,10 @@ public func cfgVerifierDemo(): string {
 	logicalCompoundFn := runtime.Functions["logicalCompoundDemo"]
 	if result := runtime.CallMethodEvaluated(logicalCompoundFn, nil, nil); result != "1:62:88:logic_or" {
 		t.Fatalf("self-hosted logical operators did not execute natively: %v", result)
+	}
+	controlFlowFn := runtime.Functions["controlFlowDemo"]
+	if result := runtime.CallMethodEvaluated(controlFlowFn, nil, nil); result != "17:46:48:select" {
+		t.Fatalf("self-hosted if/else did not execute natively: %v", result)
 	}
 	negativeLocalFn := runtime.Functions["parseNegativeLocalDemo"]
 	if result := runtime.CallMethodEvaluated(negativeLocalFn, nil, nil); result != "2:%t0" {
