@@ -129,6 +129,34 @@ public func invalidDriverDemo(): string {
     array<int> $image = $compiler->compile("return", "elf", "amd64")
     return strval(count($image)) . ":" . $compiler->error
 }
+
+public func ssaVerifierDemo(): string {
+    IRProgram $program = new IRProgram("ssa_invalid")
+    IRFunction $function = new IRFunction("main", "int")
+    IRBlock $block = $function->blocks[0]
+    $block->add("add", "%t0", ["%missing", 1])
+    $block->terminate("return", [0])
+    $program->addFunction($function)
+    IRVerifier $verifier = new IRVerifier()
+    return $verifier->verify($program) ? "bad" : $verifier->error
+}
+
+public func cfgVerifierDemo(): string {
+    IRProgram $program = new IRProgram("cfg")
+    IRFunction $function = new IRFunction("main", "int")
+    IRBlock $entry = $function->blocks[0]
+    IRBlock $left = $function->newBlock("left")
+    IRBlock $right = $function->newBlock("right")
+    IRBlock $merge = $function->newBlock("merge")
+    $entry->terminate("branch", [1, $left->label, $right->label])
+    $left->add("add", "%t0", [1, 2])
+    $left->terminate("jump", [$merge->label])
+    $right->terminate("jump", [$merge->label])
+    $merge->terminate("return", ["%t0"])
+    $program->addFunction($function)
+    IRVerifier $verifier = new IRVerifier()
+    return $verifier->verify($program) ? "bad" : $verifier->error
+}
 `
 	p := parser.NewParser(parser.NewLexer(source))
 	program := p.ParseProgram()
@@ -207,5 +235,13 @@ public func invalidDriverDemo(): string {
 	invalidFn := runtime.Functions["invalidDriverDemo"]
 	if result := runtime.CallMethodEvaluated(invalidFn, nil, nil); result != "0:return requiere un entero" {
 		t.Fatalf("self-hosted driver did not propagate parser error: %v", result)
+	}
+	ssaFn := runtime.Functions["ssaVerifierDemo"]
+	if result := runtime.CallMethodEvaluated(ssaFn, nil, nil); result != "temporal no definido: %missing" {
+		t.Fatalf("self-hosted verifier did not reject undefined SSA temp: %v", result)
+	}
+	cfgFn := runtime.Functions["cfgVerifierDemo"]
+	if result := runtime.CallMethodEvaluated(cfgFn, nil, nil); result != "definición no domina uso: %t0" {
+		t.Fatalf("self-hosted verifier did not reject non-dominating SSA temp: %v", result)
 	}
 }

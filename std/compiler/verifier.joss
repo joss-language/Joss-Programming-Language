@@ -3,6 +3,11 @@
 
 public class IRVerifier {
     public string $error = ""
+    private array<string> $definedTemps = []
+    private array<string> $definedTempBlocks = []
+    private array<int> $definedTempPositions = []
+    private array<string> $blockLabels = []
+    private array<string> $reachableBlocks = []
 
     public func verify(IRProgram $program): bool {
         $this->error = ""
@@ -21,6 +26,11 @@ public class IRVerifier {
     }
 
     public func verifyFunction(IRFunction $function): bool {
+        $this->definedTemps = []
+        $this->definedTempBlocks = []
+        $this->definedTempPositions = []
+        $this->blockLabels = []
+        $this->reachableBlocks = []
         ($function == null || $function->name == "") ? {
             $this->error = "función inválida"
             return false
@@ -34,22 +44,40 @@ public class IRVerifier {
                 $this->error = "bloque inválido en: " . $function->name
                 return false
             }
+            (in_array($block->label, $this->blockLabels)) ? {
+                $this->error = "etiqueta de bloque duplicada: " . $block->label
+                return false
+            }
+            $this->blockLabels = array_push($this->blockLabels, $block->label)
+        }
+        $this->markReachable($function->blocks, $function->blocks[0]->label)
+        foreach ($function->blocks as $block) {
+            (!in_array($block->label, $this->reachableBlocks)) ? {
+                $this->error = "bloque inalcanzable: " . $block->label
+                return false
+            }
+        }
+        foreach ($function->blocks as $block) {
             ($block->terminator == "") ? {
                 $this->error = "bloque sin terminador: " . $block->label
                 return false
             }
+            int $instructionIndex = 0
             foreach ($block->instructions as $instruction) {
-                (!$this->verifyInstruction($instruction)) ? { return false }
+                (!$this->verifyInstruction($instruction, $block->label, $instructionIndex)) ? { return false }
+                $instructionIndex = $instructionIndex + 1
             }
             (!$this->isKnownTerminator($block->terminator)) ? {
                 $this->error = "terminador desconocido en: " . $block->label
                 return false
             }
+            (!$this->verifyTerminatorTargets($block)) ? { return false }
         }
+        (!$this->verifyDominance($function)) ? { return false }
         return true
     }
 
-    private func verifyInstruction(IRInstruction $instruction): bool {
+    private func verifyInstruction(IRInstruction $instruction, string $blockLabel, int $position): bool {
         ($instruction == null || $instruction->opcode == "") ? {
             $this->error = "instrucción inválida"
             return false
@@ -62,12 +90,148 @@ public class IRVerifier {
             $this->error = "instrucción sin resultado: " . $instruction->opcode
             return false
         }
+        (!$this->isTemporary($instruction->result) && $instruction->opcode != "nop") ? {
+            $this->error = "resultado no temporal: " . $instruction->result
+            return false
+        }
+        ($this->isTemporary($instruction->result) && in_array($instruction->result, $this->definedTemps)) ? {
+            $this->error = "temporal redefinido: " . $instruction->result
+            return false
+        }
         int $operandCount = count($instruction->operands)
         (($instruction->opcode == "add" || $instruction->opcode == "sub" || $instruction->opcode == "mul" || $instruction->opcode == "div" || $instruction->opcode == "mod") && $operandCount != 2) ? {
             $this->error = "aridad inválida para: " . $instruction->opcode
             return false
         }
+        ($this->isTemporary($instruction->result)) ? {
+            $this->definedTemps = array_push($this->definedTemps, $instruction->result)
+            $this->definedTempBlocks = array_push($this->definedTempBlocks, blockLabel . "|" . $instruction->result)
+            $this->definedTempPositions = array_push($this->definedTempPositions, $position)
+        }
         return true
+    }
+
+    private func verifyTerminatorTargets(IRBlock $block): bool {
+        string $opcode = explode(" ", trim($block->terminator))[0]
+        int $count = count($block->terminatorOperands)
+        ($opcode == "jump") ? {
+            ($count != 1 || !$this->hasBlock(strval($block->terminatorOperands[0]))) ? {
+                $this->error = "destino inválido en jump: " . $block->label
+                return false
+            }
+        }
+        ($opcode == "branch") ? {
+            ($count != 3 || !$this->hasBlock(strval($block->terminatorOperands[1])) || !$this->hasBlock(strval($block->terminatorOperands[2]))) ? {
+                $this->error = "destino inválido en branch: " . $block->label
+                return false
+            }
+        }
+        ($opcode == "return" && $count > 1) ? {
+            $this->error = "return con demasiados operandos: " . $block->label
+            return false
+        }
+        return true
+    }
+
+    private func markReachable(array<IRBlock> $blocks, string $label): void {
+        (in_array($label, $this->reachableBlocks)) ? { return }
+        $this->reachableBlocks = array_push($this->reachableBlocks, $label)
+        int $blockIndex = $this->findBlockIndex($blocks, $label)
+        ($blockIndex < 0) ? { return }
+        IRBlock $block = $blocks[$blockIndex]
+        string $opcode = explode(" ", trim($block->terminator))[0]
+        ($opcode == "jump" && count($block->terminatorOperands) == 1) ? {
+            $this->markReachable($blocks, strval($block->terminatorOperands[0]))
+        }
+        ($opcode == "branch" && count($block->terminatorOperands) == 3) ? {
+            $this->markReachable($blocks, strval($block->terminatorOperands[1]))
+            $this->markReachable($blocks, strval($block->terminatorOperands[2]))
+        }
+    }
+
+    private func verifyDominance(IRFunction $function): bool {
+        foreach ($function->blocks as $block) {
+            int $instructionIndex = 0
+            foreach ($block->instructions as $instruction) {
+                foreach ($instruction->operands as $operand) {
+                    (!$this->verifyTempUse($function, $block->label, $instructionIndex, strval($operand))) ? { return false }
+                }
+                $instructionIndex = $instructionIndex + 1
+            }
+            foreach ($block->terminatorOperands as $operand) {
+                string $value = strval($operand)
+                (str_starts_with($value, "%") && !$this->verifyTempUse($function, $block->label, $instructionIndex, $value)) ? { return false }
+            }
+        }
+        return true
+    }
+
+    private func verifyTempUse(IRFunction $function, string $useBlock, int $usePosition, string $value): bool {
+        (!$this->isTemporary($value)) ? { return true }
+        int $index = 0
+        while ($index < count($this->definedTemps)) {
+            ($this->definedTemps[$index] == $value) ? {
+                string $definition = explode("|", $this->definedTempBlocks[$index])[0]
+                ($definition == $useBlock && $this->definedTempPositions[$index] >= $usePosition) ? {
+                    $this->error = "temporal usado antes de definir: " . $value
+                    return false
+                }
+                (!$this->dominates($function, $definition, $useBlock)) ? {
+                    $this->error = "definición no domina uso: " . $value
+                    return false
+                }
+                return true
+            }
+            $index = $index + 1
+        }
+        $this->error = "temporal no definido: " . $value
+        return false
+    }
+
+    private func dominates(IRFunction $function, string $definition, string $use): bool {
+        ($definition == $use) ? { return true }
+        array<string> $visited = []
+        return !$this->hasPathAvoiding($function, $function->blocks[0]->label, $use, $definition, $visited)
+    }
+
+    private func hasPathAvoiding(IRFunction $function, string $current, string $target, string $forbidden, array<string> $visited): bool {
+        ($current == $forbidden) ? { return false }
+        ($current == $target) ? { return true }
+        (in_array($current, $visited)) ? { return false }
+        $visited = array_push($visited, $current)
+        foreach ($this->successors($function, $current) as $successor) {
+            ($this->hasPathAvoiding($function, $successor, $target, $forbidden, $visited)) ? { return true }
+        }
+        return false
+    }
+
+    private func successors(IRFunction $function, string $source): array<string> {
+        array<string> $result = []
+        foreach ($function->blocks as $block) {
+            ($block->label != $source) ? { continue }
+            string $opcode = explode(" ", trim($block->terminator))[0]
+            ($opcode == "jump" && count($block->terminatorOperands) == 1) ? {
+                $result = array_push($result, strval($block->terminatorOperands[0]))
+            }
+            ($opcode == "branch" && count($block->terminatorOperands) == 3) ? {
+                $result = array_push($result, strval($block->terminatorOperands[1]))
+                $result = array_push($result, strval($block->terminatorOperands[2]))
+            }
+        }
+        return $result
+    }
+
+    private func findBlockIndex(array<IRBlock> $blocks, string $label): int {
+        int $index = 0
+        foreach ($blocks as $block) {
+            ($block->label == $label) ? { return $index }
+            $index = $index + 1
+        }
+        return -1
+    }
+
+    private func hasBlock(string $label): bool {
+        return in_array($label, $this->blockLabels)
     }
 
     private func isKnownOpcode(string $opcode): bool {
@@ -76,5 +240,9 @@ public class IRVerifier {
 
     private func isKnownTerminator(string $terminator): bool {
         return str_starts_with($terminator, "return") || str_starts_with($terminator, "jump") || str_starts_with($terminator, "branch")
+    }
+
+    private func isTemporary(string $value): bool {
+        return str_starts_with($value, "%")
     }
 }
