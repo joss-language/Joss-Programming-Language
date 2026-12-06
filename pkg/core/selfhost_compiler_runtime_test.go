@@ -177,6 +177,13 @@ public func loopSafetyDemo(): string {
     return $parser->error
 }
 
+public func callSafetyDemo(): string {
+    CompilerLexer $lexer = new CompilerLexer("helper(); return 1")
+    CompilerParser $parser = new CompilerParser($lexer->tokenize())
+    $parser->parseReturnValue()
+    return $parser->error
+}
+
 public func shiftDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
     IRProgram $program = $frontend->compile("return 3 << 2", "shift")
@@ -577,6 +584,10 @@ public func cfgVerifierDemo(): string {
 	loopSafetyFn := runtime.Functions["loopSafetyDemo"]
 	if result := runtime.CallMethodEvaluated(loopSafetyFn, nil, nil); result != "control de flujo iterativo requiere lowering CFG" {
 		t.Fatalf("self-hosted parser silently accepted unsupported loop: %v", result)
+	}
+	callSafetyFn := runtime.Functions["callSafetyDemo"]
+	if result := runtime.CallMethodEvaluated(callSafetyFn, nil, nil); result != "llamadas a funciones requieren lowering de call" {
+		t.Fatalf("self-hosted parser silently accepted unsupported call: %v", result)
 	}
 	shiftFn := runtime.Functions["shiftDemo"]
 	if result := runtime.CallMethodEvaluated(shiftFn, nil, nil); result != "12:17:28:shl" {

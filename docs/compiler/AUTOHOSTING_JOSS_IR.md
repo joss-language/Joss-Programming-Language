@@ -61,6 +61,8 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   semántica de control.
   `while`, `do` y `foreach` se rechazan explícitamente mientras no exista
   lowering CFG cíclico; no se permite atravesarlos y generar IR incorrecto.
+  Las llamadas a funciones también se rechazan hasta disponer de `call` SSA y
+  un ABI nativo; una llamada previa a `return` no se ignora silenciosamente.
   Los literales `float`/`decimal` se rechazan explícitamente en este frontend
   escalar; no se truncan silenciosamente mientras falta su lowering nativo.
   El prefijo unario `+` conserva el valor entero y completa el conjunto de

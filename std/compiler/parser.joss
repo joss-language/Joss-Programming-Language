@@ -57,6 +57,10 @@ public class CompilerParser {
         int $index = 0
         while ($index < count($this->tokens)) {
             CompilerToken $token = $this->tokens[$index]
+            (($token->kind == "identifier") && $index + 1 < count($this->tokens) && $this->tokens[$index + 1]->lexeme == "(") ? {
+                $this->error = "llamadas a funciones requieren lowering de call"
+                return 0
+            }
             ($token->lexeme == "while" || $token->lexeme == "do" || $token->lexeme == "foreach") ? {
                 $this->error = "control de flujo iterativo requiere lowering CFG"
                 return 0
