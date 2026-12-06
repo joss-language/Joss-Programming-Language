@@ -58,6 +58,10 @@ public class CompilerParser {
         return 0
     }
 
+    public func lastOperandText(): string {
+        return $this->lastOperand
+    }
+
     private func parseExpression(int $minimumPrecedence): int {
         int $left = $this->parsePrimary()
         ($this->error != "") ? { return 0 }
@@ -107,6 +111,12 @@ public class CompilerParser {
             $this->expressionCursor = $this->expressionCursor + 1
                 $this->lastOperand = $token->lexeme
             return intval($token->lexeme)
+        }
+        ($token->lexeme == "true" || $token->lexeme == "false") ? {
+            $this->expressionCursor = $this->expressionCursor + 1
+            ($token->lexeme == "true") ? { $this->lastOperand = "1"; return 1 }
+            $this->lastOperand = "0"
+            return 0
         }
         ($token->lexeme == "$") ? {
             ($this->expressionCursor + 1 >= count($this->tokens)) ? {
