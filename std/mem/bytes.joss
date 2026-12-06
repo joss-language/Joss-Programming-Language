@@ -1,7 +1,7 @@
 // Canonical pure-Joss binary buffer with endianness helpers (`std/mem/bytes.joss`).
 // Used by wire protocols (Postgres, MySQL, WebSocket, HTTP) and binary codecs.
 public class JossBytes {
-    public array $data = []
+    public array<int> $data = []
     public int $len = 0
 
     public func Init(int $initialCap = 0): void {
