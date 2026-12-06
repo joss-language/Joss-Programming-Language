@@ -30,6 +30,7 @@ public class CompilerParser {
     public array<int> $localValues = []
     public array<string> $localTypes = []
     public array<string> $localOperands = []
+    public array<bool> $localConst = []
     public array<CompilerExpressionOp> $operations = []
     private int $expressionCursor = 0
     private int $nextOperation = 0
@@ -46,6 +47,7 @@ public class CompilerParser {
         $this->localValues = []
         $this->localTypes = []
         $this->localOperands = []
+        $this->localConst = []
         $this->lastValueType = "int"
         $this->operations = []
         $this->nextOperation = 0
@@ -261,11 +263,39 @@ public class CompilerParser {
                 $this->localValues = array_push($this->localValues, $localValue)
                 $this->localTypes = array_push($this->localTypes, $type->lexeme)
                 $this->localOperands = array_push($this->localOperands, $localOperand)
+                $this->localConst = array_push($this->localConst, false)
                 $index = $this->expressionCursor
                 continue
             }
+            ($type->lexeme == "const" && $index + 5 < count($this->tokens)) ? {
+                CompilerToken $constType = $this->tokens[$index + 1]
+                CompilerToken $constDollar = $this->tokens[$index + 2]
+                CompilerToken $constName = $this->tokens[$index + 3]
+                CompilerToken $constEquals = $this->tokens[$index + 4]
+                (($constType->lexeme == "int" || $constType->lexeme == "bool") && $constDollar->lexeme == "$" && $constName->kind == "identifier" && $constEquals->lexeme == "=") ? {
+                    $this->expressionCursor = $index + 5
+                    int $constantValue = $this->parseExpression(0)
+                    ($this->error != "") ? { return }
+                    (($constType->lexeme == "bool" && $this->lastValueType != "bool") || ($constType->lexeme == "int" && $this->lastValueType == "bool")) ? {
+                        $this->error = "tipo incompatible en constante " . $constName->lexeme
+                        return
+                    }
+                    $this->localNames = array_push($this->localNames, $constName->lexeme)
+                    $this->localValues = array_push($this->localValues, $constantValue)
+                    $this->localTypes = array_push($this->localTypes, $constType->lexeme)
+                    $this->localOperands = array_push($this->localOperands, $this->lastOperand)
+                    $this->localConst = array_push($this->localConst, true)
+                    $index = $this->expressionCursor
+                    continue
+                }
+            }
             bool $isAssignment = $type->lexeme == "$" && $dollar->kind == "identifier" && $name->lexeme == "=" && $this->hasLocal($dollar->lexeme)
             $isAssignment ? {
+                int $localIndex = $this->findLocal($dollar->lexeme)
+                ($localIndex >= 0 && $this->localConst[$localIndex]) ? {
+                    $this->error = "no se puede reasignar la constante " . $dollar->lexeme
+                    return
+                }
                 $this->expressionCursor = $index + 3
                 int $assignedValue = $this->parseExpression(0)
                 ($this->error != "") ? { return }
@@ -275,7 +305,6 @@ public class CompilerParser {
                     return
                 }
                 string $assignedOperand = $this->lastOperand
-                int $localIndex = $this->findLocal($dollar->lexeme)
                 ($localIndex >= 0) ? {
                     $this->localValues[$localIndex] = $assignedValue
                     $this->localOperands[$localIndex] = $assignedOperand

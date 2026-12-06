@@ -140,6 +140,13 @@ public func typeSafetyDemo(): string {
     return $parser->error
 }
 
+public func constSafetyDemo(): string {
+    CompilerLexer $lexer = new CompilerLexer("const int $limit = 4; $limit = 5; return $limit")
+    CompilerParser $parser = new CompilerParser($lexer->tokenize())
+    $parser->parseReturnValue()
+    return $parser->error
+}
+
 public func shiftDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
     IRProgram $program = $frontend->compile("return 3 << 2", "shift")
@@ -500,6 +507,10 @@ public func cfgVerifierDemo(): string {
 	typeSafetyFn := runtime.Functions["typeSafetyDemo"]
 	if result := runtime.CallMethodEvaluated(typeSafetyFn, nil, nil); result != "tipo incompatible en declaración de flag" {
 		t.Fatalf("self-hosted parser accepted incompatible scalar type: %v", result)
+	}
+	constSafetyFn := runtime.Functions["constSafetyDemo"]
+	if result := runtime.CallMethodEvaluated(constSafetyFn, nil, nil); result != "no se puede reasignar la constante limit" {
+		t.Fatalf("self-hosted parser allowed constant reassignment: %v", result)
 	}
 	shiftFn := runtime.Functions["shiftDemo"]
 	if result := runtime.CallMethodEvaluated(shiftFn, nil, nil); result != "12:17:28:shl" {
