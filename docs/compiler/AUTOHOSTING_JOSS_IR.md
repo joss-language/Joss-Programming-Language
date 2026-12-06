@@ -19,7 +19,9 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
 - Los emisores nativos recorren `jump` y `branch`, incluyendo condiciones SSA
   simples, y parchean saltos relativos en x86_64/AArch64 durante el lowering de
   CFG. Los ciclos no acotados siguen rechazándose explícitamente.
-- `std/compiler/token.joss` y `std/compiler/lexer.joss` contienen el primer lexer escrito en Joss.
+- `std/compiler/token.joss` y `std/compiler/lexer.joss` contienen el lexer escrito en Joss,
+  con comentarios, strings escapados, números enteros/float/decimal, keywords y
+  maximal-munch de símbolos.
 - `std/compiler/frontend.joss` convierte una fuente en un `IRProgram` bootstrap.
 - Los errores sintácticos del parser se propagan al driver y producen una imagen vacía, nunca un ejecutable que oculte un retorno cero.
 - `std/compiler/parser.joss` reconoce una expresión Pratt entera con precedencia

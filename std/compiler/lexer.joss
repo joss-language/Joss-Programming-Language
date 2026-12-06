@@ -5,6 +5,7 @@ public class CompilerLexer {
     public string $source = ""
     public int $cursor = 0
     public int $line = 1
+    public string $error = ""
     public array<CompilerToken> $tokens = []
 
     Init(string $source) {
@@ -15,11 +16,25 @@ public class CompilerLexer {
         $this->tokens = []
         $this->cursor = 0
         $this->line = 1
+        $this->error = ""
         int $length = strlen($this->source)
         while ($this->cursor < $length) {
             string $char = substr($this->source, $this->cursor, 1)
             ($char == " " || $char == "\t" || $char == "\r") ? {
                 $this->cursor = $this->cursor + 1
+                continue
+            }
+            string $pair = substr($this->source, $this->cursor, 2)
+            ($pair == "//") ? {
+                $this->skipLineComment()
+                continue
+            }
+            ($pair == "/*") ? {
+                $this->skipBlockComment()
+                continue
+            }
+            ($char == "\"") ? {
+                $this->scanString()
                 continue
             }
             ($char == "\n") ? {
@@ -35,10 +50,9 @@ public class CompilerLexer {
                 $this->scanIdentifier()
                 continue
             }
-            string $pair = substr($this->source, $this->cursor, 2)
-            ($pair == "==" || $pair == "&&" || $pair == "||" || $pair == "??" || $pair == "->" || $pair == "::") ? {
-                $this->tokens = array_push($this->tokens, new CompilerToken("symbol", $pair, $this->line))
-                $this->cursor = $this->cursor + 2
+            string $symbol = $this->scanSymbol()
+            ($symbol != "") ? {
+                $this->tokens = array_push($this->tokens, new CompilerToken("symbol", $symbol, $this->line))
                 continue
             }
             $this->tokens = array_push($this->tokens, new CompilerToken("symbol", $char, $this->line))
@@ -62,7 +76,19 @@ public class CompilerLexer {
         while ($this->cursor < $length && is_numeric(substr($this->source, $this->cursor, 1))) {
             $this->cursor = $this->cursor + 1
         }
-        $this->tokens = array_push($this->tokens, new CompilerToken("number", substr($this->source, $start, $this->cursor - $start), $this->line))
+        string $kind = "number"
+        (($this->cursor < $length && substr($this->source, $this->cursor, 1) == ".") && is_numeric(substr($this->source, $this->cursor + 1, 1))) ? {
+            $kind = "float"
+            $this->cursor = $this->cursor + 1
+            while ($this->cursor < $length && is_numeric(substr($this->source, $this->cursor, 1))) {
+                $this->cursor = $this->cursor + 1
+            }
+        }
+        ($this->cursor < $length && substr($this->source, $this->cursor, 1) == "m") ? {
+            $kind = "decimal"
+            $this->cursor = $this->cursor + 1
+        }
+        $this->tokens = array_push($this->tokens, new CompilerToken($kind, substr($this->source, $start, $this->cursor - $start), $this->line))
     }
 
     private func scanIdentifier(): void {
@@ -71,6 +97,67 @@ public class CompilerLexer {
         while ($this->cursor < $length && $this->isIdentifierPart(substr($this->source, $this->cursor, 1))) {
             $this->cursor = $this->cursor + 1
         }
-        $this->tokens = array_push($this->tokens, new CompilerToken("identifier", substr($this->source, $start, $this->cursor - $start), $this->line))
+        string $lexeme = substr($this->source, $start, $this->cursor - $start)
+        string $kind = $this->isKeyword($lexeme) ? "keyword" : "identifier"
+        $this->tokens = array_push($this->tokens, new CompilerToken($kind, $lexeme, $this->line))
+    }
+
+    private func scanString(): void {
+        $this->cursor = $this->cursor + 1
+        string $value = ""
+        int $length = strlen($this->source)
+        bool $closed = false
+        while ($this->cursor < $length) {
+            string $char = substr($this->source, $this->cursor, 1)
+            ($char == "\"") ? { $this->cursor = $this->cursor + 1; $closed = true; break }
+            ($char == "\\" && $this->cursor + 1 < $length) ? {
+                string $escaped = substr($this->source, $this->cursor + 1, 1)
+                ($escaped == "n") ? { $value = $value . "\n" }
+                ($escaped == "r") ? { $value = $value . "\r" }
+                ($escaped == "t") ? { $value = $value . "\t" }
+                ($escaped != "n" && $escaped != "r" && $escaped != "t") ? { $value = $value . $escaped }
+                $this->cursor = $this->cursor + 2
+                continue
+            }
+            ($char == "\n") ? { $this->line = $this->line + 1 }
+            $value = $value . $char
+            $this->cursor = $this->cursor + 1
+        }
+        (!$closed) ? { $this->error = "string sin cerrar"; return }
+        $this->tokens = array_push($this->tokens, new CompilerToken("string", $value, $this->line))
+    }
+
+    private func skipLineComment(): void {
+        int $length = strlen($this->source)
+        while ($this->cursor < $length && substr($this->source, $this->cursor, 1) != "\n") {
+            $this->cursor = $this->cursor + 1
+        }
+    }
+
+    private func skipBlockComment(): void {
+        $this->cursor = $this->cursor + 2
+        int $length = strlen($this->source)
+        while ($this->cursor + 1 < $length && substr($this->source, $this->cursor, 2) != "*/") {
+            (substr($this->source, $this->cursor, 1) == "\n") ? { $this->line = $this->line + 1 }
+            $this->cursor = $this->cursor + 1
+        }
+        ($this->cursor + 1 >= $length) ? { $this->error = "comentario sin cerrar"; return }
+        $this->cursor = $this->cursor + 2
+    }
+
+    private func scanSymbol(): string {
+        array<string> $symbols = ["!==", "===", "<=>", "...", "?->", "??=", "==", "!=", "<=", ">=", "<<", ">>", "&&", "||", "++", "--", "..", "->", "::", "|>", "??", "=>", "+=", "-=", "*=", "/=", "=", "+", "-", "!", "*", "&", "/", "%", "<", ">", ",", ";", ":", "?", "(", ")", "{", "}", "[", "]", ".", "|", "$"]
+        foreach ($symbols as $symbol) {
+            (substr($this->source, $this->cursor, strlen($symbol)) == $symbol) ? {
+                $this->cursor = $this->cursor + strlen($symbol)
+                return $symbol
+            }
+        }
+        return ""
+    }
+
+    private func isKeyword(string $lexeme): bool {
+        array<string> $keywords = ["true", "false", "null", "nil", "let", "const", "return", "class", "interface", "implements", "Init", "new", "foreach", "as", "func", "this", "echo", "print", "isset", "empty", "break", "continue", "while", "do", "try", "catch", "throw", "extends", "guard", "match", "default", "async", "await", "record", "extern", "explicit", "region", "move", "sizeof", "alignof", "defer", "abstract", "enum", "case", "is", "instanceof", "select", "yield", "public", "private", "protected", "static", "ref"]
+        return in_array($lexeme, $keywords)
     }
 }

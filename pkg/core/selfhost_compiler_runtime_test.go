@@ -31,6 +31,12 @@ public func parseDemo(): string {
     return $debug . "=" . strval($parser->parseReturnValue())
 }
 
+public func fullLexerDemo(): string {
+    CompilerLexer $lexer = new CompilerLexer("/* header */ public func f(string $s): string { return \"a\\nb\"; } // tail")
+    array<CompilerToken> $tokens = $lexer->tokenize()
+    return $lexer->error . ":" . $tokens[0]->kind . ":" . $tokens[0]->lexeme . ":" . $tokens[5]->lexeme . ":" . $tokens[12]->kind
+}
+
 public func parsePrecedenceDemo(): string {
     CompilerLexer $lexer = new CompilerLexer("return 2 + 3 * 4")
     CompilerParser $parser = new CompilerParser($lexer->tokenize())
@@ -301,6 +307,10 @@ public func cfgVerifierDemo(): string {
 	parseFn := runtime.Functions["parseDemo"]
 	if parsed := runtime.CallMethodEvaluated(parseFn, nil, nil); !strings.HasSuffix(parsed.(string), "=7") {
 		t.Fatalf("self-hosted parser returned %v, want tokenized return 7", parsed)
+	}
+	fullLexerFn := runtime.Functions["fullLexerDemo"]
+	if result := runtime.CallMethodEvaluated(fullLexerFn, nil, nil); result != ":keyword:public:$:string" {
+		t.Fatalf("self-hosted full lexer returned %v", result)
 	}
 	precedenceFn := runtime.Functions["parsePrecedenceDemo"]
 	if result := runtime.CallMethodEvaluated(precedenceFn, nil, nil); result != "14" {
