@@ -170,6 +170,13 @@ public func unaryPlusDemo(): string {
     return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size())
 }
 
+public func loopSafetyDemo(): string {
+    CompilerLexer $lexer = new CompilerLexer("int $i = 0; while ($i < 2) { $i = $i + 1 } return $i")
+    CompilerParser $parser = new CompilerParser($lexer->tokenize())
+    $parser->parseReturnValue()
+    return $parser->error
+}
+
 public func shiftDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
     IRProgram $program = $frontend->compile("return 3 << 2", "shift")
@@ -566,6 +573,10 @@ public func cfgVerifierDemo(): string {
 	unaryPlusFn := runtime.Functions["unaryPlusDemo"]
 	if result := runtime.CallMethodEvaluated(unaryPlusFn, nil, nil); result != "7:6:8" {
 		t.Fatalf("self-hosted unary plus did not execute natively: %v", result)
+	}
+	loopSafetyFn := runtime.Functions["loopSafetyDemo"]
+	if result := runtime.CallMethodEvaluated(loopSafetyFn, nil, nil); result != "control de flujo iterativo requiere lowering CFG" {
+		t.Fatalf("self-hosted parser silently accepted unsupported loop: %v", result)
 	}
 	shiftFn := runtime.Functions["shiftDemo"]
 	if result := runtime.CallMethodEvaluated(shiftFn, nil, nil); result != "12:17:28:shl" {

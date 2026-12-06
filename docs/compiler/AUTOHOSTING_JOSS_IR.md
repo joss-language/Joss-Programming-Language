@@ -59,6 +59,8 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   mismo `select` SSA ternario y comparte la emisión nativa de ambas arquitecturas.
   La forma `else if` se anida sobre el mismo `select`, sin crear una segunda
   semántica de control.
+  `while`, `do` y `foreach` se rechazan explícitamente mientras no exista
+  lowering CFG cíclico; no se permite atravesarlos y generar IR incorrecto.
   Los literales `float`/`decimal` se rechazan explícitamente en este frontend
   escalar; no se truncan silenciosamente mientras falta su lowering nativo.
   El prefijo unario `+` conserva el valor entero y completa el conjunto de

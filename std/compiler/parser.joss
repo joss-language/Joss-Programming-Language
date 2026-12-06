@@ -57,6 +57,10 @@ public class CompilerParser {
         int $index = 0
         while ($index < count($this->tokens)) {
             CompilerToken $token = $this->tokens[$index]
+            ($token->lexeme == "while" || $token->lexeme == "do" || $token->lexeme == "foreach") ? {
+                $this->error = "control de flujo iterativo requiere lowering CFG"
+                return 0
+            }
             ($token->lexeme == "if") ? { return $this->parseConditionalReturn($index) }
             ($token->lexeme == "return") ? {
                 $this->expressionCursor = $index + 1
