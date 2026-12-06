@@ -133,6 +133,13 @@ public func reassignmentDemo(): string {
     return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size()) . ":" . $program->functions[0]->blocks[0]->instructions[1]->operands[0]
 }
 
+public func typeSafetyDemo(): string {
+    CompilerLexer $lexer = new CompilerLexer("bool $flag = 1; return $flag")
+    CompilerParser $parser = new CompilerParser($lexer->tokenize())
+    $parser->parseReturnValue()
+    return $parser->error
+}
+
 public func parseNegativeLocalDemo(): string {
     CompilerLexer $lexer = new CompilerLexer("int $offset = -3; return $offset + 5")
     CompilerParser $parser = new CompilerParser($lexer->tokenize())
@@ -449,6 +456,10 @@ public func cfgVerifierDemo(): string {
 	reassignmentFn := runtime.Functions["reassignmentDemo"]
 	if result := runtime.CallMethodEvaluated(reassignmentFn, nil, nil); result != "20:29:48:%t0" {
 		t.Fatalf("self-hosted reassignment lost SSA value: %v", result)
+	}
+	typeSafetyFn := runtime.Functions["typeSafetyDemo"]
+	if result := runtime.CallMethodEvaluated(typeSafetyFn, nil, nil); result != "tipo incompatible en declaración de flag" {
+		t.Fatalf("self-hosted parser accepted incompatible scalar type: %v", result)
 	}
 	negativeLocalFn := runtime.Functions["parseNegativeLocalDemo"]
 	if result := runtime.CallMethodEvaluated(negativeLocalFn, nil, nil); result != "2:%t0" {

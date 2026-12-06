@@ -41,6 +41,8 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   SSA se conservan al usarse después (`int $x = 2 + 3; return $x * 4`).
   Las reasignaciones posteriores de una variable declarada actualizan el binding
   SSA y sus usos posteriores (`$x = $x + 3`).
+  El frontend conserva la distinción `int`/`bool` y rechaza inicializaciones o
+  reasignaciones escalares incompatibles antes de generar el IR.
 - `std/compiler/frontend.joss` conserva las operaciones anidadas como una
   secuencia SSA (`%t0`, `%t1`, ...); el terminador devuelve la última temporal
   y los emisores x86_64/AArch64 la evalúan mediante el mismo `IRExecutor`.

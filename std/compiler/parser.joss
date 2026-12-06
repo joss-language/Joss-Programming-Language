@@ -222,6 +222,10 @@ public class CompilerParser {
                 }
                 int $localValue = $this->parseExpression(0)
                 ($this->error != "") ? { return }
+                (($type->lexeme == "bool" && $this->lastValueType != "bool") || ($type->lexeme == "int" && $this->lastValueType == "bool")) ? {
+                    $this->error = "tipo incompatible en declaración de " . $name->lexeme
+                    return
+                }
                 string $localOperand = $this->lastOperand
                 $this->localNames = array_push($this->localNames, $name->lexeme)
                 $this->localValues = array_push($this->localValues, $localValue)
@@ -235,6 +239,11 @@ public class CompilerParser {
                 $this->expressionCursor = $index + 3
                 int $assignedValue = $this->parseExpression(0)
                 ($this->error != "") ? { return }
+                string $declaredType = $this->lookupLocalType($dollar->lexeme)
+                (($declaredType == "bool" && $this->lastValueType != "bool") || ($declaredType == "int" && $this->lastValueType == "bool")) ? {
+                    $this->error = "tipo incompatible en asignación de " . $dollar->lexeme
+                    return
+                }
                 string $assignedOperand = $this->lastOperand
                 int $localIndex = $this->findLocal($dollar->lexeme)
                 ($localIndex >= 0) ? {
