@@ -43,6 +43,8 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   SSA y sus usos posteriores (`$x = $x + 3`).
   El frontend conserva la distinción `int`/`bool` y rechaza inicializaciones o
   reasignaciones escalares incompatibles antes de generar el IR.
+  Los desplazamientos enteros `<<` y `>>` se normalizan en el frontend y bajan a
+  `shl`/`shr`, con emisión nativa para x86_64 y AArch64.
 - `std/compiler/frontend.joss` conserva las operaciones anidadas como una
   secuencia SSA (`%t0`, `%t1`, ...); el terminador devuelve la última temporal
   y los emisores x86_64/AArch64 la evalúan mediante el mismo `IRExecutor`.

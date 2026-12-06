@@ -30,6 +30,8 @@ public class CompilerFrontend {
             ($operation->operator == "*") ? { $opcode = "mul" }
             ($operation->operator == "/") ? { $opcode = "div" }
             ($operation->operator == "%") ? { $opcode = "mod" }
+            ($operation->operator == "<<") ? { $opcode = "shl" }
+            ($operation->operator == ">>") ? { $opcode = "shr" }
             ($operation->operator == "==") ? { $opcode = "eq" }
             ($operation->operator == "!=") ? { $opcode = "ne" }
             ($operation->operator == "<") ? { $opcode = "lt" }

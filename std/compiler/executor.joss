@@ -52,6 +52,8 @@ public class IRExecutor {
                 ($instruction->opcode == "mul") ? { $value = $left * $right }
                 ($instruction->opcode == "div" && $right != 0) ? { $value = intval($left / $right) }
                 ($instruction->opcode == "mod" && $right != 0) ? { $value = $left % $right }
+                ($instruction->opcode == "shl") ? { $value = $this->shiftLeft($left, $right) }
+                ($instruction->opcode == "shr") ? { $value = $this->shiftRight($left, $right) }
                 ($instruction->opcode == "eq") ? { $value = ($left == $right) ? 1 : 0 }
                 ($instruction->opcode == "ne") ? { $value = ($left != $right) ? 1 : 0 }
                 ($instruction->opcode == "lt") ? { $value = ($left < $right) ? 1 : 0 }
@@ -110,6 +112,24 @@ public class IRExecutor {
     private func bind(string $name, int $value): void {
         $this->names = array_push($this->names, $name)
         $this->values = array_push($this->values, $value)
+    }
+
+    private func shiftLeft(int $value, int $amount): int {
+        int $index = 0
+        while ($index < $amount) {
+            $value = $value * 2
+            $index = $index + 1
+        }
+        return $value
+    }
+
+    private func shiftRight(int $value, int $amount): int {
+        int $index = 0
+        while ($index < $amount) {
+            $value = intval($value / 2)
+            $index = $index + 1
+        }
+        return $value
     }
 
     private func findBlockIndex(IRFunction $function, string $label): int {

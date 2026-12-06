@@ -97,6 +97,8 @@ public class CompilerParser {
             ($operator->lexeme == "*") ? { $left = $left * $right }
             ($operator->lexeme == "/" && $right != 0) ? { $left = intval($left / $right) }
             ($operator->lexeme == "%" && $right != 0) ? { $left = $left % $right }
+            ($operator->lexeme == "<<") ? { $left = $this->shiftLeft($left, $right) }
+            ($operator->lexeme == ">>") ? { $left = $this->shiftRight($left, $right) }
             ($operator->lexeme == "==") ? { $left = ($left == $right) ? 1 : 0 }
             ($operator->lexeme == "!=") ? { $left = ($left != $right) ? 1 : 0 }
             ($operator->lexeme == "<") ? { $left = ($left < $right) ? 1 : 0 }
@@ -202,7 +204,7 @@ public class CompilerParser {
     private func precedence(string $operator): int {
         ($operator == "==" || $operator == "!=" || $operator == "<" || $operator == "<=" || $operator == ">" || $operator == ">=") ? { return 5 }
         ($operator == "+" || $operator == "-") ? { return 10 }
-        ($operator == "*" || $operator == "/" || $operator == "%") ? { return 20 }
+        ($operator == "*" || $operator == "/" || $operator == "%" || $operator == "<<" || $operator == ">>") ? { return 20 }
         return -1
     }
 
@@ -295,6 +297,24 @@ public class CompilerParser {
             $index = $index + 1
         }
         return -1
+    }
+
+    private func shiftLeft(int $value, int $amount): int {
+        int $index = 0
+        while ($index < $amount) {
+            $value = $value * 2
+            $index = $index + 1
+        }
+        return $value
+    }
+
+    private func shiftRight(int $value, int $amount): int {
+        int $index = 0
+        while ($index < $amount) {
+            $value = intval($value / 2)
+            $index = $index + 1
+        }
+        return $value
     }
 
 }

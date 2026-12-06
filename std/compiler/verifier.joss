@@ -99,7 +99,7 @@ public class IRVerifier {
             return false
         }
         int $operandCount = count($instruction->operands)
-        (($instruction->opcode == "add" || $instruction->opcode == "sub" || $instruction->opcode == "mul" || $instruction->opcode == "div" || $instruction->opcode == "mod" || $instruction->opcode == "eq" || $instruction->opcode == "ne" || $instruction->opcode == "lt" || $instruction->opcode == "le" || $instruction->opcode == "gt" || $instruction->opcode == "ge") && $operandCount != 2) ? {
+        (($instruction->opcode == "add" || $instruction->opcode == "sub" || $instruction->opcode == "mul" || $instruction->opcode == "div" || $instruction->opcode == "mod" || $instruction->opcode == "shl" || $instruction->opcode == "shr" || $instruction->opcode == "eq" || $instruction->opcode == "ne" || $instruction->opcode == "lt" || $instruction->opcode == "le" || $instruction->opcode == "gt" || $instruction->opcode == "ge") && $operandCount != 2) ? {
             $this->error = "aridad inválida para: " . $instruction->opcode
             return false
         }
@@ -270,7 +270,7 @@ public class IRVerifier {
     }
 
     private func isKnownOpcode(string $opcode): bool {
-        return $opcode == "nop" || $opcode == "add" || $opcode == "sub" || $opcode == "mul" || $opcode == "div" || $opcode == "mod" || $opcode == "eq" || $opcode == "ne" || $opcode == "lt" || $opcode == "le" || $opcode == "gt" || $opcode == "ge" || $opcode == "not" || $opcode == "select"
+        return $opcode == "nop" || $opcode == "add" || $opcode == "sub" || $opcode == "mul" || $opcode == "div" || $opcode == "mod" || $opcode == "shl" || $opcode == "shr" || $opcode == "eq" || $opcode == "ne" || $opcode == "lt" || $opcode == "le" || $opcode == "gt" || $opcode == "ge" || $opcode == "not" || $opcode == "select"
     }
 
     private func isKnownTerminator(string $terminator): bool {
