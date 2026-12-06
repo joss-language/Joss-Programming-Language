@@ -88,12 +88,16 @@ Estos módulos se cargan desde el `embed` canónico de `std/std.go` y se ejecuta
 
 ## Ruta de migración
 
-1. Completar el lexer en Joss usando las definiciones canónicas de `pkg/parser/token.go`.
-2. Añadir parser Pratt y lowering de declaraciones y expresiones a `IRInstruction`; la primera operación binaria ya se materializa en el bloque de entrada.
+1. El lexer base ya está escrito en Joss; queda regenerar sus tablas directamente
+   desde las definiciones canónicas de `pkg/parser/token.go`.
+2. El parser Pratt y el lowering escalar ya cubren declaraciones, reasignaciones,
+   constantes, expresiones aritméticas/booleanas/bitwise, ternarios e `if/else` con
+   retorno. Las llamadas, colecciones y cuerpos generales siguen pendientes.
 3. Extender el verificador con tipos, CFG y dominancia. La validación estructural
    de CFG, valores enteros y dominancia SSA ya está implementada en Joss; los
    layouts de valores compuestos quedan fuera de este bootstrap.
-4. Completar emisores de bytes para x86_64 y AArch64 y sus contenedores ELF, PE y Mach-O.
+4. Los emisores x86_64/AArch64 y contenedores ELF, PE y Mach-O están completos
+   para este subconjunto escalar; falta extenderlos a memoria, objetos y runtime.
 5. Usar el compilador actual solo como bootstrap hasta que `stage1` compile de nuevo su propio código.
 
 LLVM queda como integración opcional para desarrolladores; no forma parte del camino automático del usuario.
