@@ -37,6 +37,8 @@ public class CompilerParser {
     public func parseReturnValue(): int {
         $this->error = ""
         $this->lastOperator = ""
+        $this->localNames = []
+        $this->localValues = []
         $this->operations = []
         $this->nextOperation = 0
         $this->lastOperand = ""
@@ -160,12 +162,17 @@ public class CompilerParser {
             CompilerToken $name = $this->tokens[$index + 2]
             CompilerToken $equals = $this->tokens[$index + 3]
             CompilerToken $value = $this->tokens[$index + 4]
-            bool $isInteger = $type->lexeme == "int" && $value->kind == "number"
+            bool $negative = $value->lexeme == "-" && $index + 5 < count($this->tokens) && $this->tokens[$index + 5]->kind == "number"
+            CompilerToken $literal = $negative ? $this->tokens[$index + 5] : $value
+            bool $isInteger = $type->lexeme == "int" && $literal->kind == "number"
             bool $isBoolean = $type->lexeme == "bool" && ($value->lexeme == "true" || $value->lexeme == "false")
-            (($isInteger || $isBoolean) && $dollar->lexeme == "$" && $name->kind == "identifier" && $equals->lexeme == "=") ? {
+            ((($isInteger || $isBoolean) && !$negative) || ($isInteger && $negative)) && $dollar->lexeme == "$" && $name->kind == "identifier" && $equals->lexeme == "=" ? {
                 $this->localNames = array_push($this->localNames, $name->lexeme)
                 int $localValue = ($value->lexeme == "true") ? 1 : 0
-                ($isInteger) ? { $localValue = intval($value->lexeme) }
+                ($isInteger) ? {
+                    $localValue = intval($literal->lexeme)
+                    ($negative) ? { $localValue = 0 - $localValue }
+                }
                 $this->localValues = array_push($this->localValues, $localValue)
             }
             $index = $index + 1
