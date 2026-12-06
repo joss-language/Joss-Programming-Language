@@ -230,6 +230,20 @@ public class CompilerParser {
                 $index = $this->expressionCursor
                 continue
             }
+            bool $isAssignment = $type->lexeme == "$" && $dollar->kind == "identifier" && $name->lexeme == "=" && $this->hasLocal($dollar->lexeme)
+            $isAssignment ? {
+                $this->expressionCursor = $index + 3
+                int $assignedValue = $this->parseExpression(0)
+                ($this->error != "") ? { return }
+                string $assignedOperand = $this->lastOperand
+                int $localIndex = $this->findLocal($dollar->lexeme)
+                ($localIndex >= 0) ? {
+                    $this->localValues[$localIndex] = $assignedValue
+                    $this->localOperands[$localIndex] = $assignedOperand
+                }
+                $index = $this->expressionCursor
+                continue
+            }
             $index = $index + 1
         }
     }
@@ -263,6 +277,15 @@ public class CompilerParser {
             $index = $index + 1
         }
         return "0"
+    }
+
+    private func findLocal(string $name): int {
+        int $index = 0
+        while ($index < count($this->localNames)) {
+            ($this->localNames[$index] == $name) ? { return $index }
+            $index = $index + 1
+        }
+        return -1
     }
 
 }
