@@ -49,10 +49,16 @@ public class NativeCodegen {
             foreach ($program->functions as $function) {
                 ($function->name == "main") ? { $main = $function }
             }
-            IRExecutor $executor = new IRExecutor()
-            int $value = $executor->execute($program)
-            ($executor->error != "") ? { $this->error = $executor->error }
-            return new NativeImage("aarch64", $this->returnAArch64($value))
+            (count($main->blocks) == 0 || count($main->blocks[0]->terminatorOperands) != 1) ? {
+                $this->error = "main requiere un retorno escalar"
+                return new NativeImage("aarch64", [])
+            }
+            BinaryWriter $writer = new BinaryWriter()
+            (!$this->emitAArch64Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? {
+                return new NativeImage("aarch64", [])
+            }
+            $writer->u32(3596551104)
+            return new NativeImage("aarch64", $writer->bytes)
         }
         return $this->emit($program)
     }
@@ -155,6 +161,46 @@ public class NativeCodegen {
             return true
         }
         $this->error = "opcode x86 no soportado: " . $instruction->opcode
+        return false
+    }
+
+    private func emitAArch64Operand(IRFunction $function, string $operand, BinaryWriter $writer): bool {
+        (str_starts_with($operand, "%")) ? {
+            foreach ($function->blocks as $block) {
+                foreach ($block->instructions as $instruction) {
+                    ($instruction->result == $operand) ? {
+                        return $this->emitAArch64Instruction($function, $instruction, $writer)
+                    }
+                }
+            }
+            $this->error = "temporal no definido: " . $operand
+            return false
+        }
+        int $value = intval($operand)
+        ($value < 0 || $value > 65535) ? {
+            $this->error = "inmediato AArch64 fuera de rango: " . $operand
+            return false
+        }
+        $writer->u32(1384120320 + $value)
+        return true
+    }
+
+    private func emitAArch64Instruction(IRFunction $function, IRInstruction $instruction, BinaryWriter $writer): bool {
+        ($instruction == null || count($instruction->operands) != 2) ? {
+            $this->error = "instrucción AArch64 no soportada"
+            return false
+        }
+        (!$this->emitAArch64Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
+        $writer->u32(3089043424)
+        (!$this->emitAArch64Operand($function, strval($instruction->operands[1]), $writer)) ? { return false }
+        // mov w1,w0; ldr w0,[sp],#16
+        $writer->u32(704644065)->u32(3091204064)
+        ($instruction->opcode == "add") ? { $writer->u32(184614912); return true }
+        ($instruction->opcode == "sub") ? { $writer->u32(1258356736); return true }
+        ($instruction->opcode == "mul") ? { $writer->u32(453082112); return true }
+        ($instruction->opcode == "div") ? { $writer->u32(448859136); return true }
+        ($instruction->opcode == "mod") ? { $writer->u32(453114880); return true }
+        $this->error = "opcode AArch64 no soportado: " . $instruction->opcode
         return false
     }
 

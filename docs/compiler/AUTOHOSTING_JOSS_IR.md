@@ -27,8 +27,9 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   bytes desde la cadena SSA: carga operandos, conserva resultados intermedios
   con la pila y materializa `add`, `sub`, `mul`, `div` y `mod`, sin convertir
   primero el programa en una constante mediante el ejecutor. También emite la
-  forma equivalente AArch64 (`mov w0, #imm16; ret`). Las pruebas verifican las
-  firmas exactas de ambas secuencias, no solo su tamaño.
+  forma equivalente AArch64 para aritmética entera (`mov`, `add`, `sub`, `mul`,
+  `sdiv` y `msub`) con inmediatos representables en 16 bits. Las pruebas
+  verifican las firmas exactas de ambas secuencias, no solo su tamaño.
 - `std/compiler/runtime.joss` centraliza helpers puros de bytes y truthiness usados por las fases del compilador.
   Incluye `BinaryWriter` little-endian para construir contenedores ejecutables sin depender de C, Rust o LLVM.
 - `NativeCodegen::emitPE` conecta el IR con `PEContainer`, que construye un layout PE32+ con IAT/INT para `KERNEL32!ExitProcess`.

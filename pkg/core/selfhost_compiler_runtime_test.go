@@ -211,7 +211,7 @@ public func cfgVerifierDemo(): string {
 		t.Fatalf("self-hosted lowering lost nested operation: %v", result)
 	}
 	result, ok := runtime.CallMethodEvaluated(fn, nil, nil).(string)
-	if !ok || !strings.Contains(result, "; Joss Native IR: demo") || !strings.Contains(result, "add 7 5") || !strings.Contains(result, "return %t0") || !strings.Contains(result, "x86_64:17:184:80") || !strings.Contains(result, "aarch64:8:128:214") {
+	if !ok || !strings.Contains(result, "; Joss Native IR: demo") || !strings.Contains(result, "add 7 5") || !strings.Contains(result, "return %t0") || !strings.Contains(result, "x86_64:17:184:80") || !strings.Contains(result, "aarch64:28:7:184") {
 		t.Fatalf("self-hosted frontend produced unexpected IR: %v", result)
 	}
 	binaryFn := runtime.Functions["binaryDemo"]
