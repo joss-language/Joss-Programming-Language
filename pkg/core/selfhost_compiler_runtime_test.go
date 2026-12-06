@@ -49,6 +49,12 @@ public func parseParenthesesDemo(): string {
     return strval($parser->parseReturnValue())
 }
 
+public func parseNegativeDemo(): string {
+    CompilerLexer $lexer = new CompilerLexer("return -7 + 5")
+    CompilerParser $parser = new CompilerParser($lexer->tokenize())
+    return strval($parser->parseReturnValue()) . ":" . $parser->operations[0]->left
+}
+
 public func loweredExpressionDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
     IRProgram $program = $frontend->compile("return 2 + 3 * 4", "lowered")
@@ -319,6 +325,10 @@ public func cfgVerifierDemo(): string {
 	parenthesesFn := runtime.Functions["parseParenthesesDemo"]
 	if result := runtime.CallMethodEvaluated(parenthesesFn, nil, nil); result != "20" {
 		t.Fatalf("self-hosted Pratt parentheses returned %v, want 20", result)
+	}
+	negativeFn := runtime.Functions["parseNegativeDemo"]
+	if result := runtime.CallMethodEvaluated(negativeFn, nil, nil); result != "-2:-7" {
+		t.Fatalf("self-hosted parser rejected unary negative: %v", result)
 	}
 	loweredFn := runtime.Functions["loweredExpressionDemo"]
 	if result := runtime.CallMethodEvaluated(loweredFn, nil, nil).(string); !strings.Contains(result, "%t0 = mul 3 4") || !strings.Contains(result, "%t1 = add 2 %t0") || !strings.Contains(result, "return %t1") {

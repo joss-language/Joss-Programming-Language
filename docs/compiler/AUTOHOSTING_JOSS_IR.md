@@ -26,7 +26,7 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
 - Los errores sintácticos del parser se propagan al driver y producen una imagen vacía, nunca un ejecutable que oculte un retorno cero.
 - `std/compiler/parser.joss` reconoce una expresión Pratt entera con precedencia
   de suma, resta, multiplicación, división y módulo, además de paréntesis.
-  Propaga el resultado al terminador del bloque y recoge declaraciones locales
+  También reconoce el signo unario negativo. Propaga el resultado al terminador del bloque y recoge declaraciones locales
   enteras simples para resolver `return $x + N` durante el bootstrap.
 - `std/compiler/frontend.joss` conserva las operaciones anidadas como una
   secuencia SSA (`%t0`, `%t1`, ...); el terminador devuelve la última temporal

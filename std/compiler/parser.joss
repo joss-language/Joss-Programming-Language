@@ -96,6 +96,13 @@ public class CompilerParser {
             return 0
         }
         CompilerToken $token = $this->tokens[$this->expressionCursor]
+        ($token->lexeme == "-") ? {
+            $this->expressionCursor = $this->expressionCursor + 1
+            int $value = $this->parsePrimary()
+            ($this->error != "") ? { return 0 }
+            $this->lastOperand = "-" . $this->lastOperand
+            return 0 - $value
+        }
         ($token->kind == "number") ? {
             $this->expressionCursor = $this->expressionCursor + 1
                 $this->lastOperand = $token->lexeme
