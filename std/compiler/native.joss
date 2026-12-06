@@ -189,7 +189,9 @@ public class NativeCodegen {
     }
 
     private func supportsLinearFunction(IRFunction $function): bool {
-        return $function != null && count($function->blocks) == 1 && str_starts_with(trim($function->blocks[0]->terminator), "return")
+        ($function == null || count($function->blocks) != 1) ? { return false }
+        string $opcode = explode(" ", trim($function->blocks[0]->terminator))[0]
+        return $opcode == "return" && count($function->blocks[0]->terminatorOperands) == 1
     }
 
     private func emitX86Instruction(IRFunction $function, IRInstruction $instruction, BinaryWriter $writer): bool {
