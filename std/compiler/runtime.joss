@@ -2,6 +2,21 @@
 // Las capas superiores usan estas funciones en lugar de helpers host ad-hoc.
 
 public class CompilerRuntime {
+    public static func normalizeArchitecture(string $architecture): string {
+        string $normalized = strtolower($architecture)
+        ($normalized == "x86_64" || $normalized == "x64" || $normalized == "windows-amd64" || $normalized == "linux-amd64" || $normalized == "darwin-amd64") ? { return "amd64" }
+        ($normalized == "aarch64" || $normalized == "windows-arm64" || $normalized == "linux-arm64" || $normalized == "darwin-arm64") ? { return "arm64" }
+        return $normalized
+    }
+
+    public static func isAArch64(string $architecture): bool {
+        return CompilerRuntime::normalizeArchitecture($architecture) == "arm64"
+    }
+
+    public static func isX86(string $architecture): bool {
+        return CompilerRuntime::normalizeArchitecture($architecture) == "amd64"
+    }
+
     public static func appendByte(array<int> $bytes, int $value): array<int> {
         int $normalized = $value % 256
         ($normalized < 0) ? { $normalized = $normalized + 256 }

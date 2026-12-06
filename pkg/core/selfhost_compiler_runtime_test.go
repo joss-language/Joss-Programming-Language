@@ -86,6 +86,12 @@ public func invalidArchitectureDemo(): string {
     return $codegen->error
 }
 
+public func driverArchitectureAliasDemo(): string {
+    SelfHostedCompiler $compiler = new SelfHostedCompiler()
+    array<int> $image = $compiler->compile("return 4", "pe", "windows-arm64")
+    return (count($image) > 0 && $compiler->error == "") ? "ok" : $compiler->error
+}
+
 public func directContainerDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
     IRProgram $program = $frontend->compile("return 3", "pe_direct")
@@ -314,6 +320,10 @@ public func cfgVerifierDemo(): string {
 	invalidArchFn := runtime.Functions["invalidArchitectureDemo"]
 	if result := runtime.CallMethodEvaluated(invalidArchFn, nil, nil); result != "arquitectura no soportada: mips64" {
 		t.Fatalf("self-hosted backend accepted unknown architecture: %v", result)
+	}
+	driverAliasFn := runtime.Functions["driverArchitectureAliasDemo"]
+	if result := runtime.CallMethodEvaluated(driverAliasFn, nil, nil); result != "ok" {
+		t.Fatalf("self-hosted driver did not normalize target alias: %v", result)
 	}
 	directContainerFn := runtime.Functions["directContainerDemo"]
 	if direct := runtime.CallMethodEvaluated(directContainerFn, nil, nil); direct != "184:137:193" {

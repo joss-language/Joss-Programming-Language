@@ -14,12 +14,13 @@ public class SelfHostedCompiler {
         }
         NativeCodegen $codegen = new NativeCodegen()
         string $normalized = strtolower($format)
+        string $target = CompilerRuntime::normalizeArchitecture($architecture)
         ($normalized == "pe" || $normalized == "windows") ? {
-            return $codegen->emitPE($program, $architecture)
+            return $codegen->emitPE($program, $target)
         }
         ($normalized == "macho" || $normalized == "macos" || $normalized == "darwin") ? {
-            return $codegen->emitMachO($program, $architecture)
+            return $codegen->emitMachO($program, $target)
         }
-        return $codegen->emitELF($program, $architecture)
+        return $codegen->emitELF($program, $target)
     }
 }
