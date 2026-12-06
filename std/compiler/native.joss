@@ -108,14 +108,54 @@ public class NativeCodegen {
             $this->error = "main sin terminador"
             return new NativeImage("x86_64", [])
         }
-        IRExecutor $executor = new IRExecutor()
-        // El valor se evalúa sobre la función original para conservar los
-        // temporales SSA; no se vuelve a interpretar la semántica en Go.
-        IRProgram $program = new IRProgram("native")
-        $program->addFunction($function)
-        int $value = $executor->execute($program)
-        ($executor->error != "") ? { $this->error = $executor->error }
-        return new NativeImage("x86_64", $this->returnInt32($value))
+        (count($entry->terminatorOperands) != 1) ? {
+            $this->error = "main requiere un retorno escalar"
+            return new NativeImage("x86_64", [])
+        }
+        BinaryWriter $writer = new BinaryWriter()
+        (!$this->emitX86Operand($function, strval($entry->terminatorOperands[0]), $writer)) ? {
+            return new NativeImage("x86_64", [])
+        }
+        $writer->u8(195)
+        return new NativeImage("x86_64", $writer->bytes)
+    }
+
+    private func emitX86Operand(IRFunction $function, string $operand, BinaryWriter $writer): bool {
+        (str_starts_with($operand, "%")) ? {
+            foreach ($function->blocks as $block) {
+                foreach ($block->instructions as $instruction) {
+                    ($instruction->result == $operand) ? {
+                        return $this->emitX86Instruction($function, $instruction, $writer)
+                    }
+                }
+            }
+            $this->error = "temporal no definido: " . $operand
+            return false
+        }
+        $writer->u8(184)->u32(intval($operand))
+        return true
+    }
+
+    private func emitX86Instruction(IRFunction $function, IRInstruction $instruction, BinaryWriter $writer): bool {
+        ($instruction == null || count($instruction->operands) != 2) ? {
+            $this->error = "instrucción x86 no soportada"
+            return false
+        }
+        (!$this->emitX86Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
+        $writer->u8(80)
+        (!$this->emitX86Operand($function, strval($instruction->operands[1]), $writer)) ? { return false }
+        // mov ecx,eax; pop eax
+        $writer->u8(137)->u8(193)->u8(88)
+        ($instruction->opcode == "add") ? { $writer->u8(1)->u8(200); return true }
+        ($instruction->opcode == "sub") ? { $writer->u8(41)->u8(200); return true }
+        ($instruction->opcode == "mul") ? { $writer->u8(15)->u8(175)->u8(193); return true }
+        ($instruction->opcode == "div" || $instruction->opcode == "mod") ? {
+            $writer->u8(153)->u8(247)->u8(249)
+            ($instruction->opcode == "mod") ? { $writer->u8(137)->u8(208) }
+            return true
+        }
+        $this->error = "opcode x86 no soportado: " . $instruction->opcode
+        return false
     }
 
     private func mainValue(IRProgram $program): int {
