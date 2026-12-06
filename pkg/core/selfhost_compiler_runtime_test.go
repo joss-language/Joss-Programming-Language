@@ -206,6 +206,23 @@ public func backendRejectsCFGDemo(): string {
     return strval($image->byte(0)) . ":" . strval($image->byte(1)) . ":" . strval($image->byte(5)) . ":" . strval($armImage->byte(0))
 }
 
+public func backendSSABranchDemo(): string {
+    IRProgram $program = new IRProgram("ssa_branch_backend")
+    IRFunction $function = new IRFunction("main", "int")
+    IRBlock $entry = $function->blocks[0]
+    IRBlock $yes = $function->newBlock("yes")
+    IRBlock $no = $function->newBlock("no")
+    $entry->add("sub", "%condition", [1, 1])
+    $entry->terminate("branch", ["%condition", $yes->label, $no->label])
+    $yes->terminate("return", [7])
+    $no->terminate("return", [9])
+    $program->addFunction($function)
+    NativeCodegen $codegen = new NativeCodegen()
+    NativeImage $x86 = $codegen->emit($program)
+    NativeImage $arm = $codegen->emitForArchitecture($program, "aarch64")
+    return (count($x86->bytes) > 0 && count($arm->bytes) > 0 && $codegen->error == "") ? "ok" : $codegen->error
+}
+
 public func invalidDriverDemo(): string {
     SelfHostedCompiler $compiler = new SelfHostedCompiler()
     array<int> $image = $compiler->compile("return", "elf", "amd64")
@@ -349,6 +366,10 @@ public func cfgVerifierDemo(): string {
 	backendCFGFn := runtime.Functions["backendRejectsCFGDemo"]
 	if result := runtime.CallMethodEvaluated(backendCFGFn, nil, nil); result != "184:7:195:7" {
 		t.Fatalf("self-hosted backend did not emit constant CFG branch: %v", result)
+	}
+	ssaBranchFn := runtime.Functions["backendSSABranchDemo"]
+	if result := runtime.CallMethodEvaluated(ssaBranchFn, nil, nil); result != "ok" {
+		t.Fatalf("self-hosted backend did not emit SSA CFG branch: %v", result)
 	}
 	invalidFn := runtime.Functions["invalidDriverDemo"]
 	if result := runtime.CallMethodEvaluated(invalidFn, nil, nil); result != "0:return requiere un entero" {

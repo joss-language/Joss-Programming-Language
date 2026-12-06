@@ -213,7 +213,21 @@ public class NativeCodegen {
             return $this->emitX86Flow($function, strval($block->terminatorOperands[0]), $writer, $visited)
         }
         ($opcode == "branch") ? {
-            (count($block->terminatorOperands) != 3 || str_starts_with(strval($block->terminatorOperands[0]), "%")) ? { $this->error = "branch x86_64 requiere condición constante"; return false }
+            (count($block->terminatorOperands) != 3) ? { $this->error = "branch x86_64 inválido"; return false }
+            (str_starts_with(strval($block->terminatorOperands[0]), "%")) ? {
+                (!$this->emitX86Operand($function, strval($block->terminatorOperands[0]), $writer)) ? { return false }
+                $writer->u8(133)->u8(192)
+                int $conditionalJump = count($writer->bytes)
+                $writer->u8(15)->u8(132)->u32(0)
+                (!$this->emitX86Flow($function, strval($block->terminatorOperands[1]), $writer, $visited)) ? { return false }
+                int $skipFalse = count($writer->bytes)
+                $writer->u8(233)->u32(0)
+                int $falseStart = count($writer->bytes)
+                $writer->patchU32($conditionalJump + 2, $falseStart - ($conditionalJump + 6))
+                (!$this->emitX86Flow($function, strval($block->terminatorOperands[2]), $writer, $visited)) ? { return false }
+                $writer->patchU32($skipFalse + 1, count($writer->bytes) - ($skipFalse + 5))
+                return true
+            }
             string $target = (intval($block->terminatorOperands[0]) != 0) ? strval($block->terminatorOperands[1]) : strval($block->terminatorOperands[2])
             return $this->emitX86Flow($function, $target, $writer, $visited)
         }
@@ -243,7 +257,22 @@ public class NativeCodegen {
             return $this->emitAArch64Flow($function, strval($block->terminatorOperands[0]), $writer, $visited)
         }
         ($opcode == "branch") ? {
-            (count($block->terminatorOperands) != 3 || str_starts_with(strval($block->terminatorOperands[0]), "%")) ? { $this->error = "branch AArch64 requiere condición constante"; return false }
+            (count($block->terminatorOperands) != 3) ? { $this->error = "branch AArch64 inválido"; return false }
+            (str_starts_with(strval($block->terminatorOperands[0]), "%")) ? {
+                (!$this->emitAArch64Operand($function, strval($block->terminatorOperands[0]), $writer)) ? { return false }
+                int $conditionalBranch = count($writer->bytes)
+                $writer->u32(872415232)
+                (!$this->emitAArch64Flow($function, strval($block->terminatorOperands[1]), $writer, $visited)) ? { return false }
+                int $skipFalse = count($writer->bytes)
+                $writer->u32(335544320)
+                int $falseStart = count($writer->bytes)
+                int $conditionalOffset = intval(($falseStart - $conditionalBranch) / 4)
+                $writer->patchU32($conditionalBranch, 872415232 + ($conditionalOffset * 32))
+                (!$this->emitAArch64Flow($function, strval($block->terminatorOperands[2]), $writer, $visited)) ? { return false }
+                int $skipOffset = intval((count($writer->bytes) - $skipFalse) / 4)
+                $writer->patchU32($skipFalse, 335544320 + $skipOffset)
+                return true
+            }
             string $target = (intval($block->terminatorOperands[0]) != 0) ? strval($block->terminatorOperands[1]) : strval($block->terminatorOperands[2])
             return $this->emitAArch64Flow($function, $target, $writer, $visited)
         }

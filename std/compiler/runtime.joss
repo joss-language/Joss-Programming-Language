@@ -43,6 +43,16 @@ public class BinaryWriter {
         return $this
     }
 
+    public func patchU32(int $offset, int $value): BinaryWriter {
+        int $normalized = $value
+        ($normalized < 0) ? { $normalized = $normalized + 4294967296 }
+        $this->bytes[$offset] = $normalized % 256
+        $this->bytes[$offset + 1] = intval($normalized / 256) % 256
+        $this->bytes[$offset + 2] = intval($normalized / 65536) % 256
+        $this->bytes[$offset + 3] = intval($normalized / 16777216) % 256
+        return $this
+    }
+
     public func pad(int $count, int $value = 0): BinaryWriter {
         int $index = 0
         while ($index < $count) {
