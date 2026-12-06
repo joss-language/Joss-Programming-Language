@@ -70,6 +70,14 @@ public func codegenPEDemo(): string {
     return strval($image[0]) . ":" . strval($image[64]) . ":" . strval(count($image))
 }
 
+public func directContainerDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("return 3", "pe_direct")
+    NativeCodegen $codegen = new NativeCodegen()
+    array<int> $image = $codegen->emitPE($program)
+    return strval($image[512]) . ":" . strval($image[517]) . ":" . strval($image[518])
+}
+
 public func elfDemo(): string {
     ELFContainer $container = new ELFContainer()
     array<int> $image = $container->emit([184, 0, 0, 0, 0, 195])
@@ -226,6 +234,10 @@ public func cfgVerifierDemo(): string {
 	if pe := runtime.CallMethodEvaluated(codegenPEFn, nil, nil); pe != "77:80:1536" {
 		t.Fatalf("self-hosted codegen PE returned %v", pe)
 	}
+	directContainerFn := runtime.Functions["directContainerDemo"]
+	if direct := runtime.CallMethodEvaluated(directContainerFn, nil, nil); direct != "184:137:193" {
+		t.Fatalf("PE container did not preserve direct SSA text: %v", direct)
+	}
 	elfFn := runtime.Functions["elfDemo"]
 	if elf := runtime.CallMethodEvaluated(elfFn, nil, nil); elf != "127:69:2:8192" {
 		t.Fatalf("self-hosted ELF container returned %v", elf)
@@ -235,11 +247,11 @@ public func cfgVerifierDemo(): string {
 		t.Fatalf("self-hosted Mach-O container returned %v", macho)
 	}
 	unixFn := runtime.Functions["unixEntryDemo"]
-	if unix := runtime.CallMethodEvaluated(unixFn, nil, nil); unix != "184:191:5:128:1" {
+	if unix := runtime.CallMethodEvaluated(unixFn, nil, nil); unix != "184:137:0:12:1" {
 		t.Fatalf("self-hosted Unix entrypoint returned %v", unix)
 	}
 	darwinFn := runtime.Functions["darwinEntryDemo"]
-	if darwin := runtime.CallMethodEvaluated(darwinFn, nil, nil); darwin != "184:191:5:128:1" {
+	if darwin := runtime.CallMethodEvaluated(darwinFn, nil, nil); darwin != "184:137:2:12:1" {
 		t.Fatalf("self-hosted Darwin entrypoint returned %v", darwin)
 	}
 	windowsFn := runtime.Functions["windowsImportDemo"]

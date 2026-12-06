@@ -32,11 +32,14 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   verifican las firmas exactas de ambas secuencias, no solo su tamaño.
 - `std/compiler/runtime.joss` centraliza helpers puros de bytes y truthiness usados por las fases del compilador.
   Incluye `BinaryWriter` little-endian para construir contenedores ejecutables sin depender de C, Rust o LLVM.
-- `NativeCodegen::emitPE` conecta el IR con `PEContainer`, que construye un layout PE32+ con IAT/INT para `KERNEL32!ExitProcess`.
+- `NativeCodegen::emitPE` conecta el texto x86_64 generado desde SSA con
+  `PEContainer`, que construye un layout PE32+ con IAT/INT para
+  `KERNEL32!ExitProcess`; la forma legacy con un entero inmediato se conserva
+  solo como API de compatibilidad del contenedor.
 - `ELFContainer` construye el layout ELF64 equivalente para x86_64 y AArch64, también sin imports dinámicos en esta fase.
 - `MachOContainer` construye el header Mach-O 64 y comandos de carga iniciales para macOS AMD64/ARM64.
-- `NativeCodegen::emitUnixText` genera entrypoints Linux con `exit` por syscall para x86_64 y AArch64; `emitELF` los inserta en ELF64.
-- `NativeCodegen::emitDarwinText` genera las variantes de salida macOS y `emitMachO` las inserta en Mach-O 64.
+- `NativeCodegen::emitUnixText` genera entrypoints Linux con `exit` por syscall para x86_64 y AArch64 a partir del mismo emisor SSA; `emitELF` los inserta en ELF64.
+- `NativeCodegen::emitDarwinText` genera las variantes de salida macOS desde SSA y `emitMachO` las inserta en Mach-O 64.
 - `std/compiler/driver.joss` expone `SelfHostedCompiler::compile`, que elige ELF, PE o Mach-O y la arquitectura automáticamente desde Joss.
 
 Estos módulos se cargan desde el `embed` canónico de `std/std.go` y se ejecutan mediante el mismo runtime Joss que usa el resto de la biblioteca estándar.

@@ -1,6 +1,6 @@
 // Emisión directa de una imagen mínima x86_64 escrita en Joss.
-// No produce ensamblador ni invoca LLVM, C o Rust. El contenedor ejecutable
-// (PE/ELF/Mach-O) se añadirá encima de esta imagen en la siguiente fase.
+// No produce ensamblador ni invoca LLVM, C o Rust. Los contenedores
+// PE/ELF/Mach-O consumen las mismas secuencias de bytes emitidas desde SSA.
 
 public class NativeImage {
     public string $architecture = ""
@@ -65,7 +65,17 @@ public class NativeCodegen {
 
     public func emitPE(IRProgram $program): array<int> {
         PEContainer $container = new PEContainer()
-        return $container->emitExit($this->mainValue($program))
+        (count($program->functions) == 0) ? {
+            $this->error = "program sin funciones"
+            return []
+        }
+        IRFunction $main = $program->functions[0]
+        foreach ($program->functions as $function) {
+            ($function->name == "main") ? { $main = $function }
+        }
+        BinaryWriter $writer = new BinaryWriter()
+        (!$this->emitX86Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
+        return $container->emitExit($writer->bytes)
     }
 
     public func emitELF(IRProgram $program, string $architecture = "amd64"): array<int> {
@@ -79,28 +89,44 @@ public class NativeCodegen {
     }
 
     public func emitUnixText(IRProgram $program, string $architecture = "amd64"): array<int> {
-        int $value = $this->mainValue($program)
+        (count($program->functions) == 0) ? {
+            $this->error = "program sin funciones"
+            return []
+        }
+        IRFunction $main = $program->functions[0]
+        foreach ($program->functions as $function) {
+            ($function->name == "main") ? { $main = $function }
+        }
         BinaryWriter $writer = new BinaryWriter()
         ($architecture == "arm64" || $architecture == "aarch64") ? {
-            int $mov = 1384120320 + ($value * 32)
-            $writer->u32($mov)->u32(3531606952)->u32(3556769793)
+            (!$this->emitAArch64Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
+            $writer->u32(3531606952)->u32(3556769793)
             return $writer->bytes
         }
-        // _start: mov eax,60; mov edi,imm32; syscall.
-        $writer->u8(184)->u32(60)->u8(191)->u32($value)->u8(15)->u8(5)
+        // _start: materializa el resultado en eax, lo mueve a edi y ejecuta exit.
+        (!$this->emitX86Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
+        $writer->u8(137)->u8(199)->u8(184)->u32(60)->u8(15)->u8(5)
         return $writer->bytes
     }
 
     public func emitDarwinText(IRProgram $program, string $architecture = "amd64"): array<int> {
-        int $value = $this->mainValue($program)
+        (count($program->functions) == 0) ? {
+            $this->error = "program sin funciones"
+            return []
+        }
+        IRFunction $main = $program->functions[0]
+        foreach ($program->functions as $function) {
+            ($function->name == "main") ? { $main = $function }
+        }
         BinaryWriter $writer = new BinaryWriter()
         ($architecture == "arm64" || $architecture == "aarch64") ? {
-            int $movValue = 1384120320 + ($value * 32)
-            $writer->u32($movValue)->u32(3531604016)->u32(3556769793)
+            (!$this->emitAArch64Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
+            $writer->u32(3531604016)->u32(3556769793)
             return $writer->bytes
         }
-        // macOS x86_64: mov eax, 0x2000001; mov edi, imm32; syscall.
-        $writer->u8(184)->u32(33554433)->u8(191)->u32($value)->u8(15)->u8(5)
+        // macOS x86_64: materializa el resultado y ejecuta exit (0x2000001).
+        (!$this->emitX86Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
+        $writer->u8(137)->u8(199)->u8(184)->u32(33554433)->u8(15)->u8(5)
         return $writer->bytes
     }
 
@@ -277,14 +303,24 @@ public class PEContainer {
         return $writer->bytes
     }
 
-    public func emitExit(int $value): array<int> {
+    public func emitExit(mixed $value): array<int> {
         BinaryWriter $writer = new BinaryWriter()
-        // x86_64 Windows entrypoint: mov ecx, imm32; call [rip+IAT].
-        array<int> $text = [185]
-        $text = CompilerRuntime::appendByte($text, $value)
-        $text = CompilerRuntime::appendByte($text, intval($value / 256))
-        $text = CompilerRuntime::appendByte($text, intval($value / 65536))
-        $text = CompilerRuntime::appendByte($text, intval($value / 16777216))
+        array<int> $text = []
+        (is_array($value)) ? { $text = $value } : {
+            int $exitValue = intval($value)
+            // x86_64 Windows entrypoint: mov ecx, imm32; call [rip+IAT].
+            $text = array_push($text, 185)
+            $text = CompilerRuntime::appendByte($text, $exitValue)
+            $text = CompilerRuntime::appendByte($text, intval($exitValue / 256))
+            $text = CompilerRuntime::appendByte($text, intval($exitValue / 65536))
+            $text = CompilerRuntime::appendByte($text, intval($exitValue / 16777216))
+        }
+        (is_array($value)) ? {
+            // The direct SSA emitter leaves its result in eax; Windows passes
+            // ExitProcess's first argument in ecx.
+            $text = CompilerRuntime::appendByte($text, 137)
+            $text = CompilerRuntime::appendByte($text, 193)
+        }
         $text = CompilerRuntime::appendByte($text, 255)
         $text = CompilerRuntime::appendByte($text, 21)
         $text = CompilerRuntime::appendByte($text, 245)
