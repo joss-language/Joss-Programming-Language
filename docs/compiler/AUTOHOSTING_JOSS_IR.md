@@ -58,6 +58,8 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   mismo `select` SSA ternario y comparte la emisión nativa de ambas arquitecturas.
   La forma `else if` se anida sobre el mismo `select`, sin crear una segunda
   semántica de control.
+  Los literales `float`/`decimal` se rechazan explícitamente en este frontend
+  escalar; no se truncan silenciosamente mientras falta su lowering nativo.
 - `std/compiler/frontend.joss` conserva las operaciones anidadas como una
   secuencia SSA (`%t0`, `%t1`, ...); el terminador devuelve la última temporal
   y los emisores x86_64/AArch64 la evalúan mediante el mismo `IRExecutor`.

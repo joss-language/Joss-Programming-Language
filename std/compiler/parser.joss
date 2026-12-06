@@ -221,6 +221,10 @@ public class CompilerParser {
             return 0
         }
         CompilerToken $token = $this->tokens[$this->expressionCursor]
+        (($token->kind == "float") || ($token->kind == "decimal")) ? {
+            $this->error = "literal decimal no soportado por el frontend escalar"
+            return 0
+        }
         ($token->lexeme == "-") ? {
             $this->expressionCursor = $this->expressionCursor + 1
             int $value = $this->parsePrimary()
@@ -255,6 +259,10 @@ public class CompilerParser {
         }
         ($token->kind == "number") ? {
             $this->expressionCursor = $this->expressionCursor + 1
+            (str_contains($token->lexeme, ".")) ? {
+                $this->error = "literal decimal no soportado por el frontend escalar"
+                return 0
+            }
                 $this->lastOperand = $token->lexeme
             $this->lastValueType = "int"
             return intval($token->lexeme)

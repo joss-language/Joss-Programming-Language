@@ -147,6 +147,13 @@ public func constSafetyDemo(): string {
     return $parser->error
 }
 
+public func decimalSafetyDemo(): string {
+    CompilerLexer $lexer = new CompilerLexer("return 1.5")
+    CompilerParser $parser = new CompilerParser($lexer->tokenize())
+    $parser->parseReturnValue()
+    return $parser->error
+}
+
 public func shiftDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
     IRProgram $program = $frontend->compile("return 3 << 2", "shift")
@@ -531,6 +538,10 @@ public func cfgVerifierDemo(): string {
 	constSafetyFn := runtime.Functions["constSafetyDemo"]
 	if result := runtime.CallMethodEvaluated(constSafetyFn, nil, nil); result != "no se puede reasignar la constante limit" {
 		t.Fatalf("self-hosted parser allowed constant reassignment: %v", result)
+	}
+	decimalSafetyFn := runtime.Functions["decimalSafetyDemo"]
+	if result := runtime.CallMethodEvaluated(decimalSafetyFn, nil, nil); result != "literal decimal no soportado por el frontend escalar" {
+		t.Fatalf("self-hosted parser silently truncated decimal literal: %v", result)
 	}
 	shiftFn := runtime.Functions["shiftDemo"]
 	if result := runtime.CallMethodEvaluated(shiftFn, nil, nil); result != "12:17:28:shl" {
