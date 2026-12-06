@@ -36,8 +36,10 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   forma equivalente AArch64 para aritmética entera (`mov`, `add`, `sub`, `mul`,
   `sdiv` y `msub`) con inmediatos representables en 16 bits. Las pruebas
   verifican las firmas exactas de ambas secuencias, no solo su tamaño.
-- `std/compiler/runtime.joss` centraliza helpers puros de bytes y truthiness usados por las fases del compilador.
-  Incluye `BinaryWriter` little-endian para construir contenedores ejecutables sin depender de C, Rust o LLVM.
+- `std/compiler/runtime.joss` adapta el buffer canónico `std/mem/bytes.joss` y
+  centraliza truthiness y parches little-endian usados por las fases del
+  compilador. `BinaryWriter` conserva su API histórica, pero ya no mantiene
+  una segunda implementación de almacenamiento de bytes.
 - `NativeCodegen::emitPE` conecta el texto x86_64 generado desde SSA con
   `PEContainer`, que construye un layout PE32+ y selecciona la máquina
   x86_64/AArch64 desde Joss; la forma legacy con un entero inmediato se

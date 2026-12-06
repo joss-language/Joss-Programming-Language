@@ -56,6 +56,12 @@ public func binaryDemo(): string {
     return strval($writer->bytes[0]) . ":" . strval($writer->bytes[1]) . ":" . strval($writer->bytes[2]) . ":" . strval($writer->bytes[5])
 }
 
+public func canonicalBytesDemo(): string {
+    JossBytes $buffer = new JossBytes()
+    $buffer->writeU32LE(305419896)
+    return strval($buffer->readU8(0)) . ":" . strval($buffer->readU16LE(0)) . ":" . strval($buffer->readU32LE(0))
+}
+
 public func peDemo(): string {
     PEContainer $container = new PEContainer()
     array<int> $image = $container->emit([184, 0, 0, 0, 0, 195])
@@ -304,6 +310,10 @@ public func cfgVerifierDemo(): string {
 	binaryFn := runtime.Functions["binaryDemo"]
 	if binary := runtime.CallMethodEvaluated(binaryFn, nil, nil); binary != "77:90:120:18" {
 		t.Fatalf("self-hosted binary writer returned %v", binary)
+	}
+	canonicalBytesFn := runtime.Functions["canonicalBytesDemo"]
+	if bytes := runtime.CallMethodEvaluated(canonicalBytesFn, nil, nil); bytes != "120:22136:305419896" {
+		t.Fatalf("canonical Joss byte runtime returned %v", bytes)
 	}
 	peFn := runtime.Functions["peDemo"]
 	if pe := runtime.CallMethodEvaluated(peFn, nil, nil); pe != "77:90:80:69:1024" {

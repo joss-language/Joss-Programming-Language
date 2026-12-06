@@ -34,9 +34,17 @@ public class CompilerRuntime {
 
 public class BinaryWriter {
     public array<int> $bytes = []
+    private mixed $buffer = null
+
+    private func ensureBuffer(): JossBytes {
+        ($this->buffer == null) ? { $this->buffer = new JossBytes() }
+        return $this->buffer
+    }
 
     public func u8(int $value): BinaryWriter {
-        $this->bytes = CompilerRuntime::appendByte($this->bytes, $value)
+        JossBytes $buffer = $this->ensureBuffer()
+        $buffer->writeU8($value)
+        $this->bytes = $buffer->data
         return $this
     }
 
@@ -59,12 +67,14 @@ public class BinaryWriter {
     }
 
     public func patchU32(int $offset, int $value): BinaryWriter {
+        JossBytes $buffer = $this->ensureBuffer()
         int $normalized = $value
         ($normalized < 0) ? { $normalized = $normalized + 4294967296 }
-        $this->bytes[$offset] = $normalized % 256
-        $this->bytes[$offset + 1] = intval($normalized / 256) % 256
-        $this->bytes[$offset + 2] = intval($normalized / 65536) % 256
-        $this->bytes[$offset + 3] = intval($normalized / 16777216) % 256
+        $buffer->writeAt($offset, $normalized)
+        $buffer->writeAt($offset + 1, intval($normalized / 256))
+        $buffer->writeAt($offset + 2, intval($normalized / 65536))
+        $buffer->writeAt($offset + 3, intval($normalized / 16777216))
+        $this->bytes = $buffer->data
         return $this
     }
 
