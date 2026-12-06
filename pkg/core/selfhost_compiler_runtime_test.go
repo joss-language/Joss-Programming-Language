@@ -78,6 +78,14 @@ public func codegenPEArmDemo(): string {
     return strval($image[0]) . ":" . strval($image[4]) . ":" . strval($image[512]) . ":" . strval($image[513])
 }
 
+public func invalidArchitectureDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("return 3", "invalid_arch")
+    NativeCodegen $codegen = new NativeCodegen()
+    $codegen->emitForArchitecture($program, "mips64")
+    return $codegen->error
+}
+
 public func directContainerDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
     IRProgram $program = $frontend->compile("return 3", "pe_direct")
@@ -284,6 +292,10 @@ public func cfgVerifierDemo(): string {
 	codegenPEArmFn := runtime.Functions["codegenPEArmDemo"]
 	if pe := runtime.CallMethodEvaluated(codegenPEArmFn, nil, nil); pe != "77:0:3:0" {
 		t.Fatalf("self-hosted AArch64 PE codegen returned %v", pe)
+	}
+	invalidArchFn := runtime.Functions["invalidArchitectureDemo"]
+	if result := runtime.CallMethodEvaluated(invalidArchFn, nil, nil); result != "arquitectura no soportada: mips64" {
+		t.Fatalf("self-hosted backend accepted unknown architecture: %v", result)
 	}
 	directContainerFn := runtime.Functions["directContainerDemo"]
 	if direct := runtime.CallMethodEvaluated(directContainerFn, nil, nil); direct != "184:137:193" {

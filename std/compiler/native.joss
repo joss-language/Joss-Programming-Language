@@ -40,7 +40,8 @@ public class NativeCodegen {
     }
 
     public func emitForArchitecture(IRProgram $program, string $architecture): NativeImage {
-        ($architecture == "aarch64" || $architecture == "arm64") ? {
+        string $normalizedArchitecture = strtolower($architecture)
+        ($this->isAArch64($normalizedArchitecture)) ? {
             (count($program->functions) == 0) ? {
                 $this->error = "program sin funciones"
                 return new NativeImage("aarch64", [])
@@ -64,11 +65,20 @@ public class NativeCodegen {
             $writer->u32(3596551104)
             return new NativeImage("aarch64", $writer->bytes)
         }
+        (!$this->isX86($normalizedArchitecture)) ? {
+            $this->error = "arquitectura no soportada: " . $architecture
+            return new NativeImage($architecture, [])
+        }
         return $this->emit($program)
     }
 
     public func emitPE(IRProgram $program, string $architecture = "amd64"): array<int> {
         PEContainer $container = new PEContainer()
+        string $normalizedArchitecture = strtolower($architecture)
+        (!$this->isX86($normalizedArchitecture) && !$this->isAArch64($normalizedArchitecture)) ? {
+            $this->error = "arquitectura PE no soportada: " . $architecture
+            return []
+        }
         (count($program->functions) == 0) ? {
             $this->error = "program sin funciones"
             return []
@@ -82,13 +92,13 @@ public class NativeCodegen {
             return []
         }
         BinaryWriter $writer = new BinaryWriter()
-        ($architecture == "arm64" || $architecture == "aarch64") ? {
+        ($this->isAArch64($normalizedArchitecture)) ? {
             (!$this->emitAArch64Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
         } : {
             (!$this->emitX86Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
         }
         ($architecture == "arm64" || $architecture == "aarch64") ? {
-            return $container->emit($writer->bytes, $architecture)
+            return $container->emit($writer->bytes, $normalizedArchitecture)
         }
         return $container->emitExit($writer->bytes)
     }
@@ -104,6 +114,11 @@ public class NativeCodegen {
     }
 
     public func emitUnixText(IRProgram $program, string $architecture = "amd64"): array<int> {
+        string $normalizedArchitecture = strtolower($architecture)
+        (!$this->isX86($normalizedArchitecture) && !$this->isAArch64($normalizedArchitecture)) ? {
+            $this->error = "arquitectura ELF no soportada: " . $architecture
+            return []
+        }
         (count($program->functions) == 0) ? {
             $this->error = "program sin funciones"
             return []
@@ -117,7 +132,7 @@ public class NativeCodegen {
             return []
         }
         BinaryWriter $writer = new BinaryWriter()
-        ($architecture == "arm64" || $architecture == "aarch64") ? {
+        ($this->isAArch64($normalizedArchitecture)) ? {
             (!$this->emitAArch64Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
             $writer->u32(3531606952)->u32(3556769793)
             return $writer->bytes
@@ -129,6 +144,11 @@ public class NativeCodegen {
     }
 
     public func emitDarwinText(IRProgram $program, string $architecture = "amd64"): array<int> {
+        string $normalizedArchitecture = strtolower($architecture)
+        (!$this->isX86($normalizedArchitecture) && !$this->isAArch64($normalizedArchitecture)) ? {
+            $this->error = "arquitectura Mach-O no soportada: " . $architecture
+            return []
+        }
         (count($program->functions) == 0) ? {
             $this->error = "program sin funciones"
             return []
@@ -142,7 +162,7 @@ public class NativeCodegen {
             return []
         }
         BinaryWriter $writer = new BinaryWriter()
-        ($architecture == "arm64" || $architecture == "aarch64") ? {
+        ($this->isAArch64($normalizedArchitecture)) ? {
             (!$this->emitAArch64Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
             $writer->u32(3531604016)->u32(3556769793)
             return $writer->bytes
@@ -199,6 +219,14 @@ public class NativeCodegen {
         ($function == null || count($function->blocks) != 1) ? { return false }
         string $opcode = explode(" ", trim($function->blocks[0]->terminator))[0]
         return $opcode == "return" && count($function->blocks[0]->terminatorOperands) == 1
+    }
+
+    private func isAArch64(string $architecture): bool {
+        return $architecture == "arm64" || $architecture == "aarch64" || $architecture == "windows-arm64" || $architecture == "linux-arm64" || $architecture == "darwin-arm64"
+    }
+
+    private func isX86(string $architecture): bool {
+        return $architecture == "amd64" || $architecture == "x86_64" || $architecture == "x64" || $architecture == "windows-amd64" || $architecture == "linux-amd64" || $architecture == "darwin-amd64"
     }
 
     private func emitX86Instruction(IRFunction $function, IRInstruction $instruction, BinaryWriter $writer): bool {
