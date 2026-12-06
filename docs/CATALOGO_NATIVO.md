@@ -62,6 +62,7 @@ Implementación: [executeBlueprintMethod](../pkg/core/schema_blueprint.go#L41).
 
 | Método | Retorno publicado al analizador |
 |---|---|
+| `after` | `Blueprint` |
 | `bigInteger` | `Blueprint` |
 | `boolean` | `Blueprint` |
 | `char` | `Blueprint` |
@@ -661,7 +662,7 @@ Implementación: [executeSQLiteMethod](../pkg/core/native_sqlite.go#L15).
 
 ## Schema
 
-Implementación: [executeSchemaMethod](../pkg/core/schema.go#L126).
+Implementación: [executeSchemaMethod](../pkg/core/schema.go#L144).
 
 | Método | Retorno publicado al analizador |
 |---|---|
@@ -1084,4 +1085,4 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `values`
 - `view`
 
-Total: 55 clases, 558 métodos y 177 built-ins.
+Total: 55 clases, 559 métodos y 177 built-ins.
