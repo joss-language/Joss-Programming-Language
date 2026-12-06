@@ -49,8 +49,9 @@ public class NativeCodegen {
             foreach ($program->functions as $function) {
                 ($function->name == "main") ? { $main = $function }
             }
-            int $value = 0
-            (count($main->blocks) > 0 && count($main->blocks[0]->terminatorOperands) > 0) ? { $value = intval($main->blocks[0]->terminatorOperands[0]) }
+            IRExecutor $executor = new IRExecutor()
+            int $value = $executor->execute($program)
+            ($executor->error != "") ? { $this->error = $executor->error }
             return new NativeImage("aarch64", $this->returnAArch64($value))
         }
         return $this->emit($program)

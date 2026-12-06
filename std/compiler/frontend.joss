@@ -23,16 +23,19 @@ public class CompilerFrontend {
             $this->error = $parser->error
             return $program
         }
-        ($parser->lastOperator != "") ? {
+        foreach ($parser->operations as $operation) {
             string $opcode = "add"
-            ($parser->lastOperator == "-") ? { $opcode = "sub" }
-            ($parser->lastOperator == "*") ? { $opcode = "mul" }
-            ($parser->lastOperator == "/") ? { $opcode = "div" }
-            ($parser->lastOperator == "%") ? { $opcode = "mod" }
-            string $temp = $main->newTemp()
-            $entry->add($opcode, $temp, [$parser->lastLeft, $parser->lastRight])
+            ($operation->operator == "-") ? { $opcode = "sub" }
+            ($operation->operator == "*") ? { $opcode = "mul" }
+            ($operation->operator == "/") ? { $opcode = "div" }
+            ($operation->operator == "%") ? { $opcode = "mod" }
+            $entry->add($opcode, $operation->result, [$operation->left, $operation->right])
         }
-        $entry->terminate("return", [$returnValue])
+        (count($parser->operations) > 0) ? {
+            CompilerExpressionOp $lastOperation = $parser->operations[count($parser->operations) - 1]
+            $entry->terminate("return", [$lastOperation->result])
+        } : { $entry->terminate("return", [$returnValue]) }
+        $main->nextTemp = count($parser->operations)
         $program->addFunction($main)
         $program->requireRuntime("core")
         IRVerifier $verifier = new IRVerifier()

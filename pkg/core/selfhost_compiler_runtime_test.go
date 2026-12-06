@@ -43,6 +43,12 @@ public func parseParenthesesDemo(): string {
     return strval($parser->parseReturnValue())
 }
 
+public func loweredExpressionDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("return 2 + 3 * 4", "lowered")
+    return $program->dump()
+}
+
 public func binaryDemo(): string {
     BinaryWriter $writer = new BinaryWriter()
     $writer->u16(23117)
@@ -200,8 +206,12 @@ public func cfgVerifierDemo(): string {
 	if result := runtime.CallMethodEvaluated(parenthesesFn, nil, nil); result != "20" {
 		t.Fatalf("self-hosted Pratt parentheses returned %v, want 20", result)
 	}
+	loweredFn := runtime.Functions["loweredExpressionDemo"]
+	if result := runtime.CallMethodEvaluated(loweredFn, nil, nil).(string); !strings.Contains(result, "%t0 = mul 3 4") || !strings.Contains(result, "%t1 = add 2 %t0") || !strings.Contains(result, "return %t1") {
+		t.Fatalf("self-hosted lowering lost nested operation: %v", result)
+	}
 	result, ok := runtime.CallMethodEvaluated(fn, nil, nil).(string)
-	if !ok || !strings.Contains(result, "; Joss Native IR: demo") || !strings.Contains(result, "add 7 5") || !strings.Contains(result, "return 12") || !strings.Contains(result, "x86_64:6:184:195") || !strings.Contains(result, "aarch64:8:128:214") {
+	if !ok || !strings.Contains(result, "; Joss Native IR: demo") || !strings.Contains(result, "add 7 5") || !strings.Contains(result, "return %t0") || !strings.Contains(result, "x86_64:6:184:195") || !strings.Contains(result, "aarch64:8:128:214") {
 		t.Fatalf("self-hosted frontend produced unexpected IR: %v", result)
 	}
 	binaryFn := runtime.Functions["binaryDemo"]

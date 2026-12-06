@@ -20,6 +20,9 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   de suma, resta, multiplicación, división y módulo, además de paréntesis.
   Propaga el resultado al terminador del bloque y recoge declaraciones locales
   enteras simples para resolver `return $x + N` durante el bootstrap.
+- `std/compiler/frontend.joss` conserva las operaciones anidadas como una
+  secuencia SSA (`%t0`, `%t1`, ...); el terminador devuelve la última temporal
+  y los emisores x86_64/AArch64 la evalúan mediante el mismo `IRExecutor`.
 - `std/compiler/native.joss` emite una imagen x86_64 mínima directamente como bytes (`mov eax, imm32; ret`).
   También emite la forma equivalente AArch64 (`mov w0, #imm16; ret`).
   Las pruebas verifican las firmas exactas de ambas secuencias, no solo su tamaño.

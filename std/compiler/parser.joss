@@ -2,6 +2,20 @@
 // Esta fase cubre expresiones enteras, declaraciones locales simples y
 // precedencia canónica sin delegar la decisión al parser Go.
 
+public class CompilerExpressionOp {
+    public string $operator = ""
+    public string $result = ""
+    public string $left = ""
+    public string $right = ""
+
+    Init(string $operator, string $result, string $left, string $right) {
+        $this->operator = $operator
+        $this->result = $result
+        $this->left = $left
+        $this->right = $right
+    }
+}
+
 public class CompilerParser {
     public array<CompilerToken> $tokens = []
     public int $cursor = 0
@@ -11,7 +25,10 @@ public class CompilerParser {
     public string $lastOperator = ""
     public array<string> $localNames = []
     public array<int> $localValues = []
+    public array<CompilerExpressionOp> $operations = []
     private int $expressionCursor = 0
+    private int $nextOperation = 0
+    private string $lastOperand = ""
 
     Init(array<CompilerToken> $tokens) {
         $this->tokens = $tokens
@@ -20,6 +37,9 @@ public class CompilerParser {
     public func parseReturnValue(): int {
         $this->error = ""
         $this->lastOperator = ""
+        $this->operations = []
+        $this->nextOperation = 0
+        $this->lastOperand = ""
         $this->collectIntegerDeclarations()
         int $index = 0
         while ($index < count($this->tokens)) {
@@ -46,11 +66,17 @@ public class CompilerParser {
             int $precedence = $this->precedence($operator->lexeme)
             ($precedence < $minimumPrecedence) ? { break }
             $this->expressionCursor = $this->expressionCursor + 1
+            string $leftOperand = $this->lastOperand
             int $right = $this->parseExpression($precedence + 1)
             ($this->error != "") ? { return 0 }
             $this->lastLeft = $left
             $this->lastRight = $right
             $this->lastOperator = $operator->lexeme
+            string $resultOperand = "%t" . strval($this->nextOperation)
+            CompilerExpressionOp $operation = new CompilerExpressionOp($operator->lexeme, $resultOperand, $leftOperand, $this->lastOperand)
+            $this->operations = array_push($this->operations, $operation)
+            $this->nextOperation = $this->nextOperation + 1
+            $this->lastOperand = $resultOperand
             ($operator->lexeme == "+") ? { $left = $left + $right }
             ($operator->lexeme == "-") ? { $left = $left - $right }
             ($operator->lexeme == "*") ? { $left = $left * $right }
@@ -72,6 +98,7 @@ public class CompilerParser {
         CompilerToken $token = $this->tokens[$this->expressionCursor]
         ($token->kind == "number") ? {
             $this->expressionCursor = $this->expressionCursor + 1
+                $this->lastOperand = $token->lexeme
             return intval($token->lexeme)
         }
         ($token->lexeme == "$") ? {
@@ -85,6 +112,7 @@ public class CompilerParser {
                 $this->error = "variable no definida: $" . $name
                 return 0
             }
+            $this->lastOperand = strval($this->lookupLocal($name))
             return $this->lookupLocal($name)
         }
         ($token->lexeme == "(") ? {
@@ -135,4 +163,5 @@ public class CompilerParser {
     private func hasLocal(string $name): bool {
         return in_array($name, $this->localNames)
     }
+
 }
