@@ -3,6 +3,7 @@ package ir_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/parser"
@@ -22,7 +23,13 @@ func TestSelfHostedParserModuleParses(t *testing.T) {
 	if len(p.Errors()) > 0 {
 		t.Fatalf("self-hosted parser parser errors: %v", p.Errors())
 	}
-	if len(program.Statements) != 1 {
-		t.Fatalf("expected one parser class, got %d statements", len(program.Statements))
+	if len(program.Statements) != 2 {
+		t.Fatalf("expected parser and expression-op classes, got %d statements", len(program.Statements))
+	}
+	text := string(source)
+	for _, name := range []string{"CompilerExpressionOp", "CompilerParser"} {
+		if !strings.Contains(text, "class "+name) {
+			t.Fatalf("self-hosted parser is missing class %s", name)
+		}
 	}
 }
