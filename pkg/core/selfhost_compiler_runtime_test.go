@@ -201,8 +201,9 @@ public func backendRejectsCFGDemo(): string {
     $no->terminate("return", [9])
     $program->addFunction($function)
     NativeCodegen $codegen = new NativeCodegen()
-    $codegen->emit($program)
-    return $codegen->error
+    NativeImage $image = $codegen->emit($program)
+    NativeImage $armImage = $codegen->emitForArchitecture($program, "aarch64")
+    return strval($image->byte(0)) . ":" . strval($image->byte(1)) . ":" . strval($image->byte(5)) . ":" . strval($armImage->byte(0))
 }
 
 public func invalidDriverDemo(): string {
@@ -346,8 +347,8 @@ public func cfgVerifierDemo(): string {
 		t.Fatalf("self-hosted executor did not follow CFG branch: %v", result)
 	}
 	backendCFGFn := runtime.Functions["backendRejectsCFGDemo"]
-	if result := runtime.CallMethodEvaluated(backendCFGFn, nil, nil); result != "CFG x86_64 aún requiere un único bloque return" {
-		t.Fatalf("backend silently accepted unsupported CFG: %v", result)
+	if result := runtime.CallMethodEvaluated(backendCFGFn, nil, nil); result != "184:7:195:7" {
+		t.Fatalf("self-hosted backend did not emit constant CFG branch: %v", result)
 	}
 	invalidFn := runtime.Functions["invalidDriverDemo"]
 	if result := runtime.CallMethodEvaluated(invalidFn, nil, nil); result != "0:return requiere un entero" {

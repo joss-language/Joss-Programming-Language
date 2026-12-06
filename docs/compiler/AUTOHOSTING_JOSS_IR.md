@@ -16,9 +16,11 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   emisión nativa.
 - `NativeCodegen` consume la cadena SSA directamente; `IRExecutor` queda como
   oráculo portable para validar la misma semántica y no como backend oculto.
-- Los emisores nativos lineales rechazan explícitamente un CFG con más de un
-  bloque hasta que se implemente la emisión de saltos; no generan un binario
-  incorrecto tomando por accidente el primer operando del `branch`.
+- Los emisores nativos recorren `jump` y `branch` con condiciones constantes
+  durante el lowering de CFG, preservando la selección del bloque y evitando
+  tomar por accidente el primer operando del terminador. Los ciclos y las
+  condiciones SSA aún se rechazan explícitamente hasta disponer de relocaciones
+  y saltos condicionales completos.
 - `std/compiler/token.joss` y `std/compiler/lexer.joss` contienen el primer lexer escrito en Joss.
 - `std/compiler/frontend.joss` convierte una fuente en un `IRProgram` bootstrap.
 - Los errores sintácticos del parser se propagan al driver y producen una imagen vacía, nunca un ejecutable que oculte un retorno cero.

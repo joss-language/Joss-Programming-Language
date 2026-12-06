@@ -50,16 +50,8 @@ public class NativeCodegen {
             foreach ($program->functions as $function) {
                 ($function->name == "main") ? { $main = $function }
             }
-            (!$this->supportsLinearFunction($main)) ? {
-                $this->error = "CFG AArch64 aún requiere un único bloque return"
-                return new NativeImage("aarch64", [])
-            }
-            (count($main->blocks) == 0 || count($main->blocks[0]->terminatorOperands) != 1) ? {
-                $this->error = "main requiere un retorno escalar"
-                return new NativeImage("aarch64", [])
-            }
             BinaryWriter $writer = new BinaryWriter()
-            (!$this->emitAArch64Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? {
+            (!$this->emitAArch64Flow($main, $main->blocks[0]->label, $writer, [])) ? {
                 return new NativeImage("aarch64", [])
             }
             $writer->u32(3596551104)
@@ -87,17 +79,13 @@ public class NativeCodegen {
         foreach ($program->functions as $function) {
             ($function->name == "main") ? { $main = $function }
         }
-        (!$this->supportsLinearFunction($main)) ? {
-            $this->error = "CFG PE x86_64 aún requiere un único bloque return"
-            return []
-        }
         BinaryWriter $writer = new BinaryWriter()
         ($this->isAArch64($normalizedArchitecture)) ? {
-            (!$this->emitAArch64Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
+            (!$this->emitAArch64Flow($main, $main->blocks[0]->label, $writer, [])) ? { return [] }
         } : {
-            (!$this->emitX86Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
+            (!$this->emitX86Flow($main, $main->blocks[0]->label, $writer, [])) ? { return [] }
         }
-        ($architecture == "arm64" || $architecture == "aarch64") ? {
+        ($this->isAArch64($normalizedArchitecture)) ? {
             return $container->emit($writer->bytes, $normalizedArchitecture)
         }
         return $container->emitExit($writer->bytes)
@@ -127,18 +115,14 @@ public class NativeCodegen {
         foreach ($program->functions as $function) {
             ($function->name == "main") ? { $main = $function }
         }
-        (!$this->supportsLinearFunction($main)) ? {
-            $this->error = "CFG ELF aún requiere un único bloque return"
-            return []
-        }
         BinaryWriter $writer = new BinaryWriter()
         ($this->isAArch64($normalizedArchitecture)) ? {
-            (!$this->emitAArch64Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
+            (!$this->emitAArch64Flow($main, $main->blocks[0]->label, $writer, [])) ? { return [] }
             $writer->u32(3531606952)->u32(3556769793)
             return $writer->bytes
         }
         // _start: materializa el resultado en eax, lo mueve a edi y ejecuta exit.
-        (!$this->emitX86Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
+        (!$this->emitX86Flow($main, $main->blocks[0]->label, $writer, [])) ? { return [] }
         $writer->u8(137)->u8(199)->u8(184)->u32(60)->u8(15)->u8(5)
         return $writer->bytes
     }
@@ -157,18 +141,14 @@ public class NativeCodegen {
         foreach ($program->functions as $function) {
             ($function->name == "main") ? { $main = $function }
         }
-        (!$this->supportsLinearFunction($main)) ? {
-            $this->error = "CFG Mach-O aún requiere un único bloque return"
-            return []
-        }
         BinaryWriter $writer = new BinaryWriter()
         ($this->isAArch64($normalizedArchitecture)) ? {
-            (!$this->emitAArch64Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
+            (!$this->emitAArch64Flow($main, $main->blocks[0]->label, $writer, [])) ? { return [] }
             $writer->u32(3531604016)->u32(3556769793)
             return $writer->bytes
         }
         // macOS x86_64: materializa el resultado y ejecuta exit (0x2000001).
-        (!$this->emitX86Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
+        (!$this->emitX86Flow($main, $main->blocks[0]->label, $writer, [])) ? { return [] }
         $writer->u8(137)->u8(199)->u8(184)->u32(33554433)->u8(15)->u8(5)
         return $writer->bytes
     }
@@ -178,21 +158,9 @@ public class NativeCodegen {
             $this->error = "main sin bloque de entrada"
             return new NativeImage("x86_64", [])
         }
-        (!$this->supportsLinearFunction($function)) ? {
-            $this->error = "CFG x86_64 aún requiere un único bloque return"
-            return new NativeImage("x86_64", [])
-        }
         IRBlock $entry = $function->blocks[0]
-        ($entry->terminator == "") ? {
-            $this->error = "main sin terminador"
-            return new NativeImage("x86_64", [])
-        }
-        (count($entry->terminatorOperands) != 1) ? {
-            $this->error = "main requiere un retorno escalar"
-            return new NativeImage("x86_64", [])
-        }
         BinaryWriter $writer = new BinaryWriter()
-        (!$this->emitX86Operand($function, strval($entry->terminatorOperands[0]), $writer)) ? {
+        (!$this->emitX86Flow($function, $entry->label, $writer, [])) ? {
             return new NativeImage("x86_64", [])
         }
         $writer->u8(195)
@@ -215,18 +183,72 @@ public class NativeCodegen {
         return true
     }
 
-    private func supportsLinearFunction(IRFunction $function): bool {
-        ($function == null || count($function->blocks) != 1) ? { return false }
-        string $opcode = explode(" ", trim($function->blocks[0]->terminator))[0]
-        return $opcode == "return" && count($function->blocks[0]->terminatorOperands) == 1
-    }
-
     private func isAArch64(string $architecture): bool {
         return $architecture == "arm64" || $architecture == "aarch64" || $architecture == "windows-arm64" || $architecture == "linux-arm64" || $architecture == "darwin-arm64"
     }
 
     private func isX86(string $architecture): bool {
         return $architecture == "amd64" || $architecture == "x86_64" || $architecture == "x64" || $architecture == "windows-amd64" || $architecture == "linux-amd64" || $architecture == "darwin-amd64"
+    }
+
+    private func emitX86Flow(IRFunction $function, string $label, BinaryWriter $writer, array<string> $visited): bool {
+        ($function == null) ? { $this->error = "función nativa ausente"; return false }
+        (in_array($label, $visited)) ? { $this->error = "CFG x86_64 contiene un ciclo no acotado"; return false }
+        $visited = array_push($visited, $label)
+        int $blockIndex = -1
+        int $candidateIndex = 0
+        foreach ($function->blocks as $candidate) {
+            ($candidate->label == $label) ? { $blockIndex = $candidateIndex }
+            $candidateIndex = $candidateIndex + 1
+        }
+        ($blockIndex < 0) ? { $this->error = "bloque nativo no encontrado: " . $label; return false }
+        IRBlock $block = $function->blocks[$blockIndex]
+        string $opcode = explode(" ", trim($block->terminator))[0]
+        ($opcode == "return") ? {
+            (count($block->terminatorOperands) != 1) ? { $this->error = "return x86_64 requiere un valor"; return false }
+            return $this->emitX86Operand($function, strval($block->terminatorOperands[0]), $writer)
+        }
+        ($opcode == "jump") ? {
+            (count($block->terminatorOperands) != 1) ? { $this->error = "jump x86_64 inválido"; return false }
+            return $this->emitX86Flow($function, strval($block->terminatorOperands[0]), $writer, $visited)
+        }
+        ($opcode == "branch") ? {
+            (count($block->terminatorOperands) != 3 || str_starts_with(strval($block->terminatorOperands[0]), "%")) ? { $this->error = "branch x86_64 requiere condición constante"; return false }
+            string $target = (intval($block->terminatorOperands[0]) != 0) ? strval($block->terminatorOperands[1]) : strval($block->terminatorOperands[2])
+            return $this->emitX86Flow($function, $target, $writer, $visited)
+        }
+        $this->error = "terminador x86_64 no soportado: " . $block->terminator
+        return false
+    }
+
+    private func emitAArch64Flow(IRFunction $function, string $label, BinaryWriter $writer, array<string> $visited): bool {
+        ($function == null) ? { $this->error = "función nativa ausente"; return false }
+        (in_array($label, $visited)) ? { $this->error = "CFG AArch64 contiene un ciclo no acotado"; return false }
+        $visited = array_push($visited, $label)
+        int $blockIndex = -1
+        int $candidateIndex = 0
+        foreach ($function->blocks as $candidate) {
+            ($candidate->label == $label) ? { $blockIndex = $candidateIndex }
+            $candidateIndex = $candidateIndex + 1
+        }
+        ($blockIndex < 0) ? { $this->error = "bloque nativo no encontrado: " . $label; return false }
+        IRBlock $block = $function->blocks[$blockIndex]
+        string $opcode = explode(" ", trim($block->terminator))[0]
+        ($opcode == "return") ? {
+            (count($block->terminatorOperands) != 1) ? { $this->error = "return AArch64 requiere un valor"; return false }
+            return $this->emitAArch64Operand($function, strval($block->terminatorOperands[0]), $writer)
+        }
+        ($opcode == "jump") ? {
+            (count($block->terminatorOperands) != 1) ? { $this->error = "jump AArch64 inválido"; return false }
+            return $this->emitAArch64Flow($function, strval($block->terminatorOperands[0]), $writer, $visited)
+        }
+        ($opcode == "branch") ? {
+            (count($block->terminatorOperands) != 3 || str_starts_with(strval($block->terminatorOperands[0]), "%")) ? { $this->error = "branch AArch64 requiere condición constante"; return false }
+            string $target = (intval($block->terminatorOperands[0]) != 0) ? strval($block->terminatorOperands[1]) : strval($block->terminatorOperands[2])
+            return $this->emitAArch64Flow($function, $target, $writer, $visited)
+        }
+        $this->error = "terminador AArch64 no soportado: " . $block->terminator
+        return false
     }
 
     private func emitX86Instruction(IRFunction $function, IRInstruction $instruction, BinaryWriter $writer): bool {
