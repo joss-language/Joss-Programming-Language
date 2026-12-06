@@ -49,6 +49,10 @@ public class NativeCodegen {
             foreach ($program->functions as $function) {
                 ($function->name == "main") ? { $main = $function }
             }
+            (!$this->supportsLinearFunction($main)) ? {
+                $this->error = "CFG AArch64 aún requiere un único bloque return"
+                return new NativeImage("aarch64", [])
+            }
             (count($main->blocks) == 0 || count($main->blocks[0]->terminatorOperands) != 1) ? {
                 $this->error = "main requiere un retorno escalar"
                 return new NativeImage("aarch64", [])
@@ -72,6 +76,10 @@ public class NativeCodegen {
         IRFunction $main = $program->functions[0]
         foreach ($program->functions as $function) {
             ($function->name == "main") ? { $main = $function }
+        }
+        (!$this->supportsLinearFunction($main)) ? {
+            $this->error = "CFG PE x86_64 aún requiere un único bloque return"
+            return []
         }
         BinaryWriter $writer = new BinaryWriter()
         (!$this->emitX86Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
@@ -97,6 +105,10 @@ public class NativeCodegen {
         foreach ($program->functions as $function) {
             ($function->name == "main") ? { $main = $function }
         }
+        (!$this->supportsLinearFunction($main)) ? {
+            $this->error = "CFG ELF aún requiere un único bloque return"
+            return []
+        }
         BinaryWriter $writer = new BinaryWriter()
         ($architecture == "arm64" || $architecture == "aarch64") ? {
             (!$this->emitAArch64Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
@@ -118,6 +130,10 @@ public class NativeCodegen {
         foreach ($program->functions as $function) {
             ($function->name == "main") ? { $main = $function }
         }
+        (!$this->supportsLinearFunction($main)) ? {
+            $this->error = "CFG Mach-O aún requiere un único bloque return"
+            return []
+        }
         BinaryWriter $writer = new BinaryWriter()
         ($architecture == "arm64" || $architecture == "aarch64") ? {
             (!$this->emitAArch64Operand($main, strval($main->blocks[0]->terminatorOperands[0]), $writer)) ? { return [] }
@@ -133,6 +149,10 @@ public class NativeCodegen {
     public func emitMain(IRFunction $function): NativeImage {
         ($function == null || count($function->blocks) == 0) ? {
             $this->error = "main sin bloque de entrada"
+            return new NativeImage("x86_64", [])
+        }
+        (!$this->supportsLinearFunction($function)) ? {
+            $this->error = "CFG x86_64 aún requiere un único bloque return"
             return new NativeImage("x86_64", [])
         }
         IRBlock $entry = $function->blocks[0]
@@ -166,6 +186,10 @@ public class NativeCodegen {
         }
         $writer->u8(184)->u32(intval($operand))
         return true
+    }
+
+    private func supportsLinearFunction(IRFunction $function): bool {
+        return $function != null && count($function->blocks) == 1 && str_starts_with(trim($function->blocks[0]->terminator), "return")
     }
 
     private func emitX86Instruction(IRFunction $function, IRInstruction $instruction, BinaryWriter $writer): bool {

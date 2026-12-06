@@ -150,6 +150,35 @@ public func executorTempDemo(): string {
     return strval($image->byte(0)) . ":" . strval($image->byte(1)) . ":" . strval($image->byte(5))
 }
 
+public func executorBranchDemo(): string {
+    IRProgram $program = new IRProgram("branch_demo")
+    IRFunction $function = new IRFunction("main", "int")
+    IRBlock $entry = $function->blocks[0]
+    IRBlock $yes = $function->newBlock("yes")
+    IRBlock $no = $function->newBlock("no")
+    $entry->terminate("branch", [1, $yes->label, $no->label])
+    $yes->terminate("return", [7])
+    $no->terminate("return", [9])
+    $program->addFunction($function)
+    IRExecutor $executor = new IRExecutor()
+    return strval($executor->execute($program))
+}
+
+public func backendRejectsCFGDemo(): string {
+    IRProgram $program = new IRProgram("branch_backend")
+    IRFunction $function = new IRFunction("main", "int")
+    IRBlock $entry = $function->blocks[0]
+    IRBlock $yes = $function->newBlock("yes")
+    IRBlock $no = $function->newBlock("no")
+    $entry->terminate("branch", [1, $yes->label, $no->label])
+    $yes->terminate("return", [7])
+    $no->terminate("return", [9])
+    $program->addFunction($function)
+    NativeCodegen $codegen = new NativeCodegen()
+    $codegen->emit($program)
+    return $codegen->error
+}
+
 public func invalidDriverDemo(): string {
     SelfHostedCompiler $compiler = new SelfHostedCompiler()
     array<int> $image = $compiler->compile("return", "elf", "amd64")
@@ -273,6 +302,14 @@ public func cfgVerifierDemo(): string {
 	executorTempFn := runtime.Functions["executorTempDemo"]
 	if result := runtime.CallMethodEvaluated(executorTempFn, nil, nil); result != "184:7:80" {
 		t.Fatalf("native codegen did not consume IR temporary: %v", result)
+	}
+	branchFn := runtime.Functions["executorBranchDemo"]
+	if result := runtime.CallMethodEvaluated(branchFn, nil, nil); result != "7" {
+		t.Fatalf("self-hosted executor did not follow CFG branch: %v", result)
+	}
+	backendCFGFn := runtime.Functions["backendRejectsCFGDemo"]
+	if result := runtime.CallMethodEvaluated(backendCFGFn, nil, nil); result != "CFG x86_64 aún requiere un único bloque return" {
+		t.Fatalf("backend silently accepted unsupported CFG: %v", result)
 	}
 	invalidFn := runtime.Functions["invalidDriverDemo"]
 	if result := runtime.CallMethodEvaluated(invalidFn, nil, nil); result != "0:return requiere un entero" {

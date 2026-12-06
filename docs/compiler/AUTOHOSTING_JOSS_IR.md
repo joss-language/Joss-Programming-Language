@@ -11,8 +11,14 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   y ahora comprueba el CFG completo: etiquetas únicas, destinos de `jump`/`branch`,
   alcanzabilidad y dominancia de cada temporal SSA antes de su uso. Una definición
   que solo existe en una rama no puede consumirse después de un merge.
-- `std/compiler/executor.joss` ejecuta el subconjunto aritmético del IR como oráculo semántico portable, separado de la emisión nativa.
-- `NativeCodegen` usa ese ejecutor para resolver retornos SSA básicos; no vuelve a interpretar el terminador ni duplica la semántica aritmética.
+- `std/compiler/executor.joss` ejecuta el subconjunto aritmético y recorre
+  `return`, `jump` y `branch` como oráculo semántico portable, separado de la
+  emisión nativa.
+- `NativeCodegen` consume la cadena SSA directamente; `IRExecutor` queda como
+  oráculo portable para validar la misma semántica y no como backend oculto.
+- Los emisores nativos lineales rechazan explícitamente un CFG con más de un
+  bloque hasta que se implemente la emisión de saltos; no generan un binario
+  incorrecto tomando por accidente el primer operando del `branch`.
 - `std/compiler/token.joss` y `std/compiler/lexer.joss` contienen el primer lexer escrito en Joss.
 - `std/compiler/frontend.joss` convierte una fuente en un `IRProgram` bootstrap.
 - Los errores sintácticos del parser se propagan al driver y producen una imagen vacía, nunca un ejecutable que oculte un retorno cero.

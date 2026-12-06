@@ -26,26 +26,58 @@ public class IRExecutor {
             $this->error = "función sin bloques"
             return 0
         }
-        IRBlock $block = $function->blocks[0]
-        foreach ($block->instructions as $instruction) {
-            int $left = $this->resolve($instruction->operands[0])
-            int $right = 0
-            ($instruction->opcode != "nop") ? { $right = $this->resolve($instruction->operands[1]) }
-            int $value = 0
-            ($instruction->opcode == "add") ? { $value = $left + $right }
-            ($instruction->opcode == "sub") ? { $value = $left - $right }
-            ($instruction->opcode == "mul") ? { $value = $left * $right }
-            ($instruction->opcode == "div" && $right != 0) ? { $value = intval($left / $right) }
-            ($instruction->opcode == "mod" && $right != 0) ? { $value = $left % $right }
-            ($instruction->opcode == "div" && $right == 0) ? { $this->error = "división por cero" }
-            ($instruction->opcode == "mod" && $right == 0) ? { $this->error = "módulo por cero" }
-            $this->bind($instruction->result, $value)
-        }
-        (count($block->terminatorOperands) == 0) ? {
-            $this->error = "return sin valor"
+        string $label = $function->blocks[0]->label
+        int $steps = 0
+        while ($steps < count($function->blocks) * 1024) {
+            int $blockIndex = $this->findBlockIndex($function, $label)
+            ($blockIndex < 0) ? {
+                $this->error = "bloque no encontrado: " . $label
+                return 0
+            }
+            IRBlock $block = $function->blocks[$blockIndex]
+            foreach ($block->instructions as $instruction) {
+                ($instruction->opcode == "nop") ? { continue }
+                (count($instruction->operands) != 2) ? {
+                    $this->error = "aridad inválida: " . $instruction->opcode
+                    return 0
+                }
+                int $left = $this->resolve($instruction->operands[0])
+                int $right = $this->resolve($instruction->operands[1])
+                int $value = 0
+                ($instruction->opcode == "add") ? { $value = $left + $right }
+                ($instruction->opcode == "sub") ? { $value = $left - $right }
+                ($instruction->opcode == "mul") ? { $value = $left * $right }
+                ($instruction->opcode == "div" && $right != 0) ? { $value = intval($left / $right) }
+                ($instruction->opcode == "mod" && $right != 0) ? { $value = $left % $right }
+                ($instruction->opcode == "div" && $right == 0) ? { $this->error = "división por cero" }
+                ($instruction->opcode == "mod" && $right == 0) ? { $this->error = "módulo por cero" }
+                ($this->error != "") ? { return 0 }
+                $this->bind($instruction->result, $value)
+            }
+            string $opcode = explode(" ", trim($block->terminator))[0]
+            ($opcode == "return") ? {
+                (count($block->terminatorOperands) == 0) ? {
+                    $this->error = "return sin valor"
+                    return 0
+                }
+                return $this->resolve($block->terminatorOperands[0])
+            }
+            ($opcode == "jump" && count($block->terminatorOperands) == 1) ? {
+                $label = strval($block->terminatorOperands[0])
+                $steps = $steps + 1
+                continue
+            }
+            ($opcode == "branch" && count($block->terminatorOperands) == 3) ? {
+                int $condition = $this->resolve($block->terminatorOperands[0])
+                $label = ($condition != 0) ? strval($block->terminatorOperands[1]) : strval($block->terminatorOperands[2])
+                $steps = $steps + 1
+                continue
+            }
+            $this->error = "terminador inválido: " . $block->terminator
             return 0
         }
-        return $this->resolve($block->terminatorOperands[0])
+        $this->error = "flujo excede el límite de ejecución"
+        return 0
     }
 
     private func resolve(mixed $operand): int {
@@ -64,5 +96,14 @@ public class IRExecutor {
     private func bind(string $name, int $value): void {
         $this->names = array_push($this->names, $name)
         $this->values = array_push($this->values, $value)
+    }
+
+    private func findBlockIndex(IRFunction $function, string $label): int {
+        int $index = 0
+        foreach ($function->blocks as $block) {
+            ($block->label == $label) ? { return $index }
+            $index = $index + 1
+        }
+        return -1
     }
 }
