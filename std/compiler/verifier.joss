@@ -1,5 +1,5 @@
-// Verificador estructural mínimo para el IR autoalojado.
-// Las reglas de tipos y dominancia se añadirán sobre esta frontera estable.
+// Verificador estructural y de tipos enteros para el IR autoalojado.
+// La dominancia SSA y el contrato de valores se validan antes del backend.
 
 public class IRVerifier {
     public string $error = ""
@@ -103,6 +103,13 @@ public class IRVerifier {
             $this->error = "aridad inválida para: " . $instruction->opcode
             return false
         }
+        foreach ($instruction->operands as $operand) {
+            string $value = strval($operand)
+            (!$this->isTemporary($value) && !is_numeric($value)) ? {
+                $this->error = "operando entero requerido: " . $instruction->opcode
+                return false
+            }
+        }
         ($this->isTemporary($instruction->result)) ? {
             $this->definedTemps = array_push($this->definedTemps, $instruction->result)
             $this->definedTempBlocks = array_push($this->definedTempBlocks, blockLabel . "|" . $instruction->result)
@@ -125,6 +132,11 @@ public class IRVerifier {
                 $this->error = "destino inválido en branch: " . $block->label
                 return false
             }
+            string $condition = strval($block->terminatorOperands[0])
+            (!$this->isTemporary($condition) && !is_numeric($condition)) ? {
+                $this->error = "condición entera requerida en branch: " . $block->label
+                return false
+            }
         }
         ($opcode == "return" && $returnType != "void" && $count != 1) ? {
             $this->error = "retorno escalar requerido: " . $block->label
@@ -133,6 +145,13 @@ public class IRVerifier {
         ($opcode == "return" && $returnType == "void" && $count > 0) ? {
             $this->error = "void no puede retornar valor: " . $block->label
             return false
+        }
+        ($opcode == "return" && $count == 1) ? {
+            string $value = strval($block->terminatorOperands[0])
+            (!$this->isTemporary($value) && !is_numeric($value)) ? {
+                $this->error = "retorno entero requerido: " . $block->label
+                return false
+            }
         }
         ($opcode == "return" && $count > 1) ? {
             $this->error = "return con demasiados operandos: " . $block->label

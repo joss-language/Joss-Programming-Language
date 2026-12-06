@@ -9,7 +9,7 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
 - `std/compiler/ir.joss` define `IRInstruction`, `IRBlock`, `IRFunction` e `IRProgram`.
 - `std/compiler/verifier.joss` valida que el programa tenga funciones, bloques y terminadores,
   y ahora comprueba el CFG completo: etiquetas únicas, destinos de `jump`/`branch`,
-  alcanzabilidad y dominancia de cada temporal SSA antes de su uso. Una definición
+  alcanzabilidad, valores enteros y dominancia de cada temporal SSA antes de su uso. Una definición
   que solo existe en una rama no puede consumirse después de un merge.
 - `std/compiler/executor.joss` ejecuta el subconjunto aritmético y recorre
   `return`, `jump` y `branch` como oráculo semántico portable, separado de la
@@ -59,8 +59,8 @@ Estos módulos se cargan desde el `embed` canónico de `std/std.go` y se ejecuta
 1. Completar el lexer en Joss usando las definiciones canónicas de `pkg/parser/token.go`.
 2. Añadir parser Pratt y lowering de declaraciones y expresiones a `IRInstruction`; la primera operación binaria ya se materializa en el bloque de entrada.
 3. Extender el verificador con tipos, CFG y dominancia. La validación estructural
-   de CFG y dominancia SSA ya está implementada en Joss; queda incorporar tipos
-   explícitos por instrucción y layouts de valores.
+   de CFG, valores enteros y dominancia SSA ya está implementada en Joss; los
+   layouts de valores compuestos quedan fuera de este bootstrap.
 4. Completar emisores de bytes para x86_64 y AArch64 y sus contenedores ELF, PE y Mach-O.
 5. Usar el compilador actual solo como bootstrap hasta que `stage1` compile de nuevo su propio código.
 

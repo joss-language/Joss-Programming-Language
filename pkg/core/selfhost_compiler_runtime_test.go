@@ -169,6 +169,17 @@ public func verifierTerminatorContractDemo(): string {
     return $verifier->verify($program) ? "bad" : $verifier->error
 }
 
+public func typedVerifierDemo(): string {
+    IRProgram $program = new IRProgram("typed_invalid")
+    IRFunction $function = new IRFunction("broken", "int")
+    IRBlock $block = $function->blocks[0]
+    $block->add("add", "%t0", ["oops", 1])
+    $block->terminate("return", [0])
+    $program->addFunction($function)
+    IRVerifier $verifier = new IRVerifier()
+    return $verifier->verify($program) ? "bad" : $verifier->error
+}
+
 public func executorDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
     IRProgram $program = $frontend->compile("return 7 + 5", "executor_demo")
@@ -370,6 +381,10 @@ public func cfgVerifierDemo(): string {
 	terminatorFn := runtime.Functions["verifierTerminatorContractDemo"]
 	if result := runtime.CallMethodEvaluated(terminatorFn, nil, nil); result != "terminador desconocido en: entry" {
 		t.Fatalf("self-hosted IR verifier accepted malformed terminator: %v", result)
+	}
+	typedVerifierFn := runtime.Functions["typedVerifierDemo"]
+	if result := runtime.CallMethodEvaluated(typedVerifierFn, nil, nil); result != "operando entero requerido: add" {
+		t.Fatalf("self-hosted IR verifier accepted non-integer operand: %v", result)
 	}
 	executorFn := runtime.Functions["executorDemo"]
 	if result := runtime.CallMethodEvaluated(executorFn, nil, nil); result != "12" {
