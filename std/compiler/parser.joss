@@ -232,6 +232,12 @@ public class CompilerParser {
             $this->lastOperand = "-" . $this->lastOperand
             return 0 - $value
         }
+        ($token->lexeme == "+") ? {
+            $this->expressionCursor = $this->expressionCursor + 1
+            int $value = $this->parsePrimary()
+            ($this->error != "") ? { return 0 }
+            return $value
+        }
         ($token->lexeme == "!") ? {
             $this->expressionCursor = $this->expressionCursor + 1
             int $value = $this->parsePrimary()

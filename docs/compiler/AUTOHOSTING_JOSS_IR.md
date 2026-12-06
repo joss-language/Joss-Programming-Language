@@ -60,6 +60,8 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   semántica de control.
   Los literales `float`/`decimal` se rechazan explícitamente en este frontend
   escalar; no se truncan silenciosamente mientras falta su lowering nativo.
+  El prefijo unario `+` conserva el valor entero y completa el conjunto de
+  operadores prefijos junto con `-`, `!` y `~`.
 - `std/compiler/frontend.joss` conserva las operaciones anidadas como una
   secuencia SSA (`%t0`, `%t1`, ...); el terminador devuelve la última temporal
   y los emisores x86_64/AArch64 la evalúan mediante el mismo `IRExecutor`.

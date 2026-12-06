@@ -154,6 +154,16 @@ public func decimalSafetyDemo(): string {
     return $parser->error
 }
 
+public func unaryPlusDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("return +7", "unary_plus")
+    IRExecutor $executor = new IRExecutor()
+    NativeCodegen $codegen = new NativeCodegen()
+    NativeImage $x86 = $codegen->emit($program)
+    NativeImage $arm = $codegen->emitForArchitecture($program, "aarch64")
+    return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size())
+}
+
 public func shiftDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
     IRProgram $program = $frontend->compile("return 3 << 2", "shift")
@@ -542,6 +552,10 @@ public func cfgVerifierDemo(): string {
 	decimalSafetyFn := runtime.Functions["decimalSafetyDemo"]
 	if result := runtime.CallMethodEvaluated(decimalSafetyFn, nil, nil); result != "literal decimal no soportado por el frontend escalar" {
 		t.Fatalf("self-hosted parser silently truncated decimal literal: %v", result)
+	}
+	unaryPlusFn := runtime.Functions["unaryPlusDemo"]
+	if result := runtime.CallMethodEvaluated(unaryPlusFn, nil, nil); result != "7:6:8" {
+		t.Fatalf("self-hosted unary plus did not execute natively: %v", result)
 	}
 	shiftFn := runtime.Functions["shiftDemo"]
 	if result := runtime.CallMethodEvaluated(shiftFn, nil, nil); result != "12:17:28:shl" {
