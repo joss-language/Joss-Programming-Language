@@ -61,6 +61,12 @@ public func parseBooleanDemo(): string {
     return strval($parser->parseReturnValue()) . ":" . $parser->lastOperandText()
 }
 
+public func parseBooleanLocalDemo(): string {
+    CompilerLexer $lexer = new CompilerLexer("bool $flag = true; return $flag")
+    CompilerParser $parser = new CompilerParser($lexer->tokenize())
+    return strval($parser->parseReturnValue()) . ":" . $parser->lastOperandText()
+}
+
 public func loweredExpressionDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
     IRProgram $program = $frontend->compile("return 2 + 3 * 4", "lowered")
@@ -339,6 +345,10 @@ public func cfgVerifierDemo(): string {
 	booleanFn := runtime.Functions["parseBooleanDemo"]
 	if result := runtime.CallMethodEvaluated(booleanFn, nil, nil); result != "1:1" {
 		t.Fatalf("self-hosted parser rejected boolean literal: %v", result)
+	}
+	booleanLocalFn := runtime.Functions["parseBooleanLocalDemo"]
+	if result := runtime.CallMethodEvaluated(booleanLocalFn, nil, nil); result != "1:1" {
+		t.Fatalf("self-hosted parser rejected boolean local: %v", result)
 	}
 	loweredFn := runtime.Functions["loweredExpressionDemo"]
 	if result := runtime.CallMethodEvaluated(loweredFn, nil, nil).(string); !strings.Contains(result, "%t0 = mul 3 4") || !strings.Contains(result, "%t1 = add 2 %t0") || !strings.Contains(result, "return %t1") {

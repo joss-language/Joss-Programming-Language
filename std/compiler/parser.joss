@@ -40,7 +40,7 @@ public class CompilerParser {
         $this->operations = []
         $this->nextOperation = 0
         $this->lastOperand = ""
-        $this->collectIntegerDeclarations()
+        $this->collectScalarDeclarations()
         int $index = 0
         while ($index < count($this->tokens)) {
             CompilerToken $token = $this->tokens[$index]
@@ -152,7 +152,7 @@ public class CompilerParser {
         return -1
     }
 
-    private func collectIntegerDeclarations(): void {
+    private func collectScalarDeclarations(): void {
         int $index = 0
         while ($index + 4 < count($this->tokens)) {
             CompilerToken $type = $this->tokens[$index]
@@ -160,9 +160,13 @@ public class CompilerParser {
             CompilerToken $name = $this->tokens[$index + 2]
             CompilerToken $equals = $this->tokens[$index + 3]
             CompilerToken $value = $this->tokens[$index + 4]
-            ($type->lexeme == "int" && $dollar->lexeme == "$" && $name->kind == "identifier" && $equals->lexeme == "=" && $value->kind == "number") ? {
+            bool $isInteger = $type->lexeme == "int" && $value->kind == "number"
+            bool $isBoolean = $type->lexeme == "bool" && ($value->lexeme == "true" || $value->lexeme == "false")
+            (($isInteger || $isBoolean) && $dollar->lexeme == "$" && $name->kind == "identifier" && $equals->lexeme == "=") ? {
                 $this->localNames = array_push($this->localNames, $name->lexeme)
-                $this->localValues = array_push($this->localValues, intval($value->lexeme))
+                int $localValue = ($value->lexeme == "true") ? 1 : 0
+                ($isInteger) ? { $localValue = intval($value->lexeme) }
+                $this->localValues = array_push($this->localValues, $localValue)
             }
             $index = $index + 1
         }
