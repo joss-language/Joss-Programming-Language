@@ -7,12 +7,14 @@ public class CompilerExpressionOp {
     public string $result = ""
     public string $left = ""
     public string $right = ""
+    public string $third = ""
 
-    Init(string $operator, string $result, string $left, string $right) {
+    Init(string $operator, string $result, string $left, string $right, string $third = "") {
         $this->operator = $operator
         $this->result = $result
         $this->left = $left
         $this->right = $right
+        $this->third = $third
     }
 }
 
@@ -103,6 +105,25 @@ public class CompilerParser {
                 $this->error = "división por cero"
                 return 0
             }
+        }
+        ($minimumPrecedence <= 1 && $this->expressionCursor < count($this->tokens) && $this->tokens[$this->expressionCursor]->lexeme == "?") ? {
+            string $condition = $this->lastOperand
+            $this->expressionCursor = $this->expressionCursor + 1
+            int $whenTrue = $this->parseExpression(0)
+            string $trueOperand = $this->lastOperand
+            ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != ":") ? {
+                $this->error = "ternario sin ':'"
+                return 0
+            }
+            $this->expressionCursor = $this->expressionCursor + 1
+            int $whenFalse = $this->parseExpression(1)
+            string $falseOperand = $this->lastOperand
+            string $resultOperand = "%t" . strval($this->nextOperation)
+            CompilerExpressionOp $operation = new CompilerExpressionOp("select", $resultOperand, $condition, $trueOperand, $falseOperand)
+            $this->operations = array_push($this->operations, $operation)
+            $this->nextOperation = $this->nextOperation + 1
+            $this->lastOperand = $resultOperand
+            return ($condition != "0" && $whenTrue != 0) ? $whenTrue : (($whenFalse != 0) ? $whenFalse : 0)
         }
         return $left
     }

@@ -286,6 +286,20 @@ public class NativeCodegen {
             $writer->u8(131)->u8(240)->u8(1)
             return true
         }
+        ($instruction != null && $instruction->opcode == "select" && count($instruction->operands) == 3) ? {
+            (!$this->emitX86Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
+            $writer->u8(133)->u8(192)
+            int $conditionalJump = count($writer->bytes)
+            $writer->u8(15)->u8(132)->u32(0)
+            (!$this->emitX86Operand($function, strval($instruction->operands[1]), $writer)) ? { return false }
+            int $skipFalse = count($writer->bytes)
+            $writer->u8(233)->u32(0)
+            int $falseStart = count($writer->bytes)
+            $writer->patchU32($conditionalJump + 2, $falseStart - ($conditionalJump + 6))
+            (!$this->emitX86Operand($function, strval($instruction->operands[2]), $writer)) ? { return false }
+            $writer->patchU32($skipFalse + 1, count($writer->bytes) - ($skipFalse + 5))
+            return true
+        }
         ($instruction == null || count($instruction->operands) != 2) ? {
             $this->error = "instrucción x86 no soportada"
             return false
@@ -343,6 +357,20 @@ public class NativeCodegen {
         ($instruction != null && $instruction->opcode == "not" && count($instruction->operands) == 1) ? {
             (!$this->emitAArch64Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
             $writer->u32(1375731744)
+            return true
+        }
+        ($instruction != null && $instruction->opcode == "select" && count($instruction->operands) == 3) ? {
+            (!$this->emitAArch64Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
+            $writer->u32(1895825439)
+            int $conditionalBranch = count($writer->bytes)
+            $writer->u32(1409286144)
+            (!$this->emitAArch64Operand($function, strval($instruction->operands[1]), $writer)) ? { return false }
+            int $skipFalse = count($writer->bytes)
+            $writer->u32(335544320)
+            int $falseStart = count($writer->bytes)
+            $writer->patchU32($conditionalBranch, 1409286144 + (intval(($falseStart - $conditionalBranch) / 4) * 32))
+            (!$this->emitAArch64Operand($function, strval($instruction->operands[2]), $writer)) ? { return false }
+            $writer->patchU32($skipFalse, 335544320 + intval((count($writer->bytes) - $skipFalse) / 4))
             return true
         }
         ($instruction == null || count($instruction->operands) != 2) ? {

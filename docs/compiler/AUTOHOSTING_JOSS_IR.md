@@ -35,6 +35,8 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   operaciones SSA y se emiten en x86_64 y AArch64 como resultados booleanos.
   La negación lógica `!` se representa como una operación unaria `not` con la
   misma semántica booleana y emisión nativa en ambas arquitecturas.
+  El ternario escalar `cond ? a : b` se baja como `select` SSA de tres operandos,
+  con selección condicional emitida directamente en x86_64 y AArch64.
 - `std/compiler/frontend.joss` conserva las operaciones anidadas como una
   secuencia SSA (`%t0`, `%t1`, ...); el terminador devuelve la última temporal
   y los emisores x86_64/AArch64 la evalúan mediante el mismo `IRExecutor`.

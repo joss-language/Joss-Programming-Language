@@ -37,9 +37,11 @@ public class CompilerFrontend {
             ($operation->operator == ">") ? { $opcode = "gt" }
             ($operation->operator == ">=") ? { $opcode = "ge" }
             ($operation->operator == "not") ? { $opcode = "not" }
+            ($operation->operator == "select") ? { $opcode = "select" }
             array<mixed> $operands = []
             $operands = array_push($operands, $operation->left)
             ($operation->right != "") ? { $operands = array_push($operands, $operation->right) }
+            ($operation->third != "") ? { $operands = array_push($operands, $operation->third) }
             $entry->add($opcode, $operation->result, $operands)
         }
         (count($parser->operations) > 0) ? {

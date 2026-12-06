@@ -37,13 +37,15 @@ public class IRExecutor {
             IRBlock $block = $function->blocks[$blockIndex]
             foreach ($block->instructions as $instruction) {
                 ($instruction->opcode == "nop") ? { continue }
-                (count($instruction->operands) != 1 && count($instruction->operands) != 2) ? {
+                (count($instruction->operands) != 1 && count($instruction->operands) != 2 && count($instruction->operands) != 3) ? {
                     $this->error = "aridad inválida: " . $instruction->opcode
                     return 0
                 }
                 int $left = $this->resolve($instruction->operands[0])
                 int $right = 0
-                (count($instruction->operands) == 2) ? { $right = $this->resolve($instruction->operands[1]) }
+                (count($instruction->operands) >= 2) ? { $right = $this->resolve($instruction->operands[1]) }
+                int $third = 0
+                (count($instruction->operands) == 3) ? { $third = $this->resolve($instruction->operands[2]) }
                 int $value = 0
                 ($instruction->opcode == "add") ? { $value = $left + $right }
                 ($instruction->opcode == "sub") ? { $value = $left - $right }
@@ -57,6 +59,10 @@ public class IRExecutor {
                 ($instruction->opcode == "gt") ? { $value = ($left > $right) ? 1 : 0 }
                 ($instruction->opcode == "ge") ? { $value = ($left >= $right) ? 1 : 0 }
                 ($instruction->opcode == "not") ? { $value = ($left == 0) ? 1 : 0 }
+                ($instruction->opcode == "select") ? {
+                    ($left != 0) ? { $value = $right }
+                    ($left == 0) ? { $value = $third }
+                }
                 ($instruction->opcode == "div" && $right == 0) ? { $this->error = "división por cero" }
                 ($instruction->opcode == "mod" && $right == 0) ? { $this->error = "módulo por cero" }
                 ($this->error != "") ? { return 0 }
