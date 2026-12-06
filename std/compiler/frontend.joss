@@ -29,7 +29,8 @@ public class CompilerFrontend {
             ($operation->operator == "*") ? { $opcode = "mul" }
             ($operation->operator == "/") ? { $opcode = "div" }
             ($operation->operator == "%") ? { $opcode = "mod" }
-            $entry->add($opcode, $operation->result, [$operation->left, $operation->right])
+            array<mixed> $operands = [$operation->left, $operation->right]
+            $entry->add($opcode, $operation->result, $operands)
         }
         (count($parser->operations) > 0) ? {
             CompilerExpressionOp $lastOperation = $parser->operations[count($parser->operations) - 1]
