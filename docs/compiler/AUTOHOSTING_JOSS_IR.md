@@ -37,6 +37,8 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   misma semántica booleana y emisión nativa en ambas arquitecturas.
   El ternario escalar `cond ? a : b` se baja como `select` SSA de tres operandos,
   con selección condicional emitida directamente en x86_64 y AArch64.
+  Las declaraciones escalares pueden inicializarse con expresiones; sus temporales
+  SSA se conservan al usarse después (`int $x = 2 + 3; return $x * 4`).
 - `std/compiler/frontend.joss` conserva las operaciones anidadas como una
   secuencia SSA (`%t0`, `%t1`, ...); el terminador devuelve la última temporal
   y los emisores x86_64/AArch64 la evalúan mediante el mismo `IRExecutor`.

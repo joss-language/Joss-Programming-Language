@@ -113,6 +113,16 @@ public func ternaryFalseDemo(): string {
     return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size())
 }
 
+public func expressionInitializerDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("int $x = 2 + 3; return $x * 4", "initializer")
+    IRExecutor $executor = new IRExecutor()
+    NativeCodegen $codegen = new NativeCodegen()
+    NativeImage $x86 = $codegen->emit($program)
+    NativeImage $arm = $codegen->emitForArchitecture($program, "aarch64")
+    return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size()) . ":" . $program->functions[0]->blocks[0]->instructions[1]->operands[0]
+}
+
 public func parseNegativeLocalDemo(): string {
     CompilerLexer $lexer = new CompilerLexer("int $offset = -3; return $offset + 5")
     CompilerParser $parser = new CompilerParser($lexer->tokenize())
@@ -421,6 +431,10 @@ public func cfgVerifierDemo(): string {
 	ternaryFalseFn := runtime.Functions["ternaryFalseDemo"]
 	if result := runtime.CallMethodEvaluated(ternaryFalseFn, nil, nil); result != "29:29:28" {
 		t.Fatalf("self-hosted ternary false branch failed: %v", result)
+	}
+	initializerFn := runtime.Functions["expressionInitializerDemo"]
+	if result := runtime.CallMethodEvaluated(initializerFn, nil, nil); result != "20:29:48:%t0" {
+		t.Fatalf("self-hosted expression initializer lost SSA value: %v", result)
 	}
 	negativeLocalFn := runtime.Functions["parseNegativeLocalDemo"]
 	if result := runtime.CallMethodEvaluated(negativeLocalFn, nil, nil); result != "2:%t0" {

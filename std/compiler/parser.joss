@@ -29,6 +29,7 @@ public class CompilerParser {
     public array<string> $localNames = []
     public array<int> $localValues = []
     public array<string> $localTypes = []
+    public array<string> $localOperands = []
     public array<CompilerExpressionOp> $operations = []
     private int $expressionCursor = 0
     private int $nextOperation = 0
@@ -44,11 +45,13 @@ public class CompilerParser {
         $this->localNames = []
         $this->localValues = []
         $this->localTypes = []
+        $this->localOperands = []
         $this->lastValueType = "int"
         $this->operations = []
         $this->nextOperation = 0
         $this->lastOperand = ""
         $this->collectScalarDeclarations()
+        ($this->error != "") ? { return 0 }
         int $index = 0
         while ($index < count($this->tokens)) {
             CompilerToken $token = $this->tokens[$index]
@@ -178,7 +181,7 @@ public class CompilerParser {
                 $this->error = "variable no definida: $" . $name
                 return 0
             }
-            $this->lastOperand = strval($this->lookupLocal($name))
+            $this->lastOperand = $this->lookupLocalOperand($name)
             $this->lastValueType = $this->lookupLocalType($name)
             return $this->lookupLocal($name)
         }
@@ -205,25 +208,27 @@ public class CompilerParser {
 
     private func collectScalarDeclarations(): void {
         int $index = 0
-        while ($index + 4 < count($this->tokens)) {
+        while ($index + 3 < count($this->tokens)) {
             CompilerToken $type = $this->tokens[$index]
             CompilerToken $dollar = $this->tokens[$index + 1]
             CompilerToken $name = $this->tokens[$index + 2]
             CompilerToken $equals = $this->tokens[$index + 3]
-            CompilerToken $value = $this->tokens[$index + 4]
-            bool $negative = $value->lexeme == "-" && $index + 5 < count($this->tokens) && $this->tokens[$index + 5]->kind == "number"
-            CompilerToken $literal = $negative ? $this->tokens[$index + 5] : $value
-            bool $isInteger = $type->lexeme == "int" && $literal->kind == "number"
-            bool $isBoolean = $type->lexeme == "bool" && ($value->lexeme == "true" || $value->lexeme == "false")
-            ((($isInteger || $isBoolean) && !$negative) || ($isInteger && $negative)) && $dollar->lexeme == "$" && $name->kind == "identifier" && $equals->lexeme == "=" ? {
-                $this->localNames = array_push($this->localNames, $name->lexeme)
-                int $localValue = ($value->lexeme == "true") ? 1 : 0
-                ($isInteger) ? {
-                    $localValue = intval($literal->lexeme)
-                    ($negative) ? { $localValue = 0 - $localValue }
+            bool $isScalar = ($type->lexeme == "int" || $type->lexeme == "bool") && $dollar->lexeme == "$" && $name->kind == "identifier" && $equals->lexeme == "="
+            $isScalar ? {
+                $this->expressionCursor = $index + 4
+                ($this->expressionCursor >= count($this->tokens)) ? {
+                    $this->error = "declaración sin inicializador"
+                    return
                 }
+                int $localValue = $this->parseExpression(0)
+                ($this->error != "") ? { return }
+                string $localOperand = $this->lastOperand
+                $this->localNames = array_push($this->localNames, $name->lexeme)
                 $this->localValues = array_push($this->localValues, $localValue)
-                $this->localTypes = array_push($this->localTypes, $isBoolean ? "bool" : "int")
+                $this->localTypes = array_push($this->localTypes, $type->lexeme)
+                $this->localOperands = array_push($this->localOperands, $localOperand)
+                $index = $this->expressionCursor
+                continue
             }
             $index = $index + 1
         }
@@ -249,6 +254,15 @@ public class CompilerParser {
             $index = $index + 1
         }
         return "int"
+    }
+
+    private func lookupLocalOperand(string $name): string {
+        int $index = 0
+        while ($index < count($this->localNames)) {
+            ($this->localNames[$index] == $name) ? { return $this->localOperands[$index] }
+            $index = $index + 1
+        }
+        return "0"
     }
 
 }
