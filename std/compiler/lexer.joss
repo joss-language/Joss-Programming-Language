@@ -146,7 +146,7 @@ public class CompilerLexer {
     }
 
     private func scanSymbol(): string {
-        array<string> $symbols = ["!==", "===", "<=>", "...", "?->", "??=", "==", "!=", "<=", ">=", "<<", ">>", "&&", "||", "++", "--", "..", "->", "::", "|>", "??", "=>", "+=", "-=", "*=", "/=", "=", "+", "-", "!", "*", "&", "/", "%", "<", ">", ",", ";", ":", "?", "(", ")", "{", "}", "[", "]", ".", "|", "$"]
+        array<string> $symbols = ["!==", "===", "<=>", "...", "?->", "??=", "==", "!=", "<=", ">=", "<<", ">>", "&&", "||", "++", "--", "..", "->", "::", "|>", "??", "=>", "+=", "-=", "*=", "/=", "=", "+", "-", "!", "~", "*", "&", "^", "/", "%", "<", ">", ",", ";", ":", "?", "(", ")", "{", "}", "[", "]", ".", "|", "$"]
         foreach ($symbols as $symbol) {
             (substr($this->source, $this->cursor, strlen($symbol)) == $symbol) ? {
                 $this->cursor = $this->cursor + strlen($symbol)
@@ -157,7 +157,7 @@ public class CompilerLexer {
     }
 
     private func isKeyword(string $lexeme): bool {
-        array<string> $keywords = ["true", "false", "null", "nil", "let", "const", "return", "class", "interface", "implements", "Init", "new", "foreach", "as", "func", "this", "echo", "print", "isset", "empty", "break", "continue", "while", "do", "try", "catch", "throw", "extends", "guard", "match", "default", "async", "await", "record", "extern", "explicit", "region", "move", "sizeof", "alignof", "defer", "abstract", "enum", "case", "is", "instanceof", "select", "yield", "public", "private", "protected", "static", "ref"]
+        array<string> $keywords = ["true", "false", "null", "nil", "let", "const", "return", "class", "interface", "implements", "Init", "new", "foreach", "as", "func", "this", "echo", "print", "isset", "empty", "break", "continue", "while", "do", "try", "catch", "throw", "extends", "if", "else", "guard", "match", "default", "async", "await", "record", "extern", "unsafe", "explicit", "region", "move", "sizeof", "alignof", "defer", "abstract", "enum", "case", "is", "instanceof", "select", "yield", "public", "private", "protected", "static", "ref"]
         return in_array($lexeme, $keywords)
     }
 }

@@ -21,7 +21,8 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   CFG. Los ciclos no acotados siguen rechazándose explícitamente.
 - `std/compiler/token.joss` y `std/compiler/lexer.joss` contienen el lexer escrito en Joss,
   con comentarios, strings escapados, números enteros/float/decimal, keywords y
-  maximal-munch de símbolos.
+  maximal-munch de símbolos; `if`, `else`, `unsafe`, `^` y `~` ya se clasifican
+  explícitamente en la tabla autoalojada.
 - `std/compiler/frontend.joss` convierte una fuente en un `IRProgram` bootstrap.
 - Los errores sintácticos del parser se propagan al driver y producen una imagen vacía, nunca un ejecutable que oculte un retorno cero.
 - `std/compiler/parser.joss` reconoce una expresión Pratt entera con precedencia

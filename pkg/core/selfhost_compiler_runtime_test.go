@@ -37,6 +37,12 @@ public func fullLexerDemo(): string {
     return $lexer->error . ":" . $tokens[0]->kind . ":" . $tokens[0]->lexeme . ":" . $tokens[5]->lexeme . ":" . $tokens[12]->kind
 }
 
+public func canonicalLexerDemo(): string {
+    CompilerLexer $lexer = new CompilerLexer("if (true) { return ~1 ^ 2 } else { return 0 }")
+    array<CompilerToken> $tokens = $lexer->tokenize()
+    return $tokens[0]->kind . ":" . $tokens[6]->lexeme . ":" . $tokens[8]->lexeme . ":" . $tokens[11]->kind
+}
+
 public func parsePrecedenceDemo(): string {
     CompilerLexer $lexer = new CompilerLexer("return 2 + 3 * 4")
     CompilerParser $parser = new CompilerParser($lexer->tokenize())
@@ -492,6 +498,10 @@ public func cfgVerifierDemo(): string {
 	fullLexerFn := runtime.Functions["fullLexerDemo"]
 	if result := runtime.CallMethodEvaluated(fullLexerFn, nil, nil); result != ":keyword:public:$:string" {
 		t.Fatalf("self-hosted full lexer returned %v", result)
+	}
+	canonicalLexerFn := runtime.Functions["canonicalLexerDemo"]
+	if result := runtime.CallMethodEvaluated(canonicalLexerFn, nil, nil); result != "keyword:~:^:keyword" {
+		t.Fatalf("self-hosted lexer drifted from canonical symbols: %v", result)
 	}
 	precedenceFn := runtime.Functions["parsePrecedenceDemo"]
 	if result := runtime.CallMethodEvaluated(precedenceFn, nil, nil); result != "14" {
