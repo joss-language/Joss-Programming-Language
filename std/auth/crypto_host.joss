@@ -1,4 +1,4 @@
-﻿// Canonical pure-Joss cryptographic primitives and auth services (`std/auth/crypto_host.joss`).
+﻿ // Canonical pure-Joss cryptographic primitives and auth services (`std/auth/crypto_host.joss`).
 // Zero Rust dependency: SHA-256, SHA-1, HMAC, PBKDF2-SHA256, JWT HS256, and TOTP
 // execute directly in linear O(N) pure Joss using 1-instruction native bitwise intrinsics;
 // CSPRNG uses OS entropy (`joss_csprng_bytes`).
@@ -1093,7 +1093,7 @@ public class __JossBlowfishConsts {
     ]
 }
 
-private func __joss_bcrypt_b64_decode_salt(string $saltStr): array<int> {
+private func __joss_bcrypt_b64_decode_salt(string $saltStr) : array<int> {
     const string $alpha = "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
     array<int> $out = []
     int $i = 0
@@ -1122,7 +1122,7 @@ private func __joss_bcrypt_b64_decode_salt(string $saltStr): array<int> {
     return $out
 }
 
-private func __joss_bcrypt_b64_encode(array<int> $bytes, int $n): string {
+private func __joss_bcrypt_b64_encode(array<int> $bytes, int $n) : string {
     const string $alpha = "./ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
     string $out = ""
     int $i = 0
@@ -1153,7 +1153,7 @@ private func __joss_bcrypt_b64_encode(array<int> $bytes, int $n): string {
     return $out
 }
 
-private func __joss_bf_encrypt(array<int> $P, array<int> $S, array<int> $lr): void {
+private func __joss_bf_encrypt(array<int> $P, array<int> $S, array<int> $lr) : void {
     int $l = $lr [0]
     int $r = $lr [1]
     int $i = 0
@@ -1179,7 +1179,7 @@ private func __joss_bf_encrypt(array<int> $P, array<int> $S, array<int> $lr): vo
     $lr [1] = __joss_bit_and($r, 4294967295)
 }
 
-private func __joss_bf_expand(array<int> $P, array<int> $S, array<int> $saltWords, array<int> $keyBytes): void {
+private func __joss_bf_expand(array<int> $P, array<int> $S, array<int> $saltWords, array<int> $keyBytes) : void {
     int $kn = count($keyBytes)
     int $j = 0
     int $i = 0
@@ -1220,7 +1220,7 @@ private func __joss_bf_expand(array<int> $P, array<int> $S, array<int> $saltWord
     }
 }
 
-private func __joss_bcrypt_verify_pure(string $hashText, string $passwordText): bool {
+private func __joss_bcrypt_verify_pure(string $hashText, string $passwordText) : bool {
     int $cost = intval(substr($hashText, 4, 2))
     (substr($hashText, 6, 1) != "$" || $cost < 4 || $cost > 31) ? {
         return false

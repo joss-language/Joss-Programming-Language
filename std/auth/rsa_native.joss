@@ -92,6 +92,9 @@ return {"ptr" : $derBuf, "len" : $derLen
 }
 
 public func __joss_rsa_sign_sha256(string $data, string $pemKey): string {
+    (env("OS", "") != "Windows_NT" && strlen(env("WINDIR", "")) == 0) ? {
+        return ""
+    }
     (strlen($pemKey) == 0) ? {
         return ""
     }

@@ -1348,7 +1348,12 @@ func (b *MachineCodeBuilder) emitStringOpsHelpers() {
 	b.emitBytes(0x49, 0x89, 0xCC)                               // mov r12, rcx (a)
 	b.emitBytes(0x49, 0x89, 0xD5)                               // mov r13, rdx (b)
 	b.emitBytes(0x48, 0xC7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00) // binary flag = 0
-	b.emitBytes(0x49, 0x8B, 0x04, 0x24)                         // mov rax, [r12]
+	b.emitBytes(0x49, 0x81, 0xFC, 0x00, 0x00, 0x40, 0x00)       // cmp r12, 0x400000
+	b.emitJlLabel(".concat_a_text")
+	b.emitBytes(0x4D, 0x89, 0xE3)       // mov r11, r12
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
+	b.emitJneLabel(".concat_a_text")
+	b.emitBytes(0x49, 0x8B, 0x04, 0x24) // mov rax, [r12]
 	b.emitBytes(0x49, 0xBB)
 	b.emitU64(0x8192A3B400000008)
 	b.emitBytes(0x4C, 0x39, 0xD8)
@@ -1361,6 +1366,11 @@ func (b *MachineCodeBuilder) emitStringOpsHelpers() {
 	b.emitCallLabel("__joss_rt_strlen")
 	b.emitBytes(0x49, 0x89, 0xC6) // mov r14, rax
 	b.defineLabel(".concat_a_ready")
+	b.emitBytes(0x49, 0x81, 0xFD, 0x00, 0x00, 0x40, 0x00) // cmp r13, 0x400000
+	b.emitJlLabel(".concat_b_text")
+	b.emitBytes(0x4D, 0x89, 0xEB)       // mov r11, r13
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
+	b.emitJneLabel(".concat_b_text")
 	b.emitBytes(0x49, 0x8B, 0x45, 0x00) // mov rax, [r13]
 	b.emitBytes(0x49, 0xBB)
 	b.emitU64(0x8192A3B400000008)
@@ -2655,9 +2665,12 @@ func (b *MachineCodeBuilder) emitValueLengthAndTypeHelpers() {
 	// fn_strlen(rcx = strPtr) -> rax = UTF-8 rune count (skipping 10xxxxxx continuation bytes)
 	if b.usesExtendedStdlib || b.hasRelocTarget("fn_strlen") {
 		b.defineLabel("fn_strlen")
-		b.emitBytes(0x31, 0xC0)       // xor eax, eax
-		b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
-		b.emitJeLabel(".utf8_strlen_done")
+		b.emitBytes(0x31, 0xC0)                               // xor eax, eax
+		b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x40, 0x00) // cmp rcx, 0x400000
+		b.emitJlLabel(".utf8_strlen_done")
+		b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
+		b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
+		b.emitJneLabel(".utf8_strlen_done")
 		b.emitBytes(0x4C, 0x8B, 0x01) // mov r8, [rcx]
 		b.emitBytes(0x49, 0xB9)
 		b.emitU64(0x8192A3B400000008)

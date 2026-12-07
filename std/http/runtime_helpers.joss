@@ -183,18 +183,18 @@ public func __joss_http_parse_multipart(string $raw, map $reqData) : void {
                     string $tmpPath = $tmpRoot . "/joss_upload_" . sha256($fieldName . "_" . $fileName . "_" . strval(time()) . "_" . strval(rand())) . ".tmp"
                     (file_put_contents($tmpPath, $pBody)) ? {
                         $files [$fieldName] = {"name" : $fileName, "type" : $contentType, "size" : strlen($pBody), "path" : $tmpPath, "error" : 0
-                        }
-                        $tmpUploads [] = $tmpPath
                     }
-                } : {
-                    $reqData [$fieldName] = $pBody
+                    $tmpUploads [] = $tmpPath
                 }
+            } : {
+                $reqData [$fieldName] = $pBody
             }
         }
-        $partPos = $partStart + intval($nextRel)
     }
-    $reqData ["_files"] = $files
-    $reqData ["_tmp_uploads"] = $tmpUploads
+    $partPos = $partStart + intval($nextRel)
+}
+$reqData ["_files"] = $files
+$reqData ["_tmp_uploads"] = $tmpUploads
 }
 
 public func __joss_rate_limit_check(string $ip, int $maxReq, int $windowSec) : int {

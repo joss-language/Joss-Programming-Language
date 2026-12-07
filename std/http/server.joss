@@ -324,40 +324,40 @@ public class HttpServer {
     }
     array $prevFlashKeys = isset($webSession->data ["_flash_keys"]) && is_array($webSession->data ["_flash_keys"]) ? $webSession->data ["_flash_keys"] : []
     JossSessionRuntimeState::$flash = {
-    }
+}
 
-    // Auto-restore authenticated session from valid joss_token JWT cookie (Go applyJWTPersistence parity)
-    bool $clearStaleJwtCookie = false
-    string $existingUid = strval($webSession->get("user_id", ""))
-    (strlen($existingUid) == 0 || $existingUid == "0") ? {
-        var $reqCookies = $requestData ["_cookies"] ?? {
-    }
-    string $jwtCookie = strval($reqCookies ["joss_token"] ?? "")
-    (strlen($jwtCookie) > 0) ? {
-        string $jwtSecret = env("JWT_SECRET", env("APP_KEY", ""))
-        var $claims = __joss_jwt_parse_verified($jwtCookie, $jwtSecret)
-        ($claims != null) ? {
-            string $cUid = strval($claims ["user_id"] ?? ($claims ["sub"] ?? ""))
-            (strlen($cUid) > 0 && $cUid != "0") ? {
-                $webSession->put("user_id", $cUid)
-                string $cEmail = strval($claims ["email"] ?? "")
-                (strlen($cEmail) > 0) ? {
-                    $webSession->put("user_email", $cEmail)
-                }
-                string $cName = strval($claims ["name"] ?? "")
-                (strlen($cName) > 0) ? {
-                    $webSession->put("user_name", $cName)
-                }
-                string $cRole = strval($claims ["role"] ?? "")
-                (strlen($cRole) > 0) ? {
-                    $webSession->put("user_role", $cRole)
-                }
-                $webSession->put("user_token", $jwtCookie)
+// Auto-restore authenticated session from valid joss_token JWT cookie (Go applyJWTPersistence parity)
+bool $clearStaleJwtCookie = false
+string $existingUid = strval($webSession->get("user_id", ""))
+(strlen($existingUid) == 0 || $existingUid == "0") ? {
+    var $reqCookies = $requestData ["_cookies"] ?? {
+}
+string $jwtCookie = strval($reqCookies ["joss_token"] ?? "")
+(strlen($jwtCookie) > 0) ? {
+    string $jwtSecret = env("JWT_SECRET", env("APP_KEY", ""))
+    var $claims = __joss_jwt_parse_verified($jwtCookie, $jwtSecret)
+    ($claims != null) ? {
+        string $cUid = strval($claims ["user_id"] ?? ($claims ["sub"] ?? ""))
+        (strlen($cUid) > 0 && $cUid != "0") ? {
+            $webSession->put("user_id", $cUid)
+            string $cEmail = strval($claims ["email"] ?? "")
+            (strlen($cEmail) > 0) ? {
+                $webSession->put("user_email", $cEmail)
             }
-        } : {
-            $clearStaleJwtCookie = true
+            string $cName = strval($claims ["name"] ?? "")
+            (strlen($cName) > 0) ? {
+                $webSession->put("user_name", $cName)
+            }
+            string $cRole = strval($claims ["role"] ?? "")
+            (strlen($cRole) > 0) ? {
+                $webSession->put("user_role", $cRole)
+            }
+            $webSession->put("user_token", $jwtCookie)
         }
+    } : {
+        $clearStaleJwtCookie = true
     }
+}
 }
 
 // Auto-initialize CSRF token on session if missing (Go ensureCSRFToken parity)
@@ -440,53 +440,53 @@ guard ($dispatched == "" || $dispatched == null) : {
         $webSession->data ["_flash_keys"] = $newFlashKeys
     }
     JossSessionRuntimeState::$flash = {
+}
+$webSession->save()
+string $sessSaveErr = __joss_session_last_error()
+(strlen($sessSaveErr) > 0) ? {
+    return "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nSession error: " . $sessSaveErr
+}
+var $dispatchHttpPos = strpos(strval($dispatched), "HTTP/")
+bool $dispatchIsHttp = ($dispatchHttpPos !== false && intval($dispatchHttpPos) == 0)
+string $respStr = ($dispatchIsHttp) ? strval($dispatched) : ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n" . strval($dispatched))
+($deceptionEnabled && (str_starts_with($respStr, "HTTP/1.1 403") || str_starts_with($respStr, "HTTP/1.1 401") || str_starts_with($respStr, "HTTP/1.0 403") || str_starts_with($respStr, "HTTP/1.0 401"))) ? {
+    print("[SECURITY DECEPTION] " . $_method . " " . $path . " -> Ocultando status como 404 Not Found (Cliente: " . $clientIp . ")")
+    ($wantsJson) ? {
+        return "HTTP/1.1 404 Not Found\r\nContent-Type: application/json; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nX-XSS-Protection: 1; mode=block\r\nConnection: close\r\n\r\n{\"status\":404,\"error\":\"Not Found\",\"message\":\"El recurso que buscas no existe o ha sido movido.\"}"
     }
-    $webSession->save()
-    string $sessSaveErr = __joss_session_last_error()
-    (strlen($sessSaveErr) > 0) ? {
-        return "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nSession error: " . $sessSaveErr
+    return HttpServer::renderCustomErrorOr(404, "404 Not Found", ErrorPages::render404(""))
+}
+($isHotReload && str_contains($respStr, "</body>")) ? {
+    string $hrScript = HttpServer::hotReloadScript($hrUrl)
+    $respStr = str_replace("</body>", $hrScript . "</body>", $respStr)
+}
+($corsMatch) ? {
+    string $allowOrigin = ($corsAllowed == "*") ? "*" : $originHeader
+    $respStr = __joss_http_inject_header($respStr, "Access-Control-Allow-Origin: " . $allowOrigin)
+    ($corsAllowed != "*") ? {
+        $respStr = __joss_http_inject_header($respStr, "Access-Control-Allow-Credentials: true")
     }
-    var $dispatchHttpPos = strpos(strval($dispatched), "HTTP/")
-    bool $dispatchIsHttp = ($dispatchHttpPos !== false && intval($dispatchHttpPos) == 0)
-    string $respStr = ($dispatchIsHttp) ? strval($dispatched) : ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n" . strval($dispatched))
-    ($deceptionEnabled && (str_starts_with($respStr, "HTTP/1.1 403") || str_starts_with($respStr, "HTTP/1.1 401") || str_starts_with($respStr, "HTTP/1.0 403") || str_starts_with($respStr, "HTTP/1.0 401"))) ? {
-        print("[SECURITY DECEPTION] " . $_method . " " . $path . " -> Ocultando status como 404 Not Found (Cliente: " . $clientIp . ")")
-        ($wantsJson) ? {
-            return "HTTP/1.1 404 Not Found\r\nContent-Type: application/json; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nX-XSS-Protection: 1; mode=block\r\nConnection: close\r\n\r\n{\"status\":404,\"error\":\"Not Found\",\"message\":\"El recurso que buscas no existe o ha sido movido.\"}"
-        }
-        return HttpServer::renderCustomErrorOr(404, "404 Not Found", ErrorPages::render404(""))
-    }
-    ($isHotReload && str_contains($respStr, "</body>")) ? {
-        string $hrScript = HttpServer::hotReloadScript($hrUrl)
-        $respStr = str_replace("</body>", $hrScript . "</body>", $respStr)
-    }
-    ($corsMatch) ? {
-        string $allowOrigin = ($corsAllowed == "*") ? "*" : $originHeader
-        $respStr = __joss_http_inject_header($respStr, "Access-Control-Allow-Origin: " . $allowOrigin)
-        ($corsAllowed != "*") ? {
-            $respStr = __joss_http_inject_header($respStr, "Access-Control-Allow-Credentials: true")
-        }
-    }
-    $respStr = __joss_http_inject_header($respStr, "X-Content-Type-Options: nosniff")
-    $respStr = __joss_http_inject_header($respStr, "X-Frame-Options: DENY")
-    $respStr = __joss_http_inject_header($respStr, "X-XSS-Protection: 1; mode=block")
-    $respStr = __joss_http_inject_header($respStr, "Referrer-Policy: strict-origin-when-cross-origin")
-    string $xfProto = strtolower(trim(strval($headers ["x-forwarded-proto"] ?? "")))
-    ($xfProto == "https") ? {
-        $respStr = __joss_http_inject_header($respStr, "Strict-Transport-Security: max-age=31536000; includeSubDomains")
-    }
-    string $respHeaders = $respStr
-    mixed $hdrSep = strpos($respStr, "\r\n\r\n")
-    ($hdrSep !== false && intval($hdrSep) >= 0) ? {
-        $respHeaders = substr($respStr, 0, intval($hdrSep))
-    }
-    (str_contains($respHeaders, "Content-Type: text/html") &&!str_contains($respHeaders, "Cache-Control:")) ? {
-        $respStr = __joss_http_inject_header($respStr, "Cache-Control: no-store, no-cache, must-revalidate")
-    }
-    ($clearStaleJwtCookie &&!str_contains($respHeaders, "Set-Cookie: joss_token=")) ? {
-        $respStr = __joss_http_inject_header($respStr, "Set-Cookie: joss_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
-    }
-    return __joss_http_inject_header($respStr, $webSession->getCookieHeader())
+}
+$respStr = __joss_http_inject_header($respStr, "X-Content-Type-Options: nosniff")
+$respStr = __joss_http_inject_header($respStr, "X-Frame-Options: DENY")
+$respStr = __joss_http_inject_header($respStr, "X-XSS-Protection: 1; mode=block")
+$respStr = __joss_http_inject_header($respStr, "Referrer-Policy: strict-origin-when-cross-origin")
+string $xfProto = strtolower(trim(strval($headers ["x-forwarded-proto"] ?? "")))
+($xfProto == "https") ? {
+    $respStr = __joss_http_inject_header($respStr, "Strict-Transport-Security: max-age=31536000; includeSubDomains")
+}
+string $respHeaders = $respStr
+mixed $hdrSep = strpos($respStr, "\r\n\r\n")
+($hdrSep !== false && intval($hdrSep) >= 0) ? {
+    $respHeaders = substr($respStr, 0, intval($hdrSep))
+}
+(str_contains($respHeaders, "Content-Type: text/html") &&!str_contains($respHeaders, "Cache-Control:")) ? {
+    $respStr = __joss_http_inject_header($respStr, "Cache-Control: no-store, no-cache, must-revalidate")
+}
+($clearStaleJwtCookie &&!str_contains($respHeaders, "Set-Cookie: joss_token=")) ? {
+    $respStr = __joss_http_inject_header($respStr, "Set-Cookie: joss_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+}
+return __joss_http_inject_header($respStr, $webSession->getCookieHeader())
 }
 
 ($wantsJson) ? {

@@ -46,11 +46,12 @@ public class JossFixer {
             $out = $out . substr($code, $i, 1)
             $i = $i + 1
         }
-        map<string, mixed> $res = {}
-        $res["text"] = $out
-        $res["changes"] = $changes
-        return $res
+        map<string, mixed> $res = {
     }
+    $res ["text"] = $out
+    $res ["changes"] = $changes
+    return $res
+}
 
 public static func fix(string $source) : map<string, mixed> {
     int $n = strlen($source)
@@ -117,9 +118,10 @@ public static func fix(string $source) : map<string, mixed> {
         $out = $out . strval($rw2 ["text"])
         $totalChanges = $totalChanges + intval($rw2 ["changes"])
     }
-    map<string, mixed> $res = {}
-    $res["source"] = JossFormatter::format($out)
-    $res["changes"] = $totalChanges
-    return $res
+    map<string, mixed> $res = {
+}
+$res ["source"] = JossFormatter::format($out)
+$res ["changes"] = $totalChanges
+return $res
 }
 }

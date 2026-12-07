@@ -45,7 +45,7 @@ public func Model_newInstance(string $className) : map {
     },
     "__changes" : {
     },
-    "__hidden" : isset($meta ["hidden"]) ? $meta ["hidden"] : [],
+    "__hidden": isset($meta ["hidden"]) ? $meta ["hidden"] : [],
     "__wheres": [],
     "__orders": [],
     "__limit": - 1,
@@ -233,16 +233,16 @@ public func Model_get(map $self) : array {
         (is_map($row)) ? {
             $inst ["__attrs"] = $row
             map $orig = {
-            }
-            foreach ($row as $rk => $rv) {
-                $orig [strval($rk)] = $rv
-            }
-            $inst ["__original"] = $orig
         }
-        $inst ["__exists"] = true
-        $out [] = $inst
+        foreach ($row as $rk => $rv) {
+            $orig [strval($rk)] = $rv
+        }
+        $inst ["__original"] = $orig
     }
-    return $out
+    $inst ["__exists"] = true
+    $out [] = $inst
+}
+return $out
 }
 
 public func Model_all(string $className) : array {
@@ -284,35 +284,35 @@ public func Model_save(map $self): bool {
         map $orig = isset($self ["__original"]) ? $self ["__original"] : {
         }
         map $changes = {
-        }
-        foreach ($attrs as $ak => $av) {
-            string $ks = strval($ak)
-            (!isset($orig [$ks]) || ($orig [$ks] != $av)) ? {
-                $changes [$ks] = $av
-            }
-        }
-        $db->where($pk, "=", $attrs [$pk])
-        $db->update($attrs)
-        map $newOrig = {
-        }
-        foreach ($attrs as $ak2 => $av2) {
-            $newOrig [strval($ak2)] = $av2
-        }
-        $self ["__original"] = $newOrig
-        $self ["__changes"] = $changes
-        return true
     }
-    $db->insert($attrs)
-    $self ["__exists"] = true
-    map $newOrigIns = {
+    foreach ($attrs as $ak => $av) {
+        string $ks = strval($ak)
+        (!isset($orig [$ks]) || ($orig [$ks] != $av)) ? {
+            $changes [$ks] = $av
+        }
     }
-    foreach ($attrs as $ak3 => $av3) {
-        $newOrigIns [strval($ak3)] = $av3
-    }
-    $self ["__original"] = $newOrigIns
-    $self ["__changes"] = {
-    }
-    return true
+    $db->where($pk, "=", $attrs [$pk])
+    $db->update($attrs)
+    map $newOrig = {
+}
+foreach ($attrs as $ak2 => $av2) {
+    $newOrig [strval($ak2)] = $av2
+}
+$self ["__original"] = $newOrig
+$self ["__changes"] = $changes
+return true
+}
+$db->insert($attrs)
+$self ["__exists"] = true
+map $newOrigIns = {
+}
+foreach ($attrs as $ak3 => $av3) {
+    $newOrigIns [strval($ak3)] = $av3
+}
+$self ["__original"] = $newOrigIns
+$self ["__changes"] = {
+}
+return true
 }
 
 public func Model_create(string $className, map $attrs) : map {
@@ -323,7 +323,7 @@ public func Model_create(string $className, map $attrs) : map {
 }
 
 public func Model_firstOrNew(string $className, map $search, map $vals = {
-}): map {
+}) : map {
     map $q = Model_query($className)
     foreach ($search as $k => $v) {
         Model_where($q, strval($k), $v, null, 0)
@@ -428,7 +428,7 @@ public func Model_update(map $self, map $vals) : bool {
     return Model_save($self)
 }
 
-public func Model_isDirty(map $self, string $col = "") : bool {
+public func Model_isDirty(map $self, string $col = ""): bool {
     map $attrs = isset($self ["__attrs"]) ? $self ["__attrs"] : {
     }
     map $orig = isset($self ["__original"]) ? $self ["__original"] : {
@@ -454,7 +454,7 @@ public func Model_isDirty(map $self, string $col = "") : bool {
 }
 
 public func Model_isClean(map $self, string $col = "") : bool {
-    return !Model_isDirty($self, $col)
+    return!Model_isDirty($self, $col)
 }
 
 public func Model_wasChanged(map $self, string $col = "") : bool {
@@ -484,20 +484,20 @@ public func Model_toMap(map $self) : map {
     map $attrs = Model_toArray($self)
     array $hidden = isset($self ["__hidden"]) ? $self ["__hidden"] : []
     map $out = {
-    }
-    foreach ($attrs as $k => $v) {
-        string $ks = strval($k)
-        bool $hide = false
-        foreach ($hidden as $hk) {
-            (strval($hk) == $ks) ? {
-                $hide = true
-            }
-        }
-        (!$hide) ? {
-            $out [$ks] = $v
+}
+foreach ($attrs as $k => $v) {
+    string $ks = strval($k)
+    bool $hide = false
+    foreach ($hidden as $hk) {
+        (strval($hk) == $ks) ? {
+            $hide = true
         }
     }
-    return $out
+    (!$hide) ? {
+        $out [$ks] = $v
+    }
+}
+return $out
 }
 
 public func Model_toJSON(map $self) : string {
@@ -548,15 +548,15 @@ public func Model_detach(map $self, mixed $ids = null, int $hasIDs = 0) : bool {
     return true
 }
 
-public func Model_sync(map $self, mixed $ids) : bool {
+public func Model_sync(map $self, mixed $ids): bool {
     return true
 }
 
-public func Model_load(map $self, mixed $rels) : map {
+public func Model_load(map $self, mixed $rels): map {
     return $self
 }
 
-public func Model_loadMissing(map $self, mixed $rels) : map {
+public func Model_loadMissing(map $self, mixed $rels): map {
     return $self
 }
 

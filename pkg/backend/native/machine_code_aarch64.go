@@ -233,7 +233,14 @@ func (b *ARM64Builder) UsesExtendedStdlib() bool {
 
 func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel("_start")
-	b.emitProlog(32)
+	if b.isJITMode {
+		b.emitProlog(112)
+		for idx, reg := range []uint32{regX19, regX20, regX21, regX22, regX23, regX24, regX25, regX26, regX27, regX28} {
+			b.emitStr(reg, regSP, uint32(16+idx*8))
+		}
+	} else {
+		b.emitProlog(32)
+	}
 
 	b.emitCall("__joss_os_init")
 	if b.prog != nil && b.prog.Functions["__joss_init_static_globals"] != nil {
@@ -247,7 +254,14 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	}
 
 	b.emitCall("__joss_os_exit")
-	b.emitEpilog(32)
+	if b.isJITMode {
+		for idx, reg := range []uint32{regX19, regX20, regX21, regX22, regX23, regX24, regX25, regX26, regX27, regX28} {
+			b.emitLdr(reg, regSP, uint32(16+idx*8))
+		}
+		b.emitEpilog(112)
+	} else {
+		b.emitEpilog(32)
+	}
 
 	// __joss_os_init
 	b.defineLabel("__joss_os_init")
@@ -311,8 +325,12 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	// __joss_rt_strlen(x0 = strPtr) -> x0 = len
 	b.defineLabel("__joss_rt_strlen")
 	b.emitLoadImm64(regX1, 0)
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".strlen_done")
+	b.emitLoadImm64(regX2, 0x400000)
+	b.emitCmp(regX0, regX2)
+	b.emitBranchCond(condLT, ".strlen_done")
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
+	b.emitCmp(regX16, regXZR)
+	b.emitBranchCond(condNE, ".strlen_done")
 	b.emitLdr(regX2, regX0, 0)
 	b.emitLoadImm64(regX3, 0x8192A3B400000008)
 	b.emitCmp(regX2, regX3)
@@ -1092,6 +1110,12 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitStr(regX1, regSP, 24)
 	b.emitLoadImm64(regX8, 0)
 	b.emitStr(regX8, regSP, 48) // binary flag
+	b.emitLoadImm64(regX2, 0x400000)
+	b.emitCmp(regX0, regX2)
+	b.emitBranchCond(condLT, ".arm_concat_a_text")
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
+	b.emitCmp(regX16, regXZR)
+	b.emitBranchCond(condNE, ".arm_concat_a_text")
 	b.emitLdr(regX2, regX0, 0)
 	b.emitLoadImm64(regX3, 0x8192A3B400000008)
 	b.emitCmp(regX2, regX3)
@@ -1108,6 +1132,12 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitStr(regX0, regSP, 32) // len1
 	b.defineLabel(".arm_concat_a_ready")
 	b.emitLdr(regX0, regSP, 24)
+	b.emitLoadImm64(regX2, 0x400000)
+	b.emitCmp(regX0, regX2)
+	b.emitBranchCond(condLT, ".arm_concat_b_text")
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
+	b.emitCmp(regX16, regXZR)
+	b.emitBranchCond(condNE, ".arm_concat_b_text")
 	b.emitLdr(regX2, regX0, 0)
 	b.emitLoadImm64(regX3, 0x8192A3B400000008)
 	b.emitCmp(regX2, regX3)
@@ -1436,8 +1466,12 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel("fn_strlen")
 	b.emitLoadImm64(regX1, 0) // byte offset
 	b.emitLoadImm64(regX2, 0) // rune count
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".strlen_rune_done")
+	b.emitLoadImm64(regX3, 0x400000)
+	b.emitCmp(regX0, regX3)
+	b.emitBranchCond(condLT, ".strlen_rune_done")
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
+	b.emitCmp(regX16, regXZR)
+	b.emitBranchCond(condNE, ".strlen_rune_done")
 	b.emitLdr(regX3, regX0, 0)
 	b.emitLoadImm64(regX4, 0x8192A3B400000008)
 	b.emitCmp(regX3, regX4)
@@ -2247,6 +2281,12 @@ func (b *ARM64Builder) emitNativeTimezoneData() {
 
 func (b *ARM64Builder) emitNativeStringByteAt() {
 	b.defineLabel("fn___joss_string_byte_at")
+	b.emitLoadImm64(regX2, 0x400000)
+	b.emitCmp(regX0, regX2)
+	b.emitBranchCond(condLT, ".arm_string_byte_zero")
+	b.emitInst(0xD370FC10) // lsr x16, x0, #48
+	b.emitCmp(regX16, regXZR)
+	b.emitBranchCond(condNE, ".arm_string_byte_zero")
 	b.emitLdr(regX2, regX0, 0)
 	b.emitLoadImm64(regX3, 0x8192A3B400000008)
 	b.emitCmp(regX2, regX3)
@@ -2255,6 +2295,9 @@ func (b *ARM64Builder) emitNativeStringByteAt() {
 	b.defineLabel(".arm_string_byte_plain")
 	b.emitAdd(regX2, regX0, regX1)
 	b.emitLdrb(regX0, regX2, 0)
+	b.emitRet(regX30)
+	b.defineLabel(".arm_string_byte_zero")
+	b.emitLoadImm64(regX0, 0)
 	b.emitRet(regX30)
 }
 

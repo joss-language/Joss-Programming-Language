@@ -557,7 +557,14 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 		// Calculate strlen(strPtr)
 		b.emitBytes(0x48, 0x89, 0xD1) // mov rcx, rdx
 		b.emitCallLabel("__joss_rt_strlen")
-		b.emitBytes(0x49, 0x89, 0xC4)       // mov r12, rax (len)
+		b.emitBytes(0x49, 0x89, 0xC4) // mov r12, rax (len)
+		b.emitBytes(0x4D, 0x85, 0xE4) // test r12, r12
+		b.emitJeLabel(".sock_send_zero")
+		b.emitBytes(0x49, 0x81, 0xFD, 0x00, 0x00, 0x40, 0x00) // cmp r13, 0x400000
+		b.emitJlLabel(".sock_send_zero")
+		b.emitBytes(0x4D, 0x89, 0xEB)       // mov r11, r13
+		b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
+		b.emitJneLabel(".sock_send_zero")
 		b.emitBytes(0x49, 0x8B, 0x45, 0x00) // mov rax, [r13]
 		b.emitBytes(0x49, 0xBB)             // movabs r11, JOSS_TAG_BYTES
 		b.emitU64(0x8192A3B400000008)
@@ -565,8 +572,6 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 		b.emitJneLabel(".sock_win_send_payload_ready")
 		b.emitBytes(0x4D, 0x8B, 0x6D, 0x08) // mov r13, [r13+8]
 		b.defineLabel(".sock_win_send_payload_ready")
-		b.emitBytes(0x4D, 0x85, 0xE4) // test r12, r12
-		b.emitJeLabel(".sock_send_zero")
 
 		// If [r14 + 24] (tlsSsl) != 0, call SSL_write(ssl, strPtr, len)
 		b.emitBytes(0x49, 0x8B, 0x46, 24)
@@ -607,7 +612,14 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 		// strlen(rcx = strPtr)
 		b.emitBytes(0x48, 0x89, 0xD1) // mov rcx, rdx
 		b.emitCallLabel("__joss_rt_strlen")
-		b.emitBytes(0x49, 0x89, 0xC4)       // mov r12, rax
+		b.emitBytes(0x49, 0x89, 0xC4) // mov r12, rax
+		b.emitBytes(0x4D, 0x85, 0xE4) // test r12, r12
+		b.emitJeLabel(".sock_posix_send_zero")
+		b.emitBytes(0x49, 0x81, 0xFD, 0x00, 0x00, 0x40, 0x00) // cmp r13, 0x400000
+		b.emitJlLabel(".sock_posix_send_zero")
+		b.emitBytes(0x4D, 0x89, 0xEB)       // mov r11, r13
+		b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
+		b.emitJneLabel(".sock_posix_send_zero")
 		b.emitBytes(0x49, 0x8B, 0x45, 0x00) // mov rax, [r13]
 		b.emitBytes(0x49, 0xBB)             // movabs r11, JOSS_TAG_BYTES
 		b.emitU64(0x8192A3B400000008)
@@ -615,8 +627,6 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 		b.emitJneLabel(".sock_posix_send_payload_ready")
 		b.emitBytes(0x4D, 0x8B, 0x6D, 0x08) // mov r13, [r13+8]
 		b.defineLabel(".sock_posix_send_payload_ready")
-		b.emitBytes(0x4D, 0x85, 0xE4) // test r12, r12
-		b.emitJeLabel(".sock_posix_send_zero")
 
 		// If [r14 + 24] (tlsSsl) != 0, call SSL_write(ssl, strPtr, len)
 		b.emitBytes(0x49, 0x8B, 0x46, 24)
