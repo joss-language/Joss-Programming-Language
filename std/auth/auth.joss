@@ -178,8 +178,15 @@ public static func login(mixed $emailInput, mixed $passwordInput) : AuthLoginRes
     $result->error = "Credenciales incorrectas o cuenta no verificada"
 
     ($result->success) ? {
-        $result->jwt = $jwt
-        $result->user_id = Auth::id()
+        // Resolve the authenticated account even when login is called without
+        // an HTTP session. MFA must be checked against a valid account ID.
+        mixed $account = GranDB::table("users")->select("id")->where("email", $email)->first()
+        int $accountId = intval($account ["id"] ?? 0)
+        ($accountId <= 0) ? {
+            $result->success = false
+            return $result
+        }
+        $result->user_id = $accountId
         map $mfa = Auth::prepareLogin2FA($result->user_id, $email)
         bool $req2fa = ($mfa != null && ($mfa ["requires_2fa"] ?? false))
         print("[AuthTrace] 2FA check; userId=" . strval($result->user_id) . ", requires_2fa=" . $req2fa)
@@ -190,6 +197,9 @@ public static func login(mixed $emailInput, mixed $passwordInput) : AuthLoginRes
             Session::forget("user_name")
             Session::forget("user_email")
             Session::forget("user_role")
+        }
+        : {
+            $result->jwt = $jwt
         }
     }
     return $result

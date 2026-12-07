@@ -3702,10 +3702,6 @@ func (b *MachineCodeBuilder) emitNativeBinaryLength() {
 func (b *MachineCodeBuilder) emitNativeTime() {
 	// fn_rand(min, max) -> rax in [min, max]
 	b.defineLabel("fn_rand")
-	if b.target.OS != "windows" {
-		b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi
-		b.emitBytes(0x48, 0x89, 0xF2) // mov rdx, rsi
-	}
 	b.emitBytes(0x49, 0x89, 0xC8) // mov r8, rcx (min)
 	b.emitBytes(0x49, 0x89, 0xD1) // mov r9, rdx (max)
 	b.emitBytes(0x4D, 0x39, 0xC1) // cmp r9, r8
@@ -3862,6 +3858,7 @@ func (b *MachineCodeBuilder) emitNativeTime() {
 			b.relocs = append(b.relocs, machineReloc{kind: relocDynamicIAT, patchOffset: patchOff, dynamicIATKey: key})
 			b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0xC3)
 		} else {
+			b.emitBytes(0x48, 0x89, 0xCF)             // mov rdi, rcx (path)
 			b.emitBytes(0xBE, 0xED, 0x01, 0x00, 0x00) // mov esi, 0755
 			if b.target.OS == "darwin" {
 				b.emitBytes(0xB8, 0x88, 0x00, 0x00, 0x02, 0x0F, 0x05)

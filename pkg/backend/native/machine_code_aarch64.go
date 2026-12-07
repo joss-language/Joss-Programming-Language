@@ -2566,7 +2566,22 @@ func (b *ARM64Builder) emitNativeTime() {
 			b.emitInst(0xD63F0200)
 			b.emitEpilog(16)
 		} else {
+			if b.target.OS == "darwin" {
+				b.emitLoadImm64(regX1, 0755)
+				b.emitLoadImm64(regX16, 136) // SYS_mkdir
+			} else {
+				b.emitMovReg(regX1, regX0)
+				b.emitLoadImm64(regX0, ^uint64(99)) // AT_FDCWD (-100)
+				b.emitLoadImm64(regX2, 0755)
+				b.emitLoadImm64(regX8, 34) // __NR_mkdirat
+			}
+			b.emitSyscall()
+			b.emitCmp(regX0, regXZR)
+			b.emitBranchCond(condNE, ".arm64_mkdir_failed")
 			b.emitLoadImm64(regX0, 1)
+			b.emitRet(regX30)
+			b.defineLabel(".arm64_mkdir_failed")
+			b.emitLoadImm64(regX0, 0)
 			b.emitRet(regX30)
 		}
 	}
