@@ -5,6 +5,7 @@ public class JossModelRegistry {
 }
 public static map $methods = {
 }
+public static map $booleanMethods = {}
 }
 
 public func Model_registerClass(string $className, string $metaJson): void {
@@ -20,8 +21,10 @@ public func Model_registerClass(string $className, string $metaJson): void {
     JossModelRegistry::$classes [$className] = $meta
 }
 
-public func Model_registerMethod(string $className, string $methodName, mixed $fnPtr, int $arity) : void {
-    JossModelRegistry::$methods [$className . "::" . $methodName] = $fnPtr
+public func Model_registerMethod(string $className, string $methodName, mixed $fnPtr, int $arity, bool $returnsBool) : void {
+    string $key = $className . "::" . $methodName
+    JossModelRegistry::$methods [$key] = $fnPtr
+    JossModelRegistry::$booleanMethods [$key] = $returnsBool
 }
 
 private func __joss_model_meta(string $className) : map {
@@ -45,6 +48,11 @@ public func Model_newInstance(string $className) : map {
     },
     "__changes" : {
     },
+    "__relations" : {},
+    "__with": [],
+    "__trashMode": "without",
+    "__softDeletes": $meta ["softDeletes"] ?? false,
+    "__deletedAt": $meta ["deletedAt"] ?? "deleted_at",
     "__hidden": isset($meta ["hidden"]) ? $meta ["hidden"] : [],
     "__wheres": [],
     "__orders": [],
@@ -59,6 +67,10 @@ public func Model_query(string $className): map {
 }
 
 public func Model_getAttr(map $self, string $name): mixed {
+    map $relations = $self ["__relations"] ?? {}
+    (array_key_exists($name, $relations)) ? {
+        return $relations [$name]
+    }
     map $attrs = isset($self ["__attrs"]) ? $self ["__attrs"] : {
     }
     return isset($attrs [$name]) ? $attrs [$name] : null
@@ -156,14 +168,17 @@ public func Model_offset(map $self, int $n): map {
 }
 
 public func Model_withTrashed(map $self): map {
+    $self ["__trashMode"] = "with"
     return $self
 }
 
 public func Model_onlyTrashed(map $self): map {
+    $self ["__trashMode"] = "only"
     return $self
 }
 
 public func Model_withoutTrashed(map $self): map {
+    $self ["__trashMode"] = "without"
     return $self
 }
 
@@ -176,16 +191,44 @@ public func Model_withoutGlobalScopes(map $self): map {
 }
 
 public func Model_scope(map $self, string $name, mixed $arg1 = null, int $hasArg1 = 0): map {
-    return $self
+    mixed $scope = __joss_model_method($self, "scope" . strtoupper(substr($name, 0, 1)) . substr($name, 1))
+    guard ($name != "" && $scope != null) : {
+        throw "Model scope no encontrado: " . $name
+    }
+    mixed $scoped = ($hasArg1 != 0) ? $scope($self, $self, $arg1) : $scope($self, $self)
+    return is_map($scoped) ? $scoped : $self
 }
 
 public func Model_with(map $self, mixed $rels): map {
+    array $names = $self ["__with"] ?? []
+    (is_array($rels)) ? {
+        foreach ($rels as $rel) {
+            $names [] = strval($rel)
+        }
+    } : {
+        $names [] = strval($rels)
+    }
+    $self ["__with"] = $names
     return $self
+}
+
+private func __joss_model_method(map $self, string $name): mixed {
+    string $key = strval($self ["__class"]) . "::" . $name
+    return JossModelRegistry::$methods [$key] ?? null
 }
 
 private func __joss_model_to_grandb(map $self): GranDB {
     var $db = new GranDB()
     $db->table(strval($self ["__table"]))
+    ($self ["__softDeletes"] == true) ? {
+        string $deletedAt = strval($self ["__deletedAt"])
+        string $mode = strval($self ["__trashMode"])
+        ($mode == "only") ? {
+            $db->whereNotNull($deletedAt)
+        } : ($mode == "without") ? {
+            $db->whereNull($deletedAt)
+        }
+    }
     array $wheres = isset($self ["__wheres"]) ? $self ["__wheres"] : []
     foreach ($wheres as $w) {
         string $op = strval($w ["op"])
@@ -240,6 +283,15 @@ public func Model_get(map $self) : array {
         $inst ["__original"] = $orig
     }
     $inst ["__exists"] = true
+    array $requested = $self ["__with"] ?? []
+    foreach ($requested as $relation) {
+        string $relName = strval($relation)
+        mixed $loader = __joss_model_method($inst, $relName)
+        ($loader != null) ? {
+            map $loaded = $inst ["__relations"]
+            $loaded [$relName] = $loader($inst)
+        }
+    }
     $out [] = $inst
 }
 return $out
@@ -292,7 +344,9 @@ public func Model_save(map $self): bool {
         }
     }
     $db->where($pk, "=", $attrs [$pk])
-    $db->update($attrs)
+    (count($changes) > 0 && $db->update($changes) <= 0) ? {
+        return false
+    }
     map $newOrig = {
 }
 foreach ($attrs as $ak2 => $av2) {
@@ -302,7 +356,27 @@ $self ["__original"] = $newOrig
 $self ["__changes"] = $changes
 return true
 }
-$db->insert($attrs)
+mixed $creating = __joss_model_method($self, "creating")
+($creating != null) ? {
+    mixed $decision = $creating($self)
+    string $key = strval($self ["__class"]) . "::creating"
+    bool $returnsBool = JossModelRegistry::$booleanMethods [$key] ?? false
+    ($decision === false || ($returnsBool && !boolval($decision))) ? {
+        return false
+    }
+}
+(__joss_db_is_connected() && JossDbState::$driver == "sqlite") ? {
+    mixed $insertedKey = $db->insertReturningKey($attrs, $pk)
+    ($insertedKey === null) ? {
+        return false
+    }
+    $attrs [$pk] = $insertedKey
+} : {
+    ($db->insert($attrs) <= 0) ? {
+        return false
+    }
+}
+$self ["__attrs"] = $attrs
 $self ["__exists"] = true
 map $newOrigIns = {
 }
@@ -375,6 +449,30 @@ public func Model_updateOrCreate(string $className, map $search, map $vals = {
 }
 
 public func Model_delete(map $self) : bool {
+    ($self ["__softDeletes"] == true) ? {
+        return __joss_model_set_deleted($self, now())
+    }
+    return Model_forceDelete($self)
+}
+
+private func __joss_model_set_deleted(map $self, mixed $value): bool {
+    string $pk = strval($self ["__pk"])
+    mixed $id = Model_getAttr($self, $pk)
+    guard ($id !== null) : { return false }
+    string $column = strval($self ["__deletedAt"])
+    map $changes = {}
+    $changes [$column] = $value
+    var $db = new GranDB()
+    $db->table(strval($self ["__table"]))
+    $db->where($pk, "=", $id)
+    guard ($db->update($changes) > 0) : { return false }
+    Model_setAttr($self, $column, $value)
+    map $original = $self ["__original"]
+    $original [$column] = $value
+    return true
+}
+
+public func Model_forceDelete(map $self): bool {
     var $db = new GranDB()
     $db->table(strval($self ["__table"]))
     map $attrs = isset($self ["__attrs"]) ? $self ["__attrs"] : {
@@ -382,18 +480,13 @@ public func Model_delete(map $self) : bool {
     string $pk = isset($self ["__pk"]) ? strval($self ["__pk"]) : "id"
     (isset($attrs [$pk])) ? {
         $db->where($pk, "=", $attrs [$pk])
-        $db->delete()
-        return true
+        return $db->delete() > 0
     }
     return false
 }
 
 public func Model_restore(map $self) : bool {
-    return true
-}
-
-public func Model_forceDelete(map $self): bool {
-    return Model_delete($self)
+    return ($self ["__softDeletes"] == true) && __joss_model_set_deleted($self, null)
 }
 
 public func Model_toArray(map $self): map {

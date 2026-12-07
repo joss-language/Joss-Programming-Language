@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -107,7 +108,9 @@ func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, outExe)
-	cmd.Env = append(os.Environ(), "HOST=127.0.0.1", "PORT=18999")
+	port := strconv.Itoa(allocFreePort(t))
+	addr := net.JoinHostPort("127.0.0.1", port)
+	cmd.Env = append(os.Environ(), "HOST=127.0.0.1", "PORT="+port)
 	var outBuf bytes.Buffer
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &outBuf
@@ -123,7 +126,7 @@ func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 	var homeResp string
 	for i := 0; i < 20; i++ {
 		time.Sleep(50 * time.Millisecond)
-		if resp, rerr := httpGetLocal("127.0.0.1:18999", "/"); rerr == nil && len(resp) > 0 {
+		if resp, rerr := httpGetLocal(addr, "/"); rerr == nil && len(resp) > 0 {
 			homeResp = resp
 			break
 		}
@@ -136,12 +139,12 @@ func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 		t.Fatalf("unexpected GET / response:\n%s\nserver logs:\n%s", homeResp, outBuf.String())
 	}
 
-	saludoResp, err := httpGetLocal("127.0.0.1:18999", "/saludo/Joss")
+	saludoResp, err := httpGetLocal(addr, "/saludo/Joss")
 	if err != nil || !strings.Contains(saludoResp, "HTTP/1.1 200 OK") || !strings.Contains(saludoResp, "Joss") {
 		t.Fatalf("unexpected GET /saludo/Joss response (err=%v):\n%s", err, saludoResp)
 	}
 
-	loginResp, err := httpGetLocal("127.0.0.1:18999", "/login")
+	loginResp, err := httpGetLocal(addr, "/login")
 	if err != nil || !strings.Contains(loginResp, "HTTP/1.1 200 OK") {
 		t.Fatalf("unexpected GET /login response (err=%v):\n%s", err, loginResp)
 	}

@@ -1838,6 +1838,12 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				}
 				return eqRes, nil
 			}
+			if (e.Operator == "==" || e.Operator == "!=") && cmpLeft.Type().Kind == TypeKindMixed && cmpRight.Type().Kind == TypeKindMixed {
+				// Two independently boxed scalar values must compare by payload.
+				// Previously both operands stayed boxed and compared allocation addresses.
+				cmpLeft = l.unboxIfMixed(cmpLeft)
+				cmpRight = l.unboxIfMixed(cmpRight)
+			}
 			if cmpLeft.Type().Kind == TypeKindMixed && cmpRight.Type().Kind != TypeKindString && cmpRight.Type().Kind != TypeKindMixed {
 				cmpLeft = l.unboxIfMixed(cmpLeft)
 			}

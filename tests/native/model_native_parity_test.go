@@ -71,6 +71,7 @@ print("BLOCKED:" . strval($bOk) . "|CNT:" . strval(User::count()));
 var $u2 = User::firstOrCreate({"email": "grace@joss.dev"}, {"name": "Grace", "active": true});
 var $u2Again = User::firstOrCreate({"email": "grace@joss.dev"}, {"name": "Ignored", "active": false});
 print("FOC:" . strval($u2->id == $u2Again->id) . "|" . strval($u2Again->name));
+print("FOC_IDS:" . strval($u2->id) . ":" . strval($u2Again->id));
 
 var $u2Upd = User::updateOrCreate({"email": "grace@joss.dev"}, {"name": "Grace Hopper"});
 print("UOC:" . strval($u2Upd->name));
@@ -149,6 +150,7 @@ print("HIDDEN_OMITTED:" . strval(!array_key_exists("email", $m)) . "|HAS_NAME:" 
 		"SAVED:true|true",
 		"BLOCKED:false|CNT:1",
 		"FOC:true|Grace",
+		"FOC_IDS:2:2",
 		"UOC:Grace Hopper",
 		"SCOPE:Ada Lovelace",
 		"EAGER_USERS:2",

@@ -1,6 +1,7 @@
 package native_test
 
 import (
+	"context"
 	"encoding/binary"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
@@ -137,7 +139,9 @@ print("GUI_SERVER_DONE");
 		}
 	}
 
-	cmd := exec.Command(outExe)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, outExe)
 	cmd.Env = append(os.Environ(), "JOSS_GUI_HEADLESS=1", "APP_NAME=Joss GUI Test")
 	out, err := cmd.CombinedOutput()
 	if err != nil {

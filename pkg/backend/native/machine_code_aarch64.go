@@ -2246,7 +2246,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitFmovToGen(regX0, 0)
 	b.emitRet(regX30)
 
-	if b.hasRelocTarget("fn_intval") {
+	if b.hasRelocTarget("fn_intval", "fn_boolval") {
 		b.emitNativeIntval()
 	}
 	if b.hasRelocTarget("__joss_file_get_bytes") || (b.target.OS != "windows" && b.hasRelocTarget("__joss_timezone_data")) {
@@ -5256,7 +5256,7 @@ func (b *ARM64Builder) emitNativeFileGetContents() {
 	sysClose := uint64(57)
 	if b.target.OS == "darwin" {
 		atFdcwd = 0xFFFFFFFFFFFFFFFE // Darwin: AT_FDCWD = -2
-		sysOpenat = 0x20001CE
+		sysOpenat = 463              // Darwin SYS_openat
 		sysLseek = 0x20000C7
 		sysRead = 0x2000003
 		sysClose = 0x2000006
@@ -5707,11 +5707,20 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.emitLdr(regX23, regX29, 48)
 	b.emitEpilog(80)
 
-	// fn_env(x0 = key, x1 = defaultVal) -> x0 = val from loaded environment map, or defaultVal
+	// fn_env(x0 = key, x1 = defaultVal) -> x0 = environment value or defaultVal
 	b.defineLabel("fn_env")
 	b.emitProlog(32)
 	b.emitStr(regX0, regX29, 16) // key
 	b.emitStr(regX1, regX29, 24) // defaultVal
+	if b.target.OS == "darwin" && !b.isJITMode {
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm64_env_use_default")
+		b.emitDynamicImportCall("c", "getenv")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm64_env_lookup_file")
+		b.emitEpilog(32)
+		b.defineLabel(".arm64_env_lookup_file")
+	}
 
 	b.emitLoadDataAddr(regX1, dataOffEnvMap)
 	b.emitLdr(regX0, regX1, 0)
@@ -5851,7 +5860,7 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 		sysClose := uint64(57)
 		if b.target.OS == "darwin" {
 			atFdcwd = 0xFFFFFFFFFFFFFFFE
-			sysOpenat = 0x20001CE
+			sysOpenat = 463 // Darwin SYS_openat
 			sysClose = 0x2000006
 		}
 		b.emitLoadImm64(regX0, atFdcwd)

@@ -21,6 +21,10 @@ executar uma consulta sem filtro.
 
 ## Model ORM
 
+Com SQLite, o backend nativo recupera a chave primária na mesma instrução
+que insere o registro. Uma chamada posterior a `save()` pode atualizar essa
+instância e acompanha os campos alterados desde a última gravação.
+
 Um modelo declara sua configuração por meio de propriedades protegidas com
 valores literais. Os metadados são calculados uma vez por classe. A atribuição
 em massa fica bloqueada por padrão por segurança: declare `fillable` ou
