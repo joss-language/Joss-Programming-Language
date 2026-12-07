@@ -38,6 +38,9 @@ func httpGetLocal(addr, path string) (string, error) {
 			resp.Write(buf[:n])
 		}
 		if rerr != nil {
+			if resp.Len() == 0 {
+				return "", rerr
+			}
 			break
 		}
 	}
@@ -117,17 +120,24 @@ func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("failed to start native web server: %v", err)
 	}
-	defer func() {
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
+	exited := make(chan struct{})
+	var serverErr error
+	go func() {
+		serverErr = cmd.Wait()
+		close(exited)
 	}()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		<-exited
+	})
 
 	var homeResp string
+	var homeErr error
 	for i := 0; i < 20; i++ {
 		time.Sleep(50 * time.Millisecond)
-		if resp, rerr := httpGetLocal(addr, "/"); rerr == nil && len(resp) > 0 {
-			homeResp = resp
+		homeResp, homeErr = httpGetLocal(addr, "/")
+		dialErr, dialing := homeErr.(*net.OpError)
+		if !dialing || dialErr.Op != "dial" {
 			break
 		}
 	}
@@ -136,7 +146,13 @@ func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 		!strings.Contains(homeResp, "<html lang=\"es\"") ||
 		!strings.Contains(homeResp, "Bienvenido a") ||
 		!strings.Contains(homeResp, "Joss Compiler v") {
-		t.Fatalf("unexpected GET / response:\n%s\nserver logs:\n%s", homeResp, outBuf.String())
+		select {
+		case <-exited:
+		case <-time.After(200 * time.Millisecond):
+			_ = cmd.Process.Kill()
+			<-exited
+		}
+		t.Fatalf("first GET / failed (request: %v, server: %v):\n%s\nserver logs:\n%s", homeErr, serverErr, homeResp, outBuf.String())
 	}
 
 	saludoResp, err := httpGetLocal(addr, "/saludo/Joss")

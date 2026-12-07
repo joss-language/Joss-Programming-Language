@@ -354,6 +354,23 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 			b.emitJlLabel(".sock_posix_acc_fail")
 		}
 		b.emitBytes(0x49, 0x89, 0xC6) // mov r14, rax
+		if b.target.OS == "darwin" {
+			// setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one))
+			b.emitBytes(0xC7, 0x04, 0x24, 0x01, 0x00, 0x00, 0x00) // mov dword [rsp], 1
+			b.emitBytes(0x4C, 0x89, 0xF7)                         // mov rdi, r14
+			b.emitBytes(0xBE, 0xFF, 0xFF, 0x00, 0x00)             // mov esi, SOL_SOCKET
+			b.emitBytes(0xBA, 0x22, 0x10, 0x00, 0x00)             // mov edx, SO_NOSIGPIPE
+			b.emitBytes(0x49, 0x89, 0xE2)                         // mov r10, rsp
+			b.emitBytes(0x41, 0xB8, 0x04, 0x00, 0x00, 0x00)       // mov r8d, 4
+			b.emitSocketSyscall(54, 105)
+			b.emitBytes(0x0F, 0x05)
+			b.emitJaeLabel(".sock_posix_acc_configured")
+			b.emitBytes(0x4C, 0x89, 0xF7) // mov rdi, r14
+			b.emitSocketSyscall(3, 6)
+			b.emitBytes(0x0F, 0x05)
+			b.emitJmpLabel(".sock_posix_acc_fail")
+			b.defineLabel(".sock_posix_acc_configured")
+		}
 
 		b.emitBytes(0xB9, 0x48, 0x00, 0x00, 0x00) // mov ecx, 72
 		b.emitCallLabel("__joss_os_alloc")

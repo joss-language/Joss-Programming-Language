@@ -920,6 +920,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitCmp(regX2, regX4)
 	b.emitBranchCond(condEQ, ".tostr_convert_int")
 	b.emitLoadImm64(regX4, 2) // tag == 2 (JOSS_TAG_FLOAT)
+	b.emitCmp(regX2, regX4)
 	b.emitBranchCond(condEQ, "joss_f64_to_string")
 	b.emitLoadImm64(regX4, 3) // tag == 3 (JOSS_TAG_BOOL)
 	b.emitBranchCond(condEQ, ".tostr_boxed_bool")
@@ -2603,9 +2604,15 @@ func (b *ARM64Builder) emitNativeTime() {
 		b.emitSubImm(regSP, regSP, 16)
 		b.emitAddImm(regX0, regSP, 0)
 		b.emitLoadImm64(regX1, 0)
+		b.emitLoadImm64(regX2, 0)    // optional mach_absolute_time output
 		b.emitLoadImm64(regX16, 116) // SYS_gettimeofday
 		b.emitSyscall()
+		b.emitBranchCond(condCS, ".arm_time_darwin_failed")
 		b.emitLdr(regX0, regSP, 0)
+		b.emitAddImm(regSP, regSP, 16)
+		b.emitRet(regX30)
+		b.defineLabel(".arm_time_darwin_failed")
+		b.emitLoadImm64(regX0, 0)
 		b.emitAddImm(regSP, regSP, 16)
 		b.emitRet(regX30)
 	case "windows":

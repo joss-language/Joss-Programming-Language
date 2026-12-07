@@ -24,6 +24,9 @@ operaciones sin filtro fallan antes de ejecutar una consulta.
 Con SQLite, el backend nativo recupera la clave primaria en la misma
 instrucción que inserta el registro. `save()` puede actualizar después esa
 instancia y conserva los cambios detectados desde su última persistencia.
+Al hidratar un atributo con cast `bool`, SQLite devuelve un entero y el
+modelo lo convierte a `false` si es cero o a `true` si es distinto de cero.
+Una columna SQL `NULL` conserva su valor nulo.
 
 Un modelo declara configuración mediante propiedades protegidas con valores
 literales. La metadata se calcula una vez por clase. Por seguridad, la asignación

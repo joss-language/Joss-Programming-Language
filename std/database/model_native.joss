@@ -68,7 +68,28 @@ public func Model_query(string $className): map {
     return Model_newInstance($className)
 }
 
-public func Model_getAttr(map $self, string $name): mixed {
+private func __joss_model_cast_attribute(map $casts, string $name, mixed $value): mixed {
+    (strval($casts [$name] ?? "") != "bool") ? {
+        return $value
+    }
+    int $kind = __joss_value_kind($value)
+    ($kind == 0) ? {
+        return $value
+    }
+    ($kind == 1 || $kind == 3) ? {
+        return intval($value) != 0
+    }
+    string $text = strval($value)
+    ($text == "1" || $text == "t" || $text == "T" || $text == "true" || $text == "TRUE" || $text == "True") ? {
+        return true
+    }
+    ($text == "0" || $text == "f" || $text == "F" || $text == "false" || $text == "FALSE" || $text == "False") ? {
+        return false
+    }
+    return $value
+}
+
+public func Model_getAttr(map $self, string $name) : mixed {
     map $relations = $self ["__relations"] ?? {
 }
 (array_key_exists($name, $relations)) ? {
@@ -76,35 +97,45 @@ public func Model_getAttr(map $self, string $name): mixed {
 }
 map $attrs = isset($self ["__attrs"]) ? $self ["__attrs"] : {
 }
-return isset($attrs [$name]) ? $attrs [$name] : null
+(array_key_exists($name, $attrs)) ? {
+    return $attrs [$name]
+}
+return null
 }
 
 public func Model_setAttr(map $self, string $name, mixed $val) : void {
     map $attrs = isset($self ["__attrs"]) ? $self ["__attrs"] : {
     }
-    $attrs [$name] = $val
-    $self ["__attrs"] = $attrs
+    map $meta = __joss_model_meta(strval($self ["__class"]))
+    map $casts = $meta ["casts"] ?? {
+}
+$attrs [$name] = __joss_model_cast_attribute($casts, $name, $val)
+$self ["__attrs"] = $attrs
 }
 
-public func Model_fill(map $self, map $attrs): map {
+public func Model_fill(map $self, map $attrs) : map {
     map $cur = isset($self ["__attrs"]) ? $self ["__attrs"] : {
     }
-    foreach ($attrs as $k => $v) {
-        $cur [strval($k)] = $v
-    }
-    $self ["__attrs"] = $cur
-    return $self
+    map $meta = __joss_model_meta(strval($self ["__class"]))
+    map $casts = $meta ["casts"] ?? {
+}
+foreach ($attrs as $k => $v) {
+    string $name = strval($k)
+    $cur [$name] = __joss_model_cast_attribute($casts, $name, $v)
+}
+$self ["__attrs"] = $cur
+return $self
 }
 
-public func Model_forceFill(map $self, map $attrs): map {
+public func Model_forceFill(map $self, map $attrs) : map {
     return Model_fill($self, $attrs)
 }
 
-public func Model_where(map $self, string $col, mixed $arg2, mixed $arg3 = null, int $hasArg3 = 0): map {
+public func Model_where(map $self, string $col, mixed $arg2, mixed $arg3 = null, int $hasArg3 = 0) : map {
     array $wheres = isset($self ["__wheres"]) ? $self ["__wheres"] : []
     string $op = ($hasArg3 != 0) ? strval($arg2) : "="
     mixed $val = ($hasArg3 != 0) ? $arg3 : $arg2
-    $wheres [] = {"bool": "AND", "col": $col, "op": $op, "val": $val
+    $wheres [] = {"bool" : "AND", "col" : $col, "op": $op, "val": $val
 }
 $self ["__wheres"] = $wheres
 return $self
@@ -278,10 +309,11 @@ public func Model_get(map $self) : array {
     foreach ($rows as $row) {
         map $inst = Model_newInstance($cls)
         (is_map($row)) ? {
-            $inst ["__attrs"] = $row
+            Model_fill($inst, $row)
+            map $attributes = $inst ["__attrs"]
             map $orig = {
         }
-        foreach ($row as $rk => $rv) {
+        foreach ($attributes as $rk => $rv) {
             $orig [strval($rk)] = $rv
         }
         $inst ["__original"] = $orig
@@ -343,7 +375,7 @@ public func Model_save(map $self) : bool {
     }
     foreach ($attrs as $ak => $av) {
         string $ks = strval($ak)
-        (!isset($orig [$ks]) || ($orig [$ks] != $av)) ? {
+        (!array_key_exists($ks, $orig) || ($orig [$ks] != $av)) ? {
             $changes [$ks] = $av
         }
     }
@@ -536,8 +568,8 @@ public func Model_isDirty(map $self, string $col = ""): bool {
     map $orig = isset($self ["__original"]) ? $self ["__original"] : {
     }
     ($col != "") ? {
-        bool $hasA = isset($attrs [$col])
-        bool $hasO = isset($orig [$col])
+        bool $hasA = array_key_exists($col, $attrs)
+        bool $hasO = array_key_exists($col, $orig)
         ($hasA != $hasO) ? {
             return true
         }
@@ -548,7 +580,7 @@ public func Model_isDirty(map $self, string $col = ""): bool {
     }
     foreach ($attrs as $k => $v) {
         string $ks = strval($k)
-        (!isset($orig [$ks]) || ($orig [$ks] != $v)) ? {
+        (!array_key_exists($ks, $orig) || ($orig [$ks] != $v)) ? {
             return true
         }
     }

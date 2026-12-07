@@ -72,9 +72,14 @@ var $u2 = User::firstOrCreate({"email": "grace@joss.dev"}, {"name": "Grace", "ac
 var $u2Again = User::firstOrCreate({"email": "grace@joss.dev"}, {"name": "Ignored", "active": false});
 print("FOC:" . strval($u2->id == $u2Again->id) . "|" . strval($u2Again->name));
 print("FOC_IDS:" . strval($u2->id) . ":" . strval($u2Again->id));
+print("CAST_RELOAD:" . strval($u2Again->active));
 
 var $u2Upd = User::updateOrCreate({"email": "grace@joss.dev"}, {"name": "Grace Hopper"});
 print("UOC:" . strval($u2Upd->name));
+$u2Upd->active = false;
+$u2Upd->save();
+var $inactive = User::where("email", "grace@joss.dev")->first();
+print("CAST_FALSE:" . strval($inactive->active) . "|" . strval($inactive->isClean()));
 
 // 4. Local scope + Find
 var $scoped = User::scope("named", "Ada Lovelace")->first();
@@ -104,7 +109,7 @@ var $m = $u1->toMap();
 print("HIDDEN_OMITTED:" . strval(!array_key_exists("email", $m)) . "|HAS_NAME:" . strval(array_key_exists("name", $m)));
 `
 
-	// 1. Compile and execute Native LLVM binary against real SQLite3
+	// 1. Compile and execute a native binary against real SQLite3.
 	tmpDir := t.TempDir()
 	dbFileNative := filepath.Join(tmpDir, "model_native.sqlite")
 
@@ -151,7 +156,9 @@ print("HIDDEN_OMITTED:" . strval(!array_key_exists("email", $m)) . "|HAS_NAME:" 
 		"BLOCKED:false|CNT:1",
 		"FOC:true|Grace",
 		"FOC_IDS:2:2",
+		"CAST_RELOAD:true",
 		"UOC:Grace Hopper",
+		"CAST_FALSE:false|true",
 		"SCOPE:Ada Lovelace",
 		"EAGER_USERS:2",
 		"EAGER_POSTS:2",

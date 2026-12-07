@@ -244,6 +244,23 @@ func (b *ARM64Builder) emitNativeServer() {
 		b.emitBranchCond(condLT, ".arm_acc_fail")
 	}
 	b.emitMovReg(regX19, regX0) // clientFd
+	if b.target.OS == "darwin" {
+		// A peer that closes before the response must fail the write, not
+		// terminate the listener with SIGPIPE.
+		b.emitLoadImm64(regX0, 1)
+		b.emitStr(regX0, regX29, 32)
+		b.emitMovReg(regX0, regX19)
+		b.emitLoadImm64(regX1, 0xFFFF) // SOL_SOCKET
+		b.emitLoadImm64(regX2, 0x1022) // SO_NOSIGPIPE
+		b.emitAddImm(regX3, regX29, 32)
+		b.emitLoadImm64(regX4, 4)
+		emitSyscallNum(sysSetsockopt)
+		b.emitBranchCond(condCC, ".arm_acc_configured")
+		b.emitMovReg(regX0, regX19)
+		emitSyscallNum(sysClose)
+		b.emitBranch(".arm_acc_fail")
+		b.defineLabel(".arm_acc_configured")
+	}
 
 	// Allocate client object
 	b.emitLoadImm64(regX0, 72)

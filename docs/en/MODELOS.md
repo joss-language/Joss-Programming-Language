@@ -23,6 +23,9 @@ unfiltered query.
 With SQLite, the native backend reads the primary key in the same statement
 that inserts the record. A later `save()` can update that instance and tracks
 the fields changed since it was last saved.
+When hydrating an attribute with a `bool` cast, SQLite returns an integer and
+the model converts zero to `false` and any other integer to `true`. A SQL
+`NULL` column keeps its null value.
 
 A model declares configuration through protected properties with literal
 values. Metadata is calculated once per class. Mass assignment is blocked by
