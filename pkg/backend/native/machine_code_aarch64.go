@@ -660,12 +660,13 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".is_str_false")
-	if b.usesExtendedStdlib {
-		b.emitLdr(regX0, regX29, 16)
-		b.emitCall("fn_is_array")
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condNE, ".is_str_false")
-	}
+	b.emitCall("fn_is_array")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condNE, ".is_str_false")
+	b.emitLdr(regX0, regX29, 16)
+	b.emitCall("fn_is_map")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condNE, ".is_str_false")
 	b.emitLdr(regX0, regX29, 16)
 	b.emitLdr(regX2, regX0, 0)
 	b.emitLoadImm64(regX3, 0x4A4F53534D415021)
@@ -1293,14 +1294,15 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel("joss_obj_set_field_str")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".obj_set_ret")
-	b.emitProlog(48)
+	b.emitProlog(64)
 	b.emitStr(regX0, regSP, 16) // obj
 	b.emitStr(regX1, regSP, 24) // key
 	b.emitStr(regX2, regSP, 32) // val
 	b.emitCall("joss_unbox_value")
-	b.emitStr(regX0, regSP, 16) // unboxed obj
-	b.emitLdr(regX4, regX0, 8)  // head
-	b.emitStr(regX4, regSP, 40) // currNode
+	b.emitStr(regX0, regSP, 16)  // unboxed obj
+	b.emitLdr(regX4, regX0, 8)   // head
+	b.emitStr(regX4, regSP, 40)  // currNode
+	b.emitStr(regXZR, regSP, 48) // prevNode
 	b.emitLdr(regX0, regSP, 24)
 	b.emitCall("joss_unbox_value")
 	b.emitStr(regX0, regSP, 24) // unboxed key
@@ -1328,9 +1330,12 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitCall("__joss_rt_strcmp")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".obj_set_update")
+	// Keep string keys in the same lexical order as foreach in pkg/core.
+	b.emitBranchCond(condGT, ".obj_set_alloc")
 
 	b.defineLabel(".obj_set_next")
 	b.emitLdr(regX2, regSP, 40)
+	b.emitStr(regX2, regSP, 48)
 	b.emitLdr(regX2, regX2, 16)
 	b.emitStr(regX2, regSP, 40)
 	b.emitBranch(".obj_set_loop")
@@ -1339,7 +1344,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLdr(regX2, regSP, 40) // currNode
 	b.emitLdr(regX3, regSP, 32) // val
 	b.emitStr(regX3, regX2, 8)  // currNode.val = val
-	b.emitEpilog(48)
+	b.emitEpilog(64)
 
 	b.defineLabel(".obj_set_alloc")
 	b.emitLoadImm64(regX0, 24)
@@ -1349,9 +1354,16 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLdr(regX3, regSP, 16) // obj
 	b.emitStr(regX1, regX0, 0)
 	b.emitStr(regX2, regX0, 8)
-	b.emitLdr(regX4, regX3, 8) // old head
+	b.emitLdr(regX4, regSP, 40) // successor
 	b.emitStr(regX4, regX0, 16)
+	b.emitLdr(regX5, regSP, 48) // predecessor
+	b.emitCmp(regX5, regXZR)
+	b.emitBranchCond(condEQ, ".obj_set_insert_head")
+	b.emitStr(regX0, regX5, 16)
+	b.emitBranch(".obj_set_count")
+	b.defineLabel(".obj_set_insert_head")
 	b.emitStr(regX0, regX3, 8)
+	b.defineLabel(".obj_set_count")
 	// Increment map/object count at [obj, #0] if it is not a class name pointer (>= 0x10000)
 	b.emitLdr(regX5, regX3, 0)
 	b.emitLoadImm64(regX6, 0x10000)
@@ -1360,7 +1372,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitAddImm(regX5, regX5, 1)
 	b.emitStr(regX5, regX3, 0)
 	b.defineLabel(".obj_set_skip_cnt")
-	b.emitEpilog(48)
+	b.emitEpilog(64)
 
 	b.defineLabel(".obj_set_ret")
 	b.emitRet(regX30)
@@ -1520,6 +1532,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitStr(regX20, regX4, 0)
 	b.emitAddImm(regX2, regX2, 1)
 	b.emitStr(regX2, regX19, 0)
+	b.emitMovReg(regX0, regX19) // push returns the array, including after growth.
 	b.emitLdr(regX19, regSP, 16)
 	b.emitLdr(regX20, regSP, 24)
 	b.emitEpilog(32)
@@ -6048,7 +6061,10 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	}
 
 	b.defineLabel("fn_math_unused_end")
-	// Real implementations of joss_is_map / joss_is_array separated from string passthrough
+	b.emitExtendedValueKind()
+}
+
+func (b *ARM64Builder) emitCollectionKind() {
 	b.defineLabel("joss_is_map")
 	b.defineLabel("fn_is_map")
 	b.emitProlog(16)
@@ -6133,7 +6149,9 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.defineLabel(".arm64_is_arr_false")
 	b.emitLoadImm64(regX0, 0)
 	b.emitEpilog(16)
+}
 
+func (b *ARM64Builder) emitExtendedValueKind() {
 	// fn___joss_value_kind(x0 = tagged/mixed value) -> x0 = canonical kind.
 	b.defineLabel("fn___joss_value_kind")
 	b.emitProlog(32)
@@ -6370,6 +6388,7 @@ func (b *ARM64Builder) emitProgram(prog *ir.Program, jitMode bool) error {
 	b.asmListing.WriteString(fmt.Sprintf("; Joss Self-Contained Native Compiler — AArch64 Machine Code Listing\n; Target: %s/%s\n\n", b.target.OS, b.target.Arch))
 
 	b.emitEntrypointAndRuntime(prog.Functions["main"] != nil)
+	b.emitCollectionKind()
 
 	fnNames := make([]string, 0, len(prog.Functions))
 	for name := range prog.Functions {
