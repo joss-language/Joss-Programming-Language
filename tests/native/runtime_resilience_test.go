@@ -2,12 +2,55 @@ package native_test
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestNative_FileExistsChecksPresentAndMissingPaths(t *testing.T) {
+	exe := buildNativeTestServerExe(t, `
+public func main(): int {
+    (file_exists("present.txt") && !file_exists("missing.txt")) ? { return 0 }
+    return 1
+}`, "file_exists_probe")
+	workdir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workdir, "present.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe)
+	cmd.Dir = workdir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("native file_exists probe failed: %v\n%s", err, out)
+	}
+}
+
+func TestNative_SleepUsesJossCallingConvention(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+		minimum      time.Duration
+	}{
+		{"sleep", `sleep(1); print("SLEEP_DONE")`, 950 * time.Millisecond},
+		{"usleep", `usleep(200000); print("SLEEP_DONE")`, 180 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exe := buildNativeTestServerExe(t, tc.source, tc.name)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			started := time.Now()
+			out, err := exec.CommandContext(ctx, exe).CombinedOutput()
+			if err != nil || !strings.Contains(string(out), "SLEEP_DONE") {
+				t.Fatalf("native %s failed: %v\n%s", tc.name, err, out)
+			}
+			if elapsed := time.Since(started); elapsed < tc.minimum {
+				t.Fatalf("native %s returned after %s, want at least %s", tc.name, elapsed, tc.minimum)
+			}
+		})
+	}
+}
 
 func TestNative_ReadableStackTraceOnUncaughtThrow(t *testing.T) {
 	jossBin := wbBuildJossCLI(t)

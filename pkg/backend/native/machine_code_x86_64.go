@@ -2808,8 +2808,8 @@ func (b *MachineCodeBuilder) emitValueLengthAndTypeHelpers() {
 func (b *MachineCodeBuilder) emitTypeCheckHelpers() {
 	b.defineLabel("joss_is_map")
 	b.defineLabel("fn_is_map")
-	b.emitCallLabel("joss_unbox_value")                   // rax = unboxed val
 	b.emitBytes(0x45, 0x31, 0xD2)                         // xor r10d, r10d
+	b.emitBytes(0x48, 0x89, 0xC8)                         // mov rax, rcx
 	b.emitBytes(0x48, 0x81, 0xF8, 0x00, 0x00, 0x40, 0x00) // cmp rax, 0x400000
 	b.emitJlLabel(".is_map_ret")
 	b.emitBytes(0x49, 0x89, 0xC3)       // mov r11, rax
@@ -2817,6 +2817,17 @@ func (b *MachineCodeBuilder) emitTypeCheckHelpers() {
 	b.emitJneLabel(".is_map_ret")
 	b.emitBytes(0x48, 0xF7, 0xC0, 0x07, 0x00, 0x00, 0x00) // test rax, 7
 	b.emitJneLabel(".is_map_ret")
+	b.emitBytes(0x4C, 0x8B, 0x08)                         // mov r9, [rax]
+	b.emitBytes(0x4D, 0x89, 0xCB)                         // mov r11, r9
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x20)                   // shr r11, 32
+	b.emitBytes(0x41, 0x81, 0xFB, 0xB4, 0xA3, 0x92, 0x81) // cmp r11d, 0x8192A3B4
+	b.emitJneLabel(".is_map_check_raw")
+	b.emitBytes(0x41, 0x83, 0xF9, 0x06) // cmp r9d, 6 (JOSS_TAG_MAP)
+	b.emitJeLabel(".is_map_yes")
+	b.emitBytes(0x41, 0x83, 0xF9, 0x07) // cmp r9d, 7 (JOSS_TAG_OBJECT)
+	b.emitJeLabel(".is_map_yes")
+	b.emitJmpLabel(".is_map_ret")
+	b.defineLabel(".is_map_check_raw")
 	b.emitBytes(0x49, 0xBB, 0x02, 0x50, 0x05, 0x4A, 0x02, 0x50, 0x05, 0x4A) // mov r11, 0x4A0550024A055002
 	b.emitBytes(0x4C, 0x39, 0x18)                                           // cmp [rax], r11
 	b.emitJeLabel(".is_map_yes")
@@ -2832,8 +2843,8 @@ func (b *MachineCodeBuilder) emitTypeCheckHelpers() {
 	// joss_is_array / fn_is_array(rcx = val) -> rax = 1 if valid non-map JossArray header, 0 otherwise
 	b.defineLabel("joss_is_array")
 	b.defineLabel("fn_is_array")
-	b.emitCallLabel("joss_unbox_value")                   // rax = unboxed val
 	b.emitBytes(0x45, 0x31, 0xD2)                         // xor r10d, r10d
+	b.emitBytes(0x48, 0x89, 0xC8)                         // mov rax, rcx
 	b.emitBytes(0x48, 0x81, 0xF8, 0x00, 0x00, 0x40, 0x00) // cmp rax, 0x400000
 	b.emitJlLabel(".is_arr_ret")
 	b.emitBytes(0x49, 0x89, 0xC3)       // mov r11, rax
@@ -2841,6 +2852,15 @@ func (b *MachineCodeBuilder) emitTypeCheckHelpers() {
 	b.emitJneLabel(".is_arr_ret")
 	b.emitBytes(0x48, 0xF7, 0xC0, 0x07, 0x00, 0x00, 0x00) // test rax, 7
 	b.emitJneLabel(".is_arr_ret")
+	b.emitBytes(0x4C, 0x8B, 0x08)                         // mov r9, [rax]
+	b.emitBytes(0x4D, 0x89, 0xCB)                         // mov r11, r9
+	b.emitBytes(0x49, 0xC1, 0xEB, 0x20)                   // shr r11, 32
+	b.emitBytes(0x41, 0x81, 0xFB, 0xB4, 0xA3, 0x92, 0x81) // cmp r11d, 0x8192A3B4
+	b.emitJneLabel(".is_arr_check_raw")
+	b.emitBytes(0x41, 0x83, 0xF9, 0x05) // cmp r9d, 5 (JOSS_TAG_ARRAY)
+	b.emitJeLabel(".is_arr_yes")
+	b.emitJmpLabel(".is_arr_ret")
+	b.defineLabel(".is_arr_check_raw")
 	b.emitBytes(0x49, 0xBB, 0x01, 0x40, 0x1A, 0xA1, 0x01, 0x40, 0x1A, 0xA1) // mov r11, 0xA11A4001A11A4001
 	b.emitBytes(0x4C, 0x39, 0x18)                                           // cmp [rax], r11
 	b.emitJeLabel(".is_arr_yes")
@@ -3722,6 +3742,24 @@ func (b *MachineCodeBuilder) emitNativeTime() {
 			b.emitBytes(0x48, 0x83, 0xC4, 0x28) // add rsp, 40
 			b.emitBytes(0xC3)
 		} else {
+			b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx (Joss calling convention)
+			b.emitJleLabel(".sleep_posix_done")
+			b.emitBytes(0x48, 0x83, 0xEC, 0x18)                   // sub rsp, 24
+			b.emitBytes(0x48, 0x89, 0x0C, 0x24)                   // mov [rsp], rcx (tv_sec)
+			b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x08, 0, 0, 0, 0) // mov qword ptr [rsp+8], 0 (tv_nsec)
+			b.emitBytes(0x48, 0x89, 0xE7)                         // mov rdi, rsp
+			b.emitBytes(0x31, 0xF6)                               // xor esi, esi
+			if b.target.OS == "darwin" {
+				key := b.registerDynamicImport("/usr/lib/libSystem.B.dylib", "nanosleep")
+				b.emitBytes(0xFF, 0x15)
+				patchOff := b.text.Len()
+				b.emitU32(0)
+				b.relocs = append(b.relocs, machineReloc{kind: relocDynamicIAT, patchOffset: patchOff, dynamicIATKey: key})
+			} else {
+				b.emitBytes(0xB8, 0x23, 0x00, 0x00, 0x00, 0x0F, 0x05) // mov eax, 35 (sys_nanosleep); syscall
+			}
+			b.emitBytes(0x48, 0x83, 0xC4, 0x18) // add rsp, 24
+			b.defineLabel(".sleep_posix_done")
 			b.emitBytes(0x31, 0xC0, 0xC3)
 		}
 	}
@@ -3745,7 +3783,29 @@ func (b *MachineCodeBuilder) emitNativeTime() {
 			b.emitBytes(0x48, 0x83, 0xC4, 0x28) // add rsp, 40
 			b.emitBytes(0xC3)
 		} else {
-			// Linux/Darwin: return 0 (or nanosleep)
+			b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx (Joss calling convention)
+			b.emitJleLabel(".usleep_posix_done")
+			b.emitBytes(0x48, 0x83, 0xEC, 0x18)                   // sub rsp, 24
+			b.emitBytes(0x48, 0x89, 0xC8)                         // mov rax, rcx
+			b.emitBytes(0x31, 0xD2)                               // xor edx, edx
+			b.emitBytes(0xB9, 0x40, 0x42, 0x0F, 0x00)             // mov ecx, 1000000
+			b.emitBytes(0x48, 0xF7, 0xF1)                         // div rcx
+			b.emitBytes(0x48, 0x69, 0xD2, 0xE8, 0x03, 0x00, 0x00) // imul rdx, rdx, 1000
+			b.emitBytes(0x48, 0x89, 0x04, 0x24)                   // mov [rsp], rax (tv_sec)
+			b.emitBytes(0x48, 0x89, 0x54, 0x24, 0x08)             // mov [rsp+8], rdx (tv_nsec)
+			b.emitBytes(0x48, 0x89, 0xE7)                         // mov rdi, rsp
+			b.emitBytes(0x31, 0xF6)                               // xor esi, esi
+			if b.target.OS == "darwin" {
+				key := b.registerDynamicImport("/usr/lib/libSystem.B.dylib", "nanosleep")
+				b.emitBytes(0xFF, 0x15)
+				patchOff := b.text.Len()
+				b.emitU32(0)
+				b.relocs = append(b.relocs, machineReloc{kind: relocDynamicIAT, patchOffset: patchOff, dynamicIATKey: key})
+			} else {
+				b.emitBytes(0xB8, 0x23, 0x00, 0x00, 0x00, 0x0F, 0x05) // mov eax, 35 (sys_nanosleep); syscall
+			}
+			b.emitBytes(0x48, 0x83, 0xC4, 0x18) // add rsp, 24
+			b.defineLabel(".usleep_posix_done")
 			b.emitBytes(0x31, 0xC0, 0xC3)
 		}
 	}
@@ -3775,13 +3835,8 @@ func (b *MachineCodeBuilder) emitNativeTime() {
 	if b.hasRelocTarget("fn_chr") {
 		b.defineLabel("fn_chr")
 		b.emitBytes(0x53, 0x48, 0x83, 0xEC, 0x20) // push rbx; sub rsp, 32
-		if b.target.OS != "windows" {
-			b.emitBytes(0x48, 0x89, 0xFB) // mov rbx, rdi
-			b.emitBytes(0xBF, 0x02, 0x00, 0x00, 0x00)
-		} else {
-			b.emitBytes(0x48, 0x89, 0xCB) // mov rbx, rcx
-			b.emitBytes(0xB9, 0x02, 0x00, 0x00, 0x00)
-		}
+		b.emitBytes(0x48, 0x89, 0xCB)             // mov rbx, rcx (code)
+		b.emitBytes(0xB9, 0x02, 0x00, 0x00, 0x00) // mov ecx, 2 (byte and terminator)
 		b.emitCallLabel("__joss_os_alloc")
 		b.emitBytes(0x88, 0x18)             // mov [rax], bl
 		b.emitBytes(0xC6, 0x40, 0x01, 0x00) // mov byte ptr [rax+1], 0
@@ -6422,17 +6477,9 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	if b.hasRelocTarget("joss_bytes_new") {
 		b.defineLabel("joss_bytes_new")
 		b.emitBytes(0x53, 0x41, 0x54, 0x48, 0x83, 0xEC, 0x28) // push rbx; push r12; sub rsp, 40
-		if b.target.OS != "windows" {
-			b.emitBytes(0x48, 0x89, 0xFB) // mov rbx, rdi (dataPtr)
-			b.emitBytes(0x49, 0x89, 0xF4) // mov r12, rsi (len)
-		} else {
-			b.emitBytes(0x48, 0x89, 0xCB) // mov rbx, rcx (dataPtr)
-			b.emitBytes(0x49, 0x89, 0xD4) // mov r12, rdx (len)
-		}
-		b.emitBytes(0x48, 0xC7, 0xC1, 24, 0, 0, 0) // mov rcx, 24
-		if b.target.OS != "windows" {
-			b.emitBytes(0x48, 0xC7, 0xC7, 24, 0, 0, 0)
-		}
+		b.emitBytes(0x48, 0x89, 0xCB)                         // mov rbx, rcx (dataPtr)
+		b.emitBytes(0x49, 0x89, 0xD4)                         // mov r12, rdx (len)
+		b.emitBytes(0x48, 0xC7, 0xC1, 24, 0, 0, 0)            // mov rcx, 24
 		b.emitCallLabel("__joss_os_alloc")
 		b.emitBytes(0x48, 0x89, 0x18)       // [rax] = dataPtr
 		b.emitBytes(0x4C, 0x89, 0x60, 0x08) // [rax+8] = len
@@ -6484,6 +6531,14 @@ func (b *MachineCodeBuilder) emitExternCall(layout *fnFrameLayout, i *ir.ExternC
 		if i.Dest != nil {
 			b.emitStoreTempFromRAX(layout, i.Dest)
 			b.cachedRAXVal = i.Dest
+		}
+		return
+	}
+	if b.target.OS != "windows" && strings.HasSuffix(strings.ToLower(strings.TrimSpace(i.LibraryPath)), ".dll") {
+		b.emitBytes(0x31, 0xC0) // xor eax, eax
+		b.invalidateRegCache()
+		if i.Dest != nil {
+			b.emitStoreTempFromRAX(layout, i.Dest)
 		}
 		return
 	}

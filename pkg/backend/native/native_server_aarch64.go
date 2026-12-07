@@ -84,6 +84,10 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.defineLabel("fn_Socket_listen")
 	b.defineLabel("Socket_listen")
 	b.emitProlog(128)
+	b.emitStr(regX19, regX29, 16)
+	b.emitStr(regX20, regX29, 24)
+	b.emitStr(regX21, regX29, 32)
+	b.emitStr(regX22, regX29, 40)
 
 	// Save port into x19
 	b.emitMovReg(regX19, regX1)
@@ -208,12 +212,18 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.emitLoadImm64(regX0, 0)
 
 	b.defineLabel(".arm_sock_ret")
+	b.emitLdr(regX19, regX29, 16)
+	b.emitLdr(regX20, regX29, 24)
+	b.emitLdr(regX21, regX29, 32)
+	b.emitLdr(regX22, regX29, 40)
 	b.emitEpilog(128)
 
 	// 3. fn_Socket_accept(sockObj) -> x0 = clientObj
 	b.defineLabel("fn_Socket_accept")
 	b.defineLabel("Socket_accept")
 	b.emitProlog(64)
+	b.emitStr(regX19, regX29, 16)
+	b.emitStr(regX20, regX29, 24)
 
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arm_acc_fail")
@@ -249,6 +259,8 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.emitLoadImm64(regX0, 0)
 
 	b.defineLabel(".arm_acc_ret")
+	b.emitLdr(regX19, regX29, 16)
+	b.emitLdr(regX20, regX29, 24)
 	b.emitEpilog(64)
 
 	// 4. fn_Socket_receive(clientObj, maxBytes) -> x0 = string

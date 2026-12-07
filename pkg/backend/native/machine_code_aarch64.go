@@ -1676,9 +1676,16 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBranchCond(condNE, ".map_delete_after_prev")
 	b.emitLdr(regX5, regSP, 16)
 	b.emitStr(regX3, regX5, 8) // map.head = next
-	b.emitBranch(".map_delete_done")
+	b.emitBranch(".map_delete_dec_count")
 	b.defineLabel(".map_delete_after_prev")
 	b.emitStr(regX3, regX4, 16) // previous.next = next
+	b.defineLabel(".map_delete_dec_count")
+	b.emitLdr(regX5, regSP, 16)
+	b.emitLdr(regX6, regX5, 0) // map.count
+	b.emitCmp(regX6, regXZR)
+	b.emitBranchCond(condLE, ".map_delete_done")
+	b.emitSubImm(regX6, regX6, 1)
+	b.emitStr(regX6, regX5, 0)
 	b.defineLabel(".map_delete_done")
 	b.emitEpilog(48)
 	b.defineLabel(".map_delete_null")
@@ -2151,6 +2158,8 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitNativeBinaryLength()
 	}
 	b.defineLabel("fn_floatval")
+	b.defineLabel("fn_doubleval")
+	b.defineLabel("fn_decimal")
 	b.emitProlog(16)
 	b.emitCall("joss_unbox_value")
 	b.emitLoadImm64(regX1, 0x400000)
@@ -2415,13 +2424,86 @@ func (b *ARM64Builder) emitNativeTime() {
 
 	if b.hasRelocTarget("fn_sleep") {
 		b.defineLabel("fn_sleep")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condLE, ".arm64_sleep_done")
+		b.emitProlog(32)
+		if b.target.OS == "windows" {
+			b.emitLoadImm64(regX1, 1000)
+			b.emitMul(regX0, regX0, regX1)
+			b.emitDynamicImportCall("KERNEL32.dll", "Sleep")
+		} else {
+			b.emitStr(regX0, regSP, 16)  // tv_sec
+			b.emitStr(regXZR, regSP, 24) // tv_nsec = 0
+			b.emitAddImm(regX0, regSP, 16)
+			b.emitLoadImm64(regX1, 0)
+			if b.target.OS == "darwin" {
+				b.emitDynamicImportCall("/usr/lib/libSystem.B.dylib", "nanosleep")
+			} else {
+				b.emitLoadImm64(regX8, 101) // __NR_nanosleep
+				b.emitSyscall()
+			}
+		}
+		b.emitLoadImm64(regX0, 0)
+		b.emitEpilog(32)
+		b.defineLabel(".arm64_sleep_done")
 		b.emitLoadImm64(regX0, 0)
 		b.emitRet(regX30)
 	}
 
 	if b.hasRelocTarget("fn_usleep") {
 		b.defineLabel("fn_usleep")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condLE, ".arm64_usleep_done")
+		b.emitProlog(32)
+		if b.target.OS == "windows" {
+			b.emitLoadImm64(regX1, 1000)
+			b.emitUDiv(regX0, regX0, regX1)
+			b.emitDynamicImportCall("KERNEL32.dll", "Sleep")
+		} else {
+			b.emitLoadImm64(regX2, 1000000)
+			b.emitUDiv(regX3, regX0, regX2) // tv_sec
+			b.emitMul(regX4, regX3, regX2)
+			b.emitSub(regX4, regX0, regX4) // rem micros
+			b.emitLoadImm64(regX2, 1000)
+			b.emitMul(regX4, regX4, regX2) // tv_nsec
+			b.emitStr(regX3, regSP, 16)
+			b.emitStr(regX4, regSP, 24)
+			b.emitAddImm(regX0, regSP, 16)
+			b.emitLoadImm64(regX1, 0)
+			if b.target.OS == "darwin" {
+				b.emitDynamicImportCall("/usr/lib/libSystem.B.dylib", "nanosleep")
+			} else {
+				b.emitLoadImm64(regX8, 101) // __NR_nanosleep
+				b.emitSyscall()
+			}
+		}
 		b.emitLoadImm64(regX0, 0)
+		b.emitEpilog(32)
+		b.defineLabel(".arm64_usleep_done")
+		b.emitLoadImm64(regX0, 0)
+		b.emitRet(regX30)
+	}
+
+	if b.usesExtendedStdlib || b.hasRelocTarget("fn_abs", "fn_min", "fn_max") {
+		b.defineLabel("fn_abs")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condGE, ".arm64_abs_done")
+		b.emitSub(regX0, regXZR, regX0)
+		b.defineLabel(".arm64_abs_done")
+		b.emitRet(regX30)
+
+		b.defineLabel("fn_min")
+		b.emitCmp(regX0, regX1)
+		b.emitBranchCond(condLE, ".arm64_min_done")
+		b.emitMovReg(regX0, regX1)
+		b.defineLabel(".arm64_min_done")
+		b.emitRet(regX30)
+
+		b.defineLabel("fn_max")
+		b.emitCmp(regX0, regX1)
+		b.emitBranchCond(condGE, ".arm64_max_done")
+		b.emitMovReg(regX0, regX1)
+		b.defineLabel(".arm64_max_done")
 		b.emitRet(regX30)
 	}
 
@@ -3209,7 +3291,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			}
 			return nil
 		}
-		if i.BuiltinID == "floatval" && len(i.Args) > 0 {
+		if (i.BuiltinID == "floatval" || i.BuiltinID == "doubleval" || i.BuiltinID == "decimal") && len(i.Args) > 0 {
 			arg := i.Args[0]
 			b.emitLoadValToReg(layout, regX0, arg)
 			switch arg.Type().Kind {
@@ -3218,6 +3300,8 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 				b.emitFmovToGen(regX0, 0)
 			case ir.TypeKindF64, ir.TypeKindDecimal:
 				// Float values already use their IEEE-754 bits in the IR slot.
+			case ir.TypeKindString:
+				b.emitCall("fn_floatval_str")
 			default:
 				// Keep the existing native parser for string inputs and other
 				// conversions whose semantics are not a bit-preserving cast.
@@ -3255,7 +3339,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 				b.emitLoadValToReg(layout, uint32(idx), i.Args[idx])
 			} else if i.BuiltinID == "substr" && idx == 2 && len(i.Args) < 3 {
 				// max int64 is the native sentinel for an omitted length.
-				b.emitLoadImm64(uint32(idx), ^uint64(0))
+				b.emitLoadImm64(uint32(idx), arm64SubstrOmittedLength)
 			} else {
 				b.emitLoadImm64(uint32(idx), 0)
 			}
@@ -4900,6 +4984,13 @@ func (b *ARM64Builder) emitExternCall(layout *arm64FrameLayout, i *ir.ExternCall
 		}
 		return
 	}
+	if b.target.OS != "windows" && strings.HasSuffix(strings.ToLower(strings.TrimSpace(i.LibraryPath)), ".dll") {
+		b.emitLoadImm64(regX0, 0)
+		if i.Dest != nil {
+			b.emitStoreTempReg(layout, regX0, i.Dest)
+		}
+		return
+	}
 
 	// AAPCS64 assigns integer/pointer arguments to X0-X7 and floating-point
 	// arguments to D0-D7 independently. Values overflowing either bank are
@@ -5775,6 +5866,7 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 		b.emitLdr(regX19, regX29, 16)
 		b.emitEpilog(32)
 		b.defineLabel(".fe_arm64_posix_false")
+		b.emitLoadImm64(regX0, 0)
 		b.emitLdr(regX19, regX29, 16)
 		b.emitEpilog(32)
 	}
@@ -5895,20 +5987,37 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.defineLabel("joss_is_map")
 	b.defineLabel("fn_is_map")
 	b.emitProlog(16)
-	b.emitCall("joss_unbox_value")
 	b.emitLoadImm64(regX1, 0x400000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".arm64_is_map_false")
 	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".arm64_is_map_false")
+	b.emitLoadImm64(regX1, 7)
+	b.emitInst(0x8A010002) // and x2, x0, x1
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condNE, ".arm64_is_map_false")
 	b.emitLdr(regX2, regX0, 0)
+	b.emitInst(0xD360FC43) // lsr x3, x2, #32
+	b.emitLoadImm64(regX4, 0x8192A3B4)
+	b.emitCmp(regX3, regX4)
+	b.emitBranchCond(condNE, ".arm64_is_map_check_raw")
+	b.emitInst(0x2A0203E2) // mov w2, w2
+	b.emitLoadImm64(regX4, 6)
+	b.emitCmp(regX2, regX4)
+	b.emitBranchCond(condEQ, ".arm64_is_map_true")
+	b.emitLoadImm64(regX4, 7)
+	b.emitCmp(regX2, regX4)
+	b.emitBranchCond(condEQ, ".arm64_is_map_true")
+	b.emitBranch(".arm64_is_map_false")
+	b.defineLabel(".arm64_is_map_check_raw")
 	b.emitLoadImm64(regX3, 0x100000)
 	b.emitCmp(regX2, regX3)
 	b.emitBranchCond(condCS, ".arm64_is_map_false")
 	b.emitLdr(regX4, regX0, 8)
 	b.emitCmp(regX4, regXZR)
 	b.emitBranchCond(condEQ, ".arm64_is_map_true")
+	b.emitLoadImm64(regX1, 0x400000)
 	b.emitCmp(regX4, regX1)
 	b.emitBranchCond(condCS, ".arm64_is_map_true")
 	b.defineLabel(".arm64_is_map_false")
@@ -5921,13 +6030,27 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.defineLabel("joss_is_array")
 	b.defineLabel("fn_is_array")
 	b.emitProlog(16)
-	b.emitCall("joss_unbox_value")
 	b.emitLoadImm64(regX1, 0x400000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".arm64_is_arr_false")
 	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".arm64_is_arr_false")
+	b.emitLoadImm64(regX1, 7)
+	b.emitInst(0x8A010002) // and x2, x0, x1
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condNE, ".arm64_is_arr_false")
+	b.emitLdr(regX2, regX0, 0)
+	b.emitInst(0xD360FC43) // lsr x3, x2, #32
+	b.emitLoadImm64(regX4, 0x8192A3B4)
+	b.emitCmp(regX3, regX4)
+	b.emitBranchCond(condNE, ".arm64_is_arr_check_raw")
+	b.emitInst(0x2A0203E2) // mov w2, w2
+	b.emitLoadImm64(regX4, 5)
+	b.emitCmp(regX2, regX4)
+	b.emitBranchCond(condEQ, ".arm64_is_arr_true")
+	b.emitBranch(".arm64_is_arr_false")
+	b.defineLabel(".arm64_is_arr_check_raw")
 	b.emitLdr(regX4, regX0, 8) // cap
 	b.emitCmp(regX4, regXZR)
 	b.emitBranchCond(condLE, ".arm64_is_arr_false")
@@ -5939,6 +6062,7 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.emitBranchCond(condLT, ".arm64_is_arr_false")
 	b.emitCmp(regX2, regX4)
 	b.emitBranchCond(condGT, ".arm64_is_arr_false")
+	b.defineLabel(".arm64_is_arr_true")
 	b.emitLoadImm64(regX0, 1)
 	b.emitEpilog(16)
 	b.defineLabel(".arm64_is_arr_false")

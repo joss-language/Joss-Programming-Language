@@ -208,6 +208,31 @@ func TestBuiltinOwnerAdaptsOnlyCompatibleArguments(t *testing.T) {
 	}
 }
 
+func TestBuiltinJSONBindsWithDynamicStatus(t *testing.T) {
+	program := NewProgram("json_owner")
+	owner := NewFunction("__joss_builtin_json", TypeString)
+	owner.AddParam("data", TypeMixed)
+	owner.AddParam("status", TypeI64)
+	program.Functions[owner.Name] = owner
+	main := NewFunction("main", TypeString)
+	data := main.AddParam("data", TypeMixed)
+	status := main.AddParam("status", TypeMixed)
+	result := main.NewTemp(TypeString, "response")
+	main.EntryBlock.AddInstruction(&CallBuiltinInst{Dest: result, BuiltinID: "json", Args: []Value{data, status}})
+	program.Functions[main.Name] = main
+	(&Lowerer{prog: program}).lowerJossHostServiceCalls()
+	instructions := main.EntryBlock.Instructions
+	if len(instructions) != 2 {
+		t.Fatalf("expected a status conversion followed by the Joss owner: %v", instructions)
+	}
+	convert, converts := instructions[0].(*CallBuiltinInst)
+	call, callsOwner := instructions[1].(*CallInst)
+	if !converts || !callsOwner || convert.BuiltinID != "intval" || convert.Args[0] != status ||
+		call.Callee != owner.Name || call.Dest != result || call.Args[0] != data || call.Args[1] != convert.Dest {
+		t.Fatalf("incorrect native JSON binding: %v", instructions)
+	}
+}
+
 func TestBuiltinOrdBindsToCanonicalJossOwner(t *testing.T) {
 	program := NewProgram("ord_owner")
 	owner := NewFunction("__joss_builtin_ord", TypeI64)

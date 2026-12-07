@@ -51,6 +51,14 @@ func (l *Lowerer) lowerJossHostServiceCalls() {
 						call.Args = args
 					}
 					owner = l.prog.Functions["__joss_builtin_"+call.BuiltinID]
+					if call.BuiltinID == "json" && owner != nil && len(call.Args) == 2 {
+						statusType := call.Args[1].Type().Kind
+						if statusType == TypeKindMixed || statusType == TypeKindUnknown {
+							status := fn.NewTemp(TypeI64, "json_status")
+							instructions = append(instructions, &CallBuiltinInst{Dest: status, BuiltinID: "intval", Args: []Value{call.Args[1]}})
+							call.Args = []Value{call.Args[0], status}
+						}
+					}
 					if call.BuiltinID == "in_array" && len(call.Args) == 2 {
 						array := call.Args[1].Type()
 						if array.Kind == TypeKindArray && array.Elem != nil {

@@ -81,9 +81,8 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 	b.defineLabel("Socket_listen")
 	b.emitBytes(0x55, 0x48, 0x89, 0xE5)                   // push rbp; mov rbp, rsp
 	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56) // push rbx, r12..r14 (4 pushes = 32 bytes)
-	b.emitBytes(0x48, 0x83, 0xEC, 0x40)                   // sub rsp, 64 (16-byte aligned before calls: 32+64=96)
-
 	if b.target.OS == "windows" {
+		b.emitBytes(0x48, 0x83, 0xEC, 0x40) // sub rsp, 64 (shadow space and sockaddr)
 		// rcx = host, rdx = port (can be integer or string pointer)
 		b.emitBytes(0x41, 0xBC, 0x50, 0x00, 0x00, 0x00) // mov r12d, 80 (default)
 		b.emitBytes(0x48, 0x85, 0xD2)                   // test rdx, rdx
@@ -182,8 +181,9 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 		b.emitBytes(0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3) // pop r14..r12, rbx, rbp; ret
 	} else {
 		// POSIX (x86_64): rcx = host, rdx = port (int or string)
-		b.emitBytes(0x41, 0xBC, 0x50, 0x00, 0x00, 0x00) // mov r12d, 80 (default)
-		b.emitBytes(0x48, 0x85, 0xD2)                   // test rdx, rdx
+		b.emitBytes(0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00) // sub rsp, 128 (matches the POSIX epilogue)
+		b.emitBytes(0x41, 0xBC, 0x50, 0x00, 0x00, 0x00)       // mov r12d, 80 (default)
+		b.emitBytes(0x48, 0x85, 0xD2)                         // test rdx, rdx
 		b.emitJeLabel(".sock_posix_have_port")
 		b.emitBytes(0x48, 0x81, 0xFA, 0x00, 0x00, 0x01, 0x00) // cmp rdx, 0x10000
 		b.emitJgeLabel(".sock_posix_parse_str")

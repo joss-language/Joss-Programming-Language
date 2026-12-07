@@ -1,5 +1,7 @@
 package native
 
+const arm64SubstrOmittedLength = 1<<63 - 1
+
 // emitNativeStringSearchSliceARM64 emits the generic UTF-8 string primitives
 // used by std/strings. Indices count Unicode code points; emitted code only
 // operates on UTF-8 bytes and contains no product-level policy.
@@ -187,7 +189,7 @@ func (b *ARM64Builder) emitNativeSubstrARM64() {
 	b.emitBranchCond(condLE, ".arm64_substr_binary_start_ready")
 	b.emitMovReg(regX20, regX22)
 	b.defineLabel(".arm64_substr_binary_start_ready")
-	b.emitLoadImm64(regX3, ^uint64(0))
+	b.emitLoadImm64(regX3, arm64SubstrOmittedLength)
 	b.emitCmp(regX21, regX3)
 	b.emitBranchCond(condEQ, ".arm64_substr_binary_omitted")
 	b.emitCmp(regX21, regXZR)
@@ -263,7 +265,7 @@ func (b *ARM64Builder) emitNativeSubstrARM64() {
 	b.emitLoadImm64(regX21, 0)
 	b.emitBranch(".arm64_substr_length_ready")
 	b.defineLabel(".arm64_substr_start_clamped")
-	b.emitLoadImm64(regX0, ^uint64(0))
+	b.emitLoadImm64(regX0, arm64SubstrOmittedLength)
 	b.emitCmp(regX21, regX0)
 	b.emitBranchCond(condEQ, ".arm64_substr_length_omitted")
 	b.emitCmp(regX21, regXZR)
@@ -291,8 +293,6 @@ func (b *ARM64Builder) emitNativeSubstrARM64() {
 	b.emitLoadImm64(regX23, 0) // byte cursor
 	b.emitLoadImm64(regX24, 0) // rune cursor
 	b.defineLabel(".arm64_substr_find_start")
-	b.emitCmp(regX24, regX20)
-	b.emitBranchCond(condGE, ".arm64_substr_start_found")
 	b.emitAdd(regX0, regX19, regX23)
 	b.emitLdrb(regX1, regX0, 0)
 	b.emitCmp(regX1, regXZR)
@@ -302,6 +302,8 @@ func (b *ARM64Builder) emitNativeSubstrARM64() {
 	b.emitAndW(regX4, regX1, regX2)
 	b.emitCmp(regX4, regX3)
 	b.emitBranchCond(condEQ, ".arm64_substr_start_continuation")
+	b.emitCmp(regX24, regX20)
+	b.emitBranchCond(condGE, ".arm64_substr_start_found")
 	b.emitAddImm(regX24, regX24, 1)
 	b.defineLabel(".arm64_substr_start_continuation")
 	b.emitAddImm(regX23, regX23, 1)
@@ -311,8 +313,6 @@ func (b *ARM64Builder) emitNativeSubstrARM64() {
 
 	// Continue to the exclusive end rune and retain its byte offset.
 	b.defineLabel(".arm64_substr_find_end")
-	b.emitCmp(regX24, regX25)
-	b.emitBranchCond(condGE, ".arm64_substr_end_found")
 	b.emitAdd(regX0, regX19, regX23)
 	b.emitLdrb(regX1, regX0, 0)
 	b.emitCmp(regX1, regXZR)
@@ -322,6 +322,8 @@ func (b *ARM64Builder) emitNativeSubstrARM64() {
 	b.emitAndW(regX4, regX1, regX2)
 	b.emitCmp(regX4, regX3)
 	b.emitBranchCond(condEQ, ".arm64_substr_end_continuation")
+	b.emitCmp(regX24, regX25)
+	b.emitBranchCond(condGE, ".arm64_substr_end_found")
 	b.emitAddImm(regX24, regX24, 1)
 	b.defineLabel(".arm64_substr_end_continuation")
 	b.emitAddImm(regX23, regX23, 1)

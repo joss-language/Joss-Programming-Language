@@ -20,6 +20,10 @@ import (
 // program strictly through the Joss Native pipeline (IR -> Tier-1/Tier-2 LLVM JIT),
 // without invoking the legacy Go AST interpreter.
 func executeInlineSourceNative(virtualName, source string, capture bool) (string, string, int, error) {
+	return executeInlineSourceNativeWithEnv(virtualName, source, capture, nil)
+}
+
+func executeInlineSourceNativeWithEnv(virtualName, source string, capture bool, envOverrides map[string]string) (string, string, int, error) {
 	l := parser.NewLexer(source)
 	p := parser.NewParser(l)
 	prog := p.ParseProgram()
@@ -59,7 +63,7 @@ func executeInlineSourceNative(virtualName, source string, capture bool) (string
 	}
 
 	// Fast path: Tier-1 in-memory JIT when output streaming is requested.
-	if !capture {
+	if !capture && len(envOverrides) == 0 {
 		emitter := native.SelectCodeEmitter(native.HostTarget(), false)
 		if jitExe, jitErr := emitter.CompileInMemory(irProg); jitErr == nil {
 			defer jitExe.Free()
@@ -95,6 +99,9 @@ func executeInlineSourceNative(virtualName, source string, capture bool) (string
 
 	cmd := exec.Command(binPath)
 	cmd.Env = os.Environ()
+	for key, value := range envOverrides {
+		cmd.Env = append(cmd.Env, key+"="+value)
+	}
 	var stdoutBuf, stderrBuf bytes.Buffer
 	if capture {
 		cmd.Stdout = &stdoutBuf
@@ -110,7 +117,9 @@ func executeInlineSourceNative(virtualName, source string, capture bool) (string
 	if runErr != nil {
 		if ee, ok := runErr.(*exec.ExitError); ok {
 			exitCode = ee.ExitCode()
-			runErr = nil
+			if exitCode >= 0 {
+				runErr = nil
+			}
 		}
 	}
 	return stdoutBuf.String(), stderrBuf.String(), exitCode, runErr
