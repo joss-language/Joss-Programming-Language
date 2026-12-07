@@ -21,7 +21,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	"github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -30,10 +29,6 @@ import (
 )
 
 func TestNative_RSASignAndHttpRequestMap(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang/zig not available on PATH")
-	}
 
 	source := `
 		string $date = gmdate("D, d M Y H:i:s");
@@ -83,10 +78,6 @@ func TestNative_RSASignAndHttpRequestMap(t *testing.T) {
 }
 
 func TestNative_RSASignPKCS8(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang/zig not available on PATH")
-	}
 
 	source := `
 		string $pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\nMzEfYyjiWA4R4/M2bS1GB4t7NXp98C369X660nE0Y9G1527A5P15+K5W3r4L+3W5\n-----END PRIVATE KEY-----";
@@ -129,10 +120,6 @@ func TestNative_RSASignPKCS8(t *testing.T) {
 }
 
 func TestDifferential_CryptoAndHttpPrimitives(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang/zig not available on PATH")
-	}
 
 	bcryptBytes, err := bcrypt.GenerateFromPassword([]byte("Sup3rS3cret!"), bcrypt.MinCost)
 	if err != nil {
@@ -273,10 +260,6 @@ func TestDifferential_CryptoAndHttpPrimitives(t *testing.T) {
 }
 
 func TestNative_BinaryBytesRoundTrip(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang/zig not available on PATH")
-	}
 
 	rawPNG := append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n', 0x00, 0x00, 0x00, 0x0D, 'I', 'H', 'D', 'R', 0x00, 0x01, 0x02, 0x03}, bytes.Repeat([]byte{0x7F, 0x00, 0xAB}, 64)...)
 	wantSum := sha256.Sum256(rawPNG)

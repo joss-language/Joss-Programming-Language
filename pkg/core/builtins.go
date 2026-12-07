@@ -80,6 +80,8 @@ var builtinDefinitions = joinBuiltinGroups(
 	builtinGroup(builtinIO, typesystem.Mixed,
 		"back", "response", "request", "session", "redirect", "file_get_contents", "file_put_contents", "unlink",
 		"file_delete", "mkdir", "toon_decode", "hive_read_box", "run", "__joss_storage_get", "__joss_http_read_request", "__joss_http_inject_header"),
+	[]builtinDefinition{{name: "__joss_socket_recv_bytes", domain: builtinIO, returnType: typesystem.Parse("array<int>")}},
+	builtinGroup(builtinIO, typesystem.Int, "__joss_socket_send_bytes"),
 
 	builtinGroup(builtinSerialization, typesystem.Bool, "json_verify"),
 	builtinGroup(builtinSerialization, typesystem.String, "json_encode"),

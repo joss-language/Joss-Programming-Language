@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	core "github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -18,10 +17,6 @@ import (
 )
 
 func TestNativeParity_Phase4_ModelORM(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang not available on PATH")
-	}
 	if runtime.GOOS == "windows" {
 		t.Skip("SQLite3 C development library not preinstalled on Windows CI runner")
 	}

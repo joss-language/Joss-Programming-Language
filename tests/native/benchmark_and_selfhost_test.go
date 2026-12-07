@@ -17,11 +17,6 @@ import (
 )
 
 func TestPhase8_SizeAndPerformanceComparison(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang not available on PATH")
-	}
-
 	source := `
 public func fib(int $n): int {
 	($n <= 1) ? {
@@ -149,12 +144,9 @@ print(tokenize_and_count("var $x = 10 + 20;"));
 	if !ok {
 		t.Fatalf("interpreter failed: %s", errInfo)
 	}
-	llvmOut, llvmErr, exitCode, runErr := compileAndRunLLVM(t, source, "selfhost_lexer", nil)
-	if runErr != nil || exitCode != 0 {
-		t.Fatalf("LLVM selfhost_lexer failed (exit %d, err=%v, stderr=%s)", exitCode, runErr, llvmErr)
-	}
-	if interpOut != llvmOut || interpOut != "7" {
-		t.Fatalf("selfhost lexer mismatch: interp=%q llvm=%q want=\"7\"", interpOut, llvmOut)
+	natOut, natErr := compileAndRunNativeMemoryProbe(t, "selfhost_lexer", source)
+	if strings.TrimSpace(natOut) != "7" || strings.TrimSpace(interpOut) != "7" {
+		t.Fatalf("selfhost lexer mismatch: interp=%q native=%q stderr=%q want=\"7\"", interpOut, natOut, natErr)
 	}
 }
 

@@ -1,0 +1,78 @@
+// Pure-Joss view template compiler/renderer (migrated from pkg/viewtemplate).
+public class JossViewTemplate {
+    private static func isIdentChar(string $ch): bool {
+        (($ch >= "a" && $ch <= "z") || ($ch >= "A" && $ch <= "Z") || ($ch >= "0" && $ch <= "9") || $ch == "_") ? {
+            return true
+        }
+        return false
+    }
+
+    public static func extractDirectives(string $template) : array<string> {
+        array<string> $found = []
+        array<string> $known = ["@if", "@else", "@endif", "@foreach", "@endforeach", "@extends", "@section", "@endsection", "@yield"]
+        int $n = strlen($template)
+        int $i = 0
+        while ($i < $n) {
+            (substr($template, $i, 1) == "@") ? {
+                foreach ($known as $dir) {
+                    int $dn = strlen($dir)
+                    ($i + $dn <= $n && substr($template, $i, $dn) == $dir) ? {
+                        bool $boundaryOk = ($i + $dn == $n) ||!JossViewTemplate::isIdentChar(substr($template, $i + $dn, 1))
+                        ($boundaryOk) ? {
+                            $found [] = $dir
+                        }
+                    }
+                }
+            }
+            $i = $i + 1
+        }
+        return $found
+    }
+
+    private static func renderIfBlocks(string $src, map<string, mixed> $data) : string {
+        string $out = $src
+        while (true) {
+            mixed $pos = strpos($out, "@if(")
+            ($pos === false) ? {
+                break
+            }
+            int $start = intval($pos)
+            mixed $closeParen = strpos(substr($out, $start + 4), ")")
+            ($closeParen === false) ? {
+                break
+            }
+            int $condLen = intval($closeParen)
+            string $rawCond = trim(substr($out, $start + 4, $condLen))
+            string $key = str_starts_with($rawCond, "$") ? substr($rawCond, 1) : $rawCond
+            int $bodyStart = $start + 4 + $condLen + 1
+            mixed $endPos = strpos(substr($out, $bodyStart), "@endif")
+            ($endPos === false) ? {
+                break
+            }
+            int $bodyLen = intval($endPos)
+            string $body = substr($out, $bodyStart, $bodyLen)
+            bool $truthy = isset($data [$key]) && boolval($data [$key])
+            string $replacement = $truthy ? $body : ""
+            $out = substr($out, 0, $start) . $replacement . substr($out, $bodyStart + $bodyLen + 6)
+        }
+        return $out
+    }
+
+    public static func render(string $template, map<string, mixed> $data) : string {
+        string $out = JossViewTemplate::renderIfBlocks($template, $data)
+        foreach ($data as $k => $v) {
+            string $ks = strval($k)
+            string $valStr = ($v == null) ? "" : strval($v)
+            $out = str_replace("{{ $" . $ks . " }}", html_escape($valStr), $out)
+            $out = str_replace("{{$" . $ks . "}}", html_escape($valStr), $out)
+            $out = str_replace("{!! $" . $ks . " !!}", $valStr, $out)
+            $out = str_replace("{!!$" . $ks . "!!}", $valStr, $out)
+            (str_starts_with($ks, "__section_")) ? {
+                string $secName = substr($ks, 10)
+                $out = str_replace("@yield(\"" . $secName . "\")", $valStr, $out)
+                $out = str_replace("@yield('" . $secName . "')", $valStr, $out)
+            }
+        }
+        return $out
+    }
+}

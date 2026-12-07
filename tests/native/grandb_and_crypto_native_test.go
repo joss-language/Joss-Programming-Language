@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	core "github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -18,10 +17,6 @@ import (
 )
 
 func TestNative_GranDB_RealSQLiteCRUD(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang not available on PATH")
-	}
 	tmpDir := t.TempDir()
 	dbFile := filepath.Join(tmpDir, "app.sqlite")
 
@@ -89,10 +84,6 @@ print($del);
 }
 
 func TestNative_RustPrimitives_PBKDF2AndSHA256(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang not available on PATH")
-	}
 
 	source := `
 string $digest = sha256("joss");
@@ -103,13 +94,10 @@ print(strlen($h));
 print(password_verify($h, "Sup3rS3cret!"));
 print(password_verify($h, "WrongPass"));
 `
-	llvmOut, llvmErr, exitCode, runErr := compileAndRunLLVM(t, source, "openssl_crypto", nil)
-	if runErr != nil || exitCode != 0 {
-		t.Fatalf("LLVM openssl_crypto failed (exit=%d, err=%v, stderr=%s)", exitCode, runErr, llvmErr)
-	}
-	lines := strings.Split(llvmOut, "\n")
+	natOut, _ := compileAndRunNativeMemoryProbe(t, "openssl_crypto", source)
+	lines := strings.Split(strings.TrimSpace(natOut), "\n")
 	if len(lines) != 4 || lines[0] != "5d08c17929884fb7c199d17ed77fce23847382ad1ea0486f68aa9b7ffeabb63c" || lines[1] != "119" || lines[2] != "true" || lines[3] != "false" {
-		t.Fatalf("unexpected Rust/Joss crypto output:\ngot:\n%s", llvmOut)
+		t.Fatalf("unexpected Rust/Joss crypto output:\ngot:\n%s", natOut)
 	}
 	t.Logf("[Joss + Rust Native Crypto] SHA-256=%s, PBKDF2-HMAC-SHA256(100k) len=%s verify OK", lines[0], lines[1])
 }

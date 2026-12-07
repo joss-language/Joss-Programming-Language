@@ -48,17 +48,10 @@ public func __joss_tcp_close(mixed $socket): void {
 }
 
 public func __joss_tcp_write_byte_array(mixed $socket, array<int> $bytes) : int {
-    ($socket == null) ? {
-        return - 1
+    ($socket == null || count($bytes) == 0) ? {
+        return 0
     }
-    string $wire = ""
-    int $i = 0
-    int $length = count($bytes)
-    while ($i < $length) {
-        $wire = $wire . chr(__joss_bit_and(intval($bytes [$i]), 255))
-        $i = $i + 1
-    }
-    return __joss_tcp_write($socket, $wire)
+    return __joss_socket_send_bytes($socket, $bytes)
 }
 
 public func __joss_tcp_read_byte_array(mixed $socket, int $n) : array<int> {
@@ -66,18 +59,17 @@ public func __joss_tcp_read_byte_array(mixed $socket, int $n) : array<int> {
     ($socket == null || $n <= 0) ? {
         return $out
     }
-    string $wire = ""
-    while (strlen($wire) < $n) {
-        string $chunk = __joss_tcp_read_bytes($socket, $n - strlen($wire))
-        (strlen($chunk) == 0) ? {
+    while (count($out) < $n) {
+        array<int> $chunk = __joss_socket_recv_bytes($socket, $n - count($out))
+        int $got = count($chunk)
+        ($got <= 0) ? {
             break
         }
-        $wire = $wire . $chunk
-    }
-    int $i = 0
-    while ($i < strlen($wire)) {
-        $out [] = __joss_string_byte_at($wire, $i)
-        $i = $i + 1
+        int $i = 0
+        while ($i < $got) {
+            $out [] = intval($chunk [$i])
+            $i = $i + 1
+        }
     }
     return $out
 }

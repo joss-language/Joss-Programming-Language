@@ -18,8 +18,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-
-	backend "github.com/jossecurity/joss/pkg/backend/native"
 )
 
 func startMockPGServer(t *testing.T, authMode string, user, pass string, dropFirstQuery bool) int {
@@ -517,11 +515,6 @@ func startMockPGSchemaServer(t *testing.T, user, pass string) (int, *[]string, *
 }
 
 func TestNative_SchemaDDLAndClosureAutoBackend(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang/zig not available on PATH")
-	}
-
 	jossExe := buildJossCLIBinaryForTest(t)
 
 	t.Run("closure_lexical_capture_auto_backend_vs_anterior", func(t *testing.T) {

@@ -91,16 +91,18 @@ func performMigrations(rt *core.Runtime) error {
 				// Never mark a migration as applied unless its schema effect is
 				// observable in the connected database. Native execution can return
 				// exit 0 even when a Schema callback was not lowered.
-				migrationStem := strings.TrimSuffix(filename, filepath.Ext(filename))
-				if sep := strings.IndexByte(migrationStem, '_'); sep >= 0 {
-					migrationStem = migrationStem[sep+1:]
-				}
-				logicalTable, tableErr := migrationTableName(migrationStem)
-				if tableErr != nil {
-					return fmt.Errorf("resolviendo tabla de migracion %s: %w", filename, tableErr)
-				}
-				if exists, ok := rt.ExecuteSchemaHasTable(logicalTable); !ok || !exists {
-					return fmt.Errorf("la migracion %s termino sin crear la tabla %q; salida nativa: %s", filename, logicalTable, nativeStderr)
+				if upMethod.Body != nil && strings.Contains(upMethod.Body.String(), "Schema::create(") {
+					migrationStem := strings.TrimSuffix(filename, filepath.Ext(filename))
+					if sep := strings.IndexByte(migrationStem, '_'); sep >= 0 {
+						migrationStem = migrationStem[sep+1:]
+					}
+					logicalTable, tableErr := migrationTableName(migrationStem)
+					if tableErr != nil {
+						return fmt.Errorf("resolviendo tabla de migracion %s: %w", filename, tableErr)
+					}
+					if exists, ok := rt.ExecuteSchemaHasTable(logicalTable); !ok || !exists {
+						return fmt.Errorf("la migracion %s termino sin crear la tabla %q; salida nativa: %s", filename, logicalTable, nativeStderr)
+					}
 				}
 			} else {
 				return fmt.Errorf("la migracion %s no define up()", filename)

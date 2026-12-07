@@ -22,7 +22,7 @@ func ValidateAOTCapabilities(program *ir.Program, target Target) error {
 }
 
 // ValidateAOTCapabilitiesForBackend validates AOT capabilities for a specific
-// backend kind. BackendLLVM links joss_web_rt.c with native SQLite3 support.
+// backend kind.
 func ValidateAOTCapabilitiesForBackend(program *ir.Program, target Target, backend BackendKind) error {
 	if target.OS == "" {
 		target = HostTarget()
@@ -62,7 +62,7 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 		if !isDatabaseHostBridgeRuntime(name) {
 			return
 		}
-		if backend == BackendLLVM || hasProgramFunction(program, name) {
+		if hasProgramFunction(program, name) {
 			return
 		}
 		if jitMode && jit.SupportsInProcessHostBridge() && jit.HasHostBridgeHandler(name) {
@@ -70,139 +70,8 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 		}
 		report("database runtime " + name + " (no native implementation or available JIT callback)")
 	}
-	isSupportedLLVMHostService := func(className, methodName string) bool {
-		if backend != BackendLLVM {
-			return false
-		}
-		switch className {
-		case "Cron":
-			switch methodName {
-			case "schedule", "runDue":
-				return true
-			}
-		case "Cache":
-			switch methodName {
-			case "get", "put", "has", "forget":
-				return true
-			}
-		case "Markdown":
-			switch methodName {
-			case "readFile", "toHtml":
-				return true
-			}
-		case "Blueprint":
-			return true
-		case "Process":
-			switch methodName {
-			case "constructor", "start", "wait", "kill", "pid":
-				return true
-			}
-		case "Response", "WebResponse", "Request", "Session", "Cookie", "Auth", "MFA", "TwoFactor", "Sitemap", "IndexNow", "SmtpClient", "Mail", "Http":
-			return true
-		case "System":
-			switch methodName {
-			case "Run", "sleep", "env", "log", "now":
-				return true
-			}
-		case "Schema":
-			switch methodName {
-			case "create", "table", "drop", "dropIfExists", "rename", "hasTable", "hasColumn", "hasForeign":
-				return true
-			}
-		case "WebSocket":
-			switch methodName {
-			case "subscribe", "unsubscribe", "publish", "subscriberCount":
-				return true
-			}
-		case "AI":
-			switch methodName {
-			case "client", "chat":
-				return true
-			}
-		case "Notify":
-			switch methodName {
-			case "app", "registerDevice", "unregisterDevice", "pendingMessages", "acknowledge":
-				return true
-			}
-		case "Plugin":
-			switch methodName {
-			case "call", "load", "path", "platform", "stream":
-				return true
-			}
-		case "Console":
-			switch methodName {
-			case "log", "error", "readLine", "green", "red", "yellow", "blue", "cyan", "magenta", "gray", "bold", "clear", "color":
-				return true
-			}
-		case "FileStream":
-			switch methodName {
-			case "open", "read", "write", "seek", "size", "flush", "close":
-				return true
-			}
-		case "StreamReader":
-			switch methodName {
-			case "open", "readLine", "readToEnd", "close":
-				return true
-			}
-		case "StreamWriter":
-			switch methodName {
-			case "open", "write", "writeLine", "flush", "close":
-				return true
-			}
-		case "DateTime":
-			switch methodName {
-			case "now", "create", "parse", "format", "timestamp", "iso", "year", "month", "day", "hour", "minute", "second", "add", "sub", "diff":
-				return true
-			}
-		case "DateInterval":
-			switch methodName {
-			case "days", "hours", "minutes", "seconds", "totalSeconds":
-				return true
-			}
-		case "Zip":
-			switch methodName {
-			case "extract":
-				return true
-			}
-		case "Model":
-			return true
-		case "Window":
-			return true
-		case "Redis":
-			switch methodName {
-			case "connect", "set", "get", "del", "forget", "has", "ttl", "flush":
-				return true
-			}
-		case "Lang":
-			switch methodName {
-			case "locale", "setLocale", "get":
-				return true
-			}
-		case "Mutex":
-			switch methodName {
-			case "new", "lock", "unlock":
-				return true
-			}
-		case "RWMutex":
-			switch methodName {
-			case "new", "lock", "unlock", "rLock", "rUnlock":
-				return true
-			}
-		case "WaitGroup":
-			switch methodName {
-			case "new", "add", "done", "wait":
-				return true
-			}
-		case "Socket":
-			switch methodName {
-			case "tcp", "listen", "accept", "read", "recv", "send", "write", "close", "connect", "bind":
-				return true
-			}
-		}
-		return false
-	}
 	checkHostService := func(className, methodName string) {
-		if hasJossHostServiceImplementation(program, className, methodName) || hasProgramFunction(program, className+"_"+methodName) || isSupportedHostService(target, className, methodName) || isSupportedLLVMHostService(className, methodName) {
+		if hasJossHostServiceImplementation(program, className, methodName) || hasProgramFunction(program, className+"_"+methodName) || isSupportedHostService(target, className, methodName) {
 			return
 		}
 		service := className + "::" + methodName
@@ -210,19 +79,6 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 			return
 		}
 		report("host service " + service + " (no Joss implementation or native platform ABI)")
-	}
-	checkLLVMOnlyRuntimeCall := func(name string) {
-		if backend == BackendLLVM {
-			return
-		}
-		clean := strings.TrimPrefix(name, "fn_")
-		trimmed := strings.TrimPrefix(clean, "joss_")
-		if hasProgramFunction(program, clean) || hasProgramFunction(program, trimmed) || clean == "joss_ws_wrap" || clean == "joss_register_plugin_dispatcher" || clean == "joss___joss_http_dispatch" {
-			return
-		}
-		if jitMode && jit.SupportsInProcessHostBridge() && jit.HasHostBridgeHandler(trimmed) {
-			return
-		}
 	}
 	checkProductShim := func(name string) {
 		if strings.HasPrefix(strings.TrimPrefix(name, "fn_"), "SEO_") {
@@ -236,7 +92,7 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 		}
 	}
 	checkARM64Stub := func(name string) {
-		if target.Arch != "arm64" || backend == BackendLLVM {
+		if target.Arch != "arm64" {
 			return
 		}
 		clean := strings.TrimPrefix(name, "fn_")
@@ -250,7 +106,7 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 	}
 	checkTargetBuiltin := func(name string) {
 		clean := strings.TrimPrefix(name, "fn_")
-		if target.OS == "windows" && target.Arch == "arm64" && backend != BackendLLVM {
+		if target.OS == "windows" && target.Arch == "arm64" {
 			switch clean {
 			case "__joss_syscall":
 				report("builtin __joss_syscall (POSIX syscall ABI is unavailable on Windows ARM64)")
@@ -267,31 +123,26 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 					checkProductShim(call.BuiltinID)
 					checkARM64Stub(call.BuiltinID)
 					if call.BuiltinID == "json_decode" {
-						if backend != BackendLLVM && !hasProgramFunction(program, "__joss_host_JSON_decode") && (!jitMode || !jit.SupportsInProcessHostBridge() || !jit.HasHostBridgeHandler("json_decode")) {
+						if !hasProgramFunction(program, "__joss_host_JSON_decode") && (!jitMode || !jit.SupportsInProcessHostBridge() || !jit.HasHostBridgeHandler("json_decode")) {
 							report("builtin json_decode (native implementation unavailable; JIT host callback unavailable)")
 						}
 					}
 					checkDatabaseCall(call.BuiltinID)
-					checkLLVMOnlyRuntimeCall(call.BuiltinID)
 				case *ir.CallRuntimeInst:
 					checkTargetBuiltin(call.Func)
 					checkDatabaseCall(call.Func)
 					checkProductShim(call.Func)
 					checkARM64Stub(call.Func)
-					checkLLVMOnlyRuntimeCall(call.Func)
 				case *ir.CallInst:
 					checkTargetBuiltin(call.Callee)
 					checkDatabaseCall(call.Callee)
 					checkProductShim(call.Callee)
 					checkARM64Stub(call.Callee)
-					checkLLVMOnlyRuntimeCall(call.Callee)
 					if program.Functions[call.Callee] == nil && isUnimplementedFrameworkTarget("fn_"+call.Callee) {
 						report("framework method " + call.Callee + " (missing Joss implementation; placeholder emission is disabled)")
 					}
 				case *ir.CallHostServiceInst:
-					if !isSupportedLLVMHostService(call.ClassName, call.MethodName) {
-						checkProductShim(call.ClassName + "_" + call.MethodName)
-					}
+					checkProductShim(call.ClassName + "_" + call.MethodName)
 					checkHostService(call.ClassName, call.MethodName)
 				case *ir.TryCatchInst:
 					scanBlocks(call.TryBlocks)

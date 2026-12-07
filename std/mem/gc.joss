@@ -6,108 +6,267 @@ public class JossGC {
     public array<int> $sizes = []
     public array<int> $marks = []
     public array<int> $roots = []
-    public int $bytesLive = 0
-    public int $collections = 0
+    private map<string, int> $ptrIndex = {
+}
+private map<string, array<int >> $edges = {
+}
+public int $bytesLive = 0
+public int $collections = 0
+public int $thresholdBytes = 2097152
+public int $maxBytes = 0
+public int $gogc = 100
+public int $softMemLimit = 0
+public int $prevLiveBytes = 0
+public int $consecutiveGrowthCycles = 0
+public int $totalAllocs = 0
+public int $totalFreed = 0
+public string $lastError = ""
 
-    public func Init(): void {
-        $this->ptrs = []
-        $this->sizes = []
-        $this->marks = []
-        $this->roots = []
-        $this->bytesLive = 0
-        $this->collections = 0
+public func Init(int $gogc = 100, int $softMemLimit = 0): void {
+    $this->ptrs = []
+    $this->sizes = []
+    $this->marks = []
+    $this->roots = []
+    $this->ptrIndex = {
+}
+$this->edges = {
+}
+$this->bytesLive = 0
+$this->collections = 0
+$this->gogc = $gogc
+$this->softMemLimit = ($softMemLimit>0) ? $softMemLimit : 0
+$this->thresholdBytes = ($this->softMemLimit> 0 && $this->softMemLimit < 2097152) ? $this->softMemLimit : 2097152
+$this->maxBytes = 0
+$this->prevLiveBytes = 0
+$this->consecutiveGrowthCycles = 0
+$this->totalAllocs = 0
+$this->totalFreed = 0
+$this->lastError = ""
+}
+
+public func setGOGC(int $percent): void {
+    $this->gogc = $percent
+}
+
+public func setSoftMemLimit(int $bytes): void {
+    $this->softMemLimit = ($bytes > 0) ? $bytes : 0
+}
+
+public func setMaxBytes(int $bytes): void {
+    $this->maxBytes = ($bytes > 0) ? $bytes : 0
+}
+
+public func hasLeakTrend(): bool {
+    return $this->consecutiveGrowthCycles >= 5
+}
+
+public func computeNextThreshold(int $liveBefore, int $liveAfter): int {
+    ($this->gogc < 0) ? {
+        return($this->softMemLimit > 0) ? $this->softMemLimit : 9223372036854775807
     }
-
-    public func alloc(int $bytes): int {
-        int $sz = ($bytes > 0) ? $bytes : 16
-        int $ptr = JossOS::allocRaw($sz)
-        ($ptr == 0) ? {
-            return 0
-        }
-        array_push($this->ptrs, $ptr)
-        array_push($this->sizes, $sz)
-        array_push($this->marks, 0)
-        $this->bytesLive = $this->bytesLive + $sz
-        return $ptr
-    }
-
-    public func addRoot(int $ptr) : void {
-        ($ptr != 0) ? {
-            array_push($this->roots, $ptr)
+    int $target = $liveAfter + intval(($liveAfter * $this->gogc) / 100)
+    (($liveBefore > 0) && (($liveAfter * 4) < $liveBefore)) ? {
+        int $tight = $liveAfter + intval($liveAfter / 4)
+        ($tight < $target) ? {
+            $target = $tight
         }
     }
-
-    public func markPtr(int $ptr) : void {
-        int $n = count($this->ptrs)
-        int $i = 0
-        while ($i < $n) {
-            ($this->ptrs [$i] == $ptr) ? {
-                $this->marks [$i] = 1
-                return
-            }
-            $i = $i + 1
-        }
+    ($target < 2097152) ? {
+        $target = 2097152
     }
-
-    public func collect() : int {
-        int $n = count($this->ptrs)
-        int $i = 0
-        while ($i < $n) {
-            $this->marks [$i] = 0
-            $i = $i + 1
-        }
-
-        int $rn = count($this->roots)
-        int $r = 0
-        while ($r < $rn) {
-            $this->markPtr(intval($this->roots [$r]))
-            $r = $r + 1
-        }
-
-        array<int> $keptPtrs = []
-        array<int> $keptSizes = []
-        array<int> $keptMarks = []
-        int $freed = 0
-        int $newBytes = 0
-        $i = 0
-        while ($i < $n) {
-            int $p = intval($this->ptrs [$i])
-            int $s = intval($this->sizes [$i])
-            int $m = intval($this->marks [$i])
-            ($m == 1) ? {
-                array_push($keptPtrs, $p)
-                array_push($keptSizes, $s)
-                array_push($keptMarks, 0)
-                $newBytes = $newBytes + $s
-            } : {
-                JossOS::freeRaw($p)
-                $freed = $freed + 1
-            }
-            $i = $i + 1
-        }
-
-        $this->ptrs = $keptPtrs
-        $this->sizes = $keptSizes
-        $this->marks = $keptMarks
-        $this->bytesLive = $newBytes
-        $this->collections = $this->collections + 1
-        return $freed
+    (($this->softMemLimit > 0) && ($target > $this->softMemLimit)) ? {
+        int $floorLimit = $liveAfter + 65536
+        $target = ($floorLimit < $this->softMemLimit) ? $this->softMemLimit : $floorLimit
     }
+    return $target
+}
 
-    public func liveCount(): int {
-        return count($this->ptrs)
+public func alloc(int $bytes) : int {
+    $this->lastError = ""
+    (($bytes < 0) || ($bytes > 1073741824)) ? {
+        $this->lastError = "JOSS-MEM-007: tamaño de asignación inválido"
+        return 0
     }
-
-    public func freeAll(): void {
-        $this->roots = []
+    int $sz = ($bytes > 0) ? $bytes : 16
+    (($this->thresholdBytes > 0) && (($this->bytesLive + $sz) >= $this->thresholdBytes)) ? {
         $this->collect()
+    }
+    (($this->maxBytes > 0) && (($this->bytesLive + $sz) > $this->maxBytes)) ? {
+        $this->lastError = "JOSS-MEM-007: límite de memoria de JossGC excedido"
+        return 0
+    }
+    int $ptr = JossOS::allocRaw($sz)
+    ($ptr == 0) ? {
+        return 0
+    }
+    JossOS::zeroRaw($ptr, $sz)
+    $this->ptrIndex [strval($ptr)] = count($this->ptrs) + 1
+    array_push($this->ptrs, $ptr)
+    array_push($this->sizes, $sz)
+    array_push($this->marks, 0)
+    $this->bytesLive = $this->bytesLive + $sz
+    $this->totalAllocs = $this->totalAllocs + 1
+    return $ptr
+}
+
+public func addRoot(int $ptr) : void {
+    ($ptr != 0) ? {
+        array_push($this->roots, $ptr)
     }
 }
 
-// Allocation-free policy called by the native collector after sweeping.
-public func __joss_gc_next_threshold(int $liveBytes): int {
-    ($liveBytes < 16777216) ? {
-        return 33554432
+public func removeRoot(int $ptr) : void {
+    array<int> $kept = []
+    int $rn = count($this->roots)
+    int $i = 0
+    while ($i < $rn) {
+        int $cur = intval($this->roots [$i])
+        ($cur != $ptr) ? {
+            array_push($kept, $cur)
+        }
+        $i = $i + 1
+    }
+    $this->roots = $kept
+}
+
+public func addEdge(int $parent, int $child) : void {
+    (($parent == 0) || ($child == 0)) ? {
+        return
+    }
+    string $pkey = strval($parent)
+    array<int> $list = isset($this->edges [$pkey]) ? $this->edges [$pkey] : []
+    array_push($list, $child)
+    $this->edges [$pkey] = $list
+}
+
+public func clearEdges(int $parent) : void {
+    string $pkey = strval($parent)
+    (isset($this->edges [$pkey])) ? {
+        $this->edges [$pkey] = []
+    }
+}
+
+public func markPtr(int $ptr) : void {
+    ($ptr == 0) ? {
+        return
+    }
+    array<int> $worklist = [$ptr]
+    int $wi = 0
+    while ($wi < count($worklist)) {
+        int $cur = intval($worklist [$wi])
+        $wi = $wi + 1
+        string $ckey = strval($cur)
+        int $rawIdx = isset($this->ptrIndex [$ckey]) ? intval($this->ptrIndex [$ckey]) : 0
+        ($rawIdx > 0) ? {
+            int $idx = $rawIdx - 1
+            (intval($this->marks [$idx]) == 0) ? {
+                $this->marks [$idx] = 1
+                (isset($this->edges [$ckey])) ? {
+                    array<int> $children = $this->edges [$ckey]
+                    int $ci = 0
+                    int $cn = count($children)
+                    while ($ci < $cn) {
+                        array_push($worklist, intval($children [$ci]))
+                        $ci = $ci + 1
+                    }
+                }
+            }
+        }
+    }
+}
+
+public func collect() : int {
+    int $liveBefore = $this->bytesLive
+    int $n = count($this->ptrs)
+    int $i = 0
+    while ($i < $n) {
+        $this->marks [$i] = 0
+        $i = $i + 1
+    }
+
+    int $rn = count($this->roots)
+    int $r = 0
+    while ($r < $rn) {
+        $this->markPtr(intval($this->roots [$r]))
+        $r = $r + 1
+    }
+
+    array<int> $keptPtrs = []
+    array<int> $keptSizes = []
+    array<int> $keptMarks = []
+    map<string, int> $newIndex = {
+}
+int $freed = 0
+int $newBytes = 0
+$i = 0
+while ($i < $n) {
+    int $p = intval($this->ptrs [$i])
+    int $s = intval($this->sizes [$i])
+    int $m = intval($this->marks [$i])
+    ($m == 1) ? {
+        $newIndex [strval($p)] = count($keptPtrs) + 1
+        array_push($keptPtrs, $p)
+        array_push($keptSizes, $s)
+        array_push($keptMarks, 0)
+        $newBytes = $newBytes + $s
+    } : {
+        string $pkey = strval($p)
+        (isset($this->edges [$pkey])) ? {
+            $this->edges [$pkey] = []
+        }
+        JossOS::freeRaw($p)
+        $freed = $freed + 1
+        $this->totalFreed = $this->totalFreed + 1
+    }
+    $i = $i + 1
+}
+
+$this->ptrs = $keptPtrs
+$this->sizes = $keptSizes
+$this->marks = $keptMarks
+$this->ptrIndex = $newIndex
+(($newBytes > $this->prevLiveBytes) && ($this->collections > 0)) ? {
+    $this->consecutiveGrowthCycles = $this->consecutiveGrowthCycles + 1
+} : {
+    $this->consecutiveGrowthCycles = 0
+}
+$this->prevLiveBytes = $newBytes
+$this->bytesLive = $newBytes
+$this->collections = $this->collections + 1
+$this->thresholdBytes = $this->computeNextThreshold($liveBefore, $newBytes)
+return $freed
+}
+
+public func promoteFromArena(int $srcPtr, int $bytes) : int {
+    (($srcPtr == 0) || ($bytes <= 0)) ? {
+        return 0
+    }
+    int $dst = $this->alloc($bytes)
+    ($dst == 0) ? {
+        return 0
+    }
+    JossOS::copyRaw($dst, $srcPtr, $bytes)
+    return $dst
+}
+
+public func assertZeroLeaks() : bool {
+    return($this->bytesLive == 0) && (count($this->ptrs) == 0) && ($this->totalAllocs == $this->totalFreed)
+}
+
+public func liveCount() : int {
+    return count($this->ptrs)
+}
+
+public func freeAll() : void {
+    $this->roots = []
+    $this->collect()
+}
+}
+
+// Allocation-free Go-style GOGC=100 pacer called by the native collector after sweeping.
+public func __joss_gc_next_threshold(int $liveBytes) : int {
+    ($liveBytes < 1048576) ? {
+        return 2097152
     }
     ($liveBytes > 4611686018427387903) ? {
         return 9223372036854775807

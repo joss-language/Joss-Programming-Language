@@ -139,14 +139,8 @@ private func __joss_db_bind_params(int $stmt, array $bindings) : void {
     }
 }
 
-public func __joss_db_query(string $sql, array $bindings = []) : array {
-    guard (__joss_db_ensure_connected()) : {
-        return []
-    }
-    (JossDbState::$driver == "mysql") ? {
-        return __joss_mysql_query($sql, $bindings)
-    }
-    guard (JossDbState::$dbHandle != 0) : {
+private func __joss_sqlite_query_handle(int $dbHandle, string $sql, array $bindings = []) : array {
+    guard ($dbHandle != 0) : {
         return []
     }
     int $ppStmt = JossOS::allocRaw(8)
@@ -156,7 +150,7 @@ public func __joss_db_query(string $sql, array $bindings = []) : array {
     __joss_mem_write_word($ppStmt, 0)
     int $rc = 1
     unsafe {
-        $rc = sqlite3_prepare_v2(JossDbState::$dbHandle, $sql, - 1, $ppStmt, 0)
+        $rc = sqlite3_prepare_v2($dbHandle, $sql, - 1, $ppStmt, 0)
     }
     int $stmt = __joss_mem_read_word($ppStmt)
     JossOS::freeRaw($ppStmt)
@@ -215,14 +209,18 @@ unsafe {
 return $rows
 }
 
-public func __joss_db_execute(string $sql, array $bindings = []) : int {
+public func __joss_db_query(string $sql, array $bindings = []) : array {
     guard (__joss_db_ensure_connected()) : {
-        return 0
+        return []
     }
     (JossDbState::$driver == "mysql") ? {
-        return __joss_mysql_execute($sql, $bindings)
+        return __joss_mysql_query($sql, $bindings)
     }
-    guard (JossDbState::$dbHandle != 0) : {
+    return __joss_sqlite_query_handle(JossDbState::$dbHandle, $sql, $bindings)
+}
+
+private func __joss_sqlite_execute_handle(int $dbHandle, string $sql, array $bindings = []) : int {
+    guard ($dbHandle != 0) : {
         return 0
     }
     int $ppStmt = JossOS::allocRaw(8)
@@ -232,7 +230,7 @@ public func __joss_db_execute(string $sql, array $bindings = []) : int {
     __joss_mem_write_word($ppStmt, 0)
     int $rc = 1
     unsafe {
-        $rc = sqlite3_prepare_v2(JossDbState::$dbHandle, $sql, - 1, $ppStmt, 0)
+        $rc = sqlite3_prepare_v2($dbHandle, $sql, - 1, $ppStmt, 0)
     }
     int $stmt = __joss_mem_read_word($ppStmt)
     JossOS::freeRaw($ppStmt)
@@ -250,7 +248,68 @@ public func __joss_db_execute(string $sql, array $bindings = []) : int {
     }
     int $ch = 0
     unsafe {
-        $ch = sqlite3_changes(JossDbState::$dbHandle)
+        $ch = sqlite3_changes($dbHandle)
     }
     return $ch
+}
+
+public func __joss_db_execute(string $sql, array $bindings = []) : int {
+    guard (__joss_db_ensure_connected()) : {
+        return 0
+    }
+    (JossDbState::$driver == "mysql") ? {
+        return __joss_mysql_execute($sql, $bindings)
+    }
+    return __joss_sqlite_execute_handle(JossDbState::$dbHandle, $sql, $bindings)
+}
+
+public func __joss_host_SQLite_open(mixed $self, string $path) : bool {
+    int $ppDb = JossOS::allocRaw(8)
+    guard ($ppDb != 0) : {
+        return false
+    }
+    __joss_mem_write_word($ppDb, 0)
+    int $rc = 1
+    unsafe {
+        $rc = sqlite3_open($path, $ppDb)
+    }
+    int $h = __joss_mem_read_word($ppDb)
+    JossOS::freeRaw($ppDb)
+    ($rc == 0 && $h != 0) ? {
+        ($self != null) ? {
+            $self ["__sqlite_db"] = $h
+        }
+        return true
+    }
+    return false
+}
+
+public func __joss_host_SQLite_query(mixed $self, string $sql, array $bindings = []) : array {
+    int $h = ($self != null) ? intval($self ["__sqlite_db"] ?? 0) : 0
+    guard ($h != 0) : {
+        return []
+    }
+    return __joss_sqlite_query_handle($h, $sql, $bindings)
+}
+
+public func __joss_host_SQLite_execute(mixed $self, string $sql, array $bindings = []): int {
+    int $h = ($self != null) ? intval($self ["__sqlite_db"] ?? 0) : 0
+    guard ($h != 0) : {
+        return 0
+    }
+    return __joss_sqlite_execute_handle($h, $sql, $bindings)
+}
+
+public func __joss_host_SQLite_close(mixed $self): bool {
+    int $h = ($self != null) ? intval($self ["__sqlite_db"] ?? 0) : 0
+    guard ($h != 0) : {
+        return false
+    }
+    unsafe {
+        sqlite3_close($h)
+    }
+    ($self != null) ? {
+        $self ["__sqlite_db"] = 0
+    }
+    return true
 }

@@ -249,6 +249,24 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 	case *parser.PrefixExpression:
 		a.checkMemExpr(path, e.Right, vars, unsafeDepth, regionDepth)
 	case *parser.CallExpression:
+		if memExpr, ok := e.Function.(*parser.MemberExpression); ok && memExpr.Token.Literal == "::" {
+			if leftIdent, okLeft := memExpr.Left.(*parser.Identifier); okLeft && leftIdent.Value == "JossOS" && memExpr.Property != nil {
+				switch memExpr.Property.Value {
+				case "allocRaw", "freeRaw", "reallocRaw":
+					normPath := strings.ReplaceAll(path, `\`, "/")
+					isStdInternal := strings.HasPrefix(normPath, "<std/") || strings.HasPrefix(normPath, "std/") || strings.Contains(normPath, "/std/")
+					if !isStdInternal {
+						a.addMemDiag(
+							path,
+							e.Token,
+							"JOSS-MEM-006",
+							"No se permite asignación cruda con JossOS::allocRaw/freeRaw en código de usuario; usa JossGC (por defecto) o JossArena::withScope.",
+							"Usa asignaciones administradas por JossGC o un bloque seguro JossArena::withScope(...).",
+						)
+					}
+				}
+			}
+		}
 		a.checkMemExpr(path, e.Function, vars, unsafeDepth, regionDepth)
 		for _, arg := range e.Arguments {
 			a.checkMemExpr(path, arg, vars, unsafeDepth, regionDepth)

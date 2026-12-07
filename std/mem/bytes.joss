@@ -27,11 +27,15 @@ public class JossBytes {
         $this->len = $this->len + 1
     }
 
-    public func writeAt(int $offset, int $v): void {
-        ($offset < 0 || $offset >= $this->len) ? { return }
+    public func writeAt(int $offset, int $v) : void {
+        ($offset < 0 || $offset >= $this->len) ? {
+            return
+        }
         int $b = $v % 256
-        ($b < 0) ? { $b = $b + 256 }
-        $this->data[$offset] = $b
+        ($b < 0) ? {
+            $b = $b + 256
+        }
+        $this->data [$offset] = $b
     }
 
     public func writeU16BE(int $v) : void {
@@ -39,7 +43,7 @@ public class JossBytes {
         $this->writeU8($v)
     }
 
-    public func writeU16LE(int $v): void {
+    public func writeU16LE(int $v) : void {
         $this->writeU8($v)
         $this->writeU8(intval($v / 256))
     }

@@ -1280,6 +1280,9 @@ func EliminateDeadFunctions(prog *Program) {
 					}
 				case *CallRuntimeInst:
 					enqueue(i.Func)
+					if len(i.Func) < 5 || i.Func[:5] != "joss_" {
+						enqueue("joss_" + i.Func)
+					}
 				case *CallBuiltinInst:
 					enqueue(i.BuiltinID)
 					if i.BuiltinID == "strtotime" {

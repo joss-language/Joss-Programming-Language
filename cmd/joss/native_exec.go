@@ -68,12 +68,9 @@ func executeInlineSourceNative(virtualName, source string, capture bool) (string
 		}
 	}
 
-	// Tier-2 Native LLVM JIT (full C11 runtime: GranDB, Schema, Redis, HTTP, Console, etc.)
+	// Tier-2 Joss Native AOT execution (no LLVM/C11)
 	target := native.HostTarget()
-	if !ensureNativeToolchainReady() {
-		return "", "", 1, fmt.Errorf("JOSS-NATIVE-001: toolchain nativo LLVM no disponible")
-	}
-	if err := native.ValidateAOTCapabilitiesForBackend(irProg, target, native.BackendLLVM); err != nil {
+	if err := native.ValidateAOTCapabilitiesForBackend(irProg, target, native.BackendNative); err != nil {
 		return "", "", 1, err
 	}
 
@@ -90,7 +87,7 @@ func executeInlineSourceNative(virtualName, source string, capture bool) (string
 
 	if _, buildErr := native.BuildProgram(irProg, native.BuildOptions{
 		Target:     target,
-		Backend:    native.BackendLLVM,
+		Backend:    native.BackendNative,
 		OutputPath: binPath,
 	}); buildErr != nil {
 		return "", "", 1, buildErr

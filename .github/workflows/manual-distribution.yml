@@ -132,7 +132,7 @@ jobs:
             echo "| **Modo de validación** | \`${{ inputs.validation_mode }}\` |"
             echo "| **Catálogos y go vet** | ✅ Verificados |"
             echo "| **Architectural Gate** | ✅ Aprobado |"
-            echo "| **Runtime Nativo C11** | ✅ 0 warnings (\`-Werror\`) + \`joss_rt_test\` PASS |"
+            echo "| **Runtime Nativo** | ✅ Joss Puro (\`x86_64\`/\`AArch64\`, Zero Rust/C11) |"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # =========================================================================
@@ -159,16 +159,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-
-      - name: 🦀 Build Rust runtime staticlib for native tests
-        shell: bash
-        run: |
-          rustup target add x86_64-pc-windows-gnu
-          cargo build --release --manifest-path runtime/rust/Cargo.toml --target x86_64-pc-windows-gnu
-          rust_rt_posix="$PWD/runtime/rust/target/x86_64-pc-windows-gnu/release/libjoss_rt_rs.a"
-          test -s "$rust_rt_posix"
-          rust_rt_lib="$(cygpath -w "$rust_rt_posix")"
-          echo "JOSS_RUST_RT_LIB=$rust_rt_lib" >> "$GITHUB_ENV"
 
       - name: 🔨 Build multi-platform archives (build_all.ps1)
         id: build_dist
@@ -586,7 +576,7 @@ jobs:
             echo ""
             echo "| Etapa | Estado | Detalle |"
             echo "| :--- | :---: | :--- |"
-            echo "| **1. Pre-flight & Quality Gate** | ✅ | Cataloggen, Docgen, \`go vet\`, C11 \`-Werror\`, Architecture Gate |"
+            echo "| **1. Pre-flight & Quality Gate** | ✅ | Cataloggen, Docgen, \`go vet\`, Zero Rust/C11, Architecture Gate |"
             echo "| **2a. Core Multi-Platform Build** | ✅ | Windows, Linux, macOS, Android, Mobile SDK (${BUILD_TIME} min) |"
             if [ "$VSCODE_STATUS" = "success" ]; then
               echo "| **2b. VS Code Extension (.vsix)** | ✅ | Empaquetado y auditado (\`npm audit\`) |"

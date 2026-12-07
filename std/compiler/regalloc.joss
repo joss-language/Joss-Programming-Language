@@ -1,0 +1,280 @@
+// Asignador de registros (Linear Scan) y optimizador peephole del compilador autoalojado.
+// Mantiene las convenciones ABI System V AMD64, Win64 y AAPCS64 sin depender de Go.
+public class RegisterAllocator {
+    private map<string, int> $slotMap = {
+}
+private int $nextOffset = 8
+private map<string, int> $regMap = {
+}
+private array<int> $freeX86Regs = [8, 9, 10, 11]
+private array<int> $freeArmRegs = [9, 10, 11, 12, 13, 14, 15]
+private int $regAllocCount = 0
+private int $spillCount = 0
+
+public static func paramRegisterX86(int $index): int {
+    ($index == 0) ? {
+        return 7
+    }
+    ($index == 1) ? {
+        return 6
+    }
+    ($index == 2) ? {
+        return 2
+    }
+    ($index == 3) ? {
+        return 1
+    }
+    return 0
+}
+
+public static func paramRegisterX86Win64(int $index) : int {
+    ($index == 0) ? {
+        return 1
+    }
+    ($index == 1) ? {
+        return 2
+    }
+    ($index == 2) ? {
+        return 8
+    }
+    ($index == 3) ? {
+        return 9
+    }
+    return 0
+}
+
+public static func paramRegisterAArch64(int $index) : int {
+    ($index >= 0 && $index <= 7) ? {
+        return $index
+    }
+    return 0
+}
+
+public func allocateSlot(string $name) : int {
+    (isset($this->slotMap [$name])) ? {
+        return $this->slotMap [$name]
+    }
+    int $offset = $this->nextOffset
+    $this->nextOffset = $this->nextOffset + 8
+    $this->slotMap [$name] = $offset
+    return $offset
+}
+
+public func slotOffset(string $name) : int {
+    (isset($this->slotMap [$name])) ? {
+        return $this->slotMap [$name]
+    }
+    return 0
+}
+
+public func allocateRegister(string $name, bool $isArm) : int {
+    (isset($this->regMap [$name])) ? {
+        return $this->regMap [$name]
+    }
+    $isArm ? {
+        (count($this->freeArmRegs) > 0) ? {
+            int $reg = $this->freeArmRegs [0]
+            array<int> $rest = []
+            int $i = 1
+            while ($i < count($this->freeArmRegs)) {
+                $rest = array_push($rest, $this->freeArmRegs [$i])
+                $i = $i + 1
+            }
+            $this->freeArmRegs = $rest
+            $this->regMap [$name] = $reg
+            $this->regAllocCount = $this->regAllocCount + 1
+            return $reg
+        }
+    } : {
+        (count($this->freeX86Regs) > 0) ? {
+            int $reg = $this->freeX86Regs [0]
+            array<int> $rest = []
+            int $i = 1
+            while ($i < count($this->freeX86Regs)) {
+                $rest = array_push($rest, $this->freeX86Regs [$i])
+                $i = $i + 1
+            }
+            $this->freeX86Regs = $rest
+            $this->regMap [$name] = $reg
+            $this->regAllocCount = $this->regAllocCount + 1
+            return $reg
+        }
+    }
+    $this->spillCount = $this->spillCount + 1
+    $this->allocateSlot($name)
+    $this->regMap [$name] = - 1
+    return - 1
+}
+
+public func registerOf(string $name) : int {
+    (isset($this->regMap [$name])) ? {
+        return $this->regMap [$name]
+    }
+    return - 1
+}
+
+public func allocatedRegCount() : int {
+    return $this->regAllocCount
+}
+
+public func spilledSlotCount() : int {
+    return $this->spillCount
+}
+}
+
+public class NativeOptimizer {
+    public int $foldedCount = 0
+    public int $strengthReducedCount = 0
+
+    private static func pow2Shift(int $val) : int {
+        ($val == 2) ? {
+            return 1
+        }
+        ($val == 4) ? {
+            return 2
+        }
+        ($val == 8) ? {
+            return 3
+        }
+        ($val == 16) ? {
+            return 4
+        }
+        ($val == 32) ? {
+            return 5
+        }
+        ($val == 64) ? {
+            return 6
+        }
+        return - 1
+    }
+
+    private static func isImmOperand(string $op) : bool {
+        ($op == "") ? {
+            return false
+        }
+        (str_starts_with($op, "%") || str_starts_with($op, "$")) ? {
+            return false
+        }
+        return true
+    }
+
+    public func optimizeFunction(IRFunction $fn) : IRFunction {
+        $this->foldedCount = 0
+        $this->strengthReducedCount = 0
+        ($fn == null) ? {
+            return $fn
+        }
+        int $synthIdx = 0
+        foreach ($fn->blocks as $block) {
+            map<string, int> $constInts = {
+        }
+        array<IRInstruction> $newInsts = []
+        foreach ($block->instructions as $inst) {
+            ($inst->opcode == "const_int" && count($inst->operands) == 1 && $inst->result != "") ? {
+                $constInts [$inst->result] = intval($inst->operands [0])
+                $newInsts = array_push($newInsts, $inst)
+                continue
+            }
+            bool $isBin = ($inst->opcode == "add" || $inst->opcode == "sub" || $inst->opcode == "mul" || $inst->opcode == "div" || $inst->opcode == "mod" || $inst->opcode == "shl" || $inst->opcode == "shr")
+            ($isBin && count($inst->operands) == 2 && $inst->result != "") ? {
+                string $lhs = strval($inst->operands [0])
+                string $rhs = strval($inst->operands [1])
+                bool $hasL = isset($constInts [$lhs]) || NativeOptimizer::isImmOperand($lhs)
+                bool $hasR = isset($constInts [$rhs]) || NativeOptimizer::isImmOperand($rhs)
+                int $valL = isset($constInts [$lhs]) ? $constInts [$lhs] : intval($lhs)
+                int $valR = isset($constInts [$rhs]) ? $constInts [$rhs] : intval($rhs)
+                ($hasL && $hasR) ? {
+                    int $a = $valL
+                    int $b = $valR
+                    bool $canFold = true
+                    int $res = 0
+                    ($inst->opcode == "add") ? {
+                        $res = $a + $b
+                    }
+                    ($inst->opcode == "sub") ? {
+                        $res = $a - $b
+                    }
+                    ($inst->opcode == "mul") ? {
+                        $res = $a * $b
+                    }
+                    ($inst->opcode == "div") ? {
+                        ($b == 0) ? {
+                            $canFold = false
+                        } : {
+                            $res = intval($a / $b)
+                        }
+                    }
+                    ($inst->opcode == "mod") ? {
+                        ($b == 0) ? {
+                            $canFold = false
+                        } : {
+                            $res = $a % $b
+                        }
+                    }
+                    ($inst->opcode == "shl") ? {
+                        $res = $a
+                        int $s = 0
+                        while ($s < $b) {
+                            $res = $res * 2
+                            $s = $s + 1
+                        }
+                    }
+                    ($inst->opcode == "shr") ? {
+                        $res = $a
+                        int $s = 0
+                        while ($s < $b) {
+                            $res = intval($res / 2)
+                            $s = $s + 1
+                        }
+                    }
+                    $canFold ? {
+                        $inst->opcode = "const_int"
+                        $inst->operands = [$res]
+                        $constInts [$inst->result] = $res
+                        $this->foldedCount = $this->foldedCount + 1
+                        $newInsts = array_push($newInsts, $inst)
+                        continue
+                    }
+                }
+                ($inst->opcode == "mul" && $hasR) ? {
+                    int $shift = NativeOptimizer::pow2Shift($valR)
+                    ($shift > 0) ? {
+                        string $shiftTmp = "%__opt_sh_" . strval($synthIdx)
+                        $synthIdx = $synthIdx + 1
+                        $newInsts = array_push($newInsts, new IRInstruction("const_int", $shiftTmp, [$shift]))
+                        $constInts [$shiftTmp] = $shift
+                        $inst->opcode = "shl"
+                        $inst->operands = [$lhs, $shiftTmp]
+                        $this->strengthReducedCount = $this->strengthReducedCount + 1
+                        $newInsts = array_push($newInsts, $inst)
+                        continue
+                    }
+                }
+                ($hasR && (($inst->opcode == "add" || $inst->opcode == "sub") && $valR == 0)) ? {
+                    ($hasL) ? {
+                        $inst->opcode = "const_int"
+                        $inst->operands = [$valL]
+                        $constInts [$inst->result] = $valL
+                    }
+                    $this->foldedCount = $this->foldedCount + 1
+                    $newInsts = array_push($newInsts, $inst)
+                    continue
+                }
+                ($hasR && (($inst->opcode == "mul" || $inst->opcode == "div") && $valR == 1)) ? {
+                    ($hasL) ? {
+                        $inst->opcode = "const_int"
+                        $inst->operands = [$valL]
+                        $constInts [$inst->result] = $valL
+                    }
+                    $this->foldedCount = $this->foldedCount + 1
+                    $newInsts = array_push($newInsts, $inst)
+                    continue
+                }
+            }
+            $newInsts = array_push($newInsts, $inst)
+        }
+        $block->instructions = $newInsts
+    }
+    return $fn
+}
+}

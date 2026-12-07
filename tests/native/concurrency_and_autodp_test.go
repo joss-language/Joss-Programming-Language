@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	core "github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -65,12 +64,9 @@ print($r1 + $r2 + $r3 + $r4);
 		t.Fatalf("interpreter failed: %s", errInfo)
 	}
 
-	llvmOut, llvmErr, exitCode, runErr := compileAndRunLLVM(t, source, "parallel_async", nil)
-	if runErr != nil || exitCode != 0 {
-		t.Fatalf("LLVM parallel_async failed (exit=%d, err=%v, stderr=%s)", exitCode, runErr, llvmErr)
+	natOut, _ := compileAndRunNativeMemoryProbe(t, "parallel_async", source)
+	if strings.TrimSpace(interpOut) != strings.TrimSpace(natOut) {
+		t.Fatalf("parallel async differential mismatch:\ninterpreter:\n%s\nnative:\n%s", interpOut, natOut)
 	}
-	if interpOut != llvmOut {
-		t.Fatalf("parallel async differential mismatch:\ninterpreter:\n%s\nllvm:\n%s", interpOut, llvmOut)
-	}
-	t.Logf("[Parallel Goroutines] 4 parallel async/await tasks matched Go interpreter 100%%:\n%s", llvmOut)
+	t.Logf("[Parallel Goroutines] 4 parallel async/await tasks matched Go interpreter 100%%:\n%s", natOut)
 }

@@ -139,42 +139,38 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 		b.emitBytes(0x48, 0x89, 0xC8, 0xC3) // mov rax, rcx; ret
 	}
 
-	// Http client, System::Run, String, Crypto & Date host bridge intrinsics
-	for _, fnName := range []string{
-		"fn_Http_json", "fn_Http_request", "fn_Http_get", "fn_Http_post", "fn_System_Run", "fn_json_encode", "fn_json_decode",
-		"fn_rawurlencode", "fn_rawurldecode",
-		"fn_date", "fn_sha1_base64",
-	} {
-		b.defineLabel(fnName)
-		if b.isJITMode {
-			b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
-			b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
-			b.emitBytes(0x4D, 0x89, 0xC1)       // mov r9, r8
-			b.emitBytes(0x49, 0x89, 0xD0)       // mov r8, rdx
-			b.emitBytes(0x48, 0x89, 0xCA)       // mov rdx, rcx
-			targetBridge := strings.TrimPrefix(fnName, "fn_")
-			if strings.HasPrefix(fnName, "fn_Http_") || strings.HasPrefix(fnName, "fn_System_") {
-				targetBridge = strings.Replace(targetBridge, "_", "::", 1)
-			}
-			b.emitLeaRCXString(targetBridge)
-			b.emitCallIAT(IATGetProcAddress + 1)
-			b.emitBytes(0x48, 0x83, 0xC4, 0x28) // add rsp, 40
-			b.emitBytes(0x5D, 0xC3)             // pop rbp; ret
-		} else {
-			if strings.Contains(fnName, "json") || strings.Contains(fnName, "request") {
-				b.emitCallLabel("joss_map_new")
-				b.emitBytes(0xC3)
-			} else {
-				b.emitBytes(0x48, 0x89, 0xC8, 0xC3) // mov rax, rcx; ret
-			}
-		}
+	// Http client, System::Run, String, Crypto & Date pure-Joss stdlib intrinsics
+	stdBridges := []struct {
+		label   string
+		target  string
+		retZero bool
+		retMap  bool
+	}{
+		{"fn_Http_request", "__joss_host_Http_request", false, true},
+		{"fn_Http_get", "__joss_host_Http_get", false, false},
+		{"fn_Http_post", "__joss_host_Http_post", false, true},
+		{"fn_Http_json", "__joss_host_Http_json", false, true},
+		{"fn_System_Run", "__joss_host_System_Run", true, false},
+		{"fn_json_encode", "__joss_builtin_json_encode", false, false},
+		{"fn_json_decode", "__joss_host_JSON_decode", false, true},
+		{"fn_rawurlencode", "__joss_builtin_rawurlencode", false, false},
+		{"fn_rawurldecode", "__joss_builtin_rawurldecode", false, false},
+		{"fn_date", "__joss_date", false, false},
+		{"fn_sha1_base64", "__joss_builtin_sha1_base64", false, false},
+		{"fn_sha256_base64", "__joss_builtin_sha256_base64", false, false},
 	}
-
-	b.defineLabel("fn_sha256_base64")
-	if hasProgramFunction(b.prog, "__joss_sha256_base64") || hasProgramFunction(b.prog, "sha256_base64") {
-		b.emitJmpLabel("fn___joss_sha256_base64")
-	} else {
-		b.emitBytes(0x48, 0x89, 0xC8, 0xC3)
+	for _, entry := range stdBridges {
+		b.defineLabel(entry.label)
+		if hasProgramFunction(b.prog, entry.target) {
+			b.emitJmpLabel("fn_" + entry.target)
+		} else if entry.retMap {
+			b.emitCallLabel("joss_map_new")
+			b.emitBytes(0xC3)
+		} else if entry.retZero {
+			b.emitBytes(0x31, 0xC0, 0xC3) // xor eax, eax; ret
+		} else {
+			b.emitBytes(0x48, 0x89, 0xC8, 0xC3) // mov rax, rcx; ret
+		}
 	}
 
 	if b.hasRelocTarget("__joss_grandb_get_tables", "fn___joss_db_get_table", "fn___joss_db_set_table", "fn___joss_db_is_connected", "fn___joss_db_query", "fn___joss_db_execute") {
@@ -502,7 +498,7 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.defineLabel(".env_find_unquoted_end")
 	b.emitBytes(0x0F, 0xB6, 0x03)
 	b.emitBytes(0x85, 0xC0)
-	b.emitJeLabel(".env_found_unquoted_end")
+	b.emitJeLabel(".env_store_pair")
 	b.emitBytes(0x83, 0xF8, 0x0D)
 	b.emitJeLabel(".env_found_unquoted_end")
 	b.emitBytes(0x83, 0xF8, 0x0A)
@@ -533,7 +529,7 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	// fn_env(rcx = key, rdx = defaultVal) -> rax = val from OS env, loaded environment map, or defaultVal
 	b.defineLabel("fn_env")
 	b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
-	b.emitBytes(0x48, 0x83, 0xEC, 0x30) // sub rsp, 48 (16-byte aligned before call)
+	b.emitBytes(0x48, 0x83, 0xEC, 0x40) // sub rsp, 64 (16-byte aligned + 32-byte Win64 shadow space below [rbp-24])
 	b.emitBytes(0x48, 0x89, 0x55, 0xF8) // mov [rbp - 8], rdx (save defaultVal)
 	b.emitBytes(0x48, 0x89, 0x4D, 0xF0) // mov [rbp - 16], rcx (save key)
 
@@ -1276,7 +1272,7 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	// Try 1: Open relative to working directory
 	b.emitBytes(0x48, 0x89, 0xD9)                                     // mov rcx, rbx
 	b.emitBytes(0xBA, 0x00, 0x00, 0x00, 0x80)                         // mov edx, 0x80000000 (GENERIC_READ)
-	b.emitBytes(0x41, 0xB8, 0x01, 0x00, 0x00, 0x00)                   // mov r8d, 1 (FILE_SHARE_READ)
+	b.emitBytes(0x41, 0xB8, 0x07, 0x00, 0x00, 0x00)                   // mov r8d, 7 (FILE_SHARE_READ|WRITE|DELETE)
 	b.emitBytes(0x45, 0x31, 0xC9)                                     // xor r9d, r9d
 	b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x20, 0x03, 0x00, 0x00, 0x00) // [rsp+32] = 3 (OPEN_EXISTING)
 	b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x28, 0x80, 0x00, 0x00, 0x00) // [rsp+40] = 0x80 (FILE_ATTRIBUTE_NORMAL)
@@ -1298,7 +1294,7 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.emitBytes(0x48, 0x89, 0xC1) // mov rcx, rax
 
 	b.emitBytes(0xBA, 0x00, 0x00, 0x00, 0x80)
-	b.emitBytes(0x41, 0xB8, 0x01, 0x00, 0x00, 0x00)
+	b.emitBytes(0x41, 0xB8, 0x07, 0x00, 0x00, 0x00)
 	b.emitBytes(0x45, 0x31, 0xC9)
 	b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x20, 0x03, 0x00, 0x00, 0x00)
 	b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x28, 0x80, 0x00, 0x00, 0x00)

@@ -273,7 +273,11 @@ func handleServerStart(args []string) {
 		os.Exit(1)
 	}
 
-	mode, args := takeExecutionMode(args)
+	args, err := sanitizeNativeExecutionArgs(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	noWatch := false
 	gui := false
 	var extraArgs []string
@@ -300,10 +304,10 @@ func handleServerStart(args []string) {
 		os.Exit(1)
 	}
 
-	runServerSupervisor("main.joss", "", gui, extraArgs, noWatch, mode)
+	runServerSupervisor("main.joss", "", gui, extraArgs, noWatch)
 }
 
-func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []string, noWatch bool, mode executionMode) {
+func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []string, noWatch bool) {
 	selfExe, err := os.Executable()
 	if err != nil || selfExe == "" {
 		selfExe = "joss"
@@ -318,12 +322,12 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 
 	if noWatch {
 		// Run standalone server directly without file watching
-		args := serverChildArgs(entryFile, extraArgs, mode)
+		args := serverChildArgs(entryFile, extraArgs)
 		cmd := exec.Command(selfExe, args...)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		cmd.Stdin = os.Stdin
-		cmd.Env = append(serverChildEnv(enableGUI, mode), "JOSS_STYLES_PRECOMPILED=1")
+		cmd.Env = append(serverChildEnv(enableGUI), "JOSS_STYLES_PRECOMPILED=1")
 		sigChan := make(chan os.Signal, 1)
 		signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 		defer signal.Stop(sigChan)
@@ -366,12 +370,12 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 	}
 
 	startChild := func() error {
-		args := serverChildArgs(entryFile, extraArgs, mode)
+		args := serverChildArgs(entryFile, extraArgs)
 		cmd := exec.Command(selfExe, args...)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		cmd.Stdin = os.Stdin
-		env := append(serverChildEnv(enableGUI, mode), "JOSS_STYLES_PRECOMPILED=1")
+		env := append(serverChildEnv(enableGUI), "JOSS_STYLES_PRECOMPILED=1")
 		if hrHub != nil {
 			env = append(env, "JOSS_HOT_RELOAD_URL="+hrHub.url)
 		}
@@ -392,14 +396,14 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 	viewsCacheDir := filepath.Join(core.AssetCacheRoot, "views")
 	viewStructHashes, _ := viewtemplate.SyncProjectViewChunks(filepath.Join("app", "views"), viewsCacheDir)
 
-	fmt.Printf("⚡ [Joss Server] Iniciando servidor en modo %s...\n", executionModeName(mode))
+	fmt.Println("⚡ [Joss Server] Iniciando servidor Joss Native (JIT)...")
 	if err := startChild(); err != nil {
 		fmt.Printf("❌ Error iniciando servidor: %v\n", err)
 		return
 	}
 
 	fmt.Println("\n========================================================")
-	fmt.Printf("⚡ Joss Server Supervisor (Hot-Reload DOM/CSS/JS %s)\n", strings.ToUpper(executionModeName(mode)))
+	fmt.Println("⚡ Joss Server Supervisor (Hot-Reload DOM/CSS/JS NATIVE JIT)")
 	fmt.Println("📂 Vigilando cambios en .joss, vistas (.html), estilos (.scss/.css), scripts (.js) y entorno")
 	fmt.Println("✨ Actualización quirúrgica automática sin F5")
 	fmt.Println("💡 Presiona Ctrl+C para detener")
@@ -507,7 +511,7 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 
 // runScriptWithWatch runs a console/pure Joss script in live-watch mode,
 // automatically re-executing and updating terminal output in-place on file save.
-func runScriptWithWatch(filename string, mode executionMode) {
+func runScriptWithWatch(filename string) {
 	selfExe, err := os.Executable()
 	if err != nil || selfExe == "" {
 		selfExe = "joss"
@@ -522,7 +526,7 @@ func runScriptWithWatch(filename string, mode executionMode) {
 		if clearScreen {
 			fmt.Print("\x1b[2J\x1b[H")
 		}
-		args := []string{"run", filename, "--native"}
+		args := []string{"run", filename}
 		cmd := exec.Command(selfExe, args...)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -557,30 +561,27 @@ func runScriptWithWatch(filename string, mode executionMode) {
 	}
 }
 
-func serverChildArgs(entryFile string, extraArgs []string, mode executionMode) []string {
+func serverChildArgs(entryFile string, extraArgs []string) []string {
 	args := []string{"run", entryFile}
-	if mode == executionModeNative {
-		args = append(args, "--native")
-	}
 	return append(args, extraArgs...)
 }
 
-func serverChildEnv(gui bool, mode executionMode) []string {
-	env := serverModeEnvironment(os.Environ(), mode)
+func serverChildEnv(gui bool) []string {
+	env := serverModeEnvironment(os.Environ())
 	if gui {
 		env = append(env, "JOSS_GUI=true")
 	}
 	return env
 }
 
-func serverModeEnvironment(base []string, mode executionMode) []string {
-	env := make([]string, 0, len(base)+2)
+func serverModeEnvironment(base []string) []string {
+	env := make([]string, 0, len(base)+3)
 	for _, item := range base {
 		if strings.HasPrefix(strings.ToUpper(item), "JOSS_HTTP_BACKEND=") {
 			continue
 		}
 		env = append(env, item)
 	}
-	env = append(env, "JOSS_SERVER_MODE=1", "JOSS_HTTP_BACKEND="+serverBackendForMode(mode), "DISABLE_WATCHDOG=true")
+	env = append(env, "JOSS_SERVER_MODE=1", "JOSS_HTTP_BACKEND=native", "DISABLE_WATCHDOG=true")
 	return env
 }

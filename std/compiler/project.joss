@@ -1,0 +1,34 @@
+// Compilador multi-archivo del compilador autoalojado.
+// Agrupa múltiples unidades fuente .joss en un solo programa determinista.
+public class CompilerProject {
+    public string $error = ""
+    private array<string> $unitPaths = []
+    private array<string> $unitSources = []
+
+    public func addUnit(string $path, string $source): void {
+        $this->unitPaths = array_push($this->unitPaths, $path)
+        $this->unitSources = array_push($this->unitSources, $source)
+    }
+
+    public func unitCount(): int {
+        return count($this->unitPaths)
+    }
+
+    public func compileAll(string $moduleName): IRProgram {
+        $this->error = ""
+        (count($this->unitSources) == 0) ? {
+            $this->error = "proyecto sin unidades fuente"
+            return new IRProgram($moduleName)
+        }
+        string $combined = ""
+        foreach ($this->unitSources as $src) {
+            $combined = $combined . "\n" . $src
+        }
+        CompilerFrontend $frontend = new CompilerFrontend()
+        IRProgram $program = $frontend->compile($combined, $moduleName)
+        ($frontend->error != "") ? {
+            $this->error = $frontend->error
+        }
+        return $program
+    }
+}

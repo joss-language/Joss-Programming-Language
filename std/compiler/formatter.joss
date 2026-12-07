@@ -1,0 +1,130 @@
+// Pure-Joss canonical source formatter (migrated from pkg/formatter).
+public class JossFormatter {
+    private static func trimRightSpaces(string $line): string {
+        int $end = strlen($line)
+        while ($end > 0) {
+            string $ch = substr($line, $end - 1, 1)
+            ($ch == " " || $ch == "\t" || $ch == "\r") ? {
+                $end = $end - 1
+            } : {
+                break
+            }
+        }
+        return substr($line, 0, $end)
+    }
+
+    private static func trimLeftSpaces(string $line): string {
+        int $n = strlen($line)
+        int $start = 0
+        while ($start < $n) {
+            string $ch = substr($line, $start, 1)
+            ($ch == " " || $ch == "\t") ? {
+                $start = $start + 1
+            } : {
+                break
+            }
+        }
+        return substr($line, $start, $n - $start)
+    }
+
+    private static func repeatSpaces(int $indent): string {
+        string $pad = ""
+        int $i = 0
+        while ($i < $indent) {
+            $pad = $pad . "    "
+            $i = $i + 1
+        }
+        return $pad
+    }
+
+    private static func countBraceDelta(string $line): map<string, int> {
+        int $n = strlen($line)
+        int $i = 0
+        bool $inStr = false
+        string $quote = ""
+        int $leadingClose = 0
+        bool $seenNonClose = false
+        int $delta = 0
+        while ($i < $n) {
+            string $ch = substr($line, $i, 1)
+            ($inStr) ? {
+                ($ch == "\\") ? {
+                    $i = $i + 2
+                    continue
+                }
+                ($ch == $quote) ? {
+                    $inStr = false
+                }
+                $i = $i + 1
+                continue
+            }
+            ($ch == "/" && $i + 1 < $n && substr($line, $i + 1, 1) == "/") ? {
+                break
+            }
+            ($ch == "\"" || $ch == "'") ? {
+                $inStr = true
+                $quote = $ch
+                $seenNonClose = true
+                $i = $i + 1
+                continue
+            }
+            ($ch == "}") ? {
+                (!$seenNonClose) ? {
+                    $leadingClose = $leadingClose + 1
+                }
+                $delta = $delta - 1
+            } : {
+                ($ch == "{") ? {
+                    $seenNonClose = true
+                    $delta = $delta + 1
+                } : {
+                    ($ch != " " && $ch != "\t") ? {
+                        $seenNonClose = true
+                    }
+                }
+            }
+            $i = $i + 1
+        }
+        return {"leading_close" : $leadingClose, "delta" : $delta
+    }
+}
+
+public static func format(string $source) : string {
+    string $norm = str_replace("\r\n", "\n", $source)
+    array<string> $rawLines = explode("\n", $norm)
+    array<string> $outLines = []
+    int $indent = 0
+    bool $pendingBlank = false
+    int $idx = 0
+    int $total = count($rawLines)
+    while ($idx < $total) {
+        string $trimmed = JossFormatter::trimLeftSpaces(JossFormatter::trimRightSpaces($rawLines [$idx]))
+        ($trimmed == "") ? {
+            (count($outLines) > 0) ? {
+                $pendingBlank = true
+            }
+        } : {
+            ($pendingBlank) ? {
+                $outLines [] = ""
+                $pendingBlank = false
+            }
+            map<string, int> $braces = JossFormatter::countBraceDelta($trimmed)
+            int $lead = $braces ["leading_close"]
+            int $lineIndent = $indent - $lead
+            ($lineIndent < 0) ? {
+                $lineIndent = 0
+            }
+            $outLines [] = JossFormatter::repeatSpaces($lineIndent) . $trimmed
+            $indent = $indent + $braces ["delta"]
+            ($indent < 0) ? {
+                $indent = 0
+            }
+        }
+        $idx = $idx + 1
+    }
+    (count($outLines) == 0) ? {
+        return ""
+    }
+    return implode("\n", $outLines) . "\n"
+}
+}

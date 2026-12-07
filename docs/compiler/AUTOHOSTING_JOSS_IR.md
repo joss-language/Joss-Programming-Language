@@ -20,9 +20,9 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   simples, y parchean saltos relativos en x86_64/AArch64 durante el lowering de
   CFG. Los ciclos no acotados siguen rechazándose explícitamente.
 - `std/compiler/token.joss` y `std/compiler/lexer.joss` contienen el lexer escrito en Joss,
-  con comentarios, strings escapados, números enteros/float/decimal, keywords y
-  maximal-munch de símbolos; `if`, `else`, `unsafe`, `^` y `~` ya se clasifican
-  explícitamente en la tabla autoalojada.
+  con comentarios (`#`, `//`, `/* ... */`), strings escapados (`"..."` y `'...'`), números enteros/float/decimal (`m`/`M`),
+  regla `afterDollar` (`$default`), palabras eliminadas como `illegal`, y tablas de keywords y símbolos
+  verificadas 1:1 contra `pkg/parser/token.go` (`TestSelfHostedLexerMatchesCanonicalTokenTables`). No incluye operadores inexistentes en Joss (`~`, `^`) ni keywords ajenas (`unsafe`).
 - `std/compiler/frontend.joss` convierte una fuente en un `IRProgram` bootstrap.
 - Los errores sintácticos del parser se propagan al driver y producen una imagen vacía, nunca un ejecutable que oculte un retorno cero.
 - `std/compiler/parser.joss` reconoce una expresión Pratt entera con precedencia
@@ -53,20 +53,13 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
   En el subconjunto escalar puro, `&&` y `||` bajan a `logic_and`/`logic_or`;
   el cortocircuito observable se reservará para el lowering de control de flujo,
   cuando el frontend autoalojado admita llamadas y efectos laterales.
-  Las declaraciones `const int`/`const bool` se registran como bindings inmutables
-  y una reasignación posterior se rechaza durante el análisis autoalojado.
-  El formulario escalar `if (cond) { return a } else { return b }` se normaliza al
-  mismo `select` SSA ternario y comparte la emisión nativa de ambas arquitecturas.
-  La forma `else if` se anida sobre el mismo `select`, sin crear una segunda
-  semántica de control.
-  `while`, `do` y `foreach` se rechazan explícitamente mientras no exista
-  lowering CFG cíclico; no se permite atravesarlos y generar IR incorrecto.
-  Las llamadas a funciones también se rechazan hasta disponer de `call` SSA y
-  un ABI nativo; una llamada previa a `return` no se ignora silenciosamente.
-  Los literales `float`/`decimal` se rechazan explícitamente en este frontend
-  escalar; no se truncan silenciosamente mientras falta su lowering nativo.
-  El prefijo unario `+` conserva el valor entero y completa el conjunto de
-  operadores prefijos junto con `-`, `!` y `~`.
+  Las declaraciones `var $x = ...` y `const $x = ...` infieren el tipo escalar (`int`/`bool`)
+  y `const` registra bindings inmutables cuya reasignación se rechaza durante el análisis autoalojado.
+  Los condicionales de bloque canónicos de Joss `(cond) ? { return a } : { return b }` (y su forma encadenada)
+  se bajan al mismo `select` SSA que el ternario `cond ? a : b`.
+  La precedencia Pratt sigue exactamente `pkg/parser/parser.go` (`PRODUCT > SUM > SHIFT > LESSGREATER > EQUALS > LOGICAL_AND > LOGICAL_OR`).
+  `if`/`else`/`elif`/`switch`, `while`/`do`/`foreach`/`for`, llamadas a funciones, literales `float`/`decimal`,
+  prefijo `+` y operadores bitwise no presentes en la sintaxis (`&`, `^`, `|`, `~`) se rechazan explícitamente.
 - `std/compiler/frontend.joss` conserva las operaciones anidadas como una
   secuencia SSA (`%t0`, `%t1`, ...); el terminador devuelve la última temporal
   y los emisores x86_64/AArch64 la evalúan mediante el mismo `IRExecutor`.
@@ -89,6 +82,12 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
 - `MachOContainer` construye el header Mach-O 64 y comandos de carga iniciales para macOS AMD64/ARM64.
 - `NativeCodegen::emitUnixText` genera entrypoints Linux con `exit` por syscall para x86_64 y AArch64 a partir del mismo emisor SSA; `emitELF` los inserta en ELF64.
 - `NativeCodegen::emitDarwinText` genera las variantes de salida macOS desde SSA y `emitMachO` las inserta en Mach-O 64.
+- `std/compiler/diagnostics.joss`, `std/compiler/ast.joss`, `std/compiler/typesystem.joss`, `std/compiler/analyzer.joss`, `std/compiler/lower.joss` y `std/compiler/project.joss` implementan el pipeline completo `Lexer -> Parser (ASTProgram) -> CompilerAnalyzer (PreparedProgram) -> IRLowerer -> IRVerifier`, compilación multi-archivo, `array<T>`, `map<K,V>`, `foreach`, `while` con `break`/`continue`, `match`, `static`/defaults, `null`/`??`, `try`/`catch`/`throw` y OOP (`class`/`Init`/`$this`/`new`).
+- `std/compiler/regalloc.joss` y `std/compiler/cli.joss` proveen asignación de registros ABI y Linear Scan (`x86_64` `r8d..r11d` / `AArch64` `w9..w15`), optimizaciones `NativeOptimizer` (*constant folding* y *strength reduction*), bucles residentes en registros, I/O directo sin C/LLVM (`PEContainer::emitPrintAndExit` y `ELFContainer::emitPrintAndExit`), y verificación determinista `stage1 == stage2` (incluyendo ejecución nativa real de binarios PE32+ y validación de punto fijo SHA256).
+- `std/compiler/runtime.joss` expone `NativeSyscallABI` y `NativeArena` para syscalls y asignación lineal sin runtime C11/Rust.
+- **Blindaje de Memoria (Fase 12.5)**: `std/mem/gc.joss` (`JossGC` por defecto con pacer adaptativo estilo Go `GOGC=100` / `GOMEMLIMIT`, índice `O(1)`, trazado tri-color para grafos/ciclos y detector de tendencia de fuga), `std/mem/arena.joss` (`JossArena` opt-in estilo Rust con `ArenaHandle` generacional, `moveHandle()`, `withScope` RAII, contracción adaptativa y `promoteFromArena`), `std/mem/diagnostics.joss` (watchdog adaptativo por tendencia de RSS/post-pico y `assertZeroLeaks`) y regla estática `JOSS-MEM-006` en `pkg/analyzer/ownership.go`.
+- **Heap Nativo, I/O de Archivos/`argv` y Bootstrap `stage1` (Fases 13–15)**: `PEContainer::emitHeapProgram` (`VirtualAlloc`/`VirtualFree`), `PEContainer::emitFileAndArgvProbe` (`GetCommandLineA`/`CreateFileA`/`WriteFile`/`CloseHandle`), equivalentes `ELFContainer` para `x86_64` y `AArch64`, y compilación nativa AOT real del compilador autoalojado (`TestCLI_Stage1SelfHostedCompilerAndStdlibNativeAOT`).
+- Los lookups internos de `lexer.joss`, `parser.joss`, `verifier.joss`, `executor.joss` y `native.joss` usan mapas `O(1)` con escalamiento lineal verificado (`TestSelfHostCompilerBigOScaling`).
 - `std/compiler/driver.joss` expone `SelfHostedCompiler::compile`, que elige ELF, PE o Mach-O y la arquitectura automáticamente desde Joss.
 - `CompilerRuntime` centraliza la normalización de alias de destino (`amd64`/`x86_64` y `arm64`/`aarch64`); el driver la aplica antes de elegir formato y los emisores rechazan arquitecturas desconocidas, sin fallback silencioso a x86.
 - El verificador exige terminadores exactos (`return`, `jump`, `branch`) y hace cumplir la aridad del retorno: las funciones escalares devuelven exactamente un valor y `void` no devuelve operandos.
@@ -97,11 +96,11 @@ Estos módulos se cargan desde el `embed` canónico de `std/std.go` y se ejecuta
 
 ## Ruta de migración
 
-1. El lexer base ya está escrito en Joss; queda regenerar sus tablas directamente
-   desde las definiciones canónicas de `pkg/parser/token.go`.
-2. El parser Pratt y el lowering escalar ya cubren declaraciones, reasignaciones,
-   constantes, expresiones aritméticas/booleanas/bitwise, ternarios e `if/else` con
-   retorno. Las llamadas, colecciones y cuerpos generales siguen pendientes.
+1. El lexer base ya está escrito en Joss y verificado 1:1 contra las definiciones
+   canónicas de `pkg/parser/token.go`.
+2. El parser Pratt y el lowering escalar ya cubren declaraciones (`int`, `bool`, `var`, `const`),
+   reasignaciones, expresiones aritméticas/lógicas/comparación, ternarios y condicionales
+   de bloque `(cond) ? { return ... } : { return ... }`. Las llamadas, colecciones y cuerpos generales siguen pendientes.
 3. Extender el verificador con tipos, CFG y dominancia. La validación estructural
    de CFG, valores enteros y dominancia SSA ya está implementada en Joss; los
    layouts de valores compuestos quedan fuera de este bootstrap.
@@ -109,4 +108,4 @@ Estos módulos se cargan desde el `embed` canónico de `std/std.go` y se ejecuta
    para este subconjunto escalar; falta extenderlos a memoria, objetos y runtime.
 5. Usar el compilador actual solo como bootstrap hasta que `stage1` compile de nuevo su propio código.
 
-LLVM queda como integración opcional para desarrolladores; no forma parte del camino automático del usuario.
+LLVM queda como integración opcional para desarrolladores; no existe un flag `--backend` en el CLI ni modo `external`, ya que la selección es automática con el backend nativo de Joss por defecto.

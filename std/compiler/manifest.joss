@@ -1,0 +1,45 @@
+// Pure-Joss build manifest generator (migrated from pkg/buildmanifest).
+public class BuildManifest {
+    public static func generate(
+    string $entrypoint,
+    string $mode,
+    string $targetOS,
+    string $targetArch,
+    string $profile,
+    string $outBinary,
+    array $retainedFiles,
+    array $discardedFiles,
+    int $payloadBytes
+    ): map {
+        int $retainedCount = count($retainedFiles)
+        int $discardedCount = count($discardedFiles)
+        int $scannedCount = $retainedCount + $discardedCount
+        return {
+        "compiler_version": JossVersion::$version,
+        "language_version": JossVersion::$version,
+        "mode": $mode,
+        "entrypoint": $entrypoint,
+        "target" : {
+        "os": $targetOS,
+        "arch": $targetArch,
+        "profile": $profile
+    },
+    "reachability" : {
+    "scanned_files": $scannedCount,
+    "included_files": $retainedCount,
+    "pruned_files": $discardedCount,
+    "retained_files": $retainedFiles,
+    "discarded_files": $discardedFiles
+},
+"vfs" : {
+"source_files_count": $retainedCount,
+"total_payload_bytes": $payloadBytes
+},
+"output_binary": $outBinary
+}
+}
+
+public static func toJSON(map $manifest): string {
+    return json_encode($manifest)
+}
+}

@@ -1,6 +1,5 @@
 // Verificador estructural y de tipos enteros para el IR autoalojado.
 // La dominancia SSA y el contrato de valores se validan antes del backend.
-
 public class IRVerifier {
     public string $error = ""
     private array<string> $definedTemps = []
@@ -8,281 +7,346 @@ public class IRVerifier {
     private array<int> $definedTempPositions = []
     private array<string> $blockLabels = []
     private array<string> $reachableBlocks = []
+    private map<string, int> $definedTempIndex = {
+}
+private map<string, bool> $blockLabelSet = {
+}
+private map<string, bool> $reachableSet = {
+}
 
-    public func verify(IRProgram $program): bool {
-        $this->error = ""
-        ($program == null) ? {
-            $this->error = "program es null"
-            return false
-        }
-        ($program->name == "") ? {
-            $this->error = "program no tiene nombre"
-            return false
-        }
-        foreach ($program->functions as $function) {
-            (!$this->verifyFunction($function)) ? { return false }
-        }
-        return true
+public func verify(IRProgram $program): bool {
+    $this->error = ""
+    ($program == null) ? {
+        $this->error = "program es null"
+        return false
     }
-
-    public func verifyFunction(IRFunction $function): bool {
-        $this->definedTemps = []
-        $this->definedTempBlocks = []
-        $this->definedTempPositions = []
-        $this->blockLabels = []
-        $this->reachableBlocks = []
-        ($function == null || $function->name == "") ? {
-            $this->error = "función inválida"
-            return false
-        }
-        (count($function->blocks) == 0) ? {
-            $this->error = "función sin bloques: " . $function->name
-            return false
-        }
-        foreach ($function->blocks as $block) {
-            ($block == null || $block->label == "") ? {
-                $this->error = "bloque inválido en: " . $function->name
-                return false
-            }
-            (in_array($block->label, $this->blockLabels)) ? {
-                $this->error = "etiqueta de bloque duplicada: " . $block->label
-                return false
-            }
-            $this->blockLabels = array_push($this->blockLabels, $block->label)
-        }
-        $this->markReachable($function->blocks, $function->blocks[0]->label)
-        foreach ($function->blocks as $block) {
-            (!in_array($block->label, $this->reachableBlocks)) ? {
-                $this->error = "bloque inalcanzable: " . $block->label
-                return false
-            }
-        }
-        foreach ($function->blocks as $block) {
-            ($block->terminator == "") ? {
-                $this->error = "bloque sin terminador: " . $block->label
-                return false
-            }
-            int $instructionIndex = 0
-            foreach ($block->instructions as $instruction) {
-                (!$this->verifyInstruction($instruction, $block->label, $instructionIndex)) ? { return false }
-                $instructionIndex = $instructionIndex + 1
-            }
-            (!$this->isKnownTerminator($block->terminator)) ? {
-                $this->error = "terminador desconocido en: " . $block->label
-                return false
-            }
-            (!$this->verifyTerminatorTargets($block, $function->returnType)) ? { return false }
-        }
-        (!$this->verifyDominance($function)) ? { return false }
-        return true
+    ($program->name == "") ? {
+        $this->error = "program no tiene nombre"
+        return false
     }
+    foreach ($program->functions as $fn) {
+        (!$this->verifyFunction($fn)) ? {
+            return false
+        }
+    }
+    return true
+}
 
-    private func verifyInstruction(IRInstruction $instruction, string $blockLabel, int $position): bool {
-        ($instruction == null || $instruction->opcode == "") ? {
-            $this->error = "instrucción inválida"
+public func verifyFunction(IRFunction $fn) : bool {
+    $this->definedTemps = []
+    $this->definedTempBlocks = []
+    $this->definedTempPositions = []
+    $this->blockLabels = []
+    $this->reachableBlocks = []
+    $this->definedTempIndex = {
+}
+$this->blockLabelSet = {
+}
+$this->reachableSet = {
+}
+($fn == null || $fn->name == "") ? {
+    $this->error = "función inválida"
+    return false
+}
+(count($fn->blocks) == 0) ? {
+    $this->error = "función sin bloques: " . $fn->name
+    return false
+}
+foreach ($fn->blocks as $block) {
+    ($block == null || $block->label == "") ? {
+        $this->error = "bloque inválido en: " . $fn->name
+        return false
+    }
+    (isset($this->blockLabelSet [$block->label])) ? {
+        $this->error = "etiqueta de bloque duplicada: " . $block->label
+        return false
+    }
+    $this->blockLabels = array_push($this->blockLabels, $block->label)
+    $this->blockLabelSet [$block->label] = true
+}
+$this->markReachable($fn->blocks, $fn->blocks [0]->label)
+foreach ($fn->blocks as $block) {
+    (!isset($this->reachableSet [$block->label])) ? {
+        $this->error = "bloque inalcanzable: " . $block->label
+        return false
+    }
+}
+foreach ($fn->blocks as $block) {
+    ($block->terminator == "") ? {
+        $this->error = "bloque sin terminador: " . $block->label
+        return false
+    }
+    int $instructionIndex = 0
+    foreach ($block->instructions as $instruction) {
+        (!$this->verifyInstruction($instruction, $block->label, $instructionIndex)) ? {
             return false
         }
-        (!$this->isKnownOpcode($instruction->opcode)) ? {
-            $this->error = "opcode desconocido: " . $instruction->opcode
+        $instructionIndex = $instructionIndex + 1
+    }
+    (!$this->isKnownTerminator($block->terminator)) ? {
+        $this->error = "terminador desconocido en: " . $block->label
+        return false
+    }
+    (!$this->verifyTerminatorTargets($block, $fn->returnType)) ? {
+        return false
+    }
+}
+(!$this->verifyDominance($fn)) ? {
+    return false
+}
+return true
+}
+
+private func verifyInstruction(IRInstruction $instruction, string $blockLabel, int $position) : bool {
+    ($instruction == null || $instruction->opcode == "") ? {
+        $this->error = "instrucción inválida"
+        return false
+    }
+    (!$this->isKnownOpcode($instruction->opcode)) ? {
+        $this->error = "opcode desconocido: " . $instruction->opcode
+        return false
+    }
+    ($instruction->opcode != "nop" && $instruction->opcode != "store" && $instruction->opcode != "set_field" && $instruction->opcode != "map_set" && $instruction->result == "") ? {
+        $this->error = "instrucción sin resultado: " . $instruction->opcode
+        return false
+    }
+    (!$this->isTemporary($instruction->result) && $instruction->opcode != "nop" && $instruction->opcode != "store" && $instruction->opcode != "set_field" && $instruction->opcode != "map_set") ? {
+        $this->error = "resultado no temporal: " . $instruction->result
+        return false
+    }
+    int $rawDefIdx = isset($this->definedTempIndex [$instruction->result]) ? intval($this->definedTempIndex [$instruction->result]) : 0
+    ($this->isTemporary($instruction->result) && ($rawDefIdx > 0)) ? {
+        $this->error = "temporal redefinido: " . $instruction->result
+        return false
+    }
+    int $operandCount = count($instruction->operands)
+    (($instruction->opcode == "add" || $instruction->opcode == "sub" || $instruction->opcode == "mul" || $instruction->opcode == "div" || $instruction->opcode == "mod" || $instruction->opcode == "shl" || $instruction->opcode == "shr" || $instruction->opcode == "bit_and" || $instruction->opcode == "bit_xor" || $instruction->opcode == "bit_or" || $instruction->opcode == "logic_and" || $instruction->opcode == "logic_or" || $instruction->opcode == "eq" || $instruction->opcode == "ne" || $instruction->opcode == "lt" || $instruction->opcode == "le" || $instruction->opcode == "gt" || $instruction->opcode == "ge" || $instruction->opcode == "str_concat" || $instruction->opcode == "arr_push" || $instruction->opcode == "arr_get" || $instruction->opcode == "map_get" || $instruction->opcode == "map_has" || $instruction->opcode == "coalesce") && $operandCount != 2) ? {
+        $this->error = "aridad inválida para: " . $instruction->opcode
+        return false
+    }
+    ($instruction->opcode == "not" && $operandCount != 1) ? {
+        $this->error = "aridad inválida para: not"
+        return false
+    }
+    ($instruction->opcode == "bit_not" && $operandCount != 1) ? {
+        $this->error = "aridad inválida para: bit_not"
+        return false
+    }
+    ($instruction->opcode == "select" && $operandCount != 3) ? {
+        $this->error = "aridad inválida para: select"
+        return false
+    }
+    (($instruction->opcode == "load" || $instruction->opcode == "const_str" || $instruction->opcode == "new_obj" || $instruction->opcode == "arr_len") && $operandCount != 1) ? {
+        $this->error = "aridad inválida para: " . $instruction->opcode
+        return false
+    }
+    (($instruction->opcode == "store" || $instruction->opcode == "get_field") && $operandCount != 2) ? {
+        $this->error = "aridad inválida para: " . $instruction->opcode
+        return false
+    }
+    (($instruction->opcode == "set_field" || $instruction->opcode == "map_set") && $operandCount != 3) ? {
+        $this->error = "aridad inválida para: " . $instruction->opcode
+        return false
+    }
+    ($instruction->opcode == "call" && $operandCount < 1) ? {
+        $this->error = "aridad inválida para: call"
+        return false
+    }
+    int $opIdx = 0
+    foreach ($instruction->operands as $operand) {
+        string $value = strval($operand)
+        bool $allowSymbolic = ($instruction->opcode == "const_str" || $instruction->opcode == "new_obj" || $instruction->opcode == "map_new") || (($instruction->opcode == "load" || $instruction->opcode == "store" || $instruction->opcode == "call") && $opIdx == 0) || (($instruction->opcode == "get_field" || $instruction->opcode == "set_field" || $instruction->opcode == "map_get" || $instruction->opcode == "map_has" || $instruction->opcode == "map_set") && $opIdx == 1)
+        (!$allowSymbolic &&!$this->isTemporary($value) &&!is_numeric($value)) ? {
+            $this->error = "operando entero requerido: " . $instruction->opcode
             return false
         }
-        ($instruction->opcode != "nop" && $instruction->result == "") ? {
-            $this->error = "instrucción sin resultado: " . $instruction->opcode
+        $opIdx = $opIdx + 1
+    }
+    ($this->isTemporary($instruction->result)) ? {
+        $this->definedTempIndex [$instruction->result] = count($this->definedTemps) + 1
+        $this->definedTemps = array_push($this->definedTemps, $instruction->result)
+        $this->definedTempBlocks = array_push($this->definedTempBlocks, $blockLabel . "|" . $instruction->result)
+        $this->definedTempPositions = array_push($this->definedTempPositions, $position)
+    }
+    return true
+}
+
+private func verifyTerminatorTargets(IRBlock $block, string $returnType) : bool {
+    string $opcode = explode(" ", trim($block->terminator)) [0]
+    int $count = count($block->terminatorOperands)
+    ($opcode == "jump") ? {
+        ($count != 1 ||!$this->hasBlock(strval($block->terminatorOperands [0]))) ? {
+            $this->error = "destino inválido en jump: " . $block->label
             return false
         }
-        (!$this->isTemporary($instruction->result) && $instruction->opcode != "nop") ? {
-            $this->error = "resultado no temporal: " . $instruction->result
+    }
+    ($opcode == "branch") ? {
+        ($count != 3 ||!$this->hasBlock(strval($block->terminatorOperands [1])) ||!$this->hasBlock(strval($block->terminatorOperands [2]))) ? {
+            $this->error = "destino inválido en branch: " . $block->label
             return false
         }
-        ($this->isTemporary($instruction->result) && in_array($instruction->result, $this->definedTemps)) ? {
-            $this->error = "temporal redefinido: " . $instruction->result
+        string $condition = strval($block->terminatorOperands [0])
+        (!$this->isTemporary($condition) &&!is_numeric($condition)) ? {
+            $this->error = "condición entera requerida en branch: " . $block->label
             return false
         }
-        int $operandCount = count($instruction->operands)
-        (($instruction->opcode == "add" || $instruction->opcode == "sub" || $instruction->opcode == "mul" || $instruction->opcode == "div" || $instruction->opcode == "mod" || $instruction->opcode == "shl" || $instruction->opcode == "shr" || $instruction->opcode == "bit_and" || $instruction->opcode == "bit_xor" || $instruction->opcode == "bit_or" || $instruction->opcode == "logic_and" || $instruction->opcode == "logic_or" || $instruction->opcode == "eq" || $instruction->opcode == "ne" || $instruction->opcode == "lt" || $instruction->opcode == "le" || $instruction->opcode == "gt" || $instruction->opcode == "ge") && $operandCount != 2) ? {
-            $this->error = "aridad inválida para: " . $instruction->opcode
+    }
+    ($opcode == "return" && $returnType != "void" && $count != 1) ? {
+        $this->error = "retorno escalar requerido: " . $block->label
+        return false
+    }
+    ($opcode == "return" && $returnType == "void" && $count > 0) ? {
+        $this->error = "void no puede retornar valor: " . $block->label
+        return false
+    }
+    ($opcode == "return" && $count == 1) ? {
+        string $value = strval($block->terminatorOperands [0])
+        (!$this->isTemporary($value) &&!is_numeric($value)) ? {
+            $this->error = "retorno entero requerido: " . $block->label
             return false
         }
-        ($instruction->opcode == "not" && $operandCount != 1) ? {
-            $this->error = "aridad inválida para: not"
-            return false
+    }
+    ($opcode == "return" && $count > 1) ? {
+        $this->error = "return con demasiados operandos: " . $block->label
+        return false
+    }
+    return true
+}
+
+private func markReachable(array<IRBlock> $blocks, string $label) : void {
+    (isset($this->reachableSet [$label])) ? {
+        return
+    }
+    $this->reachableSet [$label] = true
+    $this->reachableBlocks = array_push($this->reachableBlocks, $label)
+    int $blockIndex = $this->findBlockIndex($blocks, $label)
+    ($blockIndex < 0) ? {
+        return
+    }
+    IRBlock $block = $blocks [$blockIndex]
+    string $opcode = explode(" ", trim($block->terminator)) [0]
+    ($opcode == "jump" && count($block->terminatorOperands) == 1) ? {
+        $this->markReachable($blocks, strval($block->terminatorOperands [0]))
+    }
+    ($opcode == "branch" && count($block->terminatorOperands) == 3) ? {
+        $this->markReachable($blocks, strval($block->terminatorOperands [1]))
+        $this->markReachable($blocks, strval($block->terminatorOperands [2]))
+    }
+}
+
+private func verifyDominance(IRFunction $fn) : bool {
+    foreach ($fn->blocks as $block) {
+        int $instructionIndex = 0
+        foreach ($block->instructions as $instruction) {
+            foreach ($instruction->operands as $operand) {
+                (!$this->verifyTempUse($fn, $block->label, $instructionIndex, strval($operand))) ? {
+                    return false
+                }
+            }
+            $instructionIndex = $instructionIndex + 1
         }
-        ($instruction->opcode == "bit_not" && $operandCount != 1) ? {
-            $this->error = "aridad inválida para: bit_not"
-            return false
-        }
-        ($instruction->opcode == "select" && $operandCount != 3) ? {
-            $this->error = "aridad inválida para: select"
-            return false
-        }
-        foreach ($instruction->operands as $operand) {
+        foreach ($block->terminatorOperands as $operand) {
             string $value = strval($operand)
-            (!$this->isTemporary($value) && !is_numeric($value)) ? {
-                $this->error = "operando entero requerido: " . $instruction->opcode
+            (str_starts_with($value, "%") &&!$this->verifyTempUse($fn, $block->label, $instructionIndex, $value)) ? {
                 return false
             }
         }
-        ($this->isTemporary($instruction->result)) ? {
-            $this->definedTemps = array_push($this->definedTemps, $instruction->result)
-            $this->definedTempBlocks = array_push($this->definedTempBlocks, blockLabel . "|" . $instruction->result)
-            $this->definedTempPositions = array_push($this->definedTempPositions, $position)
-        }
+    }
+    return true
+}
+
+private func verifyTempUse(IRFunction $fn, string $useBlock, int $usePosition, string $value) : bool {
+    (!$this->isTemporary($value)) ? {
         return true
     }
-
-    private func verifyTerminatorTargets(IRBlock $block, string $returnType): bool {
-        string $opcode = explode(" ", trim($block->terminator))[0]
-        int $count = count($block->terminatorOperands)
-        ($opcode == "jump") ? {
-            ($count != 1 || !$this->hasBlock(strval($block->terminatorOperands[0]))) ? {
-                $this->error = "destino inválido en jump: " . $block->label
-                return false
-            }
-        }
-        ($opcode == "branch") ? {
-            ($count != 3 || !$this->hasBlock(strval($block->terminatorOperands[1])) || !$this->hasBlock(strval($block->terminatorOperands[2]))) ? {
-                $this->error = "destino inválido en branch: " . $block->label
-                return false
-            }
-            string $condition = strval($block->terminatorOperands[0])
-            (!$this->isTemporary($condition) && !is_numeric($condition)) ? {
-                $this->error = "condición entera requerida en branch: " . $block->label
-                return false
-            }
-        }
-        ($opcode == "return" && $returnType != "void" && $count != 1) ? {
-            $this->error = "retorno escalar requerido: " . $block->label
+    int $rawIdx = isset($this->definedTempIndex [$value]) ? intval($this->definedTempIndex [$value]) : 0
+    ($rawIdx > 0) ? {
+        int $index = $rawIdx - 1
+        string $definition = explode("|", $this->definedTempBlocks [$index]) [0]
+        ($definition == $useBlock && $this->definedTempPositions [$index] >= $usePosition) ? {
+            $this->error = "temporal usado antes de definir: " . $value
             return false
         }
-        ($opcode == "return" && $returnType == "void" && $count > 0) ? {
-            $this->error = "void no puede retornar valor: " . $block->label
-            return false
-        }
-        ($opcode == "return" && $count == 1) ? {
-            string $value = strval($block->terminatorOperands[0])
-            (!$this->isTemporary($value) && !is_numeric($value)) ? {
-                $this->error = "retorno entero requerido: " . $block->label
-                return false
-            }
-        }
-        ($opcode == "return" && $count > 1) ? {
-            $this->error = "return con demasiados operandos: " . $block->label
+        (!$this->dominates($fn, $definition, $useBlock)) ? {
+            $this->error = "definición no domina uso: " . $value
             return false
         }
         return true
     }
+    $this->error = "temporal no definido: " . $value
+    return false
+}
 
-    private func markReachable(array<IRBlock> $blocks, string $label): void {
-        (in_array($label, $this->reachableBlocks)) ? { return }
-        $this->reachableBlocks = array_push($this->reachableBlocks, $label)
-        int $blockIndex = $this->findBlockIndex($blocks, $label)
-        ($blockIndex < 0) ? { return }
-        IRBlock $block = $blocks[$blockIndex]
-        string $opcode = explode(" ", trim($block->terminator))[0]
+private func dominates(IRFunction $fn, string $definition, string $use) : bool {
+    ($definition == $use) ? {
+        return true
+    }
+    array<string> $visited = []
+    return!$this->hasPathAvoiding($fn, $fn->blocks [0]->label, $use, $definition, $visited)
+}
+
+private func hasPathAvoiding(IRFunction $fn, string $current, string $target, string $forbidden, array<string> $visited) : bool {
+    ($current == $forbidden) ? {
+        return false
+    }
+    ($current == $target) ? {
+        return true
+    }
+    (in_array($current, $visited)) ? {
+        return false
+    }
+    $visited = array_push($visited, $current)
+    foreach ($this->successors($fn, $current) as $successor) {
+        ($this->hasPathAvoiding($fn, $successor, $target, $forbidden, $visited)) ? {
+            return true
+        }
+    }
+    return false
+}
+
+private func successors(IRFunction $fn, string $source) : array<string> {
+    array<string> $result = []
+    foreach ($fn->blocks as $block) {
+        ($block->label != $source) ? {
+            continue
+        }
+        string $opcode = explode(" ", trim($block->terminator)) [0]
         ($opcode == "jump" && count($block->terminatorOperands) == 1) ? {
-            $this->markReachable($blocks, strval($block->terminatorOperands[0]))
+            $result = array_push($result, strval($block->terminatorOperands [0]))
         }
         ($opcode == "branch" && count($block->terminatorOperands) == 3) ? {
-            $this->markReachable($blocks, strval($block->terminatorOperands[1]))
-            $this->markReachable($blocks, strval($block->terminatorOperands[2]))
+            $result = array_push($result, strval($block->terminatorOperands [1]))
+            $result = array_push($result, strval($block->terminatorOperands [2]))
         }
     }
+    return $result
+}
 
-    private func verifyDominance(IRFunction $function): bool {
-        foreach ($function->blocks as $block) {
-            int $instructionIndex = 0
-            foreach ($block->instructions as $instruction) {
-                foreach ($instruction->operands as $operand) {
-                    (!$this->verifyTempUse($function, $block->label, $instructionIndex, strval($operand))) ? { return false }
-                }
-                $instructionIndex = $instructionIndex + 1
-            }
-            foreach ($block->terminatorOperands as $operand) {
-                string $value = strval($operand)
-                (str_starts_with($value, "%") && !$this->verifyTempUse($function, $block->label, $instructionIndex, $value)) ? { return false }
-            }
+private func findBlockIndex(array<IRBlock> $blocks, string $label) : int {
+    int $index = 0
+    foreach ($blocks as $block) {
+        ($block->label == $label) ? {
+            return $index
         }
-        return true
+        $index = $index + 1
     }
+    return - 1
+}
 
-    private func verifyTempUse(IRFunction $function, string $useBlock, int $usePosition, string $value): bool {
-        (!$this->isTemporary($value)) ? { return true }
-        int $index = 0
-        while ($index < count($this->definedTemps)) {
-            ($this->definedTemps[$index] == $value) ? {
-                string $definition = explode("|", $this->definedTempBlocks[$index])[0]
-                ($definition == $useBlock && $this->definedTempPositions[$index] >= $usePosition) ? {
-                    $this->error = "temporal usado antes de definir: " . $value
-                    return false
-                }
-                (!$this->dominates($function, $definition, $useBlock)) ? {
-                    $this->error = "definición no domina uso: " . $value
-                    return false
-                }
-                return true
-            }
-            $index = $index + 1
-        }
-        $this->error = "temporal no definido: " . $value
-        return false
-    }
+private func hasBlock(string $label) : bool {
+    return isset($this->blockLabelSet [$label])
+}
 
-    private func dominates(IRFunction $function, string $definition, string $use): bool {
-        ($definition == $use) ? { return true }
-        array<string> $visited = []
-        return !$this->hasPathAvoiding($function, $function->blocks[0]->label, $use, $definition, $visited)
-    }
+private func isKnownOpcode(string $opcode) : bool {
+    return $opcode == "nop" || $opcode == "add" || $opcode == "sub" || $opcode == "mul" || $opcode == "div" || $opcode == "mod" || $opcode == "shl" || $opcode == "shr" || $opcode == "bit_and" || $opcode == "bit_xor" || $opcode == "bit_or" || $opcode == "logic_and" || $opcode == "logic_or" || $opcode == "eq" || $opcode == "ne" || $opcode == "lt" || $opcode == "le" || $opcode == "gt" || $opcode == "ge" || $opcode == "not" || $opcode == "bit_not" || $opcode == "select" || $opcode == "load" || $opcode == "store" || $opcode == "call" || $opcode == "const_str" || $opcode == "str_concat" || $opcode == "new_obj" || $opcode == "get_field" || $opcode == "set_field" || $opcode == "arr_new" || $opcode == "arr_push" || $opcode == "arr_get" || $opcode == "arr_len" || $opcode == "map_new" || $opcode == "map_set" || $opcode == "map_get" || $opcode == "map_has" || $opcode == "coalesce" || $opcode == "const_null"
+}
 
-    private func hasPathAvoiding(IRFunction $function, string $current, string $target, string $forbidden, array<string> $visited): bool {
-        ($current == $forbidden) ? { return false }
-        ($current == $target) ? { return true }
-        (in_array($current, $visited)) ? { return false }
-        $visited = array_push($visited, $current)
-        foreach ($this->successors($function, $current) as $successor) {
-            ($this->hasPathAvoiding($function, $successor, $target, $forbidden, $visited)) ? { return true }
-        }
-        return false
-    }
+private func isKnownTerminator(string $terminator) : bool {
+    string $opcode = explode(" ", trim($terminator)) [0]
+    return $opcode == "return" || $opcode == "jump" || $opcode == "branch"
+}
 
-    private func successors(IRFunction $function, string $source): array<string> {
-        array<string> $result = []
-        foreach ($function->blocks as $block) {
-            ($block->label != $source) ? { continue }
-            string $opcode = explode(" ", trim($block->terminator))[0]
-            ($opcode == "jump" && count($block->terminatorOperands) == 1) ? {
-                $result = array_push($result, strval($block->terminatorOperands[0]))
-            }
-            ($opcode == "branch" && count($block->terminatorOperands) == 3) ? {
-                $result = array_push($result, strval($block->terminatorOperands[1]))
-                $result = array_push($result, strval($block->terminatorOperands[2]))
-            }
-        }
-        return $result
-    }
-
-    private func findBlockIndex(array<IRBlock> $blocks, string $label): int {
-        int $index = 0
-        foreach ($blocks as $block) {
-            ($block->label == $label) ? { return $index }
-            $index = $index + 1
-        }
-        return -1
-    }
-
-    private func hasBlock(string $label): bool {
-        return in_array($label, $this->blockLabels)
-    }
-
-    private func isKnownOpcode(string $opcode): bool {
-        return $opcode == "nop" || $opcode == "add" || $opcode == "sub" || $opcode == "mul" || $opcode == "div" || $opcode == "mod" || $opcode == "shl" || $opcode == "shr" || $opcode == "bit_and" || $opcode == "bit_xor" || $opcode == "bit_or" || $opcode == "logic_and" || $opcode == "logic_or" || $opcode == "eq" || $opcode == "ne" || $opcode == "lt" || $opcode == "le" || $opcode == "gt" || $opcode == "ge" || $opcode == "not" || $opcode == "bit_not" || $opcode == "select"
-    }
-
-    private func isKnownTerminator(string $terminator): bool {
-        string $opcode = explode(" ", trim($terminator))[0]
-        return $opcode == "return" || $opcode == "jump" || $opcode == "branch"
-    }
-
-    private func isTemporary(string $value): bool {
-        return str_starts_with($value, "%")
-    }
+private func isTemporary(string $value) : bool {
+    return str_starts_with($value, "%")
+}
 }

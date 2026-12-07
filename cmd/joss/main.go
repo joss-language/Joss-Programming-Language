@@ -14,7 +14,6 @@ import (
 	semanticanalyzer "github.com/jossecurity/joss/pkg/analyzer"
 	_ "modernc.org/sqlite"
 
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	"github.com/jossecurity/joss/pkg/backend/native"
 	"github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/i18n"
@@ -114,13 +113,13 @@ func main() {
 		if len(os.Args) >= 3 && os.Args[2] == "start" {
 			handleServerStart(os.Args[3:])
 		} else {
-			fmt.Printf("%s joss server start [--native] [--no-watch] [--port=8000]\n", i18n.Tr("cliUsageLabel"))
+			fmt.Printf("%s joss server start [--no-watch] [--port=8000]\n", i18n.Tr("cliUsageLabel"))
 		}
 	case "program":
 		if len(os.Args) >= 3 && os.Args[2] == "start" {
 			startProgram(os.Args[3:])
 		} else {
-			fmt.Printf("%s joss program start [--native]\n", i18n.Tr("cliUsageLabel"))
+			fmt.Printf("%s joss program start\n", i18n.Tr("cliUsageLabel"))
 		}
 	case "format":
 		handleFormatCommand(os.Args[2:])
@@ -168,7 +167,11 @@ func main() {
 		}
 		executeEval(source, asJSON)
 	case "run":
-		mode, args := takeExecutionMode(os.Args[2:])
+		args, err := sanitizeNativeExecutionArgs(os.Args[2:])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		noWatch := false
 		forceWatch := false
 		filtered := make([]string, 0, len(args))
@@ -185,7 +188,7 @@ func main() {
 		}
 		args = filtered
 		if len(args) < 1 {
-			fmt.Printf("%s joss run [archivo.joss | -e \"codigo\"] [--native] [--no-watch]\n", i18n.Tr("cliUsageLabel"))
+			fmt.Printf("%s joss run [archivo.joss | -e \"codigo\"] [--no-watch]\n", i18n.Tr("cliUsageLabel"))
 			return
 		}
 		if args[0] == "-e" {
@@ -199,20 +202,24 @@ func main() {
 		filename := args[0]
 		if !noWatch && (forceWatch || isInteractiveTerminal()) {
 			if projectUsesHTTPServer(filename) {
-				runServerSupervisor(filename, "", false, nil, false, mode)
+				runServerSupervisor(filename, "", false, nil, false)
 				return
 			}
-			runScriptWithWatch(filename, mode)
+			runScriptWithWatch(filename)
 			return
 		}
-		executeScriptWithMode(filename, mode)
+		executeScript(filename)
 	case "watch":
-		mode, args := takeExecutionMode(os.Args[2:])
+		args, err := sanitizeNativeExecutionArgs(os.Args[2:])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		if len(args) < 1 {
-			fmt.Printf("%s joss watch <archivo.joss> [--native]\n", i18n.Tr("cliUsageLabel"))
+			fmt.Printf("%s joss watch <archivo.joss>\n", i18n.Tr("cliUsageLabel"))
 			return
 		}
-		runScriptWithWatch(args[0], mode)
+		runScriptWithWatch(args[0])
 	case "repl":
 		runRepl()
 
@@ -444,10 +451,14 @@ func emitIRCommand(filename, outFile string) {
 }
 
 func handleBuildCommand(args []string) {
-	mode, args := takeExecutionMode(args)
+	args, err := sanitizeNativeExecutionArgs(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if len(args) == 0 {
 		if _, err := os.Stat("main.joss"); err == nil {
-			if _, err := buildProgramForMode("main.joss", "", "", false, false, false, false, "auto", mode); err != nil {
+			if _, err := buildNativeProgram("main.joss", "", "", false, false, false, false, "auto"); err != nil {
 				os.Exit(1)
 			}
 			return
@@ -461,7 +472,6 @@ func handleBuildCommand(args []string) {
 		fmt.Println("  --debug              Compilación con información de depuración")
 		fmt.Println("  --gui                Habilita subsistema de interfaz gráfica de escritorio (GUI)")
 		fmt.Println("  --trace              Emite y conserva artefactos intermedios (.ir, .ll, .asm)")
-		fmt.Println("  --native             Exigir backend nativo puro; sin esta opción se elige automáticamente")
 		fmt.Println("\nSubcomandos de distribución:")
 		fmt.Println("  package <ruta>       Empaquetar librería o plugin en formato .jp")
 		fmt.Println("  web                  Preparar bundle de archivos y assets para despliegue web")
@@ -490,8 +500,7 @@ func handleBuildCommand(args []string) {
 	// Subcomandos históricos en deprecación redirigidos de forma transparente
 	shift := 0
 	if first == "native-backend" || first == "native" {
-		fmt.Println("[aviso] Usa 'joss build --native' para seleccionar explícitamente AOT nativo.")
-		mode = executionModeNative
+		fmt.Println("[aviso] 'joss build native' está en deprecación; usa directamente 'joss build [archivo.joss]'")
 		shift = 1
 	} else if first == "program" {
 		fmt.Println("[aviso] 'joss build program' está en deprecación. Usa directamente 'joss build [archivo.joss]'")
@@ -530,8 +539,6 @@ func handleBuildCommand(args []string) {
 			trace = true
 		} else if arg == "--gui" {
 			enableGUI = true
-		} else if strings.HasPrefix(arg, "--backend=") {
-			backendName = strings.TrimPrefix(arg, "--backend=")
 		} else if !strings.HasPrefix(arg, "-") {
 			lowerArg := strings.ToLower(arg)
 			if _, parseErr := native.ParseTarget(lowerArg); parseErr == nil && !strings.HasSuffix(lowerArg, ".joss") {
@@ -551,13 +558,9 @@ func handleBuildCommand(args []string) {
 		}
 	}
 
-	if _, err := buildProgramForMode(filename, outExe, targetStr, release, debug, trace, enableGUI, backendName, mode); err != nil {
+	if _, err := buildNativeProgram(filename, outExe, targetStr, release, debug, trace, enableGUI, backendName); err != nil {
 		os.Exit(1)
 	}
-}
-
-func buildProgramForMode(filename, outExe, targetStr string, release, debug, trace, enableGUI bool, backendName string, mode executionMode) (string, error) {
-	return buildNativeProgram(filename, outExe, targetStr, release, debug, trace, enableGUI, backendName)
 }
 
 func appendProjectPluginUnits(units []semanticanalyzer.SourceUnit, entryFilename string) []semanticanalyzer.SourceUnit {
@@ -666,16 +669,13 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 	case "native":
 		bKind = native.BackendNative
 	case "llvm":
-		bKind = native.BackendLLVM
+		return "", fmt.Errorf("el backend externo 'llvm' fue retirado; usa 'native' o 'auto'")
 	case "standalone":
 		bKind = native.BackendStandalone
 	default:
 		bKind = native.BackendAuto
 	}
 
-	if bKind == native.BackendLLVM {
-		ensureNativeToolchainReady()
-	}
 	if err := native.ValidateAOTCapabilitiesForBackend(irProg, target, bKind); err != nil {
 		fmt.Printf("Error de capacidades AOT: %v\n", err)
 		return "", fmt.Errorf("capacidades AOT no disponibles: %w", err)
@@ -737,9 +737,6 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 		if res.IRDumpPath != "" {
 			fmt.Printf("  [trace] Artefacto IR: %s\n", res.IRDumpPath)
 		}
-		if res.LLVMPath != "" {
-			fmt.Printf("  [trace] Artefacto LLVM: %s\n", res.LLVMPath)
-		}
 		if res.ASMPath != "" {
 			fmt.Printf("  [trace] Artefacto ASM: %s\n", res.ASMPath)
 		}
@@ -748,10 +745,6 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 }
 
 func executeScript(filename string) {
-	executeScriptWithMode(filename, executionModeNative)
-}
-
-func executeScriptWithMode(filename string, mode executionMode) {
 	// Analyze the same project surface that the runtime will preload. Semantic
 	// errors are blocking; warnings remain visible but do not prevent execution.
 	units, parseDiagnostics := semanticanalyzer.LoadProject(filename, "app")
@@ -800,7 +793,7 @@ func executeScriptWithMode(filename string, mode executionMode) {
 	}
 
 	if isNativeCapabilityGap(jitErr) {
-		handled, exitCode, llvmErr := executeViaNativeLLVMJIT(irProg, report.Prepared, filename, mode)
+		handled, exitCode, llvmErr := executeViaNativeLLVMJIT(irProg, report.Prepared, filename)
 		if handled {
 			if llvmErr != nil {
 				fmt.Fprintf(os.Stderr, "Native JIT execution failed: %v\n", llvmErr)

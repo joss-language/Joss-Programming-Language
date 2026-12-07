@@ -12,6 +12,13 @@ public func joss_memory_size_of_raw(mixed $value): int
 public class JossMemDiagnostics {
     public static int $watchdogTicks = 0
     public static int $lastWarning = 0
+    public static int $prevRss = 0
+    public static int $peakRss = 0
+    public static int $consecutiveRssGrowth = 0
+
+    public static func assertZeroLeaks(JossGC $gc, JossArena $arena): bool {
+        return $gc->assertZeroLeaks() && ($arena->used == 0) && (count($arena->chunks) == 0)
+    }
 }
 
 public func __joss_host_Memory_rss(): int {
@@ -108,29 +115,44 @@ public func __joss_host_Memory_checkGrowth(map<string, int> $before, int $maxDel
     return true
 }
 
-// Called by the request lifecycle bridge. Threshold parsing, trim policy,
-// throttling and diagnostics are owned by Joss; C only triggers the callback.
+// Called by the request lifecycle bridge. Adaptive trend-based GC + OS trim
+// policy owned by Joss (no fixed artificial MB cap required by default).
 public func __joss_memory_watchdog_tick() : void {
     JossMemDiagnostics::$watchdogTicks = JossMemDiagnostics::$watchdogTicks + 1
-    ((JossMemDiagnostics::$watchdogTicks % 256) != 0) ? {
-        return
-    }
-    int $trimMb = intval(env("MEMORY_AUTO_TRIM_MB", "128"))
-    int $warnMb = intval(env("MEMORY_WARN_MB", "256"))
-    (($trimMb <= 0) && ($warnMb <= 0)) ? {
+    ((JossMemDiagnostics::$watchdogTicks % 64) != 0) ? {
         return
     }
     int $rss = joss_memory_rss_raw()
     ($rss <= 0) ? {
         return
     }
-    (($trimMb > 0) && ($rss >= ($trimMb * 1048576))) ? {
+    ((JossMemDiagnostics::$prevRss > 0) && ($rss > JossMemDiagnostics::$prevRss)) ? {
+        JossMemDiagnostics::$consecutiveRssGrowth = JossMemDiagnostics::$consecutiveRssGrowth + 1
+    } : {
+        JossMemDiagnostics::$consecutiveRssGrowth = 0
+    }
+    JossMemDiagnostics::$prevRss = $rss
+    ($rss > JossMemDiagnostics::$peakRss) ? {
+        JossMemDiagnostics::$peakRss = $rss
+    }
+
+    int $trimMb = intval(env("MEMORY_AUTO_TRIM_MB", "0"))
+    int $warnMb = intval(env("MEMORY_WARN_MB", "0"))
+    bool $trendTrim = (JossMemDiagnostics::$consecutiveRssGrowth >= 5)
+    bool $postSpikeDrop = ((JossMemDiagnostics::$peakRss > 8388608) && (($rss * 4) < (JossMemDiagnostics::$peakRss * 3)))
+    bool $explicitTrim = (($trimMb > 0) && ($rss >= ($trimMb * 1048576)))
+    ($trendTrim || $postSpikeDrop || $explicitTrim) ? {
+        joss_memory_gc_collect_raw()
         joss_memory_trim_raw()
         $rss = joss_memory_rss_raw()
+        $postSpikeDrop ? {
+            JossMemDiagnostics::$peakRss = $rss
+        }
     }
     int $now = time()
-    (($warnMb > 0) && ($rss >= ($warnMb * 1048576)) && (($now - JossMemDiagnostics::$lastWarning) >= 30)) ? {
+    bool $shouldWarn = ($trendTrim || (($warnMb > 0) && ($rss >= ($warnMb * 1048576))))
+    ($shouldWarn && (($now - JossMemDiagnostics::$lastWarning) >= 30)) ? {
         JossMemDiagnostics::$lastWarning = $now
-        print("Advertencia: crecimiento de memoria (Server Watchdog) [RSS: " . strval(intval($rss / 1048576)) . " MB | Umbral: " . strval($warnMb) . " MB | Arena: " . strval(intval(joss_memory_arena_used_raw() / 1024)) . " KB]")
+        print("Advertencia: crecimiento sostenido de memoria (Adaptive Watchdog) [RSS: " . strval(intval($rss / 1048576)) . " MB | Arena: " . strval(intval(joss_memory_arena_used_raw() / 1024)) . " KB]")
     }
 }

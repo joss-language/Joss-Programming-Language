@@ -1,5 +1,31 @@
 package native
 
+func (b *ARM64Builder) emitUnboxX0IfBoxed(skipLabel string) {
+	b.emitLoadImm64(regX9, 0x10000)
+	b.emitCmp(regX0, regX9)
+	b.emitBranchCond(condLT, skipLabel)
+	b.emitLdr(regX9, regX0, 0)
+	b.emitInst(uint32(0xD360FC00) | (regX9 << 5) | regX9) // lsr x9, x9, #32
+	b.emitLoadImm64(regX10, 0x8192A3B4)
+	b.emitCmp(regX9, regX10)
+	b.emitBranchCond(condNE, skipLabel)
+	b.emitLdr(regX0, regX0, 8)
+	b.defineLabel(skipLabel)
+}
+
+func (b *ARM64Builder) emitUnboxX1IfBoxed(skipLabel string) {
+	b.emitLoadImm64(regX9, 0x10000)
+	b.emitCmp(regX1, regX9)
+	b.emitBranchCond(condLT, skipLabel)
+	b.emitLdr(regX9, regX1, 0)
+	b.emitInst(uint32(0xD360FC00) | (regX9 << 5) | regX9) // lsr x9, x9, #32
+	b.emitLoadImm64(regX10, 0x8192A3B4)
+	b.emitCmp(regX9, regX10)
+	b.emitBranchCond(condNE, skipLabel)
+	b.emitLdr(regX1, regX1, 8)
+	b.defineLabel(skipLabel)
+}
+
 // emitNativeServer emits the Socket networking primitives for AArch64 (Linux POSIX & Darwin syscalls)
 // and delegates Server::start to Pure Joss Standard Library (fn_HttpServer_start).
 func (b *ARM64Builder) emitNativeServer() {
@@ -233,6 +259,7 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.emitStr(regX19, regX29, 16)
 	b.emitStr(regX20, regX29, 24)
 	b.emitStr(regX21, regX29, 32)
+	b.emitUnboxX0IfBoxed(".arm_recv_unbox_done")
 
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arm_recv_empty")
@@ -302,6 +329,7 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.emitStr(regX19, regX29, 16)
 	b.emitStr(regX20, regX29, 24)
 	b.emitStr(regX21, regX29, 32)
+	b.emitUnboxX0IfBoxed(".arm_send_unbox_done")
 
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arm_send_zero")
@@ -386,6 +414,7 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.defineLabel("fn_close")
 	b.emitProlog(32)
 	b.emitStr(regX19, regX29, 16)
+	b.emitUnboxX0IfBoxed(".arm_close_unbox_done")
 
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arm_close_done")
@@ -415,6 +444,158 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.defineLabel(".arm_close_done")
 	b.emitLdr(regX19, regX29, 16)
 	b.emitEpilog(32)
+
+	// 6b. fn___joss_socket_recv_bytes(sockObj, maxBytes) -> x0 = array<int>
+	b.defineLabel("fn___joss_socket_recv_bytes")
+	b.emitProlog(64)
+	b.emitStr(regX19, regX29, 16)
+	b.emitStr(regX20, regX29, 24)
+	b.emitStr(regX21, regX29, 32)
+	b.emitStr(regX22, regX29, 40)
+	b.emitStr(regX23, regX29, 48)
+	b.emitStr(regX24, regX29, 56)
+	b.emitUnboxX0IfBoxed(".arm_rb_unbox_done")
+
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_rb_empty")
+	b.emitMovReg(regX19, regX0) // sockObj
+	b.emitLdr(regX2, regX19, 8) // clientFd
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condEQ, ".arm_rb_empty")
+
+	b.emitCmp(regX1, regXZR)
+	b.emitBranchCond(condGT, ".arm_rb_have_max")
+	b.emitLoadImm64(regX1, 4096)
+	b.defineLabel(".arm_rb_have_max")
+	b.emitMovReg(regX20, regX1) // maxBytes
+	b.emitMovReg(regX0, regX20)
+	b.emitCall("__joss_os_alloc")
+	b.emitMovReg(regX21, regX0) // bufPtr
+
+	b.emitLdr(regX0, regX19, 24) // tlsSsl
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_rb_plain")
+	b.emitMovReg(regX1, regX21)
+	b.emitMovReg(regX2, regX20)
+	b.emitLdr(regX16, regX19, 32) // SSL_read
+	b.emitInst(0xD63F0200)
+	b.emitInst(0x93407C00) // sxtw x0, w0
+	b.emitBranch(".arm_rb_checked")
+
+	b.defineLabel(".arm_rb_plain")
+	b.emitLdr(regX0, regX19, 8)
+	b.emitMovReg(regX1, regX21)
+	b.emitMovReg(regX2, regX20)
+	emitSyscallNum(sysRead)
+	if b.target.OS == "darwin" {
+		b.emitBranchCond(condCS, ".arm_rb_empty")
+	}
+	b.defineLabel(".arm_rb_checked")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condLE, ".arm_rb_empty")
+	b.emitMovReg(regX22, regX0) // bytesRead
+	b.emitCall("joss_arr_new")
+	b.emitMovReg(regX24, regX0) // arr
+	b.emitLoadImm64(regX23, 0)  // i = 0
+	b.defineLabel(".arm_rb_loop")
+	b.emitCmp(regX23, regX22)
+	b.emitBranchCond(condGE, ".arm_rb_done")
+	b.emitAdd(regX2, regX21, regX23)
+	b.emitLdrb(regX1, regX2, 0)
+	b.emitMovReg(regX0, regX24)
+	b.emitCall("joss_arr_push_i64")
+	b.emitAddImm(regX23, regX23, 1)
+	b.emitBranch(".arm_rb_loop")
+
+	b.defineLabel(".arm_rb_done")
+	b.emitMovReg(regX0, regX24)
+	b.emitBranch(".arm_rb_ret")
+
+	b.defineLabel(".arm_rb_empty")
+	b.emitLoadImm64(regX0, 16)
+	b.emitCall("joss_arr_new")
+
+	b.defineLabel(".arm_rb_ret")
+	b.emitLdr(regX19, regX29, 16)
+	b.emitLdr(regX20, regX29, 24)
+	b.emitLdr(regX21, regX29, 32)
+	b.emitLdr(regX22, regX29, 40)
+	b.emitLdr(regX23, regX29, 48)
+	b.emitLdr(regX24, regX29, 56)
+	b.emitEpilog(64)
+
+	// 6c. fn___joss_socket_send_bytes(sockObj, byteArr) -> x0 = bytesSent
+	b.defineLabel("fn___joss_socket_send_bytes")
+	b.emitProlog(64)
+	b.emitStr(regX19, regX29, 16)
+	b.emitStr(regX20, regX29, 24)
+	b.emitStr(regX21, regX29, 32)
+	b.emitStr(regX22, regX29, 40)
+	b.emitStr(regX23, regX29, 48)
+	b.emitStr(regX24, regX29, 56)
+	b.emitUnboxX0IfBoxed(".arm_sb_unbox_x0_done")
+	b.emitUnboxX1IfBoxed(".arm_sb_unbox_x1_done")
+
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_sb_zero")
+	b.emitMovReg(regX19, regX0) // sockObj
+	b.emitLdr(regX2, regX19, 8)
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condEQ, ".arm_sb_zero")
+	b.emitCmp(regX1, regXZR)
+	b.emitBranchCond(condEQ, ".arm_sb_zero")
+	b.emitLdr(regX20, regX1, 0) // len
+	b.emitCmp(regX20, regXZR)
+	b.emitBranchCond(condLE, ".arm_sb_zero")
+	b.emitLdr(regX22, regX1, 16) // dataPtr
+	b.emitMovReg(regX0, regX20)
+	b.emitCall("__joss_os_alloc")
+	b.emitMovReg(regX21, regX0) // buf
+	b.emitLoadImm64(regX23, 0)  // i = 0
+	b.emitLoadImm64(regX24, 3)  // shift 3 for *8
+	b.defineLabel(".arm_sb_loop")
+	b.emitCmp(regX23, regX20)
+	b.emitBranchCond(condGE, ".arm_sb_send")
+	b.emitLslv(regX2, regX23, regX24)
+	b.emitAdd(regX2, regX22, regX2)
+	b.emitLdr(regX0, regX2, 0)
+	b.emitAdd(regX2, regX21, regX23)
+	b.emitStrb(regX0, regX2, 0)
+	b.emitAddImm(regX23, regX23, 1)
+	b.emitBranch(".arm_sb_loop")
+
+	b.defineLabel(".arm_sb_send")
+	b.emitLdr(regX0, regX19, 24) // tlsSsl
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_sb_plain")
+	b.emitMovReg(regX1, regX21)
+	b.emitMovReg(regX2, regX20)
+	b.emitLdr(regX16, regX19, 40) // SSL_write
+	b.emitInst(0xD63F0200)
+	b.emitInst(0x93407C00)
+	b.emitBranch(".arm_sb_ret")
+
+	b.defineLabel(".arm_sb_plain")
+	b.emitLdr(regX0, regX19, 8)
+	b.emitMovReg(regX1, regX21)
+	b.emitMovReg(regX2, regX20)
+	emitSyscallNum(sysWrite)
+	if b.target.OS == "darwin" {
+		b.emitBranchCond(condCS, ".arm_sb_zero")
+	}
+	b.emitBranch(".arm_sb_ret")
+
+	b.defineLabel(".arm_sb_zero")
+	b.emitLoadImm64(regX0, 0)
+
+	b.defineLabel(".arm_sb_ret")
+	b.emitLdr(regX19, regX29, 16)
+	b.emitLdr(regX20, regX29, 24)
+	b.emitLdr(regX21, regX29, 32)
+	b.emitLdr(regX22, regX29, 40)
+	b.emitLdr(regX23, regX29, 48)
+	b.emitLdr(regX24, regX29, 56)
+	b.emitEpilog(64)
 
 	// 7. fn_Socket_tcp(host, portStr) -> x0 = Socket Object or 0
 	b.defineLabel("fn_Socket_tcp")
@@ -667,6 +848,7 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitStr(regX19, regX29, 16)
 	b.emitStr(regX20, regX29, 24)
 	b.emitStr(regX21, regX29, 32)
+	b.emitUnboxX0IfBoxed(".arm_win_recv_unbox_done")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arm_win_recv_empty")
 	b.emitMovReg(regX19, regX0) // sockObj
@@ -726,6 +908,7 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitStr(regX19, regX29, 16)
 	b.emitStr(regX20, regX29, 24)
 	b.emitStr(regX21, regX29, 32)
+	b.emitUnboxX0IfBoxed(".arm_win_send_unbox_done")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arm_win_send_zero")
 	b.emitMovReg(regX19, regX0) // sockObj
@@ -798,6 +981,7 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.defineLabel("fn_close")
 	b.emitProlog(32)
 	b.emitStr(regX19, regX29, 16)
+	b.emitUnboxX0IfBoxed(".arm_win_close_unbox_done")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arm_win_close_done")
 	b.emitMovReg(regX19, regX0)
@@ -823,6 +1007,157 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.defineLabel(".arm_win_close_done")
 	b.emitLdr(regX19, regX29, 16)
 	b.emitEpilog(32)
+
+	// fn___joss_socket_recv_bytes(sockObj, maxBytes) -> x0 = array<int>
+	b.defineLabel("fn___joss_socket_recv_bytes")
+	b.emitProlog(64)
+	b.emitStr(regX19, regX29, 16)
+	b.emitStr(regX20, regX29, 24)
+	b.emitStr(regX21, regX29, 32)
+	b.emitStr(regX22, regX29, 40)
+	b.emitStr(regX23, regX29, 48)
+	b.emitStr(regX24, regX29, 56)
+	b.emitUnboxX0IfBoxed(".arm_win_rb_unbox_done")
+
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_win_rb_empty")
+	b.emitMovReg(regX19, regX0)
+	b.emitLdr(regX2, regX19, 8)
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condEQ, ".arm_win_rb_empty")
+
+	b.emitCmp(regX1, regXZR)
+	b.emitBranchCond(condGT, ".arm_win_rb_have_max")
+	b.emitLoadImm64(regX1, 4096)
+	b.defineLabel(".arm_win_rb_have_max")
+	b.emitMovReg(regX20, regX1)
+	b.emitMovReg(regX0, regX20)
+	b.emitCall("__joss_os_alloc")
+	b.emitMovReg(regX21, regX0)
+
+	b.emitLdr(regX0, regX19, 24)
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_win_rb_plain")
+	b.emitMovReg(regX1, regX21)
+	b.emitMovReg(regX2, regX20)
+	b.emitLdr(regX16, regX19, 32)
+	b.emitInst(0xD63F0200)
+	b.emitInst(0x93407C00)
+	b.emitBranch(".arm_win_rb_checked")
+
+	b.defineLabel(".arm_win_rb_plain")
+	b.emitLdr(regX0, regX19, 8)
+	b.emitMovReg(regX1, regX21)
+	b.emitMovReg(regX2, regX20)
+	b.emitLoadImm64(regX3, 0)
+	b.emitDynamicImportCall("ws2_32.dll", "recv")
+	b.emitInst(0x93407C00) // sxtw x0, w0
+
+	b.defineLabel(".arm_win_rb_checked")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condLE, ".arm_win_rb_empty")
+	b.emitMovReg(regX22, regX0)
+	b.emitCall("joss_arr_new")
+	b.emitMovReg(regX24, regX0)
+	b.emitLoadImm64(regX23, 0)
+	b.defineLabel(".arm_win_rb_loop")
+	b.emitCmp(regX23, regX22)
+	b.emitBranchCond(condGE, ".arm_win_rb_done")
+	b.emitAdd(regX2, regX21, regX23)
+	b.emitLdrb(regX1, regX2, 0)
+	b.emitMovReg(regX0, regX24)
+	b.emitCall("joss_arr_push_i64")
+	b.emitAddImm(regX23, regX23, 1)
+	b.emitBranch(".arm_win_rb_loop")
+
+	b.defineLabel(".arm_win_rb_done")
+	b.emitMovReg(regX0, regX24)
+	b.emitBranch(".arm_win_rb_ret")
+
+	b.defineLabel(".arm_win_rb_empty")
+	b.emitLoadImm64(regX0, 16)
+	b.emitCall("joss_arr_new")
+
+	b.defineLabel(".arm_win_rb_ret")
+	b.emitLdr(regX19, regX29, 16)
+	b.emitLdr(regX20, regX29, 24)
+	b.emitLdr(regX21, regX29, 32)
+	b.emitLdr(regX22, regX29, 40)
+	b.emitLdr(regX23, regX29, 48)
+	b.emitLdr(regX24, regX29, 56)
+	b.emitEpilog(64)
+
+	// fn___joss_socket_send_bytes(sockObj, byteArr) -> x0 = bytesSent
+	b.defineLabel("fn___joss_socket_send_bytes")
+	b.emitProlog(64)
+	b.emitStr(regX19, regX29, 16)
+	b.emitStr(regX20, regX29, 24)
+	b.emitStr(regX21, regX29, 32)
+	b.emitStr(regX22, regX29, 40)
+	b.emitStr(regX23, regX29, 48)
+	b.emitStr(regX24, regX29, 56)
+	b.emitUnboxX0IfBoxed(".arm_win_sb_unbox_x0_done")
+	b.emitUnboxX1IfBoxed(".arm_win_sb_unbox_x1_done")
+
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_win_sb_zero")
+	b.emitMovReg(regX19, regX0)
+	b.emitLdr(regX2, regX19, 8)
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condEQ, ".arm_win_sb_zero")
+	b.emitCmp(regX1, regXZR)
+	b.emitBranchCond(condEQ, ".arm_win_sb_zero")
+	b.emitLdr(regX20, regX1, 0)
+	b.emitCmp(regX20, regXZR)
+	b.emitBranchCond(condLE, ".arm_win_sb_zero")
+	b.emitLdr(regX22, regX1, 16)
+	b.emitMovReg(regX0, regX20)
+	b.emitCall("__joss_os_alloc")
+	b.emitMovReg(regX21, regX0)
+	b.emitLoadImm64(regX23, 0)
+	b.emitLoadImm64(regX24, 3)
+	b.defineLabel(".arm_win_sb_loop")
+	b.emitCmp(regX23, regX20)
+	b.emitBranchCond(condGE, ".arm_win_sb_send")
+	b.emitLslv(regX2, regX23, regX24)
+	b.emitAdd(regX2, regX22, regX2)
+	b.emitLdr(regX0, regX2, 0)
+	b.emitAdd(regX2, regX21, regX23)
+	b.emitStrb(regX0, regX2, 0)
+	b.emitAddImm(regX23, regX23, 1)
+	b.emitBranch(".arm_win_sb_loop")
+
+	b.defineLabel(".arm_win_sb_send")
+	b.emitLdr(regX0, regX19, 24)
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_win_sb_plain")
+	b.emitMovReg(regX1, regX21)
+	b.emitMovReg(regX2, regX20)
+	b.emitLdr(regX16, regX19, 40)
+	b.emitInst(0xD63F0200)
+	b.emitInst(0x93407C00)
+	b.emitBranch(".arm_win_sb_ret")
+
+	b.defineLabel(".arm_win_sb_plain")
+	b.emitLdr(regX0, regX19, 8)
+	b.emitMovReg(regX1, regX21)
+	b.emitMovReg(regX2, regX20)
+	b.emitLoadImm64(regX3, 0)
+	b.emitDynamicImportCall("ws2_32.dll", "send")
+	b.emitInst(0x93407C00)
+	b.emitBranch(".arm_win_sb_ret")
+
+	b.defineLabel(".arm_win_sb_zero")
+	b.emitLoadImm64(regX0, 0)
+
+	b.defineLabel(".arm_win_sb_ret")
+	b.emitLdr(regX19, regX29, 16)
+	b.emitLdr(regX20, regX29, 24)
+	b.emitLdr(regX21, regX29, 32)
+	b.emitLdr(regX22, regX29, 40)
+	b.emitLdr(regX23, regX29, 48)
+	b.emitLdr(regX24, regX29, 56)
+	b.emitEpilog(64)
 
 	// Outbound hostname resolution and connect via Winsock.
 	b.defineLabel("fn_Socket_tcp")

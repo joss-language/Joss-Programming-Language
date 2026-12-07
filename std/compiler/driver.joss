@@ -1,6 +1,5 @@
 // Driver único del compilador autoalojado. La selección de formato y destino
 // ocurre dentro de Joss; el CLI no necesita un flag --backend.
-
 public class SelfHostedCompiler {
     public string $error = ""
 

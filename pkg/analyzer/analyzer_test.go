@@ -365,3 +365,13 @@ func TestSmartCastNarrowing(t *testing.T) {
 		t.Fatalf("terminating null-check should narrow $x to int, got %#v", itemsTernary)
 	}
 }
+
+func TestAnalyzerRejectsRawOSAllocInUserCode(t *testing.T) {
+	items := analyzeSource(t, `public func main(): int {
+    int $p = JossOS::allocRaw(64)
+    return $p
+}`, NewEnvironment())
+	if !hasCode(items, "JOSS-MEM-006") {
+		t.Fatalf("expected JOSS-MEM-006 when user code calls JossOS::allocRaw, got %#v", items)
+	}
+}

@@ -311,6 +311,10 @@ public func joss_ws_obj_on_message(Socket $ws, mixed $cb) : void {
     JossWsRuntimeState::$handlers ["default"] = $cb
 }
 
+public func joss_ws_obj_on_close(Socket $ws, mixed $cb): void {
+    JossWsRuntimeState::$handlers ["close"] = $cb
+}
+
 public func joss_ws_obj_subscribe(Socket $ws, string $channel): void {
     array $subs = isset(JossWsRuntimeState::$channels [$channel]) ? JossWsRuntimeState::$channels [$channel] : []
     $subs [] = $ws
@@ -344,7 +348,21 @@ public func __joss_host_WebSocket_subscriberCount(string $channel): int {
     return count($subs)
 }
 
-public func __joss_host_Plugin_call(string $plugin, string $fn, mixed $args = null): mixed {
+public func __joss_host_WebSocket_unsubscribe(string $channel, mixed $ws): void {
+    guard (isset(JossWsRuntimeState::$channels [$channel])) : {
+        return
+    }
+    array $subs = JossWsRuntimeState::$channels [$channel]
+    array $kept = []
+    foreach ($subs as $sub) {
+        ($sub != $ws) ? {
+            $kept [] = $sub
+        }
+    }
+    JossWsRuntimeState::$channels [$channel] = $kept
+}
+
+public func __joss_host_Plugin_call(string $plugin, string $fn, mixed $args = null) : mixed {
     return null
 }
 

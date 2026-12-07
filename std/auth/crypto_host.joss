@@ -665,6 +665,33 @@ public func __joss_builtin_sha256_base64(mixed $value) : string {
     return implode("", $parts)
 }
 
+public func __joss_builtin_sha1_base64(mixed $value) : string {
+    array<int> $msg = __joss_str_to_bytes(strval($value))
+    array<int> $digest = __joss_sha1_bytes($msg)
+    const string $b64Chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    array<string> $parts = []
+    int $i = 0
+    while ($i < 18) {
+        int $b0 = $digest [$i]
+        int $b1 = $digest [$i + 1]
+        int $b2 = $digest [$i + 2]
+        int $n = __joss_bit_or(__joss_bit_or($b0 << 16, $b1 << 8), $b2)
+        $parts [] = substr($b64Chars, __joss_bit_and($n >> 18, 63), 1)
+        $parts [] = substr($b64Chars, __joss_bit_and($n >> 12, 63), 1)
+        $parts [] = substr($b64Chars, __joss_bit_and($n >> 6, 63), 1)
+        $parts [] = substr($b64Chars, __joss_bit_and($n, 63), 1)
+        $i = $i + 3
+    }
+    int $rb0 = $digest [18]
+    int $rb1 = $digest [19]
+    int $rn = __joss_bit_or($rb0 << 16, $rb1 << 8)
+    $parts [] = substr($b64Chars, __joss_bit_and($rn >> 18, 63), 1)
+    $parts [] = substr($b64Chars, __joss_bit_and($rn >> 12, 63), 1)
+    $parts [] = substr($b64Chars, __joss_bit_and($rn >> 6, 63), 1)
+    $parts [] = "="
+    return implode("", $parts)
+}
+
 public func __joss_builtin_password_hash(mixed $password) : string {
     const int $iterations = 100000
     array<int> $salt = __joss_csprng_read(16)

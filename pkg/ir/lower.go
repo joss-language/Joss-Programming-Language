@@ -1491,12 +1491,29 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			return dest, nil
 		}
 		if l.viewDataParam != nil {
+			isIntViewVar := false
 			resType := TypeString
 			switch varName {
-			case "total", "current_page", "last_page", "total_pages", "docs_count", "packages_count", "posts_count", "products_count", "is_active_value":
+			case "page", "total", "current_page", "last_page", "total_pages", "docs_count", "packages_count", "posts_count", "products_count", "is_active_value":
+				isIntViewVar = true
 				resType = TypeI64
 			case "auth_check", "auth_guest":
 				resType = TypeBool
+			}
+			if isIntViewVar {
+				raw := l.currentFn.NewTemp(TypeMixed, "vdata_raw_"+varName)
+				l.currBlock.AddInstruction(&MapGetInst{
+					Dest: raw,
+					Map:  l.viewDataParam,
+					Key:  NewConstString(varName),
+				})
+				dest := l.currentFn.NewTemp(TypeI64, "vdata_"+varName)
+				l.currBlock.AddInstruction(&CallBuiltinInst{
+					Dest:      dest,
+					BuiltinID: "intval",
+					Args:      []Value{raw},
+				})
+				return dest, nil
 			}
 			dest := l.currentFn.NewTemp(resType, "vdata_"+varName)
 			l.currBlock.AddInstruction(&MapGetInst{
@@ -2264,6 +2281,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 
 		hasCtor := false
 		ctorName := ""
+		var ctorNode *parser.MethodStatement
 		if l.prog.Functions[className+"_Init"] != nil {
 			hasCtor = true
 			ctorName = className + "_Init"
@@ -2346,14 +2364,41 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 							initName = m.Name.Value
 						}
 						ctorName = className + "_" + initName
+						ctorNode = &parser.MethodStatement{
+							Token:      m.Token,
+							Name:       &parser.Identifier{Value: initName},
+							Parameters: m.Parameters,
+							Body:       m.Body,
+							ReturnType: parser.Token{Literal: "void"},
+						}
 					}
 				case *parser.MethodStatement:
 					if isOwnClass && !hasCtor && (m.Name.Value == "Init" || m.Name.Value == "constructor") {
 						hasCtor = true
 						ctorName = className + "_" + m.Name.Value
+						ctorNode = m
 					}
 				}
 			}
+		}
+
+		if hasCtor && ctorName != "" && l.prog.Functions[ctorName] == nil && ctorNode != nil {
+			savedFn := l.currentFn
+			savedBlock := l.currBlock
+			savedLocals := l.varLocals
+			savedLoops := l.loopStack
+			savedStmts := l.currentFnStmts
+			savedDeferred := l.deferredStmts
+			l.loopStack = nil
+			if err := l.lowerClassMethod(className, ctorNode); err != nil {
+				return nil, err
+			}
+			l.currentFn = savedFn
+			l.currBlock = savedBlock
+			l.varLocals = savedLocals
+			l.loopStack = savedLoops
+			l.currentFnStmts = savedStmts
+			l.deferredStmts = savedDeferred
 		}
 
 		if inheritsGranDB && className != "GranDB" && className != "Model" {
@@ -2697,6 +2742,12 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				resolvedMethodStmt = mStmt
 			}
 		}
+		if receiverObj != nil && calleeName == "query" {
+			if targetFn, _, mStmt, found := l.resolveClassMethod("GranDB", "query"); found {
+				calleeName = targetFn
+				resolvedMethodStmt = mStmt
+			}
+		}
 
 		var args []Value
 		if receiverObj != nil && (resolvedMethodStmt == nil || !resolvedMethodStmt.IsStatic) {
@@ -3007,7 +3058,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			case "async":
 				retType = TypeI64
 			case "await":
-				retType = TypeI64
+				retType = TypeMixed
 			case "strpos":
 				retType = TypeMixed
 			case "array_push", "append":
@@ -3079,6 +3130,15 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 					l.currBlock.AddInstruction(&CallInst{
 						Dest:   dest,
 						Callee: "__joss_host_JSON_decode",
+						Args:   unboxedArgs,
+					})
+					emittedJsonDecode = true
+				}
+			} else if calleeName == "hive_read_box" {
+				if fnStmt, ok := l.resolveFunction("__joss_builtin_hive_read_box"); ok && fnStmt != nil {
+					l.currBlock.AddInstruction(&CallInst{
+						Dest:   dest,
+						Callee: "__joss_builtin_hive_read_box",
 						Args:   unboxedArgs,
 					})
 					emittedJsonDecode = true

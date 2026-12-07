@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	core "github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -76,19 +75,16 @@ func TestNative_GUI_PrunedWhenUnused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lowering failed: %v", err)
 	}
-	llvmIR, err := backend.NewLLVMEmitter().Emit(irProg)
+	_, asmListing, err := backend.SelectCodeEmitter(backend.HostTarget(), false).Compile(irProg)
 	if err != nil {
-		t.Fatalf("LLVM emit failed: %v", err)
+		t.Fatalf("native compile failed: %v", err)
 	}
-	if strings.Contains(llvmIR, "@fn_Window_") {
-		t.Fatalf("CLI program without Window unexpectedly referenced @fn_Window_ in LLVM IR")
+	if strings.Contains(asmListing, "fn_Window_") {
+		t.Fatalf("CLI program without Window unexpectedly referenced fn_Window_ in native listing")
 	}
 }
 
 func TestNative_GUI_ServerBuildsAndExitsCleanlyInHeadless(t *testing.T) {
-	if !backend.NewNativeCompiler().HasNativeToolchain() {
-		t.Skip("LLVM/clang toolchain not available")
-	}
 	source := `
 HttpServer::run(0);
 print("GUI_SERVER_DONE");

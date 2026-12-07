@@ -188,6 +188,11 @@ func TestJITJSONDecodeBridgeIsAvailableWhenTheHostSupportsCallbacks(t *testing.T
 	}
 
 	program := ir.NewProgram("jit_json_decode")
+	jossJSONDecode := ir.NewFunction("__joss_host_JSON_decode", ir.TypeI64)
+	jossJSONDecode.Params = append(jossJSONDecode.Params, &ir.ParamValue{Index: 0, Name: "source", ValueType: ir.TypeString})
+	jossJSONDecode.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstInt(0, ir.TypeI64)})
+	program.AddFunction(jossJSONDecode)
+
 	main := ir.NewFunction("main", ir.TypeI64)
 	decoded := main.NewTemp(ir.TypeI64, "decoded")
 	main.EntryBlock.AddInstruction(&ir.CallBuiltinInst{
@@ -201,7 +206,7 @@ func TestJITJSONDecodeBridgeIsAvailableWhenTheHostSupportsCallbacks(t *testing.T
 	emitter := SelectCodeEmitter(HostTarget(), false)
 	executable, err := emitter.CompileInMemory(program)
 	if err != nil {
-		t.Fatalf("JIT should compile json_decode when its host callback is available: %v", err)
+		t.Fatalf("JIT should compile json_decode with pure-Joss __joss_host_JSON_decode: %v", err)
 	}
 	defer executable.Free()
 	if exitCode, err := executable.Execute(); err != nil || exitCode != 0 {

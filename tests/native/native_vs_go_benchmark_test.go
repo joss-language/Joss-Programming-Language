@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	core "github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -39,10 +38,6 @@ func readProcessRSSKB(pid int) int64 {
 }
 
 func TestBenchmark_NativeVsGo_ComputeAndWeb(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang not available on PATH")
-	}
 
 	t.Run("Compute_Fib28", func(t *testing.T) {
 		source := `

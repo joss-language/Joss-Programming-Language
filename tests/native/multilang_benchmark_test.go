@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	core "github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -19,10 +18,6 @@ import (
 )
 
 func TestBenchmark_JossNativeVsJavaGoCNodePython(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang no disponible en PATH")
-	}
 
 	tmpDir := t.TempDir()
 	target := backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}

@@ -1,0 +1,57 @@
+// Modelo canónico de diagnósticos del compilador autoalojado.
+// Emite errores y advertencias estructurados con códigos JOSS-...
+public class CompilerDiagnostic {
+    public string $code = ""
+    public string $severity = "error"
+    public string $file = ""
+    public int $line = 1
+    public int $column = 1
+    public string $message = ""
+    public string $suggestion = ""
+
+    Init(string $code, string $severity, string $file, int $line, int $column, string $message, string $suggestion = "") {
+        $this->code = $code
+        $this->severity = $severity
+        $this->file = $file
+        $this->line = $line
+        $this->column = $column
+        $this->message = $message
+        $this->suggestion = $suggestion
+    }
+
+    public func format(): string {
+        string $loc = $this->file . ":" . strval($this->line) . ":" . strval($this->column)
+        string $out = "[" . $this->code . "] " . strtoupper($this->severity) . " " . $loc . ": " . $this->message
+        ($this->suggestion != "") ? {
+            $out = $out . " (sugerencia: " . $this->suggestion . ")"
+        }
+        return $out
+    }
+}
+
+public class DiagnosticBag {
+    public array<CompilerDiagnostic> $items = []
+
+    public func addError(string $code, string $file, int $line, int $column, string $message, string $suggestion = "") : void {
+        CompilerDiagnostic $diag = new CompilerDiagnostic($code, "error", $file, $line, $column, $message, $suggestion)
+        $this->items = array_push($this->items, $diag)
+    }
+
+    public func addWarning(string $code, string $file, int $line, int $column, string $message, string $suggestion = ""): void {
+        CompilerDiagnostic $diag = new CompilerDiagnostic($code, "warning", $file, $line, $column, $message, $suggestion)
+        $this->items = array_push($this->items, $diag)
+    }
+
+    public func hasErrors(): bool {
+        foreach ($this->items as $item) {
+            ($item->severity == "error") ? {
+                return true
+            }
+        }
+        return false
+    }
+
+    public func count() : int {
+        return count($this->items)
+    }
+}

@@ -2,9 +2,9 @@ name: Memory Safety & Sanitizers CI
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, native-full ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, native-full ]
   schedule:
     # Weekly soak & sanitizer verification (Mondays at 04:00 UTC)
     - cron: '0 4 * * 1'
@@ -21,13 +21,8 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Install Clang + SQLite + OpenSSL
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang lld libsqlite3-dev libssl-dev
-
-      - name: Run all 15 Architecture, C11, Go, Joss Stdlib & Strict RAII Gates
+      - name: Run Architecture, Go, Joss Stdlib & Zero Rust/C11 Gates
         run: go test -v ./tests/architecture
 
       - name: Run Native Memory::* Diagnostics & Leak Growth Guard
-        run: go test -v ./tests/native -run "TestNative_MemoryDiagnosticsAndLeakGuard|TestPureC11"
+        run: go test -v ./tests/native -run "TestNative_MemoryDiagnosticsAndLeakGuard"

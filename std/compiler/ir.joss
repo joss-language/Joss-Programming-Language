@@ -2,7 +2,6 @@
 //
 // Este módulo no ejecuta código host ni conoce LLVM. Representa únicamente el
 // contrato que comparten el frontend, el verificador y los emisores nativos.
-
 public class IRInstruction {
     public string $opcode = ""
     public string $result = ""
@@ -16,7 +15,9 @@ public class IRInstruction {
 
     public func dump(): string {
         string $text = ""
-        ($this->result != "") ? { $text = $this->result . " = " }
+        ($this->result != "") ? {
+            $text = $this->result . " = "
+        }
         $text = $text . $this->opcode
         foreach ($this->operands as $operand) {
             $text = $text . " " . strval($operand)
@@ -35,7 +36,7 @@ public class IRBlock {
         $this->label = $label
     }
 
-    public func add(string $opcode, string $result, array<mixed> $operands): IRInstruction {
+    public func add(string $opcode, string $result, array<mixed> $operands) : IRInstruction {
         IRInstruction $instruction = new IRInstruction($opcode, $result, $operands)
         $this->instructions = array_push($this->instructions, $instruction)
         return $instruction
@@ -53,7 +54,9 @@ public class IRBlock {
         foreach ($this->instructions as $instruction) {
             $text = $text . "  " . $instruction->dump() . "\n"
         }
-        ($this->terminator != "") ? { $text = $text . "  " . $this->terminator . "\n" }
+        ($this->terminator != "") ? {
+            $text = $text . "  " . $this->terminator . "\n"
+        }
         return $text
     }
 }
@@ -72,7 +75,7 @@ public class IRFunction {
         $this->newBlock("entry")
     }
 
-    public func addParameter(string $name, string $type): IRFunction {
+    public func addParameter(string $name, string $type) : IRFunction {
         $this->parameters = array_push($this->parameters, $type . " " . $name)
         return $this
     }
@@ -85,14 +88,16 @@ public class IRFunction {
 
     public func newBlock(string $prefix): IRBlock {
         string $label = $prefix . strval($this->nextBlock)
-        ($prefix == "entry" && $this->nextBlock == 0) ? { $label = "entry" }
+        ($prefix == "entry" && $this->nextBlock == 0) ? {
+            $label = "entry"
+        }
         $this->nextBlock = $this->nextBlock + 1
         IRBlock $block = new IRBlock($label)
         $this->blocks = array_push($this->blocks, $block)
         return $block
     }
 
-    public func dump(): string {
+    public func dump() : string {
         string $text = "func @" . $this->name . " -> " . $this->returnType . " {\n"
         foreach ($this->blocks as $block) {
             $text = $text . $block->dump()
@@ -110,8 +115,8 @@ public class IRProgram {
         $this->name = $name
     }
 
-    public func addFunction(IRFunction $function): IRProgram {
-        $this->functions = array_push($this->functions, $function)
+    public func addFunction(IRFunction $fn): IRProgram {
+        $this->functions = array_push($this->functions, $fn)
         return $this
     }
 
@@ -122,13 +127,13 @@ public class IRProgram {
         return $this
     }
 
-    public func dump(): string {
+    public func dump() : string {
         string $text = "; Joss Native IR: " . $this->name . "\n"
         foreach ($this->runtimeRequirements as $feature) {
             $text = $text . "; runtime: " . $feature . "\n"
         }
-        foreach ($this->functions as $function) {
-            $text = $text . "\n" . $function->dump()
+        foreach ($this->functions as $fn) {
+            $text = $text . "\n" . $fn->dump()
         }
         return $text
     }

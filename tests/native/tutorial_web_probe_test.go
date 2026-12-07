@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	core "github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -45,10 +44,6 @@ func httpGetLocal(addr, path string) (string, error) {
 }
 
 func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang not available on PATH")
-	}
 
 	origWd, err := os.Getwd()
 	if err != nil {

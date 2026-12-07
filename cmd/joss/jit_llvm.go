@@ -109,12 +109,9 @@ func nativeJITCachePath(cacheKey string) (string, error) {
 // executeViaNativeLLVMJIT provides Tier-2 native JIT execution for programs
 // whose IR requires the C11 runtime (HTTP server, GranDB, TLS/crypto, views,
 // plugins) beyond the Tier-1 in-memory machine-code emitter.
-func executeViaNativeLLVMJIT(irProg *ir.Program, prepared *semanticanalyzer.PreparedProgram, filename string, mode executionMode) (bool, int, error) {
+func executeViaNativeLLVMJIT(irProg *ir.Program, prepared *semanticanalyzer.PreparedProgram, filename string) (bool, int, error) {
 	target := native.HostTarget()
-	if !ensureNativeToolchainReady() {
-		return false, 0, fmt.Errorf("JOSS-NATIVE-001: native LLVM toolchain unavailable")
-	}
-	if err := native.ValidateAOTCapabilitiesForBackend(irProg, target, native.BackendLLVM); err != nil {
+	if err := native.ValidateAOTCapabilitiesForBackend(irProg, target, native.BackendNative); err != nil {
 		return false, 0, err
 	}
 
@@ -133,7 +130,7 @@ func executeViaNativeLLVMJIT(irProg *ir.Program, prepared *semanticanalyzer.Prep
 	if !cacheHit {
 		buildStart := time.Now()
 		if os.Getenv("JOSS_SERVER_MODE") == "1" {
-			fmt.Println("⚡ [JIT] Compilando binario nativo de desarrollo (-O0 + caché C11)...")
+			fmt.Println("⚡ [JIT] Compilando binario nativo de desarrollo (Joss Native + caché)...")
 		}
 		var seedTables map[string][]map[string]string
 		envDetect := core.DetectAndLoadEnv(nil)
@@ -153,7 +150,7 @@ func executeViaNativeLLVMJIT(irProg *ir.Program, prepared *semanticanalyzer.Prep
 		}
 		if _, buildErr := native.BuildProgram(irProg, native.BuildOptions{
 			Target:     target,
-			Backend:    native.BackendLLVM,
+			Backend:    native.BackendNative,
 			OutputPath: tmpPath,
 			FastJIT:    true,
 			GUI:        enableGUI,

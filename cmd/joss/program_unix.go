@@ -15,7 +15,11 @@ import (
 var defaultLogo []byte
 
 func startProgram(args []string) {
-	_, rest := takeExecutionMode(args)
+	rest, err := sanitizeNativeExecutionArgs(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 
 	if _, err := os.Stat("main.joss"); os.IsNotExist(err) {
 		fmt.Println(i18n.Tr("cliErrNoMain"))

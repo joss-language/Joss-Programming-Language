@@ -19,47 +19,48 @@ import (
 	"github.com/jossecurity/joss/pkg/pluginpkg"
 )
 
-func TestExecutionModeIsAlwaysNative(t *testing.T) {
-	mode, args := takeExecutionMode([]string{"main.joss"})
-	if mode != executionModeNative || len(args) != 1 || args[0] != "main.joss" {
-		t.Fatalf("default mode = %q, args = %v; want native mode and untouched args", executionModeName(mode), args)
+func TestRetiredInterpreterFlagsAreRejected(t *testing.T) {
+	args, err := sanitizeNativeExecutionArgs([]string{"main.joss", "--no-watch"})
+	if err != nil || len(args) != 2 || args[0] != "main.joss" || args[1] != "--no-watch" {
+		t.Fatalf("clean args = (%v, %v); want [main.joss --no-watch], nil", args, err)
 	}
 
-	mode, args = takeExecutionMode([]string{"main.joss", "--native"})
-	if mode != executionModeNative || len(args) != 1 || args[0] != "main.joss" {
-		t.Fatalf("native mode = %q, args = %v; want native mode and selector removed", executionModeName(mode), args)
+	args, err = sanitizeNativeExecutionArgs([]string{"main.joss", "--native"})
+	if err != nil || len(args) != 1 || args[0] != "main.joss" {
+		t.Fatalf("legacy --native flag = (%v, %v); want [main.joss], nil", args, err)
 	}
 
-	mode, args = takeExecutionMode([]string{"main.joss", "--anterior"})
-	if mode != executionModeNative || len(args) != 1 || args[0] != "main.joss" {
-		t.Fatalf("deprecated anterior flag = %q, args = %v; want native mode with flag stripped", executionModeName(mode), args)
+	for _, retired := range []string{"--anterior", "--go", "--interpret", "--interpreter"} {
+		if _, err := sanitizeNativeExecutionArgs([]string{"main.joss", retired}); err == nil || !strings.Contains(err.Error(), "JOSS-EXEC-001") {
+			t.Fatalf("expected JOSS-EXEC-001 error for retired flag %s, got %v", retired, err)
+		}
 	}
 }
 
 func TestServerChildPreservesNativeModeThroughReload(t *testing.T) {
-	got := serverChildArgs("main.joss", []string{"--port=9000"}, executionModeNative)
-	want := []string{"run", "main.joss", "--native", "--port=9000"}
+	got := serverChildArgs("main.joss", []string{"--port=9000"})
+	want := []string{"run", "main.joss", "--port=9000"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("native child args = %v, want %v", got, want)
 	}
 }
 
 func TestServerChildAlwaysSelectsNativeHTTP(t *testing.T) {
-	if got := serverBackendForMode(executionModeNative); got != "native" {
-		t.Fatalf("HTTP backend = %q, want native", got)
-	}
-	if shouldUseGoHTTPRuntime(executionModeNative, "go") {
-		t.Fatal("native mode must never select Go HTTP")
-	}
 	t.Setenv("JOSS_HTTP_BACKEND", "go")
-	var selected string
-	for _, entry := range serverChildEnv(false, executionModeNative) {
+	var backend, serverMode string
+	for _, entry := range serverChildEnv(false) {
 		if strings.HasPrefix(strings.ToUpper(entry), "JOSS_HTTP_BACKEND=") {
-			selected = strings.TrimPrefix(entry, "JOSS_HTTP_BACKEND=")
+			backend = strings.TrimPrefix(entry, "JOSS_HTTP_BACKEND=")
+		}
+		if strings.HasPrefix(strings.ToUpper(entry), "JOSS_SERVER_MODE=") {
+			serverMode = strings.TrimPrefix(entry, "JOSS_SERVER_MODE=")
 		}
 	}
-	if selected != "native" {
-		t.Errorf("child HTTP backend = %q, want native", selected)
+	if backend != "native" {
+		t.Errorf("child HTTP backend = %q, want native", backend)
+	}
+	if serverMode != "1" {
+		t.Errorf("child server mode = %q, want 1", serverMode)
 	}
 }
 
@@ -102,32 +103,30 @@ func TestHTTPBuildIsStrictlyNative(t *testing.T) {
 		ext = ".exe"
 	}
 
-	if ensureNativeToolchainReady() {
-		nativeOutput, err := buildProgramForMode("main.joss", filepath.Join("build", "native_http"+ext), targetStr, false, false, false, false, "auto", executionModeNative)
-		if err != nil {
-			t.Fatalf("native HTTP build failed: %v", err)
-		}
-		contents, err := os.ReadFile(nativeOutput)
-		if err != nil {
-			t.Fatal(err)
-		}
-		validMagic := false
-		switch hostTarget.OS {
-		case "windows":
-			validMagic = len(contents) >= 2 && string(contents[:2]) == "MZ"
-		case "linux":
-			validMagic = len(contents) >= 4 && string(contents[:4]) == "\x7fELF"
-		case "darwin":
-			validMagic = len(contents) >= 4 && (bytes.Equal(contents[:4], []byte{0xcf, 0xfa, 0xed, 0xfe}) || bytes.Equal(contents[:4], []byte{0xca, 0xfe, 0xba, 0xbe}))
-		default:
-			validMagic = len(contents) > 0
-		}
-		if !validMagic {
-			t.Fatalf("native HTTP build did not emit a native %s executable", hostTarget.OS)
-		}
-		if bytes.Contains(contents, []byte("JOSS_RUNNER_DATA")) {
-			t.Fatal("native HTTP build must never embed legacy runner data")
-		}
+	nativeOutput, err := buildNativeProgram("main.joss", filepath.Join("build", "native_http"+ext), targetStr, false, false, false, false, "auto")
+	if err != nil {
+		t.Fatalf("native HTTP build failed: %v", err)
+	}
+	contents, err := os.ReadFile(nativeOutput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	validMagic := false
+	switch hostTarget.OS {
+	case "windows":
+		validMagic = len(contents) >= 2 && string(contents[:2]) == "MZ"
+	case "linux":
+		validMagic = len(contents) >= 4 && string(contents[:4]) == "\x7fELF"
+	case "darwin":
+		validMagic = len(contents) >= 4 && (bytes.Equal(contents[:4], []byte{0xcf, 0xfa, 0xed, 0xfe}) || bytes.Equal(contents[:4], []byte{0xca, 0xfe, 0xba, 0xbe}))
+	default:
+		validMagic = len(contents) > 0
+	}
+	if !validMagic {
+		t.Fatalf("native HTTP build did not emit a native %s executable", hostTarget.OS)
+	}
+	if bytes.Contains(contents, []byte("JOSS_RUNNER_DATA")) {
+		t.Fatal("native HTTP build must never embed legacy runner data")
 	}
 
 	if err := os.WriteFile("broken.joss", []byte(`public func main(): int {
@@ -136,7 +135,7 @@ func TestHTTPBuildIsStrictlyNative(t *testing.T) {
 }`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := buildProgramForMode("broken.joss", filepath.Join("build", "broken"+ext), targetStr, false, false, false, false, "auto", executionModeNative); err == nil {
+	if _, err := buildNativeProgram("broken.joss", filepath.Join("build", "broken"+ext), targetStr, false, false, false, false, "auto"); err == nil {
 		t.Fatal("build must fail on static semantic errors")
 	}
 }
@@ -191,7 +190,7 @@ func TestBuildUsesCompactAOTWhenNoHostCapabilityIsNeeded(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	output, err := buildProgramForMode("main.joss", "", "windows-amd64", true, false, false, false, "native", executionModeNative)
+	output, err := buildNativeProgram("main.joss", "", "windows-amd64", true, false, false, false, "native")
 	if err != nil {
 		t.Fatalf("native build should select AOT for a pure program: %v", err)
 	}
@@ -359,22 +358,332 @@ public class Greeter {
 		t.Fatalf("expected main entry block to register __joss_plugin_dispatch via joss_register_plugin_dispatcher")
 	}
 
-	if ensureNativeToolchainReady() {
-		outBin, err := buildNativeProgram(entryPath, filepath.Join("build", "plugin_test"), native.HostTarget().DashString(), false, false, false, false, "auto")
-		if err != nil {
-			t.Fatalf("native build with plugins failed: %v", err)
+	outBin, err := buildNativeProgram(entryPath, filepath.Join("build", "plugin_test"), native.HostTarget().DashString(), false, false, false, false, "auto")
+	if err != nil {
+		t.Fatalf("native build with plugins failed: %v", err)
+	}
+	if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(outBin), ".exe") {
+		outBin += ".exe"
+	}
+	outBytes, err := exec.Command(outBin).CombinedOutput()
+	if err != nil {
+		t.Fatalf("native plugin binary execution failed: %v\noutput:\n%s", err, string(outBytes))
+	}
+	got := strings.ReplaceAll(strings.TrimSpace(string(outBytes)), "\r\n", "\n")
+	want := "42\n15\nHello Ana\nHello Bob"
+	if got != want {
+		t.Fatalf("native plugin binary stdout = %q, want %q", got, want)
+	}
+}
+
+func buildTestJossCLIBinary(t *testing.T) string {
+	t.Helper()
+	binDir := t.TempDir()
+	cliExe := filepath.Join(binDir, "joss")
+	if runtime.GOOS == "windows" {
+		cliExe += ".exe"
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	buildCmd := exec.Command("go", "build", "-o", cliExe, ".")
+	buildCmd.Dir = wd
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("failed to build joss CLI binary: %v\n%s", err, string(out))
+	}
+	return cliExe
+}
+
+func TestCLI_RunAndEvalExecuteStrictlyViaJIT(t *testing.T) {
+	cliExe := buildTestJossCLIBinary(t)
+	project := t.TempDir()
+
+	mainPath := filepath.Join(project, "main.joss")
+	src := `public func main(): int {
+    int $x = 20 + 22
+    print("jit_res:" . strval($x))
+    return 0
+}`
+	if err := os.WriteFile(mainPath, []byte(src), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	runCmd := exec.Command(cliExe, "run", "--no-watch", mainPath)
+	runCmd.Dir = project
+	runOut, err := runCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("joss run --no-watch failed: %v\n%s", err, string(runOut))
+	}
+	if !strings.Contains(string(runOut), "jit_res:42") {
+		t.Fatalf("joss run output = %q, want jit_res:42", string(runOut))
+	}
+
+	evalCmd := exec.Command(cliExe, "eval", `print("jit_ok")`)
+	evalCmd.Dir = project
+	evalOut, err := evalCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("joss eval failed: %v\n%s", err, string(evalOut))
+	}
+	if !strings.Contains(string(evalOut), "jit_ok") {
+		t.Fatalf("joss eval output = %q, want jit_ok", string(evalOut))
+	}
+
+	for _, retired := range []string{"--go", "--anterior"} {
+		badCmd := exec.Command(cliExe, "run", retired, mainPath)
+		badCmd.Dir = project
+		badOut, err := badCmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("expected non-zero exit for joss run %s, got success: %s", retired, string(badOut))
 		}
-		if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(outBin), ".exe") {
-			outBin += ".exe"
+		if !strings.Contains(string(badOut), "JOSS-EXEC-001") {
+			t.Fatalf("expected JOSS-EXEC-001 for joss run %s, got: %s", retired, string(badOut))
 		}
-		outBytes, err := exec.Command(outBin).CombinedOutput()
-		if err != nil {
-			t.Fatalf("native plugin binary execution failed: %v\noutput:\n%s", err, string(outBytes))
+	}
+}
+
+func TestCLI_ServerAndProgramRejectRetiredInterpreterFlags(t *testing.T) {
+	cliExe := buildTestJossCLIBinary(t)
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, "main.joss"), []byte(`public func main(): int { return 0 }`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := [][]string{
+		{"server", "start", "--go"},
+		{"program", "start", "--anterior"},
+	}
+	for _, argv := range cases {
+		cmd := exec.Command(cliExe, argv...)
+		cmd.Dir = project
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("expected non-zero exit for joss %v, got success: %s", argv, string(out))
 		}
-		got := strings.ReplaceAll(strings.TrimSpace(string(outBytes)), "\r\n", "\n")
-		want := "42\n15\nHello Ana\nHello Bob"
-		if got != want {
-			t.Fatalf("native plugin binary stdout = %q, want %q", got, want)
+		if !strings.Contains(string(out), "JOSS-EXEC-001") {
+			t.Fatalf("expected JOSS-EXEC-001 for joss %v, got: %s", argv, string(out))
 		}
+	}
+}
+
+func TestCLI_BuildExecutesStrictlyViaAOT(t *testing.T) {
+	cliExe := buildTestJossCLIBinary(t)
+	project := t.TempDir()
+
+	mainPath := filepath.Join(project, "main.joss")
+	src := `public func main(): int {
+    print("aot_ok")
+    return 0
+}`
+	if err := os.WriteFile(mainPath, []byte(src), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	outExe := filepath.Join(project, "app_aot")
+	if runtime.GOOS == "windows" {
+		outExe += ".exe"
+	}
+
+	buildCmd := exec.Command(cliExe, "build", mainPath, "-o", outExe)
+	buildCmd.Dir = project
+	buildOut, err := buildCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("joss build failed: %v\n%s", err, string(buildOut))
+	}
+
+	execOut, err := exec.Command(outExe).CombinedOutput()
+	if err != nil {
+		t.Fatalf("AOT binary execution failed: %v\n%s", err, string(execOut))
+	}
+	if strings.TrimSpace(string(execOut)) != "aot_ok" {
+		t.Fatalf("AOT binary output = %q, want aot_ok", string(execOut))
+	}
+}
+
+func TestCLI_NativeMemoryGCAndArenaZeroLeaks(t *testing.T) {
+	cliExe := buildTestJossCLIBinary(t)
+	project := t.TempDir()
+
+	mainPath := filepath.Join(project, "main.joss")
+	src := `public func main(): int {
+    JossGC $gc = new JossGC()
+    $gc->setGOGC(100)
+    $gc->setSoftMemLimit(16777216)
+    int $a = $gc->alloc(64)
+    int $b = $gc->alloc(64)
+    ($a == 0 || $b == 0) ? { return 10 }
+    $gc->addRoot($a)
+    $gc->addEdge($a, $b)
+    $gc->addEdge($b, $a)
+    int $freed1 = $gc->collect()
+    (($freed1 != 0) || ($gc->liveCount() != 2)) ? { return 11 }
+
+    $gc->removeRoot($a)
+    int $freed2 = $gc->collect()
+    (($freed2 != 2) || !$gc->assertZeroLeaks()) ? { return 12 }
+
+    JossArena $arena = new JossArena(4096)
+    ArenaHandle $h1 = $arena->allocChecked(64)
+    (!$arena->isHandleValid($h1)) ? { return 13 }
+    (!$arena->writeWord($h1, 0, 123456)) ? { return 14 }
+    ($arena->readWord($h1, 0) != 123456) ? { return 15 }
+
+    ArenaHandle $h2 = $arena->moveHandle($h1)
+    ($arena->isHandleValid($h1) || !$arena->isHandleValid($h2)) ? { return 24 }
+    ($arena->writeWord($h1, 0, 999)) ? { return 25 }
+    ($arena->readWord($h2, 0) != 123456) ? { return 26 }
+
+    int $promoted = $gc->promoteFromArena($h2->ptr, 64)
+    ($promoted == 0) ? { return 16 }
+    $arena->reset()
+    ($arena->isHandleValid($h2)) ? { return 17 }
+    ($arena->writeWord($h2, 0, 999)) ? { return 18 }
+
+    $arena->setMaxBytes(8192)
+    int $overBudget = $arena->alloc(16384)
+    ($overBudget != 0) ? { return 19 }
+
+    mixed $scopeRes = JossArena::withScope(4096, 8192, func(JossArena $sc): int {
+        ArenaHandle $hs = $sc->allocChecked(32)
+        ($sc->writeWord($hs, 0, 777)) ? {
+            return $sc->readWord($hs, 0)
+        }
+        return 0
+    })
+    (intval($scopeRes) != 777) ? { return 20 }
+    (__joss_arena_is_active()) ? { return 21 }
+
+    int $i = 0
+    while ($i < 200) {
+        int $tmp = $gc->alloc(128)
+        ($tmp == 0) ? { return 22 }
+        $i = $i + 1
+    }
+    $gc->freeAll()
+    $arena->destroy()
+    (!JossMemDiagnostics::assertZeroLeaks($gc, $arena)) ? { return 23 }
+
+    print("mem_safety_zero_leaks_ok")
+    return 0
+}`
+	if err := os.WriteFile(mainPath, []byte(src), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	outExe := filepath.Join(project, "mem_safe_aot")
+	if runtime.GOOS == "windows" {
+		outExe += ".exe"
+	}
+
+	buildCmd := exec.Command(cliExe, "build", mainPath, "-o", outExe)
+	buildCmd.Dir = project
+	buildOut, err := buildCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("joss build failed: %v\n%s", err, string(buildOut))
+	}
+
+	execOut, err := exec.Command(outExe).CombinedOutput()
+	if err != nil {
+		t.Fatalf("mem_safe_aot execution failed: %v\n%s", err, string(execOut))
+	}
+	if strings.TrimSpace(string(execOut)) != "mem_safety_zero_leaks_ok" {
+		t.Fatalf("mem_safe_aot output = %q, want mem_safety_zero_leaks_ok", string(execOut))
+	}
+}
+
+func TestCLI_Stage1SelfHostedCompilerAndStdlibNativeAOT(t *testing.T) {
+	cliExe := buildTestJossCLIBinary(t)
+	project := t.TempDir()
+
+	mainPath := filepath.Join(project, "main.joss")
+	src := `public func main(): int {
+    JossGC $gc = new JossGC()
+    JossArena $arena = new JossArena(4096)
+    SelfHostedCLI $cli = new SelfHostedCLI()
+    string $progSrc = "int $i = 0\nint $s = 0\nwhile ($i < 10) { $s = $s + $i; $i = $i + 1 }\nreturn $s"
+    bool $fixed = $cli->verifyStage1Stage2FixedPoint($progSrc, "pe", "amd64")
+    (!$fixed) ? { return 31 }
+
+    SelfHostedCompiler $comp = new SelfHostedCompiler()
+    array<int> $pe = $comp->compile($progSrc, "pe", "amd64")
+    (($comp->error != "") || (count($pe) < 512)) ? { return 32 }
+
+    $gc->freeAll()
+    $arena->destroy()
+    (!JossMemDiagnostics::assertZeroLeaks($gc, $arena)) ? { return 33 }
+
+    print("stage1_native_bootstrap_ok")
+    return 0
+}`
+	if err := os.WriteFile(mainPath, []byte(src), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	stage1Exe := filepath.Join(project, "stage1_joss")
+	if runtime.GOOS == "windows" {
+		stage1Exe += ".exe"
+	}
+
+	buildCmd := exec.Command(cliExe, "build", mainPath, "-o", stage1Exe)
+	buildCmd.Dir = project
+	buildOut, err := buildCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("joss build stage1_joss failed: %v\n%s", err, string(buildOut))
+	}
+
+	execOut, err := exec.Command(stage1Exe).CombinedOutput()
+	if err != nil {
+		t.Fatalf("stage1_joss execution failed: %v\n%s", err, string(execOut))
+	}
+	if strings.TrimSpace(string(execOut)) != "stage1_native_bootstrap_ok" {
+		t.Fatalf("stage1_joss output = %q, want stage1_native_bootstrap_ok", string(execOut))
+	}
+}
+
+func TestCLI_Stage2SelfHostedCLIBootstrapFixedPoint(t *testing.T) {
+	cliExe := buildTestJossCLIBinary(t)
+	project := t.TempDir()
+
+	mainPath := filepath.Join(project, "main.joss")
+	src := `public func main(): int {
+    Stage2CLI $cli = new Stage2CLI()
+    string $ver = $cli->dispatch("version", "")
+    ($ver != "joss-stage2 native") ? { return 41 }
+
+    string $progSrc = "int $i = 0\nint $acc = 0\nwhile ($i < 8) { $acc = $acc + $i; $i = $i + 1 }\nreturn $acc"
+    string $chk = $cli->dispatch("check", $progSrc)
+    ($chk != "ok") ? { return 42 }
+
+    string $bld = $cli->dispatch("build", $progSrc, "pe", "amd64")
+    ($bld != "built") ? { return 43 }
+
+    string $fp = $cli->dispatch("stage2-verify", $progSrc, "pe", "amd64")
+    ($fp != "stage2==stage3") ? { return 44 }
+
+    print("stage2_cli_fixed_point_ok")
+    return 0
+}`
+	if err := os.WriteFile(mainPath, []byte(src), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	stage2Exe := filepath.Join(project, "stage2_joss")
+	if runtime.GOOS == "windows" {
+		stage2Exe += ".exe"
+	}
+
+	buildCmd := exec.Command(cliExe, "build", mainPath, "-o", stage2Exe)
+	buildCmd.Dir = project
+	buildOut, err := buildCmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("joss build stage2_joss failed: %v\n%s", err, string(buildOut))
+	}
+
+	execOut, err := exec.Command(stage2Exe).CombinedOutput()
+	if err != nil {
+		t.Fatalf("stage2_joss execution failed: %v\n%s", err, string(execOut))
+	}
+	if strings.TrimSpace(string(execOut)) != "stage2_cli_fixed_point_ok" {
+		t.Fatalf("stage2_joss output = %q, want stage2_cli_fixed_point_ok", string(execOut))
 	}
 }

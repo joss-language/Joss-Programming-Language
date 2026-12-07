@@ -22,7 +22,7 @@ func TestSelfHostedCompilerRuntimeModuleParses(t *testing.T) {
 	if len(p.Errors()) > 0 {
 		t.Fatalf("self-hosted compiler runtime parser errors: %v", p.Errors())
 	}
-	if len(program.Statements) != 2 {
-		t.Fatalf("expected two compiler runtime classes, got %d statements", len(program.Statements))
+	if len(program.Statements) != 4 {
+		t.Fatalf("expected four compiler runtime classes, got %d statements", len(program.Statements))
 	}
 }

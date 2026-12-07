@@ -299,3 +299,9 @@ public func __joss_gmdate(string $fmt = "D, d M Y H:i:s", int $ts = 0): string {
     }
     return $out
 }
+
+public func __joss_date(string $fmt = "Y-m-d H:i:s", int $ts = 0) : string {
+    int $useTs = ($ts == 0) ? time() : $ts
+    int $off = __joss_local_utc_offset()
+    return __joss_gmdate($fmt, $useTs + $off)
+}

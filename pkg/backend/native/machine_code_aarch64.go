@@ -2182,6 +2182,13 @@ func (b *ARM64Builder) emitNativeTime() {
 		b.emitRet(regX30)
 	}
 
+	if b.hasRelocTarget("joss_zip_extract", "fn___joss_zip_extract") {
+		b.defineLabel("joss_zip_extract")
+		b.defineLabel("fn___joss_zip_extract")
+		b.emitLoadImm64(regX0, 0)
+		b.emitRet(regX30)
+	}
+
 	if b.hasRelocTarget("fn_mkdir") {
 		b.defineLabel("fn_mkdir")
 		if b.target.OS == "windows" {
@@ -2696,6 +2703,25 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			return nil
 		}
 
+		leftAny := i.Left.Type().Kind == ir.TypeKindMixed || i.Left.Type().Kind == ir.TypeKindUnknown
+		rightAny := i.Right.Type().Kind == ir.TypeKindMixed || i.Right.Type().Kind == ir.TypeKindUnknown
+		if leftAny || rightAny {
+			if leftAny {
+				b.emitCall("fn_intval")
+			}
+			if rightAny {
+				b.emitSubImm(regSP, regSP, 16)
+				b.emitStr(regX0, regSP, 0)
+				b.emitLoadValToReg(layout, regX0, i.Right)
+				b.emitCall("fn_intval")
+				b.emitMovReg(regX1, regX0)
+				b.emitLdr(regX0, regSP, 0)
+				b.emitAddImm(regSP, regSP, 16)
+			} else {
+				b.emitLoadValToReg(layout, regX1, i.Right)
+			}
+		}
+
 		switch i.Op {
 		case ir.OpAdd:
 			b.emitAdd(regX2, regX0, regX1)
@@ -2786,6 +2812,25 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			b.emitFmovFromGen(1, regX1)
 			b.emitFcmp(0, 1)
 		} else {
+			isOrderingCmp := i.Op == ir.OpCmpLt || i.Op == ir.OpCmpLe || i.Op == ir.OpCmpGt || i.Op == ir.OpCmpGe || i.Op == ir.OpSpaceship
+			cmpLeftAny := !leftIsNull && (i.Left.Type().Kind == ir.TypeKindMixed || i.Left.Type().Kind == ir.TypeKindUnknown)
+			cmpRightAny := !rightIsNull && (i.Right.Type().Kind == ir.TypeKindMixed || i.Right.Type().Kind == ir.TypeKindUnknown)
+			if isOrderingCmp && (cmpLeftAny || cmpRightAny) {
+				if cmpLeftAny {
+					b.emitCall("fn_intval")
+				}
+				if cmpRightAny {
+					b.emitSubImm(regSP, regSP, 16)
+					b.emitStr(regX0, regSP, 0)
+					b.emitLoadValToReg(layout, regX0, i.Right)
+					b.emitCall("fn_intval")
+					b.emitMovReg(regX1, regX0)
+					b.emitLdr(regX0, regSP, 0)
+					b.emitAddImm(regSP, regSP, 16)
+				} else {
+					b.emitLoadValToReg(layout, regX1, i.Right)
+				}
+			}
 			b.emitCmp(regX0, regX1)
 		}
 		if i.Op == ir.OpSpaceship {
@@ -3614,6 +3659,10 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.emitStr(regXZR, regX3, 0)
 	b.defineLabel(".arm_req_reset_ret")
 	b.emitLoadImm64(regX0, 0)
+	b.emitCall("__joss_arena_switch_to")
+	b.emitLoadDataAddr(regX1, dataOffReqArenaActive)
+	b.emitStr(regXZR, regX1, 0)
+	b.emitLoadImm64(regX0, 0)
 	b.emitLdr(regX19, regSP, 16)
 	b.emitLdr(regX20, regSP, 24)
 	b.emitLdr(regX21, regSP, 32)
@@ -3988,7 +4037,7 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.emitAddImm(regX19, regX19, 8)
 	b.emitBranch(".arm_gc_scan_global_loop")
 	b.defineLabel(".arm_gc_scan_rt")
-	b.emitLoadDataAddr(regX19, dataOffClosureEnvs)
+	b.emitLoadDataAddr(regX19, dataOffGranDBTables)
 	b.emitLoadDataAddr(regX20, dataOffActiveRequest+8)
 	b.defineLabel(".arm_gc_scan_rt_loop")
 	b.emitCmp(regX19, regX20)
@@ -4283,11 +4332,11 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.emitLoadImm64(regX0, 0)
 	b.emitRet(regX30)
 
-	// fn_Mutex_new() -> x0 = 8-byte zeroed mutex handle
+	// fn_Mutex_new() -> x0 = 16-byte zeroed persistent mutex handle
 	b.defineLabel("fn_Mutex_new")
 	b.emitProlog(16)
-	b.emitLoadImm64(regX0, 8)
-	b.emitCall("__joss_os_alloc")
+	b.emitLoadImm64(regX0, 16)
+	b.emitCall("__joss_gc_alloc")
 	b.emitEpilog(16)
 
 	// fn_Mutex_lock(x0 = ptr)
@@ -5011,7 +5060,7 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.defineLabel(".arm64_env_find_unquoted_end")
 	b.emitLdrb(regX0, regX20, 0)
 	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm64_env_found_unquoted_end")
+	b.emitBranchCond(condEQ, ".arm64_env_store_pair")
 	b.emitCmpImm(regX0, 13) // '\r'
 	b.emitBranchCond(condEQ, ".arm64_env_found_unquoted_end")
 	b.emitCmpImm(regX0, 10) // '\n'
@@ -5468,18 +5517,31 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.defineLabel("fn_rtrim")
 	b.defineLabel("fn_Math_ceil")
 	b.defineLabel("fn_rsa_sign_sha256")
-	b.defineLabel("fn_rawurlencode")
 	b.defineLabel("fn_urldecode")
-	b.defineLabel("fn_rawurldecode")
 	b.defineLabel("fn_gmdate")
-	b.defineLabel("fn_date")
-	b.defineLabel("fn_sha256_base64")
-	b.defineLabel("fn_sha1_base64")
-	b.defineLabel("fn_Http_request")
-	b.defineLabel("fn_Http_get")
-	b.defineLabel("fn_Http_post")
-	b.defineLabel("fn_Http_json")
 	b.emitRet(regX30)
+
+	for _, pair := range []struct {
+		label  string
+		target string
+	}{
+		{"fn_rawurlencode", "__joss_builtin_rawurlencode"},
+		{"fn_rawurldecode", "__joss_builtin_rawurldecode"},
+		{"fn_date", "__joss_date"},
+		{"fn_sha256_base64", "__joss_builtin_sha256_base64"},
+		{"fn_sha1_base64", "__joss_builtin_sha1_base64"},
+		{"fn_Http_request", "__joss_host_Http_request"},
+		{"fn_Http_get", "__joss_host_Http_get"},
+		{"fn_Http_post", "__joss_host_Http_post"},
+		{"fn_Http_json", "__joss_host_Http_json"},
+	} {
+		b.defineLabel(pair.label)
+		if hasProgramFunction(b.prog, pair.target) {
+			b.emitBranch("fn_" + pair.target)
+		} else {
+			b.emitRet(regX30)
+		}
+	}
 
 	if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen", "fn_Socket_tcp", "Socket_tcp", "fn_Socket_tls", "Socket_tls") {
 		b.emitNativeServer()

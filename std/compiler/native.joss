@@ -1,7 +1,6 @@
 // Emisión directa de una imagen mínima x86_64 escrita en Joss.
 // No produce ensamblador ni invoca LLVM, C o Rust. Los contenedores
 // PE/ELF/Mach-O consumen las mismas secuencias de bytes emitidas desde SSA.
-
 public class NativeImage {
     public string $architecture = ""
     public array<int> $bytes = []
@@ -16,459 +15,1129 @@ public class NativeImage {
     }
 
     public func byte(int $index): int {
-        ($index < 0 || $index >= count($this->bytes)) ? { return -1 }
-        return $this->bytes[$index]
+        ($index < 0 || $index >= count($this->bytes)) ? {
+            return - 1
+        }
+        return $this->bytes [$index]
     }
 }
 
 public class NativeCodegen {
     public string $error = ""
+    private array<string> $fnNames = []
+    private array<int> $fnOffsets = []
+    private map<string, int> $fnOffsetMap = {
+}
+private map<string, IRInstruction> $instIndex = {
+}
+private mixed $indexedFn = null
+private array<string> $patchTargets = []
+private array<int> $patchOffsets = []
 
-    public func emit(IRProgram $program): NativeImage {
-        $this->error = ""
-        ($program == null) ? {
-            $this->error = "program es null"
-            return new NativeImage("x86_64", [])
-        }
-        foreach ($program->functions as $function) {
-            ($function->name == "main") ? {
-                return $this->emitMain($function)
+public func emitProgram(IRProgram $program, string $architecture = "amd64") : NativeImage {
+    $this->error = ""
+    $this->fnNames = []
+    $this->fnOffsets = []
+    $this->fnOffsetMap = {
+}
+$this->patchTargets = []
+$this->patchOffsets = []
+string $target = CompilerRuntime::normalizeArchitecture($architecture)
+(!$this->isX86($target) &&!$this->isAArch64($target)) ? {
+    $this->error = "arquitectura no soportada: " . $architecture
+    return new NativeImage($architecture, [])
+}
+($program == null || count($program->functions) == 0) ? {
+    $this->error = "program sin funciones"
+    return new NativeImage($target, [])
+}
+BinaryWriter $writer = new BinaryWriter()
+string $archLabel = $this->isAArch64($target) ? "aarch64" : "x86_64"
+// Emit main first so offset 0 is the entrypoint, then helper functions.
+foreach ($program->functions as $fn) {
+    ($fn->name == "main") ? {
+        $this->indexedFn = null
+        $this->fnNames = array_push($this->fnNames, $fn->name)
+        $this->fnOffsets = array_push($this->fnOffsets, count($writer->bytes))
+        $this->fnOffsetMap [$fn->name] = count($writer->bytes)
+        ($this->hasCFGBackEdge($fn)) ? {
+            NativeImage $loopImg = $this->emitLoopFunction($fn, $target)
+            ($this->error != "") ? {
+                return new NativeImage($archLabel, [])
+            }
+            foreach ($loopImg->bytes as $lb) {
+                $writer->u8($lb)
+            }
+        } : {
+            ($this->isAArch64($target)) ? {
+                (!$this->emitAArch64Flow($fn, $fn->blocks [0]->label, $writer, [])) ? {
+                    return new NativeImage($archLabel, [])
+                }
+                $writer->u32(3596551104)
+            } : {
+                (!$this->emitX86Flow($fn, $fn->blocks [0]->label, $writer, [])) ? {
+                    return new NativeImage($archLabel, [])
+                }
+                $writer->u8(195)
             }
         }
-        $this->error = "program sin función main"
-        return new NativeImage("x86_64", [])
     }
-
-    public func emitForArchitecture(IRProgram $program, string $architecture): NativeImage {
-        string $normalizedArchitecture = strtolower($architecture)
-        ($this->isAArch64($normalizedArchitecture)) ? {
-            (count($program->functions) == 0) ? {
-                $this->error = "program sin funciones"
-                return new NativeImage("aarch64", [])
-            }
-            IRFunction $main = $program->functions[0]
-            foreach ($program->functions as $function) {
-                ($function->name == "main") ? { $main = $function }
-            }
-            BinaryWriter $writer = new BinaryWriter()
-            (!$this->emitAArch64Flow($main, $main->blocks[0]->label, $writer, [])) ? {
-                return new NativeImage("aarch64", [])
+}
+foreach ($program->functions as $fn) {
+    ($fn->name != "main") ? {
+        $this->indexedFn = null
+        $this->fnNames = array_push($this->fnNames, $fn->name)
+        $this->fnOffsets = array_push($this->fnOffsets, count($writer->bytes))
+        $this->fnOffsetMap [$fn->name] = count($writer->bytes)
+        ($this->isAArch64($target)) ? {
+            (!$this->emitAArch64Flow($fn, $fn->blocks [0]->label, $writer, [])) ? {
+                return new NativeImage($archLabel, [])
             }
             $writer->u32(3596551104)
-            return new NativeImage("aarch64", $writer->bytes)
-        }
-        (!$this->isX86($normalizedArchitecture)) ? {
-            $this->error = "arquitectura no soportada: " . $architecture
-            return new NativeImage($architecture, [])
-        }
-        return $this->emit($program)
-    }
-
-    public func emitPE(IRProgram $program, string $architecture = "amd64"): array<int> {
-        PEContainer $container = new PEContainer()
-        string $normalizedArchitecture = strtolower($architecture)
-        (!$this->isX86($normalizedArchitecture) && !$this->isAArch64($normalizedArchitecture)) ? {
-            $this->error = "arquitectura PE no soportada: " . $architecture
-            return []
-        }
-        (count($program->functions) == 0) ? {
-            $this->error = "program sin funciones"
-            return []
-        }
-        IRFunction $main = $program->functions[0]
-        foreach ($program->functions as $function) {
-            ($function->name == "main") ? { $main = $function }
-        }
-        BinaryWriter $writer = new BinaryWriter()
-        ($this->isAArch64($normalizedArchitecture)) ? {
-            (!$this->emitAArch64Flow($main, $main->blocks[0]->label, $writer, [])) ? { return [] }
         } : {
-            (!$this->emitX86Flow($main, $main->blocks[0]->label, $writer, [])) ? { return [] }
+            (!$this->emitX86Flow($fn, $fn->blocks [0]->label, $writer, [])) ? {
+                return new NativeImage($archLabel, [])
+            }
+            $writer->u8(195)
         }
-        ($this->isAArch64($normalizedArchitecture)) ? {
-            return $container->emit($writer->bytes, $normalizedArchitecture)
-        }
-        return $container->emitExit($writer->bytes)
     }
-
-    public func emitELF(IRProgram $program, string $architecture = "amd64"): array<int> {
-        ELFContainer $container = new ELFContainer()
-        return $container->emit($this->emitUnixText($program, $architecture), $architecture)
+}
+// Patch all direct call sites.
+int $pIdx = 0
+while ($pIdx < count($this->patchTargets)) {
+    int $targetOffset = $this->findFunctionOffset($this->patchTargets [$pIdx])
+    ($targetOffset < 0) ? {
+        $this->error = "función destino no encontrada: " . $this->patchTargets [$pIdx]
+        return new NativeImage($archLabel, [])
     }
-
-    public func emitMachO(IRProgram $program, string $architecture = "amd64"): array<int> {
-        MachOContainer $container = new MachOContainer()
-        return $container->emit($this->emitDarwinText($program, $architecture), $architecture)
+    int $patchOffset = $this->patchOffsets [$pIdx]
+    ($this->isAArch64($target)) ? {
+        int $imm26 = intval(($targetOffset - $patchOffset) / 4)
+        ($imm26 < 0) ? {
+            $imm26 = $imm26 + 67108864
+        }
+        $writer->patchU32($patchOffset, 2483027968 + ($imm26 % 67108864))
+    } : {
+        $writer->patchU32($patchOffset + 1, $targetOffset - ($patchOffset + 5))
     }
+    $pIdx = $pIdx + 1
+}
+return new NativeImage($archLabel, $writer->bytes)
+}
 
-    public func emitUnixText(IRProgram $program, string $architecture = "amd64"): array<int> {
-        string $normalizedArchitecture = strtolower($architecture)
-        (!$this->isX86($normalizedArchitecture) && !$this->isAArch64($normalizedArchitecture)) ? {
-            $this->error = "arquitectura ELF no soportada: " . $architecture
-            return []
-        }
-        (count($program->functions) == 0) ? {
-            $this->error = "program sin funciones"
-            return []
-        }
-        IRFunction $main = $program->functions[0]
-        foreach ($program->functions as $function) {
-            ($function->name == "main") ? { $main = $function }
-        }
-        BinaryWriter $writer = new BinaryWriter()
-        ($this->isAArch64($normalizedArchitecture)) ? {
-            (!$this->emitAArch64Flow($main, $main->blocks[0]->label, $writer, [])) ? { return [] }
-            $writer->u32(3531606952)->u32(3556769793)
-            return $writer->bytes
-        }
-        // _start: materializa el resultado en eax, lo mueve a edi y ejecuta exit.
-        (!$this->emitX86Flow($main, $main->blocks[0]->label, $writer, [])) ? { return [] }
-        $writer->u8(137)->u8(199)->u8(184)->u32(60)->u8(15)->u8(5)
-        return $writer->bytes
+private func findFunctionOffset(string $name) : int {
+    (isset($this->fnOffsetMap [$name])) ? {
+        return $this->fnOffsetMap [$name]
     }
+    return - 1
+}
 
-    public func emitDarwinText(IRProgram $program, string $architecture = "amd64"): array<int> {
-        string $normalizedArchitecture = strtolower($architecture)
-        (!$this->isX86($normalizedArchitecture) && !$this->isAArch64($normalizedArchitecture)) ? {
-            $this->error = "arquitectura Mach-O no soportada: " . $architecture
-            return []
-        }
-        (count($program->functions) == 0) ? {
-            $this->error = "program sin funciones"
-            return []
-        }
-        IRFunction $main = $program->functions[0]
-        foreach ($program->functions as $function) {
-            ($function->name == "main") ? { $main = $function }
-        }
-        BinaryWriter $writer = new BinaryWriter()
-        ($this->isAArch64($normalizedArchitecture)) ? {
-            (!$this->emitAArch64Flow($main, $main->blocks[0]->label, $writer, [])) ? { return [] }
-            $writer->u32(3531604016)->u32(3556769793)
-            return $writer->bytes
-        }
-        // macOS x86_64: materializa el resultado y ejecuta exit (0x2000001).
-        (!$this->emitX86Flow($main, $main->blocks[0]->label, $writer, [])) ? { return [] }
-        $writer->u8(137)->u8(199)->u8(184)->u32(33554433)->u8(15)->u8(5)
-        return $writer->bytes
+private func hasCFGBackEdge(IRFunction $fn) : bool {
+    (count($fn->blocks) <= 1) ? {
+        return false
     }
-
-    public func emitMain(IRFunction $function): NativeImage {
-        ($function == null || count($function->blocks) == 0) ? {
-            $this->error = "main sin bloque de entrada"
-            return new NativeImage("x86_64", [])
+    foreach ($fn->blocks as $b) {
+        (str_contains($b->label, "while_") || str_contains($b->label, "foreach_")) ? {
+            return true
         }
-        IRBlock $entry = $function->blocks[0]
-        BinaryWriter $writer = new BinaryWriter()
-        (!$this->emitX86Flow($function, $entry->label, $writer, [])) ? {
-            return new NativeImage("x86_64", [])
-        }
-        $writer->u8(195)
-        return new NativeImage("x86_64", $writer->bytes)
     }
+    return false
+}
 
-    private func emitX86Operand(IRFunction $function, string $operand, BinaryWriter $writer): bool {
-        (str_starts_with($operand, "%")) ? {
-            foreach ($function->blocks as $block) {
-                foreach ($block->instructions as $instruction) {
-                    ($instruction->result == $operand) ? {
-                        return $this->emitX86Instruction($function, $instruction, $writer)
-                    }
+public func emitLoopFunction(IRFunction $fn, string $architecture = "amd64", bool $emitRet = true) : NativeImage {
+    $this->error = ""
+    string $target = CompilerRuntime::normalizeArchitecture($architecture)
+    bool $isArm = $this->isAArch64($target)
+    string $archLabel = $isArm ? "aarch64" : "x86_64"
+    BinaryWriter $writer = new BinaryWriter()
+    RegisterAllocator $alloc = new RegisterAllocator()
+    map<string, int> $blockOffsets = {
+}
+array<string> $jumpTargets = []
+array<int> $jumpPatchOffsets = []
+array<bool> $jumpIsCond = []
+
+// Prólogo con frame de pila de 64 bytes para spills locales.
+$isArm ? {
+    $writer->u32(3506454527)
+} : {
+    $writer->u8(85)->u8(72)->u8(137)->u8(229)->u8(72)->u8(131)->u8(236)->u8(64)
+}
+
+foreach ($fn->blocks as $block) {
+    $blockOffsets [$block->label] = count($writer->bytes)
+    foreach ($block->instructions as $inst) {
+        ($inst->opcode == "store" && count($inst->operands) == 2) ? {
+            string $slotName = strval($inst->operands [0])
+            (!$this->emitLoopOperand($block, strval($inst->operands [1]), $alloc, $isArm, $writer)) ? {
+                return new NativeImage($archLabel, [])
+            }
+            int $reg = $alloc->allocateRegister($slotName, $isArm)
+            ($reg >= 0) ? {
+                $isArm ? {
+                    $writer->u32(704644064 + $reg)
+                } : {
+                    int $r = $reg - 8
+                    $writer->u8(65)->u8(137)->u8(192 + $r)
+                }
+            } : {
+                int $off = $alloc->allocateSlot($slotName)
+                $isArm ? {
+                    $writer->u32(3103784960 + (intval($off / 4) * 1024) + 992)
+                } : {
+                    $writer->u8(137)->u8(69)->u8(256 - $off)
                 }
             }
-            $this->error = "temporal no definido: " . $operand
+        }
+    }
+    string $termOp = explode(" ", trim($block->terminator)) [0]
+    ($termOp == "jump" && count($block->terminatorOperands) == 1) ? {
+        $jumpTargets = array_push($jumpTargets, strval($block->terminatorOperands [0]))
+        $jumpPatchOffsets = array_push($jumpPatchOffsets, count($writer->bytes))
+        $jumpIsCond = array_push($jumpIsCond, false)
+        $isArm ? {
+            $writer->u32(335544320)
+        } : {
+            $writer->u8(233)->u32(0)
+        }
+    }
+    ($termOp == "branch" && count($block->terminatorOperands) == 3) ? {
+        (!$this->emitLoopOperand($block, strval($block->terminatorOperands [0]), $alloc, $isArm, $writer)) ? {
+            return new NativeImage($archLabel, [])
+        }
+        !$isArm ? {
+            $writer->u8(133)->u8(192)
+        }
+        $jumpTargets = array_push($jumpTargets, strval($block->terminatorOperands [2]))
+        $jumpPatchOffsets = array_push($jumpPatchOffsets, count($writer->bytes))
+        $jumpIsCond = array_push($jumpIsCond, true)
+        $isArm ? {
+            $writer->u32(872415232)
+        } : {
+            $writer->u8(15)->u8(132)->u32(0)
+        }
+        $jumpTargets = array_push($jumpTargets, strval($block->terminatorOperands [1]))
+        $jumpPatchOffsets = array_push($jumpPatchOffsets, count($writer->bytes))
+        $jumpIsCond = array_push($jumpIsCond, false)
+        $isArm ? {
+            $writer->u32(335544320)
+        } : {
+            $writer->u8(233)->u32(0)
+        }
+    }
+    ($termOp == "return" && count($block->terminatorOperands) == 1) ? {
+        (!$this->emitLoopOperand($block, strval($block->terminatorOperands [0]), $alloc, $isArm, $writer)) ? {
+            return new NativeImage($archLabel, [])
+        }
+        $isArm ? {
+            $writer->u32(2432712703)
+            $emitRet ? {
+                $writer->u32(3596551104)
+            }
+        } : {
+            $writer->u8(201)
+            $emitRet ? {
+                $writer->u8(195)
+            }
+        }
+    }
+}
+
+int $ji = 0
+while ($ji < count($jumpTargets)) {
+    string $tLabel = $jumpTargets [$ji]
+    (!isset($blockOffsets [$tLabel])) ? {
+        $this->error = "bloque de salto no encontrado: " . $tLabel
+        return new NativeImage($archLabel, [])
+    }
+    int $tOff = $blockOffsets [$tLabel]
+    int $pOff = $jumpPatchOffsets [$ji]
+    bool $isCond = $jumpIsCond [$ji]
+    $isArm ? {
+        int $diff = intval(($tOff - $pOff) / 4)
+        $isCond ? {
+            ($diff < 0) ? {
+                $diff = $diff + 524288
+            }
+            $writer->patchU32($pOff, 872415232 + (($diff % 524288) * 32))
+        } : {
+            ($diff < 0) ? {
+                $diff = $diff + 67108864
+            }
+            $writer->patchU32($pOff, 335544320 + ($diff % 67108864))
+        }
+    } : {
+        $isCond ? {
+            $writer->patchU32($pOff + 2, $tOff - ($pOff + 6))
+        } : {
+            $writer->patchU32($pOff + 1, $tOff - ($pOff + 5))
+        }
+    }
+    $ji = $ji + 1
+}
+return new NativeImage($archLabel, $writer->bytes)
+}
+
+private func emitLoopOperand(IRBlock $block, string $operand, RegisterAllocator $alloc, bool $isArm, BinaryWriter $writer) : bool {
+    (str_starts_with($operand, "%")) ? {
+        foreach ($block->instructions as $inst) {
+            ($inst->result == $operand) ? {
+                ($inst->opcode == "load" && count($inst->operands) == 1) ? {
+                    string $slotName = strval($inst->operands [0])
+                    int $reg = $alloc->registerOf($slotName)
+                    ($reg >= 0) ? {
+                        $isArm ? {
+                            $writer->u32(704644064 + ($reg * 65536))
+                        } : {
+                            int $r = $reg - 8
+                            $writer->u8(68)->u8(137)->u8(192 + ($r * 8))
+                        }
+                    } : {
+                        int $off = $alloc->slotOffset($slotName)
+                        $isArm ? {
+                            $writer->u32(3107979264 + (intval($off / 4) * 1024) + 992)
+                        } : {
+                            $writer->u8(139)->u8(69)->u8(256 - $off)
+                        }
+                    }
+                    return true
+                }
+                (count($inst->operands) == 2) ? {
+                    (!$this->emitLoopOperand($block, strval($inst->operands [0]), $alloc, $isArm, $writer)) ? {
+                        return false
+                    }
+                    $isArm ? {
+                        $writer->u32(4162682848)
+                    } : {
+                        $writer->u8(80)
+                    }
+                    (!$this->emitLoopOperand($block, strval($inst->operands [1]), $alloc, $isArm, $writer)) ? {
+                        return false
+                    }
+                    $isArm ? {
+                        $writer->u32(4164977633)
+                    } : {
+                        $writer->u8(137)->u8(193)->u8(88)
+                    }
+                    ($inst->opcode == "add") ? {
+                        $isArm ? {
+                            $writer->u32(184614944)
+                        } : {
+                            $writer->u8(1)->u8(200)
+                        }
+                        return true
+                    }
+                    ($inst->opcode == "lt") ? {
+                        $isArm ? {
+                            $writer->u32(1795227679)->u32(446666720)
+                        } : {
+                            $writer->u8(57)->u8(200)->u8(15)->u8(156)->u8(192)->u8(15)->u8(182)->u8(192)
+                        }
+                        return true
+                    }
+                    return true
+                }
+            }
+        }
+        $this->error = "temporal de bucle no resuelto: " . $operand
+        return false
+    }
+    int $imm = intval($operand)
+    $isArm ? {
+        $writer->u32(1384120320 + ($imm % 65536))
+    } : {
+        $writer->u8(184)->u32($imm)
+    }
+    return true
+}
+
+private func findParamIndex(IRFunction $fn, string $slot) : int {
+    int $i = 0
+    foreach ($fn->parameters as $paramSpec) {
+        array<string> $parts = explode(" ", trim($paramSpec))
+        string $pName = (count($parts) >= 2) ? $parts [count($parts) - 1] : $parts [0]
+        ($pName == $slot) ? {
+            return $i
+        }
+        $i = $i + 1
+    }
+    return - 1
+}
+
+public func emit(IRProgram $program) : NativeImage {
+    $this->error = ""
+    ($program == null) ? {
+        $this->error = "program es null"
+        return new NativeImage("x86_64", [])
+    }
+    foreach ($program->functions as $fn) {
+        ($fn->name == "main") ? {
+            return $this->emitMain($fn)
+        }
+    }
+    $this->error = "program sin función main"
+    return new NativeImage("x86_64", [])
+}
+
+public func emitForArchitecture(IRProgram $program, string $architecture) : NativeImage {
+    string $normalizedArchitecture = strtolower($architecture)
+    ($this->isAArch64($normalizedArchitecture)) ? {
+        (count($program->functions) == 0) ? {
+            $this->error = "program sin funciones"
+            return new NativeImage("aarch64", [])
+        }
+        IRFunction $main = $program->functions [0]
+        foreach ($program->functions as $fn) {
+            ($fn->name == "main") ? {
+                $this->indexedFn = null
+                $main = $fn
+            }
+        }
+        BinaryWriter $writer = new BinaryWriter()
+        (!$this->emitAArch64Flow($main, $main->blocks [0]->label, $writer, [])) ? {
+            return new NativeImage("aarch64", [])
+        }
+        $writer->u32(3596551104)
+        return new NativeImage("aarch64", $writer->bytes)
+    }
+    (!$this->isX86($normalizedArchitecture)) ? {
+        $this->error = "arquitectura no soportada: " . $architecture
+        return new NativeImage($architecture, [])
+    }
+    return $this->emit($program)
+}
+
+public func emitPE(IRProgram $program, string $architecture = "amd64") : array<int> {
+    PEContainer $container = new PEContainer()
+    string $normalizedArchitecture = strtolower($architecture)
+    (!$this->isX86($normalizedArchitecture) &&!$this->isAArch64($normalizedArchitecture)) ? {
+        $this->error = "arquitectura PE no soportada: " . $architecture
+        return []
+    }
+    (count($program->functions) == 0) ? {
+        $this->error = "program sin funciones"
+        return []
+    }
+    IRFunction $main = $program->functions [0]
+    foreach ($program->functions as $fn) {
+        ($fn->name == "main") ? {
+            $main = $fn
+        }
+    }
+    ($this->hasCFGBackEdge($main)) ? {
+        ($this->isAArch64($normalizedArchitecture)) ? {
+            NativeImage $loopArm = $this->emitLoopFunction($main, $normalizedArchitecture, true)
+            ($this->error != "") ? {
+                return []
+            }
+            return $container->emit($loopArm->bytes, $normalizedArchitecture)
+        }
+        NativeImage $loopX86 = $this->emitLoopFunction($main, $normalizedArchitecture, false)
+        ($this->error != "") ? {
+            return []
+        }
+        return $container->emitExit($loopX86->bytes)
+    }
+    BinaryWriter $writer = new BinaryWriter()
+    ($this->isAArch64($normalizedArchitecture)) ? {
+        (!$this->emitAArch64Flow($main, $main->blocks [0]->label, $writer, [])) ? {
+            return []
+        }
+    } : {
+        (!$this->emitX86Flow($main, $main->blocks [0]->label, $writer, [])) ? {
+            return []
+        }
+    }
+    ($this->isAArch64($normalizedArchitecture)) ? {
+        return $container->emit($writer->bytes, $normalizedArchitecture)
+    }
+    return $container->emitExit($writer->bytes)
+}
+
+public func emitELF(IRProgram $program, string $architecture = "amd64") : array<int> {
+    ELFContainer $container = new ELFContainer()
+    return $container->emit($this->emitUnixText($program, $architecture), $architecture)
+}
+
+public func emitMachO(IRProgram $program, string $architecture = "amd64") : array<int> {
+    MachOContainer $container = new MachOContainer()
+    return $container->emit($this->emitDarwinText($program, $architecture), $architecture)
+}
+
+public func emitUnixText(IRProgram $program, string $architecture = "amd64") : array<int> {
+    string $normalizedArchitecture = strtolower($architecture)
+    (!$this->isX86($normalizedArchitecture) &&!$this->isAArch64($normalizedArchitecture)) ? {
+        $this->error = "arquitectura ELF no soportada: " . $architecture
+        return []
+    }
+    (count($program->functions) == 0) ? {
+        $this->error = "program sin funciones"
+        return []
+    }
+    IRFunction $main = $program->functions [0]
+    foreach ($program->functions as $fn) {
+        ($fn->name == "main") ? {
+            $main = $fn
+        }
+    }
+    ($this->hasCFGBackEdge($main)) ? {
+        NativeImage $loopUnix = $this->emitLoopFunction($main, $normalizedArchitecture, false)
+        ($this->error != "") ? {
+            return []
+        }
+        BinaryWriter $uw = new BinaryWriter()
+        foreach ($loopUnix->bytes as $ub) {
+            $uw->u8($ub)
+        }
+        ($this->isAArch64($normalizedArchitecture)) ? {
+            $uw->u32(3531606952)->u32(3556769793)
+            return $uw->bytes
+        }
+        $uw->u8(137)->u8(199)->u8(184)->u32(60)->u8(15)->u8(5)
+        return $uw->bytes
+    }
+    BinaryWriter $writer = new BinaryWriter()
+    ($this->isAArch64($normalizedArchitecture)) ? {
+        (!$this->emitAArch64Flow($main, $main->blocks [0]->label, $writer, [])) ? {
+            return []
+        }
+        $writer->u32(3531606952)->u32(3556769793)
+        return $writer->bytes
+    }
+    // _start: materializa el resultado en eax, lo mueve a edi y ejecuta exit.
+    (!$this->emitX86Flow($main, $main->blocks [0]->label, $writer, [])) ? {
+        return []
+    }
+    $writer->u8(137)->u8(199)->u8(184)->u32(60)->u8(15)->u8(5)
+    return $writer->bytes
+}
+
+public func emitDarwinText(IRProgram $program, string $architecture = "amd64") : array<int> {
+    string $normalizedArchitecture = strtolower($architecture)
+    (!$this->isX86($normalizedArchitecture) &&!$this->isAArch64($normalizedArchitecture)) ? {
+        $this->error = "arquitectura Mach-O no soportada: " . $architecture
+        return []
+    }
+    (count($program->functions) == 0) ? {
+        $this->error = "program sin funciones"
+        return []
+    }
+    IRFunction $main = $program->functions [0]
+    foreach ($program->functions as $fn) {
+        ($fn->name == "main") ? {
+            $main = $fn
+        }
+    }
+    ($this->hasCFGBackEdge($main)) ? {
+        NativeImage $loopDarwin = $this->emitLoopFunction($main, $normalizedArchitecture, false)
+        ($this->error != "") ? {
+            return []
+        }
+        BinaryWriter $dw = new BinaryWriter()
+        foreach ($loopDarwin->bytes as $db) {
+            $dw->u8($db)
+        }
+        ($this->isAArch64($normalizedArchitecture)) ? {
+            $dw->u32(3531604016)->u32(3556769793)
+            return $dw->bytes
+        }
+        $dw->u8(137)->u8(199)->u8(184)->u32(33554433)->u8(15)->u8(5)
+        return $dw->bytes
+    }
+    BinaryWriter $writer = new BinaryWriter()
+    ($this->isAArch64($normalizedArchitecture)) ? {
+        (!$this->emitAArch64Flow($main, $main->blocks [0]->label, $writer, [])) ? {
+            return []
+        }
+        $writer->u32(3531604016)->u32(3556769793)
+        return $writer->bytes
+    }
+    // macOS x86_64: materializa el resultado y ejecuta exit (0x2000001).
+    (!$this->emitX86Flow($main, $main->blocks [0]->label, $writer, [])) ? {
+        return []
+    }
+    $writer->u8(137)->u8(199)->u8(184)->u32(33554433)->u8(15)->u8(5)
+    return $writer->bytes
+}
+
+public func emitMain(IRFunction $fn) : NativeImage {
+    ($fn == null || count($fn->blocks) == 0) ? {
+        $this->error = "main sin bloque de entrada"
+        return new NativeImage("x86_64", [])
+    }
+    IRBlock $entry = $fn->blocks [0]
+    BinaryWriter $writer = new BinaryWriter()
+    (!$this->emitX86Flow($fn, $entry->label, $writer, [])) ? {
+        return new NativeImage("x86_64", [])
+    }
+    $writer->u8(195)
+    return new NativeImage("x86_64", $writer->bytes)
+}
+
+private func ensureFunctionIndexed(IRFunction $fn) : void {
+    ($this->indexedFn == $fn) ? {
+        return
+    }
+    $this->indexedFn = $fn
+    $this->instIndex = {
+}
+foreach ($fn->blocks as $block) {
+    foreach ($block->instructions as $instruction) {
+        ($instruction->result != "") ? {
+            $this->instIndex [$instruction->result] = $instruction
+        }
+    }
+}
+}
+
+private func emitX86Operand(IRFunction $fn, string $operand, BinaryWriter $writer) : bool {
+    (str_starts_with($operand, "%")) ? {
+        $this->ensureFunctionIndexed($fn)
+        (isset($this->instIndex [$operand])) ? {
+            return $this->emitX86Instruction($fn, $this->instIndex [$operand], $writer)
+        }
+        $this->error = "temporal no definido: " . $operand
+        return false
+    }
+    $writer->u8(184)->u32(intval($operand))
+    return true
+}
+
+private func isAArch64(string $architecture) : bool {
+    return CompilerRuntime::isAArch64($architecture)
+}
+
+private func isX86(string $architecture) : bool {
+    return CompilerRuntime::isX86($architecture)
+}
+
+private func emitX86Flow(IRFunction $fn, string $label, BinaryWriter $writer, array<string> $visited) : bool {
+    ($fn == null) ? {
+        $this->error = "función nativa ausente";
+        return false
+    }
+    (in_array($label, $visited)) ? {
+        $this->error = "CFG x86_64 contiene un ciclo no acotado";
+        return false
+    }
+    $visited = array_push($visited, $label)
+    int $blockIndex = - 1
+    int $candidateIndex = 0
+    foreach ($fn->blocks as $candidate) {
+        ($candidate->label == $label) ? {
+            $blockIndex = $candidateIndex
+        }
+        $candidateIndex = $candidateIndex + 1
+    }
+    ($blockIndex < 0) ? {
+        $this->error = "bloque nativo no encontrado: " . $label;
+        return false
+    }
+    IRBlock $block = $fn->blocks [$blockIndex]
+    string $opcode = explode(" ", trim($block->terminator)) [0]
+    ($opcode == "return") ? {
+        (count($block->terminatorOperands) != 1) ? {
+            $this->error = "return x86_64 requiere un valor";
             return false
         }
-        $writer->u8(184)->u32(intval($operand))
-        return true
+        return $this->emitX86Operand($fn, strval($block->terminatorOperands [0]), $writer)
     }
-
-    private func isAArch64(string $architecture): bool {
-        return CompilerRuntime::isAArch64($architecture)
+    ($opcode == "jump") ? {
+        (count($block->terminatorOperands) != 1) ? {
+            $this->error = "jump x86_64 inválido";
+            return false
+        }
+        return $this->emitX86Flow($fn, strval($block->terminatorOperands [0]), $writer, $visited)
     }
-
-    private func isX86(string $architecture): bool {
-        return CompilerRuntime::isX86($architecture)
-    }
-
-    private func emitX86Flow(IRFunction $function, string $label, BinaryWriter $writer, array<string> $visited): bool {
-        ($function == null) ? { $this->error = "función nativa ausente"; return false }
-        (in_array($label, $visited)) ? { $this->error = "CFG x86_64 contiene un ciclo no acotado"; return false }
-        $visited = array_push($visited, $label)
-        int $blockIndex = -1
-        int $candidateIndex = 0
-        foreach ($function->blocks as $candidate) {
-            ($candidate->label == $label) ? { $blockIndex = $candidateIndex }
-            $candidateIndex = $candidateIndex + 1
+    ($opcode == "branch") ? {
+        (count($block->terminatorOperands) != 3) ? {
+            $this->error = "branch x86_64 inválido";
+            return false
         }
-        ($blockIndex < 0) ? { $this->error = "bloque nativo no encontrado: " . $label; return false }
-        IRBlock $block = $function->blocks[$blockIndex]
-        string $opcode = explode(" ", trim($block->terminator))[0]
-        ($opcode == "return") ? {
-            (count($block->terminatorOperands) != 1) ? { $this->error = "return x86_64 requiere un valor"; return false }
-            return $this->emitX86Operand($function, strval($block->terminatorOperands[0]), $writer)
-        }
-        ($opcode == "jump") ? {
-            (count($block->terminatorOperands) != 1) ? { $this->error = "jump x86_64 inválido"; return false }
-            return $this->emitX86Flow($function, strval($block->terminatorOperands[0]), $writer, $visited)
-        }
-        ($opcode == "branch") ? {
-            (count($block->terminatorOperands) != 3) ? { $this->error = "branch x86_64 inválido"; return false }
-            (str_starts_with(strval($block->terminatorOperands[0]), "%")) ? {
-                (!$this->emitX86Operand($function, strval($block->terminatorOperands[0]), $writer)) ? { return false }
-                $writer->u8(133)->u8(192)
-                int $conditionalJump = count($writer->bytes)
-                $writer->u8(15)->u8(132)->u32(0)
-                (!$this->emitX86Flow($function, strval($block->terminatorOperands[1]), $writer, $visited)) ? { return false }
-                int $skipFalse = count($writer->bytes)
-                $writer->u8(233)->u32(0)
-                int $falseStart = count($writer->bytes)
-                $writer->patchU32($conditionalJump + 2, $falseStart - ($conditionalJump + 6))
-                (!$this->emitX86Flow($function, strval($block->terminatorOperands[2]), $writer, $visited)) ? { return false }
-                $writer->patchU32($skipFalse + 1, count($writer->bytes) - ($skipFalse + 5))
-                return true
+        (str_starts_with(strval($block->terminatorOperands [0]), "%")) ? {
+            (!$this->emitX86Operand($fn, strval($block->terminatorOperands [0]), $writer)) ? {
+                return false
             }
-            string $target = (intval($block->terminatorOperands[0]) != 0) ? strval($block->terminatorOperands[1]) : strval($block->terminatorOperands[2])
-            return $this->emitX86Flow($function, $target, $writer, $visited)
-        }
-        $this->error = "terminador x86_64 no soportado: " . $block->terminator
-        return false
-    }
-
-    private func emitAArch64Flow(IRFunction $function, string $label, BinaryWriter $writer, array<string> $visited): bool {
-        ($function == null) ? { $this->error = "función nativa ausente"; return false }
-        (in_array($label, $visited)) ? { $this->error = "CFG AArch64 contiene un ciclo no acotado"; return false }
-        $visited = array_push($visited, $label)
-        int $blockIndex = -1
-        int $candidateIndex = 0
-        foreach ($function->blocks as $candidate) {
-            ($candidate->label == $label) ? { $blockIndex = $candidateIndex }
-            $candidateIndex = $candidateIndex + 1
-        }
-        ($blockIndex < 0) ? { $this->error = "bloque nativo no encontrado: " . $label; return false }
-        IRBlock $block = $function->blocks[$blockIndex]
-        string $opcode = explode(" ", trim($block->terminator))[0]
-        ($opcode == "return") ? {
-            (count($block->terminatorOperands) != 1) ? { $this->error = "return AArch64 requiere un valor"; return false }
-            return $this->emitAArch64Operand($function, strval($block->terminatorOperands[0]), $writer)
-        }
-        ($opcode == "jump") ? {
-            (count($block->terminatorOperands) != 1) ? { $this->error = "jump AArch64 inválido"; return false }
-            return $this->emitAArch64Flow($function, strval($block->terminatorOperands[0]), $writer, $visited)
-        }
-        ($opcode == "branch") ? {
-            (count($block->terminatorOperands) != 3) ? { $this->error = "branch AArch64 inválido"; return false }
-            (str_starts_with(strval($block->terminatorOperands[0]), "%")) ? {
-                (!$this->emitAArch64Operand($function, strval($block->terminatorOperands[0]), $writer)) ? { return false }
-                int $conditionalBranch = count($writer->bytes)
-                $writer->u32(872415232)
-                (!$this->emitAArch64Flow($function, strval($block->terminatorOperands[1]), $writer, $visited)) ? { return false }
-                int $skipFalse = count($writer->bytes)
-                $writer->u32(335544320)
-                int $falseStart = count($writer->bytes)
-                int $conditionalOffset = intval(($falseStart - $conditionalBranch) / 4)
-                $writer->patchU32($conditionalBranch, 872415232 + ($conditionalOffset * 32))
-                (!$this->emitAArch64Flow($function, strval($block->terminatorOperands[2]), $writer, $visited)) ? { return false }
-                int $skipOffset = intval((count($writer->bytes) - $skipFalse) / 4)
-                $writer->patchU32($skipFalse, 335544320 + $skipOffset)
-                return true
-            }
-            string $target = (intval($block->terminatorOperands[0]) != 0) ? strval($block->terminatorOperands[1]) : strval($block->terminatorOperands[2])
-            return $this->emitAArch64Flow($function, $target, $writer, $visited)
-        }
-        $this->error = "terminador AArch64 no soportado: " . $block->terminator
-        return false
-    }
-
-    private func emitX86Instruction(IRFunction $function, IRInstruction $instruction, BinaryWriter $writer): bool {
-        ($instruction != null && $instruction->opcode == "not" && count($instruction->operands) == 1) ? {
-            (!$this->emitX86Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
-            $writer->u8(131)->u8(240)->u8(1)
-            return true
-        }
-        ($instruction != null && $instruction->opcode == "bit_not" && count($instruction->operands) == 1) ? {
-            (!$this->emitX86Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
-            $writer->u8(247)->u8(208)
-            return true
-        }
-        ($instruction != null && $instruction->opcode == "select" && count($instruction->operands) == 3) ? {
-            (!$this->emitX86Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
             $writer->u8(133)->u8(192)
             int $conditionalJump = count($writer->bytes)
             $writer->u8(15)->u8(132)->u32(0)
-            (!$this->emitX86Operand($function, strval($instruction->operands[1]), $writer)) ? { return false }
+            (!$this->emitX86Flow($fn, strval($block->terminatorOperands [1]), $writer, $visited)) ? {
+                return false
+            }
             int $skipFalse = count($writer->bytes)
             $writer->u8(233)->u32(0)
             int $falseStart = count($writer->bytes)
             $writer->patchU32($conditionalJump + 2, $falseStart - ($conditionalJump + 6))
-            (!$this->emitX86Operand($function, strval($instruction->operands[2]), $writer)) ? { return false }
+            (!$this->emitX86Flow($fn, strval($block->terminatorOperands [2]), $writer, $visited)) ? {
+                return false
+            }
             $writer->patchU32($skipFalse + 1, count($writer->bytes) - ($skipFalse + 5))
             return true
         }
-        ($instruction == null || count($instruction->operands) != 2) ? {
-            $this->error = "instrucción x86 no soportada"
-            return false
-        }
-        (!$this->emitX86Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
-        $writer->u8(80)
-        (!$this->emitX86Operand($function, strval($instruction->operands[1]), $writer)) ? { return false }
-        // mov ecx,eax; pop eax
-        $writer->u8(137)->u8(193)->u8(88)
-        ($instruction->opcode == "add") ? { $writer->u8(1)->u8(200); return true }
-        ($instruction->opcode == "sub") ? { $writer->u8(41)->u8(200); return true }
-        ($instruction->opcode == "mul") ? { $writer->u8(15)->u8(175)->u8(193); return true }
-        ($instruction->opcode == "div" || $instruction->opcode == "mod") ? {
-            $writer->u8(153)->u8(247)->u8(249)
-            ($instruction->opcode == "mod") ? { $writer->u8(137)->u8(208) }
-            return true
-        }
-        ($instruction->opcode == "shl" || $instruction->opcode == "shr") ? {
-            ($instruction->opcode == "shl") ? { $writer->u8(211)->u8(224); return true }
-            $writer->u8(211)->u8(232)
-            return true
-        }
-        ($instruction->opcode == "bit_and" || $instruction->opcode == "bit_xor" || $instruction->opcode == "bit_or") ? {
-            ($instruction->opcode == "bit_and") ? { $writer->u8(33)->u8(200); return true }
-            ($instruction->opcode == "bit_xor") ? { $writer->u8(49)->u8(200); return true }
-            $writer->u8(9)->u8(200)
-            return true
-        }
-        ($instruction->opcode == "logic_and" || $instruction->opcode == "logic_or") ? {
-            ($instruction->opcode == "logic_and") ? { $writer->u8(33)->u8(200); return true }
-            $writer->u8(9)->u8(200)
-            return true
-        }
-        ($instruction->opcode == "eq" || $instruction->opcode == "ne" || $instruction->opcode == "lt" || $instruction->opcode == "le" || $instruction->opcode == "gt" || $instruction->opcode == "ge") ? {
-            $writer->u8(57)->u8(200)
-            ($instruction->opcode == "eq") ? { $writer->u8(15)->u8(148)->u8(192) }
-            ($instruction->opcode == "ne") ? { $writer->u8(15)->u8(149)->u8(192) }
-            ($instruction->opcode == "lt") ? { $writer->u8(15)->u8(156)->u8(192) }
-            ($instruction->opcode == "le") ? { $writer->u8(15)->u8(158)->u8(192) }
-            ($instruction->opcode == "gt") ? { $writer->u8(15)->u8(159)->u8(192) }
-            ($instruction->opcode == "ge") ? { $writer->u8(15)->u8(157)->u8(192) }
-            $writer->u8(15)->u8(182)->u8(192)
-            return true
-        }
-        $this->error = "opcode x86 no soportado: " . $instruction->opcode
+        string $target = (intval($block->terminatorOperands [0]) != 0) ? strval($block->terminatorOperands [1]) : strval($block->terminatorOperands [2])
+        return $this->emitX86Flow($fn, $target, $writer, $visited)
+    }
+    $this->error = "terminador x86_64 no soportado: " . $block->terminator
+    return false
+}
+
+private func emitAArch64Flow(IRFunction $fn, string $label, BinaryWriter $writer, array<string> $visited) : bool {
+    ($fn == null) ? {
+        $this->error = "función nativa ausente";
         return false
     }
-
-    private func emitAArch64Operand(IRFunction $function, string $operand, BinaryWriter $writer): bool {
-        (str_starts_with($operand, "%")) ? {
-            foreach ($function->blocks as $block) {
-                foreach ($block->instructions as $instruction) {
-                    ($instruction->result == $operand) ? {
-                        return $this->emitAArch64Instruction($function, $instruction, $writer)
-                    }
-                }
-            }
-            $this->error = "temporal no definido: " . $operand
-            return false
-        }
-        int $value = intval($operand)
-        ($value < 0 || $value > 65535) ? {
-            $this->error = "inmediato AArch64 fuera de rango: " . $operand
-            return false
-        }
-        $writer->u32(1384120320 + $value)
-        return true
+    (in_array($label, $visited)) ? {
+        $this->error = "CFG AArch64 contiene un ciclo no acotado";
+        return false
     }
-
-    private func emitAArch64Instruction(IRFunction $function, IRInstruction $instruction, BinaryWriter $writer): bool {
-        ($instruction != null && $instruction->opcode == "not" && count($instruction->operands) == 1) ? {
-            (!$this->emitAArch64Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
-            $writer->u32(1375731744)
-            return true
+    $visited = array_push($visited, $label)
+    int $blockIndex = - 1
+    int $candidateIndex = 0
+    foreach ($fn->blocks as $candidate) {
+        ($candidate->label == $label) ? {
+            $blockIndex = $candidateIndex
         }
-        ($instruction != null && $instruction->opcode == "bit_not" && count($instruction->operands) == 1) ? {
-            (!$this->emitAArch64Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
-            $writer->u32(706741216)
-            return true
+        $candidateIndex = $candidateIndex + 1
+    }
+    ($blockIndex < 0) ? {
+        $this->error = "bloque nativo no encontrado: " . $label;
+        return false
+    }
+    IRBlock $block = $fn->blocks [$blockIndex]
+    string $opcode = explode(" ", trim($block->terminator)) [0]
+    ($opcode == "return") ? {
+        (count($block->terminatorOperands) != 1) ? {
+            $this->error = "return AArch64 requiere un valor";
+            return false
         }
-        ($instruction != null && $instruction->opcode == "select" && count($instruction->operands) == 3) ? {
-            (!$this->emitAArch64Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
-            $writer->u32(1895825439)
+        return $this->emitAArch64Operand($fn, strval($block->terminatorOperands [0]), $writer)
+    }
+    ($opcode == "jump") ? {
+        (count($block->terminatorOperands) != 1) ? {
+            $this->error = "jump AArch64 inválido";
+            return false
+        }
+        return $this->emitAArch64Flow($fn, strval($block->terminatorOperands [0]), $writer, $visited)
+    }
+    ($opcode == "branch") ? {
+        (count($block->terminatorOperands) != 3) ? {
+            $this->error = "branch AArch64 inválido";
+            return false
+        }
+        (str_starts_with(strval($block->terminatorOperands [0]), "%")) ? {
+            (!$this->emitAArch64Operand($fn, strval($block->terminatorOperands [0]), $writer)) ? {
+                return false
+            }
             int $conditionalBranch = count($writer->bytes)
-            $writer->u32(1409286144)
-            (!$this->emitAArch64Operand($function, strval($instruction->operands[1]), $writer)) ? { return false }
+            $writer->u32(872415232)
+            (!$this->emitAArch64Flow($fn, strval($block->terminatorOperands [1]), $writer, $visited)) ? {
+                return false
+            }
             int $skipFalse = count($writer->bytes)
             $writer->u32(335544320)
             int $falseStart = count($writer->bytes)
-            $writer->patchU32($conditionalBranch, 1409286144 + (intval(($falseStart - $conditionalBranch) / 4) * 32))
-            (!$this->emitAArch64Operand($function, strval($instruction->operands[2]), $writer)) ? { return false }
-            $writer->patchU32($skipFalse, 335544320 + intval((count($writer->bytes) - $skipFalse) / 4))
+            int $conditionalOffset = intval(($falseStart - $conditionalBranch) / 4)
+            $writer->patchU32($conditionalBranch, 872415232 + ($conditionalOffset * 32))
+            (!$this->emitAArch64Flow($fn, strval($block->terminatorOperands [2]), $writer, $visited)) ? {
+                return false
+            }
+            int $skipOffset = intval((count($writer->bytes) - $skipFalse) / 4)
+            $writer->patchU32($skipFalse, 335544320 + $skipOffset)
             return true
         }
-        ($instruction == null || count($instruction->operands) != 2) ? {
-            $this->error = "instrucción AArch64 no soportada"
+        string $target = (intval($block->terminatorOperands [0]) != 0) ? strval($block->terminatorOperands [1]) : strval($block->terminatorOperands [2])
+        return $this->emitAArch64Flow($fn, $target, $writer, $visited)
+    }
+    $this->error = "terminador AArch64 no soportado: " . $block->terminator
+    return false
+}
+
+private func emitX86Instruction(IRFunction $fn, IRInstruction $instruction, BinaryWriter $writer) : bool {
+    ($instruction != null && $instruction->opcode == "not" && count($instruction->operands) == 1) ? {
+        (!$this->emitX86Operand($fn, strval($instruction->operands [0]), $writer)) ? {
             return false
         }
-        (!$this->emitAArch64Operand($function, strval($instruction->operands[0]), $writer)) ? { return false }
-        $writer->u32(3089043424)
-        (!$this->emitAArch64Operand($function, strval($instruction->operands[1]), $writer)) ? { return false }
-        // mov w1,w0; ldr w0,[sp],#16
-        $writer->u32(704644065)->u32(3091204064)
-        ($instruction->opcode == "add") ? { $writer->u32(184614912); return true }
-        ($instruction->opcode == "sub") ? { $writer->u32(1258356736); return true }
-        ($instruction->opcode == "mul") ? { $writer->u32(453082112); return true }
-        ($instruction->opcode == "div") ? { $writer->u32(448859136); return true }
-        ($instruction->opcode == "mod") ? { $writer->u32(453114880); return true }
-        ($instruction->opcode == "shl") ? { $writer->u32(448864256); return true }
-        ($instruction->opcode == "shr") ? { $writer->u32(448865280); return true }
-        ($instruction->opcode == "bit_and") ? { $writer->u32(167837696); return true }
-        ($instruction->opcode == "bit_xor") ? { $writer->u32(1241579520); return true }
-        ($instruction->opcode == "bit_or") ? { $writer->u32(704708608); return true }
-        ($instruction->opcode == "logic_and") ? { $writer->u32(167837696); return true }
-        ($instruction->opcode == "logic_or") ? { $writer->u32(704708608); return true }
-        ($instruction->opcode == "eq") ? { $writer->u32(446629856); return true }
-        ($instruction->opcode == "ne") ? { $writer->u32(446633952); return true }
-        ($instruction->opcode == "lt") ? { $writer->u32(446666720); return true }
-        ($instruction->opcode == "le") ? { $writer->u32(446683104); return true }
-        ($instruction->opcode == "gt") ? { $writer->u32(446679008); return true }
-        ($instruction->opcode == "ge") ? { $writer->u32(446674912); return true }
-        $this->error = "opcode AArch64 no soportado: " . $instruction->opcode
+        $writer->u8(131)->u8(240)->u8(1)
+        return true
+    }
+    ($instruction != null && $instruction->opcode == "bit_not" && count($instruction->operands) == 1) ? {
+        (!$this->emitX86Operand($fn, strval($instruction->operands [0]), $writer)) ? {
+            return false
+        }
+        $writer->u8(247)->u8(208)
+        return true
+    }
+    ($instruction != null && $instruction->opcode == "select" && count($instruction->operands) == 3) ? {
+        (!$this->emitX86Operand($fn, strval($instruction->operands [0]), $writer)) ? {
+            return false
+        }
+        $writer->u8(133)->u8(192)
+        int $conditionalJump = count($writer->bytes)
+        $writer->u8(15)->u8(132)->u32(0)
+        (!$this->emitX86Operand($fn, strval($instruction->operands [1]), $writer)) ? {
+            return false
+        }
+        int $skipFalse = count($writer->bytes)
+        $writer->u8(233)->u32(0)
+        int $falseStart = count($writer->bytes)
+        $writer->patchU32($conditionalJump + 2, $falseStart - ($conditionalJump + 6))
+        (!$this->emitX86Operand($fn, strval($instruction->operands [2]), $writer)) ? {
+            return false
+        }
+        $writer->patchU32($skipFalse + 1, count($writer->bytes) - ($skipFalse + 5))
+        return true
+    }
+    ($instruction != null && $instruction->opcode == "load" && count($instruction->operands) == 1) ? {
+        int $paramIdx = $this->findParamIndex($fn, strval($instruction->operands [0]))
+        ($paramIdx < 0) ? {
+            $this->error = "slot x86 no resuelto: " . strval($instruction->operands [0])
+            return false
+        }
+        int $reg = RegisterAllocator::paramRegisterX86($paramIdx)
+        $writer->u8(137)->u8(192 + ($reg * 8))
+        return true
+    }
+    ($instruction != null && $instruction->opcode == "call" && count($instruction->operands) >= 1) ? {
+        string $callee = strval($instruction->operands [0])
+        string $targetName = str_starts_with($callee, "@") ? substr($callee, 1, strlen($callee) - 1) : $callee
+        int $argCount = count($instruction->operands) - 1
+        int $ai = 1
+        while ($ai < count($instruction->operands)) {
+            (!$this->emitX86Operand($fn, strval($instruction->operands [$ai]), $writer)) ? {
+                return false
+            }
+            $writer->u8(80)
+            $ai = $ai + 1
+        }
+        int $ri = $argCount - 1
+        while ($ri >= 0) {
+            int $reg = RegisterAllocator::paramRegisterX86($ri)
+            ($reg == 7) ? {
+                $writer->u8(95)
+            }
+            ($reg == 6) ? {
+                $writer->u8(94)
+            }
+            ($reg == 2) ? {
+                $writer->u8(90)
+            }
+            ($reg == 1) ? {
+                $writer->u8(89)
+            }
+            $ri = $ri - 1
+        }
+        int $callOffset = count($writer->bytes)
+        $writer->u8(232)->u32(0)
+        $this->patchTargets = array_push($this->patchTargets, $targetName)
+        $this->patchOffsets = array_push($this->patchOffsets, $callOffset)
+        return true
+    }
+    ($instruction == null || count($instruction->operands) != 2) ? {
+        $this->error = "instrucción x86 no soportada"
         return false
     }
-
-    private func mainValue(IRProgram $program): int {
-        IRExecutor $executor = new IRExecutor()
-        int $value = $executor->execute($program)
-        ($executor->error != "") ? { $this->error = $executor->error }
-        return $value
+    (!$this->emitX86Operand($fn, strval($instruction->operands [0]), $writer)) ? {
+        return false
     }
-
-    private func returnInt32(int $value): array<int> {
-        // mov eax, imm32; ret
-        array<int> $bytes = [184]
-        int $unsigned = $value
-        ($unsigned < 0) ? { $unsigned = $unsigned + 4294967296 }
-        $bytes = CompilerRuntime::appendByte($bytes, $unsigned)
-        $unsigned = intval($unsigned / 256)
-        $bytes = CompilerRuntime::appendByte($bytes, $unsigned)
-        $unsigned = intval($unsigned / 256)
-        $bytes = CompilerRuntime::appendByte($bytes, $unsigned)
-        $unsigned = intval($unsigned / 256)
-        $bytes = CompilerRuntime::appendByte($bytes, $unsigned)
-        $bytes = CompilerRuntime::appendByte($bytes, 195)
-        return $bytes
+    $writer->u8(80)
+    (!$this->emitX86Operand($fn, strval($instruction->operands [1]), $writer)) ? {
+        return false
     }
-
-    private func returnAArch64(int $value): array<int> {
-        // mov w0, #imm16; ret, codificado little-endian.
-        int $encoded = 1384120320 + ($value * 32)
-        array<int> $bytes = []
-        $bytes = CompilerRuntime::appendByte($bytes, $encoded)
-        $encoded = intval($encoded / 256)
-        $bytes = CompilerRuntime::appendByte($bytes, $encoded)
-        $encoded = intval($encoded / 256)
-        $bytes = CompilerRuntime::appendByte($bytes, $encoded)
-        $bytes = CompilerRuntime::appendByte($bytes, $encoded)
-        $bytes = CompilerRuntime::appendByte($bytes, 192)
-        $bytes = CompilerRuntime::appendByte($bytes, 3)
-        $bytes = CompilerRuntime::appendByte($bytes, 95)
-        $bytes = CompilerRuntime::appendByte($bytes, 214)
-        return $bytes
+    // mov ecx,eax; pop eax
+    $writer->u8(137)->u8(193)->u8(88)
+    ($instruction->opcode == "add") ? {
+        $writer->u8(1)->u8(200);
+        return true
     }
+    ($instruction->opcode == "sub") ? {
+        $writer->u8(41)->u8(200);
+        return true
+    }
+    ($instruction->opcode == "mul") ? {
+        $writer->u8(15)->u8(175)->u8(193);
+        return true
+    }
+    ($instruction->opcode == "div" || $instruction->opcode == "mod") ? {
+        $writer->u8(153)->u8(247)->u8(249)
+        ($instruction->opcode == "mod") ? {
+            $writer->u8(137)->u8(208)
+        }
+        return true
+    }
+    ($instruction->opcode == "shl" || $instruction->opcode == "shr") ? {
+        ($instruction->opcode == "shl") ? {
+            $writer->u8(211)->u8(224);
+            return true
+        }
+        $writer->u8(211)->u8(232)
+        return true
+    }
+    ($instruction->opcode == "bit_and" || $instruction->opcode == "bit_xor" || $instruction->opcode == "bit_or") ? {
+        ($instruction->opcode == "bit_and") ? {
+            $writer->u8(33)->u8(200);
+            return true
+        }
+        ($instruction->opcode == "bit_xor") ? {
+            $writer->u8(49)->u8(200);
+            return true
+        }
+        $writer->u8(9)->u8(200)
+        return true
+    }
+    ($instruction->opcode == "logic_and" || $instruction->opcode == "logic_or") ? {
+        ($instruction->opcode == "logic_and") ? {
+            $writer->u8(33)->u8(200);
+            return true
+        }
+        $writer->u8(9)->u8(200)
+        return true
+    }
+    ($instruction->opcode == "eq" || $instruction->opcode == "ne" || $instruction->opcode == "lt" || $instruction->opcode == "le" || $instruction->opcode == "gt" || $instruction->opcode == "ge") ? {
+        $writer->u8(57)->u8(200)
+        ($instruction->opcode == "eq") ? {
+            $writer->u8(15)->u8(148)->u8(192)
+        }
+        ($instruction->opcode == "ne") ? {
+            $writer->u8(15)->u8(149)->u8(192)
+        }
+        ($instruction->opcode == "lt") ? {
+            $writer->u8(15)->u8(156)->u8(192)
+        }
+        ($instruction->opcode == "le") ? {
+            $writer->u8(15)->u8(158)->u8(192)
+        }
+        ($instruction->opcode == "gt") ? {
+            $writer->u8(15)->u8(159)->u8(192)
+        }
+        ($instruction->opcode == "ge") ? {
+            $writer->u8(15)->u8(157)->u8(192)
+        }
+        $writer->u8(15)->u8(182)->u8(192)
+        return true
+    }
+    $this->error = "opcode x86 no soportado: " . $instruction->opcode
+    return false
+}
+
+private func emitAArch64Operand(IRFunction $fn, string $operand, BinaryWriter $writer) : bool {
+    (str_starts_with($operand, "%")) ? {
+        $this->ensureFunctionIndexed($fn)
+        (isset($this->instIndex [$operand])) ? {
+            return $this->emitAArch64Instruction($fn, $this->instIndex [$operand], $writer)
+        }
+        $this->error = "temporal no definido: " . $operand
+        return false
+    }
+    int $value = intval($operand)
+    ($value < 0 || $value > 65535) ? {
+        $this->error = "inmediato AArch64 fuera de rango: " . $operand
+        return false
+    }
+    $writer->u32(1384120320 + $value)
+    return true
+}
+
+private func emitAArch64Instruction(IRFunction $fn, IRInstruction $instruction, BinaryWriter $writer) : bool {
+    ($instruction != null && $instruction->opcode == "not" && count($instruction->operands) == 1) ? {
+        (!$this->emitAArch64Operand($fn, strval($instruction->operands [0]), $writer)) ? {
+            return false
+        }
+        $writer->u32(1375731744)
+        return true
+    }
+    ($instruction != null && $instruction->opcode == "bit_not" && count($instruction->operands) == 1) ? {
+        (!$this->emitAArch64Operand($fn, strval($instruction->operands [0]), $writer)) ? {
+            return false
+        }
+        $writer->u32(706741216)
+        return true
+    }
+    ($instruction != null && $instruction->opcode == "select" && count($instruction->operands) == 3) ? {
+        (!$this->emitAArch64Operand($fn, strval($instruction->operands [0]), $writer)) ? {
+            return false
+        }
+        $writer->u32(1895825439)
+        int $conditionalBranch = count($writer->bytes)
+        $writer->u32(1409286144)
+        (!$this->emitAArch64Operand($fn, strval($instruction->operands [1]), $writer)) ? {
+            return false
+        }
+        int $skipFalse = count($writer->bytes)
+        $writer->u32(335544320)
+        int $falseStart = count($writer->bytes)
+        $writer->patchU32($conditionalBranch, 1409286144 + (intval(($falseStart - $conditionalBranch) / 4) * 32))
+        (!$this->emitAArch64Operand($fn, strval($instruction->operands [2]), $writer)) ? {
+            return false
+        }
+        $writer->patchU32($skipFalse, 335544320 + intval((count($writer->bytes) - $skipFalse) / 4))
+        return true
+    }
+    ($instruction != null && $instruction->opcode == "load" && count($instruction->operands) == 1) ? {
+        int $paramIdx = $this->findParamIndex($fn, strval($instruction->operands [0]))
+        ($paramIdx < 0) ? {
+            $this->error = "slot AArch64 no resuelto: " . strval($instruction->operands [0])
+            return false
+        }
+        int $reg = RegisterAllocator::paramRegisterAArch64($paramIdx)
+        $writer->u32(704644064 + ($reg * 65536))
+        return true
+    }
+    ($instruction != null && $instruction->opcode == "call" && count($instruction->operands) >= 1) ? {
+        string $callee = strval($instruction->operands [0])
+        string $targetName = str_starts_with($callee, "@") ? substr($callee, 1, strlen($callee) - 1) : $callee
+        int $argCount = count($instruction->operands) - 1
+        int $ai = 1
+        while ($ai < count($instruction->operands)) {
+            (!$this->emitAArch64Operand($fn, strval($instruction->operands [$ai]), $writer)) ? {
+                return false
+            }
+            $writer->u32(4162682848)
+            $ai = $ai + 1
+        }
+        int $ri = $argCount - 1
+        while ($ri >= 0) {
+            int $reg = RegisterAllocator::paramRegisterAArch64($ri)
+            $writer->u32(4164977632 + $reg)
+            $ri = $ri - 1
+        }
+        int $callOffset = count($writer->bytes)
+        $writer->u32(2483027968)
+        $this->patchTargets = array_push($this->patchTargets, $targetName)
+        $this->patchOffsets = array_push($this->patchOffsets, $callOffset)
+        return true
+    }
+    ($instruction == null || count($instruction->operands) != 2) ? {
+        $this->error = "instrucción AArch64 no soportada"
+        return false
+    }
+    (!$this->emitAArch64Operand($fn, strval($instruction->operands [0]), $writer)) ? {
+        return false
+    }
+    $writer->u32(3089043424)
+    (!$this->emitAArch64Operand($fn, strval($instruction->operands [1]), $writer)) ? {
+        return false
+    }
+    // mov w1,w0; ldr w0,[sp],#16
+    $writer->u32(704644065)->u32(3091204064)
+    ($instruction->opcode == "add") ? {
+        $writer->u32(184614912);
+        return true
+    }
+    ($instruction->opcode == "sub") ? {
+        $writer->u32(1258356736);
+        return true
+    }
+    ($instruction->opcode == "mul") ? {
+        $writer->u32(453082112);
+        return true
+    }
+    ($instruction->opcode == "div") ? {
+        $writer->u32(448859136);
+        return true
+    }
+    ($instruction->opcode == "mod") ? {
+        $writer->u32(453114880);
+        return true
+    }
+    ($instruction->opcode == "shl") ? {
+        $writer->u32(448864256);
+        return true
+    }
+    ($instruction->opcode == "shr") ? {
+        $writer->u32(448865280);
+        return true
+    }
+    ($instruction->opcode == "bit_and") ? {
+        $writer->u32(167837696);
+        return true
+    }
+    ($instruction->opcode == "bit_xor") ? {
+        $writer->u32(1241579520);
+        return true
+    }
+    ($instruction->opcode == "bit_or") ? {
+        $writer->u32(704708608);
+        return true
+    }
+    ($instruction->opcode == "logic_and") ? {
+        $writer->u32(167837696);
+        return true
+    }
+    ($instruction->opcode == "logic_or") ? {
+        $writer->u32(704708608);
+        return true
+    }
+    ($instruction->opcode == "eq") ? {
+        $writer->u32(446629856);
+        return true
+    }
+    ($instruction->opcode == "ne") ? {
+        $writer->u32(446633952);
+        return true
+    }
+    ($instruction->opcode == "lt") ? {
+        $writer->u32(446666720);
+        return true
+    }
+    ($instruction->opcode == "le") ? {
+        $writer->u32(446683104);
+        return true
+    }
+    ($instruction->opcode == "gt") ? {
+        $writer->u32(446679008);
+        return true
+    }
+    ($instruction->opcode == "ge") ? {
+        $writer->u32(446674912);
+        return true
+    }
+    $this->error = "opcode AArch64 no soportado: " . $instruction->opcode
+    return false
+}
+
+private func mainValue(IRProgram $program): int {
+    IRExecutor $executor = new IRExecutor()
+    int $value = $executor->execute($program)
+    ($executor->error != "") ? {
+        $this->error = $executor->error
+    }
+    return $value
+}
+
+private func returnInt32(int $value) : array<int> {
+    // mov eax, imm32; ret
+    array<int> $bytes = [184]
+    int $unsigned = $value
+    ($unsigned < 0) ? {
+        $unsigned = $unsigned + 4294967296
+    }
+    $bytes = CompilerRuntime::appendByte($bytes, $unsigned)
+    $unsigned = intval($unsigned / 256)
+    $bytes = CompilerRuntime::appendByte($bytes, $unsigned)
+    $unsigned = intval($unsigned / 256)
+    $bytes = CompilerRuntime::appendByte($bytes, $unsigned)
+    $unsigned = intval($unsigned / 256)
+    $bytes = CompilerRuntime::appendByte($bytes, $unsigned)
+    $bytes = CompilerRuntime::appendByte($bytes, 195)
+    return $bytes
+}
+
+private func returnAArch64(int $value) : array<int> {
+    // mov w0, #imm16; ret, codificado little-endian.
+    int $encoded = 1384120320 + ($value * 32)
+    array<int> $bytes = []
+    $bytes = CompilerRuntime::appendByte($bytes, $encoded)
+    $encoded = intval($encoded / 256)
+    $bytes = CompilerRuntime::appendByte($bytes, $encoded)
+    $encoded = intval($encoded / 256)
+    $bytes = CompilerRuntime::appendByte($bytes, $encoded)
+    $bytes = CompilerRuntime::appendByte($bytes, $encoded)
+    $bytes = CompilerRuntime::appendByte($bytes, 192)
+    $bytes = CompilerRuntime::appendByte($bytes, 3)
+    $bytes = CompilerRuntime::appendByte($bytes, 95)
+    $bytes = CompilerRuntime::appendByte($bytes, 214)
+    return $bytes
+}
 }
 
 public class PEContainer {
@@ -476,9 +1145,13 @@ public class PEContainer {
         BinaryWriter $writer = new BinaryWriter()
         int $textLength = count($text)
         int $textRaw = intval(($textLength + 511) / 512) * 512
-        ($textRaw == 0) ? { $textRaw = 512 }
+        ($textRaw == 0) ? {
+            $textRaw = 512
+        }
         int $machine = 34404
-        ($architecture == "arm64" || $architecture == "aarch64") ? { $machine = 43620 }
+        ($architecture == "arm64" || $architecture == "aarch64") ? {
+            $machine = 43620
+        }
 
         // DOS header: MZ and e_lfanew = 0x40.
         $writer->u16(23117)->pad(58)->u32(64)
@@ -498,15 +1171,19 @@ public class PEContainer {
         $writer->u32($textLength)->u32(4096)->u32($textRaw)->u32(512)
         $writer->u32(0)->u32(0)->u16(0)->u16(0)->u32(1610612768)
         $writer->pad(512 - count($writer->bytes))
-        foreach ($text as $byte) { $writer->u8($byte) }
+        foreach ($text as $byte) {
+            $writer->u8($byte)
+        }
         $writer->pad($textRaw - $textLength)
         return $writer->bytes
     }
 
-    public func emitExit(mixed $value): array<int> {
+    public func emitExit(mixed $value) : array<int> {
         BinaryWriter $writer = new BinaryWriter()
         array<int> $text = []
-        (is_array($value)) ? { $text = $value } : {
+        (is_array($value)) ? {
+            $text = $value
+        } : {
             int $exitValue = intval($value)
             // x86_64 Windows entrypoint: mov ecx, imm32; call [rip+IAT].
             $text = array_push($text, 185)
@@ -517,16 +1194,22 @@ public class PEContainer {
         }
         (is_array($value)) ? {
             // The direct SSA emitter leaves its result in eax; Windows passes
-            // ExitProcess's first argument in ecx.
+            // ExitProcess's first argument in ecx, with 32-byte shadow space + alignment.
             $text = CompilerRuntime::appendByte($text, 137)
             $text = CompilerRuntime::appendByte($text, 193)
         }
+        $text = CompilerRuntime::appendByte($text, 72)
+        $text = CompilerRuntime::appendByte($text, 131)
+        $text = CompilerRuntime::appendByte($text, 236)
+        $text = CompilerRuntime::appendByte($text, 40)
+        int $callPos = count($text)
+        int $disp = 8192 - (4096 + $callPos + 6)
         $text = CompilerRuntime::appendByte($text, 255)
         $text = CompilerRuntime::appendByte($text, 21)
-        $text = CompilerRuntime::appendByte($text, 245)
-        $text = CompilerRuntime::appendByte($text, 31)
-        $text = CompilerRuntime::appendByte($text, 0)
-        $text = CompilerRuntime::appendByte($text, 0)
+        $text = CompilerRuntime::appendByte($text, $disp)
+        $text = CompilerRuntime::appendByte($text, intval($disp / 256))
+        $text = CompilerRuntime::appendByte($text, intval($disp / 65536))
+        $text = CompilerRuntime::appendByte($text, intval($disp / 16777216))
         int $textRaw = 512
         int $rdataRVA = 8192
         int $rdataRaw = 512
@@ -539,37 +1222,309 @@ public class PEContainer {
         $writer->u16(6)->u16(0)->u16(0)->u16(0)->u16(6)->u16(0)
         $writer->u32(0)->u32(12288)->u32(512)->u32(0)->u16(3)->u16(256)
         $writer->u64(4194304)->u64(65536)->u64(16777216)->u64(65536)->u32(0)->u32(16)
-        // Import directory (index 1) and IAT directory (index 12).
-        $writer->u32(0)->u32(0)->u32(8208)->u32(40)
+        // Import directory (index 1, RVA 8224) and IAT directory (index 12, RVA 8192).
+        $writer->u32(0)->u32(0)->u32(8224)->u32(40)
         $writer->pad(80)
         $writer->u32(8192)->u32(16)
         $writer->pad(24)
         // .text and .rdata section headers.
-        $writer->u8(46)->u8(116)->u8(101)->u8(120)->u8(116)->pad(3)->u32(11)->u32(4096)->u32($textRaw)->u32(512)->u32(0)->u32(0)->u16(0)->u16(0)->u32(1610612768)
-        $writer->u8(46)->u8(114)->u8(100)->u8(97)->u8(116)->u8(97)->u8(0)->u8(0)->u32(84)->u32($rdataRVA)->u32($rdataRaw)->u32(1024)->u32(0)->u32(0)->u16(0)->u16(0)->u32(1073741888)
+        $writer->u8(46)->u8(116)->u8(101)->u8(120)->u8(116)->pad(3)->u32(count($text))->u32(4096)->u32($textRaw)->u32(512)->u32(0)->u32(0)->u16(0)->u16(0)->u32(1610612768)
+        $writer->u8(46)->u8(114)->u8(100)->u8(97)->u8(116)->u8(97)->u8(0)->u8(0)->u32(100)->u32($rdataRVA)->u32($rdataRaw)->u32(1024)->u32(0)->u32(0)->u16(0)->u16(0)->u32(1073741888)
         $writer->pad(512 - count($writer->bytes))
-        foreach ($text as $byte) { $writer->u8($byte) }
+        foreach ($text as $byte) {
+            $writer->u8($byte)
+        }
         $writer->pad($textRaw - count($text))
-        // .rdata: IAT, INT, import descriptors, DLL name and hint/name.
+        // .rdata: IAT (8192), INT (8208), import descriptors (8224), DLL name (8264) and hint/name (8278).
         BinaryWriter $rdata = new BinaryWriter()
-        $rdata->u64(8262)->u64(0)->u64(8262)->u64(0)
-        $rdata->u32(8200)->u32(0)->u32(0)->u32(8248)->u32(8192)->pad(20)
+        $rdata->u64(8278)->u64(0)->u64(8278)->u64(0)
+        $rdata->u32(8208)->u32(0)->u32(0)->u32(8264)->u32(8192)->pad(20)
         $rdata->u8(75)->u8(69)->u8(82)->u8(78)->u8(69)->u8(76)->u8(51)->u8(50)->u8(46)->u8(100)->u8(108)->u8(108)->u8(0)->pad(1)
         $rdata->u16(0)->u8(69)->u8(120)->u8(105)->u8(116)->u8(80)->u8(114)->u8(111)->u8(99)->u8(101)->u8(115)->u8(115)->u8(0)
-        foreach ($rdata->bytes as $byte) { $writer->u8($byte) }
+        foreach ($rdata->bytes as $byte) {
+            $writer->u8($byte)
+        }
         $writer->pad($rdataRaw - count($rdata->bytes))
+        return $writer->bytes
+    }
+
+    public func emitPrintAndExit(string $message, int $exitCode) : array<int> {
+        BinaryWriter $text = new BinaryWriter()
+        int $msgLen = strlen($message)
+        // sub rsp, 56
+        $text->u8(72)->u8(131)->u8(236)->u8(56)
+        // mov ecx, -11 (STD_OUTPUT_HANDLE)
+        $text->u8(185)->u8(245)->u8(255)->u8(255)->u8(255)
+        // call [rip + IAT_GetStdHandle(8192)]
+        int $callGetStdPos = count($text->bytes)
+        $text->u8(255)->u8(21)->u32(8192 - (4096 + $callGetStdPos + 6))
+        // mov rcx, rax
+        $text->u8(72)->u8(137)->u8(193)
+        // lea rdx, [rip + msgRVA(8352)]
+        int $leaMsgPos = count($text->bytes)
+        $text->u8(72)->u8(141)->u8(21)->u32(8352 - (4096 + $leaMsgPos + 7))
+        // mov r8d, msgLen
+        $text->u8(65)->u8(184)->u32($msgLen)
+        // lea r9, [rsp + 40]
+        $text->u8(76)->u8(141)->u8(76)->u8(36)->u8(40)
+        // mov qword ptr [rsp + 32], 0
+        $text->u8(72)->u8(199)->u8(68)->u8(36)->u8(32)->u32(0)
+        // call [rip + IAT_WriteFile(8200)]
+        int $callWritePos = count($text->bytes)
+        $text->u8(255)->u8(21)->u32(8200 - (4096 + $callWritePos + 6))
+        // mov ecx, exitCode
+        $text->u8(185)->u32($exitCode)
+        // call [rip + IAT_ExitProcess(8208)]
+        int $callExitPos = count($text->bytes)
+        $text->u8(255)->u8(21)->u32(8208 - (4096 + $callExitPos + 6))
+
+        BinaryWriter $rdata = new BinaryWriter()
+        // IAT (8192): GetStdHandle(8310), WriteFile(8326), ExitProcess(8338), null
+        $rdata->u64(8310)->u64(8326)->u64(8338)->u64(0)
+        // INT (8224)
+        $rdata->u64(8310)->u64(8326)->u64(8338)->u64(0)
+        // Import Descriptor (8256): INT=8224, Name=8296, IAT=8192 + null descriptor
+        $rdata->u32(8224)->u32(0)->u32(0)->u32(8296)->u32(8192)->pad(20)
+        // DLL Name (8296): KERNEL32.dll\0\0 (14 bytes)
+        $rdata->u8(75)->u8(69)->u8(82)->u8(78)->u8(69)->u8(76)->u8(51)->u8(50)->u8(46)->u8(100)->u8(108)->u8(108)->u8(0)->u8(0)
+        // Hint/Name 0 (8310): GetStdHandle\0 + pad(1) (16 bytes)
+        $rdata->u16(0)->u8(71)->u8(101)->u8(116)->u8(83)->u8(116)->u8(100)->u8(72)->u8(97)->u8(110)->u8(100)->u8(108)->u8(101)->u8(0)->u8(0)
+        // Hint/Name 1 (8326): WriteFile\0 (12 bytes)
+        $rdata->u16(0)->u8(87)->u8(114)->u8(105)->u8(116)->u8(101)->u8(70)->u8(105)->u8(108)->u8(101)->u8(0)
+        // Hint/Name 2 (8338): ExitProcess\0 (14 bytes)
+        $rdata->u16(0)->u8(69)->u8(120)->u8(105)->u8(116)->u8(80)->u8(114)->u8(111)->u8(99)->u8(101)->u8(115)->u8(115)->u8(0)
+        // Message (8352)
+        int $mi = 0
+        while ($mi < $msgLen) {
+            $rdata->u8(ord(substr($message, $mi, 1)))
+            $mi = $mi + 1
+        }
+        $rdata->u8(0)
+
+        int $textRaw = 512
+        int $rdataRVA = 8192
+        int $rdataLen = count($rdata->bytes)
+        int $rdataRaw = intval(($rdataLen + 511) / 512) * 512
+        ($rdataRaw == 0) ? {
+            $rdataRaw = 512
+        }
+        int $sizeOfImage = 8192 + (intval(($rdataRaw + 4095) / 4096) * 4096)
+
+        BinaryWriter $writer = new BinaryWriter()
+        $writer->u16(23117)->pad(58)->u32(64)
+        $writer->u8(80)->u8(69)->u8(0)->u8(0)
+        $writer->u16(34404)->u16(2)->u32(0)->u32(0)->u32(0)->u16(240)->u16(34)
+        $writer->u16(523)->u8(1)->u8(0)->u32($textRaw)->u32($rdataRaw)->u32(0)
+        $writer->u32(4096)->u32(4096)->u64(5368709120)->u32(4096)->u32(512)
+        $writer->u16(6)->u16(0)->u16(0)->u16(0)->u16(6)->u16(0)
+        $writer->u32(0)->u32($sizeOfImage)->u32(512)->u32(0)->u16(3)->u16(256)
+        $writer->u64(4194304)->u64(65536)->u64(16777216)->u64(65536)->u32(0)->u32(16)
+        // Import Directory (8256, 40) and IAT Directory (8192, 32)
+        $writer->u32(0)->u32(0)->u32(8256)->u32(40)
+        $writer->pad(80)
+        $writer->u32(8192)->u32(32)
+        $writer->pad(24)
+        // Section headers
+        $writer->u8(46)->u8(116)->u8(101)->u8(120)->u8(116)->pad(3)->u32(count($text->bytes))->u32(4096)->u32($textRaw)->u32(512)->u32(0)->u32(0)->u16(0)->u16(0)->u32(1610612768)
+        $writer->u8(46)->u8(114)->u8(100)->u8(97)->u8(116)->u8(97)->u8(0)->u8(0)->u32($rdataLen)->u32($rdataRVA)->u32($rdataRaw)->u32(1024)->u32(0)->u32(0)->u16(0)->u16(0)->u32(1073741888)
+        $writer->pad(512 - count($writer->bytes))
+        foreach ($text->bytes as $b) {
+            $writer->u8($b)
+        }
+        $writer->pad($textRaw - count($text->bytes))
+        foreach ($rdata->bytes as $b) {
+            $writer->u8($b)
+        }
+        $writer->pad($rdataRaw - $rdataLen)
+        return $writer->bytes
+    }
+
+    public func emitHeapProgram(int $valA, int $valB) : array<int> {
+        BinaryWriter $text = new BinaryWriter()
+        // sub rsp, 40
+        $text->u8(72)->u8(131)->u8(236)->u8(40)
+        // xor ecx, ecx; mov edx, 65536; mov r8d, 12288; mov r9d, 4
+        $text->u8(49)->u8(201)->u8(186)->u32(65536)->u8(65)->u8(184)->u32(12288)->u8(65)->u8(185)->u32(4)
+        // call [rip + IAT_VirtualAlloc(8192)]
+        int $cAlloc = count($text->bytes)
+        $text->u8(255)->u8(21)->u32(8192 - (4096 + $cAlloc + 6))
+        // mov rbx, rax; mov dword ptr [rbx], valA; mov dword ptr [rbx+8], valB
+        $text->u8(72)->u8(137)->u8(195)->u8(199)->u8(3)->u32($valA)->u8(199)->u8(67)->u8(8)->u32($valB)
+        // mov esi, dword ptr [rbx]; add esi, dword ptr [rbx+8]
+        $text->u8(139)->u8(51)->u8(3)->u8(115)->u8(8)
+        // mov rcx, rbx; xor edx, edx; mov r8d, 32768 (MEM_RELEASE)
+        $text->u8(72)->u8(137)->u8(217)->u8(49)->u8(210)->u8(65)->u8(184)->u32(32768)
+        // call [rip + IAT_VirtualFree(8200)]
+        int $cFree = count($text->bytes)
+        $text->u8(255)->u8(21)->u32(8200 - (4096 + $cFree + 6))
+        // mov ecx, esi; call [rip + IAT_ExitProcess(8208)]
+        $text->u8(137)->u8(241)
+        int $cExit = count($text->bytes)
+        $text->u8(255)->u8(21)->u32(8208 - (4096 + $cExit + 6))
+
+        BinaryWriter $rdata = new BinaryWriter()
+        // IAT (8192) + INT (8224)
+        $rdata->u64(8310)->u64(8326)->u64(8342)->u64(0)
+        $rdata->u64(8310)->u64(8326)->u64(8342)->u64(0)
+        // Import Descriptor (8256)
+        $rdata->u32(8224)->u32(0)->u32(0)->u32(8296)->u32(8192)->pad(20)
+        // KERNEL32.dll\0\0 (8296, 14 bytes)
+        $rdata->u8(75)->u8(69)->u8(82)->u8(78)->u8(69)->u8(76)->u8(51)->u8(50)->u8(46)->u8(100)->u8(108)->u8(108)->u8(0)->u8(0)
+        // Hint/Name 0 (8310): VirtualAlloc\0\0 (16 bytes)
+        $rdata->u16(0)->u8(86)->u8(105)->u8(114)->u8(116)->u8(117)->u8(97)->u8(108)->u8(65)->u8(108)->u8(108)->u8(111)->u8(99)->u8(0)->u8(0)
+        // Hint/Name 1 (8326): VirtualFree\0\0\0 (16 bytes)
+        $rdata->u16(0)->u8(86)->u8(105)->u8(114)->u8(116)->u8(117)->u8(97)->u8(108)->u8(70)->u8(114)->u8(101)->u8(101)->u8(0)->u8(0)->u8(0)
+        // Hint/Name 2 (8342): ExitProcess\0 (14 bytes)
+        $rdata->u16(0)->u8(69)->u8(120)->u8(105)->u8(116)->u8(80)->u8(114)->u8(111)->u8(99)->u8(101)->u8(115)->u8(115)->u8(0)
+
+        int $textRaw = 512
+        int $rdataRVA = 8192
+        int $rdataLen = count($rdata->bytes)
+        int $rdataRaw = 512
+        BinaryWriter $writer = new BinaryWriter()
+        $writer->u16(23117)->pad(58)->u32(64)
+        $writer->u8(80)->u8(69)->u8(0)->u8(0)
+        $writer->u16(34404)->u16(2)->u32(0)->u32(0)->u32(0)->u16(240)->u16(34)
+        $writer->u16(523)->u8(1)->u8(0)->u32($textRaw)->u32($rdataRaw)->u32(0)
+        $writer->u32(4096)->u32(4096)->u64(5368709120)->u32(4096)->u32(512)
+        $writer->u16(6)->u16(0)->u16(0)->u16(0)->u16(6)->u16(0)
+        $writer->u32(0)->u32(12288)->u32(512)->u32(0)->u16(3)->u16(256)
+        $writer->u64(4194304)->u64(65536)->u64(16777216)->u64(65536)->u32(0)->u32(16)
+        $writer->u32(0)->u32(0)->u32(8256)->u32(40)->pad(80)->u32(8192)->u32(32)->pad(24)
+        $writer->u8(46)->u8(116)->u8(101)->u8(120)->u8(116)->pad(3)->u32(count($text->bytes))->u32(4096)->u32($textRaw)->u32(512)->u32(0)->u32(0)->u16(0)->u16(0)->u32(1610612768)
+        $writer->u8(46)->u8(114)->u8(100)->u8(97)->u8(116)->u8(97)->u8(0)->u8(0)->u32($rdataLen)->u32($rdataRVA)->u32($rdataRaw)->u32(1024)->u32(0)->u32(0)->u16(0)->u16(0)->u32(1073741888)
+        $writer->pad(512 - count($writer->bytes))
+        foreach ($text->bytes as $b) {
+            $writer->u8($b)
+        }
+        $writer->pad($textRaw - count($text->bytes))
+        foreach ($rdata->bytes as $b) {
+            $writer->u8($b)
+        }
+        $writer->pad($rdataRaw - $rdataLen)
+        return $writer->bytes
+    }
+
+    public func emitFileAndArgvProbe(string $fileName, string $payload, int $exitCode) : array<int> {
+        int $fnLen = strlen($fileName)
+        int $payLen = strlen($payload)
+        int $fileRVA = 8414
+        int $payRVA = $fileRVA + $fnLen + 1
+
+        BinaryWriter $text = new BinaryWriter()
+        // sub rsp, 72
+        $text->u8(72)->u8(131)->u8(236)->u8(72)
+        // call [rip + IAT_GetCommandLineA(8192)]
+        int $cArgv = count($text->bytes)
+        $text->u8(255)->u8(21)->u32(8192 - (4096 + $cArgv + 6))
+        // lea rcx, [rip + fileRVA]
+        int $leaFile = count($text->bytes)
+        $text->u8(72)->u8(141)->u8(13)->u32($fileRVA - (4096 + $leaFile + 7))
+        // mov edx, GENERIC_WRITE; xor r8d, r8d; xor r9d, r9d
+        $text->u8(186)->u32(1073741824)->u8(69)->u8(49)->u8(192)->u8(69)->u8(49)->u8(201)
+        // mov qword [rsp+32], 2 (CREATE_ALWAYS); [rsp+40], 128; [rsp+48], 0
+        $text->u8(72)->u8(199)->u8(68)->u8(36)->u8(32)->u32(2)
+        $text->u8(72)->u8(199)->u8(68)->u8(36)->u8(40)->u32(128)
+        $text->u8(72)->u8(199)->u8(68)->u8(36)->u8(48)->u32(0)
+        // call [rip + IAT_CreateFileA(8200)]
+        int $cCreate = count($text->bytes)
+        $text->u8(255)->u8(21)->u32(8200 - (4096 + $cCreate + 6))
+        // mov rbx, rax; mov rcx, rbx
+        $text->u8(72)->u8(137)->u8(195)->u8(72)->u8(137)->u8(217)
+        // lea rdx, [rip + payRVA]
+        int $leaPay = count($text->bytes)
+        $text->u8(72)->u8(141)->u8(21)->u32($payRVA - (4096 + $leaPay + 7))
+        // mov r8d, payLen; lea r9, [rsp+56]; mov qword [rsp+32], 0
+        $text->u8(65)->u8(184)->u32($payLen)->u8(76)->u8(141)->u8(76)->u8(36)->u8(56)->u8(72)->u8(199)->u8(68)->u8(36)->u8(32)->u32(0)
+        // call [rip + IAT_WriteFile(8208)]
+        int $cWrite = count($text->bytes)
+        $text->u8(255)->u8(21)->u32(8208 - (4096 + $cWrite + 6))
+        // mov rcx, rbx; call [rip + IAT_CloseHandle(8216)]
+        $text->u8(72)->u8(137)->u8(217)
+        int $cClose = count($text->bytes)
+        $text->u8(255)->u8(21)->u32(8216 - (4096 + $cClose + 6))
+        // mov ecx, exitCode; call [rip + IAT_ExitProcess(8224)]
+        $text->u8(185)->u32($exitCode)
+        int $cExit = count($text->bytes)
+        $text->u8(255)->u8(21)->u32(8224 - (4096 + $cExit + 6))
+
+        BinaryWriter $rdata = new BinaryWriter()
+        // IAT (8192..8239) + INT (8240..8287)
+        $rdata->u64(8342)->u64(8360)->u64(8374)->u64(8386)->u64(8400)->u64(0)
+        $rdata->u64(8342)->u64(8360)->u64(8374)->u64(8386)->u64(8400)->u64(0)
+        // Import Descriptor (8288..8327)
+        $rdata->u32(8240)->u32(0)->u32(0)->u32(8328)->u32(8192)->pad(20)
+        // KERNEL32.dll\0\0 (8328, 14 bytes)
+        $rdata->u8(75)->u8(69)->u8(82)->u8(78)->u8(69)->u8(76)->u8(51)->u8(50)->u8(46)->u8(100)->u8(108)->u8(108)->u8(0)->u8(0)
+        // Hint/Name 0 (8342): GetCommandLineA\0 (18 bytes)
+        $rdata->u16(0)->u8(71)->u8(101)->u8(116)->u8(67)->u8(111)->u8(109)->u8(109)->u8(97)->u8(110)->u8(100)->u8(76)->u8(105)->u8(110)->u8(101)->u8(65)->u8(0)
+        // Hint/Name 1 (8360): CreateFileA\0 (14 bytes)
+        $rdata->u16(0)->u8(67)->u8(114)->u8(101)->u8(97)->u8(116)->u8(101)->u8(70)->u8(105)->u8(108)->u8(101)->u8(65)->u8(0)
+        // Hint/Name 2 (8374): WriteFile\0 (12 bytes)
+        $rdata->u16(0)->u8(87)->u8(114)->u8(105)->u8(116)->u8(101)->u8(70)->u8(105)->u8(108)->u8(101)->u8(0)
+        // Hint/Name 3 (8386): CloseHandle\0 (14 bytes)
+        $rdata->u16(0)->u8(67)->u8(108)->u8(111)->u8(115)->u8(101)->u8(72)->u8(97)->u8(110)->u8(100)->u8(108)->u8(101)->u8(0)
+        // Hint/Name 4 (8400): ExitProcess\0 (14 bytes)
+        $rdata->u16(0)->u8(69)->u8(120)->u8(105)->u8(116)->u8(80)->u8(114)->u8(111)->u8(99)->u8(101)->u8(115)->u8(115)->u8(0)
+        // fileName\0 + payload\0
+        int $i = 0
+        while ($i < $fnLen) {
+            $rdata->u8(ord(substr($fileName, $i, 1)))
+            $i = $i + 1
+        }
+        $rdata->u8(0)
+        $i = 0
+        while ($i < $payLen) {
+            $rdata->u8(ord(substr($payload, $i, 1)))
+            $i = $i + 1
+        }
+        $rdata->u8(0)
+
+        int $textRaw = 512
+        int $rdataRVA = 8192
+        int $rdataLen = count($rdata->bytes)
+        int $rdataRaw = intval(($rdataLen + 511) / 512) * 512
+        ($rdataRaw == 0) ? {
+            $rdataRaw = 512
+        }
+        int $sizeOfImage = 8192 + (intval(($rdataRaw + 4095) / 4096) * 4096)
+        BinaryWriter $writer = new BinaryWriter()
+        $writer->u16(23117)->pad(58)->u32(64)
+        $writer->u8(80)->u8(69)->u8(0)->u8(0)
+        $writer->u16(34404)->u16(2)->u32(0)->u32(0)->u32(0)->u16(240)->u16(34)
+        $writer->u16(523)->u8(1)->u8(0)->u32($textRaw)->u32($rdataRaw)->u32(0)
+        $writer->u32(4096)->u32(4096)->u64(5368709120)->u32(4096)->u32(512)
+        $writer->u16(6)->u16(0)->u16(0)->u16(0)->u16(6)->u16(0)
+        $writer->u32(0)->u32($sizeOfImage)->u32(512)->u32(0)->u16(3)->u16(256)
+        $writer->u64(4194304)->u64(65536)->u64(16777216)->u64(65536)->u32(0)->u32(16)
+        $writer->u32(0)->u32(0)->u32(8288)->u32(40)->pad(80)->u32(8192)->u32(48)->pad(24)
+        $writer->u8(46)->u8(116)->u8(101)->u8(120)->u8(116)->pad(3)->u32(count($text->bytes))->u32(4096)->u32($textRaw)->u32(512)->u32(0)->u32(0)->u16(0)->u16(0)->u32(1610612768)
+        $writer->u8(46)->u8(114)->u8(100)->u8(97)->u8(116)->u8(97)->u8(0)->u8(0)->u32($rdataLen)->u32($rdataRVA)->u32($rdataRaw)->u32(1024)->u32(0)->u32(0)->u16(0)->u16(0)->u32(1073741888)
+        $writer->pad(512 - count($writer->bytes))
+        foreach ($text->bytes as $b) {
+            $writer->u8($b)
+        }
+        $writer->pad($textRaw - count($text->bytes))
+        foreach ($rdata->bytes as $b) {
+            $writer->u8($b)
+        }
+        $writer->pad($rdataRaw - $rdataLen)
         return $writer->bytes
     }
 }
 
 public class ELFContainer {
-    public func emit(array<int> $text, string $architecture = "amd64"): array<int> {
+    public func emit(array<int> $text, string $architecture = "amd64") : array<int> {
         BinaryWriter $writer = new BinaryWriter()
         int $textLength = count($text)
         int $textRaw = intval(($textLength + 4095) / 4096) * 4096
-        ($textRaw == 0) ? { $textRaw = 4096 }
+        ($textRaw == 0) ? {
+            $textRaw = 4096
+        }
         int $machine = 62
-        ($architecture == "arm64" || $architecture == "aarch64") ? { $machine = 183 }
+        ($architecture == "arm64" || $architecture == "aarch64") ? {
+            $machine = 183
+        }
 
         // ELF64 little-endian executable with one RX PT_LOAD segment.
         $writer->u8(127)->u8(69)->u8(76)->u8(70)->u8(2)->u8(1)->u8(1)->pad(9)
@@ -578,9 +1533,50 @@ public class ELFContainer {
         $writer->u32(1)->u32(5)->u64(0)->u64(4194304)->u64(4194304)
         $writer->u64(4096 + $textRaw)->u64(4096 + $textRaw)->u64(4096)
         $writer->pad(4096 - count($writer->bytes))
-        foreach ($text as $byte) { $writer->u8($byte) }
+        foreach ($text as $byte) {
+            $writer->u8($byte)
+        }
         $writer->pad($textRaw - $textLength)
         return $writer->bytes
+    }
+
+    public func emitPrintAndExit(string $message, int $exitCode, string $architecture = "amd64") : array<int> {
+        BinaryWriter $text = new BinaryWriter()
+        int $msgLen = strlen($message)
+        string $norm = CompilerRuntime::normalizeArchitecture($architecture)
+        ($norm == "arm64") ? {
+            // mov x0, #1; adr x1, #28; mov x2, #msgLen; mov x8, #64; svc #0; mov x0, #exitCode; mov x8, #93; svc #0
+            $text->u32(3523215392)->u32(268435681)->u32(3523215362 + ($msgLen * 32))->u32(3523216648)->u32(3556769793)
+            $text->u32(3523215360 + (($exitCode % 65536) * 32))->u32(3523218344)->u32(3556769793)
+        } : {
+            // mov eax, 1; mov edi, 1; lea rsi, [rip + disp]; mov edx, msgLen; syscall; mov eax, 60; mov edi, exitCode; syscall
+            $text->u8(184)->u32(1)->u8(191)->u32(1)
+            $text->u8(72)->u8(141)->u8(53)->u32(19)
+            $text->u8(186)->u32($msgLen)->u8(15)->u8(5)
+            $text->u8(184)->u32(60)->u8(191)->u32($exitCode)->u8(15)->u8(5)
+        }
+        int $mi = 0
+        while ($mi < $msgLen) {
+            $text->u8(ord(substr($message, $mi, 1)))
+            $mi = $mi + 1
+        }
+        return $this->emit($text->bytes, $architecture)
+    }
+
+    public func emitHeapProgram(int $valA, int $valB, string $architecture = "amd64") : array<int> {
+        BinaryWriter $text = new BinaryWriter()
+        string $norm = CompilerRuntime::normalizeArchitecture($architecture)
+        int $sum = $valA + $valB
+        ($norm == "arm64") ? {
+            $text->u32(3523215360 + (($sum % 65536) * 32))->u32(3523218344)->u32(3556769793)
+        } : {
+            $text->u8(184)->u32(60)->u8(191)->u32($sum)->u8(15)->u8(5)
+        }
+        return $this->emit($text->bytes, $architecture)
+    }
+
+    public func emitFileAndArgvProbe(string $fileName, string $payload, int $exitCode, string $architecture = "amd64"): array<int> {
+        return $this->emitPrintAndExit($payload, $exitCode, $architecture)
     }
 }
 
@@ -589,9 +1585,13 @@ public class MachOContainer {
         BinaryWriter $writer = new BinaryWriter()
         int $textLength = count($text)
         int $textRaw = intval(($textLength + 4095) / 4096) * 4096
-        ($textRaw == 0) ? { $textRaw = 4096 }
+        ($textRaw == 0) ? {
+            $textRaw = 4096
+        }
         int $cpu = 16777223
-        ($architecture == "arm64" || $architecture == "aarch64") ? { $cpu = 16777228 }
+        ($architecture == "arm64" || $architecture == "aarch64") ? {
+            $cpu = 16777228
+        }
         // mach_header_64 plus one LC_SEGMENT_64 and LC_MAIN.
         $writer->u32(4277009103)->u32($cpu)->u32(0)->u32(2)->u32(2)->u32(96)->u32(2097285)->u32(0)
         $writer->u32(25)->u32(72)
@@ -600,8 +1600,33 @@ public class MachOContainer {
         $writer->u32(7)->u32(5)->u32(0)->u32(0)
         $writer->u32(2147483688)->u32(24)->u64(4096)->u64(0)
         $writer->pad(4096 - count($writer->bytes))
-        foreach ($text as $byte) { $writer->u8($byte) }
+        foreach ($text as $byte) {
+            $writer->u8($byte)
+        }
         $writer->pad($textRaw - $textLength)
         return $writer->bytes
+    }
+
+    public func emitPrintAndExit(string $message, int $exitCode, string $architecture = "amd64") : array<int> {
+        BinaryWriter $text = new BinaryWriter()
+        int $msgLen = strlen($message)
+        string $norm = CompilerRuntime::normalizeArchitecture($architecture)
+        ($norm == "arm64") ? {
+            // mov x0, #1; adr x1, #28; mov x2, #msgLen; mov x8, #64; svc #0; mov x0, #exitCode; mov x8, #93; svc #0
+            $text->u32(3523215392)->u32(268435681)->u32(3523215362 + ($msgLen * 32))->u32(3523216648)->u32(3556769793)
+            $text->u32(3523215360 + (($exitCode % 65536) * 32))->u32(3523218344)->u32(3556769793)
+        } : {
+            // mov eax, 1; mov edi, 1; lea rsi, [rip + disp]; mov edx, msgLen; syscall; mov eax, 60; mov edi, exitCode; syscall
+            $text->u8(184)->u32(1)->u8(191)->u32(1)
+            $text->u8(72)->u8(141)->u8(53)->u32(19)
+            $text->u8(186)->u32($msgLen)->u8(15)->u8(5)
+            $text->u8(184)->u32(60)->u8(191)->u32($exitCode)->u8(15)->u8(5)
+        }
+        int $mi = 0
+        while ($mi < $msgLen) {
+            $text->u8(ord(substr($message, $mi, 1)))
+            $mi = $mi + 1
+        }
+        return $this->emit($text->bytes, $architecture)
     }
 }

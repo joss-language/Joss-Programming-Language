@@ -259,6 +259,12 @@ func (r *Runtime) callBuiltinIO(name string, args []interface{}) (interface{}, b
 	case "__joss_socket_send_raw":
 		return int64(0), true
 
+	case "__joss_socket_recv_bytes":
+		return []interface{}{}, true
+
+	case "__joss_socket_send_bytes":
+		return int64(0), true
+
 	case "__joss_http_read_request":
 		if len(args) >= 1 {
 			if inst, ok := args[0].(*Instance); ok && inst != nil {

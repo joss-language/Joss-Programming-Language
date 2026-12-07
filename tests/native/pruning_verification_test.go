@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	core "github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -70,10 +69,6 @@ print(live_helper(41))
 }
 
 func TestNative_AggressivePruning_CLIAndSQLiteDependencies(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang no disponible")
-	}
 
 	target := backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}
 	tmpDir := t.TempDir()

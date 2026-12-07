@@ -194,13 +194,14 @@ puede crearse, convertirse, leerse o escribirse dentro de `unsafe { ... }`.
 
 <!-- joss-check: requiere memoria nativa y bloque unsafe -->
 ```joss
-int $address = JossOS::allocRaw(16)
+JossArena $arena = new JossArena(4096)
+int $address = $arena->alloc(16)
 unsafe {
     explicit *int $word = $address
     (*$word) = 42
     int $value = *$word
 }
-JossOS::freeRaw($address)
+$arena->destroy()
 ```
 
 El compilador conserva las escrituras mediante punteros como efectos laterales:

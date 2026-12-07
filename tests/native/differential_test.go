@@ -1487,3 +1487,171 @@ func TestDifferential_NativeCaseConversion(t *testing.T) {
 		printCase("MiXeD 42");
 	`)
 }
+
+func TestNativeMixedMapArithmeticAndComparison(t *testing.T) {
+	assertDifferential(t, "mixed_map_arithmetic_and_comparison", `
+		map<string, mixed> $m = {"page": 1, "total_pages": 1, "next": 2}
+		echo ($m["page"] > 1)
+		echo ($m["page"] < $m["total_pages"])
+		echo ($m["page"] - 1)
+		echo ($m["page"] + 1)
+		echo ($m["next"] > 1)
+	`)
+}
+
+func TestNativeAsyncAwaitBoxedMapAndCount(t *testing.T) {
+	assertDifferential(t, "async_await_boxed_map_and_count", `
+		var $m = {"a": 42}
+		var $f = async { return $m }
+		var $r = await($f)
+		print(is_map($r))
+		print(count($r))
+		print(isset($r["a"]))
+		print($r["a"])
+	`)
+}
+
+func TestSelfHostVersionAndManifest(t *testing.T) {
+	source := `
+		print(JossVersion::fullVersion())
+		map $m = BuildManifest::generate(
+			"main.joss",
+			"release",
+			"windows",
+			"amd64",
+			"server",
+			"build/app.exe",
+			["main.joss", "routes.joss"],
+			["unused.joss"],
+			4096
+		)
+		print($m["compiler_version"])
+		print($m["reachability"]["scanned_files"])
+		print($m["reachability"]["included_files"])
+		print($m["reachability"]["pruned_files"])
+		string $json = BuildManifest::toJSON($m)
+		print(str_contains($json, "main.joss"))
+	`
+	stdUnits := std.GetStdlibUnits()
+	interpOut, ok, errInfo := runInterpreterWithUnits(t, source, stdUnits)
+	if !ok {
+		t.Fatalf("interpreter failed: %s", errInfo)
+	}
+	nativeOut, nativeExit, err := compileAndRunNativeWithUnits(t, source, "selfhost_version_and_manifest", stdUnits)
+	if err != nil || nativeExit != 0 {
+		t.Fatalf("native failed (exit=%d, err=%v): %s", nativeExit, err, nativeOut)
+	}
+	normInterp := strings.ReplaceAll(strings.TrimSpace(interpOut), "\r\n", "\n")
+	normNative := strings.ReplaceAll(strings.TrimSpace(nativeOut), "\r\n", "\n")
+	if normInterp != normNative {
+		t.Fatalf("differential mismatch:\ninterp:\n%s\nnative:\n%s", normInterp, normNative)
+	}
+}
+
+func TestSelfHostViewVFSAndTester(t *testing.T) {
+	source := `
+		string $tpl = "<h1>{{ $title }}</h1>@if($show)<p>{!! $raw !!}</p>@endif<footer>@yield(\"foot\")</footer>"
+		string $rendered = JossViewTemplate::render($tpl, {
+			"title": "<Joss>",
+			"show": true,
+			"raw": "<b>ok</b>",
+			"__section_foot": "v1"
+		})
+		print(str_contains($rendered, "&lt;Joss&gt;"))
+		print(str_contains($rendered, "<b>ok</b>"))
+		print(str_contains($rendered, "<footer>v1</footer>"))
+		array $dirs = JossViewTemplate::extractDirectives($tpl)
+		print(count($dirs))
+
+		JossVFS $vfs = new JossVFS()
+		$vfs->put("css/app.css", "body{}")
+		print($vfs->has("css/app.css"))
+		print($vfs->get("css/app.css"))
+		print($vfs->count())
+		print($vfs->delete("css/app.css"))
+		print($vfs->count())
+
+		map $res = JossTestRunner::runSuite("core", [
+			{"name": "t1", "ok": true},
+			{"name": "t2", "ok": true},
+			{"name": "skip_me", "ok": false}
+		], "t")
+		print($res["total"])
+		print($res["passed"])
+		print($res["status"])
+	`
+	stdUnits := std.GetStdlibUnits()
+	interpOut, ok, errInfo := runInterpreterWithUnits(t, source, stdUnits)
+	if !ok {
+		t.Fatalf("interpreter failed: %s", errInfo)
+	}
+	nativeOut, nativeExit, err := compileAndRunNativeWithUnits(t, source, "selfhost_view_vfs_tester", stdUnits)
+	if err != nil || nativeExit != 0 {
+		t.Fatalf("native failed (exit=%d, err=%v): %s", nativeExit, err, nativeOut)
+	}
+	normInterp := strings.ReplaceAll(strings.TrimSpace(interpOut), "\r\n", "\n")
+	normNative := strings.ReplaceAll(strings.TrimSpace(nativeOut), "\r\n", "\n")
+	if normInterp != normNative {
+		t.Fatalf("differential mismatch:\ninterp:\n%s\nnative:\n%s", normInterp, normNative)
+	}
+}
+
+func TestSelfHostCatalogAndStage2CLI(t *testing.T) {
+	source := `
+		map $cat = JossCatalog::summary()
+		print($cat["backend"])
+		print($cat["primitive_count"])
+		Stage2CLI $cli = new Stage2CLI()
+		print(str_contains($cli->dispatch("full-version", ""), "3.6.8.6"))
+		print(str_contains($cli->dispatch("catalog", ""), "native"))
+		print(str_contains($cli->dispatch("test", "print(1)"), "PASS"))
+		print(str_contains($cli->dispatch("view-directives", "@if($a)@endif"), "@if"))
+	`
+	stdUnits := std.GetStdlibUnits()
+	interpOut, ok, errInfo := runInterpreterWithUnits(t, source, stdUnits)
+	if !ok {
+		t.Fatalf("interpreter failed: %s", errInfo)
+	}
+	nativeOut, nativeExit, err := compileAndRunNativeWithUnits(t, source, "selfhost_catalog_cli", stdUnits)
+	if err != nil || nativeExit != 0 {
+		t.Fatalf("native failed (exit=%d, err=%v): %s", nativeExit, err, nativeOut)
+	}
+	normInterp := strings.ReplaceAll(strings.TrimSpace(interpOut), "\r\n", "\n")
+	normNative := strings.ReplaceAll(strings.TrimSpace(nativeOut), "\r\n", "\n")
+	if normInterp != normNative {
+		t.Fatalf("differential mismatch:\ninterp:\n%s\nnative:\n%s", normInterp, normNative)
+	}
+}
+
+func TestSelfHostFormatterLinterFixer(t *testing.T) {
+	source := `
+		string $sample = "public func demo() {\nlet $x = nil\nprint(\"let nil\")\n}\n"
+		string $formatted = JossFormatter::format($sample)
+		print(str_contains($formatted, "    let $x = nil"))
+		array $diags = JossLinter::lint("demo.joss", $sample)
+		print(count($diags))
+		map $fixed = JossFixer::fix($sample)
+		print($fixed["changes"])
+		string $fixedSrc = strval($fixed["source"])
+		print(str_contains($fixedSrc, "    var $x = null"))
+		print(str_contains($fixedSrc, "\"let nil\""))
+		Stage2CLI $cli = new Stage2CLI()
+		print(str_contains($cli->dispatch("format", $sample), "    let $x = nil"))
+		print(str_contains($cli->dispatch("lint", $sample), "JOSS-LINT-001"))
+		print(str_contains($cli->dispatch("fix", $sample), "var $x = null"))
+	`
+	stdUnits := std.GetStdlibUnits()
+	interpOut, ok, errInfo := runInterpreterWithUnits(t, source, stdUnits)
+	if !ok {
+		t.Fatalf("interpreter failed: %s", errInfo)
+	}
+	nativeOut, nativeExit, err := compileAndRunNativeWithUnits(t, source, "selfhost_formatter_linter_fixer", stdUnits)
+	if err != nil || nativeExit != 0 {
+		t.Fatalf("native failed (exit=%d, err=%v): %s", nativeExit, err, nativeOut)
+	}
+	normInterp := strings.ReplaceAll(strings.TrimSpace(interpOut), "\r\n", "\n")
+	normNative := strings.ReplaceAll(strings.TrimSpace(nativeOut), "\r\n", "\n")
+	if normInterp != normNative {
+		t.Fatalf("differential mismatch:\ninterp:\n%s\nnative:\n%s", normInterp, normNative)
+	}
+}

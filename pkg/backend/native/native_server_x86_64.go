@@ -1,5 +1,27 @@
 package native
 
+func (b *MachineCodeBuilder) emitUnboxRCXIfBoxed(skipLabel string) {
+	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x01, 0x00) // cmp rcx, 0x10000
+	b.emitJlLabel(skipLabel)
+	b.emitBytes(0x4C, 0x8B, 0x11)                         // mov r10, [rcx]
+	b.emitBytes(0x49, 0xC1, 0xEA, 0x20)                   // shr r10, 32
+	b.emitBytes(0x41, 0x81, 0xFA, 0xB4, 0xA3, 0x92, 0x81) // cmp r10d, 0x8192A3B4
+	b.emitJneLabel(skipLabel)
+	b.emitBytes(0x48, 0x8B, 0x49, 0x08) // mov rcx, [rcx + 8]
+	b.defineLabel(skipLabel)
+}
+
+func (b *MachineCodeBuilder) emitUnboxRDXIfBoxed(skipLabel string) {
+	b.emitBytes(0x48, 0x81, 0xFA, 0x00, 0x00, 0x01, 0x00) // cmp rdx, 0x10000
+	b.emitJlLabel(skipLabel)
+	b.emitBytes(0x4C, 0x8B, 0x12)                         // mov r10, [rdx]
+	b.emitBytes(0x49, 0xC1, 0xEA, 0x20)                   // shr r10, 32
+	b.emitBytes(0x41, 0x81, 0xFA, 0xB4, 0xA3, 0x92, 0x81) // cmp r10d, 0x8192A3B4
+	b.emitJneLabel(skipLabel)
+	b.emitBytes(0x48, 0x8B, 0x52, 0x08) // mov rdx, [rdx + 8]
+	b.defineLabel(skipLabel)
+}
+
 // emitSocketSyscall selects the native x86_64 syscall namespace. Darwin uses
 // the BSD syscall number with the 0x2000000 class prefix; Linux uses the raw
 // syscall number.
@@ -355,6 +377,7 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 	b.emitBytes(0x55, 0x48, 0x89, 0xE5)                   // push rbp; mov rbp, rsp
 	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56) // push rbx, r12..r14
 	b.emitBytes(0x48, 0x83, 0xEC, 0x30)                   // sub rsp, 48
+	b.emitUnboxRCXIfBoxed(".sock_recv_unbox_done")
 
 	if b.target.OS == "windows" {
 		b.emitBytes(0x48, 0x85, 0xC9)
@@ -397,6 +420,7 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 		b.emitBytes(0xFF, 0xD0) // call recv
 		b.defineLabel(".sock_win_recv_done")
 
+		b.emitBytes(0x48, 0x63, 0xC0) // movsxd rax, eax (sign-extend WinSock int return so SOCKET_ERROR=-1 is negative)
 		b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
 		b.emitJleLabel(".sock_recv_nullterm_zero")
 		// bufPtr[rax] = 0
@@ -482,6 +506,7 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 	b.emitBytes(0x55, 0x48, 0x89, 0xE5)                   // push rbp; mov rbp, rsp
 	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56) // push rbx, r12..r14
 	b.emitBytes(0x48, 0x83, 0xEC, 0x30)                   // sub rsp, 48
+	b.emitUnboxRCXIfBoxed(".sock_send_unbox_done")
 
 	if b.target.OS == "windows" {
 		b.emitBytes(0x48, 0x85, 0xC9)
@@ -766,6 +791,7 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 	b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
 	b.emitBytes(0x53)                   // push rbx
 	b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40 (Win64 shadow + 16-byte align)
+	b.emitUnboxRCXIfBoxed(".sock_close_unbox_done")
 
 	if b.target.OS == "windows" {
 		b.emitBytes(0x48, 0x85, 0xC9)
@@ -823,6 +849,163 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 		b.defineLabel(".sock_posix_close_done")
 		b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x5B, 0x5D, 0xC3)
 	}
+
+	// 9. fn___joss_socket_recv_bytes(sockObj, maxBytes) -> rax = array<int>
+	b.defineLabel("fn___joss_socket_recv_bytes")
+	b.emitBytes(0x55, 0x48, 0x89, 0xE5)                               // push rbp; mov rbp, rsp
+	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57) // push rbx, r12..r15
+	b.emitBytes(0x48, 0x83, 0xEC, 0x28)                               // sub rsp, 40 (16-byte aligned)
+	b.emitUnboxRCXIfBoxed(".sock_rb_unbox_done")
+	b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
+	b.emitJeLabel(".sock_rb_empty")
+	b.emitBytes(0x48, 0x83, 0x79, 0x08, 0x00) // cmp qword ptr [rcx + 8], 0
+	b.emitJeLabel(".sock_rb_empty")
+	b.emitBytes(0x49, 0x89, 0xCE) // mov r14, rcx (sockObj)
+	b.emitBytes(0x48, 0x85, 0xD2) // test rdx, rdx
+	b.emitJgLabel(".sock_rb_have_max")
+	b.emitBytes(0xBA, 0x00, 0x10, 0x00, 0x00) // mov edx, 4096
+	b.defineLabel(".sock_rb_have_max")
+	b.emitBytes(0x49, 0x89, 0xD4) // mov r12, rdx (maxBytes)
+	b.emitBytes(0x4C, 0x89, 0xE1) // mov rcx, r12
+	b.emitCallLabel("__joss_os_alloc")
+	b.emitBytes(0x48, 0x89, 0xC3)     // mov rbx, rax (buf)
+	b.emitBytes(0x49, 0x8B, 0x46, 24) // mov rax, [r14 + 24] (tlsSsl)
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJeLabel(".sock_rb_plain")
+	if b.target.OS == "windows" {
+		b.emitBytes(0x48, 0x89, 0xC1)     // mov rcx, rax
+		b.emitBytes(0x48, 0x89, 0xDA)     // mov rdx, rbx
+		b.emitBytes(0x45, 0x89, 0xE0)     // mov r8d, r12d
+		b.emitBytes(0x49, 0x8B, 0x46, 32) // SSL_read
+		b.emitBytes(0xFF, 0xD0)
+		b.emitBytes(0x48, 0x63, 0xC0) // movsxd rax, eax
+		b.emitJmpLabel(".sock_rb_checked")
+		b.defineLabel(".sock_rb_plain")
+		b.emitBytes(0x49, 0x8B, 0x4E, 0x08) // mov rcx, [r14 + 8]
+		b.emitBytes(0x48, 0x89, 0xDA)       // mov rdx, rbx
+		b.emitBytes(0x45, 0x89, 0xE0)       // mov r8d, r12d
+		b.emitBytes(0x45, 0x31, 0xC9)       // xor r9d, r9d
+		b.emitMovRAXData(dataOffRecv)
+		b.emitBytes(0xFF, 0xD0)
+		b.emitBytes(0x48, 0x63, 0xC0) // movsxd rax, eax
+	} else {
+		b.emitBytes(0x48, 0x89, 0xC7)     // mov rdi, rax
+		b.emitBytes(0x48, 0x89, 0xDE)     // mov rsi, rbx
+		b.emitBytes(0x44, 0x89, 0xE2)     // mov edx, r12d
+		b.emitBytes(0x49, 0x8B, 0x46, 32) // SSL_read
+		b.emitBytes(0xFF, 0xD0)
+		b.emitBytes(0x48, 0x63, 0xC0) // movsxd rax, eax
+		b.emitJmpLabel(".sock_rb_checked")
+		b.defineLabel(".sock_rb_plain")
+		b.emitBytes(0x49, 0x8B, 0x7E, 0x08) // mov rdi, [r14 + 8]
+		b.emitBytes(0x48, 0x89, 0xDE)       // mov rsi, rbx
+		b.emitBytes(0x4C, 0x89, 0xE2)       // mov rdx, r12
+		b.emitSocketSyscall(0, 3)
+		b.emitBytes(0x0F, 0x05)
+		if b.target.OS == "darwin" {
+			b.emitJbLabel(".sock_rb_empty")
+		}
+	}
+	b.defineLabel(".sock_rb_checked")
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJleLabel(".sock_rb_empty")
+	b.emitBytes(0x49, 0x89, 0xC5) // mov r13, rax (bytesRead)
+	b.emitBytes(0x4C, 0x89, 0xE9) // mov rcx, r13
+	b.emitCallLabel("joss_arr_new")
+	b.emitBytes(0x49, 0x89, 0xC7) // mov r15, rax (arr)
+	b.emitBytes(0x45, 0x31, 0xE4) // xor r12d, r12d (i = 0)
+	b.defineLabel(".sock_rb_loop")
+	b.emitBytes(0x4D, 0x39, 0xEC) // cmp r12, r13
+	b.emitJgeLabel(".sock_rb_done")
+	b.emitBytes(0x42, 0x0F, 0xB6, 0x14, 0x23) // movzx edx, byte ptr [rbx + r12]
+	b.emitBytes(0x4C, 0x89, 0xF9)             // mov rcx, r15
+	b.emitCallLabel("joss_arr_push_i64")
+	b.emitBytes(0x49, 0xFF, 0xC4) // inc r12
+	b.emitJmpLabel(".sock_rb_loop")
+	b.defineLabel(".sock_rb_done")
+	b.emitBytes(0x4C, 0x89, 0xF8) // mov rax, r15
+	b.emitJmpLabel(".sock_rb_ret")
+	b.defineLabel(".sock_rb_empty")
+	b.emitBytes(0xB9, 0x10, 0x00, 0x00, 0x00) // mov ecx, 16
+	b.emitCallLabel("joss_arr_new")
+	b.defineLabel(".sock_rb_ret")
+	b.emitBytes(0x48, 0x83, 0xC4, 0x28)
+	b.emitBytes(0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3)
+
+	// 10. fn___joss_socket_send_bytes(sockObj, byteArr) -> rax = bytesSent
+	b.defineLabel("fn___joss_socket_send_bytes")
+	b.emitBytes(0x55, 0x48, 0x89, 0xE5)                               // push rbp; mov rbp, rsp
+	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57) // push rbx, r12..r15
+	b.emitBytes(0x48, 0x83, 0xEC, 0x28)                               // sub rsp, 40
+	b.emitUnboxRCXIfBoxed(".sock_sb_unbox_rcx_done")
+	b.emitUnboxRDXIfBoxed(".sock_sb_unbox_rdx_done")
+	b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
+	b.emitJeLabel(".sock_sb_zero")
+	b.emitBytes(0x48, 0x83, 0x79, 0x08, 0x00) // cmp qword ptr [rcx + 8], 0
+	b.emitJeLabel(".sock_sb_zero")
+	b.emitBytes(0x48, 0x85, 0xD2) // test rdx, rdx
+	b.emitJeLabel(".sock_sb_zero")
+	b.emitBytes(0x4C, 0x8B, 0x22) // mov r12, [rdx + 0] (len)
+	b.emitBytes(0x4D, 0x85, 0xE4) // test r12, r12
+	b.emitJleLabel(".sock_sb_zero")
+	b.emitBytes(0x49, 0x89, 0xCE)       // mov r14, rcx (sockObj)
+	b.emitBytes(0x4C, 0x8B, 0x7A, 0x10) // mov r15, [rdx + 16] (dataPtr)
+	b.emitBytes(0x4C, 0x89, 0xE1)       // mov rcx, r12
+	b.emitCallLabel("__joss_os_alloc")
+	b.emitBytes(0x48, 0x89, 0xC3) // mov rbx, rax (buf)
+	b.emitBytes(0x45, 0x31, 0xED) // xor r13d, r13d (i = 0)
+	b.defineLabel(".sock_sb_loop")
+	b.emitBytes(0x4D, 0x39, 0xE5) // cmp r13, r12
+	b.emitJgeLabel(".sock_sb_send")
+	b.emitBytes(0x43, 0x8A, 0x04, 0xEF) // mov al, byte ptr [r15 + r13*8]
+	b.emitBytes(0x42, 0x88, 0x04, 0x2B) // mov byte ptr [rbx + r13], al
+	b.emitBytes(0x49, 0xFF, 0xC5)       // inc r13
+	b.emitJmpLabel(".sock_sb_loop")
+	b.defineLabel(".sock_sb_send")
+	b.emitBytes(0x49, 0x8B, 0x46, 24) // mov rax, [r14 + 24] (tlsSsl)
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJeLabel(".sock_sb_plain")
+	if b.target.OS == "windows" {
+		b.emitBytes(0x48, 0x89, 0xC1)     // mov rcx, rax
+		b.emitBytes(0x48, 0x89, 0xDA)     // mov rdx, rbx
+		b.emitBytes(0x45, 0x89, 0xE0)     // mov r8d, r12d
+		b.emitBytes(0x49, 0x8B, 0x46, 40) // SSL_write
+		b.emitBytes(0xFF, 0xD0)
+		b.emitBytes(0x48, 0x63, 0xC0) // movsxd rax, eax
+		b.emitJmpLabel(".sock_sb_ret")
+		b.defineLabel(".sock_sb_plain")
+		b.emitBytes(0x49, 0x8B, 0x4E, 0x08) // mov rcx, [r14 + 8]
+		b.emitBytes(0x48, 0x89, 0xDA)       // mov rdx, rbx
+		b.emitBytes(0x45, 0x89, 0xE0)       // mov r8d, r12d
+		b.emitBytes(0x45, 0x31, 0xC9)       // xor r9d, r9d
+		b.emitMovRAXData(dataOffSend)
+		b.emitBytes(0xFF, 0xD0)
+		b.emitBytes(0x48, 0x63, 0xC0) // movsxd rax, eax
+		b.emitJmpLabel(".sock_sb_ret")
+	} else {
+		b.emitBytes(0x48, 0x89, 0xC7)     // mov rdi, rax
+		b.emitBytes(0x48, 0x89, 0xDE)     // mov rsi, rbx
+		b.emitBytes(0x44, 0x89, 0xE2)     // mov edx, r12d
+		b.emitBytes(0x49, 0x8B, 0x46, 40) // SSL_write
+		b.emitBytes(0xFF, 0xD0)
+		b.emitBytes(0x48, 0x63, 0xC0) // movsxd rax, eax
+		b.emitJmpLabel(".sock_sb_ret")
+		b.defineLabel(".sock_sb_plain")
+		b.emitBytes(0x49, 0x8B, 0x7E, 0x08) // mov rdi, [r14 + 8]
+		b.emitBytes(0x48, 0x89, 0xDE)       // mov rsi, rbx
+		b.emitBytes(0x4C, 0x89, 0xE2)       // mov rdx, r12
+		b.emitSocketSyscall(1, 4)
+		b.emitBytes(0x0F, 0x05)
+		if b.target.OS == "darwin" {
+			b.emitJbLabel(".sock_sb_zero")
+		}
+		b.emitJmpLabel(".sock_sb_ret")
+	}
+	b.defineLabel(".sock_sb_zero")
+	b.emitBytes(0x31, 0xC0)
+	b.defineLabel(".sock_sb_ret")
+	b.emitBytes(0x48, 0x83, 0xC4, 0x28)
+	b.emitBytes(0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3)
 
 	b.emitSocketTLS()
 }

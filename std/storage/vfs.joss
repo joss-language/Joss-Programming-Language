@@ -1,0 +1,32 @@
+// Pure-Joss in-memory virtual file system (migrated from pkg/vfs).
+public class JossVFS {
+    private map<string, string> $files = {
+}
+
+public func put(string $path, string $content): void {
+    $this->files [$path] = $content
+}
+
+public func has(string $path): bool {
+    return isset($this->files [$path])
+}
+
+public func get(string $path): string {
+    (isset($this->files [$path])) ? {
+        return strval($this->files [$path])
+    }
+    return ""
+}
+
+public func delete(string $path) : bool {
+    (isset($this->files [$path])) ? {
+        map_delete($this->files, $path)
+        return true
+    }
+    return false
+}
+
+public func count() : int {
+    return count($this->files)
+}
+}

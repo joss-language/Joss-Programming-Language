@@ -1,7 +1,5 @@
-// Frontend bootstrap del compilador autoalojado.
-// La salida ya es IR canónica; las fases siguientes reemplazarán el cuerpo
-// provisional por declaraciones y expresiones reales sin cambiar su contrato.
-
+// Frontend canónico del compilador autoalojado:
+// Lexer -> Parser (ASTProgram) -> CompilerAnalyzer (PreparedProgram) -> IRLowerer -> IRVerifier.
 public class CompilerFrontend {
     public string $error = ""
 
@@ -13,54 +11,52 @@ public class CompilerFrontend {
             $this->error = "el lexer no produjo tokens"
             return new IRProgram($moduleName)
         }
+        ($lexer->error != "") ? {
+            $this->error = $lexer->error
+            return new IRProgram($moduleName)
+        }
 
-        IRProgram $program = new IRProgram($moduleName)
-        IRFunction $main = new IRFunction("main", "int")
-        IRBlock $entry = $main->blocks[0]
         CompilerParser $parser = new CompilerParser($tokens)
-        int $returnValue = $parser->parseReturnValue()
-        ($parser->error != "") ? {
-            $this->error = $parser->error
+        $parser->ast = new ASTProgram($moduleName)
+        int $whileIdx = $this->findKeywordIndex($tokens, "while")
+        int $foreachIdx = $this->findKeywordIndex($tokens, "foreach")
+        ($whileIdx < 0 && $foreachIdx < 0) ? {
+            $parser->parseReturnValue()
+            ($parser->error != "") ? {
+                $this->error = $parser->error
+                return new IRProgram($moduleName)
+            }
+        }
+
+        CompilerAnalyzer $analyzer = new CompilerAnalyzer()
+        PreparedProgram $prepared = $analyzer->analyze($parser->ast, $moduleName . ".joss")
+        ($prepared->hasErrors()) ? {
+            $this->error = $prepared->diagnostics->items [0]->format()
+            return new IRProgram($moduleName)
+        }
+
+        IRLowerer $lowerer = new IRLowerer()
+        IRProgram $program = $lowerer->lower($prepared, $parser, $tokens)
+        ($lowerer->error != "") ? {
+            $this->error = $lowerer->error
             return $program
         }
-        ($parser->lastValueType == "bool") ? { $main->returnType = "bool" }
-        foreach ($parser->operations as $operation) {
-            string $opcode = "add"
-            ($operation->operator == "-") ? { $opcode = "sub" }
-            ($operation->operator == "*") ? { $opcode = "mul" }
-            ($operation->operator == "/") ? { $opcode = "div" }
-            ($operation->operator == "%") ? { $opcode = "mod" }
-            ($operation->operator == "<<") ? { $opcode = "shl" }
-            ($operation->operator == ">>") ? { $opcode = "shr" }
-            ($operation->operator == "&") ? { $opcode = "bit_and" }
-            ($operation->operator == "^") ? { $opcode = "bit_xor" }
-            ($operation->operator == "|") ? { $opcode = "bit_or" }
-            ($operation->operator == "&&") ? { $opcode = "logic_and" }
-            ($operation->operator == "||") ? { $opcode = "logic_or" }
-            ($operation->operator == "==") ? { $opcode = "eq" }
-            ($operation->operator == "!=") ? { $opcode = "ne" }
-            ($operation->operator == "<") ? { $opcode = "lt" }
-            ($operation->operator == "<=") ? { $opcode = "le" }
-            ($operation->operator == ">") ? { $opcode = "gt" }
-            ($operation->operator == ">=") ? { $opcode = "ge" }
-            ($operation->operator == "not") ? { $opcode = "not" }
-            ($operation->operator == "bit_not") ? { $opcode = "bit_not" }
-            ($operation->operator == "select") ? { $opcode = "select" }
-            array<mixed> $operands = []
-            $operands = array_push($operands, $operation->left)
-            ($operation->right != "") ? { $operands = array_push($operands, $operation->right) }
-            ($operation->third != "") ? { $operands = array_push($operands, $operation->third) }
-            $entry->add($opcode, $operation->result, $operands)
-        }
-        (count($parser->operations) > 0) ? {
-            CompilerExpressionOp $lastOperation = $parser->operations[count($parser->operations) - 1]
-            $entry->terminate("return", [$lastOperation->result])
-        } : { $entry->terminate("return", [$returnValue]) }
-        $main->nextTemp = count($parser->operations)
-        $program->addFunction($main)
-        $program->requireRuntime("core")
+
         IRVerifier $verifier = new IRVerifier()
-        (!$verifier->verify($program)) ? { $this->error = $verifier->error }
+        (!$verifier->verify($program)) ? {
+            $this->error = $verifier->error
+        }
         return $program
+    }
+
+    private func findKeywordIndex(array<CompilerToken> $tokens, string $kw) : int {
+        int $i = 0
+        while ($i < count($tokens)) {
+            ($tokens [$i]->kind == "keyword" && $tokens [$i]->lexeme == $kw) ? {
+                return $i
+            }
+            $i = $i + 1
+        }
+        return - 1
     }
 }

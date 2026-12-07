@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/jossecurity/joss/pkg/analyzer"
 	"github.com/jossecurity/joss/pkg/ir"
 )
 
@@ -16,7 +15,6 @@ type BackendKind string
 const (
 	BackendAuto       BackendKind = "auto"
 	BackendNative     BackendKind = "native"
-	BackendLLVM       BackendKind = "llvm"
 	BackendStandalone BackendKind = "standalone"
 )
 
@@ -36,7 +34,6 @@ type BuildOptions struct {
 	SeedTables    map[string][]map[string]string
 	StaticLibs    []string
 	ProjectDir    string
-	LLVMManifest  *LLVMManifestConfig
 }
 
 // Legacy C11 web runtime selector removed in Fase 9: HTTP/WS/Cache execute on BackendNative.
@@ -51,7 +48,6 @@ type BuildResult struct {
 	OutputPath      string
 	ExecutableSize  int64
 	IRDumpPath      string
-	LLVMPath        string
 	ASMPath         string
 	BootstrapPath   string
 }
@@ -173,40 +169,12 @@ func BuildProgram(prog *ir.Program, opts BuildOptions) (*BuildResult, error) {
 			return nil, fmt.Errorf("no se pudo guardar volcado de IR en trace: %w", err)
 		}
 		res.IRDumpPath = irFile
-
-		// Emisión LLVM IR (.ll) para inspección
-		llvmEmitter := NewLLVMEmitter()
-		llvmText, err := llvmEmitter.Emit(prog)
-		if err == nil {
-			llFile := filepath.Join(traceDir, baseName+".ll")
-			_ = os.WriteFile(llFile, []byte(llvmText), 0644)
-			res.LLVMPath = llFile
-		}
 	}
 
-	// 4. Selección del backend. Los programas de consola puros conservan el
-	// emisor integrado; las aplicaciones HTTP requieren el ABI completo del
-	// runtime C11, que sólo implementa BackendLLVM.
+	// 4. Selección del backend nativo integrado (x86_64 / AArch64)
 	selectedBackend := opts.Backend
 	if selectedBackend == "" || selectedBackend == BackendAuto {
-		var manifest LLVMManifestConfig
-		if opts.LLVMManifest != nil {
-			manifest = *opts.LLVMManifest
-		} else {
-			manifest = LoadLLVMManifestFromDir(opts.ProjectDir)
-		}
-		needsLLVMBridge, err := ValidateAndResolveLLVMBridge(prog, manifest)
-		if err != nil {
-			return nil, err
-		}
-		if needsLLVMBridge {
-			if !NewNativeCompiler().HasNativeToolchain() {
-				return nil, fmt.Errorf("%s\n\nEl puente LLVM declarado en joss.yaml requiere el toolchain LLVM/Zig de Joss", analyzer.FormatCapabilityError("LLVM extern bridge"))
-			}
-			selectedBackend = BackendLLVM
-		} else {
-			selectedBackend = BackendNative
-		}
+		selectedBackend = BackendNative
 	}
 	res.BackendUsed = selectedBackend
 
@@ -238,49 +206,8 @@ func BuildProgram(prog *ir.Program, opts BuildOptions) (*BuildResult, error) {
 
 		res.NeedsHostBridge = mcBuilder.NeedsHostBridge()
 
-	case BackendLLVM:
-		compiler := NewNativeCompiler()
-		if !compiler.HasNativeToolchain() {
-			return nil, fmt.Errorf("el backend externo 'llvm' no está habilitado sin toolchain externo (clang/gcc); usa el compilador nativo integrado de 'joss build'")
-		}
-		llvmEmitter := NewLLVMEmitter()
-		llvmEmitter.TargetOS = target.OS
-		llvmEmitter.TargetArch = target.Arch
-		llvmIR, err := llvmEmitter.Emit(prog)
-		if err != nil {
-			return nil, fmt.Errorf("error generando LLVM IR: %w", err)
-		}
-		if len(prog.ExternLibraries) > 0 {
-			seen := make(map[string]bool, len(opts.StaticLibs))
-			for _, s := range opts.StaticLibs {
-				seen[s] = true
-			}
-			outDir := filepath.Dir(outExe)
-			for _, lib := range prog.ExternLibraries {
-				if IsCoreOSLibrary(lib) {
-					continue
-				}
-				resolved := lib
-				if !filepath.IsAbs(lib) {
-					if _, err := os.Stat(lib); err != nil && outDir != "" {
-						cand := filepath.Join(outDir, lib)
-						if _, err := os.Stat(cand); err == nil {
-							resolved = cand
-						}
-					}
-				}
-				if !seen[resolved] {
-					seen[resolved] = true
-					opts.StaticLibs = append(opts.StaticLibs, resolved)
-				}
-			}
-		}
-		if err := compiler.CompileLLVMWithOptions(llvmIR, outExe, opts); err != nil {
-			return nil, err
-		}
-
 	default:
-		return nil, fmt.Errorf("backend desconocido: %s (opciones válidas: auto, native, standalone, llvm)", selectedBackend)
+		return nil, fmt.Errorf("backend desconocido: %s (opciones válidas: auto, native, standalone)", selectedBackend)
 	}
 
 	// 6. Obtener tamaño del ejecutable

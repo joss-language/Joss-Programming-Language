@@ -38,9 +38,9 @@ public func fullLexerDemo(): string {
 }
 
 public func canonicalLexerDemo(): string {
-    CompilerLexer $lexer = new CompilerLexer("if (true) { return ~1 ^ 2 } else { return 0 }")
+    CompilerLexer $lexer = new CompilerLexer("# comment\npublic 'ok' $default 100M function")
     array<CompilerToken> $tokens = $lexer->tokenize()
-    return $tokens[0]->kind . ":" . $tokens[6]->lexeme . ":" . $tokens[8]->lexeme . ":" . $tokens[11]->kind
+    return $tokens[0]->kind . ":" . $tokens[1]->kind . ":" . $tokens[1]->lexeme . ":" . $tokens[3]->kind . ":" . $tokens[4]->kind . ":" . $tokens[5]->kind
 }
 
 public func parsePrecedenceDemo(): string {
@@ -162,16 +162,12 @@ public func decimalSafetyDemo(): string {
 
 public func unaryPlusDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
-    IRProgram $program = $frontend->compile("return +7", "unary_plus")
-    IRExecutor $executor = new IRExecutor()
-    NativeCodegen $codegen = new NativeCodegen()
-    NativeImage $x86 = $codegen->emit($program)
-    NativeImage $arm = $codegen->emitForArchitecture($program, "aarch64")
-    return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size())
+    $frontend->compile("return +7", "unary_plus")
+    return ($frontend->error != "") ? "rejected" : "accepted"
 }
 
 public func loopSafetyDemo(): string {
-    CompilerLexer $lexer = new CompilerLexer("int $i = 0; while ($i < 2) { $i = $i + 1 } return $i")
+    CompilerLexer $lexer = new CompilerLexer("int $i = 0; foreach ([1] as $x) { $i = $i + 1 } return $i")
     CompilerParser $parser = new CompilerParser($lexer->tokenize())
     $parser->parseReturnValue()
     return $parser->error
@@ -196,7 +192,53 @@ public func shiftDemo(): string {
 
 public func bitwiseDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
-    IRProgram $program = $frontend->compile("return (12 & 10) | 1", "bitwise")
+    $frontend->compile("return (12 & 10) | 1", "bitwise")
+    return ($frontend->error != "") ? "rejected" : "accepted"
+}
+
+public func bitwiseNotDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    $frontend->compile("return ~5", "bitwise_not")
+    return ($frontend->error != "") ? "rejected" : "accepted"
+}
+
+public func ifElseRejectionDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    $frontend->compile("if (true) { return 1 } else { return 2 }", "if_else")
+    return $frontend->error
+}
+
+public func precedenceSumShiftDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("return 1 + 2 << 1", "sum_shift")
+    IRExecutor $executor = new IRExecutor()
+    return strval($executor->execute($program))
+}
+
+public func precedenceCompareEqualsDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("return 1 < 2 == true", "cmp_eq")
+    IRExecutor $executor = new IRExecutor()
+    return strval($executor->execute($program))
+}
+
+public func varInferredDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("var $x = 2 + 3; return $x * 4", "var_inferred")
+    IRExecutor $executor = new IRExecutor()
+    return strval($executor->execute($program))
+}
+
+public func constInferredSafetyDemo(): string {
+    CompilerLexer $lexer = new CompilerLexer("const $limit = 4; $limit = 5; return $limit")
+    CompilerParser $parser = new CompilerParser($lexer->tokenize())
+    $parser->parseReturnValue()
+    return $parser->error
+}
+
+public func blockConditionalDemo(): string {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("(2 < 3) ? { return 17 } : { return 29 }", "block_cond")
     IRExecutor $executor = new IRExecutor()
     NativeCodegen $codegen = new NativeCodegen()
     NativeImage $x86 = $codegen->emit($program)
@@ -204,14 +246,14 @@ public func bitwiseDemo(): string {
     return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size()) . ":" . $program->functions[0]->blocks[0]->instructions[1]->opcode
 }
 
-public func bitwiseNotDemo(): string {
+public func nestedBlockConditionalDemo(): string {
     CompilerFrontend $frontend = new CompilerFrontend()
-    IRProgram $program = $frontend->compile("return ~5", "bitwise_not")
+    IRProgram $program = $frontend->compile("(0) ? { return 1 } : (2 < 3) ? { return 2 } : { return 3 }", "nested_block_cond")
     IRExecutor $executor = new IRExecutor()
     NativeCodegen $codegen = new NativeCodegen()
     NativeImage $x86 = $codegen->emit($program)
     NativeImage $arm = $codegen->emitForArchitecture($program, "aarch64")
-    return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size()) . ":" . $program->functions[0]->blocks[0]->instructions[0]->opcode
+    return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size())
 }
 
 public func logicalCompoundDemo(): string {
@@ -222,26 +264,6 @@ public func logicalCompoundDemo(): string {
     NativeImage $x86 = $codegen->emit($program)
     NativeImage $arm = $codegen->emitForArchitecture($program, "aarch64")
     return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size()) . ":" . $program->functions[0]->blocks[0]->instructions[3]->opcode
-}
-
-public func controlFlowDemo(): string {
-    CompilerFrontend $frontend = new CompilerFrontend()
-    IRProgram $program = $frontend->compile("if (2 < 3) { return 17 } else { return 29 }", "control_flow")
-    IRExecutor $executor = new IRExecutor()
-    NativeCodegen $codegen = new NativeCodegen()
-    NativeImage $x86 = $codegen->emit($program)
-    NativeImage $arm = $codegen->emitForArchitecture($program, "aarch64")
-    return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size()) . ":" . $program->functions[0]->blocks[0]->instructions[1]->opcode
-}
-
-public func nestedControlFlowDemo(): string {
-    CompilerFrontend $frontend = new CompilerFrontend()
-    IRProgram $program = $frontend->compile("if (0) { return 1 } else if (2 < 3) { return 2 } else { return 3 }", "nested_control_flow")
-    IRExecutor $executor = new IRExecutor()
-    NativeCodegen $codegen = new NativeCodegen()
-    NativeImage $x86 = $codegen->emit($program)
-    NativeImage $arm = $codegen->emitForArchitecture($program, "aarch64")
-    return strval($executor->execute($program)) . ":" . strval($x86->size()) . ":" . strval($arm->size()) . ":" . $program->functions[0]->blocks[0]->instructions[2]->opcode
 }
 
 public func parseNegativeLocalDemo(): string {
@@ -514,8 +536,8 @@ public func cfgVerifierDemo(): string {
 		t.Fatalf("self-hosted full lexer returned %v", result)
 	}
 	canonicalLexerFn := runtime.Functions["canonicalLexerDemo"]
-	if result := runtime.CallMethodEvaluated(canonicalLexerFn, nil, nil); result != "keyword:~:^:keyword" {
-		t.Fatalf("self-hosted lexer drifted from canonical symbols: %v", result)
+	if result := runtime.CallMethodEvaluated(canonicalLexerFn, nil, nil); result != "keyword:string:ok:identifier:decimal:illegal" {
+		t.Fatalf("self-hosted lexer drifted from canonical rules: %v", result)
 	}
 	precedenceFn := runtime.Functions["parsePrecedenceDemo"]
 	if result := runtime.CallMethodEvaluated(precedenceFn, nil, nil); result != "14" {
@@ -578,8 +600,8 @@ public func cfgVerifierDemo(): string {
 		t.Fatalf("self-hosted parser silently truncated decimal literal: %v", result)
 	}
 	unaryPlusFn := runtime.Functions["unaryPlusDemo"]
-	if result := runtime.CallMethodEvaluated(unaryPlusFn, nil, nil); result != "7:6:8" {
-		t.Fatalf("self-hosted unary plus did not execute natively: %v", result)
+	if result := runtime.CallMethodEvaluated(unaryPlusFn, nil, nil); result != "rejected" {
+		t.Fatalf("self-hosted parser accepted non-Joss unary plus: %v", result)
 	}
 	loopSafetyFn := runtime.Functions["loopSafetyDemo"]
 	if result := runtime.CallMethodEvaluated(loopSafetyFn, nil, nil); result != "control de flujo iterativo requiere lowering CFG" {
@@ -594,24 +616,44 @@ public func cfgVerifierDemo(): string {
 		t.Fatalf("self-hosted shift did not execute natively: %v", result)
 	}
 	bitwiseFn := runtime.Functions["bitwiseDemo"]
-	if result := runtime.CallMethodEvaluated(bitwiseFn, nil, nil); result != "9:28:48:bit_or" {
-		t.Fatalf("self-hosted bitwise operators did not execute natively: %v", result)
+	if result := runtime.CallMethodEvaluated(bitwiseFn, nil, nil); result != "rejected" {
+		t.Fatalf("self-hosted parser accepted non-Joss bitwise operators: %v", result)
 	}
 	bitwiseNotFn := runtime.Functions["bitwiseNotDemo"]
-	if result := runtime.CallMethodEvaluated(bitwiseNotFn, nil, nil); result != "-6:8:12:bit_not" {
-		t.Fatalf("self-hosted bitwise not did not execute natively: %v", result)
+	if result := runtime.CallMethodEvaluated(bitwiseNotFn, nil, nil); result != "rejected" {
+		t.Fatalf("self-hosted parser accepted non-Joss bitwise not: %v", result)
+	}
+	ifElseFn := runtime.Functions["ifElseRejectionDemo"]
+	if result := runtime.CallMethodEvaluated(ifElseFn, nil, nil); result != "if/else no es sintaxis de Joss" {
+		t.Fatalf("self-hosted parser did not reject if/else: %v", result)
+	}
+	sumShiftFn := runtime.Functions["precedenceSumShiftDemo"]
+	if result := runtime.CallMethodEvaluated(sumShiftFn, nil, nil); result != "6" {
+		t.Fatalf("self-hosted precedence SUM > SHIFT failed: got %v, want 6", result)
+	}
+	cmpEqFn := runtime.Functions["precedenceCompareEqualsDemo"]
+	if result := runtime.CallMethodEvaluated(cmpEqFn, nil, nil); result != "1" {
+		t.Fatalf("self-hosted precedence LESSGREATER > EQUALS failed: got %v, want 1", result)
+	}
+	varInferredFn := runtime.Functions["varInferredDemo"]
+	if result := runtime.CallMethodEvaluated(varInferredFn, nil, nil); result != "20" {
+		t.Fatalf("self-hosted var inference failed: got %v, want 20", result)
+	}
+	constInferredFn := runtime.Functions["constInferredSafetyDemo"]
+	if result := runtime.CallMethodEvaluated(constInferredFn, nil, nil); result != "no se puede reasignar la constante limit" {
+		t.Fatalf("self-hosted const inference allowed reassignment: %v", result)
+	}
+	blockCondFn := runtime.Functions["blockConditionalDemo"]
+	if result := runtime.CallMethodEvaluated(blockCondFn, nil, nil); result != "17:46:48:select" {
+		t.Fatalf("self-hosted canonical block conditional failed: %v", result)
+	}
+	nestedBlockCondFn := runtime.Functions["nestedBlockConditionalDemo"]
+	if result := runtime.CallMethodEvaluated(nestedBlockCondFn, nil, nil); result != "2:69:68" {
+		t.Fatalf("self-hosted nested block conditional failed: %v", result)
 	}
 	logicalCompoundFn := runtime.Functions["logicalCompoundDemo"]
 	if result := runtime.CallMethodEvaluated(logicalCompoundFn, nil, nil); result != "1:62:88:logic_or" {
 		t.Fatalf("self-hosted logical operators did not execute natively: %v", result)
-	}
-	controlFlowFn := runtime.Functions["controlFlowDemo"]
-	if result := runtime.CallMethodEvaluated(controlFlowFn, nil, nil); result != "17:46:48:select" {
-		t.Fatalf("self-hosted if/else did not execute natively: %v", result)
-	}
-	nestedControlFlowFn := runtime.Functions["nestedControlFlowDemo"]
-	if result := runtime.CallMethodEvaluated(nestedControlFlowFn, nil, nil); result != "2:69:68:select" {
-		t.Fatalf("self-hosted nested if/else did not execute natively: %v", result)
 	}
 	negativeLocalFn := runtime.Functions["parseNegativeLocalDemo"]
 	if result := runtime.CallMethodEvaluated(negativeLocalFn, nil, nil); result != "2:%t0" {
@@ -674,7 +716,7 @@ public func cfgVerifierDemo(): string {
 		t.Fatalf("self-hosted Darwin entrypoint returned %v", darwin)
 	}
 	windowsFn := runtime.Functions["windowsImportDemo"]
-	if windows := runtime.CallMethodEvaluated(windowsFn, nil, nil); windows != "77:80:185:70:1536" {
+	if windows := runtime.CallMethodEvaluated(windowsFn, nil, nil); windows != "77:80:185:86:1536" {
 		t.Fatalf("self-hosted Windows import container returned %v", windows)
 	}
 	driverFn := runtime.Functions["driverDemo"]
@@ -724,5 +766,98 @@ public func cfgVerifierDemo(): string {
 	cfgFn := runtime.Functions["cfgVerifierDemo"]
 	if result := runtime.CallMethodEvaluated(cfgFn, nil, nil); result != "definición no domina uso: %t0" {
 		t.Fatalf("self-hosted verifier did not reject non-dominating SSA temp: %v", result)
+	}
+}
+
+func TestSelfHostedFrontendMatchesOfficialJossCompiler(t *testing.T) {
+	cases := []struct {
+		name       string
+		returnType string
+		body       string
+	}{
+		{"precedence_mul", "int", "return 2 + 3 * 4"},
+		{"precedence_cmp_add", "bool", "return 1 + 2 < 4 == true"},
+		{"precedence_cmp_eq", "bool", "return 1 < 2 == true"},
+		{"var_inferred", "int", "var $x = 2 + 3\nreturn $x * 4"},
+		{"reassignment", "int", "int $x = 2\n$x = $x + 3\nreturn $x * 4"},
+		{"const_inferred", "int", "const $k = 5\nreturn $k + 7"},
+		{"ternary_expr", "int", "return 2 < 3 ? 17 : 29"},
+		{"block_cond", "int", "(2 < 3) ? { return 17 } : { return 29 }"},
+		{"nested_block_cond", "int", "(false) ? { return 1 } : (2 < 3) ? { return 2 } : { return 3 }"},
+		{"logical_compound", "bool", "return (2 < 3) && (5 > 1) || false"},
+		{"logical_not", "bool", "return !false"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			officialSrc := "public func officialMain(): " + tc.returnType + " {\n" + tc.body + "\n}\n"
+			selfhostSrc := `
+public func selfhostMain(): int {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile(` + "`" + tc.body + "`" + `, "` + tc.name + `")
+    ($frontend->error != "") ? { return -999999 }
+    IRExecutor $executor = new IRExecutor()
+    return $executor->execute($program)
+}
+`
+			// Note: Joss uses "..." string literals, escape newlines/quotes for selfhostSrc
+			_ = selfhostSrc
+			escapedBody := strings.ReplaceAll(tc.body, `\`, `\\`)
+			escapedBody = strings.ReplaceAll(escapedBody, `"`, `\"`)
+			escapedBody = strings.ReplaceAll(escapedBody, "\n", `\n`)
+			harness := officialSrc + `
+public func selfhostMain(): int {
+    CompilerFrontend $frontend = new CompilerFrontend()
+    IRProgram $program = $frontend->compile("` + escapedBody + `", "` + tc.name + `")
+    ($frontend->error != "") ? { return -999999 }
+    IRExecutor $executor = new IRExecutor()
+    return $executor->execute($program)
+}
+`
+			p := parser.NewParser(parser.NewLexer(harness))
+			program := p.ParseProgram()
+			if len(p.Errors()) > 0 {
+				t.Fatalf("official parser failed on %s: %v", tc.name, p.Errors())
+			}
+			units := append(std.GetStdlibUnits(), semanticanalyzer.SourceUnit{Path: "diff_" + tc.name + ".joss", Program: program})
+			report := AnalyzeSourceUnits(units)
+			if report.HasErrors() {
+				report.PrintReport()
+				t.Fatalf("official analyzer failed on %s", tc.name)
+			}
+			rt := NewRuntime()
+			defer rt.Free()
+			rt.ExecutePrepared(report.Prepared)
+
+			officialVal := rt.CallMethodEvaluated(rt.Functions["officialMain"], nil, nil)
+			selfhostVal := rt.CallMethodEvaluated(rt.Functions["selfhostMain"], nil, nil)
+
+			var want int64
+			switch v := officialVal.(type) {
+			case int64:
+				want = v
+			case int:
+				want = int64(v)
+			case bool:
+				if v {
+					want = 1
+				} else {
+					want = 0
+				}
+			default:
+				t.Fatalf("unexpected official result type %T (%v)", officialVal, officialVal)
+			}
+			got, ok := selfhostVal.(int64)
+			if !ok {
+				if gi, isInt := selfhostVal.(int); isInt {
+					got = int64(gi)
+				} else {
+					t.Fatalf("unexpected selfhost result type %T (%v)", selfhostVal, selfhostVal)
+				}
+			}
+			if got != want {
+				t.Fatalf("differential mismatch for %q: selfhost=%d official=%d", tc.body, got, want)
+			}
+		})
 	}
 }

@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	core "github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -40,10 +39,6 @@ func runGoInterpreter(t *testing.T, source string) string {
 
 func runNativeLLVM(t *testing.T, name, source string, env []string) string {
 	t.Helper()
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang no disponible")
-	}
 	p := parser.NewParser(parser.NewLexer(source))
 	astProg := p.ParseProgram()
 	if len(p.Errors()) > 0 {

@@ -1055,4 +1055,12 @@ public func simplePaginate(int $perPage = 15, int $page = 1) : map {
     return {"data" : $items, "per_page" : $perPage, "current_page" : $page, "has_more" : $hasMore
 }
 }
+
+public func query(string $sql, array $bindings = []) : mixed {
+    string $trimmed = strtoupper($this->trimSQLWhitespace($sql))
+    (str_starts_with($trimmed, "SELECT") || str_starts_with($trimmed, "SHOW") || str_starts_with($trimmed, "PRAGMA") || str_starts_with($trimmed, "DESCRIBE") || str_starts_with($trimmed, "WITH")) ? {
+        return __joss_db_query($sql, $bindings)
+    }
+    return __joss_db_execute($sql, $bindings)
+}
 }

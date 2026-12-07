@@ -940,6 +940,8 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `__joss_session_load`
 - `__joss_session_save`
 - `__joss_socket_peer_ip`
+- `__joss_socket_recv_bytes`
+- `__joss_socket_send_bytes`
 - `__joss_socket_send_raw`
 - `__joss_storage_delete`
 - `__joss_storage_get`
@@ -1085,4 +1087,4 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `values`
 - `view`
 
-Total: 55 clases, 559 métodos y 177 built-ins.
+Total: 55 clases, 559 métodos y 179 built-ins.

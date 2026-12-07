@@ -23,11 +23,11 @@ func TestSelfHostedParserModuleParses(t *testing.T) {
 	if len(p.Errors()) > 0 {
 		t.Fatalf("self-hosted parser parser errors: %v", p.Errors())
 	}
-	if len(program.Statements) != 2 {
-		t.Fatalf("expected parser and expression-op classes, got %d statements", len(program.Statements))
+	if len(program.Statements) != 4 {
+		t.Fatalf("expected 4 classes in parser.joss, got %d statements", len(program.Statements))
 	}
 	text := string(source)
-	for _, name := range []string{"CompilerExpressionOp", "CompilerParser"} {
+	for _, name := range []string{"CompilerExpressionOp", "CompilerParsedFunc", "CompilerParsedClass", "CompilerParser"} {
 		if !strings.Contains(text, "class "+name) {
 			t.Fatalf("self-hosted parser is missing class %s", name)
 		}

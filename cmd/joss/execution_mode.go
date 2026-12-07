@@ -2,32 +2,12 @@ package main
 
 import (
 	"fmt"
-	"os"
 	"reflect"
 	"strings"
 
 	semanticanalyzer "github.com/jossecurity/joss/pkg/analyzer"
 	"github.com/jossecurity/joss/pkg/parser"
 )
-
-type executionMode uint8
-
-const (
-	executionModeNative executionMode = iota
-)
-
-func executionModeName(mode executionMode) string {
-	return "native"
-}
-
-// Joss runs exclusively on the Joss Native HTTP & execution engine.
-func serverBackendForMode(mode executionMode) string {
-	return "native"
-}
-
-func shouldUseGoHTTPRuntime(mode executionMode, backend string) bool {
-	return false
-}
 
 func preparedProgramUsesHTTPServer(prepared *semanticanalyzer.PreparedProgram) bool {
 	if prepared == nil || prepared.Facts == nil {
@@ -107,21 +87,23 @@ func isHTTPServerStartTarget(target string) bool {
 		strings.HasSuffix(target, ":Server::start") || strings.HasSuffix(target, ":HttpServer::start") || strings.HasSuffix(target, ":HttpServer::run")
 }
 
-// takeExecutionMode strips optional --native selector (now always active) and
-// warns if deprecated --anterior / --go flags are supplied.
-func takeExecutionMode(args []string) (executionMode, []string) {
+// sanitizeNativeExecutionArgs strips optional --native (no-op) and rejects
+// retired interpreted/Go execution flags with JOSS-EXEC-001.
+func sanitizeNativeExecutionArgs(args []string) ([]string, error) {
 	filtered := make([]string, 0, len(args))
 	for _, arg := range args {
 		if strings.EqualFold(arg, "--native") {
 			continue
 		}
-		if strings.EqualFold(arg, "--anterior") || strings.EqualFold(arg, "--go") {
-			fmt.Fprintln(os.Stderr, "[aviso] El motor de ejecución Go fue retirado; Joss ejecuta exclusivamente en modo Joss Native.")
-			continue
+		if strings.EqualFold(arg, "--anterior") ||
+			strings.EqualFold(arg, "--go") ||
+			strings.EqualFold(arg, "--interpret") ||
+			strings.EqualFold(arg, "--interpreter") {
+			return nil, fmt.Errorf("JOSS-EXEC-001: el modo interpretado/Go fue eliminado permanentemente; Joss ejecuta exclusivamente mediante JIT o AOT nativo (flag no soportado: %s)", arg)
 		}
 		filtered = append(filtered, arg)
 	}
-	return executionModeNative, filtered
+	return filtered, nil
 }
 
 func isNativeCapabilityGap(err error) bool {

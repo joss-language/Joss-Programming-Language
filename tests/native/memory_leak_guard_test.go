@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	core "github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -19,10 +18,6 @@ import (
 
 func compileAndRunNativeMemoryProbe(t *testing.T, name, src string) (string, string) {
 	t.Helper()
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang no disponible")
-	}
 	p := parser.NewParser(parser.NewLexer(src))
 	astProg := p.ParseProgram()
 	if len(p.Errors()) > 0 {
