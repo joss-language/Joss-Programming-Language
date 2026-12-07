@@ -923,8 +923,10 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitCmp(regX2, regX4)
 	b.emitBranchCond(condEQ, "joss_f64_to_string")
 	b.emitLoadImm64(regX4, 3) // tag == 3 (JOSS_TAG_BOOL)
+	b.emitCmp(regX2, regX4)
 	b.emitBranchCond(condEQ, ".tostr_boxed_bool")
 	b.emitLoadImm64(regX4, 4) // tag == 4 (JOSS_TAG_STRING)
+	b.emitCmp(regX2, regX4)
 	b.emitBranchCond(condEQ, ".tostr_boxed_str")
 	b.emitBranch(".tostr_convert_int")
 	b.defineLabel(".tostr_boxed_null")
@@ -2351,13 +2353,30 @@ func (b *ARM64Builder) emitNativeIntval() {
 	// Preserve integer inputs and parse a signed decimal prefix from strings.
 	b.defineLabel("fn_intval")
 	b.emitProlog(48)
-	b.emitCall("joss_unbox_value")
 	b.emitLoadImm64(regX1, 0x400000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".intval_return_input")
 	b.emitInst(0xD370FC10) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".intval_return_input")
+	// Inspect the tag before unboxing. A numeric payload, such as a Unix
+	// timestamp, must return as a number even when it resembles an address.
+	b.emitLdr(regX2, regX0, 0)
+	b.emitInst(0xD360FC43) // lsr x3, x2, #32
+	b.emitLoadImm64(regX4, 0x8192A3B4)
+	b.emitCmp(regX3, regX4)
+	b.emitBranchCond(condNE, ".intval_parse_string")
+	b.emitInst(0x92407C42) // and x2, x2, #0xFFFFFFFF (tag)
+	b.emitLdr(regX0, regX0, 8)
+	b.emitCmp(regX2, regXZR) // JOSS_TAG_NULL
+	b.emitBranchCond(condEQ, ".intval_return_zero")
+	b.emitCmpImm(regX2, 2) // JOSS_TAG_FLOAT
+	b.emitBranchCond(condEQ, ".intval_convert_float")
+	b.emitCmpImm(regX2, 4) // JOSS_TAG_STRING
+	b.emitBranchCond(condNE, ".intval_return_input")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".intval_return_input")
+	b.defineLabel(".intval_parse_string")
 	b.emitStr(regX19, regSP, 16)
 	b.emitStr(regX20, regSP, 24)
 	b.emitStr(regX21, regSP, 32)
@@ -2400,6 +2419,13 @@ func (b *ARM64Builder) emitNativeIntval() {
 	b.emitLdr(regX20, regSP, 24)
 	b.emitLdr(regX21, regSP, 32)
 	b.defineLabel(".intval_return_input")
+	b.emitEpilog(48)
+	b.defineLabel(".intval_return_zero")
+	b.emitLoadImm64(regX0, 0)
+	b.emitEpilog(48)
+	b.defineLabel(".intval_convert_float")
+	b.emitFmovFromGen(0, regX0)
+	b.emitFcvtzs(regX0, 0)
 	b.emitEpilog(48)
 }
 

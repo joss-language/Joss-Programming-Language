@@ -482,6 +482,17 @@ func TestDifferential_FloatToIntConversion(t *testing.T) {
 	assertDifferential(t, "float_to_int_conversion", `echo intval(floatval(1.25));`)
 }
 
+func TestDifferential_BoxedScalarConversion(t *testing.T) {
+	assertDifferential(t, "boxed_scalar_conversion", `
+map<string, mixed> $values = {"deadline": 1796671908, "yes": true, "no": false, "text": "-42"};
+print(intval($values["deadline"]));
+print(strval($values["yes"]));
+print(strval($values["no"]));
+print(strval($values["text"]));
+print(intval($values["text"]));
+`)
+}
+
 func TestDifferential_FloatFunctionArgumentAndReturn(t *testing.T) {
 	assertDifferential(t, "float_function_argument_and_return", `public func identity(float $value): float { return $value; } echo intval(identity(floatval(1.25)));`)
 }
