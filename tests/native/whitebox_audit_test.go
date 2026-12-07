@@ -1862,12 +1862,12 @@ print("JP_RES:" . strval($r1));
 `
 		_ = os.WriteFile(filepath.Join(root, "main.joss"), []byte(hostSrc), 0644)
 
-		// Compare interpreter (`joss run --anterior`) vs native LLVM (`joss build --native --backend=llvm`)
-		interpCmd := exec.Command(jossBin, "run", "--anterior", "main.joss")
+		// Compare native JIT (`joss run`) vs native AOT (`joss build`)
+		interpCmd := exec.Command(jossBin, "run", "main.joss")
 		interpCmd.Dir = root
 		interpBytes, err := interpCmd.CombinedOutput()
 		if err != nil {
-			t.Fatalf("joss run --anterior failed: %v\n%s", err, string(interpBytes))
+			t.Fatalf("joss run failed: %v\n%s", err, string(interpBytes))
 		}
 		interpOut := wbNormalizeOutput(string(interpBytes))
 

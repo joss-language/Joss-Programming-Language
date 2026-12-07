@@ -46,10 +46,6 @@ O runtime completo vive em **Joss puro (`std/*.joss`)** apoiado em vínculos `ex
 - `std/database/db_native.joss`, `std/database/blueprint.joss`, `std/database/model_native.joss`, `std/database/grandb.joss`: SQLite nativo via FFI, Schema DDL e Model ORM.
 - `std/date/datetime.joss`, `std/json/decoder.joss`, `std/system/io_streams.joss`, `std/system/cron_host.joss`, `std/system/cron_scheduler.joss`: datas, JSON, streams de arquivos e tarefas Cron em Joss puro.
 - **Ponte LLVM opcional (`pkg/backend/llvm`)**: ativada apenas quando o projeto declara explicitamente `llvm: true` e suas bibliotecas externas em `joss.yaml` (`libraries: [...]`), emitindo LLVM IR autocontido sobre `libc` sem nenhum arquivo `.c` próprio do Joss.
-- `joss_db_rt.c`: suporte nativo para SQLite, PostgreSQL, MySQL/MariaDB e ODBC/SQL Server.
-- `std/auth/crypto_host.joss`: política de SHA-256, PBKDF2, JWT e TOTP em Joss puro; delega apenas primitivas criptográficas e CSPRNG ao runtime Rust. A verificação bcrypt legada permanece temporariamente como primitiva ABI de baixo nível no núcleo C.
-- `std/system/cron_host.joss` e `std/system/cron_scheduler.joss`: validação, aliases, matching, registro, ticker e invocação de callbacks Cron em Joss puro. `Future` usa uma caixa ABI de ownership e `__joss_runtime_shutdown` interrompe e aguarda o ticker antes do encerramento; `joss_cron_rt.inc` foi removido.
-- `joss_gui_rt.c`: janelas nativas de desktop (WebView2 / WebKitGTK / WKWebView).
 
 O caminho nativo centraliza lowering e verificação em `ir.LowerAndVerify`.
 `joss run`, `joss build` e `joss emit-ir` usam a mesma entrada
@@ -203,6 +199,7 @@ Sobrescrever, expirar, esquecer ou esvaziar uma entrada destrói seu scope;
 antigas funções `fn_Cache_*` e suas tabelas globais foram removidas de C.
 
 `joss build` compila sempre através da rota nativa AOT (`PreparedProgram → Joss Native IR → ir.VerifyProgram → Native Backend / LLVM -O3`), gerando executáveis nativos reais autocontidos (PE `.exe`, ELF, Mach-O) em `build/` sem serializar AST nem embarcar runtime Go:
+- **Valores e decimal**: `decimal` é representado como `double` apenas na fronteira ABI nativa; o lowerer e o backend emitem operações `fadd`/`fmul`/`fdiv` e conversões explícitas. Os números decodificados de JSON misto são normalizados antes de serem usados como inteiros, evitando interpretar os bits IEEE-754 como um `int64`.
 - **Programas CLI puros**: São compilados para código de máquina puro / LLVM `-O3` (~14 KB - 32 KB) sem DLLs complementares.
 - **Aplicações com serviços web/DB/GUI**: Vinculam seletivamente os módulos C11 de `runtime/native/` exigidos pelo programa e selam o VFS/configuração criptografada com AES-256 (`env.enc`).
 
@@ -261,3 +258,8 @@ A quinta fase consolida ownership, concorrência segura, contratos de sessão e 
 - **Defesa do Pool de Runtimes**: `Runtime.Free()` usa `atomic.Bool.CompareAndSwap` para que apenas um caller possa limpar e devolver uma instância ao `sync.Pool`. A inicialização global de assets é serializada independentemente para que aquisições concorrentes não escrevam no singleton simultaneamente.
 - **Expansão de Metadados Nativos**: Nove classes usam `NativeMethodDefinition` (`Stack`, `Queue`, `Math`, `JSON`, `Markdown`, `UUID`, `Lang`, `Console`, `Zip`). As operações de texto são expostas como funções globais; os metadados nativos publicam os nomes e tipos de retorno das classes restantes.
 - **Posicionamento Rune-Aware em View Templates**: O scanner e linter de diretivas (`pkg/viewtemplate`) computam colunas exatas contando runas UTF-8, garantindo consistência absoluta nos diagnósticos diante de caracteres multibyte.
+
+## Sexta fase de arquitetura — Joss Native + `extern` e ponte LLVM opcional
+
+- **Joss Native como motor padrão (zero flags CLI)**: `joss run`, `joss server`, `joss program` e `joss build` compilam por padrão usando o backend nativo próprio (`x86_64` e `AArch64`) com alocador de registradores linear-scan (`pkg/backend/native/regalloc.go`), eliminação de boxing redundante (`pkg/ir/optimizer.go`), intrínseca `__joss_syscall` e importação dinâmica `extern` direta para DLLs/SOs do sistema (`std/sys/win32.joss`, `std/sys/linux.joss`, `std/net/socket_native.joss`) sem vincular Rust nem C desnecessariamente.
+- **Ponte LLVM automática sob manifesto explícito (`joss.yaml`)**: Os autoimports continuam exclusivos da linguagem Joss. Quando um projeto usa `extern` contra bibliotecas externas de terceiros, o seletor automático ativa a ponte LLVM somente se `llvm: true` e cada biblioteca estiverem declarados em `joss.yaml`; caso contrário, aborta com `JOSS-LLVM-001` ou `JOSS-EXTERN-001`. No LLVM, `libjoss_rt_rs.a` é vinculada estritamente sob demanda.

@@ -25,6 +25,13 @@ type MachOImageLayout struct {
 	DynamicImportEnd uint32
 }
 
+func machoPageAlignForArch(arch string) uint32 {
+	if arch == "arm64" {
+		return 0x4000
+	}
+	return machoPageAlign
+}
+
 // PrepareMachOLayout computes section layouts for a 64-bit Mach-O executable.
 func PrepareMachOLayout(textLen int, rodataLen int) *MachOImageLayout {
 	return PrepareMachOLayoutWithImports(textLen, rodataLen, 0, nil)
@@ -34,11 +41,18 @@ func PrepareMachOLayout(textLen int, rodataLen int) *MachOImageLayout {
 // dyld-bound extern symbols. Keys intentionally match PE/ELF import keys so the
 // ISA relocation paths can share their dynamic-import registry.
 func PrepareMachOLayoutWithImports(textLen int, rodataLen int, dataSize uint32, imports []PEImportSpec) *MachOImageLayout {
+	return PrepareMachOLayoutWithImportsForArch(textLen, rodataLen, dataSize, imports, "amd64")
+}
+
+// PrepareMachOLayoutWithImportsForArch computes section layouts using the target
+// architecture's Mach-O VM page alignment (4 KiB on amd64, 16 KiB on arm64).
+func PrepareMachOLayoutWithImportsForArch(textLen int, rodataLen int, dataSize uint32, imports []PEImportSpec, arch string) *MachOImageLayout {
+	pageAlign := machoPageAlignForArch(arch)
 	rodataRel := alignUpU32(uint32(textLen), 16)
-	rodataRVA := 0x1000 + rodataRel
-	dataRVA := alignUpU32(rodataRVA+uint32(rodataLen)+16, machoPageAlign)
+	rodataRVA := pageAlign + rodataRel
+	dataRVA := alignUpU32(rodataRVA+uint32(rodataLen)+16, pageAlign)
 	layout := &MachOImageLayout{
-		TextRVA:        0x1000,
+		TextRVA:        pageAlign,
 		RODataRVA:      rodataRVA,
 		DataRVA:        dataRVA,
 		DynamicIATRVAs: make(map[string]uint32, len(imports)),
@@ -78,17 +92,18 @@ func emitMachO64Executable(layout *MachOImageLayout, textBytes []byte, rodataByt
 		cpuSubType = 0x00000000 // CPU_SUBTYPE_ARM64_ALL
 	}
 
+	pageAlign := machoPageAlignForArch(arch)
 	textSegSize := uint64(layout.DataRVA)
-	if textSegSize < 0x2000 {
-		textSegSize = 0x2000
+	if minText := uint64(pageAlign) * 2; textSegSize < minText {
+		textSegSize = minText
 	}
 	requiredDataSize := dataSize
 	if layout.DynamicImportEnd > layout.DataRVA && layout.DynamicImportEnd-layout.DataRVA > requiredDataSize {
 		requiredDataSize = layout.DynamicImportEnd - layout.DataRVA
 	}
-	dataSegSize := uint64(alignUpU32(requiredDataSize, machoPageAlign))
-	if dataSegSize < 0x1000 {
-		dataSegSize = 0x1000
+	dataSegSize := uint64(alignUpU32(requiredDataSize, pageAlign))
+	if dataSegSize < uint64(pageAlign) {
+		dataSegSize = uint64(pageAlign)
 	}
 
 	const (
@@ -267,7 +282,7 @@ func emitMachO64Executable(layout *MachOImageLayout, textBytes []byte, rodataByt
 	copy(linkEditName[:], "__LINKEDIT")
 	out.Write(linkEditName[:])
 	_ = binary.Write(&out, binary.LittleEndian, machoBaseAddr+linkEditFileOff)
-	_ = binary.Write(&out, binary.LittleEndian, uint64(alignUpU32(uint32(linkEditSize), machoPageAlign)))
+	_ = binary.Write(&out, binary.LittleEndian, uint64(alignUpU32(uint32(linkEditSize), pageAlign)))
 	_ = binary.Write(&out, binary.LittleEndian, linkEditFileOff)
 	_ = binary.Write(&out, binary.LittleEndian, linkEditSize)
 	_ = binary.Write(&out, binary.LittleEndian, uint32(1)) // maxprot: r--
@@ -298,9 +313,9 @@ func emitMachO64Executable(layout *MachOImageLayout, textBytes []byte, rodataByt
 	_ = binary.Write(&out, binary.LittleEndian, uint64(layout.TextRVA)) // entryoff
 	_ = binary.Write(&out, binary.LittleEndian, uint64(0))              // stacksize
 
-	// Pad header to 0x1000
-	if out.Len() < int(machoPageAlign) {
-		out.Write(make([]byte, int(machoPageAlign)-out.Len()))
+	// Pad header to TextRVA (0x1000 on amd64, 0x4000 on arm64)
+	if out.Len() < int(layout.TextRVA) {
+		out.Write(make([]byte, int(layout.TextRVA)-out.Len()))
 	}
 
 	// Write .text

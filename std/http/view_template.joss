@@ -1,4 +1,27 @@
 // Pure-Joss view template compiler/renderer (migrated from pkg/viewtemplate).
+private func __joss_sanitize_view_chunk_key(string $viewKey): string {
+    string $safe = ""
+    int $i = 0
+    while ($i < strlen($viewKey)) {
+        string $ch = substr($viewKey, $i, 1)
+        int $code = __joss_string_byte_at($viewKey, $i)
+        bool $allowed = ($code >= 97 && $code <= 122) || ($code >= 65 && $code <= 90) || ($code >= 48 && $code <= 57) || $code == 95 || $code == 45 || $code == 46
+        $safe = $safe . ($allowed ? $ch : "_")
+        $i = $i + 1
+    }
+    return(strlen($safe) > 0) ? $safe : "view"
+}
+
+public func __joss_dev_view_chunk(string $viewKey, int $index): string {
+    guard ($index >= 0) : {
+        return ""
+    }
+    string $safeKey = __joss_sanitize_view_chunk_key($viewKey)
+    string $path = "assets/.joss_cache/views/" . $safeKey . "." . $index . ".chunk"
+    mixed $content = file_get_contents($path)
+    return($content == null) ? "" : strval($content)
+}
+
 public class JossViewTemplate {
     private static func isIdentChar(string $ch): bool {
         (($ch >= "a" && $ch <= "z") || ($ch >= "A" && $ch <= "Z") || ($ch >= "0" && $ch <= "9") || $ch == "_") ? {

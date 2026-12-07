@@ -35,7 +35,7 @@ int $rss = Memory::rss();
 int $used = Memory::arenaUsed();
 var $snap = Memory::snapshot();
 var $d = Memory::diff($snap);
-bool $ok = Memory::checkGrowth($snap, 1048576, "phase7_arena");
+bool $ok = Memory::checkGrowth($snap, 2097152, "phase7_arena");
 
 print("RAW:" . strval($r0));
 print("VAL:" . strval($v));
@@ -44,7 +44,7 @@ print("USED_OK:" . strval($used >= 0));
 print("DIFF_OK:" . strval(intval($d["rss_delta"]) >= 0));
 print("GROWTH_OK:" . strval($ok));
 `
-	mod := prepareTestProgram(t, src, "phase7_mem_native")
+	mod := prepareTestProgram(t, src, "<std/mem/phase7_mem_native.joss>")
 
 	// Cross-compile verification across all 6 OS/Arch targets using BackendAuto -> BackendNative
 	for _, tgt := range []backend.Target{

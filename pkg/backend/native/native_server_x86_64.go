@@ -423,9 +423,28 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 		b.emitBytes(0x48, 0x63, 0xC0) // movsxd rax, eax (sign-extend WinSock int return so SOCKET_ERROR=-1 is negative)
 		b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
 		b.emitJleLabel(".sock_recv_nullterm_zero")
+		b.emitBytes(0x49, 0x89, 0xC4) // mov r12, rax (received length)
 		// bufPtr[rax] = 0
 		b.emitBytes(0xC6, 0x04, 0x03, 0x00) // mov byte ptr [rbx + rax], 0
-		b.emitBytes(0x48, 0x89, 0xD8)       // mov rax, rbx
+		b.emitBytes(0x48, 0x31, 0xD2)       // xor rdx, rdx (scan index)
+		b.defineLabel(".sock_win_recv_scan_nul")
+		b.emitBytes(0x4C, 0x39, 0xE2) // cmp rdx, r12
+		b.emitJaeLabel(".sock_win_recv_text")
+		b.emitBytes(0x80, 0x3C, 0x13, 0x00) // cmp byte ptr [rbx+rdx], 0
+		b.emitJeLabel(".sock_win_recv_binary")
+		b.emitBytes(0x48, 0xFF, 0xC2) // inc rdx
+		b.emitJmpLabel(".sock_win_recv_scan_nul")
+		b.defineLabel(".sock_win_recv_binary")
+		b.emitBytes(0xB9, 0x18, 0x00, 0x00, 0x00) // mov ecx, 24
+		b.emitCallLabel("__joss_os_alloc")
+		b.emitBytes(0x48, 0xBA) // movabs rdx, JOSS_TAG_BYTES
+		b.emitU64(0x8192A3B400000008)
+		b.emitBytes(0x48, 0x89, 0x10)       // [rax] = tag
+		b.emitBytes(0x48, 0x89, 0x58, 0x08) // [rax+8] = buf
+		b.emitBytes(0x4C, 0x89, 0x60, 0x10) // [rax+16] = len
+		b.emitJmpLabel(".sock_recv_ret")
+		b.defineLabel(".sock_win_recv_text")
+		b.emitBytes(0x48, 0x89, 0xD8) // mov rax, rbx
 		b.emitJmpLabel(".sock_recv_ret")
 
 		b.defineLabel(".sock_recv_nullterm_zero")
@@ -481,7 +500,26 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 
 		b.emitBytes(0x48, 0x85, 0xC0)
 		b.emitJleLabel(".sock_posix_recv_zero")
+		b.emitBytes(0x49, 0x89, 0xC4)                   // mov r12, rax (received length)
 		b.emitBytes(0x41, 0xC6, 0x44, 0x05, 0x00, 0x00) // mov byte ptr [r13 + rax], 0
+		b.emitBytes(0x48, 0x31, 0xD2)                   // xor rdx, rdx
+		b.defineLabel(".sock_posix_recv_scan_nul")
+		b.emitBytes(0x4C, 0x39, 0xE2) // cmp rdx, r12
+		b.emitJaeLabel(".sock_posix_recv_text")
+		b.emitBytes(0x41, 0x80, 0x7C, 0x15, 0x00, 0x00) // cmp byte ptr [r13+rdx], 0
+		b.emitJeLabel(".sock_posix_recv_binary")
+		b.emitBytes(0x48, 0xFF, 0xC2) // inc rdx
+		b.emitJmpLabel(".sock_posix_recv_scan_nul")
+		b.defineLabel(".sock_posix_recv_binary")
+		b.emitBytes(0xB9, 0x18, 0x00, 0x00, 0x00) // mov ecx, 24
+		b.emitCallLabel("__joss_os_alloc")
+		b.emitBytes(0x48, 0xBA) // movabs rdx, JOSS_TAG_BYTES
+		b.emitU64(0x8192A3B400000008)
+		b.emitBytes(0x48, 0x89, 0x10)       // [rax] = tag
+		b.emitBytes(0x4C, 0x89, 0x68, 0x08) // [rax+8] = buf
+		b.emitBytes(0x4C, 0x89, 0x60, 0x10) // [rax+16] = len
+		b.emitJmpLabel(".sock_posix_recv_ret")
+		b.defineLabel(".sock_posix_recv_text")
 		b.emitBytes(0x4C, 0x89, 0xE8)
 		b.emitJmpLabel(".sock_posix_recv_ret")
 
@@ -519,8 +557,15 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 		// Calculate strlen(strPtr)
 		b.emitBytes(0x48, 0x89, 0xD1) // mov rcx, rdx
 		b.emitCallLabel("__joss_rt_strlen")
-		b.emitBytes(0x49, 0x89, 0xC4) // mov r12, rax (len)
-		b.emitBytes(0x48, 0x85, 0xC0)
+		b.emitBytes(0x49, 0x89, 0xC4)       // mov r12, rax (len)
+		b.emitBytes(0x49, 0x8B, 0x45, 0x00) // mov rax, [r13]
+		b.emitBytes(0x49, 0xBB)             // movabs r11, JOSS_TAG_BYTES
+		b.emitU64(0x8192A3B400000008)
+		b.emitBytes(0x4C, 0x39, 0xD8) // cmp rax, r11
+		b.emitJneLabel(".sock_win_send_payload_ready")
+		b.emitBytes(0x4D, 0x8B, 0x6D, 0x08) // mov r13, [r13+8]
+		b.defineLabel(".sock_win_send_payload_ready")
+		b.emitBytes(0x4D, 0x85, 0xE4) // test r12, r12
 		b.emitJeLabel(".sock_send_zero")
 
 		// If [r14 + 24] (tlsSsl) != 0, call SSL_write(ssl, strPtr, len)
@@ -562,8 +607,15 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 		// strlen(rcx = strPtr)
 		b.emitBytes(0x48, 0x89, 0xD1) // mov rcx, rdx
 		b.emitCallLabel("__joss_rt_strlen")
-		b.emitBytes(0x49, 0x89, 0xC4) // mov r12, rax
-		b.emitBytes(0x48, 0x85, 0xC0)
+		b.emitBytes(0x49, 0x89, 0xC4)       // mov r12, rax
+		b.emitBytes(0x49, 0x8B, 0x45, 0x00) // mov rax, [r13]
+		b.emitBytes(0x49, 0xBB)             // movabs r11, JOSS_TAG_BYTES
+		b.emitU64(0x8192A3B400000008)
+		b.emitBytes(0x4C, 0x39, 0xD8) // cmp rax, r11
+		b.emitJneLabel(".sock_posix_send_payload_ready")
+		b.emitBytes(0x4D, 0x8B, 0x6D, 0x08) // mov r13, [r13+8]
+		b.defineLabel(".sock_posix_send_payload_ready")
+		b.emitBytes(0x4D, 0x85, 0xE4) // test r12, r12
 		b.emitJeLabel(".sock_posix_send_zero")
 
 		// If [r14 + 24] (tlsSsl) != 0, call SSL_write(ssl, strPtr, len)

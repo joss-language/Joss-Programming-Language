@@ -7,7 +7,7 @@ public class JossFixer {
         return false
     }
 
-    private static func rewriteCodeSegment(string $code) : map {
+    private static func rewriteCodeSegment(string $code) : map<string, mixed> {
         int $changes = 0
         string $out = ""
         int $n = strlen($code)
@@ -46,11 +46,13 @@ public class JossFixer {
             $out = $out . substr($code, $i, 1)
             $i = $i + 1
         }
-        return {"text" : $out, "changes" : $changes
+        map<string, mixed> $res = {}
+        $res["text"] = $out
+        $res["changes"] = $changes
+        return $res
     }
-}
 
-public static func fix(string $source) : map {
+public static func fix(string $source) : map<string, mixed> {
     int $n = strlen($source)
     int $i = 0
     string $out = ""
@@ -115,9 +117,9 @@ public static func fix(string $source) : map {
         $out = $out . strval($rw2 ["text"])
         $totalChanges = $totalChanges + intval($rw2 ["changes"])
     }
-    return {
-    "source" : JossFormatter::format($out),
-    "changes" : $totalChanges
-}
+    map<string, mixed> $res = {}
+    $res["source"] = JossFormatter::format($out)
+    $res["changes"] = $totalChanges
+    return $res
 }
 }

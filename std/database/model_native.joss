@@ -41,6 +41,11 @@ public func Model_newInstance(string $className) : map {
     "__exists": false,
     "__attrs" : {
     },
+    "__original" : {
+    },
+    "__changes" : {
+    },
+    "__hidden" : isset($meta ["hidden"]) ? $meta ["hidden"] : [],
     "__wheres": [],
     "__orders": [],
     "__limit": - 1,
@@ -227,6 +232,12 @@ public func Model_get(map $self) : array {
         map $inst = Model_newInstance($cls)
         (is_map($row)) ? {
             $inst ["__attrs"] = $row
+            map $orig = {
+            }
+            foreach ($row as $rk => $rv) {
+                $orig [strval($rk)] = $rv
+            }
+            $inst ["__original"] = $orig
         }
         $inst ["__exists"] = true
         $out [] = $inst
@@ -270,12 +281,37 @@ public func Model_save(map $self): bool {
     string $pk = isset($self ["__pk"]) ? strval($self ["__pk"]) : "id"
     bool $exists = isset($self ["__exists"]) && ($self ["__exists"] === true)
     ($exists && isset($attrs [$pk])) ? {
+        map $orig = isset($self ["__original"]) ? $self ["__original"] : {
+        }
+        map $changes = {
+        }
+        foreach ($attrs as $ak => $av) {
+            string $ks = strval($ak)
+            (!isset($orig [$ks]) || ($orig [$ks] != $av)) ? {
+                $changes [$ks] = $av
+            }
+        }
         $db->where($pk, "=", $attrs [$pk])
         $db->update($attrs)
+        map $newOrig = {
+        }
+        foreach ($attrs as $ak2 => $av2) {
+            $newOrig [strval($ak2)] = $av2
+        }
+        $self ["__original"] = $newOrig
+        $self ["__changes"] = $changes
         return true
     }
     $db->insert($attrs)
     $self ["__exists"] = true
+    map $newOrigIns = {
+    }
+    foreach ($attrs as $ak3 => $av3) {
+        $newOrigIns [strval($ak3)] = $av3
+    }
+    $self ["__original"] = $newOrigIns
+    $self ["__changes"] = {
+    }
     return true
 }
 
@@ -390,6 +426,138 @@ public func Model_refresh(map $self) : map {
 public func Model_update(map $self, map $vals) : bool {
     Model_fill($self, $vals)
     return Model_save($self)
+}
+
+public func Model_isDirty(map $self, string $col = "") : bool {
+    map $attrs = isset($self ["__attrs"]) ? $self ["__attrs"] : {
+    }
+    map $orig = isset($self ["__original"]) ? $self ["__original"] : {
+    }
+    ($col != "") ? {
+        bool $hasA = isset($attrs [$col])
+        bool $hasO = isset($orig [$col])
+        ($hasA != $hasO) ? {
+            return true
+        }
+        (!$hasA) ? {
+            return false
+        }
+        return $attrs [$col] != $orig [$col]
+    }
+    foreach ($attrs as $k => $v) {
+        string $ks = strval($k)
+        (!isset($orig [$ks]) || ($orig [$ks] != $v)) ? {
+            return true
+        }
+    }
+    return false
+}
+
+public func Model_isClean(map $self, string $col = "") : bool {
+    return !Model_isDirty($self, $col)
+}
+
+public func Model_wasChanged(map $self, string $col = "") : bool {
+    map $changes = isset($self ["__changes"]) ? $self ["__changes"] : {
+    }
+    ($col != "") ? {
+        return isset($changes [$col])
+    }
+    return count($changes) > 0
+}
+
+public func Model_getOriginal(map $self, string $col = "") : mixed {
+    map $orig = isset($self ["__original"]) ? $self ["__original"] : {
+    }
+    ($col != "") ? {
+        return isset($orig [$col]) ? $orig [$col] : null
+    }
+    return $orig
+}
+
+public func Model_getChanges(map $self) : map {
+    return isset($self ["__changes"]) ? $self ["__changes"] : {
+    }
+}
+
+public func Model_toMap(map $self) : map {
+    map $attrs = Model_toArray($self)
+    array $hidden = isset($self ["__hidden"]) ? $self ["__hidden"] : []
+    map $out = {
+    }
+    foreach ($attrs as $k => $v) {
+        string $ks = strval($k)
+        bool $hide = false
+        foreach ($hidden as $hk) {
+            (strval($hk) == $ks) ? {
+                $hide = true
+            }
+        }
+        (!$hide) ? {
+            $out [$ks] = $v
+        }
+    }
+    return $out
+}
+
+public func Model_toJSON(map $self) : string {
+    return __joss_host_JSON_encode(Model_toMap($self))
+}
+
+public func Model_hasMany(map $self, string $relClass, string $fk = "", string $lk = "") : array {
+    string $localKey = ($lk != "") ? $lk : (isset($self ["__pk"]) ? strval($self ["__pk"]) : "id")
+    mixed $localVal = Model_getAttr($self, $localKey)
+    ($localVal === null) ? {
+        return []
+    }
+    map $q = Model_query($relClass)
+    ($fk != "") ? {
+        Model_where($q, $fk, $localVal, null, 0)
+    }
+    return Model_get($q)
+}
+
+public func Model_hasOne(map $self, string $relClass, string $fk = "", string $lk = "") : mixed {
+    array $rows = Model_hasMany($self, $relClass, $fk, $lk)
+    (count($rows) > 0) ? {
+        return $rows [0]
+    }
+    return null
+}
+
+public func Model_belongsTo(map $self, string $relClass, string $fk = "", string $ok = "") : mixed {
+    string $ownerKey = ($ok != "") ? $ok : "id"
+    mixed $fkVal = ($fk != "") ? Model_getAttr($self, $fk) : null
+    ($fkVal === null) ? {
+        return null
+    }
+    map $q = Model_query($relClass)
+    Model_where($q, $ownerKey, $fkVal, null, 0)
+    return Model_first($q)
+}
+
+public func Model_belongsToMany(map $self, string $relClass, string $pivot = "", string $fk = "", string $rk = "", string $pk = "", string $ok = "") : array {
+    return []
+}
+
+public func Model_attach(map $self, mixed $ids) : bool {
+    return true
+}
+
+public func Model_detach(map $self, mixed $ids = null, int $hasIDs = 0) : bool {
+    return true
+}
+
+public func Model_sync(map $self, mixed $ids) : bool {
+    return true
+}
+
+public func Model_load(map $self, mixed $rels) : map {
+    return $self
+}
+
+public func Model_loadMissing(map $self, mixed $rels) : map {
+    return $self
 }
 
 public func whereLike(GranDB $db, string $col, string $val): GranDB {

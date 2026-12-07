@@ -46,10 +46,6 @@ The complete runtime lives in **pure Joss (`std/*.joss`)** backed by declarative
 - `std/database/db_native.joss`, `std/database/blueprint.joss`, `std/database/model_native.joss`, `std/database/grandb.joss`: native SQLite via FFI, Schema DDL, and Model ORM.
 - `std/date/datetime.joss`, `std/json/decoder.joss`, `std/system/io_streams.joss`, `std/system/cron_host.joss`, `std/system/cron_scheduler.joss`: dates, JSON, file streams, and Cron tasks in pure Joss.
 - **Optional LLVM bridge (`pkg/backend/llvm`)**: activated only when the project explicitly declares `llvm: true` and its external libraries in `joss.yaml` (`libraries: [...]`), emitting self-contained LLVM IR over `libc` with zero Joss `.c` files.
-- `joss_db_rt.c`: native support for SQLite, PostgreSQL, MySQL/MariaDB, and ODBC/SQL Server.
-- `std/auth/crypto_host.joss`: pure-Joss SHA-256, PBKDF2, JWT, and TOTP policy; it delegates only cryptographic primitives and CSPRNG to the Rust runtime. Legacy bcrypt verification temporarily remains as a low-level ABI primitive in the C core.
-- `std/system/cron_host.joss` and `std/system/cron_scheduler.joss`: pure-Joss Cron validation, aliases, matching, registry, ticker, and callback invocation. `Future` uses an ABI ownership box and `__joss_runtime_shutdown` stops and awaits the ticker before teardown; `joss_cron_rt.inc` has been deleted.
-- `joss_gui_rt.c`: native desktop windows (WebView2 / WebKitGTK / WKWebView).
 
 The native path centralizes lowering and verification in `ir.LowerAndVerify`.
 `joss run`, `joss build`, and `joss emit-ir` use that same
@@ -203,6 +199,7 @@ Overwriting, expiring, forgetting, or flushing an entry destroys its scope;
 former `fn_Cache_*` functions and their global tables were removed from C.
 
 `joss build` always compiles through the native AOT path (`PreparedProgram → Joss Native IR → ir.VerifyProgram → Native Backend / LLVM -O3`), generating real self-contained native executables (PE `.exe`, ELF, Mach-O) in `build/` without serializing the AST or embedding a Go runtime:
+- **Amounts and decimal**: `decimal` is represented as `double` only at the native ABI boundary; the lowerer and backend emit `fadd`/`fmul`/`fdiv` operations and explicit conversions. Numbers decoded from mixed JSON are normalized before being used as integers, avoiding interpreting IEEE-754 bits as an `int64`.
 - **Pure CLI programs**: Compiled to pure machine code / LLVM `-O3` (~14 KB - 32 KB) with no companion DLLs.
 - **Applications with web/DB/GUI services**: Selectively link the C11 modules in `runtime/native/` required by the program and seal the encrypted VFS/configuration with AES-256 (`env.enc`).
 
@@ -260,4 +257,9 @@ The fifth phase consolidates ownership, safe concurrency, session contracts, and
 - **WebSocket Isolation and Callbacks**: The connection currently executes `onMessage` and `onClose`; the handler receives the socket followed by positional route parameters. `onConnect`, `onError`, and a `$params` variable are not yet part of the implemented contract. The server provides a forked runtime per request, while tests protect cleanup, panic isolation, and concurrent messaging.
 - **Runtime Pool Defense**: `Runtime.Free()` uses `atomic.Bool.CompareAndSwap` so only one caller can clean up and return an instance to `sync.Pool`. Global asset initialization is serialized independently so concurrent acquisitions do not write the singleton simultaneously.
 - **Native Metadata Expansion**: Nine classes use `NativeMethodDefinition` (`Stack`, `Queue`, `Math`, `JSON`, `Markdown`, `UUID`, `Lang`, `Console`, `Zip`). Text operations are exposed as global functions; native metadata publishes names and return types for the remaining classes.
-- **Rune-Aware Positioning in View Templates**: The directive scanner and linter (`pkg/viewtemplate`) compute exact columns by counting UTF-8 runes, guaranteeing absolute consistency in diagnostics in the presence of multibyte characters.
+- **Rune-Aware Positioning in View Templates**: The directive scanner and linter (`pkg/viewtemplate`) computes exact columns by counting UTF-8 runes, guaranteeing absolute consistency in diagnostics against multibyte characters.
+
+## Sixth architecture phase — Joss Native + `extern` and optional LLVM bridge
+
+- **Joss Native as default engine (zero CLI flags)**: `joss run`, `joss server`, `joss program`, and `joss build` compile by default using the native backend (`x86_64` and `AArch64`) with a linear-scan register allocator (`pkg/backend/native/regalloc.go`), redundant boxing elimination (`pkg/ir/optimizer.go`), `__joss_syscall` intrinsic, and direct `extern` dynamic import from OS DLLs/SOs (`std/sys/win32.joss`, `std/sys/linux.joss`, `std/net/socket_native.joss`) without unnecessarily linking Rust or C.
+- **Automatic LLVM bridge under explicit manifest (`joss.yaml`)**: Auto-imports remain exclusive to the Joss language. When a project uses `extern` against third-party external libraries, the automatic selector activates the LLVM bridge only if `llvm: true` and each library are declared in `joss.yaml`; otherwise it aborts with `JOSS-LLVM-001` or `JOSS-EXTERN-001`. Under LLVM, `libjoss_rt_rs.a` is linked strictly on demand.

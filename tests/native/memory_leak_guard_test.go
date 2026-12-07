@@ -23,12 +23,16 @@ func compileAndRunNativeMemoryProbe(t *testing.T, name, src string) (string, str
 	if len(p.Errors()) > 0 {
 		t.Fatalf("parse errors: %v", p.Errors())
 	}
-	units := append([]analyzer.SourceUnit{{Path: name + ".joss", Program: astProg}}, std.GetStdlibUnits()...)
+	unitPath := name + ".joss"
+	if strings.HasPrefix(name, "<std/") {
+		unitPath = name
+	}
+	units := append([]analyzer.SourceUnit{{Path: unitPath, Program: astProg}}, std.GetStdlibUnits()...)
 	prep := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
 	if prep.HasErrors() {
 		t.Fatalf("analyze errors: %v", prep.Diagnostics)
 	}
-	reach := analyzer.BuildReachabilityGraph(prep, analyzer.ReachabilityOptions{Entrypoint: name + ".joss"})
+	reach := analyzer.BuildReachabilityGraph(prep, analyzer.ReachabilityOptions{Entrypoint: unitPath})
 	if !reach.IsFunctionReachable("__joss_gc_should_manage") {
 		t.Fatal("pure-Joss memory policies are not reachable")
 	}
@@ -55,7 +59,8 @@ func compileAndRunNativeMemoryProbe(t *testing.T, name, src string) (string, str
 	if err := ir.NewVerifier().Verify(irProg); err != nil {
 		t.Fatalf("verify error: %v\nIR:\n%s", err, irProg.Dump())
 	}
-	outPath := filepath.Join(t.TempDir(), name)
+	safeName := strings.NewReplacer("<", "", ">", "", "/", "_", "\\", "_").Replace(name)
+	outPath := filepath.Join(t.TempDir(), safeName)
 	if runtime.GOOS == "windows" {
 		outPath += ".exe"
 	}
@@ -200,7 +205,7 @@ public func runOSMemProbe(): void {
 }
 runOSMemProbe()
 `
-	stdout, stderr := compileAndRunNativeMemoryProbe(t, "os_ffi_mem", src)
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "<std/mem/os_ffi_mem.joss>", src)
 	if !strings.Contains(stdout, "OS_FFI_OK") {
 		t.Fatalf("expected OS_FFI_OK, got stdout=%q stderr=%q", stdout, stderr)
 	}
@@ -224,7 +229,7 @@ public func runPointerProbe(): void {
 }
 runPointerProbe()
 `
-	stdout, stderr := compileAndRunNativeMemoryProbe(t, "unsafe_raw_pointer", src)
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "<std/mem/unsafe_raw_pointer.joss>", src)
 	if strings.Contains(stdout, "FAIL_") || !strings.Contains(stdout, "RAW_POINTER_OK") {
 		t.Fatalf("expected RAW_POINTER_OK, got stdout=%q stderr=%q", stdout, stderr)
 	}

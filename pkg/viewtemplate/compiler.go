@@ -2,7 +2,6 @@ package viewtemplate
 
 import (
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -373,36 +372,30 @@ func SanitizeViewChunkKey(viewKey string) string {
 	return b.String()
 }
 
-// WriteViewChunksFile serializes static HTML chunks for a dev view into a binary
-// file (`uint32 count`, then `uint32 len + raw bytes` per chunk) via atomic rename.
+// WriteViewChunksFile writes every static HTML chunk as an independent text file
+// via atomic rename. Keeping chunks as text lets the Pure-Joss hot-reload runtime
+// read them with file_get_contents without introducing a second binary decoder.
 func WriteViewChunksFile(cacheDir, viewKey string, chunks []string) error {
 	if err := os.MkdirAll(cacheDir, 0755); err != nil {
 		return err
 	}
-	totalSize := 4
-	for _, c := range chunks {
-		totalSize += 4 + len(c)
-	}
-	buf := make([]byte, totalSize)
-	binary.LittleEndian.PutUint32(buf[0:4], uint32(len(chunks)))
-	off := 4
-	for _, c := range chunks {
-		binary.LittleEndian.PutUint32(buf[off:off+4], uint32(len(c)))
-		off += 4
-		copy(buf[off:off+len(c)], c)
-		off += len(c)
-	}
-	targetPath := filepath.Join(cacheDir, SanitizeViewChunkKey(viewKey)+".chunks")
-	if existing, err := os.ReadFile(targetPath); err == nil && len(existing) == len(buf) && string(existing) == string(buf) {
-		return nil
-	}
-	tmpPath := fmt.Sprintf("%s.tmp-%d", targetPath, os.Getpid())
-	if err := os.WriteFile(tmpPath, buf, 0644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, targetPath); err != nil {
-		_ = os.Remove(tmpPath)
-		return os.WriteFile(targetPath, buf, 0644)
+	stem := SanitizeViewChunkKey(viewKey)
+	for idx, chunk := range chunks {
+		targetPath := filepath.Join(cacheDir, fmt.Sprintf("%s.%d.chunk", stem, idx))
+		buf := []byte(chunk)
+		if existing, err := os.ReadFile(targetPath); err == nil && string(existing) == chunk {
+			continue
+		}
+		tmpPath := fmt.Sprintf("%s.tmp-%d", targetPath, os.Getpid())
+		if err := os.WriteFile(tmpPath, buf, 0644); err != nil {
+			return err
+		}
+		if err := os.Rename(tmpPath, targetPath); err != nil {
+			_ = os.Remove(tmpPath)
+			if err := os.WriteFile(targetPath, buf, 0644); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

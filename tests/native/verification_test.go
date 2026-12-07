@@ -24,7 +24,11 @@ func prepareTestProgram(t *testing.T, source string, name string) *ir.Program {
 		t.Fatalf("parser errors: %v", p.Errors())
 	}
 
-	units := []analyzer.SourceUnit{{Path: name + ".joss", Program: prog}}
+	unitPath := name + ".joss"
+	if strings.HasPrefix(name, "<std/") {
+		unitPath = name
+	}
+	units := []analyzer.SourceUnit{{Path: unitPath, Program: prog}}
 	report := core.AnalyzeSourceUnits(units)
 	prep := report.Prepared
 	if prep.HasErrors() {

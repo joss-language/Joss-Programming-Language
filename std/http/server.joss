@@ -28,6 +28,11 @@ public class HttpServer {
             return
         }
 
+        var $guiHeadless = env("JOSS_GUI_HEADLESS")
+        ($guiHeadless == "1" || $guiHeadless == "true") ? {
+            return
+        }
+
         string $startEnv = strtolower(trim(env("APP_ENV", "local")))
         bool $startProd = ($startEnv == "production" || $startEnv == "prod")
         string $bindHost = trim(env("HOST", env("JOSS_HOST", "")))
@@ -80,7 +85,7 @@ public class HttpServer {
             }  catch ($requestError) {
                 $client->close()
             }
-        })
+        }, false)
     }
 
     public static func handleClient(Socket $client) : void {
@@ -317,6 +322,9 @@ public class HttpServer {
     (strlen($sessLoadErr) > 0) ? {
         return "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nSession error: " . $sessLoadErr
     }
+    array $prevFlashKeys = isset($webSession->data ["_flash_keys"]) && is_array($webSession->data ["_flash_keys"]) ? $webSession->data ["_flash_keys"] : []
+    JossSessionRuntimeState::$flash = {
+    }
 
     // Auto-restore authenticated session from valid joss_token JWT cookie (Go applyJWTPersistence parity)
     bool $clearStaleJwtCookie = false
@@ -403,6 +411,10 @@ try {
 }  catch ($e) {
     $dispatchErr = strval($e)
 }
+array $tmpUploads = isset($requestData ["_tmp_uploads"]) ? $requestData ["_tmp_uploads"] : []
+foreach ($tmpUploads as $tmpUploadPath) {
+    unlink(strval($tmpUploadPath))
+}
 (strlen($dispatchErr) > 0) ? {
     print("[Server Error 500] " . $_method . " " . $path . ": " . $dispatchErr)
     ($wantsJson) ? {
@@ -414,12 +426,29 @@ try {
     return "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/html; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $errHtml
 }
 guard ($dispatched == "" || $dispatched == null) : {
+    foreach ($prevFlashKeys as $pfk) {
+        $webSession->forget(strval($pfk))
+    }
+    $webSession->forget("_flash_keys")
+    array $newFlashKeys = []
+    foreach (JossSessionRuntimeState::$flash as $fk => $fv) {
+        string $fks = strval($fk)
+        $webSession->data [$fks] = $fv
+        $newFlashKeys [] = $fks
+    }
+    (count($newFlashKeys) > 0) ? {
+        $webSession->data ["_flash_keys"] = $newFlashKeys
+    }
+    JossSessionRuntimeState::$flash = {
+    }
     $webSession->save()
     string $sessSaveErr = __joss_session_last_error()
     (strlen($sessSaveErr) > 0) ? {
         return "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nSession error: " . $sessSaveErr
     }
-    string $respStr = (str_starts_with(strval($dispatched), "HTTP/")) ? strval($dispatched) : ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n" . strval($dispatched))
+    var $dispatchHttpPos = strpos(strval($dispatched), "HTTP/")
+    bool $dispatchIsHttp = ($dispatchHttpPos !== false && intval($dispatchHttpPos) == 0)
+    string $respStr = ($dispatchIsHttp) ? strval($dispatched) : ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n" . strval($dispatched))
     ($deceptionEnabled && (str_starts_with($respStr, "HTTP/1.1 403") || str_starts_with($respStr, "HTTP/1.1 401") || str_starts_with($respStr, "HTTP/1.0 403") || str_starts_with($respStr, "HTTP/1.0 401"))) ? {
         print("[SECURITY DECEPTION] " . $_method . " " . $path . " -> Ocultando status como 404 Not Found (Cliente: " . $clientIp . ")")
         ($wantsJson) ? {

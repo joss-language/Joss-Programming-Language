@@ -143,8 +143,13 @@ public func __joss_host_Cron_runDue() : int {
 
 public func __joss_cron_run_scoped(mixed $callback): void {
     bool $ownsArena =!__joss_arena_is_active()
+    bool $previousArena = false
     ($ownsArena) ? {
         __joss_http_request_begin()
+        // Captured scheduler state outlives the job scope. Keep values written
+        // through a closure in persistent storage while diagnostics still
+        // observe the managed job scope as active.
+        $previousArena = joss_req_arena_pause()
     }
     try {
         $callback()
@@ -152,6 +157,7 @@ public func __joss_cron_run_scoped(mixed $callback): void {
         // A failed job must release its arena and allow the next job to run.
     }
     ($ownsArena) ? {
+        joss_req_arena_resume($previousArena)
         __joss_http_request_end()
     }
 }

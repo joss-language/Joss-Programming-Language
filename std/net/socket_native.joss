@@ -17,7 +17,8 @@ public func __joss_tcp_write(mixed $socket, string $data): int {
     int $length = strlen($data)
     while ($total < $length) {
         string $remaining = ($total == 0) ? $data : substr($data, $total)
-        int $written = intval($socket->send($remaining))
+        Socket $sock = $socket
+        int $written = intval($sock->send($remaining))
         ($written <= 0) ? {
             return($total > 0) ? $total : - 1
         }
@@ -30,7 +31,8 @@ public func __joss_tcp_read_bytes(mixed $socket, int $n) : string {
     ($socket == null || $n <= 0) ? {
         return ""
     }
-    return strval($socket->receive($n))
+    Socket $sock = $socket
+    return strval($sock->receive($n))
 }
 
 public func __joss_tcp_read_line(mixed $socket) : string {
@@ -43,7 +45,8 @@ public func __joss_tcp_read(mixed $socket, int $n = 4096) : string {
 
 public func __joss_tcp_close(mixed $socket): void {
     ($socket != null) ? {
-        $socket->close()
+        Socket $sock = $socket
+        $sock->close()
     }
 }
 

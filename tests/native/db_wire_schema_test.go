@@ -590,11 +590,11 @@ public class Main {
 			t.Fatalf("native closure binary failed: %v\noutput:\n%s", err, string(nativeOutBytes))
 		}
 
-		antCmd := exec.Command(jossExe, "run", "--anterior", srcPath)
+		antCmd := exec.Command(jossExe, "run", srcPath)
 		antCmd.Dir = workDir
 		antOutBytes, err := antCmd.CombinedOutput()
 		if err != nil {
-			t.Fatalf("joss run --anterior failed: %v\noutput:\n%s", err, string(antOutBytes))
+			t.Fatalf("joss run failed: %v\noutput:\n%s", err, string(antOutBytes))
 		}
 
 		norm := func(b []byte, stripSecurityBanner bool) string {
@@ -612,7 +612,7 @@ public class Main {
 		nativeOut := norm(nativeOutBytes, false)
 		antOut := norm(antOutBytes, true)
 		if nativeOut != antOut {
-			t.Fatalf("auto-backend closure output diverges from --anterior\nnative:\n%s\n--anterior:\n%s", nativeOut, antOut)
+			t.Fatalf("auto-backend closure output diverges from joss run\nnative:\n%s\njoss run:\n%s", nativeOut, antOut)
 		}
 		for _, wantLine := range []string{
 			"SUM:105",

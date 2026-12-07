@@ -328,6 +328,31 @@ print(nombre(null))
 
 Este diagnóstico indica que a linguagem e o runtime anterior suportam um recurso, mas o backend nativo ainda não consegue materializá-lo. O runtime anterior é o padrão; `joss run --native` força JIT e apresenta este erro quando falta suporte, sem trocar de mecanismo automaticamente.
 
+## Ponte LLVM e `extern` (`JOSS-LLVM-001`, `JOSS-EXTERN-001`)
+
+Os *autoimports* são exclusivos da linguagem Joss. As chamadas `extern` a DLLs padrão do sistema operacional são resolvidas diretamente no **Joss Native**, mas qualquer biblioteca externa de terceiros precisa ser declarada explicitamente em `joss.yaml`:
+
+- **`JOSS-LLVM-001`**: O código usa uma biblioteca externa com `extern`, mas `joss.yaml` não declara `llvm: true`.
+- **`JOSS-EXTERN-001`**: `llvm: true` está ativo, mas a biblioteca usada em `extern` não aparece em `libraries:` dentro de `joss.yaml`.
+
+Caso inválido (sem declarar em `joss.yaml`):
+
+<!-- joss-check: bloqueado en compilación si falta llvm: true y libraries en joss.yaml -->
+```joss
+extern "C" library "libcustom_codec.a" {
+    public func custom_hash(int $x): int
+}
+```
+
+Vizinho válido (`joss.yaml` com declaração explícita):
+
+```yaml
+name: mi_app
+llvm: true
+libraries:
+  - libcustom_codec.a
+```
+
 ## Próximo passo
 
 Agora que você conhece todos os diagnósticos e como resolvê-los, pode aprofundar-se em como o analisador semântico examina a árvore de sintaxe abstrata para emitir esses códigos:

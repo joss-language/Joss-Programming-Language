@@ -103,8 +103,8 @@ Produces `1`, `true`, and `true`. The first expression is `(8 * 5) % 3`.
 - `==`/`!=`: numeric comparison when applicable; fallback via
   textual representation for other values. For collections prefer
   `===`/`!==`, based on structural comparison.
-- `===`/`!==`: strict comparison by type and value, without coercion. `null ===
-  null` is true; `false`, `0`, `""`, `"0"`, and `null` are distinct values.
+- `===`/`!==`: strict comparison by type and value, without coercion.
+  `null === null` is true; `false`, `0`, `""`, `"0"`, and `null` are distinct values.
   Two strings are compared as strings and are never equal to a number or bool.
   Arrays and maps are compared structurally, applying this same rule to every
   element. `match` uses exactly these semantics.
@@ -194,13 +194,14 @@ read, or written inside `unsafe { ... }`.
 
 <!-- joss-check: requiere memoria nativa y bloque unsafe -->
 ```joss
-int $address = JossOS::allocRaw(16)
+JossArena $arena = new JossArena(4096)
+int $address = $arena->alloc(16)
 unsafe {
     explicit *int $word = $address
     (*$word) = 42
     int $value = *$word
 }
-JossOS::freeRaw($address)
+$arena->destroy()
 ```
 
 The compiler preserves pointer writes as side effects: forwarding and dead

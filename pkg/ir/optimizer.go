@@ -1285,7 +1285,9 @@ func EliminateDeadFunctions(prog *Program) {
 					}
 				case *CallBuiltinInst:
 					enqueue(i.BuiltinID)
-					if i.BuiltinID == "strtotime" {
+					if i.BuiltinID == "__joss_http_dispatch" && prog.Functions["__joss_http_dispatch"] == nil {
+						enqueue("joss_ws_run_loop")
+					} else if i.BuiltinID == "strtotime" {
 						enqueue("__joss_strtotime")
 					} else if i.BuiltinID == "base64_decode" {
 						enqueue("__joss_base64url_decode_str")

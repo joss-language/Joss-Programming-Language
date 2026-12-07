@@ -328,6 +328,31 @@ print(nombre(null))
 
 This diagnostic means the language and previous runtime support a feature, but the native backend cannot materialize it yet. The previous runtime is the default; `joss run --native` forces JIT and reports this error when support is missing, without switching engines automatically.
 
+## LLVM bridge and `extern` (`JOSS-LLVM-001`, `JOSS-EXTERN-001`)
+
+*Autoimports* are exclusive to the Joss language. `extern` calls to standard operating-system DLLs resolve directly in **Joss Native**, but any third-party external library must be declared explicitly in `joss.yaml`:
+
+- **`JOSS-LLVM-001`**: The code uses an external library with `extern` but `joss.yaml` does not declare `llvm: true`.
+- **`JOSS-EXTERN-001`**: `llvm: true` is active, but the library used in `extern` is not listed under `libraries:` inside `joss.yaml`.
+
+Invalid case (undeclared in `joss.yaml`):
+
+<!-- joss-check: bloqueado en compilación si falta llvm: true y libraries en joss.yaml -->
+```joss
+extern "C" library "libcustom_codec.a" {
+    public func custom_hash(int $x): int
+}
+```
+
+Valid neighbor (`joss.yaml` with explicit declaration):
+
+```yaml
+name: mi_app
+llvm: true
+libraries:
+  - libcustom_codec.a
+```
+
 ## Next step
 
 Now that you know all the diagnostics and how to resolve them, you can dive deeper into how the semantic analyzer inspects the abstract syntax tree to emit these codes:

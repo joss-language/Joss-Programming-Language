@@ -38,7 +38,7 @@ func TestCompileHTMLToJossWithSlotsPreservesStructureHashOnStaticEdit(t *testing
 	}
 }
 
-func TestSyncProjectViewChunksWritesBinaryChunks(t *testing.T) {
+func TestSyncProjectViewChunksWritesTextChunks(t *testing.T) {
 	tmp := t.TempDir()
 	viewsDir := filepath.Join(tmp, "app", "views")
 	cacheDir := filepath.Join(tmp, "assets", ".joss_cache", "views")
@@ -53,9 +53,12 @@ func TestSyncProjectViewChunksWritesBinaryChunks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SyncProjectViewChunks failed: %v", err)
 	}
-	chunkFile := filepath.Join(cacheDir, "welcome.chunks")
+	chunkFile := filepath.Join(cacheDir, "welcome.0.chunk")
 	if _, err := os.Stat(chunkFile); err != nil {
 		t.Fatalf("expected chunk file %s to exist: %v", chunkFile, err)
+	}
+	if contents, err := os.ReadFile(chunkFile); err != nil || string(contents) != "<h1>holas</h1>" {
+		t.Fatalf("unexpected initial chunk contents %q (err=%v)", string(contents), err)
 	}
 
 	if err := os.WriteFile(filepath.Join(viewsDir, "welcome.joss.html"), []byte("<h1>hola</h1>"), 0644); err != nil {
@@ -67,5 +70,8 @@ func TestSyncProjectViewChunksWritesBinaryChunks(t *testing.T) {
 	}
 	if hashes1["welcome"] != hashes2["welcome"] {
 		t.Fatalf("expected same structure hash after static text edit: %q vs %q", hashes1["welcome"], hashes2["welcome"])
+	}
+	if contents, err := os.ReadFile(chunkFile); err != nil || string(contents) != "<h1>hola</h1>" {
+		t.Fatalf("unexpected updated chunk contents %q (err=%v)", string(contents), err)
 	}
 }

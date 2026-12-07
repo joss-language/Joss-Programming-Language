@@ -103,8 +103,8 @@ Resulta em `1`, `true` e `true`. A primeira expressão é `(8 * 5) % 3`.
 - `==`/`!=`: comparação numérica quando aplicável; fallback mediante
   representação textual para outros valores. Para coleções prefira
   `===`/`!==`, baseados em comparação estrutural.
-- `===`/`!==`: comparação estrita por tipo e valor, sem coerção. `null ===
-  null` é verdadeiro; `false`, `0`, `""`, `"0"` e `null` são valores distintos.
+- `===`/`!==`: comparação estrita por tipo e valor, sem coerção.
+  `null === null` é verdadeiro; `false`, `0`, `""`, `"0"` e `null` são valores distintos.
   Duas strings são comparadas como strings e nunca são iguais a um número ou
   bool. Arrays e mapas são comparados estruturalmente, aplicando esta mesma
   regra a cada elemento. `match` usa exatamente esta semântica.
@@ -194,13 +194,14 @@ criado, convertido, lido ou escrito dentro de `unsafe { ... }`.
 
 <!-- joss-check: requiere memoria nativa y bloque unsafe -->
 ```joss
-int $address = JossOS::allocRaw(16)
+JossArena $arena = new JossArena(4096)
+int $address = $arena->alloc(16)
 unsafe {
     explicit *int $word = $address
     (*$word) = 42
     int $value = *$word
 }
-JossOS::freeRaw($address)
+$arena->destroy()
 ```
 
 O compilador preserva escritas por ponteiro como efeitos laterais: forwarding

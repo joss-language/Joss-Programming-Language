@@ -233,7 +233,6 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 	if err := l.lowerMissingReachableStdlibCalls(); err != nil {
 		return nil, err
 	}
-
 	// Prune dead functions for every execution mode. Restricting this to HTTP
 	// projects left unrelated standard-library methods in CLI IR and could pull
 	// in unavailable platform services (for example DB calls beside pure toSql).
@@ -3027,10 +3026,10 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		if !isBlueprintCall {
 			if calleeName == "__joss_dev_view_chunk" && len(args) == 2 {
 				retTmp := l.currentFn.NewTemp(TypeString, "view_chunk")
-				l.currBlock.AddInstruction(&CallRuntimeInst{
-					Dest: retTmp,
-					Func: "joss_dev_view_chunk",
-					Args: args,
+				l.currBlock.AddInstruction(&CallInst{
+					Dest:   retTmp,
+					Callee: "__joss_dev_view_chunk",
+					Args:   args,
 				})
 				return retTmp, nil
 			}
@@ -3102,6 +3101,15 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		// cannot distinguish them from raw pointers. Typed values need no cast.
 		if calleeName == "intval" && len(args) == 1 && args[0].Type().IsInteger() {
 			return args[0], nil
+		}
+		if (calleeName == "strval" || calleeName == "to_string") && len(args) == 1 && args[0].Type().IsInteger() {
+			strDest := l.currentFn.NewTemp(TypeString, "i64_str")
+			l.currBlock.AddInstruction(&CallRuntimeInst{
+				Dest: strDest,
+				Func: "joss_i64_to_str",
+				Args: []Value{args[0]},
+			})
+			return strDest, nil
 		}
 		var dest *TempValue
 		if retType.Kind != TypeKindVoid {
@@ -5326,6 +5334,11 @@ func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
 	}
 	for {
 		missing := make(map[string]bool)
+		if l.reachGraph != nil && l.reachGraph.HasCapability(analyzer.CapWebSocket) && l.prog.Functions["__joss_http_dispatch"] == nil && l.prog.Functions["joss_ws_run_loop"] == nil {
+			if _, ok := index["joss_ws_run_loop"]; ok {
+				missing["joss_ws_run_loop"] = true
+			}
+		}
 		for _, fn := range l.prog.Functions {
 			scanBlocks(fn.Blocks, missing)
 		}

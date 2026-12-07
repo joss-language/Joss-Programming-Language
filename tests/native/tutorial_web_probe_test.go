@@ -44,7 +44,7 @@ func httpGetLocal(addr, path string) (string, error) {
 }
 
 func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
-
+	t.Setenv("JOSS_HOT_RELOAD_URL", "http://127.0.0.1:19000")
 	origWd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -54,6 +54,7 @@ func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer os.Chdir(origWd)
+	defer os.RemoveAll(filepath.Join(webDir, "assets", ".joss_cache", "views"))
 
 	units, parseDiags := analyzer.LoadProject("main.joss", "app")
 	if len(parseDiags) > 0 {
@@ -70,6 +71,18 @@ func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 	irProg, err := ir.LowerAndVerify(report.Prepared, "tutorial_web", reach)
 	if err != nil {
 		t.Fatalf("LowerAndVerify failed: %v", err)
+	}
+	if irProg.Functions["__joss_dev_view_chunk"] == nil {
+		t.Fatal("hot-reload build did not retain the Pure-Joss view chunk loader")
+	}
+	chunkPath := filepath.Join(webDir, "assets", ".joss_cache", "views", "welcome.0.chunk")
+	if chunk, readErr := os.ReadFile(chunkPath); readErr != nil || !bytes.Contains(chunk, []byte("<!DOCTYPE html>")) {
+		t.Fatalf("hot-reload static view chunk was not written correctly at %s (err=%v, bytes=%d)", chunkPath, readErr, len(chunk))
+	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		if _, _, compileErr := backend.SelectCodeEmitter(backend.Target{OS: runtime.GOOS, Arch: arch}, false).Compile(irProg); compileErr != nil {
+			t.Fatalf("hot-reload view compilation failed for %s/%s: %v", runtime.GOOS, arch, compileErr)
+		}
 	}
 
 	target := backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}
@@ -115,7 +128,11 @@ func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 			break
 		}
 	}
-	if !strings.Contains(homeResp, "HTTP/1.1 200 OK") || !strings.Contains(homeResp, "Bienvenido a") {
+	if !strings.Contains(homeResp, "HTTP/1.1 200 OK") ||
+		!strings.Contains(homeResp, "<!DOCTYPE html>") ||
+		!strings.Contains(homeResp, "<html lang=\"es\"") ||
+		!strings.Contains(homeResp, "Bienvenido a") ||
+		!strings.Contains(homeResp, "Joss Compiler v") {
 		t.Fatalf("unexpected GET / response:\n%s\nserver logs:\n%s", homeResp, outBuf.String())
 	}
 

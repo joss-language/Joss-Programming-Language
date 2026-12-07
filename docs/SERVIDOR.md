@@ -28,7 +28,7 @@ después a MySQL, PostgreSQL o SQL Server conserva el mismo flujo de migraciones
 ## Capacidades
 
 - Archivos estáticos de `public/` servidos directamente en la raíz `/` (sin prefijo `/public/`) y recursos dinámicos (CSS/SCSS compilado en caché efímera y JS) bajo `/assets/`.
-- Hot-reload quirúrgico de estilos (`.scss`/`.css`), scripts (`.js`), vistas HTML (`.joss.html` sin reiniciar el servidor cuando cambia el marcado estático) y lógica `.joss` con compilación JIT rápida.
+- Hot-reload quirúrgico de estilos (`.scss`/`.css`), scripts (`.js`), vistas HTML (`.joss.html` sin reiniciar el servidor cuando cambia el marcado estático) y lógica `.joss` con compilación JIT rápida. Los fragmentos HTML estáticos se guardan atómicamente como texto en `assets/.joss_cache/views/` y el runtime Joss los recompone con las expresiones dinámicas de la vista.
 - CSRF, CORS, headers de seguridad y WebSockets.
 - Sesiones persistentes en archivo por defecto, o drivers `memory` y `redis`.
 - La cookie canónica de sesión es `joss_session`; se acepta `JOSS_SESSION` por compatibilidad.
