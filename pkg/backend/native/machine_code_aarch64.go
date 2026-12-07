@@ -2648,6 +2648,14 @@ func (b *ARM64Builder) emitNativeFileBytes() {
 	b.emitCall("fn_file_get_contents")
 	b.emitMovReg(regX20, regX0) // byte buffer
 	b.emitMovReg(regX21, regX1) // byte length returned in x1
+	b.emitCmp(regX21, regXZR)
+	b.emitBranchCond(condEQ, ".arm64_file_bytes_payload_ready")
+	b.emitLdr(regX2, regX20, 0)
+	b.emitLoadImm64(regX3, 0x8192A3B400000008) // JOSS_TAG_BYTES
+	b.emitCmp(regX2, regX3)
+	b.emitBranchCond(condNE, ".arm64_file_bytes_payload_ready")
+	b.emitLdr(regX20, regX20, 8)
+	b.defineLabel(".arm64_file_bytes_payload_ready")
 	b.emitMovReg(regX0, regX21)
 	b.emitCall("joss_arr_new")
 	b.emitMovReg(regX22, regX0) // result array

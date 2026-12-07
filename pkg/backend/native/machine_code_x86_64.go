@@ -3916,6 +3916,14 @@ func (b *MachineCodeBuilder) emitNativeFileBytes() {
 	b.emitCallLabel("fn_file_get_contents")
 	b.emitBytes(0x49, 0x89, 0xC5) // r13 = byte buffer
 	b.emitBytes(0x49, 0x89, 0xD6) // r14 = byte length returned in rdx
+	b.emitBytes(0x4D, 0x85, 0xF6) // test r14, r14
+	b.emitJeLabel(".file_bytes_payload_ready")
+	b.emitBytes(0x49, 0xB8) // movabs r8, JOSS_TAG_BYTES
+	b.emitU64(0x8192A3B400000008)
+	b.emitBytes(0x4D, 0x39, 0x45, 0x00) // cmp [r13], r8
+	b.emitJneLabel(".file_bytes_payload_ready")
+	b.emitBytes(0x4D, 0x8B, 0x6D, 0x08) // mov r13, [r13+8] (payload)
+	b.defineLabel(".file_bytes_payload_ready")
 	b.emitBytes(0x4C, 0x89, 0xF1) // rcx = capacity
 	b.emitCallLabel("joss_arr_new")
 	b.emitBytes(0x49, 0x89, 0xC4) // r12 = result array

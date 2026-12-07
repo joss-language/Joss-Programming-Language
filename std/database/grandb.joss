@@ -849,16 +849,16 @@ public class GranDB {
         return intval($this->insertWithResult($data, ""))
     }
 
-    public func insertReturningKey(map $data, string $key): mixed {
+    public func insertReturningKey(map $data, string $key) : mixed {
         guard ($key != "" && __joss_db_is_connected()) : {
             return null
         }
         return $this->insertWithResult($data, $key)
     }
 
-    private func insertWithResult(map $data, string $key): mixed {
+    private func insertWithResult(map $data, string $key) : mixed {
         ($this->tableName == "" || count($data) == 0) ? {
-            return ($key == "") ? 0 : null
+            return($key == "") ? 0 : null
         }
         (__joss_db_is_connected()) ? {
             var $prefix = env("PREFIX", env("DB_PREFIX", ""))
@@ -874,7 +874,7 @@ public class GranDB {
             var $sql = "INSERT INTO " . $fullTable . " (" . implode(", ", $cols) . ") VALUES (" . implode(", ", $placeholders) . ")"
             ($key != "") ? {
                 array $rows = __joss_db_query($sql . " RETURNING " . $this->assertIdentifier($key), $vals)
-                return (count($rows) > 0) ? $rows [0] [$key] : null
+                return(count($rows) > 0) ? $rows [0] [$key] : null
             }
             return intval(__joss_db_execute($sql, $vals))
         }
