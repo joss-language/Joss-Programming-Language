@@ -206,6 +206,8 @@ Terminal output:
 1. The `async` block acts as the **producer**: it sends `10`, then `20`, and finally signals that it is done by closing the channel with `close($canal)`.
 2. The `foreach` loop acts as the **consumer**: it patiently waits for each number, prints it, and as soon as it detects that the channel has been closed and is empty, the loop finishes cleanly and automatically.
 
+In Joss Native, `foreach` delivers a `null` message like any other value. With `foreach ($canal as $indice => $valor)`, the index starts at zero and counts the received messages. `break` ends the loop and leaves the channel available to other receivers.
+
 ---
 
 ## 7. Channel Multiplexing with `select`

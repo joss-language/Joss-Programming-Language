@@ -476,6 +476,16 @@ func (ctx *reachabilityContext) scanNode(node parser.Node) {
 		}
 	case *parser.ForeachStatement:
 		ctx.scanNode(n.Iterable)
+		kind := typesystem.Unknown
+		if ctx.facts != nil {
+			if inferred, ok := ctx.facts.InferredTypes[n.Iterable]; ok {
+				kind = inferred.Kind
+			}
+		}
+		if kind == typesystem.Channel || kind == typesystem.Mixed || kind == typesystem.Unknown || kind == typesystem.Union {
+			ctx.markFunctionLive("__joss_channel_iterable")
+			ctx.markFunctionLive("__joss_channel_next")
+		}
 		if n.Body != nil {
 			ctx.scanNode(n.Body)
 		}

@@ -1000,7 +1000,22 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 
 	var lenTemp Value
 	var isMapRt Value
+	var isChannel Value
 	if isDynamic {
+		var lengthReady *BasicBlock
+		kind := typesystem.Unknown
+		if l.prep != nil && l.prep.Facts != nil {
+			if inferred, ok := l.prep.Facts.InferredTypes[s.Iterable]; ok {
+				kind = inferred.Kind
+			}
+		}
+		mayBeChannel := kind == typesystem.Channel || kind == typesystem.Mixed || kind == typesystem.Unknown || kind == typesystem.Union
+		if _, available := l.resolveFunction("__joss_channel_next"); available && mayBeChannel {
+			channel := l.currentFn.NewTemp(TypeBool, "foreach_is_channel")
+			l.currBlock.AddInstruction(&CallInst{Dest: channel, Callee: "__joss_channel_iterable", Args: []Value{iterVal}})
+			isChannel = channel
+			lengthReady = l.newDetachedBlock("foreach_length_ready_")
+		}
 		isMapRtTemp := l.currentFn.NewTemp(TypeBool, fmt.Sprintf("fe_ismap_%d", feID))
 		isMapRt = isMapRtTemp
 		l.currBlock.AddInstruction(&CallRuntimeInst{
@@ -1010,6 +1025,12 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 		})
 		lenPtr := l.currentFn.NewTemp(PtrType(TypeI64), fmt.Sprintf("fe_len_%d_ptr", feID))
 		l.currentFn.EntryBlock.AddInstruction(&AllocaInst{Dest: lenPtr, AllocType: TypeI64})
+		if lengthReady != nil {
+			l.currBlock.AddInstruction(&StoreInst{Val: NewConstInt(0, TypeI64), Ptr: lenPtr})
+			collection := l.currentFn.NewBlock("foreach_collection_length_")
+			l.currBlock.SetTerminator(&BranchTerminator{Cond: isChannel, TrueBlock: lengthReady, FalseBlock: collection})
+			l.currBlock = collection
+		}
 
 		lenMapBlock := l.currentFn.NewBlock(fmt.Sprintf("foreach_len_map_%d_", feID))
 		lenArrBlock := l.newDetachedBlock(fmt.Sprintf("foreach_len_arr_%d_", feID))
@@ -1044,6 +1065,11 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 
 		l.currentFn.Blocks = append(l.currentFn.Blocks, lenMergeBlock)
 		l.currBlock = lenMergeBlock
+		if lengthReady != nil {
+			l.currBlock.SetTerminator(&JumpTerminator{Target: lengthReady})
+			l.currentFn.Blocks = append(l.currentFn.Blocks, lengthReady)
+			l.currBlock = lengthReady
+		}
 		lt := l.currentFn.NewTemp(TypeI64, fmt.Sprintf("fe_len_%d", feID))
 		l.currBlock.AddInstruction(&LoadInst{Dest: lt, Ptr: lenPtr})
 		lenTemp = lt
@@ -1108,6 +1134,11 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 	l.currBlock = condBlock
 	curIdx := l.currentFn.NewTemp(TypeI64, fmt.Sprintf("fe_idx_%d", feID))
 	l.currBlock.AddInstruction(&LoadInst{Dest: curIdx, Ptr: idxPtr})
+	var channelBody *BasicBlock
+	if isChannel != nil {
+		channelBody = l.newDetachedBlock("foreach_iteration_")
+		l.lowerForeachChannel(isChannel, iterVal, curIdx, valPtr, keyPtr, channelBody, afterBlock)
+	}
 	cmpTemp := l.currentFn.NewTemp(TypeBool, fmt.Sprintf("fe_cmp_%d", feID))
 	l.currBlock.AddInstruction(&CompareInst{
 		Op:    OpCmpLt,
@@ -1115,7 +1146,7 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 		Left:  curIdx,
 		Right: lenTemp,
 	})
-	condBlock.SetTerminator(&BranchTerminator{
+	l.currBlock.SetTerminator(&BranchTerminator{
 		Cond:       cmpTemp,
 		TrueBlock:  bodyBlock,
 		FalseBlock: afterBlock,
@@ -1220,6 +1251,11 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 		l.currBlock.AddInstruction(&StoreInst{Val: storeVal, Ptr: valPtr})
 	}
 
+	if channelBody != nil {
+		l.currBlock.SetTerminator(&JumpTerminator{Target: channelBody})
+		l.currentFn.Blocks = append(l.currentFn.Blocks, channelBody)
+		l.currBlock = channelBody
+	}
 	l.loopStack = append(l.loopStack, loopContext{continueBlock: stepBlock, breakBlock: afterBlock})
 	if err := l.lowerBlock(s.Body); err != nil {
 		return err
@@ -1252,6 +1288,30 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 	l.currentFn.Blocks = append(l.currentFn.Blocks, afterBlock)
 	l.currBlock = afterBlock
 	return nil
+}
+
+func (l *Lowerer) lowerForeachChannel(isChannel, iterable, index, valuePtr, keyPtr Value, body, exit *BasicBlock) {
+	receive := l.currentFn.NewBlock("foreach_channel_receive_")
+	bind := l.currentFn.NewBlock("foreach_channel_bind_")
+	collection := l.newDetachedBlock("foreach_collection_condition_")
+	l.currBlock.SetTerminator(&BranchTerminator{Cond: isChannel, TrueBlock: receive, FalseBlock: collection})
+	entryType := PtrType(StructType("JossChannelEntry", nil))
+	entry := l.currentFn.NewTemp(entryType, "foreach_channel_entry")
+	receive.AddInstruction(&CallInst{Dest: entry, Callee: "__joss_channel_next", Args: []Value{iterable}})
+	available := l.currentFn.NewTemp(TypeBool, "foreach_channel_available")
+	receive.AddInstruction(&CompareInst{Op: OpCmpNe, Dest: available, Left: entry, Right: NewConstNull(entryType)})
+	receive.SetTerminator(&BranchTerminator{Cond: available, TrueBlock: bind, FalseBlock: exit})
+	l.currBlock = bind
+	value := l.currentFn.NewTemp(TypeMixed, "foreach_channel_value")
+	bind.AddInstruction(&LoadFieldInst{Dest: value, Obj: entry, FieldName: "value"})
+	bind.AddInstruction(&StoreInst{Val: l.unboxIfTyped(value, valuePtr.Type().ElemType()), Ptr: valuePtr})
+	if keyPtr != nil {
+		key := l.boxIfMixed(index, keyPtr.Type().ElemType())
+		bind.AddInstruction(&StoreInst{Val: l.unboxIfTyped(key, keyPtr.Type().ElemType()), Ptr: keyPtr})
+	}
+	bind.SetTerminator(&JumpTerminator{Target: body})
+	l.currentFn.Blocks = append(l.currentFn.Blocks, collection)
+	l.currBlock = collection
 }
 
 func (l *Lowerer) lowerTryCatch(s *parser.TryCatchStatement) error {
@@ -4448,6 +4508,9 @@ func (l *Lowerer) mapType(lit string) Type {
 	}
 	if strings.HasPrefix(lit, "map<") {
 		return PtrType(StructType("map", nil))
+	}
+	if lit == "channel" || (strings.HasPrefix(lit, "channel<") && strings.HasSuffix(lit, ">")) {
+		return l.mapTypeSystemType(typesystem.Parse(lit))
 	}
 	if strings.HasPrefix(lit, "array<") && strings.HasSuffix(lit, ">") {
 		element := strings.TrimSpace(lit[len("array<") : len(lit)-1])

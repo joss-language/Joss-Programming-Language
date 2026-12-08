@@ -2035,6 +2035,61 @@ print(recv($persistent) === "request:359")
 	}
 }
 
+func TestDifferential_NativeChannelForeach(t *testing.T) {
+	const source = `
+private func consume(mixed $items): string {
+    string $result = ""
+    foreach ($items as $key => $value) {
+        ($key === 1) ? { continue }
+        $result = $result . strval($key) . ":" . (($value === null) ? "null" : strval($value)) . "|"
+    }
+    return $result
+}
+var $channel = make_chan(1)
+var $producer = async {
+    send($channel, null)
+    send($channel, "skip")
+    send($channel, 0.3m)
+    close($channel)
+    return true
+}
+print(consume($channel))
+print(await($producer))
+print(consume(["a", "b", "c"]))
+print(consume({"k": "v"}))
+
+channel<int> $typed = make_chan(2)
+send($typed, 10)
+send($typed, 20)
+close($typed)
+foreach ($typed as $item) {
+    print($item === 10)
+    break
+}
+print(recv($typed) === 20)
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "channel_foreach.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, output, err := wbBuildWithCLI(t, workDir, file, "channel_foreach", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, output)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	const want = "0:null|2:0.3|\ntrue\n0:a|2:c|\nk:v|\ntrue\ntrue"
+	for _, cmd := range []*exec.Cmd{exec.CommandContext(ctx, joss, "run", file), exec.CommandContext(ctx, binary)} {
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		if got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")); err != nil || got != want {
+			t.Fatalf("%v: output %q, error %v, want %q", cmd.Args, got, err, want)
+		}
+	}
+}
+
 func TestDifferential_NullAndStrictTypeIdentity(t *testing.T) {
 	source := `
 public func absent(): int? { return null; }

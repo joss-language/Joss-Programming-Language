@@ -125,7 +125,7 @@ public class JossNativeChannel {
         }
     }
 
-    public func receiveValue() : mixed {
+    public func receiveEntry() : JossChannelEntry ? {
         __joss_channel_publish_scope()
         fn_Mutex_lock($this->lock)
         JossChannelEntry ? $entry = $this->buffer->shift()
@@ -138,12 +138,12 @@ public class JossNativeChannel {
                 $this->signal($writer)
             }
             fn_Mutex_unlock($this->lock)
-            return $entry->value
+            return $entry
         }
         ($writer != null) ? {
             $this->signal($writer)
             fn_Mutex_unlock($this->lock)
-            return $writer->value
+            return $writer
         }
         $this->closed ? {
             fn_Mutex_unlock($this->lock)
@@ -151,7 +151,7 @@ public class JossNativeChannel {
         }
         JossChannelEntry $reader = new JossChannelEntry()
         $this->wait($this->readers, $reader)
-        return $reader->value
+        return $reader->delivered ? $reader : null
     }
 
     private func wakeClosed(JossChannelQueue $queue) : void {
@@ -197,11 +197,20 @@ public func __joss_builtin_send(mixed $channel, mixed $value) : mixed {
 }
 
 public func __joss_builtin_recv(mixed $channel) : mixed {
+    JossChannelEntry ? $entry = __joss_channel_next($channel)
+    return($entry == null) ? null : $entry->value
+}
+
+public func __joss_channel_iterable(mixed $channel) : bool {
+    return joss_channel_is_valid($channel)
+}
+
+public func __joss_channel_next(mixed $channel) : JossChannelEntry ? {
     (!joss_channel_is_valid($channel)) ? {
         return null
     }
     JossNativeChannel $target = $channel
-    return $target->receiveValue()
+    return $target->receiveEntry()
 }
 
 public func __joss_builtin_close(mixed $channel) : mixed {

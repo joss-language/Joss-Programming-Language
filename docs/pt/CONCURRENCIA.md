@@ -206,6 +206,8 @@ Saída no terminal:
 1. O bloco `async` atua como **produtor**: envia `10`, depois `20` e finalmente avisa que terminou fechando o canal com `close($canal)`.
 2. O laço `foreach` atua como **consumidor**: espera pacientemente cada número, o imprime e, assim que detecta que o canal foi fechado e está vazio, o laço termina de forma limpa e automática.
 
+No Joss Native, `foreach` entrega uma mensagem `null` como qualquer outro valor. Com `foreach ($canal as $indice => $valor)`, o índice começa em zero e conta as mensagens recebidas. `break` encerra o laço e deixa o canal disponível para outros consumidores.
+
 ---
 
 ## 7. Multiplexação de canais com `select`
