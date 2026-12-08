@@ -4,6 +4,7 @@ go 1.27.3
 
 require (
 	github.com/ebitengine/purego v0.10.2
+	github.com/fsnotify/fsnotify v1.9.0
 	github.com/go-sql-driver/mysql v1.10.1
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/gomarkdown/markdown v0.0.0-20260725000948-8435af3f5984

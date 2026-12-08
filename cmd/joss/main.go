@@ -202,7 +202,7 @@ func main() {
 		filename := args[0]
 		if !noWatch && (forceWatch || isInteractiveTerminal()) {
 			if projectUsesHTTPServer(filename) {
-				runServerSupervisor(filename, "", false, nil, false)
+				runServerSupervisor(filename, "", false, nil, false, "127.0.0.1")
 				return
 			}
 			runScriptWithWatch(filename)

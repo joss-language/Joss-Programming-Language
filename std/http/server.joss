@@ -21,10 +21,10 @@ public class HttpServer {
 
     public static func run(int $port): void {
         print("[Server::start] Iniciando servidor web...\n")
-        print("[Joss Native Server] Escuchando en http://localhost:" . $port . "\n")
 
         var $smokeCheck = env("JOSS_NATIVE_CHECK_ONLY")
         ($smokeCheck != null && strlen($smokeCheck) > 0) ? {
+            print("[Joss Native Server] Escuchando en http://localhost:" . $port . "\n")
             return
         }
 
@@ -36,6 +36,9 @@ public class HttpServer {
         string $startEnv = strtolower(trim(env("APP_ENV", "local")))
         bool $startProd = ($startEnv == "production" || $startEnv == "prod")
         string $bindHost = trim(env("HOST", env("JOSS_HOST", "")))
+        (env("JOSS_SERVER_MODE", "") == "1") ? {
+            $bindHost = trim(env("JOSS_DEV_BIND", "127.0.0.1"))
+        }
         (strlen($bindHost) == 0) ? {
             bool $isDevWatch = (!$startProd) && (strlen(trim(env("JOSS_HOT_RELOAD_URL", ""))) > 0 || env("JOSS_SERVER_MODE", "") == "1")
             $bindHost = ($isDevWatch) ? "127.0.0.1" : "0.0.0.0"
@@ -43,7 +46,7 @@ public class HttpServer {
 
         var $server = Socket::listen($bindHost, "" . $port)
         guard ($server != null) : {
-            return
+            throw "No se pudo abrir el socket HTTP en " . $bindHost . ":" . strval($port)
         }
 
         print("[Server] Socket TCP enlazado con éxito en " . $bindHost . ":" . $port . ". Servidor listo para peticiones.\n")

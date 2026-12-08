@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -183,6 +184,11 @@ func executeViaNativeLLVMJIT(irProg *ir.Program, prepared *semanticanalyzer.Prep
 
 	if startErr := cmd.Start(); startErr != nil {
 		return true, 1, startErr
+	}
+	if os.Getenv("JOSS_SERVER_MODE") == "1" {
+		// This process now supervises only the native child. Return the heap
+		// pages used during parsing, lowering and emission to the OS once.
+		debug.FreeOSMemory()
 	}
 
 	done := make(chan error, 1)

@@ -1,5 +1,68 @@
 package native
 
+func (b *ARM64Builder) emitSocketBindAddress(failure, hostReady string) {
+	b.emitLdr(regX0, regX29, 48)
+	b.emitCall("joss_unbox_value")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, failure)
+	b.emitMovReg(regX20, regX0)
+	b.emitLoadStringAddr(regX1, "localhost")
+	b.emitCall("__joss_rt_strcmp")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condNE, hostReady)
+	b.emitLoadStringAddr(regX20, "127.0.0.1")
+	b.defineLabel(hostReady)
+	b.emitMovReg(regX0, regX20)
+	b.emitAddImm(regX1, regX29, 68)
+	b.emitCall("__joss_socket_ipv4")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, failure)
+}
+
+// x0 is the input string and x1 is the address's four-byte destination.
+func (b *ARM64Builder) emitSocketIPv4() {
+	b.defineLabel("__joss_socket_ipv4")
+	b.emitLoadImm64(regX2, 0) // octet index
+	b.emitLoadImm64(regX7, 10)
+	b.defineLabel(".arm_ipv4_octet")
+	b.emitLoadImm64(regX3, 0) // value
+	b.emitLoadImm64(regX4, 0) // digit count
+	b.defineLabel(".arm_ipv4_digit")
+	b.emitLdrb(regX5, regX0, 0)
+	b.emitSubImm(regX6, regX5, '0')
+	b.emitCmpImm(regX6, 9)
+	b.emitBranchCond(condHI, ".arm_ipv4_separator")
+	b.emitMul(regX3, regX3, regX7)
+	b.emitAdd(regX3, regX3, regX6)
+	b.emitCmpImm(regX3, 255)
+	b.emitBranchCond(condHI, ".arm_ipv4_invalid")
+	b.emitAddImm(regX4, regX4, 1)
+	b.emitCmpImm(regX4, 3)
+	b.emitBranchCond(condHI, ".arm_ipv4_invalid")
+	b.emitAddImm(regX0, regX0, 1)
+	b.emitBranch(".arm_ipv4_digit")
+	b.defineLabel(".arm_ipv4_separator")
+	b.emitCmp(regX4, regXZR)
+	b.emitBranchCond(condEQ, ".arm_ipv4_invalid")
+	b.emitAdd(regX6, regX1, regX2)
+	b.emitStrb(regX3, regX6, 0)
+	b.emitAddImm(regX2, regX2, 1)
+	b.emitCmpImm(regX2, 4)
+	b.emitBranchCond(condEQ, ".arm_ipv4_end")
+	b.emitCmpImm(regX5, '.')
+	b.emitBranchCond(condNE, ".arm_ipv4_invalid")
+	b.emitAddImm(regX0, regX0, 1)
+	b.emitBranch(".arm_ipv4_octet")
+	b.defineLabel(".arm_ipv4_end")
+	b.emitCmp(regX5, regXZR)
+	b.emitBranchCond(condNE, ".arm_ipv4_invalid")
+	b.emitLoadImm64(regX0, 1)
+	b.emitRet(regX30)
+	b.defineLabel(".arm_ipv4_invalid")
+	b.emitLoadImm64(regX0, 0)
+	b.emitRet(regX30)
+}
+
 func (b *ARM64Builder) emitUnboxX0IfBoxed(skipLabel string) {
 	b.emitLoadImm64(regX9, 0x10000)
 	b.emitCmp(regX0, regX9)
@@ -80,6 +143,7 @@ func (b *ARM64Builder) emitNativeServer() {
 		}
 	}
 
+	b.emitSocketIPv4()
 	// 2. fn_Socket_listen(x0 = host, x1 = portStr) -> x0 = Socket Object
 	b.defineLabel("fn_Socket_listen")
 	b.defineLabel("Socket_listen")
@@ -88,6 +152,7 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.emitStr(regX20, regX29, 24)
 	b.emitStr(regX21, regX29, 32)
 	b.emitStr(regX22, regX29, 40)
+	b.emitStr(regX0, regX29, 48)
 
 	// Save port into x19
 	b.emitMovReg(regX19, regX1)
@@ -170,6 +235,7 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.emitSub(regX6, regX22, regX5) // low byte
 	b.emitStrb(regX4, regX29, 66)   // high byte (network order)
 	b.emitStrb(regX6, regX29, 67)   // low byte (network order)
+	b.emitSocketBindAddress(".arm_sock_close_fail", ".arm_sock_host_ready")
 
 	// bind(sockFd, &sockaddr, 16)
 	b.emitMovReg(regX0, regX19)
@@ -758,6 +824,7 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 		return
 	}
 
+	b.emitSocketIPv4()
 	// Socket::listen(host, port): Winsock is the Windows ABI primitive; HTTP
 	// parsing, routing and request policy remain in pure Joss.
 	b.defineLabel("fn_Socket_listen")
@@ -767,6 +834,7 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitStr(regX20, regX29, 24)
 	b.emitStr(regX21, regX29, 32)
 	b.emitStr(regX22, regX29, 40)
+	b.emitStr(regX0, regX29, 48) // bind host before parsing the port
 	b.emitMovReg(regX19, regX1)
 	b.emitLoadImm64(regX22, 80)
 	b.emitCmp(regX19, regXZR)
@@ -820,7 +888,7 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitLoadImm64(regX4, 4)
 	b.emitDynamicImportCall("ws2_32.dll", "setsockopt")
 
-	// sockaddr_in { AF_INET, htons(port), INADDR_ANY }
+	// sockaddr_in { AF_INET, htons(port), parsed IPv4 address }
 	b.emitStr(regXZR, regX29, 64)
 	b.emitStr(regXZR, regX29, 72)
 	b.emitLoadImm64(regX0, 2)
@@ -831,6 +899,8 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitSub(regX6, regX22, regX5)
 	b.emitStrb(regX4, regX29, 66)
 	b.emitStrb(regX6, regX29, 67)
+
+	b.emitSocketBindAddress(".arm_win_sock_close_fail", ".arm_win_sock_host_ready")
 
 	b.emitMovReg(regX0, regX19)
 	b.emitAddImm(regX1, regX29, 64)

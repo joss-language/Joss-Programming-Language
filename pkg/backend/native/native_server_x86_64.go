@@ -76,13 +76,17 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 		b.emitBytes(0xC3) // ret
 	}
 
-	// 3. fn_Socket_listen(rcx/rdi = host, rdx/rsi = portStr) -> rax = Socket Object
+	b.emitSocketIPv4()
+
+	// 3. fn_Socket_listen(rcx = host, rdx = portStr) -> rax = Socket Object
 	b.defineLabel("fn_Socket_listen")
 	b.defineLabel("Socket_listen")
 	b.emitBytes(0x55, 0x48, 0x89, 0xE5)                   // push rbp; mov rbp, rsp
 	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56) // push rbx, r12..r14 (4 pushes = 32 bytes)
 	if b.target.OS == "windows" {
 		b.emitBytes(0x48, 0x83, 0xEC, 0x40) // sub rsp, 64 (shadow space and sockaddr)
+		b.emitUnboxRCXIfBoxed(".sock_win_host_unboxed")
+		b.emitBytes(0x49, 0x89, 0xCD) // mov r13, rcx (host)
 		// rcx = host, rdx = port (can be integer or string pointer)
 		b.emitBytes(0x41, 0xBC, 0x50, 0x00, 0x00, 0x00) // mov r12d, 80 (default)
 		b.emitBytes(0x48, 0x85, 0xD2)                   // test rdx, rdx
@@ -142,6 +146,21 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 		b.emitBytes(0x41, 0x8B, 0xC4)             // mov eax, r12d
 		b.emitBytes(0x86, 0xC4)                   // xchg al, ah
 		b.emitBytes(0x66, 0x89, 0x44, 0x24, 0x32) // mov [rsp + 50], ax
+		b.emitBytes(0x4D, 0x85, 0xED)             // test r13, r13
+		b.emitJeLabel(".sock_listen_close_fail")
+		b.emitBytes(0x4C, 0x89, 0xE9) // mov rcx, r13
+		b.emitLeaRDXString("localhost")
+		b.emitCallLabel("__joss_rt_strcmp")
+		b.emitBytes(0x85, 0xC0)
+		b.emitJneLabel(".sock_win_parse_host")
+		b.emitLeaRDXString("127.0.0.1")
+		b.emitBytes(0x49, 0x89, 0xD5) // mov r13, rdx
+		b.defineLabel(".sock_win_parse_host")
+		b.emitBytes(0x4C, 0x89, 0xE9)             // rcx = host
+		b.emitBytes(0x48, 0x8D, 0x54, 0x24, 0x34) // rdx = sin_addr
+		b.emitCallLabel("__joss_socket_ipv4")
+		b.emitBytes(0x85, 0xC0)
+		b.emitJeLabel(".sock_listen_close_fail")
 
 		// bind(listenSock, &sockaddr, 16)
 		b.emitBytes(0x4C, 0x89, 0xF1)                   // mov rcx, r14
@@ -182,8 +201,10 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 	} else {
 		// POSIX (x86_64): rcx = host, rdx = port (int or string)
 		b.emitBytes(0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00) // sub rsp, 128 (matches the POSIX epilogue)
-		b.emitBytes(0x41, 0xBC, 0x50, 0x00, 0x00, 0x00)       // mov r12d, 80 (default)
-		b.emitBytes(0x48, 0x85, 0xD2)                         // test rdx, rdx
+		b.emitUnboxRCXIfBoxed(".sock_posix_host_unboxed")
+		b.emitBytes(0x49, 0x89, 0xCD)                   // mov r13, rcx
+		b.emitBytes(0x41, 0xBC, 0x50, 0x00, 0x00, 0x00) // mov r12d, 80 (default)
+		b.emitBytes(0x48, 0x85, 0xD2)                   // test rdx, rdx
 		b.emitJeLabel(".sock_posix_have_port")
 		b.emitBytes(0x48, 0x81, 0xFA, 0x00, 0x00, 0x01, 0x00) // cmp rdx, 0x10000
 		b.emitJgeLabel(".sock_posix_parse_str")
@@ -254,6 +275,21 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 		b.emitBytes(0x41, 0x8B, 0xC4)       // mov eax, r12d
 		b.emitBytes(0x86, 0xC4)             // xchg al, ah
 		b.emitBytes(0x66, 0x89, 0x45, 0xA2) // sin_port
+		b.emitBytes(0x4D, 0x85, 0xED)
+		b.emitJeLabel(".sock_posix_close_fail")
+		b.emitBytes(0x4C, 0x89, 0xE9) // rcx = host
+		b.emitLeaRDXString("localhost")
+		b.emitCallLabel("__joss_rt_strcmp")
+		b.emitBytes(0x85, 0xC0)
+		b.emitJneLabel(".sock_posix_parse_host")
+		b.emitLeaRDXString("127.0.0.1")
+		b.emitBytes(0x49, 0x89, 0xD5)
+		b.defineLabel(".sock_posix_parse_host")
+		b.emitBytes(0x4C, 0x89, 0xE9)       // rcx = host
+		b.emitBytes(0x48, 0x8D, 0x55, 0xA4) // rdx = sin_addr
+		b.emitCallLabel("__joss_socket_ipv4")
+		b.emitBytes(0x85, 0xC0)
+		b.emitJeLabel(".sock_posix_close_fail")
 
 		// sysBind = 49 (fd, &sockaddr, 16)
 		b.emitBytes(0x4C, 0x89, 0xF7)             // mov rdi, r14
@@ -1087,4 +1123,40 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 	b.emitBytes(0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3)
 
 	b.emitSocketTLS()
+}
+
+// emitSocketIPv4 parses four decimal octets directly into sin_addr.
+// Only volatile registers are used (rcx = string, rdx = destination).
+func (b *MachineCodeBuilder) emitSocketIPv4() {
+	b.defineLabel("__joss_socket_ipv4")
+	b.emitBytes(0x45, 0x31, 0xC0) // r8d = octet index
+	b.defineLabel(".ipv4_octet")
+	b.emitBytes(0x45, 0x31, 0xC9, 0x45, 0x31, 0xD2) // r9d = value, r10d = digits
+	b.defineLabel(".ipv4_digit")
+	b.emitBytes(0x0F, 0xB6, 0x01, 0x83, 0xE8, 0x30)
+	b.emitBytes(0x83, 0xF8, 9)
+	b.emitJaLabel(".ipv4_separator")
+	b.emitBytes(0x45, 0x6B, 0xC9, 10, 0x41, 0x01, 0xC1) // value = value*10+digit
+	b.emitBytes(0x41, 0x81, 0xF9, 255, 0, 0, 0)
+	b.emitJaLabel(".ipv4_invalid")
+	b.emitBytes(0x41, 0xFF, 0xC2, 0x41, 0x83, 0xFA, 3)
+	b.emitJaLabel(".ipv4_invalid")
+	b.emitBytes(0x48, 0xFF, 0xC1)
+	b.emitJmpLabel(".ipv4_digit")
+	b.defineLabel(".ipv4_separator")
+	b.emitBytes(0x45, 0x85, 0xD2)
+	b.emitJeLabel(".ipv4_invalid")
+	b.emitBytes(0x46, 0x88, 0x0C, 0x02) // [rdx+r8] = r9b
+	b.emitBytes(0x41, 0xFF, 0xC0, 0x41, 0x83, 0xF8, 4)
+	b.emitJeLabel(".ipv4_end")
+	b.emitBytes(0x80, 0x39, '.')
+	b.emitJneLabel(".ipv4_invalid")
+	b.emitBytes(0x48, 0xFF, 0xC1)
+	b.emitJmpLabel(".ipv4_octet")
+	b.defineLabel(".ipv4_end")
+	b.emitBytes(0x80, 0x39, 0)
+	b.emitJneLabel(".ipv4_invalid")
+	b.emitBytes(0xB8, 1, 0, 0, 0, 0xC3)
+	b.defineLabel(".ipv4_invalid")
+	b.emitBytes(0x31, 0xC0, 0xC3)
 }

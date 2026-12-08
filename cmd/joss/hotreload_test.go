@@ -1,12 +1,37 @@
 package main
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestHotReloadObservesEditsInNewDirectory(t *testing.T) {
+	root := t.TempDir()
+	events, stop := watchProject(root)
+	defer stop()
+	dir := filepath.Join(root, "views")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	wait := func() {
+		t.Helper()
+		select {
+		case <-events:
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing filesystem event")
+		}
+	}
+	wait()
+	if err := os.WriteFile(filepath.Join(dir, "index.joss.html"), []byte("<p>updated</p>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	wait()
+}
 
 func childCommand(t *testing.T, windowsArgs, unixArgs []string) *exec.Cmd {
 	t.Helper()
