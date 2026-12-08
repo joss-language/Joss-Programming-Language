@@ -309,6 +309,11 @@ print(Cache::has("k1"));
 print(strval(Cache::get("k1", "miss")));
 Cache::forget("k1");
 print(Cache::has("k1"));
+string $short = substr("v1extra", 0, 2);
+print(is_map($short));
+Cache::put("short", $short, 60);
+print(strval(Cache::get("short", "miss")));
+Cache::forget("short");
 Cache::put("nested", {"name": "joss", "values": [1, 2]}, 60);
 mixed $nested = Cache::get("nested", {});
 print(strval($nested["name"]));
@@ -327,7 +332,10 @@ print(WebSocket::publish("news", "ping"));
 print(WebSocket::subscriberCount("news"));
 `
 	out := runNativeLLVM(t, "full_host_services_native", source, nil)
-	for _, want := range []string{"true", "v1", "false", "joss", "2", `"ok":`, "4", `<h1 id="hola">Hola</h1>`, "<table>", "<th>A</th>", "<td>1</td>", "1"} {
+	if want := "true\nv1\nfalse\nfalse\nv1\njoss\n2\n"; !strings.HasPrefix(out, want) {
+		t.Fatalf("cache output mismatch: got %q, want prefix %q", out, want)
+	}
+	for _, want := range []string{`"ok":`, "4", `<h1 id="hola">Hola</h1>`, "<table>", "<th>A</th>", "<td>1</td>", "1"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("expected %q in native output, got:\n%s", want, out)
 		}

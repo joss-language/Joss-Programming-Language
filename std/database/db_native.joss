@@ -2,6 +2,7 @@
 // Replaces C11 `__joss_db_is_connected`, `__joss_db_query`, `__joss_db_execute` in `joss_db_rt.c`.
 extern "C" library "sqlite3" {
 public func sqlite3_open(string $filename, int $ppDb): int
+private func sqlite3_open_v2(string $filename, int $ppDb, int $flags, int $vfs): int
 public func sqlite3_close(int $db): int
 public func sqlite3_prepare_v2(int $db, string $sql, int $nByte, int $ppStmt, int $pzTail): int
 public func sqlite3_step(int $stmt): int
@@ -22,38 +23,46 @@ private func sqlite3_mutex_enter(int $mutex): void
 private func sqlite3_mutex_leave(int $mutex): void
 }
 
+private func __joss_sqlite_open(string $path): int {
+    int $out = JossOS::allocRaw(8)
+    guard ($out != 0) : {
+        return 0
+    }
+    __joss_mem_write_word($out, 0)
+    int $rc = 1
+    unsafe {
+        // SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX.
+        $rc = sqlite3_open_v2($path, $out, 65542, 0)
+    }
+    int $handle = __joss_mem_read_word($out)
+    JossOS::freeRaw($out)
+    guard ($rc == 0) : {
+        ($handle != 0) ? {
+            unsafe {
+                sqlite3_close($handle)
+            }
+        }
+        return 0
+    }
+    return $handle
+}
+
 public class JossDbState {
     public static int $dbHandle = 0
     public static bool $initialized = false
     public static bool $connected = false
     public static string $driver = ""
 
-    public static func openSQLite(string $path): bool {
+    public static func openSQLite(string $path) : bool {
         JossDbState::$initialized = true
         JossDbState::$driver = "sqlite"
-        JossDbState::$connected = false
-        JossDbState::$dbHandle = 0
-        int $ppDb = JossOS::allocRaw(8)
-        guard ($ppDb != 0) : {
-            return false
-        }
-        __joss_mem_write_word($ppDb, 0)
-        int $rc = 1
-        unsafe {
-            $rc = sqlite3_open($path, $ppDb)
-        }
-        int $h = __joss_mem_read_word($ppDb)
-        JossOS::freeRaw($ppDb)
-        ($rc == 0 && $h != 0) ? {
-            JossDbState::$dbHandle = $h
-            JossDbState::$connected = true
-            return true
-        }
-        return false
+        JossDbState::$dbHandle = __joss_sqlite_open($path)
+        JossDbState::$connected = JossDbState::$dbHandle != 0
+        return JossDbState::$connected
     }
 }
 
-public func __joss_cstr_to_string(int $ptr) : string {
+public func __joss_cstr_to_string(int $ptr): string {
     guard ($ptr != 0) : {
         return ""
     }
@@ -94,21 +103,7 @@ private func __joss_db_ensure_connected() : bool {
         return JossDbState::$connected
     }
     (($drv == "sqlite" || $drv == "sqlite3") && strlen($dbPath) > 0) ? {
-        JossDbState::$driver = "sqlite"
-        int $ppDb = JossOS::allocRaw(8)
-        ($ppDb != 0) ? {
-            __joss_mem_write_word($ppDb, 0)
-            int $rc = 1
-            unsafe {
-                $rc = sqlite3_open($dbPath, $ppDb)
-            }
-            int $h = __joss_mem_read_word($ppDb)
-            JossOS::freeRaw($ppDb)
-            ($rc == 0 && $h != 0) ? {
-                JossDbState::$dbHandle = $h
-                JossDbState::$connected = true
-            }
-        }
+        return JossDbState::openSQLite($dbPath)
     }
     return JossDbState::$connected
 }
@@ -348,18 +343,8 @@ public func __joss_db_execute(string $sql, array $bindings = []) : int {
 }
 
 public func __joss_host_SQLite_open(mixed $self, string $path) : bool {
-    int $ppDb = JossOS::allocRaw(8)
-    guard ($ppDb != 0) : {
-        return false
-    }
-    __joss_mem_write_word($ppDb, 0)
-    int $rc = 1
-    unsafe {
-        $rc = sqlite3_open($path, $ppDb)
-    }
-    int $h = __joss_mem_read_word($ppDb)
-    JossOS::freeRaw($ppDb)
-    ($rc == 0 && $h != 0) ? {
+    int $h = __joss_sqlite_open($path)
+    ($h != 0) ? {
         ($self != null) ? {
             $self ["__sqlite_db"] = $h
         }
@@ -376,7 +361,7 @@ public func __joss_host_SQLite_query(mixed $self, string $sql, array $bindings =
     return __joss_sqlite_query_handle($h, $sql, $bindings)
 }
 
-public func __joss_host_SQLite_execute(mixed $self, string $sql, array $bindings = []): int {
+public func __joss_host_SQLite_execute(mixed $self, string $sql, array $bindings = []) : int {
     int $h = ($self != null) ? intval($self ["__sqlite_db"] ?? 0) : 0
     guard ($h != 0) : {
         return 0

@@ -15,6 +15,9 @@ import (
 	"github.com/jossecurity/joss/pkg/jit"
 )
 
+// A map header stores this marker, followed by the first node and entry count.
+const arm64MapMagic = 0x4A4F53534D415021
+
 // AArch64 Registers
 const (
 	regX0  uint32 = 0
@@ -597,7 +600,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitInst(0xD360FC43) // lsr x3, x2, #32
 	b.emitLoadImm64(regX4, 0x8192A3B4)
 	b.emitCmp(regX3, regX4)
-	b.emitBranchCond(condNE, ".truthy_check_cstr")
+	b.emitBranchCond(condNE, ".truthy_check_raw")
 	b.emitInst(0x92407C42) // and x2, x2, #0xFFFFFFFF (extract 32-bit tag)
 	b.emitCmp(regX2, regXZR)
 	b.emitBranchCond(condEQ, ".truthy_false") // tag == 0 -> JOSS_TAG_NULL
@@ -606,7 +609,20 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBranchCond(condEQ, ".truthy_false")
 	b.emitLoadImm64(regX4, 4) // JOSS_TAG_STRING
 	b.emitCmp(regX2, regX4)
-	b.emitBranchCond(condNE, ".truthy_true")
+	b.emitBranchCond(condEQ, ".truthy_check_string")
+	b.emitCmpImm(regX2, 6) // JOSS_TAG_MAP
+	b.emitBranchCond(condEQ, ".truthy_map")
+	b.emitBranch(".truthy_true")
+	b.defineLabel(".truthy_check_raw")
+	b.emitLoadImm64(regX4, arm64MapMagic)
+	b.emitCmp(regX2, regX4)
+	b.emitBranchCond(condNE, ".truthy_check_cstr")
+	b.defineLabel(".truthy_map")
+	b.emitLdr(regX2, regX0, 16) // map count
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condEQ, ".truthy_false")
+	b.emitBranch(".truthy_true")
+	b.defineLabel(".truthy_check_string")
 	b.emitLoadImm64(regX1, 0x400000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condLT, ".truthy_true")
@@ -681,7 +697,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBranchCond(condNE, ".is_str_false")
 	b.emitLdr(regX0, regX29, 16)
 	b.emitLdr(regX2, regX0, 0)
-	b.emitLoadImm64(regX3, 0x4A4F53534D415021)
+	b.emitLoadImm64(regX3, arm64MapMagic)
 	b.emitCmp(regX2, regX3)
 	b.emitBranchCond(condEQ, ".is_str_false")
 	b.emitLoadImm64(regX3, 0x4A0550024A055002)
@@ -1382,13 +1398,13 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel(".obj_set_insert_head")
 	b.emitStr(regX0, regX3, 8)
 	b.defineLabel(".obj_set_count")
-	// Increment map/object count at [obj, #0] if it is not a class name pointer (>= 0x10000)
 	b.emitLdr(regX5, regX3, 0)
-	b.emitLoadImm64(regX6, 0x10000)
+	b.emitLoadImm64(regX6, arm64MapMagic)
 	b.emitCmp(regX5, regX6)
-	b.emitBranchCond(condCS, ".obj_set_skip_cnt")
+	b.emitBranchCond(condNE, ".obj_set_skip_cnt")
+	b.emitLdr(regX5, regX3, 16)
 	b.emitAddImm(regX5, regX5, 1)
-	b.emitStr(regX5, regX3, 0)
+	b.emitStr(regX5, regX3, 16)
 	b.defineLabel(".obj_set_skip_cnt")
 	b.emitEpilog(64)
 
@@ -1477,6 +1493,11 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitProlog(16)
 	b.emitLoadImm64(regX0, 4096)
 	b.emitCall("__joss_os_alloc")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm64_map_new_done")
+	b.emitLoadImm64(regX1, arm64MapMagic)
+	b.emitStr(regX1, regX0, 0)
+	b.defineLabel(".arm64_map_new_done")
 	b.emitEpilog(16)
 
 	b.defineLabel("joss_arr_len")
@@ -1488,7 +1509,13 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitCall("joss_unbox_value")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arr_len_zero")
-	b.emitLdr(regX0, regX0, 0)
+	b.emitLdr(regX1, regX0, 0)
+	b.emitLoadImm64(regX2, arm64MapMagic)
+	b.emitCmp(regX1, regX2)
+	b.emitBranchCond(condNE, ".arm64_length_ready")
+	b.emitLdr(regX1, regX0, 16)
+	b.defineLabel(".arm64_length_ready")
+	b.emitMovReg(regX0, regX1)
 	b.emitEpilog(16)
 	b.defineLabel(".arr_len_zero")
 	b.emitLoadImm64(regX0, 0)
@@ -1715,11 +1742,15 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitStr(regX3, regX4, 16) // previous.next = next
 	b.defineLabel(".map_delete_dec_count")
 	b.emitLdr(regX5, regSP, 16)
-	b.emitLdr(regX6, regX5, 0) // map.count
+	b.emitLdr(regX6, regX5, 0)
+	b.emitLoadImm64(regX7, arm64MapMagic)
+	b.emitCmp(regX6, regX7)
+	b.emitBranchCond(condNE, ".map_delete_done")
+	b.emitLdr(regX6, regX5, 16) // map.count
 	b.emitCmp(regX6, regXZR)
 	b.emitBranchCond(condLE, ".map_delete_done")
 	b.emitSubImm(regX6, regX6, 1)
-	b.emitStr(regX6, regX5, 0)
+	b.emitStr(regX6, regX5, 16)
 	b.defineLabel(".map_delete_done")
 	b.emitEpilog(48)
 	b.defineLabel(".map_delete_null")
@@ -6094,15 +6125,9 @@ func (b *ARM64Builder) emitCollectionKind() {
 	b.emitBranchCond(condEQ, ".arm64_is_map_true")
 	b.emitBranch(".arm64_is_map_false")
 	b.defineLabel(".arm64_is_map_check_raw")
-	b.emitLoadImm64(regX3, 0x100000)
+	b.emitLoadImm64(regX3, arm64MapMagic)
 	b.emitCmp(regX2, regX3)
-	b.emitBranchCond(condCS, ".arm64_is_map_false")
-	b.emitLdr(regX4, regX0, 8)
-	b.emitCmp(regX4, regXZR)
 	b.emitBranchCond(condEQ, ".arm64_is_map_true")
-	b.emitLoadImm64(regX1, 0x400000)
-	b.emitCmp(regX4, regX1)
-	b.emitBranchCond(condCS, ".arm64_is_map_true")
 	b.defineLabel(".arm64_is_map_false")
 	b.emitLoadImm64(regX0, 0)
 	b.emitEpilog(16)
