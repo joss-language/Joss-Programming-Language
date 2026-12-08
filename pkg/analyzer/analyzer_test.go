@@ -414,3 +414,16 @@ func TestAnalyzerRejectsRawOSMemoryInUserCode(t *testing.T) {
 		t.Errorf("embedded stdlib source must be able to use raw memory")
 	}
 }
+
+func TestAnalyzerRejectsInvalidChannelSelectCases(t *testing.T) {
+	items := analyzeSource(t, `public func invalid(): void {
+	select {
+		case strlen("data"): print(false)
+		default: print(true)
+		default: print(false)
+	}
+}`, NewEnvironment())
+	if count := countCode(items, "JOSS-SELECT-001"); count != 2 {
+		t.Fatalf("expected diagnostics for the invalid case and duplicate default, got %v", items)
+	}
+}

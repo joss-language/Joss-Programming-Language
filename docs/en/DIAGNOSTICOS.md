@@ -153,6 +153,8 @@ occurs with `make_chan(-1)`; `make_chan(0)` is a valid capacity for an
 unbuffered channel. These states may depend on another concurrent task, so
 the analyzer cannot replace the runtime defense.
 
+`JOSS-SELECT-001` reports an invalid `select` case or a second `default`. For example, `case strlen("x"):` is invalid. A valid case uses `case $msg = recv($ch):` with an open or closed channel.
+
 Below are executable examples that formally validate the emission of diagnostics and their correct counterpart:
 
 ### Non-existent type or removed alias (`JOSS-TYPE-009`)

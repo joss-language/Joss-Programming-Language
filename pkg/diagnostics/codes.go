@@ -13,6 +13,7 @@ const (
 	CodeInvalidIndexType   = "JOSS-INDEX-002"
 	CodeChannelClosed      = "JOSS-CHANNEL-001"
 	CodeChannelCapacity    = "JOSS-CHANNEL-002"
+	CodeSelectCase         = "JOSS-SELECT-001"
 )
 
 // Códigos de `joss doctor storage`. Son hallazgos de configuración, no errores del lenguaje.

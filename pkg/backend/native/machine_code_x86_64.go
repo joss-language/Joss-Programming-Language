@@ -6801,7 +6801,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	}
 
 	// fn_Mutex_new() -> rax = 16-byte zeroed persistent mutex handle
-	if b.usesExtendedStdlib || b.programUsesAny("fn_Mutex_new", "fn_Mutex_lock", "fn_Mutex_unlock") {
+	if b.usesExtendedStdlib || b.programUsesAny("fn_Mutex_new", "fn_Mutex_lock", "fn_Mutex_unlock", "joss_channel_lock_new") {
 		b.defineLabel("fn_Mutex_new")
 		b.emitBytes(0x48, 0x83, 0xEC, 0x28)       // sub rsp, 40
 		b.emitBytes(0xB9, 0x10, 0x00, 0x00, 0x00) // mov ecx, 16

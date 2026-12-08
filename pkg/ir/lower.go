@@ -858,6 +858,8 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 
 	case *parser.ForeachStatement:
 		return l.lowerForeach(s)
+	case *parser.SelectStatement:
+		return l.lowerChannelSelect(s)
 
 	case *parser.DestructureStatement:
 		rhsVal, err := l.lowerExpression(s.Value)
@@ -980,6 +982,34 @@ func (l *Lowerer) ensureBoolCond(val Value) Value {
 		Args: []Value{val},
 	})
 	return dest
+}
+
+func (l *Lowerer) assignIdentifier(ident *parser.Identifier, val Value) {
+	varName := cleanVarName(ident.Value)
+	if ptr, ok := l.varLocals[varName]; ok {
+		storeVal := val
+		if ptr.Type().Kind == TypeKindPtr && ptr.Type().Elem != nil {
+			storeVal = l.boxIfMixed(val, *ptr.Type().Elem)
+			storeVal = l.unboxIfTyped(storeVal, *ptr.Type().Elem)
+		}
+		l.currBlock.AddInstruction(&StoreInst{Val: storeVal, Ptr: ptr})
+		if l.activeClosureEnvMap != nil && l.activeClosureCaptured[varName] {
+			l.currBlock.AddInstruction(&MapSetInst{
+				Map: l.activeClosureEnvMap,
+				Key: NewConstString(varName),
+				Val: l.boxIfMixed(storeVal, TypeMixed),
+			})
+		}
+		return
+	}
+	allocType := val.Type()
+	if allocType.Kind == TypeKindVoid || allocType.Kind == TypeKindUnknown {
+		allocType = TypeI64
+	}
+	ptrTemp := l.currentFn.NewTemp(PtrType(allocType), varName+"_ptr")
+	l.currentFn.EntryBlock.AddInstruction(&AllocaInst{Dest: ptrTemp, AllocType: allocType})
+	l.currBlock.AddInstruction(&StoreInst{Val: val, Ptr: ptrTemp})
+	l.varLocals[varName] = ptrTemp
 }
 
 func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
@@ -3529,31 +3559,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			l.currBlock.AddInstruction(&StoreInst{Val: storeVal, Ptr: ptr})
 			return val, nil
 		} else if ident, ok := e.Left.(*parser.Identifier); ok {
-			varName := cleanVarName(ident.Value)
-			if ptr, ok := l.varLocals[varName]; ok {
-				storeVal := val
-				if ptr.Type().Kind == TypeKindPtr && ptr.Type().Elem != nil {
-					storeVal = l.boxIfMixed(val, *ptr.Type().Elem)
-					storeVal = l.unboxIfTyped(storeVal, *ptr.Type().Elem)
-				}
-				l.currBlock.AddInstruction(&StoreInst{Val: storeVal, Ptr: ptr})
-				if l.activeClosureEnvMap != nil && l.activeClosureCaptured[varName] {
-					l.currBlock.AddInstruction(&MapSetInst{
-						Map: l.activeClosureEnvMap,
-						Key: NewConstString(varName),
-						Val: l.boxIfMixed(storeVal, TypeMixed),
-					})
-				}
-				return val, nil
-			}
-			allocType := val.Type()
-			if allocType.Kind == TypeKindVoid || allocType.Kind == TypeKindUnknown {
-				allocType = TypeI64
-			}
-			ptrTemp := l.currentFn.NewTemp(PtrType(allocType), varName+"_ptr")
-			l.currentFn.EntryBlock.AddInstruction(&AllocaInst{Dest: ptrTemp, AllocType: allocType})
-			l.currBlock.AddInstruction(&StoreInst{Val: val, Ptr: ptrTemp})
-			l.varLocals[varName] = ptrTemp
+			l.assignIdentifier(ident, val)
 			return val, nil
 		} else if member, ok := e.Left.(*parser.MemberExpression); ok {
 			if member.Token.Type == parser.DOUBLE_COLON {
@@ -4018,6 +4024,11 @@ func walkASTNode(node parser.Node, skipClosures bool, visit func(parser.Node)) {
 	case *parser.ForeachStatement:
 		walkASTNode(v.Iterable, skipClosures, visit)
 		walkASTNode(v.Body, skipClosures, visit)
+	case *parser.SelectStatement:
+		for _, arm := range v.Cases {
+			walkASTNode(arm.Comm, skipClosures, visit)
+			walkASTNode(arm.Body, skipClosures, visit)
+		}
 	case *parser.TryCatchStatement:
 		walkASTNode(v.TryBlock, skipClosures, visit)
 		walkASTNode(v.CatchBlock, skipClosures, visit)

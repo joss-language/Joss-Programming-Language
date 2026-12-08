@@ -200,6 +200,13 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 		if node.Body != nil {
 			a.checkMemStmt(path, node.Body, vars, unsafeDepth, regionDepth)
 		}
+	case *parser.SelectStatement:
+		for _, arm := range node.Cases {
+			a.checkMemStmt(path, arm.Comm, vars, unsafeDepth, regionDepth)
+			if arm.Body != nil {
+				a.checkMemStmt(path, arm.Body, vars, unsafeDepth, regionDepth)
+			}
+		}
 	}
 }
 
@@ -362,17 +369,19 @@ func (a *Analyzer) checkRawMemoryReference(expression parser.Expression) {
 			"__joss_gc_scan_range", "__joss_gc_scan_roots", "__joss_gc_trace_children",
 			"__joss_gc_trace", "__joss_gc_allocate",
 			"joss_channel_event_new", "joss_channel_event_wait", "joss_channel_event_signal",
-			"joss_channel_event_destroy", "joss_channel_share_request", "joss_channel_is_valid":
+			"joss_channel_event_destroy", "joss_channel_share_request", "joss_channel_is_valid", "joss_channel_lock_new",
+			"__joss_channel_operation", "__joss_channel_select":
 		default:
 			return
 		}
 	case *parser.MemberExpression:
 		owner, ok := node.Left.(*parser.Identifier)
-		if !ok || owner.Value != "JossOS" || node.Token.Literal != "::" || node.Property == nil {
+		if !ok || node.Token.Literal != "::" || node.Property == nil {
 			return
 		}
-		switch node.Property.Value {
-		case "allocRaw", "freeRaw", "reallocRaw", "zeroRaw", "copyRaw", "freadRaw", "fwriteRaw":
+		switch owner.Value + "::" + node.Property.Value {
+		case "JossOS::allocRaw", "JossOS::freeRaw", "JossOS::reallocRaw", "JossOS::zeroRaw",
+			"JossOS::copyRaw", "JossOS::freadRaw", "JossOS::fwriteRaw", "JossNativeChannel::selectOperation":
 		default:
 			return
 		}

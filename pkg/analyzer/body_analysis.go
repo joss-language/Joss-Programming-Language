@@ -273,6 +273,8 @@ func (a *Analyzer) analyzeStatement(statement parser.Statement, current *scope) 
 		if node.Body != nil {
 			a.analyzeBlock(node.Body, loopScope)
 		}
+	case *parser.SelectStatement:
+		return a.analyzeChannelSelect(node, current)
 	case *parser.DeferStatement:
 		if node.Body != nil {
 			a.analyzeStatement(node.Body, current)
@@ -309,6 +311,46 @@ func (a *Analyzer) analyzeStatement(statement parser.Statement, current *scope) 
 		return true
 	}
 	return false
+}
+
+func (a *Analyzer) analyzeChannelSelect(statement *parser.SelectStatement, current *scope) bool {
+	seenDefault := false
+	terminates := len(statement.Cases) > 0
+	for _, arm := range statement.Cases {
+		branch := newScope(current)
+		if arm.IsDefault {
+			if seenDefault {
+				a.add(diagnostics.CodeSelectCase, diagnostics.SeverityError, a.file, arm.Token,
+					"Only one default case is allowed in select.", "The default is used when no channel operation is ready.", "Keep one default case.")
+			}
+			seenDefault = true
+		} else if call, binding, _, valid := arm.ChannelOperation(); valid {
+			if binding == nil {
+				a.inferExpression(call, branch)
+			} else if _, exists := branch.resolve(cleanName(binding.Value)); exists {
+				a.inferExpression(arm.Comm.(*parser.ExpressionStatement).Expression, branch)
+			} else {
+				valueType := a.inferExpression(call, branch)
+				branch.put(&symbol{Name: cleanName(binding.Value), Type: valueType, Kind: symbolIteration,
+					Token: binding.Token, File: a.file, Initialized: true})
+			}
+			if a.facts != nil {
+				channel := a.facts.InferredTypes[call.Arguments[0]]
+				if channel.IsKnown() && channel.Kind != typesystem.Channel && channel.Kind != typesystem.Mixed && channel.Kind != typesystem.Union {
+					a.add(diagnostics.CodeSelectCase, diagnostics.SeverityError, a.file, tokenOfExpression(call.Arguments[0]),
+						"A select case requires a channel.", "The first argument is the channel to send to or receive from.", "Pass a channel created with `make_chan`.")
+				}
+			}
+		} else {
+			a.add(diagnostics.CodeSelectCase, diagnostics.SeverityError, a.file, arm.Token,
+				"Invalid channel operation in select.", "Each case must send or receive on one channel.",
+				"Use `case send($channel, $value):`, `case recv($channel):` or `case $value = recv($channel):`.")
+		}
+		if arm.Body == nil || !a.analyzeBlock(arm.Body, branch) {
+			terminates = false
+		}
+	}
+	return terminates
 }
 
 func (a *Analyzer) analyzeDeclaration(node *parser.LetStatement, current *scope, warnUnused bool) {

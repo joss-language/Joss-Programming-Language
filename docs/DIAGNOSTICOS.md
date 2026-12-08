@@ -152,6 +152,8 @@ se produce con `make_chan(-1)`; `make_chan(0)` es una capacidad válida para un
 canal sin búfer. Estos estados pueden depender de otra tarea concurrente, así
 que el analyzer no puede sustituir la defensa runtime.
 
+`JOSS-SELECT-001` indica un caso de `select` inválido o un segundo `default`. Por ejemplo, `case strlen("x"):` es inválido. Un caso válido usa `case $msg = recv($ch):` con un canal abierto o cerrado.
+
 A continuación se presentan ejemplos ejecutables que validan formalmente la emisión de los diagnósticos y su contraparte correcta:
 
 ### Tipo inexistente o alias eliminado (`JOSS-TYPE-009`)

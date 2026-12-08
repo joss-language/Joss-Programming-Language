@@ -2,7 +2,10 @@ package native
 
 import "github.com/jossecurity/joss/pkg/ir"
 
-const channelClass = "JossNativeChannel"
+const (
+	channelClass                = "JossNativeChannel"
+	dataOffChannelSelect uint32 = 0x0058
+)
 
 // Channel operations can publish request allocations to other tasks. An
 // explicit owned scope cannot be published because its owner can destroy it.
@@ -88,6 +91,13 @@ func (b *MachineCodeBuilder) emitChannelEvents(prog *ir.Program) {
 		return
 	}
 	b.emitChannelOwnership()
+	b.defineLabel("joss_channel_lock_new")
+	if hasProgramFunction(prog, "__joss_channel_select") {
+		b.emitLeaRDXData(dataOffChannelSelect)
+		b.emitBytes(0x48, 0x89, 0xD0, 0xC3) // mov rax, rdx; ret
+	} else {
+		b.emitJmpLabel("fn_Mutex_new")
+	}
 	b.defineLabel("joss_channel_event_new")
 	switch b.target.OS {
 	case "windows":
@@ -163,6 +173,13 @@ func (b *ARM64Builder) emitChannelEvents(prog *ir.Program) {
 		return
 	}
 	b.emitChannelOwnership()
+	b.defineLabel("joss_channel_lock_new")
+	if hasProgramFunction(prog, "__joss_channel_select") {
+		b.emitLoadDataAddr(regX0, dataOffChannelSelect)
+		b.emitRet(regX30)
+	} else {
+		b.emitBranch("fn_Mutex_new")
+	}
 	b.defineLabel("joss_channel_event_new")
 	switch b.target.OS {
 	case "windows":

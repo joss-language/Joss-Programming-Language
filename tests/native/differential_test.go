@@ -2101,6 +2101,7 @@ public func next(int? $value): int {
     guard ($value !== null) : { return -1; }
     return $value + 1;
 }
+
 public func finish(): void { return; }
 finish();
 mixed $zero = 0;
@@ -2160,6 +2161,88 @@ print(next(0) === 1);
 			if err == nil || !strings.Contains(string(out), expected) {
 				t.Fatalf("%s %q: wanted %s and nonzero exit, got %v\n%s", mode, source, expected, err, out)
 			}
+		}
+	}
+}
+
+func TestDifferential_NativeChannelSelect(t *testing.T) {
+	const source = `
+var $buffer = make_chan(1)
+select {
+    case recv($buffer): print(false)
+    default: print(true)
+}
+select {
+    case send($buffer, 0.3m): print(true)
+}
+select {
+    case $decimal = recv($buffer): print($decimal === 0.3m)
+}
+
+var $a = make_chan()
+var $b = make_chan()
+var $receiver = async {
+    select {
+        case recv($a): print(false)
+        case $message = recv($b): print($message === null)
+    }
+    return true
+}
+int $attempts = 0
+while (Memory::gcStats()["parked_threads"] == 0 && $attempts < 1000) {
+    usleep(1000)
+    $attempts = $attempts + 1
+}
+int $before = Memory::gcStats()["collections"]
+Memory::gcCollect()
+print(Memory::gcStats()["collections"] > $before)
+select {
+    case send($b, null): print(true)
+}
+print(await($receiver) === true)
+select {
+    case send($a, 7): print(false)
+    default: print(true)
+}
+
+var $closed = make_chan()
+var $writer = async {
+    try {
+        select {
+            case send($closed, "pending"): print(false)
+        }
+    } catch ($err) {
+        return str_contains(strval($err), "JOSS-CHANNEL-001")
+    }
+    return false
+}
+$attempts = 0
+while (Memory::gcStats()["parked_threads"] == 0 && $attempts < 1000) {
+    usleep(1000)
+    $attempts = $attempts + 1
+}
+print(Memory::gcStats()["parked_threads"] == 1)
+close($closed)
+print(await($writer) === true)
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "channel_select.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, output, err := wbBuildWithCLI(t, workDir, file, "channel_select", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, output)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	want := strings.TrimSpace(strings.Repeat("true\n", 10))
+	for _, cmd := range []*exec.Cmd{exec.CommandContext(ctx, joss, "run", file), exec.CommandContext(ctx, binary)} {
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		if got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")); err != nil || got != want {
+			t.Fatalf("%v: output %q, error %v, want %q", cmd.Args, got, err, want)
 		}
 	}
 }

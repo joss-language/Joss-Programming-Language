@@ -219,6 +219,8 @@ La sentencia **`select`** permite esperar y reaccionar ante múltiples operacion
 - `case $msg = recv($ch):` Recibe de un canal y asigna el valor recibido a una variable.
 - `default:` Se ejecuta de inmediato si ninguno de los canales tiene operaciones listas (no bloqueante).
 
+Joss Native evalúa las expresiones de los casos una sola vez. Cuando varios casos están listos, elige uno de ellos. Si ninguno está listo y no hay `default`, la tarea duerme hasta que una operación puede completarse o un canal se cierra. Al despertar, retira los casos descartados.
+
 <!-- joss-run: ["recibido: listo"] -->
 ```joss
 var $ch = make_chan(1)

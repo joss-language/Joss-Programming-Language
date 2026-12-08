@@ -219,6 +219,8 @@ The **`select`** statement allows waiting on and reacting to multiple channel op
 - `case $msg = recv($ch):` Receives from a channel and assigns the received value to a variable.
 - `default:` Executes immediately if none of the channels have operations ready (non-blocking).
 
+Joss Native evaluates each case expression once and chooses one of the ready cases. If none are ready and there is no `default`, the task sleeps until an operation can complete or a channel closes. On wakeup it removes the unselected cases.
+
 <!-- joss-run: ["recibido: listo"] -->
 ```joss
 var $ch = make_chan(1)

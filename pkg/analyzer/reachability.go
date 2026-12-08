@@ -489,6 +489,13 @@ func (ctx *reachabilityContext) scanNode(node parser.Node) {
 		if n.Body != nil {
 			ctx.scanNode(n.Body)
 		}
+	case *parser.SelectStatement:
+		ctx.markFunctionLive("__joss_channel_operation")
+		ctx.markFunctionLive("__joss_channel_select")
+		for _, arm := range n.Cases {
+			ctx.scanNode(arm.Comm)
+			ctx.scanNode(arm.Body)
+		}
 	case *parser.WhileStatement:
 		ctx.scanNode(n.Condition)
 		if n.Body != nil {

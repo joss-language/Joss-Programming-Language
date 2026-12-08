@@ -7,6 +7,7 @@ public func joss_channel_event_signal(int $event): void
 public func joss_channel_event_destroy(int $event): void
 public func joss_channel_share_request(): bool
 public func joss_channel_is_valid(mixed $channel): bool
+public func joss_channel_lock_new(): int
 }
 
 public class JossChannelEntry {
@@ -14,6 +15,10 @@ public class JossChannelEntry {
     public int $event = 0
     public bool $delivered = false
     public JossChannelEntry ? $next = null
+    public JossChannelEntry ? $previous = null
+    public JossChannelQueue ? $queue = null
+    public JossChannelSelection ? $selection = null
+    public int $caseIndex = - 1
 }
 
 public class JossChannelQueue {
@@ -22,6 +27,8 @@ public class JossChannelQueue {
 
     public func push(JossChannelEntry $entry) : void {
         JossChannelEntry ? $tail = $this->tail
+        $entry->queue = $this
+        $entry->previous = $tail
         ($tail == null) ? {
             $this->head = $entry
         } : {
@@ -32,16 +39,54 @@ public class JossChannelQueue {
 
     public func shift() : JossChannelEntry ? {
         JossChannelEntry ? $entry = $this->head
-        ($entry == null) ? {
-            return null
-        }
-        $this->head = $entry->next
-        $entry->next = null
-        ($this->head == null) ? {
-            $this->tail = null
+        ($entry != null) ? {
+            $this->remove($entry)
         }
         return $entry
     }
+
+    public func peekPending() : JossChannelEntry ? {
+        while ($this->head != null) {
+            JossChannelEntry ? $entry = $this->head
+            ($entry == null) ? {
+                return null
+            }
+            JossChannelSelection ? $selection = $entry->selection
+            ($selection == null) ? {
+                return $entry
+            }
+            ($selection->winner == null) ? {
+                return $entry
+            }
+            $this->shift()
+        }
+        return null
+    }
+
+    public func remove(JossChannelEntry $entry) : void {
+        ($entry->queue != $this) ? {
+            return
+        }
+        JossChannelEntry ? $previous = $entry->previous
+        JossChannelEntry ? $next = $entry->next
+        ($previous == null) ? {
+            $this->head = $next
+        } : {
+            $previous->next = $next
+        }
+        ($next == null) ? {
+            $this->tail = $previous
+        } : {
+            $next->previous = $previous
+        }
+        $entry->next = null
+        $entry->previous = null
+        $entry->queue = null
+    }
+}
+
+public class JossChannelSelection {
+    public JossChannelEntry ? $winner = null
 }
 
 private func __joss_channel_publish_scope() : void {
@@ -63,7 +108,7 @@ public class JossNativeChannel {
         ($capacity < 0) ? {
             throw "JOSS-CHANNEL-002: channel capacity must be a non-negative integer"
         }
-        $this->lock = fn_Mutex_new()
+        $this->lock = joss_channel_lock_new()
         ($this->lock == 0) ? {
             throw "JOSS-MEM-007: unable to allocate the channel lock"
         }
@@ -73,8 +118,13 @@ public class JossNativeChannel {
         $this->writers = new JossChannelQueue()
     }
 
-    private func signal(JossChannelEntry $entry) : void {
-        $entry->delivered = true
+    private func signal(JossChannelEntry $entry, bool $delivered = true) : void {
+        $entry->delivered = $delivered
+        JossChannelSelection ? $selection = $entry->selection
+        ($selection != null) ? {
+            $selection->winner = $entry
+            $entry->selection = null
+        }
         joss_channel_event_signal($entry->event)
     }
 
@@ -103,18 +153,9 @@ public class JossNativeChannel {
             throw "JOSS-CHANNEL-001: cannot send on a closed channel"
         }
 
-        JossChannelEntry ? $reader = $this->readers->shift()
-        ($reader != null) ? {
-            $reader->value = $value
-            $this->signal($reader)
-            fn_Mutex_unlock($this->lock)
-            return
-        }
         JossChannelEntry $entry = new JossChannelEntry()
         $entry->value = $value
-        ($this->buffered < $this->capacity) ? {
-            $this->buffer->push($entry)
-            $this->buffered = $this->buffered + 1
+        ($this->sendReady($entry)) ? {
             fn_Mutex_unlock($this->lock)
             return
         }
@@ -125,11 +166,41 @@ public class JossNativeChannel {
         }
     }
 
+    private func sendReady(JossChannelEntry $entry) : bool {
+        JossChannelEntry ? $reader = $this->readers->peekPending()
+        ($reader != null) ? {
+            $this->readers->shift()
+            $reader->value = $entry->value
+            $this->signal($reader)
+            return true
+        }
+        ($this->buffered < $this->capacity) ? {
+            $this->buffer->push($entry)
+            $this->buffered = $this->buffered + 1
+            return true
+        }
+        return false
+    }
+
     public func receiveEntry() : JossChannelEntry ? {
         __joss_channel_publish_scope()
         fn_Mutex_lock($this->lock)
+        JossChannelEntry ? $entry = $this->receiveReady()
+        ($entry != null || $this->closed) ? {
+            fn_Mutex_unlock($this->lock)
+            return $entry
+        }
+        JossChannelEntry $reader = new JossChannelEntry()
+        $this->wait($this->readers, $reader)
+        return $reader->delivered ? $reader : null
+    }
+
+    private func receiveReady() : JossChannelEntry ? {
         JossChannelEntry ? $entry = $this->buffer->shift()
-        JossChannelEntry ? $writer = $this->writers->shift()
+        JossChannelEntry ? $writer = $this->writers->peekPending()
+        ($writer != null) ? {
+            $this->writers->shift()
+        }
         ($entry != null) ? {
             ($writer == null) ? {
                 $this->buffered = $this->buffered - 1
@@ -137,31 +208,44 @@ public class JossNativeChannel {
                 $this->buffer->push($writer)
                 $this->signal($writer)
             }
-            fn_Mutex_unlock($this->lock)
             return $entry
         }
         ($writer != null) ? {
             $this->signal($writer)
-            fn_Mutex_unlock($this->lock)
             return $writer
         }
-        $this->closed ? {
-            fn_Mutex_unlock($this->lock)
-            return null
-        }
-        JossChannelEntry $reader = new JossChannelEntry()
-        $this->wait($this->readers, $reader)
-        return $reader->delivered ? $reader : null
+        return null
     }
 
     private func wakeClosed(JossChannelQueue $queue) : void {
         while (true) {
-            JossChannelEntry ? $entry = $queue->shift()
+            JossChannelEntry ? $entry = $queue->peekPending()
             ($entry == null) ? {
                 return
             }
-            joss_channel_event_signal($entry->event)
+            $queue->shift()
+            $this->signal($entry, false)
         }
+    }
+
+    private func selectClosed() : bool {
+        return $this->closed
+    }
+
+    private func selectReady(bool $sending, JossChannelEntry $entry) : bool {
+        $sending ? {
+            return $this->sendReady($entry)
+        }
+        JossChannelEntry ? $received = $this->receiveReady()
+        ($received != null) ? {
+            $entry->value = $received->value
+            return true
+        }
+        return $this->closed
+    }
+
+    private func selectQueue(bool $sending) : JossChannelQueue {
+        return $sending ? $this->writers : $this->readers
     }
 
     public func closeChannel() : void {
@@ -176,6 +260,106 @@ public class JossNativeChannel {
         $this->wakeClosed($this->readers)
         fn_Mutex_unlock($this->lock)
     }
+
+    public static func selectOperation(array<JossChannelOperation> $cases, int $defaultIndex) : JossChannelEntry {
+        __joss_channel_publish_scope()
+        JossChannelEntry $fallback = new JossChannelEntry()
+        $fallback->caseIndex = $defaultIndex
+        int $count = count($cases)
+        ($count == 0) ? {
+            return $fallback
+        }
+        int $first = ($count > 1) ? rand(0, $count - 1) : 0
+        int $lock = joss_channel_lock_new()
+        fn_Mutex_lock($lock)
+        foreach ($cases as $candidate) {
+            JossChannelOperation $operation = $candidate
+            ($operation->sending && $operation->channel->selectClosed()) ? {
+                fn_Mutex_unlock($lock)
+                throw "JOSS-CHANNEL-001: cannot send on a closed channel"
+            }
+        }
+        int $offset = 0
+        while ($offset < $count) {
+            JossChannelOperation $operation = $cases [($first + $offset) % $count]
+            ($operation->channel->selectReady($operation->sending, $operation->entry)) ? {
+                fn_Mutex_unlock($lock)
+                return $operation->entry
+            }
+            $offset = $offset + 1
+        }
+        ($defaultIndex >= 0) ? {
+            fn_Mutex_unlock($lock)
+            return $fallback
+        }
+        int $event = joss_channel_event_new()
+        ($event == 0) ? {
+            fn_Mutex_unlock($lock)
+            throw "JOSS-MEM-007: unable to allocate a channel wait event"
+        }
+        JossChannelSelection $selection = new JossChannelSelection()
+        $offset = 0
+        while ($offset < $count) {
+            JossChannelOperation $operation = $cases [($first + $offset) % $count]
+            $operation->entry->selection = $selection
+            $operation->entry->event = $event
+            $operation->channel->selectQueue($operation->sending)->push($operation->entry)
+            $offset = $offset + 1
+        }
+        fn_Mutex_unlock($lock)
+        joss_channel_event_wait($event)
+        fn_Mutex_lock($lock)
+        foreach ($cases as $candidate) {
+            JossChannelOperation $operation = $candidate
+            $operation->channel->selectQueue($operation->sending)->remove($operation->entry)
+            $operation->entry->event = 0
+            $operation->entry->selection = null
+        }
+        joss_channel_event_destroy($event)
+        fn_Mutex_unlock($lock)
+        JossChannelEntry ? $winner = $selection->winner
+        ($winner == null) ? {
+            throw "JOSS-SELECT-001: no channel operation completed"
+        }
+        JossChannelOperation $selected = $cases [0]
+        foreach ($cases as $candidate) {
+            JossChannelOperation $operation = $candidate
+            ($operation->entry == $winner) ? {
+                $selected = $operation
+                break
+            }
+        }
+        ($selected->sending &&!$winner->delivered) ? {
+            throw "JOSS-CHANNEL-001: cannot send on a closed channel"
+        }
+        return $winner
+    }
+}
+
+public class JossChannelOperation {
+    public JossNativeChannel $channel
+    public JossChannelEntry $entry
+    public bool $sending = false
+
+    Init(JossNativeChannel $channel, int $caseIndex, bool $sending, mixed $value) {
+        $this->channel = $channel
+        $this->sending = $sending
+        $this->entry = new JossChannelEntry()
+        $this->entry->value = $value
+        $this->entry->caseIndex = $caseIndex
+    }
+}
+
+public func __joss_channel_operation(mixed $channel, int $caseIndex, bool $sending, mixed $value) : JossChannelOperation {
+    (!joss_channel_is_valid($channel)) ? {
+        throw "JOSS-SELECT-001: expected a channel"
+    }
+    JossNativeChannel $target = $channel
+    return new JossChannelOperation($target, $caseIndex, $sending, $value)
+}
+
+public func __joss_channel_select(array<JossChannelOperation> $cases, int $defaultIndex) : JossChannelEntry {
+    return JossNativeChannel::selectOperation($cases, $defaultIndex)
 }
 
 public func __joss_builtin_make_chan(mixed $capacity = null) : mixed {
