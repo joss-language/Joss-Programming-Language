@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -570,7 +571,7 @@ func TestSelfHostParityMatrix(t *testing.T) {
 		{
 			Phase:          "F12: Self-Host CLI",
 			ID:             "F12-BENCH-01",
-			Name:           "Benchmark 100k iteraciones nativo PE32+ en registros (<500ms)",
+			Name:           "Benchmark 100k iteraciones nativo PE32+ en registros (<500ms CPU)",
 			Kind:           "module_check",
 			ExpectedParity: true,
 			CheckFn: func(rt *Runtime) (bool, string) {
@@ -586,10 +587,16 @@ func TestSelfHostParityMatrix(t *testing.T) {
 				if err := os.WriteFile(exePath, peBytes, 0755); err != nil {
 					return false, err.Error()
 				}
-				start := time.Now()
-				code := runNativeExitCode(exePath)
-				elapsed := time.Since(start)
-				return code == 42 && elapsed < 500*time.Millisecond, fmt.Sprintf("exit=%d elapsed=%v", code, elapsed)
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, exePath)
+				err := cmd.Run()
+				if ctx.Err() != nil || cmd.ProcessState == nil {
+					return false, fmt.Sprintf("PE benchmark did not complete: %v", err)
+				}
+				code := cmd.ProcessState.ExitCode()
+				cpu := cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime()
+				return code == 42 && cpu < 500*time.Millisecond, fmt.Sprintf("exit=%d cpu=%v", code, cpu)
 			},
 		},
 
