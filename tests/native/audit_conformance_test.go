@@ -649,8 +649,8 @@ try {
 		})
 	}
 
-	// Level 8: Foreach and Match differential parity + Unsupported construct (defer) -> Must fail with JOSS-NATIVE-001 (no fallback)
-	t.Run("Level_8_Foreach_And_Unsupported_Defer_Explicit_Error", func(t *testing.T) {
+	// Level 8: Foreach parity and explicit rejection of unsupported generators.
+	t.Run("Level_8_Foreach_And_Unsupported_Yield_Explicit_Error", func(t *testing.T) {
 		foreachSrc := `
 var $arr = [10, 20, 30];
 int $sum = 0;
@@ -661,12 +661,12 @@ echo $sum;
 `
 		assertStandaloneDifferentialParity(t, "Level_8_Foreach", foreachSrc)
 
-		deferSrc := `
-select { default: print("x"); }
+		yieldSrc := `
+yield 42
 `
-		err := tryLowerSourceToIR(deferSrc)
+		err := tryLowerSourceToIR(yieldSrc)
 		if err == nil {
-			t.Fatalf("expected JOSS-NATIVE-001 on unsupported select statement")
+			t.Fatalf("expected JOSS-NATIVE-001 on unsupported yield expression")
 		}
 		if !strings.Contains(err.Error(), "JOSS-NATIVE-001") {
 			t.Fatalf("expected JOSS-NATIVE-001 diagnostic, got: %v", err)

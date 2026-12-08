@@ -303,16 +303,16 @@ func TestCleanEnvironment003_NoExternalToolchainInvocationRegression(t *testing.
 func TestCleanEnvironment004_NoGoFallbackAndExplicitJOSSNative001(t *testing.T) {
 	// 1. Unsupported language feature -> JOSS-NATIVE-001
 	unsupportedSrc := `
-		select { default: print("x"); }
+		yield 42
 	`
 	p := jossparser.NewParser(jossparser.NewLexer(unsupportedSrc))
 	prog := p.ParseProgram()
-	units := []analyzer.SourceUnit{{Path: "unsupported_select.joss", Program: prog}}
+	units := []analyzer.SourceUnit{{Path: "unsupported_yield.joss", Program: prog}}
 	prep := analyzer.PrepareProgram(units, analyzer.NewEnvironment())
 	lowerer := ir.NewLowerer(prep, nil)
-	_, err := lowerer.LowerProgram("unsupported_select")
+	_, err := lowerer.LowerProgram("unsupported_yield")
 	if err == nil {
-		t.Fatal("expected unsupported feature 'select' to fail lowering with JOSS-NATIVE-001")
+		t.Fatal("expected unsupported feature 'yield' to fail lowering with JOSS-NATIVE-001")
 	}
 	if !strings.Contains(err.Error(), "JOSS-NATIVE-001") {
 		t.Errorf("expected JOSS-NATIVE-001 diagnostic, got: %v", err)

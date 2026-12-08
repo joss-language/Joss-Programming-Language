@@ -11,8 +11,11 @@ func (l *Lowerer) lowerChannelSelect(statement *parser.SelectStatement) error {
 	if len(statement.Cases) == 0 {
 		return nil
 	}
+	if len(statement.Cases) == 1 && statement.Cases[0].IsDefault {
+		return l.lowerBlock(statement.Cases[0].Body)
+	}
 	if _, ok := l.resolveFunction("__joss_channel_select"); !ok {
-		return fmt.Errorf("select requires the native channel stdlib")
+		return &UnsupportedCapabilityError{Feature: "select requiere la biblioteca estándar de canales"}
 	}
 	operationType := PtrType(StructType("JossChannelOperation", nil))
 	entryType := PtrType(StructType("JossChannelEntry", nil))

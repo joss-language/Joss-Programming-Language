@@ -40,7 +40,7 @@ Cada capacidad del lenguaje y del runtime se clasifica estrictamente en uno de l
 | **WebSocket** | `NOT_IMPLEMENTED` | Subsistema residente en `pkg/server` (`gorilla/websocket`). | `TestAuditIncrementalComplexityMatrix/Level_9_10` | Rechazo explícito con `JOSS-NATIVE-001`. |
 | **GranDB / Model ORM** | `NOT_IMPLEMENTED` | Subsistema residente en `pkg/core` sobre `database/sql` y drivers de Go. | `TestAuditIncrementalComplexityMatrix/Level_9_10` | Rechazo explícito con `JOSS-NATIVE-001`. |
 | **Plugins (`.jp` / `JOSSBC2Z`)** | `INTERPRETER_ONLY` | El formato `.jp` almacena AST serializado (`JOSSBC2Z`), prohibido por contrato en ejecutables nativos standalone. | `TestAuditZeroExternalProcessesAndZeroGoRuntime` | Prohibido en modo AOT standalone; requiere compilación estática de código fuente o ABI nativa de plugins. |
-| **Concurrency (`async` / `await` / `Future` / `select`)** | `NOT_IMPLEMENTED` | Basado en goroutines y `context.Context` en el intérprete (`pkg/core`). | `TestAuditIncrementalComplexityMatrix/Level_8` | Rechazo explícito con `JOSS-NATIVE-001`. |
+| **Concurrencia (`async`, `await`, canales y `select`)** | `PARTIAL` | `async` ejecuta tareas en hilos del sistema. Las colas en Joss gestionan las transferencias y los eventos del sistema despiertan a las tareas bloqueadas. | `TestDifferential_NativeChannel`, `TestDifferential_AwaitPreservesStrictResultTypes` | Quedan pendientes el scheduler multinúcleo y la cancelación de tareas. |
 
 ---
 
