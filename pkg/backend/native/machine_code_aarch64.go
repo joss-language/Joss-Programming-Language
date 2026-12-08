@@ -18,6 +18,16 @@ import (
 // A map header stores this marker, followed by the first node and entry count.
 const arm64MapMagic = 0x4A4F53534D415021
 
+func (b *ARM64Builder) arenaPageBytes() uint64 {
+	if b.target.OS == "darwin" {
+		return 16384
+	}
+	if b.target.OS == runtime.GOOS && runtime.GOARCH == "arm64" {
+		return uint64(os.Getpagesize())
+	}
+	return 4096
+}
+
 // AArch64 Registers
 const (
 	regX0  uint32 = 0
@@ -796,12 +806,32 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLdr(regX3, regX4, 0)
 	b.emitStr(regX3, regX2, 16)
 	b.defineLabel(".arm_refill_no_prev")
-	b.emitLoadImm64(regX0, 0x40000) // 256 KiB chunk
+	pageBytes := b.arenaPageBytes()
+	b.emitLoadImm64(regX0, 31+pageBytes)
+	b.emitAdd(regX0, regX19, regX0)
+	b.emitLoadImm64(regX1, pageBytes)
+	b.emitUDiv(regX0, regX0, regX1)
+	b.emitMul(regX0, regX0, regX1)
+	b.emitLdr(regX2, regX20, 8)
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condEQ, ".arm_refill_size_ready")
+	b.emitLdr(regX2, regX2, 24)
+	b.emitAdd(regX2, regX2, regX2) // grow with sustained demand within this request
+	b.emitLoadImm64(regX3, 65536)  // largest allocation on the small path
+	b.emitCmp(regX2, regX3)
+	b.emitBranchCond(condLS, ".arm_refill_size_capped")
+	b.emitMovReg(regX2, regX3)
+	b.defineLabel(".arm_refill_size_capped")
+	b.emitCmp(regX0, regX2)
+	b.emitBranchCond(condCS, ".arm_refill_size_ready")
+	b.emitMovReg(regX0, regX2)
+	b.defineLabel(".arm_refill_size_ready")
+	b.emitStr(regX0, regSP, 24) // allocation size
 	b.emitCall("__joss_os_alloc_pages")
 	b.emitMovReg(regX21, regX0) // chunk
 	b.emitLdr(regX1, regX20, 0) // headChunk
 	b.emitStr(regX1, regX21, 0) // chunk.next = headChunk
-	b.emitLoadImm64(regX2, 0x40000)
+	b.emitLdr(regX2, regSP, 24)
 	b.emitAdd(regX3, regX21, regX2) // endPtr
 	b.emitStr(regX3, regX21, 8)
 	b.emitAddImm(regX4, regX21, 32)
@@ -1491,7 +1521,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 
 	b.defineLabel("joss_map_new")
 	b.emitProlog(16)
-	b.emitLoadImm64(regX0, 4096)
+	b.emitLoadImm64(regX0, 24) // magic, linked-list head, count
 	b.emitCall("__joss_os_alloc")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arm64_map_new_done")
@@ -4264,7 +4294,7 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.emitCmp(regX20, regXZR)
 	b.emitBranchCond(condNE, ".arm_req_reset_free")
 	b.emitLdr(regX1, regX21, 24)
-	b.emitLoadImm64(regX2, 0x40000)
+	b.emitLoadImm64(regX2, b.arenaPageBytes())
 	b.emitCmp(regX1, regX2)
 	b.emitBranchCond(condNE, ".arm_req_reset_free")
 	b.emitMovReg(regX20, regX21)

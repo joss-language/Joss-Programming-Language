@@ -1222,21 +1222,33 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitMovRAXData(dataOffArenaCur)
 	b.emitBytes(0x48, 0x89, 0x41, 0x10) // mov [rcx + 16], rax
 	b.defineLabel(".refill_no_prev")
-	b.emitBytes(0xB9, 0x00, 0x00, 0x04, 0x00) // mov ecx, 0x40000 (256 KiB)
+	// Start with one page and grow to fit the allocation. Larger requests
+	// already take the dedicated-chunk path.
+	b.emitBytes(0x4C, 0x8D, 0xAB, 0x1F, 0x10, 0, 0) // r13 = alignUp(size + 32, 4096)
+	b.emitBytes(0x49, 0x81, 0xE5, 0, 0xF0, 0xFF, 0xFF)
+	b.emitBytes(0x49, 0x8B, 0x44, 0x24, 0x08) // rax = previous bump chunk
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJeLabel(".refill_size_ready")
+	b.emitBytes(0x48, 0x8B, 0x40, 0x18, 0x48, 0x01, 0xC0) // candidate = previous size * 2
+	b.emitBytes(0xBA, 0, 0, 1, 0)                         // maximum growth on the small allocation path
+	b.emitBytes(0x48, 0x39, 0xD0, 0x48, 0x0F, 0x47, 0xC2) // min(candidate, 65536)
+	b.emitBytes(0x49, 0x39, 0xC5, 0x4C, 0x0F, 0x42, 0xE8) // max(required, candidate)
+	b.defineLabel(".refill_size_ready")
+	b.emitBytes(0x4C, 0x89, 0xE9) // rcx = mapping size
 	b.emitCallLabel("__joss_os_alloc_pages")
-	b.emitBytes(0x49, 0x8B, 0x0C, 0x24)                         // mov rcx, [r12 + 0] (headChunk)
-	b.emitBytes(0x48, 0x89, 0x08)                               // mov [rax + 0], rcx
-	b.emitBytes(0x48, 0x8D, 0x90, 0x00, 0x00, 0x04, 0x00)       // lea rdx, [rax + 0x40000]
-	b.emitBytes(0x48, 0x89, 0x50, 0x08)                         // mov [rax + 8], rdx
-	b.emitBytes(0x4C, 0x8D, 0x6C, 0x18, 0x20)                   // lea r13, [rax + rbx + 32]
-	b.emitBytes(0x4C, 0x89, 0x68, 0x10)                         // mov [rax + 16], r13
-	b.emitBytes(0x48, 0xC7, 0x40, 0x18, 0x00, 0x00, 0x04, 0x00) // mov qword ptr [rax + 24], 0x40000
-	b.emitBytes(0x49, 0x89, 0x04, 0x24)                         // mov [r12 + 0], rax
-	b.emitBytes(0x49, 0x89, 0x44, 0x24, 0x08)                   // mov [r12 + 8], rax
-	b.emitBytes(0x49, 0xFF, 0x44, 0x24, 0x18)                   // inc qword ptr [r12 + 24]
-	b.emitBytes(0x4C, 0x89, 0xEA)                               // mov rdx, r13
+	b.emitBytes(0x49, 0x8B, 0x0C, 0x24)       // mov rcx, [r12 + 0] (headChunk)
+	b.emitBytes(0x48, 0x89, 0x08)             // mov [rax + 0], rcx
+	b.emitBytes(0x4A, 0x8D, 0x14, 0x28)       // lea rdx, [rax+r13]
+	b.emitBytes(0x48, 0x89, 0x50, 0x08)       // mov [rax + 8], rdx
+	b.emitBytes(0x4C, 0x89, 0x68, 0x18)       // mov [rax + 24], r13
+	b.emitBytes(0x4C, 0x8D, 0x6C, 0x18, 0x20) // lea r13, [rax + rbx + 32]
+	b.emitBytes(0x4C, 0x89, 0x68, 0x10)       // mov [rax + 16], r13
+	b.emitBytes(0x49, 0x89, 0x04, 0x24)       // mov [r12 + 0], rax
+	b.emitBytes(0x49, 0x89, 0x44, 0x24, 0x08) // mov [r12 + 8], rax
+	b.emitBytes(0x49, 0xFF, 0x44, 0x24, 0x18) // inc qword ptr [r12 + 24]
+	b.emitBytes(0x4C, 0x89, 0xEA)             // mov rdx, r13
 	b.emitMovDataRDX(dataOffArenaCur)
-	b.emitBytes(0x48, 0x8D, 0x90, 0x00, 0x00, 0x04, 0x00) // lea rdx, [rax + 0x40000]
+	b.emitBytes(0x48, 0x8B, 0x50, 0x08) // mov rdx, [rax + 8] (end)
 	b.emitMovDataRDX(dataOffArenaEnd)
 	b.emitBytes(0x48, 0x83, 0xC0, 0x20) // add rax, 32
 	b.emitBytes(0x48, 0x83, 0xC4, 0x20, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0xC3)
@@ -1851,19 +1863,45 @@ func (b *MachineCodeBuilder) emitPanicHelpers() {
 
 func (b *MachineCodeBuilder) emitMapAndObjectHelpers() {
 	// =========================================================================
+// Map buckets keep their original 15-bit ordering. The 256 directory slots
+// each point to a lazily allocated leaf of 128 bucket heads.
+const x64MapLeafBytes = 128 * 8
+const x64MapDirectoryBytes = 256 * 8
+
+// emitMapLeaf loads r10 from directory[bucket/128] and puts
+// bucket%128 in r11. The caller decides how to handle an absent leaf.
+func (b *MachineCodeBuilder) emitMapLeaf(mapReg, bucketReg byte, noDirectory string) {
+	if mapReg == 1 {
+		b.emitBytes(0x4C, 0x8B, 0x51, 16) // mov r10, [rcx+16]
+	} else {
+		b.emitBytes(0x4D, 0x8B, 0x54, 0x24, 16) // mov r10, [r12+16]
+	}
+	b.emitBytes(0x4D, 0x85, 0xD2)
+	b.emitJeLabel(noDirectory)
+	b.emitBytes(0x4D, 0x89, 0xC3|(bucketReg<<3)) // mov r11, bucketReg (r8..r15)
+	b.emitBytes(0x49, 0xC1, 0xEB, 7)             // shr r11, 7
+	b.emitBytes(0x4F, 0x8B, 0x14, 0xDA)          // mov r10, [r10+r11*8]
+	b.emitBytes(0x4D, 0x89, 0xC3|(bucketReg<<3)) // mov r11, bucketReg
+	b.emitBytes(0x41, 0x83, 0xE3, 127)
+}
+
 	// 5. Objects & Maps Runtime (joss_obj_*, joss_map_*)
 	// =========================================================================
-	// joss_map_new() -> rax = ptr (262160 bytes: [0]=0x4A4F53534D415021, [8]=count, [16..262159]=32768 FNV-1a bucket heads)
+	// joss_map_new() -> [magic, count, sparse bucket directory]
 	b.defineLabel("joss_map_new")
 	b.emitBytes(0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x20)
-	b.emitBytes(0xB9, 0x10, 0x00, 0x04, 0x00) // mov ecx, 262160 (16 + 32768*8)
+	b.emitBytes(0xB9)
+	b.emitU32(24)
 	b.emitCallLabel("__joss_os_alloc")
 	// Set magic marker: [rax] = 0x4A4F53534D415021 ("JOSSMAP!")
 	b.emitBytes(0x49, 0xBA)
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJeLabel(".map_new_return")
 	b.emitU64(0x4A4F53534D415021)
 	b.emitBytes(0x4C, 0x89, 0x10) // mov [rax], r10
 	b.emitBytes(0x48, 0x89, 0xEC, 0x5D, 0xC3)
 
+	b.defineLabel(".map_new_return")
 	// joss_obj_new(rcx = className) -> rax = ptr (16 bytes: [0]=className, [8]=headNode)
 	b.defineLabel("joss_obj_new")
 	b.emitBytes(0x55, 0x48, 0x89, 0xE5, 0x53, 0x48, 0x83, 0xEC, 0x28)
@@ -1913,7 +1951,33 @@ func (b *MachineCodeBuilder) emitMapAndObjectHelpers() {
 	b.emitBytes(0x48, 0x89, 0xC3)                         // mov rbx, rax (hash64)
 	b.emitBytes(0x48, 0x89, 0xC6)                         // mov rsi, rax
 	b.emitBytes(0x48, 0x81, 0xE6, 0xFF, 0x7F, 0x00, 0x00) // and rsi, 32767 (bucketIdx)
-	b.emitBytes(0x4D, 0x8B, 0x7C, 0xF4, 0x10)             // mov r15, [r12 + rsi*8 + 16] (bucket head)
+	b.emitBytes(0x49, 0x89, 0xF7)                         // mov r15, rsi
+	b.emitBytes(0x49, 0x83, 0x7C, 0x24, 16, 0)            // cmp qword ptr [r12+16], 0
+	b.emitJneLabel(".map_set_have_directory")
+	b.emitBytes(0xB9)
+	b.emitU32(x64MapDirectoryBytes)
+	b.emitCallLabel("__joss_os_alloc")
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJeLabel(".map_set_done")
+	b.emitBytes(0x49, 0x89, 0x44, 0x24, 16) // mov [r12+16], rax
+	b.defineLabel(".map_set_have_directory")
+	b.emitBytes(0x49, 0x89, 0xF7) // r15 = bucket index
+	b.emitMapLeaf(4, 7, ".map_set_done")
+	b.emitBytes(0x4D, 0x85, 0xD2)
+	b.emitJneLabel(".map_set_have_leaf")
+	b.emitBytes(0xB9)
+	b.emitU32(x64MapLeafBytes)
+	b.emitCallLabel("__joss_os_alloc")
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJeLabel(".map_set_done")
+	b.emitBytes(0x49, 0x89, 0xF3, 0x49, 0xC1, 0xEB, 7) // r11 = bucket / 128
+	b.emitBytes(0x4D, 0x8B, 0x54, 0x24, 16)            // r10 = directory
+	b.emitBytes(0x4B, 0x89, 0x04, 0xDA)                // directory[r11] = leaf
+	b.emitBytes(0x49, 0x89, 0xC2)                      // r10 = leaf
+	b.emitBytes(0x49, 0x89, 0xF3, 0x41, 0x83, 0xE3, 127)
+	b.defineLabel(".map_set_have_leaf")
+	b.emitBytes(0x4B, 0x8D, 0x34, 0xDA) // rsi = address of bucket head
+	b.emitBytes(0x4C, 0x8B, 0x3E)       // r15 = bucket head
 	b.defineLabel(".map_set_chain_loop")
 	b.emitBytes(0x4D, 0x85, 0xFF) // test r15, r15
 	b.emitJeLabel(".map_set_alloc")
@@ -1937,10 +2001,12 @@ func (b *MachineCodeBuilder) emitMapAndObjectHelpers() {
 	b.emitCallLabel("__joss_os_alloc")
 	b.emitBytes(0x4C, 0x89, 0x28)             // mov [rax + 0], r13 (key)
 	b.emitBytes(0x4C, 0x89, 0x70, 0x08)       // mov [rax + 8], r14 (val)
-	b.emitBytes(0x49, 0x8B, 0x4C, 0xF4, 0x10) // mov rcx, [r12 + rsi*8 + 16] (old bucket head)
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJeLabel(".map_set_done")
+	b.emitBytes(0x48, 0x8B, 0x0E)             // mov rcx, [rsi] (old bucket head)
 	b.emitBytes(0x48, 0x89, 0x48, 0x10)       // mov [rax + 16], rcx (next)
 	b.emitBytes(0x48, 0x89, 0x58, 0x18)       // mov [rax + 24], rbx (hash)
-	b.emitBytes(0x49, 0x89, 0x44, 0xF4, 0x10) // mov [r12 + rsi*8 + 16], rax (new bucket head)
+	b.emitBytes(0x48, 0x89, 0x06)             // mov [rsi], rax (new bucket head)
 	b.emitBytes(0x49, 0xFF, 0x44, 0x24, 0x08) // inc qword ptr [r12 + 8] (count++)
 	b.defineLabel(".map_set_done")
 	b.emitBytes(0x48, 0x83, 0xC4, 0x20)                                     // add rsp, 32
@@ -1986,8 +2052,13 @@ func (b *MachineCodeBuilder) emitMapAndObjectHelpers() {
 	b.emitBytes(0x48, 0x89, 0xC3)                         // rbx = hash
 	b.emitBytes(0x48, 0x89, 0xC6)                         // rsi = hash
 	b.emitBytes(0x48, 0x81, 0xE6, 0xFF, 0x7F, 0x00, 0x00) // bucket index
-	b.emitBytes(0x4D, 0x8B, 0x7C, 0xF4, 0x10)             // r15 = bucket head
-	b.emitBytes(0x45, 0x31, 0xF6)                         // r14 = nil prev
+	b.emitBytes(0x49, 0x89, 0xF7)
+	b.emitMapLeaf(4, 7, ".map_delete_done")
+	b.emitBytes(0x4D, 0x85, 0xD2)
+	b.emitJeLabel(".map_delete_done")
+	b.emitBytes(0x4B, 0x8D, 0x34, 0xDA) // rsi = address of bucket head
+	b.emitBytes(0x4C, 0x8B, 0x3E)
+	b.emitBytes(0x45, 0x31, 0xF6) // r14 = nil prev
 	b.defineLabel(".map_delete_chain_loop")
 	b.emitBytes(0x4D, 0x85, 0xFF)
 	b.emitJeLabel(".map_delete_done")
@@ -2008,7 +2079,7 @@ func (b *MachineCodeBuilder) emitMapAndObjectHelpers() {
 	b.emitBytes(0x49, 0x8B, 0x47, 0x10) // rax = current.next
 	b.emitBytes(0x4D, 0x85, 0xF6)
 	b.emitJneLabel(".map_delete_unlink_after_prev")
-	b.emitBytes(0x49, 0x89, 0x44, 0xF4, 0x10) // bucket head = next
+	b.emitBytes(0x48, 0x89, 0x06) // bucket head = next
 	b.emitJmpLabel(".map_delete_dec_count")
 	b.defineLabel(".map_delete_unlink_after_prev")
 	b.emitBytes(0x49, 0x89, 0x46, 0x10) // previous.next = next
@@ -2227,7 +2298,11 @@ func (b *MachineCodeBuilder) emitMapAndObjectHelpers() {
 	b.defineLabel(".map_get_hash_done")
 	b.emitBytes(0x48, 0x89, 0xC3)                   // mov rbx, rax (hash64)
 	b.emitBytes(0x48, 0x25, 0xFF, 0x7F, 0x00, 0x00) // and rax, 32767 (bucketIdx)
-	b.emitBytes(0x4D, 0x8B, 0x7C, 0xC4, 0x10)       // mov r15, [r12 + rax*8 + 16] (bucket head)
+	b.emitBytes(0x49, 0x89, 0xC7)
+	b.emitMapLeaf(4, 7, ".map_get_notfound")
+	b.emitBytes(0x4D, 0x85, 0xD2)
+	b.emitJeLabel(".map_get_notfound")
+	b.emitBytes(0x4F, 0x8B, 0x3C, 0xDA) // r15 = bucket head
 	b.defineLabel(".map_get_chain_loop")
 	b.emitBytes(0x4D, 0x85, 0xFF) // test r15, r15
 	b.emitJeLabel(".map_get_notfound")
@@ -2300,7 +2375,11 @@ func (b *MachineCodeBuilder) emitMapAndObjectHelpers() {
 	b.emitBytes(0x48, 0x89, 0xC3)                   // rbx = full hash
 	b.emitBytes(0x48, 0x89, 0xC6)                   // rsi = hash
 	b.emitBytes(0x48, 0x81, 0xE6, 0xFF, 0x7F, 0, 0) // rsi &= 32767
-	b.emitBytes(0x4D, 0x8B, 0x7C, 0xF4, 0x10)       // r15 = bucket head
+	b.emitBytes(0x49, 0x89, 0xF7)
+	b.emitMapLeaf(4, 7, ".ake_false")
+	b.emitBytes(0x4D, 0x85, 0xD2)
+	b.emitJeLabel(".ake_false")
+	b.emitBytes(0x4F, 0x8B, 0x3C, 0xDA) // r15 = bucket head
 	b.defineLabel(".ake_chain_loop")
 	b.emitBytes(0x4D, 0x85, 0xFF)
 	b.emitJeLabel(".ake_false")
@@ -5811,9 +5890,9 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitBytes(0x48, 0x89, 0x4C, 0x24, 0x20) // mov [rsp+32], rcx
 		b.emitBytes(0x4D, 0x85, 0xED)             // test r13, r13
 		b.emitJneLabel(".req_reset_free")
-		b.emitBytes(0x48, 0x81, 0x7B, 0x18, 0x00, 0x00, 0x04, 0x00) // cmp qword ptr [rbx + 24], 0x40000
+		b.emitBytes(0x48, 0x81, 0x7B, 0x18, 0x00, 0x10, 0x00, 0x00) // keep at most one 4 KiB chunk
 		b.emitJneLabel(".req_reset_free")
-		b.emitBytes(0x49, 0x89, 0xDD) // mov r13, rbx (keep first 256K chunk)
+		b.emitBytes(0x49, 0x89, 0xDD) // mov r13, rbx (keep first single-page chunk)
 		b.emitJmpLabel(".req_reset_next")
 		b.defineLabel(".req_reset_free")
 		b.emitBytes(0x48, 0x89, 0xD9)       // mov rcx, rbx

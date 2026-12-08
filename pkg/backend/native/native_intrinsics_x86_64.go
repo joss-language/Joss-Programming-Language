@@ -748,7 +748,7 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	}
 
 	// Map iteration helpers for foreach ($map as $k => $v) on 32768-bucket FNV-1a hash table
-	// Map layout: [0]=className, [8]=count, [16 + bucketIdx*8]=headNode (bucketIdx 0..32767)
+	// Sparse leaves preserve increasing bucket order.
 	// Node layout (32 bytes): [0]=keyPtr, [8]=val, [16]=nextNode, [24]=hash
 	b.defineLabel("fn_joss_map_key_at")
 	b.defineLabel("joss_map_key_at")
@@ -759,7 +759,10 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.defineLabel(".map_key_bucket_loop")
 	b.emitBytes(0x41, 0x81, 0xF8, 0x00, 0x80, 0x00, 0x00) // cmp r8d, 32768
 	b.emitJgeLabel(".map_key_done")
-	b.emitBytes(0x4E, 0x8B, 0x4C, 0xC1, 0x10) // mov r9, [rcx + r8*8 + 16] (headNode)
+	b.emitMapLeaf(1, 0, ".map_key_done")
+	b.emitBytes(0x4D, 0x85, 0xD2)
+	b.emitJeLabel(".map_key_skip_leaf")
+	b.emitBytes(0x4F, 0x8B, 0x0C, 0xDA) // r9 = headNode
 	b.defineLabel(".map_key_node_loop")
 	b.emitBytes(0x4D, 0x85, 0xC9) // test r9, r9
 	b.emitJeLabel(".map_key_next_bucket")
@@ -770,6 +773,9 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.emitJmpLabel(".map_key_node_loop")
 	b.defineLabel(".map_key_next_bucket")
 	b.emitBytes(0x49, 0xFF, 0xC0) // inc r8
+	b.emitJmpLabel(".map_key_bucket_loop")
+	b.defineLabel(".map_key_skip_leaf")
+	b.emitBytes(0x49, 0x81, 0xC0, 128, 0, 0, 0)
 	b.emitJmpLabel(".map_key_bucket_loop")
 	b.defineLabel(".map_key_found")
 	b.emitBytes(0x49, 0x8B, 0x01) // mov rax, [r9 + 0] (node.key)
@@ -785,7 +791,10 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.defineLabel(".map_val_bucket_loop")
 	b.emitBytes(0x41, 0x81, 0xF8, 0x00, 0x80, 0x00, 0x00) // cmp r8d, 32768
 	b.emitJgeLabel(".map_val_done")
-	b.emitBytes(0x4E, 0x8B, 0x4C, 0xC1, 0x10) // mov r9, [rcx + r8*8 + 16] (headNode)
+	b.emitMapLeaf(1, 0, ".map_val_done")
+	b.emitBytes(0x4D, 0x85, 0xD2)
+	b.emitJeLabel(".map_val_skip_leaf")
+	b.emitBytes(0x4F, 0x8B, 0x0C, 0xDA) // r9 = headNode
 	b.defineLabel(".map_val_node_loop")
 	b.emitBytes(0x4D, 0x85, 0xC9) // test r9, r9
 	b.emitJeLabel(".map_val_next_bucket")
@@ -796,6 +805,9 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.emitJmpLabel(".map_val_node_loop")
 	b.defineLabel(".map_val_next_bucket")
 	b.emitBytes(0x49, 0xFF, 0xC0) // inc r8
+	b.emitJmpLabel(".map_val_bucket_loop")
+	b.defineLabel(".map_val_skip_leaf")
+	b.emitBytes(0x49, 0x81, 0xC0, 128, 0, 0, 0)
 	b.emitJmpLabel(".map_val_bucket_loop")
 	b.defineLabel(".map_val_found")
 	b.emitBytes(0x49, 0x8B, 0x41, 0x08) // mov rax, [r9 + 8] (node.val)
@@ -1374,8 +1386,10 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 			b.emitBytes(0x41, 0x81, 0xFE, 0x00, 0x80, 0x00, 0x00) // cmp r14d, 32768
 			b.emitJgeLabel(".js_done")
 
-			// node = [r12 + r14*8 + 16] (REX.W=1, REX.R=1, REX.X=1, REX.B=1 -> 0x4F)
-			b.emitBytes(0x4F, 0x8B, 0x6C, 0xF4, 0x10) // mov r13, [r12 + r14*8 + 16]
+			b.emitMapLeaf(4, 6, ".js_done")
+			b.emitBytes(0x4D, 0x85, 0xD2)
+			b.emitJeLabel(".js_skip_leaf")
+			b.emitBytes(0x4F, 0x8B, 0x2C, 0xDA) // r13 = headNode
 
 			b.defineLabel(".js_node_loop")
 			b.emitBytes(0x4D, 0x85, 0xED) // test r13, r13
@@ -1521,6 +1535,9 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 			b.emitBytes(0x41, 0xFF, 0xC6) // inc r14d (bucketIdx++)
 			b.emitJmpLabel(".js_bucket_loop")
 
+			b.defineLabel(".js_skip_leaf")
+			b.emitBytes(0x49, 0x81, 0xC6, 128, 0, 0, 0)
+			b.emitJmpLabel(".js_bucket_loop")
 			b.defineLabel(".js_done")
 			// Write '}' and null terminator
 			b.emitBytes(0xC6, 0x07, 0x7D)       // '}'
