@@ -50,6 +50,15 @@ func newRuntimeState() interface{} {
 
 // NewRuntime acquires a clean runtime lifecycle from the pool.
 func NewRuntime() *Runtime {
+	return acquireRuntime(true)
+}
+
+// NewRuntimeWithoutPlugins acquires a runtime for internal framework bootstrap.
+func NewRuntimeWithoutPlugins() *Runtime {
+	return acquireRuntime(false)
+}
+
+func acquireRuntime(loadProjectPlugins bool) *Runtime {
 	InitLogger()
 	r := runtimePool.Get().(*Runtime)
 	r.freed.Store(false)
@@ -58,7 +67,9 @@ func NewRuntime() *Runtime {
 		r.registerCanonicalHostState()
 		GetAssetManager().Initialize()
 	}
-	r.AutoloadPlugins(".")
+	if loadProjectPlugins {
+		r.AutoloadPlugins(".")
+	}
 	r.markCurrentVariablesAsHostGlobals()
 	return r
 }

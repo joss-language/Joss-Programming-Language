@@ -33,7 +33,7 @@ func performMigrations(rt *core.Runtime) error {
 
 	// 3. Get executed migrations
 	executed := rt.GetExecutedMigrations()
-	batch := rt.GetNextBatch()
+	batch := 0
 	count := 0
 	env := maps.Clone(rt.Env)
 	env["JOSS_VERIFY_MIGRATION_SCHEMA"] = "1"
@@ -43,6 +43,9 @@ func performMigrations(rt *core.Runtime) error {
 		filename := filepath.Base(file)
 		if executed[filename] {
 			continue
+		}
+		if count == 0 {
+			batch = rt.GetNextBatch()
 		}
 
 		fmt.Println(i18n.Tr("migrateItem", i18n.M{"name": filename, "batch": batch}))

@@ -29,16 +29,23 @@ import (
 )
 
 func TestNative_RSASignAndHttpRequestMap(t *testing.T) {
-
-	source := `
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "storage.example.test" || r.Header.Get("X-Test") != "1" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	source := fmt.Sprintf(`
 		string $date = gmdate("D, d M Y H:i:s");
 		echo "DATE:" . $date;
-		var $res = Http::request("GET", "http://127.0.0.1:1/nonexistent", {
-			"headers": {"X-Test": "1"},
+		var $res = Http::request("GET", %q, {
+			"headers": {"hOsT": "storage.example.test", "X-Test": "1"},
 			"timeout": 1
 		});
 		echo "STATUS:" . strval($res["status"]);
-	`
+	`, srv.URL+"/object")
 	p := parser.NewParser(parser.NewLexer(source))
 	prog := p.ParseProgram()
 	if len(p.Errors()) > 0 {
@@ -72,7 +79,7 @@ func TestNative_RSASignAndHttpRequestMap(t *testing.T) {
 		t.Fatalf("oci_probe failed: %v\nOutput:\n%s", err, string(out))
 	}
 	outStr := string(out)
-	if !strings.Contains(outStr, "DATE:") || !strings.Contains(outStr, "STATUS:0") {
+	if !strings.Contains(outStr, "DATE:") || !strings.Contains(outStr, "STATUS:200") {
 		t.Fatalf("unexpected output:\n%s", outStr)
 	}
 }

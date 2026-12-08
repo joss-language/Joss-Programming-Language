@@ -394,7 +394,7 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 	defer stopCurrent()
 
 	viewsCacheDir := filepath.Join(core.AssetCacheRoot, "views")
-	viewStructHashes, _ := viewtemplate.SyncProjectViewChunks(filepath.Join("app", "views"), viewsCacheDir)
+	viewsRoot := filepath.Join("app", "views")
 
 	fmt.Println("⚡ [Joss Server] Iniciando servidor Joss Native (JIT)...")
 	if err := startChild(); err != nil {
@@ -410,6 +410,9 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 	fmt.Println("========================================================")
 	fmt.Println()
 
+	// The child writes the chunks it needs during lowering, including on a
+	// native binary cache hit. The supervisor only needs the initial hashes.
+	viewStructHashes, _ := viewtemplate.ComputeProjectViewStructureHashes(viewsRoot)
 	appPort := resolveProjectPort()
 	snapshot := takeWatchSnapshot(".")
 	ticker := time.NewTicker(200 * time.Millisecond)
@@ -479,7 +482,7 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 			// update the ephemeral chunk cache and trigger surgical DOM morphing without
 			// restarting or recompiling the native binary.
 			if strings.HasSuffix(lowerPath, ".html") {
-				newHashes, syncErr := viewtemplate.SyncProjectViewChunks(filepath.Join("app", "views"), viewsCacheDir)
+				newHashes, syncErr := viewtemplate.SyncProjectViewChunks(viewsRoot, viewsCacheDir)
 				if syncErr == nil && len(viewStructHashes) > 0 && viewStructureMapsEqual(viewStructHashes, newHashes) {
 					fmt.Printf("\n🧩 [Hot-Reload HTML] Cambio quirúrgico detectado en: %s\n", relPath)
 					hrHub.Broadcast("morph")

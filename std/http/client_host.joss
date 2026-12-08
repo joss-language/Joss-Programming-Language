@@ -78,12 +78,19 @@ guard ($sock != null) : {
     }, "error": $isHttps ? "TLS transport adapter unavailable for this target" : "connect failed"
 }
 }
-string $req = $verb . " " . $path . " HTTP/1.1\r\nHost: " . $hostPort . "\r\nConnection: close\r\n"
+string $authority = $hostPort
+string $headerLines = ""
 (is_map($hdrs)) ? {
     foreach ($hdrs as $hk => $hv) {
-        $req = $req . strval($hk) . ": " . strval($hv) . "\r\n"
+        string $name = strval($hk)
+        (strtolower($name) == "host") ? {
+            $authority = strval($hv)
+        } : {
+            $headerLines = $headerLines . $name . ": " . strval($hv) . "\r\n"
+        }
     }
 }
+string $req = $verb . " " . $path . " HTTP/1.1\r\nHost: " . $authority . "\r\nConnection: close\r\n" . $headerLines
 (strlen($body) > 0) ? {
     $req = $req . "Content-Length: " . strval(strlen($body)) . "\r\n"
 }

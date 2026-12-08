@@ -71,6 +71,16 @@ APP_KEY="01234567890123456789012345678901"
 			t.Errorf("expected framework table %s to exist", table)
 		}
 	}
+	if _, err := db.Exec("DELETE FROM js_roles WHERE id = 2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepareServerDatabase(); err != nil {
+		t.Fatalf("repairing incomplete framework schema: %v", err)
+	}
+	var role string
+	if err := db.QueryRow("SELECT name FROM js_roles WHERE id = 2").Scan(&role); err != nil || role != "client" {
+		t.Fatalf("expected the missing client role to be restored, got %q (%v)", role, err)
+	}
 }
 
 func TestPrepareServerDatabaseDefaultsToSQLite(t *testing.T) {

@@ -24,6 +24,10 @@ func executeInlineSourceNative(virtualName, source string, capture bool) (string
 }
 
 func executeInlineSourceNativeWithEnv(virtualName, source string, capture bool, envOverrides map[string]string) (string, string, int, error) {
+	return executeInlineSourceNativeAnalyzed(virtualName, source, capture, envOverrides, core.AnalyzeSourceUnits)
+}
+
+func executeInlineSourceNativeAnalyzed(virtualName, source string, capture bool, envOverrides map[string]string, analyze func([]semanticanalyzer.SourceUnit) *core.AnalysisReport) (string, string, int, error) {
 	l := parser.NewLexer(source)
 	p := parser.NewParser(l)
 	prog := p.ParseProgram()
@@ -46,7 +50,7 @@ func executeInlineSourceNativeWithEnv(virtualName, source string, capture bool, 
 		}
 	}
 
-	report := core.AnalyzeSourceUnits(units)
+	report := analyze(units)
 	if report.HasErrors() {
 		var msgs []string
 		for _, d := range report.Diagnostics {

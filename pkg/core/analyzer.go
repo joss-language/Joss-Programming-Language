@@ -60,16 +60,21 @@ func AnalyzeProgram(program *parser.Program) *AnalysisReport {
 
 // AnalyzeSourceUnits performs project-aware, cross-file semantic analysis.
 func AnalyzeSourceUnits(units []semanticanalyzer.SourceUnit) *AnalysisReport {
-	return analyzeSourceUnits(units, false)
+	return analyzeSourceUnits(units, false, nil)
 }
 
 // AnalyzeSourceUnitsForMigration includes finite deprecation diagnostics used
 // by `joss check` and editor tooling while normal execution remains compatible.
 func AnalyzeSourceUnitsForMigration(units []semanticanalyzer.SourceUnit) *AnalysisReport {
-	return analyzeSourceUnits(units, true)
+	return analyzeSourceUnits(units, true, nil)
 }
 
-func analyzeSourceUnits(units []semanticanalyzer.SourceUnit, migrationWarnings bool) *AnalysisReport {
+// AnalyzeSourceUnits uses the bindings already loaded in this runtime.
+func (r *Runtime) AnalyzeSourceUnits(units []semanticanalyzer.SourceUnit) *AnalysisReport {
+	return analyzeSourceUnits(units, false, r)
+}
+
+func analyzeSourceUnits(units []semanticanalyzer.SourceUnit, migrationWarnings bool, rt *Runtime) *AnalysisReport {
 	existingStdRel := make(map[string]bool)
 	for _, u := range units {
 		clean := strings.ReplaceAll(u.Path, "\\", "/")
@@ -92,7 +97,11 @@ func analyzeSourceUnits(units []semanticanalyzer.SourceUnit, migrationWarnings b
 		allUnits = append(allUnits, su)
 	}
 
-	environment := BuildAnalysisEnvironment()
+	if rt == nil {
+		rt = NewRuntime()
+		defer rt.Free()
+	}
+	environment := analysisEnvironmentFromRuntime(rt)
 	environment.MigrationWarnings = migrationWarnings
 	prepared := semanticanalyzer.PrepareProgram(allUnits, environment)
 	return &AnalysisReport{Diagnostics: append([]diagnostics.Diagnostic(nil), prepared.Diagnostics...), Prepared: prepared}
@@ -110,6 +119,12 @@ func BuildAnalysisEnvironment() semanticanalyzer.Environment {
 }
 
 func buildAnalysisEnvironment() semanticanalyzer.Environment {
+	rt := NewRuntime()
+	defer rt.Free()
+	return analysisEnvironmentFromRuntime(rt)
+}
+
+func analysisEnvironmentFromRuntime(runtime *Runtime) semanticanalyzer.Environment {
 	environment := semanticanalyzer.NewEnvironment()
 	for _, definition := range builtinDefinitions {
 		callable := semanticanalyzer.Callable{
@@ -122,8 +137,6 @@ func buildAnalysisEnvironment() semanticanalyzer.Environment {
 		environment.Builtins[definition.name] = callable
 	}
 
-	runtime := NewRuntime()
-	defer runtime.Free()
 	classNames := make([]string, 0, len(runtime.Classes))
 	for name := range runtime.Classes {
 		classNames = append(classNames, name)
