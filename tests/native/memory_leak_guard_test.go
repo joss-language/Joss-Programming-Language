@@ -84,6 +84,41 @@ func compileAndRunNativeMemoryProbe(t *testing.T, name, src string) (string, str
 // TestNative_MemoryDiagnosticsAndLeakGuard verifies Rust-inspired Memory::*
 // debugging primitives and acts as an automated CI growth guard that prints a
 // clear Spanish diagnostic warning if unbounded memory growth is detected.
+func TestNative_SmallMapsUseSparseStorage(t *testing.T) {
+	source := `
+public func checkMaps(): void {
+    int $before = intval(Memory::gcStats()["bytes_allocated"])
+    array $keep = []
+    int $i = 0
+    while ($i < 64) {
+        map $entry = {"id": $i, "ready": 1}
+        $keep [] = $entry
+        $i = $i + 1
+    }
+    int $added = intval(Memory::gcStats()["bytes_allocated"]) - $before
+    guard ($added > 0 && $added < 2097152) : {
+        throw "small map storage exceeded budget"
+    }
+    map $entry = $keep[63]
+    map_delete($entry, "ready")
+    $entry["ready"] = 3
+    int $sum = 0
+    foreach ($entry as $key => $value) {
+        $sum = $sum + intval($value)
+    }
+    guard ($sum == 66 && count($entry) == 2 && array_key_exists("ready", $entry)) : {
+        throw "map iteration or reinsertion failed"
+    }
+    print("SPARSE_MAP_OK")
+}
+checkMaps()
+`
+	stdout, _ := compileAndRunNativeMemoryProbe(t, "small_maps", source)
+	if !strings.Contains(stdout, "SPARSE_MAP_OK") {
+		t.Fatalf("unexpected output: %q", stdout)
+	}
+}
+
 func TestNative_MemoryDiagnosticsAndLeakGuard(t *testing.T) {
 	src := `
 public func runMemoryProbe(): void {

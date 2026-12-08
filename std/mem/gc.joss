@@ -263,15 +263,25 @@ public func freeAll() : void {
 }
 }
 
-// Allocation-free Go-style GOGC=100 pacer called by the native collector after sweeping.
-public func __joss_gc_next_threshold(int $liveBytes) : int {
-    ($liveBytes < 1048576) ? {
-        return 2097152
+// Allocation-free pacing after a sweep. A productive sweep permits collecting
+// sooner; when almost everything survived, leave more room for useful work.
+public func __joss_gc_next_threshold(int $liveBytes, int $before, int $oldGoal, int $pageBytes) : int {
+    int $reclaimed = ($before > $liveBytes) ? $before - $liveBytes : 0
+    int $previousRoom = ($oldGoal > $before) ? $oldGoal - $before : $liveBytes
+    int $room = $liveBytes
+    ($reclaimed > $liveBytes) ? {
+        $room = ($previousRoom < $liveBytes) ? $previousRoom : $liveBytes
     }
-    ($liveBytes > 4611686018427387903) ? {
+    ($reclaimed < ($liveBytes - $reclaimed) && $previousRoom > $liveBytes) ? {
+        $room = $previousRoom
+    }
+    ($room < $pageBytes) ? {
+        $room = $pageBytes
+    }
+    ($liveBytes > 9223372036854775807 - $room) ? {
         return 9223372036854775807
     }
-    return $liveBytes * 2
+    return $liveBytes + $room
 }
 
 // Canonical ownership decision for allocations outside an active arena.

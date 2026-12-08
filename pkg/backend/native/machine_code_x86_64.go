@@ -49,6 +49,8 @@ const (
 	dataOffClosureEnvs      uint32 = 0x0710
 	dataOffActiveSession    uint32 = 0x0718
 	dataOffActiveRequest    uint32 = 0x0720
+	dataOffGCThreadsStarted uint32 = 0x0728
+	dataOffGCBytesAllocated uint32 = 0x0730
 	dataOffActiveArena      uint32 = 0x0740
 	dataOffGlobalArena      uint32 = 0x0750 // 32 bytes: [0]=headChunk, [8]=curChunk, [16]=bytesUsed, [24]=chunkCount
 	dataOffReqArena         uint32 = 0x0770 // 32 bytes: [0]=headChunk, [8]=curChunk, [16]=bytesUsed, [24]=chunkCount
@@ -1861,8 +1863,6 @@ func (b *MachineCodeBuilder) emitPanicHelpers() {
 	b.emitBytes(0xFF, 0xE2)             // jmp rdx
 }
 
-func (b *MachineCodeBuilder) emitMapAndObjectHelpers() {
-	// =========================================================================
 // Map buckets keep their original 15-bit ordering. The 256 directory slots
 // each point to a lazily allocated leaf of 128 bucket heads.
 const x64MapLeafBytes = 128 * 8
@@ -1885,6 +1885,8 @@ func (b *MachineCodeBuilder) emitMapLeaf(mapReg, bucketReg byte, noDirectory str
 	b.emitBytes(0x41, 0x83, 0xE3, 127)
 }
 
+func (b *MachineCodeBuilder) emitMapAndObjectHelpers() {
+	// =========================================================================
 	// 5. Objects & Maps Runtime (joss_obj_*, joss_map_*)
 	// =========================================================================
 	// joss_map_new() -> [magic, count, sparse bucket directory]
@@ -1893,15 +1895,15 @@ func (b *MachineCodeBuilder) emitMapLeaf(mapReg, bucketReg byte, noDirectory str
 	b.emitBytes(0xB9)
 	b.emitU32(24)
 	b.emitCallLabel("__joss_os_alloc")
-	// Set magic marker: [rax] = 0x4A4F53534D415021 ("JOSSMAP!")
-	b.emitBytes(0x49, 0xBA)
 	b.emitBytes(0x48, 0x85, 0xC0)
 	b.emitJeLabel(".map_new_return")
+	// Set magic marker: [rax] = 0x4A4F53534D415021 ("JOSSMAP!")
+	b.emitBytes(0x49, 0xBA)
 	b.emitU64(0x4A4F53534D415021)
 	b.emitBytes(0x4C, 0x89, 0x10) // mov [rax], r10
+	b.defineLabel(".map_new_return")
 	b.emitBytes(0x48, 0x89, 0xEC, 0x5D, 0xC3)
 
-	b.defineLabel(".map_new_return")
 	// joss_obj_new(rcx = className) -> rax = ptr (16 bytes: [0]=className, [8]=headNode)
 	b.defineLabel("joss_obj_new")
 	b.emitBytes(0x55, 0x48, 0x89, 0xE5, 0x53, 0x48, 0x83, 0xEC, 0x28)
@@ -1999,10 +2001,10 @@ func (b *MachineCodeBuilder) emitMapLeaf(mapReg, bucketReg byte, noDirectory str
 	b.defineLabel(".map_set_alloc")
 	b.emitBytes(0xB9, 0x20, 0x00, 0x00, 0x00) // mov ecx, 32 (node size: [0]=key, [8]=val, [16]=next, [24]=hash)
 	b.emitCallLabel("__joss_os_alloc")
-	b.emitBytes(0x4C, 0x89, 0x28)             // mov [rax + 0], r13 (key)
-	b.emitBytes(0x4C, 0x89, 0x70, 0x08)       // mov [rax + 8], r14 (val)
 	b.emitBytes(0x48, 0x85, 0xC0)
 	b.emitJeLabel(".map_set_done")
+	b.emitBytes(0x4C, 0x89, 0x28)             // mov [rax + 0], r13 (key)
+	b.emitBytes(0x4C, 0x89, 0x70, 0x08)       // mov [rax + 8], r14 (val)
 	b.emitBytes(0x48, 0x8B, 0x0E)             // mov rcx, [rsi] (old bucket head)
 	b.emitBytes(0x48, 0x89, 0x48, 0x10)       // mov [rax + 16], rcx (next)
 	b.emitBytes(0x48, 0x89, 0x58, 0x18)       // mov [rax + 24], rbx (hash)
@@ -3590,6 +3592,8 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 
 		// fn_async(rcx = fnPtr) -> rax = taskBox
 		b.defineLabel("fn_async")
+		b.emitBytes(0xBA, 1, 0, 0, 0)
+		b.emitMovDataRDX(dataOffGCThreadsStarted)
 		b.emitBytes(0x55, 0x48, 0x89, 0xE5)       // push rbp; mov rbp, rsp
 		b.emitBytes(0x53, 0x41, 0x54)             // push rbx; push r12
 		b.emitBytes(0x48, 0x83, 0xEC, 0x40)       // sub rsp, 64
@@ -6177,6 +6181,10 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	b.emitBytes(0x49, 0x03, 0x44, 0x24, 0x08) // add rax, [r12 + 8]
 	b.emitBytes(0x48, 0x89, 0xC2)
 	b.emitMovDataRDX(dataOffGCBytesLive)
+	b.emitMovRAXData(dataOffGCBytesAllocated)
+	b.emitBytes(0x49, 0x03, 0x44, 0x24, 0x08) // add rax, [r12+8] (payload size)
+	b.emitBytes(0x48, 0x89, 0xC2)
+	b.emitMovDataRDX(dataOffGCBytesAllocated)
 	b.emitMovRAXData(dataOffGCTotalAllocs)
 	b.emitBytes(0x48, 0xFF, 0xC0)
 	b.emitBytes(0x48, 0x89, 0xC2)
@@ -6233,9 +6241,13 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	// joss_memory_gc_collect_raw() -> rax = freed object count
 	if b.usesExtendedStdlib || b.programUsesAny("joss_memory_gc_collect_raw", "joss_memory_gc_stat_raw") {
 		b.defineLabel("joss_memory_gc_collect_raw")
+		b.emitMovRAXData(dataOffGCThreadsStarted)
+		b.emitBytes(0x48, 0x85, 0xC0)
+		b.emitJneLabel(".gc_collect_unavailable")
 		b.emitMovRAXData(dataOffGCCollecting)
 		b.emitBytes(0x48, 0x85, 0xC0)
 		b.emitJeLabel(".gc_collect_go")
+		b.defineLabel(".gc_collect_unavailable")
 		b.emitBytes(0x31, 0xC0, 0xC3)
 		b.defineLabel(".gc_collect_go")
 		b.emitBytes(0xBA, 0x01, 0x00, 0x00, 0x00)
@@ -6285,6 +6297,8 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 
 		// Sweep phase: r12 = prev, rbx = cur, r13 = freedCount
 		b.defineLabel(".gc_sweep_start")
+		b.emitMovRAXData(dataOffGCBytesLive)
+		b.emitBytes(0x49, 0x89, 0xC6) // r14 = bytes before sweep
 		b.emitBytes(0x45, 0x31, 0xE4) // xor r12d, r12d
 		b.emitBytes(0x45, 0x31, 0xED) // xor r13d, r13d
 		b.emitMovRAXData(dataOffGCHead)
@@ -6344,11 +6358,13 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitBytes(0x48, 0x89, 0xC2)
 		b.emitMovDataRDX(dataOffGCCollections)
 		b.emitMovRAXData(dataOffGCBytesLive)
-		b.emitBytes(0x48, 0xD1, 0xE0)                   // shl rax, 1
-		b.emitBytes(0x48, 0x3D, 0x00, 0x00, 0x10, 0x00) // cmp rax, 1048576
-		b.emitJaeLabel(".gc_thresh_ok")
-		b.emitBytes(0xB8, 0x00, 0x00, 0x10, 0x00)
-		b.defineLabel(".gc_thresh_ok")
+		if hasProgramFunction(b.prog, "__joss_gc_next_threshold") {
+			b.emitBytes(0x48, 0x89, 0xC1) // rcx = live
+			b.emitMovRAXData(dataOffGCThreshold)
+			b.emitBytes(0x4C, 0x89, 0xF2, 0x49, 0x89, 0xC0) // rdx = before, r8 = previous goal
+			b.emitBytes(0x41, 0xB9, 0, 0x10, 0, 0)          // r9 = allocator page quantum
+			b.emitCallLabel("fn___joss_gc_next_threshold")
+		}
 		b.emitBytes(0x48, 0x89, 0xC2)
 		b.emitMovDataRDX(dataOffGCThreshold)
 		b.emitBytes(0x31, 0xD2)
@@ -6374,6 +6390,8 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitJeLabel(".gc_stat_4")
 		b.emitBytes(0x48, 0x83, 0xF9, 0x05)
 		b.emitJeLabel(".gc_stat_5")
+		b.emitBytes(0x48, 0x83, 0xF9, 0x06)
+		b.emitJeLabel(".gc_stat_6")
 		b.emitBytes(0x31, 0xC0, 0xC3)
 		b.defineLabel(".gc_stat_0")
 		b.emitMovRAXData(dataOffGCObjectsLive)
@@ -6392,6 +6410,9 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitBytes(0xC3)
 		b.defineLabel(".gc_stat_5")
 		b.emitMovRAXData(dataOffGCThreshold)
+		b.emitBytes(0xC3)
+		b.defineLabel(".gc_stat_6")
+		b.emitMovRAXData(dataOffGCBytesAllocated)
 		b.emitBytes(0xC3)
 	}
 

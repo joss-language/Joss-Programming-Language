@@ -36,7 +36,9 @@ public func __joss_host_Memory_gcStats(): map<string, int> {
     "total_allocs": joss_memory_gc_stat_raw(2),
     "total_freed": joss_memory_gc_stat_raw(3),
     "collections": joss_memory_gc_stat_raw(4),
-    "threshold_bytes": joss_memory_gc_stat_raw(5)
+    "threshold_bytes": joss_memory_gc_stat_raw(5),
+    "bytes_allocated": joss_memory_gc_stat_raw(6),
+    "bytes_reclaimed": joss_memory_gc_stat_raw(3)
 }
 }
 
@@ -146,7 +148,6 @@ public func __joss_memory_watchdog_tick() : void {
     bool $postSpikeDrop = ((JossMemDiagnostics::$peakRss > 8388608) && (($rss * 4) < (JossMemDiagnostics::$peakRss * 3)))
     bool $explicitTrim = (($trimMb > 0) && ($rss >= ($trimMb * 1048576)))
     ($trendTrim || $postSpikeDrop || $explicitTrim) ? {
-        joss_memory_gc_collect_raw()
         joss_memory_trim_raw()
         $rss = joss_memory_rss_raw()
         $postSpikeDrop ? {
@@ -154,7 +155,7 @@ public func __joss_memory_watchdog_tick() : void {
         }
     }
     int $now = time()
-    bool $shouldWarn = ($trendTrim || (($warnMb > 0) && ($rss >= ($warnMb * 1048576))))
+    bool $shouldWarn = ($warnMb > 0) && ($rss >= ($warnMb * 1048576))
     ($shouldWarn && (($now - JossMemDiagnostics::$lastWarning) >= 30)) ? {
         JossMemDiagnostics::$lastWarning = $now
         print("Advertencia: crecimiento sostenido de memoria (Adaptive Watchdog) [RSS: " . strval(intval($rss / 1048576)) . " MB | Arena: " . strval(intval(joss_memory_arena_used_raw() / 1024)) . " KB]")

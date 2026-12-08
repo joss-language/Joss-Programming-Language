@@ -597,7 +597,7 @@ func TestSelfHostParityMatrix(t *testing.T) {
 		{
 			Phase:          "F12.5: Memory",
 			ID:             "F12.5-POLICY-01",
-			Name:           "Pacer GC estilo Go (GOGC=100, piso 2MB) y rechazo JOSS-MEM-006",
+			Name:           "Pacer GC según bytes recuperados y rechazo JOSS-MEM-006",
 			Kind:           "module_check",
 			ExpectedParity: true,
 			CheckFn: func(rt *Runtime) (bool, string) {
@@ -931,12 +931,12 @@ public func parityCheckStage1Stage2F12(): string {
 }
 
 public func parityCheckMemoryPolicyF125(): string {
-    int $t1 = __joss_gc_next_threshold(524288)
-    ($t1 != 2097152) ? { return "T1:" . strval($t1) }
-    int $t2 = __joss_gc_next_threshold(3145728)
-    ($t2 != 6291456) ? { return "T2:" . strval($t2) }
-    int $t3 = __joss_gc_next_threshold(52428800)
-    ($t3 != 104857600) ? { return "T3:" . strval($t3) }
+    int $t1 = __joss_gc_next_threshold(0, 524288, 1048576, 4096)
+    ($t1 != 4096) ? { return "T1:" . strval($t1) }
+    int $t2 = __joss_gc_next_threshold(65536, 262144, 294912, 4096)
+    ($t2 != 98304) ? { return "T2:" . strval($t2) }
+    int $t3 = __joss_gc_next_threshold(65536, 65536, 262144, 4096)
+    ($t3 != 262144) ? { return "T3:" . strval($t3) }
     return "ok"
 }
 
