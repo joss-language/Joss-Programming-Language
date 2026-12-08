@@ -2,9 +2,9 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/i18n"
@@ -35,6 +35,8 @@ func performMigrations(rt *core.Runtime) error {
 	executed := rt.GetExecutedMigrations()
 	batch := rt.GetNextBatch()
 	count := 0
+	env := maps.Clone(rt.Env)
+	env["JOSS_VERIFY_MIGRATION_SCHEMA"] = "1"
 
 	// 4. Execute pending migrations
 	for _, file := range files {
@@ -82,27 +84,9 @@ func performMigrations(rt *core.Runtime) error {
 			if upMethod != nil {
 				fmt.Println(i18n.Tr("migrateRunningUp", i18n.M{"class": migrationClass.Name.Value}))
 				wrapped := string(data) + fmt.Sprintf("\nvar $__joss_mig = new %s();\n$__joss_mig->up();\n", migrationClass.Name.Value)
-				// Schema migrations require the complete C11 database runtime, so
-				// bypass the Tier-1 in-memory emitter and execute through LLVM.
-				_, nativeStderr, exitCode, execErr := executeInlineSourceNative(file, wrapped, true)
+				_, nativeStderr, exitCode, execErr := executeInlineSourceNativeWithEnv(file, wrapped, true, env)
 				if execErr != nil || exitCode != 0 {
 					return fmt.Errorf("ejecutando migracion nativa %s (exit=%d): %v\n%s", filename, exitCode, execErr, nativeStderr)
-				}
-				// Never mark a migration as applied unless its schema effect is
-				// observable in the connected database. Native execution can return
-				// exit 0 even when a Schema callback was not lowered.
-				if upMethod.Body != nil && strings.Contains(upMethod.Body.String(), "Schema::create(") {
-					migrationStem := strings.TrimSuffix(filename, filepath.Ext(filename))
-					if sep := strings.IndexByte(migrationStem, '_'); sep >= 0 {
-						migrationStem = migrationStem[sep+1:]
-					}
-					logicalTable, tableErr := migrationTableName(migrationStem)
-					if tableErr != nil {
-						return fmt.Errorf("resolviendo tabla de migracion %s: %w", filename, tableErr)
-					}
-					if exists, ok := rt.ExecuteSchemaHasTable(logicalTable); !ok || !exists {
-						return fmt.Errorf("la migracion %s termino sin crear la tabla %q; salida nativa: %s", filename, logicalTable, nativeStderr)
-					}
 				}
 			} else {
 				return fmt.Errorf("la migracion %s no define up()", filename)

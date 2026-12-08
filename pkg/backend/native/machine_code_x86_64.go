@@ -24,6 +24,7 @@ const (
 	dataOffTryRSP           uint32 = 0x0028 // 64 * 8 = 512 bytes (0x0028 .. 0x0228)
 	dataOffTryRBP           uint32 = 0x0228 // 64 * 8 = 512 bytes (0x0228 .. 0x0428)
 	dataOffTryRIP           uint32 = 0x0428 // 64 * 8 = 512 bytes (0x0428 .. 0x0628)
+	dataOffProcessEnv       uint32 = 0x0628
 	dataOffArenaCur         uint32 = 0x0630
 	dataOffArenaEnd         uint32 = 0x0638
 	dataOffKernel32         uint32 = 0x0640
@@ -129,7 +130,6 @@ type MachineCodeBuilder struct {
 	elfRelocs          []ELFRelocPatch
 	asmListing         bytes.Buffer
 	inlineLabelID      int
-	embeddedEnv        string
 	cachedRAXVal       ir.Value
 	cachedXMM0Val      ir.Value
 	cachedRCXVal       ir.Value
@@ -154,11 +154,10 @@ func NewMachineCodeBuilder(target Target, guiMode bool) *MachineCodeBuilder {
 		target = HostTarget()
 	}
 	b := &MachineCodeBuilder{
-		target:      target,
-		guiMode:     guiMode,
-		embeddedEnv: readBuildTimeEnv(),
-		stringPool:  make(map[string]uint32),
-		labels:      make(map[string]int),
+		target:     target,
+		guiMode:    guiMode,
+		stringPool: make(map[string]uint32),
+		labels:     make(map[string]int),
 	}
 	// Pre-intern common runtime strings
 	b.internString("")
@@ -193,7 +192,11 @@ func (b *MachineCodeBuilder) UsesExtendedStdlib() bool {
 
 // programUsesAny reports whether any IR instruction in b.prog references one of the given names.
 func (b *MachineCodeBuilder) programUsesAny(names ...string) bool {
-	if b.prog == nil || len(names) == 0 {
+	return programUsesAny(b.prog, names...)
+}
+
+func programUsesAny(program *ir.Program, names ...string) bool {
+	if program == nil || len(names) == 0 {
 		return false
 	}
 	want := make(map[string]bool, len(names))
@@ -234,7 +237,7 @@ func (b *MachineCodeBuilder) programUsesAny(names ...string) bool {
 		}
 		return false
 	}
-	for _, fn := range b.prog.Functions {
+	for _, fn := range program.Functions {
 		if scanBlocks(fn.Blocks) {
 			return true
 		}
@@ -408,8 +411,9 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 
 // JITExecutable represents compiled machine code and data loaded directly into RAM.
 type JITExecutable struct {
-	Block    *jit.ExecutableBlock
-	DataArea []byte
+	Block             *jit.ExecutableBlock
+	DataArea          []byte
+	inheritProcessEnv bool
 }
 
 // Free releases executable pages allocated by the JIT compiler.
@@ -425,7 +429,7 @@ func (j *JITExecutable) Execute() (int, error) {
 	if j == nil || j.Block == nil {
 		return 0, fmt.Errorf("cannot execute null JIT code")
 	}
-	ret, err := jit.CallFunc0(j.Block.Addr)
+	ret, err := callNativeEntry(j.Block.Addr, j.inheritProcessEnv)
 	return int(ret), err
 }
 
@@ -523,8 +527,9 @@ func (b *MachineCodeBuilder) CompileInMemory(prog *ir.Program) (InMemoryExecutab
 	jit.SetLastFileSizeAddress(lastSizeAddr)
 
 	return &JITExecutable{
-		Block:    block,
-		DataArea: fullImage[dataRVA:],
+		Block:             block,
+		DataArea:          fullImage[dataRVA:],
+		inheritProcessEnv: b.target.OS != "windows" && b.programUsesAny("joss_process_run"),
 	}, nil
 }
 
@@ -888,6 +893,16 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	// 1. _start (Executable Entrypoint at offset 0 of .text)
 	// =========================================================================
 	b.defineLabel("_start")
+	if b.target.OS != "windows" && b.programUsesAny("joss_process_run") {
+		if b.isJITMode {
+			b.emitBytes(0x48, 0x89, 0xFA) // mov rdx, rdi (JIT envp argument)
+		} else if b.target.OS != "darwin" {
+			b.emitBytes(0x48, 0x8B, 0x04, 0x24)     // mov rax, [rsp] (argc)
+			b.emitBytes(0x48, 0x8D, 0x54, 0xC4, 16) // lea rdx, [rsp+rax*8+16] (envp)
+		}
+		// Darwin LC_MAIN enters with envp in the third argument.
+		b.emitMovDataRDX(dataOffProcessEnv)
+	}
 	if b.isJITMode {
 		// Save callee-saved registers to protect Go's runtime stack and registers
 		b.emitBytes(0x55)                   // push rbp
@@ -1121,7 +1136,15 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 			b.emitBytes(0x45, 0x31, 0xC9)                         // xor r9d, r9d
 			b.emitBytes(0xB8, 0x09, 0x00, 0x00, 0x00)             // mov eax, 9 (sys_mmap)
 		}
-		b.emitBytes(0x0F, 0x05)       // syscall
+		b.emitBytes(0x0F, 0x05) // syscall
+		if b.target.OS == "darwin" {
+			b.emitJaeLabel(".os_alloc_pages_done") // Darwin reports errors in carry
+		} else {
+			b.emitBytes(0x48, 0x85, 0xC0)          // test rax, rax
+			b.emitJgeLabel(".os_alloc_pages_done") // Linux returns a negative errno
+		}
+		b.emitBytes(0x31, 0xC0) // xor eax, eax
+		b.defineLabel(".os_alloc_pages_done")
 		b.emitBytes(0x5F, 0x5E, 0xC3) // pop rdi; pop rsi; ret
 	}
 
@@ -5551,6 +5574,14 @@ func (b *MachineCodeBuilder) registerDynamicImport(dll, symbol string) string {
 }
 
 func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
+	b.emitNativeFileStreams()
+	b.emitNativeProcess()
+	if b.programUsesAny("joss_raw_map", "joss_raw_unmap", "joss_raw_zero", "joss_raw_copy") {
+		b.emitRawMemoryPrimitives()
+	}
+	if b.programUsesAny("joss_file_remove") {
+		b.emitFileRemove()
+	}
 	if b.usesExtendedStdlib || b.programUsesAny("joss_buf_free", "joss_buf_append_byte", "joss_buf_append_cstr", "joss_buf_to_cstr") {
 		// joss_buf_free(rcx = buf) -> void (clears buffer header [dataPtr, len, cap])
 		b.defineLabel("joss_buf_free")

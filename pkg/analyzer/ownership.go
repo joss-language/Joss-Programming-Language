@@ -252,15 +252,14 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 		if memExpr, ok := e.Function.(*parser.MemberExpression); ok && memExpr.Token.Literal == "::" {
 			if leftIdent, okLeft := memExpr.Left.(*parser.Identifier); okLeft && leftIdent.Value == "JossOS" && memExpr.Property != nil {
 				switch memExpr.Property.Value {
-				case "allocRaw", "freeRaw", "reallocRaw":
-					normPath := strings.ReplaceAll(path, `\`, "/")
-					isStdInternal := strings.HasPrefix(normPath, "<std/") || strings.HasPrefix(normPath, "std/") || strings.Contains(normPath, "/std/")
+				case "allocRaw", "freeRaw", "reallocRaw", "zeroRaw", "copyRaw":
+					isStdInternal := strings.HasPrefix(path, "<std/") && strings.HasSuffix(path, ">")
 					if !isStdInternal {
 						a.addMemDiag(
 							path,
 							e.Token,
 							"JOSS-MEM-006",
-							"No se permite asignación cruda con JossOS::allocRaw/freeRaw en código de usuario; usa JossGC (por defecto) o JossArena::withScope.",
+							"Las operaciones de memoria cruda de JossOS están reservadas para la biblioteca estándar.",
 							"Usa asignaciones administradas por JossGC o un bloque seguro JossArena::withScope(...).",
 						)
 					}

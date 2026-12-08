@@ -324,9 +324,9 @@ Siempre que se agregue un nuevo driver o integración externa (ejemplo: **MongoD
      - SQL Server: `!nodb && !nomssql` (`drivers_db_mssql.go`)
      *(Nota: Storage y Oracle Cloud OCI fueron migrados 100% a Pure Joss Standard Library en `std/storage/storage.joss`, eliminando dependencias de SDKs en Go)*
      - Redis: `!noredis` / `noredis` (`redis.go` / `redis_stub.go`)
-2. **Detección Automática en `cmd/joss/native_builder.go`**:
-   - Registrar la detección del nuevo servicio en `collectProjectFiles` leyendo `core.DetectAndLoadEnv(nil)` (ej. `DB=mongodb` → `capsMap["mongodb"] = true`) y en el grafo de alcanzabilidad AST.
-   - En la compilación y empaquetado, si `!detectedCaps["mongodb"]`, inyectar automáticamente el tag `nomongodb` en `-tags=...` para que los proyectos que no usen MongoDB jamás carguen su peso en el binario final.
+2. **Alcanzabilidad y runtime nativo**:
+   - Registrar la capacidad en el grafo de `pkg/analyzer/reachability.go` y cualquier requisito de plataforma en `pkg/backend/native/capability_gaps.go`.
+   - Para el ejecutable AOT, los imports de plataforma salen de las llamadas alcanzables en el IR. Los tags Go del punto anterior controlan las dependencias del compilador de arranque y del SDK Go.
 
 ### 11.4 Implementación Canónica en Lenguaje Joss Puro (`Pure Joss Standard Library` en `std/`)
 * **Regla de Única Fuente de Verdad (Full Joss)**: Siempre que una funcionalidad, subsistema, query builder o estructura de datos pueda implementarse lógicamente en código fuente Joss (ejemplo canónico: **GranDB** en `std/database/grandb.joss`), **es obligatorio escribirla en código puro Joss**. Esto garantiza que `joss run`, `joss server`, `joss program` y `joss build` compartan una **única fuente de verdad** canónica.
@@ -372,7 +372,7 @@ Cada responsabilidad del runtime nativo vive en su propio módulo; **no mezclar 
 
 ### 12.4 Reglas de Seguridad y Cero Stubs Silenciosos
 - **Cero stubs silenciosos**: Si una instrucción IR o capacidad nativa no está soportada, el compilador o runtime debe fallar explícitamente con un error claro; nunca devolver `0`, `null` o `""` silenciosamente fingiendo éxito.
-- **Secretos y rutas**: Nunca incrustar variables de `.env` en ejecutables compilados (`pkg/core/env_loader.go` / `pkg/backend/native/native_env.go`). Toda resolución de rutas estáticas HTTP debe validar contra *path traversal* (`std/http/server.joss` y `runtime/native/joss_web_rt.c`) y respetar `TRUST_PROXY` para `X-Forwarded-For`.
+- **Secretos y rutas**: Los ejecutables nativos leen `.env` en tiempo de ejecución. `TestPhase0_NoBuildTimeEnvSecretEmbedding` comprueba que la compilación no incorpora estos datos. Toda resolución de rutas estáticas HTTP debe validar contra *path traversal* (`std/http/server.joss`) y respetar `TRUST_PROXY` para `X-Forwarded-For`.
 - **Suites nativas de regresión obligatorias** (en `tests/native/`):
   - `phase0_security_and_mixed_test.go` (seguridad y valores dinámicos).
   - `memory_leak_guard_test.go` (API `Memory::*` y guardia automática de crecimiento de memoria).

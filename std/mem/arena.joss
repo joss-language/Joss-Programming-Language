@@ -222,7 +222,7 @@ public class JossArena {
     }
 }
 
-// Runtime arena ABI, implemented entirely in Joss over raw libc allocation.
+// Runtime arena ABI, implemented in Joss over native raw allocation.
 // Layout (64-bit words): arena=[head, defaultCap], chunk=[next, used, cap, data...].
 // These functions deliberately allocate no Joss objects, so the native runtime
 // can call them while an arena is already active without allocator recursion.

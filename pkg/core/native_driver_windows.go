@@ -1,4 +1,4 @@
-//go:build windows && (amd64 || arm64)
+//go:build joss_legacy_cabi && windows && (amd64 || arm64)
 
 package core
 

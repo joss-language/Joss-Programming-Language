@@ -47,6 +47,18 @@ test("prueba con pipeline y null safe", func() {
 	if report.TotalFailed != 0 {
 		t.Fatalf("expected 0 failed tests, got %d", report.TotalFailed)
 	}
+
+	runner.Filter = "PRUEBA CON PIPELINE"
+	filtered, err := runner.Run(tempDir)
+	if err != nil {
+		t.Fatalf("filtered runner failed: %v", err)
+	}
+	if filtered.TotalFailed != 0 || len(filtered.Suites) != 1 || len(filtered.Suites[0].Cases) != 1 {
+		t.Fatalf("expected one matching test, got %+v", filtered)
+	}
+	if got := filtered.Suites[0].Cases[0].Name; got != "prueba con pipeline y null safe" {
+		t.Fatalf("unexpected matching test: %q", got)
+	}
 }
 
 func TestNativeTestRunnerFailureDetection(t *testing.T) {

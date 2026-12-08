@@ -94,18 +94,26 @@ Esta fase inicia el autoalojamiento del compilador sin cambiar la selección aut
 
 Estos módulos se cargan desde el `embed` canónico de `std/std.go` y se ejecutan mediante el mismo runtime Joss que usa el resto de la biblioteca estándar.
 
-## Ruta de migración
+## Inventario de retirada de `pkg/` en `native-full`
 
-1. El lexer base ya está escrito en Joss y verificado 1:1 contra las definiciones
-   canónicas de `pkg/parser/token.go`.
-2. El parser Pratt y el lowering escalar ya cubren declaraciones (`int`, `bool`, `var`, `const`),
-   reasignaciones, expresiones aritméticas/lógicas/comparación, ternarios y condicionales
-   de bloque `(cond) ? { return ... } : { return ... }`. Las llamadas, colecciones y cuerpos generales siguen pendientes.
-3. Extender el verificador con tipos, CFG y dominancia. La validación estructural
-   de CFG, valores enteros y dominancia SSA ya está implementada en Joss; los
-   layouts de valores compuestos quedan fuera de este bootstrap.
-4. Los emisores x86_64/AArch64 y contenedores ELF, PE y Mach-O están completos
-   para este subconjunto escalar; falta extenderlos a memoria, objetos y runtime.
-5. Usar el compilador actual solo como bootstrap hasta que `stage1` compile de nuevo su propio código.
+La CLI de producción baja `PreparedProgram` con `pkg/ir` y emite mediante `pkg/backend/native`. Las implementaciones de `std/compiler` se ejecutan como programas Joss y tienen pruebas de paridad para el subconjunto de arranque. La cobertura del subconjunto y el uso desde un comando de producción se verifican por separado.
 
-LLVM queda como integración opcional para desarrolladores; no existe un flag `--backend` en el CLI ni modo `external`, ya que la selección es automática con el backend nativo de Joss por defecto.
+| Área | Implementación en Joss | Trabajo previo a retirar Go |
+| --- | --- | --- |
+| Versión | `std/cli/version.joss` define los datos que leen la CLI, JIT/AOT, SDK y distribución. | `pkg/version` retirado. El compilador de arranque lee las declaraciones con su parser. |
+| VFS y empaquetado AOT | El lowering sintetiza el resolutor que usa `std/http`. `std/storage/vfs.joss` ofrece una colección en memoria. | Retirados `pkg/vfs`, el puente AOT Go/CGO y `build_micromodules.sh`. El VFS Joss tiene una API propia. |
+| Manifiestos | `std/compiler/manifest.joss` produce manifiestos para el compilador Joss. | `pkg/buildmanifest` retirado junto con su único productor, el empaquetador antiguo. Si la CLI necesita exportar su grafo, definir el contrato de campos, orden, hash y capacidades en Joss y probar la salida del comando real. |
+| Formato, correcciones y lint | `std/compiler/{formatter,fixer,linter}.joss` implementan un subconjunto. | `pkg/{formatter,fixer,linter}` siguen en `format`, `fix`, `lint` y `check`. Falta conservar trivia, whitespace y diagnósticos de proyectos completos, y verificar idempotencia y paridad de resultados en la CLI. |
+| Pruebas, plantillas e i18n | `pkg/tester/tests/native_prelude.joss` define las aserciones que usa `joss test`. `std/cli/tester.joss` resume resultados. Hay cobertura parcial de vistas y de idioma en `std`. | `pkg/tester` descubre y ejecuta suites. `pkg/template` genera proyectos y `pkg/viewtemplate` sigue en compilación y recarga. `pkg/i18n` carga ARB e interpola mensajes. Portar un consumidor a la vez con sus pruebas de paridad. |
+| Servicios, memoria y SDK | HTTP, WebSocket, JSON, caché, SMTP, fecha y gran parte de auth y ORM ejecutan código de `std` en la ruta nativa. `std/mem` implementa arenas y GC. | `pkg/core` aún publica firmas, integra entorno y base de datos, y ejecuta el SDK móvil. `pkg/runtime` sostiene ese evaluador. Las primitivas de memoria del backend y los contratos del SDK móvil deben tener reemplazo con pruebas de ciclo de vida, cancelación y ABI. |
+| Criptografía y bases de datos | La política JWT, TOTP y bcrypt vive en `std/auth`. GranDB y Model viven en `std/database`. | `pkg/crypto` sigue en la CLI para `env.enc` y RSA. SQLite usa el ABI de SQLite; la orquestación de esquema y migraciones y la paridad entre motores siguen pendientes de validar en las rutas de producción. |
+| Frontend | El lexer Joss tiene paridad de tablas. Parser, tipos, diagnósticos y análisis ya tienen implementaciones de arranque. | `pkg/{parser,typesystem,diagnostics,analyzer}` siguen activos. Portar carga de fuentes e imports por ruta, resolución entre archivos y verificación de semántica y diagnósticos sobre proyectos completos. |
+| IR, generación y JIT | Joss genera y verifica IR y emite PE, ELF y Mach-O para el subconjunto de arranque. | `pkg/ir`, `pkg/backend/native` y `pkg/jit` ejecutan la ruta de producción. Portar el ABI de valores compuestos, llamadas, relocalizaciones, imports, runtime y memoria ejecutable conservando x86_64 y AArch64. |
+| Plugins y paquetes | `std` ofrece servicios que pueden llamar a plugins; el catálogo Joss contiene metadata inicial. | `pkg/{bytecode,plugincompiler,pluginpkg,pluginruntime}` siguen leyendo, produciendo o ejecutando plugins existentes. Conservar carga, firma, despacho y compatibilidad de `.jp` antes de retirar esos paquetes. |
+
+### Orden de trabajo
+
+1. Para tooling, ejecutar las implementaciones Joss y Go sobre el mismo corpus. Cambiar el comando de producción cuando coincidan la salida, los diagnósticos y el código de salida. Las pruebas de `std/compiler` por sí solas no ejercitan esos comandos.
+2. Para `pkg/core`, separar las firmas que consume el compilador de los handlers del evaluador. Mantener el SDK móvil y el oráculo diferencial hasta que sus sustitutos cubran los mismos contratos.
+3. Lograr un bootstrap real en un destino. El binario generado de Stage 1 debe compilar el código fuente de su propio compilador. Después, Stage 2 debe hacer lo mismo y producir un binario idéntico al de Stage 3. Las pruebas actuales recompilan la misma entrada de ejemplo dentro de un único proceso.
+4. Compilar y ejecutar TutorialWeb, JosSecurity y EMusic con el compilador reconstruido. Verificar ejecución en Windows, Linux y macOS ARM64, además de compilación cruzada para los destinos soportados. Retirar cada paquete Go cuando sus consumidores hayan cambiado de ruta y las pruebas del producto estén en verde.

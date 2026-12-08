@@ -8,7 +8,7 @@ import (
 	"github.com/jossecurity/joss/pkg/analyzer"
 	"github.com/jossecurity/joss/pkg/parser"
 	"github.com/jossecurity/joss/pkg/typesystem"
-	"github.com/jossecurity/joss/pkg/version"
+	"github.com/jossecurity/joss/std"
 )
 
 // Lowerer es el compilador que transforma un PreparedProgram del analizador semántico en Joss Native IR.
@@ -1482,7 +1482,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 	case *parser.Identifier:
 		varName := cleanVarName(e.Value)
 		if varName == "JOSS_VERSION" {
-			return NewConstString(version.Version), nil
+			return NewConstString(std.CompilerVersion()), nil
 		}
 		if ptr, ok := l.varLocals[varName]; ok {
 			dest := l.currentFn.NewTemp(ptr.Type().ElemType(), varName)

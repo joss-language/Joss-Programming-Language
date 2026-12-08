@@ -1,49 +1,67 @@
-// Canonical pure-Joss OS FFI layer (`std/sys/os.joss`).
-// Provides direct C-ABI memory allocation without going through Joss's GC runtime.
-extern "C" library "c" {
-public func malloc(int $size): int
-public func realloc(int $ptr, int $size): int
-public func free(int $ptr): void
-public func memset(int $ptr, int $value, int $size): int
-public func memcpy(int $destination, int $source, int $size): int
-public func fopen(string $path, string $mode): int
-public func fread(int $buf, int $size, int $count, int $stream): int
-public func fwrite(string $buf, int $size, int $count, int $stream): int
-public func fseek(int $stream, int $offset, int $whence): int
-public func ftell(int $stream): int
-public func fflush(int $stream): int
-public func fclose(int $stream): int
-public func system(string $cmd): int
-public func remove(string $path): int
+// Raw allocations are owned by the caller. The first word of a 16-byte
+// aligned header records the total allocation size for release and resize.
+extern "C" library "" {
+private func joss_raw_map(int $size): int
+private func joss_raw_unmap(int $base, int $size): void
+private func joss_raw_zero(int $destination, int $size): void
+private func joss_raw_copy(int $destination, int $source, int $size): void
+private func joss_file_remove(string $path): int
+private func joss_stream_open(string $path, int $mode): int
+private func joss_stream_read(int $stream, int $buffer, int $bytes): int
+private func joss_stream_write(int $stream, int $buffer, int $bytes): int
+private func joss_stream_seek(int $stream, int $offset, int $whence): int
+private func joss_stream_close(int $stream): int
+private func joss_process_mode(): int
+private func joss_process_copy(int $destination, string $command, int $bytes): void
+private func joss_process_run(int $command): int
 }
 
 public class JossOS {
     public static func allocRaw(int $bytes): int {
-        int $res = 0
-        unsafe {
-            $res = malloc($bytes)
+        guard ($bytes >= 0 && $bytes <= 9223372036854775791) : {
+            return 0
         }
-        return $res
+        int $size = (($bytes > 0) ? $bytes : 1) + 16
+        int $base = 0
+        unsafe {
+            $base = joss_raw_map($size)
+        }
+        guard ($base != 0) : {
+            return 0
+        }
+        __joss_mem_write_word($base, $size)
+        return $base + 16
     }
 
     public static func freeRaw(int $ptr): void {
-        unsafe {
-            free($ptr)
+        ($ptr != 0) ? {
+            int $base = $ptr - 16
+            int $size = __joss_mem_read_word($base)
+            unsafe {
+                joss_raw_unmap($base, $size)
+            }
         }
     }
 
-    public static func reallocRaw(int $ptr, int $bytes): int {
-        int $res = 0
-        unsafe {
-            $res = realloc($ptr, $bytes)
+    public static func reallocRaw(int $ptr, int $bytes) : int {
+        ($ptr == 0) ? {
+            return JossOS::allocRaw($bytes)
         }
-        return $res
+        guard ($bytes >= 0) : {
+            return 0
+        }
+        ($bytes == 0) ? {
+            JossOS::freeRaw($ptr)
+            return 0
+        }
+        int $oldBytes = __joss_mem_read_word($ptr - 16) - 16
+        return __joss_raw_resize($ptr, $oldBytes, $bytes)
     }
 
-    public static func zeroRaw(int $ptr, int $bytes): void {
+    public static func zeroRaw(int $ptr, int $bytes) : void {
         (($ptr != 0) && ($bytes > 0)) ? {
             unsafe {
-                memset($ptr, 0, $bytes)
+                joss_raw_zero($ptr, $bytes)
             }
         }
     }
@@ -51,80 +69,125 @@ public class JossOS {
     public static func copyRaw(int $destination, int $source, int $bytes) : void {
         (($destination != 0) && ($source != 0) && ($bytes > 0)) ? {
             unsafe {
-                memcpy($destination, $source, $bytes)
+                joss_raw_copy($destination, $source, $bytes)
             }
         }
     }
 
     public static func fopenRaw(string $path, string $mode) : int {
+        int $flags = 0
+        ($mode == "wb" || $mode == "w") ? {
+            $flags = 1
+        }
+        ($mode == "ab" || $mode == "a") ? {
+            $flags = 2
+        }
+        ($mode == "r+b" || $mode == "rb+" || $mode == "r+") ? {
+            $flags = 3
+        }
+        ($flags == 0 && $mode != "rb" && $mode != "r") ? {
+            return 0
+        }
         int $res = 0
         unsafe {
-            $res = fopen($path, $mode)
+            $res = joss_stream_open($path, $flags)
         }
         return $res
     }
 
-    public static func freadRaw(int $buf, int $size, int $count, int $stream): int {
-        int $res = 0
-        unsafe {
-            $res = fread($buf, $size, $count, $stream)
-        }
-        return $res
+    public static func freadRaw(int $buf, int $size, int $count, int $stream) : int {
+        return __joss_stream_transfer($buf, $size, $count, $stream, false)
     }
 
-    public static func fwriteRaw(int $buf, int $size, int $count, int $stream): int {
-        int $res = 0
-        unsafe {
-            $res = fwrite($buf, $size, $count, $stream)
-        }
-        return $res
+    public static func fwriteRaw(int $buf, int $size, int $count, int $stream) : int {
+        return __joss_stream_transfer($buf, $size, $count, $stream, true)
     }
 
-    public static func fseekRaw(int $stream, int $offset, int $whence): int {
-        int $res = - 1
-        unsafe {
-            $res = fseek($stream, $offset, $whence)
-        }
-        return $res
+    public static func fseekRaw(int $stream, int $offset, int $whence) : int {
+        return(__joss_stream_position($stream, $offset, $whence) >= 0) ? 0 : - 1
     }
 
-    public static func ftellRaw(int $stream): int {
-        int $res = - 1
-        unsafe {
-            $res = ftell($stream)
-        }
-        return $res
+    public static func ftellRaw(int $stream) : int {
+        return __joss_stream_position($stream, 0, 1)
     }
 
     public static func fflushRaw(int $stream): int {
-        int $res = - 1
-        unsafe {
-            $res = fflush($stream)
-        }
-        return $res
+        // I/O is unbuffered at this layer, so there are no pending writes.
+        return($stream != 0) ? 0 : - 1
     }
 
     public static func fcloseRaw(int $stream): int {
+        guard ($stream != 0) : {
+            return - 1
+        }
         int $res = - 1
         unsafe {
-            $res = fclose($stream)
+            $res = joss_stream_close($stream)
         }
         return $res
     }
 
     public static func systemRaw(string $cmd): int {
-        int $res = - 1
+        int $mode = 0
         unsafe {
-            $res = system($cmd)
+            $mode = joss_process_mode()
         }
-        return $res
+        string $command = ($mode == 1) ? "cmd.exe /d /s /c \"" . $cmd . "\"" : $cmd
+        int $length = strlen($command)
+        int $commandBuffer = JossOS::allocRaw($length + 1)
+        guard ($commandBuffer != 0) : {
+            return - 1
+        }
+        int $status = - 1
+        unsafe {
+            joss_process_copy($commandBuffer, $command, $length)
+            $status = joss_process_run($commandBuffer)
+        }
+        JossOS::freeRaw($commandBuffer)
+        return $status
     }
 
     public static func removeRaw(string $path): int {
         int $res = - 1
         unsafe {
-            $res = remove($path)
+            $res = joss_file_remove($path)
         }
         return $res
     }
+}
+
+private func __joss_stream_position(int $stream, int $offset, int $whence): int {
+    guard ($stream != 0 && $whence >= 0 && $whence <= 2) : {
+        return - 1
+    }
+    int $result = - 1
+    unsafe {
+        $result = joss_stream_seek($stream, $offset, $whence)
+    }
+    return $result
+}
+
+private func __joss_stream_transfer(int $buffer, int $size, int $count, int $stream, bool $write): int {
+    guard ($stream != 0 && $buffer != 0 && $size > 0 && $size <= 2147483647 && $count > 0 && $count <= 2147483647) : {
+        return 0
+    }
+    int $total = $size * $count
+    int $transferred = 0
+    while ($transferred < $total) {
+        int $remaining = $total - $transferred
+        int $chunk = ($remaining > 1073741824) ? 1073741824 : $remaining
+        int $result = 0
+        unsafe {
+            $write ? {
+                $result = joss_stream_write($stream, $buffer + $transferred, $chunk)
+            } : {
+                $result = joss_stream_read($stream, $buffer + $transferred, $chunk)
+            }
+        }
+        ($result <= 0) ? {
+            break
+        }
+        $transferred = $transferred + $result
+    }
+    return intval(($transferred - ($transferred % $size)) / $size)
 }

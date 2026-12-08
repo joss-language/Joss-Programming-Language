@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/jossecurity/joss/pkg/version"
+	"github.com/jossecurity/joss/std"
 )
 
 func GetConfigFiles(path string) map[string]string {
@@ -61,14 +61,14 @@ OCI_PASSPHRASE=""
 `,
 		filepath.Join(path, "config", "reglas.joss"): fmt.Sprintf(`// Constantes Globales
 const string $APP_NAME = "Joss Enterprise"
-const string $APP_VERSION = "%s"`, version.Version),
+const string $APP_VERSION = "%s"`, std.CompilerVersion()),
 		filepath.Join(path, "joss.yaml"): fmt.Sprintf(`name: mi_proyecto
 version: 1.0.0
 environment:
   joss: ">=%s <%s"
 
 dependencies:
-`, version.Version, "4.0.0"),
+`, std.CompilerVersion(), "4.0.0"),
 		filepath.Join(path, "tests", "app_test.joss"): `test("Verificación de arranque del servidor", func() {
     bool $ready = true
     assertTrue($ready)

@@ -21,7 +21,7 @@ import (
 	"github.com/jossecurity/joss/pkg/parser"
 	"github.com/jossecurity/joss/pkg/pluginpkg"
 	"github.com/jossecurity/joss/pkg/template"
-	"github.com/jossecurity/joss/pkg/version"
+	"github.com/jossecurity/joss/std"
 	"golang.org/x/term"
 )
 
@@ -337,7 +337,7 @@ func main() {
 	case "toolchain":
 		os.Exit(handleToolchainCommand(os.Args[2:]))
 	case "version":
-		fmt.Printf("%s v%s (%s)\n", version.Name, version.Version, version.NameVersion)
+		fmt.Printf("%s v%s (native)\n", std.CompilerName(), std.CompilerVersion())
 	case "pub":
 		handlePubCli(os.Args[2:])
 	case "package":
@@ -894,7 +894,7 @@ func packageClassName(name string) string {
 }
 
 func runRepl() {
-	fmt.Printf("Joss %s Interactive Native REPL\n", version.Version)
+	fmt.Printf("Joss %s Interactive Native REPL\n", std.CompilerVersion())
 	fmt.Println("Escribe expresiones o sentencias Joss. Escribe 'exit' o presiona Ctrl+C para salir.")
 	fmt.Println()
 

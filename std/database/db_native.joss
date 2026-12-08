@@ -15,6 +15,11 @@ public func sqlite3_bind_int64(int $stmt, int $idx, int $val): int
 public func sqlite3_bind_text(int $stmt, int $idx, string $val, int $nByte, int $destructor): int
 public func sqlite3_finalize(int $stmt): int
 public func sqlite3_changes(int $db): int
+private func sqlite3_errmsg(int $db): int
+private func sqlite3_get_autocommit(int $db): int
+private func sqlite3_db_mutex(int $db): int
+private func sqlite3_mutex_enter(int $mutex): void
+private func sqlite3_mutex_leave(int $mutex): void
 }
 
 public class JossDbState {
@@ -139,12 +144,23 @@ private func __joss_db_bind_params(int $stmt, array $bindings) : void {
     }
 }
 
-private func __joss_sqlite_query_handle(int $dbHandle, string $sql, array $bindings = []) : array {
+private func __joss_sqlite_fail(int $dbHandle) : void {
+    int $message = 0
+    unsafe {
+        $message = sqlite3_errmsg($dbHandle)
+    }
+    throw "SQLite: " . __joss_cstr_to_string($message)
+}
+
+private func __joss_sqlite_query_handle(int $dbHandle, string $sql, array $bindings = [], bool $checked = false) : array {
     guard ($dbHandle != 0) : {
         return []
     }
     int $ppStmt = JossOS::allocRaw(8)
     guard ($ppStmt != 0) : {
+        $checked ? {
+            throw "SQLite: no se pudo reservar memoria para la consulta"
+        }
         return []
     }
     __joss_mem_write_word($ppStmt, 0)
@@ -155,12 +171,15 @@ private func __joss_sqlite_query_handle(int $dbHandle, string $sql, array $bindi
     int $stmt = __joss_mem_read_word($ppStmt)
     JossOS::freeRaw($ppStmt)
     guard ($rc == 0 && $stmt != 0) : {
+        $checked ? {
+            __joss_sqlite_fail($dbHandle)
+        }
         return []
     }
     __joss_db_bind_params($stmt, $bindings)
     array $rows = []
+    int $step = 0
     while (true) {
-        int $step = 0
         unsafe {
             $step = sqlite3_step($stmt)
         }
@@ -206,6 +225,9 @@ private func __joss_sqlite_query_handle(int $dbHandle, string $sql, array $bindi
 unsafe {
     sqlite3_finalize($stmt)
 }
+($checked && $step != 101) ? {
+    __joss_sqlite_fail($dbHandle)
+}
 return $rows
 }
 
@@ -219,12 +241,15 @@ public func __joss_db_query(string $sql, array $bindings = []) : array {
     return __joss_sqlite_query_handle(JossDbState::$dbHandle, $sql, $bindings)
 }
 
-private func __joss_sqlite_execute_handle(int $dbHandle, string $sql, array $bindings = []) : int {
+private func __joss_sqlite_execute_handle(int $dbHandle, string $sql, array $bindings = [], bool $checked = false) : int {
     guard ($dbHandle != 0) : {
         return 0
     }
     int $ppStmt = JossOS::allocRaw(8)
     guard ($ppStmt != 0) : {
+        $checked ? {
+            throw "SQLite: no se pudo reservar memoria para la sentencia"
+        }
         return 0
     }
     __joss_mem_write_word($ppStmt, 0)
@@ -235,6 +260,9 @@ private func __joss_sqlite_execute_handle(int $dbHandle, string $sql, array $bin
     int $stmt = __joss_mem_read_word($ppStmt)
     JossOS::freeRaw($ppStmt)
     guard ($rc == 0 && $stmt != 0) : {
+        $checked ? {
+            __joss_sqlite_fail($dbHandle)
+        }
         return 0
     }
     __joss_db_bind_params($stmt, $bindings)
@@ -244,6 +272,9 @@ private func __joss_sqlite_execute_handle(int $dbHandle, string $sql, array $bin
         sqlite3_finalize($stmt)
     }
     ($step != 101 && $step != 100) ? {
+        $checked ? {
+            __joss_sqlite_fail($dbHandle)
+        }
         return 0
     }
     int $ch = 0
@@ -251,6 +282,59 @@ private func __joss_sqlite_execute_handle(int $dbHandle, string $sql, array $bin
         $ch = sqlite3_changes($dbHandle)
     }
     return $ch
+}
+
+public func __joss_sqlite_schema_lock() : int {
+    guard (__joss_db_ensure_connected() && JossDbState::$driver == "sqlite") : {
+        throw "La reconstrucción requiere una conexión SQLite"
+    }
+    int $db = JossDbState::$dbHandle
+    int $mutex = 0
+    int $autocommit = 0
+    unsafe {
+        $mutex = sqlite3_db_mutex($db)
+    }
+    guard ($mutex != 0) : {
+        throw "SQLite requiere una conexión serializada para reconstruir tablas"
+    }
+    unsafe {
+        sqlite3_mutex_enter($mutex)
+        $autocommit = sqlite3_get_autocommit($db)
+    }
+    ($autocommit == 0) ? {
+        __joss_sqlite_schema_unlock($mutex)
+        throw "No se puede reconstruir una tabla SQLite dentro de otra transacción"
+    }
+    return $db
+}
+
+private func __joss_sqlite_schema_unlock(int $mutex) : void {
+    unsafe {
+        sqlite3_mutex_leave($mutex)
+    }
+}
+
+public func __joss_sqlite_schema_query(int $db, string $sql, array $bindings = []): array {
+    return __joss_sqlite_query_handle($db, $sql, $bindings, true)
+}
+
+public func __joss_sqlite_schema_exec(int $db, string $sql, array $bindings = []): void {
+    __joss_sqlite_execute_handle($db, $sql, $bindings, true)
+}
+
+public func __joss_sqlite_schema_cleanup(int $db, int $foreign, int $legacy, bool $rollback): void {
+    $rollback ? {
+        __joss_sqlite_execute_handle($db, "ROLLBACK", [])
+    }
+    ($legacy >= 0) ? {
+        __joss_sqlite_execute_handle($db, ($legacy == 0) ? "PRAGMA legacy_alter_table=OFF" : "PRAGMA legacy_alter_table=ON", [])
+    }
+    ($foreign >= 0) ? {
+        __joss_sqlite_execute_handle($db, ($foreign == 0) ? "PRAGMA foreign_keys=OFF" : "PRAGMA foreign_keys=ON", [])
+    }
+    unsafe {
+        sqlite3_mutex_leave(sqlite3_db_mutex($db))
+    }
 }
 
 public func __joss_db_execute(string $sql, array $bindings = []) : int {

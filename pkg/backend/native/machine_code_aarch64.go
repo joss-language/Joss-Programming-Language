@@ -108,7 +108,6 @@ type ARM64Builder struct {
 	asmListing              strings.Builder
 	needsHostBridge         bool
 	usesExtendedStdlib      bool
-	embeddedEnv             string
 	seedTables              map[string][]map[string]string
 	nativeFileReaderEmitted bool
 }
@@ -116,11 +115,10 @@ type ARM64Builder struct {
 // NewARM64Builder inicializa un generador de código AArch64 puro.
 func NewARM64Builder(target Target, guiMode bool) *ARM64Builder {
 	b := &ARM64Builder{
-		target:      target,
-		guiMode:     guiMode,
-		embeddedEnv: readBuildTimeEnv(),
-		stringPool:  make(map[string]uint32),
-		labels:      make(map[string]int),
+		target:     target,
+		guiMode:    guiMode,
+		stringPool: make(map[string]uint32),
+		labels:     make(map[string]int),
 	}
 	b.internString("")
 	b.internString("\n")
@@ -136,14 +134,15 @@ func (b *ARM64Builder) NeedsHostBridge() bool {
 }
 
 type ARM64JITExecutable struct {
-	Block *jit.ExecutableBlock
+	Block             *jit.ExecutableBlock
+	inheritProcessEnv bool
 }
 
 func (j *ARM64JITExecutable) Execute() (int, error) {
 	if j == nil || j.Block == nil {
 		return 0, fmt.Errorf("cannot execute null ARM64 JIT code")
 	}
-	code, err := jit.CallFunc0(j.Block.Addr)
+	code, err := callNativeEntry(j.Block.Addr, j.inheritProcessEnv)
 	return int(code), err
 }
 
@@ -213,7 +212,7 @@ func (b *ARM64Builder) CompileInMemory(prog *ir.Program) (InMemoryExecutable, er
 		_ = block.Free()
 		return nil, fmt.Errorf("ARM64 JIT code protection failed: %w", err)
 	}
-	return &ARM64JITExecutable{Block: block}, nil
+	return &ARM64JITExecutable{Block: block, inheritProcessEnv: b.target.OS != "windows" && programUsesAny(b.prog, "joss_process_run")}, nil
 }
 
 func (b *ARM64Builder) SetSeedTables(tables map[string][]map[string]string) {
@@ -233,6 +232,19 @@ func (b *ARM64Builder) UsesExtendedStdlib() bool {
 
 func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel("_start")
+	if b.target.OS != "windows" && programUsesAny(b.prog, "joss_process_run") {
+		if b.isJITMode {
+			b.emitMovReg(regX2, regX0)
+		} else if b.target.OS != "darwin" {
+			b.emitLdr(regX0, regSP, 0) // argc
+			b.emitLoadImm64(regX1, 3)
+			b.emitLslv(regX0, regX0, regX1)
+			b.emitAddImm(regX2, regSP, 16)
+			b.emitAdd(regX2, regX2, regX0) // envp after argc, argv and its terminator
+		}
+		b.emitLoadDataAddr(regX1, dataOffProcessEnv)
+		b.emitStr(regX2, regX1, 0)
+	}
 	if b.isJITMode {
 		b.emitProlog(112)
 		for idx, reg := range []uint32{regX19, regX20, regX21, regX22, regX23, regX24, regX25, regX26, regX27, regX28} {
@@ -853,6 +865,8 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitLoadImm64(regX5, 0)
 		b.emitLoadImm64(regX16, 197)
 		b.emitSyscall()
+		b.emitBranchCond(condCC, ".arm_alloc_pages_done")
+		b.emitMovReg(regX0, regXZR)
 	} else {
 		b.emitMovReg(regX1, regX0)
 		b.emitLoadImm64(regX0, 0)
@@ -862,7 +876,11 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitLoadImm64(regX5, 0)
 		b.emitLoadImm64(regX8, 222)
 		b.emitSyscall()
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condGE, ".arm_alloc_pages_done")
+		b.emitMovReg(regX0, regXZR)
 	}
+	b.defineLabel(".arm_alloc_pages_done")
 	b.emitEpilog(16)
 
 	// __joss_os_free_pages(x0 = ptr, x1 = size) -> void
@@ -3969,6 +3987,14 @@ func (b *ARM64Builder) emitDynamicImportCall(dll, symbol string) {
 }
 
 func (b *ARM64Builder) emitNativeMemoryHelpers() {
+	b.emitNativeFileStreams()
+	b.emitNativeProcess()
+	if programUsesAny(b.prog, "joss_raw_map", "joss_raw_unmap", "joss_raw_zero", "joss_raw_copy") {
+		b.emitRawMemoryPrimitives()
+	}
+	if programUsesAny(b.prog, "joss_file_remove") {
+		b.emitFileRemove()
+	}
 	b.defineLabel("joss_buf_free")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arm_buf_free_ret")
@@ -5540,7 +5566,7 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.defineLabel("fn_html_escape")
 	b.emitBranch("joss_to_string")
 
-	// __joss_load_env_file: Loads env.joss, .env, or embeddedEnv into dataOffEnvMap
+	// __joss_load_env_file reads runtime configuration from env.joss or .env.
 	b.defineLabel("__joss_load_env_file")
 	b.emitProlog(80)
 	b.emitStr(regX19, regX29, 16) // envMap
@@ -5601,35 +5627,11 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.emitLoadStringAddr(regX0, "../.env")
 	b.emitCall("fn_file_get_contents")
 	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm64_env_try_embedded")
+	b.emitBranchCond(condEQ, ".arm64_env_load_done")
 	b.emitLdrb(regX1, regX0, 0)
 	b.emitCmp(regX1, regXZR)
-	b.emitBranchCond(condEQ, ".arm64_env_try_embedded")
+	b.emitBranchCond(condEQ, ".arm64_env_load_done")
 	b.emitMovReg(regX20, regX0)
-	b.emitBranch(".arm64_env_parse_buf")
-
-	// 5. Embedded fallback
-	b.defineLabel(".arm64_env_try_embedded")
-	if b.embeddedEnv != "" {
-		b.emitLoadImm64(regX0, uint64(len(b.embeddedEnv)+1))
-		b.emitCall("__joss_os_alloc")
-		b.emitMovReg(regX20, regX0)
-		b.emitLoadStringAddr(regX1, b.embeddedEnv)
-		b.emitLoadImm64(regX2, uint64(len(b.embeddedEnv)+1))
-		b.defineLabel(".arm64_env_copy_loop")
-		b.emitCmp(regX2, regXZR)
-		b.emitBranchCond(condEQ, ".arm64_env_copy_done")
-		b.emitLdrb(regX3, regX1, 0)
-		b.emitStrb(regX3, regX0, 0)
-		b.emitAddImm(regX0, regX0, 1)
-		b.emitAddImm(regX1, regX1, 1)
-		b.emitSubImm(regX2, regX2, 1)
-		b.emitBranch(".arm64_env_copy_loop")
-		b.defineLabel(".arm64_env_copy_done")
-		b.emitBranch(".arm64_env_parse_buf")
-	} else {
-		b.emitBranch(".arm64_env_load_done")
-	}
 
 	b.defineLabel(".arm64_env_parse_buf")
 	// Parse lines from buffer in regX20

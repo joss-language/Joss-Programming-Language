@@ -43,6 +43,11 @@ func prepareServerDatabase() error {
 
 	rt := core.NewRuntime()
 	rt.LoadEnv(nil)
+	// The native schema treats unset or empty PREFIX as DB_PREFIX (or no prefix).
+	// Use that same effective value for the host connection and its migration log.
+	if rt.Env["PREFIX"] == "" {
+		rt.Env["PREFIX"] = rt.Env["DB_PREFIX"]
+	}
 	if driver == "sqlite" || driver == "sqlite3" {
 		rt.Env["DB"] = "sqlite"
 		if strings.TrimSpace(rt.Env["DB_PATH"]) == "" {

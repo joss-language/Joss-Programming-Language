@@ -39,8 +39,12 @@ func TestCleanEnvironment001_JossBuildWithoutGoGCCClangMSVC(t *testing.T) {
 
 	buildJossCmd := exec.Command("go", "build", "-o", jossBinPath, "./cmd/joss")
 	buildJossCmd.Dir = repoRoot
+	buildJossCmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := buildJossCmd.CombinedOutput(); err != nil {
 		t.Fatalf("failed to build joss CLI for clean environment test: %v\n%s", err, string(out))
+	}
+	if runtime.GOOS == "linux" {
+		assertStaticELF(t, jossBinPath)
 	}
 
 	// 2. Verify that in an environment with PATH=jossInstallDir, NO external compilers exist

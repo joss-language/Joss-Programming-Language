@@ -1,4 +1,4 @@
-// Pure-Joss compiler version metadata (migrated from pkg/version).
+// Canonical compiler identity for Joss, the bootstrap CLI and distribution packaging.
 public class JossVersion {
     public static string $name = "Joss"
     public static string $version = "3.6.8.6"

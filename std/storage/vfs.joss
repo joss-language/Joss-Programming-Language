@@ -1,4 +1,4 @@
-// Pure-Joss in-memory virtual file system (migrated from pkg/vfs).
+// In-memory virtual file system for Joss programs.
 public class JossVFS {
     private map<string, string> $files = {
 }

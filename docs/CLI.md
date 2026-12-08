@@ -2,7 +2,7 @@
 
 [Índice](README.md) · Antes: [primeros pasos](PRIMEROS_PASOS.md) · Después: [analizador](ANALIZADOR.md)
 
-La fuente canónica de comandos es `cmd/joss/main.go`. `joss help` muestra la ayuda interactiva instalada y `joss version` la versión actual del compilador (`3.6.8.3`).
+La fuente canónica de comandos es `cmd/joss/main.go`. `joss help` muestra la ayuda interactiva instalada. `joss version` muestra la versión definida en `std/cli/version.joss`, la misma que usan `JOSS_VERSION` y el empaquetado de distribuciones.
 
 La CLI es el programa que recibe comandos en la terminal. Incorpora un entorno REPL
 interactivo (`joss repl`), ejecución directa de scripts (`joss run`), servidor web nativo

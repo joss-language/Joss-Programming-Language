@@ -199,14 +199,63 @@ runRegionProbe()
 func TestNative_PureJossOSMemory(t *testing.T) {
 	src := `
 public func runOSMemProbe(): void {
-	int $buf = JossOS::allocRaw(1024)
+	int $buf = JossOS::allocRaw(24)
+	guard ($buf != 0) : {
+		print("FAIL_ALLOC")
+		return
+	}
+	__joss_mem_write_word($buf, 123)
+	__joss_mem_write_word($buf + 8, 258)
+	int $copy = JossOS::allocRaw(24)
+	guard ($copy != 0) : {
+		JossOS::freeRaw($buf)
+		print("FAIL_COPY_ALLOC")
+		return
+	}
+	__joss_mem_write_word($copy + 8, 1023)
+	JossOS::copyRaw($copy, $buf, 9)
+	((__joss_mem_read_word($copy) != 123) || (__joss_mem_read_word($copy + 8) != 770)) ? {
+		print("FAIL_COPY")
+	}
+	JossOS::zeroRaw($copy, 9)
+	((__joss_mem_read_word($copy) != 0) || (__joss_mem_read_word($copy + 8) != 768)) ? {
+		print("FAIL_ZERO")
+	}
+	JossOS::freeRaw($copy)
+	int $failed = JossOS::reallocRaw($buf, 9223372036854775791)
+	guard ($failed == 0) : {
+		JossOS::freeRaw($failed)
+		print("FAIL_RESIZE_LIMIT")
+		return
+	}
+	(__joss_mem_read_word($buf) != 123) ? {
+		print("FAIL_RESIZE_OLD_CONTENTS")
+	}
+	int $next = JossOS::reallocRaw($buf, 8192)
+	guard ($next != 0) : {
+		JossOS::freeRaw($buf)
+		print("FAIL_RESIZE")
+		return
+	}
+	((__joss_mem_read_word($next) != 123) || (__joss_mem_read_word($next + 8) != 258)) ? {
+		print("FAIL_RESIZE_CONTENTS")
+	}
+	$buf = JossOS::reallocRaw($next, 8)
+	guard ($buf != 0) : {
+		JossOS::freeRaw($next)
+		print("FAIL_SHRINK")
+		return
+	}
+	(__joss_mem_read_word($buf) != 123) ? {
+		print("FAIL_SHRINK_CONTENTS")
+	}
 	JossOS::freeRaw($buf)
 	print("OS_FFI_OK")
 }
 runOSMemProbe()
 `
 	stdout, stderr := compileAndRunNativeMemoryProbe(t, "<std/mem/os_ffi_mem.joss>", src)
-	if !strings.Contains(stdout, "OS_FFI_OK") {
+	if strings.Contains(stdout, "FAIL_") || !strings.Contains(stdout, "OS_FFI_OK") {
 		t.Fatalf("expected OS_FFI_OK, got stdout=%q stderr=%q", stdout, stderr)
 	}
 }

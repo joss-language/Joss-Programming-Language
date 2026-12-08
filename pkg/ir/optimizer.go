@@ -1226,10 +1226,6 @@ func EliminateDeadFunctions(prog *Program) {
 		"__joss_buffer_create",
 		"__joss_buffer_grow",
 		"__joss_buffer_destroy",
-		"__joss_raw_allocate",
-		"__joss_raw_resize",
-		"__joss_raw_reallocate",
-		"__joss_raw_release",
 		"__joss_memory_watchdog_tick",
 	} {
 		enqueue(name)

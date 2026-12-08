@@ -2,7 +2,7 @@
 
 [Index](README.md) · Before: [getting started](PRIMEROS_PASOS.md) · After: [analyzer](ANALIZADOR.md)
 
-The canonical source of commands is `cmd/joss/main.go`. `joss help` displays the installed interactive help and `joss version` shows the current compiler version (`3.6.8.3`).
+The canonical source of commands is `cmd/joss/main.go`. `joss help` displays the installed interactive help. `joss version` shows the version defined in `std/cli/version.joss`, which also supplies `JOSS_VERSION` and distribution packaging.
 
 The CLI is the program that receives commands in the terminal. It includes an interactive
 REPL environment (`joss repl`), direct script execution (`joss run`), a native web server

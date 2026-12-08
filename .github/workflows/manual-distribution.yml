@@ -19,7 +19,7 @@ on:
           - prerelease
           - published
       release_tag:
-        description: "Etiqueta de versión (ej. v3.8.0). Si se omite, se lee de pkg/version/version.go"
+        description: "Etiqueta de versión (ej. v3.8.0). Si se omite, se lee de std/cli/version.joss"
         required: false
         type: string
       validation_mode:
@@ -75,9 +75,15 @@ jobs:
       - name: 🏷️ Resolve release metadata
         id: meta
         shell: bash
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          raw_ver=$(grep -oP 'const Version = "\K[^"]+' pkg/version/version.go || echo "0.0.0-dev")
-          input_tag="${{ inputs.release_tag }}"
+          raw_ver=$(sed -nE 's/^[[:space:]]*public[[:space:]]+static[[:space:]]+string[[:space:]]+\$version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' std/cli/version.joss)
+          if [ -z "$raw_ver" ]; then
+            echo "::error::No se pudo leer la versión de std/cli/version.joss"
+            exit 1
+          fi
+          input_tag="$INPUT_RELEASE_TAG"
           if [ -n "$input_tag" ]; then
             tag="$input_tag"
           else

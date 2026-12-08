@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -706,6 +708,60 @@ func assertDifferential(t *testing.T, name string, source string) {
 	normNative := strings.ReplaceAll(strings.TrimSpace(nativeOut), "\r\n", "\n")
 	if normInterp != normNative {
 		t.Errorf("[%s] Discrepancia diferencial detectada:\n--- Intérprete (joss run) ---\n%s\n--- Nativo (joss build) ---\n%s", name, normInterp, normNative)
+	}
+}
+
+func TestDifferential_NativeFileRemoval(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "remove.txt")
+	emptyDir := filepath.Join(dir, "empty")
+	source := fmt.Sprintf(`
+string $file = %q
+print(unlink($file) ? "removed" : "missing")
+print(unlink($file) ? "removed" : "missing")
+`, filepath.ToSlash(file))
+	want := "removed\nmissing"
+	if runtime.GOOS != "windows" {
+		source += fmt.Sprintf(`
+string $dir = %q
+print(unlink($dir) ? "removed" : "missing")
+print(unlink($dir) ? "removed" : "missing")
+`, filepath.ToSlash(emptyDir))
+		want += "\nremoved\nmissing"
+	}
+	srcPath := filepath.Join(dir, "remove.joss")
+	if err := os.WriteFile(srcPath, []byte(source), 0644); err != nil {
+		t.Fatal(err)
+	}
+	exePath, buildOut, err := wbBuildWithCLI(t, dir, filepath.Base(srcPath), "remove", "")
+	if err != nil {
+		t.Fatalf("joss build: %v\n%s", err, buildOut)
+	}
+	for _, mode := range []struct {
+		name string
+		args []string
+	}{
+		{"JIT", []string{wbBuildJossCLI(t), "run", srcPath}},
+		{"AOT", []string{exePath}},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			if err := os.WriteFile(file, nil, 0644); err != nil {
+				t.Fatal(err)
+			}
+			if runtime.GOOS != "windows" {
+				if err := os.MkdirAll(emptyDir, 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, mode.args[0], mode.args[1:]...)
+			cmd.Dir = dir
+			out, err := cmd.CombinedOutput()
+			if err != nil || wbNormalizeOutput(string(out)) != want {
+				t.Fatalf("remove: %v\noutput: %s\nwant: %s", err, out, want)
+			}
+		})
 	}
 }
 
@@ -1525,6 +1581,7 @@ func TestNativeAsyncAwaitBoxedMapAndCount(t *testing.T) {
 func TestSelfHostVersionAndManifest(t *testing.T) {
 	source := `
 		print(JossVersion::fullVersion())
+		print(JOSS_VERSION)
 		map $m = BuildManifest::generate(
 			"main.joss",
 			"release",
@@ -1556,6 +1613,11 @@ func TestSelfHostVersionAndManifest(t *testing.T) {
 	normNative := strings.ReplaceAll(strings.TrimSpace(nativeOut), "\r\n", "\n")
 	if normInterp != normNative {
 		t.Fatalf("differential mismatch:\ninterp:\n%s\nnative:\n%s", normInterp, normNative)
+	}
+	wantPrefix := fmt.Sprintf("%s %s (native)\n%s\n%s\n",
+		std.CompilerName(), std.CompilerVersion(), std.CompilerVersion(), std.CompilerVersion())
+	if !strings.HasPrefix(normNative, wantPrefix) {
+		t.Fatalf("version and manifest output = %q, want prefix %q", normNative, wantPrefix)
 	}
 }
 
@@ -1613,7 +1675,7 @@ func TestSelfHostCatalogAndStage2CLI(t *testing.T) {
 		print($cat["backend"])
 		print($cat["primitive_count"])
 		Stage2CLI $cli = new Stage2CLI()
-		print(str_contains($cli->dispatch("full-version", ""), "3.6.8.6"))
+		print(str_contains($cli->dispatch("full-version", ""), JOSS_VERSION))
 		print(str_contains($cli->dispatch("catalog", ""), "native"))
 		print(str_contains($cli->dispatch("test", "print(1)"), "PASS"))
 		print(str_contains($cli->dispatch("view-directives", "@if($a)@endif"), "@if"))

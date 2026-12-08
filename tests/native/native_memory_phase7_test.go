@@ -1,6 +1,7 @@
 package native_test
 
 import (
+	"debug/elf"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -69,6 +70,26 @@ print("GROWTH_OK:" . strval($ok));
 		}
 		if res.BackendUsed != backend.BackendNative {
 			t.Fatalf("%s expected BackendNative, got %s", tgt, res.BackendUsed)
+		}
+		if tgt.OS == "linux" {
+			file, err := elf.Open(res.OutputPath)
+			if err != nil {
+				t.Fatalf("%s open ELF: %v", tgt, err)
+			}
+			libraries, err := file.ImportedLibraries()
+			if err != nil || len(libraries) != 0 {
+				file.Close()
+				t.Fatalf("%s memory probe imports %v: %v", tgt, libraries, err)
+			}
+			for _, program := range file.Progs {
+				if program.Type == elf.PT_INTERP {
+					file.Close()
+					t.Fatalf("%s memory probe requires a userspace ELF interpreter", tgt)
+				}
+			}
+			if err := file.Close(); err != nil {
+				t.Fatalf("%s close ELF: %v", tgt, err)
+			}
 		}
 	}
 

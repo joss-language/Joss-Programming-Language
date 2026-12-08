@@ -55,10 +55,6 @@ func TestEliminateDeadFunctionsPreservesPureJossMemoryCallbacks(t *testing.T) {
 		"__joss_buffer_create",
 		"__joss_buffer_grow",
 		"__joss_buffer_destroy",
-		"__joss_raw_allocate",
-		"__joss_raw_resize",
-		"__joss_raw_reallocate",
-		"__joss_raw_release",
 	} {
 		fn := NewFunction(name, TypeI64)
 		fn.EntryBlock.SetTerminator(&ReturnTerminator{Val: NewConstInt(0, TypeI64)})
@@ -80,10 +76,6 @@ func TestEliminateDeadFunctionsPreservesPureJossMemoryCallbacks(t *testing.T) {
 		"__joss_buffer_create",
 		"__joss_buffer_grow",
 		"__joss_buffer_destroy",
-		"__joss_raw_allocate",
-		"__joss_raw_resize",
-		"__joss_raw_reallocate",
-		"__joss_raw_release",
 	} {
 		if prog.Functions[name] == nil {
 			t.Fatalf("optimizer removed callback-only memory function %s", name)

@@ -1,0 +1,225 @@
+// SQLite implements ADD CONSTRAINT by rebuilding the table in one transaction.
+private func __joss_sqlite_quote(string $name): string {
+    return "\"" . str_replace("\"", "\"\"", $name) . "\""
+}
+
+// Find the end of the column list, ignoring delimiters in literals, identifiers
+// and comments. The schema suffix (such as STRICT or WITHOUT ROWID) stays intact.
+private func __joss_sqlite_add_definitions(string $source, string $temporary, array<string> $definitions): string {
+    int $start = - 1
+    int $depth = 0
+    string $quote = ""
+    bool $lineComment = false
+    bool $blockComment = false
+    int $i = 0
+    while ($i < strlen($source)) {
+        string $ch = substr($source, $i, 1)
+        string $pair = substr($source, $i, 2)
+        $lineComment ? {
+            ($ch == "\n" || $ch == "\r") ? {
+                $lineComment = false
+            }
+        } : {
+            $blockComment ? {
+                ($pair == "*/") ? {
+                    $blockComment = false
+                    $i = $i + 1
+                }
+            } : {
+                ($quote != "") ? {
+                    ($ch == $quote) ? {
+                        ($quote != "]" && $pair == $quote . $quote) ? {
+                            $i = $i + 1
+                        } : {
+                            $quote = ""
+                        }
+                    }
+                } : {
+                    ($pair == "--" || $pair == "/*") ? {
+                        $lineComment = $pair == "--"
+                        $blockComment = $pair == "/*"
+                        $i = $i + 1
+                    } : {
+                        ($ch == "\"" || $ch == "'" || $ch == "`" || $ch == "[") ? {
+                            $quote = ($ch == "[") ? "]" : $ch
+                        } : {
+                            ($ch == "(") ? {
+                                ($start < 0) ? {
+                                    $start = $i
+                                }
+                                $depth = $depth + 1
+                            }
+                            ($ch == ")" && $start >= 0) ? {
+                                $depth = $depth - 1
+                                ($depth == 0) ? {
+                                    return "CREATE TABLE main." . $temporary . " " . substr($source, $start, $i - $start) . ", " . implode(", ", $definitions) . substr($source, $i)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        $i = $i + 1
+    }
+    throw "SQLite: no se pudo leer la definición de la tabla a reconstruir"
+}
+
+private func __joss_sqlite_has_relationship(array $rows, map $key) : bool {
+    mixed $input = $key ["columns"]
+    mixed $target = $key ["references"]
+    array $columns = is_array($input) ? $input : [$input]
+    array $references = is_array($target) ? $target : [$target]
+    string $parent = strtolower(__joss_schema_prefixed_table(strval($key ["table"])))
+    string $action = strtoupper(trim(strval($key ["on_delete"])))
+    ($action == "") ? {
+        $action = "NO ACTION"
+    }
+    int $id = - 1
+    int $size = 0
+    bool $matches = false
+    foreach ($rows as $row) {
+        int $rowId = intval($row ["id"])
+        ($rowId != $id) ? {
+            ($matches && $size == count($columns)) ? {
+                return true
+            }
+            $id = $rowId
+            $size = 0
+            $matches = true
+        }
+        ($matches && $size < count($columns)) ? {
+            bool $sameParent = strtolower(strval($row ["parent"])) == $parent
+            bool $sameSource = strtolower(strval($row ["source_column"])) == strtolower(strval($columns [$size]))
+            bool $sameTarget = strtolower(strval($row ["target_column"])) == strtolower(strval($references [$size]))
+            bool $sameActions = strval($row ["on_delete"]) == $action && strval($row ["on_update"]) == "NO ACTION"
+            $matches = intval($row ["seq"]) == $size && $sameParent && $sameSource && $sameTarget && $sameActions
+            $size = $size + 1
+        } : {
+            $matches = false
+        }
+    }
+    return $matches && $size == count($columns)
+}
+
+private func __joss_sqlite_rebuild_foreign(int $db, string $table, array $columns, array $keys) : void {
+    array $tables = __joss_sqlite_schema_query($db, "SELECT name,wr FROM pragma_table_list WHERE schema='main' AND type='table' AND name=? COLLATE NOCASE", [$table])
+    guard (count($tables) == 1) : {
+        throw "SQLite: no existe una tabla ordinaria llamada " . $table
+    }
+    $table = strval($tables [0] ["name"])
+    guard (count(__joss_sqlite_schema_query($db, "SELECT 1 FROM temp.sqlite_master WHERE name=? COLLATE NOCASE AND type IN ('table','view')", [$table])) == 0) : {
+        throw "SQLite: una tabla o vista temporal oculta " . $table
+    }
+    string $quoted = __joss_sqlite_quote($table)
+    array $existing = __joss_sqlite_schema_query($db, "SELECT id,seq,\"table\" AS parent,\"from\" AS source_column,\"to\" AS target_column,on_delete,on_update FROM pragma_foreign_key_list(?, 'main') ORDER BY id,seq", [$table])
+    array<string> $definitions = []
+    array<string> $newNames = []
+    foreach ($keys as $item) {
+        map $key = $item
+        string $definition = __joss_schema_foreign_definition($key)
+        guard (strlen($definition) > 0) : {
+            throw "SQLite: definición de clave foránea inválida en " . $table
+        }
+        string $name = strval($key ["name"])
+        ($name != "") ? {
+            guard (!in_array(strtolower($name), $newNames)) : {
+                throw "SQLite: nombre de clave foránea repetido: " . $name
+            }
+            $newNames [] = strtolower($name)
+        }
+        (!__joss_sqlite_has_relationship($existing, $key)) ? {
+            guard ($name == "" ||!__joss_host_Schema_hasForeign($table, $name)) : {
+                throw "SQLite: existe otra clave foránea con el nombre " . $name
+            }
+            $definitions [] = $definition
+        }
+    }
+
+    foreach ($columns as $column) {
+        string $name = strval($column ["name"])
+        bool $exists = count(__joss_sqlite_schema_query($db, "SELECT 1 FROM pragma_table_xinfo(?, 'main') WHERE name=? COLLATE NOCASE", [$table, $name])) > 0
+        guard (!$exists || count($definitions) == 0) : {
+            throw "SQLite: ya existe la columna " . $table . "." . $name
+        }
+        (!$exists) ? {
+            __joss_sqlite_schema_exec($db, "ALTER TABLE main." . $quoted . " ADD COLUMN " . __joss_sqlite_quote($name) . " " . strval($column ["type"]))
+        }
+    }
+    (count($definitions) == 0) ? {
+        return
+    }
+
+    array $schema = __joss_sqlite_schema_query($db, "SELECT sql FROM main.sqlite_master WHERE type='table' AND name=?", [$table])
+    array $objects = __joss_sqlite_schema_query($db, "SELECT sql FROM main.sqlite_master WHERE tbl_name=? AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY rowid", [$table])
+    array $metadata = __joss_sqlite_schema_query($db, "SELECT name,hidden FROM pragma_table_xinfo(?, 'main') ORDER BY cid", [$table])
+    array<string> $copy = []
+    array<string> $names = []
+    foreach ($metadata as $column) {
+        string $name = strval($column ["name"])
+        $names [] = strtolower($name)
+        (intval($column ["hidden"]) == 0) ? {
+            $copy [] = __joss_sqlite_quote($name)
+        }
+    }
+    (intval($tables [0] ["wr"]) == 0) ? {
+        bool $rowid = false
+        foreach (["_rowid_", "rowid", "oid"] as $candidate) {
+            (!in_array($candidate, $names)) ? {
+                $copy [] = __joss_sqlite_quote($candidate)
+                $rowid = true
+                break
+            }
+        }
+        guard ($rowid) : {
+            throw "SQLite: no se puede preservar el rowid oculto de " . $table
+        }
+    }
+    string $copyColumns = implode(", ", $copy)
+    array $sequence = []
+    (count(__joss_sqlite_schema_query($db, "SELECT 1 FROM main.sqlite_master WHERE name='sqlite_sequence'")) > 0) ? {
+        $sequence = __joss_sqlite_schema_query($db, "SELECT seq FROM main.sqlite_sequence WHERE name=?", [$table])
+    }
+    array $random = __joss_sqlite_schema_query($db, "SELECT hex(randomblob(16)) AS suffix")
+    string $temporary = __joss_sqlite_quote("__joss_fk_" . strval($random [0] ["suffix"]))
+    __joss_sqlite_schema_exec($db, __joss_sqlite_add_definitions(strval($schema [0] ["sql"]), $temporary, $definitions))
+    __joss_sqlite_schema_exec($db, "INSERT INTO main." . $temporary . " (" . $copyColumns . ") SELECT " . $copyColumns . " FROM main." . $quoted)
+    __joss_sqlite_schema_exec($db, "DROP TABLE main." . $quoted)
+    __joss_sqlite_schema_exec($db, "ALTER TABLE main." . $temporary . " RENAME TO " . $quoted)
+    foreach ($objects as $object) {
+        __joss_sqlite_schema_exec($db, strval($object ["sql"]))
+    }
+    (count($sequence) > 0) ? {
+        int $previous = intval($sequence [0] ["seq"])
+        __joss_sqlite_schema_exec($db, "INSERT INTO main.sqlite_sequence(name,seq) SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM main.sqlite_sequence WHERE name=?)", [$table, $previous, $table])
+        __joss_sqlite_schema_exec($db, "UPDATE main.sqlite_sequence SET seq=max(seq,?) WHERE name=?", [$previous, $table])
+    }
+    guard (count(__joss_sqlite_schema_query($db, "PRAGMA main.foreign_key_check(" . $quoted . ")")) == 0) : {
+        throw "SQLite: hay filas que incumplen las claves foráneas de " . $table
+    }
+}
+
+public func __joss_sqlite_alter_foreign(string $table, array $columns, array $keys) : bool {
+    int $db = __joss_sqlite_schema_lock()
+    int $foreign = - 1
+    int $legacy = - 1
+    bool $started = false
+    try {
+        array $fk = __joss_sqlite_schema_query($db, "PRAGMA foreign_keys")
+        array $old = __joss_sqlite_schema_query($db, "PRAGMA legacy_alter_table")
+        $foreign = intval($fk [0] ["foreign_keys"])
+        $legacy = intval($old [0] ["legacy_alter_table"])
+        __joss_sqlite_schema_exec($db, "PRAGMA foreign_keys=OFF")
+        __joss_sqlite_schema_exec($db, "PRAGMA legacy_alter_table=ON")
+        __joss_sqlite_schema_exec($db, "BEGIN IMMEDIATE")
+        $started = true
+        __joss_sqlite_rebuild_foreign($db, $table, $columns, $keys)
+        __joss_sqlite_schema_exec($db, "COMMIT")
+        $started = false
+    }  catch ($error) {
+        __joss_sqlite_schema_cleanup($db, $foreign, $legacy, $started)
+        throw $error
+    }
+    __joss_sqlite_schema_cleanup($db, $foreign, $legacy, false)
+    return true
+}

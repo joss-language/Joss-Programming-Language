@@ -366,12 +366,27 @@ func TestSmartCastNarrowing(t *testing.T) {
 	}
 }
 
-func TestAnalyzerRejectsRawOSAllocInUserCode(t *testing.T) {
-	items := analyzeSource(t, `public func main(): int {
+func TestAnalyzerRejectsRawOSMemoryInUserCode(t *testing.T) {
+	p := parser.NewParser(parser.NewLexer(`public func main(): int {
     int $p = JossOS::allocRaw(64)
+    JossOS::zeroRaw($p, 64)
+    JossOS::copyRaw($p, $p, 64)
+    int $next = JossOS::reallocRaw($p, 128)
+    JossOS::freeRaw($next)
     return $p
-}`, NewEnvironment())
-	if !hasCode(items, "JOSS-MEM-006") {
-		t.Fatalf("expected JOSS-MEM-006 when user code calls JossOS::allocRaw, got %#v", items)
+}`))
+	program := p.ParseProgram()
+	if errors := p.Errors(); len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+	for _, path := range []string{"test.joss", "std/user.joss", "project/std/user.joss"} {
+		items := Analyze([]SourceUnit{{Path: path, Program: program}}, NewEnvironment())
+		if got := countCode(items, "JOSS-MEM-006"); got != 5 {
+			t.Errorf("%s: expected five raw-memory diagnostics, got %d", path, got)
+		}
+	}
+	items := Analyze([]SourceUnit{{Path: "<std/mem/raw.joss>", Program: program}}, NewEnvironment())
+	if hasCode(items, "JOSS-MEM-006") {
+		t.Errorf("embedded stdlib source must be able to use raw memory")
 	}
 }

@@ -1,11 +1,26 @@
-# Smart Selective Linking (Pay for What You Use)
+# Enlazado selectivo de Joss Native
 
-El linker de Joss Native (`pkg/backend/native/standalone.go`) escanea las instrucciones IR buscando llamadas a runtimes y Stdlib (`CallRuntimeInst`).
+El compilador calcula la alcanzabilidad desde `PreparedProgram` y baja las funciones y servicios necesarios a IR. El backend emite código máquina y registra los imports de plataforma que usa el programa.
 
-- **Si NO encuentra llamadas pesadas:**
-  El compilador emite ensamblador puro con retornos dummy en los stubs del HostBridge.
-  **Peso esperado:** < 50 KB. Cero runtime overhead.
+Los servicios escritos en Joss se incorporan como funciones nativas. Los archivos estáticos que se empaquetan se resuelven mediante `__joss_get_embedded_asset`, generado en `pkg/ir/lower_views.go` y llamado desde `std/http/server.joss`.
 
-- **Si ENCUENTRA llamadas (ej. `GranDB`, `HTTP`):**
-  El compilador marca `needsHostBridge = true` y enlaza el Host Bridge nativo (`_joss_host_bridge`) optimizado con poda selectiva de drivers (`no<driver>`) y sellado VFS AES-256.
-  **Beneficio:** Código nativo exacto idéntico al de Go (Single Source of Truth), pagando el peso del runtime sólo cuando la aplicación levanta servidor o bases de datos.
+El empaquetador antiguo de AST y VFS cifrado se retiró. Los formatos de bytecode que usan los plugins `.jp` siguen formando parte de la compatibilidad de plugins.
+
+## Dependencias del CLI y del código generado
+
+El CLI de arranque se construye con `CGO_ENABLED=0`. El cargador de drivers C ABI v1 del runtime de referencia se habilita explícitamente con el tag Go `joss_legacy_cabi`. En Linux el CLI predeterminado usa enlazado estático. El JIT de Unix todavía usa puentes `.s` en `pkg/jit` para llamar al código generado y gestionar la caché de instrucciones en ARM64.
+
+| Ruta ejecutada | Dependencia del código generado |
+| --- | --- |
+| Memoria cruda interna | Primitivas del backend. La prueba de memoria comprueba que el ELF de ambos destinos Linux carece de bibliotecas dinámicas y de intérprete ELF. |
+| Borrado de archivos mediante `unlink` | Llamadas al kernel en Unix y API de archivos en Windows. |
+| Streams | Primitivas de archivos del kernel en Unix y API de archivos en Windows. Las escrituras no se acumulan en buffers del runtime. |
+| Procesos de `std/sys` | Creación y espera mediante llamadas al kernel en Unix y API de procesos en Windows. Un comando todavía puede ejecutar un shell y los programas que solicite la aplicación. |
+| GranDB con SQLite | Biblioteca SQLite del destino. |
+| HTTPS y WebSocket seguro | OpenSSL cargado en ejecución por el adaptador TLS de cada backend. |
+| Firma RSA en Windows | `ucrtbase.dll`, `crypt32.dll` y `advapi32.dll`. |
+| Arranque macOS y Windows | El emisor Mach-O declara `libSystem`. El emisor PE usa imports de Windows. |
+
+La inspección del binario permite detectar imports declarados. Las cargas diferidas de TLS y los procesos externos requieren ejecutar la ruta correspondiente para comprobar qué ocurre durante la ejecución.
+
+El CLI ejecuta las migraciones nativas con la configuración efectiva de la conexión. Verifica las tablas creadas por `up()`. En SQLite, `Schema::table` agrega claves foráneas reconstruyendo la tabla en una sola transacción, conserva los datos, índices, triggers y la secuencia de autoincremento, y valida las claves antes de confirmar. Si la validación falla, deshace la reconstrucción y la migración queda pendiente. La operación conserva el ajuste previo de `PRAGMA foreign_keys`. [Procedimiento de ALTER TABLE en SQLite](https://www.sqlite.org/lang_altertable.html#making_other_kinds_of_table_schema_changes)

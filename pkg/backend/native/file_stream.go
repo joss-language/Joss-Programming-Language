@@ -1,0 +1,329 @@
+package native
+
+import "fmt"
+
+type streamOpenMode struct {
+	linux, darwin              uint32
+	windowsAccess, disposition uint32
+}
+
+// Mode indices match std/sys/os.joss. Append uses O_APPEND or FILE_APPEND_DATA
+// so concurrent writers append at the current end of the file.
+var streamOpenModes = [...]streamOpenMode{
+	{0, 0, 0x80000000, 3},         // read, OPEN_EXISTING
+	{0x241, 0x601, 0x40000000, 2}, // write, CREATE_ALWAYS
+	{0x441, 0x209, 4, 4},          // append, OPEN_ALWAYS
+	{2, 2, 0xC0000000, 3},         // read/write, OPEN_EXISTING
+}
+
+var streamOperations = [...]struct {
+	name                   string
+	windows                string
+	linuxAMD64, linuxARM64 uint32
+	darwin                 uint32
+}{
+	{"joss_stream_read", "ReadFile", 0, 63, 3},
+	{"joss_stream_write", "WriteFile", 1, 64, 4},
+	{"joss_stream_seek", "SetFilePointerEx", 8, 62, 199},
+	{"joss_stream_close", "CloseHandle", 3, 57, 6},
+}
+
+func (b *MachineCodeBuilder) emitKernel32Call(symbol string) {
+	b.emitPlatformImportCall("KERNEL32.dll", symbol)
+}
+
+func (b *MachineCodeBuilder) emitNativeFileStreams() {
+	if b.programUsesAny("joss_stream_open") {
+		b.emitStreamOpen()
+	}
+	for _, op := range streamOperations {
+		if !b.programUsesAny(op.name) {
+			continue
+		}
+		b.defineLabel(op.name)
+		if b.target.OS == "windows" {
+			b.emitWindowsStreamOperation(op.name, op.windows)
+			continue
+		}
+		b.emitBytes(0x48, 0xFF, 0xCF) // dec rdi (unpack fd)
+		b.defineLabel(op.name + "_call")
+		b.emitStreamSyscall(op.linuxAMD64, op.darwin)
+		if op.windows == "ReadFile" || op.windows == "WriteFile" {
+			// EINTR leaves the transfer untouched. Retry before returning to Joss.
+			if b.target.OS == "darwin" {
+				b.emitJaeLabel(op.name + "_done")
+				b.emitBytes(0x48, 0x83, 0xF8, 4) // cmp rax, EINTR
+			} else {
+				b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
+				b.emitJgeLabel(op.name + "_done")
+				b.emitBytes(0x48, 0x83, 0xF8, 0xFC) // cmp rax, -EINTR
+			}
+			b.emitJeLabel(op.name + "_call")
+			b.emitJmpLabel(op.name + "_fail")
+		}
+		b.emitStreamResultBranches(op.name)
+	}
+}
+
+func (b *ARM64Builder) emitNativeFileStreams() {
+	if programUsesAny(b.prog, "joss_stream_open") {
+		b.emitStreamOpen()
+	}
+	for _, op := range streamOperations {
+		if !programUsesAny(b.prog, op.name) {
+			continue
+		}
+		b.defineLabel(op.name)
+		if b.target.OS == "windows" {
+			b.emitWindowsStreamOperation(op.name, op.windows)
+			continue
+		}
+		b.emitSubImm(regX0, regX0, 1) // unpack fd
+		if op.windows == "ReadFile" || op.windows == "WriteFile" {
+			b.emitMovReg(regX9, regX0)
+		}
+		b.defineLabel(op.name + "_call")
+		b.emitStreamSyscall(op.linuxARM64, op.darwin)
+		if op.windows == "ReadFile" || op.windows == "WriteFile" {
+			if b.target.OS == "darwin" {
+				b.emitBranchCond(condCC, op.name+"_done")
+				b.emitCmpImm(regX0, 4) // EINTR
+			} else {
+				b.emitCmp(regX0, regXZR)
+				b.emitBranchCond(condGE, op.name+"_done")
+				b.emitLoadImm64(regX3, ^uint64(3)) // -EINTR
+				b.emitCmp(regX0, regX3)
+			}
+			// x0 now holds the errno. Restore the fd before retrying.
+			b.emitBranchCond(condEQ, op.name+"_retry")
+			b.emitBranch(op.name + "_fail")
+		} else {
+			b.emitStreamErrorBranch(op.name + "_fail")
+		}
+		b.defineLabel(op.name + "_done")
+		b.emitRet(regX30)
+		b.defineLabel(op.name + "_fail")
+		b.emitLoadImm64(regX0, ^uint64(0))
+		b.emitRet(regX30)
+		if op.windows == "ReadFile" || op.windows == "WriteFile" {
+			b.defineLabel(op.name + "_retry")
+			b.emitMovReg(regX0, regX9)
+			b.emitBranch(op.name + "_call")
+		}
+	}
+}
+
+func (b *ARM64Builder) emitStreamOpen() {
+	const name = "joss_stream_open"
+	b.defineLabel(name)
+	windows := b.target.OS == "windows"
+	if windows {
+		b.emitProlog(16)
+	}
+	for index, mode := range streamOpenModes {
+		miss := fmt.Sprintf(".stream_open_mode_%d", index)
+		b.emitCmpImm(regX1, uint32(index))
+		b.emitBranchCond(condNE, miss)
+		if windows {
+			b.emitLoadImm64(regX1, uint64(mode.windowsAccess))
+			b.emitLoadImm64(regX4, uint64(mode.disposition))
+		} else {
+			flags := mode.linux | 0x80000 // O_CLOEXEC
+			if b.target.OS == "darwin" {
+				flags = mode.darwin | 0x1000000
+			}
+			b.emitLoadImm64(regX2, uint64(flags))
+		}
+		b.emitBranch(".stream_open_call")
+		b.defineLabel(miss)
+	}
+	b.emitBranch(name + "_fail")
+	b.defineLabel(".stream_open_call")
+	if windows {
+		b.emitLoadImm64(regX2, 7) // share read/write/delete
+		b.emitMovReg(regX3, regXZR)
+		b.emitLoadImm64(regX5, 128) // FILE_ATTRIBUTE_NORMAL
+		b.emitMovReg(regX6, regXZR)
+		b.emitDynamicImportCall("KERNEL32.dll", "CreateFileA")
+		b.emitLoadImm64(regX1, ^uint64(0))
+		b.emitCmp(regX0, regX1)
+		b.emitBranchCond(condNE, name+"_done")
+	} else {
+		b.emitMovReg(regX1, regX0)
+		directory := ^uint64(99) // AT_FDCWD = -100 on Linux
+		if b.target.OS == "darwin" {
+			directory = ^uint64(1) // -2 on Darwin
+		}
+		b.emitLoadImm64(regX0, directory)
+		b.emitLoadImm64(regX3, 0666)
+		b.emitStreamSyscall(56, 463) // SYS_openat
+		b.emitStreamErrorBranch(name + "_fail")
+		b.emitAddImm(regX0, regX0, 1) // reserve zero for failure
+		b.emitBranch(name + "_done")
+	}
+	b.defineLabel(name + "_fail")
+	b.emitMovReg(regX0, regXZR)
+	b.defineLabel(name + "_done")
+	if windows {
+		b.emitEpilog(16)
+	} else {
+		b.emitRet(regX30)
+	}
+}
+
+func (b *ARM64Builder) emitWindowsStreamOperation(name, api string) {
+	b.emitProlog(32)
+	switch api {
+	case "ReadFile", "WriteFile":
+		b.emitStr(regXZR, regSP, 16) // DWORD written into a zeroed word
+		b.emitAddImm(regX3, regSP, 16)
+		b.emitMovReg(regX4, regXZR)
+	case "SetFilePointerEx":
+		b.emitMovReg(regX3, regX2)
+		b.emitAddImm(regX2, regSP, 16)
+	}
+	b.emitDynamicImportCall("KERNEL32.dll", api)
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, name+"_fail")
+	switch api {
+	case "ReadFile", "WriteFile", "SetFilePointerEx":
+		b.emitLdr(regX0, regSP, 16)
+	default:
+		b.emitMovReg(regX0, regXZR)
+	}
+	b.emitBranch(name + "_done")
+	b.defineLabel(name + "_fail")
+	b.emitLoadImm64(regX0, ^uint64(0))
+	b.defineLabel(name + "_done")
+	b.emitEpilog(32)
+}
+
+func (b *ARM64Builder) emitStreamSyscall(linux, darwin uint32) {
+	if b.target.OS == "darwin" {
+		b.emitLoadImm64(regX16, uint64(darwin))
+	} else {
+		b.emitLoadImm64(regX8, uint64(linux))
+	}
+	b.emitSyscall()
+}
+
+func (b *ARM64Builder) emitStreamErrorBranch(fail string) {
+	if b.target.OS == "darwin" {
+		b.emitBranchCond(condCS, fail)
+	} else {
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condLT, fail)
+	}
+}
+
+func (b *MachineCodeBuilder) emitStreamOpen() {
+	const name = "joss_stream_open"
+	b.defineLabel(name)
+	windows := b.target.OS == "windows"
+	if windows {
+		b.emitBytes(0x48, 0x83, 0xEC, 56) // sub rsp, 56
+	}
+	for index, mode := range streamOpenModes {
+		miss := fmt.Sprintf(".stream_open_mode_%d", index)
+		if windows {
+			b.emitBytes(0x48, 0x83, 0xFA, byte(index)) // cmp rdx, mode
+		} else {
+			b.emitBytes(0x48, 0x83, 0xFE, byte(index)) // cmp rsi, mode
+		}
+		b.emitJneLabel(miss)
+		if windows {
+			b.emitBytes(0xBA) // mov edx, access
+			b.emitU32(mode.windowsAccess)
+			b.emitBytes(0x41, 0xBA) // mov r10d, disposition
+			b.emitU32(mode.disposition)
+		} else {
+			flags := mode.linux | 0x80000 // O_CLOEXEC
+			if b.target.OS == "darwin" {
+				flags = mode.darwin | 0x1000000
+			}
+			b.emitBytes(0xBE) // mov esi, flags
+			b.emitU32(flags)
+		}
+		b.emitJmpLabel(".stream_open_call")
+		b.defineLabel(miss)
+	}
+	b.emitJmpLabel(name + "_fail")
+	b.defineLabel(".stream_open_call")
+	if windows {
+		b.emitBytes(0x41, 0xB8, 7, 0, 0, 0)                   // mov r8d, share read/write/delete
+		b.emitBytes(0x45, 0x31, 0xC9)                         // xor r9d, r9d (security)
+		b.emitBytes(0x4C, 0x89, 0x54, 0x24, 32)               // [rsp+32] = disposition
+		b.emitBytes(0x48, 0xC7, 0x44, 0x24, 40, 128, 0, 0, 0) // attributes = FILE_ATTRIBUTE_NORMAL
+		b.emitBytes(0x48, 0xC7, 0x44, 0x24, 48, 0, 0, 0, 0)   // template = NULL
+		b.emitKernel32Call("CreateFileA")
+		b.emitBytes(0x48, 0x83, 0xF8, 0xFF) // cmp rax, INVALID_HANDLE_VALUE
+		b.emitJneLabel(name + "_done")
+	} else {
+		b.emitBytes(0xBA, 0xB6, 0x01, 0, 0) // mov edx, 0666
+		b.emitStreamSyscall(2, 5)
+		b.emitStreamErrorBranch(name + "_fail")
+		b.emitBytes(0x48, 0xFF, 0xC0) // inc rax; reserve zero for failure
+		b.emitJmpLabel(name + "_done")
+	}
+	b.defineLabel(name + "_fail")
+	b.emitBytes(0x31, 0xC0) // xor eax, eax
+	b.defineLabel(name + "_done")
+	if windows {
+		b.emitBytes(0x48, 0x83, 0xC4, 56) // add rsp, 56
+	}
+	b.emitBytes(0xC3)
+}
+
+func (b *MachineCodeBuilder) emitWindowsStreamOperation(name, api string) {
+	b.emitBytes(0x48, 0x83, 0xEC, 56) // sub rsp, 56
+	switch api {
+	case "ReadFile", "WriteFile":
+		b.emitBytes(0x48, 0xC7, 0x44, 0x24, 32, 0, 0, 0, 0) // lpOverlapped = NULL
+		b.emitBytes(0x4C, 0x8D, 0x4C, 0x24, 40)             // r9 = &transferred
+	case "SetFilePointerEx":
+		b.emitBytes(0x4D, 0x89, 0xC1)           // mov r9, r8 (whence)
+		b.emitBytes(0x4C, 0x8D, 0x44, 0x24, 40) // r8 = &position
+	}
+	b.emitKernel32Call(api)
+	b.emitBytes(0x85, 0xC0) // test eax, eax
+	b.emitJeLabel(name + "_fail")
+	switch api {
+	case "ReadFile", "WriteFile":
+		b.emitBytes(0x8B, 0x44, 0x24, 40) // mov eax, transferred (DWORD)
+	case "SetFilePointerEx":
+		b.emitBytes(0x48, 0x8B, 0x44, 0x24, 40) // mov rax, position
+	default:
+		b.emitBytes(0x31, 0xC0) // CloseHandle success -> zero
+	}
+	b.emitJmpLabel(name + "_done")
+	b.defineLabel(name + "_fail")
+	b.emitBytes(0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF) // mov rax, -1
+	b.defineLabel(name + "_done")
+	b.emitBytes(0x48, 0x83, 0xC4, 56, 0xC3)
+}
+
+func (b *MachineCodeBuilder) emitStreamSyscall(linux, darwin uint32) {
+	if b.target.OS == "darwin" {
+		linux = 0x2000000 | darwin
+	}
+	b.emitBytes(0xB8) // mov eax, SYS_*
+	b.emitU32(linux)
+	b.emitBytes(0x0F, 0x05) // syscall
+}
+
+func (b *MachineCodeBuilder) emitStreamErrorBranch(fail string) {
+	if b.target.OS == "darwin" {
+		b.emitJbLabel(fail)
+	} else {
+		b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
+		b.emitJlLabel(fail)
+	}
+}
+
+func (b *MachineCodeBuilder) emitStreamResultBranches(name string) {
+	b.emitStreamErrorBranch(name + "_fail")
+	b.defineLabel(name + "_done")
+	b.emitBytes(0xC3)
+	b.defineLabel(name + "_fail")
+	b.emitBytes(0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0xC3)
+}

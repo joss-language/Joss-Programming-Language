@@ -297,10 +297,6 @@ func BuildReachabilityGraph(prepared *PreparedProgram, opts ReachabilityOptions)
 	ctx.markFunctionLive("__joss_buffer_create")
 	ctx.markFunctionLive("__joss_buffer_grow")
 	ctx.markFunctionLive("__joss_buffer_destroy")
-	ctx.markFunctionLive("__joss_raw_allocate")
-	ctx.markFunctionLive("__joss_raw_resize")
-	ctx.markFunctionLive("__joss_raw_reallocate")
-	ctx.markFunctionLive("__joss_raw_release")
 
 	// Transitive expansion for all marked classes and functions
 	ctx.expandTransitive()

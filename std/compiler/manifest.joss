@@ -1,4 +1,4 @@
-// Pure-Joss build manifest generator (migrated from pkg/buildmanifest).
+// Build metadata for the compiler implemented in Joss.
 public class BuildManifest {
     public static func generate(
     string $entrypoint,

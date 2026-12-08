@@ -2,6 +2,7 @@ package tester
 
 import (
 	"bytes"
+	_ "embed"
 	"fmt"
 	"io/fs"
 	"os"
@@ -17,6 +18,9 @@ import (
 	"github.com/jossecurity/joss/pkg/ir"
 	"github.com/jossecurity/joss/pkg/parser"
 )
+
+//go:embed tests/native_prelude.joss
+var nativeTestPreludeSource string
 
 type TestCase struct {
 	Name     string
@@ -119,96 +123,7 @@ func (r *Runner) discoverTestFiles(targetPath string) ([]string, error) {
 func nativeTestPrelude(filter string) string {
 	filterEsc := strings.ReplaceAll(strings.ToLower(filter), `\`, `\\`)
 	filterEsc = strings.ReplaceAll(filterEsc, `"`, `\"`)
-	return fmt.Sprintf(`
-public func __joss_test_matches(string $name): bool {
-	string $f = "%s"
-	($f == "") ? { return true }
-	return str_contains(strtolower($name), $f)
-}
-
-public func test(string $name, mixed $fn): void {
-	(!__joss_test_matches($name)) ? { return }
-	try {
-		$fn()
-		print("__JOSS_TEST_PASS__|" . $name)
-	} catch ($e) {
-		print("__JOSS_TEST_FAIL__|" . $name . "|" . strval($e))
-	}
-}
-
-public func it(string $name, mixed $fn): void {
-	test($name, $fn)
-}
-
-public func assert(mixed $cond, mixed $msg = null): bool {
-	(!$cond) ? {
-		($msg != null) ? { throw "Assertion failed: " . strval($msg) }
-		throw "Assertion failed"
-	}
-	return true
-}
-
-public func assertTrue(mixed $cond, mixed $msg = null): bool {
-	(!$cond) ? {
-		($msg != null) ? { throw strval($msg) }
-		throw "Expected true, got false"
-	}
-	return true
-}
-
-public func assertFalse(mixed $cond, mixed $msg = null): bool {
-	($cond) ? {
-		($msg != null) ? { throw strval($msg) }
-		throw "Expected false, got true"
-	}
-	return true
-}
-
-public func assertEqual(mixed $actual, mixed $expected, mixed $msg = null): bool {
-	(strval($actual) != strval($expected)) ? {
-		string $base = "Assertion failed: expected " . strval($expected) . ", got " . strval($actual)
-		($msg != null) ? { throw $base . " - " . strval($msg) }
-		throw $base
-	}
-	return true
-}
-
-public func assertNotEqual(mixed $actual, mixed $unexpected, mixed $msg = null): bool {
-	(strval($actual) == strval($unexpected)) ? {
-		string $base = "Assertion failed: expected value not to equal " . strval($unexpected)
-		($msg != null) ? { throw $base . " - " . strval($msg) }
-		throw $base
-	}
-	return true
-}
-
-public func assertNull(mixed $val, mixed $msg = null): bool {
-	($val != null) ? {
-		($msg != null) ? { throw strval($msg) }
-		throw "Expected null, got " . strval($val)
-	}
-	return true
-}
-
-public func assertNotNull(mixed $val, mixed $msg = null): bool {
-	($val == null) ? {
-		($msg != null) ? { throw strval($msg) }
-		throw "Expected not null, got null"
-	}
-	return true
-}
-
-public func assertThrows(mixed $fn): bool {
-	bool $threw = false
-	try {
-		$fn()
-	} catch ($e) {
-		$threw = true
-	}
-	(!$threw) ? { throw "Expected exception to be thrown, but execution succeeded" }
-	return true
-}
-`, filterEsc)
+	return strings.Replace(nativeTestPreludeSource, "__JOSS_TEST_FILTER__", filterEsc, 1)
 }
 
 func (r *Runner) runTestFile(filePath string) (TestSuite, error) {

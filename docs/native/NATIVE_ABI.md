@@ -1,12 +1,9 @@
-# JOSS Native ABI (Application Binary Interface)
+# ABI de Joss Native
 
-La interfaz binaria (ABI) define cómo el código máquina generado para `joss build` invoca servicios pesados (como GranDB) sin embeber el AST.
+La interfaz binaria define cómo el código máquina generado por `joss build` pasa argumentos y resultados entre funciones Joss, primitivas del runtime e imports del sistema.
 
-## Calling Convention (Host Bridge)
-Todas las llamadas complejas a la Standard Library se rigen por la frontera C-ABI definida en `pkg/backend/native/abi/host_bridge.go`.
-El generador `x86_64` emite una rutina explícita a `_joss_host_bridge`.
+Las llamadas a servicios como HTTP y GranDB se resuelven a funciones de la biblioteca estándar. Las operaciones de plataforma usan primitivas del backend y llamadas `extern` con la convención del destino. Las pruebas de AOT y de FFI ejercitan ambas rutas.
 
-1. **RCX / RDI**: Puntero C-String al nombre de la función (ej. `GranDB_select`).
-2. **RDX / RSI**: Puntero al array empaquetado de argumentos IR Joss.
+La memoria cruda interna de `JossOS` usa las primitivas de memoria de ambos backends. Joss conserva el tamaño de cada bloque para liberar o redimensionar la reserva. Si falla una ampliación, el bloque anterior sigue siendo válido. Las operaciones de copia y puesta a cero se emiten como código máquina.
 
-Esta interfaz aísla perfectamente el binario nativo AOT del runtime de soporte, permitiendo binarios de peso cero (Dead Code Elimination) o binarios ricos según demanda del import en el `.joss`.
+El puente Go/CGO del antiguo empaquetador se retiró junto con sus micromódulos. El puente de callbacks de `pkg/jit` en Windows AMD64 pertenece al proceso que ejecuta el JIT.

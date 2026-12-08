@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/jossecurity/joss/pkg/i18n"
-	"github.com/jossecurity/joss/pkg/version"
+	"github.com/jossecurity/joss/std"
 )
 
 const (
@@ -80,7 +80,7 @@ func checkUpdateBackground() {
 	// Check at most once per 30 minutes
 	now := time.Now().Unix()
 	if now-cfg.LastCheck < 1800 && cfg.LatestVersion != "" {
-		if isVersionNewer(cfg.LatestVersion, version.Version) {
+		if isVersionNewer(cfg.LatestVersion, std.CompilerVersion()) {
 			printUpdateNotification(cfg.LatestVersion, cfg.Channel)
 		}
 		return
@@ -99,7 +99,7 @@ func checkUpdateBackground() {
 		if err != nil {
 			return
 		}
-		req.Header.Set("User-Agent", "Joss-CLI-Updater/"+version.Version)
+		req.Header.Set("User-Agent", "Joss-CLI-Updater/"+std.CompilerVersion())
 
 		resp, err := client.Do(req)
 		if err != nil || resp.StatusCode != 200 {
@@ -125,7 +125,7 @@ func checkUpdateBackground() {
 		cfg.LatestAssetURL = assetURL
 		saveUpdateConfig(cfg)
 
-		if isVersionNewer(remoteVer, version.Version) {
+		if isVersionNewer(remoteVer, std.CompilerVersion()) {
 			printUpdateNotification(remoteVer, cfg.Channel)
 		}
 	}()
@@ -133,7 +133,7 @@ func checkUpdateBackground() {
 
 func printUpdateNotification(remoteVer, channel string) {
 	channelTag := strings.ToUpper(channel)
-	fmt.Printf("\n💡 \033[1;33m[JOSS UPDATE]\033[0m %s \033[1;36mv%s\033[0m -> \033[1;32mv%s\033[0m (%s)\n", i18n.Tr("updaterNewVersionTitle"), version.Version, remoteVer, channelTag)
+	fmt.Printf("\n💡 \033[1;33m[JOSS UPDATE]\033[0m %s \033[1;36mv%s\033[0m -> \033[1;32mv%s\033[0m (%s)\n", i18n.Tr("updaterNewVersionTitle"), std.CompilerVersion(), remoteVer, channelTag)
 	fmt.Printf("   %s\n", i18n.Tr("updaterRunHint"))
 	fmt.Printf("   joss update --%s\n\n", strings.ToLower(channel))
 }
@@ -158,7 +158,7 @@ func handleUpdateCommand(args []string) {
 
 	fmt.Printf("\n=======================================================\n")
 	fmt.Printf("%s (Joss Auto-Updater)\n", i18n.Tr("updaterTitle"))
-	fmt.Printf(" %s : v%s\n", i18n.Tr("updaterCurrentVersion"), version.Version)
+	fmt.Printf(" %s : v%s\n", i18n.Tr("updaterCurrentVersion"), std.CompilerVersion())
 	fmt.Printf(" %s  : %s\n", i18n.Tr("updaterSelectedChannel"), strings.ToUpper(cfg.Channel))
 	if force {
 		fmt.Printf(" %s   : ACTIVO (-f)\n", i18n.Tr("updaterForcedMode"))
@@ -173,7 +173,7 @@ func handleUpdateCommand(args []string) {
 		fmt.Println(i18n.Tr("updaterPrepareRequestError", i18n.M{"error": err.Error()}))
 		return
 	}
-	req.Header.Set("User-Agent", "Joss-CLI-Updater/"+version.Version)
+	req.Header.Set("User-Agent", "Joss-CLI-Updater/"+std.CompilerVersion())
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -202,8 +202,8 @@ func handleUpdateCommand(args []string) {
 	remoteVer := cleanVersionTag(targetRelease.TagName)
 	fmt.Printf("📦 %s\n", i18n.Tr("updaterSelectedRelease", i18n.M{"name": targetRelease.Name, "tag": targetRelease.TagName}))
 
-	if !force && compareVersions(remoteVer, version.Version) == 0 {
-		fmt.Println(i18n.Tr("updaterAlreadyUpdated", map[string]interface{}{"version": version.Version, "channel": strings.ToUpper(cfg.Channel)}))
+	if !force && compareVersions(remoteVer, std.CompilerVersion()) == 0 {
+		fmt.Println(i18n.Tr("updaterAlreadyUpdated", map[string]interface{}{"version": std.CompilerVersion(), "channel": strings.ToUpper(cfg.Channel)}))
 		fmt.Println(i18n.Tr("updaterForceTip"))
 		fmt.Println("  joss update -f")
 		fmt.Println()

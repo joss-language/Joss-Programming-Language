@@ -8,7 +8,6 @@ import (
 	"github.com/jossecurity/joss/pkg/parser"
 	runtimeerrors "github.com/jossecurity/joss/pkg/runtime/errors"
 	runtimeplan "github.com/jossecurity/joss/pkg/runtime/plan"
-	"github.com/jossecurity/joss/pkg/version"
 	"github.com/jossecurity/joss/std"
 )
 
@@ -143,7 +142,7 @@ func (r *Runtime) installStandardBindings() {
 	r.Variables["cerr"] = &Cerr{}
 	r.Variables["endl"] = "\n"
 	r.Constants["endl"] = true
-	r.Variables["JOSS_VERSION"] = version.Version
+	r.Variables["JOSS_VERSION"] = std.CompilerVersion()
 }
 
 func isNativeOnlyStdlibUnit(path string) bool {
