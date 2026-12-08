@@ -519,6 +519,16 @@ jobs:
             exit 1
           fi
 
+          git check-ref-format "refs/tags/$RELEASE_TAG"
+          tag_refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$RELEASE_TAG" --jq '.[].ref')
+          if grep -Fqx -- "refs/tags/$RELEASE_TAG" <<< "$tag_refs"; then
+            tagged_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq '.sha')
+            if [ "$tagged_sha" != "$GITHUB_SHA" ]; then
+              echo "::error::La etiqueta $RELEASE_TAG apunta a $tagged_sha. El workflow compiló $GITHUB_SHA."
+              exit 1
+            fi
+          fi
+
           cat << EOF > "$RUNNER_TEMP/release_header.md"
           ## 🚀 Joss ${RELEASE_TAG}
 
@@ -541,7 +551,7 @@ jobs:
           if gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
             echo "🔄 Actualizando release existente '$RELEASE_TAG'..."
             gh release upload "$RELEASE_TAG" "${FILES[@]}" --repo "$GH_REPO" --clobber
-            edit_args=(release edit "$RELEASE_TAG" --repo "$GH_REPO")
+            edit_args=(release edit "$RELEASE_TAG" --repo "$GH_REPO" --target "$GITHUB_SHA")
             if [ "$RELEASE_TYPE" = "draft" ]; then
               edit_args+=(--draft=true --prerelease=false)
             elif [ "$RELEASE_TYPE" = "prerelease" ]; then
@@ -552,7 +562,7 @@ jobs:
             gh "${edit_args[@]}"
           else
             echo "🎉 Creando nueva release '$RELEASE_TAG' ($RELEASE_TYPE)..."
-            create_args=(release create "$RELEASE_TAG" --repo "$GH_REPO" --title "Joss $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release_header.md" --generate-notes)
+            create_args=(release create "$RELEASE_TAG" --repo "$GH_REPO" --target "$GITHUB_SHA" --title "Joss $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release_header.md" --generate-notes)
             if [ "$RELEASE_TYPE" = "draft" ]; then
               create_args+=(--draft)
             elif [ "$RELEASE_TYPE" = "prerelease" ]; then
@@ -560,6 +570,14 @@ jobs:
             fi
             create_args+=("${FILES[@]}")
             gh "${create_args[@]}"
+          fi
+
+          if [ "$RELEASE_TYPE" != "draft" ]; then
+            tagged_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq '.sha')
+            if [ "$tagged_sha" != "$GITHUB_SHA" ]; then
+              echo "::error::La etiqueta publicada $RELEASE_TAG apunta a $tagged_sha. Se esperaba $GITHUB_SHA."
+              exit 1
+            fi
           fi
 
           rel_url=$(gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json url --jq .url)
