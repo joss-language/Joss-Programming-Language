@@ -182,7 +182,11 @@ func hostServiceOwnerCall(fn *Function, owner *Function, call *CallHostServiceIn
 		paramType := owner.Params[index].Type()
 		if paramType.Kind == TypeKindMixed && isScalarBoxedKind(arg.Type().Kind) {
 			boxed := fn.NewTemp(TypeMixed, "host_arg")
-			preInsts = append(preInsts, &BoxValueInst{Dest: boxed, Val: arg})
+			if arg.Type().Kind == TypeKindDecimal {
+				preInsts = append(preInsts, &MoveInst{Dest: boxed, Src: arg})
+			} else {
+				preInsts = append(preInsts, &BoxValueInst{Dest: boxed, Val: arg})
+			}
 			args = append(args, boxed)
 			continue
 		}

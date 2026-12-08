@@ -61,7 +61,7 @@ Preparando resultado
 ### What happens step by step in this program?
 
 1. `var $futuro = async { ... }`:
-   - Joss takes the code block and launches it to run concurrently on a lightweight thread managed by the system (a Go *goroutine*).
+   - Joss Native runs the block on an operating-system thread.
    - Immediately, the call returns a special object called a **`Future`**. A `Future` is not the number `42` yet; it is a "claim ticket" representing a result that will be ready later.
 2. `print("Preparando resultado")`:
    - This line executes immediately, **without waiting** for the `async` block to finish calculating its sum.
@@ -105,7 +105,7 @@ Terminal output:
 30
 ```
 
-Now, both `$uno` and `$dos` run at the same time on separate processor cores. The total waiting time will be that of the slowest task, not the sum of both.
+Both tasks can make progress in parallel when processor cores are available. The operating system schedules each thread.
 
 ---
 
@@ -159,6 +159,8 @@ Terminal output:
 ```text
 hola
 ```
+
+In Joss Native, `make_chan`, `send`, `recv`, and `close` share a FIFO queue. Waiting tasks publish their GC roots when safe. After closing, receivers drain the queued messages and then `recv` returns `null`. Closing twice or sending after close raises `JOSS-CHANNEL-001`.
 
 ### Essential channel operations:
 

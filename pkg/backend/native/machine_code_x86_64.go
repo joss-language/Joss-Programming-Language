@@ -148,6 +148,7 @@ type MachineCodeBuilder struct {
 	isJITMode          bool
 	usesExtendedStdlib bool
 	usesAsync          bool
+	sharesRequestArena bool
 	prog               *ir.Program
 	text               bytes.Buffer
 	rodata             bytes.Buffer
@@ -351,6 +352,7 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 	}
 	b.prog = prog
 	b.usesAsync = b.hasRelocTarget("fn_async", "fn_await")
+	b.sharesRequestArena = b.usesAsync || b.programUsesAny("joss_channel_share_request")
 	if err := assignNativeGlobalOffsets(prog); err != nil {
 		return err
 	}
@@ -362,9 +364,12 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 	b.emitEntrypointAndRuntime(prog.Functions["main"] != nil)
 	if b.usesAsync {
 		b.emitThreadContextHelpers()
-		b.emitPromoteSharedRequestArena()
 		b.emitGCParkedWorkers()
 	}
+	if b.sharesRequestArena {
+		b.emitPromoteSharedRequestArena()
+	}
+	b.emitChannelEvents(prog)
 
 	fnNames := make([]string, 0, len(prog.Functions))
 	for name := range prog.Functions {
@@ -5974,7 +5979,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitCallLabel("__joss_arena_switch_to")
 		b.emitBytes(0xBA, 0x01, 0x00, 0x00, 0x00)
 		b.emitMovDataRDX(dataOffReqArenaActive)
-		if b.usesAsync {
+		if b.sharesRequestArena {
 			b.emitMovRAXData(dataOffRequestState)
 			b.emitBytes(0x48, 0x85, 0xC0)
 			b.emitJneLabel(".req_begin_state_done")
@@ -5989,7 +5994,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55) // push rbx; push r12; push r13
 		b.emitBytes(0x48, 0x83, 0xEC, 0x30)       // sub rsp, 48 (Win64 shadow + 16-byte align)
 		b.emitCallLabel("__joss_arena_sync_out")
-		if b.usesAsync {
+		if b.sharesRequestArena {
 			b.emitCallLabel("__joss_req_promote_if_shared")
 		}
 		b.emitLeaRDXData(dataOffReqArena)
@@ -6064,7 +6069,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.defineLabel("joss_req_arena_release")
 		b.emitBytes(0x53, 0x41, 0x54)       // push rbx; push r12
 		b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
-		if b.usesAsync {
+		if b.sharesRequestArena {
 			b.emitCallLabel("__joss_req_promote_if_shared")
 		}
 		b.emitLeaRDXData(dataOffReqArena)
@@ -6796,7 +6801,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	}
 
 	// fn_Mutex_new() -> rax = 16-byte zeroed persistent mutex handle
-	if b.usesExtendedStdlib {
+	if b.usesExtendedStdlib || b.programUsesAny("fn_Mutex_new", "fn_Mutex_lock", "fn_Mutex_unlock") {
 		b.defineLabel("fn_Mutex_new")
 		b.emitBytes(0x48, 0x83, 0xEC, 0x28)       // sub rsp, 40
 		b.emitBytes(0xB9, 0x10, 0x00, 0x00, 0x00) // mov ecx, 16

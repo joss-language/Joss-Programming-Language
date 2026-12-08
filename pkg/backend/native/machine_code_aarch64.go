@@ -123,6 +123,7 @@ type ARM64Builder struct {
 	needsHostBridge         bool
 	usesExtendedStdlib      bool
 	usesAsync               bool
+	sharesRequestArena      bool
 	seedTables              map[string][]map[string]string
 	nativeFileReaderEmitted bool
 }
@@ -4353,7 +4354,7 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.emitLoadDataAddr(regX1, dataOffReqArenaActive)
 	b.emitLoadImm64(regX0, 1)
 	b.emitStr(regX0, regX1, 0)
-	if b.usesAsync {
+	if b.sharesRequestArena {
 		b.emitLoadDataAddr(regX1, dataOffRequestState)
 		b.emitLdr(regX2, regX1, 0)
 		b.emitCmp(regX2, regXZR)
@@ -4370,7 +4371,7 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.emitStr(regX21, regSP, 32)
 	b.emitStr(regX22, regSP, 40)
 	b.emitCall("__joss_arena_sync_out")
-	if b.usesAsync {
+	if b.sharesRequestArena {
 		b.emitCall("__joss_req_promote_if_shared")
 	}
 	b.emitLoadDataAddr(regX19, dataOffReqArena)
@@ -4455,7 +4456,7 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.emitStr(regX19, regSP, 16)
 	b.emitStr(regX20, regSP, 24)
 	b.emitStr(regX21, regSP, 32)
-	if b.usesAsync {
+	if b.sharesRequestArena {
 		b.emitCall("__joss_req_promote_if_shared")
 	}
 	b.emitLoadDataAddr(regX19, dataOffReqArena)
@@ -6688,6 +6689,7 @@ func (b *ARM64Builder) emitProgram(prog *ir.Program, jitMode bool) error {
 	}
 	b.prog = prog
 	b.usesAsync = b.hasRelocTarget("fn_async", "fn_await")
+	b.sharesRequestArena = b.usesAsync || programUsesAny(prog, "joss_channel_share_request")
 	b.isJITMode = jitMode
 	if err := assignNativeGlobalOffsets(prog); err != nil {
 		return err
@@ -6698,9 +6700,12 @@ func (b *ARM64Builder) emitProgram(prog *ir.Program, jitMode bool) error {
 	b.emitEntrypointAndRuntime(prog.Functions["main"] != nil)
 	if b.usesAsync {
 		b.emitThreadContextHelpers()
-		b.emitPromoteSharedRequestArena()
 		b.emitGCParkedWorkers()
 	}
+	if b.sharesRequestArena {
+		b.emitPromoteSharedRequestArena()
+	}
+	b.emitChannelEvents(prog)
 	b.emitCollectionKind()
 
 	fnNames := make([]string, 0, len(prog.Functions))

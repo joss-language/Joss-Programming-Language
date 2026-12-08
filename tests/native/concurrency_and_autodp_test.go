@@ -2,6 +2,7 @@ package native_test
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -30,8 +31,7 @@ func TestNative_AutoDynamicProgramming_Fib50AndGridPaths(t *testing.T) {
 	_ = exec.Command("")
 }
 
-func TestNative_ParallelGoroutines_AsyncAwaitAndChannels(t *testing.T) {
-	t.Skip("Parallel goroutines pending pure Joss thread pool on native-full")
+func TestNative_ParallelAsyncAwaitMatchesReference(t *testing.T) {
 
 	source := `
 public func work_sum(int $n): int {
@@ -60,16 +60,30 @@ print($r3);
 print($r4);
 print($r1 + $r2 + $r3 + $r4);
 `
-	interpOut, ok, errInfo := runInterpreter(t, source)
-	if !ok {
-		t.Fatalf("interpreter failed: %s", errInfo)
+	const want = "50005000\n200010000\n450015000\n800020000\n1500050000"
+	interpreted, ok, errInfo := runInterpreter(t, source)
+	if !ok || interpreted != want {
+		t.Fatalf("reference output %q, error %q, want %q", interpreted, errInfo, want)
 	}
-
-	natOut, _ := compileAndRunNativeMemoryProbe(t, "parallel_async", source)
-	if strings.TrimSpace(interpOut) != strings.TrimSpace(natOut) {
-		t.Fatalf("parallel async differential mismatch:\ninterpreter:\n%s\nnative:\n%s", interpOut, natOut)
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "parallel_async.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
 	}
-	t.Logf("[Parallel Goroutines] 4 parallel async/await tasks matched Go interpreter 100%%:\n%s", natOut)
+	binary, output, err := wbBuildWithCLI(t, workDir, file, "parallel_async", "native")
+	if err != nil {
+		t.Fatalf("AOT build: %v\n%s", err, output)
+	}
+	joss := wbBuildJossCLI(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, cmd := range []*exec.Cmd{exec.CommandContext(ctx, joss, "run", file), exec.CommandContext(ctx, binary)} {
+		cmd.Dir = workDir
+		output, err := cmd.CombinedOutput()
+		if got := strings.TrimSpace(strings.ReplaceAll(string(output), "\r\n", "\n")); err != nil || got != want {
+			t.Fatalf("%v: output %q, error %v, want %q", cmd.Args, got, err, want)
+		}
+	}
 }
 
 func TestNative_ConcurrentAllocationsKeepDistinctValues(t *testing.T) {

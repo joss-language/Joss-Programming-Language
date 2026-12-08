@@ -3109,7 +3109,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			}
 		}
 
-		if ext, ok := l.externDecls[calleeName]; ok {
+		if ext, ok := l.externDecls[calleeName]; ok && !isBuiltin {
 			retType = ext.RetType
 		}
 		// intval(int) is an identity conversion. Keeping it in IR as a runtime

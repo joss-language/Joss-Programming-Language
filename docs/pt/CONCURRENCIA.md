@@ -61,7 +61,7 @@ Preparando resultado
 ### O que ocorre passo a passo neste programa?
 
 1. `var $futuro = async { ... }`:
-   - O Joss pega o bloco de código e o coloca para rodar de forma concorrente em uma thread leve gerenciada pelo sistema (uma *goroutine* do Go).
+   - O Joss Native executa o bloco em uma thread do sistema operacional.
    - Imediatamente, a chamada devolve um objeto especial chamado **`Future`**. Um `Future` ainda não é o número `42`; é um "comprovante de retirada" que representa um resultado que estará pronto mais adiante.
 2. `print("Preparando resultado")`:
    - Esta linha é executada imediatamente, **sem esperar** que o bloco `async` termine de calcular sua soma.
@@ -105,7 +105,7 @@ Saída no terminal:
 30
 ```
 
-Agora, tanto `$uno` quanto `$dos` são executados ao mesmo tempo em núcleos de processador separados. O tempo total de espera será o da tarefa mais lenta, e não a soma de ambas.
+As duas tarefas podem avançar em paralelo quando há núcleos disponíveis. O sistema operacional escalona cada thread.
 
 ---
 
@@ -159,6 +159,8 @@ Saída no terminal:
 ```text
 hola
 ```
+
+No Joss Native, `make_chan`, `send`, `recv` e `close` compartilham uma fila FIFO. As tarefas em espera publicam suas raízes para o GC quando é seguro. Após o fechamento, os receptores esvaziam a fila e `recv` retorna `null`. Fechar duas vezes ou enviar após o fechamento gera `JOSS-CHANNEL-001`.
 
 ### Operações essenciais com canais:
 

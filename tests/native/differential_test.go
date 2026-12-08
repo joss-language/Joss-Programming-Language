@@ -1938,6 +1938,103 @@ print(await($nullTask) === null)
 	}
 }
 
+func TestDifferential_NativeChannelLifecycle(t *testing.T) {
+	const source = `
+private func publishRequestValue(mixed $channel, int $id): void {
+    joss_req_arena_begin()
+    send($channel, "request:" . strval($id))
+    joss_req_arena_reset()
+}
+
+var $buffer = make_chan(2)
+send($buffer, 0.3m)
+send($buffer, false)
+close($buffer)
+print(recv($buffer) === 0.3m && recv($buffer) === false && recv($buffer) === null)
+
+var $handoff = make_chan()
+var $sender = async {
+    send($handoff, "ready")
+    return true
+}
+print(recv($handoff) === "ready" && await($sender) === true)
+
+var $parked = make_chan()
+var $reader = async {
+    string $saved = "live:" . strval(719)
+    return recv($parked) === null && $saved === "live:719"
+}
+int $attempts = 0
+while (Memory::gcStats()["parked_threads"] == 0 && $attempts < 1000) {
+    usleep(1000)
+    $attempts = $attempts + 1
+}
+print(Memory::gcStats()["parked_threads"] == 1)
+int $before = Memory::gcStats()["collections"]
+Memory::gcCollect()
+print(Memory::gcStats()["collections"] > $before)
+close($parked)
+print(await($reader) === true)
+
+var $blocked = make_chan(1)
+send($blocked, 71)
+var $writer = async {
+    try {
+        send($blocked, 99)
+        return false
+    } catch ($error) {
+        return str_contains(strval($error), "JOSS-CHANNEL-001")
+    }
+}
+$attempts = 0
+while (Memory::gcStats()["parked_threads"] == 0 && $attempts < 1000) {
+    usleep(1000)
+    $attempts = $attempts + 1
+}
+print(Memory::gcStats()["parked_threads"] == 1)
+close($blocked)
+print(recv($blocked) === 71 && recv($blocked) === null && await($writer) === true)
+
+try {
+    close($blocked)
+    print(false)
+} catch ($error) {
+    print(str_contains(strval($error), "JOSS-CHANNEL-001"))
+}
+try {
+    make_chan(-1)
+    print(false)
+} catch ($error) {
+    print(str_contains(strval($error), "JOSS-CHANNEL-002"))
+}
+
+var $persistent = make_chan(1)
+publishRequestValue($persistent, 359)
+Memory::gcCollect()
+print(recv($persistent) === "request:359")
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "native_channels.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, output, err := wbBuildWithCLI(t, workDir, file, "native_channels", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, output)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	want := strings.TrimSpace(strings.Repeat("true\n", 10))
+	for _, cmd := range []*exec.Cmd{exec.CommandContext(ctx, joss, "run", file), exec.CommandContext(ctx, binary)} {
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		if got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")); err != nil || got != want {
+			t.Fatalf("%v: output %q, error %v, want %q", cmd.Args, got, err, want)
+		}
+	}
+}
+
 func TestDifferential_NullAndStrictTypeIdentity(t *testing.T) {
 	source := `
 public func absent(): int? { return null; }
