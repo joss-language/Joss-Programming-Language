@@ -25,6 +25,18 @@ func childMemScope(vars map[string]*memVarState) map[string]*memVarState {
 	return child
 }
 
+func forkMemScope(vars map[string]*memVarState) map[string]*memVarState {
+	if len(vars) == 0 {
+		return nil
+	}
+	fork := make(map[string]*memVarState, len(vars))
+	for name, state := range vars {
+		copy := *state
+		fork[name] = &copy
+	}
+	return fork
+}
+
 func memBorrowDepth(expr parser.Expression, vars map[string]*memVarState, regionDepth int) int {
 	if expr == nil {
 		return 0
@@ -42,6 +54,20 @@ func memBorrowDepth(expr parser.Expression, vars map[string]*memVarState, region
 		return memBorrowDepth(e.Left, vars, regionDepth)
 	case *parser.MemberExpression:
 		return memBorrowDepth(e.Left, vars, regionDepth)
+	case *parser.ArrayLiteral:
+		depth := 0
+		for _, element := range e.Elements {
+			depth = max(depth, memBorrowDepth(element, vars, regionDepth))
+		}
+		return depth
+	case *parser.MapLiteral:
+		depth := 0
+		for _, value := range e.Pairs {
+			depth = max(depth, memBorrowDepth(value, vars, regionDepth))
+		}
+		return depth
+	case *parser.SpreadExpression:
+		return memBorrowDepth(e.Expression, vars, regionDepth)
 	case *parser.TernaryExpression:
 		left := memBorrowDepth(e.True, vars, regionDepth)
 		right := memBorrowDepth(e.False, vars, regionDepth)
@@ -122,17 +148,26 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 		}
 		if node.Name != nil {
 			isOwn := strings.HasPrefix(lowerType, "own<") || strings.HasPrefix(lowerType, "explicit own<")
-			vars[node.Name.Value] = &memVarState{
-				isOwn:       isOwn,
-				declDepth:   regionDepth,
-				borrowDepth: memBorrowDepth(node.Value, vars, regionDepth),
-				regionDepth: regionDepth,
+			if isOwn || regionDepth > 0 {
+				vars[node.Name.Value] = &memVarState{
+					isOwn:       isOwn,
+					declDepth:   regionDepth,
+					borrowDepth: memBorrowDepth(node.Value, vars, regionDepth),
+					regionDepth: regionDepth,
+				}
+			} else {
+				delete(vars, node.Name.Value)
 			}
 		}
 	case *parser.ExpressionStatement:
 		a.checkMemExpr(path, node.Expression, vars, unsafeDepth, regionDepth)
 	case *parser.EchoStatement:
 		a.checkMemExpr(path, node.Value, vars, unsafeDepth, regionDepth)
+	case *parser.GuardStatement:
+		a.checkMemExpr(path, node.Condition, vars, unsafeDepth, regionDepth)
+		if node.Body != nil {
+			a.checkMemStmt(path, node.Body, forkMemScope(vars), unsafeDepth, regionDepth)
+		}
 	case *parser.ReturnStatement:
 		if node.ReturnValue != nil {
 			if borrowDepth := memBorrowDepth(node.ReturnValue, vars, regionDepth); borrowDepth > 0 {
@@ -158,12 +193,12 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 	case *parser.WhileStatement:
 		a.checkMemExpr(path, node.Condition, vars, unsafeDepth, regionDepth)
 		if node.Body != nil {
-			a.checkMemStmts(path, node.Body.Statements, vars, unsafeDepth, regionDepth)
+			a.checkMemStmt(path, node.Body, vars, unsafeDepth, regionDepth)
 		}
 	case *parser.ForeachStatement:
 		a.checkMemExpr(path, node.Iterable, vars, unsafeDepth, regionDepth)
 		if node.Body != nil {
-			a.checkMemStmts(path, node.Body.Statements, vars, unsafeDepth, regionDepth)
+			a.checkMemStmt(path, node.Body, vars, unsafeDepth, regionDepth)
 		}
 	}
 }
@@ -224,51 +259,129 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 		}
 	case *parser.AssignExpression:
 		a.checkMemExpr(path, e.Value, vars, unsafeDepth, regionDepth)
+		borrowDepth := memBorrowDepth(e.Value, vars, regionDepth)
 		if ident, ok := e.Left.(*parser.Identifier); ok {
-			if state := vars[ident.Value]; state != nil {
-				borrowDepth := memBorrowDepth(e.Value, vars, regionDepth)
-				if borrowDepth > state.declDepth {
-					a.addMemDiag(
-						path,
-						e.Token,
-						"JOSS-MEM-003",
-						fmt.Sprintf("El puntero prestado por la `region` no puede guardarse en `$%s`, que vive fuera de ella.", ident.Value),
-						"Mantén el binding dentro de la `region` o mueve una copia con ownership propio.",
-					)
-				}
+			state := vars[ident.Value]
+			declDepth := 0
+			if state != nil {
+				declDepth = state.declDepth
+			}
+			if borrowDepth > declDepth {
+				a.addMemDiag(
+					path,
+					e.Token,
+					"JOSS-MEM-003",
+					fmt.Sprintf("El puntero prestado por la `region` no puede guardarse en `$%s`, que vive fuera de ella.", ident.Value),
+					"Mantén el binding dentro de la `region` o mueve una copia con ownership propio.",
+				)
+			}
+			if state != nil {
 				state.borrowDepth = borrowDepth
 				state.moved = false
 				state.movedLine = 0
 			}
 		} else {
 			a.checkMemExpr(path, e.Left, vars, unsafeDepth, regionDepth)
+			switch e.Left.(type) {
+			case *parser.IndexExpression, *parser.MemberExpression:
+				if borrowDepth > 0 {
+					a.addMemDiag(path, e.Token, "JOSS-MEM-003",
+						"Un contenedor o campo puede sobrevivir al puntero prestado de la región.",
+						"Guarda una copia del valor o usa el puntero solo en un binding local.")
+				}
+			}
 		}
+	case *parser.BlockExpression:
+		if e.Block != nil {
+			a.checkMemStmt(path, e.Block, vars, unsafeDepth, regionDepth)
+		}
+	case *parser.TernaryExpression:
+		a.checkMemExpr(path, e.Condition, vars, unsafeDepth, regionDepth)
+		whenTrue, whenFalse := forkMemScope(vars), forkMemScope(vars)
+		a.checkMemExpr(path, e.True, whenTrue, unsafeDepth, regionDepth)
+		a.checkMemExpr(path, e.False, whenFalse, unsafeDepth, regionDepth)
+		trueReturns := e.True != nil && expressionTerminatesCallable(e.True)
+		falseReturns := e.False != nil && expressionTerminatesCallable(e.False)
+		for name, state := range vars {
+			left, right := whenTrue[name], whenFalse[name]
+			switch {
+			case trueReturns:
+				*state = *right
+			case falseReturns:
+				*state = *left
+			default:
+				*state = *left
+				if right.moved && !left.moved {
+					state.moved, state.movedLine = true, right.movedLine
+				}
+				state.borrowDepth = max(left.borrowDepth, right.borrowDepth)
+			}
+		}
+	case *parser.ArrayLiteral:
+		for _, value := range e.Elements {
+			a.checkMemExpr(path, value, vars, unsafeDepth, regionDepth)
+		}
+	case *parser.MapLiteral:
+		for key, value := range e.Pairs {
+			a.checkMemExpr(path, key, vars, unsafeDepth, regionDepth)
+			a.checkMemExpr(path, value, vars, unsafeDepth, regionDepth)
+		}
+	case *parser.SpreadExpression:
+		a.checkMemExpr(path, e.Expression, vars, unsafeDepth, regionDepth)
+	case *parser.IndexExpression:
+		a.checkMemExpr(path, e.Left, vars, unsafeDepth, regionDepth)
+		a.checkMemExpr(path, e.Index, vars, unsafeDepth, regionDepth)
+	case *parser.MemberExpression:
+		a.checkMemExpr(path, e.Left, vars, unsafeDepth, regionDepth)
 	case *parser.InfixExpression:
 		a.checkMemExpr(path, e.Left, vars, unsafeDepth, regionDepth)
 		a.checkMemExpr(path, e.Right, vars, unsafeDepth, regionDepth)
 	case *parser.PrefixExpression:
 		a.checkMemExpr(path, e.Right, vars, unsafeDepth, regionDepth)
 	case *parser.CallExpression:
-		if memExpr, ok := e.Function.(*parser.MemberExpression); ok && memExpr.Token.Literal == "::" {
-			if leftIdent, okLeft := memExpr.Left.(*parser.Identifier); okLeft && leftIdent.Value == "JossOS" && memExpr.Property != nil {
-				switch memExpr.Property.Value {
-				case "allocRaw", "freeRaw", "reallocRaw", "zeroRaw", "copyRaw":
-					isStdInternal := strings.HasPrefix(path, "<std/") && strings.HasSuffix(path, ">")
-					if !isStdInternal {
-						a.addMemDiag(
-							path,
-							e.Token,
-							"JOSS-MEM-006",
-							"Las operaciones de memoria cruda de JossOS están reservadas para la biblioteca estándar.",
-							"Usa asignaciones administradas por JossGC o un bloque seguro JossArena::withScope(...).",
-						)
-					}
-				}
-			}
-		}
 		a.checkMemExpr(path, e.Function, vars, unsafeDepth, regionDepth)
 		for _, arg := range e.Arguments {
 			a.checkMemExpr(path, arg, vars, unsafeDepth, regionDepth)
 		}
 	}
+}
+
+func (a *Analyzer) checkRawMemoryReference(expression parser.Expression) {
+	if strings.HasPrefix(a.file, "<std/") && strings.HasSuffix(a.file, ">") {
+		return
+	}
+	switch node := expression.(type) {
+	case *parser.Identifier:
+		switch node.Value {
+		case "__joss_mem_read_word", "__joss_mem_write_word",
+			"__joss_raw_allocate", "__joss_raw_resize", "__joss_raw_reallocate", "__joss_raw_release",
+			"__joss_arena_new_chunk", "__joss_arena_create", "__joss_arena_alloc",
+			"__joss_arena_bytes_used", "__joss_arena_reset", "__joss_arena_destroy",
+			"__joss_owned_scope_create", "__joss_owned_scope_destroy",
+			"__joss_gc_free_object", "__joss_gc_sweep", "__joss_gc_mark_candidate", "__joss_gc_mark_native",
+			"__joss_gc_scan_range", "__joss_gc_scan_roots", "__joss_gc_trace_children",
+			"__joss_gc_trace", "__joss_gc_allocate":
+		default:
+			return
+		}
+	case *parser.MemberExpression:
+		owner, ok := node.Left.(*parser.Identifier)
+		if !ok || owner.Value != "JossOS" || node.Token.Literal != "::" || node.Property == nil {
+			return
+		}
+		switch node.Property.Value {
+		case "allocRaw", "freeRaw", "reallocRaw", "zeroRaw", "copyRaw", "freadRaw", "fwriteRaw":
+		default:
+			return
+		}
+	case *parser.NewExpression:
+		if node.Class == nil || (node.Class.Value != "JossRawArena" && node.Class.Value != "JossRawVec") {
+			return
+		}
+	default:
+		return
+	}
+	a.addMemDiag(a.file, tokenOfExpression(expression), "JOSS-MEM-006",
+		"Las operaciones de memoria cruda están reservadas para la biblioteca estándar.",
+		"Usa referencias seguras o un ámbito JossArena::withScope(...).")
 }

@@ -293,22 +293,15 @@ func (b *ARM64Builder) emitNativeServer() {
 
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arm_acc_fail")
+	b.emitMovReg(regX20, regX0) // keep listener rooted while waiting
 	b.emitLdr(regX19, regX0, 8) // x19 = listenSock
 	b.emitCmp(regX19, regXZR)
 	b.emitBranchCond(condEQ, ".arm_acc_fail")
 
-	// accept(listenSock, 0, 0)
 	b.emitMovReg(regX0, regX19)
-	b.emitLoadImm64(regX1, 0)
-	b.emitLoadImm64(regX2, 0)
-	b.emitLoadImm64(regX3, 0)
-	emitSyscallNum(sysAccept)
-	if b.target.OS == "darwin" {
-		b.emitBranchCond(condCS, ".arm_acc_fail")
-	} else {
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condLT, ".arm_acc_fail")
-	}
+	b.emitCall("__joss_socket_wait_accept")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condLT, ".arm_acc_fail")
 	b.emitMovReg(regX19, regX0) // clientFd
 	if b.target.OS == "darwin" {
 		// A peer that closes before the response must fail the write, not
@@ -346,6 +339,21 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.emitLdr(regX20, regX29, 24)
 	b.emitEpilog(64)
 
+	b.emitNativeWaitSafepoint("__joss_socket_wait_accept", "__joss_socket_accept_platform")
+	b.emitLoadImm64(regX1, 0)
+	b.emitLoadImm64(regX2, 0)
+	b.emitLoadImm64(regX3, 0)
+	emitSyscallNum(sysAccept)
+	if b.target.OS == "darwin" {
+		b.emitBranchCond(condCS, ".arm_platform_accept_failed")
+		b.emitRet(regX30)
+		b.defineLabel(".arm_platform_accept_failed")
+		b.emitLoadImm64(regX0, ^uint64(0))
+	}
+	b.emitRet(regX30)
+
+	b.emitSocketReceiveBuffer()
+	b.emitSocketReceiveWait()
 	// 4. fn_Socket_receive(clientObj, maxBytes) -> x0 = string
 	b.defineLabel("fn_Socket_receive")
 	b.defineLabel("Socket_receive")
@@ -367,34 +375,22 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.emitBranchCond(condGT, ".arm_recv_have_max")
 	b.emitLoadImm64(regX1, 4096)
 	b.defineLabel(".arm_recv_have_max")
+	b.emitLoadImm64(regX2, nativeSocketMaxReceive)
+	b.emitCmp(regX1, regX2)
+	b.emitBranchCond(condHI, ".arm_recv_empty")
 	b.emitMovReg(regX20, regX1) // maxBytes
 
 	// Allocate buffer (maxBytes + 1)
 	b.emitAddImm(regX0, regX20, 1)
-	b.emitCall("__joss_os_alloc")
+	b.emitCall("__joss_socket_alloc_receive_buffer")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_recv_empty")
 	b.emitMovReg(regX21, regX0) // bufPtr
 
-	// If [x19 + 24] (tlsSsl) != 0, call SSL_read(ssl, bufPtr, maxBytes)
-	b.emitLdr(regX0, regX19, 24)
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_recv_plain")
+	b.emitMovReg(regX0, regX19)
 	b.emitMovReg(regX1, regX21)
 	b.emitMovReg(regX2, regX20)
-	b.emitLdr(regX16, regX19, 32)
-	b.emitInst(0xD63F0200) // blr x16
-	b.emitInst(0x93407C00) // sxtw x0, w0
-	b.emitBranch(".arm_recv_checked")
-
-	b.defineLabel(".arm_recv_plain")
-	// sysRead = 63 (clientFd, bufPtr, maxBytes)
-	b.emitLdr(regX0, regX19, 8)
-	b.emitMovReg(regX1, regX21)
-	b.emitMovReg(regX2, regX20)
-	emitSyscallNum(sysRead)
-	if b.target.OS == "darwin" {
-		b.emitBranchCond(condCS, ".arm_recv_zero")
-	}
-	b.defineLabel(".arm_recv_checked")
+	b.emitCall("__joss_socket_receive_into")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condLE, ".arm_recv_zero")
 	b.emitMovReg(regX20, regX0) // received length
@@ -435,6 +431,16 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.emitLdr(regX20, regX29, 24)
 	b.emitLdr(regX21, regX29, 32)
 	b.emitEpilog(64)
+
+	b.emitNativeWaitSafepointArgs("__joss_socket_wait_read", "__joss_socket_read_platform", 3)
+	emitSyscallNum(sysRead)
+	if b.target.OS == "darwin" {
+		b.emitBranchCond(condCS, ".arm_platform_read_failed")
+		b.emitRet(regX30)
+		b.defineLabel(".arm_platform_read_failed")
+		b.emitLoadImm64(regX0, ^uint64(0))
+	}
+	b.emitRet(regX30)
 
 	// 5. fn_Socket_send(clientObj, strPtr) -> x0 = bytesSent
 	b.defineLabel("fn_Socket_send")
@@ -594,30 +600,19 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.emitBranchCond(condGT, ".arm_rb_have_max")
 	b.emitLoadImm64(regX1, 4096)
 	b.defineLabel(".arm_rb_have_max")
-	b.emitMovReg(regX20, regX1) // maxBytes
+	b.emitLoadImm64(regX2, nativeSocketMaxReceive)
+	b.emitCmp(regX1, regX2)
+	b.emitBranchCond(condHI, ".arm_rb_empty")
+	b.emitMovReg(regX20, regX1)
 	b.emitMovReg(regX0, regX20)
-	b.emitCall("__joss_os_alloc")
-	b.emitMovReg(regX21, regX0) // bufPtr
-
-	b.emitLdr(regX0, regX19, 24) // tlsSsl
+	b.emitCall("__joss_socket_alloc_receive_buffer")
 	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_rb_plain")
+	b.emitBranchCond(condEQ, ".arm_rb_empty")
+	b.emitMovReg(regX21, regX0)
+	b.emitMovReg(regX0, regX19)
 	b.emitMovReg(regX1, regX21)
 	b.emitMovReg(regX2, regX20)
-	b.emitLdr(regX16, regX19, 32) // SSL_read
-	b.emitInst(0xD63F0200)
-	b.emitInst(0x93407C00) // sxtw x0, w0
-	b.emitBranch(".arm_rb_checked")
-
-	b.defineLabel(".arm_rb_plain")
-	b.emitLdr(regX0, regX19, 8)
-	b.emitMovReg(regX1, regX21)
-	b.emitMovReg(regX2, regX20)
-	emitSyscallNum(sysRead)
-	if b.target.OS == "darwin" {
-		b.emitBranchCond(condCS, ".arm_rb_empty")
-	}
-	b.defineLabel(".arm_rb_checked")
+	b.emitCall("__joss_socket_receive_into")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condLE, ".arm_rb_empty")
 	b.emitMovReg(regX22, regX0) // bytesRead
@@ -947,11 +942,10 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitStr(regX20, regX29, 24)
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arm_win_acc_fail")
+	b.emitMovReg(regX20, regX0) // keep listener rooted while waiting
 	b.emitLdr(regX19, regX0, 8)
 	b.emitMovReg(regX0, regX19)
-	b.emitLoadImm64(regX1, 0)
-	b.emitLoadImm64(regX2, 0)
-	b.emitDynamicImportCall("ws2_32.dll", "accept")
+	b.emitCall("__joss_socket_wait_accept")
 	b.emitLoadImm64(regX1, ^uint64(0))
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condEQ, ".arm_win_acc_fail")
@@ -971,6 +965,15 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitLdr(regX20, regX29, 24)
 	b.emitEpilog(64)
 
+	b.emitNativeWaitSafepoint("__joss_socket_wait_accept", "__joss_socket_accept_platform")
+	b.emitProlog(16)
+	b.emitLoadImm64(regX1, 0)
+	b.emitLoadImm64(regX2, 0)
+	b.emitDynamicImportCall("ws2_32.dll", "accept")
+	b.emitEpilog(16)
+
+	b.emitSocketReceiveBuffer()
+	b.emitSocketReceiveWait()
 	// Socket::receive(client, maxBytes)
 	b.defineLabel("fn_Socket_receive")
 	b.defineLabel("Socket_receive")
@@ -987,34 +990,21 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitBranchCond(condGT, ".arm_win_recv_have_max")
 	b.emitLoadImm64(regX1, 4096)
 	b.defineLabel(".arm_win_recv_have_max")
+	b.emitLoadImm64(regX2, nativeSocketMaxReceive)
+	b.emitCmp(regX1, regX2)
+	b.emitBranchCond(condHI, ".arm_win_recv_empty")
 	b.emitMovReg(regX20, regX1)
 	b.emitAddImm(regX0, regX20, 1)
-	b.emitCall("__joss_os_alloc")
-	b.emitMovReg(regX21, regX0)
-	b.emitLdr(regX0, regX19, 24) // tlsSsl
+	b.emitCall("__joss_socket_alloc_receive_buffer")
 	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_win_recv_plain")
+	b.emitBranchCond(condEQ, ".arm_win_recv_empty")
+	b.emitMovReg(regX21, regX0)
+	b.emitMovReg(regX0, regX19)
 	b.emitMovReg(regX1, regX21)
 	b.emitMovReg(regX2, regX20)
-	b.emitLdr(regX16, regX19, 32) // SSL_read
-	b.emitInst(0xD63F0200)
-	b.emitInst(0x93407C00) // sxtw x0, w0
+	b.emitCall("__joss_socket_receive_into")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condLE, ".arm_win_recv_zero")
-	b.emitBranch(".arm_win_recv_ok")
-	b.defineLabel(".arm_win_recv_plain")
-	b.emitLdr(regX0, regX19, 8)
-	b.emitMovReg(regX1, regX21)
-	b.emitMovReg(regX2, regX20)
-	b.emitLoadImm64(regX3, 0)
-	b.emitDynamicImportCall("ws2_32.dll", "recv")
-	b.emitInst(0x2A0003E0)
-	b.emitLoadImm64(regX1, 0xFFFFFFFF)
-	b.emitCmp(regX0, regX1)
-	b.emitBranchCond(condEQ, ".arm_win_recv_zero")
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_win_recv_zero")
-	b.defineLabel(".arm_win_recv_ok")
 	b.emitMovReg(regX20, regX0) // received length
 	b.emitAdd(regX2, regX21, regX0)
 	b.emitStrb(regXZR, regX2, 0)
@@ -1050,6 +1040,13 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitLdr(regX20, regX29, 24)
 	b.emitLdr(regX21, regX29, 32)
 	b.emitEpilog(64)
+
+	b.emitNativeWaitSafepointArgs("__joss_socket_wait_read", "__joss_socket_read_platform", 3)
+	b.emitProlog(16)
+	b.emitLoadImm64(regX3, 0)
+	b.emitDynamicImportCall("ws2_32.dll", "recv")
+	b.emitInst(0x93407C00) // sign-extend recv's int result
+	b.emitEpilog(16)
 
 	// Socket::send(client, string)
 	b.defineLabel("fn_Socket_send")
@@ -1190,30 +1187,19 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitBranchCond(condGT, ".arm_win_rb_have_max")
 	b.emitLoadImm64(regX1, 4096)
 	b.defineLabel(".arm_win_rb_have_max")
+	b.emitLoadImm64(regX2, nativeSocketMaxReceive)
+	b.emitCmp(regX1, regX2)
+	b.emitBranchCond(condHI, ".arm_win_rb_empty")
 	b.emitMovReg(regX20, regX1)
 	b.emitMovReg(regX0, regX20)
-	b.emitCall("__joss_os_alloc")
-	b.emitMovReg(regX21, regX0)
-
-	b.emitLdr(regX0, regX19, 24)
+	b.emitCall("__joss_socket_alloc_receive_buffer")
 	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_win_rb_plain")
+	b.emitBranchCond(condEQ, ".arm_win_rb_empty")
+	b.emitMovReg(regX21, regX0)
+	b.emitMovReg(regX0, regX19)
 	b.emitMovReg(regX1, regX21)
 	b.emitMovReg(regX2, regX20)
-	b.emitLdr(regX16, regX19, 32)
-	b.emitInst(0xD63F0200)
-	b.emitInst(0x93407C00)
-	b.emitBranch(".arm_win_rb_checked")
-
-	b.defineLabel(".arm_win_rb_plain")
-	b.emitLdr(regX0, regX19, 8)
-	b.emitMovReg(regX1, regX21)
-	b.emitMovReg(regX2, regX20)
-	b.emitLoadImm64(regX3, 0)
-	b.emitDynamicImportCall("ws2_32.dll", "recv")
-	b.emitInst(0x93407C00) // sxtw x0, w0
-
-	b.defineLabel(".arm_win_rb_checked")
+	b.emitCall("__joss_socket_receive_into")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condLE, ".arm_win_rb_empty")
 	b.emitMovReg(regX22, regX0)

@@ -373,7 +373,7 @@ private func parsePrimary() : int {
         $this->lastOperand = "0"
         return 0
     }
-    ($token->lexeme == "null" || $token->lexeme == "nil") ? {
+    ($token->lexeme == "null") ? {
         $this->expressionCursor = $this->expressionCursor + 1
         string $nullOp = "%t" . strval($this->nextOperation)
         $this->operations = array_push($this->operations, new CompilerExpressionOp("const_null", $nullOp, "", ""))

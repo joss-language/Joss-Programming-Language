@@ -44,7 +44,6 @@ A diferencia de los mensajes de error genéricos de herramientas antiguas, cada 
 | `JOSS-DECL-006` | Declaraciones / Migración | Intento de instanciar una clase `abstract` con `new` (`error`), o uso de la palabra histórica `let` (`warning` en modo migración). | `new AnimalAbstracto()`<br>`let $valor = 1` | Instancia una subclase concreta; para variables usa `var`, tipo explícito o `mixed`. |
 | `JOSS-DECL-007` | Migración | Una asignación creó una variable implícitamente sin declaración previa. | `$valor = 1` | Declara antes con `var`, tipo explícito, `mixed` o `const`. |
 | `JOSS-DECL-008` | Migración | Se usó la forma histórica `Init constructor(...)`. | `Init constructor() {}` | Migra a `public func constructor()` o `Init()`. |
-| `JOSS-DECL-010` | Migración | Se usó `nil`, alias histórico de `null`. | `var $valor = nil` | Usa `null`; `joss fix` aplica el cambio sin tocar strings ni comentarios. |
 | `JOSS-SEM-001` | Semántica | Método de interfaz implementado con visibilidad no pública. | `private func calcularArea(): int` | Todos los métodos que implementan una interfaz deben ser `public`. |
 | `JOSS-CONST-001` | Constantes | Intento de modificar un campo inmutable de un `record` o propiedad `const`. | `$coordenada->x = 5` | Los campos de un `record` y propiedades `const` son de solo lectura tras la inicialización. |
 
@@ -68,6 +67,8 @@ A diferencia de los mensajes de error genéricos de herramientas antiguas, cada 
 | `JOSS-TYPE-012` | Warning | Una colección mutable sin parámetros se usa como colección tipada. El alias original podría insertar valores incompatibles. | `array $origen = [1]`<br>`array<int> $numeros = $origen` | Mantener el tipo desde la declaración o validar y copiar en el límite: `array<int> $origen = [1]`. |
 | `JOSS-TYPE-014` | Migración | Una callable con nombre omitió su contrato de retorno. | `public func guardar() {}` | Declara `: Tipo` o `: void` cuando no retorna un valor. |
 | `JOSS-ARITH-003` | Aritmética | Una operación exige una conversión numérica implícita que puede perder precisión. | `9007199254740993 / 1`<br>`1 + 0.5`<br>`0.1 + 1.00m` | Usar operandos del mismo tipo y convertir explícitamente; para dinero, conservar toda la operación en `decimal`. |
+| `JOSS-DECIMAL-001` | Aritmética | Entrada inválida para `decimal`. | `decimal("1e")` | Proporciona un número decimal válido o un `float` finito. |
+| `JOSS-DECIMAL-002` | Aritmética | El exponente o la escala exceden su rango representable. | `decimal("1e2147483648")` | Reduce el exponente o la escala. |
 | `JOSS-CALL-001` | Llamadas | Cantidad incorrecta de argumentos respecto a los parámetros de la firma conocida. | `public func f(int $a, int $b) {}`<br>`f(1)` | Proporcionar todos los argumentos obligatorios requeridos por la función. |
 | `JOSS-MEMBER-001` | Miembros | Se intenta invocar un método que no existe en la clase receptora resuelta. | `$usuario->metodoInexistente()` | Comprobar el nombre del método en la definición de la clase o en el catálogo nativo. |
 | `JOSS-MEM-001` | Memoria | Se usa una variable `own<T>` después de transferirla con `move`. | `var $b = move $a; print($a)` | Usar el propietario original solamente antes de `move`. |
@@ -75,6 +76,7 @@ A diferencia de los mensajes de error genéricos de herramientas antiguas, cada 
 | `JOSS-MEM-003` | Memoria | Un puntero prestado intenta sobrevivir a la `region` que posee su almacenamiento. También se detectan retornos indirectos y asignaciones a bindings exteriores. | `region $r { explicit *int $p = &$x; return $p; }` | Mantener el puntero dentro de la región o devolver una copia con ownership propio. |
 | `JOSS-MEM-004` | Memoria | Una operación de puntero crudo se usa fuera de `unsafe`. | `int $x = 1; explicit *int $p = &$x` | Encapsular creación, conversión y desreferencia del puntero en `unsafe { ... }`. |
 | `JOSS-MEM-005` | Memoria | Un tipo de ancho fijo se declara sin el modificador `explicit`. | `u8 $byte = 65` | Escribir `explicit u8 $byte = 65`. |
+| `JOSS-MEM-006` | Memoria | El código de aplicación intenta usar o guardar como callable una operación interna de memoria cruda. | `var $allocate = JossOS::allocRaw` | Usar `ref` o `JossArena::withScope` con handles comprobados. |
 | `JOSS-ACCESS-001` | Visibilidad | Se intenta usar una clase o función declarada como `private` desde otro archivo. | Llamar a una función privada de otro archivo. | Declarar la función o clase como `public` si debe ser compartida en el proyecto. |
 | `JOSS-ACCESS-002` | Visibilidad | Intento de acceder a una propiedad o método `private` o `protected` fuera de su ámbito autorizado. | `$cuenta->saldo` (siendo privado) | Acceder a través de métodos públicos autorizados (getters/setters). |
 

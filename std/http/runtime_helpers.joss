@@ -15,22 +15,121 @@ public static int $lock = 0
 public class JossSessionRuntimeState {
     public static map $memorySessions = {
 }
+private static map $snapshots = {
+}
+private static map<string, int> $lastUse = {
+}
+private static int $touch = 0
 public static map $flash = {
 }
 public static string $lastError = ""
 public static string $activeCsrf = ""
 public static int $lock = 0
+
+private static func sessionLock(): int {
+    (JossSessionRuntimeState::$lock == 0) ? {
+        JossSessionRuntimeState::$lock = fn_Mutex_new()
+    }
+    return JossSessionRuntimeState::$lock
 }
 
-public func __joss_flash_put(string $key, string $val): void {
+private static func dropSnapshot(string $id) : void {
+    map $snapshot = JossSessionRuntimeState::$snapshots [$id]
+    int $scope = intval($snapshot ["owner"])
+    map_delete(JossSessionRuntimeState::$lastUse, $id)
+    map_delete(JossSessionRuntimeState::$snapshots, $id)
+    joss_owned_scope_destroy($scope)
+}
+
+private static func touchSnapshot(string $ownedId): void {
+    JossSessionRuntimeState::$touch = JossSessionRuntimeState::$touch + 1
+    JossSessionRuntimeState::$lastUse [$ownedId] = JossSessionRuntimeState::$touch
+}
+
+public static func loadMemory(string $id): map {
+    int $lock = JossSessionRuntimeState::sessionLock()
+    fn_Mutex_lock($lock)
+    string $serialized = ""
+    (isset(JossSessionRuntimeState::$snapshots [$id])) ? {
+        map $snapshot = JossSessionRuntimeState::$snapshots [$id]
+        bool $previous = joss_req_arena_pause()
+        (intval($snapshot ["expires"]) <= time()) ? {
+            JossSessionRuntimeState::dropSnapshot($id)
+        } : {
+            JossSessionRuntimeState::touchSnapshot(strval($snapshot ["id"]))
+        }
+        joss_req_arena_resume($previous)
+        (isset(JossSessionRuntimeState::$snapshots [$id])) ? {
+            string $ownedJson = strval($snapshot ["json"])
+            $serialized = substr($ownedJson, 0, strlen($ownedJson))
+        }
+    }
+    fn_Mutex_unlock($lock)
+    (strlen($serialized) == 0) ? {
+        return {
+    }
+}
+mixed $value = json_decode($serialized)
+return is_map($value) ? $value : {
+}
+}
+
+public static func saveMemory(string $id, string $serialized) : bool {
+    int $ttl = intval(env("SESSION_TTL_SECONDS", "2592000"))
+    int $maxEntries = intval(env("SESSION_MAX_ENTRIES", "2048"))
+    $ttl = ($ttl > 0) ? $ttl : 2592000
+    $maxEntries = ($maxEntries > 0) ? $maxEntries : 2048
+    int $expires = time() + $ttl
+
+    int $lock = JossSessionRuntimeState::sessionLock()
+    fn_Mutex_lock($lock)
+    int $scope = joss_owned_scope_begin()
+    ($scope == 0) ? {
+        fn_Mutex_unlock($lock)
+        JossSessionRuntimeState::$lastError = "unable to reserve memory for session snapshot"
+        return false
+    }
+    string $ownedId = substr($id, 0, strlen($id))
+    string $ownedJson = substr($serialized, 0, strlen($serialized))
+    map $snapshot = {"id" : $ownedId, "json" : $ownedJson, "owner" : $scope, "expires": $expires
+}
+joss_owned_scope_end($scope)
+
+bool $previous = joss_req_arena_pause()
+(isset(JossSessionRuntimeState::$snapshots [$id])) ? {
+    JossSessionRuntimeState::dropSnapshot($id)
+}
+while (count(JossSessionRuntimeState::$snapshots) >= $maxEntries) {
+    string $oldest = ""
+    int $oldestTouch = JossSessionRuntimeState::$touch
+    foreach (JossSessionRuntimeState::$lastUse as $key => $touched) {
+        (strlen($oldest) == 0 || intval($touched) < $oldestTouch) ? {
+            $oldest = strval($key)
+            $oldestTouch = intval($touched)
+        }
+    }
+    (strlen($oldest) == 0) ? {
+        break
+    }
+    JossSessionRuntimeState::dropSnapshot($oldest)
+}
+JossSessionRuntimeState::$snapshots [$ownedId] = $snapshot
+JossSessionRuntimeState::touchSnapshot($ownedId)
+joss_req_arena_resume($previous)
+fn_Mutex_unlock($lock)
+return true
+}
+}
+
+public func __joss_flash_put(string $key, string $val) : void {
     JossSessionRuntimeState::$flash [$key] = $val
 }
 
-public func __joss_flash_get(string $key, string $defaultVal = ""): string {
+public func __joss_flash_get(string $key, string $defaultVal = "") : string {
     return isset(JossSessionRuntimeState::$flash [$key]) ? strval(JossSessionRuntimeState::$flash [$key]) : $defaultVal
 }
 
-public func __joss_http_request_begin(): void {
+public func __joss_http_request_begin() : void {
     JossArena::$activeDepth = JossArena::$activeDepth + 1
     joss_req_arena_begin()
 }
@@ -207,18 +306,22 @@ public func __joss_rate_limit_check(string $ip, int $maxReq, int $windowSec) : i
         JossRateLimiterState::$lock = fn_Mutex_new()
     }
     fn_Mutex_lock(JossRateLimiterState::$lock)
-    map $entry = isset(JossRateLimiterState::$buckets [$ip]) ? JossRateLimiterState::$buckets [$ip] : {"count" : 0, "reset" : $now + $win
-}
-int $resetAt = intval($entry ["reset"])
-int $cnt = intval($entry ["count"])
-($now >= $resetAt) ? {
-    $cnt = 0
-    $resetAt = $now + $win
-}
-$cnt = $cnt + 1
-bool $prevArena = joss_req_arena_pause()
-string $ipOwned = substr($ip, 0, strlen($ip))
-JossRateLimiterState::$buckets [$ipOwned] = {"count" : $cnt, "reset" : $resetAt
+    bool $knownClient = isset(JossRateLimiterState::$buckets [$ip])
+    int $cnt = 1
+    bool $prevArena = joss_req_arena_pause()
+    $knownClient ? {
+        map $entry = JossRateLimiterState::$buckets [$ip]
+        int $resetAt = intval($entry ["reset"])
+        ($now >= $resetAt) ? {
+            $entry ["reset"] = $now + $win
+        } : {
+            $cnt = intval($entry ["count"]) + 1
+        }
+        $entry ["count"] = $cnt
+    } : {
+        string $ipOwned = substr($ip, 0, strlen($ip))
+        JossRateLimiterState::$buckets [$ipOwned] = {"count" : $cnt, "reset" : $now + $win
+    }
 }
 joss_req_arena_resume($prevArena)
 fn_Mutex_unlock(JossRateLimiterState::$lock)
@@ -318,14 +421,7 @@ guard (strlen($id) > 0) : {
 }
 }
 ($drv == "memory") ? {
-    (JossSessionRuntimeState::$lock == 0) ? {
-        JossSessionRuntimeState::$lock = fn_Mutex_new()
-    }
-    fn_Mutex_lock(JossSessionRuntimeState::$lock)
-    map $data = isset(JossSessionRuntimeState::$memorySessions [$id]) ? JossSessionRuntimeState::$memorySessions [$id] : {
-    }
-    fn_Mutex_unlock(JossSessionRuntimeState::$lock)
-    return $data
+    return JossSessionRuntimeState::loadMemory($id)
 }
 ($drv == "redis") ? {
     mixed $fd = __joss_session_redis_connect()
@@ -392,18 +488,7 @@ public func __joss_session_save(string $id, mixed $driverOrData, mixed $maybeDat
     map $data = ($maybeData == null && is_map($driverOrData)) ? $driverOrData : (is_map($maybeData) ? $maybeData : {
     })
     ($drv == "memory") ? {
-        (JossSessionRuntimeState::$lock == 0) ? {
-            JossSessionRuntimeState::$lock = fn_Mutex_new()
-        }
-        fn_Mutex_lock(JossSessionRuntimeState::$lock)
-        bool $prevArena = joss_req_arena_pause()
-        string $idOwned = substr($id, 0, strlen($id))
-        var $decodedOwned = json_decode(json_encode($data))
-        JossSessionRuntimeState::$memorySessions [$idOwned] = is_map($decodedOwned) ? $decodedOwned : {
-        }
-        joss_req_arena_resume($prevArena)
-        fn_Mutex_unlock(JossSessionRuntimeState::$lock)
-        return true
+        return JossSessionRuntimeState::saveMemory($id, json_encode($data))
     }
     ($drv == "redis") ? {
         mixed $fd = __joss_session_redis_connect()
@@ -714,6 +799,7 @@ public func joss_ws_run_loop(Socket $ws) : void {
             __joss_ws_send_frame($ws, 136, $payload)
             break
         }
+        __joss_memory_collect_if_due()
     }
     __joss_host_WebSocket_unsubscribe($channel, $ws)
     joss_ws_obj_close($ws)

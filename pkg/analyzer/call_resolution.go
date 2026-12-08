@@ -9,6 +9,7 @@ import (
 )
 
 func (a *Analyzer) inferCall(call *parser.CallExpression, current *scope) typesystem.Type {
+	a.checkRawMemoryReference(call.Function)
 	if identifier, ok := call.Function.(*parser.Identifier); ok {
 		name := identifier.Value
 		if builtin, exists := a.environment.Builtins[name]; exists {

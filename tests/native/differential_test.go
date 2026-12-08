@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/jossecurity/joss/pkg/mobile"
 	"github.com/jossecurity/joss/pkg/parser"
 	"github.com/jossecurity/joss/std"
+	"github.com/shopspring/decimal"
 )
 
 // runInterpreter ejecuta código Joss mediante el intérprete oficial (joss run).
@@ -1299,6 +1301,49 @@ func TestDifferential_Interfaces(t *testing.T) {
 	assertDifferential(t, "interfaces_parity", source)
 }
 
+func TestDifferential_RegionPreservesRequestArena(t *testing.T) {
+	source := `
+private func requestedCapacity(): int {
+	print("capacity")
+	return 4096
+}
+private func visitRegions(bool $stop): void {
+	region $outer(requestedCapacity()) {
+		region $inner(4096) {
+			string $scratch = str_repeat("b", 8192)
+			($scratch == "") ? { throw "empty scratch" }
+			($stop) ? { return }
+		}
+		print(Memory::arenaUsed() > 0)
+	}
+}
+joss_req_arena_begin()
+string $requestState = str_repeat("a", 8192)
+print($requestState != "" && Memory::arenaUsed() > 0)
+visitRegions(false)
+visitRegions(true)
+print(Memory::arenaUsed() > 0)
+joss_req_arena_reset()
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "request_regions.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, buildOutput, err := wbBuildWithCLI(t, workDir, file, "request_regions", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, buildOutput)
+	}
+	for _, cmd := range []*exec.Cmd{exec.Command(joss, "run", file), exec.Command(binary)} {
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		if got := strings.Join(strings.Fields(string(out)), " "); err != nil || got != "true capacity true capacity true" {
+			t.Fatalf("%v: output %q, error %v", cmd.Args, got, err)
+		}
+	}
+}
+
 func TestDifferential_Exceptions_TryCatch(t *testing.T) {
 	source := `
 		public func fail(): string {
@@ -1706,12 +1751,12 @@ func TestSelfHostFormatterLinterFixer(t *testing.T) {
 		map $fixed = JossFixer::fix($sample)
 		print($fixed["changes"])
 		string $fixedSrc = strval($fixed["source"])
-		print(str_contains($fixedSrc, "    var $x = null"))
+		print(str_contains($fixedSrc, "    var $x = nil"))
 		print(str_contains($fixedSrc, "\"let nil\""))
 		Stage2CLI $cli = new Stage2CLI()
 		print(str_contains($cli->dispatch("format", $sample), "    let $x = nil"))
 		print(str_contains($cli->dispatch("lint", $sample), "JOSS-LINT-001"))
-		print(str_contains($cli->dispatch("fix", $sample), "var $x = null"))
+		print(str_contains($cli->dispatch("fix", $sample), "var $x = nil"))
 	`
 	stdUnits := std.GetStdlibUnits()
 	interpOut, ok, errInfo := runInterpreterWithUnits(t, source, stdUnits)
@@ -1726,5 +1771,243 @@ func TestSelfHostFormatterLinterFixer(t *testing.T) {
 	normNative := strings.ReplaceAll(strings.TrimSpace(nativeOut), "\r\n", "\n")
 	if normInterp != normNative {
 		t.Fatalf("differential mismatch:\ninterp:\n%s\nnative:\n%s", normInterp, normNative)
+	}
+}
+
+func TestDifferential_ExactDecimalArithmetic(t *testing.T) {
+	source := `
+JossDecimalParts $a = JossDecimalArithmetic::parse("0.1")
+JossDecimalParts $b = JossDecimalArithmetic::parse("0.2")
+JossDecimalParts $large = JossDecimalArithmetic::parse("9223372036854775808.01")
+JossDecimalParts $negative = JossDecimalArithmetic::parse("-10.50")
+JossDecimalParts $three = JossDecimalArithmetic::parse("3")
+print(JossDecimalArithmetic::format(JossDecimalArithmetic::add($a, $b, false)))
+print(JossDecimalArithmetic::format(JossDecimalArithmetic::add($large, $a, true)))
+print(JossDecimalArithmetic::format(JossDecimalArithmetic::multiply($large, $b)))
+print(JossDecimalArithmetic::format(JossDecimalArithmetic::divide($a, $three, false)))
+print(JossDecimalArithmetic::format(JossDecimalArithmetic::divide($negative, $three, true)))
+print(JossDecimalArithmetic::format(JossDecimalArithmetic::parse("1.2345e-40")))
+print(JossDecimalArithmetic::compare($negative, $a))
+
+public func roundTrip(decimal $value): decimal { return $value; }
+public class DecimalConfig { public static decimal $rate = 0.125m; }
+decimal $literal = 9223372036854775808.01m;
+decimal $promoted = 3;
+print(roundTrip(0.1m + 0.2m));
+print($literal - 0.1m);
+print($literal * 0.2m);
+print(0.1m / $promoted);
+print(-10.50m % 3);
+print(decimal("1.2345e-40"));
+print(-10.50m <=> 0.1m);
+print(0.1m + 0.2m === 0.3m);
+print(1m === 1);
+mixed $dynamic = $literal;
+print($dynamic);
+print($dynamic === 9223372036854775808.01m);
+print($dynamic === "9223372036854775808.01");
+print(is_decimal($dynamic));
+mixed $zero = 0.0m;
+print(boolval($zero));
+print($zero is decimal);
+print(0 is decimal);
+array<decimal> $typed = [0.1m, 0.2m];
+print($typed[0] + $typed[1]);
+map<string, decimal> $mapped = {"amount": 0.1m};
+print($mapped["amount"] + 0.2m);
+print($dynamic + 0.99m);
+mixed $increment = 0.99m;
+print($dynamic + $increment);
+mixed $integer = 2;
+mixed $decimalTwo = 2m;
+print($integer == $decimalTwo);
+print($integer === $decimalTwo);
+print($integer + $integer);
+print(match ($dynamic) { "9223372036854775808.01" => "text", 9223372036854775808.01m => "decimal", default => "missing" });
+print(sum([0.10m, 0.20m, 1, 2.70m]));
+print(sum($typed));
+print(sum([1, 2, 3]));
+print(sum([0.25, 0.75]) === 1.0);
+print(intval(-9223372036854775808.9m) === -9223372036854775807 - 1);
+mixed $fraction = -41.99m;
+print(intval($fraction) === -41);
+try {
+    print(intval($dynamic));
+} catch ($error) {
+    print(str_contains(strval($error), "JOSS-ARITH-001"));
+}
+float $binary = 0.10000000000000002;
+mixed $mixedFloat = -1.0000000000000002;
+print(decimal($binary));
+print(decimal($mixedFloat));
+print(decimal(true));
+print(decimal(null));
+print(DecimalConfig::$rate);
+print(floatval(0.1m) === 0.1);
+mixed $quarter = 0.25m;
+print(floatval($quarter) === 0.25);
+print(floatval(decimal("1.00000000000000011102230246251565404236316680908203125")) === 1.0);
+print(decimal(floatval(decimal("1e200"))) === decimal("1e200"));
+try {
+    print(floatval(decimal("1e400")));
+} catch ($error) {
+    print(str_contains(strval($error), "JOSS-ARITH-001"));
+}
+try {
+    print(decimal("1e"));
+} catch ($error) {
+    print(str_contains(strval($error), "JOSS-DECIMAL-001"));
+}
+print(json_encode({"a": [$dynamic, $typed], "z": $zero}));
+`
+	a := decimal.RequireFromString("0.1")
+	b := decimal.RequireFromString("0.2")
+	large := decimal.RequireFromString("9223372036854775808.01")
+	negative := decimal.RequireFromString("-10.50")
+	three := decimal.NewFromInt(3)
+	want := strings.Join([]string{
+		a.Add(b).String(),
+		large.Sub(a).String(),
+		large.Mul(b).String(),
+		a.Div(three).String(),
+		negative.Mod(three).String(),
+		decimal.RequireFromString("1.2345e-40").String(),
+		"-1",
+	}, "\n")
+	want += "\n" + want + "\ntrue\nfalse"
+	want += "\n" + large.String() + "\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\n0.3\n0.3\n9223372036854775809\n9223372036854775809\ntrue\nfalse\n4\ndecimal\n4\n0.3\n6\ntrue\ntrue\ntrue\ntrue"
+	want += "\n" + decimal.NewFromFloat(0.10000000000000002).String()
+	want += "\n" + decimal.NewFromFloat(-1.0000000000000002).String() + "\n1\n0\n0.125\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue"
+	want += "\n" + `{"a":["9223372036854775808.01",["0.1","0.2"]],"z":"0"}`
+	for _, number := range []float64{math.SmallestNonzeroFloat64, math.SmallestNonzeroFloat64 * 2, 2.2250738585072014e-308, math.MaxFloat64, 1.234567890123456e35} {
+		source += fmt.Sprintf("\nprint(JossDecimalArithmetic::format(JossDecimalArithmetic::fromFloatBits(%d)));", math.Float64bits(number))
+		want += "\n" + decimal.NewFromFloat(number).String()
+	}
+
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "decimal_arithmetic_core.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	binary, buildOutput, err := wbBuildWithCLI(t, workDir, file, "decimal_arithmetic_core", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, buildOutput)
+	}
+	for _, cmd := range []*exec.Cmd{exec.Command(wbBuildJossCLI(t), "run", file), exec.Command(binary)} {
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		if got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")); err != nil || got != want {
+			t.Fatalf("%v: output %q, error %v, want %q", cmd.Args, got, err, want)
+		}
+	}
+}
+
+func TestDifferential_AwaitPreservesStrictResultTypes(t *testing.T) {
+	source := `
+var $boolTask = async { return true }
+var $falseTask = async { return false }
+var $intTask = async { return 1 }
+var $floatTask = async { return 1.5 }
+var $decimalTask = async { return 0.1m + 0.2m }
+var $nullTask = async { return null }
+mixed $flag = await($boolTask)
+print($flag === true && $flag !== 1)
+print(await($falseTask) === false)
+print(await($intTask) === 1)
+print(await($floatTask) === 1.5)
+print(await($decimalTask) === 0.3m)
+print(await($nullTask) === null)
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "async_types.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, buildOutput, err := wbBuildWithCLI(t, workDir, file, "async_types", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, buildOutput)
+	}
+	for _, cmd := range []*exec.Cmd{exec.Command(joss, "run", file), exec.Command(binary)} {
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		want := "true\ntrue\ntrue\ntrue\ntrue\ntrue"
+		if got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")); err != nil || got != want {
+			t.Fatalf("%v: output %q, error %v, want %q", cmd.Args, got, err, want)
+		}
+	}
+}
+
+func TestDifferential_NullAndStrictTypeIdentity(t *testing.T) {
+	source := `
+public func absent(): int? { return null; }
+public func maybe(bool $present): int? { return $present ? 0 : null; }
+public func identity(int? $value): int? { return $value; }
+public func flag(): bool? { return false; }
+public func fallback(bool? $value): bool { return $value ?? true; }
+public func next(int? $value): int {
+    guard ($value !== null) : { return -1; }
+    return $value + 1;
+}
+public func finish(): void { return; }
+finish();
+mixed $zero = 0;
+mixed $empty = [];
+mixed $flag = false;
+mixed $absent = absent();
+print(0 === []);
+print($zero === $empty);
+print($flag === $zero);
+print($absent === $zero);
+print($absent === null);
+print(identity(maybe(true)) === 0);
+print(identity(maybe(false)) === null);
+print(flag() === false);
+print(flag() === null);
+print((identity(null) ?? 9) === 9);
+print((identity(0) ?? 9) === 0);
+print(fallback(false) === false);
+print(fallback(null) === true);
+print(next(null) === -1);
+print(next(0) === 1);
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "null_identity.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	want := "false\nfalse\nfalse\nfalse\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue"
+	joss := wbBuildJossCLI(t)
+	assertOutput := func(mode string, cmd *exec.Cmd) {
+		t.Helper()
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		if got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")); err != nil || got != want {
+			t.Fatalf("%s: output %q, error %v, want %q", mode, got, err, want)
+		}
+	}
+	assertOutput("JIT", exec.Command(joss, "run", file))
+	binary, buildOutput, err := wbBuildWithCLI(t, workDir, file, "null_identity", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, buildOutput)
+	}
+	assertOutput("AOT", exec.Command(binary))
+
+	for _, source := range []string{"print(nil);", "public func broken(): int { return; }"} {
+		if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, mode := range []string{"run", "build"} {
+			cmd := exec.Command(joss, mode, file)
+			cmd.Dir = workDir
+			out, err := cmd.CombinedOutput()
+			expected := "JOSS-SYM-001"
+			if strings.Contains(source, "return") {
+				expected = "JOSS-TYPE-008"
+			}
+			if err == nil || !strings.Contains(string(out), expected) {
+				t.Fatalf("%s %q: wanted %s and nonzero exit, got %v\n%s", mode, source, expected, err, out)
+			}
+		}
 	}
 }

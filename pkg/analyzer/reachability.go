@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/jossecurity/joss/pkg/parser"
+	"github.com/jossecurity/joss/pkg/typesystem"
 )
 
 // RuntimeCapability flags features required from the Go runtime environment.
@@ -25,6 +26,7 @@ const (
 	CapJSON       RuntimeCapability = "json"
 	CapMarkdown   RuntimeCapability = "markdown"
 	CapFilesystem RuntimeCapability = "filesystem"
+	CapDecimal    RuntimeCapability = "decimal"
 )
 
 // ReachabilityOptions governs symbols and files retention.
@@ -168,6 +170,7 @@ func BuildReachabilityGraph(prepared *PreparedProgram, opts ReachabilityOptions)
 	unitByPath := make(map[string]SourceUnit, len(prepared.Units))
 	ctx := &reachabilityContext{
 		graph:           graph,
+		facts:           prepared.Facts,
 		unitByClass:     make(map[string]string),
 		classDeclMap:    make(map[string]*parser.ClassStatement),
 		unitByFunc:      make(map[string]string),
@@ -282,6 +285,7 @@ func BuildReachabilityGraph(prepared *PreparedProgram, opts ReachabilityOptions)
 	ctx.markFunctionLive("__joss_gc_should_manage")
 	ctx.markFunctionLive("__joss_gc_should_collect")
 	ctx.markFunctionLive("__joss_gc_sweep")
+	ctx.markFunctionLive("__joss_gc_mark_native")
 	ctx.markFunctionLive("__joss_gc_trace")
 	ctx.markFunctionLive("__joss_gc_allocate")
 	ctx.markFunctionLive("__joss_gc_mark_candidate")
@@ -306,6 +310,7 @@ func BuildReachabilityGraph(prepared *PreparedProgram, opts ReachabilityOptions)
 
 type reachabilityContext struct {
 	graph           *ReachabilityGraph
+	facts           *AnalysisFacts
 	unitByClass     map[string]string
 	classDeclMap    map[string]*parser.ClassStatement
 	unitByFunc      map[string]string
@@ -426,8 +431,14 @@ func (ctx *reachabilityContext) scanNode(node parser.Node) {
 	if node == nil {
 		return
 	}
+	if !ctx.graph.HasCapability(CapDecimal) && ctx.facts != nil &&
+		ctx.facts.InferredTypes[node].Kind == typesystem.Decimal {
+		ctx.graph.RuntimeCapabilities[CapDecimal] = true
+	}
 
 	switch n := node.(type) {
+	case *parser.DecimalLiteral:
+		ctx.graph.RuntimeCapabilities[CapDecimal] = true
 	case *parser.ExpressionStatement:
 		ctx.scanNode(n.Expression)
 	case *parser.EchoStatement:
@@ -448,6 +459,11 @@ func (ctx *reachabilityContext) scanNode(node parser.Node) {
 	case *parser.BlockStatement:
 		for _, s := range n.Statements {
 			ctx.scanNode(s)
+		}
+	case *parser.RegionStatement:
+		ctx.scanNode(n.Capacity)
+		if n.Body != nil {
+			ctx.scanNode(n.Body)
 		}
 	case *parser.BlockExpression:
 		if n.Block != nil {

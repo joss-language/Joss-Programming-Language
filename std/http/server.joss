@@ -81,8 +81,6 @@ public class HttpServer {
         __joss_db_is_connected()
 
         __joss_http_serve_concurrent($server, func(Socket $client) : void {
-            __joss_http_request_begin()
-            defer __joss_http_request_end()
             try {
                 HttpServer::handleClient($client)
             }  catch ($requestError) {
@@ -95,15 +93,31 @@ public class HttpServer {
         guard ($client != null) : {
             return
         }
+        string $upgrade = ""
+        __joss_http_request_begin()
+        try {
+            $upgrade = HttpServer::readHttpRequest($client)
+        }  catch ($requestError) {
+            $client->close()
+        }
+        __joss_http_request_end()
+        ($upgrade != "") ? {
+            HttpServer::dispatchWebSocket($client, $upgrade)
+        }
+    }
+
+    private static func readHttpRequest(Socket $client) : string {
         mixed $raw = __joss_http_read_request($client)
         string $rawCheck = strval($raw)
         (strlen($rawCheck) == 0) ? {
             $client->close()
-            return
+            return ""
         }
         string $peerIp = __joss_socket_peer_ip($client)
-        string $response = HttpServer::handle($raw, $client, $peerIp)
-        ($response != "__JOSS_WEBSOCKET_HANDLED__") ? {
+        string $response = HttpServer::prepareResponse($raw, $client, $peerIp)
+        (str_starts_with($response, "__JOSS_WEBSOCKET_HANDLED__")) ? {
+            return HttpServer::webSocketPath($response)
+        } : {
             HttpServer::logResponse($rawCheck, $response)
             var $binPos = strpos($response, "\r\n\r\n__JOSS_BIN_B64__:")
             ($binPos !== false && intval($binPos) >= 0) ? {
@@ -115,9 +129,33 @@ public class HttpServer {
             }
             $client->close()
         }
+        return ""
     }
 
     public static func handle(mixed $raw, mixed $client = null, string $peerIp = "127.0.0.1") : string {
+        string $response = HttpServer::prepareResponse($raw, $client, $peerIp)
+        (str_starts_with($response, "__JOSS_WEBSOCKET_HANDLED__") && $client != null) ? {
+            Socket $socket = $client
+            HttpServer::dispatchWebSocket($socket, HttpServer::webSocketPath($response))
+            return "__JOSS_WEBSOCKET_HANDLED__"
+        }
+        return $response
+    }
+
+    private static func webSocketPath(string $upgrade) : string {
+        bool $previousArena = joss_req_arena_pause()
+        int $prefixLength = strlen("__JOSS_WEBSOCKET_HANDLED__")
+        string $path = substr($upgrade, $prefixLength, strlen($upgrade) - $prefixLength)
+        joss_req_arena_resume($previousArena)
+        return $path
+    }
+
+    private static func dispatchWebSocket(Socket $client, string $path) : void {
+        map $websocketSession = __joss_empty_request_session()
+        __joss_http_dispatch("__websocket__", $path, $client, $websocketSession, "")
+    }
+
+    private static func prepareResponse(mixed $raw, mixed $client, string $peerIp) : string {
         string $rawText = strval($raw)
         string $headText = $rawText
         mixed $reqHdrEnd = strpos($rawText, "\r\n\r\n")
@@ -156,9 +194,7 @@ public class HttpServer {
         }
         Socket $wsSocket = $client
         $wsSocket->send(WebSocketProtocol::handshakeResponse($secKey))
-        map $websocketSession = __joss_empty_request_session()
-        __joss_http_dispatch("__websocket__", $path, $wsSocket, $websocketSession, "")
-        return "__JOSS_WEBSOCKET_HANDLED__"
+        return "__JOSS_WEBSOCKET_HANDLED__" . $path
     }
 
     string $appEnv = strtolower(trim(env("APP_ENV", "")))

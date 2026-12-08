@@ -47,7 +47,9 @@ private static func cloneValue(mixed $value) : mixed {
         map $copy = {
     }
     foreach ($value as $key => $item) {
-        $copy [strval($key)] = JossCache::cloneValue($item)
+        string $textKey = strval($key)
+        string $ownedKey = substr($textKey, 0, strlen($textKey))
+        $copy [$ownedKey] = JossCache::cloneValue($item)
     }
     return $copy
 }
@@ -93,13 +95,18 @@ public static func put(string $key, mixed $value, int $ttlSeconds = 0) : bool {
     int $lock = JossCache::lockHandle()
     fn_Mutex_lock($lock)
     int $scope = joss_owned_scope_begin()
+    ($scope == 0) ? {
+        fn_Mutex_unlock($lock)
+        return false
+    }
+    string $ownedKey = substr($key, 0, strlen($key))
     mixed $snapshot = JossCache::cloneValue($value)
     joss_owned_scope_end($scope)
     bool $previous = joss_req_arena_pause()
     JossCache::removeLocked($key)
-    JossCache::$store [$key] = $snapshot
-    JossCache::$expiry [$key] = ($ttlSeconds > 0) ? time() + $ttlSeconds : 0
-    JossCache::$owners [$key] = $scope
+    JossCache::$store [$ownedKey] = $snapshot
+    JossCache::$expiry [$ownedKey] = ($ttlSeconds > 0) ? time() + $ttlSeconds : 0
+    JossCache::$owners [$ownedKey] = $scope
     joss_req_arena_resume($previous)
     fn_Mutex_unlock($lock)
     return true

@@ -421,6 +421,9 @@ func (r *Runtime) executeStatement(stmt parser.Statement) interface{} {
 		return r.executeForeach(s)
 	case *parser.EchoStatement:
 		val := r.evaluateExpression(s.Value)
+		if val == nil {
+			val = "null"
+		}
 		fmt.Fprintln(r.Output(), val)
 	case *parser.WhileStatement:
 		return r.executeWhile(s)

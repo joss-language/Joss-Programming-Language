@@ -29,7 +29,7 @@ As constantes internas `IF` e `ELSE` não significam que essas construções est
 | Inteiros | Sequência de dígitos; o parser usa base automática: `010` é lido como octal, `08` falha. Evite zeros à esquerda. |
 | Float | Dígitos, ponto e mais dígitos: `0.5`. Não há literal exponencial, hexadecimal nem separador `_` no lexer. |
 | Decimal | Inteiro ou fração com sufixo `m`/`M`: `100m`, `1.25M`. |
-| Ausência | `null` é o literal canônico (`nil` produz o mesmo valor, mas emite o aviso de transição `JOSS-DECL-010`). |
+| Ausência | O único literal de ausência de valor é `null`. |
 | Separação | Nova linha ou `;`. Os espaços e tabs não delimitam blocos. |
 
 O lexer remove o BOM UTF-8 inicial. Fora de strings, omite bytes não ASCII:
@@ -192,22 +192,25 @@ de sistema `own<T>`, `region`, `slice<T>`, `u8`, `u16`, `u32`, `u64`, `i32`,
 `usize` e `*T` devem ser declarados explicitamente. Um endereço cru só pode ser
 criado, convertido, lido ou escrito dentro de `unsafe { ... }`.
 
-<!-- joss-check: requiere memoria nativa y bloque unsafe -->
+<!-- joss-check: requiere memoria nativa -->
 ```joss
 JossArena $arena = new JossArena(4096)
-int $address = $arena->alloc(16)
-unsafe {
-    explicit *int $word = $address
-    (*$word) = 42
-    int $value = *$word
-}
+ArenaHandle $word = $arena->allocChecked(16)
+$arena->writeWord($word, 0, 42)
+int $value = $arena->readWord($word, 0)
 $arena->destroy()
 ```
+
+A arena aceita os handles que emitiu. Um handle perde a validade após ser movido, reiniciar a arena ou destruí-la.
 
 O compilador preserva escritas por ponteiro como efeitos laterais: forwarding
 e eliminação de variáveis mortas só operam sobre ponteiros criados por `alloca`,
 nunca sobre memória externa. Um endereço de uma `region` não pode escapar do
 bloco e um `own<T>` fica inválido depois de `move`.
+
+`region` delimita empréstimos léxicos. As alocações normais permanecem no
+escopo de memória que estava ativo ao entrar no bloco. Use
+`JossArena::withScope` para alocar memória em uma arena com vida própria.
 
 ## Ausências e compatibilidade
 

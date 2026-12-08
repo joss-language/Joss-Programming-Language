@@ -400,6 +400,7 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 	if l.reachGraph != nil && l.reachGraph.HasCapability(analyzer.CapWebSocket) && l.prog.Functions["__joss_http_dispatch"] == nil {
 		roots = append(roots, "joss_ws_run_loop")
 	}
+	roots = append(roots, "__joss_init_static_globals")
 	if l.prog.Functions["__joss_http_dispatch"] != nil {
 		roots = append(roots, "__joss_memory_watchdog_tick")
 	}
@@ -428,6 +429,12 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 		for _, blk := range blocks {
 			for _, inst := range blk.Instructions {
 				switch i := inst.(type) {
+				case *BoxValueInst:
+					if i.Dest.Type().Kind == TypeKindDecimal {
+						for _, fn := range decimalBoxRuntime {
+							enqueue(fn)
+						}
+					}
 				case *CallInst:
 					enqueue(i.Callee)
 					if strings.HasPrefix(i.Callee, "fn_") {
@@ -484,10 +491,15 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 					}
 				case *CallRuntimeInst:
 					enqueue(i.Func)
+					enqueue(nativeCollectorMarker(i.Func))
 					for _, arg := range i.Args {
 						if fp, ok := arg.(*ConstFnPtr); ok {
 							enqueue(fp.FnName)
 						}
+					}
+				case *ExternCallInst:
+					if i.LibraryPath == "" {
+						enqueue(nativeCollectorMarker(i.Symbol))
 					}
 				case *CallHostServiceInst:
 					if i.ClassName == "Plugin" && (i.MethodName == "call" || i.MethodName == "stream" || i.MethodName == "load") {
@@ -1162,7 +1174,7 @@ func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 	closureCallees := make([]string, len(routes))
 	for idx, rt := range routes {
 		if rt.closureFn != nil && !rt.isWS {
-			fnPtrVal, err := l.lowerFunctionLiteral(rt.closureFn)
+			fnPtrVal, err := l.lowerFunctionLiteral(rt.closureFn, TypeUnknown)
 			if err == nil {
 				if cfp, ok := fnPtrVal.(*ConstFnPtr); ok {
 					closureCallees[idx] = cfp.FnName

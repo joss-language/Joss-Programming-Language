@@ -39,7 +39,7 @@ $callback = func(string $value): string { return $value }`))
 
 func TestToolingKeywordsExcludeRemovedSyntax(t *testing.T) {
 	joined := " " + strings.Join(KeywordNames(), " ") + " "
-	for _, removed := range []string{"function", "import", "@import", "use", "Use", "namespace", "Namespace", "Import"} {
+	for _, removed := range []string{"function", "import", "@import", "use", "Use", "namespace", "Namespace", "Import", "nil"} {
 		if strings.Contains(joined, " "+removed+" ") {
 			t.Fatalf("removed keyword %q leaked into tooling catalog", removed)
 		}

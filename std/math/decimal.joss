@@ -1,0 +1,560 @@
+// Shared arithmetic on signed coefficients with a base-10 scale.
+public class JossDecimalParts {
+    public string $digits
+    public int $scale
+    public bool $negative
+
+    Init(string $digits, int $scale, bool $negative) {
+        $this->digits = $digits
+        $this->scale = $scale
+        $this->negative = $negative
+    }
+}
+
+public class JossDecimalArithmetic {
+    // Choose the closest binary64 using an exact quotient and remainder.
+    public static func toFloatBits(JossDecimalParts $value): int {
+        ($value->digits == "0") ? {
+            return 0
+        }
+        int $sign = $value->negative ? - 9223372036854775807 - 1 : 0
+        int $order = strlen($value->digits) - $value->scale
+        ($order < - 323) ? {
+            return $sign
+        }
+        ($order > 309) ? {
+            throw "JOSS-ARITH-001: decimal value exceeds the finite float range"
+        }
+
+        JossDecimalParts $magnitude = new JossDecimalParts($value->digits, $value->scale, false)
+        int $lo = - 1022
+        int $hi = 1023
+        while ($lo < $hi) {
+            int $middle = ($lo + $hi + 1) >> 1
+            (JossDecimalArithmetic::compare($magnitude, JossDecimalArithmetic::binaryFactor($middle)) < 0) ? {
+                $hi = $middle - 1
+            } : {
+                $lo = $middle
+            }
+        }
+
+        int $exponent = $lo
+        JossDecimalParts $unit = JossDecimalArithmetic::binaryFactor($exponent - 52)
+        JossDecimalParts $remainder = JossDecimalArithmetic::divide($magnitude, $unit, true)
+        JossDecimalParts $roundedDown = JossDecimalArithmetic::add($magnitude, $remainder, true)
+        int $mantissa = JossDecimalArithmetic::toInt(JossDecimalArithmetic::divide($roundedDown, $unit, false))
+        int $midpoint = JossDecimalArithmetic::compare(JossDecimalArithmetic::add($remainder, $remainder, false), $unit)
+        ($midpoint > 0 || ($midpoint == 0 && $mantissa % 2 != 0)) ? {
+            $mantissa = $mantissa + 1
+        }
+        ($mantissa < 4503599627370496) ? {
+            return __joss_bit_or($sign, $mantissa)
+        }
+        ($mantissa >= 9007199254740992) ? {
+            $mantissa = $mantissa >> 1
+            $exponent = $exponent + 1
+        }
+        ($exponent > 1023) ? {
+            throw "JOSS-ARITH-001: decimal value exceeds the finite float range"
+        }
+        int $bits = ($exponent + 1023) * 4503599627370496 + $mantissa - 4503599627370496
+        return __joss_bit_or($sign, $bits)
+    }
+
+    // A binary64 value and both rounding boundaries share one power of two.
+    // Search decimal coefficients from one to seventeen significant digits.
+    public static func fromFloatBits(int $bits) : JossDecimalParts {
+        int $absolute = __joss_bit_and($bits, 9223372036854775807)
+        int $fraction = $absolute % 4503599627370496
+        int $biasedExponent = intval(($absolute - $fraction) / 4503599627370496)
+        ($biasedExponent == 2047) ? {
+            throw "JOSS-DECIMAL-001: a non-finite float cannot be converted to decimal"
+        }
+        ($absolute == 0) ? {
+            return new JossDecimalParts("0", 0, false)
+        }
+        int $mantissa = $fraction
+        int $exponent = - 1076
+        ($biasedExponent != 0) ? {
+            $mantissa = $mantissa + 4503599627370496
+            $exponent = $biasedExponent - 1077
+        }
+        int $lowerDistance = ($fraction == 0 && $biasedExponent > 1) ? 1 : 2
+        bool $includeBounds = $mantissa % 2 == 0
+        int $center = 4 * $mantissa
+        JossDecimalParts $factor = JossDecimalArithmetic::binaryFactor($exponent)
+        JossDecimalParts $exact = JossDecimalArithmetic::scaleCoefficient($center, $factor)
+        JossDecimalParts $lower = JossDecimalArithmetic::scaleCoefficient($center - $lowerDistance, $factor)
+        JossDecimalParts $upper = JossDecimalArithmetic::scaleCoefficient($center + 2, $factor)
+        int $length = strlen($exact->digits)
+        int $precision = 1
+        while ($precision < $length && $precision <= 17) {
+            string $floorDigits = substr($exact->digits, 0, $precision)
+            int $discard = $length - $precision
+            int $scale = $exact->scale - $discard
+            JossDecimalParts $floor = JossDecimalArithmetic::normalize($floorDigits, $scale, false)
+            JossDecimalParts $ceiling = JossDecimalArithmetic::normalize(
+            JossDecimalArithmetic::addMagnitude($floorDigits, "1", false), $scale, false
+            )
+            int $cmpFloor = JossDecimalArithmetic::compare($floor, $lower)
+            int $cmpCeiling = JossDecimalArithmetic::compare($ceiling, $upper)
+            bool $floorFits = $cmpFloor > 0 || ($cmpFloor == 0 && $includeBounds)
+            bool $ceilingFits = $cmpCeiling < 0 || ($cmpCeiling == 0 && $includeBounds)
+            ($floorFits || $ceilingFits) ? {
+                int $half = JossDecimalArithmetic::compareMagnitude(
+                substr($exact->digits, $precision, $discard),
+                "5" . JossDecimalArithmetic::zeros($discard - 1)
+                )
+                bool $tieRoundsUp = __joss_string_byte_at($floorDigits, $precision - 1) % 2 != 0
+                bool $roundsUp = $half > 0 || ($half == 0 && $tieRoundsUp)
+                JossDecimalParts $selected = (!$floorFits || ($ceilingFits && $roundsUp)) ? $ceiling : $floor
+                return new JossDecimalParts($selected->digits, $selected->scale, $bits < 0)
+            }
+            $precision = $precision + 1
+        }
+        return new JossDecimalParts($exact->digits, $exact->scale, $bits < 0)
+    }
+
+    private static func binaryFactor(int $exponent) : JossDecimalParts {
+        int $power = $exponent < 0 ? - $exponent : $exponent
+        JossDecimalParts $result = new JossDecimalParts("1", 0, false)
+        JossDecimalParts $base = $exponent < 0 ? new JossDecimalParts("5", 1, false) : new JossDecimalParts("2", 0, false)
+        while ($power > 0) {
+            int $bit = $power % 2
+            ($bit == 1) ? {
+                $result = JossDecimalArithmetic::multiply($result, $base)
+            }
+            $power = intval(($power - $bit) / 2)
+            ($power > 0) ? {
+                $base = JossDecimalArithmetic::multiply($base, $base)
+            }
+        }
+        return $result
+    }
+
+    private static func scaleCoefficient(int $coefficient, JossDecimalParts $factor) : JossDecimalParts {
+        return JossDecimalArithmetic::multiply(new JossDecimalParts(strval($coefficient), 0, false), $factor)
+    }
+
+    public static func coefficient(string $coefficient, int $scale) : JossDecimalParts {
+        bool $negative = __joss_string_byte_at($coefficient, 0) == 45
+        string $digits = $negative ? substr($coefficient, 1, strlen($coefficient) - 1) : $coefficient
+        return JossDecimalArithmetic::normalize($digits, $scale, $negative)
+    }
+
+    private static func cleanMagnitude(string $digits) : string {
+        int $start = 0
+        int $end = strlen($digits)
+        while ($start + 1 < $end && __joss_string_byte_at($digits, $start) == 48) {
+            $start = $start + 1
+        }
+        return substr($digits, $start, $end - $start)
+    }
+
+    private static func zeros(int $length) : string {
+        string $result = ""
+        string $block = "0"
+        int $remaining = $length
+        while ($remaining > 0) {
+            int $bit = $remaining % 2
+            ($bit == 1) ? {
+                $result = $result . $block
+            }
+            $remaining = intval(($remaining - $bit) / 2)
+            ($remaining > 0) ? {
+                $block = $block . $block
+            }
+        }
+        return $result
+    }
+
+    private static func normalize(string $digits, int $scale, bool $negative) : JossDecimalParts {
+        string $magnitude = JossDecimalArithmetic::cleanMagnitude($digits)
+        ($magnitude == "0") ? {
+            return new JossDecimalParts("0", 0, false)
+        }
+        int $end = strlen($magnitude)
+        int $remainingScale = $scale
+        while ($remainingScale > 0 && __joss_string_byte_at($magnitude, $end - 1) == 48) {
+            $end = $end - 1
+            $remainingScale = $remainingScale - 1
+        }
+        return new JossDecimalParts(substr($magnitude, 0, $end), $remainingScale, $negative)
+    }
+
+    public static func parse(string $source) : JossDecimalParts {
+        int $end = strlen($source)
+        int $index = 0
+        bool $negative = __joss_string_byte_at($source, 0) == 45
+        ($negative || __joss_string_byte_at($source, 0) == 43) ? {
+            $index = 1
+        }
+        int $digitsStart = $index
+        int $point = - 1
+        while ($index < $end) {
+            int $byte = __joss_string_byte_at($source, $index)
+            ($byte == 46 && $point == - 1) ? {
+                $point = $index
+            } : {
+                ($byte < 48 || $byte > 57) ? {
+                    break
+                }
+            }
+            $index = $index + 1
+        }
+        int $digitsEnd = $index
+        string $digits = substr($source, $digitsStart, $digitsEnd - $digitsStart)
+        int $scale = 0
+        ($point >= 0) ? {
+            $scale = $digitsEnd - $point - 1
+            $digits = substr($source, $digitsStart, $point - $digitsStart) . substr($source, $point + 1, $scale)
+        }
+        ($digits == "") ? {
+            throw "JOSS-DECIMAL-001: decimal value requires at least one digit"
+        }
+        int $exponent = 0
+        bool $negativeExponent = false
+        ($index < $end) ? {
+            int $marker = __joss_string_byte_at($source, $index)
+            ($marker != 69 && $marker != 101) ? {
+                throw "JOSS-DECIMAL-001: invalid character in decimal value"
+            }
+            $index = $index + 1
+            $negativeExponent = __joss_string_byte_at($source, $index) == 45
+            ($negativeExponent || __joss_string_byte_at($source, $index) == 43) ? {
+                $index = $index + 1
+            }
+            ($index == $end) ? {
+                throw "JOSS-DECIMAL-001: decimal exponent requires at least one digit"
+            }
+            while ($index < $end) {
+                int $digit = __joss_string_byte_at($source, $index) - 48
+                ($digit < 0 || $digit > 9) ? {
+                    throw "JOSS-DECIMAL-001: invalid decimal exponent"
+                }
+                $exponent = $exponent * 10 + $digit
+                ($exponent > 2147483648) ? {
+                    throw "JOSS-DECIMAL-002: decimal exponent exceeds its representation"
+                }
+                $index = $index + 1
+            }
+        }
+        ($negativeExponent) ? {
+            $scale = $scale + $exponent
+        } : {
+            $scale = $scale - $exponent
+        }
+        ($scale < - 2147483647 || $scale > 2147483648) ? {
+            throw "JOSS-DECIMAL-002: decimal scale exceeds its representation"
+        }
+        return JossDecimalArithmetic::normalize($digits, $scale, $negative)
+    }
+
+    public static func format(JossDecimalParts $value) : string {
+        string $text = $value->digits
+        int $size = strlen($text)
+        int $scale = $value->scale
+        ($scale < 0) ? {
+            $text = $text . JossDecimalArithmetic::zeros(- $scale)
+        } : {
+            ($scale > 0) ? {
+                ($scale >= $size) ? {
+                    $text = "0." . JossDecimalArithmetic::zeros($scale - $size) . $text
+                } : {
+                    $text = substr($text, 0, $size - $scale) . "." . substr($text, $size - $scale, $scale)
+                }
+            }
+        }
+        return $value->negative ? "-" . $text : $text
+    }
+
+    public static func toInt(JossDecimalParts $value) : int {
+        int $size = strlen($value->digits)
+        int $digits = $size - $value->scale
+        ($digits <= 0) ? {
+            return 0
+        }
+        ($digits > 19) ? {
+            throw "JOSS-ARITH-001: decimal integer part exceeds the int range"
+        }
+        string $magnitude = $digits <= $size ? substr($value->digits, 0, $digits) : $value->digits . JossDecimalArithmetic::zeros($digits - $size)
+        string $limit = $value->negative ? "9223372036854775808" : "9223372036854775807"
+        (JossDecimalArithmetic::compareMagnitude($magnitude, $limit) > 0) ? {
+            throw "JOSS-ARITH-001: decimal integer part exceeds the int range"
+        }
+        return intval($value->negative ? "-" . $magnitude : $magnitude)
+    }
+
+    private static func compareMagnitude(string $left, string $right) : int {
+        int $length = strlen($left)
+        int $otherLength = strlen($right)
+        ($length != $otherLength) ? {
+            return $length < $otherLength ? - 1 : 1
+        }
+        int $index = 0
+        while ($index < $length) {
+            int $a = __joss_string_byte_at($left, $index)
+            int $b = __joss_string_byte_at($right, $index)
+            ($a != $b) ? {
+                return $a < $b ? - 1 : 1
+            }
+            $index = $index + 1
+        }
+        return 0
+    }
+
+    private static func addMagnitude(string $left, string $right, bool $subtract) : string {
+        string $digits = ""
+        int $i = strlen($left) - 1
+        int $j = strlen($right) - 1
+        int $carry = 0
+        while ($i >= 0 || $j >= 0 || $carry != 0) {
+            int $a = $i >= 0 ? __joss_string_byte_at($left, $i) - 48 : 0
+            int $b = $j >= 0 ? __joss_string_byte_at($right, $j) - 48 : 0
+            int $column = $subtract ? $a - $b + $carry : $a + $b + $carry
+            $carry = 0
+            ($column < 0) ? {
+                $column = $column + 10
+                $carry = - 1
+            }
+            ($column >= 10) ? {
+                $column = $column - 10
+                $carry = 1
+            }
+            $digits = substr("0123456789", $column, 1) . $digits
+            $i = $i - 1
+            $j = $j - 1
+        }
+        return JossDecimalArithmetic::cleanMagnitude($digits)
+    }
+
+    public static func compare(JossDecimalParts $left, JossDecimalParts $right) : int {
+        ($left->negative != $right->negative) ? {
+            return $left->negative ? - 1 : 1
+        }
+        // Compare scientific magnitudes before adding any leading or trailing zeros.
+        ($left->digits == "0") ? {
+            return $right->digits == "0" ? 0 : - 1
+        }
+        ($right->digits == "0") ? {
+            return 1
+        }
+        int $leftLength = strlen($left->digits)
+        int $rightLength = strlen($right->digits)
+        int $leftOrder = $leftLength - $left->scale
+        int $rightOrder = $rightLength - $right->scale
+        int $cmp = 0
+        ($leftOrder != $rightOrder) ? {
+            $cmp = $leftOrder < $rightOrder ? - 1 : 1
+        } : {
+            int $length = $leftLength > $rightLength ? $leftLength : $rightLength
+            $cmp = JossDecimalArithmetic::compareMagnitude(
+            $left->digits . JossDecimalArithmetic::zeros($length - $leftLength),
+            $right->digits . JossDecimalArithmetic::zeros($length - $rightLength)
+            )
+        }
+        return $left->negative ? - $cmp : $cmp
+    }
+
+    public static func add(JossDecimalParts $left, JossDecimalParts $right, bool $subtract) : JossDecimalParts {
+        int $scale = $left->scale > $right->scale ? $left->scale : $right->scale
+        string $a = $left->digits == "0" ? "0" : $left->digits . JossDecimalArithmetic::zeros($scale - $left->scale)
+        string $b = $right->digits == "0" ? "0" : $right->digits . JossDecimalArithmetic::zeros($scale - $right->scale)
+        bool $negative = $left->negative
+        bool $rightNegative = $right->negative != $subtract
+        bool $subtractMagnitudes = $negative != $rightNegative
+        ($subtractMagnitudes && JossDecimalArithmetic::compareMagnitude($a, $b) < 0) ? {
+            string $previousLeft = $a
+            $a = $b
+            $b = $previousLeft
+            $negative = $rightNegative
+        }
+        return JossDecimalArithmetic::normalize(JossDecimalArithmetic::addMagnitude($a, $b, $subtractMagnitudes), $scale, $negative)
+    }
+
+    public static func multiply(JossDecimalParts $left, JossDecimalParts $right) : JossDecimalParts {
+        int $scale = $left->scale + $right->scale
+        ($scale < - 2147483647 || $scale > 2147483648) ? {
+            throw "JOSS-DECIMAL-002: decimal scale exceeds its representation"
+        }
+        ($left->digits == "0" || $right->digits == "0") ? {
+            return new JossDecimalParts("0", 0, false)
+        }
+        int $aLength = strlen($left->digits)
+        int $bLength = strlen($right->digits)
+        int $size = $aLength + $bLength
+        array<int> $columns = []
+        int $i = 0
+        while ($i < $size) {
+            $columns [] = 0
+            $i = $i + 1
+        }
+        $i = $aLength - 1
+        while ($i >= 0) {
+            int $a = __joss_string_byte_at($left->digits, $i) - 48
+            int $j = $bLength - 1
+            while ($j >= 0) {
+                int $b = __joss_string_byte_at($right->digits, $j) - 48
+                int $slot = $i + $j + 1
+                int $column = $columns [$slot] + $a * $b
+                int $digit = $column % 10
+                $columns [$slot] = $digit
+                $columns [$slot - 1] = $columns [$slot - 1] + intval(($column - $digit) / 10)
+                $j = $j - 1
+            }
+            $i = $i - 1
+        }
+        string $digits = ""
+        foreach ($columns as $digit) {
+            $digits = $digits . substr("0123456789", $digit, 1)
+        }
+        return JossDecimalArithmetic::normalize($digits, $scale, $left->negative != $right->negative)
+    }
+
+    public static func divide(JossDecimalParts $left, JossDecimalParts $right, bool $remainderOnly) : JossDecimalParts {
+        ($right->digits == "0") ? {
+            throw "JOSS-ARITH-002: decimal division or remainder by zero"
+        }
+        ($left->digits == "0") ? {
+            return new JossDecimalParts("0", 0, false)
+        }
+
+        // Match the reference decimal division's scale and half-away-from-zero rounding.
+        int $resultScale = 16
+        ($remainderOnly) ? {
+            $resultScale = 0
+        }
+        int $shift = $resultScale + $right->scale - $left->scale
+        string $numerator = $left->digits
+        string $denominator = $right->digits
+        ($shift < 0) ? {
+            $denominator = $denominator . JossDecimalArithmetic::zeros(- $shift)
+        } : {
+            $numerator = $numerator . JossDecimalArithmetic::zeros($shift)
+        }
+        string $quotient = ""
+        string $remainder = "0"
+        int $i = 0
+        int $length = strlen($numerator)
+        while ($i < $length) {
+            $remainder = JossDecimalArithmetic::cleanMagnitude($remainder . substr($numerator, $i, 1))
+            int $digit = 0
+            while (JossDecimalArithmetic::compareMagnitude($remainder, $denominator) >= 0) {
+                $remainder = JossDecimalArithmetic::addMagnitude($remainder, $denominator, true)
+                $digit = $digit + 1
+            }
+            $quotient = $quotient . substr("0123456789", $digit, 1)
+            $i = $i + 1
+        }
+        ($remainderOnly) ? {
+            int $remainderScale = $left->scale > $right->scale ? $left->scale : $right->scale
+            return JossDecimalArithmetic::normalize($remainder, $remainderScale, $left->negative)
+        }
+        $quotient = JossDecimalArithmetic::cleanMagnitude($quotient)
+        string $twiceRemainder = JossDecimalArithmetic::addMagnitude($remainder, $remainder, false)
+        (JossDecimalArithmetic::compareMagnitude($twiceRemainder, $denominator) >= 0) ? {
+            $quotient = JossDecimalArithmetic::addMagnitude($quotient, "1", false)
+        }
+        return JossDecimalArithmetic::normalize($quotient, $resultScale, $left->negative != $right->negative)
+    }
+}
+
+public func __joss_decimal_literal(string $coefficient, int $scale) : JossDecimalParts {
+    return JossDecimalArithmetic::coefficient($coefficient, $scale)
+}
+
+public func __joss_decimal_parse(string $text) : JossDecimalParts {
+    string $clean = trim($text)
+    int $end = strlen($clean)
+    while ($end > 0) {
+        int $last = __joss_string_byte_at($clean, $end - 1)
+        ($last != 109 && $last != 77 && $last != 100 && $last != 68) ? {
+            break
+        }
+        $end = $end - 1
+    }
+    return JossDecimalArithmetic::parse(substr($clean, 0, $end))
+}
+
+public func __joss_decimal_from_bool(bool $value) : JossDecimalParts {
+    return new JossDecimalParts($value ? "1" : "0", 0, false)
+}
+
+public func __joss_decimal_from_float_bits(int $bits) : JossDecimalParts {
+    return JossDecimalArithmetic::fromFloatBits($bits)
+}
+
+public func __joss_decimal_require(mixed $value) : mixed {
+    int $kind = __joss_value_kind($value)
+    ($kind == 10) ? {
+        return $value
+    }
+    ($kind == 1) ? {
+        return decimal(intval($value))
+    }
+    throw "JOSS-ARITH-003: a decimal value requires decimal or int input"
+}
+
+public func __joss_decimal_convert_nonfloat(mixed $value, int $kind) : mixed {
+    ($kind == 4) ? {
+        return decimal(strval($value))
+    }
+    ($kind == 3) ? {
+        return decimal(boolval($value))
+    }
+    ($kind == 0) ? {
+        return decimal(0)
+    }
+    return __joss_decimal_require($value)
+}
+
+public func __joss_decimal_format(JossDecimalParts $value) : string {
+    return JossDecimalArithmetic::format($value)
+}
+
+public func __joss_decimal_to_float_bits(JossDecimalParts $value) : int {
+    return JossDecimalArithmetic::toFloatBits($value)
+}
+
+public func __joss_decimal_to_int(JossDecimalParts $value) : int {
+    return JossDecimalArithmetic::toInt($value)
+}
+
+public func __joss_decimal_compare(JossDecimalParts $left, JossDecimalParts $right) : int {
+    return JossDecimalArithmetic::compare($left, $right)
+}
+
+public func __joss_decimal_loose_equal(mixed $left, mixed $right) : bool {
+    int $leftKind = __joss_value_kind($left)
+    int $rightKind = __joss_value_kind($right)
+    ($leftKind == 2 || $rightKind == 2) ? {
+        throw "JOSS-ARITH-003: decimal and float require an explicit conversion"
+    }
+    (($leftKind != 1 && $leftKind != 10) || ($rightKind != 1 && $rightKind != 10)) ? {
+        return false
+    }
+    decimal $leftDecimal = $left
+    decimal $rightDecimal = $right
+    return $leftDecimal === $rightDecimal
+}
+
+public func __joss_decimal_negate(JossDecimalParts $value) : JossDecimalParts {
+    return new JossDecimalParts($value->digits, $value->scale, !$value->negative && $value->digits != "0")
+}
+
+public func __joss_decimal_truthy(JossDecimalParts $value) : bool {
+    return $value->digits != "0"
+}
+
+public func __joss_decimal_arithmetic(string $operator, JossDecimalParts $left, JossDecimalParts $right) : JossDecimalParts {
+    ($operator == "+" || $operator == "-") ? {
+        return JossDecimalArithmetic::add($left, $right, $operator == "-")
+    }
+    ($operator == "*") ? {
+        return JossDecimalArithmetic::multiply($left, $right)
+    }
+    ($operator == "/" || $operator == "%") ? {
+        return JossDecimalArithmetic::divide($left, $right, $operator == "%")
+    }
+    throw "JOSS-DECIMAL-001: unsupported decimal operator " . $operator
+}

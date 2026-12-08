@@ -44,7 +44,6 @@ Unlike generic error messages in older tools, every Joss diagnostic is designed 
 | `JOSS-DECL-006` | Declarations / Migration | Attempt to instantiate an `abstract` class with `new` (`error`), or use of the historical keyword `let` (`warning` in migration mode). | `new AnimalAbstracto()`<br>`let $valor = 1` | Instantiate a concrete subclass; for variables use `var`, an explicit type, or `mixed`. |
 | `JOSS-DECL-007` | Migration | An assignment created a variable implicitly without prior declaration. | `$valor = 1` | Declare beforehand with `var`, an explicit type, `mixed`, or `const`. |
 | `JOSS-DECL-008` | Migration | The historical form `Init constructor(...)` was used. | `Init constructor() {}` | Migrate to `public func constructor()` or `Init()`. |
-| `JOSS-DECL-010` | Migration | `nil`, historical alias of `null`, was used. | `var $valor = nil` | Use `null`; `joss fix` applies the change without touching strings or comments. |
 | `JOSS-SEM-001` | Semantics | Interface method implemented with non-public visibility. | `private func calcularArea(): int` | All methods implementing an interface must be `public`. |
 | `JOSS-CONST-001` | Constants | Attempt to modify an immutable field of a `record` or a `const` property. | `$coordenada->x = 5` | Fields of a `record` and `const` properties are read-only after initialization. |
 
@@ -68,6 +67,8 @@ Unlike generic error messages in older tools, every Joss diagnostic is designed 
 | `JOSS-TYPE-012` | Warning | An unparameterized mutable collection is used as a typed collection. The original alias could insert incompatible values. | `array $origen = [1]`<br>`array<int> $numeros = $origen` | Keep the type from declaration or validate and copy at the boundary: `array<int> $origen = [1]`. |
 | `JOSS-TYPE-014` | Migration | A named callable omitted its return contract. | `public func guardar() {}` | Declare `: Tipo` or `: void` when it does not return a value. |
 | `JOSS-ARITH-003` | Arithmetic | An operation requires an implicit numeric conversion that may lose precision. | `9007199254740993 / 1`<br>`1 + 0.5`<br>`0.1 + 1.00m` | Use operands of the same type and convert explicitly; for money, keep the entire operation in `decimal`. |
+| `JOSS-DECIMAL-001` | Arithmetic | Invalid input to `decimal`. | `decimal("1e")` | Provide a valid decimal number or a finite `float`. |
+| `JOSS-DECIMAL-002` | Arithmetic | The exponent or scale is outside its representable range. | `decimal("1e2147483648")` | Reduce the exponent or scale. |
 | `JOSS-CALL-001` | Calls | Wrong number of arguments for the parameters of the known signature. | `public func f(int $a, int $b) {}`<br>`f(1)` | Provide all mandatory arguments required by the function. |
 | `JOSS-MEMBER-001` | Members | Attempting to invoke a method that does not exist on the resolved receiver class. | `$usuario->metodoInexistente()` | Check the method name in the class definition or in the native catalog. |
 | `JOSS-MEM-001` | Memory | An `own<T>` variable is used after ownership was transferred with `move`. | `var $b = move $a; print($a)` | Use the original owner only before `move`. |
@@ -75,6 +76,7 @@ Unlike generic error messages in older tools, every Joss diagnostic is designed 
 | `JOSS-MEM-003` | Memory | A borrowed pointer attempts to outlive the `region` that owns its storage. Indirect returns and assignments to outer bindings are also detected. | `region $r { explicit *int $p = &$x; return $p; }` | Keep the pointer inside the region or return an independently owned copy. |
 | `JOSS-MEM-004` | Memory | A raw-pointer operation is used outside `unsafe`. | `int $x = 1; explicit *int $p = &$x` | Wrap pointer creation, conversion, and dereference in `unsafe { ... }`. |
 | `JOSS-MEM-005` | Memory | A fixed-width type is declared without the `explicit` modifier. | `u8 $byte = 65` | Write `explicit u8 $byte = 65`. |
+| `JOSS-MEM-006` | Memory | Application code tries to use an internal raw-memory operation or store it as a callable. | `var $allocate = JossOS::allocRaw` | Use `ref` or `JossArena::withScope` with checked handles. |
 | `JOSS-ACCESS-001` | Visibility | Attempting to use a class or function declared as `private` from another file. | Calling a private function from another file. | Declare the function or class as `public` if it must be shared across the project. |
 | `JOSS-ACCESS-002` | Visibility | Attempting to access a `private` or `protected` property or method outside its authorized scope. | `$cuenta->saldo` (being private) | Access through authorized public methods (getters/setters). |
 

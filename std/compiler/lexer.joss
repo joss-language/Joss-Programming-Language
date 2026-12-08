@@ -223,7 +223,7 @@ private func scanSymbol(): string {
 }
 
 private func canonicalKeywords() : array<string> {
-    array<string> $keywords = ["true", "false", "null", "nil", "let", "const", "return", "class", "interface", "implements", "Init", "new", "foreach", "as", "func", "this", "echo", "print", "isset", "empty", "break", "continue", "while", "do", "try", "catch", "throw", "extends", "guard", "match", "default", "async", "await", "record", "extern", "explicit", "region", "move", "sizeof", "alignof", "defer", "abstract", "enum", "case", "is", "instanceof", "select", "yield", "public", "private", "protected", "static", "ref"]
+    array<string> $keywords = ["true", "false", "null", "let", "const", "return", "class", "interface", "implements", "Init", "new", "foreach", "as", "func", "this", "echo", "print", "isset", "empty", "break", "continue", "while", "do", "try", "catch", "throw", "extends", "guard", "match", "default", "async", "await", "record", "extern", "explicit", "region", "move", "sizeof", "alignof", "defer", "abstract", "enum", "case", "is", "instanceof", "select", "yield", "public", "private", "protected", "static", "ref"]
     return $keywords
 }
 

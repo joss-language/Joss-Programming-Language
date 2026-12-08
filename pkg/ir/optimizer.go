@@ -1250,6 +1250,12 @@ func EliminateDeadFunctions(prog *Program) {
 		for _, blk := range blocks {
 			for _, inst := range blk.Instructions {
 				switch i := inst.(type) {
+				case *BoxValueInst:
+					if i.Dest.Type().Kind == TypeKindDecimal {
+						for _, fn := range decimalBoxRuntime {
+							enqueue(fn)
+						}
+					}
 				case *CallInst:
 					enqueue(i.Callee)
 					if len(i.Callee) > 3 && i.Callee[:3] == "fn_" {
@@ -1276,6 +1282,7 @@ func EliminateDeadFunctions(prog *Program) {
 					}
 				case *CallRuntimeInst:
 					enqueue(i.Func)
+					enqueue(nativeCollectorMarker(i.Func))
 					if len(i.Func) < 5 || i.Func[:5] != "joss_" {
 						enqueue("joss_" + i.Func)
 					}
@@ -1293,6 +1300,10 @@ func EliminateDeadFunctions(prog *Program) {
 						enqueue("__joss_unlink")
 					} else if i.BuiltinID == "md5" {
 						enqueue("__joss_md5")
+					}
+				case *ExternCallInst:
+					if i.LibraryPath == "" {
+						enqueue(nativeCollectorMarker(i.Symbol))
 					}
 				case *CallHostServiceInst:
 					enqueue(i.ClassName + "_" + i.MethodName)
@@ -1342,6 +1353,16 @@ func EliminateDeadFunctions(prog *Program) {
 		if !liveGlobals[name] {
 			delete(prog.Globals, name)
 		}
+	}
+}
+
+// The backend calls the Joss marker from its collection and trim primitives.
+func nativeCollectorMarker(symbol string) string {
+	switch symbol {
+	case "joss_memory_gc_collect_raw", "joss_memory_trim_raw":
+		return "__joss_gc_mark_native"
+	default:
+		return ""
 	}
 }
 

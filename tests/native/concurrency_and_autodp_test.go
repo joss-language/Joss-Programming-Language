@@ -1,6 +1,7 @@
 package native_test
 
 import (
+	"context"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -69,4 +70,437 @@ print($r1 + $r2 + $r3 + $r4);
 		t.Fatalf("parallel async differential mismatch:\ninterpreter:\n%s\nnative:\n%s", interpOut, natOut)
 	}
 	t.Logf("[Parallel Goroutines] 4 parallel async/await tasks matched Go interpreter 100%%:\n%s", natOut)
+}
+
+func TestNative_ConcurrentAllocationsKeepDistinctValues(t *testing.T) {
+	source := `
+public func allocateAndVerify(int $start): bool {
+	array<string> $values = []
+	int $i = 0
+	while ($i < 512) {
+		$values [] = "allocation:" . strval($start + $i)
+		$i = $i + 1
+	}
+	$i = 0
+	while ($i < 512) {
+		guard ($values [$i] == ("allocation:" . strval($start + $i))) : { return false }
+		$i = $i + 1
+	}
+	return true
+}
+var $first = async { return allocateAndVerify(1000) ? 1 : 0 }
+var $second = async { return allocateAndVerify(2000) ? 1 : 0 }
+bool $main = allocateAndVerify(3000)
+bool $firstOK = intval(await($first)) == 1
+bool $secondOK = intval(await($second)) == 1
+print($main && $firstOK && $secondOK)
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "concurrent_allocations", source)
+	if strings.TrimSpace(out) != "true" {
+		t.Fatalf("concurrent allocations corrupted values: stdout=%q stderr=%q", out, stderr)
+	}
+}
+
+func TestNative_ConcurrentAwaitSharesFutureResult(t *testing.T) {
+	exe := buildNativeTestServerExe(t, `
+private func result(mixed $task): mixed { return await($task) }
+var $origin = async { usleep(500000); return 19 }
+var $first = async { return result($origin) }
+var $second = async { return result($origin) }
+var $third = async { return result($origin) }
+int $tries = 0
+while (Memory::gcStats()["parked_threads"] != 4 && $tries < 250) {
+	usleep(1000)
+	$tries = $tries + 1
+}
+print(Memory::gcStats()["parked_threads"] == 4)
+Memory::gcCollect()
+print(await($first) === 19 && await($second) === 19 && await($third) === 19 && await($origin) === 19)
+print(Memory::gcStats()["thread_handles"] == 0)
+`, "concurrent_await")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, exe).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "true\ntrue\ntrue" {
+		t.Fatalf("expected each await to return one shared result and close all handles, got %v\n%s", err, out)
+	}
+}
+
+func TestNative_RuntimeGCCollectsWithPublishedWorkerRoots(t *testing.T) {
+	src := `
+private func worker(bool $useSeconds, int $value): array<mixed> {
+	array<mixed> $root = [[str_repeat("parked root ", 20), $value]]
+	($useSeconds) ? { sleep(1) } : { usleep(800000) }
+	return $root
+}
+private func discardCycles(): void {
+	int $i = 0
+	while ($i < 500) {
+		array<mixed> $cycle = []
+		array_push($cycle, $cycle)
+		$i = $i + 1
+	}
+}
+var $first = async {
+	var $child = async { return worker(true, 137) }
+	return await($child)
+}
+var $second = async { return worker(false, 219) }
+discardCycles()
+int $tries = 0
+while (Memory::gcStats()["parked_threads"] != 3 && $tries < 250) {
+	usleep(1000)
+	$tries = $tries + 1
+}
+print(Memory::gcStats()["parked_threads"] == 3)
+int $before = Memory::gcStats()["collections"]
+int $freed = Memory::gcCollect()
+print($freed > 0 && Memory::gcStats()["collections"] > $before)
+mixed $firstRoot = await($first)
+mixed $secondRoot = await($second)
+print($firstRoot[0][0] === str_repeat("parked root ", 20) && $firstRoot[0][1] === 137 && $secondRoot[0][1] === 219)
+print(Memory::gcStats()["parked_threads"] == 0)
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "gc_published_worker_roots", src)
+	if strings.TrimSpace(stdout) != "true\ntrue\ntrue\ntrue" || stderr != "" {
+		t.Fatalf("expected the sleeping and awaiting tasks to publish roots and survive collection, got stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_RuntimeGCWaitsForUnpublishedWorker(t *testing.T) {
+	src := `
+private func holdRequestArena(): int {
+	__joss_http_request_begin()
+	array<int> $root = [591]
+	usleep(900000)
+	int $value = $root[0]
+	__joss_http_request_end()
+	return $value
+}
+var $unpublished = async { return holdRequestArena() }
+var $parked = async { sleep(1); return 733 }
+int $tries = 0
+while (Memory::gcStats()["parked_threads"] == 0 && $tries < 250) {
+	usleep(1000)
+	$tries = $tries + 1
+}
+int $before = Memory::gcStats()["collections"]
+print(Memory::gcStats()["parked_threads"] == 1 && Memory::gcCollect() == 0 && Memory::gcStats()["collections"] == $before)
+print(await($unpublished) === 591 && await($parked) === 733)
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "gc_unpublished_worker", src)
+	if strings.TrimSpace(stdout) != "true\ntrue" || stderr != "" {
+		t.Fatalf("expected an unpublished task to defer collection, got stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_RuntimeGCResumesAfterAwait(t *testing.T) {
+	source := `
+public func buildNoise(): void {
+	int $i = 0
+	while ($i < 1024) {
+		array<mixed> $cycle = []
+		array_push($cycle, $cycle)
+		$i = $i + 1
+	}
+}
+
+var $future = async {
+	int $during = Memory::gcCollect()
+	return {"during": $during, "result": [42, 73]}
+}
+mixed $result = await($future)
+buildNoise()
+int $reclaimed = Memory::gcCollect()
+print(($result["during"] == 0) && ($reclaimed > 0) && ($result["result"][1] == 73))
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "gc_after_await", source)
+	if strings.TrimSpace(out) != "true" {
+		t.Fatalf("expected GC to wait for the worker and preserve its result: stdout=%q stderr=%q", out, stderr)
+	}
+}
+
+func TestNative_FutureSurvivesRequestArenaReset(t *testing.T) {
+	source := `
+__joss_http_request_begin()
+var $future = async { return 42 }
+__joss_http_request_end()
+__joss_http_request_begin()
+string $body = str_repeat("a", 2048)
+int $length = strlen($body)
+__joss_http_request_end()
+print(($length == 2048) && (intval(await($future)) == 42))
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "future_request_lifetime", source)
+	if strings.TrimSpace(out) != "true" {
+		t.Fatalf("future did not survive its creating request: stdout=%q stderr=%q", out, stderr)
+	}
+}
+
+func TestNative_WorkerAllocationsSurviveRequestReset(t *testing.T) {
+	source := `
+public class WorkerResult {
+	public string $text = ""
+}
+
+public func makeWorkerResult(): WorkerResult {
+	WorkerResult $result = new WorkerResult()
+	$result->text = str_repeat("worker", 329)
+	return $result
+}
+__joss_http_request_begin()
+string $requestBody = str_repeat("a", 512)
+var $future = async { return makeWorkerResult() }
+WorkerResult $result = await($future)
+int $requestLength = strlen($requestBody)
+__joss_http_request_end()
+__joss_http_request_begin()
+string $replacement = str_repeat("b", 1024)
+int $replacementLength = strlen($replacement)
+__joss_http_request_end()
+print($requestLength == 512 && $replacementLength == 1024 && $result->text == str_repeat("worker", 329))
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "worker_allocations", source)
+	if strings.TrimSpace(out) != "true" {
+		t.Fatalf("expected the worker's result to survive reset: stdout=%q stderr=%q", out, stderr)
+	}
+}
+
+func TestNative_AsyncRetainsRequestCaptureThroughResetAndGC(t *testing.T) {
+	source := `
+private func captureFromRequest(string $text, array<string> $values): mixed {
+    return async {
+        usleep(30000)
+        return $text == str_repeat("a", 256) ? $values : []
+    }
+}
+__joss_http_request_begin()
+string $body = str_repeat("a", 256)
+array<string> $values = [str_repeat("request", 10000)]
+mixed $future = captureFromRequest($body, $values)
+__joss_http_request_end()
+__joss_http_request_begin()
+string $newBody = str_repeat("b", 1024)
+int $newLength = strlen($newBody)
+__joss_http_request_end()
+array<string> $result = await($future)
+Memory::gcCollect()
+print($newLength == 1024 && count($result) == 1)
+print($result[0] == str_repeat("request", 10000))
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "future_request_capture", source)
+	if got := strings.Join(strings.Fields(out), " "); got != "true true" {
+		t.Fatalf("expected the capture and returned data to outlive the request: stdout=%q stderr=%q", out, stderr)
+	}
+}
+
+func TestNative_AsyncAfterClosedRequestDoesNotBlockGC(t *testing.T) {
+	source := `
+__joss_http_request_begin()
+string $body = str_repeat("a", 25)
+int $length = strlen($body)
+__joss_http_request_end()
+var $future = async { return 1 }
+int $result = intval(await($future))
+map<string, int> $before = Memory::gcStats()
+Memory::gcCollect()
+map<string, int> $after = Memory::gcStats()
+print($length == 25 && $result == 1 && $after["collections"] > $before["collections"])
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "async_after_request", source)
+	if strings.TrimSpace(out) != "true" {
+		t.Fatalf("expected the retained empty arena page to allow GC: stdout=%q stderr=%q", out, stderr)
+	}
+}
+
+func TestNative_ExceptionFramesStayOnTheirOwningThread(t *testing.T) {
+	source := `
+private func raise(string $tag): void {
+	throw $tag
+}
+private func task(string $tag, int $delay): int {
+	try {
+		usleep($delay)
+		raise($tag)
+	} catch ($error) {
+		return $error == $tag ? 1 : 0
+	}
+	return 0
+}
+private func leaveTryInLoop(): bool {
+	try {
+		int $iteration = 0
+		while ($iteration < 2) {
+			try {
+				$iteration = $iteration + 1
+				($iteration == 1) ? { continue }
+				break
+			} catch ($wrong) {
+				return false
+			}
+		}
+		raise("outer")
+	} catch ($error) {
+		return $error == "outer"
+	}
+	return false
+}
+private func nested(int $depth): bool {
+	try {
+		($depth == 0) ? { raise("bottom") }
+		return nested($depth - 1)
+	} catch ($error) {
+		return $error == "bottom"
+	}
+}
+var $left = async { return task("left", 30000) }
+var $right = async { return task("right", 60000) }
+print(intval(await($left)) == 1 && intval(await($right)) == 1)
+print(leaveTryInLoop())
+print(nested(80))
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "concurrent_exception_frames", source)
+	if got := strings.Join(strings.Fields(out), " "); got != "true true true" {
+		t.Fatalf("expected independent handlers and balanced unwind state: stdout=%q stderr=%q", out, stderr)
+	}
+}
+
+func TestNative_RequestArenasAreIsolatedAcrossWorkers(t *testing.T) {
+	source := `
+private func independentRequest(string $marker): bool {
+	int $before = Memory::arenaUsed()
+	joss_req_arena_begin()
+	string $body = str_repeat($marker, 1600)
+	int $during = Memory::arenaUsed()
+	int $owned = joss_owned_scope_begin()
+	string $retained = str_repeat($marker, 2300)
+	bool $scopeAllocated = Memory::arenaUsed() >= 2300
+	joss_owned_scope_end($owned)
+	usleep(30000)
+	bool $valid = $body == str_repeat($marker, 1600) && $retained == str_repeat($marker, 2300)
+	joss_owned_scope_destroy($owned)
+	joss_req_arena_reset()
+	return $before == 0 && $during >= 1600 && Memory::arenaUsed() == 0 && $scopeAllocated && $valid
+}
+joss_req_arena_begin()
+string $parent = str_repeat("parent", 2000)
+int $parentBytes = Memory::arenaUsed()
+var $left = async { return independentRequest("left") ? 1 : 0 }
+var $right = async { return independentRequest("right") ? 1 : 0 }
+int $leftResult = intval(await($left))
+int $rightResult = intval(await($right))
+bool $parentIntact = Memory::arenaUsed() == $parentBytes && strlen($parent) == 12000
+joss_req_arena_reset()
+print($leftResult == 1 && $rightResult == 1)
+print($parentIntact)
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "thread_local_request_arenas", source)
+	if got := strings.Join(strings.Fields(out), " "); got != "true true" {
+		t.Fatalf("expected request allocations and resets to remain private to their threads: stdout=%q stderr=%q", out, stderr)
+	}
+}
+
+func TestNative_GCReleasesPromotedRequestPages(t *testing.T) {
+	source := `
+private func runRequest(): void {
+	__joss_http_request_begin()
+	string $body = str_repeat("request", 20000)
+	var $future = async { return strlen($body) }
+	__joss_http_request_end()
+	print(intval(await($future)) == 140000)
+}
+private func measure(): void {
+	runRequest()
+	map<string, int> $before = Memory::gcStats()
+	int $i = 0
+	while ($i < 4) {
+		Memory::gcCollect()
+		$i = $i + 1
+	}
+	map<string, int> $after = Memory::gcStats()
+	print($after["bytes_released"] > $before["bytes_released"])
+	print($after["bytes_reserved"] < $before["bytes_reserved"])
+}
+measure()
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "future_request_reclaimed", source)
+	if got := strings.Join(strings.Fields(out), " "); got != "true true true" {
+		t.Fatalf("expected the GC to return unreachable request pages: stdout=%q stderr=%q", out, stderr)
+	}
+}
+
+func TestNative_ClosureInstancesKeepDistinctCaptures(t *testing.T) {
+	source := `
+private func makeAdder(int $captured): mixed {
+	return func(int $a, int $b, int $c, int $d, int $e): int {
+		return $captured + $a + $b + $c + $d + $e
+	}
+}
+private func taskWithCapture(int $captured): mixed {
+	return async { return $captured }
+}
+mixed $first = makeAdder(100)
+mixed $second = makeAdder(200)
+print(intval($first(1, 2, 3, 4, 5)) == 115)
+print(intval($second(1, 2, 3, 4, 5)) == 215)
+print(intval($first(1, 2, 3, 4, 5)) == 115)
+array<mixed> $pending = []
+int $index = 0
+while ($index < 64) {
+	$pending [] = taskWithCapture($index + 1)
+	$index = $index + 1
+}
+$index = 0
+bool $valid = true
+while ($index < count($pending)) {
+	$valid = (intval(await($pending[$index])) == $index + 1) && $valid
+	$index = $index + 1
+}
+print($valid)
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "closure_instances", source)
+	if got := strings.Join(strings.Fields(out), " "); got != "true true true true" {
+		t.Fatalf("expected each closure instance to retain its own captures: stdout=%q stderr=%q", out, stderr)
+	}
+}
+
+func TestNative_GCReleasesUnawaitedThreadHandles(t *testing.T) {
+	source := `
+public func startAndForget(): void {
+	int $i = 0
+	while ($i < 64) {
+		var $future = async { return 1 }
+		$i = $i + 1
+	}
+}
+public func clearPriorStack(): void {
+	array<int> $temporary = [1, 2, 3]
+	int $i = 0
+	while ($i < 16) {
+		$temporary [0] = $i
+		$i = $i + 1
+	}
+}
+startAndForget()
+map<string, int> $before = Memory::gcStats()
+int $reclaimed = 0
+int $attempts = 0
+while ($reclaimed == 0 && $attempts < 100) {
+	usleep(1000)
+	clearPriorStack()
+	$reclaimed = Memory::gcCollect()
+	$attempts = $attempts + 1
+}
+map<string, int> $after = Memory::gcStats()
+var $next = async { return 42 }
+int $result = intval(await($next))
+map<string, int> $joined = Memory::gcStats()
+print($before["thread_handles"] >= 16)
+print($reclaimed > 0 && $after["thread_handles"] < $before["thread_handles"])
+print($result == 42 && $joined["thread_handles"] == $after["thread_handles"])
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "future_handle_lifetime", source)
+	if got := strings.Join(strings.Fields(out), " "); got != "true true true" {
+		t.Fatalf("expected collected and awaited futures to release native resources: stdout=%q stderr=%q", out, stderr)
+	}
 }

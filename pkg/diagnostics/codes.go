@@ -7,6 +7,8 @@ const (
 	CodeArithmeticOverflow = "JOSS-ARITH-001"
 	CodeDivisionByZero     = "JOSS-ARITH-002"
 	CodePrecisionLoss      = "JOSS-ARITH-003"
+	CodeInvalidDecimal     = "JOSS-DECIMAL-001"
+	CodeDecimalScale       = "JOSS-DECIMAL-002"
 	CodeIndexOutOfRange    = "JOSS-INDEX-001"
 	CodeInvalidIndexType   = "JOSS-INDEX-002"
 	CodeChannelClosed      = "JOSS-CHANNEL-001"

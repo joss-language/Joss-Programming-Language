@@ -85,7 +85,7 @@ public class JSONEncoder {
         (__joss_value_kind($value) == 3) ? {
             return boolval($value) ? "true" : "false"
         }
-        (is_string($value)) ? {
+        (is_string($value) || __joss_value_kind($value) == 10) ? {
             return JSONEncoder::escape(strval($value))
         }
         string $scalar = strval($value)

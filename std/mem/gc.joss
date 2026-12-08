@@ -2,10 +2,10 @@
 // Backed by `JossOS::allocRaw` / `JossOS::freeRaw` for deterministic memory
 // reclamation without relying on C11's GC implementation.
 public class JossGC {
-    public array<int> $ptrs = []
-    public array<int> $sizes = []
-    public array<int> $marks = []
-    public array<int> $roots = []
+    private array<int> $ptrs = []
+    private array<int> $sizes = []
+    private array<int> $marks = []
+    private array<int> $roots = []
     private map<string, int> $ptrIndex = {
 }
 private map<string, array<int >> $edges = {
@@ -237,18 +237,6 @@ $this->thresholdBytes = $this->computeNextThreshold($liveBefore, $newBytes)
 return $freed
 }
 
-public func promoteFromArena(int $srcPtr, int $bytes) : int {
-    (($srcPtr == 0) || ($bytes <= 0)) ? {
-        return 0
-    }
-    int $dst = $this->alloc($bytes)
-    ($dst == 0) ? {
-        return 0
-    }
-    JossOS::copyRaw($dst, $srcPtr, $bytes)
-    return $dst
-}
-
 public func assertZeroLeaks() : bool {
     return($this->bytesLive == 0) && (count($this->ptrs) == 0) && ($this->totalAllocs == $this->totalFreed)
 }
@@ -307,6 +295,186 @@ public func __joss_gc_should_collect(int $bytesLive, int $threshold, int $collec
         return 0
     }
     return($bytesLive >= $threshold) ? 1 : 0
+}
+
+// The machine-code allocator stores next, payload bytes and allocation flags
+// in three words. Bit zero of the flags marks a live allocation for its sweep.
+private func __joss_gc_native_sift(int $headers, int $root, int $count) : void {
+    int $value = __joss_mem_read_word($headers + $root * 8)
+    int $child = $root * 2 + 1
+    while ($child < $count) {
+        int $largest = __joss_mem_read_word($headers + $child * 8)
+        ($child + 1 < $count) ? {
+            int $right = __joss_mem_read_word($headers + ($child + 1) * 8)
+            ($right > $largest) ? {
+                $child = $child + 1
+                $largest = $right
+            }
+        }
+        ($value >= $largest) ? {
+            break
+        }
+        __joss_mem_write_word($headers + $root * 8, $largest)
+        $root = $child
+        $child = $root * 2 + 1
+    }
+    __joss_mem_write_word($headers + $root * 8, $value)
+}
+
+private func __joss_gc_native_enqueue(int $headers, int $count, int $candidate, int $tail) : int {
+    ($candidate < __joss_mem_read_word($headers) + 24) ? {
+        return $tail
+    }
+    int $last = __joss_mem_read_word($headers + ($count - 1) * 8)
+    ($candidate >= $last + 24 + __joss_mem_read_word($last + 8)) ? {
+        return $tail
+    }
+    int $left = 0
+    int $right = $count
+    while ($left < $right) {
+        int $mid = ($left + $right) >> 1
+        int $start = __joss_mem_read_word($headers + $mid * 8) + 24
+        ($start <= $candidate) ? {
+            $left = $mid + 1
+        } : {
+            $right = $mid
+        }
+    }
+    int $header = __joss_mem_read_word($headers + ($left - 1) * 8)
+    ($candidate >= $header + 24 + __joss_mem_read_word($header + 8)) ? {
+        return $tail
+    }
+    int $flags = __joss_mem_read_word($header + 16)
+    (__joss_bit_and($flags, 1) != 0) ? {
+        return $tail
+    }
+    __joss_mem_write_word($header + 16, __joss_bit_or($flags, 1))
+    __joss_mem_write_word($headers + ($count + $tail) * 8, $header)
+    return $tail + 1
+}
+
+private func __joss_gc_native_scan(int $headers, int $count, int $start, int $end, int $tail) : int {
+    while ($start < $end) {
+        int $candidate = __joss_mem_read_word($start)
+        // Small scalars and implausible addresses need no heap lookup.
+        ($candidate >= 65536 && ($candidate >> 48) == 0) ? {
+            $tail = __joss_gc_native_enqueue($headers, $count, $candidate, $tail)
+        }
+        $start = $start + 8
+    }
+    return $tail
+}
+
+// Each root range is a pair of aligned addresses [low, high).
+// Validate the table before setting any marks, so a failed scan can be retried.
+private func __joss_gc_root_range_valid(int $low, int $high) : bool {
+    return $low >= 0 && $high >= $low && ($low != 0 || $high == 0) && __joss_bit_and(__joss_bit_or($low, $high), 7) == 0
+}
+
+public func __joss_gc_mark_native(int $head, int $count, int $ranges, int $rangeCount, int $workers, int $workerCount) : bool {
+    ($head == 0) ? {
+        return true
+    }
+    (($count <= 0) || ($count > 576460752303423486)) ? {
+        return false
+    }
+    (($ranges <= 0) || ($rangeCount <= 0) || ($rangeCount > ((9223372036854775807 - $ranges) >> 4)) || (__joss_bit_and($ranges, 7) != 0)) ? {
+        return false
+    }
+    int $rangeEnd = $ranges + $rangeCount * 16
+    int $range = $ranges
+    while ($range < $rangeEnd) {
+        int $low = __joss_mem_read_word($range)
+        int $high = __joss_mem_read_word($range + 8)
+        (!__joss_gc_root_range_valid($low, $high)) ? {
+            return false
+        }
+        $range = $range + 16
+    }
+    // Worker records contain the next record, stack range, owning Future and exception root.
+    // The collector holds the publication lock throughout marking and sweeping.
+    int $worker = $workers
+    int $published = 0
+    while ($published < $workerCount) {
+        ($worker <= 0 || __joss_bit_and($worker, 7) != 0) ? {
+            return false
+        }
+        int $low = __joss_mem_read_word($worker + 8)
+        int $high = __joss_mem_read_word($worker + 16)
+        ($low == 0 || $high == $low ||!__joss_gc_root_range_valid($low, $high)) ? {
+            return false
+        }
+        $worker = __joss_mem_read_word($worker)
+        $published = $published + 1
+    }
+    ($worker != 0 || $published != $workerCount) ? {
+        return false
+    }
+    // The second half of this raw buffer queues each marked object once.
+    int $headers = JossOS::allocRaw($count * 16)
+    ($headers == 0) ? {
+        return false
+    }
+    int $header = $head
+    int $i = 0
+    while ($header != 0 && $i < $count) {
+        __joss_mem_write_word($headers + $i * 8, $header)
+        $header = __joss_mem_read_word($header)
+        $i = $i + 1
+    }
+    (($header != 0) || ($i != $count)) ? {
+        JossOS::freeRaw($headers)
+        return false
+    }
+    int $parent = $count >> 1
+    while ($parent > 0) {
+        $parent = $parent - 1
+        __joss_gc_native_sift($headers, $parent, $count)
+    }
+    int $end = $count - 1
+    while ($end > 0) {
+        int $largest = __joss_mem_read_word($headers)
+        __joss_mem_write_word($headers, __joss_mem_read_word($headers + $end * 8))
+        __joss_mem_write_word($headers + $end * 8, $largest)
+        __joss_gc_native_sift($headers, 0, $end)
+        $end = $end - 1
+    }
+
+    int $tail = 0
+    while ($ranges < $rangeEnd) {
+        int $low = __joss_mem_read_word($ranges)
+        int $high = __joss_mem_read_word($ranges + 8)
+        $tail = __joss_gc_native_scan($headers, $count, $low, $high, $tail)
+        $ranges = $ranges + 16
+    }
+    $worker = $workers
+    while ($worker != 0) {
+        int $low = __joss_mem_read_word($worker + 8)
+        int $high = __joss_mem_read_word($worker + 16)
+        $tail = __joss_gc_native_scan($headers, $count, $low, $high, $tail)
+        $tail = __joss_gc_native_enqueue($headers, $count, __joss_mem_read_word($worker + 24), $tail)
+        $tail = __joss_gc_native_enqueue($headers, $count, __joss_mem_read_word($worker + 32), $tail)
+        $worker = __joss_mem_read_word($worker)
+    }
+    $i = 0
+    while ($i < $tail) {
+        $header = __joss_mem_read_word($headers + ($count + $i) * 8)
+        int $start = $header + 24
+        int $bytes = __joss_mem_read_word($header + 8)
+        int $flags = __joss_mem_read_word($header + 16)
+        (__joss_bit_and($flags, 8) != 0) ? {
+            $bytes = 0
+        }
+        (__joss_bit_and($flags, 4) != 0) ? {
+            // Future stores managed values only in its closure and result slots.
+            // The platform may modify its native lock while the thread is parked.
+            $bytes = 16
+        }
+        $tail = __joss_gc_native_scan($headers, $count, $start, $start + $bytes, $tail)
+        $i = $i + 1
+    }
+    JossOS::freeRaw($headers)
+    return true
 }
 
 public func __joss_gc_free_object(int $header, int $kind) : void {

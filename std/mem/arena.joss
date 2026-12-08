@@ -1,32 +1,31 @@
 // Canonical pure-Joss memory region & arena helpers (`std/mem/arena.joss`).
 
 public class ArenaHandle {
-    public int $ptr = 0
-    public int $size = 0
-    public int $generation = 0
-    public bool $valid = false
+    private int $slot = - 1
 
-    public func Init(int $ptr = 0, int $size = 0, int $generation = 0, bool $valid = false): void {
-        $this->ptr = $ptr
-        $this->size = $size
-        $this->generation = $generation
-        $this->valid = $valid
+    public func Init(int $slot = - 1): void {
+        $this->slot = $slot
+    }
+
+    public func slot(): int {
+        return $this->slot
     }
 }
 
 public class JossArena {
-    public int $capacity = 65536
-    public int $used = 0
-    public int $generation = 1
-    public int $maxBytes = 0
-    public int $peakUsed = 0
-    private int $idleShrinkCycles = 0
+    private int $capacity = 65536
+    private int $used = 0
+    private int $maxBytes = 0
+    private int $firstDirtyEnd = 0
     public string $lastError = ""
     public static int $activeDepth = 0
-    public array<int> $chunks = []
-    public array<int> $chunkCaps = []
-    public array<int> $chunkUsed = []
-    public int $current = 0
+    private array<int> $chunks = []
+    private array<int> $chunkCaps = []
+    private array<int> $chunkUsed = []
+    private int $current = 0
+    private array<ArenaHandle> $handles = []
+    private array<int> $addresses = []
+    private array<int> $sizes = []
 
     public func Init(int $capacity = 65536): void {
         (count($this->chunks) > 0) ? {
@@ -35,24 +34,13 @@ public class JossArena {
         $this->capacity = ($capacity >= 4096) ? $capacity : 4096
         $this->used = 0
         $this->lastError = ""
-        $this->chunks = []
-        $this->chunkCaps = []
-        $this->chunkUsed = []
-        $this->current = 0
-        int $base = JossOS::allocRaw($this->capacity)
-        ($base != 0) ? {
-            JossOS::zeroRaw($base, $this->capacity)
-            array_push($this->chunks, $base)
-            array_push($this->chunkCaps, $this->capacity)
-            array_push($this->chunkUsed, 0)
-        }
     }
 
     public func setMaxBytes(int $limit) : void {
         $this->maxBytes = ($limit > 0) ? $limit : 0
     }
 
-    public func alloc(int $bytes) : int {
+    private func alloc(int $bytes): int {
         $this->lastError = ""
         (($bytes < 0) || ($bytes > 1073741824)) ? {
             $this->lastError = "JOSS-MEM-007: tamaño de asignación inválido en arena"
@@ -65,10 +53,14 @@ public class JossArena {
             return 0
         }
         (count($this->chunks) == 0) ? {
-            $this->Init($this->capacity)
-        }
-        (count($this->chunks) == 0) ? {
-            return 0
+            int $base = JossOS::allocRaw($this->capacity)
+            ($base == 0) ? {
+                $this->lastError = "JOSS-MEM-007: no se pudo reservar memoria para la arena"
+                return 0
+            }
+            array_push($this->chunks, $base)
+            array_push($this->chunkCaps, $this->capacity)
+            array_push($this->chunkUsed, 0)
         }
 
         int $cap = intval($this->chunkCaps [$this->current])
@@ -77,9 +69,9 @@ public class JossArena {
             int $nextCap = ($aligned > $this->capacity) ? $aligned : $this->capacity
             int $next = JossOS::allocRaw($nextCap)
             ($next == 0) ? {
+                $this->lastError = "JOSS-MEM-007: no se pudo ampliar la arena"
                 return 0
             }
-            JossOS::zeroRaw($next, $nextCap)
             array_push($this->chunks, $next)
             array_push($this->chunkCaps, $nextCap)
             array_push($this->chunkUsed, 0)
@@ -88,59 +80,112 @@ public class JossArena {
             $offset = 0
         }
         int $ptr = intval($this->chunks [$this->current]) + $offset
+        (($this->current == 0) && ($offset < $this->firstDirtyEnd)) ? {
+            int $dirty = $this->firstDirtyEnd - $offset
+            JossOS::zeroRaw($ptr, ($dirty < $aligned) ? $dirty : $aligned)
+        }
         $this->chunkUsed [$this->current] = $offset + $aligned
         $this->used = $this->used + $aligned
-        ($this->used > $this->peakUsed) ? {
-            $this->peakUsed = $this->used
-        }
         return $ptr
     }
 
     public func allocChecked(int $bytes) : ArenaHandle {
-        int $requested = ($bytes > 0) ? $bytes : 8
-        int $aligned = intval(($requested + 7) / 8) * 8
         int $ptr = $this->alloc($bytes)
         ($ptr == 0) ? {
-            return new ArenaHandle(0, 0, $this->generation, false)
+            return new ArenaHandle()
         }
-        return new ArenaHandle($ptr, $aligned, $this->generation, true)
+        int $requested = ($bytes > 0) ? $bytes : 8
+        ArenaHandle $handle = new ArenaHandle(count($this->handles))
+        array_push($this->handles, $handle)
+        array_push($this->addresses, $ptr)
+        array_push($this->sizes, $requested)
+        return $handle
     }
 
     public func isHandleValid(ArenaHandle $h) : bool {
-        return($h != null) && $h->valid && ($h->ptr != 0) && ($h->generation == $this->generation)
+        return $this->issuedSlot($h) >= 0
+    }
+
+    private func issuedSlot(ArenaHandle $h) : int {
+        ($h == null) ? {
+            return - 1
+        }
+        int $slot = $h->slot()
+        (($slot < 0) || ($slot >= count($this->handles))) ? {
+            return - 1
+        }
+        ArenaHandle $issued = $this->handles [$slot]
+        return($issued == $h) ? $slot : - 1
     }
 
     public func moveHandle(ArenaHandle $h) : ArenaHandle {
-        (!$this->isHandleValid($h)) ? {
+        int $slot = $this->issuedSlot($h)
+        ($slot < 0) ? {
             $this->lastError = "JOSS-MEM-001: intento de move sobre ArenaHandle inválido o ya movido"
-            return new ArenaHandle(0, 0, $this->generation, false)
+            return new ArenaHandle()
         }
-        ArenaHandle $moved = new ArenaHandle($h->ptr, $h->size, $h->generation, true)
-        $h->valid = false
-        $h->ptr = 0
-        $h->size = 0
+        ArenaHandle $moved = new ArenaHandle($slot)
+        $this->handles [$slot] = $moved
         return $moved
     }
 
     public func writeWord(ArenaHandle $h, int $offset, int $value) : bool {
-        ((!$this->isHandleValid($h)) || ($offset < 0) || (($offset + 8) > $h->size)) ? {
+        int $slot = $this->issuedSlot($h)
+        (($slot < 0) || ($offset < 0) || ($offset > ($this->sizes [$slot] - 8))) ? {
             $this->lastError = "JOSS-MEM-003: acceso a ArenaHandle inválido o fuera de rango"
             return false
         }
-        __joss_mem_write_word($h->ptr + $offset, $value)
+        __joss_mem_write_word($this->addresses [$slot] + $offset, $value)
         return true
     }
 
     public func readWord(ArenaHandle $h, int $offset) : int {
-        ((!$this->isHandleValid($h)) || ($offset < 0) || (($offset + 8) > $h->size)) ? {
+        int $slot = $this->issuedSlot($h)
+        (($slot < 0) || ($offset < 0) || ($offset > ($this->sizes [$slot] - 8))) ? {
             $this->lastError = "JOSS-MEM-003: acceso a ArenaHandle inválido o fuera de rango"
             return 0
         }
-        return __joss_mem_read_word($h->ptr + $offset)
+        return __joss_mem_read_word($this->addresses [$slot] + $offset)
+    }
+
+    public func snapshot(ArenaHandle $h) : JossBytes ? {
+        int $slot = $this->issuedSlot($h)
+        ($slot < 0) ? {
+            $this->lastError = "JOSS-MEM-003: no se puede copiar un ArenaHandle inválido"
+            return null
+        }
+        int $address = $this->addresses [$slot]
+        int $size = $this->sizes [$slot]
+        JossBytes $copy = new JossBytes()
+        int $i = 0
+        int $word = 0
+        while ($i < $size) {
+            (($i % 8) == 0) ? {
+                $word = __joss_mem_read_word($address + $i)
+            }
+            $copy->writeU8(__joss_bit_and($word, 255))
+            $word = $word >> 8
+            $i = $i + 1
+        }
+        return $copy
+    }
+
+    public func bytesUsed() : int {
+        return $this->used
+    }
+
+    public func chunkCount() : int {
+        return count($this->chunks)
+    }
+
+    private func invalidateHandles() : void {
+        $this->handles = []
+        $this->addresses = []
+        $this->sizes = []
     }
 
     public func reset() : void {
-        $this->generation = $this->generation + 1
+        $this->invalidateHandles()
         int $n = count($this->chunks)
         ($n == 0) ? {
             $this->used = 0
@@ -155,24 +200,9 @@ public class JossArena {
             JossOS::freeRaw(intval($this->chunks [$i]))
             $i = $i + 1
         }
-        bool $shouldShrink = ($first == 0)
-        ($firstCap > ($this->capacity * 2)) ? {
-            $this->idleShrinkCycles = $this->idleShrinkCycles + 1
-            (($this->idleShrinkCycles >= 3) || ($firstCap > ($this->capacity * 8))) ? {
-                $shouldShrink = true
-            }
-        } : {
-            $this->idleShrinkCycles = 0
-        }
-        $shouldShrink ? {
-            ($first != 0) ? {
-                JossOS::freeRaw($first)
-            }
-            $first = JossOS::allocRaw($this->capacity)
-            $firstCap = $this->capacity
-            $this->idleShrinkCycles = 0
-        } : {
-            JossOS::zeroRaw($first, intval($this->chunkUsed [0]))
+        int $firstUsed = $this->chunkUsed [0]
+        ($firstUsed > $this->firstDirtyEnd) ? {
+            $this->firstDirtyEnd = $firstUsed
         }
         $this->chunks = []
         $this->chunkCaps = []
@@ -187,7 +217,7 @@ public class JossArena {
     }
 
     public func destroy() : void {
-        $this->generation = $this->generation + 1
+        $this->invalidateHandles()
         int $n = count($this->chunks)
         int $i = 0
         while ($i < $n) {
@@ -202,6 +232,7 @@ public class JossArena {
         $this->chunkUsed = []
         $this->used = 0
         $this->current = 0
+        $this->firstDirtyEnd = 0
     }
 
     public static func withScope(int $capacity, int $maxBytes, mixed $callback) : mixed {

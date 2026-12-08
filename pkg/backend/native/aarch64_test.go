@@ -520,8 +520,10 @@ func TestARM64_ServerStart_FullEmission(t *testing.T) {
 				"strb w0, [x29, #65]",
 				"b.cs .arm_sock_fail",
 				"b.cs .arm_sock_close_fail",
-				"b.cs .arm_acc_fail",
-				"b.cs .arm_recv_zero",
+				"b.cs .arm_platform_accept_failed",
+				"b.lt .arm_acc_fail",
+				"b.cs .arm_platform_read_failed",
+				"b.le .arm_recv_zero",
 				"b.cs .arm_send_zero",
 			} {
 				if !strings.Contains(asmListing, fragment) {

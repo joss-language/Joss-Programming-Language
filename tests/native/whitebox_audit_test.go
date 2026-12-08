@@ -1315,13 +1315,23 @@ print("SQL:" . $q->toSql());
 bool $created = Schema::create("mix_tbl", func(mixed $t): void {
 	$t->id("id");
 	$t->string("name", 50);
+	$t->decimal("rate", 5, 2)->default(20.00);
 });
 print(strval($created));
+print(strval(Schema::hasColumn("mix_tbl", "rate")));
+print(strval(decimal("0.1") + 0.2m));
 `
-		_ = os.WriteFile(filepath.Join(dir, "mix_ddl.joss"), []byte(src), 0644)
-		_, buildOut, err := wbBuildWithCLI(t, dir, "mix_ddl.joss", "mix_ddl", "llvm")
+		if err := os.WriteFile(filepath.Join(dir, "mix_ddl.joss"), []byte(src), 0600); err != nil {
+			t.Fatal(err)
+		}
+		exePath, buildOut, err := wbBuildWithCLI(t, dir, "mix_ddl.joss", "mix_ddl", "native")
 		if err != nil {
-			t.Errorf("Schema::create with func(mixed $t) fails link (Blueprint method lowered as naked @id/@string): %v\n%s", err, buildOut)
+			t.Fatalf("Schema::create with func(mixed $t) failed to build: %v\n%s", err, buildOut)
+		}
+		env := []string{"DB_CONNECTION=sqlite", "DB_DATABASE=" + filepath.Join(dir, "mix.sqlite")}
+		out, code, err := wbRunBinary(t, exePath, dir, env)
+		if err != nil || code != 0 || out != "true\ntrue\n0.3" {
+			t.Fatalf("mixed Blueprint execution: exit %d, error %v, output %q", code, err, out)
 		}
 	})
 
@@ -1568,9 +1578,10 @@ Router::ws("/ws/chat", "WsCtrl@chat")
 		mainSrc := `
 public class WsCtrl {
 	public func info(): string {
-		return "WS_OK";
+		return strval(Memory::gcStats()["collections"])
 	}
 	public func chat(): void {
+		print("WS_ARENA:" . strval(Memory::arenaUsed()))
 	}
 }
 
@@ -1582,7 +1593,7 @@ public class Main {
 `
 		_ = os.WriteFile(filepath.Join(dir, "routes.joss"), []byte(routesSrc), 0644)
 		_ = os.WriteFile(filepath.Join(dir, "main.joss"), []byte(mainSrc), 0644)
-		exePath, buildOut, err := wbBuildWithCLI(t, dir, "main.joss", "ws_srv", "llvm")
+		exePath, buildOut, err := wbBuildWithCLI(t, dir, "main.joss", "ws_srv", "native")
 		if err != nil {
 			t.Fatalf("joss build ws_srv failed: %v\n%s", err, buildOut)
 		}
@@ -1602,7 +1613,10 @@ public class Main {
 		}
 		infoBytes, _ := io.ReadAll(infoResp.Body)
 		_ = infoResp.Body.Close()
-		t.Logf("GET /ws-info status=%d body=%q", infoResp.StatusCode, string(infoBytes))
+		var collectionsBefore int
+		if _, err := fmt.Sscan(string(infoBytes), &collectionsBefore); infoResp.StatusCode != http.StatusOK || err != nil {
+			t.Fatalf("GET /ws-info status=%d body=%q, parse error=%v", infoResp.StatusCode, infoBytes, err)
+		}
 
 		conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 3*time.Second)
 		if err != nil {
@@ -1612,7 +1626,7 @@ public class Main {
 		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 
 		key := "dGhlIHNhbXBsZSBub25jZQ=="
-		hs := "GET /ws/chat HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n\r\n"
+		hs := "GET /ws/chat?source=test HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n\r\n"
 		_, _ = conn.Write([]byte(hs))
 
 		br := bufio.NewReader(conn)
@@ -1646,7 +1660,7 @@ public class Main {
 
 		pongHdr := make([]byte, 2)
 		if _, err := io.ReadFull(br, pongHdr); err != nil {
-			t.Fatalf("read pong hdr: %v", err)
+			t.Fatalf("read pong hdr: %v\n%s", err, logs.String())
 		}
 		pongLen := int(pongHdr[1] & 0x7F)
 		pongBody := make([]byte, pongLen)
@@ -1677,6 +1691,32 @@ public class Main {
 		}
 		if echoHdr[0] != 0x81 || string(echoBody) != "hello-ws-rfc6455" {
 			t.Errorf("ws echo mismatch: hdr=%x body=%q", echoHdr, string(echoBody))
+		}
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		payload := bytes.Repeat([]byte("x"), 125)
+		for i := 0; i < 256; i++ {
+			if err := wsWriteMaskedFrame(conn, 9, payload); err != nil {
+				t.Fatalf("write ping %d: %v", i, err)
+			}
+			if op, data, err := wsReadFrame(br); err != nil || op != 10 || !bytes.Equal(data, payload) {
+				t.Fatalf("pong %d: opcode=%d, payload=%q, error=%v", i, op, data, err)
+			}
+		}
+		_ = conn.Close()
+		statsResp, err := (&http.Client{Timeout: 3 * time.Second}).Get(base + "/ws-info")
+		if err != nil {
+			t.Fatalf("GET /ws-info after frames: %v", err)
+		}
+		stats, _ := io.ReadAll(statsResp.Body)
+		_ = statsResp.Body.Close()
+		var collectionsAfter int
+		if _, err := fmt.Sscan(string(stats), &collectionsAfter); statsResp.StatusCode != http.StatusOK || err != nil || collectionsAfter <= collectionsBefore {
+			t.Errorf("expected collection during WebSocket traffic, before=%d after=%q status=%d parse error=%v", collectionsBefore, stats, statsResp.StatusCode, err)
+		}
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		if !strings.Contains(strings.ReplaceAll(logs.String(), "\r\n", "\n"), "WS_ARENA:0\n") {
+			t.Errorf("registered WebSocket handler did not observe a reset HTTP arena:\n%s", logs.String())
 		}
 	})
 

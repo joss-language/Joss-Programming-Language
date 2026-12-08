@@ -56,6 +56,29 @@ public func f(): void {
 		}
 	})
 
+	t.Run("branch_ownership", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			body string
+			code string
+		}{
+			{"conditional_move", "($cond) ? { var $b = move $a }; print($a)", "JOSS-MEM-001"},
+			{"independent_moves", "($cond) ? { var $b = move $a } : { var $c = move $a }", ""},
+			{"guard_returns", "guard ($cond) : { var $b = move $a; return }\nprint($a)", ""},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				source := "public func f(bool $cond): void { own<int> $a = 10; " + tc.body + " }"
+				prep := analyzeMemorySnippet(t, source)
+				if tc.code != "" && !hasDiagCode(prep, tc.code) {
+					t.Fatalf("expected %s, got %v", tc.code, prep.Diagnostics)
+				}
+				if tc.code == "" && (hasDiagCode(prep, "JOSS-MEM-001") || hasDiagCode(prep, "JOSS-MEM-002")) {
+					t.Fatalf("unexpected ownership error: %v", prep.Diagnostics)
+				}
+			})
+		}
+	})
+
 	t.Run("JOSS-MEM-003_region_escape", func(t *testing.T) {
 		prep := analyzeMemorySnippet(t, `
 public func f(): *int {
@@ -116,6 +139,25 @@ public func f(): void {
 `)
 		if !hasDiagCode(prep, "JOSS-MEM-004") {
 			t.Fatalf("expected JOSS-MEM-004, got %v", prep.Diagnostics)
+		}
+	})
+
+	t.Run("JOSS-MEM-003_region_container_escape", func(t *testing.T) {
+		prep := analyzeMemorySnippet(t, `
+public func f(bool $cond): array<mixed> {
+	array<mixed> $outside = []
+	region $arena(4096) {
+		int $x = 5
+		unsafe {
+			($cond) ? { $outside [] = &$x }
+			return [&$x]
+		}
+	}
+	return $outside
+}
+`)
+		if got := countCode(prep.Diagnostics, "JOSS-MEM-003"); got != 2 {
+			t.Fatalf("expected two region escape diagnostics, got %d: %v", got, prep.Diagnostics)
 		}
 	})
 

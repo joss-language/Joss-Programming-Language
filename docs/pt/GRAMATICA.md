@@ -80,6 +80,7 @@ asincrono     = "async" bloque ;
 - `const` exige inicializador e tem sua própria rota de análise.
 - Os nomes de tipos canônicos são descritos em [tipos](SISTEMA_TIPOS.md);
   aceitar o nome no parser não prova que exista uma classe.
+- O único literal de ausência de valor é `null`.
 - Um índice vazio `[]` só serve para append como destino de atribuição (`$arr[] = $v`).
 - Em expressão, `{}` é interpretado como mapa vazio. Um corpo obrigatório é
   analisado como bloco. `{ "a": 1 }` distingue-se de um bloco por `:`.

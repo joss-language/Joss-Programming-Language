@@ -79,33 +79,24 @@ public class JossLinter {
                     "message" : "Sintaxis 'let' en deprecación; usa 'var' o tipo explícito."
                 }
             }
-            (JossLinter::hasWord($code, "nil")) ? {
+            (str_contains($code, "Init constructor")) ? {
                 $diags [] = {
                 "file" : $path,
                 "line" : $lineNo,
-                "code" : "JOSS-LINT-002",
+                "code" : "JOSS-LINT-004",
                 "severity": "warning",
-                "message": "Literal 'nil' en deprecación; usa 'null'."
+                "message": "Sintaxis 'Init constructor' en deprecación; usa 'Init(...)'."
             }
         }
-        (str_contains($code, "Init constructor")) ? {
+        (str_starts_with($code, "class ") || str_starts_with($code, "func ")) ? {
             $diags [] = {
             "file" : $path,
             "line": $lineNo,
-            "code": "JOSS-LINT-004",
+            "code": "JOSS-LINT-003",
             "severity": "warning",
-            "message": "Sintaxis 'Init constructor' en deprecación; usa 'Init(...)'."
+            "message": "Declaración de nivel superior sin modificador 'public' o 'private'."
         }
     }
-    (str_starts_with($code, "class ") || str_starts_with($code, "func ")) ? {
-        $diags [] = {
-        "file" : $path,
-        "line": $lineNo,
-        "code": "JOSS-LINT-003",
-        "severity": "warning",
-        "message": "Declaración de nivel superior sin modificador 'public' o 'private'."
-    }
-}
 }
 $i = $i + 1
 }

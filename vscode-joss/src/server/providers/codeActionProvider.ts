@@ -68,33 +68,7 @@ export function setupCodeActionProvider() {
                 }
             }
 
-            // 3. Migrate deprecated `nil` -> `null` (JOSS-DECL-008)
-            if (code === 'JOSS-DECL-008' || /\bnil\b/.test(lineText)) {
-                const nilIdx = lineText.search(/\bnil\b/);
-                if (nilIdx >= 0) {
-                    actions.push({
-                        title: "Replace deprecated 'nil' with 'null'",
-                        kind: CodeActionKind.QuickFix,
-                        diagnostics: [diag],
-                        isPreferred: true,
-                        edit: {
-                            changes: {
-                                [params.textDocument.uri]: [
-                                    TextEdit.replace(
-                                        Range.create(
-                                            { line: lineIdx, character: nilIdx },
-                                            { line: lineIdx, character: nilIdx + 3 }
-                                        ),
-                                        'null'
-                                    )
-                                ]
-                            }
-                        }
-                    });
-                }
-            }
-
-            // 4. Offer `joss fix` for any compiler auto-fixable diagnostic
+            // 3. Offer `joss fix` for any compiler auto-fixable diagnostic
             const data = diag.data as { autoFixable?: boolean } | undefined;
             if (data?.autoFixable) {
                 actions.push({

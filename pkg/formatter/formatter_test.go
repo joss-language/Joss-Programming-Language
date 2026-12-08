@@ -8,6 +8,23 @@ import (
 	"github.com/jossecurity/joss/pkg/parser"
 )
 
+func TestFormatPreservesDecimalLiteralTokens(t *testing.T) {
+	formatted, err := FormatSource("decimal $first=42m\ndecimal $second=0.125M\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lexer := parser.NewLexer(formatted)
+	var literals []string
+	for token := lexer.NextToken(); token.Type != parser.EOF; token = lexer.NextToken() {
+		if token.Type == parser.DECIMAL {
+			literals = append(literals, token.Literal)
+		}
+	}
+	if len(literals) != 2 || literals[0] != "42m" || literals[1] != "0.125M" {
+		t.Fatalf("decimal tokens changed during formatting: %q", formatted)
+	}
+}
+
 func TestFormatterIdempotence(t *testing.T) {
 	sources := []string{
 		`public func test(int $a): int {

@@ -73,6 +73,23 @@ echo $implicit`, environment)
 	}
 }
 
+func TestNullIsTheOnlyAbsenceLiteral(t *testing.T) {
+	valid := analyzeSource(t, `public func absent(): int? { return null }`, NewEnvironment())
+	if len(valid) != 0 {
+		t.Fatalf("nullable return rejected: %#v", valid)
+	}
+
+	invalid := analyzeSource(t, `public func absent(): int? { return nil }`, NewEnvironment())
+	if !hasCode(invalid, "JOSS-SYM-001") {
+		t.Fatalf("expected undefined symbol for nil, got %#v", invalid)
+	}
+
+	invalidType := analyzeSource(t, `public func absent(): nil { return null }`, NewEnvironment())
+	if !hasCode(invalidType, "JOSS-TYPE-009") {
+		t.Fatalf("expected unknown type for nil, got %#v", invalidType)
+	}
+}
+
 func TestNamedCallableReturnContractAndVoid(t *testing.T) {
 	environment := NewEnvironment()
 	environment.MigrationWarnings = true
@@ -373,6 +390,11 @@ func TestAnalyzerRejectsRawOSMemoryInUserCode(t *testing.T) {
     JossOS::copyRaw($p, $p, 64)
     int $next = JossOS::reallocRaw($p, 128)
     JossOS::freeRaw($next)
+    ($p > 0) ? {
+        __joss_mem_read_word($p)
+    }
+    mixed $allocate = JossOS::allocRaw
+    var $arena = new JossRawArena(4096)
     return $p
 }`))
 	program := p.ParseProgram()
@@ -381,8 +403,8 @@ func TestAnalyzerRejectsRawOSMemoryInUserCode(t *testing.T) {
 	}
 	for _, path := range []string{"test.joss", "std/user.joss", "project/std/user.joss"} {
 		items := Analyze([]SourceUnit{{Path: path, Program: program}}, NewEnvironment())
-		if got := countCode(items, "JOSS-MEM-006"); got != 5 {
-			t.Errorf("%s: expected five raw-memory diagnostics, got %d", path, got)
+		if got := countCode(items, "JOSS-MEM-006"); got != 8 {
+			t.Errorf("%s: expected eight raw-memory diagnostics, got %d", path, got)
 		}
 	}
 	items := Analyze([]SourceUnit{{Path: "<std/mem/raw.joss>", Program: program}}, NewEnvironment())

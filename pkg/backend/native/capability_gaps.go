@@ -106,6 +106,9 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 	}
 	checkTargetBuiltin := func(name string) {
 		clean := strings.TrimPrefix(name, "fn_")
+		if jitMode && target.OS != "windows" && (clean == "async" || clean == "await") {
+			report("native threads (pthread imports require a linked executable on this host)")
+		}
 		if target.OS == "windows" && target.Arch == "arm64" {
 			switch clean {
 			case "__joss_syscall":

@@ -369,7 +369,7 @@ func (l *Linter) LintViewSource(filename, content string) []LintIssue {
 	guaranteedGlobals := map[string]bool{
 		"auth_check": true, "auth_guest": true, "auth_user": true, "auth_role": true, "auth_email": true,
 		"csrf_token": true, "success": true, "error": true, "__output": true, "__session": true, "__request": true,
-		"true": true, "false": true, "nil": true, "null": true,
+		"true": true, "false": true, "null": true,
 	}
 
 	walkAST(prog, func(node parser.Node) {

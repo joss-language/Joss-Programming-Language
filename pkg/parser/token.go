@@ -79,7 +79,6 @@ const (
 	TRUE     = "TRUE"
 	FALSE    = "FALSE"
 	NULL     = "NULL"
-	NIL      = "NIL"
 
 	RETURN   = "RETURN"
 	PRINT    = "PRINT"
@@ -148,7 +147,6 @@ var keywords = map[string]TokenType{
 	"true":  TRUE,
 	"false": FALSE,
 	"null":  NULL,
-	"nil":   NIL,
 
 	"let":        LET,
 	"const":      CONST,

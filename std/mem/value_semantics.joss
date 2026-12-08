@@ -19,7 +19,7 @@ public func __joss_builtin_strict_equal(mixed $left, mixed $right): bool {
     ($leftKind == 2) ? {
         return floatval($left) == floatval($right)
     }
-    ($leftKind == 4) ? {
+    ($leftKind == 4 || $leftKind == 10) ? {
         return strval($left) == strval($right)
     }
     ($leftKind == 6) ? {

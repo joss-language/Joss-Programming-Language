@@ -16,6 +16,11 @@ const (
 )
 
 func (b *MachineCodeBuilder) emitMovRDXData(dataOff uint32) {
+	if b.usesAsync && nativeThreadData(dataOff) {
+		b.emitThreadDataAddress(2, dataOff)
+		b.emitBytes(0x48, 0x8B, 0x12)
+		return
+	}
 	b.asmListing.WriteString(fmt.Sprintf("    mov rdx, [rip + data_%x]\n", dataOff))
 	b.emitBytes(0x48, 0x8B, 0x15)
 	patchOff := b.text.Len()

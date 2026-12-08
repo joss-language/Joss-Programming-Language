@@ -81,6 +81,98 @@ func compileAndRunNativeMemoryProbe(t *testing.T, name, src string) (string, str
 	return stdout.String(), stderr.String()
 }
 
+func TestNative_CacheSnapshotSurvivesRequestReset(t *testing.T) {
+	source := `
+__joss_http_request_begin()
+string $requestKey = "request-" . str_repeat("a", 80)
+string $nestedKey = "nested-" . str_repeat("b", 80)
+map $data = {}
+$data[$nestedKey] = "original"
+bool $stored = Cache::put($requestKey, $data, 60)
+__joss_http_request_end()
+
+__joss_http_request_begin()
+string $noise = str_repeat("x", 4096)
+string $key = "request-" . str_repeat("a", 80)
+string $lookup = "nested-" . str_repeat("b", 80)
+mixed $read = Cache::get($key, {})
+Cache::forget($key)
+print($stored && ($read[$lookup] == "original") && !Cache::has($key) && (strlen($noise) == 4096))
+__joss_http_request_end()
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "cache_snapshot_requests", source)
+	if strings.TrimSpace(out) != "true" {
+		t.Fatalf("cache snapshot did not retain its request data: stdout=%q stderr=%q", out, stderr)
+	}
+}
+
+func TestNative_MemorySessionSnapshotsEvictLeastRecentlyUsed(t *testing.T) {
+	t.Setenv("SESSION_DRIVER", "memory")
+	t.Setenv("SESSION_MAX_ENTRIES", "2")
+	source := `
+__joss_http_request_begin()
+bool $stored = __joss_session_save("one", "memory", {"value": "first"}) && __joss_session_save("two", "memory", {"value": "second"})
+__joss_http_request_end()
+
+__joss_http_request_begin()
+map $one = __joss_session_load("one", "memory")
+$one["value"] = "changed"
+$stored = __joss_session_save("three", "memory", {"value": "third"}) && $stored
+__joss_http_request_end()
+
+__joss_http_request_begin()
+map $first = __joss_session_load("one", "memory")
+map $second = __joss_session_load("two", "memory")
+map $third = __joss_session_load("three", "memory")
+print($stored)
+print($first["value"])
+print(count($second))
+print($third["value"])
+__joss_http_request_end()
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "memory_session_lru", source)
+	if got := strings.TrimSpace(strings.ReplaceAll(out, "\r\n", "\n")); got != "true\nfirst\n0\nthird" {
+		t.Fatalf("memory session snapshots or eviction mismatch: stdout=%q stderr=%q", out, stderr)
+	}
+}
+
+func TestNative_MemoryCollectionWaitsForActiveArena(t *testing.T) {
+	source := `
+__joss_http_request_begin()
+int $during = Memory::gcCollect()
+bool $trimmedDuring = Memory::trim()
+__joss_http_request_end()
+bool $trimmedAfter = Memory::trim()
+print(($during == 0) && !$trimmedDuring && $trimmedAfter)
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "gc_request_boundary", source)
+	if strings.TrimSpace(out) != "true" {
+		t.Fatalf("expected GC to wait for request cleanup: stdout=%q stderr=%q", out, stderr)
+	}
+}
+
+func TestNative_MemoryWatchdogRearmsAfterRecovery(t *testing.T) {
+	source := `
+print(JossMemDiagnostics::watchRssLimit(1048575, 1));
+print(JossMemDiagnostics::watchRssLimit(1048576, 1));
+print(JossMemDiagnostics::watchRssLimit(0, 1));
+print(JossMemDiagnostics::watchRssLimit(2097152, 1));
+print(JossMemDiagnostics::watchRssLimit(1048575, 1));
+print(JossMemDiagnostics::watchRssLimit(1048576, 1));
+print(JossMemDiagnostics::watchRssLimit(1048576, 0));
+print(JossMemDiagnostics::watchRssLimit(1048576, 1));
+print(JossMemDiagnostics::watchTrimLimit(1048576, 1));
+print(JossMemDiagnostics::watchTrimLimit(2097152, 1));
+print(JossMemDiagnostics::watchTrimLimit(1048575, 1));
+print(JossMemDiagnostics::watchTrimLimit(1048576, 1));
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "memory_watchdog_recovery", source)
+	want := "false\ntrue\nfalse\nfalse\nfalse\ntrue\nfalse\ntrue\ntrue\nfalse\nfalse\ntrue"
+	if got := strings.TrimSpace(strings.ReplaceAll(stdout, "\r\n", "\n")); got != want || stderr != "" {
+		t.Fatalf("watchdog: stdout %q, stderr %q, want %q", got, stderr, want)
+	}
+}
+
 // TestNative_MemoryDiagnosticsAndLeakGuard verifies Rust-inspired Memory::*
 // debugging primitives and acts as an automated CI growth guard that prints a
 // clear Spanish diagnostic warning if unbounded memory growth is detected.
@@ -338,7 +430,7 @@ public func runRuntimeArenaProbe(): void {
 }
 runRuntimeArenaProbe()
 `
-	stdout, stderr := compileAndRunNativeMemoryProbe(t, "pure_joss_runtime_arena_abi", src)
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "<std/mem/pure_joss_runtime_arena_abi.joss>", src)
 	if strings.Contains(stdout, "FAIL_") || !strings.Contains(stdout, "RUNTIME_ARENA_ABI_OK") {
 		t.Fatalf("expected RUNTIME_ARENA_ABI_OK, got stdout=%q stderr=%q", stdout, stderr)
 	}
@@ -382,7 +474,7 @@ public func runCollProbe(): void {
 }
 runCollProbe()
 `
-	stdout, stderr := compileAndRunNativeMemoryProbe(t, "pure_joss_collections", src)
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "<std/mem/pure_joss_collections.joss>", src)
 	if !strings.Contains(stdout, "COLL_ARENA_OK") {
 		t.Fatalf("expected COLL_ARENA_OK, got stdout=%q stderr=%q", stdout, stderr)
 	}
@@ -392,18 +484,33 @@ func TestNative_PureJossMultiChunkArenaLifecycle(t *testing.T) {
 	src := `
 public func runArenaLifecycleProbe(): void {
 	var $arena = new JossArena(4096)
-	int $first = $arena->alloc(128)
-	int $large = $arena->alloc(5000)
-	int $beforeReset = $arena->used
+	var $foreign = new JossArena(4096)
+	bool $lazy = ($arena->chunkCount() == 0)
+	ArenaHandle $first = $arena->allocChecked(128)
+	ArenaHandle $large = $arena->allocChecked(5000)
+	ArenaHandle $other = $foreign->allocChecked(128)
+	ArenaHandle $unissued = new ArenaHandle(0)
+	bool $written = $arena->writeWord($first, 0, 42)
+	$arena->writeWord($first, 120, 42)
+	bool $separated = !$arena->isHandleValid($other) && !$arena->isHandleValid($unissued)
+	bool $bounded = !$arena->writeWord($first, 9223372036854775807, 7)
+	ArenaHandle $moved = $arena->moveHandle($first)
+	bool $moveOK = !$arena->isHandleValid($first) && ($arena->readWord($moved, 0) == 42)
+	bool $allocated = $arena->isHandleValid($large) && ($arena->bytesUsed() >= 5128) && ($arena->chunkCount() == 2)
 	$arena->reset()
-	int $afterReset = $arena->used
-	int $reused = $arena->alloc(128)
-	(($first != 0) && ($large != 0) && ($large != $first) && ($beforeReset >= 5128) && ($afterReset == 0) && ($reused == $first)) ? {
+	bool $reset = ($arena->bytesUsed() == 0) && ($arena->chunkCount() == 1)
+	$arena->allocChecked(8)
+	$arena->reset()
+	ArenaHandle $reused = $arena->allocChecked(128)
+	bool $reuseOK = !$arena->isHandleValid($moved) && !$arena->isHandleValid($large) && $arena->isHandleValid($reused) && ($arena->readWord($reused, 0) == 0) && ($arena->readWord($reused, 120) == 0)
+	$arena->destroy()
+	$foreign->destroy()
+	bool $destroyed = !$arena->isHandleValid($reused) && ($arena->chunkCount() == 0)
+	($lazy && $written && $separated && $bounded && $moveOK && $allocated && $reset && $reuseOK && $destroyed) ? {
 		print("JOSS_ARENA_LIFECYCLE_OK")
 	} : {
 		print("FAIL_JOSS_ARENA_LIFECYCLE")
 	}
-	$arena->destroy()
 }
 runArenaLifecycleProbe()
 `
@@ -460,6 +567,7 @@ public func clobberStack(): int {
 }
 
 public func runCycleProbe(): void {
+	map<string, int> $before = Memory::gcStats()
 	int $i = 0
 	while ($i < 1000) {
 		makeUnreachableCycle()
@@ -467,7 +575,9 @@ public func runCycleProbe(): void {
 	}
 	clobberStack()
 	int $freed = Memory::gcCollect()
-	($freed >= 100) ? {
+	map<string, int> $after = Memory::gcStats()
+	bool $statsMatch = ($after["objects_reclaimed"] - $before["objects_reclaimed"] >= $freed) && ($after["bytes_reclaimed"] > $before["bytes_reclaimed"]) && ($after["bytes_allocated"] >= $after["bytes_live"])
+	($freed >= 100 && $statsMatch) ? {
 		print("JOSS_TRACE_CYCLE_OK")
 	} : {
 		print("FAIL_JOSS_TRACE_CYCLE")
@@ -481,6 +591,82 @@ runCycleProbe()
 	}
 }
 
+func TestNative_RuntimeGCReportsReservedReusableAndReleasedMemory(t *testing.T) {
+	source := `
+public func makeTemporaryStrings(): void {
+	int $i = 0
+	while ($i < 32) {
+		string $small = str_repeat("x", 256)
+		string $large = str_repeat("y", 8192)
+		$i = $i + 1
+	}
+}
+makeTemporaryStrings()
+map<string, int> $before = Memory::gcStats()
+int $reclaimed = Memory::gcCollect()
+map<string, int> $after = Memory::gcStats()
+print($reclaimed > 0)
+print($before["bytes_reserved"] >= $before["bytes_live"])
+print($after["bytes_reserved"] < $before["bytes_reserved"])
+print($after["bytes_reusable"] > $before["bytes_reusable"])
+print($after["bytes_released"] > $before["bytes_released"])
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "gc_platform_memory", source)
+	if got := strings.Fields(stdout); strings.Join(got, " ") != "true true true true true" {
+		t.Fatalf("unexpected GC memory counters: stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
+func TestNative_RuntimeGCScansExplicitRootRanges(t *testing.T) {
+	src := `
+private func scanRootRanges(): bool {
+	int $storage = JossOS::allocRaw(136)
+	guard ($storage != 0) : { return false }
+	int $roots = $storage + 32
+	int $slot = $roots + 64
+	__joss_mem_write_word($storage, 0)
+	__joss_mem_write_word($storage + 8, 8)
+	__joss_mem_write_word($storage + 16, 0)
+	__joss_mem_write_word($storage + 24, 0)
+	int $offset = 0
+	while ($offset < 64) {
+		__joss_mem_write_word($roots + $offset, 0)
+		$offset = $offset + 8
+	}
+	__joss_mem_write_word($slot, $storage + 24)
+	__joss_mem_write_word($roots, $slot)
+	__joss_mem_write_word($roots + 8, $slot + 8)
+	__joss_mem_write_word($roots + 48, $slot)
+	__joss_mem_write_word($roots + 56, $slot + 7)
+	bool $invalid = __joss_gc_mark_native($storage, 1, $roots, 4, 0, 0)
+	int $flagsAfterInvalid = __joss_mem_read_word($storage + 16)
+	__joss_mem_write_word($roots, 0)
+	__joss_mem_write_word($roots + 8, 0)
+	__joss_mem_write_word($roots + 56, $slot + 8)
+	bool $valid = __joss_gc_mark_native($storage, 1, $roots, 4, 0, 0)
+	int $flagsAfterValid = __joss_mem_read_word($storage + 16)
+	int $child = $storage + 104
+	__joss_mem_write_word($storage, $child)
+	__joss_mem_write_word($storage + 16, 8)
+	__joss_mem_write_word($storage + 24, $child + 24)
+	__joss_mem_write_word($child, 0)
+	__joss_mem_write_word($child + 8, 8)
+	__joss_mem_write_word($child + 16, 0)
+	__joss_mem_write_word($child + 24, 0)
+	bool $leafScanned = __joss_gc_mark_native($storage, 2, $roots, 4, 0, 0)
+	int $leafFlags = __joss_mem_read_word($storage + 16)
+	int $childFlags = __joss_mem_read_word($child + 16)
+	JossOS::freeRaw($storage)
+	return !$invalid && $flagsAfterInvalid == 0 && $valid && $flagsAfterValid == 1 && $leafScanned && $leafFlags == 9 && $childFlags == 0
+}
+print(scanRootRanges())
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "<std/mem/explicit_root_ranges.joss>", src)
+	if strings.TrimSpace(stdout) != "true" || stderr != "" {
+		t.Fatalf("expected the fourth range to mark its object without following bytes in a leaf, got stdout=%q stderr=%q", stdout, stderr)
+	}
+}
+
 func TestNative_RuntimeGCPreservesRegisteredStaticRootsThroughJossScanner(t *testing.T) {
 	src := `
 public class RootHolder {
@@ -488,11 +674,24 @@ public class RootHolder {
 
 	public static func seed(): void {
 		array<mixed> $child = [98765]
+		int $depth = 0
+		while ($depth < 64) {
+			$child = [$child]
+			$depth = $depth + 1
+		}
 		array_push(RootHolder::$items, $child)
 	}
 
 	public static func valid(): bool {
-		return (count(RootHolder::$items) == 1) && (RootHolder::$items[0][0] == 98765)
+		guard (count(RootHolder::$items) == 1) : { return false }
+		mixed $node = RootHolder::$items[0]
+		int $depth = 0
+		while ($depth < 64) {
+			guard (is_array($node)) : { return false }
+			$node = $node[0]
+			$depth = $depth + 1
+		}
+		return $node[0] == 98765
 	}
 }
 

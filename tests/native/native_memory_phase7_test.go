@@ -38,12 +38,31 @@ var $snap = Memory::snapshot();
 var $d = Memory::diff($snap);
 bool $ok = Memory::checkGrowth($snap, 2097152, "phase7_arena");
 
+__joss_http_request_begin();
+int $before = Memory::arenaUsed();
+int $j = 0;
+int $payloadBytes = 0;
+while ($j < 16) {
+	string $body = str_repeat("a", 2048 + $j);
+	$payloadBytes = $payloadBytes + strlen($body);
+	$j = $j + 1;
+}
+int $bumped = Memory::arenaUsed();
+string $largeBody = str_repeat("b", 131072);
+int $largeBytes = strlen($largeBody);
+int $withDedicated = Memory::arenaUsed();
+__joss_http_request_end();
+int $afterReset = Memory::arenaUsed();
+
 print("RAW:" . strval($r0));
 print("VAL:" . strval($v));
 print("RSS_OK:" . strval($rss > 0));
 print("USED_OK:" . strval($used >= 0));
 print("DIFF_OK:" . strval(intval($d["rss_delta"]) >= 0));
 print("GROWTH_OK:" . strval($ok));
+print("REFILL_OK:" . strval(($bumped - $before) >= $payloadBytes));
+print("DEDICATED_OK:" . strval(($withDedicated - $bumped) >= $largeBytes));
+print("RESET_OK:" . strval($afterReset == 0));
 `
 	mod := prepareTestProgram(t, src, "<std/mem/phase7_mem_native.joss>")
 
@@ -111,7 +130,7 @@ print("GROWTH_OK:" . strval($ok));
 		t.Fatalf("host run failed: %v\n%s", err, string(outBytes))
 	}
 	got := strings.ReplaceAll(string(outBytes), "\r\n", "\n")
-	for _, want := range []string{"RAW:123", "VAL:777", "RSS_OK:true", "USED_OK:true", "DIFF_OK:true", "GROWTH_OK:true"} {
+	for _, want := range []string{"RAW:123", "VAL:777", "RSS_OK:true", "USED_OK:true", "DIFF_OK:true", "GROWTH_OK:true", "REFILL_OK:true", "DEDICATED_OK:true", "RESET_OK:true"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("expected %q in output, got:\n%s", want, got)
 		}

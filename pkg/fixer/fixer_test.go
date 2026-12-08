@@ -61,27 +61,20 @@ func TestFixerNormalizesDeprecatedTypesAndProceduralHelpers(t *testing.T) {
 	}
 }
 
-func TestFixerMigratesLegacyDeclarationsAndNilSafely(t *testing.T) {
+func TestFixerMigratesLegacyDeclarationsWithoutRewritingNil(t *testing.T) {
 	input := `let $dynamic = nil
 let int $count = 1
 var $text = "nil"
 // nil remains documentation
 echo $dynamic`
 	fixed, count := NewFixer(true).FixSource(input)
-	if count < 3 {
-		t.Fatalf("expected at least three migrations, got %d:\n%s", count, fixed)
+	if count < 2 {
+		t.Fatalf("expected at least two migrations, got %d:\n%s", count, fixed)
 	}
-	for _, expected := range []string{"mixed $dynamic = null", "int $count = 1", `"nil"`, "// nil remains documentation"} {
+	for _, expected := range []string{"mixed $dynamic = nil", "int $count = 1", `"nil"`, "// nil remains documentation"} {
 		if !strings.Contains(fixed, expected) {
 			t.Fatalf("expected %q in:\n%s", expected, fixed)
 		}
-	}
-}
-
-func TestNilLexicalReplacementSkipsTrivia(t *testing.T) {
-	fixed, count := replaceIdentifierOutsideTrivia(`nil "nil" // nil`, "nil", "null")
-	if count != 1 || fixed != `null "nil" // nil` {
-		t.Fatalf("replacement = %q (%d)", fixed, count)
 	}
 }
 

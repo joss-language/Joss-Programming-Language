@@ -316,7 +316,7 @@ func Parse(name string) Type {
 		return Type{Kind: Mixed}
 	case "void":
 		return Type{Kind: Void}
-	case "null", "nil":
+	case "null":
 		return Type{Kind: Null}
 	case "int":
 		return Type{Kind: Int}

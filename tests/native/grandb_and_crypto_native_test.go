@@ -21,12 +21,13 @@ func TestNative_GranDB_RealSQLiteCRUD(t *testing.T) {
 	dbFile := filepath.Join(tmpDir, "app.sqlite")
 
 	source := `
-__joss_db_execute("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, email TEXT)", []);
-int $ins = GranDB::table("users")->insert({"name": "Alice", "email": "alice@joss.dev"});
+__joss_db_execute("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, email TEXT, balance TEXT)", []);
+int $ins = GranDB::table("users")->insert({"name": "Alice", "email": "alice@joss.dev", "balance": 9223372036854775808.01m});
 print($ins);
 
 var $row = GranDB::table("users")->where("email", "alice@joss.dev")->first();
 print($row["name"]);
+print($row["balance"]);
 
 int $upd = GranDB::table("users")->where("email", "alice@joss.dev")->update({"name": "Alice Updated"});
 print($upd);
@@ -76,7 +77,7 @@ print($del);
 	}
 	got := strings.TrimSpace(string(out))
 	got = strings.ReplaceAll(got, "\r\n", "\n")
-	want := "1\nAlice\n1\nAlice Updated\n1"
+	want := "1\nAlice\n9223372036854775808.01\n1\nAlice Updated\n1"
 	if got != want {
 		t.Fatalf("GranDB SQLite CRUD mismatch:\ngot:\n%s\nwant:\n%s", got, want)
 	}

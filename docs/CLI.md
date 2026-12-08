@@ -185,7 +185,7 @@ joss test [--filter=nombre] [ruta]
 - `check`: Ejecuta formato, sintaxis, análisis y linter. Revisa su salida: un problema de formato se comunica como warning en este pipeline.
 - `format`: En un archivo, modifica por defecto salvo que uses `--check`; en un directorio sólo escribe con `--write`. Usa siempre `joss format ruta --check` en CI.
 - `lint`: Ejecuta análisis estático con reglas de consistencia de tipos, estilo y detección de secretos o credenciales en código duro (`--json` para integración estructurada).
-- `fix`: Aplica correcciones automáticas léxicamente seguras (migraciones de `let`/`nil`, visibilidad requerida, formateo) sin tocar strings ni comentarios, con soporte para `--dry-run`.
+- `fix`: Aplica correcciones automáticas léxicamente seguras (migración de `let`, visibilidad requerida, formateo) sin tocar strings ni comentarios, con soporte para `--dry-run`.
 - `test`: Ejecuta archivos `*_test.joss` con `test`/`it`, `assert`, `assertTrue`, `assertFalse`, `assertEqual`, `assertNotEqual`, `assertNull`, `assertNotNull` y `assertThrows`. Coloca `--filter` antes de la ruta: el parser de flags deja de leer opciones tras el primer argumento posicional.
 
 ---

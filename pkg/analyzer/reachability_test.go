@@ -12,6 +12,32 @@ func parseReachUnit(path, src string) SourceUnit {
 	return SourceUnit{Path: path, Program: p.ParseProgram()}
 }
 
+func TestReachabilityEnablesDecimalForLiveValues(t *testing.T) {
+	const declarations = "public func amount(): mixed { decimal $value = 2; return $value; }\n"
+	for _, test := range []struct {
+		name string
+		body string
+		want bool
+	}{
+		{name: "unreachable decimal", body: "print(1);"},
+		{name: "reachable promotion", body: "print(amount());", want: true},
+		{name: "literal", body: "print(0.2m);", want: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			unit := parseReachUnit("main.joss", test.body)
+			library := parseReachUnit("amount.joss", declarations)
+			prepared := PrepareProgram([]SourceUnit{unit, library}, NewEnvironment())
+			if prepared.HasErrors() {
+				t.Fatal(prepared.Diagnostics)
+			}
+			graph := BuildReachabilityGraph(prepared, ReachabilityOptions{Entrypoint: unit.Path})
+			if got := graph.HasCapability(CapDecimal); got != test.want {
+				t.Fatalf("decimal capability = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
 func TestReachabilityGraphPrunesDeadFilesAndMethods(t *testing.T) {
 	entrySrc := `
 var $r = Calculator::usedOp(5)

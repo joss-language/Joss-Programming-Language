@@ -19,11 +19,8 @@ const (
 	dataOffStdout           uint32 = 0x0000
 	dataOffStderr           uint32 = 0x0008
 	dataOffHeap             uint32 = 0x0010
-	dataOffTryDepth         uint32 = 0x0018
+	dataOffTryFrame         uint32 = 0x0018
 	dataOffExceptionVal     uint32 = 0x0020
-	dataOffTryRSP           uint32 = 0x0028 // 64 * 8 = 512 bytes (0x0028 .. 0x0228)
-	dataOffTryRBP           uint32 = 0x0228 // 64 * 8 = 512 bytes (0x0228 .. 0x0428)
-	dataOffTryRIP           uint32 = 0x0428 // 64 * 8 = 512 bytes (0x0428 .. 0x0628)
 	dataOffProcessEnv       uint32 = 0x0628
 	dataOffArenaCur         uint32 = 0x0630
 	dataOffArenaEnd         uint32 = 0x0638
@@ -35,7 +32,8 @@ const (
 	dataOffCreateThread     uint32 = 0x0668
 	dataOffWaitSingleObject uint32 = 0x0670
 	dataOffGetEnvVar        uint32 = 0x0678
-	dataOffHeapFree         uint32 = 0x0680
+	dataOffGCActiveThreads  uint32 = 0x0688
+	dataOffPageBytes        uint32 = 0x0698
 	dataOffWs2_32           uint32 = 0x06C0
 	dataOffWSAStartup       uint32 = 0x06C8
 	dataOffSocket           uint32 = 0x06D0
@@ -46,14 +44,18 @@ const (
 	dataOffRecv             uint32 = 0x06F8
 	dataOffSend             uint32 = 0x0700
 	dataOffClosesocket      uint32 = 0x0708
-	dataOffClosureEnvs      uint32 = 0x0710
 	dataOffActiveSession    uint32 = 0x0718
 	dataOffActiveRequest    uint32 = 0x0720
 	dataOffGCThreadsStarted uint32 = 0x0728
 	dataOffGCBytesAllocated uint32 = 0x0730
+	dataOffGCAllocLock      uint32 = 0x0738
 	dataOffActiveArena      uint32 = 0x0740
-	dataOffGlobalArena      uint32 = 0x0750 // 32 bytes: [0]=headChunk, [8]=curChunk, [16]=bytesUsed, [24]=chunkCount
-	dataOffReqArena         uint32 = 0x0770 // 32 bytes: [0]=headChunk, [8]=curChunk, [16]=bytesUsed, [24]=chunkCount
+	dataOffHeapFree         uint32 = 0x0748
+	dataOffGCBytesReserved  uint32 = 0x0750
+	dataOffGCBytesReusable  uint32 = 0x0758
+	dataOffGCBytesReleased  uint32 = 0x0760
+	dataOffGCThreadHandles  uint32 = 0x0768
+	dataOffReqArena         uint32 = 0x0770 // [0]=headChunk, [8]=curChunk, [16]=usedOutsideCurrent, [24]=chunkCount
 	dataOffReqArenaActive   uint32 = 0x0790 // 0 or 1
 	dataOffStackBottom      uint32 = 0x0798
 	dataOffGCHead           uint32 = 0x07A0
@@ -70,11 +72,36 @@ const (
 	dataOffK32GetProcMem    uint32 = 0x07F8
 	dataOffCallStackDepth   uint32 = 0x0800
 	dataOffCallStackFrames  uint32 = 0x0808 // 30 * 8 bytes (0x0808 .. 0x08F8)
-	dataOffTryStackDepth    uint32 = 0x08F8
 	dataFixedSize           uint32 = 0x1000 // 4096 bytes reserved for runtime + globals
 )
 
 const nativeCallStackMaxFrames = 30
+const nativeGCFutureFlag = 4 // A dead Future may still own a joinable thread.
+const nativeGCBytesFlag = 8  // The payload contains bytes and no managed references.
+
+func closureEnvironment(fn *ir.Function) bool {
+	for _, instruction := range fn.EntryBlock.Instructions {
+		if call, ok := instruction.(*ir.CallRuntimeInst); ok && call.Func == "joss_closure_env_get" {
+			return true
+		}
+	}
+	return false
+}
+
+// Native GC statistic offsets, in the order used by std/mem/diagnostics.joss.
+var nativeGCStatOffsets = [...]uint32{
+	dataOffGCObjectsLive, dataOffGCBytesLive, dataOffGCTotalAllocs,
+	dataOffGCTotalFreed, dataOffGCCollections, dataOffGCThreshold,
+	dataOffGCBytesAllocated, dataOffGCBytesReserved, dataOffGCBytesReusable,
+	dataOffGCBytesReleased, dataOffGCThreadHandles, dataOffGCParkedCount,
+}
+
+// Darwin's proc_pidinfo(PROC_PIDTASKINFO) returns struct proc_taskinfo.
+const (
+	darwinTaskInfoFlavor         = 4
+	darwinTaskInfoSize           = 96
+	darwinTaskInfoResidentOffset = 8
+)
 
 func nativeStackFrameText(fn *ir.Function, line int) string {
 	if fn == nil {
@@ -120,6 +147,7 @@ type MachineCodeBuilder struct {
 	guiMode            bool
 	isJITMode          bool
 	usesExtendedStdlib bool
+	usesAsync          bool
 	prog               *ir.Program
 	text               bytes.Buffer
 	rodata             bytes.Buffer
@@ -322,6 +350,7 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 		return err
 	}
 	b.prog = prog
+	b.usesAsync = b.hasRelocTarget("fn_async", "fn_await")
 	if err := assignNativeGlobalOffsets(prog); err != nil {
 		return err
 	}
@@ -331,6 +360,11 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 		return err
 	}
 	b.emitEntrypointAndRuntime(prog.Functions["main"] != nil)
+	if b.usesAsync {
+		b.emitThreadContextHelpers()
+		b.emitPromoteSharedRequestArena()
+		b.emitGCParkedWorkers()
+	}
 
 	fnNames := make([]string, 0, len(prog.Functions))
 	for name := range prog.Functions {
@@ -353,7 +387,7 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 	if b.usesExtendedStdlib || b.hasRelocTarget("joss_print_f64", "joss_print_mixed") {
 		b.emitExtraPrintHelpers()
 	}
-	if b.usesExtendedStdlib || b.hasRelocTarget("joss_panic", "__joss_rt_throw") {
+	if b.usesAsync || b.usesExtendedStdlib || b.hasRelocTarget("joss_panic", "__joss_rt_throw") {
 		b.emitPanicHelpers()
 	}
 	if b.usesExtendedStdlib || b.hasRelocTarget("joss_str_concat", "joss_str_concat_i64") {
@@ -368,7 +402,7 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 	if b.usesExtendedStdlib || b.hasRelocTarget("fn_Exception_constructor", "fn_Exception_getMessage", "fn_Exception_getCode") {
 		b.emitExceptionHelpers()
 	}
-	if b.usesExtendedStdlib || b.hasRelocTarget("joss_map_new", "joss_obj_new", "joss_map_set_i64", "joss_map_set_str", "joss_map_delete_i64", "joss_closure_alloc", "joss_closure_prepare_call", "joss_closure_env_set", "joss_closure_env_get", "joss_set_active_session", "joss_get_active_session", "joss_router_list_custom_middlewares", "joss_router_register_middleware", "joss_set_active_request", "joss_get_active_request", "joss_map_get_i64", "fn_array_key_exists", "joss_map_get_str", "joss_obj_set_field_i64", "joss_obj_set_field_str", "joss_obj_get_field_i64", "joss_obj_get_field_str") {
+	if b.usesExtendedStdlib || b.hasRelocTarget("joss_map_new", "joss_obj_new", "joss_map_set_i64", "joss_map_set_str", "joss_map_delete_i64", "joss_closure_alloc", "joss_closure_prepare_call", "fn_async", "fn_await", "joss_set_active_session", "joss_get_active_session", "joss_router_list_custom_middlewares", "joss_router_register_middleware", "joss_set_active_request", "joss_get_active_request", "joss_map_get_i64", "fn_array_key_exists", "joss_map_get_str", "joss_obj_set_field_i64", "joss_obj_set_field_str", "joss_obj_get_field_i64", "joss_obj_get_field_str") {
 		b.emitMapAndObjectHelpers()
 	}
 	if b.usesExtendedStdlib || b.hasRelocTarget("fn_floatval_str", "fn_array_pop", "fn_joss_map_len", "joss_map_len", "fn_microtime") {
@@ -919,6 +953,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitBytes(0x48, 0x83, 0xE4, 0xF0) // and rsp, -16
 		b.emitBytes(0x48, 0x83, 0xEC, 0x20) // sub rsp, 32
 		b.emitCallLabel("__joss_os_init")
+		b.emitJITAbortBoundary(".jit_entry_return")
 		if b.prog != nil && b.prog.Functions["__joss_init_static_globals"] != nil {
 			b.emitCallLabel("fn___joss_init_static_globals")
 		}
@@ -929,7 +964,8 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 			b.emitBytes(0x31, 0xC9) // xor ecx, ecx
 		}
 		b.emitCallLabel("__joss_os_exit")
-		b.emitBytes(0x48, 0x89, 0xC8)       // mov rax, rcx (exit code in rax)
+		b.emitBytes(0x48, 0x89, 0xC8) // mov rax, rcx (exit code in rax)
+		b.defineLabel(".jit_entry_return")
 		b.emitBytes(0x48, 0x8D, 0x65, 0xC8) // lea rsp, [rbp - 56] (point to saved r15)
 		b.emitBytes(0x41, 0x5F)             // pop r15
 		b.emitBytes(0x41, 0x5E)             // pop r14
@@ -963,6 +999,10 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	// 2. OS Abstraction Layer (__joss_os_init, __joss_os_write, __joss_os_alloc, __joss_os_exit)
 	// =========================================================================
 	b.defineLabel("__joss_os_init")
+	b.emitNativePageSize()
+	if b.usesAsync {
+		b.emitThreadContextInit()
+	}
 	b.emitBytes(0x48, 0x89, 0xE2) // mov rdx, rsp
 	b.emitMovDataRDX(dataOffStackBottom)
 	b.emitBytes(0xBA, 0x00, 0x00, 0x10, 0x00) // mov edx, 1048576 (1 MiB)
@@ -1150,10 +1190,10 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitBytes(0x5F, 0x5E, 0xC3) // pop rdi; pop rsi; ret
 	}
 
-	// __joss_os_free_pages(rcx = ptr, rdx = size) -> void
+	// __joss_os_free_pages(rcx = ptr, rdx = size) -> rax = success
 	b.defineLabel("__joss_os_free_pages")
 	b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
-	b.emitJeLabel(".os_free_pages_ret")
+	b.emitJeLabel(".os_free_pages_invalid")
 	if b.target.OS == "windows" {
 		b.emitBytes(0x55, 0x48, 0x89, 0xE5, 0x48, 0x83, 0xEC, 0x20) // push rbp; mov rbp, rsp; sub rsp, 32
 		b.emitBytes(0x49, 0x89, 0xC8)                               // mov r8, rcx (lpMem)
@@ -1167,7 +1207,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitBytes(0x48, 0x89, 0xEC, 0x5D, 0xC3)
 	} else {
 		b.emitBytes(0x48, 0x85, 0xD2) // test rdx, rdx
-		b.emitJeLabel(".os_free_pages_ret")
+		b.emitJeLabel(".os_free_pages_invalid")
 		b.emitBytes(0x56, 0x57)       // push rsi; push rdi
 		b.emitBytes(0x48, 0x89, 0xCF) // mov rdi, rcx
 		b.emitBytes(0x48, 0x89, 0xD6) // mov rsi, rdx
@@ -1177,10 +1217,17 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 			b.emitBytes(0xB8, 0x0B, 0x00, 0x00, 0x00) // mov eax, 11 (sys_munmap)
 		}
 		b.emitBytes(0x0F, 0x05) // syscall
-		b.emitBytes(0x5F, 0x5E) // pop rdi; pop rsi
+		if b.target.OS == "darwin" {
+			b.emitBytes(0x0F, 0x93, 0xC0) // setnc al
+		} else {
+			b.emitBytes(0x48, 0x85, 0xC0, 0x0F, 0x94, 0xC0) // test rax, rax; setz al
+		}
+		b.emitBytes(0x0F, 0xB6, 0xC0) // movzx eax, al
+		b.emitBytes(0x5F, 0x5E)       // pop rdi; pop rsi
 	}
-	b.defineLabel(".os_free_pages_ret")
 	b.emitBytes(0xC3)
+	b.defineLabel(".os_free_pages_invalid")
+	b.emitBytes(0x31, 0xC0, 0xC3) // xor eax, eax; ret
 
 	// __joss_os_alloc(rcx = size) -> rax = zeroed memory pointer
 	b.defineLabel("__joss_os_alloc")
@@ -1193,17 +1240,28 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	// Fast bump-pointer arena path for allocations <= 65536 bytes
 	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x01, 0x00) // cmp rcx, 65536
 	b.emitJgLabel(".os_alloc_direct")
-	b.emitMovRAXData(dataOffArenaCur)
+	if b.usesAsync {
+		b.emitThreadDataAddress(8, dataOffArenaCur)
+		b.emitBytes(0x49, 0x8B, 0) // mov rax,[r8]
+	} else {
+		b.emitMovRAXData(dataOffArenaCur)
+	}
 	b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
 	b.emitJeLabel(".os_alloc_refill")
 	b.emitBytes(0x48, 0x8D, 0x14, 0x08) // lea rdx, [rax + rcx]
-	b.emitBytes(0x4C, 0x8B, 0x05)       // mov r8, [rip + dataOffArenaEnd]
-	patchArenaEnd := b.text.Len()
-	b.emitU32(0)
-	b.relocs = append(b.relocs, machineReloc{kind: relocData, patchOffset: patchArenaEnd, targetOff: dataOffArenaEnd})
-	b.emitBytes(0x4C, 0x39, 0xC2) // cmp rdx, r8
-	b.emitJaLabel(".os_alloc_refill")
-	b.emitMovDataRDX(dataOffArenaCur)
+	if b.usesAsync {
+		b.emitBytes(0x49, 0x3B, 0x50, byte(dataOffArenaEnd-dataOffArenaCur)) // cmp rdx,[r8+arenaEnd]
+		b.emitJaLabel(".os_alloc_refill")
+		b.emitBytes(0x49, 0x89, 0x10) // mov [r8],rdx
+	} else {
+		b.emitBytes(0x4C, 0x8B, 0x05) // mov r8, [rip + dataOffArenaEnd]
+		patchArenaEnd := b.text.Len()
+		b.emitU32(0)
+		b.relocs = append(b.relocs, machineReloc{kind: relocData, patchOffset: patchArenaEnd, targetOff: dataOffArenaEnd})
+		b.emitBytes(0x4C, 0x39, 0xC2) // cmp rdx, r8
+		b.emitJaLabel(".os_alloc_refill")
+		b.emitMovDataRDX(dataOffArenaCur)
+	}
 	b.emitBytes(0xC3) // ret (fast path)
 
 	b.defineLabel(".os_alloc_refill")
@@ -1222,12 +1280,15 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBytes(0x48, 0x85, 0xC9)             // test rcx, rcx
 	b.emitJeLabel(".refill_no_prev")
 	b.emitMovRAXData(dataOffArenaCur)
-	b.emitBytes(0x48, 0x89, 0x41, 0x10) // mov [rcx + 16], rax
+	b.emitBytes(0x48, 0x89, 0x41, 0x10)                   // mov [rcx + 16], rax
+	b.emitBytes(0x48, 0x29, 0xC8, 0x48, 0x83, 0xE8, 0x20) // used = cur - chunk - header
+	b.emitBytes(0x49, 0x01, 0x44, 0x24, 0x10)             // arena.usedOutsideCurrent += used
 	b.defineLabel(".refill_no_prev")
 	// Start with one page and grow to fit the allocation. Larger requests
 	// already take the dedicated-chunk path.
-	b.emitBytes(0x4C, 0x8D, 0xAB, 0x1F, 0x10, 0, 0) // r13 = alignUp(size + 32, 4096)
-	b.emitBytes(0x49, 0x81, 0xE5, 0, 0xF0, 0xFF, 0xFF)
+	b.emitBytes(0x48, 0x8D, 0x4B, nativeArenaChunkHeaderBytes+nativeGCHeaderBytes) // lea rcx, [rbx + headers]
+	b.emitRoundUpToNativePage()
+	b.emitBytes(0x49, 0x89, 0xCD)             // mov r13, rcx
 	b.emitBytes(0x49, 0x8B, 0x44, 0x24, 0x08) // rax = previous bump chunk
 	b.emitBytes(0x48, 0x85, 0xC0)
 	b.emitJeLabel(".refill_size_ready")
@@ -1238,17 +1299,18 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel(".refill_size_ready")
 	b.emitBytes(0x4C, 0x89, 0xE9) // rcx = mapping size
 	b.emitCallLabel("__joss_os_alloc_pages")
-	b.emitBytes(0x49, 0x8B, 0x0C, 0x24)       // mov rcx, [r12 + 0] (headChunk)
-	b.emitBytes(0x48, 0x89, 0x08)             // mov [rax + 0], rcx
-	b.emitBytes(0x4A, 0x8D, 0x14, 0x28)       // lea rdx, [rax+r13]
-	b.emitBytes(0x48, 0x89, 0x50, 0x08)       // mov [rax + 8], rdx
-	b.emitBytes(0x4C, 0x89, 0x68, 0x18)       // mov [rax + 24], r13
-	b.emitBytes(0x4C, 0x8D, 0x6C, 0x18, 0x20) // lea r13, [rax + rbx + 32]
-	b.emitBytes(0x4C, 0x89, 0x68, 0x10)       // mov [rax + 16], r13
-	b.emitBytes(0x49, 0x89, 0x04, 0x24)       // mov [r12 + 0], rax
-	b.emitBytes(0x49, 0x89, 0x44, 0x24, 0x08) // mov [r12 + 8], rax
-	b.emitBytes(0x49, 0xFF, 0x44, 0x24, 0x18) // inc qword ptr [r12 + 24]
-	b.emitBytes(0x4C, 0x89, 0xEA)             // mov rdx, r13
+	b.emitBytes(0x48, 0x83, 0xC0, nativeGCHeaderBytes) // skip the managed header
+	b.emitBytes(0x49, 0x8B, 0x0C, 0x24)                // mov rcx, [r12 + 0] (headChunk)
+	b.emitBytes(0x48, 0x89, 0x08)                      // mov [rax + 0], rcx
+	b.emitBytes(0x4A, 0x8D, 0x54, 0x28, 0xE8)          // lea rdx, [rax+r13-24]
+	b.emitBytes(0x48, 0x89, 0x50, 0x08)                // mov [rax + 8], rdx
+	b.emitBytes(0x4C, 0x89, 0x68, 0x18)                // mov [rax + 24], r13
+	b.emitBytes(0x4C, 0x8D, 0x6C, 0x18, 0x20)          // lea r13, [rax + rbx + 32]
+	b.emitBytes(0x4C, 0x89, 0x68, 0x10)                // mov [rax + 16], r13
+	b.emitBytes(0x49, 0x89, 0x04, 0x24)                // mov [r12 + 0], rax
+	b.emitBytes(0x49, 0x89, 0x44, 0x24, 0x08)          // mov [r12 + 8], rax
+	b.emitBytes(0x49, 0xFF, 0x44, 0x24, 0x18)          // inc qword ptr [r12 + 24]
+	b.emitBytes(0x4C, 0x89, 0xEA)                      // mov rdx, r13
 	b.emitMovDataRDX(dataOffArenaCur)
 	b.emitBytes(0x48, 0x8B, 0x50, 0x08) // mov rdx, [rax + 8] (end)
 	b.emitMovDataRDX(dataOffArenaEnd)
@@ -1263,19 +1325,22 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitBytes(0x49, 0x89, 0xC4) // mov r12, rax
 	b.emitBytes(0x4D, 0x85, 0xE4) // test r12, r12
 	b.emitJeLabel(".os_alloc_direct_global")
-	b.emitBytes(0x48, 0x8D, 0x8B, 0x1F, 0x10, 0x00, 0x00) // lea rcx, [rbx + 32 + 4095]
-	b.emitBytes(0x48, 0x81, 0xE1, 0x00, 0xF0, 0xFF, 0xFF) // and rcx, -4096
-	b.emitBytes(0x48, 0x89, 0xCB)                         // mov rbx, rcx (totalAlloc)
+	b.emitBytes(0x48, 0x8D, 0x4B, nativeArenaChunkHeaderBytes+nativeGCHeaderBytes) // lea rcx, [rbx + headers]
+	b.emitRoundUpToNativePage()
+	b.emitBytes(0x48, 0x89, 0xCB) // mov rbx, rcx (totalAlloc)
 	b.emitCallLabel("__joss_os_alloc_pages")
-	b.emitBytes(0x49, 0x8B, 0x0C, 0x24)       // mov rcx, [r12 + 0]
-	b.emitBytes(0x48, 0x89, 0x08)             // mov [rax + 0], rcx
-	b.emitBytes(0x48, 0x8D, 0x14, 0x18)       // lea rdx, [rax + rbx]
-	b.emitBytes(0x48, 0x89, 0x50, 0x08)       // mov [rax + 8], rdx
-	b.emitBytes(0x48, 0x89, 0x50, 0x10)       // mov [rax + 16], rdx
-	b.emitBytes(0x48, 0x89, 0x58, 0x18)       // mov [rax + 24], rbx
-	b.emitBytes(0x49, 0x89, 0x04, 0x24)       // mov [r12 + 0], rax
-	b.emitBytes(0x49, 0xFF, 0x44, 0x24, 0x18) // inc qword ptr [r12 + 24]
-	b.emitBytes(0x48, 0x83, 0xC0, 0x20)       // add rax, 32
+	b.emitBytes(0x48, 0x83, 0xC0, nativeGCHeaderBytes) // skip the managed header
+	b.emitBytes(0x49, 0x8B, 0x0C, 0x24)                // mov rcx, [r12 + 0]
+	b.emitBytes(0x48, 0x89, 0x08)                      // mov [rax + 0], rcx
+	b.emitBytes(0x48, 0x8D, 0x54, 0x18, 0xE8)          // lea rdx, [rax+rbx-24]
+	b.emitBytes(0x48, 0x89, 0x50, 0x08)                // mov [rax + 8], rdx
+	b.emitBytes(0x48, 0x89, 0x50, 0x10)                // mov [rax + 16], rdx
+	b.emitBytes(0x48, 0x89, 0x58, 0x18)                // mov [rax + 24], rbx
+	b.emitBytes(0x49, 0x89, 0x04, 0x24)                // mov [r12 + 0], rax
+	b.emitBytes(0x49, 0xFF, 0x44, 0x24, 0x18)          // inc qword ptr [r12 + 24]
+	b.emitBytes(0x48, 0x8D, 0x53, 0xC8)                // lea rdx, [rbx - 56] (dedicated payload capacity)
+	b.emitBytes(0x49, 0x01, 0x54, 0x24, 0x10)          // arena.usedOutsideCurrent += capacity
+	b.emitBytes(0x48, 0x83, 0xC0, 0x20)                // add rax, 32
 	b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x41, 0x5C, 0x5B, 0xC3)
 	b.defineLabel(".os_alloc_direct_global")
 	b.emitBytes(0x48, 0x89, 0xD9) // mov rcx, rbx
@@ -1296,7 +1361,7 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 		if b.target.OS == "darwin" {
 			b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x02) // mov eax, 0x2000001 (Darwin sys_exit)
 		} else {
-			b.emitBytes(0xB8, 0x3C, 0x00, 0x00, 0x00) // mov eax, 60 (Linux sys_exit)
+			b.emitBytes(0xB8, 0xE7, 0x00, 0x00, 0x00) // mov eax, 231 (Linux exit_group)
 		}
 		b.emitBytes(0x0F, 0x05) // syscall
 		b.emitBytes(0x0F, 0x0B)
@@ -1564,7 +1629,11 @@ func (b *MachineCodeBuilder) emitTruthinessHelpers() {
 	b.emitBytes(0x45, 0x85, 0xD2) // test r10d, r10d (tag == 0 -> JOSS_TAG_NULL)
 	b.emitJeLabel(".truthy_false")
 	b.emitBytes(0x48, 0x8B, 0x49, 0x08) // mov rcx, [rcx + 8] (unbox payload)
-	b.emitBytes(0x48, 0x85, 0xC9)       // test rcx, rcx
+	if b.prog != nil && b.prog.Functions["__joss_decimal_truthy"] != nil {
+		b.emitBytes(0x41, 0x83, 0xFA, nativeDecimalTag) // cmp r10d, decimal tag
+		b.emitJeLabel("fn___joss_decimal_truthy")
+	}
+	b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
 	b.emitJeLabel(".truthy_false")
 	b.emitBytes(0x41, 0x83, 0xFA, 0x04) // cmp r10d, 4 (JOSS_TAG_STRING)
 	b.emitJneLabel(".truthy_true")
@@ -1778,7 +1847,11 @@ func (b *MachineCodeBuilder) emitExtraPrintHelpers() {
 	b.emitJneLabel("joss_print_string")
 	b.emitBytes(0x44, 0x89, 0xD0)       // mov eax, r10d (tag)
 	b.emitBytes(0x48, 0x8B, 0x49, 0x08) // mov rcx, [rcx + 8] (payload)
-	b.emitBytes(0x83, 0xF8, 0x01)       // cmp eax, 1 (INT)
+	if b.prog != nil && b.prog.Functions["__joss_decimal_format"] != nil {
+		b.emitBytes(0x83, 0xF8, nativeDecimalTag) // cmp eax, decimal tag
+		b.emitJeLabel(".print_mixed_decimal")
+	}
+	b.emitBytes(0x83, 0xF8, 0x01) // cmp eax, 1 (INT)
 	b.emitJeLabel("joss_print_i64")
 	b.emitBytes(0x83, 0xF8, 0x03) // cmp eax, 3 (BOOL)
 	b.emitJeLabel("joss_print_bool")
@@ -1789,6 +1862,14 @@ func (b *MachineCodeBuilder) emitExtraPrintHelpers() {
 	b.emitJmpLabel("joss_print_i64")
 	b.defineLabel(".print_mixed_null")
 	b.emitBytes(0xC3)
+	if b.prog != nil && b.prog.Functions["__joss_decimal_format"] != nil {
+		b.defineLabel(".print_mixed_decimal")
+		b.emitBytes(0x48, 0x83, 0xEC, 0x28) // align stack and reserve shadow space
+		b.emitCallLabel("fn___joss_decimal_format")
+		b.emitBytes(0x48, 0x83, 0xC4, 0x28)
+		b.emitBytes(0x48, 0x89, 0xC1) // mov rcx, rax
+		b.emitJmpLabel("joss_print_string")
+	}
 }
 
 func (b *MachineCodeBuilder) emitPanicHelpers() {
@@ -1817,6 +1898,10 @@ func (b *MachineCodeBuilder) emitPanicHelpers() {
 	b.emitMovRAXData(dataOffCallStackDepth)
 	b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
 	b.emitJleLabel(".panic_trace_done")
+	b.emitBytes(0x48, 0x83, 0xF8, nativeCallStackMaxFrames) // cmp rax, frame capacity
+	b.emitJleLabel(".panic_trace_count_ready")
+	b.emitBytes(0xB8, nativeCallStackMaxFrames, 0, 0, 0) // mov eax, frame capacity
+	b.defineLabel(".panic_trace_count_ready")
 	b.emitBytes(0x49, 0x89, 0xC4) // mov r12, rax
 	b.emitBytes(0x49, 0xFF, 0xCC) // dec r12
 	b.defineLabel(".panic_trace_loop")
@@ -1833,34 +1918,37 @@ func (b *MachineCodeBuilder) emitPanicHelpers() {
 	b.emitBytes(0x49, 0xFF, 0xCC) // dec r12
 	b.emitJmpLabel(".panic_trace_loop")
 	b.defineLabel(".panic_trace_done")
-	b.emitBytes(0xB9, 0x01, 0x00, 0x00, 0x00) // exit(1)
-	b.emitCallLabel("__joss_os_exit")
 	if b.isJITMode {
-		b.emitBytes(0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00) // mov rax, 1
-		b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x5B, 0x5D, 0xC3) // add rsp, 40; pop rbx; pop rbp; ret
+		b.defineLabel("__joss_jit_abort")
+		b.emitMovRAXData(dataOffJITAbortFP)
+		b.emitMovRCXData(dataOffJITAbortPC)
+		b.emitBytes(0x48, 0x89, 0xC5) // mov rbp, rax
+		b.emitBytes(0xB8, 1, 0, 0, 0) // mov eax, 1
+		b.emitBytes(0xFF, 0xE1)       // jmp rcx
+	} else {
+		b.emitBytes(0xB9, 1, 0, 0, 0) // exit(1)
+		b.emitCallLabel("__joss_os_exit")
 	}
 
 	// __joss_rt_throw(rcx = exceptionVal)
 	b.defineLabel("__joss_rt_throw")
-	b.emitMovRAXData(dataOffTryDepth)
-	b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
-	b.emitJgLabel(".throw_unwind")
-	// Uncaught exception -> panic
-	b.emitJmpLabel("joss_panic")
-	b.defineLabel(".throw_unwind")
-	b.emitMovRAXData(dataOffTryStackDepth)
-	b.emitMovDataRAX(dataOffCallStackDepth)
-	b.emitMovRAXData(dataOffTryDepth)
-	b.emitBytes(0x48, 0xFF, 0xC8) // dec rax
-	b.emitMovDataRAX(dataOffTryDepth)
+	b.emitMovRAXData(dataOffTryFrame)
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJeLabel("joss_panic")
+	b.emitMovX64(8, 0)
 	b.emitMovDataRCX(dataOffExceptionVal)
-	b.emitLeaRDXData(dataOffTryRBP)
-	b.emitBytes(0x48, 0x8B, 0x2C, 0xC2) // mov rbp, [rdx + rax*8]
-	b.emitLeaRDXData(dataOffTryRSP)
-	b.emitBytes(0x48, 0x8B, 0x24, 0xC2) // mov rsp, [rdx + rax*8]
-	b.emitLeaRDXData(dataOffTryRIP)
-	b.emitBytes(0x48, 0x8B, 0x14, 0xC2) // mov rdx, [rdx + rax*8]
-	b.emitBytes(0xFF, 0xE2)             // jmp rdx
+	b.emitTryFrameRegister(0, tryFramePrev, true)
+	b.emitMovDataRAX(dataOffTryFrame)
+	b.emitTryFrameRegister(0, tryFrameCallDepth, true)
+	b.emitMovDataRAX(dataOffCallStackDepth)
+	for idx, reg := range x64TrySavedRegisters {
+		b.emitTryFrameRegister(reg, byte(tryFrameRegisters+idx*8), true)
+	}
+	b.emitTryFrameRegister(5, tryFrameFP, true)
+	b.emitTryFrameRegister(10, tryFrameSP, true)
+	b.emitTryFrameRegister(11, tryFramePC, true)
+	b.emitMovX64(4, 10)
+	b.emitBytes(0x41, 0xFF, 0xE3) // jmp r11
 }
 
 // Map buckets keep their original 15-bit ordering. The 256 directory slots
@@ -2094,12 +2182,12 @@ func (b *MachineCodeBuilder) emitMapAndObjectHelpers() {
 	b.defineLabel(".map_delete_ret")
 	b.emitBytes(0xC3)
 
-	if b.hasRelocTarget("joss_closure_alloc", "joss_closure_prepare_call") {
+	if b.hasRelocTarget("joss_closure_alloc", "joss_closure_prepare_call", "fn_async", "fn_await") {
 		// joss_closure_alloc(rcx = fn_ptr, rdx = env_map) -> rax = closureBox*
 		b.defineLabel("joss_closure_alloc")
 		b.emitBytes(0x55, 0x48, 0x89, 0xE5)       // push rbp; mov rbp, rsp
-		b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55) // push rbx; push r12; push r13
-		b.emitBytes(0x48, 0x83, 0xEC, 0x28)       // sub rsp, 40 (keeps 16-byte stack alignment + shadow space)
+		b.emitBytes(0x53, 0x41, 0x54)             // push rbx; push r12
+		b.emitBytes(0x48, 0x83, 0xEC, 0x20)       // sub rsp, 32
 		b.emitBytes(0x49, 0x89, 0xD4)             // mov r12, rdx (raw env_map)
 		b.emitCallLabel("joss_unbox_value")       // rcx = fn_ptr -> rax = unboxed fn_ptr
 		b.emitBytes(0x48, 0x89, 0xC3)             // mov rbx, rax
@@ -2108,7 +2196,6 @@ func (b *MachineCodeBuilder) emitMapAndObjectHelpers() {
 		b.emitBytes(0x49, 0x89, 0xC4)             // mov r12, rax
 		b.emitBytes(0xB9, 0x18, 0x00, 0x00, 0x00) // mov ecx, 24
 		b.emitCallLabel("__joss_os_alloc")
-		b.emitBytes(0x49, 0x89, 0xC5) // mov r13, rax
 		b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
 		b.emitJeLabel(".closure_alloc_done")
 		b.emitBytes(0x48, 0xB9) // mov rcx, 0x8192A3B400000009 (JOSS_TAG_CLOSURE = 9)
@@ -2116,108 +2203,25 @@ func (b *MachineCodeBuilder) emitMapAndObjectHelpers() {
 		b.emitBytes(0x48, 0x89, 0x08)       // mov [rax], rcx
 		b.emitBytes(0x48, 0x89, 0x58, 0x08) // mov [rax + 8], rbx
 		b.emitBytes(0x4C, 0x89, 0x60, 0x10) // mov [rax + 16], r12
-		b.emitBytes(0x48, 0x89, 0xD9)       // mov rcx, rbx
-		b.emitBytes(0x4C, 0x89, 0xE2)       // mov rdx, r12
-		b.emitCallLabel("joss_closure_env_set")
-		b.emitBytes(0x4C, 0x89, 0xE8) // mov rax, r13
 		b.defineLabel(".closure_alloc_done")
-		b.emitBytes(0x48, 0x83, 0xC4, 0x28)
-		b.emitBytes(0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3)
+		b.emitBytes(0x48, 0x83, 0xC4, 0x20)
+		b.emitBytes(0x41, 0x5C, 0x5B, 0x5D, 0xC3)
 
-		// joss_closure_prepare_call(rcx = callee) -> rax = ready fn_ptr
+		// Return the entry in RAX and its environment in R10.
 		b.defineLabel("joss_closure_prepare_call")
 		b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x40, 0x00) // cmp rcx, 0x400000
-		b.emitJlLabel("joss_unbox_value")
-		b.emitBytes(0x49, 0x89, 0xCB)       // mov r11, rcx
-		b.emitBytes(0x49, 0xC1, 0xEB, 0x30) // shr r11, 48
-		b.emitJneLabel("joss_unbox_value")
-		b.emitBytes(0x4C, 0x8B, 0x11) // mov r10, [rcx]
-		b.emitBytes(0x49, 0xBB)       // movabs r11, 0x8192A3B400000009
+		b.emitJlLabel(".closure_call_plain")
+		b.emitBytes(0x49, 0x89, 0xCB, 0x49, 0xC1, 0xEB, 0x30) // mov r11, rcx; shr r11, 48
+		b.emitJneLabel(".closure_call_plain")
+		b.emitBytes(0x4C, 0x8B, 0x11, 0x49, 0xBB) // mov r10, [rcx]; movabs r11, closure tag
 		b.emitU64(0x8192A3B400000009)
 		b.emitBytes(0x4D, 0x39, 0xDA) // cmp r10, r11
-		b.emitJneLabel("joss_unbox_value")
-		b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
-		b.emitBytes(0x53)                   // push rbx
-		b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
-		b.emitBytes(0x48, 0x8B, 0x59, 0x08) // mov rbx, [rcx + 8]
-		b.emitBytes(0x48, 0x8B, 0x51, 0x10) // mov rdx, [rcx + 16]
-		b.emitBytes(0x48, 0x89, 0xD9)       // mov rcx, rbx
-		b.emitCallLabel("joss_closure_env_set")
-		b.emitBytes(0x48, 0x89, 0xD8)       // mov rax, rbx
-		b.emitBytes(0x48, 0x83, 0xC4, 0x28) // add rsp, 40
-		b.emitBytes(0x5B, 0x5D, 0xC3)       // pop rbx; pop rbp; ret
-	}
-
-	if b.hasRelocTarget("joss_closure_env_set", "joss_closure_env_get", "joss_closure_alloc", "joss_closure_prepare_call") {
-		// joss_closure_env_set(rcx = fn_ptr, rdx = env_map)
-		b.defineLabel("joss_closure_env_set")
-		b.emitBytes(0x55)                   // push rbp
-		b.emitBytes(0x48, 0x89, 0xE5)       // mov rbp, rsp
-		b.emitBytes(0x53)                   // push rbx
-		b.emitBytes(0x41, 0x54)             // push r12
-		b.emitBytes(0x48, 0x83, 0xEC, 0x20) // sub rsp, 32
-		b.emitBytes(0x49, 0x89, 0xD4)       // mov r12, rdx (env_map)
-		b.emitCallLabel("joss_unbox_value") // rax = unboxed fn_ptr
-		b.emitBytes(0x48, 0x89, 0xC3)       // mov rbx, rax
-		b.emitBytes(0x48, 0x85, 0xDB)       // test rbx, rbx
-		b.emitJeLabel(".closure_set_done")
-		b.emitMovRAXData(dataOffClosureEnvs)
-		b.defineLabel(".closure_set_loop")
-		b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
-		b.emitJeLabel(".closure_set_alloc")
-		b.emitBytes(0x48, 0x39, 0x18)       // cmp [rax], rbx
-		b.emitJneLabel(".closure_set_next") //
-		b.emitBytes(0x4C, 0x89, 0x60, 0x08) // mov [rax + 8], r12
-		b.emitJmpLabel(".closure_set_done")
-		b.defineLabel(".closure_set_next")
-		b.emitBytes(0x48, 0x8B, 0x40, 0x10) // mov rax, [rax + 16]
-		b.emitJmpLabel(".closure_set_loop")
-		b.defineLabel(".closure_set_alloc")
-		b.emitBytes(0xB9, 0x18, 0x00, 0x00, 0x00) // mov ecx, 24
-		b.emitCallLabel("__joss_os_alloc")
-		b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
-		b.emitJeLabel(".closure_set_done")
-		b.emitBytes(0x48, 0x89, 0x18)       // mov [rax], rbx
-		b.emitBytes(0x4C, 0x89, 0x60, 0x08) // mov [rax + 8], r12
-		b.emitMovRCXData(dataOffClosureEnvs)
-		b.emitBytes(0x48, 0x89, 0x48, 0x10) // mov [rax + 16], rcx
-		b.emitMovDataRAX(dataOffClosureEnvs)
-		b.defineLabel(".closure_set_done")
-		b.emitBytes(0x48, 0x83, 0xC4, 0x20) // add rsp, 32
-		b.emitBytes(0x41, 0x5C)             // pop r12
-		b.emitBytes(0x5B)                   // pop rbx
-		b.emitBytes(0x5D)                   // pop rbp
-		b.emitBytes(0xC3)                   // ret
-
-		// joss_closure_env_get(rcx = fn_ptr) -> rax = env_map
-		b.defineLabel("joss_closure_env_get")
-		b.emitBytes(0x55)                   // push rbp
-		b.emitBytes(0x48, 0x89, 0xE5)       // mov rbp, rsp
-		b.emitBytes(0x48, 0x83, 0xEC, 0x20) // sub rsp, 32
-		b.emitCallLabel("joss_unbox_value") // rax = unboxed fn_ptr
-		b.emitBytes(0x48, 0x85, 0xC0)       // test rax, rax
-		b.emitJeLabel(".closure_get_empty")
-		b.emitBytes(0x48, 0x89, 0xC1) // mov rcx, rax
-		b.emitMovRAXData(dataOffClosureEnvs)
-		b.defineLabel(".closure_get_loop")
-		b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
-		b.emitJeLabel(".closure_get_empty")
-		b.emitBytes(0x48, 0x39, 0x08)       // cmp [rax], rcx
-		b.emitJneLabel(".closure_get_next") //
-		b.emitBytes(0x48, 0x8B, 0x50, 0x08) // mov rdx, [rax + 8]
-		b.emitBytes(0x48, 0x85, 0xD2)       // test rdx, rdx
-		b.emitJeLabel(".closure_get_next")
-		b.emitBytes(0x48, 0x89, 0xD0) // mov rax, rdx
-		b.emitJmpLabel(".closure_get_done")
-		b.defineLabel(".closure_get_next")
-		b.emitBytes(0x48, 0x8B, 0x40, 0x10) // mov rax, [rax + 16]
-		b.emitJmpLabel(".closure_get_loop")
-		b.defineLabel(".closure_get_empty")
-		b.emitCallLabel("joss_map_new")
-		b.defineLabel(".closure_get_done")
-		b.emitBytes(0x48, 0x83, 0xC4, 0x20) // add rsp, 32
-		b.emitBytes(0x5D)                   // pop rbp
-		b.emitBytes(0xC3)                   // ret
+		b.emitJneLabel(".closure_call_plain")
+		b.emitBytes(0x48, 0x8B, 0x41, 0x08, 0x4C, 0x8B, 0x51, 0x10, 0xC3) // mov rax, [rcx+8]; mov r10, [rcx+16]; ret
+		b.defineLabel(".closure_call_plain")
+		b.emitBytes(0x48, 0x83, 0xEC, 0x28)
+		b.emitCallLabel("joss_unbox_value")
+		b.emitBytes(0x45, 0x31, 0xD2, 0x48, 0x83, 0xC4, 0x28, 0xC3) // xor r10d,r10d; add rsp,40; ret
 	}
 
 	if b.hasRelocTarget("joss_set_active_session", "joss_get_active_session") {
@@ -2835,7 +2839,11 @@ func (b *MachineCodeBuilder) emitValueLengthAndTypeHelpers() {
 		b.emitJneLabel(".intval_not_boxed")
 		b.emitBytes(0x44, 0x89, 0xD0)       // mov eax, r10d (tag)
 		b.emitBytes(0x48, 0x8B, 0x49, 0x08) // mov rcx, [rcx + 8] (payload)
-		b.emitBytes(0x83, 0xF8, 0x02)       // cmp eax, 2 (JOSS_TAG_FLOAT)
+		if b.prog != nil && b.prog.Functions["__joss_decimal_to_int"] != nil {
+			b.emitBytes(0x83, 0xF8, nativeDecimalTag)
+			b.emitJeLabel("fn___joss_decimal_to_int")
+		}
+		b.emitBytes(0x83, 0xF8, 0x02) // cmp eax, 2 (JOSS_TAG_FLOAT)
 		b.emitJneLabel(".intval_not_float")
 		b.emitBytes(0x66, 0x48, 0x0F, 0x6E, 0xC1) // movq xmm0, rcx (IEEE-754 payload)
 		b.emitBytes(0xF2, 0x48, 0x0F, 0x2C, 0xC0) // cvttsd2si rax, xmm0
@@ -3085,6 +3093,8 @@ func (b *MachineCodeBuilder) emitExtendedValueKindAndFloatval() {
 		b.emitJeLabel(".value_kind_null")
 		b.emitBytes(0x41, 0x83, 0xFB, 0x01) // cmp r11d, 1
 		b.emitJeLabel(".value_kind_int")
+		b.emitBytes(0x41, 0x83, 0xFB, nativeDecimalTag)
+		b.emitJeLabel(".value_kind_decimal")
 		b.emitBytes(0xB8, 0x08, 0x00, 0x00, 0x00) // mov eax, 8
 		b.emitJmpLabel(".value_kind_done")
 		b.defineLabel(".value_kind_null")
@@ -3098,6 +3108,9 @@ func (b *MachineCodeBuilder) emitExtendedValueKindAndFloatval() {
 		b.emitJmpLabel(".value_kind_done")
 		b.defineLabel(".value_kind_bool")
 		b.emitBytes(0xB8, 0x03, 0x00, 0x00, 0x00)
+		b.emitJmpLabel(".value_kind_done")
+		b.defineLabel(".value_kind_decimal")
+		b.emitBytes(0xB8, nativeDecimalTag, 0x00, 0x00, 0x00)
 		b.emitJmpLabel(".value_kind_done")
 		b.defineLabel(".value_kind_string")
 		b.emitBytes(0xB8, 0x04, 0x00, 0x00, 0x00)
@@ -3570,39 +3583,109 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 	}
 
 	// __joss_thread_trampoline(rcx = taskBox) -> eax = 0 (Win32 LPTHREAD_START_ROUTINE)
-	// taskBox layout: [0] = fnPtr, [8] = result, [16] = hThread
+	// taskBox layout: closure, result, thread handle, failure and join lock.
 	if b.hasRelocTarget("fn_async", "fn_await", "__joss_thread_trampoline") {
 		b.defineLabel("__joss_thread_trampoline")
 		b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
 		b.emitBytes(0x53)                   // push rbx
-		b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
+		if b.isJITMode {
+			b.emitBytes(0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57) // save rsi, rdi, r12..r15
+		}
+		b.emitBytes(0x48, 0x81, 0xEC)
+		b.emitU32(40 + nativeThreadContextBytes)
 		if b.target.OS != "windows" {
 			b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi (pthread start argument)
 		}
 		b.emitCallLabel("joss_unbox_value")
 		b.emitBytes(0x48, 0x89, 0xC3) // mov rbx, rax (unboxed taskBox)
 		b.emitBytes(0x48, 0x85, 0xDB) // test rbx, rbx
-		b.emitJeLabel(".await_ret_zero")
+		b.emitJeLabel(".thread_done")
+		b.emitBytes(0x48, 0x8D, 0x4C, 0x24, 40) // lea rcx, [rsp+40]
+		for _, offset := range nativeThreadZeroOffsets {
+			b.emitBytes(0x48, 0xC7, 0x81)
+			b.emitU32(offset)
+			b.emitU32(0)
+		}
+		b.emitBytes(0x48, 0x89, 0x89) // mov [rcx+offset], rcx (worker stack high bound)
+		b.emitU32(dataOffStackBottom)
+		b.emitBytes(0x48, 0x89, 0x99) // mov [rcx+offset], rbx (worker future)
+		b.emitU32(dataOffGCWorkerFuture)
+		b.emitCallLabel("__joss_thread_context_install")
+		b.emitBytes(0x85, 0xC0)
+		b.emitJeLabel(".thread_context_failed")
+		if b.isJITMode {
+			b.emitBytes(0x48, 0x89, 0x5C, 0x24, 32) // mov [rsp+32], rbx (taskBox)
+			b.emitJITAbortBoundary(".jit_worker_abort")
+		}
 		b.emitBytes(0x48, 0x8B, 0x0B) // mov rcx, [rbx + 0] (closure or fnPtr)
 		b.emitCallLabel("joss_closure_prepare_call")
-		b.emitBytes(0xFF, 0xD0)             // call rax
+		b.emitCallPreparedClosureNoArgs()
 		b.emitBytes(0x48, 0x89, 0x43, 0x08) // mov [rbx + 8], rax (result)
+		b.defineLabel(".thread_cleanup")
+		b.emitBytes(0xBA, nativeRequestShared, 0, 0, 0)
+		b.emitMovDataRDX(dataOffRequestState)
+		b.emitCallLabel("joss_req_arena_release")
+		b.emitBytes(0x31, 0xC9)
+		b.emitCallLabel("__joss_thread_context_install")
+		b.emitJmpLabel(".thread_done")
+		b.defineLabel(".thread_context_failed")
+		if b.isJITMode {
+			const message = nativeThreadContextError + "\n"
+			b.emitBytes(0xB9, 1, 0, 0, 0) // stderr
+			b.emitLeaRDXString(message)
+			b.emitBytes(0x41, 0xB8)
+			b.emitU32(uint32(len(message))) // mov r8d, length
+			b.emitCallLabel("__joss_os_write")
+			b.emitBytes(0x48, 0xC7, 0x43, futureFailureOffset, 1, 0, 0, 0) // taskBox.failed = 1
+			b.emitJmpLabel(".thread_done")
+			b.defineLabel(".jit_worker_abort")
+			b.emitBytes(0x48, 0x8D, 0xA5) // lea rsp, [rbp - 56 - worker locals]
+			b.emitU32(^uint32(56 + 40 + nativeThreadContextBytes - 1))
+			b.emitBytes(0x48, 0x8B, 0x5C, 0x24, 32)                        // mov rbx, [rsp+32]
+			b.emitBytes(0x48, 0xC7, 0x43, futureFailureOffset, 1, 0, 0, 0) // taskBox.failed = 1
+			b.emitJmpLabel(".thread_cleanup")
+		} else {
+			b.emitLeaRCXString(nativeThreadContextError)
+			b.emitCallLabel("joss_panic")
+		}
+		b.defineLabel(".thread_done")
+		b.emitLeaRDXData(dataOffGCActiveThreads)
+		b.emitBytes(0xF0, 0x48, 0xFF, 0x0A) // lock dec qword ptr [rdx]
 		b.emitBytes(0x31, 0xC0)             // xor eax, eax
-		b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x5B, 0x5D, 0xC3)
+		b.emitBytes(0x48, 0x81, 0xC4)
+		b.emitU32(40 + nativeThreadContextBytes)
+		if b.isJITMode {
+			b.emitBytes(0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5F, 0x5E) // restore r15..r12, rdi, rsi
+		}
+		b.emitBytes(0x5B, 0x5D, 0xC3)
 
 		// fn_async(rcx = fnPtr) -> rax = taskBox
 		b.defineLabel("fn_async")
 		b.emitBytes(0xBA, 1, 0, 0, 0)
 		b.emitMovDataRDX(dataOffGCThreadsStarted)
-		b.emitBytes(0x55, 0x48, 0x89, 0xE5)       // push rbp; mov rbp, rsp
-		b.emitBytes(0x53, 0x41, 0x54)             // push rbx; push r12
-		b.emitBytes(0x48, 0x83, 0xEC, 0x40)       // sub rsp, 64
-		b.emitBytes(0x48, 0x89, 0xCB)             // mov rbx, rcx (fnPtr)
-		b.emitBytes(0xB9, 0x18, 0x00, 0x00, 0x00) // mov ecx, 24 (taskBox)
-		b.emitCallLabel("__joss_os_alloc")
+		b.emitBytes(0x55, 0x48, 0x89, 0xE5)                               // push rbp; mov rbp, rsp
+		b.emitBytes(0x53, 0x41, 0x54)                                     // push rbx; push r12
+		b.emitBytes(0x48, 0x83, 0xEC, 0x40)                               // sub rsp, 64
+		b.emitBytes(0x48, 0x89, 0xCB)                                     // mov rbx, rcx (fnPtr)
+		b.emitBytes(0xB9, futureBytes, 0, 0, 0)                           // mov ecx, taskBox size
+		b.emitCallLabel("__joss_gc_alloc")                                // futures may be awaited after their creating request
 		b.emitBytes(0x49, 0x89, 0xC4)                                     // mov r12, rax (taskBox)
+		b.emitBytes(0x49, 0x83, 0x4C, 0x24, 0xF8, nativeGCFutureFlag)     // or qword ptr [r12 - 8], Future flag
 		b.emitBytes(0x49, 0x89, 0x1C, 0x24)                               // mov [r12 + 0], rbx (fnPtr)
 		b.emitBytes(0x49, 0xC7, 0x44, 0x24, 0x10, 0x00, 0x00, 0x00, 0x00) // mov qword ptr [r12 + 16], 0 (hThread)
+		b.emitBytes(0x49, 0xC7, 0x44, 0x24, futureFailureOffset, 0, 0, 0, 0)
+		b.emitBytes(0x49, 0xC7, 0x44, 0x24, futureJoinLock, 0, 0, 0, 0)
+		b.emitMovRAXData(dataOffRequestState)
+		b.emitBytes(0x48, 0x83, 0xF8, nativeRequestOpen)
+		b.emitJneLabel(".async_request_marked")
+		b.emitBytes(0xBA, nativeRequestShared, 0, 0, 0)
+		b.emitMovDataRDX(dataOffRequestState)
+		b.defineLabel(".async_request_marked")
+		b.emitLeaRDXData(dataOffGCActiveThreads)
+		b.emitBytes(0xF0, 0x48, 0xFF, 0x02) // lock inc qword ptr [rdx] before starting the worker
+		b.emitMovRAXData(dataOffThreadContextKey)
+		b.emitBytes(0x48, 0x85, 0xC0)
+		b.emitJeLabel(".async_sync_fallback")
 		if b.target.OS == "windows" {
 			// CreateThread(NULL, 0, __joss_thread_trampoline, taskBox, 0, NULL).
 			// The task box is process-owned until await or process shutdown.
@@ -3618,8 +3701,6 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 			b.emitBytes(0x48, 0x85, 0xC0)
 			b.emitJeLabel(".async_sync_fallback")
 			b.emitBytes(0x49, 0x89, 0x44, 0x24, 0x10) // taskBox.hThread=rax
-			b.emitBytes(0x4C, 0x89, 0xE0)             // rax=taskBox
-			b.emitJmpLabel(".async_done")
 		} else {
 			// pthread_create(&taskBox.thread, NULL, trampoline, taskBox).
 			b.emitBytes(0x49, 0x8D, 0x7C, 0x24, 0x10) // lea rdi, [r12+16]
@@ -3641,13 +3722,17 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 			}
 			b.emitBytes(0x85, 0xC0) // test eax, eax
 			b.emitJneLabel(".async_sync_fallback")
-			b.emitBytes(0x4C, 0x89, 0xE0) // mov rax, r12
-			b.emitJmpLabel(".async_done")
 		}
+		b.emitLeaRDXData(dataOffGCThreadHandles)
+		b.emitBytes(0xF0, 0x48, 0xFF, 0x02) // lock inc qword ptr [rdx]
+		b.emitBytes(0x4C, 0x89, 0xE0)       // mov rax, r12
+		b.emitJmpLabel(".async_done")
 		b.defineLabel(".async_sync_fallback")
-		b.emitBytes(0x48, 0x89, 0xD9) // mov rcx, rbx (closure or fnPtr)
+		b.emitLeaRDXData(dataOffGCActiveThreads)
+		b.emitBytes(0xF0, 0x48, 0xFF, 0x0A) // undo the reservation when starting the worker failed
+		b.emitBytes(0x48, 0x89, 0xD9)       // mov rcx, rbx (closure or fnPtr)
 		b.emitCallLabel("joss_closure_prepare_call")
-		b.emitBytes(0xFF, 0xD0)                   // call rax
+		b.emitCallPreparedClosureNoArgs()
 		b.emitBytes(0x49, 0x89, 0x44, 0x24, 0x08) // mov [r12 + 8], rax (result)
 		b.emitBytes(0x4C, 0x89, 0xE0)             // mov rax, r12
 		b.defineLabel(".async_done")
@@ -3666,38 +3751,12 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.emitBytes(0x48, 0x89, 0xC3) // mov rbx, rax (unboxed taskBox)
 		b.emitBytes(0x48, 0x85, 0xDB) // test rbx, rbx
 		b.emitJeLabel(".await_ret_zero")
-		if b.target.OS == "windows" {
-			b.emitBytes(0x48, 0x8B, 0x4B, 0x10) // mov rcx, [rbx + 16] (hThread)
-			b.emitBytes(0x48, 0x85, 0xC9)       // test rcx, rcx
-			b.emitJeLabel(".await_load_res")
-			b.emitBytes(0xBA, 0xFF, 0xFF, 0xFF, 0xFF) // mov edx, 0xFFFFFFFF (INFINITE)
-			b.emitMovRAXData(dataOffWaitSingleObject)
-			b.emitBytes(0xFF, 0xD0)             // call rax
-			b.emitBytes(0x48, 0x8B, 0x4B, 0x10) // mov rcx, [rbx + 16]
-			b.emitMovRAXData(dataOffCloseHandle)
-			b.emitBytes(0xFF, 0xD0)                                     // call rax
-			b.emitBytes(0x48, 0xC7, 0x43, 0x10, 0x00, 0x00, 0x00, 0x00) // mov qword ptr [rbx + 16], 0
-		} else {
-			b.emitBytes(0x48, 0x8B, 0x7B, 0x10) // mov rdi, [rbx+16] (pthread_t)
-			b.emitBytes(0x48, 0x85, 0xFF)       // test rdi, rdi
-			b.emitJeLabel(".await_load_res")
-			b.emitBytes(0x31, 0xF6) // xor esi, esi (retval=NULL)
-			pthreadLib := "libc.so.6"
-			if b.target.OS == "darwin" {
-				pthreadLib = "/usr/lib/libSystem.B.dylib"
-			}
-			key := b.registerDynamicImport(pthreadLib, "pthread_join")
-			b.emitBytes(0xFF, 0x15)
-			patchOff := b.text.Len()
-			b.emitU32(0)
-			if b.target.OS == "darwin" {
-				b.relocs = append(b.relocs, machineReloc{kind: relocDynamicIAT, patchOffset: patchOff, dynamicIATKey: key})
-			} else {
-				b.elfRelocs = append(b.elfRelocs, ELFRelocPatch{TextOffset: uint32(patchOff), Symbol: "pthread_join"})
-			}
-			b.emitBytes(0x48, 0xC7, 0x43, 0x10, 0x00, 0x00, 0x00, 0x00)
+		b.emitBytes(0x48, 0x89, 0xD9) // mov rcx, rbx
+		b.emitCallLabel("__joss_future_join")
+		if b.isJITMode {
+			b.emitBytes(0x48, 0x83, 0x7B, futureFailureOffset, 0) // cmp qword ptr [rbx+24], 0
+			b.emitJneLabel("__joss_jit_abort")
 		}
-		b.defineLabel(".await_load_res")
 		b.emitBytes(0x48, 0x8B, 0x43, 0x08) // mov rax, [rbx + 8] (result)
 		b.emitJmpLabel(".await_epilogue")
 		b.defineLabel(".await_ret_zero")
@@ -3706,6 +3765,46 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x5B, 0x5D) // add rsp, 40; pop rbx; pop rbp
 		b.defineLabel(".await_ret_null")
 		b.emitBytes(0xC3)
+
+		// Await and the sweep share ownership of a joinable thread.
+		b.defineLabel("__joss_future_join")
+		b.emitBytes(0x53, 0x48, 0x83, 0xEC, 0x20)     // push rbx; sub rsp, 32
+		b.emitBytes(0x48, 0x89, 0xCB)                 // mov rbx, rcx
+		b.emitBytes(0x48, 0x8D, 0x4B, futureJoinLock) // lea rcx, [rbx + join lock]
+		b.emitCallLabel("__joss_future_join_lock")
+		b.emitBytes(0x48, 0x8B, 0x4B, 0x10) // mov rcx, [rbx + 16]
+		b.emitBytes(0x48, 0x85, 0xC9)
+		b.emitJeLabel(".future_join_done")
+		b.emitCallLabel("__joss_future_wait_handle")
+		b.emitBytes(0x85, 0xC0) // test eax, eax (WAIT_OBJECT_0 or successful pthread_join)
+		b.emitJneLabel(".future_join_done")
+		if b.target.OS == "windows" {
+			b.emitBytes(0x48, 0x8B, 0x4B, 0x10) // mov rcx, [rbx + 16]
+			b.emitMovRAXData(dataOffCloseHandle)
+			b.emitBytes(0xFF, 0xD0, 0x85, 0xC0) // call rax; test eax, eax
+			b.emitJeLabel(".future_join_done")
+		}
+		b.emitBytes(0x48, 0xC7, 0x43, 0x10, 0, 0, 0, 0) // mov qword ptr [rbx + 16], 0
+		b.emitLeaRDXData(dataOffGCThreadHandles)
+		b.emitBytes(0xF0, 0x48, 0xFF, 0x0A) // lock dec qword ptr [rdx]
+		b.defineLabel(".future_join_done")
+		b.emitBytes(0x48, 0x8D, 0x4B, futureJoinLock)
+		b.emitCallLabel("__joss_future_join_unlock")
+		b.emitBytes(0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3)
+
+		b.emitFutureJoinLock()
+		b.emitNativeWaitSafepoint("__joss_future_wait_handle", "__joss_future_wait_platform")
+		b.emitBytes(0x48, 0x83, 0xEC, 0x28) // align stack and reserve shadow space
+		if b.target.OS == "windows" {
+			b.emitBytes(0xBA, 0xFF, 0xFF, 0xFF, 0xFF) // mov edx, INFINITE
+			b.emitMovRAXData(dataOffWaitSingleObject)
+			b.emitBytes(0xFF, 0xD0)
+		} else {
+			b.emitBytes(0x57, 0x56, 0x48, 0x89, 0xCF, 0x31, 0xF6) // save rdi, rsi; mov rdi, rcx; xor esi, esi
+			b.emitPlatformImportCall("c", "pthread_join")
+			b.emitBytes(0x5E, 0x5F)
+		}
+		b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0xC3)
 	}
 
 }
@@ -3831,7 +3930,7 @@ func (b *MachineCodeBuilder) emitNativeTime() {
 
 	// fn_sleep(seconds) -> 0
 	if b.hasRelocTarget("fn_sleep") {
-		b.defineLabel("fn_sleep")
+		b.emitNativeWaitSafepoint("fn_sleep", "__joss_sleep_platform")
 		if b.target.OS == "windows" {
 			b.emitBytes(0x48, 0x83, 0xEC, 0x28)                   // sub rsp, 40
 			b.emitBytes(0x48, 0x69, 0xC9, 0xE8, 0x03, 0x00, 0x00) // imul rcx, rcx, 1000
@@ -3868,7 +3967,7 @@ func (b *MachineCodeBuilder) emitNativeTime() {
 
 	// fn_usleep(micros) -> 0
 	if b.hasRelocTarget("fn_usleep") {
-		b.defineLabel("fn_usleep")
+		b.emitNativeWaitSafepoint("fn_usleep", "__joss_usleep_platform")
 		if b.target.OS == "windows" {
 			b.emitBytes(0x48, 0x83, 0xEC, 0x28)       // sub rsp, 40
 			b.emitBytes(0x48, 0x89, 0xC8)             // mov rax, rcx
@@ -4058,6 +4157,8 @@ type fnFrameLayout struct {
 	calleeSaveOffsets map[int]int32
 	frameSize         uint32
 	inTryDepth        int
+	tryFrameBase      int32
+	tryBlockDepth     map[*ir.BasicBlock]int
 	deferredSlowPaths []func()
 }
 
@@ -4252,7 +4353,7 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 				}
 			}
 			if res := inst.Result(); res != nil {
-				if res.Type().Kind == ir.TypeKindF64 || res.Type().Kind == ir.TypeKindDecimal {
+				if res.Type().Kind == ir.TypeKindF64 {
 					excludedTemps[res.ID] = true
 				}
 				off := tempOffsets[res.ID]
@@ -4282,7 +4383,12 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 		}
 	}
 
-	localsBytes := uint32(slotIdx-1) * 8
+	var tryBlockDepth map[*ir.BasicBlock]int
+	var maxTryDepth int
+	if hasTryCatch {
+		tryBlockDepth, maxTryDepth = nativeTryBlockDepth(fn.Blocks)
+	}
+	localsBytes := uint32(slotIdx-1)*8 + uint32(maxTryDepth*x64TryFrameBytes)
 	frameSize := alignUpU32(localsBytes+callAreaBytes, 16)
 	if frameSize < 32 {
 		frameSize = 32
@@ -4298,6 +4404,8 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 		savedCalleeRegs:   savedCalleeRegs,
 		calleeSaveOffsets: calleeSaveOffsets,
 		frameSize:         frameSize,
+		tryFrameBase:      -int32(localsBytes),
+		tryBlockDepth:     tryBlockDepth,
 	}
 
 	// Prologue: push rbp; mov rbp, rsp; sub rsp, frameSize
@@ -4311,6 +4419,9 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 	}
 	b.emitSaveCalleeRegs(layout)
 
+	if closureEnvironment(fn) {
+		b.emitMovX64(11, 0) // preserve the incoming environment before spilling stack arguments
+	}
 	// Spill incoming register/stack parameters into their frame slots
 	for idx, p := range fn.Params {
 		off := paramOffsets[cleanName(p.Name)]
@@ -4358,10 +4469,9 @@ func (b *MachineCodeBuilder) emitBlocks(fn *ir.Function, layout *fnFrameLayout, 
 		var cmpInst *ir.CompareInst
 		var brTerm *ir.BranchTerminator
 
-		if bt, ok := blk.Terminator.(*ir.BranchTerminator); ok && nInst > 0 {
+		if bt, ok := blk.Terminator.(*ir.BranchTerminator); ok && nInst > 0 && layout.inTryDepth == 0 {
 			if ci, isCmp := blk.Instructions[nInst-1].(*ir.CompareInst); isCmp && ci.Op != ir.OpSpaceship {
-				isFloatCmp := ci.Left.Type().Kind == ir.TypeKindF64 || ci.Right.Type().Kind == ir.TypeKindF64 ||
-					ci.Left.Type().Kind == ir.TypeKindDecimal || ci.Right.Type().Kind == ir.TypeKindDecimal
+				isFloatCmp := ci.Left.Type().Kind == ir.TypeKindF64 || ci.Right.Type().Kind == ir.TypeKindF64
 				if condTemp, isTemp := bt.Cond.(*ir.TempValue); isTemp && condTemp.ID == ci.Dest.ID && !isFloatCmp {
 					fuseBranch = true
 					cmpInst = ci
@@ -4461,19 +4571,23 @@ func (b *MachineCodeBuilder) emitTryCatch(fn *ir.Function, layout *fnFrameLayout
 	catchEntryLbl := fmt.Sprintf("%s_tc_catch_entry_%d", layout.fnLabel, tc.ID)
 	tryEndLbl := fmt.Sprintf("%s_tc_end_%d", layout.fnLabel, tc.ID)
 
-	// 1. Push exception frame at DATA_try_depth and remember logical call depth.
-	b.emitMovRAXData(dataOffCallStackDepth)
-	b.emitMovDataRAX(dataOffTryStackDepth)
-	b.emitMovRCXData(dataOffTryDepth)
-	b.emitLeaRDXData(dataOffTryRSP)
-	b.emitBytes(0x48, 0x89, 0x24, 0xCA) // mov [rdx + rcx*8], rsp
-	b.emitLeaRDXData(dataOffTryRBP)
-	b.emitBytes(0x48, 0x89, 0x2C, 0xCA) // mov [rdx + rcx*8], rbp
-	b.emitLeaRDXData(dataOffTryRIP)
+	// Publish the stack-resident handler only after saving its unwind state.
+	b.emitBytes(0x4C, 0x8D, 0x85) // lea r8,[rbp+record]
+	b.emitU32(uint32(layout.tryFrameBase + int32(layout.inTryDepth*x64TryFrameBytes)))
+	b.emitMovRAXData(dataOffTryFrame)
+	b.emitTryFrameRegister(0, tryFramePrev, false)
+	b.emitTryFrameRegister(4, tryFrameSP, false)
+	b.emitTryFrameRegister(5, tryFrameFP, false)
 	b.emitLeaRAXLabel(catchEntryLbl)
-	b.emitBytes(0x48, 0x89, 0x04, 0xCA) // mov [rdx + rcx*8], rax
-	b.emitBytes(0x48, 0xFF, 0xC1)       // inc rcx
-	b.emitMovDataRCX(dataOffTryDepth)
+	b.emitTryFrameRegister(0, tryFramePC, false)
+	b.emitMovRAXData(dataOffCallStackDepth)
+	b.emitTryFrameRegister(0, tryFrameCallDepth, false)
+	for idx, reg := range x64TrySavedRegisters {
+		b.emitTryFrameRegister(reg, byte(tryFrameRegisters+idx*8), false)
+	}
+	b.emitMovX64(0, 8)
+	b.emitMovDataRAX(dataOffTryFrame)
+	b.invalidateRegCache()
 
 	// 2. Emit TryBlocks with incremented inTryDepth
 	layout.inTryDepth++
@@ -4482,13 +4596,11 @@ func (b *MachineCodeBuilder) emitTryCatch(fn *ir.Function, layout *fnFrameLayout
 	}
 	layout.inTryDepth--
 
-	// 3. Normal completion of TryBlocks: pop exception frame and jump to tryEndLbl
-	b.emitMovRCXData(dataOffTryDepth)
-	b.emitBytes(0x48, 0xFF, 0xC9) // dec rcx
-	b.emitMovDataRCX(dataOffTryDepth)
+	// The normal exit drops this handler. The throw path already dropped it.
+	b.emitPopTryFrames(1, 0)
 	b.emitJmpLabel(tryEndLbl)
 
-	// 4. Catch handler entry: __joss_rt_throw has already popped DATA_try_depth and restored rbp/rsp
+	// 4. Catch handler entry: the throw path has already restored registers and removed this handler
 	b.defineLabel(catchEntryLbl)
 	if tc.CatchVarPtr != nil {
 		if temp, ok := tc.CatchVarPtr.(*ir.TempValue); ok {
@@ -4591,7 +4703,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		switch i.Val.Type().Kind {
 		case ir.TypeKindBool:
 			tag = 3
-		case ir.TypeKindF64, ir.TypeKindF32, ir.TypeKindDecimal:
+		case ir.TypeKindF64, ir.TypeKindF32:
 			tag = 2
 		case ir.TypeKindString:
 			tag = 4
@@ -4601,6 +4713,9 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			} else {
 				tag = 5
 			}
+		}
+		if i.Dest.Type().Kind == ir.TypeKindDecimal {
+			tag = nativeDecimalTag
 		}
 		b.emitLoadValToRAX(layout, i.Val)
 		b.emitBytes(0x48, 0x89, 0xC2) // mov rdx, rax
@@ -4616,9 +4731,8 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		b.emitStoreTempFromRAX(layout, i.Dest)
 
 	case *ir.BinaryInst:
-		isFloat := (i.Dest != nil && (i.Dest.Type().Kind == ir.TypeKindF64 || i.Dest.Type().Kind == ir.TypeKindDecimal)) ||
-			i.Left.Type().Kind == ir.TypeKindF64 || i.Right.Type().Kind == ir.TypeKindF64 ||
-			i.Left.Type().Kind == ir.TypeKindDecimal || i.Right.Type().Kind == ir.TypeKindDecimal
+		isFloat := (i.Dest != nil && i.Dest.Type().Kind == ir.TypeKindF64) ||
+			i.Left.Type().Kind == ir.TypeKindF64 || i.Right.Type().Kind == ir.TypeKindF64
 
 		if isFloat {
 			b.emitLoadValToXMM0(layout, i.Left)
@@ -4805,8 +4919,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			return nil
 		}
 
-		isFloatCmp := (i.Left.Type().Kind == ir.TypeKindF64 || i.Right.Type().Kind == ir.TypeKindF64 ||
-			i.Left.Type().Kind == ir.TypeKindDecimal || i.Right.Type().Kind == ir.TypeKindDecimal)
+		isFloatCmp := i.Left.Type().Kind == ir.TypeKindF64 || i.Right.Type().Kind == ir.TypeKindF64
 		if isFloatCmp {
 			b.emitLoadValToXMM0(layout, i.Left)
 			dispRight, hasDisp := getFloatStackDisp(layout, i.Right)
@@ -4930,7 +5043,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		b.emitLoadValToRAX(layout, i.Val)
 		switch i.Op {
 		case ir.OpNeg:
-			if i.Val.Type().Kind == ir.TypeKindF64 || i.Val.Type().Kind == ir.TypeKindDecimal || (i.Dest != nil && (i.Dest.Type().Kind == ir.TypeKindF64 || i.Dest.Type().Kind == ir.TypeKindDecimal)) {
+			if i.Val.Type().Kind == ir.TypeKindF64 || (i.Dest != nil && (i.Dest.Type().Kind == ir.TypeKindF64)) {
 				b.emitBytes(0x48, 0x0F, 0xBA, 0xF8, 0x3F) // btc rax, 63 (toggle IEEE-754 sign bit)
 			} else {
 				b.emitBytes(0x48, 0xF7, 0xD8) // neg rax
@@ -5053,7 +5166,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 				fnLabel = "joss_bool_to_str"
 			} else if len(i.Args) == 1 && i.Args[0].Type().IsInteger() {
 				fnLabel = "joss_i64_to_str"
-			} else if len(i.Args) > 0 && (i.Args[0].Type().Kind == ir.TypeKindF64 || i.Args[0].Type().Kind == ir.TypeKindDecimal) {
+			} else if len(i.Args) > 0 && (i.Args[0].Type().Kind == ir.TypeKindF64) {
 				fnLabel = "joss_f64_to_string"
 			} else {
 				fnLabel = "joss_to_string"
@@ -5064,18 +5177,18 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 				b.emitStoreTempFromRAX(layout, i.Dest)
 			}
 			return nil
-		} else if i.BuiltinID == "intval" && len(i.Args) > 0 && (i.Args[0].Type().Kind == ir.TypeKindF64 || i.Args[0].Type().Kind == ir.TypeKindDecimal) {
+		} else if i.BuiltinID == "intval" && len(i.Args) > 0 && (i.Args[0].Type().Kind == ir.TypeKindF64) {
 			b.emitLoadValToXMM0(layout, i.Args[0])
 			b.emitBytes(0xF2, 0x48, 0x0F, 0x2C, 0xC0) // cvttsd2si rax, xmm0 (truncate toward zero)
 			if i.Dest != nil {
 				b.emitStoreTempFromRAX(layout, i.Dest)
 			}
 			return nil
-		} else if (i.BuiltinID == "floatval" || i.BuiltinID == "decimal") && len(i.Args) > 0 {
+		} else if (i.BuiltinID == "floatval" || i.BuiltinID == "doubleval") && len(i.Args) > 0 {
 			argKind := i.Args[0].Type().Kind
 			if argKind == ir.TypeKindString {
 				fnLabel = "fn_floatval_str"
-			} else if argKind == ir.TypeKindF64 || argKind == ir.TypeKindDecimal {
+			} else if argKind == ir.TypeKindF64 {
 				b.emitLoadValToRAX(layout, i.Args[0])
 				if i.Dest != nil {
 					b.emitStoreTempFromRAX(layout, i.Dest)
@@ -5221,7 +5334,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 				fnLabel = "joss_bool_to_str"
 			} else if len(i.Args) == 1 && i.Args[0].Type().IsInteger() {
 				fnLabel = "joss_i64_to_str"
-			} else if len(i.Args) > 0 && (i.Args[0].Type().Kind == ir.TypeKindF64 || i.Args[0].Type().Kind == ir.TypeKindDecimal) {
+			} else if len(i.Args) > 0 && (i.Args[0].Type().Kind == ir.TypeKindF64) {
 				fnLabel = "joss_f64_to_string"
 			} else {
 				fnLabel = "joss_to_string"
@@ -5232,18 +5345,18 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 				b.emitStoreTempFromRAX(layout, i.Dest)
 			}
 			return nil
-		} else if i.Callee == "intval" && len(i.Args) > 0 && (i.Args[0].Type().Kind == ir.TypeKindF64 || i.Args[0].Type().Kind == ir.TypeKindDecimal) {
+		} else if i.Callee == "intval" && len(i.Args) > 0 && (i.Args[0].Type().Kind == ir.TypeKindF64) {
 			b.emitLoadValToXMM0(layout, i.Args[0])
 			b.emitBytes(0xF2, 0x48, 0x0F, 0x2C, 0xC0) // cvttsd2si rax, xmm0 (truncate toward zero)
 			if i.Dest != nil {
 				b.emitStoreTempFromRAX(layout, i.Dest)
 			}
 			return nil
-		} else if (i.Callee == "floatval" || i.Callee == "decimal") && len(i.Args) > 0 {
+		} else if (i.Callee == "floatval" || i.Callee == "doubleval") && len(i.Args) > 0 {
 			argKind := i.Args[0].Type().Kind
 			if argKind == ir.TypeKindString {
 				fnLabel = "fn_floatval_str"
-			} else if argKind == ir.TypeKindF64 || argKind == ir.TypeKindDecimal {
+			} else if argKind == ir.TypeKindF64 {
 				b.emitLoadValToRAX(layout, i.Args[0])
 				if i.Dest != nil {
 					b.emitStoreTempFromRAX(layout, i.Dest)
@@ -5270,6 +5383,12 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		}
 
 	case *ir.CallRuntimeInst:
+		if i.Func == "joss_closure_env_get" {
+			b.emitMovX64(0, 11)
+			b.invalidateRegCache()
+			b.emitStoreTempFromRAX(layout, i.Dest)
+			return nil
+		}
 		if i.Func == "joss_register_plugin_dispatcher" {
 			return nil
 		}
@@ -5311,7 +5430,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 				b.emitCallWithArgs(layout, "joss_bool_to_str", i.Args)
 			} else if len(i.Args) == 1 && i.Args[0].Type().IsInteger() {
 				b.emitCallWithArgs(layout, "joss_i64_to_str", i.Args)
-			} else if len(i.Args) > 0 && (i.Args[0].Type().Kind == ir.TypeKindF64 || i.Args[0].Type().Kind == ir.TypeKindDecimal) {
+			} else if len(i.Args) > 0 && (i.Args[0].Type().Kind == ir.TypeKindF64) {
 				b.emitCallWithArgs(layout, "joss_f64_to_string", i.Args)
 			} else {
 				b.emitCallWithArgs(layout, "joss_to_string", i.Args)
@@ -5346,6 +5465,11 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		}
 		lblRefill := fmt.Sprintf(".newobj_refill_%d", b.nextInlineLabelID())
 		lblDone := fmt.Sprintf(".newobj_done_%d", b.nextInlineLabelID())
+		if b.usesAsync {
+			b.emitMovRAXData(dataOffGCActiveThreads)
+			b.emitBytes(0x48, 0x85, 0xC0)
+			b.emitJneLabel(lblRefill)
+		}
 		b.emitMovRAXData(dataOffArenaCur)
 		b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
 		b.emitJeLabel(lblRefill)
@@ -5605,16 +5729,17 @@ func (b *MachineCodeBuilder) emitPushNativeStackFrame(fn *ir.Function, line int)
 	if frame == "" {
 		return
 	}
-	doneLabel := fmt.Sprintf(".stack_push_done_%d", b.nextInlineLabelID())
+	countLabel := fmt.Sprintf(".stack_push_count_%d", b.nextInlineLabelID())
 	b.emitMovRAXData(dataOffCallStackDepth)
 	b.emitBytes(0x48, 0x83, 0xF8, nativeCallStackMaxFrames) // cmp rax, 30
-	b.emitJgeLabel(doneLabel)
+	b.emitJgeLabel(countLabel)
 	b.emitLeaRDXData(dataOffCallStackFrames)
 	b.emitLeaRCXString(frame)
 	b.emitBytes(0x48, 0x89, 0x0C, 0xC2) // mov [rdx + rax*8], rcx
-	b.emitBytes(0x48, 0xFF, 0xC0)       // inc rax
+	b.defineLabel(countLabel)
+	// Count even omitted frames so the matching pops preserve the outer trace.
+	b.emitBytes(0x48, 0xFF, 0xC0) // inc rax
 	b.emitMovDataRAX(dataOffCallStackDepth)
-	b.defineLabel(doneLabel)
 }
 
 func (b *MachineCodeBuilder) emitPopNativeStackFrame() {
@@ -5784,10 +5909,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	b.defineLabel("__joss_arena_sync_out")
 	b.emitMovRAXData(dataOffActiveArena)
 	b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
-	b.emitJneLabel(".sync_out_have_arena")
-	b.emitLeaRDXData(dataOffGlobalArena)
-	b.emitBytes(0x48, 0x89, 0xD0) // mov rax, rdx
-	b.defineLabel(".sync_out_have_arena")
+	b.emitJeLabel(".sync_out_ret")
 	b.emitBytes(0x48, 0x8B, 0x48, 0x08) // mov rcx, [rax + 8] (curChunk)
 	b.emitBytes(0x48, 0x85, 0xC9)       // test rcx, rcx
 	b.emitJeLabel(".sync_out_ret")
@@ -5801,17 +5923,10 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	b.emitBytes(0x41, 0x54)       // push r12
 	b.emitBytes(0x49, 0x89, 0xCC) // mov r12, rcx
 	b.emitCallLabel("__joss_arena_sync_out")
-	b.emitBytes(0x4D, 0x85, 0xE4) // test r12, r12
-	b.emitJneLabel(".switch_set_active")
-	b.emitBytes(0x31, 0xD2) // xor edx, edx
-	b.emitMovDataRDX(dataOffActiveArena)
-	b.emitLeaRDXData(dataOffGlobalArena)
-	b.emitBytes(0x49, 0x89, 0xD4) // mov r12, rdx
-	b.emitJmpLabel(".switch_load_chunk")
-	b.defineLabel(".switch_set_active")
 	b.emitBytes(0x4C, 0x89, 0xE2) // mov rdx, r12
 	b.emitMovDataRDX(dataOffActiveArena)
-	b.defineLabel(".switch_load_chunk")
+	b.emitBytes(0x4D, 0x85, 0xE4) // test r12, r12
+	b.emitJeLabel(".switch_empty")
 	b.emitBytes(0x49, 0x8B, 0x4C, 0x24, 0x08) // mov rcx, [r12 + 8] (curChunk)
 	b.emitBytes(0x48, 0x85, 0xC9)             // test rcx, rcx
 	b.emitJeLabel(".switch_empty")
@@ -5827,7 +5942,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	b.emitBytes(0x41, 0x5C, 0xC3) // pop r12; ret
 
 	// joss_memory_arena_used_raw() -> rax = used bytes in active (or request) arena
-	if b.usesExtendedStdlib || b.programUsesAny("joss_memory_arena_used_raw", "joss_req_arena_begin", "req_arena_begin", "joss_req_arena_reset", "req_arena_reset", "joss_req_arena_release", "req_arena_release", "joss_req_arena_pause", "joss_req_arena_resume", "joss_owned_scope_begin", "joss_owned_scope_end", "joss_owned_scope_destroy") {
+	if b.usesAsync || b.usesExtendedStdlib || b.programUsesAny("joss_memory_arena_used_raw", "joss_req_arena_begin", "req_arena_begin", "joss_req_arena_reset", "req_arena_reset", "joss_req_arena_release", "req_arena_release", "joss_req_arena_pause", "joss_req_arena_resume", "joss_owned_scope_begin", "joss_owned_scope_end", "joss_owned_scope_destroy") {
 		b.defineLabel("joss_memory_arena_used_raw")
 		b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
 		b.emitCallLabel("__joss_arena_sync_out")
@@ -5837,27 +5952,11 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitLeaRDXData(dataOffReqArena)
 		b.emitBytes(0x48, 0x89, 0xD0) // mov rax, rdx
 		b.defineLabel(".arena_used_have")
-		b.emitBytes(0x48, 0x89, 0xC2) // mov rdx, rax (arena)
-		b.emitBytes(0x31, 0xC0)       // xor eax, eax (total = 0)
-		b.emitBytes(0x48, 0x8B, 0x0A) // mov rcx, [rdx + 0] (headChunk)
-		b.defineLabel(".arena_used_loop")
-		b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
-		b.emitJeLabel(".arena_used_check_inline")
-		b.emitBytes(0x4C, 0x8B, 0x41, 0x10) // mov r8, [rcx + 16] (curPtr)
-		b.emitBytes(0x49, 0x29, 0xC8)       // sub r8, rcx
-		b.emitBytes(0x49, 0x83, 0xE8, 0x20) // sub r8, 32
-		b.emitBytes(0x49, 0x83, 0xF8, 0x00) // cmp r8, 0
-		b.emitJleLabel(".arena_used_next")
-		b.emitBytes(0x4C, 0x01, 0xC0) // add rax, r8
-		b.defineLabel(".arena_used_next")
-		b.emitBytes(0x48, 0x8B, 0x09) // mov rcx, [rcx + 0]
-		b.emitJmpLabel(".arena_used_loop")
-		b.defineLabel(".arena_used_check_inline")
+		b.emitBytes(0x48, 0x89, 0xC2)       // mov rdx, rax (arena)
+		b.emitBytes(0x48, 0x8B, 0x42, 0x10) // mov rax, [rdx + 16] (usedOutsideCurrent)
 		b.emitBytes(0x48, 0x8B, 0x4A, 0x08) // mov rcx, [rdx + 8] (curChunk)
 		b.emitBytes(0x48, 0x85, 0xC9)       // test rcx, rcx
 		b.emitJeLabel(".arena_used_ret")
-		b.emitBytes(0x48, 0x83, 0x79, 0x18, 0x00) // cmp qword ptr [rcx + 24], 0 (inline?)
-		b.emitJneLabel(".arena_used_ret")
 		b.emitBytes(0x4C, 0x8B, 0x41, 0x10) // mov r8, [rcx + 16]
 		b.emitBytes(0x49, 0x29, 0xC8)       // sub r8, rcx
 		b.emitBytes(0x49, 0x83, 0xE8, 0x20) // sub r8, 32
@@ -5875,6 +5974,13 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitCallLabel("__joss_arena_switch_to")
 		b.emitBytes(0xBA, 0x01, 0x00, 0x00, 0x00)
 		b.emitMovDataRDX(dataOffReqArenaActive)
+		if b.usesAsync {
+			b.emitMovRAXData(dataOffRequestState)
+			b.emitBytes(0x48, 0x85, 0xC0)
+			b.emitJneLabel(".req_begin_state_done")
+			b.emitMovDataRDX(dataOffRequestState)
+			b.defineLabel(".req_begin_state_done")
+		}
 		b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x00)
 		b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0xC3)
 
@@ -5883,6 +5989,9 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55) // push rbx; push r12; push r13
 		b.emitBytes(0x48, 0x83, 0xEC, 0x30)       // sub rsp, 48 (Win64 shadow + 16-byte align)
 		b.emitCallLabel("__joss_arena_sync_out")
+		if b.usesAsync {
+			b.emitCallLabel("__joss_req_promote_if_shared")
+		}
 		b.emitLeaRDXData(dataOffReqArena)
 		b.emitBytes(0x49, 0x89, 0xD4)       // mov r12, rdx (reqArena)
 		b.emitBytes(0x45, 0x31, 0xED)       // xor r13d, r13d (kept = 0)
@@ -5894,19 +6003,21 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitBytes(0x48, 0x89, 0x4C, 0x24, 0x20) // mov [rsp+32], rcx
 		b.emitBytes(0x4D, 0x85, 0xED)             // test r13, r13
 		b.emitJneLabel(".req_reset_free")
-		b.emitBytes(0x48, 0x81, 0x7B, 0x18, 0x00, 0x10, 0x00, 0x00) // keep at most one 4 KiB chunk
+		b.emitMovRAXData(dataOffPageBytes)
+		b.emitBytes(0x48, 0x39, 0x43, 0x18) // cmp [rbx + 24], rax (one page)
 		b.emitJneLabel(".req_reset_free")
 		b.emitBytes(0x49, 0x89, 0xDD) // mov r13, rbx (keep first single-page chunk)
 		b.emitJmpLabel(".req_reset_next")
 		b.defineLabel(".req_reset_free")
-		b.emitBytes(0x48, 0x89, 0xD9)       // mov rcx, rbx
+		b.emitBytes(0x48, 0x8D, 0x4B, 0xE8) // mov rcx, rbx
 		b.emitBytes(0x48, 0x8B, 0x53, 0x18) // mov rdx, [rbx + 24]
 		b.emitCallLabel("__joss_os_free_pages")
 		b.defineLabel(".req_reset_next")
 		b.emitBytes(0x48, 0x8B, 0x5C, 0x24, 0x20) // mov rbx, [rsp+32]
 		b.emitJmpLabel(".req_reset_loop")
 		b.defineLabel(".req_reset_done")
-		b.emitBytes(0x4D, 0x85, 0xED) // test r13, r13
+		b.emitBytes(0x49, 0xC7, 0x44, 0x24, 0x10, 0, 0, 0, 0) // arena.usedOutsideCurrent = 0
+		b.emitBytes(0x4D, 0x85, 0xED)                         // test r13, r13
 		b.emitJeLabel(".req_reset_empty")
 		b.emitBytes(0x49, 0x8D, 0x4D, 0x20) // lea rcx, [r13 + 32]
 		b.emitBytes(0x49, 0x8B, 0x55, 0x10) // mov rdx, [r13 + 16] (curPtr)
@@ -5953,6 +6064,9 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.defineLabel("joss_req_arena_release")
 		b.emitBytes(0x53, 0x41, 0x54)       // push rbx; push r12
 		b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
+		if b.usesAsync {
+			b.emitCallLabel("__joss_req_promote_if_shared")
+		}
 		b.emitLeaRDXData(dataOffReqArena)
 		b.emitBytes(0x49, 0x89, 0xD4) // mov r12, rdx
 		b.emitMovRAXData(dataOffActiveArena)
@@ -5967,7 +6081,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitJeLabel(".req_rel_done")
 		b.emitBytes(0x48, 0x8B, 0x0B)
 		b.emitBytes(0x48, 0x89, 0x4C, 0x24, 0x18)
-		b.emitBytes(0x48, 0x89, 0xD9)
+		b.emitBytes(0x48, 0x8D, 0x4B, 0xE8)
 		b.emitBytes(0x48, 0x8B, 0x53, 0x18)
 		b.emitCallLabel("__joss_os_free_pages")
 		b.emitBytes(0x48, 0x8B, 0x5C, 0x24, 0x18)
@@ -5975,6 +6089,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.defineLabel(".req_rel_done")
 		b.emitBytes(0x49, 0xC7, 0x04, 0x24, 0, 0, 0, 0)
 		b.emitBytes(0x49, 0xC7, 0x44, 0x24, 0x08, 0, 0, 0, 0)
+		b.emitBytes(0x49, 0xC7, 0x44, 0x24, 0x10, 0, 0, 0, 0) // arena.usedOutsideCurrent = 0
 		b.emitBytes(0x49, 0xC7, 0x44, 0x24, 0x18, 0, 0, 0, 0)
 		b.emitBytes(0x31, 0xD2)
 		b.emitMovDataRDX(dataOffReqArenaActive)
@@ -6012,18 +6127,22 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.defineLabel(".req_resume_ret")
 		b.emitBytes(0x31, 0xC0, 0xC3)
 
-		// joss_owned_scope_begin() -> rax = scope handle (4 KiB page)
+		// joss_owned_scope_begin() -> rax = scope handle (one page)
 		b.defineLabel("joss_owned_scope_begin")
 		b.emitBytes(0x53, 0x48, 0x83, 0xEC, 0x20) // push rbx; sub rsp, 32
-		b.emitBytes(0xB9, 0x00, 0x10, 0x00, 0x00) // mov ecx, 4096
+		b.emitMovRAXData(dataOffPageBytes)
+		b.emitBytes(0x48, 0x89, 0xC1) // mov rcx, rax
 		b.emitCallLabel("__joss_os_alloc_pages")
-		b.emitBytes(0x48, 0x89, 0xC3)                   // mov rbx, rax (scope)
-		b.emitBytes(0x48, 0x8D, 0x93, 0x00, 0x10, 0, 0) // lea rdx, [rbx + 4096]
-		b.emitBytes(0x48, 0x89, 0x53, 0x38)             // mov [rbx + 56], rdx (endPtr)
-		b.emitBytes(0x48, 0x8D, 0x53, 0x50)             // lea rdx, [rbx + 80]
-		b.emitBytes(0x48, 0x89, 0x53, 0x40)             // mov [rbx + 64], rdx (curPtr)
-		b.emitBytes(0x48, 0x8D, 0x53, 0x30)             // lea rdx, [rbx + 48]
-		b.emitBytes(0x48, 0x89, 0x53, 0x08)             // mov [rbx + 8], rdx (curChunk)
+		b.emitBytes(0x48, 0x85, 0xC0)
+		b.emitJeLabel(".scope_begin_done")
+		b.emitBytes(0x48, 0x89, 0xC3) // mov rbx, rax (scope)
+		b.emitMovRDXData(dataOffPageBytes)
+		b.emitBytes(0x48, 0x01, 0xDA)       // add rdx, rbx
+		b.emitBytes(0x48, 0x89, 0x53, 0x38) // mov [rbx + 56], rdx (endPtr)
+		b.emitBytes(0x48, 0x8D, 0x53, 0x50) // lea rdx, [rbx + 80]
+		b.emitBytes(0x48, 0x89, 0x53, 0x40) // mov [rbx + 64], rdx (curPtr)
+		b.emitBytes(0x48, 0x8D, 0x53, 0x30) // lea rdx, [rbx + 48]
+		b.emitBytes(0x48, 0x89, 0x53, 0x08) // mov [rbx + 8], rdx (curChunk)
 		b.emitMovRAXData(dataOffActiveArena)
 		b.emitBytes(0x48, 0x89, 0x43, 0x20) // mov [rbx + 32], rax (prevActiveArena)
 		b.emitMovRAXData(dataOffReqArenaActive)
@@ -6033,6 +6152,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitBytes(0x31, 0xD2)
 		b.emitMovDataRDX(dataOffReqArenaActive)
 		b.emitBytes(0x48, 0x89, 0xD8) // mov rax, rbx
+		b.defineLabel(".scope_begin_done")
 		b.emitBytes(0x48, 0x83, 0xC4, 0x20, 0x5B, 0xC3)
 
 		// joss_owned_scope_end(rcx/rdi = scope) -> void
@@ -6076,14 +6196,14 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitJeLabel(".scope_destroy_self")
 		b.emitBytes(0x48, 0x8B, 0x0B)
 		b.emitBytes(0x48, 0x89, 0x4C, 0x24, 0x18)
-		b.emitBytes(0x48, 0x89, 0xD9)
+		b.emitBytes(0x48, 0x8D, 0x4B, 0xE8)
 		b.emitBytes(0x48, 0x8B, 0x53, 0x18)
 		b.emitCallLabel("__joss_os_free_pages")
 		b.emitBytes(0x48, 0x8B, 0x5C, 0x24, 0x18)
 		b.emitJmpLabel(".scope_destroy_loop")
 		b.defineLabel(".scope_destroy_self")
-		b.emitBytes(0x4C, 0x89, 0xE1)             // mov rcx, r12
-		b.emitBytes(0xBA, 0x00, 0x10, 0x00, 0x00) // mov edx, 4096
+		b.emitBytes(0x4C, 0x89, 0xE1) // mov rcx, r12
+		b.emitMovRDXData(dataOffPageBytes)
 		b.emitCallLabel("__joss_os_free_pages")
 		b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x41, 0x5C, 0x5B)
 		b.defineLabel(".scope_destroy_ret")
@@ -6092,9 +6212,22 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 
 	// __joss_gc_alloc(rcx = alignedSize) -> rax = zeroed payload ptr (with 24-byte GC header)
 	b.defineLabel("__joss_gc_alloc")
-	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55)             // push rbx; push r12; push r13
-	b.emitBytes(0x48, 0x83, 0xEC, 0x20)                   // sub rsp, 32
-	b.emitBytes(0x48, 0x89, 0xCB)                         // mov rbx, rcx (alignedSize)
+	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55) // push rbx; push r12; push r13
+	b.emitBytes(0x48, 0x83, 0xEC, 0x20)       // sub rsp, 32
+	b.emitBytes(0x48, 0x89, 0xCB)             // mov rbx, rcx (alignedSize)
+	b.emitMovRAXData(dataOffGCThreadsStarted)
+	b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
+	b.emitJeLabel(".gc_alloc_locked")
+	b.emitLeaRDXData(dataOffGCAllocLock)
+	b.defineLabel(".gc_alloc_lock_try")
+	b.emitBytes(0xB8, 1, 0, 0, 0, 0x87, 0x02) // mov eax, 1; xchg [rdx], eax
+	b.emitBytes(0x85, 0xC0)
+	b.emitJeLabel(".gc_alloc_locked")
+	b.defineLabel(".gc_alloc_lock_wait")
+	b.emitBytes(0xF3, 0x90, 0x83, 0x3A, 0) // pause; cmp dword ptr [rdx], 0
+	b.emitJneLabel(".gc_alloc_lock_wait")
+	b.emitJmpLabel(".gc_alloc_lock_try")
+	b.defineLabel(".gc_alloc_locked")
 	b.emitBytes(0x48, 0x81, 0xFB, 0x00, 0x10, 0x00, 0x00) // cmp rbx, 4096
 	b.emitJgLabel(".gc_alloc_large")
 	// Scan freelist (up to 16 nodes) for block with payloadSize >= rbx
@@ -6120,8 +6253,12 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	b.defineLabel(".gc_free_unlink_prev")
 	b.emitBytes(0x49, 0x89, 0x14, 0x24) // mov [r12 + 0], rdx
 	b.defineLabel(".gc_free_zero")
-	b.emitBytes(0x48, 0x8D, 0x48, 0x18) // lea rcx, [rax + 24]
-	b.emitBytes(0x48, 0x8B, 0x50, 0x08) // mov rdx, [rax + 8] (payloadSize)
+	b.emitBytes(0x48, 0xC7, 0x40, 0x10, 0, 0, 0, 0) // mov qword ptr [rax + 16], 0 (new object)
+	b.emitBytes(0x48, 0x8D, 0x48, 0x18)             // lea rcx, [rax + 24]
+	b.emitMovRDXData(dataOffGCBytesReusable)
+	b.emitBytes(0x48, 0x2B, 0x50, 0x08) // sub rdx, [rax + 8]
+	b.emitMovDataRDX(dataOffGCBytesReusable)
+	b.emitBytes(0x48, 0x8B, 0x50, 0x08) // mov rdx, [rax + 8]
 	b.emitBytes(0x48, 0x01, 0xCA)       // add rdx, rcx (end)
 	b.defineLabel(".gc_free_zero_loop")
 	b.emitBytes(0x48, 0x39, 0xD1)
@@ -6150,6 +6287,9 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	b.defineLabel(".gc_slab_refill")
 	b.emitBytes(0xB9, 0x00, 0x00, 0x04, 0x00) // mov ecx, 0x40000
 	b.emitCallLabel("__joss_os_alloc_pages")
+	b.emitMovRDXData(dataOffGCBytesReserved)
+	b.emitBytes(0x48, 0x81, 0xC2, 0x00, 0x00, 0x04, 0x00) // add rdx, 0x40000
+	b.emitMovDataRDX(dataOffGCBytesReserved)
 	b.emitBytes(0x4A, 0x8D, 0x14, 0x28) // lea rdx, [rax + r13]
 	b.emitMovDataRDX(dataOffGCSlabCur)
 	b.emitBytes(0x48, 0x8D, 0x90, 0x00, 0x00, 0x04, 0x00) // lea rdx, [rax + 0x40000]
@@ -6159,10 +6299,13 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	b.emitJmpLabel(".gc_alloc_link")
 
 	b.defineLabel(".gc_alloc_large")
-	b.emitBytes(0x48, 0x8D, 0x8B, 0x17, 0x10, 0x00, 0x00) // lea rcx, [rbx + 24 + 4095]
-	b.emitBytes(0x48, 0x81, 0xE1, 0x00, 0xF0, 0xFF, 0xFF) // and rcx, -4096
-	b.emitBytes(0x48, 0x89, 0xCB)                         // mov rbx, rcx (totalAlloc)
+	b.emitBytes(0x48, 0x8D, 0x4B, 24) // lea rcx, [rbx + 24]
+	b.emitRoundUpToNativePage()
+	b.emitBytes(0x48, 0x89, 0xCB) // mov rbx, rcx (totalAlloc)
 	b.emitCallLabel("__joss_os_alloc_pages")
+	b.emitMovRDXData(dataOffGCBytesReserved)
+	b.emitBytes(0x48, 0x01, 0xDA) // add rdx, rbx
+	b.emitMovDataRDX(dataOffGCBytesReserved)
 	b.emitBytes(0x48, 0x83, 0xEB, 0x18)             // sub rbx, 24 (payloadSize)
 	b.emitBytes(0x48, 0x89, 0x58, 0x08)             // mov [rax + 8], rbx
 	b.emitBytes(0x48, 0xC7, 0x40, 0x10, 2, 0, 0, 0) // mov qword ptr [rax + 16], 2 (dedicated OS pages)
@@ -6189,59 +6332,81 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	b.emitBytes(0x48, 0xFF, 0xC0)
 	b.emitBytes(0x48, 0x89, 0xC2)
 	b.emitMovDataRDX(dataOffGCTotalAllocs)
+	b.emitMovRAXData(dataOffGCThreadsStarted)
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJeLabel(".gc_alloc_return")
+	b.emitLeaRDXData(dataOffGCAllocLock)
+	b.emitBytes(0xC7, 0x02, 0, 0, 0, 0) // mov dword ptr [rdx], 0 (release)
+	b.defineLabel(".gc_alloc_return")
 	b.emitBytes(0x49, 0x8D, 0x44, 0x24, 0x18) // lea rax, [r12 + 24]
 	b.emitBytes(0x48, 0x83, 0xC4, 0x20, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0xC3)
 
-	// __joss_gc_mark_ptr(rcx = candidate, rdx = depth)
-	b.defineLabel("__joss_gc_mark_ptr")
-	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x40, 0x00) // cmp rcx, 0x400000
-	b.emitJlLabel(".gc_mark_ret")
-	b.emitBytes(0x48, 0x89, 0xC8)       // mov rax, rcx
-	b.emitBytes(0x48, 0xC1, 0xE8, 0x30) // shr rax, 48
-	b.emitBytes(0x48, 0x85, 0xC0)       // test rax, rax
-	b.emitJneLabel(".gc_mark_ret")
-	b.emitMovRAXData(dataOffGCHead)
-	b.defineLabel(".gc_mark_find_loop")
-	b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
-	b.emitJeLabel(".gc_mark_ret")
-	b.emitBytes(0x4C, 0x8D, 0x40, 0x18) // lea r8, [rax + 24]
-	b.emitBytes(0x4C, 0x39, 0xC1)       // cmp rcx, r8
-	b.emitJbLabel(".gc_mark_find_next")
-	b.emitBytes(0x4D, 0x89, 0xC1)       // mov r9, r8
-	b.emitBytes(0x4C, 0x03, 0x48, 0x08) // add r9, [rax + 8]
-	b.emitBytes(0x4C, 0x39, 0xC9)       // cmp rcx, r9
-	b.emitJaeLabel(".gc_mark_find_next")
-	b.emitBytes(0x48, 0xF7, 0x40, 0x10, 1, 0, 0, 0) // test qword ptr [rax + 16], 1
-	b.emitJneLabel(".gc_mark_ret")
-	b.emitBytes(0x48, 0x83, 0x48, 0x10, 1) // or qword ptr [rax + 16], 1
-	b.emitBytes(0x48, 0x83, 0xFA, 24)      // cmp rdx, 24
-	b.emitJaeLabel(".gc_mark_ret")
-	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55) // push rbx; push r12; push r13
-	b.emitBytes(0x48, 0x83, 0xEC, 0x20)       // sub rsp, 32
-	b.emitBytes(0x4C, 0x89, 0xC3)             // mov rbx, r8 (cur)
-	b.emitBytes(0x4D, 0x89, 0xCC)             // mov r12, r9 (end)
-	b.emitBytes(0x4C, 0x8D, 0x6A, 0x01)       // lea r13, [rdx + 1]
-	b.defineLabel(".gc_mark_scan_children")
-	b.emitBytes(0x48, 0x8D, 0x43, 0x08) // lea rax, [rbx + 8]
-	b.emitBytes(0x4C, 0x39, 0xE0)       // cmp rax, r12
-	b.emitJaLabel(".gc_mark_scan_done")
-	b.emitBytes(0x48, 0x8B, 0x0B) // mov rcx, [rbx]
-	b.emitBytes(0x4C, 0x89, 0xEA) // mov rdx, r13
-	b.emitCallLabel("__joss_gc_mark_ptr")
-	b.emitBytes(0x48, 0x83, 0xC3, 0x08) // add rbx, 8
-	b.emitJmpLabel(".gc_mark_scan_children")
-	b.defineLabel(".gc_mark_scan_done")
-	b.emitBytes(0x48, 0x83, 0xC4, 0x20, 0x41, 0x5D, 0x41, 0x5C, 0x5B)
-	b.defineLabel(".gc_mark_ret")
-	b.emitBytes(0xC3)
-	b.defineLabel(".gc_mark_find_next")
-	b.emitBytes(0x48, 0x8B, 0x00) // mov rax, [rax + 0]
-	b.emitJmpLabel(".gc_mark_find_loop")
+	indexedGC := hasProgramFunction(b.prog, "__joss_gc_mark_native")
+	if !indexedGC {
+		// __joss_gc_mark_ptr(rcx = candidate, rdx = depth)
+		b.defineLabel("__joss_gc_mark_ptr")
+		b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x40, 0x00) // cmp rcx, 0x400000
+		b.emitJlLabel(".gc_mark_ret")
+		b.emitBytes(0x48, 0x89, 0xC8)       // mov rax, rcx
+		b.emitBytes(0x48, 0xC1, 0xE8, 0x30) // shr rax, 48
+		b.emitBytes(0x48, 0x85, 0xC0)       // test rax, rax
+		b.emitJneLabel(".gc_mark_ret")
+		b.emitMovRAXData(dataOffGCHead)
+		b.defineLabel(".gc_mark_find_loop")
+		b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
+		b.emitJeLabel(".gc_mark_ret")
+		b.emitBytes(0x4C, 0x8D, 0x40, 0x18) // lea r8, [rax + 24]
+		b.emitBytes(0x4C, 0x39, 0xC1)       // cmp rcx, r8
+		b.emitJbLabel(".gc_mark_find_next")
+		b.emitBytes(0x4D, 0x89, 0xC1)       // mov r9, r8
+		b.emitBytes(0x4C, 0x03, 0x48, 0x08) // add r9, [rax + 8]
+		b.emitBytes(0x4C, 0x39, 0xC9)       // cmp rcx, r9
+		b.emitJaeLabel(".gc_mark_find_next")
+		b.emitBytes(0x48, 0xF7, 0x40, 0x10, 1, 0, 0, 0) // test qword ptr [rax + 16], 1
+		b.emitJneLabel(".gc_mark_ret")
+		b.emitBytes(0x48, 0x83, 0x48, 0x10, 1) // or qword ptr [rax + 16], 1
+		b.emitBytes(0x48, 0xF7, 0x40, 0x10, nativeGCBytesFlag, 0, 0, 0)
+		b.emitJneLabel(".gc_mark_ret")
+		b.emitBytes(0x48, 0x83, 0xFA, 24) // cmp rdx, 24
+		b.emitJaeLabel(".gc_mark_ret")
+		b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55) // push rbx; push r12; push r13
+		b.emitBytes(0x48, 0x83, 0xEC, 0x20)       // sub rsp, 32
+		b.emitBytes(0x4C, 0x89, 0xC3)             // mov rbx, r8 (cur)
+		b.emitBytes(0x4D, 0x89, 0xCC)             // mov r12, r9 (end)
+		b.emitBytes(0x4C, 0x8D, 0x6A, 0x01)       // lea r13, [rdx + 1]
+		b.defineLabel(".gc_mark_scan_children")
+		b.emitBytes(0x48, 0x8D, 0x43, 0x08) // lea rax, [rbx + 8]
+		b.emitBytes(0x4C, 0x39, 0xE0)       // cmp rax, r12
+		b.emitJaLabel(".gc_mark_scan_done")
+		b.emitBytes(0x48, 0x8B, 0x0B) // mov rcx, [rbx]
+		b.emitBytes(0x4C, 0x89, 0xEA) // mov rdx, r13
+		b.emitCallLabel("__joss_gc_mark_ptr")
+		b.emitBytes(0x48, 0x83, 0xC3, 0x08) // add rbx, 8
+		b.emitJmpLabel(".gc_mark_scan_children")
+		b.defineLabel(".gc_mark_scan_done")
+		b.emitBytes(0x48, 0x83, 0xC4, 0x20, 0x41, 0x5D, 0x41, 0x5C, 0x5B)
+		b.defineLabel(".gc_mark_ret")
+		b.emitBytes(0xC3)
+		b.defineLabel(".gc_mark_find_next")
+		b.emitBytes(0x48, 0x8B, 0x00) // mov rax, [rax + 0]
+		b.emitJmpLabel(".gc_mark_find_loop")
+	}
 
 	// joss_memory_gc_collect_raw() -> rax = freed object count
 	if b.usesExtendedStdlib || b.programUsesAny("joss_memory_gc_collect_raw", "joss_memory_gc_stat_raw") {
+		parkedGC := b.usesAsync && indexedGC
 		b.defineLabel("joss_memory_gc_collect_raw")
-		b.emitMovRAXData(dataOffGCThreadsStarted)
+		if parkedGC {
+			b.emitMovRAXData(dataOffGCWorkerFuture) // only the entry thread coordinates
+		} else {
+			b.emitMovRAXData(dataOffGCActiveThreads)
+		}
+		b.emitBytes(0x48, 0x85, 0xC0)
+		b.emitJneLabel(".gc_collect_unavailable")
+		b.emitMovRAXData(dataOffActiveArena)
+		b.emitBytes(0x48, 0x85, 0xC0)
+		b.emitJneLabel(".gc_collect_unavailable")
+		b.emitMovRAXData(dataOffRequestState)
 		b.emitBytes(0x48, 0x85, 0xC0)
 		b.emitJneLabel(".gc_collect_unavailable")
 		b.emitMovRAXData(dataOffGCCollecting)
@@ -6250,50 +6415,85 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.defineLabel(".gc_collect_unavailable")
 		b.emitBytes(0x31, 0xC0, 0xC3)
 		b.defineLabel(".gc_collect_go")
+		if parkedGC {
+			b.emitGCParkedLock(".gc_collect_lock")
+			b.emitMovRAXData(dataOffGCActiveThreads)
+			b.emitLeaRDXData(dataOffGCParkedCount)
+			b.emitBytes(0x48, 0x3B, 0x02) // cmp rax, [rdx]
+			b.emitJeLabel(".gc_collect_all_parked")
+			b.emitGCParkedUnlock()
+			b.emitJmpLabel(".gc_collect_unavailable")
+			b.defineLabel(".gc_collect_all_parked")
+		}
 		b.emitBytes(0xBA, 0x01, 0x00, 0x00, 0x00)
 		b.emitMovDataRDX(dataOffGCCollecting)
 		b.emitBytes(0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57) // 8 pushes
-		b.emitBytes(0x48, 0x83, 0xEC, 0x28)                                                 // sub rsp, 40
-		// Scan stack [rsp .. dataOffStackBottom]
-		b.emitBytes(0x49, 0x89, 0xE4) // mov r12, rsp
-		b.emitMovRAXData(dataOffStackBottom)
-		b.emitBytes(0x49, 0x89, 0xC5) // mov r13, rax
-		b.defineLabel(".gc_scan_stack_loop")
-		b.emitBytes(0x4D, 0x39, 0xEC) // cmp r12, r13
-		b.emitJaeLabel(".gc_scan_globals")
-		b.emitBytes(0x49, 0x8B, 0x0C, 0x24) // mov rcx, [r12]
-		b.emitBytes(0x31, 0xD2)             // xor edx, edx
-		b.emitCallLabel("__joss_gc_mark_ptr")
-		b.emitBytes(0x49, 0x83, 0xC4, 0x08) // add r12, 8
-		b.emitJmpLabel(".gc_scan_stack_loop")
-		// Scan global data [nativeGlobalDataStart .. dataFixedSize]
-		b.defineLabel(".gc_scan_globals")
-		b.emitLeaRDXData(nativeGlobalDataStart)
-		b.emitBytes(0x49, 0x89, 0xD4) // mov r12, rdx
-		b.emitLeaRDXData(dataFixedSize)
-		b.emitBytes(0x49, 0x89, 0xD5) // mov r13, rdx
-		b.defineLabel(".gc_scan_global_loop")
-		b.emitBytes(0x4D, 0x39, 0xEC)
-		b.emitJaeLabel(".gc_scan_rt_roots")
-		b.emitBytes(0x49, 0x8B, 0x0C, 0x24)
-		b.emitBytes(0x31, 0xD2)
-		b.emitCallLabel("__joss_gc_mark_ptr")
-		b.emitBytes(0x49, 0x83, 0xC4, 0x08)
-		b.emitJmpLabel(".gc_scan_global_loop")
-		// Scan runtime roots [dataOffGranDBTables .. dataOffActiveRequest+8] (GranDB, EnvMap, RequestParams, ClosureEnvs, ActiveSession, ActiveRequest)
-		b.defineLabel(".gc_scan_rt_roots")
-		b.emitLeaRDXData(dataOffGranDBTables)
-		b.emitBytes(0x49, 0x89, 0xD4)
-		b.emitLeaRDXData(dataOffActiveRequest + 8)
-		b.emitBytes(0x49, 0x89, 0xD5)
-		b.defineLabel(".gc_scan_rt_loop")
-		b.emitBytes(0x4D, 0x39, 0xEC)
-		b.emitJaeLabel(".gc_sweep_start")
-		b.emitBytes(0x49, 0x8B, 0x0C, 0x24)
-		b.emitBytes(0x31, 0xD2)
-		b.emitCallLabel("__joss_gc_mark_ptr")
-		b.emitBytes(0x49, 0x83, 0xC4, 0x08)
-		b.emitJmpLabel(".gc_scan_rt_loop")
+		b.emitBytes(0x48, 0x83, 0xEC, 0x68)                                                 // shadow space, two arguments, six range bounds, alignment
+		if indexedGC {
+			b.emitMovRAXData(dataOffGCParkedHead)
+			b.emitBytes(0x48, 0x89, 0x44, 0x24, 0x20) // argument 5, parked head
+			b.emitMovRAXData(dataOffGCParkedCount)
+			b.emitBytes(0x48, 0x89, 0x44, 0x24, 0x28) // argument 6, parked count
+			b.emitBytes(0x48, 0x89, 0x64, 0x24, 0x30) // stack low [rsp+48] = rsp
+			b.emitMovRAXData(dataOffStackBottom)
+			b.emitBytes(0x48, 0x89, 0x44, 0x24, 0x38) // stack high
+			b.emitLeaRDXData(nativeGlobalDataStart)
+			b.emitBytes(0x48, 0x89, 0x54, 0x24, 0x40)
+			b.emitLeaRDXData(dataFixedSize)
+			b.emitBytes(0x48, 0x89, 0x54, 0x24, 0x48)
+			b.emitLeaRDXData(dataOffGranDBTables)
+			b.emitBytes(0x48, 0x89, 0x54, 0x24, 0x50)
+			b.emitLeaRDXData(dataOffActiveRequest + 8)
+			b.emitBytes(0x48, 0x89, 0x54, 0x24, 0x58)
+			b.emitMovRCXData(dataOffGCHead)
+			b.emitMovRDXData(dataOffGCObjectsLive)
+			b.emitBytes(0x4C, 0x8D, 0x44, 0x24, 0x30) // lea r8, [rsp+48]
+			b.emitBytes(0x41, 0xB9, 3, 0, 0, 0)       // mov r9d, 3 root ranges
+			b.emitCallLabel("fn___joss_gc_mark_native")
+			b.emitBytes(0x48, 0x85, 0xC0)
+			b.emitJeLabel(".gc_collect_abort")
+		} else {
+			// Scan stack [rsp .. dataOffStackBottom]
+			b.emitBytes(0x49, 0x89, 0xE4) // mov r12, rsp
+			b.emitMovRAXData(dataOffStackBottom)
+			b.emitBytes(0x49, 0x89, 0xC5) // mov r13, rax
+			b.defineLabel(".gc_scan_stack_loop")
+			b.emitBytes(0x4D, 0x39, 0xEC) // cmp r12, r13
+			b.emitJaeLabel(".gc_scan_globals")
+			b.emitBytes(0x49, 0x8B, 0x0C, 0x24) // mov rcx, [r12]
+			b.emitBytes(0x31, 0xD2)             // xor edx, edx
+			b.emitCallLabel("__joss_gc_mark_ptr")
+			b.emitBytes(0x49, 0x83, 0xC4, 0x08) // add r12, 8
+			b.emitJmpLabel(".gc_scan_stack_loop")
+			// Scan global data [nativeGlobalDataStart .. dataFixedSize]
+			b.defineLabel(".gc_scan_globals")
+			b.emitLeaRDXData(nativeGlobalDataStart)
+			b.emitBytes(0x49, 0x89, 0xD4) // mov r12, rdx
+			b.emitLeaRDXData(dataFixedSize)
+			b.emitBytes(0x49, 0x89, 0xD5) // mov r13, rdx
+			b.defineLabel(".gc_scan_global_loop")
+			b.emitBytes(0x4D, 0x39, 0xEC)
+			b.emitJaeLabel(".gc_scan_rt_roots")
+			b.emitBytes(0x49, 0x8B, 0x0C, 0x24)
+			b.emitBytes(0x31, 0xD2)
+			b.emitCallLabel("__joss_gc_mark_ptr")
+			b.emitBytes(0x49, 0x83, 0xC4, 0x08)
+			b.emitJmpLabel(".gc_scan_global_loop")
+			// Scan runtime roots [dataOffGranDBTables .. dataOffActiveRequest+8] (GranDB, EnvMap, RequestParams, ClosureEnvs, ActiveSession, ActiveRequest)
+			b.defineLabel(".gc_scan_rt_roots")
+			b.emitLeaRDXData(dataOffGranDBTables)
+			b.emitBytes(0x49, 0x89, 0xD4)
+			b.emitLeaRDXData(dataOffActiveRequest + 8)
+			b.emitBytes(0x49, 0x89, 0xD5)
+			b.defineLabel(".gc_scan_rt_loop")
+			b.emitBytes(0x4D, 0x39, 0xEC)
+			b.emitJaeLabel(".gc_sweep_start")
+			b.emitBytes(0x49, 0x8B, 0x0C, 0x24)
+			b.emitBytes(0x31, 0xD2)
+			b.emitCallLabel("__joss_gc_mark_ptr")
+			b.emitBytes(0x49, 0x83, 0xC4, 0x08)
+			b.emitJmpLabel(".gc_scan_rt_loop")
+		}
 
 		// Sweep phase: r12 = prev, rbx = cur, r13 = freedCount
 		b.defineLabel(".gc_sweep_start")
@@ -6323,6 +6523,13 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.defineLabel(".gc_sweep_unlink_prev")
 		b.emitBytes(0x49, 0x89, 0x14, 0x24) // mov [r12 + 0], rdx
 		b.defineLabel(".gc_sweep_update_stats")
+		if b.hasRelocTarget("fn_async", "fn_await", "__joss_thread_trampoline") {
+			b.emitBytes(0x48, 0xF7, 0x43, 0x10, nativeGCFutureFlag, 0, 0, 0)
+			b.emitJeLabel(".gc_sweep_update_counters")
+			b.emitBytes(0x48, 0x8D, 0x4B, 0x18) // lea rcx, [rbx + 24] (Future payload)
+			b.emitCallLabel("__joss_future_join")
+			b.defineLabel(".gc_sweep_update_counters")
+		}
 		b.emitBytes(0x49, 0xFF, 0xC5) // inc r13 (freedCount++)
 		b.emitMovRAXData(dataOffGCObjectsLive)
 		b.emitBytes(0x48, 0xFF, 0xC8)
@@ -6338,12 +6545,25 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitMovDataRDX(dataOffGCTotalFreed)
 		b.emitBytes(0x48, 0xF7, 0x43, 0x10, 2, 0, 0, 0) // dedicated OS pages?
 		b.emitJeLabel(".gc_sweep_to_freelist")
-		b.emitBytes(0x48, 0x89, 0xD9)       // mov rcx, rbx
-		b.emitBytes(0x48, 0x8B, 0x53, 0x08) // mov rdx, [rbx + 8]
-		b.emitBytes(0x48, 0x83, 0xC2, 0x18) // add rdx, 24
+		b.emitBytes(0x48, 0x89, 0xD9)             // mov rcx, rbx
+		b.emitBytes(0x48, 0x8B, 0x53, 0x08)       // mov rdx, [rbx + 8]
+		b.emitBytes(0x48, 0x83, 0xC2, 0x18)       // add rdx, 24
+		b.emitBytes(0x48, 0x89, 0x54, 0x24, 0x50) // mov [rsp + 80], rdx
 		b.emitCallLabel("__joss_os_free_pages")
+		b.emitBytes(0x85, 0xC0) // test eax, eax
+		b.emitJeLabel(".gc_sweep_next")
+		b.emitBytes(0x48, 0x8B, 0x4C, 0x24, 0x50) // mov rcx, [rsp + 80]
+		b.emitMovRDXData(dataOffGCBytesReserved)
+		b.emitBytes(0x48, 0x29, 0xCA) // sub rdx, rcx
+		b.emitMovDataRDX(dataOffGCBytesReserved)
+		b.emitMovRDXData(dataOffGCBytesReleased)
+		b.emitBytes(0x48, 0x01, 0xCA) // add rdx, rcx
+		b.emitMovDataRDX(dataOffGCBytesReleased)
 		b.emitJmpLabel(".gc_sweep_next")
 		b.defineLabel(".gc_sweep_to_freelist")
+		b.emitMovRDXData(dataOffGCBytesReusable)
+		b.emitBytes(0x48, 0x03, 0x53, 0x08) // add rdx, [rbx + 8]
+		b.emitMovDataRDX(dataOffGCBytesReusable)
 		b.emitMovRAXData(dataOffGCFreeList)
 		b.emitBytes(0x48, 0x89, 0x03) // mov [rbx + 0], rax
 		b.emitBytes(0x48, 0x89, 0xDA) // mov rdx, rbx
@@ -6362,15 +6582,23 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 			b.emitBytes(0x48, 0x89, 0xC1) // rcx = live
 			b.emitMovRAXData(dataOffGCThreshold)
 			b.emitBytes(0x4C, 0x89, 0xF2, 0x49, 0x89, 0xC0) // rdx = before, r8 = previous goal
-			b.emitBytes(0x41, 0xB9, 0, 0x10, 0, 0)          // r9 = allocator page quantum
+			b.emitMovRAXData(dataOffPageBytes)
+			b.emitBytes(0x49, 0x89, 0xC1) // mov r9, rax (allocator page size)
 			b.emitCallLabel("fn___joss_gc_next_threshold")
 		}
 		b.emitBytes(0x48, 0x89, 0xC2)
 		b.emitMovDataRDX(dataOffGCThreshold)
+		b.emitJmpLabel(".gc_collect_exit")
+		b.defineLabel(".gc_collect_abort")
+		b.emitBytes(0x45, 0x31, 0xED) // no sweep took place
+		b.defineLabel(".gc_collect_exit")
 		b.emitBytes(0x31, 0xD2)
 		b.emitMovDataRDX(dataOffGCCollecting)
+		if parkedGC {
+			b.emitGCParkedUnlock()
+		}
 		b.emitBytes(0x4C, 0x89, 0xE8) // mov rax, r13 (freedCount)
-		b.emitBytes(0x48, 0x83, 0xC4, 0x28)
+		b.emitBytes(0x48, 0x83, 0xC4, 0x68)
 		b.emitBytes(0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5F, 0x5E, 0x5D, 0x5B, 0xC3)
 
 		// joss_memory_gc_stat_raw(rcx/rdi = idx) -> rax
@@ -6378,42 +6606,16 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		if b.target.OS != "windows" {
 			b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi
 		}
-		b.emitBytes(0x48, 0x83, 0xF9, 0x00)
-		b.emitJeLabel(".gc_stat_0")
-		b.emitBytes(0x48, 0x83, 0xF9, 0x01)
-		b.emitJeLabel(".gc_stat_1")
-		b.emitBytes(0x48, 0x83, 0xF9, 0x02)
-		b.emitJeLabel(".gc_stat_2")
-		b.emitBytes(0x48, 0x83, 0xF9, 0x03)
-		b.emitJeLabel(".gc_stat_3")
-		b.emitBytes(0x48, 0x83, 0xF9, 0x04)
-		b.emitJeLabel(".gc_stat_4")
-		b.emitBytes(0x48, 0x83, 0xF9, 0x05)
-		b.emitJeLabel(".gc_stat_5")
-		b.emitBytes(0x48, 0x83, 0xF9, 0x06)
-		b.emitJeLabel(".gc_stat_6")
+		for idx := range nativeGCStatOffsets {
+			b.emitBytes(0x48, 0x83, 0xF9, byte(idx)) // cmp rcx, index
+			b.emitJeLabel(fmt.Sprintf(".gc_stat_%d", idx))
+		}
 		b.emitBytes(0x31, 0xC0, 0xC3)
-		b.defineLabel(".gc_stat_0")
-		b.emitMovRAXData(dataOffGCObjectsLive)
-		b.emitBytes(0xC3)
-		b.defineLabel(".gc_stat_1")
-		b.emitMovRAXData(dataOffGCBytesLive)
-		b.emitBytes(0xC3)
-		b.defineLabel(".gc_stat_2")
-		b.emitMovRAXData(dataOffGCTotalAllocs)
-		b.emitBytes(0xC3)
-		b.defineLabel(".gc_stat_3")
-		b.emitMovRAXData(dataOffGCTotalFreed)
-		b.emitBytes(0xC3)
-		b.defineLabel(".gc_stat_4")
-		b.emitMovRAXData(dataOffGCCollections)
-		b.emitBytes(0xC3)
-		b.defineLabel(".gc_stat_5")
-		b.emitMovRAXData(dataOffGCThreshold)
-		b.emitBytes(0xC3)
-		b.defineLabel(".gc_stat_6")
-		b.emitMovRAXData(dataOffGCBytesAllocated)
-		b.emitBytes(0xC3)
+		for idx, offset := range nativeGCStatOffsets {
+			b.defineLabel(fmt.Sprintf(".gc_stat_%d", idx))
+			b.emitMovRAXData(offset)
+			b.emitBytes(0xC3)
+		}
 	}
 
 	// joss_memory_rss_raw() -> rax = real process RSS in bytes
@@ -6435,6 +6637,30 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 			b.emitBytes(0x48, 0x83, 0xC4, 0x68, 0xC3)
 			b.defineLabel(".rss_win_fallback")
 			b.emitBytes(0x48, 0x83, 0xC4, 0x68)
+		} else if b.target.OS == "darwin" && b.hasRelocTarget("joss_memory_rss_raw") {
+			emitCall := func(symbol string) {
+				key := b.registerDynamicImport("/usr/lib/libSystem.B.dylib", symbol)
+				b.emitBytes(0xFF, 0x15)
+				offset := b.text.Len()
+				b.emitU32(0)
+				b.relocs = append(b.relocs, machineReloc{kind: relocDynamicIAT, patchOffset: offset, dynamicIATKey: key})
+			}
+			b.emitBytes(0x48, 0x83, 0xEC, darwinTaskInfoSize+8) // task info and call alignment
+			emitCall("getpid")
+			b.emitBytes(0x89, 0xC7) // mov edi, eax
+			b.emitBytes(0xBE, darwinTaskInfoFlavor, 0, 0, 0)
+			b.emitBytes(0x31, 0xD2)       // arg = 0
+			b.emitBytes(0x48, 0x89, 0xE1) // buffer = rsp
+			b.emitBytes(0x41, 0xB8, darwinTaskInfoSize, 0, 0, 0)
+			emitCall("proc_pidinfo")
+			b.emitBytes(0x83, 0xF8, darwinTaskInfoSize)
+			b.emitJneLabel(".rss_darwin_unavailable")
+			b.emitBytes(0x48, 0x8B, 0x44, 0x24, darwinTaskInfoResidentOffset)
+			b.emitJmpLabel(".rss_darwin_done")
+			b.defineLabel(".rss_darwin_unavailable")
+			b.emitBytes(0x31, 0xC0)
+			b.defineLabel(".rss_darwin_done")
+			b.emitBytes(0x48, 0x83, 0xC4, darwinTaskInfoSize+8, 0xC3)
 		} else if b.target.OS == "linux" || b.target.OS == "android" {
 			b.emitBytes(0x53, 0x56, 0x57)               // push rbx; push rsi; push rdi
 			b.emitBytes(0x48, 0x81, 0xEC, 136, 0, 0, 0) // sub rsp, 136
@@ -6486,7 +6712,8 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 			b.emitBytes(0x48, 0xFF, 0xC6)
 			b.emitJmpLabel(".rss_f2_loop")
 			b.defineLabel(".rss_f2_done")
-			b.emitBytes(0x48, 0xC1, 0xE0, 12) // shl rax, 12 (pages * 4096)
+			b.emitMovRDXData(dataOffPageBytes)
+			b.emitBytes(0x48, 0x0F, 0xAF, 0xC2) // imul rax, rdx (pages * page bytes)
 			b.emitBytes(0x48, 0x81, 0xC4, 136, 0, 0, 0)
 			b.emitBytes(0x5F, 0x5E, 0x5B, 0xC3)
 			b.defineLabel(".rss_linux_fallback")
@@ -6757,7 +6984,7 @@ func (b *MachineCodeBuilder) emitExternCall(layout *fnFrameLayout, i *ir.ExternC
 		locations := make([]sysVArgLocation, 0, len(i.Args))
 		integerRegister, floatRegister, stackCount := 0, 0, 0
 		for _, arg := range i.Args {
-			isFloat := arg.Type().Kind == ir.TypeKindF64 || arg.Type().Kind == ir.TypeKindDecimal
+			isFloat := arg.Type().Kind == ir.TypeKindF64
 			location := sysVArgLocation{value: arg, register: -1, stackIndex: -1, isFloat: isFloat}
 			if isFloat && floatRegister < 8 {
 				location.register = floatRegister
@@ -6881,23 +7108,30 @@ func (b *MachineCodeBuilder) emitTerminator(fn *ir.Function, layout *fnFrameLayo
 		} else {
 			b.emitBytes(0x31, 0xC0) // xor eax, eax
 		}
-		if layout.inTryDepth > 0 {
-			// Pop active try frames of this function without clobbering rax
-			b.emitMovRCXData(dataOffTryDepth)
-			b.emitBytes(0x48, 0x83, 0xE9, byte(layout.inTryDepth)) // sub rcx, inTryDepth
-			b.emitMovDataRCX(dataOffTryDepth)
-		}
+		b.emitPopTryFrames(layout.inTryDepth, 0)
 		b.emitRestoreCalleeRegs(layout)
 		b.emitBytes(0x48, 0x89, 0xEC, 0x5D, 0xC3) // mov rsp, rbp; pop rbp; ret
 
 	case *ir.JumpTerminator:
+		b.emitPopTryFrames(layout.inTryDepth, layout.tryBlockDepth[t.Target])
 		b.emitJmpLabel(fmt.Sprintf("%s_blk_%s", layout.fnLabel, t.Target.Label))
 
 	case *ir.BranchTerminator:
 		b.emitLoadValToRAX(layout, t.Cond)
 		b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
-		b.emitJneLabel(fmt.Sprintf("%s_blk_%s", layout.fnLabel, t.TrueBlock.Label))
-		b.emitJmpLabel(fmt.Sprintf("%s_blk_%s", layout.fnLabel, t.FalseBlock.Label))
+		trueLabel := fmt.Sprintf("%s_blk_%s", layout.fnLabel, t.TrueBlock.Label)
+		falseLabel := fmt.Sprintf("%s_blk_%s", layout.fnLabel, t.FalseBlock.Label)
+		if trueDepth := layout.tryBlockDepth[t.TrueBlock]; trueDepth < layout.inTryDepth {
+			fallthroughLabel := fmt.Sprintf(".try_branch_false_%d", b.nextInlineLabelID())
+			b.emitJeLabel(fallthroughLabel)
+			b.emitPopTryFrames(layout.inTryDepth, trueDepth)
+			b.emitJmpLabel(trueLabel)
+			b.defineLabel(fallthroughLabel)
+		} else {
+			b.emitJneLabel(trueLabel)
+		}
+		b.emitPopTryFrames(layout.inTryDepth, layout.tryBlockDepth[t.FalseBlock])
+		b.emitJmpLabel(falseLabel)
 
 	case *ir.UnreachableTerminator:
 		// No-op at end of block after throw/return
@@ -6942,6 +7176,13 @@ func (b *MachineCodeBuilder) emitCallWithArgs(layout *fnFrameLayout, targetLabel
 	b.emitCallLabel(targetLabel)
 }
 
+func (b *MachineCodeBuilder) emitCallPreparedClosureNoArgs() {
+	b.emitMovX64(11, 0)           // entry
+	b.emitMovX64(0, 10)           // hidden environment
+	b.emitBytes(0x45, 0x31, 0xD2) // xor r10d, r10d (argument count)
+	b.emitBytes(0x41, 0xFF, 0xD3) // call r11
+}
+
 func (b *MachineCodeBuilder) emitCallIndirectWithArgs(layout *fnFrameLayout, calleeVal ir.Value, args []ir.Value) {
 	// Resolve closure box / restore captured env before clobbering outgoing arg registers.
 	// Save ready code pointer in r11 (preserved across emitLoadValTo* calls).
@@ -6978,6 +7219,7 @@ func (b *MachineCodeBuilder) emitCallIndirectWithArgs(layout *fnFrameLayout, cal
 	} else {
 		b.emitBytes(0x31, 0xC9) // xor ecx, ecx
 	}
+	b.emitMovX64(0, 10)     // hidden environment
 	b.emitBytes(0x41, 0xBA) // mov r10d, argument count
 	b.emitU32(uint32(len(args)))
 	b.asmListing.WriteString("    call r11\n")
@@ -7388,12 +7630,12 @@ func (b *MachineCodeBuilder) emitStoreR9ToRBP(disp int32) {
 func getFloatStackDisp(layout *fnFrameLayout, val ir.Value) (int32, bool) {
 	switch v := val.(type) {
 	case *ir.TempValue:
-		if v.Type().Kind == ir.TypeKindF64 || v.Type().Kind == ir.TypeKindDecimal {
+		if v.Type().Kind == ir.TypeKindF64 {
 			off, ok := layout.tempOffsets[v.ID]
 			return off, ok
 		}
 	case *ir.ParamValue:
-		if v.Type().Kind == ir.TypeKindF64 || v.Type().Kind == ir.TypeKindDecimal {
+		if v.Type().Kind == ir.TypeKindF64 {
 			off, ok := layout.paramOffsets[cleanName(v.Name)]
 			return off, ok
 		}
@@ -7430,7 +7672,7 @@ func (b *MachineCodeBuilder) emitLoadValToXMM0(layout *fnFrameLayout, val ir.Val
 		b.emitBytes(0xF2, 0x48, 0x0F, 0x2A, 0xC0) // cvtsi2sd xmm0, rax
 	case *ir.TempValue:
 		off := layout.tempOffsets[v.ID]
-		if v.Type().Kind == ir.TypeKindF64 || v.Type().Kind == ir.TypeKindDecimal {
+		if v.Type().Kind == ir.TypeKindF64 {
 			b.asmListing.WriteString(fmt.Sprintf("    movsd xmm0, [rbp%+d]\n", off))
 			b.emitBytes(0xF2, 0x0F, 0x10, 0x85)
 			b.emitU32(uint32(off))
@@ -7440,7 +7682,7 @@ func (b *MachineCodeBuilder) emitLoadValToXMM0(layout *fnFrameLayout, val ir.Val
 		}
 	case *ir.ParamValue:
 		off := layout.paramOffsets[cleanName(v.Name)]
-		if v.Type().Kind == ir.TypeKindF64 || v.Type().Kind == ir.TypeKindDecimal {
+		if v.Type().Kind == ir.TypeKindF64 {
 			b.asmListing.WriteString(fmt.Sprintf("    movsd xmm0, [rbp%+d]\n", off))
 			b.emitBytes(0xF2, 0x0F, 0x10, 0x85)
 			b.emitU32(uint32(off))
@@ -7471,7 +7713,7 @@ func (b *MachineCodeBuilder) emitLoadValToXMM1(layout *fnFrameLayout, val ir.Val
 		b.emitBytes(0xF2, 0x48, 0x0F, 0x2A, 0xC9) // cvtsi2sd xmm1, rcx
 	case *ir.TempValue:
 		off := layout.tempOffsets[v.ID]
-		if v.Type().Kind == ir.TypeKindF64 || v.Type().Kind == ir.TypeKindDecimal {
+		if v.Type().Kind == ir.TypeKindF64 {
 			b.asmListing.WriteString(fmt.Sprintf("    movsd xmm1, [rbp%+d]\n", off))
 			b.emitBytes(0xF2, 0x0F, 0x10, 0x8D)
 			b.emitU32(uint32(off))
@@ -7481,7 +7723,7 @@ func (b *MachineCodeBuilder) emitLoadValToXMM1(layout *fnFrameLayout, val ir.Val
 		}
 	case *ir.ParamValue:
 		off := layout.paramOffsets[cleanName(v.Name)]
-		if v.Type().Kind == ir.TypeKindF64 || v.Type().Kind == ir.TypeKindDecimal {
+		if v.Type().Kind == ir.TypeKindF64 {
 			b.asmListing.WriteString(fmt.Sprintf("    movsd xmm1, [rbp%+d]\n", off))
 			b.emitBytes(0xF2, 0x0F, 0x10, 0x8D)
 			b.emitU32(uint32(off))
@@ -7520,7 +7762,11 @@ func (b *MachineCodeBuilder) emitToStringStub() {
 	b.emitBytes(0x83, 0xF8, 0x08)       // cmp eax, 8 (JOSS_TAG_BYTES)
 	b.emitJeLabel(".tostr_ret_str_ptr") // preserve the length-bearing wrapper
 	b.emitBytes(0x48, 0x8B, 0x49, 0x08) // mov rcx, [rcx + 8]
-	b.emitBytes(0x83, 0xF8, 0x00)       // cmp eax, 0 (JOSS_TAG_NULL)
+	if b.prog != nil && b.prog.Functions["__joss_decimal_format"] != nil {
+		b.emitBytes(0x83, 0xF8, nativeDecimalTag) // cmp eax, decimal tag
+		b.emitJeLabel("fn___joss_decimal_format")
+	}
+	b.emitBytes(0x83, 0xF8, 0x00) // cmp eax, 0 (JOSS_TAG_NULL)
 	b.emitJeLabel(".tostr_boxed_null")
 	b.emitBytes(0x83, 0xF8, 0x01) // cmp eax, 1 (JOSS_TAG_INT)
 	b.emitJeLabel(".tostr_not_ptr")

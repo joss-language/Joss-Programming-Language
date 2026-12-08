@@ -42,7 +42,7 @@ func (r *Runtime) evaluateExpression(exp parser.Expression) interface{} {
 				return slot.Value.Interface()
 			}
 		}
-		if e.Value == "null" || e.Value == "nil" {
+		if e.Value == "null" {
 			return nil
 		}
 		if e.Value == "true" {

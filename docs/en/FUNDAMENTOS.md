@@ -44,7 +44,7 @@ The **data type** defines:
 | `bool` | Logical truth value | `true`, `false` | For making decisions: is the user authenticated?, is it in stock?, is the person an adult? |
 | `array` | Ordered list of values | `[1, 2, 3]`, `["pan", "leche"]` | For sequences of elements (you will learn this in [Collections](COLECCIONES.md)). |
 | `map` | Associative dictionary (key → value) | `{"id": 1, "nombre": "Ada"}` | For labeled data records (you will learn this in [Collections](COLECCIONES.md)). |
-| `null` | Absence of value | `null` (or `nil` for compatibility) | To indicate that a piece of data does not exist yet, is empty or was not found. |
+| `null` | Absence of value | `null` | To indicate that a piece of data does not exist yet, is empty or was not found. |
 
 ---
 

@@ -44,7 +44,7 @@ O **tipo de dado** define:
 | `bool` | Valor lógico de verdade | `true` (verdadeiro), `false` (falso) | Para tomar decisões: está autenticado?, há estoque?, é maior de idade? |
 | `array` | Lista ordenada de valores | `[1, 2, 3]`, `["pan", "leche"]` | Para sequências de elementos (você aprenderá em [Coleções](COLECCIONES.md)). |
 | `map` | Dicionário associativo (chave → valor) | `{"id": 1, "nombre": "Ada"}` | Para registros de dados com etiquetas (você aprenderá em [Coleções](COLECCIONES.md)). |
-| `null` | Ausência de valor | `null` (ou `nil` por compatibilidade) | Para indicar que um dado ainda não existe, está vazio ou não foi encontrado. |
+| `null` | Ausência de valor | `null` | Para indicar que um dado ainda não existe, está vazio ou não foi encontrado. |
 
 ---
 

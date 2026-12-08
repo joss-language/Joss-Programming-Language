@@ -33,16 +33,6 @@ public class JossFixer {
                     continue
                 }
             }
-            ($i + 3 <= $n && substr($code, $i, 3) == "nil") ? {
-                bool $leftOk = ($i == 0) ||!JossFixer::isIdentChar(substr($code, $i - 1, 1))
-                bool $rightOk = ($i + 3 == $n) ||!JossFixer::isIdentChar(substr($code, $i + 3, 1))
-                ($leftOk && $rightOk) ? {
-                    $out = $out . "null"
-                    $changes = $changes + 1
-                    $i = $i + 3
-                    continue
-                }
-            }
             $out = $out . substr($code, $i, 1)
             $i = $i + 1
         }

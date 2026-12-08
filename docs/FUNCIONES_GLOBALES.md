@@ -68,7 +68,7 @@ necesites. Véase [tipos](SISTEMA_TIPOS.md) y [sintaxis](SINTAXIS.md).
 | `print(valores...)`, `echo(valores...)` | Imprimen cada argumento con salto de línea; retorno null. | `print("Hola")` |
 | `printf(formato,valores...)` | Formato Go, sin salto implícito; retorno null. | `printf("%s: %d\\n","Edad",20)` |
 
-<!-- joss-run: ["<nil>"] -->
+<!-- joss-run: ["null"] -->
 ```joss
 echo null;
 ```

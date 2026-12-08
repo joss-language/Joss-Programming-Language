@@ -2,8 +2,10 @@ package native_test
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"os/exec"
 	"strconv"
@@ -59,5 +61,155 @@ func TestNativeSocketListenHonorsIPv4Host(t *testing.T) {
 			conn.Close()
 			t.Fatalf("loopback listener unexpectedly accepts connections on %s", ip)
 		}
+	}
+}
+
+func TestNative_RuntimeGCCollectsWhileAcceptWaits(t *testing.T) {
+	port := allocFreePort(t)
+	exe := buildNativeTestServerExe(t, fmt.Sprintf(`
+private func discardCycles(): void {
+	int $i = 0
+	while ($i < 500) {
+		array<mixed> $cycle = []
+		array_push($cycle, $cycle)
+		$i = $i + 1
+	}
+}
+
+var $server = Socket::listen("127.0.0.1", "%d")
+($server == null) ? { throw "listener failed" }
+var $task = async {
+	string $root = str_repeat("before accept", 30)
+	var $client = $server->accept()
+	($client == null) ? { throw "accept failed" }
+	$client->close()
+	return $root
+}
+discardCycles()
+int $tries = 0
+while (Memory::gcStats()["parked_threads"] != 1 && $tries < 300) {
+	usleep(1000)
+	$tries = $tries + 1
+}
+print(Memory::gcStats()["parked_threads"] == 1 && Memory::gcCollect() > 0)
+print(await($task) === str_repeat("before accept", 30))
+print(Memory::gcStats()["parked_threads"] == 0)
+$server->close()
+`, port), "gc_waiting_accept")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cancel()
+			_ = cmd.Wait()
+		}
+	}()
+	scanner := bufio.NewScanner(out)
+	if !scanner.Scan() || scanner.Text() != "true" {
+		t.Fatalf("expected collection while accept parks a task, got %q (%v)", scanner.Text(), scanner.Err())
+	}
+	conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	for _, want := range []string{"the rooted local to survive accept", "the task to withdraw its roots"} {
+		if !scanner.Scan() || scanner.Text() != "true" {
+			t.Fatalf("expected %s, got %q (%v)", want, scanner.Text(), scanner.Err())
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("accept probe exited: %v\n%s", err, stderr.String())
+	}
+}
+
+func TestNative_RuntimeGCCollectsWhileSocketReadWaits(t *testing.T) {
+	port := allocFreePort(t)
+	exe := buildNativeTestServerExe(t, fmt.Sprintf(`
+private func discardCycles(): void {
+	int $i = 0
+	while ($i < 500) {
+		array<mixed> $cycle = []
+		array_push($cycle, $cycle)
+		$i = $i + 1
+	}
+}
+var $server = Socket::listen("127.0.0.1", "%d")
+($server == null) ? { throw "listener failed" }
+print("LISTENING")
+var $client = $server->accept()
+($client == null) ? { throw "accept failed" }
+var $task = async {
+	string $root = str_repeat("before receive", 30)
+	var $data = $client->receive(32)
+	$client->send($data)
+	$client->close()
+	return strlen($data) == 1 && $root === str_repeat("before receive", 30)
+}
+discardCycles()
+int $tries = 0
+while (Memory::gcStats()["parked_threads"] != 1 && $tries < 300) {
+	usleep(1000)
+	$tries = $tries + 1
+}
+print(Memory::gcStats()["parked_threads"] == 1 && Memory::gcCollect() > 0)
+print(await($task) === true && Memory::gcStats()["parked_threads"] == 0)
+$server->close()
+`, port), "gc_waiting_receive")
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cancel()
+			_ = cmd.Wait()
+		}
+	}()
+	scanner := bufio.NewScanner(out)
+	if !scanner.Scan() || scanner.Text() != "LISTENING" {
+		t.Fatalf("expected a loopback listener, got %q (%v)", scanner.Text(), scanner.Err())
+	}
+	conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if !scanner.Scan() || scanner.Text() != "true" {
+		t.Fatalf("expected collection before the client sends anything, got %q (%v)", scanner.Text(), scanner.Err())
+	}
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write([]byte{0}); err != nil {
+		t.Fatal(err)
+	}
+	echo := []byte{255}
+	if _, err := io.ReadFull(conn, echo); err != nil || echo[0] != 0 {
+		t.Fatalf("expected a NUL byte after collection, got %v (%v)", echo, err)
+	}
+	if !scanner.Scan() || scanner.Text() != "true" {
+		t.Fatalf("expected the blocked worker to retain its local and withdraw its roots, got %q (%v)", scanner.Text(), scanner.Err())
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("receive probe exited: %v\n%s", err, stderr.String())
 	}
 }

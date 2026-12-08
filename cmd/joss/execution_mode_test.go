@@ -533,15 +533,16 @@ func TestCLI_NativeMemoryGCAndArenaZeroLeaks(t *testing.T) {
     ($arena->writeWord($h1, 0, 999)) ? { return 25 }
     ($arena->readWord($h2, 0) != 123456) ? { return 26 }
 
-    int $promoted = $gc->promoteFromArena($h2->ptr, 64)
-    ($promoted == 0) ? { return 16 }
+    JossBytes? $promoted = $arena->snapshot($h2)
+    guard ($promoted != null) : { return 16 }
     $arena->reset()
     ($arena->isHandleValid($h2)) ? { return 17 }
     ($arena->writeWord($h2, 0, 999)) ? { return 18 }
+    ($promoted->readU32LE(0) != 123456) ? { return 27 }
 
     $arena->setMaxBytes(8192)
-    int $overBudget = $arena->alloc(16384)
-    ($overBudget != 0) ? { return 19 }
+    ArenaHandle $overBudget = $arena->allocChecked(16384)
+    ($arena->isHandleValid($overBudget)) ? { return 19 }
 
     mixed $scopeRes = JossArena::withScope(4096, 8192, func(JossArena $sc): int {
         ArenaHandle $hs = $sc->allocChecked(32)
@@ -552,6 +553,29 @@ func TestCLI_NativeMemoryGCAndArenaZeroLeaks(t *testing.T) {
     })
     (intval($scopeRes) != 777) ? { return 20 }
     (__joss_arena_is_active()) ? { return 21 }
+
+    bool $caught = false
+    try {
+        JossArena::withScope(4096, 8192, func(JossArena $outer): void {
+            ArenaHandle $outerWord = $outer->allocChecked(8)
+            $outer->writeWord($outerWord, 0, 12345)
+            try {
+                JossArena::withScope(4096, 8192, func(JossArena $inner): void {
+                    ArenaHandle $innerWord = $inner->allocChecked(8)
+                    $inner->writeWord($innerWord, 0, 67890)
+                    throw "inner"
+                })
+            } catch ($error) {
+                guard (__joss_arena_is_active() && $outer->readWord($outerWord, 0) == 12345) : {
+                    throw "outer scope corrupted"
+                }
+                throw "outer"
+            }
+        })
+    } catch ($error) {
+        $caught = ($error == "outer")
+    }
+    (!$caught || __joss_arena_is_active()) ? { return 28 }
 
     int $i = 0
     while ($i < 200) {
@@ -568,6 +592,13 @@ func TestCLI_NativeMemoryGCAndArenaZeroLeaks(t *testing.T) {
 }`
 	if err := os.WriteFile(mainPath, []byte(src), 0600); err != nil {
 		t.Fatal(err)
+	}
+
+	runCmd := exec.Command(cliExe, "run", mainPath)
+	runCmd.Dir = project
+	runOut, err := runCmd.CombinedOutput()
+	if got := strings.TrimSpace(string(runOut)); err != nil || got != "mem_safety_zero_leaks_ok" {
+		t.Fatalf("joss run memory probe: %v, output %q", err, got)
 	}
 
 	outExe := filepath.Join(project, "mem_safe_aot")

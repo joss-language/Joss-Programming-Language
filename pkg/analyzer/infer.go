@@ -36,6 +36,7 @@ func (a *Analyzer) inferExpressionNode(expression parser.Expression, current *sc
 	case *parser.NullLiteral:
 		return typesystem.Type{Kind: typesystem.Null}
 	case *parser.Identifier:
+		a.checkRawMemoryReference(node)
 		return a.inferIdentifier(node, current)
 	case *parser.ArrayLiteral:
 		var elemType *typesystem.Type
@@ -161,8 +162,10 @@ func (a *Analyzer) inferExpressionNode(expression parser.Expression, current *sc
 		}
 		return typesystem.Type{Kind: typesystem.Unknown}
 	case *parser.NewExpression:
+		a.checkRawMemoryReference(node)
 		return a.inferNew(node, current)
 	case *parser.MemberExpression:
+		a.checkRawMemoryReference(node)
 		return a.inferMember(node, current)
 	case *parser.CallExpression:
 		return a.inferCall(node, current)
@@ -274,7 +277,7 @@ func (a *Analyzer) inferExpressionNode(expression parser.Expression, current *sc
 func (a *Analyzer) inferIdentifier(identifier *parser.Identifier, current *scope) typesystem.Type {
 	name := cleanName(identifier.Value)
 	switch name {
-	case "null", "nil":
+	case "null":
 		return typesystem.Type{Kind: typesystem.Null}
 	case "true", "false":
 		return typesystem.Type{Kind: typesystem.Bool}
@@ -518,7 +521,17 @@ func (a *Analyzer) inferInfix(expression *parser.InfixExpression, current *scope
 	case "<=>":
 		return typesystem.Type{Kind: typesystem.Int}
 	case "??":
-		return commonType(left, right)
+		switch left.Kind {
+		case typesystem.Null:
+			return right
+		case typesystem.Mixed, typesystem.Unknown:
+			return commonType(left, right)
+		case typesystem.Union:
+			if left.Only(typesystem.Null).Kind == typesystem.Null {
+				return commonType(left.Without(typesystem.Null), right)
+			}
+		}
+		return left
 	case "+", "-", "*", "/", "%":
 		if left.IsKnown() && !left.IsNumeric() {
 			a.invalidOperator(expression.Token, expression.Operator, left, right)

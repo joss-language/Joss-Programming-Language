@@ -65,7 +65,7 @@ func computeSimpleFieldDefault(r *Runtime, info *classFieldInfo) {
 			val = lit.Value
 			isSimple = true
 		case *parser.Identifier:
-			if lit.Value == "null" || lit.Value == "nil" {
+			if lit.Value == "null" {
 				val = nil
 				isSimple = true
 			} else if lit.Value == "true" {

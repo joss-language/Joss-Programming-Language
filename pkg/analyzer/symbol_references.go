@@ -281,7 +281,7 @@ func collectFromExpression(expr parser.Expression, file string) []SymbolOccurren
 
 func isKeywordOrLiteral(name string) bool {
 	switch name {
-	case "null", "nil", "true", "false", "this", "self", "super", "parent":
+	case "null", "true", "false", "this", "self", "super", "parent":
 		return true
 	default:
 		return false

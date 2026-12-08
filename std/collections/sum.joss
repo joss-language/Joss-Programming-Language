@@ -1,0 +1,102 @@
+private func __joss_sum_checked_add(int $left, int $right): int {
+    int $minimum = - 9223372036854775807 - 1
+    (($right > 0 && $left > 9223372036854775807 - $right) || ($right < 0 && $left < $minimum - $right)) ? {
+        throw "JOSS-ARITH-001: integer overflow in sum"
+    }
+    return $left + $right
+}
+
+private func __joss_sum_exact_float(int $value) : float {
+    int $significand = $value
+    while ($significand > 9007199254740992 || $significand < - 9007199254740992) {
+        ($significand % 2 != 0) ? {
+            throw "JOSS-ARITH-003: sum cannot promote this int exactly to float"
+        }
+        $significand = $significand >> 1
+    }
+    return floatval($value)
+}
+
+public func __joss_sum_int(array<int> $items) : int {
+    int $sum = 0
+    foreach ($items as $item) {
+        $sum = __joss_sum_checked_add($sum, $item)
+    }
+    return $sum
+}
+
+public func __joss_sum_float(array<float> $items): mixed {
+    (count($items) == 0) ? {
+        return 0
+    }
+    float $sum = 0.0
+    foreach ($items as $item) {
+        $sum = $sum + $item
+    }
+    return $sum
+}
+
+public func __joss_sum_decimal(array<decimal> $items) : mixed {
+    (count($items) == 0) ? {
+        return 0
+    }
+    decimal $sum = 0m
+    foreach ($items as $item) {
+        $sum = $sum + $item
+    }
+    return $sum
+}
+
+public func __joss_builtin_sum(mixed $items) : mixed {
+    (!is_array($items)) ? {
+        return 0
+    }
+
+    int $ints = 0
+    float $floats = 0.0
+    decimal $decimals = 0m
+    int $kind = 1
+    foreach ($items as $item) {
+        int $itemKind = __joss_value_kind($item)
+        ($itemKind == 10) ? {
+            ($kind == 2) ? {
+                throw "JOSS-ARITH-003: sum cannot implicitly mix float and decimal"
+            }
+            ($kind == 1) ? {
+                $decimals = $ints
+                $kind = 10
+            }
+            decimal $number = $item
+            $decimals = $decimals + $number
+        }
+        : ($itemKind == 2) ? {
+            ($kind == 10) ? {
+                throw "JOSS-ARITH-003: sum cannot implicitly mix float and decimal"
+            }
+            ($kind == 1) ? {
+                $floats = __joss_sum_exact_float($ints)
+                $kind = 2
+            }
+            float $number = $item
+            $floats = $floats + $number
+        }
+        : ($itemKind == 1) ? {
+            int $number = intval($item)
+            ($kind == 10) ? {
+                $decimals = $decimals + $number
+            }
+            : ($kind == 2) ? {
+                $floats = $floats + __joss_sum_exact_float($number)
+            } : {
+                $ints = __joss_sum_checked_add($ints, $number)
+            }
+        }
+    }
+    ($kind == 10) ? {
+        return $decimals
+    }
+    ($kind == 2) ? {
+        return $floats
+    }
+    return $ints
+}

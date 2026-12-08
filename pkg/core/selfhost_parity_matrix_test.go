@@ -942,21 +942,17 @@ public func parityCheckMemoryPolicyF125(): string {
 
 public func parityCheckArenaGenerationsF125(): string {
     JossArena $a = new JossArena(4096)
-    int $g1 = $a->generation
     $a->setMaxBytes(8192)
-    ArenaHandle $fake = new ArenaHandle(4096, 64, $g1, true)
-    (!$a->isHandleValid($fake)) ? { return "FAKE_INVALID" }
-    ArenaHandle $moved = $a->moveHandle($fake)
-    ($a->isHandleValid($fake) || !$a->isHandleValid($moved)) ? { return "MOVE_FAIL" }
-    ArenaHandle $doubleMove = $a->moveHandle($fake)
-    ($doubleMove->valid || !str_contains($a->lastError, "JOSS-MEM-001")) ? { return "DOUBLE_MOVE:" . $a->lastError }
+    ArenaHandle $unissued = new ArenaHandle(0)
+    ($a->isHandleValid($unissued)) ? { return "UNISSUED_VALID" }
+    ArenaHandle $moved = $a->moveHandle($unissued)
+    ($a->isHandleValid($moved) || !str_contains($a->lastError, "JOSS-MEM-001")) ? { return "UNISSUED_MOVE:" . $a->lastError }
     $a->reset()
-    int $g2 = $a->generation
-    (($g2 != ($g1 + 1)) || $a->isHandleValid($moved)) ? { return "GEN_FAIL" }
+    ($a->isHandleValid($moved)) ? { return "GEN_FAIL" }
     bool $badWrite = $a->writeWord($moved, 0, 123)
     ($badWrite || !str_contains($a->lastError, "JOSS-MEM-003")) ? { return "UAF_FAIL:" . $a->lastError }
-    int $overflow = $a->alloc(16384)
-    (($overflow != 0) || !str_contains($a->lastError, "JOSS-MEM-007")) ? { return "BUDGET_FAIL:" . $a->lastError }
+    ArenaHandle $overflow = $a->allocChecked(16384)
+    ($a->isHandleValid($overflow) || !str_contains($a->lastError, "JOSS-MEM-007")) ? { return "BUDGET_FAIL:" . $a->lastError }
     $a->destroy()
     JossGC $gc = new JossGC()
     $gc->setGOGC(100)

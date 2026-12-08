@@ -88,8 +88,11 @@ func performMigrations(rt *core.Runtime) error {
 				fmt.Println(i18n.Tr("migrateRunningUp", i18n.M{"class": migrationClass.Name.Value}))
 				wrapped := string(data) + fmt.Sprintf("\nvar $__joss_mig = new %s();\n$__joss_mig->up();\n", migrationClass.Name.Value)
 				_, nativeStderr, exitCode, execErr := executeInlineSourceNativeWithEnv(file, wrapped, true, env)
-				if execErr != nil || exitCode != 0 {
-					return fmt.Errorf("ejecutando migracion nativa %s (exit=%d): %v\n%s", filename, exitCode, execErr, nativeStderr)
+				if execErr != nil {
+					return fmt.Errorf("ejecutando migracion nativa %s (exit=%d): %w\n%s", filename, exitCode, execErr, nativeStderr)
+				}
+				if exitCode != 0 {
+					return fmt.Errorf("la migracion nativa %s terminó con código %d\n%s", filename, exitCode, nativeStderr)
 				}
 			} else {
 				return fmt.Errorf("la migracion %s no define up()", filename)
