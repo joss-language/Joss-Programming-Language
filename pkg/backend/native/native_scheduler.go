@@ -190,6 +190,9 @@ func (b *MachineCodeBuilder) emitX64TaskEntry() {
 	b.emitBytes(0x48, 0x8B, 0x4B, tcbFuture) // mov rcx, [rbx+tcbFuture]
 	b.emitCallLabel("__joss_future_invoke")
 	b.defineLabel(".task_cleanup")
+	if usesLinuxIOCancellation(b.target, b.prog) && hasProgramFunction(b.prog, "__joss_linux_file_ring_cleanup") {
+		b.emitCallLabel("fn___joss_linux_file_ring_cleanup")
+	}
 	b.emitBytes(0x48, 0x8B, 0x43, tcbContext) // mov rax, [rbx+tcbContext]
 	b.emitBytes(0x48, 0xC7, 0x80)             // mov qword ptr [rax+dataOffRequestState], nativeRequestShared
 	b.emitU32(dataOffRequestState)
@@ -1144,6 +1147,9 @@ func (b *ARM64Builder) emitARM64TaskEntry() {
 	b.emitLdr(regX0, regX19, tcbFuture)
 	b.emitCall("__joss_future_invoke")
 	b.defineLabel(".arm_task_cleanup")
+	if usesLinuxIOCancellation(b.target, b.prog) && hasProgramFunction(b.prog, "__joss_linux_file_ring_cleanup") {
+		b.emitCall("fn___joss_linux_file_ring_cleanup")
+	}
 	b.emitLdr(regX1, regX19, tcbContext)
 	b.emitLoadImm64(regX0, nativeRequestShared)
 	b.emitStr(regX0, regX1, dataOffRequestState)

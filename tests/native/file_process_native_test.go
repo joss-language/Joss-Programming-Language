@@ -224,6 +224,28 @@ var $transfer = async {
 print(await($transfer) === true)
 $stream->close()
 print(file_get_contents("protected.txt") === "keep")
+file_put_contents("shared.txt", str_repeat("ab", 48))
+var $shared = FileStream::open("shared.txt", "r")
+bool $positions = true
+int $iteration = 0
+while ($iteration < 48) {
+    var $start = make_chan(2)
+    var $left = async {
+        recv($start)
+        return $shared->read(1)
+    }
+    var $right = async {
+        recv($start)
+        return $shared->read(1)
+    }
+    send($start, true)
+    send($start, true)
+    string $pair = strval(await($left)) . strval(await($right))
+    $positions = $positions && ($pair === "ab" || $pair === "ba")
+    $iteration = $iteration + 1
+}
+$shared->close()
+print($positions)
 `
 	dir := t.TempDir()
 	file := filepath.Join(dir, "cancel_stream.joss")
@@ -254,7 +276,7 @@ print(file_get_contents("protected.txt") === "keep")
 			cmd.Dir = work
 			out, err := cmd.CombinedOutput()
 			got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n"))
-			if err != nil || got != "true\ntrue\ntrue" {
+			if err != nil || got != "true\ntrue\ntrue\ntrue" {
 				t.Fatalf("%v: output %q, error %v", cmd.Args, got, err)
 			}
 		})

@@ -236,6 +236,14 @@ public class JossNativeChannel {
         joss_req_arena_resume($previous)
     }
 
+    // Cleanup can take an available permit even after its task was cancelled.
+    public func tryReceivePermit() : bool {
+        fn_Mutex_lock($this->lock)
+        JossChannelEntry ? $entry = $this->receiveReady()
+        fn_Mutex_unlock($this->lock)
+        return $entry != null
+    }
+
     private func receivePrepared() : JossChannelEntry ? {
         fn_Mutex_lock($this->lock)
         JossChannelEntry ? $entry = $this->receiveReady()

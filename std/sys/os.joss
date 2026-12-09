@@ -11,6 +11,15 @@ private func joss_stream_read(int $stream, int $buffer, int $bytes): int
 private func joss_stream_write(int $stream, int $buffer, int $bytes): int
 private func joss_stream_seek(int $stream, int $offset, int $whence): int
 private func joss_stream_close(int $stream): int
+private func joss_file_ring_slot(): int
+private func joss_file_ring_page_bytes(): int
+private func joss_file_ring_setup(int $params): int
+private func joss_file_ring_enter(int $fd, int $submit, int $minimumComplete): int
+private func joss_file_ring_event(): int
+private func joss_file_ring_register(int $event): bool
+private func joss_file_ring_poll(int $pollfds): int
+private func joss_file_ring_load32(int $address): int
+private func joss_file_ring_store32(int $address, int $value): void
 private func joss_process_mode(): int
 private func joss_process_copy(int $destination, string $command, int $bytes): void
 private func joss_process_run(int $command): int
@@ -99,6 +108,14 @@ public class JossOS {
         return __joss_stream_transfer($buf, $size, $count, $stream, false)
     }
 
+    public static func fileStreamNeedsCursorPermit(int $stream) : bool {
+        int $pageBytes = 0
+        unsafe {
+            $pageBytes = joss_file_ring_page_bytes()
+        }
+        return $pageBytes > 0 && JossOS::ftellRaw($stream) >= 0
+    }
+
     public static func fwriteRaw(int $buf, int $size, int $count, int $stream) : int {
         return __joss_stream_transfer($buf, $size, $count, $stream, true)
     }
@@ -107,7 +124,7 @@ public class JossOS {
         return(__joss_stream_position($stream, $offset, $whence) >= 0) ? 0 : - 1
     }
 
-    public static func ftellRaw(int $stream) : int {
+    public static func ftellRaw(int $stream): int {
         return __joss_stream_position($stream, 0, 1)
     }
 
@@ -182,12 +199,15 @@ private func __joss_stream_transfer(int $buffer, int $size, int $count, int $str
         check_cancellation()
         int $remaining = $total - $transferred
         int $chunk = ($remaining > 1073741824) ? 1073741824 : $remaining
-        int $result = 0
-        unsafe {
-            $write ? {
-                $result = joss_stream_write($stream, $buffer + $transferred, $chunk)
-            } : {
-                $result = joss_stream_read($stream, $buffer + $transferred, $chunk)
+        int $result = __joss_linux_file_ring_transfer($stream, $buffer + $transferred, $chunk, $write)
+        ($result == - 2147483650) ? {
+            check_cancellation()
+            unsafe {
+                $write ? {
+                    $result = joss_stream_write($stream, $buffer + $transferred, $chunk)
+                } : {
+                    $result = joss_stream_read($stream, $buffer + $transferred, $chunk)
+                }
             }
         }
         ($result == - 995) ? {
@@ -199,4 +219,221 @@ private func __joss_stream_transfer(int $buffer, int $size, int $count, int $str
         $transferred = $transferred + $result
     }
     return intval(($transferred - ($transferred % $size)) / $size)
+}
+
+// The task owns one submission ring, one cancellation event and their three
+// pages. It submits one transfer at a time and drains both completions when
+// cancellation races with a transfer. Kernel-facing buffers stay valid until
+// the original transfer posts its completion.
+private func __joss_linux_file_ring_start(int $slot) : int {
+    int $pageBytes = 0
+    int $state = 0
+    unsafe {
+        $pageBytes = joss_file_ring_page_bytes()
+        $state = joss_raw_map(3 * $pageBytes)
+    }
+    guard ($state != 0) : {
+        return 0
+    }
+    int $params = $state + 48
+    __joss_mem_write_word($state, $pageBytes)
+    __joss_mem_write_word($params + 8, 16384) // IORING_SETUP_NO_MMAP
+    __joss_mem_write_word($params + 72, $state + $pageBytes)
+    __joss_mem_write_word($params + 112, $state + 2 * $pageBytes)
+    int $fd = - 1
+    unsafe {
+        $fd = joss_file_ring_setup($params)
+    }
+    guard ($fd >= 0) : {
+        unsafe {
+            joss_raw_unmap($state, 3 * $pageBytes)
+        }
+        __joss_mem_write_word($slot, - 1)
+        return 0
+    }
+    int $event = - 1
+    unsafe {
+        $event = joss_file_ring_event()
+    }
+    guard ($event >= 0) : {
+        unsafe {
+            joss_stream_close($fd + 1)
+            joss_raw_unmap($state, 3 * $pageBytes)
+        }
+        return 0
+    }
+    __joss_mem_write_word($state + 8, $fd + 1)
+    __joss_mem_write_word($state + 16, $event + 1)
+    __joss_mem_write_word($state + 32, $fd + 4294967296) // pollfd, POLLIN
+    __joss_mem_write_word($state + 40, $event + 4294967296)
+    __joss_mem_write_word($slot, $state)
+    return $state
+}
+
+private func __joss_linux_file_ring_cleanup(): void {
+    int $slot = 0
+    unsafe {
+        $slot = joss_file_ring_slot()
+    }
+    guard ($slot != 0) : {
+        return
+    }
+    int $state = __joss_mem_read_word($slot)
+    guard ($state > 0) : {
+        return
+    }
+    int $pageBytes = __joss_mem_read_word($state)
+    int $fd = __joss_mem_read_word($state + 8)
+    int $event = __joss_mem_read_word($state + 16)
+    __joss_mem_write_word($slot, 0)
+    unsafe {
+        joss_file_ring_register(0)
+        joss_stream_close($event)
+        joss_stream_close($fd)
+        joss_raw_unmap($state, 3 * $pageBytes)
+    }
+}
+
+private func __joss_linux_file_ring_submit(int $state, int $operation, int $fd, int $address, int $size, int $key): int {
+    int $pageBytes = __joss_mem_read_word($state)
+    int $queues = $state + 2 * $pageBytes
+    int $params = $state + 48
+    int $tailAddress = 0
+    int $array = 0
+    int $mask = 0
+    int $tail = 0
+    unsafe {
+        $tailAddress = $queues + joss_file_ring_load32($params + 44)
+        $array = $queues + joss_file_ring_load32($params + 64)
+        $mask = joss_file_ring_load32($queues + joss_file_ring_load32($params + 48))
+        $tail = joss_file_ring_load32($tailAddress)
+    }
+    int $index = __joss_bit_and($tail, $mask)
+    int $entry = $state + $pageBytes + 64 * $index
+    unsafe {
+        joss_raw_zero($entry, 64)
+    }
+    int $flags = ($operation == 14) ? 0 : 4096 // IOSQE_ASYNC in the high byte of the opcode word
+    __joss_mem_write_word($entry, __joss_bit_or($operation + $flags, $fd << 32))
+    __joss_mem_write_word($entry + 8, ($operation == 14) ? 0 : - 1)
+    __joss_mem_write_word($entry + 16, $address)
+    __joss_mem_write_word($entry + 24, $size)
+    __joss_mem_write_word($entry + 32, $key)
+    int $submitted = - 4
+    unsafe {
+        joss_file_ring_store32($array + $index * 4, $index)
+        joss_file_ring_store32($tailAddress, $tail + 1)
+        while ($submitted == - 4) {
+            $submitted = joss_file_ring_enter(__joss_mem_read_word($state + 8) - 1, 1, 0)
+        }
+    }
+    return $submitted
+}
+
+private func __joss_linux_file_ring_transfer(int $stream, int $buffer, int $bytes, bool $write): int {
+    int $slot = 0
+    unsafe {
+        $slot = joss_file_ring_slot()
+    }
+    guard ($slot != 0) : {
+        return - 2147483650
+    }
+    int $state = __joss_mem_read_word($slot)
+    ($state == 0) ? {
+        $state = __joss_linux_file_ring_start($slot)
+    }
+    guard ($state > 0) : {
+        return - 2147483650
+    }
+    int $pollfds = $state + 32
+    bool $registered = false
+    unsafe {
+        $registered = joss_file_ring_register(__joss_mem_read_word($state + 16))
+    }
+    guard ($registered) : {
+        return - 995
+    }
+    int $submitted = __joss_linux_file_ring_submit($state, $write ? 23 : 22, $stream - 1, $buffer, $bytes, 1)
+    guard ($submitted == 1) : {
+        __joss_linux_file_ring_cleanup()
+        __joss_mem_write_word($slot, - 1)
+        return - 2147483650
+    }
+    int $queues = $state + 2 * __joss_mem_read_word($state)
+    int $params = $state + 48
+    int $headAddress = 0
+    int $tailAddress = 0
+    int $completionEntries = 0
+    int $queueMask = 0
+    unsafe {
+        $headAddress = $queues + joss_file_ring_load32($params + 80)
+        $tailAddress = $queues + joss_file_ring_load32($params + 84)
+        $completionEntries = $queues + joss_file_ring_load32($params + 100)
+        $queueMask = joss_file_ring_load32($queues + joss_file_ring_load32($params + 88))
+    }
+    int $head = 0
+    unsafe {
+        $head = joss_file_ring_load32($headAddress)
+    }
+    int $pending = 1
+    int $result = - 1
+    bool $cancelled = false
+    int $ring = __joss_mem_read_word($state + 8) - 1
+    while ($pending > 0) {
+        int $tail = 0
+        unsafe {
+            $tail = joss_file_ring_load32($tailAddress)
+        }
+        ($head != $tail) ? {
+            int $completion = $completionEntries + 16 * __joss_bit_and($head, $queueMask)
+            (__joss_mem_read_word($completion) == 1) ? {
+                unsafe {
+                    $result = joss_file_ring_load32($completion + 8)
+                }
+                ($result >= 2147483648) ? {
+                    $result = $result - 4294967296
+                }
+            }
+            $head = __joss_bit_and($head + 1, 4294967295)
+            unsafe {
+                joss_file_ring_store32($headAddress, $head)
+            }
+            $pending = $pending - 1
+        } : {
+            ($cancelled) ? {
+                unsafe {
+                    joss_file_ring_enter($ring, 0, 1)
+                }
+            } : {
+                int $flags = 0
+                int $ready = 0
+                unsafe {
+                    $ready = joss_file_ring_poll($pollfds)
+                    $flags = joss_file_ring_load32($pollfds + 12) >> 16
+                }
+                ($ready > 0 && $flags != 0) ? {
+                    $cancelled = true
+                    (__joss_linux_file_ring_submit($state, 14, - 1, 1, 0, 2) == 1) ? {
+                        $pending = $pending + 1
+                    }
+                }
+                ($ready < 0 && $ready != - 4) ? {
+                    unsafe {
+                        joss_file_ring_enter($ring, 0, 1)
+                    }
+                }
+            }
+        }
+    }
+    $cancelled ? {
+        __joss_linux_file_ring_cleanup()
+    } : {
+        unsafe {
+            joss_file_ring_register(0)
+        }
+    }
+    ($result == - 95 || $result == - 22) ? {
+        return - 2147483650
+    }
+    return($result == - 125) ? - 995 : $result
 }

@@ -105,7 +105,7 @@ func (b *MachineCodeBuilder) emitChannelEvents(prog *ir.Program) {
 	b.emitChannelCancelRegistration(programUsesAny(prog, "cancel"))
 	if channels {
 		b.defineLabel("joss_channel_lock_new")
-		if hasProgramFunction(prog, "__joss_channel_select") {
+		if hasProgramFunction(prog, "__joss_channel_select") || usesLinuxIOCancellation(b.target, prog) && programUsesAny(prog, "joss_file_ring_slot") {
 			b.emitLeaRDXData(dataOffChannelSelect)
 			b.emitBytes(0x48, 0x89, 0xD0, 0xC3) // mov rax, rdx; ret
 		} else {
@@ -197,7 +197,7 @@ func (b *ARM64Builder) emitChannelEvents(prog *ir.Program) {
 	b.emitChannelCancelRegistration(programUsesAny(prog, "cancel"))
 	if channels {
 		b.defineLabel("joss_channel_lock_new")
-		if hasProgramFunction(prog, "__joss_channel_select") {
+		if hasProgramFunction(prog, "__joss_channel_select") || usesLinuxIOCancellation(b.target, prog) && programUsesAny(prog, "joss_file_ring_slot") {
 			b.emitLoadDataAddr(regX0, dataOffChannelSelect)
 			b.emitRet(regX30)
 		} else {

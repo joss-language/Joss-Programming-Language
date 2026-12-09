@@ -149,7 +149,9 @@ En Linux, `System::Run` usa un descriptor del proceso (`pidfd`) para interrumpir
 
 En macOS, `System::Run` combina la notificación de salida del hijo y la señal de cancelación en una cola de eventos del sistema (`kqueue`). Si se cancela la espera, el hijo continúa y el runtime recoge su estado al salir. Si el sistema impide crear o registrar la cola, la tarea espera hasta que termine el hijo.
 
-`FileStream`, `StreamReader` y `StreamWriter` observan la cancelación antes de abrir un archivo o iniciar una transferencia y entre llamadas de lectura o escritura. En Windows, las lecturas y escrituras pendientes de una tubería con nombre local (`\\.\pipe\`) también admiten cancelación durante la espera. El runtime espera la confirmación del sistema antes de liberar el búfer. El descriptor queda abierto para que su dueño lo cierre. Las llamadas síncronas a archivos normales siguen esperando a que el sistema devuelva el control. Los bytes ya escritos permanecen en el destino.
+`FileStream`, `StreamReader` y `StreamWriter` observan la cancelación antes de abrir un archivo o iniciar una transferencia y entre llamadas de lectura o escritura. En Windows, las lecturas y escrituras pendientes de una tubería con nombre local (`\\.\pipe\`) también admiten cancelación durante la espera.
+
+En Linux, las tareas pueden cancelar una lectura o escritura pendiente cuando el kernel permite `io_uring` con memoria suministrada por la aplicación. El runtime mantiene el búfer hasta que el sistema confirma que la transferencia terminó y serializa las operaciones que comparten la posición de un archivo. El descriptor queda abierto y los bytes ya escritos permanecen en el destino. Cuando el kernel no admite la ruta asíncrona, se conserva la espera síncrona y se vuelve a comprobar la cancelación entre transferencias.
 
 El runtime mantiene los parámetros HTTP, la sesión activa, el token CSRF y los mensajes flash en el contexto de ejecución. Una tarea suspendida publica esas referencias junto con su pila para que el recolector pueda conservarlas. El cierre de la petición elimina las referencias antes de reiniciar su arena.
 

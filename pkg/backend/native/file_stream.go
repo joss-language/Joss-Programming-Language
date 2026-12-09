@@ -33,6 +33,7 @@ func (b *MachineCodeBuilder) emitKernel32Call(symbol string) {
 }
 
 func (b *MachineCodeBuilder) emitNativeFileStreams() {
+	b.emitLinuxFileRing()
 	if b.programUsesAny("joss_stream_open") {
 		b.emitStreamOpen()
 	}
@@ -72,6 +73,7 @@ func (b *MachineCodeBuilder) emitNativeFileStreams() {
 }
 
 func (b *ARM64Builder) emitNativeFileStreams() {
+	b.emitLinuxFileRing()
 	if programUsesAny(b.prog, "joss_stream_open") {
 		b.emitStreamOpen()
 	}

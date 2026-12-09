@@ -31,6 +31,7 @@ var nativeThreadZeroOffsets = [...]uint32{
 	dataOffTryFrame, dataOffExceptionVal, dataOffCallStackDepth,
 	dataOffRequestParams, dataOffActiveSession, dataOffActiveRequest,
 	dataOffHTTPFlash, dataOffHTTPSessionError, dataOffHTTPCSRF, dataOffArenaScopeDepth,
+	dataOffFileRing,
 }
 
 func (b *MachineCodeBuilder) emitHTTPContextClear() {
@@ -70,7 +71,7 @@ func nativeThreadData(offset uint32) bool {
 		dataOffCallStackDepth, dataOffJITAbortFP, dataOffJITAbortPC,
 		dataOffStackBottom, dataOffGCWorkerFuture,
 		dataOffRequestParams, dataOffActiveSession, dataOffActiveRequest,
-		dataOffHTTPFlash, dataOffHTTPSessionError, dataOffHTTPCSRF, dataOffArenaScopeDepth:
+		dataOffHTTPFlash, dataOffHTTPSessionError, dataOffHTTPCSRF, dataOffArenaScopeDepth, dataOffFileRing:
 		return true
 	default:
 		return false

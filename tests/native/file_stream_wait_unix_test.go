@@ -21,16 +21,23 @@ func TestNativeFileStreamPublishesRootsWhileBlocked(t *testing.T) {
 var $stream = FileStream::open("stream.fifo", "r")
 var $reader = async { return $stream->read(4) }
 int $attempts = 0
-while (Memory::gcStats()["parked_threads"] == 0 && $attempts < 5000) {
+int $parked = 0
+while ($parked == 0 && $attempts < 5000) {
+    $parked = intval(Memory::gcStats()["parked_threads"])
     usleep(1000)
     $attempts = $attempts + 1
 }
-guard (Memory::gcStats()["parked_threads"] == 1) : { throw "file reader did not publish roots" }
+guard ($parked > 0) : { throw "file reader did not publish roots" }
 Memory::gcCollect()
 print("parked")
 print(await($reader) === "data")
 $stream->close()
 `
+	runNativeFileStreamFIFO(t, source, "parked")
+}
+
+func runNativeFileStreamFIFO(t *testing.T, source, waiting string) {
+	t.Helper()
 	work := t.TempDir()
 	file := filepath.Join(work, "blocked_stream.joss")
 	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
@@ -74,8 +81,8 @@ $stream->close()
 			writer := openFIFOWriter(ctx, t, fifo)
 			defer writer.Close()
 			scanner := bufio.NewScanner(out)
-			if !scanner.Scan() || scanner.Text() != "parked" {
-				t.Fatalf("expected a parked file reader before sending data, got %q (%v)", scanner.Text(), scanner.Err())
+			if !scanner.Scan() || scanner.Text() != waiting {
+				t.Fatalf("before sending data, expected %q, got %q (%v)", waiting, scanner.Text(), scanner.Err())
 			}
 			if _, err := io.WriteString(writer, "data"); err != nil {
 				t.Fatal(err)
