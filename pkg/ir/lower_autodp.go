@@ -65,7 +65,8 @@ func (l *Lowerer) lowerMemoizedFunction(body *Function) {
 	if len(body.Params) == 2 {
 		second = body.Params[1]
 	}
-	context := body.AddParam("memo", cacheType)
+	// The hidden parameter uses a name that the source lexer cannot produce.
+	context := body.AddParam("autodp.context", cacheType)
 	original := body.Blocks
 	activePtr := body.NewTemp(PtrType(cacheType), "memo_ptr")
 	active := body.NewTemp(cacheType, "memo_active")
@@ -87,6 +88,7 @@ func (l *Lowerer) lowerMemoizedFunction(body *Function) {
 		}
 	}
 
+	bodyBlocks := body.Blocks
 	null := NewConstNull(cacheType)
 	zero := NewConstInt(0, TypeI64)
 	callableBody := body.NewBlock("memo_body")
@@ -120,5 +122,7 @@ func (l *Lowerer) lowerMemoizedFunction(body *Function) {
 	entry.AddInstruction(&CompareInst{Op: OpCmpNe, Dest: hasContext, Left: context, Right: null})
 	entry.SetTerminator(&BranchTerminator{Cond: hasContext, TrueBlock: probe, FalseBlock: callableBody})
 	body.EntryBlock = entry
-	body.Blocks = append([]*BasicBlock{entry}, body.Blocks...)
+	// The native register allocator scans blocks in emission order. Keep the
+	// probe and cache definitions ahead of the body that consumes them.
+	body.Blocks = append([]*BasicBlock{entry, probe, fast, miss, stop, callableBody}, bodyBlocks...)
 }

@@ -17,9 +17,9 @@ public func fib(int $n): int {
     guard ($n >= 2) : { return $n; }
     return fib($n - 1) + fib($n - 2);
 }
-public func grid(int $x, int $y): int {
-    guard ($x > 0 && $y > 0) : { return 1; }
-    return grid($x - 1, $y) + grid($x, $y - 1);
+public func grid(int $x, int $memo): int {
+    guard ($x > 0 && $memo > 0) : { return 1; }
+    return grid($x - 1, $memo) + grid($x, $memo - 1);
 }
 public func split(int $lo, int $hi): int {
     guard ($lo < $hi) : { return $lo; }
