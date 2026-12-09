@@ -5056,22 +5056,8 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 		b.defineLabel(".arm_rss_win_fallback")
 		b.emitLoadImm64(regX0, 0) // RSS unavailable
 		b.emitEpilog(96)
-	} else if b.target.OS == "darwin" && b.hasRelocTarget("joss_memory_rss_raw") {
-		b.emitProlog(darwinTaskInfoSize + 16)
-		b.emitDynamicImportCall("/usr/lib/libSystem.B.dylib", "getpid")
-		b.emitLoadImm64(regX1, darwinTaskInfoFlavor)
-		b.emitLoadImm64(regX2, 0) // arg
-		b.emitAddImm(regX3, regSP, 16)
-		b.emitLoadImm64(regX4, darwinTaskInfoSize)
-		b.emitDynamicImportCall("/usr/lib/libSystem.B.dylib", "proc_pidinfo")
-		b.emitCmpImm(regX0, darwinTaskInfoSize)
-		b.emitBranchCond(condNE, ".arm_rss_darwin_unavailable")
-		b.emitLdr(regX0, regSP, 16+darwinTaskInfoResidentOffset)
-		b.emitBranch(".arm_rss_darwin_done")
-		b.defineLabel(".arm_rss_darwin_unavailable")
-		b.emitLoadImm64(regX0, 0)
-		b.defineLabel(".arm_rss_darwin_done")
-		b.emitEpilog(darwinTaskInfoSize + 16)
+	} else if b.target.OS == "darwin" && programUsesAny(b.prog, "joss_memory_rss_raw") {
+		b.emitDarwinResidentMemory()
 	} else if b.target.OS == "linux" || b.target.OS == "android" {
 		b.emitProlog(160)
 		b.emitStr(regX19, regSP, 16)

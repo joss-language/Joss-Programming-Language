@@ -243,6 +243,33 @@ func TestMachOExternEmitsDyldBinding_X86_64AndAArch64(t *testing.T) {
 	}
 }
 
+func TestDarwinResidentMemoryEmitsKernelQuery(t *testing.T) {
+	for _, test := range []struct {
+		arch  string
+		query []byte
+	}{
+		{"amd64", []byte{0xb8, 0x50, 0x01, 0x00, 0x02, 0x0f, 0x05}},       // eax = SYS_proc_info, syscall
+		{"arm64", []byte{0x10, 0x2a, 0x80, 0xd2, 0x01, 0x10, 0x00, 0xd4}}, // x16 = SYS_proc_info, svc #0x80
+	} {
+		t.Run(test.arch, func(t *testing.T) {
+			program := ir.NewProgram("darwin_rss")
+			entry := ir.NewFunction("main", ir.TypeI64)
+			resident := entry.NewTemp(ir.TypeI64, "resident")
+			entry.EntryBlock.AddInstruction(&ir.ExternCallInst{Dest: resident, Symbol: "joss_memory_rss_raw", CallingConv: "c", RetType: ir.TypeI64})
+			entry.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: resident})
+			program.AddFunction(entry)
+
+			binary, _, err := SelectCodeEmitter(Target{OS: "darwin", Arch: test.arch}, false).Compile(program)
+			if err != nil {
+				t.Fatalf("compile resident memory query: %v", err)
+			}
+			if !bytes.Contains(binary, test.query) || bytes.Contains(binary, []byte("_proc_pidinfo\x00")) {
+				t.Fatal("expected a kernel query independent of dynamic imports")
+			}
+		})
+	}
+}
+
 func verifyMachOAdHocSignature(t *testing.T, bin []byte) {
 	t.Helper()
 	ncmds := binary.LittleEndian.Uint32(bin[16:20])

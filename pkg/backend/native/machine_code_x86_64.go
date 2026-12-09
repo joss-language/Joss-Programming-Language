@@ -95,13 +95,6 @@ var nativeGCStatOffsets = [...]uint32{
 	dataOffPageBytes,
 }
 
-// Darwin's proc_pidinfo(PROC_PIDTASKINFO) returns struct proc_taskinfo.
-const (
-	darwinTaskInfoFlavor         = 4
-	darwinTaskInfoSize           = 96
-	darwinTaskInfoResidentOffset = 8
-)
-
 func nativeStackFrameText(fn *ir.Function, line int) string {
 	if fn == nil {
 		return ""
@@ -6572,30 +6565,8 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 			b.emitBytes(0x48, 0x83, 0xC4, 0x68, 0xC3)
 			b.defineLabel(".rss_win_fallback")
 			b.emitBytes(0x48, 0x83, 0xC4, 0x68)
-		} else if b.target.OS == "darwin" && b.hasRelocTarget("joss_memory_rss_raw") {
-			emitCall := func(symbol string) {
-				key := b.registerDynamicImport("/usr/lib/libSystem.B.dylib", symbol)
-				b.emitBytes(0xFF, 0x15)
-				offset := b.text.Len()
-				b.emitU32(0)
-				b.relocs = append(b.relocs, machineReloc{kind: relocDynamicIAT, patchOffset: offset, dynamicIATKey: key})
-			}
-			b.emitBytes(0x48, 0x83, 0xEC, darwinTaskInfoSize+8) // task info and call alignment
-			emitCall("getpid")
-			b.emitBytes(0x89, 0xC7) // mov edi, eax
-			b.emitBytes(0xBE, darwinTaskInfoFlavor, 0, 0, 0)
-			b.emitBytes(0x31, 0xD2)       // arg = 0
-			b.emitBytes(0x48, 0x89, 0xE1) // buffer = rsp
-			b.emitBytes(0x41, 0xB8, darwinTaskInfoSize, 0, 0, 0)
-			emitCall("proc_pidinfo")
-			b.emitBytes(0x83, 0xF8, darwinTaskInfoSize)
-			b.emitJneLabel(".rss_darwin_unavailable")
-			b.emitBytes(0x48, 0x8B, 0x44, 0x24, darwinTaskInfoResidentOffset)
-			b.emitJmpLabel(".rss_darwin_done")
-			b.defineLabel(".rss_darwin_unavailable")
-			b.emitBytes(0x31, 0xC0)
-			b.defineLabel(".rss_darwin_done")
-			b.emitBytes(0x48, 0x83, 0xC4, darwinTaskInfoSize+8, 0xC3)
+		} else if b.target.OS == "darwin" && b.programUsesAny("joss_memory_rss_raw") {
+			b.emitDarwinResidentMemory()
 		} else if b.target.OS == "linux" || b.target.OS == "android" {
 			b.emitBytes(0x53, 0x56, 0x57)               // push rbx; push rsi; push rdi
 			b.emitBytes(0x48, 0x81, 0xEC, 136, 0, 0, 0) // sub rsp, 136
