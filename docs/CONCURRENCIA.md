@@ -151,6 +151,8 @@ En macOS, `System::Run` combina la notificación de salida del hijo y la señal 
 
 El runtime mantiene los parámetros HTTP, la sesión activa, el token CSRF y los mensajes flash en el contexto de ejecución. Una tarea suspendida publica esas referencias junto con su pila para que el recolector pueda conservarlas. El cierre de la petición elimina las referencias antes de reiniciar su arena.
 
+El servidor nativo reutiliza workers y limita la cola de conexiones según la capacidad de CPU disponible. El servidor sigue leyendo conexiones en paralelo cuando la aplicación usa una conexión de base de datos compartida o sesiones de archivo. En estos casos serializa la preparación de respuestas para proteger esos recursos.
+
 Las consultas y sentencias SQLite ejecutadas por una tarea pueden interrumpirse mientras avanza la máquina virtual de SQLite. Joss retira el callback de esa tarea y finaliza la sentencia antes de propagar `ExecutionCancelled`. Las esperas dentro del sistema de archivos siguen dependiendo de SQLite y del sistema operativo.
 
 ---

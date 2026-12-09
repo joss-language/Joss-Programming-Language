@@ -151,6 +151,8 @@ No macOS, `System::Run` usa uma fila de eventos do sistema (`kqueue`) para receb
 
 O runtime mantém os parâmetros HTTP, a sessão ativa, o token CSRF e as mensagens flash no contexto de execução. Uma tarefa suspensa publica essas referências junto com sua pilha para que o coletor possa preservá-las. O encerramento da solicitação remove as referências antes de reiniciar a arena.
 
+O servidor nativo reutiliza workers e limita a fila de conexões de acordo com a capacidade de CPU disponível. Ele lê conexões em paralelo quando a aplicação usa uma conexão de banco de dados compartilhada ou sessões em arquivo. Nesses casos, serializa a preparação de respostas para proteger esses recursos.
+
 Consultas e comandos SQLite executados em uma tarefa podem ser interrompidos enquanto a máquina virtual do SQLite avança. Joss remove o callback da tarefa e finaliza o comando antes de propagar `ExecutionCancelled`. As esperas dentro do sistema de arquivos continuam dependendo do SQLite e do sistema operacional.
 
 ---

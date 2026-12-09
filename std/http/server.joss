@@ -4,6 +4,8 @@ private func __joss_empty_request_session(): map {
 }
 
 public class HttpServer {
+    private static mixed $responseGate = null
+
     public static func start(): void {
         var $portStr = env("PORT")
         var $port = ($portStr != null && strlen($portStr) > 0) ? intval($portStr) : 80
@@ -78,7 +80,12 @@ public class HttpServer {
             }
         }
 
-        __joss_db_is_connected()
+        bool $sharedDatabase = __joss_db_is_connected()
+        string $sessionDriver = strtolower(trim(env("SESSION_DRIVER", "file")))
+        ($sharedDatabase || $sessionDriver == "file" || $sessionDriver == "") ? {
+            HttpServer::$responseGate = make_chan(1)
+            send(HttpServer::$responseGate, true)
+        }
 
         __joss_http_serve_concurrent($server, func(Socket $client) : void {
             try {
@@ -86,7 +93,7 @@ public class HttpServer {
             }  catch ($requestError) {
                 $client->close()
             }
-        }, false)
+        })
     }
 
     public static func handleClient(Socket $client) : void {
@@ -114,7 +121,7 @@ public class HttpServer {
             return ""
         }
         string $peerIp = __joss_socket_peer_ip($client)
-        string $response = HttpServer::prepareResponse($raw, $client, $peerIp)
+        string $response = HttpServer::prepareClientResponse($raw, $client, $peerIp)
         (str_starts_with($response, "__JOSS_WEBSOCKET_HANDLED__")) ? {
             return HttpServer::webSocketPath($response)
         } : {
@@ -130,6 +137,16 @@ public class HttpServer {
             $client->close()
         }
         return ""
+    }
+
+    private static func prepareClientResponse(mixed $raw, Socket $client, string $peerIp) : string {
+        mixed $gate = HttpServer::$responseGate
+        ($gate == null) ? {
+            return HttpServer::prepareResponse($raw, $client, $peerIp)
+        }
+        recv($gate)
+        defer send($gate, true)
+        return HttpServer::prepareResponse($raw, $client, $peerIp)
     }
 
     public static func handle(mixed $raw, mixed $client = null, string $peerIp = "127.0.0.1") : string {

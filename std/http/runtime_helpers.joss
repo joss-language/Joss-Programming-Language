@@ -143,23 +143,54 @@ public func __joss_http_request_end() : void {
     joss_http_clear_context()
     joss_req_arena_reset()
     JossArena::$activeDepth = (JossArena::$activeDepth > 0) ? (JossArena::$activeDepth - 1) : 0
-    __joss_memory_watchdog_tick()
 }
 
 public func __joss_http_serve_concurrent(Socket $server, mixed $handler, bool $spawnWorkers = true): void {
     guard ($server != null && $handler != null) : {
         return
     }
+    int $workers = $spawnWorkers ? joss_native_worker_capacity() : 0
+    mixed $pending = null
+    ($workers > 0) ? {
+        (JossRateLimiterState::$lock == 0) ? {
+            JossRateLimiterState::$lock = fn_Mutex_new()
+        }
+        (JossSessionRuntimeState::$lock == 0) ? {
+            JossSessionRuntimeState::$lock = fn_Mutex_new()
+        }
+        (JossWsRuntimeState::$lock == 0) ? {
+            JossWsRuntimeState::$lock = fn_Mutex_new()
+        }
+        $pending = make_chan($workers)
+        int $i = 0
+        while ($i < $workers) {
+            async {
+                while (true) {
+                    mixed $next = recv($pending)
+                    ($next == null) ? {
+                        return
+                    }
+                    Socket $acceptedClient = $next
+                    try {
+                        $handler($acceptedClient)
+                    }  catch ($requestError) {
+                        $acceptedClient->close()
+                    }
+                    joss_http_clear_context()
+                }
+            }
+            $i = $i + 1
+        }
+    }
     while (true) {
         var $client = $server->accept()
         ($client != null) ? {
-            Socket $acceptedClient = $client
-            ($spawnWorkers) ? {
-                async {
-                    $handler($acceptedClient)
-                }
+            ($workers > 0) ? {
+                __joss_memory_watchdog_tick()
+                send($pending, $client)
             } : {
-                $handler($acceptedClient)
+                $handler($client)
+                __joss_memory_watchdog_tick()
             }
         }
     }
