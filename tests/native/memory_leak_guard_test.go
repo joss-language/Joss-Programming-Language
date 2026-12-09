@@ -69,6 +69,33 @@ print($missingBefore && $missingNow && $decreased && $increased && $diff["rss_de
 	}
 }
 
+func TestNative_MemoryAdaptiveThreshold(t *testing.T) {
+	const source = `
+public func simulate(int $pause, int $headroom, int $allocated = 26000) : int {
+    int $sample = JossOS::allocRaw(64)
+    __joss_mem_write_word($sample, 1100)
+    __joss_mem_write_word($sample + 8, 1100 + $pause)
+    __joss_mem_write_word($sample + 16, $allocated)
+    __joss_mem_write_word($sample + 24, $headroom)
+    __joss_mem_write_word($sample + 32, 1000)
+    __joss_mem_write_word($sample + 40, 16000)
+    int $goal = __joss_gc_next_threshold(20000, 22000, 40000, 4096, $sample)
+    JossOS::freeRaw($sample)
+    return $goal
+}
+print(simulate(1, -1))
+print(simulate(180, -1))
+print(simulate(180, -1, 16000))
+print(simulate(180, 8192))
+print(simulate(180, -2))
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "<std/mem/adaptive_threshold.joss>", source)
+	got := strings.ReplaceAll(strings.TrimSpace(stdout), "\r\n", "\n")
+	if want := "40000\n60000\n40000\n28192\n24096"; got != want || stderr != "" {
+		t.Fatalf("adaptive goals = %q, stderr = %q, want %q", got, stderr, want)
+	}
+}
+
 func TestNative_MemoryWorkerCapacity(t *testing.T) {
 	const source = `print(Memory::gcStats()["worker_capacity"])`
 	exe := buildNativeTestServerExe(t, source, "worker_capacity")

@@ -216,6 +216,10 @@ Likewise, JPBC only defines plugin execution. When documenting
 
 In JIT and AOT, a console program can query resident memory with `Memory::rss()` and request a collection with `Memory::trim()`. If the system cannot report RSS, `Memory::rss()` returns `0`. Growth diagnostics compare RSS when both samples are available and continue to measure the managed heap separately.
 
+`Memory::gcStats()` reports the last measured pause, cumulative pause time, and longest pause in `last_pause_ns`, `total_pause_ns`, and `max_pause_ns`. A monotonic clock measures each completed collection from the point where the collector can read roots through sweeping and sampling memory pressure. The counters start at zero and skip unavailable clock samples.
+
+The policy written in Joss adjusts the threshold using the live set, reclaimed bytes, collection time, and the allocation rate between pauses. `bytes_since_collection` and `mutator_interval_ns` expose the latest rate sample. `system_headroom_bytes` reports estimated headroom on Windows and Linux. On macOS, `-3` indicates normal pressure and `-2` indicates elevated pressure. `-1` indicates that no sample is available yet. The runtime queries the operating system during collection and uses the page size as the minimum allocation budget.
+
 ### Automatic memoization of recursion
 
 The IR shared by JIT and AOT can memoize global functions that accept one or two `int` parameters, return `int`, operate on local values and can make two recursive calls along one execution path. The check excludes access to global values, I/O and calls to other functions. Each invocation, including those running concurrently, has its own table and records results after computing them.

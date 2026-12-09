@@ -253,18 +253,70 @@ public func freeAll() : void {
 
 // Allocation-free pacing after a sweep. A productive sweep permits collecting
 // sooner; when almost everything survived, leave more room for useful work.
-public func __joss_gc_next_threshold(int $liveBytes, int $before, int $oldGoal, int $pageBytes) : int {
+// Keep pacing arithmetic allocation-free while the collector owns the heap.
+private func __joss_gc_quotient(int $value, int $divisor) : int {
+    int $bit = 1
+    while ($divisor <= ($value >> 1)) {
+        $divisor = $divisor << 1
+        $bit = $bit << 1
+    }
+    int $quotient = 0
+    while ($bit > 0) {
+        ($value >= $divisor) ? {
+            $value = $value - $divisor
+            $quotient = $quotient + $bit
+        }
+        $divisor = $divisor >> 1
+        $bit = $bit >> 1
+    }
+    return $quotient
+}
+
+private func __joss_gc_scale(int $amount, int $weight, int $divisor) : int {
+    ($amount == 0 || $weight == 0) ? {
+        return 0
+    }
+    ($amount > __joss_gc_quotient(9223372036854775807, $weight)) ? {
+        return 9223372036854775807
+    }
+    return __joss_gc_quotient($amount * $weight, $divisor)
+}
+
+public func __joss_gc_next_threshold(int $liveBytes, int $before, int $oldGoal, int $pageBytes, int $sample) : int {
     int $reclaimed = ($before > $liveBytes) ? $before - $liveBytes : 0
-    int $previousRoom = ($oldGoal > $before) ? $oldGoal - $before : $liveBytes
-    int $room = $liveBytes
-    ($reclaimed > $liveBytes) ? {
-        $room = ($previousRoom < $liveBytes) ? $previousRoom : $liveBytes
+    int $previousRoom = ($oldGoal > $liveBytes) ? $oldGoal - $liveBytes : 0
+    int $room = ($liveBytes > $pageBytes) ? $liveBytes : $pageBytes
+    int $start = __joss_mem_read_word($sample)
+    int $end = __joss_mem_read_word($sample + 8)
+    int $allocated = __joss_mem_read_word($sample + 16)
+    int $headroom = __joss_mem_read_word($sample + 24)
+    int $previousEnd = __joss_mem_read_word($sample + 32)
+    int $previousAllocated = __joss_mem_read_word($sample + 40)
+    int $interval = ($previousEnd > 0 && $start > $previousEnd) ? $start - $previousEnd : 0
+    int $newBytes = ($interval > 0 && $allocated > $previousAllocated) ? $allocated - $previousAllocated : 0
+    __joss_mem_write_word($sample + 32, ($start > 0 && $end > $start) ? $end : 0)
+    __joss_mem_write_word($sample + 40, $allocated)
+    __joss_mem_write_word($sample + 48, $newBytes)
+    __joss_mem_write_word($sample + 56, $interval)
+    ($newBytes > 0 && $end > $start) ? {
+        // Spread expensive or unproductive collections over more allocations.
+        // Limit growth using the capacity already observed in this and the previous cycle.
+        int $recovered = ($reclaimed > $pageBytes) ? $reclaimed : $pageBytes
+        int $examined = ($before > $recovered) ? $before : $recovered
+        int $cost = __joss_gc_scale($end - $start, $examined, $recovered)
+        int $affordable = __joss_gc_scale($newBytes, $cost, $interval)
+        int $growth = ($previousRoom > $liveBytes) ? $previousRoom : $liveBytes
+        int $limit = ($room > 9223372036854775807 - $growth) ? 9223372036854775807 : $room + $growth
+        ($affordable > $room) ? {
+            $room = ($affordable < $limit) ? $affordable : $limit
+        }
     }
-    ($reclaimed < ($liveBytes - $reclaimed) && $previousRoom > $liveBytes) ? {
-        $room = $previousRoom
+    // A macOS pressure notification supplies a level instead of a byte count.
+    ($headroom == -2) ? {
+        $headroom = $reclaimed
     }
-    ($room < $pageBytes) ? {
-        $room = $pageBytes
+    ($headroom >= 0 && $headroom < $room) ? {
+        $room = ($headroom > $pageBytes) ? $headroom : $pageBytes
     }
     ($liveBytes > 9223372036854775807 - $room) ? {
         return 9223372036854775807

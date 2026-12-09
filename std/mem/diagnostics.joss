@@ -65,6 +65,12 @@ public func __joss_host_Memory_gcStats(): map<string, int> {
     int $bytesReleased = joss_memory_gc_stat_raw(9)
     int $threadHandles = joss_memory_gc_stat_raw(10)
     int $parkedThreads = joss_memory_gc_stat_raw(11)
+    int $lastPause = joss_memory_gc_stat_raw(13)
+    int $totalPause = joss_memory_gc_stat_raw(14)
+    int $maxPause = joss_memory_gc_stat_raw(15)
+    int $recentAlloc = joss_memory_gc_stat_raw(16)
+    int $mutator = joss_memory_gc_stat_raw(17)
+    int $headroom = ($collections > 0) ? joss_memory_gc_stat_raw(18) : -1
     return {
     "objects_live": $objectsLive,
     "bytes_live": $bytesLive,
@@ -79,6 +85,12 @@ public func __joss_host_Memory_gcStats(): map<string, int> {
     "bytes_released": $bytesReleased,
     "thread_handles": $threadHandles,
     "parked_threads": $parkedThreads,
+    "last_pause_ns": $lastPause,
+    "total_pause_ns": $totalPause,
+    "max_pause_ns": $maxPause,
+    "bytes_since_collection": $recentAlloc,
+    "mutator_interval_ns": $mutator,
+    "system_headroom_bytes": $headroom,
     "worker_capacity": joss_native_worker_capacity(),
     "objects_reclaimed": $allocations - $objectsLive
 }

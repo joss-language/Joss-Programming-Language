@@ -692,9 +692,8 @@ func (b *MachineCodeBuilder) emitX64SchedStackPool() {
 	b.emitBytes(0x48, 0x83, 0xC4, 40, 0xC3)
 }
 
-func (b *MachineCodeBuilder) emitX64MonotonicClockAndTimers() {
-	// __joss_monotonic_ns() -> rax = monotonic nanoseconds
-	b.defineLabel("__joss_monotonic_ns")
+func (b *MachineCodeBuilder) emitX64MonotonicClock(label string) {
+	b.defineLabel(label)
 	switch b.target.OS {
 	case "windows":
 		b.emitBytes(0x48, 0x83, 0xEC, 56)
@@ -703,11 +702,17 @@ func (b *MachineCodeBuilder) emitX64MonotonicClockAndTimers() {
 		b.emitJneLabel(".win_qpc_freq_ready")
 		b.emitBytes(0x48, 0x8D, 0x4C, 0x24, 32)
 		b.emitPlatformImportCall("KERNEL32.dll", "QueryPerformanceFrequency")
+		b.emitBytes(0x85, 0xC0)
+		b.emitJeLabel(".win_qpc_unavailable")
 		b.emitBytes(0x48, 0x8B, 0x44, 0x24, 32)
+		b.emitBytes(0x48, 0x85, 0xC0)
+		b.emitJeLabel(".win_qpc_unavailable")
 		b.emitMovDataRAX(dataOffWinQPCFreq)
 		b.defineLabel(".win_qpc_freq_ready")
 		b.emitBytes(0x48, 0x8D, 0x4C, 0x24, 40)
 		b.emitPlatformImportCall("KERNEL32.dll", "QueryPerformanceCounter")
+		b.emitBytes(0x85, 0xC0)
+		b.emitJeLabel(".win_qpc_unavailable")
 		b.emitBytes(0x48, 0x8B, 0x44, 0x24, 40) // rax = counter
 		b.emitMovRCXData(dataOffWinQPCFreq)
 		b.emitBytes(0x31, 0xD2, 0x48, 0xF7, 0xF1) // rax = sec, rdx = rem
@@ -717,15 +722,16 @@ func (b *MachineCodeBuilder) emitX64MonotonicClockAndTimers() {
 		b.emitBytes(0x48, 0x89, 0xC1)       // rcx = sec * 1e9
 		b.emitBytes(0x4C, 0x89, 0xC0)       // rax = 1e9
 		b.emitBytes(0x48, 0xF7, 0xE2)       // rdx:rax = rem * 1e9
-		b.emitMovDataRAX(dataOffWinQPCFreq) // wait: we must NOT overwrite rax! Use r8 for freq!
-		// Let's fix that cleanly:
-		b.text.Truncate(b.text.Len() - 7) // undo movDataRAX
 		b.emitBytes(0x4C, 0x8B, 0x05)
 		patch := b.text.Len()
 		b.emitU32(0)
 		b.relocs = append(b.relocs, machineReloc{kind: relocData, patchOffset: patch, targetOff: dataOffWinQPCFreq})
 		b.emitBytes(0x49, 0xF7, 0xF0) // div r8
 		b.emitBytes(0x48, 0x01, 0xC8) // add rax, rcx
+		b.emitJmpLabel(".win_qpc_done")
+		b.defineLabel(".win_qpc_unavailable")
+		b.emitBytes(0x31, 0xC0)
+		b.defineLabel(".win_qpc_done")
 		b.emitBytes(0x48, 0x83, 0xC4, 56, 0xC3)
 	case "darwin":
 		b.emitBytes(0x57, 0x56, 0x48, 0x83, 0xEC, 24)
@@ -742,14 +748,27 @@ func (b *MachineCodeBuilder) emitX64MonotonicClockAndTimers() {
 		b.emitBytes(0x57, 0x56, 0x48, 0x83, 0xEC, 24)
 		b.emitBytes(0xBF, clockMonotonic, 0, 0, 0, 0x48, 0x89, 0xE6)
 		b.emitBytes(0xB8, 228, 0, 0, 0, 0x0F, 0x05) // clock_gettime
+		b.emitBytes(0x85, 0xC0)
+		b.emitJneLabel(".linux_clock_unavailable")
 		b.emitBytes(0x48, 0x8B, 0x04, 0x24)
 		b.emitBytes(0x48, 0xBA)
 		b.emitU64(nanosPerSecond)
 		b.emitBytes(0x48, 0x0F, 0xAF, 0xC2)
 		b.emitBytes(0x48, 0x03, 0x44, 0x24, 8)
+		b.emitJmpLabel(".linux_clock_done")
+		b.defineLabel(".linux_clock_unavailable")
+		b.emitBytes(0x31, 0xC0)
+		b.defineLabel(".linux_clock_done")
 		b.emitBytes(0x48, 0x83, 0xC4, 24, 0x5E, 0x5F, 0xC3)
 	}
+}
 
+func (b *MachineCodeBuilder) emitX64MonotonicClockAndTimers() {
+	if _, clockEmitted := b.labels[gcClockLabel]; b.target.OS != "darwin" && clockEmitted {
+		b.labels["__joss_monotonic_ns"] = b.labels[gcClockLabel]
+	} else {
+		b.emitX64MonotonicClock("__joss_monotonic_ns")
+	}
 	// __joss_timer_enqueue(rcx = ev, rdx = ns)
 	b.defineLabel("__joss_timer_enqueue")
 	b.emitBytes(0x53, 0x41, 0x54, 0x48, 0x83, 0xEC, 40)
@@ -1608,8 +1627,8 @@ func (b *ARM64Builder) emitARM64SchedStackPool() {
 	b.emitEpilog(16)
 }
 
-func (b *ARM64Builder) emitARM64MonotonicClockAndTimers() {
-	b.defineLabel("__joss_monotonic_ns")
+func (b *ARM64Builder) emitARM64MonotonicClock(label string) {
+	b.defineLabel(label)
 	b.emitProlog(32)
 	switch b.target.OS {
 	case "windows":
@@ -1619,12 +1638,18 @@ func (b *ARM64Builder) emitARM64MonotonicClockAndTimers() {
 		b.emitBranchCond(condNE, ".arm_win_qpc_ready")
 		b.emitAddImm(regX0, regSP, 16)
 		b.emitDynamicImportCall("KERNEL32.dll", "QueryPerformanceFrequency")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm_monotonic_clock_unavailable")
 		b.emitLdr(regX0, regSP, 16)
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm_monotonic_clock_unavailable")
 		b.emitLoadDataAddr(regX1, dataOffWinQPCFreq)
 		b.emitStr(regX0, regX1, 0)
 		b.defineLabel(".arm_win_qpc_ready")
 		b.emitAddImm(regX0, regSP, 24)
 		b.emitDynamicImportCall("KERNEL32.dll", "QueryPerformanceCounter")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm_monotonic_clock_unavailable")
 		b.emitLdr(regX0, regSP, 24)
 		b.emitLoadDataAddr(regX1, dataOffWinQPCFreq)
 		b.emitLdr(regX1, regX1, 0)
@@ -1650,14 +1675,29 @@ func (b *ARM64Builder) emitARM64MonotonicClockAndTimers() {
 		b.emitAddImm(regX1, regSP, 16)
 		b.emitLoadImm64(regX8, 113)
 		b.emitSyscall()
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condNE, ".arm_monotonic_clock_unavailable")
 		b.emitLdr(regX0, regSP, 16)
 		b.emitLoadImm64(regX1, nanosPerSecond)
 		b.emitMul(regX0, regX0, regX1)
 		b.emitLdr(regX1, regSP, 24)
 		b.emitAdd(regX0, regX0, regX1)
 	}
+	if b.target.OS != "darwin" {
+		b.emitBranch(".arm_monotonic_clock_done")
+		b.defineLabel(".arm_monotonic_clock_unavailable")
+		b.emitMovReg(regX0, regXZR)
+		b.defineLabel(".arm_monotonic_clock_done")
+	}
 	b.emitEpilog(32)
+}
 
+func (b *ARM64Builder) emitARM64MonotonicClockAndTimers() {
+	if b.target.OS == "darwin" {
+		b.emitARM64MonotonicClock("__joss_monotonic_ns")
+	} else {
+		b.labels["__joss_monotonic_ns"] = b.labels[gcClockLabel]
+	}
 	// __joss_timer_enqueue(x0 = ev, x1 = ns)
 	b.defineLabel("__joss_timer_enqueue")
 	b.emitProlog(48)

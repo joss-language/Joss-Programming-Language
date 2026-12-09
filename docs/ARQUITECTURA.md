@@ -218,6 +218,10 @@ Del mismo modo, JPBC sólo define ejecución de plugins. Al documentar
 
 En JIT y AOT, un programa de consola puede consultar la memoria residente con `Memory::rss()` y solicitar una recolección con `Memory::trim()`. Si el sistema no entrega una lectura de RSS, `Memory::rss()` devuelve `0`. Los diagnósticos de crecimiento comparan RSS cuando ambas muestras están disponibles y siguen midiendo el heap administrado por separado.
 
+`Memory::gcStats()` informa la última pausa medida, el total acumulado y la pausa más larga en `last_pause_ns`, `total_pause_ns` y `max_pause_ns`. El reloj monotónico mide el trabajo de cada recolección completada desde que el recolector puede leer las raíces hasta el fin del barrido y del muestreo de presión. Los contadores empiezan en cero y omiten las muestras que el reloj no puede entregar.
+
+La política escrita en Joss ajusta el umbral con el conjunto vivo, los bytes recuperados, el tiempo de recolección y la tasa de asignación entre pausas. `bytes_since_collection` y `mutator_interval_ns` exponen la última muestra de esa tasa. `system_headroom_bytes` informa la memoria disponible estimada en Windows y Linux. En macOS, `-3` indica presión normal y `-2` indica presión elevada. `-1` indica que aún no hay una muestra disponible. El runtime consulta al sistema al recolectar y usa el tamaño de página como margen mínimo.
+
 ### Memoización automática de recursión
 
 El IR compartido de JIT y AOT puede memoizar funciones globales que reciben uno o dos `int`, devuelven `int`, operan sobre valores locales y pueden hacer dos llamadas recursivas por una misma ruta. La comprobación excluye el acceso a valores globales, la E/S y las llamadas ajenas a la propia función. Cada invocación, incluidas las que se ejecutan en paralelo, tiene su propia tabla y registra los resultados después de calcularlos.

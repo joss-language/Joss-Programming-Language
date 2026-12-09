@@ -92,7 +92,8 @@ var nativeGCStatOffsets = [...]uint32{
 	dataOffGCTotalFreed, dataOffGCCollections, dataOffGCThreshold,
 	dataOffGCBytesAllocated, dataOffGCBytesReserved, dataOffGCBytesReusable,
 	dataOffGCBytesReleased, dataOffGCThreadHandles, dataOffGCParkedCount,
-	dataOffPageBytes,
+	dataOffPageBytes, dataOffGCLastPauseNS, dataOffGCTotalPauseNS, dataOffGCMaxPauseNS,
+	dataOffGCRecentAlloc, dataOffGCRecentMutator, dataOffGCSystemHeadroom,
 }
 
 func nativeStackFrameText(fn *ir.Function, line int) string {
@@ -6315,6 +6316,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	if b.usesExtendedStdlib || b.programUsesAny("joss_memory_gc_collect_raw", "joss_memory_gc_stat_raw", "joss_memory_trim_raw") {
 		const gcRootFrame = 0x78 // shadow space, two arguments, four root ranges, alignment
 		parkedGC := b.usesAsync && indexedGC
+		pacingGC := hasProgramFunction(b.prog, "__joss_gc_next_threshold")
 		b.defineLabel("joss_memory_gc_collect_raw")
 		if parkedGC {
 			b.emitMovRAXData(dataOffGCWorkerFuture) // only the entry thread coordinates
@@ -6349,6 +6351,8 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitMovDataRDX(dataOffGCCollecting)
 		b.emitBytes(0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57) // 8 pushes
 		b.emitBytes(0x48, 0x83, 0xEC, gcRootFrame)
+		b.emitCallLabel(gcClockLabel)
+		b.emitMovDataRAX(dataOffGCStartedNS)
 		if indexedGC {
 			b.emitMovRAXData(dataOffGCParkedHead)
 			b.emitBytes(0x48, 0x89, 0x44, 0x24, 0x20) // argument 5, parked head
@@ -6505,9 +6509,18 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitBytes(0x48, 0xFF, 0xC0)
 		b.emitBytes(0x48, 0x89, 0xC2)
 		b.emitMovDataRDX(dataOffGCCollections)
+		if pacingGC {
+			b.emitCallLabel(gcHeadroomLabel)
+			b.emitMovDataRAX(dataOffGCSystemHeadroom)
+			b.emitMovRAXData(dataOffGCBytesAllocated)
+			b.emitMovDataRAX(dataOffGCSampledAlloc)
+		}
+		b.emitGCPauseCounters()
 		b.emitMovRAXData(dataOffGCBytesLive)
-		if hasProgramFunction(b.prog, "__joss_gc_next_threshold") {
-			b.emitBytes(0x48, 0x89, 0xC1) // rcx = live
+		if pacingGC {
+			b.emitLeaRDXData(dataOffGCStartedNS)
+			b.emitBytes(0x48, 0x89, 0x54, 0x24, 0x20) // fifth argument = pacing sample
+			b.emitBytes(0x48, 0x89, 0xC1)             // rcx = live
 			b.emitMovRAXData(dataOffGCThreshold)
 			b.emitBytes(0x4C, 0x89, 0xF2, 0x49, 0x89, 0xC0) // rdx = before, r8 = previous goal
 			b.emitMovRAXData(dataOffPageBytes)
@@ -6543,6 +6556,14 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 			b.defineLabel(fmt.Sprintf(".gc_stat_%d", idx))
 			b.emitMovRAXData(offset)
 			b.emitBytes(0xC3)
+		}
+		if b.target.OS == "darwin" {
+			b.emitDarwinGCClock()
+		} else {
+			b.emitX64MonotonicClock(gcClockLabel)
+		}
+		if pacingGC {
+			b.emitGCSystemHeadroom()
 		}
 	}
 

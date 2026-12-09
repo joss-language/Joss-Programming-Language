@@ -4773,6 +4773,7 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 
 	// joss_memory_gc_collect_raw() -> x0 = freed count
 	parkedGC := b.usesAsync && indexedGC
+	pacingGC := hasProgramFunction(b.prog, "__joss_gc_next_threshold")
 	b.defineLabel("joss_memory_gc_collect_raw")
 	if parkedGC {
 		b.emitLoadDataAddr(regX1, dataOffGCWorkerFuture)
@@ -4825,6 +4826,9 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.emitStr(regX26, regSP, 72)
 	b.emitStr(regX27, regSP, 80)
 	b.emitStr(regX28, regSP, 88)
+	b.emitCall(gcClockLabel)
+	b.emitLoadDataAddr(regX1, dataOffGCStartedNS)
+	b.emitStr(regX0, regX1, 0)
 	if indexedGC {
 		b.emitInst(0x910003F3) // mov x19, sp
 		b.emitStr(regX19, regSP, 96)
@@ -4992,14 +4996,25 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.emitLdr(regX2, regX1, 0)
 	b.emitAddImm(regX2, regX2, 1)
 	b.emitStr(regX2, regX1, 0)
+	if pacingGC {
+		b.emitCall(gcHeadroomLabel)
+		b.emitLoadDataAddr(regX1, dataOffGCSystemHeadroom)
+		b.emitStr(regX0, regX1, 0)
+		b.emitLoadDataAddr(regX1, dataOffGCBytesAllocated)
+		b.emitLdr(regX0, regX1, 0)
+		b.emitLoadDataAddr(regX1, dataOffGCSampledAlloc)
+		b.emitStr(regX0, regX1, 0)
+	}
+	b.emitGCPauseCounters()
 	b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
 	b.emitLdr(regX0, regX1, 0)
-	if hasProgramFunction(b.prog, "__joss_gc_next_threshold") {
+	if pacingGC {
 		b.emitMovReg(regX1, regX28)
 		b.emitLoadDataAddr(regX2, dataOffGCThreshold)
 		b.emitLdr(regX2, regX2, 0)
 		b.emitLoadDataAddr(regX3, dataOffPageBytes)
 		b.emitLdr(regX3, regX3, 0)
+		b.emitLoadDataAddr(regX4, dataOffGCStartedNS)
 		b.emitCall("fn___joss_gc_next_threshold")
 	}
 	b.emitLoadDataAddr(regX1, dataOffGCThreshold)
@@ -5038,6 +5053,14 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 		b.emitLoadDataAddr(regX1, offset)
 		b.emitLdr(regX0, regX1, 0)
 		b.emitRet(regX30)
+	}
+	if b.target.OS == "darwin" {
+		b.emitDarwinGCClock()
+	} else {
+		b.emitARM64MonotonicClock(gcClockLabel)
+	}
+	if pacingGC {
+		b.emitGCSystemHeadroom()
 	}
 
 	b.defineLabel("joss_memory_rss_raw")

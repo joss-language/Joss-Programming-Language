@@ -2516,6 +2516,59 @@ print(Memory::gcStats()["thread_handles"] == 0)
 	}
 }
 
+func TestDifferential_NativeGCPauseMetrics(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native monotonic clock is covered on Windows, Linux, and macOS")
+	}
+	const source = `
+int $before = Memory::gcStats()["total_pause_ns"]
+int $beforeCollections = Memory::gcStats()["collections"]
+Memory::gcCollect()
+map<string, int> $first = Memory::gcStats()
+print($first["collections"] > $beforeCollections)
+print($first["last_pause_ns"] > 0)
+print($first["total_pause_ns"] > $before)
+print($first["max_pause_ns"] >= $first["last_pause_ns"])
+int $firstTotal = $first["total_pause_ns"]
+int $firstMax = $first["max_pause_ns"]
+string $payload = str_repeat("a", 65536)
+Memory::gcCollect()
+map<string, int> $second = Memory::gcStats()
+print($second["total_pause_ns"] > $firstTotal)
+print($second["max_pause_ns"] >= $firstMax)
+print($second["total_pause_ns"] >= $second["max_pause_ns"])
+print($second["bytes_since_collection"] >= strlen($payload))
+print($second["mutator_interval_ns"] > 0)
+print($second["system_headroom_bytes"] >= 0 || $second["system_headroom_bytes"] == -2 || $second["system_headroom_bytes"] == -3)
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "gc_pause_metrics.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, output, err := wbBuildWithCLI(t, workDir, file, "gc_pause_metrics", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, output)
+	}
+	for name, args := range map[string][]string{
+		"JIT": {joss, "run", file},
+		"AOT": {binary},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+			cmd.Dir = workDir
+			out, err := cmd.CombinedOutput()
+			want := strings.Repeat("true\n", 10)
+			if got := strings.ReplaceAll(string(out), "\r\n", "\n"); err != nil || got != want {
+				t.Fatalf("output %q, error %v, want %q", got, err, want)
+			}
+		})
+	}
+}
+
 func TestDifferential_NativeFutureStartFailure(t *testing.T) {
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
 		t.Skip("uses Linux x86-64 process address-space and thread stack limits")

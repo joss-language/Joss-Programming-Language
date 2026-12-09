@@ -401,6 +401,8 @@ func TestAnalyzerRejectsRawOSMemoryInUserCode(t *testing.T) {
     mixed $pop = __joss_sched_queue_pop
     joss_sqlite_cancel_context()
     mixed $progress = joss_sqlite_progress_callback
+    __joss_gc_next_threshold(0, 0, 0, 4096, $p)
+    mixed $threshold = __joss_gc_next_threshold
     return $p
 }`))
 	program := p.ParseProgram()
@@ -409,8 +411,8 @@ func TestAnalyzerRejectsRawOSMemoryInUserCode(t *testing.T) {
 	}
 	for _, path := range []string{"test.joss", "std/user.joss", "project/std/user.joss"} {
 		items := Analyze([]SourceUnit{{Path: path, Program: program}}, NewEnvironment())
-		if got := countCode(items, "JOSS-MEM-006"); got != 14 {
-			t.Errorf("%s: expected fourteen raw-memory diagnostics, got %d", path, got)
+		if got := countCode(items, "JOSS-MEM-006"); got != 16 {
+			t.Errorf("%s: expected sixteen raw-memory diagnostics, got %d", path, got)
 		}
 	}
 	items := Analyze([]SourceUnit{{Path: "<std/mem/raw.joss>", Program: program}}, NewEnvironment())
