@@ -121,3 +121,41 @@ func TestSocketIOCancellationCompilesAcrossAllTargets(t *testing.T) {
 		})
 	}
 }
+
+func TestDarwinProcessCancellationImportsEventQueueOnlyWhenNeeded(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		t.Run(arch, func(t *testing.T) {
+			target := Target{OS: "darwin", Arch: arch}
+			for _, cancellable := range []bool{false, true} {
+				program := ir.NewProgram("darwin_process_cancel")
+				main := ir.NewFunction("main", ir.TypeI64)
+				if cancellable {
+					future := main.NewTemp(ir.TypeI64, "future")
+					main.EntryBlock.AddInstruction(&ir.CallBuiltinInst{Dest: future, BuiltinID: "async", Args: []ir.Value{ir.NewConstInt(0, ir.TypeI64)}})
+					main.EntryBlock.AddInstruction(&ir.CallBuiltinInst{BuiltinID: "cancel", Args: []ir.Value{future}})
+				}
+				// System::Run allocates the native command buffer before calling its process primitive.
+				main.EntryBlock.AddInstruction(&ir.CallRuntimeInst{
+					Func: "joss_raw_map",
+					Args: []ir.Value{ir.NewConstInt(64, ir.TypeI64)},
+				})
+				main.EntryBlock.AddInstruction(&ir.CallRuntimeInst{
+					Func: "joss_process_run",
+					Args: []ir.Value{ir.NewConstString("exit 0")},
+				})
+				main.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstInt(0, ir.TypeI64)})
+				program.AddFunction(main)
+
+				binary, _, err := SelectCodeEmitter(target, false).Compile(program)
+				if err != nil {
+					t.Fatalf("compile %s (cancellable=%t): %v", target, cancellable, err)
+				}
+				for _, binding := range []string{"_kqueue\x00", "_kevent\x00"} {
+					if imported := bytes.Contains(binary, []byte(binding)); imported != cancellable {
+						t.Errorf("binding %q = %t, want %t", binding, imported, cancellable)
+					}
+				}
+			}
+		})
+	}
+}

@@ -16,6 +16,14 @@ func usesLinuxProcessCancellation(target Target, prog *ir.Program) bool {
 	return usesLinuxIOCancellation(target, prog) && programUsesAny(prog, "joss_process_run")
 }
 
+func usesDarwinProcessCancellation(target Target, prog *ir.Program) bool {
+	return usesDarwinIOCancellation(target, prog) && programUsesAny(prog, "joss_process_run")
+}
+
+func usesLinkedProcessCancellation(target Target, prog *ir.Program) bool {
+	return usesLinuxProcessCancellation(target, prog) || usesDarwinProcessCancellation(target, prog)
+}
+
 func callNativeEntry(entry uintptr, inheritProcessEnv bool) (uintptr, error) {
 	if !inheritProcessEnv {
 		return jit.CallFunc0(entry)
@@ -94,10 +102,10 @@ func (b *MachineCodeBuilder) emitUnixProcess() {
 		b.emitJeLabel(".process_unix_child")
 	}
 	b.emitBytes(0x48, 0x89, 0x44, 0x24, 40) // pid
-	cancellable := usesLinuxProcessCancellation(b.target, b.prog)
+	cancellable := usesLinkedProcessCancellation(b.target, b.prog)
 	if cancellable {
 		b.emitMovX64(1, 0)
-		b.emitCallLabel("__joss_linux_wait_process")
+		b.emitCallLabel("__joss_unix_wait_process")
 		b.emitBytes(0x85, 0xC0)
 		b.emitJeLabel(".process_unix_wait")
 		b.emitBytes(0x48, 0xB8)
@@ -142,7 +150,11 @@ func (b *MachineCodeBuilder) emitUnixProcess() {
 	b.defineLabel(".process_unix_done")
 	b.emitBytes(0x48, 0x83, 0xC4, 56, 0xC3)
 	if cancellable {
-		b.emitLinuxCancellableProcessWait()
+		if b.target.OS == "darwin" {
+			b.emitDarwinCancellableProcessWait()
+		} else {
+			b.emitLinuxCancellableProcessWait()
+		}
 	}
 }
 
@@ -193,9 +205,9 @@ func (b *ARM64Builder) emitUnixProcess() {
 	}
 	b.emitStr(regX0, regSP, 56)
 	b.emitStr(regXZR, regSP, 64)
-	cancellable := usesLinuxProcessCancellation(b.target, b.prog)
+	cancellable := usesLinkedProcessCancellation(b.target, b.prog)
 	if cancellable {
-		b.emitCall("__joss_linux_wait_process")
+		b.emitCall("__joss_unix_wait_process")
 		b.emitCmp(regX0, regXZR)
 		b.emitBranchCond(condEQ, ".process_unix_wait")
 		b.emitLoadImm64(regX0, processWaitCancelledBits)
@@ -242,6 +254,10 @@ func (b *ARM64Builder) emitUnixProcess() {
 	b.defineLabel(".process_unix_done")
 	b.emitEpilog(80)
 	if cancellable {
-		b.emitLinuxCancellableProcessWait()
+		if b.target.OS == "darwin" {
+			b.emitDarwinCancellableProcessWait()
+		} else {
+			b.emitLinuxCancellableProcessWait()
+		}
 	}
 }

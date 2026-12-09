@@ -147,6 +147,8 @@ On Windows, cancelling a task waiting in `System::Run` interrupts the wait and r
 
 On Linux, `System::Run` uses a process descriptor (`pidfd`) to interrupt the wait when the task is cancelled. The child continues, and the runtime reaps it when it exits. If the kernel or environment prevents the required descriptors from being created, the task continues waiting for the child to exit.
 
+On macOS, `System::Run` uses a system event queue (`kqueue`) for both child exit notification and task cancellation. If the wait is cancelled, the child continues, and the runtime reaps it when it exits. If the system prevents queue setup, the task waits for the child to exit.
+
 SQLite queries and statements running in a task can be interrupted while SQLite's virtual machine makes progress. Joss removes the task's callback and finalizes the statement before propagating `ExecutionCancelled`. Waits inside the file system still depend on SQLite and the operating system.
 
 ---

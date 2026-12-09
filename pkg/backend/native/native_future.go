@@ -67,6 +67,9 @@ func (b *MachineCodeBuilder) emitFutureCancellation() {
 	b.emitBytes(0xC7, 0x41, futureCancelOffset, 1, 0, 0, 0) // release-store
 	if usesSocketIOCancellation(b.target, b.prog) {
 		b.emitBytes(0x48, 0x8B, 0x41, futureIOEvent, 0x48, 0x85, 0xC0)
+		if usesDarwinProcessCancellation(b.target, b.prog) {
+			b.emitJlLabel("__joss_darwin_cancel_process_io")
+		}
 		b.emitJneLabel("__joss_cancel_socket_io")
 	}
 	if b.programUsesAny("joss_channel_event_register") || usesFutureCompletion(b.prog) || usesCancellableTimers(b.prog) {
@@ -141,6 +144,9 @@ func (b *ARM64Builder) emitFutureCancellation() {
 	if usesSocketIOCancellation(b.target, b.prog) {
 		b.emitLdr(regX3, regX0, futureIOEvent-futureCancelOffset)
 		b.emitCmp(regX3, regXZR)
+		if usesDarwinProcessCancellation(b.target, b.prog) {
+			b.emitBranchCond(condLT, "__joss_darwin_cancel_process_io")
+		}
 		b.emitBranchCond(condNE, "__joss_cancel_socket_io")
 	}
 	if programUsesAny(b.prog, "joss_channel_event_register") || usesFutureCompletion(b.prog) || usesCancellableTimers(b.prog) {

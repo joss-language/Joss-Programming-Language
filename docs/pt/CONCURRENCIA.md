@@ -147,6 +147,8 @@ No Windows, cancelar uma tarefa que aguarda em `System::Run` interrompe a espera
 
 No Linux, `System::Run` usa um descritor de processo (`pidfd`) para interromper a espera quando a tarefa é cancelada. O filho continua em execução e o runtime recolhe seu estado quando ele termina. Se o kernel ou o ambiente impedir a criação dos descritores necessários, a tarefa continua aguardando a saída do filho.
 
+No macOS, `System::Run` usa uma fila de eventos do sistema (`kqueue`) para receber a notificação de saída do filho e o cancelamento da tarefa. Se a espera for cancelada, o filho continua em execução e o runtime recolhe seu estado quando ele termina. Se o sistema impedir a configuração da fila, a tarefa aguarda a saída do filho.
+
 Consultas e comandos SQLite executados em uma tarefa podem ser interrompidos enquanto a máquina virtual do SQLite avança. Joss remove o callback da tarefa e finaliza o comando antes de propagar `ExecutionCancelled`. As esperas dentro do sistema de arquivos continuam dependendo do SQLite e do sistema operacional.
 
 ---

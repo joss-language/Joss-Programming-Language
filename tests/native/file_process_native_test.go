@@ -31,8 +31,8 @@ func TestNativeProcessWaitCancellation(t *testing.T) {
 		}
 		os.Exit(3)
 	}
-	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
-		t.Skip("process wait cancellation currently requires Windows or Linux")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("process wait cancellation requires Windows, Linux or macOS")
 	}
 	const source = `
 var $future = async {
@@ -44,6 +44,13 @@ while (!file_exists("started") && $tries < 5000) {
     $tries = $tries + 1
 }
 guard (file_exists("started")) : { throw "child did not start" }
+bool $waitForPark = env("JOSS_TEST_PROCESS_WAIT_PREFIX") === "exec "
+$tries = 0
+while ($waitForPark && Memory::gcStats()["parked_threads"] == 0 && $tries < 5000) {
+    usleep(1000)
+    $tries = $tries + 1
+}
+guard (!$waitForPark || Memory::gcStats()["parked_threads"] > 0) : { throw "process wait did not publish roots" }
 cancel($future)
 cancel($future)
 try {
@@ -52,7 +59,8 @@ try {
 } catch ($error) {
     print(strval($error) === "ExecutionCancelled: task cancelled")
 }
-print(System::Run("exit 7") === intval(env("JOSS_TEST_PROCESS_WAIT_STATUS")))
+var $next = async { return System::Run("exit 7") }
+print(await($next) === intval(env("JOSS_TEST_PROCESS_WAIT_STATUS")))
 while (!file_exists("finish-probe")) {
     usleep(1000)
 }
@@ -87,7 +95,7 @@ while (!file_exists("finish-probe")) {
 			cmd := exec.CommandContext(ctx, mode.args[0], mode.args[1:]...)
 			cmd.Dir = dir
 			prefix, status := "", "7"
-			if runtime.GOOS == "linux" {
+			if runtime.GOOS != "windows" {
 				prefix, status = "exec ", "1792"
 			}
 			cmd.Env = append(os.Environ(), "JOSS_TEST_PROCESS_WAIT_DIR="+dir, "JOSS_TEST_PROCESS_WAIT_EXE="+testExe,
@@ -96,6 +104,12 @@ while (!file_exists("finish-probe")) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			stderr, err := os.Create(filepath.Join(dir, "stderr"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stderr.Close()
+			cmd.Stderr = stderr
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -110,7 +124,8 @@ while (!file_exists("finish-probe")) {
 			scanner := bufio.NewScanner(out)
 			for range 2 {
 				if !scanner.Scan() || scanner.Text() != "true" {
-					t.Fatalf("expected cancellation while the child was still running and a successful second command, got %q", scanner.Text())
+					output, _ := os.ReadFile(stderr.Name())
+					t.Fatalf("expected cancellation while the child was still running and a successful second command, got %q\nstderr: %s", scanner.Text(), output)
 				}
 			}
 			if err := os.WriteFile(release, nil, 0600); err != nil {
@@ -127,7 +142,7 @@ while (!file_exists("finish-probe")) {
 				case <-time.After(20 * time.Millisecond):
 				}
 			}
-			if runtime.GOOS == "linux" {
+			if runtime.GOOS != "windows" {
 				raw, err := os.ReadFile(filepath.Join(dir, "started"))
 				if err != nil {
 					t.Fatal(err)
@@ -136,9 +151,8 @@ while (!file_exists("finish-probe")) {
 				if err != nil || pid <= 0 {
 					t.Fatalf("invalid process ID %q", raw)
 				}
-				procDir := filepath.Join("/proc", strconv.Itoa(pid))
 				for {
-					if _, err := os.Stat(procDir); os.IsNotExist(err) {
+					if processWaitProbeReaped(ctx, pid) {
 						break
 					}
 					select {
@@ -156,6 +170,17 @@ while (!file_exists("finish-probe")) {
 			}
 		})
 	}
+}
+
+func processWaitProbeReaped(ctx context.Context, pid int) bool {
+	if runtime.GOOS == "linux" {
+		_, err := os.Stat(filepath.Join("/proc", strconv.Itoa(pid)))
+		return os.IsNotExist(err)
+	}
+	// ps includes zombies until the parent has collected their wait status.
+	out, err := exec.CommandContext(ctx, "/bin/ps", "-p", strconv.Itoa(pid), "-o", "pid=").Output()
+	exit, exited := err.(*exec.ExitError)
+	return exited && exit.ExitCode() == 1 && len(out) == 0
 }
 
 func TestNativeFileStreamsAndProcessWithoutLibc(t *testing.T) {

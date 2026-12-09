@@ -6,7 +6,7 @@ package native
 // lifetime of the waiter.
 func (b *MachineCodeBuilder) emitLinuxCancellableProcessWait() {
 	const pollfds = 32
-	b.defineLabel("__joss_linux_wait_process") // rcx = positive child PID
+	b.defineLabel("__joss_unix_wait_process") // rcx = positive child PID
 	b.emitBytes(0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xEC, 48)
 	b.emitMovX64(12, 1)
 	b.emitMovRAXData(dataOffGCWorkerFuture)
@@ -91,7 +91,7 @@ func (b *MachineCodeBuilder) emitLinuxCancellableProcessWait() {
 func (b *ARM64Builder) emitLinuxCancellableProcessWait() {
 	const pollfds = 64
 	registers := [...]uint32{regX19, regX20, regX21, regX22, regX23}
-	b.defineLabel("__joss_linux_wait_process") // x0 = positive child PID
+	b.defineLabel("__joss_unix_wait_process") // x0 = positive child PID
 	b.emitProlog(80)
 	for i, reg := range registers {
 		b.emitStr(reg, regSP, uint32(16+i*8))
