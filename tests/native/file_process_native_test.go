@@ -215,7 +215,13 @@ recv($ready)
 cancel($task)
 file_put_contents("release", "go")
 print(await($task) === true)
-print($stream->read(5) === "abcde")
+var $transfer = async {
+    string $before = $stream->read(3)
+    int $written = $stream->write("XY")
+    $stream->seek(0, 0)
+    return $before === "abc" && $written === 2 && $stream->read(5) === "abcXY"
+}
+print(await($transfer) === true)
 $stream->close()
 print(file_get_contents("protected.txt") === "keep")
 `

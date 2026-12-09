@@ -45,10 +45,16 @@ func (b *MachineCodeBuilder) emitNativeFileStreams() {
 			b.emitWindowsStreamOperation(op.name, op.windows)
 			continue
 		}
+		if b.usesAsync && isStreamTransfer(op.windows) {
+			// The GC wait wrapper receives arguments in the internal ABI.
+			b.emitBytes(0x49, 0x89, 0xD0, 0x48, 0x89, 0xF2, 0x48, 0x89, 0xF9)
+			b.emitNativeWaitSafepointArgs(op.name+"_wait", op.name+"_platform", 3)
+			b.emitBytes(0x48, 0x89, 0xCF, 0x48, 0x89, 0xD6, 0x4C, 0x89, 0xC2)
+		}
 		b.emitBytes(0x48, 0xFF, 0xCF) // dec rdi (unpack fd)
 		b.defineLabel(op.name + "_call")
 		b.emitStreamSyscall(op.linuxAMD64, op.darwin)
-		if op.windows == "ReadFile" || op.windows == "WriteFile" {
+		if isStreamTransfer(op.windows) {
 			// EINTR leaves the transfer untouched. Retry before returning to Joss.
 			if b.target.OS == "darwin" {
 				b.emitJaeLabel(op.name + "_done")
@@ -78,13 +84,16 @@ func (b *ARM64Builder) emitNativeFileStreams() {
 			b.emitWindowsStreamOperation(op.name, op.windows)
 			continue
 		}
+		if b.usesAsync && isStreamTransfer(op.windows) {
+			b.emitNativeWaitSafepointArgs(op.name+"_wait", op.name+"_platform", 3)
+		}
 		b.emitSubImm(regX0, regX0, 1) // unpack fd
-		if op.windows == "ReadFile" || op.windows == "WriteFile" {
+		if isStreamTransfer(op.windows) {
 			b.emitMovReg(regX9, regX0)
 		}
 		b.defineLabel(op.name + "_call")
 		b.emitStreamSyscall(op.linuxARM64, op.darwin)
-		if op.windows == "ReadFile" || op.windows == "WriteFile" {
+		if isStreamTransfer(op.windows) {
 			if b.target.OS == "darwin" {
 				b.emitBranchCond(condCC, op.name+"_done")
 				b.emitCmpImm(regX0, 4) // EINTR
@@ -105,12 +114,16 @@ func (b *ARM64Builder) emitNativeFileStreams() {
 		b.defineLabel(op.name + "_fail")
 		b.emitLoadImm64(regX0, ^uint64(0))
 		b.emitRet(regX30)
-		if op.windows == "ReadFile" || op.windows == "WriteFile" {
+		if isStreamTransfer(op.windows) {
 			b.defineLabel(op.name + "_retry")
 			b.emitMovReg(regX0, regX9)
 			b.emitBranch(op.name + "_call")
 		}
 	}
+}
+
+func isStreamTransfer(api string) bool {
+	return api == "ReadFile" || api == "WriteFile"
 }
 
 func (b *ARM64Builder) emitStreamOpen() {
@@ -193,10 +206,13 @@ func (b *ARM64Builder) emitWindowsStreamOperation(name, api string) {
 		b.emitInst(0xF240001F) // tst x0,#1
 		b.emitBranchCond(condEQ, name+"_synchronous")
 		b.emitSubImm(regX0, regX0, 1)
-		if api == "ReadFile" || api == "WriteFile" {
+		if isStreamTransfer(api) {
 			b.emitBranch(name + "_overlapped")
 		}
 		b.defineLabel(name + "_synchronous")
+	}
+	if b.usesAsync && isStreamTransfer(api) {
+		b.emitNativeWaitSafepointArgs(name+"_wait", name+"_platform", 3)
 	}
 	b.emitProlog(32)
 	switch api {
@@ -222,7 +238,7 @@ func (b *ARM64Builder) emitWindowsStreamOperation(name, api string) {
 	b.emitLoadImm64(regX0, ^uint64(0))
 	b.defineLabel(name + "_done")
 	b.emitEpilog(32)
-	if usesWindowsIOCancellation(b.target, b.prog) && (api == "ReadFile" || api == "WriteFile") {
+	if usesWindowsIOCancellation(b.target, b.prog) && isStreamTransfer(api) {
 		b.emitWindowsOverlappedStreamOperation(name, api)
 	}
 }
@@ -323,10 +339,13 @@ func (b *MachineCodeBuilder) emitWindowsStreamOperation(name, api string) {
 		b.emitBytes(0xF6, 0xC1, 1) // test cl,1
 		b.emitJeLabel(name + "_synchronous")
 		b.emitBytes(0x48, 0xFF, 0xC9)
-		if api == "ReadFile" || api == "WriteFile" {
+		if isStreamTransfer(api) {
 			b.emitJmpLabel(name + "_overlapped")
 		}
 		b.defineLabel(name + "_synchronous")
+	}
+	if b.usesAsync && isStreamTransfer(api) {
+		b.emitNativeWaitSafepointArgs(name+"_wait", name+"_platform", 3)
 	}
 	b.emitBytes(0x48, 0x83, 0xEC, 56) // sub rsp, 56
 	switch api {
@@ -353,7 +372,7 @@ func (b *MachineCodeBuilder) emitWindowsStreamOperation(name, api string) {
 	b.emitBytes(0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF) // mov rax, -1
 	b.defineLabel(name + "_done")
 	b.emitBytes(0x48, 0x83, 0xC4, 56, 0xC3)
-	if usesWindowsIOCancellation(b.target, b.prog) && (api == "ReadFile" || api == "WriteFile") {
+	if usesWindowsIOCancellation(b.target, b.prog) && isStreamTransfer(api) {
 		b.emitWindowsOverlappedStreamOperation(name, api)
 	}
 }
