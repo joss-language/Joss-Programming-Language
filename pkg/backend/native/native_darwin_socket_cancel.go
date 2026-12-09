@@ -749,7 +749,7 @@ func (b *ARM64Builder) emitDarwinCancellableSocketOps() {
 	b.emitStr(regX20, regSP, 24)
 	b.emitMovReg(regX19, regX0)
 	b.emitMovReg(regX20, regX1)
-	b.emitLoadImm64(regX1, 3)
+	b.emitLoadImm64(regX1, 3) // F_GETFL
 	b.emitMovReg(regX2, regXZR)
 	b.emitDynamicImportCall("c", "fcntl")
 	b.emitInst(0x93407C00)
@@ -763,9 +763,12 @@ func (b *ARM64Builder) emitDarwinCancellableSocketOps() {
 	b.defineLabel(".arm_darwin_nb_clear")
 	b.emitInst(0x8A230002) // bic x2, x0, x3
 	b.defineLabel(".arm_darwin_nb_set")
+	b.emitInst(0xD10043FF) // sub sp, sp, #16 (darwin/arm64 variadic arg on stack)
+	b.emitStr(regX2, regSP, 0)
 	b.emitMovReg(regX0, regX19)
-	b.emitLoadImm64(regX1, 4)
+	b.emitLoadImm64(regX1, 4) // F_SETFL
 	b.emitDynamicImportCall("c", "fcntl")
+	b.emitInst(0x910043FF) // add sp, sp, #16
 	b.defineLabel(".arm_darwin_nb_done")
 	b.emitLdr(regX19, regSP, 16)
 	b.emitLdr(regX20, regSP, 24)
