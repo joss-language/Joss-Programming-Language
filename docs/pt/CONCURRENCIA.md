@@ -155,6 +155,8 @@ No Linux, as tarefas podem cancelar uma leitura ou gravação pendente quando o 
 
 No macOS, o runtime solicita o cancelamento por AIO para leituras e gravações pendentes em arquivos com posição ajustável. Se o kernel já estiver processando a operação e exigir sua conclusão, o runtime mantém o buffer até receber o resultado. Operações que compartilham a posição do arquivo são executadas em sequência, e as gravações em modo append mantêm seu comportamento.
 
+`StreamReader::readLine()` usa um buffer ajustado ao tamanho de página quando tem acesso exclusivo à posição de um arquivo. Ao encontrar o fim da linha, recua o cursor sobre os bytes lidos a mais para que a próxima leitura comece na posição correta. Em um pipe, pode retornar uma linha curta enquanto a outra ponta permanece conectada.
+
 O runtime mantém os parâmetros HTTP, a sessão ativa, o token CSRF e as mensagens flash no contexto de execução. Uma tarefa suspensa publica essas referências junto com sua pilha para que o coletor possa preservá-las. O encerramento da solicitação remove as referências antes de reiniciar a arena.
 
 O servidor nativo reutiliza workers e limita a fila de conexões de acordo com a capacidade de CPU disponível. Ele lê conexões em paralelo quando a aplicação usa uma conexão de banco de dados compartilhada ou sessões em arquivo. Nesses casos, serializa a preparação de respostas para proteger esses recursos.

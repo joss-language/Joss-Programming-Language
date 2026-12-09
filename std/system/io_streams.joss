@@ -208,35 +208,50 @@ public func __joss_host_StreamReader_readLine(map $stream): string {
     JossNativeChannel ? $permit = $stream ["cursorPermit"]
     ($permit != null) ? {
         return strval(__joss_with_stream_cursor($permit, func() : string {
-            return __joss_read_stream_line($stream)
+            return __joss_read_stream_line($stream, true)
         }))
     }
     return __joss_read_stream_line($stream)
 }
 
-private func __joss_read_stream_line(map $stream) : string {
+private func __joss_read_stream_line(map $stream, bool $buffered = false) : string {
     check_cancellation()
     int $fp = isset($stream ["handle"]) ? intval($stream ["handle"]) : 0
     guard ($fp != 0) : {
         return ""
     }
     string $line = ""
-    int $buf = JossOS::allocRaw(8)
+    // Read ahead only while holding the seekable stream's cursor permit.
+    int $capacity = $buffered ? JossOS::fileStreamReadCapacity() : 1
+    int $buf = JossOS::allocRaw($capacity + 7)
     guard ($buf != 0) : {
         return ""
     }
     while (true) {
-        __joss_mem_write_word($buf, 0)
-        int $n = __joss_read_or_release($buf, 1, $fp)
+        int $n = __joss_read_or_release($buf, $capacity, $fp)
         ($n <= 0) ? {
             break
         }
-        int $ch = __joss_bit_and(__joss_mem_read_word($buf), 255)
-        ($ch == 10) ? {
-            break
+        int $index = 0
+        while ($index < $n) {
+            int $wordOffset = $index - $index % 8
+            int $shift = ($index % 8) * 8
+            int $ch = __joss_bit_and(__joss_mem_read_word($buf + $wordOffset) >> $shift, 255)
+            ($ch == 10) ? {
+                break
+            }
+            ($ch != 13) ? {
+                $line = $line . chr($ch)
+            }
+            $index = $index + 1
         }
-        ($ch != 13) ? {
-            $line = $line . chr($ch)
+        ($index < $n) ? {
+            int $unread = $n - $index - 1
+            ($unread > 0 && JossOS::fseekRaw($fp, - $unread, 1) != 0) ? {
+                JossOS::freeRaw($buf)
+                throw "FileStreamError: unable to restore the cursor after reading a line"
+            }
+            break
         }
     }
     JossOS::freeRaw($buf)
@@ -272,11 +287,11 @@ public func __joss_host_StreamWriter_writeLine(map $stream, string $line) : int 
     return __joss_host_FileStream_write($stream, $line . "\n")
 }
 
-public func __joss_host_StreamWriter_flush(map $stream): bool {
+public func __joss_host_StreamWriter_flush(map $stream) : bool {
     return __joss_host_FileStream_flush($stream)
 }
 
-public func __joss_host_StreamWriter_close(map $stream): bool {
+public func __joss_host_StreamWriter_close(map $stream) : bool {
     return __joss_host_FileStream_close($stream)
 }
 

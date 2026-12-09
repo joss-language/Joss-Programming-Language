@@ -155,6 +155,8 @@ On Linux, tasks can cancel a pending read or write when the kernel allows `io_ur
 
 On macOS, the runtime requests cancellation through AIO for pending reads and writes on seekable files. If the kernel is already processing the operation and requires it to finish, the runtime keeps the buffer until it receives the result. Operations that share the file position run in sequence, and writes in append mode keep their behavior.
 
+`StreamReader::readLine()` uses a buffer sized to the system page when it has exclusive access to a file position. When it reaches the line ending, it moves the cursor back over the extra bytes so the next read starts at the right position. A pipe can return a short line while its peer remains connected.
+
 The runtime keeps HTTP parameters, the active session, the CSRF token, and flash messages in the execution context. A suspended task publishes those references alongside its stack so the collector can retain them. Request cleanup removes the references before resetting the arena.
 
 The native server reuses workers and bounds its connection queue according to available CPU capacity. It reads connections concurrently when the application uses a shared database connection or file sessions. In these cases, it serializes response preparation to protect those resources.

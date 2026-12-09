@@ -51,6 +51,11 @@ func (b *MachineCodeBuilder) emitKernel32Call(symbol string) {
 func (b *MachineCodeBuilder) emitNativeFileStreams() {
 	b.emitLinuxFileRing()
 	b.emitDarwinFileAIO()
+	if b.programUsesAny("joss_stream_read_capacity") {
+		b.defineLabel("joss_stream_read_capacity")
+		b.emitMovRAXData(dataOffPageBytes)
+		b.emitBytes(0xC3)
+	}
 	if b.programUsesAny("joss_stream_has_overlapped_cursor") {
 		b.defineLabel("joss_stream_has_overlapped_cursor")
 		b.emitBytes(0x31, 0xC0)
@@ -100,6 +105,12 @@ func (b *MachineCodeBuilder) emitNativeFileStreams() {
 func (b *ARM64Builder) emitNativeFileStreams() {
 	b.emitLinuxFileRing()
 	b.emitDarwinFileAIO()
+	if programUsesAny(b.prog, "joss_stream_read_capacity") {
+		b.defineLabel("joss_stream_read_capacity")
+		b.emitLoadDataAddr(regX1, dataOffPageBytes)
+		b.emitLdr(regX0, regX1, 0)
+		b.emitRet(regX30)
+	}
 	if programUsesAny(b.prog, "joss_stream_has_overlapped_cursor") {
 		b.defineLabel("joss_stream_has_overlapped_cursor")
 		if usesWindowsIOCancellation(b.target, b.prog) {

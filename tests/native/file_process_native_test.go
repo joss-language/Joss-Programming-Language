@@ -249,6 +249,15 @@ var $append = FileStream::open("shared.txt", "a")
 int $appended = $append->write("!")
 $append->close()
 print($positions && $appended === 1 && file_get_contents("shared.txt") === str_repeat("ab", 48) . "!")
+file_put_contents("lines.txt", "one\r\n\ntail")
+var $lineReader = StreamReader::open("lines.txt")
+var $lines = async {
+    string? $first = $lineReader->readLine()
+    string? $second = $lineReader->readLine()
+    return $first === "one" && $second === ""
+}
+print(await($lines) === true && $lineReader->readToEnd() === "tail")
+$lineReader->close()
 `
 	dir := t.TempDir()
 	file := filepath.Join(dir, "cancel_stream.joss")
@@ -279,7 +288,7 @@ print($positions && $appended === 1 && file_get_contents("shared.txt") === str_r
 			cmd.Dir = work
 			out, err := cmd.CombinedOutput()
 			got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n"))
-			if err != nil || got != "true\ntrue\ntrue\ntrue" {
+			if err != nil || got != "true\ntrue\ntrue\ntrue\ntrue" {
 				t.Fatalf("%v: output %q, error %v", cmd.Args, got, err)
 			}
 		})

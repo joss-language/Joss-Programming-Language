@@ -8,6 +8,7 @@ private func joss_raw_copy(int $destination, int $source, int $size): void
 private func joss_file_remove(string $path): int
 private func joss_stream_open(string $path, int $mode): int
 private func joss_stream_has_overlapped_cursor(int $stream): bool
+private func joss_stream_read_capacity(): int
 private func joss_stream_read(int $stream, int $buffer, int $bytes): int
 private func joss_stream_write(int $stream, int $buffer, int $bytes): int
 private func joss_stream_seek(int $stream, int $offset, int $whence): int
@@ -125,11 +126,21 @@ public class JossOS {
         return $overlapped || (($pageBytes > 0 || $darwin) && JossOS::ftellRaw($stream) >= 0)
     }
 
+    public static func fileStreamReadCapacity() : int {
+        int $pageBytes = 0
+        unsafe {
+            $pageBytes = joss_stream_read_capacity()
+        }
+        // Leave room in the same page for allocRaw's header and the last word.
+        int $overhead = 16 + 7
+        return $pageBytes > $overhead ? $pageBytes - $overhead : 1
+    }
+
     public static func fwriteRaw(int $buf, int $size, int $count, int $stream) : int {
         return __joss_stream_transfer($buf, $size, $count, $stream, true)
     }
 
-    public static func fseekRaw(int $stream, int $offset, int $whence) : int {
+    public static func fseekRaw(int $stream, int $offset, int $whence): int {
         return(__joss_stream_position($stream, $offset, $whence) >= 0) ? 0 : - 1
     }
 
