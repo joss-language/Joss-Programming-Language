@@ -91,6 +91,7 @@ func (b *MachineCodeBuilder) emitChannelEvents(prog *ir.Program) {
 		return
 	}
 	b.emitChannelOwnership()
+	b.emitChannelCancelRegistration(programUsesAny(prog, "cancel"))
 	b.defineLabel("joss_channel_lock_new")
 	if hasProgramFunction(prog, "__joss_channel_select") {
 		b.emitLeaRDXData(dataOffChannelSelect)
@@ -173,6 +174,7 @@ func (b *ARM64Builder) emitChannelEvents(prog *ir.Program) {
 		return
 	}
 	b.emitChannelOwnership()
+	b.emitChannelCancelRegistration(programUsesAny(prog, "cancel"))
 	b.defineLabel("joss_channel_lock_new")
 	if hasProgramFunction(prog, "__joss_channel_select") {
 		b.emitLoadDataAddr(regX0, dataOffChannelSelect)
@@ -252,4 +254,50 @@ func (b *ARM64Builder) emitChannelEventImport(windows, darwin string) {
 		b.emitDynamicImportCall("c", darwin)
 	}
 	b.emitEpilog(16)
+}
+
+// Registration and cancellation share one lock. The waiter removes its event
+// under that lock before cleanup, so a canceller cannot signal a freed event.
+// An already cancelled worker skips blocking. The Joss queue code determines
+// whether the channel operation committed before cleanup acquired its lock.
+func (b *MachineCodeBuilder) emitChannelCancelRegistration(enabled bool) {
+	b.defineLabel("joss_channel_event_register")
+	if !enabled {
+		b.emitBytes(0xB8, 1, 0, 0, 0, 0xC3)
+		return
+	}
+	if b.target.OS != "windows" {
+		b.emitBytes(0x48, 0x89, 0xF9) // rcx = event (incoming SysV arg)
+	}
+	b.emitMovRAXData(dataOffGCWorkerFuture)
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJeLabel(".channel_cancel_register_ready")
+	b.emitBytes(0x49, 0x89, 0xC0) // r8 = current Future
+	b.emitFutureCancelLock(".channel_cancel_register")
+	b.emitBytes(0x49, 0x89, 0x48, futureWaitEvent)                                     // zero unregisters
+	b.emitBytes(0x31, 0xC0, 0x41, 0x83, 0x78, futureCancelOffset, 0, 0x0F, 0x94, 0xC0) // eax = !cancelled
+	b.emitBytes(0xC7, 0x02, 0, 0, 0, 0, 0xC3)
+	b.defineLabel(".channel_cancel_register_ready")
+	b.emitBytes(0xB8, 1, 0, 0, 0, 0xC3)
+}
+
+func (b *ARM64Builder) emitChannelCancelRegistration(enabled bool) {
+	b.defineLabel("joss_channel_event_register")
+	if enabled {
+		b.emitLoadDataAddr(regX4, dataOffGCWorkerFuture)
+		b.emitLdr(regX4, regX4, 0)
+		b.emitCmp(regX4, regXZR)
+		b.emitBranchCond(condEQ, ".arm_channel_cancel_register_ready")
+		b.emitFutureCancelLock(".arm_channel_cancel_register")
+		b.emitStr(regX0, regX4, futureWaitEvent)
+		b.emitLdr(regX0, regX4, futureCancelOffset)
+		b.emitCmp(regX0, regXZR)
+		b.emitInst(0x889FFC3F) // stlr wzr,[x1]
+		b.emitBranchCond(condEQ, ".arm_channel_cancel_register_ready")
+		b.emitMovReg(regX0, regXZR)
+		b.emitRet(regX30)
+		b.defineLabel(".arm_channel_cancel_register_ready")
+	}
+	b.emitLoadImm64(regX0, 1)
+	b.emitRet(regX30)
 }

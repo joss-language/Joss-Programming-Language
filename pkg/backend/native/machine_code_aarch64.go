@@ -1843,6 +1843,9 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel(".map_delete_null")
 	b.emitRet(regX30)
 
+	if b.hasRelocTarget("fn_cancel", "fn_check_cancellation") {
+		b.emitFutureCancellation()
+	}
 	if b.hasRelocTarget("fn_async", "fn_await") {
 		b.emitFutureInvoke()
 		workerLocals := int32(32)

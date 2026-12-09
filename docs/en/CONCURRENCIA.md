@@ -137,6 +137,8 @@ Terminal output:
 Error recuperado con éxito: Fallo al conectar con el servidor externo
 ```
 
+Call `cancel($tarea)` to request cancellation of a task. The task can call `check_cancellation()` to observe the request. Cancellation also wakes tasks blocked in `send`, `recv` or `select`. A channel operation that already completed keeps its result. If the error leaves the task, `await($tarea)` rethrows `ExecutionCancelled: task cancelled`.
+
 ---
 
 ## 5. Channels (`channel`): Safe Communication Between Tasks

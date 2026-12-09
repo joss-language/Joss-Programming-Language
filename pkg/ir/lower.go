@@ -3164,6 +3164,8 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				retType = PtrType(StructType("Future", nil))
 			case "await":
 				retType = TypeMixed
+			case "cancel", "check_cancellation":
+				retType = TypeVoid
 			case "strpos":
 				retType = TypeMixed
 			case "array_push", "append":
@@ -3422,7 +3424,19 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				Args:       hostArgs,
 			})
 		} else {
-			if l.prog.Functions[calleeName] == nil && (calleeName == "strlen" || calleeName == "count" || calleeName == "len" || calleeName == "array_push" || calleeName == "append" || calleeName == "to_string" ||
+			if l.prog.Functions[calleeName] == nil && (calleeName == "cancel" || calleeName == "check_cancellation") {
+				want := 0
+				if calleeName == "cancel" {
+					want = 1
+				}
+				if len(args) != want {
+					return nil, fmt.Errorf("%s expects %d arguments, got %d", calleeName, want, len(args))
+				}
+				if want == 1 {
+					args[0] = l.boxIfMixed(args[0], TypeMixed)
+				}
+				l.currBlock.AddInstruction(&CallBuiltinInst{BuiltinID: calleeName, Args: args})
+			} else if l.prog.Functions[calleeName] == nil && (calleeName == "strlen" || calleeName == "count" || calleeName == "len" || calleeName == "array_push" || calleeName == "append" || calleeName == "to_string" ||
 				calleeName == "abs" || calleeName == "min" || calleeName == "max" || calleeName == "intval" || calleeName == "floatval" || calleeName == "boolval" || calleeName == "array_pop" ||
 				calleeName == "microtime" || calleeName == "array_fill" || calleeName == "file_get_contents" || calleeName == "explode" || calleeName == "async" || calleeName == "await" ||
 				calleeName == "str_contains" || calleeName == "contains" || calleeName == "map_delete") {

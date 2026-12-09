@@ -2294,3 +2294,101 @@ print(await(async { return 7 }) === 7)
 		}
 	}
 }
+
+func TestDifferential_NativeFutureCancellation(t *testing.T) {
+	const source = `
+var $started = make_chan()
+var $task = async {
+    send($started, true)
+    while (true) {
+        check_cancellation()
+        usleep(1000)
+    }
+}
+print(recv($started) === true)
+cancel($task)
+cancel($task)
+try {
+    await($task)
+    print(false)
+} catch ($error) {
+    print(strval($error) === "ExecutionCancelled: task cancelled")
+}
+try {
+    mixed $invalid = 4294967296
+    cancel($invalid)
+    print(false)
+} catch ($error) {
+    print(str_contains(strval($error), "cancel expects a Future"))
+}
+check_cancellation()
+print(await(async { return 7 }) === 7)
+
+private func waitParked(): bool {
+    int $tries = 0
+    while (Memory::gcStats()["parked_threads"] == 0 && $tries < 1000) {
+        usleep(1000)
+        $tries = $tries + 1
+    }
+    return Memory::gcStats()["parked_threads"] == 1
+}
+private func awaitCancelled(mixed $task): bool {
+    try {
+        await($task)
+    } catch ($error) {
+        return strval($error) === "ExecutionCancelled: task cancelled"
+    }
+    return false
+}
+
+var $channel = make_chan()
+var $writer = async { send($channel, 31) }
+print(waitParked())
+cancel($writer)
+print(awaitCancelled($writer))
+select {
+    case recv($channel): print(false)
+    default: print(true)
+}
+var $other = make_chan()
+var $receiver = async {
+    select {
+        case recv($channel): print(false)
+        case send($other, 42): print(false)
+    }
+}
+print(waitParked())
+cancel($receiver)
+print(awaitCancelled($receiver))
+select {
+    case send($channel, 1): print(false)
+    case recv($other): print(false)
+    default: print(true)
+}
+var $plain = async { recv($channel) }
+print(waitParked())
+cancel($plain)
+print(awaitCancelled($plain))
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "future_cancel.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, output, err := wbBuildWithCLI(t, workDir, file, "future_cancel", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, output)
+	}
+	for _, args := range [][]string{{joss, "run", file}, {binary}} {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		cancel()
+		want := strings.Repeat("true\n", 12)
+		if got := strings.ReplaceAll(string(out), "\r\n", "\n"); err != nil || got != want {
+			t.Fatalf("%v: output %q, error %v, want %q", args, got, err, want)
+		}
+	}
+}

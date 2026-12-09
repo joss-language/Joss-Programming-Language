@@ -978,8 +978,10 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `base64_decode`
 - `base64_encode`
 - `boolval`
+- `cancel`
 - `ceil`
 - `cerr`
+- `check_cancellation`
 - `chr`
 - `close`
 - `config`
@@ -1087,4 +1089,4 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `values`
 - `view`
 
-Total: 55 clases, 559 métodos y 179 built-ins.
+Total: 55 clases, 559 métodos y 181 built-ins.

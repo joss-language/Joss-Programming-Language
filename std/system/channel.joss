@@ -3,6 +3,7 @@
 extern "C" library "" {
 public func joss_channel_event_new(): int
 public func joss_channel_event_wait(int $event): void
+public func joss_channel_event_register(int $event): bool
 public func joss_channel_event_signal(int $event): void
 public func joss_channel_event_destroy(int $event): void
 public func joss_channel_share_request(): bool
@@ -95,6 +96,13 @@ private func __joss_channel_publish_scope() : void {
     }
 }
 
+private func __joss_channel_wait_event(int $event) : void {
+    (joss_channel_event_register($event)) ? {
+        joss_channel_event_wait($event)
+    }
+    joss_channel_event_register(0)
+}
+
 public class JossNativeChannel {
     private int $lock = 0
     private int $capacity = 0
@@ -136,16 +144,22 @@ public class JossNativeChannel {
         }
         $queue->push($entry)
         fn_Mutex_unlock($this->lock)
-        joss_channel_event_wait($entry->event)
+        __joss_channel_wait_event($entry->event)
         // The signaler may still be using the native event. Acquiring the
         // channel lock also makes the delivered value visible to this waiter.
         fn_Mutex_lock($this->lock)
+        bool $pending = $entry->queue == $queue
+        $queue->remove($entry)
         joss_channel_event_destroy($entry->event)
         $entry->event = 0
         fn_Mutex_unlock($this->lock)
+        $pending ? {
+            check_cancellation()
+        }
     }
 
     public func sendValue(mixed $value) : void {
+        check_cancellation()
         __joss_channel_publish_scope()
         fn_Mutex_lock($this->lock)
         $this->closed ? {
@@ -183,6 +197,7 @@ public class JossNativeChannel {
     }
 
     public func receiveEntry() : JossChannelEntry ? {
+        check_cancellation()
         __joss_channel_publish_scope()
         fn_Mutex_lock($this->lock)
         JossChannelEntry ? $entry = $this->receiveReady()
@@ -262,6 +277,7 @@ public class JossNativeChannel {
     }
 
     public static func selectOperation(array<JossChannelOperation> $cases, int $defaultIndex) : JossChannelEntry {
+        check_cancellation()
         __joss_channel_publish_scope()
         JossChannelEntry $fallback = new JossChannelEntry()
         $fallback->caseIndex = $defaultIndex
@@ -307,7 +323,7 @@ public class JossNativeChannel {
             $offset = $offset + 1
         }
         fn_Mutex_unlock($lock)
-        joss_channel_event_wait($event)
+        __joss_channel_wait_event($event)
         fn_Mutex_lock($lock)
         foreach ($cases as $candidate) {
             JossChannelOperation $operation = $candidate
@@ -319,6 +335,7 @@ public class JossNativeChannel {
         fn_Mutex_unlock($lock)
         JossChannelEntry ? $winner = $selection->winner
         ($winner == null) ? {
+            check_cancellation()
             throw "JOSS-SELECT-001: no channel operation completed"
         }
         JossChannelOperation $selected = $cases [0]

@@ -978,8 +978,10 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `base64_decode`
 - `base64_encode`
 - `boolval`
+- `cancel`
 - `ceil`
 - `cerr`
+- `check_cancellation`
 - `chr`
 - `close`
 - `config`

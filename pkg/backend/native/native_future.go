@@ -3,12 +3,158 @@ package native
 const (
 	futureFailureOffset = 24
 	futureJoinLock      = 32
-	futureBytes         = 40
+	futureCancelOffset  = 40
+	futureWaitEvent     = 48
+	futureBytes         = 56
 	futureThrown        = 2
 
 	futexWaitPrivate = 128
 	futexWakePrivate = 129
 )
+
+const futureCancelArgument = "JOSS-TYPE-002: cancel expects a Future"
+const futureCancelled = "ExecutionCancelled: task cancelled"
+
+// Compare the argument with managed allocation addresses before dereferencing
+// it. A numeric value passed through mixed must never become a write address.
+// A lookup holds the allocator lock and runs without parking the current task.
+func (b *MachineCodeBuilder) emitFutureCancellation() {
+	b.defineLabel("fn_cancel")
+	b.emitFutureCancelLock(".future_cancel")
+	b.emitMovRAXData(dataOffGCHead)
+	b.defineLabel(".future_cancel_find")
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJeLabel(".future_cancel_bad_argument")
+	b.emitBytes(0x4C, 0x8D, 0x40, nativeGCHeaderBytes, 0x49, 0x39, 0xC8) // compare payload with rcx
+	b.emitJeLabel(".future_cancel_found")
+	b.emitBytes(0x48, 0x8B, 0x00) // next allocation
+	b.emitJmpLabel(".future_cancel_find")
+	b.defineLabel(".future_cancel_found")
+	b.emitBytes(0xF6, 0x40, 16, nativeGCFutureFlag)
+	b.emitJeLabel(".future_cancel_bad_argument")
+	b.emitBytes(0x83, 0x79, futureCancelOffset, 0)
+	b.emitJneLabel(".future_cancel_release")
+	b.emitBytes(0xC7, 0x41, futureCancelOffset, 1, 0, 0, 0) // release-store
+	if b.programUsesAny("joss_channel_event_register") {
+		b.emitBytes(0x48, 0x8B, 0x49, futureWaitEvent) // rcx = registered event
+		b.emitBytes(0x48, 0x85, 0xC9)
+		b.emitJeLabel(".future_cancel_release")
+		if b.target.OS != "windows" {
+			b.emitBytes(0x57, 0x56, 0x48, 0x83, 0xEC, 8, 0x48, 0x89, 0xCF) // preserve rdi/rsi; SysV arg 1
+		} else {
+			b.emitBytes(0x48, 0x83, 0xEC, 40)
+		}
+		b.emitCallLabel("joss_channel_event_signal")
+		if b.target.OS != "windows" {
+			b.emitBytes(0x48, 0x83, 0xC4, 8, 0x5E, 0x5F)
+		} else {
+			b.emitBytes(0x48, 0x83, 0xC4, 40)
+		}
+		b.emitLeaRDXData(dataOffGCAllocLock)
+	}
+	b.defineLabel(".future_cancel_release")
+	b.emitBytes(0xC7, 0x02, 0, 0, 0, 0, 0x31, 0xC0, 0xC3) // unlock; return
+	b.defineLabel(".future_cancel_bad_argument")
+	b.emitBytes(0xC7, 0x02, 0, 0, 0, 0)
+	b.emitLeaRCXString(futureCancelArgument)
+	b.emitJmpLabel("__joss_rt_throw")
+
+	b.defineLabel("fn_check_cancellation")
+	b.emitMovRAXData(dataOffGCWorkerFuture)
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJeLabel(".future_cancel_check_done")
+	b.emitBytes(0x83, 0x78, futureCancelOffset, 0)
+	b.emitJeLabel(".future_cancel_check_done")
+	b.emitLeaRCXString(futureCancelled)
+	b.emitJmpLabel("__joss_rt_throw")
+	b.defineLabel(".future_cancel_check_done")
+	b.emitBytes(0x31, 0xC0, 0xC3)
+}
+
+func (b *ARM64Builder) emitFutureCancellation() {
+	b.defineLabel("fn_cancel")
+	b.emitFutureCancelLock(".arm_future_cancel")
+	b.emitLoadDataAddr(regX3, dataOffGCHead)
+	b.emitLdr(regX3, regX3, 0)
+	b.defineLabel(".arm_future_cancel_find")
+	b.emitCmp(regX3, regXZR)
+	b.emitBranchCond(condEQ, ".arm_future_cancel_bad_argument")
+	b.emitAddImm(regX4, regX3, nativeGCHeaderBytes)
+	b.emitCmp(regX4, regX0)
+	b.emitBranchCond(condEQ, ".arm_future_cancel_found")
+	b.emitLdr(regX3, regX3, 0)
+	b.emitBranch(".arm_future_cancel_find")
+	b.defineLabel(".arm_future_cancel_found")
+	b.emitLdr(regX3, regX3, 16)
+	b.emitLoadImm64(regX4, nativeGCFutureFlag)
+	b.emitInst(0x8A040063) // and x3,x3,x4
+	b.emitCmp(regX3, regXZR)
+	b.emitBranchCond(condEQ, ".arm_future_cancel_bad_argument")
+	b.emitAddImm(regX0, regX0, futureCancelOffset)
+	b.emitLdr(regX3, regX0, 0)
+	b.emitCmp(regX3, regXZR)
+	b.emitBranchCond(condNE, ".arm_future_cancel_release")
+	b.emitInst(0x889FFC02) // stlr w2,[x0]
+	if programUsesAny(b.prog, "joss_channel_event_register") {
+		b.emitLdr(regX0, regX0, futureWaitEvent-futureCancelOffset)
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm_future_cancel_release")
+		b.emitProlog(16)
+		b.emitCall("joss_channel_event_signal")
+		b.emitLoadDataAddr(regX1, dataOffGCAllocLock)
+		b.emitInst(0x889FFC3F) // stlr wzr,[x1]
+		b.emitMovReg(regX0, regXZR)
+		b.emitEpilog(16)
+	}
+	b.defineLabel(".arm_future_cancel_release")
+	b.emitInst(0x889FFC3F) // stlr wzr,[x1] (unlock)
+	b.emitMovReg(regX0, regXZR)
+	b.emitRet(regX30)
+	b.defineLabel(".arm_future_cancel_bad_argument")
+	b.emitInst(0x889FFC3F) // stlr wzr,[x1] (unlock)
+	b.emitLoadStringAddr(regX0, futureCancelArgument)
+	b.emitBranch("__joss_rt_throw")
+
+	b.defineLabel("fn_check_cancellation")
+	b.emitLoadDataAddr(regX0, dataOffGCWorkerFuture)
+	b.emitLdr(regX0, regX0, 0)
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_future_cancel_check_done")
+	b.emitAddImm(regX0, regX0, futureCancelOffset)
+	b.emitInst(0x88DFFC00) // ldar w0,[x0]
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm_future_cancel_check_done")
+	b.emitLoadStringAddr(regX0, futureCancelled)
+	b.emitBranch("__joss_rt_throw")
+	b.defineLabel(".arm_future_cancel_check_done")
+	b.emitRet(regX30)
+}
+
+func (b *MachineCodeBuilder) emitFutureCancelLock(label string) {
+	b.emitLeaRDXData(dataOffGCAllocLock)
+	b.defineLabel(label + "_lock")
+	b.emitBytes(0xB8, 1, 0, 0, 0, 0x87, 0x02, 0x85, 0xC0)
+	b.emitJeLabel(label + "_locked")
+	b.emitBytes(0xF3, 0x90) // pause
+	b.emitJmpLabel(label + "_lock")
+	b.defineLabel(label + "_locked")
+}
+
+func (b *ARM64Builder) emitFutureCancelLock(label string) {
+	b.emitLoadDataAddr(regX1, dataOffGCAllocLock)
+	b.emitLoadImm64(regX2, 1)
+	b.defineLabel(label + "_lock")
+	b.emitInst(0x885FFC23) // ldaxr w3,[x1]
+	b.emitCmp(regX3, regXZR)
+	b.emitBranchCond(condNE, label+"_contended")
+	b.emitInst(0x88037C22) // stxr w3,w2,[x1]
+	b.emitCmp(regX3, regXZR)
+	b.emitBranchCond(condEQ, label+"_locked")
+	b.defineLabel(label + "_contended")
+	b.emitInst(0xD503203F) // yield
+	b.emitBranch(label + "_lock")
+	b.defineLabel(label + "_locked")
+}
 
 // Both worker and inline execution publish the original thrown value as the
 // Future's result. The existing join makes the published outcome visible to
@@ -23,6 +169,9 @@ func (b *MachineCodeBuilder) emitFutureInvoke() {
 	b.emitMovX64(3, 1)                          // rbx = Future
 	b.emitBytes(0x4C, 0x8D, 0x44, 0x24, record) // lea r8,[rsp+record]
 	b.emitPushTryFrame(".future_invoke_catch")
+	if b.hasRelocTarget("fn_cancel") {
+		b.emitCallLabel("fn_check_cancellation")
+	}
 	b.emitBytes(0x48, 0x8B, 0x0B) // mov rcx,[rbx] (closure)
 	b.emitCallLabel("joss_closure_prepare_call")
 	b.emitCallPreparedClosureNoArgs()
@@ -50,6 +199,9 @@ func (b *ARM64Builder) emitFutureInvoke() {
 	b.emitMovReg(regX19, regX0) // Future
 	b.emitAddImm(regX9, regSP, record)
 	b.emitPushTryFrame(".arm_future_invoke_catch")
+	if b.hasRelocTarget("fn_cancel") {
+		b.emitCall("fn_check_cancellation")
+	}
 	b.emitLdr(regX0, regX19, 0)
 	b.emitCall("joss_closure_prepare_call")
 	b.emitInst(0xD63F0000) // blr x0

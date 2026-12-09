@@ -392,7 +392,7 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 	if b.usesExtendedStdlib || b.hasRelocTarget("joss_print_f64", "joss_print_mixed") {
 		b.emitExtraPrintHelpers()
 	}
-	if b.usesAsync || b.usesExtendedStdlib || b.hasRelocTarget("joss_panic", "__joss_rt_throw") {
+	if b.usesAsync || b.usesExtendedStdlib || b.hasRelocTarget("joss_panic", "__joss_rt_throw", "fn_cancel", "fn_check_cancellation") {
 		b.emitPanicHelpers()
 	}
 	if b.usesExtendedStdlib || b.hasRelocTarget("joss_str_concat", "joss_str_concat_i64") {
@@ -3588,7 +3588,11 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 	}
 
 	// __joss_thread_trampoline(rcx = taskBox) -> eax = 0 (Win32 LPTHREAD_START_ROUTINE)
-	// taskBox layout: closure, result, thread handle, failure and join lock.
+	if b.hasRelocTarget("fn_cancel", "fn_check_cancellation") {
+		b.emitFutureCancellation()
+	}
+
+	// taskBox layout: closure, result, thread handle, failure, join lock, cancel request.
 	if b.hasRelocTarget("fn_async", "fn_await", "__joss_thread_trampoline") {
 		b.emitFutureInvoke()
 		b.defineLabel("__joss_thread_trampoline")

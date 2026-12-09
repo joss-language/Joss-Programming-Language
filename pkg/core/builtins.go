@@ -58,6 +58,7 @@ var builtinDefinitions = joinBuiltinGroups(
 		"end", "append", "array_push", "array_pop", "array_shift", "reduce", "find", "sum"),
 
 	builtinGroup(builtinAsync, typesystem.Mixed, "async", "await", "make_chan", "close", "send", "recv"),
+	builtinGroup(builtinAsync, typesystem.Void, "cancel", "check_cancellation"),
 
 	builtinGroup(builtinDate, typesystem.Int, "time"),
 	builtinGroup(builtinDate, typesystem.Int, "__joss_local_utc_offset"),

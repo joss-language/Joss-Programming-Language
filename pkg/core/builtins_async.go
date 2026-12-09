@@ -29,6 +29,8 @@ func (r *Runtime) callBuiltinAsync(name string, args []interface{}) (interface{}
 					if p := recover(); p != nil {
 						if rp, ok := p.(*ReturnPanic); ok {
 							future.result = rp.Value
+						} else if taskError, ok := p.(*JossError); ok && taskError.Type == "ExecutionCancelled" {
+							future.failure = "ExecutionCancelled: task cancelled"
 						} else {
 							future.failure = p
 						}
@@ -64,6 +66,19 @@ func (r *Runtime) callBuiltinAsync(name string, args []interface{}) (interface{}
 				return future.Wait(), true
 			}
 		}
+		return nil, true
+
+	case "cancel":
+		if len(args) == 1 {
+			if future, ok := args[0].(*Future); ok && future != nil {
+				future.Cancel()
+				return nil, true
+			}
+		}
+		panic("JOSS-TYPE-002: cancel expects a Future")
+
+	case "check_cancellation":
+		r.checkExecutionCancelled()
 		return nil, true
 
 	case "make_chan":
