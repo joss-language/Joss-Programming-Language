@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -1353,7 +1354,7 @@ func runNativeExitCode(exePath string) int {
 }
 
 func TestSelfHostCompilerBigOScaling(t *testing.T) {
-	measure := func(n int) (time.Duration, int64) {
+	prepare := func(n int) func() time.Duration {
 		var sb strings.Builder
 		for i := 0; i < n; i++ {
 			fmt.Fprintf(&sb, "int $v%d = %d\n", i, i)
@@ -1379,23 +1380,39 @@ func TestSelfHostCompilerBigOScaling(t *testing.T) {
 			t.Fatalf("semantic errors for N=%d", n)
 		}
 		rt := NewRuntime()
-		defer rt.Free()
+		t.Cleanup(rt.Free)
 		rt.ExecutePrepared(rep.Prepared)
 
-		start := time.Now()
-		res := rt.CallMethodEvaluated(rt.Functions["bigOCompile"], nil, nil)
-		dur := time.Since(start)
-		val, _ := res.(int64)
-		return dur, val
+		return func() time.Duration {
+			start := time.Now()
+			result := rt.CallMethodEvaluated(rt.Functions["bigOCompile"], nil, nil)
+			elapsed := time.Since(start)
+			value, ok := result.(int64)
+			if !ok || value != int64(n-1) {
+				t.Fatalf("unexpected Big-O test result for N=%d: got %v, want %d", n, result, n-1)
+			}
+			return elapsed
+		}
 	}
 
-	d10, v10 := measure(10)
-	d80, v80 := measure(80)
-	if v10 != 9 || v80 != 79 {
-		t.Fatalf("unexpected Big-O test values: v10=%d v80=%d", v10, v80)
+	small, large := prepare(10), prepare(80)
+	small()
+	large()
+	// Interleave samples so a short scheduler or GC pause cannot dominate
+	// either size. Keep the original scaling budget for the median pair.
+	var short, long [7]time.Duration
+	for i := range short {
+		if i%2 == 0 {
+			short[i], long[i] = small(), large()
+		} else {
+			long[i], short[i] = large(), small()
+		}
 	}
+	slices.Sort(short[:])
+	slices.Sort(long[:])
+	d10, d80 := short[len(short)/2], long[len(long)/2]
 	ratio := float64(d80) / float64(d10+1)
-	t.Logf("Big-O scaling: N=10 -> %v, N=80 (8x) -> %v (ratio=%.2fx)", d10, d80, ratio)
+	t.Logf("Big-O median scaling: N=10 -> %v, N=80 (8x) -> %v (ratio=%.2fx); samples: %v / %v", d10, d80, ratio, short, long)
 	if ratio > 32.0 {
 		t.Fatalf("super-linear bottleneck detected: 8x input took %.2fx time (d10=%v, d80=%v)", ratio, d10, d80)
 	}
