@@ -237,16 +237,26 @@ func (b *MachineCodeBuilder) emitX64WorkerLoop() {
 
 	b.defineLabel(".worker_loop_next")
 	b.emitSchedSpinLock(dataOffSchedLock, ".worker_pop")
-	b.emitMovRAXData(dataOffSchedRunHead)
-	b.emitBytes(0x48, 0x85, 0xC0)
-	b.emitJeLabel(".worker_queue_empty")
-	b.emitBytes(0x48, 0x89, 0xC3)         // rbx = tcb
-	b.emitBytes(0x48, 0x8B, 0x13)         // rdx = tcb->next
-	b.emitMovDataRDX(dataOffSchedRunHead) // head = tcb->next
-	b.emitBytes(0x48, 0x85, 0xD2)
-	b.emitJneLabel(".worker_pop_unlock")
-	b.emitMovDataRDX(dataOffSchedRunTail) // tail = 0
-	b.defineLabel(".worker_pop_unlock")
+	if hasProgramFunction(b.prog, "__joss_sched_queue_pop") {
+		b.emitLeaRDXData(dataOffSchedRunHead)
+		b.emitMovX64(1, 2)
+		b.emitLeaRDXData(dataOffSchedRunTail)
+		b.emitCallLabel("fn___joss_sched_queue_pop")
+		b.emitBytes(0x48, 0x85, 0xC0)
+		b.emitJeLabel(".worker_queue_empty")
+		b.emitMovX64(3, 0)
+	} else {
+		b.emitMovRAXData(dataOffSchedRunHead)
+		b.emitBytes(0x48, 0x85, 0xC0)
+		b.emitJeLabel(".worker_queue_empty")
+		b.emitBytes(0x48, 0x89, 0xC3)         // rbx = tcb
+		b.emitBytes(0x48, 0x8B, 0x13)         // rdx = tcb->next
+		b.emitMovDataRDX(dataOffSchedRunHead) // head = tcb->next
+		b.emitBytes(0x48, 0x85, 0xD2)
+		b.emitJneLabel(".worker_pop_unlock")
+		b.emitMovDataRDX(dataOffSchedRunTail) // tail = 0
+		b.defineLabel(".worker_pop_unlock")
+	}
 	b.emitSchedSpinUnlock(dataOffSchedLock)
 
 	// Run task in rbx
@@ -348,15 +358,23 @@ func (b *MachineCodeBuilder) emitX64SchedEnqueueAndSpawn() {
 	b.emitMovX64(12, 0)
 	b.emitMovX64(1, 3)
 	b.emitSchedSpinLock(dataOffSchedLock, ".sched_enq")
-	b.emitMovRAXData(dataOffSchedRunTail)
-	b.emitBytes(0x48, 0x85, 0xC0)
-	b.emitJeLabel(".sched_enq_empty")
-	b.emitBytes(0x48, 0x89, 0x18) // tail->next = tcb
-	b.emitJmpLabel(".sched_enq_tail")
-	b.defineLabel(".sched_enq_empty")
-	b.emitMovDataRCX(dataOffSchedRunHead)
-	b.defineLabel(".sched_enq_tail")
-	b.emitMovDataRCX(dataOffSchedRunTail)
+	if hasProgramFunction(b.prog, "__joss_sched_queue_push") {
+		b.emitLeaRDXData(dataOffSchedRunHead)
+		b.emitMovX64(1, 2)
+		b.emitLeaRDXData(dataOffSchedRunTail)
+		b.emitMovX64(8, 3)
+		b.emitCallLabel("fn___joss_sched_queue_push")
+	} else {
+		b.emitMovRAXData(dataOffSchedRunTail)
+		b.emitBytes(0x48, 0x85, 0xC0)
+		b.emitJeLabel(".sched_enq_empty")
+		b.emitBytes(0x48, 0x89, 0x18) // tail->next = tcb
+		b.emitJmpLabel(".sched_enq_tail")
+		b.defineLabel(".sched_enq_empty")
+		b.emitMovDataRCX(dataOffSchedRunHead)
+		b.defineLabel(".sched_enq_tail")
+		b.emitMovDataRCX(dataOffSchedRunTail)
+	}
 
 	b.emitMovRCXData(dataOffSchedIdleWorkers)
 	b.emitMovRAXData(dataOffSchedWorkerCount)
@@ -1154,17 +1172,26 @@ func (b *ARM64Builder) emitARM64WorkerLoop() {
 
 	b.defineLabel(".arm_worker_loop_next")
 	b.emitSchedSpinLock(dataOffSchedLock, ".arm_worker_pop")
-	b.emitLoadDataAddr(regX1, dataOffSchedRunHead)
-	b.emitLdr(regX19, regX1, 0)
-	b.emitCmp(regX19, regXZR)
-	b.emitBranchCond(condEQ, ".arm_worker_queue_empty")
-	b.emitLdr(regX2, regX19, tcbNext)
-	b.emitStr(regX2, regX1, 0)
-	b.emitCmp(regX2, regXZR)
-	b.emitBranchCond(condNE, ".arm_worker_pop_unlock")
-	b.emitLoadDataAddr(regX3, dataOffSchedRunTail)
-	b.emitStr(regXZR, regX3, 0)
-	b.defineLabel(".arm_worker_pop_unlock")
+	if hasProgramFunction(b.prog, "__joss_sched_queue_pop") {
+		b.emitLoadDataAddr(regX0, dataOffSchedRunHead)
+		b.emitLoadDataAddr(regX1, dataOffSchedRunTail)
+		b.emitCall("fn___joss_sched_queue_pop")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm_worker_queue_empty")
+		b.emitMovReg(regX19, regX0)
+	} else {
+		b.emitLoadDataAddr(regX1, dataOffSchedRunHead)
+		b.emitLdr(regX19, regX1, 0)
+		b.emitCmp(regX19, regXZR)
+		b.emitBranchCond(condEQ, ".arm_worker_queue_empty")
+		b.emitLdr(regX2, regX19, tcbNext)
+		b.emitStr(regX2, regX1, 0)
+		b.emitCmp(regX2, regXZR)
+		b.emitBranchCond(condNE, ".arm_worker_pop_unlock")
+		b.emitLoadDataAddr(regX3, dataOffSchedRunTail)
+		b.emitStr(regXZR, regX3, 0)
+		b.defineLabel(".arm_worker_pop_unlock")
+	}
 	b.emitSchedSpinUnlock(dataOffSchedLock)
 
 	b.defineLabel(".arm_worker_run_task")
@@ -1267,17 +1294,24 @@ func (b *ARM64Builder) emitARM64SchedEnqueueAndSpawn() {
 	b.emitCall("joss_native_worker_capacity") // outside the queue lock
 	b.emitMovReg(regX20, regX0)
 	b.emitSchedSpinLock(dataOffSchedLock, ".arm_sched_enq")
-	b.emitLoadDataAddr(regX1, dataOffSchedRunTail)
-	b.emitLdr(regX2, regX1, 0)
-	b.emitCmp(regX2, regXZR)
-	b.emitBranchCond(condEQ, ".arm_sched_enq_empty")
-	b.emitStr(regX19, regX2, tcbNext)
-	b.emitBranch(".arm_sched_enq_tail")
-	b.defineLabel(".arm_sched_enq_empty")
-	b.emitLoadDataAddr(regX3, dataOffSchedRunHead)
-	b.emitStr(regX19, regX3, 0)
-	b.defineLabel(".arm_sched_enq_tail")
-	b.emitStr(regX19, regX1, 0)
+	if hasProgramFunction(b.prog, "__joss_sched_queue_push") {
+		b.emitLoadDataAddr(regX0, dataOffSchedRunHead)
+		b.emitLoadDataAddr(regX1, dataOffSchedRunTail)
+		b.emitMovReg(regX2, regX19)
+		b.emitCall("fn___joss_sched_queue_push")
+	} else {
+		b.emitLoadDataAddr(regX1, dataOffSchedRunTail)
+		b.emitLdr(regX2, regX1, 0)
+		b.emitCmp(regX2, regXZR)
+		b.emitBranchCond(condEQ, ".arm_sched_enq_empty")
+		b.emitStr(regX19, regX2, tcbNext)
+		b.emitBranch(".arm_sched_enq_tail")
+		b.defineLabel(".arm_sched_enq_empty")
+		b.emitLoadDataAddr(regX3, dataOffSchedRunHead)
+		b.emitStr(regX19, regX3, 0)
+		b.defineLabel(".arm_sched_enq_tail")
+		b.emitStr(regX19, regX1, 0)
+	}
 
 	b.emitLoadDataAddr(regX0, dataOffSchedIdleWorkers)
 	b.emitLdr(regX0, regX0, 0)

@@ -397,6 +397,8 @@ func TestAnalyzerRejectsRawOSMemoryInUserCode(t *testing.T) {
     var $arena = new JossRawArena(4096)
     joss_channel_event_destroy($p)
     mixed $signal = joss_channel_event_signal
+    __joss_sched_queue_push($p, $p, $p)
+    mixed $pop = __joss_sched_queue_pop
     return $p
 }`))
 	program := p.ParseProgram()
@@ -405,8 +407,8 @@ func TestAnalyzerRejectsRawOSMemoryInUserCode(t *testing.T) {
 	}
 	for _, path := range []string{"test.joss", "std/user.joss", "project/std/user.joss"} {
 		items := Analyze([]SourceUnit{{Path: path, Program: program}}, NewEnvironment())
-		if got := countCode(items, "JOSS-MEM-006"); got != 10 {
-			t.Errorf("%s: expected ten raw-memory diagnostics, got %d", path, got)
+		if got := countCode(items, "JOSS-MEM-006"); got != 12 {
+			t.Errorf("%s: expected twelve raw-memory diagnostics, got %d", path, got)
 		}
 	}
 	items := Analyze([]SourceUnit{{Path: "<std/mem/raw.joss>", Program: program}}, NewEnvironment())

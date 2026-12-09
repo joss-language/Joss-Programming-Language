@@ -192,6 +192,11 @@ print($v + $r1 + $r2)
 	if policy := irProg.Functions["__joss_sched_worker_action"]; policy == nil || policy.SourceFile != "<std/system/scheduler.joss>" {
 		t.Fatal("async must retain the standard library worker policy through lowering")
 	}
+	for _, name := range []string{"__joss_sched_queue_push", "__joss_sched_queue_pop"} {
+		if operation := irProg.Functions[name]; operation == nil || operation.SourceFile != "<std/mem/scheduler_queue.joss>" {
+			t.Fatalf("async must retain the standard library queue operation %s through lowering", name)
+		}
+	}
 	if err := ir.NewVerifier().Verify(irProg); err != nil {
 		t.Fatalf("verify error: %v", err)
 	}

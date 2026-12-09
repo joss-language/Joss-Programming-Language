@@ -107,6 +107,8 @@ Terminal output:
 
 Tasks can make progress in parallel when processor cores are available. The standard library decides whether to wake an idle thread or start a new one, up to the detected CPU capacity. A task suspended on a timer, channel operation, or `await` frees its thread to run other tasks.
 
+The runnable task queue is FIFO. Its enqueue and dequeue operations live in the standard library, and the backend protects both operations with the same lock.
+
 ---
 
 ## 4. What Happens If an Asynchronous Task Fails

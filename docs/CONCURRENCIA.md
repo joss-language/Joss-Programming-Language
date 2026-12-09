@@ -107,6 +107,8 @@ Salida en la terminal:
 
 Las tareas pueden avanzar en paralelo cuando hay núcleos disponibles. La biblioteca estándar decide si despierta un hilo libre o arranca otro, hasta la capacidad de CPU detectada. Una tarea suspendida en un temporizador, un canal o `await` deja libre su hilo para otras tareas.
 
+La cola de tareas listas es FIFO y sus operaciones de inserción y extracción viven en la biblioteca estándar. El backend protege esas operaciones con el mismo bloqueo al encolar y retirar tareas.
+
 ---
 
 ## 4. Qué sucede si una tarea asíncrona falla

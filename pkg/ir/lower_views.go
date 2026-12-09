@@ -404,8 +404,8 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 	if l.prog.Functions["__joss_http_dispatch"] != nil {
 		roots = append(roots, "__joss_memory_watchdog_tick")
 	}
-	// The native scheduler calls the policy without an IR CallInst.
-	roots = append(roots, "__joss_sched_worker_action")
+	// The native scheduler calls these stdlib hooks without IR CallInsts.
+	roots = append(roots, "__joss_sched_worker_action", "__joss_sched_queue_push", "__joss_sched_queue_pop")
 	for _, root := range roots {
 		if l.prog.Functions[root] != nil {
 			reachable[root] = true

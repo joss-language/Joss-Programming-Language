@@ -370,7 +370,8 @@ func (a *Analyzer) checkRawMemoryReference(expression parser.Expression) {
 			"__joss_gc_trace", "__joss_gc_allocate",
 			"joss_channel_event_new", "joss_channel_event_wait", "joss_channel_event_signal",
 			"joss_channel_event_destroy", "joss_channel_share_request", "joss_channel_is_valid", "joss_channel_lock_new",
-			"__joss_channel_operation", "__joss_channel_select":
+			"__joss_channel_operation", "__joss_channel_select",
+			"__joss_sched_queue_push", "__joss_sched_queue_pop":
 		default:
 			return
 		}

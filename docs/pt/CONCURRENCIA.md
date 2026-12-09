@@ -107,6 +107,8 @@ Saída no terminal:
 
 As tarefas podem avançar em paralelo quando há núcleos disponíveis. A biblioteca padrão decide se acorda uma thread ociosa ou inicia outra, até a capacidade de CPU detectada. Uma tarefa suspensa por um temporizador, uma operação de canal ou `await` libera a thread para outras tarefas.
 
+A fila de tarefas prontas é FIFO. As operações de inserção e retirada ficam na biblioteca padrão, e o backend protege as duas com o mesmo bloqueio.
+
 ---
 
 ## 4. O que acontece se uma tarefa assíncrona falhar
