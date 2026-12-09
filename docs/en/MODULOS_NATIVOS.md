@@ -138,7 +138,7 @@ automatically makes all stored values safe.
 
 In native execution, `worker_capacity` reports the number of logical CPUs detected by the runtime on its first successful query. Linux uses the main thread’s affinity. On Windows with multiple processor groups, the process mask may cover only the primary group. This capacity is independent of the number of active threads or tasks.
 
-Several tasks can await the same `Future`. Each receives the published result, and a single thread joins and releases the native resource.
+Several tasks can await the same `Future`. The task publishes its result and notifies each waiter, including in programs without `cancel`. If the task has a dedicated thread, a single thread joins it and releases its native resource.
 
 `thread_handles` counts native thread resources still held by a `Future`. The runtime releases them when `await` completes or when it collects an unreachable `Future` whose thread has exited.
 

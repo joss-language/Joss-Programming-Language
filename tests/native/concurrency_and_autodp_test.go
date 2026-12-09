@@ -116,7 +116,7 @@ print($main && $firstOK && $secondOK)
 }
 
 func TestNative_ConcurrentAwaitSharesFutureResult(t *testing.T) {
-	exe := buildNativeTestServerExe(t, `
+	const source = `
 private func result(mixed $task): mixed { return await($task) }
 var $origin = async { usleep(500000); return 19 }
 var $first = async { return result($origin) }
@@ -131,12 +131,20 @@ print(Memory::gcStats()["parked_threads"] == 4)
 Memory::gcCollect()
 print(await($first) === 19 && await($second) === 19 && await($third) === 19 && await($origin) === 19)
 print(Memory::gcStats()["thread_handles"] == 0)
-`, "concurrent_await")
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, exe).CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) != "true\ntrue\ntrue" {
-		t.Fatalf("expected each await to return one shared result and close all handles, got %v\n%s", err, out)
+`
+	exe := buildNativeTestServerExe(t, source, "concurrent_await")
+	path := filepath.Join(t.TempDir(), "concurrent_await.joss")
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{exe}, {wbBuildJossCLI(t), "run", path}} {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		out, err := exec.CommandContext(ctx, args[0], args[1:]...).CombinedOutput()
+		cancel()
+		got := strings.ReplaceAll(strings.TrimSpace(string(out)), "\r\n", "\n")
+		if err != nil || got != "true\ntrue\ntrue" {
+			t.Fatalf("%v: expected each await to return one shared result and close all handles, got %v\n%s", args, err, out)
+		}
 	}
 }
 

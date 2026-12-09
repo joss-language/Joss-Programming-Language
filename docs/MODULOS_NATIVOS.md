@@ -147,7 +147,7 @@ vuelve automáticamente seguros todos los valores almacenados.
 
 En ejecución nativa, `worker_capacity` indica cuántas CPU lógicas detectó el runtime en la primera consulta exitosa. En Linux se usa la afinidad del hilo principal. En Windows con varios grupos de procesadores, la máscara del proceso puede representar solo el grupo principal. El valor describe la capacidad detectada y es independiente de cuántas tareas o hilos están activos.
 
-Varias tareas pueden esperar el mismo `Future`. Todas reciben el resultado publicado, y un único hilo completa la espera del recurso nativo y lo libera.
+Varias tareas pueden esperar el mismo `Future`. La tarea publica su resultado y avisa a quienes esperan, incluso en programas sin `cancel`. Si la tarea tiene un hilo dedicado, un solo hilo recoge y libera su recurso nativo.
 
 `thread_handles` cuenta los recursos de hilos nativos que siguen asociados a un `Future`. El runtime los libera al completar `await` o al recolectar un `Future` inaccesible cuyo hilo ya terminó.
 

@@ -139,7 +139,7 @@ torna automaticamente todos os valores armazenados seguros.
 
 Na execução nativa, `worker_capacity` informa o número de CPUs lógicas detectadas pelo runtime na primeira consulta bem-sucedida. O Linux usa a afinidade da thread principal. No Windows com vários grupos de processadores, a máscara do processo pode abranger apenas o grupo primário. Essa capacidade independe do número de threads ou tarefas ativas.
 
-Várias tarefas podem aguardar o mesmo `Future`. Todas recebem o resultado publicado, e uma única thread conclui a espera pelo recurso nativo e o libera.
+Várias tarefas podem aguardar o mesmo `Future`. A tarefa publica seu resultado e avisa quem está esperando, inclusive em programas sem `cancel`. Se a tarefa tiver uma thread dedicada, uma única thread aguarda seu término e libera o recurso nativo.
 
 `thread_handles` conta os recursos de threads nativas ainda associados a um `Future`. O runtime os libera ao concluir `await` ou ao coletar um `Future` inacessível cuja thread já terminou.
 

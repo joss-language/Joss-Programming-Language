@@ -3597,11 +3597,11 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 
 	// taskBox layout: closure, result, thread handle, failure, join lock, cancel request.
 	if b.hasRelocTarget("fn_async", "fn_await", "__joss_thread_trampoline") {
-		cancellableAwait := usesCancellableAwait(b.prog)
+		publishCompletion := usesFutureCompletion(b.prog)
 		taskBytes := byte(futureCompleted)
-		if cancellableAwait {
+		if publishCompletion {
 			taskBytes = futureBytes
-			b.emitCancellableAwait()
+			b.emitFutureAwait(b.programUsesAny("cancel"))
 		}
 		b.emitFutureInvoke()
 		b.defineLabel("__joss_thread_trampoline")
@@ -3659,7 +3659,7 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 			b.emitJmpLabel(".thread_cleanup")
 		}
 		b.defineLabel(".thread_done")
-		if cancellableAwait {
+		if publishCompletion {
 			b.emitBytes(0x48, 0x85, 0xDB)
 			b.emitJeLabel(".thread_no_future")
 			b.emitMovX64(1, 3)
@@ -3763,7 +3763,7 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.emitBytes(0x48, 0x89, 0xC3) // mov rbx, rax (unboxed taskBox)
 		b.emitBytes(0x48, 0x85, 0xDB) // test rbx, rbx
 		b.emitJeLabel(".await_ret_zero")
-		if cancellableAwait {
+		if publishCompletion {
 			b.emitMovX64(1, 3)
 			b.emitCallLabel("__joss_future_await_ready")
 		}

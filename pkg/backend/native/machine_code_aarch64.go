@@ -1847,11 +1847,11 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitFutureCancellation()
 	}
 	if b.hasRelocTarget("fn_async", "fn_await") {
-		cancellableAwait := usesCancellableAwait(b.prog)
+		publishCompletion := usesFutureCompletion(b.prog)
 		taskBytes := uint64(futureCompleted)
-		if cancellableAwait {
+		if publishCompletion {
 			taskBytes = futureBytes
-			b.emitCancellableAwait()
+			b.emitFutureAwait(programUsesAny(b.prog, "cancel"))
 		}
 		b.emitFutureInvoke()
 		workerLocals := int32(32)
@@ -1907,7 +1907,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 			b.emitBranch(".arm_thread_cleanup")
 		}
 		b.defineLabel(".arm_thread_done")
-		if cancellableAwait {
+		if publishCompletion {
 			b.emitCmp(regX19, regXZR)
 			b.emitBranchCond(condEQ, ".arm_thread_no_future")
 			b.emitMovReg(regX0, regX19)
@@ -1992,7 +1992,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitCmp(regX0, regXZR)
 		b.emitBranchCond(condEQ, ".arm_await_zero")
 		b.emitMovReg(regX19, regX0)
-		if cancellableAwait {
+		if publishCompletion {
 			b.emitCall("__joss_future_await_ready")
 			b.emitMovReg(regX0, regX19)
 		}

@@ -19,8 +19,8 @@ const (
 const futureCancelArgument = "JOSS-TYPE-002: cancel expects a Future"
 const futureCancelled = "ExecutionCancelled: task cancelled"
 
-func usesCancellableAwait(prog *ir.Program) bool {
-	return programUsesAny(prog, "cancel") && programUsesAny(prog, "await")
+func usesFutureCompletion(prog *ir.Program) bool {
+	return programUsesAny(prog, "async") && programUsesAny(prog, "await")
 }
 
 func usesCancellableTimers(prog *ir.Program) bool {
@@ -47,7 +47,7 @@ func (b *MachineCodeBuilder) emitFutureCancellation() {
 	b.emitBytes(0x83, 0x79, futureCancelOffset, 0)
 	b.emitJneLabel(".future_cancel_release")
 	b.emitBytes(0xC7, 0x41, futureCancelOffset, 1, 0, 0, 0) // release-store
-	if b.programUsesAny("joss_channel_event_register") || usesCancellableAwait(b.prog) || usesCancellableTimers(b.prog) {
+	if b.programUsesAny("joss_channel_event_register") || usesFutureCompletion(b.prog) || usesCancellableTimers(b.prog) {
 		b.emitBytes(0x48, 0x8B, 0x49, futureWaitEvent) // rcx = registered event
 		b.emitBytes(0x48, 0x85, 0xC9)
 		b.emitJeLabel(".future_cancel_release")
@@ -107,7 +107,7 @@ func (b *ARM64Builder) emitFutureCancellation() {
 	b.emitCmp(regX3, regXZR)
 	b.emitBranchCond(condNE, ".arm_future_cancel_release")
 	b.emitInst(0x889FFC02) // stlr w2,[x0]
-	if programUsesAny(b.prog, "joss_channel_event_register") || usesCancellableAwait(b.prog) || usesCancellableTimers(b.prog) {
+	if programUsesAny(b.prog, "joss_channel_event_register") || usesFutureCompletion(b.prog) || usesCancellableTimers(b.prog) {
 		b.emitLdr(regX0, regX0, futureWaitEvent-futureCancelOffset)
 		b.emitCmp(regX0, regXZR)
 		b.emitBranchCond(condEQ, ".arm_future_cancel_release")
@@ -169,8 +169,8 @@ func (b *ARM64Builder) emitFutureCancelLock(label string) {
 }
 
 // The worker publishes the original thrown value as the Future's result.
-// The existing join makes the published outcome visible to
-// all awaiters and the collector traces the result slot as usual.
+// Task completion makes the outcome visible to all awaiters. The collector
+// traces the result slot independently of the worker's thread handle.
 func (b *MachineCodeBuilder) emitFutureInvoke() {
 	const record = 32
 	const locals = record + x64TryFrameBytes + 8 // shadow space and alignment
