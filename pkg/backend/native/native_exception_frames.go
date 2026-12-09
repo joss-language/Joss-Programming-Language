@@ -71,6 +71,43 @@ func (b *MachineCodeBuilder) emitTryFrameRegister(reg int, offset byte, load boo
 	b.emitBytes(prefix, opcode, 0x40|byte(reg&7)<<3, offset)
 }
 
+// Publish only after recording all the state needed by the throw trampoline.
+func (b *MachineCodeBuilder) emitPushTryFrame(handler string) {
+	b.emitMovRAXData(dataOffTryFrame)
+	b.emitTryFrameRegister(0, tryFramePrev, false)
+	b.emitTryFrameRegister(4, tryFrameSP, false)
+	b.emitTryFrameRegister(5, tryFrameFP, false)
+	b.emitLeaRAXLabel(handler)
+	b.emitTryFrameRegister(0, tryFramePC, false)
+	b.emitMovRAXData(dataOffCallStackDepth)
+	b.emitTryFrameRegister(0, tryFrameCallDepth, false)
+	for idx, reg := range x64TrySavedRegisters {
+		b.emitTryFrameRegister(reg, byte(tryFrameRegisters+idx*8), false)
+	}
+	b.emitMovX64(0, 8)
+	b.emitMovDataRAX(dataOffTryFrame)
+	b.invalidateRegCache()
+}
+
+// The caller supplies the address of the stack-resident record in x9.
+func (b *ARM64Builder) emitPushTryFrame(handler string) {
+	b.emitLoadDataAddr(regX1, dataOffTryFrame)
+	b.emitLdr(regX2, regX1, 0)
+	b.emitStr(regX2, regX9, tryFramePrev)
+	b.emitAddImm(regX2, regSP, 0)
+	b.emitStr(regX2, regX9, tryFrameSP)
+	b.emitStr(regX29, regX9, tryFrameFP)
+	b.emitLoadCodeAddr(regX2, handler)
+	b.emitStr(regX2, regX9, tryFramePC)
+	b.emitLoadDataAddr(regX3, dataOffCallStackDepth)
+	b.emitLdr(regX2, regX3, 0)
+	b.emitStr(regX2, regX9, tryFrameCallDepth)
+	for reg := regX19; reg <= regX28; reg++ {
+		b.emitStr(reg, regX9, tryFrameRegisters+(reg-regX19)*8)
+	}
+	b.emitStr(regX9, regX1, 0)
+}
+
 func (b *MachineCodeBuilder) emitPopTryFrames(current, target int) {
 	if current <= target {
 		return

@@ -115,10 +115,10 @@ Las dos tareas pueden avanzar en paralelo cuando hay núcleos disponibles. El si
 
 Joss no permite que tu programa colapse silenciosamente:
 1. El `Future` captura internamente la excepción ocurrida.
-2. En el momento en que tú invocas `await($futuro)`, el error **se vuelve a lanzar automáticamente** en el hilo principal.
+2. En el momento en que tú invocas `await($futuro)`, el error **se vuelve a lanzar automáticamente** en la tarea o el hilo que espera. Cada llamada a `await` observa el mismo valor de excepción.
 3. Puedes capturar y solucionar ese fallo envolviendo el `await` dentro de un bloque `try / catch`:
 
-<!-- joss-run: ["[ASYNC PANIC] Fallo al conectar con el servidor externo", "Error recuperado con éxito: Fallo al conectar con el servidor externo"] -->
+<!-- joss-run: ["Error recuperado con éxito: Fallo al conectar con el servidor externo"] -->
 ```joss
 var $tarea = async {
     throw "Fallo al conectar con el servidor externo"
@@ -134,7 +134,6 @@ try {
 Salida en la terminal:
 
 ```text
-[ASYNC PANIC] Fallo al conectar con el servidor externo
 Error recuperado con éxito: Fallo al conectar con el servidor externo
 ```
 

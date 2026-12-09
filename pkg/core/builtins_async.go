@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/jossecurity/joss/pkg/diagnostics"
 	"github.com/jossecurity/joss/pkg/parser"
@@ -30,11 +29,8 @@ func (r *Runtime) callBuiltinAsync(name string, args []interface{}) (interface{}
 					if p := recover(); p != nil {
 						if rp, ok := p.(*ReturnPanic); ok {
 							future.result = rp.Value
-						} else if runtimeError, ok := p.(*JossError); ok && runtimeError.Type == "ExecutionCancelled" {
-							future.err = runtimeError
 						} else {
-							fmt.Printf("[ASYNC PANIC] %v\n", p)
-							future.err = fmt.Errorf("%v", p)
+							future.failure = p
 						}
 					}
 					newR.Free()

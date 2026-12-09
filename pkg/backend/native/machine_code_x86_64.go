@@ -3590,6 +3590,7 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 	// __joss_thread_trampoline(rcx = taskBox) -> eax = 0 (Win32 LPTHREAD_START_ROUTINE)
 	// taskBox layout: closure, result, thread handle, failure and join lock.
 	if b.hasRelocTarget("fn_async", "fn_await", "__joss_thread_trampoline") {
+		b.emitFutureInvoke()
 		b.defineLabel("__joss_thread_trampoline")
 		b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
 		b.emitBytes(0x53)                   // push rbx
@@ -3622,10 +3623,8 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 			b.emitBytes(0x48, 0x89, 0x5C, 0x24, 32) // mov [rsp+32], rbx (taskBox)
 			b.emitJITAbortBoundary(".jit_worker_abort")
 		}
-		b.emitBytes(0x48, 0x8B, 0x0B) // mov rcx, [rbx + 0] (closure or fnPtr)
-		b.emitCallLabel("joss_closure_prepare_call")
-		b.emitCallPreparedClosureNoArgs()
-		b.emitBytes(0x48, 0x89, 0x43, 0x08) // mov [rbx + 8], rax (result)
+		b.emitMovX64(1, 3) // rcx = Future
+		b.emitCallLabel("__joss_future_invoke")
 		b.defineLabel(".thread_cleanup")
 		b.emitBytes(0xBA, nativeRequestShared, 0, 0, 0)
 		b.emitMovDataRDX(dataOffRequestState)
@@ -3735,11 +3734,9 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.defineLabel(".async_sync_fallback")
 		b.emitLeaRDXData(dataOffGCActiveThreads)
 		b.emitBytes(0xF0, 0x48, 0xFF, 0x0A) // undo the reservation when starting the worker failed
-		b.emitBytes(0x48, 0x89, 0xD9)       // mov rcx, rbx (closure or fnPtr)
-		b.emitCallLabel("joss_closure_prepare_call")
-		b.emitCallPreparedClosureNoArgs()
-		b.emitBytes(0x49, 0x89, 0x44, 0x24, 0x08) // mov [r12 + 8], rax (result)
-		b.emitBytes(0x4C, 0x89, 0xE0)             // mov rax, r12
+		b.emitMovX64(1, 12)                 // rcx = Future
+		b.emitCallLabel("__joss_future_invoke")
+		b.emitBytes(0x4C, 0x89, 0xE0) // mov rax, r12
 		b.defineLabel(".async_done")
 		b.emitBytes(0x48, 0x83, 0xC4, 0x40)       // add rsp, 64
 		b.emitBytes(0x41, 0x5C, 0x5B, 0x5D, 0xC3) // pop r12, rbx, rbp; ret
@@ -3758,12 +3755,17 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.emitJeLabel(".await_ret_zero")
 		b.emitBytes(0x48, 0x89, 0xD9) // mov rcx, rbx
 		b.emitCallLabel("__joss_future_join")
+		b.emitBytes(0x48, 0x83, 0x7B, futureFailureOffset, futureThrown)
+		b.emitJeLabel(".await_throw")
 		if b.isJITMode {
 			b.emitBytes(0x48, 0x83, 0x7B, futureFailureOffset, 0) // cmp qword ptr [rbx+24], 0
 			b.emitJneLabel("__joss_jit_abort")
 		}
 		b.emitBytes(0x48, 0x8B, 0x43, 0x08) // mov rax, [rbx + 8] (result)
 		b.emitJmpLabel(".await_epilogue")
+		b.defineLabel(".await_throw")
+		b.emitBytes(0x48, 0x8B, 0x4B, 8) // rcx = original thrown value
+		b.emitCallLabel("__joss_rt_throw")
 		b.defineLabel(".await_ret_zero")
 		b.emitBytes(0x31, 0xC0) // xor eax, eax
 		b.defineLabel(".await_epilogue")
@@ -4579,20 +4581,7 @@ func (b *MachineCodeBuilder) emitTryCatch(fn *ir.Function, layout *fnFrameLayout
 	// Publish the stack-resident handler only after saving its unwind state.
 	b.emitBytes(0x4C, 0x8D, 0x85) // lea r8,[rbp+record]
 	b.emitU32(uint32(layout.tryFrameBase + int32(layout.inTryDepth*x64TryFrameBytes)))
-	b.emitMovRAXData(dataOffTryFrame)
-	b.emitTryFrameRegister(0, tryFramePrev, false)
-	b.emitTryFrameRegister(4, tryFrameSP, false)
-	b.emitTryFrameRegister(5, tryFrameFP, false)
-	b.emitLeaRAXLabel(catchEntryLbl)
-	b.emitTryFrameRegister(0, tryFramePC, false)
-	b.emitMovRAXData(dataOffCallStackDepth)
-	b.emitTryFrameRegister(0, tryFrameCallDepth, false)
-	for idx, reg := range x64TrySavedRegisters {
-		b.emitTryFrameRegister(reg, byte(tryFrameRegisters+idx*8), false)
-	}
-	b.emitMovX64(0, 8)
-	b.emitMovDataRAX(dataOffTryFrame)
-	b.invalidateRegCache()
+	b.emitPushTryFrame(catchEntryLbl)
 
 	// 2. Emit TryBlocks with incremented inTryDepth
 	layout.inTryDepth++

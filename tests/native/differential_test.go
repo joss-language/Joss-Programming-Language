@@ -2172,6 +2172,7 @@ select {
     case recv($buffer): print(false)
     default: print(true)
 }
+
 select {
     case send($buffer, 0.3m): print(true)
 }
@@ -2243,6 +2244,53 @@ print(await($writer) === true)
 		out, err := cmd.CombinedOutput()
 		if got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")); err != nil || got != want {
 			t.Fatalf("%v: output %q, error %v, want %q", cmd.Args, got, err, want)
+		}
+	}
+}
+
+func TestDifferential_NativeFutureRethrowsAtAwait(t *testing.T) {
+	const source = `
+private func observe(mixed $task): bool {
+    try {
+        await($task)
+    } catch ($failure) {
+        mixed $details = $failure
+        return $details["code"] === 42 && $details["message"] === "worker-failure"
+    }
+    return false
+}
+
+var $task = async {
+    joss_req_arena_begin()
+    string $reason = "worker" . "-failure"
+    throw {"code": 42, "message": $reason}
+}
+var $other = async { return observe($task) }
+print(await($other) === true)
+Memory::gcCollect()
+print(observe($task))
+print(observe($task))
+print(await(async { return 7 }) === 7)
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "future_throw.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, output, err := wbBuildWithCLI(t, workDir, file, "future_throw", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, output)
+	}
+	for _, args := range [][]string{{joss, "run", file}, {binary}} {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		cancel()
+		const want = "true\ntrue\ntrue\ntrue\n"
+		if got := strings.ReplaceAll(string(out), "\r\n", "\n"); err != nil || got != want {
+			t.Fatalf("%v: output %q, error %v, want %q", args, got, err, want)
 		}
 	}
 }

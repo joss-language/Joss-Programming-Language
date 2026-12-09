@@ -4,10 +4,69 @@ const (
 	futureFailureOffset = 24
 	futureJoinLock      = 32
 	futureBytes         = 40
+	futureThrown        = 2
 
 	futexWaitPrivate = 128
 	futexWakePrivate = 129
 )
+
+// Both worker and inline execution publish the original thrown value as the
+// Future's result. The existing join makes the published outcome visible to
+// all awaiters and the collector traces the result slot as usual.
+func (b *MachineCodeBuilder) emitFutureInvoke() {
+	const record = 32
+	const locals = record + x64TryFrameBytes + 8 // shadow space and alignment
+	b.defineLabel("__joss_future_invoke")
+	b.emitBytes(0x55, 0x48, 0x89, 0xE5, 0x53) // push rbp; mov rbp,rsp; push rbx
+	b.emitBytes(0x48, 0x81, 0xEC)
+	b.emitU32(locals)
+	b.emitMovX64(3, 1)                          // rbx = Future
+	b.emitBytes(0x4C, 0x8D, 0x44, 0x24, record) // lea r8,[rsp+record]
+	b.emitPushTryFrame(".future_invoke_catch")
+	b.emitBytes(0x48, 0x8B, 0x0B) // mov rcx,[rbx] (closure)
+	b.emitCallLabel("joss_closure_prepare_call")
+	b.emitCallPreparedClosureNoArgs()
+	b.emitBytes(0x48, 0x89, 0x43, 8) // Future.result
+	b.emitPopTryFrames(1, 0)
+	b.emitJmpLabel(".future_invoke_done")
+	b.defineLabel(".future_invoke_catch")
+	b.emitMovRAXData(dataOffExceptionVal)
+	b.emitBytes(0x48, 0x89, 0x43, 8)
+	b.emitBytes(0x48, 0xC7, 0x43, futureFailureOffset, futureThrown, 0, 0, 0)
+	b.emitBytes(0x31, 0xC0)
+	b.emitMovDataRAX(dataOffExceptionVal)
+	b.defineLabel(".future_invoke_done")
+	b.emitBytes(0x48, 0x81, 0xC4)
+	b.emitU32(locals)
+	b.emitBytes(0x5B, 0x5D, 0xC3)
+}
+
+func (b *ARM64Builder) emitFutureInvoke() {
+	const record = 32
+	const locals = record + armTryFrameBytes
+	b.defineLabel("__joss_future_invoke")
+	b.emitProlog(locals)
+	b.emitStr(regX19, regSP, 16)
+	b.emitMovReg(regX19, regX0) // Future
+	b.emitAddImm(regX9, regSP, record)
+	b.emitPushTryFrame(".arm_future_invoke_catch")
+	b.emitLdr(regX0, regX19, 0)
+	b.emitCall("joss_closure_prepare_call")
+	b.emitInst(0xD63F0000) // blr x0
+	b.emitStr(regX0, regX19, 8)
+	b.emitPopTryFrames(1, 0)
+	b.emitBranch(".arm_future_invoke_done")
+	b.defineLabel(".arm_future_invoke_catch")
+	b.emitLoadDataAddr(regX1, dataOffExceptionVal)
+	b.emitLdr(regX0, regX1, 0)
+	b.emitStr(regX0, regX19, 8)
+	b.emitLoadImm64(regX0, futureThrown)
+	b.emitStr(regX0, regX19, futureFailureOffset)
+	b.emitStr(regXZR, regX1, 0)
+	b.defineLabel(".arm_future_invoke_done")
+	b.emitLdr(regX19, regSP, 16)
+	b.emitEpilog(locals)
+}
 
 // Only the owner of this per-Future lock may join or close its thread handle.
 // The lock stays at a fixed address for the lifetime of the Future.

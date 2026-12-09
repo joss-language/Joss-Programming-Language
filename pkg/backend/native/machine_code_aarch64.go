@@ -1844,6 +1844,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitRet(regX30)
 
 	if b.hasRelocTarget("fn_async", "fn_await") {
+		b.emitFutureInvoke()
 		workerLocals := int32(32)
 		workerRegisters := []uint32{regX19}
 		if b.isJITMode {
@@ -1874,10 +1875,8 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 			b.emitStr(regX19, regSP, 96)
 			b.emitJITAbortBoundary(".arm_jit_worker_abort")
 		}
-		b.emitLdr(regX0, regX19, 0)
-		b.emitCall("joss_closure_prepare_call")
-		b.emitInst(0xD63F0000) // blr x0
-		b.emitStr(regX0, regX19, 8)
+		b.emitMovReg(regX0, regX19)
+		b.emitCall("__joss_future_invoke")
 		b.defineLabel(".arm_thread_cleanup")
 		b.emitLoadDataAddr(regX1, dataOffRequestState)
 		b.emitLoadImm64(regX0, nativeRequestShared)
@@ -1969,10 +1968,8 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitBranch(".arm_async_done")
 		b.defineLabel(".arm_async_sync_fallback")
 		b.emitGCWorkerCountChange(".arm_async_gc_release", false)
-		b.emitMovReg(regX0, regX19)
-		b.emitCall("joss_closure_prepare_call")
-		b.emitInst(0xD63F0000) // blr x0
-		b.emitStr(regX0, regX20, 8)
+		b.emitMovReg(regX0, regX20)
+		b.emitCall("__joss_future_invoke")
 		b.defineLabel(".arm_async_done")
 		b.emitMovReg(regX0, regX20)
 		b.emitLdr(regX19, regSP, 32)
@@ -1989,8 +1986,10 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitBranchCond(condEQ, ".arm_await_zero")
 		b.emitMovReg(regX19, regX0)
 		b.emitCall("__joss_future_join")
+		b.emitLdr(regX0, regX19, futureFailureOffset)
+		b.emitCmpImm(regX0, futureThrown)
+		b.emitBranchCond(condEQ, ".arm_await_throw")
 		if b.isJITMode {
-			b.emitLdr(regX0, regX19, futureFailureOffset)
 			b.emitCmp(regX0, regXZR)
 			b.emitBranchCond(condNE, "__joss_jit_abort")
 		}
@@ -1998,6 +1997,9 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.defineLabel(".arm_await_zero")
 		b.emitLdr(regX19, regSP, 16)
 		b.emitEpilog(32)
+		b.defineLabel(".arm_await_throw")
+		b.emitLdr(regX0, regX19, 8)
+		b.emitCall("__joss_rt_throw")
 		b.defineLabel(".arm_await_null")
 		b.emitLoadImm64(regX0, 0)
 		b.emitRet(regX30)
@@ -3079,21 +3081,7 @@ func (b *ARM64Builder) emitTryCatch(fn *ir.Function, layout *arm64FrameLayout, t
 	// Publish the stack-resident handler only after saving its unwind state.
 	b.emitLoadImm64(regX9, uint64(layout.tryFrameBase)+uint64(layout.inTryDepth*armTryFrameBytes))
 	b.emitAdd(regX9, regX29, regX9)
-	b.emitLoadDataAddr(regX1, dataOffTryFrame)
-	b.emitLdr(regX2, regX1, 0)
-	b.emitStr(regX2, regX9, tryFramePrev)
-	b.emitAddImm(regX2, regSP, 0)
-	b.emitStr(regX2, regX9, tryFrameSP)
-	b.emitStr(regX29, regX9, tryFrameFP)
-	b.emitLoadCodeAddr(regX2, catchEntryLbl)
-	b.emitStr(regX2, regX9, tryFramePC)
-	b.emitLoadDataAddr(regX3, dataOffCallStackDepth)
-	b.emitLdr(regX2, regX3, 0)
-	b.emitStr(regX2, regX9, tryFrameCallDepth)
-	for reg := regX19; reg <= regX28; reg++ {
-		b.emitStr(reg, regX9, tryFrameRegisters+(reg-regX19)*8)
-	}
-	b.emitStr(regX9, regX1, 0)
+	b.emitPushTryFrame(catchEntryLbl)
 
 	layout.inTryDepth++
 	if err := b.emitBlocks(fn, layout, tc.TryBlocks); err != nil {

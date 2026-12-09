@@ -115,10 +115,10 @@ O que ocorre se o código dentro do bloco `async` sofrer um erro ou lançar uma 
 
 O Joss não permite que seu programa entre em colapso silenciosamente:
 1. O `Future` captura internamente a exceção ocorrida.
-2. No momento em que você invoca `await($futuro)`, o erro **é relançado automaticamente** na thread principal.
+2. No momento em que você invoca `await($futuro)`, o erro **é relançado automaticamente** na tarefa ou thread que aguarda. Cada chamada a `await` observa o mesmo valor da exceção.
 3. Você pode capturar e solucionar essa falha envolvendo o `await` dentro de um bloco `try / catch`:
 
-<!-- joss-run: ["[ASYNC PANIC] Fallo al conectar con el servidor externo", "Error recuperado con éxito: Fallo al conectar con el servidor externo"] -->
+<!-- joss-run: ["Error recuperado con éxito: Fallo al conectar con el servidor externo"] -->
 ```joss
 var $tarea = async {
     throw "Fallo al conectar con el servidor externo"
@@ -134,7 +134,6 @@ try {
 Saída no terminal:
 
 ```text
-[ASYNC PANIC] Fallo al conectar con el servidor externo
 Error recuperado con éxito: Fallo al conectar con el servidor externo
 ```
 
