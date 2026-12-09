@@ -2184,10 +2184,9 @@ var $a = make_chan()
 var $b = make_chan()
 var $receiver = async {
     select {
-        case recv($a): print(false)
-        case $message = recv($b): print($message === null)
+        case recv($a): return false
+        case $message = recv($b): return $message === null
     }
-    return true
 }
 int $attempts = 0
 while (Memory::gcStats()["parked_threads"] == 0 && $attempts < 1000) {
@@ -2210,12 +2209,11 @@ var $closed = make_chan()
 var $writer = async {
     try {
         select {
-            case send($closed, "pending"): print(false)
+            case send($closed, "pending"): return false
         }
     } catch ($err) {
         return str_contains(strval($err), "JOSS-CHANNEL-001")
     }
-    return false
 }
 $attempts = 0
 while (Memory::gcStats()["parked_threads"] == 0 && $attempts < 1000) {
@@ -2238,7 +2236,7 @@ print(await($writer) === true)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	want := strings.TrimSpace(strings.Repeat("true\n", 10))
+	want := strings.TrimSpace(strings.Repeat("true\n", 9))
 	for _, cmd := range []*exec.Cmd{exec.CommandContext(ctx, joss, "run", file), exec.CommandContext(ctx, binary)} {
 		cmd.Dir = workDir
 		out, err := cmd.CombinedOutput()
