@@ -1847,6 +1847,12 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitFutureCancellation()
 	}
 	if b.hasRelocTarget("fn_async", "fn_await") {
+		cancellableAwait := usesCancellableAwait(b.prog)
+		taskBytes := uint64(futureCompleted)
+		if cancellableAwait {
+			taskBytes = futureBytes
+			b.emitCancellableAwait()
+		}
 		b.emitFutureInvoke()
 		workerLocals := int32(32)
 		workerRegisters := []uint32{regX19}
@@ -1907,6 +1913,13 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 			b.emitCall("joss_panic")
 		}
 		b.defineLabel(".arm_thread_done")
+		if cancellableAwait {
+			b.emitCmp(regX19, regXZR)
+			b.emitBranchCond(condEQ, ".arm_thread_no_future")
+			b.emitMovReg(regX0, regX19)
+			b.emitCall("__joss_future_complete")
+			b.defineLabel(".arm_thread_no_future")
+		}
 		b.emitGCWorkerCountChange(".arm_thread_gc_release", false)
 		b.emitLoadImm64(regX0, 0)
 		for index, reg := range workerRegisters {
@@ -1922,7 +1935,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitStr(regX19, regSP, 32)
 		b.emitStr(regX20, regSP, 40)
 		b.emitMovReg(regX19, regX0) // fnPtr
-		b.emitLoadImm64(regX0, futureBytes)
+		b.emitLoadImm64(regX0, taskBytes)
 		b.emitCall("__joss_gc_alloc") // futures may be awaited after their creating request
 		b.emitMovReg(regX20, regX0)   // taskBox
 		b.emitSubImm(regX1, regX20, 8)
@@ -1973,6 +1986,10 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitGCWorkerCountChange(".arm_async_gc_release", false)
 		b.emitMovReg(regX0, regX20)
 		b.emitCall("__joss_future_invoke")
+		if cancellableAwait {
+			b.emitMovReg(regX0, regX20)
+			b.emitCall("__joss_future_complete")
+		}
 		b.defineLabel(".arm_async_done")
 		b.emitMovReg(regX0, regX20)
 		b.emitLdr(regX19, regSP, 32)
@@ -1988,6 +2005,10 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitCmp(regX0, regXZR)
 		b.emitBranchCond(condEQ, ".arm_await_zero")
 		b.emitMovReg(regX19, regX0)
+		if cancellableAwait {
+			b.emitCall("__joss_future_await_ready")
+			b.emitMovReg(regX0, regX19)
+		}
 		b.emitCall("__joss_future_join")
 		b.emitLdr(regX0, regX19, futureFailureOffset)
 		b.emitCmpImm(regX0, futureThrown)

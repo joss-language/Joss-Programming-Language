@@ -2369,6 +2369,23 @@ var $plain = async { recv($channel) }
 print(waitParked())
 cancel($plain)
 print(awaitCancelled($plain))
+
+var $release = make_chan()
+var $target = async { return recv($release) }
+var $first = async { return await($target) }
+var $second = async { return await($target) }
+int $attempts = 0
+while (Memory::gcStats()["parked_threads"] < 3 && $attempts < 1000) {
+    usleep(1000)
+    $attempts = $attempts + 1
+}
+print(Memory::gcStats()["parked_threads"] == 3)
+Memory::gcCollect()
+cancel($first)
+print(awaitCancelled($first))
+send($release, 17)
+print(await($target) === 17 && await($second) === 17)
+print(Memory::gcStats()["thread_handles"] == 0)
 `
 	workDir := t.TempDir()
 	file := filepath.Join(workDir, "future_cancel.joss")
@@ -2386,7 +2403,7 @@ print(awaitCancelled($plain))
 		cmd.Dir = workDir
 		out, err := cmd.CombinedOutput()
 		cancel()
-		want := strings.Repeat("true\n", 12)
+		want := strings.Repeat("true\n", 16)
 		if got := strings.ReplaceAll(string(out), "\r\n", "\n"); err != nil || got != want {
 			t.Fatalf("%v: output %q, error %v, want %q", args, got, err, want)
 		}

@@ -137,7 +137,7 @@ Saída no terminal:
 Error recuperado con éxito: Fallo al conectar con el servidor externo
 ```
 
-Chame `cancel($tarea)` para solicitar o cancelamento de uma tarefa. A tarefa pode chamar `check_cancellation()` para observar a solicitação. O cancelamento também desperta as tarefas bloqueadas em `send`, `recv` ou `select`. Uma operação de canal já concluída mantém seu resultado. Se o erro sair da tarefa, `await($tarea)` relança `ExecutionCancelled: task cancelled`.
+Chame `cancel($tarea)` para solicitar o cancelamento de uma tarefa. A tarefa pode chamar `check_cancellation()` para observar a solicitação. O cancelamento também desperta as tarefas bloqueadas em `send`, `recv` ou `select`. Cancelar uma tarefa bloqueada em `await` interrompe sua espera e permite que a tarefa aguardada continue. Uma operação de canal já concluída mantém seu resultado. Se o erro sair da tarefa, `await($tarea)` relança `ExecutionCancelled: task cancelled`.
 
 ---
 

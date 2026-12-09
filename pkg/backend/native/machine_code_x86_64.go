@@ -3594,6 +3594,12 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 
 	// taskBox layout: closure, result, thread handle, failure, join lock, cancel request.
 	if b.hasRelocTarget("fn_async", "fn_await", "__joss_thread_trampoline") {
+		cancellableAwait := usesCancellableAwait(b.prog)
+		taskBytes := byte(futureCompleted)
+		if cancellableAwait {
+			taskBytes = futureBytes
+			b.emitCancellableAwait()
+		}
 		b.emitFutureInvoke()
 		b.defineLabel("__joss_thread_trampoline")
 		b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
@@ -3657,6 +3663,13 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 			b.emitCallLabel("joss_panic")
 		}
 		b.defineLabel(".thread_done")
+		if cancellableAwait {
+			b.emitBytes(0x48, 0x85, 0xDB)
+			b.emitJeLabel(".thread_no_future")
+			b.emitMovX64(1, 3)
+			b.emitCallLabel("__joss_future_complete")
+			b.defineLabel(".thread_no_future")
+		}
 		b.emitLeaRDXData(dataOffGCActiveThreads)
 		b.emitBytes(0xF0, 0x48, 0xFF, 0x0A) // lock dec qword ptr [rdx]
 		b.emitBytes(0x31, 0xC0)             // xor eax, eax
@@ -3675,7 +3688,7 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.emitBytes(0x53, 0x41, 0x54)                                     // push rbx; push r12
 		b.emitBytes(0x48, 0x83, 0xEC, 0x40)                               // sub rsp, 64
 		b.emitBytes(0x48, 0x89, 0xCB)                                     // mov rbx, rcx (fnPtr)
-		b.emitBytes(0xB9, futureBytes, 0, 0, 0)                           // mov ecx, taskBox size
+		b.emitBytes(0xB9, taskBytes, 0, 0, 0)                             // mov ecx, taskBox size
 		b.emitCallLabel("__joss_gc_alloc")                                // futures may be awaited after their creating request
 		b.emitBytes(0x49, 0x89, 0xC4)                                     // mov r12, rax (taskBox)
 		b.emitBytes(0x49, 0x83, 0x4C, 0x24, 0xF8, nativeGCFutureFlag)     // or qword ptr [r12 - 8], Future flag
@@ -3740,6 +3753,10 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.emitBytes(0xF0, 0x48, 0xFF, 0x0A) // undo the reservation when starting the worker failed
 		b.emitMovX64(1, 12)                 // rcx = Future
 		b.emitCallLabel("__joss_future_invoke")
+		if cancellableAwait {
+			b.emitMovX64(1, 12)
+			b.emitCallLabel("__joss_future_complete")
+		}
 		b.emitBytes(0x4C, 0x89, 0xE0) // mov rax, r12
 		b.defineLabel(".async_done")
 		b.emitBytes(0x48, 0x83, 0xC4, 0x40)       // add rsp, 64
@@ -3757,6 +3774,10 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.emitBytes(0x48, 0x89, 0xC3) // mov rbx, rax (unboxed taskBox)
 		b.emitBytes(0x48, 0x85, 0xDB) // test rbx, rbx
 		b.emitJeLabel(".await_ret_zero")
+		if cancellableAwait {
+			b.emitMovX64(1, 3)
+			b.emitCallLabel("__joss_future_await_ready")
+		}
 		b.emitBytes(0x48, 0x89, 0xD9) // mov rcx, rbx
 		b.emitCallLabel("__joss_future_join")
 		b.emitBytes(0x48, 0x83, 0x7B, futureFailureOffset, futureThrown)

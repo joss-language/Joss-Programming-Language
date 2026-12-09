@@ -87,17 +87,22 @@ func (b *ARM64Builder) emitChannelOwnership() {
 // A channel waiter owns a one-shot event. Its peer can signal before or after
 // the waiter enters the kernel. Only the waiter releases the event.
 func (b *MachineCodeBuilder) emitChannelEvents(prog *ir.Program) {
-	if !programUsesAny(prog, "joss_channel_share_request") {
+	channels := programUsesAny(prog, "joss_channel_share_request")
+	if !channels && !usesCancellableAwait(prog) {
 		return
 	}
-	b.emitChannelOwnership()
+	if channels {
+		b.emitChannelOwnership()
+	}
 	b.emitChannelCancelRegistration(programUsesAny(prog, "cancel"))
-	b.defineLabel("joss_channel_lock_new")
-	if hasProgramFunction(prog, "__joss_channel_select") {
-		b.emitLeaRDXData(dataOffChannelSelect)
-		b.emitBytes(0x48, 0x89, 0xD0, 0xC3) // mov rax, rdx; ret
-	} else {
-		b.emitJmpLabel("fn_Mutex_new")
+	if channels {
+		b.defineLabel("joss_channel_lock_new")
+		if hasProgramFunction(prog, "__joss_channel_select") {
+			b.emitLeaRDXData(dataOffChannelSelect)
+			b.emitBytes(0x48, 0x89, 0xD0, 0xC3) // mov rax, rdx; ret
+		} else {
+			b.emitJmpLabel("fn_Mutex_new")
+		}
 	}
 	b.defineLabel("joss_channel_event_new")
 	switch b.target.OS {
@@ -170,17 +175,22 @@ func (b *MachineCodeBuilder) emitChannelEventImport(windows, darwin string) {
 }
 
 func (b *ARM64Builder) emitChannelEvents(prog *ir.Program) {
-	if !programUsesAny(prog, "joss_channel_share_request") {
+	channels := programUsesAny(prog, "joss_channel_share_request")
+	if !channels && !usesCancellableAwait(prog) {
 		return
 	}
-	b.emitChannelOwnership()
+	if channels {
+		b.emitChannelOwnership()
+	}
 	b.emitChannelCancelRegistration(programUsesAny(prog, "cancel"))
-	b.defineLabel("joss_channel_lock_new")
-	if hasProgramFunction(prog, "__joss_channel_select") {
-		b.emitLoadDataAddr(regX0, dataOffChannelSelect)
-		b.emitRet(regX30)
-	} else {
-		b.emitBranch("fn_Mutex_new")
+	if channels {
+		b.defineLabel("joss_channel_lock_new")
+		if hasProgramFunction(prog, "__joss_channel_select") {
+			b.emitLoadDataAddr(regX0, dataOffChannelSelect)
+			b.emitRet(regX30)
+		} else {
+			b.emitBranch("fn_Mutex_new")
+		}
 	}
 	b.defineLabel("joss_channel_event_new")
 	switch b.target.OS {
@@ -269,6 +279,7 @@ func (b *MachineCodeBuilder) emitChannelCancelRegistration(enabled bool) {
 	if b.target.OS != "windows" {
 		b.emitBytes(0x48, 0x89, 0xF9) // rcx = event (incoming SysV arg)
 	}
+	b.defineLabel("__joss_event_register")
 	b.emitMovRAXData(dataOffGCWorkerFuture)
 	b.emitBytes(0x48, 0x85, 0xC0)
 	b.emitJeLabel(".channel_cancel_register_ready")
