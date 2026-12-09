@@ -214,6 +214,12 @@ Every emitted Mach-O includes integrated ad-hoc signing (`LC_CODE_SIGNATURE`, Su
 Likewise, JPBC only defines plugin execution. When documenting
 “compilation”, state which of the representations is being used.
 
+### Automatic memoization of recursion
+
+The IR shared by JIT and AOT can memoize global functions that accept one or two `int` parameters, return `int`, operate on local values and can make two recursive calls along one execution path. The check excludes access to global values, I/O and calls to other functions. Each invocation, including those running concurrently, has its own table and records results after computing them.
+
+The policy in `std/compiler/autodp.joss` starts with a budget of one system page. It admits another page only after observing reuse and when the collector has headroom. If the sample fills without any hits, subsequent recursive calls stop consulting the table. Use `JOSS_DISABLE_AUTODP=1` to compare execution with the original recursion.
+
 ## Dependency rule
 
 Language layers (`parser`, `typesystem`, `diagnostics`, `analyzer`) do not import `core`. `core` adapts its registries to the analyzer. This direction prevents the type checker from depending on server or database side effects.

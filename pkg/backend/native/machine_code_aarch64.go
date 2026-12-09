@@ -3709,7 +3709,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 				targetLabel = "joss_to_string"
 			}
 		}
-		trackedCall := b.prog != nil && b.prog.Functions[i.Callee] != nil
+		trackedCall := b.prog != nil && b.prog.Functions[i.Callee] != nil && fn.Attributes["autodp_wrapper"] == ""
 		if trackedCall {
 			b.emitPushNativeStackFrame(fn, fn.SourceLine)
 		}

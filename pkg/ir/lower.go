@@ -33,6 +33,7 @@ type Lowerer struct {
 	foreachCounter                 int
 	OptLevel                       int
 	disableComplexityOptimizations bool
+	disableAutoDP                  bool
 	activeClosureCaptured          map[string]bool
 	activeClosureEnvMap            Value
 	pendingVirtualMethods          []pendingVirtualMethod
@@ -235,6 +236,9 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 	l.lowerRequestSessionContext()
 	l.lowerRequestSEOContext()
 	l.lowerJossHostServiceCalls()
+	if l.OptLevel > 0 && !l.disableAutoDP {
+		l.lowerAutoDP()
+	}
 	if err := l.lowerMissingReachableStdlibCalls(); err != nil {
 		return nil, err
 	}

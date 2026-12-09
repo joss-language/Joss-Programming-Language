@@ -21,6 +21,7 @@ func (e *PipelineError) Unwrap() error { return e.Err }
 
 type PipelineOptions struct {
 	DisableComplexityOptimizations bool
+	DisableAutoDP                  bool
 }
 
 // LowerAndVerify is the canonical PreparedProgram-to-IR pipeline used by
@@ -34,6 +35,7 @@ func LowerAndVerify(prepared *analyzer.PreparedProgram, name string, reachabilit
 	lowerer := NewLowerer(prepared, reachability)
 	if len(options) != 0 {
 		lowerer.disableComplexityOptimizations = options[0].DisableComplexityOptimizations
+		lowerer.disableAutoDP = options[0].DisableAutoDP
 	}
 	program, err := lowerer.LowerProgram(name)
 	if err != nil {

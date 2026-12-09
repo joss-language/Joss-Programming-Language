@@ -92,6 +92,7 @@ var nativeGCStatOffsets = [...]uint32{
 	dataOffGCTotalFreed, dataOffGCCollections, dataOffGCThreshold,
 	dataOffGCBytesAllocated, dataOffGCBytesReserved, dataOffGCBytesReusable,
 	dataOffGCBytesReleased, dataOffGCThreadHandles, dataOffGCParkedCount,
+	dataOffPageBytes,
 }
 
 // Darwin's proc_pidinfo(PROC_PIDTASKINFO) returns struct proc_taskinfo.
@@ -115,7 +116,11 @@ func nativeStackFrameText(fn *ir.Function, line int) string {
 	if file == "" {
 		file = "main.joss"
 	}
-	return fmt.Sprintf("  at %s (%s:%d)\n", fn.Name, file, line)
+	name := fn.Name
+	if source := fn.Attributes["source_function"]; source != "" {
+		name = source
+	}
+	return fmt.Sprintf("  at %s (%s:%d)\n", name, file, line)
 }
 
 type relocKind int
@@ -5283,7 +5288,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 				return nil
 			}
 		}
-		trackedCall := b.prog != nil && b.prog.Functions[i.Callee] != nil
+		trackedCall := b.prog != nil && b.prog.Functions[i.Callee] != nil && fn.Attributes["autodp_wrapper"] == ""
 		if trackedCall {
 			b.emitPushNativeStackFrame(fn, fn.SourceLine)
 		}

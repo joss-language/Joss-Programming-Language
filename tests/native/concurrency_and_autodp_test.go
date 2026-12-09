@@ -9,26 +9,121 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/jossecurity/joss/pkg/analyzer"
-	backend "github.com/jossecurity/joss/pkg/backend/native"
-	core "github.com/jossecurity/joss/pkg/core"
-	"github.com/jossecurity/joss/pkg/ir"
-	"github.com/jossecurity/joss/pkg/parser"
 )
 
 func TestNative_AutoDynamicProgramming_Fib50AndGridPaths(t *testing.T) {
-	t.Skip("Auto-DP memoization pending pure Joss native implementation on native-full")
-	_ = backend.HostTarget()
-	_ = analyzer.PrepareProgram
-	_ = core.BuildAnalysisEnvironment
-	_ = ir.NewProgram
-	_ = parser.NewParser
-	_ = time.Now()
-	_ = strings.Clone("")
-	_ = runtime.GOOS
-	_ = filepath.Separator
-	_ = exec.Command("")
+	const functions = `
+public func fib(int $n): int {
+    guard ($n >= 2) : { return $n; }
+    return fib($n - 1) + fib($n - 2);
+}
+public func grid(int $x, int $y): int {
+    guard ($x > 0 && $y > 0) : { return 1; }
+    return grid($x - 1, $y) + grid($x, $y - 1);
+}
+public func split(int $lo, int $hi): int {
+    guard ($lo < $hi) : { return $lo; }
+    int $middle = $lo + (($hi - $lo) >> 1);
+    return split($lo, $middle) + split($middle + 1, $hi);
+}
+public func observed(int $n): int {
+    print($n);
+    guard ($n >= 2) : { return $n; }
+    return observed($n - 1) + observed($n - 2);
+}
+public func linear(int $n): int {
+    guard ($n > 0) : { return 0; }
+    return ($n > 2) ? (1 + linear($n - 1)) : (1 + linear($n - 2));
+}
+`
+	work := t.TempDir()
+	cli := wbBuildJossCLI(t)
+	run := func(disable, executable string, args ...string) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, executable, args...)
+		cmd.Dir = work
+		cmd.Env = append(os.Environ(), "JOSS_DISABLE_AUTODP="+disable)
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %v (%v)\n%s", cmd.Args, err, ctx.Err(), output)
+		}
+		return strings.TrimSpace(strings.ReplaceAll(string(output), "\r\n", "\n"))
+	}
+	fixture := filepath.Join(work, "main.joss")
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(fixture, []byte(functions+body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("print(fib(21)); print(grid(7, 9)); print(split(1, 256)); print(linear(4)); print(observed(4));")
+	baseline := run("1", cli, "run", fixture)
+	if got := run("0", cli, "run", fixture); got != baseline {
+		t.Fatalf("memoization changed results or effects\nwith memoization:\n%s\nwithout:\n%s", got, baseline)
+	}
+	if !strings.HasPrefix(baseline, "10946\n11440\n32896\n3\n4\n") {
+		t.Fatalf("invalid baseline: %q", baseline)
+	}
+	irFile := filepath.Join(work, "memo.ir")
+	run("0", cli, "emit-ir", fixture, "-o", irFile)
+	dump, err := os.ReadFile(irFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"fib", "grid"} {
+		if !strings.Contains(string(dump), "func @__joss_autodp_impl_"+name+"(") {
+			t.Errorf("missing memoized implementation for %s", name)
+		}
+	}
+	for _, name := range []string{"observed", "linear"} {
+		if strings.Contains(string(dump), "func @__joss_autodp_impl_"+name+"(") {
+			t.Errorf("ineligible function was memoized: %s", name)
+		}
+	}
+	for _, disable := range []string{"1", "0"} {
+		artifact := filepath.Join(work, "autodp-small-"+disable)
+		if runtime.GOOS == "windows" {
+			artifact += ".exe"
+		}
+		run(disable, cli, "build", fixture, "--native", "-o", artifact)
+		if got := run(disable, artifact); got != baseline {
+			t.Fatalf("AOT disable=%s output %q, want %q", disable, got, baseline)
+		}
+	}
+	write(`
+var $f = async { return fib(50); };
+var $g = async { return grid(25, 25); };
+print(await $f);
+print(await $g);
+
+var $cache = __joss_autodp_begin();
+__joss_autodp_store($cache, -9223372036854775807, 9223372036854775807, 0);
+print(__joss_autodp_probe($cache, -9223372036854775807, 9223372036854775807) == 1 && __joss_autodp_value($cache) == 0);
+print(__joss_autodp_probe($cache, 9223372036854775807, -9223372036854775807) == 0);
+
+var $unique = __joss_autodp_begin();
+int $page = $unique["budget"];
+int $i = 0;
+while ($i < $page && __joss_autodp_probe($unique, $i, 0) == 0) {
+    __joss_autodp_store($unique, $i, 0, $i);
+    $i += 1;
+}
+print($page > 0 && $unique["disabled"] == 1 && $unique["bytes"] <= $page);
+`)
+	const want = "12586269025\n126410606437752\ntrue\ntrue\ntrue"
+	if got := run("0", cli, "run", fixture); got != want {
+		t.Fatalf("parallel JIT results %q, want %q", got, want)
+	}
+	artifact := filepath.Join(work, "autodp")
+	if runtime.GOOS == "windows" {
+		artifact += ".exe"
+	}
+	run("0", cli, "build", fixture, "--native", "-o", artifact)
+	if got := run("0", artifact); got != want {
+		t.Fatalf("parallel AOT results %q, want %q", got, want)
+	}
 }
 
 func TestNative_ParallelAsyncAwaitMatchesReference(t *testing.T) {

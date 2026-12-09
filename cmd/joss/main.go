@@ -611,11 +611,16 @@ func lowerPreparedProject(prepared *semanticanalyzer.PreparedProgram, filename s
 	name := strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename))
 	return ir.LowerAndVerify(prepared, name, reachability, ir.PipelineOptions{
 		DisableComplexityOptimizations: complexityOptimizationsDisabled(),
+		DisableAutoDP:                  autoDPDisabled(),
 	})
 }
 
 func complexityOptimizationsDisabled() bool {
 	return os.Getenv("JOSS_DISABLE_COMPLEXITY_OPT") == "1"
+}
+
+func autoDPDisabled() bool {
+	return os.Getenv("JOSS_DISABLE_AUTODP") == "1"
 }
 
 func buildNativeProgram(filename, outExe, targetStr string, release, debug, trace, enableGUI bool, backendName string) (string, error) {

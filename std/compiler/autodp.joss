@@ -1,0 +1,45 @@
+// A cache belongs to one invocation, including its recursive calls. Only
+// completed integer results enter the table. Its initial budget is one OS page.
+public func __joss_autodp_begin(): map<string, int> {
+    int $page = joss_memory_gc_stat_raw(12)
+    return {"budget": $page, "bytes": 0, "hits": 0, "disabled": 0, "last": 0}
+}
+
+private func __joss_autodp_key(int $first, int $second): string {
+    return strval($first) . ":" . strval($second)
+}
+
+public func __joss_autodp_probe(map<string, int> $cache, int $first, int $second): int {
+    guard ($cache["disabled"] == 0) : { return -1; }
+    string $key = __joss_autodp_key($first, $second)
+    guard (array_key_exists($key, $cache)) : { return 0; }
+    $cache["hits"] = $cache["hits"] + 1
+    $cache["last"] = $cache[$key]
+    return 1
+}
+
+public func __joss_autodp_value(map<string, int> $cache): int {
+    return $cache["last"]
+}
+
+public func __joss_autodp_store(map<string, int> $cache, int $first, int $second, int $value): void {
+    guard ($cache["disabled"] == 0) : { return; }
+    string $key = __joss_autodp_key($first, $second)
+    // Account for the key, its length and the integer stored in each slot.
+    int $next = $cache["bytes"] + strlen($key) + 3 * sizeof(int)
+    int $budget = $cache["budget"]
+    ($next > $budget) ? {
+        guard ($cache["hits"] > 0) : {
+            $cache["disabled"] = 1
+            return
+        }
+        int $headroom = joss_memory_gc_stat_raw(5) - joss_memory_gc_stat_raw(1)
+        int $page = joss_memory_gc_stat_raw(12)
+        // Add only a page at a time, within the current collector headroom.
+        guard ($page > 0 && $headroom >= $page && $next <= $budget + $page) : { return; }
+        $cache["budget"] = $budget + $page
+        $cache["hits"] = 0
+    }
+    $cache[$key] = $value
+    $cache["bytes"] = $next
+}

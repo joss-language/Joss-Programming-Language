@@ -214,6 +214,12 @@ Todo Mach-O emitido inclui assinatura ad-hoc integrada (`LC_CODE_SIGNATURE`, Sup
 Do mesmo modo, JPBC só define execução de plugins. Ao documentar
 “compilação”, indique qual das representações está sendo usada.
 
+### Memoização automática de recursão
+
+O IR compartilhado por JIT e AOT pode memoizar funções globais que recebem um ou dois parâmetros `int`, retornam `int`, operam sobre valores locais e podem fazer duas chamadas recursivas no mesmo caminho. A verificação exclui acesso a valores globais, E/S e chamadas a outras funções. Cada invocação, inclusive quando executada em paralelo, tem sua própria tabela e registra os resultados depois de calculá-los.
+
+A política em `std/compiler/autodp.joss` começa com um orçamento de uma página do sistema. Só admite outra página quando observa reutilização e há margem no coletor. Se a amostra encher sem acertos, as chamadas recursivas seguintes deixam de consultar a tabela. Use `JOSS_DISABLE_AUTODP=1` para comparar a execução com a recursão original.
+
 ## Regra de dependência
 
 As camadas da linguagem (`parser`, `typesystem`, `diagnostics`, `analyzer`) não importam `core`. `core` adapta seus registros ao analisador. Essa direção evita que o verificador de tipos dependa de efeitos colaterais do servidor ou do banco de dados.

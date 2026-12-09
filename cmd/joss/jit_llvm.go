@@ -41,6 +41,9 @@ func computeNativeJITCacheKey(filename string, prepared *semanticanalyzer.Prepar
 	if complexityOptimizationsDisabled() {
 		h.Write([]byte("complexity_opt=off\n"))
 	}
+	if autoDPDisabled() {
+		h.Write([]byte("autodp=off\n"))
+	}
 
 	if prepared != nil {
 		units := append([]semanticanalyzer.SourceUnit(nil), prepared.Units...)
