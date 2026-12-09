@@ -685,6 +685,97 @@ func TestJITAndAOTShareUnicodeStringIR(t *testing.T) {
 	}
 }
 
+func TestDifferential_ComplexityOptimizationsPreserveEffects(t *testing.T) {
+	source := `
+public func trace(int $key): int { print($key); return $key; }
+public func sameThreshold(int $key): bool { return ($key < 250) === ($key < 250); }
+public func selectCode(int $key): int {
+    guard (true) : { return trace(-99); }
+    return match (trace($key)) {
+        -8 => trace(80), 65 => trace(650), 2 => trace(20), 3 => trace(30),
+        4 => trace(40), 5 => trace(50), 6 => trace(60), 7 => trace(70),
+        8 => trace(81), 2 => trace(21), 9 => trace(90), 10 => trace(100),
+        9223372036854775807 => trace(101), default => trace(0)
+    };
+}
+public func main(): int {
+    var $sum = selectCode(2) + selectCode(-8) + selectCode(100) + selectCode(9223372036854775807);
+    var $fallback = match (2) { trace(1), trace(2) => trace(11), trace(3) => trace(12), default => 0 };
+    var $nested = true ? (false ? trace(77) : trace(4)) : trace(55);
+    try { throw "observed"; } catch ($error) { print($error); }
+    return sameThreshold($sum) ? ($sum + $fallback + $nested - 216) : 1;
+}
+`
+	const wantedStdout = "2\n20\n-8\n80\n100\n0\n9223372036854775807\n101\n1\n2\n11\n4\nobserved\n"
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.joss"), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cli := buildJossCLIBinaryForTest(t)
+	type execution struct {
+		stdout, stderr string
+		exit           int
+	}
+	run := func(disable string, executable string, args ...string) execution {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, executable, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "JOSS_DISABLE_COMPLEXITY_OPT="+disable, "JOSS_SUPPRESS_COMPLEXITY=")
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		exit := 0
+		if err := cmd.Run(); err != nil {
+			if result, ok := err.(*exec.ExitError); ok && ctx.Err() == nil && result.ExitCode() >= 0 {
+				exit = result.ExitCode()
+			} else {
+				t.Fatalf("execute %q %v: %v\n%s\n%s", executable, args, err, &stdout, &stderr)
+			}
+		}
+		return execution{stdout.String(), stderr.String(), exit}
+	}
+	var baselineJIT, baselineAOT execution
+	for _, disable := range []string{"1", "0"} {
+		dump := filepath.Join(dir, "complexity-"+disable+".ir")
+		if emitted := run(disable, cli, "emit-ir", "main.joss", "-o", dump); emitted.exit != 0 {
+			t.Fatalf("emit-ir disable=%s: %+v", disable, emitted)
+		}
+		data, err := os.ReadFile(dump)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if balanced := bytes.Contains(data, []byte("match_search_left")); balanced != (disable == "0") {
+			t.Fatalf("match dispatch tree present=%v with disable=%s", balanced, disable)
+		}
+		jit := run(disable, cli, "run", "main.joss")
+		if jit.exit != 0 || strings.ReplaceAll(jit.stdout, "\r\n", "\n") != wantedStdout || !strings.Contains(jit.stderr, "JOSS-COMPLEXITY-001") {
+			t.Fatalf("JIT disable=%s: %+v", disable, jit)
+		}
+		artifact := filepath.Join(dir, "complexity-"+disable)
+		if runtime.GOOS == "windows" {
+			artifact += ".exe"
+		}
+		build := run(disable, cli, "build", "main.joss", "-o", artifact)
+		if build.exit != 0 || !strings.Contains(build.stderr, "JOSS-COMPLEXITY-001") {
+			t.Fatalf("build disable=%s: %+v", disable, build)
+		}
+		aot := run(disable, artifact)
+		if aot.exit != jit.exit || aot.stdout != jit.stdout || aot.stderr != "" {
+			t.Fatalf("AOT disable=%s: %+v, JIT: %+v", disable, aot, jit)
+		}
+		if disable == "1" {
+			baselineJIT, baselineAOT = jit, aot
+		} else if jit != baselineJIT || aot != baselineAOT {
+			t.Fatalf("optimized results differ from baseline: JIT %+v / %+v, AOT %+v / %+v", jit, baselineJIT, aot, baselineAOT)
+		}
+	}
+	check := run("0", cli, "check", "main.joss")
+	if check.exit != 0 || !strings.Contains(check.stdout, "JOSS-COMPLEXITY-001") {
+		t.Fatalf("check: %+v", check)
+	}
+}
+
 // assertDifferential verifica que el intérprete y el binario compilado producen la misma salida.
 func assertDifferential(t *testing.T, name string, source string) {
 	t.Helper()

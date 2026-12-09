@@ -609,7 +609,13 @@ func lowerPreparedProject(prepared *semanticanalyzer.PreparedProgram, filename s
 		RouteFiles:  routeFiles,
 	})
 	name := strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename))
-	return ir.LowerAndVerify(prepared, name, reachability)
+	return ir.LowerAndVerify(prepared, name, reachability, ir.PipelineOptions{
+		DisableComplexityOptimizations: complexityOptimizationsDisabled(),
+	})
+}
+
+func complexityOptimizationsDisabled() bool {
+	return os.Getenv("JOSS_DISABLE_COMPLEXITY_OPT") == "1"
 }
 
 func buildNativeProgram(filename, outExe, targetStr string, release, debug, trace, enableGUI bool, backendName string) (string, error) {
@@ -655,6 +661,7 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 		report.PrintReport()
 		return "", fmt.Errorf("falló análisis semántico")
 	}
+	report.PrintComplexityWarnings(os.Stderr)
 
 	if trace {
 		fmt.Println("  [trace] 2. Generando Joss Native IR (Lowering)...")
@@ -755,7 +762,7 @@ func executeScript(filename string) {
 	units = appendProjectPluginUnits(units, filename)
 	report := core.AnalyzeSourceUnits(units)
 	if report.HasIssues() {
-		report.PrintReport()
+		report.PrintReportTo(os.Stderr)
 	}
 	if report.HasErrors() {
 		os.Exit(1)

@@ -19,25 +19,26 @@ type pendingVirtualMethod struct {
 }
 
 type Lowerer struct {
-	prep                  *analyzer.PreparedProgram
-	reachGraph            *analyzer.ReachabilityGraph
-	currentFn             *Function
-	currBlock             *BasicBlock
-	prog                  *Program
-	varLocals             map[string]Value // Mapea variables a sus punteros locales (alloca)
-	externDecls           map[string]externDecl
-	viewDataParam         Value // Parámetro $__data activo al compilar vistas .joss.html a IR
-	loopStack             []loopContext
-	tryCatchCount         int
-	closureCounter        int
-	foreachCounter        int
-	OptLevel              int
-	activeClosureCaptured map[string]bool
-	activeClosureEnvMap   Value
-	pendingVirtualMethods []pendingVirtualMethod
-	currentFnStmts        []parser.Statement
-	deferredStmts         []parser.Statement
-	currentUnitPath       string
+	prep                           *analyzer.PreparedProgram
+	reachGraph                     *analyzer.ReachabilityGraph
+	currentFn                      *Function
+	currBlock                      *BasicBlock
+	prog                           *Program
+	varLocals                      map[string]Value // Mapea variables a sus punteros locales (alloca)
+	externDecls                    map[string]externDecl
+	viewDataParam                  Value // Parámetro $__data activo al compilar vistas .joss.html a IR
+	loopStack                      []loopContext
+	tryCatchCount                  int
+	closureCounter                 int
+	foreachCounter                 int
+	OptLevel                       int
+	disableComplexityOptimizations bool
+	activeClosureCaptured          map[string]bool
+	activeClosureEnvMap            Value
+	pendingVirtualMethods          []pendingVirtualMethod
+	currentFnStmts                 []parser.Statement
+	deferredStmts                  []parser.Statement
+	currentUnitPath                string
 }
 
 type externDecl struct {
@@ -244,7 +245,7 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 	l.PruneUnreachableFunctions()
 
 	if l.OptLevel > 0 {
-		OptimizeProgram(l.prog)
+		optimizeProgram(l.prog, !l.disableComplexityOptimizations)
 	}
 
 	return l.prog, nil
@@ -3855,16 +3856,22 @@ func (l *Lowerer) lowerMatchExpression(e *parser.MatchExpression) (Value, error)
 	l.currentFn.EntryBlock.AddInstruction(&AllocaInst{Dest: resPtr, AllocType: resType})
 
 	mergeBlock := l.currentFn.NewBlock("match_merge")
+	if l.OptLevel > 0 && !l.disableComplexityOptimizations && subjVal.Type().Kind == TypeKindI64 {
+		if plan, ok := planIntegerMatch(e.Arms); ok {
+			if err := l.lowerIntegerMatch(e.Arms, subjVal, resPtr, mergeBlock, plan); err != nil {
+				return nil, err
+			}
+			l.currBlock = mergeBlock
+			result := l.currentFn.NewTemp(resType, "match_res")
+			mergeBlock.AddInstruction(&LoadInst{Dest: result, Ptr: resPtr})
+			return result, nil
+		}
+	}
 
 	for idx, arm := range e.Arms {
 		if arm.IsDefault || len(arm.Keys) == 0 {
-			armVal, err := l.lowerExpression(arm.Value)
-			if err != nil {
+			if err := l.lowerMatchArm(arm.Value, resPtr, mergeBlock); err != nil {
 				return nil, err
-			}
-			if l.currBlock.Terminator == nil {
-				l.currBlock.AddInstruction(&StoreInst{Val: armVal, Ptr: resPtr})
-				l.currBlock.SetTerminator(&JumpTerminator{Target: mergeBlock})
 			}
 			break
 		}
@@ -3912,13 +3919,8 @@ func (l *Lowerer) lowerMatchExpression(e *parser.MatchExpression) (Value, error)
 		})
 
 		l.currBlock = armBlock
-		armVal, err := l.lowerExpression(arm.Value)
-		if err != nil {
+		if err := l.lowerMatchArm(arm.Value, resPtr, mergeBlock); err != nil {
 			return nil, err
-		}
-		if l.currBlock.Terminator == nil {
-			l.currBlock.AddInstruction(&StoreInst{Val: armVal, Ptr: resPtr})
-			l.currBlock.SetTerminator(&JumpTerminator{Target: mergeBlock})
 		}
 
 		l.currBlock = nextBlock
@@ -3932,6 +3934,18 @@ func (l *Lowerer) lowerMatchExpression(e *parser.MatchExpression) (Value, error)
 	resTemp := l.currentFn.NewTemp(resType, "match_res")
 	l.currBlock.AddInstruction(&LoadInst{Dest: resTemp, Ptr: resPtr})
 	return resTemp, nil
+}
+
+func (l *Lowerer) lowerMatchArm(expression parser.Expression, result Value, merge *BasicBlock) error {
+	value, err := l.lowerExpression(expression)
+	if err != nil {
+		return err
+	}
+	if l.currBlock.Terminator == nil {
+		l.currBlock.AddInstruction(&StoreInst{Val: value, Ptr: result})
+		l.currBlock.SetTerminator(&JumpTerminator{Target: merge})
+	}
+	return nil
 }
 
 func walkASTNode(node parser.Node, skipClosures bool, visit func(parser.Node)) {

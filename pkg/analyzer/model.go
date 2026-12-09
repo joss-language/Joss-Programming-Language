@@ -79,6 +79,8 @@ type Environment struct {
 	// MigrationWarnings enables diagnostics for syntax accepted only during the
 	// finite transition to the next major language semantics.
 	MigrationWarnings bool
+	// SuppressedComplexityWarnings disables individual advisory codes.
+	SuppressedComplexityWarnings []string
 }
 
 func NewEnvironment() Environment {

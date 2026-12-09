@@ -16,6 +16,11 @@ const (
 	CodeSelectCase         = "JOSS-SELECT-001"
 )
 
+const (
+	CodeNestedDecision = "JOSS-COMPLEXITY-001"
+	CodeRepeatedSearch = "JOSS-COMPLEXITY-002"
+)
+
 // Códigos de `joss doctor storage`. Son hallazgos de configuración, no errores del lenguaje.
 const (
 	CodeStorageOK                  = "JOSS-STORAGE-000"

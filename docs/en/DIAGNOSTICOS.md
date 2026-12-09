@@ -103,6 +103,8 @@ Unlike generic error messages in older tools, every Joss diagnostic is designed 
 | `JOSS-FLOW-002` | Warning / Error | Non-exhaustive match on an enum (without covering all cases or `default`), or `break`/`continue` outside a loop. | Add the missing enum cases or include `default => ...`; use `break`/`continue` only inside loops. |
 | `JOSS-FLOW-003` | Warning | Member access on a value whose type still includes `null`. | Check the value against `null` or use the null-safe operator `?->`. |
 | `JOSS-FLOW-005` | Error | The `: { ... }` block of a `guard` clause does not terminate callable flow with `return` or `throw`. | Make sure the `guard` block always ends with `return` or `throw`. |
+| `JOSS-COMPLEXITY-001` | Warning | A nested value ternary or a `guard` inside the failure block of another `guard`. | Name the intermediate decision or separate failure handling while preserving evaluation order. |
+| `JOSS-COMPLEXITY-002` | Warning | `in_array` may scan an array on each loop iteration, taking up to `O(n × m)` comparisons. | If the collection is stable, consider a lookup map with equivalent keys and equality rules. |
 | `JOSS-LINT-001` | Warning | Local variable declared but never read in the body. | Use the variable or remove it to keep the code clean. |
 | `JOSS-SYNTAX-001` | Error | Syntax error caught during the linter analysis phase. | Fix the punctuation or structure pointed out by the parser. |
 | `JOSS-LINT-002` | Error | Untyped parameter reported by the linter. | Add the corresponding type annotation (`int`, `string`, `mixed`). |
@@ -113,6 +115,12 @@ Unlike generic error messages in older tools, every Joss diagnostic is designed 
 | `JOSS-VIEW-UNDEF` | Warning | View variable accessed without protection against undefined or null values. | Protect with the null-coalescing operator: `{{ $variable ?? 'default' }}`. |
 
 ---
+
+### Complexity warnings
+
+`joss check`, `joss run`, `joss server start`, `joss program` and `joss build` show these warnings by default. For example, `$active ? ($admin ? 2 : 1) : 0` triggers `JOSS-COMPLEXITY-001`, while `$active ? 1 : 0` is a single decision. `in_array($id, $ids)` inside a loop may trigger `JOSS-COMPLEXITY-002`. A single call before the loop falls outside that rule.
+
+Warnings allow execution to continue. Set `JOSS_SUPPRESS_COMPLEXITY` in the CLI environment to a comma-separated list of diagnostic codes to silence. JIT and AOT simplify constant branches, reuse scalar comparisons over identical values and can arrange `match` expressions with literal integer keys into a search tree. A `match` with keys that require evaluation keeps its original sequence. Set `JOSS_DISABLE_COMPLEXITY_OPT=1` to disable these three transformations when comparing results or performance.
 
 ## 5. Runtime arithmetic and indexing errors
 

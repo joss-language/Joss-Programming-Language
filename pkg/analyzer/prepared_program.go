@@ -101,6 +101,7 @@ func PrepareProgram(units []SourceUnit, env Environment) *PreparedProgram {
 func cloneEnvironment(source Environment) Environment {
 	clone := NewEnvironment()
 	clone.MigrationWarnings = source.MigrationWarnings
+	clone.SuppressedComplexityWarnings = append([]string(nil), source.SuppressedComplexityWarnings...)
 	for name, callable := range source.Builtins {
 		clone.Builtins[name] = cloneCallable(callable)
 	}

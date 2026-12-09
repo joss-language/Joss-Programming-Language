@@ -81,6 +81,7 @@ func (a *Analyzer) warnMissingNamedReturn(node *parser.MethodStatement) {
 }
 
 func (a *Analyzer) analyzeCallable(parameters []*parser.Parameter, body *parser.BlockStatement, parent *scope, className string, returnType typesystem.Type, inConstructor bool) typesystem.Type {
+	defer a.withLoopContext(false)()
 	previousReturnType := a.currentReturnType
 	previousReturnTypes := a.currentReturnTypes
 	a.currentReturnType = returnType
@@ -222,6 +223,7 @@ func (a *Analyzer) analyzeStatement(statement parser.Statement, current *scope) 
 		a.inferExpression(node.Value, current)
 		return true
 	case *parser.GuardStatement:
+		a.checkNestedGuard(node)
 		a.inferExpression(node.Condition, current)
 		if node.Body != nil {
 			_, elseScope := a.narrowScopeFromCondition(node.Condition, current)
@@ -236,17 +238,20 @@ func (a *Analyzer) analyzeStatement(statement parser.Statement, current *scope) 
 			a.applyNarrowedScope(current, trueScope)
 		}
 	case *parser.WhileStatement:
+		defer a.withLoopContext(true)()
 		a.inferExpression(node.Condition, current)
 		if node.Body != nil {
 			a.analyzeBlock(node.Body, newScope(current))
 		}
 	case *parser.DoWhileStatement:
+		defer a.withLoopContext(true)()
 		if node.Body != nil {
 			a.analyzeBlock(node.Body, current)
 		}
 		a.inferExpression(node.Condition, current)
 	case *parser.ForeachStatement:
 		a.inferExpression(node.Iterable, current)
+		defer a.withLoopContext(true)()
 		loopScope := newScope(current)
 		if node.Key != "" {
 			keyName := cleanName(node.Key)

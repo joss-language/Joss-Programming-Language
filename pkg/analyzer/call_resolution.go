@@ -39,6 +39,9 @@ func (a *Analyzer) inferCall(call *parser.CallExpression, current *scope) typesy
 				}
 			}
 			a.recordResolvedCall(call, "builtin::"+name, CallKindBuiltin, returnType)
+			if name == "in_array" && a.inLoop {
+				a.checkRepeatedSearch(call)
+			}
 			if name == "send" && len(call.Arguments) >= 2 {
 				chanType := a.inferExpression(call.Arguments[0], current)
 				valType := a.inferExpression(call.Arguments[1], current)

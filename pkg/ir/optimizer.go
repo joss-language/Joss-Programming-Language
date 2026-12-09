@@ -4,6 +4,10 @@ package ir
 // 1. Inlining de funciones pequeñas (hoja) de un solo bloque básico.
 // 2. Eliminación de cargas redundantes (forwarding de store a load en un mismo bloque básico).
 func OptimizeProgram(prog *Program) {
+	optimizeProgram(prog, true)
+}
+
+func optimizeProgram(prog *Program, optimizeComplexity bool) {
 	if prog == nil {
 		return
 	}
@@ -30,8 +34,14 @@ func OptimizeProgram(prog *Program) {
 	// Pase 5: Plegado y propagación de constantes (Constant Folding)
 	for _, fn := range prog.Functions {
 		FoldConstants(fn)
+		if optimizeComplexity {
+			reuseScalarComparisons(fn)
+		}
 		PropagateCopies(fn)
 		FoldConstants(fn)
+		if optimizeComplexity {
+			simplifyConstantBranches(fn)
+		}
 	}
 
 	// Pase 6: Eliminación de funciones y variables globales inalcanzables (Dead Function Elimination)

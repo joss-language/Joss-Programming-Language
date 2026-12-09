@@ -38,6 +38,9 @@ func computeNativeJITCacheKey(filename string, prepared *semanticanalyzer.Prepar
 		absFile = filename
 	}
 	h.Write([]byte("entry:" + absFile + ":gui=" + strconv.FormatBool(enableGUI) + "\n"))
+	if complexityOptimizationsDisabled() {
+		h.Write([]byte("complexity_opt=off\n"))
+	}
 
 	if prepared != nil {
 		units := append([]semanticanalyzer.SourceUnit(nil), prepared.Units...)

@@ -103,6 +103,8 @@ A diferencia de los mensajes de error genéricos de herramientas antiguas, cada 
 | `JOSS-FLOW-002` | Warning / Error | Match no exhaustivo en enum (sin cubrir todos los casos ni `default`), o `break`/`continue` fuera de un ciclo. | Agregar los casos de enum faltantes o incluir `default => ...`; usar `break`/`continue` solo dentro de bucles. |
 | `JOSS-FLOW-003` | Warning | Acceso a miembro sobre un valor cuyo tipo todavía incluye `null`. | Comprobar el valor contra `null` o usar el operador seguro `?->`. |
 | `JOSS-FLOW-005` | Error | El bloque `: { ... }` de una cláusula `guard` no termina el flujo del callable con `return` o `throw`. | Asegurarse de que el bloque `guard` finalice siempre con `return` o `throw`. |
+| `JOSS-COMPLEXITY-001` | Warning | Ternario de valor anidado o `guard` dentro del bloque de fallo de otro `guard`. | Dar nombre a la decisión intermedia o separar el manejo del fallo conservando el orden de evaluación. |
+| `JOSS-COMPLEXITY-002` | Warning | Una llamada a `in_array` puede recorrer un array por cada iteración de un bucle, con hasta `O(n × m)` comparaciones. | Si la colección es estable, valorar un mapa de consulta con claves y reglas de igualdad equivalentes. |
 | `JOSS-LINT-001` | Warning | Variable local declarada pero nunca leída en el cuerpo. | Utilizar la variable o retirarla para mantener el código limpio. |
 | `JOSS-SYNTAX-001` | Error | Error sintáctico capturado durante la fase de análisis del linter. | Corregir la puntuación o estructura señalada por el parser. |
 | `JOSS-LINT-002` | Error | Parámetro sin tipo explícito reportado por el linter. | Añadir la anotación de tipo correspondiente (`int`, `string`, `mixed`). |
@@ -113,6 +115,12 @@ A diferencia de los mensajes de error genéricos de herramientas antiguas, cada 
 | `JOSS-VIEW-UNDEF` | Warning | Variable de vista accedida sin protección ante valores indefinidos o nulos. | Proteger con el operador de coalescencia nula: `{{ $variable ?? 'default' }}`. |
 
 ---
+
+### Avisos de complejidad
+
+`joss check`, `joss run`, `joss server start`, `joss program` y `joss build` muestran estos avisos por defecto. Por ejemplo, `$active ? ($admin ? 2 : 1) : 0` activa `JOSS-COMPLEXITY-001`, mientras que `$active ? 1 : 0` es una sola decisión. `in_array($id, $ids)` dentro de un bucle puede activar `JOSS-COMPLEXITY-002`. Una sola llamada antes del bucle queda fuera de esa regla.
+
+Los avisos permiten continuar. Define `JOSS_SUPPRESS_COMPLEXITY` en el entorno del CLI con los códigos que quieras silenciar, separados por comas. JIT y AOT simplifican ramas constantes, reutilizan comparaciones escalares sobre los mismos valores y pueden organizar `match` de enteros literales en un árbol de búsqueda. Un `match` con claves que requieren evaluación conserva la secuencia original. Para comparar resultados o rendimiento puedes ejecutar con `JOSS_DISABLE_COMPLEXITY_OPT=1`, que desactiva estas tres transformaciones.
 
 ## 5. Errores aritméticos e indexación en tiempo de ejecución
 

@@ -113,6 +113,7 @@ func (a *Analyzer) inferExpressionNode(expression parser.Expression, current *sc
 		}
 		return valueType
 	case *parser.TernaryExpression:
+		a.checkNestedTernary(node)
 		a.inferExpression(node.Condition, current)
 		trueScope, falseScope := a.narrowScopeFromCondition(node.Condition, current)
 		trueType := a.inferExpression(node.True, trueScope)

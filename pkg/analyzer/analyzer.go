@@ -32,6 +32,8 @@ type Analyzer struct {
 	currentTypeParams  map[string]bool
 	suppressUndefined  int
 	facts              *AnalysisFacts
+	inLoop             bool
+	complexityReported map[parser.Node]bool
 }
 
 func Analyze(units []SourceUnit, environment Environment) []diagnostics.Diagnostic {

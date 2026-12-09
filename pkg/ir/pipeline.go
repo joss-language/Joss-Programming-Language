@@ -19,15 +19,22 @@ func (e *PipelineError) Error() string {
 
 func (e *PipelineError) Unwrap() error { return e.Err }
 
+type PipelineOptions struct {
+	DisableComplexityOptimizations bool
+}
+
 // LowerAndVerify is the canonical PreparedProgram-to-IR pipeline used by
 // execution modes and native builds. It applies the same lowering and verifier
 // before a caller chooses an execution sink (memory or executable file).
-func LowerAndVerify(prepared *analyzer.PreparedProgram, name string, reachability *analyzer.ReachabilityGraph) (*Program, error) {
+func LowerAndVerify(prepared *analyzer.PreparedProgram, name string, reachability *analyzer.ReachabilityGraph, options ...PipelineOptions) (*Program, error) {
 	if prepared == nil {
 		return nil, &PipelineError{Stage: "input", Err: fmt.Errorf("PreparedProgram es nil")}
 	}
 
 	lowerer := NewLowerer(prepared, reachability)
+	if len(options) != 0 {
+		lowerer.disableComplexityOptimizations = options[0].DisableComplexityOptimizations
+	}
 	program, err := lowerer.LowerProgram(name)
 	if err != nil {
 		return nil, &PipelineError{Stage: "lowering", Err: err}

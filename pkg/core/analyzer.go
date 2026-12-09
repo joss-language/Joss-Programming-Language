@@ -2,6 +2,8 @@ package core
 
 import (
 	"fmt"
+	"io"
+	"os"
 	"sort"
 	"strings"
 
@@ -36,20 +38,37 @@ func (ar *AnalysisReport) Count(severity diagnostics.Severity) int {
 }
 
 func (ar *AnalysisReport) PrintReport() {
+	ar.PrintReportTo(os.Stdout)
+}
+
+func (ar *AnalysisReport) PrintReportTo(w io.Writer) {
 	if !ar.HasIssues() {
-		fmt.Println(i18n.Tr("analyzeSuccess"))
+		fmt.Fprintln(w, i18n.Tr("analyzeSuccess"))
 		return
 	}
-	fmt.Println("\nJoss static analysis")
-	fmt.Println("------------------------------------------------------------")
+	fmt.Fprintln(w, "\nJoss static analysis")
+	fmt.Fprintln(w, "------------------------------------------------------------")
 	for _, item := range ar.Diagnostics {
-		fmt.Println(item.String())
-		if item.Suggestion != "" {
-			fmt.Printf("  suggestion: %s\n", item.Suggestion)
+		printAnalysisDiagnostic(w, item)
+	}
+	fmt.Fprintln(w, "------------------------------------------------------------")
+	fmt.Fprintf(w, "%d error(s), %d warning(s)\n", ar.Count(diagnostics.SeverityError), ar.Count(diagnostics.SeverityWarning))
+}
+
+func (ar *AnalysisReport) PrintComplexityWarnings(w io.Writer) {
+	for _, item := range ar.Diagnostics {
+		switch item.Code {
+		case diagnostics.CodeNestedDecision, diagnostics.CodeRepeatedSearch:
+			printAnalysisDiagnostic(w, item)
 		}
 	}
-	fmt.Println("------------------------------------------------------------")
-	fmt.Printf("%d error(s), %d warning(s)\n", ar.Count(diagnostics.SeverityError), ar.Count(diagnostics.SeverityWarning))
+}
+
+func printAnalysisDiagnostic(w io.Writer, item diagnostics.Diagnostic) {
+	fmt.Fprintln(w, item.String())
+	if item.Suggestion != "" {
+		fmt.Fprintf(w, "  suggestion: %s\n", item.Suggestion)
+	}
 }
 
 // AnalyzeProgram analyzes an in-memory program. Project tooling should prefer
@@ -126,6 +145,11 @@ func buildAnalysisEnvironment() semanticanalyzer.Environment {
 
 func analysisEnvironmentFromRuntime(runtime *Runtime) semanticanalyzer.Environment {
 	environment := semanticanalyzer.NewEnvironment()
+	if value := os.Getenv("JOSS_SUPPRESS_COMPLEXITY"); value != "" {
+		for _, code := range strings.Split(value, ",") {
+			environment.SuppressedComplexityWarnings = append(environment.SuppressedComplexityWarnings, strings.TrimSpace(code))
+		}
+	}
 	for _, definition := range builtinDefinitions {
 		callable := semanticanalyzer.Callable{
 			Name: definition.name, ReturnType: definition.returnType, Variadic: true,
