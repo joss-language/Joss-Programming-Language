@@ -240,9 +240,8 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 		b.emitBytes(0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C)
 		b.emitBytes(0x5D, 0xC3)
 
-		// Database callbacks are a JIT-only host boundary. Standalone AOT has no
-		// Go SQL runtime, so capability validation rejects these calls before
-		// emission instead of leaving unresolved host-bridge relocations behind.
+		// Keep each JIT fallback separate. A program opening SQLite explicitly
+		// may retain the query/execute functions while pruning is_connected.
 		if b.isJITMode && !hasProgramFunction(b.prog, "__joss_db_is_connected") {
 			// __joss_db_is_connected() -> rax = 1 if connected, 0 if not
 			b.defineLabel("fn___joss_db_is_connected")
@@ -252,7 +251,9 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 			b.emitCallIAT(IATGetProcAddress + 1)
 			b.emitBytes(0x48, 0x83, 0xC4, 0x28) // add rsp, 40
 			b.emitBytes(0x5D, 0xC3)             // pop rbp; ret
+		}
 
+		if b.isJITMode && !hasProgramFunction(b.prog, "__joss_db_query") && b.hasRelocTarget("fn___joss_db_query") {
 			// __joss_db_query(rcx = sql, rdx = bindings) -> rax = arrPtr
 			b.defineLabel("fn___joss_db_query")
 			b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
@@ -263,7 +264,9 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 			b.emitCallIAT(IATGetProcAddress + 1)
 			b.emitBytes(0x48, 0x83, 0xC4, 0x28) // add rsp, 40
 			b.emitBytes(0x5D, 0xC3)             // pop rbp; ret
+		}
 
+		if b.isJITMode && !hasProgramFunction(b.prog, "__joss_db_execute") && b.hasRelocTarget("fn___joss_db_execute") {
 			// __joss_db_execute(rcx = sql, rdx = bindings) -> rax = count
 			b.defineLabel("fn___joss_db_execute")
 			b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp

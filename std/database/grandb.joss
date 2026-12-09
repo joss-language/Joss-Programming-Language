@@ -232,7 +232,7 @@ public class GranDB {
             __joss_db_execute("COMMIT", [])
             return $res
         }  catch ($e) {
-            __joss_db_execute("ROLLBACK", [])
+            __joss_db_execute("ROLLBACK", [], false)
             throw $e
         }
     }

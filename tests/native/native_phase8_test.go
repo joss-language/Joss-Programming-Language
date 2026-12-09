@@ -1,14 +1,76 @@
 package native_test
 
 import (
+	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 )
+
+func TestNativeSQLiteCancellationFinalizesStatement(t *testing.T) {
+	const source = `
+guard (JossDbState::openSQLite(":memory:")) : { throw "could not open SQLite" }
+__joss_db_execute("CREATE TABLE items (amount INTEGER)", [])
+string $long = "WITH RECURSIVE numbers(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM numbers WHERE n<1000000000)"
+var $started = make_chan()
+var $worker = async {
+    return GranDB::transaction(func (mixed $db): mixed {
+        __joss_db_execute("INSERT INTO items VALUES (99)", [])
+        send($started, true)
+        return __joss_db_query($long . " SELECT sum(n) FROM numbers", [])
+    })
+}
+recv($started)
+usleep(250000)
+cancel($worker)
+try {
+    await($worker)
+    print(false)
+} catch ($error) {
+    print(strval($error) === "ExecutionCancelled: task cancelled")
+}
+var $after = __joss_db_query("SELECT count(*) AS total FROM items", [])
+print($after[0]["total"] === 0)
+__joss_db_execute("INSERT INTO items VALUES (7)", [])
+var $next = async { return __joss_db_query("SELECT amount FROM items", []) }
+var $result = await($next)
+print($result[0]["amount"] === 7)
+`
+	work := t.TempDir()
+	path := filepath.Join(work, "cancel_sqlite.joss")
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	binary, output, err := wbBuildWithCLI(t, work, path, "cancel_sqlite", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, output)
+	}
+	modes := []struct {
+		name string
+		args []string
+	}{
+		{"JIT", []string{wbBuildJossCLI(t), "run", path}},
+		{"AOT", []string{binary}},
+	}
+	for _, mode := range modes {
+		t.Run(mode.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, mode.args[0], mode.args[1:]...)
+			cmd.Dir = work
+			out, err := cmd.CombinedOutput()
+			if got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")); err != nil || got != "true\ntrue\ntrue" {
+				t.Fatalf("%s: expected cancellation, rollback and connection reuse, got %q (%v)", mode.name, got, err)
+			}
+		})
+	}
+}
 
 func TestNativePhase8_PureJossStdlibDateJSONStreamsAndSQLiteZeroLLVM(t *testing.T) {
 	tmpDir := t.TempDir()

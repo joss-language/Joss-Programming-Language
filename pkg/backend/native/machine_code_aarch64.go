@@ -4086,6 +4086,7 @@ func (b *ARM64Builder) emitAtomicCountChange(offset uint32, retryLabel string, i
 func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.emitNativeFileStreams()
 	b.emitNativeProcess()
+	b.emitSQLiteProgressCallback()
 	if programUsesAny(b.prog, "joss_raw_map", "joss_raw_unmap", "joss_raw_zero", "joss_raw_copy") {
 		b.emitRawMemoryPrimitives()
 	}

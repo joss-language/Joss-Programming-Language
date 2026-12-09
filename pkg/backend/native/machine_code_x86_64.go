@@ -5702,6 +5702,7 @@ func (b *MachineCodeBuilder) registerDynamicImport(dll, symbol string) string {
 func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	b.emitNativeFileStreams()
 	b.emitNativeProcess()
+	b.emitSQLiteProgressCallback()
 	if b.programUsesAny("joss_raw_map", "joss_raw_unmap", "joss_raw_zero", "joss_raw_copy") {
 		b.emitRawMemoryPrimitives()
 	}

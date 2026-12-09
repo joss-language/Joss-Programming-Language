@@ -21,6 +21,12 @@ private func sqlite3_get_autocommit(int $db): int
 private func sqlite3_db_mutex(int $db): int
 private func sqlite3_mutex_enter(int $mutex): void
 private func sqlite3_mutex_leave(int $mutex): void
+private func sqlite3_progress_handler(int $db, int $instructions, int $callback, int $data): void
+}
+
+extern "C" library "" {
+private func joss_sqlite_cancel_context(): int
+private func joss_sqlite_progress_callback(): int
 }
 
 private func __joss_sqlite_open(string $path): int {
@@ -147,6 +153,37 @@ private func __joss_sqlite_fail(int $dbHandle) : void {
     throw "SQLite: " . __joss_cstr_to_string($message)
 }
 
+private func __joss_sqlite_step(int $db, int $stmt, bool $interruptible = true) : int {
+    int $context = 0
+    $interruptible ? {
+        unsafe {
+            $context = joss_sqlite_cancel_context()
+        }
+    }
+    int $status = 1
+    int $mutex = 0
+    ($context != 0) ? {
+        unsafe {
+            $mutex = sqlite3_db_mutex($db)
+        }
+    }
+    // The progress handler belongs to the connection. Publish it only while
+    // this task owns its recursive SQLite mutex, and remove it before release.
+    unsafe {
+        ($mutex != 0) ? {
+            sqlite3_mutex_enter($mutex)
+            // Sample every 1000 VM instructions to keep callback overhead low.
+            sqlite3_progress_handler($db, 1000, joss_sqlite_progress_callback(), $context)
+        }
+        $status = sqlite3_step($stmt)
+        ($mutex != 0) ? {
+            sqlite3_progress_handler($db, 0, 0, 0)
+            sqlite3_mutex_leave($mutex)
+        }
+    }
+    return $status
+}
+
 private func __joss_sqlite_query_handle(int $dbHandle, string $sql, array $bindings = [], bool $checked = false) : array {
     guard ($dbHandle != 0) : {
         return []
@@ -175,9 +212,7 @@ private func __joss_sqlite_query_handle(int $dbHandle, string $sql, array $bindi
     array $rows = []
     int $step = 0
     while (true) {
-        unsafe {
-            $step = sqlite3_step($stmt)
-        }
+        $step = __joss_sqlite_step($dbHandle, $stmt)
         ($step != 100) ? {
             break
         }
@@ -220,6 +255,9 @@ private func __joss_sqlite_query_handle(int $dbHandle, string $sql, array $bindi
 unsafe {
     sqlite3_finalize($stmt)
 }
+($step == 9) ? {
+    check_cancellation()
+}
 ($checked && $step != 101) ? {
     __joss_sqlite_fail($dbHandle)
 }
@@ -236,7 +274,7 @@ public func __joss_db_query(string $sql, array $bindings = []) : array {
     return __joss_sqlite_query_handle(JossDbState::$dbHandle, $sql, $bindings)
 }
 
-private func __joss_sqlite_execute_handle(int $dbHandle, string $sql, array $bindings = [], bool $checked = false) : int {
+private func __joss_sqlite_execute_handle(int $dbHandle, string $sql, array $bindings = [], bool $checked = false, bool $interruptible = true) : int {
     guard ($dbHandle != 0) : {
         return 0
     }
@@ -261,10 +299,12 @@ private func __joss_sqlite_execute_handle(int $dbHandle, string $sql, array $bin
         return 0
     }
     __joss_db_bind_params($stmt, $bindings)
-    int $step = 0
+    int $step = __joss_sqlite_step($dbHandle, $stmt, $interruptible)
     unsafe {
-        $step = sqlite3_step($stmt)
         sqlite3_finalize($stmt)
+    }
+    ($interruptible && $step == 9) ? {
+        check_cancellation()
     }
     ($step != 101 && $step != 100) ? {
         $checked ? {
@@ -309,37 +349,37 @@ private func __joss_sqlite_schema_unlock(int $mutex) : void {
     }
 }
 
-public func __joss_sqlite_schema_query(int $db, string $sql, array $bindings = []): array {
+public func __joss_sqlite_schema_query(int $db, string $sql, array $bindings = []) : array {
     return __joss_sqlite_query_handle($db, $sql, $bindings, true)
 }
 
-public func __joss_sqlite_schema_exec(int $db, string $sql, array $bindings = []): void {
+public func __joss_sqlite_schema_exec(int $db, string $sql, array $bindings = []) : void {
     __joss_sqlite_execute_handle($db, $sql, $bindings, true)
 }
 
-public func __joss_sqlite_schema_cleanup(int $db, int $foreign, int $legacy, bool $rollback): void {
+public func __joss_sqlite_schema_cleanup(int $db, int $foreign, int $legacy, bool $rollback) : void {
     $rollback ? {
-        __joss_sqlite_execute_handle($db, "ROLLBACK", [])
+        __joss_sqlite_execute_handle($db, "ROLLBACK", [], false, false)
     }
     ($legacy >= 0) ? {
-        __joss_sqlite_execute_handle($db, ($legacy == 0) ? "PRAGMA legacy_alter_table=OFF" : "PRAGMA legacy_alter_table=ON", [])
+        __joss_sqlite_execute_handle($db, ($legacy == 0) ? "PRAGMA legacy_alter_table=OFF" : "PRAGMA legacy_alter_table=ON", [], false, false)
     }
     ($foreign >= 0) ? {
-        __joss_sqlite_execute_handle($db, ($foreign == 0) ? "PRAGMA foreign_keys=OFF" : "PRAGMA foreign_keys=ON", [])
+        __joss_sqlite_execute_handle($db, ($foreign == 0) ? "PRAGMA foreign_keys=OFF" : "PRAGMA foreign_keys=ON", [], false, false)
     }
     unsafe {
         sqlite3_mutex_leave(sqlite3_db_mutex($db))
     }
 }
 
-public func __joss_db_execute(string $sql, array $bindings = []) : int {
+public func __joss_db_execute(string $sql, array $bindings = [], bool $interruptible = true) : int {
     guard (__joss_db_ensure_connected()) : {
         return 0
     }
     (JossDbState::$driver == "mysql") ? {
         return __joss_mysql_execute($sql, $bindings)
     }
-    return __joss_sqlite_execute_handle(JossDbState::$dbHandle, $sql, $bindings)
+    return __joss_sqlite_execute_handle(JossDbState::$dbHandle, $sql, $bindings, false, $interruptible)
 }
 
 public func __joss_host_SQLite_open(mixed $self, string $path) : bool {

@@ -397,3 +397,4 @@ func (a *Analyzer) checkRawMemoryReference(expression parser.Expression) {
 		"Las operaciones de memoria cruda están reservadas para la biblioteca estándar.",
 		"Usa referencias seguras o un ámbito JossArena::withScope(...).")
 }
+			"joss_sqlite_cancel_context", "joss_sqlite_progress_callback",

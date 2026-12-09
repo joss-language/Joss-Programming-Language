@@ -145,6 +145,8 @@ Para solicitar la cancelación de una tarea, llama a `cancel($tarea)`. La tarea 
 
 En Windows, cancelar una tarea que espera en `System::Run` interrumpe la espera y libera el handle de la tarea. Si la cancelación gana, `await` propaga `ExecutionCancelled`. El proceso hijo sigue ejecutándose.
 
+Las consultas y sentencias SQLite ejecutadas por una tarea pueden interrumpirse mientras avanza la máquina virtual de SQLite. Joss retira el callback de esa tarea y finaliza la sentencia antes de propagar `ExecutionCancelled`. Las esperas dentro del sistema de archivos siguen dependiendo de SQLite y del sistema operativo.
+
 ---
 
 ## 5. Canales (`channel`): Comunicación segura entre tareas

@@ -145,6 +145,8 @@ Chame `cancel($tarea)` para solicitar o cancelamento de uma tarefa. A tarefa pod
 
 No Windows, cancelar uma tarefa que aguarda em `System::Run` interrompe a espera e libera o handle da tarefa. Se o cancelamento vencer, `await` propaga `ExecutionCancelled`. O processo filho continua em execução.
 
+Consultas e comandos SQLite executados em uma tarefa podem ser interrompidos enquanto a máquina virtual do SQLite avança. Joss remove o callback da tarefa e finaliza o comando antes de propagar `ExecutionCancelled`. As esperas dentro do sistema de arquivos continuam dependendo do SQLite e do sistema operacional.
+
 ---
 
 ## 5. Canais (`channel`): Comunicação segura entre tarefas
