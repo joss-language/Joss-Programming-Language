@@ -143,6 +143,8 @@ Se o sistema recusar a inicialização, `async` lança `NativeTaskStartError` an
 
 Chame `cancel($tarea)` para solicitar o cancelamento de uma tarefa. A tarefa pode chamar `check_cancellation()` para observar a solicitação. O cancelamento também desperta as tarefas bloqueadas em `send`, `recv` ou `select`. Também desperta tarefas que aguardam em `sleep` ou `usleep`. Cancelar uma tarefa bloqueada em `await` interrompe sua espera e permite que a tarefa aguardada continue. Uma operação de canal já concluída mantém seu resultado. Se o erro sair da tarefa, `await($tarea)` relança `ExecutionCancelled: task cancelled`.
 
+No Windows, cancelar uma tarefa que aguarda em `System::Run` interrompe a espera e libera o handle da tarefa. Se o cancelamento vencer, `await` propaga `ExecutionCancelled`. O processo filho continua em execução.
+
 ---
 
 ## 5. Canais (`channel`): Comunicação segura entre tarefas

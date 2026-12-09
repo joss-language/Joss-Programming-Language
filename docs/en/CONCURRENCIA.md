@@ -143,6 +143,8 @@ If the system rejects startup, `async` throws `NativeTaskStartError` before runn
 
 Call `cancel($tarea)` to request cancellation of a task. The task can call `check_cancellation()` to observe the request. Cancellation also wakes tasks blocked in `send`, `recv` or `select`. It also wakes tasks waiting in `sleep` or `usleep`. Cancelling a task blocked in `await` interrupts its wait and lets the target task continue. A channel operation that already completed keeps its result. If the error leaves the task, `await($tarea)` rethrows `ExecutionCancelled: task cancelled`.
 
+On Windows, cancelling a task waiting in `System::Run` interrupts the wait and releases the task's handle. If cancellation wins, `await` propagates `ExecutionCancelled`. The child process keeps running.
+
 ---
 
 ## 5. Channels (`channel`): Safe Communication Between Tasks

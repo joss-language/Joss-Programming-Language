@@ -128,6 +128,7 @@ public class JossOS {
     }
 
     public static func systemRaw(string $cmd): int {
+        check_cancellation()
         int $mode = 0
         unsafe {
             $mode = joss_process_mode()
@@ -144,10 +145,14 @@ public class JossOS {
             $status = joss_process_run($commandBuffer)
         }
         JossOS::freeRaw($commandBuffer)
+        ($status == - 2147483649) ? {
+            check_cancellation()
+            return - 1
+        }
         return $status
     }
 
-    public static func removeRaw(string $path): int {
+    public static func removeRaw(string $path) : int {
         int $res = - 1
         unsafe {
             $res = joss_file_remove($path)

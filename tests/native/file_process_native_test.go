@@ -1,6 +1,7 @@
 package native_test
 
 import (
+	"bufio"
 	"context"
 	"debug/elf"
 	"os"
@@ -11,6 +12,116 @@ import (
 	"testing"
 	"time"
 )
+
+func TestNativeProcessWaitCancellation(t *testing.T) {
+	if dir := os.Getenv("JOSS_TEST_PROCESS_WAIT_DIR"); dir != "" {
+		if err := os.WriteFile(filepath.Join(dir, "started"), nil, 0600); err != nil {
+			os.Exit(2)
+		}
+		deadline := time.Now().Add(20 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(filepath.Join(dir, "release")); err == nil {
+				if err := os.WriteFile(filepath.Join(dir, "finished"), nil, 0600); err != nil {
+					os.Exit(2)
+				}
+				os.Exit(0)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		os.Exit(3)
+	}
+	if runtime.GOOS != "windows" {
+		t.Skip("process wait cancellation uses Windows process and event handles")
+	}
+	const source = `
+var $future = async {
+    return System::Run("\"" . env("JOSS_TEST_PROCESS_WAIT_EXE") . "\" -test.run=TestNativeProcessWaitCancellation")
+}
+int $tries = 0
+while (!file_exists("started") && $tries < 5000) {
+    usleep(1000)
+    $tries = $tries + 1
+}
+guard (file_exists("started")) : { throw "child did not start" }
+cancel($future)
+cancel($future)
+try {
+    await($future)
+    print(false)
+} catch ($error) {
+    print(strval($error) === "ExecutionCancelled: task cancelled")
+}
+print(System::Run("exit 7") === 7)
+`
+	work := t.TempDir()
+	path := filepath.Join(work, "cancel_process.joss")
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	binary, output, err := wbBuildWithCLI(t, work, path, "cancel_process", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, output)
+	}
+	testExe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	modes := []struct {
+		name string
+		args []string
+	}{
+		{"JIT", []string{wbBuildJossCLI(t), "run", path}},
+		{"AOT", []string{binary}},
+	}
+	for _, mode := range modes {
+		t.Run(mode.name, func(t *testing.T) {
+			dir := t.TempDir()
+			release := filepath.Join(dir, "release")
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, mode.args[0], mode.args[1:]...)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "JOSS_TEST_PROCESS_WAIT_DIR="+dir, "JOSS_TEST_PROCESS_WAIT_EXE="+testExe)
+			out, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				_ = os.WriteFile(release, nil, 0600)
+				if cmd.ProcessState == nil {
+					cancel()
+					_ = cmd.Wait()
+				}
+			}()
+			scanner := bufio.NewScanner(out)
+			for range 2 {
+				if !scanner.Scan() || scanner.Text() != "true" {
+					t.Fatalf("expected cancellation while the child was still running and a successful second command, got %q", scanner.Text())
+				}
+			}
+			if err := os.WriteFile(release, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			finished := filepath.Join(dir, "finished")
+			for {
+				if _, err := os.Stat(finished); err == nil {
+					break
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal("child did not finish after its wait was cancelled")
+				case <-time.After(20 * time.Millisecond):
+				}
+			}
+			if err := cmd.Wait(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestNativeFileStreamsAndProcessWithoutLibc(t *testing.T) {
 	dir := t.TempDir()

@@ -1,5 +1,8 @@
 package native
 
+// The signed value -2147483649 cannot be a Windows process exit code.
+const processWaitCancelledBits = ^uint64(2147483648)
+
 // Process creation uses an absolute system-directory path to avoid resolving
 // cmd.exe through the project's current directory or PATH.
 func (b *MachineCodeBuilder) emitWindowsProcess() {
@@ -51,8 +54,15 @@ func (b *MachineCodeBuilder) emitWindowsProcess() {
 	b.emitKernel32Call("CloseHandle") // close thread handle
 	b.emitBytes(0x48, 0x8B, 0x8C, 0x24)
 	b.emitU32(184)
-	b.emitBytes(0xBA, 0xFF, 0xFF, 0xFF, 0xFF)
-	b.emitKernel32Call("WaitForSingleObject")
+	cancellable := usesWindowsIOCancellation(b.target, b.prog)
+	if cancellable {
+		b.emitCallLabel("__joss_win_wait_process")
+		b.emitBytes(0x83, 0xF8, 1)
+		b.emitJeLabel(".process_windows_cancelled")
+	} else {
+		b.emitBytes(0xBA, 0xFF, 0xFF, 0xFF, 0xFF)
+		b.emitKernel32Call("WaitForSingleObject")
+	}
 	b.emitBytes(0x85, 0xC0)
 	b.emitJneLabel(".process_windows_wait_failure")
 	b.emitBytes(0x48, 0x8B, 0x8C, 0x24)
@@ -73,12 +83,24 @@ func (b *MachineCodeBuilder) emitWindowsProcess() {
 	b.emitBytes(0x48, 0x63, 0x84, 0x24)
 	b.emitU32(208)
 	b.emitJmpLabel(".process_windows_done")
+	if cancellable {
+		b.defineLabel(".process_windows_cancelled")
+		b.emitBytes(0x48, 0x8B, 0x8C, 0x24)
+		b.emitU32(184)
+		b.emitKernel32Call("CloseHandle")
+		b.emitBytes(0x48, 0xB8)
+		b.emitU64(processWaitCancelledBits)
+		b.emitJmpLabel(".process_windows_done")
+	}
 	b.defineLabel(".process_windows_failure")
 	b.emitBytes(0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF)
 	b.defineLabel(".process_windows_done")
 	b.emitBytes(0x48, 0x81, 0xC4)
 	b.emitU32(488)
 	b.emitBytes(0xC3)
+	if cancellable {
+		b.emitWindowsCancellableProcessWait()
+	}
 }
 
 func (b *ARM64Builder) emitWindowsProcess() {
@@ -123,8 +145,15 @@ func (b *ARM64Builder) emitWindowsProcess() {
 	b.emitLdr(regX0, regSP, 128)
 	b.emitDynamicImportCall("KERNEL32.dll", "CloseHandle")
 	b.emitLdr(regX0, regSP, 120)
-	b.emitLoadImm64(regX1, uint64(^uint32(0)))
-	b.emitDynamicImportCall("KERNEL32.dll", "WaitForSingleObject")
+	cancellable := usesWindowsIOCancellation(b.target, b.prog)
+	if cancellable {
+		b.emitCall("__joss_win_wait_process")
+		b.emitCmpImm(regX0, 1)
+		b.emitBranchCond(condEQ, ".process_windows_cancelled")
+	} else {
+		b.emitLoadImm64(regX1, uint64(^uint32(0)))
+		b.emitDynamicImportCall("KERNEL32.dll", "WaitForSingleObject")
+	}
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condNE, ".process_windows_wait_failure")
 	b.emitLdr(regX0, regSP, 120)
@@ -141,8 +170,18 @@ func (b *ARM64Builder) emitWindowsProcess() {
 	b.emitLdr(regX0, regSP, 144)
 	b.emitInst(0x93407C00) // sxtw x0, w0
 	b.emitBranch(".process_windows_done")
+	if cancellable {
+		b.defineLabel(".process_windows_cancelled")
+		b.emitLdr(regX0, regSP, 120)
+		b.emitDynamicImportCall("KERNEL32.dll", "CloseHandle")
+		b.emitLoadImm64(regX0, processWaitCancelledBits)
+		b.emitBranch(".process_windows_done")
+	}
 	b.defineLabel(".process_windows_failure")
 	b.emitLoadImm64(regX0, ^uint64(0))
 	b.defineLabel(".process_windows_done")
 	b.emitEpilog(432)
+	if cancellable {
+		b.emitWindowsCancellableProcessWait()
+	}
 }

@@ -281,11 +281,10 @@ func (b *ARM64Builder) emitWindowsCancellableSocketRead() {
 	b.emitEpilog(32)
 }
 
-func (b *MachineCodeBuilder) emitWindowsCancellableSocketOps() {
-	const handles = 40 // [rsp+40]=netEvent, [rsp+48]=cancelEvent; [rsp+32] free for 5th arg
-	const optVal = 56
-	const optLen = 60
-
+func (b *MachineCodeBuilder) emitWindowsWaitMultiple() {
+	if _, emitted := b.labels["__joss_win_wait_multiple"]; emitted {
+		return
+	}
 	b.emitNativeWaitSafepoint("__joss_win_wait_multiple", "__joss_win_wait_multiple_platform")
 	b.emitBytes(0x48, 0x83, 0xEC, 40)
 	b.emitMovX64(2, 1) // rdx = handles
@@ -294,7 +293,14 @@ func (b *MachineCodeBuilder) emitWindowsCancellableSocketOps() {
 	b.emitBytes(0x41, 0xB9, 0xFF, 0xFF, 0xFF, 0xFF)
 	b.emitPlatformImportCall("kernel32.dll", "WaitForMultipleObjects")
 	b.emitBytes(0x48, 0x83, 0xC4, 40, 0xC3)
+}
 
+func (b *MachineCodeBuilder) emitWindowsCancellableSocketOps() {
+	const handles = 40 // [rsp+40]=netEvent, [rsp+48]=cancelEvent; [rsp+32] free for 5th arg
+	const optVal = 56
+	const optLen = 60
+
+	b.emitWindowsWaitMultiple()
 	b.defineLabel("__joss_win_clear_nonblocking") // rcx = sock
 	b.emitBytes(0x53, 0x48, 0x83, 0xEC, 48)
 	b.emitMovX64(3, 1)
@@ -740,6 +746,20 @@ func (b *MachineCodeBuilder) emitWindowsCancellableSocketOps() {
 	b.emitBytes(0x48, 0x83, 0xC4, 72, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5D, 0x5B, 0xC3)
 }
 
+func (b *ARM64Builder) emitWindowsWaitMultiple() {
+	if _, emitted := b.labels["__joss_win_wait_multiple"]; emitted {
+		return
+	}
+	b.emitNativeWaitSafepoint("__joss_win_wait_multiple", "__joss_win_wait_multiple_platform")
+	b.emitProlog(16)
+	b.emitMovReg(regX1, regX0)
+	b.emitLoadImm64(regX0, 2)
+	b.emitMovReg(regX2, regXZR)
+	b.emitLoadImm64(regX3, 0xFFFFFFFF)
+	b.emitDynamicImportCall("kernel32.dll", "WaitForMultipleObjects")
+	b.emitEpilog(16)
+}
+
 func (b *ARM64Builder) emitWindowsCancellableSocketOps() {
 	const handles = 80 // [sp+80]=netEvent, [sp+88]=cancelEvent
 	const optVal = 96
@@ -758,15 +778,7 @@ func (b *ARM64Builder) emitWindowsCancellableSocketOps() {
 		b.emitEpilog(112)
 	}
 
-	b.emitNativeWaitSafepoint("__joss_win_wait_multiple", "__joss_win_wait_multiple_platform")
-	b.emitProlog(16)
-	b.emitMovReg(regX1, regX0)
-	b.emitLoadImm64(regX0, 2)
-	b.emitMovReg(regX2, regXZR)
-	b.emitLoadImm64(regX3, 0xFFFFFFFF)
-	b.emitDynamicImportCall("kernel32.dll", "WaitForMultipleObjects")
-	b.emitEpilog(16)
-
+	b.emitWindowsWaitMultiple()
 	b.defineLabel("__joss_win_clear_nonblocking") // x0 = sock
 	b.emitProlog(32)
 	b.emitStr(regX19, regSP, 16)
