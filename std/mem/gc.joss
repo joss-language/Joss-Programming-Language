@@ -282,7 +282,31 @@ private func __joss_gc_scale(int $amount, int $weight, int $divisor) : int {
     return __joss_gc_quotient($amount * $weight, $divisor)
 }
 
-public func __joss_gc_next_threshold(int $liveBytes, int $before, int $oldGoal, int $pageBytes, int $sample) : int {
+// Baseline policy for the first collection or when timing is unavailable.
+public func __joss_gc_next_threshold(int $liveBytes, int $before, int $oldGoal, int $pageBytes) : int {
+    int $reclaimed = ($before > $liveBytes) ? $before - $liveBytes : 0
+    int $previousRoom = ($oldGoal > $before) ? $oldGoal - $before : $liveBytes
+    int $room = $liveBytes
+    ($reclaimed > $liveBytes && $previousRoom < $room) ? {
+        $room = $previousRoom
+    }
+    ($reclaimed < ($liveBytes - $reclaimed) && $previousRoom > $room) ? {
+        $room = $previousRoom
+    }
+    return __joss_gc_limit_goal($liveBytes, $room, $pageBytes)
+}
+
+private func __joss_gc_limit_goal(int $liveBytes, int $room, int $pageBytes) : int {
+    ($room < $pageBytes) ? {
+        $room = $pageBytes
+    }
+    ($liveBytes > 9223372036854775807 - $room) ? {
+        return 9223372036854775807
+    }
+    return $liveBytes + $room
+}
+
+public func __joss_gc_pace_native(int $liveBytes, int $before, int $oldGoal, int $pageBytes, int $sample) : int {
     int $reclaimed = ($before > $liveBytes) ? $before - $liveBytes : 0
     int $previousRoom = ($oldGoal > $liveBytes) ? $oldGoal - $liveBytes : 0
     int $room = ($liveBytes > $pageBytes) ? $liveBytes : $pageBytes
@@ -310,18 +334,17 @@ public func __joss_gc_next_threshold(int $liveBytes, int $before, int $oldGoal, 
         ($affordable > $room) ? {
             $room = ($affordable < $limit) ? $affordable : $limit
         }
+    } : {
+        $room = __joss_gc_next_threshold($liveBytes, $before, $oldGoal, $pageBytes) - $liveBytes
     }
     // A macOS pressure notification supplies a level instead of a byte count.
-    ($headroom == -2) ? {
+    ($headroom == - 2) ? {
         $headroom = $reclaimed
     }
     ($headroom >= 0 && $headroom < $room) ? {
-        $room = ($headroom > $pageBytes) ? $headroom : $pageBytes
+        $room = $headroom
     }
-    ($liveBytes > 9223372036854775807 - $room) ? {
-        return 9223372036854775807
-    }
-    return $liveBytes + $room
+    return __joss_gc_limit_goal($liveBytes, $room, $pageBytes)
 }
 
 // Canonical ownership decision for allocations outside an active arena.

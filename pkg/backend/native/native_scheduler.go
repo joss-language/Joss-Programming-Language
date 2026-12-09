@@ -1693,10 +1693,10 @@ func (b *ARM64Builder) emitARM64MonotonicClock(label string) {
 }
 
 func (b *ARM64Builder) emitARM64MonotonicClockAndTimers() {
-	if b.target.OS == "darwin" {
-		b.emitARM64MonotonicClock("__joss_monotonic_ns")
-	} else {
+	if _, clockEmitted := b.labels[gcClockLabel]; b.target.OS != "darwin" && clockEmitted {
 		b.labels["__joss_monotonic_ns"] = b.labels[gcClockLabel]
+	} else {
+		b.emitARM64MonotonicClock("__joss_monotonic_ns")
 	}
 	// __joss_timer_enqueue(x0 = ev, x1 = ns)
 	b.defineLabel("__joss_timer_enqueue")

@@ -70,7 +70,7 @@ public func __joss_host_Memory_gcStats(): map<string, int> {
     int $maxPause = joss_memory_gc_stat_raw(15)
     int $recentAlloc = joss_memory_gc_stat_raw(16)
     int $mutator = joss_memory_gc_stat_raw(17)
-    int $headroom = ($collections > 0) ? joss_memory_gc_stat_raw(18) : -1
+    int $headroom = ($collections > 0) ? joss_memory_gc_stat_raw(18) : - 1
     return {
     "objects_live": $objectsLive,
     "bytes_live": $bytesLive,

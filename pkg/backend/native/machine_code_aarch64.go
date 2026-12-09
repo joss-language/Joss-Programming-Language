@@ -4773,7 +4773,7 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 
 	// joss_memory_gc_collect_raw() -> x0 = freed count
 	parkedGC := b.usesAsync && indexedGC
-	pacingGC := hasProgramFunction(b.prog, "__joss_gc_next_threshold")
+	pacingGC := hasProgramFunction(b.prog, "__joss_gc_pace_native")
 	b.defineLabel("joss_memory_gc_collect_raw")
 	if parkedGC {
 		b.emitLoadDataAddr(regX1, dataOffGCWorkerFuture)
@@ -4826,9 +4826,11 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.emitStr(regX26, regSP, 72)
 	b.emitStr(regX27, regSP, 80)
 	b.emitStr(regX28, regSP, 88)
-	b.emitCall(gcClockLabel)
-	b.emitLoadDataAddr(regX1, dataOffGCStartedNS)
-	b.emitStr(regX0, regX1, 0)
+	if pacingGC {
+		b.emitCall(gcClockLabel)
+		b.emitLoadDataAddr(regX1, dataOffGCStartedNS)
+		b.emitStr(regX0, regX1, 0)
+	}
 	if indexedGC {
 		b.emitInst(0x910003F3) // mov x19, sp
 		b.emitStr(regX19, regSP, 96)
@@ -5004,8 +5006,8 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 		b.emitLdr(regX0, regX1, 0)
 		b.emitLoadDataAddr(regX1, dataOffGCSampledAlloc)
 		b.emitStr(regX0, regX1, 0)
+		b.emitGCPauseCounters()
 	}
-	b.emitGCPauseCounters()
 	b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
 	b.emitLdr(regX0, regX1, 0)
 	if pacingGC {
@@ -5015,7 +5017,7 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 		b.emitLoadDataAddr(regX3, dataOffPageBytes)
 		b.emitLdr(regX3, regX3, 0)
 		b.emitLoadDataAddr(regX4, dataOffGCStartedNS)
-		b.emitCall("fn___joss_gc_next_threshold")
+		b.emitCall("fn___joss_gc_pace_native")
 	}
 	b.emitLoadDataAddr(regX1, dataOffGCThreshold)
 	b.emitStr(regX0, regX1, 0)
@@ -5054,12 +5056,12 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 		b.emitLdr(regX0, regX1, 0)
 		b.emitRet(regX30)
 	}
-	if b.target.OS == "darwin" {
-		b.emitDarwinGCClock()
-	} else {
-		b.emitARM64MonotonicClock(gcClockLabel)
-	}
 	if pacingGC {
+		if b.target.OS == "darwin" {
+			b.emitDarwinGCClock()
+		} else {
+			b.emitARM64MonotonicClock(gcClockLabel)
+		}
 		b.emitGCSystemHeadroom()
 	}
 

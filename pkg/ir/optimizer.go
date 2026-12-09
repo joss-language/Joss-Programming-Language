@@ -1221,7 +1221,6 @@ func EliminateDeadFunctions(prog *Program) {
 	// These functions are invoked through callbacks registered by the LLVM
 	// prologue, so their edges are not represented by ordinary IR CallInsts.
 	for _, name := range []string{
-		"__joss_gc_next_threshold",
 		"__joss_gc_should_manage",
 		"__joss_gc_should_collect",
 		"__joss_gc_sweep",
@@ -1296,7 +1295,9 @@ func EliminateDeadFunctions(prog *Program) {
 					}
 				case *CallRuntimeInst:
 					enqueue(i.Func)
-					enqueue(nativeCollectorMarker(i.Func))
+					for _, hook := range nativeCollectorHooks(i.Func) {
+						enqueue(hook)
+					}
 					if len(i.Func) < 5 || i.Func[:5] != "joss_" {
 						enqueue("joss_" + i.Func)
 					}
@@ -1317,7 +1318,9 @@ func EliminateDeadFunctions(prog *Program) {
 					}
 				case *ExternCallInst:
 					if i.LibraryPath == "" {
-						enqueue(nativeCollectorMarker(i.Symbol))
+						for _, hook := range nativeCollectorHooks(i.Symbol) {
+							enqueue(hook)
+						}
 					}
 				case *CallHostServiceInst:
 					enqueue(i.ClassName + "_" + i.MethodName)
@@ -1370,13 +1373,13 @@ func EliminateDeadFunctions(prog *Program) {
 	}
 }
 
-// The backend calls the Joss marker from its collection and trim primitives.
-func nativeCollectorMarker(symbol string) string {
+// The backend calls these Joss functions from its collection and trim primitives.
+func nativeCollectorHooks(symbol string) []string {
 	switch symbol {
 	case "joss_memory_gc_collect_raw", "joss_memory_trim_raw":
-		return "__joss_gc_mark_native"
+		return []string{"__joss_gc_mark_native", "__joss_gc_pace_native"}
 	default:
-		return ""
+		return nil
 	}
 }
 

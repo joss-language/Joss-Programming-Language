@@ -6316,7 +6316,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	if b.usesExtendedStdlib || b.programUsesAny("joss_memory_gc_collect_raw", "joss_memory_gc_stat_raw", "joss_memory_trim_raw") {
 		const gcRootFrame = 0x78 // shadow space, two arguments, four root ranges, alignment
 		parkedGC := b.usesAsync && indexedGC
-		pacingGC := hasProgramFunction(b.prog, "__joss_gc_next_threshold")
+		pacingGC := hasProgramFunction(b.prog, "__joss_gc_pace_native")
 		b.defineLabel("joss_memory_gc_collect_raw")
 		if parkedGC {
 			b.emitMovRAXData(dataOffGCWorkerFuture) // only the entry thread coordinates
@@ -6351,8 +6351,10 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitMovDataRDX(dataOffGCCollecting)
 		b.emitBytes(0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57) // 8 pushes
 		b.emitBytes(0x48, 0x83, 0xEC, gcRootFrame)
-		b.emitCallLabel(gcClockLabel)
-		b.emitMovDataRAX(dataOffGCStartedNS)
+		if pacingGC {
+			b.emitCallLabel(gcClockLabel)
+			b.emitMovDataRAX(dataOffGCStartedNS)
+		}
 		if indexedGC {
 			b.emitMovRAXData(dataOffGCParkedHead)
 			b.emitBytes(0x48, 0x89, 0x44, 0x24, 0x20) // argument 5, parked head
@@ -6514,8 +6516,8 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 			b.emitMovDataRAX(dataOffGCSystemHeadroom)
 			b.emitMovRAXData(dataOffGCBytesAllocated)
 			b.emitMovDataRAX(dataOffGCSampledAlloc)
+			b.emitGCPauseCounters()
 		}
-		b.emitGCPauseCounters()
 		b.emitMovRAXData(dataOffGCBytesLive)
 		if pacingGC {
 			b.emitLeaRDXData(dataOffGCStartedNS)
@@ -6525,7 +6527,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 			b.emitBytes(0x4C, 0x89, 0xF2, 0x49, 0x89, 0xC0) // rdx = before, r8 = previous goal
 			b.emitMovRAXData(dataOffPageBytes)
 			b.emitBytes(0x49, 0x89, 0xC1) // mov r9, rax (allocator page size)
-			b.emitCallLabel("fn___joss_gc_next_threshold")
+			b.emitCallLabel("fn___joss_gc_pace_native")
 		}
 		b.emitBytes(0x48, 0x89, 0xC2)
 		b.emitMovDataRDX(dataOffGCThreshold)
@@ -6557,12 +6559,12 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 			b.emitMovRAXData(offset)
 			b.emitBytes(0xC3)
 		}
-		if b.target.OS == "darwin" {
-			b.emitDarwinGCClock()
-		} else {
-			b.emitX64MonotonicClock(gcClockLabel)
-		}
 		if pacingGC {
+			if b.target.OS == "darwin" {
+				b.emitDarwinGCClock()
+			} else {
+				b.emitX64MonotonicClock(gcClockLabel)
+			}
 			b.emitGCSystemHeadroom()
 		}
 	}

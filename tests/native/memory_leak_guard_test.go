@@ -79,7 +79,7 @@ public func simulate(int $pause, int $headroom, int $allocated = 26000) : int {
     __joss_mem_write_word($sample + 24, $headroom)
     __joss_mem_write_word($sample + 32, 1000)
     __joss_mem_write_word($sample + 40, 16000)
-    int $goal = __joss_gc_next_threshold(20000, 22000, 40000, 4096, $sample)
+    int $goal = __joss_gc_pace_native(20000, 22000, 40000, 4096, $sample)
     JossOS::freeRaw($sample)
     return $goal
 }
