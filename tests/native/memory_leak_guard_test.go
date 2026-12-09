@@ -1,6 +1,7 @@
 package native_test
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
@@ -17,6 +19,47 @@ import (
 	"github.com/jossecurity/joss/pkg/parser"
 	"github.com/jossecurity/joss/std"
 )
+
+func TestNative_MemoryDiagnosticsInStandaloneCLI(t *testing.T) {
+	cli := wbBuildJossCLI(t)
+	for _, test := range []struct {
+		name, source string
+	}{
+		{"RSS", `print(Memory::rss() > 0);`},
+		{"trim", `Memory::trim(); print(true);`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dir := t.TempDir()
+			file := filepath.Join(dir, "main.joss")
+			if err := os.WriteFile(file, []byte(test.source), 0600); err != nil {
+				t.Fatal(err)
+			}
+			artifact := filepath.Join(dir, "memory")
+			if runtime.GOOS == "windows" {
+				artifact += ".exe"
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			run := func(executable string, args ...string) string {
+				t.Helper()
+				cmd := exec.CommandContext(ctx, executable, args...)
+				cmd.Dir = dir
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("%v: %v\n%s", cmd.Args, err, out)
+				}
+				return strings.TrimSpace(string(out))
+			}
+			if got := run(cli, "run", file); got != "true" {
+				t.Fatalf("JIT output = %q, want true", got)
+			}
+			run(cli, "build", file, "--native", "-o", artifact)
+			if got := run(artifact); got != "true" {
+				t.Fatalf("AOT output = %q, want true", got)
+			}
+		})
+	}
+}
 
 func TestNative_MemoryWorkerCapacity(t *testing.T) {
 	const source = `print(Memory::gcStats()["worker_capacity"])`

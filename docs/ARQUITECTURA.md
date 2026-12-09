@@ -216,6 +216,8 @@ Todo Mach-O emitido incluye firma ad-hoc integrada (`LC_CODE_SIGNATURE`, SuperBl
 Del mismo modo, JPBC sólo define ejecución de plugins. Al documentar
 “compilación” indique cuál de las representaciones se está usando.
 
+En JIT y AOT, un programa de consola puede consultar la memoria residente con `Memory::rss()` y solicitar una recolección con `Memory::trim()`.
+
 ### Memoización automática de recursión
 
 El IR compartido de JIT y AOT puede memoizar funciones globales que reciben uno o dos `int`, devuelven `int`, operan sobre valores locales y pueden hacer dos llamadas recursivas por una misma ruta. La comprobación excluye el acceso a valores globales, la E/S y las llamadas ajenas a la propia función. Cada invocación, incluidas las que se ejecutan en paralelo, tiene su propia tabla y registra los resultados después de calcularlos.

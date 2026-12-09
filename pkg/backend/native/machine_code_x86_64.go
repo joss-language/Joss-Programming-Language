@@ -5868,7 +5868,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	b.emitBytes(0x41, 0x5C, 0xC3) // pop r12; ret
 
 	// joss_memory_arena_used_raw() -> rax = used bytes in active (or request) arena
-	if b.usesAsync || b.usesExtendedStdlib || b.programUsesAny("joss_memory_arena_used_raw", "joss_req_arena_begin", "req_arena_begin", "joss_req_arena_reset", "req_arena_reset", "joss_req_arena_release", "req_arena_release", "joss_req_arena_pause", "joss_req_arena_resume", "joss_owned_scope_begin", "joss_owned_scope_end", "joss_owned_scope_destroy") {
+	if b.usesAsync || b.usesExtendedStdlib || b.programUsesAny("joss_memory_rss_raw", "joss_memory_arena_used_raw", "joss_req_arena_begin", "req_arena_begin", "joss_req_arena_reset", "req_arena_reset", "joss_req_arena_release", "req_arena_release", "joss_req_arena_pause", "joss_req_arena_resume", "joss_owned_scope_begin", "joss_owned_scope_end", "joss_owned_scope_destroy") {
 		b.defineLabel("joss_memory_arena_used_raw")
 		b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
 		b.emitCallLabel("__joss_arena_sync_out")
@@ -6319,7 +6319,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	}
 
 	// joss_memory_gc_collect_raw() -> rax = freed object count
-	if b.usesExtendedStdlib || b.programUsesAny("joss_memory_gc_collect_raw", "joss_memory_gc_stat_raw") {
+	if b.usesExtendedStdlib || b.programUsesAny("joss_memory_gc_collect_raw", "joss_memory_gc_stat_raw", "joss_memory_trim_raw") {
 		const gcRootFrame = 0x78 // shadow space, two arguments, four root ranges, alignment
 		parkedGC := b.usesAsync && indexedGC
 		b.defineLabel("joss_memory_gc_collect_raw")
@@ -6554,7 +6554,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	}
 
 	// joss_memory_rss_raw() -> rax = real process RSS in bytes
-	if b.usesExtendedStdlib {
+	if b.usesExtendedStdlib || b.programUsesAny("joss_memory_rss_raw") {
 		b.defineLabel("joss_memory_rss_raw")
 		if b.target.OS == "windows" {
 			b.emitBytes(0x48, 0x83, 0xEC, 0x68) // sub rsp, 104
@@ -6667,7 +6667,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	}
 
 	// joss_memory_trim_raw() -> 1 (runs GC sweep)
-	if b.usesExtendedStdlib {
+	if b.usesExtendedStdlib || b.programUsesAny("joss_memory_trim_raw") {
 		b.defineLabel("joss_memory_trim_raw")
 		b.emitBytes(0x48, 0x83, 0xEC, 0x28)
 		b.emitCallLabel("joss_memory_gc_collect_raw")

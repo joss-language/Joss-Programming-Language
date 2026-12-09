@@ -214,6 +214,8 @@ Every emitted Mach-O includes integrated ad-hoc signing (`LC_CODE_SIGNATURE`, Su
 Likewise, JPBC only defines plugin execution. When documenting
 “compilation”, state which of the representations is being used.
 
+In JIT and AOT, a console program can query resident memory with `Memory::rss()` and request a collection with `Memory::trim()`.
+
 ### Automatic memoization of recursion
 
 The IR shared by JIT and AOT can memoize global functions that accept one or two `int` parameters, return `int`, operate on local values and can make two recursive calls along one execution path. The check excludes access to global values, I/O and calls to other functions. Each invocation, including those running concurrently, has its own table and records results after computing them.
