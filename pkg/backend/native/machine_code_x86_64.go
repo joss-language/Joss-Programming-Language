@@ -3962,7 +3962,7 @@ func (b *MachineCodeBuilder) emitNativeTime() {
 
 	// fn_sleep(seconds) -> 0
 	if b.hasRelocTarget("fn_sleep") {
-		b.emitNativeWaitSafepoint("fn_sleep", "__joss_sleep_platform")
+		b.emitTaskTimerEntry("fn_sleep", "__joss_sleep_platform", nanosPerSecond)
 		if b.target.OS == "windows" {
 			b.emitBytes(0x48, 0x83, 0xEC, 0x28)                   // sub rsp, 40
 			b.emitBytes(0x48, 0x69, 0xC9, 0xE8, 0x03, 0x00, 0x00) // imul rcx, rcx, 1000
@@ -3999,7 +3999,7 @@ func (b *MachineCodeBuilder) emitNativeTime() {
 
 	// fn_usleep(micros) -> 0
 	if b.hasRelocTarget("fn_usleep") {
-		b.emitNativeWaitSafepoint("fn_usleep", "__joss_usleep_platform")
+		b.emitTaskTimerEntry("fn_usleep", "__joss_usleep_platform", nanosPerMicro)
 		if b.target.OS == "windows" {
 			b.emitBytes(0x48, 0x83, 0xEC, 0x28)       // sub rsp, 40
 			b.emitBytes(0x48, 0x89, 0xC8)             // mov rax, rcx
@@ -4041,6 +4041,10 @@ func (b *MachineCodeBuilder) emitNativeTime() {
 			b.defineLabel(".usleep_posix_done")
 			b.emitBytes(0x31, 0xC0, 0xC3)
 		}
+	}
+
+	if usesCancellableTimers(b.prog) {
+		b.emitTaskTimer()
 	}
 
 	// fn_ceil / fn_floor / fn_round (rcx/rdi = f64 bits -> rax = f64 bits)

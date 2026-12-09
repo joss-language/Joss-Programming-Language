@@ -2651,7 +2651,7 @@ func (b *ARM64Builder) emitNativeTime() {
 	b.emitRet(regX30)
 
 	if b.hasRelocTarget("fn_sleep") {
-		b.emitNativeWaitSafepoint("fn_sleep", "__joss_sleep_platform")
+		b.emitTaskTimerEntry("fn_sleep", "__joss_sleep_platform", nanosPerSecond)
 		b.emitCmp(regX0, regXZR)
 		b.emitBranchCond(condLE, ".arm64_sleep_done")
 		b.emitProlog(32)
@@ -2679,7 +2679,7 @@ func (b *ARM64Builder) emitNativeTime() {
 	}
 
 	if b.hasRelocTarget("fn_usleep") {
-		b.emitNativeWaitSafepoint("fn_usleep", "__joss_usleep_platform")
+		b.emitTaskTimerEntry("fn_usleep", "__joss_usleep_platform", nanosPerMicro)
 		b.emitCmp(regX0, regXZR)
 		b.emitBranchCond(condLE, ".arm64_usleep_done")
 		b.emitProlog(32)
@@ -2710,6 +2710,10 @@ func (b *ARM64Builder) emitNativeTime() {
 		b.defineLabel(".arm64_usleep_done")
 		b.emitLoadImm64(regX0, 0)
 		b.emitRet(regX30)
+	}
+
+	if usesCancellableTimers(b.prog) {
+		b.emitTaskTimer()
 	}
 
 	if b.usesExtendedStdlib || b.hasRelocTarget("fn_abs", "fn_min", "fn_max") {

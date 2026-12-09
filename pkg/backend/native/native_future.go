@@ -23,6 +23,10 @@ func usesCancellableAwait(prog *ir.Program) bool {
 	return programUsesAny(prog, "cancel") && programUsesAny(prog, "await")
 }
 
+func usesCancellableTimers(prog *ir.Program) bool {
+	return programUsesAny(prog, "async") && programUsesAny(prog, "cancel") && programUsesAny(prog, "sleep", "usleep")
+}
+
 // Compare the argument with managed allocation addresses before dereferencing
 // it. A numeric value passed through mixed must never become a write address.
 // A lookup holds the allocator lock and runs without parking the current task.
@@ -43,7 +47,7 @@ func (b *MachineCodeBuilder) emitFutureCancellation() {
 	b.emitBytes(0x83, 0x79, futureCancelOffset, 0)
 	b.emitJneLabel(".future_cancel_release")
 	b.emitBytes(0xC7, 0x41, futureCancelOffset, 1, 0, 0, 0) // release-store
-	if b.programUsesAny("joss_channel_event_register") || usesCancellableAwait(b.prog) {
+	if b.programUsesAny("joss_channel_event_register") || usesCancellableAwait(b.prog) || usesCancellableTimers(b.prog) {
 		b.emitBytes(0x48, 0x8B, 0x49, futureWaitEvent) // rcx = registered event
 		b.emitBytes(0x48, 0x85, 0xC9)
 		b.emitJeLabel(".future_cancel_release")
@@ -103,7 +107,7 @@ func (b *ARM64Builder) emitFutureCancellation() {
 	b.emitCmp(regX3, regXZR)
 	b.emitBranchCond(condNE, ".arm_future_cancel_release")
 	b.emitInst(0x889FFC02) // stlr w2,[x0]
-	if programUsesAny(b.prog, "joss_channel_event_register") || usesCancellableAwait(b.prog) {
+	if programUsesAny(b.prog, "joss_channel_event_register") || usesCancellableAwait(b.prog) || usesCancellableTimers(b.prog) {
 		b.emitLdr(regX0, regX0, futureWaitEvent-futureCancelOffset)
 		b.emitCmp(regX0, regXZR)
 		b.emitBranchCond(condEQ, ".arm_future_cancel_release")

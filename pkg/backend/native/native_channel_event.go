@@ -88,7 +88,7 @@ func (b *ARM64Builder) emitChannelOwnership() {
 // the waiter enters the kernel. Only the waiter releases the event.
 func (b *MachineCodeBuilder) emitChannelEvents(prog *ir.Program) {
 	channels := programUsesAny(prog, "joss_channel_share_request")
-	if !channels && !usesCancellableAwait(prog) {
+	if !channels && !usesCancellableAwait(prog) && !usesCancellableTimers(prog) {
 		return
 	}
 	if channels {
@@ -176,7 +176,7 @@ func (b *MachineCodeBuilder) emitChannelEventImport(windows, darwin string) {
 
 func (b *ARM64Builder) emitChannelEvents(prog *ir.Program) {
 	channels := programUsesAny(prog, "joss_channel_share_request")
-	if !channels && !usesCancellableAwait(prog) {
+	if !channels && !usesCancellableAwait(prog) && !usesCancellableTimers(prog) {
 		return
 	}
 	if channels {
