@@ -27,13 +27,7 @@ public func __joss_host_FileStream_read(map $stream, int $bytes): string {
     guard ($buf != 0) : {
         return ""
     }
-    int $n = 0
-    try {
-        $n = JossOS::freadRaw($buf, 1, $bytes, $fp)
-    }  catch ($failure) {
-        JossOS::freeRaw($buf)
-        throw $failure
-    }
+    int $n = __joss_read_or_release($buf, $bytes, $fp)
     string $out = ""
     int $i = 0
     while ($i < $n) {
@@ -46,6 +40,15 @@ public func __joss_host_FileStream_read(map $stream, int $bytes): string {
     }
     JossOS::freeRaw($buf)
     return $out
+}
+
+private func __joss_read_or_release(int $buffer, int $bytes, int $stream): int {
+    try {
+        return JossOS::freadRaw($buffer, 1, $bytes, $stream)
+    }  catch ($failure) {
+        JossOS::freeRaw($buffer)
+        throw $failure
+    }
 }
 
 public func __joss_host_FileStream_write(map $stream, string $data): int {
@@ -135,24 +138,19 @@ public func __joss_host_StreamReader_readLine(map $stream): string {
     guard ($buf != 0) : {
         return ""
     }
-    try {
-        while (true) {
-            __joss_mem_write_word($buf, 0)
-            int $n = JossOS::freadRaw($buf, 1, 1, $fp)
-            ($n <= 0) ? {
-                break
-            }
-            int $ch = __joss_bit_and(__joss_mem_read_word($buf), 255)
-            ($ch == 10) ? {
-                break
-            }
-            ($ch != 13) ? {
-                $line = $line . chr($ch)
-            }
+    while (true) {
+        __joss_mem_write_word($buf, 0)
+        int $n = __joss_read_or_release($buf, 1, $fp)
+        ($n <= 0) ? {
+            break
         }
-    }  catch ($failure) {
-        JossOS::freeRaw($buf)
-        throw $failure
+        int $ch = __joss_bit_and(__joss_mem_read_word($buf), 255)
+        ($ch == 10) ? {
+            break
+        }
+        ($ch != 13) ? {
+            $line = $line . chr($ch)
+        }
     }
     JossOS::freeRaw($buf)
     return $line
