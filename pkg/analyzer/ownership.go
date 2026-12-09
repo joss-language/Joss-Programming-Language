@@ -371,6 +371,7 @@ func (a *Analyzer) checkRawMemoryReference(expression parser.Expression) {
 			"joss_channel_event_new", "joss_channel_event_wait", "joss_channel_event_signal",
 			"joss_channel_event_destroy", "joss_channel_share_request", "joss_channel_is_valid", "joss_channel_lock_new",
 			"__joss_channel_operation", "__joss_channel_select",
+			"joss_sqlite_cancel_context", "joss_sqlite_progress_callback",
 			"__joss_sched_queue_push", "__joss_sched_queue_pop":
 		default:
 			return
@@ -397,4 +398,3 @@ func (a *Analyzer) checkRawMemoryReference(expression parser.Expression) {
 		"Las operaciones de memoria cruda están reservadas para la biblioteca estándar.",
 		"Usa referencias seguras o un ámbito JossArena::withScope(...).")
 }
-			"joss_sqlite_cancel_context", "joss_sqlite_progress_callback",
