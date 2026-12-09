@@ -724,7 +724,7 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	if b.prog != nil && b.prog.Functions["__joss_csrf_field"] != nil {
 		b.emitJmpLabel("fn___joss_csrf_field")
 	} else {
-		b.emitLeaRAXString(`<input type="hidden" name="_token" value="joss_csrf_token">`)
+		b.emitLeaRAXString(`<input type="hidden" name="_token" value="">`)
 	}
 	b.emitBytes(0xC3)
 

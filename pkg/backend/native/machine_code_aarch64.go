@@ -6104,7 +6104,11 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.emitEpilog(48)
 
 	b.defineLabel("fn_csrf_field")
-	b.emitLoadStringAddr(regX0, "<input type=\"hidden\" name=\"_token\" value=\"joss-native-csrf\">")
+	if hasProgramFunction(b.prog, "__joss_csrf_field") {
+		b.emitBranch("fn___joss_csrf_field")
+	} else {
+		b.emitLoadStringAddr(regX0, `<input type="hidden" name="_token" value="">`)
+	}
 	b.emitRet(regX30)
 
 	b.defineLabel("fn_isset")
