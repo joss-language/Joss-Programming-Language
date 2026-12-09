@@ -287,6 +287,11 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitCall("__joss_os_exit")
 	if b.isJITMode {
 		b.defineLabel(".arm_jit_entry_return")
+		if b.usesAsync {
+			b.emitStr(regX0, regSP, 96)
+			b.emitCall("__joss_sched_shutdown")
+			b.emitLdr(regX0, regSP, 96)
+		}
 		for idx, reg := range []uint32{regX19, regX20, regX21, regX22, regX23, regX24, regX25, regX26, regX27, regX28} {
 			b.emitLdr(reg, regSP, uint32(16+idx*8))
 		}
@@ -1853,76 +1858,11 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 			taskBytes = futureBytes
 			b.emitFutureAwait(programUsesAny(b.prog, "cancel"))
 		}
-		if usesLinuxIOCancellation(b.target, b.prog) {
+		if usesSocketIOCancellation(b.target, b.prog) {
 			taskBytes = futureIOBytes
 		}
 		b.emitFutureInvoke()
-		workerLocals := int32(32)
-		workerRegisters := []uint32{regX19}
-		if b.isJITMode {
-			workerLocals = 112 // fp/lr, x19..x28, task box, alignment
-			workerRegisters = []uint32{regX19, regX20, regX21, regX22, regX23, regX24, regX25, regX26, regX27, regX28}
-		}
-		// __joss_thread_trampoline(x0 = taskBox) -> 0. Both pthread and
-		// CreateThread use x0 for their single start argument on AArch64.
-		b.defineLabel("__joss_thread_trampoline")
-		b.emitProlog(workerLocals + nativeThreadContextBytes)
-		for index, reg := range workerRegisters {
-			b.emitStr(reg, regSP, uint32(16+index*8))
-		}
-		b.emitCall("joss_unbox_value")
-		b.emitMovReg(regX19, regX0)
-		b.emitCmp(regX19, regXZR)
-		b.emitBranchCond(condEQ, ".arm_thread_done")
-		b.emitAddImm(regX0, regSP, uint32(workerLocals))
-		for _, offset := range nativeThreadZeroOffsets {
-			b.emitStr(regXZR, regX0, offset)
-		}
-		b.emitStr(regX0, regX0, dataOffStackBottom)
-		b.emitStr(regX19, regX0, dataOffGCWorkerFuture)
-		b.emitCall("__joss_thread_context_install")
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condEQ, ".arm_thread_context_failed")
-		if b.isJITMode {
-			b.emitStr(regX19, regSP, 96)
-			b.emitJITAbortBoundary(".arm_jit_worker_abort")
-		}
-		b.emitMovReg(regX0, regX19)
-		b.emitCall("__joss_future_invoke")
-		b.defineLabel(".arm_thread_cleanup")
-		b.emitLoadDataAddr(regX1, dataOffRequestState)
-		b.emitLoadImm64(regX0, nativeRequestShared)
-		b.emitStr(regX0, regX1, 0)
-		b.emitCall("joss_req_arena_release")
-		b.emitLoadImm64(regX0, 0)
-		b.emitCall("__joss_thread_context_install")
-		b.emitBranch(".arm_thread_done")
-		b.defineLabel(".arm_thread_context_failed")
-		b.emitLoadStringAddr(regX0, nativeThreadContextError)
-		b.emitStr(regX0, regX19, 8)
-		b.emitLoadImm64(regX0, futureThrown)
-		b.emitStr(regX0, regX19, futureFailureOffset)
-		b.emitBranch(".arm_thread_done")
-		if b.isJITMode {
-			b.defineLabel(".arm_jit_worker_abort")
-			b.emitLdr(regX19, regSP, 96)
-			b.emitStr(regX0, regX19, futureFailureOffset)
-			b.emitBranch(".arm_thread_cleanup")
-		}
-		b.defineLabel(".arm_thread_done")
-		if publishCompletion {
-			b.emitCmp(regX19, regXZR)
-			b.emitBranchCond(condEQ, ".arm_thread_no_future")
-			b.emitMovReg(regX0, regX19)
-			b.emitCall("__joss_future_complete")
-			b.defineLabel(".arm_thread_no_future")
-		}
-		b.emitGCWorkerCountChange(".arm_thread_gc_release", false)
-		b.emitLoadImm64(regX0, 0)
-		for index, reg := range workerRegisters {
-			b.emitLdr(reg, regSP, uint32(16+index*8))
-		}
-		b.emitEpilog(workerLocals + nativeThreadContextBytes)
+		b.emitSchedulerPrimitives()
 
 		b.defineLabel("fn_async")
 		b.emitLoadDataAddr(regX1, dataOffGCThreadsStarted)
@@ -1952,27 +1892,10 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitLdr(regX2, regX1, 0)
 		b.emitCmp(regX2, regXZR)
 		b.emitBranchCond(condEQ, ".arm_async_start_failed")
-		if b.target.OS == "windows" {
-			b.emitLoadImm64(regX0, 0)
-			b.emitLoadImm64(regX1, 0)
-			b.emitLoadCodeAddr(regX2, "__joss_thread_trampoline")
-			b.emitMovReg(regX3, regX20)
-			b.emitLoadImm64(regX4, 0)
-			b.emitLoadImm64(regX5, 0)
-			b.emitDynamicImportCall("KERNEL32.dll", "CreateThread")
-			b.emitCmp(regX0, regXZR)
-			b.emitBranchCond(condEQ, ".arm_async_start_failed")
-			b.emitStr(regX0, regX20, 16)
-		} else {
-			b.emitAddImm(regX0, regX20, 16)
-			b.emitLoadImm64(regX1, 0)
-			b.emitLoadCodeAddr(regX2, "__joss_thread_trampoline")
-			b.emitMovReg(regX3, regX20)
-			b.emitDynamicImportCall("c", "pthread_create")
-			b.emitCmp(regX0, regXZR)
-			b.emitBranchCond(condNE, ".arm_async_start_failed")
-		}
-		b.emitAtomicCountChange(dataOffGCThreadHandles, ".arm_async_handle_reserve", true)
+		b.emitMovReg(regX0, regX20)
+		b.emitCall("__joss_sched_spawn")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm_async_start_failed")
 		b.emitLoadDataAddr(regX1, dataOffRequestState)
 		b.emitLdr(regX2, regX1, 0)
 		b.emitCmpImm(regX2, nativeRequestOpen)
@@ -2705,7 +2628,7 @@ func (b *ARM64Builder) emitNativeTime() {
 		b.emitRet(regX30)
 	}
 
-	if usesCancellableTimers(b.prog) {
+	if b.usesAsync || usesCancellableTimers(b.prog) {
 		b.emitTaskTimer()
 	}
 
@@ -6715,7 +6638,7 @@ func (b *ARM64Builder) emitProgram(prog *ir.Program, jitMode bool) error {
 		b.emitPromoteSharedRequestArena()
 	}
 	b.emitChannelEvents(prog)
-	if programUsesAny(prog, "joss_native_worker_capacity") {
+	if b.usesAsync || programUsesAny(prog, "joss_native_worker_capacity") {
 		b.emitNativeWorkerCapacity()
 	}
 	b.emitCollectionKind()

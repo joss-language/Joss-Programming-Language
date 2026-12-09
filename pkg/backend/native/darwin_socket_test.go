@@ -67,3 +67,57 @@ func TestDarwinCSPRNGUsesArc4RandomBufOnAMD64AndARM64(t *testing.T) {
 		}
 	}
 }
+
+func TestSocketIOCancellationCompilesAcrossAllTargets(t *testing.T) {
+	targets := []Target{
+		{OS: "linux", Arch: "amd64"},
+		{OS: "linux", Arch: "arm64"},
+		{OS: "windows", Arch: "amd64"},
+		{OS: "windows", Arch: "arm64"},
+		{OS: "darwin", Arch: "amd64"},
+		{OS: "darwin", Arch: "arm64"},
+	}
+	for _, target := range targets {
+		t.Run(target.String(), func(t *testing.T) {
+			program := ir.NewProgram("socket_cancel_matrix")
+			main := ir.NewFunction("main", ir.TypeI64)
+			f := main.NewTemp(ir.TypeI64, "f")
+			main.EntryBlock.AddInstruction(&ir.CallInst{Dest: f, Callee: "fn_async", Args: []ir.Value{ir.NewConstInt(0, ir.TypeI64)}})
+			main.EntryBlock.AddInstruction(&ir.CallInst{Callee: "fn_cancel", Args: []ir.Value{f}})
+			main.EntryBlock.AddInstruction(&ir.CallHostServiceInst{
+				ClassName: "Socket", MethodName: "listen",
+				Args: []ir.Value{ir.NewConstString("127.0.0.1"), ir.NewConstString("0")},
+			})
+			main.EntryBlock.AddInstruction(&ir.CallHostServiceInst{
+				ClassName: "Socket", MethodName: "accept",
+				Args: []ir.Value{ir.NewConstInt(0, ir.TypeI64)},
+			})
+			main.EntryBlock.AddInstruction(&ir.CallHostServiceInst{
+				ClassName: "Socket", MethodName: "tcp",
+				Args: []ir.Value{ir.NewConstString("127.0.0.1"), ir.NewConstString("80")},
+			})
+			main.EntryBlock.AddInstruction(&ir.CallHostServiceInst{
+				ClassName: "Socket", MethodName: "tls",
+				Args: []ir.Value{ir.NewConstString("127.0.0.1"), ir.NewConstString("443")},
+			})
+			main.EntryBlock.AddInstruction(&ir.CallHostServiceInst{
+				ClassName: "Socket", MethodName: "receive",
+				Args: []ir.Value{ir.NewConstInt(0, ir.TypeI64), ir.NewConstInt(32, ir.TypeI64)},
+			})
+			main.EntryBlock.AddInstruction(&ir.CallHostServiceInst{
+				ClassName: "Socket", MethodName: "send",
+				Args: []ir.Value{ir.NewConstInt(0, ir.TypeI64), ir.NewConstString("hi")},
+			})
+			main.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstInt(0, ir.TypeI64)})
+			program.AddFunction(main)
+
+			binary, _, err := SelectCodeEmitter(target, false).Compile(program)
+			if err != nil {
+				t.Fatalf("compile %s: %v", target, err)
+			}
+			if len(binary) == 0 {
+				t.Fatalf("empty binary for %s", target)
+			}
+		})
+	}
+}

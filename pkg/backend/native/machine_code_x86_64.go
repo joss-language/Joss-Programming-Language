@@ -370,7 +370,7 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 		b.emitPromoteSharedRequestArena()
 	}
 	b.emitChannelEvents(prog)
-	if b.programUsesAny("joss_native_worker_capacity") {
+	if b.usesAsync || b.programUsesAny("joss_native_worker_capacity") {
 		b.emitNativeWorkerCapacity()
 	}
 
@@ -975,15 +975,20 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitBytes(0x48, 0x89, 0xC8) // mov rax, rcx (exit code in rax)
 		b.defineLabel(".jit_entry_return")
 		b.emitBytes(0x48, 0x8D, 0x65, 0xC8) // lea rsp, [rbp - 56] (point to saved r15)
-		b.emitBytes(0x41, 0x5F)             // pop r15
-		b.emitBytes(0x41, 0x5E)             // pop r14
-		b.emitBytes(0x41, 0x5D)             // pop r13
-		b.emitBytes(0x41, 0x5C)             // pop r12
-		b.emitBytes(0x5F)                   // pop rdi
-		b.emitBytes(0x5E)                   // pop rsi
-		b.emitBytes(0x5B)                   // pop rbx
-		b.emitBytes(0x5D)                   // pop rbp
-		b.emitBytes(0xC3)                   // ret
+		if b.usesAsync {
+			b.emitBytes(0x50, 0x48, 0x83, 0xEC, 0x20) // push rax; sub rsp, 32 (16-byte aligned)
+			b.emitCallLabel("__joss_sched_shutdown")
+			b.emitBytes(0x48, 0x83, 0xC4, 0x20, 0x58)
+		}
+		b.emitBytes(0x41, 0x5F) // pop r15
+		b.emitBytes(0x41, 0x5E) // pop r14
+		b.emitBytes(0x41, 0x5D) // pop r13
+		b.emitBytes(0x41, 0x5C) // pop r12
+		b.emitBytes(0x5F)       // pop rdi
+		b.emitBytes(0x5E)       // pop rsi
+		b.emitBytes(0x5B)       // pop rbx
+		b.emitBytes(0x5D)       // pop rbp
+		b.emitBytes(0xC3)       // ret
 	} else {
 		b.emitBytes(0x55)                   // push rbp
 		b.emitBytes(0x48, 0x89, 0xE5)       // mov rbp, rsp
@@ -3603,81 +3608,11 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 			taskBytes = futureBytes
 			b.emitFutureAwait(b.programUsesAny("cancel"))
 		}
-		if usesLinuxIOCancellation(b.target, b.prog) {
+		if usesSocketIOCancellation(b.target, b.prog) {
 			taskBytes = futureIOBytes
 		}
 		b.emitFutureInvoke()
-		b.defineLabel("__joss_thread_trampoline")
-		b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
-		b.emitBytes(0x53)                   // push rbx
-		if b.isJITMode {
-			b.emitBytes(0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57) // save rsi, rdi, r12..r15
-		}
-		b.emitBytes(0x48, 0x81, 0xEC)
-		b.emitU32(40 + nativeThreadContextBytes)
-		if b.target.OS != "windows" {
-			b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi (pthread start argument)
-		}
-		b.emitCallLabel("joss_unbox_value")
-		b.emitBytes(0x48, 0x89, 0xC3) // mov rbx, rax (unboxed taskBox)
-		b.emitBytes(0x48, 0x85, 0xDB) // test rbx, rbx
-		b.emitJeLabel(".thread_done")
-		b.emitBytes(0x48, 0x8D, 0x4C, 0x24, 40) // lea rcx, [rsp+40]
-		for _, offset := range nativeThreadZeroOffsets {
-			b.emitBytes(0x48, 0xC7, 0x81)
-			b.emitU32(offset)
-			b.emitU32(0)
-		}
-		b.emitBytes(0x48, 0x89, 0x89) // mov [rcx+offset], rcx (worker stack high bound)
-		b.emitU32(dataOffStackBottom)
-		b.emitBytes(0x48, 0x89, 0x99) // mov [rcx+offset], rbx (worker future)
-		b.emitU32(dataOffGCWorkerFuture)
-		b.emitCallLabel("__joss_thread_context_install")
-		b.emitBytes(0x85, 0xC0)
-		b.emitJeLabel(".thread_context_failed")
-		if b.isJITMode {
-			b.emitBytes(0x48, 0x89, 0x5C, 0x24, 32) // mov [rsp+32], rbx (taskBox)
-			b.emitJITAbortBoundary(".jit_worker_abort")
-		}
-		b.emitMovX64(1, 3) // rcx = Future
-		b.emitCallLabel("__joss_future_invoke")
-		b.defineLabel(".thread_cleanup")
-		b.emitBytes(0xBA, nativeRequestShared, 0, 0, 0)
-		b.emitMovDataRDX(dataOffRequestState)
-		b.emitCallLabel("joss_req_arena_release")
-		b.emitBytes(0x31, 0xC9)
-		b.emitCallLabel("__joss_thread_context_install")
-		b.emitJmpLabel(".thread_done")
-		b.defineLabel(".thread_context_failed")
-		b.emitLeaRAXString(nativeThreadContextError)
-		b.emitBytes(0x48, 0x89, 0x43, 8) // original error becomes the Future outcome
-		b.emitBytes(0x48, 0xC7, 0x43, futureFailureOffset, futureThrown, 0, 0, 0)
-		b.emitJmpLabel(".thread_done")
-		if b.isJITMode {
-			b.defineLabel(".jit_worker_abort")
-			b.emitBytes(0x48, 0x8D, 0xA5) // lea rsp, [rbp - 56 - worker locals]
-			b.emitU32(^uint32(56 + 40 + nativeThreadContextBytes - 1))
-			b.emitBytes(0x48, 0x8B, 0x5C, 0x24, 32)                        // mov rbx, [rsp+32]
-			b.emitBytes(0x48, 0xC7, 0x43, futureFailureOffset, 1, 0, 0, 0) // taskBox.failed = 1
-			b.emitJmpLabel(".thread_cleanup")
-		}
-		b.defineLabel(".thread_done")
-		if publishCompletion {
-			b.emitBytes(0x48, 0x85, 0xDB)
-			b.emitJeLabel(".thread_no_future")
-			b.emitMovX64(1, 3)
-			b.emitCallLabel("__joss_future_complete")
-			b.defineLabel(".thread_no_future")
-		}
-		b.emitLeaRDXData(dataOffGCActiveThreads)
-		b.emitBytes(0xF0, 0x48, 0xFF, 0x0A) // lock dec qword ptr [rdx]
-		b.emitBytes(0x31, 0xC0)             // xor eax, eax
-		b.emitBytes(0x48, 0x81, 0xC4)
-		b.emitU32(40 + nativeThreadContextBytes)
-		if b.isJITMode {
-			b.emitBytes(0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5F, 0x5E) // restore r15..r12, rdi, rsi
-		}
-		b.emitBytes(0x5B, 0x5D, 0xC3)
+		b.emitSchedulerPrimitives()
 
 		// fn_async(rcx = fnPtr) -> rax = taskBox
 		b.defineLabel("fn_async")
@@ -3703,45 +3638,10 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.emitMovRAXData(dataOffThreadContextKey)
 		b.emitBytes(0x48, 0x85, 0xC0)
 		b.emitJeLabel(".async_start_failed")
-		if b.target.OS == "windows" {
-			// CreateThread(NULL, 0, __joss_thread_trampoline, taskBox, 0, NULL).
-			// The task box is process-owned until await or process shutdown.
-			b.emitMovRAXData(dataOffCreateThread)
-			b.emitBytes(0x48, 0x85, 0xC0)
-			b.emitJeLabel(".async_start_failed")
-			b.emitBytes(0x31, 0xC9, 0x31, 0xD2) // xor ecx,ecx; xor edx,edx
-			b.emitLeaR8Label("__joss_thread_trampoline")
-			b.emitBytes(0x4D, 0x89, 0xE1)                         // mov r9,r12
-			b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x20, 0, 0, 0, 0) // flags=0
-			b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x28, 0, 0, 0, 0) // threadId=NULL
-			b.emitBytes(0xFF, 0xD0)                               // call CreateThread
-			b.emitBytes(0x48, 0x85, 0xC0)
-			b.emitJeLabel(".async_start_failed")
-			b.emitBytes(0x49, 0x89, 0x44, 0x24, 0x10) // taskBox.hThread=rax
-		} else {
-			// pthread_create(&taskBox.thread, NULL, trampoline, taskBox).
-			b.emitBytes(0x49, 0x8D, 0x7C, 0x24, 0x10) // lea rdi, [r12+16]
-			b.emitBytes(0x31, 0xF6)                   // xor esi, esi
-			b.emitLeaRDXLabel("__joss_thread_trampoline")
-			b.emitBytes(0x4C, 0x89, 0xE1) // mov rcx, r12
-			pthreadLib := "libc.so.6"
-			if b.target.OS == "darwin" {
-				pthreadLib = "/usr/lib/libSystem.B.dylib"
-			}
-			key := b.registerDynamicImport(pthreadLib, "pthread_create")
-			b.emitBytes(0xFF, 0x15)
-			patchOff := b.text.Len()
-			b.emitU32(0)
-			if b.target.OS == "darwin" {
-				b.relocs = append(b.relocs, machineReloc{kind: relocDynamicIAT, patchOffset: patchOff, dynamicIATKey: key})
-			} else {
-				b.elfRelocs = append(b.elfRelocs, ELFRelocPatch{TextOffset: uint32(patchOff), Symbol: "pthread_create"})
-			}
-			b.emitBytes(0x85, 0xC0) // test eax, eax
-			b.emitJneLabel(".async_start_failed")
-		}
-		b.emitLeaRDXData(dataOffGCThreadHandles)
-		b.emitBytes(0xF0, 0x48, 0xFF, 0x02) // lock inc qword ptr [rdx]
+		b.emitMovX64(1, 12) // rcx = taskBox
+		b.emitCallLabel("__joss_sched_spawn")
+		b.emitBytes(0x85, 0xC0)
+		b.emitJeLabel(".async_start_failed")
 		b.emitMovRAXData(dataOffRequestState)
 		b.emitBytes(0x48, 0x83, 0xF8, nativeRequestOpen)
 		b.emitJneLabel(".async_request_marked")
@@ -4038,7 +3938,7 @@ func (b *MachineCodeBuilder) emitNativeTime() {
 		}
 	}
 
-	if usesCancellableTimers(b.prog) {
+	if b.usesAsync || usesCancellableTimers(b.prog) {
 		b.emitTaskTimer()
 	}
 

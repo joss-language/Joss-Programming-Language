@@ -4,8 +4,15 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"os"
 	"os/exec"
@@ -17,8 +24,8 @@ import (
 )
 
 func TestNative_CancelBlockedTCPRead(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("interruptible TCP reads currently use Linux eventfd")
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
+		t.Skip("interruptible TCP reads currently use Linux eventfd or overlapped Winsock")
 	}
 	const source = `
 var $listener = Socket::listen("127.0.0.1", env("PORT", "9000"))
@@ -308,5 +315,456 @@ $server->close()
 	}
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("receive probe exited: %v\n%s", err, stderr.String())
+	}
+}
+
+func TestNative_CancelBlockedTCPAccept(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		t.Skip("interruptible TCP accept requires Linux, Windows, or macOS")
+	}
+	const source = `
+var $listener = Socket::listen("127.0.0.1", env("PORT", "9000"))
+($listener == null) ? { throw "listen failed" }
+print("LISTENING")
+var $accepter = async { return $listener->accept() }
+int $tries = 0
+while (Memory::gcStats()["parked_threads"] != 1 && $tries < 2000) {
+	usleep(1000)
+	$tries = $tries + 1
+}
+(Memory::gcStats()["parked_threads"] != 1) ? { throw "accept never parked" }
+cancel($accepter)
+cancel($accepter)
+try {
+	await($accepter)
+	throw "accept completed"
+} catch ($failure) {
+	print(strval($failure) === "ExecutionCancelled: task cancelled")
+}
+var $next = async {
+	var $conn = $listener->accept()
+	($conn == null) ? { throw "next accept failed" }
+	var $msg = $conn->receive(32)
+	$conn->close()
+	return $msg
+}
+print(await($next) === "ok")
+print(Memory::gcStats()["parked_threads"] == 0)
+$listener->close()
+`
+	exe := buildNativeTestServerExe(t, source, "cancel_tcp_accept")
+	path := filepath.Join(t.TempDir(), "cancel_tcp_accept.joss")
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, probe := range []struct {
+		name string
+		args []string
+	}{
+		{"AOT", []string{exe}},
+		{"run", []string{wbBuildJossCLI(t), "run", path}},
+	} {
+		t.Run(probe.name, func(t *testing.T) {
+			port := allocFreePort(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, probe.args[0], probe.args[1:]...)
+			cmd.Dir = t.TempDir()
+			if err := os.WriteFile(filepath.Join(cmd.Dir, "env.joss"), fmt.Appendf(nil, "PORT=%d\n", port), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			out, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if cmd.ProcessState == nil {
+					cancel()
+					_ = cmd.Wait()
+				}
+			}()
+			scanner := bufio.NewScanner(out)
+			if !scanner.Scan() || scanner.Text() != "LISTENING" {
+				t.Fatalf("expected loopback listener, got %q (%v)", scanner.Text(), scanner.Err())
+			}
+			if !scanner.Scan() || scanner.Text() != "true" {
+				t.Fatalf("accept did not report cancellation: %q (%v)", scanner.Text(), scanner.Err())
+			}
+			conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if _, err := conn.Write([]byte("ok")); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"subsequent accept to succeed", "parked roots to be withdrawn"} {
+				if !scanner.Scan() || scanner.Text() != "true" {
+					t.Fatalf("expected %s, got %q (%v)", want, scanner.Text(), scanner.Err())
+				}
+			}
+			if err := cmd.Wait(); err != nil {
+				t.Fatalf("probe exited: %v\n%s", err, stderr.String())
+			}
+		})
+	}
+}
+
+func TestNative_CancelBlockedTCPSend(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		t.Skip("interruptible TCP send requires Linux, Windows, or macOS")
+	}
+	const source = `
+var $listener = Socket::listen("127.0.0.1", env("PORT", "9000"))
+($listener == null) ? { throw "listen failed" }
+print("LISTENING")
+var $connection = $listener->accept()
+($connection == null) ? { throw "accept failed" }
+var $sender = async {
+	string $chunk = str_repeat("A", 65536)
+	int $i = 0
+	while ($i < 400) {
+		$connection->send($chunk)
+		$i = $i + 1
+	}
+	return $i
+}
+int $tries = 0
+while (Memory::gcStats()["parked_threads"] != 1 && $tries < 3000) {
+	usleep(1000)
+	$tries = $tries + 1
+}
+(Memory::gcStats()["parked_threads"] != 1) ? { throw "send never parked" }
+cancel($sender)
+try {
+	await($sender)
+	throw "send completed"
+} catch ($failure) {
+	print(strval($failure) === "ExecutionCancelled: task cancelled")
+}
+print(Memory::gcStats()["parked_threads"] == 0)
+$connection->close()
+$listener->close()
+`
+	exe := buildNativeTestServerExe(t, source, "cancel_tcp_send")
+	path := filepath.Join(t.TempDir(), "cancel_tcp_send.joss")
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, probe := range []struct {
+		name string
+		args []string
+	}{
+		{"AOT", []string{exe}},
+		{"run", []string{wbBuildJossCLI(t), "run", path}},
+	} {
+		t.Run(probe.name, func(t *testing.T) {
+			port := allocFreePort(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, probe.args[0], probe.args[1:]...)
+			cmd.Dir = t.TempDir()
+			if err := os.WriteFile(filepath.Join(cmd.Dir, "env.joss"), fmt.Appendf(nil, "PORT=%d\n", port), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			out, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if cmd.ProcessState == nil {
+					cancel()
+					_ = cmd.Wait()
+				}
+			}()
+			scanner := bufio.NewScanner(out)
+			if !scanner.Scan() || scanner.Text() != "LISTENING" {
+				t.Fatalf("expected loopback listener, got %q (%v)", scanner.Text(), scanner.Err())
+			}
+			conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc, ok := conn.(*net.TCPConn); ok {
+				_ = tc.SetReadBuffer(4096)
+			}
+			defer conn.Close()
+			for _, want := range []string{"send cancellation", "parked roots to be withdrawn"} {
+				if !scanner.Scan() || scanner.Text() != "true" {
+					t.Fatalf("expected %s, got %q (%v)", want, scanner.Text(), scanner.Err())
+				}
+			}
+			if err := cmd.Wait(); err != nil {
+				t.Fatalf("probe exited: %v\n%s", err, stderr.String())
+			}
+		})
+	}
+}
+
+func TestNative_CancelVsCompletionRaceTCPRead(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		t.Skip("interruptible TCP read requires Linux, Windows, or macOS")
+	}
+	const source = `
+var $listener = Socket::listen("127.0.0.1", env("PORT", "9000"))
+($listener == null) ? { throw "listen failed" }
+print("LISTENING")
+int $round = 0
+while ($round < 8) {
+	var $connection = $listener->accept()
+	($connection == null) ? { throw "accept failed" }
+	var $reader = async { return $connection->receive(32) }
+	usleep(500)
+	cancel($reader)
+	bool $ok = false
+	try {
+		var $data = await($reader)
+		$ok = ($data === "z")
+	} catch ($failure) {
+		(strval($failure) === "ExecutionCancelled: task cancelled") ? {
+			var $next = async { return $connection->receive(32) }
+			$ok = (await($next) === "z")
+		}
+	}
+	(!$ok) ? {
+		throw "race round failed"
+	}
+	$connection->close()
+	$round = $round + 1
+}
+print(Memory::gcStats()["parked_threads"] == 0)
+$listener->close()
+`
+	exe := buildNativeTestServerExe(t, source, "cancel_race_tcp_read")
+	port := allocFreePort(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe)
+	cmd.Dir = t.TempDir()
+	if err := os.WriteFile(filepath.Join(cmd.Dir, "env.joss"), fmt.Appendf(nil, "PORT=%d\n", port), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cancel()
+			_ = cmd.Wait()
+		}
+	}()
+	scanner := bufio.NewScanner(out)
+	if !scanner.Scan() || scanner.Text() != "LISTENING" {
+		t.Fatalf("expected loopback listener, got %q (%v)", scanner.Text(), scanner.Err())
+	}
+	for round := 0; round < 8; round++ {
+		conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", port), time.Second)
+		if err != nil {
+			t.Fatalf("round %d dial: %v", round, err)
+		}
+		time.Sleep(500 * time.Microsecond)
+		_, _ = conn.Write([]byte("z"))
+		_ = conn.Close()
+	}
+	if !scanner.Scan() || scanner.Text() != "true" {
+		t.Fatalf("expected all race rounds to pass, got %q (%v)\n%s", scanner.Text(), scanner.Err(), stderr.String())
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("race probe exited: %v\n%s", err, stderr.String())
+	}
+}
+
+func TestNative_CancelBlockedTCPConnect(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		t.Skip("interruptible TCP connect requires Linux, Windows, or macOS")
+	}
+	const source = `
+var $connector = async {
+	return Socket::tcp("192.0.2.1", "81")
+}
+int $tries = 0
+while (Memory::gcStats()["parked_threads"] != 1 && $tries < 300) {
+	usleep(1000)
+	$tries = $tries + 1
+}
+(Memory::gcStats()["parked_threads"] != 1) ? {
+	print("SKIP")
+	await($connector)
+} : {
+	cancel($connector)
+	try {
+		await($connector)
+		throw "connect completed"
+	} catch ($failure) {
+		print(strval($failure) === "ExecutionCancelled: task cancelled")
+	}
+	print(Memory::gcStats()["parked_threads"] == 0)
+}
+`
+	exe := buildNativeTestServerExe(t, source, "cancel_tcp_connect")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("connect cancel probe exited: %v\n%s", err, string(out))
+	}
+	text := string(bytes.TrimSpace(out))
+	if text == "SKIP" {
+		t.Skip("192.0.2.1:81 did not block in connect in this network environment")
+	}
+	if text != "true\r\ntrue" && text != "true\ntrue" {
+		t.Fatalf("expected connect cancellation and parked_threads==0, got %q", text)
+	}
+}
+
+func TestNative_CancelBlockedTLSRead(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		t.Skip("interruptible TLS read requires Linux, Windows, or macOS")
+	}
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageKeyEncipherment | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	tlsCert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caPath := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(caPath, certPEM, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := tls.Listen("tcp4", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{tlsCert}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+
+	const source = `
+var $sock = Socket::tls("127.0.0.1", env("PORT", "9000"))
+($sock == null) ? {
+	print("NO_TLS")
+} : {
+	print("TLS_OK")
+	var $reader = async { return $sock->receive(32) }
+	int $tries = 0
+	while (Memory::gcStats()["parked_threads"] != 1 && $tries < 2000) {
+		usleep(1000)
+		$tries = $tries + 1
+	}
+	(Memory::gcStats()["parked_threads"] != 1) ? { throw "tls read never parked" }
+	cancel($reader)
+	try {
+		await($reader)
+		throw "tls read completed"
+	} catch ($failure) {
+		print(strval($failure) === "ExecutionCancelled: task cancelled")
+	}
+	var $next = async { return $sock->receive(32) }
+	print(await($next) === "tls-ok")
+	print(Memory::gcStats()["parked_threads"] == 0)
+	$sock->close()
+}
+`
+	exe := buildNativeTestServerExe(t, source, "cancel_tls_read")
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe)
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+caPath)
+	if err := os.WriteFile(filepath.Join(cmd.Dir, "env.joss"), fmt.Appendf(nil, "PORT=%d\n", port), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		conn, accErr := ln.Accept()
+		if accErr == nil {
+			if tc, ok := conn.(*tls.Conn); ok {
+				_ = tc.Handshake()
+			}
+			accepted <- conn
+		}
+	}()
+
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if cmd.ProcessState == nil {
+			cancel()
+			_ = cmd.Wait()
+		}
+	}()
+
+	scanner := bufio.NewScanner(out)
+	if !scanner.Scan() {
+		waitErr := cmd.Wait()
+		t.Fatalf("tls probe exited without output (scan=%v, wait=%v): %s", scanner.Err(), waitErr, stderr.String())
+	}
+	first := scanner.Text()
+	if first == "NO_TLS" {
+		t.Skip("OpenSSL shared library unavailable in test environment")
+	}
+	if first != "TLS_OK" || !scanner.Scan() {
+		waitErr := cmd.Wait()
+		t.Fatalf("tls probe failed after %q (scan=%v, wait=%v): %s", first, scanner.Err(), waitErr, stderr.String())
+	}
+	if scanner.Text() != "true" {
+		t.Fatalf("tls read did not report cancellation: %q (%v)", scanner.Text(), scanner.Err())
+	}
+	peer := <-accepted
+	defer peer.Close()
+	if _, err := peer.Write([]byte("tls-ok")); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"next tls read", "parked_threads == 0"} {
+		if !scanner.Scan() || scanner.Text() != "true" {
+			t.Fatalf("expected %s, got %q (%v)", want, scanner.Text(), scanner.Err())
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("tls probe exited: %v\n%s", err, stderr.String())
 	}
 }

@@ -13,7 +13,7 @@ const (
 )
 
 func (b *MachineCodeBuilder) emitTaskTimerEntry(name, platform string, scale uint32) {
-	if usesCancellableTimers(b.prog) {
+	if b.usesAsync || usesCancellableTimers(b.prog) {
 		b.defineLabel(name)
 		b.emitMovRAXData(dataOffGCWorkerFuture)
 		b.emitBytes(0x48, 0x85, 0xC0)
@@ -28,7 +28,7 @@ func (b *MachineCodeBuilder) emitTaskTimerEntry(name, platform string, scale uin
 }
 
 func (b *ARM64Builder) emitTaskTimerEntry(name, platform string, scale uint64) {
-	if usesCancellableTimers(b.prog) {
+	if b.usesAsync || usesCancellableTimers(b.prog) {
 		b.defineLabel(name)
 		b.emitLoadDataAddr(regX1, dataOffGCWorkerFuture)
 		b.emitLdr(regX1, regX1, 0)
@@ -46,6 +46,7 @@ func (b *ARM64Builder) emitTaskTimerEntry(name, platform string, scale uint64) {
 // The platform wait returns before any throw so the GC record can be removed
 // and the event freed while the worker is still on its own stack.
 func (b *MachineCodeBuilder) emitTaskTimer() {
+	cancellable := b.hasRelocTarget("fn_cancel", "fn_check_cancellation")
 	b.defineLabel("__joss_task_delay")
 	b.emitBytes(0x53, 0x56, 0x57, 0x41, 0x54, 0x48, 0x83, 0xEC, 40) // save rbx,rsi,rdi,r12; align and reserve shadow space
 	b.emitBytes(0x48, 0x85, 0xC9)
@@ -60,32 +61,53 @@ func (b *MachineCodeBuilder) emitTaskTimer() {
 	b.emitU64(math.MaxInt64)
 	b.defineLabel(".task_delay_duration")
 	b.emitMovX64(12, 0) // r12 = nanoseconds
-	b.emitCallLabel("fn_check_cancellation")
+	if cancellable {
+		b.emitCallLabel("fn_check_cancellation")
+	}
 	b.emitCallLabel("joss_channel_event_new")
 	b.emitBytes(0x48, 0x85, 0xC0)
 	b.emitJeLabel(".task_delay_no_event")
 	b.emitMovX64(3, 0) // rbx = event
-	b.emitMovX64(1, 3)
-	b.emitCallLabel("__joss_event_register")
-	b.emitBytes(0x85, 0xC0)
-	b.emitJeLabel(".task_delay_unregister")
+	if cancellable {
+		b.emitMovX64(1, 3)
+		b.emitCallLabel("__joss_event_register")
+		b.emitBytes(0x85, 0xC0)
+		b.emitJeLabel(".task_delay_unregister")
+	}
 	b.emitMovX64(1, 3)
 	b.emitMovX64(2, 12)
 	b.emitCallLabel("__joss_task_timer_wait")
-	b.defineLabel(".task_delay_unregister")
-	b.emitBytes(0x31, 0xC9)
-	b.emitCallLabel("__joss_event_register")
+	if cancellable {
+		b.defineLabel(".task_delay_unregister")
+		b.emitBytes(0x31, 0xC9)
+		b.emitCallLabel("__joss_event_register")
+	}
 	b.emitMovX64(1, 3)
 	if b.target.OS != "windows" {
 		b.emitMovX64(7, 3)
 	}
 	b.emitCallLabel("joss_channel_event_destroy")
 	b.defineLabel(".task_delay_checkpoint")
-	b.emitCallLabel("fn_check_cancellation")
+	if cancellable {
+		b.emitCallLabel("fn_check_cancellation")
+	}
 	b.emitBytes(0x48, 0x83, 0xC4, 40, 0x41, 0x5C, 0x5F, 0x5E, 0x5B, 0xC3)
 	b.defineLabel(".task_delay_no_event")
 	b.emitLeaRCXString(futureWaitUnavailable)
 	b.emitCallLabel("__joss_rt_throw")
+
+	if b.usesAsync {
+		b.defineLabel("__joss_task_timer_wait")
+		b.emitBytes(0x53, 0x48, 0x83, 0xEC, 32)
+		b.emitMovX64(3, 1) // rbx = ev
+		b.emitCallLabel("__joss_timer_enqueue")
+		b.emitMovX64(1, 3)
+		b.emitCallLabel(".channel_event_wait")
+		b.emitMovX64(1, 3)
+		b.emitCallLabel("__joss_timer_cancel")
+		b.emitBytes(0x48, 0x83, 0xC4, 32, 0x5B, 0xC3)
+		return
+	}
 
 	b.emitNativeWaitSafepointArgs("__joss_task_timer_wait", "__joss_task_timer_platform", 2)
 	switch b.target.OS {
@@ -156,6 +178,7 @@ func (b *MachineCodeBuilder) emitTaskTimerQuotient(divisor uint32) {
 }
 
 func (b *ARM64Builder) emitTaskTimer() {
+	cancellable := programUsesAny(b.prog, "cancel")
 	b.defineLabel("__joss_task_delay")
 	b.emitProlog(32)
 	b.emitStr(regX19, regSP, 16)
@@ -171,30 +194,53 @@ func (b *ARM64Builder) emitTaskTimer() {
 	b.defineLabel(".arm_task_delay_saturate")
 	b.emitLoadImm64(regX20, math.MaxInt64)
 	b.defineLabel(".arm_task_delay_duration")
-	b.emitCall("fn_check_cancellation")
+	if cancellable {
+		b.emitCall("fn_check_cancellation")
+	}
 	b.emitCall("joss_channel_event_new")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arm_task_delay_no_event")
 	b.emitMovReg(regX19, regX0)
-	b.emitCall("joss_channel_event_register")
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_task_delay_unregister")
+	if cancellable {
+		b.emitCall("joss_channel_event_register")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm_task_delay_unregister")
+	}
 	b.emitMovReg(regX0, regX19)
 	b.emitMovReg(regX1, regX20)
 	b.emitCall("__joss_task_timer_wait")
-	b.defineLabel(".arm_task_delay_unregister")
-	b.emitMovReg(regX0, regXZR)
-	b.emitCall("joss_channel_event_register")
+	if cancellable {
+		b.defineLabel(".arm_task_delay_unregister")
+		b.emitMovReg(regX0, regXZR)
+		b.emitCall("joss_channel_event_register")
+	}
 	b.emitMovReg(regX0, regX19)
 	b.emitCall("joss_channel_event_destroy")
 	b.defineLabel(".arm_task_delay_checkpoint")
-	b.emitCall("fn_check_cancellation")
+	if cancellable {
+		b.emitCall("fn_check_cancellation")
+	}
 	b.emitLdr(regX19, regSP, 16)
 	b.emitLdr(regX20, regSP, 24)
 	b.emitEpilog(32)
 	b.defineLabel(".arm_task_delay_no_event")
 	b.emitLoadStringAddr(regX0, futureWaitUnavailable)
 	b.emitCall("__joss_rt_throw")
+
+	if b.usesAsync {
+		b.defineLabel("__joss_task_timer_wait")
+		b.emitProlog(32)
+		b.emitStr(regX19, regSP, 16)
+		b.emitMovReg(regX19, regX0)
+		b.emitCall("__joss_timer_enqueue")
+		b.emitMovReg(regX0, regX19)
+		b.emitCall("joss_channel_event_wait")
+		b.emitMovReg(regX0, regX19)
+		b.emitCall("__joss_timer_cancel")
+		b.emitLdr(regX19, regSP, 16)
+		b.emitEpilog(32)
+		return
+	}
 
 	b.emitNativeWaitSafepointArgs("__joss_task_timer_wait", "__joss_task_timer_platform", 2)
 	switch b.target.OS {

@@ -81,6 +81,7 @@ func (b *ARM64Builder) emitSocketTLS() {
 		{"SSL_shutdown", 48},
 		{"SSL_free", 56},
 		{"SSL_CTX_free", 64},
+		{"SSL_get_error", 72},
 	} {
 		resolveSym(sym.name)
 		b.emitCmp(regX0, regXZR)
@@ -178,15 +179,44 @@ func (b *ARM64Builder) emitSocketTLS() {
 	resolveSym("SSL_connect")
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arm_tls_ssl_fail")
-	b.emitMovReg(regX16, regX0)
-	b.emitLdr(regX0, regX21, 24)
-	b.emitInst(0xD63F0200)
-	b.emitInst(0x2A0003E0)
-	b.emitCmpImm(regX0, 1)
-	b.emitBranchCond(condNE, ".arm_tls_ssl_fail")
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitMovReg(regX1, regX0)
+		b.emitMovReg(regX0, regX21)
+		b.emitMovReg(regX2, regXZR)
+		b.emitMovReg(regX3, regXZR)
+		b.emitCall("__joss_socket_tls_op_cancellable")
+		b.emitLoadImm64(regX3, ^uint64(1))
+		b.emitCmp(regX0, regX3)
+		b.emitBranchCond(condEQ, ".arm_tls_cancelled")
+		b.emitCmpImm(regX0, 1)
+		b.emitBranchCond(condNE, ".arm_tls_ssl_fail")
+	} else {
+		b.emitMovReg(regX16, regX0)
+		b.emitLdr(regX0, regX21, 24)
+		b.emitInst(0xD63F0200)
+		b.emitInst(0x2A0003E0)
+		b.emitCmpImm(regX0, 1)
+		b.emitBranchCond(condNE, ".arm_tls_ssl_fail")
+	}
 
 	b.emitMovReg(regX0, regX21)
 	b.emitBranch(".arm_tls_ret")
+
+	b.defineLabel(".arm_tls_cancelled")
+	b.emitLdr(regX0, regX21, 24)
+	b.emitLdr(regX16, regX21, 56) // SSL_free
+	b.emitInst(0xD63F0200)
+	b.emitStr(regXZR, regX21, 24)
+	b.emitLdr(regX0, regX21, 16)
+	b.emitLdr(regX16, regX21, 64) // SSL_CTX_free
+	b.emitInst(0xD63F0200)
+	b.emitStr(regXZR, regX21, 16)
+	b.emitMovReg(regX0, regX21)
+	b.emitCall("fn_Socket_close")
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitCall("fn_check_cancellation")
+	}
+	b.emitBranch(".arm_tls_fail")
 
 	b.defineLabel(".arm_tls_ssl_fail")
 	b.emitLdr(regX0, regX21, 24)

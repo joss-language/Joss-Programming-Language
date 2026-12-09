@@ -299,7 +299,11 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.emitBranchCond(condEQ, ".arm_acc_fail")
 
 	b.emitMovReg(regX0, regX19)
-	b.emitCall("__joss_socket_wait_accept")
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitCall("__joss_socket_accept_cancellable")
+	} else {
+		b.emitCall("__joss_socket_wait_accept")
+	}
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condLT, ".arm_acc_fail")
 	b.emitMovReg(regX19, regX0) // clientFd
@@ -477,28 +481,35 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.emitBranchCond(condNE, ".arm_send_payload_ready")
 	b.emitLdr(regX20, regX20, 8)
 	b.defineLabel(".arm_send_payload_ready")
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitMovReg(regX0, regX19)
+		b.emitMovReg(regX1, regX20)
+		b.emitMovReg(regX2, regX21)
+		b.emitCall("__joss_socket_send_cancellable")
+		b.emitBranch(".arm_send_ret")
+	} else {
+		// If [x19 + 24] (tlsSsl) != 0, call SSL_write(ssl, strPtr, len)
+		b.emitLdr(regX0, regX19, 24)
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm_send_plain")
+		b.emitMovReg(regX1, regX20)
+		b.emitMovReg(regX2, regX21)
+		b.emitLdr(regX16, regX19, 40)
+		b.emitInst(0xD63F0200) // blr x16
+		b.emitInst(0x93407C00) // sxtw x0, w0
+		b.emitBranch(".arm_send_ret")
 
-	// If [x19 + 24] (tlsSsl) != 0, call SSL_write(ssl, strPtr, len)
-	b.emitLdr(regX0, regX19, 24)
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_send_plain")
-	b.emitMovReg(regX1, regX20)
-	b.emitMovReg(regX2, regX21)
-	b.emitLdr(regX16, regX19, 40)
-	b.emitInst(0xD63F0200) // blr x16
-	b.emitInst(0x93407C00) // sxtw x0, w0
-	b.emitBranch(".arm_send_ret")
-
-	b.defineLabel(".arm_send_plain")
-	// sysWrite = 64 (clientFd, strPtr, len)
-	b.emitLdr(regX0, regX19, 8)
-	b.emitMovReg(regX1, regX20)
-	b.emitMovReg(regX2, regX21)
-	emitSyscallNum(sysWrite)
-	if b.target.OS == "darwin" {
-		b.emitBranchCond(condCS, ".arm_send_zero")
+		b.defineLabel(".arm_send_plain")
+		// sysWrite = 64 (clientFd, strPtr, len)
+		b.emitLdr(regX0, regX19, 8)
+		b.emitMovReg(regX1, regX20)
+		b.emitMovReg(regX2, regX21)
+		emitSyscallNum(sysWrite)
+		if b.target.OS == "darwin" {
+			b.emitBranchCond(condCS, ".arm_send_zero")
+		}
+		b.emitBranch(".arm_send_ret")
 	}
-	b.emitBranch(".arm_send_ret")
 
 	b.defineLabel(".arm_send_zero")
 	b.emitLoadImm64(regX0, 0)
@@ -521,21 +532,26 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.emitLdr(regX3, regX0, 8) // clientFd
 	b.emitCmp(regX3, regXZR)
 	b.emitBranchCond(condEQ, ".arm_send_raw_zero")
-	b.emitLdr(regX4, regX0, 24) // tlsSsl
-	b.emitCmp(regX4, regXZR)
-	b.emitBranchCond(condEQ, ".arm_send_raw_plain")
-	b.emitLdr(regX16, regX0, 40) // SSL_write
-	b.emitMovReg(regX0, regX4)
-	b.emitInst(0xD63F0200) // blr x16
-	b.emitInst(0x93407C00) // sxtw x0, w0
-	b.emitBranch(".arm_send_raw_ret")
-	b.defineLabel(".arm_send_raw_plain")
-	b.emitMovReg(regX0, regX3)
-	emitSyscallNum(sysWrite)
-	if b.target.OS == "darwin" {
-		b.emitBranchCond(condCS, ".arm_send_raw_zero")
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitCall("__joss_socket_send_cancellable")
+		b.emitBranch(".arm_send_raw_ret")
+	} else {
+		b.emitLdr(regX4, regX0, 24) // tlsSsl
+		b.emitCmp(regX4, regXZR)
+		b.emitBranchCond(condEQ, ".arm_send_raw_plain")
+		b.emitLdr(regX16, regX0, 40) // SSL_write
+		b.emitMovReg(regX0, regX4)
+		b.emitInst(0xD63F0200) // blr x16
+		b.emitInst(0x93407C00) // sxtw x0, w0
+		b.emitBranch(".arm_send_raw_ret")
+		b.defineLabel(".arm_send_raw_plain")
+		b.emitMovReg(regX0, regX3)
+		emitSyscallNum(sysWrite)
+		if b.target.OS == "darwin" {
+			b.emitBranchCond(condCS, ".arm_send_raw_zero")
+		}
+		b.emitBranch(".arm_send_raw_ret")
 	}
-	b.emitBranch(".arm_send_raw_ret")
 	b.defineLabel(".arm_send_raw_zero")
 	b.emitLoadImm64(regX0, 0)
 	b.defineLabel(".arm_send_raw_ret")
@@ -687,25 +703,33 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.emitBranch(".arm_sb_loop")
 
 	b.defineLabel(".arm_sb_send")
-	b.emitLdr(regX0, regX19, 24) // tlsSsl
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_sb_plain")
-	b.emitMovReg(regX1, regX21)
-	b.emitMovReg(regX2, regX20)
-	b.emitLdr(regX16, regX19, 40) // SSL_write
-	b.emitInst(0xD63F0200)
-	b.emitInst(0x93407C00)
-	b.emitBranch(".arm_sb_ret")
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitMovReg(regX0, regX19)
+		b.emitMovReg(regX1, regX21)
+		b.emitMovReg(regX2, regX20)
+		b.emitCall("__joss_socket_send_cancellable")
+		b.emitBranch(".arm_sb_ret")
+	} else {
+		b.emitLdr(regX0, regX19, 24) // tlsSsl
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm_sb_plain")
+		b.emitMovReg(regX1, regX21)
+		b.emitMovReg(regX2, regX20)
+		b.emitLdr(regX16, regX19, 40) // SSL_write
+		b.emitInst(0xD63F0200)
+		b.emitInst(0x93407C00)
+		b.emitBranch(".arm_sb_ret")
 
-	b.defineLabel(".arm_sb_plain")
-	b.emitLdr(regX0, regX19, 8)
-	b.emitMovReg(regX1, regX21)
-	b.emitMovReg(regX2, regX20)
-	emitSyscallNum(sysWrite)
-	if b.target.OS == "darwin" {
-		b.emitBranchCond(condCS, ".arm_sb_zero")
+		b.defineLabel(".arm_sb_plain")
+		b.emitLdr(regX0, regX19, 8)
+		b.emitMovReg(regX1, regX21)
+		b.emitMovReg(regX2, regX20)
+		emitSyscallNum(sysWrite)
+		if b.target.OS == "darwin" {
+			b.emitBranchCond(condCS, ".arm_sb_zero")
+		}
+		b.emitBranch(".arm_sb_ret")
 	}
-	b.emitBranch(".arm_sb_ret")
 
 	b.defineLabel(".arm_sb_zero")
 	b.emitLoadImm64(regX0, 0)
@@ -766,16 +790,25 @@ func (b *ARM64Builder) emitNativeServer() {
 		b.emitLdr(regX1, regX21, 24)
 	}
 	b.emitLdr(regX2, regX21, 16)
-	emitSyscallNum(sysConnect)
-	if b.target.OS == "darwin" {
-		b.emitBranchCond(condCS, ".arm_tcp_close_next")
-	} else {
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitCall("__joss_socket_connect_cancellable")
+		b.emitLoadImm64(regX3, ^uint64(1))
+		b.emitCmp(regX0, regX3)
+		b.emitBranchCond(condEQ, ".arm_tcp_cancelled")
 		b.emitCmp(regX0, regXZR)
 		b.emitBranchCond(condNE, ".arm_tcp_close_next")
+	} else {
+		emitSyscallNum(sysConnect)
+		if b.target.OS == "darwin" {
+			b.emitBranchCond(condCS, ".arm_tcp_close_next")
+		} else {
+			b.emitCmp(regX0, regXZR)
+			b.emitBranchCond(condNE, ".arm_tcp_close_next")
+		}
 	}
 	b.emitLdr(regX0, regX29, 56)
 	b.emitDynamicImportCall("c", "freeaddrinfo")
-	b.emitLoadImm64(regX0, 72)
+	b.emitLoadImm64(regX0, 80)
 	b.emitCall("__joss_os_alloc")
 	b.emitMovReg(regX23, regX0)
 	b.emitLoadStringAddr(regX1, "Socket")
@@ -783,6 +816,16 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.emitStr(regX22, regX23, 8)
 	b.emitMovReg(regX0, regX23)
 	b.emitBranch(".arm_tcp_ret")
+
+	b.defineLabel(".arm_tcp_cancelled")
+	b.emitMovReg(regX0, regX22)
+	emitSyscallNum(sysClose)
+	b.emitLdr(regX0, regX29, 56)
+	b.emitDynamicImportCall("c", "freeaddrinfo")
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitCall("fn_check_cancellation")
+	}
+	b.emitBranch(".arm_tcp_fail")
 
 	b.defineLabel(".arm_tcp_close_next")
 	b.emitMovReg(regX0, regX22)
@@ -945,7 +988,11 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitMovReg(regX20, regX0) // keep listener rooted while waiting
 	b.emitLdr(regX19, regX0, 8)
 	b.emitMovReg(regX0, regX19)
-	b.emitCall("__joss_socket_wait_accept")
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitCall("__joss_socket_accept_cancellable")
+	} else {
+		b.emitCall("__joss_socket_wait_accept")
+	}
 	b.emitLoadImm64(regX1, ^uint64(0))
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condEQ, ".arm_win_acc_fail")
@@ -1075,27 +1122,37 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitBranchCond(condNE, ".arm_win_send_payload_ready")
 	b.emitLdr(regX20, regX20, 8)
 	b.defineLabel(".arm_win_send_payload_ready")
-	b.emitLdr(regX0, regX19, 24) // tlsSsl
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_win_send_plain")
-	b.emitMovReg(regX1, regX20)
-	b.emitMovReg(regX2, regX21)
-	b.emitLdr(regX16, regX19, 40) // SSL_write
-	b.emitInst(0xD63F0200)
-	b.emitInst(0x93407C00) // sxtw x0, w0
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condLT, ".arm_win_send_zero")
-	b.emitBranch(".arm_win_send_ret")
-	b.defineLabel(".arm_win_send_plain")
-	b.emitLdr(regX0, regX19, 8)
-	b.emitMovReg(regX1, regX20)
-	b.emitMovReg(regX2, regX21)
-	b.emitLoadImm64(regX3, 0)
-	b.emitDynamicImportCall("ws2_32.dll", "send")
-	b.emitInst(0x2A0003E0)
-	b.emitLoadImm64(regX1, 0xFFFFFFFF)
-	b.emitCmp(regX0, regX1)
-	b.emitBranchCond(condNE, ".arm_win_send_ret")
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitMovReg(regX0, regX19)
+		b.emitMovReg(regX1, regX20)
+		b.emitMovReg(regX2, regX21)
+		b.emitCall("__joss_socket_send_cancellable")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condLT, ".arm_win_send_zero")
+		b.emitBranch(".arm_win_send_ret")
+	} else {
+		b.emitLdr(regX0, regX19, 24) // tlsSsl
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm_win_send_plain")
+		b.emitMovReg(regX1, regX20)
+		b.emitMovReg(regX2, regX21)
+		b.emitLdr(regX16, regX19, 40) // SSL_write
+		b.emitInst(0xD63F0200)
+		b.emitInst(0x93407C00) // sxtw x0, w0
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condLT, ".arm_win_send_zero")
+		b.emitBranch(".arm_win_send_ret")
+		b.defineLabel(".arm_win_send_plain")
+		b.emitLdr(regX0, regX19, 8)
+		b.emitMovReg(regX1, regX20)
+		b.emitMovReg(regX2, regX21)
+		b.emitLoadImm64(regX3, 0)
+		b.emitDynamicImportCall("ws2_32.dll", "send")
+		b.emitInst(0x2A0003E0)
+		b.emitLoadImm64(regX1, 0xFFFFFFFF)
+		b.emitCmp(regX0, regX1)
+		b.emitBranchCond(condNE, ".arm_win_send_ret")
+	}
 	b.defineLabel(".arm_win_send_zero")
 	b.emitLoadImm64(regX0, 0)
 	b.defineLabel(".arm_win_send_ret")
@@ -1109,24 +1166,31 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitProlog(32)
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arm_win_send_raw_zero")
-	b.emitLdr(regX4, regX0, 24) // tlsSsl
-	b.emitCmp(regX4, regXZR)
-	b.emitBranchCond(condEQ, ".arm_win_send_raw_plain")
-	b.emitLdr(regX16, regX0, 40) // SSL_write
-	b.emitMovReg(regX0, regX4)
-	b.emitInst(0xD63F0200)
-	b.emitInst(0x93407C00)
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condLT, ".arm_win_send_raw_zero")
-	b.emitBranch(".arm_win_send_raw_ret")
-	b.defineLabel(".arm_win_send_raw_plain")
-	b.emitLdr(regX0, regX0, 8)
-	b.emitLoadImm64(regX3, 0)
-	b.emitDynamicImportCall("ws2_32.dll", "send")
-	b.emitInst(0x2A0003E0)
-	b.emitLoadImm64(regX1, 0xFFFFFFFF)
-	b.emitCmp(regX0, regX1)
-	b.emitBranchCond(condNE, ".arm_win_send_raw_ret")
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitCall("__joss_socket_send_cancellable")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condLT, ".arm_win_send_raw_zero")
+		b.emitBranch(".arm_win_send_raw_ret")
+	} else {
+		b.emitLdr(regX4, regX0, 24) // tlsSsl
+		b.emitCmp(regX4, regXZR)
+		b.emitBranchCond(condEQ, ".arm_win_send_raw_plain")
+		b.emitLdr(regX16, regX0, 40) // SSL_write
+		b.emitMovReg(regX0, regX4)
+		b.emitInst(0xD63F0200)
+		b.emitInst(0x93407C00)
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condLT, ".arm_win_send_raw_zero")
+		b.emitBranch(".arm_win_send_raw_ret")
+		b.defineLabel(".arm_win_send_raw_plain")
+		b.emitLdr(regX0, regX0, 8)
+		b.emitLoadImm64(regX3, 0)
+		b.emitDynamicImportCall("ws2_32.dll", "send")
+		b.emitInst(0x2A0003E0)
+		b.emitLoadImm64(regX1, 0xFFFFFFFF)
+		b.emitCmp(regX0, regX1)
+		b.emitBranchCond(condNE, ".arm_win_send_raw_ret")
+	}
 	b.defineLabel(".arm_win_send_raw_zero")
 	b.emitLoadImm64(regX0, 0)
 	b.defineLabel(".arm_win_send_raw_ret")
@@ -1274,24 +1338,32 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitBranch(".arm_win_sb_loop")
 
 	b.defineLabel(".arm_win_sb_send")
-	b.emitLdr(regX0, regX19, 24)
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_win_sb_plain")
-	b.emitMovReg(regX1, regX21)
-	b.emitMovReg(regX2, regX20)
-	b.emitLdr(regX16, regX19, 40)
-	b.emitInst(0xD63F0200)
-	b.emitInst(0x93407C00)
-	b.emitBranch(".arm_win_sb_ret")
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitMovReg(regX0, regX19)
+		b.emitMovReg(regX1, regX21)
+		b.emitMovReg(regX2, regX20)
+		b.emitCall("__joss_socket_send_cancellable")
+		b.emitBranch(".arm_win_sb_ret")
+	} else {
+		b.emitLdr(regX0, regX19, 24)
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm_win_sb_plain")
+		b.emitMovReg(regX1, regX21)
+		b.emitMovReg(regX2, regX20)
+		b.emitLdr(regX16, regX19, 40)
+		b.emitInst(0xD63F0200)
+		b.emitInst(0x93407C00)
+		b.emitBranch(".arm_win_sb_ret")
 
-	b.defineLabel(".arm_win_sb_plain")
-	b.emitLdr(regX0, regX19, 8)
-	b.emitMovReg(regX1, regX21)
-	b.emitMovReg(regX2, regX20)
-	b.emitLoadImm64(regX3, 0)
-	b.emitDynamicImportCall("ws2_32.dll", "send")
-	b.emitInst(0x93407C00)
-	b.emitBranch(".arm_win_sb_ret")
+		b.defineLabel(".arm_win_sb_plain")
+		b.emitLdr(regX0, regX19, 8)
+		b.emitMovReg(regX1, regX21)
+		b.emitMovReg(regX2, regX20)
+		b.emitLoadImm64(regX3, 0)
+		b.emitDynamicImportCall("ws2_32.dll", "send")
+		b.emitInst(0x93407C00)
+		b.emitBranch(".arm_win_sb_ret")
+	}
 
 	b.defineLabel(".arm_win_sb_zero")
 	b.emitLoadImm64(regX0, 0)
@@ -1344,13 +1416,22 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitMovReg(regX0, regX22)
 	b.emitLdr(regX1, regX21, 32)
 	b.emitLdr(regX2, regX21, 16)
-	b.emitDynamicImportCall("ws2_32.dll", "connect")
-	b.emitInst(0x2A0003E0)
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condNE, ".arm_win_tcp_close_next")
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitCall("__joss_socket_connect_cancellable")
+		b.emitLoadImm64(regX3, ^uint64(1))
+		b.emitCmp(regX0, regX3)
+		b.emitBranchCond(condEQ, ".arm_win_tcp_cancelled")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condNE, ".arm_win_tcp_close_next")
+	} else {
+		b.emitDynamicImportCall("ws2_32.dll", "connect")
+		b.emitInst(0x2A0003E0)
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condNE, ".arm_win_tcp_close_next")
+	}
 	b.emitLdr(regX0, regX29, 56)
 	b.emitDynamicImportCall("ws2_32.dll", "freeaddrinfo")
-	b.emitLoadImm64(regX0, 72)
+	b.emitLoadImm64(regX0, 80)
 	b.emitCall("__joss_os_alloc")
 	b.emitMovReg(regX23, regX0)
 	b.emitLoadStringAddr(regX1, "Socket")
@@ -1358,6 +1439,15 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitStr(regX22, regX23, 8)
 	b.emitMovReg(regX0, regX23)
 	b.emitBranch(".arm_win_tcp_ret")
+	b.defineLabel(".arm_win_tcp_cancelled")
+	b.emitMovReg(regX0, regX22)
+	b.emitDynamicImportCall("ws2_32.dll", "closesocket")
+	b.emitLdr(regX0, regX29, 56)
+	b.emitDynamicImportCall("ws2_32.dll", "freeaddrinfo")
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitCall("fn_check_cancellation")
+	}
+	b.emitBranch(".arm_win_tcp_fail")
 	b.defineLabel(".arm_win_tcp_close_next")
 	b.emitMovReg(regX0, regX22)
 	b.emitDynamicImportCall("ws2_32.dll", "closesocket")

@@ -517,9 +517,9 @@ map<string, int> $after = Memory::gcStats()
 var $next = async { return 42 }
 int $result = intval(await($next))
 map<string, int> $joined = Memory::gcStats()
-print($before["thread_handles"] >= 16)
-print($reclaimed > 0 && $after["thread_handles"] < $before["thread_handles"])
-print($result == 42 && $joined["thread_handles"] == $after["thread_handles"])
+print($before["thread_handles"] == 0)
+print($reclaimed > 0 && $after["thread_handles"] == 0)
+print($result == 42 && $joined["thread_handles"] == 0)
 `
 	out, stderr := compileAndRunNativeMemoryProbe(t, "future_handle_lifetime", source)
 	if got := strings.Join(strings.Fields(out), " "); got != "true true true" {

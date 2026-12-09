@@ -6,13 +6,27 @@ func (b *MachineCodeBuilder) emitSocketReceiveWait() {
 	b.defineLabel("__joss_socket_receive_into")         // rcx = Socket, rdx = buffer, r8 = size
 	b.emitBytes(0x48, 0x8B, 0x41, 24, 0x48, 0x85, 0xC0) // SSL state
 	b.emitJeLabel(".socket_receive_plain")
-	b.emitBytes(0x4C, 0x8B, 0x49, 32, 0x48, 0x89, 0xC1) // r9 = SSL_read, rcx = SSL state
-	b.emitJmpLabel("__joss_socket_wait_tls_read")
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitBytes(0x41, 0xB9, 1, 0, 0, 0) // r9d = 1 (SSL_read)
+		b.emitJmpLabel("__joss_socket_tls_op_cancellable")
+	} else {
+		b.emitBytes(0x4C, 0x8B, 0x49, 32, 0x48, 0x89, 0xC1) // r9 = SSL_read, rcx = SSL state
+		b.emitJmpLabel("__joss_socket_wait_tls_read")
+	}
 	b.defineLabel(".socket_receive_plain")
 	b.emitBytes(0x48, 0x8B, 0x49, 8) // rcx = descriptor
 	if usesLinuxIOCancellation(b.target, b.prog) {
 		b.emitJmpLabel("__joss_socket_read_cancellable")
 		b.emitLinuxCancellableSocketRead()
+		b.emitLinuxCancellableSocketOps()
+	} else if usesWindowsIOCancellation(b.target, b.prog) {
+		b.emitJmpLabel("__joss_socket_read_cancellable")
+		b.emitWindowsCancellableSocketRead()
+		b.emitWindowsCancellableSocketOps()
+	} else if usesDarwinIOCancellation(b.target, b.prog) {
+		b.emitJmpLabel("__joss_socket_read_cancellable")
+		b.emitDarwinCancellableSocketRead()
+		b.emitDarwinCancellableSocketOps()
 	} else {
 		b.emitJmpLabel("__joss_socket_wait_read")
 	}
@@ -33,14 +47,28 @@ func (b *ARM64Builder) emitSocketReceiveWait() {
 	b.emitLdr(regX4, regX0, 24)
 	b.emitCmp(regX4, regXZR)
 	b.emitBranchCond(condEQ, ".arm_socket_receive_plain")
-	b.emitLdr(regX3, regX0, 32) // SSL_read
-	b.emitMovReg(regX0, regX4)  // SSL state
-	b.emitBranch("__joss_socket_wait_tls_read")
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitLoadImm64(regX3, 1) // opKind = 1 (SSL_read)
+		b.emitBranch("__joss_socket_tls_op_cancellable")
+	} else {
+		b.emitLdr(regX3, regX0, 32) // SSL_read
+		b.emitMovReg(regX0, regX4)  // SSL state
+		b.emitBranch("__joss_socket_wait_tls_read")
+	}
 	b.defineLabel(".arm_socket_receive_plain")
 	b.emitLdr(regX0, regX0, 8) // descriptor
 	if usesLinuxIOCancellation(b.target, b.prog) {
 		b.emitBranch("__joss_socket_read_cancellable")
 		b.emitLinuxCancellableSocketRead()
+		b.emitLinuxCancellableSocketOps()
+	} else if usesWindowsIOCancellation(b.target, b.prog) {
+		b.emitBranch("__joss_socket_read_cancellable")
+		b.emitWindowsCancellableSocketRead()
+		b.emitWindowsCancellableSocketOps()
+	} else if usesDarwinIOCancellation(b.target, b.prog) {
+		b.emitBranch("__joss_socket_read_cancellable")
+		b.emitDarwinCancellableSocketRead()
+		b.emitDarwinCancellableSocketOps()
 	} else {
 		b.emitBranch("__joss_socket_wait_read")
 	}

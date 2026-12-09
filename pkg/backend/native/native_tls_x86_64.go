@@ -80,6 +80,7 @@ func (b *MachineCodeBuilder) emitSocketTLS() {
 		{"SSL_shutdown", 48},
 		{"SSL_free", 56},
 		{"SSL_CTX_free", 64},
+		{"SSL_get_error", 72},
 	}
 	for _, sym := range persistentSyms {
 		resolveSym(sym.name)
@@ -204,18 +205,52 @@ func (b *MachineCodeBuilder) emitSocketTLS() {
 	resolveSym("SSL_connect")
 	b.emitBytes(0x48, 0x85, 0xC0)
 	b.emitJeLabel(".sock_tls_ssl_fail")
-	if b.target.OS == "windows" {
-		b.emitBytes(0x49, 0x8B, 0x4E, 24)
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitBytes(0x4C, 0x89, 0xF1) // rcx = sockObj
+		b.emitBytes(0x48, 0x89, 0xC2) // rdx = SSL_connect
+		b.emitBytes(0x45, 0x31, 0xC0) // r8d = 0
+		b.emitBytes(0x45, 0x31, 0xC9) // r9d = 0
+		b.emitCallLabel("__joss_socket_tls_op_cancellable")
+		b.emitBytes(0x48, 0x83, 0xF8, 0xFE) // cmp rax, -2
+		b.emitJeLabel(".sock_tls_cancelled")
+		b.emitBytes(0x83, 0xF8, 0x01)
+		b.emitJneLabel(".sock_tls_ssl_fail")
 	} else {
-		b.emitBytes(0x49, 0x8B, 0x7E, 24)
+		if b.target.OS == "windows" {
+			b.emitBytes(0x49, 0x8B, 0x4E, 24)
+		} else {
+			b.emitBytes(0x49, 0x8B, 0x7E, 24)
+		}
+		b.emitBytes(0xFF, 0xD0)
+		b.emitBytes(0x83, 0xF8, 0x01) // cmp eax, 1
+		b.emitJneLabel(".sock_tls_ssl_fail")
 	}
-	b.emitBytes(0xFF, 0xD0)
-	b.emitBytes(0x83, 0xF8, 0x01) // cmp eax, 1
-	b.emitJneLabel(".sock_tls_ssl_fail")
 
 	// Success: return sockObj
 	b.emitBytes(0x4C, 0x89, 0xF0) // mov rax, r14
 	b.emitJmpLabel(".sock_tls_ret")
+
+	b.defineLabel(".sock_tls_cancelled")
+	b.emitBytes(0x49, 0x8B, 0x4E, 24)
+	if b.target.OS != "windows" {
+		b.emitBytes(0x48, 0x89, 0xCF)
+	}
+	b.emitBytes(0x49, 0x8B, 0x46, 56) // SSL_free
+	b.emitBytes(0xFF, 0xD0)
+	b.emitBytes(0x49, 0xC7, 0x46, 24, 0, 0, 0, 0)
+	b.emitBytes(0x49, 0x8B, 0x4E, 16)
+	if b.target.OS != "windows" {
+		b.emitBytes(0x48, 0x89, 0xCF)
+	}
+	b.emitBytes(0x49, 0x8B, 0x46, 64) // SSL_CTX_free
+	b.emitBytes(0xFF, 0xD0)
+	b.emitBytes(0x49, 0xC7, 0x46, 16, 0, 0, 0, 0)
+	b.emitBytes(0x4C, 0x89, 0xF1)
+	b.emitCallLabel("fn_Socket_close")
+	if usesSocketIOCancellation(b.target, b.prog) {
+		b.emitCallLabel("fn_check_cancellation")
+	}
+	b.emitJmpLabel(".sock_tls_fail")
 
 	b.defineLabel(".sock_tls_ssl_fail")
 	if b.target.OS == "windows" {

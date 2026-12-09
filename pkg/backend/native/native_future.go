@@ -33,6 +33,18 @@ func usesLinuxIOCancellation(target Target, prog *ir.Program) bool {
 	return target.OS == "linux" && programUsesAny(prog, "async") && programUsesAny(prog, "cancel")
 }
 
+func usesWindowsIOCancellation(target Target, prog *ir.Program) bool {
+	return target.OS == "windows" && programUsesAny(prog, "async") && programUsesAny(prog, "cancel")
+}
+
+func usesDarwinIOCancellation(target Target, prog *ir.Program) bool {
+	return target.OS == "darwin" && programUsesAny(prog, "async") && programUsesAny(prog, "cancel")
+}
+
+func usesSocketIOCancellation(target Target, prog *ir.Program) bool {
+	return usesLinuxIOCancellation(target, prog) || usesWindowsIOCancellation(target, prog) || usesDarwinIOCancellation(target, prog)
+}
+
 // Compare the argument with managed allocation addresses before dereferencing
 // it. A numeric value passed through mixed must never become a write address.
 // A lookup holds the allocator lock and runs without parking the current task.
@@ -53,9 +65,9 @@ func (b *MachineCodeBuilder) emitFutureCancellation() {
 	b.emitBytes(0x83, 0x79, futureCancelOffset, 0)
 	b.emitJneLabel(".future_cancel_release")
 	b.emitBytes(0xC7, 0x41, futureCancelOffset, 1, 0, 0, 0) // release-store
-	if usesLinuxIOCancellation(b.target, b.prog) {
+	if usesSocketIOCancellation(b.target, b.prog) {
 		b.emitBytes(0x48, 0x8B, 0x41, futureIOEvent, 0x48, 0x85, 0xC0)
-		b.emitJneLabel("__joss_cancel_linux_io")
+		b.emitJneLabel("__joss_cancel_socket_io")
 	}
 	if b.programUsesAny("joss_channel_event_register") || usesFutureCompletion(b.prog) || usesCancellableTimers(b.prog) {
 		b.emitBytes(0x48, 0x8B, 0x49, futureWaitEvent) // rcx = registered event
@@ -94,6 +106,12 @@ func (b *MachineCodeBuilder) emitFutureCancellation() {
 	if usesLinuxIOCancellation(b.target, b.prog) {
 		b.emitLinuxIOCancelSignal()
 	}
+	if usesWindowsIOCancellation(b.target, b.prog) {
+		b.emitWindowsIOCancelSignal()
+	}
+	if usesDarwinIOCancellation(b.target, b.prog) {
+		b.emitDarwinIOCancelSignal()
+	}
 }
 
 func (b *ARM64Builder) emitFutureCancellation() {
@@ -120,10 +138,10 @@ func (b *ARM64Builder) emitFutureCancellation() {
 	b.emitCmp(regX3, regXZR)
 	b.emitBranchCond(condNE, ".arm_future_cancel_release")
 	b.emitInst(0x889FFC02) // stlr w2,[x0]
-	if usesLinuxIOCancellation(b.target, b.prog) {
+	if usesSocketIOCancellation(b.target, b.prog) {
 		b.emitLdr(regX3, regX0, futureIOEvent-futureCancelOffset)
 		b.emitCmp(regX3, regXZR)
-		b.emitBranchCond(condNE, "__joss_cancel_linux_io")
+		b.emitBranchCond(condNE, "__joss_cancel_socket_io")
 	}
 	if programUsesAny(b.prog, "joss_channel_event_register") || usesFutureCompletion(b.prog) || usesCancellableTimers(b.prog) {
 		b.emitLdr(regX0, regX0, futureWaitEvent-futureCancelOffset)
@@ -160,6 +178,12 @@ func (b *ARM64Builder) emitFutureCancellation() {
 	b.emitRet(regX30)
 	if usesLinuxIOCancellation(b.target, b.prog) {
 		b.emitLinuxIOCancelSignal()
+	}
+	if usesWindowsIOCancellation(b.target, b.prog) {
+		b.emitWindowsIOCancelSignal()
+	}
+	if usesDarwinIOCancellation(b.target, b.prog) {
+		b.emitDarwinIOCancelSignal()
 	}
 }
 
