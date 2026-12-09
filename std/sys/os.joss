@@ -6,7 +6,7 @@ private func joss_raw_unmap(int $base, int $size): void
 private func joss_raw_zero(int $destination, int $size): void
 private func joss_raw_copy(int $destination, int $source, int $size): void
 private func joss_file_remove(string $path): int
-private func joss_stream_open(string $path, int $mode): int
+private func joss_stream_open(string $path, int $mode, bool $namedPipe): int
 private func joss_stream_read(int $stream, int $buffer, int $bytes): int
 private func joss_stream_write(int $stream, int $buffer, int $bytes): int
 private func joss_stream_seek(int $stream, int $offset, int $whence): int
@@ -90,7 +90,7 @@ public class JossOS {
         }
         int $res = 0
         unsafe {
-            $res = joss_stream_open($path, $flags)
+            $res = joss_stream_open($path, $flags, strtolower(substr($path, 0, 9)) == "\\\\.\\pipe\\")
         }
         return $res
     }
@@ -189,6 +189,9 @@ private func __joss_stream_transfer(int $buffer, int $size, int $count, int $str
             } : {
                 $result = joss_stream_read($stream, $buffer + $transferred, $chunk)
             }
+        }
+        ($result == - 995) ? {
+            check_cancellation()
         }
         ($result <= 0) ? {
             break

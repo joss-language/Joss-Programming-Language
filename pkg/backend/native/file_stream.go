@@ -117,8 +117,10 @@ func (b *ARM64Builder) emitStreamOpen() {
 	const name = "joss_stream_open"
 	b.defineLabel(name)
 	windows := b.target.OS == "windows"
+	cancellable := usesWindowsIOCancellation(b.target, b.prog)
 	if windows {
-		b.emitProlog(16)
+		b.emitProlog(32)
+		b.emitStr(regX2, regSP, 16)
 	}
 	for index, mode := range streamOpenModes {
 		miss := fmt.Sprintf(".stream_open_mode_%d", index)
@@ -143,11 +145,26 @@ func (b *ARM64Builder) emitStreamOpen() {
 		b.emitLoadImm64(regX2, 7) // share read/write/delete
 		b.emitMovReg(regX3, regXZR)
 		b.emitLoadImm64(regX5, 128) // FILE_ATTRIBUTE_NORMAL
+		if cancellable {
+			b.emitLdr(regX2, regSP, 16)
+			b.emitCmp(regX2, regXZR)
+			b.emitBranchCond(condEQ, ".arm_stream_open_attributes")
+			b.emitLoadImm64(regX5, 0x40000080) // FILE_FLAG_OVERLAPPED | FILE_ATTRIBUTE_NORMAL
+			b.defineLabel(".arm_stream_open_attributes")
+			b.emitLoadImm64(regX2, 7)
+		}
 		b.emitMovReg(regX6, regXZR)
 		b.emitDynamicImportCall("KERNEL32.dll", "CreateFileA")
 		b.emitLoadImm64(regX1, ^uint64(0))
 		b.emitCmp(regX0, regX1)
-		b.emitBranchCond(condNE, name+"_done")
+		b.emitBranchCond(condEQ, name+"_fail")
+		if cancellable {
+			b.emitLdr(regX2, regSP, 16)
+			b.emitCmp(regX2, regXZR)
+			b.emitBranchCond(condEQ, name+"_done")
+			b.emitAddImm(regX0, regX0, 1) // tag the overlapped pipe handle
+		}
+		b.emitBranch(name + "_done")
 	} else {
 		b.emitMovReg(regX1, regX0)
 		directory := ^uint64(99) // AT_FDCWD = -100 on Linux
@@ -165,13 +182,22 @@ func (b *ARM64Builder) emitStreamOpen() {
 	b.emitMovReg(regX0, regXZR)
 	b.defineLabel(name + "_done")
 	if windows {
-		b.emitEpilog(16)
+		b.emitEpilog(32)
 	} else {
 		b.emitRet(regX30)
 	}
 }
 
 func (b *ARM64Builder) emitWindowsStreamOperation(name, api string) {
+	if usesWindowsIOCancellation(b.target, b.prog) {
+		b.emitInst(0xF240001F) // tst x0,#1
+		b.emitBranchCond(condEQ, name+"_synchronous")
+		b.emitSubImm(regX0, regX0, 1)
+		if api == "ReadFile" || api == "WriteFile" {
+			b.emitBranch(name + "_overlapped")
+		}
+		b.defineLabel(name + "_synchronous")
+	}
 	b.emitProlog(32)
 	switch api {
 	case "ReadFile", "WriteFile":
@@ -196,6 +222,9 @@ func (b *ARM64Builder) emitWindowsStreamOperation(name, api string) {
 	b.emitLoadImm64(regX0, ^uint64(0))
 	b.defineLabel(name + "_done")
 	b.emitEpilog(32)
+	if usesWindowsIOCancellation(b.target, b.prog) && (api == "ReadFile" || api == "WriteFile") {
+		b.emitWindowsOverlappedStreamOperation(name, api)
+	}
 }
 
 func (b *ARM64Builder) emitStreamSyscall(linux, darwin uint32) {
@@ -220,8 +249,9 @@ func (b *MachineCodeBuilder) emitStreamOpen() {
 	const name = "joss_stream_open"
 	b.defineLabel(name)
 	windows := b.target.OS == "windows"
+	cancellable := usesWindowsIOCancellation(b.target, b.prog)
 	if windows {
-		b.emitBytes(0x48, 0x83, 0xEC, 56) // sub rsp, 56
+		b.emitBytes(0x48, 0x83, 0xEC, 72) // home area, stack arguments, saved tag
 	}
 	for index, mode := range streamOpenModes {
 		miss := fmt.Sprintf(".stream_open_mode_%d", index)
@@ -250,14 +280,28 @@ func (b *MachineCodeBuilder) emitStreamOpen() {
 	b.emitJmpLabel(name + "_fail")
 	b.defineLabel(".stream_open_call")
 	if windows {
-		b.emitBytes(0x41, 0xB8, 7, 0, 0, 0)                   // mov r8d, share read/write/delete
-		b.emitBytes(0x45, 0x31, 0xC9)                         // xor r9d, r9d (security)
-		b.emitBytes(0x4C, 0x89, 0x54, 0x24, 32)               // [rsp+32] = disposition
-		b.emitBytes(0x48, 0xC7, 0x44, 0x24, 40, 128, 0, 0, 0) // attributes = FILE_ATTRIBUTE_NORMAL
-		b.emitBytes(0x48, 0xC7, 0x44, 0x24, 48, 0, 0, 0, 0)   // template = NULL
+		b.emitBytes(0x48, 0xC7, 0x44, 0x24, 40, 128, 0, 0, 0) // FILE_ATTRIBUTE_NORMAL
+		if cancellable {
+			b.emitBytes(0x4D, 0x85, 0xC0) // test namedPipe
+			b.emitBytes(0x4C, 0x89, 0x44, 0x24, 56)
+			b.emitJeLabel(".stream_open_attributes")
+			b.emitBytes(0x48, 0xC7, 0x44, 0x24, 40)
+			b.emitU32(0x40000080) // FILE_FLAG_OVERLAPPED | FILE_ATTRIBUTE_NORMAL
+			b.defineLabel(".stream_open_attributes")
+		}
+		b.emitBytes(0x41, 0xB8, 7, 0, 0, 0)                 // mov r8d, share read/write/delete
+		b.emitBytes(0x45, 0x31, 0xC9)                       // xor r9d, r9d (security)
+		b.emitBytes(0x4C, 0x89, 0x54, 0x24, 32)             // [rsp+32] = disposition
+		b.emitBytes(0x48, 0xC7, 0x44, 0x24, 48, 0, 0, 0, 0) // template = NULL
 		b.emitKernel32Call("CreateFileA")
 		b.emitBytes(0x48, 0x83, 0xF8, 0xFF) // cmp rax, INVALID_HANDLE_VALUE
-		b.emitJneLabel(name + "_done")
+		b.emitJeLabel(name + "_fail")
+		if cancellable {
+			b.emitBytes(0x48, 0x83, 0x7C, 0x24, 56, 0)
+			b.emitJeLabel(name + "_done")
+			b.emitBytes(0x48, 0xFF, 0xC0) // tag the overlapped pipe handle
+		}
+		b.emitJmpLabel(name + "_done")
 	} else {
 		b.emitBytes(0xBA, 0xB6, 0x01, 0, 0) // mov edx, 0666
 		b.emitStreamSyscall(2, 5)
@@ -269,12 +313,21 @@ func (b *MachineCodeBuilder) emitStreamOpen() {
 	b.emitBytes(0x31, 0xC0) // xor eax, eax
 	b.defineLabel(name + "_done")
 	if windows {
-		b.emitBytes(0x48, 0x83, 0xC4, 56) // add rsp, 56
+		b.emitBytes(0x48, 0x83, 0xC4, 72)
 	}
 	b.emitBytes(0xC3)
 }
 
 func (b *MachineCodeBuilder) emitWindowsStreamOperation(name, api string) {
+	if usesWindowsIOCancellation(b.target, b.prog) {
+		b.emitBytes(0xF6, 0xC1, 1) // test cl,1
+		b.emitJeLabel(name + "_synchronous")
+		b.emitBytes(0x48, 0xFF, 0xC9)
+		if api == "ReadFile" || api == "WriteFile" {
+			b.emitJmpLabel(name + "_overlapped")
+		}
+		b.defineLabel(name + "_synchronous")
+	}
 	b.emitBytes(0x48, 0x83, 0xEC, 56) // sub rsp, 56
 	switch api {
 	case "ReadFile", "WriteFile":
@@ -300,6 +353,9 @@ func (b *MachineCodeBuilder) emitWindowsStreamOperation(name, api string) {
 	b.emitBytes(0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF) // mov rax, -1
 	b.defineLabel(name + "_done")
 	b.emitBytes(0x48, 0x83, 0xC4, 56, 0xC3)
+	if usesWindowsIOCancellation(b.target, b.prog) && (api == "ReadFile" || api == "WriteFile") {
+		b.emitWindowsOverlappedStreamOperation(name, api)
+	}
 }
 
 func (b *MachineCodeBuilder) emitStreamSyscall(linux, darwin uint32) {

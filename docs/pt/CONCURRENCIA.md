@@ -149,7 +149,7 @@ No Linux, `System::Run` usa um descritor de processo (`pidfd`) para interromper 
 
 No macOS, `System::Run` usa uma fila de eventos do sistema (`kqueue`) para receber a notificação de saída do filho e o cancelamento da tarefa. Se a espera for cancelada, o filho continua em execução e o runtime recolhe seu estado quando ele termina. Se o sistema impedir a configuração da fila, a tarefa aguarda a saída do filho.
 
-`FileStream`, `StreamReader` e `StreamWriter` verificam o cancelamento antes de abrir um arquivo ou iniciar uma transferência e entre chamadas de leitura ou gravação. O cancelamento libera o buffer temporário e deixa o arquivo aberto para que seu responsável o feche. Uma chamada já bloqueada no sistema operacional aguarda que ele devolva o controle. Os bytes gravados antes do cancelamento permanecem no arquivo.
+`FileStream`, `StreamReader` e `StreamWriter` verificam o cancelamento antes de abrir um arquivo ou iniciar uma transferência e entre chamadas de leitura ou gravação. No Windows, a tarefa também pode cancelar leituras e gravações pendentes em um pipe nomeado local (`\\.\pipe\`). O runtime aguarda a confirmação do sistema antes de liberar o buffer. O descritor permanece aberto para que seu responsável o feche. Chamadas síncronas a arquivos comuns continuam aguardando que o sistema devolva o controle. Os bytes já gravados permanecem no destino.
 
 O runtime mantém os parâmetros HTTP, a sessão ativa, o token CSRF e as mensagens flash no contexto de execução. Uma tarefa suspensa publica essas referências junto com sua pilha para que o coletor possa preservá-las. O encerramento da solicitação remove as referências antes de reiniciar a arena.
 
