@@ -5,7 +5,10 @@ const (
 	nativeThreadContextBytes        = 0x0900
 )
 
-const nativeThreadContextError = "No se pudo inicializar el contexto del hilo nativo"
+const (
+	nativeThreadStartError   = "NativeTaskStartError: unable to start a native task"
+	nativeThreadContextError = "NativeTaskStartError: unable to initialize the native task context"
+)
 
 var nativeThreadZeroOffsets = [...]uint32{
 	dataOffArenaCur, dataOffArenaEnd, dataOffActiveArena, dataOffRequestState,

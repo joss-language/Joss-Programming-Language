@@ -2305,6 +2305,7 @@ var $task = async {
         usleep(1000)
     }
 }
+
 print(recv($started) === true)
 cancel($task)
 cancel($task)
@@ -2423,5 +2424,47 @@ print(Memory::gcStats()["thread_handles"] == 0)
 		if got := strings.ReplaceAll(string(out), "\r\n", "\n"); err != nil || got != want {
 			t.Fatalf("%v: output %q, error %v, want %q", args, got, err, want)
 		}
+	}
+}
+
+func TestDifferential_NativeFutureStartFailure(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("uses Linux x86-64 process address-space and thread stack limits")
+	}
+	const source = `
+var $channel = make_chan()
+try {
+    var $job = async {
+        print(false)
+        recv($channel)
+    }
+    close($channel)
+    await($job)
+    print(false)
+} catch ($failure) {
+    print(strval($failure) === "NativeTaskStartError: unable to start a native task")
+}
+print(Memory::gcStats()["active_threads"] == 0)
+print(Memory::gcStats()["thread_handles"] == 0)
+`
+	exe := buildNativeTestServerExe(t, source, "native_task_start_failure")
+	for _, testcase := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"unrestricted", []string{exe}, "false\nfalse\ntrue\ntrue\n"},
+		// The executable fits in this address space, but another 8-MiB
+		// pthread stack cannot fit. The closure would block if run inline.
+		{"constrained", []string{"sh", "-c", `ulimit -s 8192 && ulimit -v 8192 && exec "$1"`, "sh", exe}, "true\ntrue\ntrue\n"},
+	} {
+		t.Run(testcase.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, testcase.args[0], testcase.args[1:]...).CombinedOutput()
+			if err != nil || string(out) != testcase.want {
+				t.Fatalf("native task start: output %q, error %v, want %q", out, err, testcase.want)
+			}
+		})
 	}
 }

@@ -137,6 +137,8 @@ Salida en la terminal:
 Error recuperado con éxito: Fallo al conectar con el servidor externo
 ```
 
+Si el sistema rechaza el arranque, `async` lanza `NativeTaskStartError` sin ejecutar el bloque. Si falla la inicialización dentro del hilo, el `Future` publica ese error y `await` lo vuelve a lanzar.
+
 Para solicitar la cancelación de una tarea, llama a `cancel($tarea)`. La tarea puede llamar a `check_cancellation()` para observar la solicitud. La cancelación también despierta las tareas bloqueadas en `send`, `recv` o `select`. También despierta a las tareas que esperan en `sleep` o `usleep`. Cancelar una tarea que está en `await` interrumpe su espera y deja que la tarea esperada continúe. Si una operación de canal ya se completó, conserva su resultado. Si el error sale de la tarea, `await($tarea)` vuelve a lanzar `ExecutionCancelled: task cancelled`.
 
 ---

@@ -3643,24 +3643,17 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.emitCallLabel("__joss_thread_context_install")
 		b.emitJmpLabel(".thread_done")
 		b.defineLabel(".thread_context_failed")
+		b.emitLeaRAXString(nativeThreadContextError)
+		b.emitBytes(0x48, 0x89, 0x43, 8) // original error becomes the Future outcome
+		b.emitBytes(0x48, 0xC7, 0x43, futureFailureOffset, futureThrown, 0, 0, 0)
+		b.emitJmpLabel(".thread_done")
 		if b.isJITMode {
-			const message = nativeThreadContextError + "\n"
-			b.emitBytes(0xB9, 1, 0, 0, 0) // stderr
-			b.emitLeaRDXString(message)
-			b.emitBytes(0x41, 0xB8)
-			b.emitU32(uint32(len(message))) // mov r8d, length
-			b.emitCallLabel("__joss_os_write")
-			b.emitBytes(0x48, 0xC7, 0x43, futureFailureOffset, 1, 0, 0, 0) // taskBox.failed = 1
-			b.emitJmpLabel(".thread_done")
 			b.defineLabel(".jit_worker_abort")
 			b.emitBytes(0x48, 0x8D, 0xA5) // lea rsp, [rbp - 56 - worker locals]
 			b.emitU32(^uint32(56 + 40 + nativeThreadContextBytes - 1))
 			b.emitBytes(0x48, 0x8B, 0x5C, 0x24, 32)                        // mov rbx, [rsp+32]
 			b.emitBytes(0x48, 0xC7, 0x43, futureFailureOffset, 1, 0, 0, 0) // taskBox.failed = 1
 			b.emitJmpLabel(".thread_cleanup")
-		} else {
-			b.emitLeaRCXString(nativeThreadContextError)
-			b.emitCallLabel("joss_panic")
 		}
 		b.defineLabel(".thread_done")
 		if cancellableAwait {
@@ -3696,23 +3689,17 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.emitBytes(0x49, 0xC7, 0x44, 0x24, 0x10, 0x00, 0x00, 0x00, 0x00) // mov qword ptr [r12 + 16], 0 (hThread)
 		b.emitBytes(0x49, 0xC7, 0x44, 0x24, futureFailureOffset, 0, 0, 0, 0)
 		b.emitBytes(0x49, 0xC7, 0x44, 0x24, futureJoinLock, 0, 0, 0, 0)
-		b.emitMovRAXData(dataOffRequestState)
-		b.emitBytes(0x48, 0x83, 0xF8, nativeRequestOpen)
-		b.emitJneLabel(".async_request_marked")
-		b.emitBytes(0xBA, nativeRequestShared, 0, 0, 0)
-		b.emitMovDataRDX(dataOffRequestState)
-		b.defineLabel(".async_request_marked")
 		b.emitLeaRDXData(dataOffGCActiveThreads)
 		b.emitBytes(0xF0, 0x48, 0xFF, 0x02) // lock inc qword ptr [rdx] before starting the worker
 		b.emitMovRAXData(dataOffThreadContextKey)
 		b.emitBytes(0x48, 0x85, 0xC0)
-		b.emitJeLabel(".async_sync_fallback")
+		b.emitJeLabel(".async_start_failed")
 		if b.target.OS == "windows" {
 			// CreateThread(NULL, 0, __joss_thread_trampoline, taskBox, 0, NULL).
 			// The task box is process-owned until await or process shutdown.
 			b.emitMovRAXData(dataOffCreateThread)
 			b.emitBytes(0x48, 0x85, 0xC0)
-			b.emitJeLabel(".async_sync_fallback")
+			b.emitJeLabel(".async_start_failed")
 			b.emitBytes(0x31, 0xC9, 0x31, 0xD2) // xor ecx,ecx; xor edx,edx
 			b.emitLeaR8Label("__joss_thread_trampoline")
 			b.emitBytes(0x4D, 0x89, 0xE1)                         // mov r9,r12
@@ -3720,7 +3707,7 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 			b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x28, 0, 0, 0, 0) // threadId=NULL
 			b.emitBytes(0xFF, 0xD0)                               // call CreateThread
 			b.emitBytes(0x48, 0x85, 0xC0)
-			b.emitJeLabel(".async_sync_fallback")
+			b.emitJeLabel(".async_start_failed")
 			b.emitBytes(0x49, 0x89, 0x44, 0x24, 0x10) // taskBox.hThread=rax
 		} else {
 			// pthread_create(&taskBox.thread, NULL, trampoline, taskBox).
@@ -3742,25 +3729,24 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 				b.elfRelocs = append(b.elfRelocs, ELFRelocPatch{TextOffset: uint32(patchOff), Symbol: "pthread_create"})
 			}
 			b.emitBytes(0x85, 0xC0) // test eax, eax
-			b.emitJneLabel(".async_sync_fallback")
+			b.emitJneLabel(".async_start_failed")
 		}
 		b.emitLeaRDXData(dataOffGCThreadHandles)
 		b.emitBytes(0xF0, 0x48, 0xFF, 0x02) // lock inc qword ptr [rdx]
-		b.emitBytes(0x4C, 0x89, 0xE0)       // mov rax, r12
-		b.emitJmpLabel(".async_done")
-		b.defineLabel(".async_sync_fallback")
-		b.emitLeaRDXData(dataOffGCActiveThreads)
-		b.emitBytes(0xF0, 0x48, 0xFF, 0x0A) // undo the reservation when starting the worker failed
-		b.emitMovX64(1, 12)                 // rcx = Future
-		b.emitCallLabel("__joss_future_invoke")
-		if cancellableAwait {
-			b.emitMovX64(1, 12)
-			b.emitCallLabel("__joss_future_complete")
-		}
-		b.emitBytes(0x4C, 0x89, 0xE0) // mov rax, r12
-		b.defineLabel(".async_done")
+		b.emitMovRAXData(dataOffRequestState)
+		b.emitBytes(0x48, 0x83, 0xF8, nativeRequestOpen)
+		b.emitJneLabel(".async_request_marked")
+		b.emitBytes(0xBA, nativeRequestShared, 0, 0, 0)
+		b.emitMovDataRDX(dataOffRequestState)
+		b.defineLabel(".async_request_marked")
+		b.emitBytes(0x4C, 0x89, 0xE0)             // mov rax, r12
 		b.emitBytes(0x48, 0x83, 0xC4, 0x40)       // add rsp, 64
 		b.emitBytes(0x41, 0x5C, 0x5B, 0x5D, 0xC3) // pop r12, rbx, rbp; ret
+		b.defineLabel(".async_start_failed")
+		b.emitLeaRDXData(dataOffGCActiveThreads)
+		b.emitBytes(0xF0, 0x48, 0xFF, 0x0A) // undo the reservation
+		b.emitLeaRCXString(nativeThreadStartError)
+		b.emitCallLabel("__joss_rt_throw")
 
 		// fn_await(rcx = taskBox) -> rax = result
 		b.defineLabel("fn_await")

@@ -168,8 +168,8 @@ func (b *ARM64Builder) emitFutureCancelLock(label string) {
 	b.defineLabel(label + "_locked")
 }
 
-// Both worker and inline execution publish the original thrown value as the
-// Future's result. The existing join makes the published outcome visible to
+// The worker publishes the original thrown value as the Future's result.
+// The existing join makes the published outcome visible to
 // all awaiters and the collector traces the result slot as usual.
 func (b *MachineCodeBuilder) emitFutureInvoke() {
 	const record = 32
