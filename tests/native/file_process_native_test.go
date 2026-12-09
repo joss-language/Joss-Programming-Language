@@ -245,7 +245,10 @@ while ($iteration < 48) {
     $iteration = $iteration + 1
 }
 $shared->close()
-print($positions)
+var $append = FileStream::open("shared.txt", "a")
+int $appended = $append->write("!")
+$append->close()
+print($positions && $appended === 1 && file_get_contents("shared.txt") === str_repeat("ab", 48) . "!")
 `
 	dir := t.TempDir()
 	file := filepath.Join(dir, "cancel_stream.joss")

@@ -19,11 +19,13 @@ func TestNativeWindowsCancelPendingFileStreamIO(t *testing.T) {
 	const source = `
 private func cancelPending(mixed $task): bool {
     int $attempts = 0
-    while (Memory::gcStats()["parked_threads"] == 0 && $attempts < 5000) {
+    int $parked = 0
+    while ($parked == 0 && $attempts < 5000) {
+        $parked = intval(Memory::gcStats()["parked_threads"])
         usleep(1000)
         $attempts = $attempts + 1
     }
-    guard (Memory::gcStats()["parked_threads"] > 0) : { throw "pipe I/O was not pending" }
+    guard ($parked > 0) : { throw "pipe I/O was not pending" }
     cancel($task)
     try {
         await($task)

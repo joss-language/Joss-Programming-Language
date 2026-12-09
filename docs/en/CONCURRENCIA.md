@@ -149,7 +149,7 @@ On Linux, `System::Run` uses a process descriptor (`pidfd`) to interrupt the wai
 
 On macOS, `System::Run` uses a system event queue (`kqueue`) for both child exit notification and task cancellation. If the wait is cancelled, the child continues, and the runtime reaps it when it exits. If the system prevents queue setup, the task waits for the child to exit.
 
-`FileStream`, `StreamReader`, and `StreamWriter` check for cancellation before opening a file or starting a transfer and between read or write calls. On Windows, a task can also cancel pending reads and writes on a local named pipe (`\\.\pipe\`).
+`FileStream`, `StreamReader`, and `StreamWriter` check for cancellation before opening a file or starting a transfer and between read or write calls. On Windows, tasks can cancel pending reads and writes on regular files and named pipes when the driver supports cancellation. The runtime waits for system completion before releasing the buffer. Operations that share a file position run in sequence. Writes in append mode still add data at the end of the file.
 
 On Linux, tasks can cancel a pending read or write when the kernel allows `io_uring` with application-provided memory. The runtime holds the buffer until the system confirms completion and serializes operations that share a file position. The descriptor remains open, and previously written bytes remain at the destination. If the kernel cannot use the asynchronous path, file operations wait synchronously and check again for cancellation between transfers.
 

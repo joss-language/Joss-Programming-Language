@@ -6,7 +6,8 @@ private func joss_raw_unmap(int $base, int $size): void
 private func joss_raw_zero(int $destination, int $size): void
 private func joss_raw_copy(int $destination, int $source, int $size): void
 private func joss_file_remove(string $path): int
-private func joss_stream_open(string $path, int $mode, bool $namedPipe): int
+private func joss_stream_open(string $path, int $mode): int
+private func joss_stream_has_overlapped_cursor(int $stream): bool
 private func joss_stream_read(int $stream, int $buffer, int $bytes): int
 private func joss_stream_write(int $stream, int $buffer, int $bytes): int
 private func joss_stream_seek(int $stream, int $offset, int $whence): int
@@ -99,7 +100,7 @@ public class JossOS {
         }
         int $res = 0
         unsafe {
-            $res = joss_stream_open($path, $flags, strtolower(substr($path, 0, 9)) == "\\\\.\\pipe\\")
+            $res = joss_stream_open($path, $flags)
         }
         return $res
     }
@@ -110,10 +111,12 @@ public class JossOS {
 
     public static func fileStreamNeedsCursorPermit(int $stream) : bool {
         int $pageBytes = 0
+        bool $overlapped = false
         unsafe {
             $pageBytes = joss_file_ring_page_bytes()
+            $overlapped = joss_stream_has_overlapped_cursor($stream)
         }
-        return $pageBytes > 0 && JossOS::ftellRaw($stream) >= 0
+        return $overlapped || ($pageBytes > 0 && JossOS::ftellRaw($stream) >= 0)
     }
 
     public static func fwriteRaw(int $buf, int $size, int $count, int $stream) : int {
