@@ -428,7 +428,7 @@ var $connection = $listener->accept()
 var $sender = async {
 	string $chunk = str_repeat("A", 65536)
 	int $i = 0
-	while ($i < 400) {
+	while ($i < 1000) {
 		$connection->send($chunk)
 		$i = $i + 1
 	}
