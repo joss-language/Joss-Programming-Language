@@ -3603,6 +3603,9 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 			taskBytes = futureBytes
 			b.emitFutureAwait(b.programUsesAny("cancel"))
 		}
+		if usesLinuxIOCancellation(b.target, b.prog) {
+			taskBytes = futureIOBytes
+		}
 		b.emitFutureInvoke()
 		b.defineLabel("__joss_thread_trampoline")
 		b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
@@ -3692,6 +3695,9 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.emitBytes(0x49, 0xC7, 0x44, 0x24, 0x10, 0x00, 0x00, 0x00, 0x00) // mov qword ptr [r12 + 16], 0 (hThread)
 		b.emitBytes(0x49, 0xC7, 0x44, 0x24, futureFailureOffset, 0, 0, 0, 0)
 		b.emitBytes(0x49, 0xC7, 0x44, 0x24, futureJoinLock, 0, 0, 0, 0)
+		if taskBytes == futureIOBytes {
+			b.emitBytes(0x49, 0xC7, 0x44, 0x24, futureIOEvent, 0, 0, 0, 0)
+		}
 		b.emitLeaRDXData(dataOffGCActiveThreads)
 		b.emitBytes(0xF0, 0x48, 0xFF, 0x02) // lock inc qword ptr [rdx] before starting the worker
 		b.emitMovRAXData(dataOffThreadContextKey)

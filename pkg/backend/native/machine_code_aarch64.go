@@ -1853,6 +1853,9 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 			taskBytes = futureBytes
 			b.emitFutureAwait(programUsesAny(b.prog, "cancel"))
 		}
+		if usesLinuxIOCancellation(b.target, b.prog) {
+			taskBytes = futureIOBytes
+		}
 		b.emitFutureInvoke()
 		workerLocals := int32(32)
 		workerRegisters := []uint32{regX19}
@@ -1941,6 +1944,9 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitStr(regXZR, regX20, 16)
 		b.emitStr(regXZR, regX20, futureFailureOffset)
 		b.emitStr(regXZR, regX20, futureJoinLock)
+		if taskBytes == futureIOBytes {
+			b.emitStr(regXZR, regX20, futureIOEvent)
+		}
 		b.emitGCWorkerCountChange(".arm_async_gc_reserve", true)
 		b.emitLoadDataAddr(regX1, dataOffThreadContextKey)
 		b.emitLdr(regX2, regX1, 0)

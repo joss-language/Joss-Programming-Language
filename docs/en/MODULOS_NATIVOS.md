@@ -140,6 +140,8 @@ In native execution, `worker_capacity` reports the number of logical CPUs detect
 
 Several tasks can await the same `Future`. The task publishes its result and notifies each waiter, including in programs without `cancel`. If the task has a dedicated thread, a single thread joins it and releases its native resource.
 
+On Linux, `cancel` wakes a blocked plain TCP read inside an `async` task. If cancellation wins the wait, `await` propagates `ExecutionCancelled`. The connection stays open and another task can read from it.
+
 `thread_handles` counts native thread resources still held by a `Future`. The runtime releases them when `await` completes or when it collects an unreachable `Future` whose thread has exited.
 
 Each closure instance carries its own capture environment. The native call passes that environment directly to the compiled function.

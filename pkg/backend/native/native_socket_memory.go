@@ -10,7 +10,12 @@ func (b *MachineCodeBuilder) emitSocketReceiveWait() {
 	b.emitJmpLabel("__joss_socket_wait_tls_read")
 	b.defineLabel(".socket_receive_plain")
 	b.emitBytes(0x48, 0x8B, 0x49, 8) // rcx = descriptor
-	b.emitJmpLabel("__joss_socket_wait_read")
+	if usesLinuxIOCancellation(b.target, b.prog) {
+		b.emitJmpLabel("__joss_socket_read_cancellable")
+		b.emitLinuxCancellableSocketRead()
+	} else {
+		b.emitJmpLabel("__joss_socket_wait_read")
+	}
 
 	b.emitNativeWaitSafepointArgs("__joss_socket_wait_tls_read", "__joss_socket_tls_read_platform", 4)
 	if b.target.OS == "windows" {
@@ -33,7 +38,12 @@ func (b *ARM64Builder) emitSocketReceiveWait() {
 	b.emitBranch("__joss_socket_wait_tls_read")
 	b.defineLabel(".arm_socket_receive_plain")
 	b.emitLdr(regX0, regX0, 8) // descriptor
-	b.emitBranch("__joss_socket_wait_read")
+	if usesLinuxIOCancellation(b.target, b.prog) {
+		b.emitBranch("__joss_socket_read_cancellable")
+		b.emitLinuxCancellableSocketRead()
+	} else {
+		b.emitBranch("__joss_socket_wait_read")
+	}
 
 	b.emitNativeWaitSafepointArgs("__joss_socket_wait_tls_read", "__joss_socket_tls_read_platform", 4)
 	b.emitProlog(16)

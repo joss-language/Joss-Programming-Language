@@ -149,6 +149,8 @@ En ejecución nativa, `worker_capacity` indica cuántas CPU lógicas detectó el
 
 Varias tareas pueden esperar el mismo `Future`. La tarea publica su resultado y avisa a quienes esperan, incluso en programas sin `cancel`. Si la tarea tiene un hilo dedicado, un solo hilo recoge y libera su recurso nativo.
 
+En Linux, `cancel` despierta una lectura TCP sin TLS que esté bloqueada dentro de una tarea `async`. Si la cancelación gana la espera, `await` propaga `ExecutionCancelled`. La conexión sigue abierta y se puede volver a leer desde otra tarea.
+
 `thread_handles` cuenta los recursos de hilos nativos que siguen asociados a un `Future`. El runtime los libera al completar `await` o al recolectar un `Future` inaccesible cuyo hilo ya terminó.
 
 Cada instancia de una clausura lleva su propio entorno de captura. La llamada nativa entrega ese entorno directamente a la función compilada.

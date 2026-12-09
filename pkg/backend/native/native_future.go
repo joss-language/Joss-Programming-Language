@@ -10,6 +10,8 @@ const (
 	futureCompleted     = 56
 	futureWaiters       = 64
 	futureBytes         = 72
+	futureIOEvent       = futureBytes
+	futureIOBytes       = futureIOEvent + 8
 	futureThrown        = 2
 
 	futexWaitPrivate = 128
@@ -25,6 +27,10 @@ func usesFutureCompletion(prog *ir.Program) bool {
 
 func usesCancellableTimers(prog *ir.Program) bool {
 	return programUsesAny(prog, "async") && programUsesAny(prog, "cancel") && programUsesAny(prog, "sleep", "usleep")
+}
+
+func usesLinuxIOCancellation(target Target, prog *ir.Program) bool {
+	return target.OS == "linux" && programUsesAny(prog, "async") && programUsesAny(prog, "cancel")
 }
 
 // Compare the argument with managed allocation addresses before dereferencing
@@ -47,6 +53,10 @@ func (b *MachineCodeBuilder) emitFutureCancellation() {
 	b.emitBytes(0x83, 0x79, futureCancelOffset, 0)
 	b.emitJneLabel(".future_cancel_release")
 	b.emitBytes(0xC7, 0x41, futureCancelOffset, 1, 0, 0, 0) // release-store
+	if usesLinuxIOCancellation(b.target, b.prog) {
+		b.emitBytes(0x48, 0x8B, 0x41, futureIOEvent, 0x48, 0x85, 0xC0)
+		b.emitJneLabel("__joss_cancel_linux_io")
+	}
 	if b.programUsesAny("joss_channel_event_register") || usesFutureCompletion(b.prog) || usesCancellableTimers(b.prog) {
 		b.emitBytes(0x48, 0x8B, 0x49, futureWaitEvent) // rcx = registered event
 		b.emitBytes(0x48, 0x85, 0xC9)
@@ -81,6 +91,9 @@ func (b *MachineCodeBuilder) emitFutureCancellation() {
 	b.emitJmpLabel("__joss_rt_throw")
 	b.defineLabel(".future_cancel_check_done")
 	b.emitBytes(0x31, 0xC0, 0xC3)
+	if usesLinuxIOCancellation(b.target, b.prog) {
+		b.emitLinuxIOCancelSignal()
+	}
 }
 
 func (b *ARM64Builder) emitFutureCancellation() {
@@ -107,6 +120,11 @@ func (b *ARM64Builder) emitFutureCancellation() {
 	b.emitCmp(regX3, regXZR)
 	b.emitBranchCond(condNE, ".arm_future_cancel_release")
 	b.emitInst(0x889FFC02) // stlr w2,[x0]
+	if usesLinuxIOCancellation(b.target, b.prog) {
+		b.emitLdr(regX3, regX0, futureIOEvent-futureCancelOffset)
+		b.emitCmp(regX3, regXZR)
+		b.emitBranchCond(condNE, "__joss_cancel_linux_io")
+	}
 	if programUsesAny(b.prog, "joss_channel_event_register") || usesFutureCompletion(b.prog) || usesCancellableTimers(b.prog) {
 		b.emitLdr(regX0, regX0, futureWaitEvent-futureCancelOffset)
 		b.emitCmp(regX0, regXZR)
@@ -140,6 +158,9 @@ func (b *ARM64Builder) emitFutureCancellation() {
 	b.emitBranch("__joss_rt_throw")
 	b.defineLabel(".arm_future_cancel_check_done")
 	b.emitRet(regX30)
+	if usesLinuxIOCancellation(b.target, b.prog) {
+		b.emitLinuxIOCancelSignal()
+	}
 }
 
 func (b *MachineCodeBuilder) emitFutureCancelLock(label string) {
