@@ -12,6 +12,10 @@ const (
 // futureIOEvent before closing both pipe descriptors.
 func (b *MachineCodeBuilder) emitDarwinIOCancelSignal() {
 	b.defineLabel("__joss_cancel_socket_io") // rax = write_fd + 1, lock held
+	if usesDarwinFileAIO(b.target, b.prog) {
+		b.emitBytes(0x48, 0x0F, 0xBA, 0xE0, 62) // bt rax,62 (tagged file AIO)
+		b.emitJbLabel("__joss_darwin_cancel_file_io")
+	}
 	b.emitBytes(0x57, 0x56, 0x48, 0x83, 0xEC, 24)
 	b.emitBytes(0x8D, 0x78, 0xFF) // edi = write_fd
 	b.emitBytes(0x89, 0x7C, 0x24, 16)
@@ -34,6 +38,11 @@ func (b *MachineCodeBuilder) emitDarwinIOCancelSignal() {
 
 func (b *ARM64Builder) emitDarwinIOCancelSignal() {
 	b.defineLabel("__joss_cancel_socket_io") // x3 = write_fd + 1, lock held
+	if usesDarwinFileAIO(b.target, b.prog) {
+		b.emitInst(0x92420060) // and x0,x3,#(1<<62)
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condNE, "__joss_darwin_cancel_file_io")
+	}
 	b.emitProlog(32)
 	b.emitSubImm(regX0, regX3, 1)
 	b.emitStr(regX0, regSP, 16)

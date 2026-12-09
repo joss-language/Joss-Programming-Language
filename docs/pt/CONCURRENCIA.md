@@ -153,6 +153,8 @@ No macOS, `System::Run` usa uma fila de eventos do sistema (`kqueue`) para receb
 
 No Linux, as tarefas podem cancelar uma leitura ou gravação pendente quando o kernel permite `io_uring` com memória fornecida pelo aplicativo. O runtime mantém o buffer até o sistema confirmar a conclusão e serializa operações que compartilham a posição no arquivo. O descritor permanece aberto e os bytes já gravados permanecem no destino. Quando o kernel não admite o caminho assíncrono, a operação aguarda de forma síncrona e verifica novamente o cancelamento entre transferências.
 
+No macOS, o runtime solicita o cancelamento por AIO para leituras e gravações pendentes em arquivos com posição ajustável. Se o kernel já estiver processando a operação e exigir sua conclusão, o runtime mantém o buffer até receber o resultado. Operações que compartilham a posição do arquivo são executadas em sequência, e as gravações em modo append mantêm seu comportamento.
+
 O runtime mantém os parâmetros HTTP, a sessão ativa, o token CSRF e as mensagens flash no contexto de execução. Uma tarefa suspensa publica essas referências junto com sua pilha para que o coletor possa preservá-las. O encerramento da solicitação remove as referências antes de reiniciar a arena.
 
 O servidor nativo reutiliza workers e limita a fila de conexões de acordo com a capacidade de CPU disponível. Ele lê conexões em paralelo quando a aplicação usa uma conexão de banco de dados compartilhada ou sessões em arquivo. Nesses casos, serializa a preparação de respostas para proteger esses recursos.

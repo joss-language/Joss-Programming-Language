@@ -21,6 +21,10 @@ private func joss_file_ring_register(int $event): bool
 private func joss_file_ring_poll(int $pollfds): int
 private func joss_file_ring_load32(int $address): int
 private func joss_file_ring_store32(int $address, int $value): void
+private func joss_darwin_file_aio_supported(): bool
+private func joss_darwin_file_aio_active(): bool
+private func joss_darwin_file_aio_append(int $stream): bool
+private func joss_darwin_file_aio_transfer(int $fd, int $position, int $buffer, int $bytes, bool $write): int
 private func joss_process_mode(): int
 private func joss_process_copy(int $destination, string $command, int $bytes): void
 private func joss_process_run(int $command): int
@@ -112,11 +116,13 @@ public class JossOS {
     public static func fileStreamNeedsCursorPermit(int $stream) : bool {
         int $pageBytes = 0
         bool $overlapped = false
+        bool $darwin = false
         unsafe {
             $pageBytes = joss_file_ring_page_bytes()
             $overlapped = joss_stream_has_overlapped_cursor($stream)
+            $darwin = joss_darwin_file_aio_supported()
         }
-        return $overlapped || ($pageBytes > 0 && JossOS::ftellRaw($stream) >= 0)
+        return $overlapped || (($pageBytes > 0 || $darwin) && JossOS::ftellRaw($stream) >= 0)
     }
 
     public static func fwriteRaw(int $buf, int $size, int $count, int $stream) : int {
@@ -204,6 +210,9 @@ private func __joss_stream_transfer(int $buffer, int $size, int $count, int $str
         int $chunk = ($remaining > 1073741824) ? 1073741824 : $remaining
         int $result = __joss_linux_file_ring_transfer($stream, $buffer + $transferred, $chunk, $write)
         ($result == - 2147483650) ? {
+            $result = __joss_darwin_file_transfer($stream, $buffer + $transferred, $chunk, $write)
+        }
+        ($result == - 2147483650) ? {
             check_cancellation()
             unsafe {
                 $write ? {
@@ -222,6 +231,30 @@ private func __joss_stream_transfer(int $buffer, int $size, int $count, int $str
         $transferred = $transferred + $result
     }
     return intval(($transferred - ($transferred % $size)) / $size)
+}
+
+private func __joss_darwin_file_transfer(int $stream, int $buffer, int $bytes, bool $write) : int {
+    bool $active = false
+    unsafe {
+        $active = joss_darwin_file_aio_active()
+    }
+    guard ($active) : {
+        return - 2147483650
+    }
+    int $position = __joss_stream_position($stream, 0, 1)
+    guard ($position >= 0) : {
+        return - 2147483650
+    }
+    int $result = - 2147483650
+    bool $kernelUpdatesPosition = false
+    unsafe {
+        $kernelUpdatesPosition = $write && joss_darwin_file_aio_append($stream)
+        $result = joss_darwin_file_aio_transfer($stream - 1, $position, $buffer, $bytes, $write)
+    }
+    ($result > 0 &&!$kernelUpdatesPosition) ? {
+        __joss_stream_position($stream, $position + $result, 0)
+    }
+    return $result
 }
 
 // The task owns one submission ring, one cancellation event and their three

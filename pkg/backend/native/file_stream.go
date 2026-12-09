@@ -14,7 +14,8 @@ const (
 
 func usesFileCursorPermits(target Target, prog *ir.Program) bool {
 	return usesLinuxIOCancellation(target, prog) && programUsesAny(prog, "joss_file_ring_slot") ||
-		usesWindowsIOCancellation(target, prog) && programUsesAny(prog, "joss_stream_has_overlapped_cursor")
+		usesWindowsIOCancellation(target, prog) && programUsesAny(prog, "joss_stream_has_overlapped_cursor") ||
+		usesDarwinFileAIO(target, prog)
 }
 
 type streamOpenMode struct {
@@ -49,6 +50,7 @@ func (b *MachineCodeBuilder) emitKernel32Call(symbol string) {
 
 func (b *MachineCodeBuilder) emitNativeFileStreams() {
 	b.emitLinuxFileRing()
+	b.emitDarwinFileAIO()
 	if b.programUsesAny("joss_stream_has_overlapped_cursor") {
 		b.defineLabel("joss_stream_has_overlapped_cursor")
 		b.emitBytes(0x31, 0xC0)
@@ -97,6 +99,7 @@ func (b *MachineCodeBuilder) emitNativeFileStreams() {
 
 func (b *ARM64Builder) emitNativeFileStreams() {
 	b.emitLinuxFileRing()
+	b.emitDarwinFileAIO()
 	if programUsesAny(b.prog, "joss_stream_has_overlapped_cursor") {
 		b.defineLabel("joss_stream_has_overlapped_cursor")
 		if usesWindowsIOCancellation(b.target, b.prog) {

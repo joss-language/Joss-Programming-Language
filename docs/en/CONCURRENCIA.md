@@ -153,6 +153,8 @@ On macOS, `System::Run` uses a system event queue (`kqueue`) for both child exit
 
 On Linux, tasks can cancel a pending read or write when the kernel allows `io_uring` with application-provided memory. The runtime holds the buffer until the system confirms completion and serializes operations that share a file position. The descriptor remains open, and previously written bytes remain at the destination. If the kernel cannot use the asynchronous path, file operations wait synchronously and check again for cancellation between transfers.
 
+On macOS, the runtime requests cancellation through AIO for pending reads and writes on seekable files. If the kernel is already processing the operation and requires it to finish, the runtime keeps the buffer until it receives the result. Operations that share the file position run in sequence, and writes in append mode keep their behavior.
+
 The runtime keeps HTTP parameters, the active session, the CSRF token, and flash messages in the execution context. A suspended task publishes those references alongside its stack so the collector can retain them. Request cleanup removes the references before resetting the arena.
 
 The native server reuses workers and bounds its connection queue according to available CPU capacity. It reads connections concurrently when the application uses a shared database connection or file sessions. In these cases, it serializes response preparation to protect those resources.

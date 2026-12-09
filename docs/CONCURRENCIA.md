@@ -153,6 +153,8 @@ En macOS, `System::Run` combina la notificación de salida del hijo y la señal 
 
 En Linux, las tareas pueden cancelar una lectura o escritura pendiente cuando el kernel permite `io_uring` con memoria suministrada por la aplicación. El runtime mantiene el búfer hasta que el sistema confirma que la transferencia terminó y serializa las operaciones que comparten la posición de un archivo. El descriptor queda abierto y los bytes ya escritos permanecen en el destino. Cuando el kernel no admite la ruta asíncrona, se conserva la espera síncrona y se vuelve a comprobar la cancelación entre transferencias.
 
+En macOS, el runtime solicita la cancelación mediante AIO para las lecturas y escrituras pendientes de archivos que admiten una posición. Si el kernel ya está procesando la operación y requiere que termine, el runtime conserva el búfer hasta recibir el resultado. Las operaciones comparten la posición del archivo en serie y las escrituras en modo append conservan su comportamiento.
+
 El runtime mantiene los parámetros HTTP, la sesión activa, el token CSRF y los mensajes flash en el contexto de ejecución. Una tarea suspendida publica esas referencias junto con su pila para que el recolector pueda conservarlas. El cierre de la petición elimina las referencias antes de reiniciar su arena.
 
 El servidor nativo reutiliza workers y limita la cola de conexiones según la capacidad de CPU disponible. El servidor sigue leyendo conexiones en paralelo cuando la aplicación usa una conexión de base de datos compartida o sesiones de archivo. En estos casos serializa la preparación de respuestas para proteger esos recursos.
