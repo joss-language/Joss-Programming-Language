@@ -199,7 +199,7 @@ Overwriting, expiring, forgetting, or flushing an entry destroys its scope;
 former `fn_Cache_*` functions and their global tables were removed from C.
 
 `joss build` always compiles through the native AOT path (`PreparedProgram → Joss Native IR → ir.VerifyProgram → Native Backend / LLVM -O3`), generating real self-contained native executables (PE `.exe`, ELF, Mach-O) in `build/` without serializing the AST or embedding a Go runtime:
-- **Amounts and decimal**: `decimal` is represented as `double` only at the native ABI boundary; the lowerer and backend emit `fadd`/`fmul`/`fdiv` operations and explicit conversions. Numbers decoded from mixed JSON are normalized before being used as integers, avoiding interpreting IEEE-754 bits as an `int64`.
+- **Exact decimal**. The IR preserves the integer coefficient and base-ten scale. JIT and AOT share the arithmetic in `std/math/decimal.joss` and pass the value as a tagged reference. Conversion to `float` is explicit.
 - **Pure CLI programs**: Compiled to pure machine code / LLVM `-O3` (~14 KB - 32 KB) with no companion DLLs.
 - **Applications with web/DB/GUI services**: Selectively link the C11 modules in `runtime/native/` required by the program and seal the encrypted VFS/configuration with AES-256 (`env.enc`).
 
@@ -214,7 +214,7 @@ Every emitted Mach-O includes integrated ad-hoc signing (`LC_CODE_SIGNATURE`, Su
 Likewise, JPBC only defines plugin execution. When documenting
 “compilation”, state which of the representations is being used.
 
-In JIT and AOT, a console program can query resident memory with `Memory::rss()` and request a collection with `Memory::trim()`.
+In JIT and AOT, a console program can query resident memory with `Memory::rss()` and request a collection with `Memory::trim()`. If the system cannot report RSS, `Memory::rss()` returns `0`. Growth diagnostics compare RSS when both samples are available and continue to measure the managed heap separately.
 
 ### Automatic memoization of recursion
 

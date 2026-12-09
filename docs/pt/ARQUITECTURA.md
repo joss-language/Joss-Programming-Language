@@ -199,7 +199,7 @@ Sobrescrever, expirar, esquecer ou esvaziar uma entrada destrói seu scope;
 antigas funções `fn_Cache_*` e suas tabelas globais foram removidas de C.
 
 `joss build` compila sempre através da rota nativa AOT (`PreparedProgram → Joss Native IR → ir.VerifyProgram → Native Backend / LLVM -O3`), gerando executáveis nativos reais autocontidos (PE `.exe`, ELF, Mach-O) em `build/` sem serializar AST nem embarcar runtime Go:
-- **Valores e decimal**: `decimal` é representado como `double` apenas na fronteira ABI nativa; o lowerer e o backend emitem operações `fadd`/`fmul`/`fdiv` e conversões explícitas. Os números decodificados de JSON misto são normalizados antes de serem usados como inteiros, evitando interpretar os bits IEEE-754 como um `int64`.
+- **Decimal exato**. O IR preserva o coeficiente inteiro e a escala em base dez. JIT e AOT compartilham a aritmética de `std/math/decimal.joss` e transportam o valor como uma referência etiquetada. A conversão para `float` é explícita.
 - **Programas CLI puros**: São compilados para código de máquina puro / LLVM `-O3` (~14 KB - 32 KB) sem DLLs complementares.
 - **Aplicações com serviços web/DB/GUI**: Vinculam seletivamente os módulos C11 de `runtime/native/` exigidos pelo programa e selam o VFS/configuração criptografada com AES-256 (`env.enc`).
 
@@ -214,7 +214,7 @@ Todo Mach-O emitido inclui assinatura ad-hoc integrada (`LC_CODE_SIGNATURE`, Sup
 Do mesmo modo, JPBC só define execução de plugins. Ao documentar
 “compilação”, indique qual das representações está sendo usada.
 
-Em JIT e AOT, um programa de console pode consultar a memória residente com `Memory::rss()` e solicitar uma coleta com `Memory::trim()`.
+Em JIT e AOT, um programa de console pode consultar a memória residente com `Memory::rss()` e solicitar uma coleta com `Memory::trim()`. Se o sistema não fornecer uma leitura de RSS, `Memory::rss()` retorna `0`. Os diagnósticos de crescimento comparam RSS quando as duas amostras estão disponíveis e continuam medindo o heap gerenciado separadamente.
 
 ### Memoização automática de recursão
 

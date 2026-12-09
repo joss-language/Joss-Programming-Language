@@ -122,6 +122,10 @@ public func __joss_host_Memory_snapshot() : map<string, int> {
 }
 }
 
+public func __joss_memory_rss_delta(int $before, int $current): int {
+    return($before > 0 && $current > 0) ? $current - $before : 0
+}
+
 public func __joss_host_Memory_diff(map<string, int> $before): map<string, int> {
     var $now = __joss_host_Memory_snapshot()
     int $bRss = isset($before ["rss_bytes"]) ? intval($before ["rss_bytes"]) : 0
@@ -129,7 +133,7 @@ public func __joss_host_Memory_diff(map<string, int> $before): map<string, int> 
     int $bGcb = isset($before ["gc_bytes_live"]) ? intval($before ["gc_bytes_live"]) : 0
     int $bGco = isset($before ["gc_objects_live"]) ? intval($before ["gc_objects_live"]) : 0
     return {
-    "rss_delta": intval($now ["rss_bytes"]) - $bRss,
+    "rss_delta": __joss_memory_rss_delta($bRss, intval($now ["rss_bytes"])),
     "arena_delta": intval($now ["arena_bytes"]) - $bArena,
     "gc_bytes_delta": intval($now ["gc_bytes_live"]) - $bGcb,
     "gc_objects_delta": intval($now ["gc_objects_live"]) - $bGco
@@ -153,7 +157,7 @@ public func __joss_host_Memory_checkGrowth(map<string, int> $before, int $maxDel
     int $bRss = isset($before ["rss_bytes"]) ? intval($before ["rss_bytes"]) : 0
     int $bArena = isset($before ["arena_bytes"]) ? intval($before ["arena_bytes"]) : 0
     int $bGcb = isset($before ["gc_bytes_live"]) ? intval($before ["gc_bytes_live"]) : 0
-    int $rssDelta = Memory::rss() - $bRss
+    int $rssDelta = __joss_memory_rss_delta($bRss, Memory::rss())
     int $arenaDelta = Memory::arenaUsed() - $bArena
     var $st = Memory::gcStats()
     int $gcLive = isset($st ["bytes_live"]) ? intval($st ["bytes_live"]) : 0
@@ -202,7 +206,7 @@ public func __joss_memory_watchdog_tick() : void {
     ($trendTrim || $postSpikeDrop || $explicitTrim) ? {
         joss_memory_trim_raw()
         $rss = joss_memory_rss_raw()
-        $postSpikeDrop ? {
+        ($postSpikeDrop && $rss > 0) ? {
             JossMemDiagnostics::$peakRss = $rss
         }
     }

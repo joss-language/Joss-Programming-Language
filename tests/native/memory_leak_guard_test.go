@@ -26,6 +26,14 @@ func TestNative_MemoryDiagnosticsInStandaloneCLI(t *testing.T) {
 		name, source string
 	}{
 		{"RSS", `print(Memory::rss() > 0);`},
+		{"RSSUnavailable", `
+bool $missingBefore = __joss_memory_rss_delta(0, 8192) == 0;
+bool $missingNow = __joss_memory_rss_delta(8192, 0) == 0;
+bool $decreased = __joss_memory_rss_delta(8192, 4096) == -4096;
+bool $increased = __joss_memory_rss_delta(4096, 8192) == 4096;
+var $diff = Memory::diff({"rss_bytes": 0});
+print($missingBefore && $missingNow && $decreased && $increased && $diff["rss_delta"] == 0);
+`},
 		{"trim", `Memory::trim(); print(true);`},
 	} {
 		t.Run(test.name, func(t *testing.T) {

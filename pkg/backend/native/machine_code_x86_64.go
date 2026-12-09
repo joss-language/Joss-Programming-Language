@@ -5868,7 +5868,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	b.emitBytes(0x41, 0x5C, 0xC3) // pop r12; ret
 
 	// joss_memory_arena_used_raw() -> rax = used bytes in active (or request) arena
-	if b.usesAsync || b.usesExtendedStdlib || b.programUsesAny("joss_memory_rss_raw", "joss_memory_arena_used_raw", "joss_req_arena_begin", "req_arena_begin", "joss_req_arena_reset", "req_arena_reset", "joss_req_arena_release", "req_arena_release", "joss_req_arena_pause", "joss_req_arena_resume", "joss_owned_scope_begin", "joss_owned_scope_end", "joss_owned_scope_destroy") {
+	if b.usesAsync || b.usesExtendedStdlib || b.programUsesAny("joss_memory_arena_used_raw", "joss_req_arena_begin", "req_arena_begin", "joss_req_arena_reset", "req_arena_reset", "joss_req_arena_release", "req_arena_release", "joss_req_arena_pause", "joss_req_arena_resume", "joss_owned_scope_begin", "joss_owned_scope_end", "joss_owned_scope_destroy") {
 		b.defineLabel("joss_memory_arena_used_raw")
 		b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
 		b.emitCallLabel("__joss_arena_sync_out")
@@ -6655,15 +6655,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 			b.emitBytes(0x48, 0x81, 0xC4, 136, 0, 0, 0)
 			b.emitBytes(0x5F, 0x5E, 0x5B)
 		}
-		b.emitBytes(0x48, 0x83, 0xEC, 0x28)
-		b.emitCallLabel("joss_memory_arena_used_raw")
-		b.emitBytes(0x48, 0x03, 0x05)
-		patchGCBytes := b.text.Len()
-		b.emitU32(0)
-		b.relocs = append(b.relocs, machineReloc{kind: relocData, patchOffset: patchGCBytes, targetOff: dataOffGCBytesLive})
-		b.emitBytes(0x48, 0x05)
-		b.emitU32(4 * 1024 * 1024)
-		b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0xC3)
+		b.emitBytes(0x31, 0xC0, 0xC3) // RSS unavailable
 	}
 
 	// joss_memory_trim_raw() -> 1 (runs GC sweep)

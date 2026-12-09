@@ -5054,12 +5054,7 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 		b.emitLdr(regX0, regSP, 32) // WorkingSetSize at +16
 		b.emitEpilog(96)
 		b.defineLabel(".arm_rss_win_fallback")
-		b.emitCall("joss_memory_arena_used_raw")
-		b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
-		b.emitLdr(regX1, regX1, 0)
-		b.emitAdd(regX0, regX0, regX1)
-		b.emitLoadImm64(regX1, 4*1024*1024)
-		b.emitAdd(regX0, regX0, regX1)
+		b.emitLoadImm64(regX0, 0) // RSS unavailable
 		b.emitEpilog(96)
 	} else if b.target.OS == "darwin" && b.hasRelocTarget("joss_memory_rss_raw") {
 		b.emitProlog(darwinTaskInfoSize + 16)
@@ -5138,23 +5133,12 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 		b.emitLdr(regX19, regSP, 16)
 		b.emitEpilog(160)
 		b.defineLabel(".arm_rss_linux_fallback")
-		b.emitCall("joss_memory_arena_used_raw")
-		b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
-		b.emitLdr(regX1, regX1, 0)
-		b.emitAdd(regX0, regX0, regX1)
-		b.emitLoadImm64(regX1, 4*1024*1024)
-		b.emitAdd(regX0, regX0, regX1)
+		b.emitLoadImm64(regX0, 0) // RSS unavailable
 		b.emitLdr(regX19, regSP, 16)
 		b.emitEpilog(160)
 	} else {
-		b.emitProlog(16)
-		b.emitCall("joss_memory_arena_used_raw")
-		b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
-		b.emitLdr(regX1, regX1, 0)
-		b.emitAdd(regX0, regX0, regX1)
-		b.emitLoadImm64(regX1, 4*1024*1024)
-		b.emitAdd(regX0, regX0, regX1)
-		b.emitEpilog(16)
+		b.emitLoadImm64(regX0, 0) // RSS unavailable
+		b.emitRet(regX30)
 	}
 
 	b.defineLabel("joss_memory_trim_raw")

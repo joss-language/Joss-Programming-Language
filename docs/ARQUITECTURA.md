@@ -201,7 +201,7 @@ snapshot. Sobrescribir, expirar, olvidar o vaciar una entrada destruye su scope;
 `fn_Cache_*` y sus tablas globales fueron eliminados de C.
 
 `joss build` compila siempre a través de la ruta nativa AOT (`PreparedProgram → Joss Native IR → ir.VerifyProgram → Native Backend / LLVM -O3`), generando ejecutables nativos reales autocontenidos (PE `.exe`, ELF, Mach-O) en `build/` sin serializar AST ni embeber runtime Go:
-- **Importes y decimal**: `decimal` se representa como `double` únicamente en la frontera ABI nativa; el lowerer y el backend emiten operaciones `fadd`/`fmul`/`fdiv` y conversiones explícitas. Los números decodificados desde JSON mixto se normalizan antes de usarse como enteros, evitando interpretar los bits IEEE-754 como un `int64`.
+- **Decimal exacto**. El IR conserva el coeficiente entero y la escala en base diez. JIT y AOT comparten la aritmética de `std/math/decimal.joss` y transportan el valor como una referencia etiquetada. La conversión a `float` se solicita de forma explícita.
 - **Programas CLI puros**: Se compilan a código máquina puro / LLVM `-O3` (~14 KB - 32 KB) sin DLLs complementarias.
 - **Aplicaciones con servicios web/DB/GUI**: Enlazan selectivamente los módulos C11 de `runtime/native/` requeridos por el programa y sellan el VFS/configuración encriptada con AES-256 (`env.enc`).
 
@@ -216,7 +216,7 @@ Todo Mach-O emitido incluye firma ad-hoc integrada (`LC_CODE_SIGNATURE`, SuperBl
 Del mismo modo, JPBC sólo define ejecución de plugins. Al documentar
 “compilación” indique cuál de las representaciones se está usando.
 
-En JIT y AOT, un programa de consola puede consultar la memoria residente con `Memory::rss()` y solicitar una recolección con `Memory::trim()`.
+En JIT y AOT, un programa de consola puede consultar la memoria residente con `Memory::rss()` y solicitar una recolección con `Memory::trim()`. Si el sistema no entrega una lectura de RSS, `Memory::rss()` devuelve `0`. Los diagnósticos de crecimiento comparan RSS cuando ambas muestras están disponibles y siguen midiendo el heap administrado por separado.
 
 ### Memoización automática de recursión
 
