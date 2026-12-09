@@ -179,6 +179,7 @@ private func __joss_stream_transfer(int $buffer, int $size, int $count, int $str
     int $total = $size * $count
     int $transferred = 0
     while ($transferred < $total) {
+        check_cancellation()
         int $remaining = $total - $transferred
         int $chunk = ($remaining > 1073741824) ? 1073741824 : $remaining
         int $result = 0

@@ -149,6 +149,8 @@ En Linux, `System::Run` usa un descriptor del proceso (`pidfd`) para interrumpir
 
 En macOS, `System::Run` combina la notificación de salida del hijo y la señal de cancelación en una cola de eventos del sistema (`kqueue`). Si se cancela la espera, el hijo continúa y el runtime recoge su estado al salir. Si el sistema impide crear o registrar la cola, la tarea espera hasta que termine el hijo.
 
+`FileStream`, `StreamReader` y `StreamWriter` observan la cancelación antes de abrir un archivo o iniciar una transferencia y entre llamadas de lectura o escritura. Al cancelar, liberan el búfer temporal y dejan el archivo abierto para que su dueño lo cierre. Una llamada de archivo que ya está bloqueada en el sistema espera a que este devuelva el control. Los bytes escritos antes de la cancelación permanecen en el archivo.
+
 El runtime mantiene los parámetros HTTP, la sesión activa, el token CSRF y los mensajes flash en el contexto de ejecución. Una tarea suspendida publica esas referencias junto con su pila para que el recolector pueda conservarlas. El cierre de la petición elimina las referencias antes de reiniciar su arena.
 
 El servidor nativo reutiliza workers y limita la cola de conexiones según la capacidad de CPU disponible. El servidor sigue leyendo conexiones en paralelo cuando la aplicación usa una conexión de base de datos compartida o sesiones de archivo. En estos casos serializa la preparación de respuestas para proteger esos recursos.

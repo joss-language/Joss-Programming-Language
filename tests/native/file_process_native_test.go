@@ -183,6 +183,78 @@ func processWaitProbeReaped(ctx context.Context, pid int) bool {
 	return exited && exit.ExitCode() == 1 && len(out) == 0
 }
 
+func TestNativeFileStreamCancellationPreservesHandleAndData(t *testing.T) {
+	const source = `
+var $stream = FileStream::open("stream.txt", "r+")
+var $ready = make_chan(1)
+var $task = async {
+    send($ready, true)
+    while (!file_exists("release")) {}
+    bool $readCancelled = false
+    bool $writeCancelled = false
+    bool $openCancelled = false
+    try {
+        $stream->read(2)
+    } catch ($failure) {
+        $readCancelled = strval($failure) === "ExecutionCancelled: task cancelled"
+    }
+    try {
+        $stream->write("XX")
+    } catch ($failure) {
+        $writeCancelled = strval($failure) === "ExecutionCancelled: task cancelled"
+    }
+    try {
+        var $writer = FileStream::open("protected.txt", "w")
+        $writer->close()
+    } catch ($failure) {
+        $openCancelled = strval($failure) === "ExecutionCancelled: task cancelled"
+    }
+    return $readCancelled && $writeCancelled && $openCancelled
+}
+recv($ready)
+cancel($task)
+file_put_contents("release", "go")
+print(await($task) === true)
+print($stream->read(5) === "abcde")
+$stream->close()
+print(file_get_contents("protected.txt") === "keep")
+`
+	dir := t.TempDir()
+	file := filepath.Join(dir, "cancel_stream.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	binary, output, err := wbBuildWithCLI(t, dir, file, "cancel_stream", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, output)
+	}
+	for _, mode := range []struct {
+		name string
+		args []string
+	}{
+		{"JIT", []string{wbBuildJossCLI(t), "run", file}},
+		{"AOT", []string{binary}},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			work := t.TempDir()
+			for name, data := range map[string]string{"stream.txt": "abcde", "protected.txt": "keep"} {
+				if err := os.WriteFile(filepath.Join(work, name), []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, mode.args[0], mode.args[1:]...)
+			cmd.Dir = work
+			out, err := cmd.CombinedOutput()
+			got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n"))
+			if err != nil || got != "true\ntrue\ntrue" {
+				t.Fatalf("%v: output %q, error %v", cmd.Args, got, err)
+			}
+		})
+	}
+}
+
 func TestNativeFileStreamsAndProcessWithoutLibc(t *testing.T) {
 	dir := t.TempDir()
 	source := `

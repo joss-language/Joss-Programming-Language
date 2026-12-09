@@ -149,6 +149,8 @@ On Linux, `System::Run` uses a process descriptor (`pidfd`) to interrupt the wai
 
 On macOS, `System::Run` uses a system event queue (`kqueue`) for both child exit notification and task cancellation. If the wait is cancelled, the child continues, and the runtime reaps it when it exits. If the system prevents queue setup, the task waits for the child to exit.
 
+`FileStream`, `StreamReader`, and `StreamWriter` check for cancellation before opening a file or starting a transfer and between read or write calls. Cancellation releases the temporary buffer and leaves the file open for its owner to close. A file call already blocked in the operating system waits for it to return control. Bytes written before cancellation remain in the file.
+
 The runtime keeps HTTP parameters, the active session, the CSRF token, and flash messages in the execution context. A suspended task publishes those references alongside its stack so the collector can retain them. Request cleanup removes the references before resetting the arena.
 
 The native server reuses workers and bounds its connection queue according to available CPU capacity. It reads connections concurrently when the application uses a shared database connection or file sessions. In these cases, it serializes response preparation to protect those resources.
