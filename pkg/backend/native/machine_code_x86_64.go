@@ -487,6 +487,9 @@ func (b *MachineCodeBuilder) CompileInMemory(prog *ir.Program) (InMemoryExecutab
 	if host.Arch != "amd64" || b.target != host {
 		return nil, fmt.Errorf("in-memory JIT requires the current AMD64 host target (host %s, requested %s)", host, b.target)
 	}
+	if usesLinuxProcessCancellation(b.target, prog) {
+		return nil, fmt.Errorf("JOSS-NATIVE-001: cancellable Linux process waits require a linked native executable")
+	}
 	b.isJITMode = true
 	if err := b.emitSharedCode(prog); err != nil {
 		return nil, err

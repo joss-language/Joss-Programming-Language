@@ -180,6 +180,9 @@ func (b *ARM64Builder) CompileInMemory(prog *ir.Program) (InMemoryExecutable, er
 	if runtime.GOOS == "windows" {
 		return nil, fmt.Errorf("JOSS-NATIVE-001: Windows ARM64 JIT no está disponible hasta implementar resolución IAT en memoria; use AOT")
 	}
+	if usesLinuxProcessCancellation(b.target, prog) {
+		return nil, fmt.Errorf("JOSS-NATIVE-001: cancellable Linux process waits require a linked native executable")
+	}
 	if err := b.emitProgram(prog, true); err != nil {
 		return nil, err
 	}

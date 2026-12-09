@@ -122,6 +122,13 @@ func (b *MachineCodeBuilder) emitLinuxCancellableSocketRead() {
 	b.emitLeaRCXString(ioEventUnavailable)
 	b.emitCallLabel("__joss_rt_throw")
 
+	b.emitLinuxIOPoll()
+}
+
+func (b *MachineCodeBuilder) emitLinuxIOPoll() {
+	if _, emitted := b.labels["__joss_io_poll"]; emitted {
+		return
+	}
 	b.emitNativeWaitSafepoint("__joss_io_poll", "__joss_io_poll_platform")
 	b.emitMovX64(7, 1)
 	b.emitBytes(0xBE, 2, 0, 0, 0, 0x31, 0xD2, 0x45, 0x31, 0xD2, 0x45, 0x31, 0xC0)
@@ -230,6 +237,13 @@ func (b *ARM64Builder) emitLinuxCancellableSocketRead() {
 	b.emitLoadStringAddr(regX0, ioEventUnavailable)
 	b.emitCall("__joss_rt_throw")
 
+	b.emitLinuxIOPoll()
+}
+
+func (b *ARM64Builder) emitLinuxIOPoll() {
+	if _, emitted := b.labels["__joss_io_poll"]; emitted {
+		return
+	}
 	b.emitNativeWaitSafepoint("__joss_io_poll", "__joss_io_poll_platform")
 	b.emitLoadImm64(regX1, 2)
 	for _, reg := range []uint32{regX2, regX3, regX4} {

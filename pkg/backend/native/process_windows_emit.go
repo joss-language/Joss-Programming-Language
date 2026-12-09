@@ -1,8 +1,5 @@
 package native
 
-// The signed value -2147483649 cannot be a Windows process exit code.
-const processWaitCancelledBits = ^uint64(2147483648)
-
 // Process creation uses an absolute system-directory path to avoid resolving
 // cmd.exe through the project's current directory or PATH.
 func (b *MachineCodeBuilder) emitWindowsProcess() {

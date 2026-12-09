@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ import (
 
 func TestNativeProcessWaitCancellation(t *testing.T) {
 	if dir := os.Getenv("JOSS_TEST_PROCESS_WAIT_DIR"); dir != "" {
-		if err := os.WriteFile(filepath.Join(dir, "started"), nil, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "started"), []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
 			os.Exit(2)
 		}
 		deadline := time.Now().Add(20 * time.Second)
@@ -30,12 +31,12 @@ func TestNativeProcessWaitCancellation(t *testing.T) {
 		}
 		os.Exit(3)
 	}
-	if runtime.GOOS != "windows" {
-		t.Skip("process wait cancellation uses Windows process and event handles")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("process wait cancellation currently requires Windows or Linux")
 	}
 	const source = `
 var $future = async {
-    return System::Run("\"" . env("JOSS_TEST_PROCESS_WAIT_EXE") . "\" -test.run=TestNativeProcessWaitCancellation")
+    return System::Run(env("JOSS_TEST_PROCESS_WAIT_PREFIX") . "\"" . env("JOSS_TEST_PROCESS_WAIT_EXE") . "\" -test.run=TestNativeProcessWaitCancellation")
 }
 int $tries = 0
 while (!file_exists("started") && $tries < 5000) {
@@ -51,7 +52,10 @@ try {
 } catch ($error) {
     print(strval($error) === "ExecutionCancelled: task cancelled")
 }
-print(System::Run("exit 7") === 7)
+print(System::Run("exit 7") === intval(env("JOSS_TEST_PROCESS_WAIT_STATUS")))
+while (!file_exists("finish-probe")) {
+    usleep(1000)
+}
 `
 	work := t.TempDir()
 	path := filepath.Join(work, "cancel_process.joss")
@@ -77,11 +81,17 @@ print(System::Run("exit 7") === 7)
 		t.Run(mode.name, func(t *testing.T) {
 			dir := t.TempDir()
 			release := filepath.Join(dir, "release")
+			finishProbe := filepath.Join(dir, "finish-probe")
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, mode.args[0], mode.args[1:]...)
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "JOSS_TEST_PROCESS_WAIT_DIR="+dir, "JOSS_TEST_PROCESS_WAIT_EXE="+testExe)
+			prefix, status := "", "7"
+			if runtime.GOOS == "linux" {
+				prefix, status = "exec ", "1792"
+			}
+			cmd.Env = append(os.Environ(), "JOSS_TEST_PROCESS_WAIT_DIR="+dir, "JOSS_TEST_PROCESS_WAIT_EXE="+testExe,
+				"JOSS_TEST_PROCESS_WAIT_PREFIX="+prefix, "JOSS_TEST_PROCESS_WAIT_STATUS="+status)
 			out, err := cmd.StdoutPipe()
 			if err != nil {
 				t.Fatal(err)
@@ -91,6 +101,7 @@ print(System::Run("exit 7") === 7)
 			}
 			defer func() {
 				_ = os.WriteFile(release, nil, 0600)
+				_ = os.WriteFile(finishProbe, nil, 0600)
 				if cmd.ProcessState == nil {
 					cancel()
 					_ = cmd.Wait()
@@ -115,6 +126,30 @@ print(System::Run("exit 7") === 7)
 					t.Fatal("child did not finish after its wait was cancelled")
 				case <-time.After(20 * time.Millisecond):
 				}
+			}
+			if runtime.GOOS == "linux" {
+				raw, err := os.ReadFile(filepath.Join(dir, "started"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				pid, err := strconv.Atoi(string(raw))
+				if err != nil || pid <= 0 {
+					t.Fatalf("invalid process ID %q", raw)
+				}
+				procDir := filepath.Join("/proc", strconv.Itoa(pid))
+				for {
+					if _, err := os.Stat(procDir); os.IsNotExist(err) {
+						break
+					}
+					select {
+					case <-ctx.Done():
+						t.Fatalf("child %d was not reaped while the Joss process was alive", pid)
+					case <-time.After(20 * time.Millisecond):
+					}
+				}
+			}
+			if err := os.WriteFile(finishProbe, nil, 0600); err != nil {
+				t.Fatal(err)
 			}
 			if err := cmd.Wait(); err != nil {
 				t.Fatal(err)

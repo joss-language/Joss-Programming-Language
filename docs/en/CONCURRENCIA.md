@@ -145,6 +145,8 @@ Call `cancel($tarea)` to request cancellation of a task. The task can call `chec
 
 On Windows, cancelling a task waiting in `System::Run` interrupts the wait and releases the task's handle. If cancellation wins, `await` propagates `ExecutionCancelled`. The child process keeps running.
 
+On Linux, `System::Run` uses a process descriptor (`pidfd`) to interrupt the wait when the task is cancelled. The child continues, and the runtime reaps it when it exits. If the kernel or environment prevents the required descriptors from being created, the task continues waiting for the child to exit.
+
 SQLite queries and statements running in a task can be interrupted while SQLite's virtual machine makes progress. Joss removes the task's callback and finalizes the statement before propagating `ExecutionCancelled`. Waits inside the file system still depend on SQLite and the operating system.
 
 ---

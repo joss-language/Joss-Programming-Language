@@ -5,8 +5,16 @@ import (
 	"runtime"
 	"unsafe"
 
+	"github.com/jossecurity/joss/pkg/ir"
 	"github.com/jossecurity/joss/pkg/jit"
 )
+
+// Outside the range of both the POSIX wait status and Windows exit code.
+const processWaitCancelledBits = ^uint64(2147483648)
+
+func usesLinuxProcessCancellation(target Target, prog *ir.Program) bool {
+	return usesLinuxIOCancellation(target, prog) && programUsesAny(prog, "joss_process_run")
+}
 
 func callNativeEntry(entry uintptr, inheritProcessEnv bool) (uintptr, error) {
 	if !inheritProcessEnv {
@@ -86,6 +94,16 @@ func (b *MachineCodeBuilder) emitUnixProcess() {
 		b.emitJeLabel(".process_unix_child")
 	}
 	b.emitBytes(0x48, 0x89, 0x44, 0x24, 40) // pid
+	cancellable := usesLinuxProcessCancellation(b.target, b.prog)
+	if cancellable {
+		b.emitMovX64(1, 0)
+		b.emitCallLabel("__joss_linux_wait_process")
+		b.emitBytes(0x85, 0xC0)
+		b.emitJeLabel(".process_unix_wait")
+		b.emitBytes(0x48, 0xB8)
+		b.emitU64(processWaitCancelledBits)
+		b.emitJmpLabel(".process_unix_done")
+	}
 	b.defineLabel(".process_unix_wait")
 	b.emitBytes(0x48, 0x8B, 0x7C, 0x24, 40)   // mov rdi, pid
 	b.emitBytes(0x48, 0x8D, 0x74, 0x24, 48)   // lea rsi, status
@@ -123,6 +141,9 @@ func (b *MachineCodeBuilder) emitUnixProcess() {
 	b.emitBytes(0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF)
 	b.defineLabel(".process_unix_done")
 	b.emitBytes(0x48, 0x83, 0xC4, 56, 0xC3)
+	if cancellable {
+		b.emitLinuxCancellableProcessWait()
+	}
 }
 
 func (b *ARM64Builder) emitNativeProcess() {
@@ -172,6 +193,14 @@ func (b *ARM64Builder) emitUnixProcess() {
 	}
 	b.emitStr(regX0, regSP, 56)
 	b.emitStr(regXZR, regSP, 64)
+	cancellable := usesLinuxProcessCancellation(b.target, b.prog)
+	if cancellable {
+		b.emitCall("__joss_linux_wait_process")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".process_unix_wait")
+		b.emitLoadImm64(regX0, processWaitCancelledBits)
+		b.emitBranch(".process_unix_done")
+	}
 	b.defineLabel(".process_unix_wait")
 	b.emitLdr(regX0, regSP, 56)
 	b.emitAddImm(regX1, regSP, 64)
@@ -212,4 +241,7 @@ func (b *ARM64Builder) emitUnixProcess() {
 	b.emitLoadImm64(regX0, ^uint64(0))
 	b.defineLabel(".process_unix_done")
 	b.emitEpilog(80)
+	if cancellable {
+		b.emitLinuxCancellableProcessWait()
+	}
 }
