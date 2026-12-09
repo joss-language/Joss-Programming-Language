@@ -189,6 +189,9 @@ print($v + $r1 + $r2)
 	if err != nil {
 		t.Fatalf("lower error: %v", err)
 	}
+	if policy := irProg.Functions["__joss_sched_worker_action"]; policy == nil || policy.SourceFile != "<std/system/scheduler.joss>" {
+		t.Fatal("async must retain the standard library worker policy through lowering")
+	}
 	if err := ir.NewVerifier().Verify(irProg); err != nil {
 		t.Fatalf("verify error: %v", err)
 	}

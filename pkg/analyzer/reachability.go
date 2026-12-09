@@ -591,6 +591,9 @@ func (ctx *reachabilityContext) inspectCall(call *parser.CallExpression) {
 		return
 	}
 	if identifier, ok := call.Function.(*parser.Identifier); ok {
+		if identifier.Value == "async" || identifier.Value == "await" {
+			ctx.markFunctionLive("__joss_sched_worker_action")
+		}
 		if identifier.Value == "__joss_http_check_middleware" {
 			ctx.markFunctionLive("__joss_http_redirect")
 		}

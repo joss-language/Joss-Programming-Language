@@ -61,7 +61,7 @@ Preparando resultado
 ### What happens step by step in this program?
 
 1. `var $futuro = async { ... }`:
-   - Joss Native runs the block on an operating-system thread.
+   - Joss Native queues the block for a pool of reusable operating-system threads.
    - Immediately, the call returns a special object called a **`Future`**. A `Future` is not the number `42` yet; it is a "claim ticket" representing a result that will be ready later.
 2. `print("Preparando resultado")`:
    - This line executes immediately, **without waiting** for the `async` block to finish calculating its sum.
@@ -105,7 +105,7 @@ Terminal output:
 30
 ```
 
-Both tasks can make progress in parallel when processor cores are available. The operating system schedules each thread.
+Tasks can make progress in parallel when processor cores are available. The standard library decides whether to wake an idle thread or start a new one, up to the detected CPU capacity. A task suspended on a timer, channel operation, or `await` frees its thread to run other tasks.
 
 ---
 

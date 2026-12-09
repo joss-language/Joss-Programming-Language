@@ -61,7 +61,7 @@ Preparando resultado
 ### O que ocorre passo a passo neste programa?
 
 1. `var $futuro = async { ... }`:
-   - O Joss Native executa o bloco em uma thread do sistema operacional.
+   - O Joss Native coloca o bloco em uma fila atendida por um grupo de threads reutilizáveis.
    - Imediatamente, a chamada devolve um objeto especial chamado **`Future`**. Um `Future` ainda não é o número `42`; é um "comprovante de retirada" que representa um resultado que estará pronto mais adiante.
 2. `print("Preparando resultado")`:
    - Esta linha é executada imediatamente, **sem esperar** que o bloco `async` termine de calcular sua soma.
@@ -105,7 +105,7 @@ Saída no terminal:
 30
 ```
 
-As duas tarefas podem avançar em paralelo quando há núcleos disponíveis. O sistema operacional escalona cada thread.
+As tarefas podem avançar em paralelo quando há núcleos disponíveis. A biblioteca padrão decide se acorda uma thread ociosa ou inicia outra, até a capacidade de CPU detectada. Uma tarefa suspensa por um temporizador, uma operação de canal ou `await` libera a thread para outras tarefas.
 
 ---
 

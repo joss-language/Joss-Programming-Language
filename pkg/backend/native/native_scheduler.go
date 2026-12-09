@@ -52,6 +52,10 @@ const (
 	nativeTaskStackSize = 64 * 1024
 	maxPooledTaskStacks = 128
 
+	// Return values of std/system/scheduler.joss.
+	schedulerWakeWorker  = 1
+	schedulerStartWorker = 2
+
 	// JossEvent (32 bytes, 8-byte aligned)
 	evState         = 0x00 // 0=unsignaled, 1=signaled, -1=entry OS thread, >1=TCB*
 	evOSEvent       = 0x08 // lazily created OS handle / futex word
@@ -335,11 +339,14 @@ func (b *MachineCodeBuilder) emitX64WorkerLoop() {
 // __joss_sched_enqueue(rcx = tcb)
 func (b *MachineCodeBuilder) emitX64SchedEnqueueAndSpawn() {
 	b.defineLabel("__joss_sched_enqueue")
-	b.emitBytes(0x53, 0x48, 0x83, 0xEC, 32)
+	b.emitBytes(0x53, 0x41, 0x54, 0x48, 0x83, 0xEC, 40)
 	b.emitMovX64(3, 1) // rbx = tcb
 	b.emitBytes(0x48, 0xC7, 0x03, 0, 0, 0, 0)
 	b.emitBytes(0x48, 0xC7, 0x43, tcbStatus)
 	b.emitU32(taskStatusRunnable)
+	b.emitCallLabel("joss_native_worker_capacity") // outside the queue lock
+	b.emitMovX64(12, 0)
+	b.emitMovX64(1, 3)
 	b.emitSchedSpinLock(dataOffSchedLock, ".sched_enq")
 	b.emitMovRAXData(dataOffSchedRunTail)
 	b.emitBytes(0x48, 0x85, 0xC0)
@@ -351,25 +358,35 @@ func (b *MachineCodeBuilder) emitX64SchedEnqueueAndSpawn() {
 	b.defineLabel(".sched_enq_tail")
 	b.emitMovDataRCX(dataOffSchedRunTail)
 
-	// Decide whether to wake an idle worker or spawn a new worker
+	b.emitMovRCXData(dataOffSchedIdleWorkers)
+	b.emitMovRAXData(dataOffSchedWorkerCount)
+	b.emitMovX64(2, 0)
+	b.emitMovX64(8, 12)
+	if hasProgramFunction(b.prog, "__joss_sched_worker_action") {
+		b.emitCallLabel("fn___joss_sched_worker_action")
+		b.emitBytes(0x48, 0x83, 0xF8, schedulerWakeWorker)
+		b.emitJeLabel(".sched_enq_wake")
+		b.emitBytes(0x48, 0x83, 0xF8, schedulerStartWorker)
+		b.emitJeLabel(".sched_enq_spawn")
+		b.emitJmpLabel(".sched_enq_full")
+	} else {
+		// A bare IR unit can omit the standard library.
+		b.emitBytes(0x48, 0x85, 0xC9)
+		b.emitJgLabel(".sched_enq_wake")
+		b.emitBytes(0x4C, 0x39, 0xC2)
+		b.emitJgeLabel(".sched_enq_full")
+		b.emitJmpLabel(".sched_enq_spawn")
+	}
+	b.defineLabel(".sched_enq_wake")
 	b.emitMovRAXData(dataOffSchedIdleWorkers)
-	b.emitBytes(0x48, 0x85, 0xC0)
-	b.emitJleLabel(".sched_enq_check_spawn")
 	b.emitBytes(0x48, 0xFF, 0xC8)
 	b.emitMovDataRAX(dataOffSchedIdleWorkers)
 	b.emitSchedSpinUnlock(dataOffSchedLock)
 	b.emitCallLabel("__joss_sched_wake_one")
-	b.emitBytes(0xB8, 1, 0, 0, 0) // success
-	b.emitBytes(0x48, 0x83, 0xC4, 32, 0x5B, 0xC3)
+	b.emitJmpLabel(".sched_enq_ok")
 
-	b.defineLabel(".sched_enq_check_spawn")
-	b.emitSchedSpinUnlock(dataOffSchedLock)
-	b.emitCallLabel("joss_native_worker_capacity") // rax = maxWorkers
-	b.emitMovX64(3, 0)                             // rbx = maxWorkers (preserved across lock)
-	b.emitSchedSpinLock(dataOffSchedLock, ".sched_spawn_chk")
+	b.defineLabel(".sched_enq_spawn")
 	b.emitMovRCXData(dataOffSchedWorkerCount)
-	b.emitBytes(0x48, 0x39, 0xD9) // cmp rcx, rbx (workerCount >= maxWorkers?)
-	b.emitJgeLabel(".sched_enq_full")
 	b.emitBytes(0x48, 0xFF, 0xC1) // workerCount++
 	b.emitMovDataRCX(dataOffSchedWorkerCount)
 	b.emitSchedSpinUnlock(dataOffSchedLock)
@@ -384,12 +401,15 @@ func (b *MachineCodeBuilder) emitX64SchedEnqueueAndSpawn() {
 	b.emitSchedSpinUnlock(dataOffSchedLock)
 	b.emitBytes(0x48, 0x85, 0xC0) // any other workers?
 	b.emitJneLabel(".sched_enq_ok")
-	b.emitBytes(0x31, 0xC0, 0x48, 0x83, 0xC4, 32, 0x5B, 0xC3)
+	b.emitBytes(0x31, 0xC0)
+	b.emitJmpLabel(".sched_enq_return")
 
 	b.defineLabel(".sched_enq_full")
 	b.emitSchedSpinUnlock(dataOffSchedLock)
 	b.defineLabel(".sched_enq_ok")
-	b.emitBytes(0xB8, 1, 0, 0, 0, 0x48, 0x83, 0xC4, 32, 0x5B, 0xC3)
+	b.emitBytes(0xB8, 1, 0, 0, 0)
+	b.defineLabel(".sched_enq_return")
+	b.emitBytes(0x48, 0x83, 0xC4, 40, 0x41, 0x5C, 0x5B, 0xC3)
 
 	// __joss_sched_wake_one()
 	b.defineLabel("__joss_sched_wake_one")
@@ -1239,10 +1259,13 @@ func (b *ARM64Builder) emitARM64SchedEnqueueAndSpawn() {
 	b.defineLabel("__joss_sched_enqueue")
 	b.emitProlog(32)
 	b.emitStr(regX19, regSP, 16)
+	b.emitStr(regX20, regSP, 24)
 	b.emitMovReg(regX19, regX0)
 	b.emitStr(regXZR, regX19, tcbNext)
 	b.emitLoadImm64(regX0, taskStatusRunnable)
 	b.emitStr(regX0, regX19, tcbStatus)
+	b.emitCall("joss_native_worker_capacity") // outside the queue lock
+	b.emitMovReg(regX20, regX0)
 	b.emitSchedSpinLock(dataOffSchedLock, ".arm_sched_enq")
 	b.emitLoadDataAddr(regX1, dataOffSchedRunTail)
 	b.emitLdr(regX2, regX1, 0)
@@ -1256,26 +1279,38 @@ func (b *ARM64Builder) emitARM64SchedEnqueueAndSpawn() {
 	b.defineLabel(".arm_sched_enq_tail")
 	b.emitStr(regX19, regX1, 0)
 
+	b.emitLoadDataAddr(regX0, dataOffSchedIdleWorkers)
+	b.emitLdr(regX0, regX0, 0)
+	b.emitLoadDataAddr(regX1, dataOffSchedWorkerCount)
+	b.emitLdr(regX1, regX1, 0)
+	b.emitMovReg(regX2, regX20)
+	if hasProgramFunction(b.prog, "__joss_sched_worker_action") {
+		b.emitCall("fn___joss_sched_worker_action")
+		b.emitCmpImm(regX0, schedulerWakeWorker)
+		b.emitBranchCond(condEQ, ".arm_sched_enq_wake")
+		b.emitCmpImm(regX0, schedulerStartWorker)
+		b.emitBranchCond(condEQ, ".arm_sched_enq_spawn")
+		b.emitBranch(".arm_sched_enq_full")
+	} else {
+		// A bare IR unit can omit the standard library.
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condGT, ".arm_sched_enq_wake")
+		b.emitCmp(regX1, regX2)
+		b.emitBranchCond(condGE, ".arm_sched_enq_full")
+		b.emitBranch(".arm_sched_enq_spawn")
+	}
+	b.defineLabel(".arm_sched_enq_wake")
 	b.emitLoadDataAddr(regX1, dataOffSchedIdleWorkers)
 	b.emitLdr(regX2, regX1, 0)
-	b.emitCmp(regX2, regXZR)
-	b.emitBranchCond(condLE, ".arm_sched_enq_check_spawn")
 	b.emitSubImm(regX2, regX2, 1)
 	b.emitStr(regX2, regX1, 0)
 	b.emitSchedSpinUnlock(dataOffSchedLock)
 	b.emitCall("__joss_sched_wake_one")
-	b.emitLoadImm64(regX0, 1)
-	b.emitLdr(regX19, regSP, 16)
-	b.emitEpilog(32)
+	b.emitBranch(".arm_sched_enq_ok")
 
-	b.defineLabel(".arm_sched_enq_check_spawn")
-	b.emitSchedSpinUnlock(dataOffSchedLock)
-	b.emitCall("joss_native_worker_capacity")
-	b.emitSchedSpinLock(dataOffSchedLock, ".arm_sched_spawn_chk")
+	b.defineLabel(".arm_sched_enq_spawn")
 	b.emitLoadDataAddr(regX1, dataOffSchedWorkerCount)
 	b.emitLdr(regX2, regX1, 0)
-	b.emitCmp(regX2, regX0)
-	b.emitBranchCond(condGE, ".arm_sched_enq_full")
 	b.emitAddImm(regX2, regX2, 1)
 	b.emitStr(regX2, regX1, 0)
 	b.emitSchedSpinUnlock(dataOffSchedLock)
@@ -1291,14 +1326,15 @@ func (b *ARM64Builder) emitARM64SchedEnqueueAndSpawn() {
 	b.emitCmp(regX2, regXZR)
 	b.emitBranchCond(condNE, ".arm_sched_enq_ok")
 	b.emitMovReg(regX0, regXZR)
-	b.emitLdr(regX19, regSP, 16)
-	b.emitEpilog(32)
+	b.emitBranch(".arm_sched_enq_return")
 
 	b.defineLabel(".arm_sched_enq_full")
 	b.emitSchedSpinUnlock(dataOffSchedLock)
 	b.defineLabel(".arm_sched_enq_ok")
 	b.emitLoadImm64(regX0, 1)
+	b.defineLabel(".arm_sched_enq_return")
 	b.emitLdr(regX19, regSP, 16)
+	b.emitLdr(regX20, regSP, 24)
 	b.emitEpilog(32)
 
 	// __joss_sched_wake_one()

@@ -1204,6 +1204,8 @@ func EliminateDeadFunctions(prog *Program) {
 	enqueue("__joss_csrf_field")
 	enqueue("__joss_gmdate")
 	enqueue("__joss_rsa_sign_sha256")
+	// The native scheduler calls this policy directly while reserving a worker.
+	enqueue("__joss_sched_worker_action")
 	// These functions are invoked through callbacks registered by the LLVM
 	// prologue, so their edges are not represented by ordinary IR CallInsts.
 	for _, name := range []string{
