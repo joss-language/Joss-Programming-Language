@@ -391,7 +391,7 @@ public func __joss_gc_mark_native(int $head, int $count, int $ranges, int $range
         }
         $range = $range + 16
     }
-    // Worker records contain the next record, stack range, owning Future and exception root.
+    // Worker records contain stack and task-local root ranges, the Future and the exception.
     // The collector holds the publication lock throughout marking and sweeping.
     int $worker = $workers
     int $published = 0
@@ -401,7 +401,9 @@ public func __joss_gc_mark_native(int $head, int $count, int $ranges, int $range
         }
         int $low = __joss_mem_read_word($worker + 8)
         int $high = __joss_mem_read_word($worker + 16)
-        ($low == 0 || $high == $low ||!__joss_gc_root_range_valid($low, $high)) ? {
+        int $contextLow = __joss_mem_read_word($worker + 40)
+        int $contextHigh = __joss_mem_read_word($worker + 48)
+        ($low == 0 || $high == $low ||!__joss_gc_root_range_valid($low, $high) ||!__joss_gc_root_range_valid($contextLow, $contextHigh)) ? {
             return false
         }
         $worker = __joss_mem_read_word($worker)
@@ -454,6 +456,7 @@ public func __joss_gc_mark_native(int $head, int $count, int $ranges, int $range
         $tail = __joss_gc_native_scan($headers, $count, $low, $high, $tail)
         $tail = __joss_gc_native_enqueue($headers, $count, __joss_mem_read_word($worker + 24), $tail)
         $tail = __joss_gc_native_enqueue($headers, $count, __joss_mem_read_word($worker + 32), $tail)
+        $tail = __joss_gc_native_scan($headers, $count, __joss_mem_read_word($worker + 40), __joss_mem_read_word($worker + 48), $tail)
         $worker = __joss_mem_read_word($worker)
     }
     $i = 0

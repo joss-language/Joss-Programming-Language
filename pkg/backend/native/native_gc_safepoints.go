@@ -13,6 +13,8 @@ const (
 	parkedStackHigh
 	parkedFuture
 	parkedException
+	parkedRootsLow
+	parkedRootsHigh
 	parkedRecordBytes
 )
 
@@ -81,6 +83,10 @@ func (b *MachineCodeBuilder) emitGCParkedWorkers() {
 	b.emitBytes(0x48, 0x89, 0x41, parkedFuture, 0x48, 0x89, 0x49, parkedStackLow, 0x48, 0x89, 0x51, parkedStackHigh)
 	b.emitMovRAXData(dataOffExceptionVal)
 	b.emitBytes(0x48, 0x89, 0x41, parkedException)
+	b.emitLeaRDXData(dataOffTaskRoots)
+	b.emitBytes(0x48, 0x89, 0x51, parkedRootsLow)
+	b.emitLeaRDXData(dataOffTaskRootsEnd)
+	b.emitBytes(0x48, 0x89, 0x51, parkedRootsHigh)
 	b.emitGCParkedLock(".gc_park_lock")
 	b.emitMovRAXData(dataOffGCParkedHead)
 	b.emitBytes(0x48, 0x89, 0x01) // record.next = head
@@ -170,6 +176,10 @@ func (b *ARM64Builder) emitGCParkedWorkers() {
 	b.emitLoadDataAddr(regX2, dataOffExceptionVal)
 	b.emitLdr(regX2, regX2, 0)
 	b.emitStr(regX2, regX0, parkedException)
+	b.emitLoadDataAddr(regX2, dataOffTaskRoots)
+	b.emitStr(regX2, regX0, parkedRootsLow)
+	b.emitLoadDataAddr(regX2, dataOffTaskRootsEnd)
+	b.emitStr(regX2, regX0, parkedRootsHigh)
 	b.emitGCParkedLock(".arm_gc_park_lock")
 	b.emitLoadDataAddr(regX1, dataOffGCParkedHead)
 	b.emitLdr(regX2, regX1, 0)

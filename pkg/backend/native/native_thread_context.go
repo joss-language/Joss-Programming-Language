@@ -5,6 +5,20 @@ const (
 	nativeThreadContextBytes        = 0x0900
 )
 
+// These managed roots belong to an individual execution context. Keep them
+// contiguous so both the entry thread and parked tasks can publish one range.
+const (
+	dataOffTaskRoots        uint32 = 0x0100
+	dataOffRequestParams           = dataOffTaskRoots
+	dataOffActiveSession           = dataOffTaskRoots + 8
+	dataOffActiveRequest           = dataOffTaskRoots + 16
+	dataOffHTTPFlash               = dataOffTaskRoots + 24
+	dataOffHTTPSessionError        = dataOffTaskRoots + 32
+	dataOffHTTPCSRF                = dataOffTaskRoots + 40
+	dataOffTaskRootsEnd            = dataOffTaskRoots + 48
+	dataOffArenaScopeDepth         = dataOffTaskRootsEnd
+)
+
 const (
 	nativeThreadStartError   = "NativeTaskStartError: unable to start a native task"
 	nativeThreadContextError = "NativeTaskStartError: unable to initialize the native task context"
@@ -15,6 +29,33 @@ var nativeThreadZeroOffsets = [...]uint32{
 	dataOffReqArena, dataOffReqArena + 8, dataOffReqArena + 16, dataOffReqArena + 24,
 	dataOffReqArenaActive,
 	dataOffTryFrame, dataOffExceptionVal, dataOffCallStackDepth,
+	dataOffRequestParams, dataOffActiveSession, dataOffActiveRequest,
+	dataOffHTTPFlash, dataOffHTTPSessionError, dataOffHTTPCSRF, dataOffArenaScopeDepth,
+}
+
+func (b *MachineCodeBuilder) emitHTTPContextClear() {
+	if !b.programUsesAny("joss_http_clear_context") {
+		return
+	}
+	b.defineLabel("joss_http_clear_context")
+	b.emitLeaRDXData(dataOffTaskRoots)
+	for offset := uint32(0); offset < dataOffTaskRootsEnd-dataOffTaskRoots; offset += 8 {
+		b.emitBytes(0x48, 0xC7, 0x42, byte(offset), 0, 0, 0, 0)
+	}
+	b.emitBytes(0xC3)
+}
+
+func (b *ARM64Builder) emitHTTPContextClear() {
+	if !programUsesAny(b.prog, "joss_http_clear_context") {
+		return
+	}
+	b.defineLabel("joss_http_clear_context")
+	b.emitProlog(16)
+	b.emitLoadDataAddr(regX1, dataOffTaskRoots)
+	for offset := uint32(0); offset < dataOffTaskRootsEnd-dataOffTaskRoots; offset += 8 {
+		b.emitStr(regXZR, regX1, offset)
+	}
+	b.emitEpilog(16)
 }
 
 // Worker contexts use the same offsets as the entry thread's runtime data.
@@ -27,7 +68,9 @@ func nativeThreadData(offset uint32) bool {
 	case dataOffArenaCur, dataOffArenaEnd, dataOffActiveArena, dataOffReqArena,
 		dataOffReqArenaActive, dataOffRequestState, dataOffTryFrame, dataOffExceptionVal,
 		dataOffCallStackDepth, dataOffJITAbortFP, dataOffJITAbortPC,
-		dataOffStackBottom, dataOffGCWorkerFuture:
+		dataOffStackBottom, dataOffGCWorkerFuture,
+		dataOffRequestParams, dataOffActiveSession, dataOffActiveRequest,
+		dataOffHTTPFlash, dataOffHTTPSessionError, dataOffHTTPCSRF, dataOffArenaScopeDepth:
 		return true
 	default:
 		return false

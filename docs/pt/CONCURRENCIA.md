@@ -149,6 +149,8 @@ No Linux, `System::Run` usa um descritor de processo (`pidfd`) para interromper 
 
 No macOS, `System::Run` usa uma fila de eventos do sistema (`kqueue`) para receber a notificação de saída do filho e o cancelamento da tarefa. Se a espera for cancelada, o filho continua em execução e o runtime recolhe seu estado quando ele termina. Se o sistema impedir a configuração da fila, a tarefa aguarda a saída do filho.
 
+O runtime mantém os parâmetros HTTP, a sessão ativa, o token CSRF e as mensagens flash no contexto de execução. Uma tarefa suspensa publica essas referências junto com sua pilha para que o coletor possa preservá-las. O encerramento da solicitação remove as referências antes de reiniciar a arena.
+
 Consultas e comandos SQLite executados em uma tarefa podem ser interrompidos enquanto a máquina virtual do SQLite avança. Joss remove o callback da tarefa e finaliza o comando antes de propagar `ExecutionCancelled`. As esperas dentro do sistema de arquivos continuam dependendo do SQLite e do sistema operacional.
 
 ---

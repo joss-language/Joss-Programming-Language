@@ -35,12 +35,12 @@ const (
 	tcbStackSize     = 0x20
 	tcbStatus        = 0x28 // 0=runnable, 1=running, 2=parking, 3=parked, 4=woken, 5=done
 	tcbSP            = 0x30
-	tcbRegs          = 0x38  // x86-64: rbx,rbp,rdi,rsi,r12..r15 (64B); arm64: x19..x30 (96B)
-	tcbFPRegs        = 0xA0  // 16B-aligned: x86-64 Win xmm6..xmm15 (160B); arm64 d8..d15 (64B)
-	tcbParkedRecord  = 0x140 // 40B (parkedRecordBytes)
-	tcbWinStackBase  = 0x168 // 8B: Windows TEB StackBase (gs:[0x08] / [x18,#8])
-	tcbWinStackLimit = 0x170 // 8B: Windows TEB StackLimit (gs:[0x10] / [x18,#16])
-	nativeTCBBytes   = 0x180 // 384B, 16-byte aligned
+	tcbRegs          = 0x38 // x86-64: rbx,rbp,rdi,rsi,r12..r15 (64B); arm64: x19..x30 (96B)
+	tcbFPRegs        = 0xA0 // 16B-aligned: x86-64 Win xmm6..xmm15 (160B); arm64 d8..d15 (64B)
+	tcbParkedRecord  = 0x140
+	tcbWinStackBase  = tcbParkedRecord + parkedRecordBytes // Windows TEB StackBase
+	tcbWinStackLimit = tcbWinStackBase + 8                 // Windows TEB StackLimit
+	nativeTCBBytes   = (tcbWinStackLimit + 8 + 15) &^ 15
 
 	taskStatusRunnable = 0
 	taskStatusRunning  = 1
@@ -597,6 +597,15 @@ func (b *MachineCodeBuilder) emitX64SchedParkSwitch() {
 	b.emitU32(dataOffExceptionVal)
 	b.emitBytes(0x48, 0x89, 0x93)
 	b.emitU32(tcbParkedRecord + parkedException)
+	for _, root := range []struct{ offset, field uint32 }{
+		{dataOffTaskRoots, parkedRootsLow},
+		{dataOffTaskRootsEnd, parkedRootsHigh},
+	} {
+		b.emitBytes(0x48, 0x8D, 0x90) // lea rdx, [context+offset]
+		b.emitU32(root.offset)
+		b.emitBytes(0x48, 0x89, 0x93)
+		b.emitU32(tcbParkedRecord + root.field)
+	}
 	b.emitGCParkedLock(".sched_park_gc")
 	b.emitBytes(0x48, 0x8D, 0x8B) // rcx = &tcb->tcbParkedRecord
 	b.emitU32(tcbParkedRecord)
@@ -1509,6 +1518,10 @@ func (b *ARM64Builder) emitARM64SchedParkSwitch() {
 	b.emitStr(regX19, regX19, tcbParkedRecord+parkedStackHigh)
 	b.emitLdr(regX2, regX1, dataOffExceptionVal)
 	b.emitStr(regX2, regX19, tcbParkedRecord+parkedException)
+	b.emitAddImm(regX2, regX1, dataOffTaskRoots)
+	b.emitStr(regX2, regX19, tcbParkedRecord+parkedRootsLow)
+	b.emitAddImm(regX2, regX1, dataOffTaskRootsEnd)
+	b.emitStr(regX2, regX19, tcbParkedRecord+parkedRootsHigh)
 	b.emitGCParkedLock(".arm_sched_park_gc")
 	b.emitAddImm(regX0, regX19, tcbParkedRecord)
 	b.emitLoadDataAddr(regX1, dataOffGCParkedHead)

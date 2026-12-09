@@ -44,8 +44,6 @@ const (
 	dataOffRecv             uint32 = 0x06F8
 	dataOffSend             uint32 = 0x0700
 	dataOffClosesocket      uint32 = 0x0708
-	dataOffActiveSession    uint32 = 0x0718
-	dataOffActiveRequest    uint32 = 0x0720
 	dataOffGCThreadsStarted uint32 = 0x0728
 	dataOffGCBytesAllocated uint32 = 0x0730
 	dataOffGCAllocLock      uint32 = 0x0738
@@ -5705,6 +5703,7 @@ func (b *MachineCodeBuilder) registerDynamicImport(dll, symbol string) string {
 func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	b.emitNativeFileStreams()
 	b.emitNativeProcess()
+	b.emitHTTPContextClear()
 	b.emitSQLiteProgressCallback()
 	if b.programUsesAny("joss_raw_map", "joss_raw_unmap", "joss_raw_zero", "joss_raw_copy") {
 		b.emitRawMemoryPrimitives()
@@ -6316,6 +6315,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 
 	// joss_memory_gc_collect_raw() -> rax = freed object count
 	if b.usesExtendedStdlib || b.programUsesAny("joss_memory_gc_collect_raw", "joss_memory_gc_stat_raw") {
+		const gcRootFrame = 0x78 // shadow space, two arguments, four root ranges, alignment
 		parkedGC := b.usesAsync && indexedGC
 		b.defineLabel("joss_memory_gc_collect_raw")
 		if parkedGC {
@@ -6350,7 +6350,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitBytes(0xBA, 0x01, 0x00, 0x00, 0x00)
 		b.emitMovDataRDX(dataOffGCCollecting)
 		b.emitBytes(0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57) // 8 pushes
-		b.emitBytes(0x48, 0x83, 0xEC, 0x68)                                                 // shadow space, two arguments, six range bounds, alignment
+		b.emitBytes(0x48, 0x83, 0xEC, gcRootFrame)
 		if indexedGC {
 			b.emitMovRAXData(dataOffGCParkedHead)
 			b.emitBytes(0x48, 0x89, 0x44, 0x24, 0x20) // argument 5, parked head
@@ -6365,12 +6365,16 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 			b.emitBytes(0x48, 0x89, 0x54, 0x24, 0x48)
 			b.emitLeaRDXData(dataOffGranDBTables)
 			b.emitBytes(0x48, 0x89, 0x54, 0x24, 0x50)
-			b.emitLeaRDXData(dataOffActiveRequest + 8)
+			b.emitLeaRDXData(dataOffGCThreadsStarted)
 			b.emitBytes(0x48, 0x89, 0x54, 0x24, 0x58)
+			b.emitLeaRDXData(dataOffTaskRoots)
+			b.emitBytes(0x48, 0x89, 0x54, 0x24, 0x60)
+			b.emitLeaRDXData(dataOffTaskRootsEnd)
+			b.emitBytes(0x48, 0x89, 0x54, 0x24, 0x68)
 			b.emitMovRCXData(dataOffGCHead)
 			b.emitMovRDXData(dataOffGCObjectsLive)
 			b.emitBytes(0x4C, 0x8D, 0x44, 0x24, 0x30) // lea r8, [rsp+48]
-			b.emitBytes(0x41, 0xB9, 3, 0, 0, 0)       // mov r9d, 3 root ranges
+			b.emitBytes(0x41, 0xB9, 4, 0, 0, 0)       // mov r9d, 4 root ranges
 			b.emitCallLabel("fn___joss_gc_mark_native")
 			b.emitBytes(0x48, 0x85, 0xC0)
 			b.emitJeLabel(".gc_collect_abort")
@@ -6401,11 +6405,15 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 			b.emitCallLabel("__joss_gc_mark_ptr")
 			b.emitBytes(0x49, 0x83, 0xC4, 0x08)
 			b.emitJmpLabel(".gc_scan_global_loop")
-			// Scan runtime roots [dataOffGranDBTables .. dataOffActiveRequest+8] (GranDB, EnvMap, RequestParams, ClosureEnvs, ActiveSession, ActiveRequest)
 			b.defineLabel(".gc_scan_rt_roots")
+			for offset := dataOffTaskRoots; offset < dataOffTaskRootsEnd; offset += 8 {
+				b.emitMovRCXData(offset)
+				b.emitBytes(0x31, 0xD2)
+				b.emitCallLabel("__joss_gc_mark_ptr")
+			}
 			b.emitLeaRDXData(dataOffGranDBTables)
 			b.emitBytes(0x49, 0x89, 0xD4)
-			b.emitLeaRDXData(dataOffActiveRequest + 8)
+			b.emitLeaRDXData(dataOffGCThreadsStarted)
 			b.emitBytes(0x49, 0x89, 0xD5)
 			b.defineLabel(".gc_scan_rt_loop")
 			b.emitBytes(0x4D, 0x39, 0xEC)
@@ -6520,7 +6528,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 			b.emitGCParkedUnlock()
 		}
 		b.emitBytes(0x4C, 0x89, 0xE8) // mov rax, r13 (freedCount)
-		b.emitBytes(0x48, 0x83, 0xC4, 0x68)
+		b.emitBytes(0x48, 0x83, 0xC4, gcRootFrame)
 		b.emitBytes(0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5F, 0x5E, 0x5D, 0x5B, 0xC3)
 
 		// joss_memory_gc_stat_raw(rcx/rdi = idx) -> rax

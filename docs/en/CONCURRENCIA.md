@@ -149,6 +149,8 @@ On Linux, `System::Run` uses a process descriptor (`pidfd`) to interrupt the wai
 
 On macOS, `System::Run` uses a system event queue (`kqueue`) for both child exit notification and task cancellation. If the wait is cancelled, the child continues, and the runtime reaps it when it exits. If the system prevents queue setup, the task waits for the child to exit.
 
+The runtime keeps HTTP parameters, the active session, the CSRF token, and flash messages in the execution context. A suspended task publishes those references alongside its stack so the collector can retain them. Request cleanup removes the references before resetting the arena.
+
 SQLite queries and statements running in a task can be interrupted while SQLite's virtual machine makes progress. Joss removes the task's callback and finalizes the statement before propagating `ExecutionCancelled`. Waits inside the file system still depend on SQLite and the operating system.
 
 ---

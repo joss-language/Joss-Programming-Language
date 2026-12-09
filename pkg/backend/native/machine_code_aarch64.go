@@ -4089,6 +4089,7 @@ func (b *ARM64Builder) emitAtomicCountChange(offset uint32, retryLabel string, i
 func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.emitNativeFileStreams()
 	b.emitNativeProcess()
+	b.emitHTTPContextClear()
 	b.emitSQLiteProgressCallback()
 	if programUsesAny(b.prog, "joss_raw_map", "joss_raw_unmap", "joss_raw_zero", "joss_raw_copy") {
 		b.emitRawMemoryPrimitives()
@@ -4836,14 +4837,18 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 		b.emitStr(regX1, regSP, 120)
 		b.emitLoadDataAddr(regX1, dataOffGranDBTables)
 		b.emitStr(regX1, regSP, 128)
-		b.emitLoadDataAddr(regX1, dataOffActiveRequest+8)
+		b.emitLoadDataAddr(regX1, dataOffGCThreadsStarted)
 		b.emitStr(regX1, regSP, 136)
+		b.emitLoadDataAddr(regX1, dataOffTaskRoots)
+		b.emitStr(regX1, regSP, 144)
+		b.emitLoadDataAddr(regX1, dataOffTaskRootsEnd)
+		b.emitStr(regX1, regSP, 152)
 		b.emitLoadDataAddr(regX0, dataOffGCHead)
 		b.emitLdr(regX0, regX0, 0)
 		b.emitLoadDataAddr(regX1, dataOffGCObjectsLive)
 		b.emitLdr(regX1, regX1, 0)
 		b.emitAddImm(regX2, regSP, 96)
-		b.emitLoadImm64(regX3, 3) // Stack, compiled globals, runtime roots.
+		b.emitLoadImm64(regX3, 4) // Stack, compiled globals, runtime roots, task roots.
 		b.emitLoadDataAddr(regX4, dataOffGCParkedHead)
 		b.emitLdr(regX4, regX4, 0)
 		b.emitLoadDataAddr(regX5, dataOffGCParkedCount)
@@ -4876,8 +4881,14 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 		b.emitAddImm(regX19, regX19, 8)
 		b.emitBranch(".arm_gc_scan_global_loop")
 		b.defineLabel(".arm_gc_scan_rt")
+		for offset := dataOffTaskRoots; offset < dataOffTaskRootsEnd; offset += 8 {
+			b.emitLoadDataAddr(regX0, offset)
+			b.emitLdr(regX0, regX0, 0)
+			b.emitMovReg(regX1, regXZR)
+			b.emitCall("__joss_gc_mark_ptr")
+		}
 		b.emitLoadDataAddr(regX19, dataOffGranDBTables)
-		b.emitLoadDataAddr(regX20, dataOffActiveRequest+8)
+		b.emitLoadDataAddr(regX20, dataOffGCThreadsStarted)
 		b.defineLabel(".arm_gc_scan_rt_loop")
 		b.emitCmp(regX19, regX20)
 		b.emitBranchCond(condCS, ".arm_gc_sweep")

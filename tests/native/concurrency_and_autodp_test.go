@@ -86,6 +86,60 @@ print($r1 + $r2 + $r3 + $r4);
 	}
 }
 
+func TestNative_HTTPTaskStateIsolatedAcrossCollection(t *testing.T) {
+	const source = `
+__joss_flash_put("message", "entry")
+var $ready = make_chan(1)
+var $release = make_chan(1)
+var $worker = async {
+    __joss_flash_put("message", strval(17) . "-worker")
+    __joss_session_load("worker", "invalid-worker")
+    send($ready, true)
+    recv($release)
+    return __joss_flash_get("message") === "17-worker" && __joss_session_last_error() === "invalid SESSION_DRIVER: invalid-worker"
+}
+recv($ready)
+int $attempts = 0
+while (Memory::gcStats()["parked_threads"] == 0 && $attempts < 5000) {
+    usleep(1000)
+    $attempts = $attempts + 1
+}
+int $before = Memory::gcStats()["collections"]
+Memory::gcCollect()
+print(Memory::gcStats()["collections"] > $before)
+print(__joss_flash_get("message") === "entry" && __joss_session_last_error() === "")
+send($release, true)
+print(await($worker) === true)
+__joss_http_request_begin()
+__joss_flash_put("message", "request")
+__joss_http_request_end()
+print(__joss_flash_get("message", "cleared") === "cleared")
+`
+	dir := t.TempDir()
+	file := filepath.Join(dir, "http_task_state.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	binary, output, err := wbBuildWithCLI(t, dir, file, "http_task_state", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, output)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	for _, cmd := range []*exec.Cmd{
+		exec.CommandContext(ctx, wbBuildJossCLI(t), "run", file),
+		exec.CommandContext(ctx, binary),
+	} {
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "SESSION_DRIVER=")
+		out, err := cmd.CombinedOutput()
+		got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n"))
+		if err != nil || got != "true\ntrue\ntrue\ntrue" {
+			t.Fatalf("%v: output %q, error %v", cmd.Args, got, err)
+		}
+	}
+}
+
 func TestNative_ConcurrentAllocationsKeepDistinctValues(t *testing.T) {
 	source := `
 public func allocateAndVerify(int $start): bool {

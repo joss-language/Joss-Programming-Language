@@ -4,6 +4,7 @@
 extern "C" library "" {
 public func joss_req_arena_begin(): int
 public func joss_req_arena_reset(): void
+private func joss_http_clear_context(): void
 }
 
 public class JossRateLimiterState {
@@ -122,7 +123,11 @@ return true
 }
 
 public func __joss_flash_put(string $key, string $val) : void {
-    JossSessionRuntimeState::$flash [$key] = $val
+    (!is_map(JossSessionRuntimeState::$flash)) ? {
+        JossSessionRuntimeState::$flash = {
+    }
+}
+JossSessionRuntimeState::$flash [$key] = $val
 }
 
 public func __joss_flash_get(string $key, string $defaultVal = "") : string {
@@ -134,7 +139,8 @@ public func __joss_http_request_begin() : void {
     joss_req_arena_begin()
 }
 
-public func __joss_http_request_end(): void {
+public func __joss_http_request_end() : void {
+    joss_http_clear_context()
     joss_req_arena_reset()
     JossArena::$activeDepth = (JossArena::$activeDepth > 0) ? (JossArena::$activeDepth - 1) : 0
     __joss_memory_watchdog_tick()
@@ -332,7 +338,7 @@ return $maxReq - $cnt
 }
 
 public func __joss_session_last_error() : string {
-    return JossSessionRuntimeState::$lastError
+    return JossSessionRuntimeState::$lastError ?? ""
 }
 
 private func __joss_ensure_parent_dir(string $filePath) : void {
@@ -868,6 +874,6 @@ public func __joss_host_Plugin_path(string $plugin) : string {
 }
 
 public func __joss_csrf_field() : string {
-    string $tok = JossSessionRuntimeState::$activeCsrf
+    string $tok = JossSessionRuntimeState::$activeCsrf ?? ""
     return "<input type=\"hidden\" name=\"_token\" value=\"" . $tok . "\">"
 }
