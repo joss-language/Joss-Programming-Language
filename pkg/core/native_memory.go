@@ -28,6 +28,7 @@ func (r *Runtime) executeMemoryMethod(inst *Instance, method string, args []inte
 			"bytes_allocated":   int64(ms.TotalAlloc),
 			"bytes_reclaimed":   int64(ms.TotalAlloc - ms.HeapAlloc),
 			"objects_reclaimed": int64(ms.Frees),
+			"worker_capacity":   int64(runtime.NumCPU()),
 		}
 	case "gcCollect":
 		var before, after runtime.MemStats

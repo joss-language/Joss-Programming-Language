@@ -136,6 +136,8 @@ automatically makes all stored values safe.
 
 `Memory::gcStats()` reports reclaimed objects (`objects_reclaimed`) and reclaimed bytes (`bytes_reclaimed`) separately. In native execution, `bytes_reserved` measures memory held by the GC heap, `bytes_reusable` measures the capacity of freed objects, and `bytes_released` counts bytes cumulatively returned to the platform allocator. `Memory::rss()` measures the process, and `Memory::arenaUsed()` reports active arena usage without walking its chunks.
 
+In native execution, `worker_capacity` reports the number of logical CPUs detected by the runtime on its first successful query. Linux uses the main thread’s affinity. On Windows with multiple processor groups, the process mask may cover only the primary group. This capacity is independent of the number of active threads or tasks.
+
 Several tasks can await the same `Future`. Each receives the published result, and a single thread joins and releases the native resource.
 
 `thread_handles` counts native thread resources still held by a `Future`. The runtime releases them when `await` completes or when it collects an unreachable `Future` whose thread has exited.

@@ -6709,6 +6709,9 @@ func (b *ARM64Builder) emitProgram(prog *ir.Program, jitMode bool) error {
 		b.emitPromoteSharedRequestArena()
 	}
 	b.emitChannelEvents(prog)
+	if programUsesAny(prog, "joss_native_worker_capacity") {
+		b.emitNativeWorkerCapacity()
+	}
 	b.emitCollectionKind()
 
 	fnNames := make([]string, 0, len(prog.Functions))

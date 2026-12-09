@@ -370,6 +370,9 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 		b.emitPromoteSharedRequestArena()
 	}
 	b.emitChannelEvents(prog)
+	if b.programUsesAny("joss_native_worker_capacity") {
+		b.emitNativeWorkerCapacity()
+	}
 
 	fnNames := make([]string, 0, len(prog.Functions))
 	for name := range prog.Functions {

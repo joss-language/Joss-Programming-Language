@@ -2,9 +2,11 @@ package native_test
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -15,6 +17,55 @@ import (
 	"github.com/jossecurity/joss/pkg/parser"
 	"github.com/jossecurity/joss/std"
 )
+
+func TestNative_MemoryWorkerCapacity(t *testing.T) {
+	const source = `print(Memory::gcStats()["worker_capacity"])`
+	exe := buildNativeTestServerExe(t, source, "worker_capacity")
+	run := func(cmd *exec.Cmd) int {
+		t.Helper()
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", cmd.Args, err, output)
+		}
+		count, err := strconv.Atoi(strings.TrimSpace(string(output)))
+		if err != nil || count < 1 {
+			t.Fatalf("%v: invalid worker capacity %q", cmd.Args, output)
+		}
+		return count
+	}
+	want := run(exec.Command(exe))
+	path := filepath.Join(t.TempDir(), "worker_capacity.joss")
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(exec.Command(wbBuildJossCLI(t), "run", path)); got != want {
+		t.Fatalf("JIT worker capacity = %d; AOT = %d", got, want)
+	}
+	switch runtime.GOOS {
+	case "linux":
+		status, err := os.ReadFile("/proc/self/status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(status), "\n") {
+			if allowed, found := strings.CutPrefix(line, "Cpus_allowed_list:"); found {
+				first := strings.FieldsFunc(strings.TrimSpace(allowed), func(r rune) bool { return r == '-' || r == ',' })
+				if len(first) == 0 {
+					t.Fatalf("empty CPU affinity: %q", line)
+				}
+				if got := run(exec.Command("taskset", "-c", first[0], exe)); got != 1 {
+					t.Fatalf("one-CPU affinity reported capacity %d", got)
+				}
+				return
+			}
+		}
+		t.Fatal("Linux process has no Cpus_allowed_list")
+	case "darwin":
+		if active := run(exec.Command("sysctl", "-n", "hw.activecpu")); active != want {
+			t.Fatalf("worker capacity = %d; active CPUs = %d", want, active)
+		}
+	}
+}
 
 func compileAndRunNativeMemoryProbe(t *testing.T, name, src string) (string, string) {
 	t.Helper()

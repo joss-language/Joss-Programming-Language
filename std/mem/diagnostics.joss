@@ -4,6 +4,7 @@ extern "C" library "" {
 public func joss_memory_rss_raw(): int
 public func joss_memory_arena_used_raw(): int
 public func joss_memory_gc_stat_raw(int $index): int
+public func joss_native_worker_capacity(): int
 public func joss_memory_gc_collect_raw(): int
 public func joss_memory_trim_raw(): int
 public func joss_memory_size_of_raw(mixed $value): int
@@ -78,6 +79,7 @@ public func __joss_host_Memory_gcStats(): map<string, int> {
     "bytes_released": $bytesReleased,
     "thread_handles": $threadHandles,
     "parked_threads": $parkedThreads,
+    "worker_capacity": joss_native_worker_capacity(),
     "objects_reclaimed": $allocations - $objectsLive
 }
 }
