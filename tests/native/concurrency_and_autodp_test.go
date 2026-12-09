@@ -140,6 +140,27 @@ print(__joss_flash_get("message", "cleared") === "cleared")
 	}
 }
 
+func TestNative_HTTPPermitDoesNotPromoteTheRequestArena(t *testing.T) {
+	const source = `
+JossNativeChannel $gate = new JossNativeChannel(1)
+$gate->sendPermit()
+__joss_http_request_begin()
+string $body = str_repeat("request", 50000)
+int $active = Memory::arenaUsed()
+$gate->receivePermit()
+$gate->sendPermit()
+int $beforeReset = Memory::gcStats()["bytes_live"]
+int $length = strlen($body)
+__joss_http_request_end()
+int $afterReset = Memory::gcStats()["bytes_live"]
+print($length == 350000 && $active >= $length && $afterReset - $beforeReset < $length)
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "http_permit_arena", source)
+	if strings.TrimSpace(out) != "true" {
+		t.Fatalf("the HTTP gate should leave request pages with the arena: stdout=%q stderr=%q", out, stderr)
+	}
+}
+
 func TestNative_ConcurrentAllocationsKeepDistinctValues(t *testing.T) {
 	source := `
 public func allocateAndVerify(int $start): bool {

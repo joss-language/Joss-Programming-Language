@@ -6,7 +6,7 @@ public func joss_channel_event_wait(int $event): void
 public func joss_channel_event_register(int $event): bool
 public func joss_channel_event_signal(int $event): void
 public func joss_channel_event_destroy(int $event): void
-public func joss_channel_share_request(): bool
+public func joss_channel_share_request(bool $publish): bool
 public func joss_channel_is_valid(mixed $channel): bool
 public func joss_channel_lock_new(): int
 }
@@ -90,10 +90,14 @@ public class JossChannelSelection {
     public JossChannelEntry ? $winner = null
 }
 
-private func __joss_channel_publish_scope() : void {
-    (!joss_channel_share_request()) ? {
+private func __joss_channel_check_scope(bool $publish) : void {
+    (!joss_channel_share_request($publish)) ? {
         throw "JOSS-MEM-003: a channel cannot publish values from an explicit owned scope"
     }
+}
+
+private func __joss_channel_publish_scope() : void {
+    __joss_channel_check_scope(true)
 }
 
 private func __joss_channel_wait_event(int $event) : void {
@@ -161,6 +165,23 @@ public class JossNativeChannel {
     public func sendValue(mixed $value) : void {
         check_cancellation()
         __joss_channel_publish_scope()
+        $this->sendPrepared($value)
+    }
+
+    // The HTTP gate passes a boolean and keeps its queue entries on the GC heap.
+    public func sendPermit() : void {
+        __joss_channel_check_scope(false)
+        bool $previous = joss_req_arena_pause()
+        try {
+            $this->sendPrepared(true)
+        }  catch ($failure) {
+            joss_req_arena_resume($previous)
+            throw $failure
+        }
+        joss_req_arena_resume($previous)
+    }
+
+    private func sendPrepared(mixed $value) : void {
         fn_Mutex_lock($this->lock)
         $this->closed ? {
             fn_Mutex_unlock($this->lock)
@@ -199,6 +220,23 @@ public class JossNativeChannel {
     public func receiveEntry() : JossChannelEntry ? {
         check_cancellation()
         __joss_channel_publish_scope()
+        return $this->receivePrepared()
+    }
+
+    public func receivePermit() : void {
+        check_cancellation()
+        __joss_channel_check_scope(false)
+        bool $previous = joss_req_arena_pause()
+        try {
+            $this->receivePrepared()
+        }  catch ($failure) {
+            joss_req_arena_resume($previous)
+            throw $failure
+        }
+        joss_req_arena_resume($previous)
+    }
+
+    private func receivePrepared() : JossChannelEntry ? {
         fn_Mutex_lock($this->lock)
         JossChannelEntry ? $entry = $this->receiveReady()
         ($entry != null || $this->closed) ? {

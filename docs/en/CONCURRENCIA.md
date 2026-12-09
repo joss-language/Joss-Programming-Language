@@ -153,6 +153,8 @@ The runtime keeps HTTP parameters, the active session, the CSRF token, and flash
 
 The native server reuses workers and bounds its connection queue according to available CPU capacity. It reads connections concurrently when the application uses a shared database connection or file sessions. In these cases, it serializes response preparation to protect those resources.
 
+The internal permit for these responses carries a boolean. The runtime allocates wait entries outside the request arena, allowing the arena to reset normally after the permit is acquired and released. If other code shares request data with a task, the runtime keeps those pages while they remain reachable.
+
 SQLite queries and statements running in a task can be interrupted while SQLite's virtual machine makes progress. Joss removes the task's callback and finalizes the statement before propagating `ExecutionCancelled`. Waits inside the file system still depend on SQLite and the operating system.
 
 ---

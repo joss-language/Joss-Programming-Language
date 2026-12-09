@@ -153,6 +153,8 @@ O runtime mantém os parâmetros HTTP, a sessão ativa, o token CSRF e as mensag
 
 O servidor nativo reutiliza workers e limita a fila de conexões de acordo com a capacidade de CPU disponível. Ele lê conexões em paralelo quando a aplicação usa uma conexão de banco de dados compartilhada ou sessões em arquivo. Nesses casos, serializa a preparação de respostas para proteger esses recursos.
 
+A permissão interna que coordena essas respostas transporta um booleano. O runtime aloca os nós de espera fora da arena da solicitação, permitindo que ela seja reiniciada normalmente após a aquisição e a liberação da permissão. Se outro código compartilhar dados da solicitação com uma tarefa, o runtime mantém essas páginas enquanto estiverem alcançáveis.
+
 Consultas e comandos SQLite executados em uma tarefa podem ser interrompidos enquanto a máquina virtual do SQLite avança. Joss remove o callback da tarefa e finaliza o comando antes de propagar `ExecutionCancelled`. As esperas dentro do sistema de arquivos continuam dependendo do SQLite e do sistema operacional.
 
 ---

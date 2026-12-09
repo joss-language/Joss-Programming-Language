@@ -11,6 +11,9 @@ const (
 // explicit owned scope cannot be published because its owner can destroy it.
 func (b *MachineCodeBuilder) emitChannelOwnership() {
 	b.defineLabel("joss_channel_share_request")
+	if b.target.OS != "windows" {
+		b.emitBytes(0x48, 0x89, 0xF9) // rcx = publish
+	}
 	b.emitMovRAXData(dataOffActiveArena)
 	b.emitBytes(0x48, 0x85, 0xC0)
 	b.emitJeLabel(".channel_share_allowed")
@@ -18,6 +21,8 @@ func (b *MachineCodeBuilder) emitChannelOwnership() {
 	b.emitBytes(0x48, 0x39, 0xD0)
 	b.emitJneLabel(".channel_share_rejected")
 	b.defineLabel(".channel_share_allowed")
+	b.emitBytes(0x48, 0x85, 0xC9)
+	b.emitJeLabel(".channel_share_done")
 	b.emitMovRAXData(dataOffRequestState)
 	b.emitBytes(0x48, 0x83, 0xF8, nativeRequestOpen)
 	b.emitJneLabel(".channel_share_done")
@@ -45,6 +50,7 @@ func (b *MachineCodeBuilder) emitChannelOwnership() {
 
 func (b *ARM64Builder) emitChannelOwnership() {
 	b.defineLabel("joss_channel_share_request")
+	b.emitMovReg(regX2, regX0) // publish
 	b.emitLoadDataAddr(regX1, dataOffActiveArena)
 	b.emitLdr(regX0, regX1, 0)
 	b.emitCmp(regX0, regXZR)
@@ -53,6 +59,8 @@ func (b *ARM64Builder) emitChannelOwnership() {
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condNE, ".arm_channel_share_rejected")
 	b.defineLabel(".arm_channel_share_allowed")
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condEQ, ".arm_channel_share_done")
 	b.emitLoadDataAddr(regX1, dataOffRequestState)
 	b.emitLdr(regX0, regX1, 0)
 	b.emitCmpImm(regX0, nativeRequestOpen)
