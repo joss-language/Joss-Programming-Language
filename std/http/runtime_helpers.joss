@@ -303,6 +303,10 @@ public func __joss_http_parse_multipart(string $raw, map $reqData) : void {
             var $qPos = strpos($nRest, "\"")
             ($qPos !== false) ? {
                 string $fieldName = substr($nRest, 0, intval($qPos))
+                (!HttpRequestParser::acceptsField($fieldName)) ? {
+                    $partPos = $partStart + intval($nextRel)
+                    continue
+                }
                 var $fPos = strpos($pHdr, "filename=\"")
                 ($fPos !== false) ? {
                     string $fRest = substr($pHdr, intval($fPos) + 10)

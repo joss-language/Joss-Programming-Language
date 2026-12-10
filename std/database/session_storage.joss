@@ -20,6 +20,9 @@ public class JossDatabaseSessions {
 
     public static func read(string $id, int $now): string {
         mixed $row = GranDB::table(JossDatabaseSessions::$table)->where("session_key", $id)->where("expires_at", ">", $now)->first()
+        guard (is_map($row)) : {
+            return ""
+        }
         return strval($row ["payload"] ?? "")
     }
 

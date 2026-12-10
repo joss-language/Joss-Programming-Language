@@ -135,6 +135,8 @@ puede recibir hot reload en desarrollo.
 | `UserStorage::put(token,nombre,contenido)` | Bool; almacenamiento local/OCI seleccionado por entorno; requiere configuración y tablas internas. |
 | `UserStorage::get(token,nombre)`, `getToFile(token,nombre,destino)`, `delete(token,nombre)` | String/null, bool y bool respectivamente. Token puede ser usuario con user_token. |
 | `UserStorage::path([ruta])` | Ruta local bajo storage; no descarga objetos OCI. |
+
+La biblioteca estándar firma las solicitudes OCI desde Joss. En Linux usa `libcrypto.so.3` al firmar y en Windows usa CryptoAPI.
 | `Zip::extract(archivo,destino)` | Bool; requiere capacidad de filesystem y comprueba rutas. Puede escribir antes de encontrar un error posterior: no es operación atómica. |
 
 No uses una cache como única copia de información irremplazable. Un map guardado

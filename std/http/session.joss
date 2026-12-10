@@ -1,5 +1,6 @@
 public class Session {
     public string $id = ""
+    public bool $replacedStaleCookie = false
     public map $data = {
 }
 
@@ -58,8 +59,11 @@ public static func start(string $cookieHeader) : Session {
         return $sess
     }
     bool $newToken =!isset($sess->data ["csrf_token"])
-    ($database && $newToken && $sess->id == $sid) ? {
-        $sess->id = Session::generateId()
+    ($database && $newToken && strlen($sid) > 0) ? {
+        $sess->replacedStaleCookie = true
+        ($hasId) ? {
+            $sess->id = Session::generateId()
+        }
     }
     $newToken ? {
         string $csrfToken = UUID::generate()
@@ -85,7 +89,7 @@ public func put(string $key, mixed $value) : void {
     __joss_session_save($this->id, $this->data)
 }
 
-public func has(string $key): bool {
+public func has(string $key) : bool {
     return isset($this->data [$key])
 }
 

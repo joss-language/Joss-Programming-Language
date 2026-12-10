@@ -392,8 +392,10 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 	if b.usesExtendedStdlib || b.hasRelocTarget("joss_print_f64", "joss_print_mixed") {
 		b.emitExtraPrintHelpers()
 	}
-	if b.hasRelocTarget(linuxSQLiteResolver) {
-		b.emitLinuxSQLiteResolver()
+	for _, lib := range []linuxLazyLibrary{linuxSQLite, linuxLibCrypto} {
+		if b.hasRelocTarget(lib.resolver) {
+			b.emitLinuxLibraryResolver(lib)
+		}
 	}
 	if b.usesAsync || b.usesExtendedStdlib || b.hasRelocTarget("joss_panic", "__joss_rt_throw", "fn_cancel", "fn_check_cancellation") {
 		b.emitPanicHelpers()
@@ -6822,7 +6824,7 @@ func (b *MachineCodeBuilder) emitExternCall(layout *fnFrameLayout, i *ir.ExternC
 		}
 		return
 	}
-	if b.target.OS != "windows" && strings.HasSuffix(strings.ToLower(strings.TrimSpace(i.LibraryPath)), ".dll") {
+	if (b.target.OS != "windows" && strings.HasSuffix(strings.ToLower(strings.TrimSpace(i.LibraryPath)), ".dll")) || (b.target.OS != "linux" && i.LibraryPath == linuxLibCrypto.library) {
 		b.emitBytes(0x31, 0xC0) // xor eax, eax
 		b.invalidateRegCache()
 		if i.Dest != nil {
@@ -6924,10 +6926,10 @@ func (b *MachineCodeBuilder) emitExternCall(layout *fnFrameLayout, i *ir.ExternC
 			locations = append(locations, location)
 		}
 
-		lazySQLite := usesLinuxSQLiteLoader(b.target, i.LibraryPath)
-		if lazySQLite {
+		lazyResolver := linuxLibraryResolver(b.target, i.LibraryPath)
+		if lazyResolver != "" {
 			b.emitLeaRCXString(i.Symbol)
-			b.emitCallLabel(linuxSQLiteResolver)
+			b.emitCallLabel(lazyResolver)
 			b.emitBytes(0x49, 0x89, 0xC3) // r11 = resolved target
 		}
 		stackBytes := uint32(stackCount * 8)
@@ -6975,7 +6977,7 @@ func (b *MachineCodeBuilder) emitExternCall(layout *fnFrameLayout, i *ir.ExternC
 		// setting it is harmless for fixed-signature callees.
 		b.emitBytes(0xB8)
 		b.emitU32(uint32(floatRegister))
-		if lazySQLite {
+		if lazyResolver != "" {
 			b.emitBytes(0x41, 0xFF, 0xD3) // call r11
 		} else if _, ok := b.labels[i.Symbol]; ok {
 			b.emitCallLabel(i.Symbol)

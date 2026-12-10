@@ -1,6 +1,6 @@
-// Pure-Joss RSA-SHA256 PKCS#1 v1.5 signer over Windows CryptoAPI (`crypt32.dll` + `advapi32.dll`).
+// RSA-SHA256 PKCS#1 v1.5 signing through the platform cryptographic provider.
 // Supports both PKCS#1 (RSA PRIVATE KEY) and PKCS#8 (PRIVATE KEY) PEM keys.
-// 100% pure Joss + declarative extern DLL bindings — zero ASM, zero C11, zero Rust.
+// The Joss implementation manages the key, buffers, and encoding.
 extern "C" library "ucrtbase.dll" {
 public func _strdup(int $ptr): string
 }
@@ -20,6 +20,19 @@ public func CryptCreateHash(int $hProv, int $algid, int $hKey, int $dwFlags, int
 public func CryptHashData(int $hHash, int $pbData, int $dwDataLen, int $dwFlags): int
 public func CryptSignHashA(int $hHash, int $dwKeySpec, int $sDescription, int $dwFlags, int $pbSignature, int $pdwSigLen): int
 public func CryptDestroyHash(int $hHash): int
+}
+
+extern "C" library "libcrypto.so.3" {
+private func BIO_new_mem_buf(string $data, int $length): int
+private func BIO_free(int $bio): int
+private func PEM_read_bio_PrivateKey(int $bio, int $output, int $callback, string $passphrase): int
+private func EVP_PKEY_get_base_id(int $key): int
+private func EVP_PKEY_free(int $key): void
+private func EVP_MD_CTX_new(): int
+private func EVP_MD_CTX_free(int $context): void
+private func EVP_sha256(): int
+private func EVP_DigestSignInit(int $context, int $keyContext, int $digest, int $engine, int $key): int
+private func EVP_DigestSign(int $context, int $signature, int $signatureLength, int $data, int $length): int
 }
 
 private func __joss_rsa_b64_encode(array<int> $bytes): string {
@@ -91,9 +104,98 @@ return {"ptr" : $derBuf, "len" : $derLen
 }
 }
 
-public func __joss_rsa_sign_sha256(string $data, string $pemKey): string {
-    (env("OS", "") != "Windows_NT" && strlen(env("WINDIR", "")) == 0) ? {
+private func __joss_rsa_sign_evp(string $data, string $pemKey): string {
+    int $bio = 0
+    unsafe {
+        $bio = BIO_new_mem_buf($pemKey, strlen($pemKey))
+    }
+    guard ($bio != 0) : {
         return ""
+    }
+    int $key = 0
+    unsafe {
+        $key = PEM_read_bio_PrivateKey($bio, 0, 0, "")
+        BIO_free($bio)
+    }
+    guard ($key != 0) : {
+        return ""
+    }
+    int $kind = 0
+    int $context = 0
+    unsafe {
+        $kind = EVP_PKEY_get_base_id($key)
+        $context = EVP_MD_CTX_new()
+    }
+    string $result = ""
+    // EVP_PKEY_RSA (6) uses PKCS#1 v1.5 for DigestSign by default.
+    ($kind == 6 && $context != 0) ? {
+        $result = __joss_rsa_evp_digest($data, $context, $key)
+    }
+    unsafe {
+        EVP_MD_CTX_free($context)
+        EVP_PKEY_free($key)
+    }
+    return $result
+}
+
+private func __joss_rsa_evp_digest(string $data, int $context, int $key) : string {
+    int $status = 0
+    unsafe {
+        $status = EVP_DigestSignInit($context, 0, EVP_sha256(), 0, $key)
+    }
+    guard ($status == 1) : {
+        return ""
+    }
+    int $dataLength = strlen($data)
+    int $dataBuffer = JossOS::allocRaw($dataLength + 8)
+    int $lengthPointer = JossOS::allocRaw(8)
+    ($dataBuffer == 0 || $lengthPointer == 0) ? {
+        ($dataBuffer != 0) ? {
+            JossOS::freeRaw($dataBuffer)
+        }
+        ($lengthPointer != 0) ? {
+            JossOS::freeRaw($lengthPointer)
+        }
+        return ""
+    }
+    int $offset = 0
+    while ($offset < $dataLength) {
+        __joss_mem_write_word($dataBuffer + $offset, __joss_string_byte_at($data, $offset))
+        $offset = $offset + 1
+    }
+    __joss_mem_write_word($lengthPointer, 0)
+    unsafe {
+        $status = EVP_DigestSign($context, 0, $lengthPointer, $dataBuffer, $dataLength)
+    }
+    int $length = __joss_mem_read_word($lengthPointer)
+    string $result = ""
+    ($status == 1 && $length > 0 && $length <= 4096) ? {
+        int $signature = JossOS::allocRaw($length + 8)
+        ($signature != 0) ? {
+            unsafe {
+                $status = EVP_DigestSign($context, $signature, $lengthPointer, $dataBuffer, $dataLength)
+            }
+            int $written = __joss_mem_read_word($lengthPointer)
+            ($status == 1 && $written == $length) ? {
+                array<int> $bytes = []
+                int $i = 0
+                while ($i < $written) {
+                    $bytes [] = __joss_bit_and(__joss_mem_read_word($signature + $i), 255)
+                    $i = $i + 1
+                }
+                $result = __joss_rsa_b64_encode($bytes)
+            }
+            JossOS::freeRaw($signature)
+        }
+    }
+    JossOS::freeRaw($lengthPointer)
+    JossOS::freeRaw($dataBuffer)
+    return $result
+}
+
+public func __joss_rsa_sign_sha256(string $data, string $pemKey) : string {
+    (env("OS", "") != "Windows_NT" && strlen(env("WINDIR", "")) == 0) ? {
+        return __joss_rsa_sign_evp($data, $pemKey)
     }
     (strlen($pemKey) == 0) ? {
         return ""

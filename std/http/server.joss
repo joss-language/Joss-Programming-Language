@@ -421,9 +421,22 @@ public class HttpServer {
 }
 
 // Auto-restore authenticated session from valid joss_token JWT cookie (Go applyJWTPersistence parity)
-bool $clearStaleJwtCookie = false
+bool $clearStaleJwtCookie = $webSession->replacedStaleCookie
+($clearStaleJwtCookie) ? {
+    map $freshCookies = {
+}
+array<string> $cookiePairs = []
+foreach ($requestData ["_cookies"] as $name => $value) {
+    ($name != "joss_session" && $name != "JOSS_SESSION" && $name != "joss_token") ? {
+        $freshCookies [$name] = $value
+        $cookiePairs [] = strval($name) . "=" . strval($value)
+    }
+}
+$requestData ["_cookies"] = $freshCookies
+$headers ["cookie"] = implode("; ", $cookiePairs)
+}
 string $existingUid = strval($webSession->get("user_id", ""))
-(strlen($existingUid) == 0 || $existingUid == "0") ? {
+(!$clearStaleJwtCookie && (strlen($existingUid) == 0 || $existingUid == "0")) ? {
     var $reqCookies = $requestData ["_cookies"] ?? {
 }
 string $jwtCookie = strval($reqCookies ["joss_token"] ?? "")

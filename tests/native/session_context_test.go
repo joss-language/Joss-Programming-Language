@@ -1,11 +1,15 @@
 package native_test
 
 import (
+	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
@@ -195,5 +199,74 @@ JossDatabaseSessions::initialize()
 	}
 	if _, err := os.Stat(filepath.Join(work, "Storage", "sessions")); !os.IsNotExist(err) {
 		t.Fatalf("database sessions created a filesystem store: %v", err)
+	}
+}
+
+func TestNativeDatabaseSessionReplacesUnknownBrowserCookie(t *testing.T) {
+	const secret = "local-session-regression-secret"
+	const source = `
+public class SessionProbe {
+    public func show(): string {
+        return strval(Session::get("user_id", 0)) . ":" . strval(Request::cookie("joss_token", "none") == "none")
+    }
+}
+Session::useDatabase()
+Server::start()
+`
+	work := t.TempDir()
+	main := filepath.Join(work, "main.joss")
+	if err := os.WriteFile(main, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "routes.joss"), []byte("Router::get(\"/\", \"SessionProbe@show\")\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "env.joss"), []byte("DB=sqlite\nDB_DATABASE=sessions.sqlite\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DB", "sqlite")
+	t.Setenv("DB_DATABASE", filepath.Join(work, "sessions.sqlite"))
+	binary, buildOutput, err := wbBuildWithCLI(t, work, main, "session_server", "native")
+	if err != nil {
+		t.Fatalf("AOT build: %v\n%s", err, buildOutput)
+	}
+	port := allocFreePort(t)
+	cmd, _ := startBuiltServer(t, binary, port, []string{"JWT_SECRET=" + secret})
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	client := &http.Client{Timeout: 8 * time.Second}
+	jwt := makeTestHS256JWT(secret, fmt.Sprintf(`{"user_id":42,"role":"user","exp":%d}`, time.Now().Add(time.Hour).Unix()))
+	const oldID = "3ccab66a-253f-4610-a6d1-d8187ea01487"
+	req, err := http.NewRequest("GET", fmt.Sprintf("http://127.0.0.1:%d/", port), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(&http.Cookie{Name: "joss_session", Value: oldID})
+	req.AddCookie(&http.Cookie{Name: "joss_token", Value: jwt})
+	reply, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reply.Body.Close()
+	body, err := io.ReadAll(reply.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.StatusCode != http.StatusOK || strings.TrimSpace(string(body)) != "0:true" {
+		t.Fatalf("stale session was not handled as an anonymous request: HTTP %d %s", reply.StatusCode, body)
+	}
+	var newSession, tokenCleared bool
+	for _, cookie := range reply.Cookies() {
+		if cookie.Name == "joss_session" && cookie.Value != "" && cookie.Value != oldID {
+			newSession = true
+		}
+		if cookie.Name == "joss_token" && cookie.Value == "" && cookie.MaxAge < 0 {
+			tokenCleared = true
+		}
+	}
+	if !newSession || !tokenCleared {
+		t.Fatalf("expected a fresh session cookie and a discarded authentication cookie")
 	}
 }

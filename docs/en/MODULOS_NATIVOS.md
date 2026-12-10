@@ -126,6 +126,8 @@ can receive hot reload in development.
 | `UserStorage::put(token,nombre,contenido)` | Bool; local storage/OCI selected by environment; requires configuration and internal tables. |
 | `UserStorage::get(token,nombre)`, `getToFile(token,nombre,destino)`, `delete(token,nombre)` | String/null, bool and bool respectively. Token can be user with user_token. |
 | `UserStorage::path([ruta])` | Local route under storage; does not download OCI objects. |
+
+The standard library signs OCI requests from Joss. Signing uses `libcrypto.so.3` on Linux and CryptoAPI on Windows.
 | `Zip::extract(archivo,destino)` | Bool; requires filesystem capability and checks paths. It may write before a later error: extraction is not atomic. |
 
 Do not use a cache as the only copy of irreplaceable information. A saved map

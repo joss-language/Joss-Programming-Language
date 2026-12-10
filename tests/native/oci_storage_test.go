@@ -2,8 +2,12 @@ package native_test
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net"
@@ -23,6 +27,7 @@ import (
 	"github.com/jossecurity/joss/pkg/analyzer"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	"github.com/jossecurity/joss/pkg/core"
+	"github.com/jossecurity/joss/pkg/crypto"
 	"github.com/jossecurity/joss/pkg/ir"
 	"github.com/jossecurity/joss/pkg/parser"
 	"github.com/jossecurity/joss/std"
@@ -85,45 +90,50 @@ func TestNative_RSASignAndHttpRequestMap(t *testing.T) {
 }
 
 func TestNative_RSASignPKCS8(t *testing.T) {
-
-	source := `
-		string $pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\nMzEfYyjiWA4R4/M2bS1GB4t7NXp98C369X660nE0Y9G1527A5P15+K5W3r4L+3W5\n-----END PRIVATE KEY-----";
-		string $sig = rsa_sign_sha256("date: Sun, 22 Nov 2026 04:00:00 GMT", $pem);
-		echo "SIGLEN:" . strval(strlen($sig));
-	`
-	p := parser.NewParser(parser.NewLexer(source))
-	prog := p.ParseProgram()
-	if len(p.Errors()) > 0 {
-		t.Fatalf("parser errors: %v", p.Errors())
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" {
+		t.Skip("RSA signing provider is implemented on Windows and Linux")
 	}
-	units := append([]analyzer.SourceUnit{{Path: "rsa_probe.joss", Program: prog}}, std.GetStdlibUnits()...)
-	prep := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
-	if prep.HasErrors() {
-		t.Fatalf("analyzer errors: %v", prep.Diagnostics)
-	}
-	reach := analyzer.BuildReachabilityGraph(prep, analyzer.ReachabilityOptions{Entrypoint: "rsa_probe.joss"})
-	irProg, err := ir.LowerAndVerify(prep, "rsa_probe", reach)
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
-		t.Fatalf("LowerAndVerify failed: %v", err)
+		t.Fatal(err)
 	}
-
-	outExe := filepath.Join(t.TempDir(), "rsa_probe")
-	if runtime.GOOS == "windows" {
-		outExe += ".exe"
-	}
-	if _, err := backend.BuildProgram(irProg, backend.BuildOptions{
-		Target:     backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH},
-		Backend:    backend.BackendAuto,
-		OutputPath: outExe,
-	}); err != nil {
-		t.Fatalf("BuildProgram failed: %v", err)
-	}
-
-	out, err := exec.Command(outExe).CombinedOutput()
+	encoded, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
-		t.Fatalf("rsa_probe failed: %v\nOutput:\n%s", err, string(out))
+		t.Fatal(err)
 	}
-	t.Logf("rsa_probe output: %s", string(out))
+	pkcs8 := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encoded}))
+	pkcs1 := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	const data = "date: Sun, 22 Nov 2026 04:00:00 GMT"
+	want, err := crypto.SignRSASHA256(data, pkcs8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := fmt.Sprintf(
+		"print(rsa_sign_sha256(%q, %q))\nprint(rsa_sign_sha256(%q, %q))\nprint(strlen(rsa_sign_sha256(%q, \"invalid key\")))\n",
+		data, pkcs8, data, pkcs1, data,
+	)
+	path := filepath.Join(t.TempDir(), "sign.joss")
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cli := wbBuildJossCLI(t)
+	jit := exec.Command(cli, "run", path)
+	jit.Dir = filepath.Dir(path)
+	check := func(mode string, out []byte, err error) {
+		t.Helper()
+		got := strings.ReplaceAll(strings.TrimSpace(string(out)), "\r\n", "\n")
+		if err != nil || got != want+"\n"+want+"\n0" {
+			t.Fatalf("%s did not match the RSA-SHA256 reference: %v\n%s", mode, err, out)
+		}
+	}
+	out, err := jit.CombinedOutput()
+	check("JIT", out, err)
+	exe, buildOutput, err := wbBuildWithCLI(t, filepath.Dir(path), path, "rsa_sign", "native")
+	if err != nil {
+		t.Fatalf("AOT build: %v\n%s", err, buildOutput)
+	}
+	out, err = exec.Command(exe).CombinedOutput()
+	check("AOT", out, err)
 }
 
 func TestDifferential_CryptoAndHttpPrimitives(t *testing.T) {

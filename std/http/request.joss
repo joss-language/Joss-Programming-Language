@@ -1,5 +1,17 @@
 public class HttpRequestParser {
-    public static func parse(string $raw): map {
+    public static func acceptsField(string $key): bool {
+        (strlen($key) == 0) ? {
+            return false
+        }
+        ($key == "_token") ? {
+            return true
+        }
+        bool $transportField = $key == "_path" || $key == "_query" || $key == "_body" || $key == "_error"
+        bool $runtimeField = $key == "_ip" || $key == "_tmp_uploads"
+        return!$transportField &&!$runtimeField &&!__joss_host_Request_isInternalField($key)
+    }
+
+    public static func parse(string $raw) : map {
         var $request = {
         "_headers" : {
         },
@@ -96,7 +108,7 @@ foreach ($queryPairs as $queryPair) {
         int $equalsIndex = intval($equals)
         string $key = urldecode(substr($queryPair, 0, $equalsIndex))
         string $value = urldecode(substr($queryPair, $equalsIndex + 1))
-        (strlen($key) > 0) ? {
+        (HttpRequestParser::acceptsField($key)) ? {
             $request [$key] = $value
         }
     }
@@ -107,7 +119,10 @@ string $contentType = strtolower($headers ["content-type"] ?? "")
     var $jsonPayload = json_decode($body)
     (is_array($jsonPayload) || is_map($jsonPayload)) ? {
         foreach ($jsonPayload as $key => $value) {
-            $request [strval($key)] = $value
+            string $name = strval($key)
+            (HttpRequestParser::acceptsField($name)) ? {
+                $request [$name] = $value
+            }
         }
     }
 }
@@ -120,7 +135,7 @@ string $contentType = strtolower($headers ["content-type"] ?? "")
             int $equalsIndex = intval($equals)
             string $key = urldecode(substr($formPair, 0, $equalsIndex))
             string $value = urldecode(substr($formPair, $equalsIndex + 1))
-            (strlen($key) > 0) ? {
+            (HttpRequestParser::acceptsField($key)) ? {
                 $request [$key] = $value
             }
         }

@@ -5325,7 +5325,7 @@ func (b *ARM64Builder) emitExternCall(layout *arm64FrameLayout, i *ir.ExternCall
 		}
 		return
 	}
-	if b.target.OS != "windows" && strings.HasSuffix(strings.ToLower(strings.TrimSpace(i.LibraryPath)), ".dll") {
+	if (b.target.OS != "windows" && strings.HasSuffix(strings.ToLower(strings.TrimSpace(i.LibraryPath)), ".dll")) || (b.target.OS != "linux" && i.LibraryPath == linuxLibCrypto.library) {
 		b.emitLoadImm64(regX0, 0)
 		if i.Dest != nil {
 			b.emitStoreTempReg(layout, regX0, i.Dest)
@@ -5359,10 +5359,10 @@ func (b *ARM64Builder) emitExternCall(layout *arm64FrameLayout, i *ir.ExternCall
 		}
 		locations = append(locations, location)
 	}
-	lazySQLite := usesLinuxSQLiteLoader(b.target, i.LibraryPath)
-	if lazySQLite {
+	lazyResolver := linuxLibraryResolver(b.target, i.LibraryPath)
+	if lazyResolver != "" {
 		b.emitLoadStringAddr(regX0, i.Symbol)
-		b.emitCall(linuxSQLiteResolver)
+		b.emitCall(lazyResolver)
 		b.emitMovReg(regX17, regX0) // resolved target; argument loading uses x16
 	}
 	stackBytes := uint32(stackCount * 8)
@@ -5391,7 +5391,7 @@ func (b *ARM64Builder) emitExternCall(layout *arm64FrameLayout, i *ir.ExternCall
 		}
 	}
 
-	if lazySQLite {
+	if lazyResolver != "" {
 		b.emitInst(0xD63F0220) // blr x17
 	} else if b.target.OS == "windows" {
 		dll := normalizeWindowsDLL(i.LibraryPath)
@@ -6677,8 +6677,10 @@ func (b *ARM64Builder) emitProgram(prog *ir.Program, jitMode bool) error {
 			return err
 		}
 	}
-	if b.hasRelocTarget(linuxSQLiteResolver) {
-		b.emitLinuxSQLiteResolver()
+	for _, lib := range []linuxLazyLibrary{linuxSQLite, linuxLibCrypto} {
+		if b.hasRelocTarget(lib.resolver) {
+			b.emitLinuxLibraryResolver(lib)
+		}
 	}
 
 	if b.usesExtendedStdlib {
