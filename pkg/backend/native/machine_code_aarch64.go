@@ -5359,6 +5359,12 @@ func (b *ARM64Builder) emitExternCall(layout *arm64FrameLayout, i *ir.ExternCall
 		}
 		locations = append(locations, location)
 	}
+	lazySQLite := usesLinuxSQLiteLoader(b.target, i.LibraryPath)
+	if lazySQLite {
+		b.emitLoadStringAddr(regX0, i.Symbol)
+		b.emitCall(linuxSQLiteResolver)
+		b.emitMovReg(regX17, regX0) // resolved target; argument loading uses x16
+	}
 	stackBytes := uint32(stackCount * 8)
 	if stackBytes%16 != 0 {
 		stackBytes += 8
@@ -5385,7 +5391,9 @@ func (b *ARM64Builder) emitExternCall(layout *arm64FrameLayout, i *ir.ExternCall
 		}
 	}
 
-	if b.target.OS == "windows" {
+	if lazySQLite {
+		b.emitInst(0xD63F0220) // blr x17
+	} else if b.target.OS == "windows" {
 		dll := normalizeWindowsDLL(i.LibraryPath)
 		key := b.registerDynamicImport(dll, i.Symbol)
 		patchOffset := b.text.Len()
@@ -6668,6 +6676,9 @@ func (b *ARM64Builder) emitProgram(prog *ir.Program, jitMode bool) error {
 		if err := b.emitIRFunction(prog.Functions[name]); err != nil {
 			return err
 		}
+	}
+	if b.hasRelocTarget(linuxSQLiteResolver) {
+		b.emitLinuxSQLiteResolver()
 	}
 
 	if b.usesExtendedStdlib {

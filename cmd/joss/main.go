@@ -473,7 +473,7 @@ func handleBuildCommand(args []string) {
 		fmt.Println("  --release            Compilación optimizada sin símbolos de depuración (por defecto)")
 		fmt.Println("  --debug              Compilación con información de depuración")
 		fmt.Println("  --gui                Habilita subsistema de interfaz gráfica de escritorio (GUI)")
-		fmt.Println("  --trace              Emite y conserva artefactos intermedios (.ir, .ll, .asm)")
+		fmt.Println("  --trace              Muestra las etapas y conserva el IR (.ir) y el listado de instrucciones (.asm)")
 		fmt.Println("\nSubcomandos de distribución:")
 		fmt.Println("  package <ruta>       Empaquetar librería o plugin en formato .jp")
 		fmt.Println("  web                  Preparar bundle de archivos y assets para despliegue web")

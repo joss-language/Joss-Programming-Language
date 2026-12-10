@@ -188,7 +188,11 @@ func TestUnixExternRequiresLinkedExecution(t *testing.T) {
 	case "linux":
 		library = "libc.so.6"
 	case "darwin":
-		library = "/usr/lib/libSystem.B.dylib"
+		library = "@rpath/libjoss_example.dylib"
+		address, err := resolveDynamicImportAddress("/usr/lib/libSystem.B.dylib", "dispatch_semaphore_create")
+		if err != nil || address == 0 {
+			t.Fatalf("macOS JIT could not resolve dispatch_semaphore_create: %v", err)
+		}
 	default:
 		t.Skip("requires a Linux or macOS host")
 	}

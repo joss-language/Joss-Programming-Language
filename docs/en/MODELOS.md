@@ -278,6 +278,9 @@ The native MySQL client serializes each command and its full response on the
 shared connection when HTTP requests, WebSocket callbacks, and asynchronous
 tasks run concurrently.
 
+On Linux, the runtime loads `libsqlite3.so.0` on the first SQLite call.
+A MySQL server can start and serve queries with that library absent.
+
 Fuentes: [builder](../../pkg/core/database.go),
 [lecturas](../../pkg/core/database_read.go), [inserts](../../pkg/core/database_insert.go),
 [updates](../../pkg/core/database_update.go), [borrados](../../pkg/core/database_delete.go).

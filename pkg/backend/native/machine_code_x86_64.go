@@ -392,6 +392,9 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 	if b.usesExtendedStdlib || b.hasRelocTarget("joss_print_f64", "joss_print_mixed") {
 		b.emitExtraPrintHelpers()
 	}
+	if b.hasRelocTarget(linuxSQLiteResolver) {
+		b.emitLinuxSQLiteResolver()
+	}
 	if b.usesAsync || b.usesExtendedStdlib || b.hasRelocTarget("joss_panic", "__joss_rt_throw", "fn_cancel", "fn_check_cancellation") {
 		b.emitPanicHelpers()
 	}
@@ -6921,6 +6924,12 @@ func (b *MachineCodeBuilder) emitExternCall(layout *fnFrameLayout, i *ir.ExternC
 			locations = append(locations, location)
 		}
 
+		lazySQLite := usesLinuxSQLiteLoader(b.target, i.LibraryPath)
+		if lazySQLite {
+			b.emitLeaRCXString(i.Symbol)
+			b.emitCallLabel(linuxSQLiteResolver)
+			b.emitBytes(0x49, 0x89, 0xC3) // r11 = resolved target
+		}
 		stackBytes := uint32(stackCount * 8)
 		if stackBytes%16 != 0 {
 			stackBytes += 8
@@ -6966,7 +6975,9 @@ func (b *MachineCodeBuilder) emitExternCall(layout *fnFrameLayout, i *ir.ExternC
 		// setting it is harmless for fixed-signature callees.
 		b.emitBytes(0xB8)
 		b.emitU32(uint32(floatRegister))
-		if _, ok := b.labels[i.Symbol]; ok {
+		if lazySQLite {
+			b.emitBytes(0x41, 0xFF, 0xD3) // call r11
+		} else if _, ok := b.labels[i.Symbol]; ok {
 			b.emitCallLabel(i.Symbol)
 		} else if (b.target.OS == "linux" || b.target.OS == "android") && i.Symbol != "" {
 			lib := i.LibraryPath

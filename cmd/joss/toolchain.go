@@ -11,8 +11,8 @@ func handleToolchainCommand(args []string) int {
 	}
 	switch sub {
 	case "status":
-		fmt.Println("✓ Backend nativo Joss integrado activo (x86_64/AArch64 sin dependencias externas).")
-		fmt.Println("✓ Runtime nativo 100% Joss puro listo (cero LLVM / cero C11 / cero Rust)")
+		fmt.Println("✓ Backend nativo integrado para x86-64 y AArch64.")
+		fmt.Println("✓ Las aplicaciones pueden declarar bibliotecas compartidas con extern.")
 		return 0
 
 	case "install":

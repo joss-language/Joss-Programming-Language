@@ -31,8 +31,7 @@ func printTopicHelpCore(cmd string) bool {
 	case "run":
 		fmt.Printf("%s joss run <archivo.joss> [--no-watch]\n", i18n.Tr("cliUsageLabel"))
 		fmt.Println(i18n.Tr("helpTopicRun"))
-		fmt.Println("  Ejecuta exclusivamente mediante Joss Native JIT (Tier-1 en memoria / Tier-2 LLVM JIT).")
-		fmt.Println("  No existe modo interpretado ni fallback al runtime Go.")
+		fmt.Println("  Ejecuta código máquina de Joss Native en memoria o mediante un ejecutable nativo enlazado.")
 		fmt.Println(helpHeaderExamples)
 		fmt.Println("  joss run main.joss")
 		fmt.Println("  joss run script.joss")
@@ -71,7 +70,7 @@ func printTopicHelpCore(cmd string) bool {
 		fmt.Println("  --release            Compilación optimizada sin símbolos de depuración (por defecto)")
 		fmt.Println("  --debug              Compilación con información de depuración")
 		fmt.Println("  --gui                Habilita subsistema de interfaz gráfica de escritorio (GUI)")
-		fmt.Println("  --trace              Emite y conserva artefactos intermedios (.ir, .ll, .asm)")
+		fmt.Println("  --trace              Muestra las etapas y conserva el IR (.ir) y el listado de instrucciones (.asm)")
 		fmt.Println("\nSubcomandos auxiliares:")
 		fmt.Printf("  package <ruta>       %s\n", i18n.Tr("helpTopicBuildModePackage"))
 		fmt.Printf("  web                  %s\n", i18n.Tr("helpTopicBuildModeWeb"))

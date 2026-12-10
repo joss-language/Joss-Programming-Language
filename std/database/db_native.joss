@@ -36,9 +36,14 @@ private func __joss_sqlite_open(string $path): int {
     }
     __joss_mem_write_word($out, 0)
     int $rc = 1
-    unsafe {
-        // SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX.
-        $rc = sqlite3_open_v2($path, $out, 65542, 0)
+    try {
+        unsafe {
+            // SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX.
+            $rc = sqlite3_open_v2($path, $out, 65542, 0)
+        }
+    }  catch ($error) {
+        JossOS::freeRaw($out)
+        throw $error
     }
     int $handle = __joss_mem_read_word($out)
     JossOS::freeRaw($out)
