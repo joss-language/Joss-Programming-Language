@@ -28,7 +28,7 @@ joss update [-f|--canary|--stable]
 - `run [archivo]`: Executa um script `.joss` após analisar o projeto (`LoadProject`) através do motor **Joss Native JIT** (Tier-1 código de máquina / Tier-2 LLVM). Os erros semânticos bloqueiam a execução; os warnings não.
 - `repl`: Inicia o console interativo (Read-Eval-Print Loop) com prompt `joss> ` sobre Joss Native para avaliar expressões, testar funções e experimentar código em tempo real. Digite `exit` ou pressione `Ctrl+C` para sair.
 - `server start` (ou `joss server`): Requer `main.joss`. Inicia o servidor HTTP nativo (`std/http` + `runtime/native/joss_web_rt.c`). Pressione `q` ou `Ctrl+C` para pará-lo com segurança.
-- `program start`: Inicia a aplicação em modo desktop nativo (`runtime/native/joss_gui_rt.c` com WebView2/WebKitGTK/WKWebView).
+- `program start`: Compila e inicia o aplicativo de desktop. No Windows, aplicativos que iniciam com `Server::start()` escutam em loopback e abrem uma janela do Microsoft Edge no modo de aplicativo. Os executáveis gerados com `joss build --gui` têm o mesmo comportamento na inicialização.
 - `build [archivo.joss]`: Executa a análise semântica (`PreparedProgram`), lowering para Joss Native IR (`pkg/ir`), verificação SSA e compilação AOT (`pkg/backend/native` + `pkg/backend/llvm`), gerando um binário standalone autônomo sem runtime Go embarcado nem DLLs externas.
   - **Binários CLI puros**: São compilados para código de máquina puro ultracompacto (~14 KB - 32 KB) sem dependências externas.
   - **Aplicações completas com serviços web/DB/GUI**: Vinculam seletivamente apenas os módulos C11 de `runtime/native/` exigidos pelo programa e selam assets/variáveis criptografadas (`env.enc` com AES-256) dentro do executável.

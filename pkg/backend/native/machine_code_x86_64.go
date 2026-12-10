@@ -5700,6 +5700,7 @@ func (b *MachineCodeBuilder) registerDynamicImport(dll, symbol string) string {
 }
 
 func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
+	b.emitDesktopHost()
 	b.emitNativeFileStreams()
 	b.emitNativeProcess()
 	b.emitHTTPContextClear()

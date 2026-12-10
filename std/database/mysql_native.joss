@@ -9,9 +9,10 @@ public class JossMySQLState {
     public static string $pass = ""
     public static string $db = ""
     public static string $lastError = ""
+    public static JossNativeChannel ? $wirePermit = null
 }
 
-private func __joss_mysql_rol32(int $v, int $n): int {
+private func __joss_mysql_rol32(int $v, int $n) : int {
     int $x = __joss_bit_and($v, 4294967295)
     int $left = __joss_bit_and($x * (1 << $n), 4294967295)
     int $right = $x >> (32 - $n)
@@ -240,6 +241,12 @@ private func __joss_mysql_sha256_bytes_arr(array<int> $inBytes): array<int> {
     return $out
 }
 
+private func __joss_mysql_create_wire_permit(): JossNativeChannel {
+    JossNativeChannel $permit = new JossNativeChannel(1)
+    $permit->sendPermit()
+    return $permit
+}
+
 public func __joss_mysql_connect(string $hostPort, string $user, string $pass, string $db): bool {
     string $host = trim($hostPort)
     int $port = 3306
@@ -341,6 +348,9 @@ public func __joss_mysql_connect(string $hostPort, string $user, string $pass, s
         $okPkt = __joss_mysql_read_pkt($fd)
     }
     (count($okPkt) > 0 && $okPkt [0] == 0) ? {
+        (JossMySQLState::$wirePermit == null) ? {
+            JossMySQLState::$wirePermit = __joss_mysql_create_wire_permit()
+        }
         JossMySQLState::$fd = $fd
         JossMySQLState::$connected = true
         return true
@@ -392,6 +402,24 @@ private func __joss_mysql_interpolate(string $sql, array $bindings) : string {
 }
 
 public func __joss_mysql_query(string $sql, array $bindings) : array {
+    JossNativeChannel ? $permit = JossMySQLState::$wirePermit
+    guard ($permit != null) : {
+        return []
+    }
+    // Hold the permit through the final response packet on the shared socket.
+    $permit->receivePermit()
+    array $rows = []
+    try {
+        $rows = __joss_mysql_query_exchange($sql, $bindings)
+    }  catch ($failure) {
+        $permit->sendPermit()
+        throw $failure
+    }
+    $permit->sendPermit()
+    return $rows
+}
+
+private func __joss_mysql_query_exchange(string $sql, array $bindings) : array {
     array $rows = []
     guard (JossMySQLState::$connected && JossMySQLState::$fd != null) : {
         return $rows
@@ -456,6 +484,23 @@ return $rows
 }
 
 public func __joss_mysql_execute(string $sql, array $bindings) : int {
+    JossNativeChannel ? $permit = JossMySQLState::$wirePermit
+    guard ($permit != null) : {
+        return 0
+    }
+    $permit->receivePermit()
+    int $affected = 0
+    try {
+        $affected = __joss_mysql_execute_exchange($sql, $bindings)
+    }  catch ($failure) {
+        $permit->sendPermit()
+        throw $failure
+    }
+    $permit->sendPermit()
+    return $affected
+}
+
+private func __joss_mysql_execute_exchange(string $sql, array $bindings) : int {
     guard (JossMySQLState::$connected && JossMySQLState::$fd != null) : {
         return 0
     }

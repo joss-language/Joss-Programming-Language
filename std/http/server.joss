@@ -1,3 +1,8 @@
+extern "C" library "" {
+private func joss_desktop_mode_raw(): bool
+private func joss_desktop_open_raw(string $arguments): bool
+}
+
 private func __joss_empty_request_session(): map {
     return {
 }
@@ -37,6 +42,7 @@ public class HttpServer {
 
         string $startEnv = strtolower(trim(env("APP_ENV", "local")))
         bool $startProd = ($startEnv == "production" || $startEnv == "prod")
+        bool $desktop = joss_desktop_mode_raw()
         string $bindHost = trim(env("HOST", env("JOSS_HOST", "")))
         (env("JOSS_SERVER_MODE", "") == "1") ? {
             $bindHost = trim(env("JOSS_DEV_BIND", "127.0.0.1"))
@@ -44,6 +50,9 @@ public class HttpServer {
         (strlen($bindHost) == 0) ? {
             bool $isDevWatch = (!$startProd) && (strlen(trim(env("JOSS_HOT_RELOAD_URL", ""))) > 0 || env("JOSS_SERVER_MODE", "") == "1")
             $bindHost = ($isDevWatch) ? "127.0.0.1" : "0.0.0.0"
+        }
+        ($desktop) ? {
+            $bindHost = "127.0.0.1"
         }
 
         var $server = Socket::listen($bindHost, "" . $port)
@@ -84,6 +93,14 @@ public class HttpServer {
         string $sessionDriver = strtolower(trim(env("SESSION_DRIVER", "file")))
         ($sharedDatabase || $sessionDriver == "file" || $sessionDriver == "") ? {
             HttpServer::$responseGate = HttpServer::createResponseGate()
+        }
+
+        ($desktop) ? {
+            bool $opened = joss_desktop_open_raw("--app=http://127.0.0.1:" . strval($port) . "/")
+            (!$opened) ? {
+                $server->close()
+                throw "No se pudo abrir la ventana de escritorio con Microsoft Edge."
+            }
         }
 
         __joss_http_serve_concurrent($server, func(Socket $client) : void {

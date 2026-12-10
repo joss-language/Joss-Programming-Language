@@ -4087,6 +4087,7 @@ func (b *ARM64Builder) emitAtomicCountChange(offset uint32, retryLabel string, i
 }
 
 func (b *ARM64Builder) emitNativeMemoryHelpers() {
+	b.emitDesktopHost()
 	b.emitNativeFileStreams()
 	b.emitNativeProcess()
 	b.emitHTTPContextClear()

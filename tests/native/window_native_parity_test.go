@@ -2,6 +2,7 @@ package native_test
 
 import (
 	"context"
+	"debug/pe"
 	"encoding/binary"
 	"os"
 	"os/exec"
@@ -149,5 +150,46 @@ print("GUI_SERVER_DONE");
 	}
 	if !strings.Contains(string(out), "GUI_SERVER_DONE") {
 		t.Fatalf("expected GUI server binary to return cleanly after GUI window closes; got:\n%s", string(out))
+	}
+}
+
+func TestNative_GUI_WindowsServerImportOnlyForAppMode(t *testing.T) {
+	program := prepareTestProgram(t, "Server::start()", "desktop_listener")
+	for _, arch := range []string{"amd64", "arm64"} {
+		for _, mode := range []struct {
+			name string
+			gui  bool
+		}{{"server", false}, {"app", true}} {
+			t.Run(arch+"/"+mode.name, func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "desktop.exe")
+				_, err := backend.BuildProgram(program, backend.BuildOptions{
+					Target:     backend.Target{OS: "windows", Arch: arch},
+					Backend:    backend.BackendAuto,
+					OutputPath: path,
+					GUI:        mode.gui,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				exe, err := pe.Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer exe.Close()
+				imports, err := exe.ImportedSymbols()
+				if err != nil {
+					t.Fatal(err)
+				}
+				hasShellExecute := false
+				for _, symbol := range imports {
+					if strings.EqualFold(symbol, "ShellExecuteA:SHELL32.dll") {
+						hasShellExecute = true
+					}
+				}
+				if hasShellExecute != mode.gui {
+					t.Fatalf("ShellExecuteA imported = %t, want %t", hasShellExecute, mode.gui)
+				}
+			})
+		}
 	}
 }

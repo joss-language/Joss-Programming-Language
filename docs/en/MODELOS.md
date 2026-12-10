@@ -274,6 +274,10 @@ cada función SQL, índice o migración. Prueba la consulta con el motor objetiv
 `GranDB::connection(motor,opciones)`, `changeDB` y `use` seleccionan conexión
 según el handler; `System::change_db` **no está registrado**.
 
+The native MySQL client serializes each command and its full response on the
+shared connection when HTTP requests, WebSocket callbacks, and asynchronous
+tasks run concurrently.
+
 Fuentes: [builder](../../pkg/core/database.go),
 [lecturas](../../pkg/core/database_read.go), [inserts](../../pkg/core/database_insert.go),
 [updates](../../pkg/core/database_update.go), [borrados](../../pkg/core/database_delete.go).
