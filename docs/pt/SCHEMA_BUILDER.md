@@ -59,3 +59,8 @@ Comandos de tabela:
 - `dropForeign($name)`
 
 SQLite reconstrói a tabela transacionalmente quando uma chave estrangeira é adicionada usando `Schema::table()`, preservando dados, índices e gatilhos explícitos. PostgreSQL usa `SERIAL`/`BIGSERIAL`, `JSONB` e tipos equivalentes. O SQL Server usa delimitadores `IDENTITY(1,1) PRIMARY KEY`, `NVARCHAR(MAX)`, `DATETIME2` e `[...]`.
+
+No MySQL, `id()` e `increments()` usam `AUTO_INCREMENT`. `Schema::table()`
+adiciona chaves estrangeiras com `ALTER TABLE` e ignora uma restrição nomeada
+se a tabela já a tiver. `default("CURRENT_TIMESTAMP")` usa o relógio do banco
+em colunas `timestamp()` e `dateTime()`.

@@ -58,3 +58,8 @@ Table commands:
 - `dropForeign($name)`
 
 SQLite rebuilds the table transactionally when a foreign key is added using `Schema::table()`, preserving data, indexes, and explicit triggers. PostgreSQL uses `SERIAL`/`BIGSERIAL`, `JSONB` and equivalent types. SQL Server uses `IDENTITY(1,1) PRIMARY KEY`, `NVARCHAR(MAX)`, `DATETIME2`, and `[...]` delimiters.
+
+On MySQL, `id()` and `increments()` use `AUTO_INCREMENT`. `Schema::table()`
+adds foreign keys with `ALTER TABLE` and skips a named constraint if the table
+already has it. `default("CURRENT_TIMESTAMP")` uses the database clock on
+`timestamp()` and `dateTime()` columns.

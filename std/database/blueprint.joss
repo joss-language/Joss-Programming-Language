@@ -16,7 +16,8 @@ return $bp
 }
 
 public func Blueprint_id(map $bp, string $name = "id"): map {
-    return __joss_bp_add_col($bp, $name, "INTEGER PRIMARY KEY AUTOINCREMENT", true)
+    string $type = (__joss_schema_dialect() == "mysql") ? "INTEGER AUTO_INCREMENT PRIMARY KEY" : "INTEGER PRIMARY KEY AUTOINCREMENT"
+    return __joss_bp_add_col($bp, $name, $type, true)
 }
 
 public func Blueprint_increments(map $bp, string $name = "id"): map {
@@ -152,8 +153,10 @@ public func Blueprint_default(map $bp, mixed $val) : map {
     int $n = count($arr)
     ($n > 0) ? {
         map $last = $arr [$n - 1]
+        string $type = strval($last ["type"])
+        bool $currentTimestamp = ($type == "TIMESTAMP" || $type == "DATETIME") && $val === "CURRENT_TIMESTAMP"
         $last ["has_default"] = true
-        $last ["default_val"] = is_int($val) ? strval($val) : ("'" . str_replace("'", "''", strval($val)) . "'")
+        $last ["default_val"] = (is_int($val) || $currentTimestamp) ? strval($val) : ("'" . str_replace("'", "''", strval($val)) . "'")
         $arr [$n - 1] = $last
         $bp ["cols"] = $arr
     }
@@ -305,14 +308,6 @@ array $cols = isset($bp ["cols"]) ? $bp ["cols"] : []
 (count($keys) > 0 && __joss_schema_uses_sqlite()) ? {
     return __joss_sqlite_alter_foreign($full, $cols, $keys)
 }
-(env("JOSS_VERIFY_MIGRATION_SCHEMA", "") == "1") ? {
-    foreach ($keys as $key) {
-        string $name = strval($key ["name"])
-        guard (__joss_host_Schema_hasForeign($table, $name)) : {
-            throw "La migración requiere agregar una clave foránea a una tabla existente: " . $table . " (" . $name . ")"
-        }
-    }
-}
 foreach ($cols as $col) {
     string $sql = "ALTER TABLE " . $full . " ADD COLUMN " . strval($col ["name"]) . " " . strval($col ["type"])
     (isset($col ["after"])) ? {
@@ -320,6 +315,17 @@ foreach ($cols as $col) {
     }
     (__joss_db_is_connected()) ? {
         __joss_db_execute($sql, [])
+    }
+}
+(count($keys) > 0 && __joss_schema_dialect() == "mysql") ? {
+    return __joss_mysql_add_schema_foreign_keys($full, $keys)
+}
+(env("JOSS_VERIFY_MIGRATION_SCHEMA", "") == "1") ? {
+    foreach ($keys as $key) {
+        string $name = strval($key ["name"])
+        guard (__joss_host_Schema_hasForeign($table, $name)) : {
+            throw "La migración requiere agregar una clave foránea a una tabla existente: " . $table . " (" . $name . ")"
+        }
     }
 }
 return true

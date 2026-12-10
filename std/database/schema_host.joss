@@ -1,6 +1,6 @@
 // Canonical Schema DDL host functions written in pure Joss (`std/database/schema_host.joss`).
 // Replaces `fn_Schema_drop`, `dropIfExists`, `rename`, `hasTable`, `hasColumn`, `hasForeign` from `joss_builtins_rt.inc`.
-private func __joss_schema_dialect(): string {
+public func __joss_schema_dialect(): string {
     string $drv = env("DB", "")
     (strlen($drv) == 0) ? {
         $drv = env("DB_MOTOR", "")
@@ -131,6 +131,29 @@ public func __joss_schema_foreign_definition(map $key) : string {
         $definition = $definition . " ON DELETE " . $action
     }
     return $definition
+}
+
+public func __joss_mysql_add_schema_foreign_keys(string $table, array $keys): bool {
+    string $quotedTable = __joss_schema_quote_column($table, "mysql")
+    guard (strlen($quotedTable) > 0 && __joss_db_is_connected()) : {
+        return false
+    }
+    foreach ($keys as $entry) {
+        map $key = $entry
+        string $name = strval($key ["name"])
+        (strlen($name) > 0 && __joss_host_Schema_hasForeign($table, $name)) ? {
+            continue
+        }
+        string $definition = __joss_schema_foreign_definition($key)
+        guard (strlen($definition) > 0) : {
+            return false
+        }
+        __joss_db_execute("ALTER TABLE " . $quotedTable . " ADD " . $definition, [])
+        (strlen($name) > 0 &&!__joss_host_Schema_hasForeign($table, $name)) ? {
+            throw "MySQL no pudo agregar la clave foránea " . $name . " a " . $table
+        }
+    }
+    return true
 }
 
 private func __joss_schema_valid_identifier(string $value) : bool {
