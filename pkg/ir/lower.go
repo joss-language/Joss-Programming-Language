@@ -1607,22 +1607,24 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			return dest, nil
 		}
 		if l.viewDataParam != nil {
-			isIntViewVar := false
 			resType := TypeString
 			switch varName {
 			case "page", "total", "current_page", "last_page", "total_pages", "docs_count", "packages_count", "posts_count", "products_count", "is_active_value":
-				isIntViewVar = true
 				resType = TypeI64
 			case "auth_check", "auth_guest":
 				resType = TypeBool
 			}
-			if isIntViewVar {
+			if resType.Kind != TypeKindString {
 				raw := l.currentFn.NewTemp(TypeMixed, "vdata_raw_"+varName)
 				l.currBlock.AddInstruction(&MapGetInst{
 					Dest: raw,
 					Map:  l.viewDataParam,
 					Key:  NewConstString(varName),
 				})
+				if resType.Kind == TypeKindBool {
+					// View data stores boxed scalars. A boxed false still has a nonzero address.
+					return l.unboxIfTyped(raw, resType), nil
+				}
 				dest := l.currentFn.NewTemp(TypeI64, "vdata_"+varName)
 				l.currBlock.AddInstruction(&CallBuiltinInst{
 					Dest:      dest,

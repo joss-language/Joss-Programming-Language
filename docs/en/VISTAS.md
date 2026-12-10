@@ -52,3 +52,5 @@ The `$map.key` notation within view expressions translates to `$map->key`. The e
 ## Automatic global data
 
 The renderer automatically injects `auth_check`, `auth_guest`, `auth_user`, `auth_role`, `auth_email`, `csrf_token` and flash messages when they exist.
+
+`auth_check` and `auth_guest` are booleans. For an anonymous visitor, their values are `false` and `true`, respectively.

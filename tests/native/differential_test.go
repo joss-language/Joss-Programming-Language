@@ -2656,3 +2656,40 @@ print(strlen(Markdown::readFile("missing.md")))
 		}
 	}
 }
+
+func TestDifferential_ViewAuthFlagsAreBooleans(t *testing.T) {
+	work := t.TempDir()
+	views := filepath.Join(work, "app", "views")
+	if err := os.MkdirAll(views, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const view = `{{ ($auth_check) ? { <b>ACCOUNT</b> } : { <b>VISITOR</b> } }}|{{ ($auth_guest) ? { <b>GUEST</b> } : { <b>MEMBER</b> } }}`
+	if err := os.WriteFile(filepath.Join(views, "status.joss.html"), []byte(view), 0600); err != nil {
+		t.Fatal(err)
+	}
+	main := filepath.Join(work, "main.joss")
+	const source = `
+(env("START_TEST_SERVER", "") == "1") ? {
+    Server::start()
+}
+print(view("status", {}))
+`
+	if err := os.WriteFile(main, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	cli := wbBuildJossCLI(t)
+	exe, buildOutput, err := wbBuildWithCLI(t, work, main, "view_auth_flags", "native")
+	if err != nil {
+		t.Fatalf("AOT build: %v\n%s", err, buildOutput)
+	}
+	for _, args := range [][]string{{cli, "run", main}, {exe}} {
+		cmd := exec.Command(args[0], args[1:]...)
+		cmd.Dir = work
+		cmd.Env = append(os.Environ(), "START_TEST_SERVER=0")
+		output, err := cmd.CombinedOutput()
+		if err != nil || strings.Join(strings.Fields(string(output)), "") != "<b>VISITOR</b>|<b>GUEST</b>" {
+			t.Fatalf("%v: expected visitor and guest branches, got %q (%v)", args, output, err)
+		}
+	}
+}

@@ -52,3 +52,5 @@ A notação `$map.key` nas expressões de visualização se traduz em `$map->key
 ## Dados globais automáticos
 
 O renderizador injeta automaticamente `auth_check`, `auth_guest`, `auth_user`, `auth_role`, `auth_email`, `csrf_token` e mensagens flash quando elas existem.
+
+`auth_check` e `auth_guest` são booleanos. Para um visitante anônimo, seus valores são `false` e `true`, respectivamente.
