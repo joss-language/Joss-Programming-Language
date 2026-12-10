@@ -7,7 +7,7 @@ A fonte canônica de comandos é `cmd/joss/main.go`. `joss help` mostra a ajuda 
 A CLI é o programa que recebe comandos no terminal. Incorpora um ambiente REPL
 interativo (`joss repl`), execução direta de scripts (`joss run`), servidor web nativo
 (`joss server start` / `joss server`), desktop (`joss program start`) e compilação AOT (`joss build`).
-Todos os comandos de execução e compilação operam **100% sobre Joss Native** (IR canônico + código de máquina / LLVM `-O3` + runtime modular C11).
+O pipeline compartilhado valida o `PreparedProgram`, gera Joss Native IR e emite código de máquina para x86-64 ou AArch64.
 
 ---
 
@@ -25,20 +25,20 @@ joss analyze [archivo.joss]
 joss update [-f|--canary|--stable]
 ```
 
-- `run [archivo]`: Executa um script `.joss` após analisar o projeto (`LoadProject`) através do motor **Joss Native JIT** (Tier-1 código de máquina / Tier-2 LLVM). Os erros semânticos bloqueiam a execução; os warnings não.
+- `run [archivo]`: Executa um script `.joss` com **Joss Native JIT**. Chamadas externas que exigem o carregador do sistema são executadas em um binário nativo vinculado. Erros semânticos bloqueiam a execução e avisos permitem continuar.
 - `repl`: Inicia o console interativo (Read-Eval-Print Loop) com prompt `joss> ` sobre Joss Native para avaliar expressões, testar funções e experimentar código em tempo real. Digite `exit` ou pressione `Ctrl+C` para sair.
-- `server start` (ou `joss server`): Requer `main.joss`. Inicia o servidor HTTP nativo (`std/http` + `runtime/native/joss_web_rt.c`). Pressione `q` ou `Ctrl+C` para pará-lo com segurança.
+- `server start` / `joss server`: Requer `main.joss`. Inicia o servidor HTTP nativo de `std/http`. Pressione `q` ou `Ctrl+C` para parar.
   O servidor com recarga ao vivo analisa o projeto novamente ao iniciar. Se o executável nativo estiver em cache e a estrutura das vistas coincidir, ele atualiza os fragmentos de HTML e reutiliza o executável sem gerar IR ou código de máquina novamente.
 
 - `program start`: Compila e inicia o aplicativo de desktop. No Windows, aplicativos que iniciam com `Server::start()` escutam em loopback e abrem uma janela do Microsoft Edge no modo de aplicativo. Fechar essa janela encerra o servidor local. Os executáveis gerados com `joss build --gui` têm o mesmo ciclo de vida no Windows. Ao executar `joss program start` em um terminal, você também pode encerrá-lo com `q`.
-- `build [archivo.joss]`: Executa a análise semântica (`PreparedProgram`), lowering para Joss Native IR (`pkg/ir`), verificação SSA e compilação AOT (`pkg/backend/native` + `pkg/backend/llvm`), gerando um binário standalone autônomo sem runtime Go embarcado nem DLLs externas.
-  - **Binários CLI puros**: São compilados para código de máquina puro ultracompacto (~14 KB - 32 KB) sem dependências externas.
-  - **Aplicações completas com serviços web/DB/GUI**: Vinculam seletivamente apenas os módulos C11 de `runtime/native/` exigidos pelo programa e selam assets/variáveis criptografadas (`env.enc` com AES-256) dentro do executável.
+- `build [archivo.joss]`: Analisa o projeto, converte o `PreparedProgram` para IR, verifica SSA e emite um executável nativo (`pkg/backend/native`). O carregador da plataforma resolve as bibliotecas compartilhadas usadas pelo aplicativo.
+  - O tamanho depende das funções alcançáveis e do formato de destino.
+  - Aplicativos web podem incluir assets e a configuração criptografada (`env.enc`) no executável.
   - `-o <salida>`: Nome ou caminho personalizado do binário executável final.
   - `--target=<os>-<arch>` (ou atalhos diretos `joss build linux`, `joss build macos`, `joss build android`): Compilação cruzada integrada para `windows-amd64`, `windows-arm64`, `linux-amd64`, `linux-arm64`, `darwin-arm64` (Apple Silicon), `darwin-amd64` e `android-arm64` (Termux).
-  - `--release`: Compilação otimizada (`-O3` em LLVM IR e `joss_rt.c`) para produção sem símbolos de depuração.
+  - `--release`: Compilação para produção sem símbolos de depuração.
   - `--debug`: Compilação com informações de depuração.
-  - `--trace`: Emite e preserva artefatos intermediários do pipeline nativo (`.ir`, `.ll`).
+  - `--trace`: Mostra as etapas do pipeline de compilação nativa.
   - `--native`: Aceito por compatibilidade com scripts existentes (Joss Native é o único motor ativo).
   - `build package [ruta]`: Empacota extensões e plugins em pacotes `.jp` (v2) assinados com Ed25519 contendo bytecode puro.
   - `build web`: Prepara assets e distribuição estática para implantação web.
@@ -46,6 +46,64 @@ joss update [-f|--canary|--stable]
 - `emit-ir [archivo.joss] [-o salida.ir]`: Emite a representação intermediária canônica (Joss Native IR) em formato textual determinístico após a análise semântica e o lowering.
 - `analyze [archivo]`: Analisa o projeto através de `semanticanalyzer.LoadProject` (incluindo a entrada, `routes.joss`, `api.joss` e `app/**/*.joss`). Retorna código diferente de zero se existirem erros e preserva arquivo/linha/coluna. Consulte [ANALIZADOR.md](ANALIZADOR.md).
 - `update`: Usa o atualizador implementado pela CLI (`--canary`, `--stable`, `-f`).
+
+
+<a id="extern"></a>
+
+### Chamar uma biblioteca compartilhada de C com `extern`
+
+O exemplo soma dois inteiros de 64 bits em C. Use um compilador C para criar a biblioteca e Joss para compilar e executar o programa. Trabalhe em um diretório com `example.c` e `main.joss`, com `gcc` e `joss` disponíveis no terminal. Os dois binários devem usar o mesmo sistema operacional, a mesma arquitetura e a mesma convenção de chamada.
+
+Salve `example.c`. No Windows, `dllexport` publica o símbolo na tabela de exportação da DLL.
+
+```c
+#include <stdint.h>
+
+#ifdef _WIN32
+__declspec(dllexport)
+#endif
+int64_t joss_example_add(int64_t left, int64_t right) {
+    return left + right;
+}
+```
+
+No Windows x86-64, salve `main.joss` com esta declaração. O `int` de Joss corresponde a `int64_t` e a chamada externa fica dentro de `unsafe`.
+
+<!-- joss-check: example.c shared library required -->
+```joss
+extern "C" library "joss_example.dll" {
+    public func joss_example_add(int $left, int $right): int
+}
+
+public func main(): int {
+    unsafe {
+        print(joss_example_add(19, 23))
+    }
+    return 0
+}
+```
+
+Compile e teste no PowerShell. Adicione o diretório atual ao `PATH` da sessão para que o JIT possa carregar a DLL.
+
+```powershell
+$env:Path = "$($PWD.Path);$env:Path"
+gcc -O2 -shared -o joss_example.dll example.c
+joss run main.joss
+joss build main.joss -o example.exe
+& .\example.exe
+```
+
+No Linux, troque `joss_example.dll` por `libjoss_example.so` em `main.joss` e execute estes comandos. `joss run` usa um executável nativo vinculado para que o carregador do Linux resolva o símbolo.
+
+```bash
+gcc -O2 -shared -fPIC -o libjoss_example.so example.c
+export LD_LIBRARY_PATH="$PWD${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+joss run main.joss
+joss build main.joss -o example-linux
+./example-linux
+```
+
+As duas execuções exibem `42`. Distribua a biblioteca compartilhada com o aplicativo ou instale-a onde o carregador do sistema possa encontrá-la. Declare as assinaturas com as larguras e a convenção de chamada exatas. O procedimento também funciona para bibliotecas Rust que exportam funções com ABI de C.
 
 ---
 

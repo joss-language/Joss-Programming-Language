@@ -1,9 +1,9 @@
-# Current Compiler & Runtime Architecture (Verified Baseline)
+# Historical Compiler and Runtime Audit
 
 **Date:** 2026-11-19
 **Branch:** `feat/next-gen-compiler-arch`
 
-For the active pipeline and the retirement of the Go/CGO host bridge, see [Joss AOT architecture](../native/NATIVE_ARCHITECTURE.md) and [the `pkg/` migration inventory](AUTOHOSTING_JOSS_IR.md#inventario-de-retirada-de-pkg-en-native-full).
+This report records the baseline of the branch above. For the active pipeline, see the [language architecture](../ARQUITECTURA.md), the [shared-library example](../CLI.md#extern) and the [`pkg/` migration inventory](AUTOHOSTING_JOSS_IR.md#inventario-de-retirada-de-pkg-en-native-full).
 
 ## 1. Pipeline Overview
 

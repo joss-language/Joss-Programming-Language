@@ -12,7 +12,7 @@ previously downloaded version.
 | Types | int64, float64, decimal, strings, arrays, maps, object, channel, classes, unions and nullable. Runtime analysis and defense with registered differences. | [Types](SISTEMA_TIPOS.md) |
 | Concurrency | Goroutines using async, Future, blocking wait and channels. Mobile execution supports cooperative cancellation and safe capture of late output; a blocking native call may continue after timeout. No general structured cancellation or deep isolation exists. | [Concurrency](CONCURRENCIA.md) |
 | Analyzer | Declarations, scopes, assignability, known members, returns and diagnostics; local narrowing in ternaries, guard and null comparisons. No general CFG or complete termination proof exists. | [Parser](ANALIZADOR.md) |
-| Main execution | Unified dual-path: Interpreter for scripting (`joss run`) and web server (`joss server start`); Official native compiler (`joss build`) via Joss Native IR and LLVM / Standalone native backend. | [Architecture](ARQUITECTURA.md) |
+| Main execution | `joss run`, `joss server`, `joss program`, and `joss build` share `PreparedProgram`, Joss Native IR, and the x86-64/AArch64 machine-code emitter. Shared libraries are declared with `extern`. | [Architecture](ARQUITECTURA.md) |
 | Web | HTTP/WS router, views, Request/Response, session, CSRF, CORS, TLS and configurable limits. | [Web project](PROYECTO_WEB.md) |
 | SQL | SQLite/MySQL/PostgreSQL/SQL Server adapters, builder, Schema and migrations. Partial portability per operation; ordinary runtime SQL queries during GranDB::transaction use the active Tx. Nested transactions are not supported. | [Models](MODELOS.md) |
 | Plugins | Signed container and index, AST and JPBC; partial compilers. Route Wasm generates text stubs, it does not run Wasm. | [Plugins](PLUGINS.md) |
@@ -20,9 +20,11 @@ previously downloaded version.
 | Tools | CLI with REPL, formatter, linter/fix, test runner and VS Code extension with generated catalog. No integrated debugger exists. | [CLI](CLI.md) |
 
 No general ownership, default immutability, general pointers,
-traits, protocols, function generics, finally nor Cranelift backend exist
-(the official native backend generates executable machine code via LLVM IR and standalone bootstrap).
-nor do they guarantee that each mutation revalidates elements. Generic classes
+traits, protocols, function generics, finally, or a Cranelift backend exist.
+
+The bootstrap CLI is still built with Go. Joss programs run as native machine code. Full self-hosting remains in development.
+
+Collection annotations do not provide universal generics or guarantee that each mutation revalidates elements. Generic classes
 exist, but their parameters still need stronger guarantees.
 
 The absence of source imports/exports/namespaces is a permanent decision,

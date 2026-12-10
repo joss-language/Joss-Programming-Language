@@ -337,32 +337,13 @@ print(nombre(null))
 
 ## Compilación nativa (`JOSS-NATIVE-001`)
 
-Este diagnóstico indica que el lenguaje y el runtime anterior soportan una característica, pero el backend nativo aún no puede materializarla. El runtime anterior es el predeterminado; `joss run --native` fuerza JIT y muestra este error cuando falta soporte, sin cambiar de motor automáticamente.
+Si no puede materializar una capacidad, el backend emite `JOSS-NATIVE-001`. Cuando la capacidad requiere el cargador del sistema y el destino admite el enlace, `joss run` puede ejecutar un binario nativo enlazado.
 
-## Puente LLVM y `extern` (`JOSS-LLVM-001`, `JOSS-EXTERN-001`)
+## `extern`
 
-Los *autoimports* son exclusivos del lenguaje Joss. Las llamadas `extern` a DLLs estándar del sistema operativo se resuelven directamente en **Joss Native**, pero cualquier librería externa de terceros requiere declararse explícitamente en `joss.yaml`:
+El analizador valida la firma declarada en Joss y exige `unsafe` para la llamada. El cargador de la plataforma resuelve la biblioteca y el símbolo cuando se ejecuta el programa. Si falla, comprueba el nombre del archivo y del símbolo exportado, la ruta de búsqueda del cargador, la arquitectura y las dependencias transitivas. Una declaración que no coincide con la ABI de la biblioteca puede producir resultados incorrectos o terminar el proceso.
 
-- **`JOSS-LLVM-001`**: El código usa una librería externa con `extern` pero `joss.yaml` no declara `llvm: true`.
-- **`JOSS-EXTERN-001`**: `llvm: true` está activo, pero la librería usada en `extern` no figura en `libraries:` dentro de `joss.yaml`.
-
-Caso inválido (sin declarar en `joss.yaml`):
-
-<!-- joss-check: bloqueado en compilación si falta llvm: true y libraries en joss.yaml -->
-```joss
-extern "C" library "libcustom_codec.a" {
-    public func custom_hash(int $x): int
-}
-```
-
-Vecino válido (`joss.yaml` con declaración explícita):
-
-```yaml
-name: mi_app
-llvm: true
-libraries:
-  - libcustom_codec.a
-```
+Consulta [la prueba completa de `extern`](CLI.md#extern).
 
 ## Siguiente paso
 

@@ -338,32 +338,13 @@ print(nombre(null))
 
 ## Native compilation (`JOSS-NATIVE-001`)
 
-This diagnostic means the language and previous runtime support a feature, but the native backend cannot materialize it yet. The previous runtime is the default; `joss run --native` forces JIT and reports this error when support is missing, without switching engines automatically.
+The backend emits `JOSS-NATIVE-001` when a capability cannot be emitted. If the capability requires the system loader and the target supports linking, `joss run` can use a linked native executable.
 
-## LLVM bridge and `extern` (`JOSS-LLVM-001`, `JOSS-EXTERN-001`)
+## `extern`
 
-*Autoimports* are exclusive to the Joss language. `extern` calls to standard operating-system DLLs resolve directly in **Joss Native**, but any third-party external library must be declared explicitly in `joss.yaml`:
+The analyzer validates the signature declared in Joss and requires `unsafe` at the call site. The platform loader resolves the library and symbol at execution time. If loading fails, check the filename, exported symbol, loader search path, architecture, and transitive dependencies. A declaration that differs from the library ABI can produce incorrect results or terminate the process.
 
-- **`JOSS-LLVM-001`**: The code uses an external library with `extern` but `joss.yaml` does not declare `llvm: true`.
-- **`JOSS-EXTERN-001`**: `llvm: true` is active, but the library used in `extern` is not listed under `libraries:` inside `joss.yaml`.
-
-Invalid case (undeclared in `joss.yaml`):
-
-<!-- joss-check: bloqueado en compilación si falta llvm: true y libraries en joss.yaml -->
-```joss
-extern "C" library "libcustom_codec.a" {
-    public func custom_hash(int $x): int
-}
-```
-
-Valid neighbor (`joss.yaml` with explicit declaration):
-
-```yaml
-name: mi_app
-llvm: true
-libraries:
-  - libcustom_codec.a
-```
+See the [complete `extern` example](CLI.md#extern).
 
 ## Next step
 

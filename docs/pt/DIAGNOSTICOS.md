@@ -338,32 +338,13 @@ print(nombre(null))
 
 ## Compilação nativa (`JOSS-NATIVE-001`)
 
-Este diagnóstico indica que a linguagem e o runtime anterior suportam um recurso, mas o backend nativo ainda não consegue materializá-lo. O runtime anterior é o padrão; `joss run --native` força JIT e apresenta este erro quando falta suporte, sem trocar de mecanismo automaticamente.
+O backend emite `JOSS-NATIVE-001` quando não consegue gerar uma capacidade. Se a capacidade exigir o carregador do sistema e o destino oferecer suporte à vinculação, `joss run` pode usar um executável nativo vinculado.
 
-## Ponte LLVM e `extern` (`JOSS-LLVM-001`, `JOSS-EXTERN-001`)
+## `extern`
 
-Os *autoimports* são exclusivos da linguagem Joss. As chamadas `extern` a DLLs padrão do sistema operacional são resolvidas diretamente no **Joss Native**, mas qualquer biblioteca externa de terceiros precisa ser declarada explicitamente em `joss.yaml`:
+O analisador valida a assinatura declarada em Joss e exige `unsafe` na chamada. O carregador da plataforma resolve a biblioteca e o símbolo durante a execução. Em caso de falha, confira o nome do arquivo, o símbolo exportado, o caminho de pesquisa do carregador, a arquitetura e as dependências transitivas. Uma declaração incompatível com a ABI da biblioteca pode produzir resultados incorretos ou encerrar o processo.
 
-- **`JOSS-LLVM-001`**: O código usa uma biblioteca externa com `extern`, mas `joss.yaml` não declara `llvm: true`.
-- **`JOSS-EXTERN-001`**: `llvm: true` está ativo, mas a biblioteca usada em `extern` não aparece em `libraries:` dentro de `joss.yaml`.
-
-Caso inválido (sem declarar em `joss.yaml`):
-
-<!-- joss-check: bloqueado en compilación si falta llvm: true y libraries en joss.yaml -->
-```joss
-extern "C" library "libcustom_codec.a" {
-    public func custom_hash(int $x): int
-}
-```
-
-Vizinho válido (`joss.yaml` com declaração explícita):
-
-```yaml
-name: mi_app
-llvm: true
-libraries:
-  - libcustom_codec.a
-```
+Veja a [prova completa de `extern`](CLI.md#extern).
 
 ## Próximo passo
 

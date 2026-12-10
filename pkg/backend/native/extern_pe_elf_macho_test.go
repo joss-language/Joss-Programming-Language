@@ -6,6 +6,7 @@ import (
 	"debug/macho"
 	"encoding/binary"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/ir"
@@ -177,6 +178,35 @@ func TestELF64DynamicLinking_X86_64AndAArch64(t *testing.T) {
 		if !bytes.Contains(bin, []byte("getpid\x00")) {
 			t.Fatalf("linux/%s missing .dynstr symbol getpid", arch)
 		}
+	}
+}
+
+func TestUnixExternRequiresLinkedExecution(t *testing.T) {
+	host := HostTarget()
+	var library string
+	switch host.OS {
+	case "linux":
+		library = "libc.so.6"
+	case "darwin":
+		library = "/usr/lib/libSystem.B.dylib"
+	default:
+		t.Skip("requires a Linux or macOS host")
+	}
+	prog := ir.NewProgram("extern_requires_linking")
+	fn := ir.NewFunction("main", ir.TypeI64)
+	result := fn.NewTemp(ir.TypeI64, "pid")
+	fn.EntryBlock.AddInstruction(&ir.ExternCallInst{
+		Dest: result, Symbol: "getpid", LibraryPath: library, CallingConv: "c", RetType: ir.TypeI64,
+	})
+	fn.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: result})
+	prog.AddFunction(fn)
+
+	image, err := SelectCodeEmitter(host, false).CompileInMemory(prog)
+	if image != nil {
+		defer image.Free()
+	}
+	if err == nil || !strings.Contains(err.Error(), "JOSS-NATIVE-001: dynamic import getpid") {
+		t.Fatalf("CompileInMemory returned %v, want linked-execution diagnostic", err)
 	}
 }
 

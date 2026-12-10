@@ -1,19 +1,9 @@
-# Interoperability Strategy (Pure Joss + Go + Static C)
+# Native interoperability
 
-## 1. Three-Pillar Ecosystem
-1. **Pure Joss (`std/`)**: High-level language logic, standard library APIs, HTTP/router/ORM contracts.
-2. **Go (Compiler & Tooling)**: Lexer, Pratt parser, semantic analyzer, IR lowerer/optimizer, CLI, LSP, test runner. Never embedded in AOT production binaries.
-3. **Static C (`runtime/native/`, external `.a` libs)**: Memory allocator, string/buffer primitives, C-ABI FFI, crypto/TLS/SQLite/compression via static linking.
+The Go bootstrap compiler prepares the program and lowers it to the shared Joss IR. The machine-code emitters write the call sequence for the target ABI and record the shared-library import in the native image. Standard-library policy lives in `std/`.
 
-## 2. C-ABI FFI Design
-- **Syntax**: `extern "C" func c_add(int $a, int $b): int` (and `extern "C" from "libfoo.a" func ...`).
-- **Calling Conventions**:
-  - Linux/macOS x86_64: System V AMD64 ABI (`rdi, rsi, rdx, rcx, r8, r9`).
-  - Windows x86_64: Microsoft x64 ABI (`rcx, rdx, r8, r9` + 32-byte shadow space).
-  - Linux/macOS/Android AArch64: AAPCS64 (`x0-x7`).
-- **Type Mapping**:
-  - `int` <-> `int64_t`, `float` <-> `double`, `bool` <-> `bool`/`uint8_t`, `string` <-> `const char*` (NUL-terminated), `ByteSlice`/`ptr` <-> `void*`/`uint8_t*`.
-- **Linking**: Static linking into final standalone executable via `lld` / `clang` (no Joss DLLs).
+Declare shared libraries in source with `extern`, using the function's exact parameter widths, result type and calling convention. The Joss `int` maps to `int64_t` for the integer example. Calls run inside `unsafe`. Libraries written in C or Rust use the same interface when their symbols export a C ABI.
 
-## 3. Controlled Go Reuse (Go-Lite Experiment)
-- Evaluate translating a strict pure-algorithmic Go subset (no goroutines, no `reflect`, no GC-dependent runtime) into Joss IR for reuse of small pure algorithms.
+On Windows x86-64, the in-memory JIT can resolve DLL symbols. On Linux and macOS, imports that need the native loader use linked execution. AOT builds carry the platform's dynamic-link metadata. Install or distribute every shared library required by the application for its target.
+
+Follow the [working example](../CLI.md#extern) to build a shared library, run it with `joss run`, and build and execute an AOT program.
