@@ -240,6 +240,7 @@ func (b *MachineCodeBuilder) emitX64WorkerLoop() {
 
 	b.defineLabel(".worker_loop_next")
 	b.emitSchedSpinLock(dataOffSchedLock, ".worker_pop")
+	b.defineLabel(".worker_loop_locked")
 	if hasProgramFunction(b.prog, "__joss_sched_queue_pop") {
 		b.emitLeaRDXData(dataOffSchedRunHead)
 		b.emitMovX64(1, 2)
@@ -331,8 +332,17 @@ func (b *MachineCodeBuilder) emitX64WorkerLoop() {
 		b.emitBytes(0x48, 0x89, 0xDA, 0x45, 0x31, 0xD2, 0xB8, 202, 0, 0, 0, 0x0F, 0x05)
 		b.emitBytes(0x5E, 0x5F)
 	}
-	// If woken by Semaphore/futex, ensure idleWorkers is decremented if waker didn't (e.g. spurious wake)
-	b.emitJmpLabel(".worker_loop_next")
+	// Linux futex waits can return before a wake consumes a waiter, including
+	// when the sequence changed just before entering the kernel. The worker
+	// owns its idle count on that path.
+	if b.target.OS != "windows" && b.target.OS != "darwin" {
+		b.emitSchedSpinLock(dataOffSchedLock, ".worker_leave_idle")
+		b.emitLeaRDXData(dataOffSchedIdleWorkers)
+		b.emitBytes(0x48, 0xFF, 0x0A)
+		b.emitJmpLabel(".worker_loop_locked")
+	} else {
+		b.emitJmpLabel(".worker_loop_next")
+	}
 
 	b.defineLabel(".worker_exit")
 	b.emitMovRAXData(dataOffSchedWorkerCount)
@@ -399,9 +409,11 @@ func (b *MachineCodeBuilder) emitX64SchedEnqueueAndSpawn() {
 		b.emitJmpLabel(".sched_enq_spawn")
 	}
 	b.defineLabel(".sched_enq_wake")
-	b.emitMovRAXData(dataOffSchedIdleWorkers)
-	b.emitBytes(0x48, 0xFF, 0xC8)
-	b.emitMovDataRAX(dataOffSchedIdleWorkers)
+	if b.target.OS == "windows" || b.target.OS == "darwin" {
+		b.emitMovRAXData(dataOffSchedIdleWorkers)
+		b.emitBytes(0x48, 0xFF, 0xC8)
+		b.emitMovDataRAX(dataOffSchedIdleWorkers)
+	}
 	b.emitSchedSpinUnlock(dataOffSchedLock)
 	b.emitCallLabel("__joss_sched_wake_one")
 	b.emitJmpLabel(".sched_enq_ok")
@@ -1206,6 +1218,7 @@ func (b *ARM64Builder) emitARM64WorkerLoop() {
 
 	b.defineLabel(".arm_worker_loop_next")
 	b.emitSchedSpinLock(dataOffSchedLock, ".arm_worker_pop")
+	b.defineLabel(".arm_worker_loop_locked")
 	if hasProgramFunction(b.prog, "__joss_sched_queue_pop") {
 		b.emitLoadDataAddr(regX0, dataOffSchedRunHead)
 		b.emitLoadDataAddr(regX1, dataOffSchedRunTail)
@@ -1299,8 +1312,17 @@ func (b *ARM64Builder) emitARM64WorkerLoop() {
 		b.emitMovReg(regX3, regXZR)
 		b.emitLoadImm64(regX8, 98)
 		b.emitSyscall()
+		b.emitSchedSpinLock(dataOffSchedLock, ".arm_worker_leave_idle")
+		b.emitLoadDataAddr(regX1, dataOffSchedIdleWorkers)
+		b.emitLdr(regX2, regX1, 0)
+		b.emitSubImm(regX2, regX2, 1)
+		b.emitStr(regX2, regX1, 0)
 	}
-	b.emitBranch(".arm_worker_loop_next")
+	if b.target.OS == "windows" || b.target.OS == "darwin" {
+		b.emitBranch(".arm_worker_loop_next")
+	} else {
+		b.emitBranch(".arm_worker_loop_locked")
+	}
 
 	b.defineLabel(".arm_worker_exit")
 	b.emitLoadDataAddr(regX1, dataOffSchedWorkerCount)
@@ -1368,10 +1390,12 @@ func (b *ARM64Builder) emitARM64SchedEnqueueAndSpawn() {
 		b.emitBranch(".arm_sched_enq_spawn")
 	}
 	b.defineLabel(".arm_sched_enq_wake")
-	b.emitLoadDataAddr(regX1, dataOffSchedIdleWorkers)
-	b.emitLdr(regX2, regX1, 0)
-	b.emitSubImm(regX2, regX2, 1)
-	b.emitStr(regX2, regX1, 0)
+	if b.target.OS == "windows" || b.target.OS == "darwin" {
+		b.emitLoadDataAddr(regX1, dataOffSchedIdleWorkers)
+		b.emitLdr(regX2, regX1, 0)
+		b.emitSubImm(regX2, regX2, 1)
+		b.emitStr(regX2, regX1, 0)
+	}
 	b.emitSchedSpinUnlock(dataOffSchedLock)
 	b.emitCall("__joss_sched_wake_one")
 	b.emitBranch(".arm_sched_enq_ok")

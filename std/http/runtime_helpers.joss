@@ -158,9 +158,6 @@ public func __joss_http_serve_concurrent(Socket $server, mixed $handler, bool $s
         (JossSessionRuntimeState::$lock == 0) ? {
             JossSessionRuntimeState::$lock = fn_Mutex_new()
         }
-        (JossWsRuntimeState::$lock == 0) ? {
-            JossWsRuntimeState::$lock = fn_Mutex_new()
-        }
         $pending = make_chan($workers)
         int $i = 0
         while ($i < $workers) {
@@ -593,7 +590,8 @@ public static map $pending = {
 }
 public static map $handlers = {
 }
-public static int $lock = 0
+// Initialize before any async publisher or HTTP worker can access the registry.
+public static int $lock = fn_Mutex_new()
 }
 
 public class JossPluginRuntimeState {
@@ -722,9 +720,6 @@ public func joss_ws_obj_on_close(Socket $ws, mixed $cb) : void {
 }
 
 public func joss_ws_obj_subscribe(Socket $ws, string $channel) : void {
-    (JossWsRuntimeState::$lock == 0) ? {
-        JossWsRuntimeState::$lock = fn_Mutex_new()
-    }
     fn_Mutex_lock(JossWsRuntimeState::$lock)
     array $subs = isset(JossWsRuntimeState::$channels [$channel]) ? JossWsRuntimeState::$channels [$channel] : []
     bool $alreadySubscribed = false
@@ -843,9 +838,6 @@ public func joss_ws_run_loop(Socket $ws) : void {
 }
 
 public func __joss_host_WebSocket_publish(string $channel, string $msg) : int {
-    (JossWsRuntimeState::$lock == 0) ? {
-        JossWsRuntimeState::$lock = fn_Mutex_new()
-    }
     fn_Mutex_lock(JossWsRuntimeState::$lock)
     array $subs = isset(JossWsRuntimeState::$channels [$channel]) ? JossWsRuntimeState::$channels [$channel] : []
     (count($subs) == 0) ? {
@@ -863,9 +855,6 @@ public func __joss_host_WebSocket_publish(string $channel, string $msg) : int {
 }
 
 public func __joss_host_WebSocket_subscriberCount(string $channel) : int {
-    (JossWsRuntimeState::$lock == 0) ? {
-        JossWsRuntimeState::$lock = fn_Mutex_new()
-    }
     fn_Mutex_lock(JossWsRuntimeState::$lock)
     array $subs = isset(JossWsRuntimeState::$channels [$channel]) ? JossWsRuntimeState::$channels [$channel] : []
     int $count = count($subs)
@@ -877,9 +866,6 @@ public func __joss_host_WebSocket_subscriberCount(string $channel) : int {
 }
 
 public func __joss_host_WebSocket_unsubscribe(string $channel, mixed $ws) : void {
-    (JossWsRuntimeState::$lock == 0) ? {
-        JossWsRuntimeState::$lock = fn_Mutex_new()
-    }
     fn_Mutex_lock(JossWsRuntimeState::$lock)
     guard (isset(JossWsRuntimeState::$channels [$channel])) : {
         fn_Mutex_unlock(JossWsRuntimeState::$lock)

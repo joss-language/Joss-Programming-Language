@@ -368,6 +368,9 @@ public class Main {
 				_ = cmd.Process.Kill()
 				_ = cmd.Wait()
 			}
+			if t.Failed() {
+				t.Logf("Native WebSocket server output:\n%s", logs.String())
+			}
 		})
 
 		addr := fmt.Sprintf("127.0.0.1:%d", port)

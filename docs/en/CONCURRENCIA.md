@@ -109,6 +109,8 @@ Tasks can make progress in parallel when processor cores are available. The stan
 
 The runnable task queue is FIFO. Its enqueue and dequeue operations live in the standard library, and the backend protects both operations with the same lock.
 
+On Linux, each thread updates the idle thread count when entering and leaving a kernel wait. The scheduler can keep waking or starting threads when network activity and timers overlap.
+
 ---
 
 ## 4. What Happens If an Asynchronous Task Fails

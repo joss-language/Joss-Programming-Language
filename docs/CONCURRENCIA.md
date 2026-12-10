@@ -109,6 +109,8 @@ Las tareas pueden avanzar en paralelo cuando hay núcleos disponibles. La biblio
 
 La cola de tareas listas es FIFO y sus operaciones de inserción y extracción viven en la biblioteca estándar. El backend protege esas operaciones con el mismo bloqueo al encolar y retirar tareas.
 
+En Linux, cada hilo actualiza el conteo de hilos libres al entrar y salir de la espera del kernel. El planificador puede seguir despertando o creando hilos cuando coinciden la actividad de red y los temporizadores.
+
 ---
 
 ## 4. Qué sucede si una tarea asíncrona falla

@@ -109,6 +109,8 @@ As tarefas podem avançar em paralelo quando há núcleos disponíveis. A biblio
 
 A fila de tarefas prontas é FIFO. As operações de inserção e retirada ficam na biblioteca padrão, e o backend protege as duas com o mesmo bloqueio.
 
+No Linux, cada thread atualiza a contagem de threads ociosas ao entrar e sair de uma espera no kernel. O escalonador pode continuar acordando ou iniciando threads quando a atividade de rede coincide com os temporizadores.
+
 ---
 
 ## 4. O que acontece se uma tarefa assíncrona falhar
