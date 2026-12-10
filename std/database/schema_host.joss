@@ -133,7 +133,7 @@ public func __joss_schema_foreign_definition(map $key) : string {
     return $definition
 }
 
-public func __joss_mysql_add_schema_foreign_keys(string $table, array $keys): bool {
+public func __joss_mysql_add_schema_foreign_keys(string $table, array $keys) : bool {
     string $quotedTable = __joss_schema_quote_column($table, "mysql")
     guard (strlen($quotedTable) > 0 && __joss_db_is_connected()) : {
         return false
