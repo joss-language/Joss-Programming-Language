@@ -100,9 +100,13 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 			return
 		}
 		switch clean {
-		case "Markdown_toHtml", "redirect", "json", "response":
+		case "redirect", "json", "response":
 			report("arm64 intrinsic " + clean + " (not yet implemented for ARM64; silent stub disabled)")
 		}
+	}
+	// Rendering is verified in the linked executable on Linux ARM64.
+	if jitMode && target.OS == "linux" && target.Arch == "arm64" && hasProgramFunction(program, "Markdown_toHtml") {
+		report("Markdown rendering on Linux ARM64 requires a linked native executable")
 	}
 	checkTargetBuiltin := func(name string) {
 		clean := strings.TrimPrefix(name, "fn_")

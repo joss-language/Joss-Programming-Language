@@ -5820,7 +5820,7 @@ func (b *ARM64Builder) emitWindowsARM64FileGetContents() {
 func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.emitNativeFileGetContents()
 	b.emitNativeStringSearchSliceARM64()
-	// fn_html_escape / fn_env / fn_request / fn_csrf_field / fn_isset / fn_Markdown_readFile / fn_GranDB_* / fn_Server_start
+	// fn_html_escape / fn_env / fn_request / fn_csrf_field / fn_isset / fn_GranDB_* / fn_Server_start
 	b.defineLabel("fn_html_escape")
 	b.emitBranch("joss_to_string")
 
@@ -6129,7 +6129,6 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	for _, unimpl := range []string{
 		"fn_Auth_check", "fn_Auth_id", "fn_Auth_user", "fn_Auth_logout",
 		"fn_response", "fn_redirect", "fn_json", "fn_Turnstile_siteKey",
-		"fn_Markdown_toHtml", "Markdown_toHtml",
 	} {
 		clean := strings.TrimPrefix(unimpl, "fn_")
 		if !hasProgramFunction(b.prog, clean) && b.hasRelocTarget(unimpl) {
@@ -6138,9 +6137,6 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 			b.emitBranch("joss_panic")
 		}
 	}
-
-	b.defineLabel("fn_Markdown_readFile")
-	b.emitBranch("fn_file_get_contents")
 
 	// fn_file_exists(x0 = pathPtr) -> x0 = 1 if exists, 0 otherwise
 	b.defineLabel("fn_file_exists")

@@ -60,6 +60,8 @@ $pila->push("dos")
 print($pila->pop())
 print($pila->peek())
 ```
+`Markdown::readFile` e `Markdown::toHtml` usam o mesmo renderizador em Joss em x86-64 e ARM64. No Linux ARM64, `joss run` executa programas que renderizam Markdown como binários nativos vinculados.
+
 ## HTTP de saída
 
 Um cliente HTTP solicita informações de outro servidor; O roteador responde às solicitações

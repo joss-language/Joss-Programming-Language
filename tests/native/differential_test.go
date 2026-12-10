@@ -2610,3 +2610,49 @@ print(Memory::gcStats()["thread_handles"] == 0)
 		})
 	}
 }
+
+func TestDifferential_MarkdownReadFileUsesCanonicalRenderer(t *testing.T) {
+	work := t.TempDir()
+	const markdown = "# Guía\r\n\r\n**Texto** con [ejemplo](/guia).\r\n\r\n| A | B |\r\n| --- | --- |\r\n| 1 | 2 |\r\n"
+	const source = `
+string $path = "guide.md"
+string $html = Markdown::readFile($path)
+guard ($html == Markdown::toHtml(file_get_contents($path))) : {
+    throw "Markdown::readFile and Markdown::toHtml disagree"
+}
+print(str_contains($html, "<h1 ") && str_contains($html, "<strong>Texto</strong>"))
+print(str_contains($html, "<a href=\"/guia\">ejemplo</a>"))
+print(str_contains($html, "<table>") && str_contains($html, "<td>2</td>"))
+print(strlen(Markdown::readFile("missing.md")))
+`
+	for name, body := range map[string]string{"main.joss": source, "guide.md": markdown} {
+		if err := os.WriteFile(filepath.Join(work, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cli := wbBuildJossCLI(t)
+	main := filepath.Join(work, "main.joss")
+	exe, buildOutput, err := wbBuildWithCLI(t, work, main, "markdown", "native")
+	if err != nil {
+		t.Fatalf("AOT build: %v\n%s", err, buildOutput)
+	}
+	jit := exec.Command(cli, "run", main)
+	jit.Dir = work
+	aot := exec.Command(exe)
+	aot.Dir = work
+	for _, execution := range []struct {
+		mode string
+		cmd  *exec.Cmd
+	}{
+		{mode: "JIT", cmd: jit},
+		{mode: "AOT", cmd: aot},
+	} {
+		var stderr bytes.Buffer
+		execution.cmd.Stderr = &stderr
+		out, err := execution.cmd.Output()
+		got := strings.ReplaceAll(string(out), "\r\n", "\n")
+		if err != nil || got != "true\ntrue\ntrue\n0\n" || stderr.Len() != 0 {
+			t.Fatalf("%s Markdown result: %v, stdout=%q, stderr=%q", execution.mode, err, out, stderr.String())
+		}
+	}
+}

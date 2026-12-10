@@ -18,7 +18,8 @@ func isProductShimWithoutJossOwner(name string) bool {
 	name = strings.TrimPrefix(name, "fn_")
 	return strings.HasPrefix(name, "Auth_") ||
 		strings.HasPrefix(name, "SEO_") ||
-		strings.HasPrefix(name, "Turnstile_")
+		strings.HasPrefix(name, "Turnstile_") ||
+		strings.HasPrefix(name, "Markdown_")
 }
 
 func programHasJossHostService(program *ir.Program, className, methodName string) bool {
