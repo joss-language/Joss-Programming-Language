@@ -1,16 +1,23 @@
+extern "C" library "" {
+private func joss_desktop_mode_raw(): bool
+private func joss_desktop_open_raw(string $arguments): bool
+}
+
 private func __joss_empty_request_session(): map {
     return {
 }
 }
 
 public class HttpServer {
-    public static func start(): void {
+    private static JossNativeChannel ? $responseGate = null
+
+    public static func start() : void {
         var $portStr = env("PORT")
         var $port = ($portStr != null && strlen($portStr) > 0) ? intval($portStr) : 80
         try {
             HttpServer::run($port)
         }  catch ($ex) {
-            ($port == 80) ? {
+            ($port == 80 && str_starts_with(strval($ex), "No se pudo abrir el socket HTTP")) ? {
                 print("[Server] Puerto 80 no disponible o requiere permisos de administrador. Reintentando en puerto 8000...\n")
                 HttpServer::run(8000)
             } : {
@@ -21,39 +28,58 @@ public class HttpServer {
 
     public static func run(int $port): void {
         print("[Server::start] Iniciando servidor web...\n")
-        print("[Joss Native Server] Escuchando en http://localhost:" . $port . "\n")
 
         var $smokeCheck = env("JOSS_NATIVE_CHECK_ONLY")
         ($smokeCheck != null && strlen($smokeCheck) > 0) ? {
+            print("[Joss Native Server] Escuchando en http://localhost:" . $port . "\n")
+            return
+        }
+
+        var $guiHeadless = env("JOSS_GUI_HEADLESS")
+        ($guiHeadless == "1" || $guiHeadless == "true") ? {
             return
         }
 
         string $startEnv = strtolower(trim(env("APP_ENV", "local")))
         bool $startProd = ($startEnv == "production" || $startEnv == "prod")
+        bool $desktop = joss_desktop_mode_raw()
         string $bindHost = trim(env("HOST", env("JOSS_HOST", "")))
+        (env("JOSS_SERVER_MODE", "") == "1") ? {
+            $bindHost = trim(env("JOSS_DEV_BIND", "127.0.0.1"))
+        }
         (strlen($bindHost) == 0) ? {
             bool $isDevWatch = (!$startProd) && (strlen(trim(env("JOSS_HOT_RELOAD_URL", ""))) > 0 || env("JOSS_SERVER_MODE", "") == "1")
             $bindHost = ($isDevWatch) ? "127.0.0.1" : "0.0.0.0"
         }
-
-        var $server = Socket::listen($bindHost, "" . $port)
-        guard ($server != null) : {
-            return
+        ($desktop) ? {
+            $bindHost = "127.0.0.1"
         }
 
-        print("[Server] Socket TCP enlazado con éxito en " . $bindHost . ":" . $port . ". Servidor listo para peticiones.\n")
+        string $sessionDriver = __joss_effective_session_driver("file")
+        var $server = Socket::listen($bindHost, "" . $port)
+        guard ($server != null) : {
+            throw "No se pudo abrir el socket HTTP en " . $bindHost . ":" . strval($port)
+        }
 
         // Execute route-file bootstrap (e.g. MiddlewareLoader::load() from DB) in all modes
         string $customMws = __joss_http_dispatch("__bootstrap__", "/", __joss_empty_request_session(), __joss_empty_request_session(), "")
+        ($sessionDriver == "database") ? {
+            try {
+                JossDatabaseSessions::initialize()
+            }  catch ($error) {
+                $server->close()
+                throw $error
+            }
+        }
+        print("[Server] Socket TCP enlazado con éxito en " . $bindHost . ":" . $port . ". Servidor listo para peticiones.\n")
 
         string $startDebugVal = strtolower(trim(env("APP_DEBUG", env("DEBUG", ""))))
         bool $showStartupDebug = (!$startProd) || ($startDebugVal == "true" || $startDebugVal == "1")
         ($showStartupDebug) ? {
             string $decVal = strtolower(trim(env("SECURITY_DECEPTION", "")))
             bool $decOn = ($decVal != "false" && $decVal != "0" && $decVal != "no" && $decVal != "off")
-            string $sessDrv = trim(env("SESSION_DRIVER", "file"))
             string $hrState = (strlen(trim(env("JOSS_HOT_RELOAD_URL", ""))) > 0) ? "activo (DOM/CSS)" : "desactivado (standalone)"
-            print("[Server] Entorno: " . $startEnv . " | Sesión: " . $sessDrv . " | Decepción: " . ($decOn ? "ON" : "OFF") . " | Hot-Reload: " . $hrState)
+            print("[Server] Entorno: " . $startEnv . " | Sesión: " . $sessionDriver . " | Decepción: " . ($decOn ? "ON" : "OFF") . " | Hot-Reload: " . $hrState)
             string $summary = __joss_http_dispatch("__debug_summary__", "/", __joss_empty_request_session(), __joss_empty_request_session(), "")
             (strlen($summary) > 0) ? {
                 print($summary)
@@ -70,9 +96,23 @@ public class HttpServer {
             }
         }
 
+        bool $sharedDatabase = __joss_db_is_connected()
+        ($sharedDatabase || $sessionDriver == "file" || $sessionDriver == "") ? {
+            HttpServer::$responseGate = HttpServer::createResponseGate()
+        }
+
+        ($desktop) ? {
+            string $portText = strval($port)
+            string $profile = env("LOCALAPPDATA", env("TEMP", ".")) . "\\Joss\\Desktop\\" . $portText
+            string $arguments = "--no-first-run --disable-background-mode --user-data-dir=\"" . $profile . "\" --app=http://127.0.0.1:" . $portText . "/"
+            bool $opened = joss_desktop_open_raw($arguments)
+            (!$opened) ? {
+                $server->close()
+                throw "No se pudo abrir la ventana de escritorio con Microsoft Edge."
+            }
+        }
+
         __joss_http_serve_concurrent($server, func(Socket $client) : void {
-            __joss_http_request_begin()
-            defer __joss_http_request_end()
             try {
                 HttpServer::handleClient($client)
             }  catch ($requestError) {
@@ -85,22 +125,92 @@ public class HttpServer {
         guard ($client != null) : {
             return
         }
+        string $upgrade = ""
+        __joss_http_request_begin()
+        try {
+            $upgrade = HttpServer::readHttpRequest($client)
+        }  catch ($requestError) {
+            $client->close()
+        }
+        __joss_http_request_end()
+        ($upgrade != "") ? {
+            HttpServer::dispatchWebSocket($client, $upgrade)
+        }
+    }
+
+    private static func readHttpRequest(Socket $client) : string {
         mixed $raw = __joss_http_read_request($client)
         string $rawCheck = strval($raw)
         (strlen($rawCheck) == 0) ? {
             $client->close()
-            return
+            return ""
         }
         string $peerIp = __joss_socket_peer_ip($client)
-        string $response = HttpServer::handle($raw, $client, $peerIp)
-        ($response != "__JOSS_WEBSOCKET_HANDLED__") ? {
+        string $response = HttpServer::prepareClientResponse($raw, $client, $peerIp)
+        (str_starts_with($response, "__JOSS_WEBSOCKET_HANDLED__")) ? {
+            return HttpServer::webSocketPath($response)
+        } : {
             HttpServer::logResponse($rawCheck, $response)
-            $client->send($response)
+            var $binPos = strpos($response, "\r\n\r\n__JOSS_BIN_B64__:")
+            ($binPos !== false && intval($binPos) >= 0) ? {
+                int $bp = intval($binPos)
+                $client->send(substr($response, 0, $bp + 4))
+                __joss_send_b64_binary($client, substr($response, $bp + 21))
+            } : {
+                $client->send($response)
+            }
             $client->close()
         }
+        return ""
+    }
+
+    private static func createResponseGate() : JossNativeChannel {
+        JossNativeChannel $gate = new JossNativeChannel(1)
+        $gate->sendPermit()
+        return $gate
+    }
+
+    private static func prepareClientResponse(mixed $raw, Socket $client, string $peerIp) : string {
+        JossNativeChannel ? $gate = HttpServer::$responseGate
+        ($gate == null) ? {
+            return HttpServer::prepareResponse($raw, $client, $peerIp)
+        }
+        $gate->receivePermit()
+        string $response = ""
+        try {
+            $response = HttpServer::prepareResponse($raw, $client, $peerIp)
+        }  catch ($failure) {
+            $gate->sendPermit()
+            throw $failure
+        }
+        $gate->sendPermit()
+        return $response
     }
 
     public static func handle(mixed $raw, mixed $client = null, string $peerIp = "127.0.0.1") : string {
+        string $response = HttpServer::prepareResponse($raw, $client, $peerIp)
+        (str_starts_with($response, "__JOSS_WEBSOCKET_HANDLED__") && $client != null) ? {
+            Socket $socket = $client
+            HttpServer::dispatchWebSocket($socket, HttpServer::webSocketPath($response))
+            return "__JOSS_WEBSOCKET_HANDLED__"
+        }
+        return $response
+    }
+
+    private static func webSocketPath(string $upgrade) : string {
+        bool $previousArena = joss_req_arena_pause()
+        int $prefixLength = strlen("__JOSS_WEBSOCKET_HANDLED__")
+        string $path = substr($upgrade, $prefixLength, strlen($upgrade) - $prefixLength)
+        joss_req_arena_resume($previousArena)
+        return $path
+    }
+
+    private static func dispatchWebSocket(Socket $client, string $path) : void {
+        map $websocketSession = __joss_empty_request_session()
+        __joss_http_dispatch("__websocket__", $path, $client, $websocketSession, "")
+    }
+
+    private static func prepareResponse(mixed $raw, mixed $client, string $peerIp) : string {
         string $rawText = strval($raw)
         string $headText = $rawText
         mixed $reqHdrEnd = strpos($rawText, "\r\n\r\n")
@@ -139,9 +249,7 @@ public class HttpServer {
         }
         Socket $wsSocket = $client
         $wsSocket->send(WebSocketProtocol::handshakeResponse($secKey))
-        map $websocketSession = __joss_empty_request_session()
-        __joss_http_dispatch("__websocket__", $path, $wsSocket, $websocketSession, "")
-        return "__JOSS_WEBSOCKET_HANDLED__"
+        return "__JOSS_WEBSOCKET_HANDLED__" . $path
     }
 
     string $appEnv = strtolower(trim(env("APP_ENV", "")))
@@ -308,39 +416,42 @@ public class HttpServer {
     (strlen($sessLoadErr) > 0) ? {
         return "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nSession error: " . $sessLoadErr
     }
+    array $prevFlashKeys = isset($webSession->data ["_flash_keys"]) && is_array($webSession->data ["_flash_keys"]) ? $webSession->data ["_flash_keys"] : []
+    JossSessionRuntimeState::$flash = {
+}
 
-    // Auto-restore authenticated session from valid joss_token JWT cookie (Go applyJWTPersistence parity)
-    bool $clearStaleJwtCookie = false
-    string $existingUid = strval($webSession->get("user_id", ""))
-    (strlen($existingUid) == 0 || $existingUid == "0") ? {
-        var $reqCookies = $requestData ["_cookies"] ?? {
-    }
-    string $jwtCookie = strval($reqCookies ["joss_token"] ?? "")
-    (strlen($jwtCookie) > 0) ? {
-        string $jwtSecret = env("JWT_SECRET", env("APP_KEY", ""))
-        var $claims = __joss_jwt_parse_verified($jwtCookie, $jwtSecret)
-        ($claims != null) ? {
-            string $cUid = strval($claims ["user_id"] ?? ($claims ["sub"] ?? ""))
-            (strlen($cUid) > 0 && $cUid != "0") ? {
-                $webSession->put("user_id", $cUid)
-                string $cEmail = strval($claims ["email"] ?? "")
-                (strlen($cEmail) > 0) ? {
-                    $webSession->put("user_email", $cEmail)
-                }
-                string $cName = strval($claims ["name"] ?? "")
-                (strlen($cName) > 0) ? {
-                    $webSession->put("user_name", $cName)
-                }
-                string $cRole = strval($claims ["role"] ?? "")
-                (strlen($cRole) > 0) ? {
-                    $webSession->put("user_role", $cRole)
-                }
-                $webSession->put("user_token", $jwtCookie)
+// Auto-restore authenticated session from valid joss_token JWT cookie (Go applyJWTPersistence parity)
+bool $clearStaleJwtCookie = false
+string $existingUid = strval($webSession->get("user_id", ""))
+(strlen($existingUid) == 0 || $existingUid == "0") ? {
+    var $reqCookies = $requestData ["_cookies"] ?? {
+}
+string $jwtCookie = strval($reqCookies ["joss_token"] ?? "")
+(strlen($jwtCookie) > 0) ? {
+    string $jwtSecret = env("JWT_SECRET", env("APP_KEY", ""))
+    var $claims = __joss_jwt_parse_verified($jwtCookie, $jwtSecret)
+    ($claims != null) ? {
+        string $cUid = strval($claims ["user_id"] ?? ($claims ["sub"] ?? ""))
+        (strlen($cUid) > 0 && $cUid != "0") ? {
+            $webSession->put("user_id", $cUid)
+            string $cEmail = strval($claims ["email"] ?? "")
+            (strlen($cEmail) > 0) ? {
+                $webSession->put("user_email", $cEmail)
             }
-        } : {
-            $clearStaleJwtCookie = true
+            string $cName = strval($claims ["name"] ?? "")
+            (strlen($cName) > 0) ? {
+                $webSession->put("user_name", $cName)
+            }
+            string $cRole = strval($claims ["role"] ?? "")
+            (strlen($cRole) > 0) ? {
+                $webSession->put("user_role", $cRole)
+            }
+            $webSession->put("user_token", $jwtCookie)
         }
+    } : {
+        $clearStaleJwtCookie = true
     }
+}
 }
 
 // Auto-initialize CSRF token on session if missing (Go ensureCSRFToken parity)
@@ -349,6 +460,7 @@ string $initCsrf = strval($webSession->get("csrf_token", ""))
     string $newCsrf = sha256(strval(rand()) . "_" . strval(time()) . "_" . $webSession->getId())
     $webSession->put("csrf_token", $newCsrf)
 }
+JossSessionRuntimeState::$activeCsrf = strval($webSession->get("csrf_token", ""))
 
 bool $wantsJson = HttpServer::isJsonRequest($path, $headers)
 string $deceptionEnv = strtolower(trim(env("SECURITY_DECEPTION", "")))
@@ -363,7 +475,10 @@ bool $isApiRoute = str_starts_with($path, "/api/")
         $sessCsrf = strval($webSession->get("_csrf_token", ""))
     }
     (strlen($sessCsrf) > 0) ? {
-        string $reqCsrf = strval($requestData ["_token"] ?? ($headers ["x-csrf-token"] ?? ""))
+        string $reqCsrf = strval($requestData ["_token"] ?? "")
+        (strlen($reqCsrf) == 0) ? {
+            $reqCsrf = strval($headers ["x-csrf-token"] ?? "")
+        }
         (!Csrf::verify($reqCsrf, $sessCsrf)) ? {
             string $csrfReason = (strlen($reqCsrf) == 0) ? "token _token/X-CSRF-TOKEN ausente en la solicitud" : "el token _token enviado no coincide con csrf_token de la sesión"
             ($deceptionEnabled) ? {
@@ -393,6 +508,10 @@ try {
 }  catch ($e) {
     $dispatchErr = strval($e)
 }
+array $tmpUploads = isset($requestData ["_tmp_uploads"]) ? $requestData ["_tmp_uploads"] : []
+foreach ($tmpUploads as $tmpUploadPath) {
+    unlink(strval($tmpUploadPath))
+}
 (strlen($dispatchErr) > 0) ? {
     print("[Server Error 500] " . $_method . " " . $path . ": " . $dispatchErr)
     ($wantsJson) ? {
@@ -404,50 +523,67 @@ try {
     return "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/html; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $errHtml
 }
 guard ($dispatched == "" || $dispatched == null) : {
-    $webSession->save()
-    string $sessSaveErr = __joss_session_last_error()
-    (strlen($sessSaveErr) > 0) ? {
-        return "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nSession error: " . $sessSaveErr
+    foreach ($prevFlashKeys as $pfk) {
+        $webSession->forget(strval($pfk))
     }
-    string $respStr = (str_starts_with(strval($dispatched), "HTTP/")) ? strval($dispatched) : ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n" . strval($dispatched))
-    ($deceptionEnabled && (str_starts_with($respStr, "HTTP/1.1 403") || str_starts_with($respStr, "HTTP/1.1 401") || str_starts_with($respStr, "HTTP/1.0 403") || str_starts_with($respStr, "HTTP/1.0 401"))) ? {
-        print("[SECURITY DECEPTION] " . $_method . " " . $path . " -> Ocultando status como 404 Not Found (Cliente: " . $clientIp . ")")
-        ($wantsJson) ? {
-            return "HTTP/1.1 404 Not Found\r\nContent-Type: application/json; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nX-XSS-Protection: 1; mode=block\r\nConnection: close\r\n\r\n{\"status\":404,\"error\":\"Not Found\",\"message\":\"El recurso que buscas no existe o ha sido movido.\"}"
-        }
-        return HttpServer::renderCustomErrorOr(404, "404 Not Found", ErrorPages::render404(""))
+    $webSession->forget("_flash_keys")
+    array $newFlashKeys = []
+    foreach (JossSessionRuntimeState::$flash as $fk => $fv) {
+        string $fks = strval($fk)
+        $webSession->data [$fks] = $fv
+        $newFlashKeys [] = $fks
     }
-    ($isHotReload && str_contains($respStr, "</body>")) ? {
-        string $hrScript = HttpServer::hotReloadScript($hrUrl)
-        $respStr = str_replace("</body>", $hrScript . "</body>", $respStr)
+    (count($newFlashKeys) > 0) ? {
+        $webSession->data ["_flash_keys"] = $newFlashKeys
     }
-    ($corsMatch) ? {
-        string $allowOrigin = ($corsAllowed == "*") ? "*" : $originHeader
-        $respStr = __joss_http_inject_header($respStr, "Access-Control-Allow-Origin: " . $allowOrigin)
-        ($corsAllowed != "*") ? {
-            $respStr = __joss_http_inject_header($respStr, "Access-Control-Allow-Credentials: true")
-        }
+    JossSessionRuntimeState::$flash = {
+}
+$webSession->save()
+string $sessSaveErr = __joss_session_last_error()
+(strlen($sessSaveErr) > 0) ? {
+    return "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nSession error: " . $sessSaveErr
+}
+var $dispatchHttpPos = strpos(strval($dispatched), "HTTP/")
+bool $dispatchIsHttp = ($dispatchHttpPos !== false && intval($dispatchHttpPos) == 0)
+string $respStr = ($dispatchIsHttp) ? strval($dispatched) : ("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n" . strval($dispatched))
+($deceptionEnabled && (str_starts_with($respStr, "HTTP/1.1 403") || str_starts_with($respStr, "HTTP/1.1 401") || str_starts_with($respStr, "HTTP/1.0 403") || str_starts_with($respStr, "HTTP/1.0 401"))) ? {
+    print("[SECURITY DECEPTION] " . $_method . " " . $path . " -> Ocultando status como 404 Not Found (Cliente: " . $clientIp . ")")
+    ($wantsJson) ? {
+        return "HTTP/1.1 404 Not Found\r\nContent-Type: application/json; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nX-XSS-Protection: 1; mode=block\r\nConnection: close\r\n\r\n{\"status\":404,\"error\":\"Not Found\",\"message\":\"El recurso que buscas no existe o ha sido movido.\"}"
     }
-    $respStr = __joss_http_inject_header($respStr, "X-Content-Type-Options: nosniff")
-    $respStr = __joss_http_inject_header($respStr, "X-Frame-Options: DENY")
-    $respStr = __joss_http_inject_header($respStr, "X-XSS-Protection: 1; mode=block")
-    $respStr = __joss_http_inject_header($respStr, "Referrer-Policy: strict-origin-when-cross-origin")
-    string $xfProto = strtolower(trim(strval($headers ["x-forwarded-proto"] ?? "")))
-    ($xfProto == "https") ? {
-        $respStr = __joss_http_inject_header($respStr, "Strict-Transport-Security: max-age=31536000; includeSubDomains")
+    return HttpServer::renderCustomErrorOr(404, "404 Not Found", ErrorPages::render404(""))
+}
+($isHotReload && str_contains($respStr, "</body>")) ? {
+    string $hrScript = HttpServer::hotReloadScript($hrUrl)
+    $respStr = str_replace("</body>", $hrScript . "</body>", $respStr)
+}
+($corsMatch) ? {
+    string $allowOrigin = ($corsAllowed == "*") ? "*" : $originHeader
+    $respStr = __joss_http_inject_header($respStr, "Access-Control-Allow-Origin: " . $allowOrigin)
+    ($corsAllowed != "*") ? {
+        $respStr = __joss_http_inject_header($respStr, "Access-Control-Allow-Credentials: true")
     }
-    string $respHeaders = $respStr
-    mixed $hdrSep = strpos($respStr, "\r\n\r\n")
-    ($hdrSep !== false && intval($hdrSep) >= 0) ? {
-        $respHeaders = substr($respStr, 0, intval($hdrSep))
-    }
-    (str_contains($respHeaders, "Content-Type: text/html") &&!str_contains($respHeaders, "Cache-Control:")) ? {
-        $respStr = __joss_http_inject_header($respStr, "Cache-Control: no-store, no-cache, must-revalidate")
-    }
-    ($clearStaleJwtCookie &&!str_contains($respHeaders, "Set-Cookie: joss_token=")) ? {
-        $respStr = __joss_http_inject_header($respStr, "Set-Cookie: joss_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
-    }
-    return __joss_http_inject_header($respStr, $webSession->getCookieHeader())
+}
+$respStr = __joss_http_inject_header($respStr, "X-Content-Type-Options: nosniff")
+$respStr = __joss_http_inject_header($respStr, "X-Frame-Options: DENY")
+$respStr = __joss_http_inject_header($respStr, "X-XSS-Protection: 1; mode=block")
+$respStr = __joss_http_inject_header($respStr, "Referrer-Policy: strict-origin-when-cross-origin")
+string $xfProto = strtolower(trim(strval($headers ["x-forwarded-proto"] ?? "")))
+($xfProto == "https") ? {
+    $respStr = __joss_http_inject_header($respStr, "Strict-Transport-Security: max-age=31536000; includeSubDomains")
+}
+string $respHeaders = $respStr
+mixed $hdrSep = strpos($respStr, "\r\n\r\n")
+($hdrSep !== false && intval($hdrSep) >= 0) ? {
+    $respHeaders = substr($respStr, 0, intval($hdrSep))
+}
+(str_contains($respHeaders, "Content-Type: text/html") &&!str_contains($respHeaders, "Cache-Control:")) ? {
+    $respStr = __joss_http_inject_header($respStr, "Cache-Control: no-store, no-cache, must-revalidate")
+}
+($clearStaleJwtCookie &&!str_contains($respHeaders, "Set-Cookie: joss_token=")) ? {
+    $respStr = __joss_http_inject_header($respStr, "Set-Cookie: joss_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+}
+return __joss_http_inject_header($respStr, $webSession->getCookieHeader())
 }
 
 ($wantsJson) ? {

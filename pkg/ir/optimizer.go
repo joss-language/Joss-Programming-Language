@@ -4,6 +4,10 @@ package ir
 // 1. Inlining de funciones pequeñas (hoja) de un solo bloque básico.
 // 2. Eliminación de cargas redundantes (forwarding de store a load en un mismo bloque básico).
 func OptimizeProgram(prog *Program) {
+	optimizeProgram(prog, true)
+}
+
+func optimizeProgram(prog *Program, optimizeComplexity bool) {
 	if prog == nil {
 		return
 	}
@@ -14,6 +18,7 @@ func OptimizeProgram(prog *Program) {
 	// Pase 2: Forwarding de cargas locales en cada bloque básico
 	for _, fn := range prog.Functions {
 		ForwardLocalLoads(fn)
+		EliminateRedundantBoxing(fn)
 	}
 
 	// Pase 3: Elevación de cargas de memoria invariantes en bucles (LICM)
@@ -29,8 +34,14 @@ func OptimizeProgram(prog *Program) {
 	// Pase 5: Plegado y propagación de constantes (Constant Folding)
 	for _, fn := range prog.Functions {
 		FoldConstants(fn)
+		if optimizeComplexity {
+			reuseScalarComparisons(fn)
+		}
 		PropagateCopies(fn)
 		FoldConstants(fn)
+		if optimizeComplexity {
+			simplifyConstantBranches(fn)
+		}
 	}
 
 	// Pase 6: Eliminación de funciones y variables globales inalcanzables (Dead Function Elimination)
@@ -65,7 +76,7 @@ func InlineLeafFunctions(prog *Program) {
 		hasDisallowedInst := false
 		for _, inst := range bb.Instructions {
 			switch inst.(type) {
-			case *AllocaInst, *StoreInst, *LoadInst, *MoveInst, *BinaryInst, *CompareInst, *UnaryInst, *ArrayGetInst, *ArraySetInst, *LoadFieldInst, *StoreFieldInst:
+			case *AllocaInst, *StoreInst, *LoadInst, *MoveInst, *BinaryInst, *CompareInst, *UnaryInst, *ArrayGetInst, *ArraySetInst, *LoadFieldInst, *StoreFieldInst, *BoxValueInst, *UnboxValueInst:
 				// Permitidas para inlining ultrarrápido
 			default:
 				hasDisallowedInst = true
@@ -75,7 +86,7 @@ func InlineLeafFunctions(prog *Program) {
 			continue
 		}
 
-		if len(bb.Instructions) <= 30 {
+		if len(bb.Instructions) <= 40 {
 			candidates[name] = &inlineCandidate{
 				fn:     fn,
 				bb:     bb,
@@ -269,7 +280,7 @@ func cloneInstructionWithRemap(caller *Function, inst Instruction, valMap map[Va
 		for idx, a := range i.Args {
 			newArgs[idx] = remap(a)
 		}
-		return &ExternCallInst{Dest: newDest, Symbol: i.Symbol, Args: newArgs, RetType: i.RetType, ArgTypes: i.ArgTypes}
+		return &ExternCallInst{Dest: newDest, Symbol: i.Symbol, LibraryPath: i.LibraryPath, CallingConv: i.CallingConv, Args: newArgs, RetType: i.RetType, ArgTypes: i.ArgTypes}
 
 	case *LoadFieldInst:
 		newDest := caller.NewTemp(i.Dest.Type(), i.Dest.Hint)
@@ -1200,10 +1211,16 @@ func EliminateDeadFunctions(prog *Program) {
 	enqueue("__joss_init")
 	enqueue("__joss_init_static_globals")
 	enqueue("__joss_http_dispatch")
+	enqueue("__joss_csrf_field")
+	enqueue("__joss_gmdate")
+	enqueue("__joss_rsa_sign_sha256")
+	// The native scheduler calls these stdlib hooks directly under its queue lock.
+	enqueue("__joss_sched_worker_action")
+	enqueue("__joss_sched_queue_push")
+	enqueue("__joss_sched_queue_pop")
 	// These functions are invoked through callbacks registered by the LLVM
 	// prologue, so their edges are not represented by ordinary IR CallInsts.
 	for _, name := range []string{
-		"__joss_gc_next_threshold",
 		"__joss_gc_should_manage",
 		"__joss_gc_should_collect",
 		"__joss_gc_sweep",
@@ -1222,10 +1239,6 @@ func EliminateDeadFunctions(prog *Program) {
 		"__joss_buffer_create",
 		"__joss_buffer_grow",
 		"__joss_buffer_destroy",
-		"__joss_raw_allocate",
-		"__joss_raw_resize",
-		"__joss_raw_reallocate",
-		"__joss_raw_release",
 		"__joss_memory_watchdog_tick",
 	} {
 		enqueue(name)
@@ -1250,10 +1263,65 @@ func EliminateDeadFunctions(prog *Program) {
 		for _, blk := range blocks {
 			for _, inst := range blk.Instructions {
 				switch i := inst.(type) {
+				case *BoxValueInst:
+					if i.Dest.Type().Kind == TypeKindDecimal {
+						for _, fn := range decimalBoxRuntime {
+							enqueue(fn)
+						}
+					}
 				case *CallInst:
 					enqueue(i.Callee)
+					if len(i.Callee) > 3 && i.Callee[:3] == "fn_" {
+						enqueue(i.Callee[3:])
+					}
+					if i.Callee == "strtotime" {
+						enqueue("__joss_strtotime")
+					} else if i.Callee == "base64_decode" {
+						enqueue("__joss_base64url_decode_str")
+					} else if i.Callee == "file_put_contents" {
+						enqueue("__joss_file_put_contents")
+					} else if i.Callee == "unlink" {
+						enqueue("__joss_unlink")
+					} else if i.Callee == "md5" {
+						enqueue("__joss_md5")
+					} else if i.Callee == "whereLike" {
+						enqueue("whereLike")
+					} else if i.Callee == "orWhereLike" {
+						enqueue("orWhereLike")
+					} else if i.Callee == "orderByDesc" {
+						enqueue("orderByDesc")
+					} else if i.Callee == "paginate" {
+						enqueue("paginate")
+					}
+				case *CallRuntimeInst:
+					enqueue(i.Func)
+					for _, hook := range nativeCollectorHooks(i.Func) {
+						enqueue(hook)
+					}
+					if len(i.Func) < 5 || i.Func[:5] != "joss_" {
+						enqueue("joss_" + i.Func)
+					}
 				case *CallBuiltinInst:
 					enqueue(i.BuiltinID)
+					if i.BuiltinID == "__joss_http_dispatch" && prog.Functions["__joss_http_dispatch"] == nil {
+						enqueue("joss_ws_run_loop")
+					} else if i.BuiltinID == "strtotime" {
+						enqueue("__joss_strtotime")
+					} else if i.BuiltinID == "base64_decode" {
+						enqueue("__joss_base64url_decode_str")
+					} else if i.BuiltinID == "file_put_contents" {
+						enqueue("__joss_file_put_contents")
+					} else if i.BuiltinID == "unlink" {
+						enqueue("__joss_unlink")
+					} else if i.BuiltinID == "md5" {
+						enqueue("__joss_md5")
+					}
+				case *ExternCallInst:
+					if i.LibraryPath == "" {
+						for _, hook := range nativeCollectorHooks(i.Symbol) {
+							enqueue(hook)
+						}
+					}
 				case *CallHostServiceInst:
 					enqueue(i.ClassName + "_" + i.MethodName)
 					enqueue("__joss_host_" + i.ClassName + "_" + i.MethodName)
@@ -1301,6 +1369,44 @@ func EliminateDeadFunctions(prog *Program) {
 	for name := range prog.Globals {
 		if !liveGlobals[name] {
 			delete(prog.Globals, name)
+		}
+	}
+}
+
+// The backend calls these Joss functions from its collection and trim primitives.
+func nativeCollectorHooks(symbol string) []string {
+	switch symbol {
+	case "joss_memory_gc_collect_raw", "joss_memory_trim_raw":
+		return []string{"__joss_gc_mark_native", "__joss_gc_pace_native"}
+	default:
+		return nil
+	}
+}
+
+// EliminateRedundantBoxing replaces unbox(box(x)) with a direct move when
+// the unboxed destination type matches the original unboxed value's type.
+func EliminateRedundantBoxing(fn *Function) {
+	if fn == nil {
+		return
+	}
+	for _, bb := range fn.Blocks {
+		boxedFrom := make(map[int]Value)
+		for idx, inst := range bb.Instructions {
+			switch i := inst.(type) {
+			case *BoxValueInst:
+				if i.Dest != nil && i.Val != nil {
+					boxedFrom[i.Dest.ID] = i.Val
+				}
+			case *UnboxValueInst:
+				if i.Dest == nil || i.Val == nil {
+					continue
+				}
+				if tv, ok := i.Val.(*TempValue); ok {
+					if orig, found := boxedFrom[tv.ID]; found && orig.Type().Kind == i.Dest.Type().Kind {
+						bb.Instructions[idx] = &MoveInst{Dest: i.Dest, Src: orig}
+					}
+				}
+			}
 		}
 	}
 }

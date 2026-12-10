@@ -5,7 +5,7 @@ Referencia técnica: [Motor de vistas](VISTAS.md), [Servidor nativo](SERVIDOR.md
 
 ---
 
-El servidor nativo de LLVM enlaza el socket IPv4 a la dirección indicada en `HOST` o `JOSS_HOST`. Usa `HOST=127.0.0.1` para limitar un servidor de pruebas al equipo local.
+El servidor nativo enlaza el socket IPv4 a la dirección indicada en `HOST` o `JOSS_HOST`. Usa `HOST=127.0.0.1` para limitar un servidor de pruebas al equipo local.
 
 El despacho nativo HTTP y WebSocket comparte las funciones Joss de coincidencia de rutas y extracción de parámetros en `std/http/route_matching.joss`.
 

@@ -1,0 +1,9 @@
+// Canonical compiler identity for Joss, the bootstrap CLI and distribution packaging.
+public class JossVersion {
+    public static string $name = "Joss"
+    public static string $version = "3.6.8.6"
+
+    public static func fullVersion(): string {
+        return JossVersion::$name . " " . JossVersion::$version . " (native)"
+    }
+}

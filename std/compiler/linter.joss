@@ -1,0 +1,105 @@
+// Pure-Joss static linter (migrated from pkg/linter).
+public class JossLinter {
+    private static func isIdentChar(string $ch): bool {
+        (($ch >= "a" && $ch <= "z") || ($ch >= "A" && $ch <= "Z") || ($ch >= "0" && $ch <= "9") || $ch == "_") ? {
+            return true
+        }
+        return false
+    }
+
+    private static func stripStringsAndComments(string $line) : string {
+        int $n = strlen($line)
+        int $i = 0
+        string $out = ""
+        bool $inStr = false
+        string $quote = ""
+        while ($i < $n) {
+            string $ch = substr($line, $i, 1)
+            ($inStr) ? {
+                ($ch == "\\") ? {
+                    $i = $i + 2
+                    continue
+                }
+                ($ch == $quote) ? {
+                    $inStr = false
+                }
+                $out = $out . " "
+                $i = $i + 1
+                continue
+            }
+            ($ch == "/" && $i + 1 < $n && substr($line, $i + 1, 1) == "/") ? {
+                break
+            }
+            ($ch == "\"" || $ch == "'") ? {
+                $inStr = true
+                $quote = $ch
+                $out = $out . " "
+                $i = $i + 1
+                continue
+            }
+            $out = $out . $ch
+            $i = $i + 1
+        }
+        return $out
+    }
+
+    private static func hasWord(string $code, string $word) : bool {
+        int $n = strlen($code)
+        int $wn = strlen($word)
+        int $i = 0
+        while ($i + $wn <= $n) {
+            (substr($code, $i, $wn) == $word) ? {
+                bool $leftOk = ($i == 0) ||!JossLinter::isIdentChar(substr($code, $i - 1, 1))
+                bool $rightOk = ($i + $wn == $n) ||!JossLinter::isIdentChar(substr($code, $i + $wn, 1))
+                ($leftOk && $rightOk) ? {
+                    return true
+                }
+            }
+            $i = $i + 1
+        }
+        return false
+    }
+
+    public static func lint(string $path, string $source) : array<map<string, mixed >> {
+        array<map<string, mixed >> $diags = []
+        string $norm = str_replace("\r\n", "\n", $source)
+        array<string>$lines = explode("\n", $norm)
+        int $i = 0
+        int $total = count($lines)
+        while ($i<$total) {
+            int $lineNo = $i + 1
+            string $code = trim(JossLinter::stripStringsAndComments($lines [$i]))
+            ($code != "") ? {
+                (JossLinter::hasWord($code, "let")) ? {
+                    $diags [] = {
+                    "file" : $path,
+                    "line" : $lineNo,
+                    "code" : "JOSS-LINT-001",
+                    "severity" : "warning",
+                    "message" : "Sintaxis 'let' en deprecación; usa 'var' o tipo explícito."
+                }
+            }
+            (str_contains($code, "Init constructor")) ? {
+                $diags [] = {
+                "file" : $path,
+                "line" : $lineNo,
+                "code" : "JOSS-LINT-004",
+                "severity": "warning",
+                "message": "Sintaxis 'Init constructor' en deprecación; usa 'Init(...)'."
+            }
+        }
+        (str_starts_with($code, "class ") || str_starts_with($code, "func ")) ? {
+            $diags [] = {
+            "file" : $path,
+            "line": $lineNo,
+            "code": "JOSS-LINT-003",
+            "severity": "warning",
+            "message": "Declaración de nivel superior sin modificador 'public' o 'private'."
+        }
+    }
+}
+$i = $i + 1
+}
+return $diags
+}
+}

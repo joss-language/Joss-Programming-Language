@@ -62,6 +62,7 @@ Implementación: [executeBlueprintMethod](../pkg/core/schema_blueprint.go#L41).
 
 | Método | Retorno publicado al analizador |
 |---|---|
+| `after` | `Blueprint` |
 | `bigInteger` | `Blueprint` |
 | `boolean` | `Blueprint` |
 | `char` | `Blueprint` |
@@ -731,6 +732,7 @@ Implementación: [executeSmtpClientMethod](../pkg/core/smtp_native.go#L12).
 | `receive` | `string` |
 | `send` | `int` |
 | `tcp` | `Socket` |
+| `tls` | `Socket` |
 
 ## Stack
 
@@ -908,6 +910,9 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `__`
 - `__joss_arena_is_active`
 - `__joss_binary_length`
+- `__joss_bit_and`
+- `__joss_bit_or`
+- `__joss_bit_xor`
 - `__joss_byte_string`
 - `__joss_cron_invoke`
 - `__joss_db_execute`
@@ -935,16 +940,21 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `__joss_session_load`
 - `__joss_session_save`
 - `__joss_socket_peer_ip`
+- `__joss_socket_recv_bytes`
+- `__joss_socket_send_bytes`
+- `__joss_socket_send_raw`
 - `__joss_storage_delete`
 - `__joss_storage_get`
 - `__joss_storage_put`
 - `__joss_string_byte_at`
+- `__joss_syscall`
 - `__joss_tcp_close`
 - `__joss_tcp_connect`
 - `__joss_tcp_read`
 - `__joss_tcp_read_line`
 - `__joss_tcp_write`
 - `__joss_timezone_data`
+- `__joss_value_kind`
 - `__joss_zip_extract`
 - `abs`
 - `all`
@@ -968,8 +978,10 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `base64_decode`
 - `base64_encode`
 - `boolval`
+- `cancel`
 - `ceil`
 - `cerr`
+- `check_cancellation`
 - `chr`
 - `close`
 - `config`
@@ -1077,4 +1089,4 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `values`
 - `view`
 
-Total: 55 clases, 557 métodos y 171 built-ins.
+Total: 55 clases, 559 métodos y 179 built-ins.

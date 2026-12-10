@@ -1,0 +1,313 @@
+// Pure-Joss RSA-SHA256 PKCS#1 v1.5 signer over Windows CryptoAPI (`crypt32.dll` + `advapi32.dll`).
+// Supports both PKCS#1 (RSA PRIVATE KEY) and PKCS#8 (PRIVATE KEY) PEM keys.
+// 100% pure Joss + declarative extern DLL bindings — zero ASM, zero C11, zero Rust.
+extern "C" library "ucrtbase.dll" {
+public func _strdup(int $ptr): string
+}
+
+extern "C" library "crypt32.dll" {
+public func CryptStringToBinaryA(string $pszString, int $cchString, int $dwFlags, int $pbBinary, int $pcbBinary, int $pdwSkip, int $pdwFlags): int
+public func CryptBinaryToStringA(int $pbBinary, int $cbBinary, int $dwFlags, int $pszString, int $pcchString): int
+public func CryptDecodeObjectEx(int $dwCertEncodingType, int $lpszStructType, int $pbEncoded, int $cbEncoded, int $dwFlags, int $pDecodePara, int $pvStructInfo, int $pcbStructInfo): int
+}
+
+extern "C" library "advapi32.dll" {
+public func CryptAcquireContextA(int $phProv, int $szContainer, int $szProvider, int $dwProvType, int $dwFlags): int
+public func CryptReleaseContext(int $hProv, int $dwFlags): int
+public func CryptImportKey(int $hProv, int $pbData, int $dwDataLen, int $hPubKey, int $dwFlags, int $phKey): int
+public func CryptDestroyKey(int $hKey): int
+public func CryptCreateHash(int $hProv, int $algid, int $hKey, int $dwFlags, int $phHash): int
+public func CryptHashData(int $hHash, int $pbData, int $dwDataLen, int $dwFlags): int
+public func CryptSignHashA(int $hHash, int $dwKeySpec, int $sDescription, int $dwFlags, int $pbSignature, int $pdwSigLen): int
+public func CryptDestroyHash(int $hHash): int
+}
+
+private func __joss_rsa_b64_encode(array<int> $bytes): string {
+    string $alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    string $out = ""
+    int $n = count($bytes)
+    int $i = 0
+    while ($i < $n) {
+        int $b0 = $bytes [$i]
+        int $b1 = ($i + 1 < $n) ? $bytes [$i + 1] : 0
+        int $b2 = ($i + 2 < $n) ? $bytes [$i + 2] : 0
+        int $c0 = __joss_bit_and($b0 >> 2, 63)
+        int $c1 = __joss_bit_or((__joss_bit_and($b0, 3) << 4), __joss_bit_and($b1 >> 4, 15))
+        int $c2 = __joss_bit_or((__joss_bit_and($b1, 15) << 2), __joss_bit_and($b2 >> 6, 3))
+        int $c3 = __joss_bit_and($b2, 63)
+        $out = $out . substr($alphabet, $c0, 1) . substr($alphabet, $c1, 1)
+        ($i + 1 < $n) ? {
+            $out = $out . substr($alphabet, $c2, 1)
+        } : {
+            $out = $out . "="
+        }
+        ($i + 2 < $n) ? {
+            $out = $out . substr($alphabet, $c3, 1)
+        } : {
+            $out = $out . "="
+        }
+        $i = $i + 3
+    }
+    return $out
+}
+
+private func __joss_rsa_extract_pkcs1_from_pkcs8(int $derBuf, int $derLen): map {
+    // Search for RSA OID 1.2.840.113549.1.1.1 (06 09 2A 86 48 86 F7 0D 01 01 01)
+    // followed by NULL (05 00) and OCTET STRING (04 <len> <pkcs1_der>)
+    int $i = 0
+    while ($i + 16 < $derLen) {
+        int $b0 = __joss_bit_and(__joss_mem_read_word($derBuf + $i), 255)
+        int $b1 = __joss_bit_and(__joss_mem_read_word($derBuf + $i + 1), 255)
+        int $b2 = __joss_bit_and(__joss_mem_read_word($derBuf + $i + 2), 255)
+        int $b3 = __joss_bit_and(__joss_mem_read_word($derBuf + $i + 3), 255)
+        ($b0 == 6 && $b1 == 9 && $b2 == 42 && $b3 == 134) ? {
+            // Skip OID (11 bytes) + optional NULL (2 bytes) to find 0x04 OCTET STRING
+            int $p = $i + 11
+            ($p + 2 < $derLen && __joss_bit_and(__joss_mem_read_word($derBuf + $p), 255) == 5) ? {
+                $p = $p + 2
+            }
+            ($p + 4 < $derLen && __joss_bit_and(__joss_mem_read_word($derBuf + $p), 255) == 4) ? {
+                $p = $p + 1
+                int $lb = __joss_bit_and(__joss_mem_read_word($derBuf + $p), 255)
+                $p = $p + 1
+                int $innerLen = $lb
+                ($lb >= 128) ? {
+                    int $numLenBytes = $lb - 128
+                    $innerLen = 0
+                    int $li = 0
+                    while ($li < $numLenBytes && $p < $derLen) {
+                        $innerLen = ($innerLen << 8) + __joss_bit_and(__joss_mem_read_word($derBuf + $p), 255)
+                        $p = $p + 1
+                        $li = $li + 1
+                    }
+                }
+                return {"ptr" : $derBuf + $p, "len" : $innerLen
+            }
+        }
+    }
+    $i = $i + 1
+}
+return {"ptr" : $derBuf, "len" : $derLen
+}
+}
+
+public func __joss_rsa_sign_sha256(string $data, string $pemKey): string {
+    (env("OS", "") != "Windows_NT" && strlen(env("WINDIR", "")) == 0) ? {
+        return ""
+    }
+    (strlen($pemKey) == 0) ? {
+        return ""
+    }
+    int $derLenPtr = JossOS::allocRaw(16)
+    __joss_mem_write_word($derLenPtr, 0)
+    int $ok = 0
+    unsafe {
+        // CRYPT_STRING_BASE64_ANY = 6 (accepts PEM with or without -----BEGIN/END----- headers)
+        $ok = CryptStringToBinaryA($pemKey, 0, 6, 0, $derLenPtr, 0, 0)
+    }
+    int $derLen = __joss_bit_and(__joss_mem_read_word($derLenPtr), 4294967295)
+    ($ok == 0 || $derLen <= 0 || $derLen > 65536) ? {
+        JossOS::freeRaw($derLenPtr)
+        return ""
+    }
+    int $derBuf = JossOS::allocRaw($derLen + 16)
+    unsafe {
+        $ok = CryptStringToBinaryA($pemKey, 0, 6, $derBuf, $derLenPtr, 0, 0)
+    }
+    ($ok == 0) ? {
+        JossOS::freeRaw($derBuf)
+        JossOS::freeRaw($derLenPtr)
+        return ""
+    }
+    int $pkcs1Ptr = $derBuf
+    int $pkcs1Len = $derLen
+    (str_contains($pemKey, "BEGIN PRIVATE KEY")) ? {
+        map $ex = __joss_rsa_extract_pkcs1_from_pkcs8($derBuf, $derLen)
+        $pkcs1Ptr = intval($ex ["ptr"])
+        $pkcs1Len = intval($ex ["len"])
+    }
+    // Decode PKCS#1 RSA private key to Windows PRIVATEKEYBLOB (PKCS_RSA_PRIVATE_KEY = 43)
+    int $blobLenPtr = JossOS::allocRaw(16)
+    __joss_mem_write_word($blobLenPtr, 0)
+    unsafe {
+        $ok = CryptDecodeObjectEx(1, 43, $pkcs1Ptr, $pkcs1Len, 0, 0, 0, $blobLenPtr)
+    }
+    int $blobLen = __joss_bit_and(__joss_mem_read_word($blobLenPtr), 4294967295)
+    ($ok == 0 || $blobLen <= 0 || $blobLen > 65536) ? {
+        JossOS::freeRaw($blobLenPtr)
+        JossOS::freeRaw($derBuf)
+        JossOS::freeRaw($derLenPtr)
+        return ""
+    }
+    int $blobBuf = JossOS::allocRaw($blobLen + 16)
+    unsafe {
+        $ok = CryptDecodeObjectEx(1, 43, $pkcs1Ptr, $pkcs1Len, 0, 0, $blobBuf, $blobLenPtr)
+    }
+    JossOS::freeRaw($blobLenPtr)
+    JossOS::freeRaw($derBuf)
+    JossOS::freeRaw($derLenPtr)
+    ($ok == 0) ? {
+        JossOS::freeRaw($blobBuf)
+        return ""
+    }
+    // Acquire PROV_RSA_AES (24) with CRYPT_VERIFYCONTEXT (0xF0000000 = 4026531840)
+    int $hProvPtr = JossOS::allocRaw(16)
+    __joss_mem_write_word($hProvPtr, 0)
+    unsafe {
+        $ok = CryptAcquireContextA($hProvPtr, 0, 0, 24, 4026531840)
+    }
+    int $hProv = __joss_mem_read_word($hProvPtr)
+    JossOS::freeRaw($hProvPtr)
+    ($ok == 0 || $hProv == 0) ? {
+        JossOS::freeRaw($blobBuf)
+        return ""
+    }
+    int $hKeyPtr = JossOS::allocRaw(16)
+    __joss_mem_write_word($hKeyPtr, 0)
+    unsafe {
+        $ok = CryptImportKey($hProv, $blobBuf, $blobLen, 0, 0, $hKeyPtr)
+    }
+    JossOS::freeRaw($blobBuf)
+    int $hKey = __joss_mem_read_word($hKeyPtr)
+    JossOS::freeRaw($hKeyPtr)
+    ($ok == 0 || $hKey == 0) ? {
+        unsafe {
+            CryptReleaseContext($hProv, 0)
+        }
+        return ""
+    }
+    // CALG_SHA_256 = 0x800C = 32780
+    int $hHashPtr = JossOS::allocRaw(16)
+    __joss_mem_write_word($hHashPtr, 0)
+    unsafe {
+        $ok = CryptCreateHash($hProv, 32780, 0, 0, $hHashPtr)
+    }
+    int $hHash = __joss_mem_read_word($hHashPtr)
+    JossOS::freeRaw($hHashPtr)
+    ($ok == 0 || $hHash == 0) ? {
+        unsafe {
+            CryptDestroyKey($hKey)
+            CryptReleaseContext($hProv, 0)
+        }
+        return ""
+    }
+    int $dataLen = strlen($data)
+    int $dataBuf = JossOS::allocRaw($dataLen + 16)
+    int $di = 0
+    while ($di < $dataLen) {
+        __joss_mem_write_word($dataBuf + $di, __joss_string_byte_at($data, $di))
+        $di = $di + 1
+    }
+    unsafe {
+        $ok = CryptHashData($hHash, $dataBuf, $dataLen, 0)
+    }
+    JossOS::freeRaw($dataBuf)
+    int $sigLenPtr = JossOS::allocRaw(16)
+    __joss_mem_write_word($sigLenPtr, 0)
+    // AT_KEYEXCHANGE = 1, AT_SIGNATURE = 2; PKCS_RSA_PRIVATE_KEY decodes as AT_KEYEXCHANGE (1)
+    int $keySpec = 1
+    unsafe {
+        $ok = CryptSignHashA($hHash, $keySpec, 0, 0, 0, $sigLenPtr)
+    }
+    ($ok == 0) ? {
+        $keySpec = 2
+        unsafe {
+            $ok = CryptSignHashA($hHash, $keySpec, 0, 0, 0, $sigLenPtr)
+        }
+    }
+    int $sigLen = __joss_bit_and(__joss_mem_read_word($sigLenPtr), 4294967295)
+    string $result = ""
+    ($ok != 0 && $sigLen > 0 && $sigLen <= 4096) ? {
+        int $sigBuf = JossOS::allocRaw($sigLen + 16)
+        unsafe {
+            $ok = CryptSignHashA($hHash, $keySpec, 0, 0, $sigBuf, $sigLenPtr)
+        }
+        ($ok != 0) ? {
+            // CryptoAPI returns RSA signatures in little-endian; reverse to big-endian (RFC 8017 / OCI)
+            array<int> $beBytes = []
+            int $si = $sigLen - 1
+            while ($si >= 0) {
+                $beBytes [] = __joss_bit_and(__joss_mem_read_word($sigBuf + $si), 255)
+                $si = $si - 1
+            }
+            $result = __joss_rsa_b64_encode($beBytes)
+        }
+        JossOS::freeRaw($sigBuf)
+    }
+    JossOS::freeRaw($sigLenPtr)
+    unsafe {
+        CryptDestroyHash($hHash)
+        CryptDestroyKey($hKey)
+        CryptReleaseContext($hProv, 0)
+    }
+    return $result
+}
+
+public func __joss_b64_encode_raw(int $buf, int $len) : string {
+    ($buf == 0 || $len <= 0) ? {
+        return ""
+    }
+    int $outLenPtr = JossOS::allocRaw(16)
+    __joss_mem_write_word($outLenPtr, 0)
+    int $ok = 0
+    // CRYPT_STRING_BASE64 (1) | CRYPT_STRING_NOCRLF (0x40000000 = 1073741824) = 1073741825
+    unsafe {
+        $ok = CryptBinaryToStringA($buf, $len, 1073741825, 0, $outLenPtr)
+    }
+    int $outLen = __joss_bit_and(__joss_mem_read_word($outLenPtr), 4294967295)
+    ($ok == 0 || $outLen <= 0 || $outLen > 16777216) ? {
+        JossOS::freeRaw($outLenPtr)
+        return ""
+    }
+    int $outBuf = JossOS::allocRaw($outLen + 16)
+    unsafe {
+        $ok = CryptBinaryToStringA($buf, $len, 1073741825, $outBuf, $outLenPtr)
+    }
+    JossOS::freeRaw($outLenPtr)
+    ($ok == 0) ? {
+        JossOS::freeRaw($outBuf)
+        return ""
+    }
+    string $res = ""
+    unsafe {
+        $res = _strdup($outBuf)
+    }
+    JossOS::freeRaw($outBuf)
+    return $res
+}
+
+public func __joss_send_b64_binary(Socket $client, string $b64) : int {
+    (strlen($b64) == 0) ? {
+        return 0
+    }
+    int $rawLenPtr = JossOS::allocRaw(16)
+    __joss_mem_write_word($rawLenPtr, 0)
+    int $ok = 0
+    unsafe {
+        $ok = CryptStringToBinaryA($b64, 0, 1, 0, $rawLenPtr, 0, 0)
+    }
+    int $rawLen = __joss_bit_and(__joss_mem_read_word($rawLenPtr), 4294967295)
+    ($ok == 0 || $rawLen <= 0 || $rawLen > 16777216) ? {
+        JossOS::freeRaw($rawLenPtr)
+        return 0
+    }
+    int $rawBuf = JossOS::allocRaw($rawLen + 16)
+    unsafe {
+        $ok = CryptStringToBinaryA($b64, 0, 1, $rawBuf, $rawLenPtr, 0, 0)
+    }
+    JossOS::freeRaw($rawLenPtr)
+    ($ok == 0) ? {
+        JossOS::freeRaw($rawBuf)
+        return 0
+    }
+    int $sent = 0
+    while ($sent < $rawLen) {
+        int $n = __joss_socket_send_raw($client, $rawBuf + $sent, $rawLen - $sent)
+        ($n <= 0) ? {
+            break
+        }
+        $sent = $sent + $n
+    }
+    JossOS::freeRaw($rawBuf)
+    return $sent
+}

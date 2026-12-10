@@ -6,6 +6,8 @@ import (
 	"github.com/jossecurity/joss/pkg/ir"
 )
 
+const nativeDecimalTag = 10
+
 // MapLLVMType convierte un ir.Type al identificador de tipo textual estándar de LLVM IR.
 func MapLLVMType(t ir.Type) string {
 	switch t.Kind {
@@ -23,9 +25,9 @@ func MapLLVMType(t ir.Type) string {
 		return "i64"
 	case ir.TypeKindF32:
 		return "float"
-	case ir.TypeKindF64, ir.TypeKindDecimal:
+	case ir.TypeKindF64:
 		return "double"
-	case ir.TypeKindString:
+	case ir.TypeKindString, ir.TypeKindDecimal:
 		return "i8*"
 	case ir.TypeKindStruct, ir.TypeKindArray:
 		return "i8*"

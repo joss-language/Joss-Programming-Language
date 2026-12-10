@@ -24,7 +24,11 @@ func prepareTestProgram(t *testing.T, source string, name string) *ir.Program {
 		t.Fatalf("parser errors: %v", p.Errors())
 	}
 
-	units := []analyzer.SourceUnit{{Path: name + ".joss", Program: prog}}
+	unitPath := name + ".joss"
+	if strings.HasPrefix(name, "<std/") {
+		unitPath = name
+	}
+	units := []analyzer.SourceUnit{{Path: unitPath, Program: prog}}
 	report := core.AnalyzeSourceUnits(units)
 	prep := report.Prepared
 	if prep.HasErrors() {
@@ -107,15 +111,6 @@ func TestVerification_TraceArtifactsAndCleanExecution(t *testing.T) {
 		}
 	}
 
-	if res.LLVMPath == "" {
-		t.Errorf("expected LLVMPath to be set in trace mode")
-	} else {
-		llvmData, err := os.ReadFile(res.LLVMPath)
-		if err != nil || !strings.Contains(string(llvmData), "@main") {
-			t.Errorf("LLVM file invalid or missing: %v", err)
-		}
-	}
-
 	if res.ASMPath == "" {
 		t.Errorf("expected ASMPath to be set in trace mode")
 	} else {
@@ -191,23 +186,24 @@ func TestVerification_BackendSelection(t *testing.T) {
 		t.Errorf("expected BackendStandalone, got %s", resStandalone.BackendUsed)
 	}
 
-	// 2. LLVM explícito: si no hay clang/gcc en PATH, debe fallar con mensaje claro
-	compiler := backend.NewNativeCompiler()
-	outLLVM := filepath.Join(tempDir, "llvm.exe")
-	_, errLLVM := backend.BuildProgram(irProg, backend.BuildOptions{
-		Backend:    backend.BackendLLVM,
-		OutputPath: outLLVM,
+	// 2. BackendAuto selects BackendNative directly without external clang/LLVM
+	outAuto := filepath.Join(tempDir, "auto.exe")
+	resAuto, errAuto := backend.BuildProgram(irProg, backend.BuildOptions{
+		Backend:    backend.BackendAuto,
+		OutputPath: outAuto,
 	})
+	if errAuto != nil {
+		t.Fatalf("expected BackendAuto to succeed on BackendNative, got: %v", errAuto)
+	}
+	if resAuto.BackendUsed != backend.BackendNative {
+		t.Errorf("expected BackendNative, got %s", resAuto.BackendUsed)
+	}
 
-	if !compiler.HasNativeToolchain() {
-		if errLLVM == nil {
-			t.Errorf("expected LLVM backend to fail when clang is not in PATH")
-		} else if !strings.Contains(errLLVM.Error(), "clang") {
-			t.Errorf("expected error message to mention clang/gcc, got: %v", errLLVM)
-		}
-	} else {
-		if errLLVM != nil {
-			t.Errorf("expected LLVM backend to succeed with toolchain, got: %v", errLLVM)
-		}
+	// 3. Retired LLVM backend name is rejected explicitly
+	if _, errRetired := backend.BuildProgram(irProg, backend.BuildOptions{
+		Backend:    backend.BackendKind("llvm"),
+		OutputPath: filepath.Join(tempDir, "retired.exe"),
+	}); errRetired == nil {
+		t.Errorf("expected retired backend 'llvm' to return an error")
 	}
 }

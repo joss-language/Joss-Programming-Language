@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	"github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -16,10 +15,6 @@ import (
 )
 
 func TestNative_ServerExpressiveLogging(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang/zig not available on PATH")
-	}
 
 	src := `
 HttpServer::logResponse("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<h1>Hi</h1>")
@@ -49,7 +44,7 @@ HttpServer::logResponse("GET /__joss_health HTTP/1.1\r\nHost: localhost\r\n\r\n"
 	}
 	if _, err := backend.BuildProgram(irProg, backend.BuildOptions{
 		Target:     backend.HostTarget(),
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: outExe,
 	}); err != nil {
 		t.Fatalf("BuildProgram failed: %v", err)

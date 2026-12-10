@@ -61,7 +61,7 @@ Preparando resultado
 ### What happens step by step in this program?
 
 1. `var $futuro = async { ... }`:
-   - Joss takes the code block and launches it to run concurrently on a lightweight thread managed by the system (a Go *goroutine*).
+   - Joss Native queues the block for a pool of reusable operating-system threads.
    - Immediately, the call returns a special object called a **`Future`**. A `Future` is not the number `42` yet; it is a "claim ticket" representing a result that will be ready later.
 2. `print("Preparando resultado")`:
    - This line executes immediately, **without waiting** for the `async` block to finish calculating its sum.
@@ -105,7 +105,11 @@ Terminal output:
 30
 ```
 
-Now, both `$uno` and `$dos` run at the same time on separate processor cores. The total waiting time will be that of the slowest task, not the sum of both.
+Tasks can make progress in parallel when processor cores are available. The standard library decides whether to wake an idle thread or start a new one, up to the detected CPU capacity. A task suspended on a timer, channel operation, or `await` frees its thread to run other tasks.
+
+The runnable task queue is FIFO. Its enqueue and dequeue operations live in the standard library, and the backend protects both operations with the same lock.
+
+On Linux, each thread updates the idle thread count when entering and leaving a kernel wait. The scheduler can keep waking or starting threads when network activity and timers overlap.
 
 ---
 
@@ -115,10 +119,10 @@ What happens if the code inside the `async` block encounters an error or throws 
 
 Joss does not allow your program to crash silently:
 1. The `Future` internally captures the exception that occurred.
-2. The moment you invoke `await($futuro)`, the error **is automatically re-thrown** on the main thread.
+2. The moment you invoke `await($futuro)`, the error **is automatically re-thrown** in the task or thread that awaits it. Each `await` observes the same exception value.
 3. You can catch and handle that failure by wrapping the `await` inside a `try / catch` block:
 
-<!-- joss-run: ["[ASYNC PANIC] Fallo al conectar con el servidor externo", "Error recuperado con éxito: Fallo al conectar con el servidor externo"] -->
+<!-- joss-run: ["Error recuperado con éxito: Fallo al conectar con el servidor externo"] -->
 ```joss
 var $tarea = async {
     throw "Fallo al conectar con el servidor externo"
@@ -134,9 +138,34 @@ try {
 Terminal output:
 
 ```text
-[ASYNC PANIC] Fallo al conectar con el servidor externo
 Error recuperado con éxito: Fallo al conectar con el servidor externo
 ```
+
+If the system rejects startup, `async` throws `NativeTaskStartError` before running the block. If initialization fails inside the thread, the `Future` publishes the error and `await` rethrows it.
+
+Call `cancel($tarea)` to request cancellation of a task. The task can call `check_cancellation()` to observe the request. Cancellation also wakes tasks blocked in `send`, `recv` or `select`. It also wakes tasks waiting in `sleep` or `usleep`. Cancelling a task blocked in `await` interrupts its wait and lets the target task continue. A channel operation that already completed keeps its result. If the error leaves the task, `await($tarea)` rethrows `ExecutionCancelled: task cancelled`.
+
+On Windows, cancelling a task waiting in `System::Run` interrupts the wait and releases the task's handle. If cancellation wins, `await` propagates `ExecutionCancelled`. The child process keeps running.
+
+On Linux, `System::Run` uses a process descriptor (`pidfd`) to interrupt the wait when the task is cancelled. The child continues, and the runtime reaps it when it exits. If the kernel or environment prevents the required descriptors from being created, the task continues waiting for the child to exit.
+
+On macOS, `System::Run` uses a system event queue (`kqueue`) for both child exit notification and task cancellation. If the wait is cancelled, the child continues, and the runtime reaps it when it exits. If the system prevents queue setup, the task waits for the child to exit.
+
+`FileStream`, `StreamReader`, and `StreamWriter` check for cancellation before opening a file or starting a transfer and between read or write calls. On Windows, tasks can cancel pending reads and writes on regular files and named pipes when the driver supports cancellation. The runtime waits for system completion before releasing the buffer. Operations that share a file position run in sequence. Writes in append mode still add data at the end of the file.
+
+On Linux, tasks can cancel a pending read or write when the kernel allows `io_uring` with application-provided memory. The runtime holds the buffer until the system confirms completion and serializes operations that share a file position. The descriptor remains open, and previously written bytes remain at the destination. If the kernel cannot use the asynchronous path, file operations wait synchronously and check again for cancellation between transfers.
+
+On macOS, the runtime requests cancellation through AIO for pending reads and writes on seekable files. If the kernel is already processing the operation and requires it to finish, the runtime keeps the buffer until it receives the result. Operations that share the file position run in sequence, and writes in append mode keep their behavior.
+
+`StreamReader::readLine()` uses a buffer sized to the system page when it has exclusive access to a file position. When it reaches the line ending, it moves the cursor back over the extra bytes so the next read starts at the right position. A pipe can return a short line while its peer remains connected.
+
+The runtime keeps HTTP parameters, the active session, the CSRF token, and flash messages in the execution context. A suspended task publishes those references alongside its stack so the collector can retain them. Request cleanup removes the references before resetting the arena.
+
+The native server reuses workers and bounds its connection queue according to available CPU capacity. It reads connections concurrently when the application uses a shared database connection or file sessions. In these cases, it serializes response preparation to protect those resources.
+
+The internal permit for these responses carries a boolean. The runtime allocates wait entries outside the request arena, allowing the arena to reset normally after the permit is acquired and released. If other code shares request data with a task, the runtime keeps those pages while they remain reachable.
+
+SQLite queries and statements running in a task can be interrupted while SQLite's virtual machine makes progress. Joss removes the task's callback and finalizes the statement before propagating `ExecutionCancelled`. Waits inside the file system still depend on SQLite and the operating system.
 
 ---
 
@@ -159,6 +188,8 @@ Terminal output:
 ```text
 hola
 ```
+
+In Joss Native, `make_chan`, `send`, `recv`, and `close` share a FIFO queue. Waiting tasks publish their GC roots when safe. After closing, receivers drain the queued messages and then `recv` returns `null`. Closing twice or sending after close raises `JOSS-CHANNEL-001`.
 
 ### Essential channel operations:
 
@@ -204,6 +235,8 @@ Terminal output:
 1. The `async` block acts as the **producer**: it sends `10`, then `20`, and finally signals that it is done by closing the channel with `close($canal)`.
 2. The `foreach` loop acts as the **consumer**: it patiently waits for each number, prints it, and as soon as it detects that the channel has been closed and is empty, the loop finishes cleanly and automatically.
 
+In Joss Native, `foreach` delivers a `null` message like any other value. With `foreach ($canal as $indice => $valor)`, the index starts at zero and counts the received messages. `break` ends the loop and leaves the channel available to other receivers.
+
 ---
 
 ## 7. Channel Multiplexing with `select`
@@ -214,6 +247,8 @@ The **`select`** statement allows waiting on and reacting to multiple channel op
 - `case recv($ch):` Waits to receive from a channel, discarding the value.
 - `case $msg = recv($ch):` Receives from a channel and assigns the received value to a variable.
 - `default:` Executes immediately if none of the channels have operations ready (non-blocking).
+
+Joss Native evaluates each case expression once and chooses one of the ready cases. If none are ready and there is no `default`, the task sleeps until an operation can complete or a channel closes. On wakeup it removes the unselected cases.
 
 <!-- joss-run: ["recibido: listo"] -->
 ```joss

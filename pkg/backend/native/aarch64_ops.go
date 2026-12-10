@@ -401,6 +401,10 @@ func (b *ARM64Builder) emitLoadStringAddr(xd uint32, s string) {
 }
 
 func (b *ARM64Builder) emitLoadDataAddr(xd uint32, dataOff uint32) {
+	if b.usesAsync && nativeThreadData(dataOff) {
+		b.emitThreadDataAddress(xd, dataOff)
+		return
+	}
 	b.relocs = append(b.relocs, arm64Reloc{
 		kind:        arm64RelocDataSection,
 		patchOffset: b.text.Len(),

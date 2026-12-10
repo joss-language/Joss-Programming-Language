@@ -1,6 +1,7 @@
 package native_test
 
 import (
+	"bytes"
 	"encoding/binary"
 	"runtime"
 	"strings"
@@ -9,6 +10,26 @@ import (
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	"github.com/jossecurity/joss/pkg/ir"
 )
+
+func TestARM64WindowsCoreRuntimeUsesWin32Imports(t *testing.T) {
+	program := ir.NewProgram("windows_arm64_allocator")
+	main := ir.NewFunction("main", ir.TypeI64)
+	main.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstInt(0, ir.TypeI64)})
+	program.AddFunction(main)
+
+	binaryImage, _, err := backend.NewARM64Builder(backend.Target{OS: "windows", Arch: "arm64"}, false).Compile(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, symbol := range []string{"VirtualAlloc\x00", "ExitProcess\x00", "GetStdHandle\x00", "WriteFile\x00"} {
+		if !bytes.Contains(binaryImage, []byte(symbol)) {
+			t.Fatalf("Windows ARM64 core runtime does not import %s", strings.TrimSuffix(symbol, "\x00"))
+		}
+	}
+	if !bytes.Contains(binaryImage, []byte("KERNEL32.dll\x00")) {
+		t.Fatal("Windows ARM64 allocator is missing its kernel32 import descriptor")
+	}
+}
 
 func TestARM64_JITExecutesSharedEmitterOutput(t *testing.T) {
 	if runtime.GOARCH != "arm64" {
@@ -472,12 +493,6 @@ func TestARM64_ServerStart_FullEmission(t *testing.T) {
 	} {
 		builder := backend.NewARM64Builder(target, false)
 		binBytes, asmListing, err := builder.Compile(prog)
-		if target.OS == "windows" {
-			if err == nil || !strings.Contains(err.Error(), "JOSS-NATIVE-001") || !strings.Contains(err.Error(), "Socket::listen") {
-				t.Errorf("Windows ARM64 must report its missing socket ABI explicitly, got %v", err)
-			}
-			continue
-		}
 		if err != nil {
 			t.Fatalf("ARM64Builder.Compile(%s) falló con Server.start: %v", target, err)
 		}
@@ -489,6 +504,32 @@ func TestARM64_ServerStart_FullEmission(t *testing.T) {
 		}
 		if !strings.Contains(asmListing, "server_accept_loop") {
 			t.Errorf("asmListing(%s) no contiene el bucle de aceptación Joss", target)
+		}
+		if target.OS == "windows" {
+			if strings.Contains(asmListing, "svc #0") {
+				t.Error("Windows ARM64 server path emitted a Unix syscall")
+			}
+			for _, symbol := range []string{"WSAStartup\x00", "socket\x00", "bind\x00", "listen\x00", "accept\x00", "recv\x00", "send\x00", "closesocket\x00"} {
+				if !bytes.Contains(binBytes, []byte(symbol)) {
+					t.Errorf("Windows ARM64 server socket adapter is missing %s", strings.TrimSuffix(symbol, "\x00"))
+				}
+			}
+		}
+		if target.OS == "darwin" {
+			for _, fragment := range []string{
+				"strb w0, [x29, #65]",
+				"b.cs .arm_sock_fail",
+				"b.cs .arm_sock_close_fail",
+				"b.cs .arm_platform_accept_failed",
+				"b.lt .arm_acc_fail",
+				"b.cs .arm_platform_read_failed",
+				"b.le .arm_recv_zero",
+				"b.cs .arm_send_zero",
+			} {
+				if !strings.Contains(asmListing, fragment) {
+					t.Errorf("Darwin ARM64 server ABI is missing %q", fragment)
+				}
+			}
 		}
 	}
 }

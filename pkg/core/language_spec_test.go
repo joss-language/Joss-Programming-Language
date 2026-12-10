@@ -31,6 +31,7 @@ func TestLanguageCompatibilitySpecificationSuite(t *testing.T) {
 
 		relPath, _ := filepath.Rel(specDir, path)
 		t.Run(relPath, func(t *testing.T) {
+			t.Parallel()
 			data, readErr := os.ReadFile(path)
 			if readErr != nil {
 				t.Fatalf("failed reading %s: %v", path, readErr)

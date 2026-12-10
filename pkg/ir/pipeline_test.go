@@ -75,12 +75,12 @@ func TestLowerAndVerifyReportsPipelineStage(t *testing.T) {
 		t.Fatalf("expected input PipelineError, got %T (%v)", err, err)
 	}
 
-	prepared := preparedForPipeline(t, `select { default: print("x"); }`)
+	prepared := preparedForPipeline(t, `yield 42`)
 	_, err = ir.LowerAndVerify(prepared, "unsupported", nil)
 	if !errors.As(err, &pipelineErr) || pipelineErr.Stage != "lowering" {
 		t.Fatalf("expected lowering PipelineError, got %T (%v)", err, err)
 	}
-	if !strings.Contains(err.Error(), "select") {
+	if !strings.Contains(err.Error(), "yield") {
 		t.Fatalf("pipeline error should preserve the underlying capability failure, got %v", err)
 	}
 }

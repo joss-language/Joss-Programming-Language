@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	"github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -77,10 +76,6 @@ func makeTestHS256JWT(secret string, payloadJSON string) string {
 }
 
 func TestNative_HTTPConcurrentMultipartAndMiddlewareParity(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang/zig not available on PATH")
-	}
 
 	source := `
 public class AppCtrl {
@@ -251,7 +246,7 @@ public class Main {
 	}
 	if _, err := backend.BuildProgram(irProg, backend.BuildOptions{
 		Target:     backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH},
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: outExe,
 	}); err != nil {
 		t.Fatalf("BuildProgram failed: %v", err)

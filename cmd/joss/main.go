@@ -14,7 +14,6 @@ import (
 	semanticanalyzer "github.com/jossecurity/joss/pkg/analyzer"
 	_ "modernc.org/sqlite"
 
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	"github.com/jossecurity/joss/pkg/backend/native"
 	"github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/i18n"
@@ -22,7 +21,8 @@ import (
 	"github.com/jossecurity/joss/pkg/parser"
 	"github.com/jossecurity/joss/pkg/pluginpkg"
 	"github.com/jossecurity/joss/pkg/template"
-	"github.com/jossecurity/joss/pkg/version"
+	"github.com/jossecurity/joss/pkg/viewtemplate"
+	"github.com/jossecurity/joss/std"
 	"golang.org/x/term"
 )
 
@@ -37,60 +37,60 @@ func requestShutdown(requested chan struct{}, once *sync.Once) {
 	once.Do(func() { close(requested) })
 }
 
-func main() {
-	if len(os.Args) >= 2 {
-		cmd := os.Args[1]
-		isServerStart := cmd == "server" && len(os.Args) >= 3 && os.Args[2] == "start"
-		isProgramStart := cmd == "program" && len(os.Args) >= 3 && os.Args[2] == "start"
-		if isServerStart || isProgramStart {
-			// Listener global en background para terminar con la tecla "q" sin requerir Enter
-			go func() {
-				fd := int(os.Stdin.Fd())
-				if term.IsTerminal(fd) {
-					state, err := term.MakeRaw(fd)
-					if err == nil {
-						defer term.Restore(fd, state)
-						var buf [1]byte
-						for {
-							n, err := os.Stdin.Read(buf[:])
-							if err != nil || n == 0 {
-								break
-							}
-							char := buf[0]
-							// Si se presiona 'q' o 'Q', salimos
-							if char == 'q' || char == 'Q' {
-								term.Restore(fd, state)
-								fmt.Println("\n" + i18n.Tr("cliTerminateByKey"))
-								requestCLIShutdown()
-								return
-							}
-							// Soportar Ctrl+C (ASCII 3) para interrupción estándar
-							if char == 3 {
-								term.Restore(fd, state)
-								requestCLIShutdown()
-								return
-							}
-						}
-					}
-				}
-
-				// Fallback si no es una terminal o falla MakeRaw
-				reader := bufio.NewReader(os.Stdin)
-				for {
-					text, err := reader.ReadString('\n')
-					if err != nil {
-						return
-					}
-					if strings.TrimSpace(text) == "q" {
-						fmt.Println("\n" + i18n.Tr("cliTerminateByKey"))
-						requestCLIShutdown()
-						return
-					}
-				}
-			}()
-		}
+func listenForCLIShutdown() func() {
+	fd := int(os.Stdin.Fd())
+	var state *term.State
+	if term.IsTerminal(fd) {
+		state, _ = term.MakeRaw(fd)
 	}
+	var once sync.Once
+	restore := func() {
+		once.Do(func() {
+			if state != nil {
+				_ = term.Restore(fd, state)
+			}
+		})
+	}
+	stopByKey := func() {
+		restore()
+		fmt.Println("\n" + i18n.Tr("cliTerminateByKey"))
+		requestCLIShutdown()
+	}
+	go func() {
+		defer restore()
+		if state != nil {
+			var key [1]byte
+			for {
+				if n, err := os.Stdin.Read(key[:]); err != nil || n == 0 {
+					return
+				}
+				switch key[0] {
+				case 'q', 'Q':
+					stopByKey()
+					return
+				case 3: // Ctrl+C in raw mode.
+					restore()
+					requestCLIShutdown()
+					return
+				}
+			}
+		}
+		reader := bufio.NewReader(os.Stdin)
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			if strings.EqualFold(strings.TrimSpace(line), "q") {
+				stopByKey()
+				return
+			}
+		}
+	}()
+	return restore
+}
 
+func main() {
 	if len(os.Args) < 2 {
 		printHelp()
 		os.Exit(1)
@@ -102,6 +102,8 @@ func main() {
 	command := os.Args[1]
 
 	switch command {
+	case "targets":
+		os.Exit(handleTargetsCommand(os.Args[2:]))
 	case "plugin":
 		runPluginCommand(os.Args[2:])
 	case "update":
@@ -110,15 +112,16 @@ func main() {
 		handleIndexNowCommand(os.Args[2:])
 	case "server":
 		if len(os.Args) >= 3 && os.Args[2] == "start" {
+			defer listenForCLIShutdown()()
 			handleServerStart(os.Args[3:])
 		} else {
-			fmt.Printf("%s joss server start [--native] [--no-watch] [--port=8000]\n", i18n.Tr("cliUsageLabel"))
+			fmt.Printf("%s joss server start [--no-watch] [--port=8000]\n", i18n.Tr("cliUsageLabel"))
 		}
 	case "program":
 		if len(os.Args) >= 3 && os.Args[2] == "start" {
 			startProgram(os.Args[3:])
 		} else {
-			fmt.Printf("%s joss program start [--native]\n", i18n.Tr("cliUsageLabel"))
+			fmt.Printf("%s joss program start\n", i18n.Tr("cliUsageLabel"))
 		}
 	case "format":
 		handleFormatCommand(os.Args[2:])
@@ -166,7 +169,11 @@ func main() {
 		}
 		executeEval(source, asJSON)
 	case "run":
-		mode, args := takeExecutionMode(os.Args[2:])
+		args, err := sanitizeNativeExecutionArgs(os.Args[2:])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		noWatch := false
 		forceWatch := false
 		filtered := make([]string, 0, len(args))
@@ -183,7 +190,7 @@ func main() {
 		}
 		args = filtered
 		if len(args) < 1 {
-			fmt.Printf("%s joss run [archivo.joss | -e \"codigo\"] [--native] [--no-watch]\n", i18n.Tr("cliUsageLabel"))
+			fmt.Printf("%s joss run [archivo.joss | -e \"codigo\"] [--no-watch]\n", i18n.Tr("cliUsageLabel"))
 			return
 		}
 		if args[0] == "-e" {
@@ -197,20 +204,24 @@ func main() {
 		filename := args[0]
 		if !noWatch && (forceWatch || isInteractiveTerminal()) {
 			if projectUsesHTTPServer(filename) {
-				runServerSupervisor(filename, "", false, nil, false, mode)
+				runServerSupervisor(filename, "", false, nil, false, "127.0.0.1")
 				return
 			}
-			runScriptWithWatch(filename, mode)
+			runScriptWithWatch(filename)
 			return
 		}
-		executeScriptWithMode(filename, mode)
+		executeScript(filename)
 	case "watch":
-		mode, args := takeExecutionMode(os.Args[2:])
+		args, err := sanitizeNativeExecutionArgs(os.Args[2:])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		if len(args) < 1 {
-			fmt.Printf("%s joss watch <archivo.joss> [--native]\n", i18n.Tr("cliUsageLabel"))
+			fmt.Printf("%s joss watch <archivo.joss>\n", i18n.Tr("cliUsageLabel"))
 			return
 		}
-		runScriptWithWatch(args[0], mode)
+		runScriptWithWatch(args[0])
 	case "repl":
 		runRepl()
 
@@ -328,7 +339,7 @@ func main() {
 	case "toolchain":
 		os.Exit(handleToolchainCommand(os.Args[2:]))
 	case "version":
-		fmt.Printf("%s v%s (%s)\n", version.Name, version.Version, version.NameVersion)
+		fmt.Printf("%s v%s (native)\n", std.CompilerName(), std.CompilerVersion())
 	case "pub":
 		handlePubCli(os.Args[2:])
 	case "package":
@@ -442,10 +453,14 @@ func emitIRCommand(filename, outFile string) {
 }
 
 func handleBuildCommand(args []string) {
-	mode, args := takeExecutionMode(args)
+	args, err := sanitizeNativeExecutionArgs(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if len(args) == 0 {
 		if _, err := os.Stat("main.joss"); err == nil {
-			if _, err := buildProgramForMode("main.joss", "", "", false, false, false, false, "auto", mode); err != nil {
+			if _, err := buildNativeProgram("main.joss", "", "", false, false, false, false, "auto"); err != nil {
 				os.Exit(1)
 			}
 			return
@@ -458,8 +473,7 @@ func handleBuildCommand(args []string) {
 		fmt.Println("  --release            Compilación optimizada sin símbolos de depuración (por defecto)")
 		fmt.Println("  --debug              Compilación con información de depuración")
 		fmt.Println("  --gui                Habilita subsistema de interfaz gráfica de escritorio (GUI)")
-		fmt.Println("  --trace              Emite y conserva artefactos intermedios (.ir, .ll, .asm)")
-		fmt.Println("  --native             Exigir backend nativo puro; sin esta opción se elige automáticamente")
+		fmt.Println("  --trace              Muestra las etapas y conserva el IR (.ir) y el listado de instrucciones (.asm)")
 		fmt.Println("\nSubcomandos de distribución:")
 		fmt.Println("  package <ruta>       Empaquetar librería o plugin en formato .jp")
 		fmt.Println("  web                  Preparar bundle de archivos y assets para despliegue web")
@@ -488,8 +502,7 @@ func handleBuildCommand(args []string) {
 	// Subcomandos históricos en deprecación redirigidos de forma transparente
 	shift := 0
 	if first == "native-backend" || first == "native" {
-		fmt.Println("[aviso] Usa 'joss build --native' para seleccionar explícitamente AOT nativo.")
-		mode = executionModeNative
+		fmt.Println("[aviso] 'joss build native' está en deprecación; usa directamente 'joss build [archivo.joss]'")
 		shift = 1
 	} else if first == "program" {
 		fmt.Println("[aviso] 'joss build program' está en deprecación. Usa directamente 'joss build [archivo.joss]'")
@@ -528,8 +541,6 @@ func handleBuildCommand(args []string) {
 			trace = true
 		} else if arg == "--gui" {
 			enableGUI = true
-		} else if strings.HasPrefix(arg, "--backend=") {
-			backendName = strings.TrimPrefix(arg, "--backend=")
 		} else if !strings.HasPrefix(arg, "-") {
 			lowerArg := strings.ToLower(arg)
 			if _, parseErr := native.ParseTarget(lowerArg); parseErr == nil && !strings.HasSuffix(lowerArg, ".joss") {
@@ -549,13 +560,9 @@ func handleBuildCommand(args []string) {
 		}
 	}
 
-	if _, err := buildProgramForMode(filename, outExe, targetStr, release, debug, trace, enableGUI, backendName, mode); err != nil {
+	if _, err := buildNativeProgram(filename, outExe, targetStr, release, debug, trace, enableGUI, backendName); err != nil {
 		os.Exit(1)
 	}
-}
-
-func buildProgramForMode(filename, outExe, targetStr string, release, debug, trace, enableGUI bool, backendName string, mode executionMode) (string, error) {
-	return buildNativeProgram(filename, outExe, targetStr, release, debug, trace, enableGUI, backendName)
 }
 
 func appendProjectPluginUnits(units []semanticanalyzer.SourceUnit, entryFilename string) []semanticanalyzer.SourceUnit {
@@ -582,8 +589,12 @@ func appendProjectPluginUnits(units []semanticanalyzer.SourceUnit, entryFilename
 func projectUsesHTTPServer(filename string) bool {
 	units, _ := semanticanalyzer.LoadProject(filename, "app")
 	units = appendProjectPluginUnits(units, filename)
-	analysis := core.AnalyzeSourceUnits(units)
-	return preparedProgramUsesHTTPServer(analysis.Prepared)
+	for _, unit := range units {
+		if programHasCall(unit.Program, mayCallHTTPServer) {
+			return preparedProgramUsesHTTPServer(core.AnalyzeSourceUnits(units).Prepared)
+		}
+	}
+	return false
 }
 
 // lowerPreparedProject is the single CLI entry to the canonical native IR
@@ -604,7 +615,18 @@ func lowerPreparedProject(prepared *semanticanalyzer.PreparedProgram, filename s
 		RouteFiles:  routeFiles,
 	})
 	name := strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename))
-	return ir.LowerAndVerify(prepared, name, reachability)
+	return ir.LowerAndVerify(prepared, name, reachability, ir.PipelineOptions{
+		DisableComplexityOptimizations: complexityOptimizationsDisabled(),
+		DisableAutoDP:                  autoDPDisabled(),
+	})
+}
+
+func complexityOptimizationsDisabled() bool {
+	return os.Getenv("JOSS_DISABLE_COMPLEXITY_OPT") == "1"
+}
+
+func autoDPDisabled() bool {
+	return os.Getenv("JOSS_DISABLE_AUTODP") == "1"
 }
 
 func buildNativeProgram(filename, outExe, targetStr string, release, debug, trace, enableGUI bool, backendName string) (string, error) {
@@ -650,7 +672,12 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 		report.PrintReport()
 		return "", fmt.Errorf("falló análisis semántico")
 	}
+	report.PrintComplexityWarnings(os.Stderr)
 
+	if _, err := os.Stat("assets/css"); err == nil {
+		core.CompileStyles()
+		defer core.CleanupAssetCache()
+	}
 	if trace {
 		fmt.Println("  [trace] 2. Generando Joss Native IR (Lowering)...")
 	}
@@ -664,34 +691,16 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 	case "native":
 		bKind = native.BackendNative
 	case "llvm":
-		bKind = native.BackendLLVM
+		return "", fmt.Errorf("el backend externo 'llvm' fue retirado; usa 'native' o 'auto'")
 	case "standalone":
 		bKind = native.BackendStandalone
 	default:
 		bKind = native.BackendAuto
 	}
 
-	if bKind == native.BackendLLVM {
-		ensureNativeToolchainReady()
-	}
 	if err := native.ValidateAOTCapabilitiesForBackend(irProg, target, bKind); err != nil {
-		if bKind == native.BackendAuto && ensureNativeToolchainReady() {
-			if llvmErr := native.ValidateAOTCapabilitiesForBackend(irProg, target, native.BackendLLVM); llvmErr == nil {
-				bKind = native.BackendLLVM
-				err = nil
-			}
-		}
-		if err != nil {
-			fmt.Printf("Error de capacidades AOT: %v\n", err)
-			return "", fmt.Errorf("capacidades AOT no disponibles: %w", err)
-		}
-	}
-	if _, err := os.Stat("assets/css"); err == nil {
-		core.CompileStyles()
-		defer core.CleanupAssetCache()
-		if refreshedIR, refreshErr := lowerPreparedProject(report.Prepared, filename); refreshErr == nil {
-			irProg = refreshedIR
-		}
+		fmt.Printf("Error de capacidades AOT: %v\n", err)
+		return "", fmt.Errorf("capacidades AOT no disponibles: %w", err)
 	}
 	if trace {
 		fmt.Println("  [trace] 3. IR validado; seleccionando destino del backend nativo...")
@@ -699,19 +708,6 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 
 	if trace {
 		fmt.Printf("  [trace] 4. Generando código máquina y enlazando ejecutable (backend: %s)...\n", bKind)
-	}
-
-	// 5. Pre-fetch database seed data for GranDB native compilation if DB is configured
-	var seedTables map[string][]map[string]string
-	envDetect := core.DetectAndLoadEnv(nil)
-	if len(envDetect.EnvMap) > 0 {
-		dbDriver := strings.ToLower(strings.TrimSpace(envDetect.EnvMap["DB"]))
-		if dbDriver == "" {
-			dbDriver = strings.ToLower(strings.TrimSpace(envDetect.EnvMap["DB_CONNECTION"]))
-		}
-		if dbDriver != "" {
-			seedTables = extractGranDBSeedTables(dbDriver, envDetect.EnvMap, trace)
-		}
 	}
 
 	res, err := native.BuildProgram(irProg, native.BuildOptions{
@@ -722,7 +718,6 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 		Debug:      debug,
 		Release:    release,
 		GUI:        enableGUI,
-		SeedTables: seedTables,
 	})
 	if err != nil {
 		fmt.Printf("Error generando ejecutable nativo: %v\n", err)
@@ -743,9 +738,6 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 		if res.IRDumpPath != "" {
 			fmt.Printf("  [trace] Artefacto IR: %s\n", res.IRDumpPath)
 		}
-		if res.LLVMPath != "" {
-			fmt.Printf("  [trace] Artefacto LLVM: %s\n", res.LLVMPath)
-		}
 		if res.ASMPath != "" {
 			fmt.Printf("  [trace] Artefacto ASM: %s\n", res.ASMPath)
 		}
@@ -754,10 +746,6 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 }
 
 func executeScript(filename string) {
-	executeScriptWithMode(filename, executionModeNative)
-}
-
-func executeScriptWithMode(filename string, mode executionMode) {
 	// Analyze the same project surface that the runtime will preload. Semantic
 	// errors are blocking; warnings remain visible but do not prevent execution.
 	units, parseDiagnostics := semanticanalyzer.LoadProject(filename, "app")
@@ -768,7 +756,7 @@ func executeScriptWithMode(filename string, mode executionMode) {
 	units = appendProjectPluginUnits(units, filename)
 	report := core.AnalyzeSourceUnits(units)
 	if report.HasIssues() {
-		report.PrintReport()
+		report.PrintReportTo(os.Stderr)
 	}
 	if report.HasErrors() {
 		os.Exit(1)
@@ -782,6 +770,25 @@ func executeScriptWithMode(filename string, mode executionMode) {
 	if os.Getenv("JOSS_STYLES_PRECOMPILED") != "1" {
 		if _, err := os.Stat("assets/css"); err == nil {
 			core.CompileStyles()
+		}
+	}
+	enableGUI := strings.EqualFold(strings.TrimSpace(os.Getenv("JOSS_GUI")), "true")
+	var cachePath string
+	if nativeHotReloadEnabled() {
+		path, viewHashes, err := prepareNativeJITCache(filename, report.Prepared, enableGUI)
+		if err == nil {
+			cachePath = path
+			if nativeJITCacheHit(path) {
+				viewsRoot := filepath.Join("app", "views")
+				current, syncErr := viewtemplate.SyncProjectViewChunks(viewsRoot, filepath.Join(core.AssetCacheRoot, "views"))
+				if syncErr == nil && viewStructureMapsEqual(viewHashes, current) {
+					announceNativeJITCacheHit()
+					exitCode, execErr := executeLinkedNativeJIT(path)
+					finishLinkedNativeJIT(exitCode, execErr)
+					return
+				}
+				cachePath = ""
+			}
 		}
 	}
 	irProg, irErr := lowerPreparedProject(report.Prepared, filename)
@@ -806,15 +813,9 @@ func executeScriptWithMode(filename string, mode executionMode) {
 	}
 
 	if isNativeCapabilityGap(jitErr) {
-		handled, exitCode, llvmErr := executeViaNativeLLVMJIT(irProg, report.Prepared, filename, mode)
+		handled, exitCode, llvmErr := executeViaNativeLLVMJIT(irProg, report.Prepared, filename, cachePath, enableGUI)
 		if handled {
-			if llvmErr != nil {
-				fmt.Fprintf(os.Stderr, "Native JIT execution failed: %v\n", llvmErr)
-				os.Exit(1)
-			}
-			if exitCode != 0 {
-				os.Exit(exitCode)
-			}
+			finishLinkedNativeJIT(exitCode, llvmErr)
 			return
 		}
 		if llvmErr != nil {
@@ -824,6 +825,16 @@ func executeScriptWithMode(filename string, mode executionMode) {
 
 	fmt.Fprintf(os.Stderr, "[Execution] Native JIT compilation failed: %v\n", jitErr)
 	os.Exit(1)
+}
+
+func finishLinkedNativeJIT(exitCode int, err error) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Native JIT execution failed: %v\n", err)
+		os.Exit(1)
+	}
+	if exitCode != 0 {
+		os.Exit(exitCode)
+	}
 }
 
 func executeEval(source string, asJSON bool) {
@@ -907,7 +918,7 @@ func packageClassName(name string) string {
 }
 
 func runRepl() {
-	fmt.Printf("Joss %s Interactive Native REPL\n", version.Version)
+	fmt.Printf("Joss %s Interactive Native REPL\n", std.CompilerVersion())
 	fmt.Println("Escribe expresiones o sentencias Joss. Escribe 'exit' o presiona Ctrl+C para salir.")
 	fmt.Println()
 
@@ -1033,121 +1044,4 @@ func handleIndexNowCommand(args []string) {
 	fmt.Println("  El servidor web nativo de Joss responderá de forma interna y automática en:")
 	fmt.Printf("  GET /%s.txt\n", key)
 	fmt.Println("  (No requiere crear archivos físicos ni rutas manuales en routes.joss)")
-}
-
-func extractGranDBSeedTables(driver string, envMap map[string]string, trace bool) map[string][]map[string]string {
-	db, err := core.OpenConfiguredDatabase(driver, envMap)
-	if err != nil {
-		if trace {
-			fmt.Printf("  [trace] GranDB build-time seed: no se pudo abrir conexión DB (%s): %v\n", driver, err)
-		}
-		return nil
-	}
-	defer db.Close()
-
-	if err := db.Ping(); err != nil {
-		if trace {
-			fmt.Printf("  [trace] GranDB build-time seed: ping falló (%s): %v\n", driver, err)
-		}
-		return nil
-	}
-
-	prefix := envMap["PREFIX"]
-	if prefix == "" {
-		prefix = envMap["DB_PREFIX"]
-	}
-
-	// Discover tables present in the database
-	var query string
-	switch driver {
-	case "sqlite", "sqlite3":
-		query = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-	case "mysql":
-		query = "SHOW TABLES"
-	case "postgres", "postgresql":
-		query = "SELECT table_name FROM information_schema.tables WHERE table_schema='public'"
-	default:
-		return nil
-	}
-
-	rows, err := db.Query(query)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-
-	var tableNames []string
-	for rows.Next() {
-		var tbl string
-		if err := rows.Scan(&tbl); err == nil && tbl != "" {
-			tableNames = append(tableNames, tbl)
-		}
-	}
-
-	if len(tableNames) == 0 {
-		return nil
-	}
-
-	seedMap := make(map[string][]map[string]string)
-	for _, rawTbl := range tableNames {
-		cleanTbl := rawTbl
-		if prefix != "" && strings.HasPrefix(rawTbl, prefix) {
-			cleanTbl = strings.TrimPrefix(rawTbl, prefix)
-		}
-
-		// Read rows from table (limit 500 rows per table to keep binary compact and fast)
-		q := fmt.Sprintf("SELECT * FROM %s LIMIT 500", rawTbl)
-		tRows, err := db.Query(q)
-		if err != nil {
-			continue
-		}
-
-		cols, err := tRows.Columns()
-		if err != nil {
-			tRows.Close()
-			continue
-		}
-
-		var tableData []map[string]string
-		for tRows.Next() {
-			vals := make([]interface{}, len(cols))
-			valPtrs := make([]interface{}, len(cols))
-			for i := range vals {
-				valPtrs[i] = &vals[i]
-			}
-			if err := tRows.Scan(valPtrs...); err != nil {
-				continue
-			}
-			rowMap := make(map[string]string)
-			for i, col := range cols {
-				val := vals[i]
-				if val == nil {
-					rowMap[col] = ""
-				} else {
-					switch v := val.(type) {
-					case []byte:
-						rowMap[col] = string(v)
-					default:
-						rowMap[col] = fmt.Sprintf("%v", v)
-					}
-				}
-			}
-			tableData = append(tableData, rowMap)
-		}
-		tRows.Close()
-
-		if len(tableData) > 0 {
-			seedMap[cleanTbl] = tableData
-			// Also index with full raw table name if prefixed
-			if cleanTbl != rawTbl {
-				seedMap[rawTbl] = tableData
-			}
-		}
-	}
-
-	if trace && len(seedMap) > 0 {
-		fmt.Printf("  [trace] GranDB seed data precargado para compilación nativa (%d tablas)\n", len(seedMap))
-	}
-
-	return seedMap
 }

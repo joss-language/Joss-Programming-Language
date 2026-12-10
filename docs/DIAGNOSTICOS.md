@@ -44,7 +44,6 @@ A diferencia de los mensajes de error genéricos de herramientas antiguas, cada 
 | `JOSS-DECL-006` | Declaraciones / Migración | Intento de instanciar una clase `abstract` con `new` (`error`), o uso de la palabra histórica `let` (`warning` en modo migración). | `new AnimalAbstracto()`<br>`let $valor = 1` | Instancia una subclase concreta; para variables usa `var`, tipo explícito o `mixed`. |
 | `JOSS-DECL-007` | Migración | Una asignación creó una variable implícitamente sin declaración previa. | `$valor = 1` | Declara antes con `var`, tipo explícito, `mixed` o `const`. |
 | `JOSS-DECL-008` | Migración | Se usó la forma histórica `Init constructor(...)`. | `Init constructor() {}` | Migra a `public func constructor()` o `Init()`. |
-| `JOSS-DECL-010` | Migración | Se usó `nil`, alias histórico de `null`. | `var $valor = nil` | Usa `null`; `joss fix` aplica el cambio sin tocar strings ni comentarios. |
 | `JOSS-SEM-001` | Semántica | Método de interfaz implementado con visibilidad no pública. | `private func calcularArea(): int` | Todos los métodos que implementan una interfaz deben ser `public`. |
 | `JOSS-CONST-001` | Constantes | Intento de modificar un campo inmutable de un `record` o propiedad `const`. | `$coordenada->x = 5` | Los campos de un `record` y propiedades `const` son de solo lectura tras la inicialización. |
 
@@ -68,6 +67,8 @@ A diferencia de los mensajes de error genéricos de herramientas antiguas, cada 
 | `JOSS-TYPE-012` | Warning | Una colección mutable sin parámetros se usa como colección tipada. El alias original podría insertar valores incompatibles. | `array $origen = [1]`<br>`array<int> $numeros = $origen` | Mantener el tipo desde la declaración o validar y copiar en el límite: `array<int> $origen = [1]`. |
 | `JOSS-TYPE-014` | Migración | Una callable con nombre omitió su contrato de retorno. | `public func guardar() {}` | Declara `: Tipo` o `: void` cuando no retorna un valor. |
 | `JOSS-ARITH-003` | Aritmética | Una operación exige una conversión numérica implícita que puede perder precisión. | `9007199254740993 / 1`<br>`1 + 0.5`<br>`0.1 + 1.00m` | Usar operandos del mismo tipo y convertir explícitamente; para dinero, conservar toda la operación en `decimal`. |
+| `JOSS-DECIMAL-001` | Aritmética | Entrada inválida para `decimal`. | `decimal("1e")` | Proporciona un número decimal válido o un `float` finito. |
+| `JOSS-DECIMAL-002` | Aritmética | El exponente o la escala exceden su rango representable. | `decimal("1e2147483648")` | Reduce el exponente o la escala. |
 | `JOSS-CALL-001` | Llamadas | Cantidad incorrecta de argumentos respecto a los parámetros de la firma conocida. | `public func f(int $a, int $b) {}`<br>`f(1)` | Proporcionar todos los argumentos obligatorios requeridos por la función. |
 | `JOSS-MEMBER-001` | Miembros | Se intenta invocar un método que no existe en la clase receptora resuelta. | `$usuario->metodoInexistente()` | Comprobar el nombre del método en la definición de la clase o en el catálogo nativo. |
 | `JOSS-MEM-001` | Memoria | Se usa una variable `own<T>` después de transferirla con `move`. | `var $b = move $a; print($a)` | Usar el propietario original solamente antes de `move`. |
@@ -75,6 +76,7 @@ A diferencia de los mensajes de error genéricos de herramientas antiguas, cada 
 | `JOSS-MEM-003` | Memoria | Un puntero prestado intenta sobrevivir a la `region` que posee su almacenamiento. También se detectan retornos indirectos y asignaciones a bindings exteriores. | `region $r { explicit *int $p = &$x; return $p; }` | Mantener el puntero dentro de la región o devolver una copia con ownership propio. |
 | `JOSS-MEM-004` | Memoria | Una operación de puntero crudo se usa fuera de `unsafe`. | `int $x = 1; explicit *int $p = &$x` | Encapsular creación, conversión y desreferencia del puntero en `unsafe { ... }`. |
 | `JOSS-MEM-005` | Memoria | Un tipo de ancho fijo se declara sin el modificador `explicit`. | `u8 $byte = 65` | Escribir `explicit u8 $byte = 65`. |
+| `JOSS-MEM-006` | Memoria | El código de aplicación intenta usar o guardar como callable una operación interna de memoria cruda. | `var $allocate = JossOS::allocRaw` | Usar `ref` o `JossArena::withScope` con handles comprobados. |
 | `JOSS-ACCESS-001` | Visibilidad | Se intenta usar una clase o función declarada como `private` desde otro archivo. | Llamar a una función privada de otro archivo. | Declarar la función o clase como `public` si debe ser compartida en el proyecto. |
 | `JOSS-ACCESS-002` | Visibilidad | Intento de acceder a una propiedad o método `private` o `protected` fuera de su ámbito autorizado. | `$cuenta->saldo` (siendo privado) | Acceder a través de métodos públicos autorizados (getters/setters). |
 
@@ -101,6 +103,8 @@ A diferencia de los mensajes de error genéricos de herramientas antiguas, cada 
 | `JOSS-FLOW-002` | Warning / Error | Match no exhaustivo en enum (sin cubrir todos los casos ni `default`), o `break`/`continue` fuera de un ciclo. | Agregar los casos de enum faltantes o incluir `default => ...`; usar `break`/`continue` solo dentro de bucles. |
 | `JOSS-FLOW-003` | Warning | Acceso a miembro sobre un valor cuyo tipo todavía incluye `null`. | Comprobar el valor contra `null` o usar el operador seguro `?->`. |
 | `JOSS-FLOW-005` | Error | El bloque `: { ... }` de una cláusula `guard` no termina el flujo del callable con `return` o `throw`. | Asegurarse de que el bloque `guard` finalice siempre con `return` o `throw`. |
+| `JOSS-COMPLEXITY-001` | Warning | Ternario de valor anidado o `guard` dentro del bloque de fallo de otro `guard`. | Dar nombre a la decisión intermedia o separar el manejo del fallo conservando el orden de evaluación. |
+| `JOSS-COMPLEXITY-002` | Warning | Una llamada a `in_array` puede recorrer un array por cada iteración de un bucle, con hasta `O(n × m)` comparaciones. | Si la colección es estable, valorar un mapa de consulta con claves y reglas de igualdad equivalentes. |
 | `JOSS-LINT-001` | Warning | Variable local declarada pero nunca leída en el cuerpo. | Utilizar la variable o retirarla para mantener el código limpio. |
 | `JOSS-SYNTAX-001` | Error | Error sintáctico capturado durante la fase de análisis del linter. | Corregir la puntuación o estructura señalada por el parser. |
 | `JOSS-LINT-002` | Error | Parámetro sin tipo explícito reportado por el linter. | Añadir la anotación de tipo correspondiente (`int`, `string`, `mixed`). |
@@ -111,6 +115,12 @@ A diferencia de los mensajes de error genéricos de herramientas antiguas, cada 
 | `JOSS-VIEW-UNDEF` | Warning | Variable de vista accedida sin protección ante valores indefinidos o nulos. | Proteger con el operador de coalescencia nula: `{{ $variable ?? 'default' }}`. |
 
 ---
+
+### Avisos de complejidad
+
+`joss check`, `joss run`, `joss server start`, `joss program` y `joss build` muestran estos avisos por defecto. Por ejemplo, `$active ? ($admin ? 2 : 1) : 0` activa `JOSS-COMPLEXITY-001`, mientras que `$active ? 1 : 0` es una sola decisión. `in_array($id, $ids)` dentro de un bucle puede activar `JOSS-COMPLEXITY-002`. Una sola llamada antes del bucle queda fuera de esa regla.
+
+Los avisos permiten continuar. Define `JOSS_SUPPRESS_COMPLEXITY` en el entorno del CLI con los códigos que quieras silenciar, separados por comas. JIT y AOT simplifican ramas constantes, reutilizan comparaciones escalares sobre los mismos valores y pueden organizar `match` de enteros literales en un árbol de búsqueda. Un `match` con claves que requieren evaluación conserva la secuencia original. Para comparar resultados o rendimiento puedes ejecutar con `JOSS_DISABLE_COMPLEXITY_OPT=1`, que desactiva estas tres transformaciones.
 
 ## 5. Errores aritméticos e indexación en tiempo de ejecución
 
@@ -149,6 +159,8 @@ válido es enviar mientras está abierto y cerrarlo una sola vez. `JOSS-CHANNEL-
 se produce con `make_chan(-1)`; `make_chan(0)` es una capacidad válida para un
 canal sin búfer. Estos estados pueden depender de otra tarea concurrente, así
 que el analyzer no puede sustituir la defensa runtime.
+
+`JOSS-SELECT-001` indica un caso de `select` inválido o un segundo `default`. Por ejemplo, `case strlen("x"):` es inválido. Un caso válido usa `case $msg = recv($ch):` con un canal abierto o cerrado.
 
 A continuación se presentan ejemplos ejecutables que validan formalmente la emisión de los diagnósticos y su contraparte correcta:
 
@@ -325,7 +337,13 @@ print(nombre(null))
 
 ## Compilación nativa (`JOSS-NATIVE-001`)
 
-Este diagnóstico indica que el lenguaje y el runtime anterior soportan una característica, pero el backend nativo aún no puede materializarla. El runtime anterior es el predeterminado; `joss run --native` fuerza JIT y muestra este error cuando falta soporte, sin cambiar de motor automáticamente.
+Si no puede materializar una capacidad, el backend emite `JOSS-NATIVE-001`. Cuando la capacidad requiere el cargador del sistema y el destino admite el enlace, `joss run` puede ejecutar un binario nativo enlazado.
+
+## `extern`
+
+El analizador valida la firma declarada en Joss y exige `unsafe` para la llamada. El cargador de la plataforma resuelve la biblioteca y el símbolo cuando se ejecuta el programa. Si falla, comprueba el nombre del archivo y del símbolo exportado, la ruta de búsqueda del cargador, la arquitectura y las dependencias transitivas. Una declaración que no coincide con la ABI de la biblioteca puede producir resultados incorrectos o terminar el proceso.
+
+Consulta [la prueba completa de `extern`](CLI.md#extern).
 
 ## Siguiente paso
 

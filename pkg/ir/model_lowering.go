@@ -217,6 +217,7 @@ func (l *Lowerer) emitModelMetadataRegistrations() {
 						NewConstString(mName),
 						NewConstFnPtr(fnName, fnType),
 						NewConstInt(int64(len(ms.Parameters)), TypeI64),
+						NewConstBool(irFn.ReturnType.Kind == TypeKindBool),
 					},
 				})
 			}

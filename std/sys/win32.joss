@@ -1,0 +1,84 @@
+// Direct Windows OS & Crypto bindings via declarative extern FFI (no C11/Rust required).
+extern "win64" library "KERNEL32.dll" {
+public func GetCurrentProcessId(): int
+public func GetTickCount64(): int
+public func Sleep(int $ms): void
+public func GetProcessHeap(): int
+public func HeapAlloc(int $heap, int $flags, int $bytes): int
+public func HeapFree(int $heap, int $flags, int $ptr): int
+public func CloseHandle(int $handle): int
+}
+
+extern "win64" library "ws2_32.dll" {
+public func WSAStartup(int $version, int $wsaDataPtr): int
+public func WSACleanup(): int
+public func socket(int $af, int $type, int $proto): int
+public func setsockopt(int $s, int $level, int $optname, int $optvalPtr, int $optlen): int
+public func bind(int $s, int $addrPtr, int $namelen): int
+public func listen(int $s, int $backlog): int
+public func accept(int $s, int $addrPtr, int $addrlenPtr): int
+public func recv(int $s, int $bufPtr, int $len, int $flags): int
+public func send(int $s, int $bufPtr, int $len, int $flags): int
+public func closesocket(int $s): int
+}
+
+extern "win64" library "bcrypt.dll" {
+public func BCryptGenRandom(int $alg, int $bufPtr, int $len, int $flags): int
+}
+
+public class JossWin32 {
+    public static func pid(): int {
+        int $res = 0
+        unsafe {
+            $res = GetCurrentProcessId()
+        }
+        return $res
+    }
+
+    public static func ticksMs(): int {
+        int $res = 0
+        unsafe {
+            $res = GetTickCount64()
+        }
+        return $res
+    }
+
+    public static func sleepMs(int $ms): void {
+        unsafe {
+            Sleep($ms)
+        }
+    }
+
+    public static func allocZeroed(int $bytes): int {
+        int $res = 0
+        unsafe {
+            int $heap = GetProcessHeap()
+            $res = HeapAlloc($heap, 8, ($bytes > 0) ? $bytes : 1)
+        }
+        return $res
+    }
+
+    public static func free(int $ptr): bool {
+        ($ptr == 0) ? {
+            return true
+        }
+        bool $res = false
+        unsafe {
+            int $heap = GetProcessHeap()
+            $res = HeapFree($heap, 0, $ptr) != 0
+        }
+        return $res
+    }
+
+    public static func randomBytes(int $bufPtr, int $len) : int {
+        ($bufPtr == 0 || $len <= 0) ? {
+            return - 1
+        }
+        int $res = - 1
+        unsafe {
+            // BCRYPT_USE_SYSTEM_PREFERRED_RNG = 0x00000002
+            $res = BCryptGenRandom(0, $bufPtr, $len, 2)
+        }
+        return $res
+    }
+}

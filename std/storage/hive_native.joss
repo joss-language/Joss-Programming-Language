@@ -1,0 +1,7 @@
+// Pure-Joss Hive box reader stub for native compilation parity.
+public func __joss_builtin_hive_read_box(string $path): array {
+    guard (file_exists($path)) : {
+        return []
+    }
+    return []
+}

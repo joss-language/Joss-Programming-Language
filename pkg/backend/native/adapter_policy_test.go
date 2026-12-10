@@ -188,6 +188,11 @@ func TestJITJSONDecodeBridgeIsAvailableWhenTheHostSupportsCallbacks(t *testing.T
 	}
 
 	program := ir.NewProgram("jit_json_decode")
+	jossJSONDecode := ir.NewFunction("__joss_host_JSON_decode", ir.TypeI64)
+	jossJSONDecode.Params = append(jossJSONDecode.Params, &ir.ParamValue{Index: 0, Name: "source", ValueType: ir.TypeString})
+	jossJSONDecode.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstInt(0, ir.TypeI64)})
+	program.AddFunction(jossJSONDecode)
+
 	main := ir.NewFunction("main", ir.TypeI64)
 	decoded := main.NewTemp(ir.TypeI64, "decoded")
 	main.EntryBlock.AddInstruction(&ir.CallBuiltinInst{
@@ -201,7 +206,7 @@ func TestJITJSONDecodeBridgeIsAvailableWhenTheHostSupportsCallbacks(t *testing.T
 	emitter := SelectCodeEmitter(HostTarget(), false)
 	executable, err := emitter.CompileInMemory(program)
 	if err != nil {
-		t.Fatalf("JIT should compile json_decode when its host callback is available: %v", err)
+		t.Fatalf("JIT should compile json_decode with pure-Joss __joss_host_JSON_decode: %v", err)
 	}
 	defer executable.Free()
 	if exitCode, err := executable.Execute(); err != nil || exitCode != 0 {
@@ -282,8 +287,8 @@ func TestNativeSocketHostServicesMatchEmittedTargetABIs(t *testing.T) {
 		{target: Target{OS: "linux", Arch: "amd64"}, want: true},
 		{target: Target{OS: "linux", Arch: "arm64"}, want: true},
 		{target: Target{OS: "darwin", Arch: "arm64"}, want: true},
-		{target: Target{OS: "darwin", Arch: "amd64"}, want: false},
-		{target: Target{OS: "windows", Arch: "arm64"}, want: false},
+		{target: Target{OS: "darwin", Arch: "amd64"}, want: true},
+		{target: Target{OS: "windows", Arch: "arm64"}, want: true},
 	}
 	for _, tc := range cases {
 		for _, method := range []string{"listen", "accept", "receive", "send", "close"} {
@@ -294,6 +299,14 @@ func TestNativeSocketHostServicesMatchEmittedTargetABIs(t *testing.T) {
 	}
 	if isSupportedHostService(Target{OS: "linux", Arch: "amd64"}, "Socket", "bind") {
 		t.Fatal("unemitted Socket::bind must not be reported as supported")
+	}
+	for _, target := range []Target{
+		{OS: "windows", Arch: "amd64"}, {OS: "linux", Arch: "amd64"}, {OS: "darwin", Arch: "amd64"},
+		{OS: "windows", Arch: "arm64"}, {OS: "linux", Arch: "arm64"}, {OS: "darwin", Arch: "arm64"}, {OS: "android", Arch: "arm64"},
+	} {
+		if !isSupportedHostService(target, "Socket", "tcp") {
+			t.Errorf("%s outbound Socket::tcp must be available through getaddrinfo/connect", target)
+		}
 	}
 }
 
@@ -373,6 +386,21 @@ func TestWindowsARM64JITRejectsUnimplementedOSRuntimeCalls(t *testing.T) {
 	indirect.AddFunction(indirectMain)
 	if err := validateWindowsARM64JITCapabilities(indirect); err == nil || !strings.Contains(err.Error(), "indirect call") {
 		t.Fatalf("Windows ARM64 JIT must reject indirect calls without a verified runtime ABI: %v", err)
+	}
+}
+
+func TestWindowsARM64AOTRejectsPOSIXOnlyBuiltins(t *testing.T) {
+	for _, builtin := range []string{"__joss_syscall"} {
+		program := ir.NewProgram("windows_arm64_" + builtin)
+		main := ir.NewFunction("main", ir.TypeI64)
+		main.EntryBlock.AddInstruction(&ir.CallBuiltinInst{BuiltinID: builtin})
+		main.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstInt(0, ir.TypeI64)})
+		program.AddFunction(main)
+
+		err := ValidateAOTCapabilities(program, Target{OS: "windows", Arch: "arm64"})
+		if err == nil || !strings.Contains(err.Error(), "JOSS-NATIVE-001") || !strings.Contains(err.Error(), builtin) {
+			t.Fatalf("Windows ARM64 %s must fail before emission, got %v", builtin, err)
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,12 +18,15 @@ import (
 
 	semanticanalyzer "github.com/jossecurity/joss/pkg/analyzer"
 	"github.com/jossecurity/joss/pkg/backend/native"
-	"github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
 	"github.com/jossecurity/joss/pkg/viewtemplate"
 )
 
-func computeNativeJITCacheKey(filename string, prepared *semanticanalyzer.PreparedProgram, enableGUI bool) string {
+func nativeHotReloadEnabled() bool {
+	return strings.TrimSpace(os.Getenv("JOSS_HOT_RELOAD_URL")) != ""
+}
+
+func computeNativeJITCacheKey(filename string, prepared *semanticanalyzer.PreparedProgram, enableGUI bool, viewHashes map[string]string) string {
 	h := sha256.New()
 
 	// Invalidate cache automatically whenever the joss CLI binary itself changes.
@@ -37,12 +41,25 @@ func computeNativeJITCacheKey(filename string, prepared *semanticanalyzer.Prepar
 		absFile = filename
 	}
 	h.Write([]byte("entry:" + absFile + ":gui=" + strconv.FormatBool(enableGUI) + "\n"))
+	if workingDir, err := os.Getwd(); err == nil {
+		h.Write([]byte("project:" + workingDir + "\n"))
+	}
+	if complexityOptimizationsDisabled() {
+		h.Write([]byte("complexity_opt=off\n"))
+	}
+	if autoDPDisabled() {
+		h.Write([]byte("autodp=off\n"))
+	}
 
 	if prepared != nil {
 		units := append([]semanticanalyzer.SourceUnit(nil), prepared.Units...)
 		sort.Slice(units, func(i, j int) bool { return units[i].Path < units[j].Path })
 		for _, u := range units {
 			h.Write([]byte("unit:" + u.Path + "\n"))
+			if u.SourceHash != ([32]byte{}) {
+				h.Write(u.SourceHash[:])
+				continue
+			}
 			if strings.HasPrefix(u.Path, "<") {
 				continue
 			}
@@ -55,19 +72,17 @@ func computeNativeJITCacheKey(filename string, prepared *semanticanalyzer.Prepar
 
 	// Include views (structure hash in dev hot-reload mode so static HTML edits
 	// reuse the JIT binary without recompiling), plugins, and manifest metadata.
-	isHotReloadDev := strings.TrimSpace(os.Getenv("JOSS_HOT_RELOAD_URL")) != ""
+	isHotReloadDev := nativeHotReloadEnabled()
 	h.Write([]byte("hotreload_dev=" + strconv.FormatBool(isHotReloadDev) + "\n"))
 
 	if isHotReloadDev {
-		if structHashes, err := viewtemplate.ComputeProjectViewStructureHashes("app/views"); err == nil {
-			keys := make([]string, 0, len(structHashes))
-			for k := range structHashes {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
-				h.Write([]byte("view_struct:" + k + ":" + structHashes[k] + "\n"))
-			}
+		keys := make([]string, 0, len(viewHashes))
+		for k := range viewHashes {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			h.Write([]byte("view_struct:" + k + ":" + viewHashes[k] + "\n"))
 		}
 	} else {
 		_ = filepath.Walk(filepath.Join("app", "views"), func(path string, info os.FileInfo, walkErr error) error {
@@ -90,6 +105,12 @@ func computeNativeJITCacheKey(filename string, prepared *semanticanalyzer.Prepar
 			h.Write([]byte("file:" + extra + ":" + strconv.FormatInt(info.Size(), 10) + ":" + strconv.FormatInt(info.ModTime().UnixNano(), 10) + "\n"))
 		}
 	}
+	for _, config := range []string{"env.joss", ".env"} {
+		if data, err := os.ReadFile(config); err == nil {
+			value := sha256.Sum256(data)
+			fmt.Fprintf(h, "config:%s:%x\n", config, value)
+		}
+	}
 
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -106,58 +127,58 @@ func nativeJITCachePath(cacheKey string) (string, error) {
 	return filepath.Join(cacheDir, name), nil
 }
 
-// executeViaNativeLLVMJIT provides Tier-2 native JIT execution for programs
-// whose IR requires the C11 runtime (HTTP server, GranDB, TLS/crypto, views,
-// plugins) beyond the Tier-1 in-memory machine-code emitter.
-func executeViaNativeLLVMJIT(irProg *ir.Program, prepared *semanticanalyzer.PreparedProgram, filename string, mode executionMode) (bool, int, error) {
+// prepareNativeJITCache resolves the same native artifact used by the linked
+// fallback. The hot-reload caller can reuse it after analysis without lowering
+// the program again, since static view chunks can be regenerated independently.
+func prepareNativeJITCache(filename string, prepared *semanticanalyzer.PreparedProgram, enableGUI bool) (string, map[string]string, error) {
+	var viewHashes map[string]string
+	if nativeHotReloadEnabled() {
+		var err error
+		viewHashes, err = viewtemplate.ComputeProjectViewStructureHashes(filepath.Join("app", "views"))
+		if err != nil {
+			return "", nil, err
+		}
+	}
+	cachePath, err := nativeJITCachePath(computeNativeJITCacheKey(filename, prepared, enableGUI, viewHashes))
+	return cachePath, viewHashes, err
+}
+
+func nativeJITCacheHit(cachePath string) bool {
+	info, err := os.Stat(cachePath)
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
+}
+
+// executeViaNativeLLVMJIT builds a linked native executable when a program
+// cannot execute in memory, then runs it with the same streams and exit status.
+func executeViaNativeLLVMJIT(irProg *ir.Program, prepared *semanticanalyzer.PreparedProgram, filename, cachePath string, enableGUI bool) (bool, int, error) {
 	target := native.HostTarget()
-	if !ensureNativeToolchainReady() {
-		return false, 0, fmt.Errorf("JOSS-NATIVE-001: native LLVM toolchain unavailable")
-	}
-	if err := native.ValidateAOTCapabilitiesForBackend(irProg, target, native.BackendLLVM); err != nil {
+	if err := native.ValidateAOTCapabilitiesForBackend(irProg, target, native.BackendNative); err != nil {
 		return false, 0, err
 	}
 
-	enableGUI := strings.EqualFold(strings.TrimSpace(os.Getenv("JOSS_GUI")), "true")
-	cacheKey := computeNativeJITCacheKey(filename, prepared, enableGUI)
-	cachePath, err := nativeJITCachePath(cacheKey)
-	if err != nil {
-		return false, 0, err
+	if cachePath == "" {
+		var err error
+		cachePath, _, err = prepareNativeJITCache(filename, prepared, enableGUI)
+		if err != nil {
+			return false, 0, err
+		}
 	}
 
-	cacheHit := false
-	if info, statErr := os.Stat(cachePath); statErr == nil && !info.IsDir() && info.Size() > 0 {
-		cacheHit = true
-	}
-
-	if !cacheHit {
+	if !nativeJITCacheHit(cachePath) {
 		buildStart := time.Now()
 		if os.Getenv("JOSS_SERVER_MODE") == "1" {
-			fmt.Println("⚡ [JIT] Compilando binario nativo de desarrollo (-O0 + caché C11)...")
+			fmt.Println("⚡ [JIT] Compilando binario nativo de desarrollo (Joss Native + caché)...")
 		}
-		var seedTables map[string][]map[string]string
-		envDetect := core.DetectAndLoadEnv(nil)
-		if len(envDetect.EnvMap) > 0 {
-			dbDriver := strings.ToLower(strings.TrimSpace(envDetect.EnvMap["DB"]))
-			if dbDriver == "" {
-				dbDriver = strings.ToLower(strings.TrimSpace(envDetect.EnvMap["DB_CONNECTION"]))
-			}
-			if dbDriver != "" {
-				seedTables = extractGranDBSeedTables(dbDriver, envDetect.EnvMap, false)
-			}
-		}
-
 		tmpPath := fmt.Sprintf("%s.tmp-%d", cachePath, os.Getpid())
 		if runtime.GOOS == "windows" {
 			tmpPath = strings.TrimSuffix(cachePath, ".exe") + fmt.Sprintf(".tmp-%d.exe", os.Getpid())
 		}
 		if _, buildErr := native.BuildProgram(irProg, native.BuildOptions{
 			Target:     target,
-			Backend:    native.BackendLLVM,
+			Backend:    native.BackendNative,
 			OutputPath: tmpPath,
 			FastJIT:    true,
 			GUI:        enableGUI,
-			SeedTables: seedTables,
 		}); buildErr != nil {
 			_ = os.Remove(tmpPath)
 			return false, 0, buildErr
@@ -174,10 +195,20 @@ func executeViaNativeLLVMJIT(irProg *ir.Program, prepared *semanticanalyzer.Prep
 		if os.Getenv("JOSS_SERVER_MODE") == "1" {
 			fmt.Printf("⚡ [JIT] Binario listo en %dms.\n", time.Since(buildStart).Milliseconds())
 		}
-	} else if os.Getenv("JOSS_SERVER_MODE") == "1" {
-		fmt.Println("⚡ [JIT] Binario cargado al instante desde caché.")
+	} else {
+		announceNativeJITCacheHit()
 	}
+	exitCode, err := executeLinkedNativeJIT(cachePath)
+	return true, exitCode, err
+}
 
+func announceNativeJITCacheHit() {
+	if os.Getenv("JOSS_SERVER_MODE") == "1" {
+		fmt.Println("⚡ [JIT] Binario cargado desde caché.")
+	}
+}
+
+func executeLinkedNativeJIT(cachePath string) (int, error) {
 	cmd := exec.Command(cachePath)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -185,7 +216,12 @@ func executeViaNativeLLVMJIT(irProg *ir.Program, prepared *semanticanalyzer.Prep
 	cmd.Env = os.Environ()
 
 	if startErr := cmd.Start(); startErr != nil {
-		return true, 1, startErr
+		return 1, startErr
+	}
+	if os.Getenv("JOSS_SERVER_MODE") == "1" {
+		// This process now supervises only the native child. Return the heap
+		// pages used during parsing, lowering and emission to the OS once.
+		debug.FreeOSMemory()
 	}
 
 	done := make(chan error, 1)
@@ -198,15 +234,15 @@ func executeViaNativeLLVMJIT(irProg *ir.Program, prepared *semanticanalyzer.Prep
 	select {
 	case waitErr := <-done:
 		if waitErr == nil {
-			return true, 0, nil
+			return 0, nil
 		}
 		if exitErr, ok := waitErr.(*exec.ExitError); ok {
-			return true, exitErr.ExitCode(), nil
+			return exitErr.ExitCode(), nil
 		}
-		return true, 1, waitErr
+		return 1, waitErr
 	case <-sigChan:
 		killChildProcess(cmd)
 		<-done
-		return true, 0, nil
+		return 0, nil
 	}
 }

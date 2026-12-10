@@ -1,0 +1,538 @@
+// Lowering dedicado de PreparedProgram -> IRProgram del compilador autoalojado.
+// Separa la generación de IR del parser e implementa CFG para funciones, while y foreach.
+public class IRLowerer {
+    public string $error = ""
+
+    public func lower(PreparedProgram $prepared, CompilerParser $parser, array<CompilerToken> $tokens): IRProgram {
+        $this->error = ""
+        IRProgram $program = new IRProgram($prepared->moduleName)
+        int $whileIdx = $this->findKeywordIndex($tokens, "while")
+        ($whileIdx >= 0) ? {
+            return $this->lowerWhileCFG($tokens, $whileIdx, $program)
+        }
+        int $foreachIdx = $this->findKeywordIndex($tokens, "foreach")
+        ($foreachIdx >= 0) ? {
+            return $this->lowerForeachCFG($tokens, $foreachIdx, $program)
+        }
+
+        IRFunction $main = new IRFunction("main", "int")
+        IRBlock $entry = $main->blocks [0]
+        ($parser->lastValueType == "bool") ? {
+            $main->returnType = "bool"
+        }
+
+        foreach ($parser->parsedFunctions as $pf) {
+            IRFunction $irFn = $this->lowerParsedFunction($pf)
+            ($this->error != "") ? {
+                return $program
+            }
+            $program->addFunction($irFn)
+        }
+
+        $this->emitOperationsToBlock($entry, $parser->operations)
+        (count($parser->operations) > 0) ? {
+            CompilerExpressionOp $lastOperation = $parser->operations [count($parser->operations) - 1]
+            $entry->terminate("return", [$lastOperation->result])
+        } : {
+            $entry->terminate("return", [$parser->lastEvaluatedValue])
+        }
+        $main->nextTemp = count($parser->operations)
+        $program->addFunction($main)
+        $program->requireRuntime("core")
+        return $program
+    }
+
+    private func lowerParsedFunction(CompilerParsedFunc $pf) : IRFunction {
+        IRFunction $irFn = new IRFunction($pf->name, $pf->returnType)
+        CompilerParser $subParser = new CompilerParser($pf->bodyTokens)
+        $subParser->useSlotLoads = true
+        int $pIdx = 0
+        while ($pIdx < count($pf->paramNames)) {
+            $irFn->addParameter("$" . $pf->paramNames [$pIdx], $pf->paramTypes [$pIdx])
+            $subParser->seedSlotLocal($pf->paramNames [$pIdx], $pf->paramTypes [$pIdx])
+            $pIdx = $pIdx + 1
+        }
+        int $retVal = $subParser->parseReturnValue()
+        ($subParser->error != "") ? {
+            $this->error = $subParser->error
+            return $irFn
+        }
+        IRBlock $entry = $irFn->blocks [0]
+        $this->emitOperationsToBlock($entry, $subParser->operations)
+        bool $hasReturnValue = false
+        foreach ($pf->bodyTokens as $bt) {
+            ($bt->lexeme == "return") ? {
+                $hasReturnValue = true
+            }
+        }
+        ($hasReturnValue && count($subParser->operations) > 0) ? {
+            $entry->terminate("return", [$subParser->lastOperandText()])
+        } : {
+            $entry->terminate("return", [$retVal])
+        }
+        $irFn->nextTemp = $subParser->nextOperationIndex()
+        return $irFn
+    }
+
+    private func lowerWhileCFG(array<CompilerToken> $tokens, int $whileIdx, IRProgram $program) : IRProgram {
+        IRFunction $main = new IRFunction("main", "int")
+        IRBlock $entry = $main->blocks [0]
+        IRBlock $condBlock = $main->newBlock("while_cond")
+        IRBlock $bodyBlock = $main->newBlock("while_body")
+        IRBlock $exitBlock = $main->newBlock("while_exit")
+
+        CompilerParser $exprParser = new CompilerParser($tokens)
+        $exprParser->useSlotLoads = true
+        int $opCounter = 0
+
+        int $idx = 0
+        while ($idx < $whileIdx) {
+            CompilerToken $t0 = $tokens [$idx]
+            ($t0->lexeme == "if" || $t0->lexeme == "else" || $t0->lexeme == "elif" || $t0->lexeme == "switch") ? {
+                $this->error = "if/else no es sintaxis de Joss"
+                return $program
+            }
+            ($t0->lexeme == "do" || $t0->lexeme == "foreach" || $t0->lexeme == "for") ? {
+                $this->error = "control de flujo iterativo requiere lowering CFG"
+                return $program
+            }
+            (($t0->lexeme == "int" || $t0->lexeme == "bool" || $t0->lexeme == "var") && $idx + 3 < $whileIdx && $tokens [$idx + 1]->lexeme == "$" && $tokens [$idx + 2]->kind == "identifier" && $tokens [$idx + 3]->lexeme == "=") ? {
+                string $vName = $tokens [$idx + 2]->lexeme
+                int $initVal = $exprParser->parseExpressionAt($idx + 4, $opCounter)
+                ($exprParser->error != "") ? {
+                    $this->error = $exprParser->error
+                    return $program
+                }
+                string $vType = ($t0->lexeme == "var") ? $exprParser->lastValueType : $t0->lexeme
+                $exprParser->seedSlotLocal($vName, $vType)
+                $this->emitOperationsToBlock($entry, $exprParser->operations)
+                string $initOperand = (count($exprParser->operations) > 0) ? $exprParser->lastOperandText() : strval($initVal)
+                $entry->add("store", "", ["$" . $vName, $initOperand])
+                $opCounter = $exprParser->nextOperationIndex()
+                $idx = $exprParser->currentExpressionCursor()
+                continue
+            }
+            $idx = $idx + 1
+        }
+        $entry->terminate("jump", [$condBlock->label])
+
+        int $cIdx = $whileIdx + 1
+        ($cIdx >= count($tokens) || $tokens [$cIdx]->lexeme != "(") ? {
+            $this->error = "while requiere '('"
+            return $program
+        }
+        $exprParser->parseExpressionAt($cIdx + 1, $opCounter)
+        ($exprParser->error != "") ? {
+            $this->error = $exprParser->error
+            return $program
+        }
+        $this->emitOperationsToBlock($condBlock, $exprParser->operations)
+        string $condOp = $exprParser->lastOperandText()
+        $opCounter = $exprParser->nextOperationIndex()
+        $cIdx = $exprParser->currentExpressionCursor()
+        ($cIdx >= count($tokens) || $tokens [$cIdx]->lexeme != ")") ? {
+            $this->error = "while requiere ')'"
+            return $program
+        }
+        $condBlock->terminate("branch", [$condOp, $bodyBlock->label, $exitBlock->label])
+        $cIdx = $cIdx + 1
+        ($cIdx >= count($tokens) || $tokens [$cIdx]->lexeme != "{") ? {
+            $this->error = "while requiere '{'"
+            return $program
+        }
+        $cIdx = $cIdx + 1
+
+        IRBlock $curBody = $bodyBlock
+        int $guardNum = 0
+        while ($cIdx < count($tokens) && $tokens [$cIdx]->lexeme != "}") {
+            ($tokens [$cIdx]->lexeme == ";") ? {
+                $cIdx = $cIdx + 1
+                continue
+            }
+            ($tokens [$cIdx]->lexeme == "(") ? {
+                int $gVal = $exprParser->parseExpressionAt($cIdx + 1, $opCounter)
+                ($exprParser->error != "") ? {
+                    $this->error = $exprParser->error
+                    return $program
+                }
+                $this->emitOperationsToBlock($curBody, $exprParser->operations)
+                string $gOp = (count($exprParser->operations) > 0) ? $exprParser->lastOperandText() : strval($gVal)
+                $opCounter = $exprParser->nextOperationIndex()
+                $cIdx = $exprParser->currentExpressionCursor()
+                ($cIdx + 3 >= count($tokens) || $tokens [$cIdx]->lexeme != ")" || $tokens [$cIdx + 1]->lexeme != "?" || $tokens [$cIdx + 2]->lexeme != "{") ? {
+                    $this->error = "guardia en bucle inválida"
+                    return $program
+                }
+                string $ctrlKw = $tokens [$cIdx + 3]->lexeme
+                ($ctrlKw != "break" && $ctrlKw != "continue") ? {
+                    $this->error = "solo break/continue soportado en guardia de bucle"
+                    return $program
+                }
+                int $afterGuard = $cIdx + 4
+                ($afterGuard < count($tokens) && $tokens [$afterGuard]->lexeme == ";") ? {
+                    $afterGuard = $afterGuard + 1
+                }
+                ($afterGuard >= count($tokens) || $tokens [$afterGuard]->lexeme != "}") ? {
+                    $this->error = "guardia sin cerrar '}'"
+                    return $program
+                }
+                IRBlock $contBlock = $main->newBlock("while_cont_" . strval($guardNum))
+                $guardNum = $guardNum + 1
+                string $trueTarget = ($ctrlKw == "break") ? $exitBlock->label : $condBlock->label
+                $curBody->terminate("branch", [$gOp, $trueTarget, $contBlock->label])
+                $curBody = $contBlock
+                $cIdx = $afterGuard + 1
+                continue
+            }
+            ($tokens [$cIdx]->lexeme == "$" && $cIdx + 2 < count($tokens) && $tokens [$cIdx + 1]->kind == "identifier" && $tokens [$cIdx + 2]->lexeme == "=") ? {
+                string $targetName = $tokens [$cIdx + 1]->lexeme
+                int $rhsVal = $exprParser->parseExpressionAt($cIdx + 3, $opCounter)
+                ($exprParser->error != "") ? {
+                    $this->error = $exprParser->error
+                    return $program
+                }
+                $this->emitOperationsToBlock($curBody, $exprParser->operations)
+                string $rhsOp = (count($exprParser->operations) > 0) ? $exprParser->lastOperandText() : strval($rhsVal)
+                $curBody->add("store", "", ["$" . $targetName, $rhsOp])
+                $opCounter = $exprParser->nextOperationIndex()
+                $cIdx = $exprParser->currentExpressionCursor()
+                continue
+            }
+            $this->error = "sentencia no soportada en cuerpo while"
+            return $program
+        }
+        ($cIdx >= count($tokens) || $tokens [$cIdx]->lexeme != "}") ? {
+            $this->error = "while sin cerrar '}'"
+            return $program
+        }
+        $curBody->terminate("jump", [$condBlock->label])
+        $cIdx = $cIdx + 1
+
+        while ($cIdx < count($tokens) && $tokens [$cIdx]->lexeme != "return") {
+            $cIdx = $cIdx + 1
+        }
+        ($cIdx >= count($tokens)) ? {
+            $this->error = "no se encontró return"
+            return $program
+        }
+        int $retVal = $exprParser->parseExpressionAt($cIdx + 1, $opCounter)
+        ($exprParser->error != "") ? {
+            $this->error = $exprParser->error
+            return $program
+        }
+        $this->emitOperationsToBlock($exitBlock, $exprParser->operations)
+        string $retOp = (count($exprParser->operations) > 0) ? $exprParser->lastOperandText() : strval($retVal)
+        $exitBlock->terminate("return", [$retOp])
+        $main->nextTemp = $exprParser->nextOperationIndex()
+        $program->addFunction($main)
+        $program->requireRuntime("core")
+        return $program
+    }
+
+    private func lowerForeachCFG(array<CompilerToken> $tokens, int $foreachIdx, IRProgram $program) : IRProgram {
+        IRFunction $main = new IRFunction("main", "int")
+        IRBlock $entry = $main->blocks [0]
+        IRBlock $condBlock = $main->newBlock("foreach_cond")
+        IRBlock $bodyBlock = $main->newBlock("foreach_body")
+        IRBlock $stepBlock = $main->newBlock("foreach_step")
+        IRBlock $exitBlock = $main->newBlock("foreach_exit")
+
+        CompilerParser $exprParser = new CompilerParser($tokens)
+        $exprParser->useSlotLoads = true
+        int $opCounter = 0
+
+        int $idx = 0
+        while ($idx < $foreachIdx) {
+            CompilerToken $t0 = $tokens [$idx]
+            ($t0->lexeme == "array" && $idx + 6 < $foreachIdx && $tokens [$idx + 1]->lexeme == "<" && $tokens [$idx + 3]->lexeme == ">" && $tokens [$idx + 4]->lexeme == "$" && $tokens [$idx + 5]->kind == "identifier" && $tokens [$idx + 6]->lexeme == "=") ? {
+                string $arrName = $tokens [$idx + 5]->lexeme
+                int $arrVal = $exprParser->parseExpressionAt($idx + 7, $opCounter)
+                ($exprParser->error != "") ? {
+                    $this->error = $exprParser->error
+                    return $program
+                }
+                $exprParser->seedSlotLocal($arrName, "array")
+                $this->emitOperationsToBlock($entry, $exprParser->operations)
+                string $arrOp = (count($exprParser->operations) > 0) ? $exprParser->lastOperandText() : strval($arrVal)
+                $entry->add("store", "", ["$" . $arrName, $arrOp])
+                $opCounter = $exprParser->nextOperationIndex()
+                $idx = $exprParser->currentExpressionCursor()
+                continue
+            }
+            (($t0->lexeme == "int" || $t0->lexeme == "bool" || $t0->lexeme == "var") && $idx + 3 < $foreachIdx && $tokens [$idx + 1]->lexeme == "$" && $tokens [$idx + 2]->kind == "identifier" && $tokens [$idx + 3]->lexeme == "=") ? {
+                string $vName = $tokens [$idx + 2]->lexeme
+                int $initVal = $exprParser->parseExpressionAt($idx + 4, $opCounter)
+                ($exprParser->error != "") ? {
+                    $this->error = $exprParser->error
+                    return $program
+                }
+                string $vType = ($t0->lexeme == "var") ? $exprParser->lastValueType : $t0->lexeme
+                $exprParser->seedSlotLocal($vName, $vType)
+                $this->emitOperationsToBlock($entry, $exprParser->operations)
+                string $initOperand = (count($exprParser->operations) > 0) ? $exprParser->lastOperandText() : strval($initVal)
+                $entry->add("store", "", ["$" . $vName, $initOperand])
+                $opCounter = $exprParser->nextOperationIndex()
+                $idx = $exprParser->currentExpressionCursor()
+                continue
+            }
+            $idx = $idx + 1
+        }
+
+        // foreach ($arr as $item)
+        int $cIdx = $foreachIdx + 1
+        ($cIdx + 6 >= count($tokens) || $tokens [$cIdx]->lexeme != "(" || $tokens [$cIdx + 1]->lexeme != "$" || $tokens [$cIdx + 3]->lexeme != "as" || $tokens [$cIdx + 4]->lexeme != "$" || $tokens [$cIdx + 6]->lexeme != ")") ? {
+            $this->error = "sintaxis foreach inválida"
+            return $program
+        }
+        string $arrVar = $tokens [$cIdx + 2]->lexeme
+        string $itemVar = $tokens [$cIdx + 5]->lexeme
+        $exprParser->seedSlotLocal($itemVar, "int")
+        $entry->add("store", "", ["$__idx", "0"])
+        $entry->terminate("jump", [$condBlock->label])
+
+        string $loadIdxOp = "%t" . strval($opCounter)
+        $opCounter = $opCounter + 1
+        string $loadArrOp = "%t" . strval($opCounter)
+        $opCounter = $opCounter + 1
+        string $lenOp = "%t" . strval($opCounter)
+        $opCounter = $opCounter + 1
+        string $cmpOp = "%t" . strval($opCounter)
+        $opCounter = $opCounter + 1
+        $condBlock->add("load", $loadIdxOp, ["$__idx"])
+        $condBlock->add("load", $loadArrOp, ["$" . $arrVar])
+        $condBlock->add("arr_len", $lenOp, [$loadArrOp])
+        $condBlock->add("lt", $cmpOp, [$loadIdxOp, $lenOp])
+        $condBlock->terminate("branch", [$cmpOp, $bodyBlock->label, $exitBlock->label])
+
+        string $bIdxOp = "%t" . strval($opCounter)
+        $opCounter = $opCounter + 1
+        string $bArrOp = "%t" . strval($opCounter)
+        $opCounter = $opCounter + 1
+        string $itemOp = "%t" . strval($opCounter)
+        $opCounter = $opCounter + 1
+        $bodyBlock->add("load", $bIdxOp, ["$__idx"])
+        $bodyBlock->add("load", $bArrOp, ["$" . $arrVar])
+        $bodyBlock->add("arr_get", $itemOp, [$bArrOp, $bIdxOp])
+        $bodyBlock->add("store", "", ["$" . $itemVar, $itemOp])
+
+        $cIdx = $cIdx + 7
+        ($cIdx >= count($tokens) || $tokens [$cIdx]->lexeme != "{") ? {
+            $this->error = "foreach requiere '{'"
+            return $program
+        }
+        $cIdx = $cIdx + 1
+        while ($cIdx < count($tokens) && $tokens [$cIdx]->lexeme != "}") {
+            ($tokens [$cIdx]->lexeme == ";") ? {
+                $cIdx = $cIdx + 1
+                continue
+            }
+            ($tokens [$cIdx]->lexeme == "$" && $cIdx + 2 < count($tokens) && $tokens [$cIdx + 1]->kind == "identifier" && $tokens [$cIdx + 2]->lexeme == "=") ? {
+                string $targetName = $tokens [$cIdx + 1]->lexeme
+                int $rhsVal = $exprParser->parseExpressionAt($cIdx + 3, $opCounter)
+                ($exprParser->error != "") ? {
+                    $this->error = $exprParser->error
+                    return $program
+                }
+                $this->emitOperationsToBlock($bodyBlock, $exprParser->operations)
+                string $rhsOp = (count($exprParser->operations) > 0) ? $exprParser->lastOperandText() : strval($rhsVal)
+                $bodyBlock->add("store", "", ["$" . $targetName, $rhsOp])
+                $opCounter = $exprParser->nextOperationIndex()
+                $cIdx = $exprParser->currentExpressionCursor()
+                continue
+            }
+            $this->error = "sentencia no soportada en cuerpo foreach"
+            return $program
+        }
+        ($cIdx >= count($tokens) || $tokens [$cIdx]->lexeme != "}") ? {
+            $this->error = "foreach sin cerrar '}'"
+            return $program
+        }
+        $bodyBlock->terminate("jump", [$stepBlock->label])
+        $cIdx = $cIdx + 1
+
+        string $sIdxOp = "%t" . strval($opCounter)
+        $opCounter = $opCounter + 1
+        string $nextIdxOp = "%t" . strval($opCounter)
+        $opCounter = $opCounter + 1
+        $stepBlock->add("load", $sIdxOp, ["$__idx"])
+        $stepBlock->add("add", $nextIdxOp, [$sIdxOp, "1"])
+        $stepBlock->add("store", "", ["$__idx", $nextIdxOp])
+        $stepBlock->terminate("jump", [$condBlock->label])
+
+        while ($cIdx < count($tokens) && $tokens [$cIdx]->lexeme != "return") {
+            $cIdx = $cIdx + 1
+        }
+        ($cIdx >= count($tokens)) ? {
+            $this->error = "no se encontró return"
+            return $program
+        }
+        int $retVal = $exprParser->parseExpressionAt($cIdx + 1, $opCounter)
+        ($exprParser->error != "") ? {
+            $this->error = $exprParser->error
+            return $program
+        }
+        $this->emitOperationsToBlock($exitBlock, $exprParser->operations)
+        string $retOp = (count($exprParser->operations) > 0) ? $exprParser->lastOperandText() : strval($retVal)
+        $exitBlock->terminate("return", [$retOp])
+        $main->nextTemp = $exprParser->nextOperationIndex()
+        $program->addFunction($main)
+        $program->requireRuntime("core")
+        return $program
+    }
+
+    private func findKeywordIndex(array<CompilerToken> $tokens, string $kw) : int {
+        int $i = 0
+        while ($i < count($tokens)) {
+            ($tokens [$i]->kind == "keyword" && $tokens [$i]->lexeme == $kw) ? {
+                return $i
+            }
+            $i = $i + 1
+        }
+        return - 1
+    }
+
+    private func emitOperationsToBlock(IRBlock $block, array<CompilerExpressionOp> $operations) : void {
+        foreach ($operations as $operation) {
+            string $opcode = "add"
+            ($operation->operator == "-") ? {
+                $opcode = "sub"
+            }
+            ($operation->operator == "*") ? {
+                $opcode = "mul"
+            }
+            ($operation->operator == "/") ? {
+                $opcode = "div"
+            }
+            ($operation->operator == "%") ? {
+                $opcode = "mod"
+            }
+            ($operation->operator == "<<") ? {
+                $opcode = "shl"
+            }
+            ($operation->operator == ">>") ? {
+                $opcode = "shr"
+            }
+            ($operation->operator == "&") ? {
+                $opcode = "bit_and"
+            }
+            ($operation->operator == "^") ? {
+                $opcode = "bit_xor"
+            }
+            ($operation->operator == "|") ? {
+                $opcode = "bit_or"
+            }
+            ($operation->operator == "&&") ? {
+                $opcode = "logic_and"
+            }
+            ($operation->operator == "||") ? {
+                $opcode = "logic_or"
+            }
+            ($operation->operator == "==" || $operation->operator == "===" || $operation->operator == "eq") ? {
+                $opcode = "eq"
+            }
+            ($operation->operator == "!=" || $operation->operator == "!==" || $operation->operator == "ne") ? {
+                $opcode = "ne"
+            }
+            ($operation->operator == "<") ? {
+                $opcode = "lt"
+            }
+            ($operation->operator == "<=") ? {
+                $opcode = "le"
+            }
+            ($operation->operator == ">") ? {
+                $opcode = "gt"
+            }
+            ($operation->operator == ">=") ? {
+                $opcode = "ge"
+            }
+            ($operation->operator == "not") ? {
+                $opcode = "not"
+            }
+            ($operation->operator == "bit_not") ? {
+                $opcode = "bit_not"
+            }
+            ($operation->operator == "select") ? {
+                $opcode = "select"
+            }
+            ($operation->operator == "const_str") ? {
+                $opcode = "const_str"
+            }
+            ($operation->operator == "str_concat") ? {
+                $opcode = "str_concat"
+            }
+            ($operation->operator == "load") ? {
+                $opcode = "load"
+            }
+            ($operation->operator == "store") ? {
+                $opcode = "store"
+            }
+            ($operation->operator == "call") ? {
+                $opcode = "call"
+            }
+            ($operation->operator == "new_obj") ? {
+                $opcode = "new_obj"
+            }
+            ($operation->operator == "get_field") ? {
+                $opcode = "get_field"
+            }
+            ($operation->operator == "set_field") ? {
+                $opcode = "set_field"
+            }
+            ($operation->operator == "arr_new") ? {
+                $opcode = "arr_new"
+            }
+            ($operation->operator == "arr_push") ? {
+                $opcode = "arr_push"
+            }
+            ($operation->operator == "arr_get") ? {
+                $opcode = "arr_get"
+            }
+            ($operation->operator == "arr_len") ? {
+                $opcode = "arr_len"
+            }
+            ($operation->operator == "map_new") ? {
+                $opcode = "map_new"
+            }
+            ($operation->operator == "map_set") ? {
+                $opcode = "map_set"
+            }
+            ($operation->operator == "map_get") ? {
+                $opcode = "map_get"
+            }
+            ($operation->operator == "map_has") ? {
+                $opcode = "map_has"
+            }
+            ($operation->operator == "coalesce") ? {
+                $opcode = "coalesce"
+            }
+            ($operation->operator == "const_null") ? {
+                $opcode = "const_null"
+            }
+            array<mixed> $operands = []
+            bool $isUnaryOp = ($opcode == "load" || $opcode == "const_str" || $opcode == "new_obj" || $opcode == "arr_len" || $opcode == "not" || $opcode == "bit_not")
+            bool $isBinaryOp = ($opcode == "store" || $opcode == "add" || $opcode == "sub" || $opcode == "mul" || $opcode == "div" || $opcode == "mod" || $opcode == "shl" || $opcode == "shr" || $opcode == "bit_and" || $opcode == "bit_xor" || $opcode == "bit_or" || $opcode == "logic_and" || $opcode == "logic_or" || $opcode == "eq" || $opcode == "ne" || $opcode == "lt" || $opcode == "le" || $opcode == "gt" || $opcode == "ge" || $opcode == "str_concat" || $opcode == "arr_push" || $opcode == "arr_get" || $opcode == "map_get" || $opcode == "map_has" || $opcode == "coalesce" || $opcode == "get_field")
+            $isUnaryOp ? {
+                $operands = array_push($operands, $operation->left)
+            } : {
+                $isBinaryOp ? {
+                    $operands = array_push($operands, $operation->left)
+                    $operands = array_push($operands, $operation->right)
+                } : {
+                    (strlen($operation->left) > 0) ? {
+                        $operands = array_push($operands, $operation->left)
+                    }
+                    (strlen($operation->right) > 0) ? {
+                        $operands = array_push($operands, $operation->right)
+                    }
+                    (strlen($operation->third) > 0) ? {
+                        $operands = array_push($operands, $operation->third)
+                    }
+                    foreach ($operation->extraOperands as $extra) {
+                        $operands = array_push($operands, $extra)
+                    }
+                }
+            }
+            $block->add($opcode, $operation->result, $operands)
+        }
+    }
+}

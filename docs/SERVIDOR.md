@@ -28,8 +28,11 @@ después a MySQL, PostgreSQL o SQL Server conserva el mismo flujo de migraciones
 ## Capacidades
 
 - Archivos estáticos de `public/` servidos directamente en la raíz `/` (sin prefijo `/public/`) y recursos dinámicos (CSS/SCSS compilado en caché efímera y JS) bajo `/assets/`.
-- Hot-reload quirúrgico de estilos (`.scss`/`.css`), scripts (`.js`), vistas HTML (`.joss.html` sin reiniciar el servidor cuando cambia el marcado estático) y lógica `.joss` con compilación JIT rápida.
+- Hot-reload quirúrgico de estilos (`.scss`/`.css`), scripts (`.js`), vistas HTML (`.joss.html` sin reiniciar el servidor cuando cambia el marcado estático) y lógica `.joss` con compilación JIT rápida. Los fragmentos HTML estáticos se guardan atómicamente como texto en `assets/.joss_cache/views/` y el runtime Joss los recompone con las expresiones dinámicas de la vista.
 - CSRF, CORS, headers de seguridad y WebSockets.
+
+  Las solicitudes web que modifican datos pueden enviar el token CSRF de la sesión en el campo `_token` o en el encabezado `X-CSRF-Token`. Si el campo contiene un valor, el servidor lo verifica primero.
+
 - Sesiones persistentes en archivo por defecto, o drivers `memory` y `redis`.
 - La cookie canónica de sesión es `joss_session`; se acepta `JOSS_SESSION` por compatibilidad.
 - `HttpRequestParser` en `std/http/request.joss` es la fuente canónica para método, ruta/query, headers, cookies y campos de formularios URL-encoded o JSON. El intérprete invoca ese parser al recibir una petición cruda.
@@ -50,6 +53,8 @@ TLS_KEY_FILE="certs/private.key"
 
 En despliegues públicos todavía puedes usar un proxy inverso para compresión, balanceo y renovación automática de certificados.
 
-El servidor de sockets Pure Joss inicia o recupera `joss_session` en cada ruta dinámica, pasa sus datos al despacho y emite la cookie en la respuesta. El estado de sesión (incluido el token temporal de 2FA y el token CSRF) se conserva en memoria del proceso; en reinicios o entre procesos no comparte ese almacenamiento.
+El servidor inicia o recupera `joss_session` en cada ruta dinámica y pasa sus datos al despacho. Con `SESSION_DRIVER="database"`, el servidor guarda sesiones en `http_sessions`, con el prefijo de tablas del proyecto, usando la conexión activa de GranDB. Joss Native admite SQLite y MySQL/MariaDB para este controlador. Una aplicación puede llamar `Session::useDatabase()` antes de iniciar el servidor para elegir el controlador de base de datos incluso si el entorno declara otro.
+
+La base conserva los tipos del mapa de sesión y aplica `SESSION_TTL_SECONDS`. Las sesiones caducadas se rechazan en cada lectura y sus filas se eliminan al arrancar y periódicamente al guardar sesiones activas. El cambio desde `file` inicia sesiones nuevas. El servidor solo utiliza la tabla SQL en modo `database`.
 
 En el dispatcher nativo, el mapa de sesión viaja como parámetro oculto por las llamadas IR de cada petición; no se guarda en un global compartido. Las políticas `Session::get`, `put`, `has` y `forget` están escritas en Joss; usan operaciones genéricas `MapGet`, `MapSet` y `MapDelete` del IR, compartidas por los emisores AMD64 y ARM64.

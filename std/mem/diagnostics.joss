@@ -4,6 +4,7 @@ extern "C" library "" {
 public func joss_memory_rss_raw(): int
 public func joss_memory_arena_used_raw(): int
 public func joss_memory_gc_stat_raw(int $index): int
+public func joss_native_worker_capacity(): int
 public func joss_memory_gc_collect_raw(): int
 public func joss_memory_trim_raw(): int
 public func joss_memory_size_of_raw(mixed $value): int
@@ -11,10 +12,39 @@ public func joss_memory_size_of_raw(mixed $value): int
 
 public class JossMemDiagnostics {
     public static int $watchdogTicks = 0
-    public static int $lastWarning = 0
+    private static bool $rssWarningActive = false
+    private static bool $rssTrimActive = false
+    public static int $prevRss = 0
+    public static int $peakRss = 0
+    public static int $consecutiveRssGrowth = 0
+
+    public static func assertZeroLeaks(JossGC $gc, JossArena $arena): bool {
+        return $gc->assertZeroLeaks() && ($arena->bytesUsed() == 0) && ($arena->chunkCount() == 0)
+    }
+
+    public static func watchRssLimit(int $rss, int $limitMiB): bool {
+        ($limitMiB <= 0) ? {
+            JossMemDiagnostics::$rssWarningActive = false
+            return false
+        }
+        ($rss <= 0) ? {
+            return false
+        }
+        bool $above = ($rss >> 20) >= $limitMiB
+        bool $crossed = $above &&!JossMemDiagnostics::$rssWarningActive
+        JossMemDiagnostics::$rssWarningActive = $above
+        return $crossed
+    }
+
+    public static func watchTrimLimit(int $rss, int $limitMiB) : bool {
+        bool $above = $limitMiB > 0 && ($rss >> 20) >= $limitMiB
+        bool $crossed = $above &&!JossMemDiagnostics::$rssTrimActive
+        JossMemDiagnostics::$rssTrimActive = $above
+        return $crossed
+    }
 }
 
-public func __joss_host_Memory_rss(): int {
+public func __joss_host_Memory_rss() : int {
     return joss_memory_rss_raw()
 }
 
@@ -23,13 +53,46 @@ public func __joss_host_Memory_arenaUsed(): int {
 }
 
 public func __joss_host_Memory_gcStats(): map<string, int> {
+    int $objectsLive = joss_memory_gc_stat_raw(0)
+    int $bytesLive = joss_memory_gc_stat_raw(1)
+    int $allocations = joss_memory_gc_stat_raw(2)
+    int $bytesReclaimed = joss_memory_gc_stat_raw(3)
+    int $collections = joss_memory_gc_stat_raw(4)
+    int $threshold = joss_memory_gc_stat_raw(5)
+    int $bytesAllocated = joss_memory_gc_stat_raw(6)
+    int $bytesReserved = joss_memory_gc_stat_raw(7)
+    int $bytesReusable = joss_memory_gc_stat_raw(8)
+    int $bytesReleased = joss_memory_gc_stat_raw(9)
+    int $threadHandles = joss_memory_gc_stat_raw(10)
+    int $parkedThreads = joss_memory_gc_stat_raw(11)
+    int $lastPause = joss_memory_gc_stat_raw(13)
+    int $totalPause = joss_memory_gc_stat_raw(14)
+    int $maxPause = joss_memory_gc_stat_raw(15)
+    int $recentAlloc = joss_memory_gc_stat_raw(16)
+    int $mutator = joss_memory_gc_stat_raw(17)
+    int $headroom = ($collections > 0) ? joss_memory_gc_stat_raw(18) : - 1
     return {
-    "objects_live": joss_memory_gc_stat_raw(0),
-    "bytes_live": joss_memory_gc_stat_raw(1),
-    "total_allocs": joss_memory_gc_stat_raw(2),
-    "total_freed": joss_memory_gc_stat_raw(3),
-    "collections": joss_memory_gc_stat_raw(4),
-    "threshold_bytes": joss_memory_gc_stat_raw(5)
+    "objects_live": $objectsLive,
+    "bytes_live": $bytesLive,
+    "total_allocs": $allocations,
+    "total_freed": $bytesReclaimed,
+    "collections": $collections,
+    "threshold_bytes": $threshold,
+    "bytes_allocated": $bytesAllocated,
+    "bytes_reclaimed": $bytesReclaimed,
+    "bytes_reserved": $bytesReserved,
+    "bytes_reusable": $bytesReusable,
+    "bytes_released": $bytesReleased,
+    "thread_handles": $threadHandles,
+    "parked_threads": $parkedThreads,
+    "last_pause_ns": $lastPause,
+    "total_pause_ns": $totalPause,
+    "max_pause_ns": $maxPause,
+    "bytes_since_collection": $recentAlloc,
+    "mutator_interval_ns": $mutator,
+    "system_headroom_bytes": $headroom,
+    "worker_capacity": joss_native_worker_capacity(),
+    "objects_reclaimed": $allocations - $objectsLive
 }
 }
 
@@ -38,25 +101,41 @@ public func __joss_host_Memory_gcCollect(): int {
 }
 
 public func __joss_host_Memory_trim(): bool {
-    return joss_memory_trim_raw() != 0
+    int $before = joss_memory_gc_stat_raw(4)
+    joss_memory_trim_raw()
+    return joss_memory_gc_stat_raw(4) > $before
 }
 
 public func __joss_host_Memory_sizeOf(mixed $value): int {
-    return joss_memory_size_of_raw($value)
+    int $k = __joss_value_kind($value)
+    ($k == 6 || is_array($value)) ? {
+        return 64
+    }
+    ($k == 7 || is_map($value)) ? {
+        return 128
+    }
+    (is_string($value)) ? {
+        return strlen(strval($value)) + 17
+    }
+    return 32
 }
 
-public func __joss_host_Memory_snapshot(): map<string, int> {
+public func __joss_host_Memory_snapshot() : map<string, int> {
     var $st = Memory::gcStats()
     int $gcBytes = isset($st ["bytes_live"]) ? intval($st ["bytes_live"]) : 0
     int $gcObjs = isset($st ["objects_live"]) ? intval($st ["objects_live"]) : 0
     int $gcRuns = isset($st ["collections"]) ? intval($st ["collections"]) : 0
     return {
-    "rss_bytes": Memory::rss(),
-    "arena_bytes": Memory::arenaUsed(),
+    "rss_bytes" : Memory::rss(),
+    "arena_bytes" : Memory::arenaUsed(),
     "gc_bytes_live": $gcBytes,
     "gc_objects_live": $gcObjs,
     "gc_collections": $gcRuns
 }
+}
+
+public func __joss_memory_rss_delta(int $before, int $current): int {
+    return($before > 0 && $current > 0) ? $current - $before : 0
 }
 
 public func __joss_host_Memory_diff(map<string, int> $before): map<string, int> {
@@ -66,7 +145,7 @@ public func __joss_host_Memory_diff(map<string, int> $before): map<string, int> 
     int $bGcb = isset($before ["gc_bytes_live"]) ? intval($before ["gc_bytes_live"]) : 0
     int $bGco = isset($before ["gc_objects_live"]) ? intval($before ["gc_objects_live"]) : 0
     return {
-    "rss_delta": intval($now ["rss_bytes"]) - $bRss,
+    "rss_delta": __joss_memory_rss_delta($bRss, intval($now ["rss_bytes"])),
     "arena_delta": intval($now ["arena_bytes"]) - $bArena,
     "gc_bytes_delta": intval($now ["gc_bytes_live"]) - $bGcb,
     "gc_objects_delta": intval($now ["gc_objects_live"]) - $bGco
@@ -87,10 +166,14 @@ public func __joss_host_Memory_report(): string {
 }
 
 public func __joss_host_Memory_checkGrowth(map<string, int> $before, int $maxDeltaBytes, string $label = "memory_check"): bool {
-    var $delta = __joss_host_Memory_diff($before)
-    int $rssDelta = intval($delta ["rss_delta"])
-    int $gcDelta = intval($delta ["gc_bytes_delta"])
-    int $arenaDelta = intval($delta ["arena_delta"])
+    int $bRss = isset($before ["rss_bytes"]) ? intval($before ["rss_bytes"]) : 0
+    int $bArena = isset($before ["arena_bytes"]) ? intval($before ["arena_bytes"]) : 0
+    int $bGcb = isset($before ["gc_bytes_live"]) ? intval($before ["gc_bytes_live"]) : 0
+    int $rssDelta = __joss_memory_rss_delta($bRss, Memory::rss())
+    int $arenaDelta = Memory::arenaUsed() - $bArena
+    var $st = Memory::gcStats()
+    int $gcLive = isset($st ["bytes_live"]) ? intval($st ["bytes_live"]) : 0
+    int $gcDelta = $gcLive - $bGcb
     (($rssDelta > $maxDeltaBytes) || ($gcDelta > $maxDeltaBytes)) ? {
         cerr("Advertencia ⚠️ se ha detectado falla en la memoria (" . $label . ") en [RSS: " . strval(intval($rssDelta / 1024)) . " KB | GC live: " . strval(intval($gcDelta / 1024)) . " KB | Arena: " . strval(intval($arenaDelta / 1024)) . " KB | Limite: " . strval(intval($maxDeltaBytes / 1024)) . " KB], se está detectando un crecimiento.")
         return false
@@ -98,29 +181,48 @@ public func __joss_host_Memory_checkGrowth(map<string, int> $before, int $maxDel
     return true
 }
 
-// Called by the request lifecycle bridge. Threshold parsing, trim policy,
-// throttling and diagnostics are owned by Joss; C only triggers the callback.
-public func __joss_memory_watchdog_tick() : void {
-    JossMemDiagnostics::$watchdogTicks = JossMemDiagnostics::$watchdogTicks + 1
-    ((JossMemDiagnostics::$watchdogTicks % 256) != 0) ? {
-        return
+public func __joss_memory_collect_if_due() : void {
+    int $threshold = joss_memory_gc_stat_raw(5)
+    ($threshold > 0 && joss_memory_gc_stat_raw(1) >= $threshold) ? {
+        joss_memory_gc_collect_raw()
     }
-    int $trimMb = intval(env("MEMORY_AUTO_TRIM_MB", "128"))
-    int $warnMb = intval(env("MEMORY_WARN_MB", "256"))
-    (($trimMb <= 0) && ($warnMb <= 0)) ? {
+}
+
+// Called by the request lifecycle bridge. Adaptive trend-based GC + OS trim
+// policy owned by Joss (no fixed artificial MB cap required by default).
+public func __joss_memory_watchdog_tick() : void {
+    __joss_memory_collect_if_due()
+    JossMemDiagnostics::$watchdogTicks = JossMemDiagnostics::$watchdogTicks + 1
+    ((JossMemDiagnostics::$watchdogTicks % 64) != 0) ? {
         return
     }
     int $rss = joss_memory_rss_raw()
     ($rss <= 0) ? {
         return
     }
-    (($trimMb > 0) && ($rss >= ($trimMb * 1048576))) ? {
+    ((JossMemDiagnostics::$prevRss > 0) && ($rss > JossMemDiagnostics::$prevRss)) ? {
+        JossMemDiagnostics::$consecutiveRssGrowth = JossMemDiagnostics::$consecutiveRssGrowth + 1
+    } : {
+        JossMemDiagnostics::$consecutiveRssGrowth = 0
+    }
+    JossMemDiagnostics::$prevRss = $rss
+    ($rss > JossMemDiagnostics::$peakRss) ? {
+        JossMemDiagnostics::$peakRss = $rss
+    }
+
+    int $trimMb = intval(env("MEMORY_AUTO_TRIM_MB", "0"))
+    int $warnMb = intval(env("MEMORY_WARN_MB", "0"))
+    bool $trendTrim = (JossMemDiagnostics::$consecutiveRssGrowth == 5)
+    bool $postSpikeDrop = ((JossMemDiagnostics::$peakRss > 8388608) && (($rss * 4) < (JossMemDiagnostics::$peakRss * 3)))
+    bool $explicitTrim = JossMemDiagnostics::watchTrimLimit($rss, $trimMb)
+    ($trendTrim || $postSpikeDrop || $explicitTrim) ? {
         joss_memory_trim_raw()
         $rss = joss_memory_rss_raw()
+        ($postSpikeDrop && $rss > 0) ? {
+            JossMemDiagnostics::$peakRss = $rss
+        }
     }
-    int $now = time()
-    (($warnMb > 0) && ($rss >= ($warnMb * 1048576)) && (($now - JossMemDiagnostics::$lastWarning) >= 30)) ? {
-        JossMemDiagnostics::$lastWarning = $now
-        print("Advertencia: crecimiento de memoria (Server Watchdog) [RSS: " . strval(intval($rss / 1048576)) . " MB | Umbral: " . strval($warnMb) . " MB | Arena: " . strval(intval(joss_memory_arena_used_raw() / 1024)) . " KB]")
+    (JossMemDiagnostics::watchRssLimit($rss, $warnMb)) ? {
+        cerr("Advertencia: RSS supera el límite de memoria configurado [RSS: " . strval($rss >> 20) . " MiB | Límite: " . strval($warnMb) . " MiB | Arena: " . strval(joss_memory_arena_used_raw() >> 10) . " KiB]")
     }
 }

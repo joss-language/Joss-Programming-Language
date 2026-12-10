@@ -4,17 +4,20 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/i18n"
 	"github.com/jossecurity/joss/pkg/viewtemplate"
@@ -190,11 +193,11 @@ func viewStructureMapsEqual(a, b map[string]string) bool {
 
 func takeWatchSnapshot(root string) map[string]time.Time {
 	snapshot := make(map[string]time.Time)
-	_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil || path == "." {
+	_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || path == root {
 			return nil
 		}
-		if info.IsDir() {
+		if entry.IsDir() {
 			base := filepath.Base(path)
 			if ignoredWatchDirs[base] {
 				return filepath.SkipDir
@@ -202,7 +205,9 @@ func takeWatchSnapshot(root string) map[string]time.Time {
 			return nil
 		}
 		if isWatchableFile(path) {
-			snapshot[path] = info.ModTime()
+			if info, err := entry.Info(); err == nil {
+				snapshot[path] = info.ModTime()
+			}
 		}
 		return nil
 	})
@@ -217,7 +222,7 @@ func detectWatchChange(root string, prevSnapshot map[string]time.Time) (string, 
 		if !exists {
 			return path, current, true
 		}
-		if modTime.After(prevTime) {
+		if !modTime.Equal(prevTime) {
 			return path, current, true
 		}
 	}
@@ -228,6 +233,106 @@ func detectWatchChange(root string, prevSnapshot map[string]time.Time) (string, 
 		}
 	}
 	return "", prevSnapshot, false
+}
+
+// watchProject waits for filesystem events in idle projects. A reconciliation
+// after structural changes or an event overflow restores the directory watches.
+func watchProject(root string) (<-chan struct{}, func()) {
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		return pollProject()
+	}
+	syncDirectories := func() error {
+		active := make(map[string]bool)
+		for _, path := range watcher.WatchList() {
+			active[path] = true
+		}
+		return filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if !entry.IsDir() {
+				return nil
+			}
+			if path != root && ignoredWatchDirs[entry.Name()] {
+				return filepath.SkipDir
+			}
+			if !active[path] {
+				return watcher.Add(path)
+			}
+			return nil
+		})
+	}
+	if err := syncDirectories(); err != nil {
+		_ = watcher.Close()
+		return pollProject()
+	}
+
+	changes := make(chan struct{}, 1)
+	go func() {
+		defer close(changes)
+		signal := func() {
+			select {
+			case changes <- struct{}{}:
+			default:
+			}
+		}
+		reconcile := func() {
+			if err := syncDirectories(); err != nil {
+				// A directory can disappear between enumeration and registration.
+				// The next structural event or overflow retries registration.
+				signal()
+			}
+		}
+		for {
+			select {
+			case event, ok := <-watcher.Events:
+				if !ok {
+					return
+				}
+				structural := event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename)
+				if event.Has(fsnotify.Create) {
+					info, err := os.Stat(event.Name)
+					structural = err == nil && info.IsDir() && !ignoredWatchDirs[info.Name()]
+				}
+				if structural {
+					reconcile()
+				}
+				if structural || (event.Op != fsnotify.Chmod && isWatchableFile(event.Name)) {
+					signal()
+				}
+			case _, ok := <-watcher.Errors:
+				if !ok {
+					return
+				}
+				reconcile()
+				signal()
+			}
+		}
+	}()
+	return changes, func() { _ = watcher.Close() }
+}
+
+func pollProject() (<-chan struct{}, func()) {
+	changes := make(chan struct{})
+	stop := make(chan struct{})
+	go func() {
+		defer close(changes)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				select {
+				case changes <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}()
+	return changes, func() { close(stop) }
 }
 
 type managedServerChild struct {
@@ -273,9 +378,14 @@ func handleServerStart(args []string) {
 		os.Exit(1)
 	}
 
-	mode, args := takeExecutionMode(args)
+	args, err := sanitizeNativeExecutionArgs(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	noWatch := false
 	gui := false
+	bindHost := "127.0.0.1"
 	var extraArgs []string
 
 	for i := 0; i < len(args); i++ {
@@ -284,6 +394,21 @@ func handleServerStart(args []string) {
 			noWatch = true
 		} else if arg == "--gui" {
 			gui = true
+		} else if arg == "--host" || strings.HasPrefix(arg, "--host=") {
+			host := strings.TrimPrefix(arg, "--host=")
+			if arg == "--host" && i+1 < len(args) {
+				i++
+				host = args[i]
+			}
+			if strings.EqualFold(host, "localhost") {
+				host = "127.0.0.1"
+			}
+			address, parseErr := netip.ParseAddr(host)
+			if parseErr != nil || !address.Is4() {
+				fmt.Fprintln(os.Stderr, "--host requiere una dirección IPv4 o localhost")
+				os.Exit(2)
+			}
+			bindHost = address.String()
 		} else if strings.HasPrefix(arg, "--port=") {
 			portVal := strings.TrimPrefix(arg, "--port=")
 			_ = os.Setenv("PORT", portVal)
@@ -300,10 +425,10 @@ func handleServerStart(args []string) {
 		os.Exit(1)
 	}
 
-	runServerSupervisor("main.joss", "", gui, extraArgs, noWatch, mode)
+	runServerSupervisor("main.joss", "", gui, extraArgs, noWatch, bindHost)
 }
 
-func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []string, noWatch bool, mode executionMode) {
+func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []string, noWatch bool, bindHost string) {
 	selfExe, err := os.Executable()
 	if err != nil || selfExe == "" {
 		selfExe = "joss"
@@ -318,12 +443,13 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 
 	if noWatch {
 		// Run standalone server directly without file watching
-		args := serverChildArgs(entryFile, extraArgs, mode)
+		args := serverChildArgs(entryFile, extraArgs)
 		cmd := exec.Command(selfExe, args...)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		cmd.Stdin = os.Stdin
-		cmd.Env = append(serverChildEnv(enableGUI, mode), "JOSS_STYLES_PRECOMPILED=1")
+		cmd.Env = append(serverChildEnv(enableGUI), "JOSS_STYLES_PRECOMPILED=1")
+		cmd.Env = append(cmd.Env, "JOSS_DEV_BIND="+bindHost)
 		sigChan := make(chan os.Signal, 1)
 		signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 		defer signal.Stop(sigChan)
@@ -366,12 +492,13 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 	}
 
 	startChild := func() error {
-		args := serverChildArgs(entryFile, extraArgs, mode)
+		args := serverChildArgs(entryFile, extraArgs)
 		cmd := exec.Command(selfExe, args...)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		cmd.Stdin = os.Stdin
-		env := append(serverChildEnv(enableGUI, mode), "JOSS_STYLES_PRECOMPILED=1")
+		env := append(serverChildEnv(enableGUI), "JOSS_STYLES_PRECOMPILED=1")
+		env = append(env, "JOSS_DEV_BIND="+bindHost)
 		if hrHub != nil {
 			env = append(env, "JOSS_HOT_RELOAD_URL="+hrHub.url)
 		}
@@ -390,26 +517,30 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 	defer stopCurrent()
 
 	viewsCacheDir := filepath.Join(core.AssetCacheRoot, "views")
-	viewStructHashes, _ := viewtemplate.SyncProjectViewChunks(filepath.Join("app", "views"), viewsCacheDir)
+	viewsRoot := filepath.Join("app", "views")
+	watchChanges, closeWatch := watchProject(".")
+	defer closeWatch()
+	snapshot := takeWatchSnapshot(".")
 
-	fmt.Printf("⚡ [Joss Server] Iniciando servidor en modo %s...\n", executionModeName(mode))
+	fmt.Println("⚡ [Joss Server] Iniciando servidor Joss Native (JIT)...")
 	if err := startChild(); err != nil {
 		fmt.Printf("❌ Error iniciando servidor: %v\n", err)
 		return
 	}
 
 	fmt.Println("\n========================================================")
-	fmt.Printf("⚡ Joss Server Supervisor (Hot-Reload DOM/CSS/JS %s)\n", strings.ToUpper(executionModeName(mode)))
+	fmt.Println("⚡ Joss Server Supervisor (Hot-Reload DOM/CSS/JS NATIVE JIT)")
 	fmt.Println("📂 Vigilando cambios en .joss, vistas (.html), estilos (.scss/.css), scripts (.js) y entorno")
 	fmt.Println("✨ Actualización quirúrgica automática sin F5")
 	fmt.Println("💡 Presiona Ctrl+C para detener")
 	fmt.Println("========================================================")
 	fmt.Println()
 
+	// The child writes the chunks it needs during lowering, including on a
+	// native binary cache hit. The supervisor only needs the initial hashes.
+	viewStructHashes, _ := viewtemplate.ComputeProjectViewStructureHashes(viewsRoot)
+	debug.FreeOSMemory()
 	appPort := resolveProjectPort()
-	snapshot := takeWatchSnapshot(".")
-	ticker := time.NewTicker(200 * time.Millisecond)
-	defer ticker.Stop()
 
 	for {
 		var childDone <-chan error
@@ -432,16 +563,20 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 				fmt.Println("\n[Joss Server] El proceso del servidor terminó.")
 			}
 			return
-		case <-ticker.C:
-			changedFile, newSnapshot, changed := detectWatchChange(".", snapshot)
+		case _, ok := <-watchChanges:
+			if !ok {
+				watchChanges = nil
+				continue
+			}
+			changedFile, _, changed := detectWatchChange(".", snapshot)
 			if !changed {
 				continue
 			}
-			snapshot = newSnapshot
-
 			// Small debounce to let editor write operations flush
 			time.Sleep(80 * time.Millisecond)
-			snapshot = takeWatchSnapshot(".")
+			newSnapshot := takeWatchSnapshot(".")
+			multipleChanges := watchChangeCount(snapshot, newSnapshot) > 1
+			snapshot = newSnapshot
 
 			relPath, relErr := filepath.Rel(".", changedFile)
 			if relErr != nil {
@@ -451,7 +586,7 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 
 			// Fast-path 1: SCSS / CSS updates compile in milliseconds into assets/.joss_cache/css
 			// and hot-swap stylesheets in the browser without restarting the server.
-			if strings.HasSuffix(lowerPath, ".scss") || strings.HasSuffix(lowerPath, ".css") {
+			if !multipleChanges && (strings.HasSuffix(lowerPath, ".scss") || strings.HasSuffix(lowerPath, ".css")) {
 				fmt.Printf("\n🎨 [Hot-Reload CSS] Cambio detectado en: %s\n", relPath)
 				if strings.HasSuffix(lowerPath, ".scss") {
 					core.CompileStyles()
@@ -463,7 +598,7 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 
 			// Fast-path 2: JS updates hot-swap the modified <script> tag in the browser
 			// without restarting the server.
-			if strings.HasSuffix(lowerPath, ".js") {
+			if !multipleChanges && strings.HasSuffix(lowerPath, ".js") {
 				webPath := "/" + filepath.ToSlash(relPath)
 				fmt.Printf("\n⚡ [Hot-Reload JS] Cambio detectado en: %s\n", relPath)
 				hrHub.BroadcastWithPath("js", webPath)
@@ -474,9 +609,9 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 			// Fast-path 3: HTML / .joss.html edits that only touch static HTML/text/attributes
 			// update the ephemeral chunk cache and trigger surgical DOM morphing without
 			// restarting or recompiling the native binary.
-			if strings.HasSuffix(lowerPath, ".html") {
-				newHashes, syncErr := viewtemplate.SyncProjectViewChunks(filepath.Join("app", "views"), viewsCacheDir)
-				if syncErr == nil && len(viewStructHashes) > 0 && viewStructureMapsEqual(viewStructHashes, newHashes) {
+			if strings.HasSuffix(lowerPath, ".html") || multipleChanges {
+				newHashes, syncErr := viewtemplate.SyncProjectViewChunks(viewsRoot, viewsCacheDir)
+				if !multipleChanges && syncErr == nil && len(viewStructHashes) > 0 && viewStructureMapsEqual(viewStructHashes, newHashes) {
 					fmt.Printf("\n🧩 [Hot-Reload HTML] Cambio quirúrgico detectado en: %s\n", relPath)
 					hrHub.Broadcast("morph")
 					fmt.Println("✨ [Hot-Reload HTML] Vista actualizada en vivo (sin reiniciar servidor ni F5).")
@@ -485,6 +620,9 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 				if syncErr == nil {
 					viewStructHashes = newHashes
 				}
+			}
+			if multipleChanges {
+				core.CompileStyles()
 			}
 
 			fmt.Printf("\n🔄 [Hot-Reload] Cambio detectado en: %s\n", relPath)
@@ -505,9 +643,24 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 	}
 }
 
+func watchChangeCount(previous, current map[string]time.Time) int {
+	count := 0
+	for path, modified := range current {
+		if !modified.Equal(previous[path]) {
+			count++
+		}
+	}
+	for path := range previous {
+		if _, ok := current[path]; !ok {
+			count++
+		}
+	}
+	return count
+}
+
 // runScriptWithWatch runs a console/pure Joss script in live-watch mode,
 // automatically re-executing and updating terminal output in-place on file save.
-func runScriptWithWatch(filename string, mode executionMode) {
+func runScriptWithWatch(filename string) {
 	selfExe, err := os.Executable()
 	if err != nil || selfExe == "" {
 		selfExe = "joss"
@@ -522,7 +675,7 @@ func runScriptWithWatch(filename string, mode executionMode) {
 		if clearScreen {
 			fmt.Print("\x1b[2J\x1b[H")
 		}
-		args := []string{"run", filename, "--native"}
+		args := []string{"run", filename}
 		cmd := exec.Command(selfExe, args...)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
@@ -557,30 +710,28 @@ func runScriptWithWatch(filename string, mode executionMode) {
 	}
 }
 
-func serverChildArgs(entryFile string, extraArgs []string, mode executionMode) []string {
+func serverChildArgs(entryFile string, extraArgs []string) []string {
 	args := []string{"run", entryFile}
-	if mode == executionModeNative {
-		args = append(args, "--native")
-	}
 	return append(args, extraArgs...)
 }
 
-func serverChildEnv(gui bool, mode executionMode) []string {
-	env := serverModeEnvironment(os.Environ(), mode)
+func serverChildEnv(gui bool) []string {
+	env := serverModeEnvironment(os.Environ())
 	if gui {
 		env = append(env, "JOSS_GUI=true")
 	}
 	return env
 }
 
-func serverModeEnvironment(base []string, mode executionMode) []string {
-	env := make([]string, 0, len(base)+2)
+func serverModeEnvironment(base []string) []string {
+	env := make([]string, 0, len(base)+3)
 	for _, item := range base {
-		if strings.HasPrefix(strings.ToUpper(item), "JOSS_HTTP_BACKEND=") {
+		key, _, _ := strings.Cut(item, "=")
+		if strings.EqualFold(key, "JOSS_HTTP_BACKEND") || strings.EqualFold(key, "JOSS_DEV_BIND") {
 			continue
 		}
 		env = append(env, item)
 	}
-	env = append(env, "JOSS_SERVER_MODE=1", "JOSS_HTTP_BACKEND="+serverBackendForMode(mode), "DISABLE_WATCHDOG=true")
+	env = append(env, "JOSS_SERVER_MODE=1", "JOSS_HTTP_BACKEND=native", "DISABLE_WATCHDOG=true")
 	return env
 }

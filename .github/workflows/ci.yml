@@ -3,6 +3,7 @@ name: Joss CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -24,12 +25,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-
-      - name: Install native Linux toolchain dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang lld libsqlite3-dev libssl-dev libunwind-dev
 
       - name: Auto-format Go code
         id: gofmt
@@ -54,20 +49,8 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      - name: Build Rust runtime for C11 tests
-        run: cargo build --release --manifest-path runtime/rust/Cargo.toml --target-dir "$RUNNER_TEMP/joss-rust"
-
-      - name: C11 native runtime strict build and test
-        shell: bash
-        run: |
-          clang -Wall -Wextra -Werror -O2 \
-            -DJOSS_HAS_RUST_RT=1 -DJOSS_DB_DISABLE_PG -DJOSS_DB_DISABLE_MYSQL -DJOSS_DB_DISABLE_ODBC \
-            runtime/native/joss_rt.c runtime/native/joss_web_rt.c \
-            runtime/native/joss_db_rt.c \
-            runtime/native/joss_rt_test.c \
-            "$RUNNER_TEMP/joss-rust/release/libjoss_rt_rs.a" \
-            -lsqlite3 -lcrypto -pthread -ldl -lm -o "$RUNNER_TEMP/joss_rt_test"
-          "$RUNNER_TEMP/joss_rt_test"
+      - name: Verify Zero Rust and Zero C11 in Core
+        run: go test -v ./tests/architecture -run TestArchitecture_ZeroRustAndZeroCInCore
 
       - name: Analyze committed integration project
         shell: bash
@@ -147,24 +130,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-
-      - name: Install native Linux toolchain dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang lld libsqlite3-dev libssl-dev libunwind-dev
-
-      - name: Build Rust runtime staticlib
-        shell: bash
-        run: |
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            rustup target add x86_64-pc-windows-gnu
-            cargo build --release --manifest-path runtime/rust/Cargo.toml --target x86_64-pc-windows-gnu
-            echo "JOSS_RUST_RT_LIB=$(cygpath -w "$PWD/runtime/rust/target/x86_64-pc-windows-gnu/release/libjoss_rt_rs.a")" >> "$GITHUB_ENV"
-          else
-            cargo build --release --manifest-path runtime/rust/Cargo.toml
-            echo "JOSS_RUST_RT_LIB=$PWD/runtime/rust/target/release/libjoss_rt_rs.a" >> "$GITHUB_ENV"
-          fi
 
       - name: Architectural Contract Gate
         run: go test -v -count=1 ./tests/architecture

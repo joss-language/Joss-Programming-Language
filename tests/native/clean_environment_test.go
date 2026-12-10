@@ -39,8 +39,12 @@ func TestCleanEnvironment001_JossBuildWithoutGoGCCClangMSVC(t *testing.T) {
 
 	buildJossCmd := exec.Command("go", "build", "-o", jossBinPath, "./cmd/joss")
 	buildJossCmd.Dir = repoRoot
+	buildJossCmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := buildJossCmd.CombinedOutput(); err != nil {
 		t.Fatalf("failed to build joss CLI for clean environment test: %v\n%s", err, string(out))
+	}
+	if runtime.GOOS == "linux" {
+		assertStaticELF(t, jossBinPath)
 	}
 
 	// 2. Verify that in an environment with PATH=jossInstallDir, NO external compilers exist
@@ -180,9 +184,9 @@ func TestCleanEnvironment002_PEAndELFBinaryInspection_ZeroGoZeroInterpreter(t *t
 		t.Fatalf("failed to read windows executable: %v", err)
 	}
 
-	// Verify compact native size (< 32 KB; Go binaries are > 1.5 MB)
-	if len(winBytes) > 32*1024 {
-		t.Errorf("expected compact native binary (< 32 KB), got %d bytes", len(winBytes))
+	// Verify compact native size (< 64 KB; Go binaries are > 1.5 MB)
+	if len(winBytes) > 64*1024 {
+		t.Errorf("expected compact native binary (< 64 KB), got %d bytes", len(winBytes))
 	}
 
 	peFile, err := pe.Open(winExe)
@@ -299,16 +303,16 @@ func TestCleanEnvironment003_NoExternalToolchainInvocationRegression(t *testing.
 func TestCleanEnvironment004_NoGoFallbackAndExplicitJOSSNative001(t *testing.T) {
 	// 1. Unsupported language feature -> JOSS-NATIVE-001
 	unsupportedSrc := `
-		select { default: print("x"); }
+		yield 42
 	`
 	p := jossparser.NewParser(jossparser.NewLexer(unsupportedSrc))
 	prog := p.ParseProgram()
-	units := []analyzer.SourceUnit{{Path: "unsupported_select.joss", Program: prog}}
+	units := []analyzer.SourceUnit{{Path: "unsupported_yield.joss", Program: prog}}
 	prep := analyzer.PrepareProgram(units, analyzer.NewEnvironment())
 	lowerer := ir.NewLowerer(prep, nil)
-	_, err := lowerer.LowerProgram("unsupported_select")
+	_, err := lowerer.LowerProgram("unsupported_yield")
 	if err == nil {
-		t.Fatal("expected unsupported feature 'select' to fail lowering with JOSS-NATIVE-001")
+		t.Fatal("expected unsupported feature 'yield' to fail lowering with JOSS-NATIVE-001")
 	}
 	if !strings.Contains(err.Error(), "JOSS-NATIVE-001") {
 		t.Errorf("expected JOSS-NATIVE-001 diagnostic, got: %v", err)

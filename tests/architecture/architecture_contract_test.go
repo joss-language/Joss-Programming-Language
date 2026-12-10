@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	"github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -319,6 +318,10 @@ func TestArchitecture_ZeroGoRuntimeEngineOrLegacyRunner(t *testing.T) {
 		"pkg/server",
 		"cmd/runner",
 		"cmd/joss/legacy_build.go",
+		"pkg/backend/llvm",
+		"pkg/golite",
+		"pkg/jit/http_bridge.go",
+		"pkg/jit/db_bridge.go",
 	} {
 		if _, err := os.Stat(filepath.Join(repoRoot, retired)); !os.IsNotExist(err) {
 			t.Fatalf("CI GATE FAILURE: retired Go execution artifact %q must not exist", retired)
@@ -342,6 +345,7 @@ func TestArchitecture_ZeroGoRuntimeEngineOrLegacyRunner(t *testing.T) {
 	// 3. CLI execution entrypoints and native test runner must never instantiate core.NewRuntime() or import pkg/server.
 	for _, relPath := range []string{
 		"cmd/joss/main.go",
+		"cmd/joss/hotreload.go",
 		"cmd/joss/jit_llvm.go",
 		"cmd/joss/native_exec.go",
 		"cmd/joss/program_windows.go",
@@ -356,6 +360,74 @@ func TestArchitecture_ZeroGoRuntimeEngineOrLegacyRunner(t *testing.T) {
 			if bytes.Contains(src, []byte(forbidden)) {
 				t.Fatalf("CI GATE FAILURE: %s must not reference %q", relPath, forbidden)
 			}
+		}
+	}
+}
+
+func TestArchitecture_ZeroRustAndZeroCInCore(t *testing.T) {
+	rtRoot := filepath.Join("..", "..", "runtime")
+	if _, err := os.Stat(rtRoot); err == nil {
+		err = filepath.WalkDir(rtRoot, func(path string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				return nil
+			}
+			ext := strings.ToLower(filepath.Ext(d.Name()))
+			switch ext {
+			case ".rs", ".c", ".h", ".inc":
+				t.Fatalf("CI GATE FAILURE: core runtime must have zero Rust/C files, found %s", path)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk runtime/: %v", err)
+		}
+	}
+}
+
+func TestArchitecture_CLIOnlyJITAndAOTNoInterpreterMode(t *testing.T) {
+	repoRoot := filepath.Clean(filepath.Join("..", ".."))
+	forbiddenSnippets := []string{
+		"shouldUseGoHTTPRuntime",
+		"type executionMode",
+		"runtime Go de compatibilidad",
+		"no cambia al intérprete",
+		".ExecutePrepared(",
+		".Evaluate(",
+	}
+
+	for _, relDir := range []string{"cmd/joss", "pkg/tester"} {
+		absDir := filepath.Join(repoRoot, relDir)
+		err := filepath.WalkDir(absDir, func(path string, d os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+				return nil
+			}
+			src, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return readErr
+			}
+			text := string(src)
+			for _, snippet := range forbiddenSnippets {
+				if strings.Contains(text, snippet) {
+					t.Fatalf("CI GATE FAILURE: %s must not contain retired interpreter-mode symbol/text %q", path, snippet)
+				}
+			}
+			if relDir == "cmd/joss" {
+				for idx, line := range strings.Split(text, "\n") {
+					if strings.Contains(line, ".Execute(") && !strings.Contains(line, "jitExe.Execute()") {
+						t.Fatalf("CI GATE FAILURE: %s:%d calls non-JIT .Execute(): %s", path, idx+1, strings.TrimSpace(line))
+					}
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk %s: %v", relDir, err)
 		}
 	}
 }

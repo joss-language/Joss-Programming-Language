@@ -37,7 +37,7 @@ No asuma que un comentario, un archivo histórico o una tesis describe el compor
                     ▼                      ▼                      ▼
                `joss run`             `joss server`          `joss build`
               Joss Native JIT        Joss Native HTTP      Joss Native AOT
-           (Tier-1 / Tier-2 LLVM)    (`std/http` + C11)   (`pkg/ir` → backend)
+           (x86-64 / AArch64)       (`std/http`)   (`pkg/ir` → backend)
                    │                      │                       │
                    ▼                      ▼                       ▼
              Salida Consola        Respuesta HTTP        Binario Standalone (.exe/ELF)
@@ -49,9 +49,8 @@ No asuma que un comentario, un archivo histórico o una tesis describe el compor
 - `pkg/diagnostics`: Modelo de errores y advertencias (`Diagnostic`) con código estable, severidad, rango, explicación y sugerencia.
 - `pkg/core`: Catálogo de built-ins globales, firmas nativas (`native_signatures.go`), utilidades de entorno/estilos y oráculo de pruebas de referencia; el CLI de usuario (`joss run`, `server`, `program`, `build`, `test`, `eval`, `repl`) **nunca** ejecuta apps en el intérprete Go.
 - `pkg/ir`: Representación intermedia canónica (*Joss Native IR*), lowering de `PreparedProgram`, instrucciones SSA/3AC y verificador de tipos de bajo nivel (`ir.Verifier` con verificación de dominancia SSA).
-- `pkg/backend/native`: Generadores de código nativo (`x86_64` y `AArch64`) y emisor de LLVM IR (`llvm.go`, incluyendo `Auto-DP`). **Nunca** debe importar `os/exec` (protegido por `TestAuditZeroExternalProcessesAndZeroGoRuntime` y `TestCleanEnvironment003`).
-- `pkg/backend/llvm`: Integración externa con `clang` + `lld` registrada mediante `native.RegisterExternalLLVMCompiler`; compila y enlaza condicionalmente los módulos de `runtime/native/` y librerías C del sistema (`-lsqlite3`, `-lpq`, `-lmariadb`/`-lmysqlclient`, `-lodbc`, `-lcrypto`, `-pthread`).
-- `runtime/native`: Runtime modular en C11 sin runtime Go ni DLLs propias de Joss (`joss_rt.{h,c}`, `joss_web_rt.c`, `joss_concurrency_rt.c`, `joss_db_rt.c`, `joss_gui_rt.c`). La política criptográfica vive en `std/auth/crypto_host.joss` y usa primitivas Rust.
+- `pkg/backend/native`: Emitores de código máquina x86-64 y AArch64 y formatos PE, ELF y Mach-O. **Nunca** debe importar `os/exec`.
+- `std/`: Biblioteca estándar y políticas de HTTP, memoria, concurrencia, datos y criptografía escritas en Joss.
 - `pkg/golite`: Prototipo de compilación/reutilización controlada de algoritmos Go compatibles hacia el pipeline nativo.
 - `pkg/bytecode`: Serialización comprimida del AST (`JOSSBC2Z`) para plugins `.jp`, no para ejecutables nativos AOT.
 - `pkg/pluginruntime`, `pkg/pluginpkg`, `pkg/plugincompiler`: Runtime, paquetes y JPBC de plugins.
@@ -59,7 +58,7 @@ No asuma que un comentario, un archivo histórico o una tesis describe el compor
 - `vscode-joss`: Servidor de lenguaje (LSP) y extensión de editor.
 
 La dirección estricta de dependencias es:
-`parser / typesystem / diagnostics → analyzer → ir → backend/native ← backend/llvm (registro por hook)`.
+`parser / typesystem / diagnostics → analyzer → ir → backend/native`.
 `pkg/analyzer` **nunca** debe importar `pkg/core`, y `pkg/backend/native` **nunca** debe importar `os/exec`. `pkg/server`, `cmd/runner`, `legacy_build.go` y `go-webview2` están retirados permanentemente (protegido por `TestArchitecture_ZeroGoRuntimeEngineOrLegacyRunner`).
 
 ---
@@ -211,16 +210,8 @@ go test ./pkg/core -run TestDocumentation -v
 # Verificación y sincronización de documentación internacionalizada (i18n)
 go run ./tools/docsi18n --check
 
-# Validación estricta del runtime nativo C11 (0 warnings obligatorio)
-clang -Wall -Wextra -Werror -O2 \
-  runtime/native/joss_rt.c runtime/native/joss_web_rt.c \
-  runtime/native/joss_concurrency_rt.c runtime/native/joss_db_rt.c \
-  runtime/native/joss_rt_test.c \
-  -lsqlite3 -lcrypto -pthread -o /tmp/joss_rt_test && /tmp/joss_rt_test
-
-# Nota: En entornos sin acceso a red / caché parcial de módulos Go, usar:
-# go vet -tags "nodb noredis nowebview2" ./pkg/backend/native ./pkg/backend/llvm ./tests/native
-# go test -tags "nodb noredis nowebview2" ./pkg/backend/native ./pkg/backend/llvm ./std ./tests/architecture ./tests/native
+# Validación del backend y el runtime nativo
+go test ./pkg/backend/native ./std ./tests/architecture ./tests/native
 
 # Validación de la extensión VS Code
 cd vscode-joss
@@ -292,12 +283,10 @@ Todo cambio debe mantener en verde `tests/architecture/architecture_contract_tes
 ### 11.1 Principio de Binario Único y selección automática
 > **REGLA ESTRICTA DE ARQUITECTURA**: Todo ejecutable generado por `joss build` es un binario único, autocontenido y autónomo (`build/<nombre>.exe` en Windows o `build/<nombre>` en Linux/macOS).
 * **Sin DLLs complementarias**: No generar, distribuir ni requerir bibliotecas dinámicas junto al ejecutable final. El runtime de plataforma del sistema operativo no cuenta como archivo complementario distribuido por Joss.
-* **Arquitectura 100% Nativa (Cero Runtime Go)**: `joss run`, `joss server`, `joss program` y `joss build` compilan y ejecutan el 100% de las aplicaciones mediante el pipeline nativo `PreparedProgram → IR → LLVM/AArch64/x86_64 + Runtime C11`. `pkg/server`, `cmd/runner`, `legacy_build.go` y `go-webview2` están retirados permanentemente (protegido por `TestArchitecture_ZeroGoRuntimeEngineOrLegacyRunner`).
+* **Arquitectura 100% Nativa (Cero Runtime Go)**: `joss run`, `joss server`, `joss program` y `joss build` compilan y ejecutan el 100% de las aplicaciones mediante el pipeline nativo `PreparedProgram → IR → código máquina x86-64/AArch64`. `pkg/server`, `cmd/runner`, `legacy_build.go` y `go-webview2` están retirados permanentemente (protegido por `TestArchitecture_ZeroGoRuntimeEngineOrLegacyRunner`).
 * **Gestión de Memoria Unificada (Arena + JossOwnedScope + Mini-GC)**:
-  - En servidores HTTP multihilo (`joss server`), toda asignación per-request (strings, JSON, rutas, vistas, `html_escape`, `DateTime`, `Model`, arrays, mapas) usa el arena `_Thread_local` (`joss_req_alloc` / `joss_req_alloc_zeroed` / `joss_sb_to_req_string`) con reset `O(1)`, reducción de chunks sobredimensionados (`> 256 KB`) y `malloc_trim(0)` periódico en Linux (`glibc`).
-  - Los snapshots persistentes (Sesiones y Caché) viven en `JossOwnedScope` independientes que se destruyen al sobrescribir/expirar/olvidar (`Cache::get` clona al arena del request actual). Las sesiones aplican eviction TTL/LRU (`SESSION_MAX_ENTRIES`, default `2048`) y persistencia atómica con reintentos.
-  - En programas CLI/batch monohilo, el Mini-GC recolecta objetos cíclicos, arrays, mapas (con compactación de tombstones), strings (`JOSS_GC_RAW`) y structs (`JOSS_GC_STRUCT`).
-  - La clase nativa `Memory` (`rss`, `arenaUsed`, `gcStats`, `gcCollect`, `trim`, `sizeOf`, `snapshot`, `diff`, `report`, `checkGrowth`) expone diagnósticos en tiempo real estilo Rust.
+  * `std/mem` concentra arenas, ámbitos de memoria con dueño explícito y el GC. Las rutas nativas deben preservar raíces activas y mantener aislada la memoria temporal de cada petición.
+  * `Memory::gcStats`, `Memory::rss` y los diagnósticos de crecimiento miden por separado la memoria administrada y la memoria residente.
 * **Desacoplamiento Estricto de Catálogos de Terminal (i18n)**: Los archivos de traducción de consola CLI (`intl_*.arb`) pertenecen exclusivamente a la herramienta interactiva de desarrollo (`joss`) y nunca deben compilarse ni embeberse en binarios de producción generados con `joss build` (gobernado por la poda `noembedlocales`).
 
 ### 11.2 Directorio de salida y Compilación Cruzada (Multi-OS / Multi-Arch)
@@ -324,9 +313,9 @@ Siempre que se agregue un nuevo driver o integración externa (ejemplo: **MongoD
      - SQL Server: `!nodb && !nomssql` (`drivers_db_mssql.go`)
      *(Nota: Storage y Oracle Cloud OCI fueron migrados 100% a Pure Joss Standard Library en `std/storage/storage.joss`, eliminando dependencias de SDKs en Go)*
      - Redis: `!noredis` / `noredis` (`redis.go` / `redis_stub.go`)
-2. **Detección Automática en `cmd/joss/native_builder.go`**:
-   - Registrar la detección del nuevo servicio en `collectProjectFiles` leyendo `core.DetectAndLoadEnv(nil)` (ej. `DB=mongodb` → `capsMap["mongodb"] = true`) y en el grafo de alcanzabilidad AST.
-   - En la compilación y empaquetado, si `!detectedCaps["mongodb"]`, inyectar automáticamente el tag `nomongodb` en `-tags=...` para que los proyectos que no usen MongoDB jamás carguen su peso en el binario final.
+2. **Alcanzabilidad y runtime nativo**:
+   - Registrar la capacidad en el grafo de `pkg/analyzer/reachability.go` y cualquier requisito de plataforma en `pkg/backend/native/capability_gaps.go`.
+   - Para el ejecutable AOT, los imports de plataforma salen de las llamadas alcanzables en el IR. Los tags Go del punto anterior controlan las dependencias del compilador de arranque y del SDK Go.
 
 ### 11.4 Implementación Canónica en Lenguaje Joss Puro (`Pure Joss Standard Library` en `std/`)
 * **Regla de Única Fuente de Verdad (Full Joss)**: Siempre que una funcionalidad, subsistema, query builder o estructura de datos pueda implementarse lógicamente en código fuente Joss (ejemplo canónico: **GranDB** en `std/database/grandb.joss`), **es obligatorio escribirla en código puro Joss**. Esto garantiza que `joss run`, `joss server`, `joss program` y `joss build` compartan una **única fuente de verdad** canónica.
@@ -336,48 +325,29 @@ Siempre que se agregue un nuevo driver o integración externa (ejemplo: **MongoD
 
 ## 12. Arquitectura Nativa de Nueva Generación (Cómo desarrollar ahora)
 
-La arquitectura de compilación nativa ha evolucionado a un modelo modular (**Pure Joss + LLVM/C ABI + Runtime C11 mínimo**, sin runtime Go ni DLLs propias de Joss). Para contexto completo de diseño, decisiones y métricas, consultar `docs/compiler/` (`FINAL_IMPLEMENTATION_REPORT.md`, `MEMORY_MODEL.md`, `IR_AND_BACKEND_STRATEGY.md`, `IMPLEMENTATION_PROGRESS.md`).
+El CLI de arranque se construye con Go. Las aplicaciones usan código máquina emitido por Joss Native. Consulta [la arquitectura actual](docs/ARQUITECTURA.md).
 
-### 12.1 Separación estricta `pkg/backend/native` vs `pkg/backend/llvm`
-- `pkg/backend/native`: Contiene los emisores de código máquina (`machine_code_x86_64.go`, `machine_code_aarch64.go`), la emisión de LLVM IR (`llvm.go`) y validación de capacidades (`capability_gaps.go`). **Prohibido importar `os/exec`** dentro de `pkg/backend/native`.
-- `pkg/backend/llvm/compiler.go`: Registra el compilador LLVM externo vía `native.RegisterExternalLLVMCompiler`, invoca `clang`/`lld`, compila únicamente los módulos de `runtime/native/` que el programa necesita y enlaza las librerías C disponibles en el sistema.
-- Todo binario o test que requiera `BackendLLVM` debe importar el hook con `_ "github.com/jossecurity/joss/pkg/backend/llvm"`.
+### 12.1 Backend nativo y bibliotecas compartidas
+- `pkg/backend/native` emite instrucciones y valida las capacidades del destino. La orquestación de procesos pertenece a `cmd/joss`.
+- `extern` declara funciones de una biblioteca compartida con la ABI del destino. JIT en memoria y ejecutables enlazados deben respetar la misma firma. Consulta el [ejemplo con C](docs/CLI.md#extern).
 
-### 12.2 Runtime C11 Modular (`runtime/native/`)
-Cada responsabilidad del runtime nativo vive en su propio módulo; **no mezclar dominios ni duplicar implementaciones**:
-1. **`runtime/native/joss_rt.{h,c}` + `joss_memory_rt.inc` (Core + Memoria + Diagnósticos)**:
-   - Tipos base, strings, arrays (`JOSS_ARR_MAGIC`), maps (`JOSS_MAP_MAGIC` con compactación de tombstones), `ByteBuffer`, `StringBuilder`.
-   - En 64-bit, `JOSS_MIN_PTR_ADDR` es `0x100000000ULL` (no reducirlo: evita dereferenciar enteros grandes como punteros).
-   - **Request-Scoped Arena Allocator (`_Thread_local`) + `JossOwnedScope` + Mini-GC**: `joss_req_arena_begin`, `joss_req_arena_reset`, `joss_req_alloc`, `joss_req_alloc_zeroed`, `joss_req_strdup`, `joss_sb_to_req_string` y `joss_owned_scope_{begin,end,destroy}` garantizan liberación `O(1)` por request HTTP, aislamiento de snapshots de sesión/caché y recolección de ciclos/strings/structs en CLI.
-   - `joss_memory_rt.inc` implementa la clase nativa `Memory` (`rss`, `arenaUsed`, `gcStats`, `gcCollect`, `trim`, `sizeOf`, `snapshot`, `diff`, `report`, `checkGrowth`).
-2. **`runtime/native/joss_web_rt.c` + `joss_redis_rt.inc` + `joss_zip_rt.inc` (HTTP, Sockets, JSON, Sesiones, Caché, Redis, ZIP)**:
-   - Contexto de request/sesión `_Thread_local`, sockets con `TCP_NODELAY`, `SO_RCVTIMEO`/`SO_SNDTIMEO`, tope 10 MB de lectura, guarda anti-path-traversal (`..`, `%2e`, `%5c`, null-byte), serializador/parser JSON, redirects/cookies, SHA-1+Base64 (RFC 3174), fechas (`joss_date`, `joss_strtotime`), sesiones con eviction TTL/LRU (`SESSION_MAX_ENTRIES`) y persistencia atómica con reintentos.
-   - Conecta el Arena al ciclo de vida de cada conexión en `fn_Socket_accept`, `fn_Socket_receive` y `fn_Socket_close`.
-   - `joss_redis_rt.inc` contiene el cliente RESP2 TCP (`fn_Redis_*`). La política `Zip::extract` vive en `std/system/zip_host.joss` y delega la extracción segura a Rust.
-3. **`runtime/native/joss_concurrency_rt.c` (Gorutinas Nativas + Auto-DP)**:
-   - Pool de hilos multi-core sobre `pthread`/Win32 para `async { ... }` / `await` (`joss_async`, `joss_async_detached`, `joss_await`) y canales acotados (`joss_make_chan`, `joss_send`, `joss_recv`, `joss_close` con liberación de buffer al drenar).
-   - Caché `_Thread_local` sin bloqueos para **Programación Dinámica Automática (`Auto-DP`)** (`joss_dp_get`, `joss_dp_put`, 8192 slots con reserva perezosa).
-4. **`runtime/native/joss_db_rt.c` + `joss_db_wire.inc` (GranDB Nativo Multi-Motor)**:
-   - Drivers C nativos parametrizados para **SQLite3** (`sqlite3.h` con `PRAGMA journal_mode=WAL` y `busy_timeout=5000`), **PostgreSQL** (`libpq-fe.h`, reescritura `?` → `$1..$N`, `PQexecParams`), **MySQL/MariaDB** (`mysql.h`, `MYSQL_STMT`) y **SQL Server / ODBC** (`sql.h`/`sqlext.h`, `SQLPrepare`/`SQLBindParameter`), además de tablas *in-memory* de respaldo.
-   - Nunca duplicar lógica SQL en `joss_web_rt.c`; toda consulta nueva de BD pasa por `joss_db_rt.c`.
-5. **`std/auth/crypto_host.joss` + primitivas Rust (Criptografía Nativa)**:
-   - Joss controla buffers, formato y política de `sha256`, `password_hash`/`password_verify`, JWT y TOTP. Rust aporta SHA-256, PBKDF2-HMAC-SHA256, CSPRNG, JWT HS256 y RFC 6238; bcrypt heredado permanece temporalmente como primitiva ABI de bajo nivel en `joss_crypto_primitives.inc`.
-   - Prohibido introducir hashes débiles, RNG no criptográfico para secretos o claves hardcodeadas.
+### 12.2 Biblioteca estándar
+- Mantén la gestión de memoria en `std/mem`, HTTP en `std/http`, drivers y ORM en `std/database` y criptografía en `std/auth`.
+- Las primitivas del emisor realizan llamadas a la plataforma y deben mantener paridad x86-64/AArch64.
+- Prohibido introducir hashes débiles, RNG no criptográfico para secretos o claves hardcodeadas.
 
-**Regla de calidad C**: Todo cambio en `runtime/native/*.c` y `*.inc` debe compilar con `clang -Wall -Wextra -Werror -O2` (**0 warnings**) y pasar `runtime/native/joss_rt_test.c`.
-
-### 12.3 Programación Dinámica Automática (`Auto-DP`)
-- En `pkg/backend/native/llvm.go`, `isAutoDPEligible(fn)` identifica funciones puras recursivas con 1 o 2 parámetros enteros e inyecta automáticamente memoización (`dp_entry`/`dp_ret` + `joss_dp_put`).
-- **Invariante obligatorio**: Nunca activar `Auto-DP` sobre funciones con efectos secundarios, E/S, mutación global o llamadas impuras.
+### 12.3 Programación dinámica automática (`Auto-DP`)
+- La transformación de Joss Native IR sólo memoiza funciones recursivas que cumplen sus restricciones de pureza. La política de memoria está en `std/compiler/autodp.joss`.
+- **Invariante obligatorio**. Nunca activar `Auto-DP` sobre funciones con efectos secundarios, E/S, mutación global o llamadas impuras.
 
 ### 12.4 Reglas de Seguridad y Cero Stubs Silenciosos
 - **Cero stubs silenciosos**: Si una instrucción IR o capacidad nativa no está soportada, el compilador o runtime debe fallar explícitamente con un error claro; nunca devolver `0`, `null` o `""` silenciosamente fingiendo éxito.
-- **Secretos y rutas**: Nunca incrustar variables de `.env` en ejecutables compilados (`pkg/core/env_loader.go` / `pkg/backend/native/native_env.go`). Toda resolución de rutas estáticas HTTP debe validar contra *path traversal* (`std/http/server.joss` y `runtime/native/joss_web_rt.c`) y respetar `TRUST_PROXY` para `X-Forwarded-For`.
+- **Secretos y rutas**: Los ejecutables nativos leen `.env` en tiempo de ejecución. `TestPhase0_NoBuildTimeEnvSecretEmbedding` comprueba que la compilación no incorpora estos datos. Toda resolución de rutas estáticas HTTP debe validar contra *path traversal* (`std/http/server.joss`) y respetar `TRUST_PROXY` para `X-Forwarded-For`.
 - **Suites nativas de regresión obligatorias** (en `tests/native/`):
   - `phase0_security_and_mixed_test.go` (seguridad y valores dinámicos).
   - `memory_leak_guard_test.go` (API `Memory::*` y guardia automática de crecimiento de memoria).
   - `tutorial_web_probe_test.go` (app web MVC real compilada a ELF y servida en vivo).
   - `concurrency_and_autodp_test.go` (`async`/`await` paralelo, canales y `Auto-DP`).
-  - `grandb_and_crypto_native_test.go` (CRUD real SQLite3 en disco y OpenSSL PBKDF2/SHA-256).
+  - `grandb_and_crypto_native_test.go` (CRUD real SQLite3 en disco y PBKDF2/SHA-256).
   - `native_vs_go_benchmark_test.go` (paridad y rendimiento Nativo vs Go).
 

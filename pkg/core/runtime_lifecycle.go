@@ -1,12 +1,13 @@
 package core
 
 import (
+	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/jossecurity/joss/pkg/parser"
 	runtimeerrors "github.com/jossecurity/joss/pkg/runtime/errors"
 	runtimeplan "github.com/jossecurity/joss/pkg/runtime/plan"
-	"github.com/jossecurity/joss/pkg/version"
 	"github.com/jossecurity/joss/std"
 )
 
@@ -49,6 +50,15 @@ func newRuntimeState() interface{} {
 
 // NewRuntime acquires a clean runtime lifecycle from the pool.
 func NewRuntime() *Runtime {
+	return acquireRuntime(true)
+}
+
+// NewRuntimeWithoutPlugins acquires a runtime for internal framework bootstrap.
+func NewRuntimeWithoutPlugins() *Runtime {
+	return acquireRuntime(false)
+}
+
+func acquireRuntime(loadProjectPlugins bool) *Runtime {
 	InitLogger()
 	r := runtimePool.Get().(*Runtime)
 	r.freed.Store(false)
@@ -57,7 +67,9 @@ func NewRuntime() *Runtime {
 		r.registerCanonicalHostState()
 		GetAssetManager().Initialize()
 	}
-	r.AutoloadPlugins(".")
+	if loadProjectPlugins {
+		r.AutoloadPlugins(".")
+	}
 	r.markCurrentVariablesAsHostGlobals()
 	return r
 }
@@ -141,13 +153,34 @@ func (r *Runtime) installStandardBindings() {
 	r.Variables["cerr"] = &Cerr{}
 	r.Variables["endl"] = "\n"
 	r.Constants["endl"] = true
-	r.Variables["JOSS_VERSION"] = version.Version
+	r.Variables["JOSS_VERSION"] = std.CompilerVersion()
+}
+
+func isNativeOnlyStdlibUnit(path string) bool {
+	p := strings.Trim(filepath.ToSlash(path), "<>")
+	for _, suffix := range []string{
+		"std/database/db_native.joss",
+		"std/database/mysql_native.joss",
+		"std/auth/rsa_native.joss",
+		"std/date/datetime.joss",
+		"std/database/blueprint.joss",
+		"std/database/model_native.joss",
+		"std/http/runtime_helpers.joss",
+		"std/http/client_host.joss",
+		"std/system/io_streams.joss",
+		"std/net/socket_native.joss",
+	} {
+		if strings.HasSuffix(p, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Runtime) loadStdlib() {
 	units := std.GetStdlibUnits()
 	for _, unit := range units {
-		if unit.Program == nil {
+		if unit.Program == nil || isNativeOnlyStdlibUnit(unit.Path) {
 			continue
 		}
 		for _, stmt := range unit.Program.Statements {

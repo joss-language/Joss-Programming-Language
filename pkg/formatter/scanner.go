@@ -170,10 +170,16 @@ func (s *Scanner) NextToken() Token {
 	// Numbers
 	if unicode.IsDigit(ch) {
 		var b strings.Builder
-		for unicode.IsDigit(s.peek()) || s.peek() == '.' {
-			if s.peek() == '.' && !unicode.IsDigit(s.peekAt(1)) {
-				break // Method call or property or dot operator
+		for unicode.IsDigit(s.peek()) {
+			b.WriteRune(s.advance())
+		}
+		if s.peek() == '.' && unicode.IsDigit(s.peekAt(1)) {
+			b.WriteRune(s.advance())
+			for unicode.IsDigit(s.peek()) {
+				b.WriteRune(s.advance())
 			}
+		}
+		if s.peek() == 'm' || s.peek() == 'M' {
 			b.WriteRune(s.advance())
 		}
 		return Token{Kind: TokNumber, Text: b.String(), Line: startLine, Col: startCol}

@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	core "github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -18,20 +17,17 @@ import (
 )
 
 func TestNative_GranDB_RealSQLiteCRUD(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang not available on PATH")
-	}
 	tmpDir := t.TempDir()
 	dbFile := filepath.Join(tmpDir, "app.sqlite")
 
 	source := `
-__joss_db_execute("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, email TEXT)", []);
-int $ins = GranDB::table("users")->insert({"name": "Alice", "email": "alice@joss.dev"});
+__joss_db_execute("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, email TEXT, balance TEXT)", []);
+int $ins = GranDB::table("users")->insert({"name": "Alice", "email": "alice@joss.dev", "balance": 9223372036854775808.01m});
 print($ins);
 
 var $row = GranDB::table("users")->where("email", "alice@joss.dev")->first();
 print($row["name"]);
+print($row["balance"]);
 
 int $upd = GranDB::table("users")->where("email", "alice@joss.dev")->update({"name": "Alice Updated"});
 print($upd);
@@ -66,7 +62,7 @@ print($del);
 	}
 	res, err := backend.BuildProgram(irProg, backend.BuildOptions{
 		Target:     backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH},
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: outExe,
 	})
 	if err != nil {
@@ -81,7 +77,7 @@ print($del);
 	}
 	got := strings.TrimSpace(string(out))
 	got = strings.ReplaceAll(got, "\r\n", "\n")
-	want := "1\nAlice\n1\nAlice Updated\n1"
+	want := "1\nAlice\n9223372036854775808.01\n1\nAlice Updated\n1"
 	if got != want {
 		t.Fatalf("GranDB SQLite CRUD mismatch:\ngot:\n%s\nwant:\n%s", got, want)
 	}
@@ -89,10 +85,6 @@ print($del);
 }
 
 func TestNative_RustPrimitives_PBKDF2AndSHA256(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang not available on PATH")
-	}
 
 	source := `
 string $digest = sha256("joss");
@@ -103,13 +95,10 @@ print(strlen($h));
 print(password_verify($h, "Sup3rS3cret!"));
 print(password_verify($h, "WrongPass"));
 `
-	llvmOut, llvmErr, exitCode, runErr := compileAndRunLLVM(t, source, "openssl_crypto", nil)
-	if runErr != nil || exitCode != 0 {
-		t.Fatalf("LLVM openssl_crypto failed (exit=%d, err=%v, stderr=%s)", exitCode, runErr, llvmErr)
-	}
-	lines := strings.Split(llvmOut, "\n")
+	natOut, _ := compileAndRunNativeMemoryProbe(t, "openssl_crypto", source)
+	lines := strings.Split(strings.TrimSpace(natOut), "\n")
 	if len(lines) != 4 || lines[0] != "5d08c17929884fb7c199d17ed77fce23847382ad1ea0486f68aa9b7ffeabb63c" || lines[1] != "119" || lines[2] != "true" || lines[3] != "false" {
-		t.Fatalf("unexpected Rust/Joss crypto output:\ngot:\n%s", llvmOut)
+		t.Fatalf("unexpected Rust/Joss crypto output:\ngot:\n%s", natOut)
 	}
 	t.Logf("[Joss + Rust Native Crypto] SHA-256=%s, PBKDF2-HMAC-SHA256(100k) len=%s verify OK", lines[0], lines[1])
 }

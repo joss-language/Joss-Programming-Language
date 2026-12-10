@@ -5,6 +5,7 @@ public class Session {
 
 public static map $globalStore = {
 }
+public static bool $databaseSelected = false
 
 Init() {
     $this->id = ""
@@ -14,6 +15,10 @@ Init() {
 
 public static func generateId(): string {
     return UUID::generate()
+}
+
+public static func useDatabase(): void {
+    Session::$databaseSelected = true
 }
 
 public static func parseCookies(string $cookieHeader): map {
@@ -42,25 +47,29 @@ public static func start(string $cookieHeader) : Session {
     var $cookies = Session::parseCookies($cookieHeader)
     mixed $sessionCookie = $cookies ["joss_session"] ?? $cookies ["JOSS_SESSION"] ?? ""
     string $sid = strval($sessionCookie)
+    bool $database = __joss_effective_session_driver("file") == "database"
 
     var $sess = new Session()
-    (strlen($sid) > 0) ? {
-        $sess->id = $sid
-        $sess->data = __joss_session_load($sid)
-    } : {
-        string $newId = Session::generateId()
-        $sess->id = $newId
-        $sess->data = {
-    }
-}
+    bool $hasId = strlen($sid) > 0 && (!$database || strlen($sid) == 36)
+    $sess->id = $hasId ? $sid : Session::generateId()
+    $sess->data = __joss_session_load($hasId ? $sid : "")
 
-(!isset($sess->data ["csrf_token"])) ? {
-    string $csrfToken = UUID::generate()
-    $sess->data ["csrf_token"] = $csrfToken
-    $sess->data ["_token"] = $csrfToken
-}
-__joss_session_save($sess->id, $sess->data)
-return $sess
+    guard (strlen(__joss_session_last_error()) == 0) : {
+        return $sess
+    }
+    bool $newToken =!isset($sess->data ["csrf_token"])
+    ($database && $newToken && $sess->id == $sid) ? {
+        $sess->id = Session::generateId()
+    }
+    $newToken ? {
+        string $csrfToken = UUID::generate()
+        $sess->data ["csrf_token"] = $csrfToken
+        $sess->data ["_token"] = $csrfToken
+    }
+    (!$database || $newToken) ? {
+        __joss_session_save($sess->id, $sess->data)
+    }
+    return $sess
 }
 
 public func getId() : string {
@@ -71,7 +80,7 @@ public func get(string $key, mixed $defaultValue = null) : mixed {
     return(isset($this->data [$key])) ? $this->data [$key] : $defaultValue
 }
 
-public func put(string $key, mixed $value): void {
+public func put(string $key, mixed $value) : void {
     $this->data [$key] = $value
     __joss_session_save($this->id, $this->data)
 }
@@ -117,10 +126,27 @@ public func getCookieHeader() : string {
 public func destroy() : void {
     $this->data = {
 }
+(__joss_effective_session_driver("file") == "database") ? {
+    JossDatabaseSessions::forget($this->id)
+    $this->id = ""
+    return
+}
 __joss_session_destroy($this->id)
 }
 
 public func save() : void {
     __joss_session_save($this->id, $this->data)
 }
+}
+
+public func __joss_effective_session_driver(string $argDriver) : string {
+    (Session::$databaseSelected) ? {
+        return "database"
+    }
+    string $envDrv = strtolower(trim(env("SESSION_DRIVER", "")))
+    (strlen($envDrv) > 0) ? {
+        return $envDrv
+    }
+    string $driver = strtolower(trim($argDriver))
+    return(strlen($driver) > 0) ? $driver : "file"
 }

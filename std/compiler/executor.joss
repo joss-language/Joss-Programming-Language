@@ -1,0 +1,509 @@
+// Ejecutor pequeño y puro para validar la semántica del IR antes de emitir
+// código máquina. No reemplaza al backend: funciona como oráculo portable.
+public class IRExecutor {
+    public string $error = ""
+    private map<string, mixed> $tempMap = {
+}
+private map<string, mixed> $slotMap = {
+}
+public map<string, mixed> $objFieldMap = {
+}
+public array<array<mixed >> $arrays = []
+public array<map<string, mixed >> $maps = []
+public int $nextObjId = 1
+private mixed $currentProgram = null
+
+public func execute(IRProgram $program, string $functionName = "main"): int {
+    $this->objFieldMap = {
+}
+$this->arrays = []
+$this->maps = []
+$this->nextObjId = 1
+return $this->executeWithArgs($program, $functionName, [])
+}
+
+public func executeWithArgs(IRProgram $program, string $functionName, array<mixed>$args): int {
+    $this->error = ""
+    $this->tempMap = {
+}
+$this->slotMap = {
+}
+$this->currentProgram = $program
+($program == null) ? {
+    $this->error = "program es null"
+    return 0
+}
+foreach ($program->functions as $fn) {
+    ($fn->name == $functionName) ? {
+        int $pIdx = 0
+        foreach ($fn->parameters as $paramSpec) {
+            array<string>$parts = explode(" ", trim($paramSpec))
+            string $paramSlot = (count($parts) >= 2) ? $parts [count($parts) - 1] : $parts [0]
+            mixed $argVal = ($pIdx<count($args)) ? $args [$pIdx] : 0
+            $this->writeSlot($paramSlot, $argVal)
+            $pIdx = $pIdx + 1
+        }
+        return $this->executeFunction($fn)
+    }
+}
+$this->error = "función no encontrada: " . $functionName
+return 0
+}
+
+private func executeFunction(IRFunction $fn) : int {
+    ($fn == null || count($fn->blocks) == 0) ? {
+        $this->error = "función sin bloques"
+        return 0
+    }
+    string $label = $fn->blocks [0]->label
+    int $steps = 0
+    while ($steps<count($fn->blocks) * 1024) {
+        int $blockIndex = $this->findBlockIndex($fn, $label)
+        ($blockIndex<0) ? {
+            $this->error = "bloque no encontrado: " . $label
+            return 0
+        }
+        IRBlock $block = $fn->blocks [$blockIndex]
+        foreach ($block->instructions as $instruction) {
+            ($instruction->opcode == "nop") ? {
+                continue
+            }
+            ($instruction->opcode == "const_str") ? {
+                $this->bind($instruction->result, strval($instruction->operands [0]))
+                continue
+            }
+            ($instruction->opcode == "load") ? {
+                $this->bind($instruction->result, $this->readSlot(strval($instruction->operands [0])))
+                continue
+            }
+            ($instruction->opcode == "store") ? {
+                $this->writeSlot(strval($instruction->operands [0]), $this->resolveMixed($instruction->operands [1]))
+                continue
+            }
+            ($instruction->opcode == "new_obj") ? {
+                int $objId = $this->nextObjId
+                $this->nextObjId = $this->nextObjId + 1
+                $this->bind($instruction->result, $objId)
+                continue
+            }
+            ($instruction->opcode == "get_field") ? {
+                int $objId = $this->resolve($instruction->operands [0])
+                string $fieldKey = strval($objId) . ":" . strval($instruction->operands [1])
+                $this->bind($instruction->result, $this->readObjField($fieldKey))
+                continue
+            }
+            ($instruction->opcode == "set_field") ? {
+                int $objId = $this->resolve($instruction->operands [0])
+                string $fieldKey = strval($objId) . ":" . strval($instruction->operands [1])
+                $this->writeObjField($fieldKey, $this->resolveMixed($instruction->operands [2]))
+                continue
+            }
+            ($instruction->opcode == "call") ? {
+                mixed $callResult = $this->executeCall($instruction)
+                ($this->error != "") ? {
+                    return 0
+                }
+                $this->bind($instruction->result, $callResult)
+                continue
+            }
+            ($instruction->opcode == "str_concat") ? {
+                string $s0 = strval($this->resolveMixed($instruction->operands [0]))
+                string $s1 = strval($this->resolveMixed($instruction->operands [1]))
+                $this->bind($instruction->result, $s0 . $s1)
+                continue
+            }
+            ($instruction->opcode == "arr_new") ? {
+                array<mixed>$elems = []
+                foreach ($instruction->operands as $op) {
+                    $elems = array_push($elems, $this->resolveMixed($op))
+                }
+                int $arrId = count($this->arrays)
+                $this->arrays = array_push($this->arrays, $elems)
+                $this->bind($instruction->result, $arrId)
+                continue
+            }
+            ($instruction->opcode == "arr_push") ? {
+                int $arrId = $this->resolve($instruction->operands [0])
+                mixed $val = $this->resolveMixed($instruction->operands [1])
+                ($arrId >= 0 && $arrId<count($this->arrays)) ? {
+                    $this->arrays [$arrId] = array_push($this->arrays [$arrId], $val)
+                }
+                $this->bind($instruction->result, $arrId)
+                continue
+            }
+            ($instruction->opcode == "arr_get") ? {
+                int $arrId = $this->resolve($instruction->operands [0])
+                int $elemIdx = $this->resolve($instruction->operands [1])
+                mixed $out = 0
+                ($arrId >= 0 && $arrId<count($this->arrays) && $elemIdx >= 0 && $elemIdx<count($this->arrays [$arrId])) ? {
+                    $out = $this->arrays [$arrId] [$elemIdx]
+                }
+                $this->bind($instruction->result, $out)
+                continue
+            }
+            ($instruction->opcode == "arr_len") ? {
+                int $arrId = $this->resolve($instruction->operands [0])
+                int $len = ($arrId >= 0 && $arrId<count($this->arrays)) ? count($this->arrays [$arrId]) : 0
+                $this->bind($instruction->result, $len)
+                continue
+            }
+            ($instruction->opcode == "map_new") ? {
+                map<string, mixed>$m = {
+            }
+            int $mi = 0
+            while ($mi + 1<count($instruction->operands)) {
+                string $mk = strval($this->resolveMixed($instruction->operands [$mi]))
+                $m [$mk] = $this->resolveMixed($instruction->operands [$mi + 1])
+                $mi = $mi + 2
+            }
+            int $mapId = count($this->maps)
+            $this->maps = array_push($this->maps, $m)
+            $this->bind($instruction->result, $mapId)
+            continue
+        }
+        ($instruction->opcode == "map_set") ? {
+            int $mapId = $this->resolve($instruction->operands [0])
+            string $mk = strval($this->resolveMixed($instruction->operands [1]))
+            ($mapId >= 0 && $mapId<count($this->maps)) ? {
+                $this->maps [$mapId] [$mk] = $this->resolveMixed($instruction->operands [2])
+            }
+            continue
+        }
+        ($instruction->opcode == "map_get") ? {
+            int $mapId = $this->resolve($instruction->operands [0])
+            string $mk = strval($this->resolveMixed($instruction->operands [1]))
+            mixed $out = 0
+            ($mapId >= 0 && $mapId<count($this->maps) && isset($this->maps [$mapId] [$mk])) ? {
+                $out = $this->maps [$mapId] [$mk]
+            }
+            $this->bind($instruction->result, $out)
+            continue
+        }
+        ($instruction->opcode == "map_has") ? {
+            int $mapId = $this->resolve($instruction->operands [0])
+            string $mk = strval($this->resolveMixed($instruction->operands [1]))
+            int $has = ($mapId >= 0 && $mapId<count($this->maps) && isset($this->maps [$mapId] [$mk])) ? 1 : 0
+            $this->bind($instruction->result, $has)
+            continue
+        }
+        ($instruction->opcode == "const_null") ? {
+            $this->bind($instruction->result, "__joss_null__")
+            continue
+        }
+        ($instruction->opcode == "coalesce") ? {
+            mixed $lhs = $this->resolveMixed($instruction->operands [0])
+            mixed $chosen = (strval($lhs) == "__joss_null__") ? $this->resolveMixed($instruction->operands [1]) : $lhs
+            $this->bind($instruction->result, $chosen)
+            continue
+        }
+        (count($instruction->operands) != 1 && count($instruction->operands) != 2 && count($instruction->operands) != 3) ? {
+            $this->error = "aridad inválida: " . $instruction->opcode
+            return 0
+        }
+        int $left = $this->resolve($instruction->operands [0])
+        int $right = 0
+        (count($instruction->operands) >= 2) ? {
+            $right = $this->resolve($instruction->operands [1])
+        }
+        int $third = 0
+        (count($instruction->operands) == 3) ? {
+            $third = $this->resolve($instruction->operands [2])
+        }
+        int $value = 0
+        ($instruction->opcode == "add") ? {
+            $value = $left + $right
+        }
+        ($instruction->opcode == "sub") ? {
+            $value = $left - $right
+        }
+        ($instruction->opcode == "mul") ? {
+            $value = $left * $right
+        }
+        ($instruction->opcode == "div" && $right != 0) ? {
+            $value = intval($left / $right)
+        }
+        ($instruction->opcode == "mod" && $right != 0) ? {
+            $value = $left % $right
+        }
+        ($instruction->opcode == "shl") ? {
+            $value = $this->shiftLeft($left, $right)
+        }
+        ($instruction->opcode == "shr") ? {
+            $value = $this->shiftRight($left, $right)
+        }
+        ($instruction->opcode == "bit_and") ? {
+            $value = $this->bitAnd($left, $right)
+        }
+        ($instruction->opcode == "bit_xor") ? {
+            $value = $this->bitXor($left, $right)
+        }
+        ($instruction->opcode == "bit_or") ? {
+            $value = $this->bitOr($left, $right)
+        }
+        ($instruction->opcode == "logic_and") ? {
+            $value = ($left != 0 && $right != 0) ? 1 : 0
+        }
+        ($instruction->opcode == "logic_or") ? {
+            $value = ($left != 0 || $right != 0) ? 1 : 0
+        }
+        ($instruction->opcode == "eq") ? {
+            $value = ($left == $right) ? 1 : 0
+        }
+        ($instruction->opcode == "ne") ? {
+            $value = ($left != $right) ? 1 : 0
+        }
+        ($instruction->opcode == "lt") ? {
+            $value = ($left<$right) ? 1 : 0
+        }
+        ($instruction->opcode == "le") ? {
+            $value = ($left <= $right) ? 1 : 0
+        }
+        ($instruction->opcode == "gt") ? {
+            $value = ($left>$right) ? 1 : 0
+        }
+        ($instruction->opcode == "ge") ? {
+            $value = ($left >= $right) ? 1 : 0
+        }
+        ($instruction->opcode == "not") ? {
+            $value = ($left == 0) ? 1 : 0
+        }
+        ($instruction->opcode == "bit_not") ? {
+            $value = 0 - $left - 1
+        }
+        ($instruction->opcode == "select") ? {
+            ($left != 0) ? {
+                $value = $right
+            }
+            ($left == 0) ? {
+                $value = $third
+            }
+        }
+        ($instruction->opcode == "div" && $right == 0) ? {
+            $this->error = "división por cero"
+        }
+        ($instruction->opcode == "mod" && $right == 0) ? {
+            $this->error = "módulo por cero"
+        }
+        ($this->error != "") ? {
+            return 0
+        }
+        $this->bind($instruction->result, $value)
+    }
+    string $opcode = explode(" ", trim($block->terminator)) [0]
+    ($opcode == "return") ? {
+        (count($block->terminatorOperands) == 0) ? {
+            $this->error = "return sin valor"
+            return 0
+        }
+        return $this->resolve($block->terminatorOperands [0])
+    }
+    ($opcode == "jump" && count($block->terminatorOperands) == 1) ? {
+        $label = strval($block->terminatorOperands [0])
+        $steps = $steps + 1
+        continue
+    }
+    ($opcode == "branch" && count($block->terminatorOperands) == 3) ? {
+        int $condition = $this->resolve($block->terminatorOperands [0])
+        $label = ($condition != 0) ? strval($block->terminatorOperands [1]) : strval($block->terminatorOperands [2])
+        $steps = $steps + 1
+        continue
+    }
+    $this->error = "terminador inválido: " . $block->terminator
+    return 0
+}
+$this->error = "flujo excede el límite de ejecución"
+return 0
+}
+
+private func resolve(mixed $operand) : int {
+    string $key = strval($operand)
+    (str_starts_with($key, "%")) ? {
+        (isset($this->tempMap [$key])) ? {
+            return intval($this->tempMap [$key])
+        }
+        $this->error = "temporal no definido: " . $key
+        return 0
+    }
+    return intval($operand)
+}
+
+private func resolveMixed(mixed $operand) : mixed {
+    string $key = strval($operand)
+    (str_starts_with($key, "%")) ? {
+        (isset($this->tempMap [$key])) ? {
+            return $this->tempMap [$key]
+        }
+        $this->error = "temporal no definido: " . $key
+        return 0
+    }
+    return $operand
+}
+
+private func bind(string $name, mixed $value) : void {
+    $this->tempMap [$name] = $value
+}
+
+private func readSlot(string $slot) : mixed {
+    (isset($this->slotMap [$slot])) ? {
+        return $this->slotMap [$slot]
+    }
+    return 0
+}
+
+private func writeSlot(string $slot, mixed $value) : void {
+    $this->slotMap [$slot] = $value
+}
+
+private func executeCall(IRInstruction $instruction) : mixed {
+    string $callee = strval($instruction->operands [0])
+    array<mixed>$args = []
+    int $idx = 1
+    while ($idx<count($instruction->operands)) {
+        $args = array_push($args, $this->resolveMixed($instruction->operands [$idx]))
+        $idx = $idx + 1
+    }
+    ($callee == "strlen" && count($args) >= 1) ? {
+        return strlen(strval($args [0]))
+    }
+    ($callee == "count" && count($args) >= 1) ? {
+        int $arrId = intval($args [0])
+        return($arrId >= 0 && $arrId<count($this->arrays)) ? count($this->arrays [$arrId]) : 0
+    }
+    ($callee == "array_push" && count($args) >= 2) ? {
+        int $arrId = intval($args [0])
+        ($arrId >= 0 && $arrId<count($this->arrays)) ? {
+            $this->arrays [$arrId] = array_push($this->arrays [$arrId], $args [1])
+        }
+        return $arrId
+    }
+    ($callee == "substr" && count($args) >= 3) ? {
+        return substr(strval($args [0]), intval($args [1]), intval($args [2]))
+    }
+    ($callee == "str_contains" && count($args) >= 2) ? {
+        return str_contains(strval($args [0]), strval($args [1])) ? 1 : 0
+    }
+    ($callee == "str_starts_with" && count($args) >= 2) ? {
+        return str_starts_with(strval($args [0]), strval($args [1])) ? 1 : 0
+    }
+    ($callee == "str_ends_with" && count($args) >= 2) ? {
+        return str_ends_with(strval($args [0]), strval($args [1])) ? 1 : 0
+    }
+    ($callee == "trim" && count($args) >= 1) ? {
+        return trim(strval($args [0]))
+    }
+    ($callee == "strtolower" && count($args) >= 1) ? {
+        return strtolower(strval($args [0]))
+    }
+    ($callee == "strtoupper" && count($args) >= 1) ? {
+        return strtoupper(strval($args [0]))
+    }
+    ($callee == "strval" && count($args) >= 1) ? {
+        return strval($args [0])
+    }
+    ($callee == "intval" && count($args) >= 1) ? {
+        return intval($args [0])
+    }
+    (str_starts_with($callee, "@") && $this->currentProgram != null) ? {
+        string $target = substr($callee, 1, strlen($callee) - 1)
+        IRExecutor $sub = new IRExecutor()
+        $sub->objFieldMap = $this->objFieldMap
+        $sub->arrays = $this->arrays
+        $sub->maps = $this->maps
+        $sub->nextObjId = $this->nextObjId
+        int $res = $sub->executeWithArgs($this->currentProgram, $target, $args)
+        $this->objFieldMap = $sub->objFieldMap
+        $this->arrays = $sub->arrays
+        $this->maps = $sub->maps
+        $this->nextObjId = $sub->nextObjId
+        ($sub->error != "") ? {
+            $this->error = $sub->error
+            return 0
+        }
+        return $res
+    }
+    $this->error = "función desconocida en call: " . $callee
+    return 0
+}
+
+private func readObjField(string $key) : mixed {
+    (isset($this->objFieldMap [$key])) ? {
+        return $this->objFieldMap [$key]
+    }
+    return 0
+}
+
+private func writeObjField(string $key, mixed $value) : void {
+    $this->objFieldMap [$key] = $value
+}
+
+private func shiftLeft(int $value, int $amount) : int {
+    int $index = 0
+    while ($index<$amount) {
+        $value = $value * 2
+        $index = $index + 1
+    }
+    return $value
+}
+
+private func shiftRight(int $value, int $amount) : int {
+    int $index = 0
+    while ($index<$amount) {
+        $value = intval($value / 2)
+        $index = $index + 1
+    }
+    return $value
+}
+
+private func bitAnd(int $left, int $right) : int {
+    int $result = 0
+    int $place = 1
+    while ($left>0 && $right>0) {
+        (($left % 2 == 1) && ($right % 2 == 1)) ? {
+            $result = $result + $place
+        }
+        $left = intval($left / 2)
+        $right = intval($right / 2)
+        $place = $place * 2
+    }
+    return $result
+}
+
+private func bitOr(int $left, int $right) : int {
+    int $result = 0
+    int $place = 1
+    while ($left> 0 || $right > 0) {
+        (($left % 2 == 1) || ($right % 2 == 1)) ? {
+            $result = $result + $place
+        }
+        $left = intval($left / 2)
+        $right = intval($right / 2)
+        $place = $place * 2
+    }
+    return $result
+}
+
+private func bitXor(int $left, int $right) : int {
+    int $result = 0
+    int $place = 1
+    while ($left > 0 || $right > 0) {
+        (($left % 2) != ($right % 2)) ? {
+            $result = $result + $place
+        }
+        $left = intval($left / 2)
+        $right = intval($right / 2)
+        $place = $place * 2
+    }
+    return $result
+}
+
+private func findBlockIndex(IRFunction $fn, string $label) : int {
+    int $index = 0
+    foreach ($fn->blocks as $block) {
+        ($block->label == $label) ? {
+            return $index
+        }
+        $index = $index + 1
+    }
+    return - 1
+}
+}

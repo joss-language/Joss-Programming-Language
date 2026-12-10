@@ -5,7 +5,7 @@ Technical reference: [View engine](VISTAS.md), [Native server](SERVIDOR.md), [Gr
 
 ---
 
-The native LLVM server binds its IPv4 socket to the address specified in `HOST` or `JOSS_HOST`. Set `HOST=127.0.0.1` to restrict a test server to the local machine.
+The native server binds its IPv4 socket to the address specified in `HOST` or `JOSS_HOST`. Set `HOST=127.0.0.1` to restrict a test server to the local machine.
 
 Native HTTP and WebSocket dispatch share the Joss route matching and parameter extraction functions in `std/http/route_matching.joss`.
 

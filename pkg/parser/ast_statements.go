@@ -247,6 +247,37 @@ func (scs *SelectCaseStatement) String() string {
 	return s
 }
 
+func (arm *SelectCaseStatement) ChannelOperation() (*CallExpression, *Identifier, bool, bool) {
+	expr, ok := arm.Comm.(*ExpressionStatement)
+	if !ok {
+		return nil, nil, false, false
+	}
+	var binding *Identifier
+	communication := expr.Expression
+	if assignment, ok := communication.(*AssignExpression); ok {
+		binding, ok = assignment.Left.(*Identifier)
+		if !ok {
+			return nil, nil, false, false
+		}
+		communication = assignment.Value
+	}
+	call, ok := communication.(*CallExpression)
+	if !ok {
+		return nil, nil, false, false
+	}
+	name, ok := call.Function.(*Identifier)
+	if !ok {
+		return nil, nil, false, false
+	}
+	if name.Value == "recv" && len(call.Arguments) == 1 {
+		return call, binding, false, true
+	}
+	if name.Value == "send" && binding == nil && len(call.Arguments) == 2 {
+		return call, nil, true, true
+	}
+	return nil, nil, false, false
+}
+
 type SelectStatement struct {
 	Token Token // SELECT
 	Cases []*SelectCaseStatement

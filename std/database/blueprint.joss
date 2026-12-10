@@ -1,0 +1,326 @@
+// Pure-Joss Blueprint & Schema::create / Schema::table (`std/database/blueprint.joss`).
+// Replaces `fn_Blueprint_*`, `fn_Schema_create`, `fn_Schema_table` in `joss_builtins_rt.inc`.
+private func __joss_bp_add_col(map $bp, string $name, string $sqlType, bool $isPk): map {
+    array $cols = isset($bp ["cols"]) ? $bp ["cols"] : []
+    $cols [] = {
+    "name": $name,
+    "type": $sqlType,
+    "pk": $isPk,
+    "nullable": false,
+    "unique": false,
+    "has_default": false,
+    "default_val": ""
+}
+$bp ["cols"] = $cols
+return $bp
+}
+
+public func Blueprint_id(map $bp, string $name = "id"): map {
+    return __joss_bp_add_col($bp, $name, "INTEGER PRIMARY KEY AUTOINCREMENT", true)
+}
+
+public func Blueprint_increments(map $bp, string $name = "id"): map {
+    return Blueprint_id($bp, $name)
+}
+
+public func Blueprint_char(map $bp, string $name, int $len = 255): map {
+    return __joss_bp_add_col($bp, $name, "VARCHAR(" . strval($len) . ")", false)
+}
+
+public func Blueprint_string(map $bp, string $name, int $len = 255): map {
+    return __joss_bp_add_col($bp, $name, "VARCHAR(" . strval($len) . ")", false)
+}
+
+public func Blueprint_integer(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "INTEGER", false)
+}
+
+public func Blueprint_tinyInteger(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "SMALLINT", false)
+}
+
+public func Blueprint_smallInteger(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "SMALLINT", false)
+}
+
+public func Blueprint_mediumInteger(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "INTEGER", false)
+}
+
+public func Blueprint_bigInteger(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "BIGINT", false)
+}
+
+public func Blueprint_unsignedInteger(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "INTEGER", false)
+}
+
+public func Blueprint_unsignedBigInteger(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "BIGINT", false)
+}
+
+public func Blueprint_text(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "TEXT", false)
+}
+
+public func Blueprint_mediumText(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "TEXT", false)
+}
+
+public func Blueprint_longText(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "TEXT", false)
+}
+
+public func Blueprint_date(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "DATE", false)
+}
+
+public func Blueprint_dateTime(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "DATETIME", false)
+}
+
+public func Blueprint_time(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "TIME", false)
+}
+
+public func Blueprint_boolean(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "BOOLEAN", false)
+}
+
+public func Blueprint_json(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "TEXT", false)
+}
+
+public func Blueprint_enum(map $bp, string $name, mixed $vals = null): map {
+    return __joss_bp_add_col($bp, $name, "TEXT", false)
+}
+
+public func Blueprint_float(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "DOUBLE PRECISION", false)
+}
+
+public func Blueprint_double(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "DOUBLE PRECISION", false)
+}
+
+public func Blueprint_decimal(map $bp, string $name, int $p = 10, int $s = 2): map {
+    return __joss_bp_add_col($bp, $name, "DECIMAL(" . strval($p) . "," . strval($s) . ")", false)
+}
+
+public func Blueprint_timestamp(map $bp, string $name): map {
+    return __joss_bp_add_col($bp, $name, "TIMESTAMP", false)
+}
+
+public func Blueprint_timestamps(map $bp): map {
+    $bp = __joss_bp_add_col($bp, "created_at", "DATETIME", false)
+    $bp = Blueprint_nullable($bp)
+    $bp = __joss_bp_add_col($bp, "updated_at", "DATETIME", false)
+    return Blueprint_nullable($bp)
+}
+
+public func Blueprint_softDeletes(map $bp): map {
+    $bp = __joss_bp_add_col($bp, "deleted_at", "DATETIME", false)
+    return Blueprint_nullable($bp)
+}
+
+public func Blueprint_nullable(map $bp): map {
+    array $cols = isset($bp ["cols"]) ? $bp ["cols"] : []
+    int $n = count($cols)
+    ($n > 0) ? {
+        map $last = $cols [$n - 1]
+        $last ["nullable"] = true
+        $cols [$n - 1] = $last
+        $bp ["cols"] = $cols
+    }
+    return $bp
+}
+
+public func Blueprint_unique(map $bp, mixed $cols = null) : map {
+    array $arr = isset($bp ["cols"]) ? $bp ["cols"] : []
+    int $n = count($arr)
+    ($n > 0) ? {
+        map $last = $arr [$n - 1]
+        $last ["unique"] = true
+        $arr [$n - 1] = $last
+        $bp ["cols"] = $arr
+    }
+    return $bp
+}
+
+public func Blueprint_default(map $bp, mixed $val) : map {
+    array $arr = isset($bp ["cols"]) ? $bp ["cols"] : []
+    int $n = count($arr)
+    ($n > 0) ? {
+        map $last = $arr [$n - 1]
+        $last ["has_default"] = true
+        $last ["default_val"] = is_int($val) ? strval($val) : ("'" . str_replace("'", "''", strval($val)) . "'")
+        $arr [$n - 1] = $last
+        $bp ["cols"] = $arr
+    }
+    return $bp
+}
+
+public func Blueprint_unsigned(map $bp) : map {
+    return $bp
+}
+
+public func Blueprint_comment(map $bp, string $text): map {
+    return $bp
+}
+
+public func Blueprint_after(map $bp, string $column): map {
+    array $columns = isset($bp ["cols"]) ? $bp ["cols"] : []
+    int $count = count($columns)
+    ($count > 0) ? {
+        map $last = $columns [$count - 1]
+        $last ["after"] = $column
+        $columns [$count - 1] = $last
+        $bp ["cols"] = $columns
+    }
+    return $bp
+}
+
+public func Blueprint_dropColumn(map $bp, mixed $cols) : map {
+    return $bp
+}
+
+public func Blueprint_renameColumn(map $bp, string $fromCol, string $toCol): map {
+    return $bp
+}
+
+public func Blueprint_index(map $bp, mixed $cols, string $name = ""): map {
+    return $bp
+}
+
+public func Blueprint_uniqueIndex(map $bp, mixed $cols, string $name = ""): map {
+    return $bp
+}
+
+public func Blueprint_dropIndex(map $bp, string $name): map {
+    return $bp
+}
+
+public func Blueprint_foreign(map $bp, mixed $cols, string $name = ""): map {
+    array $keys = isset($bp ["foreign_keys"]) ? $bp ["foreign_keys"] : []
+    $keys [] = {"columns": $cols, "name": $name, "references": [], "table": "", "on_delete": ""
+}
+$bp ["foreign_keys"] = $keys
+return $bp
+}
+
+private func __joss_set_foreign_option(map $bp, string $option, mixed $value): map {
+    array $keys = isset($bp ["foreign_keys"]) ? $bp ["foreign_keys"] : []
+    int $count = count($keys)
+    ($count > 0) ? {
+        map $key = $keys [$count - 1]
+        $key [$option] = $value
+        $keys [$count - 1] = $key
+        $bp ["foreign_keys"] = $keys
+    }
+    return $bp
+}
+
+public func Blueprint_references(map $bp, mixed $cols) : map {
+    return __joss_set_foreign_option($bp, "references", $cols)
+}
+
+public func Blueprint_on(map $bp, string $table): map {
+    return __joss_set_foreign_option($bp, "table", $table)
+}
+
+public func Blueprint_onDelete(map $bp, string $action): map {
+    return __joss_set_foreign_option($bp, "on_delete", $action)
+}
+
+public func __joss_host_Schema_create(string $table, mixed $callback): bool {
+    bool $created = __joss_schema_create($table, $callback)
+    (env("JOSS_VERIFY_MIGRATION_SCHEMA", "") == "1") ? {
+        guard ($created && __joss_host_Schema_hasTable($table)) : {
+            throw "La migración no creó la tabla " . $table
+        }
+    }
+    return $created
+}
+
+private func __joss_schema_create(string $table, mixed $callback): bool {
+    guard (strlen($table) > 0) : {
+        return false
+    }
+    string $full = __joss_schema_prefixed_table($table)
+    map $bp = {"table": $full, "cols": []
+}
+($callback != null) ? {
+    $callback($bp)
+}
+array $cols = isset($bp ["cols"]) ? $bp ["cols"] : []
+guard (count($cols) > 0) : {
+    return false
+}
+array<string> $defs = []
+foreach ($cols as $col) {
+    string $def = strval($col ["name"]) . " " . strval($col ["type"])
+    bool $isPk = isset($col ["pk"]) && ($col ["pk"] === true)
+    (!$isPk) ? {
+        bool $nullable = isset($col ["nullable"]) && ($col ["nullable"] === true)
+        (!$nullable) ? {
+            $def = $def . " NOT NULL"
+        }
+        (isset($col ["unique"]) && ($col ["unique"] === true)) ? {
+            $def = $def . " UNIQUE"
+        }
+        (isset($col ["has_default"]) && ($col ["has_default"] === true)) ? {
+            $def = $def . " DEFAULT " . strval($col ["default_val"])
+        }
+    }
+    $defs [] = $def
+}
+array $keys = isset($bp ["foreign_keys"]) ? $bp ["foreign_keys"] : []
+foreach ($keys as $key) {
+    map $foreign = $key
+    string $definition = __joss_schema_foreign_definition($foreign)
+    guard (strlen($definition) > 0) : {
+        return false
+    }
+    $defs [] = $definition
+}
+string $sql = "CREATE TABLE IF NOT EXISTS " . $full . " (" . implode(", ", $defs) . ")"
+(__joss_db_is_connected()) ? {
+    return __joss_db_execute($sql, []) >= 0
+}
+return true
+}
+
+public func __joss_host_Schema_table(string $table, mixed $callback) : bool {
+    guard (strlen($table) > 0) : {
+        return false
+    }
+    string $full = __joss_schema_prefixed_table($table)
+    map $bp = {"table" : $full, "cols" : []
+}
+($callback != null) ? {
+    $callback($bp)
+}
+array $keys = isset($bp ["foreign_keys"]) ? $bp ["foreign_keys"] : []
+array $cols = isset($bp ["cols"]) ? $bp ["cols"] : []
+(count($keys) > 0 && __joss_schema_uses_sqlite()) ? {
+    return __joss_sqlite_alter_foreign($full, $cols, $keys)
+}
+(env("JOSS_VERIFY_MIGRATION_SCHEMA", "") == "1") ? {
+    foreach ($keys as $key) {
+        string $name = strval($key ["name"])
+        guard (__joss_host_Schema_hasForeign($table, $name)) : {
+            throw "La migración requiere agregar una clave foránea a una tabla existente: " . $table . " (" . $name . ")"
+        }
+    }
+}
+foreach ($cols as $col) {
+    string $sql = "ALTER TABLE " . $full . " ADD COLUMN " . strval($col ["name"]) . " " . strval($col ["type"])
+    (isset($col ["after"])) ? {
+        $sql = $sql . __joss_schema_after_clause(strval($col ["after"]))
+    }
+    (__joss_db_is_connected()) ? {
+        __joss_db_execute($sql, [])
+    }
+}
+return true
+}

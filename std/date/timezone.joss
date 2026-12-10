@@ -11,6 +11,11 @@ public class TimeZoneRules {
             return($value >= 2147483648) ? $value - 4294967296 : $value
         }
         int $high = TimeZoneRules::u32($bytes, $offset)
+        // Sign-extend the high word before scaling. A negative pre-epoch
+        // transition would otherwise overflow checked integer arithmetic.
+        ($high >= 2147483648) ? {
+            $high = $high - 4294967296
+        }
         int $low = TimeZoneRules::u32($bytes, $offset + 4)
         return $high * 4294967296 + $low
     }

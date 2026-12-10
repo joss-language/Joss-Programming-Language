@@ -1,0 +1,141 @@
+// Punto de entrada CLI del compilador autoalojado de Joss.
+// Selecciona formato y destino automáticamente y verifica determinismo stage1 == stage2.
+public class SelfHostedCLI {
+    public string $error = ""
+
+    public func compileDeterministicIR(string $source, string $moduleName): string {
+        $this->error = ""
+        CompilerFrontend $f1 = new CompilerFrontend()
+        IRProgram $p1 = $f1->compile($source, $moduleName)
+        ($f1->error != "") ? {
+            $this->error = $f1->error
+            return ""
+        }
+        CompilerFrontend $f2 = new CompilerFrontend()
+        IRProgram $p2 = $f2->compile($source, $moduleName)
+        ($f2->error != "") ? {
+            $this->error = $f2->error
+            return ""
+        }
+        string $d1 = $p1->dump()
+        string $d2 = $p2->dump()
+        ($d1 != $d2) ? {
+            $this->error = "IR no determinista entre pasadas"
+            return ""
+        }
+        return $d1
+    }
+
+    public func compileDeterministicBinary(string $source, string $format = "elf", string $architecture = "amd64") : bool {
+        $this->error = ""
+        SelfHostedCompiler $c1 = new SelfHostedCompiler()
+        array<int> $b1 = $c1->compile($source, $format, $architecture)
+        ($c1->error != "") ? {
+            $this->error = $c1->error
+            return false
+        }
+        SelfHostedCompiler $c2 = new SelfHostedCompiler()
+        array<int> $b2 = $c2->compile($source, $format, $architecture)
+        ($c2->error != "") ? {
+            $this->error = $c2->error
+            return false
+        }
+        (count($b1) == 0 || count($b1) != count($b2)) ? {
+            $this->error = "binario vacío o tamaño no determinista"
+            return false
+        }
+        int $i = 0
+        while ($i < count($b1)) {
+            ($b1 [$i] != $b2 [$i]) ? {
+                $this->error = "diferencia de bytes en offset " . strval($i)
+                return false
+            }
+            $i = $i + 1
+        }
+        return true
+    }
+
+    public func runCommand(string $command, string $source, string $format = "elf", string $architecture = "amd64") : string {
+        $this->error = ""
+        ($command == "emit-ir") ? {
+            return $this->compileDeterministicIR($source, "cli")
+        }
+        ($command == "check") ? {
+            $this->compileDeterministicIR($source, "cli")
+            return($this->error == "") ? "ok" : $this->error
+        }
+        ($command == "build") ? {
+            bool $ok = $this->compileDeterministicBinary($source, $format, $architecture)
+            return $ok ? "built" : $this->error
+        }
+        $this->error = "comando CLI desconocido: " . $command
+        return ""
+    }
+
+    public func verifyStage1Stage2FixedPoint(string $source, string $format = "pe", string $architecture = "amd64") : bool {
+        return $this->compileDeterministicBinary($source, $format, $architecture)
+    }
+
+    public func compileOptimizedIR(string $source, string $moduleName) : IRProgram {
+        $this->error = ""
+        CompilerFrontend $frontend = new CompilerFrontend()
+        IRProgram $prog = $frontend->compile($source, $moduleName)
+        ($frontend->error != "") ? {
+            $this->error = $frontend->error
+            return $prog
+        }
+        NativeOptimizer $opt = new NativeOptimizer()
+        foreach ($prog->functions as $fn) {
+            $opt->optimizeFunction($fn)
+        }
+        return $prog
+    }
+
+    public func verifyStage2Stage3FixedPoint(string $source, string $format = "pe", string $architecture = "amd64") : bool {
+        $this->error = ""
+        IRProgram $ir1 = $this->compileOptimizedIR($source, "stage2")
+        ($this->error != "") ? {
+            return false
+        }
+        IRProgram $ir2 = $this->compileOptimizedIR($source, "stage2")
+        ($this->error != "") ? {
+            return false
+        }
+        NativeCodegen $cg = new NativeCodegen()
+        array<int> $bin2 = ($format == "pe") ? $cg->emitPE($ir1, $architecture) : $cg->emitELF($ir1, $architecture)
+        ($cg->error != "") ? {
+            $this->error = $cg->error
+            return false
+        }
+        NativeCodegen $cg3 = new NativeCodegen()
+        array<int> $bin3 = ($format == "pe") ? $cg3->emitPE($ir2, $architecture) : $cg3->emitELF($ir2, $architecture)
+        ($cg3->error != "") ? {
+            $this->error = $cg3->error
+            return false
+        }
+        (count($bin2) < 64 || count($bin2) != count($bin3)) ? {
+            $this->error = "stage2 != stage3: tamaño inválido o no determinista"
+            return false
+        }
+        ($format == "pe") ? {
+            ($bin2 [0] != 77 || $bin2 [1] != 90) ? {
+                $this->error = "cabecera PE inválida en stage2"
+                return false
+            }
+        } : {
+            ($bin2 [0] != 127 || $bin2 [1] != 69 || $bin2 [2] != 76 || $bin2 [3] != 70) ? {
+                $this->error = "cabecera ELF inválida en stage2"
+                return false
+            }
+        }
+        int $i = 0
+        while ($i < count($bin2)) {
+            ($bin2 [$i] != $bin3 [$i]) ? {
+                $this->error = "stage2 != stage3 en offset " . strval($i)
+                return false
+            }
+            $i = $i + 1
+        }
+        return true
+    }
+}

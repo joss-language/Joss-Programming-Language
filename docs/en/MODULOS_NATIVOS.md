@@ -134,6 +134,34 @@ automatically makes all stored values safe.
 
 ## System, plugins and tasks
 
+`Memory::gcStats()` reports reclaimed objects (`objects_reclaimed`) and reclaimed bytes (`bytes_reclaimed`) separately. In native execution, `bytes_reserved` measures memory held by the GC heap, `bytes_reusable` measures the capacity of freed objects, and `bytes_released` counts bytes cumulatively returned to the platform allocator. `Memory::rss()` measures the process, and `Memory::arenaUsed()` reports active arena usage without walking its chunks.
+
+In native execution, `worker_capacity` reports the number of logical CPUs detected by the runtime on its first successful query. Linux uses the main thread’s affinity. On Windows with multiple processor groups, the process mask may cover only the primary group. This capacity is independent of the number of active threads or tasks.
+
+Several tasks can await the same `Future`. The task publishes its result and notifies each waiter, including in programs without `cancel`. If the task has a dedicated thread, a single thread joins it and releases its native resource.
+
+On Linux, `cancel` wakes a blocked plain TCP read inside an `async` task. If cancellation wins the wait, `await` propagates `ExecutionCancelled`. The connection stays open and another task can read from it.
+
+`thread_handles` counts native thread resources still held by a `Future`. The runtime releases them when `await` completes or when it collects an unreachable `Future` whose thread has exited.
+
+Each closure instance carries its own capture environment. The native call passes that environment directly to the compiled function.
+
+Each native thread has its own allocation state. A task uses the managed heap until it opens an arena of its own. When a request starts an `async` task, the GC takes ownership of the request blocks at request close. Captures and results can keep references into those blocks.
+
+`await` returns a task result as `mixed` and preserves the value type. A boolean result retains its identity in strict comparisons.
+
+An uncaught exception on the entry thread ends execution with status 1. In the Windows in-memory JIT, a failing task records the error and `await` ends execution with that status after joining the thread. On POSIX targets, `joss run` executes programs that use `async` through a linked native binary to resolve threading functions.
+
+`try/catch` handlers live on the stack of the thread that installed them. Leaving a `try` via `return`, `break` or `continue` removes the handlers for the scopes being exited.
+
+`JossArena` reserves its first chunk on allocation. On reuse, it clears previously used memory as it hands it out. `snapshot($handle)` returns a `JossBytes` copy independent of the explicit arena or `null` if the handle has expired or belongs to another arena.
+
+At request completion, the runtime checks the persistent heap threshold. On a WebSocket upgrade, it keeps the route in the managed heap and resets the HTTP arena before calling the handler and reading frames. The collector validates root ranges before marking and traverses the graph with an address index and a queue of live objects. The entry thread can collect when every active task has published its stack and roots while waiting safely in `sleep`, `usleep`, `await` or `Socket::accept`. Tasks also publish roots during TCP and TLS reads of text and bytes. The collector retains the receive buffer and treats it as bytes without references. Tasks withdraw their roots before resuming. Collection is deferred if a task is still running or has an active arena. `Memory::gcStats()` reports the number of tasks at a safe wait in `parked_threads`.
+
+The `memory` session driver keeps a snapshot per session, releases the previous snapshot on save, and removes expired sessions on read. `SESSION_MAX_ENTRIES` bounds the store and favors the most recently used sessions.
+
+With `MEMORY_WARN_MB`, the server warns when RSS reaches the limit in MiB. It warns again after observing a recovery below the limit and another crossing. The optional `MEMORY_AUTO_TRIM_MB` limit requests one trim per crossing.
+
 | Signature | Contract |
 |---|---|
 | `System::env(clave,[default])` | Value of r.Env or default. |

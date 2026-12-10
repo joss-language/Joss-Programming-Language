@@ -23,7 +23,7 @@ without interrupting the learning journey.
 | `mixed` | Explicit decision to allow a variable or parameter to accept values of different types over time. |
 | `void` | Return type that explicitly indicates that a function performs actions but returns no value. |
 | `unknown` | Internal state of the analyzer when it does not yet know a type; it is not a keyword for declaring variables. |
-| `null` / `nil` | Absence of value; `null` is the recommended canonical form and `nil` is accepted as a compatibility synonym. |
+| `null` | The only literal that represents the absence of a value. |
 | Nullable | Type that allows a concrete value or `null`, written as `string|null` or with the shorthand `string?`. |
 | Expression | Code fragment that evaluates and produces a value: `2 + 3`, `"Hola " . $nombre` or `($edad >= 18) ? "Mayor" : "Menor"`. |
 | Statement | Instruction that performs a step within the program: declaring a variable, displaying a message, repeating a loop or returning. |

@@ -1,0 +1,12 @@
+// Select one action while the runtime holds the runnable queue lock.
+// Return 0 to keep the pool, 1 to wake a worker or 2 to reserve a new one.
+// The scheduler calls this function while locked. Keep it allocation-free.
+public func __joss_sched_worker_action(int $idle, int $workers, int $capacity): int {
+    guard ($idle <= 0) : {
+        return 1
+    }
+    guard ($workers >= $capacity) : {
+        return 2
+    }
+    return 0
+}

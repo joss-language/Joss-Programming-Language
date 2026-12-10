@@ -11,7 +11,11 @@ import (
 )
 
 func startProgram(args []string) {
-	_, rest := takeExecutionMode(args)
+	rest, err := sanitizeNativeExecutionArgs(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 
 	if _, err := os.Stat("main.joss"); os.IsNotExist(err) {
 		fmt.Println(i18n.Tr("cliErrNoMain"))
@@ -33,7 +37,7 @@ func startProgram(args []string) {
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin
 	cmd.Env = append(os.Environ(), "JOSS_GUI=true", "JOSS_PROGRAM_START=true")
-	if runErr := cmd.Run(); runErr != nil {
+	if runErr := waitForDesktopProgram(cmd); runErr != nil {
 		fmt.Printf("❌ [Desktop GUI] Error ejecutando aplicación nativa: %v\n", runErr)
 		os.Exit(1)
 	}

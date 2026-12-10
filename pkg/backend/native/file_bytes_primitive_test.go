@@ -8,7 +8,7 @@ import (
 	"github.com/jossecurity/joss/pkg/ir"
 )
 
-func TestFileGetBytesBuiltinEmitsForSupportedTargets(t *testing.T) {
+func TestFileGetBytesBuiltinHonorsPerTargetFileABI(t *testing.T) {
 	targets := []backend.Target{
 		{OS: "linux", Arch: "amd64"},
 		{OS: "darwin", Arch: "amd64"},
@@ -40,6 +40,13 @@ func TestFileGetBytesBuiltinEmitsForSupportedTargets(t *testing.T) {
 			}
 			if !strings.Contains(prog.Dump(), "__joss_file_get_bytes") {
 				t.Fatal("IR lost the byte-reader builtin")
+			}
+			if target.OS == "windows" && target.Arch == "arm64" {
+				for _, symbol := range []string{"CreateFileA\x00", "GetFileSizeEx\x00", "ReadFile\x00", "CloseHandle\x00"} {
+					if !strings.Contains(string(binary), symbol) {
+						t.Fatalf("Windows ARM64 file adapter is missing import %s", strings.TrimSuffix(symbol, "\x00"))
+					}
+				}
 			}
 		})
 	}

@@ -19,7 +19,7 @@ on:
           - prerelease
           - published
       release_tag:
-        description: "Etiqueta de versión (ej. v3.8.0). Si se omite, se lee de pkg/version/version.go"
+        description: "Etiqueta de versión (ej. v3.8.0). Si se omite, se lee de std/cli/version.joss"
         required: false
         type: string
       validation_mode:
@@ -75,9 +75,15 @@ jobs:
       - name: 🏷️ Resolve release metadata
         id: meta
         shell: bash
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
-          raw_ver=$(grep -oP 'const Version = "\K[^"]+' pkg/version/version.go || echo "0.0.0-dev")
-          input_tag="${{ inputs.release_tag }}"
+          raw_ver=$(sed -nE 's/^[[:space:]]*public[[:space:]]+static[[:space:]]+string[[:space:]]+\$version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' std/cli/version.joss)
+          if [ -z "$raw_ver" ]; then
+            echo "::error::No se pudo leer la versión de std/cli/version.joss"
+            exit 1
+          fi
+          input_tag="$INPUT_RELEASE_TAG"
           if [ -n "$input_tag" ]; then
             tag="$input_tag"
           else
@@ -112,20 +118,8 @@ jobs:
       - name: 🏗️ Architectural Contract Gate
         run: go test -v -count=1 ./tests/architecture
 
-      - name: Build Rust runtime for C11 tests
-        run: cargo build --release --manifest-path runtime/rust/Cargo.toml --target-dir "$RUNNER_TEMP/joss-rust"
-
-      - name: ⚙️ C11 Native Runtime strict build & test (-Wall -Wextra -Werror)
-        shell: bash
-        run: |
-          clang -Wall -Wextra -Werror -O2 \
-            -DJOSS_HAS_RUST_RT=1 -DJOSS_DB_DISABLE_PG -DJOSS_DB_DISABLE_MYSQL -DJOSS_DB_DISABLE_ODBC \
-            runtime/native/joss_rt.c runtime/native/joss_web_rt.c \
-            runtime/native/joss_db_rt.c \
-            runtime/native/joss_rt_test.c \
-            "$RUNNER_TEMP/joss-rust/release/libjoss_rt_rs.a" \
-            -lsqlite3 -lcrypto -pthread -ldl -lm -o "$RUNNER_TEMP/joss_rt_test"
-          "$RUNNER_TEMP/joss_rt_test"
+      - name: ✅ Zero Rust & Zero C11 Core Gate
+        run: go test -v ./tests/architecture -run TestArchitecture_ZeroRustAndZeroCInCore
 
       - name: 🔬 Core race-detector suite (full validation mode)
         if: ${{ inputs.validation_mode == 'full' }}
@@ -144,7 +138,7 @@ jobs:
             echo "| **Modo de validación** | \`${{ inputs.validation_mode }}\` |"
             echo "| **Catálogos y go vet** | ✅ Verificados |"
             echo "| **Architectural Gate** | ✅ Aprobado |"
-            echo "| **Runtime Nativo C11** | ✅ 0 warnings (\`-Werror\`) + \`joss_rt_test\` PASS |"
+            echo "| **Runtime Nativo** | ✅ Joss Puro (\`x86_64\`/\`AArch64\`, Zero Rust/C11) |"
           } >> "$GITHUB_STEP_SUMMARY"
 
   # =========================================================================
@@ -171,16 +165,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-
-      - name: 🦀 Build Rust runtime staticlib for native tests
-        shell: bash
-        run: |
-          rustup target add x86_64-pc-windows-gnu
-          cargo build --release --manifest-path runtime/rust/Cargo.toml --target x86_64-pc-windows-gnu
-          rust_rt_posix="$PWD/runtime/rust/target/x86_64-pc-windows-gnu/release/libjoss_rt_rs.a"
-          test -s "$rust_rt_posix"
-          rust_rt_lib="$(cygpath -w "$rust_rt_posix")"
-          echo "JOSS_RUST_RT_LIB=$rust_rt_lib" >> "$GITHUB_ENV"
 
       - name: 🔨 Build multi-platform archives (build_all.ps1)
         id: build_dist
@@ -535,6 +519,16 @@ jobs:
             exit 1
           fi
 
+          git check-ref-format "refs/tags/$RELEASE_TAG"
+          tag_refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$RELEASE_TAG" --jq '.[].ref')
+          if grep -Fqx -- "refs/tags/$RELEASE_TAG" <<< "$tag_refs"; then
+            tagged_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq '.sha')
+            if [ "$tagged_sha" != "$GITHUB_SHA" ]; then
+              echo "::error::La etiqueta $RELEASE_TAG apunta a $tagged_sha. El workflow compiló $GITHUB_SHA."
+              exit 1
+            fi
+          fi
+
           cat << EOF > "$RUNNER_TEMP/release_header.md"
           ## 🚀 Joss ${RELEASE_TAG}
 
@@ -557,7 +551,7 @@ jobs:
           if gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
             echo "🔄 Actualizando release existente '$RELEASE_TAG'..."
             gh release upload "$RELEASE_TAG" "${FILES[@]}" --repo "$GH_REPO" --clobber
-            edit_args=(release edit "$RELEASE_TAG" --repo "$GH_REPO")
+            edit_args=(release edit "$RELEASE_TAG" --repo "$GH_REPO" --target "$GITHUB_SHA")
             if [ "$RELEASE_TYPE" = "draft" ]; then
               edit_args+=(--draft=true --prerelease=false)
             elif [ "$RELEASE_TYPE" = "prerelease" ]; then
@@ -568,7 +562,7 @@ jobs:
             gh "${edit_args[@]}"
           else
             echo "🎉 Creando nueva release '$RELEASE_TAG' ($RELEASE_TYPE)..."
-            create_args=(release create "$RELEASE_TAG" --repo "$GH_REPO" --title "Joss $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release_header.md" --generate-notes)
+            create_args=(release create "$RELEASE_TAG" --repo "$GH_REPO" --target "$GITHUB_SHA" --title "Joss $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release_header.md" --generate-notes)
             if [ "$RELEASE_TYPE" = "draft" ]; then
               create_args+=(--draft)
             elif [ "$RELEASE_TYPE" = "prerelease" ]; then
@@ -576,6 +570,14 @@ jobs:
             fi
             create_args+=("${FILES[@]}")
             gh "${create_args[@]}"
+          fi
+
+          if [ "$RELEASE_TYPE" != "draft" ]; then
+            tagged_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq '.sha')
+            if [ "$tagged_sha" != "$GITHUB_SHA" ]; then
+              echo "::error::La etiqueta publicada $RELEASE_TAG apunta a $tagged_sha. Se esperaba $GITHUB_SHA."
+              exit 1
+            fi
           fi
 
           rel_url=$(gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json url --jq .url)
@@ -598,7 +600,7 @@ jobs:
             echo ""
             echo "| Etapa | Estado | Detalle |"
             echo "| :--- | :---: | :--- |"
-            echo "| **1. Pre-flight & Quality Gate** | ✅ | Cataloggen, Docgen, \`go vet\`, C11 \`-Werror\`, Architecture Gate |"
+            echo "| **1. Pre-flight & Quality Gate** | ✅ | Cataloggen, Docgen, \`go vet\`, Zero Rust/C11, Architecture Gate |"
             echo "| **2a. Core Multi-Platform Build** | ✅ | Windows, Linux, macOS, Android, Mobile SDK (${BUILD_TIME} min) |"
             if [ "$VSCODE_STATUS" = "success" ]; then
               echo "| **2b. VS Code Extension (.vsix)** | ✅ | Empaquetado y auditado (\`npm audit\`) |"

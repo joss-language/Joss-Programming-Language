@@ -2,12 +2,12 @@
 
 [Index](README.md) · Before: [getting started](PRIMEROS_PASOS.md) · After: [analyzer](ANALIZADOR.md)
 
-The canonical source of commands is `cmd/joss/main.go`. `joss help` displays the installed interactive help and `joss version` shows the current compiler version (`3.6.8.3`).
+The canonical source of commands is `cmd/joss/main.go`. `joss help` displays the installed interactive help. `joss version` shows the version defined in `std/cli/version.joss`, which also supplies `JOSS_VERSION` and distribution packaging.
 
 The CLI is the program that receives commands in the terminal. It includes an interactive
 REPL environment (`joss repl`), direct script execution (`joss run`), a native web server
 (`joss server start` / `joss server`), desktop mode (`joss program start`), and AOT compilation (`joss build`).
-All execution and compilation commands run **100% on Joss Native** (canonical IR + machine code / LLVM `-O3` + modular C11 runtime).
+The shared pipeline validates the `PreparedProgram`, generates Joss Native IR, and emits x86-64 or AArch64 machine code.
 
 ---
 
@@ -19,29 +19,91 @@ joss repl
 joss server start
 joss program start
 joss build [archivo.joss] [opciones]
+joss targets [--json] [--target=os-arch]
 joss emit-ir [archivo.joss] [-o salida.ir]
 joss analyze [archivo.joss]
 joss update [-f|--canary|--stable]
 ```
 
-- `run [archivo]`: Executes a `.joss` script after analyzing the project (`LoadProject`) using the **Joss Native JIT** engine (Tier-1 machine code / Tier-2 LLVM). Semantic errors block execution; warnings do not.
+- `run [archivo]`: Runs a `.joss` script with **Joss Native JIT**. External calls that require the system loader run in a linked native executable. Semantic errors block execution and warnings allow it to proceed.
 - `repl`: Starts the interactive console (Read-Eval-Print Loop) with prompt `joss> ` on Joss Native to evaluate expressions, test functions, and experiment with code in real time. Type `exit` or press `Ctrl+C` to quit.
-- `server start` (or `joss server`): Requires `main.joss`. Starts the native HTTP server (`std/http` + `runtime/native/joss_web_rt.c`). Press `q` or `Ctrl+C` to stop it safely.
-- `program start`: Starts the application in native desktop mode (`runtime/native/joss_gui_rt.c` with WebView2/WebKitGTK/WKWebView).
-- `build [archivo.joss]`: Runs semantic analysis (`PreparedProgram`), lowering to Joss Native IR (`pkg/ir`), SSA verification, and AOT compilation (`pkg/backend/native` + `pkg/backend/llvm`), producing a self-contained standalone binary without embedded Go runtime or external DLLs.
-  - **Pure CLI binaries**: Compiled into ultra-compact pure machine code (~14 KB - 32 KB) with no external dependencies.
-  - **Full applications with web/DB/GUI services**: Selectively link only the C11 modules in `runtime/native/` required by the program and seal encrypted assets/variables (`env.enc` with AES-256) inside the executable.
+- `server start` / `joss server`: Requires `main.joss`. Starts the native HTTP server from `std/http`. Press `q` or `Ctrl+C` to stop it.
+  The live-reload server analyzes the project again at startup. If the native executable remains cached and the view structure matches, it refreshes the HTML fragments and reuses the executable without generating IR or machine code again.
+
+- `program start`: Builds and starts the desktop application. On Windows, apps that start with `Server::start()` listen on loopback and open a Microsoft Edge app window. Closing that window stops the local server. Executables created by `joss build --gui` have the same lifecycle on Windows. When you run `joss program start` from a terminal, you can also stop it with `q`.
+- `build [archivo.joss]`: Analyzes the project, lowers the `PreparedProgram` to IR, verifies SSA, and emits a native executable (`pkg/backend/native`). The platform loader resolves shared libraries used by the application.
+  - Size depends on the reachable functions and the target format.
+  - Web applications can embed assets and encrypted configuration (`env.enc`) in the executable.
   - `-o <salida>`: Custom name or path for the final executable binary.
   - `--target=<os>-<arch>` (or direct shortcuts `joss build linux`, `joss build macos`, `joss build android`): Built-in cross-compilation for `windows-amd64`, `windows-arm64`, `linux-amd64`, `linux-arm64`, `darwin-arm64` (Apple Silicon), `darwin-amd64`, and `android-arm64` (Termux).
-  - `--release`: Production-optimized build (`-O3` on LLVM IR and `joss_rt.c`) without debug symbols.
+  - `--release`: Production build without debug symbols.
   - `--debug`: Build with debugging information.
-  - `--trace`: Emits and preserves intermediate artifacts from the native pipeline (`.ir`, `.ll`).
+  - `--trace`: Shows the stages of the native compilation pipeline.
   - `--native`: Accepted for compatibility with existing scripts (Joss Native is the only active engine).
   - `build package [ruta]`: Packages extensions and plugins into Ed25519-signed `.jp` (v2) packages containing pure bytecode.
   - `build web`: Prepares assets and static distribution for web deployment.
+- `targets`: Displays the canonical native support matrix. It distinguishes `emit-only`, `core-verified`, and `stdlib-verified`; cross-compilation or a valid executable header never promotes a target to verified on its own. `--json` emits the stable CI report and `--target=<os>-<arch>` filters one combination.
 - `emit-ir [archivo.joss] [-o salida.ir]`: Emits the canonical intermediate representation (Joss Native IR) in deterministic textual format after semantic analysis and lowering.
 - `analyze [archivo]`: Analyzes the project through `semanticanalyzer.LoadProject` (including the entry point, `routes.joss`, `api.joss`, and `app/**/*.joss`). Returns a non-zero exit code if errors exist and preserves file/line/column. See [ANALIZADOR.md](ANALIZADOR.md).
 - `update`: Uses the updater implemented by the CLI (`--canary`, `--stable`, `-f`).
+
+
+<a id="extern"></a>
+
+### Call a C shared library with `extern`
+
+This example adds two 64-bit integers in C. Use a C compiler to create the library and Joss to compile and run the program. Work in a directory containing `example.c` and `main.joss`, with `gcc` and `joss` available in the terminal. Both binaries must target the same operating system, architecture, and calling convention.
+
+Save `example.c`. On Windows, `dllexport` makes the symbol available in the DLL export table.
+
+```c
+#include <stdint.h>
+
+#ifdef _WIN32
+__declspec(dllexport)
+#endif
+int64_t joss_example_add(int64_t left, int64_t right) {
+    return left + right;
+}
+```
+
+On x86-64 Windows, save `main.joss` with this declaration. The Joss `int` corresponds to `int64_t`, and the external call is inside `unsafe`.
+
+<!-- joss-check: example.c shared library required -->
+```joss
+extern "C" library "joss_example.dll" {
+    public func joss_example_add(int $left, int $right): int
+}
+
+public func main(): int {
+    unsafe {
+        print(joss_example_add(19, 23))
+    }
+    return 0
+}
+```
+
+Build and test in PowerShell. Add the current directory to the session's `PATH` so the JIT can load the DLL.
+
+```powershell
+$env:Path = "$($PWD.Path);$env:Path"
+gcc -O2 -shared -o joss_example.dll example.c
+joss run main.joss
+joss build main.joss -o example.exe
+& .\example.exe
+```
+
+On Linux, replace `joss_example.dll` with `libjoss_example.so` in `main.joss`, then run these commands. `joss run` uses a linked native executable so the Linux loader can resolve the symbol.
+
+```bash
+gcc -O2 -shared -fPIC -o libjoss_example.so example.c
+export LD_LIBRARY_PATH="$PWD${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+joss run main.joss
+joss build main.joss -o example-linux
+./example-linux
+```
+
+Both runs print `42`. Distribute the shared library with the application or install it where the system loader can find it. Declare signatures with the exact widths and calling convention. The same procedure works for a Rust library exporting functions with the C ABI.
 
 ---
 
@@ -183,7 +245,7 @@ joss test [--filter=nombre] [ruta]
 - `check`: Runs formatting, syntax, semantic analysis, and linter checks. Review its output: a formatting issue is reported as a warning in this pipeline.
 - `format`: On a single file, modifies in place by default unless `--check` is used; on a directory, only writes when `--write` is passed. Always use `joss format ruta --check` in CI.
 - `lint`: Runs static analysis with rules for type consistency, style, and detection of hardcoded secrets or credentials (`--json` for structured integration).
-- `fix`: Applies lexically safe automatic fixes (`let`/`nil` migrations, required visibility, formatting) without touching strings or comments, with `--dry-run` support.
+- `fix`: Applies lexically safe automatic fixes (`let` migration, required visibility, formatting) without touching strings or comments, with `--dry-run` support.
 - `test`: Runs `*_test.joss` files with `test`/`it`, `assert`, `assertTrue`, `assertFalse`, `assertEqual`, `assertNotEqual`, `assertNull`, `assertNotNull`, and `assertThrows`. Place `--filter` before the path: the flag parser stops reading options after the first positional argument.
 
 ---

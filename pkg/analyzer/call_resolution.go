@@ -9,6 +9,7 @@ import (
 )
 
 func (a *Analyzer) inferCall(call *parser.CallExpression, current *scope) typesystem.Type {
+	a.checkRawMemoryReference(call.Function)
 	if identifier, ok := call.Function.(*parser.Identifier); ok {
 		name := identifier.Value
 		if builtin, exists := a.environment.Builtins[name]; exists {
@@ -38,6 +39,9 @@ func (a *Analyzer) inferCall(call *parser.CallExpression, current *scope) typesy
 				}
 			}
 			a.recordResolvedCall(call, "builtin::"+name, CallKindBuiltin, returnType)
+			if name == "in_array" && a.inLoop {
+				a.checkRepeatedSearch(call)
+			}
 			if name == "send" && len(call.Arguments) >= 2 {
 				chanType := a.inferExpression(call.Arguments[0], current)
 				valType := a.inferExpression(call.Arguments[1], current)

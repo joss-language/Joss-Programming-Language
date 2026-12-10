@@ -3,7 +3,7 @@ package parser
 import "strings"
 
 func isTypeStart(token Token) bool {
-	return token.Type == IDENT || token.Type == NULL || token.Type == NIL || token.Type == ASTERISK || token.Type == EXPLICIT
+	return token.Type == IDENT || token.Type == NULL || token.Type == ASTERISK || token.Type == EXPLICIT
 }
 
 func isTypeContinuation(tokenType TokenType) bool {

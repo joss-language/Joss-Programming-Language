@@ -396,10 +396,16 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 	reachable := make(map[string]bool)
 	var worklist []string
 
-	roots := []string{"main", "__joss_http_dispatch", "__joss_plugin_dispatch", "__joss_gc_next_threshold", "__joss_gc_should_manage", "__joss_gc_should_collect", "__joss_gc_sweep", "__joss_gc_trace", "__joss_gc_allocate", "__joss_gc_mark_candidate", "__joss_gc_scan_range", "__joss_gc_scan_roots", "__joss_arena_create", "__joss_arena_alloc", "__joss_arena_reset", "__joss_arena_bytes_used", "__joss_arena_destroy", "__joss_owned_scope_create", "__joss_owned_scope_destroy", "__joss_buffer_create", "__joss_buffer_grow", "__joss_buffer_destroy", "__joss_raw_allocate", "__joss_raw_resize", "__joss_raw_reallocate", "__joss_raw_release"}
+	roots := []string{"main", "__joss_http_dispatch", "__joss_plugin_dispatch", "__joss_csrf_field", "__joss_gmdate", "__joss_rsa_sign_sha256", "__joss_gc_should_manage", "__joss_gc_should_collect", "__joss_gc_sweep", "__joss_gc_trace", "__joss_gc_allocate", "__joss_gc_mark_candidate", "__joss_gc_scan_range", "__joss_gc_scan_roots", "__joss_arena_create", "__joss_arena_alloc", "__joss_arena_reset", "__joss_arena_bytes_used", "__joss_arena_destroy", "__joss_owned_scope_create", "__joss_owned_scope_destroy", "__joss_buffer_create", "__joss_buffer_grow", "__joss_buffer_destroy"}
+	if l.reachGraph != nil && l.reachGraph.HasCapability(analyzer.CapWebSocket) && l.prog.Functions["__joss_http_dispatch"] == nil {
+		roots = append(roots, "joss_ws_run_loop")
+	}
+	roots = append(roots, "__joss_init_static_globals")
 	if l.prog.Functions["__joss_http_dispatch"] != nil {
 		roots = append(roots, "__joss_memory_watchdog_tick")
 	}
+	// The native scheduler calls these stdlib hooks without IR CallInsts.
+	roots = append(roots, "__joss_sched_worker_action", "__joss_sched_queue_push", "__joss_sched_queue_pop")
 	for _, root := range roots {
 		if l.prog.Functions[root] != nil {
 			reachable[root] = true
@@ -425,14 +431,37 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 		for _, blk := range blocks {
 			for _, inst := range blk.Instructions {
 				switch i := inst.(type) {
+				case *BoxValueInst:
+					if i.Dest.Type().Kind == TypeKindDecimal {
+						for _, fn := range decimalBoxRuntime {
+							enqueue(fn)
+						}
+					}
 				case *CallInst:
 					enqueue(i.Callee)
-					// Native lowering uses the ABI-prefixed symbol for calls,
-					// while functions are stored canonically without `fn_`.
-					// Keep the canonical owner alive or route handlers vanish
-					// after DFE even though the dispatcher references them.
 					if strings.HasPrefix(i.Callee, "fn_") {
 						enqueue(strings.TrimPrefix(i.Callee, "fn_"))
+					}
+					if i.Callee == "strtotime" {
+						enqueue("__joss_strtotime")
+					} else if i.Callee == "base64_decode" {
+						enqueue("__joss_base64url_decode_str")
+					} else if i.Callee == "json_decode" {
+						enqueue("__joss_host_JSON_decode")
+					} else if i.Callee == "file_put_contents" {
+						enqueue("__joss_file_put_contents")
+					} else if i.Callee == "unlink" {
+						enqueue("__joss_unlink")
+					} else if i.Callee == "md5" {
+						enqueue("__joss_md5")
+					} else if i.Callee == "whereLike" {
+						enqueue("whereLike")
+					} else if i.Callee == "orWhereLike" {
+						enqueue("orWhereLike")
+					} else if i.Callee == "orderByDesc" {
+						enqueue("orderByDesc")
+					} else if i.Callee == "paginate" {
+						enqueue("paginate")
 					}
 					if isPluginDispatchCallee(i.Callee) {
 						hasPluginUsage = true
@@ -444,6 +473,19 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 					}
 				case *CallBuiltinInst:
 					enqueue(i.BuiltinID)
+					if i.BuiltinID == "strtotime" {
+						enqueue("__joss_strtotime")
+					} else if i.BuiltinID == "base64_decode" {
+						enqueue("__joss_base64url_decode_str")
+					} else if i.BuiltinID == "json_decode" {
+						enqueue("__joss_host_JSON_decode")
+					} else if i.BuiltinID == "file_put_contents" {
+						enqueue("__joss_file_put_contents")
+					} else if i.BuiltinID == "unlink" {
+						enqueue("__joss_unlink")
+					} else if i.BuiltinID == "md5" {
+						enqueue("__joss_md5")
+					}
 					for _, arg := range i.Args {
 						if fp, ok := arg.(*ConstFnPtr); ok {
 							enqueue(fp.FnName)
@@ -451,9 +493,18 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 					}
 				case *CallRuntimeInst:
 					enqueue(i.Func)
+					for _, hook := range nativeCollectorHooks(i.Func) {
+						enqueue(hook)
+					}
 					for _, arg := range i.Args {
 						if fp, ok := arg.(*ConstFnPtr); ok {
 							enqueue(fp.FnName)
+						}
+					}
+				case *ExternCallInst:
+					if i.LibraryPath == "" {
+						for _, hook := range nativeCollectorHooks(i.Symbol) {
+							enqueue(hook)
 						}
 					}
 				case *CallHostServiceInst:
@@ -1129,7 +1180,7 @@ func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 	closureCallees := make([]string, len(routes))
 	for idx, rt := range routes {
 		if rt.closureFn != nil && !rt.isWS {
-			fnPtrVal, err := l.lowerFunctionLiteral(rt.closureFn)
+			fnPtrVal, err := l.lowerFunctionLiteral(rt.closureFn, TypeUnknown)
 			if err == nil {
 				if cfp, ok := fnPtrVal.(*ConstFnPtr); ok {
 					closureCallees[idx] = cfp.FnName
@@ -1294,8 +1345,8 @@ func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 		wsRet := fn.NewTemp(TypeString, "ws_dispatch_ret")
 		wsCurr.AddInstruction(&CallRuntimeInst{
 			Dest: wsRet,
-			Func: "joss___joss_http_dispatch",
-			Args: []Value{methodParam, pathParam, requestParam},
+			Func: "joss_ws_run_loop",
+			Args: []Value{wsObj},
 		})
 		wsCurr.SetTerminator(&ReturnTerminator{Val: wsRet})
 		curr = httpBlk
@@ -2027,16 +2078,17 @@ func (l *Lowerer) synthesizeEmbeddedAssetsFunction() error {
 						return filepath.SkipDir
 					}
 					slashPath := filepath.ToSlash(path)
+					lowerSlash := strings.ToLower(slashPath)
 					if fi.IsDir() {
 						for _, ep := range skipEphemeralPrefixes {
-							if slashPath+"/" == ep || strings.HasPrefix(slashPath+"/", ep) {
+							if lowerSlash+"/" == ep || strings.HasPrefix(lowerSlash+"/", ep) {
 								return filepath.SkipDir
 							}
 						}
 						return nil
 					}
 					for _, ep := range skipEphemeralPrefixes {
-						if strings.HasPrefix(slashPath, ep) {
+						if strings.HasPrefix(lowerSlash, ep) {
 							return nil
 						}
 					}

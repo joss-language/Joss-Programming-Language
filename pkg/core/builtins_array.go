@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"strconv"
 	"strings"
@@ -64,8 +65,10 @@ func (r *Runtime) callBuiltinArray(name string, args []interface{}) (interface{}
 			return int64(3), true
 		case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 			return int64(1), true
-		case float32, float64, decimal.Decimal:
+		case float32, float64:
 			return int64(2), true
+		case decimal.Decimal:
+			return int64(10), true
 		case string, []byte:
 			return int64(4), true
 		case []interface{}:
@@ -139,9 +142,16 @@ func (r *Runtime) callBuiltinArray(name string, args []interface{}) (interface{}
 		case int64:
 			return decimal.NewFromInt(v), true
 		case float64:
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				panic(&JossError{Code: diagnostics.CodeInvalidDecimal, Type: "ArithmeticError", Message: "a non-finite float cannot be converted to decimal"})
+			}
 			return decimal.NewFromFloat(v), true
 		case float32:
-			return decimal.NewFromFloat(float64(v)), true
+			number := float64(v)
+			if math.IsNaN(number) || math.IsInf(number, 0) {
+				panic(&JossError{Code: diagnostics.CodeInvalidDecimal, Type: "ArithmeticError", Message: "a non-finite float cannot be converted to decimal"})
+			}
+			return decimal.NewFromFloat(number), true
 		case bool:
 			if v {
 				return decimal.NewFromInt(1), true
@@ -153,7 +163,7 @@ func (r *Runtime) callBuiltinArray(name string, args []interface{}) (interface{}
 				return d, true
 			}
 		}
-		return decimal.Zero, true
+		panic(&JossError{Code: diagnostics.CodeInvalidDecimal, Type: "ArithmeticError", Message: "value cannot be converted to decimal"})
 
 	case "intval":
 		if len(args) == 0 || args[0] == nil {
@@ -171,7 +181,11 @@ func (r *Runtime) callBuiltinArray(name string, args []interface{}) (interface{}
 		case float32:
 			return int64(v), true
 		case decimal.Decimal:
-			return v.IntPart(), true
+			number := v.BigInt()
+			if !number.IsInt64() {
+				panic(&JossError{Code: diagnostics.CodeArithmeticOverflow, Type: "ArithmeticError", Message: "decimal integer part exceeds the int range"})
+			}
+			return number.Int64(), true
 		case bool:
 			if v {
 				return int64(1), true
@@ -205,6 +219,9 @@ func (r *Runtime) callBuiltinArray(name string, args []interface{}) (interface{}
 			return float64(v), true
 		case decimal.Decimal:
 			f, _ := v.Float64()
+			if math.IsInf(f, 0) {
+				panic(&JossError{Code: diagnostics.CodeArithmeticOverflow, Type: "ArithmeticError", Message: "decimal value exceeds the finite float range"})
+			}
 			return f, true
 		case bool:
 			if v {

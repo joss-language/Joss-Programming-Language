@@ -19,12 +19,16 @@ func (r *Runtime) executeMemoryMethod(inst *Instance, method string, args []inte
 		var ms runtime.MemStats
 		runtime.ReadMemStats(&ms)
 		return map[string]interface{}{
-			"objects_live":    int64(ms.HeapObjects),
-			"bytes_live":      int64(ms.HeapAlloc),
-			"total_allocs":    int64(ms.Mallocs),
-			"total_freed":     int64(ms.Frees),
-			"collections":     int64(ms.NumGC),
-			"threshold_bytes": int64(ms.NextGC),
+			"objects_live":      int64(ms.HeapObjects),
+			"bytes_live":        int64(ms.HeapAlloc),
+			"total_allocs":      int64(ms.Mallocs),
+			"total_freed":       int64(ms.Frees),
+			"collections":       int64(ms.NumGC),
+			"threshold_bytes":   int64(ms.NextGC),
+			"bytes_allocated":   int64(ms.TotalAlloc),
+			"bytes_reclaimed":   int64(ms.TotalAlloc - ms.HeapAlloc),
+			"objects_reclaimed": int64(ms.Frees),
+			"worker_capacity":   int64(runtime.NumCPU()),
 		}
 	case "gcCollect":
 		var before, after runtime.MemStats

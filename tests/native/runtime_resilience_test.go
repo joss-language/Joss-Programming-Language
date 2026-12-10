@@ -2,12 +2,55 @@ package native_test
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestNative_FileExistsChecksPresentAndMissingPaths(t *testing.T) {
+	exe := buildNativeTestServerExe(t, `
+public func main(): int {
+    (file_exists("present.txt") && !file_exists("missing.txt")) ? { return 0 }
+    return 1
+}`, "file_exists_probe")
+	workdir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(workdir, "present.txt"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe)
+	cmd.Dir = workdir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("native file_exists probe failed: %v\n%s", err, out)
+	}
+}
+
+func TestNative_SleepUsesJossCallingConvention(t *testing.T) {
+	for _, tc := range []struct {
+		name, source string
+		minimum      time.Duration
+	}{
+		{"sleep", `sleep(1); print("SLEEP_DONE")`, 950 * time.Millisecond},
+		{"usleep", `usleep(200000); print("SLEEP_DONE")`, 180 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exe := buildNativeTestServerExe(t, tc.source, tc.name)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			started := time.Now()
+			out, err := exec.CommandContext(ctx, exe).CombinedOutput()
+			if err != nil || !strings.Contains(string(out), "SLEEP_DONE") {
+				t.Fatalf("native %s failed: %v\n%s", tc.name, err, out)
+			}
+			if elapsed := time.Since(started); elapsed < tc.minimum {
+				t.Fatalf("native %s returned after %s, want at least %s", tc.name, elapsed, tc.minimum)
+			}
+		})
+	}
+}
 
 func TestNative_ReadableStackTraceOnUncaughtThrow(t *testing.T) {
 	jossBin := wbBuildJossCLI(t)
@@ -58,6 +101,75 @@ print(nivel1(-5))
 		if !strings.Contains(errText, want) {
 			t.Errorf("expected stderr to contain %q, got:\n%s", want, errText)
 		}
+	}
+}
+
+func TestNative_StackTraceRetainsOuterFramesAfterDeepRecursion(t *testing.T) {
+	exe := buildNativeTestServerExe(t, `private func descend(int $depth): int {
+	return $depth == 0 ? 1 : descend($depth - 1)
+}
+private func finish(): void {
+	int $value = descend(80)
+	($value == 1) ? { throw "after deep recursion" }
+}
+private func start(): void {
+	finish()
+}
+start()
+print("continued after uncaught throw")`, "deep_trace")
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command(exe)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 || stdout.Len() != 0 {
+		t.Fatalf("expected exit 1 and empty stdout, got %v, stdout=%q, stderr=%q", err, stdout.String(), stderr.String())
+	}
+	for _, want := range []string{"Panic: after deep recursion", "at finish (", "at start (", "at main ("} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("expected stderr to contain %q, got:\n%s", want, stderr.String())
+		}
+	}
+}
+
+func TestNative_UncaughtThrowExitParity(t *testing.T) {
+	joss := wbBuildJossCLI(t)
+	for _, tc := range []struct {
+		name string
+		call string
+	}{
+		{"entry", "print(fail())"},
+		{"worker", "mixed $job = async { return fail() }\nprint(await($job))"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := "private func fail(): int {\n\tthrow \"uncaught in " + tc.name + "\"\n}\n" + tc.call + "\nprint(\"continued after panic\")\n"
+			exe := buildNativeTestServerExe(t, source, "panic_"+tc.name)
+			path := filepath.Join(t.TempDir(), "panic_"+tc.name+".joss")
+			if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+				t.Fatal(err)
+			}
+			for _, mode := range []struct {
+				name string
+				args []string
+			}{
+				{"aot", []string{exe}},
+				{"run", []string{joss, "run", path}},
+			} {
+				t.Run(mode.name, func(t *testing.T) {
+					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					var stdout, stderr bytes.Buffer
+					cmd := exec.CommandContext(ctx, mode.args[0], mode.args[1:]...)
+					cmd.Stdout = &stdout
+					cmd.Stderr = &stderr
+					err := cmd.Run()
+					if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 || stdout.Len() != 0 ||
+						!strings.Contains(stderr.String(), "Panic: uncaught in "+tc.name) {
+						t.Fatalf("expected panic to end the process with exit 1, got %v, stdout=%q, stderr=%q", err, stdout.String(), stderr.String())
+					}
+				})
+			}
+		})
 	}
 }
 

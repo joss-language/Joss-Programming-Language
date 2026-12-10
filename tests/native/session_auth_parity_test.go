@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	"github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -50,7 +49,7 @@ func buildNativeTestServerExe(t *testing.T, source string, name string) string {
 	}
 	if _, err := backend.BuildProgram(irProg, backend.BuildOptions{
 		Target:     backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH},
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: outExe,
 	}); err != nil {
 		t.Fatalf("BuildProgram failed: %v", err)
@@ -183,10 +182,6 @@ func extractSessionCookie(resp *http.Response) string {
 }
 
 func TestNative_SessionAndAuthParity(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang/zig not available on PATH")
-	}
 
 	sessSource := `
 public class SessCtrl {

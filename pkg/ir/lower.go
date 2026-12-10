@@ -2,13 +2,14 @@ package ir
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
 	"github.com/jossecurity/joss/pkg/parser"
 	"github.com/jossecurity/joss/pkg/typesystem"
-	"github.com/jossecurity/joss/pkg/version"
+	"github.com/jossecurity/joss/std"
 )
 
 // Lowerer es el compilador que transforma un PreparedProgram del analizador semántico en Joss Native IR.
@@ -18,25 +19,27 @@ type pendingVirtualMethod struct {
 }
 
 type Lowerer struct {
-	prep                  *analyzer.PreparedProgram
-	reachGraph            *analyzer.ReachabilityGraph
-	currentFn             *Function
-	currBlock             *BasicBlock
-	prog                  *Program
-	varLocals             map[string]Value // Mapea variables a sus punteros locales (alloca)
-	externDecls           map[string]externDecl
-	viewDataParam         Value // Parámetro $__data activo al compilar vistas .joss.html a IR
-	loopStack             []loopContext
-	tryCatchCount         int
-	closureCounter        int
-	foreachCounter        int
-	OptLevel              int
-	activeClosureCaptured map[string]bool
-	activeClosureEnvMap   Value
-	pendingVirtualMethods []pendingVirtualMethod
-	currentFnStmts        []parser.Statement
-	deferredStmts         []parser.Statement
-	currentUnitPath       string
+	prep                           *analyzer.PreparedProgram
+	reachGraph                     *analyzer.ReachabilityGraph
+	currentFn                      *Function
+	currBlock                      *BasicBlock
+	prog                           *Program
+	varLocals                      map[string]Value // Mapea variables a sus punteros locales (alloca)
+	externDecls                    map[string]externDecl
+	viewDataParam                  Value // Parámetro $__data activo al compilar vistas .joss.html a IR
+	loopStack                      []loopContext
+	tryCatchCount                  int
+	closureCounter                 int
+	foreachCounter                 int
+	OptLevel                       int
+	disableComplexityOptimizations bool
+	disableAutoDP                  bool
+	activeClosureCaptured          map[string]bool
+	activeClosureEnvMap            Value
+	pendingVirtualMethods          []pendingVirtualMethod
+	currentFnStmts                 []parser.Statement
+	deferredStmts                  []parser.Statement
+	currentUnitPath                string
 }
 
 type externDecl struct {
@@ -44,6 +47,7 @@ type externDecl struct {
 	RetType     Type
 	ArgTypes    []Type
 	LibraryPath string
+	CallingConv string
 }
 
 type loopContext struct {
@@ -82,6 +86,19 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 	// Registrar layouts de clases antes de procesar métodos
 	l.buildAllClassLayouts()
 	l.registerStaticClassProperties()
+
+	// Pre-pasada: registrar todos los bloques extern antes de bajar funciones/clases
+	// para que las llamadas extern cross-file (p.ej. std/net -> std/sys/win32) se resuelvan siempre.
+	for _, unit := range l.prep.Units {
+		if unit.Program == nil {
+			continue
+		}
+		for _, stmt := range unit.Program.Statements {
+			if extStmt, ok := stmt.(*parser.ExternLibraryStatement); ok {
+				l.registerExternLibrary(extStmt)
+			}
+		}
+	}
 
 	// Procesar unidades fuente
 	for _, unit := range l.prep.Units {
@@ -212,22 +229,27 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 	if err := l.flushPendingVirtualMethods(); err != nil {
 		return nil, err
 	}
+	if err := l.lowerStaticPropertyInitializer(); err != nil {
+		return nil, err
+	}
 	l.lowerGenericCollectionBuiltins()
 	l.lowerRequestSessionContext()
 	l.lowerRequestSEOContext()
 	l.lowerJossHostServiceCalls()
-
+	if l.OptLevel > 0 && !l.disableAutoDP {
+		l.lowerAutoDP()
+	}
+	if err := l.lowerMissingReachableStdlibCalls(); err != nil {
+		return nil, err
+	}
 	// Prune dead functions for every execution mode. Restricting this to HTTP
 	// projects left unrelated standard-library methods in CLI IR and could pull
 	// in unavailable platform services (for example DB calls beside pure toSql).
 	l.injectRuntimeShutdownCalls()
 	l.PruneUnreachableFunctions()
-	if err := l.lowerStaticPropertyInitializer(); err != nil {
-		return nil, err
-	}
 
 	if l.OptLevel > 0 {
-		OptimizeProgram(l.prog)
+		optimizeProgram(l.prog, !l.disableComplexityOptimizations)
 	}
 
 	return l.prog, nil
@@ -276,11 +298,16 @@ func (l *Lowerer) registerExternLibrary(stmt *parser.ExternLibraryStatement) {
 		for _, p := range fn.Parameters {
 			argTypes = append(argTypes, l.mapType(p.Type.Literal))
 		}
+		callingConv := strings.TrimSpace(stmt.ABI)
+		if callingConv == "" {
+			callingConv = "C"
+		}
 		l.externDecls[fn.Name.Value] = externDecl{
 			Symbol:      fn.Name.Value,
 			RetType:     retType,
 			ArgTypes:    argTypes,
 			LibraryPath: stmt.LibraryPath,
+			CallingConv: callingConv,
 		}
 	}
 }
@@ -533,6 +560,9 @@ func (l *Lowerer) lowerStaticPropertyInitializer() error {
 				} else {
 					value = NewConstNull(l.prog.Globals[globalName].Type)
 				}
+				if l.prog.Globals[globalName].Type.Kind == TypeKindDecimal {
+					value = l.boxIfMixed(value, TypeDecimal)
+				}
 				l.currBlock.AddInstruction(&GlobalStoreInst{GlobalName: globalName, Val: value})
 			}
 		}
@@ -551,7 +581,9 @@ func (l *Lowerer) lowerStaticPropertyInitializer() error {
 		}
 		l.currBlock.AddInstruction(&GlobalStoreInst{GlobalName: globalName, Val: value})
 	}
-	fn.EntryBlock.SetTerminator(&ReturnTerminator{})
+	if l.currBlock.Terminator == nil {
+		l.currBlock.SetTerminator(&ReturnTerminator{})
+	}
 	l.prog.AddFunction(fn)
 	return nil
 }
@@ -587,14 +619,18 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 		}
 		return nil
 	case *parser.RegionStatement:
-		l.currBlock.AddInstruction(&CallRuntimeInst{Func: "req_arena_begin"})
-		if s.Body != nil {
-			if err := l.lowerStatement(s.Body); err != nil {
+		if s.Capacity != nil {
+			if _, err := l.lowerExpression(s.Capacity); err != nil {
 				return err
 			}
 		}
-		l.currBlock.AddInstruction(&CallRuntimeInst{Func: "req_arena_reset"})
-		return nil
+		// A borrow region is lexical. Its lifetime ends with its bindings.
+		// Allocations keep the lifetime of the surrounding runtime context.
+		previousLocals := l.varLocals
+		l.varLocals = maps.Clone(previousLocals)
+		err := l.lowerBlock(s.Body)
+		l.varLocals = previousLocals
+		return err
 	case *parser.LetStatement:
 		valType := l.mapType(s.Token.Literal)
 		var val Value
@@ -827,6 +863,8 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 
 	case *parser.ForeachStatement:
 		return l.lowerForeach(s)
+	case *parser.SelectStatement:
+		return l.lowerChannelSelect(s)
 
 	case *parser.DestructureStatement:
 		rhsVal, err := l.lowerExpression(s.Value)
@@ -880,16 +918,19 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 		if err != nil {
 			return err
 		}
+		if val.Type().Kind == TypeKindDecimal {
+			val = l.emitDecimalCall("format", TypeString, val)
+		}
 		l.prog.RequireRuntime("print")
 		if val.Type().Kind == TypeKindString {
 			l.currBlock.AddInstruction(&CallRuntimeInst{Func: "print_string", Args: []Value{val}})
 		} else if val.Type().Kind == TypeKindBool {
 			l.currBlock.AddInstruction(&CallRuntimeInst{Func: "print_bool", Args: []Value{val}})
 		} else if val.Type().Kind == TypeKindPtr && val.Type().Elem != nil && val.Type().Elem.Kind == TypeKindVoid {
-			l.currBlock.AddInstruction(&CallRuntimeInst{Func: "print_string", Args: []Value{NewConstString("<nil>")}})
+			l.currBlock.AddInstruction(&CallRuntimeInst{Func: "print_string", Args: []Value{NewConstString("null")}})
 		} else if val.Type().Kind == TypeKindMixed {
 			l.currBlock.AddInstruction(&CallRuntimeInst{Func: "print_mixed", Args: []Value{val}})
-		} else if val.Type().Kind == TypeKindF64 || val.Type().Kind == TypeKindF32 || val.Type().Kind == TypeKindDecimal {
+		} else if val.Type().Kind == TypeKindF64 || val.Type().Kind == TypeKindF32 {
 			l.currBlock.AddInstruction(&CallRuntimeInst{Func: "print_f64", Args: []Value{val}})
 		} else {
 			l.currBlock.AddInstruction(&CallRuntimeInst{Func: "print_i64", Args: []Value{val}})
@@ -936,6 +977,9 @@ func (l *Lowerer) ensureBoolCond(val Value) Value {
 	if val.Type().Kind == TypeKindBool {
 		return val
 	}
+	if val.Type().Kind == TypeKindDecimal {
+		return l.emitDecimalCall("truthy", TypeBool, val)
+	}
 	dest := l.currentFn.NewTemp(TypeBool, "truthy")
 	l.currBlock.AddInstruction(&CallRuntimeInst{
 		Dest: dest,
@@ -943,6 +987,34 @@ func (l *Lowerer) ensureBoolCond(val Value) Value {
 		Args: []Value{val},
 	})
 	return dest
+}
+
+func (l *Lowerer) assignIdentifier(ident *parser.Identifier, val Value) {
+	varName := cleanVarName(ident.Value)
+	if ptr, ok := l.varLocals[varName]; ok {
+		storeVal := val
+		if ptr.Type().Kind == TypeKindPtr && ptr.Type().Elem != nil {
+			storeVal = l.boxIfMixed(val, *ptr.Type().Elem)
+			storeVal = l.unboxIfTyped(storeVal, *ptr.Type().Elem)
+		}
+		l.currBlock.AddInstruction(&StoreInst{Val: storeVal, Ptr: ptr})
+		if l.activeClosureEnvMap != nil && l.activeClosureCaptured[varName] {
+			l.currBlock.AddInstruction(&MapSetInst{
+				Map: l.activeClosureEnvMap,
+				Key: NewConstString(varName),
+				Val: l.boxIfMixed(storeVal, TypeMixed),
+			})
+		}
+		return
+	}
+	allocType := val.Type()
+	if allocType.Kind == TypeKindVoid || allocType.Kind == TypeKindUnknown {
+		allocType = TypeI64
+	}
+	ptrTemp := l.currentFn.NewTemp(PtrType(allocType), varName+"_ptr")
+	l.currentFn.EntryBlock.AddInstruction(&AllocaInst{Dest: ptrTemp, AllocType: allocType})
+	l.currBlock.AddInstruction(&StoreInst{Val: val, Ptr: ptrTemp})
+	l.varLocals[varName] = ptrTemp
 }
 
 func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
@@ -963,7 +1035,22 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 
 	var lenTemp Value
 	var isMapRt Value
+	var isChannel Value
 	if isDynamic {
+		var lengthReady *BasicBlock
+		kind := typesystem.Unknown
+		if l.prep != nil && l.prep.Facts != nil {
+			if inferred, ok := l.prep.Facts.InferredTypes[s.Iterable]; ok {
+				kind = inferred.Kind
+			}
+		}
+		mayBeChannel := kind == typesystem.Channel || kind == typesystem.Mixed || kind == typesystem.Unknown || kind == typesystem.Union
+		if _, available := l.resolveFunction("__joss_channel_next"); available && mayBeChannel {
+			channel := l.currentFn.NewTemp(TypeBool, "foreach_is_channel")
+			l.currBlock.AddInstruction(&CallInst{Dest: channel, Callee: "__joss_channel_iterable", Args: []Value{iterVal}})
+			isChannel = channel
+			lengthReady = l.newDetachedBlock("foreach_length_ready_")
+		}
 		isMapRtTemp := l.currentFn.NewTemp(TypeBool, fmt.Sprintf("fe_ismap_%d", feID))
 		isMapRt = isMapRtTemp
 		l.currBlock.AddInstruction(&CallRuntimeInst{
@@ -973,6 +1060,12 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 		})
 		lenPtr := l.currentFn.NewTemp(PtrType(TypeI64), fmt.Sprintf("fe_len_%d_ptr", feID))
 		l.currentFn.EntryBlock.AddInstruction(&AllocaInst{Dest: lenPtr, AllocType: TypeI64})
+		if lengthReady != nil {
+			l.currBlock.AddInstruction(&StoreInst{Val: NewConstInt(0, TypeI64), Ptr: lenPtr})
+			collection := l.currentFn.NewBlock("foreach_collection_length_")
+			l.currBlock.SetTerminator(&BranchTerminator{Cond: isChannel, TrueBlock: lengthReady, FalseBlock: collection})
+			l.currBlock = collection
+		}
 
 		lenMapBlock := l.currentFn.NewBlock(fmt.Sprintf("foreach_len_map_%d_", feID))
 		lenArrBlock := l.newDetachedBlock(fmt.Sprintf("foreach_len_arr_%d_", feID))
@@ -1007,6 +1100,11 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 
 		l.currentFn.Blocks = append(l.currentFn.Blocks, lenMergeBlock)
 		l.currBlock = lenMergeBlock
+		if lengthReady != nil {
+			l.currBlock.SetTerminator(&JumpTerminator{Target: lengthReady})
+			l.currentFn.Blocks = append(l.currentFn.Blocks, lengthReady)
+			l.currBlock = lengthReady
+		}
 		lt := l.currentFn.NewTemp(TypeI64, fmt.Sprintf("fe_len_%d", feID))
 		l.currBlock.AddInstruction(&LoadInst{Dest: lt, Ptr: lenPtr})
 		lenTemp = lt
@@ -1071,6 +1169,11 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 	l.currBlock = condBlock
 	curIdx := l.currentFn.NewTemp(TypeI64, fmt.Sprintf("fe_idx_%d", feID))
 	l.currBlock.AddInstruction(&LoadInst{Dest: curIdx, Ptr: idxPtr})
+	var channelBody *BasicBlock
+	if isChannel != nil {
+		channelBody = l.newDetachedBlock("foreach_iteration_")
+		l.lowerForeachChannel(isChannel, iterVal, curIdx, valPtr, keyPtr, channelBody, afterBlock)
+	}
 	cmpTemp := l.currentFn.NewTemp(TypeBool, fmt.Sprintf("fe_cmp_%d", feID))
 	l.currBlock.AddInstruction(&CompareInst{
 		Op:    OpCmpLt,
@@ -1078,7 +1181,7 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 		Left:  curIdx,
 		Right: lenTemp,
 	})
-	condBlock.SetTerminator(&BranchTerminator{
+	l.currBlock.SetTerminator(&BranchTerminator{
 		Cond:       cmpTemp,
 		TrueBlock:  bodyBlock,
 		FalseBlock: afterBlock,
@@ -1183,6 +1286,11 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 		l.currBlock.AddInstruction(&StoreInst{Val: storeVal, Ptr: valPtr})
 	}
 
+	if channelBody != nil {
+		l.currBlock.SetTerminator(&JumpTerminator{Target: channelBody})
+		l.currentFn.Blocks = append(l.currentFn.Blocks, channelBody)
+		l.currBlock = channelBody
+	}
 	l.loopStack = append(l.loopStack, loopContext{continueBlock: stepBlock, breakBlock: afterBlock})
 	if err := l.lowerBlock(s.Body); err != nil {
 		return err
@@ -1215,6 +1323,30 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 	l.currentFn.Blocks = append(l.currentFn.Blocks, afterBlock)
 	l.currBlock = afterBlock
 	return nil
+}
+
+func (l *Lowerer) lowerForeachChannel(isChannel, iterable, index, valuePtr, keyPtr Value, body, exit *BasicBlock) {
+	receive := l.currentFn.NewBlock("foreach_channel_receive_")
+	bind := l.currentFn.NewBlock("foreach_channel_bind_")
+	collection := l.newDetachedBlock("foreach_collection_condition_")
+	l.currBlock.SetTerminator(&BranchTerminator{Cond: isChannel, TrueBlock: receive, FalseBlock: collection})
+	entryType := PtrType(StructType("JossChannelEntry", nil))
+	entry := l.currentFn.NewTemp(entryType, "foreach_channel_entry")
+	receive.AddInstruction(&CallInst{Dest: entry, Callee: "__joss_channel_next", Args: []Value{iterable}})
+	available := l.currentFn.NewTemp(TypeBool, "foreach_channel_available")
+	receive.AddInstruction(&CompareInst{Op: OpCmpNe, Dest: available, Left: entry, Right: NewConstNull(entryType)})
+	receive.SetTerminator(&BranchTerminator{Cond: available, TrueBlock: bind, FalseBlock: exit})
+	l.currBlock = bind
+	value := l.currentFn.NewTemp(TypeMixed, "foreach_channel_value")
+	bind.AddInstruction(&LoadFieldInst{Dest: value, Obj: entry, FieldName: "value"})
+	bind.AddInstruction(&StoreInst{Val: l.unboxIfTyped(value, valuePtr.Type().ElemType()), Ptr: valuePtr})
+	if keyPtr != nil {
+		key := l.boxIfMixed(index, keyPtr.Type().ElemType())
+		bind.AddInstruction(&StoreInst{Val: l.unboxIfTyped(key, keyPtr.Type().ElemType()), Ptr: keyPtr})
+	}
+	bind.SetTerminator(&JumpTerminator{Target: body})
+	l.currentFn.Blocks = append(l.currentFn.Blocks, collection)
+	l.currBlock = collection
 }
 
 func (l *Lowerer) lowerTryCatch(s *parser.TryCatchStatement) error {
@@ -1419,6 +1551,8 @@ func (l *Lowerer) lowerReturnTernary(e *parser.TernaryExpression) error {
 		return err
 	}
 	if l.currBlock.Terminator == nil {
+		trueVal = l.boxIfMixed(trueVal, l.currentFn.ReturnType)
+		trueVal = l.unboxIfTyped(trueVal, l.currentFn.ReturnType)
 		l.currBlock.SetTerminator(&ReturnTerminator{Val: trueVal})
 	}
 
@@ -1428,6 +1562,8 @@ func (l *Lowerer) lowerReturnTernary(e *parser.TernaryExpression) error {
 		return err
 	}
 	if l.currBlock.Terminator == nil {
+		falseVal = l.boxIfMixed(falseVal, l.currentFn.ReturnType)
+		falseVal = l.unboxIfTyped(falseVal, l.currentFn.ReturnType)
 		l.currBlock.SetTerminator(&ReturnTerminator{Val: falseVal})
 	}
 
@@ -1447,7 +1583,9 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		return NewConstFloat(e.Value, TypeF64), nil
 
 	case *parser.DecimalLiteral:
-		return NewConstInt(e.Value.IntPart(), TypeI64), nil
+		return l.emitDecimalCall("literal", TypeDecimal,
+			NewConstString(e.Value.Coefficient().String()),
+			NewConstInt(-int64(e.Value.Exponent()), TypeI64)), nil
 
 	case *parser.Boolean:
 		return NewConstBool(e.Value), nil
@@ -1461,7 +1599,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 	case *parser.Identifier:
 		varName := cleanVarName(e.Value)
 		if varName == "JOSS_VERSION" {
-			return NewConstString(version.Version), nil
+			return NewConstString(std.CompilerVersion()), nil
 		}
 		if ptr, ok := l.varLocals[varName]; ok {
 			dest := l.currentFn.NewTemp(ptr.Type().ElemType(), varName)
@@ -1469,12 +1607,29 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			return dest, nil
 		}
 		if l.viewDataParam != nil {
+			isIntViewVar := false
 			resType := TypeString
 			switch varName {
-			case "total", "current_page", "last_page", "total_pages", "docs_count", "packages_count", "posts_count", "products_count", "is_active_value":
+			case "page", "total", "current_page", "last_page", "total_pages", "docs_count", "packages_count", "posts_count", "products_count", "is_active_value":
+				isIntViewVar = true
 				resType = TypeI64
 			case "auth_check", "auth_guest":
 				resType = TypeBool
+			}
+			if isIntViewVar {
+				raw := l.currentFn.NewTemp(TypeMixed, "vdata_raw_"+varName)
+				l.currBlock.AddInstruction(&MapGetInst{
+					Dest: raw,
+					Map:  l.viewDataParam,
+					Key:  NewConstString(varName),
+				})
+				dest := l.currentFn.NewTemp(TypeI64, "vdata_"+varName)
+				l.currBlock.AddInstruction(&CallBuiltinInst{
+					Dest:      dest,
+					BuiltinID: "intval",
+					Args:      []Value{raw},
+				})
+				return dest, nil
 			}
 			dest := l.currentFn.NewTemp(resType, "vdata_"+varName)
 			l.currBlock.AddInstruction(&MapGetInst{
@@ -1550,6 +1705,11 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			falseEndBlock := l.currBlock
 
 			resType := left.Type()
+			if resType.Kind == TypeKindMixed && l.prep != nil && l.prep.Facts != nil {
+				if inferred := l.prep.Facts.InferredTypes[e.Left]; inferred.Kind == typesystem.Union {
+					resType = l.inferNodeType(e)
+				}
+			}
 			if resType.Kind == TypeKindPtr && resType.Elem != nil && resType.Elem.Kind == TypeKindVoid {
 				if l.prep != nil && l.prep.Facts != nil {
 					if inferred, ok := l.prep.Facts.InferredTypes[e]; ok && inferred.Kind != typesystem.Unknown && inferred.Kind != typesystem.Union {
@@ -1570,7 +1730,9 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			resPtr := l.currentFn.NewTemp(PtrType(resType), "coal_ptr")
 			l.currentFn.EntryBlock.AddInstruction(&AllocaInst{Dest: resPtr, AllocType: resType})
 
+			l.currBlock = trueBlock
 			keepVal := l.boxIfMixed(left, resType)
+			keepVal = l.unboxIfTyped(keepVal, resType)
 			if _, isConstNull := left.(*ConstNull); isConstNull && !(resType.Kind == TypeKindPtr && resType.Elem != nil && resType.Elem.Kind == TypeKindVoid) {
 				if resType.Kind == TypeKindString {
 					keepVal = NewConstString("")
@@ -1704,6 +1866,12 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				return dest, nil
 			}
 			l.prog.RequireRuntime("str_concat")
+			if left.Type().Kind == TypeKindDecimal {
+				left = l.emitDecimalCall("format", TypeString, left)
+			}
+			if right.Type().Kind == TypeKindDecimal {
+				right = l.emitDecimalCall("format", TypeString, right)
+			}
 			if left.Type().Kind != TypeKindString {
 				convLeft := l.currentFn.NewTemp(TypeString, "tostr_l")
 				l.currBlock.AddInstruction(&CallRuntimeInst{
@@ -1731,141 +1899,32 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			return dest, nil
 		}
 
-		_, strictOwnerDeclared := l.prep.Environment.Functions["__joss_builtin_strict_equal"]
-		if (e.Operator == "===" || e.Operator == "!==") &&
-			(l.prog.Functions["__joss_builtin_strict_equal"] != nil || strictOwnerDeclared) {
-			strictResult := l.currentFn.NewTemp(TypeBool, "strict_eq")
-			l.currBlock.AddInstruction(&CallInst{
-				Dest:   strictResult,
-				Callee: "__joss_builtin_strict_equal",
-				Args: []Value{
-					l.boxIfMixed(left, TypeMixed),
-					l.boxIfMixed(right, TypeMixed),
-				},
-			})
-			if e.Operator == "!==" {
-				dest := l.currentFn.NewTemp(TypeBool, "strict_ne")
-				l.currBlock.AddInstruction(&UnaryInst{Op: OpNot, Dest: dest, Val: strictResult})
-				return dest, nil
-			}
-			return strictResult, nil
+		strictWithMixed := (e.Operator == "===" || e.Operator == "!==") &&
+			(left.Type().Kind == TypeKindMixed || right.Type().Kind == TypeKindMixed)
+		if !strictWithMixed && (left.Type().Kind == TypeKindDecimal || right.Type().Kind == TypeKindDecimal) {
+			return l.lowerDecimalInfix(e.Operator, left, right)
 		}
-
-		op, isCmp := mapInfixOp(e.Operator)
-		if isCmp {
-			cmpLeft := left
-			cmpRight := right
-			isStrictBoolMixed := (e.Operator == "===" || e.Operator == "!==") &&
-				((cmpLeft.Type().Kind == TypeKindMixed && cmpRight.Type().Kind == TypeKindBool) ||
-					(cmpRight.Type().Kind == TypeKindMixed && cmpLeft.Type().Kind == TypeKindBool))
-			if isStrictBoolMixed {
-				mixedVal := cmpLeft
-				boolVal := cmpRight
-				if cmpRight.Type().Kind == TypeKindMixed {
-					mixedVal = cmpRight
-					boolVal = cmpLeft
-				}
-				kindTemp := l.currentFn.NewTemp(TypeI64, "strict_kind")
-				l.currBlock.AddInstruction(&CallBuiltinInst{
-					Dest:      kindTemp,
-					BuiltinID: "__joss_value_kind",
-					Args:      []Value{mixedVal},
-				})
-				isBoolKind := l.currentFn.NewTemp(TypeBool, "strict_is_bool")
-				l.currBlock.AddInstruction(&CompareInst{
-					Op:    OpCmpEq,
-					Dest:  isBoolKind,
-					Left:  kindTemp,
-					Right: NewConstInt(3, TypeI64),
-				})
-				unboxedMixed := l.unboxIfMixed(mixedVal)
-				valEq := l.currentFn.NewTemp(TypeBool, "strict_bool_eq")
-				l.currBlock.AddInstruction(&CompareInst{
-					Op:    OpCmpEq,
-					Dest:  valEq,
-					Left:  unboxedMixed,
-					Right: boolVal,
-				})
-				eqRes := l.currentFn.NewTemp(TypeBool, "strict_eq_res")
-				l.currBlock.AddInstruction(&BinaryInst{
-					Op:    OpAnd,
-					Dest:  eqRes,
-					Left:  isBoolKind,
-					Right: valEq,
-				})
-				if e.Operator == "!==" {
-					neRes := l.currentFn.NewTemp(TypeBool, "strict_ne_res")
-					l.currBlock.AddInstruction(&UnaryInst{Op: OpNot, Dest: neRes, Val: eqRes})
-					return neRes, nil
-				}
-				return eqRes, nil
-			}
-			if cmpLeft.Type().Kind == TypeKindMixed && cmpRight.Type().Kind != TypeKindString && cmpRight.Type().Kind != TypeKindMixed {
-				cmpLeft = l.unboxIfMixed(cmpLeft)
-			}
-			if cmpRight.Type().Kind == TypeKindMixed && cmpLeft.Type().Kind != TypeKindString && cmpLeft.Type().Kind != TypeKindMixed {
-				cmpRight = l.unboxIfMixed(cmpRight)
-			}
-			destType := TypeBool
-			if op == OpSpaceship {
-				destType = TypeI64
-			}
-			dest := l.currentFn.NewTemp(destType, "cmp")
-			l.currBlock.AddInstruction(&CompareInst{
-				Op:    op,
-				Dest:  dest,
-				Left:  cmpLeft,
-				Right: cmpRight,
-			})
-			return dest, nil
+		if l.reachGraph.HasCapability(analyzer.CapDecimal) && decimalCanBeMixed(e.Operator, left.Type(), right.Type()) {
+			return l.lowerMixedDecimalInfix(e.Operator, left, right)
 		}
-
-		isIntArith := (op == OpAdd || op == OpSub || op == OpMul || op == OpDiv || op == OpMod) &&
-			!left.Type().IsFloat() && !right.Type().IsFloat() &&
-			left.Type().Kind != TypeKindDecimal && right.Type().Kind != TypeKindDecimal
-		if isIntArith && (left.Type().Kind == TypeKindMixed || left.Type().Kind == TypeKindString) {
-			convL := l.currentFn.NewTemp(TypeI64, "arith_l")
-			l.currBlock.AddInstruction(&CallBuiltinInst{
-				Dest:      convL,
-				BuiltinID: "intval",
-				Args:      []Value{left},
-			})
-			left = convL
-		} else {
-			left = l.unboxIfMixed(left)
-		}
-		if isIntArith && (right.Type().Kind == TypeKindMixed || right.Type().Kind == TypeKindString) {
-			convR := l.currentFn.NewTemp(TypeI64, "arith_r")
-			l.currBlock.AddInstruction(&CallBuiltinInst{
-				Dest:      convR,
-				BuiltinID: "intval",
-				Args:      []Value{right},
-			})
-			right = convR
-		} else {
-			right = l.unboxIfMixed(right)
-		}
-		{
-			destType := left.Type()
-			if op == OpAnd || op == OpOr {
-				if left.Type().Kind == TypeKindBool || right.Type().Kind == TypeKindBool {
-					destType = TypeBool
-				}
-			}
-			dest := l.currentFn.NewTemp(destType, "binop")
-			l.currBlock.AddInstruction(&BinaryInst{
-				Op:    op,
-				Dest:  dest,
-				Left:  left,
-				Right: right,
-			})
-			return dest, nil
-		}
+		return l.lowerPlainInfix(e.Operator, left, right)
 
 	case *parser.PrefixExpression:
 		right, err := l.lowerExpression(e.Right)
 		if err != nil {
 			return nil, err
+		}
+		if right.Type().Kind == TypeKindDecimal {
+			switch e.Operator {
+			case "-":
+				return l.emitDecimalCall("negate", TypeDecimal, right), nil
+			case "+":
+				return right, nil
+			case "!":
+				right = l.emitDecimalCall("truthy", TypeBool, right)
+			default:
+				return nil, fmt.Errorf("unsupported decimal prefix operator %s", e.Operator)
+			}
 		}
 		right = l.unboxIfMixed(right)
 		switch e.Operator {
@@ -1955,7 +2014,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		return NewConstInt(0, TypeI64), nil
 
 	case *parser.FunctionLiteral:
-		return l.lowerFunctionLiteral(e)
+		return l.lowerFunctionLiteral(e, TypeUnknown)
 
 	case *parser.IssetExpression:
 		if len(e.Arguments) == 0 {
@@ -2000,6 +2059,9 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		val, err := l.lowerExpression(e.Left)
 		if err != nil {
 			return nil, err
+		}
+		if e.TargetType.Literal == "decimal" {
+			return l.lowerIsDecimal(val), nil
 		}
 		return l.ensureBoolCond(val), nil
 
@@ -2242,6 +2304,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 
 		hasCtor := false
 		ctorName := ""
+		var ctorNode *parser.MethodStatement
 		if l.prog.Functions[className+"_Init"] != nil {
 			hasCtor = true
 			ctorName = className + "_Init"
@@ -2324,14 +2387,41 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 							initName = m.Name.Value
 						}
 						ctorName = className + "_" + initName
+						ctorNode = &parser.MethodStatement{
+							Token:      m.Token,
+							Name:       &parser.Identifier{Value: initName},
+							Parameters: m.Parameters,
+							Body:       m.Body,
+							ReturnType: parser.Token{Literal: "void"},
+						}
 					}
 				case *parser.MethodStatement:
 					if isOwnClass && !hasCtor && (m.Name.Value == "Init" || m.Name.Value == "constructor") {
 						hasCtor = true
 						ctorName = className + "_" + m.Name.Value
+						ctorNode = m
 					}
 				}
 			}
+		}
+
+		if hasCtor && ctorName != "" && l.prog.Functions[ctorName] == nil && ctorNode != nil {
+			savedFn := l.currentFn
+			savedBlock := l.currBlock
+			savedLocals := l.varLocals
+			savedLoops := l.loopStack
+			savedStmts := l.currentFnStmts
+			savedDeferred := l.deferredStmts
+			l.loopStack = nil
+			if err := l.lowerClassMethod(className, ctorNode); err != nil {
+				return nil, err
+			}
+			l.currentFn = savedFn
+			l.currBlock = savedBlock
+			l.varLocals = savedLocals
+			l.loopStack = savedLoops
+			l.currentFnStmts = savedStmts
+			l.deferredStmts = savedDeferred
 		}
 
 		if inheritsGranDB && className != "GranDB" && className != "Model" {
@@ -2506,6 +2596,12 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			return nil, err
 		}
 		resType := l.inferNodeType(e)
+		isDecimal := resType.Kind == TypeKindDecimal
+		if isDecimal {
+			// Collections use the tagged representation even after a typed read.
+			// Check the tag before treating a value from storage as a decimal.
+			resType = TypeMixed
+		}
 		isMapContainer := container.Type().Kind == TypeKindPtr && container.Type().Elem != nil && container.Type().Elem.Name == "map"
 		if idxVal.Type().Kind == TypeKindString || isMapContainer {
 			if resType.Kind == TypeKindI64 {
@@ -2517,6 +2613,9 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				Map:  container,
 				Key:  idxVal,
 			})
+			if isDecimal {
+				return l.unboxIfTyped(resTemp, TypeDecimal), nil
+			}
 			return resTemp, nil
 		}
 		if container.Type().Kind == TypeKindArray && container.Type().Elem != nil && l.isModelType(*container.Type().Elem) {
@@ -2534,6 +2633,9 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			Array: container,
 			Index: idxVal,
 		})
+		if isDecimal {
+			return l.unboxIfTyped(resTemp, TypeDecimal), nil
+		}
 		return resTemp, nil
 
 	case *parser.CallExpression:
@@ -2591,7 +2693,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		} else if ident, ok := e.Function.(*parser.Identifier); ok {
 			calleeName = ident.Value
 		} else if fnLit, ok := e.Function.(*parser.FunctionLiteral); ok {
-			fnVal, err := l.lowerFunctionLiteral(fnLit)
+			fnVal, err := l.lowerFunctionLiteral(fnLit, TypeUnknown)
 			if err != nil {
 				return nil, err
 			}
@@ -2675,17 +2777,76 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				resolvedMethodStmt = mStmt
 			}
 		}
+		if receiverObj != nil && calleeName == "query" {
+			if targetFn, _, mStmt, found := l.resolveClassMethod("GranDB", "query"); found {
+				calleeName = targetFn
+				resolvedMethodStmt = mStmt
+			}
+		}
 
 		var args []Value
 		if receiverObj != nil && (resolvedMethodStmt == nil || !resolvedMethodStmt.IsStatic) {
 			args = append(args, receiverObj)
 		}
 		for _, a := range e.Arguments {
-			v, err := l.lowerExpression(a)
+			var v Value
+			var err error
+			if closure, ok := a.(*parser.FunctionLiteral); calleeName == "async" && receiverObj == nil && ok {
+				// Await exposes mixed. Preserve the value kind at the producer boundary.
+				v, err = l.lowerFunctionLiteral(closure, TypeMixed)
+			} else {
+				v, err = l.lowerExpression(a)
+			}
 			if err != nil {
 				return nil, err
 			}
 			args = append(args, v)
+		}
+		if len(args) == 1 && args[0].Type().Kind == TypeKindDecimal {
+			switch calleeName {
+			case "strval", "to_string":
+				return l.emitDecimalCall("format", TypeString, args[0]), nil
+			case "is_decimal", "is_numeric":
+				return NewConstBool(true), nil
+			case "is_float", "is_double", "is_integer", "is_int", "is_string":
+				return NewConstBool(false), nil
+			case "boolval":
+				return l.emitDecimalCall("truthy", TypeBool, args[0]), nil
+			case "intval":
+				return l.emitDecimalCall("to_int", TypeI64, args[0]), nil
+			case "floatval", "doubleval":
+				return l.emitDecimalCall("to_float_bits", TypeF64, args[0]), nil
+			}
+		}
+		if len(args) == 1 && (calleeName == "floatval" || calleeName == "doubleval") &&
+			args[0].Type().Kind == TypeKindMixed && l.reachGraph.HasCapability(analyzer.CapDecimal) {
+			return l.convertMixedFloat(args[0]), nil
+		}
+		if len(args) == 1 && calleeName == "is_decimal" {
+			return l.lowerIsDecimal(args[0]), nil
+		}
+		if len(args) == 1 && calleeName == "sum" {
+			arrayType := args[0].Type()
+			if arrayType.Kind == TypeKindArray && arrayType.Elem != nil {
+				var helper string
+				resultType := TypeMixed
+				switch {
+				case arrayType.Elem.IsInteger():
+					helper, resultType = "__joss_sum_int", TypeI64
+				case arrayType.Elem.Kind == TypeKindF64:
+					helper = "__joss_sum_float"
+				case arrayType.Elem.Kind == TypeKindDecimal:
+					helper = "__joss_sum_decimal"
+				}
+				if helper != "" {
+					result := l.currentFn.NewTemp(resultType, "sum")
+					l.currBlock.AddInstruction(&CallInst{Dest: result, Callee: helper, Args: args})
+					return result, nil
+				}
+			}
+		}
+		if len(args) == 1 && calleeName == "boolval" && args[0].Type().Kind == TypeKindMixed {
+			return l.ensureBoolCond(args[0]), nil
 		}
 
 		// Auto-fill default arguments when fewer arguments were provided than callee declared
@@ -2755,13 +2916,14 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 
 		// Determinar tipo de retorno usando AnalysisFacts o resolución de método en jerarquía
 		retType := TypeI64
-		var isBuiltin, isHost, isPrimitive bool
+		var isBuiltin, isHost, isPrimitive, directlyResolved bool
 		var targetID string
 
 		if l.prep != nil && l.prep.Facts != nil {
 			if resolved, ok := l.prep.Facts.ResolvedCalls[e]; ok {
 				retType = l.mapTypeSystemType(resolved.ReturnType)
 				targetID = resolved.TargetID
+				directlyResolved = resolved.Kind != analyzer.CallKindClosure
 				if resolved.Kind == analyzer.CallKindBuiltin {
 					isBuiltin = true
 				} else if resolved.Kind == analyzer.CallKindPrimitive {
@@ -2771,19 +2933,40 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				}
 			}
 		}
-		// Keep numeric conversion built-ins typed even when a project call
-		// resolution record is unavailable (for example in a standalone AOT
-		// probe). Decimal values are IEEE-754 doubles in the native IR.
-		if calleeName == "decimal" {
-			retType = TypeDecimal
-			isBuiltin = true
-			targetID = "decimal"
+		// Keep numeric conversion built-ins typed even for standalone AOT probes.
+		if _, globalCall := e.Function.(*parser.Identifier); globalCall && calleeName == "decimal" {
+			if len(args) == 0 {
+				return l.promoteDecimal(NewConstInt(0, TypeI64)), nil
+			}
+			value := args[0]
+			switch value.Type().Kind {
+			case TypeKindDecimal:
+				return value, nil
+			case TypeKindString:
+				return l.emitDecimalCall("parse", TypeDecimal, value), nil
+			case TypeKindF64:
+				bits := l.currentFn.NewTemp(TypeI64, "float_bits")
+				l.currBlock.AddInstruction(&MoveInst{Dest: bits, Src: value})
+				return l.emitDecimalCall("from_float_bits", TypeDecimal, bits), nil
+			case TypeKindBool:
+				return l.emitDecimalCall("from_bool", TypeDecimal, value), nil
+			case TypeKindMixed:
+				return l.convertMixedDecimal(value), nil
+			default:
+				if _, isNull := value.(*ConstNull); isNull {
+					return l.promoteDecimal(NewConstInt(0, TypeI64)), nil
+				}
+				if value.Type().IsInteger() {
+					return l.promoteDecimal(value), nil
+				}
+				return nil, fmt.Errorf("decimal conversion from %s is not implemented", value.Type())
+			}
 		} else if calleeName == "floatval" || calleeName == "doubleval" {
 			retType = TypeF64
 			isBuiltin = true
 			targetID = calleeName
 		}
-		if !isBuiltin && !isHost && !isPrimitive && (retType.Kind == TypeKindI64 || retType.Kind == TypeKindMixed) {
+		if !directlyResolved && !isBuiltin && !isHost && !isPrimitive && (retType.Kind == TypeKindI64 || retType.Kind == TypeKindMixed) {
 			if ident, ok := e.Function.(*parser.Identifier); ok {
 				if ptr, ok := l.varLocals[cleanVarName(ident.Value)]; ok {
 					elemT := ptr.Type().ElemType()
@@ -2954,10 +3137,10 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		if !isBlueprintCall {
 			if calleeName == "__joss_dev_view_chunk" && len(args) == 2 {
 				retTmp := l.currentFn.NewTemp(TypeString, "view_chunk")
-				l.currBlock.AddInstruction(&CallRuntimeInst{
-					Dest: retTmp,
-					Func: "joss_dev_view_chunk",
-					Args: args,
+				l.currBlock.AddInstruction(&CallInst{
+					Dest:   retTmp,
+					Callee: "__joss_dev_view_chunk",
+					Args:   args,
 				})
 				return retTmp, nil
 			}
@@ -2983,9 +3166,11 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			case "decimal":
 				retType = TypeDecimal
 			case "async":
-				retType = TypeI64
+				retType = PtrType(StructType("Future", nil))
 			case "await":
-				retType = TypeI64
+				retType = TypeMixed
+			case "cancel", "check_cancellation":
+				retType = TypeVoid
 			case "strpos":
 				retType = TypeMixed
 			case "array_push", "append":
@@ -3021,7 +3206,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			}
 		}
 
-		if ext, ok := l.externDecls[calleeName]; ok {
+		if ext, ok := l.externDecls[calleeName]; ok && !isBuiltin {
 			retType = ext.RetType
 		}
 		// intval(int) is an identity conversion. Keeping it in IR as a runtime
@@ -3029,6 +3214,15 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		// cannot distinguish them from raw pointers. Typed values need no cast.
 		if calleeName == "intval" && len(args) == 1 && args[0].Type().IsInteger() {
 			return args[0], nil
+		}
+		if (calleeName == "strval" || calleeName == "to_string") && len(args) == 1 && args[0].Type().IsInteger() {
+			strDest := l.currentFn.NewTemp(TypeString, "i64_str")
+			l.currBlock.AddInstruction(&CallRuntimeInst{
+				Dest: strDest,
+				Func: "joss_i64_to_str",
+				Args: []Value{args[0]},
+			})
+			return strDest, nil
 		}
 		var dest *TempValue
 		if retType.Kind != TypeKindVoid {
@@ -3051,11 +3245,33 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				unboxedArgs[0].Type().Elem.Kind == TypeKindMixed {
 				unboxedArgs[1] = l.boxIfMixed(unboxedArgs[1], TypeMixed)
 			}
-			l.currBlock.AddInstruction(&CallBuiltinInst{
-				Dest:      dest,
-				BuiltinID: calleeName,
-				Args:      unboxedArgs,
-			})
+			emittedJsonDecode := false
+			if calleeName == "json_decode" {
+				if fnStmt, ok := l.resolveFunction("__joss_host_JSON_decode"); ok && fnStmt != nil {
+					l.currBlock.AddInstruction(&CallInst{
+						Dest:   dest,
+						Callee: "__joss_host_JSON_decode",
+						Args:   unboxedArgs,
+					})
+					emittedJsonDecode = true
+				}
+			} else if calleeName == "hive_read_box" {
+				if fnStmt, ok := l.resolveFunction("__joss_builtin_hive_read_box"); ok && fnStmt != nil {
+					l.currBlock.AddInstruction(&CallInst{
+						Dest:   dest,
+						Callee: "__joss_builtin_hive_read_box",
+						Args:   unboxedArgs,
+					})
+					emittedJsonDecode = true
+				}
+			}
+			if !emittedJsonDecode {
+				l.currBlock.AddInstruction(&CallBuiltinInst{
+					Dest:      dest,
+					BuiltinID: calleeName,
+					Args:      unboxedArgs,
+				})
+			}
 		} else if isPrimitive {
 			parts := strings.Split(targetID, "::")
 			typeKind := ""
@@ -3213,7 +3429,19 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				Args:       hostArgs,
 			})
 		} else {
-			if l.prog.Functions[calleeName] == nil && (calleeName == "strlen" || calleeName == "count" || calleeName == "len" || calleeName == "array_push" || calleeName == "append" || calleeName == "to_string" ||
+			if l.prog.Functions[calleeName] == nil && (calleeName == "cancel" || calleeName == "check_cancellation") {
+				want := 0
+				if calleeName == "cancel" {
+					want = 1
+				}
+				if len(args) != want {
+					return nil, fmt.Errorf("%s expects %d arguments, got %d", calleeName, want, len(args))
+				}
+				if want == 1 {
+					args[0] = l.boxIfMixed(args[0], TypeMixed)
+				}
+				l.currBlock.AddInstruction(&CallBuiltinInst{BuiltinID: calleeName, Args: args})
+			} else if l.prog.Functions[calleeName] == nil && (calleeName == "strlen" || calleeName == "count" || calleeName == "len" || calleeName == "array_push" || calleeName == "append" || calleeName == "to_string" ||
 				calleeName == "abs" || calleeName == "min" || calleeName == "max" || calleeName == "intval" || calleeName == "floatval" || calleeName == "boolval" || calleeName == "array_pop" ||
 				calleeName == "microtime" || calleeName == "array_fill" || calleeName == "file_get_contents" || calleeName == "explode" || calleeName == "async" || calleeName == "await" ||
 				calleeName == "str_contains" || calleeName == "contains" || calleeName == "map_delete") {
@@ -3240,15 +3468,16 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 					}
 				}
 				l.currBlock.AddInstruction(&ExternCallInst{
-					Dest:     dest,
-					Symbol:   ext.Symbol,
-					Args:     externArgs,
-					RetType:  ext.RetType,
-					ArgTypes: ext.ArgTypes,
+					Dest:        dest,
+					Symbol:      ext.Symbol,
+					LibraryPath: ext.LibraryPath,
+					CallingConv: ext.CallingConv,
+					Args:        externArgs,
+					RetType:     ext.RetType,
+					ArgTypes:    ext.ArgTypes,
 				})
 			} else {
-				// Check if calleeName is a local closure variable
-				if ptr, ok := l.varLocals[cleanVarName(calleeName)]; ok {
+				if ptr, ok := l.varLocals[cleanVarName(calleeName)]; ok && !directlyResolved {
 					closureVal := l.currentFn.NewTemp(ptr.Type().ElemType(), cleanVarName(calleeName)+"_val")
 					l.currBlock.AddInstruction(&LoadInst{Dest: closureVal, Ptr: ptr})
 					l.currBlock.AddInstruction(&CallIndirectInst{
@@ -3349,38 +3578,16 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			l.currBlock.AddInstruction(&StoreInst{Val: storeVal, Ptr: ptr})
 			return val, nil
 		} else if ident, ok := e.Left.(*parser.Identifier); ok {
-			varName := cleanVarName(ident.Value)
-			if ptr, ok := l.varLocals[varName]; ok {
-				storeVal := val
-				if ptr.Type().Kind == TypeKindPtr && ptr.Type().Elem != nil {
-					storeVal = l.boxIfMixed(val, *ptr.Type().Elem)
-					storeVal = l.unboxIfTyped(storeVal, *ptr.Type().Elem)
-				}
-				l.currBlock.AddInstruction(&StoreInst{Val: storeVal, Ptr: ptr})
-				if l.activeClosureEnvMap != nil && l.activeClosureCaptured[varName] {
-					l.currBlock.AddInstruction(&MapSetInst{
-						Map: l.activeClosureEnvMap,
-						Key: NewConstString(varName),
-						Val: l.boxIfMixed(storeVal, TypeMixed),
-					})
-				}
-				return val, nil
-			}
-			allocType := val.Type()
-			if allocType.Kind == TypeKindVoid || allocType.Kind == TypeKindUnknown {
-				allocType = TypeI64
-			}
-			ptrTemp := l.currentFn.NewTemp(PtrType(allocType), varName+"_ptr")
-			l.currentFn.EntryBlock.AddInstruction(&AllocaInst{Dest: ptrTemp, AllocType: allocType})
-			l.currBlock.AddInstruction(&StoreInst{Val: val, Ptr: ptrTemp})
-			l.varLocals[varName] = ptrTemp
+			l.assignIdentifier(ident, val)
 			return val, nil
 		} else if member, ok := e.Left.(*parser.MemberExpression); ok {
 			if member.Token.Type == parser.DOUBLE_COLON {
 				if ident, isIdent := member.Left.(*parser.Identifier); isIdent {
-					if l.ensureStaticPropertyGlobal(ident.Value, member.Property.Value) != nil {
-						globalName := staticPropertyGlobalName(ident.Value, member.Property.Value)
-						l.currBlock.AddInstruction(&GlobalStoreInst{GlobalName: globalName, Val: val})
+					if global := l.ensureStaticPropertyGlobal(ident.Value, member.Property.Value); global != nil {
+						if global.Type.Kind == TypeKindDecimal {
+							val = l.boxIfMixed(val, TypeDecimal)
+						}
+						l.currBlock.AddInstruction(&GlobalStoreInst{GlobalName: global.Name, Val: val})
 						return val, nil
 					}
 				}
@@ -3397,6 +3604,11 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				})
 				return val, nil
 			}
+			if objVal.Type().Kind == TypeKindPtr && objVal.Type().Elem != nil {
+				if propertyType, exists := l.lookupClassPropertyType(objVal.Type().Elem.Name, member.Property.Value); exists && propertyType.Kind == TypeKindDecimal {
+					val = l.boxIfMixed(val, TypeDecimal)
+				}
+			}
 			l.currBlock.AddInstruction(&StoreFieldInst{
 				Val:       val,
 				Obj:       objVal,
@@ -3407,6 +3619,12 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			colVal, err := l.lowerExpression(idxExpr.Left)
 			if err != nil {
 				return nil, err
+			}
+			if l.prep != nil && l.prep.Facts != nil {
+				container := l.prep.Facts.InferredTypes[idxExpr.Left]
+				if container.Element != nil && container.Element.Kind == typesystem.Decimal {
+					val = l.boxIfMixed(val, TypeDecimal)
+				}
 			}
 			if idxExpr.Index == nil {
 				pushVal := val
@@ -3426,10 +3644,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			}
 			isMapCol := colVal.Type().Kind == TypeKindPtr && colVal.Type().Elem != nil && colVal.Type().Elem.Name == "map"
 			if idxVal.Type().Kind == TypeKindString || isMapCol {
-				mapVal := val
-				if isMapCol && len(colVal.Type().Elem.Fields) > 0 && colVal.Type().Elem.Fields[0].Kind == TypeKindMixed {
-					mapVal = l.boxIfMixed(val, TypeMixed)
-				}
+				mapVal := l.boxIfMixed(val, TypeMixed)
 				l.currBlock.AddInstruction(&MapSetInst{
 					Val: mapVal,
 					Map: colVal,
@@ -3457,17 +3672,20 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 	}
 }
 
-func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral) (Value, error) {
+func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral, resultABI Type) (Value, error) {
 	closureID := l.closureCounter
 	l.closureCounter++
 	closureName := fmt.Sprintf("__closure_%d", closureID)
 
-	retType := l.mapType(e.ReturnType.Literal)
-	if e.ReturnType.Literal == "" {
-		retType = TypeI64
-		if l.prep != nil && l.prep.Facts != nil {
-			if inferred, ok := l.prep.Facts.InferredTypes[e]; ok && inferred.Kind == typesystem.Callable && inferred.Element != nil && inferred.Element.Kind != typesystem.Unknown {
-				retType = l.mapTypeSystemType(*inferred.Element)
+	retType := resultABI
+	if retType.Kind == TypeKindUnknown {
+		retType = l.mapType(e.ReturnType.Literal)
+		if e.ReturnType.Literal == "" {
+			retType = TypeI64
+			if l.prep != nil && l.prep.Facts != nil {
+				if inferred, ok := l.prep.Facts.InferredTypes[e]; ok && inferred.Kind == typesystem.Callable && inferred.Element != nil && inferred.Element.Kind != typesystem.Unknown {
+					retType = l.mapTypeSystemType(*inferred.Element)
+				}
 			}
 		}
 	}
@@ -3522,7 +3740,6 @@ func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral) (Value, error)
 		l.currBlock.AddInstruction(&CallRuntimeInst{
 			Dest: envMap,
 			Func: "joss_closure_env_get",
-			Args: []Value{NewConstFnPtr(closureName, PtrType(TypeVoid))},
 		})
 		l.activeClosureCaptured = capturedSet
 		l.activeClosureEnvMap = envMap
@@ -3643,16 +3860,22 @@ func (l *Lowerer) lowerMatchExpression(e *parser.MatchExpression) (Value, error)
 	l.currentFn.EntryBlock.AddInstruction(&AllocaInst{Dest: resPtr, AllocType: resType})
 
 	mergeBlock := l.currentFn.NewBlock("match_merge")
+	if l.OptLevel > 0 && !l.disableComplexityOptimizations && subjVal.Type().Kind == TypeKindI64 {
+		if plan, ok := planIntegerMatch(e.Arms); ok {
+			if err := l.lowerIntegerMatch(e.Arms, subjVal, resPtr, mergeBlock, plan); err != nil {
+				return nil, err
+			}
+			l.currBlock = mergeBlock
+			result := l.currentFn.NewTemp(resType, "match_res")
+			mergeBlock.AddInstruction(&LoadInst{Dest: result, Ptr: resPtr})
+			return result, nil
+		}
+	}
 
 	for idx, arm := range e.Arms {
 		if arm.IsDefault || len(arm.Keys) == 0 {
-			armVal, err := l.lowerExpression(arm.Value)
-			if err != nil {
+			if err := l.lowerMatchArm(arm.Value, resPtr, mergeBlock); err != nil {
 				return nil, err
-			}
-			if l.currBlock.Terminator == nil {
-				l.currBlock.AddInstruction(&StoreInst{Val: armVal, Ptr: resPtr})
-				l.currBlock.SetTerminator(&JumpTerminator{Target: mergeBlock})
 			}
 			break
 		}
@@ -3663,13 +3886,20 @@ func (l *Lowerer) lowerMatchExpression(e *parser.MatchExpression) (Value, error)
 			if err != nil {
 				return nil, err
 			}
-			cmp := l.currentFn.NewTemp(TypeBool, fmt.Sprintf("match_cmp_%d", idx))
-			l.currBlock.AddInstruction(&CompareInst{
-				Op:    OpCmpEq,
-				Dest:  cmp,
-				Left:  subjVal,
-				Right: kVal,
-			})
+			var cmp Value
+			switch {
+			case subjVal.Type().Kind == TypeKindMixed || kVal.Type().Kind == TypeKindMixed:
+				cmp, err = l.lowerPlainInfix("===", subjVal, kVal)
+			case subjVal.Type().Kind == TypeKindDecimal || kVal.Type().Kind == TypeKindDecimal:
+				cmp, err = l.lowerDecimalInfix("===", subjVal, kVal)
+			default:
+				result := l.currentFn.NewTemp(TypeBool, fmt.Sprintf("match_cmp_%d", idx))
+				l.currBlock.AddInstruction(&CompareInst{Op: OpCmpEq, Dest: result, Left: subjVal, Right: kVal})
+				cmp = result
+			}
+			if err != nil {
+				return nil, err
+			}
 			if armCond == nil {
 				armCond = cmp
 			} else {
@@ -3693,13 +3923,8 @@ func (l *Lowerer) lowerMatchExpression(e *parser.MatchExpression) (Value, error)
 		})
 
 		l.currBlock = armBlock
-		armVal, err := l.lowerExpression(arm.Value)
-		if err != nil {
+		if err := l.lowerMatchArm(arm.Value, resPtr, mergeBlock); err != nil {
 			return nil, err
-		}
-		if l.currBlock.Terminator == nil {
-			l.currBlock.AddInstruction(&StoreInst{Val: armVal, Ptr: resPtr})
-			l.currBlock.SetTerminator(&JumpTerminator{Target: mergeBlock})
 		}
 
 		l.currBlock = nextBlock
@@ -3715,6 +3940,18 @@ func (l *Lowerer) lowerMatchExpression(e *parser.MatchExpression) (Value, error)
 	return resTemp, nil
 }
 
+func (l *Lowerer) lowerMatchArm(expression parser.Expression, result Value, merge *BasicBlock) error {
+	value, err := l.lowerExpression(expression)
+	if err != nil {
+		return err
+	}
+	if l.currBlock.Terminator == nil {
+		l.currBlock.AddInstruction(&StoreInst{Val: value, Ptr: result})
+		l.currBlock.SetTerminator(&JumpTerminator{Target: merge})
+	}
+	return nil
+}
+
 func walkASTNode(node parser.Node, skipClosures bool, visit func(parser.Node)) {
 	if node == nil {
 		return
@@ -3724,6 +3961,11 @@ func walkASTNode(node parser.Node, skipClosures bool, visit func(parser.Node)) {
 	case *parser.BlockStatement:
 		for _, s := range v.Statements {
 			walkASTNode(s, skipClosures, visit)
+		}
+	case *parser.RegionStatement:
+		walkASTNode(v.Capacity, skipClosures, visit)
+		if v.Body != nil {
+			walkASTNode(v.Body, skipClosures, visit)
 		}
 	case *parser.DeferStatement:
 		walkASTNode(v.Body, skipClosures, visit)
@@ -3814,6 +4056,11 @@ func walkASTNode(node parser.Node, skipClosures bool, visit func(parser.Node)) {
 	case *parser.ForeachStatement:
 		walkASTNode(v.Iterable, skipClosures, visit)
 		walkASTNode(v.Body, skipClosures, visit)
+	case *parser.SelectStatement:
+		for _, arm := range v.Cases {
+			walkASTNode(arm.Comm, skipClosures, visit)
+			walkASTNode(arm.Body, skipClosures, visit)
+		}
 	case *parser.TryCatchStatement:
 		walkASTNode(v.TryBlock, skipClosures, visit)
 		walkASTNode(v.CatchBlock, skipClosures, visit)
@@ -4058,6 +4305,8 @@ func (l *Lowerer) mapTypeSystemType(t typesystem.Type) Type {
 		return TypeString
 	case typesystem.Void:
 		return TypeVoid
+	case typesystem.Null:
+		return PtrType(TypeVoid)
 	case typesystem.Class:
 		return PtrType(StructType(t.Name, nil))
 	case typesystem.Array:
@@ -4303,6 +4552,9 @@ func (l *Lowerer) mapType(lit string) Type {
 	if strings.HasPrefix(lit, "map<") {
 		return PtrType(StructType("map", nil))
 	}
+	if lit == "channel" || (strings.HasPrefix(lit, "channel<") && strings.HasSuffix(lit, ">")) {
+		return l.mapTypeSystemType(typesystem.Parse(lit))
+	}
 	if strings.HasPrefix(lit, "array<") && strings.HasSuffix(lit, ">") {
 		element := strings.TrimSpace(lit[len("array<") : len(lit)-1])
 		if element == "" {
@@ -4311,13 +4563,25 @@ func (l *Lowerer) mapType(lit string) Type {
 		return ArrayType(l.mapType(element))
 	}
 	if strings.HasSuffix(lit, "?") {
-		return l.mapType(strings.TrimSuffix(lit, "?"))
+		lit = strings.TrimSuffix(lit, "?") + "|null"
 	}
 	if strings.Contains(lit, "|") {
-		for _, part := range strings.Split(lit, "|") {
+		parts := strings.Split(lit, "|")
+		nullable := false
+		for _, part := range parts {
+			if strings.TrimSpace(part) == "null" {
+				nullable = true
+			}
+		}
+		for _, part := range parts {
 			part = strings.TrimSpace(part)
-			if part != "" && part != "null" && part != "nil" {
-				return l.mapType(part)
+			if part != "" && part != "null" {
+				representation := l.mapType(part)
+				// Scalar zero and false need a tag when null can share the slot.
+				if nullable && isScalarBoxedKind(representation.Kind) {
+					return TypeMixed
+				}
+				return representation
 			}
 		}
 	}
@@ -4340,6 +4604,8 @@ func (l *Lowerer) mapType(lit string) Type {
 		return TypeString
 	case "void":
 		return TypeVoid
+	case "null":
+		return PtrType(TypeVoid)
 	case "map":
 		return PtrType(StructType("map", nil))
 	case "array":
@@ -4429,6 +4695,145 @@ func mapInfixOp(op string) (Opcode, bool) {
 		return OpSpaceship, true
 	default:
 		return OpAdd, false
+	}
+}
+
+func (l *Lowerer) lowerPlainInfix(operator string, left, right Value) (Value, error) {
+	_, strictOwnerDeclared := l.prep.Environment.Functions["__joss_builtin_strict_equal"]
+	if (operator == "===" || operator == "!==") &&
+		(l.prog.Functions["__joss_builtin_strict_equal"] != nil || strictOwnerDeclared) {
+		strictResult := l.currentFn.NewTemp(TypeBool, "strict_eq")
+		l.currBlock.AddInstruction(&CallInst{
+			Dest:   strictResult,
+			Callee: "__joss_builtin_strict_equal",
+			Args: []Value{
+				l.boxIfMixed(left, TypeMixed),
+				l.boxIfMixed(right, TypeMixed),
+			},
+		})
+		if operator == "!==" {
+			dest := l.currentFn.NewTemp(TypeBool, "strict_ne")
+			l.currBlock.AddInstruction(&UnaryInst{Op: OpNot, Dest: dest, Val: strictResult})
+			return dest, nil
+		}
+		return strictResult, nil
+	}
+
+	op, isCmp := mapInfixOp(operator)
+	if isCmp {
+		cmpLeft := left
+		cmpRight := right
+		isStrictBoolMixed := (operator == "===" || operator == "!==") &&
+			((cmpLeft.Type().Kind == TypeKindMixed && cmpRight.Type().Kind == TypeKindBool) ||
+				(cmpRight.Type().Kind == TypeKindMixed && cmpLeft.Type().Kind == TypeKindBool))
+		if isStrictBoolMixed {
+			mixedVal := cmpLeft
+			boolVal := cmpRight
+			if cmpRight.Type().Kind == TypeKindMixed {
+				mixedVal = cmpRight
+				boolVal = cmpLeft
+			}
+			kindTemp := l.currentFn.NewTemp(TypeI64, "strict_kind")
+			l.currBlock.AddInstruction(&CallBuiltinInst{
+				Dest:      kindTemp,
+				BuiltinID: "__joss_value_kind",
+				Args:      []Value{mixedVal},
+			})
+			isBoolKind := l.currentFn.NewTemp(TypeBool, "strict_is_bool")
+			l.currBlock.AddInstruction(&CompareInst{
+				Op:    OpCmpEq,
+				Dest:  isBoolKind,
+				Left:  kindTemp,
+				Right: NewConstInt(3, TypeI64),
+			})
+			unboxedMixed := l.unboxIfMixed(mixedVal)
+			valEq := l.currentFn.NewTemp(TypeBool, "strict_bool_eq")
+			l.currBlock.AddInstruction(&CompareInst{
+				Op:    OpCmpEq,
+				Dest:  valEq,
+				Left:  unboxedMixed,
+				Right: boolVal,
+			})
+			eqRes := l.currentFn.NewTemp(TypeBool, "strict_eq_res")
+			l.currBlock.AddInstruction(&BinaryInst{
+				Op:    OpAnd,
+				Dest:  eqRes,
+				Left:  isBoolKind,
+				Right: valEq,
+			})
+			if operator == "!==" {
+				neRes := l.currentFn.NewTemp(TypeBool, "strict_ne_res")
+				l.currBlock.AddInstruction(&UnaryInst{Op: OpNot, Dest: neRes, Val: eqRes})
+				return neRes, nil
+			}
+			return eqRes, nil
+		}
+		if (operator == "==" || operator == "!=") && cmpLeft.Type().Kind == TypeKindMixed && cmpRight.Type().Kind == TypeKindMixed {
+			// Two independently boxed scalar values must compare by payload.
+			// Previously both operands stayed boxed and compared allocation addresses.
+			cmpLeft = l.unboxIfMixed(cmpLeft)
+			cmpRight = l.unboxIfMixed(cmpRight)
+		}
+		if cmpLeft.Type().Kind == TypeKindMixed && cmpRight.Type().Kind != TypeKindString && cmpRight.Type().Kind != TypeKindMixed {
+			cmpLeft = l.unboxIfMixed(cmpLeft)
+		}
+		if cmpRight.Type().Kind == TypeKindMixed && cmpLeft.Type().Kind != TypeKindString && cmpLeft.Type().Kind != TypeKindMixed {
+			cmpRight = l.unboxIfMixed(cmpRight)
+		}
+		destType := TypeBool
+		if op == OpSpaceship {
+			destType = TypeI64
+		}
+		dest := l.currentFn.NewTemp(destType, "cmp")
+		l.currBlock.AddInstruction(&CompareInst{
+			Op:    op,
+			Dest:  dest,
+			Left:  cmpLeft,
+			Right: cmpRight,
+		})
+		return dest, nil
+	}
+
+	isIntArith := (op == OpAdd || op == OpSub || op == OpMul || op == OpDiv || op == OpMod) &&
+		!left.Type().IsFloat() && !right.Type().IsFloat() &&
+		left.Type().Kind != TypeKindDecimal && right.Type().Kind != TypeKindDecimal
+	if isIntArith && (left.Type().Kind == TypeKindMixed || left.Type().Kind == TypeKindString) {
+		convL := l.currentFn.NewTemp(TypeI64, "arith_l")
+		l.currBlock.AddInstruction(&CallBuiltinInst{
+			Dest:      convL,
+			BuiltinID: "intval",
+			Args:      []Value{left},
+		})
+		left = convL
+	} else {
+		left = l.unboxIfMixed(left)
+	}
+	if isIntArith && (right.Type().Kind == TypeKindMixed || right.Type().Kind == TypeKindString) {
+		convR := l.currentFn.NewTemp(TypeI64, "arith_r")
+		l.currBlock.AddInstruction(&CallBuiltinInst{
+			Dest:      convR,
+			BuiltinID: "intval",
+			Args:      []Value{right},
+		})
+		right = convR
+	} else {
+		right = l.unboxIfMixed(right)
+	}
+	{
+		destType := left.Type()
+		if op == OpAnd || op == OpOr {
+			if left.Type().Kind == TypeKindBool || right.Type().Kind == TypeKindBool {
+				destType = TypeBool
+			}
+		}
+		dest := l.currentFn.NewTemp(destType, "binop")
+		l.currBlock.AddInstruction(&BinaryInst{
+			Op:    op,
+			Dest:  dest,
+			Left:  left,
+			Right: right,
+		})
+		return dest, nil
 	}
 }
 
@@ -4643,6 +5048,12 @@ func isScalarBoxedKind(k TypeKind) bool {
 }
 
 func (l *Lowerer) boxIfMixed(val Value, targetType Type) Value {
+	if val != nil && targetType.Kind == TypeKindDecimal {
+		if val.Type().IsInteger() {
+			return l.promoteDecimal(val)
+		}
+		return l.unboxIfTyped(val, targetType)
+	}
 	if val == nil || targetType.Kind != TypeKindMixed {
 		return val
 	}
@@ -4650,6 +5061,10 @@ func (l *Lowerer) boxIfMixed(val Value, targetType Type) Value {
 		return val
 	}
 	boxed := l.currentFn.NewTemp(TypeMixed, "boxed")
+	if val.Type().Kind == TypeKindDecimal {
+		l.currBlock.AddInstruction(&MoveInst{Dest: boxed, Src: val})
+		return boxed
+	}
 	l.currBlock.AddInstruction(&BoxValueInst{Dest: boxed, Val: val})
 	return boxed
 }
@@ -4667,8 +5082,15 @@ func (l *Lowerer) unboxIfTyped(val Value, targetType Type) Value {
 	if val == nil || val.Type().Kind != TypeKindMixed {
 		return val
 	}
+	if targetType.Kind == TypeKindDecimal {
+		result := l.currentFn.NewTemp(TypeDecimal, "checked_decimal")
+		l.currBlock.AddInstruction(&CallInst{Dest: result, Callee: "__joss_decimal_require", Args: []Value{val}})
+		return result
+	}
 	if isScalarBoxedKind(targetType.Kind) {
-		return l.unboxIfMixed(val)
+		unboxed := l.currentFn.NewTemp(targetType, "unboxed")
+		l.currBlock.AddInstruction(&UnboxValueInst{Dest: unboxed, Val: val})
+		return unboxed
 	}
 	return val
 }
@@ -5041,4 +5463,236 @@ func isBlueprintMethod(name string) bool {
 		return true
 	}
 	return false
+}
+
+// lowerMissingReachableStdlibCalls ensures any stdlib helper referenced via
+// synthesized IR calls (e.g. __joss_host_JSON_decode, __joss_host_Blueprint_*)
+// is lowered even if the AST-level reachability graph skipped its source unit.
+func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
+	if l.prep == nil {
+		return nil
+	}
+	type unitMethod struct {
+		unitPath  string
+		className string
+		method    *parser.MethodStatement
+	}
+	index := make(map[string]unitMethod)
+	for _, unit := range l.prep.Units {
+		if unit.Program == nil {
+			continue
+		}
+		for _, stmt := range unit.Program.Statements {
+			switch s := stmt.(type) {
+			case *parser.MethodStatement:
+				if s.Name != nil {
+					if _, exists := index[s.Name.Value]; !exists {
+						index[s.Name.Value] = unitMethod{unitPath: unit.Path, method: s}
+					}
+				}
+			case *parser.ClassStatement:
+				if s.Name != nil && s.Body != nil {
+					for _, member := range s.Body.Statements {
+						if m, ok := member.(*parser.MethodStatement); ok && m.Name != nil && !m.IsAbstract && m.Body != nil {
+							qName := s.Name.Value + "_" + m.Name.Value
+							if _, exists := index[qName]; !exists {
+								index[qName] = unitMethod{unitPath: unit.Path, className: s.Name.Value, method: m}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	var scanBlocks func([]*BasicBlock, map[string]bool)
+	scanBlocks = func(blocks []*BasicBlock, missing map[string]bool) {
+		for _, bb := range blocks {
+			for _, inst := range bb.Instructions {
+				switch c := inst.(type) {
+				case *BoxValueInst:
+					if c.Dest.Type().Kind == TypeKindDecimal {
+						for _, fn := range decimalBoxRuntime {
+							if _, exists := index[fn]; exists && l.prog.Functions[fn] == nil {
+								missing[fn] = true
+							}
+						}
+					}
+				case *CallInst:
+					if c.Callee == "strtotime" && l.prog.Functions["__joss_strtotime"] == nil {
+						if _, ok := index["__joss_strtotime"]; ok {
+							missing["__joss_strtotime"] = true
+						}
+					}
+					if c.Callee == "csrf_field" && l.prog.Functions["__joss_csrf_field"] == nil {
+						if _, ok := index["__joss_csrf_field"]; ok {
+							missing["__joss_csrf_field"] = true
+						}
+					}
+					if c.Callee == "base64_decode" && l.prog.Functions["__joss_base64url_decode_str"] == nil {
+						if _, ok := index["__joss_base64url_decode_str"]; ok {
+							missing["__joss_base64url_decode_str"] = true
+						}
+					}
+					if c.Callee == "file_put_contents" && l.prog.Functions["__joss_file_put_contents"] == nil {
+						if _, ok := index["__joss_file_put_contents"]; ok {
+							missing["__joss_file_put_contents"] = true
+						}
+					}
+					if c.Callee == "unlink" && l.prog.Functions["__joss_unlink"] == nil {
+						if _, ok := index["__joss_unlink"]; ok {
+							missing["__joss_unlink"] = true
+						}
+					}
+					if c.Callee == "md5" && l.prog.Functions["__joss_md5"] == nil {
+						if _, ok := index["__joss_md5"]; ok {
+							missing["__joss_md5"] = true
+						}
+					}
+					if c.Callee == "gmdate" && l.prog.Functions["__joss_gmdate"] == nil {
+						if _, ok := index["__joss_gmdate"]; ok {
+							missing["__joss_gmdate"] = true
+						}
+					}
+					if c.Callee == "rsa_sign_sha256" && l.prog.Functions["__joss_rsa_sign_sha256"] == nil {
+						if _, ok := index["__joss_rsa_sign_sha256"]; ok {
+							missing["__joss_rsa_sign_sha256"] = true
+						}
+					}
+					if l.prog.Functions[c.Callee] == nil {
+						lookup := strings.TrimPrefix(c.Callee, "fn_")
+						if _, ok := index[c.Callee]; ok {
+							missing[c.Callee] = true
+						} else if lookup != c.Callee && l.prog.Functions[lookup] == nil {
+							if _, ok2 := index[lookup]; ok2 {
+								missing[lookup] = true
+							}
+						}
+					}
+				case *CallRuntimeInst:
+					if (c.Func == "csrf_field" || c.Func == "joss_csrf_field") && l.prog.Functions["__joss_csrf_field"] == nil {
+						if _, ok := index["__joss_csrf_field"]; ok {
+							missing["__joss_csrf_field"] = true
+						}
+					}
+					if (c.Func == "gmdate" || c.Func == "joss_gmdate") && l.prog.Functions["__joss_gmdate"] == nil {
+						if _, ok := index["__joss_gmdate"]; ok {
+							missing["__joss_gmdate"] = true
+						}
+					}
+					if (c.Func == "rsa_sign_sha256" || c.Func == "joss_rsa_sign_sha256") && l.prog.Functions["__joss_rsa_sign_sha256"] == nil {
+						if _, ok := index["__joss_rsa_sign_sha256"]; ok {
+							missing["__joss_rsa_sign_sha256"] = true
+						}
+					}
+					if l.prog.Functions[c.Func] == nil {
+						if _, ok := index[c.Func]; ok {
+							missing[c.Func] = true
+						} else {
+							trimmed := strings.TrimPrefix(c.Func, "joss_")
+							if _, ok2 := index[trimmed]; ok2 && l.prog.Functions[trimmed] == nil {
+								missing[trimmed] = true
+							}
+						}
+					}
+				case *CallBuiltinInst:
+					if c.BuiltinID == "csrf_field" && l.prog.Functions["__joss_csrf_field"] == nil {
+						if _, ok := index["__joss_csrf_field"]; ok {
+							missing["__joss_csrf_field"] = true
+						}
+					}
+					if c.BuiltinID == "gmdate" && l.prog.Functions["__joss_gmdate"] == nil {
+						if _, ok := index["__joss_gmdate"]; ok {
+							missing["__joss_gmdate"] = true
+						}
+					}
+					if c.BuiltinID == "rsa_sign_sha256" && l.prog.Functions["__joss_rsa_sign_sha256"] == nil {
+						if _, ok := index["__joss_rsa_sign_sha256"]; ok {
+							missing["__joss_rsa_sign_sha256"] = true
+						}
+					}
+					if c.BuiltinID == "strtotime" && l.prog.Functions["__joss_strtotime"] == nil {
+						if _, ok := index["__joss_strtotime"]; ok {
+							missing["__joss_strtotime"] = true
+						}
+					}
+					if c.BuiltinID == "base64_decode" && l.prog.Functions["__joss_base64url_decode_str"] == nil {
+						if _, ok := index["__joss_base64url_decode_str"]; ok {
+							missing["__joss_base64url_decode_str"] = true
+						}
+					}
+					if c.BuiltinID == "file_put_contents" && l.prog.Functions["__joss_file_put_contents"] == nil {
+						if _, ok := index["__joss_file_put_contents"]; ok {
+							missing["__joss_file_put_contents"] = true
+						}
+					}
+					if c.BuiltinID == "unlink" && l.prog.Functions["__joss_unlink"] == nil {
+						if _, ok := index["__joss_unlink"]; ok {
+							missing["__joss_unlink"] = true
+						}
+					}
+					if c.BuiltinID == "md5" && l.prog.Functions["__joss_md5"] == nil {
+						if _, ok := index["__joss_md5"]; ok {
+							missing["__joss_md5"] = true
+						}
+					}
+					if l.prog.Functions[c.BuiltinID] == nil {
+						if _, ok := index[c.BuiltinID]; ok {
+							missing[c.BuiltinID] = true
+						}
+					}
+				case *CallHostServiceInst:
+					h1 := "__joss_host_" + c.ClassName + "_" + c.MethodName
+					h2 := c.ClassName + "_" + c.MethodName
+					if l.prog.Functions[h1] == nil {
+						if _, ok := index[h1]; ok {
+							missing[h1] = true
+						}
+					}
+					if l.prog.Functions[h2] == nil {
+						if _, ok := index[h2]; ok {
+							missing[h2] = true
+						}
+					}
+				case *TryCatchInst:
+					scanBlocks(c.TryBlocks, missing)
+					scanBlocks(c.CatchBlocks, missing)
+				}
+			}
+		}
+	}
+	for {
+		missing := make(map[string]bool)
+		if l.reachGraph != nil && l.reachGraph.HasCapability(analyzer.CapWebSocket) && l.prog.Functions["__joss_http_dispatch"] == nil && l.prog.Functions["joss_ws_run_loop"] == nil {
+			if _, ok := index["joss_ws_run_loop"]; ok {
+				missing["joss_ws_run_loop"] = true
+			}
+		}
+		for _, fn := range l.prog.Functions {
+			scanBlocks(fn.Blocks, missing)
+		}
+		if len(missing) == 0 {
+			break
+		}
+		progressed := false
+		for name := range missing {
+			um := index[name]
+			prevUnit := l.currentUnitPath
+			l.currentUnitPath = um.unitPath
+			var err error
+			if um.className != "" {
+				err = l.lowerClassMethod(um.className, um.method)
+			} else {
+				err = l.lowerMethod(um.method)
+			}
+			l.currentUnitPath = prevUnit
+			if err != nil {
+				return err
+			}
+			progressed = true
+		}
+		if !progressed {
+			break
+		}
+	}
+	return nil
 }

@@ -39,8 +39,8 @@ The compiler's canonical source of truth (`pkg/typesystem/types.go`) recognizes 
 | `object` | Generic instance of a class | User or native class instance | `object $instancia = new Persona()` |
 | `channel` | Concurrent communication channel | `*core.Channel` (Go message channel) | `channel $c = make_chan(1)` |
 | `mixed` | Explicit dynamism and polymorphism | Any valid runtime value | `mixed $dato = "dinamico"` |
-| `void` | Value-free termination (callable return only) | No return value (`nil`) | `public func log(): void` |
-| `null` | Absence of value | `nil` representation | `null` |
+| `void` | Value-free termination (callable return only) | No return value | `public func log(): void` |
+| `null` | Absence of value | `null` literal | `null` |
 | Class / interface / enum name | User-defined or native nominal type | Corresponding instance or case | `Persona $p = new Persona()` |
 
 ### Old aliases removed
@@ -254,6 +254,10 @@ If the string cannot be converted (for example `int $x = "manzana"`), the analyz
 ---
 
 ## 9. Numeric precision and runtime defenses
+
+`decimal` stores an arbitrary-precision integer coefficient and a base-ten scale. JIT and AOT compute sums, differences, products, remainders and comparisons without IEEE 754. Division returns up to 16 decimal places, rounding ties away from zero.
+
+`decimal($float)` explicitly converts to the shortest decimal representation that preserves the value when converted back to `float`. `intval($decimal)` truncates toward zero and emits `JOSS-ARITH-001` if the result cannot fit in an `int`. JSON preserves the digits as text. For the same behavior in SQLite, store the value in a column with `TEXT` affinity.
 
 | Safety rule | Behavior in Joss | Diagnostic |
 |---|---|---|

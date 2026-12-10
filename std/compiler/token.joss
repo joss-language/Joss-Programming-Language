@@ -1,0 +1,13 @@
+public class CompilerToken {
+    public string $kind = ""
+    public string $lexeme = ""
+    public int $line = 1
+    public int $column = 1
+
+    Init(string $kind, string $lexeme, int $line, int $column = 1) {
+        $this->kind = $kind
+        $this->lexeme = $lexeme
+        $this->line = $line
+        $this->column = $column
+    }
+}

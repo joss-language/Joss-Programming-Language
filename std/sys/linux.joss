@@ -1,0 +1,26 @@
+// Direct Linux syscall bindings in pure Joss (migrated from ASM backends).
+public class JossLinux {
+    public static func getpidAmd64(): int {
+        return __joss_syscall(39)
+    }
+
+    public static func getpidArm64(): int {
+        return __joss_syscall(172)
+    }
+
+    public static func socketAmd64(): int {
+        return __joss_syscall(41, 2, 1, 6)
+    }
+
+    public static func socketArm64(): int {
+        return __joss_syscall(198, 2, 1, 6)
+    }
+
+    public static func closeAmd64(int $fd): int {
+        return __joss_syscall(3, $fd)
+    }
+
+    public static func closeArm64(int $fd): int {
+        return __joss_syscall(57, $fd)
+    }
+}

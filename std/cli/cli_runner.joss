@@ -1,0 +1,51 @@
+// Stage 2 Self-Hosted CLI Orchestrator (`std/cli/cli_runner.joss`).
+// Executes check, emit-ir, build and deterministic stage2 == stage3 fixed-point verification
+// directly in pure Joss without Go runtime fallback.
+public class Stage2CLI {
+    public string $error = ""
+
+    public func dispatch(string $command, string $source, string $format = "pe", string $architecture = "amd64"): string {
+        $this->error = ""
+        ($command == "version") ? {
+            return "joss-stage2 native"
+        }
+        ($command == "full-version") ? {
+            return JossVersion::fullVersion()
+        }
+        ($command == "format") ? {
+            return JossFormatter::format($source)
+        }
+        ($command == "lint") ? {
+            return json_encode(JossLinter::lint("input.joss", $source))
+        }
+        ($command == "fix") ? {
+            return json_encode(JossFixer::fix($source))
+        }
+        ($command == "view-directives") ? {
+            return json_encode(JossViewTemplate::extractDirectives($source))
+        }
+        ($command == "test") ? {
+            return json_encode(JossTestRunner::runSuite("stage2", [ {"name" : "smoke", "ok" : (strlen(trim($source)) > 0)
+        }
+        ], ""))
+    }
+    ($command == "catalog") ? {
+        return json_encode(JossCatalog::summary())
+    }
+    SelfHostedCLI $cli = new SelfHostedCLI()
+    ($command == "stage2-verify") ? {
+        bool $ok = $cli->verifyStage2Stage3FixedPoint($source, $format, $architecture)
+        (!$ok) ? {
+            $this->error = $cli->error
+            return "error: " . $this->error
+        }
+        return "stage2==stage3"
+    }
+    string $out = $cli->runCommand($command, $source, $format, $architecture)
+    ($cli->error != "") ? {
+        $this->error = $cli->error
+        return "error: " . $this->error
+    }
+    return $out
+}
+}

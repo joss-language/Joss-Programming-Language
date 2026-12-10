@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	backend "github.com/jossecurity/joss/pkg/backend/native"
 	"github.com/jossecurity/joss/pkg/bytecode"
 	"github.com/jossecurity/joss/pkg/parser"
 	"github.com/jossecurity/joss/pkg/pluginpkg"
@@ -102,10 +101,6 @@ func assertPureNativeBinaryWithoutGoOrTrailer(t *testing.T, exePath string) {
 }
 
 func TestNative_PluginJPCompilationAndCall(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang/zig not available on PATH")
-	}
 
 	jossBin := buildJossCLIBinaryForTest(t)
 

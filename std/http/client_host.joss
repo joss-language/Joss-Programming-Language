@@ -1,6 +1,205 @@
-// Canonical HTTP client helper methods written in pure Joss (`std/http/client_host.joss`).
-// Replaces `fn_Http_get`, `fn_Http_post` (`joss_services_rt.inc`) and `fn_Http_json` (`joss_builtins_rt.inc`).
-public func __joss_host_Http_get(string $url, mixed $headers = null): string {
+// Canonical HTTP client policy written in pure Joss. Platform adapters expose
+// only Socket transport primitives; HTTP parsing and request construction stay here.
+public func __joss_host_Http_request(string $method, string $url, mixed $bodyOrOpts = "", mixed $headers = null): map {
+    string $body = ""
+    map $hdrs = {
+}
+(is_map($headers)) ? {
+    foreach ($headers as $hk0 => $hv0) {
+        $hdrs [strval($hk0)] = strval($hv0)
+    }
+}
+(is_map($bodyOrOpts)) ? {
+    (isset($bodyOrOpts ["headers"]) && is_map($bodyOrOpts ["headers"])) ? {
+        foreach ($bodyOrOpts ["headers"] as $hk1 => $hv1) {
+            $hdrs [strval($hk1)] = strval($hv1)
+        }
+    }
+    (isset($bodyOrOpts ["body"])) ? {
+        $body = strval($bodyOrOpts ["body"])
+    } : {
+        (isset($bodyOrOpts ["form"])) ? {
+            var $formVal = $bodyOrOpts ["form"]
+            (is_map($formVal)) ? {
+                array<string> $pairs = []
+                foreach ($formVal as $fk => $fv) {
+                    $pairs [] = urlencode(strval($fk)) . "=" . urlencode(strval($fv))
+                }
+                $body = implode("&", $pairs)
+            } : {
+                $body = strval($formVal)
+            }
+            (!isset($hdrs ["Content-Type"]) &&!isset($hdrs ["content-type"])) ? {
+                $hdrs ["Content-Type"] = "application/x-www-form-urlencoded"
+            }
+        } : {
+            (isset($bodyOrOpts ["json"])) ? {
+                $body = is_string($bodyOrOpts ["json"]) ? strval($bodyOrOpts ["json"]) : json_encode($bodyOrOpts ["json"])
+                (!isset($hdrs ["Content-Type"]) &&!isset($hdrs ["content-type"])) ? {
+                    $hdrs ["Content-Type"] = "application/json"
+                }
+            }
+        }
+    }
+} : {
+    ($bodyOrOpts != null) ? {
+        $body = strval($bodyOrOpts)
+    }
+}
+string $verb = (strlen(trim($method)) > 0) ? strtoupper(trim($method)) : "GET"
+string $target = trim($url)
+guard (strlen($target) > 0) : {
+    return {"status" : 0, "body" : "", "headers" : {
+    }, "error" : "empty url"
+}
+}
+bool $isHttps = str_starts_with($target, "https://")
+string $rest = $isHttps ? substr($target, 8) : (str_starts_with($target, "http://") ? substr($target, 7) : $target)
+var $slashPos = strpos($rest, "/")
+int $slashIdx = ($slashPos === false) ? - 1 : intval($slashPos)
+string $hostPort = ($slashIdx >= 0) ? substr($rest, 0, $slashIdx) : $rest
+string $path = ($slashIdx >= 0) ? substr($rest, $slashIdx) : "/"
+string $host = $hostPort
+int $port = $isHttps ? 443 : 80
+var $colonPos = strpos($hostPort, ":")
+int $colonIdx = ($colonPos === false) ? - 1 : intval($colonPos)
+($colonIdx >= 0) ? {
+    $host = substr($hostPort, 0, $colonIdx)
+    $port = intval(substr($hostPort, $colonIdx + 1))
+}
+guard (strlen($host) > 0) : {
+    return {"status" : 0, "body": "", "headers" : {
+    }, "error": "empty host"
+}
+}
+var $sock = $isHttps ? Socket::tls($host, strval($port)) : Socket::tcp($host, strval($port))
+guard ($sock != null) : {
+    return {"status": 0, "body": "", "headers" : {
+    }, "error": $isHttps ? "TLS transport adapter unavailable for this target" : "connect failed"
+}
+}
+string $authority = $hostPort
+string $headerLines = ""
+(is_map($hdrs)) ? {
+    foreach ($hdrs as $hk => $hv) {
+        string $name = strval($hk)
+        (strtolower($name) == "host") ? {
+            $authority = strval($hv)
+        } : {
+            $headerLines = $headerLines . $name . ": " . strval($hv) . "\r\n"
+        }
+    }
+}
+string $req = $verb . " " . $path . " HTTP/1.1\r\nHost: " . $authority . "\r\nConnection: close\r\n" . $headerLines
+(strlen($body) > 0) ? {
+    $req = $req . "Content-Length: " . strval(strlen($body)) . "\r\n"
+}
+$req = $req . "\r\n" . $body
+$sock->send($req)
+string $raw = ""
+while (true) {
+    string $chunk = strval($sock->receive(32768))
+    (strlen($chunk) == 0) ? {
+        break
+    }
+    $raw = $raw . $chunk
+    (strlen($raw) > 8388608) ? {
+        break
+    }
+}
+$sock->close()
+var $sepPos = strpos($raw, "\r\n\r\n")
+int $sep = ($sepPos === false) ? - 1 : intval($sepPos)
+string $hdrBlock = ($sep >= 0) ? substr($raw, 0, $sep) : $raw
+string $respBody = ($sep >= 0) ? substr($raw, $sep + 4) : ""
+int $status = 0
+var $nlPos = strpos($hdrBlock, "\n")
+int $firstNl = ($nlPos === false) ? - 1 : intval($nlPos)
+string $statusLine = ($firstNl >= 0) ? substr($hdrBlock, 0, $firstNl) : $hdrBlock
+var $sp = explode(" ", trim($statusLine))
+(count($sp) >= 2) ? {
+    $status = intval($sp [1])
+}
+map $respHeaders = {
+}
+bool $isChunked = false
+($firstNl >= 0) ? {
+    string $hdrLinesStr = substr($hdrBlock, $firstNl + 1)
+    var $hdrLines = explode("\n", $hdrLinesStr)
+    foreach ($hdrLines as $hline) {
+        string $cleanLine = trim(strval($hline))
+        (strlen($cleanLine) > 0) ? {
+            var $cPos = strpos($cleanLine, ":")
+            ($cPos !== false) ? {
+                int $ci = intval($cPos)
+                string $hKey = strtolower(trim(substr($cleanLine, 0, $ci)))
+                string $hVal = trim(substr($cleanLine, $ci + 1))
+                $respHeaders [$hKey] = $hVal
+                ($hKey == "transfer-encoding" && strpos(strtolower($hVal), "chunked") !== false) ? {
+                    $isChunked = true
+                }
+            }
+        }
+    }
+}
+($isChunked && strlen($respBody) > 0) ? {
+    string $decoded = ""
+    int $pos = 0
+    int $blen = strlen($respBody)
+    while ($pos < $blen) {
+        var $crlf = strpos($respBody, "\r\n", $pos)
+        ($crlf === false) ? {
+            break
+        }
+        int $lineEnd = intval($crlf)
+        string $hexLen = trim(substr($respBody, $pos, $lineEnd - $pos))
+        var $semi = strpos($hexLen, ";")
+        ($semi !== false) ? {
+            $hexLen = trim(substr($hexLen, 0, intval($semi)))
+        }
+        int $chunkSize = __joss_parse_hex_int($hexLen)
+        ($chunkSize <= 0) ? {
+            break
+        }
+        int $dataStart = $lineEnd + 2
+        ($dataStart + $chunkSize > $blen) ? {
+            $decoded = $decoded . substr($respBody, $dataStart)
+            break
+        }
+        $decoded = $decoded . substr($respBody, $dataStart, $chunkSize)
+        $pos = $dataStart + $chunkSize + 2
+    }
+    $respBody = $decoded
+}
+return {"status" : $status, "success" : ($status >= 200 && $status < 300), "body" : $respBody, "headers" : $respHeaders
+}
+}
+
+private func __joss_parse_hex_int(string $hex) : int {
+    string $s = strtolower(trim($hex))
+    int $val = 0
+    int $i = 0
+    int $n = strlen($s)
+    while ($i < $n) {
+        int $c = __joss_string_byte_at($s, $i)
+        int $d = - 1
+        ($c >= 48 && $c <= 57) ? {
+            $d = $c - 48
+        } : {
+            ($c >= 97 && $c <= 102) ? {
+                $d = $c - 87
+            }
+        }
+        ($d < 0) ? {
+            break
+        }
+        $val = ($val * 16) + $d
+        $i = $i + 1
+    }
+    return $val
+}
+
+public func __joss_host_Http_get(string $url, mixed $headers = null) : string {
     mixed $res = Http::request("GET", $url, "", $headers)
     (is_map($res) && isset($res ["body"])) ? {
         return strval($res ["body"])

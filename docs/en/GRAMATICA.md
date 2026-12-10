@@ -80,6 +80,7 @@ asincrono     = "async" bloque ;
 - `const` requires an initializer and has its own parsing path.
 - Canonical type names are described in [types](SISTEMA_TIPOS.md);
   accepting the name in the parser does not prove that a class exists.
+- The only literal for absence of a value is `null`.
 - An empty index `[]` only works for append as an assignment target (`$arr[] = $v`).
 - In an expression, `{}` is interpreted as an empty map. A mandatory body is
   parsed as a block. `{ "a": 1 }` is distinguished from a block by `:`.

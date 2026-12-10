@@ -50,9 +50,6 @@ public class JSONEncoder {
         ($value === null) ? {
             return "null"
         }
-        (is_string($value)) ? {
-            return JSONEncoder::escape(strval($value))
-        }
         (is_array($value)) ? {
             array<string> $parts = []
             foreach ($value as $item) {
@@ -61,17 +58,50 @@ public class JSONEncoder {
             return "[" . implode(",", $parts) . "]"
         }
         (is_map($value)) ? {
-            array<string> $parts = []
+            array<string> $keys = []
             foreach ($value as $key => $item) {
-                $parts [] = JSONEncoder::escape(strval($key)) . ":" . JSONEncoder::encodeValue($item)
+                $keys [] = strval($key)
+            }
+            int $kn = count($keys)
+            int $ki = 0
+            while ($ki < $kn) {
+                int $kj = $ki + 1
+                while ($kj < $kn) {
+                    ($keys [$kj] < $keys [$ki]) ? {
+                        string $tmp = $keys [$ki]
+                        $keys [$ki] = $keys [$kj]
+                        $keys [$kj] = $tmp
+                    }
+                    $kj = $kj + 1
+                }
+                $ki = $ki + 1
+            }
+            array<string> $parts = []
+            foreach ($keys as $k) {
+                $parts [] = JSONEncoder::escape($k) . ":" . JSONEncoder::encodeValue($value [$k])
             }
             return "{" . implode(",", $parts) . "}"
         }
         (__joss_value_kind($value) == 3) ? {
             return boolval($value) ? "true" : "false"
         }
+        (is_string($value) || __joss_value_kind($value) == 10) ? {
+            return JSONEncoder::escape(strval($value))
+        }
         string $scalar = strval($value)
         (is_numeric($value)) ? {
+            ((__joss_value_kind($value) == 2) && str_contains($scalar, ".")) ? {
+                int $end = strlen($scalar)
+                while ($end > 0 && substr($scalar, $end - 1, 1) == "0") {
+                    $end = $end - 1
+                }
+                ($end > 0 && substr($scalar, $end - 1, 1) == ".") ? {
+                    $end = $end - 1
+                }
+                ($end > 0) ? {
+                    return substr($scalar, 0, $end)
+                }
+            }
             return $scalar
         }
         return JSONEncoder::escape($scalar)

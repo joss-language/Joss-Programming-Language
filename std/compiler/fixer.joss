@@ -1,0 +1,117 @@
+// Pure-Joss lexically-safe source fixer (migrated from pkg/fixer).
+public class JossFixer {
+    private static func isIdentChar(string $ch): bool {
+        (($ch >= "a" && $ch <= "z") || ($ch >= "A" && $ch <= "Z") || ($ch >= "0" && $ch <= "9") || $ch == "_") ? {
+            return true
+        }
+        return false
+    }
+
+    private static func rewriteCodeSegment(string $code) : map<string, mixed> {
+        int $changes = 0
+        string $out = ""
+        int $n = strlen($code)
+        int $i = 0
+        while ($i < $n) {
+            ($i + 16 <= $n && substr($code, $i, 16) == "Init constructor") ? {
+                bool $leftOk = ($i == 0) ||!JossFixer::isIdentChar(substr($code, $i - 1, 1))
+                bool $rightOk = ($i + 16 == $n) ||!JossFixer::isIdentChar(substr($code, $i + 16, 1))
+                ($leftOk && $rightOk) ? {
+                    $out = $out . "Init"
+                    $changes = $changes + 1
+                    $i = $i + 16
+                    continue
+                }
+            }
+            ($i + 3 <= $n && substr($code, $i, 3) == "let") ? {
+                bool $leftOk = ($i == 0) ||!JossFixer::isIdentChar(substr($code, $i - 1, 1))
+                bool $rightOk = ($i + 3 == $n) ||!JossFixer::isIdentChar(substr($code, $i + 3, 1))
+                ($leftOk && $rightOk) ? {
+                    $out = $out . "var"
+                    $changes = $changes + 1
+                    $i = $i + 3
+                    continue
+                }
+            }
+            $out = $out . substr($code, $i, 1)
+            $i = $i + 1
+        }
+        map<string, mixed> $res = {
+    }
+    $res ["text"] = $out
+    $res ["changes"] = $changes
+    return $res
+}
+
+public static func fix(string $source) : map<string, mixed> {
+    int $n = strlen($source)
+    int $i = 0
+    string $out = ""
+    int $totalChanges = 0
+    string $buf = ""
+    bool $inStr = false
+    string $quote = ""
+    bool $inLineComment = false
+    while ($i < $n) {
+        string $ch = substr($source, $i, 1)
+        ($inLineComment) ? {
+            $out = $out . $ch
+            ($ch == "\n") ? {
+                $inLineComment = false
+            }
+            $i = $i + 1
+            continue
+        }
+        ($inStr) ? {
+            $out = $out . $ch
+            ($ch == "\\" && $i + 1 < $n) ? {
+                $out = $out . substr($source, $i + 1, 1)
+                $i = $i + 2
+                continue
+            }
+            ($ch == $quote) ? {
+                $inStr = false
+            }
+            $i = $i + 1
+            continue
+        }
+        ($ch == "/" && $i + 1 < $n && substr($source, $i + 1, 1) == "/") ? {
+            ($buf != "") ? {
+                map<string, mixed> $rw0 = JossFixer::rewriteCodeSegment($buf)
+                $out = $out . strval($rw0 ["text"])
+                $totalChanges = $totalChanges + intval($rw0 ["changes"])
+                $buf = ""
+            }
+            $inLineComment = true
+            $out = $out . "//"
+            $i = $i + 2
+            continue
+        }
+        ($ch == "\"" || $ch == "'") ? {
+            ($buf != "") ? {
+                map<string, mixed> $rw1 = JossFixer::rewriteCodeSegment($buf)
+                $out = $out . strval($rw1 ["text"])
+                $totalChanges = $totalChanges + intval($rw1 ["changes"])
+                $buf = ""
+            }
+            $inStr = true
+            $quote = $ch
+            $out = $out . $ch
+            $i = $i + 1
+            continue
+        }
+        $buf = $buf . $ch
+        $i = $i + 1
+    }
+    ($buf != "") ? {
+        map<string, mixed> $rw2 = JossFixer::rewriteCodeSegment($buf)
+        $out = $out . strval($rw2 ["text"])
+        $totalChanges = $totalChanges + intval($rw2 ["changes"])
+    }
+    map<string, mixed> $res = {
+}
+$res ["source"] = JossFormatter::format($out)
+$res ["changes"] = $totalChanges
+return $res
+}
+}

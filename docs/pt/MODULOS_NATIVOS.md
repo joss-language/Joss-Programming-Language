@@ -135,6 +135,34 @@ torna automaticamente todos os valores armazenados seguros.
 
 ## Sistema, plugins e tarefas
 
+`Memory::gcStats()` informa separadamente os objetos recuperados (`objects_reclaimed`) e os bytes recuperados (`bytes_reclaimed`). Na execução nativa, `bytes_reserved` mede a memória mantida pelo heap do GC, `bytes_reusable` mede a capacidade dos objetos livres, e `bytes_released` acumula os bytes devolvidos ao alocador da plataforma. `Memory::rss()` mede o processo, e `Memory::arenaUsed()` informa o uso da arena ativa sem percorrer seus blocos.
+
+Na execução nativa, `worker_capacity` informa o número de CPUs lógicas detectadas pelo runtime na primeira consulta bem-sucedida. O Linux usa a afinidade da thread principal. No Windows com vários grupos de processadores, a máscara do processo pode abranger apenas o grupo primário. Essa capacidade independe do número de threads ou tarefas ativas.
+
+Várias tarefas podem aguardar o mesmo `Future`. A tarefa publica seu resultado e avisa quem está esperando, inclusive em programas sem `cancel`. Se a tarefa tiver uma thread dedicada, uma única thread aguarda seu término e libera o recurso nativo.
+
+No Linux, `cancel` acorda uma leitura TCP sem TLS que esteja bloqueada em uma tarefa `async`. Se o cancelamento vencer a espera, `await` propaga `ExecutionCancelled`. A conexão permanece aberta e outra tarefa pode continuar a leitura.
+
+`thread_handles` conta os recursos de threads nativas ainda associados a um `Future`. O runtime os libera ao concluir `await` ou ao coletar um `Future` inacessível cuja thread já terminou.
+
+Cada instância de uma clausura carrega seu próprio ambiente de captura. A chamada nativa entrega esse ambiente diretamente à função compilada.
+
+Cada thread nativa tem seu próprio estado de alocação. Uma tarefa usa o heap gerenciado até abrir sua própria arena. Quando uma requisição inicia uma tarefa `async`, o GC assume os blocos da requisição quando ela termina. Capturas e resultados podem manter referências a esses blocos.
+
+`await` entrega o resultado de uma tarefa como `mixed` e preserva o tipo do valor. Um resultado booleano mantém sua identidade nas comparações estritas.
+
+Uma exceção não capturada na thread principal encerra a execução com código 1. No JIT em memória do Windows, uma tarefa que falha registra o erro e `await` encerra a execução com esse código depois de aguardar a thread. Nos destinos POSIX, `joss run` executa os programas que usam `async` por meio de um binário nativo vinculado para resolver as funções de threads da plataforma.
+
+Os manipuladores de `try/catch` ficam na pilha da thread que os instalou. Ao sair de um `try` por `return`, `break` ou `continue`, o runtime remove os manipuladores dos escopos encerrados.
+
+`JossArena` reserva o primeiro bloco ao receber uma alocação. Na reutilização, limpa a memória usada anteriormente à medida que a entrega. `snapshot($handle)` retorna uma cópia `JossBytes` independente da arena explícita ou `null` se o handle expirou ou pertence a outra arena.
+
+Ao encerrar uma requisição, o runtime verifica o limite do heap persistente. Ao atualizar a conexão para WebSocket, mantém a rota no heap gerenciado e reinicia a arena HTTP antes de chamar o handler e ler os quadros. O coletor valida os intervalos de raízes antes da marcação e percorre o grafo com um índice de endereços e uma fila de objetos vivos. A thread principal pode coletar quando todas as tarefas ativas publicaram suas pilhas e raízes durante uma espera segura em `sleep`, `usleep`, `await` ou `Socket::accept`. As tarefas também publicam suas raízes durante leituras TCP e TLS de texto e de bytes. O coletor mantém o buffer de recepção e o trata como um bloco de bytes sem referências. As tarefas retiram essas raízes antes de retomar a execução. A coleta é adiada enquanto uma tarefa estiver executando ou mantiver uma arena ativa. `Memory::gcStats()` informa o número de tarefas em espera segura em `parked_threads`.
+
+O driver de sessões `memory` mantém uma cópia por sessão, libera a cópia anterior ao salvar e remove sessões expiradas ao ler. `SESSION_MAX_ENTRIES` limita o número de sessões armazenadas e prioriza as acessadas mais recentemente.
+
+Com `MEMORY_WARN_MB`, o servidor avisa quando o RSS atinge o limite em MiB. Ele volta a avisar após observar uma recuperação abaixo do limite e um novo cruzamento. O limite opcional `MEMORY_AUTO_TRIM_MB` solicita uma redução por cruzamento.
+
 | Assinatura | Contrato |
 |---|---|
 | `System::env(clave,[default])` | Valor de r.Env ou padrão. |

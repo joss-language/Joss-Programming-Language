@@ -1,6 +1,6 @@
 // Canonical raw-memory policy used by the native ABI bridge before values are
-// wrapped by arenas, owned scopes or the Mini-GC. libc remains only the system
-// primitive; allocation, zeroing, resize/copy and release decisions live here.
+// wrapped by arenas, owned scopes or the Mini-GC. JossOS allocates and releases
+// memory using the backend's native page primitives.
 public func __joss_raw_allocate(int $bytes, int $zeroed): int {
     int $size = ($bytes > 0) ? $bytes : 1
     int $ptr = JossOS::allocRaw($size)

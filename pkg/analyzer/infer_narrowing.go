@@ -63,7 +63,7 @@ func isNullLiteral(expression parser.Expression) bool {
 	case *parser.NullLiteral:
 		return true
 	case *parser.Identifier:
-		return node.Value == "null" || node.Value == "nil"
+		return node.Value == "null"
 	default:
 		return false
 	}

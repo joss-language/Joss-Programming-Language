@@ -20,6 +20,13 @@ unfiltered query.
 
 ## Model ORM
 
+With SQLite, the native backend reads the primary key in the same statement
+that inserts the record. A later `save()` can update that instance and tracks
+the fields changed since it was last saved.
+When hydrating an attribute with a `bool` cast, SQLite returns an integer and
+the model converts zero to `false` and any other integer to `true`. A SQL
+`NULL` column keeps its null value.
+
 A model declares configuration through protected properties with literal
 values. Metadata is calculated once per class. Mass assignment is blocked by
 default for safety: declare `fillable` or configure `guarded`.
@@ -266,6 +273,13 @@ conexión, placeholders y operaciones principales no significa equivalencia de
 cada función SQL, índice o migración. Prueba la consulta con el motor objetivo.
 `GranDB::connection(motor,opciones)`, `changeDB` y `use` seleccionan conexión
 según el handler; `System::change_db` **no está registrado**.
+
+The native MySQL client serializes each command and its full response on the
+shared connection when HTTP requests, WebSocket callbacks, and asynchronous
+tasks run concurrently.
+
+On Linux, the runtime loads `libsqlite3.so.0` on the first SQLite call.
+A MySQL server can start and serve queries with that library absent.
 
 Fuentes: [builder](../../pkg/core/database.go),
 [lecturas](../../pkg/core/database_read.go), [inserts](../../pkg/core/database_insert.go),

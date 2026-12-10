@@ -73,6 +73,8 @@ The [glossary](GLOSARIO.md) explains all programming and Joss terms in everyday 
 
 ## Internals and maintenance
 
+- Self-hosted IR and backend in Joss (`docs/compiler/AUTOHOSTING_JOSS_IR.md`)
+
 - [Language architecture](ARQUITECTURA.md)
 - [Contribution Guide](CONTRIBUIR.md)
 - [Documentation audit](DOCUMENTATION_AUDIT.md)

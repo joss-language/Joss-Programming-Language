@@ -68,7 +68,7 @@ you need.See [types](SISTEMA_TIPOS.md) and [syntax](SINTAXIS.md) .
 |`print(valores...)` , `echo(valores...)` |They print each argument with a line break;return null.|`print("Hola")` |
 |`printf(formato,valores...)` |Go format, no implicit jump;return null.|`printf("%s: %d\\n","Edad",20)` |
 
-<!-- joss-run: ["<nil>"] -->
+<!-- joss-run: ["null"] -->
 ```joss
 echo null;
 ```

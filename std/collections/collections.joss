@@ -1,34 +1,39 @@
 public class Stack {
     private array<mixed> $items = []
+    private int $top = 0
 
     public func push(mixed $item): void {
-        $this->items = array_push($this->items, $item)
+        ($this->top < count($this->items)) ? {
+            $this->items [$this->top] = $item
+        } : {
+            $this->items = array_push($this->items, $item)
+        }
+        $this->top = $this->top + 1
     }
 
     public func pop(): mixed {
-        var $n = count($this->items)
-        ($n == 0) ? {
+        ($this->top <= 0) ? {
             return null
         } : {
         }
-        return array_pop($this->items)
+        $this->top = $this->top - 1
+        return $this->items [$this->top]
     }
 
     public func peek(): mixed {
-        var $n = count($this->items)
-        ($n == 0) ? {
+        ($this->top <= 0) ? {
             return null
         } : {
         }
-        return $this->items [$n - 1]
+        return $this->items [$this->top - 1]
     }
 
     public func size(): int {
-        return count($this->items)
+        return $this->top
     }
 
     public func isEmpty(): bool {
-        return count($this->items) == 0
+        return $this->top <= 0
     }
 }
 

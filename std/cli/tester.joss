@@ -1,0 +1,28 @@
+// Pure-Joss unit test suite runner (migrated from pkg/tester).
+public class JossTestRunner {
+    public static func runSuite(string $suiteName, array $cases, string $filter = ""): map {
+        int $total = 0
+        int $passed = 0
+        int $failed = 0
+        foreach ($cases as $tc) {
+            string $name = strval($tc ["name"] ?? "")
+            ($filter != "" &&!str_contains($name, $filter)) ? {
+            } : {
+                $total = $total + 1
+                bool $ok = ($tc ["ok"] == true)
+                ($ok) ? {
+                    $passed = $passed + 1
+                } : {
+                    $failed = $failed + 1
+                }
+            }
+        }
+        return {
+        "suite": $suiteName,
+        "total": $total,
+        "passed": $passed,
+        "failed": $failed,
+        "status": ($failed == 0) ? "PASS" : "FAIL"
+    }
+}
+}

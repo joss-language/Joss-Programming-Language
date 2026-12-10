@@ -58,12 +58,16 @@ func TestBuiltinCatalogHasUniqueDefinitionsAndReachableHandlers(t *testing.T) {
 		}
 
 		t.Run(definition.name, func(t *testing.T) {
+			var args []interface{}
+			if definition.name == "cancel" {
+				args = []interface{}{&Future{}}
+			}
 			defer func() {
 				if recovered := recover(); recovered != nil {
-					t.Fatalf("catalogued builtin panicked during empty-argument reachability check: %v", recovered)
+					t.Fatalf("catalogued builtin panicked during reachability check: %v", recovered)
 				}
 			}()
-			if _, handled := runtime.callBuiltin(definition.name, nil); !handled {
+			if _, handled := runtime.callBuiltin(definition.name, args); !handled {
 				t.Fatal("catalogued builtin has no reachable runtime handler")
 			}
 		})

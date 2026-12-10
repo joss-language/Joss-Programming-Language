@@ -1,0 +1,157 @@
+// Primitivas de soporte del compilador escritas en Joss.
+// Las capas superiores usan estas funciones en lugar de helpers host ad-hoc.
+public class CompilerRuntime {
+    public static func normalizeArchitecture(string $architecture): string {
+        string $normalized = strtolower($architecture)
+        ($normalized == "x86_64" || $normalized == "x64" || $normalized == "windows-amd64" || $normalized == "linux-amd64" || $normalized == "darwin-amd64") ? {
+            return "amd64"
+        }
+        ($normalized == "aarch64" || $normalized == "windows-arm64" || $normalized == "linux-arm64" || $normalized == "darwin-arm64") ? {
+            return "arm64"
+        }
+        return $normalized
+    }
+
+    public static func isAArch64(string $architecture) : bool {
+        return CompilerRuntime::normalizeArchitecture($architecture) == "arm64"
+    }
+
+    public static func isX86(string $architecture) : bool {
+        return CompilerRuntime::normalizeArchitecture($architecture) == "amd64"
+    }
+
+    public static func appendByte(array<int> $bytes, int $value): array<int> {
+        int $normalized = $value % 256
+        ($normalized < 0) ? {
+            $normalized = $normalized + 256
+        }
+        return array_push($bytes, $normalized)
+    }
+
+    public static func truthy(mixed $value) : bool {
+        ($value == null || $value == false) ? {
+            return false
+        }
+        (is_numeric($value) && $value == 0) ? {
+            return false
+        }
+        (is_string($value) && strlen($value) == 0) ? {
+            return false
+        }
+        (is_array($value) && count($value) == 0) ? {
+            return false
+        }
+        return true
+    }
+}
+
+public class BinaryWriter {
+    public array<int> $bytes = []
+    private mixed $buffer = null
+
+    private func ensureBuffer() : JossBytes {
+        ($this->buffer == null) ? {
+            $this->buffer = new JossBytes()
+        }
+        return $this->buffer
+    }
+
+    public func u8(int $value) : BinaryWriter {
+        JossBytes $buffer = $this->ensureBuffer()
+        $buffer->writeU8($value)
+        $this->bytes = $buffer->data
+        return $this
+    }
+
+    public func u16(int $value) : BinaryWriter {
+        $this->u8($value)
+        $this->u8(intval($value / 256))
+        return $this
+    }
+
+    public func u32(int $value) : BinaryWriter {
+        $this->u16($value)
+        $this->u16(intval($value / 65536))
+        return $this
+    }
+
+    public func u64(int $value) : BinaryWriter {
+        $this->u32($value)
+        $this->u32(intval($value / 4294967296))
+        return $this
+    }
+
+    public func patchU32(int $offset, int $value): BinaryWriter {
+        JossBytes $buffer = $this->ensureBuffer()
+        int $normalized = $value
+        ($normalized < 0) ? {
+            $normalized = $normalized + 4294967296
+        }
+        $buffer->writeAt($offset, $normalized)
+        $buffer->writeAt($offset + 1, intval($normalized / 256))
+        $buffer->writeAt($offset + 2, intval($normalized / 65536))
+        $buffer->writeAt($offset + 3, intval($normalized / 16777216))
+        $this->bytes = $buffer->data
+        return $this
+    }
+
+    public func pad(int $count, int $value = 0) : BinaryWriter {
+        int $index = 0
+        while ($index < $count) {
+            $this->u8($value)
+            $index = $index + 1
+        }
+        return $this
+    }
+}
+
+public class NativeSyscallABI {
+    public static func linuxX86Write(): int {
+        return 1
+    }
+
+    public static func linuxX86Exit(): int {
+        return 60
+    }
+
+    public static func linuxArm64Write(): int {
+        return 64
+    }
+
+    public static func linuxArm64Exit(): int {
+        return 93
+    }
+
+    public static func winStdOutHandle(): int {
+        return - 11
+    }
+}
+
+public class NativeArena {
+    public int $base = 0
+    public int $offset = 0
+    public int $capacity = 65536
+
+    Init(int $base = 0, int $capacity = 65536) {
+        $this->base = $base
+        $this->capacity = $capacity
+        $this->offset = 0
+    }
+
+    public func alloc(int $size): int {
+        ($size <= 0) ? {
+            return - 1
+        }
+        int $aligned = intval(($size + 7) / 8) * 8
+        ($this->offset + $aligned > $this->capacity) ? {
+            return - 1
+        }
+        int $ptr = $this->base + $this->offset
+        $this->offset = $this->offset + $aligned
+        return $ptr
+    }
+
+    public func reset() : void {
+        $this->offset = 0
+    }
+}

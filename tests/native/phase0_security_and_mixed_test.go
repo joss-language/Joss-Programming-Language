@@ -102,8 +102,8 @@ func TestPhase0_ARM64RejectsSilentStubs(t *testing.T) {
 	dst := fn.NewTemp(ir.TypeBool, "exists")
 	fn.EntryBlock.AddInstruction(&ir.CallBuiltinInst{
 		Dest:      dst,
-		BuiltinID: "file_exists",
-		Args:      []ir.Value{ir.NewConstString("/etc/passwd")},
+		BuiltinID: "redirect",
+		Args:      []ir.Value{ir.NewConstString("/login")},
 	})
 	fn.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstInt(0, ir.TypeI64)})
 	program.AddFunction(fn)

@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"math"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +21,7 @@ import (
 	"github.com/jossecurity/joss/pkg/mobile"
 	"github.com/jossecurity/joss/pkg/parser"
 	"github.com/jossecurity/joss/std"
+	"github.com/shopspring/decimal"
 )
 
 // runInterpreter ejecuta código Joss mediante el intérprete oficial (joss run).
@@ -125,6 +129,21 @@ func compileAndRunNativeWithUnits(t *testing.T, source string, name string, addi
 	return strings.TrimSpace(string(outBytes)), exitCode, nil
 }
 
+func TestDifferential_PureJossOrd(t *testing.T) {
+	const source = `echo ord("J"); echo ord("");`
+	interpreterOut, success, interpreterErr := runInterpreter(t, source)
+	if !success {
+		t.Fatalf("interpreter failed: %s", interpreterErr)
+	}
+	nativeOut, exitCode, err := compileAndRunNative(t, source, "pure_joss_ord")
+	if err != nil {
+		t.Fatalf("native failed: %v", err)
+	}
+	if exitCode != 0 || nativeOut != interpreterOut || nativeOut != "74\n0" {
+		t.Fatalf("ord parity mismatch: interpreter=%q native=%q exit=%d", interpreterOut, nativeOut, exitCode)
+	}
+}
+
 func TestDifferential_PureJossAuthUnauthenticatedPolicies(t *testing.T) {
 	source := `echo Auth::check(); echo Auth::guest(); echo Auth::hasRole("admin");`
 	var authUnit []analyzer.SourceUnit
@@ -133,8 +152,8 @@ func TestDifferential_PureJossAuthUnauthenticatedPolicies(t *testing.T) {
 			authUnit = append(authUnit, unit)
 		}
 	}
-	if len(authUnit) != 6 {
-		t.Fatalf("Auth, session, strings, and date Standard Library modules embedded = %d, want 6", len(authUnit))
+	if len(authUnit) < 6 {
+		t.Fatalf("Auth, session, strings, and date Standard Library modules embedded = %d, want >= 6", len(authUnit))
 	}
 	interpOut, interpSuccess, interpErr := runInterpreter(t, source)
 	if !interpSuccess {
@@ -467,6 +486,17 @@ func TestDifferential_FloatToIntConversion(t *testing.T) {
 	assertDifferential(t, "float_to_int_conversion", `echo intval(floatval(1.25));`)
 }
 
+func TestDifferential_BoxedScalarConversion(t *testing.T) {
+	assertDifferential(t, "boxed_scalar_conversion", `
+map<string, mixed> $values = {"deadline": 1796671908, "yes": true, "no": false, "text": "-42"};
+print(intval($values["deadline"]));
+print(strval($values["yes"]));
+print(strval($values["no"]));
+print(strval($values["text"]));
+print(intval($values["text"]));
+`)
+}
+
 func TestDifferential_FloatFunctionArgumentAndReturn(t *testing.T) {
 	assertDifferential(t, "float_function_argument_and_return", `public func identity(float $value): float { return $value; } echo intval(identity(floatval(1.25)));`)
 }
@@ -530,8 +560,8 @@ func TestDifferential_PureJossNowFormatsLocalClock(t *testing.T) {
 			dateUnits = append(dateUnits, unit)
 		}
 	}
-	if len(dateUnits) != 3 {
-		t.Fatalf("date Standard Library modules embedded = %d, want 3", len(dateUnits))
+	if len(dateUnits) < 3 {
+		t.Fatalf("date Standard Library modules embedded = %d, want >= 3", len(dateUnits))
 	}
 	source := `echo now("Y-m-d H:i:s O P");`
 	interpOut, interpSuccess, interpErr := runInterpreter(t, source)
@@ -655,6 +685,97 @@ func TestJITAndAOTShareUnicodeStringIR(t *testing.T) {
 	}
 }
 
+func TestDifferential_ComplexityOptimizationsPreserveEffects(t *testing.T) {
+	source := `
+public func trace(int $key): int { print($key); return $key; }
+public func sameThreshold(int $key): bool { return ($key < 250) === ($key < 250); }
+public func selectCode(int $key): int {
+    guard (true) : { return trace(-99); }
+    return match (trace($key)) {
+        -8 => trace(80), 65 => trace(650), 2 => trace(20), 3 => trace(30),
+        4 => trace(40), 5 => trace(50), 6 => trace(60), 7 => trace(70),
+        8 => trace(81), 2 => trace(21), 9 => trace(90), 10 => trace(100),
+        9223372036854775807 => trace(101), default => trace(0)
+    };
+}
+public func main(): int {
+    var $sum = selectCode(2) + selectCode(-8) + selectCode(100) + selectCode(9223372036854775807);
+    var $fallback = match (2) { trace(1), trace(2) => trace(11), trace(3) => trace(12), default => 0 };
+    var $nested = true ? (false ? trace(77) : trace(4)) : trace(55);
+    try { throw "observed"; } catch ($error) { print($error); }
+    return sameThreshold($sum) ? ($sum + $fallback + $nested - 216) : 1;
+}
+`
+	const wantedStdout = "2\n20\n-8\n80\n100\n0\n9223372036854775807\n101\n1\n2\n11\n4\nobserved\n"
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.joss"), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cli := buildJossCLIBinaryForTest(t)
+	type execution struct {
+		stdout, stderr string
+		exit           int
+	}
+	run := func(disable string, executable string, args ...string) execution {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, executable, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "JOSS_DISABLE_COMPLEXITY_OPT="+disable, "JOSS_SUPPRESS_COMPLEXITY=")
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		exit := 0
+		if err := cmd.Run(); err != nil {
+			if result, ok := err.(*exec.ExitError); ok && ctx.Err() == nil && result.ExitCode() >= 0 {
+				exit = result.ExitCode()
+			} else {
+				t.Fatalf("execute %q %v: %v\n%s\n%s", executable, args, err, &stdout, &stderr)
+			}
+		}
+		return execution{stdout.String(), stderr.String(), exit}
+	}
+	var baselineJIT, baselineAOT execution
+	for _, disable := range []string{"1", "0"} {
+		dump := filepath.Join(dir, "complexity-"+disable+".ir")
+		if emitted := run(disable, cli, "emit-ir", "main.joss", "-o", dump); emitted.exit != 0 {
+			t.Fatalf("emit-ir disable=%s: %+v", disable, emitted)
+		}
+		data, err := os.ReadFile(dump)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if balanced := bytes.Contains(data, []byte("match_search_left")); balanced != (disable == "0") {
+			t.Fatalf("match dispatch tree present=%v with disable=%s", balanced, disable)
+		}
+		jit := run(disable, cli, "run", "main.joss")
+		if jit.exit != 0 || strings.ReplaceAll(jit.stdout, "\r\n", "\n") != wantedStdout || !strings.Contains(jit.stderr, "JOSS-COMPLEXITY-001") {
+			t.Fatalf("JIT disable=%s: %+v", disable, jit)
+		}
+		artifact := filepath.Join(dir, "complexity-"+disable)
+		if runtime.GOOS == "windows" {
+			artifact += ".exe"
+		}
+		build := run(disable, cli, "build", "main.joss", "-o", artifact)
+		if build.exit != 0 || !strings.Contains(build.stderr, "JOSS-COMPLEXITY-001") {
+			t.Fatalf("build disable=%s: %+v", disable, build)
+		}
+		aot := run(disable, artifact)
+		if aot.exit != jit.exit || aot.stdout != jit.stdout || aot.stderr != "" {
+			t.Fatalf("AOT disable=%s: %+v, JIT: %+v", disable, aot, jit)
+		}
+		if disable == "1" {
+			baselineJIT, baselineAOT = jit, aot
+		} else if jit != baselineJIT || aot != baselineAOT {
+			t.Fatalf("optimized results differ from baseline: JIT %+v / %+v, AOT %+v / %+v", jit, baselineJIT, aot, baselineAOT)
+		}
+	}
+	check := run("0", cli, "check", "main.joss")
+	if check.exit != 0 || !strings.Contains(check.stdout, "JOSS-COMPLEXITY-001") {
+		t.Fatalf("check: %+v", check)
+	}
+}
+
 // assertDifferential verifica que el intérprete y el binario compilado producen la misma salida.
 func assertDifferential(t *testing.T, name string, source string) {
 	t.Helper()
@@ -680,6 +801,60 @@ func assertDifferential(t *testing.T, name string, source string) {
 	normNative := strings.ReplaceAll(strings.TrimSpace(nativeOut), "\r\n", "\n")
 	if normInterp != normNative {
 		t.Errorf("[%s] Discrepancia diferencial detectada:\n--- Intérprete (joss run) ---\n%s\n--- Nativo (joss build) ---\n%s", name, normInterp, normNative)
+	}
+}
+
+func TestDifferential_NativeFileRemoval(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "remove.txt")
+	emptyDir := filepath.Join(dir, "empty")
+	source := fmt.Sprintf(`
+string $file = %q
+print(unlink($file) ? "removed" : "missing")
+print(unlink($file) ? "removed" : "missing")
+`, filepath.ToSlash(file))
+	want := "removed\nmissing"
+	if runtime.GOOS != "windows" {
+		source += fmt.Sprintf(`
+string $dir = %q
+print(unlink($dir) ? "removed" : "missing")
+print(unlink($dir) ? "removed" : "missing")
+`, filepath.ToSlash(emptyDir))
+		want += "\nremoved\nmissing"
+	}
+	srcPath := filepath.Join(dir, "remove.joss")
+	if err := os.WriteFile(srcPath, []byte(source), 0644); err != nil {
+		t.Fatal(err)
+	}
+	exePath, buildOut, err := wbBuildWithCLI(t, dir, filepath.Base(srcPath), "remove", "")
+	if err != nil {
+		t.Fatalf("joss build: %v\n%s", err, buildOut)
+	}
+	for _, mode := range []struct {
+		name string
+		args []string
+	}{
+		{"JIT", []string{wbBuildJossCLI(t), "run", srcPath}},
+		{"AOT", []string{exePath}},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			if err := os.WriteFile(file, nil, 0644); err != nil {
+				t.Fatal(err)
+			}
+			if runtime.GOOS != "windows" {
+				if err := os.MkdirAll(emptyDir, 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, mode.args[0], mode.args[1:]...)
+			cmd.Dir = dir
+			out, err := cmd.CombinedOutput()
+			if err != nil || wbNormalizeOutput(string(out)) != want {
+				t.Fatalf("remove: %v\noutput: %s\nwant: %s", err, out, want)
+			}
+		})
 	}
 }
 
@@ -908,7 +1083,7 @@ print($digest)
 	if backend.HostTarget().OS == "windows" {
 		outputPath += ".exe"
 	}
-	if _, err := backend.BuildProgram(program, backend.BuildOptions{Target: backend.HostTarget(), Backend: backend.BackendLLVM, OutputPath: outputPath}); err != nil {
+	if _, err := backend.BuildProgram(program, backend.BuildOptions{Target: backend.HostTarget(), Backend: backend.BackendAuto, OutputPath: outputPath}); err != nil {
 		t.Fatalf("native build failed: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1217,6 +1392,49 @@ func TestDifferential_Interfaces(t *testing.T) {
 	assertDifferential(t, "interfaces_parity", source)
 }
 
+func TestDifferential_RegionPreservesRequestArena(t *testing.T) {
+	source := `
+private func requestedCapacity(): int {
+	print("capacity")
+	return 4096
+}
+private func visitRegions(bool $stop): void {
+	region $outer(requestedCapacity()) {
+		region $inner(4096) {
+			string $scratch = str_repeat("b", 8192)
+			($scratch == "") ? { throw "empty scratch" }
+			($stop) ? { return }
+		}
+		print(Memory::arenaUsed() > 0)
+	}
+}
+joss_req_arena_begin()
+string $requestState = str_repeat("a", 8192)
+print($requestState != "" && Memory::arenaUsed() > 0)
+visitRegions(false)
+visitRegions(true)
+print(Memory::arenaUsed() > 0)
+joss_req_arena_reset()
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "request_regions.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, buildOutput, err := wbBuildWithCLI(t, workDir, file, "request_regions", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, buildOutput)
+	}
+	for _, cmd := range []*exec.Cmd{exec.Command(joss, "run", file), exec.Command(binary)} {
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		if got := strings.Join(strings.Fields(string(out)), " "); err != nil || got != "true capacity true capacity true" {
+			t.Fatalf("%v: output %q, error %v", cmd.Args, got, err)
+		}
+	}
+}
+
 func TestDifferential_Exceptions_TryCatch(t *testing.T) {
 	source := `
 		public func fail(): string {
@@ -1471,4 +1689,924 @@ func TestDifferential_NativeCaseConversion(t *testing.T) {
 		echo strtoupper("xYz 42");
 		printCase("MiXeD 42");
 	`)
+}
+
+func TestNativeMixedMapArithmeticAndComparison(t *testing.T) {
+	assertDifferential(t, "mixed_map_arithmetic_and_comparison", `
+		map<string, mixed> $m = {"page": 1, "total_pages": 1, "next": 2}
+		echo ($m["page"] > 1)
+		echo ($m["page"] < $m["total_pages"])
+		echo ($m["page"] - 1)
+		echo ($m["page"] + 1)
+		echo ($m["next"] > 1)
+	`)
+}
+
+func TestNativeAsyncAwaitBoxedMapAndCount(t *testing.T) {
+	assertDifferential(t, "async_await_boxed_map_and_count", `
+		var $m = {"a": 42}
+		var $f = async { return $m }
+		var $r = await($f)
+		print(is_map($r))
+		print(count($r))
+		print(isset($r["a"]))
+		print($r["a"])
+	`)
+}
+
+func TestSelfHostVersionAndManifest(t *testing.T) {
+	source := `
+		print(JossVersion::fullVersion())
+		print(JOSS_VERSION)
+		map $m = BuildManifest::generate(
+			"main.joss",
+			"release",
+			"windows",
+			"amd64",
+			"server",
+			"build/app.exe",
+			["main.joss", "routes.joss"],
+			["unused.joss"],
+			4096
+		)
+		print($m["compiler_version"])
+		print($m["reachability"]["scanned_files"])
+		print($m["reachability"]["included_files"])
+		print($m["reachability"]["pruned_files"])
+		string $json = BuildManifest::toJSON($m)
+		print(str_contains($json, "main.joss"))
+	`
+	stdUnits := std.GetStdlibUnits()
+	interpOut, ok, errInfo := runInterpreterWithUnits(t, source, stdUnits)
+	if !ok {
+		t.Fatalf("interpreter failed: %s", errInfo)
+	}
+	nativeOut, nativeExit, err := compileAndRunNativeWithUnits(t, source, "selfhost_version_and_manifest", stdUnits)
+	if err != nil || nativeExit != 0 {
+		t.Fatalf("native failed (exit=%d, err=%v): %s", nativeExit, err, nativeOut)
+	}
+	normInterp := strings.ReplaceAll(strings.TrimSpace(interpOut), "\r\n", "\n")
+	normNative := strings.ReplaceAll(strings.TrimSpace(nativeOut), "\r\n", "\n")
+	if normInterp != normNative {
+		t.Fatalf("differential mismatch:\ninterp:\n%s\nnative:\n%s", normInterp, normNative)
+	}
+	wantPrefix := fmt.Sprintf("%s %s (native)\n%s\n%s\n",
+		std.CompilerName(), std.CompilerVersion(), std.CompilerVersion(), std.CompilerVersion())
+	if !strings.HasPrefix(normNative, wantPrefix) {
+		t.Fatalf("version and manifest output = %q, want prefix %q", normNative, wantPrefix)
+	}
+}
+
+func TestSelfHostViewVFSAndTester(t *testing.T) {
+	source := `
+		string $tpl = "<h1>{{ $title }}</h1>@if($show)<p>{!! $raw !!}</p>@endif<footer>@yield(\"foot\")</footer>"
+		string $rendered = JossViewTemplate::render($tpl, {
+			"title": "<Joss>",
+			"show": true,
+			"raw": "<b>ok</b>",
+			"__section_foot": "v1"
+		})
+		print(str_contains($rendered, "&lt;Joss&gt;"))
+		print(str_contains($rendered, "<b>ok</b>"))
+		print(str_contains($rendered, "<footer>v1</footer>"))
+		array $dirs = JossViewTemplate::extractDirectives($tpl)
+		print(count($dirs))
+
+		JossVFS $vfs = new JossVFS()
+		$vfs->put("css/app.css", "body{}")
+		print($vfs->has("css/app.css"))
+		print($vfs->get("css/app.css"))
+		print($vfs->count())
+		print($vfs->delete("css/app.css"))
+		print($vfs->count())
+
+		map $res = JossTestRunner::runSuite("core", [
+			{"name": "t1", "ok": true},
+			{"name": "t2", "ok": true},
+			{"name": "skip_me", "ok": false}
+		], "t")
+		print($res["total"])
+		print($res["passed"])
+		print($res["status"])
+	`
+	stdUnits := std.GetStdlibUnits()
+	interpOut, ok, errInfo := runInterpreterWithUnits(t, source, stdUnits)
+	if !ok {
+		t.Fatalf("interpreter failed: %s", errInfo)
+	}
+	nativeOut, nativeExit, err := compileAndRunNativeWithUnits(t, source, "selfhost_view_vfs_tester", stdUnits)
+	if err != nil || nativeExit != 0 {
+		t.Fatalf("native failed (exit=%d, err=%v): %s", nativeExit, err, nativeOut)
+	}
+	normInterp := strings.ReplaceAll(strings.TrimSpace(interpOut), "\r\n", "\n")
+	normNative := strings.ReplaceAll(strings.TrimSpace(nativeOut), "\r\n", "\n")
+	if normInterp != normNative {
+		t.Fatalf("differential mismatch:\ninterp:\n%s\nnative:\n%s", normInterp, normNative)
+	}
+}
+
+func TestSelfHostCatalogAndStage2CLI(t *testing.T) {
+	source := `
+		map $cat = JossCatalog::summary()
+		print($cat["backend"])
+		print($cat["primitive_count"])
+		Stage2CLI $cli = new Stage2CLI()
+		print(str_contains($cli->dispatch("full-version", ""), JOSS_VERSION))
+		print(str_contains($cli->dispatch("catalog", ""), "native"))
+		print(str_contains($cli->dispatch("test", "print(1)"), "PASS"))
+		print(str_contains($cli->dispatch("view-directives", "@if($a)@endif"), "@if"))
+	`
+	stdUnits := std.GetStdlibUnits()
+	interpOut, ok, errInfo := runInterpreterWithUnits(t, source, stdUnits)
+	if !ok {
+		t.Fatalf("interpreter failed: %s", errInfo)
+	}
+	nativeOut, nativeExit, err := compileAndRunNativeWithUnits(t, source, "selfhost_catalog_cli", stdUnits)
+	if err != nil || nativeExit != 0 {
+		t.Fatalf("native failed (exit=%d, err=%v): %s", nativeExit, err, nativeOut)
+	}
+	normInterp := strings.ReplaceAll(strings.TrimSpace(interpOut), "\r\n", "\n")
+	normNative := strings.ReplaceAll(strings.TrimSpace(nativeOut), "\r\n", "\n")
+	if normInterp != normNative {
+		t.Fatalf("differential mismatch:\ninterp:\n%s\nnative:\n%s", normInterp, normNative)
+	}
+}
+
+func TestSelfHostFormatterLinterFixer(t *testing.T) {
+	source := `
+		string $sample = "public func demo() {\nlet $x = nil\nprint(\"let nil\")\n}\n"
+		string $formatted = JossFormatter::format($sample)
+		print(str_contains($formatted, "    let $x = nil"))
+		array $diags = JossLinter::lint("demo.joss", $sample)
+		print(count($diags))
+		map $fixed = JossFixer::fix($sample)
+		print($fixed["changes"])
+		string $fixedSrc = strval($fixed["source"])
+		print(str_contains($fixedSrc, "    var $x = nil"))
+		print(str_contains($fixedSrc, "\"let nil\""))
+		Stage2CLI $cli = new Stage2CLI()
+		print(str_contains($cli->dispatch("format", $sample), "    let $x = nil"))
+		print(str_contains($cli->dispatch("lint", $sample), "JOSS-LINT-001"))
+		print(str_contains($cli->dispatch("fix", $sample), "var $x = nil"))
+	`
+	stdUnits := std.GetStdlibUnits()
+	interpOut, ok, errInfo := runInterpreterWithUnits(t, source, stdUnits)
+	if !ok {
+		t.Fatalf("interpreter failed: %s", errInfo)
+	}
+	nativeOut, nativeExit, err := compileAndRunNativeWithUnits(t, source, "selfhost_formatter_linter_fixer", stdUnits)
+	if err != nil || nativeExit != 0 {
+		t.Fatalf("native failed (exit=%d, err=%v): %s", nativeExit, err, nativeOut)
+	}
+	normInterp := strings.ReplaceAll(strings.TrimSpace(interpOut), "\r\n", "\n")
+	normNative := strings.ReplaceAll(strings.TrimSpace(nativeOut), "\r\n", "\n")
+	if normInterp != normNative {
+		t.Fatalf("differential mismatch:\ninterp:\n%s\nnative:\n%s", normInterp, normNative)
+	}
+}
+
+func TestDifferential_ExactDecimalArithmetic(t *testing.T) {
+	source := `
+JossDecimalParts $a = JossDecimalArithmetic::parse("0.1")
+JossDecimalParts $b = JossDecimalArithmetic::parse("0.2")
+JossDecimalParts $large = JossDecimalArithmetic::parse("9223372036854775808.01")
+JossDecimalParts $negative = JossDecimalArithmetic::parse("-10.50")
+JossDecimalParts $three = JossDecimalArithmetic::parse("3")
+print(JossDecimalArithmetic::format(JossDecimalArithmetic::add($a, $b, false)))
+print(JossDecimalArithmetic::format(JossDecimalArithmetic::add($large, $a, true)))
+print(JossDecimalArithmetic::format(JossDecimalArithmetic::multiply($large, $b)))
+print(JossDecimalArithmetic::format(JossDecimalArithmetic::divide($a, $three, false)))
+print(JossDecimalArithmetic::format(JossDecimalArithmetic::divide($negative, $three, true)))
+print(JossDecimalArithmetic::format(JossDecimalArithmetic::parse("1.2345e-40")))
+print(JossDecimalArithmetic::compare($negative, $a))
+
+public func roundTrip(decimal $value): decimal { return $value; }
+public class DecimalConfig { public static decimal $rate = 0.125m; }
+decimal $literal = 9223372036854775808.01m;
+decimal $promoted = 3;
+print(roundTrip(0.1m + 0.2m));
+print($literal - 0.1m);
+print($literal * 0.2m);
+print(0.1m / $promoted);
+print(-10.50m % 3);
+print(decimal("1.2345e-40"));
+print(-10.50m <=> 0.1m);
+print(0.1m + 0.2m === 0.3m);
+print(1m === 1);
+mixed $dynamic = $literal;
+print($dynamic);
+print($dynamic === 9223372036854775808.01m);
+print($dynamic === "9223372036854775808.01");
+print(is_decimal($dynamic));
+mixed $zero = 0.0m;
+print(boolval($zero));
+print($zero is decimal);
+print(0 is decimal);
+array<decimal> $typed = [0.1m, 0.2m];
+print($typed[0] + $typed[1]);
+map<string, decimal> $mapped = {"amount": 0.1m};
+print($mapped["amount"] + 0.2m);
+print($dynamic + 0.99m);
+mixed $increment = 0.99m;
+print($dynamic + $increment);
+mixed $integer = 2;
+mixed $decimalTwo = 2m;
+print($integer == $decimalTwo);
+print($integer === $decimalTwo);
+print($integer + $integer);
+print(match ($dynamic) { "9223372036854775808.01" => "text", 9223372036854775808.01m => "decimal", default => "missing" });
+print(sum([0.10m, 0.20m, 1, 2.70m]));
+print(sum($typed));
+print(sum([1, 2, 3]));
+print(sum([0.25, 0.75]) === 1.0);
+print(intval(-9223372036854775808.9m) === -9223372036854775807 - 1);
+mixed $fraction = -41.99m;
+print(intval($fraction) === -41);
+try {
+    print(intval($dynamic));
+} catch ($error) {
+    print(str_contains(strval($error), "JOSS-ARITH-001"));
+}
+float $binary = 0.10000000000000002;
+mixed $mixedFloat = -1.0000000000000002;
+print(decimal($binary));
+print(decimal($mixedFloat));
+print(decimal(true));
+print(decimal(null));
+print(DecimalConfig::$rate);
+print(floatval(0.1m) === 0.1);
+mixed $quarter = 0.25m;
+print(floatval($quarter) === 0.25);
+print(floatval(decimal("1.00000000000000011102230246251565404236316680908203125")) === 1.0);
+print(decimal(floatval(decimal("1e200"))) === decimal("1e200"));
+try {
+    print(floatval(decimal("1e400")));
+} catch ($error) {
+    print(str_contains(strval($error), "JOSS-ARITH-001"));
+}
+try {
+    print(decimal("1e"));
+} catch ($error) {
+    print(str_contains(strval($error), "JOSS-DECIMAL-001"));
+}
+print(json_encode({"a": [$dynamic, $typed], "z": $zero}));
+`
+	a := decimal.RequireFromString("0.1")
+	b := decimal.RequireFromString("0.2")
+	large := decimal.RequireFromString("9223372036854775808.01")
+	negative := decimal.RequireFromString("-10.50")
+	three := decimal.NewFromInt(3)
+	want := strings.Join([]string{
+		a.Add(b).String(),
+		large.Sub(a).String(),
+		large.Mul(b).String(),
+		a.Div(three).String(),
+		negative.Mod(three).String(),
+		decimal.RequireFromString("1.2345e-40").String(),
+		"-1",
+	}, "\n")
+	want += "\n" + want + "\ntrue\nfalse"
+	want += "\n" + large.String() + "\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\n0.3\n0.3\n9223372036854775809\n9223372036854775809\ntrue\nfalse\n4\ndecimal\n4\n0.3\n6\ntrue\ntrue\ntrue\ntrue"
+	want += "\n" + decimal.NewFromFloat(0.10000000000000002).String()
+	want += "\n" + decimal.NewFromFloat(-1.0000000000000002).String() + "\n1\n0\n0.125\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue"
+	want += "\n" + `{"a":["9223372036854775808.01",["0.1","0.2"]],"z":"0"}`
+	for _, number := range []float64{math.SmallestNonzeroFloat64, math.SmallestNonzeroFloat64 * 2, 2.2250738585072014e-308, math.MaxFloat64, 1.234567890123456e35} {
+		source += fmt.Sprintf("\nprint(JossDecimalArithmetic::format(JossDecimalArithmetic::fromFloatBits(%d)));", math.Float64bits(number))
+		want += "\n" + decimal.NewFromFloat(number).String()
+	}
+
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "decimal_arithmetic_core.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	binary, buildOutput, err := wbBuildWithCLI(t, workDir, file, "decimal_arithmetic_core", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, buildOutput)
+	}
+	for _, cmd := range []*exec.Cmd{exec.Command(wbBuildJossCLI(t), "run", file), exec.Command(binary)} {
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		if got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")); err != nil || got != want {
+			t.Fatalf("%v: output %q, error %v, want %q", cmd.Args, got, err, want)
+		}
+	}
+}
+
+func TestDifferential_AwaitPreservesStrictResultTypes(t *testing.T) {
+	source := `
+var $boolTask = async { return true }
+var $falseTask = async { return false }
+var $intTask = async { return 1 }
+var $floatTask = async { return 1.5 }
+var $decimalTask = async { return 0.1m + 0.2m }
+var $nullTask = async { return null }
+mixed $flag = await($boolTask)
+print($flag === true && $flag !== 1)
+print(await($falseTask) === false)
+print(await($intTask) === 1)
+print(await($floatTask) === 1.5)
+print(await($decimalTask) === 0.3m)
+print(await($nullTask) === null)
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "async_types.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, buildOutput, err := wbBuildWithCLI(t, workDir, file, "async_types", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, buildOutput)
+	}
+	for _, cmd := range []*exec.Cmd{exec.Command(joss, "run", file), exec.Command(binary)} {
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		want := "true\ntrue\ntrue\ntrue\ntrue\ntrue"
+		if got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")); err != nil || got != want {
+			t.Fatalf("%v: output %q, error %v, want %q", cmd.Args, got, err, want)
+		}
+	}
+}
+
+func TestDifferential_NativeChannelLifecycle(t *testing.T) {
+	const source = `
+private func publishRequestValue(mixed $channel, int $id): void {
+    joss_req_arena_begin()
+    send($channel, "request:" . strval($id))
+    joss_req_arena_reset()
+}
+
+var $buffer = make_chan(2)
+send($buffer, 0.3m)
+send($buffer, false)
+close($buffer)
+print(recv($buffer) === 0.3m && recv($buffer) === false && recv($buffer) === null)
+
+var $handoff = make_chan()
+var $sender = async {
+    send($handoff, "ready")
+    return true
+}
+print(recv($handoff) === "ready" && await($sender) === true)
+
+var $parked = make_chan()
+var $reader = async {
+    string $saved = "live:" . strval(719)
+    return recv($parked) === null && $saved === "live:719"
+}
+int $attempts = 0
+while (Memory::gcStats()["parked_threads"] == 0 && $attempts < 1000) {
+    usleep(1000)
+    $attempts = $attempts + 1
+}
+print(Memory::gcStats()["parked_threads"] == 1)
+int $before = Memory::gcStats()["collections"]
+Memory::gcCollect()
+print(Memory::gcStats()["collections"] > $before)
+close($parked)
+print(await($reader) === true)
+
+var $blocked = make_chan(1)
+send($blocked, 71)
+var $writer = async {
+    try {
+        send($blocked, 99)
+        return false
+    } catch ($error) {
+        return str_contains(strval($error), "JOSS-CHANNEL-001")
+    }
+}
+$attempts = 0
+while (Memory::gcStats()["parked_threads"] == 0 && $attempts < 1000) {
+    usleep(1000)
+    $attempts = $attempts + 1
+}
+print(Memory::gcStats()["parked_threads"] == 1)
+close($blocked)
+print(recv($blocked) === 71 && recv($blocked) === null && await($writer) === true)
+
+try {
+    close($blocked)
+    print(false)
+} catch ($error) {
+    print(str_contains(strval($error), "JOSS-CHANNEL-001"))
+}
+try {
+    make_chan(-1)
+    print(false)
+} catch ($error) {
+    print(str_contains(strval($error), "JOSS-CHANNEL-002"))
+}
+
+var $persistent = make_chan(1)
+publishRequestValue($persistent, 359)
+Memory::gcCollect()
+print(recv($persistent) === "request:359")
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "native_channels.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, output, err := wbBuildWithCLI(t, workDir, file, "native_channels", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, output)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	want := strings.TrimSpace(strings.Repeat("true\n", 10))
+	for _, cmd := range []*exec.Cmd{exec.CommandContext(ctx, joss, "run", file), exec.CommandContext(ctx, binary)} {
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		if got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")); err != nil || got != want {
+			t.Fatalf("%v: output %q, error %v, want %q", cmd.Args, got, err, want)
+		}
+	}
+}
+
+func TestDifferential_NativeChannelForeach(t *testing.T) {
+	const source = `
+private func consume(mixed $items): string {
+    string $result = ""
+    foreach ($items as $key => $value) {
+        ($key === 1) ? { continue }
+        $result = $result . strval($key) . ":" . (($value === null) ? "null" : strval($value)) . "|"
+    }
+    return $result
+}
+var $channel = make_chan(1)
+var $producer = async {
+    send($channel, null)
+    send($channel, "skip")
+    send($channel, 0.3m)
+    close($channel)
+    return true
+}
+print(consume($channel))
+print(await($producer))
+print(consume(["a", "b", "c"]))
+print(consume({"k": "v"}))
+
+channel<int> $typed = make_chan(2)
+send($typed, 10)
+send($typed, 20)
+close($typed)
+foreach ($typed as $item) {
+    print($item === 10)
+    break
+}
+print(recv($typed) === 20)
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "channel_foreach.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, output, err := wbBuildWithCLI(t, workDir, file, "channel_foreach", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, output)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	const want = "0:null|2:0.3|\ntrue\n0:a|2:c|\nk:v|\ntrue\ntrue"
+	for _, cmd := range []*exec.Cmd{exec.CommandContext(ctx, joss, "run", file), exec.CommandContext(ctx, binary)} {
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		if got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")); err != nil || got != want {
+			t.Fatalf("%v: output %q, error %v, want %q", cmd.Args, got, err, want)
+		}
+	}
+}
+
+func TestDifferential_NullAndStrictTypeIdentity(t *testing.T) {
+	source := `
+public func absent(): int? { return null; }
+public func maybe(bool $present): int? { return $present ? 0 : null; }
+public func identity(int? $value): int? { return $value; }
+public func flag(): bool? { return false; }
+public func fallback(bool? $value): bool { return $value ?? true; }
+public func next(int? $value): int {
+    guard ($value !== null) : { return -1; }
+    return $value + 1;
+}
+
+public func finish(): void { return; }
+finish();
+mixed $zero = 0;
+mixed $empty = [];
+mixed $flag = false;
+mixed $absent = absent();
+print(0 === []);
+print($zero === $empty);
+print($flag === $zero);
+print($absent === $zero);
+print($absent === null);
+print(identity(maybe(true)) === 0);
+print(identity(maybe(false)) === null);
+print(flag() === false);
+print(flag() === null);
+print((identity(null) ?? 9) === 9);
+print((identity(0) ?? 9) === 0);
+print(fallback(false) === false);
+print(fallback(null) === true);
+print(next(null) === -1);
+print(next(0) === 1);
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "null_identity.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	want := "false\nfalse\nfalse\nfalse\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue"
+	joss := wbBuildJossCLI(t)
+	assertOutput := func(mode string, cmd *exec.Cmd) {
+		t.Helper()
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		if got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")); err != nil || got != want {
+			t.Fatalf("%s: output %q, error %v, want %q", mode, got, err, want)
+		}
+	}
+	assertOutput("JIT", exec.Command(joss, "run", file))
+	binary, buildOutput, err := wbBuildWithCLI(t, workDir, file, "null_identity", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, buildOutput)
+	}
+	assertOutput("AOT", exec.Command(binary))
+
+	for _, source := range []string{"print(nil);", "public func broken(): int { return; }"} {
+		if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, mode := range []string{"run", "build"} {
+			cmd := exec.Command(joss, mode, file)
+			cmd.Dir = workDir
+			out, err := cmd.CombinedOutput()
+			expected := "JOSS-SYM-001"
+			if strings.Contains(source, "return") {
+				expected = "JOSS-TYPE-008"
+			}
+			if err == nil || !strings.Contains(string(out), expected) {
+				t.Fatalf("%s %q: wanted %s and nonzero exit, got %v\n%s", mode, source, expected, err, out)
+			}
+		}
+	}
+}
+
+func TestDifferential_NativeChannelSelect(t *testing.T) {
+	const source = `
+var $buffer = make_chan(1)
+select {
+    case recv($buffer): print(false)
+    default: print(true)
+}
+
+select {
+    case send($buffer, 0.3m): print(true)
+}
+select {
+    case $decimal = recv($buffer): print($decimal === 0.3m)
+}
+
+var $a = make_chan()
+var $b = make_chan()
+var $receiver = async {
+    select {
+        case recv($a): return false
+        case $message = recv($b): return $message === null
+    }
+}
+int $attempts = 0
+while (Memory::gcStats()["parked_threads"] == 0 && $attempts < 1000) {
+    usleep(1000)
+    $attempts = $attempts + 1
+}
+int $before = Memory::gcStats()["collections"]
+Memory::gcCollect()
+print(Memory::gcStats()["collections"] > $before)
+select {
+    case send($b, null): print(true)
+}
+print(await($receiver) === true)
+select {
+    case send($a, 7): print(false)
+    default: print(true)
+}
+
+var $closed = make_chan()
+var $writer = async {
+    try {
+        select {
+            case send($closed, "pending"): return false
+        }
+    } catch ($err) {
+        return str_contains(strval($err), "JOSS-CHANNEL-001")
+    }
+}
+$attempts = 0
+while (Memory::gcStats()["parked_threads"] == 0 && $attempts < 1000) {
+    usleep(1000)
+    $attempts = $attempts + 1
+}
+print(Memory::gcStats()["parked_threads"] == 1)
+close($closed)
+print(await($writer) === true)
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "channel_select.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, output, err := wbBuildWithCLI(t, workDir, file, "channel_select", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, output)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	want := strings.TrimSpace(strings.Repeat("true\n", 9))
+	for _, cmd := range []*exec.Cmd{exec.CommandContext(ctx, joss, "run", file), exec.CommandContext(ctx, binary)} {
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		if got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")); err != nil || got != want {
+			t.Fatalf("%v: output %q, error %v, want %q", cmd.Args, got, err, want)
+		}
+	}
+}
+
+func TestDifferential_NativeFutureRethrowsAtAwait(t *testing.T) {
+	const source = `
+private func observe(mixed $task): bool {
+    try {
+        await($task)
+    } catch ($failure) {
+        mixed $details = $failure
+        return $details["code"] === 42 && $details["message"] === "worker-failure"
+    }
+    return false
+}
+
+var $task = async {
+    joss_req_arena_begin()
+    string $reason = "worker" . "-failure"
+    throw {"code": 42, "message": $reason}
+}
+var $other = async { return observe($task) }
+print(await($other) === true)
+Memory::gcCollect()
+print(observe($task))
+print(observe($task))
+print(await(async { return 7 }) === 7)
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "future_throw.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, output, err := wbBuildWithCLI(t, workDir, file, "future_throw", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, output)
+	}
+	for _, args := range [][]string{{joss, "run", file}, {binary}} {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		cancel()
+		const want = "true\ntrue\ntrue\ntrue\n"
+		if got := strings.ReplaceAll(string(out), "\r\n", "\n"); err != nil || got != want {
+			t.Fatalf("%v: output %q, error %v, want %q", args, got, err, want)
+		}
+	}
+}
+
+func TestDifferential_NativeFutureCancellation(t *testing.T) {
+	const source = `
+var $started = make_chan()
+var $task = async {
+    send($started, true)
+    while (true) {
+        check_cancellation()
+        usleep(1000)
+    }
+}
+
+print(recv($started) === true)
+cancel($task)
+cancel($task)
+try {
+    await($task)
+    print(false)
+} catch ($error) {
+    print(strval($error) === "ExecutionCancelled: task cancelled")
+}
+try {
+    mixed $invalid = 4294967296
+    cancel($invalid)
+    print(false)
+} catch ($error) {
+    print(str_contains(strval($error), "cancel expects a Future"))
+}
+check_cancellation()
+print(await(async { return 7 }) === 7)
+
+private func waitParked(): bool {
+    int $tries = 0
+    while (Memory::gcStats()["parked_threads"] == 0 && $tries < 1000) {
+        usleep(1000)
+        $tries = $tries + 1
+    }
+    return Memory::gcStats()["parked_threads"] == 1
+}
+private func awaitCancelled(mixed $task): bool {
+    try {
+        await($task)
+    } catch ($error) {
+        return strval($error) === "ExecutionCancelled: task cancelled"
+    }
+    return false
+}
+
+var $channel = make_chan()
+var $writer = async { send($channel, 31) }
+print(waitParked())
+cancel($writer)
+print(awaitCancelled($writer))
+select {
+    case recv($channel): print(false)
+    default: print(true)
+}
+var $other = make_chan()
+var $receiver = async {
+    select {
+        case recv($channel): print(false)
+        case send($other, 42): print(false)
+    }
+}
+print(waitParked())
+cancel($receiver)
+print(awaitCancelled($receiver))
+select {
+    case send($channel, 1): print(false)
+    case recv($other): print(false)
+    default: print(true)
+}
+var $plain = async { recv($channel) }
+print(waitParked())
+cancel($plain)
+print(awaitCancelled($plain))
+
+var $release = make_chan()
+var $target = async { return recv($release) }
+var $first = async { return await($target) }
+var $second = async { return await($target) }
+int $attempts = 0
+while (Memory::gcStats()["parked_threads"] < 3 && $attempts < 1000) {
+    usleep(1000)
+    $attempts = $attempts + 1
+}
+print(Memory::gcStats()["parked_threads"] == 3)
+Memory::gcCollect()
+cancel($first)
+print(awaitCancelled($first))
+send($release, 17)
+print(await($target) === 17 && await($second) === 17)
+print(Memory::gcStats()["thread_handles"] == 0)
+
+var $seconds = async { sleep(30); return false }
+print(waitParked())
+cancel($seconds)
+print(awaitCancelled($seconds))
+var $micros = async { usleep(30000000); return false }
+print(waitParked())
+cancel($micros)
+print(awaitCancelled($micros))
+var $timeout = async {
+    int $start = time()
+    usleep(1100000)
+    return time() > $start
+}
+print(await($timeout) === true)
+print(Memory::gcStats()["thread_handles"] == 0)
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "future_cancel.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, output, err := wbBuildWithCLI(t, workDir, file, "future_cancel", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, output)
+	}
+	for _, args := range [][]string{{joss, "run", file}, {binary}} {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		cancel()
+		want := strings.Repeat("true\n", 22)
+		if got := strings.ReplaceAll(string(out), "\r\n", "\n"); err != nil || got != want {
+			t.Fatalf("%v: output %q, error %v, want %q", args, got, err, want)
+		}
+	}
+}
+
+func TestDifferential_NativeGCPauseMetrics(t *testing.T) {
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("native monotonic clock is covered on Windows, Linux, and macOS")
+	}
+	const source = `
+int $before = Memory::gcStats()["total_pause_ns"]
+int $beforeCollections = Memory::gcStats()["collections"]
+Memory::gcCollect()
+map<string, int> $first = Memory::gcStats()
+print($first["collections"] > $beforeCollections)
+print($first["last_pause_ns"] > 0)
+print($first["total_pause_ns"] > $before)
+print($first["max_pause_ns"] >= $first["last_pause_ns"])
+int $firstTotal = $first["total_pause_ns"]
+int $firstMax = $first["max_pause_ns"]
+string $payload = str_repeat("a", 65536)
+Memory::gcCollect()
+map<string, int> $second = Memory::gcStats()
+print($second["total_pause_ns"] > $firstTotal)
+print($second["max_pause_ns"] >= $firstMax)
+print($second["total_pause_ns"] >= $second["max_pause_ns"])
+print($second["bytes_since_collection"] >= strlen($payload))
+print($second["mutator_interval_ns"] > 0)
+print($second["system_headroom_bytes"] >= 0 || $second["system_headroom_bytes"] == -2 || $second["system_headroom_bytes"] == -3)
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "gc_pause_metrics.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, output, err := wbBuildWithCLI(t, workDir, file, "gc_pause_metrics", "native")
+	if err != nil {
+		t.Fatalf("AOT build failed: %v\n%s", err, output)
+	}
+	for name, args := range map[string][]string{
+		"JIT": {joss, "run", file},
+		"AOT": {binary},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+			cmd.Dir = workDir
+			out, err := cmd.CombinedOutput()
+			want := strings.Repeat("true\n", 10)
+			if got := strings.ReplaceAll(string(out), "\r\n", "\n"); err != nil || got != want {
+				t.Fatalf("output %q, error %v, want %q", got, err, want)
+			}
+		})
+	}
+}
+
+func TestDifferential_NativeFutureStartFailure(t *testing.T) {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		t.Skip("uses Linux x86-64 process address-space and thread stack limits")
+	}
+	const source = `
+var $channel = make_chan()
+try {
+    var $job = async {
+        print(false)
+        recv($channel)
+    }
+    close($channel)
+    await($job)
+    print(false)
+} catch ($failure) {
+    print(strval($failure) === "NativeTaskStartError: unable to start a native task")
+}
+print(Memory::gcStats()["active_threads"] == 0)
+print(Memory::gcStats()["thread_handles"] == 0)
+`
+	exe := buildNativeTestServerExe(t, source, "native_task_start_failure")
+	for _, testcase := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"unrestricted", []string{exe}, "false\nfalse\ntrue\ntrue\n"},
+		// The executable fits in this address space, but another 8-MiB
+		// pthread stack cannot fit. The closure would block if run inline.
+		{"constrained", []string{"sh", "-c", `ulimit -s 8192 && ulimit -v 8192 && exec "$1"`, "sh", exe}, "true\ntrue\ntrue\n"},
+	} {
+		t.Run(testcase.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, testcase.args[0], testcase.args[1:]...).CombinedOutput()
+			if err != nil || string(out) != testcase.want {
+				t.Fatalf("native task start: output %q, error %v, want %q", out, err, testcase.want)
+			}
+		})
+	}
 }

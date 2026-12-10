@@ -1,0 +1,78 @@
+// Canonical cross-platform TCP policy in pure Joss.
+//
+// The ISA backends own only the physical Socket primitives (resolver, connect,
+// send, receive, close). Buffer conversion, retry loops and protocol framing
+// remain here so Windows, Linux, macOS and Android share one implementation.
+public func __joss_tcp_connect(string $host, int $port, int $timeoutMs = 3000): mixed {
+    // The timeout is retained in the stable stdlib contract. Platform adapters
+    // will apply it through socket options once non-blocking connect is exposed.
+    return Socket::tcp($host, strval($port))
+}
+
+public func __joss_tcp_write(mixed $socket, string $data): int {
+    ($socket == null) ? {
+        return - 1
+    }
+    int $total = 0
+    int $length = strlen($data)
+    while ($total < $length) {
+        string $remaining = ($total == 0) ? $data : substr($data, $total)
+        Socket $sock = $socket
+        int $written = intval($sock->send($remaining))
+        ($written <= 0) ? {
+            return($total > 0) ? $total : - 1
+        }
+        $total = $total + $written
+    }
+    return $total
+}
+
+public func __joss_tcp_read_bytes(mixed $socket, int $n) : string {
+    ($socket == null || $n <= 0) ? {
+        return ""
+    }
+    Socket $sock = $socket
+    return strval($sock->receive($n))
+}
+
+public func __joss_tcp_read_line(mixed $socket) : string {
+    return __joss_tcp_read_bytes($socket, 4096)
+}
+
+public func __joss_tcp_read(mixed $socket, int $n = 4096) : string {
+    return __joss_tcp_read_bytes($socket, $n)
+}
+
+public func __joss_tcp_close(mixed $socket): void {
+    ($socket != null) ? {
+        Socket $sock = $socket
+        $sock->close()
+    }
+}
+
+public func __joss_tcp_write_byte_array(mixed $socket, array<int> $bytes) : int {
+    ($socket == null || count($bytes) == 0) ? {
+        return 0
+    }
+    return __joss_socket_send_bytes($socket, $bytes)
+}
+
+public func __joss_tcp_read_byte_array(mixed $socket, int $n) : array<int> {
+    array<int> $out = []
+    ($socket == null || $n <= 0) ? {
+        return $out
+    }
+    while (count($out) < $n) {
+        array<int> $chunk = __joss_socket_recv_bytes($socket, $n - count($out))
+        int $got = count($chunk)
+        ($got <= 0) ? {
+            break
+        }
+        int $i = 0
+        while ($i < $got) {
+            $out [] = intval($chunk [$i])
+            $i = $i + 1
+        }
+    }
+    return $out
+}

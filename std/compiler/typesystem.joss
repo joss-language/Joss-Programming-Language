@@ -1,0 +1,45 @@
+// Sistema de tipos canónico del compilador autoalojado.
+// Replica las reglas de pkg/typesystem (promoción estricta int -> decimal,
+// uniones nullable T|null y rechazo de aliases retirados).
+public class CompilerTypeSystem {
+    public static func isNumeric(string $typeName): bool {
+        return $typeName == "int" || $typeName == "float" || $typeName == "decimal"
+    }
+
+    public static func isRemovedAlias(string $name): bool {
+        return $name == "integer" || $name == "double" || $name == "boolean" || $name == "dynamic" || $name == "any" || $name == "list"
+    }
+
+    public static func isAssignable(string $target, string $value): bool {
+        ($target == $value || $target == "mixed" || $value == "") ? {
+            return true
+        }
+        ($target == "decimal" && $value == "int") ? {
+            return true
+        }
+        (str_ends_with($target, "|null")) ? {
+            ($value == "null") ? {
+                return true
+            }
+            string $base = substr($target, 0, strlen($target) - 5)
+            return CompilerTypeSystem::isAssignable($base, $value)
+        }
+        return false
+    }
+
+    public static func isValidArithmeticPair(string $left, string $right) : bool {
+        ($left == "int" && $right == "int") ? {
+            return true
+        }
+        ($left == "float" && $right == "float") ? {
+            return true
+        }
+        ($left == "decimal" && $right == "decimal") ? {
+            return true
+        }
+        (($left == "int" && $right == "decimal") || ($left == "decimal" && $right == "int")) ? {
+            return true
+        }
+        return false
+    }
+}

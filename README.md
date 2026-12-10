@@ -27,7 +27,9 @@
 
 ## 🌟 ¿Qué es Joss y qué hace?
 
-**Joss** es un lenguaje de programación moderno, fuertemente tipado y un ecosistema de desarrollo completo (*batteries-included*) con motor de ejecución **100% Nativo** (código máquina directo Tier-1 + backend LLVM `-O3` Tier-2 + runtime modular en C11).
+**Joss** es un lenguaje de programación moderno, fuertemente tipado y un ecosistema de desarrollo completo (*batteries-included*) con motor de ejecución **100% Nativo** (emisión directa de código máquina x86-64 y AArch64).
+
+[Ejemplo de interoperabilidad con una biblioteca compartida de C](docs/CLI.md#extern).
 
 En el desarrollo de software tradicional, los equipos suelen verse obligados a elegir entre dos extremos:
 1. **Lenguajes dinámicos o de scripting** (rápidos para prototipar, pero propensos a errores en producción, lentos y dependientes de cientos de paquetes externos para levantar un servidor web o conectarse a una base de datos).
@@ -49,11 +51,11 @@ Democratizar la creación de software robusto, seguro y de alto rendimiento, ent
 Convertirse en el lenguaje de referencia bajo el principio **"Un solo lenguaje, una sola semántica, múltiples modos de ejecución"** (*Feature Once, Execute Everywhere*), donde la experiencia pedagógica de aprendizaje, la productividad del desarrollo web empresarial y la eficiencia de la compilación nativa AOT convergen sin compromisos.
 
 ### Los 5 Pilares Filosóficos de Joss
-1. **Un solo motor 100% Nativo**: `joss run`, `joss server start`, `joss program start`, `joss test`, `joss eval`, `joss repl` y `joss build` ejecutan directamente el pipeline `PreparedProgram → Joss Native IR → Código Máquina / LLVM -O3 + Runtime C11`, sin intérprete Go ni fallbacks ocultos.
+1. **Un solo motor 100% Nativo**: `joss run`, `joss server start`, `joss program start`, `joss test`, `joss eval`, `joss repl` y `joss build` ejecutan directamente el pipeline `PreparedProgram → Joss Native IR → Código máquina x86-64/AArch64`, sin intérprete Go ni fallbacks ocultos.
 2. **Seguridad Estática con Ergonomía Moderna**: Tipado estático e inferencia estricta (`var $x = 10`), tipos unión (`int|null` / `int?`), aritmética financiera exacta de base 10 (`decimal`) y dinamismo explícito solo cuando el programador lo solicita deliberadamente (`mixed`).
 3. **Cero Fricción Arquitectónica (*Zero-Imports*)**: El compilador descubre y enlaza automáticamente todas las declaraciones de tu proyecto (`main.joss`, `routes.joss`, `api.joss` y `app/**/*.joss`). Tu estructura de carpetas es tu arquitectura, sin burocracia de encabezados.
 4. **Autonomía del Toolchain (*Batteries-Included*)**: Servidor HTTP nativo, motor de plantillas HTML con protección anti-XSS, ORM relacional (`GranDB` / `Model`), constructor de esquemas y migraciones (`Schema`), generadores de código (`joss make:*`), formateador, linter, suite de tests y gestor de paquetes (`pub`) viven dentro del propio lenguaje.
-5. **Distribución Ultraligera y Segura**: Compilación AOT a binarios standalone desde ~14 KB (sin DLLs ni runtime Go embebido), enlazando selectivamente solo los módulos C11 usados (`joss_web_rt`, `joss_db_rt`, `joss_crypto_rt`, `joss_concurrency_rt`, `joss_gui_rt`) y sellando vistas y variables de entorno encriptadas con **AES-256** (`env.enc`).
+5. **Distribución nativa**. Compilación AOT a ejecutables PE, ELF y Mach-O. Las aplicaciones web pueden embeber vistas y configuración cifrada. Las aplicaciones que declaran bibliotecas compartidas con `extern` las distribuyen según los requisitos del cargador del sistema.
 
 ---
 
@@ -68,8 +70,8 @@ flowchart TD
     ANA --> DIAG["Diagnósticos Estables (JOSS-PARSE / JOSS-TYPE / JOSS-SYM / JOSS-FLOW)"]
     ANA --> PREP["4. PreparedProgram Canónico Inmutable"]
     PREP --> IR["5. Joss Native IR (SSA/3AC) + Verificador de Dominancia CFG"]
-    IR --> JIT["joss run / server / program / test / repl → Joss Native JIT (Tier-1 / Tier-2 LLVM)"]
-    IR --> BIN["joss build → Binario Nativo Standalone (.exe / ELF / Mach-O) + Runtime C11"]
+    IR --> JIT["joss run / server / program / test / repl → ejecución nativa"]
+    IR --> BIN["joss build → Binario Nativo Standalone (.exe / ELF / Mach-O)"]
 ```
 
 ---
@@ -224,9 +226,9 @@ flowchart LR
 | `joss new [web\|console\|package\|plugin] <ruta>` | Crea un nuevo proyecto con la plantilla oficial indicada (`web` por defecto) |
 | `joss make:<tipo> <Nombre>` | Genera componentes (`controller`, `model`, `view`, `middleware`, `mvc`, `crud`, `migration`) |
 | `joss remove:crud <tabla>` | Revierte limpiamente un módulo CRUD generado (controlador, modelo, vistas y rutas) |
-| `joss run <archivo.joss>` | Ejecuta el programa en modo **Joss Native JIT** (Tier-1 código máquina / Tier-2 LLVM) |
-| `joss build [archivo.joss] [--target=...]` | Compila AOT a un binario nativo standalone (.exe / ELF / Mach-O) con runtime modular C11 |
-| `joss server start` | Inicia el servidor web nativo (`std/http` + `runtime/native/joss_web_rt.c`) |
+| `joss run <archivo.joss>` | Ejecuta el programa en modo **Joss Native JIT** |
+| `joss build [archivo.joss] [--target=...]` | Compila AOT a un binario nativo standalone (.exe / ELF / Mach-O) |
+| `joss server start` | Inicia el servidor web nativo (`std/http`) |
 | `joss repl` | Inicia la consola interactiva (`joss> `) para experimentar en vivo |
 | `joss analyze [ruta]` | Ejecuta el analizador semántico de 4 fases y comprobación exhaustiva de tipos |
 | `joss check [ruta]` | Ejecuta el pipeline completo de calidad: formato, sintaxis, análisis semántico y linter |

@@ -1,0 +1,140 @@
+// IR canónica del compilador autoalojado de Joss.
+//
+// Este módulo no ejecuta código host ni conoce LLVM. Representa únicamente el
+// contrato que comparten el frontend, el verificador y los emisores nativos.
+public class IRInstruction {
+    public string $opcode = ""
+    public string $result = ""
+    public array<mixed> $operands = []
+
+    Init(string $opcode, string $result, array<mixed> $operands) {
+        $this->opcode = $opcode
+        $this->result = $result
+        $this->operands = $operands
+    }
+
+    public func dump(): string {
+        string $text = ""
+        ($this->result != "") ? {
+            $text = $this->result . " = "
+        }
+        $text = $text . $this->opcode
+        foreach ($this->operands as $operand) {
+            $text = $text . " " . strval($operand)
+        }
+        return $text
+    }
+}
+
+public class IRBlock {
+    public string $label = ""
+    public array<IRInstruction> $instructions = []
+    public string $terminator = ""
+    public array<mixed> $terminatorOperands = []
+
+    Init(string $label) {
+        $this->label = $label
+    }
+
+    public func add(string $opcode, string $result, array<mixed> $operands) : IRInstruction {
+        IRInstruction $instruction = new IRInstruction($opcode, $result, $operands)
+        $this->instructions = array_push($this->instructions, $instruction)
+        return $instruction
+    }
+
+    public func terminate(string $opcode, array<mixed> $operands): IRInstruction {
+        IRInstruction $instruction = new IRInstruction($opcode, "", $operands)
+        $this->terminator = $instruction->dump()
+        $this->terminatorOperands = $operands
+        return $instruction
+    }
+
+    public func dump(): string {
+        string $text = $this->label . ":\n"
+        foreach ($this->instructions as $instruction) {
+            $text = $text . "  " . $instruction->dump() . "\n"
+        }
+        ($this->terminator != "") ? {
+            $text = $text . "  " . $this->terminator . "\n"
+        }
+        return $text
+    }
+}
+
+public class IRFunction {
+    public string $name = ""
+    public string $returnType = "void"
+    public array<string> $parameters = []
+    public array<IRBlock> $blocks = []
+    public int $nextTemp = 0
+    public int $nextBlock = 0
+
+    Init(string $name, string $returnType = "void") {
+        $this->name = $name
+        $this->returnType = $returnType
+        $this->newBlock("entry")
+    }
+
+    public func addParameter(string $name, string $type) : IRFunction {
+        $this->parameters = array_push($this->parameters, $type . " " . $name)
+        return $this
+    }
+
+    public func newTemp(): string {
+        string $temp = "%t" . strval($this->nextTemp)
+        $this->nextTemp = $this->nextTemp + 1
+        return $temp
+    }
+
+    public func newBlock(string $prefix): IRBlock {
+        string $label = $prefix . strval($this->nextBlock)
+        ($prefix == "entry" && $this->nextBlock == 0) ? {
+            $label = "entry"
+        }
+        $this->nextBlock = $this->nextBlock + 1
+        IRBlock $block = new IRBlock($label)
+        $this->blocks = array_push($this->blocks, $block)
+        return $block
+    }
+
+    public func dump() : string {
+        string $text = "func @" . $this->name . " -> " . $this->returnType . " {\n"
+        foreach ($this->blocks as $block) {
+            $text = $text . $block->dump()
+        }
+        return $text . "}\n"
+    }
+}
+
+public class IRProgram {
+    public string $name = ""
+    public array<IRFunction> $functions = []
+    public array<string> $runtimeRequirements = []
+
+    Init(string $name) {
+        $this->name = $name
+    }
+
+    public func addFunction(IRFunction $fn): IRProgram {
+        $this->functions = array_push($this->functions, $fn)
+        return $this
+    }
+
+    public func requireRuntime(string $feature): IRProgram {
+        (!in_array($feature, $this->runtimeRequirements)) ? {
+            $this->runtimeRequirements = array_push($this->runtimeRequirements, $feature)
+        }
+        return $this
+    }
+
+    public func dump() : string {
+        string $text = "; Joss Native IR: " . $this->name . "\n"
+        foreach ($this->runtimeRequirements as $feature) {
+            $text = $text . "; runtime: " . $feature . "\n"
+        }
+        foreach ($this->functions as $fn) {
+            $text = $text . "\n" . $fn->dump()
+        }
+        return $text
+    }
+}

@@ -202,6 +202,11 @@ func (b *MachineCodeBuilder) emitLeaR8Label(target string) {
 }
 
 func (b *MachineCodeBuilder) emitMovRAXData(dataOff uint32) {
+	if b.usesAsync && nativeThreadData(dataOff) {
+		b.emitThreadDataAddress(0, dataOff)
+		b.emitBytes(0x48, 0x8B, 0x00)
+		return
+	}
 	b.asmListing.WriteString(fmt.Sprintf("    mov rax, [rip + data_0x%x]\n", dataOff))
 	b.emitBytes(0x48, 0x8B, 0x05)
 	patchOff := b.text.Len()
@@ -210,6 +215,11 @@ func (b *MachineCodeBuilder) emitMovRAXData(dataOff uint32) {
 }
 
 func (b *MachineCodeBuilder) emitMovRCXData(dataOff uint32) {
+	if b.usesAsync && nativeThreadData(dataOff) {
+		b.emitThreadDataAddress(1, dataOff)
+		b.emitBytes(0x48, 0x8B, 0x09)
+		return
+	}
 	b.asmListing.WriteString(fmt.Sprintf("    mov rcx, [rip + data_0x%x]\n", dataOff))
 	b.emitBytes(0x48, 0x8B, 0x0D)
 	patchOff := b.text.Len()
@@ -218,6 +228,10 @@ func (b *MachineCodeBuilder) emitMovRCXData(dataOff uint32) {
 }
 
 func (b *MachineCodeBuilder) emitMovDataRAX(dataOff uint32) {
+	if b.usesAsync && nativeThreadData(dataOff) {
+		b.emitThreadDataStore(0, dataOff)
+		return
+	}
 	b.asmListing.WriteString(fmt.Sprintf("    mov [rip + data_0x%x], rax\n", dataOff))
 	b.emitBytes(0x48, 0x89, 0x05)
 	patchOff := b.text.Len()
@@ -226,6 +240,10 @@ func (b *MachineCodeBuilder) emitMovDataRAX(dataOff uint32) {
 }
 
 func (b *MachineCodeBuilder) emitMovDataRCX(dataOff uint32) {
+	if b.usesAsync && nativeThreadData(dataOff) {
+		b.emitThreadDataStore(1, dataOff)
+		return
+	}
 	b.asmListing.WriteString(fmt.Sprintf("    mov [rip + data_0x%x], rcx\n", dataOff))
 	b.emitBytes(0x48, 0x89, 0x0D)
 	patchOff := b.text.Len()
@@ -234,6 +252,10 @@ func (b *MachineCodeBuilder) emitMovDataRCX(dataOff uint32) {
 }
 
 func (b *MachineCodeBuilder) emitMovDataRDX(dataOff uint32) {
+	if b.usesAsync && nativeThreadData(dataOff) {
+		b.emitThreadDataStore(2, dataOff)
+		return
+	}
 	b.asmListing.WriteString(fmt.Sprintf("    mov [rip + data_0x%x], rdx\n", dataOff))
 	b.emitBytes(0x48, 0x89, 0x15)
 	patchOff := b.text.Len()
@@ -242,6 +264,10 @@ func (b *MachineCodeBuilder) emitMovDataRDX(dataOff uint32) {
 }
 
 func (b *MachineCodeBuilder) emitLeaRDXData(dataOff uint32) {
+	if b.usesAsync && nativeThreadData(dataOff) {
+		b.emitThreadDataAddress(2, dataOff)
+		return
+	}
 	b.asmListing.WriteString(fmt.Sprintf("    lea rdx, [rip + data_0x%x]\n", dataOff))
 	b.emitBytes(0x48, 0x8D, 0x15)
 	patchOff := b.text.Len()

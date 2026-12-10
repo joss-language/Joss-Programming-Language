@@ -589,6 +589,27 @@ func (r *Runtime) callBuiltinString(name string, args []interface{}) (interface{
 			return minVal, true
 		}
 		return minVal + rand.Int63n(maxVal-minVal+1), true
+
+	case "__joss_bit_and", "__joss_bit_or", "__joss_bit_xor":
+		var a, b int64
+		if len(args) >= 1 {
+			if v, ok := toInt64Safe(args[0]); ok {
+				a = v
+			}
+		}
+		if len(args) >= 2 {
+			if v, ok := toInt64Safe(args[1]); ok {
+				b = v
+			}
+		}
+		switch name {
+		case "__joss_bit_and":
+			return a & b, true
+		case "__joss_bit_or":
+			return a | b, true
+		default:
+			return a ^ b, true
+		}
 	}
 
 	return nil, false

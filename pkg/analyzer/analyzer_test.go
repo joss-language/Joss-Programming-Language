@@ -73,6 +73,23 @@ echo $implicit`, environment)
 	}
 }
 
+func TestNullIsTheOnlyAbsenceLiteral(t *testing.T) {
+	valid := analyzeSource(t, `public func absent(): int? { return null }`, NewEnvironment())
+	if len(valid) != 0 {
+		t.Fatalf("nullable return rejected: %#v", valid)
+	}
+
+	invalid := analyzeSource(t, `public func absent(): int? { return nil }`, NewEnvironment())
+	if !hasCode(invalid, "JOSS-SYM-001") {
+		t.Fatalf("expected undefined symbol for nil, got %#v", invalid)
+	}
+
+	invalidType := analyzeSource(t, `public func absent(): nil { return null }`, NewEnvironment())
+	if !hasCode(invalidType, "JOSS-TYPE-009") {
+		t.Fatalf("expected unknown type for nil, got %#v", invalidType)
+	}
+}
+
 func TestNamedCallableReturnContractAndVoid(t *testing.T) {
 	environment := NewEnvironment()
 	environment.MigrationWarnings = true
@@ -363,5 +380,56 @@ func TestSmartCastNarrowing(t *testing.T) {
 }`, NewEnvironment())
 	if hasCode(itemsTernary, "JOSS-TYPE-008") {
 		t.Fatalf("terminating null-check should narrow $x to int, got %#v", itemsTernary)
+	}
+}
+
+func TestAnalyzerRejectsRawOSMemoryInUserCode(t *testing.T) {
+	p := parser.NewParser(parser.NewLexer(`public func main(): int {
+    int $p = JossOS::allocRaw(64)
+    JossOS::zeroRaw($p, 64)
+    JossOS::copyRaw($p, $p, 64)
+    int $next = JossOS::reallocRaw($p, 128)
+    JossOS::freeRaw($next)
+    ($p > 0) ? {
+        __joss_mem_read_word($p)
+    }
+    mixed $allocate = JossOS::allocRaw
+    var $arena = new JossRawArena(4096)
+    joss_channel_event_destroy($p)
+    mixed $signal = joss_channel_event_signal
+    __joss_sched_queue_push($p, $p, $p)
+    mixed $pop = __joss_sched_queue_pop
+    joss_sqlite_cancel_context()
+    mixed $progress = joss_sqlite_progress_callback
+    __joss_gc_pace_native(0, 0, 0, 4096, $p)
+    mixed $threshold = __joss_gc_pace_native
+    return $p
+}`))
+	program := p.ParseProgram()
+	if errors := p.Errors(); len(errors) > 0 {
+		t.Fatalf("parse errors: %v", errors)
+	}
+	for _, path := range []string{"test.joss", "std/user.joss", "project/std/user.joss"} {
+		items := Analyze([]SourceUnit{{Path: path, Program: program}}, NewEnvironment())
+		if got := countCode(items, "JOSS-MEM-006"); got != 16 {
+			t.Errorf("%s: expected sixteen raw-memory diagnostics, got %d", path, got)
+		}
+	}
+	items := Analyze([]SourceUnit{{Path: "<std/mem/raw.joss>", Program: program}}, NewEnvironment())
+	if hasCode(items, "JOSS-MEM-006") {
+		t.Errorf("embedded stdlib source must be able to use raw memory")
+	}
+}
+
+func TestAnalyzerRejectsInvalidChannelSelectCases(t *testing.T) {
+	items := analyzeSource(t, `public func invalid(): void {
+	select {
+		case strlen("data"): print(false)
+		default: print(true)
+		default: print(false)
+	}
+}`, NewEnvironment())
+	if count := countCode(items, "JOSS-SELECT-001"); count != 2 {
+		t.Fatalf("expected diagnostics for the invalid case and duplicate default, got %v", items)
 	}
 }

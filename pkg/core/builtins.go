@@ -58,6 +58,7 @@ var builtinDefinitions = joinBuiltinGroups(
 		"end", "append", "array_push", "array_pop", "array_shift", "reduce", "find", "sum"),
 
 	builtinGroup(builtinAsync, typesystem.Mixed, "async", "await", "make_chan", "close", "send", "recv"),
+	builtinGroup(builtinAsync, typesystem.Void, "cancel", "check_cancellation"),
 
 	builtinGroup(builtinDate, typesystem.Int, "time"),
 	builtinGroup(builtinDate, typesystem.Int, "__joss_local_utc_offset"),
@@ -75,17 +76,19 @@ var builtinDefinitions = joinBuiltinGroups(
 		{name: "__joss_timezone_data", domain: builtinIO, returnType: typesystem.Type{Kind: typesystem.Array, Element: &typesystem.Type{Kind: typesystem.Int}}},
 		{name: "__joss_file_get_bytes", domain: builtinIO, returnType: typesystem.Type{Kind: typesystem.Array, Element: &typesystem.Type{Kind: typesystem.Int}}},
 	},
-	builtinGroup(builtinIO, typesystem.Int, "__joss_db_execute", "__joss_rate_limit_check", "__joss_session_save", "__joss_session_destroy", "__joss_tcp_connect", "__joss_tcp_write", "__joss_tcp_close"),
+	builtinGroup(builtinIO, typesystem.Int, "__joss_db_execute", "__joss_rate_limit_check", "__joss_session_save", "__joss_session_destroy", "__joss_tcp_connect", "__joss_tcp_write", "__joss_tcp_close", "__joss_syscall", "__joss_socket_send_raw"),
 	builtinGroup(builtinIO, typesystem.Bool, "__joss_db_set_table", "__joss_db_is_connected", "__joss_storage_put", "__joss_storage_delete"),
 	builtinGroup(builtinIO, typesystem.Mixed,
 		"back", "response", "request", "session", "redirect", "file_get_contents", "file_put_contents", "unlink",
 		"file_delete", "mkdir", "toon_decode", "hive_read_box", "run", "__joss_storage_get", "__joss_http_read_request", "__joss_http_inject_header"),
+	[]builtinDefinition{{name: "__joss_socket_recv_bytes", domain: builtinIO, returnType: typesystem.Parse("array<int>")}},
+	builtinGroup(builtinIO, typesystem.Int, "__joss_socket_send_bytes"),
 
 	builtinGroup(builtinSerialization, typesystem.Bool, "json_verify"),
 	builtinGroup(builtinSerialization, typesystem.String, "json_encode"),
 	builtinGroup(builtinSerialization, typesystem.Mixed, "json_decode"),
 
-	builtinGroup(builtinString, typesystem.Int, "strlen", "rand", "ord", "__joss_string_byte_at", "__joss_binary_length"),
+	builtinGroup(builtinString, typesystem.Int, "strlen", "rand", "ord", "__joss_string_byte_at", "__joss_binary_length", "__joss_bit_and", "__joss_bit_or", "__joss_bit_xor"),
 	[]builtinDefinition{{name: "strpos", domain: builtinString, returnType: typesystem.Parse("int|bool")}},
 	builtinGroup(builtinString, typesystem.Float, "round", "floor", "ceil", "abs"),
 	builtinGroup(builtinString, typesystem.Bool, "password_verify", "jwt_verify", "totp_verify"),

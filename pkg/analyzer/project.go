@@ -1,6 +1,7 @@
 package analyzer
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -117,7 +118,7 @@ func LoadProject(entrypoint string, sourceDirs ...string) ([]SourceUnit, []diagn
 			}
 			continue
 		}
-		units = append(units, SourceUnit{Path: path, Program: program})
+		units = append(units, SourceUnit{Path: path, Program: program, SourceHash: sha256.Sum256(data)})
 	}
 	return units, issues
 }

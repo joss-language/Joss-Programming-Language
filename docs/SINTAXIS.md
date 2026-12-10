@@ -29,7 +29,7 @@ Las constantes internas `IF` y `ELSE` no significan que esas construcciones est�
 | Enteros | Secuencia de dígitos; el parser usa base automática: `010` se lee como octal, `08` falla. Evita ceros iniciales. |
 | Float | Dígitos, punto y más dígitos: `0.5`. No hay literal exponencial, hexadecimal ni separador `_` en el lexer. |
 | Decimal | Entero o fracción con sufijo `m`/`M`: `100m`, `1.25M`. |
-| Ausencia | `null` es el literal canónico (`nil` produce el mismo valor pero emite la advertencia de transición `JOSS-DECL-010`). |
+| Ausencia | El único literal de ausencia de valor es `null`. |
 | Separación | Nueva línea o `;`. Los espacios y tabs no delimitan bloques. |
 
 El lexer elimina BOM UTF-8 inicial. Fuera de strings, omite bytes no ASCII:
@@ -103,8 +103,8 @@ Da `1`, `true` y `true`. La primera expresión es `(8 * 5) % 3`.
 - `==`/`!=`: comparación numérica cuando corresponde; fallback mediante
   representación textual para otros valores. Para colecciones prefiere
   `===`/`!==`, basados en comparación estructural.
-- `===`/`!==`: comparación estricta por tipo y valor, sin coerción. `null ===
-  null` es verdadero; `false`, `0`, `""`, `"0"` y `null` son valores distintos.
+- `===`/`!==`: comparación estricta por tipo y valor, sin coerción.
+  `null === null` es verdadero; `false`, `0`, `""`, `"0"` y `null` son valores distintos.
   Dos strings se comparan como strings, y nunca son iguales a un número o bool.
   Arrays y mapas se comparan estructuralmente, aplicando esta misma regla a
   cada elemento. `match` usa exactamente esta semántica.
@@ -192,22 +192,26 @@ tipos de sistema `own<T>`, `region`, `slice<T>`, `u8`, `u16`, `u32`, `u64`,
 `i32`, `usize` y `*T` deben declararse explícitamente. Una dirección cruda sólo
 puede crearse, convertirse, leerse o escribirse dentro de `unsafe { ... }`.
 
-<!-- joss-check: requiere memoria nativa y bloque unsafe -->
+<!-- joss-check: requiere memoria nativa -->
 ```joss
-int $address = JossOS::allocRaw(16)
-unsafe {
-    explicit *int $word = $address
-    (*$word) = 42
-    int $value = *$word
-}
-JossOS::freeRaw($address)
+JossArena $arena = new JossArena(4096)
+ArenaHandle $word = $arena->allocChecked(16)
+$arena->writeWord($word, 0, 42)
+int $value = $arena->readWord($word, 0)
+$arena->destroy()
 ```
+
+La arena solo acepta los handles que emitió. Un handle deja de ser válido al moverlo, reiniciar la arena o destruirla.
 
 El compilador conserva las escrituras mediante punteros como efectos laterales:
 las pasadas de forwarding y eliminación de variables muertas sólo operan sobre
 punteros creados por `alloca`, nunca sobre memoria externa. Una dirección de una
 `region` no puede escapar del bloque y un `own<T>` queda inválido después de
 `move`.
+
+`region` delimita préstamos léxicos. Las asignaciones normales conservan el
+ámbito de memoria que estaba activo al entrar al bloque. Usa
+`JossArena::withScope` para asignar memoria en una arena con vida propia.
 
 ## Ausencias y compatibilidad
 

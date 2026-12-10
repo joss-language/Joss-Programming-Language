@@ -225,7 +225,7 @@
       "patterns": [
         {
           "name": "constant.language.joss",
-          "match": "\\b(true|false|null|nil)\\b"
+          "match": "\\b(true|false|null)\\b"
         }
       ]
     }

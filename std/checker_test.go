@@ -1,7 +1,9 @@
 package std_test
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/diagnostics"
@@ -32,16 +34,23 @@ func TestStdlib_OfficialLinterAndChecker(t *testing.T) {
 
 	// 2. Verificación oficial con Linter y Análisis Semántico
 	l := linter.NewLinter()
-	issues, err := l.LintPath(stdDir)
-	if err != nil {
-		t.Fatalf("Error ejecutando el linter oficial sobre std: %v", err)
-	}
-
 	errorCount := 0
-	for _, issue := range issues {
-		if issue.Severity == diagnostics.SeverityError {
-			t.Errorf("[Oficial Linter] %s", issue.String())
-			errorCount++
+	for _, unit := range std.GetStdlibUnits() {
+		// Only embedded modules are trusted stdlib, irrespective of the checkout path.
+		relative := strings.TrimSuffix(strings.TrimPrefix(unit.Path, "<std/"), ">")
+		data, err := os.ReadFile(filepath.Join(stdDir, filepath.FromSlash(relative)))
+		if err != nil {
+			t.Fatalf("Error leyendo %s: %v", unit.Path, err)
+		}
+		issues, err := l.LintSource(unit.Path, string(data))
+		if err != nil {
+			t.Fatalf("Error ejecutando el linter sobre %s: %v", unit.Path, err)
+		}
+		for _, issue := range issues {
+			if issue.Severity == diagnostics.SeverityError {
+				t.Errorf("[Oficial Linter] %s", issue.String())
+				errorCount++
+			}
 		}
 	}
 

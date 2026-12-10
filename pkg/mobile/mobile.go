@@ -11,7 +11,7 @@ import (
 	"github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/diagnostics"
 	"github.com/jossecurity/joss/pkg/parser"
-	"github.com/jossecurity/joss/pkg/version"
+	"github.com/jossecurity/joss/std"
 )
 
 // DiagnosticItem represents an individual diagnostic for mobile editors and UI.
@@ -70,7 +70,7 @@ func (b *captureBuffer) closeAndSnapshot() string {
 
 // Version returns the current Joss language version.
 func Version() string {
-	return version.Version
+	return std.CompilerVersion()
 }
 
 // Analyze parses and validates Joss code without executing it.

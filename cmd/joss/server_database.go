@@ -41,8 +41,14 @@ func prepareServerDatabase() error {
 		return nil
 	}
 
-	rt := core.NewRuntime()
+	rt := core.NewRuntimeWithoutPlugins()
+	defer rt.Free()
 	rt.LoadEnv(nil)
+	// The native schema treats unset or empty PREFIX as DB_PREFIX (or no prefix).
+	// Use that same effective value for the host connection and its migration log.
+	if rt.Env["PREFIX"] == "" {
+		rt.Env["PREFIX"] = rt.Env["DB_PREFIX"]
+	}
 	if driver == "sqlite" || driver == "sqlite3" {
 		rt.Env["DB"] = "sqlite"
 		if strings.TrimSpace(rt.Env["DB_PATH"]) == "" {
@@ -59,22 +65,22 @@ func prepareServerDatabase() error {
 		return fmt.Errorf("no se pudo abrir la base de datos configurada (driver=%s)", driver)
 	}
 	rt.DB = db
-	// This short-lived bootstrap runtime owns this connection. It is not returned
-	// to the Runtime pool because pooled request runtimes deliberately do not own DB.
+	// The bootstrap owns this connection. Close it before returning the runtime to the pool.
 	defer func() {
 		_ = db.Close()
 		rt.DB = nil
-		rt.Free()
 	}()
 	if err := db.Ping(); err != nil {
 		return fmt.Errorf("la base de datos configurada no respondió (driver=%s): %w", driver, err)
 	}
 
-	if err := bootstrapFrameworkSchema(rt); err != nil {
-		return err
-	}
 	if err := verifyFrameworkSchema(db, rt.Env); err != nil {
-		return err
+		if err := bootstrapFrameworkSchema(rt); err != nil {
+			return err
+		}
+		if err := verifyFrameworkSchema(db, rt.Env); err != nil {
+			return err
+		}
 	}
 	if err := performMigrations(rt); err != nil {
 		return fmt.Errorf("ejecutando migraciones pendientes: %w", err)
@@ -105,13 +111,12 @@ func bootstrapFrameworkSchema(rt *core.Runtime) error {
 		return fmt.Errorf("no se pudo cargar std/database/framework_schema.joss")
 	}
 	source += "\nFrameworkSchema::bootstrap();\n"
-	// Schema and GranDB require the complete C11 runtime. Captured execution
-	// deliberately skips the Tier-1 in-memory emitter and uses Tier-2 LLVM.
-	_, stderr, exitCode, err := executeInlineSourceNative("<std/database/framework_schema.joss>", source, true)
+	// Pass the effective project configuration, including SQLite defaults, to
+	// the native executable that initializes the same database we verify below.
+	_, stderr, exitCode, err := executeInlineSourceNativeAnalyzed("<std/database/framework_schema.joss>", source, true, rt.Env, rt.AnalyzeSourceUnits)
 	if err != nil || exitCode != 0 {
 		return fmt.Errorf("bootstrap Joss del esquema framework falló (exit=%d): %v%s", exitCode, err, stderr)
 	}
-	_ = rt
 	return nil
 }
 
@@ -133,16 +138,26 @@ func verifyFrameworkSchema(db *sql.DB, env map[string]string) error {
 		}
 		return `"` + name + `"`
 	}
-	for _, table := range []string{"migration", "roles", "users", "password_resets", "user_social_accounts", "cron", "user_mfa_methods", "user_recovery_codes", "security_logs", "user_mfa_challenges"} {
-		query := "SELECT 1 FROM " + quote(prefix+table) + " LIMIT 0"
-		if driver == "sqlserver" || driver == "mssql" {
-			query = "SELECT TOP 0 1 FROM " + quote(prefix+table)
-		}
-		rows, err := db.Query(query)
-		if err != nil {
-			return fmt.Errorf("el bootstrap Joss no creó %s%s: %w", prefix, table, err)
-		}
-		_ = rows.Close()
+	tables := []string{"migration", "users", "password_resets", "user_social_accounts", "cron", "user_mfa_methods", "user_recovery_codes", "security_logs", "user_mfa_challenges"}
+	checks := make([]string, 0, len(tables)+1)
+	for _, table := range tables {
+		checks = append(checks, "SELECT 1 FROM "+quote(prefix+table)+" WHERE 1=0")
+	}
+	checks = append(checks, "SELECT 1 FROM "+quote(prefix+"roles")+" WHERE id IN (1, 2)")
+	rows, err := db.Query(strings.Join(checks, " UNION ALL "))
+	if err != nil {
+		return fmt.Errorf("no se pudo verificar el esquema base de Joss: %w", err)
+	}
+	defer rows.Close()
+	roles := 0
+	for rows.Next() {
+		roles++
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("no se pudo leer el esquema base de Joss: %w", err)
+	}
+	if roles != 2 {
+		return fmt.Errorf("el esquema base de Joss requiere los roles 1 y 2")
 	}
 	return nil
 }

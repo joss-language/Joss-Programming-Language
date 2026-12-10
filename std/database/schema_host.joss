@@ -37,7 +37,29 @@ private func __joss_schema_dialect(): string {
     return "mysql"
 }
 
-private func __joss_schema_prefixed_table(string $table) : string {
+public func __joss_schema_uses_sqlite() : bool {
+    return __joss_schema_dialect() == "sqlite"
+}
+
+public func __joss_db_session_upsert(string $logicalTable, string $id, int $expires, string $payload) : int {
+    string $table = __joss_schema_prefixed_table($logicalTable)
+    guard (__joss_schema_valid_identifier($table)) : {
+        return - 1
+    }
+    string $upsert = ""
+    (JossDbState::$driver == "mysql") ? {
+        $upsert = " ON DUPLICATE KEY UPDATE expires_at = VALUES(expires_at), payload = VALUES(payload)"
+    } : {
+        guard (JossDbState::$driver == "sqlite") : {
+            return - 1
+        }
+        $upsert = " ON CONFLICT(session_key) DO UPDATE SET expires_at = excluded.expires_at, payload = excluded.payload"
+    }
+    string $sql = "INSERT INTO " . $table . " (session_key, expires_at, payload) VALUES (?, ?, ?)" . $upsert
+    return __joss_db_execute($sql, [$id, $expires, $payload])
+}
+
+public func __joss_schema_prefixed_table(string $table) : string {
     (strlen($table) == 0) ? {
         return ""
     }
@@ -49,6 +71,66 @@ private func __joss_schema_prefixed_table(string $table) : string {
         return $prefix . $table
     }
     return $table
+}
+
+public func __joss_schema_after_clause(string $column) : string {
+    (__joss_schema_dialect() == "mysql" &&!str_contains($column, ".") && __joss_schema_valid_identifier($column)) ? {
+        return " AFTER `" . $column . "`"
+    }
+    return ""
+}
+
+private func __joss_schema_quote_column(string $name, string $dialect) : string {
+    guard (__joss_schema_valid_identifier($name) &&!str_contains($name, ".")) : {
+        return ""
+    }
+    ($dialect == "mysql") ? {
+        return "`" . $name . "`"
+    }
+    ($dialect == "sqlsrv") ? {
+        return "[" . $name . "]"
+    }
+    return "\"" . $name . "\""
+}
+
+private func __joss_schema_foreign_columns(mixed $input, string $dialect) : array<string> {
+    array $columns = is_array($input) ? $input : [$input]
+    array<string> $quoted = []
+    foreach ($columns as $column) {
+        string $name = __joss_schema_quote_column(strval($column), $dialect)
+        guard (strlen($name) > 0) : {
+            return []
+        }
+        $quoted [] = $name
+    }
+    return $quoted
+}
+
+public func __joss_schema_foreign_definition(map $key) : string {
+    string $dialect = __joss_schema_dialect()
+    array<string> $columns = __joss_schema_foreign_columns($key ["columns"], $dialect)
+    array<string> $references = __joss_schema_foreign_columns($key ["references"], $dialect)
+    string $table = __joss_schema_quote_column(__joss_schema_prefixed_table(strval($key ["table"])), $dialect)
+    guard (count($columns) > 0 && count($columns) == count($references) && strlen($table) > 0) : {
+        return ""
+    }
+    string $definition = "FOREIGN KEY (" . implode(", ", $columns) . ") REFERENCES " . $table . " (" . implode(", ", $references) . ")"
+    string $name = strval($key ["name"])
+    (strlen($name) > 0) ? {
+        string $quoted = __joss_schema_quote_column($name, $dialect)
+        guard (strlen($quoted) > 0) : {
+            return ""
+        }
+        $definition = "CONSTRAINT " . $quoted . " " . $definition
+    }
+    string $action = strtoupper(trim(strval($key ["on_delete"])))
+    (strlen($action) > 0) ? {
+        guard ($action == "CASCADE" || $action == "RESTRICT" || $action == "SET NULL" || $action == "SET DEFAULT" || $action == "NO ACTION") : {
+            return ""
+        }
+        $definition = $definition . " ON DELETE " . $action
+    }
+    return $definition
 }
 
 private func __joss_schema_valid_identifier(string $value) : bool {

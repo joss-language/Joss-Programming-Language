@@ -29,7 +29,7 @@ The internal constants `IF` and `ELSE` do not mean those constructs are availabl
 | Integers | Sequence of digits; the parser uses automatic base detection: `010` is read as octal, `08` fails. Avoid leading zeros. |
 | Float | Digits, dot, and more digits: `0.5`. There is no exponential, hexadecimal, or `_` separator literal in the lexer. |
 | Decimal | Integer or fraction with `m`/`M` suffix: `100m`, `1.25M`. |
-| Absence | `null` is the canonical literal (`nil` produces the same value but emits the transition warning `JOSS-DECL-010`). |
+| Absence | The only literal for absence of a value is `null`. |
 | Separation | Newline or `;`. Spaces and tabs do not delimit blocks. |
 
 The lexer strips an initial UTF-8 BOM. Outside strings, it skips non-ASCII bytes:
@@ -103,8 +103,8 @@ Produces `1`, `true`, and `true`. The first expression is `(8 * 5) % 3`.
 - `==`/`!=`: numeric comparison when applicable; fallback via
   textual representation for other values. For collections prefer
   `===`/`!==`, based on structural comparison.
-- `===`/`!==`: strict comparison by type and value, without coercion. `null ===
-  null` is true; `false`, `0`, `""`, `"0"`, and `null` are distinct values.
+- `===`/`!==`: strict comparison by type and value, without coercion.
+  `null === null` is true; `false`, `0`, `""`, `"0"`, and `null` are distinct values.
   Two strings are compared as strings and are never equal to a number or bool.
   Arrays and maps are compared structurally, applying this same rule to every
   element. `match` uses exactly these semantics.
@@ -192,21 +192,25 @@ Joss keeps safe references (`ref`) separate from raw pointers. System types
 `*T` must be declared explicitly. A raw address may only be created, converted,
 read, or written inside `unsafe { ... }`.
 
-<!-- joss-check: requiere memoria nativa y bloque unsafe -->
+<!-- joss-check: requiere memoria nativa -->
 ```joss
-int $address = JossOS::allocRaw(16)
-unsafe {
-    explicit *int $word = $address
-    (*$word) = 42
-    int $value = *$word
-}
-JossOS::freeRaw($address)
+JossArena $arena = new JossArena(4096)
+ArenaHandle $word = $arena->allocChecked(16)
+$arena->writeWord($word, 0, 42)
+int $value = $arena->readWord($word, 0)
+$arena->destroy()
 ```
+
+An arena accepts handles it issued. A handle becomes invalid after a move, an arena reset, or destruction.
 
 The compiler preserves pointer writes as side effects: forwarding and dead
 variable elimination only operate on pointers created by `alloca`, never on
 external memory. An address from a `region` cannot escape its block, and an
 `own<T>` becomes invalid after `move`.
+
+`region` bounds lexical borrows. Regular allocations stay in the memory
+scope that was active on entry to the block. Use `JossArena::withScope`
+to allocate in an arena with its own lifetime.
 
 ## Omissions and Compatibility
 

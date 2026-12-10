@@ -216,12 +216,6 @@ public class HttpServer {
 		t.Run(target.DashString(), func(t *testing.T) {
 			emitter := backend.SelectCodeEmitter(target, false)
 			binBytes, asmListing, err := emitter.Compile(irProg)
-			if target.OS == "windows" && target.Arch == "arm64" || target.OS == "darwin" && target.Arch == "amd64" {
-				if err == nil || !strings.Contains(err.Error(), "JOSS-NATIVE-001") || !strings.Contains(err.Error(), "Socket::") {
-					t.Fatalf("unsupported %s socket ABI must fail explicitly, got %v", target.DashString(), err)
-				}
-				return
-			}
 			if err != nil {
 				t.Fatalf("Compile(%s) failed: %v", target.DashString(), err)
 			}

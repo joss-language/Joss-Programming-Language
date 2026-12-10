@@ -49,6 +49,7 @@ func printHelp(topics ...string) {
 	fmt.Printf("  program start                  %s\n", i18n.Tr("startProgramDesktop"))
 	fmt.Printf("  build [archivo.joss]           %s\n", i18n.Tr("cliCmdBuild"))
 	fmt.Println("    build [linux|macos|windows|android] [--target=os-arch] [--release|--debug] [--gui]")
+	fmt.Println("  targets [--json] [--target=os-arch]  Muestra soporte nativo verificado por target")
 	fmt.Println()
 	fmt.Println(i18n.Tr("cliSectionQuality"))
 	fmt.Printf("  check [ruta]                   %s\n", i18n.Tr("cliCmdCheck"))

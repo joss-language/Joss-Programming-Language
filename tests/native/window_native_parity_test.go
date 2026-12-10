@@ -1,6 +1,8 @@
 package native_test
 
 import (
+	"context"
+	"debug/pe"
 	"encoding/binary"
 	"os"
 	"os/exec"
@@ -8,9 +10,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	core "github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -76,19 +78,16 @@ func TestNative_GUI_PrunedWhenUnused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("lowering failed: %v", err)
 	}
-	llvmIR, err := backend.NewLLVMEmitter().Emit(irProg)
+	_, asmListing, err := backend.SelectCodeEmitter(backend.HostTarget(), false).Compile(irProg)
 	if err != nil {
-		t.Fatalf("LLVM emit failed: %v", err)
+		t.Fatalf("native compile failed: %v", err)
 	}
-	if strings.Contains(llvmIR, "@fn_Window_") {
-		t.Fatalf("CLI program without Window unexpectedly referenced @fn_Window_ in LLVM IR")
+	if strings.Contains(asmListing, "fn_Window_") {
+		t.Fatalf("CLI program without Window unexpectedly referenced fn_Window_ in native listing")
 	}
 }
 
 func TestNative_GUI_ServerBuildsAndExitsCleanlyInHeadless(t *testing.T) {
-	if !backend.NewNativeCompiler().HasNativeToolchain() {
-		t.Skip("LLVM/clang toolchain not available")
-	}
 	source := `
 HttpServer::run(0);
 print("GUI_SERVER_DONE");
@@ -114,7 +113,7 @@ print("GUI_SERVER_DONE");
 	}
 	_, err = backend.BuildProgram(irProg, backend.BuildOptions{
 		Target:     backend.HostTarget(),
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: outExe,
 		GUI:        true,
 	})
@@ -141,7 +140,9 @@ print("GUI_SERVER_DONE");
 		}
 	}
 
-	cmd := exec.Command(outExe)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, outExe)
 	cmd.Env = append(os.Environ(), "JOSS_GUI_HEADLESS=1", "APP_NAME=Joss GUI Test")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -149,5 +150,54 @@ print("GUI_SERVER_DONE");
 	}
 	if !strings.Contains(string(out), "GUI_SERVER_DONE") {
 		t.Fatalf("expected GUI server binary to return cleanly after GUI window closes; got:\n%s", string(out))
+	}
+}
+
+func TestNative_GUI_WindowsServerImportOnlyForAppMode(t *testing.T) {
+	program := prepareTestProgram(t, "Server::start()", "desktop_listener")
+	for _, arch := range []string{"amd64", "arm64"} {
+		for _, mode := range []struct {
+			name string
+			gui  bool
+		}{{"server", false}, {"app", true}} {
+			t.Run(arch+"/"+mode.name, func(t *testing.T) {
+				path := filepath.Join(t.TempDir(), "desktop.exe")
+				_, err := backend.BuildProgram(program, backend.BuildOptions{
+					Target:     backend.Target{OS: "windows", Arch: arch},
+					Backend:    backend.BackendAuto,
+					OutputPath: path,
+					GUI:        mode.gui,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				exe, err := pe.Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer exe.Close()
+				imports, err := exe.ImportedSymbols()
+				if err != nil {
+					t.Fatal(err)
+				}
+				desktopImports := map[string]bool{
+					"shellexecuteexa:shell32.dll":              false,
+					"registerwaitforsingleobject:kernel32.dll": false,
+					"enumwindows:user32.dll":                   false,
+					"iswindowvisible:user32.dll":               false,
+				}
+				for _, symbol := range imports {
+					name := strings.ToLower(symbol)
+					if _, tracksLifecycle := desktopImports[name]; tracksLifecycle {
+						desktopImports[name] = true
+					}
+				}
+				for symbol, imported := range desktopImports {
+					if imported != mode.gui {
+						t.Errorf("%s imported = %t, want %t", symbol, imported, mode.gui)
+					}
+				}
+			})
+		}
 	}
 }

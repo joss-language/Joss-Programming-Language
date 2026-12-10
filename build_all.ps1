@@ -146,9 +146,9 @@ try {
         $env:GOOS, $env:GOARCH, $env:GOARM, $env:CGO_ENABLED = $oldGOOS, $oldGOARCH, $oldGOARM, $oldCGO
     }
 
-    $versionSource = Get-Content (Join-Path $root 'pkg/version/version.go') -Raw
-    if ($versionSource -notmatch 'const Version = "([^"]+)"') {
-        throw 'No se pudo obtener la version de pkg/version/version.go'
+    $versionSource = Get-Content (Join-Path $root 'std/cli/version.joss') -Raw
+    if ($versionSource -notmatch '(?m)^\s*public\s+static\s+string\s+\$version\s*=\s*"([^"]+)"') {
+        throw 'No se pudo obtener la version de std/cli/version.joss'
     }
     $releaseVersion = $Matches[1]
 

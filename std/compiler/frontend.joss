@@ -1,0 +1,62 @@
+// Frontend canónico del compilador autoalojado:
+// Lexer -> Parser (ASTProgram) -> CompilerAnalyzer (PreparedProgram) -> IRLowerer -> IRVerifier.
+public class CompilerFrontend {
+    public string $error = ""
+
+    public func compile(string $source, string $moduleName): IRProgram {
+        $this->error = ""
+        CompilerLexer $lexer = new CompilerLexer($source)
+        array<CompilerToken> $tokens = $lexer->tokenize()
+        ($tokens == null || count($tokens) == 0) ? {
+            $this->error = "el lexer no produjo tokens"
+            return new IRProgram($moduleName)
+        }
+        ($lexer->error != "") ? {
+            $this->error = $lexer->error
+            return new IRProgram($moduleName)
+        }
+
+        CompilerParser $parser = new CompilerParser($tokens)
+        $parser->ast = new ASTProgram($moduleName)
+        int $whileIdx = $this->findKeywordIndex($tokens, "while")
+        int $foreachIdx = $this->findKeywordIndex($tokens, "foreach")
+        ($whileIdx < 0 && $foreachIdx < 0) ? {
+            $parser->parseReturnValue()
+            ($parser->error != "") ? {
+                $this->error = $parser->error
+                return new IRProgram($moduleName)
+            }
+        }
+
+        CompilerAnalyzer $analyzer = new CompilerAnalyzer()
+        PreparedProgram $prepared = $analyzer->analyze($parser->ast, $moduleName . ".joss")
+        ($prepared->hasErrors()) ? {
+            $this->error = $prepared->diagnostics->items [0]->format()
+            return new IRProgram($moduleName)
+        }
+
+        IRLowerer $lowerer = new IRLowerer()
+        IRProgram $program = $lowerer->lower($prepared, $parser, $tokens)
+        ($lowerer->error != "") ? {
+            $this->error = $lowerer->error
+            return $program
+        }
+
+        IRVerifier $verifier = new IRVerifier()
+        (!$verifier->verify($program)) ? {
+            $this->error = $verifier->error
+        }
+        return $program
+    }
+
+    private func findKeywordIndex(array<CompilerToken> $tokens, string $kw) : int {
+        int $i = 0
+        while ($i < count($tokens)) {
+            ($tokens [$i]->kind == "keyword" && $tokens [$i]->lexeme == $kw) ? {
+                return $i
+            }
+            $i = $i + 1
+        }
+        return - 1
+    }
+}

@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/jossecurity/joss/pkg/analyzer"
 	"github.com/jossecurity/joss/pkg/ir"
 )
 
@@ -16,7 +15,6 @@ type BackendKind string
 const (
 	BackendAuto       BackendKind = "auto"
 	BackendNative     BackendKind = "native"
-	BackendLLVM       BackendKind = "llvm"
 	BackendStandalone BackendKind = "standalone"
 )
 
@@ -35,27 +33,10 @@ type BuildOptions struct {
 	GUI           bool
 	SeedTables    map[string][]map[string]string
 	StaticLibs    []string
+	ProjectDir    string
 }
 
-// programRequiresC11WebRuntime identifies applications lowered with the native
-// HTTP dispatcher.  The integrated machine-code emitter intentionally does not
-// implement the complete web ABI (sessions, binary responses, Redis and HTTP
-// clients); it must therefore never be selected for these programs.  LLVM
-// links the canonical C11 runtime that owns that ABI.
-func programRequiresC11WebRuntime(prog *ir.Program) bool {
-	if prog == nil {
-		return false
-	}
-	if prog.Functions["__joss_http_dispatch"] != nil {
-		return true
-	}
-	for name := range prog.Functions {
-		if strings.HasPrefix(name, "__joss_host_Cache_") {
-			return true
-		}
-	}
-	return false
-}
+// Legacy C11 web runtime selector removed in Fase 9: HTTP/WS/Cache execute on BackendNative.
 
 // BuildResult contiene la información del ejecutable generado y artefactos de trace.
 type BuildResult struct {
@@ -67,7 +48,6 @@ type BuildResult struct {
 	OutputPath      string
 	ExecutableSize  int64
 	IRDumpPath      string
-	LLVMPath        string
 	ASMPath         string
 	BootstrapPath   string
 }
@@ -91,34 +71,14 @@ type NativeCodeEmitter interface {
 
 // SelectCodeEmitter devuelve el generador nativo correspondiente a la arquitectura objetivo.
 func SelectCodeEmitter(target Target, guiMode bool) NativeCodeEmitter {
-	if target.OS == "" && target.Arch == "" {
-		target = HostTarget()
-	}
-	arch := strings.ToLower(target.Arch)
-	switch arch {
-	case "aarch64":
-		arch = "arm64"
-	case "x86_64", "x64":
-		arch = "amd64"
-	}
-	os := strings.ToLower(target.OS)
-	switch os {
-	case "macos", "mac", "osx":
-		os = "darwin"
-	case "win":
-		os = "windows"
-	}
-	target = Target{OS: os, Arch: arch}
-	archSupported := false
-	for _, supportedArch := range SupportedTargets[target.OS] {
-		if supportedArch == target.Arch {
-			archSupported = true
-			break
+	resolved, _, err := ResolveBuildTarget(target)
+	if err != nil {
+		if target.OS == "" && target.Arch == "" {
+			target = HostTarget()
 		}
-	}
-	if !archSupported {
 		return &unsupportedCodeEmitter{target: target}
 	}
+	target = resolved
 	if target.Arch == "arm64" {
 		return NewARM64Builder(target, guiMode)
 	}
@@ -133,7 +93,7 @@ func SelectCodeEmitter(target Target, guiMode bool) NativeCodeEmitter {
 type unsupportedCodeEmitter struct{ target Target }
 
 func (e *unsupportedCodeEmitter) Compile(_ *ir.Program) ([]byte, string, error) {
-	return nil, "", fmt.Errorf("backend nativo: target no soportado %s (emisores disponibles: amd64, arm64)", e.target)
+	return nil, "", fmt.Errorf("JOSS-NATIVE-001: target no soportado %s (emisores disponibles: amd64, arm64)", e.target)
 }
 
 func (e *unsupportedCodeEmitter) CompileInMemory(_ *ir.Program) (InMemoryExecutable, error) {
@@ -157,10 +117,11 @@ func BuildProgram(prog *ir.Program, opts BuildOptions) (*BuildResult, error) {
 	}
 
 	// 2. Resolver target y rutas de salida
-	target := opts.Target
-	if target.OS == "" {
-		target = HostTarget()
+	target, _, targetErr := ResolveBuildTarget(opts.Target)
+	if targetErr != nil {
+		return nil, targetErr
 	}
+	opts.Target = target
 
 	baseName := prog.Name
 	if baseName == "" {
@@ -208,54 +169,14 @@ func BuildProgram(prog *ir.Program, opts BuildOptions) (*BuildResult, error) {
 			return nil, fmt.Errorf("no se pudo guardar volcado de IR en trace: %w", err)
 		}
 		res.IRDumpPath = irFile
-
-		// Emisión LLVM IR (.ll) para inspección
-		llvmEmitter := NewLLVMEmitter()
-		llvmText, err := llvmEmitter.Emit(prog)
-		if err == nil {
-			llFile := filepath.Join(traceDir, baseName+".ll")
-			_ = os.WriteFile(llFile, []byte(llvmText), 0644)
-			res.LLVMPath = llFile
-		}
 	}
 
-	// 4. Selección del backend. Los programas de consola puros conservan el
-	// emisor integrado; las aplicaciones HTTP requieren el ABI completo del
-	// runtime C11, que sólo implementa BackendLLVM.
+	// 4. Selección del backend nativo integrado (x86_64 / AArch64)
 	selectedBackend := opts.Backend
 	if selectedBackend == "" || selectedBackend == BackendAuto {
-		if programRequiresC11WebRuntime(prog) {
-			if !NewNativeCompiler().HasNativeToolchain() {
-				return nil, fmt.Errorf("%s\n\nLa aplicación HTTP requiere BackendLLVM y el runtime C11 nativo; instala o distribuye el toolchain LLVM/Zig de Joss", analyzer.FormatCapabilityError("HTTP runtime C11"))
-			}
-			selectedBackend = BackendLLVM
-		} else {
-			selectedBackend = BackendNative
-		}
-	} else if (selectedBackend == BackendNative || selectedBackend == BackendStandalone) && programRequiresC11WebRuntime(prog) {
-		return nil, fmt.Errorf("%s\n\nEl emisor integrado no implementa el ABI web completo. Compila esta aplicación con --backend=llvm", analyzer.FormatCapabilityError("HTTP runtime C11"))
+		selectedBackend = BackendNative
 	}
 	res.BackendUsed = selectedBackend
-	if target.OS == "darwin" && (selectedBackend == BackendNative || selectedBackend == BackendStandalone) && NewNativeCompiler().HasNativeToolchain() {
-		if err := validateSharedBackendCapabilities(prog, target, false); err != nil {
-			return nil, err
-		}
-		if opts.Trace {
-			mcBuilder := SelectCodeEmitter(target, opts.GUI)
-			if len(opts.SeedTables) > 0 {
-				mcBuilder.SetSeedTables(opts.SeedTables)
-			}
-			if _, asmListing, err := mcBuilder.Compile(prog); err == nil {
-				asmFile := filepath.Join(traceDir, baseName+".asm")
-				_ = os.WriteFile(asmFile, []byte(asmListing), 0644)
-				res.ASMPath = asmFile
-				if selectedBackend == BackendStandalone {
-					res.BootstrapPath = asmFile
-				}
-			}
-		}
-		selectedBackend = BackendLLVM
-	}
 
 	// 5. Compilación según el backend seleccionado
 	switch selectedBackend {
@@ -285,46 +206,8 @@ func BuildProgram(prog *ir.Program, opts BuildOptions) (*BuildResult, error) {
 
 		res.NeedsHostBridge = mcBuilder.NeedsHostBridge()
 
-	case BackendLLVM:
-		compiler := NewNativeCompiler()
-		if !compiler.HasNativeToolchain() {
-			return nil, fmt.Errorf("el backend externo 'llvm' no está habilitado sin toolchain externo (clang/gcc); usa el compilador nativo integrado de 'joss build'")
-		}
-		llvmEmitter := NewLLVMEmitter()
-		llvmEmitter.TargetOS = opts.Target.OS
-		llvmEmitter.TargetArch = opts.Target.Arch
-		llvmIR, err := llvmEmitter.Emit(prog)
-		if err != nil {
-			return nil, fmt.Errorf("error generando LLVM IR: %w", err)
-		}
-		if len(prog.ExternLibraries) > 0 {
-			seen := make(map[string]bool, len(opts.StaticLibs))
-			for _, s := range opts.StaticLibs {
-				seen[s] = true
-			}
-			outDir := filepath.Dir(outExe)
-			for _, lib := range prog.ExternLibraries {
-				resolved := lib
-				if !filepath.IsAbs(lib) {
-					if _, err := os.Stat(lib); err != nil && outDir != "" {
-						cand := filepath.Join(outDir, lib)
-						if _, err := os.Stat(cand); err == nil {
-							resolved = cand
-						}
-					}
-				}
-				if !seen[resolved] {
-					seen[resolved] = true
-					opts.StaticLibs = append(opts.StaticLibs, resolved)
-				}
-			}
-		}
-		if err := compiler.CompileLLVMWithOptions(llvmIR, outExe, opts); err != nil {
-			return nil, err
-		}
-
 	default:
-		return nil, fmt.Errorf("backend desconocido: %s (opciones válidas: auto, native, standalone, llvm)", selectedBackend)
+		return nil, fmt.Errorf("backend desconocido: %s (opciones válidas: auto, native, standalone)", selectedBackend)
 	}
 
 	// 6. Obtener tamaño del ejecutable

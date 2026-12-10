@@ -20,6 +20,14 @@ import (
 // program strictly through the Joss Native pipeline (IR -> Tier-1/Tier-2 LLVM JIT),
 // without invoking the legacy Go AST interpreter.
 func executeInlineSourceNative(virtualName, source string, capture bool) (string, string, int, error) {
+	return executeInlineSourceNativeWithEnv(virtualName, source, capture, nil)
+}
+
+func executeInlineSourceNativeWithEnv(virtualName, source string, capture bool, envOverrides map[string]string) (string, string, int, error) {
+	return executeInlineSourceNativeAnalyzed(virtualName, source, capture, envOverrides, core.AnalyzeSourceUnits)
+}
+
+func executeInlineSourceNativeAnalyzed(virtualName, source string, capture bool, envOverrides map[string]string, analyze func([]semanticanalyzer.SourceUnit) *core.AnalysisReport) (string, string, int, error) {
 	l := parser.NewLexer(source)
 	p := parser.NewParser(l)
 	prog := p.ParseProgram()
@@ -42,7 +50,7 @@ func executeInlineSourceNative(virtualName, source string, capture bool) (string
 		}
 	}
 
-	report := core.AnalyzeSourceUnits(units)
+	report := analyze(units)
 	if report.HasErrors() {
 		var msgs []string
 		for _, d := range report.Diagnostics {
@@ -59,7 +67,7 @@ func executeInlineSourceNative(virtualName, source string, capture bool) (string
 	}
 
 	// Fast path: Tier-1 in-memory JIT when output streaming is requested.
-	if !capture {
+	if !capture && len(envOverrides) == 0 {
 		emitter := native.SelectCodeEmitter(native.HostTarget(), false)
 		if jitExe, jitErr := emitter.CompileInMemory(irProg); jitErr == nil {
 			defer jitExe.Free()
@@ -68,12 +76,9 @@ func executeInlineSourceNative(virtualName, source string, capture bool) (string
 		}
 	}
 
-	// Tier-2 Native LLVM JIT (full C11 runtime: GranDB, Schema, Redis, HTTP, Console, etc.)
+	// Tier-2 Joss Native AOT execution (no LLVM/C11)
 	target := native.HostTarget()
-	if !ensureNativeToolchainReady() {
-		return "", "", 1, fmt.Errorf("JOSS-NATIVE-001: toolchain nativo LLVM no disponible")
-	}
-	if err := native.ValidateAOTCapabilitiesForBackend(irProg, target, native.BackendLLVM); err != nil {
+	if err := native.ValidateAOTCapabilitiesForBackend(irProg, target, native.BackendNative); err != nil {
 		return "", "", 1, err
 	}
 
@@ -90,7 +95,7 @@ func executeInlineSourceNative(virtualName, source string, capture bool) (string
 
 	if _, buildErr := native.BuildProgram(irProg, native.BuildOptions{
 		Target:     target,
-		Backend:    native.BackendLLVM,
+		Backend:    native.BackendNative,
 		OutputPath: binPath,
 	}); buildErr != nil {
 		return "", "", 1, buildErr
@@ -98,6 +103,9 @@ func executeInlineSourceNative(virtualName, source string, capture bool) (string
 
 	cmd := exec.Command(binPath)
 	cmd.Env = os.Environ()
+	for key, value := range envOverrides {
+		cmd.Env = append(cmd.Env, key+"="+value)
+	}
 	var stdoutBuf, stderrBuf bytes.Buffer
 	if capture {
 		cmd.Stdout = &stdoutBuf
@@ -113,7 +121,9 @@ func executeInlineSourceNative(virtualName, source string, capture bool) (string
 	if runErr != nil {
 		if ee, ok := runErr.(*exec.ExitError); ok {
 			exitCode = ee.ExitCode()
-			runErr = nil
+			if exitCode >= 0 {
+				runErr = nil
+			}
 		}
 	}
 	return stdoutBuf.String(), stderrBuf.String(), exitCode, runErr

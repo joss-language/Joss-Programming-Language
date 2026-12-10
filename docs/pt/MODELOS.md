@@ -21,6 +21,13 @@ executar uma consulta sem filtro.
 
 ## Model ORM
 
+Com SQLite, o backend nativo recupera a chave primária na mesma instrução
+que insere o registro. Uma chamada posterior a `save()` pode atualizar essa
+instância e acompanha os campos alterados desde a última gravação.
+Ao hidratar um atributo com cast `bool`, o SQLite devolve um inteiro e o
+modelo converte zero em `false` e qualquer outro inteiro em `true`. Uma
+coluna SQL `NULL` mantém seu valor nulo.
+
 Um modelo declara sua configuração por meio de propriedades protegidas com
 valores literais. Os metadados são calculados uma vez por classe. A atribuição
 em massa fica bloqueada por padrão por segurança: declare `fillable` ou
@@ -268,6 +275,13 @@ conexión, placeholders y operaciones principales no significa equivalencia de
 cada función SQL, índice o migración. Prueba la consulta con el motor objetivo.
 `GranDB::connection(motor,opciones)`, `changeDB` y `use` seleccionan conexión
 según el handler; `System::change_db` **no está registrado**.
+
+O cliente nativo do MySQL serializa cada comando e sua resposta completa na
+conexão compartilhada quando requisições HTTP, callbacks WebSocket e tarefas
+assíncronas são executados em paralelo.
+
+No Linux, o runtime carrega `libsqlite3.so.0` na primeira chamada ao SQLite.
+Um servidor MySQL pode iniciar e atender consultas sem essa biblioteca.
 
 Fuentes: [builder](../../pkg/core/database.go),
 [lecturas](../../pkg/core/database_read.go), [inserts](../../pkg/core/database_insert.go),

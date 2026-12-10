@@ -332,10 +332,10 @@ type BoundMethod struct {
 
 // Future represents an asynchronous computation
 type Future struct {
-	done   chan bool
-	result interface{}
-	err    error
-	cancel context.CancelFunc
+	done    chan bool
+	result  interface{}
+	failure interface{}
+	cancel  context.CancelFunc
 }
 
 // EnumValue represents an individual case instance of an enum
@@ -390,8 +390,8 @@ type ContinuePanic struct{}
 // Wait blocks until the Future completes and returns the result
 func (f *Future) Wait() interface{} {
 	<-f.done
-	if f.err != nil {
-		panic(f.err)
+	if f.failure != nil {
+		panic(f.failure)
 	}
 	return f.result
 }

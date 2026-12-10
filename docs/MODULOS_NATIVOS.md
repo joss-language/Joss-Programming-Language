@@ -53,7 +53,7 @@ U+0000–U+001F sin escape dentro de strings JSON.
 | `new Mutex()`, `new RWMutex()`, `new WaitGroup()` | Primitivas de sincronización concurrente seguras (`lock`, `unlock`, `add`, `done`, `wait`). |
 
 
-<!-- joss-run: ["abc", "1", "dos", "dos"] -->
+<!-- joss-run: ["abc", "1", "dos", "uno"] -->
 ```joss
 print(trim(" abc "))
 print(strpos("casa", "a"))
@@ -142,6 +142,34 @@ en Cache puede seguir compartiendo su contenido: el contenedor concurrente no
 vuelve automáticamente seguros todos los valores almacenados.
 
 ## Sistema, plugins y tareas
+
+`Memory::gcStats()` separa el número de objetos recuperados (`objects_reclaimed`) de los bytes recuperados (`bytes_reclaimed`). En ejecución nativa, `bytes_reserved` mide los bloques que conserva el heap del GC, `bytes_reusable` mide la capacidad de los objetos libres y `bytes_released` acumula los bytes entregados al asignador de la plataforma. `Memory::rss()` mide el proceso y `Memory::arenaUsed()` informa del uso de la arena activa sin recorrer sus bloques.
+
+En ejecución nativa, `worker_capacity` indica cuántas CPU lógicas detectó el runtime en la primera consulta exitosa. En Linux se usa la afinidad del hilo principal. En Windows con varios grupos de procesadores, la máscara del proceso puede representar solo el grupo principal. El valor describe la capacidad detectada y es independiente de cuántas tareas o hilos están activos.
+
+Varias tareas pueden esperar el mismo `Future`. La tarea publica su resultado y avisa a quienes esperan, incluso en programas sin `cancel`. Si la tarea tiene un hilo dedicado, un solo hilo recoge y libera su recurso nativo.
+
+En Linux, `cancel` despierta una lectura TCP sin TLS que esté bloqueada dentro de una tarea `async`. Si la cancelación gana la espera, `await` propaga `ExecutionCancelled`. La conexión sigue abierta y se puede volver a leer desde otra tarea.
+
+`thread_handles` cuenta los recursos de hilos nativos que siguen asociados a un `Future`. El runtime los libera al completar `await` o al recolectar un `Future` inaccesible cuyo hilo ya terminó.
+
+Cada instancia de una clausura lleva su propio entorno de captura. La llamada nativa entrega ese entorno directamente a la función compilada.
+
+Cada hilo nativo tiene su propio estado de asignación. Una tarea usa el heap administrado hasta que abre un arena propia. Cuando una petición inicia una tarea `async`, el GC recibe los bloques de esa petición al cerrarla. Las capturas y los resultados pueden conservar referencias a esos bloques.
+
+`await` entrega el resultado de una tarea como `mixed` y conserva el tipo del valor. Por ejemplo, un resultado booleano conserva su identidad en las comparaciones estrictas.
+
+Una excepción sin capturar en el hilo principal termina la ejecución con código 1. En el JIT en memoria de Windows, una tarea que falla registra el error y `await` termina la ejecución con ese código después de esperar el hilo. En los destinos POSIX, `joss run` ejecuta los programas que usan `async` mediante un binario nativo enlazado para resolver las funciones de hilos de la plataforma.
+
+Los manejadores de `try/catch` pertenecen a la pila del hilo que los instaló. Al salir de un `try` por `return`, `break` o `continue`, el runtime retira los manejadores de los ámbitos que se abandonan.
+
+`JossArena` reserva el primer bloque al recibir una asignación. Al reutilizarlo limpia solo la memoria previamente usada que vuelve a entregar. `snapshot($handle)` devuelve una copia `JossBytes` independiente de la arena explícita o `null` si el handle ya caducó o pertenece a otra arena.
+
+Al cerrar una petición, el runtime comprueba el umbral del heap persistente. Al actualizar la conexión a WebSocket, conserva la ruta en el heap administrado y cierra el arena HTTP antes de invocar el callback y empezar a recibir tramas. El recolector valida los rangos de raíces antes de marcar y recorre el grafo con un índice de direcciones y una cola de objetos vivos. El hilo principal puede recolectar si cada tarea activa publicó su pila y sus raíces en una espera segura de `sleep`, `usleep`, `await` o `Socket::accept`. Las tareas también publican sus raíces durante lecturas TCP y TLS de texto y de bytes. El recolector conserva el búfer de recepción y lo trata como un bloque de bytes sin referencias. Las tareas retiran esas raíces al reanudarse. Si alguna tarea sigue ejecutándose o tiene una arena activa, la recolección se aplaza. `Memory::gcStats()` muestra el número de tareas en una espera segura en `parked_threads`.
+
+El driver de sesiones `memory` conserva una copia por sesión, libera la copia anterior al guardar y elimina las sesiones vencidas al leerlas. `SESSION_MAX_ENTRIES` limita la cantidad de sesiones almacenadas y favorece las de acceso más reciente.
+
+Con `MEMORY_WARN_MB`, el servidor emite una advertencia al alcanzar el límite de RSS en MiB. Vuelve a advertir después de observar una recuperación por debajo del límite y un nuevo cruce. El límite opcional `MEMORY_AUTO_TRIM_MB` solicita un recorte por cruce.
 
 | Firma | Contrato |
 |---|---|

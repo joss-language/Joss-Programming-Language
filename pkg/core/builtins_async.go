@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/jossecurity/joss/pkg/diagnostics"
 	"github.com/jossecurity/joss/pkg/parser"
@@ -30,11 +29,10 @@ func (r *Runtime) callBuiltinAsync(name string, args []interface{}) (interface{}
 					if p := recover(); p != nil {
 						if rp, ok := p.(*ReturnPanic); ok {
 							future.result = rp.Value
-						} else if runtimeError, ok := p.(*JossError); ok && runtimeError.Type == "ExecutionCancelled" {
-							future.err = runtimeError
+						} else if taskError, ok := p.(*JossError); ok && taskError.Type == "ExecutionCancelled" {
+							future.failure = "ExecutionCancelled: task cancelled"
 						} else {
-							fmt.Printf("[ASYNC PANIC] %v\n", p)
-							future.err = fmt.Errorf("%v", p)
+							future.failure = p
 						}
 					}
 					newR.Free()
@@ -68,6 +66,19 @@ func (r *Runtime) callBuiltinAsync(name string, args []interface{}) (interface{}
 				return future.Wait(), true
 			}
 		}
+		return nil, true
+
+	case "cancel":
+		if len(args) == 1 {
+			if future, ok := args[0].(*Future); ok && future != nil {
+				future.Cancel()
+				return nil, true
+			}
+		}
+		panic("JOSS-TYPE-002: cancel expects a Future")
+
+	case "check_cancellation":
+		r.checkExecutionCancelled()
 		return nil, true
 
 	case "make_chan":

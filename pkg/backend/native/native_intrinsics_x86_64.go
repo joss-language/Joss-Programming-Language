@@ -8,14 +8,18 @@ import (
 )
 
 const (
-	dataOffGranDBTables  uint32 = 0x0680
-	dataOffEnvMap        uint32 = 0x06A0
-	dataOffPort          uint32 = 0x06A8
-	dataOffLastFileSize  uint32 = 0x06B0
-	dataOffRequestParams uint32 = 0x06B8
+	dataOffGranDBTables uint32 = 0x0680
+	dataOffEnvMap       uint32 = 0x06A0
+	dataOffPort         uint32 = 0x06A8
+	dataOffLastFileSize uint32 = 0x06B0
 )
 
 func (b *MachineCodeBuilder) emitMovRDXData(dataOff uint32) {
+	if b.usesAsync && nativeThreadData(dataOff) {
+		b.emitThreadDataAddress(2, dataOff)
+		b.emitBytes(0x48, 0x8B, 0x12)
+		return
+	}
 	b.asmListing.WriteString(fmt.Sprintf("    mov rdx, [rip + data_%x]\n", dataOff))
 	b.emitBytes(0x48, 0x8B, 0x15)
 	patchOff := b.text.Len()
@@ -125,34 +129,51 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.emitNativeStringUpper()
 	b.emitNativeStringLower()
 
-	// Http client, System::Run, String, Crypto & Date host bridge intrinsics
-	for _, fnName := range []string{
-		"fn_Http_json", "fn_Http_request", "fn_Http_get", "fn_Http_post", "fn_System_Run", "fn_json_encode", "fn_json_decode",
-		"fn_rsa_sign_sha256", "fn_rawurlencode", "fn_rawurldecode",
-		"fn_gmdate", "fn_date", "fn_sha256_base64", "fn_sha1_base64",
-	} {
-		b.defineLabel(fnName)
-		if b.isJITMode {
-			b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
-			b.emitBytes(0x48, 0x83, 0xEC, 0x28) // sub rsp, 40
-			b.emitBytes(0x4D, 0x89, 0xC1)       // mov r9, r8
-			b.emitBytes(0x49, 0x89, 0xD0)       // mov r8, rdx
-			b.emitBytes(0x48, 0x89, 0xCA)       // mov rdx, rcx
-			targetBridge := strings.TrimPrefix(fnName, "fn_")
-			if strings.HasPrefix(fnName, "fn_Http_") || strings.HasPrefix(fnName, "fn_System_") {
-				targetBridge = strings.Replace(targetBridge, "_", "::", 1)
-			}
-			b.emitLeaRCXString(targetBridge)
-			b.emitCallIAT(IATGetProcAddress + 1)
-			b.emitBytes(0x48, 0x83, 0xC4, 0x28) // add rsp, 40
-			b.emitBytes(0x5D, 0xC3)             // pop rbp; ret
+	// Pure-Joss thunks for gmdate and rsa_sign_sha256
+	b.defineLabel("fn_gmdate")
+	if b.prog != nil && b.prog.Functions["__joss_gmdate"] != nil {
+		b.emitJmpLabel("fn___joss_gmdate")
+	} else {
+		b.emitBytes(0x48, 0x89, 0xC8, 0xC3) // mov rax, rcx; ret
+	}
+	b.defineLabel("fn_rsa_sign_sha256")
+	if b.prog != nil && b.prog.Functions["__joss_rsa_sign_sha256"] != nil {
+		b.emitJmpLabel("fn___joss_rsa_sign_sha256")
+	} else {
+		b.emitBytes(0x48, 0x89, 0xC8, 0xC3) // mov rax, rcx; ret
+	}
+
+	// Http client, System::Run, String, Crypto & Date pure-Joss stdlib intrinsics
+	stdBridges := []struct {
+		label   string
+		target  string
+		retZero bool
+		retMap  bool
+	}{
+		{"fn_Http_request", "__joss_host_Http_request", false, true},
+		{"fn_Http_get", "__joss_host_Http_get", false, false},
+		{"fn_Http_post", "__joss_host_Http_post", false, true},
+		{"fn_Http_json", "__joss_host_Http_json", false, true},
+		{"fn_System_Run", "__joss_host_System_Run", true, false},
+		{"fn_json_encode", "__joss_builtin_json_encode", false, false},
+		{"fn_json_decode", "__joss_host_JSON_decode", false, true},
+		{"fn_rawurlencode", "__joss_builtin_rawurlencode", false, false},
+		{"fn_rawurldecode", "__joss_builtin_rawurldecode", false, false},
+		{"fn_date", "__joss_date", false, false},
+		{"fn_sha1_base64", "__joss_builtin_sha1_base64", false, false},
+		{"fn_sha256_base64", "__joss_builtin_sha256_base64", false, false},
+	}
+	for _, entry := range stdBridges {
+		b.defineLabel(entry.label)
+		if hasProgramFunction(b.prog, entry.target) {
+			b.emitJmpLabel("fn_" + entry.target)
+		} else if entry.retMap {
+			b.emitCallLabel("joss_map_new")
+			b.emitBytes(0xC3)
+		} else if entry.retZero {
+			b.emitBytes(0x31, 0xC0, 0xC3) // xor eax, eax; ret
 		} else {
-			if strings.Contains(fnName, "json") || strings.Contains(fnName, "request") {
-				b.emitCallLabel("joss_map_new")
-				b.emitBytes(0xC3)
-			} else {
-				b.emitBytes(0x48, 0x89, 0xC8, 0xC3) // mov rax, rcx; ret
-			}
+			b.emitBytes(0x48, 0x89, 0xC8, 0xC3) // mov rax, rcx; ret
 		}
 	}
 
@@ -218,10 +239,9 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 		b.emitBytes(0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C)
 		b.emitBytes(0x5D, 0xC3)
 
-		// Database callbacks are a JIT-only host boundary. Standalone AOT has no
-		// Go SQL runtime, so capability validation rejects these calls before
-		// emission instead of leaving unresolved host-bridge relocations behind.
-		if b.isJITMode {
+		// Keep each JIT fallback separate. A program opening SQLite explicitly
+		// may retain the query/execute functions while pruning is_connected.
+		if b.isJITMode && !hasProgramFunction(b.prog, "__joss_db_is_connected") {
 			// __joss_db_is_connected() -> rax = 1 if connected, 0 if not
 			b.defineLabel("fn___joss_db_is_connected")
 			b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
@@ -230,7 +250,9 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 			b.emitCallIAT(IATGetProcAddress + 1)
 			b.emitBytes(0x48, 0x83, 0xC4, 0x28) // add rsp, 40
 			b.emitBytes(0x5D, 0xC3)             // pop rbp; ret
+		}
 
+		if b.isJITMode && !hasProgramFunction(b.prog, "__joss_db_query") && b.hasRelocTarget("fn___joss_db_query") {
 			// __joss_db_query(rcx = sql, rdx = bindings) -> rax = arrPtr
 			b.defineLabel("fn___joss_db_query")
 			b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
@@ -241,7 +263,9 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 			b.emitCallIAT(IATGetProcAddress + 1)
 			b.emitBytes(0x48, 0x83, 0xC4, 0x28) // add rsp, 40
 			b.emitBytes(0x5D, 0xC3)             // pop rbp; ret
+		}
 
+		if b.isJITMode && !hasProgramFunction(b.prog, "__joss_db_execute") && b.hasRelocTarget("fn___joss_db_execute") {
 			// __joss_db_execute(rcx = sql, rdx = bindings) -> rax = count
 			b.defineLabel("fn___joss_db_execute")
 			b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
@@ -331,8 +355,6 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.emitBytes(0x80, 0x38, 0x00) // cmp byte ptr [rax], 0
 	b.emitJeLabel(".env_try_dotenv")
 	b.emitBytes(0x48, 0x89, 0xC3) // mov rbx, rax
-	b.emitLeaRCXString("[Security] Cargando entorno...\n[Security] Entorno cargado desde 'env.joss'")
-	b.emitCallLabel("joss_print_string")
 	b.emitBytes(0x48, 0x89, 0xD8) // mov rax, rbx
 	b.emitJmpLabel(".env_parse_buf")
 
@@ -345,8 +367,6 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.emitBytes(0x80, 0x38, 0x00)
 	b.emitJeLabel(".env_try_parent_joss")
 	b.emitBytes(0x48, 0x89, 0xC3) // mov rbx, rax
-	b.emitLeaRCXString("[Security] Cargando entorno...\n[Security] Entorno cargado desde '.env'")
-	b.emitCallLabel("joss_print_string")
 	b.emitBytes(0x48, 0x89, 0xD8) // mov rax, rbx
 	b.emitJmpLabel(".env_parse_buf")
 
@@ -359,8 +379,6 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.emitBytes(0x80, 0x38, 0x00)
 	b.emitJeLabel(".env_try_parent_dotenv")
 	b.emitBytes(0x48, 0x89, 0xC3) // mov rbx, rax
-	b.emitLeaRCXString("[Security] Cargando entorno...\n[Security] Entorno cargado desde 'env.joss'")
-	b.emitCallLabel("joss_print_string")
 	b.emitBytes(0x48, 0x89, 0xD8) // mov rax, rbx
 	b.emitJmpLabel(".env_parse_buf")
 
@@ -369,34 +387,9 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.emitLeaRCXString("../.env")
 	b.emitCallLabel("fn_file_get_contents")
 	b.emitBytes(0x48, 0x85, 0xC0)
-	b.emitJeLabel(".env_try_embedded")
+	b.emitJeLabel(".env_load_done")
 	b.emitBytes(0x80, 0x38, 0x00)
-	b.emitJeLabel(".env_try_embedded")
-	b.emitBytes(0x48, 0x89, 0xC3) // mov rbx, rax
-	b.emitLeaRCXString("[Security] Cargando entorno...\n[Security] Entorno cargado desde '.env'")
-	b.emitCallLabel("joss_print_string")
-	b.emitBytes(0x48, 0x89, 0xD8) // mov rax, rbx
-	b.emitJmpLabel(".env_parse_buf")
-
-	// 5. Try embedded build-time environment
-	b.defineLabel(".env_try_embedded")
-	if b.embeddedEnv != "" {
-		b.emitBytes(0x48, 0xC7, 0xC1) // mov rcx, len+1
-		b.emitU32(uint32(len(b.embeddedEnv) + 1))
-		b.emitCallLabel("__joss_os_alloc")
-		b.emitBytes(0x48, 0x89, 0xC3) // mov rbx, rax (dest in rbx)
-		b.emitBytes(0x48, 0x89, 0xC7) // mov rdi, rax (dest in rdi)
-		b.emitLeaRSIString(b.embeddedEnv)
-		b.emitBytes(0xB9) // mov ecx, len+1
-		b.emitU32(uint32(len(b.embeddedEnv) + 1))
-		b.emitBytes(0xF3, 0xA4) // rep movsb
-		b.emitLeaRCXString("[Security] Cargando entorno...\n[Security] Entorno cargado desde configuración embebida")
-		b.emitCallLabel("joss_print_string")
-		b.emitBytes(0x48, 0x89, 0xD8) // mov rax, rbx
-		b.emitJmpLabel(".env_parse_buf")
-	} else {
-		b.emitJmpLabel(".env_load_done")
-	}
+	b.emitJeLabel(".env_load_done")
 
 	b.defineLabel(".env_parse_buf")
 	b.emitBytes(0x48, 0x89, 0xC3) // mov rbx, rax (cursor)
@@ -481,7 +474,7 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.defineLabel(".env_find_unquoted_end")
 	b.emitBytes(0x0F, 0xB6, 0x03)
 	b.emitBytes(0x85, 0xC0)
-	b.emitJeLabel(".env_found_unquoted_end")
+	b.emitJeLabel(".env_store_pair")
 	b.emitBytes(0x83, 0xF8, 0x0D)
 	b.emitJeLabel(".env_found_unquoted_end")
 	b.emitBytes(0x83, 0xF8, 0x0A)
@@ -512,7 +505,7 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	// fn_env(rcx = key, rdx = defaultVal) -> rax = val from OS env, loaded environment map, or defaultVal
 	b.defineLabel("fn_env")
 	b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
-	b.emitBytes(0x48, 0x83, 0xEC, 0x30) // sub rsp, 48 (16-byte aligned before call)
+	b.emitBytes(0x48, 0x83, 0xEC, 0x40) // sub rsp, 64 (16-byte aligned + 32-byte Win64 shadow space below [rbp-24])
 	b.emitBytes(0x48, 0x89, 0x55, 0xF8) // mov [rbp - 8], rdx (save defaultVal)
 	b.emitBytes(0x48, 0x89, 0x4D, 0xF0) // mov [rbp - 16], rcx (save key)
 
@@ -623,6 +616,12 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.defineLabel(".env_have_val")
 	b.emitBytes(0x48, 0x89, 0xEC, 0x5D, 0xC3) // ret
 
+	// fn_session(rcx = key, rdx = defaultVal) -> rax = null (0) or defaultVal
+	if b.hasRelocTarget("fn_session") {
+		b.defineLabel("fn_session")
+		b.emitBytes(0x48, 0x89, 0xD0, 0xC3) // mov rax, rdx; ret
+	}
+
 	// fn_request / fn_Request_input(rcx = key, rdx = defaultVal) -> rax = val or defaultVal
 	b.defineLabel("fn_request")
 	b.defineLabel("fn_Request_input")
@@ -722,7 +721,11 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 
 	// fn_csrf_field() -> HTML hidden input
 	b.defineLabel("fn_csrf_field")
-	b.emitLeaRAXString(`<input type="hidden" name="_token" value="joss_csrf_token">`)
+	if b.prog != nil && b.prog.Functions["__joss_csrf_field"] != nil {
+		b.emitJmpLabel("fn___joss_csrf_field")
+	} else {
+		b.emitLeaRAXString(`<input type="hidden" name="_token" value="">`)
+	}
 	b.emitBytes(0xC3)
 
 	// isset(rcx = val) -> rax = 1 if val != 0, 0 if val == 0 (null)
@@ -752,7 +755,7 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	}
 
 	// Map iteration helpers for foreach ($map as $k => $v) on 32768-bucket FNV-1a hash table
-	// Map layout: [0]=className, [8]=count, [16 + bucketIdx*8]=headNode (bucketIdx 0..32767)
+	// Sparse leaves preserve increasing bucket order.
 	// Node layout (32 bytes): [0]=keyPtr, [8]=val, [16]=nextNode, [24]=hash
 	b.defineLabel("fn_joss_map_key_at")
 	b.defineLabel("joss_map_key_at")
@@ -763,7 +766,10 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.defineLabel(".map_key_bucket_loop")
 	b.emitBytes(0x41, 0x81, 0xF8, 0x00, 0x80, 0x00, 0x00) // cmp r8d, 32768
 	b.emitJgeLabel(".map_key_done")
-	b.emitBytes(0x4E, 0x8B, 0x4C, 0xC1, 0x10) // mov r9, [rcx + r8*8 + 16] (headNode)
+	b.emitMapLeaf(1, 0, ".map_key_done")
+	b.emitBytes(0x4D, 0x85, 0xD2)
+	b.emitJeLabel(".map_key_skip_leaf")
+	b.emitBytes(0x4F, 0x8B, 0x0C, 0xDA) // r9 = headNode
 	b.defineLabel(".map_key_node_loop")
 	b.emitBytes(0x4D, 0x85, 0xC9) // test r9, r9
 	b.emitJeLabel(".map_key_next_bucket")
@@ -774,6 +780,9 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.emitJmpLabel(".map_key_node_loop")
 	b.defineLabel(".map_key_next_bucket")
 	b.emitBytes(0x49, 0xFF, 0xC0) // inc r8
+	b.emitJmpLabel(".map_key_bucket_loop")
+	b.defineLabel(".map_key_skip_leaf")
+	b.emitBytes(0x49, 0x81, 0xC0, 128, 0, 0, 0)
 	b.emitJmpLabel(".map_key_bucket_loop")
 	b.defineLabel(".map_key_found")
 	b.emitBytes(0x49, 0x8B, 0x01) // mov rax, [r9 + 0] (node.key)
@@ -789,7 +798,10 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.defineLabel(".map_val_bucket_loop")
 	b.emitBytes(0x41, 0x81, 0xF8, 0x00, 0x80, 0x00, 0x00) // cmp r8d, 32768
 	b.emitJgeLabel(".map_val_done")
-	b.emitBytes(0x4E, 0x8B, 0x4C, 0xC1, 0x10) // mov r9, [rcx + r8*8 + 16] (headNode)
+	b.emitMapLeaf(1, 0, ".map_val_done")
+	b.emitBytes(0x4D, 0x85, 0xD2)
+	b.emitJeLabel(".map_val_skip_leaf")
+	b.emitBytes(0x4F, 0x8B, 0x0C, 0xDA) // r9 = headNode
 	b.defineLabel(".map_val_node_loop")
 	b.emitBytes(0x4D, 0x85, 0xC9) // test r9, r9
 	b.emitJeLabel(".map_val_next_bucket")
@@ -801,6 +813,9 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 	b.defineLabel(".map_val_next_bucket")
 	b.emitBytes(0x49, 0xFF, 0xC0) // inc r8
 	b.emitJmpLabel(".map_val_bucket_loop")
+	b.defineLabel(".map_val_skip_leaf")
+	b.emitBytes(0x49, 0x81, 0xC0, 128, 0, 0, 0)
+	b.emitJmpLabel(".map_val_bucket_loop")
 	b.defineLabel(".map_val_found")
 	b.emitBytes(0x49, 0x8B, 0x41, 0x08) // mov rax, [r9 + 8] (node.val)
 	b.defineLabel(".map_val_done")
@@ -808,7 +823,7 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 
 	// Markdown::readFile(rcx = pathPtr) -> dynamically reads file from disk via OS API
 	// with automatic fallback from "assets/docs/es/<file>" to "assets/docs/<file>".
-	if b.hasRelocTarget("fn_Markdown_readFile", "fn_Markdown_toHtml", "Markdown_toHtml") {
+	if b.hasRelocTarget("fn_Markdown_readFile", "fn_Markdown_toHtml", "Markdown_toHtml") && !hasProgramFunction(b.prog, "Markdown_toHtml") && !hasProgramFunction(b.prog, "fn_Markdown_toHtml") {
 		b.defineLabel("fn_Markdown_readFile")
 		b.emitBytes(0x55, 0x48, 0x89, 0xE5) // push rbp; mov rbp, rsp
 		b.emitBytes(0x41, 0x54, 0x41, 0x55) // push r12; push r13
@@ -1227,66 +1242,78 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 
 	// fn_file_exists(rcx = pathPtr) -> rax = 1 (exists) or 0
 	b.defineLabel("fn_file_exists")
-	b.emitBytes(0x55, 0x48, 0x89, 0xE5)                   // push rbp; mov rbp, rsp
-	b.emitBytes(0x53)                                     // push rbx
-	b.emitBytes(0x48, 0x83, 0xEC, 0x48)                   // sub rsp, 72 (16-byte aligned before call)
-	b.emitBytes(0x48, 0x89, 0xCB)                         // mov rbx, rcx (save pathPtr)
-	b.emitBytes(0x48, 0x81, 0xFB, 0x00, 0x00, 0x01, 0x00) // cmp rbx, 0x10000
-	b.emitJlLabel(".fe_no")
+	if b.target.OS != "windows" {
+		b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
+		b.emitJeLabel(".fe_posix_no")
+		b.emitBytes(0x48, 0x89, 0xCF) // mov rdi, rcx (path)
+		b.emitBytes(0x31, 0xF6)       // xor esi, esi (F_OK)
+		b.emitSocketSyscall(21, 33)   // access(path, F_OK)
+		b.emitBytes(0x0F, 0x05)
+		b.emitBytes(0x48, 0x85, 0xC0, 0x0F, 0x94, 0xC0, 0x0F, 0xB6, 0xC0, 0xC3) // return rax == 0
+		b.defineLabel(".fe_posix_no")
+		b.emitBytes(0x31, 0xC0, 0xC3)
+	} else {
+		b.emitBytes(0x55, 0x48, 0x89, 0xE5)                   // push rbp; mov rbp, rsp
+		b.emitBytes(0x53)                                     // push rbx
+		b.emitBytes(0x48, 0x83, 0xEC, 0x48)                   // sub rsp, 72 (16-byte aligned before call)
+		b.emitBytes(0x48, 0x89, 0xCB)                         // mov rbx, rcx (save pathPtr)
+		b.emitBytes(0x48, 0x81, 0xFB, 0x00, 0x00, 0x01, 0x00) // cmp rbx, 0x10000
+		b.emitJlLabel(".fe_no")
 
-	// Strip leading '/' or '\\' if present
-	b.emitBytes(0x80, 0x3B, 0x2F) // cmp byte ptr [rbx], '/'
-	b.emitBytes(0x75, 0x03)       // jne +3
-	b.emitBytes(0x48, 0xFF, 0xC3) // inc rbx
-	b.emitBytes(0x80, 0x3B, 0x5C) // cmp byte ptr [rbx], '\\'
-	b.emitBytes(0x75, 0x03)       // jne +3
-	b.emitBytes(0x48, 0xFF, 0xC3) // inc rbx
+		// Strip leading '/' or '\\' if present
+		b.emitBytes(0x80, 0x3B, 0x2F) // cmp byte ptr [rbx], '/'
+		b.emitBytes(0x75, 0x03)       // jne +3
+		b.emitBytes(0x48, 0xFF, 0xC3) // inc rbx
+		b.emitBytes(0x80, 0x3B, 0x5C) // cmp byte ptr [rbx], '\\'
+		b.emitBytes(0x75, 0x03)       // jne +3
+		b.emitBytes(0x48, 0xFF, 0xC3) // inc rbx
 
-	// Try 1: Open relative to working directory
-	b.emitBytes(0x48, 0x89, 0xD9)                                     // mov rcx, rbx
-	b.emitBytes(0xBA, 0x00, 0x00, 0x00, 0x80)                         // mov edx, 0x80000000 (GENERIC_READ)
-	b.emitBytes(0x41, 0xB8, 0x01, 0x00, 0x00, 0x00)                   // mov r8d, 1 (FILE_SHARE_READ)
-	b.emitBytes(0x45, 0x31, 0xC9)                                     // xor r9d, r9d
-	b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x20, 0x03, 0x00, 0x00, 0x00) // [rsp+32] = 3 (OPEN_EXISTING)
-	b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x28, 0x80, 0x00, 0x00, 0x00) // [rsp+40] = 0x80 (FILE_ATTRIBUTE_NORMAL)
-	b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x30, 0x00, 0x00, 0x00, 0x00) // [rsp+48] = 0
-	b.emitMovRAXData(dataOffCreateFileA)
-	b.emitBytes(0xFF, 0xD0)
-	b.emitBytes(0x48, 0x83, 0xF8, 0xFF)
-	b.emitJneLabel(".fe_yes")
+		// Try 1: Open relative to working directory
+		b.emitBytes(0x48, 0x89, 0xD9)                                     // mov rcx, rbx
+		b.emitBytes(0xBA, 0x00, 0x00, 0x00, 0x80)                         // mov edx, 0x80000000 (GENERIC_READ)
+		b.emitBytes(0x41, 0xB8, 0x07, 0x00, 0x00, 0x00)                   // mov r8d, 7 (FILE_SHARE_READ|WRITE|DELETE)
+		b.emitBytes(0x45, 0x31, 0xC9)                                     // xor r9d, r9d
+		b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x20, 0x03, 0x00, 0x00, 0x00) // [rsp+32] = 3 (OPEN_EXISTING)
+		b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x28, 0x80, 0x00, 0x00, 0x00) // [rsp+40] = 0x80 (FILE_ATTRIBUTE_NORMAL)
+		b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x30, 0x00, 0x00, 0x00, 0x00) // [rsp+48] = 0
+		b.emitMovRAXData(dataOffCreateFileA)
+		b.emitBytes(0xFF, 0xD0)
+		b.emitBytes(0x48, 0x83, 0xF8, 0xFF)
+		b.emitJneLabel(".fe_yes")
 
-	// Try 2: Fallback with "../" prefix (in case running inside build/)
-	b.emitBytes(0x66, 0x81, 0x3B, 0x2E, 0x2E) // cmp word ptr [rbx], 0x2E2E ("..")
-	b.emitJeLabel(".fe_no")
-	b.emitBytes(0x80, 0x7B, 0x01, 0x3A) // cmp byte ptr [rbx + 1], 0x3A (':')
-	b.emitJeLabel(".fe_no")
+		// Try 2: Fallback with "../" prefix (in case running inside build/)
+		b.emitBytes(0x66, 0x81, 0x3B, 0x2E, 0x2E) // cmp word ptr [rbx], 0x2E2E ("..")
+		b.emitJeLabel(".fe_no")
+		b.emitBytes(0x80, 0x7B, 0x01, 0x3A) // cmp byte ptr [rbx + 1], 0x3A (':')
+		b.emitJeLabel(".fe_no")
 
-	b.emitLeaRCXString("../")
-	b.emitBytes(0x48, 0x89, 0xDA) // mov rdx, rbx
-	b.emitCallLabel("joss_str_concat")
-	b.emitBytes(0x48, 0x89, 0xC1) // mov rcx, rax
+		b.emitLeaRCXString("../")
+		b.emitBytes(0x48, 0x89, 0xDA) // mov rdx, rbx
+		b.emitCallLabel("joss_str_concat")
+		b.emitBytes(0x48, 0x89, 0xC1) // mov rcx, rax
 
-	b.emitBytes(0xBA, 0x00, 0x00, 0x00, 0x80)
-	b.emitBytes(0x41, 0xB8, 0x01, 0x00, 0x00, 0x00)
-	b.emitBytes(0x45, 0x31, 0xC9)
-	b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x20, 0x03, 0x00, 0x00, 0x00)
-	b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x28, 0x80, 0x00, 0x00, 0x00)
-	b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x30, 0x00, 0x00, 0x00, 0x00)
-	b.emitMovRAXData(dataOffCreateFileA)
-	b.emitBytes(0xFF, 0xD0)
-	b.emitBytes(0x48, 0x83, 0xF8, 0xFF)
-	b.emitJeLabel(".fe_no")
+		b.emitBytes(0xBA, 0x00, 0x00, 0x00, 0x80)
+		b.emitBytes(0x41, 0xB8, 0x07, 0x00, 0x00, 0x00)
+		b.emitBytes(0x45, 0x31, 0xC9)
+		b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x20, 0x03, 0x00, 0x00, 0x00)
+		b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x28, 0x80, 0x00, 0x00, 0x00)
+		b.emitBytes(0x48, 0xC7, 0x44, 0x24, 0x30, 0x00, 0x00, 0x00, 0x00)
+		b.emitMovRAXData(dataOffCreateFileA)
+		b.emitBytes(0xFF, 0xD0)
+		b.emitBytes(0x48, 0x83, 0xF8, 0xFF)
+		b.emitJeLabel(".fe_no")
 
-	b.defineLabel(".fe_yes")
-	b.emitBytes(0x48, 0x89, 0xC1) // mov rcx, rax
-	b.emitMovRAXData(dataOffCloseHandle)
-	b.emitBytes(0xFF, 0xD0)
-	b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x00) // mov eax, 1
-	b.emitBytes(0x48, 0x83, 0xC4, 0x48, 0x5B, 0x5D, 0xC3)
+		b.defineLabel(".fe_yes")
+		b.emitBytes(0x48, 0x89, 0xC1) // mov rcx, rax
+		b.emitMovRAXData(dataOffCloseHandle)
+		b.emitBytes(0xFF, 0xD0)
+		b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x00) // mov eax, 1
+		b.emitBytes(0x48, 0x83, 0xC4, 0x48, 0x5B, 0x5D, 0xC3)
 
-	b.defineLabel(".fe_no")
-	b.emitBytes(0x31, 0xC0) // xor eax, eax
-	b.emitBytes(0x48, 0x83, 0xC4, 0x48, 0x5B, 0x5D, 0xC3)
+		b.defineLabel(".fe_no")
+		b.emitBytes(0x31, 0xC0) // xor eax, eax
+		b.emitBytes(0x48, 0x83, 0xC4, 0x48, 0x5B, 0x5D, 0xC3)
+	}
 
 	// fn_response(rcx = content, rdx = statusCode, r8 = contentType) -> rax = content
 	b.defineLabel("fn_response")
@@ -1366,8 +1393,10 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 			b.emitBytes(0x41, 0x81, 0xFE, 0x00, 0x80, 0x00, 0x00) // cmp r14d, 32768
 			b.emitJgeLabel(".js_done")
 
-			// node = [r12 + r14*8 + 16] (REX.W=1, REX.R=1, REX.X=1, REX.B=1 -> 0x4F)
-			b.emitBytes(0x4F, 0x8B, 0x6C, 0xF4, 0x10) // mov r13, [r12 + r14*8 + 16]
+			b.emitMapLeaf(4, 6, ".js_done")
+			b.emitBytes(0x4D, 0x85, 0xD2)
+			b.emitJeLabel(".js_skip_leaf")
+			b.emitBytes(0x4F, 0x8B, 0x2C, 0xDA) // r13 = headNode
 
 			b.defineLabel(".js_node_loop")
 			b.emitBytes(0x4D, 0x85, 0xED) // test r13, r13
@@ -1513,6 +1542,9 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 			b.emitBytes(0x41, 0xFF, 0xC6) // inc r14d (bucketIdx++)
 			b.emitJmpLabel(".js_bucket_loop")
 
+			b.defineLabel(".js_skip_leaf")
+			b.emitBytes(0x49, 0x81, 0xC6, 128, 0, 0, 0)
+			b.emitJmpLabel(".js_bucket_loop")
 			b.defineLabel(".js_done")
 			// Write '}' and null terminator
 			b.emitBytes(0xC6, 0x07, 0x7D)       // '}'
@@ -1534,21 +1566,44 @@ func (b *MachineCodeBuilder) emitNativeStrpos() {
 	b.defineLabel("fn_strpos")
 	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57) // save rbx, r12-r15
 	b.emitBytes(0x48, 0x83, 0xEC, 0x20)                               // shadow space (keeps 16-byte stack alignment)
+	b.emitBytes(0x48, 0xC7, 0x04, 0x24, 0, 0, 0, 0)                   // [rsp]=0 (text haystack)
 	b.emitBytes(0x49, 0x89, 0xCC, 0x49, 0x89, 0xD5)                   // r12=haystack, r13=needle
-	b.emitBytes(0x45, 0x31, 0xF6)                                     // r14d=byte offset
-	b.emitBytes(0x4D, 0x85, 0xE4)                                     // test r12,r12
+	b.emitBytes(0x49, 0x8B, 0x04, 0x24)                               // mov rax, [r12]
+	b.emitBytes(0x48, 0xBB)
+	b.emitU64(0x8192A3B400000008)
+	b.emitBytes(0x48, 0x39, 0xD8)
+	b.emitJneLabel(".strpos_haystack_ready")
+	b.emitBytes(0x49, 0x8B, 0x44, 0x24, 0x10, 0x48, 0x89, 0x44, 0x24, 0x08) // [rsp+8]=binary length
+	b.emitBytes(0x48, 0xC7, 0x04, 0x24, 1, 0, 0, 0)                         // [rsp]=1 (binary haystack)
+	b.emitBytes(0x4D, 0x8B, 0x64, 0x24, 0x08)                               // r12 = binary payload
+	b.defineLabel(".strpos_haystack_ready")
+	b.emitBytes(0x45, 0x31, 0xF6) // r14d=byte offset
+	b.emitBytes(0x4D, 0x85, 0xE4) // test r12,r12
 	b.emitJeLabel(".strpos_missing")
 	b.emitBytes(0x4D, 0x85, 0xED) // test r13,r13
 	b.emitJeLabel(".strpos_found")
 	b.emitBytes(0x41, 0x80, 0x7D, 0x00, 0x00) // empty needle => 0
 	b.emitJeLabel(".strpos_found")
 	b.defineLabel(".strpos_outer")
+	b.emitBytes(0x48, 0x83, 0x3C, 0x24, 0x00) // binary haystack?
+	b.emitJeLabel(".strpos_outer_text")
+	b.emitBytes(0x4C, 0x3B, 0x74, 0x24, 0x08) // cmp r14,[rsp+8]
+	b.emitJaeLabel(".strpos_missing")
+	b.emitJmpLabel(".strpos_candidate")
+	b.defineLabel(".strpos_outer_text")
 	b.emitBytes(0x43, 0x8A, 0x04, 0x34, 0x84, 0xC0) // al=[r12+r14]; test al,al
 	b.emitJeLabel(".strpos_missing")
+	b.defineLabel(".strpos_candidate")
 	b.emitBytes(0x4B, 0x8D, 0x1C, 0x34, 0x4D, 0x89, 0xEF) // rbx=candidate, r15=needle
 	b.defineLabel(".strpos_inner")
 	b.emitBytes(0x41, 0x8A, 0x07, 0x84, 0xC0) // al=[r15]; test al,al
 	b.emitJeLabel(".strpos_found")
+	b.emitBytes(0x48, 0x83, 0x3C, 0x24, 0x00)
+	b.emitJeLabel(".strpos_compare")
+	b.emitBytes(0x49, 0x89, 0xDA, 0x4D, 0x29, 0xE2) // r10=rbx-r12
+	b.emitBytes(0x4C, 0x3B, 0x54, 0x24, 0x08)       // cmp r10,[rsp+8]
+	b.emitJaeLabel(".strpos_missing")
+	b.defineLabel(".strpos_compare")
 	b.emitBytes(0x3A, 0x03) // cmp al,[rbx]
 	b.emitJneLabel(".strpos_next")
 	b.emitBytes(0x48, 0xFF, 0xC3, 0x49, 0xFF, 0xC7) // inc rbx; inc r15
@@ -1589,7 +1644,78 @@ func (b *MachineCodeBuilder) emitNativeSubstr() {
 	b.emitBytes(0x48, 0x83, 0xEC, 0x20)                               // shadow space
 	b.emitBytes(0x49, 0x89, 0xCC, 0x49, 0x89, 0xD5, 0x4D, 0x89, 0xC6) // r12=source,r13=start,r14=len
 	b.emitBytes(0x4D, 0x89, 0xD7)                                     // r15=argument count
-	b.emitBytes(0x4C, 0x89, 0xE1)                                     // rcx=source
+	b.emitBytes(0x49, 0x8B, 0x04, 0x24)                               // mov rax, [r12]
+	b.emitBytes(0x48, 0xBB)
+	b.emitU64(0x8192A3B400000008)
+	b.emitBytes(0x48, 0x39, 0xD8)
+	b.emitJneLabel(".substr_text")
+	// Binary values slice by bytes and keep an explicit length-bearing wrapper.
+	b.emitBytes(0x49, 0x8B, 0x5C, 0x24, 0x10) // rbx = total byte length
+	b.emitBytes(0x4D, 0x8B, 0x64, 0x24, 0x08) // r12 = payload
+	b.emitBytes(0x4D, 0x85, 0xED)
+	b.emitJnsLabel(".substr_binary_start_nonnegative")
+	b.emitBytes(0x49, 0x01, 0xDD) // start += total
+	b.emitBytes(0x4D, 0x85, 0xED)
+	b.emitJnsLabel(".substr_binary_start_nonnegative")
+	b.emitBytes(0x4D, 0x31, 0xED)
+	b.defineLabel(".substr_binary_start_nonnegative")
+	b.emitBytes(0x49, 0x39, 0xDD)
+	b.emitJleLabel(".substr_binary_start_ready")
+	b.emitBytes(0x49, 0x89, 0xDD)
+	b.defineLabel(".substr_binary_start_ready")
+	b.emitBytes(0x49, 0x83, 0xFF, 0x03)
+	b.emitJgeLabel(".substr_binary_have_length")
+	b.emitBytes(0x49, 0x89, 0xDE, 0x4D, 0x29, 0xEE) // len=total-start
+	b.emitJmpLabel(".substr_binary_length_ready")
+	b.defineLabel(".substr_binary_have_length")
+	b.emitBytes(0x4D, 0x85, 0xF6)
+	b.emitJnsLabel(".substr_binary_nonnegative_length")
+	b.emitBytes(0x49, 0x01, 0xDE, 0x4D, 0x29, 0xEE) // len=total+len-start
+	b.emitJnsLabel(".substr_binary_length_ready")
+	b.emitBytes(0x4D, 0x31, 0xF6)
+	b.emitJmpLabel(".substr_binary_length_ready")
+	b.defineLabel(".substr_binary_nonnegative_length")
+	b.emitBytes(0x48, 0x89, 0xD8, 0x4C, 0x29, 0xE8) // remaining=total-start
+	b.emitBytes(0x49, 0x39, 0xC6)
+	b.emitJleLabel(".substr_binary_length_ready")
+	b.emitBytes(0x49, 0x89, 0xC6)
+	b.defineLabel(".substr_binary_length_ready")
+	b.emitBytes(0x4C, 0x89, 0xF1, 0x48, 0x83, 0xC1, 0x19) // alloc len+25
+	b.emitCallLabel("__joss_os_alloc")
+	b.emitBytes(0x49, 0x89, 0xC7) // r15=header
+	b.emitBytes(0x48, 0xBA)
+	b.emitU64(0x8192A3B400000008)
+	b.emitBytes(0x48, 0x89, 0x10)
+	b.emitBytes(0x48, 0x8D, 0x70, 0x18) // rsi=payload out
+	b.emitBytes(0x48, 0x89, 0x70, 0x08)
+	b.emitBytes(0x4C, 0x89, 0x70, 0x10)
+	b.emitBytes(0x4B, 0x8D, 0x14, 0x2C) // rdx=source+start
+	b.emitBytes(0x48, 0x31, 0xDB)
+	b.emitBytes(0x48, 0xC7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00) // slice has NUL = false
+	b.defineLabel(".substr_binary_copy")
+	b.emitBytes(0x4C, 0x39, 0xF3)
+	b.emitJgeLabel(".substr_binary_done")
+	b.emitBytes(0x8A, 0x0C, 0x1A) // mov cl,[rdx+rbx]
+	b.emitBytes(0x84, 0xC9)       // test cl,cl
+	b.emitJneLabel(".substr_binary_copy_store")
+	b.emitBytes(0x48, 0xC7, 0x04, 0x24, 0x01, 0x00, 0x00, 0x00)
+	b.defineLabel(".substr_binary_copy_store")
+	b.emitBytes(0x88, 0x0C, 0x1E) // mov [rsi+rbx],cl
+	b.emitBytes(0x48, 0xFF, 0xC3)
+	b.emitJmpLabel(".substr_binary_copy")
+	b.defineLabel(".substr_binary_done")
+	b.emitBytes(0xC6, 0x04, 0x1E, 0x00)
+	b.emitBytes(0x48, 0x83, 0x3C, 0x24, 0x00)
+	b.emitJneLabel(".substr_binary_wrapped")
+	b.emitBytes(0x48, 0x89, 0xF0) // return plain payload when the slice has no NUL
+	b.emitJmpLabel(".substr_binary_return")
+	b.defineLabel(".substr_binary_wrapped")
+	b.emitBytes(0x4C, 0x89, 0xF8)
+	b.defineLabel(".substr_binary_return")
+	b.emitBytes(0x48, 0x83, 0xC4, 0x20)
+	b.emitBytes(0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0xC3)
+	b.defineLabel(".substr_text")
+	b.emitBytes(0x4C, 0x89, 0xE1) // rcx=source
 	b.emitCallLabel("fn___joss_utf8_len")
 	b.emitBytes(0x48, 0x89, 0xC3) // rbx=source character length
 	b.defineLabel(".substr_length_ready")

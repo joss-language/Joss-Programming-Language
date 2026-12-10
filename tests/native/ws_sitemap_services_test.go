@@ -17,15 +17,9 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	backend "github.com/jossecurity/joss/pkg/backend/native"
 )
 
 func TestNative_SitemapIndexNowAndSMTPParity(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang/zig not available on PATH")
-	}
 
 	// Mock IndexNow HTTP endpoint
 	var indexNowBody string
@@ -271,10 +265,6 @@ func wsReadFrame(r *bufio.Reader) (byte, []byte, error) {
 }
 
 func TestNative_WebSocketRFC6455AndCronParity(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang/zig not available on PATH")
-	}
 
 	t.Run("rfc6455_handshake_masked_ping_pong_and_live_pubsub", func(t *testing.T) {
 		wsSrc := `
@@ -377,6 +367,9 @@ public class Main {
 			if !serverStopped && cmd != nil && cmd.Process != nil {
 				_ = cmd.Process.Kill()
 				_ = cmd.Wait()
+			}
+			if t.Failed() {
+				t.Logf("Native WebSocket server output:\n%s", logs.String())
 			}
 		})
 

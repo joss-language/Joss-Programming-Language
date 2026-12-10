@@ -15,7 +15,7 @@ import (
 	"github.com/jossecurity/joss/pkg/i18n"
 	"github.com/jossecurity/joss/pkg/parser"
 	runtimeplan "github.com/jossecurity/joss/pkg/runtime/plan"
-	"github.com/jossecurity/joss/pkg/version"
+	"github.com/jossecurity/joss/std"
 )
 
 var (
@@ -119,7 +119,7 @@ func (r *Runtime) Fork() *Runtime {
 	newR.Variables["cerr"] = &Cerr{}
 	newR.Variables["endl"] = "\n"
 	newR.Constants["endl"] = true
-	newR.Variables["JOSS_VERSION"] = version.Version
+	newR.Variables["JOSS_VERSION"] = std.CompilerVersion()
 
 	copyForkVariables(r.Variables, newR)
 

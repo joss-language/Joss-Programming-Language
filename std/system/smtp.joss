@@ -1,7 +1,7 @@
 // Canonical pure-Joss RFC 5321 SMTP wire client over micro-kernel __joss_tcp_*.
 // Replaces `fn_SmtpClient_send` and `fn_Mail_send` from `joss_session_rt.inc`.
 public class SmtpWire {
-    private static func readCode(int $fd): int {
+    private static func readCode(mixed $fd): int {
         string $line = __joss_tcp_read_line($fd)
         int $guard = 0
         while (strlen($line) >= 4 && substr($line, 3, 1) == "-" && $guard < 64) {
@@ -14,7 +14,7 @@ public class SmtpWire {
         return intval(substr($line, 0, 3))
     }
 
-    private static func sendCmd(int $fd, string $cmd) : int {
+    private static func sendCmd(mixed $fd, string $cmd) : int {
         (__joss_tcp_write($fd, $cmd . "\r\n") < 0) ? {
             return 0
         }
@@ -22,8 +22,8 @@ public class SmtpWire {
     }
 
     public static func sendPlain(string $host, int $port, string $user, string $pass, string $from, string $to, string $subject, string $body, int $timeoutMs = 5000) : bool {
-        int $fd = __joss_tcp_connect($host, $port, $timeoutMs)
-        ($fd < 0) ? {
+        mixed $fd = __joss_tcp_connect($host, $port, $timeoutMs)
+        ($fd == null) ? {
             return false
         }
         defer __joss_tcp_close($fd)

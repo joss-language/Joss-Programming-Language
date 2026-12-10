@@ -1,0 +1,293 @@
+package native
+
+// Darwin struct kevent is 32 bytes on both supported architectures. The
+// packed word contains the filter, flags and filter-specific flags in order.
+const (
+	darwinKeventBytes        = 32
+	darwinKeventProcessExit  = 0x800000000001fffb // EVFILT_PROC, EV_ADD, NOTE_EXIT
+	darwinKeventUserAdd      = 0x000000000001fff6 // EVFILT_USER, EV_ADD
+	darwinKeventUserTrigger  = 0x010000000000fff6 // EVFILT_USER, NOTE_TRIGGER
+	darwinKeventUserFilter   = 0xfff6
+	darwinKeventFilterOffset = 8
+)
+
+// The task publishes the negative encoding -(kqueue+1) under the cancellation
+// lock. The same queue observes child exit and receives a user event from
+// cancel. Closing the queue after unlinking it retires both registrations.
+func (b *MachineCodeBuilder) emitDarwinCancellableProcessWait() {
+	b.defineLabel("__joss_unix_wait_process") // rcx = child PID
+	b.emitBytes(0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xEC, 64)
+	b.emitMovX64(12, 1)
+	b.emitMovRAXData(dataOffGCWorkerFuture)
+	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitJeLabel(".darwin_process_inline")
+	b.emitMovX64(3, 0)
+	b.emitPlatformImportCall("c", "kqueue")
+	b.emitBytes(0x85, 0xC0)
+	b.emitJlLabel(".darwin_process_inline")
+	b.emitMovX64(13, 0)
+	b.emitBytes(0x45, 0x31, 0xF6)       // r14d = cancel outcome
+	b.emitBytes(0x4C, 0x89, 0x24, 0x24) // child event ident
+	b.emitBytes(0x48, 0xB8)
+	b.emitU64(darwinKeventProcessExit)
+	b.emitBytes(0x48, 0x89, 0x44, 0x24, 8)
+	b.emitBytes(0x31, 0xC0)
+	for _, offset := range []byte{16, 24, 32, 48, 56} {
+		b.emitBytes(0x48, 0x89, 0x44, 0x24, offset)
+	}
+	b.emitBytes(0x48, 0xB8)
+	b.emitU64(darwinKeventUserAdd)
+	b.emitBytes(0x48, 0x89, 0x44, 0x24, 40)
+	b.emitMovX64(7, 13)
+	b.emitBytes(0x48, 0x89, 0xE6, 0xBA, 2, 0, 0, 0, 0x31, 0xC9, 0x45, 0x31, 0xC0, 0x45, 0x31, 0xC9)
+	b.emitPlatformImportCall("c", "kevent")
+	b.emitBytes(0x85, 0xC0)
+	b.emitJlLabel(".darwin_process_close")
+
+	b.emitFutureCancelLock(".darwin_process_register")
+	b.emitBytes(0x83, 0x7B, futureCancelOffset, 0)
+	b.emitJneLabel(".darwin_process_already_cancelled")
+	b.emitMovX64(0, 13)
+	b.emitBytes(0x48, 0xF7, 0xD0, 0x48, 0x89, 0x43, futureIOEvent) // ~kqueue
+	b.emitBytes(0xC7, 0x02, 0, 0, 0, 0)
+	b.defineLabel(".darwin_process_wait")
+	b.emitMovX64(1, 13)
+	b.emitBytes(0x48, 0x89, 0xE2) // rdx = result buffer
+	b.emitCallLabel("__joss_darwin_process_kevent")
+	b.emitBytes(0x85, 0xC0)
+	b.emitJgeLabel(".darwin_process_event")
+	b.emitPlatformImportCall("c", "__error")
+	b.emitBytes(0x83, 0x38, darwinInterrupted)
+	b.emitJeLabel(".darwin_process_wait")
+	b.emitJmpLabel(".darwin_process_unregister")
+	b.defineLabel(".darwin_process_event")
+	// A batch with both events lets child completion win.
+	b.emitBytes(0x83, 0xF8, 1)
+	b.emitJneLabel(".darwin_process_unregister")
+	b.emitBytes(0x66, 0x81, 0x7C, 0x24, darwinKeventFilterOffset, byte(darwinKeventUserFilter&255), darwinKeventUserFilter>>8)
+	b.emitJneLabel(".darwin_process_unregister")
+	b.emitBytes(0x41, 0xBE, 1, 0, 0, 0)
+	b.defineLabel(".darwin_process_unregister")
+	b.emitFutureCancelLock(".darwin_process_unlink")
+	b.emitBytes(0x48, 0xC7, 0x43, futureIOEvent, 0, 0, 0, 0)
+	b.emitJmpLabel(".darwin_process_unlock")
+	b.defineLabel(".darwin_process_already_cancelled")
+	b.emitBytes(0x41, 0xBE, 1, 0, 0, 0)
+	b.defineLabel(".darwin_process_unlock")
+	b.emitBytes(0xC7, 0x02, 0, 0, 0, 0)
+	b.defineLabel(".darwin_process_close")
+	b.emitMovX64(7, 13)
+	b.emitPlatformImportCall("c", "close")
+	b.emitBytes(0x45, 0x85, 0xF6)
+	b.emitJeLabel(".darwin_process_inline")
+	b.emitBytes(0x48, 0x89, 0xE7, 0x31, 0xF6)
+	b.emitLeaRDXLabel("__joss_darwin_reap_child")
+	b.emitMovX64(1, 12)
+	b.emitPlatformImportCall("c", "pthread_create")
+	b.emitBytes(0x85, 0xC0)
+	b.emitJneLabel(".darwin_process_inline")
+	b.emitBytes(0x48, 0x8B, 0x3C, 0x24)
+	b.emitPlatformImportCall("c", "pthread_detach")
+	b.emitBytes(0xB8, 1, 0, 0, 0)
+	b.emitJmpLabel(".darwin_process_return")
+	b.defineLabel(".darwin_process_inline")
+	b.emitBytes(0x31, 0xC0)
+	b.defineLabel(".darwin_process_return")
+	b.emitBytes(0x48, 0x83, 0xC4, 64, 0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5F, 0x5E, 0x5B, 0xC3)
+
+	b.emitNativeWaitSafepointArgs("__joss_darwin_process_kevent", ".darwin_process_kevent_platform", 2)
+	b.emitBytes(0x57, 0x56, 0x48, 0x83, 0xEC, 8)
+	b.emitMovX64(7, 1)
+	b.emitMovX64(1, 2)
+	b.emitBytes(0x31, 0xF6, 0x31, 0xD2, 0x41, 0xB8, 2, 0, 0, 0, 0x45, 0x31, 0xC9)
+	b.emitPlatformImportCall("c", "kevent")
+	b.emitBytes(0x48, 0x83, 0xC4, 8, 0x5E, 0x5F, 0xC3)
+
+	b.defineLabel("__joss_darwin_reap_child")
+	b.emitBytes(0x31, 0xF6, 0x31, 0xD2, 0x45, 0x31, 0xD2)
+	b.defineLabel(".darwin_process_reap")
+	b.emitStreamSyscall(0, 7) // wait4(pid, NULL, 0, NULL)
+	b.emitJaeLabel(".darwin_process_reaped")
+	b.emitBytes(0x48, 0x83, 0xF8, darwinInterrupted)
+	b.emitJeLabel(".darwin_process_reap")
+	b.defineLabel(".darwin_process_reaped")
+	b.emitBytes(0x31, 0xC0, 0xC3)
+
+	b.defineLabel("__joss_darwin_cancel_process_io") // rax = ~kqueue, lock held
+	b.emitBytes(0x57, 0x56, 0x48, 0x83, 0xEC, 40)
+	b.emitBytes(0x48, 0xF7, 0xD0, 0x89, 0x44, 0x24, 32)
+	b.emitBytes(0x31, 0xC0)
+	for _, offset := range []byte{0, 16, 24} {
+		b.emitBytes(0x48, 0x89, 0x44, 0x24, offset)
+	}
+	b.emitBytes(0x48, 0xB8)
+	b.emitU64(darwinKeventUserTrigger)
+	b.emitBytes(0x48, 0x89, 0x44, 0x24, 8)
+	b.defineLabel(".darwin_process_signal")
+	b.emitBytes(0x8B, 0x7C, 0x24, 32, 0x48, 0x89, 0xE6, 0xBA, 1, 0, 0, 0)
+	b.emitBytes(0x31, 0xC9, 0x45, 0x31, 0xC0, 0x45, 0x31, 0xC9)
+	b.emitPlatformImportCall("c", "kevent")
+	b.emitBytes(0x85, 0xC0)
+	b.emitJgeLabel(".darwin_process_signal_done")
+	b.emitPlatformImportCall("c", "__error")
+	b.emitBytes(0x83, 0x38, darwinInterrupted)
+	b.emitJeLabel(".darwin_process_signal")
+	b.defineLabel(".darwin_process_signal_done")
+	b.emitBytes(0x48, 0x83, 0xC4, 40, 0x5E, 0x5F)
+	b.emitLeaRDXData(dataOffGCAllocLock)
+	b.emitJmpLabel(".future_cancel_release")
+}
+
+func (b *ARM64Builder) emitDarwinCancellableProcessWait() {
+	const events = 64
+	registers := [...]uint32{regX19, regX20, regX21, regX22}
+	b.defineLabel("__joss_unix_wait_process") // x0 = child PID
+	b.emitProlog(events + 2*darwinKeventBytes)
+	for i, reg := range registers {
+		b.emitStr(reg, regSP, uint32(16+i*8))
+	}
+	b.emitMovReg(regX19, regX0)
+	b.emitLoadDataAddr(regX21, dataOffGCWorkerFuture)
+	b.emitLdr(regX21, regX21, 0)
+	b.emitCmp(regX21, regXZR)
+	b.emitBranchCond(condEQ, ".arm_darwin_process_inline")
+	b.emitDynamicImportCall("c", "kqueue")
+	b.emitInst(0x93407C00) // sxtw x0,w0
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condLT, ".arm_darwin_process_inline")
+	b.emitMovReg(regX20, regX0)
+	b.emitMovReg(regX22, regXZR)
+	b.emitStr(regX19, regSP, events)
+	b.emitLoadImm64(regX3, darwinKeventProcessExit)
+	b.emitStr(regX3, regSP, events+8)
+	for _, offset := range []uint32{16, 24, 32, 48, 56} {
+		b.emitStr(regXZR, regSP, events+offset)
+	}
+	b.emitLoadImm64(regX3, darwinKeventUserAdd)
+	b.emitStr(regX3, regSP, events+40)
+	b.emitAddImm(regX1, regSP, events)
+	b.emitLoadImm64(regX2, 2)
+	b.emitMovReg(regX3, regXZR)
+	b.emitMovReg(regX4, regXZR)
+	b.emitMovReg(regX5, regXZR)
+	b.emitDynamicImportCall("c", "kevent")
+	b.emitInst(0x93407C00) // sxtw x0,w0
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condLT, ".arm_darwin_process_close")
+
+	b.emitFutureCancelLock(".arm_darwin_process_register")
+	b.emitLdr(regX3, regX21, futureCancelOffset)
+	b.emitCmp(regX3, regXZR)
+	b.emitBranchCond(condNE, ".arm_darwin_process_already_cancelled")
+	b.emitInst(0xAA3403E3) // mvn x3,x20
+	b.emitStr(regX3, regX21, futureIOEvent)
+	b.emitInst(0x889FFC3F) // stlr wzr,[x1]
+	b.defineLabel(".arm_darwin_process_wait")
+	b.emitMovReg(regX0, regX20)
+	b.emitAddImm(regX1, regSP, events)
+	b.emitCall("__joss_darwin_process_kevent")
+	b.emitInst(0x93407C00) // sxtw x0,w0
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condGE, ".arm_darwin_process_event")
+	b.emitDynamicImportCall("c", "__error")
+	b.emitInst(0xB9400000) // ldr w0,[x0]
+	b.emitCmpImm(regX0, darwinInterrupted)
+	b.emitBranchCond(condEQ, ".arm_darwin_process_wait")
+	b.emitBranch(".arm_darwin_process_unregister")
+	b.defineLabel(".arm_darwin_process_event")
+	b.emitCmpImm(regX0, 1)
+	b.emitBranchCond(condNE, ".arm_darwin_process_unregister")
+	b.emitLdr(regX3, regSP, events+darwinKeventFilterOffset)
+	b.emitLoadImm64(regX4, 0xffff)
+	b.emitAndW(regX3, regX3, regX4)
+	b.emitLoadImm64(regX4, darwinKeventUserFilter)
+	b.emitCmp(regX3, regX4)
+	b.emitBranchCond(condNE, ".arm_darwin_process_unregister")
+	b.emitLoadImm64(regX22, 1)
+	b.defineLabel(".arm_darwin_process_unregister")
+	b.emitFutureCancelLock(".arm_darwin_process_unlink")
+	b.emitStr(regXZR, regX21, futureIOEvent)
+	b.emitBranch(".arm_darwin_process_unlock")
+	b.defineLabel(".arm_darwin_process_already_cancelled")
+	b.emitLoadImm64(regX22, 1)
+	b.defineLabel(".arm_darwin_process_unlock")
+	b.emitInst(0x889FFC3F)
+	b.defineLabel(".arm_darwin_process_close")
+	b.emitMovReg(regX0, regX20)
+	b.emitDynamicImportCall("c", "close")
+	b.emitCmp(regX22, regXZR)
+	b.emitBranchCond(condEQ, ".arm_darwin_process_inline")
+	b.emitAddImm(regX0, regSP, events)
+	b.emitMovReg(regX1, regXZR)
+	b.emitLoadCodeAddr(regX2, "__joss_darwin_reap_child")
+	b.emitMovReg(regX3, regX19)
+	b.emitDynamicImportCall("c", "pthread_create")
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condNE, ".arm_darwin_process_inline")
+	b.emitLdr(regX0, regSP, events)
+	b.emitDynamicImportCall("c", "pthread_detach")
+	b.emitLoadImm64(regX0, 1)
+	b.emitBranch(".arm_darwin_process_return")
+	b.defineLabel(".arm_darwin_process_inline")
+	b.emitMovReg(regX0, regXZR)
+	b.defineLabel(".arm_darwin_process_return")
+	for i, reg := range registers {
+		b.emitLdr(reg, regSP, uint32(16+i*8))
+	}
+	b.emitEpilog(events + 2*darwinKeventBytes)
+
+	b.emitNativeWaitSafepointArgs("__joss_darwin_process_kevent", ".arm_darwin_process_kevent_platform", 2)
+	b.emitProlog(16)
+	b.emitMovReg(regX3, regX1)
+	b.emitMovReg(regX1, regXZR)
+	b.emitMovReg(regX2, regXZR)
+	b.emitLoadImm64(regX4, 2)
+	b.emitMovReg(regX5, regXZR)
+	b.emitDynamicImportCall("c", "kevent")
+	b.emitEpilog(16)
+
+	b.defineLabel("__joss_darwin_reap_child")
+	b.emitMovReg(regX5, regX0)
+	b.defineLabel(".arm_darwin_process_reap")
+	b.emitMovReg(regX0, regX5)
+	b.emitMovReg(regX1, regXZR)
+	b.emitMovReg(regX2, regXZR)
+	b.emitMovReg(regX3, regXZR)
+	b.emitStreamSyscall(0, 7)
+	b.emitBranchCond(condCC, ".arm_darwin_process_reaped")
+	b.emitCmpImm(regX0, darwinInterrupted)
+	b.emitBranchCond(condEQ, ".arm_darwin_process_reap")
+	b.defineLabel(".arm_darwin_process_reaped")
+	b.emitMovReg(regX0, regXZR)
+	b.emitRet(regX30)
+
+	b.defineLabel("__joss_darwin_cancel_process_io") // x3 = ~kqueue, lock held
+	b.emitProlog(64)
+	b.emitInst(0xAA2303E0) // mvn x0,x3
+	b.emitStr(regX0, regSP, 48)
+	b.emitStr(regXZR, regSP, 16)
+	b.emitLoadImm64(regX0, darwinKeventUserTrigger)
+	b.emitStr(regX0, regSP, 24)
+	b.emitStr(regXZR, regSP, 32)
+	b.emitStr(regXZR, regSP, 40)
+	b.defineLabel(".arm_darwin_process_signal")
+	b.emitLdr(regX0, regSP, 48)
+	b.emitAddImm(regX1, regSP, 16)
+	b.emitLoadImm64(regX2, 1)
+	b.emitMovReg(regX3, regXZR)
+	b.emitMovReg(regX4, regXZR)
+	b.emitMovReg(regX5, regXZR)
+	b.emitDynamicImportCall("c", "kevent")
+	b.emitInst(0x93407C00) // sxtw x0,w0
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condGE, ".arm_darwin_process_signal_done")
+	b.emitDynamicImportCall("c", "__error")
+	b.emitInst(0xB9400000)
+	b.emitCmpImm(regX0, darwinInterrupted)
+	b.emitBranchCond(condEQ, ".arm_darwin_process_signal")
+	b.defineLabel(".arm_darwin_process_signal_done")
+	b.emitLoadDataAddr(regX1, dataOffGCAllocLock)
+	b.emitInst(0x889FFC3F)
+	b.emitMovReg(regX0, regXZR)
+	b.emitEpilog(64)
+}

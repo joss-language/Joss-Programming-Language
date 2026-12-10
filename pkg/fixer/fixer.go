@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strings"
-	"unicode"
 
 	"github.com/jossecurity/joss/pkg/formatter"
 	"github.com/jossecurity/joss/pkg/parser"
@@ -79,10 +77,6 @@ func (f *Fixer) FixSource(src string) (string, int) {
 		})
 	}
 
-	var nilFixes int
-	fixed, nilFixes = replaceIdentifierOutsideTrivia(fixed, "nil", "null")
-	applied += nilFixes
-
 	// 1. Fix empty ternary false branch `: {}`
 	if reEmptyTernaryElse.MatchString(fixed) {
 		fixed = reEmptyTernaryElse.ReplaceAllStringFunc(fixed, func(match string) string {
@@ -131,78 +125,6 @@ func (f *Fixer) FixSource(src string) (string, int) {
 
 	return fixed, applied
 }
-
-// replaceIdentifierOutsideTrivia performs a lexical identifier migration
-// without rewriting strings or comments. It intentionally supports only the
-// source forms required by safe codemods.
-func replaceIdentifierOutsideTrivia(source, oldName, newName string) (string, int) {
-	var out strings.Builder
-	count := 0
-	for i := 0; i < len(source); {
-		if source[i] == '"' || source[i] == '\'' || source[i] == '`' {
-			quote := source[i]
-			start := i
-			i++
-			for i < len(source) {
-				if source[i] == '\\' && quote != '`' && i+1 < len(source) {
-					i += 2
-					continue
-				}
-				i++
-				if source[i-1] == quote {
-					break
-				}
-			}
-			out.WriteString(source[start:i])
-			continue
-		}
-		if i+1 < len(source) && source[i:i+2] == "//" || source[i] == '#' {
-			end := strings.IndexByte(source[i:], '\n')
-			if end < 0 {
-				out.WriteString(source[i:])
-				break
-			}
-			end += i
-			out.WriteString(source[i:end])
-			i = end
-			continue
-		}
-		if i+1 < len(source) && source[i:i+2] == "/*" {
-			end := strings.Index(source[i+2:], "*/")
-			if end < 0 {
-				out.WriteString(source[i:])
-				break
-			}
-			end += i + 4
-			out.WriteString(source[i:end])
-			i = end
-			continue
-		}
-		if isIdentifierByte(source[i]) {
-			start := i
-			for i < len(source) && isIdentifierByte(source[i]) {
-				i++
-			}
-			word := source[start:i]
-			if word == oldName {
-				word = newName
-				count++
-			}
-			out.WriteString(word)
-			continue
-		}
-		out.WriteByte(source[i])
-		i++
-	}
-	return out.String(), count
-}
-
-func isIdentifierByte(value byte) bool {
-	return value == '_' || value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z' ||
-		value >= utf8RuneSelf && unicode.IsLetter(rune(value)) || value >= '0' && value <= '9'
-}
-
-const utf8RuneSelf = 0x80
 
 func (f *Fixer) FixFile(path string) (FixResult, error) {
 	data, err := os.ReadFile(path)

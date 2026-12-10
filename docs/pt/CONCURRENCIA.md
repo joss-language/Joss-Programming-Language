@@ -61,7 +61,7 @@ Preparando resultado
 ### O que ocorre passo a passo neste programa?
 
 1. `var $futuro = async { ... }`:
-   - O Joss pega o bloco de código e o coloca para rodar de forma concorrente em uma thread leve gerenciada pelo sistema (uma *goroutine* do Go).
+   - O Joss Native coloca o bloco em uma fila atendida por um grupo de threads reutilizáveis.
    - Imediatamente, a chamada devolve um objeto especial chamado **`Future`**. Um `Future` ainda não é o número `42`; é um "comprovante de retirada" que representa um resultado que estará pronto mais adiante.
 2. `print("Preparando resultado")`:
    - Esta linha é executada imediatamente, **sem esperar** que o bloco `async` termine de calcular sua soma.
@@ -105,7 +105,11 @@ Saída no terminal:
 30
 ```
 
-Agora, tanto `$uno` quanto `$dos` são executados ao mesmo tempo em núcleos de processador separados. O tempo total de espera será o da tarefa mais lenta, e não a soma de ambas.
+As tarefas podem avançar em paralelo quando há núcleos disponíveis. A biblioteca padrão decide se acorda uma thread ociosa ou inicia outra, até a capacidade de CPU detectada. Uma tarefa suspensa por um temporizador, uma operação de canal ou `await` libera a thread para outras tarefas.
+
+A fila de tarefas prontas é FIFO. As operações de inserção e retirada ficam na biblioteca padrão, e o backend protege as duas com o mesmo bloqueio.
+
+No Linux, cada thread atualiza a contagem de threads ociosas ao entrar e sair de uma espera no kernel. O escalonador pode continuar acordando ou iniciando threads quando a atividade de rede coincide com os temporizadores.
 
 ---
 
@@ -115,10 +119,10 @@ O que ocorre se o código dentro do bloco `async` sofrer um erro ou lançar uma 
 
 O Joss não permite que seu programa entre em colapso silenciosamente:
 1. O `Future` captura internamente a exceção ocorrida.
-2. No momento em que você invoca `await($futuro)`, o erro **é relançado automaticamente** na thread principal.
+2. No momento em que você invoca `await($futuro)`, o erro **é relançado automaticamente** na tarefa ou thread que aguarda. Cada chamada a `await` observa o mesmo valor da exceção.
 3. Você pode capturar e solucionar essa falha envolvendo o `await` dentro de um bloco `try / catch`:
 
-<!-- joss-run: ["[ASYNC PANIC] Fallo al conectar con el servidor externo", "Error recuperado con éxito: Fallo al conectar con el servidor externo"] -->
+<!-- joss-run: ["Error recuperado con éxito: Fallo al conectar con el servidor externo"] -->
 ```joss
 var $tarea = async {
     throw "Fallo al conectar con el servidor externo"
@@ -134,9 +138,34 @@ try {
 Saída no terminal:
 
 ```text
-[ASYNC PANIC] Fallo al conectar con el servidor externo
 Error recuperado con éxito: Fallo al conectar con el servidor externo
 ```
+
+Se o sistema recusar a inicialização, `async` lança `NativeTaskStartError` antes de executar o bloco. Se a inicialização falhar na thread, o `Future` publica o erro e `await` o relança.
+
+Chame `cancel($tarea)` para solicitar o cancelamento de uma tarefa. A tarefa pode chamar `check_cancellation()` para observar a solicitação. O cancelamento também desperta as tarefas bloqueadas em `send`, `recv` ou `select`. Também desperta tarefas que aguardam em `sleep` ou `usleep`. Cancelar uma tarefa bloqueada em `await` interrompe sua espera e permite que a tarefa aguardada continue. Uma operação de canal já concluída mantém seu resultado. Se o erro sair da tarefa, `await($tarea)` relança `ExecutionCancelled: task cancelled`.
+
+No Windows, cancelar uma tarefa que aguarda em `System::Run` interrompe a espera e libera o handle da tarefa. Se o cancelamento vencer, `await` propaga `ExecutionCancelled`. O processo filho continua em execução.
+
+No Linux, `System::Run` usa um descritor de processo (`pidfd`) para interromper a espera quando a tarefa é cancelada. O filho continua em execução e o runtime recolhe seu estado quando ele termina. Se o kernel ou o ambiente impedir a criação dos descritores necessários, a tarefa continua aguardando a saída do filho.
+
+No macOS, `System::Run` usa uma fila de eventos do sistema (`kqueue`) para receber a notificação de saída do filho e o cancelamento da tarefa. Se a espera for cancelada, o filho continua em execução e o runtime recolhe seu estado quando ele termina. Se o sistema impedir a configuração da fila, a tarefa aguarda a saída do filho.
+
+`FileStream`, `StreamReader` e `StreamWriter` verificam o cancelamento antes de abrir um arquivo ou iniciar uma transferência e entre chamadas de leitura ou gravação. No Windows, as tarefas podem cancelar leituras e gravações pendentes em arquivos comuns e pipes nomeados quando o driver permite o cancelamento. O runtime aguarda a confirmação do sistema antes de liberar o buffer. Operações que compartilham a posição no arquivo são executadas em sequência. Gravações em modo append continuam adicionando dados ao fim do arquivo.
+
+No Linux, as tarefas podem cancelar uma leitura ou gravação pendente quando o kernel permite `io_uring` com memória fornecida pelo aplicativo. O runtime mantém o buffer até o sistema confirmar a conclusão e serializa operações que compartilham a posição no arquivo. O descritor permanece aberto e os bytes já gravados permanecem no destino. Quando o kernel não admite o caminho assíncrono, a operação aguarda de forma síncrona e verifica novamente o cancelamento entre transferências.
+
+No macOS, o runtime solicita o cancelamento por AIO para leituras e gravações pendentes em arquivos com posição ajustável. Se o kernel já estiver processando a operação e exigir sua conclusão, o runtime mantém o buffer até receber o resultado. Operações que compartilham a posição do arquivo são executadas em sequência, e as gravações em modo append mantêm seu comportamento.
+
+`StreamReader::readLine()` usa um buffer ajustado ao tamanho de página quando tem acesso exclusivo à posição de um arquivo. Ao encontrar o fim da linha, recua o cursor sobre os bytes lidos a mais para que a próxima leitura comece na posição correta. Em um pipe, pode retornar uma linha curta enquanto a outra ponta permanece conectada.
+
+O runtime mantém os parâmetros HTTP, a sessão ativa, o token CSRF e as mensagens flash no contexto de execução. Uma tarefa suspensa publica essas referências junto com sua pilha para que o coletor possa preservá-las. O encerramento da solicitação remove as referências antes de reiniciar a arena.
+
+O servidor nativo reutiliza workers e limita a fila de conexões de acordo com a capacidade de CPU disponível. Ele lê conexões em paralelo quando a aplicação usa uma conexão de banco de dados compartilhada ou sessões em arquivo. Nesses casos, serializa a preparação de respostas para proteger esses recursos.
+
+A permissão interna que coordena essas respostas transporta um booleano. O runtime aloca os nós de espera fora da arena da solicitação, permitindo que ela seja reiniciada normalmente após a aquisição e a liberação da permissão. Se outro código compartilhar dados da solicitação com uma tarefa, o runtime mantém essas páginas enquanto estiverem alcançáveis.
+
+Consultas e comandos SQLite executados em uma tarefa podem ser interrompidos enquanto a máquina virtual do SQLite avança. Joss remove o callback da tarefa e finaliza o comando antes de propagar `ExecutionCancelled`. As esperas dentro do sistema de arquivos continuam dependendo do SQLite e do sistema operacional.
 
 ---
 
@@ -159,6 +188,8 @@ Saída no terminal:
 ```text
 hola
 ```
+
+No Joss Native, `make_chan`, `send`, `recv` e `close` compartilham uma fila FIFO. As tarefas em espera publicam suas raízes para o GC quando é seguro. Após o fechamento, os receptores esvaziam a fila e `recv` retorna `null`. Fechar duas vezes ou enviar após o fechamento gera `JOSS-CHANNEL-001`.
 
 ### Operações essenciais com canais:
 
@@ -204,6 +235,8 @@ Saída no terminal:
 1. O bloco `async` atua como **produtor**: envia `10`, depois `20` e finalmente avisa que terminou fechando o canal com `close($canal)`.
 2. O laço `foreach` atua como **consumidor**: espera pacientemente cada número, o imprime e, assim que detecta que o canal foi fechado e está vazio, o laço termina de forma limpa e automática.
 
+No Joss Native, `foreach` entrega uma mensagem `null` como qualquer outro valor. Com `foreach ($canal as $indice => $valor)`, o índice começa em zero e conta as mensagens recebidas. `break` encerra o laço e deixa o canal disponível para outros consumidores.
+
 ---
 
 ## 7. Multiplexação de canais com `select`
@@ -214,6 +247,8 @@ A instrução **`select`** permite esperar e reagir a múltiplas operações de 
 - `case recv($ch):` Espera receber de um canal descartando o valor.
 - `case $msg = recv($ch):` Recebe de um canal e atribui o valor recebido a uma variável.
 - `default:` É executado imediatamente se nenhum dos canais tiver operações prontas (não bloqueante).
+
+O Joss Native avalia cada expressão de caso uma vez e escolhe um dos casos prontos. Se nenhum estiver pronto e não houver `default`, a tarefa dorme até que uma operação possa ser concluída ou um canal seja fechado. Ao despertar, remove os casos descartados.
 
 <!-- joss-run: ["recibido: listo"] -->
 ```joss

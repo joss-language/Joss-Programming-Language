@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
-	_ "github.com/jossecurity/joss/pkg/backend/llvm"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 	core "github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
@@ -70,10 +69,6 @@ print(live_helper(41))
 }
 
 func TestNative_AggressivePruning_CLIAndSQLiteDependencies(t *testing.T) {
-	nc := backend.NewNativeCompiler()
-	if !nc.HasNativeToolchain() {
-		t.Skip("clang no disponible")
-	}
 
 	target := backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}
 	tmpDir := t.TempDir()
@@ -113,7 +108,7 @@ print(fib(28));
 	}
 	if _, err := backend.BuildProgram(irProg, backend.BuildOptions{
 		Target:     target,
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: cliBin,
 	}); err != nil {
 		t.Fatalf("compile CLI failed: %v", err)
@@ -142,7 +137,7 @@ print(fib(28));
 		t.Logf("CLI pruned binary: %d bytes", cliInfo.Size())
 	}
 
-	// 2. Programa GranDB SQLite selectivo: solo debe enlazar libsqlite3, nunca libpq/libmariadb/libodbc/libcrypto
+	// 2. GranDB can use SQLite without requiring the loader to open it at startup.
 	t.Setenv("DB_CONNECTION", "sqlite")
 	dbPath := filepath.Join(tmpDir, "pruned.sqlite")
 	t.Setenv("DB_DATABASE", dbPath)
@@ -175,7 +170,7 @@ print($row["name"]);
 	}
 	if _, err := backend.BuildProgram(irProg2, backend.BuildOptions{
 		Target:     target,
-		Backend:    backend.BackendLLVM,
+		Backend:    backend.BackendAuto,
 		OutputPath: dbBin,
 	}); err != nil {
 		t.Fatalf("compile DB failed: %v", err)
@@ -193,7 +188,7 @@ print($row["name"]);
 	if runtime.GOOS == "linux" {
 		if lddOut, lddErr := exec.Command("ldd", dbBin).CombinedOutput(); lddErr == nil {
 			lddStr := string(lddOut)
-			for _, forbidden := range []string{"libpq", "libmariadb", "libmysqlclient", "libodbc", "libcrypto"} {
+			for _, forbidden := range []string{"libsqlite3", "libpq", "libmariadb", "libmysqlclient", "libodbc", "libcrypto"} {
 				if strings.Contains(lddStr, forbidden) {
 					t.Errorf("SQLite-only binary unexpectedly linked %s:\n%s", forbidden, lddStr)
 				}

@@ -1,0 +1,24 @@
+// Pure-Joss declarative language catalog (Fase 23 / Fase C foundation).
+public class JossCatalog {
+    public static func primitiveTypes(): array<string> {
+        return ["int", "float", "decimal", "bool", "string", "array", "map", "void", "mixed", "null"]
+    }
+
+    public static func coreKeywords(): array<string> {
+        return [
+        "public", "private", "protected", "static", "class", "extends", "implements",
+        "interface", "abstract", "enum", "record", "func", "Init", "var", "const",
+        "return", "guard", "while", "foreach", "as", "match", "try", "catch",
+        "throw", "async", "await", "defer", "new", "true", "false", "null"
+        ]
+    }
+
+    public static func summary(): map {
+        return {
+        "version": JossVersion::$version,
+        "primitive_count": count(JossCatalog::primitiveTypes()),
+        "keyword_count": count(JossCatalog::coreKeywords()),
+        "backend": "native"
+    }
+}
+}

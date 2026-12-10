@@ -29,10 +29,9 @@ func printTopicHelp(cmd string) {
 func printTopicHelpCore(cmd string) bool {
 	switch cmd {
 	case "run":
-		fmt.Printf("%s joss run <archivo.joss> [--native]\n", i18n.Tr("cliUsageLabel"))
+		fmt.Printf("%s joss run <archivo.joss> [--no-watch]\n", i18n.Tr("cliUsageLabel"))
 		fmt.Println(i18n.Tr("helpTopicRun"))
-		fmt.Println("  Por defecto intenta JIT; si falta una capacidad nativa conocida, informa y usa el runtime Go de compatibilidad.")
-		fmt.Println("  --native exige JIT nativo y falla si falta soporte; no cambia al intérprete.")
+		fmt.Println("  Ejecuta código máquina de Joss Native en memoria o mediante un ejecutable nativo enlazado.")
 		fmt.Println(helpHeaderExamples)
 		fmt.Println("  joss run main.joss")
 		fmt.Println("  joss run script.joss")
@@ -49,13 +48,13 @@ func printTopicHelpCore(cmd string) bool {
 	case "server":
 		fmt.Printf("%s joss server start [--no-watch] [--port=8000]\n", i18n.Tr("cliUsageLabel"))
 		fmt.Println(i18n.Tr("helpTopicServer"))
-		fmt.Println("  Ejecuta directamente sobre el servidor HTTP Joss Native (LLVM + runtime C11).")
+		fmt.Println("  Ejecuta exclusivamente sobre el servidor HTTP Joss Native (JIT).")
 		return true
 
 	case "program":
 		fmt.Printf("%s joss program start\n", i18n.Tr("cliUsageLabel"))
 		fmt.Println(i18n.Tr("helpTopicProgram"))
-		fmt.Println("  Compila y lanza directamente la aplicación de escritorio Joss Native (WebView2/WebKitGTK/WKWebView C11).")
+		fmt.Println("  Compila y lanza exclusivamente la aplicación de escritorio Joss Native (AOT).")
 		return true
 
 	case "build":
@@ -71,8 +70,7 @@ func printTopicHelpCore(cmd string) bool {
 		fmt.Println("  --release            Compilación optimizada sin símbolos de depuración (por defecto)")
 		fmt.Println("  --debug              Compilación con información de depuración")
 		fmt.Println("  --gui                Habilita subsistema de interfaz gráfica de escritorio (GUI)")
-		fmt.Println("  --trace              Emite y conserva artefactos intermedios (.ir, .ll, .asm)")
-		fmt.Println("  --native             Opcional (Joss compila siempre en modo AOT nativo puro)")
+		fmt.Println("  --trace              Muestra las etapas y conserva el IR (.ir) y el listado de instrucciones (.asm)")
 		fmt.Println("\nSubcomandos auxiliares:")
 		fmt.Printf("  package <ruta>       %s\n", i18n.Tr("helpTopicBuildModePackage"))
 		fmt.Printf("  web                  %s\n", i18n.Tr("helpTopicBuildModeWeb"))
@@ -82,7 +80,7 @@ func printTopicHelpCore(cmd string) bool {
 		fmt.Println("  joss build macos")
 		fmt.Println("  joss build android")
 		fmt.Println("  joss build main.joss --target=linux-amd64")
-		fmt.Println("  joss build main.joss --native --target=darwin-arm64")
+		fmt.Println("  joss build main.joss --target=darwin-arm64")
 		fmt.Println("  joss build main.joss --gui")
 		fmt.Println("  joss build main.joss -o build/mi_programa.exe")
 		fmt.Println("  joss build package app/plugins/mi_paquete")

@@ -18,7 +18,7 @@ fuentes .joss
   ▼                       ▼                          ▼
 `joss run`             `joss server/program`     `joss build`
 Joss Native JIT        Joss Native HTTP/GUI      Joss Native AOT
-(Tier-1 / Tier-2 LLVM) (`std/http` + C11)        (Código Máquina / LLVM -O3)
+(AMD64 / ARM64)        (`std/http` + extern OS)  (AMD64 / ARM64)
 ```
 
 ```mermaid
@@ -32,21 +32,20 @@ flowchart TD
     N -->|sin errores| PP["PreparedProgram"]
     PP --> IR["LowerAndVerify: Joss Native IR (SSA/3AC)"]
     IR --> V["IR Verifier (Dominancia SSA)"]
-    V --> JIT["Joss Native JIT (Tier-1 AMD64/ARM64 · Tier-2 LLVM)"]
-    V --> NB["Native Backend (`pkg/backend/native` + `pkg/backend/llvm`)"]
-    NB --> EXE["Ejecutable Nativo Standalone + Runtime Modular C11"]
+    V --> JIT["Joss Native JIT (AMD64 / ARM64)"]
+    V --> NB["Native Backend (`pkg/backend/native`)"]
+    NB --> EXE["PE / ELF / Mach-O"]
 ```
 
-Todos los comandos de ejecución y compilación del usuario (`joss run`, `joss server start`, `joss program start`, `joss build`, `joss test`, `joss eval`, `joss repl` y `joss emit-ir`) operan **100% sobre Joss Native**. Los paquetes heredados del motor de ejecución Go (`pkg/server`, `cmd/runner`, `legacy_build.go` y `go-webview2`) fueron retirados de forma permanente (garantizado por `TestArchitecture_ZeroGoRuntimeEngineOrLegacyRunner`). El flag `--native` se conserva únicamente como alias de compatibilidad sin efecto adicional.
+Todos los comandos de ejecución y compilación del usuario (`joss run`, `joss server start`, `joss program start`, `joss build`, `joss test`, `joss eval`, `joss repl` y `joss emit-ir`) operan **100% sobre Joss Native (`BackendNative` x86_64 y AArch64)** con **cero Rust y cero runtime C11 en el núcleo** (protegido por `TestArchitecture_ZeroRustAndZeroCInCore` y `TestArchitecture_ZeroGoRuntimeEngineOrLegacyRunner`).
 
-El runtime nativo vive en `runtime/native/` en C11 estándar con enlace selectivo por capacidades detectadas en el IR:
-- `joss_rt.c` / `joss_rt.h`: núcleo de tipos, strings, arrays, `JossMap` dinámico de direccionamiento abierto $O(1)$ con slab inline TLS y formateo numérico.
-- `joss_web_rt.c`: servidor HTTP/TCP concurrente, WebSockets, sesiones, streams y helpers web.
-- `joss_concurrency_rt.c`: `async`/`await`, `Future` y `channel<T>` sobre hilos POSIX/Win32.
-- `joss_db_rt.c`: soporte nativo para SQLite, PostgreSQL, MySQL/MariaDB y ODBC/SQL Server.
-- `std/auth/crypto_host.joss`: política de SHA-256, PBKDF2, JWT y TOTP en Joss puro; delega únicamente primitivas criptográficas y CSPRNG al runtime Rust. La verificación bcrypt heredada permanece temporalmente como primitiva ABI de bajo nivel en el núcleo C.
-- `std/system/cron_host.joss` y `std/system/cron_scheduler.joss`: validación, aliases, matching, registro, ticker e invocación de callbacks Cron en Joss puro. `Future` usa una caja ABI de ownership y `__joss_runtime_shutdown` detiene y espera el ticker antes del desmontaje; `joss_cron_rt.inc` fue eliminado.
-- `joss_gui_rt.c`: ventanas nativas de escritorio (WebView2 / WebKitGTK / WKWebView).
+El runtime completo vive en **Joss puro (`std/*.joss`)** apoyado en enlaces `extern` declarativos hacia las DLLs y syscalls del sistema operativo (`kernel32.dll`, `ws2_32.dll`, `bcrypt.dll`, `winsqlite3.dll`, `libc`, `libsqlite3`):
+- `std/sys/os.joss`, `std/mem/arena.joss`, `std/mem/gc.joss`: asignador Arena per-request, Mini-GC y primitivas del sistema operativo.
+- `std/net/socket_native.joss`, `std/http/server.joss`, `std/http/runtime_helpers.joss`, `std/http/client_host.joss`: servidor HTTP/TCP concurrente, WebSockets, sesiones, rate-limiting y cliente HTTP en Joss puro.
+- `std/auth/crypto_host.joss`: SHA-256, PBKDF2, HMAC, MD5, JWT y TOTP en Joss puro, con CSPRNG directo del SO (`BCryptGenRandom` / `getrandom`).
+- `std/database/db_native.joss`, `std/database/blueprint.joss`, `std/database/model_native.joss`, `std/database/grandb.joss`: SQLite nativo vía FFI, Schema DDL y Model ORM.
+- `std/date/datetime.joss`, `std/json/decoder.joss`, `std/system/io_streams.joss`, `std/system/cron_host.joss`, `std/system/cron_scheduler.joss`: fechas, JSON, streams de archivos y tareas Cron en Joss puro.
+- **Bibliotecas del sistema y de la aplicación** mediante `extern`, con llamadas generadas directamente por el backend nativo. Consulta el [ejemplo con una biblioteca C](CLI.md#extern).
 
 La ruta nativa centraliza lowering y verificación en `ir.LowerAndVerify`.
 `joss run`, `joss build` y `joss emit-ir` usan esa misma entrada y sus errores de lowering/verificación conservan la etapa. En
@@ -54,14 +53,22 @@ AMD64, JIT y AOT comparten ahora la emisión de instrucciones y solo separan la
 publicación en memoria o en el contenedor ejecutable. ARM64 Unix también tiene
 el destino JIT en memoria, con relocaciones a la dirección asignada y páginas
 de código RX separadas de los datos RW; su prueba de ejecución se activa en un
-host ARM64. En Windows ARM64 el invocador acepta por ahora solo IR puro:
-aritmética, control de flujo y llamadas directas a funciones Joss. Built-ins,
-llamadas indirectas, excepciones, operaciones de heap, servicios del host y
-primitivas de runtime se rechazan con `JOSS-NATIVE-001` hasta que se emita su
-ABI de Windows; así se evita ejecutar syscalls de Unix.
-El ABI de sockets nativo cubre Windows AMD64, Linux/Android AMD64 y Linux,
-Android y macOS ARM64; Windows ARM64 y macOS AMD64 fallan explícitamente al
-compilar un servicio `Socket` que aún no tiene emisor de plataforma.
+host ARM64. Windows ARM64 dispone de emisión AOT `emit-only` para memoria,
+consola, archivos y terminación mediante imports Win32 (`VirtualAlloc`,
+`WriteFile`, `CreateFileA` y `ExitProcess`), pero el JIT se rechaza con
+`JOSS-NATIVE-001` hasta implementar resolución IAT en memoria. Las primitivas
+POSIX sin adapter Windows, como `__joss_syscall`, fallan antes de emitir el PE;
+así nunca se incorporan syscalls Unix en un binario Windows.
+El ABI de sockets de servidor cubre Windows AMD64/ARM64, Linux/Android AMD64,
+macOS AMD64 y Linux, Android y macOS ARM64. En macOS AMD64/ARM64 se emiten los
+syscalls BSD/Darwin, el layout `sockaddr_in` nativo y CSPRNG mediante
+`arc4random_buf`. En Windows ARM64, `listen`, `accept`, `recv`,
+`send`, `close`, resolución de nombres y `connect` se emiten con Winsock. Para
+conexiones salientes seguras (`https://`), `Socket::tls` carga dinámicamente en
+tiempo de ejecución el proveedor TLS disponible (`LoadLibraryA`/`GetProcAddress`
+en Windows, `dlopen`/`dlsym` en Linux, Android y macOS) con verificación de
+certificados y SNI, fallando de forma explícita si no existe adaptador TLS sin
+romper el arranque de binarios HTTP planos.
 `joss server` mantiene el backend HTTP Go durante los reinicios supervisados.
 `--native` fuerza el servidor Joss y termina con diagnóstico si JIT no soporta
 una capacidad requerida.
@@ -111,7 +118,7 @@ petición. Los emisores JIT y AOT consumen la misma llamada IR.
 | `pkg/pluginruntime`, `pkg/pluginpkg` | Carga aislada, verificación y resolución de símbolos de plugins JP v2. |
 | `pkg/bytecode` | Serialización comprimida del AST (formato `JOSSBC2Z` exclusivo para plugins `.jp`, nunca para binarios nativos AOT). |
 | `pkg/ir` | Joss Native IR canónico: CFG, bloques básicos, instrucciones SSA/3AC tipadas, lowerer desde `PreparedProgram` y verifier. |
-| `pkg/backend/native` | Backend de compilación nativa: generador de código máquina real y emisión LLVM para ejecutables autónomos. |
+| `pkg/backend/native` | Genera instrucciones para x86-64 y AArch64 y emite ejecutables PE, ELF y Mach-O. |
 | `cmd/joss` | CLI, análisis de proyecto, ejecución (`run`), servidor (`server start`), compilación nativa (`build`) con poda selectiva (`no<driver>`) y herramientas. |
 | `vscode-joss` | LSP/editor. Consume el catálogo generado del núcleo. |
 
@@ -147,6 +154,14 @@ CI ejecuta `go run ./tools/cataloggen --check` y `go run ./tools/docgen --check`
 
 Los emisores de esta versión cubren AMD64 y ARM64. La selección de arquitectura no puede caer por defecto en AMD64: targets desconocidos y ARM de 32 bits se rechazan explícitamente porque no tienen emisor implementado.
 
+El registro canónico de targets distingue cuatro estados: `unsupported`,
+`emit-only`, `core-verified` y `stdlib-verified`. Emitir una cabecera PE, ELF o
+Mach-O sólo demuestra `emit-only`; los estados verificados exigen ejecutar el
+binario generado en hardware real de la misma combinación OS/arquitectura.
+`joss targets` proyecta este registro para personas y `joss targets --json`
+para CI. `arm69`/`aarch64` se normalizan a `arm64` y `amd69`/`x86_64` a
+`amd64`, sin crear arquitecturas nuevas.
+
 El modo de desarrollo interpreta el `PreparedProgram` (`Runtime.ExecutePrepared`). Cada invocación de callable crea un frame léxico independiente; no existe scope dinámico entre caller y callee. Esto evita que una llamada recursiva lea o sobrescriba locales del caller. El runtime limita la profundidad a 1024 frames por defecto y las closures escriben únicamente sobre su entorno capturado. Los tipos de retorno anotados se validan en analyzer/runtime y el analyzer exige terminación exhaustiva demostrable.
 
 Antes de ejecutar un callable, `pkg/runtime/plan` puede asignar slots a parámetros
@@ -169,15 +184,7 @@ crece, mide, reinicia y destruye arenas y `JossOwnedScope`; `gc.joss` asigna,
 descubre raíces, marca, traza y barre el Mini-GC; `buffer.joss` controla la
 creación, redimensión con copia y destrucción de `ByteBuffer`/`StringBuilder`;
 y `raw.joss` gobierna la reserva, cero, redimensión y liberación del heap usado
-por todos los módulos nativos. El prólogo LLVM registra estos callbacks antes
-de ejecutar código de usuario. C sólo conserva el puente ABI, el estado TLS,
-la captura física de registros/límites de pila y cinco llamadas libc de
-bootstrap encapsuladas; no contiene un allocator de arenas, slabs permanentes
-ni una segunda implementación mark-and-sweep. Las llamadas existentes a
-`malloc/calloc/realloc/free` en DB, HTTP, sesiones, WebSocket, GUI y
-concurrencia se redirigen a la política Joss. Los buffers crecientes de arrays
-y mapas por request se copian al arena y no mantienen una lista paralela de
-asignaciones.
+por todos los módulos nativos. Cada emisor integra las primitivas de memoria y del sistema operativo que usa la biblioteca estándar. El código de Joss gestiona los ámbitos y la política de recolección.
 
 `std/system/cache.joss` controla también el ciclo de vida completo de Cache:
 TTL, exclusión concurrente, clonación profunda y un `JossOwnedScope` por
@@ -185,17 +192,33 @@ snapshot. Sobrescribir, expirar, olvidar o vaciar una entrada destruye su scope;
 `Cache::get` clona el valor al arena activo o al Mini-GC del caller. Los antiguos
 `fn_Cache_*` y sus tablas globales fueron eliminados de C.
 
-`joss build` compila siempre a través de la ruta nativa AOT (`PreparedProgram → Joss Native IR → ir.VerifyProgram → Native Backend / LLVM -O3`), generando ejecutables nativos reales autocontenidos (PE `.exe`, ELF, Mach-O) en `build/` sin serializar AST ni embeber runtime Go:
-- **Importes y decimal**: `decimal` se representa como `double` únicamente en la frontera ABI nativa; el lowerer y el backend emiten operaciones `fadd`/`fmul`/`fdiv` y conversiones explícitas. Los números decodificados desde JSON mixto se normalizan antes de usarse como enteros, evitando interpretar los bits IEEE-754 como un `int64`.
-- **Programas CLI puros**: Se compilan a código máquina puro / LLVM `-O3` (~14 KB - 32 KB) sin DLLs complementarias.
-- **Aplicaciones con servicios web/DB/GUI**: Enlazan selectivamente los módulos C11 de `runtime/native/` requeridos por el programa y sellan el VFS/configuración encriptada con AES-256 (`env.enc`).
+`joss build` → `PreparedProgram` → Joss Native IR → `ir.VerifyProgram` → `pkg/backend/native`. Genera instrucciones para x86-64 y AArch64 y emite ejecutables PE, ELF y Mach-O.
+- **Decimal exacto**. El IR conserva el coeficiente entero y la escala en base diez. JIT y AOT comparten la aritmética de `std/math/decimal.joss` y transportan el valor como una referencia etiquetada. La conversión a `float` se solicita de forma explícita.
+- El tamaño depende de las funciones alcanzables y el formato de destino.
+- Las aplicaciones web pueden incluir los assets y la configuración cifrada (`env.enc`) en el ejecutable.
 
 Un símbolo global de runtime sin implementación para el target detiene la compilación con un error de símbolo no resuelto. La CLI ejecuta la validación de capacidades AOT antes de preparar CSS o consultar datos externos; así un target incompleto falla antes de esos efectos. Los adaptadores transitorios de paso se reservan a las familias `Router`, `Schema`, `Plugin`, `GranDB` y `HttpServer`; no sustituyen funciones de la Standard Library ni prueban paridad funcional de esos servicios. Los placeholders de `Auth`, `SEO` y `Turnstile` ya no pueden ocultar lógica ausente: esas llamadas requieren una implementación Joss y, si falta, se rechazan con `JOSS-NATIVE-001`. La paridad AOT de `strpos`, `substr`, `urldecode` y otras primitivas debe verificarse por separado en AMD64 y ARM64 antes de declarar completo un flujo HTTP.
 
-Las primitivas nativas `Socket::listen`, `Socket::accept`, `Socket::receive`, `Socket::send` y `Socket::close` se validan según su ABI: AMD64 en Windows y Linux; ARM64 en Linux y macOS. El compilador rechaza esas llamadas para las demás combinaciones hasta que exista una implementación del sistema operativo correspondiente. En JIT, los callbacks de HostBridge siguen limitados a Windows AMD64; los programas sin callbacks pueden usar las primitivas de socket nativas en los targets compatibles.
+Las primitivas nativas `Socket::listen`, `Socket::accept`, `Socket::receive`, `Socket::send`, `Socket::close` y `Socket::tcp` se validan según su ABI. `Socket::tcp` delega únicamente resolución (`getaddrinfo`) y `connect` al sistema: Winsock en Windows, libc más syscall en Linux/Android y libSystem más syscall en macOS; HTTP/TLS permanece en Joss. En JIT, los callbacks de HostBridge siguen limitados a Windows AMD64; los programas sin callbacks pueden usar las primitivas de socket nativas en los targets compatibles.
+
+Las llamadas `extern` AMD64 clasifican por separado argumentos enteros/puntero y `float` según SysV, usan RDI–R9 y XMM0–XMM7, derraman los excedentes al stack en orden y conservan alineación de 16 bytes. AAPCS64 aplica la misma clasificación independiente sobre X0–X7 y D0–D7, incluido retorno flotante en D0 y spill alineado de excedentes. En Mach-O, el backend ISA llama mediante slots GOT no-lazy en `__DATA` y emite `__LINKEDIT` más la metadata de bind de `dyld`; añadir sólo `LC_LOAD_DYLIB` no se considera enlace válido.
+
+Todo Mach-O emitido incluye firma ad-hoc integrada (`LC_CODE_SIGNATURE`, SuperBlob y CodeDirectory SHA-256 por páginas de 4 KiB). En ARM64, las direcciones de código, rodata, data y GOT se materializan con `ADRP+ADD` relativas al PC, no con direcciones absolutas incompatibles con el flag PIE y ASLR. Estas propiedades de formato no elevan el target a verificado sin ejecución en hardware macOS real.
 
 Del mismo modo, JPBC sólo define ejecución de plugins. Al documentar
 “compilación” indique cuál de las representaciones se está usando.
+
+En JIT y AOT, un programa de consola puede consultar la memoria residente con `Memory::rss()` y solicitar una recolección con `Memory::trim()`. Si el sistema no entrega una lectura de RSS, `Memory::rss()` devuelve `0`. Los diagnósticos de crecimiento comparan RSS cuando ambas muestras están disponibles y siguen midiendo el heap administrado por separado.
+
+`Memory::gcStats()` informa la última pausa medida, el total acumulado y la pausa más larga en `last_pause_ns`, `total_pause_ns` y `max_pause_ns`. El reloj monotónico mide el trabajo de cada recolección completada desde que el recolector puede leer las raíces hasta el fin del barrido y del muestreo de presión. Los contadores empiezan en cero y omiten las muestras que el reloj no puede entregar.
+
+La política escrita en Joss ajusta el umbral con el conjunto vivo, los bytes recuperados, el tiempo de recolección y la tasa de asignación entre pausas. `bytes_since_collection` y `mutator_interval_ns` exponen la última muestra de esa tasa. `system_headroom_bytes` informa la memoria disponible estimada en Windows y Linux. En macOS, `-3` indica presión normal y `-2` indica presión elevada. `-1` indica que aún no hay una muestra disponible. El runtime consulta al sistema al recolectar y usa el tamaño de página como margen mínimo.
+
+### Memoización automática de recursión
+
+El IR compartido de JIT y AOT puede memoizar funciones globales que reciben uno o dos `int`, devuelven `int`, operan sobre valores locales y pueden hacer dos llamadas recursivas por una misma ruta. La comprobación excluye el acceso a valores globales, la E/S y las llamadas ajenas a la propia función. Cada invocación, incluidas las que se ejecutan en paralelo, tiene su propia tabla y registra los resultados después de calcularlos.
+
+La política en `std/compiler/autodp.joss` comienza con un presupuesto de una página del sistema. Solo admite otra página cuando ha observado reutilización y el recolector dispone de margen. Si la muestra se llena sin aciertos, las llamadas recursivas siguientes dejan de consultar la tabla. Usa `JOSS_DISABLE_AUTODP=1` para comparar la ejecución con la recursión original.
 
 ## Regla de dependencia
 
@@ -241,3 +264,7 @@ La quinta fase consolida ownership, concurrencia segura, contratos de sesión y 
 - **Defensa del Pool de Runtimes**: `Runtime.Free()` usa `atomic.Bool.CompareAndSwap` para que sólo un caller pueda limpiar y devolver una instancia a `sync.Pool`. La inicialización global de assets se serializa independientemente para que adquisiciones concurrentes no escriban el singleton simultáneamente.
 - **Expansión de Metadata Nativa**: Nueve clases usan `NativeMethodDefinition` (`Stack`, `Queue`, `Math`, `JSON`, `Markdown`, `UUID`, `Lang`, `Console`, `Zip`). Las operaciones sobre texto se exponen como funciones globales; la metadata nativa publica los nombres y retornos de las clases restantes.
 - **Posicionamiento Rune-Aware en View Templates**: El scanner y linter de directivas (`pkg/viewtemplate`) computa columnas exactas contando runas UTF-8, garantizando consistencia absoluta en diagnostics frente a caracteres multibyte.
+
+## Enlace con bibliotecas compartidas
+
+El CLI de arranque se compila con Go. El motor de las aplicaciones genera sus propias instrucciones y reutiliza el mismo IR en JIT y AOT. Para declarar una biblioteca ajena y probarla en ambos modos, sigue el [ejemplo de `extern`](CLI.md#extern).

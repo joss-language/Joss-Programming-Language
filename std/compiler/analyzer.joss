@@ -1,0 +1,80 @@
+// Analizador semántico del compilador autoalojado.
+// Valida contratos nominales, aliases retirados, parámetros tipados y retornos
+// produciendo un PreparedProgram inmutable con DiagnosticBag.
+public class PreparedSymbol {
+    public string $name = ""
+    public string $typeName = ""
+    public bool $isConst = false
+    public string $kind = "var"
+
+    Init(string $name, string $typeName, bool $isConst = false, string $kind = "var") {
+        $this->name = $name
+        $this->typeName = $typeName
+        $this->isConst = $isConst
+        $this->kind = $kind
+    }
+}
+
+public class PreparedProgram {
+    public string $moduleName = ""
+    public ASTProgram $ast = new ASTProgram("")
+    public array<PreparedSymbol> $symbols = []
+    public DiagnosticBag $diagnostics = new DiagnosticBag()
+
+    Init(string $moduleName, ASTProgram $ast) {
+        $this->moduleName = $moduleName
+        $this->ast = $ast
+    }
+
+    public func addSymbol(string $name, string $typeName, bool $isConst = false, string $kind = "var"): void {
+        $this->symbols = array_push($this->symbols, new PreparedSymbol($name, $typeName, $isConst, $kind))
+    }
+
+    public func hasErrors(): bool {
+        return $this->diagnostics->hasErrors()
+    }
+}
+
+public class CompilerAnalyzer {
+    public func analyze(ASTProgram $ast, string $file = "main.joss"): PreparedProgram {
+        PreparedProgram $prepared = new PreparedProgram($ast->moduleName, $ast)
+        foreach ($ast->functions as $fn) {
+            $prepared->addSymbol($fn->name, $fn->returnType, true, "func")
+            foreach ($fn->params as $param) {
+                ($param->typeName == "") ? {
+                    $prepared->diagnostics->addError("JOSS-TYPE-011", $file, $fn->line, $fn->column, "El parámetro $" . $param->name . " debe declarar un tipo explícito.", "Usa mixed $" . $param->name . " si es dinámico.")
+                }
+                (CompilerTypeSystem::isRemovedAlias($param->typeName)) ? {
+                    $prepared->diagnostics->addError("JOSS-TYPE-009", $file, $fn->line, $fn->column, "Alias de tipo retirado: " . $param->typeName)
+                }
+            }
+            (CompilerTypeSystem::isRemovedAlias($fn->returnType)) ? {
+                $prepared->diagnostics->addError("JOSS-TYPE-009", $file, $fn->line, $fn->column, "Alias de tipo retirado en retorno: " . $fn->returnType)
+            }
+            $this->analyzeStatements($fn->body, $fn->returnType, $file, $prepared)
+        }
+        $this->analyzeStatements($ast->statements, "", $file, $prepared)
+        return $prepared
+    }
+
+    private func analyzeStatements(array<ASTStmt> $stmts, string $expectedReturn, string $file, PreparedProgram $prepared) : void {
+        foreach ($stmts as $stmt) {
+            ($stmt->kind == "var_decl") ? {
+                (CompilerTypeSystem::isRemovedAlias($stmt->declaredType)) ? {
+                    $prepared->diagnostics->addError("JOSS-TYPE-009", $file, $stmt->line, $stmt->column, "Alias de tipo retirado: " . $stmt->declaredType)
+                }
+                ($stmt->declaredType != "" && count($stmt->exprs) > 0 && $stmt->exprs [0]->inferredType != "") ? {
+                    (!CompilerTypeSystem::isAssignable($stmt->declaredType, $stmt->exprs [0]->inferredType)) ? {
+                        $prepared->diagnostics->addError("JOSS-TYPE-008", $file, $stmt->line, $stmt->column, "Tipo incompatible en declaración de $" . $stmt->name)
+                    }
+                }
+                $prepared->addSymbol($stmt->name, $stmt->declaredType, $stmt->isConst, "var")
+            }
+            ($stmt->kind == "return" && $expectedReturn != "" && count($stmt->exprs) > 0 && $stmt->exprs [0]->inferredType != "") ? {
+                (!CompilerTypeSystem::isAssignable($expectedReturn, $stmt->exprs [0]->inferredType)) ? {
+                    $prepared->diagnostics->addError("JOSS-TYPE-008", $file, $stmt->line, $stmt->column, "Tipo de retorno incompatible: se esperaba " . $expectedReturn)
+                }
+            }
+        }
+    }
+}
