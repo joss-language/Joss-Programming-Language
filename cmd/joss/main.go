@@ -21,6 +21,7 @@ import (
 	"github.com/jossecurity/joss/pkg/parser"
 	"github.com/jossecurity/joss/pkg/pluginpkg"
 	"github.com/jossecurity/joss/pkg/template"
+	"github.com/jossecurity/joss/pkg/viewtemplate"
 	"github.com/jossecurity/joss/std"
 	"golang.org/x/term"
 )
@@ -588,8 +589,12 @@ func appendProjectPluginUnits(units []semanticanalyzer.SourceUnit, entryFilename
 func projectUsesHTTPServer(filename string) bool {
 	units, _ := semanticanalyzer.LoadProject(filename, "app")
 	units = appendProjectPluginUnits(units, filename)
-	analysis := core.AnalyzeSourceUnits(units)
-	return preparedProgramUsesHTTPServer(analysis.Prepared)
+	for _, unit := range units {
+		if programHasCall(unit.Program, mayCallHTTPServer) {
+			return preparedProgramUsesHTTPServer(core.AnalyzeSourceUnits(units).Prepared)
+		}
+	}
+	return false
 }
 
 // lowerPreparedProject is the single CLI entry to the canonical native IR
@@ -669,6 +674,10 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 	}
 	report.PrintComplexityWarnings(os.Stderr)
 
+	if _, err := os.Stat("assets/css"); err == nil {
+		core.CompileStyles()
+		defer core.CleanupAssetCache()
+	}
 	if trace {
 		fmt.Println("  [trace] 2. Generando Joss Native IR (Lowering)...")
 	}
@@ -693,32 +702,12 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 		fmt.Printf("Error de capacidades AOT: %v\n", err)
 		return "", fmt.Errorf("capacidades AOT no disponibles: %w", err)
 	}
-	if _, err := os.Stat("assets/css"); err == nil {
-		core.CompileStyles()
-		defer core.CleanupAssetCache()
-		if refreshedIR, refreshErr := lowerPreparedProject(report.Prepared, filename); refreshErr == nil {
-			irProg = refreshedIR
-		}
-	}
 	if trace {
 		fmt.Println("  [trace] 3. IR validado; seleccionando destino del backend nativo...")
 	}
 
 	if trace {
 		fmt.Printf("  [trace] 4. Generando código máquina y enlazando ejecutable (backend: %s)...\n", bKind)
-	}
-
-	// 5. Pre-fetch database seed data for GranDB native compilation if DB is configured
-	var seedTables map[string][]map[string]string
-	envDetect := core.DetectAndLoadEnv(nil)
-	if len(envDetect.EnvMap) > 0 {
-		dbDriver := strings.ToLower(strings.TrimSpace(envDetect.EnvMap["DB"]))
-		if dbDriver == "" {
-			dbDriver = strings.ToLower(strings.TrimSpace(envDetect.EnvMap["DB_CONNECTION"]))
-		}
-		if dbDriver != "" {
-			seedTables = extractGranDBSeedTables(dbDriver, envDetect.EnvMap, trace)
-		}
 	}
 
 	res, err := native.BuildProgram(irProg, native.BuildOptions{
@@ -729,7 +718,6 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 		Debug:      debug,
 		Release:    release,
 		GUI:        enableGUI,
-		SeedTables: seedTables,
 	})
 	if err != nil {
 		fmt.Printf("Error generando ejecutable nativo: %v\n", err)
@@ -784,6 +772,25 @@ func executeScript(filename string) {
 			core.CompileStyles()
 		}
 	}
+	enableGUI := strings.EqualFold(strings.TrimSpace(os.Getenv("JOSS_GUI")), "true")
+	var cachePath string
+	if nativeHotReloadEnabled() {
+		path, viewHashes, err := prepareNativeJITCache(filename, report.Prepared, enableGUI)
+		if err == nil {
+			cachePath = path
+			if nativeJITCacheHit(path) {
+				viewsRoot := filepath.Join("app", "views")
+				current, syncErr := viewtemplate.SyncProjectViewChunks(viewsRoot, filepath.Join(core.AssetCacheRoot, "views"))
+				if syncErr == nil && viewStructureMapsEqual(viewHashes, current) {
+					announceNativeJITCacheHit()
+					exitCode, execErr := executeLinkedNativeJIT(path)
+					finishLinkedNativeJIT(exitCode, execErr)
+					return
+				}
+				cachePath = ""
+			}
+		}
+	}
 	irProg, irErr := lowerPreparedProject(report.Prepared, filename)
 	if irErr != nil {
 		fmt.Fprintf(os.Stderr, "[Execution] shared IR pipeline failed: %v\n", irErr)
@@ -806,15 +813,9 @@ func executeScript(filename string) {
 	}
 
 	if isNativeCapabilityGap(jitErr) {
-		handled, exitCode, llvmErr := executeViaNativeLLVMJIT(irProg, report.Prepared, filename)
+		handled, exitCode, llvmErr := executeViaNativeLLVMJIT(irProg, report.Prepared, filename, cachePath, enableGUI)
 		if handled {
-			if llvmErr != nil {
-				fmt.Fprintf(os.Stderr, "Native JIT execution failed: %v\n", llvmErr)
-				os.Exit(1)
-			}
-			if exitCode != 0 {
-				os.Exit(exitCode)
-			}
+			finishLinkedNativeJIT(exitCode, llvmErr)
 			return
 		}
 		if llvmErr != nil {
@@ -824,6 +825,16 @@ func executeScript(filename string) {
 
 	fmt.Fprintf(os.Stderr, "[Execution] Native JIT compilation failed: %v\n", jitErr)
 	os.Exit(1)
+}
+
+func finishLinkedNativeJIT(exitCode int, err error) {
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Native JIT execution failed: %v\n", err)
+		os.Exit(1)
+	}
+	if exitCode != 0 {
+		os.Exit(exitCode)
+	}
 }
 
 func executeEval(source string, asJSON bool) {
@@ -1033,10 +1044,4 @@ func handleIndexNowCommand(args []string) {
 	fmt.Println("  El servidor web nativo de Joss responderá de forma interna y automática en:")
 	fmt.Printf("  GET /%s.txt\n", key)
 	fmt.Println("  (No requiere crear archivos físicos ni rutas manuales en routes.joss)")
-}
-
-func extractGranDBSeedTables(driver string, envMap map[string]string, trace bool) map[string][]map[string]string {
-	// Nunca volcar ni incrustar datos de la base de datos dentro del ejecutable:
-	// las consultas deben ejecutarse siempre en runtime contra la BD configurada.
-	return nil
 }

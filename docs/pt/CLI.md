@@ -28,6 +28,8 @@ joss update [-f|--canary|--stable]
 - `run [archivo]`: Executa um script `.joss` após analisar o projeto (`LoadProject`) através do motor **Joss Native JIT** (Tier-1 código de máquina / Tier-2 LLVM). Os erros semânticos bloqueiam a execução; os warnings não.
 - `repl`: Inicia o console interativo (Read-Eval-Print Loop) com prompt `joss> ` sobre Joss Native para avaliar expressões, testar funções e experimentar código em tempo real. Digite `exit` ou pressione `Ctrl+C` para sair.
 - `server start` (ou `joss server`): Requer `main.joss`. Inicia o servidor HTTP nativo (`std/http` + `runtime/native/joss_web_rt.c`). Pressione `q` ou `Ctrl+C` para pará-lo com segurança.
+  O servidor com recarga ao vivo analisa o projeto novamente ao iniciar. Se o executável nativo estiver em cache e a estrutura das vistas coincidir, ele atualiza os fragmentos de HTML e reutiliza o executável sem gerar IR ou código de máquina novamente.
+
 - `program start`: Compila e inicia o aplicativo de desktop. No Windows, aplicativos que iniciam com `Server::start()` escutam em loopback e abrem uma janela do Microsoft Edge no modo de aplicativo. Fechar essa janela encerra o servidor local. Os executáveis gerados com `joss build --gui` têm o mesmo ciclo de vida no Windows. Ao executar `joss program start` em um terminal, você também pode encerrá-lo com `q`.
 - `build [archivo.joss]`: Executa a análise semântica (`PreparedProgram`), lowering para Joss Native IR (`pkg/ir`), verificação SSA e compilação AOT (`pkg/backend/native` + `pkg/backend/llvm`), gerando um binário standalone autônomo sem runtime Go embarcado nem DLLs externas.
   - **Binários CLI puros**: São compilados para código de máquina puro ultracompacto (~14 KB - 32 KB) sem dependências externas.

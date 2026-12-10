@@ -37,6 +37,40 @@ func TestRetiredInterpreterFlagsAreRejected(t *testing.T) {
 	}
 }
 
+func TestNativeJITCacheKeysUseAnalyzedSourceAndEmbeddedEnv(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("JOSS_HOT_RELOAD_URL", "http://127.0.0.1:1/events")
+	write := func(path, contents string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prepare := func() *semanticanalyzer.PreparedProgram {
+		t.Helper()
+		units, issues := semanticanalyzer.LoadProject("main.joss", "app")
+		if len(issues) > 0 {
+			t.Fatal(issues)
+		}
+		return &semanticanalyzer.PreparedProgram{Units: units}
+	}
+	key := func(prepared *semanticanalyzer.PreparedProgram) string {
+		return computeNativeJITCacheKey("main.joss", prepared, false, nil)
+	}
+	write("main.joss", `print("original")`)
+	write("env.joss", "APP_ENV=local\n")
+	compiled := prepare()
+	original := key(compiled)
+	write("main.joss", `print("edited")`)
+	if key(compiled) != original || key(prepare()) == original {
+		t.Fatal("cache key must identify the source that was parsed")
+	}
+	write("env.joss", "APP_ENV=other\n")
+	if key(compiled) == original {
+		t.Fatal("changing embedded request environment must invalidate the cache")
+	}
+}
+
 func TestServerChildPreservesNativeModeThroughReload(t *testing.T) {
 	got := serverChildArgs("main.joss", []string{"--port=9000"})
 	want := []string{"run", "main.joss", "--port=9000"}

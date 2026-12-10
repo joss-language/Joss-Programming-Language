@@ -30,6 +30,9 @@ después a MySQL, PostgreSQL o SQL Server conserva el mismo flujo de migraciones
 - Archivos estáticos de `public/` servidos directamente en la raíz `/` (sin prefijo `/public/`) y recursos dinámicos (CSS/SCSS compilado en caché efímera y JS) bajo `/assets/`.
 - Hot-reload quirúrgico de estilos (`.scss`/`.css`), scripts (`.js`), vistas HTML (`.joss.html` sin reiniciar el servidor cuando cambia el marcado estático) y lógica `.joss` con compilación JIT rápida. Los fragmentos HTML estáticos se guardan atómicamente como texto en `assets/.joss_cache/views/` y el runtime Joss los recompone con las expresiones dinámicas de la vista.
 - CSRF, CORS, headers de seguridad y WebSockets.
+
+  Las solicitudes web que modifican datos pueden enviar el token CSRF de la sesión en el campo `_token` o en el encabezado `X-CSRF-Token`. Si el campo contiene un valor, el servidor lo verifica primero.
+
 - Sesiones persistentes en archivo por defecto, o drivers `memory` y `redis`.
 - La cookie canónica de sesión es `joss_session`; se acepta `JOSS_SESSION` por compatibilidad.
 - `HttpRequestParser` en `std/http/request.joss` es la fuente canónica para método, ruta/query, headers, cookies y campos de formularios URL-encoded o JSON. El intérprete invoca ese parser al recibir una petición cruda.

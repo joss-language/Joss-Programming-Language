@@ -1,6 +1,7 @@
 package pluginpkg
 
 import (
+	"crypto/sha256"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -45,8 +46,9 @@ func ExtractArchiveSourceUnits(archivePath string) ([]semanticanalyzer.SourceUni
 			prog, decErr := bytecode.Decode(content)
 			if decErr == nil && prog != nil {
 				units = append(units, semanticanalyzer.SourceUnit{
-					Path:    "<plugin:" + pluginLabel + "/" + filepath.ToSlash(name) + ">",
-					Program: prog,
+					Path:       "<plugin:" + pluginLabel + "/" + filepath.ToSlash(name) + ">",
+					Program:    prog,
+					SourceHash: sha256.Sum256(content),
 				})
 			}
 		case strings.HasSuffix(lower, ".joss"):
@@ -55,8 +57,9 @@ func ExtractArchiveSourceUnits(archivePath string) ([]semanticanalyzer.SourceUni
 			prog := p.ParseProgram()
 			if prog != nil && len(p.Errors()) == 0 {
 				units = append(units, semanticanalyzer.SourceUnit{
-					Path:    "<plugin:" + pluginLabel + "/" + filepath.ToSlash(name) + ">",
-					Program: prog,
+					Path:       "<plugin:" + pluginLabel + "/" + filepath.ToSlash(name) + ">",
+					Program:    prog,
+					SourceHash: sha256.Sum256(content),
 				})
 			}
 		}

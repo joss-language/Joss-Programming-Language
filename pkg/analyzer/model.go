@@ -9,8 +9,9 @@ import (
 )
 
 type SourceUnit struct {
-	Path    string
-	Program *parser.Program
+	Path       string
+	Program    *parser.Program
+	SourceHash [32]byte // SHA-256 of the input that produced Program, when available.
 }
 
 type Parameter struct {

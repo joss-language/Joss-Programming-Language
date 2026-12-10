@@ -459,7 +459,9 @@ func walkAndProcessProjectViews(viewsRoot string, writeCacheDir string) (map[str
 		}
 		hashes[dotName] = structHash
 		if writeCacheDir != "" {
-			_ = WriteViewChunksFile(writeCacheDir, dotName, chunks)
+			if err := WriteViewChunksFile(writeCacheDir, dotName, chunks); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return hashes, nil

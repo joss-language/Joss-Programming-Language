@@ -469,7 +469,10 @@ bool $isApiRoute = str_starts_with($path, "/api/")
         $sessCsrf = strval($webSession->get("_csrf_token", ""))
     }
     (strlen($sessCsrf) > 0) ? {
-        string $reqCsrf = strval($requestData ["_token"] ?? ($headers ["x-csrf-token"] ?? ""))
+        string $reqCsrf = strval($requestData ["_token"] ?? "")
+        (strlen($reqCsrf) == 0) ? {
+            $reqCsrf = strval($headers ["x-csrf-token"] ?? "")
+        }
         (!Csrf::verify($reqCsrf, $sessCsrf)) ? {
             string $csrfReason = (strlen($reqCsrf) == 0) ? "token _token/X-CSRF-TOKEN ausente en la solicitud" : "el token _token enviado no coincide con csrf_token de la sesión"
             ($deceptionEnabled) ? {

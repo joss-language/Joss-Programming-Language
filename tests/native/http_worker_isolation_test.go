@@ -36,6 +36,7 @@ public class Main { Init main() { Server::start() } }
 	routes := `
 Router::get("/first", "Hello@first")
 Router::get("/second", "Hello@second")
+Router::post("/second", "Hello@second")
 `
 	if err := os.WriteFile(filepath.Join(dir, "routes.joss"), []byte(routes), 0600); err != nil {
 		t.Fatal(err)
@@ -92,5 +93,50 @@ Router::get("/second", "Hello@second")
 	}
 	if strings.TrimPrefix(f.body, onePrefix) == strings.TrimPrefix(second, twoPrefix) {
 		t.Fatalf("requests shared the CSRF token: first=%q second=%q", f.body, second)
+	}
+
+	response, err := client.Get(base + "/second?owner=csrf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrfBody, err := io.ReadAll(response.Body)
+	response.Body.Close()
+	if err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("get CSRF field: status=%d err=%v", response.StatusCode, err)
+	}
+	field, found := strings.CutPrefix(string(csrfBody), "csrf:second:"+csrfPrefix)
+	token, _, closed := strings.Cut(field, `"`)
+	if !found || !closed || token == "" || len(response.Cookies()) == 0 {
+		t.Fatal("CSRF form did not contain a token and session cookie")
+	}
+	for _, tc := range []struct {
+		name, form, header string
+		want               int
+	}{
+		{name: "header", header: token, want: http.StatusOK},
+		{name: "form", form: "_token=" + token, want: http.StatusOK},
+		{name: "missing", want: http.StatusNotFound},
+		{name: "wrong header", header: "wrong", want: http.StatusNotFound},
+		{name: "wrong explicit form token", form: "_token=wrong", header: token, want: http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodPost, base+"/second?owner=csrf", strings.NewReader(tc.form))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set("X-CSRF-Token", tc.header)
+			for _, cookie := range response.Cookies() {
+				req.AddCookie(cookie)
+			}
+			post, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer post.Body.Close()
+			if post.StatusCode != tc.want {
+				t.Errorf("status=%d want=%d", post.StatusCode, tc.want)
+			}
+		})
 	}
 }

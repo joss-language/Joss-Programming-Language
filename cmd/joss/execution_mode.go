@@ -19,14 +19,27 @@ func preparedProgramUsesHTTPServer(prepared *semanticanalyzer.PreparedProgram) b
 		if strings.HasPrefix(strings.ReplaceAll(unit.Path, `\`, "/"), "<std/") {
 			continue
 		}
-		if programCallsHTTPServer(prepared, unit.Program) {
+		if programHasCall(unit.Program, func(call *parser.CallExpression) bool {
+			fact, exists := prepared.ResolvedCall(call)
+			return exists && isHTTPServerStartTarget(fact.TargetID)
+		}) {
 			return true
 		}
 	}
 	return false
 }
 
-func programCallsHTTPServer(prepared *semanticanalyzer.PreparedProgram, program *parser.Program) bool {
+func mayCallHTTPServer(call *parser.CallExpression) bool {
+	// The analyzer's method TargetID ends with the parsed member name,
+	// including indirect receiver expressions and qualified class names.
+	member, ok := call.Function.(*parser.MemberExpression)
+	if !ok || member.Property == nil {
+		return false
+	}
+	return isHTTPServerStartTarget("HttpServer::" + member.Property.Value)
+}
+
+func programHasCall(program *parser.Program, matches func(*parser.CallExpression) bool) bool {
 	if program == nil {
 		return false
 	}
@@ -51,10 +64,8 @@ func programCallsHTTPServer(prepared *semanticanalyzer.PreparedProgram, program 
 				return false
 			}
 			seen[pointer] = struct{}{}
-			if call, ok := value.Interface().(*parser.CallExpression); ok {
-				if fact, exists := prepared.ResolvedCall(call); exists && isHTTPServerStartTarget(fact.TargetID) {
-					return true
-				}
+			if call, ok := value.Interface().(*parser.CallExpression); ok && matches(call) {
+				return true
 			}
 			return visit(value.Elem())
 		case reflect.Struct:

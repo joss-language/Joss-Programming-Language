@@ -29,6 +29,9 @@ PostgreSQL, or SQL Server keeps the same migration flow.
 - Static files from `public/` served directly at the root `/` (without the `/public/` prefix) and dynamic resources (CSS/SCSS compiled in an ephemeral cache and JS) under `/assets/`.
 - Surgical hot-reload for styles (`.scss`/`.css`), scripts (`.js`), HTML views (`.joss.html` without restarting the server when static markup changes) and `.joss` logic with fast JIT compilation. Static HTML fragments are written atomically as text under `assets/.joss_cache/views/`, and the Joss runtime recomposes them with the view's dynamic expressions.
 - CSRF, CORS, security headers and WebSockets.
+
+  Web requests that modify data can send the session's CSRF token in the `_token` field or the `X-CSRF-Token` header. If the field has a value, the server verifies it first.
+
 - Persistent sessions in file by default, or `memory` and `redis` drivers.
 - The canonical session cookie is `joss_session`; `JOSS_SESSION` remains accepted for compatibility.
 - `HttpRequestParser` in `std/http/request.joss` is the canonical source for method, route/query, headers, cookies, and URL-encoded or JSON form fields. The interpreter invokes this parser when it receives a raw request.
