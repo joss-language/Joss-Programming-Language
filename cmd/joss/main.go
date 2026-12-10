@@ -36,60 +36,60 @@ func requestShutdown(requested chan struct{}, once *sync.Once) {
 	once.Do(func() { close(requested) })
 }
 
-func main() {
-	if len(os.Args) >= 2 {
-		cmd := os.Args[1]
-		isServerStart := cmd == "server" && len(os.Args) >= 3 && os.Args[2] == "start"
-		isProgramStart := cmd == "program" && len(os.Args) >= 3 && os.Args[2] == "start"
-		if isServerStart || isProgramStart {
-			// Listener global en background para terminar con la tecla "q" sin requerir Enter
-			go func() {
-				fd := int(os.Stdin.Fd())
-				if term.IsTerminal(fd) {
-					state, err := term.MakeRaw(fd)
-					if err == nil {
-						defer term.Restore(fd, state)
-						var buf [1]byte
-						for {
-							n, err := os.Stdin.Read(buf[:])
-							if err != nil || n == 0 {
-								break
-							}
-							char := buf[0]
-							// Si se presiona 'q' o 'Q', salimos
-							if char == 'q' || char == 'Q' {
-								term.Restore(fd, state)
-								fmt.Println("\n" + i18n.Tr("cliTerminateByKey"))
-								requestCLIShutdown()
-								return
-							}
-							// Soportar Ctrl+C (ASCII 3) para interrupción estándar
-							if char == 3 {
-								term.Restore(fd, state)
-								requestCLIShutdown()
-								return
-							}
-						}
-					}
-				}
-
-				// Fallback si no es una terminal o falla MakeRaw
-				reader := bufio.NewReader(os.Stdin)
-				for {
-					text, err := reader.ReadString('\n')
-					if err != nil {
-						return
-					}
-					if strings.TrimSpace(text) == "q" {
-						fmt.Println("\n" + i18n.Tr("cliTerminateByKey"))
-						requestCLIShutdown()
-						return
-					}
-				}
-			}()
-		}
+func listenForCLIShutdown() func() {
+	fd := int(os.Stdin.Fd())
+	var state *term.State
+	if term.IsTerminal(fd) {
+		state, _ = term.MakeRaw(fd)
 	}
+	var once sync.Once
+	restore := func() {
+		once.Do(func() {
+			if state != nil {
+				_ = term.Restore(fd, state)
+			}
+		})
+	}
+	stopByKey := func() {
+		restore()
+		fmt.Println("\n" + i18n.Tr("cliTerminateByKey"))
+		requestCLIShutdown()
+	}
+	go func() {
+		defer restore()
+		if state != nil {
+			var key [1]byte
+			for {
+				if n, err := os.Stdin.Read(key[:]); err != nil || n == 0 {
+					return
+				}
+				switch key[0] {
+				case 'q', 'Q':
+					stopByKey()
+					return
+				case 3: // Ctrl+C in raw mode.
+					restore()
+					requestCLIShutdown()
+					return
+				}
+			}
+		}
+		reader := bufio.NewReader(os.Stdin)
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			if strings.EqualFold(strings.TrimSpace(line), "q") {
+				stopByKey()
+				return
+			}
+		}
+	}()
+	return restore
+}
 
+func main() {
 	if len(os.Args) < 2 {
 		printHelp()
 		os.Exit(1)
@@ -111,6 +111,7 @@ func main() {
 		handleIndexNowCommand(os.Args[2:])
 	case "server":
 		if len(os.Args) >= 3 && os.Args[2] == "start" {
+			defer listenForCLIShutdown()()
 			handleServerStart(os.Args[3:])
 		} else {
 			fmt.Printf("%s joss server start [--no-watch] [--port=8000]\n", i18n.Tr("cliUsageLabel"))

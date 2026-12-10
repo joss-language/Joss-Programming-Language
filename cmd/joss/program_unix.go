@@ -41,7 +41,7 @@ func startProgram(args []string) {
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin
 	cmd.Env = append(os.Environ(), "JOSS_GUI=true", "JOSS_PROGRAM_START=true")
-	if runErr := cmd.Run(); runErr != nil {
+	if runErr := waitForDesktopProgram(cmd); runErr != nil {
 		fmt.Printf("❌ [Desktop GUI] Error ejecutando aplicación nativa: %v\n", runErr)
 		os.Exit(1)
 	}

@@ -180,14 +180,22 @@ func TestNative_GUI_WindowsServerImportOnlyForAppMode(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				hasShellExecute := false
+				desktopImports := map[string]bool{
+					"shellexecuteexa:shell32.dll":              false,
+					"registerwaitforsingleobject:kernel32.dll": false,
+					"enumwindows:user32.dll":                   false,
+					"iswindowvisible:user32.dll":               false,
+				}
 				for _, symbol := range imports {
-					if strings.EqualFold(symbol, "ShellExecuteA:SHELL32.dll") {
-						hasShellExecute = true
+					name := strings.ToLower(symbol)
+					if _, tracksLifecycle := desktopImports[name]; tracksLifecycle {
+						desktopImports[name] = true
 					}
 				}
-				if hasShellExecute != mode.gui {
-					t.Fatalf("ShellExecuteA imported = %t, want %t", hasShellExecute, mode.gui)
+				for symbol, imported := range desktopImports {
+					if imported != mode.gui {
+						t.Errorf("%s imported = %t, want %t", symbol, imported, mode.gui)
+					}
 				}
 			})
 		}

@@ -96,7 +96,10 @@ public class HttpServer {
         }
 
         ($desktop) ? {
-            bool $opened = joss_desktop_open_raw("--app=http://127.0.0.1:" . strval($port) . "/")
+            string $portText = strval($port)
+            string $profile = env("LOCALAPPDATA", env("TEMP", ".")) . "\\Joss\\Desktop\\" . $portText
+            string $arguments = "--no-first-run --disable-background-mode --user-data-dir=\"" . $profile . "\" --app=http://127.0.0.1:" . $portText . "/"
+            bool $opened = joss_desktop_open_raw($arguments)
             (!$opened) ? {
                 $server->close()
                 throw "No se pudo abrir la ventana de escritorio con Microsoft Edge."
