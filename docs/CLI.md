@@ -118,9 +118,31 @@ joss new plugin mi_plugin
 ```
 
 - `new web` / `new`: Genera la estructura MVC completa de una aplicación web con motor de vistas, rutas, middleware y ORM.
-- `new console`: Genera una plantilla ligera para herramientas de línea de comandos (`main.joss`, `env.joss`, `joss.yaml` y `app/`).
+- `new console`: Genera una plantilla ligera para herramientas de línea de comandos (`main.joss`, `env.joss` y `app/`).
 - `new package`: Crea una estructura declarativa de paquete para el gestor `pub`.
 - `new plugin`: Crea un proyecto de plugin multilenguaje oficial traducible a bytecode binario `.jp`.
+
+---
+
+### Docker
+
+Las plantillas web y de consola incluyen un `Dockerfile` multietapa. La primera
+etapa verifica y descarga una versión fija de Joss para Linux AMD64 o ARM64 y
+compila `main.joss`. La imagen final ejecuta el binario AOT como usuario sin
+privilegios. Configura el entorno en Docker, Compose o el panel de despliegue.
+
+```bash
+docker build -t mi-proyecto .
+docker run --rm -p 127.0.0.1:8080:8080 -v joss-data:/app/storage mi-proyecto
+```
+
+El ejemplo usa la plantilla web y guarda SQLite y los datos locales en el
+volumen. Define `JWT_SECRET` y las credenciales de tu aplicación en el entorno
+de despliegue. Para MySQL, indica `DB=mysql` y su configuración. Puedes ajustar
+`JOSS_RUNTIME_PACKAGES` a las bibliotecas que use tu aplicación y
+`JOSS_RELEASE` a una versión publicada compatible. La plantilla de consola
+se ejecuta con `docker run --rm mi-proyecto` y comienza sin paquetes adicionales
+de runtime. Los proyectos de paquete y plugin se importan en otra aplicación.
 
 ---
 

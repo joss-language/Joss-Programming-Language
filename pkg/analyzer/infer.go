@@ -168,6 +168,19 @@ func (a *Analyzer) inferExpressionNode(expression parser.Expression, current *sc
 	case *parser.MemberExpression:
 		a.checkRawMemoryReference(node)
 		return a.inferMember(node, current)
+	case *parser.AddrOfExpression:
+		target := a.inferExpression(node.Target, current)
+		return typesystem.Type{Kind: typesystem.Ptr, Element: &target}
+	case *parser.DerefExpression:
+		pointer := a.inferExpression(node.Target, current)
+		if pointer.Kind == typesystem.Ptr && pointer.Element != nil {
+			return *pointer.Element
+		}
+		a.add("JOSS-TYPE-002", diagnostics.SeverityError, a.file, node.Token,
+			fmt.Sprintf("Cannot dereference value of type `%s`; a raw pointer is required.", pointer.String()),
+			"The unary `*` operator reads the element addressed by a pointer.",
+			"Use a value of type `T*` inside `unsafe { ... }`.")
+		return typesystem.Type{Kind: typesystem.Unknown}
 	case *parser.CallExpression:
 		return a.inferCall(node, current)
 	case *parser.FunctionLiteral:

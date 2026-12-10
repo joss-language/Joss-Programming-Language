@@ -3,7 +3,9 @@ package native_test
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -93,6 +95,46 @@ func TestPhase0_NoHardcodedEnvMasterSecret(t *testing.T) {
 	t.Setenv("JOSS_MASTER_KEY", "")
 	if _, err := crypto.ResolveEnvEncryptionKey(); err == nil {
 		t.Fatalf("expected ResolveEnvEncryptionKey to fail when JOSS_ENV_KEY and JOSS_MASTER_KEY are unset")
+	}
+}
+
+func TestNative_LinuxProcessEnvironmentParity(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires a Linux native runner")
+	}
+	dir := t.TempDir()
+	source := filepath.Join(dir, "main.joss")
+	if err := os.WriteFile(source, []byte(`
+echo env("JOSS_TEST_DOCKER_VALUE", "missing")
+echo env("JOSS_TEST_DOCKER_FALLBACK", "missing")
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "env.joss"), []byte("JOSS_TEST_DOCKER_VALUE=\"file\"\nJOSS_TEST_DOCKER_FALLBACK=\"fallback\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := buildJossCLIBinaryForTest(t)
+	t.Setenv("JOSS_TEST_DOCKER_VALUE_OTHER", "wrong key")
+	t.Setenv("JOSS_TEST_DOCKER_VALUE", "runtime # \"one\"=two\nlast line")
+	t.Setenv("JOSS_TEST_DOCKER_FALLBACK", "")
+	binary := filepath.Join(dir, "native")
+	build := exec.Command(joss, "build", source, "-o", binary)
+	build.Dir = dir
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	for mode, command := range map[string]*exec.Cmd{
+		"jit": exec.Command(joss, "run", source),
+		"aot": exec.Command(binary),
+	} {
+		t.Run(mode, func(t *testing.T) {
+			command.Dir = dir
+			out, err := command.CombinedOutput()
+			const want = "runtime # \"one\"=two\nlast line\nfallback"
+			if err != nil || strings.TrimSpace(string(out)) != want {
+				t.Fatalf("%s output %q, want %q (error: %v)", mode, out, want, err)
+			}
+		})
 	}
 }
 

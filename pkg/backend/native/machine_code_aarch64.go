@@ -231,7 +231,14 @@ func (b *ARM64Builder) CompileInMemory(prog *ir.Program) (InMemoryExecutable, er
 		_ = block.Free()
 		return nil, fmt.Errorf("ARM64 JIT code protection failed: %w", err)
 	}
-	return &ARM64JITExecutable{Block: block, inheritProcessEnv: b.target.OS != "windows" && programUsesAny(b.prog, "joss_process_run")}, nil
+	return &ARM64JITExecutable{Block: block, inheritProcessEnv: b.usesProcessEnvironment()}, nil
+}
+
+func (b *ARM64Builder) usesProcessEnvironment() bool {
+	if b.target.OS == "linux" || b.target.OS == "android" {
+		return programUsesAny(b.prog, "env", "joss_process_run")
+	}
+	return b.target.OS != "windows" && programUsesAny(b.prog, "joss_process_run")
 }
 
 func (b *ARM64Builder) SetSeedTables(tables map[string][]map[string]string) {
@@ -251,7 +258,7 @@ func (b *ARM64Builder) UsesExtendedStdlib() bool {
 
 func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel("_start")
-	if b.target.OS != "windows" && programUsesAny(b.prog, "joss_process_run") {
+	if b.usesProcessEnvironment() {
 		if b.isJITMode {
 			b.emitMovReg(regX2, regX0)
 		} else if b.target.OS != "darwin" {
@@ -6026,7 +6033,9 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.emitProlog(32)
 	b.emitStr(regX0, regX29, 16) // key
 	b.emitStr(regX1, regX29, 24) // defaultVal
-	if b.target.OS == "darwin" && !b.isJITMode {
+	if b.target.OS == "linux" || b.target.OS == "android" {
+		b.emitLookupProcessEnv()
+	} else if b.target.OS == "darwin" && !b.isJITMode {
 		b.emitCmp(regX0, regXZR)
 		b.emitBranchCond(condEQ, ".arm64_env_use_default")
 		b.emitDynamicImportCall("c", "getenv")

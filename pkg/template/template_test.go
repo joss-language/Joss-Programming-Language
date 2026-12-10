@@ -26,7 +26,20 @@ func TestGeneratedProjectsUseCanonicalParsableJoss(t *testing.T) {
 			root := filepath.Join(t.TempDir(), tt.name)
 			tt.create(root)
 
-			err := filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
+			dockerfile, err := os.ReadFile(filepath.Join(root, "Dockerfile"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, contract := range []string{"sha256sum -c", "joss build main.joss", "COPY --from=builder", "USER 10001:10001", `ENTRYPOINT ["/app/main"]`} {
+				if !strings.Contains(string(dockerfile), contract) {
+					t.Errorf("%s Dockerfile is missing %q", tt.name, contract)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(root, "entrypoint.sh")); !os.IsNotExist(err) {
+				t.Errorf("%s Dockerfile must start the executable directly: %v", tt.name, err)
+			}
+
+			err = filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
 				if walkErr != nil || info.IsDir() || filepath.Ext(path) != ".joss" || filepath.Base(path) == "env.joss" {
 					return walkErr
 				}

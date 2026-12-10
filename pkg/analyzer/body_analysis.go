@@ -179,7 +179,7 @@ func (a *Analyzer) analyzeStatement(statement parser.Statement, current *scope) 
 		return a.analyzeBlock(node, newScope(current))
 	case *parser.UnsafeBlockStatement:
 		if node.Body != nil {
-			a.markUsedInBlock(node.Body, current)
+			return a.analyzeBlock(node.Body, newScope(current))
 		}
 	case *parser.RegionStatement:
 		if node.Capacity != nil {
@@ -377,7 +377,7 @@ func (a *Analyzer) analyzeDeclaration(node *parser.LetStatement, current *scope,
 	}
 	if inferred {
 		declaredType = typesystem.MergeInference(declaredType, valueType)
-	} else if node.Value != nil && !a.assignableExpression(declaredType, valueType, node.Value) {
+	} else if node.Value != nil && !isExplicitRawPointerCast(node.Token.Literal, declaredType, valueType) && !a.assignableExpression(declaredType, valueType, node.Value) {
 		a.typeMismatch("JOSS-TYPE-002", name, declaredType, valueType, node.Name.Token, "initializer")
 	} else if node.Value != nil {
 		a.warnUnsafeCollectionNarrowing(declaredType, valueType, node.Value, node.Name.Token)
@@ -388,6 +388,11 @@ func (a *Analyzer) analyzeDeclaration(node *parser.LetStatement, current *scope,
 	}
 	initialized := node.Value != nil || !warnUnused || kind != symbolVariable
 	current.put(&symbol{Name: name, Type: declaredType, Kind: kind, Token: node.Name.Token, File: a.file, Dynamic: dynamic, Inferred: inferred, Constant: node.IsConst, Used: !warnUnused, Initialized: initialized})
+}
+
+func isExplicitRawPointerCast(source string, destination, value typesystem.Type) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(source)), "explicit ") &&
+		destination.Kind == typesystem.Ptr && value.Kind == typesystem.Int
 }
 
 func (a *Analyzer) validateDeclaredType(declaredType typesystem.Type, token parser.Token, context string) {

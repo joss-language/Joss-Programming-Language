@@ -118,6 +118,7 @@ const (
 	YIELD      = "YIELD"
 	AWAIT      = "AWAIT"
 	RECORD     = "RECORD"
+	STRUCT     = "STRUCT"
 	EXTERN     = "EXTERN"
 	UNSAFE     = "UNSAFE"
 	EXPLICIT   = "EXPLICIT"
@@ -178,6 +179,8 @@ var keywords = map[string]TokenType{
 	"async":      ASYNC,
 	"await":      AWAIT,
 	"record":     RECORD,
+	"struct":     STRUCT,
+	"unsafe":     UNSAFE,
 	"extern":     EXTERN,
 	"explicit":   EXPLICIT,
 	"region":     REGION,
@@ -344,7 +347,7 @@ func IsControlKeyword(ident string) bool {
 // IsDeclarationKeyword returns true if ident is a declaration keyword that may introduce a block (e.g. class, interface, enum, func, Init).
 func IsDeclarationKeyword(ident string) bool {
 	switch LookupIdent(ident) {
-	case CLASS, INTERFACE, ENUM, FUNCTION, INIT, RECORD:
+	case CLASS, INTERFACE, ENUM, FUNCTION, INIT, RECORD, STRUCT:
 		return true
 	default:
 		return false

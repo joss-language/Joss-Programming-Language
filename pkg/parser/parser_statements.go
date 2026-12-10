@@ -79,10 +79,14 @@ func (p *Parser) parseStatementInternal() Statement {
 			p.addError(p.curToken, "`static` no implica visibilidad; escribe `public static`, `protected static` o `private static`.")
 		}
 
-		if p.peekToken.Type == CLASS || p.peekToken.Type == RECORD {
+		if p.peekToken.Type == CLASS || p.peekToken.Type == RECORD || p.peekToken.Type == STRUCT {
 			isRecord := p.peekToken.Type == RECORD
+			isStruct := p.peekToken.Type == STRUCT
 			if vis == "protected" {
-				p.addError(p.curToken, "Una clase o record de proyecto sólo puede ser `public` o `private`; `protected` se reserva para miembros.")
+				p.addError(p.curToken, "Una clase, record o struct de proyecto sólo puede ser `public` o `private`; `protected` se reserva para miembros.")
+			}
+			if isStruct && (isAbstract || isStatic) {
+				p.addError(p.curToken, "Un `struct` declara únicamente datos de instancia; no admite `abstract` ni `static`.")
 			}
 			p.nextToken() // move to CLASS or RECORD
 			classStmt := p.parseClassStatement()
@@ -91,6 +95,7 @@ func (p *Parser) parseStatementInternal() Statement {
 				classStmt.Visibility = vis
 				classStmt.IsAbstract = isAbstract
 				classStmt.IsRecord = isRecord
+				classStmt.IsStruct = isStruct
 			}
 			return classStmt
 		}
@@ -185,6 +190,9 @@ func (p *Parser) parseStatementInternal() Statement {
 		}
 	}
 
+	if p.curToken.Type == STRUCT {
+		return p.parseClassStatement()
+	}
 	if p.curToken.Type == CLASS || p.curToken.Type == RECORD {
 		p.addError(p.curToken, "Las clases y records requieren visibilidad explícita: `public class`, `public record`, etc.")
 		classStmt := p.parseClassStatement()
@@ -406,13 +414,21 @@ func (p *Parser) parseContinueStatement() *ContinueStatement {
 }
 
 func (p *Parser) parseClassStatement() *ClassStatement {
-	stmt := &ClassStatement{Token: p.curToken, IsRecord: p.curToken.Type == RECORD}
+	stmt := &ClassStatement{Token: p.curToken, IsRecord: p.curToken.Type == RECORD, IsStruct: p.curToken.Type == STRUCT}
 
 	if !p.expectPeek(IDENT) {
 		return nil
 	}
 
 	stmt.Name = &Identifier{Token: p.curToken, Value: p.curToken.Literal}
+
+	if stmt.IsStruct {
+		if !p.expectPeek(LBRACE) {
+			return nil
+		}
+		stmt.Body = p.parseStructBody()
+		return stmt
+	}
 
 	if p.peekToken.Type == LT {
 		stmt.TypeParameters = p.parseTypeParameterList()
@@ -506,6 +522,66 @@ func (p *Parser) parseClassStatement() *ClassStatement {
 	stmt.Body = p.parseClassBody()
 
 	return stmt
+}
+
+// parseStructBody parses compact native aggregates:
+//
+//	struct Producto { string nombre, decimal precio, int stock }
+//
+// `$` before a field name and `;` separators are accepted as well. Fields are
+// projected as public mutable properties and an Init constructor is generated,
+// allowing the existing semantic, IR and native object-layout pipeline to own
+// the executable representation.
+func (p *Parser) parseStructBody() *BlockStatement {
+	body := &BlockStatement{Token: p.curToken}
+	params := []*Parameter{}
+	p.nextToken()
+	for p.curToken.Type != RBRACE && p.curToken.Type != EOF {
+		if p.curToken.Type == NEWLINE || p.curToken.Type == COMMA || p.curToken.Type == SEMICOLON {
+			p.nextToken()
+			continue
+		}
+		if !isTypeStart(p.curToken) {
+			p.addError(p.curToken, "Se esperaba un tipo de campo dentro del `struct`.")
+			p.nextToken()
+			continue
+		}
+		typeToken := p.parseTypeReference()
+		if p.peekToken.Type == VAR {
+			p.nextToken()
+		}
+		if !p.expectPeek(IDENT) {
+			return body
+		}
+		name := &Identifier{Token: p.curToken, Value: p.curToken.Literal}
+		body.Statements = append(body.Statements, &LetStatement{
+			Token: typeToken, Name: name, Visibility: "public",
+		})
+		params = append(params, &Parameter{Type: typeToken, Name: name})
+		p.nextToken()
+	}
+
+	initBody := &BlockStatement{Token: Token{Type: LBRACE, Literal: "{"}}
+	for _, param := range params {
+		fieldName := strings.TrimPrefix(param.Name.Value, "$")
+		initBody.Statements = append(initBody.Statements, &ExpressionStatement{
+			Expression: &AssignExpression{
+				Token: Token{Type: ASSIGN, Literal: "="},
+				Left: &MemberExpression{
+					Token:    Token{Type: ARROW, Literal: "->"},
+					Left:     &Identifier{Token: Token{Type: THIS, Literal: "$this"}, Value: "$this"},
+					Property: &Identifier{Token: param.Name.Token, Value: fieldName},
+				},
+				Value: &Identifier{Token: param.Name.Token, Value: param.Name.Value},
+			},
+		})
+	}
+	body.Statements = append(body.Statements, &MethodStatement{
+		Token:      Token{Type: INIT, Literal: "Init"},
+		Name:       &Identifier{Token: Token{Type: INIT, Literal: "Init"}, Value: "Init"},
+		Parameters: params, Body: initBody, Visibility: "public",
+	})
+	return body
 }
 
 func (p *Parser) parseInterfaceStatement() *InterfaceStatement {
@@ -1489,6 +1565,15 @@ func (p *Parser) parseUnsafeBlockStatement() Statement {
 		return nil
 	}
 	body := p.parseBlockStatement()
+	// A declaration-only unsafe block is a project-level declaration, not a
+	// runtime block. Hoisting it keeps the nominal pipeline single-source while
+	// retaining the fact that raw pointer fields were explicitly authorized.
+	if body != nil && len(body.Statements) == 1 {
+		if declaration, ok := body.Statements[0].(*ClassStatement); ok && declaration.IsStruct {
+			declaration.IsUnsafe = true
+			return declaration
+		}
+	}
 	return &UnsafeBlockStatement{Token: tok, Body: body}
 }
 

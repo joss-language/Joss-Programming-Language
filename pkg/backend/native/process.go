@@ -63,6 +63,45 @@ func processShell(target Target) string {
 	return "/bin/sh"
 }
 
+// emitLookupProcessEnv reads the initial envp without copying its values.
+// fn_env falls through to the file lookup when a key is missing or empty.
+func (b *ARM64Builder) emitLookupProcessEnv() {
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condEQ, ".arm64_env_use_default")
+	b.emitLoadDataAddr(regX2, dataOffProcessEnv)
+	b.emitLdr(regX2, regX2, 0)
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condEQ, ".arm64_env_lookup_file")
+
+	b.defineLabel(".arm64_env_next_entry")
+	b.emitLdr(regX3, regX2, 0)
+	b.emitCmp(regX3, regXZR)
+	b.emitBranchCond(condEQ, ".arm64_env_lookup_file")
+	b.emitAddImm(regX2, regX2, 8)
+	b.emitMovReg(regX4, regX0)
+
+	b.defineLabel(".arm64_env_compare_key")
+	b.emitLdrb(regX5, regX4, 0)
+	b.emitLdrb(regX6, regX3, 0)
+	b.emitCmp(regX5, regXZR)
+	b.emitBranchCond(condEQ, ".arm64_env_check_equals")
+	b.emitCmp(regX5, regX6)
+	b.emitBranchCond(condNE, ".arm64_env_next_entry")
+	b.emitAddImm(regX3, regX3, 1)
+	b.emitAddImm(regX4, regX4, 1)
+	b.emitBranch(".arm64_env_compare_key")
+
+	b.defineLabel(".arm64_env_check_equals")
+	b.emitCmpImm(regX6, '=')
+	b.emitBranchCond(condNE, ".arm64_env_next_entry")
+	b.emitLdrb(regX5, regX3, 1)
+	b.emitCmp(regX5, regXZR)
+	b.emitBranchCond(condEQ, ".arm64_env_lookup_file")
+	b.emitAddImm(regX0, regX3, 1)
+	b.emitEpilog(32)
+	b.defineLabel(".arm64_env_lookup_file")
+}
+
 func (b *MachineCodeBuilder) emitNativeProcess() {
 	if !b.programUsesAny("joss_process_run", "joss_process_mode", "joss_process_copy") {
 		return

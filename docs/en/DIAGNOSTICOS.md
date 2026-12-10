@@ -74,7 +74,7 @@ Unlike generic error messages in older tools, every Joss diagnostic is designed 
 | `JOSS-MEM-001` | Memory | An `own<T>` variable is used after ownership was transferred with `move`. | `var $b = move $a; print($a)` | Use the original owner only before `move`. |
 | `JOSS-MEM-002` | Memory | The same owned value is moved twice. | `move $a; move $a` | Transfer each `own<T>` value only once. |
 | `JOSS-MEM-003` | Memory | A borrowed pointer attempts to outlive the `region` that owns its storage. Indirect returns and assignments to outer bindings are also detected. | `region $r { explicit *int $p = &$x; return $p; }` | Keep the pointer inside the region or return an independently owned copy. |
-| `JOSS-MEM-004` | Memory | A raw-pointer operation is used outside `unsafe`. | `int $x = 1; explicit *int $p = &$x` | Wrap pointer creation, conversion, and dereference in `unsafe { ... }`. |
+| `JOSS-MEM-004` | Memory | A raw-pointer declaration, field, read, write, or dereference is used outside `unsafe`. | `struct Nodo { Nodo* siguiente }` | Wrap the declaration and every pointer use in `unsafe { ... }`; use `ref` for safe temporary aliases. |
 | `JOSS-MEM-005` | Memory | A fixed-width type is declared without the `explicit` modifier. | `u8 $byte = 65` | Write `explicit u8 $byte = 65`. |
 | `JOSS-MEM-006` | Memory | Application code tries to use an internal raw-memory operation or store it as a callable. | `var $allocate = JossOS::allocRaw` | Use `ref` or `JossArena::withScope` with checked handles. |
 | `JOSS-ACCESS-001` | Visibility | Attempting to use a class or function declared as `private` from another file. | Calling a private function from another file. | Declare the function or class as `public` if it must be shared across the project. |

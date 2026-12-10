@@ -118,9 +118,32 @@ joss new plugin mi_plugin
 ```
 
 - `new web` / `new`: Gera a estrutura MVC completa de uma aplicação web com motor de views, rotas, middleware e ORM.
-- `new console`: Gera um template leve para ferramentas de linha de comando (`main.joss`, `env.joss`, `joss.yaml` e `app/`).
+- `new console`: Gera um template leve para ferramentas de linha de comando (`main.joss`, `env.joss` e `app/`).
 - `new package`: Cria uma estrutura declarativa de pacote para o gerenciador `pub`.
 - `new plugin`: Cria um projeto de plugin multilíngue oficial traduzível para bytecode binário `.jp`.
+
+---
+
+### Docker
+
+Os modelos web e de console incluem um `Dockerfile` em múltiplos estágios.
+O primeiro estágio baixa e verifica uma versão fixa do Joss para Linux AMD64
+ou ARM64 e compila `main.joss`. A imagem final executa o binário AOT como
+usuário sem privilégios. Configure o ambiente no Docker, Compose ou painel de
+implantação.
+
+```bash
+docker build -t mi-proyecto .
+docker run --rm -p 127.0.0.1:8080:8080 -v joss-data:/app/storage mi-proyecto
+```
+
+O exemplo usa o modelo web e guarda o SQLite e os dados locais no volume.
+Defina `JWT_SECRET` e as credenciais da aplicação no ambiente de implantação.
+Para MySQL, defina `DB=mysql` e os dados da conexão. Ajuste
+`JOSS_RUNTIME_PACKAGES` às bibliotecas que a aplicação usa e
+`JOSS_RELEASE` a uma versão publicada compatível. Execute o modelo de
+console com `docker run --rm mi-proyecto`. Ele começa sem pacotes adicionais
+de runtime. Projetos de pacote e plugin são importados em outra aplicação.
 
 ---
 

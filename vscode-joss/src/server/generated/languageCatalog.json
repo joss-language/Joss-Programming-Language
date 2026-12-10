@@ -48,10 +48,12 @@
     "select",
     "sizeof",
     "static",
+    "struct",
     "this",
     "throw",
     "true",
     "try",
+    "unsafe",
     "while",
     "yield"
   ],

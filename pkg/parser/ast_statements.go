@@ -103,6 +103,8 @@ type ClassStatement struct {
 	Visibility     string // "public", etc.
 	IsAbstract     bool
 	IsRecord       bool
+	IsStruct       bool
+	IsUnsafe       bool // declaration itself was enclosed by unsafe { ... }
 }
 
 func (cs *ClassStatement) statementNode()       {}
@@ -115,7 +117,9 @@ func (cs *ClassStatement) String() string {
 	if cs.IsAbstract {
 		out.WriteString("abstract ")
 	}
-	if cs.IsRecord {
+	if cs.IsStruct {
+		out.WriteString("struct ")
+	} else if cs.IsRecord {
 		out.WriteString("record ")
 	} else {
 		out.WriteString("class ")

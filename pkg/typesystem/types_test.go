@@ -2,6 +2,22 @@ package typesystem
 
 import "testing"
 
+func TestRawPointerAcceptsOnlyCompatiblePointerOrNull(t *testing.T) {
+	node := Parse("Nodo")
+	other := Parse("Otro")
+	nodePointer := Type{Kind: Ptr, Element: &node}
+	otherPointer := Type{Kind: Ptr, Element: &other}
+	if !Assignable(nodePointer, Type{Kind: Null}) {
+		t.Fatal("raw pointer must accept the null address")
+	}
+	if !Assignable(nodePointer, nodePointer) {
+		t.Fatal("raw pointer must accept the identical pointer type")
+	}
+	if Assignable(nodePointer, otherPointer) {
+		t.Fatal("raw pointers must be invariant in their element type")
+	}
+}
+
 func TestCanonicalNamesAndCompatibility(t *testing.T) {
 	for _, removedAlias := range []string{"integer", "double", "boolean", "dynamic", "any", "list"} {
 		if got := Parse(removedAlias); got.Kind != Class {

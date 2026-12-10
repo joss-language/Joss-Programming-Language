@@ -42,6 +42,8 @@ The compiler's canonical source of truth (`pkg/typesystem/types.go`) recognizes 
 | `void` | Value-free termination (callable return only) | No return value | `public func log(): void` |
 | `null` | Absence of value | `null` literal | `null` |
 | Class / interface / enum name | User-defined or native nominal type | Corresponding instance or case | `Persona $p = new Persona()` |
+| `struct` name | Mutable nominal aggregate with fixed-layout fields | Active arena or Mini-GC-tracked memory | `Producto $p = new Producto("cafe", 19.5m, 4)` |
+| `*T` / `T*` | Invariant raw pointer to `T`, exclusively in `unsafe` | Native address; `null` represents the empty address | `unsafe { Nodo* $p = $nodo->siguiente }` |
 
 ### Old aliases removed
 
@@ -49,6 +51,15 @@ The compiler's canonical source of truth (`pkg/typesystem/types.go`) recognizes 
 > In older versions of the language there were alternative names inherited from other ecosystems such as `integer`, `double`, `boolean`, `dynamic`, `any`, or `list`. **These names were completely removed from the grammar**.
 >
 > If you write `integer $x = 10`, the analyzer will not convert it to `int`; it will look for a user class called `integer`. Upon not finding it, it will emit the diagnostic error `JOSS-TYPE-009` (Unresolved type). Always use the canonical names: `int`, `float`, `bool`, `mixed`, and `array`.
+
+### `struct`: mutable data with native layout
+
+`struct Nombre { T campo, ... }` declares a nominal type, mutable public fields,
+and an automatic positional constructor. It does not support inheritance or
+methods. Safe fields follow the normal arena/Mini-GC policy. If any field is
+`T*`, the declaration must be wrapped in `unsafe`; every read or write of that
+field also requires `unsafe`. A pointer accepts `null`, but `Nodo*` is not
+assignable to `Otro*`.
 
 ---
 

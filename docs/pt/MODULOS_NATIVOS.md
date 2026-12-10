@@ -145,7 +145,7 @@ Na execução nativa, `worker_capacity` informa o número de CPUs lógicas detec
 
 Várias tarefas podem aguardar o mesmo `Future`. A tarefa publica seu resultado e avisa quem está esperando, inclusive em programas sem `cancel`. Se a tarefa tiver uma thread dedicada, uma única thread aguarda seu término e libera o recurso nativo.
 
-No Linux, `cancel` acorda uma leitura TCP sem TLS que esteja bloqueada em uma tarefa `async`. Se o cancelamento vencer a espera, `await` propaga `ExecutionCancelled`. A conexão permanece aberta e outra tarefa pode continuar a leitura.
+No Linux e no Windows, `cancel` acorda uma leitura TCP sem TLS que esteja bloqueada em uma tarefa `async`. Se o cancelamento vencer a espera, `await` propaga `ExecutionCancelled`. A conexão permanece aberta e outra tarefa pode continuar a leitura.
 
 `thread_handles` conta os recursos de threads nativas ainda associados a um `Future`. O runtime os libera ao concluir `await` ou ao coletar um `Future` inacessível cuja thread já terminou.
 

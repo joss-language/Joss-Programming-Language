@@ -42,6 +42,8 @@ A fonte da verdade canônica do compilador (`pkg/typesystem/types.go`) reconhece
 | `void` | Terminação sem valor (apenas retorno de callable) | Sem valor de retorno | `public func log(): void` |
 | `null` | Ausência de valor | Literal `null` | `null` |
 | Nome de classe / interface / enum | Tipo nominal definido pelo usuário ou nativo | Instância ou caso correspondente | `Persona $p = new Persona()` |
+| Nome de `struct` | Agregado nominal mutável com campos de layout fixo | Arena ativa ou memória rastreada pelo Mini-GC | `Producto $p = new Producto("cafe", 19.5m, 4)` |
+| `*T` / `T*` | Ponteiro cru invariante para `T`, exclusivamente em `unsafe` | Endereço nativo; `null` representa o endereço vazio | `unsafe { Nodo* $p = $nodo->siguiente }` |
 
 ### Os antigos aliases eliminados
 
@@ -49,6 +51,15 @@ A fonte da verdade canônica do compilador (`pkg/typesystem/types.go`) reconhece
 > Em versões antigas da linguagem existiam nomes alternativos herdados de outros ecossistemas como `integer`, `double`, `boolean`, `dynamic`, `any` ou `list`. **Esses nomes foram completamente eliminados da gramática**.
 >
 > Se você escrever `integer $x = 10`, o analisador não o converterá para `int`; procurará uma classe de usuário chamada `integer`. Ao não encontrá-la, emitirá o erro de diagnóstico `JOSS-TYPE-009` (Tipo não resolvido). Utilize sempre os nomes canônicos: `int`, `float`, `bool`, `mixed` e `array`.
+
+### `struct`: dados mutáveis com layout nativo
+
+`struct Nombre { T campo, ... }` declara um tipo nominal, campos públicos
+mutáveis e um construtor posicional automático. Não admite herança nem métodos.
+Os campos seguros seguem a política normal de arena/Mini-GC. Se qualquer campo
+for `T*`, a declaração deve ser envolvida em `unsafe`; cada leitura ou escrita
+desse campo também exige `unsafe`. Um ponteiro aceita `null`, mas `Nodo*` não é
+atribuível a `Otro*`.
 
 ---
 

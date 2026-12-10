@@ -15,7 +15,7 @@ Quotation marks indicate literal text. `[...]` indicates optional; `{...}` repet
 
 ```ebnf
 programa      = { sentencia [sep] } ;
-sentencia     = declaracion | destructuracion | funcion | clase | record | interfaz | enum
+sentencia     = declaracion | destructuracion | funcion | clase | struct | record | interfaz | enum
               | inicializador | guard | defer | select
               | "return" [expr] | "throw" expr
               | "break" | "continue" | ciclo | captura
@@ -34,6 +34,9 @@ clase         = visibilidad ["abstract"] ["static"] "class" identificador ["<" i
                 ["extends" identificador]
                 ["implements" identificador {"," identificador}] "{" {miembro} "}" ;
 record        = visibilidad "record" identificador "(" [parametrosRecord] ")" ;
+struct        = "struct" identificador "{" [campoStruct {separadorCampo campoStruct}] "}" ;
+campoStruct   = tipo ["$"] identificador ;
+separadorCampo = "," | ";" | sep ;
 parametrosRecord = [visibilidad] ["const"] tipo variable ["=" expr] {"," [visibilidad] ["const"] tipo variable ["=" expr]} ;
 interfaz      = visibilidad "interface" identificador
                 ["extends" identificador {"," identificador}] "{" {protoMetodo} "}" ;
@@ -46,7 +49,7 @@ guard         = "guard" "(" expr ")" ":" bloque ;
 defer         = "defer" (bloque | sentencia) ;
 visibilidad   = "public" | "private" | "protected" ;
 tipo          = simple {"|" simple} ["?"] ;
-simple        = nombreTipo ["<" tipo {"," tipo} ">"] ;
+simple        = ["*"] nombreTipo ["<" tipo {"," tipo} ">"] ["*"] ;
 bloque        = "{" {sentencia [sep]} "}" ;
 ciclo         = "while" "(" expr ")" bloque
               | "do" bloque "while" "(" expr ")"
@@ -81,6 +84,10 @@ asincrono     = "async" bloque ;
 - Canonical type names are described in [types](SISTEMA_TIPOS.md);
   accepting the name in the parser does not prove that a class exists.
 - The only literal for absence of a value is `null`.
+- `T*` is normalized to the canonical representation `*T`. Declaring a pointer
+  field or variable, and reading or writing it, requires `unsafe { ... }`.
+- A `struct` only declares mutable nominal fields and an automatic positional
+  initializer; it does not declare inheritance, interfaces, or methods.
 - An empty index `[]` only works for append as an assignment target (`$arr[] = $v`).
 - In an expression, `{}` is interpreted as an empty map. A mandatory body is
   parsed as a block. `{ "a": 1 }` is distinguished from a block by `:`.

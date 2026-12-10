@@ -14,7 +14,7 @@ Las palabras reservadas se obtienen de `parser.KeywordNames()` (`pkg/parser/toke
 ```text
 Init abstract as async await break case catch class const continue default defer do echo empty
 enum extends extern false foreach func guard implements instanceof interface is isset let match new nil null print private
-protected public record ref return select static this throw true try while yield
+protected public record ref return select static struct this throw true try unsafe while yield
 ```
 
 `var`, `int`, `float`, `decimal`, `string`, `bool`, `array`, `map`, `object`, `channel`, `mixed`, `void` y `make_chan` son identificadores de tipo o funciones integradas interpretados por contexto, no keywords cerradas del lexer.
@@ -148,6 +148,7 @@ existencia del valor.
 | `func(T $p): R { ... }` | **Canónica**: Closure sin modificador de visibilidad. |
 | `public/private [abstract] class C [<T>] [extends B] [implements I1, I2] { ... }` | **Canónica**: Clase nominal (con soporte para genéricos `<T>`, herencia e interfaces). |
 | `public/private record R(T $campo, ...)` | **Canónica**: Clase de datos inmutable con campos `public const` y constructor automático. |
+| `struct S { T campo, ... }` | **Canónica**: Agregado nominal mutable con layout nativo y constructor posicional automático. |
 | `public/private interface I [extends I1, I2] { ... }` | **Canónica**: Interfaz de contratos de métodos públicos sin cuerpo. |
 | `public/private enum E [: int\|string] { case ... }` | **Canónica**: Enumeración pura o respaldada (`int`/`string`). |
 | `public func constructor(...) { ... }` o `Init(...) { ... }` | **Canónica**: Inicializador de instancia (`Init constructor(...)` es forma de transición `JOSS-DECL-008`). |
@@ -191,6 +192,46 @@ Joss mantiene referencias seguras (`ref`) separadas de los punteros crudos. Los
 tipos de sistema `own<T>`, `region`, `slice<T>`, `u8`, `u16`, `u32`, `u64`,
 `i32`, `usize` y `*T` deben declararse explícitamente. Una dirección cruda sólo
 puede crearse, convertirse, leerse o escribirse dentro de `unsafe { ... }`.
+
+Los `struct` seguros se asignan mediante la política nativa activa: arena en un
+request/region y memoria rastreada por el Mini-GC fuera de ella. No requieren
+`free` manual. Sus campos son mutables y se construyen en orden con `new`:
+
+<!-- joss-run: ["cafe", "5"] -->
+```joss
+struct Producto {
+    string nombre,
+    decimal precio,
+    int stock
+}
+Producto $producto = new Producto("cafe", 19.5m, 4)
+$producto->stock = 5
+print($producto->nombre)
+print($producto->stock)
+```
+
+Un campo puntero admite `T*` o `*T`; ambas formas significan `*T`. La
+declaración completa y cada acceso al campo puntero deben estar en `unsafe`.
+`null` es la dirección vacía válida y los punteros son invariantes por tipo.
+
+<!-- joss-check: requiere punteros y memoria nativa -->
+```joss
+unsafe {
+    struct Nodo {
+        int valor,
+        Nodo* anterior,
+        Nodo* siguiente
+    }
+}
+
+unsafe {
+    Nodo $nodo = new Nodo(1, null, null)
+    Nodo* $siguiente = $nodo->siguiente
+}
+```
+
+`float` y `decimal` son los únicos tipos reales canónicos. `double` permanece
+eliminado y emite `JOSS-TYPE-009`, también dentro de un `struct`.
 
 <!-- joss-check: requiere memoria nativa -->
 ```joss

@@ -14,7 +14,7 @@ Reserved words are obtained from `parser.KeywordNames()` (`pkg/parser/token.go`)
 ```text
 Init abstract as async await break case catch class const continue default defer do echo empty
 enum extends extern false foreach func guard implements instanceof interface is isset let match new nil null print private
-protected public record ref return select static this throw true try while yield
+protected public record ref return select static struct this throw true try unsafe while yield
 ```
 
 `var`, `int`, `float`, `decimal`, `string`, `bool`, `array`, `map`, `object`, `channel`, `mixed`, `void`, and `make_chan` are contextual type identifiers or built-in functions, not closed lexer keywords.
@@ -148,6 +148,7 @@ value exists.
 | `func(T $p): R { ... }` | **Canonical**: Closure without visibility modifier. |
 | `public/private [abstract] class C [<T>] [extends B] [implements I1, I2] { ... }` | **Canonical**: Nominal class (with support for generics `<T>`, inheritance, and interfaces). |
 | `public/private record R(T $campo, ...)` | **Canonical**: Immutable data class with `public const` fields and automatic constructor. |
+| `struct S { T campo, ... }` | **Canonical**: Mutable nominal aggregate with native layout and an automatic positional constructor. |
 | `public/private interface I [extends I1, I2] { ... }` | **Canonical**: Interface of bodiless public method contracts. |
 | `public/private enum E [: int\|string] { case ... }` | **Canonical**: Pure or backed enumeration (`int`/`string`). |
 | `public func constructor(...) { ... }` or `Init(...) { ... }` | **Canonical**: Instance initializer (`Init constructor(...)` is transition form `JOSS-DECL-008`). |
@@ -191,6 +192,47 @@ Joss keeps safe references (`ref`) separate from raw pointers. System types
 `own<T>`, `region`, `slice<T>`, `u8`, `u16`, `u32`, `u64`, `i32`, `usize`, and
 `*T` must be declared explicitly. A raw address may only be created, converted,
 read, or written inside `unsafe { ... }`.
+
+Safe `struct` values are allocated through the active native policy: an arena
+inside a request/region and Mini-GC-tracked memory outside it. They do not
+require a manual `free`. Their fields are mutable and are constructed in order
+with `new`:
+
+<!-- joss-run: ["cafe", "5"] -->
+```joss
+struct Producto {
+    string nombre,
+    decimal precio,
+    int stock
+}
+Producto $producto = new Producto("cafe", 19.5m, 4)
+$producto->stock = 5
+print($producto->nombre)
+print($producto->stock)
+```
+
+A pointer field accepts `T*` or `*T`; both forms mean `*T`. The complete
+declaration and every access to the pointer field must be inside `unsafe`.
+`null` is the valid empty address, and pointer element types are invariant.
+
+<!-- joss-check: requiere punteros y memoria nativa -->
+```joss
+unsafe {
+    struct Nodo {
+        int valor,
+        Nodo* anterior,
+        Nodo* siguiente
+    }
+}
+
+unsafe {
+    Nodo $nodo = new Nodo(1, null, null)
+    Nodo* $siguiente = $nodo->siguiente
+}
+```
+
+`float` and `decimal` are the only canonical real-number types. `double`
+remains removed and emits `JOSS-TYPE-009`, including inside a `struct`.
 
 <!-- joss-check: requiere memoria nativa -->
 ```joss

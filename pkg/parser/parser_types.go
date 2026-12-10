@@ -7,7 +7,7 @@ func isTypeStart(token Token) bool {
 }
 
 func isTypeContinuation(tokenType TokenType) bool {
-	return tokenType == TYPE_UNION || tokenType == QUESTION || tokenType == LT
+	return tokenType == TYPE_UNION || tokenType == QUESTION || tokenType == LT || tokenType == ASTERISK
 }
 
 // parseTypeReference consumes a source type from curToken. Union types use
@@ -17,6 +17,13 @@ func (p *Parser) parseTypeReference() Token {
 	token := p.curToken
 	first := p.parseSingleType()
 	parts := []string{first}
+	// Joss accepts both the canonical prefix spelling `*T` and the familiar
+	// C-family postfix spelling `T*`. The AST always stores `*T` so the type
+	// system, analyzer and native IR have one representation.
+	for p.peekToken.Type == ASTERISK {
+		p.nextToken()
+		parts[0] = "*" + parts[0]
+	}
 	for p.peekToken.Type == TYPE_UNION {
 		p.nextToken()
 		if !isTypeStart(p.peekToken) {

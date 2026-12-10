@@ -15,7 +15,7 @@ Aspas indicam texto literal. `[...]` indica opcional; `{...}` repetição;
 
 ```ebnf
 programa      = { sentencia [sep] } ;
-sentencia     = declaracion | destructuracion | funcion | clase | record | interfaz | enum
+sentencia     = declaracion | destructuracion | funcion | clase | struct | record | interfaz | enum
               | inicializador | guard | defer | select
               | "return" [expr] | "throw" expr
               | "break" | "continue" | ciclo | captura
@@ -34,6 +34,9 @@ clase         = visibilidad ["abstract"] ["static"] "class" identificador ["<" i
                 ["extends" identificador]
                 ["implements" identificador {"," identificador}] "{" {miembro} "}" ;
 record        = visibilidad "record" identificador "(" [parametrosRecord] ")" ;
+struct        = "struct" identificador "{" [campoStruct {separadorCampo campoStruct}] "}" ;
+campoStruct   = tipo ["$"] identificador ;
+separadorCampo = "," | ";" | sep ;
 parametrosRecord = [visibilidad] ["const"] tipo variable ["=" expr] {"," [visibilidad] ["const"] tipo variable ["=" expr]} ;
 interfaz      = visibilidad "interface" identificador
                 ["extends" identificador {"," identificador}] "{" {protoMetodo} "}" ;
@@ -46,7 +49,7 @@ guard         = "guard" "(" expr ")" ":" bloque ;
 defer         = "defer" (bloque | sentencia) ;
 visibilidad   = "public" | "private" | "protected" ;
 tipo          = simple {"|" simple} ["?"] ;
-simple        = nombreTipo ["<" tipo {"," tipo} ">"] ;
+simple        = ["*"] nombreTipo ["<" tipo {"," tipo} ">"] ["*"] ;
 bloque        = "{" {sentencia [sep]} "}" ;
 ciclo         = "while" "(" expr ")" bloque
               | "do" bloque "while" "(" expr ")"
@@ -81,6 +84,10 @@ asincrono     = "async" bloque ;
 - Os nomes de tipos canônicos são descritos em [tipos](SISTEMA_TIPOS.md);
   aceitar o nome no parser não prova que exista uma classe.
 - O único literal de ausência de valor é `null`.
+- `T*` é normalizado para a representação canônica `*T`. Declarar um campo ou
+  variável ponteiro, assim como lê-lo ou escrevê-lo, exige `unsafe { ... }`.
+- Um `struct` declara apenas campos nominais mutáveis e um inicializador
+  posicional automático; não declara herança, interfaces nem métodos.
 - Um índice vazio `[]` só serve para append como destino de atribuição (`$arr[] = $v`).
 - Em expressão, `{}` é interpretado como mapa vazio. Um corpo obrigatório é
   analisado como bloco. `{ "a": 1 }` distingue-se de um bloco por `:`.

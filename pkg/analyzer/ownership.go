@@ -6,6 +6,7 @@ import (
 
 	"github.com/jossecurity/joss/pkg/diagnostics"
 	"github.com/jossecurity/joss/pkg/parser"
+	"github.com/jossecurity/joss/pkg/typesystem"
 )
 
 type memVarState struct {
@@ -132,6 +133,11 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 	case *parser.LetStatement:
 		rawType := strings.TrimSpace(node.Token.Literal)
 		lowerType := strings.ToLower(rawType)
+		if containsRawPointer(typesystem.Parse(rawType)) && unsafeDepth == 0 {
+			a.addMemDiag(path, node.Token, "JOSS-MEM-004",
+				fmt.Sprintf("El tipo de puntero crudo `%s` solo puede declararse dentro de `unsafe { ... }`.", rawType),
+				"Mueve la declaración a un bloque `unsafe` o usa una referencia segura `ref`.")
+		}
 		// JOSS-MEM-005: fixed-width system types require `explicit`
 		switch lowerType {
 		case "u8", "u16", "u32", "u64", "i32", "usize":
@@ -182,11 +188,26 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 			a.checkMemExpr(path, node.ReturnValue, vars, unsafeDepth, regionDepth)
 		}
 	case *parser.MethodStatement:
+		for _, parameter := range node.Parameters {
+			if parameter != nil && containsRawPointer(typesystem.Parse(parameter.Type.Literal)) && unsafeDepth == 0 {
+				a.addMemDiag(path, parameter.Type, "JOSS-MEM-004",
+					fmt.Sprintf("El parámetro de puntero crudo `%s` requiere `unsafe { ... }`.", parameter.Type.Literal),
+					"Declara y usa la callable dentro del contexto unsafe que posee esa memoria.")
+			}
+		}
+		if containsRawPointer(typesystem.Parse(node.ReturnType.Literal)) && unsafeDepth == 0 {
+			a.addMemDiag(path, node.ReturnType, "JOSS-MEM-004",
+				fmt.Sprintf("El retorno de puntero crudo `%s` requiere `unsafe { ... }`.", node.ReturnType.Literal),
+				"Devuelve un valor seguro o limita la callable al contexto unsafe.")
+		}
 		if node.Body != nil {
 			fnVars := make(map[string]*memVarState)
 			a.checkMemStmts(path, node.Body.Statements, fnVars, unsafeDepth, 0)
 		}
 	case *parser.ClassStatement:
+		if node.IsUnsafe {
+			unsafeDepth++
+		}
 		if node.Body != nil {
 			a.checkMemStmts(path, node.Body.Statements, vars, unsafeDepth, 0)
 		}
@@ -208,6 +229,26 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 			}
 		}
 	}
+}
+
+func containsRawPointer(value typesystem.Type) bool {
+	if value.Kind == typesystem.Ptr {
+		return true
+	}
+	if value.Kind == typesystem.Union {
+		for _, member := range value.Members() {
+			if containsRawPointer(member) {
+				return true
+			}
+		}
+	}
+	if value.Element != nil && containsRawPointer(*value.Element) {
+		return true
+	}
+	if value.Key != nil && containsRawPointer(*value.Key) {
+		return true
+	}
+	return false
 }
 
 func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[string]*memVarState, unsafeDepth, regionDepth int) {
@@ -255,6 +296,11 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 			}
 		}
 	case *parser.Identifier:
+		if unsafeDepth == 0 && a.facts != nil && containsRawPointer(a.facts.InferredTypes[e]) {
+			a.addMemDiag(path, e.Token, "JOSS-MEM-004",
+				fmt.Sprintf("El puntero crudo `$%s` solo puede usarse dentro de `unsafe { ... }`.", e.Value),
+				"Mueve la operación al bloque unsafe que valida la dirección y su lifetime.")
+		}
 		if st, exists := vars[e.Value]; exists && st.isOwn && st.moved {
 			a.addMemDiag(
 				path,
@@ -339,6 +385,11 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 		a.checkMemExpr(path, e.Left, vars, unsafeDepth, regionDepth)
 		a.checkMemExpr(path, e.Index, vars, unsafeDepth, regionDepth)
 	case *parser.MemberExpression:
+		if unsafeDepth == 0 && a.facts != nil && containsRawPointer(a.facts.InferredTypes[e]) {
+			a.addMemDiag(path, e.Token, "JOSS-MEM-004",
+				fmt.Sprintf("El campo `%s` contiene un puntero crudo y solo puede usarse dentro de `unsafe { ... }`.", e.Property.Value),
+				"Mueve la lectura o escritura del campo al bloque unsafe que valida la vida del puntero.")
+		}
 		a.checkMemExpr(path, e.Left, vars, unsafeDepth, regionDepth)
 	case *parser.InfixExpression:
 		a.checkMemExpr(path, e.Left, vars, unsafeDepth, regionDepth)
@@ -347,6 +398,22 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 		a.checkMemExpr(path, e.Right, vars, unsafeDepth, regionDepth)
 	case *parser.CallExpression:
 		a.checkMemExpr(path, e.Function, vars, unsafeDepth, regionDepth)
+		for _, arg := range e.Arguments {
+			a.checkMemExpr(path, arg, vars, unsafeDepth, regionDepth)
+		}
+	case *parser.NewExpression:
+		if unsafeDepth == 0 && e.Class != nil {
+			if class, exists := a.classes[e.Class.Value]; exists {
+				for _, field := range class.Fields {
+					if containsRawPointer(field.Type) {
+						a.addMemDiag(path, e.Token, "JOSS-MEM-004",
+							fmt.Sprintf("La construcción de `%s` inicializa campos de puntero crudo y requiere `unsafe { ... }`.", e.Class.Value),
+							"Construye el struct dentro del bloque unsafe que controla la vida de sus punteros.")
+						break
+					}
+				}
+			}
+		}
 		for _, arg := range e.Arguments {
 			a.checkMemExpr(path, arg, vars, unsafeDepth, regionDepth)
 		}

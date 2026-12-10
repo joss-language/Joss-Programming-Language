@@ -118,9 +118,32 @@ joss new plugin mi_plugin
 ```
 
 - `new web` / `new`: Generates the complete MVC structure of a web application with view engine, routes, middleware, and ORM.
-- `new console`: Generates a lightweight template for command-line tools (`main.joss`, `env.joss`, `joss.yaml`, and `app/`).
+- `new console`: Generates a lightweight template for command-line tools (`main.joss`, `env.joss`, and `app/`).
 - `new package`: Creates a declarative package structure for the `pub` manager.
 - `new plugin`: Creates an official multi-language plugin project compilable to `.jp` binary bytecode.
+
+---
+
+### Docker
+
+The web and console templates include a multi-stage `Dockerfile`. The first
+stage downloads and verifies a pinned Joss release for Linux AMD64 or ARM64
+and compiles `main.joss`. The final image runs the AOT binary as an
+unprivileged user. Configure the environment in Docker, Compose, or your
+deployment dashboard.
+
+```bash
+docker build -t mi-proyecto .
+docker run --rm -p 127.0.0.1:8080:8080 -v joss-data:/app/storage mi-proyecto
+```
+
+The example uses the web template and stores SQLite and local data in the
+volume. Set `JWT_SECRET` and application credentials in the deployment
+environment. For MySQL, set `DB=mysql` and its connection settings. Adjust
+`JOSS_RUNTIME_PACKAGES` to the libraries your application uses and
+`JOSS_RELEASE` to a compatible published release. Run the console template
+with `docker run --rm mi-proyecto`. It starts with no additional runtime
+packages. Package and plugin projects are imported into another application.
 
 ---
 

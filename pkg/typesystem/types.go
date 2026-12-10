@@ -418,6 +418,11 @@ func Assignable(destination, source Type) bool {
 		}
 		return true
 	}
+	// Raw pointers use the platform null address as their empty value. This is
+	// intentionally narrower than making every nominal value nullable.
+	if destination.Kind == Ptr && source.Kind == Null {
+		return true
+	}
 	if destination.Kind == Own && destination.Element != nil && Assignable(*destination.Element, source) {
 		return true
 	}
@@ -481,6 +486,12 @@ func Assignable(destination, source Type) bool {
 				return true
 			}
 			return invariantlyAssignable(*destination.Key, *source.Key) && invariantlyAssignable(*destination.Element, *source.Element)
+		}
+		if destination.Kind == Ptr {
+			if destination.Element == nil || source.Element == nil {
+				return destination.Element == nil && source.Element == nil
+			}
+			return invariantlyAssignable(*destination.Element, *source.Element)
 		}
 		return true
 	}

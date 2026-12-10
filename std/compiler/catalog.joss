@@ -7,7 +7,7 @@ public class JossCatalog {
     public static func coreKeywords(): array<string> {
         return [
         "public", "private", "protected", "static", "class", "extends", "implements",
-        "interface", "abstract", "enum", "record", "func", "Init", "var", "const",
+        "interface", "abstract", "enum", "record", "struct", "unsafe", "func", "Init", "var", "const",
         "return", "guard", "while", "foreach", "as", "match", "try", "catch",
         "throw", "async", "await", "defer", "new", "true", "false", "null"
         ]

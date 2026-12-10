@@ -445,6 +445,12 @@ func (r *Runtime) executeStatement(stmt parser.Statement) interface{} {
 		return r.executeDefer(s)
 	case *parser.BlockStatement:
 		return r.executeBlock(s)
+	case *parser.UnsafeBlockStatement:
+		// `unsafe` changes static permissions; it does not introduce a second
+		// execution engine or runtime representation.
+		if s.Body != nil {
+			return r.executeBlock(s.Body)
+		}
 	case *parser.MethodStatement:
 		r.Functions[s.Name.Value] = s
 		r.planForMethod(s)
