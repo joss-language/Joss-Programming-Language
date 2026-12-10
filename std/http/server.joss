@@ -17,7 +17,7 @@ public class HttpServer {
         try {
             HttpServer::run($port)
         }  catch ($ex) {
-            ($port == 80) ? {
+            ($port == 80 && str_starts_with(strval($ex), "No se pudo abrir el socket HTTP")) ? {
                 print("[Server] Puerto 80 no disponible o requiere permisos de administrador. Reintentando en puerto 8000...\n")
                 HttpServer::run(8000)
             } : {
@@ -55,24 +55,31 @@ public class HttpServer {
             $bindHost = "127.0.0.1"
         }
 
+        string $sessionDriver = __joss_effective_session_driver("file")
         var $server = Socket::listen($bindHost, "" . $port)
         guard ($server != null) : {
             throw "No se pudo abrir el socket HTTP en " . $bindHost . ":" . strval($port)
         }
 
-        print("[Server] Socket TCP enlazado con éxito en " . $bindHost . ":" . $port . ". Servidor listo para peticiones.\n")
-
         // Execute route-file bootstrap (e.g. MiddlewareLoader::load() from DB) in all modes
         string $customMws = __joss_http_dispatch("__bootstrap__", "/", __joss_empty_request_session(), __joss_empty_request_session(), "")
+        ($sessionDriver == "database") ? {
+            try {
+                JossDatabaseSessions::initialize()
+            }  catch ($error) {
+                $server->close()
+                throw $error
+            }
+        }
+        print("[Server] Socket TCP enlazado con éxito en " . $bindHost . ":" . $port . ". Servidor listo para peticiones.\n")
 
         string $startDebugVal = strtolower(trim(env("APP_DEBUG", env("DEBUG", ""))))
         bool $showStartupDebug = (!$startProd) || ($startDebugVal == "true" || $startDebugVal == "1")
         ($showStartupDebug) ? {
             string $decVal = strtolower(trim(env("SECURITY_DECEPTION", "")))
             bool $decOn = ($decVal != "false" && $decVal != "0" && $decVal != "no" && $decVal != "off")
-            string $sessDrv = trim(env("SESSION_DRIVER", "file"))
             string $hrState = (strlen(trim(env("JOSS_HOT_RELOAD_URL", ""))) > 0) ? "activo (DOM/CSS)" : "desactivado (standalone)"
-            print("[Server] Entorno: " . $startEnv . " | Sesión: " . $sessDrv . " | Decepción: " . ($decOn ? "ON" : "OFF") . " | Hot-Reload: " . $hrState)
+            print("[Server] Entorno: " . $startEnv . " | Sesión: " . $sessionDriver . " | Decepción: " . ($decOn ? "ON" : "OFF") . " | Hot-Reload: " . $hrState)
             string $summary = __joss_http_dispatch("__debug_summary__", "/", __joss_empty_request_session(), __joss_empty_request_session(), "")
             (strlen($summary) > 0) ? {
                 print($summary)
@@ -90,7 +97,6 @@ public class HttpServer {
         }
 
         bool $sharedDatabase = __joss_db_is_connected()
-        string $sessionDriver = strtolower(trim(env("SESSION_DRIVER", "file")))
         ($sharedDatabase || $sessionDriver == "file" || $sessionDriver == "") ? {
             HttpServer::$responseGate = HttpServer::createResponseGate()
         }

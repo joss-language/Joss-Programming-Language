@@ -1,6 +1,7 @@
 package native_test
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -130,5 +131,69 @@ func TestNativeSessionContextFlowsThroughCompiledHTTPDispatcher(t *testing.T) {
 	got := strings.ReplaceAll(strings.TrimSpace(string(output)), "\r\n", "\n")
 	if got != "42\ntrue\nfalse\nok" {
 		t.Fatalf("native request session output = %q, want %q", got, "42\ntrue\nfalse\nok")
+	}
+}
+
+func TestNativeDatabaseSessionsPersistAcrossJITAndAOT(t *testing.T) {
+	const source = `
+Session::useDatabase()
+JossDatabaseSessions::initialize()
+
+(file_exists("session-id.txt")) ? {
+    string $id = strval(file_get_contents("session-id.txt"))
+    var $restored = Session::start("joss_session=" . $id)
+    mixed $data = $restored->get("payload")
+    guard ($restored->getId() == $id && $data["nested"][0] === 42 && $data["nested"][1] === false && $data["nested"][2] === null) : {
+        throw "session was not restored"
+    }
+    guard ($data["text"] === "José '🙂'\n42" && $data["money"] === decimal("0.10") && $data["ratio"] === 0.5) : {
+        throw "session value types changed"
+    }
+    GranDB::table("http_sessions")->where("session_key", $id)->update({"expires_at": time() - 1})
+    var $expired = Session::start("joss_session=" . $id)
+    guard ($expired->getId() != $id && !$expired->has("payload")) : {
+        throw "expired session was accepted"
+    }
+    JossDatabaseSessions::initialize()
+    guard (!GranDB::table("http_sessions")->where("session_key", $id)->exists()) : {
+        throw "startup did not remove the expired session"
+    }
+    print("RESTORED")
+} : {
+    var $newSession = Session::start("")
+    $newSession->put("payload", {"nested": [42, false, null], "text": "José '🙂'\n42", "money": decimal("0.10"), "ratio": 0.5})
+    guard (strlen(__joss_session_last_error()) == 0) : {
+        throw "session save failed"
+    }
+    file_put_contents("session-id.txt", $newSession->getId())
+    print("SAVED")
+}
+`
+	work := t.TempDir()
+	main := filepath.Join(work, "main.joss")
+	if err := os.WriteFile(main, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(work, "env.joss"), []byte("DB=sqlite\nDB_DATABASE=sessions.sqlite\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DB", "sqlite")
+	t.Setenv("DB_DATABASE", filepath.Join(work, "sessions.sqlite"))
+	t.Setenv("SESSION_DRIVER", "file")
+	jit := exec.Command(wbBuildJossCLI(t), "run", main)
+	jit.Dir = work
+	if output, err := jit.CombinedOutput(); err != nil || strings.TrimSpace(string(output)) != "SAVED" {
+		t.Fatalf("JIT save: %v\n%s", err, output)
+	}
+	binary, buildOutput, err := wbBuildWithCLI(t, work, main, "session", "native")
+	if err != nil {
+		t.Fatalf("AOT build: %v\n%s", err, buildOutput)
+	}
+	output, exit, err := wbRunBinary(t, binary, work, nil)
+	if err != nil || exit != 0 || strings.TrimSpace(output) != "RESTORED" {
+		t.Fatalf("AOT restore: %v (exit %d)\n%s", err, exit, output)
+	}
+	if _, err := os.Stat(filepath.Join(work, "Storage", "sessions")); !os.IsNotExist(err) {
+		t.Fatalf("database sessions created a filesystem store: %v", err)
 	}
 }

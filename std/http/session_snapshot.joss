@@ -1,0 +1,139 @@
+// Database session snapshots use a length-prefixed, typed format.
+public class JossSessionSnapshot {
+    public static func encode(map $data): string {
+        string $encoded = self::encodeValue($data, 0)
+        guard (strlen($encoded) <= 60000) : {
+            throw "database session snapshot exceeds the storage limit"
+        }
+        return "1:" . $encoded
+    }
+
+    public static func decode(string $payload): map {
+        guard (str_starts_with($payload, "1:") && strlen($payload) <= 60002) : {
+            throw "invalid database session snapshot"
+        }
+        string $source = substr($payload, 2)
+        map<string, int> $state = {"offset": 0
+    }
+    mixed $value = self::decodeValue($source, $state, strlen($source), 0)
+    guard (is_map($value) && $state ["offset"] == strlen($source)) : {
+        throw "invalid database session snapshot"
+    }
+    return $value
+}
+
+private static func frame(string $kind, string $body): string {
+    return $kind . strval(strlen($body)) . ":" . $body
+}
+
+private static func encodeValue(mixed $value, int $depth): string {
+    guard ($depth <= 32) : {
+        throw "database session snapshot exceeds the nesting limit"
+    }
+    int $kind = __joss_value_kind($value)
+    ($kind == 0) ? {
+        return "n0:"
+    }
+    ($kind == 1) ? {
+        return self::frame("i", strval($value))
+    }
+    ($kind == 2) ? {
+        return self::frame("f", strval(decimal(floatval($value))))
+    }
+    ($kind == 3) ? {
+        return boolval($value) ? "b1:1" : "b1:0"
+    }
+    ($kind == 4) ? {
+        return self::frame("s", __joss_builtin_base64_encode(strval($value)))
+    }
+    ($kind == 10) ? {
+        return self::frame("d", strval($value))
+    }
+    array<string> $parts = []
+    (is_array($value)) ? {
+        foreach ($value as $item) {
+            $parts [] = self::encodeValue($item, $depth + 1)
+        }
+        return self::frame("a", implode("", $parts))
+    }
+    (is_map($value)) ? {
+        foreach ($value as $key => $item) {
+            $parts [] = self::encodeValue($key, $depth + 1)
+            $parts [] = self::encodeValue($item, $depth + 1)
+        }
+        return self::frame("m", implode("", $parts))
+    }
+    throw "unsupported value in database session"
+}
+
+private static func decodeValue(string $source, map<string, int> $state, int $limit, int $depth) : mixed {
+    int $offset = $state ["offset"]
+    guard ($depth <= 32 && $offset < $limit) : {
+        throw "invalid database session snapshot"
+    }
+    string $kind = substr($source, $offset, 1)
+    $offset = $offset + 1
+    int $sizeStart = $offset
+    while ($offset < $limit && $offset - $sizeStart < 6 && substr($source, $offset, 1) != ":") {
+        int $digit = __joss_string_byte_at($source, $offset)
+        guard ($digit >= 48 && $digit <= 57) : {
+            throw "invalid database session snapshot length"
+        }
+        $offset = $offset + 1
+    }
+    guard ($offset > $sizeStart && $offset < $limit && substr($source, $offset, 1) == ":") : {
+        throw "invalid database session snapshot length"
+    }
+    int $size = intval(substr($source, $sizeStart, $offset - $sizeStart))
+    int $start = $offset + 1
+    int $end = $start + $size
+    guard ($end <= $limit) : {
+        throw "truncated database session snapshot"
+    }
+    ($kind == "a" || $kind == "m") ? {
+        $state ["offset"] = $start
+        ($kind == "a") ? {
+            array $items = []
+            while ($state ["offset"] < $end) {
+                $items [] = self::decodeValue($source, $state, $end, $depth + 1)
+            }
+            return $items
+        }
+        map $items = {
+    }
+    while ($state ["offset"] < $end) {
+        mixed $key = self::decodeValue($source, $state, $end, $depth + 1)
+        guard (is_int($key) || is_string($key)) : {
+            throw "invalid database session map key"
+        }
+        $items [$key] = self::decodeValue($source, $state, $end, $depth + 1)
+    }
+    return $items
+}
+$state ["offset"] = $end
+string $body = substr($source, $start, $size)
+match ($kind) {
+    "n" => {
+        return null
+    }
+    "b" => {
+        return $body == "1"
+    }
+    "i" => {
+        return intval($body)
+    }
+    "f" => {
+        return floatval(decimal($body))
+    }
+    "d" => {
+        return decimal($body)
+    }
+    "s" => {
+        return __joss_base64url_decode_str($body)
+    }
+    default => {
+        throw "invalid database session value type"
+    }
+}
+}
+}

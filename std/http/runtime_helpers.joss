@@ -436,19 +436,10 @@ private func __joss_session_redis_connect() : mixed {
     return $fd
 }
 
-private func __joss_effective_session_driver(string $argDriver) : string {
-    string $envDrv = strtolower(trim(env("SESSION_DRIVER", "")))
-    (strlen($envDrv) > 0) ? {
-        return $envDrv
-    }
-    string $d = strtolower(trim($argDriver))
-    return(strlen($d) > 0) ? $d : "file"
-}
-
 public func __joss_session_load(string $id, string $driver = "file") : map {
     JossSessionRuntimeState::$lastError = ""
     string $drv = __joss_effective_session_driver($driver)
-    ($drv != "memory" && $drv != "file" && $drv != "redis") ? {
+    ($drv != "memory" && $drv != "file" && $drv != "redis" && $drv != "database") ? {
         JossSessionRuntimeState::$lastError = "invalid SESSION_DRIVER: " . $drv
         return {
     }
@@ -459,6 +450,18 @@ guard (strlen($id) > 0) : {
 }
 ($drv == "memory") ? {
     return JossSessionRuntimeState::loadMemory($id)
+}
+($drv == "database") ? {
+    try {
+        string $payload = JossDatabaseSessions::read($id, time())
+        (strlen($payload) > 0) ? {
+            return JossSessionSnapshot::decode($payload)
+        }
+    }  catch ($error) {
+        JossSessionRuntimeState::$lastError = "database session could not be loaded"
+    }
+    return {
+}
 }
 ($drv == "redis") ? {
     mixed $fd = __joss_session_redis_connect()
@@ -515,7 +518,7 @@ public func __joss_session_save(string $id, mixed $driverOrData, mixed $maybeDat
     JossSessionRuntimeState::$lastError = ""
     string $argDrv = ($maybeData == null && is_map($driverOrData)) ? "file" : strval($driverOrData)
     string $drv = __joss_effective_session_driver($argDrv)
-    ($drv != "memory" && $drv != "file" && $drv != "redis") ? {
+    ($drv != "memory" && $drv != "file" && $drv != "redis" && $drv != "database") ? {
         JossSessionRuntimeState::$lastError = "invalid SESSION_DRIVER: " . $drv
         return false
     }
@@ -526,6 +529,22 @@ public func __joss_session_save(string $id, mixed $driverOrData, mixed $maybeDat
     })
     ($drv == "memory") ? {
         return JossSessionRuntimeState::saveMemory($id, json_encode($data))
+    }
+    ($drv == "database") ? {
+        try {
+            int $ttl = intval(env("SESSION_TTL_SECONDS", "2592000"))
+            ($ttl <= 0) ? {
+                $ttl = 2592000
+            }
+            (JossDatabaseSessions::write($id, JossSessionSnapshot::encode($data), time(), $ttl)) ? {
+                return true
+            }
+        }  catch ($error) {
+            JossSessionRuntimeState::$lastError = "database session could not be saved"
+            return false
+        }
+        JossSessionRuntimeState::$lastError = "database session could not be saved"
+        return false
     }
     ($drv == "redis") ? {
         mixed $fd = __joss_session_redis_connect()

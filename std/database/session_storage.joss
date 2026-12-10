@@ -1,0 +1,52 @@
+// The HTTP session snapshot is opaque to the SQL adapters.
+public class JossDatabaseSessions {
+    private static string $table = "http_sessions"
+    private static int $nextSweep = 0
+
+    public static func initialize(): void {
+        guard (__joss_db_is_connected()) : {
+            throw "database sessions require an active database connection"
+        }
+        Schema::create(JossDatabaseSessions::$table, func(mixed $table): void {
+            $table->string("session_key", 36)->unique()
+            $table->bigInteger("expires_at")
+            $table->text("payload")
+        })
+        guard (Schema::hasTable(JossDatabaseSessions::$table)) : {
+            throw "database sessions could not create the http_sessions table"
+        }
+        self::sweep(time())
+    }
+
+    public static func read(string $id, int $now): string {
+        mixed $row = GranDB::table(JossDatabaseSessions::$table)->where("session_key", $id)->where("expires_at", ">", $now)->first()
+        return strval($row ["payload"] ?? "")
+    }
+
+    public static func write(string $id, string $payload, int $now, int $ttl): bool {
+        guard (__joss_db_is_connected()) : {
+            return false
+        }
+        int $expires = $now + $ttl
+        int $changed = __joss_db_session_upsert(JossDatabaseSessions::$table, $id, $expires, $payload)
+        ($changed < 0) ? {
+            return false
+        }
+        ($changed == 0 && self::read($id, $now) != $payload) ? {
+            return false
+        }
+        ($now >= JossDatabaseSessions::$nextSweep) ? {
+            self::sweep($now)
+        }
+        return true
+    }
+
+    public static func forget(string $id) : void {
+        GranDB::table(JossDatabaseSessions::$table)->where("session_key", $id)->delete()
+    }
+
+    private static func sweep(int $now) : void {
+        JossDatabaseSessions::$nextSweep = $now + 300
+        GranDB::table(JossDatabaseSessions::$table)->where("expires_at", "<=", $now)->delete()
+    }
+}

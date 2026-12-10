@@ -49,5 +49,7 @@ TLS_KEY_FILE="certs/private.key"
 ```
 Em implantações públicas, você ainda pode usar um proxy reverso para compactação, balanceamento e renovação automática de certificados.
 
-O servidor de sockets Pure Joss inicia ou recupera `joss_session` em cada rota dinâmica, passa seus dados ao despacho de rotas e emite o cookie na resposta. O estado da sessão (incluindo tokens temporários de 2FA e CSRF) fica na memória do processo; não é compartilhado entre reinicializações ou processos.
+O servidor inicia ou recupera `joss_session` em cada rota dinâmica e passa seus dados ao despachante. Com `SESSION_DRIVER="database"`, o servidor armazena sessões em `http_sessions`, com o prefixo de tabelas do projeto, pela conexão ativa do GranDB. O Joss Native oferece suporte a SQLite e MySQL/MariaDB para esse driver. Um aplicativo pode chamar `Session::useDatabase()` antes de iniciar o servidor para selecionar o driver do banco de dados mesmo quando o ambiente indicar outro driver.
+
+O banco de dados preserva os tipos do mapa da sessão e aplica `SESSION_TTL_SECONDS`. As leituras rejeitam sessões expiradas. O servidor exclui as linhas expiradas na inicialização e periodicamente ao salvar sessões ativas. A mudança de `file` inicia novas sessões. O servidor usa a tabela SQL no modo `database`.
 No dispatcher nativo, o mapa de sessão viaja como parâmetro oculto pelas chamadas IR de cada requisição; ele não é armazenado em um global compartilhado. As políticas `Session::get`, `put`, `has` e `forget` são escritas em Joss e usam as operações genéricas `MapGet`, `MapSet` e `MapDelete` do IR, compartilhadas pelos emissores AMD64 e ARM64.
