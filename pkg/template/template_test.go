@@ -38,6 +38,9 @@ func TestGeneratedProjectsUseCanonicalParsableJoss(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(root, "entrypoint.sh")); !os.IsNotExist(err) {
 				t.Errorf("%s Dockerfile must start the executable directly: %v", tt.name, err)
 			}
+			if strings.Contains(string(dockerfile), "\\\\\n") {
+				t.Errorf("%s Dockerfile emits a doubled line continuation", tt.name)
+			}
 
 			err = filepath.Walk(root, func(path string, info os.FileInfo, walkErr error) error {
 				if walkErr != nil || info.IsDir() || filepath.Ext(path) != ".joss" || filepath.Base(path) == "env.joss" {
