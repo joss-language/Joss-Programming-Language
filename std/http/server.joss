@@ -66,6 +66,7 @@ public class HttpServer {
         ($sessionDriver == "database") ? {
             try {
                 JossDatabaseSessions::initialize()
+                Session::initializeHttp()
             }  catch ($error) {
                 $server->close()
                 throw $error
@@ -411,7 +412,13 @@ public class HttpServer {
     }
 
     string $cookieHeader = strval($headers ["cookie"] ?? "")
-    var $webSession = Session::start($cookieHeader)
+    Session $webSession = new Session()
+    try {
+        $webSession = Session::startHttp($cookieHeader)
+    }  catch ($error) {
+        print("[Session] HTTP session could not be initialized")
+        return "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nSession temporarily unavailable"
+    }
     string $sessLoadErr = __joss_session_last_error()
     (strlen($sessLoadErr) > 0) ? {
         return "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nSession error: " . $sessLoadErr
@@ -470,7 +477,7 @@ string $jwtCookie = strval($reqCookies ["joss_token"] ?? "")
 // Auto-initialize CSRF token on session if missing (Go ensureCSRFToken parity)
 string $initCsrf = strval($webSession->get("csrf_token", ""))
 (strlen($initCsrf) == 0) ? {
-    string $newCsrf = sha256(strval(rand()) . "_" . strval(time()) . "_" . $webSession->getId())
+    string $newCsrf = __joss_csprng_hex()
     $webSession->put("csrf_token", $newCsrf)
 }
 JossSessionRuntimeState::$activeCsrf = strval($webSession->get("csrf_token", ""))
@@ -551,10 +558,11 @@ guard ($dispatched == "" || $dispatched == null) : {
     }
     JossSessionRuntimeState::$flash = {
 }
-$webSession->save()
+bool $sessionSaved = $webSession->saveHttp($isApiRoute)
 string $sessSaveErr = __joss_session_last_error()
-(strlen($sessSaveErr) > 0) ? {
-    return "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nSession error: " . $sessSaveErr
+(!$sessionSaved || strlen($sessSaveErr) > 0) ? {
+    print("[Session] HTTP session could not be saved")
+    return "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nSession error"
 }
 var $dispatchHttpPos = strpos(strval($dispatched), "HTTP/")
 bool $dispatchIsHttp = ($dispatchHttpPos !== false && intval($dispatchHttpPos) == 0)
@@ -594,7 +602,7 @@ mixed $hdrSep = strpos($respStr, "\r\n\r\n")
     $respStr = __joss_http_inject_header($respStr, "Cache-Control: no-store, no-cache, must-revalidate")
 }
 ($clearStaleJwtCookie &&!str_contains($respHeaders, "Set-Cookie: joss_token=")) ? {
-    $respStr = __joss_http_inject_header($respStr, "Set-Cookie: joss_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+    $respStr = __joss_host_WebResponse_withCookie($respStr, "joss_token", "")
 }
 return __joss_http_inject_header($respStr, $webSession->getCookieHeader())
 }

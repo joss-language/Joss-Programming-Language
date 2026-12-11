@@ -51,7 +51,11 @@ In public deployments you can still use a reverse proxy for compression, balanci
 
 The server starts or resumes `joss_session` on each dynamic route and passes its data to the dispatcher. With `SESSION_DRIVER="database"`, the server stores sessions in `http_sessions`, with the project’s table prefix, through the active GranDB connection. Joss Native supports SQLite and MySQL/MariaDB for this driver. An application can call `Session::useDatabase()` before starting the server to select the database driver even when the environment specifies another driver.
 
-The database preserves the types in the session map and applies `SESSION_TTL_SECONDS`. Reads reject expired sessions. The server deletes their rows at startup and periodically when saving active sessions. Switching from `file` starts new sessions. The server uses the SQL table in `database` mode.
+The database preserves the types in the session map and applies `SESSION_TTL_SECONDS`. Reads reject expired sessions. The server deletes their rows at startup and periodically while serving traffic. Switching from `file` starts new sessions. The server uses the SQL table in `database` mode.
 
-When the cookie refers to a missing or expired session, the server issues a new identifier and discards the previous authentication cookie. The request continues as an anonymous visit.
+In `database` mode, guest browsing and CSRF preparation create no rows in `http_sessions`. Joss changes the session ID and stores the authenticated session on sign-in. It deletes the row on sign-out.
+
+Pre-login state such as two-factor challenges and flash messages lives in bounded server memory for 600 seconds by default. `SESSION_GUEST_TTL_SECONDS` sets that lifetime. With multiple replicas, configure proxy affinity for those steps.
+
+Joss generates session identifiers with operating-system entropy. When a cookie uses the old format or refers to a missing, expired, or unreadable session, the server issues a new identifier and discards the previous authentication cookie. The request continues as an anonymous visit. Old rows are removed when they expire.
 In the native dispatcher, the session map travels as a hidden parameter through each request’s IR calls; it is not stored in a shared global. The `Session::get`, `put`, `has`, and `forget` policies are written in Joss and use the generic IR operations `MapGet`, `MapSet`, and `MapDelete`, shared by the AMD64 and ARM64 emitters.

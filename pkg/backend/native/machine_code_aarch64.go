@@ -5198,6 +5198,8 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 		b.emitLoadImm64(regX2, 0)
 		b.emitLoadImm64(regX8, 278) // __NR_getrandom
 		b.emitSyscall()
+		b.emitCmp(regX0, regX1)
+		b.emitBranchCond(condNE, ".arm_csprng_failed")
 		b.emitLoadImm64(regX0, 0)
 		b.emitRet(regX30)
 	} else if b.target.OS == "darwin" {
@@ -5222,11 +5224,15 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 			b.emitMovReg(regX1, regX11)
 			b.emitLoadImm64(regX16, 500) // SYS_getentropy
 			b.emitSyscall()
+			b.emitBranchCond(condCS, doneLbl+"_failed")
 			b.emitAdd(regX9, regX9, regX11)
 			b.emitSub(regX10, regX10, regX11)
 			b.emitBranch(loopLbl)
 			b.defineLabel(doneLbl)
 			b.emitLoadImm64(regX0, 0)
+			b.emitEpilog(16)
+			b.defineLabel(doneLbl + "_failed")
+			b.emitLoadImm64(regX0, 1)
 			b.emitEpilog(16)
 		} else {
 			b.emitProlog(16)
@@ -5235,9 +5241,12 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 			b.emitEpilog(16)
 		}
 	} else {
-		b.emitLoadImm64(regX0, 0)
+		b.emitLoadImm64(regX0, 1)
 		b.emitRet(regX30)
 	}
+	b.defineLabel(".arm_csprng_failed")
+	b.emitLoadImm64(regX0, 1)
+	b.emitRet(regX30)
 
 	b.defineLabel("joss_bcrypt_verify_raw")
 	b.emitLoadImm64(regX0, 0)

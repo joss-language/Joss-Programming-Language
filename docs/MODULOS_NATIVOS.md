@@ -28,7 +28,7 @@ falta la cabecera.
 |---|---|
 | `Math::random(min,max)` | Entero inclusivo; exige dos int y rango válido; rango invertido puede provocar panic. No criptográfico. Ej.: Math::random(1,6). |
 | `Math::floor(n)`, `ceil(n)`, `abs(n)` | Resultado float para entradas numéricas convertibles; no equivalen en tipo a los helpers globales floor/ceil. |
-| `UUID::generate()`, `v4()` | Identificador UUID textual. |
+| `UUID::generate()`, `v4()` | Identificador UUID v4 textual generado con entropía del sistema operativo. |
 | `JSON::parse(texto)`, `decode(texto)` | Valor decodificado o null; números JSON son float, no enteros arbitrariamente precisos. |
 | `JSON::stringify(valor)`, `encode(valor)` | JSON compacto o "" al fallar. |
 

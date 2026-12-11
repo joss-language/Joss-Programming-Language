@@ -633,6 +633,18 @@ private func __joss_csprng_read(int $length) : array<int> {
     return $out
 }
 
+public func __joss_csprng_hex() : string {
+    array<int> $bytes = __joss_csprng_read(16)
+    guard (count($bytes) == 16) : {
+        throw "operating system entropy unavailable"
+    }
+    return __joss_bytes_to_hex($bytes)
+}
+
+public func __joss_http_guest_csrf(string $secret, string $id) : string {
+    return __joss_bytes_to_hex(__joss_hmac_sha256_bytes(__joss_str_to_bytes($secret), __joss_str_to_bytes("joss:http:guest-csrf:" . $id)))
+}
+
 public func __joss_builtin_sha256(mixed $value) : string {
     array<int> $msg = __joss_str_to_bytes($value)
     return __joss_bytes_to_hex(__joss_sha256_bytes($msg))

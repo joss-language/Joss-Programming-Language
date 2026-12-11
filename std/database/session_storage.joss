@@ -38,10 +38,14 @@ public class JossDatabaseSessions {
         ($changed == 0 && self::read($id, $now) != $payload) ? {
             return false
         }
+        self::pruneExpired($now)
+        return true
+    }
+
+    public static func pruneExpired(int $now) : void {
         ($now >= JossDatabaseSessions::$nextSweep) ? {
             self::sweep($now)
         }
-        return true
     }
 
     public static func forget(string $id) : void {

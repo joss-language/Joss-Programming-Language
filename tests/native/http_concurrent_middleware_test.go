@@ -466,9 +466,8 @@ public class Main {
 			t.Fatalf("/guest-only unauth expected 200, got %d", r2.StatusCode)
 		}
 
-		// User session via Cookie joss_session=sid-user-1
+		// Continue with the server-issued session cookie.
 		reqLogin, _ := http.NewRequest("GET", base1+"/test-login", nil)
-		reqLogin.Header.Set("Cookie", "joss_session=sid-user-1")
 		rl, err := clientNoRedirect.Do(reqLogin)
 		if err != nil {
 			t.Fatalf("get /test-login: %v", err)
@@ -477,9 +476,13 @@ public class Main {
 		if rl.StatusCode != 200 {
 			t.Fatalf("/test-login expected 200, got %d", rl.StatusCode)
 		}
+		userCookie := extractSessionCookie(rl)
+		if userCookie == "" {
+			t.Fatal("user login did not issue a session cookie")
+		}
 
 		reqPriv, _ := http.NewRequest("GET", base1+"/private", nil)
-		reqPriv.Header.Set("Cookie", "joss_session=sid-user-1")
+		reqPriv.Header.Set("Cookie", userCookie)
 		rp, err := clientNoRedirect.Do(reqPriv)
 		if err != nil {
 			t.Fatalf("get /private authed: %v\nlogs:\n%s", err, logs1.String())
@@ -491,7 +494,7 @@ public class Main {
 		}
 
 		reqGuestAuthed, _ := http.NewRequest("GET", base1+"/guest-only", nil)
-		reqGuestAuthed.Header.Set("Cookie", "joss_session=sid-user-1")
+		reqGuestAuthed.Header.Set("Cookie", userCookie)
 		rg, err := clientNoRedirect.Do(reqGuestAuthed)
 		if err != nil {
 			t.Fatalf("get /guest-only authed: %v\nlogs:\n%s", err, logs1.String())
@@ -502,7 +505,7 @@ public class Main {
 		}
 
 		reqAdminDeny, _ := http.NewRequest("GET", base1+"/admin-only", nil)
-		reqAdminDeny.Header.Set("Cookie", "joss_session=sid-user-1")
+		reqAdminDeny.Header.Set("Cookie", userCookie)
 		rad, err := clientNoRedirect.Do(reqAdminDeny)
 		if err != nil {
 			t.Fatalf("get /admin-only non-admin: %v\nlogs:\n%s", err, logs1.String())
@@ -514,15 +517,18 @@ public class Main {
 
 		// Admin session
 		reqSetAdmin, _ := http.NewRequest("GET", base1+"/test-admin", nil)
-		reqSetAdmin.Header.Set("Cookie", "joss_session=sid-admin-1")
 		rsa, err := clientNoRedirect.Do(reqSetAdmin)
 		if err != nil {
 			t.Fatalf("get /test-admin: %v\nlogs:\n%s", err, logs1.String())
 		}
 		_ = rsa.Body.Close()
+		adminCookie := extractSessionCookie(rsa)
+		if adminCookie == "" {
+			t.Fatal("admin login did not issue a session cookie")
+		}
 
 		reqAdminOK, _ := http.NewRequest("GET", base1+"/admin-only", nil)
-		reqAdminOK.Header.Set("Cookie", "joss_session=sid-admin-1")
+		reqAdminOK.Header.Set("Cookie", adminCookie)
 		rao, err := clientNoRedirect.Do(reqAdminOK)
 		if err != nil {
 			t.Fatalf("get /admin-only admin: %v\nlogs:\n%s", err, logs1.String())

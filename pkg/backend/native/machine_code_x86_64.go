@@ -6700,7 +6700,9 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 			// sys_getrandom(rdi = buf, rsi = buflen, rdx = flags=0) = 318
 			b.emitBytes(0x31, 0xD2)                               // xor edx, edx
 			b.emitBytes(0xB8, 0x3E, 0x01, 0x00, 0x00, 0x0F, 0x05) // mov eax, 318; syscall
-			b.emitBytes(0x31, 0xC0, 0xC3)
+			b.emitBytes(0x48, 0x39, 0xF0)                         // cmp rax, rsi
+			b.emitBytes(0x0F, 0x95, 0xC0)                         // setne al
+			b.emitBytes(0x0F, 0xB6, 0xC0, 0xC3)                   // movzx eax, al; ret
 		} else if b.target.OS == "darwin" {
 			// Darwin: arc4random_buf(rdi = buf, rsi = buflen) from libSystem
 			b.emitBytes(0x48, 0x83, 0xEC, 0x08) // sub rsp, 8 (align stack to 16)
@@ -6712,7 +6714,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 			b.emitBytes(0x48, 0x83, 0xC4, 0x08) // add rsp, 8
 			b.emitBytes(0x31, 0xC0, 0xC3)
 		} else {
-			b.emitBytes(0x31, 0xC0, 0xC3)
+			b.emitBytes(0xB8, 0x01, 0x00, 0x00, 0x00, 0xC3) // mov eax, 1; ret
 		}
 	}
 

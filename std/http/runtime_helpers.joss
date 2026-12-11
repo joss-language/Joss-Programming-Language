@@ -75,8 +75,17 @@ return is_map($value) ? $value : {
 }
 }
 
-public static func saveMemory(string $id, string $serialized) : bool {
-    int $ttl = intval(env("SESSION_TTL_SECONDS", "2592000"))
+public static func forgetMemory(string $id) : void {
+    int $lock = JossSessionRuntimeState::sessionLock()
+    fn_Mutex_lock($lock)
+    (isset(JossSessionRuntimeState::$snapshots [$id])) ? {
+        JossSessionRuntimeState::dropSnapshot($id)
+    }
+    fn_Mutex_unlock($lock)
+}
+
+public static func saveMemory(string $id, string $serialized, int $ttlOverride = 0) : bool {
+    int $ttl = ($ttlOverride > 0) ? $ttlOverride : intval(env("SESSION_TTL_SECONDS", "2592000"))
     int $maxEntries = intval(env("SESSION_MAX_ENTRIES", "2048"))
     $ttl = ($ttl > 0) ? $ttl : 2592000
     $maxEntries = ($maxEntries > 0) ? $maxEntries : 2048
@@ -456,15 +465,23 @@ guard (strlen($id) > 0) : {
     return JossSessionRuntimeState::loadMemory($id)
 }
 ($drv == "database") ? {
+    string $payload = ""
     try {
-        string $payload = JossDatabaseSessions::read($id, time())
-        (strlen($payload) > 0) ? {
-            return JossSessionSnapshot::decode($payload)
-        }
+        $payload = JossDatabaseSessions::read($id, time())
     }  catch ($error) {
         JossSessionRuntimeState::$lastError = "database session could not be loaded"
+        return {
     }
-    return {
+}
+(strlen($payload) > 0) ? {
+    try {
+        return JossSessionSnapshot::decode($payload)
+    }  catch ($error) {
+        return {
+    }
+}
+}
+return {
 }
 }
 ($drv == "redis") ? {

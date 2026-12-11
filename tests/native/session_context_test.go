@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -162,6 +164,12 @@ JossDatabaseSessions::initialize()
     guard (!GranDB::table("http_sessions")->where("session_key", $id)->exists()) : {
         throw "startup did not remove the expired session"
     }
+    string $resetId = $expired->getId()
+    GranDB::table("http_sessions")->where("session_key", $resetId)->update({"payload": "unreadable"})
+    var $recovered = Session::start("joss_session=" . $resetId)
+    guard ($recovered->getId() != $resetId && !$recovered->has("payload")) : {
+        throw "unreadable session was not renewed"
+    }
     print("RESTORED")
 } : {
     var $newSession = Session::start("")
@@ -210,6 +218,7 @@ public class SessionProbe {
         return strval(Session::get("user_id", 0)) . ":" . strval(Request::cookie("joss_token", "none") == "none")
     }
 }
+
 Session::useDatabase()
 Server::start()
 `
@@ -269,4 +278,126 @@ Server::start()
 	if !newSession || !tokenCleared {
 		t.Fatalf("expected a fresh session cookie and a discarded authentication cookie")
 	}
+}
+
+func TestNativeDatabasePersistsOnlyAuthenticatedBrowserSessions(t *testing.T) {
+	const source = `
+public class SessionProbe {
+    public func show(): string {
+        return strval(GranDB::table("http_sessions")->count()) . ":" . strval(Session::get("user_id", 0)) . ":" . strval(Session::get("csrf_token", ""))
+    }
+    public func challenge(): string {
+        Session::put("pending_login", "complete")
+        return "pending"
+    }
+    public func finish(): string {
+        guard (Session::get("pending_login", "") == "complete") : { return "missing" }
+        Session::forget("pending_login")
+        Session::put("user_id", 42)
+        return "logged in"
+    }
+    public func logout(): string {
+        Auth::logout()
+        return "logged out"
+    }
+}
+Session::useDatabase()
+Server::start()
+`
+	work := t.TempDir()
+	main := filepath.Join(work, "main.joss")
+	for name, content := range map[string]string{
+		"main.joss": source,
+		"env.joss":  "DB=sqlite\nDB_DATABASE=sessions.sqlite\n",
+		"routes.joss": `
+Router::get("/", "SessionProbe@show")
+Router::post("/challenge", "SessionProbe@challenge")
+Router::post("/finish", "SessionProbe@finish")
+Router::post("/logout", "SessionProbe@logout")
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(work, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("DB", "sqlite")
+	t.Setenv("DB_DATABASE", filepath.Join(work, "sessions.sqlite"))
+	binary, buildOutput, err := wbBuildWithCLI(t, work, main, "session_lifecycle", "native")
+	if err != nil {
+		t.Fatalf("AOT build: %v\n%s", err, buildOutput)
+	}
+	port := allocFreePort(t)
+	cmd, _ := startBuiltServer(t, binary, port, []string{"JWT_SECRET=local-session-lifecycle-secret"})
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Jar: jar, Timeout: 8 * time.Second}
+	base, err := url.Parse(fmt.Sprintf("http://127.0.0.1:%d/", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func(path, token string) string {
+		t.Helper()
+		endpoint := base.ResolveReference(&url.URL{Path: path}).String()
+		var resp *http.Response
+		var requestErr error
+		if token == "" {
+			resp, requestErr = client.Get(endpoint)
+		} else {
+			resp, requestErr = client.PostForm(endpoint, url.Values{"_token": {token}})
+		}
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		defer resp.Body.Close()
+		body, readErr := io.ReadAll(resp.Body)
+		if readErr != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s: HTTP %d, %v, %s", path, resp.StatusCode, readErr, body)
+		}
+		return strings.TrimSpace(string(body))
+	}
+	sessionID := func() string {
+		for _, c := range jar.Cookies(base) {
+			if c.Name == "joss_session" {
+				return c.Value
+			}
+		}
+		t.Fatal("no browser session cookie")
+		return ""
+	}
+	assertState := func(want string) string {
+		t.Helper()
+		result := strings.Split(request("/", ""), ":")
+		if len(result) != 3 || strings.Join(result[:2], ":") != want || result[2] == "" {
+			t.Fatalf("browser state does not match %q", want)
+		}
+		return result[2]
+	}
+	guestCsrf := assertState("0:0")
+	guestID := sessionID()
+	for i := 0; i < 4; i++ {
+		if assertState("0:0") != guestCsrf || sessionID() != guestID {
+			t.Fatal("ordinary navigation changed the guest's CSRF state")
+		}
+	}
+	if request("/challenge", guestCsrf) != "pending" {
+		t.Fatal("could not start pre-login flow")
+	}
+	assertState("0:0")
+	if request("/finish", guestCsrf) != "logged in" {
+		t.Fatal("pre-login state was lost")
+	}
+	authCsrf := assertState("1:42")
+	if strings.HasPrefix(guestID, "s2_") || !strings.HasPrefix(sessionID(), "s2_") || authCsrf == guestCsrf {
+		t.Fatal("login did not change the session identity and CSRF token")
+	}
+	if request("/logout", authCsrf) != "logged out" {
+		t.Fatal("could not end session")
+	}
+	assertState("0:0")
 }

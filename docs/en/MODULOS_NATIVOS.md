@@ -26,7 +26,7 @@ ARM64 for Android. `Request::header` returns `""` when the header is absent.
 |---|---|
 | `Math::random(min,max)` | inclusive integer; requires two valid int and range; Inverted range can cause panic. Not cryptographic. Ex.: Math::random(1,6). |
 | `Math::floor(n)`, `ceil(n)`, `abs(n)` | float result for convertible numeric inputs; They are not equivalent in type to the floor/ceil global helpers. |
-| `UUID::generate()`, `v4()` | Textual UUID identifier. |
+| `UUID::generate()`, `v4()` | Textual UUID v4 identifier generated with operating-system entropy. |
 | `JSON::parse(texto)`, `decode(texto)` | Decoded value or null; JSON numbers are floats, not arbitrarily precise integers. |
 | `JSON::stringify(valor)`, `encode(valor)` | Compact JSON or "" on failure. |
 
