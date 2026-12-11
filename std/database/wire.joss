@@ -1,18 +1,15 @@
 // Canonical pure-Joss database wire protocol codec (`std/database/wire.joss`).
-// Replaces `joss_db_wire.inc` for Postgres v3 and MySQL packet framing.
+// Encodes PostgreSQL v3 requests, reads DataRow frames and reads MySQL packet headers.
 public class JossDbWire {
     public static func encodePgStartup(string $user, string $database): JossBytes {
+        int $length = 25 + strlen($user) + strlen($database)
         var $buf = new JossBytes()
-        // Placeholder 4-byte length (patched or computed)
-        $buf->writeU32BE(0)
-        // Protocol version 3.0 (196608 = 3 << 16)
+        $buf->writeU32BE($length)
         $buf->writeU32BE(196608)
-        // "user\0" + $user + "\0" + "database\0" + $database + "\0\0"
-        $buf->writeU8(117)
-        $buf->writeU8(115)
-        $buf->writeU8(101)
-        $buf->writeU8(114)
-        $buf->writeU8(0)
+        JossDbWire::writePgCString($buf, "user")
+        JossDbWire::writePgCString($buf, $user)
+        JossDbWire::writePgCString($buf, "database")
+        JossDbWire::writePgCString($buf, $database)
         $buf->writeU8(0)
         return $buf
     }
@@ -23,7 +20,50 @@ public class JossDbWire {
         $buf->writeU8(81)
         int $sqlLen = strlen($sql)
         $buf->writeU32BE(4 + $sqlLen + 1)
+        JossDbWire::writePgCString($buf, $sql)
         return $buf
+    }
+
+    public static func decodePgDataRow(JossBytes $packet): array {
+        int $size = $packet->len()
+        guard ($size >= 7 && $packet->readU8(0) == 68 && $packet->readU32BE(1) == $size - 1) : {
+            throw "Invalid PostgreSQL DataRow header"
+        }
+        int $fields = $packet->readU16BE(5)
+        int $offset = 7
+        array $values = []
+        int $field = 0
+        while ($field < $fields) {
+            guard ($size - $offset >= 4) : {
+                throw "Truncated PostgreSQL DataRow field length"
+            }
+            int $length = $packet->readU32BE($offset)
+            $offset = $offset + 4
+            ($length == 4294967295) ? {
+                $values [] = null
+            } : {
+                guard ($length <= $size - $offset) : {
+                    throw "Invalid PostgreSQL DataRow field length"
+                }
+                $values [] = $packet->slice($offset, $length)
+                $offset = $offset + $length
+            }
+            $field++
+        }
+        guard ($offset == $size) : {
+            throw "Unexpected bytes after PostgreSQL DataRow fields"
+        }
+        return $values
+    }
+
+    private static func writePgCString(JossBytes $buffer, string $value): void {
+        int $length = strlen($value)
+        int $index = 0
+        while ($index < $length) {
+            $buffer->writeU8(__joss_string_byte_at($value, $index))
+            $index++
+        }
+        $buffer->writeU8(0)
     }
 
     public static func decodeMysqlHeader(JossBytes $pkt): int {

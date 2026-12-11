@@ -905,6 +905,16 @@ public func runWireProbe(): void {
 	var $pkt = JossDbWire::encodePgQuery("SELECT 1")
 	print($pkt->readU8(0))
 	print($pkt->readU32BE(1))
+	guard ($pkt->len() == 14 && $pkt->readU8(5) == 83 && $pkt->readU8(12) == 49 && $pkt->readU8(13) == 0) : {
+		throw "PostgreSQL query frame is incomplete"
+	}
+	var $startup = JossDbWire::encodePgStartup("ada", "lab")
+	guard ($startup->len() == 31 && $startup->readU32BE(0) == 31 && $startup->readU32BE(4) == 196608) : {
+		throw "PostgreSQL startup header is incorrect"
+	}
+	guard ($startup->readU8(13) == 97 && $startup->readU8(17) == 100 && $startup->readU8(26) == 108 && $startup->readU8(30) == 0) : {
+		throw "PostgreSQL startup parameters are incomplete"
+	}
 	print("WIRE_OK")
 }
 runWireProbe()

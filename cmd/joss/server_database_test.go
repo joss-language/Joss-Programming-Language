@@ -40,6 +40,19 @@ APP_KEY="01234567890123456789012345678901"
 	if err := os.MkdirAll(filepath.Join(project, "app", "database", "migrations"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	migration := filepath.Join(project, "app", "database", "migrations", "20261210180000_create_items.joss")
+	const source = `
+public class CreateItems extends Migration {
+    public func up(): void {
+        Schema::create("items", func(Blueprint $table): void {
+            $table->id()
+        })
+    }
+}
+`
+	if err := os.WriteFile(migration, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := prepareServerDatabase(); err != nil {
 		t.Fatalf("prepareServerDatabase() error = %v", err)
@@ -80,6 +93,10 @@ APP_KEY="01234567890123456789012345678901"
 	var role string
 	if err := db.QueryRow("SELECT name FROM js_roles WHERE id = 2").Scan(&role); err != nil || role != "client" {
 		t.Fatalf("expected the missing client role to be restored, got %q (%v)", role, err)
+	}
+	var logged int
+	if err := db.QueryRow("SELECT COUNT(*) FROM js_migration WHERE migration = ? AND batch = 1", filepath.Base(migration)).Scan(&logged); err != nil || logged != 1 {
+		t.Fatalf("expected one native migration ledger row after two starts, got %d (%v)", logged, err)
 	}
 }
 

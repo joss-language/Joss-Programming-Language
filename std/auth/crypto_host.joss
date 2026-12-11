@@ -149,7 +149,7 @@ private func __joss_sha256_compress(array<int> $st, array<int> $w) : void {
     $st [7] = __joss_bit_and($st [7] + $h, 4294967295)
 }
 
-private func __joss_sha256_bytes(array<int> $msg) : array<int> {
+public func __joss_sha256_bytes(array<int> $msg) : array<int> {
     array<int> $st = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
     int $origLen = count($msg)
     array<int> $padded = []
@@ -201,7 +201,7 @@ private func __joss_sha256_bytes(array<int> $msg) : array<int> {
     return $out
 }
 
-private func __joss_sha1_bytes(array<int> $msg) : array<int> {
+public func __joss_sha1_bytes(array<int> $msg) : array<int> {
     int $h0 = 1732584193
     int $h1 = 4023233417
     int $h2 = 2562383102

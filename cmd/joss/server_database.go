@@ -60,29 +60,31 @@ func prepareServerDatabase() error {
 	} else if configured = strings.ToLower(strings.TrimSpace(rt.Env["DB_CONNECTION"])); configured != "" {
 		driver = configured
 	}
-	db, err := core.OpenConfiguredDatabase(driver, rt.Env)
-	if err != nil || db == nil {
-		return fmt.Errorf("no se pudo abrir la base de datos configurada (driver=%s)", driver)
-	}
-	rt.DB = db
-	// The bootstrap owns this connection. Close it before returning the runtime to the pool.
-	defer func() {
-		_ = db.Close()
-		rt.DB = nil
-	}()
-	if err := db.Ping(); err != nil {
-		return fmt.Errorf("la base de datos configurada no respondió (driver=%s): %w", driver, err)
-	}
-
-	if err := verifyFrameworkSchema(db, rt.Env); err != nil {
-		if err := bootstrapFrameworkSchema(rt); err != nil {
+	nativeLedger := false
+	switch driver {
+	case "sqlite", "sqlite3", "mysql", "mariadb":
+		if err := ensureNativeFrameworkSchema(rt); err != nil {
 			return err
+		}
+		nativeLedger = true
+	default:
+		db, err := core.OpenConfiguredDatabase(driver, rt.Env)
+		if err != nil || db == nil {
+			return fmt.Errorf("no se pudo abrir la base de datos configurada (driver=%s)", driver)
+		}
+		rt.DB = db
+		defer func() {
+			_ = db.Close()
+			rt.DB = nil
+		}()
+		if err := db.Ping(); err != nil {
+			return fmt.Errorf("la base de datos configurada no respondió (driver=%s): %w", driver, err)
 		}
 		if err := verifyFrameworkSchema(db, rt.Env); err != nil {
 			return err
 		}
 	}
-	if err := performMigrations(rt); err != nil {
+	if err := performProjectMigrations(rt, nativeLedger); err != nil {
 		return fmt.Errorf("ejecutando migraciones pendientes: %w", err)
 	}
 
@@ -105,12 +107,12 @@ func prepareServerDatabase() error {
 	return nil
 }
 
-func bootstrapFrameworkSchema(rt *core.Runtime) error {
+func ensureNativeFrameworkSchema(rt *core.Runtime) error {
 	source := std.FrameworkSchemaSource()
 	if strings.TrimSpace(source) == "" {
 		return fmt.Errorf("no se pudo cargar std/database/framework_schema.joss")
 	}
-	source += "\nFrameworkSchema::bootstrap();\n"
+	source += "\nFrameworkSchema::ensure();\n"
 	// Pass the effective project configuration, including SQLite defaults, to
 	// the native executable that initializes the same database we verify below.
 	_, stderr, exitCode, err := executeInlineSourceNativeAnalyzed("<std/database/framework_schema.joss>", source, true, rt.Env, rt.AnalyzeSourceUnits)

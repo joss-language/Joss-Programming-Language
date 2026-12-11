@@ -47,6 +47,8 @@ The complete runtime lives in **pure Joss (`std/*.joss`)** backed by declarative
 - `std/date/datetime.joss`, `std/json/decoder.joss`, `std/system/io_streams.joss`, `std/system/cron_host.joss`, `std/system/cron_scheduler.joss`: dates, JSON, file streams, and Cron tasks in pure Joss.
 - **System and application libraries** can be declared with `extern`. The native backend emits the calls directly. See the [C library example](CLI.md#extern).
 
+Schema initialization and migration bookkeeping for SQLite and MySQL in `joss server start` run in Joss. The CLI locates, analyzes, and compiles migration files. MySQL uses a wire protocol implemented in Joss. SQLite still delegates storage to `sqlite3` and registers cancellation through a scheduler primitive. The PostgreSQL codec generates startup and query frames and validates `DataRow` frames, distinguishing `null` from an empty field and preserving binary data. Full PostgreSQL and SQL Server transports are still pending.
+
 The native path centralizes lowering and verification in `ir.LowerAndVerify`.
 `joss run`, `joss build`, and `joss emit-ir` use that same
 input and preserve whether an error occurred during lowering or verification.
