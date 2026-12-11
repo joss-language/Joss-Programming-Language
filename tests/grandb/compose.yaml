@@ -24,6 +24,7 @@ services:
       POSTGRES_USER: joss_test
       POSTGRES_PASSWORD: ${GRANDB_TEST_PASSWORD:?Set a disposable laboratory password}
       POSTGRES_DB: joss_grandb_test
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
     ports:
       - "127.0.0.1::5432"
     tmpfs:

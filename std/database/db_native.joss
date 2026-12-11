@@ -113,6 +113,15 @@ private func __joss_db_ensure_connected() : bool {
         JossDbState::$connected = __joss_mysql_connect($host, $user, $pass, $dbName)
         return JossDbState::$connected
     }
+    ($drv == "postgres" || $drv == "postgresql" || $drv == "pgsql" || $drv == "pgx") ? {
+        JossDbState::$driver = "postgres"
+        string $host = env("DB_HOST", "127.0.0.1")
+        string $user = env("DB_USER", env("DB_USERNAME", "postgres"))
+        string $password = env("DB_PASS", env("DB_PASSWORD", ""))
+        string $database = env("DB_NAME", env("DB_DATABASE", $user))
+        JossDbState::$connected = __joss_postgres_connect($host, $user, $password, $database)
+        return JossDbState::$connected
+    }
     (($drv == "sqlite" || $drv == "sqlite3") && strlen($dbPath) > 0) ? {
         return JossDbState::openSQLite($dbPath)
     }
@@ -276,6 +285,9 @@ public func __joss_db_query(string $sql, array $bindings = []) : array {
     (JossDbState::$driver == "mysql") ? {
         return __joss_mysql_query($sql, $bindings)
     }
+    (JossDbState::$driver == "postgres") ? {
+        return __joss_postgres_query($sql, $bindings)
+    }
     return __joss_sqlite_query_handle(JossDbState::$dbHandle, $sql, $bindings)
 }
 
@@ -384,6 +396,9 @@ public func __joss_db_execute(string $sql, array $bindings = [], bool $interrupt
     (JossDbState::$driver == "mysql") ? {
         return __joss_mysql_execute($sql, $bindings)
     }
+    (JossDbState::$driver == "postgres") ? {
+        return __joss_postgres_execute($sql, $bindings)
+    }
     return __joss_sqlite_execute_handle(JossDbState::$dbHandle, $sql, $bindings, false, $interruptible)
 }
 
@@ -414,7 +429,7 @@ public func __joss_host_SQLite_execute(mixed $self, string $sql, array $bindings
     return __joss_sqlite_execute_handle($h, $sql, $bindings)
 }
 
-public func __joss_host_SQLite_close(mixed $self): bool {
+public func __joss_host_SQLite_close(mixed $self) : bool {
     int $h = ($self != null) ? intval($self ["__sqlite_db"] ?? 0) : 0
     guard ($h != 0) : {
         return false

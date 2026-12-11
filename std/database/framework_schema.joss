@@ -1,6 +1,6 @@
 // Framework schema bootstrap.
 //
-// The schema policy is shared by the active SQLite and MySQL adapters.
+// The schema policy is shared by the active SQLite, MySQL and PostgreSQL adapters.
 public class FrameworkSchema {
     public static func migrationLedger(): map {
         string $table = __joss_schema_prefixed_table("migration")

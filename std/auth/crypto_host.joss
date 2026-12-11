@@ -1,4 +1,4 @@
-﻿ // Canonical pure-Joss cryptographic primitives and auth services (`std/auth/crypto_host.joss`).
+// Canonical pure-Joss cryptographic primitives and auth services (`std/auth/crypto_host.joss`).
 // Zero Rust dependency: SHA-256, SHA-1, HMAC, PBKDF2-SHA256, JWT HS256, and TOTP
 // execute directly in linear O(N) pure Joss using 1-instruction native bitwise intrinsics;
 // CSPRNG uses OS entropy (`joss_csprng_bytes`).
@@ -305,7 +305,7 @@ public func __joss_sha1_bytes(array<int> $msg) : array<int> {
     return $out
 }
 
-private func __joss_hmac_sha256_bytes(array<int> $key, array<int> $msg) : array<int> {
+public func __joss_hmac_sha256_bytes(array<int> $key, array<int> $msg) : array<int> {
     array<int> $k = $key
     (count($k) > 64) ? {
         $k = __joss_sha256_bytes($k)
@@ -365,7 +365,7 @@ private func __joss_hmac_sha1_bytes(array<int> $key, array<int> $msg) : array<in
     return __joss_sha1_bytes($opad)
 }
 
-private func __joss_pbkdf2_sha256_bytes(array<int> $pass, array<int> $salt, int $iterations) : array<int> {
+public func __joss_pbkdf2_sha256_bytes(array<int> $pass, array<int> $salt, int $iterations) : array<int> {
     int $iters = ($iterations > 0) ? $iterations : 1
     array<int> $k = $pass
     (count($k) > 64) ? {

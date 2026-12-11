@@ -1,0 +1,261 @@
+// PostgreSQL v3 connection and query lifecycle over the standard Joss socket.
+public record JossPostgresResponse(array $rows, int $affected, string $error)
+
+public class JossPostgresState {
+    public static mixed $socket = null
+    public static JossNativeChannel ? $wirePermit = null
+}
+
+private func __joss_pg_send(mixed $socket, JossBytes $message) : void {
+    guard (__joss_tcp_write_byte_array($socket, $message->data) == $message->len()) : {
+        throw "PostgreSQL: incomplete socket write"
+    }
+}
+
+private func __joss_pg_read(mixed $socket): JossBytes {
+    array<int> $header = __joss_tcp_read_byte_array($socket, 5)
+    guard (count($header) == 5) : {
+        throw "PostgreSQL: incomplete message header"
+    }
+    JossBytes $message = new JossBytes()
+    $message->data = $header
+    $message->len = 5
+    int $length = $message->readU32BE(1)
+    guard ($length >= 4 && $length <= 16777216) : {
+        throw "PostgreSQL: message exceeds the supported frame size"
+    }
+    array<int> $payload = __joss_tcp_read_byte_array($socket, $length - 4)
+    guard (count($payload) == $length - 4) : {
+        throw "PostgreSQL: incomplete message body"
+    }
+    foreach ($payload as $byte) {
+        $message->writeU8($byte)
+    }
+    return $message
+}
+
+private func __joss_pg_auth_frame(string $text, bool $initial): JossBytes {
+    JossBytes $message = new JossBytes()
+    int $length = strlen($text)
+    $message->writeU8(112)
+    $message->writeU32BE(4 + $length + ($initial ? 18 : 0))
+    ($initial) ? {
+        string $mechanism = "SCRAM-SHA-256"
+        int $i = 0
+        while ($i < strlen($mechanism)) {
+            $message->writeU8(__joss_string_byte_at($mechanism, $i))
+            $i++
+        }
+        $message->writeU8(0)
+        $message->writeU32BE($length)
+    }
+    int $offset = 0
+    while ($offset < $length) {
+        $message->writeU8(__joss_string_byte_at($text, $offset))
+        $offset++
+    }
+    return $message
+}
+
+private func __joss_pg_auth_text(JossBytes $message) : string {
+    guard ($message->len() > 9 && $message->len() <= 4105) : {
+        throw "PostgreSQL: unsupported SCRAM message length"
+    }
+    string $text = ""
+    int $offset = 9
+    while ($offset < $message->len()) {
+        int $byte = $message->readU8($offset)
+        guard ($byte >= 32 && $byte <= 126) : {
+            throw "PostgreSQL: invalid SCRAM challenge characters"
+        }
+        $text = $text . __joss_byte_string($byte)
+        $offset++
+    }
+    return $text
+}
+
+private func __joss_pg_supports_scram(JossBytes $message): bool {
+    int $offset = 9
+    bool $supported = false
+    while ($offset < $message->len() - 1) {
+        int $end = $message->indexOfByte(0, $offset)
+        guard ($end > $offset && $end < $message->len() - 1) : {
+            throw "PostgreSQL: malformed SASL mechanism list"
+        }
+        string $mechanism = ""
+        while ($offset < $end) {
+            $mechanism = $mechanism . __joss_byte_string($message->readU8($offset))
+            $offset++
+        }
+        $supported = $supported || $mechanism == "SCRAM-SHA-256"
+        $offset++
+    }
+    guard ($offset == $message->len() - 1 && $message->readU8($offset) == 0) : {
+        throw "PostgreSQL: missing SASL mechanism list terminator"
+    }
+    return $supported
+}
+
+private func __joss_pg_ready(JossBytes $message): void {
+    int $status = $message->readU8(5)
+    guard ($message->len() == 6 && ($status == 73 || $status == 84 || $status == 69)) : {
+        throw "PostgreSQL: invalid ReadyForQuery frame"
+    }
+}
+
+private func __joss_pg_expect_auth(mixed $socket, int $method): JossBytes {
+    JossBytes $message = __joss_pg_read($socket)
+    ($message->readU8(0) == 69) ? {
+        throw JossPostgresWire::decodeErrorMessage($message)
+    }
+    guard ($message->readU8(0) == 82 && $message->len() >= 9 && $message->readU32BE(5) == $method) : {
+        throw "PostgreSQL: unexpected authentication message, expected code " . strval($method)
+    }
+    return $message
+}
+
+private func __joss_pg_authenticate(mixed $socket, string $user, string $password, string $database): void {
+    __joss_pg_send($socket, JossDbWire::encodePgStartup($user, $database))
+    guard (__joss_pg_supports_scram(__joss_pg_expect_auth($socket, 10))) : {
+        throw "PostgreSQL: server does not offer SCRAM-SHA-256"
+    }
+    map $first = JossPostgresScram::begin($user)
+    __joss_pg_send($socket, __joss_pg_auth_frame($first ["clientFirst"], true))
+    string $challenge = __joss_pg_auth_text(__joss_pg_expect_auth($socket, 11))
+    map $last = JossPostgresScram::continue($password, $first, $challenge)
+    __joss_pg_send($socket, __joss_pg_auth_frame($last ["clientFinal"], false))
+    string $verification = __joss_pg_auth_text(__joss_pg_expect_auth($socket, 12))
+    guard (JossPostgresScram::verifyServerFinal($last ["state"], $verification)) : {
+        throw "PostgreSQL: SCRAM server signature mismatch"
+    }
+    guard (__joss_pg_expect_auth($socket, 0)->len() == 9) : {
+        throw "PostgreSQL: invalid AuthenticationOk frame"
+    }
+    JossBytes $message = __joss_pg_read($socket)
+    while ($message->readU8(0) != 90) {
+        int $kind = $message->readU8(0)
+        ($kind == 69) ? {
+            throw JossPostgresWire::decodeErrorMessage($message)
+        }
+        // ParameterStatus, BackendKeyData and NoticeResponse precede ReadyForQuery.
+        guard ($kind == 83 || $kind == 75 || $kind == 78) : {
+            throw "PostgreSQL: unexpected startup message"
+        }
+        $message = __joss_pg_read($socket)
+    }
+    __joss_pg_ready($message)
+}
+
+private func __joss_pg_create_wire_permit(): JossNativeChannel {
+    JossNativeChannel $permit = new JossNativeChannel(1)
+    $permit->sendPermit()
+    return $permit
+}
+
+public func __joss_postgres_connect(string $address, string $user, string $password, string $database): bool {
+    array<string> $parts = explode(":", $address)
+    string $host = $address
+    string $portText = env("DB_PORT", "5432")
+    (count($parts) == 2) ? {
+        $host = $parts [0]
+        $portText = $parts [1]
+    }
+    int $port = intval($portText)
+    guard ($host != "" && $port > 0 && $port <= 65535 && strval($port) == $portText) : {
+        throw "PostgreSQL: invalid host or port"
+    }
+    bool $local = $host == "127.0.0.1" || $host == "::1" || strtolower($host) == "localhost"
+    string $tls = strtolower(env("DB_SSLMODE", $local ? "disable" : "verify-full"))
+    guard ($tls == "disable") : {
+        throw "PostgreSQL: TLS negotiation is unavailable in this driver"
+    }
+    mixed $socket = __joss_tcp_connect($host, $port)
+    guard ($socket != null) : {
+        throw "PostgreSQL: could not connect to the database"
+    }
+    try {
+        __joss_pg_authenticate($socket, $user, $password, $database)
+    }  catch ($error) {
+        __joss_tcp_close($socket)
+        throw $error
+    }
+    JossPostgresState::$wirePermit = __joss_pg_create_wire_permit()
+    JossPostgresState::$socket = $socket
+    return true
+}
+
+private func __joss_pg_exchange(mixed $socket, JossBytes $request): JossPostgresResponse {
+    __joss_pg_send($socket, $request)
+    array<JossPgColumn> $columns = []
+    array $rows = []
+    int $affected = 0
+    string $error = ""
+    bool $completed = false
+    JossBytes $message = __joss_pg_read($socket)
+    while ($message->readU8(0) != 90) {
+        int $kind = $message->readU8(0)
+        ($kind == 84) ? {
+            $columns = JossPostgresWire::decodeRowDescription($message)
+        }
+        : ($kind == 68) ? {
+            $rows [] = JossPostgresWire::decodeRow($message, $columns)
+        }
+        : ($kind == 67) ? {
+            $affected = JossPostgresWire::decodeAffected($message)
+            $completed = true
+        }
+        : ($kind == 69) ? {
+            $error = JossPostgresWire::decodeErrorMessage($message)
+        }
+        : ($kind == 73) ? {
+            $completed = true
+        } : {
+            // ParseComplete, BindComplete, NoData, Notice, ParameterStatus, Notification.
+            guard ($kind == 49 || $kind == 50 || $kind == 110 || $kind == 78 || $kind == 83 || $kind == 65) : {
+                throw "PostgreSQL: unexpected response type " . strval($kind)
+            }
+        }
+        $message = __joss_pg_read($socket)
+    }
+    __joss_pg_ready($message)
+    guard ($completed || $error != "") : {
+        throw "PostgreSQL: query ended without completion or error"
+    }
+    return new JossPostgresResponse($rows, $affected, $error)
+}
+
+private func __joss_pg_request(string $sql, array $bindings): JossPostgresResponse {
+    JossBytes $request = (count($bindings) == 0) ? JossDbWire::encodePgQuery($sql) : JossPostgresWire::encodeExtended($sql, $bindings)
+    JossNativeChannel ? $permit = JossPostgresState::$wirePermit
+    guard ($permit != null) : {
+        throw "PostgreSQL: connection is unavailable"
+    }
+    $permit->receivePermit()
+    mixed $socket = JossPostgresState::$socket
+    guard ($socket != null) : {
+        $permit->sendPermit()
+        throw "PostgreSQL: connection is no longer usable"
+    }
+    JossPostgresResponse $result = new JossPostgresResponse([], 0, "")
+    try {
+        $result = __joss_pg_exchange($socket, $request)
+    }  catch ($error) {
+        JossPostgresState::$socket = null
+        __joss_tcp_close($socket)
+        $permit->sendPermit()
+        throw $error
+    }
+    $permit->sendPermit()
+    guard ($result->error == "") : {
+        throw $result->error
+    }
+    return $result
+}
+
+public func __joss_postgres_query(string $sql, array $bindings): array {
+    return __joss_pg_request($sql, $bindings)->rows
+}
+
+public func __joss_postgres_execute(string $sql, array $bindings): int {
+    return __joss_pg_request($sql, $bindings)->affected
+}

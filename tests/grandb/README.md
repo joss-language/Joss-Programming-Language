@@ -48,5 +48,19 @@ con el mismo entorno de prueba. Verifica que el servidor reciba un entero
 negativo, un booleano, texto UTF-8, un decimal exacto y `null`. El contrato
 principal aún se ejecuta por el camino normal de GranDB.
 
+Para ejecutar los contratos con PostgreSQL 17 y SCRAM-SHA-256, usa el runner
+local. El contenedor escucha en loopback y el laboratorio fija DB_SSLMODE=disable.
+El flujo normal de GranDB convierte los marcadores ? de las consultas preparadas
+a marcadores PostgreSQL. Dentro de una consulta preparada, usa ?? para el
+operador literal ?. También puedes usar marcadores $1, $2, etc., en una
+consulta preparada que no combine estilos.
+
+~~~powershell
+pwsh -File tests/grandb/run-postgres-contract.ps1 -Joss .\joss.exe
+~~~
+
+El resultado POSTGRES_GRANDB_JIT_AOT_OK exige que ambos contratos pasen en JIT
+y AOT, incluidas la reversión de una transacción y la recuperación después de
+un error SQL.
 Al terminar, ejecuta `docker compose -f tests/grandb/compose.yaml --profile sqlserver down`
 para detener el proyecto de pruebas.

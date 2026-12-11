@@ -15,7 +15,7 @@ public func __joss_schema_dialect(): string {
     ($dl == "sqlite" || $dl == "sqlite3") ? {
         return "sqlite"
     }
-    ($dl == "pgsql" || $dl == "postgres" || $dl == "postgresql") ? {
+    ($dl == "pgsql" || $dl == "postgres" || $dl == "postgresql" || $dl == "pgx") ? {
         return "postgres"
     }
     ($dl == "mysql" || $dl == "mariadb") ? {
@@ -50,7 +50,7 @@ public func __joss_db_session_upsert(string $logicalTable, string $id, int $expi
     (JossDbState::$driver == "mysql") ? {
         $upsert = " ON DUPLICATE KEY UPDATE expires_at = VALUES(expires_at), payload = VALUES(payload)"
     } : {
-        guard (JossDbState::$driver == "sqlite") : {
+        guard (JossDbState::$driver == "sqlite" || JossDbState::$driver == "postgres") : {
             return - 1
         }
         $upsert = " ON CONFLICT(session_key) DO UPDATE SET expires_at = excluded.expires_at, payload = excluded.payload"
@@ -230,7 +230,7 @@ public func __joss_host_Schema_hasTable(string $table) : bool {
         $sql = "SELECT name FROM sqlite_master WHERE type='table' AND name=?"
     } : {
         ($d == "postgres") ? {
-            $sql = "SELECT table_name FROM information_schema.tables WHERE table_name=?"
+            $sql = "SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name=?"
         }
     }
     array $rows = __joss_db_query($sql, [$tbl])
@@ -261,7 +261,7 @@ public func __joss_host_Schema_hasColumn(string $table, string $column) : bool {
     }
     string $sql = "SELECT column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name=? AND column_name=?"
     ($d == "postgres") ? {
-        return count(__joss_db_query("SELECT column_name FROM information_schema.columns WHERE table_name=? AND column_name=?", [$tbl, $column])) > 0
+        return count(__joss_db_query("SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name=? AND column_name=?", [$tbl, $column])) > 0
     }
     array $rows = __joss_db_query($sql, [$tbl, $column])
     return count($rows) > 0

@@ -1,0 +1,69 @@
+// PostgreSQL extended-protocol contract against the disposable SCRAM service.
+// The normal GranDB path supplies bindings; the wire codec rewrites only the
+// placeholders outside SQL literals.
+guard (env("DB", "") == "postgres" && env("DB_NAME", "") == "joss_grandb_test" && str_starts_with(env("DB_HOST", ""), "127.0.0.1:")) : {
+    throw "Use the disposable PostgreSQL service from tests/grandb/compose.yaml"
+}
+guard (strtolower(env("DB_SSLMODE", "")) == "disable") : {
+    throw "The PostgreSQL Docker contract must use DB_SSLMODE=disable"
+}
+guard (__joss_db_is_connected()) : {
+    throw "Could not connect to the PostgreSQL laboratory"
+}
+
+string $table = "prepared_pg_" . str_replace("-", "", UUID::v4())
+__joss_db_execute("CREATE TABLE " . $table . " (id BIGINT PRIMARY KEY, enabled BOOLEAN NOT NULL, title TEXT NOT NULL, amount NUMERIC(40,2) NOT NULL, note TEXT NULL)")
+
+// Rollback must discard the write while leaving the connection usable.
+__joss_db_execute("BEGIN")
+guard (__joss_db_execute("INSERT INTO " . $table . " (id, enabled, title, amount, note) VALUES (?, ?, ?, ?, ?)", [99, true, "rolled back", decimal("1.23"), "discarded"]) == 1) : {
+    throw "PostgreSQL transactional insert did not affect one row"
+}
+__joss_db_execute("ROLLBACK")
+array $rolled = __joss_db_query("SELECT COUNT(*) AS total FROM " . $table, [])
+guard (count($rolled) == 1 && intval($rolled [0] ["total"]) == 0) : {
+    throw "PostgreSQL rollback left an uncommitted row"
+}
+
+guard (__joss_db_execute("INSERT INTO " . $table . " (id, enabled, title, amount, note) VALUES (?, ?, ?, ?, ?)", [1, true, "O'Neil? otoño", decimal("9223372036854775808.01"), null]) == 1) : {
+    throw "PostgreSQL prepared insert did not affect one row"
+}
+array $literal = __joss_db_query("SELECT '?' AS literal, id, enabled, title, amount, note FROM " . $table . " WHERE id = ?", [1])
+guard (count($literal) == 1) : {
+    throw "PostgreSQL literal-question query returned the wrong row count"
+}
+map $row = $literal [0]
+guard (strval($row ["literal"]) == "?" && strval($row ["id"]) == "1" && $row ["enabled"] === true && $row ["title"] == "O'Neil? otoño" && strval($row ["amount"]) == "9223372036854775808.01" && $row ["note"] === null) : {
+    throw "Unexpected PostgreSQL row: " . json_encode($row)
+}
+
+array $literalText = __joss_db_query("SELECT '日本?' AS literal, ?::boolean AS enabled, /* ? */ ?::text AS empty", [false, ""])
+guard (count($literalText) == 1 && $literalText [0] ["literal"] == "日本?" && $literalText [0] ["enabled"] === false && $literalText [0] ["empty"] === "") : {
+    throw "PostgreSQL did not preserve the SQL literal, false or empty text"
+}
+
+bool $sqlStateSeen = false
+try {
+    __joss_db_query("SELECT missing_column FROM " . $table . " WHERE id = ?", [1])
+}  catch ($error) {
+    $sqlStateSeen = str_contains(strval($error), "42703")
+}
+guard ($sqlStateSeen) : {
+    throw "PostgreSQL SQL error did not expose SQLSTATE 42703"
+}
+array $recovered = __joss_db_query("SELECT COUNT(*) AS total FROM " . $table . " WHERE id = ?", [1])
+guard (count($recovered) == 1 && intval($recovered [0] ["total"]) == 1) : {
+    throw "PostgreSQL query did not recover after a server error"
+}
+__joss_db_execute("DROP TABLE " . $table)
+FrameworkSchema::ensure()
+map $ledger = FrameworkSchema::migrationLedger()
+string $migration = "grandb_" . str_replace("-", "", UUID::v4())
+int $batch = intval($ledger ["next_batch"])
+FrameworkSchema::recordMigration($migration, $batch)
+$ledger = FrameworkSchema::migrationLedger()
+map $applied = $ledger ["applied"]
+guard ($applied [$migration] === true && intval($ledger ["next_batch"]) == $batch + 1) : {
+    throw "PostgreSQL framework migration ledger lost the recorded migration"
+}
+print("POSTGRES_PREPARED_OK")

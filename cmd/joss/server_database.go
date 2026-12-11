@@ -62,7 +62,7 @@ func prepareServerDatabase() error {
 	}
 	nativeLedger := false
 	switch driver {
-	case "sqlite", "sqlite3", "mysql", "mariadb":
+	case "sqlite", "sqlite3", "mysql", "mariadb", "postgres", "postgresql", "pgsql", "pgx":
 		if err := ensureNativeFrameworkSchema(rt); err != nil {
 			return err
 		}

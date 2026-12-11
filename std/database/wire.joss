@@ -2,7 +2,7 @@
 // Encodes PostgreSQL v3 requests, reads DataRow frames and reads MySQL packet headers.
 public class JossDbWire {
     public static func encodePgStartup(string $user, string $database): JossBytes {
-        int $length = 25 + strlen($user) + strlen($database)
+        int $length = 25 + self::pgTextLength($user) + self::pgTextLength($database)
         var $buf = new JossBytes()
         $buf->writeU32BE($length)
         $buf->writeU32BE(196608)
@@ -18,7 +18,7 @@ public class JossDbWire {
         var $buf = new JossBytes()
         // 'Q' = 81
         $buf->writeU8(81)
-        int $sqlLen = strlen($sql)
+        int $sqlLen = self::pgTextLength($sql)
         $buf->writeU32BE(4 + $sqlLen + 1)
         JossDbWire::writePgCString($buf, $sql)
         return $buf
@@ -56,8 +56,19 @@ public class JossDbWire {
         return $values
     }
 
+    public static func pgTextLength(string $value): int {
+        guard (__joss_binary_length($value) < 0) : {
+            throw "PostgreSQL text cannot contain binary data"
+        }
+        int $size = 0
+        while (__joss_string_byte_at($value, $size) != 0) {
+            $size++
+        }
+        return $size
+    }
+
     private static func writePgCString(JossBytes $buffer, string $value): void {
-        int $length = strlen($value)
+        int $length = self::pgTextLength($value)
         int $index = 0
         while ($index < $length) {
             $buffer->writeU8(__joss_string_byte_at($value, $index))
