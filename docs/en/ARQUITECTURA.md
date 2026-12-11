@@ -47,9 +47,11 @@ The complete runtime lives in **pure Joss (`std/*.joss`)** backed by declarative
 - `std/date/datetime.joss`, `std/json/decoder.joss`, `std/system/io_streams.joss`, `std/system/cron_host.joss`, `std/system/cron_scheduler.joss`: dates, JSON, file streams, and Cron tasks in pure Joss.
 - **System and application libraries** can be declared with `extern`. The native backend emits the calls directly. See the [C library example](CLI.md#extern).
 
-Schema initialization and migration bookkeeping for SQLite, MySQL, and PostgreSQL in `joss server start` run in Joss. The CLI locates, analyzes, and compiles migration files. SQLite still delegates storage to `sqlite3` and registers cancellation through a scheduler primitive. PostgreSQL uses SCRAM-SHA-256 and the extended protocol for parameterized queries. The driver accepts connections without TLS when `DB_SSLMODE=disable` and uses that mode by default on loopback. TLS and SASLprep are still pending. The SQL Server transport is still pending.
+Schema initialization and migration bookkeeping for SQLite, MySQL, and PostgreSQL in `joss server start` run in Joss. The CLI locates, analyzes, and compiles migration files. SQLite still delegates storage to `sqlite3` and registers cancellation through a scheduler primitive. PostgreSQL uses SCRAM-SHA-256 and the extended protocol for parameterized queries. The driver accepts connections without TLS when `DB_SSLMODE=disable` and uses that mode by default on loopback. TLS and SASLprep are still pending.
 
 The GranDB MySQL driver sends parameterized queries with `COM_STMT_PREPARE`, `COM_STMT_EXECUTE`, and `COM_STMT_CLOSE`. Joss encodes the values and decodes binary results. The driver reserves the connection throughout the exchange. SQL errors report the server code and SQLSTATE when available. An interrupted exchange closes the connection to avoid reusing an out-of-sync protocol or replaying a write. Queries without parameters continue to use `COM_QUERY`.
+
+For SQL Server, GranDB uses TDS 7.4 over the Joss socket. Parameterized queries use the `sp_executesql` RPC and serialize values separately. This path accepts laboratory connections to `127.0.0.1` with `DB_ENCRYPT=disable`. TLS negotiation, server schema bootstrap, and full SQL type parity are pending.
 
 The native path centralizes lowering and verification in `ir.LowerAndVerify`.
 `joss run`, `joss build`, and `joss emit-ir` use that same

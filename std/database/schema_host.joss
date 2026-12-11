@@ -21,7 +21,7 @@ public func __joss_schema_dialect(): string {
     ($dl == "mysql" || $dl == "mariadb") ? {
         return "mysql"
     }
-    ($dl == "sqlsrv" || $dl == "mssql" || $dl == "odbc") ? {
+    ($dl == "sqlsrv" || $dl == "sqlserver" || $dl == "mssql" || $dl == "odbc") ? {
         return "sqlsrv"
     }
     (strlen(env("DB_HOST", "")) > 0) ? {

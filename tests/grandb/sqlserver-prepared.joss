@@ -1,0 +1,51 @@
+// GranDB contract against the disposable SQL Server Developer service.
+guard (env("DB", "") == "sqlsrv" && env("DB_NAME", "") == "joss_grandb_test" && str_starts_with(env("DB_HOST", ""), "127.0.0.1:")) : {
+    throw "Use the disposable SQL Server service from tests/grandb/compose.yaml"
+}
+guard (__joss_db_is_connected()) : {
+    throw "SQL Server GranDB contract requires a real connection"
+}
+
+string $table = "tds_contract_" . str_replace("-", "", UUID::v4())
+__joss_db_execute("CREATE TABLE " . $table . " (id BIGINT PRIMARY KEY, enabled BIT NOT NULL, title NVARCHAR(80) NOT NULL, amount DECIMAL(38,2) NOT NULL, note NVARCHAR(80) NULL)")
+guard (GranDB::table($table)->insert( {"id": - 4294967297, "enabled": true, "title": "O'Neil? otoño 日本語", "amount": decimal("9223372036854775808.01"), "note": null
+}) == 1) : {
+    throw "SQL Server prepared insert did not affect one row"
+}
+guard (GranDB::table($table)->where("enabled", false)->count() == 0 && GranDB::table($table)->where("enabled", true)->count() == 1) : {
+    throw "SQL Server BIT bindings did not distinguish false and true"
+}
+mixed $data = GranDB::table($table)->where("id", - 4294967297)->first()
+guard (is_map($data) && strval($data ["id"]) == "-4294967297" && $data ["enabled"] === true && $data ["title"] == "O'Neil? otoño 日本語" && strval($data ["amount"]) == "9223372036854775808.01" && $data ["note"] === null) : {
+    throw "SQL Server changed a prepared value: " . json_encode($data)
+}
+
+__joss_db_execute("BEGIN TRANSACTION")
+guard (GranDB::table($table)->where("id", - 4294967297)->update( {"enabled": false, "note": "revertir"
+}) == 1) : {
+    throw "SQL Server update in a transaction did not affect one row"
+}
+__joss_db_execute("ROLLBACK TRANSACTION")
+guard (GranDB::table($table)->where("enabled", true)->count() == 1) : {
+    throw "SQL Server rollback did not restore the row"
+}
+
+array $recovered = __joss_db_query("SELECT N'?' AS literal, amount FROM " . $table . " WHERE id = ?", [- 4294967297])
+guard (count($recovered) == 1 && $recovered [0] ["literal"] == "?" && strval($recovered [0] ["amount"]) == "9223372036854775808.01") : {
+    throw "SQL Server prepared query changed the literal question mark or decimal"
+}
+
+bool $reported = false
+try {
+    __joss_db_query("SELECT missing_column FROM " . $table . " WHERE id = ?", [- 4294967297])
+}  catch ($err) {
+    $reported = str_contains(strval($err), "207")
+}
+guard ($reported && GranDB::table($table)->count() == 1) : {
+    throw "SQL Server did not return its SQL error or recover the connection"
+}
+guard (GranDB::table($table)->where("id", - 4294967297)->delete() == 1) : {
+    throw "SQL Server prepared delete did not affect one row"
+}
+__joss_db_execute("DROP TABLE " . $table)
+print("SQLSERVER_GRANDB_OK")

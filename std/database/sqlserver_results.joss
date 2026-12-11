@@ -1,0 +1,470 @@
+// Pure-Joss decoder for the SQL Server TDS 7.4 token stream.
+// Input is the concatenated payload after transport packet framing.
+// Decode common scalar result types used by
+// GranDB: integer, decimal, bit and UTF-16 strings.
+public record JossSqlServerColumn(string $name, int $type, int $width, int $scale, bool $variable, bool $nullable)
+
+public class JossSqlServerResults {
+    public static func decode(JossBytes $payload): map {
+        map<string, mixed> $result = {
+    }
+    $result ["loginOk"] = false
+    $result ["errors"] = []
+    $result ["infos"] = []
+    $result ["returnStatuses"] = []
+    $result ["envChanges"] = []
+    $result ["rows"] = []
+    $result ["columns"] = []
+    $result ["affected"] = 0
+    array<JossSqlServerColumn> $columns = []
+    int $offset = 0
+    while ($offset < $payload->len()) {
+        int $token = $payload->readU8($offset)
+        $offset++
+        ($token == 173) ? {
+            map $login = self::loginAck($payload, $offset)
+            $offset = $login ["next"]
+            $result ["loginOk"] = true
+        }
+        : ($token == 170) ? {
+            map $error = self::error($payload, $offset)
+            $offset = $error ["next"]
+            $result ["errors"] [] = $error ["value"]
+        }
+        : ($token == 171) ? {
+            map $info = self::error($payload, $offset)
+            $offset = $info ["next"]
+            $result ["infos"] [] = $info ["value"]
+        }
+        : ($token == 121) ? {
+            guard ($offset + 4 <= $payload->len()) : {
+                throw "Truncated SQL Server RETURNSTATUS token"
+            }
+            $result ["returnStatuses"] [] = $payload->readU32LE($offset)
+            $offset = $offset + 4
+        }
+        : ($token == 227) ? {
+            map $change = self::envChange($payload, $offset)
+            $offset = $change ["next"]
+            $result ["envChanges"] [] = $change ["value"]
+        }
+        : ($token == 169) ? {
+            guard ($offset + 2 <= $payload->len()) : {
+                throw "Truncated SQL Server ORDER token"
+            }
+            int $size = $payload->readU16LE($offset)
+            guard ($size % 2 == 0 && $size <= $payload->len() - $offset - 2) : {
+                throw "Invalid SQL Server ORDER token length"
+            }
+            $offset = $offset + 2 + $size
+        }
+        : ($token == 129) ? {
+            map $metadata = self::metadata($payload, $offset)
+            $offset = $metadata ["next"]
+            $columns = $metadata ["columns"]
+            $result ["columns"] = $columns
+        }
+        : ($token == 209 || $token == 210) ? {
+            map $row = self::row($payload, $offset, $columns, $token == 210)
+            $offset = $row ["next"]
+            $result ["rows"] [] = $row ["value"]
+        }
+        : ($token == 253 || $token == 254 || $token == 255) ? {
+            map $done = self::done($payload, $offset)
+            $offset = $done ["next"]
+            $result ["done"] = $done ["value"]
+            (__joss_bit_and(intval($done ["value"] ["status"]), 16) != 0) ? {
+                $result ["affected"] = $done ["value"] ["rowCount"]
+            }
+            $result ["doneCount"] = ($result ["doneCount"] == null) ? 1 : $result ["doneCount"] + 1
+            $result ["finalDone"] = __joss_bit_and(intval($done ["value"] ["status"]), 1) == 0
+        } : {
+            throw "Unsupported SQL Server TDS token: " . strval($token)
+        }
+    }
+    guard ($result ["doneCount"] != null && $result ["finalDone"] == true) : {
+        throw "SQL Server TDS response did not end with a final DONE token"
+    }
+    return $result
+}
+
+private static func loginAck(JossBytes $payload, int $offset): map {
+    guard ($offset + 2 <= $payload->len()) : {
+        throw "Truncated SQL Server LOGINACK token"
+    }
+    int $size = $payload->readU16LE($offset)
+    int $start = $offset + 2
+    guard ($start + $size <= $payload->len() && $size >= 6) : {
+        throw "Invalid SQL Server LOGINACK length"
+    }
+    return {"value": true, "next": $start + $size
+}
+}
+
+private static func error(JossBytes $payload, int $offset): map {
+    guard ($offset + 2 <= $payload->len()) : {
+        throw "Truncated SQL Server ERROR token"
+    }
+    int $size = $payload->readU16LE($offset)
+    int $start = $offset + 2
+    guard ($start + $size <= $payload->len() && $size >= 9) : {
+        throw "Invalid SQL Server ERROR length"
+    }
+    int $cursor = $start
+    int $number = $payload->readU32LE($cursor)
+    $cursor = $cursor + 4
+    $cursor = $cursor + 2
+    int $messageLength = $payload->readU16LE($cursor)
+    $cursor = $cursor + 2
+    guard ($cursor + ($messageLength * 2) <= $start + $size) : {
+        throw "Truncated SQL Server ERROR message"
+    }
+    string $message = self::utf16($payload, $cursor, $messageLength * 2)
+    return {"value" : {"number": $number, "message": $message
+}, "next": $start + $size
+}
+}
+
+private static func envChange(JossBytes $payload, int $offset): map {
+    guard ($offset + 2 <= $payload->len()) : {
+        throw "Truncated SQL Server ENVCHANGE token"
+    }
+    int $size = $payload->readU16LE($offset)
+    int $start = $offset + 2
+    guard ($start + $size <= $payload->len() && $size >= 1) : {
+        throw "Invalid SQL Server ENVCHANGE length"
+    }
+    int $kind = $payload->readU8($start)
+    map<string, mixed> $descriptor = {
+}
+$descriptor ["type"] = $kind
+($kind == 8 || $kind == 9 || $kind == 10) ? {
+    guard ($start + 1 < $start + $size) : {
+        throw "Truncated SQL Server transaction ENVCHANGE"
+    }
+    int $newLength = $payload->readU8($start + 1)
+    int $newStart = $start + 2
+    guard ($newStart + $newLength <= $start + $size) : {
+        throw "Invalid SQL Server transaction ENVCHANGE descriptor"
+    }
+    int $oldLengthOffset = $newStart + $newLength
+    guard ($oldLengthOffset < $start + $size) : {
+        throw "Truncated SQL Server transaction ENVCHANGE old descriptor"
+    }
+    int $oldLength = $payload->readU8($oldLengthOffset)
+    int $oldStart = $oldLengthOffset + 1
+    guard ($oldStart + $oldLength <= $start + $size) : {
+        throw "Invalid SQL Server transaction ENVCHANGE old descriptor"
+    }
+    $descriptor ["new"] = $payload->slice($newStart, $newLength)
+    $descriptor ["old"] = $payload->slice($oldStart, $oldLength)
+}
+return {"value": $descriptor, "next": $start + $size
+}
+}
+
+private static func metadata(JossBytes $payload, int $offset): map {
+    guard ($offset + 2 <= $payload->len()) : {
+        throw "Truncated SQL Server COLMETADATA token"
+    }
+    int $count = $payload->readU16LE($offset)
+    guard ($count > 0 && $count < 4096) : {
+        throw "Invalid SQL Server column count"
+    }
+    int $cursor = $offset + 2
+    array<JossSqlServerColumn> $columns = []
+    int $i = 0
+    while ($i < $count) {
+        guard ($cursor + 7 <= $payload->len()) : {
+            throw "Truncated SQL Server column metadata"
+        }
+        $cursor = $cursor + 4
+        int $flags = $payload->readU16LE($cursor)
+        $cursor = $cursor + 2
+        int $type = $payload->readU8($cursor)
+        $cursor++
+        int $width = 0
+        int $scale = 0
+        bool $variable = false
+        ($type == 48) ? {
+            $width = 1
+        }
+        : ($type == 52) ? {
+            $width = 2
+        }
+        : ($type == 56) ? {
+            $width = 4
+        }
+        : ($type == 127) ? {
+            $width = 8
+        }
+        : ($type == 50) ? {
+            $width = 1
+        }
+        : ($type == 38 || $type == 104) ? {
+            guard ($cursor + 1 <= $payload->len()) : {
+                throw "Truncated SQL Server variable integer metadata"
+            }
+            $width = $payload->readU8($cursor)
+            $cursor++
+            $variable = true
+        }
+        : ($type == 231 || $type == 239) ? {
+            guard ($cursor + 7 <= $payload->len()) : {
+                throw "Truncated SQL Server NVARCHAR metadata"
+            }
+            $width = $payload->readU16LE($cursor)
+            $cursor = $cursor + 7
+            $variable = true
+        }
+        : ($type == 106 || $type == 108) ? {
+            guard ($cursor + 3 <= $payload->len()) : {
+                throw "Truncated SQL Server DECIMAL metadata"
+            }
+            $width = $payload->readU8($cursor)
+            $scale = $payload->readU8($cursor + 2)
+            $cursor = $cursor + 3
+            $variable = true
+        } : {
+            throw "Unsupported SQL Server TDS column type: " . strval($type)
+        }
+        guard ($cursor + 1 <= $payload->len()) : {
+            throw "Truncated SQL Server column name"
+        }
+        int $nameLength = $payload->readU8($cursor)
+        $cursor++
+        guard ($cursor + ($nameLength * 2) <= $payload->len()) : {
+            throw "Truncated SQL Server column name data"
+        }
+        string $name = self::utf16($payload, $cursor, $nameLength * 2)
+        $cursor = $cursor + ($nameLength * 2)
+        $columns [] = new JossSqlServerColumn($name, $type, $width, $scale, $variable, __joss_bit_and($flags, 1) != 0)
+        $i++
+    }
+    return {"columns": $columns, "next": $cursor
+}
+}
+
+private static func row(JossBytes $payload, int $offset, array<JossSqlServerColumn> $columns, bool $nullBitmap): map {
+    map<string, mixed> $result = {
+}
+int $bitmapBytes = $nullBitmap ? intval((count($columns) + 7) / 8) : 0
+guard ($offset + $bitmapBytes <= $payload->len()) : {
+    throw "Truncated SQL Server NBCROW bitmap"
+}
+int $cursor = $offset + $bitmapBytes
+int $index = 0
+while ($index < count($columns)) {
+    JossSqlServerColumn $column = $columns [$index]
+    bool $isNull = false
+    ($nullBitmap) ? {
+        int $byteIndex = intval($index / 8)
+        int $bit = 1 << ($index % 8)
+        $isNull = __joss_bit_and($payload->readU8($offset + $byteIndex), $bit) != 0
+    }
+    ($isNull) ? {
+        $result [$column->name] = null
+    } : {
+        map $value = self::value($payload, $cursor, $column)
+        $cursor = $value ["next"]
+        $result [$column->name] = $value ["value"]
+    }
+    $index++
+}
+return {"value" : $result, "next": $cursor
+}
+}
+
+private static func value(JossBytes $payload, int $offset, JossSqlServerColumn $column): map {
+    int $cursor = $offset
+    ($column->variable) ? {
+        int $lengthWidth = ($column->type == 231 || $column->type == 239) ? 2 : 1
+        guard ($cursor + $lengthWidth <= $payload->len()) : {
+            throw "Truncated SQL Server variable value"
+        }
+        int $size = $lengthWidth == 2 ? $payload->readU16LE($cursor) : $payload->readU8($cursor)
+        $cursor = $cursor + $lengthWidth
+        ($size == 65535) ? {
+            return {"value" : null, "next": $cursor
+        }
+    }
+    guard ($cursor + $size <= $payload->len()) : {
+        throw "Truncated SQL Server variable payload"
+    }
+    ($column->type == 231 || $column->type == 239) ? {
+        return {"value" : self::utf16($payload, $cursor, $size), "next": $cursor + $size
+    }
+}
+($column->type == 104) ? {
+    guard ($size == 1) : {
+        throw "Invalid SQL Server BITN length"
+    }
+    return {"value": $payload->readU8($cursor) != 0, "next": $cursor + $size
+}
+}
+($column->type == 38) ? {
+    return self::integer($payload, $cursor, $size)
+}
+($column->type == 106 || $column->type == 108) ? {
+    guard ($size > 0) : {
+        return {"value" : null, "next": $cursor
+    }
+}
+return {"value": self::decimal($payload, $cursor, $size, $column->scale), "next": $cursor + $size
+}
+}
+return {"value": strval($payload->readU32LE($cursor)), "next": $cursor + $size
+}
+}
+guard ($cursor + $column->width <= $payload->len()) : {
+    throw "Truncated SQL Server fixed value"
+}
+($column->type == 50) ? {
+    return {"value" : $payload->readU8($cursor) != 0, "next": $cursor + 1
+}
+}
+($column->type == 48 || $column->type == 52 || $column->type == 56 || $column->type == 127) ? {
+    return self::integer($payload, $cursor, $column->width)
+}
+return {"value" : strval($payload->readU32LE($cursor)), "next": $cursor + $column->width
+}
+}
+
+private static func integer(JossBytes $payload, int $offset, int $width): map {
+    int $value = 0
+    ($width == 1) ? {
+        $value = $payload->readU8($offset)
+        ($value >= 128) ? {
+            $value = $value - 256
+        }
+    }
+    : ($width == 2) ? {
+        $value = $payload->readU16LE($offset)
+        ($value >= 32768) ? {
+            $value = $value - 65536
+        }
+    }
+    : ($width == 4) ? {
+        $value = $payload->readU32LE($offset)
+        ($value >= 2147483648) ? {
+            $value = $value - 4294967296
+        }
+    } : {
+        int $low = $payload->readU32LE($offset)
+        int $high = $payload->readU32LE($offset + 4)
+        ($high >= 2147483648) ? {
+            $high = $high - 4294967296
+        }
+        $value = ($high * 4294967296) + $low
+    }
+    return {"value" : strval($value), "next" : $offset + $width
+}
+}
+
+private static func decimal(JossBytes $payload, int $offset, int $size, int $scale) : string {
+    int $sign = $payload->readU8($offset)
+    guard ($sign == 0 || $sign == 1) : {
+        throw "Invalid SQL Server DECIMAL sign"
+    }
+    array<int> $digits = [0]
+    int $i = $offset + $size - 1
+    while ($i > $offset) {
+        int $carry = $payload->readU8($i)
+        int $j = count($digits) - 1
+        while ($j >= 0) {
+            int $value = ($digits [$j] * 256) + $carry
+            $digits [$j] = $value % 10
+            $carry = intval($value / 10)
+            $j--
+        }
+        while ($carry > 0) {
+            array<int> $prefix = []
+            while ($carry > 0) {
+                $prefix [] = $carry % 10
+                $carry = intval($carry / 10)
+            }
+            array<int> $nextDigits = []
+            int $p = count($prefix) - 1
+            while ($p >= 0) {
+                $nextDigits [] = $prefix [$p]
+                $p--
+            }
+            foreach ($digits as $digit) {
+                $nextDigits [] = $digit
+            }
+            $digits = $nextDigits
+        }
+        $i--
+    }
+    string $text = ""
+    foreach ($digits as $digit) {
+        $text = $text . strval($digit)
+    }
+    while (strlen($text) > 1 && substr($text, 0, 1) == "0") {
+        $text = substr($text, 1)
+    }
+    ($scale > 0) ? {
+        while (strlen($text) <= $scale) {
+            $text = "0" . $text
+        }
+        int $point = strlen($text) - $scale
+        $text = substr($text, 0, $point) . "." . substr($text, $point)
+    }
+    return $sign == 0 ? "-" . $text : $text
+}
+
+private static func done(JossBytes $payload, int $offset) : map {
+    guard ($offset + 12 <= $payload->len()) : {
+        throw "Truncated SQL Server DONE token"
+    }
+    int $status = $payload->readU16LE($offset)
+    int $high = $payload->readU32LE($offset + 8)
+    guard ($high <= 2147483647) : {
+        throw "SQL Server affected row count exceeds the Joss integer range"
+    }
+    int $rowCount = ($high * 4294967296) + $payload->readU32LE($offset + 4)
+    return {"value" : {"status": $status, "rowCount": $rowCount
+}, "next": $offset + 12
+}
+}
+
+private static func utf16(JossBytes $payload, int $offset, int $bytes): string {
+    guard ($bytes % 2 == 0 && $offset + $bytes <= $payload->len()) : {
+        throw "Invalid SQL Server UTF-16 value"
+    }
+    string $out = ""
+    int $i = $offset
+    while ($i < $offset + $bytes) {
+        int $unit = $payload->readU16LE($i)
+        int $codepoint = $unit
+        ($unit >= 55296 && $unit <= 56319) ? {
+            guard ($i + 2 < $offset + $bytes) : {
+                throw "Truncated SQL Server UTF-16 surrogate"
+            }
+            int $low = $payload->readU16LE($i + 2)
+            guard ($low >= 56320 && $low <= 57343) : {
+                throw "Invalid SQL Server UTF-16 surrogate pair"
+            }
+            $codepoint = 65536 + (($unit - 55296) * 1024) + ($low - 56320)
+            $i = $i + 2
+        } : {
+            guard (!($unit >= 56320 && $unit <= 57343)) : {
+                throw "Invalid SQL Server UTF-16 low surrogate"
+            }
+        }
+        ($codepoint < 128) ? {
+            $out = $out . __joss_byte_string($codepoint)
+        }
+        : ($codepoint < 2048) ? {
+            $out = $out . __joss_byte_string(192 + intval($codepoint / 64)) . __joss_byte_string(128 + ($codepoint % 64))
+        }
+        : ($codepoint < 65536) ? {
+            $out = $out . __joss_byte_string(224 + intval($codepoint / 4096)) . __joss_byte_string(128 + (intval($codepoint / 64) % 64)) . __joss_byte_string(128 + ($codepoint % 64))
+        } : {
+            $out = $out . __joss_byte_string(240 + intval($codepoint / 262144)) . __joss_byte_string(128 + (intval($codepoint / 4096) % 64)) . __joss_byte_string(128 + (intval($codepoint / 64) % 64)) . __joss_byte_string(128 + ($codepoint % 64))
+        }
+        $i = $i + 2
+    }
+    return $out
+}
+}

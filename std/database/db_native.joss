@@ -122,6 +122,15 @@ private func __joss_db_ensure_connected() : bool {
         JossDbState::$connected = __joss_postgres_connect($host, $user, $password, $database)
         return JossDbState::$connected
     }
+    ($drv == "sqlsrv" || $drv == "sqlserver" || $drv == "mssql") ? {
+        JossDbState::$driver = "sqlsrv"
+        string $host = env("DB_HOST", "127.0.0.1")
+        string $user = env("DB_USER", env("DB_USERNAME", "sa"))
+        string $password = env("DB_PASS", env("DB_PASSWORD", ""))
+        string $database = env("DB_NAME", env("DB_DATABASE", "master"))
+        JossDbState::$connected = __joss_sqlserver_connect($host, $user, $password, $database)
+        return JossDbState::$connected
+    }
     (($drv == "sqlite" || $drv == "sqlite3") && strlen($dbPath) > 0) ? {
         return JossDbState::openSQLite($dbPath)
     }
@@ -288,6 +297,9 @@ public func __joss_db_query(string $sql, array $bindings = []) : array {
     (JossDbState::$driver == "postgres") ? {
         return __joss_postgres_query($sql, $bindings)
     }
+    (JossDbState::$driver == "sqlsrv") ? {
+        return __joss_sqlserver_query($sql, $bindings)
+    }
     return __joss_sqlite_query_handle(JossDbState::$dbHandle, $sql, $bindings)
 }
 
@@ -398,6 +410,9 @@ public func __joss_db_execute(string $sql, array $bindings = [], bool $interrupt
     }
     (JossDbState::$driver == "postgres") ? {
         return __joss_postgres_execute($sql, $bindings)
+    }
+    (JossDbState::$driver == "sqlsrv") ? {
+        return __joss_sqlserver_execute($sql, $bindings)
     }
     return __joss_sqlite_execute_handle(JossDbState::$dbHandle, $sql, $bindings, false, $interruptible)
 }

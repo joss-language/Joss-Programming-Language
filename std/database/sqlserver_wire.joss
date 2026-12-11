@@ -1,0 +1,258 @@
+// Pure-Joss TDS 7.x wire framing and login codecs.
+//
+// This module is transport independent. TLS negotiation, connection state and
+// token/result decoding belong to the SQL Server driver. No credential is
+// logged or embedded; LOGIN7 receives credentials only at call time.
+public class JossSqlServerWire {
+    public static func packet(int $kind, int $status, int $packetId, JossBytes $payload): JossBytes {
+        guard ($payload->len() + 8 <= 65535) : {
+            throw "TDS packet exceeds the 16-bit packet length"
+        }
+        var $out = new JossBytes()
+        $out->writeU8($kind)
+        $out->writeU8($status)
+        $out->writeU16BE($payload->len() + 8)
+        $out->writeU16BE(0)
+        $out->writeU8($packetId)
+        $out->writeU8(0)
+        foreach ($payload->data as $byte) {
+            $out->writeU8($byte)
+        }
+        return $out
+    }
+
+    public static func decodeHeader(JossBytes $packet): map {
+        guard ($packet->len() >= 8) : {
+            throw "Truncated TDS packet header"
+        }
+        int $length = $packet->readU16BE(2)
+        guard ($length >= 8 && $length <= $packet->len()) : {
+            throw "Invalid TDS packet length"
+        }
+        return {"type": $packet->readU8(0), "status": $packet->readU8(1), "length": $length, "packetId": $packet->readU8(6), "payload": $packet->slice(8, $length - 8)
+    }
+}
+
+// Encryption values are the PRELOGIN values: OFF=0, ON=1,
+// NOT_SUP=2, REQUIRED=3. The driver must reject unknown values.
+public static func prelogin(int $encryption = 0): JossBytes {
+    guard ($encryption >= 0 && $encryption <= 3) : {
+        throw "Invalid SQL Server PRELOGIN encryption mode"
+    }
+    var $body = new JossBytes()
+    // VERSION token: offset 11, six bytes.
+    $body->writeU8(0)
+    $body->writeU16BE(11)
+    $body->writeU16BE(6)
+    // ENCRYPTION token: offset 17, one byte.
+    $body->writeU8(1)
+    $body->writeU16BE(17)
+    $body->writeU16BE(1)
+    $body->writeU8(255)
+    int $i = 0
+    while ($i < 6) {
+        $body->writeU8(0)
+        $i++
+    }
+    $body->writeU8($encryption)
+    return self::packet(18, 1, 0, $body)
+}
+
+public static func decodePrelogin(JossBytes $packet): map {
+    map $header = self::decodeHeader($packet)
+    guard ($header ["type"] == 4 || $header ["type"] == 18) : {
+        throw "Invalid SQL Server PRELOGIN response type"
+    }
+    JossBytes $body = $header ["payload"]
+    int $offset = 0
+    int $encryption = - 1
+    JossBytes $version = new JossBytes()
+    while ($offset < $body->len()) {
+        int $token = $body->readU8($offset)
+        $offset++
+        ($token == 255) ? {
+            break
+        } : {
+            guard ($offset + 4 <= $body->len()) : {
+                throw "Truncated SQL Server PRELOGIN option"
+            }
+            int $dataOffset = $body->readU16BE($offset)
+            int $dataLength = $body->readU16BE($offset + 2)
+            $offset = $offset + 4
+            guard ($dataOffset + $dataLength <= $body->len()) : {
+                throw "Invalid SQL Server PRELOGIN option range"
+            }
+            ($token == 1 && $dataLength == 1) ? {
+                $encryption = $body->readU8($dataOffset)
+            } : {
+            }
+            ($token == 0) ? {
+                $version = $body->slice($dataOffset, $dataLength)
+            } : {
+            }
+        }
+    }
+    guard ($encryption >= 0) : {
+        throw "SQL Server PRELOGIN omitted encryption state"
+    }
+    return {"encryption": $encryption, "version": $version, "packetId": $header ["packetId"]
+}
+}
+
+public static func login7(string $username, string $password, string $database = "", string $hostName = "joss", string $serverName = "localhost"): JossBytes {
+    JossBytes $host = self::encodeUtf16($hostName)
+    JossBytes $user = self::encodeUtf16($username)
+    JossBytes $pass = self::manglePassword(self::encodeUtf16($password))
+    JossBytes $app = self::encodeUtf16("Joss Native")
+    JossBytes $server = self::encodeUtf16($serverName)
+    JossBytes $client = self::encodeUtf16("Joss")
+    JossBytes $language = self::encodeUtf16("")
+    JossBytes $db = self::encodeUtf16($database)
+    int $fixed = 94
+    int $offset = $fixed
+    int $hostOffset = $offset
+    $offset = $offset + $host->len()
+    int $userOffset = $offset
+    $offset = $offset + $user->len()
+    int $passOffset = $offset
+    $offset = $offset + $pass->len()
+    int $appOffset = $offset
+    $offset = $offset + $app->len()
+    int $serverOffset = $offset
+    $offset = $offset + $server->len()
+    int $clientOffset = $offset
+    $offset = $offset + $client->len()
+    int $languageOffset = $offset
+    $offset = $offset + $language->len()
+    int $dbOffset = $offset
+    $offset = $offset + $db->len()
+    var $body = new JossBytes()
+    $body->writeU32LE($offset)
+    $body->writeU32LE(1946157060)
+    $body->writeU32LE(4096)
+    $body->writeU32LE(0)
+    $body->writeU32LE(0)
+    $body->writeU32LE(0)
+    $body->writeU8(160)
+    $body->writeU8(0)
+    $body->writeU8(0)
+    $body->writeU8(0)
+    $body->writeU32LE(0)
+    $body->writeU32LE(1033)
+    self::offsetLength($body, $hostOffset, self::units($host))
+    self::offsetLength($body, $userOffset, self::units($user))
+    self::offsetLength($body, $passOffset, self::units($pass))
+    self::offsetLength($body, $appOffset, self::units($app))
+    self::offsetLength($body, $serverOffset, self::units($server))
+    self::offsetLength($body, 0, 0)
+    self::offsetLength($body, $clientOffset, self::units($client))
+    self::offsetLength($body, $languageOffset, self::units($language))
+    self::offsetLength($body, $dbOffset, self::units($db))
+    int $i = 0
+    while ($i < 6) {
+        $body->writeU8(0);
+        $i++
+    }
+    self::offsetLength($body, 0, 0)
+    self::offsetLength($body, 0, 0)
+    self::offsetLength($body, 0, 0)
+    $body->writeU32LE(0)
+    self::append($body, $host)
+    self::append($body, $user)
+    self::append($body, $pass)
+    self::append($body, $app)
+    self::append($body, $server)
+    self::append($body, $client)
+    self::append($body, $language)
+    self::append($body, $db)
+    return self::packet(16, 1, 0, $body)
+}
+
+public static func sqlBatch(string $sql): JossBytes {
+    JossBytes $text = self::encodeUtf16($sql)
+    var $body = new JossBytes()
+    // ALL_HEADERS for one autocommit request.
+    $body->writeU32LE(22)
+    $body->writeU32LE(18)
+    $body->writeU16LE(2)
+    $body->writeU32LE(0)
+    $body->writeU32LE(0)
+    $body->writeU32LE(1)
+    self::append($body, $text)
+    return self::packet(1, 1, 0, $body)
+}
+
+private static func offsetLength(JossBytes $body, int $offset, int $units): void {
+    $body->writeU16LE($offset)
+    $body->writeU16LE($units)
+}
+
+private static func units(JossBytes $value): int {
+    return intval($value->len() / 2)
+}
+
+private static func append(JossBytes $out, JossBytes $value): void {
+    foreach ($value->data as $byte) {
+        $out->writeU8($byte)
+    }
+}
+
+private static func manglePassword(JossBytes $value): JossBytes {
+    var $out = new JossBytes()
+    int $i = 0
+    while ($i < $value->len()) {
+        int $byte = $value->readU8($i)
+        int $swapped = __joss_bit_or(__joss_bit_and($byte << 4, 240), __joss_bit_and($byte >> 4, 15))
+        $out->writeU8(__joss_bit_xor($swapped, 165))
+        $i++
+    }
+    return $out
+}
+
+public static func encodeUtf16(string $value): JossBytes {
+    var $out = new JossBytes()
+    int $i = 0
+    int $runes = strlen($value)
+    while ($runes > 0) {
+        int $b0 = __joss_string_byte_at($value, $i)
+        int $cp = 0
+        int $width = 1
+        ($b0 < 128) ? {
+            $cp = $b0
+        }
+        : ($b0 < 224) ? {
+            guard (__joss_string_byte_at($value, $i + 1) >= 128 && __joss_string_byte_at($value, $i + 1) <= 191) : {
+                throw "Invalid UTF-8 SQL Server value"
+            }
+            $cp = (($b0 - 192) * 64) + (__joss_string_byte_at($value, $i + 1) - 128)
+            $width = 2
+        }
+        : ($b0 < 240) ? {
+            guard (__joss_string_byte_at($value, $i + 1) >= 128 && __joss_string_byte_at($value, $i + 1) <= 191 && __joss_string_byte_at($value, $i + 2) >= 128 && __joss_string_byte_at($value, $i + 2) <= 191) : {
+                throw "Invalid UTF-8 SQL Server value"
+            }
+            $cp = (($b0 - 224) * 4096) + ((__joss_string_byte_at($value, $i + 1) - 128) * 64) + (__joss_string_byte_at($value, $i + 2) - 128)
+            $width = 3
+        } : {
+            guard (__joss_string_byte_at($value, $i + 1) >= 128 && __joss_string_byte_at($value, $i + 1) <= 191 && __joss_string_byte_at($value, $i + 2) >= 128 && __joss_string_byte_at($value, $i + 2) <= 191 && __joss_string_byte_at($value, $i + 3) >= 128 && __joss_string_byte_at($value, $i + 3) <= 191) : {
+                throw "Invalid UTF-8 SQL Server value"
+            }
+            $cp = (($b0 - 240) * 262144) + ((__joss_string_byte_at($value, $i + 1) - 128) * 4096) + ((__joss_string_byte_at($value, $i + 2) - 128) * 64) + (__joss_string_byte_at($value, $i + 3) - 128)
+            $width = 4
+        }
+        guard ($cp >= 0 && $cp <= 1114111 &&!($cp >= 55296 && $cp <= 57343)) : {
+            throw "Invalid Unicode scalar for SQL Server"
+        }
+        ($cp <= 65535) ? {
+            $out->writeU16LE($cp)
+        } : {
+            int $n = $cp - 65536
+            $out->writeU16LE(55296 + intval($n / 1024))
+            $out->writeU16LE(56320 + ($n % 1024))
+        }
+        $i = $i + $width
+        $runes--
+    }
+    return $out
+}
+}

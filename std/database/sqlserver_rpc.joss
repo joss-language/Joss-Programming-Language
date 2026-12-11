@@ -1,0 +1,369 @@
+// Pure-Joss TDS 7.4 RPC codec for sp_executesql.
+// Values are always encoded as parameter data; this module never interpolates
+// user values into SQL. Decimal values use the exact TDS DECIMALN wire format.
+public class JossSqlServerRpc {
+    public static func execute(string $sql, array $bindings = []): JossBytes {
+        int $count = count($bindings)
+        guard ($count <= 255) : {
+            throw "SQL Server RPC supports at most 255 parameters in this codec"
+        }
+        string $rewritten = self::markers($sql, $count)
+        string $declaration = ""
+        int $index = 0
+        while ($index < $count) {
+            mixed $value = $bindings [$index]
+            string $name = "@p" . strval($index + 1)
+            string $type = self::declarationType($value)
+            ($index > 0) ? {
+                $declaration = $declaration . ","
+            } : {
+            }
+            $declaration = $declaration . $name . " " . $type
+            $index++
+        }
+        var $body = new JossBytes()
+        self::headers($body)
+        self::usVarchar($body, "sp_executesql")
+        $body->writeU16LE(0)
+        self::parameter($body, "@stmt", $rewritten, 4)
+        self::parameter($body, "@params", $declaration, 4)
+        $index = 0
+        while ($index < $count) {
+            self::parameter($body, "@p" . strval($index + 1), $bindings [$index], __joss_value_kind($bindings [$index]))
+            $index++
+        }
+        guard ($body->len() + 8 <= 65535) : {
+            throw "SQL Server RPC packet exceeds the 16-bit limit"
+        }
+        var $packet = new JossBytes()
+        $packet->writeU8(3)
+        $packet->writeU8(1)
+        $packet->writeU16BE($body->len() + 8)
+        $packet->writeU16BE(0)
+        $packet->writeU8(0)
+        $packet->writeU8(0)
+        foreach ($body->data as $byte) {
+            $packet->writeU8($byte)
+        }
+        return $packet
+    }
+
+    private static func headers(JossBytes $body): void {
+        // ALL_HEADERS with one MARS transaction descriptor header. A zero
+        // descriptor means autocommit; one outstanding request is in flight.
+        $body->writeU32LE(22)
+        $body->writeU32LE(18)
+        $body->writeU16LE(2)
+        int $i = 0
+        while ($i < 8) {
+            $body->writeU8(0);
+            $i++
+        }
+        $body->writeU32LE(1)
+    }
+
+    private static func parameter(JossBytes $body, string $name, mixed $value, int $kind): void {
+        self::bVarchar($body, $name)
+        $body->writeU8(0)
+        ($kind == 1) ? {
+            $body->writeU8(38)
+            $body->writeU8(8)
+            ($value === null) ? {
+                $body->writeU8(255)
+            } : {
+                $body->writeU8(8)
+                self::u64($body, intval($value))
+            }
+        }
+        : ($kind == 3) ? {
+            $body->writeU8(104)
+            $body->writeU8(1)
+            ($value === null) ? {
+                $body->writeU8(255)
+            } : {
+                $body->writeU8(1)
+                $body->writeU8($value === true ? 1 : 0)
+            }
+        } : {
+            ($kind == 10) ? {
+                self::decimalParameter($body, $value)
+            } : {
+                $body->writeU8(231)
+                $body->writeU16LE(8000)
+                $body->writeU32LE(1033)
+                $body->writeU8(0)
+                ($value === null) ? {
+                    $body->writeU16LE(65535)
+                } : {
+                    string $text = strval($value)
+                    JossBytes $data = JossSqlServerWire::encodeUtf16($text)
+                    guard ($data->len() <= 8000) : {
+                        throw "SQL Server NVARCHAR RPC value exceeds 4000 UTF-16 code units"
+                    }
+                    $body->writeU16LE($data->len())
+                    self::append($body, $data)
+                }
+            }
+        }
+    }
+
+    private static func decimalParameter(JossBytes $body, mixed $value): void {
+        $body->writeU8(106)
+        $body->writeU8(17)
+        JossDecimalParts $parts = self::decimalParts($value)
+        $body->writeU8(38)
+        $body->writeU8($parts->scale)
+        ($value === null) ? {
+            $body->writeU8(255)
+        } : {
+            $body->writeU8(17)
+            $body->writeU8($parts->negative ? 0 : 1)
+            self::decimalMagnitude($body, $parts->digits)
+        }
+    }
+
+    private static func decimalParts(mixed $value): JossDecimalParts {
+        ($value === null) ? {
+            return new JossDecimalParts("0", 0, false)
+        }
+        JossDecimalParts $parts = __joss_decimal_parse(strval($value))
+        ($parts->scale < 0) ? {
+            $parts = new JossDecimalParts($parts->digits . self::decimalZeros(- $parts->scale), 0, $parts->negative)
+        } : {
+        }
+        guard (strlen($parts->digits) <= 38) : {
+            throw "SQL Server DECIMALN precision exceeds 38 digits"
+        }
+        guard ($parts->scale >= 0 && $parts->scale <= 38) : {
+            throw "SQL Server DECIMALN scale must be between 0 and 38"
+        }
+        return $parts
+    }
+
+    private static func decimalZeros(int $count): string {
+        string $zeros = ""
+        int $index = 0
+        while ($index < $count) {
+            $zeros = $zeros . "0"
+            $index++
+        }
+        return $zeros
+    }
+
+    private static func decimalMagnitude(JossBytes $body, string $digits): void {
+        string $remaining = $digits
+        int $byteIndex = 0
+        while ($byteIndex < 16) {
+            int $carry = 0
+            string $quotient = ""
+            bool $started = false
+            int $index = 0
+            while ($index < strlen($remaining)) {
+                int $value = ($carry * 10) + (__joss_string_byte_at($remaining, $index) - 48)
+                int $digit = intval($value / 256)
+                $carry = $value % 256
+                ($started || $digit > 0) ? {
+                    $quotient = $quotient . strval($digit)
+                    $started = true
+                } : {
+                }
+                $index++
+            }
+            $body->writeU8($carry)
+            $remaining = $started ? $quotient : "0"
+            $byteIndex++
+        }
+        guard ($remaining == "0") : {
+            throw "SQL Server DECIMALN magnitude does not fit in 16 bytes"
+        }
+    }
+
+    private static func declarationType(mixed $value): string {
+        int $kind = __joss_value_kind($value)
+        ($kind == 1) ? {
+            return "bigint"
+        }
+        ($kind == 3) ? {
+            return "bit"
+        }
+        ($kind == 10) ? {
+            JossDecimalParts $parts = self::decimalParts($value)
+            return "decimal(38," . strval($parts->scale) . ")"
+        }
+        guard ($kind == 0 || ($kind == 4 && __joss_binary_length($value) < 0)) : {
+            throw "Unsupported SQL Server RPC parameter type"
+        }
+        return "nvarchar(4000)"
+    }
+
+    private static func markers(string $sql, int $expected) : string {
+        string $out = ""
+        int $i = 0
+        int $found = 0
+        int $state = 0
+        int $blockDepth = 0
+        bool $questionStyle = false
+        bool $numberStyle = false
+        while ($i < strlen($sql)) {
+            int $ch = __joss_string_byte_at($sql, $i)
+            ($state == 1) ? {
+                $out = $out . __joss_byte_string($ch)
+                ($ch == 39) ? {
+                    ($i + 1 < strlen($sql) && __joss_string_byte_at($sql, $i + 1) == 39) ? {
+                        $i++;
+                        $out = $out . "'"
+                    } : {
+                        $state = 0
+                    }
+                } : {
+                }
+                $i++
+            }
+            : ($state == 2) ? {
+                $out = $out . __joss_byte_string($ch)
+                ($ch == 34) ? {
+                    ($i + 1 < strlen($sql) && __joss_string_byte_at($sql, $i + 1) == 34) ? {
+                        $i++
+                        $out = $out . "\""
+                    } : {
+                        $state = 0
+                    }
+                } : {
+                }
+                $i++
+            }
+            : ($state == 3) ? {
+                $out = $out . __joss_byte_string($ch)
+                (($ch == 10) || ($ch == 13)) ? {
+                    $state = 0
+                } : {
+                }
+                $i++
+            }
+            : ($state == 4) ? {
+                ($ch == 47 && $i + 1 < strlen($sql) && __joss_string_byte_at($sql, $i + 1) == 42) ? {
+                    $out = $out . "/*"
+                    $blockDepth++
+                    $i = $i + 2
+                }
+                : ($ch == 42 && $i + 1 < strlen($sql) && __joss_string_byte_at($sql, $i + 1) == 47) ? {
+                    $out = $out . "*/"
+                    $blockDepth--
+                    ($blockDepth == 0) ? {
+                        $state = 0
+                    } : {
+                    }
+                    $i = $i + 2
+                } : {
+                    $out = $out . __joss_byte_string($ch)
+                    $i++
+                }
+            }
+            : ($state == 5) ? {
+                $out = $out . __joss_byte_string($ch)
+                ($ch == 93) ? {
+                    ($i + 1 < strlen($sql) && __joss_string_byte_at($sql, $i + 1) == 93) ? {
+                        $i++
+                        $out = $out . "]"
+                    } : {
+                        $state = 0
+                    }
+                } : {
+                }
+                $i++
+            }
+            : ($ch == 39) ? {
+                $out = $out . "'"
+                $state = 1
+                $i++
+            }
+            : ($ch == 34) ? {
+                $out = $out . "\""
+                $state = 2
+                $i++
+            }
+            : ($ch == 91) ? {
+                $out = $out . "["
+                $state = 5
+                $i++
+            }
+            : ($ch == 45 && $i + 1 < strlen($sql) && __joss_string_byte_at($sql, $i + 1) == 45) ? {
+                $out = $out . "--"
+                $state = 3
+                $i = $i + 2
+            }
+            : ($ch == 47 && $i + 1 < strlen($sql) && __joss_string_byte_at($sql, $i + 1) == 42) ? {
+                $out = $out . "/*"
+                $state = 4
+                $blockDepth = 1
+                $i = $i + 2
+            }
+            : ($ch == 63) ? {
+                $questionStyle = true
+                ($i + 1 < strlen($sql) && __joss_string_byte_at($sql, $i + 1) == 63) ? {
+                    $out = $out . "?"
+                    $i = $i + 2
+                } : {
+                    $found++
+                    $out = $out . "@p" . strval($found)
+                    $i++
+                }
+            }
+            : ($ch == 36 && $i + 1 < strlen($sql) && __joss_string_byte_at($sql, $i + 1) >= 48 && __joss_string_byte_at($sql, $i + 1) <= 57) ? {
+                $numberStyle = true
+                int $number = 0
+                int $cursor = $i + 1
+                while ($cursor < strlen($sql) && __joss_string_byte_at($sql, $cursor) >= 48 && __joss_string_byte_at($sql, $cursor) <= 57) {
+                    $number = ($number * 10) + (__joss_string_byte_at($sql, $cursor) - 48)
+                    $cursor++
+                }
+                guard ($number > 0 && $number <= $expected) : {
+                    throw "SQL Server RPC positional marker is outside the binding list"
+                }
+                $found++
+                $out = $out . "@p" . strval($number)
+                $i = $cursor
+            } : {
+                $out = $out . __joss_byte_string($ch)
+                $i++
+            }
+        }
+        guard (!($questionStyle && $numberStyle)) : {
+            throw "SQL Server RPC cannot mix '?' and '$n' parameter markers"
+        }
+        guard ($found == $expected) : {
+            throw "SQL Server RPC parameter arity mismatch"
+        }
+        return $out
+    }
+
+    private static func usVarchar(JossBytes $body, string $value): void {
+        JossBytes $data = JossSqlServerWire::encodeUtf16($value)
+        $body->writeU16LE(intval($data->len() / 2))
+        self::append($body, $data)
+    }
+
+    private static func bVarchar(JossBytes $body, string $value): void {
+        JossBytes $data = JossSqlServerWire::encodeUtf16($value)
+        guard (intval($data->len() / 2) <= 255) : {
+            throw "SQL Server RPC parameter name is too long"
+        }
+        $body->writeU8(intval($data->len() / 2))
+        self::append($body, $data)
+    }
+
+    private static func u64(JossBytes $body, int $value): void {
+        int $shift = 0
+        while ($shift < 64) {
+            $body->writeU8($value >> $shift)
+            $shift = $shift + 8
+        }
+    }
+
+    private static func append(JossBytes $out, JossBytes $value): void {
+        foreach ($value->data as $byte) {
+            $out->writeU8($byte)
+        }
+    }
+
+}

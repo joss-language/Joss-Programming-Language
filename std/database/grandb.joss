@@ -225,7 +225,7 @@ public class GranDB {
     }
 
     public static func transaction(mixed $callback) : mixed {
-        __joss_db_execute("BEGIN", [])
+        __joss_db_execute(__joss_schema_dialect() == "sqlsrv" ? "BEGIN TRANSACTION" : "BEGIN", [])
         try {
             var $db = new GranDB()
             var $res = $callback($db)
@@ -564,7 +564,7 @@ public class GranDB {
         }
 
         // Paginación por motor
-        ($driver == "sqlsrv" || $driver == "sqlserver") ? {
+        ($driver == "sqlsrv" || $driver == "sqlserver" || $driver == "mssql") ? {
             ($this->offsetVal >= 0) ? {
                 ($orderCount == 0) ? {
                     $sql = $sql . " ORDER BY (SELECT NULL)"

@@ -62,5 +62,15 @@ pwsh -File tests/grandb/run-postgres-contract.ps1 -Joss .\joss.exe
 El resultado POSTGRES_GRANDB_JIT_AOT_OK exige que ambos contratos pasen en JIT
 y AOT, incluidas la reversión de una transacción y la recuperación después de
 un error SQL.
+Para verificar GranDB con SQL Server Developer 2022, ejecuta el runner después
+de aceptar sus términos y establecer GRANDB_ACCEPT_MSSQL_EULA=Y. El laboratorio
+crea una base temporal y usa DB_ENCRYPT=disable en loopback.
+
+~~~powershell
+pwsh -File tests/grandb/run-sqlserver-contract.ps1 -Joss .\joss.exe
+~~~
+
+SQLSERVER_GRANDB_JIT_AOT_OK confirma el uso de RPC con bindings, los valores
+decimales y Unicode, las transacciones y la recuperación tras un error SQL.
 Al terminar, ejecuta `docker compose -f tests/grandb/compose.yaml --profile sqlserver down`
 para detener el proyecto de pruebas.

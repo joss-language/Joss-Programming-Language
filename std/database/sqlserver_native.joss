@@ -1,0 +1,210 @@
+// SQL Server TDS 7.4 single-connection transport. This driver owns framing and
+// session state. The socket, machine ABI and UTF-8 strings are shared with the
+// rest of the Joss runtime.
+public class JossSqlServerState {
+    public static mixed $socket = null
+    public static JossNativeChannel ? $wirePermit = null
+    public static int $transactionLow = 0
+    public static int $transactionHigh = 0
+}
+
+private func __joss_tds_read(mixed $socket) : JossBytes {
+    array<int> $header = __joss_tcp_read_byte_array($socket, 8)
+    guard (count($header) == 8) : {
+        throw "SQL Server: incomplete TDS header"
+    }
+    JossBytes $packet = new JossBytes()
+    $packet->data = $header
+    $packet->len = 8
+    int $length = $packet->readU16BE(2)
+    guard ($length >= 8) : {
+        throw "SQL Server: invalid TDS packet length"
+    }
+    array<int> $payload = __joss_tcp_read_byte_array($socket, $length - 8)
+    guard (count($payload) == $length - 8) : {
+        throw "SQL Server: incomplete TDS payload"
+    }
+    foreach ($payload as $byte) {
+        $packet->writeU8($byte)
+    }
+    return $packet
+}
+
+private func __joss_tds_reply(mixed $socket): JossBytes {
+    JossBytes $reply = new JossBytes()
+    bool $more = true
+    while ($more) {
+        JossBytes $packet = __joss_tds_read($socket)
+        guard ($packet->readU8(0) == 4 && $reply->len() + $packet->len() - 8 <= 16777216) : {
+            throw "SQL Server: invalid or oversized TDS reply"
+        }
+        int $offset = 8
+        while ($offset < $packet->len()) {
+            $reply->writeU8($packet->readU8($offset))
+            $offset++
+        }
+        $more = __joss_bit_and($packet->readU8(1), 1) == 0
+    }
+    return $reply
+}
+
+private func __joss_tds_send(mixed $socket, JossBytes $packet): void {
+    // LOGIN7 negotiates a 4096-byte packet size. Leave the stream header in
+    // the first packet and mark the final fragment with end-of-message.
+    ($packet->len() > 4096) ? {
+        int $kind = $packet->readU8(0)
+        int $offset = 8
+        int $packetId = 1
+        while ($offset < $packet->len()) {
+            int $size = $packet->len() - $offset
+            ($size > 4088) ? {
+                $size = 4088
+            }
+            int $status = ($offset + $size == $packet->len()) ? 1 : 0
+            JossBytes $fragment = JossSqlServerWire::packet($kind, $status, $packetId, $packet->slice($offset, $size))
+            guard (__joss_tcp_write_byte_array($socket, $fragment->data) == $fragment->len()) : {
+                throw "SQL Server: incomplete TDS fragment write"
+            }
+            $offset = $offset + $size
+            $packetId = ($packetId + 1) % 256
+        }
+        return
+    }
+    guard (__joss_tcp_write_byte_array($socket, $packet->data) == $packet->len()) : {
+        throw "SQL Server: incomplete TDS write"
+    }
+}
+
+private func __joss_tds_require_no_encryption(JossBytes $packet): void {
+    map $prelogin = JossSqlServerWire::decodePrelogin($packet)
+    int $mode = $prelogin ["encryption"]
+    guard ($mode == 2) : {
+        throw "SQL Server: the server requires TLS for TDS"
+    }
+}
+
+private func __joss_tds_check_result(map $result): void {
+    array $errors = $result ["errors"]
+    (count($errors) > 0) ? {
+        map $reason = $errors [0]
+        throw "SQL Server (" . strval($reason ["number"]) . "): " . strval($reason ["message"])
+    }
+}
+
+private func __joss_tds_login(mixed $socket, string $host, string $user, string $password, string $database) : void {
+    __joss_tds_send($socket, JossSqlServerWire::prelogin(2))
+    __joss_tds_require_no_encryption(__joss_tds_read($socket))
+    __joss_tds_send($socket, JossSqlServerWire::login7($user, $password, $database, "joss", $host))
+    map $result = JossSqlServerResults::decode(__joss_tds_reply($socket))
+    __joss_tds_check_result($result)
+    guard ($result ["loginOk"] === true) : {
+        throw "SQL Server: login did not complete"
+    }
+}
+
+private func __joss_tds_permit(): JossNativeChannel {
+    JossNativeChannel $permit = new JossNativeChannel(1)
+    $permit->sendPermit()
+    return $permit
+}
+
+public func __joss_sqlserver_connect(string $address, string $user, string $password, string $database): bool {
+    array<string> $parts = explode(":", $address)
+    string $host = $address
+    string $portText = env("DB_PORT", "1433")
+    (count($parts) == 2) ? {
+        $host = $parts [0]
+        $portText = $parts [1]
+    }
+    int $port = intval($portText)
+    guard ($port > 0 && $port <= 65535 && strval($port) == $portText) : {
+        throw "SQL Server: invalid port"
+    }
+    guard ($host == "127.0.0.1" && strtolower(env("DB_ENCRYPT", "")) == "disable") : {
+        throw "SQL Server: this TDS transport requires explicit loopback with DB_ENCRYPT=disable until TLS negotiation is implemented"
+    }
+    mixed $socket = __joss_tcp_connect($host, $port)
+    guard ($socket != null) : {
+        throw "SQL Server: could not connect to the database"
+    }
+    try {
+        __joss_tds_login($socket, $host, $user, $password, $database)
+    }  catch ($failure) {
+        __joss_tcp_close($socket)
+        throw $failure
+    }
+    JossSqlServerState::$wirePermit = __joss_tds_permit()
+    JossSqlServerState::$socket = $socket
+    return true
+}
+
+private func __joss_tds_exchange(mixed $socket, JossBytes $packet): map {
+    int $kind = $packet->readU8(0)
+    guard (($kind == 1 || $kind == 3) && $packet->len() >= 30 && $packet->readU32LE(8) == 22) : {
+        throw "SQL Server: invalid request transaction header"
+    }
+    int $offset = 0
+    while ($offset < 4) {
+        $packet->writeAt(18 + $offset, JossSqlServerState::$transactionLow >> ($offset * 8))
+        $packet->writeAt(22 + $offset, JossSqlServerState::$transactionHigh >> ($offset * 8))
+        $offset++
+    }
+    __joss_tds_send($socket, $packet)
+    map $result = JossSqlServerResults::decode(__joss_tds_reply($socket))
+    array $changes = $result ["envChanges"]
+    foreach ($changes as $change) {
+        int $type = $change ["type"]
+        ($type == 8 || $type == 9 || $type == 10) ? {
+            JossBytes $value = $change ["new"]
+            guard ($value->len() == 0 || $value->len() == 8) : {
+                throw "SQL Server: invalid transaction descriptor"
+            }
+            JossSqlServerState::$transactionLow = $value->readU32LE(0)
+            JossSqlServerState::$transactionHigh = $value->readU32LE(4)
+        }
+    }
+    return $result
+}
+
+private func __joss_sqlserver_request(JossBytes $packet): map {
+    JossNativeChannel ? $permit = JossSqlServerState::$wirePermit
+    guard ($permit != null) : {
+        throw "SQL Server: connection is unavailable"
+    }
+    $permit->receivePermit()
+    mixed $socket = JossSqlServerState::$socket
+    guard ($socket != null) : {
+        $permit->sendPermit()
+        throw "SQL Server: connection is no longer usable"
+    }
+    map $result = {
+}
+try {
+    $result = __joss_tds_exchange($socket, $packet)
+}  catch ($failure) {
+    JossSqlServerState::$socket = null
+    __joss_tcp_close($socket)
+    $permit->sendPermit()
+    throw $failure
+}
+$permit->sendPermit()
+__joss_tds_check_result($result)
+return $result
+}
+
+private func __joss_tds_request_packet(string $sql, array $bindings): JossBytes {
+    (count($bindings) > 0) ? {
+        return JossSqlServerRpc::execute($sql, $bindings)
+    }
+    return JossSqlServerWire::sqlBatch($sql)
+}
+
+public func __joss_sqlserver_query(string $sql, array $bindings) : array {
+    map $result = __joss_sqlserver_request(__joss_tds_request_packet($sql, $bindings))
+    return $result ["rows"]
+}
+
+public func __joss_sqlserver_execute(string $sql, array $bindings): int {
+    map $result = __joss_sqlserver_request(__joss_tds_request_packet($sql, $bindings))
+    return intval($result ["affected"])
+}
