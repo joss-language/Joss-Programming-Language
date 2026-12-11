@@ -1,115 +1,180 @@
 // Framework schema bootstrap.
 //
-// The schema policy is intentionally written once in Joss. Schema/Blueprint
-// lower to the active database adapter (SQLite, MySQL, PostgreSQL or SQL
-// Server), while this file remains identical for every engine.
+// The schema policy is shared by the active SQLite and MySQL adapters.
 public class FrameworkSchema {
-    public static func bootstrap(): bool {
-        Schema::create("migration", func(mixed $table) {
-            $table->increments("id")
-            $table->string("migration", 255)
-            $table->integer("batch")
-            $table->timestamp("executed_at")->default("CURRENT_TIMESTAMP")
-        })
-
-        Schema::create("roles", func(mixed $table) {
-            $table->increments("id")
-            $table->string("name", 50)->unique()
-        })
-
-        Schema::create("users", func(mixed $table) {
-            $table->id()
-            $table->string("user_token", 128)->nullable()
-            $table->string("username", 50)->nullable()
-            $table->string("first_name", 100)->nullable()
-            $table->string("last_name", 100)->nullable()
-            $table->string("email", 191)->unique()
-            $table->string("phone", 20)->nullable()
-            $table->string("password", 255)
-            $table->integer("role_id")->default(2)
-            $table->integer("verificado")->default(0)
-            $table->timestamp("token_expires_at")->nullable()
-            $table->timestamp("last_login_at")->nullable()
-            $table->timestamp("created_at")->nullable()
-            $table->timestamp("updated_at")->nullable()
-        })
-
-        Schema::create("password_resets", func(mixed $table) {
-            $table->increments("id")
-            $table->string("email", 191)
-            $table->string("token", 255)
-            $table->timestamp("created_at")->nullable()
-            $table->timestamp("expires_at")->nullable()
-            $table->integer("used")->default(0)
-        })
-
-        Schema::create("user_social_accounts", func(mixed $table) {
-            $table->id()
-            $table->bigInteger("user_id")
-            $table->string("provider", 50)
-            $table->string("provider_user_id", 191)
-            $table->text("avatar")->nullable()
-            $table->timestamp("created_at")->nullable()
-            $table->timestamp("updated_at")->nullable()
-        })
-
-        Schema::create("cron", func(mixed $table) {
-            $table->increments("id")
-            $table->string("name", 255)->unique()
-            $table->string("schedule", 255)
-            $table->timestamp("last_run_at")->nullable()
-            $table->boolean("is_running")->default(0)
-            $table->string("status", 50)->nullable()
-        })
-
-        Schema::create("user_mfa_methods", func(mixed $table) {
-            $table->increments("id")
-            $table->bigInteger("user_id")
-            $table->string("method_type", 50)
-            $table->text("secret")->nullable()
-            $table->boolean("is_active")->default(0)
-            $table->timestamp("created_at")->nullable()
-            $table->timestamp("updated_at")->nullable()
-        })
-
-        Schema::create("user_recovery_codes", func(mixed $table) {
-            $table->increments("id")
-            $table->bigInteger("user_id")
-            $table->string("code_hash", 255)
-            $table->boolean("used")->default(0)
-            $table->timestamp("used_at")->nullable()
-            $table->timestamp("created_at")->nullable()
-            $table->timestamp("updated_at")->nullable()
-        })
-
-        Schema::create("security_logs", func(mixed $table) {
-            $table->increments("id")
-            $table->bigInteger("user_id")->nullable()
-            $table->string("event_type", 100)
-            $table->string("ip_address", 45)->nullable()
-            $table->text("user_agent")->nullable()
-            $table->timestamp("created_at")->nullable()
-        })
-
-        Schema::create("user_mfa_challenges", func(mixed $table) {
-            $table->increments("id")
-            $table->bigInteger("user_id")
-            $table->string("method_type", 50)
-            $table->string("code_hash", 255)
-            $table->timestamp("expires_at")->nullable()
-            $table->boolean("used")->default(0)
-            $table->timestamp("created_at")->nullable()
-        })
-
-        mixed $admin = GranDB::table("roles")->where("id", 1)->first()
-        ($admin == null) ? {
-            GranDB::table("roles")->insert( {"id" : 1, "name": "admin"
-        })
+    public static func migrationLedger(): map {
+        string $table = __joss_schema_prefixed_table("migration")
+        guard (__joss_schema_valid_prefix($table)) : {
+            throw "invalid framework migration table name"
+        }
+        // A successful query always includes the count, even for an empty ledger.
+        string $sql = "SELECT migration, batch, -1 AS ledger_count FROM " . $table . " UNION ALL SELECT '', 0, COUNT(*) FROM " . $table
+        var $applied = {
     }
-    mixed $client = GranDB::table("roles")->where("id", 2)->first()
-    ($client == null) ? {
-        GranDB::table("roles")->insert( {"id" : 2, "name": "client"
+    int $nextBatch = 1
+    int $expectedRows = - 1
+    int $readRows = 0
+    foreach (__joss_db_query($sql) as $row) {
+        int $ledgerCount = intval($row ["ledger_count"] ?? - 1)
+        ($ledgerCount >= 0) ? {
+            $expectedRows = $ledgerCount
+        } : {
+            $readRows++
+            $applied [strval($row ["migration"])] = true
+            int $batch = intval($row ["batch"])
+            ($batch >= $nextBatch) ? {
+                $nextBatch = $batch + 1
+            }
+        }
+    }
+    guard ($expectedRows == $readRows) : {
+        throw "could not read the complete migration ledger"
+    }
+    return {"applied": $applied, "next_batch": $nextBatch
+}
+}
+
+public static func recordMigration(string $name, int $batch): void {
+    int $inserted = GranDB::table("migration")->insert( {"migration": $name, "batch": $batch
+})
+guard ($inserted == 1) : {
+    throw "could not record the native migration"
+}
+}
+
+private static func ready(): bool {
+    array<string> $tables = ["migration", "roles", "users", "password_resets", "user_social_accounts", "cron", "user_mfa_methods", "user_recovery_codes", "security_logs", "user_mfa_challenges"]
+    foreach ($tables as $table) {
+        (!Schema::hasTable($table)) ? {
+            return false
+        }
+    }
+    return GranDB::table("roles")->whereIn("id", [1, 2])->count() == 2
+}
+
+public static func ensure() : void {
+    guard (__joss_db_is_connected()) : {
+        throw "framework schema requires an active database connection"
+    }
+    string $prefix = env("PREFIX", env("DB_PREFIX", ""))
+    guard (__joss_schema_valid_prefix($prefix)) : {
+        throw "invalid framework table prefix"
+    }
+    (self::ready()) ? {
+        return
+    }
+    self::bootstrap()
+    guard (self::ready()) : {
+        throw "framework schema is incomplete after initialization"
+    }
+}
+
+public static func bootstrap(): bool {
+    Schema::create("migration", func(mixed $table) {
+        $table->increments("id")
+        $table->string("migration", 255)
+        $table->integer("batch")
+        $table->timestamp("executed_at")->default("CURRENT_TIMESTAMP")
     })
+
+    Schema::create("roles", func(mixed $table) {
+        $table->increments("id")
+        $table->string("name", 50)->unique()
+    })
+
+    Schema::create("users", func(mixed $table) {
+        $table->id()
+        $table->string("user_token", 128)->nullable()
+        $table->string("username", 50)->nullable()
+        $table->string("first_name", 100)->nullable()
+        $table->string("last_name", 100)->nullable()
+        $table->string("email", 191)->unique()
+        $table->string("phone", 20)->nullable()
+        $table->string("password", 255)
+        $table->integer("role_id")->default(2)
+        $table->integer("verificado")->default(0)
+        $table->timestamp("token_expires_at")->nullable()
+        $table->timestamp("last_login_at")->nullable()
+        $table->timestamp("created_at")->nullable()
+        $table->timestamp("updated_at")->nullable()
+    })
+
+    Schema::create("password_resets", func(mixed $table) {
+        $table->increments("id")
+        $table->string("email", 191)
+        $table->string("token", 255)
+        $table->timestamp("created_at")->nullable()
+        $table->timestamp("expires_at")->nullable()
+        $table->integer("used")->default(0)
+    })
+
+    Schema::create("user_social_accounts", func(mixed $table) {
+        $table->id()
+        $table->bigInteger("user_id")
+        $table->string("provider", 50)
+        $table->string("provider_user_id", 191)
+        $table->text("avatar")->nullable()
+        $table->timestamp("created_at")->nullable()
+        $table->timestamp("updated_at")->nullable()
+    })
+
+    Schema::create("cron", func(mixed $table) {
+        $table->increments("id")
+        $table->string("name", 255)->unique()
+        $table->string("schedule", 255)
+        $table->timestamp("last_run_at")->nullable()
+        $table->boolean("is_running")->default(0)
+        $table->string("status", 50)->nullable()
+    })
+
+    Schema::create("user_mfa_methods", func(mixed $table) {
+        $table->increments("id")
+        $table->bigInteger("user_id")
+        $table->string("method_type", 50)
+        $table->text("secret")->nullable()
+        $table->boolean("is_active")->default(0)
+        $table->timestamp("created_at")->nullable()
+        $table->timestamp("updated_at")->nullable()
+    })
+
+    Schema::create("user_recovery_codes", func(mixed $table) {
+        $table->increments("id")
+        $table->bigInteger("user_id")
+        $table->string("code_hash", 255)
+        $table->boolean("used")->default(0)
+        $table->timestamp("used_at")->nullable()
+        $table->timestamp("created_at")->nullable()
+        $table->timestamp("updated_at")->nullable()
+    })
+
+    Schema::create("security_logs", func(mixed $table) {
+        $table->increments("id")
+        $table->bigInteger("user_id")->nullable()
+        $table->string("event_type", 100)
+        $table->string("ip_address", 45)->nullable()
+        $table->text("user_agent")->nullable()
+        $table->timestamp("created_at")->nullable()
+    })
+
+    Schema::create("user_mfa_challenges", func(mixed $table) {
+        $table->increments("id")
+        $table->bigInteger("user_id")
+        $table->string("method_type", 50)
+        $table->string("code_hash", 255)
+        $table->timestamp("expires_at")->nullable()
+        $table->boolean("used")->default(0)
+        $table->timestamp("created_at")->nullable()
+    })
+
+    mixed $admin = GranDB::table("roles")->where("id", 1)->first()
+    ($admin == null) ? {
+        GranDB::table("roles")->insert( {"id" : 1, "name": "admin"
+    })
+}
+mixed $client = GranDB::table("roles")->where("id", 2)->first()
+($client == null) ? {
+    GranDB::table("roles")->insert( {"id" : 2, "name": "client"
+})
 }
 return true
 }

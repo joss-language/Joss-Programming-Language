@@ -804,6 +804,68 @@ func assertDifferential(t *testing.T, name string, source string) {
 	}
 }
 
+func TestDifferential_PostgreSQLDataRow(t *testing.T) {
+	const source = `
+var $packet = new JossBytes()
+$packet->writeU8(68)
+$packet->writeU32BE(21)
+$packet->writeU16BE(3)
+$packet->writeU32BE(3)
+$packet->writeU8(0)
+$packet->writeU8(255)
+$packet->writeU8(42)
+$packet->writeU32BE(4294967295)
+$packet->writeU32BE(0)
+array $row = JossDbWire::decodePgDataRow($packet)
+JossBytes $binary = $row[0]
+JossBytes $empty = $row[2]
+guard (count($row) == 3 && $binary->len() == 3 && $binary->readU8(0) == 0 && $binary->readU8(1) == 255 && $binary->readU8(2) == 42 && $row[1] === null && $empty->len() == 0) : {
+    throw "PostgreSQL field values changed"
+}
+print("binary, null, empty")
+`
+	const want = "binary, null, empty"
+	const invalid = source + `
+$packet->writeAt(10, 250)
+JossDbWire::decodePgDataRow($packet)
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "postgresql_data_row.joss")
+	assertOutput := func(t *testing.T, mode string, cmd *exec.Cmd, reject bool) {
+		t.Helper()
+		cmd.Dir = workDir
+		out, err := cmd.CombinedOutput()
+		got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n"))
+		if reject {
+			if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 || !strings.Contains(got, "Panic: Invalid PostgreSQL DataRow field length") {
+				t.Fatalf("%s: oversized field was not rejected: output %q, error %v", mode, got, err)
+			}
+		} else if err != nil || got != want {
+			t.Fatalf("%s: output %q, error %v, want %q", mode, got, err, want)
+		}
+	}
+	joss := wbBuildJossCLI(t)
+	for _, fixture := range []struct {
+		name, source string
+		reject       bool
+	}{
+		{"valid", source, false},
+		{"oversized", invalid, true},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			if err := os.WriteFile(file, []byte(fixture.source), 0600); err != nil {
+				t.Fatal(err)
+			}
+			assertOutput(t, "JIT", exec.Command(joss, "run", file), fixture.reject)
+			binary, buildOutput, err := wbBuildWithCLI(t, workDir, file, fixture.name, "native")
+			if err != nil {
+				t.Fatalf("AOT build failed: %v\n%s", err, buildOutput)
+			}
+			assertOutput(t, "AOT", exec.Command(binary), fixture.reject)
+		})
+	}
+}
+
 func TestDifferential_NativeFileRemoval(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "remove.txt")

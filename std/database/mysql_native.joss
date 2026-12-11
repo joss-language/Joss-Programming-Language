@@ -19,100 +19,6 @@ private func __joss_mysql_rol32(int $v, int $n) : int {
     return __joss_bit_or($left, $right)
 }
 
-private func __joss_mysql_sha1_bytes_arr(array<int> $inBytes): array<int> {
-    int $mlen = count($inBytes)
-    array<int> $bytes = []
-    int $i = 0
-    while ($i < $mlen) {
-        $bytes [] = $inBytes [$i]
-        $i = $i + 1
-    }
-    $bytes [] = 128
-    while ((count($bytes) % 64) != 56) {
-        $bytes [] = 0
-    }
-    int $bitLen = $mlen * 8
-    int $s = 56
-    while ($s >= 0) {
-        $bytes [] = __joss_bit_and($bitLen >> $s, 255)
-        $s = $s - 8
-    }
-    int $h0 = 1732584193
-    int $h1 = 4023233417
-    int $h2 = 2562383102
-    int $h3 = 271733878
-    int $h4 = 3285377520
-    int $total = count($bytes)
-    int $off = 0
-    while ($off < $total) {
-        array<int> $w = []
-        int $j = 0
-        while ($j < 16) {
-            int $p = $off + $j * 4
-            int $word = ($bytes [$p] << 24) + ($bytes [$p + 1] << 16) + ($bytes [$p + 2] << 8) + $bytes [$p + 3]
-            $w [] = __joss_bit_and($word, 4294967295)
-            $j = $j + 1
-        }
-        while ($j < 80) {
-            int $t = __joss_bit_xor(__joss_bit_xor(__joss_bit_xor($w [$j - 3], $w [$j - 8]), $w [$j - 14]), $w [$j - 16])
-            $w [] = __joss_mysql_rol32($t, 1)
-            $j = $j + 1
-        }
-        int $a = $h0
-        int $b = $h1
-        int $c = $h2
-        int $d = $h3
-        int $e = $h4
-        $j = 0
-        while ($j < 80) {
-            int $f = 0
-            int $k = 0
-            ($j < 20) ? {
-                $f = __joss_bit_or(__joss_bit_and($b, $c), __joss_bit_and(__joss_bit_xor($b, 4294967295), $d))
-                $k = 1518500249
-            } : {
-                ($j < 40) ? {
-                    $f = __joss_bit_xor(__joss_bit_xor($b, $c), $d)
-                    $k = 1859775393
-                } : {
-                    ($j < 60) ? {
-                        $f = __joss_bit_or(__joss_bit_or(__joss_bit_and($b, $c), __joss_bit_and($b, $d)), __joss_bit_and($c, $d))
-                        $k = 2400959708
-                    } : {
-                        $f = __joss_bit_xor(__joss_bit_xor($b, $c), $d)
-                        $k = 3395469782
-                    }
-                }
-            }
-            int $temp = __joss_bit_and(__joss_mysql_rol32($a, 5) + $f + $e + $k + $w [$j], 4294967295)
-            $e = $d
-            $d = $c
-            $c = __joss_mysql_rol32($b, 30)
-            $b = $a
-            $a = $temp
-            $j = $j + 1
-        }
-        $h0 = __joss_bit_and($h0 + $a, 4294967295)
-        $h1 = __joss_bit_and($h1 + $b, 4294967295)
-        $h2 = __joss_bit_and($h2 + $c, 4294967295)
-        $h3 = __joss_bit_and($h3 + $d, 4294967295)
-        $h4 = __joss_bit_and($h4 + $e, 4294967295)
-        $off = $off + 64
-    }
-    array<int> $hs = [$h0, $h1, $h2, $h3, $h4]
-    array<int> $out = []
-    int $hi = 0
-    while ($hi < 5) {
-        int $hv = $hs [$hi]
-        $out [] = __joss_bit_and($hv >> 24, 255)
-        $out [] = __joss_bit_and($hv >> 16, 255)
-        $out [] = __joss_bit_and($hv >> 8, 255)
-        $out [] = __joss_bit_and($hv, 255)
-        $hi = $hi + 1
-    }
-    return $out
-}
-
 private func __joss_mysql_str_to_bytes(string $s): array<int> {
     array<int> $out = []
     int $n = strlen($s)
@@ -211,36 +117,6 @@ private func __joss_mysql_read_lenenc_str_b(array<int> $pkt, int $pos): map {
 }
 }
 
-private func __joss_mysql_sha256_bytes_arr(array<int> $inBytes): array<int> {
-    // Pure-Joss SHA-256 over binary array<int> (supports NUL bytes!)
-    array<int> $raw = []
-    int $mlen = count($inBytes)
-    int $i = 0
-    while ($i < $mlen) {
-        $raw [] = $inBytes [$i]
-        $i = $i + 1
-    }
-    // Delegate to __joss_sha256_bytes_raw if pure ASCII, else compute directly
-    string $tmp = ""
-    $i = 0
-    while ($i < $mlen) {
-        $tmp = $tmp . chr($raw [$i])
-        $i = $i + 1
-    }
-    string $hex = __joss_builtin_sha256($tmp)
-    array<int> $out = []
-    $i = 0
-    while ($i + 1 < strlen($hex)) {
-        int $c1 = __joss_string_byte_at($hex, $i)
-        int $c2 = __joss_string_byte_at($hex, $i + 1)
-        int $hi = ($c1 >= 97) ? ($c1 - 87) : (($c1 >= 65) ? ($c1 - 55) : ($c1 - 48))
-        int $lo = ($c2 >= 97) ? ($c2 - 87) : (($c2 >= 65) ? ($c2 - 55) : ($c2 - 48))
-        $out [] = ($hi << 4) + $lo
-        $i = $i + 2
-    }
-    return $out
-}
-
 private func __joss_mysql_create_wire_permit(): JossNativeChannel {
     JossNativeChannel $permit = new JossNativeChannel(1)
     $permit->sendPermit()
@@ -305,20 +181,20 @@ public func __joss_mysql_connect(string $hostPort, string $user, string $pass, s
     (strlen($pass) > 0) ? {
         array<int> $passBytes = __joss_mysql_str_to_bytes($pass)
         ($useSha256) ? {
-            array<int> $s1 = __joss_mysql_sha256_bytes_arr($passBytes)
-            array<int> $s2 = __joss_mysql_sha256_bytes_arr($s1)
+            array<int> $s1 = __joss_sha256_bytes($passBytes)
+            array<int> $s2 = __joss_sha256_bytes($s1)
             array<int> $s2Salt = __joss_mysql_append_bytes($s2, $salt)
-            array<int> $s3 = __joss_mysql_sha256_bytes_arr($s2Salt)
+            array<int> $s3 = __joss_sha256_bytes($s2Salt)
             int $ti = 0
             while ($ti < 32 && $ti < count($s1) && $ti < count($s3)) {
                 $authResp [] = __joss_bit_xor($s1 [$ti], $s3 [$ti])
                 $ti = $ti + 1
             }
         } : {
-            array<int> $s1 = __joss_mysql_sha1_bytes_arr($passBytes)
-            array<int> $s2 = __joss_mysql_sha1_bytes_arr($s1)
+            array<int> $s1 = __joss_sha1_bytes($passBytes)
+            array<int> $s2 = __joss_sha1_bytes($s1)
             array<int> $saltS2 = __joss_mysql_append_bytes($salt, $s2)
-            array<int> $s3 = __joss_mysql_sha1_bytes_arr($saltS2)
+            array<int> $s3 = __joss_sha1_bytes($saltS2)
             int $ti = 0
             while ($ti < 20) {
                 $authResp [] = __joss_bit_xor($s1 [$ti], $s3 [$ti])

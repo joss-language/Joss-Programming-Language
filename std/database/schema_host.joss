@@ -156,6 +156,10 @@ public func __joss_mysql_add_schema_foreign_keys(string $table, array $keys) : b
     return true
 }
 
+public func __joss_schema_valid_prefix(string $prefix) : bool {
+    return $prefix == "" || (!str_contains($prefix, ".") && __joss_schema_valid_identifier($prefix))
+}
+
 private func __joss_schema_valid_identifier(string $value) : bool {
     (strlen($value) == 0) ? {
         return false

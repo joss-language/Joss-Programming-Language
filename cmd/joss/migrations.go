@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -20,6 +21,10 @@ func runMigrations() {
 }
 
 func performMigrations(rt *core.Runtime) error {
+	return performProjectMigrations(rt, false)
+}
+
+func performProjectMigrations(rt *core.Runtime, nativeLedger bool) error {
 	// 2. Find migration files
 	files, err := filepath.Glob("app/database/migrations/*.joss")
 	if err != nil {
@@ -32,11 +37,28 @@ func performMigrations(rt *core.Runtime) error {
 	}
 
 	// 3. Get executed migrations
-	executed := rt.GetExecutedMigrations()
+	var executed map[string]bool
 	batch := 0
 	count := 0
 	env := maps.Clone(rt.Env)
 	env["JOSS_VERIFY_MIGRATION_SCHEMA"] = "1"
+	if nativeLedger {
+		const ledger = `print(JSON::stringify(FrameworkSchema::migrationLedger()))`
+		stdout, stderr, exit, err := executeInlineSourceNativeWithEnv("migration_ledger.joss", ledger, true, env)
+		if err != nil || exit != 0 {
+			return fmt.Errorf("no se pudo leer el registro nativo de migraciones (exit=%d): %v%s", exit, err, stderr)
+		}
+		var state struct {
+			Applied   map[string]bool `json:"applied"`
+			NextBatch int             `json:"next_batch"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &state); err != nil {
+			return fmt.Errorf("respuesta inválida del registro nativo de migraciones: %w", err)
+		}
+		executed, batch = state.Applied, state.NextBatch
+	} else {
+		executed = rt.GetExecutedMigrations()
+	}
 
 	// 4. Execute pending migrations
 	for _, file := range files {
@@ -44,7 +66,7 @@ func performMigrations(rt *core.Runtime) error {
 		if executed[filename] {
 			continue
 		}
-		if count == 0 {
+		if count == 0 && !nativeLedger {
 			batch = rt.GetNextBatch()
 		}
 
@@ -87,6 +109,9 @@ func performMigrations(rt *core.Runtime) error {
 			if upMethod != nil {
 				fmt.Println(i18n.Tr("migrateRunningUp", i18n.M{"class": migrationClass.Name.Value}))
 				wrapped := string(data) + fmt.Sprintf("\nvar $__joss_mig = new %s();\n$__joss_mig->up();\n", migrationClass.Name.Value)
+				if nativeLedger {
+					wrapped += fmt.Sprintf("\nFrameworkSchema::recordMigration(%q, %d);\n", filename, batch)
+				}
 				_, nativeStderr, exitCode, execErr := executeInlineSourceNativeWithEnv(file, wrapped, true, env)
 				if execErr != nil {
 					return fmt.Errorf("ejecutando migracion nativa %s (exit=%d): %w\n%s", filename, exitCode, execErr, nativeStderr)
@@ -102,8 +127,10 @@ func performMigrations(rt *core.Runtime) error {
 			return fmt.Errorf("la migracion %s no define una clase", filename)
 		}
 
-		if err := rt.LogMigration(filename, batch); err != nil {
-			return fmt.Errorf("registrando migracion %s: %w", filename, err)
+		if !nativeLedger {
+			if err := rt.LogMigration(filename, batch); err != nil {
+				return fmt.Errorf("registrando migracion %s: %w", filename, err)
+			}
 		}
 		count++
 	}

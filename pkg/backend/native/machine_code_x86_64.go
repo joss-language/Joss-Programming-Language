@@ -5709,7 +5709,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	b.emitNativeFileStreams()
 	b.emitNativeProcess()
 	b.emitHTTPContextClear()
-	b.emitSQLiteProgressCallback()
+	b.emitTaskCancelCallback()
 	if b.programUsesAny("joss_raw_map", "joss_raw_unmap", "joss_raw_zero", "joss_raw_copy") {
 		b.emitRawMemoryPrimitives()
 	}

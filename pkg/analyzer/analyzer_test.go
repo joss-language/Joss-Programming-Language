@@ -399,8 +399,8 @@ func TestAnalyzerRejectsRawOSMemoryInUserCode(t *testing.T) {
     mixed $signal = joss_channel_event_signal
     __joss_sched_queue_push($p, $p, $p)
     mixed $pop = __joss_sched_queue_pop
-    joss_sqlite_cancel_context()
-    mixed $progress = joss_sqlite_progress_callback
+    joss_task_cancel_address()
+    mixed $progress = joss_atomic_i32_load_callback
     __joss_gc_pace_native(0, 0, 0, 4096, $p)
     mixed $threshold = __joss_gc_pace_native
     return $p

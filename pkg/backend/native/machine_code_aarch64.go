@@ -4098,7 +4098,7 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.emitNativeFileStreams()
 	b.emitNativeProcess()
 	b.emitHTTPContextClear()
-	b.emitSQLiteProgressCallback()
+	b.emitTaskCancelCallback()
 	if programUsesAny(b.prog, "joss_raw_map", "joss_raw_unmap", "joss_raw_zero", "joss_raw_copy") {
 		b.emitRawMemoryPrimitives()
 	}

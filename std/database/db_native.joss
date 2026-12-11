@@ -25,8 +25,8 @@ private func sqlite3_progress_handler(int $db, int $instructions, int $callback,
 }
 
 extern "C" library "" {
-private func joss_sqlite_cancel_context(): int
-private func joss_sqlite_progress_callback(): int
+private func joss_task_cancel_address(): int
+private func joss_atomic_i32_load_callback(): int
 }
 
 private func __joss_sqlite_open(string $path): int {
@@ -162,7 +162,7 @@ private func __joss_sqlite_step(int $db, int $stmt, bool $interruptible = true) 
     int $context = 0
     $interruptible ? {
         unsafe {
-            $context = joss_sqlite_cancel_context()
+            $context = joss_task_cancel_address()
         }
     }
     int $status = 1
@@ -178,7 +178,7 @@ private func __joss_sqlite_step(int $db, int $stmt, bool $interruptible = true) 
         ($mutex != 0) ? {
             sqlite3_mutex_enter($mutex)
             // Sample every 1000 VM instructions to keep callback overhead low.
-            sqlite3_progress_handler($db, 1000, joss_sqlite_progress_callback(), $context)
+            sqlite3_progress_handler($db, 1000, joss_atomic_i32_load_callback(), $context)
         }
         $status = sqlite3_step($stmt)
         ($mutex != 0) ? {
