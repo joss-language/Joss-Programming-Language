@@ -39,6 +39,19 @@ public func writeMultipageFixture(): void {
     guard (count($decoded) == 300 && intval($decoded [0] ["rowid"]) == - 40 && intval($decoded [299] ["rowid"]) == 259) : {
         throw "The SQLite reader did not preserve table rowids across levels"
     }
+    string $persist = env("JOSS_SQLITE_SAVE_PATH", "")
+    ($persist != "") ? {
+        JossSQLiteImageWriter::saveNew($persist, $image)
+        bool $existingRejected = false
+        try {
+            JossSQLiteImageWriter::saveNew($persist . ".existing", $image)
+        }  catch ($error) {
+            $existingRejected = strval($error) === "Could not publish the file without replacing an existing destination"
+        }
+        guard ($existingRejected) : {
+            throw "SQLite image writer did not reject an existing file"
+        }
+    }
     string $alphabet = "0123456789abcdef"
     string $hex = ""
     foreach ($image->data as $byte) {

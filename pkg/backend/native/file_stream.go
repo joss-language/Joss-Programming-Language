@@ -19,17 +19,18 @@ func usesFileCursorPermits(target Target, prog *ir.Program) bool {
 }
 
 type streamOpenMode struct {
-	linux, darwin              uint32
+	linux, darwin, permissions uint32
 	windowsAccess, disposition uint32
 }
 
 // Mode indices match std/sys/os.joss. Append uses O_APPEND or FILE_APPEND_DATA
 // so concurrent writers append at the current end of the file.
 var streamOpenModes = [...]streamOpenMode{
-	{0, 0, 0x80000000, 3},         // read, OPEN_EXISTING
-	{0x241, 0x601, 0x40000000, 2}, // write, CREATE_ALWAYS
-	{0x441, 0x209, 4, 4},          // append, OPEN_ALWAYS
-	{2, 2, 0xC0000000, 3},         // read/write, OPEN_EXISTING
+	{0, 0, 0, 0x80000000, 3},            // read, OPEN_EXISTING
+	{0x241, 0x601, 0666, 0x40000000, 2}, // write, CREATE_ALWAYS
+	{0x441, 0x209, 0666, 4, 4},          // append, OPEN_ALWAYS
+	{2, 2, 0, 0xC0000000, 3},            // read/write, OPEN_EXISTING
+	{0xC1, 0xA01, 0600, 0x40000000, 1},  // exclusive write, CREATE_NEW
 }
 
 var streamOperations = [...]struct {
@@ -42,6 +43,7 @@ var streamOperations = [...]struct {
 	{"joss_stream_write", "WriteFile", 1, 64, 4},
 	{"joss_stream_seek", "SetFilePointerEx", 8, 62, 199},
 	{"joss_stream_close", "CloseHandle", 3, 57, 6},
+	{"joss_stream_sync", "FlushFileBuffers", 74, 82, 95},
 }
 
 func (b *MachineCodeBuilder) emitKernel32Call(symbol string) {
@@ -66,6 +68,9 @@ func (b *MachineCodeBuilder) emitNativeFileStreams() {
 	}
 	if b.programUsesAny("joss_stream_open") {
 		b.emitStreamOpen()
+	}
+	if b.programUsesAny("joss_file_install_new") {
+		b.emitFileInstallNew()
 	}
 	for _, op := range streamOperations {
 		if !b.programUsesAny(op.name) {
@@ -123,6 +128,9 @@ func (b *ARM64Builder) emitNativeFileStreams() {
 	}
 	if programUsesAny(b.prog, "joss_stream_open") {
 		b.emitStreamOpen()
+	}
+	if programUsesAny(b.prog, "joss_file_install_new") {
+		b.emitFileInstallNew()
 	}
 	for _, op := range streamOperations {
 		if !programUsesAny(b.prog, op.name) {
@@ -197,6 +205,7 @@ func (b *ARM64Builder) emitStreamOpen() {
 				flags = mode.darwin | 0x1000000
 			}
 			b.emitLoadImm64(regX2, uint64(flags))
+			b.emitLoadImm64(regX3, uint64(mode.permissions))
 		}
 		b.emitBranch(".stream_open_call")
 		b.defineLabel(miss)
@@ -240,7 +249,6 @@ func (b *ARM64Builder) emitStreamOpen() {
 			directory = ^uint64(1) // -2 on Darwin
 		}
 		b.emitLoadImm64(regX0, directory)
-		b.emitLoadImm64(regX3, 0666)
 		b.emitStreamSyscall(56, 463) // SYS_openat
 		b.emitStreamErrorBranch(name + "_fail")
 		b.emitAddImm(regX0, regX0, 1) // reserve zero for failure
@@ -346,6 +354,8 @@ func (b *MachineCodeBuilder) emitStreamOpen() {
 			}
 			b.emitBytes(0xBE) // mov esi, flags
 			b.emitU32(flags)
+			b.emitBytes(0xBA) // mov edx, mode
+			b.emitU32(mode.permissions)
 		}
 		b.emitJmpLabel(".stream_open_call")
 		b.defineLabel(miss)
@@ -383,7 +393,6 @@ func (b *MachineCodeBuilder) emitStreamOpen() {
 		}
 		b.emitJmpLabel(name + "_done")
 	} else {
-		b.emitBytes(0xBA, 0xB6, 0x01, 0, 0) // mov edx, 0666
 		b.emitStreamSyscall(2, 5)
 		b.emitStreamErrorBranch(name + "_fail")
 		b.emitBytes(0x48, 0xFF, 0xC0) // inc rax; reserve zero for failure

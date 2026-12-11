@@ -5,6 +5,16 @@ public record JossSQLiteImageRow(int $rowid, array $values)
 public record JossSQLiteImageChild(int $page, int $largestRowid)
 
 public class JossSQLiteImageWriter {
+    public static func saveNew(string $path, JossBytes $image): void {
+        map $header = JossSQLiteFormat::parseHeader($image)
+        int $pageSize = intval($header ["pageSize"])
+        int $pageCount = $image->readU32BE(28)
+        guard ($pageCount >= 2 && $image->len() == $pageCount * $pageSize && intval($header ["writeVersion"]) == 1) : {
+            throw "SQLite image is incomplete or requires a write-ahead log"
+        }
+        JossOS::installFileNew($path, $image)
+    }
+
     public static func buildTable(string $name, array<string> $columns, array<string> $types, array<JossSQLiteImageRow> $rows, int $pageSize = 4096): JossBytes {
         guard ($pageSize >= 512 && $pageSize <= 65536 && __joss_bit_and($pageSize, $pageSize - 1) == 0) : {
             throw "SQLite image writer received an invalid page size"

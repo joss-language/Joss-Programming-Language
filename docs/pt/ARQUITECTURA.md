@@ -57,6 +57,8 @@ O leitor de imagens SQLite em Joss valida o cabeçalho, percorre a árvore B de 
 
 O escritor de imagens SQLite gera em Joss um banco novo com uma tabela com `INTEGER PRIMARY KEY` e valores escalares. Ele distribui as linhas entre folhas, adiciona níveis internos conforme a tabela cresce e encadeia páginas de transbordamento para registros grandes. O teste de interoperabilidade compara os bytes produzidos em JIT e AOT e abre a imagem no SQLite para executar `PRAGMA integrity_check`. O paginador de escrita, o journal e a integração com o fluxo SQL do GranDB continuam pendentes.
 
+`JossSQLiteImageWriter::saveNew` salva uma nova imagem em um arquivo temporário exclusivo no mesmo diretório, sincroniza os bytes e publica o arquivo completo sem substituir um destino existente. Use um diretório controlado pela aplicação. Se a sincronização do diretório falhar após a publicação, a função informa o erro e o arquivo já pode estar visível.
+
 O caminho nativo centraliza lowering e verificação em `ir.LowerAndVerify`.
 `joss run`, `joss build` e `joss emit-ir` usam a mesma entrada
 e preservam a etapa do erro de lowering ou verificação. JIT e AOT compartilham

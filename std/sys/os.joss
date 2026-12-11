@@ -13,6 +13,8 @@ private func joss_stream_read(int $stream, int $buffer, int $bytes): int
 private func joss_stream_write(int $stream, int $buffer, int $bytes): int
 private func joss_stream_seek(int $stream, int $offset, int $whence): int
 private func joss_stream_close(int $stream): int
+private func joss_stream_sync(int $stream): int
+private func joss_file_install_new(string $source, string $destination): int
 private func joss_file_ring_slot(): int
 private func joss_file_ring_page_bytes(): int
 private func joss_file_ring_setup(int $params): int
@@ -162,6 +164,126 @@ public class JossOS {
             $res = joss_stream_close($stream)
         }
         return $res
+    }
+
+    // The caller must supply a destination in an application-owned directory.
+    // A completed image becomes visible in one step and an existing file wins.
+    public static func installFileNew(string $path, JossBytes $bytes): void {
+        guard ($path != "" && __joss_binary_length($path) < 0) : {
+            throw "File publication requires a nonempty text path"
+        }
+        string $stage = $path . ".joss-" . __joss_csprng_hex()
+        int $stream = 0
+        unsafe {
+            $stream = joss_stream_open($stage, 4)
+        }
+        guard ($stream != 0) : {
+            throw "Could not create an exclusive staging file"
+        }
+        try {
+            self::writeStagedBytes($stream, $bytes)
+        }  catch ($error) {
+            self::fcloseRaw($stream)
+            self::removeRaw($stage)
+            throw $error
+        }
+        int $syncResult = self::syncFile($stream)
+        guard ($syncResult == 0) : {
+            self::fcloseRaw($stream)
+            self::removeRaw($stage)
+            throw "Could not synchronize the staging file"
+        }
+        guard (self::fcloseRaw($stream) == 0) : {
+            self::removeRaw($stage)
+            throw "Could not close the staging file"
+        }
+        int $result = - 1
+        unsafe {
+            $result = joss_file_install_new($stage, $path)
+        }
+        guard ($result >= 0) : {
+            self::removeRaw($stage)
+            throw "Could not publish the file without replacing an existing destination"
+        }
+        ($result == 0) ? {
+            // POSIX publication uses a second link to the same inode.
+            int $removed = self::removeRaw($stage)
+            self::syncParentDirectory($path)
+            guard ($removed == 0) : {
+                throw "The file was published but its staging name could not be removed"
+            }
+        }
+    }
+
+    private static func syncParentDirectory(string $path): void {
+        array<string> $parts = explode("/", $path)
+        string $parent = ""
+        int $index = 0
+        while ($index + 1 < count($parts)) {
+            $parent = $parent . $parts [$index] . "/"
+            $index++
+        }
+        int $dir = self::fopenRaw(($parent == "") ? "." : $parent, "rb")
+        guard ($dir != 0) : {
+            throw "The file was published but its directory could not be opened for synchronization"
+        }
+        int $synced = self::syncFile($dir)
+        int $closed = self::fcloseRaw($dir)
+        guard ($synced == 0 && $closed == 0) : {
+            throw "The file was published but directory synchronization failed"
+        }
+    }
+
+    private static func syncFile(int $stream): int {
+        int $result = - 1
+        unsafe {
+            $result = joss_stream_sync($stream)
+        }
+        return $result
+    }
+
+    private static func writeStagedBytes(int $stream, JossBytes $bytes): void {
+        int $capacity = self::fileStreamReadCapacity()
+        int $buffer = self::allocRaw($capacity + 7)
+        guard ($buffer != 0) : {
+            throw "Could not allocate a file write buffer"
+        }
+        try {
+            self::writeAllStaged($stream, $bytes, $buffer, $capacity)
+        }  catch ($error) {
+            self::freeRaw($buffer)
+            throw $error
+        }
+        self::freeRaw($buffer)
+    }
+
+    private static func writeAllStaged(int $stream, JossBytes $bytes, int $buffer, int $capacity): void {
+        int $length = $bytes->len()
+        int $offset = 0
+        while ($offset < $length) {
+            int $remaining = $length - $offset
+            int $count = ($remaining < $capacity) ? $remaining : $capacity
+            self::packFileChunk($bytes, $buffer, $offset, $count)
+            guard (self::fwriteRaw($buffer, 1, $count, $stream) == $count) : {
+                throw "Could not write all staged file bytes"
+            }
+            $offset = $offset + $count
+        }
+    }
+
+    private static func packFileChunk(JossBytes $bytes, int $buffer, int $offset, int $count): void {
+        int $cursor = 0
+        while ($cursor < $count) {
+            int $word = 0
+            int $byte = 0
+            while ($byte < 8 && $cursor + $byte < $count) {
+                int $value = $bytes->readU8($offset + $cursor + $byte)
+                $word = __joss_bit_or($word, $value << ($byte * 8))
+                $byte++
+            }
+            __joss_mem_write_word($buffer + $cursor, $word)
+            $cursor = $cursor + 8
+        }
     }
 
     public static func systemRaw(string $cmd): int {

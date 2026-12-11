@@ -57,6 +57,8 @@ The SQLite image reader in Joss validates the header, traverses `rowid` table B-
 
 The SQLite image writer generates a new database in Joss with an `INTEGER PRIMARY KEY` table and scalar values. It distributes rows across leaves, adds interior levels as the table grows, and chains overflow pages for large records. The interoperability test compares the bytes produced by JIT and AOT and opens the image in SQLite to run `PRAGMA integrity_check`. The write pager, journal, and integration with the GranDB SQL path remain pending.
 
+`JossSQLiteImageWriter::saveNew` saves a new image by writing to an exclusive temporary file in the same directory, synchronizing its bytes, and publishing the complete file without replacing an existing destination. Use an application-owned directory. If directory synchronization fails after publication, it reports an error and the file can already be visible.
+
 The native path centralizes lowering and verification in `ir.LowerAndVerify`.
 `joss run`, `joss build`, and `joss emit-ir` use that same
 input and preserve whether an error occurred during lowering or verification.

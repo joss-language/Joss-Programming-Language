@@ -933,8 +933,33 @@ func verifySQLiteImageWriter(t *testing.T, writer, verifier, writerMarker, refer
 		}
 	}
 
-	jit := decode("JIT", run(nil, joss, "run", source))
-	aot := decode("AOT", run(nil, artifact))
+	runWriter := func(label, program string, args ...string) []byte {
+		t.Helper()
+		if writer == "sqlite-writer" {
+			return decode(label, run(nil, program, args...))
+		}
+		path := filepath.Join(dir, label+".sqlite")
+		sentinel := []byte("existing file must be preserved")
+		if err := os.WriteFile(path+".existing", sentinel, 0600); err != nil {
+			t.Fatal(err)
+		}
+		expected := decode(label, run([]string{"JOSS_SQLITE_SAVE_PATH=" + path}, program, args...))
+		image, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(image, expected) {
+			t.Fatalf("%s: saved image length %d, want %d, error %v", label, len(image), len(expected), err)
+		}
+		got, err := os.ReadFile(path + ".existing")
+		if err != nil || !bytes.Equal(got, sentinel) {
+			t.Fatalf("%s: publication modified an existing file, error %v", label, err)
+		}
+		leftovers, err := filepath.Glob(path + "*.joss-*")
+		if err != nil || len(leftovers) != 0 {
+			t.Fatalf("%s: staging files left after publication: %v (error %v)", label, leftovers, err)
+		}
+		return image
+	}
+	jit := runWriter("JIT", joss, "run", source)
+	aot := runWriter("AOT", artifact)
 	if !bytes.Equal(jit, aot) {
 		t.Fatal("JIT and AOT wrote different SQLite bytes")
 	}
