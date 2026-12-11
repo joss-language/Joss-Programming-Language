@@ -25,7 +25,15 @@ public class JossSQLiteSnapshot {
         $this->image = $image
     }
 
+    public func findRowid(string $name, int $rowid): map|null {
+        return JossSQLiteBTree::findRowid($this->image, $this->rootPage($name), $rowid)
+    }
+
     public func scanTable(string $name): array<mixed> {
+        return JossSQLiteBTree::scan($this->image, $this->rootPage($name))
+    }
+
+    private func rootPage(string $name): int {
         string $key = strtolower($name)
         array<mixed> $schema = JossSQLiteBTree::scan($this->image, 1)
         foreach ($schema as $entry) {
@@ -38,7 +46,7 @@ public class JossSQLiteSnapshot {
                 guard ($root > 1) : {
                     throw "SQLite snapshot requires a stored rowid table"
                 }
-                return JossSQLiteBTree::scan($this->image, $root)
+                return $root
             }
         }
         throw "SQLite snapshot table not found: " . $name

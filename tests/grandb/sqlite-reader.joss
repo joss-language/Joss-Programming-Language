@@ -6,6 +6,18 @@ public func checkSQLiteTree(): void {
     guard (count($data) == 73 && intval($data [0] ["rowid"]) == - 4 && intval($data [1] ["rowid"]) == 5 && intval($data [72] ["rowid"]) == 80) : {
         throw "The SQLite reader did not preserve table rowids and ordering"
     }
+    string $table = env("JOSS_SQLITE_IMAGE_TABLE", "values_fixture")
+    mixed $start = $snapshot->findRowid($table, - 4)
+    mixed $overflowRow = $snapshot->findRowid($table, 5)
+    mixed $end = $snapshot->findRowid($table, 80)
+    guard ($start != null && $overflowRow != null && $end != null && $snapshot->findRowid($table, - 5) === null && $snapshot->findRowid($table, 4) === null && $snapshot->findRowid($table, 81) === null) : {
+        throw "SQLite point lookup did not preserve rowid ordering"
+    }
+    array<JossSQLiteField> $overflowFields = $overflowRow ["fields"]
+    JossBytes $selected = $overflowFields [4]->value
+    guard (intval($start ["rowid"]) == - 4 && intval($end ["rowid"]) == 80 && $selected->len() == 1800 && $selected->readU8(1799) == 0) : {
+        throw "SQLite point lookup changed a record or its overflow payload"
+    }
     array<JossSQLiteField> $first = $data [0] ["fields"]
     array<JossSQLiteField> $second = $data [1] ["fields"]
     JossBytes $blob = $first [4]->value
