@@ -1,0 +1,53 @@
+name: joss-grandb-test
+
+services:
+  mysql:
+    image: mysql:8@sha256:32e5836cf9530d670b55a27114f647c7d6bca27efacb87b47f83b41e7362c378
+    environment:
+      MYSQL_ROOT_PASSWORD: ${GRANDB_TEST_PASSWORD:?Set a disposable laboratory password}
+      MYSQL_DATABASE: joss_grandb_test
+      MYSQL_USER: joss_test
+      MYSQL_PASSWORD: ${GRANDB_TEST_PASSWORD:?Set a disposable laboratory password}
+    ports:
+      - "127.0.0.1::3306"
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysql -h 127.0.0.1 -u root -D joss_grandb_test -Nse 'SELECT 1'"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+
+  postgres:
+    image: postgres:17-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+    environment:
+      POSTGRES_USER: joss_test
+      POSTGRES_PASSWORD: ${GRANDB_TEST_PASSWORD:?Set a disposable laboratory password}
+      POSTGRES_DB: joss_grandb_test
+    ports:
+      - "127.0.0.1::5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=\"$$POSTGRES_PASSWORD\" psql -h 127.0.0.1 -U joss_test -d joss_grandb_test -Atc 'SELECT 1'"]
+      interval: 3s
+      timeout: 4s
+      retries: 40
+
+  sqlserver:
+    profiles: [sqlserver]
+    image: mcr.microsoft.com/mssql/server:2022-latest@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff
+    platform: linux/amd64
+    environment:
+      ACCEPT_EULA: ${GRANDB_ACCEPT_MSSQL_EULA:-N}
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${GRANDB_TEST_PASSWORD:?Set a disposable laboratory password}
+    ports:
+      - "127.0.0.1::1433"
+    tmpfs:
+      - /var/opt/mssql:uid=10001,gid=0,mode=0770
+    healthcheck:
+      test: ["CMD-SHELL", "SQLCMDPASSWORD=\"$$MSSQL_SA_PASSWORD\" /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -C -b -Q 'SELECT 1'"]
+      interval: 5s
+      timeout: 6s
+      retries: 36

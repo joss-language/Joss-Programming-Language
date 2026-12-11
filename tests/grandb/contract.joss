@@ -1,0 +1,40 @@
+// Run against a disposable database. Fail if GranDB would fall back to memory.
+guard (__joss_db_is_connected()) : {
+    throw "GranDB contract requires an active database connection"
+}
+
+string $table = "contract_" . str_replace("-", "", UUID::v4())
+guard (Schema::create($table, func(Blueprint $columns): void {
+    $columns->id()
+    $columns->string("name", 80)
+    $columns->boolean("active")
+})) : {
+    throw "GranDB contract could not create its test table"
+}
+
+guard (GranDB::table($table)->insert( {"id": 1, "name": "Ana", "active": true
+}) == 1) : {
+    throw "GranDB insert did not affect one row"
+}
+guard (GranDB::table($table)->insert( {"id": 2, "name": "Luis", "active": false
+}) == 1) : {
+    throw "GranDB second insert did not affect one row"
+}
+guard (GranDB::table($table)->where("active", true)->count() == 1) : {
+    throw "GranDB boolean filter did not match exactly one row"
+}
+guard (GranDB::table($table)->where("id", 2)->update( {"name": "Luisa"
+}) == 1) : {
+    throw "GranDB update did not affect one row"
+}
+mixed $row = GranDB::table($table)->where("id", 2)->first()
+guard (is_map($row) && $row ["name"] == "Luisa") : {
+    throw "GranDB did not return the updated row"
+}
+guard (GranDB::table($table)->where("id", 1)->delete() == 1 && GranDB::table($table)->count() == 1) : {
+    throw "GranDB delete or final count has the wrong result"
+}
+guard (Schema::drop($table)) : {
+    throw "GranDB contract could not remove its test table"
+}
+print("GRANDB_NATIVE_OK")

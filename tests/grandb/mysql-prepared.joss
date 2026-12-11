@@ -1,0 +1,68 @@
+// Execute a parameterized write on the disposable MySQL Compose service.
+public func writeMysqlPacket(mixed $socket, JossBytes $payload): void {
+    int $size = $payload->len()
+    array<int> $packet = [__joss_bit_and($size, 255), __joss_bit_and($size >> 8, 255), __joss_bit_and($size >> 16, 255), 0]
+    foreach ($payload->data as $byte) {
+        $packet [] = $byte
+    }
+    guard (__joss_tcp_write_byte_array($socket, $packet) == count($packet)) : {
+        throw "Could not write the full MySQL packet"
+    }
+}
+
+public func readMysqlPacket(mixed $socket): JossBytes {
+    array<int> $header = __joss_tcp_read_byte_array($socket, 4)
+    guard (count($header) == 4) : {
+        throw "Incomplete MySQL packet header"
+    }
+    int $length = $header [0] + ($header [1] << 8) + ($header [2] << 16)
+    array<int> $bytes = __joss_tcp_read_byte_array($socket, $length)
+    guard (count($bytes) == $length && $length > 0) : {
+        throw "Incomplete MySQL packet payload"
+    }
+    var $payload = new JossBytes()
+    foreach ($bytes as $byte) {
+        $payload->writeU8($byte)
+    }
+    return $payload
+}
+
+guard (env("DB", "") == "mysql" && env("DB_NAME", "") == "joss_grandb_test" && str_starts_with(env("DB_HOST", ""), "127.0.0.1:")) : {
+    throw "Use the disposable MySQL service from tests/grandb/compose.yaml"
+}
+guard (__joss_db_is_connected()) : {
+    throw "Could not connect to the MySQL laboratory"
+}
+string $table = "prepared_" . str_replace("-", "", UUID::v4())
+__joss_db_execute("CREATE TABLE " . $table . " (id BIGINT PRIMARY KEY, active BOOLEAN NOT NULL, name VARBINARY(255) NOT NULL, balance DECIMAL(32,2) NOT NULL, note VARCHAR(60) NULL)")
+mixed $socket = JossMySQLState::$fd
+writeMysqlPacket($socket, JossMySQLPreparedWire::prepare("INSERT INTO " . $table . " (id, active, name, balance, note) VALUES (?, ?, ?, ?, ?)"))
+JossBytes $prepared = readMysqlPacket($socket)
+guard ($prepared->len() >= 12 && $prepared->readU8(0) == 0 && $prepared->readU16LE(5) == 0 && $prepared->readU16LE(7) == 5) : {
+    throw "MySQL did not prepare five parameters for the write"
+}
+int $i = 0
+while ($i < 5) {
+    readMysqlPacket($socket)
+    $i++
+}
+guard (readMysqlPacket($socket)->readU8(0) == 254) : {
+    throw "MySQL parameter descriptions did not end with EOF"
+}
+int $statement = $prepared->readU32LE(1)
+writeMysqlPacket($socket, JossMySQLPreparedWire::execute($statement, [- 4294967297, true, "O'Neil? otoño", 9223372036854775808.01m, null]))
+JossBytes $result = readMysqlPacket($socket)
+guard ($result->readU8(0) == 0 && $result->readU8(1) == 1) : {
+    throw "MySQL prepared write did not affect one row"
+}
+writeMysqlPacket($socket, JossMySQLPreparedWire::close($statement))
+array $rows = __joss_db_query("SELECT id, active, HEX(name) AS name_hex, balance, note FROM " . $table)
+guard (count($rows) == 1) : {
+    throw "MySQL prepared write stored the wrong number of rows"
+}
+map $row = $rows [0]
+guard (strval($row ["id"]) == "-4294967297" && strval($row ["active"]) == "1" && strval($row ["name_hex"]) == "4F274E65696C3F206F746FC3B16F" && strval($row ["balance"]) == "9223372036854775808.01" && $row ["note"] === null) : {
+    throw "MySQL prepared write changed a parameter value"
+}
+__joss_db_execute("DROP TABLE " . $table)
+print("MYSQL_PREPARED_WIRE_OK")

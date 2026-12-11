@@ -1,0 +1,139 @@
+// COM_STMT_* codecs for the protocol without CLIENT_QUERY_ATTRIBUTES.
+public class JossMySQLPreparedWire {
+    public static func prepare(string $sql): JossBytes {
+        var $packet = new JossBytes()
+        $packet->writeU8(22)
+        int $offset = 0
+        int $byte = __joss_string_byte_at($sql, $offset)
+        while ($byte != 0) {
+            $packet->writeU8($byte)
+            $offset++
+            $byte = __joss_string_byte_at($sql, $offset)
+        }
+        return $packet
+    }
+
+    public static func execute(int $statement, array $bindings): JossBytes {
+        guard ($statement >= 0 && $statement <= 4294967295) : {
+            throw "MySQL statement ID is out of range"
+        }
+        int $total = count($bindings)
+        guard ($total <= 65535) : {
+            throw "MySQL prepared statement has too many parameters"
+        }
+        var $packet = new JossBytes()
+        $packet->writeU8(23)
+        $packet->writeU32LE($statement)
+        $packet->writeU8(0)
+        $packet->writeU32LE(1)
+        ($total == 0) ? {
+            return $packet
+        }
+
+        int $bitmapBytes = ($total + 7) >> 3
+        int $index = 0
+        while ($index < $bitmapBytes) {
+            $packet->writeU8(0)
+            $index++
+        }
+        $packet->writeU8(1)
+        var $values = new JossBytes()
+        $index = 0
+        while ($index < $total) {
+            mixed $value = $bindings [$index]
+            int $kind = __joss_value_kind($value)
+            int $type = self::parameterType($value, $kind)
+            $packet->writeU8($type)
+            $packet->writeU8(0)
+            ($kind == 0) ? {
+                int $bitmapIndex = 10 + ($index >> 3)
+                int $bit = 1 << ($index % 8)
+                $packet->writeAt($bitmapIndex, __joss_bit_or($packet->readU8($bitmapIndex), $bit))
+            } : {
+                self::writeParameter($values, $value, $kind)
+            }
+            $index++
+        }
+        foreach ($values->data as $byte) {
+            $packet->writeU8($byte)
+        }
+        return $packet
+    }
+
+    public static func close(int $statement) : JossBytes {
+        guard ($statement >= 0 && $statement <= 4294967295) : {
+            throw "MySQL statement ID is out of range"
+        }
+        var $packet = new JossBytes()
+        $packet->writeU8(25)
+        $packet->writeU32LE($statement)
+        return $packet
+    }
+
+    private static func parameterType(mixed $value, int $kind): int {
+        // MYSQL_TYPE_NULL, LONGLONG, TINY, BLOB, VAR_STRING and NEWDECIMAL.
+        int $type = match ($kind) {
+            0 => 6,
+            1 => 8,
+            3 => 1,
+            4 => __joss_binary_length($value) >= 0 ? 252 : 253,
+            10 => 246,
+            default => - 1
+        }
+        guard ($type >= 0) : {
+            throw "Unsupported MySQL prepared parameter type"
+        }
+        return $type
+    }
+
+    private static func writeParameter(JossBytes $buffer, mixed $value, int $kind): void {
+        ($kind == 1) ? {
+            self::writeU64($buffer, intval($value))
+            return
+        }
+        ($kind == 3) ? {
+            $buffer->writeU8(boolval($value) ? 1 : 0)
+            return
+        }
+        mixed $text = ($kind == 4) ? $value : strval($value)
+        int $size = __joss_binary_length($value)
+        ($size < 0) ? {
+            $size = 0
+            while (__joss_string_byte_at($text, $size) != 0) {
+                $size++
+            }
+        }
+        self::writeLength($buffer, $size)
+        int $index = 0
+        while ($index < $size) {
+            $buffer->writeU8(__joss_string_byte_at($text, $index))
+            $index++
+        }
+    }
+
+    private static func writeLength(JossBytes $buffer, int $size) : void {
+        ($size < 251) ? {
+            $buffer->writeU8($size)
+        }
+        : ($size <= 65535) ? {
+            $buffer->writeU8(252)
+            $buffer->writeU16LE($size)
+        }
+        : ($size <= 16777215) ? {
+            $buffer->writeU8(253)
+            $buffer->writeU16LE($size)
+            $buffer->writeU8($size >> 16)
+        } : {
+            $buffer->writeU8(254)
+            self::writeU64($buffer, $size)
+        }
+    }
+
+    private static func writeU64(JossBytes $buffer, int $value) : void {
+        int $shift = 0
+        while ($shift < 64) {
+            $buffer->writeU8($value >> $shift)
+            $shift = $shift + 8
+        }
+    }
+}
