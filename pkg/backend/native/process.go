@@ -25,14 +25,14 @@ func usesLinkedProcessCancellation(target Target, prog *ir.Program) bool {
 }
 
 func callNativeEntry(entry uintptr, inheritProcessEnv bool) (uintptr, error) {
-	if !inheritProcessEnv {
-		return jit.CallFunc0(entry)
-	}
 	originalMask, restoreMask, err := maskJITChildSignal()
 	if err != nil {
 		return 0, err
 	}
 	defer restoreMask()
+	if !inheritProcessEnv {
+		return jit.CallFunc0(entry)
+	}
 	entries := os.Environ()
 	storage := make([][]byte, len(entries))
 	envp := make([]uintptr, len(entries)+2)
