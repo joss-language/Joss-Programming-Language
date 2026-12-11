@@ -828,6 +828,53 @@ print(intval($length ["value"]))
 	}
 }
 
+func TestDifferential_LargeArrayIndexRemainsAnInteger(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "large_array_index.joss")
+	const source = `
+public func verifyIndices(): void {
+    array<int> $values = [11]
+    int $pageBoundary = 65536
+    int $addressBoundary = 4194320
+    $values[$pageBoundary - 1] = 22
+    $values[$pageBoundary] = 33
+    $values[$addressBoundary] = 44
+    guard ($values[0] == 11 && $values[$pageBoundary - 1] == 22 && $values[$pageBoundary] == 33 && $values[$addressBoundary] == 44) : {
+        throw "Array indexing changed across a native address boundary"
+    }
+    print(count($values))
+}
+verifyIndices()
+`
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	artifact, output, err := wbBuildWithCLI(t, dir, file, "large-array-index", "native")
+	if err != nil {
+		t.Fatalf("build large array: %v\n%s", err, output)
+	}
+	for _, mode := range []struct {
+		name    string
+		program string
+		args    []string
+	}{
+		{"JIT", joss, []string{"run", file}},
+		{"AOT", artifact, nil},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, mode.program, mode.args...)
+			cmd.Dir = dir
+			out, err := cmd.CombinedOutput()
+			if got := wbNormalizeOutput(string(out)); err != nil || got != "4194321" {
+				t.Fatalf("array length: got %q (%v), want %q", got, err, "4194321")
+			}
+		})
+	}
+}
+
 func TestDifferential_SQLiteImageWriter(t *testing.T) {
 	t.Run("single_leaf", func(t *testing.T) {
 		verifySQLiteImageWriter(t, "sqlite-writer", "sqlite-writer-verify", "SQLITE_WRITER_OK", "SQLITE_REFERENCE_INTEGRITY_OK", 2)

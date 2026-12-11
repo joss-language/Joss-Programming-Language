@@ -2679,8 +2679,6 @@ func (b *MachineCodeBuilder) emitArrayRuntimeHelpers() {
 
 	// joss_arr_get_i64 (rcx = arrPtr, rdx = idx) -> rax = val64
 	b.defineLabel("joss_arr_get_i64")
-	b.emitBytes(0x48, 0x81, 0xFA, 0x00, 0x00, 0x40, 0x00) // cmp rdx, 0x400000 (string pointer key on mixed map?)
-	b.emitJgeLabel("joss_map_get_i64")
 	b.emitBytes(0x31, 0xC0)       // xor eax, eax
 	b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
 	b.emitJeLabel(".arr_get_done")
@@ -2714,8 +2712,6 @@ func (b *MachineCodeBuilder) emitArrayRuntimeHelpers() {
 	// joss_arr_set_i64 / joss_arr_set_str (rcx = arrPtr, rdx = idx, r8 = val64)
 	b.defineLabel("joss_arr_set_i64")
 	b.defineLabel("joss_arr_set_str")
-	b.emitBytes(0x48, 0x81, 0xFA, 0x00, 0x00, 0x40, 0x00) // cmp rdx, 0x400000 (string pointer key on mixed map?)
-	b.emitJgeLabel("joss_map_set_i64")
 	b.emitBytes(0x48, 0x85, 0xC9) // test rcx, rcx
 	b.emitJeLabel(".arr_set_leaf_ret")
 	b.emitBytes(0x48, 0x81, 0xF9, 0x00, 0x00, 0x40, 0x00) // cmp rcx, 0x400000
