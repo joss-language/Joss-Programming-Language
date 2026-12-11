@@ -124,6 +124,9 @@ public func __joss_schema_foreign_definition(map $key) : string {
         $definition = "CONSTRAINT " . $quoted . " " . $definition
     }
     string $action = strtoupper(trim(strval($key ["on_delete"])))
+    ($dialect == "sqlsrv" && $action == "RESTRICT") ? {
+        $action = "NO ACTION"
+    }
     (strlen($action) > 0) ? {
         guard ($action == "CASCADE" || $action == "RESTRICT" || $action == "SET NULL" || $action == "SET DEFAULT" || $action == "NO ACTION") : {
             return ""
@@ -204,6 +207,10 @@ public func __joss_host_Schema_dropIfExists(string $table) : bool {
     (!__joss_schema_valid_identifier($tbl)) ? {
         return false
     }
+    (__joss_schema_dialect() == "sqlsrv") ? {
+        string $sql = __joss_sqlserver_drop_if_exists_sql($tbl)
+        return strlen($sql) > 0 && __joss_db_execute($sql, []) >= 0
+    }
     return __joss_db_execute("DROP TABLE IF EXISTS " . $tbl, []) >= 0
 }
 
@@ -216,6 +223,10 @@ public func __joss_host_Schema_rename(string $from, string $to) : bool {
     (!__joss_schema_valid_identifier($f) ||!__joss_schema_valid_identifier($t)) ? {
         return false
     }
+    (__joss_schema_dialect() == "sqlsrv") ? {
+        string $sql = __joss_sqlserver_rename_sql($f, $t)
+        return strlen($sql) > 0 && __joss_db_execute($sql, []) >= 0
+    }
     return __joss_db_execute("ALTER TABLE " . $f . " RENAME TO " . $t, []) >= 0
 }
 
@@ -225,6 +236,10 @@ public func __joss_host_Schema_hasTable(string $table) : bool {
     }
     string $tbl = __joss_schema_prefixed_table($table)
     string $d = __joss_schema_dialect()
+    ($d == "sqlsrv") ? {
+        array $rows = __joss_db_query(__joss_sqlserver_has_table_sql(), [$tbl])
+        return count($rows) > 0
+    }
     string $sql = "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name=?"
     ($d == "sqlite") ? {
         $sql = "SELECT name FROM sqlite_master WHERE type='table' AND name=?"
@@ -246,6 +261,9 @@ public func __joss_host_Schema_hasColumn(string $table, string $column) : bool {
         return false
     }
     string $d = __joss_schema_dialect()
+    ($d == "sqlsrv") ? {
+        return count(__joss_db_query(__joss_sqlserver_has_column_sql(), [$tbl, $column])) > 0
+    }
     ($d == "sqlite") ? {
         array $rows = __joss_db_query("PRAGMA table_info(" . $tbl . ")", [])
         int $n = count($rows)
@@ -293,7 +311,7 @@ public func __joss_host_Schema_hasForeign(string $table, string $constraintName)
         $sql = "SELECT constraint_name FROM information_schema.table_constraints WHERE table_schema = current_schema() AND table_name = ? AND constraint_name = ? AND constraint_type = 'FOREIGN KEY'"
     } : {
         ($d == "sqlsrv") ? {
-            $sql = "SELECT fk.name FROM sys.foreign_keys fk JOIN sys.tables t ON t.object_id = fk.parent_object_id WHERE t.name = ? AND fk.name = ?"
+            $sql = __joss_sqlserver_has_foreign_sql()
         }
     }
     array $rows = __joss_db_query($sql, [$tbl, $constraintName])

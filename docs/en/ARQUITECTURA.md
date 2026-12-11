@@ -51,7 +51,7 @@ Schema initialization and migration bookkeeping for SQLite, MySQL, and PostgreSQ
 
 The GranDB MySQL driver sends parameterized queries with `COM_STMT_PREPARE`, `COM_STMT_EXECUTE`, and `COM_STMT_CLOSE`. Joss encodes the values and decodes binary results. The driver reserves the connection throughout the exchange. SQL errors report the server code and SQLSTATE when available. An interrupted exchange closes the connection to avoid reusing an out-of-sync protocol or replaying a write. Queries without parameters continue to use `COM_QUERY`.
 
-For SQL Server, GranDB uses TDS 7.4 over the Joss socket. Parameterized queries use the `sp_executesql` RPC and serialize values separately. This path accepts laboratory connections to `127.0.0.1` with `DB_ENCRYPT=disable`. TLS negotiation, server schema bootstrap, and full SQL type parity are pending.
+For SQL Server, GranDB uses TDS 7.4 over the Joss socket. Parameterized queries use the `sp_executesql` RPC and serialize values separately. This path accepts laboratory connections to `127.0.0.1` with `DB_ENCRYPT=disable`. TLS negotiation, server schema bootstrap, and full SQL type parity are pending. `Schema` and `Blueprint` build SQL Server table creation, alteration, deletion, foreign keys, renaming, and catalog queries in Joss.
 
 The SQLite image reader in Joss validates the header, traverses `rowid` table B-trees, and decodes records including overflow pages. It reads an immutable image with UTF-8 text. GranDB's general SQLite path still uses `sqlite3` for SQL, transactions, and writes.
 

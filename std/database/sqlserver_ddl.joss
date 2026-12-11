@@ -1,0 +1,109 @@
+// SQL Server DDL helpers kept in the pure-Joss driver boundary.
+// The generic schema builder must not emit MySQL/SQLite syntax for TDS.
+public func __joss_sqlserver_quote_identifier(string $name): string {
+    guard ($name != "" && __joss_schema_valid_prefix($name)) : {
+        return ""
+    }
+    return "[" . $name . "]"
+}
+
+public func __joss_sqlserver_column_definition(map $column): string {
+    string $name = __joss_sqlserver_quote_identifier(strval($column ["name"]))
+    string $type = strtoupper(strval($column ["type"]))
+    guard (strlen($name) > 0 && strlen($type) > 0) : {
+        return ""
+    }
+    // SQL Server equivalents for portable blueprint types.
+    ($type == "INTEGER PRIMARY KEY AUTOINCREMENT") ? {
+        $type = "INT IDENTITY(1,1) PRIMARY KEY"
+    }
+    : ($type == "INTEGER PRIMARY KEY") ? {
+        $type = "INT PRIMARY KEY"
+    }
+    : ($type == "BOOLEAN") ? {
+        $type = "BIT"
+    }
+    : ($type == "TEXT") ? {
+        $type = "NVARCHAR(MAX)"
+    }
+    : ($type == "DOUBLE PRECISION") ? {
+        $type = "FLOAT(53)"
+    }
+    : ($type == "TIMESTAMP") ? {
+        $type = "DATETIME2"
+    }
+    : ($type == "DATETIME") ? {
+        $type = "DATETIME2"
+    } : {
+    }
+    (str_starts_with($type, "VARCHAR(")) ? {
+        $type = "N" . $type
+    }
+    string $definition = $name . " " . $type
+    bool $isPk = isset($column ["pk"]) && $column ["pk"] === true
+    (!$isPk && isset($column ["nullable"]) && $column ["nullable"] === true) ? {
+    }
+    : (!$isPk) ? {
+        $definition = $definition . " NOT NULL"
+    } : {
+    }
+    (isset($column ["unique"]) && $column ["unique"] === true) ? {
+        $definition = $definition . " UNIQUE"
+    }
+    (isset($column ["has_default"]) && $column ["has_default"] === true) ? {
+        $definition = $definition . " DEFAULT " . strval($column ["default_val"])
+    }
+    return $definition
+}
+
+public func __joss_sqlserver_create_table_sql(string $table, array $columns, array $keys = []) : string {
+    string $quoted = __joss_sqlserver_quote_identifier($table)
+    guard (strlen($quoted) > 0 && count($columns) > 0) : {
+        return ""
+    }
+    array<string> $definitions = []
+    foreach ($columns as $column) {
+        string $definition = __joss_sqlserver_column_definition($column)
+        guard (strlen($definition) > 0) : {
+            return ""
+        }
+        $definitions [] = $definition
+    }
+    foreach ($keys as $key) {
+        string $definition = __joss_schema_foreign_definition($key)
+        guard (strlen($definition) > 0) : {
+            return ""
+        }
+        $definitions [] = $definition
+    }
+    return "IF OBJECT_ID(N'" . str_replace("'", "''", $table) . "', N'U') IS NULL CREATE TABLE " . $quoted . " (" . implode(", ", $definitions) . ")"
+}
+
+public func __joss_sqlserver_drop_if_exists_sql(string $table): string {
+    string $quoted = __joss_sqlserver_quote_identifier($table)
+    guard (strlen($quoted) > 0) : {
+        return ""
+    }
+    return "IF OBJECT_ID(N'" . str_replace("'", "''", $table) . "', N'U') IS NOT NULL DROP TABLE " . $quoted
+}
+
+public func __joss_sqlserver_rename_sql(string $from, string $to): string {
+    string $old = __joss_sqlserver_quote_identifier($from)
+    string $next = __joss_sqlserver_quote_identifier($to)
+    guard (strlen($old) > 0 && strlen($next) > 0) : {
+        return ""
+    }
+    return "EXEC sp_rename N'" . str_replace("'", "''", $from) . "', N'" . str_replace("'", "''", $to) . "', N'OBJECT'"
+}
+
+public func __joss_sqlserver_has_table_sql(): string {
+    return "SELECT TABLE_NAME AS table_name FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = SCHEMA_NAME() AND TABLE_NAME = ?"
+}
+
+public func __joss_sqlserver_has_column_sql(): string {
+    return "SELECT COLUMN_NAME AS column_name FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = SCHEMA_NAME() AND TABLE_NAME = ? AND COLUMN_NAME = ?"
+}
+
+public func __joss_sqlserver_has_foreign_sql(): string {
+    return "SELECT fk.name AS constraint_name FROM sys.foreign_keys fk JOIN sys.tables t ON t.object_id = fk.parent_object_id WHERE t.schema_id = SCHEMA_ID() AND t.name = ? AND fk.name = ?"
+}

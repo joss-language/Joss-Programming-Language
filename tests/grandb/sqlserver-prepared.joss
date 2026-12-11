@@ -48,4 +48,40 @@ guard (GranDB::table($table)->where("id", - 4294967297)->delete() == 1) : {
     throw "SQL Server prepared delete did not affect one row"
 }
 __joss_db_execute("DROP TABLE " . $table)
+string $parent = "tds_parent_" . str_replace("-", "", UUID::v4())
+string $child = "tds_child_" . str_replace("-", "", UUID::v4())
+string $renamed = $child . "_moved"
+string $constraint = "fk_" . $child
+guard (Schema::create($parent, func(Blueprint $columns): void {
+    $columns->id()
+    $columns->string("title", 80)
+})) : {
+    throw "SQL Server could not create a table through Blueprint"
+}
+guard (Schema::create($child, func(Blueprint $columns): void {
+    $columns->id()
+    $columns->integer("parent_id")
+    $columns->boolean("enabled")
+})) : {
+    throw "SQL Server could not create the child table"
+}
+guard (Schema::table($child, func(Blueprint $columns): void {
+    $columns->decimal("amount", 18, 2)->nullable()
+    $columns->foreign("parent_id", $constraint)->references("id")->on($parent)->onDelete("RESTRICT")
+})) : {
+    throw "SQL Server could not alter the child table"
+}
+guard (Schema::hasTable($child) && Schema::hasColumn($child, "amount") && Schema::hasForeign($child, $constraint)) : {
+    throw "SQL Server schema introspection did not find the added column and constraint"
+}
+guard (GranDB::table($parent)->insert( {"title": "日本語"
+}) == 1 && GranDB::table($parent)->where("title", "日本語")->count() == 1) : {
+    throw "SQL Server Blueprint string did not preserve Unicode text"
+}
+guard (Schema::rename($child, $renamed) &&!Schema::hasTable($child) && Schema::hasForeign($renamed, $constraint)) : {
+    throw "SQL Server could not rename the child table"
+}
+guard (Schema::dropIfExists($renamed) && Schema::dropIfExists($parent) &&!Schema::hasTable($renamed) &&!Schema::hasTable($parent)) : {
+    throw "SQL Server could not drop the schema contract tables"
+}
 print("SQLSERVER_GRANDB_OK")
