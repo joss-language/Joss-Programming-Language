@@ -1,5 +1,7 @@
 // Binary-safe pure-Joss MySQL / MariaDB wire-protocol client (`std/database/mysql_native.joss`).
 // 100% pure Joss over __joss_tcp_* (ws2_32.dll) — zero ASM, zero C11, zero Rust.
+public record JossMySQLPreparedResponse(array $rows, int $affected, string $error)
+
 public class JossMySQLState {
     public static mixed $fd = null
     public static bool $connected = false
@@ -12,14 +14,7 @@ public class JossMySQLState {
     public static JossNativeChannel ? $wirePermit = null
 }
 
-private func __joss_mysql_rol32(int $v, int $n) : int {
-    int $x = __joss_bit_and($v, 4294967295)
-    int $left = __joss_bit_and($x * (1 << $n), 4294967295)
-    int $right = $x >> (32 - $n)
-    return __joss_bit_or($left, $right)
-}
-
-private func __joss_mysql_str_to_bytes(string $s): array<int> {
+private func __joss_mysql_str_to_bytes(string $s) : array<int> {
     array<int> $out = []
     int $n = strlen($s)
     int $i = 0
@@ -73,17 +68,21 @@ private func __joss_mysql_read_pkt(mixed $fd): array<int> {
     ($plen <= 0) ? {
         return []
     }
-    return __joss_tcp_read_byte_array($fd, $plen)
+    array<int> $payload = __joss_tcp_read_byte_array($fd, $plen)
+    return(count($payload) == $plen) ? $payload : []
 }
 
-private func __joss_mysql_write_pkt(mixed $fd, int $seq, array<int> $payload) : void {
+private func __joss_mysql_write_pkt(mixed $fd, int $seq, array<int> $payload) : bool {
     int $n = count($payload)
+    guard ($n < 16777215) : {
+        return false
+    }
     array<int> $pkt = [__joss_bit_and($n, 255), __joss_bit_and($n >> 8, 255), __joss_bit_and($n >> 16, 255), __joss_bit_and($seq, 255)]
     $pkt = __joss_mysql_append_bytes($pkt, $payload)
-    __joss_tcp_write_byte_array($fd, $pkt)
+    return __joss_tcp_write_byte_array($fd, $pkt) == count($pkt)
 }
 
-private func __joss_mysql_read_lenenc_b(array<int> $pkt, int $pos) : map {
+private func __joss_mysql_read_lenenc_b(array<int> $pkt, int $pos): map {
     int $n = count($pkt)
     ($pos >= $n) ? {
         return {"val" : 0, "next": $pos
@@ -238,43 +237,163 @@ public func __joss_mysql_connect(string $hostPort, string $user, string $pass, s
     return false
 }
 
-private func __joss_mysql_escape_str(string $s) : string {
-    string $out = str_replace("\\", "\\\\", $s)
-    $out = str_replace("'", "\\'", $out)
-    $out = str_replace("\n", "\\n", $out)
-    $out = str_replace("\r", "\\r", $out)
-    return "'" . $out . "'"
+private func __joss_mysql_read_prepared_packet(mixed $fd) : JossBytes {
+    array<int> $payload = __joss_mysql_read_pkt($fd)
+    guard (count($payload) > 0) : {
+        throw "MySQL prepared statement response was incomplete"
+    }
+    var $packet = new JossBytes()
+    $packet->data = $payload
+    $packet->len = count($payload)
+    return $packet
 }
 
-private func __joss_mysql_interpolate(string $sql, array $bindings) : string {
-    int $bCount = count($bindings)
-    ($bCount == 0) ? {
-        return $sql
+private func __joss_mysql_send_prepared_packet(mixed $fd, JossBytes $payload) : void {
+    guard (__joss_mysql_write_pkt($fd, 0, $payload->data)) : {
+        throw "MySQL prepared statement packet could not be sent"
     }
-    string $out = ""
-    int $n = strlen($sql)
+}
+
+private func __joss_mysql_prepared_error(JossBytes $packet) : string {
+    guard ($packet->len() >= 3) : {
+        throw "MySQL error packet was incomplete"
+    }
+    string $error = "MySQL error " . strval($packet->readU16LE(1))
+    ($packet->len() >= 9 && $packet->readU8(3) == 35) ? {
+        $error = $error . " (" . __joss_mysql_bytes_slice_str($packet->data, 4, 5) . ")"
+    }
+    return $error
+}
+
+private func __joss_mysql_prepared_count(JossBytes $packet, int $offset) : int {
+    guard ($offset < $packet->len()) : {
+        throw "MySQL response length was missing"
+    }
+    int $prefix = $packet->readU8($offset)
+    ($prefix < 251) ? {
+        return $prefix
+    }
+    int $width = match ($prefix) {
+        252 => 2,
+        253 => 3,
+        254 => 8,
+        default => 0
+    }
+    guard ($width > 0 && $width < $packet->len() - $offset) : {
+        throw "MySQL response length was invalid"
+    }
+    guard ($width != 8 || $packet->readU8($offset + 8) < 128) : {
+        throw "MySQL response length exceeded the integer range"
+    }
+    int $size = 0
+    while ($width > 0) {
+        $size = ($size << 8) + $packet->readU8($offset + $width)
+        $width--
+    }
+    return $size
+}
+
+private func __joss_mysql_prepared_eof(JossBytes $packet): bool {
+    return $packet->len() == 5 && $packet->readU8(0) == 254
+}
+
+private func __joss_mysql_skip_prepared_metadata(mixed $fd, int $count): void {
+    ($count == 0) ? {
+        return
+    }
     int $i = 0
-    int $bi = 0
-    while ($i < $n) {
-        int $ch = __joss_string_byte_at($sql, $i)
-        ($ch == 63 && $bi < $bCount) ? {
-            var $v = $bindings [$bi]
-            $bi = $bi + 1
-            ($v === null) ? {
-                $out = $out . "NULL"
-            } : {
-                (is_int($v) || $v === true || $v === false) ? {
-                    $out = $out . strval(intval($v))
-                } : {
-                    $out = $out . __joss_mysql_escape_str(strval($v))
-                }
-            }
-        } : {
-            $out = $out . chr($ch)
+    while ($i < $count) {
+        JossBytes $packet = __joss_mysql_read_prepared_packet($fd)
+        guard ($packet->readU8(0) != 255 &&!__joss_mysql_prepared_eof($packet)) : {
+            throw "MySQL prepared statement metadata ended early"
         }
-        $i = $i + 1
+        $i++
     }
-    return $out
+    guard (__joss_mysql_prepared_eof(__joss_mysql_read_prepared_packet($fd))) : {
+        throw "MySQL prepared statement metadata terminator was invalid"
+    }
+}
+
+private func __joss_mysql_prepared_response(mixed $fd, JossBytes $first): JossMySQLPreparedResponse {
+    int $kind = $first->readU8(0)
+    ($kind == 0) ? {
+        return new JossMySQLPreparedResponse([], __joss_mysql_prepared_count($first, 1), "")
+    }
+    ($kind == 255) ? {
+        return new JossMySQLPreparedResponse([], 0, __joss_mysql_prepared_error($first))
+    }
+    int $count = __joss_mysql_prepared_count($first, 0)
+    guard ($count > 0 && $count <= 65535) : {
+        throw "MySQL prepared response has an invalid column count"
+    }
+    array $columns = []
+    int $i = 0
+    while ($i < $count) {
+        $columns [] = JossMySQLPreparedResults::decodeColumn(__joss_mysql_read_prepared_packet($fd))
+        $i++
+    }
+    guard (__joss_mysql_prepared_eof(__joss_mysql_read_prepared_packet($fd))) : {
+        throw "MySQL prepared result metadata terminator was invalid"
+    }
+    array $rows = []
+    JossBytes $row = __joss_mysql_read_prepared_packet($fd)
+    while (!__joss_mysql_prepared_eof($row)) {
+        ($row->readU8(0) == 255) ? {
+            return new JossMySQLPreparedResponse([], 0, __joss_mysql_prepared_error($row))
+        }
+        $rows [] = JossMySQLPreparedResults::decodeRow($row, $columns)
+        $row = __joss_mysql_read_prepared_packet($fd)
+    }
+    guard (__joss_bit_and($row->readU16LE(3), 8) == 0) : {
+        throw "Multiple MySQL prepared result sets are unsupported"
+    }
+    return new JossMySQLPreparedResponse($rows, 0, "")
+}
+
+private func __joss_mysql_prepared_exchange(mixed $fd, string $sql, JossBytes $execute, int $parameters): JossMySQLPreparedResponse {
+    __joss_mysql_send_prepared_packet($fd, JossMySQLPreparedWire::prepare($sql))
+    JossBytes $first = __joss_mysql_read_prepared_packet($fd)
+    ($first->readU8(0) == 255) ? {
+        return new JossMySQLPreparedResponse([], 0, __joss_mysql_prepared_error($first))
+    }
+    JossMySQLPreparedStatement $statement = JossMySQLPreparedWire::decodePrepareOk($first)
+    __joss_mysql_skip_prepared_metadata($fd, $statement->parameters)
+    __joss_mysql_skip_prepared_metadata($fd, $statement->columns)
+    JossBytes $close = JossMySQLPreparedWire::close($statement->id)
+    ($statement->parameters != $parameters) ? {
+        __joss_mysql_send_prepared_packet($fd, $close)
+        string $message = "MySQL prepared statement expects " . strval($statement->parameters) . " parameters, got " . strval($parameters)
+        return new JossMySQLPreparedResponse([], 0, $message)
+    }
+    int $i = 0
+    while ($i < 4) {
+        $execute->writeAt($i + 1, $close->readU8($i + 1))
+        $i++
+    }
+    __joss_mysql_send_prepared_packet($fd, $execute)
+    JossMySQLPreparedResponse $result = __joss_mysql_prepared_response($fd, __joss_mysql_read_prepared_packet($fd))
+    __joss_mysql_send_prepared_packet($fd, $close)
+    return $result
+}
+
+private func __joss_mysql_prepared(string $sql, array $bindings) : JossMySQLPreparedResponse {
+    // Encode before touching the socket so a local parameter error preserves the connection.
+    JossBytes $execute = JossMySQLPreparedWire::execute(0, $bindings)
+    mixed $fd = JossMySQLState::$fd
+    JossMySQLPreparedResponse $result = new JossMySQLPreparedResponse([], 0, "")
+    try {
+        $result = __joss_mysql_prepared_exchange($fd, $sql, $execute, count($bindings))
+    }  catch ($failure) {
+        // The protocol position is unknown after an interrupted exchange. Never replay a write.
+        JossMySQLState::$fd = null
+        JossMySQLState::$connected = false
+        __joss_tcp_close($fd)
+        throw $failure
+    }
+    (strlen($result->error) > 0) ? {
+        throw $result->error
+    }
+    return $result
 }
 
 public func __joss_mysql_query(string $sql, array $bindings) : array {
@@ -298,11 +417,13 @@ public func __joss_mysql_query(string $sql, array $bindings) : array {
 private func __joss_mysql_query_exchange(string $sql, array $bindings) : array {
     array $rows = []
     guard (JossMySQLState::$connected && JossMySQLState::$fd != null) : {
-        return $rows
+        throw "MySQL connection is no longer usable"
     }
-    string $fullSql = __joss_mysql_interpolate($sql, $bindings)
+    (count($bindings) > 0) ? {
+        return __joss_mysql_prepared($sql, $bindings)->rows
+    }
     array<int> $cmd = [3]
-    $cmd = __joss_mysql_append_str($cmd, $fullSql)
+    $cmd = __joss_mysql_append_str($cmd, $sql)
     __joss_mysql_write_pkt(JossMySQLState::$fd, 0, $cmd)
     array<int> $first = __joss_mysql_read_pkt(JossMySQLState::$fd)
     (count($first) == 0) ? {
@@ -378,11 +499,13 @@ public func __joss_mysql_execute(string $sql, array $bindings) : int {
 
 private func __joss_mysql_execute_exchange(string $sql, array $bindings) : int {
     guard (JossMySQLState::$connected && JossMySQLState::$fd != null) : {
-        return 0
+        throw "MySQL connection is no longer usable"
     }
-    string $fullSql = __joss_mysql_interpolate($sql, $bindings)
+    (count($bindings) > 0) ? {
+        return __joss_mysql_prepared($sql, $bindings)->affected
+    }
     array<int> $cmd = [3]
-    $cmd = __joss_mysql_append_str($cmd, $fullSql)
+    $cmd = __joss_mysql_append_str($cmd, $sql)
     __joss_mysql_write_pkt(JossMySQLState::$fd, 0, $cmd)
     array<int> $resp = __joss_mysql_read_pkt(JossMySQLState::$fd)
     (count($resp) > 0 && $resp [0] == 0) ? {

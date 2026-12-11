@@ -8,20 +8,38 @@ guard (Schema::create($table, func(Blueprint $columns): void {
     $columns->id()
     $columns->string("name", 80)
     $columns->boolean("active")
+    (env("DB", "") == "sqlite") ? {
+        $columns->text("balance")
+    } : {
+        $columns->decimal("balance", 32, 2)
+    }
+    $columns->text("note")->nullable()
 })) : {
     throw "GranDB contract could not create its test table"
 }
 
-guard (GranDB::table($table)->insert( {"id": 1, "name": "Ana", "active": true
+guard (GranDB::table($table)->insert( {"id": 1, "name": "Ana", "active": true, "balance": decimal("9223372036854775808.01"), "note": null
 }) == 1) : {
     throw "GranDB insert did not affect one row"
 }
-guard (GranDB::table($table)->insert( {"id": 2, "name": "Luis", "active": false
+guard (GranDB::table($table)->insert( {"id": 2, "name": "Luis", "active": false, "balance": decimal("12.34"), "note": "segunda"
 }) == 1) : {
     throw "GranDB second insert did not affect one row"
 }
 guard (GranDB::table($table)->where("active", true)->count() == 1) : {
     throw "GranDB boolean filter did not match exactly one row"
+}
+mixed $exact = GranDB::table($table)->where("name", "Ana")->first()
+guard (is_map($exact) && strval($exact ["balance"]) == "9223372036854775808.01" && $exact ["note"] === null) : {
+    throw "GranDB did not preserve the exact decimal or SQL NULL"
+}
+guard (GranDB::table($table)->where("id", 1)->update( {"name": "Ana UTF-8 — otoño", "note": "O'Neil / 日本語"
+}) == 1) : {
+    throw "GranDB UTF-8 update did not affect one row"
+}
+mixed $utf8 = GranDB::table($table)->where("id", 1)->first()
+guard (is_map($utf8) && $utf8 ["name"] == "Ana UTF-8 — otoño" && $utf8 ["note"] == "O'Neil / 日本語") : {
+    throw "GranDB did not preserve UTF-8 or apostrophes through bindings"
 }
 guard (GranDB::table($table)->where("id", 2)->update( {"name": "Luisa"
 }) == 1) : {

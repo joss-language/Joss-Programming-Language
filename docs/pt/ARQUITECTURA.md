@@ -49,7 +49,7 @@ O runtime completo vive em **Joss puro (`std/*.joss`)** apoiado em vínculos `ex
 
 A inicialização do esquema e o registro de migrações de SQLite e MySQL em `joss server start` são executados em Joss. O CLI localiza, analisa e compila os arquivos de migração. O MySQL usa um protocolo de rede implementado em Joss. O SQLite ainda delega o armazenamento a `sqlite3` e registra o cancelamento por uma primitiva do escalonador. O codec PostgreSQL gera quadros de inicialização e consulta e valida quadros `DataRow`, distinguindo `null` de um campo vazio e preservando os dados binários. Os transportes completos para PostgreSQL e SQL Server continuam pendentes.
 
-O codec interno do MySQL codifica `COM_STMT_PREPARE`, `COM_STMT_EXECUTE` e `COM_STMT_CLOSE` em Joss. O laboratório do GranDB verifica a troca com o MySQL para inteiros, booleanos, texto, decimais exatos e `null`. A seleção de instruções preparadas e a leitura de resultados binários ainda estão pendentes no fluxo normal do driver.
+O driver MySQL do GranDB envia consultas parametrizadas com `COM_STMT_PREPARE`, `COM_STMT_EXECUTE` e `COM_STMT_CLOSE`. Joss codifica os valores e decodifica os resultados binários. A conexão fica reservada durante toda a troca. Erros SQL informam o código do servidor e o SQLSTATE quando disponível. Uma troca interrompida fecha a conexão para evitar reutilizar um protocolo fora de sincronia ou repetir uma escrita. Consultas sem parâmetros continuam usando `COM_QUERY`.
 
 O caminho nativo centraliza lowering e verificação em `ir.LowerAndVerify`.
 `joss run`, `joss build` e `joss emit-ir` usam a mesma entrada

@@ -81,10 +81,11 @@ public class JossMySQLPreparedWire {
     }
 
     private static func parameterType(mixed $value, int $kind): int {
-        // MYSQL_TYPE_NULL, LONGLONG, TINY, BLOB, VAR_STRING and NEWDECIMAL.
+        // MYSQL_TYPE_NULL, LONGLONG, DOUBLE, TINY, BLOB, VAR_STRING and NEWDECIMAL.
         int $type = match ($kind) {
             0 => 6,
             1 => 8,
+            2 => 5,
             3 => 1,
             4 => __joss_binary_length($value) >= 0 ? 252 : 253,
             10 => 246,
@@ -99,6 +100,12 @@ public class JossMySQLPreparedWire {
     private static func writeParameter(JossBytes $buffer, mixed $value, int $kind): void {
         ($kind == 1) ? {
             self::writeU64($buffer, intval($value))
+            return
+        }
+        ($kind == 2) ? {
+            decimal $number = decimal(floatval($value))
+            JossDecimalParts $exact = __joss_decimal_parse(strval($number))
+            self::writeU64($buffer, __joss_decimal_to_float_bits($exact))
             return
         }
         ($kind == 3) ? {

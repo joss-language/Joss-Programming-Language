@@ -1,0 +1,331 @@
+// Pure-Joss decoder for MySQL binary-protocol prepared-statement results.
+//
+// The first byte of a binary row is 0x00.  Its null bitmap starts after that
+// byte and uses the protocol's two-bit offset (bit i+2).  Values are returned
+// in the same text-oriented shape as the normal GranDB path, except binary strings and
+// BIT values, which remain JossBytes so embedded NUL bytes cannot be lost.
+public record JossMySQLColumn(string $name, int $type, int $flags, int $charset, int $decimals, int $length)
+
+public class JossMySQLPreparedResults {
+    public static func decodeColumn(JossBytes $packet): JossMySQLColumn {
+        int $offset = 0
+        map $catalog = self::readLengthBytes($packet, $offset)
+        $offset = $catalog ["next"]
+        map $schema = self::readLengthBytes($packet, $offset)
+        $offset = $schema ["next"]
+        map $table = self::readLengthBytes($packet, $offset)
+        $offset = $table ["next"]
+        map $orgTable = self::readLengthBytes($packet, $offset)
+        $offset = $orgTable ["next"]
+        map $name = self::readLengthBytes($packet, $offset)
+        $offset = $name ["next"]
+        map $orgName = self::readLengthBytes($packet, $offset)
+        $offset = $orgName ["next"]
+        guard ($offset + 13 <= $packet->len()) : {
+            throw "Invalid MySQL column definition: truncated fixed fields"
+        }
+        int $fixedLength = $packet->readU8($offset)
+        guard ($fixedLength >= 12 && $offset + 1 + $fixedLength <= $packet->len()) : {
+            throw "Invalid MySQL column definition: invalid fixed-field length"
+        }
+        $offset = $offset + 1
+        int $charset = $packet->readU16LE($offset)
+        int $length = $packet->readU32LE($offset + 2)
+        int $type = $packet->readU8($offset + 6)
+        int $flags = $packet->readU16LE($offset + 7)
+        int $decimals = $packet->readU8($offset + 9)
+        return new JossMySQLColumn(self::bytesToString($name ["value"]), $type, $flags, $charset, $decimals, $length)
+    }
+
+    public static func decodeRow(JossBytes $packet, array $columns): map {
+        int $count = count($columns)
+        guard ($count > 0 && $packet->len() >= 1 && $packet->readU8(0) == 0) : {
+            throw "Invalid MySQL binary result row header"
+        }
+        int $bitmapBytes = ($count + 9) >> 3
+        guard (1 + $bitmapBytes <= $packet->len()) : {
+            throw "Invalid MySQL binary result row: truncated null bitmap"
+        }
+        map<string, mixed> $result = {
+    }
+    int $offset = 1 + $bitmapBytes
+    int $index = 0
+    while ($index < $count) {
+        JossMySQLColumn $column = $columns [$index]
+        string $name = $column->name
+        int $bitmapIndex = ($index + 2) >> 3
+        int $bitmapBit = 1 << (($index + 2) % 8)
+        bool $isNull = __joss_bit_and($packet->readU8(1 + $bitmapIndex), $bitmapBit) != 0
+        ($isNull) ? {
+            $result [$name] = null
+        } : {
+            map $decoded = self::readValue($packet, $offset, $column)
+            $offset = $decoded ["next"]
+            $result [$name] = $decoded ["value"]
+        }
+        $index++
+    }
+    guard ($offset == $packet->len()) : {
+        throw "Invalid MySQL binary result row: packet length does not match column values"
+    }
+    return $result
+}
+
+// Exposed for the packet reader: MySQL length-encoded integers are used
+// by both column metadata and binary values.
+public static func decodeLength(JossBytes $packet, int $offset): map {
+    return self::readLength($packet, $offset)
+}
+
+private static func readLength(JossBytes $packet, int $offset): map {
+    guard ($offset >= 0 && $offset < $packet->len()) : {
+        throw "Invalid MySQL length-encoded integer: truncated prefix"
+    }
+    int $first = $packet->readU8($offset)
+    ($first == 251) ? {
+        return {"value" : 0, "next": $offset + 1, "isNull": true
+    }
+}
+($first < 251) ? {
+    return {"value" : $first, "next": $offset + 1, "isNull": false
+}
+}
+($first == 252) ? {
+    guard ($offset + 3 <= $packet->len()) : {
+        throw "Invalid MySQL length-encoded integer: truncated 16-bit value"
+    }
+    return {"value": $packet->readU16LE($offset + 1), "next": $offset + 3, "isNull": false
+}
+}
+($first == 253) ? {
+    guard ($offset + 4 <= $packet->len()) : {
+        throw "Invalid MySQL length-encoded integer: truncated 24-bit value"
+    }
+    int $value = $packet->readU16LE($offset + 1) + ($packet->readU8($offset + 3) * 65536)
+    return {"value": $value, "next": $offset + 4, "isNull": false
+}
+}
+guard ($first == 254) : {
+    throw "Invalid MySQL length-encoded integer: reserved prefix"
+}
+guard ($offset + 9 <= $packet->len()) : {
+    throw "MySQL length-encoded values above 24 bits are not supported by this decoder"
+}
+int $low = $packet->readU32LE($offset + 1)
+int $high = $packet->readU32LE($offset + 5)
+guard ($high == 0 && $low >= 0) : {
+    throw "MySQL length-encoded value exceeds the Joss packet limit"
+}
+return {"value": $low, "next": $offset + 9, "isNull": false
+}
+}
+
+private static func readLengthBytes(JossBytes $packet, int $offset): map {
+    map $length = self::readLength($packet, $offset)
+    guard (!$length ["isNull"]) : {
+        return {"value": new JossBytes(), "next": $length ["next"]
+    }
+}
+int $size = $length ["value"]
+int $start = $length ["next"]
+guard ($start + $size <= $packet->len()) : {
+    throw "Invalid MySQL length-encoded value: truncated payload"
+}
+return {"value": $packet->slice($start, $size), "next": $start + $size
+}
+}
+
+private static func readValue(JossBytes $packet, int $offset, JossMySQLColumn $column): map {
+    int $type = $column->type
+    ($type == 1) ? {
+        return self::readInteger($packet, $offset, 1, $column->flags)
+    }
+    ($type == 2) ? {
+        return self::readInteger($packet, $offset, 2, $column->flags)
+    }
+    ($type == 3 || $type == 9) ? {
+        return self::readInteger($packet, $offset, 4, $column->flags)
+    }
+    ($type == 8) ? {
+        return self::readInteger($packet, $offset, 8, $column->flags)
+    }
+    ($type == 4) ? {
+        return self::readFloat32($packet, $offset)
+    }
+    ($type == 5) ? {
+        return self::readFloat64($packet, $offset)
+    }
+    ($type == 7 || $type == 10 || $type == 11 || $type == 12) ? {
+        return self::readTemporal($packet, $offset, $type)
+    }
+    ($type == 16) ? {
+        return self::readLengthBytes($packet, $offset)
+    }
+    ($type == 0 || $type == 15 || $type == 245 || $type == 246 || $type == 247 || $type == 248 || ($type >= 249 && $type <= 254)) ? {
+        map $text = self::readLengthBytes($packet, $offset)
+        ($column->charset == 63 && ($type == 15 || ($type >= 249 && $type <= 254))) ? {
+            return $text
+        }
+        return {"value" : self::bytesToString($text ["value"]), "next" : $text ["next"]
+    }
+}
+throw "Unsupported MySQL binary result type: " . strval($type)
+}
+
+private static func readInteger(JossBytes $packet, int $offset, int $width, int $flags) : map {
+    bool $unsigned = __joss_bit_and($flags, 32) != 0
+    guard ($offset + $width <= $packet->len()) : {
+        throw "Invalid MySQL binary integer: truncated value"
+    }
+    int $value = 0
+    ($width == 1) ? {
+        $value = $packet->readU8($offset)
+        (!$unsigned && $value >= 128) ? {
+            $value = $value - 256
+        }
+    }
+    : ($width == 2) ? {
+        $value = $packet->readU16LE($offset)
+        (!$unsigned && $value >= 32768) ? {
+            $value = $value - 65536
+        }
+    }
+    : ($width == 4) ? {
+        $value = $packet->readU32LE($offset)
+        (!$unsigned && $value >= 2147483648) ? {
+            $value = $value - 4294967296
+        }
+    } : {
+        int $low = $packet->readU32LE($offset)
+        int $high = $packet->readU32LE($offset + 4)
+        ($high >= 2147483648) ? {
+            ($unsigned) ? {
+                decimal $wide = decimal($high) * 4294967296 + $low
+                return {"value" : strval($wide), "next" : $offset + $width
+            }
+        }
+        $high = $high - 4294967296
+    }
+    $value = ($high * 4294967296) + $low
+}
+return {"value" : strval($value), "next" : $offset + $width
+}
+}
+
+private static func bytesToString(JossBytes $bytes) : string {
+    string $text = ""
+    int $index = 0
+    while ($index < $bytes->len()) {
+        $text = $text . __joss_byte_string($bytes->readU8($index))
+        $index++
+    }
+    return $text
+}
+
+private static func readFloat32(JossBytes $packet, int $offset) : map {
+    guard ($offset + 4 <= $packet->len()) : {
+        throw "Invalid MySQL FLOAT result: truncated value"
+    }
+    int $raw = $packet->readU32LE($offset)
+    int $sign = ($raw >= 2147483648) ? - 9223372036854775807 - 1 : 0
+    int $magnitude = ($raw >= 2147483648) ? $raw - 2147483648 : $raw
+    int $exponent = intval($magnitude / 8388608)
+    int $fraction = $magnitude % 8388608
+    ($exponent == 255) ? {
+        throw "MySQL FLOAT result is not finite"
+    }
+    ($magnitude == 0) ? {
+        return {"value" : $sign == 0 ? "0" : "-0", "next" : $offset + 4
+    }
+}
+($exponent == 0) ? {
+    $exponent = 1
+    while ($fraction < 8388608) {
+        $fraction = $fraction << 1
+        $exponent--
+    }
+    $fraction = $fraction - 8388608
+}
+int $doubleBits = $sign + (($exponent - 127 + 1023) * 4503599627370496) + ($fraction * 536870912)
+return {"value" : __joss_decimal_format(__joss_decimal_from_float_bits($doubleBits)), "next" : $offset + 4
+}
+}
+
+private static func readFloat64(JossBytes $packet, int $offset) : map {
+    guard ($offset + 8 <= $packet->len()) : {
+        throw "Invalid MySQL DOUBLE result: truncated value"
+    }
+    int $low = $packet->readU32LE($offset)
+    int $high = $packet->readU32LE($offset + 4)
+    ($high >= 2147483648) ? {
+        $high = $high - 4294967296
+    }
+    int $bits = ($high * 4294967296) + $low
+    return {"value" : __joss_decimal_format(__joss_decimal_from_float_bits($bits)), "next" : $offset + 8
+}
+}
+
+private static func readTemporal(JossBytes $packet, int $offset, int $type): map {
+    guard ($offset < $packet->len()) : {
+        throw "Invalid MySQL temporal result: missing length"
+    }
+    int $size = $packet->readU8($offset)
+    guard ($offset + 1 + $size <= $packet->len()) : {
+        throw "Invalid MySQL temporal result: truncated value"
+    }
+    ($type == 11) ? {
+        return {"value" : self::formatTime($packet, $offset, $size), "next": $offset + 1 + $size
+    }
+}
+return {"value": self::formatDateTime($packet, $offset, $size, $type == 10), "next": $offset + 1 + $size
+}
+}
+
+private static func formatDateTime(JossBytes $packet, int $offset, int $size, bool $dateOnly): string {
+    ($size == 0) ? {
+        return $dateOnly ? "0000-00-00" : "0000-00-00 00:00:00"
+    }
+    guard ($size == 4 || $size == 7 || $size == 11) : {
+        throw "Invalid MySQL date/datetime length"
+    }
+    int $year = $packet->readU16LE($offset + 1)
+    int $month = $packet->readU8($offset + 3)
+    int $day = $packet->readU8($offset + 4)
+    string $date = self::padInt($year, 4) . "-" . self::padInt($month, 2) . "-" . self::padInt($day, 2)
+    ($size == 4) ? {
+        return $dateOnly ? $date : $date . " 00:00:00"
+    }
+    string $time = self::padInt($packet->readU8($offset + 5), 2) . ":" . self::padInt($packet->readU8($offset + 6), 2) . ":" . self::padInt($packet->readU8($offset + 7), 2)
+    ($size == 7) ? {
+        return $date . " " . $time
+    }
+    return $date . " " . $time . "." . self::padInt($packet->readU32LE($offset + 8), 6)
+}
+
+private static func formatTime(JossBytes $packet, int $offset, int $size) : string {
+    ($size == 0) ? {
+        return "00:00:00"
+    }
+    guard ($size == 8 || $size == 12) : {
+        throw "Invalid MySQL time length"
+    }
+    bool $negative = $packet->readU8($offset + 1) != 0
+    int $days = $packet->readU32LE($offset + 2)
+    int $hours = $packet->readU8($offset + 6)
+    int $minutes = $packet->readU8($offset + 7)
+    int $seconds = $packet->readU8($offset + 8)
+    string $result = ($negative ? "-" : "") . self::padInt(($days * 24) + $hours, 2) . ":" . self::padInt($minutes, 2) . ":" . self::padInt($seconds, 2)
+    ($size == 12) ? {
+        $result = $result . "." . self::padInt($packet->readU32LE($offset + 9), 6)
+    }
+    return $result
+}
+
+private static func padInt(int $value, int $width) : string {
+    string $text = strval($value)
+    while (strlen($text) < $width) {
+        $text = "0" . $text
+    }
+    return $text
+}
+}

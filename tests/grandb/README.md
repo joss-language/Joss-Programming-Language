@@ -23,10 +23,25 @@ docker compose -f tests/grandb/compose.yaml --profile sqlserver up -d --wait
 docker compose -f tests/grandb/compose.yaml port sqlserver 1433
 ```
 
-`contract.joss` verifica que la conexión sea real y prueba CRUD, filtro booleano
-y recuento. Con las variables `DB`, `DB_HOST`, `DB_USER`, `DB_PASS` y `DB_NAME`
-del laboratorio, ejecútalo con `joss run` y `joss build`. Para SQLite, usa
-`DB=sqlite` y apunta `DB_DATABASE` a un archivo de prueba.
+`contract.joss` verifica que la conexión sea real y prueba CRUD, filtro booleano,
+recuento, decimal exacto, `NULL`, UTF-8 y valores con apóstrofes. Con las
+variables `DB`, `DB_HOST`, `DB_USER`, `DB_PASS` y `DB_NAME` del laboratorio,
+ejecútalo con `joss run` y `joss build`. Para SQLite, usa `DB=sqlite` y apunta
+`DB_DATABASE` a un archivo de prueba.
+
+Para ejecutar el contrato completo contra MySQL real, en JIT y AOT, con un
+proyecto Compose aislado y contraseña efímera (no se imprime), usa:
+
+```powershell
+pwsh -File tests/grandb/run-mysql-contract.ps1 -Joss .\joss.exe
+```
+
+El runner ejecuta ambos contratos en JIT y AOT usando el destino local que
+resuelva `joss build` por defecto; no fija una arquitectura. Puedes pasar
+`-Target linux-amd64` (o el destino soportado que corresponda) explícitamente.
+El proyecto Compose se elimina al finalizar y sólo deja la salida
+`MYSQL_GRANDB_JIT_AOT_OK`. Usa `-KeepServices` únicamente para inspección local
+del contenedor efímero. Las variables del proceso se restauran al terminar.
 
 `mysql-prepared.joss` prueba las tramas `COM_STMT_*` directamente contra MySQL
 con el mismo entorno de prueba. Verifica que el servidor reciba un entero

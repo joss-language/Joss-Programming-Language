@@ -64,5 +64,31 @@ map $row = $rows [0]
 guard (strval($row ["id"]) == "-4294967297" && strval($row ["active"]) == "1" && strval($row ["name_hex"]) == "4F274E65696C3F206F746FC3B16F" && strval($row ["balance"]) == "9223372036854775808.01" && $row ["note"] === null) : {
     throw "MySQL prepared write changed a parameter value"
 }
+array $question = __joss_db_query("SELECT '?' AS literal, CAST(name AS CHAR CHARACTER SET utf8mb4) AS name FROM " . $table . " WHERE id = ?", [- 4294967297])
+guard (count($question) == 1 && strval($question [0] ["literal"]) == "?" && strval($question [0] ["name"]) == "O'Neil? otoño") : {
+    throw "MySQL prepared query confused a literal question mark with a binding"
+}
+bool $rejected = false
+try {
+    __joss_db_query("SELECT missing_column FROM " . $table . " WHERE id = ?", [- 4294967297])
+}  catch ($error) {
+    $rejected = str_contains(strval($error), "1054") && str_contains(strval($error), "42S22")
+}
+guard ($rejected) : {
+    throw "MySQL prepared query did not propagate the server error"
+}
+array $recovered = __joss_db_query("SELECT COUNT(*) AS total FROM " . $table . " WHERE id = ?", [- 4294967297])
+guard (count($recovered) == 1 && intval($recovered [0] ["total"]) == 1) : {
+    throw "MySQL prepared query did not recover after a server error"
+}
+array $typed = __joss_db_query("SELECT CAST(? AS DOUBLE) AS ratio, CAST(CAST(? AS DECIMAL(20,0)) AS UNSIGNED) AS wide, CAST(? AS DATE) AS day, UNHEX(?) AS bytes", [- 0.15625, "18446744073709551615", "2026-01-02", "410042"])
+guard (count($typed) == 1) : {
+    throw "MySQL prepared type query did not return one row"
+}
+map $types = $typed [0]
+JossBytes $binary = $types ["bytes"]
+guard (strval($types ["ratio"]) == "-0.15625" && $types ["wide"] == "18446744073709551615" && $types ["day"] == "2026-01-02" && $binary->len() == 3 && $binary->readU8(1) == 0 && $binary->readU8(2) == 66) : {
+    throw "Unexpected MySQL types: ratio=" . strval($types ["ratio"]) . " wide=" . strval($types ["wide"]) . " day=" . strval($types ["day"]) . " bytes=" . strval($binary->len()) . "/" . strval($binary->readU8(1)) . "/" . strval($binary->readU8(2))
+}
 __joss_db_execute("DROP TABLE " . $table)
 print("MYSQL_PREPARED_WIRE_OK")
