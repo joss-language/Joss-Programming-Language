@@ -829,10 +829,20 @@ print(intval($length ["value"]))
 }
 
 func TestDifferential_SQLiteImageWriter(t *testing.T) {
+	t.Run("single_leaf", func(t *testing.T) {
+		verifySQLiteImageWriter(t, "sqlite-writer", "sqlite-writer-verify", "SQLITE_WRITER_OK", "SQLITE_REFERENCE_INTEGRITY_OK", 2)
+	})
+	t.Run("interior_levels_and_overflow", func(t *testing.T) {
+		verifySQLiteImageWriter(t, "sqlite-multipage-writer", "sqlite-multipage-verify", "SQLITE_MULTIPAGE_WRITER_OK", "SQLITE_MULTIPAGE_INTEGRITY_OK", 17)
+	})
+}
+
+func verifySQLiteImageWriter(t *testing.T, writer, verifier, writerMarker, referenceMarker string, minPages int) {
+	t.Helper()
 	dir := t.TempDir()
 	fixtures := filepath.Join(wbRepoRoot(t), "tests", "grandb")
-	source := filepath.Join(fixtures, "sqlite-writer.joss")
-	verify := filepath.Join(fixtures, "sqlite-writer-verify.joss")
+	source := filepath.Join(fixtures, writer+".joss")
+	verify := filepath.Join(fixtures, verifier+".joss")
 	joss := wbBuildJossCLI(t)
 
 	run := func(env []string, program string, args ...string) string {
@@ -851,17 +861,17 @@ func TestDifferential_SQLiteImageWriter(t *testing.T) {
 	decode := func(label, output string) []byte {
 		t.Helper()
 		lines := strings.Split(output, "\n")
-		if len(lines) != 2 || lines[1] != "SQLITE_WRITER_OK" {
+		if len(lines) < 2 || lines[len(lines)-1] != writerMarker {
 			t.Fatalf("%s: missing SQLite image or completion marker", label)
 		}
-		image, err := hex.DecodeString(lines[0])
-		if err != nil || len(image) != 1024 {
+		image, err := hex.DecodeString(strings.Join(lines[:len(lines)-1], ""))
+		if err != nil || len(image) < minPages*512 || len(image)%512 != 0 {
 			t.Fatalf("%s: image length %d, error %v", label, len(image), err)
 		}
 		return image
 	}
 
-	artifact, output, err := wbBuildWithCLI(t, dir, source, "sqlite-writer", "native")
+	artifact, output, err := wbBuildWithCLI(t, dir, source, writer, "native")
 	if err != nil {
 		t.Fatalf("build writer: %v\n%s", err, output)
 	}
@@ -887,7 +897,7 @@ func TestDifferential_SQLiteImageWriter(t *testing.T) {
 			t.Fatal(err)
 		}
 		env := []string{"DB=sqlite", "DB_DATABASE=" + db}
-		if got := run(env, joss, "run", verify); got != "SQLITE_REFERENCE_INTEGRITY_OK" {
+		if got := run(env, joss, "run", verify); got != referenceMarker {
 			t.Fatalf("SQLite reference output %q", got)
 		}
 	}

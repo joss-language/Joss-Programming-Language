@@ -82,8 +82,6 @@ private static func leaf(JossBytes $image, map $header, int $page, int $base, in
     int $usable = $pageSize - intval($header ["reserved"])
     int $pageOffset = ($page - 1) * $pageSize
     int $usableEnd = $pageOffset + $usable
-    int $maxLocal = $usable - 35
-    int $minLocal = intval((($usable - 12) * 32) / 255) - 23
     array<mixed> $rows = []
     guard ($base + 8 + ($cellCount * 2) <= $usableEnd) : {
         throw "SQLite leaf cell pointer array is truncated"
@@ -102,15 +100,7 @@ private static func leaf(JossBytes $image, map $header, int $page, int $base, in
         guard ($payloadLength >= 0 && $payloadLength <= $image->len()) : {
             throw "SQLite row payload length is outside the image"
         }
-        int $local = $payloadLength
-        ($local > $maxLocal) ? {
-            $local = $minLocal + (($payloadLength - $minLocal) % ($usable - 4))
-            ($local > $maxLocal) ? {
-                $local = $minLocal
-            } : {
-            }
-        } : {
-        }
+        int $local = JossSQLiteFormat::tableLeafLocalSize($usable, $payloadLength)
         guard ($payloadStart + $local + (($local < $payloadLength) ? 4 : 0) <= $usableEnd) : {
             throw "SQLite row payload exceeds the leaf page"
         }

@@ -1,0 +1,26 @@
+public func verifyMultipageImage(): void {
+    guard (env("DB", "") == "sqlite" && __joss_db_is_connected()) : {
+        throw "The SQLite reference driver is unavailable"
+    }
+    array $integrity = __joss_db_query("PRAGMA integrity_check")
+    guard (count($integrity) == 1 && strval($integrity [0] ["integrity_check"]) == "ok") : {
+        throw "SQLite integrity_check rejected the multipage image: " . json_encode($integrity)
+    }
+    array $rows = __joss_db_query("SELECT id, content FROM multipage_fixture ORDER BY id")
+    guard (count($rows) == 300) : {
+        throw "SQLite could not read all multipage rows"
+    }
+    int $id = - 40
+    foreach ($rows as $row) {
+        string $value = "otoño " . strval($id) . " " . str_repeat("sqlite", 60)
+        ($id == 0) ? {
+            $value = str_repeat("archivo", 274) . "日本語"
+        }
+        guard (intval($row ["id"]) == $id && $row ["content"] == $value) : {
+            throw "SQLite read unexpected multipage row data for id " . strval($id) . ": " . json_encode($row)
+        }
+        $id++
+    }
+}
+verifyMultipageImage()
+print("SQLITE_MULTIPAGE_INTEGRITY_OK")

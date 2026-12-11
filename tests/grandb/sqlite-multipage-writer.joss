@@ -1,0 +1,54 @@
+private func verifySmallTrailingGroup(): void {
+    array<JossSQLiteImageRow> $rows = []
+    int $rowid = - 35
+    while ($rowid < 0) {
+        $rows [] = new JossSQLiteImageRow($rowid, [str_repeat("a", 300)])
+        $rowid++
+    }
+    JossBytes $image = JossSQLiteImageWriter::buildTable("interior_fixture", ["id", "content"], ["INTEGER", "TEXT"], $rows, 512)
+    int $lastPage = $image->readU32BE(520)
+    int $lastOffset = ($lastPage - 1) * 512
+    guard ($image->readU8(512) == 5 && $image->readU8($lastOffset) == 5 && $image->readU16BE($lastOffset + 3) == 1) : {
+        throw "The last interior node must have two leaf children"
+    }
+}
+
+public func writeMultipageFixture(): void {
+    array<string> $columns = ["id", "content"]
+    array<string> $types = ["INTEGER", "TEXT"]
+    array<JossSQLiteImageRow> $rows = []
+    int $id = - 40
+    while ($id <= 259) {
+        string $value = "otoño " . strval($id) . " " . str_repeat("sqlite", 60)
+        ($id == 0) ? {
+            $value = str_repeat("archivo", 274) . "日本語"
+        }
+        $rows [] = new JossSQLiteImageRow($id, [$value])
+        $id++
+    }
+    JossBytes $image = JossSQLiteImageWriter::buildTable("multipage_fixture", $columns, $types, $rows, 512)
+    guard ($image->len() > 255 * 512 && $image->readU8(512) == 5) : {
+        throw "The writer expected a multi-level table B-tree"
+    }
+    int $firstCell = 512 + $image->readU16BE(524)
+    int $firstChild = $image->readU32BE($firstCell)
+    guard ($firstChild > 2 && $image->readU8(($firstChild - 1) * 512) == 5 && $image->readU32BE(28) * 512 == $image->len()) : {
+        throw "The image is missing an interior level or its page count is invalid"
+    }
+    array $decoded = JossSQLiteBTree::scan($image, 2)
+    guard (count($decoded) == 300 && intval($decoded [0] ["rowid"]) == - 40 && intval($decoded [299] ["rowid"]) == 259) : {
+        throw "The SQLite reader did not preserve table rowids across levels"
+    }
+    string $alphabet = "0123456789abcdef"
+    string $hex = ""
+    foreach ($image->data as $byte) {
+        $hex = $hex . substr($alphabet, $byte >> 4, 1) . substr($alphabet, $byte % 16, 1)
+        (strlen($hex) == 1024) ? {
+            print($hex)
+            $hex = ""
+        }
+    }
+    print("SQLITE_MULTIPAGE_WRITER_OK")
+}
+verifySmallTrailingGroup()
+writeMultipageFixture()

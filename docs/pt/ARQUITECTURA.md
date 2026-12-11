@@ -55,7 +55,7 @@ Para SQL Server, o GranDB usa TDS 7.4 sobre o socket do Joss. Consultas parametr
 
 O leitor de imagens SQLite em Joss valida o cabeçalho, percorre a árvore B de tabelas com `rowid` e decodifica os registros, incluindo páginas de transbordamento. Ele lê uma imagem imutável com texto UTF-8. A rota geral de SQLite do GranDB ainda usa `sqlite3` para SQL, transações e escritas.
 
-O escritor de imagens SQLite gera em Joss um banco novo com uma tabela de uma página, uma chave `INTEGER PRIMARY KEY` e valores escalares. O teste de interoperabilidade compara os bytes produzidos em JIT e AOT e abre a imagem no SQLite para executar `PRAGMA integrity_check`. O paginador de escrita, o journal e a integração com o fluxo SQL do GranDB continuam pendentes.
+O escritor de imagens SQLite gera em Joss um banco novo com uma tabela com `INTEGER PRIMARY KEY` e valores escalares. Ele distribui as linhas entre folhas, adiciona níveis internos conforme a tabela cresce e encadeia páginas de transbordamento para registros grandes. O teste de interoperabilidade compara os bytes produzidos em JIT e AOT e abre a imagem no SQLite para executar `PRAGMA integrity_check`. O paginador de escrita, o journal e a integração com o fluxo SQL do GranDB continuam pendentes.
 
 O caminho nativo centraliza lowering e verificação em `ir.LowerAndVerify`.
 `joss run`, `joss build` e `joss emit-ir` usam a mesma entrada

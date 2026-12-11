@@ -55,7 +55,7 @@ For SQL Server, GranDB uses TDS 7.4 over the Joss socket. Parameterized queries 
 
 The SQLite image reader in Joss validates the header, traverses `rowid` table B-trees, and decodes records including overflow pages. It reads an immutable image with UTF-8 text. GranDB's general SQLite path still uses `sqlite3` for SQL, transactions, and writes.
 
-The SQLite image writer generates a new database in Joss with a single-page table, an `INTEGER PRIMARY KEY`, and scalar values. The interoperability test compares the bytes produced by JIT and AOT and opens the image in SQLite to run `PRAGMA integrity_check`. The write pager, journal, and integration with the GranDB SQL path remain pending.
+The SQLite image writer generates a new database in Joss with an `INTEGER PRIMARY KEY` table and scalar values. It distributes rows across leaves, adds interior levels as the table grows, and chains overflow pages for large records. The interoperability test compares the bytes produced by JIT and AOT and opens the image in SQLite to run `PRAGMA integrity_check`. The write pager, journal, and integration with the GranDB SQL path remain pending.
 
 The native path centralizes lowering and verification in `ir.LowerAndVerify`.
 `joss run`, `joss build`, and `joss emit-ir` use that same

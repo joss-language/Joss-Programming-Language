@@ -3,7 +3,18 @@
 // It does not open, lock, recover, or mutate a database. It only validates the
 // 100-byte SQLite header and decodes bounded SQLite varints.
 public class JossSQLiteFormat {
-    private static func isHeaderSignature(JossBytes $file): bool {
+    // Number of record bytes stored in a table leaf before overflow pages.
+    public static func tableLeafLocalSize(int $usable, int $payload): int {
+        int $maximum = $usable - 35
+        ($payload <= $maximum) ? {
+            return $payload
+        }
+        int $minimum = intval((($usable - 12) * 32) / 255) - 23
+        int $local = $minimum + (($payload - $minimum) % ($usable - 4))
+        return($local <= $maximum) ? $local : $minimum
+    }
+
+    private static func isHeaderSignature(JossBytes $file) : bool {
         array<int> $signature = [83, 81, 76, 105, 116, 101, 32, 102, 111, 114, 109, 97, 116, 32, 51, 0]
         int $i = 0
         while ($i < count($signature)) {
