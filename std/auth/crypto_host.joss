@@ -608,33 +608,31 @@ private func __joss_base32_decode(string $secret) : array<int> {
     return $out
 }
 
-private func __joss_csprng_read(int $length) : array<int> {
+private func __joss_csprng_read16() : array<int> {
     array<int> $out = []
-    int $buf = JossOS::allocRaw($length)
+    int $buf = JossOS::allocRaw(16)
     ($buf == 0) ? {
         return $out
     }
-    defer JossOS::freeRaw($buf)
-    (joss_csprng_bytes($buf, $length) != 0) ? {
-        return $out
+    (joss_csprng_bytes($buf, 16) == 0) ? {
+        // Both native targets store words in little-endian byte order.
+        int $word = __joss_mem_read_word($buf)
+        int $i = 0
+        while ($i < 16) {
+            ($i == 8) ? {
+                $word = __joss_mem_read_word($buf + 8)
+            }
+            $out [] = __joss_bit_and($word, 255)
+            $word = $word >> 8
+            $i++
+        }
     }
-    int $scratch = JossOS::allocRaw(8)
-    ($scratch == 0) ? {
-        return $out
-    }
-    defer JossOS::freeRaw($scratch)
-    int $i = 0
-    while ($i < $length) {
-        JossOS::zeroRaw($scratch, 8)
-        JossOS::copyRaw($scratch, $buf + $i, 1)
-        $out [] = __joss_bit_and(__joss_mem_read_word($scratch), 255)
-        $i++
-    }
+    JossOS::freeRaw($buf)
     return $out
 }
 
 public func __joss_csprng_hex() : string {
-    array<int> $bytes = __joss_csprng_read(16)
+    array<int> $bytes = __joss_csprng_read16()
     guard (count($bytes) == 16) : {
         throw "operating system entropy unavailable"
     }
@@ -706,7 +704,7 @@ public func __joss_builtin_sha1_base64(mixed $value) : string {
 
 public func __joss_builtin_password_hash(mixed $password) : string {
     const int $iterations = 100000
-    array<int> $salt = __joss_csprng_read(16)
+    array<int> $salt = __joss_csprng_read16()
     (count($salt) != 16) ? {
         return ""
     }

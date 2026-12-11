@@ -280,6 +280,41 @@ print(($during == 0) && !$trimmedDuring && $trimmedAfter)
 	}
 }
 
+func TestNative_HTTPRequestUUIDReleasesEntropyBuffer(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("uses Linux process RSS to detect leaked native pages")
+	}
+	source := `
+public func issueGuestIds(int $count): void {
+    int $i = 0
+    while ($i < $count) {
+        __joss_http_request_begin()
+        string $id = UUID::v4()
+        guard (strlen($id) == 36) : { throw "invalid UUID" }
+        __joss_http_request_end()
+        $i++
+    }
+}
+issueGuestIds(128)
+int $before = Memory::rss()
+issueGuestIds(2048)
+int $after = Memory::rss()
+print($before)
+print($after)
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "guest_uuid_raw_memory", source)
+	lines := strings.Fields(stdout)
+	if len(lines) != 2 || stderr != "" {
+		t.Fatalf("unexpected RSS output: stdout=%q stderr=%q", stdout, stderr)
+	}
+	before, beforeErr := strconv.ParseInt(lines[0], 10, 64)
+	after, afterErr := strconv.ParseInt(lines[1], 10, 64)
+	// The regression leaks one 4 KiB page per UUID, over 8 MiB for this batch.
+	if beforeErr != nil || afterErr != nil || before <= 0 || after <= 0 || after-before > 2*1024*1024 {
+		t.Fatalf("RSS grew from %d to %d while generating HTTP guest UUIDs", before, after)
+	}
+}
+
 func TestNative_MemoryWatchdogRearmsAfterRecovery(t *testing.T) {
 	source := `
 print(JossMemDiagnostics::watchRssLimit(1048575, 1));
@@ -893,6 +928,86 @@ runDeferProbe()
 	if iBody < 0 || i2 < 0 || i1 < 0 || !(iBody < i2 && i2 < i1) {
 		t.Fatalf("expected BODY -> DEFER_2 -> DEFER_1, got stdout=%q stderr=%q", stdout, stderr)
 	}
+}
+
+func TestNative_DeferOnEarlyReturn(t *testing.T) {
+	const source = `
+public func branched(int $path): int {
+    ($path == 0) ? { return 0 }
+    int $value = 10
+    defer { print($value) }
+    ($path == 1) ? { return 1 }
+    ($path == 2) ? {
+        int $branch = 20
+        defer { print($branch) }
+    }
+    $value = 11
+    return $path == 2 ? 2 : 3
+}
+
+public func repeated(): int {
+    int $i = 0
+    while ($i < 3) {
+        ($i == 2) ? { return 4 }
+        defer { print("first") }
+        defer { print("second") }
+        $i++
+    }
+    return 5
+}
+
+public func tryReturn(bool $fail): int {
+    defer { print("outside") }
+    try {
+        defer { print("try") }
+        ($fail) ? { throw "fixture" }
+        return 6
+    } catch ($error) {
+        defer { print("catch") }
+        return 7
+    }
+}
+
+public func nested(): int {
+    defer { print("parent") }
+    var $child = func(): int {
+        defer { print("child") }
+        return 8
+    }
+    return $child()
+}
+
+print(branched(0))
+print(branched(1))
+print(branched(2))
+print(branched(3))
+print(repeated())
+print(tryReturn(false))
+print(tryReturn(true))
+print(nested())
+`
+	const want = "0\n10\n1\n20\n11\n2\n11\n3\nsecond\nfirst\nsecond\nfirst\n4\ntry\noutside\n6\ncatch\ntry\noutside\n7\nchild\nparent\n8"
+	dir := t.TempDir()
+	file := filepath.Join(dir, "main.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	assertOutput := func(mode string, cmd *exec.Cmd) {
+		t.Helper()
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")); err != nil || got != want {
+			t.Fatalf("%s: output %q, error %v, want %q", mode, got, err, want)
+		}
+	}
+	assertOutput("JIT", exec.CommandContext(ctx, wbBuildJossCLI(t), "run", file))
+	binary, output, err := wbBuildWithCLI(t, dir, file, "defer_return", "native")
+	if err != nil {
+		t.Fatalf("AOT: %v\n%s", err, output)
+	}
+	assertOutput("AOT", exec.CommandContext(ctx, binary))
 }
 
 func TestNative_PureJossStringBuilderAndDbWire(t *testing.T) {

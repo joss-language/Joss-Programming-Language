@@ -38,7 +38,7 @@ type Lowerer struct {
 	activeClosureEnvMap            Value
 	pendingVirtualMethods          []pendingVirtualMethod
 	currentFnStmts                 []parser.Statement
-	deferredStmts                  []parser.Statement
+	deferred                       deferState
 	currentUnitPath                string
 }
 
@@ -324,12 +324,12 @@ func (l *Lowerer) synthesizeMainFunction(stmts []parser.Statement) error {
 	l.currBlock = mainFn.EntryBlock
 	l.varLocals = make(map[string]Value)
 	savedStmts := l.currentFnStmts
-	savedDeferred := l.deferredStmts
+	savedDeferred := l.deferred
 	l.currentFnStmts = stmts
-	l.deferredStmts = nil
+	l.deferred = deferState{}
 	defer func() {
 		l.currentFnStmts = savedStmts
-		l.deferredStmts = savedDeferred
+		l.deferred = savedDeferred
 	}()
 
 	for _, stmt := range stmts {
@@ -342,18 +342,15 @@ func (l *Lowerer) synthesizeMainFunction(stmts []parser.Statement) error {
 		}
 	}
 
-	// Si el bloque actual no tiene terminador, ejecutar defers y añadir return 0
+	// Si el bloque actual no tiene terminador, añadir return 0.
 	if l.currBlock.Terminator == nil {
-		if err := l.emitDeferredStmts(); err != nil {
-			return err
-		}
 		retVal := NewConstInt(0, TypeI64)
-		if err := l.emitDeferredStmts(); err != nil {
-			return err
-		}
 		l.currBlock.SetTerminator(&ReturnTerminator{Val: retVal})
 	}
 
+	if err := l.finishDefers(); err != nil {
+		return err
+	}
 	l.prog.AddFunction(mainFn)
 	return nil
 }
@@ -367,16 +364,16 @@ func (l *Lowerer) lowerMethod(stmt *parser.MethodStatement) error {
 	l.currBlock = fn.EntryBlock
 	l.varLocals = make(map[string]Value)
 	savedStmts := l.currentFnStmts
-	savedDeferred := l.deferredStmts
+	savedDeferred := l.deferred
 	if stmt.Body != nil {
 		l.currentFnStmts = stmt.Body.Statements
 	} else {
 		l.currentFnStmts = nil
 	}
-	l.deferredStmts = nil
+	l.deferred = deferState{}
 	defer func() {
 		l.currentFnStmts = savedStmts
-		l.deferredStmts = savedDeferred
+		l.deferred = savedDeferred
 	}()
 
 	// Parámetros formales
@@ -402,9 +399,6 @@ func (l *Lowerer) lowerMethod(stmt *parser.MethodStatement) error {
 
 	// Si el bloque de salida no tiene terminador
 	if l.currBlock.Terminator == nil {
-		if err := l.emitDeferredStmts(); err != nil {
-			return err
-		}
 		if retType.Kind == TypeKindVoid {
 			l.currBlock.SetTerminator(&ReturnTerminator{})
 		} else if retType.Kind == TypeKindString {
@@ -416,6 +410,9 @@ func (l *Lowerer) lowerMethod(stmt *parser.MethodStatement) error {
 		}
 	}
 
+	if err := l.finishDefers(); err != nil {
+		return err
+	}
 	l.prog.AddFunction(fn)
 	return nil
 }
@@ -430,16 +427,16 @@ func (l *Lowerer) lowerClassMethod(className string, stmt *parser.MethodStatemen
 	l.currBlock = fn.EntryBlock
 	l.varLocals = make(map[string]Value)
 	savedStmts := l.currentFnStmts
-	savedDeferred := l.deferredStmts
+	savedDeferred := l.deferred
 	if stmt.Body != nil {
 		l.currentFnStmts = stmt.Body.Statements
 	} else {
 		l.currentFnStmts = nil
 	}
-	l.deferredStmts = nil
+	l.deferred = deferState{}
 	defer func() {
 		l.currentFnStmts = savedStmts
-		l.deferredStmts = savedDeferred
+		l.deferred = savedDeferred
 	}()
 
 	if !stmt.IsStatic {
@@ -475,9 +472,6 @@ func (l *Lowerer) lowerClassMethod(className string, stmt *parser.MethodStatemen
 	}
 
 	if l.currBlock.Terminator == nil {
-		if err := l.emitDeferredStmts(); err != nil {
-			return err
-		}
 		if retType.Kind == TypeKindVoid {
 			l.currBlock.SetTerminator(&ReturnTerminator{})
 		} else if retType.Kind == TypeKindString {
@@ -489,6 +483,9 @@ func (l *Lowerer) lowerClassMethod(className string, stmt *parser.MethodStatemen
 		}
 	}
 
+	if err := l.finishDefers(); err != nil {
+		return err
+	}
 	l.prog.AddFunction(fn)
 	return nil
 }
@@ -702,9 +699,7 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 		return nil
 
 	case *parser.DeferStatement:
-		if s.Body != nil {
-			l.deferredStmts = append(l.deferredStmts, s.Body)
-		}
+		l.lowerDefer(s.Body)
 		return nil
 
 	case *parser.ExpressionStatement:
@@ -743,9 +738,6 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 		} else {
 			retVal = l.boxIfMixed(retVal, l.currentFn.ReturnType)
 			retVal = l.unboxIfTyped(retVal, l.currentFn.ReturnType)
-		}
-		if err := l.emitDeferredStmts(); err != nil {
-			return err
 		}
 		l.currBlock.SetTerminator(&ReturnTerminator{Val: retVal})
 		// Crear un bloque inalcanzable temporal para sentencias muertas posteriores
@@ -2413,7 +2405,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			savedLocals := l.varLocals
 			savedLoops := l.loopStack
 			savedStmts := l.currentFnStmts
-			savedDeferred := l.deferredStmts
+			savedDeferred := l.deferred
 			l.loopStack = nil
 			if err := l.lowerClassMethod(className, ctorNode); err != nil {
 				return nil, err
@@ -2423,7 +2415,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			l.varLocals = savedLocals
 			l.loopStack = savedLoops
 			l.currentFnStmts = savedStmts
-			l.deferredStmts = savedDeferred
+			l.deferred = savedDeferred
 		}
 
 		if inheritsGranDB && className != "GranDB" && className != "Model" {
@@ -3699,6 +3691,9 @@ func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral, resultABI Type
 	savedFnStmts := l.currentFnStmts
 	savedClosureCaptured := l.activeClosureCaptured
 	savedClosureEnvMap := l.activeClosureEnvMap
+	savedDeferred := l.deferred
+	l.deferred = deferState{}
+	defer func() { l.deferred = savedDeferred }()
 
 	// Collect outer local variable names referenced inside the closure body.
 	paramSet := make(map[string]bool, len(e.Parameters))
@@ -3801,9 +3796,6 @@ func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral, resultABI Type
 	}
 
 	if l.currBlock.Terminator == nil {
-		if err := l.emitDeferredStmts(); err != nil {
-			return nil, err
-		}
 		if retType.Kind == TypeKindVoid {
 			l.currBlock.SetTerminator(&ReturnTerminator{})
 		} else if retType.Kind == TypeKindString {
@@ -3815,6 +3807,9 @@ func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral, resultABI Type
 		}
 	}
 
+	if err := l.finishDefers(); err != nil {
+		return nil, err
+	}
 	l.prog.AddFunction(fn)
 
 	l.currentFn = savedFn
@@ -4872,21 +4867,6 @@ type UnsupportedCapabilityError struct {
 
 func (e *UnsupportedCapabilityError) Error() string {
 	return analyzer.FormatCapabilityError(e.Feature)
-}
-
-func (l *Lowerer) emitDeferredStmts() error {
-	if len(l.deferredStmts) == 0 {
-		return nil
-	}
-	// Ejecutar en orden LIFO y limpiar para evitar re-ejecución recursiva.
-	pending := l.deferredStmts
-	l.deferredStmts = nil
-	for i := len(pending) - 1; i >= 0; i-- {
-		if err := l.lowerStatement(pending[i]); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func describeUnsupportedStatement(stmt parser.Statement) string {

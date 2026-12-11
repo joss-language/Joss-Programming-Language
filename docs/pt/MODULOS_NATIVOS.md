@@ -28,7 +28,7 @@ o cabeçalho não existe.
 |---|---|
 | `Math::random(min,max)` | inteiro inclusivo; requer dois inteiros e intervalos válidos; Faixa invertida pode causar pânico. Não criptográfico. Ex.: Matemática::aleatório(1,6). |
 | `Math::floor(n)`, `ceil(n)`, `abs(n)` | resultado flutuante para entradas numéricas conversíveis; Eles não são equivalentes em tipo aos auxiliares globais de piso/teto. |
-| `UUID::generate()`, `v4()` | Identificador UUID v4 textual gerado com entropia do sistema operacional. |
+| `UUID::generate()`, `v4()` | Identificador UUID v4 textual gerado com entropia do sistema operacional. A memória temporária de entropia é liberada a cada chamada. |
 | `JSON::parse(texto)`, `decode(texto)` | Valor decodificado ou nulo; Os números JSON são flutuantes, e não números inteiros arbitrariamente precisos. |
 | `JSON::stringify(valor)`, `encode(valor)` | JSON compacto ou "" em caso de falha. |
 

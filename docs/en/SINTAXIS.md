@@ -173,8 +173,9 @@ body (function/loop) delimits a block.
 - `foreach (array_o_canal as $valor)` or `foreach ($coleccion as $clave => $valor)`:
   iterates over sequences, `1..$n` ranges, associative maps, generators, and concurrency channels.
 - `break` and `continue`: exit/skip iteration.
-- `defer { ... }` or `defer expresión`: postpones execution until
-  the current frame finishes (in LIFO order).
+- `defer { ... }` or `defer expresión`: registers an action each time execution
+  reaches the statement. On return, including an early return, the return value
+  is evaluated first and then the actions registered in that frame run in LIFO order.
 - `[$a, $b] = $expr`: sequential array destructuring.
 - `match (valor) { clave, clave => resultado, default => resultado }`: compares
   strictly, first matching arm; without match/default returns null.

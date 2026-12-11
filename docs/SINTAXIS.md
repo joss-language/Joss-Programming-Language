@@ -173,8 +173,10 @@ cuerpo (función/ciclo) delimita un bloque.
 - `foreach (array_o_canal as $valor)` o `foreach ($coleccion as $clave => $valor)`:
   recorre secuencias, rangos `1..$n`, mapas asociativos, generadores y canales de concurrencia.
 - `break` y `continue`: salir/saltar vuelta.
-- `defer { ... }` o `defer expresión`: pospone la ejecución hasta que
-  el frame actual finalice (en orden LIFO).
+- `defer { ... }` o `defer expresión`: registra una acción cada vez que la
+  ejecución alcanza la sentencia. Al retornar, incluso desde una rama temprana,
+  primero se evalúa el valor de retorno y luego se ejecutan en orden LIFO las
+  acciones registradas en ese frame.
 - `[$a, $b] = $expr`: destructuración secuencial de arreglos.
 - `match (valor) { clave, clave => resultado, default => resultado }`: compara
   estrictamente, primer brazo coincidente; sin coincidencia/default retorna nulo.
