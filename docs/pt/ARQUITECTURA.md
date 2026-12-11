@@ -53,6 +53,8 @@ O driver MySQL do GranDB envia consultas parametrizadas com `COM_STMT_PREPARE`, 
 
 Para SQL Server, o GranDB usa TDS 7.4 sobre o socket do Joss. Consultas parametrizadas usam o RPC `sp_executesql`, com valores serializados separadamente. Esse caminho aceita conexões de laboratório em `127.0.0.1` com `DB_ENCRYPT=disable`. A negociação TLS, a inicialização do esquema do servidor e a paridade de todos os tipos SQL continuam pendentes.
 
+O leitor de imagens SQLite em Joss valida o cabeçalho, percorre a árvore B de tabelas com `rowid` e decodifica os registros, incluindo páginas de transbordamento. Ele lê uma imagem imutável com texto UTF-8. A rota geral de SQLite do GranDB ainda usa `sqlite3` para SQL, transações e escritas.
+
 O caminho nativo centraliza lowering e verificação em `ir.LowerAndVerify`.
 `joss run`, `joss build` e `joss emit-ir` usam a mesma entrada
 e preservam a etapa do erro de lowering ou verificação. JIT e AOT compartilham

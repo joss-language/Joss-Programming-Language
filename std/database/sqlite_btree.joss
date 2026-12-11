@@ -1,0 +1,169 @@
+// Read-only SQLite rowid B-tree traversal.
+// Header, varint and record semantics are supplied by sqlite_format.joss
+// and sqlite_record.joss. This layer only walks an immutable image.
+public class JossSQLiteBTree {
+    public static func scan(JossBytes $image, int $rootPage): array<mixed> {
+        map $header = JossSQLiteFormat::parseHeader($image)
+        int $pageSize = $header ["pageSize"]
+        int $usable = $pageSize - intval($header ["reserved"])
+        guard (intval($header ["encoding"]) == 1) : {
+            throw "SQLite rowid reader requires UTF-8 text encoding"
+        }
+        int $pageCount = intval($image->len() / $pageSize)
+        guard ($pageCount > 0 && $pageCount * $pageSize == $image->len()) : {
+            throw "SQLite image is not aligned to complete pages"
+        }
+        guard ($rootPage > 0 && $rootPage <= $pageCount) : {
+            throw "SQLite B-tree root page is outside the image"
+        }
+        array<int> $pending = [$rootPage]
+        map $visited = {
+    }
+    array<mixed> $rows = []
+    int $head = 0
+    while ($head < count($pending)) {
+        int $page = $pending [$head]
+        $head++
+        string $key = strval($page)
+        guard (!isset($visited [$key])) : {
+            throw "SQLite B-tree contains a page cycle"
+        }
+        $visited [$key] = true
+        guard (count($visited) <= $pageCount) : {
+            throw "SQLite B-tree exceeds the image page count"
+        }
+        int $pageOffset = ($page - 1) * $pageSize
+        int $base = ($page == 1) ? $pageOffset + 100 : $pageOffset
+        int $usableEnd = $pageOffset + $usable
+        guard ($base + 8 <= $usableEnd) : {
+            throw "SQLite B-tree page header is truncated"
+        }
+        int $type = $image->readU8($base)
+        int $cellCount = $image->readU16BE($base + 3)
+        ($type == 13) ? {
+            array<mixed> $leaf = self::leaf($image, $header, $page, $base, $cellCount)
+            foreach ($leaf as $row) {
+                $rows [] = $row
+            }
+        }
+        : ($type == 5) ? {
+            guard ($base + 12 + ($cellCount * 2) <= $usableEnd) : {
+                throw "SQLite interior B-tree header is truncated"
+            }
+            int $i = 0
+            while ($i < $cellCount) {
+                int $pointerOffset = $base + 12 + ($i * 2)
+                int $cell = $pageOffset + $image->readU16BE($pointerOffset)
+                guard ($cell >= $base + 12 + ($cellCount * 2) && $cell + 4 < $usableEnd) : {
+                    throw "SQLite interior cell is truncated"
+                }
+                JossSQLiteFormat::readVarint($image, $cell + 4, true, $usableEnd)
+                int $child = $image->readU32BE($cell)
+                guard ($child > 0 && $child <= $pageCount) : {
+                    throw "SQLite interior child page is outside the image"
+                }
+                $pending [] = $child
+                $i++
+            }
+            int $right = $image->readU32BE($base + 8)
+            guard ($right > 0 && $right <= $pageCount) : {
+                throw "SQLite rightmost child page is outside the image"
+            }
+            $pending [] = $right
+        } : {
+            throw "SQLite B-tree page is not a rowid table"
+        }
+    }
+    return $rows
+}
+
+private static func leaf(JossBytes $image, map $header, int $page, int $base, int $cellCount): array<mixed> {
+    int $pageSize = $header ["pageSize"]
+    int $usable = $pageSize - intval($header ["reserved"])
+    int $pageOffset = ($page - 1) * $pageSize
+    int $usableEnd = $pageOffset + $usable
+    int $maxLocal = $usable - 35
+    int $minLocal = intval((($usable - 12) * 32) / 255) - 23
+    array<mixed> $rows = []
+    guard ($base + 8 + ($cellCount * 2) <= $usableEnd) : {
+        throw "SQLite leaf cell pointer array is truncated"
+    }
+    int $i = 0
+    while ($i < $cellCount) {
+        int $pointerOffset = $base + 8 + ($i * 2)
+        int $cell = $pageOffset + $image->readU16BE($pointerOffset)
+        guard ($cell >= $base + 8 + ($cellCount * 2) && $cell < $usableEnd) : {
+            throw "SQLite leaf cell pointer is outside the page"
+        }
+        map $payloadVarint = JossSQLiteFormat::readVarint($image, $cell, false, $usableEnd)
+        map $rowidVarint = JossSQLiteFormat::readVarint($image, intval($payloadVarint ["next"]), true, $usableEnd)
+        int $payloadLength = $payloadVarint ["value"]
+        int $payloadStart = $rowidVarint ["next"]
+        guard ($payloadLength >= 0 && $payloadLength <= $image->len()) : {
+            throw "SQLite row payload length is outside the image"
+        }
+        int $local = $payloadLength
+        ($local > $maxLocal) ? {
+            $local = $minLocal + (($payloadLength - $minLocal) % ($usable - 4))
+            ($local > $maxLocal) ? {
+                $local = $minLocal
+            } : {
+            }
+        } : {
+        }
+        guard ($payloadStart + $local + (($local < $payloadLength) ? 4 : 0) <= $usableEnd) : {
+            throw "SQLite row payload exceeds the leaf page"
+        }
+        JossBytes $payload = self::payload($image, $header, $payloadStart, $payloadLength, $local)
+        map $record = JossSQLiteRecord::decode($payload)
+        $record ["rowid"] = $rowidVarint ["value"]
+        $record ["page"] = $page
+        $rows [] = $record
+        $i++
+    }
+    return $rows
+}
+
+private static func payload(JossBytes $image, map $header, int $start, int $length, int $local): JossBytes {
+    int $pageSize = $header ["pageSize"]
+    int $usable = $pageSize - $header ["reserved"]
+    var $out = new JossBytes()
+    int $i = 0
+    while ($i < $local) {
+        $out->writeU8($image->readU8($start + $i))
+        $i++
+    }
+    int $remaining = $length - $local
+    int $overflow = ($remaining > 0) ? $image->readU32BE($start + $local) : 0
+    map $seen = {
+}
+while ($remaining > 0) {
+    int $pageCount = intval($image->len() / $pageSize)
+    guard ($overflow > 0 && $overflow <= $pageCount) : {
+        throw "SQLite overflow page is outside the image"
+    }
+    string $key = strval($overflow)
+    guard (!isset($seen [$key])) : {
+        throw "SQLite overflow chain contains a cycle"
+    }
+    $seen [$key] = true
+    int $offset = ($overflow - 1) * $pageSize
+    int $chunk = $remaining
+    ($chunk > $usable - 4) ? {
+        $chunk = $usable - 4
+    } : {
+    }
+    int $j = 0
+    while ($j < $chunk) {
+        $out->writeU8($image->readU8($offset + 4 + $j))
+        $j++
+    }
+    $remaining = $remaining - $chunk
+    $overflow = $image->readU32BE($offset)
+}
+guard ($overflow == 0) : {
+    throw "SQLite overflow chain continues past the row payload"
+}
+return $out
+}
+}

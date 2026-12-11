@@ -1,0 +1,113 @@
+// Experimental, read-only SQLite file-format primitives.
+//
+// It does not open, lock, recover, or mutate a database. It only validates the
+// 100-byte SQLite header and decodes bounded SQLite varints.
+public class JossSQLiteFormat {
+    private static func isHeaderSignature(JossBytes $file): bool {
+        array<int> $signature = [83, 81, 76, 105, 116, 101, 32, 102, 111, 114, 109, 97, 116, 32, 51, 0]
+        int $i = 0
+        while ($i < count($signature)) {
+            guard ($file->readU8($i) == $signature [$i]) : {
+                return false
+            }
+            $i++
+        }
+        return true
+    }
+
+    private static func isValidPageSize(int $size): bool {
+        ($size == 65536) ? {
+            return true
+        }
+        int $candidate = 512
+        while ($candidate <= 32768) {
+            ($candidate == $size) ? {
+                return true
+            }
+            $candidate = $candidate * 2
+        }
+        return false
+    }
+
+    // Returns signatureOk, pageSize, reserved, encoding and headerSize.
+    // SQLite encodings are 1=UTF-8, 2=UTF-16LE and 3=UTF-16BE. Encoding zero
+    // is accepted only for a newly-created database with no text yet.
+    public static func parseHeader(JossBytes $file) : map {
+        guard ($file->len() >= 100) : {
+            throw "SQLite: file is shorter than the 100-byte database header"
+        }
+        guard (self::isHeaderSignature($file)) : {
+            throw "SQLite: invalid file signature"
+        }
+        int $rawPageSize = $file->readU16BE(16)
+        int $pageSize = ($rawPageSize == 1) ? 65536 : $rawPageSize
+        guard (self::isValidPageSize($pageSize)) : {
+            throw "SQLite: invalid page size"
+        }
+        int $reserved = $file->readU8(20)
+        guard ($pageSize - $reserved >= 480) : {
+            throw "SQLite: usable page size is below 480 bytes"
+        }
+        int $writeVersion = $file->readU8(18)
+        int $readVersion = $file->readU8(19)
+        guard (($writeVersion == 1 || $writeVersion == 2) && ($readVersion == 1 || $readVersion == 2)) : {
+            throw "SQLite: unsupported database format version"
+        }
+        guard ($file->readU8(21) == 64 && $file->readU8(22) == 32 && $file->readU8(23) == 32) : {
+            throw "SQLite: invalid database payload fractions"
+        }
+        int $encoding = $file->readU32BE(56)
+        guard ($encoding == 0 || $encoding == 1 || $encoding == 2 || $encoding == 3) : {
+            throw "SQLite: unsupported text encoding"
+        }
+        return {
+        "signatureOk": true,
+        "signature": "SQLite format 3",
+        "pageSize": $pageSize,
+        "reserved": $reserved,
+        "encoding": $encoding,
+        "headerSize": 100,
+        "readVersion": $readVersion,
+        "writeVersion": $writeVersion
+    }
+}
+
+// Record sizes and serial types must fit a positive Joss int. Table rowids
+// instead interpret all 64 bits as a signed two's-complement value.
+public static func readVarint(JossBytes $data, int $offset, bool $signed = false, int $end = - 1): map {
+    ($end == - 1) ? {
+        $end = $data->len()
+    }
+    guard ($offset >= 0 && $offset < $end && $end <= $data->len()) : {
+        throw "SQLite: varint offset is outside the buffer"
+    }
+    int $value = 0
+    int $index = 0
+    while ($index < 8) {
+        int $position = $offset + $index
+        guard ($position < $end) : {
+            throw "SQLite: truncated varint"
+        }
+        int $byte = $data->readU8($position)
+        $value = ($value * 128) + __joss_bit_and($byte, 127)
+        ($byte < 128) ? {
+            return {"value" : $value, "next": $position + 1, "bytes": $index + 1
+        }
+    }
+    $index++
+}
+int $ninth = $offset + 8
+guard ($ninth < $end) : {
+    throw "SQLite: truncated nine-byte varint"
+}
+($value > 36028797018963967) ? {
+    guard ($signed) : {
+        throw "SQLite: varint exceeds signed 64-bit range"
+    }
+    $value = $value - 72057594037927936
+}
+$value = ($value * 256) + $data->readU8($ninth)
+return {"value": $value, "next": $ninth + 1, "bytes": 9
+}
+}
+}

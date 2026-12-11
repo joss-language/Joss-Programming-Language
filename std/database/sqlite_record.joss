@@ -1,0 +1,136 @@
+// SQLite record-format decoder (file format serial types).
+// The pager supplies exactly one record payload; this module does not read
+// pages, b-trees or database headers. Integer values follow SQLite's big-endian
+// record encoding. REAL values are rendered through Joss decimal formatting.
+public record JossSQLiteField(int $serialType, mixed $value)
+
+public class JossSQLiteRecord {
+    public static func decode(JossBytes $record): map {
+        guard ($record->len() > 0) : {
+            throw "SQLite record is empty"
+        }
+        map $header = JossSQLiteFormat::readVarint($record, 0)
+        int $headerSize = $header ["value"]
+        guard ($headerSize >= $header ["next"] && $headerSize <= $record->len()) : {
+            throw "SQLite record header size is invalid"
+        }
+        array<int> $serials = []
+        int $cursor = $header ["next"]
+        while ($cursor < $headerSize) {
+            map $serial = JossSQLiteFormat::readVarint($record, $cursor, false, $headerSize)
+            int $serialType = intval($serial ["value"])
+            $serials [] = $serialType
+            $cursor = $serial ["next"]
+        }
+        guard ($cursor == $headerSize) : {
+            throw "SQLite record serial header is truncated"
+        }
+        array<JossSQLiteField> $fields = []
+        int $payload = $headerSize
+        foreach ($serials as $serialType) {
+            map $field = self::readField($record, $payload, $serialType)
+            $payload = $field ["next"]
+            $fields [] = new JossSQLiteField($serialType, $field ["value"])
+        }
+        guard ($payload == $record->len()) : {
+            throw "SQLite record payload has trailing bytes"
+        }
+        return {"fields": $fields, "headerSize": $headerSize, "next": $payload
+    }
+}
+
+private static func readField(JossBytes $record, int $offset, int $serialType): map {
+    guard ($serialType >= 0) : {
+        throw "SQLite serial type is negative"
+    }
+    ($serialType == 0) ? {
+        return {"value" : null, "next": $offset
+    }
+}
+($serialType == 8) ? {
+    return {"value" : 0, "next": $offset
+}
+}
+($serialType == 9) ? {
+    return {"value" : 1, "next": $offset
+}
+}
+($serialType == 10 || $serialType == 11) ? {
+    throw "SQLite reserved serial type"
+}
+($serialType == 1) ? {
+    return self::integer($record, $offset, 1)
+}
+: ($serialType == 2) ? {
+    return self::integer($record, $offset, 2)
+}
+: ($serialType == 3) ? {
+    return self::integer($record, $offset, 3)
+}
+: ($serialType == 4) ? {
+    return self::integer($record, $offset, 4)
+}
+: ($serialType == 5) ? {
+    return self::integer($record, $offset, 6)
+}
+: ($serialType == 6) ? {
+    return self::integer($record, $offset, 8)
+}
+: ($serialType == 7) ? {
+    return self::real($record, $offset)
+} : {
+    guard ($serialType >= 12) : {
+        throw "SQLite serial type is unsupported"
+    }
+    int $size = ($serialType - 12) >> 1
+    guard ($size <= $record->len() - $offset) : {
+        throw "SQLite record field is truncated: offset=" . strval($offset) . " serial=" . strval($serialType) . " size=" . strval($size) . " total=" . strval($record->len())
+    }
+    ($serialType % 2 == 0) ? {
+        return {"value" : $record->slice($offset, $size), "next": $offset + $size
+    }
+}
+return {"value": self::bytesToString($record->slice($offset, $size)), "next": $offset + $size
+}
+}
+}
+
+private static func integer(JossBytes $record, int $offset, int $width): map {
+    guard ($offset + $width <= $record->len()) : {
+        throw "SQLite integer field is truncated"
+    }
+    int $first = $record->readU8($offset)
+    int $value = ($first >= 128) ? $first - 256 : $first
+    int $i = 1
+    while ($i < $width) {
+        $value = ($value * 256) + $record->readU8($offset + $i)
+        $i++
+    }
+    return {"value": $value, "next": $offset + $width
+}
+}
+
+private static func real(JossBytes $record, int $offset): map {
+    guard ($offset + 8 <= $record->len()) : {
+        throw "SQLite REAL field is truncated"
+    }
+    int $high = $record->readU32BE($offset)
+    int $low = $record->readU32BE($offset + 4)
+    ($high >= 2147483648) ? {
+        $high = $high - 4294967296
+    }
+    int $bits = ($high * 4294967296) + $low
+    return {"value" : __joss_decimal_format(__joss_decimal_from_float_bits($bits)), "next": $offset + 8
+}
+}
+
+private static func bytesToString(JossBytes $bytes): string {
+    string $value = ""
+    int $i = 0
+    while ($i < $bytes->len()) {
+        $value = $value . __joss_byte_string($bytes->readU8($i))
+        $i++
+    }
+    return $value
+}
+}

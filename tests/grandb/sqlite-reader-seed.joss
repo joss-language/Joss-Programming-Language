@@ -1,0 +1,13 @@
+guard (env("DB", "") == "sqlite" && __joss_db_is_connected()) : {
+    throw "The SQLite reference database is unavailable"
+}
+__joss_db_execute("PRAGMA page_size=512")
+__joss_db_execute("CREATE TABLE values_fixture (id INTEGER PRIMARY KEY, number INTEGER, truth INTEGER, title TEXT, binary BLOB, floating REAL, missing TEXT)")
+__joss_db_execute("INSERT INTO values_fixture VALUES (-4,-4294967297,1,'otoño 日本語',X'410042',-0.15625,NULL)")
+__joss_db_execute("INSERT INTO values_fixture VALUES (5,281474976710655,0,'segundo',zeroblob(1800),0.5,'')")
+__joss_db_execute("WITH RECURSIVE ids(i) AS (SELECT 10 UNION ALL SELECT i+1 FROM ids WHERE i<80) INSERT INTO values_fixture SELECT i,i,0,'fila con espacio suficiente para dividir páginas',X'00',0.0,NULL FROM ids")
+array $root = __joss_db_query("SELECT rootpage FROM sqlite_schema WHERE name = ?", ["values_fixture"])
+guard (count($root) == 1) : {
+    throw "The SQLite reference table was not created"
+}
+print("SQLITE_SEED_OK")

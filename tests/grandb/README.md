@@ -72,5 +72,15 @@ pwsh -File tests/grandb/run-sqlserver-contract.ps1 -Joss .\joss.exe
 
 SQLSERVER_GRANDB_JIT_AOT_OK confirma el uso de RPC con bindings, los valores
 decimales y Unicode, las transacciones y la recuperación tras un error SQL.
+Para probar el lector SQLite de imágenes inmutables en JIT y AOT, usa:
+
+~~~powershell
+pwsh -File tests/grandb/run-sqlite-reader.ps1 -Joss .\joss.exe
+~~~
+
+El runner genera la imagen con SQLite de referencia. El lector verifica
+sqlite_schema, el árbol B de una tabla con rowid, valores UTF-8 y binarios,
+páginas de desbordamiento y el rechazo de una página incompleta. También
+inspecciona el ejecutable AOT para comprobar que carece de imports de SQLite.
 Al terminar, ejecuta `docker compose -f tests/grandb/compose.yaml --profile sqlserver down`
 para detener el proyecto de pruebas.

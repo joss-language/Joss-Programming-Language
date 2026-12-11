@@ -804,6 +804,29 @@ func assertDifferential(t *testing.T, name string, source string) {
 	}
 }
 
+func TestDifferential_SQLiteSignedVarint(t *testing.T) {
+	const source = `
+JossBytes $bytes = new JossBytes()
+foreach ([255, 255, 255, 255, 255, 255, 255, 255, 252, 129, 0] as $byte) {
+    $bytes->writeU8($byte)
+}
+map $rowid = JossSQLiteFormat::readVarint($bytes, 0, true)
+map $length = JossSQLiteFormat::readVarint($bytes, 9, false, 11)
+print(intval($rowid ["value"]))
+print(intval($rowid ["next"]))
+print(intval($length ["value"]))
+`
+	const want = "-4\n9\n128"
+	interpreted, ok, detail := runInterpreter(t, source)
+	if got := strings.TrimSpace(strings.ReplaceAll(interpreted, "\r\n", "\n")); !ok || got != want {
+		t.Fatalf("interpreter: output %q, error %s, want %q", got, detail, want)
+	}
+	native, exit, err := compileAndRunNativeWithUnits(t, source, "sqlite_signed_varint", std.GetStdlibUnits())
+	if got := strings.TrimSpace(strings.ReplaceAll(native, "\r\n", "\n")); err != nil || exit != 0 || got != want {
+		t.Fatalf("native: output %q, exit %d, error %v, want %q", got, exit, err, want)
+	}
+}
+
 func TestDifferential_PostgreSQLDataRow(t *testing.T) {
 	const source = `
 var $packet = new JossBytes()

@@ -1,0 +1,43 @@
+public func checkSQLiteTree(): void {
+    array<int> $image = __joss_file_get_bytes(env("JOSS_SQLITE_IMAGE", ""))
+    JossBytes $bytes = new JossBytes()
+    $bytes->data = $image
+    $bytes->len = count($image)
+    array $schema = JossSQLiteBTree::scan($bytes, 1)
+    int $rootPage = 0
+    foreach ($schema as $entry) {
+        array<JossSQLiteField> $fields = $entry ["fields"]
+        (strval($fields [0]->value) == "table" && strval($fields [1]->value) == "values_fixture") ? {
+            $rootPage = intval($fields [3]->value)
+        }
+    }
+    guard ($rootPage > 1) : {
+        throw "The SQLite reader did not find values_fixture in sqlite_schema"
+    }
+    array $data = JossSQLiteBTree::scan($bytes, $rootPage)
+    guard (count($data) == 73 && intval($data [0] ["rowid"]) == - 4 && intval($data [1] ["rowid"]) == 5 && intval($data [72] ["rowid"]) == 80) : {
+        throw "The SQLite reader did not preserve table rowids and ordering"
+    }
+    bool $refused = false
+    JossBytes $truncated = $bytes->slice(0, $bytes->len() - 1)
+    try {
+        JossSQLiteBTree::scan($truncated, $rootPage)
+    }  catch ($failure) {
+        $refused = str_contains(strval($failure), "complete pages")
+    }
+    guard ($refused) : {
+        throw "SQLite reader did not reject an incomplete page"
+    }
+    array<JossSQLiteField> $first = $data [0] ["fields"]
+    array<JossSQLiteField> $second = $data [1] ["fields"]
+    JossBytes $blob = $first [4]->value
+    JossBytes $overflow = $second [4]->value
+    guard (intval($first [1]->value) == - 4294967297 && strval($first [3]->value) == "otoño 日本語" && $blob->len() == 3 && $blob->readU8(1) == 0 && strval($first [5]->value) == "-0.15625" && $first [6]->value === null) : {
+        throw "The SQLite reader changed a value on a leaf page"
+    }
+    guard ($overflow->len() == 1800 && $overflow->readU8(1799) == 0 && $second [6]->value === "") : {
+        throw "The SQLite reader did not preserve the overflow payload or the empty string"
+    }
+}
+checkSQLiteTree()
+print("SQLITE_READER_OK")
