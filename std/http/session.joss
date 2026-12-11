@@ -17,7 +17,7 @@ Init() {
 }
 
 public static func generateId(): string {
-    return "s2_" . __joss_csprng_hex()
+    return "s2_" . str_replace("-", "", UUID::v4())
 }
 
 private static func validId(string $id, string $prefix): bool {
@@ -26,8 +26,7 @@ private static func validId(string $id, string $prefix): bool {
     }
     int $i = 3
     while ($i < 35) {
-        int $byte = __joss_string_byte_at($id, $i)
-        (($byte < 48 || $byte > 57) && ($byte < 97 || $byte > 102)) ? {
+        (!str_contains("0123456789abcdef", substr($id, $i, 1))) ? {
             return false
         }
         $i++
@@ -41,7 +40,7 @@ public static func useDatabase() : void {
 
 public static func initializeHttp(): void {
     string $configured = trim(env("JWT_SECRET", env("APP_KEY", "")))
-    Session::$guestSecret = ($configured == "") ? __joss_csprng_hex() : $configured
+    Session::$guestSecret = ($configured == "") ? UUID::v4() : $configured
 }
 
 public static func parseCookies(string $cookieHeader): map {
@@ -112,7 +111,7 @@ $newToken ? {
     $sess->id = Session::generateId()
     $sess->data = {
 }
-$sess->setCsrf(__joss_csprng_hex())
+$sess->setCsrf(UUID::v4())
 }
 (!$database || $newToken) ? {
     __joss_session_save($sess->id, $sess->data)
@@ -126,7 +125,7 @@ private func setCsrf(string $token) : void {
 }
 
 private func newGuestId() : void {
-    $this->id = "a2_" . __joss_csprng_hex()
+    $this->id = "a2_" . str_replace("-", "", UUID::v4())
     $this->setCsrf(__joss_http_guest_csrf(Session::$guestSecret, $this->id))
 }
 
@@ -142,7 +141,7 @@ public func saveHttp(bool $isApi) : bool {
         ($guestId) ? {
             JossSessionRuntimeState::forgetMemory($this->id)
             $this->id = Session::generateId()
-            $this->setCsrf(__joss_csprng_hex())
+            $this->setCsrf(UUID::v4())
         }
         return __joss_session_save($this->id, $this->data) ? true : false
     }

@@ -438,7 +438,9 @@ func (r *Runtime) executeNativeMethod(instance *Instance, method string, args []
 	currentClass := instance.Class
 	for currentClass != nil {
 		className := currentClass.Name.Value
-		if owner := r.Functions["__joss_host_"+className+"_"+method]; owner != nil && owner.Body != nil {
+		// The reference evaluator uses the existing UUID handler for OS entropy.
+		// The Joss implementation requires native raw memory and is lowered by IR.
+		if owner := r.Functions["__joss_host_"+className+"_"+method]; className != "UUID" && owner != nil && owner.Body != nil {
 			required := 0
 			for _, parameter := range owner.Parameters {
 				if parameter.DefaultValue == nil {

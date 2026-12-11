@@ -477,7 +477,7 @@ string $jwtCookie = strval($reqCookies ["joss_token"] ?? "")
 // Auto-initialize CSRF token on session if missing (Go ensureCSRFToken parity)
 string $initCsrf = strval($webSession->get("csrf_token", ""))
 (strlen($initCsrf) == 0) ? {
-    string $newCsrf = __joss_csprng_hex()
+    string $newCsrf = UUID::v4()
     $webSession->put("csrf_token", $newCsrf)
 }
 JossSessionRuntimeState::$activeCsrf = strval($webSession->get("csrf_token", ""))
