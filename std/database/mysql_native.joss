@@ -59,6 +59,24 @@ private func __joss_mysql_append_str(array<int> $dst, string $s): array<int> {
     return $dst
 }
 
+// caching_sha2_password fast-auth token:
+// SHA256(password) XOR SHA256(SHA256(SHA256(password)) || nonce).
+// Keep this separate from mysql_native_password so the two challenge
+// constructions cannot be accidentally mixed when the handshake evolves.
+private func __joss_mysql_caching_sha2_token(array<int> $password, array<int> $nonce): array<int> {
+    array<int> $stage1 = __joss_sha256_bytes($password)
+    array<int> $stage2 = __joss_sha256_bytes($stage1)
+    array<int> $seed = __joss_mysql_append_bytes($stage2, $nonce)
+    array<int> $mask = __joss_sha256_bytes($seed)
+    array<int> $token = []
+    int $i = 0
+    while ($i < 32 && $i < count($stage1) && $i < count($mask)) {
+        $token [] = __joss_bit_xor($stage1 [$i], $mask [$i])
+        $i = $i + 1
+    }
+    return $token
+}
+
 private func __joss_mysql_read_pkt(mixed $fd): array<int> {
     array<int> $hdr = __joss_tcp_read_byte_array($fd, 4)
     (count($hdr) < 4) ? {
@@ -180,15 +198,7 @@ public func __joss_mysql_connect(string $hostPort, string $user, string $pass, s
     (strlen($pass) > 0) ? {
         array<int> $passBytes = __joss_mysql_str_to_bytes($pass)
         ($useSha256) ? {
-            array<int> $s1 = __joss_sha256_bytes($passBytes)
-            array<int> $s2 = __joss_sha256_bytes($s1)
-            array<int> $s2Salt = __joss_mysql_append_bytes($s2, $salt)
-            array<int> $s3 = __joss_sha256_bytes($s2Salt)
-            int $ti = 0
-            while ($ti < 32 && $ti < count($s1) && $ti < count($s3)) {
-                $authResp [] = __joss_bit_xor($s1 [$ti], $s3 [$ti])
-                $ti = $ti + 1
-            }
+            $authResp = __joss_mysql_caching_sha2_token($passBytes, $salt)
         } : {
             array<int> $s1 = __joss_sha1_bytes($passBytes)
             array<int> $s2 = __joss_sha1_bytes($s1)
@@ -221,6 +231,14 @@ public func __joss_mysql_connect(string $hostPort, string $user, string $pass, s
     // caching_sha2_password fast-auth success: 0x01 0x03 followed by OK packet (0x00)
     (count($okPkt) >= 2 && $okPkt [0] == 1 && $okPkt [1] == 3) ? {
         $okPkt = __joss_mysql_read_pkt($fd)
+    }
+    // 0x01 0x04 asks for full authentication. Completing that exchange
+    // requires TLS or RSA public-key encryption; never send a clear password
+    // and never silently downgrade to mysql_native_password.
+    (count($okPkt) >= 2 && $okPkt [0] == 1 && $okPkt [1] == 4) ? {
+        JossMySQLState::$lastError = "caching_sha2_password full authentication requires TLS or RSA public-key support"
+        __joss_tcp_close($fd)
+        return false
     }
     (count($okPkt) > 0 && $okPkt [0] == 0) ? {
         (JossMySQLState::$wirePermit == null) ? {
@@ -293,7 +311,7 @@ private func __joss_mysql_prepared_count(JossBytes $packet, int $offset) : int {
     return $size
 }
 
-private func __joss_mysql_prepared_eof(JossBytes $packet): bool {
+private func __joss_mysql_prepared_eof(JossBytes $packet) : bool {
     return $packet->len() == 5 && $packet->readU8(0) == 254
 }
 

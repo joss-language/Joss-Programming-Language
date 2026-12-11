@@ -1,0 +1,9 @@
+// The disposable account has not connected yet, so MySQL requires full auth.
+guard (env("DB", "") == "mysql" && env("DB_NAME", "") == "joss_grandb_test" && str_starts_with(env("DB_HOST", ""), "127.0.0.1:")) : {
+    throw "Use the disposable MySQL service from tests/grandb/compose.yaml"
+}
+bool $connected = __joss_mysql_connect(env("DB_HOST"), env("DB_USER"), env("DB_PASS"), env("DB_NAME"))
+guard (!$connected && str_contains(JossMySQLState::$lastError, "full authentication requires TLS or RSA public-key support")) : {
+    throw "MySQL did not report an unsupported full authentication exchange"
+}
+print("MYSQL_COLD_AUTH_REJECTED")

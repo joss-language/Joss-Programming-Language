@@ -57,6 +57,17 @@ try {
     $env:DB_PASS = $password
     $env:DB_DATABASE = $env:DB_NAME
 
+    $outDir = Join-Path $env:TEMP ("joss-grandb-aot-" + $project)
+    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+    $extension = if ($env:OS -eq "Windows_NT") { ".exe" } else { "" }
+    $coldSource = Join-Path $repo "tests/grandb/mysql-cold-auth.joss"
+    $coldBinary = Join-Path $outDir ("mysql-cold-auth" + $extension)
+    $coldBuild = @("build", $coldSource)
+    if (-not [string]::IsNullOrWhiteSpace($Target)) { $coldBuild += "--target=$Target" }
+    Invoke-Joss @("run", $coldSource) "MYSQL_COLD_AUTH_REJECTED"
+    Invoke-Joss ($coldBuild + @("-o", $coldBinary)) ""
+    Invoke-Binary $coldBinary "MYSQL_COLD_AUTH_REJECTED"
+
     # Prime caching_sha2_password through the official client. This is a local
     # disposable handshake only; the password is never written to the output.
     & docker compose -p $project -f $compose exec -T -e "MYSQL_PWD=$password" mysql mysql -h mysql -u joss_test -D joss_grandb_test --get-server-public-key -Nse "SELECT 1" 2>$null | Out-Null
@@ -70,10 +81,7 @@ try {
         Invoke-Joss @("run", $case.Path) $case.Marker
     }
 
-    $outDir = Join-Path $env:TEMP ("joss-grandb-aot-" + $project)
-    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
     foreach ($case in $sources) {
-        $extension = if ($env:OS -eq "Windows_NT") { ".exe" } else { "" }
         $binary = Join-Path $outDir ($case.Name + $extension)
         $buildArgs = @("build", $case.Path)
         if (-not [string]::IsNullOrWhiteSpace($Target)) { $buildArgs += "--target=$Target" }
