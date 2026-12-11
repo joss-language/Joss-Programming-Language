@@ -1,0 +1,21 @@
+public func makeSQLiteFixture(): void {
+    array<string> $columns = ["id", "number", "flag", "title", "amount", "real_value", "optional"]
+    array<string> $types = ["INTEGER", "INTEGER", "INTEGER", "TEXT", "TEXT", "REAL", "TEXT"]
+    array<JossSQLiteImageRow> $rows = [
+    new JossSQLiteImageRow(- 4, [- 4294967297, true, "otoño 日本語", 9223372036854775808.01m, - 0.15625, null]),
+    new JossSQLiteImageRow(72057594037927936, [281474976710655, false, "", - 2.50m, 0.5, "segundo"])
+    ]
+    JossBytes $image = JossSQLiteImageWriter::buildTable("written_fixture", $columns, $types, $rows, 512)
+    array $decoded = JossSQLiteBTree::scan($image, 2)
+    guard (count($decoded) == 2 && intval($decoded [0] ["rowid"]) == - 4 && intval($decoded [1] ["rowid"]) == 72057594037927936) : {
+        throw "SQLite image writer produced incorrect rowids"
+    }
+    string $alphabet = "0123456789abcdef"
+    string $hex = ""
+    foreach ($image->data as $byte) {
+        $hex = $hex . substr($alphabet, $byte >> 4, 1) . substr($alphabet, $byte % 16, 1)
+    }
+    print($hex)
+}
+makeSQLiteFixture()
+print("SQLITE_WRITER_OK")

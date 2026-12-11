@@ -1,0 +1,126 @@
+// Encodes SQLite record headers and big-endian scalar values.
+public class JossSQLiteRecordWriter {
+    public static func encode(array $values): JossBytes {
+        JossBytes $types = new JossBytes()
+        JossBytes $payload = new JossBytes()
+        foreach ($values as $value) {
+            JossSQLiteRecordWriter::encodeField($types, $payload, $value)
+        }
+        int $length = $types->len()
+        JossBytes $record = new JossBytes()
+        int $headerSize = $length + 1
+        JossSQLiteRecordWriter::writeVarint($record, $headerSize)
+        while ($headerSize != $length + $record->len()) {
+            $headerSize = $length + $record->len()
+            $record->reset()
+            JossSQLiteRecordWriter::writeVarint($record, $headerSize)
+        }
+        foreach ($types->data as $byte) {
+            $record->writeU8($byte)
+        }
+        foreach ($payload->data as $byte) {
+            $record->writeU8($byte)
+        }
+        return $record
+    }
+
+    public static func writeVarint(JossBytes $out, int $value): void {
+        // The ninth byte uses eight data bits. All earlier bytes use seven.
+        ($value < 0 || $value > 72057594037927935) ? {
+            int $shift = 57
+            while ($shift >= 8) {
+                $out->writeU8(128 + __joss_bit_and($value >> $shift, 127))
+                $shift = $shift - 7
+            }
+            $out->writeU8($value)
+            return
+        }
+        int $shift = 49
+        while ($shift > 0 && ($value >> $shift) == 0) {
+            $shift = $shift - 7
+        }
+        while ($shift > 0) {
+            $out->writeU8(128 + __joss_bit_and($value >> $shift, 127))
+            $shift = $shift - 7
+        }
+        $out->writeU8(__joss_bit_and($value, 127))
+    }
+
+    private static func encodeField(JossBytes $types, JossBytes $payload, mixed $value) : void {
+        int $kind = __joss_value_kind($value)
+        ($kind == 0) ? {
+            $types->writeU8(0)
+            return
+        }
+        ($kind == 1 || $kind == 3) ? {
+            int $integer = intval($value)
+            ($integer == 0 || $integer == 1) ? {
+                $types->writeU8(8 + $integer)
+                return
+            }
+            int $serial = JossSQLiteRecordWriter::integerType($integer)
+            $types->writeU8($serial)
+            int $width = ($serial < 5) ? $serial : 2 * ($serial - 2)
+            JossSQLiteRecordWriter::writeInteger($payload, $integer, $width)
+            return
+        }
+        ($kind == 2) ? {
+            decimal $number = decimal(floatval($value))
+            JossDecimalParts $parts = __joss_decimal_parse(strval($number))
+            $types->writeU8(7)
+            JossSQLiteRecordWriter::writeInteger($payload, __joss_decimal_to_float_bits($parts), 8)
+            return
+        }
+        guard ($kind == 4 || $kind == 10) : {
+            throw "SQLite record cannot represent this Joss value"
+        }
+        int $length = __joss_binary_length($value)
+        ($length >= 0) ? {
+            JossSQLiteRecordWriter::writeVarint($types, 12 + 2 * $length)
+            int $i = 0
+            while ($i < $length) {
+                $payload->writeU8(__joss_string_byte_at($value, $i))
+                $i++
+            }
+            return
+        }
+        string $text = strval($value)
+        $length = 0
+        int $byte = __joss_string_byte_at($text, 0)
+        while ($byte != 0) {
+            $payload->writeU8($byte)
+            $length++
+            $byte = __joss_string_byte_at($text, $length)
+        }
+        // Joss decimal values have no native SQLite storage class. Preserve
+        // their decimal digits in TEXT affinity columns without rounding.
+        JossSQLiteRecordWriter::writeVarint($types, 13 + 2 * $length)
+    }
+
+    private static func integerType(int $value) : int {
+        ($value >= - 128 && $value <= 127) ? {
+            return 1
+        }
+        ($value >= - 32768 && $value <= 32767) ? {
+            return 2
+        }
+        ($value >= - 8388608 && $value <= 8388607) ? {
+            return 3
+        }
+        ($value >= - 2147483648 && $value <= 2147483647) ? {
+            return 4
+        }
+        ($value >= - 140737488355328 && $value <= 140737488355327) ? {
+            return 5
+        }
+        return 6
+    }
+
+    private static func writeInteger(JossBytes $out, int $bits, int $width) : void {
+        int $shift = ($width - 1) * 8
+        while ($shift >= 0) {
+            $out->writeU8($bits >> $shift)
+            $shift = $shift - 8
+        }
+    }
+}

@@ -82,5 +82,8 @@ El runner genera la imagen con SQLite de referencia. El lector verifica
 sqlite_schema, el árbol B de una tabla con rowid, valores UTF-8 y binarios,
 páginas de desbordamiento y el rechazo de una página incompleta. También
 inspecciona el ejecutable AOT para comprobar que carece de imports de SQLite.
+La prueba TestDifferential_SQLiteImageWriter compara las imágenes generadas
+en JIT y AOT, inspecciona el binario AOT y valida los archivos con
+PRAGMA integrity_check y consultas de SQLite.
 Al terminar, ejecuta `docker compose -f tests/grandb/compose.yaml --profile sqlserver down`
 para detener el proyecto de pruebas.

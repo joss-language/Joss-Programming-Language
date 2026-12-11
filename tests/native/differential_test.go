@@ -3,6 +3,7 @@ package native_test
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"os"
@@ -827,6 +828,70 @@ print(intval($length ["value"]))
 	}
 }
 
+func TestDifferential_SQLiteImageWriter(t *testing.T) {
+	dir := t.TempDir()
+	fixtures := filepath.Join(wbRepoRoot(t), "tests", "grandb")
+	source := filepath.Join(fixtures, "sqlite-writer.joss")
+	verify := filepath.Join(fixtures, "sqlite-writer-verify.joss")
+	joss := wbBuildJossCLI(t)
+
+	run := func(env []string, program string, args ...string) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, program, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), env...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("run %s %v: %v\n%s", program, args, err, out)
+		}
+		return wbNormalizeOutput(string(out))
+	}
+	decode := func(label, output string) []byte {
+		t.Helper()
+		lines := strings.Split(output, "\n")
+		if len(lines) != 2 || lines[1] != "SQLITE_WRITER_OK" {
+			t.Fatalf("%s: missing SQLite image or completion marker", label)
+		}
+		image, err := hex.DecodeString(lines[0])
+		if err != nil || len(image) != 1024 {
+			t.Fatalf("%s: image length %d, error %v", label, len(image), err)
+		}
+		return image
+	}
+
+	artifact, output, err := wbBuildWithCLI(t, dir, source, "sqlite-writer", "native")
+	if err != nil {
+		t.Fatalf("build writer: %v\n%s", err, output)
+	}
+	imageDeps, err := os.ReadFile(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imageDeps = bytes.ToLower(imageDeps)
+	for _, library := range []string{"sqlite3.dll", "libsqlite3.so", "libsqlite3.dylib"} {
+		if bytes.Contains(imageDeps, []byte(library)) {
+			t.Fatalf("writer references external library %s", library)
+		}
+	}
+
+	jit := decode("JIT", run(nil, joss, "run", source))
+	aot := decode("AOT", run(nil, artifact))
+	if !bytes.Equal(jit, aot) {
+		t.Fatal("JIT and AOT wrote different SQLite bytes")
+	}
+	db := filepath.Join(dir, "reference.sqlite")
+	for _, image := range [][]byte{jit, aot} {
+		if err := os.WriteFile(db, image, 0600); err != nil {
+			t.Fatal(err)
+		}
+		env := []string{"DB=sqlite", "DB_DATABASE=" + db}
+		if got := run(env, joss, "run", verify); got != "SQLITE_REFERENCE_INTEGRITY_OK" {
+			t.Fatalf("SQLite reference output %q", got)
+		}
+	}
+}
 func TestDifferential_PostgreSQLDataRow(t *testing.T) {
 	const source = `
 var $packet = new JossBytes()

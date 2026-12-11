@@ -1,0 +1,149 @@
+// Builds a fresh SQLite image. The caller owns the resulting bytes and can
+// persist them as a new file after encoding succeeds.
+public record JossSQLiteImageRow(int $rowid, array $values)
+
+public class JossSQLiteImageWriter {
+    public static func buildTable(string $name, array<string> $columns, array<string> $types, array<JossSQLiteImageRow> $rows, int $pageSize = 4096): JossBytes {
+        guard ($pageSize >= 512 && $pageSize <= 65536 && __joss_bit_and($pageSize, $pageSize - 1) == 0) : {
+            throw "SQLite image writer received an invalid page size"
+        }
+        guard (!str_starts_with(strtolower($name), "sqlite_")) : {
+            throw "SQLite table name is reserved"
+        }
+        string $sql = JossSQLiteImageWriter::createTableSQL($name, $columns, $types)
+        JossBytes $image = new JossBytes()
+        int $offset = 0
+        while ($offset < $pageSize * 2) {
+            $image->writeU8(0)
+            $offset++
+        }
+        JossSQLiteImageWriter::writeHeader($image, $pageSize)
+        JossBytes $entry = JossSQLiteRecordWriter::encode(["table", $name, $name, 2, $sql])
+        array<JossBytes> $schema = [JossSQLiteImageWriter::cell(1, $entry, $pageSize)]
+        JossSQLiteImageWriter::writeLeaf($image, 0, 100, $pageSize, $schema)
+
+        bool $first = true
+        int $previous = 0
+        array<JossBytes> $cells = []
+        foreach ($rows as $row) {
+            guard ($first || $row->rowid > $previous) : {
+                throw "SQLite image rows require unique rowids in ascending order"
+            }
+            array $values = $row->values
+            guard (count($values) == count($columns) - 1) : {
+                throw "SQLite row has the wrong number of values"
+            }
+            // The first column aliases the rowid and occupies a null field.
+            array $storage = [null]
+            foreach ($values as $value) {
+                $storage [] = $value
+            }
+            JossBytes $record = JossSQLiteRecordWriter::encode($storage)
+            $cells [] = JossSQLiteImageWriter::cell($row->rowid, $record, $pageSize)
+            $previous = $row->rowid
+            $first = false
+        }
+        JossSQLiteImageWriter::writeLeaf($image, $pageSize, $pageSize, $pageSize, $cells)
+        return $image
+    }
+
+    private static func quoteIdentifier(string $name): string {
+        guard ($name != "" && __joss_schema_valid_prefix($name)) : {
+            throw "SQLite image writer received an invalid identifier"
+        }
+        return "\"" . $name . "\""
+    }
+
+    private static func createTableSQL(string $name, array<string> $columns, array<string> $types): string {
+        int $count = count($columns)
+        guard ($count > 0 && $count == count($types) && $types [0] == "INTEGER") : {
+            throw "SQLite image requires an INTEGER PRIMARY KEY as the first column"
+        }
+        string $sql = "CREATE TABLE " . JossSQLiteImageWriter::quoteIdentifier($name) . " ("
+        $sql = $sql . JossSQLiteImageWriter::quoteIdentifier($columns [0]) . " INTEGER PRIMARY KEY"
+        map<string, bool> $seen = {
+    }
+    $seen [strtolower($columns [0])] = true
+    int $i = 1
+    while ($i < $count) {
+        string $column = $columns [$i]
+        string $key = strtolower($column)
+        guard (!isset($seen [$key])) : {
+            throw "SQLite image has duplicate column names"
+        }
+        $seen [$key] = true
+        string $type = $types [$i]
+        guard ($type == "INTEGER" || $type == "TEXT" || $type == "BLOB" || $type == "REAL" || $type == "NUMERIC") : {
+            throw "SQLite image writer received an unsupported column type"
+        }
+        $sql = $sql . ", " . JossSQLiteImageWriter::quoteIdentifier($column) . " " . $type
+        $i++
+    }
+    return $sql . ")"
+}
+
+private static func writeHeader(JossBytes $image, int $pageSize): void {
+    array<int> $signature = [83, 81, 76, 105, 116, 101, 32, 102, 111, 114, 109, 97, 116, 32, 51, 0]
+    int $offset = 0
+    foreach ($signature as $byte) {
+        $image->writeAt($offset, $byte)
+        $offset++
+    }
+    JossSQLiteImageWriter::writeU16($image, 16, $pageSize == 65536 ? 1 : $pageSize)
+    $image->writeAt(18, 1)
+    $image->writeAt(19, 1)
+    $image->writeAt(21, 64)
+    $image->writeAt(22, 32)
+    $image->writeAt(23, 32)
+    $image->writeAt(27, 1) // Change counter.
+    $image->writeAt(31, 2) // Number of pages.
+    $image->writeAt(43, 1) // Schema cookie.
+    $image->writeAt(47, 4) // Schema format.
+    $image->writeAt(59, 1) // UTF-8.
+    $image->writeAt(95, 1) // Version-valid-for counter.
+}
+
+private static func cell(int $rowid, JossBytes $record, int $pageSize): JossBytes {
+    guard ($record->len() <= $pageSize - 35) : {
+        throw "SQLite image writer requires a payload that fits without overflow"
+    }
+    JossBytes $cell = new JossBytes()
+    JossSQLiteRecordWriter::writeVarint($cell, $record->len())
+    JossSQLiteRecordWriter::writeVarint($cell, $rowid)
+    foreach ($record->data as $byte) {
+        $cell->writeU8($byte)
+    }
+    return $cell
+}
+
+private static func writeLeaf(JossBytes $image, int $pageOffset, int $base, int $pageSize, array<JossBytes> $cells): void {
+    int $content = $pageSize
+    int $count = count($cells)
+    int $pointerEnd = $base + 8 + 2 * $count
+    guard ($pointerEnd <= $pageOffset + $pageSize) : {
+        throw "SQLite image leaf has too many cell pointers"
+    }
+    int $index = 0
+    foreach ($cells as $cell) {
+        $content = $content - $cell->len()
+        guard ($pageOffset + $content >= $pointerEnd) : {
+            throw "SQLite image writer requires all table rows to fit in one leaf"
+        }
+        JossSQLiteImageWriter::writeU16($image, $base + 8 + 2 * $index, $content)
+        int $offset = $pageOffset + $content
+        foreach ($cell->data as $byte) {
+            $image->writeAt($offset, $byte)
+            $offset++
+        }
+        $index++
+    }
+    $image->writeAt($base, 13)
+    JossSQLiteImageWriter::writeU16($image, $base + 3, $count)
+    JossSQLiteImageWriter::writeU16($image, $base + 5, $content)
+}
+
+private static func writeU16(JossBytes $image, int $offset, int $number): void {
+    $image->writeAt($offset, $number >> 8)
+    $image->writeAt($offset + 1, $number)
+}
+}

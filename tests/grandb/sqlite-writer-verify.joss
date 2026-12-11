@@ -1,0 +1,23 @@
+public func verifySQLiteWriter(): void {
+    guard (env("DB", "") == "sqlite" && __joss_db_is_connected()) : {
+        throw "The SQLite reference driver is unavailable"
+    }
+    array $integrity = __joss_db_query("PRAGMA integrity_check")
+    guard (count($integrity) == 1 && strval($integrity [0] ["integrity_check"]) == "ok") : {
+        throw "SQLite integrity_check rejected the Joss image"
+    }
+    array $rows = __joss_db_query("SELECT id, number, flag, title, amount, CAST(real_value AS TEXT) AS real_text, optional FROM written_fixture ORDER BY id")
+    guard (count($rows) == 2) : {
+        throw "SQLite could not read the two Joss-written rows"
+    }
+    map $first = $rows [0]
+    map $second = $rows [1]
+    guard (intval($first ["id"]) == - 4 && intval($first ["number"]) == - 4294967297 && intval($first ["flag"]) == 1 && $first ["title"] == "otoño 日本語" && $first ["amount"] == "9223372036854775808.01" && $first ["real_text"] == "-0.15625" && $first ["optional"] === null) : {
+        throw "SQLite read unexpected values from the first row: " . json_encode($first)
+    }
+    guard (intval($second ["id"]) == 72057594037927936 && intval($second ["number"]) == 281474976710655 && intval($second ["flag"]) == 0 && $second ["title"] == "" && $second ["amount"] == "-2.5" && $second ["real_text"] == "0.5" && $second ["optional"] == "segundo") : {
+        throw "SQLite read unexpected values from the second row: " . json_encode($second)
+    }
+}
+verifySQLiteWriter()
+print("SQLITE_REFERENCE_INTEGRITY_OK")
