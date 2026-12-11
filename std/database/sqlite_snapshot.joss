@@ -1,0 +1,52 @@
+// Opens a stable, offline SQLite database image. The caller supplies an
+// immutable copy or ensures all writers are closed for the entire operation.
+public class JossSQLiteSnapshot {
+    private JossBytes $image
+
+    public func Init(string $path, int $maxBytes): void {
+        self::checkSidecars($path)
+        JossBytes $image = JossOS::readFileBytes($path, $maxBytes)
+        self::checkSidecars($path)
+        map $header = JossSQLiteFormat::parseHeader($image)
+        guard (intval($header ["readVersion"]) == 1 && intval($header ["writeVersion"]) == 1) : {
+            throw "SQLite snapshot requires a database in rollback journal mode"
+        }
+        int $pageSize = intval($header ["pageSize"])
+        guard ($image->len() % $pageSize == 0) : {
+            throw "SQLite image is not aligned to complete pages"
+        }
+        int $declaredPages = $image->readU32BE(28)
+        // The page count is authoritative only when both counters match.
+        ($declaredPages > 0 && $image->readU32BE(24) == $image->readU32BE(92)) ? {
+            guard ($declaredPages * $pageSize == $image->len()) : {
+                throw "SQLite snapshot page count does not match its file size"
+            }
+        }
+        $this->image = $image
+    }
+
+    public func scanTable(string $name): array<mixed> {
+        string $key = strtolower($name)
+        array<mixed> $schema = JossSQLiteBTree::scan($this->image, 1)
+        foreach ($schema as $entry) {
+            array<JossSQLiteField> $fields = $entry ["fields"]
+            guard (count($fields) == 5) : {
+                throw "SQLite schema entry has an invalid field count"
+            }
+            ($fields [0]->value === "table" && strtolower(strval($fields [1]->value)) == $key) ? {
+                int $root = intval($fields [3]->value)
+                guard ($root > 1) : {
+                    throw "SQLite snapshot requires a stored rowid table"
+                }
+                return JossSQLiteBTree::scan($this->image, $root)
+            }
+        }
+        throw "SQLite snapshot table not found: " . $name
+    }
+
+    private static func checkSidecars(string $path): void {
+        guard (!file_exists($path . "-journal") &&!file_exists($path . "-wal") &&!file_exists($path . "-shm")) : {
+            throw "SQLite snapshot has a journal or WAL sidecar"
+        }
+    }
+}

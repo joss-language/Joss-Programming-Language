@@ -1,32 +1,10 @@
 public func checkSQLiteTree(): void {
-    array<int> $image = __joss_file_get_bytes(env("JOSS_SQLITE_IMAGE", ""))
-    JossBytes $bytes = new JossBytes()
-    $bytes->data = $image
-    $bytes->len = count($image)
-    array $schema = JossSQLiteBTree::scan($bytes, 1)
-    int $rootPage = 0
-    foreach ($schema as $entry) {
-        array<JossSQLiteField> $fields = $entry ["fields"]
-        (strval($fields [0]->value) == "table" && strval($fields [1]->value) == "values_fixture") ? {
-            $rootPage = intval($fields [3]->value)
-        }
-    }
-    guard ($rootPage > 1) : {
-        throw "The SQLite reader did not find values_fixture in sqlite_schema"
-    }
-    array $data = JossSQLiteBTree::scan($bytes, $rootPage)
+    string $path = env("JOSS_SQLITE_IMAGE", "")
+    int $limit = intval(env("JOSS_SQLITE_IMAGE_LIMIT", "1048576"))
+    JossSQLiteSnapshot $snapshot = new JossSQLiteSnapshot($path, $limit)
+    array $data = $snapshot->scanTable(env("JOSS_SQLITE_IMAGE_TABLE", "values_fixture"))
     guard (count($data) == 73 && intval($data [0] ["rowid"]) == - 4 && intval($data [1] ["rowid"]) == 5 && intval($data [72] ["rowid"]) == 80) : {
         throw "The SQLite reader did not preserve table rowids and ordering"
-    }
-    bool $refused = false
-    JossBytes $truncated = $bytes->slice(0, $bytes->len() - 1)
-    try {
-        JossSQLiteBTree::scan($truncated, $rootPage)
-    }  catch ($failure) {
-        $refused = str_contains(strval($failure), "complete pages")
-    }
-    guard ($refused) : {
-        throw "SQLite reader did not reject an incomplete page"
     }
     array<JossSQLiteField> $first = $data [0] ["fields"]
     array<JossSQLiteField> $second = $data [1] ["fields"]

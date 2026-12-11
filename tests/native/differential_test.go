@@ -875,6 +875,95 @@ verifyIndices()
 	}
 }
 
+func TestDifferential_SQLiteSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	fixtures := filepath.Join(wbRepoRoot(t), "tests", "grandb")
+	source := filepath.Join(fixtures, "sqlite-reader.joss")
+	seed := filepath.Join(fixtures, "sqlite-reader-seed.joss")
+	joss := wbBuildJossCLI(t)
+	run := func(env []string, executable string, args ...string) (string, error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, executable, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), env...)
+		out, err := cmd.CombinedOutput()
+		return wbNormalizeOutput(string(out)), err
+	}
+
+	path := filepath.Join(dir, "snapshot.sqlite")
+	seedEnv := []string{"DB=sqlite", "DB_CONNECTION=sqlite", "DB_DATABASE=" + path, "DB_PATH=" + path}
+	if got, err := run(seedEnv, joss, "run", seed); err != nil || got != "SQLITE_SEED_OK" {
+		t.Fatalf("seed SQLite snapshot: %v\n%s", err, got)
+	}
+	artifact, out, err := wbBuildWithCLI(t, dir, source, "sqlite-snapshot", "native")
+	if err != nil {
+		t.Fatalf("build SQLite snapshot reader: %v\n%s", err, out)
+	}
+	binary, err := os.ReadFile(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary = bytes.ToLower(binary)
+	for _, library := range []string{"sqlite3.dll", "libsqlite3.so", "libsqlite3.dylib"} {
+		if bytes.Contains(binary, []byte(library)) {
+			t.Fatalf("snapshot reader imports %s", library)
+		}
+	}
+	image, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeImage := func(name string, data []byte) string {
+		t.Helper()
+		file := filepath.Join(dir, name)
+		if err := os.WriteFile(file, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		return file
+	}
+	partial := writeImage("partial.sqlite", image[:len(image)-1])
+	absentPage := writeImage("absent-page.sqlite", image[:len(image)-512])
+	journal := writeImage("has-journal.sqlite", image)
+	writeImage("has-journal.sqlite-journal", nil)
+	walImage := bytes.Clone(image)
+	walImage[18], walImage[19] = 2, 2
+	wal := writeImage("wal.sqlite", walImage)
+
+	for _, scenario := range []struct {
+		name, path, limit, table, expected string
+		fail                               bool
+	}{
+		{"valid", path, "1048576", "VALUES_FIXTURE", "SQLITE_READER_OK", false},
+		{"size_limit", path, "512", "values_fixture", "File exceeds the configured byte limit", true},
+		{"partial_page", partial, "1048576", "values_fixture", "not aligned to complete pages", true},
+		{"missing_page", absentPage, "1048576", "values_fixture", "page count does not match its file size", true},
+		{"journal_sidecar", journal, "1048576", "values_fixture", "has a journal or WAL sidecar", true},
+		{"wal_mode", wal, "1048576", "values_fixture", "requires a database in rollback journal mode", true},
+		{"missing_table", path, "1048576", "missing", "SQLite snapshot table not found: missing", true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			env := []string{"DB=", "DB_CONNECTION=", "DB_DATABASE=", "DB_PATH=",
+				"JOSS_SQLITE_IMAGE=" + scenario.path, "JOSS_SQLITE_IMAGE_LIMIT=" + scenario.limit, "JOSS_SQLITE_IMAGE_TABLE=" + scenario.table}
+			for _, mode := range []struct {
+				name, executable string
+				args             []string
+			}{
+				{"JIT", joss, []string{"run", source}},
+				{"AOT", artifact, nil},
+			} {
+				t.Run(mode.name, func(t *testing.T) {
+					got, err := run(env, mode.executable, mode.args...)
+					if (err != nil) != scenario.fail || !strings.Contains(got, scenario.expected) {
+						t.Fatalf("got %q (%v), want %q", got, err, scenario.expected)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestDifferential_SQLiteImageWriter(t *testing.T) {
 	t.Run("single_leaf", func(t *testing.T) {
 		verifySQLiteImageWriter(t, "sqlite-writer", "sqlite-writer-verify", "SQLITE_WRITER_OK", "SQLITE_REFERENCE_INTEGRITY_OK", 2)

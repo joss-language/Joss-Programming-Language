@@ -166,6 +166,76 @@ public class JossOS {
         return $res
     }
 
+    // Load a seekable file into an owned buffer with an explicit byte limit.
+    public static func readFileBytes(string $path, int $maxBytes): JossBytes {
+        guard ($path != "" && __joss_binary_length($path) < 0 && $maxBytes > 0) : {
+            throw "File read requires a text path and a positive byte limit"
+        }
+        int $stream = self::fopenRaw($path, "rb")
+        guard ($stream != 0) : {
+            throw "Could not open the file for reading"
+        }
+        JossBytes $bytes = new JossBytes()
+        try {
+            self::readBoundedFile($stream, $maxBytes, $bytes)
+        }  catch ($error) {
+            self::fcloseRaw($stream)
+            throw $error
+        }
+        guard (self::fcloseRaw($stream) == 0) : {
+            throw "Could not close the file after reading"
+        }
+        return $bytes
+    }
+
+    private static func readBoundedFile(int $stream, int $maxBytes, JossBytes $bytes): void {
+        guard (self::fseekRaw($stream, 0, 2) == 0) : {
+            throw "Could not determine the file size"
+        }
+        int $size = self::ftellRaw($stream)
+        guard ($size >= 0 && $size <= $maxBytes) : {
+            throw "File exceeds the configured byte limit"
+        }
+        guard (self::fseekRaw($stream, 0, 0) == 0) : {
+            throw "Could not rewind the file"
+        }
+        int $capacity = self::fileStreamReadCapacity()
+        int $buffer = self::allocRaw($capacity + 7)
+        guard ($buffer != 0) : {
+            throw "Could not allocate a file read buffer"
+        }
+        try {
+            self::readFileChunks($stream, $size, $capacity, $buffer, $bytes)
+        }  catch ($error) {
+            self::freeRaw($buffer)
+            throw $error
+        }
+        self::freeRaw($buffer)
+    }
+
+    private static func readFileChunks(int $stream, int $size, int $capacity, int $buffer, JossBytes $bytes): void {
+        while ($bytes->len() < $size) {
+            int $remaining = $size - $bytes->len()
+            int $count = ($remaining < $capacity) ? $remaining : $capacity
+            guard (self::freadRaw($buffer, 1, $count, $stream) == $count) : {
+                throw "File ended before its expected size"
+            }
+            int $cursor = 0
+            while ($cursor < $count) {
+                int $word = __joss_mem_read_word($buffer + $cursor)
+                int $index = 0
+                while ($index < 8 && $cursor + $index < $count) {
+                    $bytes->writeU8(__joss_bit_and($word >> ($index * 8), 255))
+                    $index++
+                }
+                $cursor = $cursor + 8
+            }
+        }
+        guard (self::fseekRaw($stream, 0, 2) == 0 && self::ftellRaw($stream) == $size) : {
+            throw "File size changed while reading"
+        }
+    }
+
     // The caller must supply a destination in an application-owned directory.
     // A completed image becomes visible in one step and an existing file wins.
     public static func installFileNew(string $path, JossBytes $bytes): void {
