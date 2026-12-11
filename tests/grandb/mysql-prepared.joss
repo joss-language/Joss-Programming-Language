@@ -37,8 +37,8 @@ string $table = "prepared_" . str_replace("-", "", UUID::v4())
 __joss_db_execute("CREATE TABLE " . $table . " (id BIGINT PRIMARY KEY, active BOOLEAN NOT NULL, name VARBINARY(255) NOT NULL, balance DECIMAL(32,2) NOT NULL, note VARCHAR(60) NULL)")
 mixed $socket = JossMySQLState::$fd
 writeMysqlPacket($socket, JossMySQLPreparedWire::prepare("INSERT INTO " . $table . " (id, active, name, balance, note) VALUES (?, ?, ?, ?, ?)"))
-JossBytes $prepared = readMysqlPacket($socket)
-guard ($prepared->len() >= 12 && $prepared->readU8(0) == 0 && $prepared->readU16LE(5) == 0 && $prepared->readU16LE(7) == 5) : {
+JossMySQLPreparedStatement $prepared = JossMySQLPreparedWire::decodePrepareOk(readMysqlPacket($socket))
+guard ($prepared->columns == 0 && $prepared->parameters == 5) : {
     throw "MySQL did not prepare five parameters for the write"
 }
 int $i = 0
@@ -49,7 +49,7 @@ while ($i < 5) {
 guard (readMysqlPacket($socket)->readU8(0) == 254) : {
     throw "MySQL parameter descriptions did not end with EOF"
 }
-int $statement = $prepared->readU32LE(1)
+int $statement = $prepared->id
 writeMysqlPacket($socket, JossMySQLPreparedWire::execute($statement, [- 4294967297, true, "O'Neil? otoño", 9223372036854775808.01m, null]))
 JossBytes $result = readMysqlPacket($socket)
 guard ($result->readU8(0) == 0 && $result->readU8(1) == 1) : {

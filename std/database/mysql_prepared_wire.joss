@@ -1,4 +1,6 @@
 // COM_STMT_* codecs for the protocol without CLIENT_QUERY_ATTRIBUTES.
+public record JossMySQLPreparedStatement(int $id, int $columns, int $parameters)
+
 public class JossMySQLPreparedWire {
     public static func prepare(string $sql): JossBytes {
         var $packet = new JossBytes()
@@ -11,6 +13,14 @@ public class JossMySQLPreparedWire {
             $byte = __joss_string_byte_at($sql, $offset)
         }
         return $packet
+    }
+
+    public static func decodePrepareOk(JossBytes $packet): JossMySQLPreparedStatement {
+        // The fixed portion ends at warning_count. Some servers include metadata flags.
+        guard ($packet->len() >= 12 && $packet->readU8(0) == 0 && $packet->readU8(9) == 0) : {
+            throw "Invalid MySQL prepared statement response"
+        }
+        return new JossMySQLPreparedStatement($packet->readU32LE(1), $packet->readU16LE(5), $packet->readU16LE(7))
     }
 
     public static func execute(int $statement, array $bindings): JossBytes {
