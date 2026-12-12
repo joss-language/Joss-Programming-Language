@@ -1,0 +1,3 @@
+public func __joss_database_tcp_connect(string $host, int $port): mixed {
+    return __joss_tcp_connect($host, $port)
+}

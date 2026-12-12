@@ -1,4 +1,8 @@
+private class GranDBOmittedPredicateValue {
+}
+
 public class GranDB {
+    private static GranDBOmittedPredicateValue $omittedPredicateValue = new GranDBOmittedPredicateValue()
     public string $tableName = ""
     public string $selectCols = "*"
     public array $wheres = []
@@ -116,8 +120,8 @@ public class GranDB {
             $safeExpr = "*"
         } : {
             bool $matchedFunc = false
-            var $functions = ["COUNT(", "SUM(", "AVG(", "MIN(", "MAX("]
-            foreach ($functions as $allowedFunction) {
+            var $operations = ["COUNT(", "SUM(", "AVG(", "MIN(", "MAX("]
+            foreach ($operations as $allowedFunction) {
                 int $prefixLength = strlen($allowedFunction)
                 (strtolower(substr($expr, 0, $prefixLength)) == strtolower($allowedFunction) && substr($expr, - 1) == ")") ? {
                     string $argument = substr($expr, $prefixLength, strlen($expr) - $prefixLength - 1)
@@ -148,23 +152,65 @@ public class GranDB {
         return implode(", ", $safeItems)
     }
 
-    private func renderWhere() : string {
-        int $whereCount = count($this->wheres)
-        ($whereCount == 0) ? {
-            return ""
+    private func validateHavingSubject(string $subject) : string {
+        string $safe = $this->assertSelectItem($subject)
+        guard (strpos(strtolower($safe), " as ") === false && $safe != "*") : {
+            throw "GranDB Error: expresión HAVING inválida"
         }
-        array<string> $parts = [" WHERE "]
+        return $safe
+    }
+
+    private func renderHavingSubject(string $subject) : string {
+        string $safe = $this->validateHavingSubject($subject)
+        foreach (explode(",", $this->selectCols) as $selection) {
+            string $item = $this->trimSQLWhitespace(strval($selection))
+            mixed $aliasPosition = strpos(strtolower($item), " as ")
+            ($aliasPosition !== false) ? {
+                int $offset = intval($aliasPosition)
+                string $alias = $this->trimSQLWhitespace(substr($item, $offset + 4))
+                (strtolower($alias) == strtolower($safe)) ? {
+                    return $this->validateHavingSubject(substr($item, 0, $offset))
+                }
+            }
+        }
+        return $safe
+    }
+
+    private func renderWhere() : string {
+        return count($this->wheres) == 0 ? "" : " WHERE " . $this->renderPredicates($this->wheres)
+    }
+
+    private func renderPredicates(array $conditions) : string {
+        array<string> $parts = []
         int $index = 0
-        while ($index < $whereCount) {
-            map $where = $this->wheres [$index]
+        foreach ($conditions as $entry) {
+            map $where = $entry
             string $boolean = strtoupper(strval($where ["boolean"]))
-            ($boolean != "AND" && $boolean != "OR") ? {
+            guard ($boolean == "AND" || $boolean == "OR") : {
                 throw "GranDB Error: conector SQL inválido"
             }
             ($index > 0) ? {
                 $parts [] = " " . $boolean . " "
             }
+            $index++
+            (array_key_exists("group", $where)) ? {
+                array $nested = $where ["group"]
+                guard (count($nested) > 0) : {
+                    throw "GranDB Error: grupo de condiciones vacío"
+                }
+                $parts [] = "(" . $this->renderPredicates($nested) . ")"
+                continue
+            }
+            (array_key_exists("constant", $where)) ? {
+                $parts [] = ($where ["constant"] === true) ? "1 = 1" : "1 = 0"
+                continue
+            }
             string $column = $this->assertIdentifier(strval($where ["col"]))
+            (array_key_exists("other", $where)) ? {
+                string $operator = $this->assertComparisonOperator(strval($where ["op"]))
+                $parts [] = $column . " " . $operator . " " . $this->assertIdentifier(strval($where ["other"]))
+                continue
+            }
             bool $rawOperator = array_key_exists("raw_op", $where) && $where ["raw_op"]
             ($rawOperator) ? {
                 string $operator = strval($where ["op"])
@@ -194,7 +240,7 @@ public class GranDB {
                 string $operator = $this->assertComparisonOperator(strval($where ["op"]))
                 $parts [] = $column . " " . $operator . " ?"
             }
-            $index++
+
         }
         return implode("", $parts)
     }
@@ -294,676 +340,792 @@ public class GranDB {
         return $this
     }
 
-    public func where(mixed $colOrClosure, mixed $opOrVal = null, mixed $val = null) : GranDB {
-        (!is_string($colOrClosure)) ? {
-            var $nested = new GranDB()
-            $colOrClosure($nested)
-            var $nestedCount = count($nested->wheres)
-            ($nestedCount > 0) ? {
-                var $m = 0
-                while ($m < $nestedCount) {
-                    var $nw = $nested->wheres [$m]
-                    $this->wheres [] = $nw
-                    $m++
-                }
-                var $nestedBindCount = count($nested->bindings)
-                var $bIdx = 0
-                while ($bIdx < $nestedBindCount) {
-                    $this->bindings [] = $nested->bindings [$bIdx]
-                    $bIdx++
-                }
-            }
+    private func addWhereGroup(mixed $callback, string $boolean) : void {
+        GranDB $nested = new GranDB()
+        $callback($nested)
+        guard (count($nested->joins) == 0 && count($nested->havings) == 0) : {
+            throw "GranDB Error: el grupo where solo admite condiciones"
+        }
+        (count($nested->wheres) > 0) ? {
+            $this->wheres [] = {"group" : $nested->wheres, "boolean": $boolean
+        }
+        foreach ($nested->bindings as $binding) {
+            $this->bindings [] = $binding
+        }
+    }
+}
+
+private func addNullPredicate(string $column, string $boolean, bool $negated = false): void {
+    $this->wheres [] = ["col" => $this->assertIdentifier($column), "op" => $negated ? "IS NOT NULL" : "IS NULL", "val" => null, "boolean" => $boolean, "raw_op" => true]
+}
+
+private func addComparison(string $column, string $operator, mixed $value, string $boolean): void {
+    $this->wheres [] = ["col" => $this->assertIdentifier($column), "op" => $this->assertComparisonOperator($operator), "val" => $value, "boolean" => $boolean, "raw_op" => false]
+    $this->bindings [] = $value
+}
+
+private func addWherePredicate(mixed $columnOrClosure, mixed $operatorOrValue, mixed $value, string $boolean): void {
+    guard (__joss_value_kind($columnOrClosure) == 4) : {
+        $this->addWhereGroup($columnOrClosure, $boolean)
+        return
+    }
+    string $column = strval($columnOrClosure)
+    GranDBOmittedPredicateValue $omitted = GranDB::$omittedPredicateValue
+    (__joss_value_kind($value) == __joss_value_kind($omitted) && $value == $omitted) ? {
+        ($operatorOrValue === null) ? {
+            $this->addNullPredicate($column, $boolean)
         } : {
-            var $op = ($val !== null) ? strval($opOrVal) : "="
-            mixed $value = ($val !== null) ? $val : $opOrVal
-            $this->wheres [] = ["col" => $this->assertIdentifier(strval($colOrClosure)), "op" => $this->assertComparisonOperator($op), "val" => $value, "boolean" => "AND", "raw_op" => false]
-            $this->bindings [] = $value
+            $this->addComparison($column, "=", $operatorOrValue, $boolean)
         }
-        return $this
+        return
     }
 
-    public func orWhere(mixed $colOrClosure, mixed $opOrVal = null, mixed $val = null) : GranDB {
-        (!is_string($colOrClosure)) ? {
-            var $nested = new GranDB()
-            $colOrClosure($nested)
-            var $nestedCount = count($nested->wheres)
-            ($nestedCount > 0) ? {
-                var $m = 0
-                while ($m < $nestedCount) {
-                    var $nw = $nested->wheres [$m]
-                    $nw ["boolean"] = "OR"
-                    $this->wheres [] = $nw
-                    $m++
-                }
-                var $nestedBindCount = count($nested->bindings)
-                var $bIdx = 0
-                while ($bIdx < $nestedBindCount) {
-                    $this->bindings [] = $nested->bindings [$bIdx]
-                    $bIdx++
-                }
-            }
-        } : {
-            var $op = ($val !== null) ? strval($opOrVal) : "="
-            mixed $value = ($val !== null) ? $val : $opOrVal
-            $this->wheres [] = ["col" => $this->assertIdentifier(strval($colOrClosure)), "op" => $this->assertComparisonOperator($op), "val" => $value, "boolean" => "OR", "raw_op" => false]
-            $this->bindings [] = $value
+    string $operator = $this->assertComparisonOperator(strval($operatorOrValue))
+    ($value === null) ? {
+        ($operator == "=" || $operator == "IS") ? {
+            $this->addNullPredicate($column, $boolean)
+            return
         }
-        return $this
-    }
-
-    public func whereLike(string $col, string $val) : GranDB {
-        var $pattern = (strpos($val, "%") !== false) ? $val : ("%" . $val . "%")
-        return $this->where($col, "LIKE", $pattern)
-    }
-
-    public func orWhereLike(string $col, string $val) : GranDB {
-        var $pattern = (strpos($val, "%") !== false) ? $val : ("%" . $val . "%")
-        return $this->orWhere($col, "LIKE", $pattern)
-    }
-
-    public func whereIn(string $col, array $values) : GranDB {
-        array<string> $placeholders = []
-        var $len = count($values)
-        var $i = 0
-        while ($i < $len) {
-            $placeholders [] = "?"
-            $this->bindings [] = $values [$i]
-            $i++
+        ($operator == "!=" || $operator == "<>" || $operator == "IS NOT") ? {
+            $this->addNullPredicate($column, $boolean, true)
+            return
         }
-        var $inClause = "IN (" . implode(", ", $placeholders) . ")"
-        $this->wheres [] = ["col" => $this->assertIdentifier($col), "op" => $inClause, "val" => null, "boolean" => "AND", "raw_op" => true]
-        return $this
+        throw "GranDB Error: NULL solo admite =, !=, <>, IS o IS NOT"
     }
+    $this->addComparison($column, $operator, $value, $boolean)
+}
 
-    public func whereNotIn(string $col, array $values) : GranDB {
-        array<string> $placeholders = []
-        var $len = count($values)
-        var $i = 0
-        while ($i < $len) {
-            $placeholders [] = "?"
-            $this->bindings [] = $values [$i]
-            $i++
-        }
-        var $inClause = "NOT IN (" . implode(", ", $placeholders) . ")"
-        $this->wheres [] = ["col" => $this->assertIdentifier($col), "op" => $inClause, "val" => null, "boolean" => "AND", "raw_op" => true]
-        return $this
-    }
-
-    public func whereNull(string $col): GranDB {
-        $this->wheres [] = ["col" => $this->assertIdentifier($col), "op" => "IS NULL", "val" => null, "boolean" => "AND", "raw_op" => true]
-        return $this
-    }
-
-    public func whereNotNull(string $col): GranDB {
-        $this->wheres [] = ["col" => $this->assertIdentifier($col), "op" => "IS NOT NULL", "val" => null, "boolean" => "AND", "raw_op" => true]
-        return $this
-    }
-
-    public func whereBetween(string $col, mixed $min, mixed $max): GranDB {
-        $this->wheres [] = ["col" => $this->assertIdentifier($col), "op" => "BETWEEN ? AND ?", "val" => null, "boolean" => "AND", "raw_op" => true]
-        $this->bindings [] = $min
-        $this->bindings [] = $max
-        return $this
-    }
-
-    public func whereNotBetween(string $col, mixed $min, mixed $max): GranDB {
-        $this->wheres [] = ["col" => $this->assertIdentifier($col), "op" => "NOT BETWEEN ? AND ?", "val" => null, "boolean" => "AND", "raw_op" => true]
-        $this->bindings [] = $min
-        $this->bindings [] = $max
-        return $this
-    }
-
-    public func orderBy(string $col, string $dir = "asc"): GranDB {
-        var $normalizedDir = ($dir == "desc" || $dir == "DESC") ? "DESC" : "ASC"
-        $this->orders [] = ["col" => $this->assertIdentifier($col), "dir" => $normalizedDir]
-        return $this
-    }
-
-    public func orderByDesc(string $col): GranDB {
-        return $this->orderBy($col, "desc")
-    }
-
-    public func latest(string $col = "created_at"): GranDB {
-        return $this->orderBy($col, "desc")
-    }
-
-    public func oldest(string $col = "created_at"): GranDB {
-        return $this->orderBy($col, "asc")
-    }
-
-    public func limit(int $n): GranDB {
-        $this->limitVal = $n
-        return $this
-    }
-
-    public func take(int $n): GranDB {
-        return $this->limit($n)
-    }
-
-    public func offset(int $n): GranDB {
-        $this->offsetVal = $n
-        return $this
-    }
-
-    public func skip(int $n): GranDB {
-        return $this->offset($n)
-    }
-
-    public func forPage(int $page, int $perPage): GranDB {
-        var $curr = ($page < 1) ? 1 : $page
-        $this->offset(($curr - 1) * $perPage)
-        $this->limit($perPage)
-        return $this
-    }
-
-    public func orderByAsc(string $col): GranDB {
-        return $this->orderBy($col, "asc")
-    }
-
-    public func reorder(): GranDB {
-        $this->orders = []
-        return $this
-    }
-
-    public func when(mixed $condition, mixed $callback, mixed $defaultCallback = null): GranDB {
-        ($condition) ? {
-            $callback($this, $condition)
-        } : {
-            ($defaultCallback !== null) ? {
-                $defaultCallback($this, $condition)
-            }
-        }
-        return $this
-    }
-
-    public func unless(mixed $condition, mixed $callback, mixed $defaultCallback = null) : GranDB {
-        (!$condition) ? {
-            $callback($this, $condition)
-        } : {
-            ($defaultCallback !== null) ? {
-                $defaultCallback($this, $condition)
-            }
-        }
-        return $this
-    }
-
-    public func toSql() : string {
-        ($this->tableName == "") ? {
-            return ""
-        }
-        var $driver = env("DB", env("DB_CONNECTION", "mysql"))
-        var $prefix = env("PREFIX", env("DB_PREFIX", ""))
-        var $fullTable = $this->assertIdentifier($prefix . $this->tableName)
-
-        var $sql = ($this->distinctVal) ? "SELECT DISTINCT " : "SELECT "
-        $sql = $sql . $this->assertSelectList($this->selectCols) . " FROM " . $fullTable
-
-        var $joinCount = count($this->joins)
-        ($joinCount > 0) ? {
-            var $k = 0
-            while ($k < $joinCount) {
-                var $j = $this->joins [$k]
-                string $joinType = strtoupper(strval($j ["type"]))
-                ($joinType != "INNER" && $joinType != "LEFT" && $joinType != "RIGHT" && $joinType != "CROSS") ? {
-                    throw "GranDB Error: tipo JOIN inválido"
-                }
-                ($joinType == "CROSS") ? {
-                    $sql = $sql . " CROSS JOIN " . $this->assertIdentifier(strval($j ["table"]))
-                } : {
-                    $sql = $sql . " " . $joinType . " JOIN " . $this->assertIdentifier(strval($j ["table"])) . " ON " . $this->assertIdentifier(strval($j ["first"])) . " " . $this->assertComparisonOperator(strval($j ["op"])) . " " . $this->assertIdentifier(strval($j ["second"]))
-                }
-                $k++
-            }
-        }
-
-        $sql = $sql . $this->renderWhere()
-
-        var $groupCount = count($this->groups)
-        ($groupCount > 0) ? {
-            $sql = $sql . " GROUP BY "
-            var $gIdx = 0
-            while ($gIdx < $groupCount) {
-                ($gIdx > 0) ? {
-                    $sql = $sql . ", "
-                }
-                $sql = $sql . $this->assertIdentifier(strval($this->groups [$gIdx]))
-                $gIdx++
-            }
-        }
-
-        var $havingCount = count($this->havings)
-        ($havingCount > 0) ? {
-            $sql = $sql . " HAVING "
-            var $hIdx = 0
-            while ($hIdx < $havingCount) {
-                var $h = $this->havings [$hIdx]
-                ($hIdx > 0) ? {
-                    $sql = $sql . " " . strval($h ["bool"]) . " "
-                }
-                $sql = $sql . $this->assertIdentifier(strval($h ["col"])) . " " . $this->assertComparisonOperator(strval($h ["op"])) . " ?"
-                $hIdx++
-            }
-        }
-
-        var $orderCount = count($this->orders)
-        ($orderCount > 0) ? {
-            $sql = $sql . " ORDER BY "
-            var $j = 0
-            while ($j < $orderCount) {
-                var $o = $this->orders [$j]
-                ($j > 0) ? {
-                    $sql = $sql . ", "
-                }
-                (strval($o ["col"]) == "__RANDOM__") ? {
-                    $sql = $sql . "RANDOM()"
-                } : {
-                    $sql = $sql . $this->assertIdentifier(strval($o ["col"])) . " " . (($o ["dir"] == "DESC") ? "DESC" : "ASC")
-                }
-                $j++
-            }
-        }
-
-        // Paginación por motor
-        ($driver == "sqlsrv" || $driver == "sqlserver" || $driver == "mssql") ? {
-            ($this->offsetVal >= 0) ? {
-                ($orderCount == 0) ? {
-                    $sql = $sql . " ORDER BY (SELECT NULL)"
-                }
-                $sql = $sql . " OFFSET " . strval($this->offsetVal) . " ROWS"
-                ($this->limitVal > 0) ? {
-                    $sql = $sql . " FETCH NEXT " . strval($this->limitVal) . " ROWS ONLY"
-                }
-            } : {
-                ($this->limitVal > 0) ? {
-                    ($orderCount == 0) ? {
-                        $sql = $sql . " ORDER BY (SELECT NULL)"
-                    }
-                    $sql = $sql . " OFFSET 0 ROWS FETCH NEXT " . strval($this->limitVal) . " ROWS ONLY"
-                }
-            }
-        } : {
-            ($this->limitVal > 0) ? {
-                $sql = $sql . " LIMIT " . strval($this->limitVal)
-            }
-            ($this->offsetVal > 0) ? {
-                $sql = $sql . " OFFSET " . strval($this->offsetVal)
-            }
-        }
-
-        return $sql
-    }
-
-    private func matchesRow(map $row) : bool {
-        var $wCount = count($this->wheres)
-        ($wCount == 0) ? {
-            return true
-        }
-        var $i = 0
-        while ($i < $wCount) {
-            var $w = $this->wheres [$i]
-            var $col = strval($w ["col"])
-            var $expected = strval($w ["val"])
-            var $actual = strval($row [$col])
-            ($actual != $expected) ? {
-                return false
-            }
-            $i++
-        }
-        return true
-    }
-
-    public func count() : int {
-        ($this->tableName == "") ? {
-            return 0
-        }
-        (__joss_db_is_connected() && count($this->groups) == 0) ? {
-            var $clone = new GranDB()
-            $clone->tableName = $this->tableName
-            $clone->selectCols = "COUNT(*) AS cnt"
-            $clone->wheres = $this->wheres
-            $clone->bindings = $this->bindings
-            $clone->joins = $this->joins
-            $clone->havings = $this->havings
-            var $rows = __joss_db_query($clone->toSql(), $this->bindings)
-            (count($rows) == 0) ? {
-                return 0
-            }
-            var $row = $rows [0]
-            return intval($row ["cnt"] ?? ($row ["count"] ?? ($row ["COUNT(*)"] ?? 0)))
-        }
-        var $rows = $this->get()
-        return count($rows)
-    }
-
-    public func avg(string $col) : mixed {
-        var $clone = new GranDB()
-        $clone->tableName = $this->tableName
-        $clone->selectCols = "AVG(" . $col . ")"
-        $clone->wheres = $this->wheres
-        $clone->bindings = $this->bindings
-        var $rows = __joss_db_query($clone->toSql(), $this->bindings)
-        return(count($rows) > 0) ? $rows [0] ["avg"] : null
-    }
-
-    public func sum(string $col) : mixed {
-        var $clone = new GranDB()
-        $clone->tableName = $this->tableName
-        $clone->selectCols = "SUM(" . $col . ")"
-        $clone->wheres = $this->wheres
-        $clone->bindings = $this->bindings
-        var $rows = __joss_db_query($clone->toSql(), $this->bindings)
-        return(count($rows) > 0) ? $rows [0] ["sum"] : 0
-    }
-
-    public func min(string $col) : mixed {
-        var $clone = new GranDB()
-        $clone->tableName = $this->tableName
-        $clone->selectCols = "MIN(" . $col . ")"
-        $clone->wheres = $this->wheres
-        $clone->bindings = $this->bindings
-        var $rows = __joss_db_query($clone->toSql(), $this->bindings)
-        return(count($rows) > 0) ? $rows [0] ["min"] : null
-    }
-
-    public func max(string $col) : mixed {
-        var $clone = new GranDB()
-        $clone->tableName = $this->tableName
-        $clone->selectCols = "MAX(" . $col . ")"
-        $clone->wheres = $this->wheres
-        $clone->bindings = $this->bindings
-        var $rows = __joss_db_query($clone->toSql(), $this->bindings)
-        return(count($rows) > 0) ? $rows [0] ["max"] : null
-    }
-
-    public func pluck(string $col) : array {
-        $this->select($col)
-        var $rows = $this->get()
-        var $result = []
-        foreach ($rows as $row) {
-            (array_key_exists($col, $row)) ? {
-                $result [] = $row [$col]
-            }
-        }
-        return $result
-    }
-
-    public func first() : mixed {
-        int $prevLimit = $this->limitVal
-        ($prevLimit <= 0) ? {
-            $this->limitVal = 1
-        }
-        var $rows = $this->get()
-        $this->limitVal = $prevLimit
-        return(count($rows) > 0) ? $rows [0] : null
-    }
-
-    public func find(mixed $id) : mixed {
-        $this->where("id", $id)
-        return $this->first()
-    }
-
-    public func firstWhere(string $col, mixed $opOrVal, mixed $val = null) : mixed {
-        $this->where($col, $opOrVal, $val)
-        return $this->first()
-    }
-
-    public func exists() : bool {
-        return $this->count() > 0
-    }
-
-    public func doesntExist() : bool {
-        return $this->count() == 0
-    }
-
-    public func paginate(int $perPage = 15, int $page = 1) : map {
-        var $total = $this->count()
-        var $currPage = ($page < 1) ? 1 : $page
-        var $offsetNum = ($currPage - 1) * $perPage
-        $this->offset($offsetNum)
-        $this->limit($perPage)
-
-        var $data = $this->get()
-        var $lastPage = ($total > 0 && $perPage > 0) ? intval(ceil(floatval($total) / floatval($perPage))) : 1
-
-        return [
-        "data" => $data,
-        "total" => $total,
-        "per_page" => $perPage,
-        "current_page" => $currPage,
-        "last_page" => $lastPage
-        ]
-    }
-
-    public func get() : array {
-        ($this->tableName == "") ? {
-            return []
-        }
-        (__joss_db_is_connected()) ? {
-            var $sql = $this->toSql()
-            ($sql == "") ? {
-                return []
-            }
-            return __joss_db_query($sql, $this->bindings)
-        }
-        var $allRows = __joss_db_get_table($this->tableName)
-        var $result = []
-        var $total = count($allRows)
-        var $i = 0
-        while ($i < $total) {
-            var $row = $allRows [$i]
-            ($row !== null) ? {
-                var $matched = $this->matchesRow($row)
-                ($matched) ? {
-                    $result [] = $row
-                }
-            }
-            $i++
-        }
-        return $result
-    }
-
-    public func update(map $data) : int {
-        ($this->tableName == "") ? {
-            return 0
-        }
-        (count($this->wheres) == 0) ? {
-            throw "GranDB Error: update requiere filtros"
-        }
-        (count($data) == 0) ? {
-            return 0
-        }
-        (__joss_db_is_connected()) ? {
-            var $prefix = env("PREFIX", env("DB_PREFIX", ""))
-            var $fullTable = $this->assertIdentifier($prefix . $this->tableName)
-            array<string> $setClauses = []
-            array<mixed> $vals = []
-            foreach ($data as $k => $v) {
-                $setClauses [] = $this->assertIdentifier(strval($k)) . " = ?"
-                $vals [] = $v
-            }
-            var $sql = "UPDATE " . $fullTable . " SET " . implode(", ", $setClauses) . $this->renderWhere()
-            array<mixed> $allBindings = []
-            foreach ($vals as $v) {
-                $allBindings [] = $v
-            }
-            foreach ($this->bindings as $b) {
-                $allBindings [] = $b
-            }
-            return intval(__joss_db_execute($sql, $allBindings))
-        }
-        var $rows = __joss_db_get_table($this->tableName)
-        var $total = count($rows)
-        var $updatedCount = 0
-        var $i = 0
-        while ($i < $total) {
-            var $row = $rows [$i]
-            ($row !== null) ? {
-                var $matched = $this->matchesRow($row)
-                ($matched) ? {
-                    foreach ($data as $k => $v) {
-                        $row [$k] = $v
-                    }
-                    $rows [$i] = $row
-                    $updatedCount++
-                }
-            }
-            $i++
-        }
-        __joss_db_set_table($this->tableName, $rows)
-        return $updatedCount
-    }
-
-    public func delete() : int {
-        ($this->tableName == "") ? {
-            return 0
-        }
-        (count($this->wheres) == 0) ? {
-            throw "GranDB Error: delete requiere filtros"
-        }
-        (__joss_db_is_connected()) ? {
-            var $prefix = env("PREFIX", env("DB_PREFIX", ""))
-            var $fullTable = $this->assertIdentifier($prefix . $this->tableName)
-            var $sql = "DELETE FROM " . $fullTable . $this->renderWhere()
-            return intval(__joss_db_execute($sql, $this->bindings))
-        }
-        var $rows = __joss_db_get_table($this->tableName)
-        var $total = count($rows)
-        var $deletedCount = 0
-        var $i = 0
-        while ($i < $total) {
-            var $row = $rows [$i]
-            ($row !== null) ? {
-                var $matched = $this->matchesRow($row)
-                ($matched) ? {
-                    $rows [$i] = null
-                    $deletedCount++
-                }
-            }
-            $i++
-        }
-        __joss_db_set_table($this->tableName, $rows)
-        return $deletedCount
-    }
-
-    public func insert(map $data) : int {
-        return intval($this->insertWithResult($data, ""))
-    }
-
-    public func insertReturningKey(map $data, string $key) : mixed {
-        guard ($key != "" && __joss_db_is_connected()) : {
-            return null
-        }
-        return $this->insertWithResult($data, $key)
-    }
-
-    private func insertWithResult(map $data, string $key) : mixed {
-        ($this->tableName == "" || count($data) == 0) ? {
-            return($key == "") ? 0 : null
-        }
-        (__joss_db_is_connected()) ? {
-            var $prefix = env("PREFIX", env("DB_PREFIX", ""))
-            var $fullTable = $this->assertIdentifier($prefix . $this->tableName)
-            array<string> $cols = []
-            array<string> $placeholders = []
-            var $vals = []
-            foreach ($data as $k => $v) {
-                $cols [] = $this->assertIdentifier(strval($k))
-                $placeholders [] = "?"
-                $vals [] = $v
-            }
-            var $sql = "INSERT INTO " . $fullTable . " (" . implode(", ", $cols) . ") VALUES (" . implode(", ", $placeholders) . ")"
-            ($key != "") ? {
-                array $rows = __joss_db_query($sql . " RETURNING " . $this->assertIdentifier($key), $vals)
-                return(count($rows) > 0) ? $rows [0] [$key] : null
-            }
-            return intval(__joss_db_execute($sql, $vals))
-        }
-        var $rows = __joss_db_get_table($this->tableName)
-        var $newId = count($rows) + 1
-        (!array_key_exists("id", $data)) ? {
-            $data ["id"] = $newId
-        }
-        $rows [] = $data
-        __joss_db_set_table($this->tableName, $rows)
-        return $newId
-    }
-
-    public func insertGetId(map $data) : int {
-        return $this->insert($data)
-    }
-
-    public func insertMany(array $rows) : int {
-        var $total = 0
-        foreach ($rows as $row) {
-            $this->insert($row)
-            $total++
-        }
-        return $total
-    }
-
-    public func increment(string $col, mixed $amount = 1) : int {
-        ($this->tableName == "") ? {
-            return 0
-        }
-        var $prefix = env("PREFIX", env("DB_PREFIX", ""))
-        (count($this->wheres) == 0) ? {
-            throw "GranDB Error: increment requiere filtros"
-        }
-        var $safeCol = $this->assertIdentifier($col)
-        var $fullTable = $this->assertIdentifier($prefix . $this->tableName)
-        var $sql = "UPDATE " . $fullTable . " SET " . $safeCol . " = " . $safeCol . " + ?" . $this->renderWhere()
-        var $allBindings = [$amount]
-        foreach ($this->bindings as $binding) {
-            $allBindings [] = $binding
-        }
-        return __joss_db_execute($sql, $allBindings)
-    }
-
-    public func decrement(string $col, mixed $amount = 1) : int {
-        ($this->tableName == "") ? {
-            return 0
-        }
-        var $prefix = env("PREFIX", env("DB_PREFIX", ""))
-        (count($this->wheres) == 0) ? {
-            throw "GranDB Error: decrement requiere filtros"
-        }
-        var $safeCol = $this->assertIdentifier($col)
-        var $fullTable = $this->assertIdentifier($prefix . $this->tableName)
-        var $sql = "UPDATE " . $fullTable . " SET " . $safeCol . " = " . $safeCol . " - ?" . $this->renderWhere()
-        var $allBindings = [$amount]
-        foreach ($this->bindings as $binding) {
-            $allBindings [] = $binding
-        }
-        return __joss_db_execute($sql, $allBindings)
-    }
-
-    public func groupBy(string $col) : GranDB {
-        $this->groups [] = $this->assertIdentifier($col)
-        return $this
-    }
-
-    public func having(string $col, string $op, mixed $val) : GranDB {
-        $this->havings [] = {"bool" : "AND", "col" : $this->assertIdentifier($col), "op" : $this->assertComparisonOperator($op)
-    }
-    $this->bindings [] = $val
+public func where(mixed $colOrClosure, mixed $opOrVal = null, mixed $val = GranDB::$omittedPredicateValue) : GranDB {
+    $this->addWherePredicate($colOrClosure, $opOrVal, $val, "AND")
     return $this
 }
 
-public func orHaving(string $col, string $op, mixed $val) : GranDB {
-    $this->havings [] = {"bool" : "OR", "col" : $this->assertIdentifier($col), "op" : $this->assertComparisonOperator($op)
+public func orWhere(mixed $colOrClosure, mixed $opOrVal = null, mixed $val = GranDB::$omittedPredicateValue) : GranDB {
+    $this->addWherePredicate($colOrClosure, $opOrVal, $val, "OR")
+    return $this
 }
-$this->bindings [] = $val
+
+public func whereLike(string $col, string $val) : GranDB {
+    var $pattern = (strpos($val, "%") !== false) ? $val : ("%" . $val . "%")
+    return $this->where($col, "LIKE", $pattern)
+}
+
+public func orWhereLike(string $col, string $val) : GranDB {
+    var $pattern = (strpos($val, "%") !== false) ? $val : ("%" . $val . "%")
+    return $this->orWhere($col, "LIKE", $pattern)
+}
+
+public func whereIn(string $col, array $values): GranDB {
+    (count($values) == 0) ? {
+        $this->assertIdentifier($col)
+        $this->wheres [] = ["constant" => false, "boolean" => "AND"]
+        return $this
+    }
+    array<string> $placeholders = []
+    var $len = count($values)
+    var $i = 0
+    while ($i < $len) {
+        $placeholders [] = "?"
+        $this->bindings [] = $values [$i]
+        $i++
+    }
+    var $inClause = "IN (" . implode(", ", $placeholders) . ")"
+    $this->wheres [] = ["col" => $this->assertIdentifier($col), "op" => $inClause, "val" => null, "boolean" => "AND", "raw_op" => true]
+    return $this
+}
+
+public func whereNotIn(string $col, array $values) : GranDB {
+    (count($values) == 0) ? {
+        $this->assertIdentifier($col)
+        return $this
+    }
+    array<string> $placeholders = []
+    var $len = count($values)
+    var $i = 0
+    while ($i < $len) {
+        $placeholders [] = "?"
+        $this->bindings [] = $values [$i]
+        $i++
+    }
+    var $inClause = "NOT IN (" . implode(", ", $placeholders) . ")"
+    $this->wheres [] = ["col" => $this->assertIdentifier($col), "op" => $inClause, "val" => null, "boolean" => "AND", "raw_op" => true]
+    return $this
+}
+
+public func whereNull(string $col) : GranDB {
+    $this->addNullPredicate($col, "AND")
+    return $this
+}
+
+public func whereNotNull(string $col): GranDB {
+    $this->addNullPredicate($col, "AND", true)
+    return $this
+}
+
+public func whereBetween(string $col, mixed $min, mixed $max): GranDB {
+    $this->wheres [] = ["col" => $this->assertIdentifier($col), "op" => "BETWEEN ? AND ?", "val" => null, "boolean" => "AND", "raw_op" => true]
+    $this->bindings [] = $min
+    $this->bindings [] = $max
+    return $this
+}
+
+public func whereNotBetween(string $col, mixed $min, mixed $max): GranDB {
+    $this->wheres [] = ["col" => $this->assertIdentifier($col), "op" => "NOT BETWEEN ? AND ?", "val" => null, "boolean" => "AND", "raw_op" => true]
+    $this->bindings [] = $min
+    $this->bindings [] = $max
+    return $this
+}
+
+public func orderBy(string $col, string $dir = "asc"): GranDB {
+    var $normalizedDir = ($dir == "desc" || $dir == "DESC") ? "DESC" : "ASC"
+    $this->orders [] = ["col" => $this->assertIdentifier($col), "dir" => $normalizedDir]
+    return $this
+}
+
+public func orderByDesc(string $col): GranDB {
+    return $this->orderBy($col, "desc")
+}
+
+public func latest(string $col = "created_at"): GranDB {
+    return $this->orderBy($col, "desc")
+}
+
+public func oldest(string $col = "created_at"): GranDB {
+    return $this->orderBy($col, "asc")
+}
+
+public func limit(int $n): GranDB {
+    $this->limitVal = $n
+    return $this
+}
+
+public func take(int $n): GranDB {
+    return $this->limit($n)
+}
+
+public func offset(int $n): GranDB {
+    $this->offsetVal = $n
+    return $this
+}
+
+public func skip(int $n): GranDB {
+    return $this->offset($n)
+}
+
+public func forPage(int $page, int $perPage): GranDB {
+    var $curr = ($page < 1) ? 1 : $page
+    $this->offset(($curr - 1) * $perPage)
+    $this->limit($perPage)
+    return $this
+}
+
+public func orderByAsc(string $col): GranDB {
+    return $this->orderBy($col, "asc")
+}
+
+public func reorder(): GranDB {
+    $this->orders = []
+    return $this
+}
+
+public func when(mixed $condition, mixed $callback, mixed $defaultCallback = null): GranDB {
+    ($condition) ? {
+        $callback($this, $condition)
+    } : {
+        ($defaultCallback !== null) ? {
+            $defaultCallback($this, $condition)
+        }
+    }
+    return $this
+}
+
+public func unless(mixed $condition, mixed $callback, mixed $defaultCallback = null) : GranDB {
+    (!$condition) ? {
+        $callback($this, $condition)
+    } : {
+        ($defaultCallback !== null) ? {
+            $defaultCallback($this, $condition)
+        }
+    }
+    return $this
+}
+
+public func toSql() : string {
+    return $this->renderSelect($this->limitVal)
+}
+
+private func renderSelect(int $queryLimit): string {
+    ($this->tableName == "") ? {
+        return ""
+    }
+    string $driver = __joss_database_configured_dialect()
+    var $prefix = env("PREFIX", env("DB_PREFIX", ""))
+    var $fullTable = $this->assertIdentifier($prefix . $this->tableName)
+
+    var $sql = ($this->distinctVal) ? "SELECT DISTINCT " : "SELECT "
+    $sql = $sql . $this->assertSelectList($this->selectCols) . " FROM " . $fullTable
+
+    var $joinCount = count($this->joins)
+    ($joinCount > 0) ? {
+        ($prefix != "") ? {
+            $sql = $sql . " AS " . $this->assertIdentifier($this->tableName)
+        }
+        var $k = 0
+        while ($k < $joinCount) {
+            var $j = $this->joins [$k]
+            string $joinType = strtoupper(strval($j ["type"]))
+            ($joinType != "INNER" && $joinType != "LEFT" && $joinType != "RIGHT" && $joinType != "CROSS") ? {
+                throw "GranDB Error: tipo JOIN inválido"
+            }
+            string $joined = $this->assertIdentifier(strval($j ["table"]))
+            string $joinedSource = $this->assertIdentifier($prefix . $joined)
+            ($prefix != "") ? {
+                $joinedSource = $joinedSource . " AS " . $joined
+            }
+            $sql = $sql . " " . $joinType . " JOIN " . $joinedSource
+            ($joinType != "CROSS") ? {
+                $sql = $sql . " ON " . $this->assertIdentifier(strval($j ["first"])) . " " . $this->assertComparisonOperator(strval($j ["op"])) . " " . $this->assertIdentifier(strval($j ["second"]))
+            }
+            $k++
+        }
+    }
+
+    $sql = $sql . $this->renderWhere()
+
+    var $groupCount = count($this->groups)
+    ($groupCount > 0) ? {
+        $sql = $sql . " GROUP BY "
+        var $gIdx = 0
+        while ($gIdx < $groupCount) {
+            ($gIdx > 0) ? {
+                $sql = $sql . ", "
+            }
+            $sql = $sql . $this->assertIdentifier(strval($this->groups [$gIdx]))
+            $gIdx++
+        }
+    }
+
+    var $havingCount = count($this->havings)
+    ($havingCount > 0) ? {
+        $sql = $sql . " HAVING "
+        var $hIdx = 0
+        while ($hIdx < $havingCount) {
+            var $h = $this->havings [$hIdx]
+            ($hIdx > 0) ? {
+                $sql = $sql . " " . strval($h ["bool"]) . " "
+            }
+            $sql = $sql . $this->renderHavingSubject(strval($h ["col"])) . " " . $this->assertComparisonOperator(strval($h ["op"])) . " ?"
+            $hIdx++
+        }
+    }
+
+    var $orderCount = count($this->orders)
+    ($orderCount > 0) ? {
+        $sql = $sql . " ORDER BY "
+        var $j = 0
+        while ($j < $orderCount) {
+            var $o = $this->orders [$j]
+            ($j > 0) ? {
+                $sql = $sql . ", "
+            }
+            (strval($o ["col"]) == "__RANDOM__") ? {
+                $sql = $sql . match ($driver) {
+                    "mysql" => "RAND()",
+                    "sqlsrv" => "NEWID()",
+                    default => "RANDOM()"
+                }
+            } : {
+                $sql = $sql . $this->assertIdentifier(strval($o ["col"])) . " " . (($o ["dir"] == "DESC") ? "DESC" : "ASC")
+            }
+            $j++
+        }
+    }
+
+    // Paginación por motor
+    ($driver == "sqlsrv") ? {
+        ($this->offsetVal >= 0) ? {
+            ($orderCount == 0) ? {
+                $sql = $sql . " ORDER BY (SELECT NULL)"
+            }
+            $sql = $sql . " OFFSET " . strval($this->offsetVal) . " ROWS"
+            ($queryLimit > 0) ? {
+                $sql = $sql . " FETCH NEXT " . strval($queryLimit) . " ROWS ONLY"
+            }
+        } : {
+            ($queryLimit > 0) ? {
+                ($orderCount == 0) ? {
+                    $sql = $sql . " ORDER BY (SELECT NULL)"
+                }
+                $sql = $sql . " OFFSET 0 ROWS FETCH NEXT " . strval($queryLimit) . " ROWS ONLY"
+            }
+        }
+    } : {
+        ($queryLimit > 0) ? {
+            $sql = $sql . " LIMIT " . strval($queryLimit)
+        }
+        ($queryLimit <= 0 && $this->offsetVal > 0) ? {
+            $sql = $sql . match ($driver) {
+                "mysql" => " LIMIT 18446744073709551615",
+                "sqlite" => " LIMIT -1",
+                default => ""
+            }
+        }
+        ($this->offsetVal > 0) ? {
+            $sql = $sql . " OFFSET " . strval($this->offsetVal)
+        }
+    }
+
+    return $sql
+}
+
+private func matchesRow(map $row) : bool {
+    return $this->matchesPredicates($row, $this->wheres)
+}
+
+private func matchesPredicates(map $row, array $conditions) : bool {
+    (count($conditions) == 0) ? {
+        return true
+    }
+    bool $any = false
+    bool $all = true
+    int $index = 0
+    foreach ($conditions as $entry) {
+        map $condition = $entry
+        ($index > 0 && $condition ["boolean"] == "OR") ? {
+            $any = $any || $all
+            $all = true
+        }
+        bool $matches = false
+        (array_key_exists("group", $condition)) ? {
+            array $nested = $condition ["group"]
+            $matches = $this->matchesPredicates($row, $nested)
+        }
+        : (array_key_exists("constant", $condition)) ? {
+            $matches = $condition ["constant"] === true
+        } : {
+            string $column = strval($condition ["col"])
+            mixed $expected = array_key_exists("other", $condition) ? $row [strval($condition ["other"])] : $condition ["val"]
+            $matches = strval($row [$column]) == strval($expected)
+        }
+        $all = $all && $matches
+        $index++
+    }
+    return $any || $all
+}
+
+private func aggregateSource() : GranDB {
+    GranDB $source = new GranDB()
+    $source->tableName = $this->tableName
+    $source->selectCols = $this->selectCols
+    $source->wheres = $this->wheres
+    $source->bindings = $this->bindings
+    $source->joins = $this->joins
+    $source->groups = $this->groups
+    $source->havings = $this->havings
+    $source->distinctVal = $this->distinctVal
+    return $source
+}
+
+public func count() : int {
+    ($this->tableName == "") ? {
+        return 0
+    }
+    (__joss_db_is_connected()) ? {
+        GranDB $all = $this->aggregateSource()
+        string $sql = ""
+        ($this->distinctVal || count($this->groups) > 0 || count($this->havings) > 0) ? {
+            $sql = "SELECT COUNT(*) AS cnt FROM (" . $all->toSql() . ") AS joss_count_rows"
+        } : {
+            $all->selectCols = "COUNT(*) AS cnt"
+            $sql = $all->toSql()
+        }
+        array $rows = __joss_db_query($sql, $all->getBindings())
+        return(count($rows) > 0) ? intval($rows [0] ["cnt"]) : 0
+    }
+    var $rows = $this->get()
+    return count($rows)
+}
+
+public func avg(string $col) : mixed {
+    return $this->aggregate("AVG", $col, null)
+}
+
+public func sum(string $col) : mixed {
+    return $this->aggregate("SUM", $col, 0)
+}
+
+public func min(string $col) : mixed {
+    return $this->aggregate("MIN", $col, null)
+}
+
+public func max(string $col) : mixed {
+    return $this->aggregate("MAX", $col, null)
+}
+
+private func aggregate(string $operation, string $col, mixed $empty) : mixed {
+    string $column = $this->assertIdentifier($col)
+    guard ($this->tableName != "") : {
+        return $empty
+    }
+    GranDB $source = $this->aggregateSource()
+    string $sql = ""
+    bool $grouped = count($source->groups) > 0 || count($source->havings) > 0
+    ($grouped || $source->distinctVal) ? {
+        string $label = "joss_aggregate_input"
+        ($grouped) ? {
+            guard ($source->selectCols != "*") : {
+                throw "GranDB Error: selecciona la columna o el alias antes de agregar grupos"
+            }
+            $label = $this->projectedLabel($column)
+        } : {
+            $source->selectCols = $column . " AS " . $label
+        }
+        $sql = "SELECT " . $operation . "(joss_aggregate_rows." . $label . ") AS joss_aggregate_value FROM (" . $source->toSql() . ") AS joss_aggregate_rows"
+    } : {
+        $source->selectCols = $operation . "(" . $column . ") AS joss_aggregate_value"
+        $sql = $source->toSql()
+    }
+    array $rows = __joss_db_query($sql, $source->getBindings())
+    return count($rows) > 0 ? ($rows [0] ["joss_aggregate_value"] ?? $empty) : $empty
+}
+
+private func projectedLabel(string $selection) : string {
+    mixed $asPosition = strpos(strtolower($selection), " as ")
+    ($asPosition !== false) ? {
+        return substr($selection, intval($asPosition) + 4)
+    }
+    array $segments = explode(".", $selection)
+    return strval($segments [count($segments) - 1])
+}
+
+public func pluck(string $col) : array {
+    string $selected = $this->assertSelectItem($col)
+    string $label = $this->projectedLabel($selected)
+    $this->select($selected)
+    var $rows = $this->get()
+    var $result = []
+    foreach ($rows as $row) {
+        (array_key_exists($label, $row)) ? {
+            $result [] = $row [$label]
+        }
+    }
+    return $result
+}
+
+public func first() : mixed {
+    int $limit = ($this->limitVal <= 0) ? 1 : $this->limitVal
+    var $rows = $this->getWithLimit($limit)
+    return(count($rows) > 0) ? $rows [0] : null
+}
+
+public func find(mixed $id) : mixed {
+    $this->where("id", $id)
+    return $this->first()
+}
+
+public func firstWhere(string $col, mixed $opOrVal, mixed $val = GranDB::$omittedPredicateValue) : mixed {
+    $this->where($col, $opOrVal, $val)
+    return $this->first()
+}
+
+public func exists() : bool {
+    return $this->count() > 0
+}
+
+public func doesntExist() : bool {
+    return $this->count() == 0
+}
+
+public func paginate(int $perPage = 15, int $page = 1) : map {
+    var $total = $this->count()
+    var $currPage = ($page < 1) ? 1 : $page
+    var $offsetNum = ($currPage - 1) * $perPage
+    $this->offset($offsetNum)
+    $this->limit($perPage)
+
+    var $data = $this->get()
+    int $lastPage = ($total > 0 && $perPage > 0) ? (1 + intval(($total - 1) / $perPage)) : 1
+
+    return [
+    "data" => $data,
+    "total" => $total,
+    "per_page" => $perPage,
+    "current_page" => $currPage,
+    "last_page" => $lastPage
+    ]
+}
+
+public func get() : array {
+    return $this->getWithLimit($this->limitVal)
+}
+
+private func getWithLimit(int $queryLimit) : array {
+    ($this->tableName == "") ? {
+        return []
+    }
+    (__joss_db_is_connected()) ? {
+        var $sql = $this->renderSelect($queryLimit)
+        ($sql == "") ? {
+            return []
+        }
+        return __joss_db_query($sql, $this->getBindings())
+    }
+    var $allRows = __joss_db_get_table($this->tableName)
+    var $result = []
+    var $total = count($allRows)
+    var $i = 0
+    while ($i < $total) {
+        var $row = $allRows [$i]
+        ($row !== null) ? {
+            var $matched = $this->matchesRow($row)
+            ($matched) ? {
+                $result [] = $row
+            }
+        }
+        $i++
+    }
+    return $result
+}
+
+public func update(map $data) : int {
+    ($this->tableName == "") ? {
+        return 0
+    }
+    (count($this->wheres) == 0) ? {
+        throw "GranDB Error: update requiere filtros"
+    }
+    (count($data) == 0) ? {
+        return 0
+    }
+    (__joss_db_is_connected()) ? {
+        var $prefix = env("PREFIX", env("DB_PREFIX", ""))
+        var $fullTable = $this->assertIdentifier($prefix . $this->tableName)
+        array<string> $setClauses = []
+        array<mixed> $vals = []
+        foreach ($data as $k => $v) {
+            $setClauses [] = $this->assertIdentifier(strval($k)) . " = ?"
+            $vals [] = $v
+        }
+        var $sql = "UPDATE " . $fullTable . " SET " . implode(", ", $setClauses) . $this->renderWhere()
+        array<mixed> $allBindings = []
+        foreach ($vals as $v) {
+            $allBindings [] = $v
+        }
+        foreach ($this->bindings as $b) {
+            $allBindings [] = $b
+        }
+        return intval(__joss_db_execute($sql, $allBindings))
+    }
+    var $rows = __joss_db_get_table($this->tableName)
+    var $total = count($rows)
+    var $updatedCount = 0
+    var $i = 0
+    while ($i < $total) {
+        var $row = $rows [$i]
+        ($row !== null) ? {
+            var $matched = $this->matchesRow($row)
+            ($matched) ? {
+                foreach ($data as $k => $v) {
+                    $row [$k] = $v
+                }
+                $rows [$i] = $row
+                $updatedCount++
+            }
+        }
+        $i++
+    }
+    __joss_db_set_table($this->tableName, $rows)
+    return $updatedCount
+}
+
+public func delete() : int {
+    ($this->tableName == "") ? {
+        return 0
+    }
+    (count($this->wheres) == 0) ? {
+        throw "GranDB Error: delete requiere filtros"
+    }
+    (__joss_db_is_connected()) ? {
+        var $prefix = env("PREFIX", env("DB_PREFIX", ""))
+        var $fullTable = $this->assertIdentifier($prefix . $this->tableName)
+        var $sql = "DELETE FROM " . $fullTable . $this->renderWhere()
+        return intval(__joss_db_execute($sql, $this->bindings))
+    }
+    var $rows = __joss_db_get_table($this->tableName)
+    var $total = count($rows)
+    var $deletedCount = 0
+    var $i = 0
+    while ($i < $total) {
+        var $row = $rows [$i]
+        ($row !== null) ? {
+            var $matched = $this->matchesRow($row)
+            ($matched) ? {
+                $rows [$i] = null
+                $deletedCount++
+            }
+        }
+        $i++
+    }
+    __joss_db_set_table($this->tableName, $rows)
+    return $deletedCount
+}
+
+public func insert(map $data) : int {
+    return intval($this->insertWithResult($data, ""))
+}
+
+public func insertReturningKey(map $data, string $key) : mixed {
+    guard ($key != "" && __joss_db_is_connected()) : {
+        return null
+    }
+    return $this->insertWithResult($data, $key)
+}
+
+private func insertWithResult(map $data, string $key) : mixed {
+    ($this->tableName == "" || ($key == "" && count($data) == 0)) ? {
+        return($key == "") ? 0 : null
+    }
+    (__joss_db_is_connected()) ? {
+        var $prefix = env("PREFIX", env("DB_PREFIX", ""))
+        var $fullTable = $this->assertIdentifier($prefix . $this->tableName)
+        array<string> $cols = []
+        array<string> $placeholders = []
+        var $vals = []
+        foreach ($data as $k => $v) {
+            $cols [] = $this->assertIdentifier(strval($k))
+            $placeholders [] = "?"
+            $vals [] = $v
+        }
+        string $dialect = __joss_schema_dialect()
+        string $head = "INSERT INTO " . $fullTable
+        string $values = " DEFAULT VALUES"
+        (count($cols) > 0 || $dialect == "mysql") ? {
+            $head = $head . " (" . implode(", ", $cols) . ")"
+            $values = " VALUES (" . implode(", ", $placeholders) . ")"
+        }
+        string $sql = $head . $values
+        ($key != "") ? {
+            string $safeKey = $this->assertIdentifier($key)
+            ($dialect == "mysql") ? {
+                mixed $supplied = $data [$key]
+                ($supplied !== null && $supplied !== 0 && $supplied !== "0") ? {
+                    return(__joss_db_execute($sql, $vals) == 1) ? $supplied : null
+                }
+                array $identity = __joss_db_query("SELECT (extra LIKE '%auto_increment%') AS generated_key, FIND_IN_SET('NO_AUTO_VALUE_ON_ZERO', @@SESSION.sql_mode) AS literal_zero FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?", [$fullTable, $safeKey])
+                guard (count($identity) == 1) : {
+                    throw "GranDB could not find the requested MySQL column: " . $key
+                }
+                bool $generated = intval($identity [0] ["generated_key"]) == 1
+                bool $literalZero = intval($identity [0] ["literal_zero"]) > 0
+                ($supplied !== null && (!$generated || $literalZero)) ? {
+                    return(__joss_db_execute($sql, $vals) == 1) ? $supplied : null
+                }
+                guard ($generated) : {
+                    throw "GranDB insertReturningKey requires an explicit value or an AUTO_INCREMENT column in MySQL: " . $key
+                }
+                return __joss_mysql_insert_id($sql, $vals)
+            }
+            ($dialect == "sqlsrv") ? {
+                return __joss_sqlserver_read_insert_key($fullTable, $safeKey, $head, $values, $vals)
+            } : {
+                $sql = $sql . " RETURNING " . $safeKey
+            }
+            array $rows = __joss_db_query($sql, $vals)
+            return(count($rows) > 0) ? $rows [0] [$key] : null
+        }
+        return intval(__joss_db_execute($sql, $vals))
+    }
+    var $rows = __joss_db_get_table($this->tableName)
+    var $newId = count($rows) + 1
+    (!array_key_exists("id", $data)) ? {
+        $data ["id"] = $newId
+    }
+    $rows [] = $data
+    __joss_db_set_table($this->tableName, $rows)
+    return $newId
+}
+
+public func insertGetId(map $data) : int {
+    mixed $id = $this->insertReturningKey($data, "id")
+    guard (is_int($id) || (is_string($id) && strval(intval($id)) === $id)) : {
+        throw "GranDB insertGetId requires a returned id within the Joss int range"
+    }
+    return intval($id)
+}
+
+public func insertMany(array $rows) : int {
+    var $total = 0
+    foreach ($rows as $row) {
+        ($this->insert($row) > 0) ? {
+            $total++
+        }
+    }
+    return $total
+}
+
+public func increment(string $col, mixed $amount = 1) : int {
+    ($this->tableName == "") ? {
+        return 0
+    }
+    var $prefix = env("PREFIX", env("DB_PREFIX", ""))
+    (count($this->wheres) == 0) ? {
+        throw "GranDB Error: increment requiere filtros"
+    }
+    var $safeCol = $this->assertIdentifier($col)
+    var $fullTable = $this->assertIdentifier($prefix . $this->tableName)
+    var $sql = "UPDATE " . $fullTable . " SET " . $safeCol . " = " . $safeCol . " + ?" . $this->renderWhere()
+    var $allBindings = [$amount]
+    foreach ($this->bindings as $binding) {
+        $allBindings [] = $binding
+    }
+    return __joss_db_execute($sql, $allBindings)
+}
+
+public func decrement(string $col, mixed $amount = 1) : int {
+    ($this->tableName == "") ? {
+        return 0
+    }
+    var $prefix = env("PREFIX", env("DB_PREFIX", ""))
+    (count($this->wheres) == 0) ? {
+        throw "GranDB Error: decrement requiere filtros"
+    }
+    var $safeCol = $this->assertIdentifier($col)
+    var $fullTable = $this->assertIdentifier($prefix . $this->tableName)
+    var $sql = "UPDATE " . $fullTable . " SET " . $safeCol . " = " . $safeCol . " - ?" . $this->renderWhere()
+    var $allBindings = [$amount]
+    foreach ($this->bindings as $binding) {
+        $allBindings [] = $binding
+    }
+    return __joss_db_execute($sql, $allBindings)
+}
+
+public func groupBy(string $col) : GranDB {
+    $this->groups [] = $this->assertIdentifier($col)
+    return $this
+}
+
+public func having(string $col, string $op, mixed $val) : GranDB {
+    $this->havings [] = {"bool" : "AND", "col" : $this->validateHavingSubject($col), "op" : $this->assertComparisonOperator($op), "value" : $val
+}
+return $this
+}
+
+public func orHaving(string $col, string $op, mixed $val) : GranDB {
+    $this->havings [] = {"bool" : "OR", "col" : $this->validateHavingSubject($col), "op" : $this->assertComparisonOperator($op), "value" : $val
+}
 return $this
 }
 
 public func whereColumn(string $first, string $op, string $second) : GranDB {
-    string $expr = $this->assertIdentifier($first) . " " . $this->assertComparisonOperator($op) . " " . $this->assertIdentifier($second)
-    $this->wheres [] = {"bool" : "AND", "type" : "raw", "sql" : $expr
+    $this->wheres [] = {"boolean" : "AND", "col" : $this->assertIdentifier($first), "op" : $this->assertComparisonOperator($op), "other" : $this->assertIdentifier($second)
 }
 return $this
 }
 
 public func whereNot(string $col, mixed $val) : GranDB {
+    ($val === null) ? {
+        return $this->whereNotNull($col)
+    }
     return $this->where($col, "!=", $val)
 }
 
@@ -974,7 +1136,17 @@ return $this
 }
 
 public func getBindings() : array {
-    return $this->bindings
+    (count($this->havings) == 0) ? {
+        return $this->bindings
+    }
+    array $bindings = []
+    foreach ($this->bindings as $value) {
+        $bindings [] = $value
+    }
+    foreach ($this->havings as $condition) {
+        $bindings [] = $condition ["value"]
+    }
+    return $bindings
 }
 
 public func value(string $col) : mixed {
@@ -1009,7 +1181,7 @@ public func findMany(array $ids) : array {
 }
 
 public func sole() : mixed {
-    var $rows = $this->limit(2)->get()
+    var $rows = $this->getWithLimit(2)
     int $n = count($rows)
     ($n == 0) ? {
         throw "GranDB Error: no se encontró ningún registro (sole)"
@@ -1059,7 +1231,7 @@ public func simplePaginate(int $perPage = 15, int $page = 1) : map {
     ($perPage < 1) ? {
         $perPage = 15
     }
-    var $rows = $this->forPage($page, $perPage + 1)->get()
+    var $rows = $this->forPage($page, $perPage)->limit($perPage + 1)->get()
     bool $hasMore = count($rows) > $perPage
     array $items = []
     int $i = 0
@@ -1067,11 +1239,11 @@ public func simplePaginate(int $perPage = 15, int $page = 1) : map {
         $items [] = $rows [$i]
         $i++
     }
-    return {"data" : $items, "per_page" : $perPage, "current_page" : $page, "has_more" : $hasMore
+    return {"data" : $items, "per_page" : $perPage, "current_page": $page, "has_more": $hasMore
 }
 }
 
-public func query(string $sql, array $bindings = []) : mixed {
+public func query(string $sql, array $bindings = []): mixed {
     string $trimmed = strtoupper($this->trimSQLWhitespace($sql))
     (str_starts_with($trimmed, "SELECT") || str_starts_with($trimmed, "SHOW") || str_starts_with($trimmed, "PRAGMA") || str_starts_with($trimmed, "DESCRIBE") || str_starts_with($trimmed, "WITH")) ? {
         return __joss_db_query($sql, $bindings)

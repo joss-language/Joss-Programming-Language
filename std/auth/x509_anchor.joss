@@ -1,0 +1,116 @@
+// Loads an explicitly configured X.509 trust anchor from DER or a PEM certificate.
+public class JossX509Anchor {
+    private static func whitespace(int $byte): bool {
+        return $byte == 9 || $byte == 10 || $byte == 13 || $byte == 32
+    }
+
+    private static func matches(JossBytes $input, int $offset, string $marker): bool {
+        guard ($input->len() - $offset >= strlen($marker)) : {
+            return false
+        }
+        int $i = 0
+        while ($i < strlen($marker)) {
+            guard ($input->readU8($offset + $i) == __joss_string_byte_at($marker, $i)) : {
+                return false
+            }
+            $i++
+        }
+        return true
+    }
+
+    private static func base64(int $byte): int {
+        ($byte >= 65 && $byte <= 90) ? {
+            return $byte - 65
+        }
+        ($byte >= 97 && $byte <= 122) ? {
+            return $byte - 71
+        }
+        ($byte >= 48 && $byte <= 57) ? {
+            return $byte + 4
+        }
+        ($byte == 43) ? {
+            return 62
+        }
+        ($byte == 47) ? {
+            return 63
+        }
+        ($byte == 61) ? {
+            return - 1
+        }
+        throw "Invalid base64 byte in X.509 trust anchor"
+    }
+
+    private static func writeGroup(JossBytes $out, array<int> $group) : bool {
+        guard ($group [0] >= 0 && $group [1] >= 0 &&!($group [2] < 0 && $group [3] >= 0)) : {
+            throw "Invalid base64 padding in X.509 trust anchor"
+        }
+        $out->writeU8(($group [0] << 2) + ($group [1] >> 4))
+        ($group [2] < 0) ? {
+            guard (__joss_bit_and($group [1], 15) == 0) : {
+                throw "Invalid base64 trailing bits in X.509 trust anchor"
+            }
+            return true
+        }
+        $out->writeU8(($group [1] << 4) + ($group [2] >> 2))
+        ($group [3] < 0) ? {
+            guard (__joss_bit_and($group [2], 3) == 0) : {
+                throw "Invalid base64 trailing bits in X.509 trust anchor"
+            }
+            return true
+        }
+        $out->writeU8(($group [2] << 6) + $group [3])
+        return false
+    }
+
+    public static func decode(JossBytes $input) : JossX509RSA {
+        ($input->readU8(0) == 48) ? {
+            return new JossX509RSA($input)
+        }
+        string $open = "-----BEGIN CERTIFICATE-----"
+        string $close = "-----END CERTIFICATE-----"
+        int $i = 0
+        while ($i < $input->len() && self::whitespace($input->readU8($i))) {
+            $i++
+        }
+        guard (self::matches($input, $i, $open)) : {
+            throw "X.509 trust anchor must be a DER certificate or a single PEM certificate"
+        }
+        $i += strlen($open)
+        JossBytes $der = new JossBytes()
+        array<int> $group = []
+        bool $padding = false
+        while ($i < $input->len() && $input->readU8($i) != 45) {
+            int $byte = $input->readU8($i)
+            $i++
+            (self::whitespace($byte)) ? {
+                continue
+            }
+            guard (!$padding) : {
+                throw "X.509 trust anchor has data after base64 padding"
+            }
+            $group [] = self::base64($byte)
+            (count($group) == 4) ? {
+                $padding = self::writeGroup($der, $group)
+                $group = []
+            }
+        }
+        guard ($der->len() > 0 && count($group) == 0 && self::matches($input, $i, $close)) : {
+            throw "Invalid X.509 trust anchor certificate footer"
+        }
+        $i += strlen($close)
+        while ($i < $input->len() && self::whitespace($input->readU8($i))) {
+            $i++
+        }
+        guard ($i == $input->len()) : {
+            throw "X.509 trust anchor file must contain exactly one certificate"
+        }
+        return new JossX509RSA($der)
+    }
+
+    public static func load(string $path) : JossX509RSA {
+        guard ($path != "") : {
+            throw "Database TLS requires DB_SSLROOTCERT with a trusted CA certificate"
+        }
+        return self::decode(JossOS::readFileBytes($path, 65536))
+    }
+}

@@ -25,6 +25,31 @@ __joss_db_execute("CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTO
 int $ins = GranDB::table("users")->insert({"name": "Alice", "email": "alice@joss.dev", "balance": 9223372036854775808.01m});
 print($ins);
 
+GranDB $aggregates = GranDB::table("users")->where("email", "alice@joss.dev");
+guard (intval($aggregates->sum("id")) == 1 && intval($aggregates->min("id")) == 1 && intval($aggregates->max("id")) == 1 && intval($aggregates->avg("id")) == 1) : {
+    throw "GranDB SQLite aggregate values do not match the table";
+}
+GranDB $grouped = GranDB::table("users")->where("id", 99)->where(func(GranDB $group): void {
+    $group->where("id", 2)->orWhere("id", 1)
+});
+guard ($grouped->count() == 0) : {
+    throw "GranDB where closure lost parentheses";
+}
+guard (GranDB::table("users")->whereColumn("id", "=", "id")->count() == 1) : {
+    throw "GranDB whereColumn generated the wrong predicate";
+}
+guard (GranDB::table("users")->whereIn("id", [])->doesntExist() && GranDB::table("users")->whereNotIn("id", [])->count() == 1) : {
+    throw "GranDB SQLite empty membership filters have invalid semantics";
+}
+bool $rejectedEmptyFilter = false;
+try {
+    GranDB::table("users")->whereNotIn("id", [])->delete();
+} catch ($failure) {
+    $rejectedEmptyFilter = true;
+}
+guard ($rejectedEmptyFilter) : {
+    throw "GranDB SQLite accepted a DELETE without a restrictive filter";
+}
 var $row = GranDB::table("users")->where("email", "alice@joss.dev")->first();
 print($row["name"]);
 print($row["balance"]);
@@ -37,6 +62,41 @@ print($row2["name"]);
 
 int $del = GranDB::table("users")->where("email", "alice@joss.dev")->delete();
 print($del);
+int $generated = GranDB::table("users")->insertGetId({"name": "Second"});
+mixed $returned = GranDB::table("users")->insertReturningKey({"name": "Third"}, "id");
+guard ($generated == 2 && intval($returned) == 3) : {
+    throw "GranDB did not return the SQLite generated keys";
+}
+__joss_db_execute("CREATE TABLE transfer_data (id INTEGER, group_id INTEGER, amount TEXT, payload BLOB, PRIMARY KEY (group_id, id))");
+__joss_db_execute("CREATE TABLE transfer_child (id INTEGER PRIMARY KEY, value_id INTEGER, value_group INTEGER, FOREIGN KEY (value_group, value_id) REFERENCES transfer_data(group_id, id))");
+__joss_db_execute("INSERT INTO transfer_data VALUES (1, 2, '0.50', NULL), (5, 1, '999.1234567890123456789', X'0001FF00'), (8, 1, '1.00', X'')");
+array<string> $sequence = JossDatabaseCatalog::copyOrder(["transfer_child", "transfer_data"]);
+guard (count($sequence) == 2 && $sequence[0] == "transfer_data" && $sequence[1] == "transfer_child") : {
+    throw "SQLite copy must schedule foreign key parents first";
+}
+array<JossDatabaseColumn> $columns = JossDatabaseCatalog::columns("transfer_data");
+guard ($columns[0]->primaryPosition == 2 && $columns[1]->primaryPosition == 1) : {
+    throw "SQLite catalog must preserve composite key order";
+}
+array $firstPage = JossDatabaseCopySource::readPage("transfer_data", $columns, 1, 0);
+array $remaining = JossDatabaseCopySource::readPage("transfer_data", $columns, 2, 1);
+guard (count($firstPage) == 1 && $firstPage[0]["id"] === "5" && $firstPage[0]["amount"] === "999.1234567890123456789" && $firstPage[0]["payload"] === "0001FF00") : {
+    throw "SQLite copy must preserve exact decimals and NUL bytes";
+}
+guard (count($remaining) == 2 && $remaining[0]["payload"] === "" && $remaining[1]["payload"] === null) : {
+    throw "SQLite copy confused an empty BLOB with NULL";
+}
+__joss_db_execute("CREATE TABLE transfer_target (id INTEGER, group_id INTEGER, amount TEXT, payload BLOB, PRIMARY KEY (group_id, id))");
+__joss_db_execute("BEGIN");
+int $copied = JossDatabaseCopyTarget::writePage("transfer_target", $columns, $firstPage);
+$copied = $copied + JossDatabaseCopyTarget::writePage("transfer_target", $columns, $remaining);
+__joss_db_execute("COMMIT");
+array $target = JossDatabaseCopySource::readPage("transfer_target", $columns, 3, 0);
+guard ($copied == 3 && count($target) == 3 && $target[0]["amount"] === $firstPage[0]["amount"] && $target[0]["payload"] === "0001FF00" && $target[1]["payload"] === "" && $target[2]["payload"] === null) : {
+    throw "SQLite copy did not round-trip the data";
+}
+
+
 `
 	p := parser.NewParser(parser.NewLexer(source))
 	prog := p.ParseProgram()

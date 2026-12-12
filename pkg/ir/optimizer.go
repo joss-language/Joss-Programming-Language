@@ -895,6 +895,8 @@ func remapInstructionValues(inst Instruction, valMap map[Value]Value) {
 	case *StoreInst:
 		i.Val = remap(i.Val)
 		i.Ptr = remap(i.Ptr)
+	case *GlobalStoreInst:
+		i.Val = remap(i.Val)
 	case *LoadInst:
 		i.Ptr = remap(i.Ptr)
 	case *MoveInst:

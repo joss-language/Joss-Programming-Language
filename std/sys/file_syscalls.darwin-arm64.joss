@@ -1,0 +1,7 @@
+public func __joss_file_syscall_resize(int $descriptor, int $size): int {
+    return __joss_syscall(201, $descriptor, $size)
+}
+
+public func __joss_file_syscall_fcntl(int $descriptor, int $operation, int $lock): int {
+    return __joss_syscall(92, $descriptor, $operation, $lock)
+}

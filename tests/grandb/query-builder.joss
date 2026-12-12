@@ -1,0 +1,243 @@
+// Extended query-builder contract. Run with and without a table prefix.
+guard (__joss_db_is_connected()) : {
+    throw "GranDB query-builder contract requires a real database"
+}
+string $items = "qb_" . str_replace("-", "", UUID::v4())
+string $links = $items . "_links"
+guard (Schema::create($items, func(Blueprint $columns): void {
+    $columns->integer("id")
+    $columns->string("category", 20)
+    $columns->string("title", 40)
+    $columns->integer("stock")
+})) : {
+    throw "Could not create query-builder items"
+}
+guard (Schema::create($links, func(Blueprint $columns): void {
+    $columns->integer("item_id")
+    $columns->string("label", 40)
+})) : {
+    throw "Could not create query-builder links"
+}
+int $inserted = GranDB::from($items)->insertMany([
+{"id": 1, "category": "alpha", "title": "one", "stock": 10
+},
+{"id": 2, "category": "alpha", "title": "two", "stock": 20
+},
+{"id": 3, "category": "beta", "title": "three", "stock": 30
+}
+])
+guard ($inserted == 3 && GranDB::table($items)->count() == 3) : {
+    throw "insertMany or from returned the wrong count"
+}
+GranDB::table($links)->insertMany([ {"item_id": 1, "label": "matched"
+}, {"item_id": 99, "label": "orphan"
+}
+])
+
+string $key = $items . ".id"
+string $foreign = $links . ".item_id"
+array $fields = [$key . " AS item", $links . ".label AS label"]
+array $joined = GranDB::table($items)->select($fields)->join($links, $key, $foreign)->get()
+guard (count($joined) == 1 && $joined [0] ["label"] === "matched") : {
+    throw "join did not return the matched row"
+}
+guard (GranDB::table($items)->innerJoin($links, $key, "=", $foreign)->count() == 1) : {
+    throw "innerJoin returned the wrong count"
+}
+array $left = GranDB::table($items)->select($fields)->leftJoin($links, $key, "=", $foreign)->whereNull($foreign)->get()
+guard (count($left) == 2 && $left [0] ["label"] === null) : {
+    throw "leftJoin lost its unmatched rows"
+}
+array $right = GranDB::table($items)->select($fields)->rightJoin($links, $key, "=", $foreign)->whereNull($key)->get()
+guard (count($right) == 1 && $right [0] ["label"] === "orphan") : {
+    throw "rightJoin lost its unmatched row"
+}
+guard (GranDB::table($items)->crossJoin($links)->count() == 6) : {
+    throw "crossJoin returned the wrong number of pairs"
+}
+
+GranDB $missingLink = GranDB::table($items)->leftJoin($links, $key, $foreign)->where($foreign, null)
+guard (count($missingLink->getBindings()) == 0 && $missingLink->count() == 2) : {
+    throw "where(column, null) did not generate IS NULL"
+}
+guard (GranDB::table($items)->leftJoin($links, $key, $foreign)->whereNot($foreign, null)->count() == 1) : {
+    throw "whereNot(column, null) did not generate IS NOT NULL"
+}
+guard (GranDB::table($items)->leftJoin($links, $key, $foreign)->where($key, 1)->orWhere($foreign, null)->count() == 3) : {
+    throw "orWhere(column, null) did not generate IS NULL"
+}
+
+GranDB $explicitNull = GranDB::table($items)->leftJoin($links, $key, $foreign)->where($foreign, "=", null)
+guard (count($explicitNull->getBindings()) == 0 && $explicitNull->count() == 2) : {
+    throw "where(column, equals, null) did not generate IS NULL"
+}
+guard (GranDB::table($items)->leftJoin($links, $key, $foreign)->where($foreign, "<>", null)->count() == 1) : {
+    throw "where(column, not equals, null) did not generate IS NOT NULL"
+}
+guard (GranDB::table($items)->leftJoin($links, $key, $foreign)->where($key, 99)->orWhere($foreign, "IS NOT", null)->count() == 1) : {
+    throw "orWhere did not preserve an explicit IS NOT NULL"
+}
+mixed $firstMissing = GranDB::table($items)->leftJoin($links, $key, $foreign)->select($fields)->orderBy($key)->firstWhere($foreign, "IS", null)
+guard ($firstMissing ["label"] === null && intval($firstMissing ["item"]) == 2) : {
+    throw "firstWhere lost the explicit null argument"
+}
+array $operatorAsData = GranDB::table($items)->where("title", "=")->orWhere("title", "IS NOT")->getBindings()
+guard (count($operatorAsData) == 2 && $operatorAsData [0] === "=" && $operatorAsData [1] === "IS NOT") : {
+    throw "Two-argument predicates stopped binding operator strings as data"
+}
+bool $rejectedNullOrdering = false
+try {
+    GranDB::table($items)->where("id", ">", null)
+}  catch ($error) {
+    $rejectedNullOrdering = str_contains(strval($error), "NULL")
+}
+guard ($rejectedNullOrdering) : {
+    throw "GranDB accepted an ordering comparison with null"
+}
+
+GranDB $grouped = GranDB::table($items)->select(["category"])->groupBy("category")->having("category", "=", "alpha")->orHaving("category", "=", "beta")->where("stock", ">", 10)
+array $binds = $grouped->getBindings()
+guard (count($binds) == 3 && intval($binds [0]) == 10 && $binds [1] === "alpha" && $binds [2] === "beta") : {
+    throw "WHERE and HAVING bindings are out of SQL order: " . json_encode($binds)
+}
+guard (count($grouped->get()) == 2 && $grouped->take(1)->count() == 2) : {
+    throw "GranDB grouped count reused a page limit"
+}
+array $totals = GranDB::table($items)->select("category, COUNT(*) AS entries")->groupBy("category")->having("entries", ">", 1)->get()
+guard (count($totals) == 1 && intval($totals [0] ["entries"]) == 2 && $totals [0] ["category"] === "alpha") : {
+    throw "HAVING did not resolve the aggregate alias"
+}
+guard (GranDB::table($items)->select("category")->groupBy("category")->having("COUNT(*)", "=", 1)->count() == 1) : {
+    throw "HAVING did not accept a validated aggregate expression"
+}
+
+GranDB $amounts = GranDB::table($items)->select("category, SUM(stock) AS amount")->groupBy("category")->having("amount", ">=", 15)->where("stock", ">", 10)->where("category", "alpha")->orderBy("category")->take(1)
+guard (intval($amounts->sum("amount")) == 20 && intval($amounts->avg("amount")) == 20 && intval($amounts->min("amount")) == 20 && intval($amounts->max("amount")) == 20) : {
+    throw "GranDB scalar aggregations did not preserve filtered groups"
+}
+guard (intval(GranDB::table($items)->crossJoin($links)->distinct()->sum($items . ".stock")) == 60) : {
+    throw "GranDB SUM did not deduplicate the selected values"
+}
+GranDB $empty = GranDB::table($items)->where("id", - 1)
+guard ($empty->sum("stock") === 0 && $empty->avg("stock") === null && $empty->min("stock") === null && $empty->max("stock") === null) : {
+    throw "GranDB aggregate empty values differ from their contract"
+}
+array $linkedLabels = GranDB::table($items)->join($links, $key, $foreign)->pluck($links . ".label")
+array $aliasedLabels = GranDB::table($items)->join($links, $key, $foreign)->pluck($links . ".label AS description")
+guard (count($linkedLabels) == 1 && $linkedLabels [0] === "matched" && count($aliasedLabels) == 1 && $aliasedLabels [0] === "matched") : {
+    throw "GranDB pluck lost the qualified or aliased column"
+}
+
+map $page = GranDB::table($items)->select("category")->distinct()->orderBy("category")->paginate(1, 2)
+array $data = $page ["data"]
+guard ($page ["total"] == 2 && $page ["last_page"] == 2 && count($data) == 1 && $data [0] ["category"] === "beta") : {
+    throw "GranDB distinct pagination returned " . json_encode($page)
+}
+
+GranDB $third = GranDB::table($items)->orderByAsc("id")->forPage(3, 1)->limit(1)
+guard (str_contains($third->toSql(), "ORDER BY id ASC") && $third->value("title") === "three") : {
+    throw "forPage, limit or toSql returned an incorrect page"
+}
+mixed $byID = GranDB::table($items)->find(1)
+guard (is_map($byID) && $byID ["title"] === "one") : {
+    throw "find did not match its ID"
+}
+
+GranDB $conditional = GranDB::table($items)->when(true, func(GranDB $query, mixed $enabled): void {
+    $query->whereNot("id", 1)
+})->unless(true, func(GranDB $query, mixed $enabled): void {
+    throw "unless executed its main branch"
+}, func(GranDB $query, mixed $enabled): void {
+    $query->where("stock", ">=", 20)
+})
+guard (count($conditional->getBindings()) == 2 && $conditional->count() == 2) : {
+    throw "when or unless lost its predicate"
+}
+guard (GranDB::table($items)->where("id", 99)->orWhereLike("title", "hre")->exists()) : {
+    throw "orWhereLike did not match the expected row"
+}
+mixed $first = GranDB::table($items)->firstWhere("id", 2)
+mixed $sole = GranDB::table($items)->where("id", 2)->sole()
+guard ($first ["title"] === "two" && $sole ["title"] === "two" && count(GranDB::table($items)->findMany([1, 3])) == 2) : {
+    throw "A single-row or ID lookup returned the wrong result"
+}
+mixed $found = GranDB::table($items)->findOrFail(3)
+mixed $foundFirst = GranDB::table($items)->where("id", 1)->firstOrFail()
+guard ($found ["title"] === "three" && $foundFirst ["title"] === "one") : {
+    throw "A required lookup returned the wrong row"
+}
+bool $missing = false
+try {
+    GranDB::table($items)->findOrFail(99)
+}  catch ($error) {
+    $missing = str_contains(strval($error), "registro no encontrado")
+}
+guard ($missing) : {
+    throw "findOrFail did not reject a missing row"
+}
+GranDB $reusable = GranDB::table($items)->orderByDesc("id")
+bool $ambiguous = false
+try {
+    $reusable->sole()
+}  catch ($error) {
+    $ambiguous = str_contains(strval($error), "múltiples")
+}
+guard ($ambiguous && count($reusable->get()) == 3 && $reusable->first() ["title"] === "three") : {
+    throw "sole accepted more than one row, changed the limit, or lost the query order"
+}
+
+mixed $newest = GranDB::table($items)->latest("id")->value("title")
+mixed $oldest = GranDB::table($items)->oldest("id")->value("title")
+array $titles = GranDB::table($items)->orderByDesc("id")->reorder()->orderByAsc("id")->offset(1)->take(1)->pluck("title")
+guard ($newest === "three" && $oldest === "one" && count($titles) == 1 && $titles [0] === "two") : {
+    throw "order, reorder or pluck returned the wrong rows"
+}
+guard (GranDB::table($items)->where("id", 2)->increment("stock", 5) == 1 && GranDB::table($items)->where("id", 2)->decrement("stock", 2) == 1) : {
+    throw "increment or decrement affected the wrong rows"
+}
+guard (intval(GranDB::table($items)->where("id", 2)->value("stock")) == 23) : {
+    throw "increment or decrement did not save the expected value"
+}
+guard (GranDB::table($items)->updateOrInsert( {"id": 2
+}, {"stock": 25
+}) == 1 && GranDB::table($items)->updateOrInsert( {"id": 4
+}, {"title": "four", "category": "beta", "stock": 40
+}) == 1) : {
+    throw "updateOrInsert did not update and insert"
+}
+
+mixed $result = GranDB::transaction(func(GranDB $db): string {
+    $db->setTable($items)->where("id", 4)->update( {"stock": 41
+})
+return "committed"
+})
+guard ($result === "committed" && intval(GranDB::table($items)->where("id", 4)->value("stock")) == 41) : {
+    throw "transaction did not commit"
+}
+bool $rolledBack = false
+try {
+    GranDB::transaction(func(GranDB $db): void {
+        $db->setTable($items)->where("id", 4)->update( {"stock": 42
+    })
+    throw "expected-rollback"
+})
+}  catch ($error) {
+    $rolledBack = str_contains(strval($error), "expected-rollback")
+}
+guard ($rolledBack && intval(GranDB::table($items)->where("id", 4)->value("stock")) == 41) : {
+    throw "transaction did not roll back"
+}
+string $physical = __joss_schema_prefixed_table($items)
+array $raw = GranDB::table($items)->query("SELECT id FROM " . $physical . " WHERE id = ?", [4])
+guard (count($raw) == 1 && intval($raw [0] ["id"]) == 4) : {
+    throw "query did not execute a prepared lookup"
+}
+guard (GranDB::table($links)->truncate() == 2 && GranDB::table($items)->deleteAll() == 4) : {
+    throw "truncate or deleteAll did not return the affected count"
+}
+guard (GranDB::table($links)->doesntExist() && GranDB::table($items)->doesntExist()) : {
+    throw "truncate or deleteAll left rows behind"
+}
+Schema::drop($links)
+Schema::drop($items)
+print("GRANDB_QUERY_BUILDER_OK")

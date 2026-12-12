@@ -1,0 +1,90 @@
+// Read bounded batches from an ordered source table for database-to-database
+// transfer. Values travel as text or hex with SQL NULL kept distinct.
+public class JossDatabaseCopySource {
+    public static func readPage(string $table, array<JossDatabaseColumn> $columns, int $limit, int $offset): array {
+        guard (__joss_db_is_connected()) : {
+            throw "GranDB could not connect to read the migration source"
+        }
+        guard ($limit > 0 && $offset >= 0 && count($columns) > 0) : {
+            throw "GranDB received an invalid migration page"
+        }
+        string $driver = JossDbState::$driver
+        array<string> $fields = []
+        map<string, string> $key = {
+    }
+    foreach ($columns as $column) {
+        string $name = self::quote($column->name, $driver)
+        ($column->primaryPosition > 0) ? {
+            $key [strval($column->primaryPosition)] = $name
+        }
+        (!$column->generated) ? {
+            $fields [] = self::projection($column, $name, $driver) . " AS " . $name
+        }
+    }
+    guard (count($key) > 0 && count($fields) > 0) : {
+        throw "GranDB needs a primary key and writable columns to copy the table " . $table
+    }
+    array<string> $order = []
+    int $position = 1
+    while ($position <= count($key)) {
+        guard (array_key_exists(strval($position), $key)) : {
+            throw "GranDB found a noncontiguous primary key in " . $table
+        }
+        $order [] = $key [strval($position)]
+        $position++
+    }
+    string $sql = "SELECT " . implode(", ", $fields) . " FROM " . self::quote($table, $driver) . " ORDER BY " . implode(", ", $order)
+    ($driver == "sqlsrv") ? {
+        return __joss_db_query($sql . " OFFSET " . strval($offset) . " ROWS FETCH NEXT " . strval($limit) . " ROWS ONLY")
+    }
+    ($driver == "sqlite") ? {
+        string $sqlitePage = $sql . " LIMIT " . strval($limit) . " OFFSET " . strval($offset)
+        return __joss_sqlite_schema_query(JossDbState::$dbHandle, $sqlitePage)
+    }
+    return __joss_db_query($sql . " LIMIT ? OFFSET ?", [$limit, $offset])
+}
+
+public static func binary(string $typeName, string $driver) : bool {
+    string $name = self::baseType($typeName)
+    return str_ends_with($name, "blob") || $name == "bytea" || $name == "binary" || $name == "varbinary" || ($driver == "sqlsrv" && ($name == "image" || $name == "timestamp" || $name == "rowversion"))
+}
+
+private static func baseType(string $typeName) : string {
+    string $name = strtolower($typeName)
+    mixed $parameters = strpos($name, "(")
+    return($parameters === false) ? $name : substr($name, 0, intval($parameters))
+}
+
+public static func quote(string $id, string $driver): string {
+    guard ($id != "" && __joss_schema_valid_prefix($id)) : {
+        throw "GranDB cannot copy a table or column with an unsupported identifier"
+    }
+    return match ($driver) {
+        "mysql" => chr(96) . $id . chr(96),
+        "sqlsrv" => "[" . $id . "]",
+        default => "\"" . $id . "\""
+    }
+}
+
+private static func projection(JossDatabaseColumn $column, string $name, string $driver): string {
+    (self::binary($column->typeName, $driver)) ? {
+        string $hex = match ($driver) {
+            "postgres" => "encode(" . $name . ", 'hex')",
+            "sqlsrv" => "CONVERT(VARCHAR(MAX), " . $name . ", 2)",
+            default => "HEX(" . $name . ")"
+        }
+        return "CASE WHEN " . $name . " IS NULL THEN NULL ELSE " . $hex . " END"
+    }
+    ($driver == "sqlsrv") ? {
+        string $type = self::baseType($column->typeName)
+        ($type == "float" || $type == "real") ? {
+            return "CONVERT(VARCHAR(99), " . $name . ", 3)"
+        }
+        (str_contains($type, "date") || str_contains($type, "time")) ? {
+            return "CONVERT(NVARCHAR(64), " . $name . ", 126)"
+        }
+        return "CONVERT(NVARCHAR(MAX), " . $name . ")"
+    }
+    return "CAST(" . $name . (($driver == "mysql") ? " AS CHAR)" : " AS TEXT)")
+}
+}

@@ -18,6 +18,10 @@ string or an array of column names, as well as `*` and the `COUNT`, `SUM`, `AVG`
 `increment()`, and `decrement()` require filters and fail before executing an
 unfiltered query.
 
+`where("col", null)` and `orWhere("col", null)` generate `IS NULL`. `whereNot("col", null)` generates `IS NOT NULL`. `getBindings()` follows SQL order, placing `WHERE` before `HAVING`. In `HAVING`, you can use a supported aggregate such as `COUNT(*)` or its alias in `select()`. `count()` and the `paginate()` total respect `distinct()` and `groupBy()`. `JOIN` clauses apply the configured prefix to tables and retain their logical names for qualifying columns. The read limits used by `first()` and `sole()` leave the query builder unchanged, even on failure. With three arguments, comparisons against `null` in `where()`, `orWhere()`, and `firstWhere()` use `IS NULL` for `=` and `IS`, and `IS NOT NULL` for `!=`, `<>`, and `IS NOT`. Other operators raise an error.
+
+In grouped queries, `sum`, `avg`, `min`, and `max` operate on a `select` column or alias after applying `HAVING`. Without grouping, `distinct()` removes duplicate values from the aggregate column. These aggregates ignore page limits. With no values, `sum` returns zero and the others return `null`. `pluck` accepts a qualified name or alias.
+
 ## Model ORM
 
 With SQLite, the native backend reads the primary key in the same statement
@@ -222,8 +226,9 @@ publican como APIs los cases internos que no estén registrados (por ejemplo
 
 ## Escrituras
 
-`insert(mapa)` e `insertGetId(mapa)` reciben un único mapa de columnas y valores.
-El primero informa éxito y el segundo devuelve el ID según el motor.
+`insert(mapa)` and `insertGetId(mapa)` take a single map of columns and values.
+The first reports the number of affected rows and the second returns the ID.
+The `insertGetId` and `insertReturningKey` methods also accept an empty map to insert a row with the table defaults. The first returns the integer ID and the second returns the requested column value. On SQL Server, both methods capture the key with `OUTPUT INTO`, including on tables with enabled insert triggers. The value comes from the inserted row before trigger changes.
 `insertMany(arrayDeMapas)` exige las mismas columnas en cada fila, usa orden de
 columnas determinista, divide el trabajo según el límite de parámetros del motor
 y envuelve todos los lotes en una transacción cuando no existe otra activa.

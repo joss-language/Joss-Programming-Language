@@ -10,9 +10,7 @@ import (
 	"strings"
 	"sync"
 
-	_ "github.com/go-sql-driver/mysql"
 	semanticanalyzer "github.com/jossecurity/joss/pkg/analyzer"
-	_ "modernc.org/sqlite"
 
 	"github.com/jossecurity/joss/pkg/backend/native"
 	"github.com/jossecurity/joss/pkg/core"
@@ -357,17 +355,26 @@ func main() {
 
 		switch os.Args[3] {
 		case "migrate":
-			changeDatabaseMigrate()
+			if err := changeDatabaseMigrate(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
 		case "prefix":
 			if len(os.Args) < 5 {
 				fmt.Printf("%s joss change db prefix [nuevo_prefijo]\n", i18n.Tr("cliUsageLabel"))
 				return
 			}
 			newPrefix := os.Args[4]
-			changeDatabasePrefix(newPrefix)
+			if err := changeDatabasePrefix(newPrefix); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
 		default:
 			targetEngine := os.Args[3]
-			changeDatabaseEngine(targetEngine)
+			if err := changeDatabaseEngine(targetEngine); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
 		}
 	case "help", "--help", "-h":
 		printHelp(os.Args[2:]...)
@@ -667,7 +674,7 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 	}
 	units = appendProjectPluginUnits(units, filename)
 
-	report := core.AnalyzeSourceUnits(units)
+	report := core.AnalyzeSourceUnitsForTarget(units, target.OS, target.Arch)
 	if report.HasErrors() {
 		report.PrintReport()
 		return "", fmt.Errorf("falló análisis semántico")

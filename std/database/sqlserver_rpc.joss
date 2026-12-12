@@ -32,8 +32,11 @@ public class JossSqlServerRpc {
             self::parameter($body, "@p" . strval($index + 1), $bindings [$index], __joss_value_kind($bindings [$index]))
             $index++
         }
-        guard ($body->len() + 8 <= 65535) : {
-            throw "SQL Server RPC packet exceeds the 16-bit limit"
+        // The transport fragments requests above the negotiated packet size.
+        // Do not reject a valid RPC merely because its aggregate payload is
+        // larger than the 16-bit length field of an individual TDS packet.
+        guard ($body->len() + 8 <= 16777216) : {
+            throw "SQL Server RPC packet exceeds the transport limit"
         }
         var $packet = new JossBytes()
         $packet->writeU8(3)
@@ -87,19 +90,43 @@ public class JossSqlServerRpc {
         } : {
             ($kind == 10) ? {
                 self::decimalParameter($body, $value)
+            }
+            : ($kind == 4 && __joss_binary_length($value) >= 0) ? {
+                int $length = __joss_binary_length($value)
+                guard ($length <= 16777216) : {
+                    throw "SQL Server binary parameter exceeds the 16 MiB limit"
+                }
+                JossBytes $data = new JossBytes()
+                int $index = 0
+                while ($index < $length) {
+                    $data->writeU8(__joss_string_byte_at($value, $index))
+                    $index++
+                }
+                $body->writeU8(165)
+                $body->writeU16LE(65535)
+                self::writePlp($body, $data)
             } : {
                 $body->writeU8(231)
-                $body->writeU16LE(8000)
+                string $text = strval($value)
+                JossBytes $data = JossSqlServerWire::encodeUtf16($text)
+                bool $large = $data->len() > 8000
+                ($large) ? {
+                    // NVARCHAR(MAX) uses PLP (partially length-prefixed)
+                    // values. The type max length is 0xffff and the value is
+                    // a u64 total byte length followed by chunks and a zero
+                    // chunk terminator.
+                    $body->writeU16LE(65535)
+                } : {
+                    $body->writeU16LE(8000)
+                }
                 $body->writeU32LE(1033)
                 $body->writeU8(0)
                 ($value === null) ? {
                     $body->writeU16LE(65535)
+                }
+                : ($large) ? {
+                    self::writePlp($body, $data)
                 } : {
-                    string $text = strval($value)
-                    JossBytes $data = JossSqlServerWire::encodeUtf16($text)
-                    guard ($data->len() <= 8000) : {
-                        throw "SQL Server NVARCHAR RPC value exceeds 4000 UTF-16 code units"
-                    }
                     $body->writeU16LE($data->len())
                     self::append($body, $data)
                 }
@@ -107,7 +134,20 @@ public class JossSqlServerRpc {
         }
     }
 
-    private static func decimalParameter(JossBytes $body, mixed $value): void {
+    private static func writePlp(JossBytes $body, JossBytes $data): void {
+        int $length = $data->len()
+        guard ($length <= 16777216) : {
+            throw "SQL Server PLP parameter exceeds the 16 MiB limit"
+        }
+        self::u64($body, $length)
+        ($length > 0) ? {
+            $body->writeU32LE($length)
+            self::append($body, $data)
+        }
+        $body->writeU32LE(0)
+    }
+
+    private static func decimalParameter(JossBytes $body, mixed $value) : void {
         $body->writeU8(106)
         $body->writeU8(17)
         JossDecimalParts $parts = self::decimalParts($value)
@@ -190,8 +230,15 @@ public class JossSqlServerRpc {
             JossDecimalParts $parts = self::decimalParts($value)
             return "decimal(38," . strval($parts->scale) . ")"
         }
-        guard ($kind == 0 || ($kind == 4 && __joss_binary_length($value) < 0)) : {
+        guard ($kind == 0 || $kind == 4) : {
             throw "Unsupported SQL Server RPC parameter type"
+        }
+        ($kind == 4 && __joss_binary_length($value) >= 0) ? {
+            return "varbinary(max)"
+        }
+        ($kind == 4 && __joss_binary_length($value) < 0) ? {
+            JossBytes $text = JossSqlServerWire::encodeUtf16(strval($value))
+            return $text->len() > 8000 ? "nvarchar(max)" : "nvarchar(4000)"
         }
         return "nvarchar(4000)"
     }

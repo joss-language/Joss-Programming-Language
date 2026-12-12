@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -93,7 +94,16 @@ func (r *Runtime) AnalyzeSourceUnits(units []semanticanalyzer.SourceUnit) *Analy
 	return analyzeSourceUnits(units, false, r)
 }
 
+// AnalyzeSourceUnitsForTarget selects standard library adapters for a native build.
+func AnalyzeSourceUnitsForTarget(units []semanticanalyzer.SourceUnit, osName, arch string) *AnalysisReport {
+	return analyzeTargetSourceUnits(units, false, nil, osName, arch)
+}
+
 func analyzeSourceUnits(units []semanticanalyzer.SourceUnit, migrationWarnings bool, rt *Runtime) *AnalysisReport {
+	return analyzeTargetSourceUnits(units, migrationWarnings, rt, runtime.GOOS, runtime.GOARCH)
+}
+
+func analyzeTargetSourceUnits(units []semanticanalyzer.SourceUnit, migrationWarnings bool, rt *Runtime, osName, arch string) *AnalysisReport {
 	existingStdRel := make(map[string]bool)
 	for _, u := range units {
 		clean := strings.ReplaceAll(u.Path, "\\", "/")
@@ -105,7 +115,7 @@ func analyzeSourceUnits(units []semanticanalyzer.SourceUnit, migrationWarnings b
 			existingStdRel[clean[idx+len("/std/"):]] = true
 		}
 	}
-	stdUnits := std.GetStdlibUnits()
+	stdUnits := std.GetStdlibUnitsForTarget(osName, arch)
 	allUnits := make([]semanticanalyzer.SourceUnit, 0, len(units)+len(stdUnits))
 	allUnits = append(allUnits, units...)
 	for _, su := range stdUnits {

@@ -46,7 +46,7 @@ U+0000–U+001F sin escape dentro de strings JSON.
 | `new Exception(mensaje,[codigo])` → `getMessage()`, `getCode()` | Objeto de error con campos; código predeterminado 0. No genera por sí mismo un diagnóstico JOSS. |
 | `FileStream::open(ruta, modo)` | Flujo de archivo binario o de texto (`read`, `write`, `seek`, `size`, `close`); requiere capacidad de filesystem. |
 | `StreamReader::open(fuente)` | Lector de flujos por líneas o completo (`readLine`, `readToEnd`, `close`); requiere capacidad de filesystem. |
-| `StreamWriter::open(destino, append)` | Escritor bufferizado de streams (`write`, `writeLine`, `flush`, `close`); requiere capacidad de filesystem. |
+| `StreamWriter::open(destino, append)` | Escritor de streams (`write`, `writeLine`, `flush`, `close`). Las escrituras devuelven bytes, incluido el salto de línea que agrega `writeLine`. Requiere capacidad de filesystem. |
 | `Socket::tcp(host, puerto)`, `listen(...)` | Sockets de red TCP cliente/servidor (`connect`, `listen`, `accept`, `send`, `receive`, `close`); requieren capacidad de red. |
 | `DateTime::now()`, `parse(texto)`, `create(...)` | Fechas y horas orientadas a objetos (`format`, `timestamp`, `iso`, `add`, `sub`, `diff`). |
 | `DateInterval::days(n)`, `hours(n)`, ... | Intervalos de tiempo para aritmética sobre `DateTime`. |

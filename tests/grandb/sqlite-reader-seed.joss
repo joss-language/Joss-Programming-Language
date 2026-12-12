@@ -10,4 +10,23 @@ array $root = __joss_db_query("SELECT rootpage FROM sqlite_schema WHERE name = ?
 guard (count($root) == 1) : {
     throw "The SQLite reference table was not created"
 }
+__joss_db_execute("CREATE TABLE [orders table] ([row key] INTEGER, label TEXT DEFAULT 'primary key, ignored', amount DECIMAL(10, 2), untyped, CONSTRAINT pk PRIMARY KEY ([row key] DESC))")
+__joss_db_execute("INSERT INTO [orders table] ([row key]) VALUES (42)")
+__joss_db_execute("CREATE TABLE deep_fixture (id INTEGER PRIMARY KEY, payload BLOB NOT NULL)")
+__joss_db_execute("WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<220) INSERT INTO deep_fixture SELECT i, zeroblob(430) FROM ids")
+__joss_db_execute("CREATE TABLE evolved (id INTEGER PRIMARY KEY, title TEXT NOT NULL)")
+__joss_db_execute("INSERT INTO evolved VALUES (10, 'old')")
+__joss_db_execute("ALTER TABLE evolved ADD COLUMN greeting TEXT DEFAULT 'can''t ñ 日本語'")
+__joss_db_execute("ALTER TABLE evolved ADD COLUMN quantity INTEGER DEFAULT - 17")
+__joss_db_execute("ALTER TABLE evolved ADD COLUMN rating REAL DEFAULT 0.125")
+__joss_db_execute("ALTER TABLE evolved ADD COLUMN quoted_number NUMERIC DEFAULT '0007'")
+__joss_db_execute("ALTER TABLE evolved ADD COLUMN payload BLOB DEFAULT X'4100FF'")
+__joss_db_execute("ALTER TABLE evolved ADD COLUMN optional TEXT")
+__joss_db_execute("INSERT INTO evolved VALUES (20, 'new', NULL, 5, 0.5, 9, X'', 'present')")
+array $older = __joss_db_query("SELECT greeting, quantity, rating, quoted_number, hex(payload) AS payload, optional FROM evolved WHERE id = ?", [10])
+guard (count($older) == 1 && $older [0] ["greeting"] === "can't ñ 日本語" && $older [0] ["quantity"] === - 17 && strval($older [0] ["rating"]) === "0.125" && $older [0] ["quoted_number"] === 7 && $older [0] ["payload"] === "4100FF" && $older [0] ["optional"] === null) : {
+    throw "The SQLite seed did not apply the expected defaults"
+}
+__joss_db_execute("CREATE TABLE computed (id INTEGER PRIMARY KEY, a INTEGER, b INTEGER AS (a + 1), c TEXT)")
+__joss_db_execute("INSERT INTO computed (a,c) VALUES (2,'unshifted')")
 print("SQLITE_SEED_OK")

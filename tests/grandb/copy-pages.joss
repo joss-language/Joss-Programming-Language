@@ -1,0 +1,62 @@
+// Exercises the native database copy codecs against a disposable database.
+guard (__joss_db_is_connected()) : {
+    throw "GranDB copy requires an active database connection"
+}
+string $driver = __joss_database_configured_dialect()
+string $root = "copy_" . str_replace("-", "", UUID::v4())
+string $origin = $root . "_origin"
+string $target = $root . "_target"
+string $blobType = match ($driver) {
+    "postgres" => "BYTEA",
+    "sqlsrv" => "VARBINARY(MAX)",
+    default => "BLOB"
+}
+string $valueType = $driver == "sqlite" ? "TEXT" : "DECIMAL(36, 19)"
+string $definition = " (id INTEGER NOT NULL, category INTEGER NOT NULL, amount " . $valueType . " NULL, payload " . $blobType . " NULL, PRIMARY KEY(category, id))"
+__joss_db_execute("CREATE TABLE " . $origin . $definition)
+__joss_db_execute("CREATE TABLE " . $target . $definition)
+string $first = match ($driver) {
+    "postgres" => "decode('0001ff000102030400aabbccddeeff807f', 'hex')",
+    "mysql" => "UNHEX('0001ff000102030400aabbccddeeff807f')",
+    "sqlsrv" => "CONVERT(VARBINARY(MAX), '0001ff000102030400aabbccddeeff807f', 2)",
+    default => "X'0001ff000102030400aabbccddeeff807f'"
+}
+string $empty = match ($driver) {
+    "postgres" => "decode('', 'hex')",
+    "mysql" => "UNHEX('')",
+    "sqlsrv" => "CONVERT(VARBINARY(MAX), '', 2)",
+    default => "X''"
+}
+__joss_db_execute("INSERT INTO " . $origin . " VALUES (1, 2, NULL, NULL), (5, 1, '999.1234567890123456789', " . $first . "), (8, 1, '1.0000000000000000000', " . $empty . ")")
+array<JossDatabaseColumn> $originColumns = JossDatabaseCatalog::columns($origin)
+array<JossDatabaseColumn> $targetColumns = JossDatabaseCatalog::columns($target)
+array $head = JossDatabaseCopySource::readPage($origin, $originColumns, 1, 0)
+array $tail = JossDatabaseCopySource::readPage($origin, $originColumns, 2, 1)
+guard (count($head) == 1 && count($tail) == 2 && $head [0] ["amount"] === "999.1234567890123456789" && strtolower($head [0] ["payload"]) === "0001ff000102030400aabbccddeeff807f") : {
+    throw "GranDB migration did not preserve the source page"
+}
+guard ($tail [0] ["payload"] === "" && $tail [1] ["payload"] === null && $tail [1] ["amount"] === null) : {
+    throw "GranDB migration mixed empty and NULL values"
+}
+__joss_db_execute($driver == "sqlsrv" ? "BEGIN TRANSACTION" : "BEGIN")
+int $headCopied = 0
+int $tailCopied = 0
+try {
+    $headCopied = JossDatabaseCopyTarget::writePage($target, $targetColumns, $head)
+    $tailCopied = JossDatabaseCopyTarget::writePage($target, $targetColumns, $tail)
+    __joss_db_execute("COMMIT")
+}  catch ($failure) {
+    __joss_db_execute("ROLLBACK")
+    throw $failure
+}
+guard (intval($headCopied) == 1 && intval($tailCopied) == 2) : {
+    throw "GranDB migration affected the wrong number of rows: " . strval($headCopied) . " + " . strval($tailCopied)
+}
+
+array $copied = JossDatabaseCopySource::readPage($target, $targetColumns, 3, 0)
+guard (count($copied) == 3 && $copied [0] ["id"] === "5" && $copied [0] ["amount"] === $head [0] ["amount"] && $copied [0] ["payload"] === $head [0] ["payload"] && $copied [1] ["payload"] === "" && $copied [2] ["payload"] === null) : {
+    throw "GranDB migration did not round-trip the rows"
+}
+__joss_db_execute("DROP TABLE " . $target)
+__joss_db_execute("DROP TABLE " . $origin)
+print("GRANDB_COPY_PAGES_OK")

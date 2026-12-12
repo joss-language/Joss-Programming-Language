@@ -1,0 +1,117 @@
+public record JossDatabaseEndpoint(string $host, int $port)
+
+public func __joss_database_endpoint(string $engine, string $address, string $defaultPort, string $emptyHost): JossDatabaseEndpoint {
+    string $host = trim($address)
+    string $portText = env("DB_PORT", $defaultPort)
+    (str_starts_with($host, "[")) ? {
+        mixed $closing = strpos($host, "]")
+        guard ($closing !== false && intval($closing) > 1) : {
+            throw $engine . ": invalid IPv6 endpoint"
+        }
+        int $end = intval($closing)
+        string $suffix = substr($host, $end + 1)
+        $host = substr($host, 1, $end - 1)
+        guard (count(JossIPAddress::parse($host)) == 16 && ($suffix == "" || str_starts_with($suffix, ":"))) : {
+            throw $engine . ": invalid IPv6 endpoint"
+        }
+        ($suffix != "") ? {
+            $portText = substr($suffix, 1)
+        }
+    } : {
+        array<string> $parts = explode(":", $host)
+        (count($parts) == 2) ? {
+            $host = $parts [0]
+            $portText = $parts [1]
+        }
+        : (count($parts) > 2) ? {
+            guard (count(JossIPAddress::parse($host)) == 16) : {
+                throw $engine . ": invalid IPv6 endpoint"
+            }
+        }
+    }
+    ($host == "") ? {
+        $host = $emptyHost
+    }
+    int $port = intval($portText)
+    guard ($host != "" &&!str_contains($host, "[") &&!str_contains($host, "]") && $port > 0 && $port <= 65535 && strval($port) == $portText) : {
+        throw $engine . ": invalid host or port"
+    }
+    return new JossDatabaseEndpoint($host, $port)
+}
+
+// Database wire programs select clear TCP or authenticated TLS on one socket.
+public class JossDatabaseTransport {
+    private mixed $raw
+    private JossTLS13Connection|null $secure
+    private JossTLS12Connection|null $tls12
+
+    public func Init(mixed $socket): void {
+        guard ($socket !== null) : {
+            throw "Database transport requires an established socket"
+        }
+        $this->raw = $socket
+        $this->secure = null
+        $this->tls12 = null
+    }
+
+    public func enableTLS(string $host, JossX509RSA $anchor): void {
+        guard ($this->raw !== null && $this->secure === null) : {
+            throw "Database transport cannot upgrade this socket"
+        }
+        mixed $raw = $this->raw
+        $this->raw = null
+        $this->secure = new JossTLS13Connection($raw, $host, $anchor)
+    }
+
+    public func enableTDS12(string $host, JossX509RSA $anchor): void {
+        guard ($this->raw !== null && $this->secure === null && $this->tls12 === null) : {
+            throw "Database transport cannot upgrade this socket"
+        }
+        mixed $raw = $this->raw
+        $this->raw = null
+        $this->tls12 = new JossTLS12Connection($raw, $host, $anchor, true)
+    }
+
+    public func read(int $length): array<int> {
+        JossTLS12Connection|null $tls12 = $this->tls12
+        ($tls12 !== null) ? {
+            return $tls12->read($length)
+        }
+        JossTLS13Connection|null $secure = $this->secure
+        ($secure !== null) ? {
+            return $secure->read($length)
+        }
+        return __joss_tcp_read_byte_array($this->raw, $length)
+    }
+
+    public func write(array<int> $value) : int {
+        JossTLS12Connection|null $tls12 = $this->tls12
+        ($tls12 !== null) ? {
+            $tls12->write($value)
+            return count($value)
+        }
+        JossTLS13Connection|null $secure = $this->secure
+        ($secure !== null) ? {
+            $secure->write($value)
+            return count($value)
+        }
+        return __joss_tcp_write_byte_array($this->raw, $value)
+    }
+
+    public func close() : void {
+        JossTLS12Connection|null $tls12 = $this->tls12
+        ($tls12 !== null) ? {
+            $tls12->close()
+            $this->tls12 = null
+        }
+        JossTLS13Connection|null $secure = $this->secure
+        ($secure !== null) ? {
+            $secure->close()
+            $this->secure = null
+        }
+        ($this->raw !== null) ? {
+            __joss_tcp_close($this->raw)
+            $this->raw = null
+        }
+    }
+}

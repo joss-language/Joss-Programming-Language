@@ -1,0 +1,39 @@
+// Driver selection shared by GranDB, Schema, and the connection dispatcher.
+public func __joss_database_configured_dialect(): string {
+    string $driver = env("DB", "")
+    ($driver == "") ? {
+        $driver = env("DB_MOTOR", "")
+    }
+    ($driver == "") ? {
+        $driver = env("DB_CONNECTION", "")
+    }
+    ($driver == "") ? {
+        $driver = env("DB_DRIVER", "")
+    }
+    string $name = strtolower($driver)
+    return match ($name) {
+        "sqlite3" => "sqlite",
+        "mariadb" => "mysql",
+        "postgresql", "pgsql", "pgx" => "postgres",
+        "sqlserver", "mssql", "mssqlserver", "odbc" => "sqlsrv",
+        default => $name
+    }
+}
+
+public func __joss_schema_dialect() : string {
+    string $driver = __joss_database_configured_dialect()
+    ($driver == "sqlite" || $driver == "mysql" || $driver == "postgres" || $driver == "sqlsrv") ? {
+        return $driver
+    }
+    (strlen(env("DB_HOST", "")) > 0) ? {
+        return "mysql"
+    }
+    string $dbPath = env("DB_DATABASE", "")
+    ($dbPath == "") ? {
+        $dbPath = env("DB_PATH", "")
+    }
+    (strlen($dbPath) > 0 || file_exists("database.sqlite")) ? {
+        return "sqlite"
+    }
+    return "mysql"
+}

@@ -201,6 +201,22 @@ private static func metadata(JossBytes $payload, int $offset): map {
         : ($type == 50) ? {
             $width = 1
         }
+        : ($type == 40) ? {
+            $width = 3
+            $variable = true
+        }
+        : ($type == 42) ? {
+            guard ($cursor + 1 <= $payload->len()) : {
+                throw "Truncated SQL Server DATETIME2 metadata"
+            }
+            $scale = $payload->readU8($cursor)
+            guard ($scale <= 7) : {
+                throw "Invalid SQL Server DATETIME2 scale"
+            }
+            $width = $scale <= 2 ? 6 : ($scale <= 4 ? 7 : 8)
+            $cursor++
+            $variable = true
+        }
         : ($type == 38 || $type == 104) ? {
             guard ($cursor + 1 <= $payload->len()) : {
                 throw "Truncated SQL Server variable integer metadata"
@@ -209,9 +225,17 @@ private static func metadata(JossBytes $payload, int $offset): map {
             $cursor++
             $variable = true
         }
-        : ($type == 231 || $type == 239) ? {
+        : ($type == 165 || $type == 173) ? {
+            guard ($cursor + 2 <= $payload->len()) : {
+                throw "Truncated SQL Server binary metadata"
+            }
+            $width = $payload->readU16LE($cursor)
+            $cursor = $cursor + 2
+            $variable = true
+        }
+        : ($type == 167 || $type == 175 || $type == 231 || $type == 239) ? {
             guard ($cursor + 7 <= $payload->len()) : {
-                throw "Truncated SQL Server NVARCHAR metadata"
+                throw "Truncated SQL Server character metadata"
             }
             $width = $payload->readU16LE($cursor)
             $cursor = $cursor + 7
@@ -277,23 +301,45 @@ return {"value" : $result, "next": $cursor
 
 private static func value(JossBytes $payload, int $offset, JossSqlServerColumn $column): map {
     int $cursor = $offset
+    ($column->width == 65535 && ($column->type == 165 || $column->type == 167 || $column->type == 231)) ? {
+        return self::plpValue($payload, $cursor, $column->type)
+    }
     ($column->variable) ? {
-        int $lengthWidth = ($column->type == 231 || $column->type == 239) ? 2 : 1
+        int $lengthWidth = ($column->type == 165 || $column->type == 167 || $column->type == 173 || $column->type == 175 || $column->type == 231 || $column->type == 239) ? 2 : 1
         guard ($cursor + $lengthWidth <= $payload->len()) : {
             throw "Truncated SQL Server variable value"
         }
         int $size = $lengthWidth == 2 ? $payload->readU16LE($cursor) : $payload->readU8($cursor)
         $cursor = $cursor + $lengthWidth
-        ($size == 65535) ? {
-            return {"value" : null, "next": $cursor
+        (($lengthWidth == 1 && $size == 0) || ($lengthWidth == 2 && $size == 65535)) ? {
+            return {"value" : null, "next" : $cursor
         }
     }
     guard ($cursor + $size <= $payload->len()) : {
         throw "Truncated SQL Server variable payload"
     }
-    ($column->type == 231 || $column->type == 239) ? {
-        return {"value" : self::utf16($payload, $cursor, $size), "next": $cursor + $size
+    ($column->type == 40 || $column->type == 42) ? {
+
+        guard ($size == $column->width) : {
+            throw "Invalid SQL Server temporal value length"
+        }
+        string $temporal = ($column->type == 40) ? self::calendarDate(self::unsigned($payload, $cursor, 3)) : self::datetime2Value($payload, $cursor, $size - 3, $column->scale)
+        return {"value": $temporal, "next": $cursor + $size
     }
+}
+($column->type == 165 || $column->type == 173) ? {
+    JossBytes $binary = $payload->slice($cursor, $size)
+    return {"value" : $binary, "next": $cursor + $size
+}
+}
+($column->type == 167 || $column->type == 175) ? {
+    return {"value" : self::asciiBytes($payload, $cursor, $size), "next": $cursor + $size
+}
+}
+
+($column->type == 231 || $column->type == 239) ? {
+    return {"value" : self::utf16($payload, $cursor, $size), "next": $cursor + $size
+}
 }
 ($column->type == 104) ? {
     guard ($size == 1) : {
@@ -303,14 +349,13 @@ private static func value(JossBytes $payload, int $offset, JossSqlServerColumn $
 }
 }
 ($column->type == 38) ? {
+    guard (($size == 1 || $size == 2 || $size == 4 || $size == 8) && $size <= $column->width) : {
+        throw "Invalid SQL Server INTN length"
+    }
     return self::integer($payload, $cursor, $size)
 }
 ($column->type == 106 || $column->type == 108) ? {
-    guard ($size > 0) : {
-        return {"value" : null, "next": $cursor
-    }
-}
-return {"value": self::decimal($payload, $cursor, $size, $column->scale), "next": $cursor + $size
+    return {"value" : self::decimal($payload, $cursor, $size, $column->scale), "next": $cursor + $size
 }
 }
 return {"value": strval($payload->readU32LE($cursor)), "next": $cursor + $size
@@ -330,13 +375,61 @@ return {"value" : strval($payload->readU32LE($cursor)), "next": $cursor + $colum
 }
 }
 
+// A PLP chunk can split a UTF-16 code unit or a surrogate pair. Decode
+// character columns only after assembling the full byte stream.
+private static func plpValue(JossBytes $payload, int $offset, int $type): map {
+    guard ($offset + 8 <= $payload->len()) : {
+        throw "Truncated SQL Server PLP value"
+    }
+    int $totalLow = $payload->readU32LE($offset)
+    int $totalHigh = $payload->readU32LE($offset + 4)
+    int $cursor = $offset + 8
+    ($totalHigh == 4294967295 && $totalLow == 4294967295) ? {
+        return {"value" : null, "next": $cursor
+    }
+}
+int $budget = min(16777216, $payload->len() - $cursor)
+bool $unknownLength = $totalHigh == 4294967295 && $totalLow == 4294967294
+guard ($unknownLength || ($totalHigh == 0 && $totalLow <= $budget)) : {
+    throw "Invalid SQL Server PLP total length"
+}
+int $limit = $unknownLength ? $budget : $totalLow
+JossBytes $data = new JossBytes()
+while (true) {
+    guard ($cursor + 4 <= $payload->len()) : {
+        throw "Truncated SQL Server PLP chunk length"
+    }
+    int $chunk = $payload->readU32LE($cursor)
+    $cursor = $cursor + 4
+    ($chunk == 0) ? {
+        break
+    }
+    guard ($chunk <= $payload->len() - $cursor && $chunk <= $limit - $data->len()) : {
+        throw "Invalid SQL Server PLP chunk length"
+    }
+    int $end = $cursor + $chunk
+    while ($cursor < $end) {
+        $data->writeU8($payload->readU8($cursor))
+        $cursor++
+    }
+}
+guard ($unknownLength || $data->len() == $totalLow) : {
+    throw "SQL Server PLP value length does not match its chunks"
+}
+($type == 165) ? {
+    return {"value" : $data, "next": $cursor
+}
+}
+string $text = ($type == 231) ? self::utf16($data, 0, $data->len()) : self::asciiBytes($data, 0, $data->len())
+return {"value": $text, "next": $cursor
+}
+}
+
 private static func integer(JossBytes $payload, int $offset, int $width): map {
     int $value = 0
     ($width == 1) ? {
+        // SQL Server TINYINT is unsigned.
         $value = $payload->readU8($offset)
-        ($value >= 128) ? {
-            $value = $value - 256
-        }
     }
     : ($width == 2) ? {
         $value = $payload->readU16LE($offset)
@@ -361,7 +454,69 @@ private static func integer(JossBytes $payload, int $offset, int $width): map {
 }
 }
 
-private static func decimal(JossBytes $payload, int $offset, int $size, int $scale) : string {
+private static func datetime2Value(JossBytes $payload, int $offset, int $timeBytes, int $scale) : string {
+    int $ticks = self::unsigned($payload, $offset, $timeBytes)
+    int $units = 1
+    int $i = 0
+    while ($i < $scale) {
+        $units = $units * 10
+        $i++
+    }
+    int $dayTicks = 86400 * $units
+    guard ($ticks < $dayTicks) : {
+        throw "SQL Server DATETIME2 time is outside a day"
+    }
+    int $days = self::unsigned($payload, $offset + $timeBytes, 3)
+    string $date = self::calendarDate($days)
+    int $seconds = intval($ticks / $units)
+    int $fraction = $ticks % $units
+    int $hour = intval($seconds / 3600)
+    $seconds = $seconds % 3600
+    int $minute = intval($seconds / 60)
+    $seconds = $seconds % 60
+    string $clock = self::padInt($hour, 2) . ":" . self::padInt($minute, 2) . ":" . self::padInt($seconds, 2)
+    ($scale > 0) ? {
+        $clock = $clock . "." . self::padInt($fraction, $scale)
+    }
+    return $date . " " . $clock
+}
+
+private static func unsigned(JossBytes $payload, int $offset, int $width) : int {
+    int $value = 0
+    int $i = $width - 1
+    while ($i >= 0) {
+        $value = ($value * 256) + $payload->readU8($offset + $i)
+        $i--
+    }
+    return $value
+}
+
+private static func calendarDate(int $days): string {
+    guard ($days <= 3652058) : {
+        throw "SQL Server day count is outside year 1..9999"
+    }
+    int $year = 1 + 400 * intval($days / 146097)
+    $days = $days % 146097
+    while ($days >= (__joss_dt_is_leap($year) ? 366 : 365)) {
+        $days = $days - (__joss_dt_is_leap($year) ? 366 : 365)
+        $year++
+    }
+    int $month = 1
+    int $monthDays = __joss_dt_days_in_month($year, $month)
+    while ($days >= $monthDays) {
+        $days = $days - $monthDays
+        $month++
+        $monthDays = __joss_dt_days_in_month($year, $month)
+    }
+    return self::padInt($year, 4) . "-" . self::padInt($month, 2) . "-" . self::padInt($days + 1, 2)
+}
+
+private static func padInt(int $number, int $width): string {
+    string $digits = strval($number)
+    return str_repeat("0", max(0, $width - strlen($digits))) . $digits
+}
+
+private static func decimal(JossBytes $payload, int $offset, int $size, int $scale): string {
     int $sign = $payload->readU8($offset)
     guard ($sign == 0 || $sign == 1) : {
         throw "Invalid SQL Server DECIMAL sign"
@@ -464,6 +619,26 @@ private static func utf16(JossBytes $payload, int $offset, int $bytes): string {
             $out = $out . __joss_byte_string(240 + intval($codepoint / 262144)) . __joss_byte_string(128 + (intval($codepoint / 4096) % 64)) . __joss_byte_string(128 + (intval($codepoint / 64) % 64)) . __joss_byte_string(128 + ($codepoint % 64))
         }
         $i = $i + 2
+    }
+    return $out
+}
+
+// VARCHAR/CHAR bytes are collation/code-page data, not necessarily UTF-8.
+// Preserve the unambiguous ASCII subset and fail explicitly for other bytes;
+// silently interpreting CP1252/legacy collations as UTF-8 would corrupt data.
+private static func asciiBytes(JossBytes $payload, int $offset, int $bytes): string {
+    guard ($offset + $bytes <= $payload->len()) : {
+        throw "Truncated SQL Server VARCHAR value"
+    }
+    string $out = ""
+    int $i = $offset
+    while ($i < $offset + $bytes) {
+        int $byte = $payload->readU8($i)
+        guard ($byte < 128) : {
+            throw "SQL Server VARCHAR value is not ASCII; use NVARCHAR for Unicode data"
+        }
+        $out = $out . __joss_byte_string($byte)
+        $i++
     }
     return $out
 }

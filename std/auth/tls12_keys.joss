@@ -1,0 +1,96 @@
+// TLS 1.2 P_SHA256 and the extended master secret key schedule for ECDHE.
+public record JossTLS12TrafficKeys(array<int> $clientKey, array<int> $serverKey, array<int> $clientIV, array<int> $serverIV)
+
+public class JossTLS12Keys {
+    private array<int> $master
+
+    private static func bytes(array<int> $data, int $offset, int $length): array<int> {
+        array<int> $slice = []
+        int $index = $offset
+        while ($index < $offset + $length) {
+            $slice [] = $data [$index]
+            $index++
+        }
+        return $slice
+    }
+
+    public static func prf(array<int> $secret, string $label, array<int> $seed, int $length): array<int> {
+        guard (count($secret) > 0 && $length >= 0 && $length <= 512) : {
+            throw "Invalid TLS 1.2 PRF secret or output length"
+        }
+        array<int> $context = []
+        int $index = 0
+        while ($index < strlen($label)) {
+            $context [] = __joss_string_byte_at($label, $index)
+            $index++
+        }
+        foreach ($seed as $byte) {
+            $context [] = $byte
+        }
+        array<int> $a = $context
+        array<int> $output = []
+        while (count($output) < $length) {
+            $a = __joss_hmac_sha256_bytes($secret, $a)
+            array<int> $input = self::bytes($a, 0, 32)
+            foreach ($context as $byte) {
+                $input [] = $byte
+            }
+            array<int> $block = __joss_hmac_sha256_bytes($secret, $input)
+            $index = 0
+            while ($index < 32 && count($output) < $length) {
+                $output [] = $block [$index]
+                $index++
+            }
+        }
+        return $output
+    }
+
+    public func Init(array<int> $sharedSecret, array<int> $sessionHash): void {
+        guard (count($sharedSecret) == 32 && count($sessionHash) == 32) : {
+            throw "Invalid TLS 1.2 ECDHE secret or session hash"
+        }
+        $this->master = self::prf($sharedSecret, "extended master secret", $sessionHash, 48)
+    }
+
+    public func traffic(array<int> $clientRandom, array<int> $serverRandom, int $suite = 52392): JossTLS12TrafficKeys {
+        guard (count($clientRandom) == 32 && count($serverRandom) == 32) : {
+            throw "Invalid TLS 1.2 handshake random"
+        }
+        array<int> $seed = self::bytes($serverRandom, 0, 32)
+        foreach ($clientRandom as $byte) {
+            $seed [] = $byte
+        }
+        ($suite == 49199) ? {
+            array<int> $aes = self::prf($this->master, "key expansion", $seed, 40)
+            return new JossTLS12TrafficKeys(self::bytes($aes, 0, 16), self::bytes($aes, 16, 16), self::bytes($aes, 32, 4), self::bytes($aes, 36, 4))
+        }
+        guard ($suite == 52392) : {
+            throw "Unsupported TLS 1.2 cipher suite"
+        }
+        array<int> $block = self::prf($this->master, "key expansion", $seed, 88)
+        return new JossTLS12TrafficKeys(self::bytes($block, 0, 32), self::bytes($block, 32, 32), self::bytes($block, 64, 12), self::bytes($block, 76, 12))
+    }
+
+    public func finished(bool $server, array<int> $handshakeHash): array<int> {
+        guard (count($handshakeHash) == 32) : {
+            throw "Invalid TLS 1.2 Finished transcript hash"
+        }
+        return self::prf($this->master, $server ? "server finished" : "client finished", $handshakeHash, 12)
+    }
+
+    public func verifyFinished(array<int> $handshakeHash, array<int> $verifyData): void {
+        guard (count($verifyData) == 12) : {
+            throw "Invalid TLS 1.2 Finished length"
+        }
+        array<int> $expected = $this->finished(true, $handshakeHash)
+        int $difference = 0
+        int $index = 0
+        while ($index < 12) {
+            $difference = __joss_bit_or($difference, __joss_bit_xor($verifyData [$index], $expected [$index]))
+            $index++
+        }
+        guard ($difference == 0) : {
+            throw "TLS 1.2 Finished verification failed"
+        }
+    }
+}

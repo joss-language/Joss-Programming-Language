@@ -1,0 +1,163 @@
+// AES-128-GCM with a 96-bit nonce and 128-bit authentication tag.
+public class JossAES128GCM {
+    private JossAES128 $aes
+    private array<int> $hashKey
+
+    public func Init(array<int> $key): void {
+        $this->aes = new JossAES128($key)
+        $this->hashKey = $this->aes->encrypt(self::zeroBlock())
+    }
+
+    private static func zeroBlock(): array<int> {
+        return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    }
+
+    private static func multiply(array<int> $block, array<int> $key): array<int> {
+        array<int> $product = self::zeroBlock()
+        array<int> $value = []
+        foreach ($key as $byte) {
+            $value [] = $byte
+        }
+        int $bit = 0
+        while ($bit < 128) {
+            int $mask = 0 - __joss_bit_and($block [$bit >> 3] >> (7 - $bit % 8), 1)
+            int $carry = 0
+            int $i = 0
+            while ($i < 16) {
+                int $current = $value [$i]
+                $product [$i] = __joss_bit_xor($product [$i], __joss_bit_and($current, $mask))
+                $value [$i] = ($current >> 1) + $carry
+                $carry = __joss_bit_and($current, 1) << 7
+                $i++
+            }
+            $value [0] = __joss_bit_xor($value [0], __joss_bit_and(225, 0 - ($carry >> 7)))
+            $bit++
+        }
+        return $product
+    }
+
+    private func hash(array<int> $previous, array<int> $bytes): array<int> {
+        int $offset = 0
+        while ($offset < count($bytes)) {
+            int $i = 0
+            while ($i < 16 && $offset < count($bytes)) {
+                $previous [$i] = __joss_bit_xor($previous [$i], $bytes [$offset])
+                $offset++
+                $i++
+            }
+            $previous = self::multiply($previous, $this->hashKey)
+        }
+        return $previous
+    }
+
+    private static func counter(array<int> $nonce): array<int> {
+        guard (count($nonce) == 12) : {
+            throw "AES-GCM requires a 12-byte nonce"
+        }
+        array<int> $counter = []
+        foreach ($nonce as $byte) {
+            guard ($byte >= 0 && $byte <= 255) : {
+                throw "Invalid AES-GCM nonce byte"
+            }
+            $counter [] = $byte
+        }
+        $counter [] = 0
+        $counter [] = 0
+        $counter [] = 0
+        $counter [] = 1
+        return $counter
+    }
+
+    private func crypt(array<int> $nonce, array<int> $input): array<int> {
+        guard (count($input) <= 68719476704) : {
+            throw "AES-GCM block counter exhausted"
+        }
+        array<int> $counter = self::counter($nonce)
+        array<int> $output = []
+        int $offset = 0
+        while ($offset < count($input)) {
+            int $i = 15
+            while ($counter [$i] == 255) {
+                $counter [$i] = 0
+                $i--
+            }
+            $counter [$i] = $counter [$i] + 1
+            array<int> $stream = $this->aes->encrypt($counter)
+            $i = 0
+            while ($i < 16 && $offset < count($input)) {
+                int $byte = $input [$offset]
+                guard ($byte >= 0 && $byte <= 255) : {
+                    throw "Invalid AES-GCM input byte"
+                }
+                $output [] = __joss_bit_xor($byte, $stream [$i])
+                $offset++
+                $i++
+            }
+        }
+        return $output
+    }
+
+    private func tag(array<int> $nonce, array<int> $aad, array<int> $ciphertext): array<int> {
+        foreach ($aad as $byte) {
+            guard ($byte >= 0 && $byte <= 255) : {
+                throw "Invalid AES-GCM associated data byte"
+            }
+        }
+        foreach ($ciphertext as $byte) {
+            guard ($byte >= 0 && $byte <= 255) : {
+                throw "Invalid AES-GCM ciphertext byte"
+            }
+        }
+        array<int> $state = $this->hash(self::zeroBlock(), $aad)
+        $state = $this->hash($state, $ciphertext)
+        int $aadBits = count($aad) * 8
+        int $cipherBits = count($ciphertext) * 8
+        int $i = 0
+        while ($i < 8) {
+            int $shift = 56 - 8 * $i
+            $state [$i] = __joss_bit_xor($state [$i], __joss_bit_and($aadBits >> $shift, 255))
+            $state [$i + 8] = __joss_bit_xor($state [$i + 8], __joss_bit_and($cipherBits >> $shift, 255))
+            $i++
+        }
+        $state = self::multiply($state, $this->hashKey)
+        array<int> $mask = $this->aes->encrypt(self::counter($nonce))
+        $i = 0
+        while ($i < 16) {
+            $state [$i] = __joss_bit_xor($state [$i], $mask [$i])
+            $i++
+        }
+        return $state
+    }
+
+    public func seal(array<int> $nonce, array<int> $aad, array<int> $plaintext): array<int> {
+        array<int> $ciphertext = $this->crypt($nonce, $plaintext)
+        foreach ($this->tag($nonce, $aad, $ciphertext) as $byte) {
+            $ciphertext [] = $byte
+        }
+        return $ciphertext
+    }
+
+    public func open(array<int> $nonce, array<int> $aad, array<int> $sealed): array<int> {
+        int $length = count($sealed) - 16
+        guard ($length >= 0 && $length <= 68719476704) : {
+            throw "AES-GCM authentication failed"
+        }
+        array<int> $ciphertext = []
+        int $i = 0
+        while ($i < $length) {
+            $ciphertext [] = $sealed [$i]
+            $i++
+        }
+        array<int> $tag = $this->tag($nonce, $aad, $ciphertext)
+        int $difference = 0
+        $i = 0
+        while ($i < 16) {
+            $difference = __joss_bit_or($difference, __joss_bit_xor($tag [$i], $sealed [$length + $i]))
+            $i++
+        }
+        guard ($difference == 0) : {
+            throw "AES-GCM authentication failed"
+        }
+        return $this->crypt($nonce, $ciphertext)
+    }
+}

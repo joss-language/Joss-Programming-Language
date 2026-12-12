@@ -97,10 +97,22 @@ public func __joss_host_FileStream_write(map $stream, string $data): int {
     return __joss_write_stream($stream, $data)
 }
 
+public func __joss_stream_byte_length(string $data) : int {
+    int $bytes = __joss_binary_length($data)
+    ($bytes >= 0) ? {
+        return $bytes
+    }
+    $bytes = 0
+    while (__joss_string_byte_at($data, $bytes) != 0) {
+        $bytes++
+    }
+    return $bytes
+}
+
 private func __joss_write_stream(map $stream, string $data) : int {
     check_cancellation()
     int $fp = isset($stream ["handle"]) ? intval($stream ["handle"]) : 0
-    int $len = strlen($data)
+    int $len = __joss_stream_byte_length($data)
     guard ($fp != 0 && $len > 0) : {
         return 0
     }
@@ -241,7 +253,7 @@ private func __joss_read_stream_line(map $stream, bool $buffered = false) : stri
                 break
             }
             ($ch != 13) ? {
-                $line = $line . chr($ch)
+                $line = $line . __joss_byte_string($ch)
             }
             $index = $index + 1
         }

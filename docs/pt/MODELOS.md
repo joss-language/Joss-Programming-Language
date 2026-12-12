@@ -19,6 +19,10 @@ expressões SQL arbitrárias são rejeitadas nesses campos. `update()`,
 `delete()`, `increment()` e `decrement()` exigem filtros e falham antes de
 executar uma consulta sem filtro.
 
+`where("col", null)` e `orWhere("col", null)` geram `IS NULL`. `whereNot("col", null)` gera `IS NOT NULL`. `getBindings()` segue a ordem do SQL, com `WHERE` antes de `HAVING`. Em `HAVING`, você pode usar um agregado aceito, como `COUNT(*)`, ou seu alias em `select()`. `count()` e o total de `paginate()` respeitam `distinct()` e `groupBy()`. Os `JOIN` aplicam o prefixo configurado às tabelas e preservam seus nomes lógicos para qualificar colunas. Os limites de leitura de `first()` e `sole()` preservam o construtor de consultas mesmo em caso de falha. Com três argumentos, as comparações com `null` em `where()`, `orWhere()` e `firstWhere()` usam `IS NULL` para `=` e `IS`, e `IS NOT NULL` para `!=`, `<>` e `IS NOT`. Os demais operadores geram um erro.
+
+Em consultas agrupadas, `sum`, `avg`, `min` e `max` operam sobre uma coluna ou alias de `select` após aplicar `HAVING`. Sem agrupamento, `distinct()` remove valores duplicados da coluna agregada. Esses agregados ignoram os limites da página. Sem valores, `sum` retorna zero e os outros retornam `null`. `pluck` aceita um nome qualificado ou alias.
+
 ## Model ORM
 
 Com SQLite, o backend nativo recupera a chave primária na mesma instrução
@@ -224,8 +228,9 @@ publican como APIs los cases internos que no estén registrados (por ejemplo
 
 ## Escrituras
 
-`insert(mapa)` e `insertGetId(mapa)` reciben un único mapa de columnas y valores.
-El primero informa éxito y el segundo devuelve el ID según el motor.
+`insert(mapa)` e `insertGetId(mapa)` recebem um único mapa de colunas e valores.
+O primeiro informa o número de linhas afetadas e o segundo retorna o ID.
+Os métodos `insertGetId` e `insertReturningKey` também aceitam um mapa vazio para inserir uma linha com os valores padrão da tabela. O primeiro retorna o identificador inteiro e o segundo retorna o valor da coluna solicitada. No SQL Server, ambos os métodos capturam a chave com `OUTPUT INTO`, inclusive em tabelas com gatilhos de inserção habilitados. O valor vem da linha inserida antes das alterações do gatilho.
 `insertMany(arrayDeMapas)` exige las mismas columnas en cada fila, usa orden de
 columnas determinista, divide el trabajo según el límite de parámetros del motor
 y envuelve todos los lotes en una transacción cuando no existe otra activa.

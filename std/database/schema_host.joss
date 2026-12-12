@@ -1,47 +1,10 @@
 // Canonical Schema DDL host functions written in pure Joss (`std/database/schema_host.joss`).
 // Replaces `fn_Schema_drop`, `dropIfExists`, `rename`, `hasTable`, `hasColumn`, `hasForeign` from `joss_builtins_rt.inc`.
-public func __joss_schema_dialect(): string {
-    string $drv = env("DB", "")
-    (strlen($drv) == 0) ? {
-        $drv = env("DB_MOTOR", "")
-    }
-    (strlen($drv) == 0) ? {
-        $drv = env("DB_CONNECTION", "")
-    }
-    (strlen($drv) == 0) ? {
-        $drv = env("DB_DRIVER", "")
-    }
-    string $dl = strtolower($drv)
-    ($dl == "sqlite" || $dl == "sqlite3") ? {
-        return "sqlite"
-    }
-    ($dl == "pgsql" || $dl == "postgres" || $dl == "postgresql" || $dl == "pgx") ? {
-        return "postgres"
-    }
-    ($dl == "mysql" || $dl == "mariadb") ? {
-        return "mysql"
-    }
-    ($dl == "sqlsrv" || $dl == "sqlserver" || $dl == "mssql" || $dl == "odbc") ? {
-        return "sqlsrv"
-    }
-    (strlen(env("DB_HOST", "")) > 0) ? {
-        return "mysql"
-    }
-    string $dbPath = env("DB_DATABASE", "")
-    (strlen($dbPath) == 0) ? {
-        $dbPath = env("DB_PATH", "")
-    }
-    (strlen($dbPath) > 0 || file_exists("database.sqlite")) ? {
-        return "sqlite"
-    }
-    return "mysql"
-}
-
-public func __joss_schema_uses_sqlite() : bool {
+public func __joss_schema_uses_sqlite(): bool {
     return __joss_schema_dialect() == "sqlite"
 }
 
-public func __joss_db_session_upsert(string $logicalTable, string $id, int $expires, string $payload) : int {
+public func __joss_db_session_upsert(string $logicalTable, string $id, int $expires, string $payload): int {
     string $table = __joss_schema_prefixed_table($logicalTable)
     guard (__joss_schema_valid_identifier($table)) : {
         return - 1
@@ -59,7 +22,7 @@ public func __joss_db_session_upsert(string $logicalTable, string $id, int $expi
     return __joss_db_execute($sql, [$id, $expires, $payload])
 }
 
-public func __joss_schema_prefixed_table(string $table) : string {
+public func __joss_schema_prefixed_table(string $table): string {
     (strlen($table) == 0) ? {
         return ""
     }
@@ -163,7 +126,7 @@ public func __joss_schema_valid_prefix(string $prefix) : bool {
     return $prefix == "" || (!str_contains($prefix, ".") && __joss_schema_valid_identifier($prefix))
 }
 
-private func __joss_schema_valid_identifier(string $value) : bool {
+private func __joss_schema_valid_identifier(string $value): bool {
     (strlen($value) == 0) ? {
         return false
     }
@@ -223,11 +186,61 @@ public func __joss_host_Schema_rename(string $from, string $to) : bool {
     (!__joss_schema_valid_identifier($f) ||!__joss_schema_valid_identifier($t)) ? {
         return false
     }
-    (__joss_schema_dialect() == "sqlsrv") ? {
-        string $sql = __joss_sqlserver_rename_sql($f, $t)
-        return strlen($sql) > 0 && __joss_db_execute($sql, []) >= 0
+    return __joss_db_execute(__joss_schema_rename_sql($f, $t, __joss_schema_dialect()), []) >= 0
+}
+
+private func __joss_schema_rename_sql(string $from, string $to, string $driver) : string {
+    ($driver == "sqlsrv") ? {
+        return __joss_sqlserver_rename_sql($from, $to)
     }
-    return __joss_db_execute("ALTER TABLE " . $f . " RENAME TO " . $t, []) >= 0
+    return "ALTER TABLE " . $from . " RENAME TO " . $to
+}
+
+public func __joss_schema_change_prefix(string $old, string $next) : int {
+    guard (__joss_schema_valid_identifier($old) && __joss_schema_valid_identifier($next)) : {
+        throw "GranDB table prefixes must be valid identifiers"
+    }
+    guard (__joss_db_is_connected()) : {
+        throw "GranDB could not connect to rename tables"
+    }
+    string $driver = JossDbState::$driver
+    array<string> $tables = JossDatabaseCatalog::tables()
+    map<string, bool> $exists = {
+}
+foreach ($tables as $table) {
+    $exists [strtolower($table)] = true
+}
+array<string> $renames = []
+foreach ($tables as $from) {
+    (substr($from, 0, strlen($old)) == $old) ? {
+        string $to = $next . substr($from, strlen($old))
+        guard (__joss_schema_valid_identifier($from) && __joss_schema_valid_identifier($to)) : {
+            throw "GranDB cannot rename a table with an unsupported identifier"
+        }
+        guard (!array_key_exists(strtolower($to), $exists)) : {
+            throw "GranDB table already exists: " . $to
+        }
+        $renames [] = ($driver == "mysql") ? $from . " TO " . $to : __joss_schema_rename_sql($from, $to, $driver)
+    }
+}
+(count($renames) == 0) ? {
+    return 0
+}
+($driver == "mysql") ? {
+    __joss_db_execute("RENAME TABLE " . implode(", ", $renames))
+    return count($renames)
+}
+__joss_db_execute(($driver == "sqlsrv") ? "BEGIN TRANSACTION" : "BEGIN")
+try {
+    foreach ($renames as $sql) {
+        __joss_db_execute($sql)
+    }
+    __joss_db_execute("COMMIT")
+}  catch ($failure) {
+    __joss_db_execute("ROLLBACK", [], false)
+    throw $failure
+}
+return count($renames)
 }
 
 public func __joss_host_Schema_hasTable(string $table) : bool {

@@ -5,13 +5,11 @@ package native
 // platform OpenSSL library dynamically (LoadLibraryA/dlopen) so binaries that
 // never invoke HTTPS do not fail at OS loader time if libssl is absent.
 func (b *ARM64Builder) emitSocketTLS() {
-	b.defineLabel("fn_Socket_tls")
-	b.defineLabel("Socket_tls")
 	if !b.hasRelocTarget("fn_Socket_tls", "Socket_tls") {
-		b.emitLoadImm64(regX0, 0)
-		b.emitRet(regX30)
 		return
 	}
+	b.defineLabel("fn_Socket_tls")
+	b.defineLabel("Socket_tls")
 
 	b.emitProlog(80)
 	b.emitStr(regX19, regX29, 16)

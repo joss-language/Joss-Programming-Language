@@ -1,0 +1,14 @@
+string $base = env("JOSS_SQLITE_BASE", "")
+string $wal = env("JOSS_SQLITE_WAL", "")
+int $limit = intval(env("JOSS_SQLITE_IMAGE_LIMIT", "1048576"))
+JossSQLiteSnapshot $snapshot = new JossSQLiteSnapshot($base, $limit, $wal)
+array $rows = $snapshot->scanTable("t")
+guard (count($rows) == 1) : {
+    throw "SQLite WAL replay returned an unexpected row count"
+}
+array<JossSQLiteField> $fields = $rows [0] ["fields"]
+JossBytes $blob = $fields [3]->value
+guard (intval($rows [0] ["rowid"]) == 1 && $fields [0]->serialType == 0 && $fields [0]->value === null && $fields [1]->serialType == 1 && intval($fields [1]->value) == 42 && $fields [2]->serialType == 19 && strval($fields [2]->value) == "new" && $fields [3]->serialType == 18 && $blob->len() == 3 && $blob->readU8(0) == 66 && $blob->readU8(1) == 66 && $blob->readU8(2) == 67) : {
+    throw "SQLite WAL replay did not decode committed typed values"
+}
+print("SQLITE_WAL_REPLAY_OK")

@@ -2,6 +2,7 @@ package native
 
 import (
 	"bytes"
+	"net"
 	"runtime"
 	"testing"
 
@@ -193,5 +194,74 @@ func TestWindowsAMD64SocketTLSJITExecutesCleanlyOnRefusedPort(t *testing.T) {
 	}
 	if exitCode != 0 {
 		t.Fatalf("Socket::tls refused-port probe exit = %d, want 0", exitCode)
+	}
+}
+
+func TestSocketListenerOmitsOutboundResolver(t *testing.T) {
+	port := "8080"
+	if runtime.GOOS == "linux" {
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, port, err = net.SplitHostPort(listener.Addr().String())
+		closeErr := listener.Close()
+		if err != nil || closeErr != nil {
+			t.Fatalf("choose loopback test port: address=%v close=%v", err, closeErr)
+		}
+	}
+
+	program := ir.NewProgram("socket_listener")
+	main := ir.NewFunction("main", ir.TypeI64)
+	socket := main.NewTemp(ir.TypeI64, "listener")
+	main.EntryBlock.AddInstruction(&ir.CallHostServiceInst{
+		Dest: socket, ClassName: "Socket", MethodName: "listen",
+		Args: []ir.Value{ir.NewConstString("127.0.0.1"), ir.NewConstString(port)},
+	})
+	success := main.NewBlock("listening")
+	failure := main.NewBlock("bind_failed")
+	listening := main.NewTemp(ir.TypeBool, "socket_open")
+	main.EntryBlock.AddInstruction(&ir.CompareInst{
+		Op: ir.OpCmpNe, Dest: listening, Left: socket, Right: ir.NewConstInt(0, ir.TypeI64),
+	})
+	main.EntryBlock.SetTerminator(&ir.BranchTerminator{Cond: listening, TrueBlock: success, FalseBlock: failure})
+	success.AddInstruction(&ir.CallHostServiceInst{
+		ClassName: "Socket", MethodName: "close", Args: []ir.Value{socket},
+	})
+	success.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstInt(0, ir.TypeI64)})
+	failure.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstInt(1, ir.TypeI64)})
+	program.AddFunction(main)
+
+	for _, target := range []Target{
+		{OS: "windows", Arch: "amd64"}, {OS: "windows", Arch: "arm64"},
+		{OS: "linux", Arch: "amd64"}, {OS: "linux", Arch: "arm64"},
+		{OS: "darwin", Arch: "amd64"}, {OS: "darwin", Arch: "arm64"},
+		{OS: "android", Arch: "arm64"},
+	} {
+		t.Run(target.OS+"-"+target.Arch, func(t *testing.T) {
+			binary, _, err := SelectCodeEmitter(target, false).Compile(program)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, symbol := range []string{"getaddrinfo", "freeaddrinfo"} {
+				if bytes.Contains(binary, []byte(symbol+"\x00")) {
+					t.Errorf("listener binary imports unused outbound resolver symbol %s", symbol)
+				}
+			}
+		})
+	}
+
+	if runtime.GOOS == "linux" {
+		t.Run("linux-in-memory", func(t *testing.T) {
+			executable, err := SelectCodeEmitter(HostTarget(), false).CompileInMemory(program)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer executable.Free()
+			exitCode, err := executable.Execute()
+			if err != nil || exitCode != 0 {
+				t.Fatalf("execute loopback listener: exit=%d, err=%v", exitCode, err)
+			}
+		})
 	}
 }

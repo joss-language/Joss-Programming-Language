@@ -744,107 +744,109 @@ func (b *ARM64Builder) emitNativeServer() {
 	b.emitEpilog(64)
 
 	// 7. fn_Socket_tcp(host, portStr) -> x0 = Socket Object or 0
-	b.defineLabel("fn_Socket_tcp")
-	b.defineLabel("Socket_tcp")
-	b.emitProlog(160)
-	b.emitStr(regX19, regX29, 16)
-	b.emitStr(regX20, regX29, 24)
-	b.emitStr(regX21, regX29, 32)
-	b.emitStr(regX22, regX29, 40)
-	b.emitStr(regX23, regX29, 48)
-	b.emitMovReg(regX19, regX0) // host
-	b.emitMovReg(regX20, regX1) // service
-	// result pointer at x29+56, addrinfo hints at x29+64.
-	for offset := uint32(56); offset <= 104; offset += 8 {
-		b.emitStr(regXZR, regX29, offset)
-	}
-	b.emitLoadImm64(regX0, 0x0000000600000001) // SOCK_STREAM + IPPROTO_TCP
-	b.emitStr(regX0, regX29, 72)
-	b.emitMovReg(regX0, regX19)
-	b.emitMovReg(regX1, regX20)
-	b.emitAddImm(regX2, regX29, 64)
-	b.emitAddImm(regX3, regX29, 56)
-	b.emitDynamicImportCall("c", "getaddrinfo")
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condNE, ".arm_tcp_fail")
-	b.emitLdr(regX21, regX29, 56)
-	b.emitCmp(regX21, regXZR)
-	b.emitBranchCond(condEQ, ".arm_tcp_fail")
+	if b.hasRelocTarget("fn_Socket_tcp", "Socket_tcp", "fn_Socket_tls", "Socket_tls") {
+		b.defineLabel("fn_Socket_tcp")
+		b.defineLabel("Socket_tcp")
+		b.emitProlog(160)
+		b.emitStr(regX19, regX29, 16)
+		b.emitStr(regX20, regX29, 24)
+		b.emitStr(regX21, regX29, 32)
+		b.emitStr(regX22, regX29, 40)
+		b.emitStr(regX23, regX29, 48)
+		b.emitMovReg(regX19, regX0) // host
+		b.emitMovReg(regX20, regX1) // service
+		// result pointer at x29+56, addrinfo hints at x29+64.
+		for offset := uint32(56); offset <= 104; offset += 8 {
+			b.emitStr(regXZR, regX29, offset)
+		}
+		b.emitLoadImm64(regX0, 0x0000000600000001) // SOCK_STREAM + IPPROTO_TCP
+		b.emitStr(regX0, regX29, 72)
+		b.emitMovReg(regX0, regX19)
+		b.emitMovReg(regX1, regX20)
+		b.emitAddImm(regX2, regX29, 64)
+		b.emitAddImm(regX3, regX29, 56)
+		b.emitDynamicImportCall("c", "getaddrinfo")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condNE, ".arm_tcp_fail")
+		b.emitLdr(regX21, regX29, 56)
+		b.emitCmp(regX21, regXZR)
+		b.emitBranchCond(condEQ, ".arm_tcp_fail")
 
-	b.defineLabel(".arm_tcp_try_node")
-	b.emitLdrb(regX0, regX21, 4)  // ai_family
-	b.emitLdrb(regX1, regX21, 8)  // ai_socktype
-	b.emitLdrb(regX2, regX21, 12) // ai_protocol
-	emitSyscallNum(sysSocket)
-	if b.target.OS == "darwin" {
-		b.emitBranchCond(condCS, ".arm_tcp_next_node")
-	} else {
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condLT, ".arm_tcp_next_node")
-	}
-	b.emitMovReg(regX22, regX0)
-	b.emitMovReg(regX0, regX22)
-	if b.target.OS == "darwin" || b.target.OS == "android" {
-		b.emitLdr(regX1, regX21, 32)
-	} else {
-		b.emitLdr(regX1, regX21, 24)
-	}
-	b.emitLdr(regX2, regX21, 16)
-	if usesSocketIOCancellation(b.target, b.prog) {
-		b.emitCall("__joss_socket_connect_cancellable")
-		b.emitLoadImm64(regX3, ^uint64(1))
-		b.emitCmp(regX0, regX3)
-		b.emitBranchCond(condEQ, ".arm_tcp_cancelled")
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condNE, ".arm_tcp_close_next")
-	} else {
-		emitSyscallNum(sysConnect)
+		b.defineLabel(".arm_tcp_try_node")
+		b.emitLdrb(regX0, regX21, 4)  // ai_family
+		b.emitLdrb(regX1, regX21, 8)  // ai_socktype
+		b.emitLdrb(regX2, regX21, 12) // ai_protocol
+		emitSyscallNum(sysSocket)
 		if b.target.OS == "darwin" {
-			b.emitBranchCond(condCS, ".arm_tcp_close_next")
+			b.emitBranchCond(condCS, ".arm_tcp_next_node")
 		} else {
 			b.emitCmp(regX0, regXZR)
-			b.emitBranchCond(condNE, ".arm_tcp_close_next")
+			b.emitBranchCond(condLT, ".arm_tcp_next_node")
 		}
-	}
-	b.emitLdr(regX0, regX29, 56)
-	b.emitDynamicImportCall("c", "freeaddrinfo")
-	b.emitLoadImm64(regX0, 80)
-	b.emitCall("__joss_os_alloc")
-	b.emitMovReg(regX23, regX0)
-	b.emitLoadStringAddr(regX1, "Socket")
-	b.emitStr(regX1, regX23, 0)
-	b.emitStr(regX22, regX23, 8)
-	b.emitMovReg(regX0, regX23)
-	b.emitBranch(".arm_tcp_ret")
+		b.emitMovReg(regX22, regX0)
+		b.emitMovReg(regX0, regX22)
+		if b.target.OS == "darwin" || b.target.OS == "android" {
+			b.emitLdr(regX1, regX21, 32)
+		} else {
+			b.emitLdr(regX1, regX21, 24)
+		}
+		b.emitLdr(regX2, regX21, 16)
+		if usesSocketIOCancellation(b.target, b.prog) {
+			b.emitCall("__joss_socket_connect_cancellable")
+			b.emitLoadImm64(regX3, ^uint64(1))
+			b.emitCmp(regX0, regX3)
+			b.emitBranchCond(condEQ, ".arm_tcp_cancelled")
+			b.emitCmp(regX0, regXZR)
+			b.emitBranchCond(condNE, ".arm_tcp_close_next")
+		} else {
+			emitSyscallNum(sysConnect)
+			if b.target.OS == "darwin" {
+				b.emitBranchCond(condCS, ".arm_tcp_close_next")
+			} else {
+				b.emitCmp(regX0, regXZR)
+				b.emitBranchCond(condNE, ".arm_tcp_close_next")
+			}
+		}
+		b.emitLdr(regX0, regX29, 56)
+		b.emitDynamicImportCall("c", "freeaddrinfo")
+		b.emitLoadImm64(regX0, 80)
+		b.emitCall("__joss_os_alloc")
+		b.emitMovReg(regX23, regX0)
+		b.emitLoadStringAddr(regX1, "Socket")
+		b.emitStr(regX1, regX23, 0)
+		b.emitStr(regX22, regX23, 8)
+		b.emitMovReg(regX0, regX23)
+		b.emitBranch(".arm_tcp_ret")
 
-	b.defineLabel(".arm_tcp_cancelled")
-	b.emitMovReg(regX0, regX22)
-	emitSyscallNum(sysClose)
-	b.emitLdr(regX0, regX29, 56)
-	b.emitDynamicImportCall("c", "freeaddrinfo")
-	if usesSocketIOCancellation(b.target, b.prog) {
-		b.emitCall("fn_check_cancellation")
-	}
-	b.emitBranch(".arm_tcp_fail")
+		b.defineLabel(".arm_tcp_cancelled")
+		b.emitMovReg(regX0, regX22)
+		emitSyscallNum(sysClose)
+		b.emitLdr(regX0, regX29, 56)
+		b.emitDynamicImportCall("c", "freeaddrinfo")
+		if usesSocketIOCancellation(b.target, b.prog) {
+			b.emitCall("fn_check_cancellation")
+		}
+		b.emitBranch(".arm_tcp_fail")
 
-	b.defineLabel(".arm_tcp_close_next")
-	b.emitMovReg(regX0, regX22)
-	emitSyscallNum(sysClose)
-	b.defineLabel(".arm_tcp_next_node")
-	b.emitLdr(regX21, regX21, 40) // ai_next
-	b.emitCmp(regX21, regXZR)
-	b.emitBranchCond(condNE, ".arm_tcp_try_node")
-	b.emitLdr(regX0, regX29, 56)
-	b.emitDynamicImportCall("c", "freeaddrinfo")
-	b.defineLabel(".arm_tcp_fail")
-	b.emitLoadImm64(regX0, 0)
-	b.defineLabel(".arm_tcp_ret")
-	b.emitLdr(regX19, regX29, 16)
-	b.emitLdr(regX20, regX29, 24)
-	b.emitLdr(regX21, regX29, 32)
-	b.emitLdr(regX22, regX29, 40)
-	b.emitLdr(regX23, regX29, 48)
-	b.emitEpilog(160)
+		b.defineLabel(".arm_tcp_close_next")
+		b.emitMovReg(regX0, regX22)
+		emitSyscallNum(sysClose)
+		b.defineLabel(".arm_tcp_next_node")
+		b.emitLdr(regX21, regX21, 40) // ai_next
+		b.emitCmp(regX21, regXZR)
+		b.emitBranchCond(condNE, ".arm_tcp_try_node")
+		b.emitLdr(regX0, regX29, 56)
+		b.emitDynamicImportCall("c", "freeaddrinfo")
+		b.defineLabel(".arm_tcp_fail")
+		b.emitLoadImm64(regX0, 0)
+		b.defineLabel(".arm_tcp_ret")
+		b.emitLdr(regX19, regX29, 16)
+		b.emitLdr(regX20, regX29, 24)
+		b.emitLdr(regX21, regX29, 32)
+		b.emitLdr(regX22, regX29, 40)
+		b.emitLdr(regX23, regX29, 48)
+		b.emitEpilog(160)
+	}
 
 	b.emitSocketTLS()
 }
@@ -1378,94 +1380,96 @@ func (b *ARM64Builder) emitNativeServerWindowsARM64() {
 	b.emitEpilog(64)
 
 	// Outbound hostname resolution and connect via Winsock.
-	b.defineLabel("fn_Socket_tcp")
-	b.defineLabel("Socket_tcp")
-	b.emitProlog(160)
-	b.emitStr(regX19, regX29, 16)
-	b.emitStr(regX20, regX29, 24)
-	b.emitStr(regX21, regX29, 32)
-	b.emitStr(regX22, regX29, 40)
-	b.emitStr(regX23, regX29, 48)
-	b.emitMovReg(regX19, regX0)
-	b.emitMovReg(regX20, regX1)
-	for offset := uint32(56); offset <= 104; offset += 8 {
-		b.emitStr(regXZR, regX29, offset)
-	}
-	b.emitLoadImm64(regX0, 0x0000000600000001)
-	b.emitStr(regX0, regX29, 72)
-	b.emitMovReg(regX0, regX19)
-	b.emitMovReg(regX1, regX20)
-	b.emitAddImm(regX2, regX29, 64)
-	b.emitAddImm(regX3, regX29, 56)
-	b.emitDynamicImportCall("ws2_32.dll", "getaddrinfo")
-	b.emitInst(0x2A0003E0) // zero-extend W0
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condNE, ".arm_win_tcp_fail")
-	b.emitLdr(regX21, regX29, 56)
-	b.emitCmp(regX21, regXZR)
-	b.emitBranchCond(condEQ, ".arm_win_tcp_fail")
-	b.defineLabel(".arm_win_tcp_try_node")
-	b.emitLdrb(regX0, regX21, 4)
-	b.emitLdrb(regX1, regX21, 8)
-	b.emitLdrb(regX2, regX21, 12)
-	b.emitDynamicImportCall("ws2_32.dll", "socket")
-	b.emitLoadImm64(regX1, 0xFFFFFFFFFFFFFFFF)
-	b.emitCmp(regX0, regX1)
-	b.emitBranchCond(condEQ, ".arm_win_tcp_next_node")
-	b.emitMovReg(regX22, regX0)
-	b.emitMovReg(regX0, regX22)
-	b.emitLdr(regX1, regX21, 32)
-	b.emitLdr(regX2, regX21, 16)
-	if usesSocketIOCancellation(b.target, b.prog) {
-		b.emitCall("__joss_socket_connect_cancellable")
-		b.emitLoadImm64(regX3, ^uint64(1))
-		b.emitCmp(regX0, regX3)
-		b.emitBranchCond(condEQ, ".arm_win_tcp_cancelled")
+	if b.hasRelocTarget("fn_Socket_tcp", "Socket_tcp", "fn_Socket_tls", "Socket_tls") {
+		b.defineLabel("fn_Socket_tcp")
+		b.defineLabel("Socket_tcp")
+		b.emitProlog(160)
+		b.emitStr(regX19, regX29, 16)
+		b.emitStr(regX20, regX29, 24)
+		b.emitStr(regX21, regX29, 32)
+		b.emitStr(regX22, regX29, 40)
+		b.emitStr(regX23, regX29, 48)
+		b.emitMovReg(regX19, regX0)
+		b.emitMovReg(regX20, regX1)
+		for offset := uint32(56); offset <= 104; offset += 8 {
+			b.emitStr(regXZR, regX29, offset)
+		}
+		b.emitLoadImm64(regX0, 0x0000000600000001)
+		b.emitStr(regX0, regX29, 72)
+		b.emitMovReg(regX0, regX19)
+		b.emitMovReg(regX1, regX20)
+		b.emitAddImm(regX2, regX29, 64)
+		b.emitAddImm(regX3, regX29, 56)
+		b.emitDynamicImportCall("ws2_32.dll", "getaddrinfo")
+		b.emitInst(0x2A0003E0) // zero-extend W0
 		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condNE, ".arm_win_tcp_close_next")
-	} else {
-		b.emitDynamicImportCall("ws2_32.dll", "connect")
-		b.emitInst(0x2A0003E0)
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condNE, ".arm_win_tcp_close_next")
+		b.emitBranchCond(condNE, ".arm_win_tcp_fail")
+		b.emitLdr(regX21, regX29, 56)
+		b.emitCmp(regX21, regXZR)
+		b.emitBranchCond(condEQ, ".arm_win_tcp_fail")
+		b.defineLabel(".arm_win_tcp_try_node")
+		b.emitLdrb(regX0, regX21, 4)
+		b.emitLdrb(regX1, regX21, 8)
+		b.emitLdrb(regX2, regX21, 12)
+		b.emitDynamicImportCall("ws2_32.dll", "socket")
+		b.emitLoadImm64(regX1, 0xFFFFFFFFFFFFFFFF)
+		b.emitCmp(regX0, regX1)
+		b.emitBranchCond(condEQ, ".arm_win_tcp_next_node")
+		b.emitMovReg(regX22, regX0)
+		b.emitMovReg(regX0, regX22)
+		b.emitLdr(regX1, regX21, 32)
+		b.emitLdr(regX2, regX21, 16)
+		if usesSocketIOCancellation(b.target, b.prog) {
+			b.emitCall("__joss_socket_connect_cancellable")
+			b.emitLoadImm64(regX3, ^uint64(1))
+			b.emitCmp(regX0, regX3)
+			b.emitBranchCond(condEQ, ".arm_win_tcp_cancelled")
+			b.emitCmp(regX0, regXZR)
+			b.emitBranchCond(condNE, ".arm_win_tcp_close_next")
+		} else {
+			b.emitDynamicImportCall("ws2_32.dll", "connect")
+			b.emitInst(0x2A0003E0)
+			b.emitCmp(regX0, regXZR)
+			b.emitBranchCond(condNE, ".arm_win_tcp_close_next")
+		}
+		b.emitLdr(regX0, regX29, 56)
+		b.emitDynamicImportCall("ws2_32.dll", "freeaddrinfo")
+		b.emitLoadImm64(regX0, 80)
+		b.emitCall("__joss_os_alloc")
+		b.emitMovReg(regX23, regX0)
+		b.emitLoadStringAddr(regX1, "Socket")
+		b.emitStr(regX1, regX23, 0)
+		b.emitStr(regX22, regX23, 8)
+		b.emitMovReg(regX0, regX23)
+		b.emitBranch(".arm_win_tcp_ret")
+		b.defineLabel(".arm_win_tcp_cancelled")
+		b.emitMovReg(regX0, regX22)
+		b.emitDynamicImportCall("ws2_32.dll", "closesocket")
+		b.emitLdr(regX0, regX29, 56)
+		b.emitDynamicImportCall("ws2_32.dll", "freeaddrinfo")
+		if usesSocketIOCancellation(b.target, b.prog) {
+			b.emitCall("fn_check_cancellation")
+		}
+		b.emitBranch(".arm_win_tcp_fail")
+		b.defineLabel(".arm_win_tcp_close_next")
+		b.emitMovReg(regX0, regX22)
+		b.emitDynamicImportCall("ws2_32.dll", "closesocket")
+		b.defineLabel(".arm_win_tcp_next_node")
+		b.emitLdr(regX21, regX21, 40)
+		b.emitCmp(regX21, regXZR)
+		b.emitBranchCond(condNE, ".arm_win_tcp_try_node")
+		b.emitLdr(regX0, regX29, 56)
+		b.emitDynamicImportCall("ws2_32.dll", "freeaddrinfo")
+		b.defineLabel(".arm_win_tcp_fail")
+		b.emitLoadImm64(regX0, 0)
+		b.defineLabel(".arm_win_tcp_ret")
+		b.emitLdr(regX19, regX29, 16)
+		b.emitLdr(regX20, regX29, 24)
+		b.emitLdr(regX21, regX29, 32)
+		b.emitLdr(regX22, regX29, 40)
+		b.emitLdr(regX23, regX29, 48)
+		b.emitEpilog(160)
 	}
-	b.emitLdr(regX0, regX29, 56)
-	b.emitDynamicImportCall("ws2_32.dll", "freeaddrinfo")
-	b.emitLoadImm64(regX0, 80)
-	b.emitCall("__joss_os_alloc")
-	b.emitMovReg(regX23, regX0)
-	b.emitLoadStringAddr(regX1, "Socket")
-	b.emitStr(regX1, regX23, 0)
-	b.emitStr(regX22, regX23, 8)
-	b.emitMovReg(regX0, regX23)
-	b.emitBranch(".arm_win_tcp_ret")
-	b.defineLabel(".arm_win_tcp_cancelled")
-	b.emitMovReg(regX0, regX22)
-	b.emitDynamicImportCall("ws2_32.dll", "closesocket")
-	b.emitLdr(regX0, regX29, 56)
-	b.emitDynamicImportCall("ws2_32.dll", "freeaddrinfo")
-	if usesSocketIOCancellation(b.target, b.prog) {
-		b.emitCall("fn_check_cancellation")
-	}
-	b.emitBranch(".arm_win_tcp_fail")
-	b.defineLabel(".arm_win_tcp_close_next")
-	b.emitMovReg(regX0, regX22)
-	b.emitDynamicImportCall("ws2_32.dll", "closesocket")
-	b.defineLabel(".arm_win_tcp_next_node")
-	b.emitLdr(regX21, regX21, 40)
-	b.emitCmp(regX21, regXZR)
-	b.emitBranchCond(condNE, ".arm_win_tcp_try_node")
-	b.emitLdr(regX0, regX29, 56)
-	b.emitDynamicImportCall("ws2_32.dll", "freeaddrinfo")
-	b.defineLabel(".arm_win_tcp_fail")
-	b.emitLoadImm64(regX0, 0)
-	b.defineLabel(".arm_win_tcp_ret")
-	b.emitLdr(regX19, regX29, 16)
-	b.emitLdr(regX20, regX29, 24)
-	b.emitLdr(regX21, regX29, 32)
-	b.emitLdr(regX22, regX29, 40)
-	b.emitLdr(regX23, regX29, 48)
-	b.emitEpilog(160)
 
 	b.emitSocketTLS()
 }

@@ -1,0 +1,68 @@
+// RFC 8446 TLS 1.3 SHA-256 key schedule for an ephemeral handshake without PSK.
+public record JossTLS13TrafficSecrets(array<int> $client, array<int> $server)
+
+public class JossTLS13KeySchedule {
+    private array<int> $handshake
+    private array<int> $master
+
+    public func Init(array<int> $sharedSecret): void {
+        guard (count($sharedSecret) == 32) : {
+            throw "TLS 1.3 requires a 32-byte X25519 shared secret"
+        }
+        array<int> $empty = []
+        array<int> $zero = []
+        int $index = 0
+        while ($index < 32) {
+            $zero [] = 0
+            $index++
+        }
+        array<int> $emptyHash = __joss_sha256_bytes($empty)
+        array<int> $earlySecret = JossHKDF::extract($zero, $zero)
+        array<int> $salt = JossHKDF::expandTLS13Label($earlySecret, "derived", $emptyHash, 32)
+        $this->handshake = JossHKDF::extract($salt, $sharedSecret)
+        $salt = JossHKDF::expandTLS13Label($this->handshake, "derived", $emptyHash, 32)
+        $this->master = JossHKDF::extract($salt, $zero)
+    }
+
+    private static func traffic(array<int> $secret, array<int> $hash, string $phase): JossTLS13TrafficSecrets {
+        guard (count($hash) == 32) : {
+            throw "TLS 1.3 requires a SHA-256 transcript hash"
+        }
+        array<int> $client = JossHKDF::expandTLS13Label($secret, "c " . $phase . " traffic", $hash, 32)
+        array<int> $server = JossHKDF::expandTLS13Label($secret, "s " . $phase . " traffic", $hash, 32)
+        return new JossTLS13TrafficSecrets($client, $server)
+    }
+
+    public func handshakeTraffic(array<int> $helloHash): JossTLS13TrafficSecrets {
+        return self::traffic($this->handshake, $helloHash, "hs")
+    }
+
+    public func applicationTraffic(array<int> $serverFinishedHash): JossTLS13TrafficSecrets {
+        return self::traffic($this->master, $serverFinishedHash, "ap")
+    }
+
+    public static func finished(array<int> $trafficSecret, array<int> $hash): array<int> {
+        guard (count($trafficSecret) == 32 && count($hash) == 32) : {
+            throw "TLS 1.3 Finished requires SHA-256 traffic secret and transcript hash"
+        }
+        array<int> $empty = []
+        array<int> $key = JossHKDF::expandTLS13Label($trafficSecret, "finished", $empty, 32)
+        return __joss_hmac_sha256_bytes($key, $hash)
+    }
+
+    public static func verifyFinished(array<int> $trafficSecret, array<int> $hash, array<int> $verifyData): void {
+        guard (count($verifyData) == 32) : {
+            throw "TLS 1.3 Finished verification failed"
+        }
+        array<int> $expected = self::finished($trafficSecret, $hash)
+        int $difference = 0
+        int $index = 0
+        while ($index < 32) {
+            $difference = __joss_bit_or($difference, __joss_bit_xor($verifyData [$index], $expected [$index]))
+            $index++
+        }
+        guard ($difference == 0) : {
+            throw "TLS 1.3 Finished verification failed"
+        }
+    }
+}

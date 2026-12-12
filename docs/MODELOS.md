@@ -19,6 +19,10 @@ array de nombres de columna, además de `*` y las agregaciones `COUNT`, `SUM`,
 `update()`, `delete()`, `increment()` y `decrement()` requieren filtros; las
 operaciones sin filtro fallan antes de ejecutar una consulta.
 
+`where("col", null)` y `orWhere("col", null)` generan `IS NULL`. `whereNot("col", null)` genera `IS NOT NULL`. `getBindings()` sigue el orden del SQL, con `WHERE` antes de `HAVING`. En `HAVING` puedes usar un agregado admitido, como `COUNT(*)`, o su alias en `select()`. `count()` y el total de `paginate()` respetan `distinct()` y `groupBy()`. Los `JOIN` aplican el prefijo configurado a las tablas y conservan los nombres lógicos para calificar columnas. Los límites de lectura de `first()` y `sole()` no modifican el constructor, incluso si la consulta falla. Con tres argumentos, las comparaciones con `null` en `where()`, `orWhere()` y `firstWhere()` usan `IS NULL` para `=` e `IS`, e `IS NOT NULL` para `!=`, `<>` e `IS NOT`. Los demás operadores producen un error.
+
+En consultas agrupadas, `sum`, `avg`, `min` y `max` operan sobre una columna o alias de `select` después de aplicar `HAVING`. Sin agrupación, `distinct()` elimina duplicados de la columna que se agrega. Estos agregados ignoran los límites de página. Si no hay valores, `sum` devuelve cero y los otros devuelven `null`. `pluck` acepta un nombre calificado o alias.
+
 ## Model ORM
 
 Con SQLite, el backend nativo recupera la clave primaria en la misma
@@ -224,7 +228,8 @@ publican como APIs los cases internos que no estén registrados (por ejemplo
 ## Escrituras
 
 `insert(mapa)` e `insertGetId(mapa)` reciben un único mapa de columnas y valores.
-El primero informa éxito y el segundo devuelve el ID según el motor.
+El primero informa cuántas filas se insertaron y el segundo devuelve el ID.
+Los métodos `insertGetId` y `insertReturningKey` también aceptan un mapa vacío para insertar una fila con los valores predeterminados de la tabla. El primero devuelve el identificador entero y el segundo el valor de la columna solicitada. En SQL Server, ambos métodos capturan la clave con `OUTPUT INTO`, incluida una tabla con triggers de inserción habilitados. El valor corresponde a la fila de la inserción antes de los cambios del trigger.
 `insertMany(arrayDeMapas)` exige las mismas columnas en cada fila, usa orden de
 columnas determinista, divide el trabajo según el límite de parámetros del motor
 y envuelve todos los lotes en una transacción cuando no existe otra activa.

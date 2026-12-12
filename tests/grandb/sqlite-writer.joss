@@ -5,10 +5,24 @@ public func makeSQLiteFixture(): void {
     new JossSQLiteImageRow(- 4, [- 4294967297, true, "otoño 日本語", 9223372036854775808.01m, - 0.15625, null]),
     new JossSQLiteImageRow(72057594037927936, [281474976710655, false, "", - 2.50m, 0.5, "segundo"])
     ]
-    JossBytes $image = JossSQLiteImageWriter::buildTable("written_fixture", $columns, $types, $rows, 512)
+    array<JossSQLiteImageTable> $tables = [new JossSQLiteImageTable("written_fixture", $columns, $types, $rows)]
+    int $index = 1
+    while ($index <= 16) {
+        array<JossSQLiteImageRow> $extra = [new JossSQLiteImageRow($index, ["table-" . strval($index)])]
+        $tables [] = new JossSQLiteImageTable("additional_table_" . strval($index), ["id", "payload"], ["INTEGER", "TEXT"], $extra)
+        $index++
+    }
+    JossBytes $image = JossSQLiteImageWriter::buildDatabase($tables, 512)
+    guard ($image->readU8(100) == 5) : {
+        throw "Expected a multipage SQLite catalog"
+    }
     array $decoded = JossSQLiteBTree::scan($image, 2)
     guard (count($decoded) == 2 && intval($decoded [0] ["rowid"]) == - 4 && intval($decoded [1] ["rowid"]) == 72057594037927936) : {
         throw "SQLite image writer produced incorrect rowids"
+    }
+    string $path = env("JOSS_SQLITE_SAVE_PATH", "")
+    ($path != "") ? {
+        JossSQLiteImageWriter::saveNew($path, $image)
     }
     string $alphabet = "0123456789abcdef"
     string $hex = ""

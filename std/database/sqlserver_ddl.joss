@@ -42,6 +42,7 @@ public func __joss_sqlserver_column_definition(map $column): string {
     string $definition = $name . " " . $type
     bool $isPk = isset($column ["pk"]) && $column ["pk"] === true
     (!$isPk && isset($column ["nullable"]) && $column ["nullable"] === true) ? {
+        $definition = $definition . " NULL"
     }
     : (!$isPk) ? {
         $definition = $definition . " NOT NULL"
@@ -106,4 +107,19 @@ public func __joss_sqlserver_has_column_sql(): string {
 
 public func __joss_sqlserver_has_foreign_sql(): string {
     return "SELECT fk.name AS constraint_name FROM sys.foreign_keys fk JOIN sys.tables t ON t.object_id = fk.parent_object_id WHERE t.schema_id = SCHEMA_ID() AND t.name = ? AND fk.name = ?"
+}
+
+// Run the whole batch under a single wire permit because IDENTITY_INSERT
+// changes session state. Role values still travel as RPC bindings.
+public func __joss_sqlserver_seed_role(string $name, int $id, string $role): int {
+    string $table = __joss_sqlserver_quote_identifier($name)
+    guard (strlen($table) > 0) : {
+        throw "invalid SQL Server roles table name"
+    }
+    string $setting = "SET IDENTITY_INSERT " . $table
+    string $sql = "BEGIN TRY " . $setting . " ON; "
+    $sql = $sql . "INSERT INTO " . $table . " ([id], [name]) VALUES (?, ?); "
+    $sql = $sql . $setting . " OFF; END TRY BEGIN CATCH "
+    $sql = $sql . $setting . " OFF; THROW; END CATCH;"
+    return __joss_sqlserver_execute($sql, [$id, $role])
 }

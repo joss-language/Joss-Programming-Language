@@ -6,6 +6,11 @@ public func verifySQLiteWriter(): void {
     guard (count($integrity) == 1 && strval($integrity [0] ["integrity_check"]) == "ok") : {
         throw "SQLite integrity_check rejected the Joss image"
     }
+    array $catalog = __joss_db_query("SELECT COUNT(DISTINCT rootpage) AS roots FROM sqlite_schema WHERE type = 'table'")
+    array $last = __joss_db_query("SELECT id, payload FROM additional_table_16")
+    guard (count($catalog) == 1 && intval($catalog [0] ["roots"]) == 17 && count($last) == 1 && intval($last [0] ["id"]) == 16 && $last [0] ["payload"] === "table-16") : {
+        throw "SQLite could not read the multipage catalog or the final table"
+    }
     array $rows = __joss_db_query("SELECT id, number, flag, title, amount, CAST(real_value AS TEXT) AS real_text, optional FROM written_fixture ORDER BY id")
     guard (count($rows) == 2) : {
         throw "SQLite could not read the two Joss-written rows"

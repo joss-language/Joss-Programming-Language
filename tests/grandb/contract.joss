@@ -5,7 +5,11 @@ guard (__joss_db_is_connected()) : {
 
 string $table = "contract_" . str_replace("-", "", UUID::v4())
 guard (Schema::create($table, func(Blueprint $columns): void {
-    $columns->id()
+    (env("DB", "") == "sqlsrv" || env("DB", "") == "sqlserver") ? {
+        $columns->integer("id")
+    } : {
+        $columns->id()
+    }
     $columns->string("name", 80)
     $columns->boolean("active")
     (env("DB", "") == "sqlite") ? {
@@ -28,6 +32,51 @@ guard (GranDB::table($table)->insert( {"id": 2, "name": "Luis", "active": false,
 }
 guard (GranDB::table($table)->where("active", true)->count() == 1) : {
     throw "GranDB boolean filter did not match exactly one row"
+}
+GranDB $grouped = GranDB::table($table)->where("id", 2)->where(func(GranDB $group): void {
+    $group->where("id", 2)->orWhere("id", 1)
+})
+guard ($grouped->count() == 1) : {
+    throw "GranDB where closure lost parentheses"
+}
+GranDB $disjunction = GranDB::table($table)->where("id", 99)->orWhere(func(GranDB $group): void {
+    $group->where("id", 2)->where("id", 1)
+})
+guard ($disjunction->count() == 0) : {
+    throw "GranDB orWhere closure changed internal AND to OR"
+}
+guard (GranDB::table($table)->whereColumn("id", "=", "id")->count() == 2) : {
+    throw "GranDB column comparison did not match both rows"
+}
+
+guard (GranDB::table($table)->whereIn("id", [])->doesntExist() && GranDB::table($table)->whereNotIn("id", [])->count() == 2) : {
+    throw "GranDB returned incorrect results for an empty IN list"
+}
+guard (GranDB::table($table)->whereIn("id", [2, 3])->whereNotIn("id", [3])->count() == 1) : {
+    throw "GranDB returned incorrect results for parameterized IN filters"
+}
+guard (GranDB::table($table)->whereBetween("id", 1, 2)->whereNotBetween("id", 2, 3)->whereNull("note")->exists()) : {
+    throw "GranDB returned incorrect results for range and NULL filters"
+}
+guard (GranDB::table($table)->whereNotNull("note")->whereLike("name", "uis")->exists()) : {
+    throw "GranDB returned incorrect results for a LIKE filter"
+}
+array $offsetPage = GranDB::table($table)->orderByAsc("id")->skip(1)->get()
+guard (count($offsetPage) == 1 && intval($offsetPage [0] ["id"]) == 2) : {
+    throw "GranDB generated an invalid offset-only query"
+}
+
+GranDB $aggregates = GranDB::table($table)->where("id", ">=", 1)
+guard (intval($aggregates->sum("id")) == 3 && intval($aggregates->min("id")) == 1 && intval($aggregates->max("id")) == 2 && intval($aggregates->avg("id")) == 1) : {
+    throw "GranDB aggregate values do not match the table"
+}
+map $second = GranDB::table($table)->orderBy("id")->simplePaginate(1, 2)
+array $items = $second ["data"]
+guard (count($items) == 1 && intval($items [0] ["id"]) == 2 && $second ["has_more"] === false) : {
+    throw "GranDB simplePaginate skipped a row between pages"
+}
+guard (count(GranDB::table($table)->inRandomOrder()->get()) == 2) : {
+    throw "GranDB random ordering did not return both rows"
 }
 mixed $exact = GranDB::table($table)->where("name", "Ana")->first()
 guard (is_map($exact) && strval($exact ["balance"]) == "9223372036854775808.01" && $exact ["note"] === null) : {
@@ -54,5 +103,106 @@ guard (GranDB::table($table)->where("id", 1)->delete() == 1 && GranDB::table($ta
 }
 guard (Schema::drop($table)) : {
     throw "GranDB contract could not remove its test table"
+}
+string $keyTable = $table . "_keys"
+guard (Schema::create($keyTable, func(Blueprint $columns): void {
+    $columns->id()
+    $columns->string("name", 80)
+})) : {
+    throw "GranDB contract could not create the generated-key table"
+}
+guard (GranDB::table($keyTable)->insert( {"name": "first"
+}) == 1) : {
+    throw "GranDB insert affected count failed on identity table"
+}
+int $generated = GranDB::table($keyTable)->insertGetId( {"name": "second"
+})
+mixed $returned = GranDB::table($keyTable)->insertReturningKey( {"name": "third"
+}, "id")
+mixed $explicit = GranDB::table($keyTable)->insertReturningKey( {"name": "fourth"
+}, "name")
+guard ($generated == 2 && intval($returned) == 3 && $explicit === "fourth") : {
+    throw "GranDB returned an incorrect generated or explicit key"
+}
+array<JossDatabaseColumn> $keyColumns = JossDatabaseCatalog::columns($keyTable)
+guard (count($keyColumns) == 2 && $keyColumns [0]->name == "id" && $keyColumns [0]->primaryPosition == 1 &&!$keyColumns [0]->generated && $keyColumns [1]->primaryPosition == 0) : {
+    throw "GranDB catalog did not return the declared key and column order"
+}
+string $engine = __joss_database_configured_dialect()
+guard ($engine == "sqlite" || $keyColumns [0]->identity) : {
+    throw "GranDB catalog did not detect the auto-generated identity column"
+}
+string $defaultTable = $table . "_default_keys"
+guard (Schema::create($defaultTable, func(Blueprint $columns): void {
+    $columns->id()
+})) : {
+    throw "GranDB contract could not create the default-key table"
+}
+string $auditTable = $table . "_audit"
+($engine == "sqlsrv") ? {
+    guard (Schema::create($auditTable, func(Blueprint $columns) : void {
+        $columns->id()
+        $columns->integer("target_id")
+    })) : {
+        throw "GranDB contract could not create the trigger audit table"
+    }
+    string $target = __joss_schema_prefixed_table($defaultTable)
+    string $audit = __joss_schema_prefixed_table($auditTable)
+    __joss_db_execute("DBCC CHECKIDENT ('" . $audit . "', RESEED, 100)")
+    __joss_db_execute("CREATE TRIGGER " . $target . "_audit_trigger ON " . $target . " AFTER INSERT AS BEGIN SET NOCOUNT ON; INSERT INTO " . $audit . " (target_id) SELECT id FROM inserted; END")
+}
+int $defaultId = GranDB::table($defaultTable)->insertGetId( {
+})
+mixed $defaultKey = GranDB::table($defaultTable)->insertReturningKey( {
+}, "id")
+guard ($defaultId == 1 && intval($defaultKey) == 2 && GranDB::table($defaultTable)->count() == 2 && Schema::drop($defaultTable)) : {
+    throw "GranDB did not insert two rows with generated defaults"
+}
+($engine == "sqlsrv") ? {
+    array $auditRows = GranDB::table($auditTable)->orderBy("target_id")->get()
+    guard (count($auditRows) == 2 && intval($auditRows [0] ["target_id"]) == 1 && intval($auditRows [1] ["target_id"]) == 2 && intval($auditRows [0] ["id"]) >= 100 && Schema::drop($auditTable)) : {
+        throw "SQL Server did not return the inserted key independently of trigger side effects"
+    }
+}
+($engine == "mysql") ? {
+    mixed $literal = GranDB::table($keyTable)->insertReturningKey( {"name" : "0"
+}, "name")
+guard ($literal === "0") : {
+    throw "GranDB MySQL did not return an explicit zero from a non-identity column"
+}
+array $settings = __joss_db_query("SELECT @@SESSION.sql_mode AS mode")
+__joss_db_execute("SET SESSION sql_mode = 'NO_AUTO_VALUE_ON_ZERO'")
+int $zero = GranDB::table($keyTable)->insertGetId( {"id": 0, "name": "literal zero"
+})
+__joss_db_execute("SET SESSION sql_mode = ?", [$settings [0] ["mode"]])
+guard ($zero === 0 && GranDB::table($keyTable)->where("id", 0)->value("name") === "literal zero") : {
+    throw "GranDB MySQL did not honor NO_AUTO_VALUE_ON_ZERO"
+}
+}
+bool $listed = false
+foreach (JossDatabaseCatalog::tables() as $physicalTable) {
+    $listed = $listed || $physicalTable == $keyTable
+}
+guard ($listed) : {
+    throw "GranDB catalog did not list the test table"
+}
+
+string $child = $table . "_child"
+guard (Schema::create($child, func(Blueprint $columns): void {
+    $columns->integer("parent_id")
+    $columns->foreign("parent_id")->references("id")->on($keyTable)
+})) : {
+    throw "GranDB could not create the foreign key used for copy ordering"
+}
+array<string> $order = JossDatabaseCatalog::copyOrder([$child, $keyTable])
+guard (count($order) == 2 && $order [0] == $keyTable && $order [1] == $child) : {
+    throw "GranDB did not put the referenced table first"
+}
+guard (Schema::drop($child)) : {
+    throw "GranDB contract could not remove the referencing table"
+}
+
+guard (Schema::drop($keyTable)) : {
+    throw "GranDB contract could not remove the generated-key table"
 }
 print("GRANDB_NATIVE_OK")

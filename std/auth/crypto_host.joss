@@ -66,7 +66,7 @@ private func __joss_bytes_to_hex(array<int> $bytes): string {
     return implode("", $parts)
 }
 
-private func __joss_hex_nibble(int $ch): int {
+public func __joss_hex_nibble(int $ch): int {
     (($ch >= 48) && ($ch <= 57)) ? {
         return $ch - 48
     }
@@ -629,6 +629,18 @@ private func __joss_csprng_read16() : array<int> {
     }
     JossOS::freeRaw($buf)
     return $out
+}
+
+public func __joss_csprng_read32() : array<int> {
+    array<int> $bytes = __joss_csprng_read16()
+    array<int> $more = __joss_csprng_read16()
+    guard (count($bytes) == 16 && count($more) == 16) : {
+        throw "Operating system entropy unavailable"
+    }
+    foreach ($more as $byte) {
+        $bytes [] = $byte
+    }
+    return $bytes
 }
 
 public func __joss_csprng_hex() : string {

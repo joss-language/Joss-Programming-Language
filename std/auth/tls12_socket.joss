@@ -1,0 +1,134 @@
+// TLS 1.2 records over TCP, with optional TDS PRELOGIN packet framing
+// during the TLS handshake. Once Finished is exchanged, records flow as TCP.
+public class JossTLS12Socket {
+    private mixed $socket
+    private bool $wrapped
+    private string $stage = "ServerHello"
+    private array<int> $pending
+    private int $offset
+
+    public func Init(mixed $socket, bool $wrapped): void {
+        guard ($socket !== null) : {
+            throw "TLS requires an established socket"
+        }
+        $this->socket = $socket
+        $this->wrapped = $wrapped
+        $this->pending = []
+        $this->offset = 0
+    }
+
+    public func finishHandshake(): void {
+        guard ($this->offset == count($this->pending)) : {
+            throw "Unexpected data after the wrapped TLS handshake"
+        }
+        $this->stage = "application data"
+        $this->wrapped = false
+        $this->pending = []
+        $this->offset = 0
+    }
+
+    private func readTCP(int $length): array<int> {
+        array<int> $bytes = __joss_tcp_read_byte_array($this->socket, $length)
+        guard (count($bytes) == $length) : {
+            throw "TLS 1.2 connection ended while receiving " . $this->stage
+        }
+        return $bytes
+    }
+
+    private func readWrapped(int $length): array<int> {
+        array<int> $result = []
+        while (count($result) < $length) {
+            ($this->offset == count($this->pending)) ? {
+                array<int> $header = $this->readTCP(8)
+                int $size = ($header [2] << 8) + $header [3]
+                guard (($header [0] == 18 || $header [0] == 4) && $size > 8) : {
+                    throw "Invalid TDS PRELOGIN packet in TLS handshake"
+                }
+                $this->pending = $this->readTCP($size - 8)
+                $this->offset = 0
+            }
+            int $offset = $this->offset
+            $result [] = $this->pending [$offset]
+            $this->offset = $offset + 1
+        }
+        return $result
+    }
+
+    private func readExact(int $length): array<int> {
+        return($this->wrapped) ? $this->readWrapped($length) : $this->readTCP($length)
+    }
+
+    public func readRecord(): array<int> {
+        array<int> $header = $this->readExact(5)
+        int $type = $header [0]
+        int $size = ($header [3] << 8) + $header [4]
+        guard ($header [1] == 3 && $header [2] == 3 && $type >= 20 && $type <= 23 && $size > 0 && $size <= 16408) : {
+            throw "Invalid TLS 1.2 record type, version or length"
+        }
+        foreach ($this->readExact($size) as $byte) {
+            $header [] = $byte
+        }
+        return $header
+    }
+
+    private func writeTCP(array<int> $data): void {
+        int $offset = 0
+        int $length = count($data)
+        while ($offset < $length) {
+            array<int> $chunk = $data
+            ($offset > 0) ? {
+                $chunk = []
+                int $index = $offset
+                while ($index < $length) {
+                    $chunk [] = $data [$index]
+                    $index++
+                }
+            }
+            int $sent = __joss_tcp_write_byte_array($this->socket, $chunk)
+            guard ($sent > 0 && $sent <= $length - $offset) : {
+                throw "TLS 1.2 connection could not write a record"
+            }
+            $offset += $sent
+        }
+    }
+
+    public func writeRecord(array<int> $record): void {
+        (!$this->wrapped) ? {
+            $this->writeTCP($record)
+            return
+        }
+        // Use the default TDS packet size while negotiating the connection.
+        int $offset = 0
+        int $packetId = 1
+        while ($offset < count($record)) {
+            int $remaining = count($record) - $offset
+            int $size = ($remaining > 4088) ? 4088 : $remaining
+            int $length = $size + 8
+            array<int> $packet = [18, ($size == $remaining) ? 1 : 0, $length >> 8, __joss_bit_and($length, 255), 0, 0, $packetId, 0]
+            int $end = $offset + $size
+            while ($offset < $end) {
+                $packet [] = $record [$offset]
+                $offset++
+            }
+            $this->writeTCP($packet)
+            $packetId = ($packetId + 1) % 256
+        }
+    }
+
+    public static func plain(int $type, array<int> $payload, bool $first = false) : array<int> {
+        int $length = count($payload)
+        guard ($length > 0 && $length <= 16384 && ($type == 20 || $type == 22)) : {
+            throw "Invalid TLS 1.2 plaintext handshake record"
+        }
+        array<int> $record = [$type, 3, $first ? 1 : 3, $length >> 8, __joss_bit_and($length, 255)]
+        foreach ($payload as $byte) {
+            $record [] = $byte
+        }
+        return $record
+    }
+
+    public func writeClientFlight(array<int> $records): void {
+        $this->writeRecord($records)
+        $this->stage = "server Finished"
+    }
+}

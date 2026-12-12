@@ -148,3 +148,28 @@ func TestHoistLoopInvariantLoads(t *testing.T) {
 		t.Errorf("Expected high_val load to be hoisted to entry block!")
 	}
 }
+
+func TestOptimizerPropagatesCopiesIntoGlobalStores(t *testing.T) {
+	prog := NewProgram("global_store_copies")
+	global := prog.AddGlobal("state", TypeI64, nil, false)
+	fn := NewFunction("main", TypeI64)
+	value := fn.AddParam("value", TypeI64)
+	slot := fn.NewTemp(PtrType(TypeI64), "slot")
+	copy := fn.NewTemp(TypeI64, "copy")
+	fn.EntryBlock.AddInstruction(&AllocaInst{Dest: slot, AllocType: TypeI64})
+	fn.EntryBlock.AddInstruction(&StoreInst{Val: value, Ptr: slot})
+	fn.EntryBlock.AddInstruction(&LoadInst{Dest: copy, Ptr: slot})
+	store := &GlobalStoreInst{GlobalName: global.Name, Val: copy}
+	fn.EntryBlock.AddInstruction(store)
+	fn.EntryBlock.SetTerminator(&ReturnTerminator{Val: NewConstInt(0, TypeI64)})
+	prog.AddFunction(fn)
+
+	OptimizeProgram(prog)
+
+	if store.Val != value {
+		t.Fatalf("global store operand = %v, want %v", store.Val, value)
+	}
+	if err := NewVerifier().Verify(prog); err != nil {
+		t.Fatalf("optimized global store IR is invalid: %v\n%s", err, prog.Dump())
+	}
+}

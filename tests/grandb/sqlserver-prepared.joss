@@ -1,5 +1,5 @@
 // GranDB contract against the disposable SQL Server Developer service.
-guard (env("DB", "") == "sqlsrv" && env("DB_NAME", "") == "joss_grandb_test" && str_starts_with(env("DB_HOST", ""), "127.0.0.1:")) : {
+guard (env("DB", "") == "sqlsrv" && env("DB_NAME", "") == "joss_grandb_test" && (str_starts_with(env("DB_HOST", ""), "127.0.0.1:") || (env("DB_HOST", "") == "sqlserver" && env("JOSS_GRANDB_TLS_LAB", "") == "1"))) : {
     throw "Use the disposable SQL Server service from tests/grandb/compose.yaml"
 }
 guard (__joss_db_is_connected()) : {
@@ -7,17 +7,63 @@ guard (__joss_db_is_connected()) : {
 }
 
 string $table = "tds_contract_" . str_replace("-", "", UUID::v4())
-__joss_db_execute("CREATE TABLE " . $table . " (id BIGINT PRIMARY KEY, enabled BIT NOT NULL, title NVARCHAR(80) NOT NULL, amount DECIMAL(38,2) NOT NULL, note NVARCHAR(80) NULL)")
-guard (GranDB::table($table)->insert( {"id": - 4294967297, "enabled": true, "title": "O'Neil? otoño 日本語", "amount": decimal("9223372036854775808.01"), "note": null
+__joss_db_execute("CREATE TABLE " . $table . " (id BIGINT PRIMARY KEY, enabled BIT NOT NULL, title NVARCHAR(80) NOT NULL, short_text VARCHAR(32) NOT NULL, fixed_text CHAR(8) NOT NULL, amount DECIMAL(38,2) NOT NULL, note NVARCHAR(80) NULL, max_text NVARCHAR(MAX) NULL, blob_value VARBINARY(MAX) NULL, date_value DATE NULL, datetime_value DATETIME2(7) NULL)")
+array<map> $crudColumns = __joss_crud_columns($table)
+guard (count($crudColumns) >= 5 && $crudColumns [0] ["Name"] == "id" && strtolower(strval($crudColumns [0] ["Type"])) == "bigint") : {
+    throw "GranDB CRUD catalog did not return the columns in table order"
+}
+string $largeText = "日本語😀" . str_repeat("長😀X", 1800)
+mixed $blobValue = file_get_contents(env("JOSS_GRANDB_BINARY_FILE", ""))
+guard (__joss_binary_length($blobValue) == 4) : {
+    throw "The SQL Server contract requires a four-byte binary fixture"
+}
+guard (GranDB::table($table)->insert( {"id": - 4294967297, "enabled": true, "title": "O'Neil? otoño 日本語", "amount": decimal("9223372036854775808.01"), "note": null, "short_text": "ASCII varchar", "fixed_text": "CHAR"
+, "max_text": $largeText, "blob_value": $blobValue, "date_value": "2024-02-29", "datetime_value": "2024-02-29 23:59:59.1234567"
 }) == 1) : {
     throw "SQL Server prepared insert did not affect one row"
 }
 guard (GranDB::table($table)->where("enabled", false)->count() == 0 && GranDB::table($table)->where("enabled", true)->count() == 1) : {
     throw "SQL Server BIT bindings did not distinguish false and true"
 }
+GranDB $aggregates = GranDB::table($table)->where("enabled", true)
+guard (intval($aggregates->sum("id")) == - 4294967297 && intval($aggregates->min("id")) == - 4294967297 && intval($aggregates->max("id")) == - 4294967297 && intval($aggregates->avg("id")) == - 4294967297) : {
+    throw "GranDB SQL Server aggregate values do not match the table"
+}
+guard (count(GranDB::table($table)->inRandomOrder()->get()) == 1) : {
+    throw "GranDB SQL Server random ordering did not return the row"
+}
 mixed $data = GranDB::table($table)->where("id", - 4294967297)->first()
-guard (is_map($data) && strval($data ["id"]) == "-4294967297" && $data ["enabled"] === true && $data ["title"] == "O'Neil? otoño 日本語" && strval($data ["amount"]) == "9223372036854775808.01" && $data ["note"] === null) : {
+guard (is_map($data) && strval($data ["id"]) == "-4294967297" && $data ["enabled"] === true && $data ["title"] == "O'Neil? otoño 日本語" && $data ["short_text"] == "ASCII varchar" && $data ["fixed_text"] == "CHAR    " && strval($data ["amount"]) == "9223372036854775808.01" && $data ["note"] === null && $data ["max_text"] === $largeText) : {
     throw "SQL Server changed a prepared value: " . json_encode($data)
+}
+// One NVARCHAR(MAX) column with unknown length and a split surrogate pair.
+JossBytes $split = new JossBytes()
+array<int> $splitWire = [129, 1, 0, 0, 0, 0, 0, 1, 0, 231, 255, 255, 0, 0, 0, 0, 0, 1, 120, 0, 209, 254, 255, 255, 255, 255, 255, 255, 255, 1, 0, 0, 0, 61, 2, 0, 0, 0, 216, 0, 1, 0, 0, 0, 222, 0, 0, 0, 0, 253, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+foreach ($splitWire as $byte) {
+    $split->writeU8($byte)
+}
+map $splitDecoded = JossSqlServerResults::decode($split)
+array $splitRows = $splitDecoded ["rows"]
+guard (count($splitRows) == 1 && $splitRows [0] ["x"] === "😀") : {
+    throw "SQL Server did not preserve the Unicode character across PLP chunks"
+}
+array $plp = __joss_db_query("SELECT CAST(NULL AS NVARCHAR(MAX)) AS null_text, CAST(N'' AS NVARCHAR(MAX)) AS empty_text, N'日本語' + REPLICATE(CAST(N'X' AS NVARCHAR(MAX)), 5000) AS repeated_text, CAST('ascii' AS VARCHAR(MAX)) AS ascii_text", [])
+guard (count($plp) == 1) : {
+    throw "SQL Server MAX query returned the wrong number of rows"
+}
+guard ($plp [0] ["null_text"] === null && $plp [0] ["empty_text"] === "") : {
+    throw "SQL Server MAX query confused null with empty text"
+}
+string $repeat = $plp [0] ["repeated_text"]
+guard ($repeat === ("日本語" . str_repeat("X", 5000))) : {
+    throw "SQL Server MAX query changed long Unicode text of length " . strval(strlen($repeat))
+}
+guard ($plp [0] ["ascii_text"] === "ascii") : {
+    throw "SQL Server MAX query changed ASCII text"
+}
+array $preparedMax = __joss_db_query("SELECT CAST(? AS NVARCHAR(MAX)) AS max_text, CAST(? AS NVARCHAR(MAX)) AS null_text", [$largeText, null])
+guard (count($preparedMax) == 1 && $preparedMax [0] ["max_text"] === $largeText && $preparedMax [0] ["null_text"] === null) : {
+    throw "SQL Server prepared MAX binding truncated Unicode text or changed NULL"
 }
 
 __joss_db_execute("BEGIN TRANSACTION")
@@ -28,6 +74,49 @@ guard (GranDB::table($table)->where("id", - 4294967297)->update( {"enabled": fal
 __joss_db_execute("ROLLBACK TRANSACTION")
 guard (GranDB::table($table)->where("enabled", true)->count() == 1) : {
     throw "SQL Server rollback did not restore the row"
+}
+__joss_db_execute("BEGIN TRANSACTION")
+string $transactionText = "rollback-" . str_repeat("😀", 2600)
+guard (GranDB::table($table)->where("id", - 4294967297)->update( {"max_text": $transactionText
+}) == 1) : {
+    throw "SQL Server large prepared update did not affect one row"
+}
+__joss_db_execute("ROLLBACK TRANSACTION")
+mixed $afterRollback = GranDB::table($table)->where("id", - 4294967297)->first()
+guard ($afterRollback ["max_text"] === $largeText) : {
+    throw "SQL Server rollback did not restore the large prepared text"
+}
+mixed $binaryRow = GranDB::table($table)->where("id", - 4294967297)->first()
+JossBytes $binaryResult = $binaryRow ["blob_value"]
+guard ($binaryResult->len() == 4 && $binaryResult->readU8(0) == 0 && $binaryResult->readU8(1) == 1 && $binaryResult->readU8(2) == 255 && $binaryResult->readU8(3) == 0) : {
+    throw "SQL Server VARBINARY(MAX) changed binary data"
+}
+array $binaryPrepared = __joss_db_query("SELECT CAST(? AS VARBINARY(MAX)) AS blob_value, CAST(NULL AS VARBINARY(MAX)) AS null_blob, CAST(0x AS VARBINARY(MAX)) AS empty_blob, CAST(? AS BINARY(4)) AS fixed_blob, CAST(? AS VARBINARY(4)) AS short_blob", [$blobValue, $blobValue, $blobValue])
+JossBytes $preparedBinary = $binaryPrepared [0] ["blob_value"]
+guard (count($binaryPrepared) == 1 && $preparedBinary->len() == 4 && $preparedBinary->readU8(0) == 0 && $preparedBinary->readU8(1) == 1 && $preparedBinary->readU8(2) == 255 && $preparedBinary->readU8(3) == 0 && $binaryPrepared [0] ["null_blob"] === null) : {
+    throw "SQL Server prepared VARBINARY(MAX) changed bytes or NULL"
+}
+mixed $temporal = GranDB::table($table)->where("id", - 4294967297)->first()
+guard ($temporal ["date_value"] === "2024-02-29" && $temporal ["datetime_value"] === "2024-02-29 23:59:59.1234567") : {
+    throw "SQL Server DATE or DATETIME2 changed a leap-day or fractional value"
+}
+array $narrow = __joss_db_query("SELECT CAST(255 AS TINYINT) AS unsigned_value, CAST(-32768 AS SMALLINT) AS signed_value", [])
+guard (intval($narrow [0] ["unsigned_value"]) == 255 && intval($narrow [0] ["signed_value"]) == - 32768) : {
+    throw "SQL Server changed the sign of TINYINT or SMALLINT"
+}
+array $scalarNulls = __joss_db_query("SELECT CAST(NULL AS INT) AS missing_int, CAST(NULL AS BIT) AS missing_bit, CAST(NULL AS DECIMAL(12,2)) AS missing_decimal, CAST(0 AS INT) AS zero, CAST(0 AS BIT) AS disabled", [])
+guard (count($scalarNulls) == 1 && $scalarNulls [0] ["missing_int"] === null && $scalarNulls [0] ["missing_bit"] === null && $scalarNulls [0] ["missing_decimal"] === null && strval($scalarNulls [0] ["zero"]) === "0" && $scalarNulls [0] ["disabled"] === false) : {
+    throw "SQL Server mistook a nullable scalar for zero or shifted the fields after it"
+}
+array $temporalNull = __joss_db_query("SELECT CAST(NULL AS DATE) AS null_date, CAST(NULL AS DATETIME2(7)) AS null_datetime", [])
+guard (count($temporalNull) == 1 && $temporalNull [0] ["null_date"] === null && $temporalNull [0] ["null_datetime"] === null) : {
+    throw "SQL Server temporal NULL was not preserved"
+}
+JossBytes $emptyResult = $binaryPrepared [0] ["empty_blob"]
+JossBytes $fixedResult = $binaryPrepared [0] ["fixed_blob"]
+JossBytes $shortResult = $binaryPrepared [0] ["short_blob"]
+guard ($emptyResult->len() == 0 && $fixedResult->len() == 4 && $fixedResult->readU8(2) == 255 && $shortResult->len() == 4 && $shortResult->readU8(2) == 255) : {
+    throw "SQL Server did not preserve empty, fixed or short binary data"
 }
 
 array $recovered = __joss_db_query("SELECT N'?' AS literal, amount FROM " . $table . " WHERE id = ?", [- 4294967297])
@@ -84,4 +173,30 @@ guard (Schema::rename($child, $renamed) &&!Schema::hasTable($child) && Schema::h
 guard (Schema::dropIfExists($renamed) && Schema::dropIfExists($parent) &&!Schema::hasTable($renamed) &&!Schema::hasTable($parent)) : {
     throw "SQL Server could not drop the schema contract tables"
 }
+FrameworkSchema::ensure()
+FrameworkSchema::ensure()
+guard (GranDB::table("roles")->where("id", 1)->where("name", "admin")->count() == 1
+&& GranDB::table("roles")->where("id", 2)->where("name", "client")->count() == 1) : {
+    throw "SQL Server framework roles did not retain their fixed IDs"
+}
+bool $duplicateRejected = false
+try {
+    __joss_sqlserver_seed_role(__joss_schema_prefixed_table("roles"), 1, "duplicate")
+}  catch ($error) {
+    $duplicateRejected = str_contains(strval($error), "2627")
+}
+guard ($duplicateRejected) : {
+    throw "SQL Server framework role seeding did not preserve the duplicate-key error"
+}
+bool $identityRestored = false
+try {
+    GranDB::table("roles")->insert( {"id": 3, "name": "unexpected"
+})
+}  catch ($error) {
+    $identityRestored = str_contains(strval($error), "544")
+}
+guard ($identityRestored) : {
+    throw "SQL Server IDENTITY_INSERT remained enabled after a role error"
+}
+
 print("SQLSERVER_GRANDB_OK")

@@ -1,0 +1,194 @@
+public record JossDNSAddress(array<int> $bytes)
+
+public record JossDNSReply(int $code, bool $truncated, string $canonicalName, array<JossDNSAddress> $addresses)
+
+private record JossDNSName(string $value, int $end)
+
+private record JossDNSAddressRecord(string $owner, int $offset)
+
+public class JossDNSMessage {
+    public static func query(string $host, int $kind, int $id): JossBytes {
+        string $name = self::questionName($host, $kind, $id)
+        JossBytes $packet = new JossBytes()
+        $packet->writeU16BE($id)
+        $packet->writeU16BE(256)
+        $packet->writeU16BE(1)
+        $packet->writeU16BE(0)
+        $packet->writeU16BE(0)
+        $packet->writeU16BE(0)
+        foreach (explode(".", $name) as $label) {
+            int $size = strlen($label)
+            $packet->writeU8($size)
+            int $i = 0
+            while ($i < $size) {
+                $packet->writeU8(__joss_string_byte_at($label, $i))
+                $i++
+            }
+        }
+        $packet->writeU8(0)
+        $packet->writeU16BE($kind)
+        $packet->writeU16BE(1)
+        return $packet
+    }
+
+    public static func answer(JossBytes $packet, string $host, int $kind, int $id): JossDNSReply {
+        string $name = self::questionName($host, $kind, $id)
+        int $length = $packet->len()
+        guard ($length >= 12 && $length <= 65535 && $packet->readU16BE(0) == $id) : {
+            throw "DNS reply has an invalid size or transaction identifier"
+        }
+        int $flags = $packet->readU16BE(2)
+        guard (__joss_bit_and($flags, 30784) == 0 && __joss_bit_and($flags, 32768) != 0 && $packet->readU16BE(4) == 1) : {
+            throw "DNS reply has an invalid response header"
+        }
+        JossDNSName $question = self::readName($packet, 12, $length)
+        int $offset = $question->end
+        guard ($offset + 4 <= $length && $question->value == $name && $packet->readU16BE($offset) == $kind && $packet->readU16BE($offset + 2) == 1) : {
+            throw "DNS reply question does not match the request"
+        }
+        int $code = __joss_bit_and($flags, 15)
+        (__joss_bit_and($flags, 512) != 0) ? {
+            return new JossDNSReply($code, true, $name, [])
+        }
+        $offset = $offset + 4
+        int $answers = $packet->readU16BE(6)
+        int $records = $answers + $packet->readU16BE(8) + $packet->readU16BE(10)
+        guard ($records * 11 <= $length - $offset) : {
+            throw "DNS reply does not contain the declared records"
+        }
+        int $width = $kind == 1 ? 4 : 16
+        map<string, string> $aliases = {
+    }
+    array<JossDNSAddressRecord> $candidates = []
+    int $index = 0
+    while ($index < $records) {
+        JossDNSName $owner = self::readName($packet, $offset, $length)
+        int $header = $owner->end
+        guard ($header + 10 <= $length) : {
+            throw "DNS reply resource record header is truncated"
+        }
+        int $data = $header + 10
+        int $size = $packet->readU16BE($header + 8)
+        $offset = $data + $size
+        guard ($offset <= $length) : {
+            throw "DNS reply resource record data is truncated"
+        }
+        ($index < $answers && $code == 0 && $packet->readU16BE($header + 2) == 1) ? {
+            int $recordKind = $packet->readU16BE($header)
+            ($recordKind == 5) ? {
+                JossDNSName $alias = self::readName($packet, $data, $offset)
+                guard ($alias->value != "" && $alias->end == $offset && (!isset($aliases [$owner->value]) || $aliases [$owner->value] == $alias->value)) : {
+                    throw "DNS reply contains an invalid or conflicting alias"
+                }
+                $aliases [$owner->value] = $alias->value
+            }
+            : ($recordKind == $kind) ? {
+                guard ($size == $width) : {
+                    throw "DNS reply has an invalid address length"
+                }
+                $candidates [] = new JossDNSAddressRecord($owner->value, $data)
+            }
+        }
+        $index++
+    }
+    guard ($offset == $length) : {
+        throw "DNS reply has unexpected trailing bytes"
+    }
+    string $canonical = $name
+    map<string, bool> $seen = {
+}
+while (isset($aliases [$canonical])) {
+    guard (!isset($seen [$canonical])) : {
+        throw "DNS reply contains a circular alias"
+    }
+    $seen [$canonical] = true
+    $canonical = $aliases [$canonical]
+}
+array<JossDNSAddress> $addresses = []
+foreach ($candidates as $record) {
+    ($record->owner == $canonical) ? {
+        JossBytes $address = $packet->slice($record->offset, $width)
+        $addresses [] = new JossDNSAddress($address->data)
+    }
+}
+return new JossDNSReply($code, false, $canonical, $addresses)
+}
+
+private static func questionName(string $host, int $kind, int $id) : string {
+    guard (($kind == 1 || $kind == 28) && $id >= 0 && $id <= 65535 && __joss_binary_length($host) < 0) : {
+        throw "DNS requires a text hostname, an A or AAAA type and a 16-bit identifier"
+    }
+    string $name = strtolower($host)
+    (str_ends_with($name, ".")) ? {
+        $name = substr($name, 0, strlen($name) - 1)
+    }
+    guard (strlen($name) > 0 && strlen($name) <= 253) : {
+        throw "DNS hostname length is outside the protocol limits"
+    }
+    foreach (explode(".", $name) as $label) {
+        int $size = strlen($label)
+        guard ($size > 0 && $size <= 63) : {
+            throw "DNS hostname contains an invalid label length"
+        }
+        int $i = 0
+        while ($i < $size) {
+            guard (self::hostByte(__joss_string_byte_at($label, $i))) : {
+                throw "DNS hostname requires ASCII labels"
+            }
+            $i++
+        }
+    }
+    return $name
+}
+
+private static func hostByte(int $byte): bool {
+    return($byte >= 65 && $byte <= 90) || ($byte >= 97 && $byte <= 122) || ($byte >= 48 && $byte <= 57) || $byte == 45 || $byte == 95
+}
+
+private static func readName(JossBytes $packet, int $start, int $limit): JossDNSName {
+    string $name = ""
+    int $cursor = $start
+    int $end = - 1
+    int $jumps = 0
+    while ($cursor < $limit) {
+        int $size = $packet->readU8($cursor)
+        ($size == 0) ? {
+            return new JossDNSName($name, $end < 0 ? $cursor + 1 : $end)
+        }
+        ($size >= 192) ? {
+            guard ($cursor + 2 <= $limit && $jumps < 128) : {
+                throw "DNS reply has an invalid compressed name"
+            }
+            int $target = ($size - 192) * 256 + $packet->readU8($cursor + 1)
+            guard ($target >= 12 && $target < $cursor) : {
+                throw "DNS reply has an invalid name pointer"
+            }
+            ($end < 0) ? {
+                $end = $cursor + 2
+            }
+            $limit = $cursor
+            $cursor = $target
+            $jumps++
+            continue
+        }
+        int $separator = $name == "" ? 0 : 1
+        guard ($size <= 63 && $cursor + 1 + $size <= $limit && strlen($name) + $separator + $size <= 253) : {
+            throw "DNS reply has an invalid label length"
+        }
+        ($separator != 0) ? {
+            $name = $name . "."
+        }
+        $cursor++
+        int $labelEnd = $cursor + $size
+        while ($cursor < $labelEnd) {
+            int $byte = $packet->readU8($cursor)
+            guard (self::hostByte($byte)) : {
+                throw "DNS reply contains a non-hostname label"
+            }
+            $name = $name . chr($byte >= 65 && $byte <= 90 ? $byte + 32 : $byte)
+            $cursor++
+        }
+    }
+    throw "DNS reply name is truncated"
+}
+}

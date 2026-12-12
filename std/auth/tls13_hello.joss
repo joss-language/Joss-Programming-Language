@@ -1,0 +1,170 @@
+// RFC 8446 ClientHello and ServerHello for a full TLS 1.3 handshake.
+public record JossTLS13KeyShare(int $group, array<int> $key)
+
+public class JossTLS13Hello {
+    private static func writeBytes(JossBytes $target, array<int> $value): void {
+        foreach ($value as $byte) {
+            guard ($byte >= 0 && $byte < 256) : {
+                throw "Invalid TLS hello byte"
+            }
+            $target->writeU8($byte)
+        }
+    }
+
+    private static func writeExtension(JossBytes $target, int $type, JossBytes $extension): void {
+        $target->writeU16BE($type)
+        $target->writeU16BE($extension->len())
+        self::writeBytes($target, $extension->data)
+    }
+
+    public static func writeServerName(JossBytes $extensions, string $name): void {
+        int $length = strlen($name)
+        ($length == 0) ? {
+            return
+        }
+        guard ($length <= 253) : {
+            throw "Invalid TLS server name length"
+        }
+        JossBytes $sni = new JossBytes()
+        $sni->writeU16BE($length + 3)
+        $sni->writeU8(0)
+        $sni->writeU16BE($length)
+        int $i = 0
+        while ($i < $length) {
+            int $byte = __joss_string_byte_at($name, $i)
+            bool $alphanumeric = ($byte >= 48 && $byte <= 57) || ($byte >= 65 && $byte <= 90) || ($byte >= 97 && $byte <= 122)
+            guard ($alphanumeric || $byte == 45 || $byte == 46) : {
+                throw "Invalid TLS server name byte"
+            }
+            $sni->writeU8($byte)
+            $i++
+        }
+        self::writeExtension($extensions, 0, $sni)
+    }
+
+    public static func client(string $serverName, array<int> $random, array<int> $session, array<int> $keyShare, array<int> $p256 = []): JossBytes {
+        guard (count($random) == 32 && count($session) <= 32 && count($keyShare) == 32 && (count($p256) == 0 || (count($p256) == 65 && $p256 [0] == 4))) : {
+            throw "Invalid TLS ClientHello random, session ID, or X25519 key share"
+        }
+        JossBytes $versions = new JossBytes()
+        self::writeBytes($versions, [2, 3, 4])
+        JossBytes $groups = new JossBytes()
+        bool $offerP256 = count($p256) == 65
+        self::writeBytes($groups, $offerP256 ? [0, 4, 0, 29, 0, 23] : [0, 2, 0, 29])
+        JossBytes $signatures = new JossBytes()
+        self::writeBytes($signatures, [0, 2, 8, 4])
+        JossBytes $certificateSignatures = new JossBytes()
+        self::writeBytes($certificateSignatures, [0, 4, 8, 4, 4, 1])
+        JossBytes $key = new JossBytes()
+        self::writeBytes($key, [0, $offerP256 ? 105 : 36, 0, 29, 0, 32])
+        self::writeBytes($key, $keyShare)
+        ($offerP256) ? {
+            self::writeBytes($key, [0, 23, 0, 65])
+            self::writeBytes($key, $p256)
+        }
+
+        JossBytes $extensions = new JossBytes()
+        self::writeServerName($extensions, $serverName)
+        self::writeExtension($extensions, 43, $versions)
+        self::writeExtension($extensions, 10, $groups)
+        self::writeExtension($extensions, 13, $signatures)
+        self::writeExtension($extensions, 50, $certificateSignatures)
+        self::writeExtension($extensions, 51, $key)
+
+        JossBytes $body = new JossBytes()
+        $body->writeU16BE(771)
+        self::writeBytes($body, $random)
+        $body->writeU8(count($session))
+        self::writeBytes($body, $session)
+        // TLS_CHACHA20_POLY1305_SHA256 and the single null compression method.
+        self::writeBytes($body, [0, 2, 19, 3, 1, 0])
+        $body->writeU16BE($extensions->len())
+        self::writeBytes($body, $extensions->data)
+        JossBytes $message = new JossBytes()
+        $message->writeU8(1)
+        $message->writeU8(0)
+        $message->writeU16BE($body->len())
+        self::writeBytes($message, $body->data)
+        return $message
+    }
+
+    private static func rejectHelloRetry(JossBytes $message) : void {
+        array<int> $retry = [207, 33, 173, 116, 229, 154, 97, 17, 190, 29, 140, 2, 30, 101, 184, 145, 194, 162, 17, 22, 122, 187, 140, 94, 7, 158, 9, 226, 200, 168, 51, 156]
+        int $difference = 0
+        int $i = 0
+        while ($i < 32) {
+            $difference = __joss_bit_or($difference, __joss_bit_xor($message->readU8(6 + $i), $retry [$i]))
+            $i++
+        }
+        guard ($difference != 0) : {
+            throw "TLS 1.3 HelloRetryRequest is unsupported"
+        }
+    }
+
+    public static func serverKeyShare(JossBytes $message, array<int> $session): array<int> {
+        return self::serverShare($message, $session, false)->key
+    }
+
+    public static func serverShare(JossBytes $message, array<int> $session, bool $offerP256): JossTLS13KeyShare {
+        int $total = $message->len()
+        guard ($total >= 44 && $message->readU8(0) == 2 && $message->readU32BE(0) - 33554432 == $total - 4 && $message->readU16BE(4) == 771) : {
+            throw "Invalid TLS ServerHello header"
+        }
+        self::rejectHelloRetry($message)
+        int $sessionLength = $message->readU8(38)
+        guard ($sessionLength <= 32 && $sessionLength == count($session) && $total >= 44 + $sessionLength) : {
+            throw "Invalid TLS ServerHello session ID length"
+        }
+        int $i = 0
+        while ($i < $sessionLength) {
+            guard ($message->readU8(39 + $i) == $session [$i]) : {
+                throw "TLS ServerHello session ID did not match ClientHello"
+            }
+            $i++
+        }
+        int $offset = 39 + $sessionLength
+        guard ($message->readU16BE($offset) == 4867 && $message->readU8($offset + 2) == 0) : {
+            throw "TLS ServerHello selected an unsupported cipher or compression"
+        }
+        int $extensionsLength = $message->readU16BE($offset + 3)
+        $offset += 5
+        guard ($extensionsLength == $total - $offset) : {
+            throw "Invalid TLS ServerHello extension list length"
+        }
+        bool $versionSeen = false
+        array<int> $keyShare = []
+        int $group = 0
+        while ($offset < $total) {
+            guard ($total - $offset >= 4) : {
+                throw "Truncated TLS ServerHello extension header"
+            }
+            int $type = $message->readU16BE($offset)
+            int $length = $message->readU16BE($offset + 2)
+            $offset += 4
+            guard ($length <= $total - $offset) : {
+                throw "Truncated TLS ServerHello extension body"
+            }
+            ($type == 43) ? {
+                guard (!$versionSeen && $length == 2 && $message->readU16BE($offset) == 772) : {
+                    throw "Invalid TLS ServerHello supported version"
+                }
+                $versionSeen = true
+            } : {
+                guard ($type == 51 && $group == 0 && $length >= 4) : {
+                    throw "Invalid TLS ServerHello key share or unexpected extension"
+                }
+                $group = $message->readU16BE($offset)
+                int $keyLength = $message->readU16BE($offset + 2)
+                guard ($length == $keyLength + 4 && (($group == 29 && $keyLength == 32) || ($offerP256 && $group == 23 && $keyLength == 65))) : {
+                    throw "TLS ServerHello selected an unsupported key share"
+                }
+                $keyShare = $message->slice($offset + 4, $keyLength)->data
+            }
+            $offset += $length
+        }
+        guard ($versionSeen && $group != 0) : {
+            throw "TLS ServerHello omitted the supported version or key share"
+        }
+        return new JossTLS13KeyShare($group, $keyShare)
+    }
+}

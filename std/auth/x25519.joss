@@ -1,0 +1,193 @@
+// RFC 7748 X25519. Field limbs are little-endian in radix 2^16.
+public class JossX25519 {
+    public static func publicKey(array<int> $scalar): array<int> {
+        array<int> $base = self::zeros(32)
+        $base [0] = 9
+        return self::sharedSecret($scalar, $base)
+    }
+
+    public static func sharedSecret(array<int> $scalar, array<int> $peer): array<int> {
+        guard (count($scalar) == 32 && count($peer) == 32) : {
+            throw "X25519 requires 32-byte keys"
+        }
+        array<int> $key = []
+        array<int> $coordinate = []
+        int $i = 0
+        while ($i < 32) {
+            guard ($scalar [$i] >= 0 && $scalar [$i] <= 255 && $peer [$i] >= 0 && $peer [$i] <= 255) : {
+                throw "X25519 key contains an invalid byte"
+            }
+            $key [] = $scalar [$i]
+            $coordinate [] = $peer [$i]
+            $i++
+        }
+        $key [0] = __joss_bit_and($key [0], 248)
+        $key [31] = __joss_bit_or(__joss_bit_and($key [31], 127), 64)
+        $coordinate [31] = __joss_bit_and($coordinate [31], 127)
+        array<int> $x = []
+        $i = 0
+        while ($i < 32) {
+            $x [] = $coordinate [$i] + ($coordinate [$i + 1] << 8)
+            $i = $i + 2
+        }
+
+        array<int> $x2 = self::unit(1)
+        array<int> $z2 = self::unit(0)
+        array<int> $x3 = $x
+        array<int> $z3 = self::unit(1)
+        array<int> $constant = self::unit(121665)
+        int $swap = 0
+        int $bit = 254
+        while ($bit >= 0) {
+            int $value = __joss_bit_and($key [$bit >> 3] >> __joss_bit_and($bit, 7), 1)
+            int $mask = 0 - __joss_bit_xor($swap, $value)
+            array<int> $oldX2 = $x2
+            array<int> $oldZ2 = $z2
+            $x2 = self::selectLimbs($oldX2, $x3, $mask)
+            $z2 = self::selectLimbs($oldZ2, $z3, $mask)
+            $x3 = self::selectLimbs($x3, $oldX2, $mask)
+            $z3 = self::selectLimbs($z3, $oldZ2, $mask)
+            $swap = $value
+
+            array<int> $a = self::combine($x2, $z2, 1)
+            array<int> $b = self::combine($x2, $z2, - 1)
+            array<int> $aa = self::multiply($a, $a)
+            array<int> $bb = self::multiply($b, $b)
+            array<int> $e = self::combine($aa, $bb, - 1)
+            array<int> $da = self::multiply(self::combine($x3, $z3, - 1), $a)
+            array<int> $cb = self::multiply(self::combine($x3, $z3, 1), $b)
+            array<int> $sum = self::combine($da, $cb, 1)
+            array<int> $difference = self::combine($da, $cb, - 1)
+            $x3 = self::multiply($sum, $sum)
+            $z3 = self::multiply($x, self::multiply($difference, $difference))
+            $x2 = self::multiply($aa, $bb)
+            $z2 = self::multiply($e, self::combine($aa, self::multiply($constant, $e), 1))
+            $bit--
+        }
+        $x2 = self::selectLimbs($x2, $x3, 0 - $swap)
+        $z2 = self::selectLimbs($z2, $z3, 0 - $swap)
+        array<int> $secret = self::encode(self::multiply($x2, self::inverse($z2)))
+        int $nonzero = 0
+        foreach ($secret as $byte) {
+            $nonzero = __joss_bit_or($nonzero, $byte)
+        }
+        guard ($nonzero != 0) : {
+            throw "X25519 rejected an all-zero shared secret"
+        }
+        return $secret
+    }
+
+    private static func zeros(int $length): array<int> {
+        array<int> $values = []
+        while (count($values) < $length) {
+            $values [] = 0
+        }
+        return $values
+    }
+
+    private static func unit(int $value): array<int> {
+        array<int> $limbs = self::zeros(16)
+        $limbs [0] = $value
+        return $limbs
+    }
+
+    private static func combine(array<int> $a, array<int> $b, int $sign): array<int> {
+        array<int> $out = []
+        int $i = 0
+        while ($i < 16) {
+            $out [] = $a [$i] + $sign * $b [$i]
+            $i++
+        }
+        return $out
+    }
+
+    private static func selectLimbs(array<int> $a, array<int> $b, int $mask): array<int> {
+        array<int> $out = []
+        int $i = 0
+        while ($i < 16) {
+            int $delta = __joss_bit_and($mask, __joss_bit_xor($a [$i], $b [$i]))
+            $out [] = __joss_bit_xor($a [$i], $delta)
+            $i++
+        }
+        return $out
+    }
+
+    private static func carry(array<int> $out): void {
+        int $i = 0
+        while ($i < 15) {
+            int $high = $out [$i] >> 16
+            $out [$i] = __joss_bit_and($out [$i], 65535)
+            $out [$i + 1] = $out [$i + 1] + $high
+            $i++
+        }
+        // 2^256 is congruent to 38 modulo 2^255 - 19.
+        int $high = $out [15] >> 16
+        $out [15] = __joss_bit_and($out [15], 65535)
+        $out [0] = $out [0] + $high * 38
+    }
+
+    private static func multiply(array<int> $a, array<int> $b): array<int> {
+        array<int> $product = self::zeros(31)
+        int $i = 0
+        while ($i < 16) {
+            int $j = 0
+            while ($j < 16) {
+                $product [$i + $j] = $product [$i + $j] + $a [$i] * $b [$j]
+                $j++
+            }
+            $i++
+        }
+        array<int> $out = []
+        $i = 0
+        while ($i < 15) {
+            $out [] = $product [$i] + 38 * $product [$i + 16]
+            $i++
+        }
+        $out [] = $product [15]
+        self::carry($out)
+        self::carry($out)
+        return $out
+    }
+
+    private static func inverse(array<int> $value): array<int> {
+        // The exponent 2^255 - 21 is public and has zero bits 2 and 4.
+        array<int> $inverse = $value
+        int $bit = 253
+        while ($bit >= 0) {
+            $inverse = self::multiply($inverse, $inverse)
+            ($bit != 2 && $bit != 4) ? {
+                $inverse = self::multiply($inverse, $value)
+            }
+            $bit--
+        }
+        return $inverse
+    }
+
+    private static func encode(array<int> $value) : array<int> {
+        self::carry($value)
+        self::carry($value)
+        self::carry($value)
+        int $round = 0
+        while ($round < 2) {
+            array<int> $reduced = []
+            int $borrow = 0
+            int $i = 0
+            while ($i < 16) {
+                // Digits of 2^255 - 19 in radix 2^16.
+                int $primeDigit = $i == 0 ? 65517 : ($i == 15 ? 32767 : 65535)
+                int $digit = $value [$i] - $primeDigit - $borrow
+                $reduced [] = __joss_bit_and($digit, 65535)
+                $borrow = __joss_bit_and($digit >> 16, 1)
+                $i++
+            }
+            $value = self::selectLimbs($value, $reduced, $borrow - 1)
+            $round++
+        }
+        array<int> $out = []
+        foreach ($value as $limb) {
+            $out [] = __joss_bit_and($limb, 255)
+            $out [] = $limb >> 8
+        }
+        return $out
+    }
+}

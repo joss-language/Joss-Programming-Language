@@ -1,0 +1,154 @@
+// RFC 8439 Poly1305. The accumulator uses five 26-bit limbs.
+public class JossPoly1305 {
+    private static func word(array<int> $bytes, int $offset): int {
+        return $bytes [$offset] + ($bytes [$offset + 1] << 8) + ($bytes [$offset + 2] << 16) + ($bytes [$offset + 3] << 24)
+    }
+
+    private static func limbs(array<int> $bytes): array<int> {
+        return [
+        __joss_bit_and(self::word($bytes, 0), 67108863),
+        __joss_bit_and(self::word($bytes, 3) >> 2, 67108863),
+        __joss_bit_and(self::word($bytes, 6) >> 4, 67108863),
+        __joss_bit_and(self::word($bytes, 9) >> 6, 67108863),
+        (self::word($bytes, 12) >> 8) + ($bytes [16] << 24)
+        ]
+    }
+
+    private static func multiply(array<int> $accumulator, array<int> $r): void {
+        array<int> $product = [0, 0, 0, 0, 0]
+        int $i = 0
+        while ($i < 5) {
+            int $j = 0
+            while ($j < 5) {
+                int $index = $i + $j
+                int $term = $accumulator [$i] * $r [$j]
+                // Limbs beyond bit 130 wrap with a factor of five.
+                ($index >= 5) ? {
+                    $index -= 5
+                    $term *= 5
+                }
+                $product [$index] = $product [$index] + $term
+                $j++
+            }
+            $i++
+        }
+        int $carry = 0
+        $i = 0
+        while ($i < 5) {
+            int $value = $product [$i] + $carry
+            $accumulator [$i] = __joss_bit_and($value, 67108863)
+            $carry = $value >> 26
+            $i++
+        }
+        int $low = $accumulator [0] + 5 * $carry
+        $accumulator [0] = __joss_bit_and($low, 67108863)
+        $accumulator [1] = $accumulator [1] + ($low >> 26)
+    }
+
+    private static func finish(array<int> $accumulator, array<int> $key) : array<int> {
+        array<int> $reduced = [0, 0, 0, 0, 0]
+        int $carry = 0
+        int $index = 0
+        // Propagation may reach bit 130 through the second limb.
+        while ($index < 5) {
+            int $value = $accumulator [$index] + $carry
+            $accumulator [$index] = __joss_bit_and($value, 67108863)
+            $carry = $value >> 26
+            $index++
+        }
+        int $low = $accumulator [0] + 5 * $carry
+        $accumulator [0] = __joss_bit_and($low, 67108863)
+        $accumulator [1] = $accumulator [1] + ($low >> 26)
+        $carry = 5
+        $index = 0
+        while ($index < 5) {
+            int $value = $accumulator [$index] + $carry
+            $reduced [$index] = __joss_bit_and($value, 67108863)
+            $carry = $value >> 26
+            $index++
+        }
+        int $mask = 0 - $carry
+        array<int> $words = []
+        $index = 0
+        while ($index < 5) {
+            int $value = $accumulator [$index]
+            $words [] = __joss_bit_xor($value, __joss_bit_and(__joss_bit_xor($value, $reduced [$index]), $mask))
+            $index++
+        }
+        array<int> $tag = []
+        $carry = 0
+        $index = 0
+        int $limb = 0
+        int $shift = 0
+        while ($index < 16) {
+            int $value = $words [$limb] >> $shift
+            ($shift > 18) ? {
+                $value += $words [$limb + 1] << (26 - $shift)
+            }
+            int $sum = __joss_bit_and($value, 255) + $key [16 + $index] + $carry
+            $tag [] = __joss_bit_and($sum, 255)
+            $carry = $sum >> 8
+            $shift += 8
+            ($shift >= 26) ? {
+                $shift -= 26
+                $limb++
+            }
+            $index++
+        }
+        return $tag
+    }
+
+    public static func tag(array<int> $key, array<int> $message) : array<int> {
+        guard (count($key) == 32) : {
+            throw "Invalid Poly1305 key length"
+        }
+        foreach ($key as $byte) {
+            guard ($byte >= 0 && $byte <= 255) : {
+                throw "Invalid Poly1305 key byte"
+            }
+        }
+        array<int> $clamped = []
+        int $index = 0
+        while ($index < 16) {
+            int $byte = $key [$index]
+            ($index % 4 == 3) ? {
+                $byte = __joss_bit_and($byte, 15)
+            }
+            ($index != 0 && $index % 4 == 0) ? {
+                $byte = __joss_bit_and($byte, 252)
+            }
+            $clamped [] = $byte
+            $index++
+        }
+        $clamped [] = 0
+        array<int> $r = self::limbs($clamped)
+        array<int> $accumulator = [0, 0, 0, 0, 0]
+        int $offset = 0
+        int $length = count($message)
+        while ($offset < $length) {
+            array<int> $block = []
+            $index = 0
+            while ($index < 16 && $offset < $length) {
+                int $byte = $message [$offset]
+                guard ($byte >= 0 && $byte <= 255) : {
+                    throw "Invalid Poly1305 message byte"
+                }
+                $block [] = $byte
+                $index++
+                $offset++
+            }
+            $block [] = 1
+            while (count($block) < 17) {
+                $block [] = 0
+            }
+            array<int> $limbs = self::limbs($block)
+            $index = 0
+            while ($index < 5) {
+                $accumulator [$index] = $accumulator [$index] + $limbs [$index]
+                $index++
+            }
+            self::multiply($accumulator, $r)
+        }
+        return self::finish($accumulator, $key)
+    }
+}

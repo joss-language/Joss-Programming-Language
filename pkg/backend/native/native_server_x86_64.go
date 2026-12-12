@@ -808,164 +808,166 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 	b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x5D, 0xC3)
 
 	// 7. fn_Socket_tcp(host, portStr) -> rax = Socket Object or 0
-	b.defineLabel("fn_Socket_tcp")
-	b.defineLabel("Socket_tcp")
-	b.emitBytes(0x55, 0x48, 0x89, 0xE5)
-	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56) // rbx, r12-r14
-	b.emitBytes(0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00)
-	// Internal Joss functions on x86_64 always receive args in rcx, rdx.
-	b.emitBytes(0x49, 0x89, 0xCC) // r12 = host
-	b.emitBytes(0x49, 0x89, 0xD5) // r13 = service/port string
-	// addrinfo hints [rsp+48], result pointer [rsp+40].
-	for offset := byte(0x28); offset <= 0x58; offset += 8 {
-		b.emitBytes(0x48, 0xC7, 0x44, 0x24, offset, 0, 0, 0, 0)
-	}
-	b.emitBytes(0xC7, 0x44, 0x24, 0x38, 0x01, 0, 0, 0) // ai_socktype = SOCK_STREAM
-	b.emitBytes(0xC7, 0x44, 0x24, 0x3C, 0x06, 0, 0, 0) // ai_protocol = IPPROTO_TCP
-	if b.target.OS == "windows" {
-		b.emitBytes(0x4C, 0x89, 0xE1)             // rcx = host
-		b.emitBytes(0x4C, 0x89, 0xEA)             // rdx = service
-		b.emitBytes(0x4C, 0x8D, 0x44, 0x24, 0x30) // r8 = &hints
-		b.emitBytes(0x4C, 0x8D, 0x4C, 0x24, 0x28) // r9 = &result
-		b.emitPlatformImportCall("ws2_32.dll", "getaddrinfo")
-	} else {
-		b.emitBytes(0x4C, 0x89, 0xE7)             // rdi = host
-		b.emitBytes(0x4C, 0x89, 0xEE)             // rsi = service
-		b.emitBytes(0x48, 0x8D, 0x54, 0x24, 0x30) // rdx = &hints
-		b.emitBytes(0x48, 0x8D, 0x4C, 0x24, 0x28) // rcx = &result
-		b.emitPlatformImportCall("c", "getaddrinfo")
-	}
-	b.emitBytes(0x85, 0xC0)
-	b.emitJneLabel(".sock_tcp_fail")
-	b.emitBytes(0x4C, 0x8B, 0x74, 0x24, 0x28) // r14 = result
-	b.emitBytes(0x4D, 0x85, 0xF6)
-	b.emitJeLabel(".sock_tcp_fail")
-
-	b.defineLabel(".sock_tcp_try_node")
-	// socket(ai_family, ai_socktype, ai_protocol)
-	if b.target.OS == "windows" {
-		b.emitBytes(0x41, 0x8B, 0x4E, 0x04)
-		b.emitBytes(0x41, 0x8B, 0x56, 0x08)
-		b.emitBytes(0x45, 0x8B, 0x46, 0x0C)
-		b.emitPlatformImportCall("ws2_32.dll", "socket")
-		b.emitBytes(0x48, 0x83, 0xF8, 0xFF)
-		b.emitJeLabel(".sock_tcp_next_node")
-	} else {
-		b.emitBytes(0x41, 0x8B, 0x7E, 0x04)
-		b.emitBytes(0x41, 0x8B, 0x76, 0x08)
-		b.emitBytes(0x41, 0x8B, 0x56, 0x0C)
-		b.emitSocketSyscall(41, 97)
-		b.emitBytes(0x0F, 0x05)
-		if b.target.OS == "darwin" {
-			b.emitJbLabel(".sock_tcp_next_node")
-		} else {
-			b.emitBytes(0x48, 0x85, 0xC0)
-			b.emitJlLabel(".sock_tcp_next_node")
+	if b.hasRelocTarget("fn_Socket_tcp", "Socket_tcp", "fn_Socket_tls", "Socket_tls") {
+		b.defineLabel("fn_Socket_tcp")
+		b.defineLabel("Socket_tcp")
+		b.emitBytes(0x55, 0x48, 0x89, 0xE5)
+		b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56) // rbx, r12-r14
+		b.emitBytes(0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00)
+		// Internal Joss functions on x86_64 always receive args in rcx, rdx.
+		b.emitBytes(0x49, 0x89, 0xCC) // r12 = host
+		b.emitBytes(0x49, 0x89, 0xD5) // r13 = service/port string
+		// addrinfo hints [rsp+48], result pointer [rsp+40].
+		for offset := byte(0x28); offset <= 0x58; offset += 8 {
+			b.emitBytes(0x48, 0xC7, 0x44, 0x24, offset, 0, 0, 0, 0)
 		}
-	}
-	b.emitBytes(0x48, 0x89, 0xC3) // rbx = fd
-
-	// connect(fd, ai_addr, ai_addrlen)
-	addrOffset := byte(24)
-	if b.target.OS == "windows" || b.target.OS == "darwin" || b.target.OS == "android" {
-		addrOffset = 32
-	}
-	if usesSocketIOCancellation(b.target, b.prog) {
-		b.emitBytes(0x48, 0x89, 0xD9)             // rcx = fd
-		b.emitBytes(0x49, 0x8B, 0x56, addrOffset) // rdx = ai_addr
-		b.emitBytes(0x45, 0x8B, 0x46, 0x10)       // r8d = ai_addrlen
-		b.emitCallLabel("__joss_socket_connect_cancellable")
-		b.emitBytes(0x48, 0x83, 0xF8, 0xFE) // cmp rax, -2
-		b.emitJeLabel(".sock_tcp_cancelled")
-		b.emitBytes(0x48, 0x85, 0xC0)
-		b.emitJneLabel(".sock_tcp_close_next")
-	} else if b.target.OS == "windows" {
-		b.emitBytes(0x48, 0x89, 0xD9)
-		b.emitBytes(0x49, 0x8B, 0x56, addrOffset)
-		b.emitBytes(0x45, 0x8B, 0x46, 0x10)
-		b.emitPlatformImportCall("ws2_32.dll", "connect")
-		b.emitBytes(0x85, 0xC0)
-		b.emitJneLabel(".sock_tcp_close_next")
-	} else {
-		b.emitBytes(0x48, 0x89, 0xDF)
-		b.emitBytes(0x49, 0x8B, 0x76, addrOffset)
-		b.emitBytes(0x41, 0x8B, 0x56, 0x10)
-		b.emitSocketSyscall(42, 98)
-		b.emitBytes(0x0F, 0x05)
-		if b.target.OS == "darwin" {
-			b.emitJbLabel(".sock_tcp_close_next")
+		b.emitBytes(0xC7, 0x44, 0x24, 0x38, 0x01, 0, 0, 0) // ai_socktype = SOCK_STREAM
+		b.emitBytes(0xC7, 0x44, 0x24, 0x3C, 0x06, 0, 0, 0) // ai_protocol = IPPROTO_TCP
+		if b.target.OS == "windows" {
+			b.emitBytes(0x4C, 0x89, 0xE1)             // rcx = host
+			b.emitBytes(0x4C, 0x89, 0xEA)             // rdx = service
+			b.emitBytes(0x4C, 0x8D, 0x44, 0x24, 0x30) // r8 = &hints
+			b.emitBytes(0x4C, 0x8D, 0x4C, 0x24, 0x28) // r9 = &result
+			b.emitPlatformImportCall("ws2_32.dll", "getaddrinfo")
 		} else {
+			b.emitBytes(0x4C, 0x89, 0xE7)             // rdi = host
+			b.emitBytes(0x4C, 0x89, 0xEE)             // rsi = service
+			b.emitBytes(0x48, 0x8D, 0x54, 0x24, 0x30) // rdx = &hints
+			b.emitBytes(0x48, 0x8D, 0x4C, 0x24, 0x28) // rcx = &result
+			b.emitPlatformImportCall("c", "getaddrinfo")
+		}
+		b.emitBytes(0x85, 0xC0)
+		b.emitJneLabel(".sock_tcp_fail")
+		b.emitBytes(0x4C, 0x8B, 0x74, 0x24, 0x28) // r14 = result
+		b.emitBytes(0x4D, 0x85, 0xF6)
+		b.emitJeLabel(".sock_tcp_fail")
+
+		b.defineLabel(".sock_tcp_try_node")
+		// socket(ai_family, ai_socktype, ai_protocol)
+		if b.target.OS == "windows" {
+			b.emitBytes(0x41, 0x8B, 0x4E, 0x04)
+			b.emitBytes(0x41, 0x8B, 0x56, 0x08)
+			b.emitBytes(0x45, 0x8B, 0x46, 0x0C)
+			b.emitPlatformImportCall("ws2_32.dll", "socket")
+			b.emitBytes(0x48, 0x83, 0xF8, 0xFF)
+			b.emitJeLabel(".sock_tcp_next_node")
+		} else {
+			b.emitBytes(0x41, 0x8B, 0x7E, 0x04)
+			b.emitBytes(0x41, 0x8B, 0x76, 0x08)
+			b.emitBytes(0x41, 0x8B, 0x56, 0x0C)
+			b.emitSocketSyscall(41, 97)
+			b.emitBytes(0x0F, 0x05)
+			if b.target.OS == "darwin" {
+				b.emitJbLabel(".sock_tcp_next_node")
+			} else {
+				b.emitBytes(0x48, 0x85, 0xC0)
+				b.emitJlLabel(".sock_tcp_next_node")
+			}
+		}
+		b.emitBytes(0x48, 0x89, 0xC3) // rbx = fd
+
+		// connect(fd, ai_addr, ai_addrlen)
+		addrOffset := byte(24)
+		if b.target.OS == "windows" || b.target.OS == "darwin" || b.target.OS == "android" {
+			addrOffset = 32
+		}
+		if usesSocketIOCancellation(b.target, b.prog) {
+			b.emitBytes(0x48, 0x89, 0xD9)             // rcx = fd
+			b.emitBytes(0x49, 0x8B, 0x56, addrOffset) // rdx = ai_addr
+			b.emitBytes(0x45, 0x8B, 0x46, 0x10)       // r8d = ai_addrlen
+			b.emitCallLabel("__joss_socket_connect_cancellable")
+			b.emitBytes(0x48, 0x83, 0xF8, 0xFE) // cmp rax, -2
+			b.emitJeLabel(".sock_tcp_cancelled")
 			b.emitBytes(0x48, 0x85, 0xC0)
 			b.emitJneLabel(".sock_tcp_close_next")
+		} else if b.target.OS == "windows" {
+			b.emitBytes(0x48, 0x89, 0xD9)
+			b.emitBytes(0x49, 0x8B, 0x56, addrOffset)
+			b.emitBytes(0x45, 0x8B, 0x46, 0x10)
+			b.emitPlatformImportCall("ws2_32.dll", "connect")
+			b.emitBytes(0x85, 0xC0)
+			b.emitJneLabel(".sock_tcp_close_next")
+		} else {
+			b.emitBytes(0x48, 0x89, 0xDF)
+			b.emitBytes(0x49, 0x8B, 0x76, addrOffset)
+			b.emitBytes(0x41, 0x8B, 0x56, 0x10)
+			b.emitSocketSyscall(42, 98)
+			b.emitBytes(0x0F, 0x05)
+			if b.target.OS == "darwin" {
+				b.emitJbLabel(".sock_tcp_close_next")
+			} else {
+				b.emitBytes(0x48, 0x85, 0xC0)
+				b.emitJneLabel(".sock_tcp_close_next")
+			}
 		}
-	}
 
-	// Free addrinfo head [rsp+0x28] before returning the connected socket object.
-	b.emitBytes(0x4C, 0x8B, 0x74, 0x24, 0x28)
-	if b.target.OS == "windows" {
-		b.emitBytes(0x4C, 0x89, 0xF1)
-		b.emitPlatformImportCall("ws2_32.dll", "freeaddrinfo")
-	} else {
-		b.emitBytes(0x4C, 0x89, 0xF7)
-		b.emitPlatformImportCall("c", "freeaddrinfo")
-	}
-	b.emitBytes(0xB9, 0x50, 0x00, 0x00, 0x00) // mov ecx, 80 (includes SSL_get_error slot at +72)
-	b.emitCallLabel("__joss_os_alloc")
-	b.emitLeaRDXString("Socket")
-	b.emitBytes(0x48, 0x89, 0x10)
-	b.emitBytes(0x48, 0x89, 0x58, 0x08)
-	b.emitJmpLabel(".sock_tcp_ret")
+		// Free addrinfo head [rsp+0x28] before returning the connected socket object.
+		b.emitBytes(0x4C, 0x8B, 0x74, 0x24, 0x28)
+		if b.target.OS == "windows" {
+			b.emitBytes(0x4C, 0x89, 0xF1)
+			b.emitPlatformImportCall("ws2_32.dll", "freeaddrinfo")
+		} else {
+			b.emitBytes(0x4C, 0x89, 0xF7)
+			b.emitPlatformImportCall("c", "freeaddrinfo")
+		}
+		b.emitBytes(0xB9, 0x50, 0x00, 0x00, 0x00) // mov ecx, 80 (includes SSL_get_error slot at +72)
+		b.emitCallLabel("__joss_os_alloc")
+		b.emitLeaRDXString("Socket")
+		b.emitBytes(0x48, 0x89, 0x10)
+		b.emitBytes(0x48, 0x89, 0x58, 0x08)
+		b.emitJmpLabel(".sock_tcp_ret")
 
-	b.defineLabel(".sock_tcp_cancelled")
-	if b.target.OS == "windows" {
-		b.emitBytes(0x48, 0x89, 0xD9)
-		b.emitPlatformImportCall("ws2_32.dll", "closesocket")
-	} else {
-		b.emitBytes(0x48, 0x89, 0xDF)
-		b.emitSocketSyscall(3, 6)
-		b.emitBytes(0x0F, 0x05)
-	}
-	b.emitBytes(0x4C, 0x8B, 0x74, 0x24, 0x28)
-	if b.target.OS == "windows" {
-		b.emitBytes(0x4C, 0x89, 0xF1)
-		b.emitPlatformImportCall("ws2_32.dll", "freeaddrinfo")
-	} else {
-		b.emitBytes(0x4C, 0x89, 0xF7)
-		b.emitPlatformImportCall("c", "freeaddrinfo")
-	}
-	if usesSocketIOCancellation(b.target, b.prog) {
-		b.emitCallLabel("fn_check_cancellation")
-	}
-	b.emitJmpLabel(".sock_tcp_fail")
+		b.defineLabel(".sock_tcp_cancelled")
+		if b.target.OS == "windows" {
+			b.emitBytes(0x48, 0x89, 0xD9)
+			b.emitPlatformImportCall("ws2_32.dll", "closesocket")
+		} else {
+			b.emitBytes(0x48, 0x89, 0xDF)
+			b.emitSocketSyscall(3, 6)
+			b.emitBytes(0x0F, 0x05)
+		}
+		b.emitBytes(0x4C, 0x8B, 0x74, 0x24, 0x28)
+		if b.target.OS == "windows" {
+			b.emitBytes(0x4C, 0x89, 0xF1)
+			b.emitPlatformImportCall("ws2_32.dll", "freeaddrinfo")
+		} else {
+			b.emitBytes(0x4C, 0x89, 0xF7)
+			b.emitPlatformImportCall("c", "freeaddrinfo")
+		}
+		if usesSocketIOCancellation(b.target, b.prog) {
+			b.emitCallLabel("fn_check_cancellation")
+		}
+		b.emitJmpLabel(".sock_tcp_fail")
 
-	b.defineLabel(".sock_tcp_close_next")
-	if b.target.OS == "windows" {
-		b.emitBytes(0x48, 0x89, 0xD9)
-		b.emitPlatformImportCall("ws2_32.dll", "closesocket")
-	} else {
-		b.emitBytes(0x48, 0x89, 0xDF)
-		b.emitSocketSyscall(3, 6)
-		b.emitBytes(0x0F, 0x05)
-	}
-	b.defineLabel(".sock_tcp_next_node")
-	b.emitBytes(0x4D, 0x8B, 0x76, 40) // mov r14, [r14 + 40] (ai_next)
-	b.emitBytes(0x4D, 0x85, 0xF6)
-	b.emitJneLabel(".sock_tcp_try_node")
+		b.defineLabel(".sock_tcp_close_next")
+		if b.target.OS == "windows" {
+			b.emitBytes(0x48, 0x89, 0xD9)
+			b.emitPlatformImportCall("ws2_32.dll", "closesocket")
+		} else {
+			b.emitBytes(0x48, 0x89, 0xDF)
+			b.emitSocketSyscall(3, 6)
+			b.emitBytes(0x0F, 0x05)
+		}
+		b.defineLabel(".sock_tcp_next_node")
+		b.emitBytes(0x4D, 0x8B, 0x76, 40) // mov r14, [r14 + 40] (ai_next)
+		b.emitBytes(0x4D, 0x85, 0xF6)
+		b.emitJneLabel(".sock_tcp_try_node")
 
-	b.defineLabel(".sock_tcp_free_fail")
-	b.emitBytes(0x4C, 0x8B, 0x74, 0x24, 0x28)
-	if b.target.OS == "windows" {
-		b.emitBytes(0x4C, 0x89, 0xF1)
-		b.emitPlatformImportCall("ws2_32.dll", "freeaddrinfo")
-	} else {
-		b.emitBytes(0x4C, 0x89, 0xF7)
-		b.emitPlatformImportCall("c", "freeaddrinfo")
+		b.defineLabel(".sock_tcp_free_fail")
+		b.emitBytes(0x4C, 0x8B, 0x74, 0x24, 0x28)
+		if b.target.OS == "windows" {
+			b.emitBytes(0x4C, 0x89, 0xF1)
+			b.emitPlatformImportCall("ws2_32.dll", "freeaddrinfo")
+		} else {
+			b.emitBytes(0x4C, 0x89, 0xF7)
+			b.emitPlatformImportCall("c", "freeaddrinfo")
+		}
+		b.defineLabel(".sock_tcp_fail")
+		b.emitBytes(0x31, 0xC0)
+		b.defineLabel(".sock_tcp_ret")
+		b.emitBytes(0x48, 0x81, 0xC4, 0x80, 0, 0, 0)
+		b.emitBytes(0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3)
 	}
-	b.defineLabel(".sock_tcp_fail")
-	b.emitBytes(0x31, 0xC0)
-	b.defineLabel(".sock_tcp_ret")
-	b.emitBytes(0x48, 0x81, 0xC4, 0x80, 0, 0, 0)
-	b.emitBytes(0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0x5D, 0xC3)
 
 	// 8. fn_Socket_close(sockObj) -> void
 	b.defineLabel("fn_Socket_close")

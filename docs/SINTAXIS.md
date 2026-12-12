@@ -153,6 +153,8 @@ existencia del valor.
 | `public/private enum E [: int\|string] { case ... }` | **Canónica**: Enumeración pura o respaldada (`int`/`string`). |
 | `public func constructor(...) { ... }` o `Init(...) { ... }` | **Canónica**: Inicializador de instancia (`Init constructor(...)` es forma de transición `JOSS-DECL-008`). |
 
+Al omitir argumentos finales de `Init` o `constructor`, JIT y AOT usan los valores predeterminados de la declaración. Un argumento explícito conserva su valor.
+
 Las funciones y clases globales se registran antes de analizar cuerpos.
 Las variables de nivel superior no son globals implícitos de funciones con
 nombre. Cada llamada usa su frame; una closure captura su entorno léxico.

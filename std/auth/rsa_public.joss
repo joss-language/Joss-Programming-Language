@@ -1,0 +1,432 @@
+// RSA-2048 OAEP-SHA1 for a separately authenticated MySQL public key.
+// The modulus is fixed at 2048 bits and the public exponent is 65537.
+public class JossRsaPublic {
+    private static func append(array<int> $dst, array<int> $src): array<int> {
+        int $i = 0
+        while ($i < count($src)) {
+            $dst [] = __joss_bit_and($src [$i], 255)
+            $i = $i + 1
+        }
+        return $dst
+    }
+
+    private static func hexNibble(int $ch): int {
+        ($ch >= 48 && $ch <= 57) ? {
+            return $ch - 48
+        }
+        ($ch >= 65 && $ch <= 70) ? {
+            return($ch - 65) + 10
+        }
+        ($ch >= 97 && $ch <= 102) ? {
+            return($ch - 97) + 10
+        }
+        return - 1
+    }
+
+    private static func hexBytes(string $hex) : array<int> {
+        array<int> $out = []
+        int $i = 0
+        while ($i + 1 < strlen($hex)) {
+            int $hi = self::hexNibble(__joss_string_byte_at($hex, $i))
+            int $lo = self::hexNibble(__joss_string_byte_at($hex, $i + 1))
+            guard ($hi >= 0 && $lo >= 0) : {
+                throw "RSA-OAEP received invalid hexadecimal data"
+            }
+            $out [] = __joss_bit_or($hi << 4, $lo)
+            $i = $i + 2
+        }
+        return $out
+    }
+
+    private static func randomSeed() : array<int> {
+        // __joss_csprng_hex returns 16 random bytes per call. Two calls provide
+        // enough entropy; OAEP-SHA1 consumes exactly the first 20 bytes.
+        array<int> $raw = self::hexBytes(__joss_csprng_hex() . __joss_csprng_hex())
+        guard (count($raw) >= 20) : {
+            throw "RSA-OAEP CSPRNG returned too few bytes"
+        }
+        array<int> $seed = []
+        int $i = 0
+        while ($i < 20) {
+            $seed [] = $raw [$i]
+            $i = $i + 1
+        }
+        return $seed
+    }
+
+    public static func mgf1Sha1(array<int> $seed, int $length): array<int> {
+        guard ($length >= 0 && $length <= 1048576) : {
+            throw "RSA-OAEP MGF1 output length is invalid"
+        }
+        array<int> $mask = []
+        int $counter = 0
+        while (count($mask) < $length) {
+            array<int> $input = self::append([], $seed)
+            $input [] = __joss_bit_and($counter >> 24, 255)
+            $input [] = __joss_bit_and($counter >> 16, 255)
+            $input [] = __joss_bit_and($counter >> 8, 255)
+            $input [] = __joss_bit_and($counter, 255)
+            $mask = self::append($mask, __joss_sha1_bytes($input))
+            $counter = $counter + 1
+        }
+        array<int> $out = []
+        int $i = 0
+        while ($i < $length) {
+            $out [] = $mask [$i]
+            $i = $i + 1
+        }
+        return $out
+    }
+
+    public static func oaepEncodeSha1(array<int> $message, int $modulusBytes): array<int> {
+        return self::oaepEncodeSha1WithSeed($message, $modulusBytes, self::randomSeed())
+    }
+
+    public static func oaepEncodeSha1WithSeed(array<int> $message, int $modulusBytes, array<int> $seed): array<int> {
+        int $hashLength = 20
+        guard ($modulusBytes >= 42 && $modulusBytes <= 16384) : {
+            throw "RSA-OAEP modulus length is invalid"
+        }
+        guard (count($seed) == $hashLength) : {
+            throw "RSA-OAEP seed must contain exactly 20 bytes"
+        }
+        int $seedIndex = 0
+        while ($seedIndex < $hashLength) {
+            guard ($seed [$seedIndex] >= 0 && $seed [$seedIndex] <= 255) : {
+                throw "RSA-OAEP seed contains an invalid byte"
+            }
+            $seedIndex = $seedIndex + 1
+        }
+        guard (count($message) <= $modulusBytes - (2 * $hashLength) - 2) : {
+            throw "RSA-OAEP message is too long for the modulus"
+        }
+
+        array<int> $labelHash = __joss_sha1_bytes([])
+        array<int> $db = self::append([], $labelHash)
+        int $padding = $modulusBytes - count($message) - (2 * $hashLength) - 2
+        int $i = 0
+        while ($i < $padding) {
+            $db [] = 0
+            $i = $i + 1
+        }
+        $db [] = 1
+        $db = self::append($db, $message)
+
+        array<int> $dbMask = self::mgf1Sha1($seed, $modulusBytes - $hashLength - 1)
+        array<int> $maskedDb = []
+        $i = 0
+        while ($i < count($db)) {
+            $maskedDb [] = __joss_bit_xor($db [$i], $dbMask [$i])
+            $i = $i + 1
+        }
+        array<int> $seedMask = self::mgf1Sha1($maskedDb, $hashLength)
+        array<int> $maskedSeed = []
+        $i = 0
+        while ($i < $hashLength) {
+            $maskedSeed [] = __joss_bit_xor($seed [$i], $seedMask [$i])
+            $i = $i + 1
+        }
+
+        array<int> $encoded = [0]
+        $encoded = self::append($encoded, $maskedSeed)
+        return self::append($encoded, $maskedDb)
+    }
+
+    // Montgomery arithmetic on 128 little-endian limbs in radix 65536.
+    private static func montInv16(int $a): int {
+        // Newton iteration doubles the known precision on each pass.
+        int $x = 1
+        int $i = 0
+        while ($i < 4) {
+            $x = __joss_bit_and($x * (2 - $a * $x), 65535);
+            $i = $i + 1
+        }
+        return __joss_bit_and(65536 - $x, 65535)
+    }
+
+    private static func montNormalize(array<int> $a, int $carry, array<int> $n): array<int> {
+        array<int> $difference = []
+        int $borrow = 0
+        int $i = 0
+        while ($i < 128) {
+            int $value = $a [$i] - $n [$i] - $borrow
+            $difference [] = __joss_bit_and($value, 65535)
+            $borrow = __joss_bit_and($value, 65536) >> 16
+            $i++
+        }
+        // Select the subtraction without branching on the encoded message.
+        int $mask = 65535 * __joss_bit_or($carry, 1 - $borrow)
+        $i = 0
+        while ($i < 128) {
+            $a [$i] = __joss_bit_and($difference [$i], $mask) + __joss_bit_and($a [$i], 65535 - $mask)
+            $i++
+        }
+        return $a
+    }
+
+    private static func montMul(array<int> $a, array<int> $b, array<int> $n, int $nInv): array<int> {
+        array<int> $t = []
+        int $z = 0
+        while ($z < 257) {
+            $t [] = 0;
+            $z = $z + 1
+        }
+        int $i = 0
+        while ($i < 128) {
+            int $carry = 0
+            int $j = 0
+            while ($j < 128) {
+                int $k = $i + $j
+                int $v = $t [$k] + $a [$i] * $b [$j] + $carry
+                $t [$k] = __joss_bit_and($v, 65535)
+                $carry = $v >> 16
+                $j = $j + 1
+            }
+            int $k = $i + 128
+            while ($k < 257) {
+                int $v = $t [$k] + $carry;
+                $t [$k] = __joss_bit_and($v, 65535);
+                $carry = $v >> 16;
+                $k = $k + 1
+            }
+            $i = $i + 1
+        }
+        $i = 0
+        while ($i < 128) {
+            int $m = __joss_bit_and($t [$i] * $nInv, 65535)
+            int $carry = 0
+            int $j = 0
+            while ($j < 128) {
+                int $k = $i + $j
+                int $v = $t [$k] + $m * $n [$j] + $carry
+                $t [$k] = __joss_bit_and($v, 65535)
+                $carry = $v >> 16
+                $j = $j + 1
+            }
+            int $k = $i + 128
+            while ($k < 257) {
+                int $v = $t [$k] + $carry;
+                $t [$k] = __joss_bit_and($v, 65535);
+                $carry = $v >> 16;
+                $k = $k + 1
+            }
+            $i = $i + 1
+        }
+        array<int> $out = []
+        $i = 0
+        while ($i < 128) {
+            $out [] = $t [$i + 128];
+            $i = $i + 1
+        }
+        return self::montNormalize($out, $t [256], $n)
+    }
+
+    private static func montAdd(array<int> $a, array<int> $b, array<int> $n): array<int> {
+        array<int> $out = []
+        int $carry = 0
+        int $i = 0
+        while ($i < 128) {
+            int $v = $a [$i] + $b [$i] + $carry;
+            $out [] = __joss_bit_and($v, 65535);
+            $carry = $v >> 16;
+            $i = $i + 1
+        }
+        return self::montNormalize($out, $carry, $n)
+    }
+
+    private static func montOne(array<int> $n): array<int> {
+        array<int> $r = [1]
+        int $i = 1
+        while ($i < 128) {
+            $r [] = 0;
+            $i = $i + 1
+        }
+        $i = 0
+        while ($i < 2048) {
+            $r = self::montAdd($r, $r, $n);
+            $i = $i + 1
+        }
+        return $r
+    }
+
+    private static func rsa2048Modulus(string $hex): array<int> {
+        guard (strlen($hex) == 512) : {
+            throw "RSA-2048 modulus must contain exactly 512 hexadecimal characters"
+        }
+        array<int> $raw = self::hexBytes($hex)
+        guard (count($raw) == 256 && $raw [0] >= 128 && (__joss_bit_and($raw [255], 1) == 1)) : {
+            throw "RSA modulus must be odd and exactly 2048 bits"
+        }
+        return self::rsa2048Limbs($raw)
+    }
+
+    private static func rsa2048Limbs(array<int> $raw): array<int> {
+        array<int> $limbs = []
+        int $index = 254
+        while ($index >= 0) {
+            $limbs [] = $raw [$index] * 256 + $raw [$index + 1]
+            $index -= 2
+        }
+        return $limbs
+    }
+
+    private static func rsa2048Bytes(array<int> $v): array<int> {
+        array<int> $out = []
+        int $i = 127
+        while ($i >= 0) {
+            $out [] = __joss_bit_and($v [$i] >> 8, 255);
+            $out [] = __joss_bit_and($v [$i], 255);
+            $i = $i - 1
+        }
+        return $out
+    }
+
+    private static func rsaPublicExponent(array<int> $encoded, array<int> $modulus): array<int> {
+        int $nInv = self::montInv16($modulus [0])
+        array<int> $r = self::montOne($modulus)
+        array<int> $r2 = $r
+        int $i = 0
+        while ($i < 2048) {
+            $r2 = self::montAdd($r2, $r2, $modulus);
+            $i = $i + 1
+        }
+        array<int> $one = [1]
+        while (count($one) < 128) {
+            $one [] = 0
+        }
+        array<int> $base = self::montMul($encoded, $r2, $modulus, $nInv)
+        array<int> $result = $base
+        // Fixed public exponent 65537 = 2^16 + 1.
+        $i = 0
+        while ($i < 16) {
+            $result = self::montMul($result, $result, $modulus, $nInv)
+            $i = $i + 1
+        }
+        $result = self::montMul($result, $base, $modulus, $nInv)
+        return self::montMul($result, $one, $modulus, $nInv)
+    }
+
+    private static func encryptEncoded(array<int> $encoded, int $modulusBytes, string $publicKey): array<int> {
+        guard ($modulusBytes == 256 && count($encoded) == 256) : {
+            throw "RSA-OAEP currently requires an RSA-2048 modulus"
+        }
+        array<int> $modulus = self::rsa2048Modulus($publicKey)
+        return self::rsa2048Bytes(self::rsaPublicExponent(self::rsa2048Limbs($encoded), $modulus))
+    }
+
+    public static func encryptSha1(array<int> $message, int $modulusBytes, string $publicKey): array<int> {
+        return self::encryptEncoded(self::oaepEncodeSha1($message, $modulusBytes), $modulusBytes, $publicKey)
+    }
+
+    // Deterministic test/integration hook. The caller supplies the OAEP seed;
+    // production callers should use encryptSha1 so the seed always comes from
+    // the platform CSPRNG.
+    public static func encryptSha1WithSeed(array<int> $message, int $modulusBytes, array<int> $seed, string $publicKey): array<int> {
+        return self::encryptEncoded(self::oaepEncodeSha1WithSeed($message, $modulusBytes, $seed), $modulusBytes, $publicKey)
+    }
+
+    // The verifier accepts a 2048-bit modulus with public exponent 65537.
+    public static func verifyPSSSHA256(array<int> $message, array<int> $signature, array<int> $modulus): bool {
+        array<int> $encoded = self::recoverSignature($signature, $modulus)
+        guard (count($encoded) == 256 && $encoded [0] < 128 && $encoded [255] == 188) : {
+            return false
+        }
+        array<int> $hash = []
+        int $index = 223
+        while ($index < 255) {
+            $hash [] = $encoded [$index]
+            $index++
+        }
+        array<int> $mask = self::mgf1Sha256($hash, 223)
+        array<int> $digest = __joss_sha256_bytes($message)
+        array<int> $input = self::append([0, 0, 0, 0, 0, 0, 0, 0], $digest)
+        int $difference = 0
+        $index = 0
+        while ($index < 223) {
+            int $byte = __joss_bit_xor($encoded [$index], $mask [$index])
+            ($index == 0) ? {
+                $byte = __joss_bit_and($byte, 127)
+            }
+            ($index < 191) ? {
+                $difference = __joss_bit_or($difference, __joss_bit_xor($byte, ($index == 190) ? 1 : 0))
+            } : {
+                $input [] = $byte
+            }
+            $index++
+        }
+        array<int> $expected = __joss_sha256_bytes($input)
+        $index = 0
+        while ($index < 32) {
+            $difference = __joss_bit_or($difference, __joss_bit_xor($hash [$index], $expected [$index]))
+            $index++
+        }
+        return $difference == 0
+    }
+
+    public static func verifyPKCS1SHA256(array<int> $message, array<int> $signature, array<int> $modulus) : bool {
+        array<int> $encoded = self::recoverSignature($signature, $modulus)
+        guard (count($encoded) == 256 && $encoded [0] == 0 && $encoded [1] == 1) : {
+            return false
+        }
+        // DER DigestInfo prefix for SHA-256.
+        array<int> $prefix = [48, 49, 48, 13, 6, 9, 96, 134, 72, 1, 101, 3, 4, 2, 1, 5, 0, 4, 32]
+        array<int> $expected = self::append($prefix, __joss_sha256_bytes($message))
+        int $separator = 255 - count($expected)
+        int $difference = $encoded [$separator]
+        int $index = 2
+        while ($index < $separator) {
+            $difference = __joss_bit_or($difference, __joss_bit_xor($encoded [$index], 255))
+            $index++
+        }
+        $index = 0
+        while ($index < count($expected)) {
+            $difference = __joss_bit_or($difference, __joss_bit_xor($encoded [$separator + 1 + $index], $expected [$index]))
+            $index++
+        }
+        return $difference == 0
+    }
+
+    private static func mgf1Sha256(array<int> $hash, int $length): array<int> {
+        array<int> $output = []
+        int $counter = 0
+        while (count($output) < $length) {
+            array<int> $input = self::append([], $hash)
+            $input [] = __joss_bit_and($counter >> 24, 255)
+            $input [] = __joss_bit_and($counter >> 16, 255)
+            $input [] = __joss_bit_and($counter >> 8, 255)
+            $input [] = __joss_bit_and($counter, 255)
+            array<int> $block = __joss_sha256_bytes($input)
+            int $index = 0
+            while ($index < 32 && count($output) < $length) {
+                $output [] = $block [$index]
+                $index++
+            }
+            $counter++
+        }
+        return $output
+    }
+
+    private static func recoverSignature(array<int> $signature, array<int> $modulus): array<int> {
+        guard (count($signature) == 256 && count($modulus) == 256 && $modulus [0] >= 128 && __joss_bit_and($modulus [255], 1) == 1) : {
+            return []
+        }
+        int $index = 0
+        int $order = 0
+        while ($index < 256) {
+            int $s = $signature [$index]
+            int $m = $modulus [$index]
+            guard ($s >= 0 && $s <= 255 && $m >= 0 && $m <= 255) : {
+                return []
+            }
+            ($order == 0) ? {
+                $order = $s - $m
+            }
+            $index++
+        }
+        guard ($order < 0) : {
+            return []
+        }
+        return self::rsa2048Bytes(self::rsaPublicExponent(self::rsa2048Limbs($signature), self::rsa2048Limbs($modulus)))
+    }
+
+}

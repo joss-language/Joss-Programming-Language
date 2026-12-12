@@ -3,6 +3,7 @@ package native_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"math"
@@ -23,6 +24,7 @@ import (
 	"github.com/jossecurity/joss/pkg/parser"
 	"github.com/jossecurity/joss/std"
 	"github.com/shopspring/decimal"
+	_ "modernc.org/sqlite"
 )
 
 // runInterpreter ejecuta código Joss mediante el intérprete oficial (joss run).
@@ -875,6 +877,51 @@ verifyIndices()
 	}
 }
 
+func TestDifferential_ConstructorDefaultArguments(t *testing.T) {
+	const source = `
+public class ConstructorDefaults {
+    public func Init(string $name = "", int $count = 37, array<int> $values = [3, 5], int $derived = $count * 2): void {
+        print($name === "" ? "empty" : $name)
+        print($count)
+        print(count($values))
+        print($derived)
+    }
+}
+var $_omitted = new ConstructorDefaults()
+var $_explicit = new ConstructorDefaults("explicit", 9, [8])
+`
+	const expected = "empty\n37\n2\n74\nexplicit\n9\n1\n18"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "constructor-defaults.joss")
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	joss := wbBuildJossCLI(t)
+	binary, buildOutput, err := wbBuildWithCLI(t, dir, path, "constructor-defaults", "native")
+	if err != nil {
+		t.Fatalf("build constructor default regression: %v\n%s", err, buildOutput)
+	}
+	for _, mode := range []struct {
+		name       string
+		executable string
+		args       []string
+	}{
+		{"JIT", joss, []string{"run", path}},
+		{"AOT", binary, nil},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, mode.executable, mode.args...)
+			cmd.Dir = dir
+			out, err := cmd.CombinedOutput()
+			if got := wbNormalizeOutput(string(out)); err != nil || got != expected {
+				t.Fatalf("constructor output = %q, want %q (error %v)", got, expected, err)
+			}
+		})
+	}
+}
+
 func TestDifferential_SQLiteSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	fixtures := filepath.Join(wbRepoRoot(t), "tests", "grandb")
@@ -901,16 +948,7 @@ func TestDifferential_SQLiteSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build SQLite snapshot reader: %v\n%s", err, out)
 	}
-	binary, err := os.ReadFile(artifact)
-	if err != nil {
-		t.Fatal(err)
-	}
-	binary = bytes.ToLower(binary)
-	for _, library := range []string{"sqlite3.dll", "libsqlite3.so", "libsqlite3.dylib"} {
-		if bytes.Contains(binary, []byte(library)) {
-			t.Fatalf("snapshot reader imports %s", library)
-		}
-	}
+	checkSQLiteReaderImports(t, artifact)
 	image, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -964,8 +1002,161 @@ func TestDifferential_SQLiteSnapshot(t *testing.T) {
 	}
 }
 
+func checkSQLiteReaderImports(t *testing.T, artifact string) {
+	t.Helper()
+	binary, err := os.ReadFile(artifact)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary = bytes.ToLower(binary)
+	for _, library := range []string{"sqlite3.dll", "libsqlite3.so", "libsqlite3.dylib"} {
+		if bytes.Contains(binary, []byte(library)) {
+			t.Fatalf("snapshot reader imports %s", library)
+		}
+	}
+}
+
+func TestDifferential_MySQLRSAPublic(t *testing.T) {
+	dir := t.TempDir()
+	source := filepath.Join(wbRepoRoot(t), "tests", "grandb", "mysql-rsa-reference.joss")
+	cli := wbBuildJossCLI(t)
+	native, out, err := wbBuildWithCLI(t, dir, source, "mysql-rsa-reference", "native")
+	if err != nil {
+		t.Fatalf("build RSA reference: %v\n%s", err, out)
+	}
+	for _, mode := range []struct {
+		name, executable string
+		args             []string
+	}{
+		{"JIT", cli, []string{"run", source}},
+		{"AOT", native, nil},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, mode.executable, mode.args...)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "DB=", "DB_CONNECTION=", "DB_DATABASE=", "DB_PATH=")
+			output, err := cmd.CombinedOutput()
+			if got := wbNormalizeOutput(string(output)); err != nil || got != "RSA_OAEP_REFERENCE_OK" {
+				t.Fatalf("RSA reference: got %q (%v)", got, err)
+			}
+		})
+	}
+}
+
+func TestDifferential_SQLiteWALReplay(t *testing.T) {
+	dir := t.TempDir()
+	fixtures := filepath.Join(wbRepoRoot(t), "tests", "grandb")
+	source := filepath.Join(fixtures, "sqlite-wal-reader.joss")
+	joss := wbBuildJossCLI(t)
+
+	dbPath := filepath.Join(dir, "source.sqlite")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	for _, statement := range []string{
+		"PRAGMA page_size=512",
+		"PRAGMA journal_mode=WAL",
+		"CREATE TABLE t (optional TEXT, number INTEGER, title TEXT, binary BLOB)",
+		"INSERT INTO t VALUES (NULL, 7, 'old', X'410042')",
+		"PRAGMA wal_checkpoint(TRUNCATE)",
+		"UPDATE t SET number=42, title='new', binary=X'424243' WHERE rowid=1",
+	} {
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatalf("reference SQLite statement %q: %v", statement, err)
+		}
+	}
+	base, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wal, err := os.ReadFile(dbPath + "-wal")
+	if err != nil {
+		t.Fatalf("read reference WAL: %v", err)
+	}
+	if _, err := db.Exec("PRAGMA cache_size=1"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("UPDATE t SET number=99, title='uncommitted' WHERE rowid=1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec("WITH RECURSIVE rows(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM rows WHERE n<40) INSERT INTO t SELECT NULL, n, 'uncommitted', zeroblob(500) FROM rows"); err != nil {
+		t.Fatal(err)
+	}
+	walWithTail, err := os.ReadFile(dbPath + "-wal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(walWithTail) < len(wal)+24+512 || !bytes.Equal(wal, walWithTail[:len(wal)]) {
+		t.Fatal("reference SQLite did not spill a complete frame after the committed WAL")
+	}
+	for start := len(wal); start+24+512 <= len(walWithTail); start += 24 + 512 {
+		if !bytes.Equal(walWithTail[start+4:start+8], []byte{0, 0, 0, 0}) {
+			t.Fatal("reference SQLite unexpectedly committed the tail")
+		}
+	}
+	basePath := filepath.Join(dir, "snapshot.sqlite")
+	walPath := basePath + "-wal"
+	tailPath := filepath.Join(dir, "snapshot-with-tail.wal")
+	if err := os.WriteFile(basePath, base, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(walPath, wal, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(tailPath, walWithTail, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	artifact, out, err := wbBuildWithCLI(t, dir, source, "sqlite-wal-replay", "native")
+	if err != nil {
+		t.Fatalf("build SQLite WAL reader: %v\n%s", err, out)
+	}
+	checkSQLiteReaderImports(t, artifact)
+	run := func(walFile, executable string, args ...string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, executable, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"DB=", "DB_CONNECTION=", "DB_DATABASE=", "DB_PATH=",
+			"JOSS_SQLITE_BASE="+basePath,
+			"JOSS_SQLITE_WAL="+walFile,
+			"JOSS_SQLITE_IMAGE_LIMIT=1048576",
+		)
+		output, err := cmd.CombinedOutput()
+		return wbNormalizeOutput(string(output)), err
+	}
+	for _, mode := range []struct {
+		name, executable string
+		args             []string
+	}{
+		{"JIT", joss, []string{"run", source}},
+		{"AOT", artifact, nil},
+	} {
+		for _, snapshot := range []struct{ name, path string }{{"committed", walPath}, {"uncommitted_tail", tailPath}} {
+			t.Run(mode.name+"/"+snapshot.name, func(t *testing.T) {
+				got, err := run(snapshot.path, mode.executable, mode.args...)
+				if err != nil || got != "SQLITE_WAL_REPLAY_OK" {
+					t.Fatalf("SQLite WAL replay: got %q (%v), want %q", got, err, "SQLITE_WAL_REPLAY_OK")
+				}
+			})
+		}
+	}
+}
+
 func TestDifferential_SQLiteImageWriter(t *testing.T) {
-	t.Run("single_leaf", func(t *testing.T) {
+	t.Run("multiple_tables_and_catalog_pages", func(t *testing.T) {
 		verifySQLiteImageWriter(t, "sqlite-writer", "sqlite-writer-verify", "SQLITE_WRITER_OK", "SQLITE_REFERENCE_INTEGRITY_OK", 2)
 	})
 	t.Run("interior_levels_and_overflow", func(t *testing.T) {
@@ -1785,6 +1976,24 @@ func TestDifferential_Exceptions_TryCatch(t *testing.T) {
 		} catch ($err) {
 			echo "recuperado: " . $err;
 		}
+		int $continued = 0;
+		try {
+			guard ($r1 === "safe") else {
+				throw "valid guard entered its failure block";
+			}
+			$continued = $continued + 1;
+		} catch ($err) {
+			echo $err;
+		}
+		try {
+			throw "expected";
+		} catch ($err) {
+			guard ($err === "expected") else {
+				throw "catch entered its guard failure block";
+			}
+			$continued = $continued + 1;
+		}
+		echo $continued;
 		echo "continuando flujo";
 	`
 	assertDifferential(t, "exceptions_try_catch_parity", source)

@@ -5,6 +5,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$Joss = (Get-Command $Joss -CommandType Application -ErrorAction Stop).Path
 $docker = Get-Command docker -ErrorAction SilentlyContinue
 if ($null -eq $docker) { throw "Docker CLI is required for the SQL Server contract runner" }
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
@@ -12,7 +13,7 @@ $compose = Join-Path $repo "tests/grandb/compose.yaml"
 $fixture = Join-Path $repo "tests/grandb/sqlserver-prepared.joss"
 $project = "grandb-sqlserver-" + ([guid]::NewGuid().ToString("N").Substring(0, 12))
 $savedEnv = @{}
-foreach ($name in @("GRANDB_ACCEPT_MSSQL_EULA", "GRANDB_TEST_PASSWORD", "DB", "DB_HOST", "DB_NAME", "DB_USER", "DB_PASS", "DB_DATABASE", "DB_ENCRYPT")) {
+foreach ($name in @("GRANDB_ACCEPT_MSSQL_EULA", "JOSS_GRANDB_BINARY_FILE", "GRANDB_TEST_PASSWORD", "DB", "DB_HOST", "DB_NAME", "DB_USER", "DB_PASS", "DB_DATABASE", "PREFIX", "DB_PREFIX", "DB_ENCRYPT")) {
     $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
 }
 if ($savedEnv["GRANDB_ACCEPT_MSSQL_EULA"] -ne "Y") {
@@ -63,22 +64,69 @@ try {
     $env:DB_HOST = "127.0.0.1:$port"
     $env:DB_NAME = "joss_grandb_test"
     $env:DB_DATABASE = $env:DB_NAME
+    $env:DB_PREFIX = ""
     $env:DB_USER = "sa"
     $env:DB_PASS = $password
     $env:DB_ENCRYPT = "disable"
 
-    Invoke-Joss @("run", $fixture) "SQLSERVER_GRANDB_OK"
-
     $outDir = Join-Path $env:TEMP ("joss-grandb-sqlserver-aot-" + $project)
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+    $env:JOSS_GRANDB_BINARY_FILE = Join-Path $outDir 'payload.bin'
+    [IO.File]::WriteAllBytes($env:JOSS_GRANDB_BINARY_FILE, [byte[]]@(0, 1, 255, 0))
+    $sources = @(
+        @{ Path = $fixture; Marker = "SQLSERVER_GRANDB_OK"; Name = "sqlserver-prepared" },
+        @{ Path = (Join-Path $repo "tests/grandb/contract.joss"); Marker = "GRANDB_NATIVE_OK"; Name = "contract" },
+        @{ Path = (Join-Path $repo "tests/grandb/query-builder.joss"); Marker = "GRANDB_QUERY_BUILDER_OK"; Name = "query-builder"; Prefix = "orm_" },
+        @{ Path = (Join-Path $repo "tests/grandb/copy-pages.joss"); Marker = "GRANDB_COPY_PAGES_OK"; Name = "copy-pages" }
+    )
     $extension = if ($env:OS -eq "Windows_NT") { ".exe" } else { "" }
-    $binary = Join-Path $outDir ("sqlserver-prepared" + $extension)
-    $buildArgs = @("build", $fixture)
-    if (-not [string]::IsNullOrWhiteSpace($Target)) { $buildArgs += "--target=$Target" }
-    $buildArgs += @("-o", $binary)
-    Invoke-Joss $buildArgs ""
-    if (-not (Test-Path -LiteralPath $binary)) { throw "AOT binary was not created" }
-    Invoke-Binary $binary "SQLSERVER_GRANDB_OK"
+    foreach ($case in $sources) {
+        $env:PREFIX = [string]$case.Prefix
+        Invoke-Joss @("run", $case.Path) $case.Marker
+        $binary = Join-Path $outDir ($case.Name + $extension)
+        $buildArgs = @("build", $case.Path)
+        if (-not [string]::IsNullOrWhiteSpace($Target)) { $buildArgs += "--target=$Target" }
+        $buildArgs += @("-o", $binary)
+        Invoke-Joss $buildArgs ""
+        if (-not (Test-Path -LiteralPath $binary)) { throw "AOT binary was not created: $($case.Name)" }
+        Invoke-Binary $binary $case.Marker
+    }
+    # Exercise the CLI with a newly configured project and SQL Server alias.
+    $projectDir = Join-Path $outDir 'migration-project'
+    $migrationDir = Join-Path $projectDir 'app/database/migrations'
+    New-Item -ItemType Directory -Force -Path $migrationDir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $projectDir 'env.joss'), 'DB="mssqlserver"' + [char]10 + 'PREFIX="migration_contract_"' + [char]10)
+    $migration = '20261211000000_create_probe.joss'
+    [IO.File]::WriteAllText((Join-Path $migrationDir $migration), 'public class CreateProbe extends Migration {
+    public func up(): void {
+        Schema::create("probe", func(Blueprint $table): void {
+            $table->id()
+        })
+    }
+}
+')
+    $verify = Join-Path $projectDir 'verify.joss'
+    [IO.File]::WriteAllText($verify, 'guard (Schema::hasTable("probe")) : {
+    throw "SQL Server CLI did not create the migrated table"
+}
+array $rows = __joss_db_query("SELECT COUNT(*) AS total FROM migration_contract_migration WHERE migration = ?", ["20261211000000_create_probe.joss"])
+guard (count($rows) == 1 && intval($rows [0] ["total"]) == 1) : {
+    throw "SQL Server CLI did not record exactly one migration after two runs"
+}
+print("SQLSERVER_GRANDB_MIGRATE_OK")
+')
+    $previousDriver = $env:DB
+    Push-Location $projectDir
+    try {
+        $env:DB = "mssqlserver"
+        Invoke-Joss @("migrate") ""
+        Invoke-Joss @("migrate") ""
+        Invoke-Joss @("run", $verify) "SQLSERVER_GRANDB_MIGRATE_OK"
+    } finally {
+        $env:DB = $previousDriver
+        Pop-Location
+    }
+
     Write-Host "SQLSERVER_GRANDB_JIT_AOT_OK"
 }
 finally {

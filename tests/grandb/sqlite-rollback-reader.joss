@@ -1,0 +1,35 @@
+int $limit = 1048576
+(env("JOSS_SQLITE_COMMIT_IMAGE", "") == "1") ? {
+    JossBytes $original = JossOS::readFileBytes("original.db", $limit)
+    array<JossSQLiteImageRow> $rows = [new JossSQLiteImageRow(11, ["updated"]), new JossSQLiteImageRow(12, ["committed"])]
+    JossBytes $replacement = JossSQLiteImageWriter::buildTable("records", ["id", "payload"], ["INTEGER", "BLOB"], $rows, 512)
+    JossSQLiteRollbackJournal::commitImage("journal.db", $original, $replacement, $limit)
+    print("SQLITE-COMMIT-IMAGE-OK")
+    return
+}
+(env("JOSS_SQLITE_ENCODE_JOURNAL", "") == "1") ? {
+    JossBytes $original = JossOS::readFileBytes("original.db", $limit)
+    bool $bounded = false
+    try {
+        JossSQLiteRollbackJournal::encodeFull($original, $original->len())
+    }  catch ($error) {
+        $bounded = str_contains(strval($error), "journal exceeds")
+    }
+    guard ($bounded) : {
+        throw "SQLite journal encoding ignored the byte limit"
+    }
+    JossBytes $encoded = JossSQLiteRollbackJournal::encodeFull($original, $limit)
+    JossOS::installFileNew("journal.db-journal", $encoded)
+    print("SQLITE-ENCODE-JOURNAL-OK")
+    return
+}
+(env("JOSS_SQLITE_RECOVER_COPY", "") == "1") ? {
+    JossSQLiteRollbackJournal::recoverCopy("journal.db", $limit)
+    print("SQLITE-ROLLBACK-OK")
+    return
+}
+JossBytes $base = JossOS::readFileBytes("journal.db", $limit)
+JossBytes $journal = JossOS::readFileBytes("journal.db-journal", $limit)
+JossBytes $restored = JossSQLiteRollbackJournal::apply($base, $journal, $limit)
+JossOS::installFileNew("recovered.db", $restored)
+print("SQLITE-ROLLBACK-OK")

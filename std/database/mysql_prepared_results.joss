@@ -77,6 +77,28 @@ public static func decodeLength(JossBytes $packet, int $offset): map {
     return self::readLength($packet, $offset)
 }
 
+public static func decodeInsertId(JossBytes $packet, int $offset): mixed {
+    guard ($offset < $packet->len()) : {
+        throw "MySQL prepared response is missing the generated key"
+    }
+    ($packet->readU8($offset) == 254) ? {
+        guard ($offset + 9 <= $packet->len()) : {
+            throw "MySQL generated key is truncated"
+        }
+        int $low = $packet->readU32LE($offset + 1)
+        int $high = $packet->readU32LE($offset + 5)
+        ($high >= 2147483648) ? {
+            return strval(decimal($high) * 4294967296 + $low)
+        }
+        return($high * 4294967296) + $low
+    }
+    map $value = self::readLength($packet, $offset)
+    guard (!$value ["isNull"]) : {
+        throw "MySQL generated key is invalid"
+    }
+    return $value ["value"]
+}
+
 private static func readLength(JossBytes $packet, int $offset): map {
     guard ($offset >= 0 && $offset < $packet->len()) : {
         throw "Invalid MySQL length-encoded integer: truncated prefix"

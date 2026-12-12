@@ -1,0 +1,189 @@
+// P-256 field arithmetic in Montgomery form, with sixteen 16-bit limbs.
+public class JossP256Field {
+    private static array<int> $prime = [65535, 65535, 65535, 65535, 65535, 65535, 0, 0, 0, 0, 0, 0, 1, 0, 65535, 65535]
+    private static array<int> $r2 = [3, 0, 0, 0, 65535, 65535, 65531, 65535, 65534, 65535, 65535, 65535, 65533, 65535, 4, 0]
+    private static array<int> $montgomeryOne = [1, 0, 0, 0, 0, 0, 65535, 65535, 65535, 65535, 65535, 65535, 65534, 65535, 0, 0]
+    private static array<int> $normalOne = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+    public static func one(): array<int> {
+        return JossP256Field::$montgomeryOne
+    }
+
+    public static func zero(): array<int> {
+        return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    }
+
+    public static func select(array<int> $left, array<int> $right, int $mask): array<int> {
+        array<int> $result = []
+        int $i = 0
+        while ($i < 16) {
+            int $difference = __joss_bit_xor($left [$i], $right [$i])
+            $result [] = __joss_bit_xor($left [$i], __joss_bit_and($difference, $mask))
+            $i++
+        }
+        return $result
+    }
+
+    public static func zeroMask(array<int> $a): int {
+        int $any = 0
+        int $i = 0
+        while ($i < 16) {
+            $any = __joss_bit_or($any, $a [$i])
+            $i++
+        }
+        return($any - 1) >> 16
+    }
+
+    private static func reduce(array<int> $a, int $carry): array<int> {
+        array<int> $modulus = JossP256Field::$prime
+        array<int> $difference = []
+        int $borrow = 0
+        int $i = 0
+        while ($i < 16) {
+            int $value = $a [$i] - $modulus [$i] + $borrow
+            $difference [] = __joss_bit_and($value, 65535)
+            $borrow = $value >> 16
+            $i++
+        }
+        return self::select($difference, $a, $carry + $borrow)
+    }
+
+    public static func add(array<int> $a, array<int> $b): array<int> {
+        array<int> $result = []
+        int $carry = 0
+        int $i = 0
+        while ($i < 16) {
+            int $value = $a [$i] + $b [$i] + $carry
+            $result [] = __joss_bit_and($value, 65535)
+            $carry = $value >> 16
+            $i++
+        }
+        return self::reduce($result, $carry)
+    }
+
+    public static func subtract(array<int> $a, array<int> $b): array<int> {
+        array<int> $modulus = JossP256Field::$prime
+        array<int> $result = []
+        int $borrow = 0
+        int $i = 0
+        while ($i < 16) {
+            int $value = $a [$i] - $b [$i] + $borrow
+            $result [] = __joss_bit_and($value, 65535)
+            $borrow = $value >> 16
+            $i++
+        }
+        int $carry = 0
+        $i = 0
+        while ($i < 16) {
+            int $value = $result [$i] + __joss_bit_and($modulus [$i], $borrow) + $carry
+            $result [$i] = __joss_bit_and($value, 65535)
+            $carry = $value >> 16
+            $i++
+        }
+        return $result
+    }
+
+    public static func multiply(array<int> $a, array<int> $b): array<int> {
+        array<int> $modulus = JossP256Field::$prime
+        array<int> $product = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        int $i = 0
+        while ($i < 16) {
+            int $carry = 0
+            int $j = 0
+            while ($j < 16) {
+                int $index = $i + $j
+                int $value = $product [$index] + $a [$i] * $b [$j] + $carry
+                $product [$index] = __joss_bit_and($value, 65535)
+                $carry = $value >> 16
+                $j++
+            }
+            $product [$i + 16] = $carry
+            $i++
+        }
+        // -p[0]^-1 mod 2^16 is one for P-256.
+        $i = 0
+        while ($i < 16) {
+            int $factor = $product [$i]
+            int $carry = 0
+            int $j = 0
+            while ($j < 16) {
+                int $index = $i + $j
+                int $value = $product [$index] + $factor * $modulus [$j] + $carry
+                $product [$index] = __joss_bit_and($value, 65535)
+                $carry = $value >> 16
+                $j++
+            }
+            int $index = $i + 16
+            while ($index < 33) {
+                int $value = $product [$index] + $carry
+                $product [$index] = __joss_bit_and($value, 65535)
+                $carry = $value >> 16
+                $index++
+            }
+            $i++
+        }
+        array<int> $result = []
+        $i = 16
+        while ($i < 32) {
+            $result [] = $product [$i]
+            $i++
+        }
+        return self::reduce($result, $product [32])
+    }
+
+    public static func square(array<int> $a): array<int> {
+        return self::multiply($a, $a)
+    }
+
+    public static func inverse(array<int> $a): array<int> {
+        // Fermat inversion with the public exponent p - 2.
+        array<int> $exponent = [65533, 65535, 65535, 65535, 65535, 65535, 0, 0, 0, 0, 0, 0, 1, 0, 65535, 65535]
+        array<int> $result = self::one()
+        int $bit = 255
+        while ($bit >= 0) {
+            $result = self::square($result)
+            (__joss_bit_and($exponent [$bit >> 4] >> ($bit % 16), 1) == 1) ? {
+                $result = self::multiply($result, $a)
+            }
+            $bit--
+        }
+        return $result
+    }
+
+    public static func decode(array<int> $bytes, int $offset) : array<int> {
+        array<int> $modulus = JossP256Field::$prime
+        guard ($offset >= 0 && count($bytes) - $offset >= 32) : {
+            throw "Truncated P-256 field element"
+        }
+        array<int> $normal = []
+        int $i = $offset + 30
+        int $borrow = 0
+        while ($i >= $offset) {
+            int $high = $bytes [$i]
+            int $low = $bytes [$i + 1]
+            guard ($high >= 0 && $high <= 255 && $low >= 0 && $low <= 255) : {
+                throw "Invalid P-256 coordinate byte"
+            }
+            int $limb = ($high << 8) + $low
+            $borrow = ($limb - $modulus [count($normal)] + $borrow) >> 16
+            $normal [] = $limb
+            $i -= 2
+        }
+        guard ($borrow == - 1) : {
+            throw "P-256 coordinate is outside the field"
+        }
+        return self::multiply($normal, JossP256Field::$r2)
+    }
+
+    public static func encode(array<int> $a): array<int> {
+        array<int> $normal = self::multiply($a, JossP256Field::$normalOne)
+        array<int> $result = []
+        int $i = 15
+        while ($i >= 0) {
+            $result [] = $normal [$i] >> 8
+            $result [] = __joss_bit_and($normal [$i], 255)
+            $i--
+        }
+        return $result
+    }
+}

@@ -153,6 +153,8 @@ value exists.
 | `public/private enum E [: int\|string] { case ... }` | **Canonical**: Pure or backed enumeration (`int`/`string`). |
 | `public func constructor(...) { ... }` or `Init(...) { ... }` | **Canonical**: Instance initializer (`Init constructor(...)` is transition form `JOSS-DECL-008`). |
 
+When trailing `Init` or `constructor` arguments are omitted, JIT and AOT use the defaults from the declaration. Explicit arguments retain their values.
+
 Global functions and classes are registered before analyzing bodies.
 Top-level variables are not implicit globals inside named
 functions. Each call uses its own frame; a closure captures its lexical environment.

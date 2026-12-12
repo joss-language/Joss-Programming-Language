@@ -1,0 +1,128 @@
+public record JossDNSConfiguration(array<string> $servers, array<string> $search, int $ndots)
+
+public class JossLinuxDNSConfig {
+    public static func hosts(string $text, string $host): array<JossDNSAddress> {
+        string $name = self::absoluteName($host)
+        array<JossDNSAddress> $result = []
+        foreach (explode("\n", $text) as $line) {
+            array<string> $parts = self::fields($line)
+            (count($parts) >= 2) ? {
+                int $index = 1
+                while ($index < count($parts)) {
+                    (self::absoluteName($parts [$index]) == $name) ? {
+                        array<int> $bytes = JossIPAddress::parse($parts [0])
+                        (count($bytes) > 0) ? {
+                            $result [] = new JossDNSAddress($bytes)
+                        }
+                        break
+                    }
+                    $index++
+                }
+            }
+        }
+        return $result
+    }
+
+    public static func parse(string $text) : JossDNSConfiguration {
+        array<string> $servers = []
+        array<string> $search = []
+        int $ndots = 1
+        foreach (explode("\n", $text) as $line) {
+            array<string> $parts = self::fields($line)
+            (count($parts) < 2) ? {
+                continue
+            }
+            string $key = $parts [0]
+            ($key == "nameserver") ? {
+                (count(JossIPAddress::parse($parts [1])) > 0 &&!in_array($parts [1], $servers)) ? {
+                    $servers [] = $parts [1]
+                }
+            }
+            : ($key == "search" || $key == "domain") ? {
+                $search = []
+                int $i = 1
+                int $end = $key == "domain" ? 2 : count($parts)
+                while ($i < $end) {
+                    string $domain = self::absoluteName($parts [$i])
+                    ($domain != "" &&!in_array($domain, $search)) ? {
+                        $search [] = $domain
+                    }
+                    $i++
+                }
+            }
+            : ($key == "options") ? {
+                int $i = 1
+                while ($i < count($parts)) {
+                    string $option = $parts [$i]
+                    (str_starts_with($option, "ndots:")) ? {
+                        string $value = substr($option, 6)
+                        int $number = intval($value)
+                        ($number >= 0 && strval($number) == $value) ? {
+                            $ndots = $number > 15 ? 15 : $number
+                        }
+                    }
+                    $i++
+                }
+            }
+        }
+        (count($servers) == 0) ? {
+            $servers [] = "127.0.0.1"
+        }
+        return new JossDNSConfiguration($servers, $search, $ndots)
+    }
+
+    public static func candidates(string $host, JossDNSConfiguration $config) : array<string> {
+        string $name = self::absoluteName($host)
+        guard ($name != "" && strlen($name) <= 253) : {
+            throw "DNS hostname length is outside the protocol limits"
+        }
+        (str_ends_with($host, ".")) ? {
+            return [$name]
+        }
+        array<string> $names = []
+        bool $absoluteFirst = count(explode(".", $name)) - 1 >= $config->ndots
+        ($absoluteFirst) ? {
+            $names [] = $name
+        }
+        foreach ($config->search as $domain) {
+            string $candidate = $name . "." . $domain
+            (strlen($candidate) <= 253) ? {
+                $names [] = $candidate
+            }
+        }
+        (!$absoluteFirst) ? {
+            $names [] = $name
+        }
+        return $names
+    }
+
+    private static func absoluteName(string $name) : string {
+        return strtolower(str_ends_with($name, ".") ? substr($name, 0, strlen($name) - 1) : $name)
+    }
+
+    private static func fields(string $line) : array<string> {
+        array<string> $parts = []
+        string $word = ""
+        int $i = 0
+        int $size = strlen($line)
+        while ($i < $size) {
+            int $byte = __joss_string_byte_at($line, $i)
+            ($byte == 35 || $byte == 59) ? {
+                break
+            }
+            ($byte == 32 || $byte == 9 || $byte == 13) ? {
+                ($word != "") ? {
+                    $parts [] = $word
+                    $word = ""
+                }
+            } : {
+                $word = $word . chr($byte)
+            }
+            $i++
+        }
+        ($word != "") ? {
+            $parts [] = $word
+        }
+        return $parts
+    }
+}

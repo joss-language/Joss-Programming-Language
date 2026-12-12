@@ -207,7 +207,7 @@ joss db:seed
 joss change db mysql
 joss change db sqlite
 joss change db prefix app_
-joss change db migrate --host=HOST --port=3306 --database=DB --user=USER --password=PASS
+joss change db migrate
 ```
 
 - `make:migration`: Genera una nueva migración con timestamp en `app/database/migrations/`. `create_users`, `create_users_table` y `user` se normalizan a la tabla lógica `users`; `make:miggrate` no es un alias y muestra la corrección sugerida.
@@ -215,7 +215,7 @@ joss change db migrate --host=HOST --port=3306 --database=DB --user=USER --passw
 - `migrate:fresh`: Elimina todas las tablas de la base de datos y vuelve a ejecutar todas las migraciones desde cero.
 - `db:seed`: Ejecuta los seeders pobladores definidos en `app/database/seeders/`.
 - `change db`: Cambia el motor configurado (`mysql`, `postgres`, `sqlserver` o `sqlite`) o modifica el prefijo global de tablas (`DB_PREFIX`).
-- `change db migrate`: Migra en caliente los datos y estructura de la conexión actual hacia un nuevo servidor remoto.
+- `change db migrate`: Copia los datos a un destino configurado mediante `DEST_DB` y las variables `DEST_DB_*`, como `DEST_DB_HOST`, `DEST_DB_PORT`, `DEST_DB_USER`, `DEST_DB_PASSWORD`, `DEST_DB_NAME`, `DEST_DB_PATH` y `DEST_DB_SSLROOTCERT`. Ejecuta las migraciones del proyecto para preparar el destino y cambia el archivo de entorno después de confirmar la copia. Las tablas que se copian deben tener clave primaria y columnas compatibles en el destino. La copia conserva los bytes de las columnas binarias y distingue los valores vacíos de los valores nulos.
 
 ---
 

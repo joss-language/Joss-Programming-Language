@@ -6,9 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode"
-
-	_ "github.com/go-sql-driver/mysql"
-	_ "modernc.org/sqlite"
 )
 
 func createCRUD(tableName string) error {
@@ -22,15 +19,10 @@ func createCRUD(tableName string) error {
 
 	// 1. Connect to DB
 	dbType, _, _, _, _, _, prefix := loadEnvConfig()
-	db, err := connectToDB(dbType, readEnvFile(GetEnvFile()))
-
-	if err != nil {
-		return fmt.Errorf("conectando a la base de datos: %w", err)
-	}
-	defer db.Close()
-
+	schema := crudSchema{env: readEnvFile(GetEnvFile())}
+	schema.env["DB"] = dbType
 	// 2. Inspect Schema
-	cols, err := getColumns(db, dbType, tableName)
+	cols, err := schema.columns(tableName)
 	if err != nil {
 		return fmt.Errorf("inspeccionando tabla %s: %w", tableName, err)
 	}
@@ -39,7 +31,7 @@ func createCRUD(tableName string) error {
 	if len(cols) == 0 && !strings.HasPrefix(tableName, prefix) {
 		prefixedName := prefix + tableName
 		fmt.Printf("Table '%s' not found. Trying '%s'...\n", tableName, prefixedName)
-		cols, err = getColumns(db, dbType, prefixedName)
+		cols, err = schema.columns(prefixedName)
 		if err != nil {
 			return fmt.Errorf("inspeccionando tabla %s: %w", prefixedName, err)
 		}
@@ -64,7 +56,7 @@ func createCRUD(tableName string) error {
 			relatedTable := prefix + strings.ToLower(pluralize(baseName)) // Convention: js_users
 
 			// Smartly detect display column
-			displayCol, exists, displayErr := getDisplayColumn(db, dbType, relatedTable)
+			displayCol, exists, displayErr := schema.displayColumn(relatedTable)
 			if displayErr != nil {
 				return fmt.Errorf("inspeccionando relacion %s: %w", relatedTable, displayErr)
 			}

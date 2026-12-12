@@ -444,7 +444,7 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 		b.emitF64ToStringStub()
 	}
 	if b.usesExtendedStdlib {
-		if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen", "fn_Socket_tcp", "Socket_tcp", "fn_Socket_tls", "Socket_tls", "fn_Socket_send", "Socket_send") {
+		if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen", "fn_Socket_tcp", "Socket_tcp", "fn_Socket_tls", "Socket_tls", "fn_Socket_send", "Socket_send") || b.programUsesAny("joss_linux_socket_connect") {
 			b.emitNativeServer()
 		}
 		if b.hasRelocTarget("fn___joss_storage_get", "fn___joss_storage_put", "fn___joss_storage_delete") {
@@ -5703,6 +5703,9 @@ func (b *MachineCodeBuilder) registerDynamicImport(dll, symbol string) string {
 func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	b.emitDesktopHost()
 	b.emitNativeFileStreams()
+	if b.target.OS == "linux" || b.target.OS == "android" {
+		b.emitLinuxSocketAddressPrimitives()
+	}
 	b.emitNativeProcess()
 	b.emitHTTPContextClear()
 	b.emitTaskCancelCallback()

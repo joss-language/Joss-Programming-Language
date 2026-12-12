@@ -1,0 +1,69 @@
+extern "win64" library "KERNEL32.dll" {
+private func CreateFileA(string $path, int $access, int $share, int $security, int $creation, int $flags, int $template): int
+private func SetFileInformationByHandle(int $handle, int $kind, int $value, int $bytes): int
+private func LockFileEx(int $handle, int $flags, int $reserved, int $lengthLow, int $lengthHigh, int $overlapped): int
+private func UnlockFileEx(int $handle, int $reserved, int $lengthLow, int $lengthHigh, int $overlapped): int
+private func GetLastError(): int
+}
+
+public func __joss_file_open_lockable(string $path, bool $writable): int {
+    int $handle = 0
+    unsafe {
+        // Existing file, shared for read and write. Use a synchronous handle
+        // so the OS cannot retain the OVERLAPPED after the call returns.
+        $handle = CreateFileA($path, $writable ? 3221225472 : 2147483648, 3, 0, 3, 128, 0)
+    }
+    // The return is a Win64 HANDLE. Its low bits are reserved by Joss streams.
+    return $handle == - 1 ? 0 : $handle
+}
+
+public func __joss_file_resize(int $stream, int $size): int {
+    int $info = JossOS::allocRaw(8)
+    guard ($info != 0) : {
+        return - 1
+    }
+    __joss_mem_write_word($info, $size)
+    int $ok = 0
+    unsafe {
+        // FileEndOfFileInfo, an eight-byte LARGE_INTEGER.
+        $ok = SetFileInformationByHandle(__joss_bit_and($stream, - 4), 6, $info, 8)
+    }
+    JossOS::freeRaw($info)
+    return $ok != 0 ? 0 : - 1
+}
+
+public func __joss_file_range_lock(int $stream, int $offset, int $length, int $operation): int {
+    guard (__joss_bit_and($stream, 3) == 0) : {
+        return - 1
+    }
+    int $overlapped = JossOS::allocRaw(32)
+    guard ($overlapped != 0) : {
+        return - 1
+    }
+    // Internal, InternalHigh, the two DWORDs of the offset, and hEvent.
+    __joss_mem_write_word($overlapped, 0)
+    __joss_mem_write_word($overlapped + 8, 0)
+    __joss_mem_write_word($overlapped + 16, $offset)
+    __joss_mem_write_word($overlapped + 24, 0)
+    int $low = __joss_bit_and($length, 4294967295)
+    int $high = $length >> 32
+    int $ok = 0
+    int $error = 0
+    unsafe {
+        ($operation == 0) ? {
+            $ok = UnlockFileEx($stream, 0, $low, $high, $overlapped)
+        } : {
+            // FAIL_IMMEDIATELY, with EXCLUSIVE when requested.
+            int $flags = $operation == 2 ? 3 : 1
+            $ok = LockFileEx($stream, $flags, 0, $low, $high, $overlapped)
+        }
+        ($ok == 0) ? {
+            $error = GetLastError()
+        }
+    }
+    JossOS::freeRaw($overlapped)
+    ($ok != 0) ? {
+        return 0
+    }
+    return($operation != 0 && $error == 33) ? 1 : - 1
+}

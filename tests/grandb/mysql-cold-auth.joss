@@ -3,7 +3,11 @@ guard (env("DB", "") == "mysql" && env("DB_NAME", "") == "joss_grandb_test" && s
     throw "Use the disposable MySQL service from tests/grandb/compose.yaml"
 }
 bool $connected = __joss_mysql_connect(env("DB_HOST"), env("DB_USER"), env("DB_PASS"), env("DB_NAME"))
-guard (!$connected && str_contains(JossMySQLState::$lastError, "full authentication requires TLS or RSA public-key support")) : {
-    throw "MySQL did not report an unsupported full authentication exchange"
+string $expected = "full authentication requires TLS or RSA public-key support"
+(env("DB_MYSQL_RSA_MODULUS_FILE", "") != "") ? {
+    $expected = "RSA-2048 modulus must contain exactly 512 hexadecimal characters"
+}
+guard (!$connected && str_contains(JossMySQLState::$lastError, $expected)) : {
+    throw "MySQL did not reject full authentication with the expected diagnostic"
 }
 print("MYSQL_COLD_AUTH_REJECTED")

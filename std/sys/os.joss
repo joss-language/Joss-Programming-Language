@@ -33,6 +33,8 @@ private func joss_process_copy(int $destination, string $command, int $bytes): v
 private func joss_process_run(int $command): int
 }
 
+public record JossFileRange(JossBytes $bytes, int $fileSize)
+
 public class JossOS {
     public static func allocRaw(int $bytes): int {
         guard ($bytes >= 0 && $bytes <= 9223372036854775791) : {
@@ -155,6 +157,37 @@ public class JossOS {
         return($stream != 0) ? 0 : - 1
     }
 
+    // Adjust the size of an open writable file without changing its cursor.
+    public static func resizeRaw(int $stream, int $size): int {
+        guard ($stream != 0 && $size >= 0) : {
+            return - 1
+        }
+        return __joss_file_resize($stream, $size)
+    }
+
+    // Lockable streams hold their locks until explicitly unlocked or closed.
+    public static func openLockableRaw(string $path, bool $writable = false): int {
+        guard ($path != "" && __joss_binary_length($path) < 0) : {
+            return 0
+        }
+        return __joss_file_open_lockable($path, $writable)
+    }
+
+    public static func lockRangeRaw(int $stream, int $offset, int $length, bool $exclusive = false): int {
+        return self::fileRangeOperation($stream, $offset, $length, $exclusive ? 2 : 1)
+    }
+
+    public static func unlockRangeRaw(int $stream, int $offset, int $length): int {
+        return self::fileRangeOperation($stream, $offset, $length, 0)
+    }
+
+    private static func fileRangeOperation(int $stream, int $offset, int $length, int $operation): int {
+        guard ($stream != 0 && $offset >= 0 && $length > 0 && $offset <= 9223372036854775807 - $length) : {
+            return - 1
+        }
+        return __joss_file_range_lock($stream, $offset, $length, $operation)
+    }
+
     public static func fcloseRaw(int $stream): int {
         guard ($stream != 0) : {
             return - 1
@@ -168,6 +201,35 @@ public class JossOS {
 
     // Load a seekable file into an owned buffer with an explicit byte limit.
     public static func readFileBytes(string $path, int $maxBytes): JossBytes {
+        return self::readFileWindow($path, 0, - 1, $maxBytes)->bytes
+    }
+
+    public static func readFileRange(string $path, int $offset, int $length, int $maxBytes): JossFileRange {
+        guard ($offset >= 0 && $length > 0) : {
+            throw "File read requires a nonnegative offset and a positive length"
+        }
+        return self::readFileWindow($path, $offset, $length, $maxBytes)
+    }
+
+    // The caller owns and serializes access to this stream for the entire read.
+    public static func readStreamWindowRaw(int $stream, int $offset, int $length, int $maxBytes): JossFileRange {
+        guard ($stream != 0 && $offset >= 0 && ($length >= 0 || ($length == - 1 && $offset == 0)) && $maxBytes > 0) : {
+            throw "File read requires an open stream and valid bounds"
+        }
+        JossBytes $bytes = new JossBytes()
+        int $size = self::readBoundedFile($stream, $offset, $length, $maxBytes, $bytes)
+        return new JossFileRange($bytes, $size)
+    }
+
+    // The caller owns and serializes access to this stream for the entire write.
+    public static func writeStreamAtRaw(int $stream, int $offset, JossBytes $bytes): void {
+        guard ($stream != 0 && $offset >= 0 && self::fseekRaw($stream, $offset, 0) == 0) : {
+            throw "Could not seek to the requested file write offset"
+        }
+        self::writeStreamBytes($stream, $bytes)
+    }
+
+    private static func readFileWindow(string $path, int $offset, int $length, int $maxBytes): JossFileRange {
         guard ($path != "" && __joss_binary_length($path) < 0 && $maxBytes > 0) : {
             throw "File read requires a text path and a positive byte limit"
         }
@@ -176,8 +238,9 @@ public class JossOS {
             throw "Could not open the file for reading"
         }
         JossBytes $bytes = new JossBytes()
+        int $size = 0
         try {
-            self::readBoundedFile($stream, $maxBytes, $bytes)
+            $size = self::readBoundedFile($stream, $offset, $length, $maxBytes, $bytes)
         }  catch ($error) {
             self::fcloseRaw($stream)
             throw $error
@@ -185,10 +248,10 @@ public class JossOS {
         guard (self::fcloseRaw($stream) == 0) : {
             throw "Could not close the file after reading"
         }
-        return $bytes
+        return new JossFileRange($bytes, $size)
     }
 
-    private static func readBoundedFile(int $stream, int $maxBytes, JossBytes $bytes): void {
+    private static func readBoundedFile(int $stream, int $offset, int $length, int $maxBytes, JossBytes $bytes): int {
         guard (self::fseekRaw($stream, 0, 2) == 0) : {
             throw "Could not determine the file size"
         }
@@ -196,8 +259,12 @@ public class JossOS {
         guard ($size >= 0 && $size <= $maxBytes) : {
             throw "File exceeds the configured byte limit"
         }
-        guard (self::fseekRaw($stream, 0, 0) == 0) : {
-            throw "Could not rewind the file"
+        int $readLength = $length < 0 ? $size : $length
+        guard ($offset <= $size && $readLength <= $size - $offset) : {
+            throw "Requested byte range is outside the file"
+        }
+        guard (self::fseekRaw($stream, $offset, 0) == 0) : {
+            throw "Could not seek to the requested byte range"
         }
         int $capacity = self::fileStreamReadCapacity()
         int $buffer = self::allocRaw($capacity + 7)
@@ -205,12 +272,13 @@ public class JossOS {
             throw "Could not allocate a file read buffer"
         }
         try {
-            self::readFileChunks($stream, $size, $capacity, $buffer, $bytes)
+            self::readFileChunks($stream, $readLength, $capacity, $buffer, $bytes)
         }  catch ($error) {
             self::freeRaw($buffer)
             throw $error
         }
         self::freeRaw($buffer)
+        return $size
     }
 
     private static func readFileChunks(int $stream, int $size, int $capacity, int $buffer, JossBytes $bytes): void {
@@ -231,9 +299,6 @@ public class JossOS {
                 $cursor = $cursor + 8
             }
         }
-        guard (self::fseekRaw($stream, 0, 2) == 0 && self::ftellRaw($stream) == $size) : {
-            throw "File size changed while reading"
-        }
     }
 
     // The caller must supply a destination in an application-owned directory.
@@ -251,13 +316,13 @@ public class JossOS {
             throw "Could not create an exclusive staging file"
         }
         try {
-            self::writeStagedBytes($stream, $bytes)
+            self::writeStreamBytes($stream, $bytes)
         }  catch ($error) {
             self::fcloseRaw($stream)
             self::removeRaw($stage)
             throw $error
         }
-        int $syncResult = self::syncFile($stream)
+        int $syncResult = self::syncRaw($stream)
         guard ($syncResult == 0) : {
             self::fcloseRaw($stream)
             self::removeRaw($stage)
@@ -297,14 +362,17 @@ public class JossOS {
         guard ($dir != 0) : {
             throw "The file was published but its directory could not be opened for synchronization"
         }
-        int $synced = self::syncFile($dir)
+        int $synced = self::syncRaw($dir)
         int $closed = self::fcloseRaw($dir)
         guard ($synced == 0 && $closed == 0) : {
             throw "The file was published but directory synchronization failed"
         }
     }
 
-    private static func syncFile(int $stream): int {
+    public static func syncRaw(int $stream): int {
+        guard ($stream != 0) : {
+            return - 1
+        }
         int $result = - 1
         unsafe {
             $result = joss_stream_sync($stream)
@@ -312,14 +380,14 @@ public class JossOS {
         return $result
     }
 
-    private static func writeStagedBytes(int $stream, JossBytes $bytes): void {
+    private static func writeStreamBytes(int $stream, JossBytes $bytes): void {
         int $capacity = self::fileStreamReadCapacity()
         int $buffer = self::allocRaw($capacity + 7)
         guard ($buffer != 0) : {
             throw "Could not allocate a file write buffer"
         }
         try {
-            self::writeAllStaged($stream, $bytes, $buffer, $capacity)
+            self::writeFileChunks($stream, $bytes, $buffer, $capacity)
         }  catch ($error) {
             self::freeRaw($buffer)
             throw $error
@@ -327,7 +395,7 @@ public class JossOS {
         self::freeRaw($buffer)
     }
 
-    private static func writeAllStaged(int $stream, JossBytes $bytes, int $buffer, int $capacity): void {
+    private static func writeFileChunks(int $stream, JossBytes $bytes, int $buffer, int $capacity): void {
         int $length = $bytes->len()
         int $offset = 0
         while ($offset < $length) {
@@ -335,7 +403,7 @@ public class JossOS {
             int $count = ($remaining < $capacity) ? $remaining : $capacity
             self::packFileChunk($bytes, $buffer, $offset, $count)
             guard (self::fwriteRaw($buffer, 1, $count, $stream) == $count) : {
-                throw "Could not write all staged file bytes"
+                throw "Could not write all file bytes"
             }
             $offset = $offset + $count
         }

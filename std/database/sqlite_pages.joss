@@ -1,0 +1,64 @@
+// Common page access for rollback copies, reconstructed WAL images and the image writer.
+public class JossSQLitePages {
+    private JossBytes|null $image
+    private JossSQLitePager|null $pager
+    private int $size
+    private int $count
+    private int $usable
+    private int $textEncoding
+
+    public func Init(JossBytes|null $image, JossSQLitePager|null $pager = null): void {
+        $this->image = $image
+        $this->pager = $pager
+        ($pager != null) ? {
+            $this->size = $pager->pageSize()
+            $this->count = $pager->pageCount()
+            $this->usable = $pager->usableSize()
+            $this->textEncoding = $pager->encoding()
+            return
+        }
+        guard ($image != null) : {
+            throw "SQLite pages require a database image"
+        }
+        map $header = JossSQLiteFormat::parseHeader($image)
+        int $pageSize = $header ["pageSize"]
+        guard ($image->len() % $pageSize == 0) : {
+            throw "SQLite image is not aligned to complete pages"
+        }
+        $this->size = $pageSize
+        $this->count = intval($image->len() / $pageSize)
+        $this->usable = $pageSize - intval($header ["reserved"])
+        $this->textEncoding = intval($header ["encoding"])
+    }
+
+    public func pageSize(): int {
+        return $this->size
+    }
+
+    public func pageCount(): int {
+        return $this->count
+    }
+
+    public func usableSize(): int {
+        return $this->usable
+    }
+
+    public func encoding(): int {
+        return $this->textEncoding
+    }
+
+    public func readPage(int $number): JossBytes {
+        guard ($number > 0 && $number <= $this->count) : {
+            throw "SQLite page is outside the image"
+        }
+        JossSQLitePager|null $pager = $this->pager
+        ($pager != null) ? {
+            return $pager->readPage($number)
+        }
+        JossBytes|null $image = $this->image
+        guard ($image != null) : {
+            throw "SQLite pages require a database image"
+        }
+        return $image->slice(($number - 1) * $this->size, $this->size)
+    }
+}

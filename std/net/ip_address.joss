@@ -1,0 +1,115 @@
+// Binary address parsing shared by system networking and TLS identity matching.
+public class JossIPAddress {
+    public static func parse(string $address): array<int> {
+        (str_contains($address, ":")) ? {
+            return self::ipv6($address)
+        }
+        return self::ipv4($address)
+    }
+
+    private static func ipv4(string $address) : array<int> {
+        array<string> $labels = explode(".", $address)
+        guard (count($labels) == 4) : {
+            return []
+        }
+        array<int> $octets = []
+        foreach ($labels as $label) {
+            int $length = strlen($label)
+            guard ($length >= 1 && $length <= 3 && ($length == 1 || __joss_string_byte_at($label, 0) != 48)) : {
+                return []
+            }
+            int $number = 0
+            int $index = 0
+            while ($index < $length) {
+                int $digit = __joss_string_byte_at($label, $index) - 48
+                guard ($digit >= 0 && $digit <= 9) : {
+                    return []
+                }
+                $number = $number * 10 + $digit
+                $index++
+            }
+            guard ($number <= 255) : {
+                return []
+            }
+            $octets [] = $number
+        }
+        return $octets
+    }
+
+    private static func ipv6(string $address): array<int> {
+        mixed $compressed = strpos($address, "::")
+        JossBytes $result = new JossBytes()
+        ($compressed === false) ? {
+            guard (self::appendGroups($result, $address, true) && $result->len() == 16) : {
+                return []
+            }
+            return $result->data
+        }
+        int $position = intval($compressed)
+        string $prefix = substr($address, 0, $position)
+        string $suffix = substr($address, $position + 2)
+        JossBytes $tail = new JossBytes()
+        guard (self::appendGroups($result, $prefix, false) && self::appendGroups($tail, $suffix, true)) : {
+            return []
+        }
+        int $missing = 16 - $result->len() - $tail->len()
+        guard ($missing >= 2) : {
+            return []
+        }
+        while ($missing > 0) {
+            $result->writeU8(0)
+            $missing--
+        }
+        foreach ($tail->data as $byte) {
+            $result->writeU8($byte)
+        }
+        return $result->data
+    }
+
+    private static func appendGroups(JossBytes $bytes, string $text, bool $tail): bool {
+        ($text == "") ? {
+            return true
+        }
+        guard (!str_starts_with($text, ":") &&!str_ends_with($text, ":") &&!str_contains($text, "::")) : {
+            return false
+        }
+        array<string> $groups = explode(":", $text)
+        guard (count($groups) <= 8) : {
+            return false
+        }
+        int $index = 0
+        foreach ($groups as $group) {
+            $index++
+            (str_contains($group, ".")) ? {
+                guard ($tail && $index == count($groups)) : {
+                    return false
+                }
+                array<int> $ipv4 = self::ipv4($group)
+                guard (count($ipv4) == 4) : {
+                    return false
+                }
+                foreach ($ipv4 as $byte) {
+                    $bytes->writeU8($byte)
+                }
+                continue
+            }
+            int $length = strlen($group)
+            guard ($length >= 1 && $length <= 4) : {
+                return false
+            }
+            int $value = 0
+            int $digitIndex = 0
+            while ($digitIndex < $length) {
+                int $digit = __joss_hex_nibble(__joss_string_byte_at($group, $digitIndex))
+                guard ($digit >= 0) : {
+                    return false
+                }
+                $value = $value * 16 + $digit
+                $digitIndex++
+            }
+            $bytes->writeU8($value >> 8)
+            $bytes->writeU8($value % 256)
+        }
+        return $bytes->len() <= 16
+    }
+}

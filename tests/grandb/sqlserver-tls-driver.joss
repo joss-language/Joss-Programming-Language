@@ -1,0 +1,9 @@
+// Run with DB_ENCRYPT=verify-full against a disposable SQL Server instance.
+guard (__joss_sqlserver_connect(env("DB_HOST", ""), env("DB_USER", ""), env("DB_PASS", ""), env("DB_NAME", ""))) : {
+    throw "SQL Server TLS contract requires an active database connection"
+}
+array $rows = __joss_sqlserver_query("SELECT encrypt_option FROM sys.dm_exec_connections WHERE session_id = @@SPID", [])
+guard (count($rows) == 1 && $rows [0] ["encrypt_option"] === "TRUE") : {
+    throw "SQL Server did not report encryption on the driver connection"
+}
+print("SQLSERVER_TLS_OK")

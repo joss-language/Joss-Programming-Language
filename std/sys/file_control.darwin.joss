@@ -1,0 +1,28 @@
+public func __joss_file_open_lockable(string $path, bool $writable): int {
+    return JossOS::fopenRaw($path, $writable ? "r+b" : "rb")
+}
+
+public func __joss_file_resize(int $stream, int $size): int {
+    return __joss_file_syscall_resize($stream - 1, $size) == 0 ? 0 : - 1
+}
+
+public func __joss_file_range_lock(int $stream, int $offset, int $length, int $operation): int {
+    int $lock = JossOS::allocRaw(24)
+    guard ($lock != 0) : {
+        return - 1
+    }
+    // XNU struct flock: l_start, l_len, l_pid, l_type, SEEK_SET.
+    int $kind = $operation == 0 ? 2 : $operation * 2 - 1
+    __joss_mem_write_word($lock, $offset)
+    __joss_mem_write_word($lock + 8, $length)
+    __joss_mem_write_word($lock + 16, $kind << 32)
+    int $status = __joss_file_syscall_fcntl($stream - 1, 90, $lock)
+    while ($status == 4) {
+        $status = __joss_file_syscall_fcntl($stream - 1, 90, $lock)
+    }
+    JossOS::freeRaw($lock)
+    ($status == 0) ? {
+        return 0
+    }
+    return($operation != 0 && ($status == 35 || $status == 13)) ? 1 : - 1
+}

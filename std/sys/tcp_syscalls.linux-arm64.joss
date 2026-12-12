@@ -1,0 +1,12 @@
+public func __joss_linux_tcp_socket(int $family): int {
+    // SOCK_STREAM | SOCK_CLOEXEC
+    return __joss_syscall(198, $family, 524289, 0)
+}
+
+public func __joss_linux_tcp_close(int $descriptor): int {
+    return __joss_syscall(57, $descriptor)
+}
+
+public func __joss_linux_tcp_setsockopt(int $descriptor, int $option, int $timeval): int {
+    return __joss_syscall(208, $descriptor, 1, $option, $timeval, 16)
+}

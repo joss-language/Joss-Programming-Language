@@ -1,0 +1,418 @@
+// Reads ordinary rowid table metadata stored in sqlite_schema.
+public class JossSQLiteColumn {
+    public string $name = ""
+    public string $declaredType = ""
+    public bool $primaryKey = false
+    public bool $rowidAlias = false
+    public bool $virtual = false
+    public bool $strictAny = false
+    public array<JossSQLiteDDLToken> $defaultTokens = []
+}
+
+public record JossSQLiteDDLToken(string $text, string $keyword, int $start, int $end, int $quote)
+
+public class JossSQLiteSchemaReader {
+    public static func parse(string $sql): map {
+        array<JossSQLiteDDLToken> $tokens = self::tokens($sql)
+        guard (count($tokens) >= 5 && $tokens [0]->keyword == "create" && $tokens [1]->keyword == "table") : {
+            throw "SQLite schema must contain an ordinary CREATE TABLE definition"
+        }
+        int $index = 2
+        ($tokens [$index]->keyword == "if") ? {
+            guard (count($tokens) >= 8 && $tokens [3]->keyword == "not" && $tokens [4]->keyword == "exists") : {
+                throw "Invalid SQLite CREATE TABLE modifier"
+            }
+            $index = 5
+        }
+        string $table = $tokens [$index]->text
+        $index++
+        ($tokens [$index]->keyword == ".") ? {
+            $table = $tokens [$index + 1]->text
+            $index = $index + 2
+        }
+        guard ($table != "" && $tokens [$index]->keyword == "(") : {
+            throw "SQLite CREATE TABLE has an invalid name or column list"
+        }
+
+        array<JossSQLiteColumn> $columns = []
+        map<string, bool> $tablePrimary = {
+    }
+    int $depth = 1
+    $index++
+    int $start = $index
+    while ($index < count($tokens) && $depth > 0) {
+        string $keyword = $tokens [$index]->keyword
+        ($depth == 1 && ($keyword == "," || $keyword == ")")) ? {
+            self::definition($sql, $tokens, $start, $index, $columns, $tablePrimary)
+            $start = $index + 1
+        }
+        ($keyword == "(") ? {
+            $depth++
+        }
+        ($keyword == ")") ? {
+            $depth--
+        }
+        $index++
+    }
+    guard ($depth == 0 && count($columns) > 0) : {
+        throw "SQLite CREATE TABLE has an incomplete column list"
+    }
+    bool $strict = false
+    while ($index < count($tokens)) {
+        string $keyword = $tokens [$index]->keyword
+        guard ($keyword != "without") : {
+            throw "SQLite schema reader supports rowid tables only"
+        }
+        guard ($keyword == "strict" || $keyword == ";") : {
+            throw "Unsupported SQLite CREATE TABLE option"
+        }
+        $strict = $strict || $keyword == "strict"
+        $index++
+    }
+
+    string $alias = ""
+    foreach ($columns as $column) {
+        $column->strictAny = $strict && strtolower($column->declaredType) == "any"
+        (isset($tablePrimary [strtolower($column->name)])) ? {
+            $column->primaryKey = true
+            $column->rowidAlias = count($tablePrimary) == 1 && strtolower($column->declaredType) == "integer"
+        }
+        ($column->rowidAlias) ? {
+            $alias = $column->name
+        }
+    }
+    return {"table" : $table, "columns" : $columns, "rowidAlias": $alias
+}
+}
+
+private static func definition(string $sql, array<JossSQLiteDDLToken> $tokens, int $start, int $end, array<JossSQLiteColumn> $columns, map<string, bool> $tablePrimary): void {
+    guard ($start < $end) : {
+        throw "SQLite CREATE TABLE contains an empty definition"
+    }
+    int $constraintStart = $start
+    ($tokens [$start]->keyword == "constraint") ? {
+        $constraintStart = $start + 2
+        guard ($constraintStart < $end) : {
+            throw "SQLite CREATE TABLE constraint is incomplete"
+        }
+    }
+    string $keyword = $tokens [$constraintStart]->keyword
+    ($keyword == "primary") ? {
+        self::tablePrimaryKey($tokens, $constraintStart, $end, $tablePrimary)
+        return
+    }
+    ($keyword == "unique" || $keyword == "check" || $keyword == "foreign") ? {
+        return
+    }
+    guard ($constraintStart == $start) : {
+        throw "Invalid SQLite table constraint"
+    }
+    JossSQLiteColumn $column = new JossSQLiteColumn()
+    $column->name = $tokens [$start]->text
+    guard ($column->name != "") : {
+        throw "SQLite column name is empty"
+    }
+    int $typeEnd = $end
+    int $depth = 0
+    int $i = $start + 1
+    bool $computed = false
+    bool $stored = false
+    while ($i < $end) {
+        $keyword = $tokens [$i]->keyword
+        ($depth == 0 && $keyword == "default") ? {
+            $column->defaultTokens = self::defaultExpression($tokens, $i + 1, $end)
+        }
+        ($depth == 0 && $keyword == "as") ? {
+            $computed = true
+        }
+        ($depth == 0 && $computed && $keyword == "stored") ? {
+            $stored = true
+        }
+        ($depth == 0 && self::columnConstraint($keyword) && $typeEnd == $end) ? {
+            $typeEnd = $i
+        }
+        ($depth == 0 && $keyword == "primary" && $i + 1 < $end && $tokens [$i + 1]->keyword == "key") ? {
+            $column->primaryKey = true
+            $column->rowidAlias = $i + 2 == $end || $tokens [$i + 2]->keyword != "desc"
+        }
+        ($keyword == "(") ? {
+            $depth++
+        }
+        ($keyword == ")") ? {
+            $depth--
+        }
+        $i++
+    }
+    ($typeEnd == $start + 2 && $tokens [$start + 1]->keyword == "") ? {
+        $column->declaredType = $tokens [$start + 1]->text
+    }
+    : ($typeEnd > $start + 1) ? {
+        int $from = $tokens [$start + 1]->start
+        $column->declaredType = self::byteSlice($sql, $from, $tokens [$typeEnd - 1]->end)
+    }
+    $column->rowidAlias = $column->rowidAlias && strtolower($column->declaredType) == "integer"
+    $column->virtual = $computed &&!$stored
+    $columns [] = $column
+}
+
+private static func defaultExpression(array<JossSQLiteDDLToken> $tokens, int $start, int $end) : array<JossSQLiteDDLToken> {
+    guard ($start < $end) : {
+        throw "SQLite column DEFAULT is missing its value"
+    }
+    array<JossSQLiteDDLToken> $value = [$tokens [$start]]
+    int $index = $start + 1
+    int $depth = $tokens [$start]->keyword == "(" ? 1 : 0
+    while ($index < $end) {
+        JossSQLiteDDLToken $token = $tokens [$index]
+        ($depth == 0 && $token->quote == 0 && self::columnConstraint($token->keyword)) ? {
+            break
+        }
+        $value [] = $token
+        ($token->keyword == "(") ? {
+            $depth++
+        }
+        ($token->keyword == ")") ? {
+            $depth--
+        }
+        $index++
+    }
+    return $value
+}
+
+public static func omittedValue(JossSQLiteColumn $column) : mixed {
+    array<JossSQLiteDDLToken> $tokens = $column->defaultTokens
+    int $first = 0
+    int $end = count($tokens)
+    while ($end - $first >= 3 && $tokens [$first]->keyword == "(" && $tokens [$end - 1]->keyword == ")") {
+        $first++
+        $end--
+    }
+    ($end == 0) ? {
+        return null
+    }
+    JossSQLiteDDLToken $token = $tokens [$first]
+    ($end - $first == 1 && $token->keyword == "null") ? {
+        return null
+    }
+    ($end - $first == 2 && $token->keyword == "x" && $tokens [$first + 1]->quote == 39 && $token->end == $tokens [$first + 1]->start) ? {
+        return self::blobDefault($tokens [$first + 1]->text)
+    }
+    string $affinity = $column->strictAny ? "blob" : self::affinity($column->declaredType)
+    ($end - $first == 1 && ($token->quote == 39 || $token->quote == 34)) ? {
+        ($affinity == "text" || $affinity == "blob") ? {
+            return $token->text
+        }
+        JossDecimalParts $numeric = new JossDecimalParts("0", 0, false)
+        try {
+            $numeric = JossDecimalArithmetic::parse(trim($token->text))
+        }  catch ($invalid) {
+            guard (str_starts_with(strval($invalid), "JOSS-DECIMAL-001:")) : {
+                throw $invalid
+            }
+            return $token->text
+        }
+        return self::numberDefault($numeric, $affinity, false)
+    }
+    ($end - $first == 1 && ($token->keyword == "true" || $token->keyword == "false")) ? {
+        int $flag = $token->keyword == "true" ? 1 : 0
+        return self::numberDefault(JossDecimalArithmetic::parse(strval($flag)), $affinity, false)
+    }
+    string $number = ""
+    int $index = $first
+    while ($index < $end) {
+        JossSQLiteDDLToken $part = $tokens [$index]
+        guard ($part->quote == 0) : {
+            throw "SQLite snapshot cannot evaluate the default of " . $column->name
+        }
+        ($index > $first && $tokens [$index - 1]->end != $part->start && $number != "+" && $number != "-") ? {
+            throw "SQLite snapshot cannot evaluate the default of " . $column->name
+        }
+        $number = $number . $part->text
+        $index++
+    }
+    JossDecimalParts $numeric = JossDecimalArithmetic::parse($number)
+    bool $realLiteral = str_contains($number, ".") || str_contains(strtolower($number), "e")
+    return self::numberDefault($numeric, $affinity, $realLiteral)
+}
+
+private static func numberDefault(JossDecimalParts $number, string $affinity, bool $realLiteral) : mixed {
+    bool $integer = $number->scale <= 0 && $affinity != "real" && ($affinity == "numeric" ||!$realLiteral)
+    ($integer) ? {
+        try {
+            int $value = __joss_decimal_to_int($number)
+            ($affinity == "text") ? {
+                return strval($value)
+            }
+            return $value
+        }  catch ($outsideIntRange) {
+            // SQLite stores out-of-range integers as REAL.
+        }
+    }
+    guard ($affinity != "text") : {
+        throw "SQLite snapshot cannot format a REAL default as TEXT"
+    }
+    return __joss_decimal_format(__joss_decimal_from_float_bits(__joss_decimal_to_float_bits($number)))
+}
+
+private static func affinity(string $declaredType) : string {
+    string $type = strtolower($declaredType)
+    (str_contains($type, "int")) ? {
+        return "numeric"
+    }
+    (str_contains($type, "char") || str_contains($type, "clob") || str_contains($type, "text")) ? {
+        return "text"
+    }
+    ($type == "" || str_contains($type, "blob")) ? {
+        return "blob"
+    }
+    (str_contains($type, "real") || str_contains($type, "floa") || str_contains($type, "doub")) ? {
+        return "real"
+    }
+    return "numeric"
+}
+
+private static func blobDefault(string $hex) : JossBytes {
+    int $size = strlen($hex)
+    guard ($size % 2 == 0) : {
+        throw "SQLite snapshot found an invalid BLOB default"
+    }
+    JossBytes $bytes = new JossBytes()
+    int $i = 0
+    while ($i < $size) {
+        int $high = __joss_hex_nibble(__joss_string_byte_at($hex, $i))
+        int $low = __joss_hex_nibble(__joss_string_byte_at($hex, $i + 1))
+        guard ($high >= 0 && $low >= 0) : {
+            throw "SQLite snapshot found an invalid BLOB default"
+        }
+        $bytes->writeU8($high * 16 + $low)
+        $i = $i + 2
+    }
+    return $bytes
+}
+
+private static func byteSlice(string $text, int $start, int $end) : string {
+    array<string> $parts = []
+    int $i = $start
+    while ($i < $end) {
+        $parts [] = __joss_byte_string(__joss_string_byte_at($text, $i))
+        $i++
+    }
+    return implode("", $parts)
+}
+
+private static func columnConstraint(string $keyword) : bool {
+    return match ($keyword) {
+        "constraint", "primary", "not", "null", "unique", "check", "default", "collate", "references", "generated", "as" => true,
+        default => false
+    }
+}
+
+private static func tablePrimaryKey(array<JossSQLiteDDLToken> $tokens, int $start, int $end, map<string, bool> $columns) : void {
+    guard ($end - $start >= 5 && $tokens [$start + 1]->keyword == "key" && $tokens [$start + 2]->keyword == "(") : {
+        throw "Invalid SQLite table PRIMARY KEY"
+    }
+    int $i = $start + 3
+    bool $column = true
+    while ($i < $end) {
+        JossSQLiteDDLToken $token = $tokens [$i]
+        ($token->keyword == ")" &&!$column) ? {
+            return
+        }
+        ($column) ? {
+            guard ($token->text != "" && $token->keyword != ")" && $token->keyword != ",") : {
+                throw "Invalid SQLite PRIMARY KEY column"
+            }
+            $columns [strtolower($token->text)] = true
+            $column = false
+        }
+        : ($token->keyword == ",") ? {
+            $column = true
+        }
+        $i++
+    }
+    throw "Incomplete SQLite table PRIMARY KEY"
+}
+
+private static func whitespace(int $byte) : bool {
+    return $byte == 32 || ($byte >= 9 && $byte <= 13)
+}
+
+private static func delimiter(int $byte) : bool {
+    return $byte == 40 || $byte == 41 || $byte == 44 || $byte == 46 || $byte == 59
+}
+
+private static func quote(int $byte) : bool {
+    return $byte == 34 || $byte == 39 || $byte == 91 || $byte == 96
+}
+
+private static func tokenQuoted(string $sql, int $start, int $opener, int $end) : JossSQLiteDDLToken {
+    int $closer = ($opener == 91) ? 93 : $opener
+    int $i = $start + 1
+    string $value = ""
+    while ($i < $end) {
+        int $byte = __joss_string_byte_at($sql, $i)
+        ($byte == $closer) ? {
+            ($opener != 91 && $i + 1 < $end && __joss_string_byte_at($sql, $i + 1) == $closer) ? {
+                $i++
+            } : {
+                return new JossSQLiteDDLToken($value, "", $start, $i + 1, $opener)
+            }
+        }
+        $value = $value . __joss_byte_string($byte)
+        $i++
+    }
+    throw "Unterminated quote in SQLite schema"
+}
+
+private static func tokens(string $sql) : array<JossSQLiteDDLToken> {
+    array<JossSQLiteDDLToken> $result = []
+    int $i = 0
+    int $end = __joss_stream_byte_length($sql)
+    while ($i < $end) {
+        int $byte = __joss_string_byte_at($sql, $i)
+        (self::whitespace($byte)) ? {
+            $i++
+            continue
+        }
+        int $next = ($i + 1 < $end) ? __joss_string_byte_at($sql, $i + 1) : 0
+        ($byte == 45 && $next == 45) ? {
+            $i = $i + 2
+            while ($i < $end && __joss_string_byte_at($sql, $i) != 10) {
+                $i++
+            }
+            continue
+        }
+        ($byte == 47 && $next == 42) ? {
+            $i = $i + 2
+            while ($i + 1 < $end &&!(__joss_string_byte_at($sql, $i) == 42 && __joss_string_byte_at($sql, $i + 1) == 47)) {
+                $i++
+            }
+            guard ($i + 1 < $end) : {
+                throw "Unterminated comment in SQLite schema"
+            }
+            $i = $i + 2
+            continue
+        }
+        (self::quote($byte)) ? {
+            JossSQLiteDDLToken $token = self::tokenQuoted($sql, $i, $byte, $end)
+            $result [] = $token
+            $i = $token->end
+            continue
+        }
+        int $start = $i
+        $i++
+        (!self::delimiter($byte)) ? {
+            while ($i < $end) {
+                int $following = __joss_string_byte_at($sql, $i)
+                (self::whitespace($following) || self::delimiter($following) || self::quote($following) || $following == 45 || $following == 47) ? {
+                    break
+                }
+                $i++
+            }
+        }
+        string $value = self::byteSlice($sql, $start, $i)
+        $result [] = new JossSQLiteDDLToken($value, strtolower($value), $start, $i, 0)
+    }
+    return $result
+}
+}

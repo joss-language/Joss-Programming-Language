@@ -44,7 +44,7 @@ inside JSON strings.
 | `new Exception(mensaje,[codigo])` → `getMessage()`, `getCode()` | Error object with fields; default code 0. Does not itself generate a JOSS diagnostic. |
 | `FileStream::open(ruta, modo)` | Binary or text file stream (`read`, `write`, `seek`, `size`, `close`); requires filesystem capability. |
 | `StreamReader::open(fuente)` | Line-by-line or full stream reader (`readLine`, `readToEnd`, `close`); requires filesystem capability. |
-| `StreamWriter::open(destino, append)` | Buffered stream writer (`write`, `writeLine`, `flush`, `close`); requires filesystem capability. |
+| `StreamWriter::open(destino, append)` | Stream writer (`write`, `writeLine`, `flush`, `close`). Writes return the byte count, including the newline added by `writeLine`. Requires filesystem capability. |
 | `Socket::tcp(host, puerto)`, `listen(...)` | TCP client/server network sockets (`connect`, `listen`, `accept`, `send`, `receive`, `close`); require network capability. |
 | `DateTime::now()`, `parse(texto)`, `create(...)` | Object-oriented dates and times (`format`, `timestamp`, `iso`, `add`, `sub`, `diff`). |
 | `DateInterval::days(n)`, `hours(n)`, ... | Time intervals for arithmetic operations on `DateTime`. |

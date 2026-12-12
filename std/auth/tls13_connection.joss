@@ -1,0 +1,221 @@
+// Authenticated TLS 1.3 over a connected TCP socket. Takes ownership of it.
+public class JossTLS13Connection {
+    private mixed $socket
+    private JossTLS13Socket $io
+    private JossTLS13RecordCipher $rx
+    private JossTLS13RecordCipher $tx
+    private array<int> $readSecret
+    private array<int> $writeSecret
+    private array<int> $pending
+    private int $pendingOffset
+    private JossTLS13Messages $postHandshake
+    private bool $closed = false
+
+    public func Init(mixed $socket, string $host, JossX509RSA $anchor): void {
+        $this->socket = $socket
+        $this->io = new JossTLS13Socket($socket)
+        $this->pending = []
+        $this->pendingOffset = 0
+        $this->postHandshake = new JossTLS13Messages()
+        try {
+            $this->negotiate($host, $anchor)
+        }  catch ($error) {
+            $this->close()
+            throw strval($error)
+        }
+    }
+
+    private func nextHandshake(JossTLS13Messages $messages, JossTLS13RecordCipher $cipher): JossBytes {
+        while (!$messages->ready()) {
+            JossTLS13Plaintext $record = $this->io->readHandshake($cipher)
+            $messages->append($record->content)
+        }
+        return $messages->take()
+    }
+
+    private func receiveHandshake(JossTLS13Messages $messages, JossTLS13RecordCipher $cipher, int $type): JossBytes {
+        JossBytes $message = $this->nextHandshake($messages, $cipher)
+        guard ($message->readU8(0) == $type) : {
+            throw "Unexpected TLS handshake message " . strval($message->readU8(0))
+        }
+        return $message
+    }
+
+    private static func appendTranscript(array<int> $transcript, JossBytes $message): void {
+        foreach ($message->data as $byte) {
+            $transcript [] = $byte
+        }
+    }
+
+    private func negotiate(string $host, JossX509RSA $anchor): void {
+        string $sni = JossX509Identity::serverName($host)
+        array<int> $scalar = __joss_csprng_read32()
+        array<int> $p256 = __joss_csprng_read32()
+        while (!JossP256::validScalar($p256)) {
+            $p256 = __joss_csprng_read32()
+        }
+        array<int> $random = __joss_csprng_read32()
+        array<int> $session = []
+        JossBytes $clientHello = JossTLS13Hello::client($sni, $random, $session, JossX25519::publicKey($scalar), JossP256::publicKey($p256))
+        $this->io->writeClientHello($clientHello)
+        JossBytes $serverHello = $this->io->readServerHello()
+        JossTLS13KeyShare $share = JossTLS13Hello::serverShare($serverHello, $session, true)
+        array<int> $shared = ($share->group == 29) ? JossX25519::sharedSecret($scalar, $share->key) : JossP256::sharedSecret($p256, $share->key)
+
+        array<int> $transcript = $clientHello->data
+        self::appendTranscript($transcript, $serverHello)
+        JossTLS13KeySchedule $schedule = new JossTLS13KeySchedule($shared)
+        JossTLS13TrafficSecrets $secrets = $schedule->handshakeTraffic(__joss_sha256_bytes($transcript))
+        JossTLS13RecordCipher $serverCipher = new JossTLS13RecordCipher($secrets->server)
+        JossTLS13RecordCipher $clientCipher = new JossTLS13RecordCipher($secrets->client)
+        JossTLS13Messages $messages = new JossTLS13Messages()
+
+        JossBytes $extensions = $this->receiveHandshake($messages, $serverCipher, 8)
+        JossTLS13Handshake::encryptedExtensions($extensions)
+        self::appendTranscript($transcript, $extensions)
+        JossBytes $certificate = $this->nextHandshake($messages, $serverCipher)
+        bool $clientCertificateRequested = $certificate->readU8(0) == 13
+        ($clientCertificateRequested) ? {
+            JossTLS13Handshake::certificateRequest($certificate)
+            self::appendTranscript($transcript, $certificate)
+            $certificate = $this->receiveHandshake($messages, $serverCipher, 11)
+        }
+        guard ($certificate->readU8(0) == 11) : {
+            throw "Expected the TLS server certificate"
+        }
+        JossX509RSA $leaf = JossX509RSA::verifyServerChain(JossTLS13Handshake::certificates($certificate), $anchor, $host, time())
+        self::appendTranscript($transcript, $certificate)
+        JossBytes $verify = $this->receiveHandshake($messages, $serverCipher, 15)
+        JossTLS13Handshake::verifyCertificate($verify, $leaf, __joss_sha256_bytes($transcript))
+        self::appendTranscript($transcript, $verify)
+        JossBytes $finished = $this->receiveHandshake($messages, $serverCipher, 20)
+        guard ($finished->len() == 36 && $messages->empty()) : {
+            throw "Invalid server TLS Finished message"
+        }
+        JossTLS13KeySchedule::verifyFinished($secrets->server, __joss_sha256_bytes($transcript), $finished->slice(4, 32)->data)
+        self::appendTranscript($transcript, $finished)
+        array<int> $hash = __joss_sha256_bytes($transcript)
+        JossTLS13TrafficSecrets $application = $schedule->applicationTraffic($hash)
+        ($clientCertificateRequested) ? {
+            // The database credential is application authentication. Decline
+            // optional TLS client authentication with an empty Certificate.
+            array<int> $emptyCertificate = [11, 0, 0, 4, 0, 0, 0, 0]
+            $this->io->writeEncrypted($clientCipher, 22, $emptyCertificate)
+            foreach ($emptyCertificate as $byte) {
+                $transcript [] = $byte
+            }
+            $hash = __joss_sha256_bytes($transcript)
+        }
+        $this->io->writeEncrypted($clientCipher, 22, JossTLS13Handshake::finished($secrets->client, $hash))
+
+        $this->readSecret = $application->server
+        $this->writeSecret = $application->client
+        $this->rx = new JossTLS13RecordCipher($this->readSecret)
+        $this->tx = new JossTLS13RecordCipher($this->writeSecret)
+    }
+
+    private static func nextSecret(array<int> $secret) : array<int> {
+        return JossHKDF::expandTLS13Label($secret, "traffic upd", [], 32)
+    }
+
+    private func handlePostHandshake(array<int> $data): void {
+        bool $previousArena = joss_req_arena_pause()
+        defer joss_req_arena_resume($previousArena)
+        $this->postHandshake->append($data)
+        while ($this->postHandshake->ready()) {
+            JossBytes $message = $this->postHandshake->take()
+            int $type = $message->readU8(0)
+            ($type == 4) ? {
+                // Tickets can be ignored when resumption was not requested.
+                continue
+            }
+            int $request = $message->readU8(4)
+            guard ($type == 24 && $message->len() == 5 && $request <= 1 && $this->postHandshake->empty()) : {
+                throw "Unsupported TLS post-handshake message"
+            }
+            $this->readSecret = self::nextSecret($this->readSecret)
+            $this->rx = new JossTLS13RecordCipher($this->readSecret)
+            ($request == 1) ? {
+                $this->io->writeEncrypted($this->tx, 22, [24, 0, 0, 1, 0])
+                $this->writeSecret = self::nextSecret($this->writeSecret)
+                $this->tx = new JossTLS13RecordCipher($this->writeSecret)
+            }
+        }
+    }
+
+    private func readApplication() : array<int> {
+        while (!$this->closed) {
+            JossTLS13Plaintext $record = $this->io->readEncrypted($this->rx)
+            ($record->type == 22) ? {
+                $this->handlePostHandshake($record->content)
+                continue
+            }
+            guard ($this->postHandshake->empty()) : {
+                throw "TLS post-handshake message was interleaved with another record type"
+            }
+            ($record->type == 21) ? {
+                $this->close()
+                guard (count($record->content) == 2 && $record->content [1] == 0) : {
+                    throw "TLS peer sent an alert"
+                }
+                return []
+            }
+            (count($record->content) > 0) ? {
+                return $record->content
+            }
+        }
+        return []
+    }
+
+    private func storePending(array<int> $received) : void {
+        bool $previousArena = joss_req_arena_pause()
+        defer joss_req_arena_resume($previousArena)
+        array<int> $retained = []
+        foreach ($received as $byte) {
+            $retained [] = $byte
+        }
+        $this->pending = $retained
+        $this->pendingOffset = 0
+    }
+
+    public func read(int $length): array<int> {
+        guard ($length >= 0) : {
+            throw "Invalid TLS read length"
+        }
+        array<int> $output = []
+        while (count($output) < $length) {
+            ($this->pendingOffset >= count($this->pending)) ? {
+                $this->storePending($this->readApplication())
+                (count($this->pending) == 0) ? {
+                    break
+                }
+            }
+            int $offset = $this->pendingOffset
+            $output [] = $this->pending [$offset]
+            $this->pendingOffset = $offset + 1
+        }
+        return $output
+    }
+
+    public func write(array<int> $data) : void {
+        guard (!$this->closed) : {
+            throw "TLS connection is closed"
+        }
+        int $offset = 0
+        while ($offset < count($data)) {
+            array<int> $fragment = []
+            while ($offset < count($data) && count($fragment) < 16384) {
+                $fragment [] = $data [$offset]
+                $offset++
+            }
+            $this->io->writeEncrypted($this->tx, 23, $fragment)
+        }
+    }
+
+    public func close(): void {
+        (!$this->closed) ? {
+            $this->closed = true
+            __joss_tcp_close($this->socket)
+        }
+    }
+}

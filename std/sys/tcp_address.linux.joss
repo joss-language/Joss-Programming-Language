@@ -1,0 +1,94 @@
+extern "C" library "" {
+private func joss_linux_socket_connect(int $descriptor, int $address, int $length): int
+private func joss_linux_socket_adopt(int $descriptor): mixed
+}
+
+// Linux TCP address handling above the kernel and the normal Socket ABI.
+public class JossLinuxTCP {
+    public static func connectAddress(string $host, int $port, int $timeoutMs = 0): mixed {
+        return self::connectBytes(JossIPAddress::parse($host), $port, $timeoutMs)
+    }
+
+    public static func connectBytes(array<int> $address, int $port, int $timeoutMs = 0): mixed {
+        guard ($port > 0 && $port <= 65535 && $timeoutMs >= 0 && $timeoutMs <= 2147483647) : {
+            return null
+        }
+        int $width = count($address)
+        guard ($width == 4 || $width == 16) : {
+            return null
+        }
+        check_cancellation()
+        bool $ipv6 = $width == 16
+        int $family = $ipv6 ? 10 : 2
+        int $memory = JossOS::allocRaw(32)
+        guard ($memory != 0) : {
+            return null
+        }
+        JossOS::zeroRaw($memory, 32)
+        // Family is native endian, port and address are network endian.
+        int $header = $family + (intval($port / 256) << 16) + (($port % 256) << 24)
+        ($ipv6) ? {
+            __joss_mem_write_word($memory, $header)
+            __joss_mem_write_word($memory + 8, self::addressWord($address, 0, 8))
+            __joss_mem_write_word($memory + 16, self::addressWord($address, 8, 8))
+        } : {
+            __joss_mem_write_word($memory, __joss_bit_or($header, self::addressWord($address, 0, 4) << 32))
+        }
+        int $descriptor = __joss_linux_tcp_socket($family)
+        // The established Socket ABI uses zero as its absent descriptor.
+        ($descriptor == 0) ? {
+            $descriptor = __joss_file_syscall_fcntl(0, 1030, 3)
+            __joss_linux_tcp_close(0)
+        }
+        guard ($descriptor > 0) : {
+            JossOS::freeRaw($memory)
+            return null
+        }
+        guard ($timeoutMs == 0 || self::setBlockingTimeout($descriptor, $timeoutMs)) : {
+            JossOS::freeRaw($memory)
+            __joss_linux_tcp_close($descriptor)
+            return null
+        }
+        int $status = - 1
+        unsafe {
+            $status = joss_linux_socket_connect($descriptor, $memory, $ipv6 ? 28 : 16)
+        }
+        JossOS::freeRaw($memory)
+        guard ($status == 0) : {
+            __joss_linux_tcp_close($descriptor)
+            check_cancellation()
+            return null
+        }
+        mixed $socket = null
+        unsafe {
+            $socket = joss_linux_socket_adopt($descriptor)
+        }
+        ($socket == null) ? {
+            __joss_linux_tcp_close($descriptor)
+        }
+        return $socket
+    }
+
+    private static func setBlockingTimeout(int $descriptor, int $timeoutMs) : bool {
+        int $timeval = JossOS::allocRaw(16)
+        guard ($timeval != 0) : {
+            return false
+        }
+        __joss_mem_write_word($timeval, intval($timeoutMs / 1000))
+        __joss_mem_write_word($timeval + 8, ($timeoutMs % 1000) * 1000)
+        // SOL_SOCKET, SO_RCVTIMEO and SO_SNDTIMEO on 64-bit Linux.
+        bool $ok = __joss_linux_tcp_setsockopt($descriptor, 20, $timeval) == 0 && __joss_linux_tcp_setsockopt($descriptor, 21, $timeval) == 0
+        JossOS::freeRaw($timeval)
+        return $ok
+    }
+
+    private static func addressWord(array<int> $address, int $start, int $width): int {
+        int $word = 0
+        int $index = 0
+        while ($index < $width) {
+            $word = __joss_bit_or($word, $address [$start + $index] << ($index * 8))
+            $index++
+        }
+        return $word
+    }
+}

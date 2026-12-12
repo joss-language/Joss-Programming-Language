@@ -1,0 +1,124 @@
+// SQLite WAL replay for a stable copy of a database and its write-ahead log.
+public record JossSQLiteWALChecksum(int $first, int $second)
+
+public record JossSQLiteWALCommit(int $end, int $pages)
+
+public class JossSQLiteWAL {
+    public static func apply(JossBytes $base, JossBytes $wal, int $maxBytes): JossBytes {
+        map $header = JossSQLiteFormat::parseHeader($base)
+        int $pageSize = intval($header ["pageSize"])
+        guard (intval($header ["readVersion"]) == 2 && intval($header ["writeVersion"]) == 2 && $base->len() % $pageSize == 0) : {
+            throw "SQLite WAL replay requires a complete WAL-mode database image"
+        }
+        guard ($maxBytes >= $base->len()) : {
+            throw "SQLite WAL database exceeds the configured byte limit"
+        }
+        ($wal->len() == 0) ? {
+            return $base
+        }
+        JossSQLiteWALCommit $commit = self::lastCommit($wal, $pageSize)
+        ($commit->end == 32) ? {
+            return $base
+        }
+        int $size = $commit->pages * $pageSize
+        guard ($size <= $maxBytes) : {
+            throw "SQLite WAL replay exceeds the configured byte limit"
+        }
+
+        // Keep the last committed frame for each page. Frames after the commit
+        // boundary belong to an unfinished transaction.
+        map<string, int> $positions = {
+    }
+    int $frame = 32
+    while ($frame < $commit->end) {
+        int $page = $wal->readU32BE($frame)
+        ($page <= $commit->pages) ? {
+            $positions [strval($page)] = $frame + 24
+        }
+        $frame = $frame + 24 + $pageSize
+    }
+
+    JossBytes $image = new JossBytes()
+    int $page = 1
+    while ($page <= $commit->pages) {
+        string $key = strval($page)
+        int $offset = ($page - 1) * $pageSize
+        (isset($positions [$key])) ? {
+            self::appendPage($image, $wal, intval($positions [$key]), $pageSize)
+        } : {
+            guard ($offset + $pageSize <= $base->len()) : {
+                throw "SQLite WAL commit references a page missing from both files"
+            }
+            self::appendPage($image, $base, $offset, $pageSize)
+        }
+        $page++
+    }
+    return $image
+}
+
+private static func lastCommit(JossBytes $wal, int $pageSize) : JossSQLiteWALCommit {
+    guard ($wal->len() >= 32) : {
+        throw "SQLite WAL header is incomplete"
+    }
+    int $magic = $wal->readU32BE(0)
+    guard (($magic == 931071618 || $magic == 931071619) && $wal->readU32BE(4) == 3007000 && $wal->readU32BE(8) == $pageSize) : {
+        throw "SQLite WAL format or page size is invalid"
+    }
+    // SQLite WAL magic 0x377f0682 stores checksum words in little-endian
+    // order; 0x377f0683 is the big-endian variant.
+    bool $bigEndian = $magic == 931071619
+    JossSQLiteWALChecksum $sum = self::checksum($wal, 0, 24, $bigEndian, new JossSQLiteWALChecksum(0, 0))
+    guard ($sum->first == $wal->readU32BE(24) && $sum->second == $wal->readU32BE(28)) : {
+        throw "SQLite WAL header checksum is invalid"
+    }
+    int $salt1 = $wal->readU32BE(16)
+    int $salt2 = $wal->readU32BE(20)
+    int $commitEnd = 32
+    int $commitPages = 0
+    int $frame = 32
+    int $frameSize = 24 + $pageSize
+    while ($frame + $frameSize <= $wal->len()) {
+        // A reset can leave old frames after the current log.
+        ($wal->readU32BE($frame + 8) != $salt1 || $wal->readU32BE($frame + 12) != $salt2) ? {
+            break
+        }
+        JossSQLiteWALChecksum $head = self::checksum($wal, $frame, 8, $bigEndian, $sum)
+        $sum = self::checksum($wal, $frame + 24, $pageSize, $bigEndian, $head)
+        ($sum->first != $wal->readU32BE($frame + 16) || $sum->second != $wal->readU32BE($frame + 20)) ? {
+            break
+        }
+        guard ($wal->readU32BE($frame) > 0) : {
+            throw "SQLite WAL frame has page number zero"
+        }
+        int $pages = $wal->readU32BE($frame + 4)
+        $frame = $frame + $frameSize
+        ($pages > 0) ? {
+            $commitEnd = $frame
+            $commitPages = $pages
+        }
+    }
+    return new JossSQLiteWALCommit($commitEnd, $commitPages)
+}
+
+private static func checksum(JossBytes $wal, int $start, int $length, bool $bigEndian, JossSQLiteWALChecksum $initial) : JossSQLiteWALChecksum {
+    int $first = $initial->first
+    int $second = $initial->second
+    int $offset = $start
+    while ($offset < $start + $length) {
+        int $word1 = $bigEndian ? $wal->readU32BE($offset) : $wal->readU32LE($offset)
+        int $word2 = $bigEndian ? $wal->readU32BE($offset + 4) : $wal->readU32LE($offset + 4)
+        $first = __joss_bit_and($first + $word1 + $second, 4294967295)
+        $second = __joss_bit_and($second + $word2 + $first, 4294967295)
+        $offset = $offset + 8
+    }
+    return new JossSQLiteWALChecksum($first, $second)
+}
+
+private static func appendPage(JossBytes $output, JossBytes $input, int $start, int $size) : void {
+    int $index = 0
+    while ($index < $size) {
+        $output->writeU8($input->readU8($start + $index))
+        $index++
+    }
+}
+}

@@ -1,60 +1,125 @@
 // Opens a stable, offline SQLite database image. The caller supplies an
 // immutable copy or ensures all writers are closed for the entire operation.
 public class JossSQLiteSnapshot {
-    private JossBytes $image
+    private JossSQLitePages $pages
 
-    public func Init(string $path, int $maxBytes): void {
-        self::checkSidecars($path)
+    public func Init(string $path, int $maxBytes, string $walPath = ""): void {
+        self::checkSidecars($path, $walPath)
+        ($walPath == "") ? {
+            JossSQLitePager $pager = new JossSQLitePager($path, $maxBytes)
+            $this->pages = new JossSQLitePages(null, $pager)
+            return
+        }
         JossBytes $image = JossOS::readFileBytes($path, $maxBytes)
-        self::checkSidecars($path)
-        map $header = JossSQLiteFormat::parseHeader($image)
-        guard (intval($header ["readVersion"]) == 1 && intval($header ["writeVersion"]) == 1) : {
-            throw "SQLite snapshot requires a database in rollback journal mode"
-        }
-        int $pageSize = intval($header ["pageSize"])
-        guard ($image->len() % $pageSize == 0) : {
-            throw "SQLite image is not aligned to complete pages"
-        }
-        int $declaredPages = $image->readU32BE(28)
-        // The page count is authoritative only when both counters match.
-        ($declaredPages > 0 && $image->readU32BE(24) == $image->readU32BE(92)) ? {
-            guard ($declaredPages * $pageSize == $image->len()) : {
-                throw "SQLite snapshot page count does not match its file size"
-            }
-        }
-        $this->image = $image
+        self::checkSidecars($path, $walPath)
+        JossBytes $wal = JossOS::readFileBytes($walPath, $maxBytes)
+        JossBytes $committed = JossSQLiteWAL::apply($image, $wal, $maxBytes)
+        $this->pages = new JossSQLitePages($committed)
     }
 
-    public func findRowid(string $name, int $rowid): map|null {
-        return JossSQLiteBTree::findRowid($this->image, $this->rootPage($name), $rowid)
+    public func findRowid(string $name, int $rowid) : map|null {
+        return JossSQLiteBTree::findInPages($this->pages, $this->rootPage($name), $rowid)
     }
 
     public func scanTable(string $name): array<mixed> {
-        return JossSQLiteBTree::scan($this->image, $this->rootPage($name))
+        return JossSQLiteBTree::scanPages($this->pages, $this->rootPage($name))
     }
 
-    private func rootPage(string $name): int {
-        string $key = strtolower($name)
-        array<mixed> $schema = JossSQLiteBTree::scan($this->image, 1)
-        foreach ($schema as $entry) {
-            array<JossSQLiteField> $fields = $entry ["fields"]
-            guard (count($fields) == 5) : {
-                throw "SQLite schema entry has an invalid field count"
-            }
-            ($fields [0]->value === "table" && strtolower(strval($fields [1]->value)) == $key) ? {
-                int $root = intval($fields [3]->value)
-                guard ($root > 1) : {
-                    throw "SQLite snapshot requires a stored rowid table"
-                }
-                return $root
+    // Projects stored values using the schema's column names. Older records
+    // can omit fields added by ALTER TABLE and require evaluating defaults.
+    public func readRows(string $name): array<map> {
+        array<JossSQLiteField> $table = $this->tableFields($name)
+        map $schema = self::parseTableSchema($table)
+        array<JossSQLiteColumn> $columns = $schema ["columns"]
+        foreach ($columns as $column) {
+            guard (!$column->virtual) : {
+                throw "SQLite named rows cannot evaluate virtual generated columns"
             }
         }
-        throw "SQLite snapshot table not found: " . $name
+        array<mixed> $storageRows = JossSQLiteBTree::scanPages($this->pages, self::tableRoot($table))
+        array<map> $result = []
+        foreach ($storageRows as $record) {
+            array<JossSQLiteField> $fields = $record ["fields"]
+            guard (count($fields) <= count($columns)) : {
+                throw "SQLite named row has more stored fields than declared columns"
+            }
+            map<string, mixed> $row = {
+        }
+        int $index = 0
+        while ($index < count($columns)) {
+            JossSQLiteColumn $column = $columns [$index]
+            ($index >= count($fields)) ? {
+                guard (!$column->rowidAlias) : {
+                    throw "SQLite rowid alias is missing its storage field"
+                }
+                $row [$column->name] = JossSQLiteSchemaReader::omittedValue($column)
+                $index++
+                continue
+            }
+            JossSQLiteField $field = $fields [$index]
+            ($column->rowidAlias) ? {
+                guard ($field->serialType == 0) : {
+                    throw "SQLite rowid alias must have a NULL storage field"
+                }
+                $row [$column->name] = $record ["rowid"]
+            } : {
+                $row [$column->name] = $field->value
+            }
+            $index++
+        }
+        $result [] = $row
     }
+    return $result
+}
 
-    private static func checkSidecars(string $path): void {
-        guard (!file_exists($path . "-journal") &&!file_exists($path . "-wal") &&!file_exists($path . "-shm")) : {
+// Returns parsed metadata from sqlite_schema without executing SQL.
+// The parser accepts ordinary rowid CREATE TABLE definitions only.
+public func schema(string $name): map {
+    return self::parseTableSchema($this->tableFields($name))
+}
+
+private static func parseTableSchema(array<JossSQLiteField> $fields): map {
+    guard (is_string($fields [4]->value)) : {
+        throw "SQLite schema SQL definition is not text"
+    }
+    return JossSQLiteSchemaReader::parse(strval($fields [4]->value))
+}
+
+private func rootPage(string $name): int {
+    return self::tableRoot($this->tableFields($name))
+}
+
+private static func tableRoot(array<JossSQLiteField> $fields): int {
+    int $root = intval($fields [3]->value)
+    guard ($root > 1) : {
+        throw "SQLite snapshot requires a stored rowid table"
+    }
+    return $root
+}
+
+private func tableFields(string $name): array<JossSQLiteField> {
+    string $key = strtolower($name)
+    array<mixed> $schema = JossSQLiteBTree::scanPages($this->pages, 1)
+    foreach ($schema as $entry) {
+        array<JossSQLiteField> $fields = $entry ["fields"]
+        guard (count($fields) == 5) : {
+            throw "SQLite schema entry has an invalid field count"
+        }
+        ($fields [0]->value === "table" && strtolower(strval($fields [1]->value)) == $key) ? {
+            return $fields
+        }
+    }
+    throw "SQLite snapshot table not found: " . $name
+}
+
+private static func checkSidecars(string $path, string $walPath) : void {
+    guard (!file_exists($path . "-journal")) : {
+        throw "SQLite snapshot has a journal or WAL sidecar"
+    }
+    ($walPath == "") ? {
+        guard (!file_exists($path . "-wal") &&!file_exists($path . "-shm")) : {
             throw "SQLite snapshot has a journal or WAL sidecar"
         }
     }
+}
 }

@@ -1,0 +1,130 @@
+// AES-128 block encryption. SubBytes is computed without a secret-indexed table.
+public class JossAES128 {
+    private array<int> $keys
+
+    private static func xtime(int $a): int {
+        return __joss_bit_xor(__joss_bit_and($a << 1, 255), __joss_bit_and(27, 0 - ($a >> 7)))
+    }
+
+    private static func multiply(int $a, int $b): int {
+        int $product = 0
+        int $i = 0
+        while ($i < 8) {
+            $product = __joss_bit_xor($product, __joss_bit_and($a, 0 - __joss_bit_and($b, 1)))
+            $a = self::xtime($a)
+            $b = $b >> 1
+            $i++
+        }
+        return $product
+    }
+
+    private static func subByte(int $a): int {
+        int $inverse = 1
+        int $i = 0
+        // a^254 in GF(2^8), with zero mapped to zero.
+        while ($i < 8) {
+            ($i != 0) ? {
+                $inverse = self::multiply($inverse, $a)
+            }
+            $a = self::multiply($a, $a)
+            $i++
+        }
+        int $result = __joss_bit_xor($inverse, 99)
+        $i = 1
+        while ($i <= 4) {
+            int $rotated = __joss_bit_and($inverse << $i, 255) + ($inverse >> (8 - $i))
+            $result = __joss_bit_xor($result, $rotated)
+            $i++
+        }
+        return $result
+    }
+
+    public func Init(array<int> $key) : void {
+        guard (count($key) == 16) : {
+            throw "AES-128 requires a 16-byte key"
+        }
+        array<int> $keys = []
+        foreach ($key as $byte) {
+            guard ($byte >= 0 && $byte <= 255) : {
+                throw "Invalid AES-128 key byte"
+            }
+            $keys [] = $byte
+        }
+        int $roundConstant = 1
+        int $offset = 16
+        while ($offset < 176) {
+            int $a = $keys [$offset - 4]
+            int $b = $keys [$offset - 3]
+            int $c = $keys [$offset - 2]
+            int $d = $keys [$offset - 1]
+            ($offset % 16 == 0) ? {
+                int $previous = $a
+                $a = __joss_bit_xor(self::subByte($b), $roundConstant)
+                $b = self::subByte($c)
+                $c = self::subByte($d)
+                $d = self::subByte($previous)
+                $roundConstant = self::xtime($roundConstant)
+            }
+            $keys [] = __joss_bit_xor($keys [$offset - 16], $a)
+            $keys [] = __joss_bit_xor($keys [$offset - 15], $b)
+            $keys [] = __joss_bit_xor($keys [$offset - 14], $c)
+            $keys [] = __joss_bit_xor($keys [$offset - 13], $d)
+            $offset += 4
+        }
+        $this->keys = $keys
+    }
+
+    private static func mixColumns(array<int> $block) : void {
+        int $offset = 0
+        while ($offset < 16) {
+            int $a = $block [$offset]
+            int $b = $block [$offset + 1]
+            int $c = $block [$offset + 2]
+            int $d = $block [$offset + 3]
+            int $total = __joss_bit_xor(__joss_bit_xor($a, $b), __joss_bit_xor($c, $d))
+            $block [$offset] = __joss_bit_xor(__joss_bit_xor($a, $total), self::xtime(__joss_bit_xor($a, $b)))
+            $block [$offset + 1] = __joss_bit_xor(__joss_bit_xor($b, $total), self::xtime(__joss_bit_xor($b, $c)))
+            $block [$offset + 2] = __joss_bit_xor(__joss_bit_xor($c, $total), self::xtime(__joss_bit_xor($c, $d)))
+            $block [$offset + 3] = __joss_bit_xor(__joss_bit_xor($d, $total), self::xtime(__joss_bit_xor($d, $a)))
+            $offset += 4
+        }
+    }
+
+    public func encrypt(array<int> $input): array<int> {
+        guard (count($input) == 16) : {
+            throw "AES encryption requires a 16-byte block"
+        }
+        array<int> $state = []
+        array<int> $keys = $this->keys
+        int $i = 0
+        while ($i < 16) {
+            int $byte = $input [$i]
+            guard ($byte >= 0 && $byte <= 255) : {
+                throw "Invalid AES input byte"
+            }
+            $state [] = __joss_bit_xor($byte, $keys [$i])
+            $i++
+        }
+        array<int> $shift = [0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12, 1, 6, 11]
+        int $round = 1
+        while ($round <= 10) {
+            array<int> $next = []
+            $i = 0
+            while ($i < 16) {
+                $next [] = self::subByte($state [$shift [$i]])
+                $i++
+            }
+            ($round < 10) ? {
+                self::mixColumns($next)
+            }
+            $i = 0
+            while ($i < 16) {
+                $next [$i] = __joss_bit_xor($next [$i], $keys [$round * 16 + $i])
+                $i++
+            }
+            $state = $next
+            $round++
+        }
+        return $state
+    }
+}

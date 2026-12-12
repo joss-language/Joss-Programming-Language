@@ -7,6 +7,72 @@ public func checkSQLiteTree(): void {
         throw "The SQLite reader did not preserve table rowids and ordering"
     }
     string $table = env("JOSS_SQLITE_IMAGE_TABLE", "values_fixture")
+    map $metadata = $snapshot->schema("orders table")
+    array<JossSQLiteColumn> $columns = $metadata ["columns"]
+    guard ($metadata ["table"] === "orders table" && $metadata ["rowidAlias"] === "row key" && count($columns) == 4 && $columns [0]->primaryKey &&!$columns [1]->primaryKey && $columns [2]->declaredType === "DECIMAL(10, 2)" && $columns [3]->declaredType === "") : {
+        throw "SQLite snapshot did not decode the stored schema metadata"
+    }
+    mixed $aliasRow = $snapshot->findRowid("orders table", 42)
+    guard ($aliasRow != null && intval($aliasRow ["rowid"]) == 42) : {
+        throw "SQLite table-level INTEGER PRIMARY KEY did not map to rowid"
+    }
+    array<map> $named = $snapshot->readRows("orders table")
+    guard (count($named) == 1 && intval($named [0] ["row key"]) == 42 && $named [0] ["label"] === "primary key, ignored" && $named [0] ["untyped"] === null) : {
+        throw "SQLite named rows did not resolve the alias or preserve stored values"
+    }
+    array<map> $evolved = $snapshot->readRows("evolved")
+    guard (count($evolved) == 2 && $evolved [0] ["id"] === 10 && $evolved [0] ["title"] === "old") : {
+        throw "SQLite snapshot changed the original fields on an older record"
+    }
+    JossBytes $oldPayload = $evolved [0] ["payload"]
+    JossBytes $newPayload = $evolved [1] ["payload"]
+    guard ($evolved [0] ["greeting"] === "can't ñ 日本語" && $evolved [0] ["quantity"] === - 17 && $evolved [0] ["rating"] === "0.125" && $evolved [0] ["quoted_number"] === 7 && $evolved [0] ["optional"] === null && $oldPayload->len() == 3 && $oldPayload->readU8(1) == 0 && $oldPayload->readU8(2) == 255) : {
+        throw "SQLite snapshot did not reconstruct defaults for an older record"
+    }
+    guard ($evolved [1] ["id"] === 20 && $evolved [1] ["greeting"] === null && $evolved [1] ["quantity"] === 5 && $evolved [1] ["rating"] === "0.5" && $evolved [1] ["quoted_number"] === 9 && $newPayload->len() == 0 && $evolved [1] ["optional"] === "present") : {
+        throw "SQLite snapshot replaced stored values on a newer record"
+    }
+    bool $virtualRejected = false
+    try {
+        $snapshot->readRows("computed")
+    }  catch ($failure) {
+        $virtualRejected = str_contains(strval($failure), "virtual generated columns")
+    }
+    guard ($virtualRejected) : {
+        throw "SQLite snapshot mislabeled a field after a virtual column"
+    }
+    JossSQLitePager $pager = new JossSQLitePager($path, $limit)
+    int $pageCount = $pager->pageCount()
+    JossBytes $firstPage = $pager->readPage(1)
+    JossBytes $lastPage = $pager->readPage($pageCount)
+    guard ($pageCount > 1 && $pager->pageSize() == 512 && $firstPage->readU8(0) == 83 && $lastPage->len() == 512) : {
+        throw "SQLite pager did not read the first and last complete pages"
+    }
+    bool $invalidPage = false
+    try {
+        $pager->readPage($pageCount + 1)
+    }  catch ($failure) {
+        $invalidPage = str_contains(strval($failure), "outside the image")
+    }
+    guard ($invalidPage) : {
+        throw "SQLite pager did not reject a page outside the image"
+    }
+    // At 512 bytes per page this table needs interior pages below the root.
+    array<mixed> $deep = $snapshot->scanTable("deep_fixture")
+    guard (count($deep) == 220) : {
+        throw "SQLite paged scan did not reach every leaf of the deep table"
+    }
+    int $i = 0
+    while ($i < 220) {
+        guard (intval($deep [$i] ["rowid"]) == $i + 1) : {
+            throw "SQLite paged scan did not preserve ascending rowids"
+        }
+        $i++
+    }
+    mixed $middle = $snapshot->findRowid("deep_fixture", 111)
+    guard ($middle != null && intval($middle ["rowid"]) == 111) : {
+        throw "SQLite paged lookup did not descend through interior pages"
+    }
     mixed $start = $snapshot->findRowid($table, - 4)
     mixed $overflowRow = $snapshot->findRowid($table, 5)
     mixed $end = $snapshot->findRowid($table, 80)

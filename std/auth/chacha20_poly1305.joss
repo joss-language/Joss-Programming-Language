@@ -1,0 +1,74 @@
+// RFC 8439 authenticated encryption. A nonce is single-use per key.
+public class JossChaCha20Poly1305 {
+    private static func appendPadded(array<int> $output, array<int> $input): void {
+        foreach ($input as $byte) {
+            $output [] = $byte
+        }
+        int $remainder = count($input) % 16
+        ($remainder != 0) ? {
+            int $padding = 16 - $remainder
+            while ($padding > 0) {
+                $output [] = 0
+                $padding--
+            }
+        }
+    }
+
+    private static func appendLength(array<int> $output, int $length) : void {
+        int $index = 0
+        while ($index < 8) {
+            $output [] = __joss_bit_and($length, 255)
+            $length = $length >> 8
+            $index++
+        }
+    }
+
+    private static func tag(array<int> $key, array<int> $nonce, array<int> $aad, array<int> $ciphertext): array<int> {
+        array<int> $zero = []
+        int $index = 0
+        while ($index < 32) {
+            $zero [] = 0
+            $index++
+        }
+        array<int> $polyKey = JossChaCha20::apply($key, $nonce, 0, $zero)
+        array<int> $message = []
+        self::appendPadded($message, $aad)
+        self::appendPadded($message, $ciphertext)
+        self::appendLength($message, count($aad))
+        self::appendLength($message, count($ciphertext))
+        return JossPoly1305::tag($polyKey, $message)
+    }
+
+    public static func seal(array<int> $key, array<int> $nonce, array<int> $aad, array<int> $plaintext): array<int> {
+        array<int> $ciphertext = JossChaCha20::apply($key, $nonce, 1, $plaintext)
+        array<int> $tag = self::tag($key, $nonce, $aad, $ciphertext)
+        foreach ($tag as $byte) {
+            $ciphertext [] = $byte
+        }
+        return $ciphertext
+    }
+
+    public static func open(array<int> $key, array<int> $nonce, array<int> $aad, array<int> $sealed): array<int> {
+        int $length = count($sealed) - 16
+        guard ($length >= 0) : {
+            throw "ChaCha20-Poly1305 authentication failed"
+        }
+        array<int> $ciphertext = []
+        int $index = 0
+        while ($index < $length) {
+            $ciphertext [] = $sealed [$index]
+            $index++
+        }
+        array<int> $tag = self::tag($key, $nonce, $aad, $ciphertext)
+        int $difference = 0
+        $index = 0
+        while ($index < 16) {
+            $difference = __joss_bit_or($difference, __joss_bit_xor($tag [$index], $sealed [$length + $index]))
+            $index++
+        }
+        guard ($difference == 0) : {
+            throw "ChaCha20-Poly1305 authentication failed"
+        }
+        return JossChaCha20::apply($key, $nonce, 1, $ciphertext)
+    }
+}

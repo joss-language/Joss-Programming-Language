@@ -1,0 +1,134 @@
+// DNS-over-TCP against a configured numeric recursive server.
+public class JossLinuxDNS {
+    public static func connectSystem(string $host, int $port): mixed {
+        guard ($port > 0 && $port <= 65535) : {
+            return null
+        }
+        array<int> $numeric = JossIPAddress::parse($host)
+        (count($numeric) > 0) ? {
+            return JossLinuxTCP::connectBytes($numeric, $port)
+        }
+        array<JossDNSAddress> $local = JossLinuxDNSConfig::hosts(self::readConfig("/etc/hosts"), $host)
+        (count($local) > 0) ? {
+            return self::connectCandidates($local, $port)
+        }
+        JossDNSConfiguration $config = JossLinuxDNSConfig::parse(self::readConfig("/etc/resolv.conf"))
+        foreach (JossLinuxDNSConfig::candidates($host, $config) as $name) {
+            foreach ([1, 28] as $kind) {
+                foreach ($config->servers as $server) {
+                    try {
+                        JossDNSReply $reply = self::lookup($name, $kind, $server)
+                        ($reply->code == 0) ? {
+                            mixed $socket = self::connectCandidates($reply->addresses, $port)
+                            ($socket !== null) ? {
+                                return $socket
+                            }
+                            break
+                        }
+                        ($reply->code == 3) ? {
+                            break
+                        }
+                    }  catch ($error) {
+                        check_cancellation()
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private static func connectCandidates(array<JossDNSAddress> $addresses, int $port) : mixed {
+        foreach ($addresses as $address) {
+            mixed $socket = JossLinuxTCP::connectBytes($address->bytes, $port)
+            ($socket !== null) ? {
+                return $socket
+            }
+        }
+        return null
+    }
+
+    private static func readConfig(string $path) : string {
+        guard (file_exists($path)) : {
+            return ""
+        }
+        JossBytes $file = JossOS::readFileBytes($path, 1048576)
+        array<string> $characters = []
+        foreach ($file->data as $byte) {
+            guard ($byte != 0) : {
+                throw "DNS configuration contains a NUL byte"
+            }
+            $characters [] = chr($byte)
+        }
+        return implode("", $characters)
+    }
+
+    public static func lookup(string $host, int $kind, string $server, int $port = 53, int $timeoutMs = 5000) : JossDNSReply {
+        guard ($timeoutMs > 0) : {
+            throw "DNS socket timeout must be positive"
+        }
+        string $name = $host
+        map<string, bool> $visited = {
+    }
+    int $remaining = 16
+    while ($remaining > 0) {
+        check_cancellation()
+        JossDNSReply $reply = self::exchange($name, $kind, $server, $port, $timeoutMs)
+        array<JossDNSAddress> $addresses = $reply->addresses
+        string $canonical = $reply->canonicalName
+        string $current = strtolower($name)
+        (str_ends_with($current, ".")) ? {
+            $current = substr($current, 0, strlen($current) - 1)
+        }
+        ($reply->code != 0 || count($addresses) > 0 || $current == $canonical) ? {
+            return $reply
+        }
+        $visited [$current] = true
+        guard (!isset($visited [$canonical])) : {
+            throw "DNS lookup encountered a circular alias"
+        }
+        $name = $canonical
+        $remaining--
+    }
+    throw "DNS lookup exceeded the alias limit"
+}
+
+private static func exchange(string $name, int $kind, string $server, int $port, int $timeoutMs) : JossDNSReply {
+    array<int> $random = __joss_csprng_read32()
+    int $id = $random [0] * 256 + $random [1]
+    JossBytes $question = JossDNSMessage::query($name, $kind, $id)
+    JossBytes $frame = new JossBytes()
+    $frame->writeU16BE($question->len())
+    foreach ($question->data as $byte) {
+        $frame->writeU8($byte)
+    }
+
+    mixed $socket = JossLinuxTCP::connectAddress($server, $port, $timeoutMs)
+    guard ($socket !== null) : {
+        throw "Could not connect to the configured DNS server"
+    }
+    defer __joss_tcp_close($socket)
+    guard (__joss_tcp_write_byte_array($socket, $frame->data) == $frame->len()) : {
+        throw "Could not write the DNS query frame"
+    }
+    array<int> $prefix = __joss_tcp_read_byte_array($socket, 2)
+    guard (count($prefix) == 2) : {
+        throw "DNS TCP reply is missing its length"
+    }
+    int $size = $prefix [0] * 256 + $prefix [1]
+    guard ($size >= 12) : {
+        throw "DNS TCP reply is shorter than its header"
+    }
+    array<int> $bytes = __joss_tcp_read_byte_array($socket, $size)
+    guard (count($bytes) == $size) : {
+        throw "DNS TCP reply is incomplete"
+    }
+    JossBytes $packet = new JossBytes()
+    $packet->data = $bytes
+    $packet->len = $size
+    JossDNSReply $reply = JossDNSMessage::answer($packet, $name, $kind, $id)
+    guard (!$reply->truncated) : {
+        throw "DNS server returned a truncated TCP reply"
+    }
+    return $reply
+}
+}

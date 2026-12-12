@@ -4,6 +4,7 @@ import (
 	"embed"
 	"io/fs"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -19,8 +20,14 @@ var (
 	stdlibUnits     []semanticanalyzer.SourceUnit
 )
 
-// GetStdlibUnits returns the pre-parsed SourceUnits for all canonical Joss standard library modules.
+// GetStdlibUnits returns the standard library for the compiler host.
 func GetStdlibUnits() []semanticanalyzer.SourceUnit {
+	return GetStdlibUnitsForTarget(runtime.GOOS, runtime.GOARCH)
+}
+
+// GetStdlibUnitsForTarget selects platform modules before semantic analysis.
+// Platform modules in std/sys and std/net may end in .os.joss or .os-arch.joss.
+func GetStdlibUnitsForTarget(osName, arch string) []semanticanalyzer.SourceUnit {
 	stdlibUnitsOnce.Do(func() {
 		units := make([]semanticanalyzer.SourceUnit, 0)
 		_ = fs.WalkDir(stdlibFS, ".", func(path string, d fs.DirEntry, err error) error {
@@ -50,9 +57,23 @@ func GetStdlibUnits() []semanticanalyzer.SourceUnit {
 		})
 		stdlibUnits = units
 	})
-	res := make([]semanticanalyzer.SourceUnit, len(stdlibUnits))
-	copy(res, stdlibUnits)
-	return res
+	result := make([]semanticanalyzer.SourceUnit, 0, len(stdlibUnits))
+	for _, unit := range stdlibUnits {
+		systemModule := strings.HasPrefix(unit.Path, "<std/sys/")
+		if systemModule || strings.HasPrefix(unit.Path, "<std/net/") {
+			targetOS := osName
+			if systemModule && osName == "android" {
+				targetOS = "linux"
+			}
+			base := strings.TrimSuffix(unit.Path, ".joss>")
+			suffix := strings.TrimPrefix(filepath.Ext(base), ".")
+			if suffix != "" && suffix != targetOS && suffix != targetOS+"-"+arch {
+				continue
+			}
+		}
+		result = append(result, unit)
+	}
+	return result
 }
 
 // FrameworkSchemaSource returns the canonical Joss-only framework schema

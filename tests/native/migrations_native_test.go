@@ -155,3 +155,73 @@ public class AddForeignConstraint extends Migration {
 		}
 	}
 }
+
+func TestNativeChangeDatabaseCopiesRowsAndPreservesActiveConfigOnError(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"env.joss": "DB=sqlite\nDB_DATABASE=source.sqlite\nDB_PATH=source.sqlite\nDEST_DB=sqlite\nDEST_DB_PATH=target.sqlite\nPREFIX=js_\n",
+		"app/database/migrations/20260101000000_create_copy_fixture.joss": `
+public class CreateCopyFixture extends Migration {
+    public func up(): void {
+        Schema::create("entries", func(Blueprint $columns): void {
+            $columns->id()
+            $columns->text("title")
+            $columns->text("amount")
+        })
+        __joss_db_execute("ALTER TABLE js_entries ADD COLUMN payload BLOB")
+    }
+}
+`,
+		"seed.joss": `__joss_db_execute("INSERT INTO js_entries (id, title, amount, payload) VALUES (?, ?, ?, X'0001FF000102030400AABBCCDDEEFF807F'), (42, '', '', X''), (43, '', '', NULL)", [41, "Otoño 日本語", "999.1234567890123456789"])`,
+		"verify.joss": `
+mixed $row = GranDB::table("entries")->find(41)
+guard (is_map($row) && $row["title"] === "Otoño 日本語" && $row["amount"] === "999.1234567890123456789" && GranDB::table("roles")->count() == 2) : {
+    throw "The copied rows do not match the source"
+}
+array $blobs = __joss_db_query("SELECT typeof(payload) AS kind, hex(payload) AS bytes FROM js_entries ORDER BY id")
+guard (count($blobs) == 3 && $blobs[0]["kind"] === "blob" && $blobs[0]["bytes"] === "0001FF000102030400AABBCCDDEEFF807F" && $blobs[1]["kind"] === "blob" && $blobs[1]["bytes"] === "" && $blobs[2]["kind"] === "null") : {
+    throw "The migration did not preserve SQLite binary values"
+}
+print("NATIVE_CHANGE_DB_OK")
+`,
+	}
+	for name, contents := range files {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	joss := wbBuildJossCLI(t)
+	run := func(args ...string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, joss, args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	for _, args := range [][]string{{"migrate"}, {"run", "seed.joss"}, {"change", "db", "migrate"}, {"run", "verify.joss"}} {
+		if out, err := run(args...); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+	}
+	envFile := filepath.Join(dir, "env.joss")
+	cfg, err := os.ReadFile(envFile)
+	if err != nil || !strings.Contains(string(cfg), "DB_DATABASE=target.sqlite\n") {
+		t.Fatalf("successful migration did not select the destination: %v", err)
+	}
+	bad := strings.Replace(string(cfg), "DEST_DB_PATH=target.sqlite", "DEST_DB_PATH=source.sqlite", 1)
+	if err := os.WriteFile(envFile, []byte(bad), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run("change", "db", "migrate"); err == nil || !strings.Contains(out, "UNIQUE constraint failed") {
+		t.Fatalf("duplicate row did not stop the migration: %v\n%s", err, out)
+	}
+	after, err := os.ReadFile(envFile)
+	if err != nil || string(after) != bad {
+		t.Fatalf("failed migration changed the active configuration: %v", err)
+	}
+}

@@ -160,6 +160,7 @@ func isNativeOnlyStdlibUnit(path string) bool {
 	p := strings.Trim(filepath.ToSlash(path), "<>")
 	for _, suffix := range []string{
 		"std/database/db_native.joss",
+		"std/database/sqlite_ffi.joss",
 		"std/database/mysql_native.joss",
 		"std/auth/rsa_native.joss",
 		"std/date/datetime.joss",

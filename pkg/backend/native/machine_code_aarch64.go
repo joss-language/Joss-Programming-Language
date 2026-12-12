@@ -4124,6 +4124,9 @@ func (b *ARM64Builder) emitAtomicCountChange(offset uint32, retryLabel string, i
 func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.emitDesktopHost()
 	b.emitNativeFileStreams()
+	if b.target.OS == "linux" || b.target.OS == "android" {
+		b.emitLinuxSocketAddressPrimitives()
+	}
 	b.emitNativeProcess()
 	b.emitHTTPContextClear()
 	b.emitTaskCancelCallback()
@@ -6557,7 +6560,7 @@ func (b *ARM64Builder) emitExtendedValueKind() {
 		}
 	}
 
-	if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen", "fn_Socket_tcp", "Socket_tcp", "fn_Socket_tls", "Socket_tls", "fn_Socket_send", "Socket_send") {
+	if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen", "fn_Socket_tcp", "Socket_tcp", "fn_Socket_tls", "Socket_tls", "fn_Socket_send", "Socket_send") || programUsesAny(b.prog, "joss_linux_socket_connect") {
 		b.emitNativeServer()
 	}
 }
@@ -6727,7 +6730,7 @@ func (b *ARM64Builder) emitProgram(prog *ir.Program, jitMode bool) error {
 
 	if b.usesExtendedStdlib {
 		b.emitGranDBAndStdlibARM64()
-	} else if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen", "fn_Socket_tcp", "Socket_tcp", "fn_Socket_tls", "Socket_tls", "fn_Socket_send", "Socket_send") {
+	} else if b.hasRelocTarget("fn_Server_start", "Server_start", "fn_Socket_listen", "Socket_listen", "fn_Socket_tcp", "Socket_tcp", "fn_Socket_tls", "Socket_tls", "fn_Socket_send", "Socket_send") || programUsesAny(b.prog, "joss_linux_socket_connect") {
 		b.emitNativeServer()
 	}
 	// Arithmetic and ordering on mixed values emit implicit conversion calls.

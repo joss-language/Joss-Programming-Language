@@ -51,7 +51,14 @@ func prepareTestProgram(t *testing.T, source string, name string) *ir.Program {
 
 func prepareGranDBStdlibTestProgram(t *testing.T, source string, name string) *ir.Program {
 	t.Helper()
-	p := parser.NewParser(parser.NewLexer(source))
+	// Keep this fixture free of database transports. Calls that require one
+	// should still fail compilation because the database runtime is absent.
+	const noMySQLRuntime = `
+public func __joss_mysql_insert_id(string $sql, array $bindings) : mixed {
+    throw "MySQL runtime excluded from this compiler fixture"
+}
+`
+	p := parser.NewParser(parser.NewLexer(source + noMySQLRuntime))
 	program := p.ParseProgram()
 	if len(p.Errors()) > 0 {
 		t.Fatalf("parser errors: %v", p.Errors())
@@ -59,11 +66,11 @@ func prepareGranDBStdlibTestProgram(t *testing.T, source string, name string) *i
 
 	units := []analyzer.SourceUnit{{Path: name + ".joss", Program: program}}
 	for _, unit := range std.GetStdlibUnits() {
-		if unit.Path == "<std/database/grandb.joss>" || unit.Path == "<std/strings/strings.joss>" || unit.Path == "<std/strings/web_builtins.joss>" {
+		if unit.Path == "<std/database/grandb.joss>" || unit.Path == "<std/database/dialect.joss>" || unit.Path == "<std/strings/strings.joss>" || unit.Path == "<std/strings/web_builtins.joss>" {
 			units = append(units, unit)
 		}
 	}
-	if len(units) != 4 {
+	if len(units) != 5 {
 		t.Fatalf("canonical GranDB/string modules are incomplete: found %d units", len(units))
 	}
 	prepared := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())

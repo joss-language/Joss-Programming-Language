@@ -1,0 +1,138 @@
+// X.509 UTC validity and reference-identity handling for database TLS.
+public class JossX509Identity {
+    private static func digits(JossBytes $bytes, int $offset, int $length): int {
+        int $number = 0
+        int $index = 0
+        while ($index < $length) {
+            int $digit = $bytes->readU8($offset + $index) - 48
+            guard ($digit >= 0 && $digit < 10) : {
+                throw "Invalid X.509 validity digits"
+            }
+            $number = $number * 10 + $digit
+            $index++
+        }
+        return $number
+    }
+
+    public static func epoch(JossBytes $bytes, JossDERElement $element): int {
+        bool $utc = $element->tag == 23
+        int $yearWidth = $utc ? 2 : 4
+        guard (($utc || $element->tag == 24) && $element->end - $element->value == $yearWidth + 11 && $bytes->readU8($element->end - 1) == 90) : {
+            throw "Invalid X.509 validity time encoding"
+        }
+        int $year = self::digits($bytes, $element->value, $yearWidth)
+        ($utc) ? {
+            $year += ($year < 50) ? 2000 : 1900
+        }
+        int $offset = $element->value + $yearWidth
+        int $month = self::digits($bytes, $offset, 2)
+        int $day = self::digits($bytes, $offset + 2, 2)
+        int $hour = self::digits($bytes, $offset + 4, 2)
+        int $minute = self::digits($bytes, $offset + 6, 2)
+        int $second = self::digits($bytes, $offset + 8, 2)
+        guard ($year >= 1 && $month >= 1 && $month <= 12 && $day >= 1 && $day <= __joss_dt_days_in_month($year, $month) && $hour < 24 && $minute < 60 && $second < 60) : {
+            throw "Invalid X.509 validity date"
+        }
+        return __joss_dt_epoch_from_parts($year, $month, $day, $hour, $minute, $second)
+    }
+
+    private static func validDNS(string $host): bool {
+        guard (strlen($host) >= 1 && strlen($host) <= 253) : {
+            return false
+        }
+        array<string> $labels = explode(".", $host)
+        string $top = $labels [count($labels) - 1]
+        bool $numeric = true
+        int $i = 0
+        while ($i < strlen($top)) {
+            int $byte = __joss_string_byte_at($top, $i)
+            $numeric = $numeric && $byte >= 48 && $byte <= 57
+            $i++
+        }
+        guard (!$numeric) : {
+            return false
+        }
+        foreach ($labels as $label) {
+            int $length = strlen($label)
+            guard ($length >= 1 && $length <= 63 && __joss_string_byte_at($label, 0) != 45 && __joss_string_byte_at($label, $length - 1) != 45) : {
+                return false
+            }
+            int $index = 0
+            while ($index < $length) {
+                int $byte = __joss_string_byte_at($label, $index)
+                guard (($byte >= 48 && $byte <= 57) || ($byte >= 97 && $byte <= 122) || $byte == 45) : {
+                    return false
+                }
+                $index++
+            }
+        }
+        return true
+    }
+
+    public static func serverName(string $host): string {
+        $host = strtolower($host)
+        (count(JossIPAddress::parse($host)) != 0) ? {
+            return ""
+        }
+        (str_ends_with($host, ".")) ? {
+            $host = substr($host, 0, strlen($host) - 1)
+        }
+        guard (self::validDNS($host)) : {
+            throw "Invalid TLS server reference name"
+        }
+        return $host
+    }
+
+    public static func matches(string $host, array<string> $dns, array<JossBytes> $addresses) : bool {
+        $host = strtolower($host)
+        array<int> $ip = JossIPAddress::parse($host)
+        (count($ip) != 0) ? {
+            foreach ($addresses as $address) {
+                (self::matchesAddress($ip, $address)) ? {
+                    return true
+                }
+            }
+            return false
+        }
+        ($host != "" && str_ends_with($host, ".")) ? {
+            $host = substr($host, 0, strlen($host) - 1)
+            // A DNS root label does not turn an IPv4 literal into a DNS-ID.
+            guard (count(JossIPAddress::parse($host)) == 0) : {
+                return false
+            }
+        }
+        guard (self::validDNS($host)) : {
+            return false
+        }
+        foreach ($dns as $name) {
+            $name = strtolower($name)
+            ($name == $host) ? {
+                return true
+            }
+            (str_starts_with($name, "*.")) ? {
+                string $suffix = substr($name, 2)
+                (self::validDNS($suffix) && str_ends_with($host, "." . $suffix)) ? {
+                    int $prefixLength = strlen($host) - strlen($suffix) - 1
+                    ($prefixLength > 0 && count(explode(".", substr($host, 0, $prefixLength))) == 1) ? {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
+    }
+
+    private static func matchesAddress(array<int> $ip, JossBytes $address) : bool {
+        guard (count($ip) == $address->len()) : {
+            return false
+        }
+        int $i = 0
+        while ($i < count($ip)) {
+            guard ($address->readU8($i) == $ip [$i]) : {
+                return false
+            }
+            $i++
+        }
+        return true
+    }
+}

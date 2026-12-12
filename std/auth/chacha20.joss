@@ -1,0 +1,99 @@
+// RFC 8439 ChaCha20 with a 96-bit nonce and a 32-bit block counter.
+public class JossChaCha20 {
+    private static func word(array<int> $bytes, int $index): int {
+        return $bytes [$index] + ($bytes [$index + 1] << 8) + ($bytes [$index + 2] << 16) + ($bytes [$index + 3] << 24)
+    }
+
+    private static func rotate(int $value, int $shift): int {
+        return __joss_bit_and($value << $shift, 4294967295) + ($value >> (32 - $shift))
+    }
+
+    private static func quarter(array<int> $state, int $a, int $b, int $c, int $d): void {
+        $state [$a] = __joss_bit_and($state [$a] + $state [$b], 4294967295)
+        $state [$d] = self::rotate(__joss_bit_xor($state [$d], $state [$a]), 16)
+        $state [$c] = __joss_bit_and($state [$c] + $state [$d], 4294967295)
+        $state [$b] = self::rotate(__joss_bit_xor($state [$b], $state [$c]), 12)
+        $state [$a] = __joss_bit_and($state [$a] + $state [$b], 4294967295)
+        $state [$d] = self::rotate(__joss_bit_xor($state [$d], $state [$a]), 8)
+        $state [$c] = __joss_bit_and($state [$c] + $state [$d], 4294967295)
+        $state [$b] = self::rotate(__joss_bit_xor($state [$b], $state [$c]), 7)
+    }
+
+    private static func block(array<int> $initial): array<int> {
+        array<int> $state = []
+        foreach ($initial as $word) {
+            $state [] = $word
+        }
+        int $round = 0
+        while ($round < 10) {
+            self::quarter($state, 0, 4, 8, 12)
+            self::quarter($state, 1, 5, 9, 13)
+            self::quarter($state, 2, 6, 10, 14)
+            self::quarter($state, 3, 7, 11, 15)
+            self::quarter($state, 0, 5, 10, 15)
+            self::quarter($state, 1, 6, 11, 12)
+            self::quarter($state, 2, 7, 8, 13)
+            self::quarter($state, 3, 4, 9, 14)
+            $round++
+        }
+        array<int> $bytes = []
+        int $index = 0
+        while ($index < 16) {
+            int $word = __joss_bit_and($state [$index] + $initial [$index], 4294967295)
+            $bytes [] = __joss_bit_and($word, 255)
+            $bytes [] = __joss_bit_and($word >> 8, 255)
+            $bytes [] = __joss_bit_and($word >> 16, 255)
+            $bytes [] = $word >> 24
+            $index++
+        }
+        return $bytes
+    }
+
+    public static func apply(array<int> $key, array<int> $nonce, int $counter, array<int> $input): array<int> {
+        int $length = count($input)
+        guard (count($key) == 32 && count($nonce) == 12 && $counter >= 0 && $counter < 4294967296) : {
+            throw "Invalid ChaCha20 key length, nonce length, or block counter"
+        }
+        guard ($length <= (4294967296 - $counter) * 64) : {
+            throw "ChaCha20 block counter exhausted"
+        }
+        foreach ($key as $byte) {
+            guard ($byte >= 0 && $byte <= 255) : {
+                throw "Invalid ChaCha20 key byte"
+            }
+        }
+        foreach ($nonce as $byte) {
+            guard ($byte >= 0 && $byte <= 255) : {
+                throw "Invalid ChaCha20 nonce byte"
+            }
+        }
+        array<int> $state = [1634760805, 857760878, 2036477234, 1797285236]
+        int $offset = 0
+        while ($offset < 32) {
+            $state [] = self::word($key, $offset)
+            $offset += 4
+        }
+        $state [] = $counter
+        $state [] = self::word($nonce, 0)
+        $state [] = self::word($nonce, 4)
+        $state [] = self::word($nonce, 8)
+
+        array<int> $output = []
+        $offset = 0
+        while ($offset < $length) {
+            array<int> $stream = self::block($state)
+            int $index = 0
+            while ($index < 64 && $offset < $length) {
+                int $byte = $input [$offset]
+                guard ($byte >= 0 && $byte <= 255) : {
+                    throw "Invalid ChaCha20 input byte"
+                }
+                $output [] = __joss_bit_xor($byte, $stream [$index])
+                $index++
+                $offset++
+            }
+            $state [12] = $state [12] + 1
+        }
+        return $output
+    }
+}

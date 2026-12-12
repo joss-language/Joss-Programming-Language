@@ -1,0 +1,77 @@
+// Bounded DER reader for the certificate structures used by X.509.
+public record JossDERElement(int $tag, int $start, int $value, int $end)
+
+public class JossDERReader {
+    private JossBytes $bytes
+    private int $offset
+    private int $limit
+
+    public func Init(JossBytes $bytes, int $start, int $end): void {
+        guard ($start >= 0 && $start <= $end && $end <= $bytes->len()) : {
+            throw "Invalid DER bounds"
+        }
+        $this->bytes = $bytes
+        $this->offset = $start
+        $this->limit = $end
+    }
+
+    public func done(): bool {
+        return $this->offset == $this->limit
+    }
+
+    public func peek(): int {
+        return $this->done() ? - 1 : $this->bytes->readU8($this->offset)
+    }
+
+    public func next(): JossDERElement {
+        int $start = $this->offset
+        guard ($this->limit - $start >= 2) : {
+            throw "Truncated DER tag or length"
+        }
+        int $tag = $this->bytes->readU8($start)
+        guard (__joss_bit_and($tag, 31) != 31 && $tag != 0) : {
+            throw "Unsupported DER tag"
+        }
+        int $value = $start + 2
+        int $length = $this->bytes->readU8($start + 1)
+        ($length >= 128) ? {
+            int $octets = $length - 128
+            guard ($octets > 0 && $octets <= 4 && $octets <= $this->limit - $value) : {
+                throw "Invalid DER long-form length"
+            }
+            guard ($this->bytes->readU8($value) != 0) : {
+                throw "Non-minimal DER long-form length"
+            }
+            $length = 0
+            while ($octets > 0) {
+                $length = ($length << 8) + $this->bytes->readU8($value)
+                $value++
+                $octets--
+            }
+            guard ($length >= 128) : {
+                throw "Non-minimal DER long-form length"
+            }
+        }
+        guard ($length <= $this->limit - $value) : {
+            throw "DER value exceeds its container"
+        }
+        int $end = $value + $length
+        $this->offset = $end
+        return new JossDERElement($tag, $start, $value, $end)
+    }
+
+    public func require(int $tag): JossDERElement {
+        JossDERElement $element = $this->next()
+        guard ($element->tag == $tag) : {
+            throw "Unexpected DER element tag"
+        }
+        return $element
+    }
+
+    public func children(JossDERElement $parent): JossDERReader {
+        guard ($parent->value >= 0 && $parent->end <= $this->limit) : {
+            throw "DER child container exceeds its parent"
+        }
+        return new JossDERReader($this->bytes, $parent->value, $parent->end)
+    }
+}

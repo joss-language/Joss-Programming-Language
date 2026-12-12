@@ -1,0 +1,130 @@
+// P-256 ECDH with uncompressed SEC 1 public points.
+public record JossP256Point(array<int> $x, array<int> $y, array<int> $z)
+
+public class JossP256 {
+    private static array<int> $b = [48607, 10692, 57186, 55452, 12432, 30852, 1485, 44272, 11990, 63265, 8363, 58786, 18484, 1159, 1565, 56368]
+    private static array<int> $baseX = [5180, 6313, 12500, 31207, 46593, 24557, 38396, 30138, 9488, 30562, 29483, 31227, 21958, 42295, 24438, 6288]
+    private static array<int> $baseY = [22026, 52885, 21335, 56818, 58460, 47641, 47332, 35658, 62245, 56609, 34440, 53992, 23941, 9608, 65304, 34161]
+    private static array<int> $order = [255, 255, 255, 255, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 188, 230, 250, 173, 167, 23, 158, 132, 243, 185, 202, 194, 252, 99, 37, 81]
+
+    public static func validScalar(array<int> $scalar): bool {
+        guard (count($scalar) == 32) : {
+            return false
+        }
+        array<int> $order = JossP256::$order
+        int $borrow = 0
+        int $presence = 0
+        int $i = 31
+        while ($i >= 0) {
+            int $byte = $scalar [$i]
+            guard ($byte >= 0 && $byte <= 255) : {
+                return false
+            }
+            $borrow = ($byte - $order [$i] + $borrow) >> 8
+            $presence = __joss_bit_or($presence, $byte)
+            $i--
+        }
+        return $borrow == - 1 && $presence != 0
+    }
+
+    private static func select(JossP256Point $a, JossP256Point $b, int $mask): JossP256Point {
+        return new JossP256Point(JossP256Field::select($a->x, $b->x, $mask), JossP256Field::select($a->y, $b->y, $mask), JossP256Field::select($a->z, $b->z, $mask))
+    }
+
+    // Jacobian doubling for a = -3.
+    private static func doubled(JossP256Point $p): JossP256Point {
+        array<int> $delta = JossP256Field::square($p->z)
+        array<int> $gamma = JossP256Field::square($p->y)
+        array<int> $beta = JossP256Field::multiply($p->x, $gamma)
+        array<int> $alpha = JossP256Field::multiply(JossP256Field::subtract($p->x, $delta), JossP256Field::add($p->x, $delta))
+        $alpha = JossP256Field::add(JossP256Field::add($alpha, $alpha), $alpha)
+        array<int> $beta2 = JossP256Field::add($beta, $beta)
+        array<int> $beta4 = JossP256Field::add($beta2, $beta2)
+        array<int> $beta8 = JossP256Field::add($beta4, $beta4)
+        array<int> $x = JossP256Field::subtract(JossP256Field::square($alpha), $beta8)
+        array<int> $z = JossP256Field::subtract(JossP256Field::subtract(JossP256Field::square(JossP256Field::add($p->y, $p->z)), $gamma), $delta)
+        array<int> $gamma2 = JossP256Field::square($gamma)
+        array<int> $gamma4 = JossP256Field::add($gamma2, $gamma2)
+        array<int> $gamma8 = JossP256Field::add($gamma4, $gamma4)
+        $gamma8 = JossP256Field::add($gamma8, $gamma8)
+        array<int> $y = JossP256Field::subtract(JossP256Field::multiply($alpha, JossP256Field::subtract($beta4, $x)), $gamma8)
+        return new JossP256Point($x, $y, $z)
+    }
+
+    private static func addAffine(JossP256Point $p, JossP256Point $affine, JossP256Point $doubledAffine): JossP256Point {
+        array<int> $zz = JossP256Field::square($p->z)
+        array<int> $u = JossP256Field::multiply($affine->x, $zz)
+        array<int> $s = JossP256Field::multiply(JossP256Field::multiply($affine->y, $p->z), $zz)
+        array<int> $h = JossP256Field::subtract($u, $p->x)
+        array<int> $hh = JossP256Field::square($h)
+        array<int> $twiceHH = JossP256Field::add($hh, $hh)
+        array<int> $i = JossP256Field::add($twiceHH, $twiceHH)
+        array<int> $j = JossP256Field::multiply($h, $i)
+        array<int> $r = JossP256Field::subtract($s, $p->y)
+        $r = JossP256Field::add($r, $r)
+        array<int> $v = JossP256Field::multiply($p->x, $i)
+        array<int> $x = JossP256Field::subtract(JossP256Field::subtract(JossP256Field::square($r), $j), JossP256Field::add($v, $v))
+        array<int> $yj = JossP256Field::multiply($p->y, $j)
+        array<int> $y = JossP256Field::subtract(JossP256Field::multiply($r, JossP256Field::subtract($v, $x)), JossP256Field::add($yj, $yj))
+        array<int> $z = JossP256Field::subtract(JossP256Field::subtract(JossP256Field::square(JossP256Field::add($p->z, $h)), $zz), $hh)
+        JossP256Point $sum = new JossP256Point($x, $y, $z)
+        // The mixed formula's equal-point case can use the doubled fixed
+        // affine point. The opposite-point case already has Z = 0.
+        int $equal = __joss_bit_and(JossP256Field::zeroMask($h), JossP256Field::zeroMask($r))
+        $sum = self::select($sum, $doubledAffine, $equal)
+        return self::select($sum, $affine, JossP256Field::zeroMask($p->z))
+    }
+
+    private static func multiply(array<int> $scalar, JossP256Point $base): JossP256Point {
+        guard (self::validScalar($scalar)) : {
+            throw "Invalid P-256 private scalar"
+        }
+        JossP256Point $point = new JossP256Point(JossP256Field::zero(), JossP256Field::one(), JossP256Field::zero())
+        JossP256Point $base2 = self::doubled($base)
+        int $i = 0
+        while ($i < 256) {
+            int $bit = __joss_bit_and($scalar [$i >> 3] >> (7 - $i % 8), 1)
+            JossP256Point $twice = self::doubled($point)
+            $point = self::select($twice, self::addAffine($twice, $base, $base2), 0 - $bit)
+            $i++
+        }
+        guard (JossP256Field::zeroMask($point->z) == 0) : {
+            throw "P-256 shared point is at infinity"
+        }
+        array<int> $inverse = JossP256Field::inverse($point->z)
+        array<int> $factor = JossP256Field::square($inverse)
+        return new JossP256Point(JossP256Field::multiply($point->x, $factor), JossP256Field::multiply($point->y, JossP256Field::multiply($factor, $inverse)), JossP256Field::one())
+    }
+
+    private static func decode(array<int> $publicKey): JossP256Point {
+        guard (count($publicKey) == 65 && $publicKey [0] == 4) : {
+            throw "P-256 requires an uncompressed peer point"
+        }
+        array<int> $x = JossP256Field::decode($publicKey, 1)
+        array<int> $y = JossP256Field::decode($publicKey, 33)
+        array<int> $x3 = JossP256Field::multiply(JossP256Field::square($x), $x)
+        array<int> $threeX = JossP256Field::add(JossP256Field::add($x, $x), $x)
+        array<int> $rhs = JossP256Field::add(JossP256Field::subtract($x3, $threeX), JossP256::$b)
+        guard (JossP256Field::zeroMask(JossP256Field::subtract(JossP256Field::square($y), $rhs)) == - 1) : {
+            throw "P-256 peer point is not on the curve"
+        }
+        return new JossP256Point($x, $y, JossP256Field::one())
+    }
+
+    public static func publicKey(array<int> $scalar): array<int> {
+        JossP256Point $point = self::multiply($scalar, new JossP256Point(JossP256::$baseX, JossP256::$baseY, JossP256Field::one()))
+        array<int> $output = [4]
+        foreach (JossP256Field::encode($point->x) as $byte) {
+            $output [] = $byte
+        }
+        foreach (JossP256Field::encode($point->y) as $byte) {
+            $output [] = $byte
+        }
+        return $output
+    }
+
+    public static func sharedSecret(array<int> $scalar, array<int> $peer): array<int> {
+        JossP256Point $point = self::multiply($scalar, self::decode($peer))
+        return JossP256Field::encode($point->x)
+    }
+}

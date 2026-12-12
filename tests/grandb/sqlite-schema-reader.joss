@@ -1,0 +1,29 @@
+string $simple = "CREATE TABLE IF NOT EXISTS \"order,items\" (\"id\" INTEGER PRIMARY KEY, \"title\" VARCHAR(120) NOT NULL, \"amount\" DECIMAL(10, 2) DEFAULT (round(1.25, 2)), CONSTRAINT ck CHECK (title <> 'a,b'), UNIQUE(title))"
+map $schema = JossSQLiteSchemaReader::parse($simple)
+array<JossSQLiteColumn> $columns = $schema ["columns"]
+guard ($schema ["table"] == "order,items" && count($columns) == 3 && $columns [0]->name == "id" && $columns [0]->rowidAlias && $columns [1]->declaredType == "VARCHAR(120)" && $columns [2]->declaredType == "DECIMAL(10, 2)") : {
+    throw "SQLite schema reader failed quoted identifiers or nested expressions"
+}
+
+map $desc = JossSQLiteSchemaReader::parse("CREATE TABLE t (id INTEGER PRIMARY KEY DESC, value TEXT)")
+array<JossSQLiteColumn> $descColumns = $desc ["columns"]
+guard (count($descColumns) == 2 &&!$descColumns [0]->rowidAlias && $descColumns [0]->primaryKey) : {
+    throw "SQLite INTEGER PRIMARY KEY DESC was incorrectly treated as a rowid alias"
+}
+
+map $quoted = JossSQLiteSchemaReader::parse("CREATE TABLE \"weird name\" (\"key value\" INTEGER PRIMARY KEY ASC, note CHARACTER VARYING(32) CHECK (note IS NULL OR note <> 'x,y'))")
+array<JossSQLiteColumn> $quotedColumns = $quoted ["columns"]
+guard ($quoted ["table"] == "weird name" && $quotedColumns [0]->name == "key value" && $quotedColumns [0]->rowidAlias && $quotedColumns [1]->declaredType == "CHARACTER VARYING(32)") : {
+    throw "SQLite schema reader failed quoted names or multi-token types"
+}
+
+bool $rejectedWithoutRowid = false
+try {
+    JossSQLiteSchemaReader::parse("CREATE TABLE bad (id INTEGER, PRIMARY KEY(id)) WITHOUT ROWID")
+}  catch ($error) {
+    $rejectedWithoutRowid = str_contains(strval($error), "rowid tables only")
+}
+guard ($rejectedWithoutRowid) : {
+    throw "SQLite schema reader did not reject WITHOUT ROWID"
+}
+print("SQLITE_SCHEMA_READER_OK")

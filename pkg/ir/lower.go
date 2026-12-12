@@ -1359,7 +1359,7 @@ func (l *Lowerer) lowerTryCatch(s *parser.TryCatchStatement) error {
 			}
 		}
 	}
-	tryBlocks := cleanTryCatchBlocks(append([]*BasicBlock(nil), l.currentFn.Blocks[startTryIdx:]...))
+	tryBlocks := l.finishTryCatchRegion(startTryIdx, fmt.Sprintf("try_exit_%d", tcID))
 	l.currentFn.Blocks = l.currentFn.Blocks[:startTryIdx]
 
 	// 2. Setup catch variable
@@ -1384,7 +1384,7 @@ func (l *Lowerer) lowerTryCatch(s *parser.TryCatchStatement) error {
 			}
 		}
 	}
-	catchBlocks := cleanTryCatchBlocks(append([]*BasicBlock(nil), l.currentFn.Blocks[startCatchIdx:]...))
+	catchBlocks := l.finishTryCatchRegion(startCatchIdx, fmt.Sprintf("catch_exit_%d", tcID))
 	l.currentFn.Blocks = l.currentFn.Blocks[:startCatchIdx]
 
 	// 4. Restore current block and add TryCatchInst
@@ -1418,6 +1418,17 @@ func (l *Lowerer) lowerTryCatch(s *parser.TryCatchStatement) error {
 	}
 
 	return nil
+}
+
+func (l *Lowerer) finishTryCatchRegion(start int, exitLabel string) []*BasicBlock {
+	// Each backend emits the region's normal continuation after its last
+	// block. A guard can add its failure block after the still-open path.
+	last := l.currentFn.Blocks[len(l.currentFn.Blocks)-1]
+	if l.currBlock.Terminator == nil && l.currBlock != last {
+		exit := l.currentFn.NewBlock(exitLabel)
+		l.currBlock.SetTerminator(&JumpTerminator{Target: exit})
+	}
+	return cleanTryCatchBlocks(append([]*BasicBlock(nil), l.currentFn.Blocks[start:]...))
 }
 
 func (l *Lowerer) lowerBlock(block *parser.BlockStatement) error {
@@ -2244,20 +2255,13 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				Callee: "fn_Model_newInstance",
 				Args:   []Value{NewConstString(className)},
 			})
-			if l.prog.Functions[className+"_Init"] != nil {
-				ctorArgs := []Value{objTemp}
-				for _, arg := range e.Arguments {
-					v, err := l.lowerExpression(arg)
-					if err != nil {
-						return nil, err
-					}
-					ctorArgs = append(ctorArgs, v)
+			if ctor := l.prog.Functions[className+"_Init"]; ctor != nil {
+				_, _, source, _ := l.resolveClassMethod(className, "Init")
+				ctorArgs, err := l.lowerConstructorArguments(objTemp, e.Arguments, source, ctor)
+				if err != nil {
+					return nil, err
 				}
-				l.currBlock.AddInstruction(&CallInst{
-					Dest:   nil,
-					Callee: className + "_Init",
-					Args:   ctorArgs,
-				})
+				l.currBlock.AddInstruction(&CallInst{Callee: ctor.Name, Args: ctorArgs})
 			}
 			return objTemp, nil
 		}
@@ -2374,12 +2378,12 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 						}
 					}
 				case *parser.InitStatement:
-					if isOwnClass && !hasCtor {
+					initName := "Init"
+					if m.Name != nil && m.Name.Value != "" {
+						initName = m.Name.Value
+					}
+					if isOwnClass && (!hasCtor || ctorName == className+"_"+initName) {
 						hasCtor = true
-						initName := "Init"
-						if m.Name != nil && m.Name.Value != "" {
-							initName = m.Name.Value
-						}
 						ctorName = className + "_" + initName
 						ctorNode = &parser.MethodStatement{
 							Token:      m.Token,
@@ -2390,7 +2394,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 						}
 					}
 				case *parser.MethodStatement:
-					if isOwnClass && !hasCtor && (m.Name.Value == "Init" || m.Name.Value == "constructor") {
+					if isOwnClass && (m.Name.Value == "Init" || m.Name.Value == "constructor") && (!hasCtor || ctorName == className+"_"+m.Name.Value) {
 						hasCtor = true
 						ctorName = className + "_" + m.Name.Value
 						ctorNode = m
@@ -2433,19 +2437,11 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		}
 
 		if hasCtor {
-			ctorArgs := []Value{objTemp}
-			for _, arg := range e.Arguments {
-				v, err := l.lowerExpression(arg)
-				if err != nil {
-					return nil, err
-				}
-				ctorArgs = append(ctorArgs, v)
+			ctorArgs, err := l.lowerConstructorArguments(objTemp, e.Arguments, ctorNode, l.prog.Functions[ctorName])
+			if err != nil {
+				return nil, err
 			}
-			l.currBlock.AddInstruction(&CallInst{
-				Dest:   nil,
-				Callee: ctorName,
-				Args:   ctorArgs,
-			})
+			l.currBlock.AddInstruction(&CallInst{Callee: ctorName, Args: ctorArgs})
 		}
 
 		return objTemp, nil
@@ -3821,6 +3817,7 @@ func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral, resultABI Type
 	l.activeClosureEnvMap = savedClosureEnvMap
 
 	fnPtr := NewConstFnPtr(closureName, PtrType(TypeVoid))
+	var env Value = NewConstNull(PtrType(StructType("map", nil)))
 	if len(capturedKeys) > 0 {
 		pairs := make([][2]Value, 0, len(capturedKeys))
 		for _, k := range capturedKeys {
@@ -3832,15 +3829,15 @@ func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral, resultABI Type
 		}
 		envMap := l.currentFn.NewTemp(PtrType(StructType("map", nil)), "closure_env_out")
 		l.currBlock.AddInstruction(&NewMapInst{Dest: envMap, Pairs: pairs})
-		closureBox := l.currentFn.NewTemp(PtrType(TypeVoid), "closure_box")
-		l.currBlock.AddInstruction(&CallRuntimeInst{
-			Dest: closureBox,
-			Func: "joss_closure_alloc",
-			Args: []Value{fnPtr, envMap},
-		})
-		return closureBox, nil
+		env = envMap
 	}
-	return fnPtr, nil
+	closureBox := l.currentFn.NewTemp(PtrType(TypeVoid), "closure_box")
+	l.currBlock.AddInstruction(&CallRuntimeInst{
+		Dest: closureBox,
+		Func: "joss_closure_alloc",
+		Args: []Value{fnPtr, env},
+	})
+	return closureBox, nil
 }
 
 func (l *Lowerer) lowerMatchExpression(e *parser.MatchExpression) (Value, error) {
@@ -4626,6 +4623,62 @@ func (l *Lowerer) mapType(lit string) Type {
 		}
 		return TypeI64
 	}
+}
+
+func (l *Lowerer) lowerConstructorArguments(receiver Value, provided []parser.Expression, source *parser.MethodStatement, constructor *Function) ([]Value, error) {
+	args := []Value{receiver}
+	for _, expr := range provided {
+		arg, err := l.lowerExpression(expr)
+		if err != nil {
+			return nil, err
+		}
+		args = append(args, arg)
+	}
+	if source != nil && len(provided) < len(source.Parameters) {
+		// Defaults belong to the constructor frame and can observe earlier
+		// parameters. Explicit expressions above were evaluated in the caller.
+		callerLocals := l.varLocals
+		l.varLocals = make(map[string]Value)
+		defer func() { l.varLocals = callerLocals }()
+		this := l.currentFn.NewTemp(PtrType(receiver.Type()), "default_this")
+		l.currBlock.AddInstruction(&AllocaInst{Dest: this, AllocType: receiver.Type()})
+		l.currBlock.AddInstruction(&StoreInst{Val: receiver, Ptr: this})
+		l.varLocals["this"] = this
+		for i, param := range source.Parameters {
+			target := l.mapType(param.Type.Literal)
+			var arg Value
+			if i < len(provided) {
+				arg = args[i+1]
+			} else {
+				if param.DefaultValue == nil {
+					break
+				}
+				var err error
+				arg, err = l.lowerExpression(param.DefaultValue)
+				if err != nil {
+					return nil, err
+				}
+			}
+			arg = l.unboxIfTyped(l.boxIfMixed(arg, target), target)
+			if i >= len(provided) {
+				args = append(args, arg)
+			}
+			if i+1 < len(source.Parameters) {
+				slot := l.currentFn.NewTemp(PtrType(target), "default_param")
+				l.currBlock.AddInstruction(&AllocaInst{Dest: slot, AllocType: target})
+				l.currBlock.AddInstruction(&StoreInst{Val: arg, Ptr: slot})
+				l.varLocals[cleanVarName(param.Name.Value)] = slot
+			}
+		}
+	} else if source == nil && constructor != nil && len(args) < len(constructor.DefaultArgs) {
+		for _, value := range constructor.DefaultArgs[len(args):] {
+			if value == nil {
+				break
+			}
+			args = append(args, value)
+		}
+	}
+	return args, nil
 }
 
 func (l *Lowerer) lowerConstantDefault(expression parser.Expression, parameterType Type) Value {

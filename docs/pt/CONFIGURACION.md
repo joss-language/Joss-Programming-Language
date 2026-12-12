@@ -34,7 +34,9 @@ DB_USER="usuario"
 DB_PASS="secreto"
 ```
 
-PostgreSQL usa a porta 5432 e aceita `DB_SSLMODE` :
+Para autenticação completa do MySQL com `caching_sha2_password`, configure `DB_MYSQL_RSA_MODULUS_FILE` com o caminho de um arquivo que contenha os 512 caracteres hexadecimais do módulo público RSA-2048 do servidor (expoente 65537). Obtenha o módulo por um canal confiável e entregue o arquivo ao cliente. RSA-OAEP protege a troca da senha. Com `DB_SSLMODE=verify-full`, o MySQL protege a autenticação e as consultas com TLS.
+
+PostgreSQL usa a porta 5432. O driver nativo aceita `DB_SSLMODE=disable`, o padrão em loopback. Use `DB_SSLMODE=verify-full` para exigir TLS e validar o servidor.
 
 ```env
 DB="postgres"
@@ -42,12 +44,12 @@ DB_HOST="127.0.0.1:5432"
 DB_NAME="mi_app"
 DB_USER="usuario"
 DB_PASS="secreto"
-DB_SSLMODE="require"
+DB_SSLMODE="disable"
 ```
 
 Os aliases `postgresql` e `pgx` também são normalizados para PostgreSQL.
 
-O Microsoft SQL Server usa a porta 1433 e aceita `DB_ENCRYPT` :
+O Microsoft SQL Server usa a porta 1433. Use `DB_ENCRYPT=verify-full` para TDS 7.4 sobre TLS 1.2, `DB_ENCRYPT=strict` para TDS 8.0 sobre TLS 1.3 ou `DB_ENCRYPT=disable` para TDS 7.4 em loopback.
 
 ```env
 DB="sqlserver"
@@ -59,6 +61,8 @@ DB_ENCRYPT="disable"
 ```
 
 Os aliases `mssql` e `mssqlserver` também são normalizados para SQL Server.
+
+Para essas conexões TLS, configure `DB_SSLROOTCERT` com um certificado de CA em PEM ou DER. Use em `DB_HOST` o DNS, IPv4 ou IPv6 incluído no SAN do servidor. Para indicar a porta com um endereço IPv6, use `[2001:db8::99]:5432`. O servidor deve oferecer TLS 1.3 com `TLS_CHACHA20_POLY1305_SHA256`, X25519 ou P-256 e um certificado RSA-2048 assinado com SHA-256. O caminho TDS 7.4 usa `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` ou `TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256` e exige a extensão de segredo mestre estendido. As duas versões de TLS usam o mesmo perfil de certificados.
 
 ## Servidor e sessões
 

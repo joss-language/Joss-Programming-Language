@@ -1,0 +1,72 @@
+// Page-sized reads of an immutable SQLite image in rollback mode.
+public class JossSQLitePager {
+    private string $path
+    private int $fileSize
+    private int $pageSize
+    private int $pageCount
+    private int $usable
+    private int $textEncoding
+
+    public func Init(string $path, int $maxBytes): void {
+        self::checkSidecars($path)
+        JossFileRange $header = JossOS::readFileRange($path, 0, 100, $maxBytes)
+        self::checkSidecars($path)
+        map $metadata = JossSQLiteFormat::parseHeader($header->bytes)
+        guard (intval($metadata ["readVersion"]) == 1 && intval($metadata ["writeVersion"]) == 1) : {
+            throw "SQLite snapshot requires a database in rollback journal mode"
+        }
+        int $pageSize = intval($metadata ["pageSize"])
+        guard ($header->fileSize % $pageSize == 0) : {
+            throw "SQLite pager image is not aligned to complete pages"
+        }
+        int $pageCount = intval($header->fileSize / $pageSize)
+        int $declaredPages = $header->bytes->readU32BE(28)
+        ($declaredPages > 0 && $header->bytes->readU32BE(24) == $header->bytes->readU32BE(92)) ? {
+            guard ($pageCount == $declaredPages) : {
+                throw "SQLite snapshot page count does not match its file size"
+            }
+        }
+        $this->path = $path
+        $this->fileSize = $header->fileSize
+        $this->pageSize = $pageSize
+        $this->pageCount = $pageCount
+        $this->usable = $pageSize - intval($metadata ["reserved"])
+        $this->textEncoding = intval($metadata ["encoding"])
+    }
+
+    public func pageSize(): int {
+        return $this->pageSize
+    }
+
+    public func pageCount(): int {
+        return $this->pageCount
+    }
+
+    public func usableSize(): int {
+        return $this->usable
+    }
+
+    public func encoding(): int {
+        return $this->textEncoding
+    }
+
+    public func readPage(int $page): JossBytes {
+        guard ($page > 0 && $page <= $this->pageCount) : {
+            throw "SQLite pager page is outside the image"
+        }
+        self::checkSidecars($this->path)
+        int $offset = ($page - 1) * $this->pageSize
+        JossFileRange $pageResult = JossOS::readFileRange($this->path, $offset, $this->pageSize, $this->fileSize)
+        self::checkSidecars($this->path)
+        guard ($pageResult->fileSize == $this->fileSize) : {
+            throw "SQLite pager image size changed while reading"
+        }
+        return $pageResult->bytes
+    }
+
+    private static func checkSidecars(string $path): void {
+        guard (!file_exists($path . "-journal") &&!file_exists($path . "-wal") &&!file_exists($path . "-shm")) : {
+            throw "SQLite pager requires an immutable image without sidecars"
+        }
+    }
+}

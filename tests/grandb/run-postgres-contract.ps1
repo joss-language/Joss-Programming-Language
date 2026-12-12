@@ -11,7 +11,7 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 $compose = Join-Path $repo "tests/grandb/compose.yaml"
 $project = "grandb-postgres-" + ([guid]::NewGuid().ToString("N").Substring(0, 12))
 $savedEnv = @{}
-foreach ($name in @("GRANDB_TEST_PASSWORD", "DB", "DB_HOST", "DB_NAME", "DB_USER", "DB_PASS", "DB_DATABASE", "DB_SSLMODE")) {
+foreach ($name in @("GRANDB_TEST_PASSWORD", "DB", "DB_HOST", "DB_NAME", "DB_USER", "DB_PASS", "DB_DATABASE", "PREFIX", "DB_PREFIX", "DB_SSLMODE")) {
     $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
 }
 $password = $savedEnv["GRANDB_TEST_PASSWORD"]
@@ -52,17 +52,27 @@ try {
     $env:DB_USER = "joss_test"
     $env:DB_PASS = $password
     $env:DB_DATABASE = $env:DB_NAME
+    $env:DB_PREFIX = ""
     $env:DB_SSLMODE = "disable"
+    $binaryPath = Join-Path $env:TEMP ("grandb-postgres-bytea-" + $project + ".bin")
+    [IO.File]::WriteAllBytes($binaryPath, [byte[]](0, 92, 127, 128, 255))
+    $env:JOSS_GRANDB_BINARY_FILE = $binaryPath
 
     $sources = @(
         @{ Path = (Join-Path $repo "tests/grandb/contract.joss"); Marker = "GRANDB_NATIVE_OK"; Name = "contract" },
-        @{ Path = (Join-Path $repo "tests/grandb/postgres-prepared.joss"); Marker = "POSTGRES_PREPARED_OK"; Name = "postgres-prepared" }
+        @{ Path = (Join-Path $repo "tests/grandb/postgres-prepared.joss"); Marker = "POSTGRES_PREPARED_OK"; Name = "postgres-prepared" },
+        @{ Path = (Join-Path $repo "tests/grandb/query-builder.joss"); Marker = "GRANDB_QUERY_BUILDER_OK"; Name = "query-builder"; Prefix = "orm_" },
+        @{ Path = (Join-Path $repo "tests/grandb/copy-pages.joss"); Marker = "GRANDB_COPY_PAGES_OK"; Name = "copy-pages" }
     )
-    foreach ($case in $sources) { Invoke-Joss @("run", $case.Path) $case.Marker }
+    foreach ($case in $sources) {
+        $env:PREFIX = [string]$case.Prefix
+        Invoke-Joss @("run", $case.Path) $case.Marker
+    }
 
     $outDir = Join-Path $env:TEMP ("joss-grandb-postgres-aot-" + $project)
     New-Item -ItemType Directory -Force -Path $outDir | Out-Null
     foreach ($case in $sources) {
+        $env:PREFIX = [string]$case.Prefix
         $extension = if ($env:OS -eq "Windows_NT") { ".exe" } else { "" }
         $binary = Join-Path $outDir ($case.Name + $extension)
         $buildArgs = @("build", $case.Path)

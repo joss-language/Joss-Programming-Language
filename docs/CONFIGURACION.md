@@ -34,7 +34,9 @@ DB_USER="usuario"
 DB_PASS="secreto"
 ```
 
-PostgreSQL usa el puerto 5432 y acepta `DB_SSLMODE`:
+Para autenticar una cuenta MySQL con caché fría y `caching_sha2_password`, configura `DB_MYSQL_RSA_MODULUS_FILE` con la ruta a un archivo que contenga los 512 caracteres hexadecimales del módulo de la clave pública RSA-2048 del servidor (exponente 65537). Obtén el módulo por un canal de confianza y entrega el archivo al cliente. RSA-OAEP protege el intercambio de la contraseña. Con `DB_SSLMODE=verify-full`, MySQL protege tanto la autenticación como las consultas con TLS.
+
+PostgreSQL usa el puerto 5432. El controlador nativo admite `DB_SSLMODE=disable`, el valor predeterminado en loopback. Para exigir TLS y verificar el servidor, usa `DB_SSLMODE=verify-full`.
 
 ```env
 DB="postgres"
@@ -42,12 +44,12 @@ DB_HOST="127.0.0.1:5432"
 DB_NAME="mi_app"
 DB_USER="usuario"
 DB_PASS="secreto"
-DB_SSLMODE="require"
+DB_SSLMODE="disable"
 ```
 
 Los aliases `postgresql` y `pgx` también se normalizan a PostgreSQL.
 
-Microsoft SQL Server usa el puerto 1433 y acepta `DB_ENCRYPT`:
+Microsoft SQL Server usa el puerto 1433. Usa `DB_ENCRYPT=verify-full` para TDS 7.4 sobre TLS 1.2, `DB_ENCRYPT=strict` para TDS 8.0 sobre TLS 1.3 o `DB_ENCRYPT=disable` para TDS 7.4 en loopback.
 
 ```env
 DB="sqlserver"
@@ -59,6 +61,8 @@ DB_ENCRYPT="disable"
 ```
 
 Los aliases `mssql` y `mssqlserver` también se normalizan a SQL Server.
+
+Para estas conexiones TLS, configura `DB_SSLROOTCERT` con la ruta a un certificado de CA en PEM o DER. Usa en `DB_HOST` el DNS, IPv4 o IPv6 incluido en el SAN del servidor. Para indicar el puerto junto a una IPv6, usa `[2001:db8::99]:5432`. El servidor debe ofrecer TLS 1.3 con `TLS_CHACHA20_POLY1305_SHA256`, X25519 o P-256 y un certificado RSA-2048 firmado con SHA-256. La ruta TDS 7.4 usa `TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256` o `TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256` y requiere la extensión de secreto maestro extendido. El perfil de certificados es el mismo para ambas versiones de TLS.
 
 ## Servidor y sesiones
 

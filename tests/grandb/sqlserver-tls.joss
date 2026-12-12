@@ -1,0 +1,9 @@
+// Run with DB_ENCRYPT=strict against a disposable SQL Server instance.
+guard (__joss_db_is_connected()) : {
+    throw "SQL Server TLS contract requires an active database connection"
+}
+array $rows = __joss_db_query("SELECT encrypt_option FROM sys.dm_exec_connections WHERE session_id = @@SPID", [])
+guard (count($rows) == 1 && $rows [0] ["encrypt_option"] === "TRUE") : {
+    throw "SQL Server did not report encryption on the GranDB connection"
+}
+print("SQLSERVER_TLS_OK")

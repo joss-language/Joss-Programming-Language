@@ -1,0 +1,127 @@
+// TLS record I/O over an already connected socket.
+public class JossTLS13Socket {
+    private mixed $socket
+
+    public func Init(mixed $socket): void {
+        guard ($socket !== null) : {
+            throw "TLS requires an established socket"
+        }
+        $this->socket = $socket
+    }
+
+    private func readExact(int $size): array<int> {
+        array<int> $bytes = __joss_tcp_read_byte_array($this->socket, $size)
+        guard (count($bytes) == $size) : {
+            throw "TLS connection ended in a record"
+        }
+        return $bytes
+    }
+
+    public func readRecord(): array<int> {
+        array<int> $header = $this->readExact(5)
+        int $type = $header [0]
+        int $size = ($header [3] << 8) + $header [4]
+        guard ($header [1] == 3 && $header [2] == 3 && $type >= 20 && $type <= 23) : {
+            throw "Invalid TLS record type or legacy version"
+        }
+        int $limit = ($type == 23) ? 16640 : 16384
+        guard ($size > 0 && $size <= $limit) : {
+            throw "Invalid TLS record length"
+        }
+        array<int> $body = $this->readExact($size)
+        foreach ($body as $byte) {
+            $header [] = $byte
+        }
+        return $header
+    }
+
+    private func writeAll(array<int> $record): void {
+        int $offset = 0
+        int $length = count($record)
+        while ($offset < $length) {
+            array<int> $pending = $record
+            ($offset > 0) ? {
+                $pending = []
+                int $index = $offset
+                while ($index < $length) {
+                    $pending [] = $record [$index]
+                    $index++
+                }
+            }
+            int $sent = __joss_tcp_write_byte_array($this->socket, $pending)
+            guard ($sent > 0 && $sent <= $length - $offset) : {
+                throw "TLS connection could not send a complete record"
+            }
+            $offset += $sent
+        }
+    }
+
+    public func writeClientHello(JossBytes $hello): void {
+        int $size = $hello->len()
+        guard ($size >= 4 && $size <= 16384 && $hello->readU8(0) == 1) : {
+            throw "Invalid TLS ClientHello record length or type"
+        }
+        array<int> $record = [22, 3, 1, $size >> 8, __joss_bit_and($size, 255)]
+        foreach ($hello->data as $byte) {
+            $record [] = $byte
+        }
+        $this->writeAll($record)
+    }
+
+    public func readServerHello(): JossBytes {
+        JossBytes $message = new JossBytes()
+        int $size = 0
+        while ($size == 0 || $message->len() < $size) {
+            array<int> $record = $this->readRecord()
+            ($record [0] == 21 && count($record) == 7) ? {
+                throw "TLS peer rejected ClientHello with alert " . strval($record [6])
+            }
+            guard ($record [0] == 22) : {
+                throw "Expected a plaintext TLS ServerHello record"
+            }
+            int $i = 5
+            while ($i < count($record)) {
+                $message->writeU8($record [$i])
+                $i++
+            }
+            ($size == 0 && $message->len() >= 4) ? {
+                guard ($message->readU8(0) == 2) : {
+                    throw "Expected a TLS ServerHello message"
+                }
+                $size = $message->readU32BE(0) - 33554432 + 4
+                // This profile negotiates at most one P-256 or X25519 key share, a
+                // 32-byte legacy session ID, and the TLS 1.3 version extension.
+                guard ($size >= 44 && $size <= 155) : {
+                    throw "Invalid TLS ServerHello size"
+                }
+            }
+        }
+        guard ($message->len() == $size) : {
+            throw "Unexpected plaintext after TLS ServerHello"
+        }
+        return $message
+    }
+
+    public func readHandshake(JossTLS13RecordCipher $cipher): JossTLS13Plaintext {
+        array<int> $record = $this->readRecord()
+        ($record [0] == 20) ? {
+            guard (count($record) == 6 && $record [5] == 1) : {
+                throw "Invalid TLS 1.3 dummy ChangeCipherSpec"
+            }
+            $record = $this->readRecord()
+        }
+        JossTLS13Plaintext $result = $cipher->open($record)
+        guard ($result->type == 22) : {
+            throw "Expected an encrypted TLS handshake record"
+        }
+        return $result
+    }
+
+    public func readEncrypted(JossTLS13RecordCipher $cipher): JossTLS13Plaintext {
+        return $cipher->open($this->readRecord())
+    }
+
+    public func writeEncrypted(JossTLS13RecordCipher $cipher, int $type, array<int> $content): void {
+        $this->writeAll($cipher->seal($type, $content))
+    }
+}

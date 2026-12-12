@@ -1,0 +1,146 @@
+// Imports a prepared batch into existing schema using the caller's transaction.
+public class JossDatabaseCopyTarget {
+    public static func writePage(string $table, array<JossDatabaseColumn> $columns, array $rows): int {
+        guard (__joss_db_is_connected()) : {
+            throw "GranDB could not connect to write the migration destination"
+        }
+        guard (count($columns) > 0) : {
+            throw "GranDB destination table is missing: " . $table
+        }
+        string $driver = JossDbState::$driver
+        string $tableName = JossDatabaseCopySource::quote($table, $driver)
+        array<string> $fields = []
+        array<string> $parameters = []
+        array<bool> $binaryColumns = []
+        array<JossDatabaseColumn> $writable = []
+        bool $identityInsert = false
+        foreach ($columns as $column) {
+            ($column->generated || ($driver == "sqlsrv" && strtolower($column->typeName) == "timestamp")) ? {
+                continue
+            }
+            $writable [] = $column
+            $fields [] = JossDatabaseCopySource::quote($column->name, $driver)
+            bool $binary = JossDatabaseCopySource::binary($column->typeName, $driver)
+            $binaryColumns [] = $binary
+            $parameters [] = $binary ? self::binaryParameter($driver) : "?"
+            $identityInsert = $identityInsert || ($driver == "sqlsrv" && $column->identity)
+        }
+        guard (count($writable) > 0) : {
+            throw "GranDB destination has no writable columns: " . $table
+        }
+        string $sql = "INSERT INTO " . $tableName . " (" . implode(", ", $fields) . ")"
+        bool $postgresIdentity = false
+        foreach ($writable as $column) {
+            $postgresIdentity = $postgresIdentity || ($driver == "postgres" && $column->identity)
+        }
+        ($postgresIdentity) ? {
+            $sql = $sql . " OVERRIDING SYSTEM VALUE"
+        }
+        $sql = $sql . " VALUES (" . implode(", ", $parameters) . ")"
+        ($identityInsert) ? {
+            __joss_db_execute("SET IDENTITY_INSERT " . $tableName . " ON")
+        }
+        int $written = 0
+        try {
+            foreach ($rows as $row) {
+                array $values = []
+                foreach ($writable as $column) {
+                    guard (array_key_exists($column->name, $row)) : {
+                        throw "GranDB migration row is missing the destination column " . $column->name
+                    }
+                    mixed $value = $row [$column->name]
+                    guard ($value === null || is_string($value)) : {
+                        throw "GranDB migration values must be text, hex or NULL"
+                    }
+                    $values [] = self::binding($column->typeName, $value, $driver)
+                }
+                int $affected = 0
+                ($driver == "sqlite") ? {
+                    $affected = __joss_sqlite_schema_exec(JossDbState::$dbHandle, $sql, $values, $binaryColumns)
+                } : {
+                    $affected = __joss_db_execute($sql, $values)
+                }
+                guard ($affected == 1) : {
+                    throw "GranDB migration insert did not affect exactly one row in " . $table
+                }
+                $written++
+            }
+        }  catch ($failure) {
+            ($identityInsert) ? {
+                __joss_db_execute("SET IDENTITY_INSERT " . $tableName . " OFF")
+            }
+            throw $failure
+        }
+        ($identityInsert) ? {
+            __joss_db_execute("SET IDENTITY_INSERT " . $tableName . " OFF")
+        }
+        return $written
+    }
+
+    public static func synchronizePostgresIdentity(string $table, array<JossDatabaseColumn> $columns) : void {
+        string $quotedTable = JossDatabaseCopySource::quote($table, "postgres")
+        foreach ($columns as $columnSpec) {
+            (!$columnSpec->identity) ? {
+                continue
+            }
+            string $quotedColumn = JossDatabaseCopySource::quote($columnSpec->name, "postgres")
+            array $sequences = __joss_db_query("SELECT pg_get_serial_sequence(?, ?) AS name", [$quotedTable, $columnSpec->name])
+            (count($sequences) == 0 || $sequences [0] ["name"] === null) ? {
+                continue
+            }
+            string $name = strval($sequences [0] ["name"])
+            string $sql = "WITH state AS (SELECT seqrelid, seqincrement, pg_sequence_last_value(seqrelid) AS last_used FROM pg_catalog.pg_sequence WHERE seqrelid = CAST(? AS regclass)), "
+            $sql = $sql . "bounds AS (SELECT CASE WHEN seqincrement > 0 THEN (SELECT MAX(" . $quotedColumn . ") FROM " . $quotedTable . ") ELSE (SELECT MIN(" . $quotedColumn . ") FROM " . $quotedTable . ") END AS edge, state.* FROM state) "
+            $sql = $sql . "SELECT CASE WHEN edge IS NOT NULL AND (last_used IS NULL OR (seqincrement > 0 AND edge > last_used) OR (seqincrement < 0 AND edge < last_used)) THEN setval(seqrelid, edge, true) ELSE 0 END AS advanced FROM bounds"
+            guard (count(__joss_db_query($sql, [$name])) == 1) : {
+                throw "GranDB could not synchronize the PostgreSQL identity for " . $table . "." . $columnSpec->name
+            }
+        }
+    }
+
+    private static func binaryParameter(string $driver) : string {
+        return match ($driver) {
+            "mysql" => "UNHEX(?)",
+            "postgres" => "decode(?, 'hex')",
+            "sqlsrv" => "CONVERT(VARBINARY(MAX), ?, 2)",
+            default => "?"
+        }
+    }
+
+    private static func validHex(string $text) : bool {
+        int $size = strlen($text)
+        ($size % 2 != 0) ? {
+            return false
+        }
+        int $i = 0
+        while ($i < $size) {
+            (__joss_hex_nibble(__joss_string_byte_at($text, $i)) < 0) ? {
+                return false
+            }
+            $i++
+        }
+        return true
+    }
+
+    private static func binding(string $typeName, mixed $value, string $driver) : mixed {
+        ($value === null) ? {
+            return null
+        }
+        string $text = strval($value)
+        (JossDatabaseCopySource::binary($typeName, $driver)) ? {
+            guard (self::validHex($text)) : {
+                throw "GranDB migration encountered invalid binary data"
+            }
+            return $text
+        }
+        string $type = strtolower($typeName)
+        ($type == "boolean" || $type == "bool" || $type == "bit" || $type == "tinyint(1)") ? {
+            string $flag = strtolower($text)
+            guard ($flag == "true" || $flag == "false" || $flag == "1" || $flag == "0") : {
+                throw "GranDB migration encountered an invalid boolean"
+            }
+            return $flag == "true" || $flag == "1"
+        }
+        return $text
+    }
+}

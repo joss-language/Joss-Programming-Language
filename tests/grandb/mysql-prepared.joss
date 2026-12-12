@@ -1,22 +1,22 @@
 // Execute a parameterized write on the disposable MySQL Compose service.
-public func writeMysqlPacket(mixed $socket, JossBytes $payload): void {
+public func writeMysqlPacket(JossDatabaseTransport $socket, JossBytes $payload): void {
     int $size = $payload->len()
     array<int> $packet = [__joss_bit_and($size, 255), __joss_bit_and($size >> 8, 255), __joss_bit_and($size >> 16, 255), 0]
     foreach ($payload->data as $byte) {
         $packet [] = $byte
     }
-    guard (__joss_tcp_write_byte_array($socket, $packet) == count($packet)) : {
+    guard ($socket->write($packet) == count($packet)) : {
         throw "Could not write the full MySQL packet"
     }
 }
 
-public func readMysqlPacket(mixed $socket): JossBytes {
-    array<int> $header = __joss_tcp_read_byte_array($socket, 4)
+public func readMysqlPacket(JossDatabaseTransport $socket): JossBytes {
+    array<int> $header = $socket->read(4)
     guard (count($header) == 4) : {
         throw "Incomplete MySQL packet header"
     }
     int $length = $header [0] + ($header [1] << 8) + ($header [2] << 16)
-    array<int> $bytes = __joss_tcp_read_byte_array($socket, $length)
+    array<int> $bytes = $socket->read($length)
     guard (count($bytes) == $length && $length > 0) : {
         throw "Incomplete MySQL packet payload"
     }
@@ -27,7 +27,7 @@ public func readMysqlPacket(mixed $socket): JossBytes {
     return $payload
 }
 
-guard (env("DB", "") == "mysql" && env("DB_NAME", "") == "joss_grandb_test" && str_starts_with(env("DB_HOST", ""), "127.0.0.1:")) : {
+guard (env("DB", "") == "mysql" && env("DB_NAME", "") == "joss_grandb_test" && (str_starts_with(env("DB_HOST", ""), "127.0.0.1:") || (env("DB_HOST", "") == "mysql" && env("JOSS_GRANDB_TLS_LAB", "") == "1"))) : {
     throw "Use the disposable MySQL service from tests/grandb/compose.yaml"
 }
 guard (__joss_db_is_connected()) : {
@@ -35,7 +35,14 @@ guard (__joss_db_is_connected()) : {
 }
 string $table = "prepared_" . str_replace("-", "", UUID::v4())
 __joss_db_execute("CREATE TABLE " . $table . " (id BIGINT PRIMARY KEY, active BOOLEAN NOT NULL, name VARBINARY(255) NOT NULL, balance DECIMAL(32,2) NOT NULL, note VARCHAR(60) NULL)")
-mixed $socket = JossMySQLState::$fd
+array<map> $crudColumns = __joss_crud_columns($table)
+guard (count($crudColumns) >= 5 && $crudColumns [0] ["Name"] == "id" && strtolower(strval($crudColumns [0] ["Type"])) == "bigint") : {
+    throw "GranDB CRUD catalog did not return the columns in table order"
+}
+JossDatabaseTransport|null $socket = JossMySQLState::$fd
+guard ($socket !== null) : {
+    throw "The MySQL laboratory socket is missing"
+}
 writeMysqlPacket($socket, JossMySQLPreparedWire::prepare("INSERT INTO " . $table . " (id, active, name, balance, note) VALUES (?, ?, ?, ?, ?)"))
 JossMySQLPreparedStatement $prepared = JossMySQLPreparedWire::decodePrepareOk(readMysqlPacket($socket))
 guard ($prepared->columns == 0 && $prepared->parameters == 5) : {
@@ -81,6 +88,10 @@ array $recovered = __joss_db_query("SELECT COUNT(*) AS total FROM " . $table . "
 guard (count($recovered) == 1 && intval($recovered [0] ["total"]) == 1) : {
     throw "MySQL prepared query did not recover after a server error"
 }
+array $wrapped = __joss_db_query("WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < ?) SELECT n FROM seq ORDER BY n", [300])
+guard (count($wrapped) == 300 && intval($wrapped [0] ["n"]) == 1 && intval($wrapped [299] ["n"]) == 300) : {
+    throw "MySQL prepared query did not validate sequence wraparound"
+}
 array $typed = __joss_db_query("SELECT CAST(? AS DOUBLE) AS ratio, CAST(CAST(? AS DECIMAL(20,0)) AS UNSIGNED) AS wide, CAST(? AS DATE) AS day, UNHEX(?) AS bytes", [- 0.15625, "18446744073709551615", "2026-01-02", "410042"])
 guard (count($typed) == 1) : {
     throw "MySQL prepared type query did not return one row"
@@ -90,5 +101,22 @@ JossBytes $binary = $types ["bytes"]
 guard (strval($types ["ratio"]) == "-0.15625" && $types ["wide"] == "18446744073709551615" && $types ["day"] == "2026-01-02" && $binary->len() == 3 && $binary->readU8(1) == 0 && $binary->readU8(2) == 66) : {
     throw "Unexpected MySQL types: ratio=" . strval($types ["ratio"]) . " wide=" . strval($types ["wide"]) . " day=" . strval($types ["day"]) . " bytes=" . strval($binary->len()) . "/" . strval($binary->readU8(1)) . "/" . strval($binary->readU8(2))
 }
+mixed $bytes = file_get_contents(env("JOSS_GRANDB_BINARY_FILE", ""))
+guard (__joss_binary_length($bytes) == 4) : {
+    throw "The MySQL contract requires a four-byte binary fixture"
+}
+string $blobTable = $table . "_blob"
+__joss_db_execute("CREATE TABLE " . $blobTable . " (id INT PRIMARY KEY, payload BLOB)")
+__joss_db_execute("INSERT INTO " . $blobTable . " VALUES (?, ?), (?, X''), (?, ?)", [1, $bytes, 2, 3, null])
+array $blobs = __joss_db_query("SELECT payload FROM " . $blobTable . " WHERE id >= ? ORDER BY id", [1])
+guard (count($blobs) == 3 && $blobs [2] ["payload"] === null) : {
+    throw "MySQL binary parameters did not preserve NULL"
+}
+JossBytes $received = $blobs [0] ["payload"]
+JossBytes $receivedEmpty = $blobs [1] ["payload"]
+guard ($received->len() == 4 && $received->readU8(0) == 0 && $received->readU8(1) == 1 && $received->readU8(2) == 255 && $received->readU8(3) == 0 && $receivedEmpty->len() == 0) : {
+    throw "MySQL binary parameters did not preserve embedded zero bytes or the empty value"
+}
+__joss_db_execute("DROP TABLE " . $blobTable)
 __joss_db_execute("DROP TABLE " . $table)
 print("MYSQL_PREPARED_WIRE_OK")

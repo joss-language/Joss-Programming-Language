@@ -92,3 +92,5 @@ data.csv
 .codex-restore-backup-2026-11-15/
 
 pkg/core/*.sqlit*
+.codex*/
+.gocache*/

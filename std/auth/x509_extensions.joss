@@ -1,0 +1,224 @@
+// Certificate extensions used by the strict database TLS certificate profile.
+public class JossX509Extensions {
+    private bool $ca = false
+    private int $pathLength = - 1
+    private int $usage = - 1
+    private bool $serverAuth = true
+    private array<string> $dns = []
+    private array<JossBytes> $addresses = []
+
+    private static func oid(JossBytes $bytes, JossDERElement $element): string {
+        guard ($element->end > $element->value) : {
+            throw "Empty X.509 extension OID"
+        }
+        string $result = ""
+        bool $start = true
+        int $index = $element->value
+        while ($index < $element->end) {
+            int $byte = $bytes->readU8($index)
+            guard (!$start || $byte != 128) : {
+                throw "Non-minimal X.509 extension OID"
+            }
+            $result = $result . "." . strval($byte)
+            $start = $byte < 128
+            $index++
+        }
+        guard ($start) : {
+            throw "Truncated X.509 extension OID"
+        }
+        return $result
+    }
+
+    private static func readBoolean(JossBytes $bytes, JossDERReader $reader): bool {
+        JossDERElement $value = $reader->require(1)
+        int $byte = $bytes->readU8($value->value)
+        guard ($value->end - $value->value == 1 && ($byte == 0 || $byte == 255)) : {
+            throw "Invalid X.509 DER boolean"
+        }
+        return $byte == 255
+    }
+
+    private func basicConstraints(JossBytes $value, JossDERReader $reader): void {
+        JossDERReader $fields = $reader->children($reader->require(48))
+        ($fields->peek() == 1) ? {
+            $this->ca = self::readBoolean($value, $fields)
+            guard ($this->ca) : {
+                throw "Non-canonical X.509 CA default value"
+            }
+        }
+        (!$fields->done()) ? {
+            JossDERElement $path = $fields->require(2)
+            int $length = $path->end - $path->value
+            int $first = $value->readU8($path->value)
+            guard ($this->ca && $length >= 1 && $length <= 4 && $first < 128 && ($length == 1 || $first > 0 || $value->readU8($path->value + 1) >= 128)) : {
+                throw "Invalid X.509 CA path length"
+            }
+            int $limit = 0
+            int $index = $path->value
+            while ($index < $path->end) {
+                $limit = ($limit << 8) + $value->readU8($index)
+                $index++
+            }
+            $this->pathLength = $limit
+        }
+        guard ($fields->done()) : {
+            throw "Trailing data in X.509 basic constraints"
+        }
+    }
+
+    private func keyUsage(JossBytes $value, JossDERReader $reader): void {
+        JossDERElement $bits = $reader->require(3)
+        int $length = $bits->end - $bits->value
+        int $unused = $value->readU8($bits->value)
+        int $last = $value->readU8($bits->end - 1)
+        guard (($length == 2 || $length == 3) && $unused <= 7 && $last != 0 && __joss_bit_and($last, (1 << $unused) - 1) == 0 && __joss_bit_and($last, 1 << $unused) != 0) : {
+            throw "Invalid X.509 key usage bit string"
+        }
+        guard ($length == 2 || ($unused == 7 && $last == 128)) : {
+            throw "Unsupported X.509 key usage bits"
+        }
+        $this->usage = $value->readU8($bits->value + 1)
+    }
+
+    private func extendedKeyUsage(JossBytes $value, JossDERReader $reader): void {
+        JossDERReader $purposes = $reader->children($reader->require(48))
+        guard (!$purposes->done()) : {
+            throw "Empty X.509 extended key usage"
+        }
+        $this->serverAuth = false
+        while (!$purposes->done()) {
+            string $purpose = self::oid($value, $purposes->require(6))
+            ($purpose == ".43.6.1.5.5.7.3.1" || $purpose == ".85.29.37.0") ? {
+                $this->serverAuth = true
+            }
+        }
+    }
+
+    private func altNames(JossBytes $value, JossDERReader $reader, bool $critical) : void {
+        JossDERReader $names = $reader->children($reader->require(48))
+        guard (!$names->done()) : {
+            throw "Empty X.509 subject alternative name"
+        }
+        while (!$names->done()) {
+            JossDERElement $name = $names->next()
+            int $length = $name->end - $name->value
+            match ($name->tag) {
+                130 => {
+                    guard ($length > 0 && $length <= 253) : {
+                        throw "Invalid X.509 DNS name length"
+                    }
+                    string $text = ""
+                    int $index = $name->value
+                    while ($index < $name->end) {
+                        int $byte = $value->readU8($index)
+                        guard ($byte > 0 && $byte < 128) : {
+                            throw "Invalid X.509 DNS name byte"
+                        }
+                        $text = $text . chr($byte)
+                        $index++
+                    }
+                    $this->dns [] = $text
+                }
+                135 => {
+                    guard ($length == 4 || $length == 16) : {
+                        throw "Invalid X.509 IP address length"
+                    }
+                    $this->addresses [] = $value->slice($name->value, $length)
+                }
+                default => {
+                    guard (!$critical) : {
+                        throw "Unsupported critical X.509 alternative name type"
+                    }
+                }
+            }
+        }
+    }
+
+    private func parseKnownExtension(string $type, JossBytes $value, JossDERReader $reader, bool $critical): void {
+        match ($type) {
+            ".85.29.19" => {
+                $this->basicConstraints($value, $reader)
+            }
+            ".85.29.15" => {
+                $this->keyUsage($value, $reader)
+            }
+            ".85.29.37" => {
+                $this->extendedKeyUsage($value, $reader)
+            }
+            ".85.29.17" => {
+                $this->altNames($value, $reader, $critical)
+            }
+            default => {
+                throw "Unexpected X.509 extension type " . $type
+            }
+        }
+    }
+
+    private func parseExtension(string $type, JossBytes $value, bool $critical): void {
+        ($type != ".85.29.19" && $type != ".85.29.15" && $type != ".85.29.37" && $type != ".85.29.17") ? {
+            guard (!$critical && $type != ".85.29.30" && $type != ".85.29.33" && $type != ".85.29.36" && $type != ".85.29.54") : {
+                throw "Unsupported X.509 certificate constraint or critical extension " . $type
+            }
+            return
+        }
+        JossDERReader $reader = new JossDERReader($value, 0, $value->len())
+        $this->parseKnownExtension($type, $value, $reader, $critical)
+        guard ($reader->done()) : {
+            throw "Trailing X.509 extension data"
+        }
+    }
+
+    public func Init(JossBytes $bytes, JossDERReader $body, bool $version3): void {
+        ($body->done()) ? {
+            return
+        }
+        guard ($version3) : {
+            throw "X.509 extensions require a version 3 certificate"
+        }
+        JossDERReader $wrapped = $body->children($body->require(163))
+        JossDERReader $extensions = $wrapped->children($wrapped->require(48))
+        guard ($wrapped->done() && $body->done() &&!$extensions->done()) : {
+            throw "Invalid X.509 extension list"
+        }
+        map<string, bool> $seen = {
+    }
+    while (!$extensions->done()) {
+        JossDERReader $extension = $extensions->children($extensions->require(48))
+        string $type = self::oid($bytes, $extension->require(6))
+        guard (!array_key_exists($type, $seen)) : {
+            throw "Duplicate X.509 certificate extension " . $type
+        }
+        $seen [$type] = true
+        bool $critical = false
+        ($extension->peek() == 1) ? {
+            $critical = self::readBoolean($bytes, $extension)
+            guard ($critical) : {
+                throw "Non-canonical X.509 extension critical default"
+            }
+        }
+        JossDERElement $value = $extension->require(4)
+        guard ($extension->done()) : {
+            throw "Invalid X.509 extension format"
+        }
+        $this->parseExtension($type, $bytes->slice($value->value, $value->end - $value->value), $critical)
+    }
+}
+
+public func checkLeaf(string $host): void {
+    guard (!$this->ca && $this->serverAuth && ($this->usage < 0 || __joss_bit_and($this->usage, 128) != 0)) : {
+        throw "X.509 certificate is unsuitable for TLS server authentication"
+    }
+    guard (JossX509Identity::matches($host, $this->dns, $this->addresses)) : {
+        throw "X.509 certificate does not identify the requested server"
+    }
+}
+
+public func checkCA(int $subordinateCAs): void {
+    guard ($this->ca && $this->serverAuth && ($this->usage < 0 || __joss_bit_and($this->usage, 4) != 0)) : {
+        throw "X.509 issuer is unsuitable for certificate signing"
+    }
+    guard ($this->pathLength < 0 || $subordinateCAs <= $this->pathLength) : {
+        throw "X.509 CA path length exceeded"
+    }
+}
+}

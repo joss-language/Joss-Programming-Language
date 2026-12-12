@@ -1,15 +1,15 @@
-// SQL Server TDS 7.4 single-connection transport. This driver owns framing and
+// SQL Server TDS 7.4 and TDS 8.0 single-connection transport. This driver owns framing and
 // session state. The socket, machine ABI and UTF-8 strings are shared with the
 // rest of the Joss runtime.
 public class JossSqlServerState {
-    public static mixed $socket = null
+    public static JossDatabaseTransport|null $socket = null
     public static JossNativeChannel ? $wirePermit = null
     public static int $transactionLow = 0
     public static int $transactionHigh = 0
 }
 
-private func __joss_tds_read(mixed $socket) : JossBytes {
-    array<int> $header = __joss_tcp_read_byte_array($socket, 8)
+private func __joss_tds_read(JossDatabaseTransport $socket) : JossBytes {
+    array<int> $header = $socket->read(8)
     guard (count($header) == 8) : {
         throw "SQL Server: incomplete TDS header"
     }
@@ -20,7 +20,7 @@ private func __joss_tds_read(mixed $socket) : JossBytes {
     guard ($length >= 8) : {
         throw "SQL Server: invalid TDS packet length"
     }
-    array<int> $payload = __joss_tcp_read_byte_array($socket, $length - 8)
+    array<int> $payload = $socket->read($length - 8)
     guard (count($payload) == $length - 8) : {
         throw "SQL Server: incomplete TDS payload"
     }
@@ -30,7 +30,7 @@ private func __joss_tds_read(mixed $socket) : JossBytes {
     return $packet
 }
 
-private func __joss_tds_reply(mixed $socket): JossBytes {
+private func __joss_tds_reply(JossDatabaseTransport $socket): JossBytes {
     JossBytes $reply = new JossBytes()
     bool $more = true
     while ($more) {
@@ -48,7 +48,7 @@ private func __joss_tds_reply(mixed $socket): JossBytes {
     return $reply
 }
 
-private func __joss_tds_send(mixed $socket, JossBytes $packet): void {
+private func __joss_tds_send(JossDatabaseTransport $socket, JossBytes $packet): void {
     // LOGIN7 negotiates a 4096-byte packet size. Leave the stream header in
     // the first packet and mark the final fragment with end-of-message.
     ($packet->len() > 4096) ? {
@@ -62,7 +62,7 @@ private func __joss_tds_send(mixed $socket, JossBytes $packet): void {
             }
             int $status = ($offset + $size == $packet->len()) ? 1 : 0
             JossBytes $fragment = JossSqlServerWire::packet($kind, $status, $packetId, $packet->slice($offset, $size))
-            guard (__joss_tcp_write_byte_array($socket, $fragment->data) == $fragment->len()) : {
+            guard ($socket->write($fragment->data) == $fragment->len()) : {
                 throw "SQL Server: incomplete TDS fragment write"
             }
             $offset = $offset + $size
@@ -70,7 +70,7 @@ private func __joss_tds_send(mixed $socket, JossBytes $packet): void {
         }
         return
     }
-    guard (__joss_tcp_write_byte_array($socket, $packet->data) == $packet->len()) : {
+    guard ($socket->write($packet->data) == $packet->len()) : {
         throw "SQL Server: incomplete TDS write"
     }
 }
@@ -91,9 +91,24 @@ private func __joss_tds_check_result(map $result): void {
     }
 }
 
-private func __joss_tds_login(mixed $socket, string $host, string $user, string $password, string $database) : void {
-    __joss_tds_send($socket, JossSqlServerWire::prelogin(2))
-    __joss_tds_require_no_encryption(__joss_tds_read($socket))
+private func __joss_tds_login(JossDatabaseTransport $socket, string $host, string $user, string $password, string $database, bool $strict, JossX509RSA|null $anchor) : void {
+    __joss_tds_send($socket, JossSqlServerWire::prelogin($anchor !== null ? 1 : 2))
+    JossBytes $prelogin = __joss_tds_read($socket)
+    ($strict) ? {
+        // TLS was established before PRELOGIN. ALPN absence selects TDS 8.0.
+        JossSqlServerWire::decodePrelogin($prelogin)
+    } : {
+        ($anchor !== null) ? {
+            map $response = JossSqlServerWire::decodePrelogin($prelogin)
+            int $mode = $response ["encryption"]
+            guard ($mode == 1 || $mode == 3) : {
+                throw "SQL Server: server declined TLS"
+            }
+            $socket->enableTDS12($host, $anchor)
+        } : {
+            __joss_tds_require_no_encryption($prelogin)
+        }
+    }
     __joss_tds_send($socket, JossSqlServerWire::login7($user, $password, $database, "joss", $host))
     map $result = JossSqlServerResults::decode(__joss_tds_reply($socket))
     __joss_tds_check_result($result)
@@ -109,28 +124,40 @@ private func __joss_tds_permit(): JossNativeChannel {
 }
 
 public func __joss_sqlserver_connect(string $address, string $user, string $password, string $database): bool {
-    array<string> $parts = explode(":", $address)
-    string $host = $address
-    string $portText = env("DB_PORT", "1433")
-    (count($parts) == 2) ? {
-        $host = $parts [0]
-        $portText = $parts [1]
+    JossDatabaseEndpoint $endpoint = __joss_database_endpoint("SQL Server", $address, "1433", "")
+    string $host = $endpoint->host
+    int $port = $endpoint->port
+    string $encryption = strtolower(env("DB_ENCRYPT", "verify-full"))
+    bool $strict = $encryption == "strict"
+    bool $encrypted = $strict || $encryption == "verify-full" || $encryption == "mandatory"
+    guard ($encrypted || ($host == "127.0.0.1" && $encryption == "disable")) : {
+        throw "SQL Server: DB_ENCRYPT must be strict, verify-full, mandatory, or disable on explicit loopback"
     }
-    int $port = intval($portText)
-    guard ($port > 0 && $port <= 65535 && strval($port) == $portText) : {
-        throw "SQL Server: invalid port"
+    bool $previousArena = joss_req_arena_pause()
+    defer joss_req_arena_resume($previousArena)
+    JossX509RSA|null $anchor = null
+    ($encrypted) ? {
+        $anchor = JossX509Anchor::load(env("DB_SSLROOTCERT", ""))
     }
-    guard ($host == "127.0.0.1" && strtolower(env("DB_ENCRYPT", "")) == "disable") : {
-        throw "SQL Server: this TDS transport requires explicit loopback with DB_ENCRYPT=disable until TLS negotiation is implemented"
-    }
-    mixed $socket = __joss_tcp_connect($host, $port)
-    guard ($socket != null) : {
+    mixed $tcp = __joss_database_tcp_connect($host, $port)
+    guard ($tcp != null) : {
         throw "SQL Server: could not connect to the database"
     }
+    JossDatabaseTransport $socket = new JossDatabaseTransport($tcp)
     try {
-        __joss_tds_login($socket, $host, $user, $password, $database)
+        ($strict) ? {
+            guard ($anchor !== null) : {
+                throw "SQL Server: strict TLS requires a CA certificate"
+            }
+            $socket->enableTLS($host, $anchor)
+        }
+        __joss_tds_login($socket, $host, $user, $password, $database, $strict, $anchor)
+        // SQL Server can truncate MAX values to 4 KiB by default. The TDS
+        // response limit still applies and explicitly rejects oversized replies.
+        __joss_tds_send($socket, JossSqlServerWire::sqlBatch("SET TEXTSIZE -1"))
+        __joss_tds_check_result(JossSqlServerResults::decode(__joss_tds_reply($socket)))
     }  catch ($failure) {
-        __joss_tcp_close($socket)
+        $socket->close()
         throw $failure
     }
     JossSqlServerState::$wirePermit = __joss_tds_permit()
@@ -138,7 +165,7 @@ public func __joss_sqlserver_connect(string $address, string $user, string $pass
     return true
 }
 
-private func __joss_tds_exchange(mixed $socket, JossBytes $packet): map {
+private func __joss_tds_exchange(JossDatabaseTransport $socket, JossBytes $packet): map {
     int $kind = $packet->readU8(0)
     guard (($kind == 1 || $kind == 3) && $packet->len() >= 30 && $packet->readU32LE(8) == 22) : {
         throw "SQL Server: invalid request transaction header"
@@ -172,7 +199,7 @@ private func __joss_sqlserver_request(JossBytes $packet): map {
         throw "SQL Server: connection is unavailable"
     }
     $permit->receivePermit()
-    mixed $socket = JossSqlServerState::$socket
+    JossDatabaseTransport|null $socket = JossSqlServerState::$socket
     guard ($socket != null) : {
         $permit->sendPermit()
         throw "SQL Server: connection is no longer usable"
@@ -183,7 +210,7 @@ try {
     $result = __joss_tds_exchange($socket, $packet)
 }  catch ($failure) {
     JossSqlServerState::$socket = null
-    __joss_tcp_close($socket)
+    $socket->close()
     $permit->sendPermit()
     throw $failure
 }
@@ -207,4 +234,31 @@ public func __joss_sqlserver_query(string $sql, array $bindings) : array {
 public func __joss_sqlserver_execute(string $sql, array $bindings): int {
     map $result = __joss_sqlserver_request(__joss_tds_request_packet($sql, $bindings))
     return intval($result ["affected"])
+}
+
+public func __joss_sqlserver_read_insert_key(string $table, string $key, string $head, string $values, array $bindings): mixed {
+    string $projection = "SELECT " . $key . " FROM " . $table
+    array $shape = __joss_sqlserver_query("SELECT system_type_name AS key_type FROM sys.dm_exec_describe_first_result_set(?, NULL, 0) WHERE column_ordinal=1", [$projection])
+    guard (count($shape) == 1 && $shape [0] ["key_type"] !== null) : {
+        throw "SQL Server could not determine the requested key type"
+    }
+    // SQL Server supplies the native system type; only scalar type tokens
+    // and size/precision syntax can participate in the declaration.
+    string $kind = strval($shape [0] ["key_type"])
+    int $i = 0
+    while ($i < strlen($kind)) {
+        int $byte = __joss_string_byte_at($kind, $i)
+        guard (($byte >= 97 && $byte <= 122) || ($byte >= 48 && $byte <= 57) || $byte == 40 || $byte == 41 || $byte == 44 || $byte == 32 || $byte == 95) : {
+            throw "SQL Server returned an unsupported key type"
+        }
+        $i++
+    }
+    string $sql = "DECLARE @joss_returning TABLE (joss_insert_key " . $kind . "); " . $head . " OUTPUT INSERTED." . $key . " INTO @joss_returning (joss_insert_key)" . $values . "; SELECT joss_insert_key FROM @joss_returning"
+    map $result = __joss_sqlserver_request(JossSqlServerRpc::execute($sql, $bindings))
+    array $rows = $result ["rows"]
+    int $count = count($rows)
+    ($count == 0) ? {
+        return null
+    }
+    return $rows [$count - 1] ["joss_insert_key"]
 }

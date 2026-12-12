@@ -1,9 +1,9 @@
 // Binary-safe pure-Joss MySQL / MariaDB wire-protocol client (`std/database/mysql_native.joss`).
 // 100% pure Joss over __joss_tcp_* (ws2_32.dll) — zero ASM, zero C11, zero Rust.
-public record JossMySQLPreparedResponse(array $rows, int $affected, string $error)
+public record JossMySQLPreparedResponse(array $rows, int $affected, string $error, mixed $insertId)
 
 public class JossMySQLState {
-    public static mixed $fd = null
+    public static JossDatabaseTransport|null $fd = null
     public static bool $connected = false
     public static string $host = "127.0.0.1"
     public static int $port = 3306
@@ -77,27 +77,27 @@ private func __joss_mysql_caching_sha2_token(array<int> $password, array<int> $n
     return $token
 }
 
-private func __joss_mysql_read_pkt(mixed $fd): array<int> {
-    array<int> $hdr = __joss_tcp_read_byte_array($fd, 4)
-    (count($hdr) < 4) ? {
+private func __joss_mysql_read_pkt(JossDatabaseTransport $fd, int $expectedSequence = - 1): array<int> {
+    array<int> $hdr = $fd->read(4)
+    (count($hdr) != 4 || ($expectedSequence >= 0 && $hdr [3] != __joss_bit_and($expectedSequence, 255))) ? {
         return []
     }
     int $plen = $hdr [0] + ($hdr [1] << 8) + ($hdr [2] << 16)
     ($plen <= 0) ? {
         return []
     }
-    array<int> $payload = __joss_tcp_read_byte_array($fd, $plen)
+    array<int> $payload = $fd->read($plen)
     return(count($payload) == $plen) ? $payload : []
 }
 
-private func __joss_mysql_write_pkt(mixed $fd, int $seq, array<int> $payload) : bool {
+private func __joss_mysql_write_pkt(JossDatabaseTransport $fd, int $seq, array<int> $payload) : bool {
     int $n = count($payload)
     guard ($n < 16777215) : {
         return false
     }
     array<int> $pkt = [__joss_bit_and($n, 255), __joss_bit_and($n >> 8, 255), __joss_bit_and($n >> 16, 255), __joss_bit_and($seq, 255)]
     $pkt = __joss_mysql_append_bytes($pkt, $payload)
-    return __joss_tcp_write_byte_array($fd, $pkt) == count($pkt)
+    return $fd->write($pkt) == count($pkt)
 }
 
 private func __joss_mysql_read_lenenc_b(array<int> $pkt, int $pos): map {
@@ -140,18 +140,69 @@ private func __joss_mysql_create_wire_permit(): JossNativeChannel {
     return $permit
 }
 
+private func __joss_mysql_read_public_modulus(string $path): string {
+    // A modulus uses 512 ASCII hex characters and an optional CRLF.
+    JossBytes $bytes = JossOS::readFileBytes($path, 514)
+    string $modulus = ""
+    int $index = 0
+    while ($index < $bytes->len()) {
+        int $byte = $bytes->readU8($index)
+        guard ($byte > 0 && $byte < 128) : {
+            throw "MySQL RSA public modulus must contain ASCII hexadecimal data"
+        }
+        $modulus = $modulus . __joss_byte_string($byte)
+        $index++
+    }
+    return trim($modulus)
+}
+
+private func __joss_mysql_encrypt_full_password(string $password, array<int> $salt, string $modulus): array<int> {
+    guard (count($salt) == 20) : {
+        throw "MySQL full authentication received an invalid scramble"
+    }
+    array<int> $plain = __joss_mysql_str_to_bytes($password)
+    $plain [] = 0
+    int $offset = 0
+    while ($offset < count($plain)) {
+        $plain [$offset] = __joss_bit_xor($plain [$offset], $salt [$offset % 20])
+        $offset++
+    }
+    return JossRsaPublic::encryptSha1($plain, 256, $modulus)
+}
+
+private func __joss_mysql_write_full_password(JossDatabaseTransport $fd, string $password, array<int> $salt, string $modulusFile): bool {
+    array<int> $ciphertext = __joss_mysql_encrypt_full_password($password, $salt, __joss_mysql_read_public_modulus($modulusFile))
+    guard (count($ciphertext) == 256) : {
+        throw "MySQL RSA ciphertext length differs from the public key size"
+    }
+    return __joss_mysql_write_pkt($fd, 3, $ciphertext)
+}
+
+private func __joss_mysql_send_full_password(JossDatabaseTransport $fd, string $password, array<int> $salt, string $modulusFile): void {
+    int $scope = joss_owned_scope_begin()
+    guard ($scope != 0) : {
+        throw "MySQL could not reserve authentication workspace"
+    }
+    bool $sent = false
+    try {
+        $sent = __joss_mysql_write_full_password($fd, $password, $salt, $modulusFile)
+    }  catch ($failure) {
+        joss_owned_scope_end($scope)
+        string $message = strval($failure)
+        string $ownedMessage = substr($message, 0, strlen($message))
+        joss_owned_scope_destroy($scope)
+        throw $ownedMessage
+    }
+    joss_owned_scope_destroy($scope)
+    guard ($sent) : {
+        throw "MySQL could not send the complete authentication packet"
+    }
+}
+
 public func __joss_mysql_connect(string $hostPort, string $user, string $pass, string $db): bool {
-    string $host = trim($hostPort)
-    int $port = 3306
-    var $cp = strpos($host, ":")
-    int $ci = ($cp === false) ? - 1 : intval($cp)
-    ($ci >= 0) ? {
-        $port = intval(substr($host, $ci + 1))
-        $host = substr($host, 0, $ci)
-    }
-    (strlen($host) == 0) ? {
-        $host = "127.0.0.1"
-    }
+    JossDatabaseEndpoint $endpoint = __joss_database_endpoint("MySQL", $hostPort, "3306", "127.0.0.1")
+    string $host = $endpoint->host
+    int $port = $endpoint->port
     JossMySQLState::$host = $host
     JossMySQLState::$port = $port
     JossMySQLState::$user = $user
@@ -159,16 +210,51 @@ public func __joss_mysql_connect(string $hostPort, string $user, string $pass, s
     JossMySQLState::$db = $db
     JossMySQLState::$connected = false
     JossMySQLState::$lastError = ""
-    mixed $fd = __joss_tcp_connect($host, $port, 3000)
-    ($fd == null) ? {
+    string $tls = strtolower(env("DB_SSLMODE", "disable"))
+    guard ($tls == "disable" || $tls == "verify-full") : {
+        JossMySQLState::$lastError = "MySQL: DB_SSLMODE must be disable or verify-full"
+        return false
+    }
+    bool $previousArena = joss_req_arena_pause()
+    defer joss_req_arena_resume($previousArena)
+    JossX509RSA|null $anchor = null
+    try {
+        ($tls == "verify-full") ? {
+            $anchor = JossX509Anchor::load(env("DB_SSLROOTCERT", ""))
+        }
+    }  catch ($error) {
+        JossMySQLState::$lastError = strval($error)
+        return false
+    }
+    mixed $tcp = __joss_database_tcp_connect($host, $port)
+    ($tcp == null) ? {
         JossMySQLState::$lastError = "tcp_connect failed"
         return false
     }
-    array<int> $hs = __joss_mysql_read_pkt($fd)
+    JossDatabaseTransport $fd = new JossDatabaseTransport($tcp)
+    bool $connected = false
+    try {
+        $connected = __joss_mysql_login($fd, $host, $user, $pass, $db, $anchor)
+    }  catch ($error) {
+        JossMySQLState::$lastError = strval($error)
+    }
+    (!$connected) ? {
+        $fd->close()
+        return false
+    }
+    (JossMySQLState::$wirePermit == null) ? {
+        JossMySQLState::$wirePermit = __joss_mysql_create_wire_permit()
+    }
+    JossMySQLState::$fd = $fd
+    JossMySQLState::$connected = true
+    return true
+}
+
+private func __joss_mysql_login(JossDatabaseTransport $fd, string $host, string $user, string $pass, string $db, JossX509RSA|null $anchor) : bool {
+    array<int> $hs = __joss_mysql_read_pkt($fd, 0)
     int $hsLen = count($hs)
     ($hsLen < 20 || $hs [0] != 10) ? {
         JossMySQLState::$lastError = "bad handshake len=" . strval($hsLen)
-        __joss_tcp_close($fd)
         return false
     }
     // Skip server version (NUL-terminated)
@@ -177,6 +263,14 @@ public func __joss_mysql_connect(string $hostPort, string $user, string $pass, s
         $pos = $pos + 1
     }
     $pos = $pos + 1 + 4
+    guard ($pos + 39 <= $hsLen) : {
+        throw "MySQL: incomplete protocol 4.1 handshake"
+    }
+    bool $serverTLS = __joss_bit_and($hs [$pos + 10], 8) != 0
+    bool $secure = $anchor !== null
+    guard (!$secure || $serverTLS) : {
+        throw "MySQL: server does not support TLS"
+    }
     // auth_plugin_data_part_1 (8 bytes)
     array<int> $salt = []
     int $si = 0
@@ -218,6 +312,16 @@ public func __joss_mysql_connect(string $hostPort, string $user, string $pass, s
         $resp [] = 0
         $zi = $zi + 1
     }
+    int $responseSequence = 1
+    ($anchor !== null) ? {
+        // SSLRequest is the fixed 32-byte HandshakeResponse41 header with CLIENT_SSL.
+        $resp [1] = __joss_bit_or($resp [1], 8)
+        guard (__joss_mysql_write_pkt($fd, $responseSequence, $resp)) : {
+            throw "MySQL: could not send SSLRequest"
+        }
+        $fd->enableTLS($host, $anchor)
+        $responseSequence++
+    }
     $resp = __joss_mysql_append_str($resp, $user)
     $resp [] = 0
     $resp [] = count($authResp)
@@ -226,53 +330,72 @@ public func __joss_mysql_connect(string $hostPort, string $user, string $pass, s
     $resp [] = 0
     $resp = __joss_mysql_append_str($resp, $pluginName)
     $resp [] = 0
-    __joss_mysql_write_pkt($fd, 1, $resp)
-    array<int> $okPkt = __joss_mysql_read_pkt($fd)
-    // caching_sha2_password fast-auth success: 0x01 0x03 followed by OK packet (0x00)
-    (count($okPkt) >= 2 && $okPkt [0] == 1 && $okPkt [1] == 3) ? {
-        $okPkt = __joss_mysql_read_pkt($fd)
-    }
-    // 0x01 0x04 asks for full authentication. Completing that exchange
-    // requires TLS or RSA public-key encryption; never send a clear password
-    // and never silently downgrade to mysql_native_password.
-    (count($okPkt) >= 2 && $okPkt [0] == 1 && $okPkt [1] == 4) ? {
-        JossMySQLState::$lastError = "caching_sha2_password full authentication requires TLS or RSA public-key support"
-        __joss_tcp_close($fd)
+    (!__joss_mysql_write_pkt($fd, $responseSequence, $resp)) ? {
+        JossMySQLState::$lastError = "MySQL handshake response could not be written"
         return false
     }
-    (count($okPkt) > 0 && $okPkt [0] == 0) ? {
-        (JossMySQLState::$wirePermit == null) ? {
-            JossMySQLState::$wirePermit = __joss_mysql_create_wire_permit()
+    int $serverSequence = $responseSequence + 1
+    array<int> $okPkt = __joss_mysql_read_pkt($fd, $serverSequence)
+    ($useSha256 && count($okPkt) == 2 && $okPkt [0] == 1 && $okPkt [1] == 3) ? {
+        $okPkt = __joss_mysql_read_pkt($fd, $serverSequence + 1)
+    }
+    : ($useSha256 && count($okPkt) == 2 && $okPkt [0] == 1 && $okPkt [1] == 4) ? {
+        ($secure) ? {
+            array<int> $plain = __joss_mysql_str_to_bytes($pass)
+            $plain [] = 0
+            guard (__joss_mysql_write_pkt($fd, $serverSequence + 1, $plain)) : {
+                throw "MySQL: could not send TLS authentication response"
+            }
+        } : {
+            // Use only a public modulus previously obtained through a trusted channel.
+            string $modulusFile = env("DB_MYSQL_RSA_MODULUS_FILE", "")
+            guard ($modulusFile != "") : {
+                throw "caching_sha2_password full authentication requires TLS or RSA public-key support configured through DB_MYSQL_RSA_MODULUS_FILE"
+            }
+            __joss_mysql_send_full_password($fd, $pass, $salt, $modulusFile)
         }
-        JossMySQLState::$fd = $fd
-        JossMySQLState::$connected = true
+        $okPkt = __joss_mysql_read_pkt($fd, $serverSequence + 2)
+    }
+    (count($okPkt) > 0 && $okPkt [0] == 0) ? {
         return true
     }
     int $b0 = (count($okPkt) > 0) ? $okPkt [0] : - 1
     int $b1 = (count($okPkt) > 1) ? $okPkt [1] : - 1
     JossMySQLState::$lastError = "plugin=" . $pluginName . " len=" . strval(count($okPkt)) . " b0=" . strval($b0) . " b1=" . strval($b1) . " msg=" . __joss_mysql_bytes_slice_str($okPkt, 3, count($okPkt) - 3)
-    __joss_tcp_close($fd)
     return false
 }
 
-private func __joss_mysql_read_prepared_packet(mixed $fd) : JossBytes {
-    array<int> $payload = __joss_mysql_read_pkt($fd)
-    guard (count($payload) > 0) : {
+// Prepared-statement exchanges are a packet sequence, not just a stream of
+// payloads. A command starts at sequence 0 and the server must answer with 1,
+// then increment for every continuation packet. Once this invariant is
+// violated the socket is unusable; callers close it rather than risk replaying
+// a write on a desynchronized connection.
+private func __joss_mysql_read_prepared_packet_seq(JossDatabaseTransport $fd, int $expected) : JossBytes {
+    array<int> $header = $fd->read(4)
+    guard (count($header) == 4 && $header [3] == __joss_bit_and($expected, 255)) : {
+        throw "MySQL prepared packet sequence mismatch"
+    }
+    int $length = $header [0] + ($header [1] << 8) + ($header [2] << 16)
+    guard ($length > 0 && $length < 16777215) : {
+        throw "MySQL prepared packet length was invalid"
+    }
+    array<int> $payload = $fd->read($length)
+    guard (count($payload) == $length) : {
         throw "MySQL prepared statement response was incomplete"
     }
     var $packet = new JossBytes()
     $packet->data = $payload
-    $packet->len = count($payload)
+    $packet->len = $length
     return $packet
 }
 
-private func __joss_mysql_send_prepared_packet(mixed $fd, JossBytes $payload) : void {
+private func __joss_mysql_send_prepared_packet(JossDatabaseTransport $fd, JossBytes $payload): void {
     guard (__joss_mysql_write_pkt($fd, 0, $payload->data)) : {
         throw "MySQL prepared statement packet could not be sent"
     }
 }
 
-private func __joss_mysql_prepared_error(JossBytes $packet) : string {
+private func __joss_mysql_prepared_error(JossBytes $packet): string {
     guard ($packet->len() >= 3) : {
         throw "MySQL error packet was incomplete"
     }
@@ -311,34 +434,41 @@ private func __joss_mysql_prepared_count(JossBytes $packet, int $offset) : int {
     return $size
 }
 
-private func __joss_mysql_prepared_eof(JossBytes $packet) : bool {
+private func __joss_mysql_prepared_eof(JossBytes $packet): bool {
     return $packet->len() == 5 && $packet->readU8(0) == 254
 }
 
-private func __joss_mysql_skip_prepared_metadata(mixed $fd, int $count): void {
+private func __joss_mysql_skip_prepared_metadata(JossDatabaseTransport $fd, int $count, int $sequence): int {
     ($count == 0) ? {
-        return
+        return $sequence
     }
     int $i = 0
     while ($i < $count) {
-        JossBytes $packet = __joss_mysql_read_prepared_packet($fd)
+        JossBytes $packet = __joss_mysql_read_prepared_packet_seq($fd, $sequence)
+        $sequence++
         guard ($packet->readU8(0) != 255 &&!__joss_mysql_prepared_eof($packet)) : {
             throw "MySQL prepared statement metadata ended early"
         }
         $i++
     }
-    guard (__joss_mysql_prepared_eof(__joss_mysql_read_prepared_packet($fd))) : {
+    guard (__joss_mysql_prepared_eof(__joss_mysql_read_prepared_packet_seq($fd, $sequence))) : {
         throw "MySQL prepared statement metadata terminator was invalid"
     }
+    return $sequence + 1
 }
 
-private func __joss_mysql_prepared_response(mixed $fd, JossBytes $first): JossMySQLPreparedResponse {
+private func __joss_mysql_prepared_response(JossDatabaseTransport $fd, JossBytes $first, int $sequence): JossMySQLPreparedResponse {
     int $kind = $first->readU8(0)
     ($kind == 0) ? {
-        return new JossMySQLPreparedResponse([], __joss_mysql_prepared_count($first, 1), "")
+        map $affected = JossMySQLPreparedResults::decodeLength($first, 1)
+        guard (!$affected ["isNull"]) : {
+            throw "MySQL prepared response has an invalid affected row count"
+        }
+        mixed $key = JossMySQLPreparedResults::decodeInsertId($first, intval($affected ["next"]))
+        return new JossMySQLPreparedResponse([], intval($affected ["value"]), "", $key)
     }
     ($kind == 255) ? {
-        return new JossMySQLPreparedResponse([], 0, __joss_mysql_prepared_error($first))
+        return new JossMySQLPreparedResponse([], 0, __joss_mysql_prepared_error($first), null)
     }
     int $count = __joss_mysql_prepared_count($first, 0)
     guard ($count > 0 && $count <= 65535) : {
@@ -347,41 +477,46 @@ private func __joss_mysql_prepared_response(mixed $fd, JossBytes $first): JossMy
     array $columns = []
     int $i = 0
     while ($i < $count) {
-        $columns [] = JossMySQLPreparedResults::decodeColumn(__joss_mysql_read_prepared_packet($fd))
+        $columns [] = JossMySQLPreparedResults::decodeColumn(__joss_mysql_read_prepared_packet_seq($fd, $sequence))
+        $sequence++
         $i++
     }
-    guard (__joss_mysql_prepared_eof(__joss_mysql_read_prepared_packet($fd))) : {
+    guard (__joss_mysql_prepared_eof(__joss_mysql_read_prepared_packet_seq($fd, $sequence))) : {
         throw "MySQL prepared result metadata terminator was invalid"
     }
+    $sequence++
     array $rows = []
-    JossBytes $row = __joss_mysql_read_prepared_packet($fd)
+    JossBytes $row = __joss_mysql_read_prepared_packet_seq($fd, $sequence)
     while (!__joss_mysql_prepared_eof($row)) {
         ($row->readU8(0) == 255) ? {
-            return new JossMySQLPreparedResponse([], 0, __joss_mysql_prepared_error($row))
+            return new JossMySQLPreparedResponse([], 0, __joss_mysql_prepared_error($row), null)
         }
         $rows [] = JossMySQLPreparedResults::decodeRow($row, $columns)
-        $row = __joss_mysql_read_prepared_packet($fd)
+        $sequence++
+        $row = __joss_mysql_read_prepared_packet_seq($fd, $sequence)
     }
     guard (__joss_bit_and($row->readU16LE(3), 8) == 0) : {
         throw "Multiple MySQL prepared result sets are unsupported"
     }
-    return new JossMySQLPreparedResponse($rows, 0, "")
+    return new JossMySQLPreparedResponse($rows, 0, "", null)
 }
 
-private func __joss_mysql_prepared_exchange(mixed $fd, string $sql, JossBytes $execute, int $parameters): JossMySQLPreparedResponse {
+private func __joss_mysql_prepared_exchange(JossDatabaseTransport $fd, string $sql, JossBytes $execute, int $parameters): JossMySQLPreparedResponse {
     __joss_mysql_send_prepared_packet($fd, JossMySQLPreparedWire::prepare($sql))
-    JossBytes $first = __joss_mysql_read_prepared_packet($fd)
+    int $sequence = 1
+    JossBytes $first = __joss_mysql_read_prepared_packet_seq($fd, $sequence)
+    $sequence++
     ($first->readU8(0) == 255) ? {
-        return new JossMySQLPreparedResponse([], 0, __joss_mysql_prepared_error($first))
+        return new JossMySQLPreparedResponse([], 0, __joss_mysql_prepared_error($first), null)
     }
     JossMySQLPreparedStatement $statement = JossMySQLPreparedWire::decodePrepareOk($first)
-    __joss_mysql_skip_prepared_metadata($fd, $statement->parameters)
-    __joss_mysql_skip_prepared_metadata($fd, $statement->columns)
+    $sequence = __joss_mysql_skip_prepared_metadata($fd, $statement->parameters, $sequence)
+    $sequence = __joss_mysql_skip_prepared_metadata($fd, $statement->columns, $sequence)
     JossBytes $close = JossMySQLPreparedWire::close($statement->id)
     ($statement->parameters != $parameters) ? {
         __joss_mysql_send_prepared_packet($fd, $close)
         string $message = "MySQL prepared statement expects " . strval($statement->parameters) . " parameters, got " . strval($parameters)
-        return new JossMySQLPreparedResponse([], 0, $message)
+        return new JossMySQLPreparedResponse([], 0, $message, null)
     }
     int $i = 0
     while ($i < 4) {
@@ -389,7 +524,7 @@ private func __joss_mysql_prepared_exchange(mixed $fd, string $sql, JossBytes $e
         $i++
     }
     __joss_mysql_send_prepared_packet($fd, $execute)
-    JossMySQLPreparedResponse $result = __joss_mysql_prepared_response($fd, __joss_mysql_read_prepared_packet($fd))
+    JossMySQLPreparedResponse $result = __joss_mysql_prepared_response($fd, __joss_mysql_read_prepared_packet_seq($fd, 1), 2)
     __joss_mysql_send_prepared_packet($fd, $close)
     return $result
 }
@@ -397,15 +532,18 @@ private func __joss_mysql_prepared_exchange(mixed $fd, string $sql, JossBytes $e
 private func __joss_mysql_prepared(string $sql, array $bindings) : JossMySQLPreparedResponse {
     // Encode before touching the socket so a local parameter error preserves the connection.
     JossBytes $execute = JossMySQLPreparedWire::execute(0, $bindings)
-    mixed $fd = JossMySQLState::$fd
-    JossMySQLPreparedResponse $result = new JossMySQLPreparedResponse([], 0, "")
+    JossDatabaseTransport|null $fd = JossMySQLState::$fd
+    guard ($fd !== null) : {
+        throw "MySQL connection is no longer usable"
+    }
+    JossMySQLPreparedResponse $result = new JossMySQLPreparedResponse([], 0, "", null)
     try {
         $result = __joss_mysql_prepared_exchange($fd, $sql, $execute, count($bindings))
     }  catch ($failure) {
         // The protocol position is unknown after an interrupted exchange. Never replay a write.
         JossMySQLState::$fd = null
         JossMySQLState::$connected = false
-        __joss_tcp_close($fd)
+        $fd->close()
         throw $failure
     }
     (strlen($result->error) > 0) ? {
@@ -432,9 +570,10 @@ public func __joss_mysql_query(string $sql, array $bindings) : array {
     return $rows
 }
 
-private func __joss_mysql_query_exchange(string $sql, array $bindings) : array {
+private func __joss_mysql_query_exchange(string $sql, array $bindings): array {
     array $rows = []
-    guard (JossMySQLState::$connected && JossMySQLState::$fd != null) : {
+    JossDatabaseTransport|null $fd = JossMySQLState::$fd
+    guard ($fd !== null) : {
         throw "MySQL connection is no longer usable"
     }
     (count($bindings) > 0) ? {
@@ -442,8 +581,8 @@ private func __joss_mysql_query_exchange(string $sql, array $bindings) : array {
     }
     array<int> $cmd = [3]
     $cmd = __joss_mysql_append_str($cmd, $sql)
-    __joss_mysql_write_pkt(JossMySQLState::$fd, 0, $cmd)
-    array<int> $first = __joss_mysql_read_pkt(JossMySQLState::$fd)
+    __joss_mysql_write_pkt($fd, 0, $cmd)
+    array<int> $first = __joss_mysql_read_pkt($fd)
     (count($first) == 0) ? {
         return $rows
     }
@@ -456,7 +595,7 @@ private func __joss_mysql_query_exchange(string $sql, array $bindings) : array {
     array<string> $colNames = []
     int $c = 0
     while ($c < $colCount) {
-        array<int> $colPkt = __joss_mysql_read_pkt(JossMySQLState::$fd)
+        array<int> $colPkt = __joss_mysql_read_pkt($fd)
         map $p1 = __joss_mysql_read_lenenc_str_b($colPkt, 0)
         map $p2 = __joss_mysql_read_lenenc_str_b($colPkt, intval($p1 ["next"]))
         map $p3 = __joss_mysql_read_lenenc_str_b($colPkt, intval($p2 ["next"]))
@@ -466,9 +605,9 @@ private func __joss_mysql_query_exchange(string $sql, array $bindings) : array {
         $c = $c + 1
     }
     // Read EOF packet after column definitions
-    __joss_mysql_read_pkt(JossMySQLState::$fd)
+    __joss_mysql_read_pkt($fd)
     while (true) {
-        array<int> $rowPkt = __joss_mysql_read_pkt(JossMySQLState::$fd)
+        array<int> $rowPkt = __joss_mysql_read_pkt($fd)
         int $rlen = count($rowPkt)
         ($rlen == 0) ? {
             break
@@ -516,7 +655,8 @@ public func __joss_mysql_execute(string $sql, array $bindings) : int {
 }
 
 private func __joss_mysql_execute_exchange(string $sql, array $bindings) : int {
-    guard (JossMySQLState::$connected && JossMySQLState::$fd != null) : {
+    JossDatabaseTransport|null $fd = JossMySQLState::$fd
+    guard ($fd !== null) : {
         throw "MySQL connection is no longer usable"
     }
     (count($bindings) > 0) ? {
@@ -524,11 +664,34 @@ private func __joss_mysql_execute_exchange(string $sql, array $bindings) : int {
     }
     array<int> $cmd = [3]
     $cmd = __joss_mysql_append_str($cmd, $sql)
-    __joss_mysql_write_pkt(JossMySQLState::$fd, 0, $cmd)
-    array<int> $resp = __joss_mysql_read_pkt(JossMySQLState::$fd)
+    __joss_mysql_write_pkt($fd, 0, $cmd)
+    array<int> $resp = __joss_mysql_read_pkt($fd)
+    guard (count($resp) > 0) : {
+        throw "MySQL returned an empty command response"
+    }
+    ($resp [0] == 255) ? {
+        throw "MySQL command failed: " . __joss_mysql_bytes_slice_str($resp, 3, count($resp) - 3)
+    }
     (count($resp) > 0 && $resp [0] == 0) ? {
         map $aff = __joss_mysql_read_lenenc_b($resp, 1)
         return intval($aff ["val"])
     }
     return 0
+}
+
+public func __joss_mysql_insert_id(string $sql, array $bindings) : mixed {
+    JossNativeChannel|null $permit = JossMySQLState::$wirePermit
+    guard ($permit !== null) : {
+        throw "MySQL connection is no longer usable"
+    }
+    $permit->receivePermit()
+    mixed $key = null
+    try {
+        $key = __joss_mysql_prepared($sql, $bindings)->insertId
+    }  catch ($failure) {
+        $permit->sendPermit()
+        throw $failure
+    }
+    $permit->sendPermit()
+    return $key
 }

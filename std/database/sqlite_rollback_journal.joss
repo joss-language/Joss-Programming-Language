@@ -1,0 +1,357 @@
+public record JossSQLiteRollbackPlan(int $pageSize, int $pageCount, map $positions)
+
+// Reconstructs a rollback-mode database from its captured journal.
+public class JossSQLiteRollbackJournal {
+    // Encode every original page so a full image rewrite can be rolled back,
+    // including a rewrite that grows or shrinks the database.
+    public static func encodeFull(JossBytes $original, int $maxBytes): JossBytes {
+        guard ($original->len() <= $maxBytes && $original->len() <= 1073741824) : {
+            throw "SQLite rollback source exceeds the configured limit or reaches the locking page"
+        }
+        map $header = JossSQLiteFormat::parseHeader($original)
+        int $pageSize = $header ["pageSize"]
+        int $length = $original->len()
+        guard ($header ["readVersion"] == 1 && $header ["writeVersion"] == 1 && $length >= $pageSize && $length % $pageSize == 0) : {
+            throw "SQLite rollback encoding requires a complete rollback-mode database image"
+        }
+        int $pages = intval($length / $pageSize)
+        guard ($pageSize + $pages * ($pageSize + 8) <= $maxBytes) : {
+            throw "SQLite rollback journal exceeds the configured byte limit"
+        }
+
+        array<int> $random = __joss_csprng_read32()
+        int $nonce = ($random [0] * 16777216) + ($random [1] * 65536) + ($random [2] * 256) + $random [3]
+        JossBytes $journal = new JossBytes()
+        $journal->writeU32BE(3654616569)
+        $journal->writeU32BE(547447767)
+        $journal->writeU32BE($pages)
+        $journal->writeU32BE($nonce)
+        $journal->writeU32BE($pages)
+        // The staged journal is written as a whole. Pad the header to one page.
+        $journal->writeU32BE($pageSize)
+        $journal->writeU32BE($pageSize)
+        while ($journal->len() < $pageSize) {
+            $journal->writeU8(0)
+        }
+        int $page = 1
+        while ($page <= $pages) {
+            int $start = ($page - 1) * $pageSize
+            $journal->writeU32BE($page)
+            self::appendPage($journal, $original, $start, $pageSize)
+            $journal->writeU32BE(self::pageChecksum($original, $start, $pageSize, $nonce))
+            $page++
+        }
+        return $journal
+    }
+
+    // The caller supplies matching, validated database images in an
+    // application-owned directory. Keep the inode so SQLite locks still apply.
+    public static func commitImage(string $path, JossBytes $expected, JossBytes $replacement, int $maxBytes): void {
+        int $database = JossOS::openLockableRaw($path, true)
+        guard ($database != 0) : {
+            throw "SQLite commit could not open the database"
+        }
+        try {
+            self::lockDatabase($database)
+            self::commitWithLock($database, $path, $expected, $replacement, $maxBytes)
+        }  catch ($error) {
+            JossOS::fcloseRaw($database)
+            throw $error
+        }
+        guard (JossOS::fcloseRaw($database) == 0) : {
+            throw "SQLite image was committed but closing the database failed"
+        }
+    }
+
+    private static func commitWithLock(int $database, string $path, JossBytes $expected, JossBytes $replacement, int $maxBytes): void {
+        string $journalPath = $path . "-journal"
+        guard (!file_exists($journalPath) &&!file_exists($path . "-wal") &&!file_exists($path . "-shm")) : {
+            throw "SQLite image commit requires a rollback-mode database without sidecars"
+        }
+        map $original = JossSQLiteFormat::parseHeader($expected)
+        int $pageSize = $original ["pageSize"]
+        map $next = JossSQLiteFormat::parseHeader($replacement)
+        int $length = $replacement->len()
+        guard ($length >= $pageSize && $length <= $maxBytes && $length <= 1073741824 && $length % $pageSize == 0 && $next ["pageSize"] == $pageSize && $next ["readVersion"] == 1 && $next ["writeVersion"] == 1 && $next ["reserved"] == $original ["reserved"] && $next ["encoding"] == $original ["encoding"]) : {
+            throw "SQLite replacement image has an incompatible layout or size"
+        }
+
+        JossBytes $current = JossOS::readStreamWindowRaw($database, 0, - 1, $maxBytes)->bytes
+        guard ($current->len() == $expected->len()) : {
+            throw "SQLite image changed before commit"
+        }
+        int $offset = 0
+        while ($offset < $current->len()) {
+            guard ($current->readU8($offset) == $expected->readU8($offset)) : {
+                throw "SQLite image changed before commit"
+            }
+            $offset++
+        }
+
+        JossBytes $header = $replacement->slice(0, 100)
+        int $change = ($expected->readU32BE(24) + 1) % 4294967296
+        self::writeHeaderWord($header, 24, $change)
+        self::writeHeaderWord($header, 28, intval($length / $pageSize))
+        // A replacement can change the schema. Force other connections to reload it.
+        self::writeHeaderWord($header, 40, ($expected->readU32BE(40) + 1) % 4294967296)
+        self::writeHeaderWord($header, 92, $change)
+
+        // Publication syncs the staged journal before the database is touched.
+        JossOS::installFileNew($journalPath, self::encodeFull($expected, $maxBytes))
+        int $journalStream = JossOS::openLockableRaw($journalPath, true)
+        guard ($journalStream != 0) : {
+            throw "SQLite could not reopen the durable rollback journal"
+        }
+        try {
+            JossOS::writeStreamAtRaw($database, 0, $replacement)
+            JossOS::writeStreamAtRaw($database, 0, $header)
+            guard (JossOS::resizeRaw($database, $length) == 0 && JossOS::syncRaw($database) == 0) : {
+                throw "SQLite could not synchronize the replacement image"
+            }
+            guard (JossOS::resizeRaw($journalStream, 0) == 0 && JossOS::syncRaw($journalStream) == 0) : {
+                throw "SQLite could not retire the commit journal"
+            }
+        }  catch ($error) {
+            JossOS::fcloseRaw($journalStream)
+            throw $error
+        }
+        guard (JossOS::fcloseRaw($journalStream) == 0 && JossOS::removeRaw($journalPath) == 0) : {
+            throw "SQLite image was committed but cleaning up the empty journal failed"
+        }
+    }
+
+    private static func writeHeaderWord(JossBytes $header, int $offset, int $value): void {
+        JossBytes $word = new JossBytes()
+        $word->writeU32BE($value)
+        int $index = 0
+        while ($index < 4) {
+            $header->writeAt($offset + $index, $word->readU8($index))
+            $index++
+        }
+    }
+
+    public static func apply(JossBytes $base, JossBytes $journal, int $maxBytes): JossBytes {
+        JossSQLiteRollbackPlan $plan = self::readPlan($base, $base->len(), $journal, $maxBytes)
+        int $pageSize = $plan->pageSize
+        int $pages = $plan->pageCount
+        map $positions = $plan->positions
+        JossBytes $image = new JossBytes()
+        int $page = 1
+        while ($page <= $pages) {
+            string $key = strval($page)
+            (isset($positions [$key])) ? {
+                self::appendPage($image, $journal, intval($positions [$key]), $pageSize)
+            } : {
+                int $start = ($page - 1) * $pageSize
+                guard ($start + $pageSize <= $base->len()) : {
+                    throw "SQLite rollback image is missing an original page"
+                }
+                self::appendPage($image, $base, $start, $pageSize)
+            }
+            $page++
+        }
+        self::validateRestoredHeader($image, $pageSize)
+        return $image
+    }
+
+    // Replays a stable database/journal pair in place under SQLite's lock-byte range.
+    public static func recoverCopy(string $path, int $maxBytes): void {
+        int $database = JossOS::openLockableRaw($path, true)
+        guard ($database != 0) : {
+            throw "SQLite rollback could not open the database for recovery"
+        }
+        try {
+            self::recoverWithLock($database, $path . "-journal", $maxBytes)
+        }  catch ($error) {
+            JossOS::fcloseRaw($database)
+            throw $error
+        }
+        guard (JossOS::fcloseRaw($database) == 0) : {
+            throw "SQLite rollback could not close the recovered database"
+        }
+    }
+
+    private static func lockDatabase(int $database): void {
+        // Pending, reserved and all shared bytes. The stream owns the lock.
+        int $locked = JossOS::lockRangeRaw($database, 1073741824, 512, true)
+        guard ($locked != 1) : {
+            throw "SQLite rollback database is busy"
+        }
+        guard ($locked == 0) : {
+            throw "SQLite rollback could not lock the database"
+        }
+    }
+
+    private static func recoverWithLock(int $database, string $journalPath, int $maxBytes): void {
+        self::lockDatabase($database)
+        int $journalStream = JossOS::openLockableRaw($journalPath, true)
+        guard ($journalStream != 0) : {
+            throw "SQLite rollback could not open the recovery journal"
+        }
+        try {
+            self::restoreFiles($database, $journalStream, $maxBytes)
+        }  catch ($error) {
+            JossOS::fcloseRaw($journalStream)
+            throw $error
+        }
+        guard (JossOS::fcloseRaw($journalStream) == 0) : {
+            throw "SQLite rollback could not close the journal"
+        }
+        guard (JossOS::unlockRangeRaw($database, 1073741824, 512) == 0) : {
+            throw "SQLite rollback could not unlock the recovered database"
+        }
+    }
+
+    private static func restoreFiles(int $database, int $journalStream, int $maxBytes): void {
+        guard (JossOS::fseekRaw($database, 0, 2) == 0) : {
+            throw "SQLite rollback could not measure the edited database"
+        }
+        int $length = JossOS::ftellRaw($database)
+        JossFileRange $base = JossOS::readStreamWindowRaw($database, 0, $length < 100 ? $length : 100, $maxBytes)
+        JossFileRange $log = JossOS::readStreamWindowRaw($journalStream, 0, - 1, $maxBytes)
+        JossBytes $journal = $log->bytes
+        JossSQLiteRollbackPlan $plan = self::readPlan($base->bytes, $base->fileSize, $journal, $maxBytes)
+        int $pageSize = $plan->pageSize
+        int $originalSize = $plan->pageCount * $pageSize
+        map $positions = $plan->positions
+        int $missing = intval($base->fileSize / $pageSize) + 1
+        while ($missing <= $plan->pageCount) {
+            guard (isset($positions [strval($missing)])) : {
+                throw "SQLite rollback image is missing an original page"
+            }
+            $missing++
+        }
+
+        // Only overwrite pages protected by original records in the journal.
+        // Keep the journal intact until the recovered database is durable.
+        int $page = 1
+        while ($page <= $plan->pageCount) {
+            string $key = strval($page)
+            (isset($positions [$key])) ? {
+                int $start = intval($positions [$key])
+                JossBytes $bytes = $journal->slice($start, $pageSize)
+                JossOS::writeStreamAtRaw($database, ($page - 1) * $pageSize, $bytes)
+            }
+            $page++
+        }
+        guard (JossOS::resizeRaw($database, $originalSize) == 0 && JossOS::syncRaw($database) == 0) : {
+            throw "SQLite rollback could not synchronize the recovered database"
+        }
+        guard (JossOS::resizeRaw($journalStream, 0) == 0 && JossOS::syncRaw($journalStream) == 0) : {
+            throw "SQLite rollback could not retire the recovery journal"
+        }
+    }
+
+    private static func readPlan(JossBytes $headerBytes, int $baseSize, JossBytes $journal, int $maxBytes): JossSQLiteRollbackPlan {
+        guard ($maxBytes >= $baseSize && $maxBytes >= $journal->len()) : {
+            throw "SQLite rollback inputs exceed the configured byte limit"
+        }
+        guard ($journal->len() >= 28 && self::hasMagic($journal, 0)) : {
+            throw "SQLite rollback journal has no valid initial header"
+        }
+        guard (!self::hasMagic($journal, $journal->len() - 8)) : {
+            throw "SQLite rollback replay does not support super-journals"
+        }
+        int $pageSize = $journal->readU32BE(24)
+        guard ($pageSize >= 512 && $pageSize <= 65536 && __joss_bit_and($pageSize, $pageSize - 1) == 0) : {
+            throw "SQLite rollback journal page size is invalid"
+        }
+        int $pages = $journal->readU32BE(16)
+        int $sectorSize = $journal->readU32BE(20)
+        guard ($sectorSize >= 32 && $sectorSize <= 65536 && __joss_bit_and($sectorSize, $sectorSize - 1) == 0) : {
+            throw "SQLite rollback journal sector size is invalid"
+        }
+        guard ($pages > 0 && $pages <= 4294967294 && $pages * $pageSize <= $maxBytes) : {
+            throw "SQLite rollback journal original database size is outside the supported range"
+        }
+
+        map<string, int> $positions = self::readRecords($journal, $pageSize, $sectorSize, $pages)
+        JossBytes $originalHeader = $headerBytes
+        (isset($positions ["1"])) ? {
+            $originalHeader = $journal->slice(intval($positions ["1"]), 100)
+        }
+        self::validateRestoredHeader($originalHeader, $pageSize)
+        return new JossSQLiteRollbackPlan($pageSize, $pages, $positions)
+    }
+
+    private static func validateRestoredHeader(JossBytes $image, int $pageSize) : void {
+        map $restored = JossSQLiteFormat::parseHeader($image)
+        guard ($restored ["pageSize"] == $pageSize && $restored ["readVersion"] == 1 && $restored ["writeVersion"] == 1) : {
+            throw "SQLite rollback replay produced an inconsistent database header"
+        }
+    }
+
+    private static func hasMagic(JossBytes $journal, int $offset): bool {
+        // D9 D5 05 F9 20 A1 63 D7
+        return $journal->readU32BE($offset) == 3654616569 && $journal->readU32BE($offset + 4) == 547447767
+    }
+
+    private static func readRecords(JossBytes $journal, int $pageSize, int $sectorSize, int $pages): map<string, int> {
+        map<string, int> $positions = {
+    }
+    int $length = $journal->len()
+    int $recordSize = $pageSize + 8
+    int $headerOffset = 0
+    while ($headerOffset < $length) {
+        int $record = $headerOffset + $sectorSize
+        guard ($record <= $length && self::hasMagic($journal, $headerOffset)) : {
+            throw "SQLite rollback journal segment header is invalid or incomplete"
+        }
+        guard ($journal->readU32BE($headerOffset + 16) == $pages && $journal->readU32BE($headerOffset + 20) == $sectorSize && $journal->readU32BE($headerOffset + 24) == $pageSize) : {
+            throw "SQLite rollback journal segment changes the database layout"
+        }
+
+        int $recordCount = $journal->readU32BE($headerOffset + 8)
+        int $availableRecords = intval(($length - $record) / $recordSize)
+        ($recordCount == 4294967295 && $headerOffset == 0) ? {
+            $recordCount = $availableRecords
+        }
+        guard ($recordCount <= $availableRecords) : {
+            throw "SQLite rollback journal segment has truncated records"
+        }
+        int $nonce = $journal->readU32BE($headerOffset + 12)
+        int $end = $record + $recordCount * $recordSize
+        while ($record < $end) {
+            int $page = $journal->readU32BE($record)
+            int $start = $record + 4
+            string $key = strval($page)
+            guard ($page > 0 && $page <= $pages &&!isset($positions [$key])) : {
+                throw "SQLite rollback journal record has an invalid or duplicate page number"
+            }
+            guard (self::pageChecksum($journal, $start, $pageSize, $nonce) == $journal->readU32BE($start + $pageSize)) : {
+                throw "SQLite rollback journal record checksum is invalid"
+            }
+            $positions [$key] = $start
+            $record = $record + $recordSize
+        }
+
+        $headerOffset = $end + ($sectorSize - $end % $sectorSize) % $sectorSize
+        // SQLite writes a zero signature before synchronizing a new segment.
+        ($end == $length || $headerOffset == $length || ($headerOffset + 8 <= $length && $journal->readU32BE($headerOffset) == 0 && $journal->readU32BE($headerOffset + 4) == 0)) ? {
+            break
+        }
+        guard ($headerOffset < $length) : {
+            throw "SQLite rollback journal has a partial record or padding"
+        }
+    }
+    return $positions
+}
+
+private static func pageChecksum(JossBytes $journal, int $start, int $size, int $nonce): int {
+    int $sum = $nonce
+    int $index = $size - 200
+    while ($index > 0) {
+        $sum = $sum + $journal->readU8($start + $index)
+        $index = $index - 200
+    }
+    return __joss_bit_and($sum, 4294967295)
+}
+
+private static func appendPage(JossBytes $output, JossBytes $input, int $start, int $size): void {
+    int $index = 0
+    while ($index < $size) {
+        $output->writeU8($input->readU8($start + $index))
+        $index++
+    }
+}
+}

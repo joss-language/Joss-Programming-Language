@@ -1,6 +1,6 @@
 // Framework schema bootstrap.
 //
-// The schema policy is shared by the active SQLite, MySQL and PostgreSQL adapters.
+// The schema policy is shared by the SQLite, MySQL, PostgreSQL and SQL Server adapters.
 public class FrameworkSchema {
     public static func migrationLedger(): map {
         string $table = __joss_schema_prefixed_table("migration")
@@ -52,7 +52,20 @@ private static func ready(): bool {
     return GranDB::table("roles")->whereIn("id", [1, 2])->count() == 2
 }
 
-public static func ensure() : void {
+private static func seedRole(int $id, string $name) : void {
+    int $inserted = 0
+    (__joss_schema_dialect() == "sqlsrv") ? {
+        $inserted = __joss_sqlserver_seed_role(__joss_schema_prefixed_table("roles"), $id, $name)
+    } : {
+        $inserted = GranDB::table("roles")->insert( {"id": $id, "name": $name
+    })
+}
+guard ($inserted == 1) : {
+    throw "could not seed framework role " . $name
+}
+}
+
+public static func ensure(): void {
     guard (__joss_db_is_connected()) : {
         throw "framework schema requires an active database connection"
     }
@@ -168,14 +181,12 @@ public static func bootstrap(): bool {
 
     mixed $admin = GranDB::table("roles")->where("id", 1)->first()
     ($admin == null) ? {
-        GranDB::table("roles")->insert( {"id" : 1, "name": "admin"
-    })
-}
-mixed $client = GranDB::table("roles")->where("id", 2)->first()
-($client == null) ? {
-    GranDB::table("roles")->insert( {"id" : 2, "name": "client"
-})
-}
-return true
+        self::seedRole(1, "admin")
+    }
+    mixed $client = GranDB::table("roles")->where("id", 2)->first()
+    ($client == null) ? {
+        self::seedRole(2, "client")
+    }
+    return true
 }
 }

@@ -1,0 +1,186 @@
+// TLS 1.2 full handshake with ECDHE-RSA and ChaCha20-Poly1305.
+public record JossTLS12ServerHello(int $suite, array<int> $random)
+
+public record JossTLS12PeerKey(int $group, array<int> $key)
+
+public class JossTLS12Handshake {
+    private static func append(JossBytes $target, array<int> $source): void {
+        foreach ($source as $byte) {
+            $target->writeU8($byte)
+        }
+    }
+
+    public static func message(int $type, array<int> $content): JossBytes {
+        int $length = count($content)
+        guard ($length <= 1048576) : {
+            throw "TLS 1.2 handshake message exceeds one MiB"
+        }
+        JossBytes $out = new JossBytes()
+        $out->writeU8($type)
+        $out->writeU8($length >> 16)
+        $out->writeU16BE(__joss_bit_and($length, 65535))
+        self::append($out, $content)
+        return $out
+    }
+
+    public static func clientHello(string $sni, array<int> $random): JossBytes {
+        guard (count($random) == 32) : {
+            throw "Invalid TLS 1.2 ClientHello random"
+        }
+        JossBytes $body = new JossBytes()
+        $body->writeU16BE(771)
+        self::append($body, $random)
+        // No session resumption. Offer ECDHE-RSA with AES-128-GCM or ChaCha20.
+        self::append($body, [0, 0, 4, 192, 47, 204, 168, 1, 0])
+        JossBytes $extensions = new JossBytes()
+        JossTLS13Hello::writeServerName($extensions, $sni)
+        // supported_groups: X25519, P-256.
+        self::append($extensions, [0, 10, 0, 6, 0, 4, 0, 29, 0, 23])
+        // ec_point_formats: uncompressed.
+        self::append($extensions, [0, 11, 0, 2, 1, 0])
+        // signature_algorithms: RSA-PSS/SHA256, RSA-PKCS1/SHA256.
+        self::append($extensions, [0, 13, 0, 6, 0, 4, 8, 4, 4, 1])
+        // extended_master_secret and renegotiation_info.
+        self::append($extensions, [0, 23, 0, 0, 255, 1, 0, 1, 0])
+        $body->writeU16BE($extensions->len())
+        self::append($body, $extensions->data)
+        return self::message(1, $body->data)
+    }
+
+    private static func validateServerExtensions(JossBytes $message, int $offset): void {
+        int $total = $message->len()
+        bool $extendedMaster = false
+        bool $renegotiation = false
+        bool $pointFormats = false
+        bool $serverName = false
+        while ($offset < $total) {
+            guard ($total - $offset >= 4) : {
+                throw "Truncated TLS 1.2 server extension header"
+            }
+            int $type = $message->readU16BE($offset)
+            int $length = $message->readU16BE($offset + 2)
+            $offset += 4
+            guard ($length <= $total - $offset) : {
+                throw "Truncated TLS 1.2 server extension payload"
+            }
+            ($type == 23) ? {
+                guard (!$extendedMaster && $length == 0) : {
+                    throw "Invalid TLS 1.2 extended master secret extension"
+                }
+                $extendedMaster = true
+            }
+            : ($type == 65281) ? {
+                guard (!$renegotiation && $length == 1 && $message->readU8($offset) == 0) : {
+                    throw "Invalid TLS 1.2 renegotiation indication"
+                }
+                $renegotiation = true
+            }
+            : ($type == 11) ? {
+                guard (!$pointFormats && $length >= 2 && $message->readU8($offset) == $length - 1) : {
+                    throw "Invalid TLS 1.2 point formats extension"
+                }
+                int $index = $message->indexOfByte(0, $offset + 1)
+                guard ($index >= $offset + 1 && $index < $offset + $length) : {
+                    throw "TLS 1.2 uncompressed EC points are required"
+                }
+                $pointFormats = true
+            } : {
+                guard ($type == 0 &&!$serverName && $length == 0) : {
+                    throw "Unexpected TLS 1.2 ServerHello extension"
+                }
+                $serverName = true
+            }
+            $offset += $length
+        }
+        guard ($extendedMaster && $renegotiation) : {
+            throw "TLS 1.2 requires extended master secret and secure renegotiation signalling"
+        }
+    }
+
+    public static func serverHello(JossBytes $message): JossTLS12ServerHello {
+        int $total = $message->len()
+        guard ($total >= 44 && $message->readU8(0) == 2 && $message->readU16BE(4) == 771) : {
+            throw "Invalid TLS 1.2 ServerHello"
+        }
+        int $session = $message->readU8(38)
+        int $offset = 39 + $session
+        guard ($session <= 32 && $total - $offset >= 5 && ($message->readU16BE($offset) == 52392 || $message->readU16BE($offset) == 49199) && $message->readU8($offset + 2) == 0 && $message->readU16BE($offset + 3) == $total - $offset - 5) : {
+            throw "Unsupported TLS 1.2 cipher, compression or malformed extensions"
+        }
+        self::validateServerExtensions($message, $offset + 5)
+        return new JossTLS12ServerHello($message->readU16BE($offset), $message->slice(6, 32)->data)
+    }
+
+    public static func certificates(JossBytes $message): array<JossX509RSA> {
+        int $total = $message->len()
+        guard ($total >= 7 && JossTLS13Handshake::readU24($message, 4) == $total - 7) : {
+            throw "Invalid TLS 1.2 certificate list length"
+        }
+        array<JossX509RSA> $certificates = []
+        int $offset = 7
+        while ($offset < $total) {
+            guard ($total - $offset >= 3 && count($certificates) < 8) : {
+                throw "Invalid TLS 1.2 certificate list"
+            }
+            int $length = JossTLS13Handshake::readU24($message, $offset)
+            $offset += 3
+            guard ($length > 0 && $length <= $total - $offset) : {
+                throw "Truncated TLS 1.2 certificate"
+            }
+            $certificates [] = new JossX509RSA($message->slice($offset, $length))
+            $offset += $length
+        }
+        return $certificates
+    }
+
+    public static func peerKey(JossBytes $message, JossX509RSA $leaf, array<int> $clientRandom, array<int> $serverRandom): JossTLS12PeerKey {
+        int $total = $message->len()
+        guard ($total >= 12 && $message->readU8(4) == 3) : {
+            throw "Invalid TLS 1.2 named curve key exchange"
+        }
+        int $group = $message->readU16BE(5)
+        int $length = $message->readU8(7)
+        int $offset = 8 + $length
+        guard ((($group == 29 && $length == 32) || ($group == 23 && $length == 65)) && $total - $offset == 260 && $message->readU16BE($offset + 2) == 256) : {
+            throw "Unsupported TLS 1.2 key exchange group or signature length"
+        }
+        JossBytes $signed = new JossBytes()
+        self::append($signed, $clientRandom)
+        self::append($signed, $serverRandom)
+        self::append($signed, $message->slice(4, $offset - 4)->data)
+        int $algorithm = $message->readU16BE($offset)
+        guard ($leaf->verifyTLS12Signature($algorithm, $signed->data, $message->slice($offset + 4, 256)->data)) : {
+            throw "Invalid TLS 1.2 ServerKeyExchange signature"
+        }
+        return new JossTLS12PeerKey($group, $message->slice(8, $length)->data)
+    }
+
+    public static func certificateRequest(JossBytes $message): void {
+        int $total = $message->len()
+        guard ($total >= 12) : {
+            throw "Truncated TLS 1.2 CertificateRequest"
+        }
+        int $types = $message->readU8(4)
+        int $offset = 5 + $types
+        guard ($types > 0 && $total - $offset >= 4) : {
+            throw "Invalid TLS 1.2 CertificateRequest types"
+        }
+        int $algorithms = $message->readU16BE($offset)
+        $offset += 2
+        guard ($algorithms >= 2 && $algorithms % 2 == 0 && $total - $offset >= $algorithms + 2) : {
+            throw "Invalid TLS 1.2 CertificateRequest algorithms"
+        }
+        $offset += $algorithms
+        guard ($message->readU16BE($offset) == $total - $offset - 2) : {
+            throw "Invalid TLS 1.2 CertificateRequest authority list"
+        }
+    }
+
+    public static func clientKey(array<int> $key): JossBytes {
+        array<int> $body = [count($key)]
+        foreach ($key as $byte) {
+            $body [] = $byte
+        }
+        return self::message(16, $body)
+    }
+}

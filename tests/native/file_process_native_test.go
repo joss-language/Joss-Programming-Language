@@ -310,8 +310,16 @@ print($reader->size())
 $reader->seek(2, 0)
 print($reader->read(3))
 $reader->close()
+var $utf8 = StreamWriter::open("utf8.txt", false)
+print($utf8->writeLine("Otoño 日本語"))
+print($utf8->writeLine("siguiente"))
+$utf8->close()
+var $lines = StreamReader::open("utf8.txt")
+print($lines->readLine())
+print($lines->readLine())
+$lines->close()
 `
-	want := "3\n3\n6\ncde"
+	want := "3\n3\n6\ncde\n17\n10\nOtoño 日本語\nsiguiente"
 	switch runtime.GOOS {
 	case "windows":
 		source += "print(System::Run(\"echo %JOSS_PROCESS_PROBE%\"))\nprint(System::Run(\"exit 7\"))\n"

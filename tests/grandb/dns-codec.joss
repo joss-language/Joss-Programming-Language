@@ -1,0 +1,56 @@
+int $id = 1453
+JossBytes $packet = JossDNSMessage::query("DB.Example.", 1, $id)
+guard ($packet->len() == 28 && $packet->readU16BE(0) == $id && $packet->readU16BE(24) == 1) : {
+    throw "DNS query wire format"
+}
+$packet->writeAt(2, 129)
+$packet->writeAt(3, 128)
+$packet->writeAt(7, 2)
+// db.example CNAME pool.example, using a pointer to the question suffix.
+foreach ([192, 12, 0, 5, 0, 1, 0, 0, 0, 10, 0, 7, 4, 112, 111, 111, 108, 192, 15] as $byte) {
+    $packet->writeU8($byte)
+}
+// pool.example A 127.0.0.42, using a pointer to the CNAME record.
+foreach ([192, 40, 0, 1, 0, 1, 0, 0, 0, 10, 0, 4, 127, 0, 0, 42] as $byte) {
+    $packet->writeU8($byte)
+}
+JossDNSReply $reply = JossDNSMessage::answer($packet, "db.example", 1, $id)
+array<JossDNSAddress> $addresses = $reply->addresses
+guard ($reply->code == 0 &&!$reply->truncated && $reply->canonicalName == "pool.example" && count($addresses) == 1) : {
+    throw "DNS compressed alias did not resolve"
+}
+JossDNSAddress $address = $addresses [0]
+array<int> $bytes = $address->bytes
+guard ($bytes [0] == 127 && $bytes [3] == 42) : {
+    throw "DNS A address bytes"
+}
+$packet->writeAt(2, 131)
+guard (JossDNSMessage::answer($packet, "db.example", 1, $id)->truncated) : {
+    throw "DNS truncation flag"
+}
+JossBytes $ipv6 = JossDNSMessage::query("db.example", 28, $id)
+$ipv6->writeAt(2, 129)
+$ipv6->writeAt(7, 1)
+foreach ([192, 12, 0, 28, 0, 1, 0, 0, 0, 10, 0, 16, 32, 1, 13, 184, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1] as $byte) {
+    $ipv6->writeU8($byte)
+}
+JossDNSReply $v6 = JossDNSMessage::answer($ipv6, "db.example", 28, $id)
+array<JossDNSAddress> $v6Addresses = $v6->addresses
+guard (count($v6Addresses) == 1) : {
+    throw "DNS AAAA address missing"
+}
+JossDNSAddress $v6Address = $v6Addresses [0]
+array<int> $v6Bytes = $v6Address->bytes
+guard (count($v6Bytes) == 16 && $v6Bytes [0] == 32 && $v6Bytes [15] == 1) : {
+    throw "DNS AAAA address bytes"
+}
+bool $rejected = false
+try {
+    JossDNSMessage::answer($ipv6, "other.example", 28, $id)
+}  catch ($error) {
+    $rejected = str_contains(strval($error), "does not match")
+}
+guard ($rejected) : {
+    throw "DNS accepted a mismatched question"
+}
+print("DNS_CODEC_OK")

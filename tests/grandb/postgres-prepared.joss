@@ -1,18 +1,47 @@
 // PostgreSQL extended-protocol contract against the disposable SCRAM service.
 // The normal GranDB path supplies bindings; the wire codec rewrites only the
 // placeholders outside SQL literals.
-guard (env("DB", "") == "postgres" && env("DB_NAME", "") == "joss_grandb_test" && str_starts_with(env("DB_HOST", ""), "127.0.0.1:")) : {
+guard (env("DB", "") == "postgres" && env("DB_NAME", "") == "joss_grandb_test" && (str_starts_with(env("DB_HOST", ""), "127.0.0.1:") || (env("DB_HOST", "") == "postgres" && env("JOSS_GRANDB_TLS_LAB", "") == "1"))) : {
     throw "Use the disposable PostgreSQL service from tests/grandb/compose.yaml"
 }
-guard (strtolower(env("DB_SSLMODE", "")) == "disable") : {
-    throw "The PostgreSQL Docker contract must use DB_SSLMODE=disable"
+guard (env("DB_SSLMODE", "") == "disable" || (env("DB_SSLMODE", "") == "verify-full" && env("JOSS_GRANDB_TLS_LAB", "") == "1")) : {
+    throw "The PostgreSQL Docker contract needs an explicitly configured SSL mode"
 }
 guard (__joss_db_is_connected()) : {
     throw "Could not connect to the PostgreSQL laboratory"
 }
 
+guard (JossPostgresState::$parameters ["client_encoding"] === "UTF8") : {
+    throw "PostgreSQL startup did not publish client_encoding"
+}
+__joss_http_request_begin()
+__joss_db_query("SELECT set_config('application_name', ?, false) AS applied", ["grandb_prepared_contract"])
+__joss_http_request_end()
+__joss_http_request_begin()
+string $requestTemporary = str_repeat("reuse the previous request's pages", 4096)
+guard (strlen($requestTemporary) > 100000) : {
+    throw "Could not exercise the next request arena"
+}
+__joss_http_request_end()
+guard (JossPostgresState::$parameters ["application_name"] === "grandb_prepared_contract") : {
+    throw "PostgreSQL ParameterStatus did not survive the request arena reset"
+}
+bool $parameterLimit = false
+try {
+    JossPostgresWire::validateParameterCount(65536)
+}  catch ($error) {
+    $parameterLimit = str_contains(strval($error), "parameter count exceeds the protocol limit")
+}
+guard ($parameterLimit) : {
+    throw "PostgreSQL did not reject more than 65535 parameters"
+}
+
 string $table = "prepared_pg_" . str_replace("-", "", UUID::v4())
 __joss_db_execute("CREATE TABLE " . $table . " (id BIGINT PRIMARY KEY, enabled BOOLEAN NOT NULL, title TEXT NOT NULL, amount NUMERIC(40,2) NOT NULL, note TEXT NULL)")
+array<map> $crudColumns = __joss_crud_columns($table)
+guard (count($crudColumns) >= 5 && $crudColumns [0] ["Name"] == "id" && strtolower(strval($crudColumns [0] ["Type"])) == "bigint") : {
+    throw "GranDB CRUD catalog did not return the columns in table order"
+}
 
 // Rollback must discard the write while leaving the connection usable.
 __joss_db_execute("BEGIN")
@@ -40,6 +69,81 @@ guard (strval($row ["literal"]) == "?" && strval($row ["id"]) == "1" && $row ["e
 array $literalText = __joss_db_query("SELECT '日本?' AS literal, ?::boolean AS enabled, /* ? */ ?::text AS empty", [false, ""])
 guard (count($literalText) == 1 && $literalText [0] ["literal"] == "日本?" && $literalText [0] ["enabled"] === false && $literalText [0] ["empty"] === "") : {
     throw "PostgreSQL did not preserve the SQL literal, false or empty text"
+}
+
+array $typed = __joss_db_query("SELECT 7::smallint AS small_value, 42::integer AS integer_value, 9223372036854770000::bigint AS big_value, 1.25::real AS real_value, 2.5e-12::double precision AS double_value, 12345678901234567890.12::numeric AS exact_value, NULL::integer AS missing", [])
+float $realValue = $typed [0] ["real_value"]
+float $doubleValue = $typed [0] ["double_value"]
+guard (is_int($typed [0] ["small_value"]) && $typed [0] ["small_value"] == 7 && is_int($typed [0] ["integer_value"]) && $typed [0] ["integer_value"] == 42 && is_int($typed [0] ["big_value"]) && strval($typed [0] ["big_value"]) == "9223372036854770000" && __joss_value_kind($typed [0] ["real_value"]) == 2 && $realValue == 1.25 && __joss_value_kind($typed [0] ["double_value"]) == 2 && $doubleValue == 0.0000000000025 && is_decimal($typed [0] ["exact_value"]) && strval($typed [0] ["exact_value"]) == "12345678901234567890.12" && $typed [0] ["missing"] === null) : {
+    throw "PostgreSQL did not preserve native numeric result types: " . json_encode($typed [0]) . " kinds=" . strval(__joss_value_kind($typed [0] ["real_value"])) . "/" . strval(__joss_value_kind($typed [0] ["double_value"])) . "/" . strval(__joss_value_kind($typed [0] ["exact_value"]))
+}
+
+mixed $binaryInput = file_get_contents(env("JOSS_GRANDB_BINARY_FILE", ""))
+guard (__joss_value_kind($binaryInput) == 4 && __joss_binary_length($binaryInput) == 5) : {
+    throw "PostgreSQL bytea fixture was not loaded as binary data"
+}
+__joss_db_execute("CREATE TEMP TABLE prepared_bytea (payload BYTEA)")
+guard (__joss_db_execute("INSERT INTO prepared_bytea (payload) VALUES (?)", [$binaryInput]) == 1) : {
+    throw "PostgreSQL bytea binding failed"
+}
+__joss_db_execute("SET bytea_output TO hex")
+array $hexBlob = __joss_db_query("SELECT payload FROM prepared_bytea", [])
+JossBytes $hexValue = $hexBlob [0] ["payload"]
+guard ($hexValue->len() == 5 && $hexValue->readU8(0) == 0 && $hexValue->readU8(1) == 92 && $hexValue->readU8(4) == 255) : {
+    throw "PostgreSQL bytea hex decoding failed"
+}
+__joss_db_execute("SET bytea_output TO escape")
+array $escapeBlob = __joss_db_query("SELECT payload FROM prepared_bytea", [])
+JossBytes $escapeValue = $escapeBlob [0] ["payload"]
+guard ($escapeValue->len() == 5 && $escapeValue->readU8(1) == 92 && $escapeValue->readU8(2) == 127 && $escapeValue->readU8(3) == 128) : {
+    throw "PostgreSQL bytea escape decoding failed"
+}
+
+array $mixedBlob = __joss_db_query("SELECT ? AS payload, ?::int AS marker", [$binaryInput, 19])
+JossBytes $mixedValue = $mixedBlob [0] ["payload"]
+guard ($mixedValue->len() == 5 && $mixedValue->readU8(4) == 255 && $mixedBlob [0] ["marker"] == 19) : {
+    throw "PostgreSQL did not bind a binary value in a mixed-type parameter list"
+}
+array $nullableBlobs = __joss_db_query("SELECT decode('', 'hex') AS empty_value, NULL::bytea AS null_value, ?::int AS marker", [4])
+JossBytes $emptyValue = $nullableBlobs [0] ["empty_value"]
+guard ($emptyValue->len() == 0 && $nullableBlobs [0] ["null_value"] === null && $nullableBlobs [0] ["marker"] == 4) : {
+    throw "PostgreSQL bytea confused an empty buffer with NULL"
+}
+
+array $repeatedAlias = __joss_db_query("SELECT 7::int AS duplicate, ?::text AS duplicate, 'NaN'::numeric AS special", ["plain text"])
+guard ($repeatedAlias [0] ["duplicate"] === "plain text" && $repeatedAlias [0] ["special"] === "NaN") : {
+    throw "PostgreSQL numeric conversion did not preserve the final column alias or non-finite NUMERIC"
+}
+
+__joss_db_execute("SET standard_conforming_strings TO on")
+string $slash = chr(92)
+array $literalBackslash = __joss_db_query("SELECT 'path" . $slash . "' AS literal, ?::int AS marker", [42])
+guard ($literalBackslash [0] ["literal"] === "path" . $slash && intval($literalBackslash [0] ["marker"]) == 42) : {
+    throw "PostgreSQL did not bind after an ordinary literal ending in backslash"
+}
+array $escapeLiteral = __joss_db_query("SELECT E'it" . $slash . "'s ?' AS literal, ?::int AS marker", [43])
+guard ($escapeLiteral [0] ["literal"] === "it's ?" && intval($escapeLiteral [0] ["marker"]) == 43) : {
+    throw "PostgreSQL did not preserve an explicitly escaped literal"
+}
+array $continuedEscapeLiteral = __joss_db_query("SELECT E'prefix:'\n'it" . $slash . "'s ?' AS literal, ?::int AS marker", [44])
+guard ($continuedEscapeLiteral [0] ["literal"] === "prefix:it's ?" && intval($continuedEscapeLiteral [0] ["marker"]) == 44) : {
+    throw "PostgreSQL did not preserve a continued escape literal"
+}
+__joss_db_execute("SET standard_conforming_strings TO off")
+array $legacyLiteral = __joss_db_query("SELECT 'it" . $slash . "'s ?' AS literal, ?::int AS marker", [45])
+guard ($legacyLiteral [0] ["literal"] === "it's ?" && intval($legacyLiteral [0] ["marker"]) == 45) : {
+    throw "PostgreSQL did not apply the connection's string mode"
+}
+__joss_db_execute("SET standard_conforming_strings TO on")
+
+bool $arityRejected = false
+try {
+    __joss_db_query("SELECT ?::int AS marker", [1, 2])
+}  catch ($error) {
+    $arityRejected = str_contains(strval($error), "parameter arity mismatch")
+}
+guard ($arityRejected) : {
+    throw "PostgreSQL accepted mismatched bindings"
 }
 
 bool $sqlStateSeen = false
