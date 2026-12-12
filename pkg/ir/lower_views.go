@@ -1180,7 +1180,7 @@ func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 	closureCallees := make([]string, len(routes))
 	for idx, rt := range routes {
 		if rt.closureFn != nil && !rt.isWS {
-			fnPtrVal, err := l.lowerFunctionLiteral(rt.closureFn, TypeUnknown)
+			fnPtrVal, err := l.lowerFunctionLiteral(rt.closureFn, TypeUnknown, false)
 			if err == nil {
 				if cfp, ok := fnPtrVal.(*ConstFnPtr); ok {
 					closureCallees[idx] = cfp.FnName

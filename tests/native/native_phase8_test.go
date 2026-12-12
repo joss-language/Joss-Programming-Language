@@ -116,8 +116,6 @@ print("DB_NAME:" . strval($rows[0]["name"]));
 print("DB_QTY:" . strval($rows[0]["qty"]));
 `
 
-	mod := prepareTestProgram(t, src, "phase8_pure_joss")
-
 	for _, tgt := range []backend.Target{
 		{OS: "windows", Arch: "amd64"},
 		{OS: "windows", Arch: "arm64"},
@@ -126,6 +124,7 @@ print("DB_QTY:" . strval($rows[0]["qty"]));
 		{OS: "darwin", Arch: "amd64"},
 		{OS: "darwin", Arch: "arm64"},
 	} {
+		mod := prepareTestProgramForTarget(t, src, "phase8_pure_joss", tgt)
 		outPath := filepath.Join(t.TempDir(), "phase8_"+tgt.OS+"_"+tgt.Arch)
 		if tgt.OS == "windows" {
 			outPath += ".exe"
@@ -143,6 +142,7 @@ print("DB_QTY:" . strval($rows[0]["qty"]));
 		}
 	}
 
+	mod := prepareTestProgram(t, src, "phase8_pure_joss")
 	hostOut := filepath.Join(t.TempDir(), "phase8_host")
 	if runtime.GOOS == "windows" {
 		hostOut += ".exe"

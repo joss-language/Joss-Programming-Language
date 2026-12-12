@@ -594,6 +594,8 @@ func (b *MachineCodeBuilder) emitNativeIntrinsics() {
 		b.emitBytes(0x48, 0x8B, 0x7D, 0xE8)       // mov rdi, [rbp - 24]
 		b.emitBytes(0xB8, 0x03, 0x00, 0x00, 0x00) // mov eax, 3 (sys_close)
 		b.emitBytes(0x0F, 0x05)                   // syscall
+	} else if b.target.OS == "darwin" {
+		b.emitDarwinEnvLookup()
 	}
 
 	// 2. Try loaded environment map (.env / env.joss)

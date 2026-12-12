@@ -2019,7 +2019,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		return NewConstInt(0, TypeI64), nil
 
 	case *parser.FunctionLiteral:
-		return l.lowerFunctionLiteral(e, TypeUnknown)
+		return l.lowerFunctionLiteral(e, TypeUnknown, true)
 
 	case *parser.IssetExpression:
 		if len(e.Arguments) == 0 {
@@ -2683,7 +2683,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		} else if ident, ok := e.Function.(*parser.Identifier); ok {
 			calleeName = ident.Value
 		} else if fnLit, ok := e.Function.(*parser.FunctionLiteral); ok {
-			fnVal, err := l.lowerFunctionLiteral(fnLit, TypeUnknown)
+			fnVal, err := l.lowerFunctionLiteral(fnLit, TypeUnknown, false)
 			if err != nil {
 				return nil, err
 			}
@@ -2783,7 +2783,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			var err error
 			if closure, ok := a.(*parser.FunctionLiteral); calleeName == "async" && receiverObj == nil && ok {
 				// Await exposes mixed. Preserve the value kind at the producer boundary.
-				v, err = l.lowerFunctionLiteral(closure, TypeMixed)
+				v, err = l.lowerFunctionLiteral(closure, TypeMixed, false)
 			} else {
 				v, err = l.lowerExpression(a)
 			}
@@ -3662,7 +3662,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 	}
 }
 
-func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral, resultABI Type) (Value, error) {
+func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral, resultABI Type, boxCaptureless bool) (Value, error) {
 	closureID := l.closureCounter
 	l.closureCounter++
 	closureName := fmt.Sprintf("__closure_%d", closureID)
@@ -3817,6 +3817,9 @@ func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral, resultABI Type
 	l.activeClosureEnvMap = savedClosureEnvMap
 
 	fnPtr := NewConstFnPtr(closureName, PtrType(TypeVoid))
+	if len(capturedKeys) == 0 && !boxCaptureless {
+		return fnPtr, nil
+	}
 	var env Value = NewConstNull(PtrType(StructType("map", nil)))
 	if len(capturedKeys) > 0 {
 		pairs := make([][2]Value, 0, len(capturedKeys))

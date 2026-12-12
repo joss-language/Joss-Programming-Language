@@ -98,9 +98,9 @@ func TestPhase0_NoHardcodedEnvMasterSecret(t *testing.T) {
 	}
 }
 
-func TestNative_LinuxProcessEnvironmentParity(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("requires a Linux native runner")
+func TestNative_UnixProcessEnvironmentParity(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("requires a Linux or macOS native runner")
 	}
 	dir := t.TempDir()
 	source := filepath.Join(dir, "main.joss")

@@ -18,6 +18,16 @@ import (
 
 func prepareTestProgram(t *testing.T, source string, name string) *ir.Program {
 	t.Helper()
+	return prepareTestProgramForTarget(t, source, name, backend.HostTarget())
+}
+
+func prepareTestProgramForTarget(t *testing.T, source string, name string, target backend.Target) *ir.Program {
+	t.Helper()
+	return lowerTestProgram(t, source, name, target, false)
+}
+
+func lowerTestProgram(t *testing.T, source string, name string, target backend.Target, reachableOnly bool) *ir.Program {
+	t.Helper()
 	p := parser.NewParser(parser.NewLexer(source))
 	prog := p.ParseProgram()
 	if len(p.Errors()) > 0 {
@@ -29,13 +39,17 @@ func prepareTestProgram(t *testing.T, source string, name string) *ir.Program {
 		unitPath = name
 	}
 	units := []analyzer.SourceUnit{{Path: unitPath, Program: prog}}
-	report := core.AnalyzeSourceUnits(units)
+	report := core.AnalyzeSourceUnitsForTarget(units, target.OS, target.Arch)
 	prep := report.Prepared
 	if prep.HasErrors() {
 		t.Fatalf("analyzer errors: %v", prep.Diagnostics)
 	}
 
-	lowerer := ir.NewLowerer(prep, nil)
+	var reachability *analyzer.ReachabilityGraph
+	if reachableOnly {
+		reachability = analyzer.BuildReachabilityGraph(prep, analyzer.ReachabilityOptions{Entrypoint: unitPath})
+	}
+	lowerer := ir.NewLowerer(prep, reachability)
 	irProg, err := lowerer.LowerProgram(name)
 	if err != nil {
 		t.Fatalf("lowering failed: %v", err)
@@ -53,12 +67,15 @@ func prepareGranDBStdlibTestProgram(t *testing.T, source string, name string) *i
 	t.Helper()
 	// Keep this fixture free of database transports. Calls that require one
 	// should still fail compilation because the database runtime is absent.
-	const noMySQLRuntime = `
+	const noDatabaseRuntime = `
 public func __joss_mysql_insert_id(string $sql, array $bindings) : mixed {
     throw "MySQL runtime excluded from this compiler fixture"
 }
+public func __joss_sqlserver_read_insert_key(string $table, string $key, string $head, string $values, array $bindings) : mixed {
+    throw "SQL Server runtime excluded from this compiler fixture"
+}
 `
-	p := parser.NewParser(parser.NewLexer(source + noMySQLRuntime))
+	p := parser.NewParser(parser.NewLexer(source + noDatabaseRuntime))
 	program := p.ParseProgram()
 	if len(p.Errors()) > 0 {
 		t.Fatalf("parser errors: %v", p.Errors())

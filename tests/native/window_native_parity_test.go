@@ -154,8 +154,9 @@ print("GUI_SERVER_DONE");
 }
 
 func TestNative_GUI_WindowsServerImportOnlyForAppMode(t *testing.T) {
-	program := prepareTestProgram(t, "Server::start()", "desktop_listener")
 	for _, arch := range []string{"amd64", "arm64"} {
+		target := backend.Target{OS: "windows", Arch: arch}
+		program := prepareTestProgramForTarget(t, "Server::start()", "desktop_listener", target)
 		for _, mode := range []struct {
 			name string
 			gui  bool
@@ -163,7 +164,7 @@ func TestNative_GUI_WindowsServerImportOnlyForAppMode(t *testing.T) {
 			t.Run(arch+"/"+mode.name, func(t *testing.T) {
 				path := filepath.Join(t.TempDir(), "desktop.exe")
 				_, err := backend.BuildProgram(program, backend.BuildOptions{
-					Target:     backend.Target{OS: "windows", Arch: arch},
+					Target:     target,
 					Backend:    backend.BackendAuto,
 					OutputPath: path,
 					GUI:        mode.gui,

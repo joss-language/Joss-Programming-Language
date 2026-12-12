@@ -218,6 +218,8 @@ creación, redimensión con copia y destrucción de `ByteBuffer`/`StringBuilder`
 y `raw.joss` gobierna la reserva, cero, redimensión y liberación del heap usado
 por todos los módulos nativos. Cada emisor integra las primitivas de memoria y del sistema operativo que usa la biblioteca estándar. El código de Joss gestiona los ámbitos y la política de recolección.
 
+Las rutas HTTP y las tareas `async` que reciben una closure literal sin capturas usan directamente la dirección de la función y evitan reservar memoria para el entorno. Cuando una closure captura variables, el runtime conserva su entorno mientras siga siendo alcanzable, incluso desde tareas que sobreviven a la petición HTTP.
+
 `std/system/cache.joss` controla también el ciclo de vida completo de Cache:
 TTL, exclusión concurrente, clonación profunda y un `JossOwnedScope` por
 snapshot. Sobrescribir, expirar, olvidar o vaciar una entrada destruye su scope;

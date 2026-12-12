@@ -166,13 +166,14 @@ func TestCleanEnvironment002_PEAndELFBinaryInspection_ZeroGoZeroInterpreter(t *t
 		int $b = 20;
 		echo $a + $b;
 	`
-	irProg := prepareTestProgram(t, src, "binary_audit")
+	windows := backend.Target{OS: "windows", Arch: "amd64"}
+	irProg := lowerTestProgram(t, src, "binary_audit", windows, true)
 	tempDir := t.TempDir()
 
 	// 1. Build and inspect Windows x86_64 PE32+ executable
 	winExe := filepath.Join(tempDir, "audit_win.exe")
 	_, err := backend.BuildProgram(irProg, backend.BuildOptions{
-		Target:     backend.Target{OS: "windows", Arch: "amd64"},
+		Target:     windows,
 		OutputPath: winExe,
 	})
 	if err != nil {
@@ -184,16 +185,27 @@ func TestCleanEnvironment002_PEAndELFBinaryInspection_ZeroGoZeroInterpreter(t *t
 		t.Fatalf("failed to read windows executable: %v", err)
 	}
 
-	// Verify compact native size (< 64 KB; Go binaries are > 1.5 MB)
-	if len(winBytes) > 64*1024 {
-		t.Errorf("expected compact native binary (< 64 KB), got %d bytes", len(winBytes))
-	}
-
 	peFile, err := pe.Open(winExe)
 	if err != nil {
 		t.Fatalf("generated Windows binary is not a valid PE file: %v", err)
 	}
 	defer peFile.Close()
+	// The runtime reserves a zero-filled data section for slots and globals.
+	// Keep the 64 KiB budget on the executable payload and count any nonzero
+	// data towards it as well.
+	payloadSize := len(winBytes)
+	if data := peFile.Section(".data"); data != nil {
+		contents, err := data.Data()
+		if err != nil {
+			t.Fatalf("reading generated PE data: %v", err)
+		}
+		if len(bytes.Trim(contents, "\x00")) == 0 {
+			payloadSize -= len(contents)
+		}
+	}
+	if payloadSize > 64*1024 {
+		t.Errorf("expected compact native payload (<= 64 KiB), got %d bytes", payloadSize)
+	}
 
 	if peFile.Machine != pe.IMAGE_FILE_MACHINE_AMD64 {
 		t.Errorf("expected IMAGE_FILE_MACHINE_AMD64 (0x8664), got 0x%x", peFile.Machine)
@@ -231,8 +243,10 @@ func TestCleanEnvironment002_PEAndELFBinaryInspection_ZeroGoZeroInterpreter(t *t
 
 	// 2. Build and inspect Linux x86_64 ELF64 executable
 	linuxExe := filepath.Join(tempDir, "audit_linux")
-	_, err = backend.BuildProgram(irProg, backend.BuildOptions{
-		Target:     backend.Target{OS: "linux", Arch: "amd64"},
+	linux := backend.Target{OS: "linux", Arch: "amd64"}
+	linuxIR := lowerTestProgram(t, src, "binary_audit", linux, true)
+	_, err = backend.BuildProgram(linuxIR, backend.BuildOptions{
+		Target:     linux,
 		OutputPath: linuxExe,
 	})
 	if err != nil {

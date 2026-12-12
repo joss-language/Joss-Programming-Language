@@ -235,10 +235,7 @@ func (b *ARM64Builder) CompileInMemory(prog *ir.Program) (InMemoryExecutable, er
 }
 
 func (b *ARM64Builder) usesProcessEnvironment() bool {
-	if b.target.OS == "linux" || b.target.OS == "android" {
-		return programUsesAny(b.prog, "env", "joss_process_run")
-	}
-	return b.target.OS != "windows" && programUsesAny(b.prog, "joss_process_run")
+	return b.target.OS != "windows" && programUsesAny(b.prog, "env", "joss_process_run")
 }
 
 func (b *ARM64Builder) SetSeedTables(tables map[string][]map[string]string) {
@@ -6073,16 +6070,8 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	b.emitProlog(32)
 	b.emitStr(regX0, regX29, 16) // key
 	b.emitStr(regX1, regX29, 24) // defaultVal
-	if b.target.OS == "linux" || b.target.OS == "android" {
+	if b.target.OS != "windows" {
 		b.emitLookupProcessEnv()
-	} else if b.target.OS == "darwin" && !b.isJITMode {
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condEQ, ".arm64_env_use_default")
-		b.emitDynamicImportCall("c", "getenv")
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condEQ, ".arm64_env_lookup_file")
-		b.emitEpilog(32)
-		b.defineLabel(".arm64_env_lookup_file")
 	}
 
 	b.emitLoadDataAddr(regX1, dataOffEnvMap)

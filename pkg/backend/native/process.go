@@ -63,6 +63,38 @@ func processShell(target Target) string {
 	return "/bin/sh"
 }
 
+// emitDarwinEnvLookup reads the envp supplied by LC_MAIN or the JIT trampoline.
+func (b *MachineCodeBuilder) emitDarwinEnvLookup() {
+	b.emitMovRAXData(dataOffProcessEnv)
+	b.emitBytes(0x49, 0x89, 0xC1) // mov r9, rax (envp)
+	b.emitBytes(0x4D, 0x85, 0xC9) // test r9, r9
+	b.emitJeLabel(".env_try_map")
+	b.emitBytes(0x48, 0x8B, 0x55, 0xF0) // mov rdx, [rbp - 16] (key)
+	b.emitBytes(0x48, 0x85, 0xD2)       // test rdx, rdx
+	b.emitJeLabel(".env_use_default")
+	b.defineLabel(".env_darwin_entry")
+	b.emitBytes(0x49, 0x8B, 0x09)       // mov rcx, [r9]
+	b.emitBytes(0x49, 0x83, 0xC1, 0x08) // add r9, 8
+	b.emitBytes(0x48, 0x85, 0xC9)       // test rcx, rcx
+	b.emitJeLabel(".env_try_map")
+	b.emitBytes(0x45, 0x31, 0xC0) // xor r8d, r8d (index)
+	b.defineLabel(".env_darwin_compare")
+	b.emitBytes(0x42, 0x8A, 0x04, 0x02) // mov al, [rdx + r8]
+	b.emitBytes(0x84, 0xC0)             // test al, al
+	b.emitJeLabel(".env_darwin_equals")
+	b.emitBytes(0x42, 0x3A, 0x04, 0x01) // cmp al, [rcx + r8]
+	b.emitJneLabel(".env_darwin_entry")
+	b.emitBytes(0x49, 0xFF, 0xC0) // inc r8
+	b.emitJmpLabel(".env_darwin_compare")
+	b.defineLabel(".env_darwin_equals")
+	b.emitBytes(0x42, 0x80, 0x3C, 0x01, '=') // cmp byte ptr [rcx + r8], '='
+	b.emitJneLabel(".env_darwin_entry")
+	b.emitBytes(0x4A, 0x8D, 0x44, 0x01, 0x01) // lea rax, [rcx + r8 + 1]
+	b.emitBytes(0x80, 0x38, 0x00)             // cmp byte ptr [rax], 0
+	b.emitJeLabel(".env_try_map")
+	b.emitJmpLabel(".env_have_val")
+}
+
 // emitLookupProcessEnv reads the initial envp without copying its values.
 // fn_env falls through to the file lookup when a key is missing or empty.
 func (b *ARM64Builder) emitLookupProcessEnv() {

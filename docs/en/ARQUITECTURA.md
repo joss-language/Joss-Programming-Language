@@ -217,6 +217,8 @@ allocates, discovers roots, marks, traces, and sweeps the Mini-GC;
 `ByteBuffer`/`StringBuilder`; and `raw.joss` governs heap allocation, zeroing,
 resizing, and release for every native module. Each emitter provides the memory and operating-system primitives used by the standard library. Joss code manages scopes and collection policy.
 
+HTTP routes and `async` tasks that receive a captureless closure literal use the function address directly and avoid allocating an environment. When a closure captures variables, the runtime retains its environment while reachable, including from tasks that outlive the HTTP request.
+
 `std/system/cache.joss` also controls the complete Cache lifecycle: TTL,
 concurrent exclusion, deep cloning, and one `JossOwnedScope` per snapshot.
 Overwriting, expiring, forgetting, or flushing an entry destroys its scope;

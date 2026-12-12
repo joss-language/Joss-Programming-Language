@@ -578,7 +578,7 @@ func (b *MachineCodeBuilder) CompileInMemory(prog *ir.Program) (InMemoryExecutab
 	return &JITExecutable{
 		Block:             block,
 		DataArea:          fullImage[dataRVA:],
-		inheritProcessEnv: b.target.OS != "windows" && b.programUsesAny("joss_process_run"),
+		inheritProcessEnv: b.usesProcessEnvironment(),
 	}, nil
 }
 
@@ -937,12 +937,17 @@ func (b *MachineCodeBuilder) emitUnboxRCXMapArr(nullLabel, doneLabel string) {
 	b.defineLabel(doneLabel)
 }
 
+func (b *MachineCodeBuilder) usesProcessEnvironment() bool {
+	return b.target.OS != "windows" && (b.programUsesAny("joss_process_run") ||
+		b.target.OS == "darwin" && b.programUsesAny("env"))
+}
+
 func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	// =========================================================================
 	// 1. _start (Executable Entrypoint at offset 0 of .text)
 	// =========================================================================
 	b.defineLabel("_start")
-	if b.target.OS != "windows" && b.programUsesAny("joss_process_run") {
+	if b.usesProcessEnvironment() {
 		if b.isJITMode {
 			b.emitBytes(0x48, 0x89, 0xFA) // mov rdx, rdi (JIT envp argument)
 		} else if b.target.OS != "darwin" {
