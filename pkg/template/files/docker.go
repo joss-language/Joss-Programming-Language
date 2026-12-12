@@ -25,7 +25,7 @@ const dockerBuilder = `FROM debian:bookworm-slim AS builder
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip \
     && rm -rf /var/lib/apt/lists/*
 
-ARG JOSS_RELEASE=v3.6.8.6-beta.9
+ARG JOSS_RELEASE=v3.6.8.6-beta.13
 RUN set -eu; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in amd64|arm64) ;; *) echo "Unsupported architecture: $arch" >&2; exit 1 ;; esac; \
