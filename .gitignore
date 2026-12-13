@@ -8,6 +8,7 @@
 *.class
 *.o
 *.obj
+/program.lib
 *.pdb
 *.dylib
 /build/
@@ -66,6 +67,7 @@ hardcoded_strings.arb
 hardcoded_strings.json
 
 # Build artifacts
+/.joss/cache/
 build/
 .dart_tool/
 joss-android-arm64

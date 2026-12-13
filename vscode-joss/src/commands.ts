@@ -146,8 +146,8 @@ export function registerCommands(context: vscode.ExtensionContext, client: Langu
                     location: vscode.ProgressLocation.Notification,
                     title: `Changing DB prefix to '${prefix}'...`,
                     cancellable: false
-                }, async (progress) => {
-                    return new Promise<void>((resolve, reject) => {
+                }, async () => {
+                    return new Promise<void>((resolve) => {
                         const jossBin = vscode.workspace.getConfiguration('joss').get<string>('executablePath', 'joss') || 'joss';
                         cp.execFile(jossBin, ['change', 'db', 'prefix', prefix], { cwd: rootPath }, (err, _stdout, stderr) => {
                             if (err) {

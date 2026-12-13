@@ -97,7 +97,6 @@ function findPipelineAtPosition(document: { getText(range?: any): string }, posi
         if (pipePos === -1) break;
         currentOffset = pipePos + 2;
 
-        const leftSegment = parts.slice(0, i + 1).map(p => p.trim()).join(' |> ');
         const simpleLeft = parts[i].trim().replace(/^[;{}()\s]+/, '');
         const rightPart = parts[i + 1].trim();
 

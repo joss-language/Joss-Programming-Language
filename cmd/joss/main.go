@@ -414,6 +414,9 @@ func analyzeScript(filename string) {
 	units = appendProjectPluginUnits(units, filename)
 
 	report := core.AnalyzeSourceUnits(units)
+	if !report.HasErrors() {
+		report.Diagnostics = append(report.Diagnostics, semanticanalyzer.UnusedDeclarations(report.Prepared, projectReachabilityOptions(filename))...)
+	}
 	report.PrintReport()
 
 	if report.HasErrors() {
@@ -604,10 +607,7 @@ func projectUsesHTTPServer(filename string) bool {
 	return false
 }
 
-// lowerPreparedProject is the single CLI entry to the canonical native IR
-// pipeline. It gives run, build, and emit-ir identical reachability inputs and
-// the same lowering/verifier behavior.
-func lowerPreparedProject(prepared *semanticanalyzer.PreparedProgram, filename string) (*ir.Program, error) {
+func projectReachabilityOptions(filename string) semanticanalyzer.ReachabilityOptions {
 	routeFiles := make([]string, 0, 2)
 	for _, routeFile := range []string{"routes.joss", "api.joss"} {
 		if _, err := os.Stat(routeFile); err == nil {
@@ -615,12 +615,19 @@ func lowerPreparedProject(prepared *semanticanalyzer.PreparedProgram, filename s
 		}
 	}
 	buildConfig := LoadProjectBuildConfig()
-	reachability := semanticanalyzer.BuildReachabilityGraph(prepared, semanticanalyzer.ReachabilityOptions{
+	return semanticanalyzer.ReachabilityOptions{
 		Entrypoint:  filename,
 		KeepClasses: buildConfig.KeepClasses,
 		KeepSymbols: buildConfig.KeepSymbols,
 		RouteFiles:  routeFiles,
-	})
+	}
+}
+
+// lowerPreparedProject is the single CLI entry to the canonical native IR
+// pipeline. It gives run, build, and emit-ir identical reachability inputs and
+// the same lowering/verifier behavior.
+func lowerPreparedProject(prepared *semanticanalyzer.PreparedProgram, filename string) (*ir.Program, error) {
+	reachability := semanticanalyzer.BuildReachabilityGraph(prepared, projectReachabilityOptions(filename))
 	name := strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename))
 	return ir.LowerAndVerify(prepared, name, reachability, ir.PipelineOptions{
 		DisableComplexityOptimizations: complexityOptimizationsDisabled(),
@@ -680,6 +687,9 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 		return "", fmt.Errorf("falló análisis semántico")
 	}
 	report.PrintComplexityWarnings(os.Stderr)
+	for _, warning := range semanticanalyzer.UnusedDeclarations(report.Prepared, projectReachabilityOptions(filename)) {
+		fmt.Fprintln(os.Stderr, warning.String())
+	}
 
 	if _, err := os.Stat("assets/css"); err == nil {
 		core.CompileStyles()

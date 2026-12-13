@@ -109,12 +109,19 @@ A diferencia de los mensajes de error genéricos de herramientas antiguas, cada 
 | `JOSS-SYNTAX-001` | Error | Error sintáctico capturado durante la fase de análisis del linter. | Corregir la puntuación o estructura señalada por el parser. |
 | `JOSS-LINT-002` | Error | Parámetro sin tipo explícito reportado por el linter. | Añadir la anotación de tipo correspondiente (`int`, `string`, `mixed`). |
 | `JOSS-LINT-007` | Warning | Desviación de convenciones de nombres del proyecto (clases en PascalCase, funciones en camelCase). | Ajustar el nombre al estándar canónico. |
+| `JOSS-LINT-009` | Warning | Clase, función global o método privado sin uso detectable desde la entrada elegida. | Revisar llamadas dinámicas y otros puntos de entrada antes de borrar la declaración. |
 | `JOSS-SEC-001` | Warning | Detección heurística de un posible secreto sensible escrito en texto plano (claves API, tokens). | Mover el secreto al archivo de configuración de entorno (`env.joss`). |
 | `JOSS-VIEW-001` | Error | Fallo crítico al compilar o parsear una plantilla de vista HTML. | Verificar el cierre de directivas (`@foreach`, `@endforeach`) y archivos incluidos. |
 | `JOSS-VIEW-SYNTAX` | Error | Expresión de Joss mal formada dentro de una etiqueta de vista `{{ ... }}`. | Corregir la sintaxis de la expresión embebida. |
 | `JOSS-VIEW-UNDEF` | Warning | Variable de vista accedida sin protección ante valores indefinidos o nulos. | Proteger con el operador de coalescencia nula: `{{ $variable ?? 'default' }}`. |
 
 ---
+
+### Declaraciones sin uso
+
+`joss build` muestra `JOSS-LINT-009` en stderr con archivo, línea y columna. `joss analyze` lo incluye en su informe sin compilar. El aviso no impide generar el binario ni cambia la salida de `joss run`. Si una clase completa queda fuera del recorrido, solo se avisa por la clase.
+
+Si declaras `public func doble(int $n): int { return $n * 2 }` y solo ejecutas `print(4)`, aparece el aviso. Si ejecutas `print(doble(2))`, desaparece. Una llamada desde otra función sin uso no basta. El análisis sigue rutas conocidas y referencias transitivas, pero puede omitir usos dinámicos. Para conservar clases o funciones invocadas externamente, enuméralas bajo `keep_classes` o `keep_symbols` en `joss.yaml`, respectivamente, con una entrada por línea precedida por `- `.
 
 ### Avisos de complejidad
 

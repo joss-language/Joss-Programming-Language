@@ -1,4 +1,4 @@
-import { Range, Position } from 'vscode-languageserver/node';
+import { Range } from 'vscode-languageserver/node';
 
 export interface ParsedRoute {
     method: string;
@@ -31,8 +31,8 @@ export class RouteParser {
         const match = this.ROUTE_PATTERN.exec(line);
         if (!match) return null;
 
-        const [fullMatch, method, path, , controller, methodsStr] = match;
-        const methods = methodsStr.split('@').map((m, i) => ({
+        const [, method, path, , controller, methodsStr] = match;
+        const methods = methodsStr.split('@').map(m => ({
             name: m,
             range: this.getRangeInLine(line, lineNum, m)
         }));

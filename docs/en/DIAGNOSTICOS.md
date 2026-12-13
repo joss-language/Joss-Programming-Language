@@ -109,12 +109,19 @@ Unlike generic error messages in older tools, every Joss diagnostic is designed 
 | `JOSS-SYNTAX-001` | Error | Syntax error caught during the linter analysis phase. | Fix the punctuation or structure pointed out by the parser. |
 | `JOSS-LINT-002` | Error | Untyped parameter reported by the linter. | Add the corresponding type annotation (`int`, `string`, `mixed`). |
 | `JOSS-LINT-007` | Warning | Deviation from project naming conventions (classes in PascalCase, functions in camelCase). | Adjust the name to the canonical standard. |
+| `JOSS-LINT-009` | Warning | Class, global function or private method with no detectable use from the selected entry point. | Check dynamic calls and other entry points before deleting the declaration. |
 | `JOSS-SEC-001` | Warning | Heuristic detection of a possible sensitive secret written in plain text (API keys, tokens). | Move the secret to the environment configuration file (`env.joss`). |
 | `JOSS-VIEW-001` | Error | Critical failure when compiling or parsing an HTML view template. | Check closing directives (`@foreach`, `@endforeach`) and included files. |
 | `JOSS-VIEW-SYNTAX` | Error | Malformed Joss expression inside a view tag `{{ ... }}`. | Fix the syntax of the embedded expression. |
 | `JOSS-VIEW-UNDEF` | Warning | View variable accessed without protection against undefined or null values. | Protect with the null-coalescing operator: `{{ $variable ?? 'default' }}`. |
 
 ---
+
+### Unused declarations
+
+`joss build` reports `JOSS-LINT-009` on stderr with file, line and column. `joss analyze` includes it in its report without compiling. The warning does not block the build or change the output of `joss run`. An unreachable class gets a single warning for the whole class.
+
+Declaring `public func doble(int $n): int { return $n * 2 }` and running only `print(4)` triggers the warning. Running `print(doble(2))` clears it. A call from another unused function does not count. Analysis follows known routes and transitive references but can miss dynamic uses. To retain externally invoked classes or functions, list them under `keep_classes` or `keep_symbols` in `joss.yaml`, respectively, with one entry per line prefixed by `- `.
 
 ### Complexity warnings
 

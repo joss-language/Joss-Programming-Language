@@ -10,7 +10,6 @@ import (
 const (
 	dataOffGranDBTables uint32 = 0x0680
 	dataOffEnvMap       uint32 = 0x06A0
-	dataOffPort         uint32 = 0x06A8
 	dataOffLastFileSize uint32 = 0x06B0
 )
 

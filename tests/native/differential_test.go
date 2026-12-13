@@ -3223,3 +3223,54 @@ print(view("status", {}))
 		}
 	}
 }
+
+func TestDifferential_UnusedWarningsStayInTools(t *testing.T) {
+	dir := t.TempDir()
+	source := `public func answer(): int { return 42 }
+public func obsolete(): int { return 0 }
+public class Forgotten {}
+public class Main {
+    private func extra(): void {}
+    Init main() { print(answer()) }
+}`
+	if err := os.WriteFile(filepath.Join(dir, "main.joss"), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cli := buildJossCLIBinaryForTest(t)
+	artifact := filepath.Join(dir, "example")
+	if runtime.GOOS == "windows" {
+		artifact += ".exe"
+	}
+	run := func(program string, args ...string) (string, string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, program, args...)
+		cmd.Dir = dir
+		var out, errOut bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &errOut
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("%v: %v\n%s\n%s", args, err, out.String(), errOut.String())
+		}
+		return out.String(), errOut.String()
+	}
+	analysis, _ := run(cli, "analyze", "main.joss")
+	_, build := run(cli, "build", "main.joss", "-o", artifact)
+	for _, report := range []string{analysis, build} {
+		if strings.Count(report, "JOSS-LINT-009") != 3 || !strings.Contains(report, "main.joss:2:13") || !strings.Contains(report, "obsolete") || !strings.Contains(report, "Forgotten") || !strings.Contains(report, "Main::extra") {
+			t.Fatalf("unexpected diagnostics: %s", report)
+		}
+	}
+	jitOut, jitErr := run(cli, "run", "main.joss")
+	aotOut, aotErr := run(artifact)
+	if jitOut != aotOut || jitErr != aotErr || strings.TrimSpace(jitOut) != "42" || jitErr != "" {
+		t.Fatalf("JIT (%q,%q) AOT (%q,%q)", jitOut, jitErr, aotOut, aotErr)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "joss.yaml"), []byte("keep_symbols:\n  - obsolete\nkeep_classes:\n  - Forgotten\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := run(cli, "analyze", "main.joss")
+	if strings.Count(kept, "JOSS-LINT-009") != 1 || !strings.Contains(kept, "Main::extra") {
+		t.Fatalf("keep overrides ignored: %s", kept)
+	}
+}

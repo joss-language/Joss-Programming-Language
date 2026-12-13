@@ -649,11 +649,6 @@ func (b *MachineCodeBuilder) hasNativeIntrinsic(className, methodName string) bo
 	return false
 }
 
-// isHostBridgeBuiltin reports builtins that can be routed through the C-ABI host bridge in JIT mode.
-func isHostBridgeBuiltin(id string) bool {
-	return true
-}
-
 // isExtendedStdlibCallee reports functions/methods emitted by native intrinsics and server modules.
 func isExtendedStdlibCallee(name string) bool {
 	switch name {

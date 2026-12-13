@@ -6,7 +6,7 @@ export function getCompletionItemProvider() {
     return vscode.languages.registerCompletionItemProvider(
         'joss-html',
         {
-            provideCompletionItems(document: vscode.TextDocument, position: vscode.Position, token: vscode.CancellationToken, context: vscode.CompletionContext) {
+            provideCompletionItems(document: vscode.TextDocument, position: vscode.Position) {
                 const linePrefix = document.lineAt(position).text.substr(0, position.character);
 
                 // --- View Variable Suggestions (Intelligent) ---

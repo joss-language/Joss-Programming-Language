@@ -64,10 +64,6 @@ export function setupRenameProvider() {
         const word = referenceAtPosition(document, params.position);
         if (!word) return null;
 
-        // Resolve the base name: strip $ prefix for variable lookups so the
-        // reference search in the indexer matches both declarations and usages.
-        const baseName = word.replace(/^\$/, '');
-
         // Use the indexer's findReferences to locate every usage in the
         // workspace. Because the indexer stores sources and uses a regex scan,
         // this covers all open and indexed files.

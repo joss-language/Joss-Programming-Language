@@ -17,8 +17,9 @@ const (
 )
 
 const (
-	CodeNestedDecision = "JOSS-COMPLEXITY-001"
-	CodeRepeatedSearch = "JOSS-COMPLEXITY-002"
+	CodeUnusedDeclaration = "JOSS-LINT-009"
+	CodeNestedDecision    = "JOSS-COMPLEXITY-001"
+	CodeRepeatedSearch    = "JOSS-COMPLEXITY-002"
 )
 
 // Códigos de `joss doctor storage`. Son hallazgos de configuración, no errores del lenguaje.

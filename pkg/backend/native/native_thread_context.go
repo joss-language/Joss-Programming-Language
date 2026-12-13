@@ -19,10 +19,7 @@ const (
 	dataOffArenaScopeDepth         = dataOffTaskRootsEnd
 )
 
-const (
-	nativeThreadStartError   = "NativeTaskStartError: unable to start a native task"
-	nativeThreadContextError = "NativeTaskStartError: unable to initialize the native task context"
-)
+const nativeThreadStartError = "NativeTaskStartError: unable to start a native task"
 
 var nativeThreadZeroOffsets = [...]uint32{
 	dataOffArenaCur, dataOffArenaEnd, dataOffActiveArena, dataOffRequestState,

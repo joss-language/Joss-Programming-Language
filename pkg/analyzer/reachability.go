@@ -151,6 +151,12 @@ func (g *ReachabilityGraph) ReachableFiles() []string {
 
 // BuildReachabilityGraph performs static reachability analysis on a PreparedProgram.
 func BuildReachabilityGraph(prepared *PreparedProgram, opts ReachabilityOptions) *ReachabilityGraph {
+	return buildReachabilityGraph(prepared, opts, false)
+}
+
+// Native lowering conservatively retains entry-file classes and scans all
+// function bodies. For diagnostics only, follow declarations from actual roots.
+func buildReachabilityGraph(prepared *PreparedProgram, opts ReachabilityOptions, usageOnly bool) *ReachabilityGraph {
 	graph := NewReachabilityGraph(opts.Entrypoint)
 	if prepared == nil {
 		return graph
@@ -169,6 +175,7 @@ func BuildReachabilityGraph(prepared *PreparedProgram, opts ReachabilityOptions)
 	// Index source units by path, class definitions, and top-level functions
 	unitByPath := make(map[string]SourceUnit, len(prepared.Units))
 	ctx := &reachabilityContext{
+		usageOnly:       usageOnly,
 		graph:           graph,
 		facts:           prepared.Facts,
 		unitByClass:     make(map[string]string),
@@ -199,6 +206,15 @@ func BuildReachabilityGraph(prepared *PreparedProgram, opts ReachabilityOptions)
 	// Mark explicitly kept classes and symbols
 	for _, c := range opts.KeepClasses {
 		ctx.markClassLive(c)
+		// A retained class may have externally invoked methods and constructors.
+		if decl := ctx.classDeclMap[c]; usageOnly && decl != nil && decl.Body != nil {
+			ctx.markMethodLive(c, "Init")
+			for _, member := range decl.Body.Statements {
+				if method, ok := member.(*parser.MethodStatement); ok && method.Name != nil {
+					ctx.markMethodLive(c, method.Name.Value)
+				}
+			}
+		}
 	}
 	for _, s := range opts.KeepSymbols {
 		graph.LiveSymbols[s] = true
@@ -248,6 +264,9 @@ func BuildReachabilityGraph(prepared *PreparedProgram, opts ReachabilityOptions)
 	if entryUnit.Program != nil {
 		for _, stmt := range entryUnit.Program.Statements {
 			if cs, ok := stmt.(*parser.ClassStatement); ok && cs.Name != nil {
+				if usageOnly && cs.Name.Value != "Main" {
+					continue
+				}
 				ctx.markClassLive(cs.Name.Value)
 				ctx.markMethodLive(cs.Name.Value, "Init")
 				ctx.markMethodLive(cs.Name.Value, "main")
@@ -309,6 +328,7 @@ func BuildReachabilityGraph(prepared *PreparedProgram, opts ReachabilityOptions)
 }
 
 type reachabilityContext struct {
+	usageOnly       bool
 	graph           *ReachabilityGraph
 	facts           *AnalysisFacts
 	unitByClass     map[string]string
@@ -344,6 +364,12 @@ func (ctx *reachabilityContext) markClassLive(className string) {
 		// In models, keep accessors, mutators and hooks live
 		if decl.Body != nil {
 			for _, member := range decl.Body.Statements {
+				if ctx.usageOnly {
+					switch member.(type) {
+					case *parser.LetStatement, *parser.MultiLetStatement:
+						ctx.scanNode(member)
+					}
+				}
 				if ms, ok := member.(*parser.MethodStatement); ok && ms.Name != nil {
 					mName := ms.Name.Value
 					if strings.HasPrefix(mName, "get") || strings.HasPrefix(mName, "set") ||
@@ -423,6 +449,9 @@ func (ctx *reachabilityContext) scanRouteUnit(unit SourceUnit) {
 
 func (ctx *reachabilityContext) scanStatements(stmts []parser.Statement) {
 	for _, stmt := range stmts {
+		if _, declaration := stmt.(*parser.MethodStatement); ctx.usageOnly && declaration {
+			continue
+		}
 		ctx.scanNode(stmt)
 	}
 }
@@ -436,6 +465,9 @@ func (ctx *reachabilityContext) scanNode(node parser.Node) {
 		ctx.graph.RuntimeCapabilities[CapDecimal] = true
 	}
 
+	if ctx.usageOnly {
+		ctx.scanUsageReferences(node)
+	}
 	switch n := node.(type) {
 	case *parser.DecimalLiteral:
 		ctx.graph.RuntimeCapabilities[CapDecimal] = true
@@ -798,7 +830,7 @@ func (ctx *reachabilityContext) expandTransitive() {
 				for _, member := range decl.Body.Statements {
 					if ms, ok := member.(*parser.MethodStatement); ok && ms.Name != nil && ms.Name.Value == mName {
 						if ms.Body != nil {
-							ctx.scanNode(ms.Body)
+							ctx.scanNode(ms)
 						}
 					} else if initStmt, ok := member.(*parser.InitStatement); ok {
 						initName := "Init"
@@ -807,7 +839,7 @@ func (ctx *reachabilityContext) expandTransitive() {
 						}
 						if mName == "Init" || mName == initName || mName == "main" {
 							if initStmt.Body != nil {
-								ctx.scanNode(initStmt.Body)
+								ctx.scanNode(initStmt)
 							}
 						}
 					}
@@ -824,7 +856,7 @@ func (ctx *reachabilityContext) expandTransitive() {
 			scannedFunctions[fnName] = true
 			if decl, ok := ctx.funcDeclMap[fnName]; ok && decl.Body != nil {
 				newWork = true
-				ctx.scanNode(decl.Body)
+				ctx.scanNode(decl)
 			}
 		}
 

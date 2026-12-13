@@ -1,4 +1,4 @@
-import { Range, DiagnosticSeverity } from 'vscode-languageserver/node';
+import { Range } from 'vscode-languageserver/node';
 
 export interface SecurityIssue {
     severity: 'error' | 'warning';
