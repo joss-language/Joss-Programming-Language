@@ -4069,6 +4069,20 @@ func (l *Lowerer) lowerMatchExpression(e *parser.MatchExpression) (Value, error)
 	}
 
 	if l.currBlock.Terminator == nil {
+		var fallback Value
+		switch {
+		case resType.Kind == TypeKindString:
+			fallback = NewConstString("")
+		case resType.Kind == TypeKindBool:
+			fallback = NewConstBool(false)
+		case resType.IsFloat():
+			fallback = NewConstFloat(0, resType)
+		case resType.IsInteger():
+			fallback = NewConstInt(0, resType)
+		default:
+			fallback = NewConstNull(resType)
+		}
+		l.currBlock.AddInstruction(&StoreInst{Val: fallback, Ptr: resPtr})
 		l.currBlock.SetTerminator(&JumpTerminator{Target: mergeBlock})
 	}
 

@@ -41,12 +41,26 @@ func optimizeProgram(prog *Program, optimizeComplexity bool) error {
 		return err
 	}
 
-	// Pase 2: Forwarding de cargas locales en cada bloque básico
+	// Pase 2: Forwarding de cargas locales y limpieza de escrituras sobrescritas
 	for _, fn := range prog.Functions {
 		ForwardLocalLoads(fn)
 		EliminateRedundantBoxing(fn)
+		EliminateOverwrittenStores(fn)
+		EliminateDeadAllocasAndStores(fn)
 	}
 	if err := checkpoint("memoria local"); err != nil {
+		return err
+	}
+
+	// Pase 2b: Reemplazo escalar de structs sin escape (SROA) y propagación de sus slots
+	for _, fn := range prog.Functions {
+		if sroaSlots := ScalarReplaceNonEscapingStructs(prog, fn); len(sroaSlots) > 0 {
+			forwardBlocksLocalLoads(fn.Blocks, sroaSlots)
+			EliminateOverwrittenStores(fn)
+			EliminateDeadAllocasAndStores(fn)
+		}
+	}
+	if err := checkpoint("reemplazo escalar"); err != nil {
 		return err
 	}
 
@@ -58,25 +72,32 @@ func optimizeProgram(prog *Program, optimizeComplexity bool) error {
 		return err
 	}
 
-	// Pase 4: Eliminación de variables locales muertas (alloca/store sin loads)
+	// Pase 4: Eliminación de lecturas redundantes de arrays y memoria local muerta
 	for _, fn := range prog.Functions {
+		EliminateRedundantArrayGets(fn)
 		EliminateDeadAllocasAndStores(fn)
 	}
 	if err := checkpoint("eliminación de memoria muerta"); err != nil {
 		return err
 	}
 
-	// Pase 5: Plegado y propagación de constantes (Constant Folding)
+	// Pase 5: Plegado, reducción de fuerza, límites dominados y propagación de constantes
 	for _, fn := range prog.Functions {
 		FoldConstants(fn)
+		ReduceArithmeticStrength(fn)
+		EliminateRedundantBoundsChecks(fn)
 		if optimizeComplexity {
 			reuseScalarComparisons(fn)
 		}
 		PropagateCopies(fn)
 		FoldConstants(fn)
+		ReduceArithmeticStrength(fn)
 		if optimizeComplexity {
 			simplifyConstantBranches(fn)
 		}
+		EliminateDeadInstructions(fn)
+		EliminateOverwrittenStores(fn)
+		EliminateDeadAllocasAndStores(fn)
 	}
 	if err := checkpoint("plegado y control"); err != nil {
 		return err
@@ -655,6 +676,10 @@ type arrayAccessKey struct {
 // y entre bloques con predecesor único, reutilizando el valor previamente cargado siempre que
 // el array no haya sido modificado por un array_set o una llamada a función.
 func EliminateRedundantArrayGets(fn *Function) {
+	if fn == nil {
+		return
+	}
+	localOnly := LocalOnlySlots(fn)
 	predsMap := make(map[*BasicBlock][]*BasicBlock, len(fn.Blocks))
 	for _, blk := range fn.Blocks {
 		for _, succ := range blk.Successors() {
@@ -682,7 +707,7 @@ func EliminateRedundantArrayGets(fn *Function) {
 		availMap := make(map[arrayAccessKey]Value)
 
 		preds := predsMap[blk]
-		if len(preds) == 1 {
+		if len(preds) == 1 && preds[0] != blk {
 			if predOut, exists := blockOutMap[preds[0]]; exists {
 				for k, v := range predOut {
 					availMap[k] = v
@@ -707,7 +732,7 @@ func EliminateRedundantArrayGets(fn *Function) {
 						arrVal: cArr.String(),
 						idxVal: cIdx.String(),
 					}
-					if existingVal, exists := availMap[key]; exists && i.Dest != nil && existingVal != nil && i.Dest.Type().Kind == existingVal.Type().Kind {
+					if existingVal, exists := availMap[key]; exists && i.Dest != nil && existingVal != nil && i.Dest.Type().Equal(existingVal.Type()) {
 						newInsts = append(newInsts, &MoveInst{
 							Dest: i.Dest,
 							Src:  existingVal,
@@ -733,7 +758,14 @@ func EliminateRedundantArrayGets(fn *Function) {
 				}
 				newInsts = append(newInsts, inst)
 
-			case *CallInst, *CallIndirectInst, *CallPrimitiveMethodInst, *CallHostServiceInst, *CallRuntimeInst:
+			case *StoreInst:
+				ptr, ok := i.Ptr.(*TempValue)
+				if !ok || !localOnly[ptr.ID] {
+					availMap = make(map[arrayAccessKey]Value)
+				}
+				newInsts = append(newInsts, inst)
+
+			case *CallInst, *CallIndirectInst, *CallPrimitiveMethodInst, *CallHostServiceInst, *CallRuntimeInst, *CallBuiltinInst, *ExternCallInst, *TryCatchInst:
 				availMap = make(map[arrayAccessKey]Value)
 				newInsts = append(newInsts, inst)
 

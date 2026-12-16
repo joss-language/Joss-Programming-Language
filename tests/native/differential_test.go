@@ -4716,3 +4716,109 @@ runPolicyCheck()
 		t.Fatalf("mutating Joss policy did not propagate to native outputs: %q", gotV1)
 	}
 }
+
+func TestPhase4_OptimizationEquivalenceAndAutoDP(t *testing.T) {
+	source := `
+struct AccPair {
+    int a,
+    int b
+}
+
+private class Phase4PurityTracker {
+    public static int $calls = 0
+}
+
+private func pureFib(int $n): int {
+    ($n <= 1) ? {
+        return $n
+    }
+    return pureFib($n - 1) + pureFib($n - 2)
+}
+
+private func impureFibLike(int $n): int {
+    Phase4PurityTracker::$calls = Phase4PurityTracker::$calls + 1
+    ($n <= 1) ? {
+        return $n
+    }
+    return impureFibLike($n - 1) + impureFibLike($n - 2)
+}
+
+private func runPhase4Check(): int {
+    map $s0 = Memory::gcStats()
+    map $s1 = Memory::gcStats()
+    int $statCost = $s1["total_allocs"] - $s0["total_allocs"]
+
+    int $structSum = 0
+    int $i = 0
+    while ($i < 1000) {
+        AccPair $p = new AccPair($i, $i * 8)
+        int $deadVal = ($p->a + $p->b) * 4
+        $structSum = $structSum + ($p->a + $p->b - $p->a)
+        $i++
+    }
+    map $s2 = Memory::gcStats()
+    int $loopDelta = $s2["total_allocs"] - $s1["total_allocs"]
+    print($structSum)
+    print($loopDelta == $statCost)
+
+    array<int> $arr = [10, 20, 30, 40, 50]
+    int $arrSum = 0
+    int $k = 0
+    while ($k < count($arr)) {
+        ($k >= 0 && $k < count($arr)) ? {
+            $arrSum = $arrSum + $arr[$k]
+        }
+        $k++
+    }
+    print($arrSum)
+
+    int $neg = -7
+    print($neg * 8)
+    print($neg + 0)
+    print($neg - $neg)
+    print($neg * 0)
+    int $minI = (-9223372036854775807 - 1)
+    print($minI)
+    float $negZero = 0.0 * -1.0
+    print(1.0 / $negZero < 0.0)
+
+    print(pureFib(22))
+    print(impureFibLike(5))
+    print(Phase4PurityTracker::$calls)
+    return 0
+}
+runPhase4Check()
+`
+	const want = "3996000 true 150 -56 -7 0 0 -9223372036854775808 true 17711 5 15"
+
+	cli := wbBuildJossCLI(t)
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "main.joss")
+	if err := os.WriteFile(mainPath, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, stderr := jitAndAOTStreams(t, cli, dir)
+	if stderr != "" || strings.Join(strings.Fields(out), " ") != want {
+		t.Fatalf("JIT/AOT Phase 4 differential mismatch:\nstdout=%q\nstderr=%q\nwant=%q", out, stderr, want)
+	}
+
+	if qemu, err := exec.LookPath("qemu-aarch64"); err == nil {
+		armExe, buildOut, buildErr := wbBuildWithCLI(t, dir, "main.joss", "phase4_opt_arm64", "", "--target", "linux-arm64")
+		if buildErr != nil {
+			t.Fatalf("linux-arm64 build failed: %v\n%s", buildErr, buildOut)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, qemu, armExe)
+		cmd.Dir = dir
+		var armOut, armErr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &armOut, &armErr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("qemu-aarch64 Phase 4 run failed: %v\nout=%q\nerr=%q", err, armOut.String(), armErr.String())
+		}
+		if armOut.String() != out || armErr.String() != stderr {
+			t.Fatalf("linux-arm64 Phase 4 mismatch vs amd64:\narm64=(%q,%q)\namd64=(%q,%q)", armOut.String(), armErr.String(), out, stderr)
+		}
+	}
+}

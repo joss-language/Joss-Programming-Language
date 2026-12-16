@@ -116,3 +116,31 @@ func TestClassHeaderAndInheritedOffsets(t *testing.T) {
 		t.Fatal("accepted overlapping dynamic head")
 	}
 }
+
+func TestMatchStatementFallthroughWithoutDefaultInitializesSlot(t *testing.T) {
+	prepared := preparedForPipeline(t, `
+public func resolveMime(string $ext): string {
+    match ($ext) {
+        "html" => {
+            return "text/html"
+        }
+        "css" => {
+            return "text/css"
+        }
+    }
+    return "application/octet-stream"
+}
+print(resolveMime("bin"))
+print(resolveMime("html"))
+`)
+	if prepared.HasErrors() {
+		t.Fatalf("analysis errors: %v", prepared.Diagnostics)
+	}
+	prog, err := ir.LowerAndVerify(prepared, "match_fallthrough", nil)
+	if err != nil {
+		t.Fatalf("LowerAndVerify() failed on match fallthrough without default: %v", err)
+	}
+	if err := ir.NewVerifier().Verify(prog); err != nil {
+		t.Fatalf("post-optimization verification failed: %v", err)
+	}
+}
