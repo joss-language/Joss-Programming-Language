@@ -68,3 +68,22 @@ func TestStructRejectsClassOnlyModifiers(t *testing.T) {
 		t.Fatal("expected abstract struct to be rejected")
 	}
 }
+
+func TestPostfixPointerUnionAndExplicit(t *testing.T) {
+	p := NewParser(NewLexer(`
+null|u8* $nullablePtr = null
+explicit u8* $fixedPtr = null
+u8** $doublePtr = null
+`))
+	program := p.ParseProgram()
+	if errs := p.Errors(); len(errs) != 0 || len(program.Statements) != 3 {
+		t.Fatalf("unexpected parse errors=%v stmts=%d", errs, len(program.Statements))
+	}
+	want := []string{"null|*u8", "explicit *u8", "**u8"}
+	for idx, expected := range want {
+		decl := program.Statements[idx].(*LetStatement)
+		if decl.Token.Literal != expected {
+			t.Fatalf("stmt %d: got %q, want %q", idx, decl.Token.Literal, expected)
+		}
+	}
+}

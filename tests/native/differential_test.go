@@ -4404,3 +4404,152 @@ echo $pair->y
 		t.Fatalf("stdout=%q stderr=%q", out, stderr)
 	}
 }
+
+func TestDifferential_Phase2SystemsSafeBufferAndCollection(t *testing.T) {
+	const source = `
+struct ImageHeader {
+    explicit u32 width,
+    explicit u32 height,
+    explicit u16 channels,
+    explicit u16 depth
+}
+
+public class TrackedHandle {
+    public int $id = 0
+    public func Init(int $id): void { $this->id = $id }
+    public func free(): void { print("free:" . strval($this->id)) }
+}
+
+public func consumeHandle(own<TrackedHandle> $h): int {
+    return $h->id
+}
+
+public func exerciseOwnership(bool $doThrow): int {
+    own<TrackedHandle> $first = new TrackedHandle(10)
+    own<TrackedHandle> $second = new TrackedHandle(20)
+    ($doThrow) ? { throw "abort" }
+    return consumeHandle(move $second)
+}
+
+public func runPhase2(): int {
+    explicit i8 $minI8 = -128
+    explicit i8 $step = 2
+    explicit u8 $b = 250
+    explicit u16 $u16v = 65500
+    explicit u32 $u32v = 4000000000
+    explicit u64 $u64v = 123456789012
+    explicit usize $sz = 64
+    print(sizeof(i8))
+    print(alignof(u16))
+    print(sizeof(u32))
+    print(alignof(usize))
+    print($minI8 + $step)
+    print($b)
+    print($u16v)
+    print($u32v)
+    print($u64v)
+    print($sz)
+
+    ImageHeader $hdr = new ImageHeader(1920, 1080, 4, 8)
+    print($hdr->width)
+    print($hdr->height)
+    print($hdr->channels)
+    print($hdr->depth)
+
+    print(exerciseOwnership(false))
+    try {
+        print(exerciseOwnership(true))
+    } catch ($err) {
+        print("caught:" . $err)
+    }
+
+    array<int> $nums = [11, 22, 33, 44]
+    slice<int> $s1 = new JossIntView($nums, 1, 2)
+    slice<int> $s2 = $s1->subview(1, 1)
+    print($s1[0])
+    print($s2[0])
+    try { print($s1[2]) } catch ($e) { print("slice-bounds") }
+
+    slice<u8> $bv = new JossByteView("Joss", 1, 2)
+    print($bv[0])
+    print($bv[1])
+
+    region $reg(64) {
+        ArenaHandle $slot = $reg->allocChecked(16)
+        $reg->writeWord($slot, 0, 777)
+        print($reg->readWord($slot, 0))
+        print($reg->bytesUsed())
+        try { $reg->allocChecked(999) } catch ($e) { print("region-budget") }
+    }
+    return 0
+}
+runPhase2()
+`
+	const want = "1 2 4 8 -126 250 65500 4000000000 123456789012 64 1920 1080 4 8 free:20 free:10 20 free:20 free:10 caught:abort 22 33 slice-bounds 111 115 777 16 region-budget"
+
+	cli := wbBuildJossCLI(t)
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "main.joss")
+	if err := os.WriteFile(mainPath, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, stderr := jitAndAOTStreams(t, cli, dir)
+	if stderr != "" || strings.Join(strings.Fields(out), " ") != want {
+		t.Fatalf("JIT/AOT mismatch:\nstdout=%q\nstderr=%q\nwant=%q", out, stderr, want)
+	}
+
+	coreSource := `
+struct ImageHeader {
+    explicit u32 width,
+    explicit u32 height,
+    explicit u16 channels,
+    explicit u16 depth
+}
+explicit i8 $minI8 = -128
+explicit i8 $step = 2
+explicit u8 $b = 250
+explicit u16 $u16v = 65500
+explicit u32 $u32v = 4000000000
+explicit u64 $u64v = 123456789012
+explicit usize $sz = 64
+print(sizeof(i8))
+print(alignof(u16))
+print(sizeof(u32))
+print(alignof(usize))
+print($minI8 + $step)
+print($b)
+print($u16v)
+print($u32v)
+print($u64v)
+print($sz)
+ImageHeader $hdr = new ImageHeader(1920, 1080, 4, 8)
+print($hdr->width)
+print($hdr->height)
+print($hdr->channels)
+print($hdr->depth)
+`
+	interp, ok, diag := runInterpreter(t, coreSource)
+	if !ok || strings.Join(strings.Fields(interp), " ") != "1 2 4 8 -126 250 65500 4000000000 123456789012 64 1920 1080 4 8" {
+		t.Fatalf("Core interpreter mismatch ok=%v diag=%s:\nout=%q", ok, diag, interp)
+	}
+
+	if qemu, err := exec.LookPath("qemu-aarch64"); err == nil {
+		armExe, buildOut, buildErr := wbBuildWithCLI(t, dir, "main.joss", "phase2_arm64", "", "--target", "linux-arm64")
+		if buildErr != nil {
+			t.Fatalf("linux-arm64 build failed: %v\n%s", buildErr, buildOut)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, qemu, armExe)
+		cmd.Dir = dir
+		var armOut, armErr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &armOut, &armErr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("qemu-aarch64 run failed: %v\nout=%q\nerr=%q", err, armOut.String(), armErr.String())
+		}
+		if armOut.String() != out || armErr.String() != stderr {
+			t.Fatalf("linux-arm64 byte mismatch vs amd64:\narm64=(%q,%q)\namd64=(%q,%q)", armOut.String(), armErr.String(), out, stderr)
+		}
+	}
+}

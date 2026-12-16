@@ -279,6 +279,10 @@ func Parse(name string) Type {
 		elem := Parse(strings.TrimSpace(name[1:]))
 		return Type{Kind: Ptr, Element: &elem}
 	}
+	if strings.HasSuffix(name, "*") && len(name) > 1 {
+		elem := Parse(strings.TrimSpace(name[:len(name)-1]))
+		return Type{Kind: Ptr, Element: &elem}
+	}
 	if strings.HasPrefix(lower, "own<") && strings.HasSuffix(name, ">") {
 		inner := strings.TrimSpace(name[4 : len(name)-1])
 		elem := Parse(inner)

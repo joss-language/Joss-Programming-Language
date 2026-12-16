@@ -10,15 +10,16 @@ import (
 )
 
 type memVarState struct {
-	isOwn       bool
-	isRegion    bool
-	moved       bool
-	movedLine   int
-	declDepth   int
-	borrowDepth int
-	loanSource  string
-	captured    bool
-	regionDepth int
+	isOwn            bool
+	isRegion         bool
+	moved            bool
+	movedLine        int
+	declDepth        int
+	borrowDepth      int
+	loanSource       string
+	sharedLoanSource string
+	captured         bool
+	regionDepth      int
 }
 
 func childMemScope(vars map[string]*memVarState) map[string]*memVarState {
@@ -155,10 +156,7 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 			mergeMemRisk(vars, handler)
 		}
 	case *parser.DoWhileStatement:
-		if node.Body != nil {
-			a.checkMemStmt(path, node.Body, vars, unsafeDepth, regionDepth)
-		}
-		a.checkMemExpr(path, node.Condition, vars, unsafeDepth, regionDepth)
+		a.checkMemLoopBody(path, node.Body, node.Condition, vars, unsafeDepth, regionDepth, true)
 	case *parser.BlockStatement:
 		a.checkMemStmts(path, node.Statements, childMemScope(vars), unsafeDepth, regionDepth)
 	case *parser.UnsafeBlockStatement:
@@ -204,13 +202,16 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 		}
 		if node.Name != nil {
 			isOwn := strings.HasPrefix(lowerType, "own<") || strings.HasPrefix(lowerType, "explicit own<")
-			if isOwn || regionDepth > 0 {
+			loanSrc := loanSource(node.Value)
+			sharedSrc := sharedLoanSourceOf(node.Value, vars)
+			if isOwn || regionDepth > 0 || loanSrc != "" || sharedSrc != "" {
 				vars[node.Name.Value] = &memVarState{
-					isOwn:       isOwn,
-					declDepth:   regionDepth,
-					borrowDepth: memBorrowDepth(node.Value, vars, regionDepth),
-					loanSource:  loanSource(node.Value),
-					regionDepth: regionDepth,
+					isOwn:            isOwn,
+					declDepth:        regionDepth,
+					borrowDepth:      memBorrowDepth(node.Value, vars, regionDepth),
+					loanSource:       loanSrc,
+					sharedLoanSource: sharedSrc,
+					regionDepth:      regionDepth,
 				}
 			} else {
 				delete(vars, node.Name.Value)
@@ -268,15 +269,9 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 			a.checkMemStmts(path, node.Body.Statements, vars, unsafeDepth, 0)
 		}
 	case *parser.WhileStatement:
-		a.checkMemExpr(path, node.Condition, vars, unsafeDepth, regionDepth)
-		if node.Body != nil {
-			a.checkMemStmt(path, node.Body, vars, unsafeDepth, regionDepth)
-		}
+		a.checkMemLoopBody(path, node.Body, node.Condition, vars, unsafeDepth, regionDepth, false)
 	case *parser.ForeachStatement:
-		a.checkMemExpr(path, node.Iterable, vars, unsafeDepth, regionDepth)
-		if node.Body != nil {
-			a.checkMemStmt(path, node.Body, vars, unsafeDepth, regionDepth)
-		}
+		a.checkMemLoopBody(path, node.Body, node.Iterable, vars, unsafeDepth, regionDepth, false)
 	case *parser.SelectStatement:
 		result := forkMemScope(vars)
 		for _, arm := range node.Cases {
@@ -291,11 +286,83 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 	}
 }
 
+func (a *Analyzer) checkMemLoopBody(path string, body parser.Statement, condOrIter parser.Expression, vars map[string]*memVarState, unsafeDepth, regionDepth int, postCond bool) {
+	outerLiveOwn := make(map[string]bool)
+	for name, st := range vars {
+		if st != nil && st.isOwn && !st.moved {
+			outerLiveOwn[name] = true
+		}
+	}
+	a.memLoopDepth++
+	defer func() { a.memLoopDepth-- }()
+
+	loopVars := forkMemScope(vars)
+	if !postCond && condOrIter != nil {
+		a.checkMemExpr(path, condOrIter, loopVars, unsafeDepth, regionDepth)
+	}
+	if body != nil {
+		a.checkMemStmt(path, body, loopVars, unsafeDepth, regionDepth)
+	}
+	if postCond && condOrIter != nil {
+		a.checkMemExpr(path, condOrIter, loopVars, unsafeDepth, regionDepth)
+	}
+	canRepeat := body != nil && !stmtAlwaysExitsLoop(body)
+	needsSecondPass := false
+	if canRepeat {
+		for name := range outerLiveOwn {
+			if st := loopVars[name]; st != nil && st.moved {
+				needsSecondPass = true
+				vars[name].moved, vars[name].movedLine = true, st.movedLine
+			}
+		}
+	}
+	if needsSecondPass {
+		pass2 := forkMemScope(loopVars)
+		a.checkMemStmt(path, body, pass2, unsafeDepth, regionDepth)
+	}
+}
+
+func stmtAlwaysExitsLoop(stmt parser.Statement) bool {
+	if stmt == nil {
+		return false
+	}
+	switch s := stmt.(type) {
+	case *parser.ReturnStatement, *parser.ThrowStatement, *parser.BreakStatement:
+		return true
+	case *parser.BlockStatement:
+		for _, inner := range s.Statements {
+			if stmtAlwaysExitsLoop(inner) {
+				return true
+			}
+		}
+	case *parser.UnsafeBlockStatement:
+		return s.Body != nil && stmtAlwaysExitsLoop(s.Body)
+	case *parser.RegionStatement:
+		return s.Body != nil && stmtAlwaysExitsLoop(s.Body)
+	case *parser.ExpressionStatement:
+		return expressionTerminatesLoop(s.Expression)
+	}
+	return false
+}
+
+func expressionTerminatesLoop(expr parser.Expression) bool {
+	switch e := expr.(type) {
+	case *parser.BlockExpression:
+		return e.Block != nil && stmtAlwaysExitsLoop(e.Block)
+	case *parser.TernaryExpression:
+		return e.True != nil && e.False != nil && expressionTerminatesLoop(e.True) && expressionTerminatesLoop(e.False)
+	}
+	return false
+}
+
 func mergeMemRisk(dst, src map[string]*memVarState) {
 	for name, v := range dst {
 		if other := src[name]; other != nil {
 			if other.loanSource != "" {
 				v.loanSource = other.loanSource
+			}
+			if other.sharedLoanSource != "" {
+				v.sharedLoanSource = other.sharedLoanSource
 			}
 			if other.moved {
 				v.moved, v.movedLine = true, other.movedLine
@@ -312,6 +379,70 @@ func loanSource(value parser.Expression) string {
 		}
 	}
 	return ""
+}
+
+func sharedLoanSourceOf(value parser.Expression, vars map[string]*memVarState) string {
+	switch v := value.(type) {
+	case *parser.NewExpression:
+		if v.Class != nil && (v.Class.Value == "JossIntView" || v.Class.Value == "JossByteView") && len(v.Arguments) >= 1 {
+			if id, ok := v.Arguments[0].(*parser.Identifier); ok {
+				if st := vars[id.Value]; st != nil && st.sharedLoanSource != "" {
+					return st.sharedLoanSource
+				}
+				return id.Value
+			}
+		}
+	case *parser.CallExpression:
+		if member, ok := v.Function.(*parser.MemberExpression); ok && member.Property != nil && member.Property.Value == "subview" {
+			if id, ok := member.Left.(*parser.Identifier); ok {
+				if st := vars[id.Value]; st != nil && st.sharedLoanSource != "" {
+					return st.sharedLoanSource
+				}
+			}
+		}
+	case *parser.Identifier:
+		if st := vars[v.Value]; st != nil && st.sharedLoanSource != "" {
+			return st.sharedLoanSource
+		}
+	}
+	return ""
+}
+
+func hasExclusiveLoan(vars map[string]*memVarState, target string) bool {
+	if target == "" {
+		return false
+	}
+	for _, st := range vars {
+		if st.loanSource == target {
+			return true
+		}
+	}
+	return false
+}
+
+func rootLoanIdentifier(expr parser.Expression) *parser.Identifier {
+	for expr != nil {
+		switch e := expr.(type) {
+		case *parser.Identifier:
+			return e
+		case *parser.IndexExpression:
+			expr = e.Left
+		case *parser.MemberExpression:
+			expr = e.Left
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+func isMutatingMethodName(name string) bool {
+	switch name {
+	case "free", "push", "pop", "append", "appendByte", "appendInt", "appendString", "set", "clear", "reserve":
+		return true
+	default:
+		return false
+	}
 }
 
 func regionCall(call *parser.CallExpression, vars map[string]*memVarState) (*memVarState, string) {
@@ -339,13 +470,17 @@ func (a *Analyzer) checkLoanBinding(path string, tok parser.Token, expr parser.E
 }
 
 func (a *Analyzer) checkExclusiveUse(path string, expr parser.Expression, vars map[string]*memVarState) {
-	id, ok := expr.(*parser.Identifier)
-	if !ok || id.Value == "" {
+	id := rootLoanIdentifier(expr)
+	if id == nil || id.Value == "" {
 		return
 	}
 	for _, st := range vars {
 		if st.loanSource == id.Value {
 			a.addMemDiag(path, id.Token, "JOSS-MEM-003", "La variable ya tiene un préstamo mutable activo.", "Usa el puntero existente o termina su bloque antes de modificar o mover la variable.")
+			return
+		}
+		if st.sharedLoanSource == id.Value {
+			a.addMemDiag(path, id.Token, "JOSS-MEM-003", "La variable tiene un préstamo de lectura activo y no puede mutarse ni moverse.", "Termina el ámbito de la vista o copia antes de modificar o transferir el propietario.")
 			return
 		}
 	}
@@ -523,11 +658,22 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 					"Mantén el binding dentro de la `region` o mueve una copia con ownership propio.",
 				)
 			}
+			loanSrc := loanSource(e.Value)
+			sharedSrc := sharedLoanSourceOf(e.Value, vars)
 			if state != nil {
 				state.borrowDepth = borrowDepth
-				state.loanSource = loanSource(e.Value)
+				state.loanSource = loanSrc
+				state.sharedLoanSource = sharedSrc
 				state.moved = false
 				state.movedLine = 0
+			} else if loanSrc != "" || sharedSrc != "" {
+				vars[ident.Value] = &memVarState{
+					declDepth:        regionDepth,
+					borrowDepth:      borrowDepth,
+					loanSource:       loanSrc,
+					sharedLoanSource: sharedSrc,
+					regionDepth:      regionDepth,
+				}
 			}
 		} else {
 			a.checkMemExpr(path, e.Left, vars, unsafeDepth, regionDepth)
@@ -549,8 +695,8 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 		whenTrue, whenFalse := forkMemScope(vars), forkMemScope(vars)
 		a.checkMemExpr(path, e.True, whenTrue, unsafeDepth, regionDepth)
 		a.checkMemExpr(path, e.False, whenFalse, unsafeDepth, regionDepth)
-		trueReturns := e.True != nil && expressionTerminatesCallable(e.True)
-		falseReturns := e.False != nil && expressionTerminatesCallable(e.False)
+		trueReturns := e.True != nil && (expressionTerminatesCallable(e.True) || (a.memLoopDepth > 0 && expressionTerminatesLoop(e.True)))
+		falseReturns := e.False != nil && (expressionTerminatesCallable(e.False) || (a.memLoopDepth > 0 && expressionTerminatesLoop(e.False)))
 		for name, state := range vars {
 			left, right := whenTrue[name], whenFalse[name]
 			switch {
@@ -562,6 +708,9 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 				*state = *left
 				if right.moved && !left.moved {
 					state.moved, state.movedLine = true, right.movedLine
+				}
+				if state.sharedLoanSource == "" && right.sharedLoanSource != "" {
+					state.sharedLoanSource = right.sharedLoanSource
 				}
 				state.borrowDepth = max(left.borrowDepth, right.borrowDepth)
 			}
@@ -598,6 +747,11 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 				"Una llamada que devuelve un puntero crudo solo puede realizarse dentro de `unsafe { ... }`.",
 				"Envuelve la llamada en `unsafe { ... }` o usa una interfaz segura.")
 		}
+		if member, ok := e.Function.(*parser.MemberExpression); ok && member.Property != nil && isMutatingMethodName(member.Property.Value) {
+			a.checkExclusiveUse(path, member.Left, vars)
+		} else if id, ok := e.Function.(*parser.Identifier); ok && (id.Value == "array_push" || id.Value == "array_pop") && len(e.Arguments) >= 1 {
+			a.checkExclusiveUse(path, e.Arguments[0], vars)
+		}
 		owner, method := regionCall(e, vars)
 		if owner != nil {
 			if owner.captured || method == "free" || method == "Init" {
@@ -632,6 +786,11 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 					}
 				}
 			}
+		}
+		if sharedSrc := sharedLoanSourceOf(e, vars); hasExclusiveLoan(vars, sharedSrc) {
+			a.addMemDiag(path, e.Token, "JOSS-MEM-003",
+				"La variable ya tiene un préstamo mutable activo; no puede tomarse una vista compartida.",
+				"Finaliza el préstamo mutable antes de crear vistas compartidas.")
 		}
 		for _, arg := range e.Arguments {
 			a.checkMemExpr(path, arg, vars, unsafeDepth, regionDepth)

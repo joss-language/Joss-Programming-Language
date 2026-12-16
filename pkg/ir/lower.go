@@ -4765,6 +4765,9 @@ func (l *Lowerer) mapType(lit string) Type {
 	if strings.HasPrefix(lit, "*") {
 		return PtrType(l.mapType(strings.TrimSpace(strings.TrimPrefix(lit, "*"))))
 	}
+	if strings.HasSuffix(lit, "*") && len(lit) > 1 {
+		return PtrType(l.mapType(strings.TrimSpace(strings.TrimSuffix(lit, "*"))))
+	}
 	if strings.HasPrefix(lit, "map<") {
 		return PtrType(StructType("map", nil))
 	}
@@ -5206,7 +5209,8 @@ func needsTaggedOperand(name string) bool {
 }
 
 func isScalarBoxedKind(k TypeKind) bool {
-	return k == TypeKindI64 || k == TypeKindI32 || k == TypeKindU8 ||
+	return k == TypeKindI8 || k == TypeKindI16 || k == TypeKindI32 || k == TypeKindI64 ||
+		k == TypeKindU8 || k == TypeKindU16 || k == TypeKindU32 || k == TypeKindU64 ||
 		k == TypeKindBool || k == TypeKindF64 || k == TypeKindF32 || k == TypeKindDecimal
 }
 
