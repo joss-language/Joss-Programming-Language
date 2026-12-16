@@ -30,6 +30,7 @@
       "pkg/pluginruntime/types.go → github.com/jossecurity/joss/pkg/pluginpkg": 1
     },
     "go.unsafe": {
+      "pkg/backend/native/joss_backend.go": 1,
       "pkg/backend/native/process.go": 1,
       "pkg/backend/native/process_signal_linux.go": 1,
       "pkg/core/native_driver.go": 1,
@@ -3022,6 +3023,7 @@
         "std/auth/rsa_native.joss:__joss_builtin_rsa_sign_sha256",
         "std/auth/rsa_native.joss:__joss_rsa_evp_digest",
         "std/auth/rsa_native.joss:__joss_rsa_extract_pkcs1_from_pkcs8",
+        "std/compiler/native/host/bridge.joss:__joss_backend_mailbox_run",
         "std/database/sqlite_ffi.joss:__joss_cstr_to_string",
         "std/mem/buffer.joss:JossBuffer_get",
         "std/mem/byte_view.joss:__joss_view_byte",
@@ -5732,7 +5734,9 @@
       "status": "pending",
       "callers": [
         "jit:AllocateExecutable",
-        "native:Builder.CompileInMemory"
+        "native:Builder.CompileInMemory",
+        "native:JossNativeBackend.CompileInMemory",
+        "native:loadOrInitHostSeedRuntime"
       ],
       "variants": [
         {
@@ -5895,6 +5899,17 @@
         }
       ]
     },
+    "jit:ExecutableBlock.ReadDataUint64": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/jit/allocator.go:ExecutableBlock.ReadDataUint64",
+          "platform": "any/any",
+          "mode": "JIT"
+        }
+      ]
+    },
     "jit:ExecutableBlock.WithEntry": {
       "family": "jit",
       "status": "pending",
@@ -5902,7 +5917,10 @@
         {
           "source": "pkg/jit/allocator.go:ExecutableBlock.WithEntry",
           "platform": "any/any",
-          "mode": "JIT"
+          "mode": "JIT",
+          "calls": [
+            "jit:reserveJITStack"
+          ]
         }
       ]
     },
@@ -5917,6 +5935,17 @@
           "calls": [
             "jit:ExecutableBlock.releaseLocked"
           ]
+        }
+      ]
+    },
+    "jit:ExecutableBlock.WriteDataUint64": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/jit/allocator.go:ExecutableBlock.WriteDataUint64",
+          "platform": "any/any",
+          "mode": "JIT"
         }
       ]
     },
@@ -6234,6 +6263,27 @@
         }
       ]
     },
+    "jit:platformMapping.readUint64": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/jit/allocator_darwin.go:platformMapping.readUint64",
+          "platform": "darwin/any",
+          "mode": "JIT"
+        },
+        {
+          "source": "pkg/jit/allocator_unix.go:platformMapping.readUint64",
+          "platform": "unix/any",
+          "mode": "JIT"
+        },
+        {
+          "source": "pkg/jit/allocator_windows.go:platformMapping.readUint64",
+          "platform": "windows/any",
+          "mode": "JIT"
+        }
+      ]
+    },
     "jit:platformMapping.write": {
       "family": "jit",
       "status": "pending",
@@ -6252,6 +6302,45 @@
           "source": "pkg/jit/allocator_windows.go:platformMapping.write",
           "platform": "windows/any",
           "mode": "JIT"
+        }
+      ]
+    },
+    "jit:platformMapping.writeUint64": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/jit/allocator_darwin.go:platformMapping.writeUint64",
+          "platform": "darwin/any",
+          "mode": "JIT"
+        },
+        {
+          "source": "pkg/jit/allocator_unix.go:platformMapping.writeUint64",
+          "platform": "unix/any",
+          "mode": "JIT"
+        },
+        {
+          "source": "pkg/jit/allocator_windows.go:platformMapping.writeUint64",
+          "platform": "windows/any",
+          "mode": "JIT"
+        }
+      ]
+    },
+    "jit:reserveJITStack": {
+      "family": "jit",
+      "status": "pending",
+      "callers": [
+        "jit:ExecutableBlock.WithEntry",
+        "jit:reserveJITStack"
+      ],
+      "variants": [
+        {
+          "source": "pkg/jit/allocator.go:reserveJITStack",
+          "platform": "any/any",
+          "mode": "JIT",
+          "calls": [
+            "jit:reserveJITStack"
+          ]
         }
       ]
     },
@@ -18994,6 +19083,42 @@
         }
       ]
     },
+    "native:DecodeJossBackendResponse": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:JossNativeBackend.compileViaWire"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:DecodeJossBackendResponse",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "dynamic": [
+            "[]byte"
+          ]
+        }
+      ]
+    },
+    "native:EmitBackendSeedPayload": {
+      "family": "instructions",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/seed_export.go:EmitBackendSeedPayload",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:NewARM64Builder",
+            "native:NewMachineCodeBuilder",
+            "native:resolveLocalTextRelocsAndCaptureRest"
+          ],
+          "dynamic": [
+            "[]byte"
+          ]
+        }
+      ]
+    },
     "native:EmitELF64DynamicExecutable": {
       "family": "image",
       "status": "pending",
@@ -19107,6 +19232,24 @@
         }
       ]
     },
+    "native:EncodeJossBackendRequest": {
+      "family": "server",
+      "status": "pending",
+      "callers": [
+        "native:JossNativeBackend.compileViaWire"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:EncodeJossBackendRequest",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:encodeWireOperand",
+            "native:writeWireString"
+          ]
+        }
+      ]
+    },
     "native:HostTarget": {
       "family": "driver",
       "status": "pending",
@@ -19116,6 +19259,7 @@
         "joss:executeViaNativeLLVMJIT",
         "joss:handleTargetsCommand",
         "native:Builder.CompileInMemory",
+        "native:JossNativeBackend.CompileInMemory",
         "native:LookupTargetCapabilities",
         "native:NewMachineCodeBuilder",
         "native:ParseTarget",
@@ -19172,6 +19316,122 @@
           "source": "pkg/backend/native/machine_code_x86_64.go:JITExecutable.Free",
           "platform": "any/amd64",
           "mode": "JIT"
+        }
+      ]
+    },
+    "native:JossNativeBackend.Compile": {
+      "family": "driver",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:JossNativeBackend.Compile",
+          "platform": "any/any",
+          "mode": "AOT",
+          "calls": [
+            "native:JossNativeBackend.compileViaWire",
+            "native:SupportsNativeTarget"
+          ]
+        }
+      ]
+    },
+    "native:JossNativeBackend.CompileInMemory": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:JossNativeBackend.CompileInMemory",
+          "platform": "any/any",
+          "mode": "JIT",
+          "calls": [
+            "jit:AllocateJITImage",
+            "native:HostTarget",
+            "native:JossNativeBackend.compileViaWire",
+            "native:getPlatformIATPointers",
+            "native:jitImageLayout",
+            "native:resolveDynamicImportAddress",
+            "native:resolveJossJITRelocs"
+          ],
+          "dynamic": [
+            "[]byte"
+          ]
+        }
+      ]
+    },
+    "native:JossNativeBackend.CompileJITWireImage": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:JossNativeBackend.CompileJITWireImage",
+          "platform": "any/any",
+          "mode": "JIT",
+          "calls": [
+            "native:JossNativeBackend.compileViaWire"
+          ]
+        }
+      ]
+    },
+    "native:JossNativeBackend.CompileWireRaw": {
+      "family": "driver",
+      "status": "pending",
+      "callers": [
+        "native:JossNativeBackend.compileViaWire"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:JossNativeBackend.CompileWireRaw",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:jitImageLayout",
+            "native:loadOrInitHostSeedRuntime"
+          ],
+          "dynamic": [
+            "[]byte"
+          ]
+        }
+      ]
+    },
+    "native:JossNativeBackend.NeedsHostBridge": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:JossNativeBackend.NeedsHostBridge",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:JossNativeBackend.SetSeedTables": {
+      "family": "instructions",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:JossNativeBackend.SetSeedTables",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:JossNativeBackend.compileViaWire": {
+      "family": "driver",
+      "status": "pending",
+      "callers": [
+        "native:JossNativeBackend.Compile",
+        "native:JossNativeBackend.CompileInMemory",
+        "native:JossNativeBackend.CompileJITWireImage"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:JossNativeBackend.compileViaWire",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:DecodeJossBackendResponse",
+            "native:EncodeJossBackendRequest",
+            "native:JossNativeBackend.CompileWireRaw"
+          ]
         }
       ]
     },
@@ -19238,6 +19498,7 @@
       "family": "driver",
       "status": "pending",
       "callers": [
+        "native:EmitBackendSeedPayload",
         "native:SelectCodeEmitter"
       ],
       "variants": [
@@ -19251,10 +19512,22 @@
         }
       ]
     },
+    "native:NewJossNativeBackend": {
+      "family": "instructions",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:NewJossNativeBackend",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
+        }
+      ]
+    },
     "native:NewMachineCodeBuilder": {
       "family": "driver",
       "status": "pending",
       "callers": [
+        "native:EmitBackendSeedPayload",
         "native:SelectCodeEmitter"
       ],
       "variants": [
@@ -19288,6 +19561,7 @@
         "native:PrepareMachOLayoutWithImportsForArch",
         "native:PreparePERDataWithImports",
         "native:buildMachOBindInfo",
+        "native:loadOrInitHostSeedRuntime",
         "native:nativeImage.registerDynamicImport"
       ],
       "variants": [
@@ -19563,12 +19837,24 @@
         }
       ]
     },
+    "native:StripMailboxStaticInit": {
+      "family": "values",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/seed_export.go:StripMailboxStaticInit",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
+        }
+      ]
+    },
     "native:SupportsNativeTarget": {
       "family": "driver",
       "status": "pending",
       "callers": [
         "native:Builder.Compile",
-        "native:Builder.emitProgram"
+        "native:Builder.emitProgram",
+        "native:JossNativeBackend.Compile"
       ],
       "variants": [
         {
@@ -19817,6 +20103,20 @@
         }
       ]
     },
+    "native:capturePendingSeedReloc": {
+      "family": "image",
+      "status": "pending",
+      "callers": [
+        "native:resolveLocalTextRelocsAndCaptureRest"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/seed_export.go:capturePendingSeedReloc",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
+        }
+      ]
+    },
     "native:cleanName": {
       "family": "instructions",
       "status": "pending",
@@ -19995,6 +20295,23 @@
         }
       ]
     },
+    "native:encodeWireOperand": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:EncodeJossBackendRequest"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:encodeWireOperand",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:writeWireString"
+          ]
+        }
+      ]
+    },
     "native:fieldEncoding": {
       "family": "instructions",
       "status": "pending",
@@ -20052,7 +20369,9 @@
       "family": "extern",
       "status": "pending",
       "callers": [
-        "native:Builder.CompileInMemory"
+        "native:Builder.CompileInMemory",
+        "native:JossNativeBackend.CompileInMemory",
+        "native:loadOrInitHostSeedRuntime"
       ],
       "variants": [
         {
@@ -20333,7 +20652,10 @@
       "family": "jit",
       "status": "pending",
       "callers": [
-        "native:Builder.CompileInMemory"
+        "native:Builder.CompileInMemory",
+        "native:JossNativeBackend.CompileInMemory",
+        "native:JossNativeBackend.CompileWireRaw",
+        "native:loadOrInitHostSeedRuntime"
       ],
       "variants": [
         {
@@ -20392,6 +20714,31 @@
           "source": "pkg/backend/native/linux_sqlite_loader.go:linuxLibraryResolver",
           "platform": "linux/any",
           "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:loadOrInitHostSeedRuntime": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:JossNativeBackend.CompileWireRaw"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:loadOrInitHostSeedRuntime",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "jit:AllocateJITImage",
+            "native:PEImportKey",
+            "native:getPlatformIATPointers",
+            "native:jitImageLayout",
+            "native:resolveDynamicImportAddress"
+          ],
+          "dynamic": [
+            "[]byte",
+            "machineReloc.targetLabel(pr.TargetLabel)"
+          ]
         }
       ]
     },
@@ -21274,7 +21621,9 @@
       "family": "extern",
       "status": "pending",
       "callers": [
-        "native:Builder.CompileInMemory"
+        "native:Builder.CompileInMemory",
+        "native:JossNativeBackend.CompileInMemory",
+        "native:loadOrInitHostSeedRuntime"
       ],
       "variants": [
         {
@@ -21294,6 +21643,37 @@
           "source": "pkg/backend/native/jit_procs_windows.go:resolveDynamicImportAddress",
           "platform": "windows/any",
           "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:resolveJossJITRelocs": {
+      "family": "jit",
+      "status": "pending",
+      "callers": [
+        "native:JossNativeBackend.CompileInMemory"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:resolveJossJITRelocs",
+          "platform": "any/any",
+          "mode": "JIT"
+        }
+      ]
+    },
+    "native:resolveLocalTextRelocsAndCaptureRest": {
+      "family": "image",
+      "status": "pending",
+      "callers": [
+        "native:EmitBackendSeedPayload"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/seed_export.go:resolveLocalTextRelocsAndCaptureRest",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:capturePendingSeedReloc"
+          ]
         }
       ]
     },
@@ -21722,6 +22102,83 @@
         }
       ]
     },
+    "native:wireByteReader.i64": {
+      "family": "instructions",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:wireByteReader.i64",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:wireByteReader.readBytes"
+          ]
+        }
+      ]
+    },
+    "native:wireByteReader.readBytes": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:wireByteReader.i64",
+        "native:wireByteReader.str",
+        "native:wireByteReader.u32",
+        "native:wireByteReader.u8"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:wireByteReader.readBytes",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:wireByteReader.str": {
+      "family": "instructions",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:wireByteReader.str",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:wireByteReader.readBytes",
+            "native:wireByteReader.u32"
+          ]
+        }
+      ]
+    },
+    "native:wireByteReader.u32": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:wireByteReader.str"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:wireByteReader.u32",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:wireByteReader.readBytes"
+          ]
+        }
+      ]
+    },
+    "native:wireByteReader.u8": {
+      "family": "instructions",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:wireByteReader.u8",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:wireByteReader.readBytes"
+          ]
+        }
+      ]
+    },
     "native:wordKind": {
       "family": "instructions",
       "status": "pending",
@@ -21747,6 +22204,21 @@
           "source": "pkg/backend/native/pe_emitter.go:writePESectionHeader",
           "platform": "any/any",
           "mode": "AOT"
+        }
+      ]
+    },
+    "native:writeWireString": {
+      "family": "values",
+      "status": "pending",
+      "callers": [
+        "native:EncodeJossBackendRequest",
+        "native:encodeWireOperand"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:writeWireString",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
         }
       ]
     },
@@ -31590,12 +32062,41 @@
         "std/compiler/native.joss:PEContainer_emitPrintAndExit",
         "std/compiler/native/arithmetic.joss:arithmeticField",
         "std/compiler/native/arithmetic.joss:nativeArithmeticRules",
+        "std/compiler/native/backend.joss:NativeBackendDriver_compileWireBytes",
+        "std/compiler/native/backend.joss:NativeBackendDriver_encodeSuccessResponse",
+        "std/compiler/native/backend.joss:NativeWireReader_ensure",
         "std/compiler/native/blocks.joss:NativeBlockWriter_appendForm",
         "std/compiler/native/blocks.joss:NativeBlockWriter_position",
         "std/compiler/native/comparisons.joss:nativeComparison",
         "std/compiler/native/constants.joss:nativeARM64Constant",
+        "std/compiler/native/encoder.joss:NativeDeclarativeEncoder_emitForm",
+        "std/compiler/native/encoder.joss:NativeDeclarativeEncoder_encodeARM64",
+        "std/compiler/native/formats/elf.joss:NativeELFGenerator_emitDynamic",
+        "std/compiler/native/formats/elf.joss:NativeELFGenerator_emitStatic",
+        "std/compiler/native/formats/macho.joss:NativeMachOGenerator_buildBindInfo",
+        "std/compiler/native/formats/macho.joss:NativeMachOGenerator_emit",
+        "std/compiler/native/formats/pe.joss:NativePEGenerator_emit",
+        "std/compiler/native/formats/pe.joss:NativePEGenerator_prepareLayout",
         "std/compiler/native/frames.joss:nativeCallPlan",
+        "std/compiler/native/host/bridge.joss:__joss_backend_mailbox_run",
+        "std/compiler/native/host/bridge.joss:__joss_bridge_write_raw_bytes",
+        "std/compiler/native/instruction.joss:NativeByteBuffer_len",
+        "std/compiler/native/instruction.joss:NativeByteBuffer_padTo",
+        "std/compiler/native/instruction.joss:NativeByteBuffer_patchU32",
+        "std/compiler/native/instruction.joss:NativeByteBuffer_readU32",
+        "std/compiler/native/linker.joss:NativeImageLinker_computeDynamicELFSlots",
+        "std/compiler/native/linker.joss:NativeImageLinker_computeMachOSlots",
+        "std/compiler/native/linker.joss:NativeImageLinker_link",
         "std/compiler/native/references.joss:nativeReferencePlans",
+        "std/compiler/native/regalloc.joss:NativeLinearScanAllocator_allocSlot",
+        "std/compiler/native/regalloc.joss:NativeLinearScanAllocator_allocate",
+        "std/compiler/native/selector.joss:NativeIRSelector_buildStartFunction",
+        "std/compiler/native/selector.joss:NativeIRSelector_emitWireInst",
+        "std/compiler/native/selector.joss:NativeIRSelector_emitWireTerminator",
+        "std/compiler/native/selector.joss:NativeIRSelector_selectFunction",
+        "std/compiler/native/verifier.joss:NativeMachineVerifier_verifyFunction",
+        "std/compiler/native/verifier.joss:NativeMachineVerifier_verifyFunctions",
+        "std/compiler/native/verifier.joss:NativeMachineVerifier_verifyInstruction",
         "std/compiler/parser.joss:CompilerParser_addLocalSlot",
         "std/compiler/parser.joss:CompilerParser_collectScalarDeclarations",
         "std/compiler/parser.joss:CompilerParser_parseArrayLiteral",
@@ -36077,6 +36578,20 @@
         "std/compiler/native.joss:NativeCodegen_emitLoopOperand",
         "std/compiler/native.joss:NativeCodegen_emitX86Flow",
         "std/compiler/native.joss:NativeCodegen_emitX86Instruction",
+        "std/compiler/native/backend.joss:NativeBackendDriver_compileWireBytes",
+        "std/compiler/native/backend.joss:NativeBackendDriver_readOperand",
+        "std/compiler/native/backend.joss:NativeWireReader_ensure",
+        "std/compiler/native/host/bridge.joss:__joss_backend_mailbox_run",
+        "std/compiler/native/isa/aarch64.joss:nativeARM64ConditionCode",
+        "std/compiler/native/isa/x86_64.joss:nativeX86ConditionJumpForm",
+        "std/compiler/native/isa/x86_64.joss:nativeX86ConditionSetForm",
+        "std/compiler/native/regalloc.joss:NativeLinearScanAllocator_allocate",
+        "std/compiler/native/regalloc.joss:NativeLinearScanAllocator_getLocation",
+        "std/compiler/native/relocation.joss:NativeRelocationResolver_patchARM64AdrpPair",
+        "std/compiler/native/selector.joss:NativeIRSelector_loadOperandInto",
+        "std/compiler/native/selector.joss:NativeIRSelector_operandKey",
+        "std/compiler/native/selector.joss:NativeIRSelector_selectFunction",
+        "std/compiler/native/verifier.joss:NativeMachineVerifier_verifyInstruction",
         "std/compiler/parser.joss:CompilerParser_collectScalarDeclarations",
         "std/compiler/parser.joss:CompilerParser_parseArrayLiteral",
         "std/compiler/parser.joss:CompilerParser_parseBlockConditional",

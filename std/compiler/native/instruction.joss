@@ -1,0 +1,217 @@
+// Representación tipada de instrucciones de máquina, operandos y reubicaciones
+// para el backend nativo declarativo de Joss.
+struct NativeMachineOperand {
+    int kind,
+    int reg,
+    int imm,
+    string symbol,
+    int offset,
+    int vreg
+}
+
+struct NativeMachineReloc {
+    int offset,
+    int kind,
+    string target,
+    int addend
+}
+
+struct NativeMachineInstruction {
+    string op,
+    int width,
+    array<NativeMachineOperand> operands,
+    int cond
+}
+
+struct NativeMachineBlock {
+    string label,
+    array<NativeMachineInstruction> instructions
+}
+
+struct NativeMachineFunction {
+    string name,
+    int frameBytes,
+    int maxLocalSlots,
+    array<NativeMachineBlock> blocks
+}
+
+public class NativeByteBuffer {
+    public array<int> $bytes = []
+
+    public func len(): int {
+        return count($this->bytes)
+    }
+
+    public func u8(int $value): NativeByteBuffer {
+        $this->bytes [] = __joss_bit_and($value, 255)
+        return $this
+    }
+
+    public func u16(int $value): NativeByteBuffer {
+        $this->u8($value)
+        $this->u8($value >> 8)
+        return $this
+    }
+
+    public func u32(int $value): NativeByteBuffer {
+        $this->u8($value)
+        $this->u8($value >> 8)
+        $this->u8($value >> 16)
+        $this->u8($value >> 24)
+        return $this
+    }
+
+    public func u32BE(int $value): NativeByteBuffer {
+        $this->u8($value >> 24)
+        $this->u8($value >> 16)
+        $this->u8($value >> 8)
+        $this->u8($value)
+        return $this
+    }
+
+    public func u64(int $value): NativeByteBuffer {
+        $this->u32($value)
+        $this->u32($value >> 32)
+        return $this
+    }
+
+    public func u64BE(int $value): NativeByteBuffer {
+        $this->u32BE($value >> 32)
+        $this->u32BE($value)
+        return $this
+    }
+
+    public func patchU32(int $offset, int $value): NativeByteBuffer {
+        guard ($offset >= 0 && $offset + 4 <= count($this->bytes)) : {
+            throw "JOSS-MACH-BUF-001: patchU32 out of bounds"
+        }
+        $this->bytes [$offset] = __joss_bit_and($value, 255)
+        $this->bytes [$offset + 1] = __joss_bit_and($value >> 8, 255)
+        $this->bytes [$offset + 2] = __joss_bit_and($value >> 16, 255)
+        $this->bytes [$offset + 3] = __joss_bit_and($value >> 24, 255)
+        return $this
+    }
+
+    public func patchU64(int $offset, int $value): NativeByteBuffer {
+        $this->patchU32($offset, $value)
+        $this->patchU32($offset + 4, $value >> 32)
+        return $this
+    }
+
+    public func readU32(int $offset): int {
+        guard ($offset >= 0 && $offset + 4 <= count($this->bytes)) : {
+            throw "JOSS-MACH-BUF-002: readU32 out of bounds"
+        }
+        int $b0 = __joss_bit_and($this->bytes [$offset], 255)
+        int $b1 = __joss_bit_and($this->bytes [$offset + 1], 255)
+        int $b2 = __joss_bit_and($this->bytes [$offset + 2], 255)
+        int $b3 = __joss_bit_and($this->bytes [$offset + 3], 255)
+        return __joss_bit_or(__joss_bit_or($b0, $b1 << 8), __joss_bit_or($b2 << 16, $b3 << 24))
+    }
+
+    public func pad(int $count, int $value = 0): NativeByteBuffer {
+        int $i = 0
+        int $masked = __joss_bit_and($value, 255)
+        while ($i < $count) {
+            $this->bytes [] = $masked
+            $i++
+        }
+        return $this
+    }
+
+    public func padTo(int $targetLen, int $value = 0): NativeByteBuffer {
+        int $cur = count($this->bytes)
+        ($targetLen > $cur) ? {
+            $this->pad($targetLen - $cur, $value)
+        }
+        return $this
+    }
+
+    public func appendBytes(array<int> $items) : NativeByteBuffer {
+        foreach ($items as $b) {
+            $this->bytes [] = __joss_bit_and($b, 255)
+        }
+        return $this
+    }
+
+    public func writeASCII(string $text, bool $nulTerminate = false): NativeByteBuffer {
+        int $n = strlen($text)
+        int $i = 0
+        while ($i < $n) {
+            $this->bytes [] = __joss_bit_and(__joss_string_byte_at($text, $i), 255)
+            $i++
+        }
+        $nulTerminate ? {
+            $this->bytes [] = 0
+        }
+        return $this
+    }
+
+    public func writeFixedASCII(string $text, int $width) : NativeByteBuffer {
+        int $n = strlen($text)
+        int $limit = ($n < $width) ? $n : $width
+        int $i = 0
+        while ($i < $limit) {
+            $this->bytes [] = __joss_bit_and(__joss_string_byte_at($text, $i), 255)
+            $i++
+        }
+        ($limit < $width) ? {
+            $this->pad($width - $limit, 0)
+        }
+        return $this
+    }
+}
+
+public func mOpNone() : NativeMachineOperand {
+    return new NativeMachineOperand(0, - 1, 0, "", 0, - 1)
+}
+
+public func mOpReg(int $reg): NativeMachineOperand {
+    return new NativeMachineOperand(1, $reg, 0, "", 0, - 1)
+}
+
+public func mOpImm(int $imm): NativeMachineOperand {
+    return new NativeMachineOperand(2, - 1, $imm, "", 0, - 1)
+}
+
+public func mOpSlot(int $slotOffset): NativeMachineOperand {
+    return new NativeMachineOperand(3, - 1, 0, "", $slotOffset, - 1)
+}
+
+public func mOpROData(string $symbol, int $addend = 0): NativeMachineOperand {
+    return new NativeMachineOperand(4, - 1, $addend, $symbol, 0, - 1)
+}
+
+public func mOpLabel(string $label): NativeMachineOperand {
+    return new NativeMachineOperand(5, - 1, 0, $label, 0, - 1)
+}
+
+public func mOpData(string $symbol, int $addend = 0): NativeMachineOperand {
+    return new NativeMachineOperand(6, - 1, $addend, $symbol, 0, - 1)
+}
+
+public func mOpVReg(int $vreg): NativeMachineOperand {
+    return new NativeMachineOperand(7, - 1, 0, "", 0, $vreg)
+}
+
+public func mOpIAT(string $symbol): NativeMachineOperand {
+    return new NativeMachineOperand(8, - 1, 0, $symbol, 0, - 1)
+}
+
+public func mInst(string $op, array<NativeMachineOperand> $operands, int $width = 64, int $cond = 0): NativeMachineInstruction {
+    return new NativeMachineInstruction($op, $width, $operands, $cond)
+}
+
+public func nativeAlignUp(int $value, int $align): int {
+    guard ($align > 0) : {
+        return $value
+    }
+    int $rem = $value % $align
+    ($rem == 0) ? {
+        return $value
+    }
+    ($value < 0) ? {
+        return $value - $rem
+    }
+    return $value + ($align - $rem)
+}

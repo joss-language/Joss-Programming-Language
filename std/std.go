@@ -14,7 +14,7 @@ import (
 	"github.com/jossecurity/joss/pkg/parser"
 )
 
-//go:embed database/*.joss storage/*.joss math/*.joss strings/*.joss http/*.joss websocket/*.joss auth/*.joss date/*.joss json/*.joss system/*.joss collections/*.joss markdown/*.joss gui/*.joss mem/*.joss sys/*.joss net/*.joss compiler/*.joss compiler/native/*.joss compiler/native/isa/*.joss cli/*.joss
+//go:embed database/*.joss storage/*.joss math/*.joss strings/*.joss http/*.joss websocket/*.joss auth/*.joss date/*.joss json/*.joss system/*.joss collections/*.joss markdown/*.joss gui/*.joss mem/*.joss sys/*.joss net/*.joss compiler/*.joss compiler/native/*.joss compiler/native/isa/*.joss compiler/native/abi/*.joss compiler/native/formats/*.joss compiler/native/host/*.joss cli/*.joss
 var stdlibFS embed.FS
 
 var (

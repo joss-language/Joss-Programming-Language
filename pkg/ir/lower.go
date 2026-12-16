@@ -1313,7 +1313,11 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 				l.currBlock.AddInstruction(&StoreInst{Val: storeKey, Ptr: keyPtr})
 			}
 		}
-		elemVal := l.currentFn.NewTemp(elemType, fmt.Sprintf("fe_elem_%d", feID))
+		valTempType := elemType
+		if isMap && isScalarBoxedKind(elemType.Kind) {
+			valTempType = TypeMixed
+		}
+		elemVal := l.currentFn.NewTemp(valTempType, fmt.Sprintf("fe_elem_%d", feID))
 		if isMap {
 			l.currBlock.AddInstruction(&CallInst{
 				Dest:   elemVal,
@@ -2628,7 +2632,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		}
 		isMapContainer := container.Type().Kind == TypeKindPtr && container.Type().Elem != nil && container.Type().Elem.Name == "map"
 		if idxVal.Type().Kind == TypeKindString || isMapContainer {
-			if resType.Kind == TypeKindI64 {
+			if isScalarBoxedKind(resType.Kind) {
 				resType = TypeMixed
 			}
 			resTemp := l.currentFn.NewTemp(resType, "elem")
@@ -2651,6 +2655,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				resType = TypeMixed
 			}
 		}
+		idxVal = l.unboxIfMixed(idxVal)
 		resTemp := l.currentFn.NewTemp(resType, "elem")
 		l.currBlock.AddInstruction(&ArrayGetInst{
 			Dest:  resTemp,
@@ -3398,7 +3403,9 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		if isBuiltin {
 			unboxedArgs := make([]Value, len(args))
 			for idx, a := range args {
-				if calleeName == "floatval" || calleeName == "boolval" || calleeName == "chr" || (idx > 0 && (calleeName == "substr" || calleeName == "array_slice")) {
+				if calleeName == "floatval" || calleeName == "boolval" || calleeName == "chr" ||
+					calleeName == "__joss_bit_and" || calleeName == "__joss_bit_or" || calleeName == "__joss_bit_xor" ||
+					(idx > 0 && (calleeName == "substr" || calleeName == "array_slice")) {
 					unboxedArgs[idx] = l.unboxIfMixed(a)
 				} else if idx == 0 && needsTaggedOperand(calleeName) {
 					unboxedArgs[idx] = l.boxIfMixed(a, TypeMixed)
@@ -3407,9 +3414,12 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				}
 			}
 			if (calleeName == "array_push" || calleeName == "append") && len(unboxedArgs) >= 2 &&
-				unboxedArgs[0].Type().Kind == TypeKindArray && unboxedArgs[0].Type().Elem != nil &&
-				unboxedArgs[0].Type().Elem.Kind == TypeKindMixed {
-				unboxedArgs[1] = l.boxIfMixed(unboxedArgs[1], TypeMixed)
+				unboxedArgs[0].Type().Kind == TypeKindArray && unboxedArgs[0].Type().Elem != nil {
+				if unboxedArgs[0].Type().Elem.Kind == TypeKindMixed {
+					unboxedArgs[1] = l.boxIfMixed(unboxedArgs[1], TypeMixed)
+				} else {
+					unboxedArgs[1] = l.unboxIfTyped(unboxedArgs[1], *unboxedArgs[0].Type().Elem)
+				}
 			}
 			emittedJsonDecode := false
 			if calleeName == "json_decode" {
@@ -3530,7 +3540,8 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				boxedArgs := make([]Value, len(hostArgs))
 				for idx, a := range hostArgs {
 					if idx+paramOffset < len(hostFn.Params) {
-						boxedArgs[idx] = l.boxIfMixed(a, hostFn.Params[idx+paramOffset].Type())
+						pType := hostFn.Params[idx+paramOffset].Type()
+						boxedArgs[idx] = l.unboxIfTyped(l.boxIfMixed(a, pType), pType)
 					} else {
 						boxedArgs[idx] = a
 					}
@@ -3629,7 +3640,8 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 						callArgs = make([]Value, len(args))
 						for idx, a := range args {
 							if idx < len(targetFn.Params) {
-								callArgs[idx] = l.boxIfMixed(a, targetFn.Params[idx].Type())
+								pType := targetFn.Params[idx].Type()
+								callArgs[idx] = l.unboxIfTyped(l.boxIfMixed(a, pType), pType)
 							} else {
 								callArgs[idx] = a
 							}
@@ -3650,7 +3662,8 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 							for idx, a := range args {
 								pIdx := idx - paramOffset
 								if pIdx >= 0 && pIdx < len(expectedParams) && expectedParams[pIdx] != nil && expectedParams[pIdx].Type.Literal != "" {
-									callArgs[idx] = l.boxIfMixed(a, parameterABI(expectedParams[pIdx], l.mapType(expectedParams[pIdx].Type.Literal)))
+									pType := parameterABI(expectedParams[pIdx], l.mapType(expectedParams[pIdx].Type.Literal))
+									callArgs[idx] = l.unboxIfTyped(l.boxIfMixed(a, pType), pType)
 								} else {
 									callArgs[idx] = a
 								}
@@ -3699,9 +3712,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			if member.Token.Type == parser.DOUBLE_COLON {
 				if ident, isIdent := member.Left.(*parser.Identifier); isIdent {
 					if global := l.ensureStaticPropertyGlobal(ident.Value, member.Property.Value); global != nil {
-						if global.Type.Kind == TypeKindDecimal {
-							val = l.boxIfMixed(val, TypeDecimal)
-						}
+						val = l.unboxIfTyped(l.boxIfMixed(val, global.Type), global.Type)
 						l.currBlock.AddInstruction(&GlobalStoreInst{GlobalName: global.Name, Val: val})
 						return val, nil
 					}
@@ -3720,8 +3731,8 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				return val, nil
 			}
 			if objVal.Type().Kind == TypeKindPtr && objVal.Type().Elem != nil {
-				if propertyType, exists := l.lookupClassPropertyType(objVal.Type().Elem.Name, member.Property.Value); exists && propertyType.Kind == TypeKindDecimal {
-					val = l.boxIfMixed(val, TypeDecimal)
+				if propertyType, exists := l.lookupClassPropertyType(objVal.Type().Elem.Name, member.Property.Value); exists {
+					val = l.unboxIfTyped(l.boxIfMixed(val, propertyType), propertyType)
 				}
 			}
 			l.currBlock.AddInstruction(&StoreFieldInst{
@@ -3743,8 +3754,12 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			}
 			if idxExpr.Index == nil {
 				pushVal := val
-				if colVal.Type().Kind == TypeKindArray && colVal.Type().Elem != nil && colVal.Type().Elem.Kind == TypeKindMixed {
-					pushVal = l.boxIfMixed(val, TypeMixed)
+				if colVal.Type().Kind == TypeKindArray && colVal.Type().Elem != nil {
+					if colVal.Type().Elem.Kind == TypeKindMixed {
+						pushVal = l.boxIfMixed(val, TypeMixed)
+					} else {
+						pushVal = l.unboxIfTyped(val, *colVal.Type().Elem)
+					}
 				}
 				l.currBlock.AddInstruction(&CallBuiltinInst{
 					Dest:      nil,
@@ -3766,9 +3781,14 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 					Key: idxVal,
 				})
 			} else {
+				idxVal = l.unboxIfMixed(idxVal)
 				arrVal := val
-				if colVal.Type().Kind == TypeKindArray && colVal.Type().Elem != nil && colVal.Type().Elem.Kind == TypeKindMixed {
-					arrVal = l.boxIfMixed(val, TypeMixed)
+				if colVal.Type().Kind == TypeKindArray && colVal.Type().Elem != nil {
+					if colVal.Type().Elem.Kind == TypeKindMixed {
+						arrVal = l.boxIfMixed(val, TypeMixed)
+					} else {
+						arrVal = l.unboxIfTyped(val, *colVal.Type().Elem)
+					}
 				}
 				l.currBlock.AddInstruction(&ArraySetInst{
 					Val:   arrVal,
@@ -4923,6 +4943,24 @@ func (l *Lowerer) lowerConstructorArguments(receiver Value, provided []parser.Ex
 				break
 			}
 			args = append(args, value)
+		}
+	}
+	for idx := 1; idx < len(args); idx++ {
+		if source != nil && idx-1 < len(source.Parameters) && source.Parameters[idx-1] != nil {
+			param := source.Parameters[idx-1]
+			if param.ByReference {
+				continue
+			}
+			if constructor != nil && idx < len(constructor.Params) {
+				pType := constructor.Params[idx].Type()
+				args[idx] = l.unboxIfTyped(l.boxIfMixed(args[idx], pType), pType)
+			} else if param.Type.Literal != "" {
+				pType := parameterABI(param, l.mapType(param.Type.Literal))
+				args[idx] = l.unboxIfTyped(l.boxIfMixed(args[idx], pType), pType)
+			}
+		} else if constructor != nil && idx < len(constructor.Params) {
+			pType := constructor.Params[idx].Type()
+			args[idx] = l.unboxIfTyped(l.boxIfMixed(args[idx], pType), pType)
 		}
 	}
 	return args, nil

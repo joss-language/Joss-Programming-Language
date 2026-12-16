@@ -20,12 +20,13 @@ type ExecutableBlock struct {
 // Keep the lifetime and the OS mapping together even if a handle is copied.
 // In particular, exported relocation metadata never controls an OS operation.
 type image struct {
-	mu        sync.RWMutex
-	mapping   platformMapping
-	size      int
-	written   int
-	published bool
-	closed    bool
+	mu         sync.RWMutex
+	mapping    platformMapping
+	size       int
+	written    int
+	dataOffset int
+	published  bool
+	closed     bool
 }
 
 func pageSpan(size int) (int, error) {
@@ -124,8 +125,20 @@ func (b *ExecutableBlock) FinalizeImage(codeSize, dataOffset int) error {
 		// retries or writes on a partially protected mapping.
 		return errors.Join(err, b.releaseLocked())
 	}
+	i.dataOffset = dataOffset
 	i.published = true
 	return nil
+}
+
+//go:noinline
+func reserveJITStack(depth int, acc uint64) uint64 {
+	var pad [4096]byte
+	pad[depth&4095] = byte(acc)
+	pad[(depth*131)&4095] = byte(depth)
+	if depth <= 1 {
+		return acc + uint64(pad[0])
+	}
+	return reserveJITStack(depth-1, acc+uint64(pad[(depth*7)&4095]))
 }
 
 // WithEntry holds a lease for one synchronous execution. The callback must
@@ -140,7 +153,45 @@ func (b *ExecutableBlock) WithEntry(call func(uintptr) (uintptr, error)) (uintpt
 	if !i.published || i.closed {
 		return 0, errors.New("JIT image is not executable")
 	}
+	if reserveJITStack(256, 1) == 0 {
+		_ = i.size
+	}
 	return call(i.mapping.addr)
+}
+
+// WriteDataUint64 updates a 64-bit word strictly within the writable .data
+// region after publication while holding an active read lease on the image.
+func (b *ExecutableBlock) WriteDataUint64(offset int, value uint64) error {
+	if b == nil || b.image == nil {
+		return errors.New("invalid JIT image")
+	}
+	i := b.image
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if !i.published || i.closed {
+		return errors.New("JIT image is not writable")
+	}
+	if offset < i.dataOffset || offset > i.size-8 || (offset%8) != 0 {
+		return fmt.Errorf("JIT data write offset %d outside writable [.data %d..%d)", offset, i.dataOffset, i.size)
+	}
+	return i.mapping.writeUint64(offset, value)
+}
+
+// ReadDataUint64 reads an aligned 64-bit word strictly within the .data region.
+func (b *ExecutableBlock) ReadDataUint64(offset int) (uint64, error) {
+	if b == nil || b.image == nil {
+		return 0, errors.New("invalid JIT image")
+	}
+	i := b.image
+	i.mu.RLock()
+	defer i.mu.RUnlock()
+	if !i.published || i.closed {
+		return 0, errors.New("JIT image is not readable")
+	}
+	if offset < i.dataOffset || offset > i.size-8 || (offset%8) != 0 {
+		return 0, fmt.Errorf("JIT data read offset %d outside [.data %d..%d)", offset, i.dataOffset, i.size)
+	}
+	return i.mapping.readUint64(offset)
 }
 
 // Free waits for active executions and prevents new entries during teardown.

@@ -1,0 +1,100 @@
+// Cálculo único de diseño de secciones, alineaciones y pool de constantes .rodata.
+
+struct NativeSectionLayout {
+    string format,
+    int pageAlign,
+    int fileAlign,
+    int baseAddr,
+    int textRVA,
+    int rodataRVA,
+    int dataRVA,
+    int imageSize,
+    int textSize,
+    int rodataSize,
+    int dataSize,
+    int rodataFileOffset,
+    int dataFileOffset
+}
+
+public class NativeRodataPool {
+    public NativeByteBuffer $buf = new NativeByteBuffer()
+    public map<string, int> $offsets = {
+}
+public array<string> $labels = []
+
+public func intern(string $label, array<int> $rawBytes, bool $nulTerminate = true): int {
+    (isset($this->offsets [$label])) ? {
+        return $this->offsets [$label]
+    }
+    int $off = $this->buf->len()
+    $this->offsets [$label] = $off
+    $this->labels [] = $label
+    $this->buf->appendBytes($rawBytes)
+    $nulTerminate ? {
+        $this->buf->u8(0)
+    }
+    return $off
+}
+
+public func internString(string $label, string $text) : int {
+    (isset($this->offsets [$label])) ? {
+        return $this->offsets [$label]
+    }
+    int $off = $this->buf->len()
+    $this->offsets [$label] = $off
+    $this->labels [] = $label
+    $this->buf->writeASCII($text, true)
+    return $off
+}
+}
+
+public class NativeLayoutCalculator {
+    public static func computeForAOT(NativeABIDescriptor $abi, int $textSize, int $rodataSize, int $dataBytes) : NativeSectionLayout {
+        int $dataSize = ($dataBytes < 4096) ? 4096 : nativeAlignUp($dataBytes, 16)
+        ($abi->format == "elf") ? {
+            int $pageAlign = 4096
+            int $textRVA = 4096
+            int $rodataRVA = nativeAlignUp($textRVA + $textSize, 16)
+            int $dataRVA = nativeAlignUp($rodataRVA + $rodataSize + 64, $pageAlign)
+            int $imageSize = $dataRVA + $dataSize
+            return new NativeSectionLayout("elf", $pageAlign, 1, 4194304, $textRVA, $rodataRVA, $dataRVA, $imageSize, $textSize, $rodataSize, $dataSize, $rodataRVA, $dataRVA)
+        }
+        ($abi->format == "pe") ? {
+            int $secAlign = 4096
+            int $fileAlign = 512
+            int $textRVA = 4096
+            int $rdataRVA = nativeAlignUp($textRVA + $textSize, $secAlign)
+            int $dataRVA = nativeAlignUp($rdataRVA + $rodataSize + 512, $secAlign)
+            int $imageSize = nativeAlignUp($dataRVA + $dataSize, $secAlign)
+            return new NativeSectionLayout("pe", $secAlign, $fileAlign, 5368709120, $textRVA, $rdataRVA, $dataRVA, $imageSize, $textSize, $rodataSize, $dataSize, 512 + nativeAlignUp($textSize, $fileAlign), 512 + nativeAlignUp($textSize, $fileAlign) + nativeAlignUp($rodataSize, $fileAlign))
+        }
+        ($abi->format == "macho") ? {
+            int $pageAlign = $abi->pageAlign
+            int $textRVA = $pageAlign
+            int $rodataRVA = nativeAlignUp($textRVA + $textSize, 16)
+            int $minTextSeg = $pageAlign * 2
+            int $dataRVA = nativeAlignUp($rodataRVA + $rodataSize + 64, $pageAlign)
+            ($dataRVA < $minTextSeg) ? {
+                $dataRVA = $minTextSeg
+            }
+            int $dataSegSize = nativeAlignUp($dataSize, $pageAlign)
+            int $imageSize = $dataRVA + $dataSegSize
+            return new NativeSectionLayout("macho", $pageAlign, 1, 4294967296, $textRVA, $rodataRVA, $dataRVA, $imageSize, $textSize, $rodataSize, $dataSegSize, $rodataRVA, $dataRVA)
+        }
+        throw "JOSS-LAY-001: formato de ejecutable no soportado: " . $abi->format
+    }
+
+    public static func computeForJIT(NativeABIDescriptor $abi, int $textSize, int $rodataSize, int $dataBytes) : NativeSectionLayout {
+        int $pageAlign = $abi->pageAlign
+        int $textRVA = 0
+        int $rodataRVA = nativeAlignUp($textSize, $pageAlign)
+        ($rodataRVA == 0) ? {
+            $rodataRVA = $pageAlign
+        }
+        int $rodataSpan = ($rodataSize == 0) ? $pageAlign : nativeAlignUp($rodataSize, $pageAlign)
+        int $dataRVA = $rodataRVA + $rodataSpan
+        int $dataSize = ($dataBytes < 4096) ? 4096 : nativeAlignUp($dataBytes, 16)
+        int $imageSize = $dataRVA + $dataSize
+        return new NativeSectionLayout("jit", $pageAlign, 1, 0, $textRVA, $rodataRVA, $dataRVA, $imageSize, $textSize, $rodataSize, $dataSize, $rodataRVA, $dataRVA)
+    }
+}

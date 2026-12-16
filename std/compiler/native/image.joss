@@ -1,0 +1,23 @@
+// Modelo unificado de imagen nativa compartido entre JIT (en memoria) y AOT (PE/ELF/Mach-O).
+
+struct NativeImportEntry {
+    string library,
+    string symbol,
+    int dataSlotOffset
+}
+
+struct NativeBackendImage {
+    string os,
+    string arch,
+    string format,
+    NativeSectionLayout layout,
+    array<int> text,
+    array<int> rodata,
+    int dataSize,
+    array<NativeMachineReloc> relocs,
+    array<NativeImportEntry> imports,
+    map<string, int> textSymbols,
+    map<string, int> rodataOffsets,
+    map<string, int> dataOffsets,
+    array<int> executableBytes
+}

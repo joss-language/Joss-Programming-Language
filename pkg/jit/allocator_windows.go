@@ -1,6 +1,7 @@
 package jit
 
 import (
+	"encoding/binary"
 	"fmt"
 
 	"golang.org/x/sys/windows"
@@ -32,6 +33,31 @@ func (m platformMapping) write(data []byte) error {
 		return fmt.Errorf("incomplete JIT image write: %d of %d bytes", written, len(data))
 	}
 	return nil
+}
+
+func (m platformMapping) writeUint64(offset int, value uint64) error {
+	var buf [8]byte
+	binary.LittleEndian.PutUint64(buf[:], value)
+	var written uintptr
+	if err := windows.WriteProcessMemory(windows.CurrentProcess(), m.addr+uintptr(offset), &buf[0], 8, &written); err != nil {
+		return fmt.Errorf("WriteProcessMemory JIT data failed: %w", err)
+	}
+	if written != 8 {
+		return fmt.Errorf("incomplete JIT data write: %d bytes", written)
+	}
+	return nil
+}
+
+func (m platformMapping) readUint64(offset int) (uint64, error) {
+	var buf [8]byte
+	var read uintptr
+	if err := windows.ReadProcessMemory(windows.CurrentProcess(), m.addr+uintptr(offset), &buf[0], 8, &read); err != nil {
+		return 0, fmt.Errorf("ReadProcessMemory JIT data failed: %w", err)
+	}
+	if read != 8 {
+		return 0, fmt.Errorf("incomplete JIT data read: %d bytes", read)
+	}
+	return binary.LittleEndian.Uint64(buf[:]), nil
 }
 
 func (m platformMapping) publish(codeSize, textEnd, dataOffset int) error {

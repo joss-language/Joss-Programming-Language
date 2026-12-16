@@ -3,6 +3,7 @@
 package jit
 
 import (
+	"encoding/binary"
 	"fmt"
 	"syscall"
 	"unsafe"
@@ -28,6 +29,15 @@ func allocateMapping(size int) (platformMapping, error) {
 func (m platformMapping) write(data []byte) error {
 	copy(m.data, data)
 	return nil
+}
+
+func (m platformMapping) writeUint64(offset int, value uint64) error {
+	binary.LittleEndian.PutUint64(m.data[offset:offset+8], value)
+	return nil
+}
+
+func (m platformMapping) readUint64(offset int) (uint64, error) {
+	return binary.LittleEndian.Uint64(m.data[offset : offset+8]), nil
 }
 
 func (m platformMapping) publish(codeSize, textEnd, dataOffset int) error {

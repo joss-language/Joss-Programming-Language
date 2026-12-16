@@ -71,6 +71,21 @@ func TestImageLifecycle(t *testing.T) {
 	if err := b.FinalizeImage(4, 2*page); err != nil {
 		t.Fatal(err)
 	}
+	if err := b.WriteDataUint64(0, 1); err == nil {
+		t.Fatal("accepted write into .text region")
+	}
+	if err := b.WriteDataUint64(page, 1); err == nil {
+		t.Fatal("accepted write into .rodata region")
+	}
+	if err := b.WriteDataUint64(2*page+3, 1); err == nil {
+		t.Fatal("accepted unaligned write into .data region")
+	}
+	if err := b.WriteDataUint64(2*page+8, 0x1122334455667788); err != nil {
+		t.Fatalf("valid .data write rejected: %v", err)
+	}
+	if got, err := b.ReadDataUint64(2*page + 8); err != nil || got != 0x1122334455667788 {
+		t.Fatalf("data roundtrip got %x, %v", got, err)
+	}
 	if b.Write([]byte{1}) == nil || b.FinalizeCode(4) == nil {
 		t.Fatal("sealed image was modified")
 	}

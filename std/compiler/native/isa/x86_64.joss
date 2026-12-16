@@ -1,0 +1,122 @@
+// Fachada declarativa x86-64 para el backend nativo de Joss.
+// Unifica todas las tablas declarativas ISA existentes bajo formas verificadas
+// sin emitir secuencias manuales ad hoc dentro de la lógica de selección.
+public func nativeX86AllForms(): array<NativeRegisterForm> {
+    array<NativeRegisterForm> $all = []
+    foreach (nativeAMD64RegisterForms() as $f) {
+        $all [] = $f
+    }
+    foreach (nativeAMD64IntegerForms() as $f) {
+        $all [] = $f
+    }
+    foreach (nativeAMD64AddressForms() as $f) {
+        $all [] = $f
+    }
+    foreach (nativeAMD64ImmediateForms() as $f) {
+        $all [] = $f
+    }
+    foreach (nativeAMD64MemoryForms() as $f) {
+        $all [] = $f
+    }
+    foreach (nativeAMD64ConditionForms() as $f) {
+        $all [] = $f
+    }
+    foreach (nativeAMD64ScalarForms() as $f) {
+        $all [] = $f
+    }
+    foreach (nativeAMD64IndexedForms() as $f) {
+        $all [] = $f
+    }
+    foreach (nativeAMD64TransferForms() as $f) {
+        $all [] = $f
+    }
+    foreach (nativeAMD64ContextForms() as $f) {
+        $all [] = $f
+    }
+    return $all
+}
+
+public func nativeX86BuildFormMap(): map<string, NativeRegisterForm> {
+    map<string, NativeRegisterForm> $m = {
+}
+foreach (nativeAMD64RegisterForms() as $f) {
+    $m [$f->name] = $f
+}
+foreach (nativeAMD64IntegerForms() as $f) {
+    $m [$f->name] = $f
+}
+foreach (nativeAMD64AddressForms() as $f) {
+    $m [$f->name] = $f
+}
+foreach (nativeAMD64ImmediateForms() as $f) {
+    $m [$f->name] = $f
+}
+foreach (nativeAMD64MemoryForms() as $f) {
+    $m [$f->name] = $f
+}
+foreach (nativeAMD64ConditionForms() as $f) {
+    $m [$f->name] = $f
+}
+foreach (nativeAMD64ScalarForms() as $f) {
+    $m [$f->name] = $f
+}
+foreach (nativeAMD64IndexedForms() as $f) {
+    $m [$f->name] = $f
+}
+foreach (nativeAMD64TransferForms() as $f) {
+    $m [$f->name] = $f
+}
+foreach (nativeAMD64ContextForms() as $f) {
+    $m [$f->name] = $f
+}
+return $m
+}
+
+public func nativeX86IsValidReg(int $reg): bool {
+    return $reg >= 0 && $reg < 16
+}
+
+public func nativeX86ConditionJumpForm(int $cond): string {
+    // 0:EQ, 1:NE, 2:LT, 3:LE, 4:GT, 5:GE
+    ($cond == 0) ? {
+        return "amd64.je"
+    }
+    ($cond == 1) ? {
+        return "amd64.jne"
+    }
+    ($cond == 2) ? {
+        return "amd64.jl"
+    }
+    ($cond == 3) ? {
+        return "amd64.jle"
+    }
+    ($cond == 4) ? {
+        return "amd64.jg"
+    }
+    ($cond == 5) ? {
+        return "amd64.jge"
+    }
+    throw "JOSS-ISA-X64-001: condición x86-64 inválida: " . strval($cond)
+}
+
+public func nativeX86ConditionSetForm(int $cond) : string {
+    ($cond == 0) ? {
+        return "amd64.SetEqual32"
+    }
+    ($cond == 1) ? {
+        return "amd64.SetNotEqual32"
+    }
+    ($cond == 2) ? {
+        return "amd64.SetLess32"
+    }
+    ($cond == 3) ? {
+        return "amd64.SetLessEqual32"
+    }
+    ($cond == 4) ? {
+        return "amd64.SetGreater32"
+    }
+    ($cond == 5) ? {
+        return "amd64.SetGreaterEqual32"
+    }
+    throw "JOSS-ISA-X64-002: condición SETcc x86-64 inválida: " . strval($cond)
+}

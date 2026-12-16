@@ -1,0 +1,215 @@
+// Generador de ejecutables Mach-O 64 en Joss puro con firma ad-hoc SHA-256 para macOS amd64 y arm64.
+
+public class NativeMachOGenerator {
+    public static func emit(NativeSectionLayout $layout, array<int> $textBytes, array<int> $rodataBytes, int $dataSize, array<NativeImportEntry> $imports, map<string, int> $iatOffsets, string $arch): array<int> {
+        bool $isARM64 = ($arch == "arm64")
+        int $cpuType = $isARM64 ? 16777228 : 16777223
+        int $cpuSubType = $isARM64 ? 0 : 3
+        int $pageAlign = $isARM64 ? 16384 : 4096
+        int $baseAddr = 4294967296
+
+        int $textSegSize = $layout->dataRVA
+        int $minTextSeg = $pageAlign * 2
+        ($textSegSize < $minTextSeg) ? {
+            $textSegSize = $minTextSeg
+        }
+        int $dataSegSize = nativeAlignUp($dataSize, $pageAlign)
+        ($dataSegSize < $pageAlign) ? {
+            $dataSegSize = $pageAlign
+        }
+
+        string $dylinkerPath = "/usr/lib/dyld"
+        int $dylinkerCmdSize = nativeAlignUp(12 + strlen($dylinkerPath) + 1, 8)
+
+        array<string> $dylibs = ["/usr/lib/libSystem.B.dylib"]
+        map<string, bool> $dylibSeen = {
+        "/usr/lib/libSystem.B.dylib" : true
+    }
+    map<string, int> $dylibOrdinals = {
+    "/usr/lib/libSystem.B.dylib" : 1
+}
+foreach ($imports as $imp) {
+    string $d = NativeMachOGenerator::normalizeDylib($imp->library)
+    (!isset($dylibSeen [$d])) ? {
+        $dylibSeen [$d] = true
+        $dylibs [] = $d
+        $dylibOrdinals [$d] = count($dylibs)
+    }
+}
+
+NativeByteBuffer $bindInfo = NativeMachOGenerator::buildBindInfo($layout, $imports, $iatOffsets, $dylibOrdinals)
+int $totalDylibCmdSize = 0
+foreach ($dylibs as $d) {
+    $totalDylibCmdSize = $totalDylibCmdSize + nativeAlignUp(24 + strlen($d) + 1, 8)
+}
+int $linkEditFileOff = $textSegSize + $dataSegSize
+int $signatureOff = nativeAlignUp($linkEditFileOff + $bindInfo->len(), 16)
+int $signatureSize = NativeMachOGenerator::adHocSignatureSize($signatureOff)
+int $linkEditSize = ($signatureOff - $linkEditFileOff) + $signatureSize
+
+int $ncmds = 7 + count($dylibs)
+int $sizeofcmds = 72 + 152 + 152 + $dylinkerCmdSize + $totalDylibCmdSize + 24 + 72 + 16
+($bindInfo->len() > 0) ? {
+    $ncmds = $ncmds + 1
+    $sizeofcmds = $sizeofcmds + 48
+}
+
+NativeByteBuffer $out = new NativeByteBuffer()
+// 1. Cabecera Mach-O 64 (32 bytes)
+$out->u32(4277009103)->u32($cpuType)->u32($cpuSubType)->u32(2)
+$out->u32($ncmds)->u32($sizeofcmds)->u32(2097285)->u32(0)
+
+// 2. LC_SEGMENT_64 __PAGEZERO
+$out->u32(25)->u32(72)->writeFixedASCII("__PAGEZERO", 16)
+$out->u64(0)->u64($baseAddr)->u64(0)->u64(0)->u32(0)->u32(0)->u32(0)->u32(0)
+
+// 3. LC_SEGMENT_64 __TEXT + __text section
+$out->u32(25)->u32(152)->writeFixedASCII("__TEXT", 16)
+$out->u64($baseAddr)->u64($textSegSize)->u64(0)->u64($textSegSize)->u32(7)->u32(5)->u32(1)->u32(0)
+$out->writeFixedASCII("__text", 16)->writeFixedASCII("__TEXT", 16)
+$out->u64($baseAddr + $layout->textRVA)->u64(count($textBytes))->u32($layout->textRVA)->u32(4)
+$out->u32(0)->u32(0)->u32(2147484672)->u32(0)->u32(0)->u32(0)
+
+// 4. LC_SEGMENT_64 __DATA + __data section
+$out->u32(25)->u32(152)->writeFixedASCII("__DATA", 16)
+$out->u64($baseAddr + $textSegSize)->u64($dataSegSize)->u64($textSegSize)->u64($dataSegSize)->u32(3)->u32(3)->u32(1)->u32(0)
+$out->writeFixedASCII("__data", 16)->writeFixedASCII("__DATA", 16)
+$out->u64($baseAddr + $layout->dataRVA)->u64($dataSegSize)->u32($textSegSize)->u32(3)
+$out->u32(0)->u32(0)->u32(0)->u32(0)->u32(0)->u32(0)
+
+// 5. LC_LOAD_DYLINKER
+$out->u32(14)->u32($dylinkerCmdSize)->u32(12)->writeASCII($dylinkerPath, true)
+int $dlPad = $dylinkerCmdSize - 12 - strlen($dylinkerPath) - 1
+($dlPad > 0) ? {
+    $out->pad($dlPad, 0)
+}
+
+// 6. LC_LOAD_DYLIB entries
+foreach ($dylibs as $d) {
+    int $cmdSz = nativeAlignUp(24 + strlen($d) + 1, 8)
+    $out->u32(12)->u32($cmdSz)->u32(24)->u32(2)->u32(86507520)->u32(65536)->writeASCII($d, true)
+    int $dpPad = $cmdSz - 24 - strlen($d) - 1
+    ($dpPad > 0) ? {
+        $out->pad($dpPad, 0)
+    }
+}
+
+// 7. __LINKEDIT
+$out->u32(25)->u32(72)->writeFixedASCII("__LINKEDIT", 16)
+$out->u64($baseAddr + $linkEditFileOff)->u64(nativeAlignUp($linkEditSize, $pageAlign))->u64($linkEditFileOff)->u64($linkEditSize)
+$out->u32(1)->u32(1)->u32(0)->u32(0)
+
+// 8. LC_DYLD_INFO_ONLY si existen imports
+($bindInfo->len() > 0) ? {
+    $out->u32(2147483682)->u32(48)->u32(0)->u32(0)->u32($linkEditFileOff)->u32($bindInfo->len())
+    $out->u32(0)->u32(0)->u32(0)->u32(0)->u32(0)->u32(0)
+}
+
+// 9. LC_CODE_SIGNATURE
+$out->u32(29)->u32(16)->u32($signatureOff)->u32($signatureSize)
+
+// 10. LC_MAIN
+$out->u32(2147483688)->u32(24)->u64($layout->textRVA)->u64(0)
+
+// Payloads
+$out->padTo($layout->textRVA, 0)->appendBytes($textBytes)
+$out->padTo($layout->rodataRVA, 0)->appendBytes($rodataBytes)
+$out->padTo($textSegSize, 0)->pad($dataSegSize, 0)
+($bindInfo->len() > 0) ? {
+    $out->appendBytes($bindInfo->bytes)
+}
+$out->padTo($signatureOff, 0)
+array<int> $sigBytes = NativeMachOGenerator::buildAdHocSignature($out->bytes, $signatureOff, $textSegSize)
+$out->appendBytes($sigBytes)
+return $out->bytes
+}
+
+private static func normalizeDylib(string $library) : string {
+    ($library == "" || $library == "c" || $library == "libc" || $library == "libSystem" || $library == "/usr/lib/libSystem.B.dylib") ? {
+        return "/usr/lib/libSystem.B.dylib"
+    }
+    ($library == "sqlite3" || $library == "libsqlite3") ? {
+        return "/usr/lib/libsqlite3.dylib"
+    }
+    return $library
+}
+
+private static func appendULEB(NativeByteBuffer $buf, int $val) : void {
+    int $v = $val
+    bool $more = true
+    while ($more) {
+        int $part = __joss_bit_and($v, 127)
+        $v = $v >> 7
+        ($v != 0) ? {
+            $part = __joss_bit_or($part, 128)
+        } : {
+            $more = false
+        }
+        $buf->u8($part)
+    }
+}
+
+private static func buildBindInfo(NativeSectionLayout $layout, array<NativeImportEntry> $imports, map<string, int> $iatOffsets, map<string, int> $ordinals) : NativeByteBuffer {
+    NativeByteBuffer $bind = new NativeByteBuffer()
+    (count($imports) == 0) ? {
+        return $bind
+    }
+    foreach ($imports as $imp) {
+        string $lib = NativeMachOGenerator::normalizeDylib($imp->library)
+        int $ord = $ordinals [$lib]
+        ($ord <= 15) ? {
+            $bind->u8(__joss_bit_or(16, $ord))
+        } : {
+            $bind->u8(32)
+            NativeMachOGenerator::appendULEB($bind, $ord)
+        }
+        $bind->u8(64)->writeASCII("_" . $imp->symbol, true)->u8(81)->u8(114)
+        string $k = $imp->library . "::" . $imp->symbol
+        int $slotVA = isset($iatOffsets [$k]) ? $iatOffsets [$k] : $imp->dataSlotOffset
+        NativeMachOGenerator::appendULEB($bind, $slotVA - $layout->dataRVA)
+        $bind->u8(144)
+    }
+    $bind->u8(0)
+    return $bind
+}
+
+private static func adHocSignatureSize(int $codeLimit) : int {
+    int $codeSlots = intval(($codeLimit + 4095) / 4096)
+    return 20 + 100 + ($codeSlots * 32)
+}
+
+private static func buildAdHocSignature(array<int> $fileBytes, int $codeLimit, int $textSegSize) : array<int> {
+    int $hashOffset = 100
+    int $codeSlots = intval(($codeLimit + 4095) / 4096)
+    int $cdSize = $hashOffset + ($codeSlots * 32)
+    int $totalSize = 20 + $cdSize
+
+    NativeByteBuffer $sig = new NativeByteBuffer()
+    $sig->u32BE(4208856256)->u32BE($totalSize)->u32BE(1)->u32BE(0)->u32BE(20)
+    $sig->u32BE(4208856066)->u32BE($cdSize)->u32BE(132096)->u32BE(2)->u32BE($hashOffset)->u32BE(88)
+    $sig->u32BE(0)->u32BE($codeSlots)->u32BE($codeLimit)
+    $sig->u8(32)->u8(2)->u8(0)->u8(12)
+    $sig->u32BE(0)->u32BE(0)->u32BE(0)->u32BE(0)
+    $sig->u64BE(0)->u64BE(0)->u64BE($textSegSize)->u64BE(1)
+    $sig->writeASCII("joss.native", true)
+
+    int $slot = 0
+    while ($slot < $codeSlots) {
+        int $start = $slot * 4096
+        int $end = $start + 4096
+        ($end > $codeLimit) ? {
+            $end = $codeLimit
+        }
+        array<int> $chunk = []
+        int $i = $start
+        while ($i < $end) {
+            $chunk [] = $fileBytes [$i]
+            $i++
+        }
+        array<int> $digest = __joss_sha256_bytes($chunk)
+        $sig->appendBytes($digest)
+        $slot++
+    }
+    return $sig->bytes
+}
+}
