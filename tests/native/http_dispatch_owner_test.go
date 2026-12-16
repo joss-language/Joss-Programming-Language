@@ -73,10 +73,7 @@ func checkWebSocketServer(t *testing.T, server *exec.Cmd) {
 	port := allocFreePort(t)
 	cmd, logs := startServerCommand(t, server, port, []string{"RATE_LIMIT_REQUESTS=0"})
 	defer func() {
-		if cmd.ProcessState == nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-		}
+		stopTestServer(t, cmd)
 		if t.Failed() {
 			t.Log(logs.String())
 		}
@@ -244,8 +241,11 @@ func checkWebSocketServer(t *testing.T, server *exec.Cmd) {
 		}
 	}
 	// Drain both output pipes before inspecting callback counts.
-	_ = cmd.Process.Kill()
-	_ = cmd.Wait()
+	stopTestServer(t, cmd)
+	if c, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+		_ = c.Close()
+		t.Fatal("server still listening after shutdown")
+	}
 	for _, room := range []string{"alpha", "beta", "partial", "badutf", "stray", "badclose", "control", "binary"} {
 		if strings.Count(logs.String(), "closed-"+room) != 1 {
 			t.Errorf("expected one close notification for %s", room)

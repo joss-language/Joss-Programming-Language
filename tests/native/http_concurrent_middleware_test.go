@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -52,6 +53,8 @@ func startServerCommand(t *testing.T, cmd *exec.Cmd, port int, extraEnv []string
 	var logs bytes.Buffer
 	cmd.Stdout = &logs
 	cmd.Stderr = &logs
+	prepareTestServer(cmd)
+	cmd.WaitDelay = 3 * time.Second
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
@@ -64,8 +67,7 @@ func startServerCommand(t *testing.T, cmd *exec.Cmd, port int, extraEnv []string
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	_ = cmd.Process.Kill()
-	_ = cmd.Wait()
+	stopTestServer(t, cmd)
 	t.Fatalf("server failed to bind port %d\nlogs:\n%s", port, logs.String())
 	return nil, nil
 }
@@ -710,4 +712,20 @@ Router::end()
 			t.Fatalf("different IP expected 200, got %d", ro.StatusCode)
 		}
 	})
+}
+
+// Reap the server before reading its output. A CLI launcher and its native
+// child can both hold the write end of the same pipe.
+func stopTestServer(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
+	if cmd.ProcessState != nil {
+		return
+	}
+	if err := terminateTestServer(cmd); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		t.Errorf("terminate server: %v", err)
+		_ = cmd.Process.Kill()
+	}
+	if err := cmd.Wait(); errors.Is(err, exec.ErrWaitDelay) {
+		t.Errorf("server output did not close: %v", err)
+	}
 }
