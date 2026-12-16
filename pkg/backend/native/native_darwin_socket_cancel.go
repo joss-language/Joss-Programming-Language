@@ -139,7 +139,7 @@ func (b *MachineCodeBuilder) emitDarwinCancellableSocketRead() {
 		if symbol == "recvfrom" {
 			b.defineLabel("__joss_socket_recv_once")
 		} else {
-			b.defineLabel("__joss_socket_send_once")
+			b.defineLabel("__joss_darwin_send_raw")
 		}
 		b.emitX64Register("Push", x64RDI, x64RSI)
 		b.emitX64Form("SubtractSmall", x64RSP, 8)
@@ -266,7 +266,7 @@ func (b *ARM64Builder) emitDarwinCancellableSocketRead() {
 		if symbol == "recvfrom" {
 			b.defineLabel("__joss_socket_recv_once")
 		} else {
-			b.defineLabel("__joss_socket_send_once")
+			b.defineLabel("__joss_darwin_send_raw")
 		}
 		b.emitProlog(16)
 		b.emitLoadImm64(regX3, darwinMsgDontWait)

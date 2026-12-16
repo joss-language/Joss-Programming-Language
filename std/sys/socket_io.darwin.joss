@@ -1,3 +1,23 @@
+extern "C" library "" {
+private func __joss_darwin_send_raw(int $fd, int $buffer, int $size): int
+}
+
 private func __joss_platform_nonblock_mask(): int {
     return 4
+}
+
+// A full Darwin send buffer can block inside send before the cancellation
+// pipe is polled. Limit O_NONBLOCK to one attempt, including error returns.
+// Never carry a changed descriptor mode into the shared poll loop.
+private func __joss_darwin_send_once(int $fd, int $buffer, int $size): int {
+    int $old = __joss_socket_mode($fd, 1)
+    ($old < 0) ? {
+        return - 1
+    }
+    int $result = __joss_darwin_send_raw($fd, $buffer, $size)
+    bool $restore = __joss_bit_and($old, __joss_platform_nonblock_mask()) == 0
+    ($restore && __joss_socket_flags($fd, 4, $old) < 0) ? {
+        return - 1
+    }
+    return $result
 }

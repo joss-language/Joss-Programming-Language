@@ -213,6 +213,7 @@
       "std/sys/os.joss:joss_stream_read_capacity": 1,
       "std/sys/os.joss:joss_stream_sync": 1,
       "std/sys/os.joss:joss_stream_write": 1,
+      "std/sys/socket_io.darwin.joss:__joss_darwin_send_raw": 1,
       "std/sys/tcp_address.linux.joss:joss_linux_socket_adopt": 1,
       "std/sys/tcp_address.linux.joss:joss_linux_socket_connect": 1,
       "std/sys/win32.joss:BCryptGenRandom": 1,
@@ -1366,6 +1367,24 @@
           "mode": "JIT+AOT",
           "labels": [
             "__joss_alloc_leaf_text"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_darwin_send_raw": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/socket_io.darwin.joss:__joss_darwin_send_once"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/socket_io.darwin.joss:__joss_darwin_send_raw",
+          "platform": "darwin/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_darwin_send_raw"
           ],
           "abi": "C"
         }
@@ -8547,9 +8566,10 @@
       "callers": [
         "native:Builder.emitSocketReceiveWait",
         "std/net/socket_transfer.joss:__joss_socket_transfer",
+        "std/sys/socket_io.darwin.joss:__joss_darwin_send_once",
+        "symbol:__joss_darwin_send_raw",
         "symbol:__joss_socket_read_cancellable",
-        "symbol:__joss_socket_recv_once",
-        "symbol:__joss_socket_send_once"
+        "symbol:__joss_socket_recv_once"
       ],
       "variants": [
         {
@@ -8579,9 +8599,9 @@
             "native:Builder.emitSub"
           ],
           "labels": [
+            "__joss_darwin_send_raw",
             "__joss_socket_read_cancellable",
-            "__joss_socket_recv_once",
-            "__joss_socket_send_once"
+            "__joss_socket_recv_once"
           ],
           "references": [
             "__joss_rt_throw",
@@ -8619,9 +8639,9 @@
             "native:Builder.emitX64Register"
           ],
           "labels": [
+            "__joss_darwin_send_raw",
             "__joss_socket_read_cancellable",
-            "__joss_socket_recv_once",
-            "__joss_socket_send_once"
+            "__joss_socket_recv_once"
           ],
           "references": [
             "__joss_rt_throw",
@@ -24036,6 +24056,76 @@
         }
       ]
     },
+    "symbol:__joss_darwin_send_once": {
+      "family": "socket",
+      "status": "partial",
+      "joss_owners": [
+        "std/sys/socket_io.darwin.joss:__joss_darwin_send_once"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/sys/socket_io.darwin.joss:__joss_darwin_send_once",
+          "platform": "darwin/amd64",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_darwin_send_once"
+          ],
+          "references": [
+            "__joss_darwin_send_raw",
+            "__joss_socket_flags",
+            "__joss_socket_mode"
+          ]
+        },
+        {
+          "binding": "runtime",
+          "source": "std/sys/socket_io.darwin.joss:__joss_darwin_send_once",
+          "platform": "darwin/arm64",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_darwin_send_once"
+          ],
+          "references": [
+            "__joss_darwin_send_raw",
+            "__joss_socket_flags",
+            "__joss_socket_mode"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_darwin_send_raw": {
+      "family": "system",
+      "status": "pending",
+      "callers": [
+        "std/sys/socket_io.darwin.joss:__joss_darwin_send_once",
+        "symbol:__joss_darwin_send_once",
+        "symbol:__joss_socket_send_once"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/native_darwin_socket_cancel.go:ARM64Builder.emitDarwinCancellableSocketRead",
+          "platform": "darwin/arm64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.emitDarwinCancellableSocketRead"
+          ],
+          "labels": [
+            "__joss_darwin_send_raw"
+          ]
+        },
+        {
+          "source": "pkg/backend/native/native_darwin_socket_cancel.go:MachineCodeBuilder.emitDarwinCancellableSocketRead",
+          "platform": "darwin/amd64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.emitDarwinCancellableSocketRead"
+          ],
+          "labels": [
+            "__joss_darwin_send_raw"
+          ]
+        }
+      ]
+    },
     "symbol:__joss_db_execute": {
       "family": "database",
       "status": "partial",
@@ -27128,6 +27218,9 @@
     "symbol:__joss_platform_nonblock_mask": {
       "family": "socket",
       "status": "partial",
+      "callers": [
+        "std/sys/socket_io.darwin.joss:__joss_darwin_send_once"
+      ],
       "joss_owners": [
         "std/sys/socket_io.darwin.joss:__joss_platform_nonblock_mask",
         "std/sys/socket_io.linux-amd64.joss:__joss_platform_nonblock_mask",
@@ -28733,9 +28826,12 @@
         "std/net/socket_accept.joss:__joss_socket_mode",
         "std/net/socket_connect.joss:__joss_socket_connect_wait",
         "std/net/socket_tls.posix.joss:__joss_socket_tls_wait",
+        "std/sys/socket_io.darwin.joss:__joss_darwin_send_once",
+        "symbol:__joss_darwin_send_once",
         "symbol:__joss_socket_accept_wait",
         "symbol:__joss_socket_connect_wait",
         "symbol:__joss_socket_mode",
+        "symbol:__joss_socket_send_once",
         "symbol:__joss_socket_tls_wait"
       ],
       "joss_owners": [
@@ -28828,8 +28924,11 @@
         "std/net/socket_accept.joss:__joss_socket_accept_wait",
         "std/net/socket_connect.joss:__joss_socket_connect_wait",
         "std/net/socket_tls.posix.joss:__joss_socket_tls_wait",
+        "std/sys/socket_io.darwin.joss:__joss_darwin_send_once",
+        "symbol:__joss_darwin_send_once",
         "symbol:__joss_socket_accept_wait",
         "symbol:__joss_socket_connect_wait",
+        "symbol:__joss_socket_send_once",
         "symbol:__joss_socket_tls_wait"
       ],
       "joss_owners": [
@@ -29328,30 +29427,37 @@
         "symbol:__joss_socket_transfer"
       ],
       "joss_owners": [
+        "std/sys/socket_io.darwin.joss:__joss_darwin_send_once",
         "std/sys/socket_io.linux-amd64.joss:__joss_linux_send_once",
         "std/sys/socket_io.linux-arm64.joss:__joss_linux_send_once"
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/native_darwin_socket_cancel.go:ARM64Builder.emitDarwinCancellableSocketRead",
-          "platform": "darwin/arm64",
+          "binding": "runtime",
+          "source": "std/sys/socket_io.darwin.joss:__joss_darwin_send_once",
+          "platform": "darwin/amd64",
           "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitDarwinCancellableSocketRead"
-          ],
           "labels": [
             "__joss_socket_send_once"
+          ],
+          "references": [
+            "__joss_darwin_send_raw",
+            "__joss_socket_flags",
+            "__joss_socket_mode"
           ]
         },
         {
-          "source": "pkg/backend/native/native_darwin_socket_cancel.go:MachineCodeBuilder.emitDarwinCancellableSocketRead",
-          "platform": "darwin/amd64",
+          "binding": "runtime",
+          "source": "std/sys/socket_io.darwin.joss:__joss_darwin_send_once",
+          "platform": "darwin/arm64",
           "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitDarwinCancellableSocketRead"
-          ],
           "labels": [
             "__joss_socket_send_once"
+          ],
+          "references": [
+            "__joss_darwin_send_raw",
+            "__joss_socket_flags",
+            "__joss_socket_mode"
           ]
         },
         {

@@ -6,7 +6,7 @@ func isSocketPrimitive(symbol string) bool {
 	switch symbol {
 	case "joss_tls_try_connect", "joss_tls_try_read", "joss_tls_try_write", "joss_tls_error", "joss_tls_connect", "fn___joss_listener_fd", "fn___joss_dial_fd", "joss_tls_open", "joss_tls_bind", "joss_tls_unload", "joss_socket_tls_read", "joss_socket_tls_send", "joss_socket_read_platform", "joss_socket_send_platform", "joss_socket_storage", "joss_socket_accept_fd", "joss_linux_socket_adopt", "joss_socket_type_id", "joss_socket_release", "joss_tls_shutdown", "joss_tls_free", "joss_tls_free_context",
 		"joss_dial_resolve", "joss_dial_next", "joss_dial_free", "joss_dial_open", "joss_dial_connect", "joss_dial_release",
-		"__joss_socket_accept_once", "__joss_socket_fcntl", "__joss_socket_close_fd", "__joss_socket_nonblock_mask", "__joss_socket_connect_once", "__joss_socket_error", "fn___joss_tls_step", "__joss_win_wait_multiple", "__joss_socket_recv_once", "__joss_socket_send_once", "__joss_socket_poll_once", "__joss_socket_alloc_receive_buffer", "__joss_socket_receive_into", "joss_listener_open", "joss_listener_bind", "joss_listener_start", "joss_listener_release":
+		"__joss_socket_accept_once", "__joss_socket_fcntl", "__joss_socket_close_fd", "__joss_socket_nonblock_mask", "__joss_socket_connect_once", "__joss_socket_error", "fn___joss_tls_step", "__joss_win_wait_multiple", "__joss_socket_recv_once", "__joss_socket_send_once", "__joss_darwin_send_raw", "__joss_socket_poll_once", "__joss_socket_alloc_receive_buffer", "__joss_socket_receive_into", "joss_listener_open", "joss_listener_bind", "joss_listener_start", "joss_listener_release":
 		return true
 	}
 	for _, call := range tlsPhysicalCalls {

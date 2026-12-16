@@ -93,6 +93,9 @@ func emitSocketPolicy(prog *Program, osName, arch string, label func(string), em
 			{"__joss_socket_mode", socketAcceptSource, "", 2},
 			{"__joss_platform_nonblock_mask", platform, "__joss_socket_nonblock_mask", 0},
 		}
+		if osName == "darwin" {
+			owners = append(owners, owner{"__joss_darwin_send_once", platform, "__joss_socket_send_once", 3})
+		}
 		if osName == "linux" {
 			owners = append(owners,
 				owner{"__joss_linux_recv_once", platform, "__joss_socket_recv_once", 3},
@@ -110,7 +113,7 @@ func emitSocketPolicy(prog *Program, osName, arch string, label func(string), em
 		owner{"__joss_socket_tls_retry", socketTLSSource, "", 5},
 	)
 	// An application must never be able to shadow a physical operation.
-	for _, name := range []string{"__joss_socket_poll_once", "__joss_socket_recv_once", "__joss_socket_send_once",
+	for _, name := range []string{"__joss_socket_poll_once", "__joss_socket_recv_once", "__joss_socket_send_once", "__joss_darwin_send_raw",
 		"__joss_socket_connect_once", "__joss_socket_error", "__joss_socket_accept_once", "__joss_socket_fcntl",
 		"__joss_socket_close_fd", "__joss_socket_nonblock_mask", "fn___joss_tls_step", "__joss_win_wait_multiple"} {
 		if prog.Functions[name] != nil || prog.Functions["fn_"+name] != nil {

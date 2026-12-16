@@ -15,20 +15,23 @@ func TestSocketTransferOwners(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if (seen["__joss_darwin_send_once"] == 1) != (osName == "darwin") {
+				t.Errorf("unexpected Darwin send owner: %v", seen)
+			}
 			if len(prog.Functions) != 0 {
 				t.Fatal("socket linker modified its input")
 			}
-			for _, name := range []string{"__joss_socket_transfer", "__joss_socket_accept_wait", "__joss_socket_connect_wait", "__joss_socket_tls_wait", "__joss_socket_poll", "__joss_socket_nonblock_mask"} {
+			for _, name := range []string{"__joss_socket_transfer", "__joss_socket_accept_wait", "__joss_socket_connect_wait", "__joss_socket_tls_wait", "__joss_socket_poll", "__joss_socket_nonblock_mask", "__joss_socket_send_once"} {
 				if seen[name] != 1 {
 					t.Errorf("expected a single %s", name)
 				}
 			}
-			for _, name := range []string{"__joss_socket_recv_once", "__joss_socket_send_once", "__joss_socket_accept_once", "__joss_socket_connect_once", "__joss_socket_error", "__joss_socket_fcntl"} {
+			for _, name := range []string{"__joss_socket_recv_once", "__joss_socket_accept_once", "__joss_socket_connect_once", "__joss_socket_error", "__joss_socket_fcntl"} {
 				if (seen[name] == 1) != (osName == "linux") {
 					t.Errorf("unexpected syscall alias count for %s: %d", name, seen[name])
 				}
 			}
-			for _, name := range []string{"__joss_socket_transfer", "fn___joss_socket_accept_wait", "__joss_socket_recv_once", "__joss_socket_error", "fn___joss_socket_tls_wait", "fn___joss_tls_step"} {
+			for _, name := range []string{"__joss_socket_transfer", "fn___joss_socket_accept_wait", "__joss_socket_recv_once", "__joss_darwin_send_raw", "__joss_socket_error", "fn___joss_socket_tls_wait", "fn___joss_tls_step"} {
 				prog.Functions[name] = NewFunction(name, TypeI64)
 				err := EmitSocketTransfer(prog, osName, arch, func(string) { t.Fatal("published a shadowed alias") }, func(*Function) error { t.Fatal("emitted a shadowed function"); return nil })
 				if err == nil {

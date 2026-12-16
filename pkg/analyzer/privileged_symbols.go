@@ -210,6 +210,8 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	"__joss_linux_socket_error":          domainSocket,
 	"__joss_socket_transfer":             domainSocket,
 	"__joss_socket_recv_once":            domainSocket,
+	"__joss_darwin_send_raw":             domainSocket,
+	"__joss_darwin_send_once":            domainSocket,
 	"__joss_socket_send_once":            domainSocket,
 	"__joss_linux_recv_once":             domainSocket,
 	"__joss_linux_send_once":             domainSocket,
