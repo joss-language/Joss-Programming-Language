@@ -15,6 +15,12 @@ El recorrido lee AST Go y Joss de producción en `pkg`, `cmd` y `std`, incluidos
 
 `privileges` registra importaciones Go de unsafe y paquetes de plugins, bloques unsafe de funciones y métodos Joss, fachadas y llamadas estáticas a Plugin y declaraciones extern. Las entradas extern conservan biblioteca y ABI. El inventario no otorga autorización. Se conserva la compatibilidad de módulos .jp con su cargador, las firmas extern existentes y los controles del analizador sobre unsafe. La ejecución de aplicaciones sigue fuera del intérprete de plugins. Quedan fuera aplicaciones externas, pruebas y binarios de terceros.
 
+## Selección de instrucciones
+
+`go_selection` cuenta sitios de llamada en Go, incluidos los planes invocados mediante el campo `registers` de la imagen. El método `fail` registra errores y solo se incluye como dependencia. El inventario relaciona cada sitio con su método de `registerWriter`, sigue los métodos del constructor pasados como argumentos y registra los destinos de llamadas mediante parámetros `func(string)` de ese escritor. Los saltos condicionales a símbolos externos también forman parte de las referencias. Las etiquetas locales que empiezan por punto quedan fuera.
+
+Estos recuentos dependen del alcance del análisis estático. Un aumento al ampliar el detector puede reflejar rutas preexistentes. Los alias del propio escritor y las llamadas a través de interfaces necesitan revisión manual.
+
 ## Enlaces del runtime
 
 La herramienta solicita al IR todas las entradas de colecciones, valores, conversión a texto, división, temporizadores, reloj y sockets. Registra las etiquetas que publica cada función verificada y contrasta el archivo de origen con el AST de la biblioteca estándar. Por ejemplo, la llamada a `joss_box_value` de `native:selectWordInstruction` llega a `std/mem/box.joss:__joss_box_value`. Las variantes con `binding` igual a `runtime` documentan ese enlace. Las marcadas `missing-decimal-error` solo informan del error cuando el IR directo carece de biblioteca decimal.

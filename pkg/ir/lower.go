@@ -3,6 +3,7 @@ package ir
 import (
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -3808,39 +3809,82 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 }
 
 func (l *Lowerer) closureCaptures(e *parser.FunctionLiteral, savedLocals map[string]Value, fields map[string]typesystem.Type) map[string]bool {
-	// Collect outer local variable names referenced inside the closure body.
-	paramSet := make(map[string]bool, len(e.Parameters))
-	for _, p := range e.Parameters {
-		if p != nil && p.Name != nil {
-			paramSet[cleanVarName(p.Name.Value)] = true
+	// Only free identifiers need an environment slot. A declaration becomes
+	// visible after its initializer, and only within its lexical block.
+	capturedSet := make(map[string]bool)
+	bound := make(map[string]bool)
+	var walk func(parser.Node)
+	scoped := func(body *parser.BlockStatement, names ...string) {
+		if body == nil {
+			return
+		}
+		outer := bound
+		bound = maps.Clone(outer)
+		for _, name := range names {
+			bound[cleanVarName(name)] = true
+		}
+		for _, stmt := range body.Statements {
+			walk(stmt)
+		}
+		bound = outer
+	}
+	declare := func(id *parser.Identifier, init parser.Expression) {
+		walk(init)
+		if id != nil {
+			bound[cleanVarName(id.Value)] = true
 		}
 	}
-	capturedSet := make(map[string]bool)
-	// A resolved call target is not a lexical variable. Compare AST identity:
-	// a genuine variable with the same spelling may occur in an argument.
-	staticNames := make(map[*parser.Identifier]bool)
-	if e.Body != nil {
-		walkASTNode(e.Body, false, func(n parser.Node) {
-			if call, ok := n.(*parser.CallExpression); ok {
-				if id, ok := call.Function.(*parser.Identifier); ok {
-					if fact, known := l.prep.ResolvedCall(call); known && (fact.Kind == analyzer.CallKindBuiltin || fact.Kind == analyzer.CallKindFunction || fact.Kind == analyzer.CallKindPrimitive) {
-						staticNames[id] = true
+	walk = func(node parser.Node) {
+		switch n := node.(type) {
+		case nil:
+			return
+		case *parser.FunctionLiteral:
+			var names []string
+			for _, p := range n.Parameters {
+				if p != nil && p.Name != nil {
+					names = append(names, p.Name.Value)
+				}
+			}
+			scoped(n.Body, names...)
+		case *parser.BlockStatement:
+			scoped(n)
+		case *parser.LetStatement:
+			declare(n.Name, n.Value)
+		case *parser.MultiLetStatement:
+			for _, d := range n.Declarations {
+				declare(d.Name, d.Value)
+			}
+		case *parser.ForeachStatement:
+			walk(n.Iterable)
+			scoped(n.Body, n.Key, n.Value)
+		case *parser.TryCatchStatement:
+			scoped(n.TryBlock)
+			scoped(n.CatchBlock, n.CatchVar)
+		case *parser.CallExpression:
+			// Skip a resolved static target, but keep same-named arguments.
+			fact, known := l.prep.ResolvedCall(n)
+			_, named := n.Function.(*parser.Identifier)
+			if !named || !known || (fact.Kind != analyzer.CallKindBuiltin && fact.Kind != analyzer.CallKindFunction && fact.Kind != analyzer.CallKindPrimitive) {
+				walk(n.Function)
+			}
+			for _, arg := range n.Arguments {
+				walk(arg)
+			}
+		case *parser.Identifier:
+			name := cleanVarName(n.Value)
+			if !bound[name] && savedLocals[name] != nil {
+				capturedSet[name] = true
+				if fields != nil && l.prep != nil && l.prep.Facts != nil {
+					if t, ok := l.prep.Facts.InferredTypes[n]; ok {
+						fields[captureField(name)] = t
 					}
 				}
 			}
-			if v, ok := n.(*parser.Identifier); ok && !staticNames[v] {
-				name := cleanVarName(v.Value)
-				if !paramSet[name] && savedLocals[name] != nil {
-					capturedSet[name] = true
-					if fields != nil && l.prep != nil && l.prep.Facts != nil {
-						if t, ok := l.prep.Facts.InferredTypes[v]; ok {
-							fields[captureField(name)] = t
-						}
-					}
-				}
-			}
-		})
+		default:
+			walkASTChildren(node, false, walk)
+		}
 	}
+	walk(e)
 	return capturedSet
 }
 
@@ -4129,116 +4173,122 @@ func walkASTNode(node parser.Node, skipClosures bool, visit func(parser.Node)) {
 		return
 	}
 	visit(node)
+	walkASTChildren(node, skipClosures, func(child parser.Node) {
+		walkASTNode(child, skipClosures, visit)
+	})
+}
+
+func walkASTChildren(node parser.Node, skipClosures bool, walk func(parser.Node)) {
 	switch v := node.(type) {
 	case *parser.BlockStatement:
 		for _, s := range v.Statements {
-			walkASTNode(s, skipClosures, visit)
+			walk(s)
 		}
 	case *parser.RegionStatement:
-		walkASTNode(v.Capacity, skipClosures, visit)
+		walk(v.Capacity)
 		if v.Body != nil {
-			walkASTNode(v.Body, skipClosures, visit)
+			walk(v.Body)
 		}
 	case *parser.DeferStatement:
-		walkASTNode(v.Body, skipClosures, visit)
+		walk(v.Body)
 	case *parser.ExpressionStatement:
-		walkASTNode(v.Expression, skipClosures, visit)
+		walk(v.Expression)
 	case *parser.ReturnStatement:
-		walkASTNode(v.ReturnValue, skipClosures, visit)
+		walk(v.ReturnValue)
 	case *parser.LetStatement:
-		walkASTNode(v.Value, skipClosures, visit)
+		walk(v.Value)
 	case *parser.MultiLetStatement:
 		for _, d := range v.Declarations {
-			walkASTNode(d.Value, skipClosures, visit)
+			walk(d.Value)
 		}
 	case *parser.EchoStatement:
-		walkASTNode(v.Value, skipClosures, visit)
+		walk(v.Value)
 	case *parser.ThrowStatement:
-		walkASTNode(v.Value, skipClosures, visit)
+		walk(v.Value)
 	case *parser.GuardStatement:
-		walkASTNode(v.Condition, skipClosures, visit)
-		walkASTNode(v.Body, skipClosures, visit)
+		walk(v.Condition)
+		walk(v.Body)
 	case *parser.AssignExpression:
-		walkASTNode(v.Left, skipClosures, visit)
-		walkASTNode(v.Value, skipClosures, visit)
+		walk(v.Left)
+		walk(v.Value)
 	case *parser.InfixExpression:
-		walkASTNode(v.Left, skipClosures, visit)
-		walkASTNode(v.Right, skipClosures, visit)
+		walk(v.Left)
+		walk(v.Right)
 	case *parser.PrefixExpression:
-		walkASTNode(v.Right, skipClosures, visit)
+		walk(v.Right)
 	case *parser.PostfixExpression:
-		walkASTNode(v.Left, skipClosures, visit)
+		walk(v.Left)
 	case *parser.BlockExpression:
-		walkASTNode(v.Block, skipClosures, visit)
+		walk(v.Block)
 	case *parser.TernaryExpression:
-		walkASTNode(v.Condition, skipClosures, visit)
-		walkASTNode(v.True, skipClosures, visit)
-		walkASTNode(v.False, skipClosures, visit)
+		walk(v.Condition)
+		walk(v.True)
+		walk(v.False)
 	case *parser.CallExpression:
-		walkASTNode(v.Function, skipClosures, visit)
+		walk(v.Function)
 		for _, a := range v.Arguments {
-			walkASTNode(a, skipClosures, visit)
+			walk(a)
 		}
 	case *parser.NewExpression:
 		for _, a := range v.Arguments {
-			walkASTNode(a, skipClosures, visit)
+			walk(a)
 		}
 	case *parser.IssetExpression:
 		for _, a := range v.Arguments {
-			walkASTNode(a, skipClosures, visit)
+			walk(a)
 		}
 	case *parser.EmptyExpression:
-		walkASTNode(v.Argument, skipClosures, visit)
+		walk(v.Argument)
 	case *parser.IsExpression:
-		walkASTNode(v.Left, skipClosures, visit)
+		walk(v.Left)
 	case *parser.MatchExpression:
-		walkASTNode(v.Subject, skipClosures, visit)
+		walk(v.Subject)
 		for _, arm := range v.Arms {
 			for _, k := range arm.Keys {
-				walkASTNode(k, skipClosures, visit)
+				walk(k)
 			}
-			walkASTNode(arm.Value, skipClosures, visit)
+			walk(arm.Value)
 		}
 	case *parser.MemberExpression:
-		walkASTNode(v.Left, skipClosures, visit)
+		walk(v.Left)
 	case *parser.IndexExpression:
-		walkASTNode(v.Left, skipClosures, visit)
-		walkASTNode(v.Index, skipClosures, visit)
+		walk(v.Left)
+		walk(v.Index)
 	case *parser.SpreadExpression:
-		walkASTNode(v.Expression, skipClosures, visit)
+		walk(v.Expression)
 	case *parser.NamedArgument:
-		walkASTNode(v.Value, skipClosures, visit)
+		walk(v.Value)
 	case *parser.ReferenceExpression:
-		walkASTNode(v.Target, skipClosures, visit)
+		walk(v.Target)
 	case *parser.ArrayLiteral:
 		for _, el := range v.Elements {
-			walkASTNode(el, skipClosures, visit)
+			walk(el)
 		}
 	case *parser.MapLiteral:
 		for k, val := range v.Pairs {
-			walkASTNode(k, skipClosures, visit)
-			walkASTNode(val, skipClosures, visit)
+			walk(k)
+			walk(val)
 		}
 	case *parser.WhileStatement:
-		walkASTNode(v.Condition, skipClosures, visit)
-		walkASTNode(v.Body, skipClosures, visit)
+		walk(v.Condition)
+		walk(v.Body)
 	case *parser.DoWhileStatement:
-		walkASTNode(v.Body, skipClosures, visit)
-		walkASTNode(v.Condition, skipClosures, visit)
+		walk(v.Body)
+		walk(v.Condition)
 	case *parser.ForeachStatement:
-		walkASTNode(v.Iterable, skipClosures, visit)
-		walkASTNode(v.Body, skipClosures, visit)
+		walk(v.Iterable)
+		walk(v.Body)
 	case *parser.SelectStatement:
 		for _, arm := range v.Cases {
-			walkASTNode(arm.Comm, skipClosures, visit)
-			walkASTNode(arm.Body, skipClosures, visit)
+			walk(arm.Comm)
+			walk(arm.Body)
 		}
 	case *parser.TryCatchStatement:
-		walkASTNode(v.TryBlock, skipClosures, visit)
-		walkASTNode(v.CatchBlock, skipClosures, visit)
+		walk(v.TryBlock)
+		walk(v.CatchBlock)
 	case *parser.FunctionLiteral:
 		if !skipClosures && v.Body != nil {
-			walkASTNode(v.Body, skipClosures, visit)
+			walk(v.Body)
 		}
 	}
 }

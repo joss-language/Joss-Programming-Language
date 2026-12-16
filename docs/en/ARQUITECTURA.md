@@ -51,6 +51,8 @@ Rules in `std/compiler/native/call_targets.joss` select conversions for `intval`
 
 The verifier rejects constant `struct` receivers, including those passed through SSA copies or word casts. For receivers without a direct allocation, `GuardStructAccesses` checks the minimum address, alignment and whether the entire layout fits in the managed address range before each read or write. Storage ownership and lifetime require independent checks.
 
+The optimizer removes a bounds comparison only when every incoming path proves the index is valid and the length is still current. A write or call that may modify the collection invalidates the proof, even through an alias. If queries measure the same value in different ways, the compiler keeps the comparisons. For example, the byte length of ordinary text does not prove that a binary header exists.
+
 `std/mem/word_format.joss` formats values and writes to standard output or standard error using descriptors 1 and 2 respectively. A partial write resumes at the first unwritten byte. Joss raises `ConsoleWriteError` when the system reports an error or makes no progress.
 
 `std/mem/managed_object.joss` initializes objects using the size of the verified layout. Dynamic fields are looked up by name in a list of managed nodes. The same code delegates map operations to `managed_map.joss`. A string read with no value returns the empty string on both architectures. The verifier tracks buffer references in local slots when their addresses do not escape and all paths agree on the stored value.
@@ -72,6 +74,8 @@ The `std/mem/managed_closure.joss` module creates closure boxes and retrieves th
 Indirect calls and `Future` workers use the same Joss invocation plan. On ARM64, large outgoing stack adjustments use a scratch register separate from the closure entry and environment. Windows probes each page before moving the stack pointer.
 
 Each closure instance stores captured variables in a private struct. The compiler sorts the names once and verifies the field offsets. Calls read the values directly and assignments update that instance’s environment. A `mixed` variable keeps its dynamic tag.
+
+The compiler distinguishes parameters and local declarations from references to the enclosing environment. A local binding takes effect after its initializer is evaluated. Reusing a variable name from another branch does not require capturing that variable.
 
 On both architectures, `references.joss` selects branches and calls and `comparisons.joss` converts comparison flags into boolean or integer results. For two ordered `float` values, `<=>` returns -1, 0 or 1 when the first value is less than, equal to or greater than the second, respectively.
 

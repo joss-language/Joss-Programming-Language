@@ -51,6 +51,8 @@ Las reglas de `std/compiler/native/call_targets.joss` seleccionan las conversion
 
 El verificador rechaza receptores constantes de un `struct`, incluso a través de copias SSA o conversiones de palabra. Cuando el receptor no procede directamente de una reserva, `GuardStructAccesses` comprueba antes de cada lectura o escritura la dirección mínima, la alineación y que la estructura completa quepa en el intervalo de direcciones administradas. La propiedad y la duración del almacenamiento requieren comprobaciones independientes.
 
+El optimizador solo elimina una comparación de límites si todas las rutas de entrada demuestran que el índice es válido y la longitud sigue vigente. Una escritura o llamada que pueda modificar la colección invalida la prueba, incluso mediante un alias. Si varias consultas miden el mismo valor de formas distintas, el compilador conserva las comparaciones. Por ejemplo, la longitud en bytes de un texto ordinario no demuestra que exista una cabecera binaria.
+
 `std/mem/word_format.joss` convierte los valores a texto y escribe en la salida estándar o de errores. Ambos destinos usan los descriptores 1 y 2 respectivamente. Una escritura parcial continúa desde el primer byte pendiente. Si el sistema devuelve un error o deja de avanzar, Joss lanza `ConsoleWriteError`.
 
 `std/mem/managed_object.joss` inicializa los objetos con el tamaño del descriptor verificado. Los campos dinámicos se buscan por nombre en una lista de nodos administrados. El mismo código deriva las operaciones de mapas a `managed_map.joss`. Una lectura de cadena sin valor devuelve la cadena vacía en ambas arquitecturas. El verificador sigue las referencias a buffers en variables locales cuando su dirección no escapa y todas las rutas coinciden en el valor almacenado.
@@ -72,6 +74,8 @@ El módulo `std/mem/managed_closure.joss` crea la representación de una funció
 Las llamadas indirectas y los trabajadores de `Future` usan el mismo plan de invocación de Joss. En ARM64, el ajuste de pila de llamadas grandes usa un registro temporal distinto de los que conservan la entrada y el entorno. En Windows se comprueba cada página antes de mover el puntero de pila.
 
 Una función con capturas conserva sus variables en una estructura interna por instancia. El compilador ordena los nombres una vez y verifica los desplazamientos de los campos. Cada llamada lee directamente los valores y las asignaciones actualizan el entorno de esa instancia. Una variable de tipo `mixed` conserva su etiqueta dinámica.
+
+El compilador distingue los parámetros y las declaraciones locales de las referencias al entorno exterior. Una declaración local entra en vigor después de evaluar su inicializador. Reutilizar el nombre de una variable de otra rama no obliga a capturarla.
 
 En ambas arquitecturas, `references.joss` selecciona saltos y llamadas y `comparisons.joss` convierte los indicadores de comparación en resultados booleanos o enteros. Con dos valores `float` ordenables, `<=>` devuelve -1, 0 o 1 según el primero sea menor, igual o mayor que el segundo.
 

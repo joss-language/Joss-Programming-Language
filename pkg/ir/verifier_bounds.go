@@ -1,6 +1,9 @@
 package ir
 
-import "slices"
+import (
+	"maps"
+	"slices"
+)
 
 // BoundsProofKey identifies a proved 0 <= index < len(container) relation at a
 // basic block entry or instruction site.
@@ -17,6 +20,9 @@ type boundsFact struct {
 // BoundsProofTable records bounds predicates proved along dominating CFG
 // edges and invalidated whenever container contents or capacity can mutate.
 type BoundsProofTable struct {
+	queries     map[int]Value
+	lengths     map[*BasicBlock]map[int]Value
+	defCounts   map[int]int
 	blockProofs map[*BasicBlock]map[BoundsProofKey]boundsFact
 }
 
@@ -45,11 +51,10 @@ func (v *IRVerifier) VerifyBoundsDominance(fn *Function, target *BasicBlock, con
 }
 
 type boundsBlock struct {
-	block *BasicBlock
-	pred  []*boundsBlock
-	succ  []*boundsBlock
-	idom  *boundsBlock
-	order int
+	block   *BasicBlock
+	pred    []*boundsBlock
+	succ    []*boundsBlock
+	visited bool
 }
 
 // ComputeBoundsProofs computes conservative bounds predicates across fn's CFG,
@@ -64,66 +69,39 @@ func ComputeBoundsProofs(fn *Function) *BoundsProofTable {
 	}
 
 	defCmp := make(map[int]*CompareInst)
-	lenCallContainer := make(map[int]Value)
-	containerMutatedInBlock := make(map[*BasicBlock]map[Value]bool)
-	anyMutatedInBlock := make(map[*BasicBlock]bool)
-
-	var collectDefs func([]*BasicBlock)
-	collectDefs = func(blocks []*BasicBlock) {
-		for _, blk := range blocks {
-			if blk == nil {
-				continue
+	table.queries = make(map[int]Value)
+	measure := make(map[Value]string)
+	table.defCounts = make(map[int]int)
+	countTempDefsInBlocks(fn.Blocks, table.defCounts)
+	for _, blk := range fn.Blocks {
+		if blk == nil {
+			continue
+		}
+		for _, inst := range blk.Instructions {
+			if i, ok := inst.(*CompareInst); ok && i.Dest != nil && singleDefTemp(i.Dest, table.defCounts) &&
+				singleDefTemp(i.Left, table.defCounts) && singleDefTemp(i.Right, table.defCounts) {
+				defCmp[i.Dest.ID] = i
 			}
-			for _, inst := range blk.Instructions {
-				switch i := inst.(type) {
-				case *CompareInst:
-					if i.Dest != nil {
-						defCmp[i.Dest.ID] = i
-					}
-				case *CallInst:
-					if i.Dest != nil && len(i.Args) >= 1 && isLengthQueryName(i.Callee) {
-						lenCallContainer[i.Dest.ID] = i.Args[0]
-					}
-					if isMutatingContainerCall(i.Callee) {
-						if len(i.Args) >= 1 && !nilIR(i.Args[0]) {
-							markMutated(containerMutatedInBlock, blk, i.Args[0])
-						} else {
-							anyMutatedInBlock[blk] = true
-						}
-					} else if !isPureBoundsReadCall(i.Callee) {
-						anyMutatedInBlock[blk] = true
-					}
-				case *CallBuiltinInst:
-					if i.Dest != nil && len(i.Args) >= 1 && isLengthQueryName(i.BuiltinID) {
-						lenCallContainer[i.Dest.ID] = i.Args[0]
-					}
-					if i.BuiltinID == "array_pop" && len(i.Args) >= 1 && !nilIR(i.Args[0]) {
-						markMutated(containerMutatedInBlock, blk, i.Args[0])
-					} else if i.BuiltinID != "count" && i.BuiltinID != "strlen" && i.BuiltinID != "byte_at" {
-						anyMutatedInBlock[blk] = true
-					}
-				case *CallRuntimeInst:
-					if i.Dest != nil && len(i.Args) >= 1 && isLengthQueryName(i.Func) {
-						lenCallContainer[i.Dest.ID] = i.Args[0]
-					}
-					if !isPureBoundsReadCall(i.Func) {
-						anyMutatedInBlock[blk] = true
-					}
-				case *ArraySetInst:
-					if !nilIR(i.Array) {
-						markMutated(containerMutatedInBlock, blk, i.Array)
-					}
-				case *MapSetInst, *MapDeleteInst, *StoreInst, *CallIndirectInst, *ExternCallInst:
-					anyMutatedInBlock[blk] = true
-				case *TryCatchInst:
-					anyMutatedInBlock[blk] = true
-					collectDefs(i.TryBlocks)
-					collectDefs(i.CatchBlocks)
+			if name, container, ok := table.lengthQuery(inst); ok {
+				// A byte length, a character count and a binary header lookup
+				// need not agree, even for the very same SSA value.
+				if prev, seen := measure[container]; seen && prev != name {
+					measure[container] = ""
+				} else {
+					measure[container] = name
 				}
+				table.queries[inst.Result().ID] = container
 			}
 		}
 	}
-	collectDefs(fn.Blocks)
+	for id, container := range table.queries {
+		if measure[container] == "" {
+			delete(table.queries, id)
+		}
+	}
+	if len(table.queries) == 0 {
+		return table
+	}
 
 	nodesByBlock := make(map[*BasicBlock]*boundsBlock, len(fn.Blocks))
 	for _, blk := range fn.Blocks {
@@ -151,10 +129,10 @@ func ComputeBoundsProofs(fn *Function) *BoundsProofTable {
 	var rpo []*boundsBlock
 	var visit func(*boundsBlock)
 	visit = func(n *boundsBlock) {
-		if n.order != 0 {
+		if n.visited {
 			return
 		}
-		n.order = -1
+		n.visited = true
 		for _, s := range n.succ {
 			visit(s)
 		}
@@ -162,39 +140,9 @@ func ComputeBoundsProofs(fn *Function) *BoundsProofTable {
 	}
 	visit(root)
 	slices.Reverse(rpo)
-	for i, n := range rpo {
-		n.order = i + 1
-	}
-	root.idom = root
-	for changed := true; changed; {
-		changed = false
-		for _, n := range rpo[1:] {
-			var dom *boundsBlock
-			for _, p := range n.pred {
-				if p.idom == nil {
-					continue
-				}
-				if dom == nil {
-					dom = p
-					continue
-				}
-				for dom != p {
-					if dom.order > p.order {
-						dom = dom.idom
-					} else {
-						p = p.idom
-					}
-				}
-			}
-			if n.idom != dom {
-				n.idom = dom
-				changed = true
-			}
-		}
-	}
-
-	// Propagate facts down dominator/CFG structure; kill when any predecessor
-	// mutates the container or fails to preserve the proof.
+	// A length result is usable only if every incoming path preserves it.
+	table.lengths = make(map[*BasicBlock]map[int]Value)
+	outLengths := make(map[*BasicBlock]map[int]Value)
 	inFacts := make(map[*BasicBlock]map[BoundsProofKey]boundsFact, len(rpo))
 	outFacts := make(map[*BasicBlock]map[BoundsProofKey]boundsFact, len(rpo))
 	for _, n := range rpo {
@@ -207,14 +155,21 @@ func ComputeBoundsProofs(fn *Function) *BoundsProofTable {
 		for _, n := range rpo {
 			blk := n.block
 			var merged map[BoundsProofKey]boundsFact
-			if len(n.pred) == 0 {
+			lengths := make(map[int]Value)
+			if n == root || len(n.pred) == 0 {
 				merged = make(map[BoundsProofKey]boundsFact)
 			} else {
 				for idx, pred := range n.pred {
-					pFacts := edgeOutFacts(pred.block, blk, outFacts[pred.block], defCmp, lenCallContainer)
+					pFacts := edgeOutFacts(pred.block, blk, outFacts[pred.block], defCmp, table.queries, outLengths[pred.block])
 					if idx == 0 {
-						merged = cloneFacts(pFacts)
+						merged = pFacts
+						maps.Copy(lengths, outLengths[pred.block])
 						continue
+					}
+					for id := range lengths {
+						if outLengths[pred.block][id] == nil {
+							delete(lengths, id)
+						}
 					}
 					for key, mf := range merged {
 						pf, ok := pFacts[key]
@@ -233,26 +188,27 @@ func ComputeBoundsProofs(fn *Function) *BoundsProofTable {
 						}
 					}
 				}
-				// Require dominance from entry or branch refinement; drop facts at backedges if invalidated.
-				_ = n.idom
 			}
-
-			out := cloneFacts(merged)
-			if anyMutatedInBlock[blk] {
-				clear(out)
-			} else if mutated := containerMutatedInBlock[blk]; len(mutated) > 0 {
-				for k := range out {
-					if mutated[k.Container] {
-						delete(out, k)
-					}
+			table.lengths[blk] = lengths
+			live := maps.Clone(lengths)
+			out := maps.Clone(merged)
+			for _, inst := range blk.Instructions {
+				if invalidatesBounds(inst) {
+					clear(out)
+					clear(live)
+				} else {
+					table.recordLength(inst, live)
 				}
 			}
-
-			if !factsEqual(inFacts[blk], merged) {
+			if !maps.Equal(outLengths[blk], live) {
+				outLengths[blk] = live
+				changed = true
+			}
+			if !maps.Equal(inFacts[blk], merged) {
 				inFacts[blk] = merged
 				changed = true
 			}
-			if !factsEqual(outFacts[blk], out) {
+			if !maps.Equal(outFacts[blk], out) {
 				outFacts[blk] = out
 				changed = true
 			}
@@ -267,11 +223,12 @@ func edgeOutFacts(
 	from, to *BasicBlock,
 	base map[BoundsProofKey]boundsFact,
 	defCmp map[int]*CompareInst,
-	lenCallContainer map[int]Value,
+	lenCallContainer, live map[int]Value,
 ) map[BoundsProofKey]boundsFact {
-	res := cloneFacts(base)
+	res := make(map[BoundsProofKey]boundsFact)
+	maps.Copy(res, base)
 	br, ok := from.Terminator.(*BranchTerminator)
-	if !ok || (to != br.TrueBlock && to != br.FalseBlock) {
+	if !ok || br.TrueBlock == br.FalseBlock || (to != br.TrueBlock && to != br.FalseBlock) {
 		return res
 	}
 	condTemp, ok := br.Cond.(*TempValue)
@@ -304,7 +261,7 @@ func edgeOutFacts(
 	}
 
 	// Upper bound check against container length value.
-	if container, idx, ok := matchUpperBoundComparison(cmp, takenTrue, lenCallContainer); ok {
+	if container, idx, ok := matchUpperBoundComparison(cmp, takenTrue, live); ok {
 		key := BoundsProofKey{Container: container, Index: idx}
 		f := res[key]
 		f.HasUpper = true
@@ -392,17 +349,6 @@ func isLengthQueryName(name string) bool {
 	}
 }
 
-func isMutatingContainerCall(name string) bool {
-	switch name {
-	case "JossBuffer_free", "JossBuffer_set", "JossBuffer_appendByte", "JossBuffer_appendString", "JossBuffer_appendInt", "JossBuffer_append", "JossBuffer_clear", "JossBuffer_reserve",
-		"__joss_arr_push_i64", "__joss_arr_set_i64", "__joss_arr_pop", "__joss_arr_grow", "__joss_arr_reserve", "__joss_arr_destroy",
-		"__joss_managed_array_write_int", "__joss_managed_array_set", "__joss_managed_array_push", "__joss_managed_array_reserve":
-		return true
-	default:
-		return false
-	}
-}
-
 func isPureBoundsReadCall(name string) bool {
 	if isLengthQueryName(name) {
 		return true
@@ -415,32 +361,47 @@ func isPureBoundsReadCall(name string) bool {
 	}
 }
 
-func markMutated(m map[*BasicBlock]map[Value]bool, blk *BasicBlock, container Value) {
-	set := m[blk]
-	if set == nil {
-		set = make(map[Value]bool)
-		m[blk] = set
-	}
-	set[container] = true
-}
-
-func cloneFacts(src map[BoundsProofKey]boundsFact) map[BoundsProofKey]boundsFact {
-	out := make(map[BoundsProofKey]boundsFact, len(src))
-	for k, v := range src {
-		out[k] = v
-	}
-	return out
-}
-
-func factsEqual(a, b map[BoundsProofKey]boundsFact) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, va := range a {
-		vb, ok := b[k]
-		if !ok || va != vb {
-			return false
+func (t *BoundsProofTable) recordLength(inst Instruction, lengths map[int]Value) {
+	if d := inst.Result(); d != nil {
+		if c, ok := t.queries[d.ID]; ok {
+			lengths[d.ID] = c
 		}
 	}
-	return true
+}
+
+func (t *BoundsProofTable) lengthQuery(inst Instruction) (string, Value, bool) {
+	var name string
+	var args []Value
+	switch i := inst.(type) {
+	case *CallInst:
+		name, args = i.Callee, i.Args
+	case *CallBuiltinInst:
+		name, args = i.BuiltinID, i.Args
+	case *CallRuntimeInst:
+		name, args = i.Func, i.Args
+	default:
+		return "", nil, false
+	}
+	if d := inst.Result(); d != nil && len(args) == 1 && isLengthQueryName(name) &&
+		!nilIR(args[0]) && singleDefTemp(d, t.defCounts) && singleDefTemp(args[0], t.defCounts) {
+		return name, args[0], true
+	}
+	return "", nil, false
+}
+
+// Distinct SSA values can refer to the same storage. Until disjointness
+// is proved, a write through any alias invalidates all length observations.
+func invalidatesBounds(inst Instruction) bool {
+	switch i := inst.(type) {
+	case *CallInst:
+		return !isPureBoundsReadCall(i.Callee)
+	case *CallBuiltinInst:
+		return i.BuiltinID != "count" && i.BuiltinID != "strlen" && i.BuiltinID != "byte_at"
+	case *CallRuntimeInst:
+		return !isPureBoundsReadCall(i.Func)
+	case *ArraySetInst, *MapSetInst, *MapDeleteInst, *StoreInst, *StoreFieldInst, *GlobalStoreInst,
+		*CallIndirectInst, *ExternCallInst, *TryCatchInst, *CallPrimitiveMethodInst, *CallHostServiceInst:
+		return true
+	}
+	return false
 }

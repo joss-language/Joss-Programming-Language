@@ -2,6 +2,7 @@ package ir
 
 import (
 	"fmt"
+	"maps"
 	"math/bits"
 	"sort"
 )
@@ -332,84 +333,20 @@ func EliminateRedundantBoundsChecks(fn *Function) {
 		return
 	}
 	proofs := ComputeBoundsProofs(fn)
-	defCounts := make(map[int]int)
-	countTempDefsInBlocks(fn.Blocks, defCounts)
-
-	lenCallContainer := make(map[int]Value)
-	var collectLenQueries func([]*BasicBlock)
-	collectLenQueries = func(blocks []*BasicBlock) {
-		for _, blk := range blocks {
-			if blk == nil {
-				continue
-			}
-			for _, inst := range blk.Instructions {
-				switch i := inst.(type) {
-				case *CallInst:
-					if i.Dest != nil && len(i.Args) >= 1 && isLengthQueryName(i.Callee) {
-						lenCallContainer[i.Dest.ID] = i.Args[0]
-					}
-				case *CallBuiltinInst:
-					if i.Dest != nil && len(i.Args) >= 1 && isLengthQueryName(i.BuiltinID) {
-						lenCallContainer[i.Dest.ID] = i.Args[0]
-					}
-				case *CallRuntimeInst:
-					if i.Dest != nil && len(i.Args) >= 1 && isLengthQueryName(i.Func) {
-						lenCallContainer[i.Dest.ID] = i.Args[0]
-					}
-				case *TryCatchInst:
-					collectLenQueries(i.TryBlocks)
-					collectLenQueries(i.CatchBlocks)
-				}
-			}
-		}
-	}
-	collectLenQueries(fn.Blocks)
-
 	for _, blk := range fn.Blocks {
 		if blk == nil || len(proofs.blockProofs[blk]) == 0 {
 			continue
 		}
-		mutatedAll := false
-		mutatedContainer := make(map[Value]bool)
-
+		lengths := maps.Clone(proofs.lengths[blk])
 		for idx, inst := range blk.Instructions {
-			if mutatedAll {
+			if invalidatesBounds(inst) {
 				break
 			}
+			proofs.recordLength(inst, lengths)
 			if cmp, ok := inst.(*CompareInst); ok && cmp.Dest != nil {
-				if folded, matched := foldProvenBoundsCompare(cmp, blk, proofs, lenCallContainer, defCounts, mutatedContainer); matched {
+				if folded, matched := foldProvenBoundsCompare(cmp, blk, proofs, lengths, proofs.defCounts); matched {
 					blk.Instructions[idx] = &MoveInst{Dest: cmp.Dest, Src: NewConstBool(folded)}
-					continue
 				}
-			}
-
-			switch i := inst.(type) {
-			case *CallInst:
-				if isMutatingContainerCall(i.Callee) {
-					if len(i.Args) >= 1 && !nilIR(i.Args[0]) {
-						mutatedContainer[i.Args[0]] = true
-					} else {
-						mutatedAll = true
-					}
-				} else if !isPureBoundsReadCall(i.Callee) {
-					mutatedAll = true
-				}
-			case *CallBuiltinInst:
-				if i.BuiltinID == "array_pop" && len(i.Args) >= 1 && !nilIR(i.Args[0]) {
-					mutatedContainer[i.Args[0]] = true
-				} else if i.BuiltinID != "count" && i.BuiltinID != "strlen" && i.BuiltinID != "byte_at" {
-					mutatedAll = true
-				}
-			case *CallRuntimeInst:
-				if !isPureBoundsReadCall(i.Func) {
-					mutatedAll = true
-				}
-			case *ArraySetInst:
-				if !nilIR(i.Array) {
-					mutatedContainer[i.Array] = true
-				}
-			case *MapSetInst, *MapDeleteInst, *StoreInst, *CallIndirectInst, *ExternCallInst, *TryCatchInst:
-				mutatedAll = true
 			}
 		}
 	}
@@ -421,11 +358,10 @@ func foldProvenBoundsCompare(
 	proofs *BoundsProofTable,
 	lenCallContainer map[int]Value,
 	defCounts map[int]int,
-	mutatedContainer map[Value]bool,
 ) (bool, bool) {
 	// Upper bound checks: idx < len(c) / len(c) > idx -> true; idx >= len(c) / len(c) <= idx -> false.
 	if rt, ok := cmp.Right.(*TempValue); ok && singleDefTemp(rt, defCounts) {
-		if c := lenCallContainer[rt.ID]; c != nil && !mutatedContainer[c] && singleDefTemp(c, defCounts) && singleDefTemp(cmp.Left, defCounts) {
+		if c := lenCallContainer[rt.ID]; c != nil && singleDefTemp(c, defCounts) && singleDefTemp(cmp.Left, defCounts) {
 			if proofs.HasProof(blk, c, cmp.Left) {
 				if cmp.Op == OpCmpLt {
 					return true, true
@@ -437,7 +373,7 @@ func foldProvenBoundsCompare(
 		}
 	}
 	if lt, ok := cmp.Left.(*TempValue); ok && singleDefTemp(lt, defCounts) {
-		if c := lenCallContainer[lt.ID]; c != nil && !mutatedContainer[c] && singleDefTemp(c, defCounts) && singleDefTemp(cmp.Right, defCounts) {
+		if c := lenCallContainer[lt.ID]; c != nil && singleDefTemp(c, defCounts) && singleDefTemp(cmp.Right, defCounts) {
 			if proofs.HasProof(blk, c, cmp.Right) {
 				if cmp.Op == OpCmpGt {
 					return true, true
@@ -455,7 +391,7 @@ func foldProvenBoundsCompare(
 			return false
 		}
 		for key, fact := range proofs.blockProofs[blk] {
-			if key.Index == idx && fact.HasLower && fact.HasUpper && !mutatedContainer[key.Container] {
+			if key.Index == idx && fact.HasLower && fact.HasUpper {
 				return true
 			}
 		}

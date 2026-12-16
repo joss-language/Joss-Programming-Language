@@ -6779,7 +6779,8 @@
           "calls": [
             "native:allocateFrameRegisters",
             "native:countTempOperands",
-            "native:nativeTryBlockDepth"
+            "native:nativeTryBlockDepth",
+            "native:registerWriter.fail"
           ]
         }
       ]
@@ -6916,7 +6917,8 @@
           "platform": "any/amd64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.invalidateRegCache"
+            "native:Builder.invalidateRegCache",
+            "native:registerWriter.reference"
           ],
           "go_selection": {
             "registers.reference": 1
@@ -6965,7 +6967,8 @@
             "native:Builder.emitSchedSpinLock",
             "native:Builder.emitSchedSpinUnlock",
             "native:Builder.emitStr",
-            "native:Builder.emitSyscall"
+            "native:Builder.emitSyscall",
+            "native:registerWriter.write"
           ],
           "labels": [
             "joss_channel_event_destroy",
@@ -7004,7 +7007,8 @@
             "native:Builder.emitCmp",
             "native:Builder.emitLdr",
             "native:Builder.emitRet",
-            "native:Builder.emitStr"
+            "native:Builder.emitStr",
+            "native:registerWriter.selectForm"
           ],
           "labels": [
             "__joss_ctx_switch"
@@ -7093,7 +7097,8 @@
             "native:Builder.emitStr",
             "native:Builder.emitSub",
             "native:Builder.emitSyscall",
-            "native:Builder.emitUDiv"
+            "native:Builder.emitUDiv",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_timer_cancel",
@@ -7382,7 +7387,8 @@
             "native:Builder.emitSchedSpinUnlock",
             "native:Builder.emitStr",
             "native:Builder.emitSubImm",
-            "native:Builder.emitSyscall"
+            "native:Builder.emitSyscall",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_worker_loop"
@@ -7427,6 +7433,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitAdd",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -7496,6 +7505,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitAddImm",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -7516,6 +7528,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitAndW",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -7545,7 +7560,8 @@
             "native:Builder.emitBranchCond",
             "native:Builder.emitCmp",
             "native:Builder.emitLoadDataAddr",
-            "native:Builder.emitSubImm"
+            "native:Builder.emitSubImm",
+            "native:registerWriter.write"
           ],
           "dynamic": [
             "defineLabel(retryLabel)",
@@ -7625,6 +7641,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitBr",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -7948,10 +7967,15 @@
           "platform": "any/amd64",
           "mode": "JIT+AOT",
           "calls": [
+            "native:Builder.emitCallLabel",
             "native:Builder.emitLoadValToRCX",
             "native:Builder.invalidateRegCache",
-            "native:Builder.prepareInternalCall"
-          ]
+            "native:Builder.prepareInternalCall",
+            "native:registerWriter.prepareClosure"
+          ],
+          "go_selection": {
+            "registers.prepareClosure": 1
+          }
         }
       ]
     },
@@ -7959,6 +7983,7 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
+        "native:Builder.emitCallIndirectWithArgs",
         "native:Builder.emitCallWithArgs",
         "native:Builder.emitChannelCancelRegistration",
         "native:Builder.emitDarwinCancellableProcessWait",
@@ -8064,7 +8089,8 @@
             "native:Builder.emitLoadImm64",
             "native:Builder.emitMovReg",
             "native:Builder.emitProlog",
-            "native:Builder.emitRet"
+            "native:Builder.emitRet",
+            "native:registerWriter.write"
           ],
           "labels": [
             "joss_channel_event_register"
@@ -8176,6 +8202,7 @@
             "native:Builder.emitSyscall",
             "native:hasProgramFunction",
             "native:programUsesAny",
+            "native:registerWriter.write",
             "native:usesFileCursorPermits",
             "native:usesFutureCompletion"
           ],
@@ -8264,7 +8291,8 @@
             "native:Builder.emitLoadStringAddr",
             "native:Builder.emitMovReg",
             "native:Builder.emitRet",
-            "native:Builder.emitStr"
+            "native:Builder.emitStr",
+            "native:registerWriter.write"
           ],
           "labels": [
             "joss_channel_is_valid",
@@ -8382,6 +8410,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitCmp",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -8420,6 +8451,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitCmpImm",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.selectForm"
+          ],
           "go_selection": {
             "registers.selectForm": 1
           }
@@ -8438,6 +8472,9 @@
           "source": "pkg/backend/native/x64_registers.go:MachineCodeBuilder.emitConstant",
           "platform": "any/amd64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.constant"
+          ],
           "go_selection": {
             "registers.constant": 1
           }
@@ -8502,7 +8539,8 @@
             "native:Builder.emitProlog",
             "native:Builder.emitRet",
             "native:Builder.emitStr",
-            "native:Builder.emitStreamSyscall"
+            "native:Builder.emitStreamSyscall",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_darwin_cancel_process_io",
@@ -8609,7 +8647,8 @@
             "native:Builder.emitSub",
             "native:Builder.emitSubImm",
             "native:Builder.emitTLSStep",
-            "native:defineCancellableTLS"
+            "native:defineCancellableTLS",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_socket_accept_cancellable",
@@ -8719,7 +8758,8 @@
             "native:Builder.emitNativeWaitSafepoint",
             "native:Builder.emitProlog",
             "native:Builder.emitStr",
-            "native:Builder.emitSub"
+            "native:Builder.emitSub",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_darwin_send_raw",
@@ -8824,6 +8864,7 @@
             "native:Builder.emitStr",
             "native:Builder.emitStreamSyscall",
             "native:Builder.emitSubImm",
+            "native:registerWriter.write",
             "native:usesDarwinFileAIO"
           ],
           "labels": [
@@ -8918,7 +8959,8 @@
             "native:Builder.emitStr",
             "native:Builder.emitSub",
             "native:Builder.emitSyscall",
-            "native:Builder.emitUDiv"
+            "native:Builder.emitUDiv",
+            "native:registerWriter.write"
           ],
           "dynamic": [
             "defineLabel(gcClockLabel)"
@@ -8984,7 +9026,8 @@
             "native:Builder.emitMovReg",
             "native:Builder.emitProlog",
             "native:Builder.emitStr",
-            "native:Builder.emitSyscall"
+            "native:Builder.emitSyscall",
+            "native:registerWriter.write"
           ],
           "go_selection": {
             "registers.write": 1
@@ -9043,6 +9086,7 @@
             "native:Builder.emitProlog",
             "native:Builder.emitStr",
             "native:Builder.emitSubImm",
+            "native:registerWriter.write",
             "native:usesDarwinFileAIO"
           ],
           "labels": [
@@ -9075,6 +9119,9 @@
           ],
           "labels": [
             "__joss_cancel_socket_io"
+          ],
+          "references": [
+            "__joss_darwin_cancel_file_io"
           ],
           "go_selection": {
             "emitX64Form": 9,
@@ -9252,7 +9299,9 @@
           "mode": "JIT+AOT",
           "calls": [
             "native:normalizeMachODylib",
-            "native:normalizeWindowsDLL"
+            "native:normalizeWindowsDLL",
+            "native:registerWriter.address",
+            "native:registerWriter.write"
           ],
           "go_selection": {
             "registers.address": 1,
@@ -9350,6 +9399,7 @@
             "native:Builder.emitThreadContextInit",
             "native:Builder.emitUDiv",
             "native:Builder.usesProcessEnvironment",
+            "native:registerWriter.write",
             "native:usesFutureCompletion",
             "native:usesFutureIOCancellation"
           ],
@@ -9537,6 +9587,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitEpilog",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.frame"
+          ],
           "go_selection": {
             "registers.frame": 1
           }
@@ -9606,6 +9659,7 @@
             "__joss_future_join_unlock",
             "__joss_future_wait_handle",
             "__joss_gc_alloc",
+            "__joss_jit_abort",
             "__joss_rt_throw",
             "__joss_sched_spawn",
             "__joss_thread_trampoline",
@@ -9654,7 +9708,10 @@
             "native:Builder.emitSubImm",
             "native:internalRuntimeSymbol",
             "native:linuxLibraryResolver",
-            "native:normalizeWindowsDLL"
+            "native:normalizeWindowsDLL",
+            "native:registerWriter.address",
+            "native:registerWriter.fail",
+            "native:registerWriter.write"
           ],
           "dynamic": [
             "emitCall(i.Symbol)",
@@ -9689,7 +9746,8 @@
             "native:Builder.ripReference",
             "native:internalRuntimeSymbol",
             "native:linuxLibraryResolver",
-            "native:normalizeWindowsDLL"
+            "native:normalizeWindowsDLL",
+            "native:registerWriter.fail"
           ],
           "dynamic": [
             "b.emitCallWithArgs(layout, i.Symbol, i.Args)",
@@ -9718,6 +9776,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitFcmp",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -9771,7 +9832,8 @@
           ],
           "dynamic": [
             "defineLabel(name + \"_fail\")",
-            "defineLabel(name)"
+            "defineLabel(name)",
+            "emitJeLabel(name + \"_fail\")"
           ],
           "go_selection": {
             "emitX64Form": 6,
@@ -9849,6 +9911,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitFmovFromGen",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -9866,6 +9931,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitFmovToGen",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -9937,7 +10005,8 @@
             "native:Builder.emitLoadStringAddr",
             "native:Builder.emitMovReg",
             "native:Builder.emitProlog",
-            "native:Builder.emitStr"
+            "native:Builder.emitStr",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_future_await_ready",
@@ -10030,7 +10099,8 @@
             "native:Builder.emitBranchCond",
             "native:Builder.emitCmp",
             "native:Builder.emitLoadDataAddr",
-            "native:Builder.emitLoadImm64"
+            "native:Builder.emitLoadImm64",
+            "native:registerWriter.write"
           ],
           "dynamic": [
             "defineLabel(label + \"_contended\")",
@@ -10060,6 +10130,7 @@
           "dynamic": [
             "defineLabel(label + \"_lock\")",
             "defineLabel(label + \"_locked\")",
+            "emitJeLabel(label + \"_locked\")",
             "emitJmpLabel(label + \"_lock\")"
           ],
           "go_selection": {
@@ -10100,6 +10171,7 @@
             "native:Builder.emitRet",
             "native:Builder.emitStr",
             "native:Builder.emitSubImm",
+            "native:registerWriter.write",
             "native:usesDarwinProcessCancellation",
             "native:usesFutureCompletion",
             "native:usesFutureIOCancellation"
@@ -10146,6 +10218,8 @@
             "fn_cancel"
           ],
           "references": [
+            "__joss_cancel_socket_io",
+            "__joss_darwin_cancel_process_io",
             "__joss_rt_throw",
             "fn___joss_future_for_cancel",
             "joss_channel_event_signal"
@@ -10204,6 +10278,7 @@
             "native:Builder.emitLoadStringAddr",
             "native:Builder.emitRet",
             "native:Builder.emitWindowsIOCancelSignal",
+            "native:registerWriter.write",
             "native:usesDarwinIOCancellation",
             "native:usesLinuxIOCancellation",
             "native:usesWindowsIOCancellation"
@@ -10279,7 +10354,8 @@
             "native:Builder.emitPopTryFrames",
             "native:Builder.emitProlog",
             "native:Builder.emitPushTryFrame",
-            "native:Builder.emitStr"
+            "native:Builder.emitStr",
+            "native:registerWriter.invokeWorker"
           ],
           "labels": [
             "__joss_future_invoke"
@@ -10287,7 +10363,10 @@
           "references": [
             "fn_cancel",
             "fn_check_cancellation"
-          ]
+          ],
+          "go_selection": {
+            "registers.invokeWorker": 1
+          }
         },
         {
           "source": "pkg/backend/native/native_future.go:MachineCodeBuilder.emitFutureInvoke",
@@ -10306,7 +10385,8 @@
             "native:Builder.emitX64Memory",
             "native:Builder.emitX64Pair32",
             "native:Builder.emitX64Register",
-            "native:Builder.invalidateRegCache"
+            "native:Builder.invalidateRegCache",
+            "native:registerWriter.invokeWorker"
           ],
           "labels": [
             "__joss_future_invoke"
@@ -10319,7 +10399,8 @@
             "emitX64Form": 5,
             "emitX64Memory": 4,
             "emitX64Pair32": 1,
-            "emitX64Register": 3
+            "emitX64Register": 3,
+            "registers.invokeWorker": 1
           }
         }
       ]
@@ -10348,7 +10429,8 @@
             "native:Builder.emitNativeWaitSafepoint",
             "native:Builder.emitPlatformFutureJoinLock",
             "native:Builder.emitRet",
-            "native:Builder.emitSyscall"
+            "native:Builder.emitSyscall",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_future_join_unlock"
@@ -10404,7 +10486,8 @@
             "native:Builder.emitBranchCond",
             "native:Builder.emitCmp",
             "native:Builder.emitLoadDataAddr",
-            "native:Builder.emitLoadImm64"
+            "native:Builder.emitLoadImm64",
+            "native:registerWriter.write"
           ],
           "dynamic": [
             "defineLabel(label)",
@@ -10430,6 +10513,7 @@
           "dynamic": [
             "defineLabel(label + \"_acquired\")",
             "defineLabel(label)",
+            "emitJeLabel(label + \"_acquired\")",
             "emitJmpLabel(label)"
           ],
           "go_selection": {
@@ -10455,7 +10539,8 @@
           "platform": "any/arm64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.emitLoadDataAddr"
+            "native:Builder.emitLoadDataAddr",
+            "native:registerWriter.write"
           ],
           "go_selection": {
             "registers.write": 1
@@ -10612,7 +10697,8 @@
             "native:Builder.emitMul",
             "native:Builder.emitProlog",
             "native:Builder.emitStr",
-            "native:Builder.emitSyscall"
+            "native:Builder.emitSyscall",
+            "native:registerWriter.write"
           ],
           "dynamic": [
             "defineLabel(gcHeadroomLabel)"
@@ -10792,6 +10878,9 @@
           "references": [
             "fn___joss_future_io_update"
           ],
+          "dynamic": [
+            "emitJeLabel(cancelledLabel)"
+          ],
           "go_selection": {
             "emitX64Form": 1
           }
@@ -10814,7 +10903,10 @@
             "native:Builder.computeFrameLayout",
             "native:Builder.defineLabel",
             "native:Builder.emitBlocks",
-            "native:emitSeedLeaf"
+            "native:emitSeedLeaf",
+            "native:registerWriter.frame",
+            "native:registerWriter.parameters",
+            "native:registerWriter.saved"
           ],
           "dynamic": [
             "defineLabel(fn.Name)",
@@ -10822,6 +10914,7 @@
           ],
           "go_selection": {
             "registers.frame": 1,
+            "registers.parameters": 1,
             "registers.saved": 1
           }
         },
@@ -10839,7 +10932,10 @@
             "native:closureEnvironment",
             "native:countTempOperands",
             "native:emitSeedLeaf",
-            "native:nativeTryBlockDepth"
+            "native:nativeTryBlockDepth",
+            "native:registerWriter.frame",
+            "native:registerWriter.parameters",
+            "native:registerWriter.saved"
           ],
           "dynamic": [
             "defineLabel(fn.Name)",
@@ -10848,6 +10944,7 @@
           "go_selection": {
             "emitX64Pair32": 1,
             "registers.frame": 2,
+            "registers.parameters": 1,
             "registers.saved": 2
           }
         }
@@ -10911,7 +11008,8 @@
           "mode": "JIT+AOT",
           "calls": [
             "native:Builder.emitLoadValToReg",
-            "native:Builder.emitStoreTempReg"
+            "native:Builder.emitStoreTempReg",
+            "native:registerWriter.arithmetic"
           ],
           "go_selection": {
             "registers.arithmetic": 1
@@ -10924,7 +11022,8 @@
           "calls": [
             "native:Builder.emitLoadValToRAX",
             "native:Builder.emitStoreTempFromRAX",
-            "native:Builder.invalidateRegCache"
+            "native:Builder.invalidateRegCache",
+            "native:registerWriter.arithmetic"
           ],
           "go_selection": {
             "registers.arithmetic": 1
@@ -10976,6 +11075,11 @@
             "native:isSupportedHostService",
             "native:jossHostServiceFunctionName",
             "native:nativeGlobalOffset",
+            "native:registerWriter.arithmetic",
+            "native:registerWriter.block",
+            "native:registerWriter.callArea",
+            "native:registerWriter.frameAccess",
+            "native:registerWriter.prepareClosure",
             "native:selectField",
             "native:selectObjectAllocation",
             "native:selectWordInstruction"
@@ -10994,7 +11098,9 @@
           "go_selection": {
             "registers.arithmetic": 4,
             "registers.block": 2,
-            "registers.frameAccess": 3
+            "registers.callArea": 5,
+            "registers.frameAccess": 3,
+            "registers.prepareClosure": 1
           }
         },
         {
@@ -11040,6 +11146,9 @@
             "native:hostServiceArguments",
             "native:jossHostServiceFunctionName",
             "native:nativeGlobalOffset",
+            "native:registerWriter.arithmetic",
+            "native:registerWriter.block",
+            "native:registerWriter.tryImmediate",
             "native:selectField",
             "native:selectObjectAllocation",
             "native:selectWordInstruction"
@@ -11639,6 +11748,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitLdr",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.selectForm"
+          ],
           "go_selection": {
             "registers.selectForm": 1
           }
@@ -11656,6 +11768,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitLdrb",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -11993,7 +12108,8 @@
             "native:Builder.emitProlog",
             "native:Builder.emitRet",
             "native:Builder.emitStr",
-            "native:Builder.emitStreamSyscall"
+            "native:Builder.emitStreamSyscall",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_linux_reap_child",
@@ -12085,7 +12201,8 @@
             "native:Builder.emitStr",
             "native:Builder.emitSyscall",
             "native:Builder.emitTLSStep",
-            "native:defineCancellableTLS"
+            "native:defineCancellableTLS",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_socket_accept_cancellable",
@@ -12182,7 +12299,8 @@
             "native:Builder.emitMovReg",
             "native:Builder.emitProlog",
             "native:Builder.emitStr",
-            "native:Builder.emitSyscall"
+            "native:Builder.emitSyscall",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_socket_read_cancellable"
@@ -12284,6 +12402,7 @@
             "native:Builder.emitProlog",
             "native:Builder.emitRet",
             "native:Builder.emitStreamSyscall",
+            "native:registerWriter.write",
             "native:usesLinuxIOCancellation"
           ],
           "labels": [
@@ -12373,7 +12492,8 @@
             "native:Builder.emitProlog",
             "native:Builder.emitStr",
             "native:Builder.emitSubImm",
-            "native:Builder.emitSyscall"
+            "native:Builder.emitSyscall",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_cancel_socket_io"
@@ -12482,7 +12602,8 @@
             "native:Builder.emitLoadStringAddr",
             "native:Builder.emitMovReg",
             "native:Builder.emitProlog",
-            "native:Builder.emitStr"
+            "native:Builder.emitStr",
+            "native:registerWriter.write"
           ],
           "references": [
             "__joss_rt_throw"
@@ -12531,7 +12652,10 @@
             "defineLabel(lib.resolver + \"_release_extra\")",
             "defineLabel(lib.resolver + \"_unavailable\")",
             "defineLabel(lib.resolver)",
-            "emitJmpLabel(lib.resolver + \"_lookup\")"
+            "emitJeLabel(lib.resolver + \"_unavailable\")",
+            "emitJmpLabel(lib.resolver + \"_lookup\")",
+            "emitJneLabel(lib.resolver + \"_lookup\")",
+            "emitJneLabel(lib.resolver + \"_release_extra\")"
           ],
           "go_selection": {
             "emitX64Form": 13,
@@ -12699,6 +12823,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitLoadCodeAddr",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.address"
+          ],
           "dynamic": [
             "machineReloc.targetLabel(label)"
           ],
@@ -12783,7 +12910,8 @@
           "mode": "JIT+AOT",
           "calls": [
             "native:Builder.emitThreadDataAddress",
-            "native:nativeThreadData"
+            "native:nativeThreadData",
+            "native:registerWriter.address"
           ],
           "go_selection": {
             "registers.address": 1
@@ -12868,6 +12996,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitLoadImm64",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.constant"
+          ],
           "go_selection": {
             "registers.constant": 1
           }
@@ -12925,6 +13056,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitLoadStringAddr",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.address"
+          ],
           "dynamic": [
             "machineReloc.targetLabel(strLabel)"
           ],
@@ -13043,11 +13177,16 @@
           "calls": [
             "native:Builder.emitLoadCodeAddr",
             "native:Builder.emitLoadStringAddr",
-            "native:Builder.emitMovReg"
+            "native:Builder.emitMovReg",
+            "native:registerWriter.constant",
+            "native:registerWriter.fail",
+            "native:registerWriter.frameAccess",
+            "native:registerWriter.localAddress"
           ],
           "go_selection": {
             "registers.constant": 1,
-            "registers.frameAccess": 1
+            "registers.frameAccess": 1,
+            "registers.localAddress": 1
           }
         }
       ]
@@ -13101,6 +13240,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitLslv",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -13275,7 +13417,8 @@
             "native:Builder.emitThreadDataAddress",
             "native:Builder.invalidateRegCache",
             "native:Builder.ripReference",
-            "native:nativeThreadData"
+            "native:nativeThreadData",
+            "native:registerWriter.write"
           ],
           "go_selection": {
             "registers.write": 1,
@@ -13311,7 +13454,8 @@
             "native:Builder.emitThreadDataAddress",
             "native:Builder.invalidateRegCache",
             "native:Builder.ripReference",
-            "native:nativeThreadData"
+            "native:nativeThreadData",
+            "native:registerWriter.write"
           ],
           "go_selection": {
             "registers.write": 1,
@@ -13339,7 +13483,8 @@
             "native:Builder.emitThreadDataAddress",
             "native:Builder.invalidateRegCache",
             "native:Builder.ripReference",
-            "native:nativeThreadData"
+            "native:nativeThreadData",
+            "native:registerWriter.write"
           ],
           "go_selection": {
             "registers.write": 1,
@@ -13425,6 +13570,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitMovReg",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -13481,7 +13629,8 @@
           "platform": "any/amd64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.invalidateRegCache"
+            "native:Builder.invalidateRegCache",
+            "native:registerWriter.write"
           ],
           "go_selection": {
             "registers.write": 1
@@ -13506,6 +13655,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitMul",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -13564,6 +13716,7 @@
             "native:Builder.emitSubImm",
             "native:Builder.emitWindowsStreamOperation",
             "native:isStreamTransfer",
+            "native:registerWriter.write",
             "native:usesWindowsIOCancellation"
           ],
           "labels": [
@@ -13616,6 +13769,9 @@
           "dynamic": [
             "defineLabel(op.name + \"_call\")",
             "defineLabel(op.name)",
+            "emitJaeLabel(op.name + \"_done\")",
+            "emitJeLabel(op.name + \"_call\")",
+            "emitJgeLabel(op.name + \"_done\")",
             "emitJmpLabel(op.name + \"_fail\")"
           ],
           "go_selection": {
@@ -13745,7 +13901,8 @@
             "native:Builder.emitLdr",
             "native:Builder.emitLoadImm64",
             "native:Builder.emitRet",
-            "native:Builder.emitSDiv"
+            "native:Builder.emitSDiv",
+            "native:registerWriter.write"
           ],
           "labels": [
             "fn___joss_local_utc_offset"
@@ -13891,7 +14048,10 @@
             "native:Builder.emitSyscall",
             "native:Builder.emitTaskCancelCallback",
             "native:Builder.emitUDiv",
-            "native:hasProgramFunction"
+            "native:hasProgramFunction",
+            "native:registerWriter.address",
+            "native:registerWriter.block",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_arena_switch_to",
@@ -13996,7 +14156,8 @@
             "native:Builder.emitX64Register",
             "native:Builder.invalidateRegCache",
             "native:Builder.ripReference",
-            "native:hasProgramFunction"
+            "native:hasProgramFunction",
+            "native:registerWriter.block"
           ],
           "labels": [
             "__joss_arena_switch_to",
@@ -14040,7 +14201,8 @@
           "dynamic": [
             "defineLabel(fmt.Sprintf(\".gc_stat_%d\", idx))",
             "emitCallLabel(gcClockLabel)",
-            "emitCallLabel(gcHeadroomLabel)"
+            "emitCallLabel(gcHeadroomLabel)",
+            "emitJeLabel(fmt.Sprintf(\".gc_stat_%d\", idx))"
           ],
           "go_selection": {
             "emitX64Form": 258,
@@ -14223,6 +14385,7 @@
             "native:Builder.emitStr",
             "native:Builder.emitStrb",
             "native:Builder.emitSyscall",
+            "native:registerWriter.write",
             "native:usesDarwinIOCancellation",
             "native:usesFutureIOCancellation",
             "native:usesLinuxIOCancellation"
@@ -14354,6 +14517,7 @@
             "native:Builder.emitSocketReceiveWait",
             "native:Builder.emitSocketTLS",
             "native:Builder.emitSocketTLSSend",
+            "native:registerWriter.write",
             "native:usesFutureIOCancellation"
           ],
           "labels": [
@@ -14654,7 +14818,8 @@
             "native:Builder.emitRet",
             "native:Builder.emitStr",
             "native:Builder.emitSubImm",
-            "native:Builder.emitSyscall"
+            "native:Builder.emitSyscall",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_count_affinity_word",
@@ -14752,7 +14917,8 @@
           "references": [
             "__joss_os_exit",
             "__joss_os_write",
-            "__joss_rt_strlen"
+            "__joss_rt_strlen",
+            "joss_panic"
           ],
           "go_selection": {
             "emitX64Form": 21,
@@ -14884,7 +15050,8 @@
             "native:Builder.nextInlineLabelID"
           ],
           "dynamic": [
-            "defineLabel(doneLabel)"
+            "defineLabel(doneLabel)",
+            "emitJleLabel(doneLabel)"
           ],
           "go_selection": {
             "emitX64Form": 2
@@ -15036,6 +15203,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitProlog",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.frame"
+          ],
           "go_selection": {
             "registers.frame": 1
           }
@@ -15069,7 +15239,8 @@
             "native:Builder.emitMovReg",
             "native:Builder.emitRet",
             "native:Builder.emitStr",
-            "native:Builder.emitSubImm"
+            "native:Builder.emitSubImm",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_req_promote_if_shared"
@@ -15154,7 +15325,8 @@
             "native:nativeStackFrameText"
           ],
           "dynamic": [
-            "defineLabel(countLabel)"
+            "defineLabel(countLabel)",
+            "emitJgeLabel(countLabel)"
           ],
           "go_selection": {
             "emitX64Form": 3
@@ -15225,7 +15397,8 @@
           "mode": "JIT+AOT",
           "calls": [
             "native:Builder.defineLabel",
-            "native:Builder.emitBranch"
+            "native:Builder.emitBranch",
+            "native:registerWriter.block"
           ],
           "labels": [
             "joss_raw_copy",
@@ -15249,7 +15422,8 @@
             "native:Builder.defineLabel",
             "native:Builder.emitJmpLabel",
             "native:Builder.emitMovX64",
-            "native:Builder.invalidateRegCache"
+            "native:Builder.invalidateRegCache",
+            "native:registerWriter.block"
           ],
           "labels": [
             "joss_raw_copy",
@@ -15307,6 +15481,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitRet",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -15346,6 +15523,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitSDiv",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -15380,7 +15560,8 @@
             "native:Builder.emitBranchCond",
             "native:Builder.emitCmp",
             "native:Builder.emitLoadDataAddr",
-            "native:Builder.emitLoadImm64"
+            "native:Builder.emitLoadImm64",
+            "native:registerWriter.write"
           ],
           "dynamic": [
             "defineLabel(label + \"_contended\")",
@@ -15410,6 +15591,7 @@
           "dynamic": [
             "defineLabel(label + \"_lock\")",
             "defineLabel(label + \"_locked\")",
+            "emitJeLabel(label + \"_locked\")",
             "emitJmpLabel(label + \"_lock\")"
           ],
           "go_selection": {
@@ -15443,7 +15625,8 @@
           "platform": "any/arm64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.emitLoadDataAddr"
+            "native:Builder.emitLoadDataAddr",
+            "native:registerWriter.write"
           ],
           "go_selection": {
             "registers.write": 1
@@ -15685,6 +15868,7 @@
             "native:Builder.emitTLSAttempts",
             "native:Builder.emitWindowsCancellableSocketOps",
             "native:Builder.emitWindowsCancellableSocketRead",
+            "native:registerWriter.write",
             "native:usesDarwinIOCancellation",
             "native:usesFutureIOCancellation",
             "native:usesLinuxIOCancellation",
@@ -15798,6 +15982,7 @@
             "native:Builder.emitMovReg",
             "native:Builder.emitProlog",
             "native:Builder.emitStr",
+            "native:registerWriter.write",
             "native:tlsLibraryCandidates"
           ],
           "labels": [
@@ -15844,7 +16029,8 @@
           ],
           "dynamic": [
             "defineLabel(label)",
-            "defineLabel(name)"
+            "defineLabel(name)",
+            "emitJeLabel(missing)"
           ],
           "go_selection": {
             "emitX64Form": 16,
@@ -15875,6 +16061,7 @@
             "native:Builder.emitEpilog",
             "native:Builder.emitLdr",
             "native:Builder.emitProlog",
+            "native:registerWriter.write",
             "native:usesFutureIOCancellation"
           ],
           "labels": [
@@ -15964,7 +16151,8 @@
           "mode": "JIT+AOT",
           "calls": [
             "native:Builder.emitMovX64",
-            "native:Builder.emitStoreRAXToRBP"
+            "native:Builder.emitStoreRAXToRBP",
+            "native:registerWriter.fail"
           ]
         }
       ]
@@ -15983,7 +16171,9 @@
           "platform": "any/arm64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.emitMovReg"
+            "native:Builder.emitMovReg",
+            "native:registerWriter.fail",
+            "native:registerWriter.frameAccess"
           ],
           "go_selection": {
             "registers.frameAccess": 1
@@ -16081,6 +16271,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitStr",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.selectForm"
+          ],
           "go_selection": {
             "registers.selectForm": 1
           }
@@ -16099,6 +16292,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitStrb",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -16136,6 +16332,10 @@
             "native:Builder.emitJbLabel",
             "native:Builder.emitJlLabel",
             "native:Builder.emitX64Form"
+          ],
+          "dynamic": [
+            "emitJbLabel(fail)",
+            "emitJlLabel(fail)"
           ],
           "go_selection": {
             "emitX64Form": 1
@@ -16214,8 +16414,12 @@
             "defineLabel(name + \"_tag_append\")",
             "defineLabel(name + \"_tag_device\")",
             "defineLabel(name)",
+            "emitJeLabel(name + \"_fail\")",
+            "emitJeLabel(name + \"_tag_append\")",
             "emitJmpLabel(name + \"_done\")",
-            "emitJmpLabel(name + \"_fail\")"
+            "emitJmpLabel(name + \"_fail\")",
+            "emitJneLabel(miss)",
+            "emitJneLabel(name + \"_tag_device\")"
           ],
           "go_selection": {
             "emitX64Form": 18,
@@ -16308,6 +16512,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitSub",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -16348,6 +16555,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitSubImm",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -16390,6 +16600,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitSyscall",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 2
           }
@@ -16514,7 +16727,8 @@
             "native:Builder.emitLoadCodeAddr",
             "native:Builder.emitLoadDataAddr",
             "native:Builder.emitMovReg",
-            "native:Builder.emitRet"
+            "native:Builder.emitRet",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_atomic_i32_load_callback",
@@ -16596,7 +16810,8 @@
             "fn___joss_task_delay"
           ],
           "dynamic": [
-            "defineLabel(name)"
+            "defineLabel(name)",
+            "emitJeLabel(fallback)"
           ],
           "go_selection": {
             "emitX64Form": 1
@@ -16623,7 +16838,8 @@
             "native:Builder.emitEpilog",
             "native:Builder.emitLoadImm64",
             "native:Builder.emitLoadValToReg",
-            "native:Builder.emitPopTryFrames"
+            "native:Builder.emitPopTryFrames",
+            "native:registerWriter.saved"
           ],
           "dynamic": [
             "defineLabel(fallthroughLabel)",
@@ -16651,13 +16867,17 @@
             "native:Builder.emitX64Form",
             "native:Builder.emitX64Pair32",
             "native:Builder.invalidateRegCache",
-            "native:Builder.nextInlineLabelID"
+            "native:Builder.nextInlineLabelID",
+            "native:registerWriter.frame",
+            "native:registerWriter.saved"
           ],
           "dynamic": [
             "defineLabel(fallthroughLabel)",
+            "emitJeLabel(fallthroughLabel)",
             "emitJmpLabel(falseLabel)",
             "emitJmpLabel(fmt.Sprintf(\"%s_blk_%s\", layout.fnLabel, t.Target.Label))",
-            "emitJmpLabel(trueLabel)"
+            "emitJmpLabel(trueLabel)",
+            "emitJneLabel(trueLabel)"
           ],
           "go_selection": {
             "emitX64Form": 1,
@@ -16695,7 +16915,8 @@
             "native:Builder.emitProlog",
             "native:Builder.emitRet",
             "native:Builder.emitStr",
-            "native:Builder.emitSubImm"
+            "native:Builder.emitSubImm",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_thread_context_install",
@@ -16898,7 +17119,8 @@
             "native:Builder.emitLoadDataAddr",
             "native:Builder.emitLoadImm64",
             "native:Builder.emitPopTryFrames",
-            "native:Builder.emitPushTryFrame"
+            "native:Builder.emitPushTryFrame",
+            "native:registerWriter.frameAccess"
           ],
           "dynamic": [
             "defineLabel(catchEntryLbl)",
@@ -16967,6 +17189,9 @@
           "source": "pkg/backend/native/aarch64_ops.go:ARM64Builder.emitUDiv",
           "platform": "any/arm64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -17014,6 +17239,7 @@
             "native:Builder.emitStreamSyscall",
             "native:Builder.emitSubImm",
             "native:processShell",
+            "native:registerWriter.write",
             "native:usesLinkedProcessCancellation"
           ],
           "references": [
@@ -17128,7 +17354,8 @@
             "native:Builder.emitMovReg",
             "native:Builder.emitProlog",
             "native:Builder.emitStr",
-            "native:Builder.emitWindowsWaitMultiple"
+            "native:Builder.emitWindowsWaitMultiple",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_win_wait_process"
@@ -17215,7 +17442,8 @@
             "native:Builder.emitStr",
             "native:Builder.emitTLSStep",
             "native:Builder.emitWindowsWaitMultiple",
-            "native:defineCancellableTLS"
+            "native:defineCancellableTLS",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_socket_accept_cancellable",
@@ -17314,7 +17542,8 @@
             "native:Builder.emitMovReg",
             "native:Builder.emitNativeWaitSafepoint",
             "native:Builder.emitProlog",
-            "native:Builder.emitStr"
+            "native:Builder.emitStr",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_socket_read_cancellable"
@@ -17398,7 +17627,8 @@
             "native:Builder.emitLoadDataAddr",
             "native:Builder.emitMovReg",
             "native:Builder.emitProlog",
-            "native:Builder.emitSubImm"
+            "native:Builder.emitSubImm",
+            "native:registerWriter.write"
           ],
           "labels": [
             "__joss_cancel_socket_io"
@@ -17462,7 +17692,8 @@
             "native:Builder.emitNativeWaitSafepoint",
             "native:Builder.emitNativeWaitSafepointArgs",
             "native:Builder.emitProlog",
-            "native:Builder.emitStr"
+            "native:Builder.emitStr",
+            "native:registerWriter.write"
           ],
           "references": [
             "__joss_stream_overlapped_wait"
@@ -17554,11 +17785,25 @@
             "defineLabel(name + \"_overlapped_update_position\")",
             "defineLabel(name + \"_overlapped_wait\")",
             "emitCallLabel(name + \"_kernel_submit\")",
+            "emitJeLabel(name + \"_overlapped_close\")",
+            "emitJeLabel(name + \"_overlapped_close_event\")",
+            "emitJeLabel(name + \"_overlapped_event\")",
+            "emitJeLabel(name + \"_overlapped_return_failure\")",
+            "emitJeLabel(name + \"_overlapped_submit\")",
+            "emitJeLabel(name + \"_overlapped_submitted\")",
+            "emitJeLabel(name + \"_overlapped_wait\")",
+            "emitJleLabel(name + \"_overlapped_close_event\")",
             "emitJmpLabel(name + \"_overlapped_close\")",
             "emitJmpLabel(name + \"_overlapped_event\")",
             "emitJmpLabel(name + \"_overlapped_return\")",
             "emitJmpLabel(name + \"_overlapped_set_cursor\")",
-            "emitJmpLabel(name + \"_overlapped_unlock\")"
+            "emitJmpLabel(name + \"_overlapped_unlock\")",
+            "emitJneLabel(name + \"_kernel_submit_done\")",
+            "emitJneLabel(name + \"_overlapped_aborted\")",
+            "emitJneLabel(name + \"_overlapped_error\")",
+            "emitJneLabel(name + \"_overlapped_get_cursor\")",
+            "emitJneLabel(name + \"_overlapped_update_position\")",
+            "emitJneLabel(name + \"_overlapped_wait\")"
           ],
           "go_selection": {
             "emitX64Form": 34,
@@ -17600,6 +17845,7 @@
             "native:Builder.emitStrb",
             "native:Builder.emitSubImm",
             "native:Builder.emitWindowsCancellableProcessWait",
+            "native:registerWriter.write",
             "native:usesWindowsIOCancellation"
           ],
           "references": [
@@ -17669,6 +17915,7 @@
             "native:Builder.emitStr",
             "native:Builder.emitWindowsOverlappedStreamOperation",
             "native:isStreamTransfer",
+            "native:registerWriter.write",
             "native:usesWindowsIOCancellation"
           ],
           "dynamic": [
@@ -17706,6 +17953,8 @@
             "defineLabel(name + \"_done\")",
             "defineLabel(name + \"_fail\")",
             "defineLabel(name + \"_synchronous\")",
+            "emitJeLabel(name + \"_fail\")",
+            "emitJeLabel(name + \"_synchronous\")",
             "emitJmpLabel(name + \"_done\")",
             "emitJmpLabel(name + \"_overlapped\")"
           ],
@@ -17835,6 +18084,9 @@
           "source": "pkg/backend/native/x64_registers.go:MachineCodeBuilder.emitX64Choice",
           "platform": "any/amd64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.selectForm"
+          ],
           "go_selection": {
             "registers.selectForm": 1
           }
@@ -17984,6 +18236,9 @@
           "source": "pkg/backend/native/x64_registers.go:MachineCodeBuilder.emitX64Form",
           "platform": "any/amd64",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.write"
+          ],
           "go_selection": {
             "registers.write": 1
           }
@@ -18852,7 +19107,8 @@
           "mode": "JIT+AOT",
           "calls": [
             "native:Builder.emitX64Form",
-            "native:Builder.materializeScalar"
+            "native:Builder.materializeScalar",
+            "native:registerWriter.fail"
           ],
           "go_selection": {
             "emitX64Form": 4
@@ -18876,7 +19132,8 @@
           "platform": "any/amd64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.materializeScalar"
+            "native:Builder.materializeScalar",
+            "native:registerWriter.fail"
           ]
         }
       ]
@@ -18898,7 +19155,8 @@
             "native:Builder.emitFrameAddress",
             "native:Builder.emitMovX64",
             "native:Builder.emitX64Memory",
-            "native:Builder.ripReference"
+            "native:Builder.ripReference",
+            "native:registerWriter.fail"
           ],
           "dynamic": [
             "machineReloc.targetLabel(op.name)"
@@ -18941,8 +19199,12 @@
           "platform": "any/arm64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.emitLoadValToReg"
-          ]
+            "native:Builder.emitLoadValToReg",
+            "native:registerWriter.prepareInternalCall"
+          ],
+          "go_selection": {
+            "registers.prepareInternalCall": 1
+          }
         },
         {
           "source": "pkg/backend/native/machine_code_x86_64.go:MachineCodeBuilder.prepareInternalCall",
@@ -18951,8 +19213,12 @@
           "calls": [
             "native:Builder.emitLoadValToRAX",
             "native:Builder.emitLoadValToRCX",
-            "native:Builder.loadScalar"
-          ]
+            "native:Builder.loadScalar",
+            "native:registerWriter.prepareInternalCall"
+          ],
+          "go_selection": {
+            "registers.prepareInternalCall": 1
+          }
         }
       ]
     },
@@ -18996,7 +19262,8 @@
           "platform": "any/amd64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.invalidateRegCache"
+            "native:Builder.invalidateRegCache",
+            "native:registerWriter.reference"
           ],
           "go_selection": {
             "registers.reference": 1
@@ -20915,6 +21182,9 @@
           "source": "pkg/backend/native/native_image.go:nativeImage.emitPlannedBranch",
           "platform": "any/any",
           "mode": "JIT+AOT",
+          "calls": [
+            "native:registerWriter.reference"
+          ],
           "dynamic": [
             "machineReloc.targetLabel(label)"
           ],
@@ -21331,6 +21601,14 @@
     "native:registerWriter.address": {
       "family": "instructions",
       "status": "pending",
+      "callers": [
+        "native:Builder.emitDynamicImportCall",
+        "native:Builder.emitExternCall",
+        "native:Builder.emitLoadCodeAddr",
+        "native:Builder.emitLoadDataAddr",
+        "native:Builder.emitLoadStringAddr",
+        "native:Builder.emitNativeMemoryHelpers"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/register_writer.go:registerWriter.address",
@@ -21342,6 +21620,10 @@
     "native:registerWriter.arithmetic": {
       "family": "instructions",
       "status": "pending",
+      "callers": [
+        "native:Builder.emitInlineScalar",
+        "native:Builder.emitInstruction"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/register_writer.go:registerWriter.arithmetic",
@@ -21353,6 +21635,11 @@
     "native:registerWriter.block": {
       "family": "instructions",
       "status": "pending",
+      "callers": [
+        "native:Builder.emitInstruction",
+        "native:Builder.emitNativeMemoryHelpers",
+        "native:Builder.emitRawMemoryPrimitives"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/register_writer.go:registerWriter.block",
@@ -21365,6 +21652,7 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
+        "native:Builder.emitInstruction",
         "native:registerWriter.prepareInternalCall"
       ],
       "variants": [
@@ -21400,6 +21688,11 @@
     "native:registerWriter.constant": {
       "family": "instructions",
       "status": "pending",
+      "callers": [
+        "native:Builder.emitConstant",
+        "native:Builder.emitLoadImm64",
+        "native:Builder.emitLoadValToReg"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/register_writer.go:registerWriter.constant",
@@ -21412,6 +21705,14 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
+        "native:Builder.computeFrameLayout",
+        "native:Builder.emitExternCall",
+        "native:Builder.emitLoadValToReg",
+        "native:Builder.emitStoreTempFromRAX",
+        "native:Builder.emitStoreTempReg",
+        "native:Builder.loadFloatOperand",
+        "native:Builder.loadScalar",
+        "native:Builder.materializeScalar",
         "native:registerWriter.callArea",
         "native:registerWriter.closure",
         "native:registerWriter.frameAccess",
@@ -21433,6 +21734,12 @@
     "native:registerWriter.frame": {
       "family": "extern",
       "status": "pending",
+      "callers": [
+        "native:Builder.emitEpilog",
+        "native:Builder.emitIRFunction",
+        "native:Builder.emitProlog",
+        "native:Builder.emitTerminator"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/register_writer.go:registerWriter.frame",
@@ -21448,6 +21755,10 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "native:Builder.emitInstruction",
+        "native:Builder.emitLoadValToReg",
+        "native:Builder.emitStoreTempReg",
+        "native:Builder.emitTryCatch",
         "native:registerWriter.parameters"
       ],
       "variants": [
@@ -21464,6 +21775,9 @@
     "native:registerWriter.invokeWorker": {
       "family": "tasks",
       "status": "pending",
+      "callers": [
+        "native:Builder.emitFutureInvoke"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/register_writer.go:registerWriter.invokeWorker",
@@ -21480,6 +21794,9 @@
     "native:registerWriter.localAddress": {
       "family": "instructions",
       "status": "pending",
+      "callers": [
+        "native:Builder.emitLoadValToReg"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/register_writer.go:registerWriter.localAddress",
@@ -21494,6 +21811,9 @@
     "native:registerWriter.parameters": {
       "family": "instructions",
       "status": "pending",
+      "callers": [
+        "native:Builder.emitIRFunction"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/register_writer.go:registerWriter.parameters",
@@ -21510,6 +21830,8 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
+        "native:Builder.emitCallIndirectWithArgs",
+        "native:Builder.emitInstruction",
         "native:registerWriter.invokeWorker"
       ],
       "variants": [
@@ -21520,6 +21842,9 @@
           "calls": [
             "native:registerWriter.closure",
             "native:registerWriter.fail"
+          ],
+          "references": [
+            "joss_closure_prepare_call"
           ]
         }
       ]
@@ -21527,6 +21852,9 @@
     "native:registerWriter.prepareInternalCall": {
       "family": "instructions",
       "status": "pending",
+      "callers": [
+        "native:Builder.prepareInternalCall"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/register_writer.go:registerWriter.prepareInternalCall",
@@ -21544,6 +21872,11 @@
     "native:registerWriter.reference": {
       "family": "instructions",
       "status": "pending",
+      "callers": [
+        "native:Builder.elfImport",
+        "native:Builder.ripReference",
+        "native:nativeImage.emitPlannedBranch"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/register_writer.go:registerWriter.reference",
@@ -21555,6 +21888,10 @@
     "native:registerWriter.saved": {
       "family": "instructions",
       "status": "pending",
+      "callers": [
+        "native:Builder.emitIRFunction",
+        "native:Builder.emitTerminator"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/register_writer.go:registerWriter.saved",
@@ -21569,6 +21906,13 @@
     "native:registerWriter.selectForm": {
       "family": "instructions",
       "status": "pending",
+      "callers": [
+        "native:Builder.emitARM64ContextSwitch",
+        "native:Builder.emitCmpImm",
+        "native:Builder.emitLdr",
+        "native:Builder.emitStr",
+        "native:Builder.emitX64Choice"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/register_writer.go:registerWriter.selectForm",
@@ -21580,6 +21924,9 @@
     "native:registerWriter.tryImmediate": {
       "family": "extern",
       "status": "pending",
+      "callers": [
+        "native:Builder.emitInstruction"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/register_writer.go:registerWriter.tryImmediate",
@@ -21609,6 +21956,85 @@
     "native:registerWriter.write": {
       "family": "instructions",
       "status": "pending",
+      "callers": [
+        "native:Builder.emitARM64AsyncChannelEvents",
+        "native:Builder.emitARM64MonotonicClockAndTimers",
+        "native:Builder.emitARM64WorkerLoop",
+        "native:Builder.emitAdd",
+        "native:Builder.emitAddImm",
+        "native:Builder.emitAndW",
+        "native:Builder.emitAtomicCountChange",
+        "native:Builder.emitBr",
+        "native:Builder.emitChannelCancelRegistration",
+        "native:Builder.emitChannelEvents",
+        "native:Builder.emitChannelOwnership",
+        "native:Builder.emitCmp",
+        "native:Builder.emitDarwinCancellableProcessWait",
+        "native:Builder.emitDarwinCancellableSocketOps",
+        "native:Builder.emitDarwinCancellableSocketRead",
+        "native:Builder.emitDarwinFileAIO",
+        "native:Builder.emitDarwinGCClock",
+        "native:Builder.emitDarwinGCSystemHeadroom",
+        "native:Builder.emitDarwinIOCancelSignal",
+        "native:Builder.emitDynamicImportCall",
+        "native:Builder.emitEntrypointAndRuntime",
+        "native:Builder.emitExternCall",
+        "native:Builder.emitFcmp",
+        "native:Builder.emitFmovFromGen",
+        "native:Builder.emitFmovToGen",
+        "native:Builder.emitFutureAwait",
+        "native:Builder.emitFutureCancelLock",
+        "native:Builder.emitFutureCancelRequest",
+        "native:Builder.emitFutureCancellation",
+        "native:Builder.emitFutureJoinLock",
+        "native:Builder.emitGCParkedLock",
+        "native:Builder.emitGCParkedUnlock",
+        "native:Builder.emitGCSystemHeadroom",
+        "native:Builder.emitLdrb",
+        "native:Builder.emitLinuxCancellableProcessWait",
+        "native:Builder.emitLinuxCancellableSocketOps",
+        "native:Builder.emitLinuxCancellableSocketRead",
+        "native:Builder.emitLinuxFileRing",
+        "native:Builder.emitLinuxIOCancelSignal",
+        "native:Builder.emitLinuxLibraryResolver",
+        "native:Builder.emitLslv",
+        "native:Builder.emitMovRAXData",
+        "native:Builder.emitMovRCXData",
+        "native:Builder.emitMovRDXData",
+        "native:Builder.emitMovReg",
+        "native:Builder.emitMovX64",
+        "native:Builder.emitMul",
+        "native:Builder.emitNativeFileStreams",
+        "native:Builder.emitNativeLocalUTCOffset",
+        "native:Builder.emitNativeMemoryHelpers",
+        "native:Builder.emitNativeServer",
+        "native:Builder.emitNativeServerWindowsARM64",
+        "native:Builder.emitNativeWorkerCapacity",
+        "native:Builder.emitPromoteSharedRequestArena",
+        "native:Builder.emitRet",
+        "native:Builder.emitSDiv",
+        "native:Builder.emitSchedSpinLock",
+        "native:Builder.emitSchedSpinUnlock",
+        "native:Builder.emitSocketReceiveWait",
+        "native:Builder.emitSocketTLS",
+        "native:Builder.emitSocketTLSSend",
+        "native:Builder.emitStrb",
+        "native:Builder.emitSub",
+        "native:Builder.emitSubImm",
+        "native:Builder.emitSyscall",
+        "native:Builder.emitTaskCancelCallback",
+        "native:Builder.emitThreadContextHelpers",
+        "native:Builder.emitUDiv",
+        "native:Builder.emitUnixProcess",
+        "native:Builder.emitWindowsCancellableProcessWait",
+        "native:Builder.emitWindowsCancellableSocketOps",
+        "native:Builder.emitWindowsCancellableSocketRead",
+        "native:Builder.emitWindowsIOCancelSignal",
+        "native:Builder.emitWindowsOverlappedStreamOperation",
+        "native:Builder.emitWindowsProcess",
+        "native:Builder.emitWindowsStreamOperation",
+        "native:Builder.emitX64Form"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/register_writer.go:registerWriter.write",
@@ -25847,7 +26273,8 @@
       "family": "jit",
       "status": "pending",
       "callers": [
-        "native:Builder.emitEntrypointAndRuntime"
+        "native:Builder.emitEntrypointAndRuntime",
+        "native:Builder.emitExtendedRuntimeAndExceptions"
       ],
       "variants": [
         {
@@ -33279,6 +33706,9 @@
     "symbol:joss_closure_prepare_call": {
       "family": "values",
       "status": "partial",
+      "callers": [
+        "native:registerWriter.prepareClosure"
+      ],
       "joss_owners": [
         "std/mem/managed_closure.joss:__joss_managed_closure_prepare"
       ],
@@ -34963,6 +35393,7 @@
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitGranDBAndStdlibARM64",
         "native:Builder.emitNativeIntrinsics",
+        "native:Builder.emitPanicHelpers",
         "native:Builder.emitSharedCode"
       ],
       "variants": [

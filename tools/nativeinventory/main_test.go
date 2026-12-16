@@ -171,6 +171,42 @@ func TestSelectionIsSeparateFromManualEmission(t *testing.T) {
 	}
 }
 
+func TestPlanDependenciesAndConditionalReferences(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plans.go")
+	const source = `package native
+ func (b *MachineCodeBuilder) build(){
+   out := &b.text
+   b.registers.futurePlan(out, b.emitCallLabel)
+   b.registers.fail(err)
+   b.emitJeLabel("fn_skip")
+   b.emitJneLabel(target)
+ }
+ func (b *MachineCodeBuilder) emitCallLabel(label string){}
+ func (w *registerWriter) futurePlan(out any, invoke func(string)){ invoke("fn_run"); call("unrelated") }
+ func (w *registerWriter) fail(err error){}
+ `
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	inv := inventory{Operations: map[string]*operation{}}
+	if err := inv.scanGo("pkg/backend/native", path); err != nil {
+		t.Fatal(err)
+	}
+	if err := inv.resolve(nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	build := inv.Operations["native:Builder.build"].Variants[0]
+	if !maps.Equal(build.Selection, map[string]int{"registers.futurePlan": 1}) ||
+		!slices.Equal(build.Calls, []string{"native:Builder.emitCallLabel", "native:registerWriter.fail", "native:registerWriter.futurePlan"}) ||
+		!slices.Equal(build.Refs, []string{"fn_skip"}) || !slices.Contains(build.Dynamic, "emitJneLabel(target)") {
+		t.Fatalf("missing caller dependencies: %+v", build)
+	}
+	plan := inv.Operations["native:registerWriter.futurePlan"]
+	if !slices.Equal(plan.Callers, []string{"native:Builder.build"}) || !slices.Equal(plan.Variants[0].Refs, []string{"fn_run"}) {
+		t.Fatalf("missing callback dependencies: %+v", plan)
+	}
+}
+
 func TestPublishedRuntimeBindings(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", manifest))
 	if err != nil {

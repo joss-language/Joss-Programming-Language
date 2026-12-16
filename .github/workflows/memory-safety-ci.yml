@@ -10,11 +10,14 @@ on:
     - cron: '0 4 * * 1'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   static-gates-and-native-guard:
     name: Static Go/Joss Gates & Native Memory Guard (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -22,8 +25,17 @@ jobs:
           - label: Linux amd64
             os: ubuntu-latest
             arch: amd64
+          - label: Linux arm64
+            os: ubuntu-24.04-arm
+            arch: arm64
           - label: Windows amd64
             os: windows-latest
+            arch: amd64
+          - label: Windows arm64
+            os: windows-11-arm
+            arch: arm64
+          - label: macOS amd64
+            os: macos-15-intel
             arch: amd64
           - label: macOS arm64
             os: macos-latest
@@ -42,7 +54,16 @@ jobs:
         run: test "$(go env GOARCH)" = "$EXPECTED_ARCH"
 
       - name: Run Architecture, Go, Joss Stdlib & Zero Rust/C11 Gates
-        run: go test -v ./tests/architecture
+        run: go test -count=1 -v ./tools/nativeinventory ./tests/architecture
+
+      - name: Verify bounds proofs and JIT publication on the host
+        run: go test -count=1 -v ./pkg/ir ./pkg/jit
+
+      - name: Verify privileged units and transitive dependencies
+        run: go test -count=1 -v ./pkg/analyzer ./std -run 'Authority|Privileged|PrivilegeIsolation'
+
+      - name: Compare memory checks in the CLI and standalone executable
+        run: go test -count=1 -v ./tests/native -run '^(TestDifferential_BoundsAfterAliasedMutation|TestDifferential_ClosureLocalAfterEarlyReturn|TestDifferential_InternalMemoryRejectedBeforeEmission|TestNative_UnsafeRawPointerLoadStore|TestDifferential_ResourceAndViewLifetime)$'
 
       - name: Run Native Memory::* Diagnostics & Leak Growth Guard
         run: go test -v ./tests/native -run 'TestNative_(Memory|RuntimeGC|GCReleases|AsyncRetainsRequestCapture|AsyncAfterClosedRequest|ConcurrentAwait)|TestDifferential_Native(Channel|Future|GCPauseMetrics)|TestWhiteBoxAudit_07_WebSocketsCronSitemapIndexNowSMTP/websocket'

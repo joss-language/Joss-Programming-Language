@@ -1949,9 +1949,9 @@ print("JP_RES:" . strval($r1));
 		}
 		interpOut := wbNormalizeOutput(string(interpBytes))
 
-		exePath, buildOut, err := wbBuildWithCLI(t, root, "main.joss", "jp_host", "llvm")
+		exePath, buildOut, err := wbBuildWithCLI(t, root, "main.joss", "jp_host", "")
 		if err != nil {
-			t.Fatalf("joss build jp_host --backend=llvm failed: %v\n%s", err, buildOut)
+			t.Fatalf("joss build jp_host --native failed: %v\n%s", err, buildOut)
 		}
 		natOut, code, runErr := wbRunBinary(t, exePath, root, nil)
 		if runErr != nil || code != 0 {
@@ -1961,7 +1961,7 @@ print("JP_RES:" . strval($r1));
 			t.Errorf("expected JP_RES:47 from native plugin dispatch, got:\n%s", natOut)
 		}
 		if !strings.Contains(interpOut, "JP_RES:47") {
-			t.Errorf("expected JP_RES:47 from interpreter plugin dispatch, got:\n%s", interpOut)
+			t.Errorf("expected JP_RES:47 from JIT plugin dispatch, got:\n%s", interpOut)
 		}
 		t.Logf("jp_host native=%q interp=%q", natOut, interpOut)
 	})

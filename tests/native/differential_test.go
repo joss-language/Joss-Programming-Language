@@ -2141,6 +2141,27 @@ func TestDifferential_Exceptions_TryCatch(t *testing.T) {
 	assertDifferential(t, "exceptions_try_catch_parity", source)
 }
 
+func TestDifferential_ClosureLocalAfterEarlyReturn(t *testing.T) {
+	const source = `public func choose(bool $cached, int $base): int {
+    ($cached) ? {
+        var $user = $base + 1
+        return $user
+    }
+    var $callback = func(): int {
+        var $user = $base + 2
+        return $user
+    }
+    return $callback()
+}
+print(choose(true, 40))
+print(choose(false, 40))`
+	const want = "41 42"
+	if out, ok, detail := runInterpreter(t, source); !ok || strings.Join(strings.Fields(out), " ") != want {
+		t.Fatalf("core output %q, want %q (%s)", out, want, detail)
+	}
+	assertJITAndAOTOutput(t, buildJossCLIBinaryForTest(t), source, want)
+}
+
 func TestDifferential_ClosuresAndIndirectCalls(t *testing.T) {
 	source := `
 		public func applyTwice(mixed $fn, int $val): int {
@@ -4715,6 +4736,31 @@ runPolicyCheck()
 	if gotV1 == gotV2 {
 		t.Fatalf("mutating Joss policy did not propagate to native outputs: %q", gotV1)
 	}
+}
+
+func TestDifferential_BoundsAfterAliasedMutation(t *testing.T) {
+	const source = `private func probe(int $i, bool $remove): bool {
+    map $entries = {"first": 1, "second": 2}
+    var $alias = $entries
+    int $old = count($entries)
+    ($i >= 0) ? {
+        ($i < $old) ? {
+            ($remove) ? { map_delete($alias, "second") }
+            return $i < count($entries)
+        }
+    }
+    return false
+}
+print(probe(1, false))
+print(probe(1, true))
+print(probe(0, true))
+print(probe(-1, false))
+print(probe(2, false))`
+	const want = "true false true false false"
+	if out, ok, detail := runInterpreter(t, source); !ok || strings.Join(strings.Fields(out), " ") != want {
+		t.Fatalf("core output %q, want %q (%s)", out, want, detail)
+	}
+	assertJITAndAOTOutput(t, buildJossCLIBinaryForTest(t), source, want)
 }
 
 func TestPhase4_OptimizationEquivalenceAndAutoDP(t *testing.T) {

@@ -1,11 +1,41 @@
 package ir
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
 	"github.com/jossecurity/joss/pkg/parser"
 )
+
+func TestClosureCapturesRespectLexicalBindings(t *testing.T) {
+	l := NewLowerer(nil, nil)
+	locals := map[string]Value{"x": NewConstInt(1, TypeI64), "base": NewConstInt(2, TypeI64)}
+	for _, tc := range []struct {
+		body string
+		want map[string]bool
+	}{
+		{"var $x = $base + 1; return $x", map[string]bool{"base": true}},
+		{"var $x = $x + 1; return $x", map[string]bool{"x": true}},
+		{"return func(int $x): int { return $x + $base }", map[string]bool{"base": true}},
+		{"var $x = 1; return func(): int { return $x + $base }", map[string]bool{"base": true}},
+		{"(true) ? { var $x = 1; return $x }; return $x", map[string]bool{"x": true}},
+		{"foreach ([1] as $x) { print($x) } return $base", map[string]bool{"base": true}},
+		{"try { return $base } catch ($x) { print($x) }", map[string]bool{"base": true}},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			p := parser.NewParser(parser.NewLexer("var $f = func() { " + tc.body + " }"))
+			prog := p.ParseProgram()
+			if len(p.Errors()) != 0 {
+				t.Fatal(p.Errors())
+			}
+			fn := prog.Statements[0].(*parser.LetStatement).Value.(*parser.FunctionLiteral)
+			if got := l.closureCaptures(fn, locals, nil); !maps.Equal(got, tc.want) {
+				t.Fatalf("captures = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
 
 func TestClosureCapturesDistinguishCallTargets(t *testing.T) {
 	target := &parser.Identifier{Value: "response"}

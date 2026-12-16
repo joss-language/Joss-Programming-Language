@@ -29,6 +29,31 @@ func literal(n ast.Expr) (string, bool) {
 	return "", false
 }
 
+// A register plan may call back into a builder to emit a call to a named
+// runtime symbol. Identify the callback by signature even if it is renamed.
+func registerCallParameters(d *ast.FuncDecl) map[string]bool {
+	names := map[string]bool{}
+	for _, param := range d.Type.Params.List {
+		fn, ok := param.Type.(*ast.FuncType)
+		if !ok || fn.Results != nil || fn.Params.NumFields() != 1 || expr(fn.Params.List[0].Type) != "string" {
+			continue
+		}
+		for _, name := range param.Names {
+			names[name.Name] = true
+		}
+	}
+	return names
+}
+
+func registerPlan(callee ast.Expr) bool {
+	sel, ok := callee.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	field, ok := sel.X.(*ast.SelectorExpr)
+	return ok && field.Sel.Name == "registers"
+}
+
 func platform(path, recv string) string {
 	file := strings.ToLower(filepath.Base(path))
 	arch := "any"
@@ -98,6 +123,10 @@ func (inv *inventory) scanGo(dir, path string) error {
 		}
 		v := &variant{Source: source, Platform: platform(path+"."+d.Name.Name, recv), Mode: mode}
 		retained := pkg == "native" || pkg == "jit"
+		var callParams map[string]bool
+		if pkg == "native" && recv == "registerWriter" {
+			callParams = registerCallParameters(d)
+		}
 		record := func(name string, e ast.Expr, labels *[]string) {
 			if s, ok := literal(e); ok {
 				if s == "" || strings.HasPrefix(s, ".") {
@@ -115,7 +144,11 @@ func (inv *inventory) scanGo(dir, path string) error {
 				switch callee := obj.Fun.(type) {
 				case *ast.Ident:
 					method = callee.Name
-					v.Calls = append(v.Calls, goID(pkg, "", method))
+					if callParams[method] && len(obj.Args) == 1 {
+						record(method, obj.Args[0], &v.Refs)
+					} else {
+						v.Calls = append(v.Calls, goID(pkg, "", method))
+					}
 				case *ast.SelectorExpr:
 					method = callee.Sel.Name
 					base, ok := callee.X.(*ast.Ident)
@@ -152,10 +185,17 @@ func (inv *inventory) scanGo(dir, path string) error {
 					switch method {
 					case "emitX64Form", "emitX64Choice", "emitX64MoveInt", "emitX64Memory", "emitX64Register", "emitX64Pair32", "emitWideConstant", "emitConstant", "emitPlannedBranch", "ripReference", "elfImport":
 						selection = method
-					case "write", "block", "selectForm", "frame", "saved", "frameAccess", "walk", "address", "constant", "reference", "arithmetic", "tryImmediate":
-						if callee, ok := obj.Fun.(*ast.SelectorExpr); ok {
-							if sel, ok := callee.X.(*ast.SelectorExpr); ok && sel.Sel.Name == "registers" {
-								selection = "registers." + method
+					}
+					if registerPlan(obj.Fun) {
+						v.Calls = append(v.Calls, goID(pkg, "registerWriter", method))
+						// Include new plans even when the output buffer is aliased.
+						// fail only records an error.
+						if method != "fail" {
+							selection = "registers." + method
+						}
+						for _, arg := range obj.Args {
+							if callback, ok := arg.(*ast.SelectorExpr); ok && variable != "" && expr(callback.X) == variable {
+								v.Calls = append(v.Calls, goID(pkg, recv, callback.Sel.Name))
 							}
 						}
 					}
@@ -178,7 +218,8 @@ func (inv *inventory) scanGo(dir, path string) error {
 						record(method, obj.Args[0], &v.Labels)
 						retained = true
 					}
-				case "emitCall", "emitCallLabel", "emitBranch", "emitJmpLabel", "emitBranchCond", "emitBranchZero", "emitPlannedBranch", "emitLeaRAXLabel", "emitLeaRCXLabel", "emitLeaRDXLabel", "emitLeaR8Label":
+				case "emitCall", "emitCallLabel", "emitBranch", "emitJmpLabel", "emitBranchCond", "emitBranchZero", "emitPlannedBranch", "emitLeaRAXLabel", "emitLeaRCXLabel", "emitLeaRDXLabel", "emitLeaR8Label",
+					"emitJeLabel", "emitJneLabel", "emitJlLabel", "emitJbLabel", "emitJgeLabel", "emitJaeLabel", "emitJaLabel", "emitJleLabel", "emitJgLabel", "emitJnsLabel":
 					if len(obj.Args) > 0 {
 						record(method, obj.Args[len(obj.Args)-1], &v.Refs)
 					}
