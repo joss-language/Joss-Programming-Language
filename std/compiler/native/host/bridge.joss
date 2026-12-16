@@ -1,0 +1,112 @@
+// Único puente privilegiado del backend nativo de Joss.
+// Lee la solicitud JNB1 desde el buzón anfitrión y escribe la respuesta JBC1 en el buffer de salida.
+public class JossBackendMailbox {
+    public static int $mode = 0
+    public static int $reqPtr = 0
+    public static int $reqLen = 0
+    public static int $outPtr = 0
+    public static int $outCap = 0
+    public static int $outLen = 0
+    public static int $heldPtr = 0
+    public static int $heldLen = 0
+}
+
+private func __joss_bridge_write_raw_bytes(int $dstPtr, array<int> $src): void {
+    int $total = count($src)
+    int $pos = 0
+    while ($pos + 8 <= $total) {
+        int $word = 0
+        int $b = 0
+        while ($b < 8) {
+            int $oct = __joss_bit_and($src [$pos + $b], 255)
+            $word = __joss_bit_or($word, $oct << ($b * 8))
+            $b++
+        }
+        __joss_mem_write_word($dstPtr + $pos, $word)
+        $pos = $pos + 8
+    }
+    ($pos < $total) ? {
+        int $rem = $total - $pos
+        int $tmp = JossOS::allocRaw(8)
+        guard ($tmp != 0) : {
+            throw "JOSS-BRIDGE-002: sin memoria para cola de respuesta"
+        }
+        int $tailWord = 0
+        int $k = 0
+        while ($k < $rem) {
+            int $oct = __joss_bit_and($src [$pos + $k], 255)
+            $tailWord = __joss_bit_or($tailWord, $oct << ($k * 8))
+            $k++
+        }
+        __joss_mem_write_word($tmp, $tailWord)
+        JossOS::copyRaw($dstPtr + $pos, $tmp, $rem)
+        JossOS::freeRaw($tmp)
+    }
+}
+
+public func __joss_backend_mailbox_run(): int {
+    int $mode = JossBackendMailbox::$mode
+    int $outPtr = JossBackendMailbox::$outPtr
+    int $outCap = JossBackendMailbox::$outCap
+    guard ($outPtr != 0 && $outCap > 0) : {
+        JossBackendMailbox::$outLen = 0
+        return 2
+    }
+
+    ($mode == 1) ? {
+        int $hPtr = JossBackendMailbox::$heldPtr
+        int $hLen = JossBackendMailbox::$heldLen
+        guard ($hPtr != 0 && $hLen > 0 && $hLen <= $outCap) : {
+            return 2
+        }
+        JossOS::copyRaw($outPtr, $hPtr, $hLen)
+        JossOS::freeRaw($hPtr)
+        JossBackendMailbox::$heldPtr = 0
+        JossBackendMailbox::$heldLen = 0
+        JossBackendMailbox::$outLen = $hLen
+        return 0
+    }
+
+    (JossBackendMailbox::$heldPtr != 0) ? {
+        JossOS::freeRaw(JossBackendMailbox::$heldPtr)
+        JossBackendMailbox::$heldPtr = 0
+        JossBackendMailbox::$heldLen = 0
+    }
+
+    int $reqPtr = JossBackendMailbox::$reqPtr
+    int $reqLen = JossBackendMailbox::$reqLen
+    array<int> $resp = []
+    int $rc = 0
+    try {
+        guard ($reqPtr != 0 && $reqLen > 0) : {
+            throw "JOSS-BRIDGE-001: buzón sin solicitud válida"
+        }
+        array<int> $req = []
+        int $i = 0
+        while ($i < $reqLen) {
+            $req [] = joss_raw_byte($reqPtr + $i)
+            $i++
+        }
+        $resp = NativeBackendDriver::compileWireBytes($req)
+    }  catch ($err) {
+        $resp = NativeBackendDriver::encodeErrorResponse(strval($err))
+        $rc = 1
+    }
+
+    int $respLen = count($resp)
+    JossBackendMailbox::$outLen = $respLen
+    ($respLen <= $outCap) ? {
+        __joss_bridge_write_raw_bytes($outPtr, $resp)
+        return $rc
+    }
+
+    int $allocBytes = (($respLen + 15) >> 3) << 3
+    int $hold = JossOS::allocRaw($allocBytes)
+    guard ($hold != 0) : {
+        return 2
+    }
+    __joss_bridge_write_raw_bytes($hold, $resp)
+    JossBackendMailbox::$heldPtr = $hold
+    JossBackendMailbox::$heldLen = $respLen
+    return 3
+}

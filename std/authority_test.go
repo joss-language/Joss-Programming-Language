@@ -1,0 +1,73 @@
+package std
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestStdAuthorityAllowlistMatchesEmbeddedFS(t *testing.T) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "authority.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse std/authority.go: %v", err)
+	}
+	allowlisted := make(map[string]bool)
+	ast.Inspect(file, func(n ast.Node) bool {
+		lit, ok := n.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return true
+		}
+		path, err := strconv.Unquote(lit.Value)
+		if err != nil {
+			return true
+		}
+		allowlisted[path] = true
+		f, openErr := stdlibFS.Open(path)
+		if openErr != nil {
+			t.Errorf("needsRawMemory allowlist entry %q does not exist in embedded stdlibFS: %v", path, openErr)
+		} else {
+			_ = f.Close()
+		}
+		if !needsRawMemory(path) {
+			t.Errorf("needsRawMemory(%q) returned false for parsed allowlist entry", path)
+		}
+		return true
+	})
+	if len(allowlisted) == 0 {
+		t.Fatal("failed to parse any allowlisted modules from std/authority.go")
+	}
+
+	units := GetStdlibUnits()
+	if len(units) == 0 {
+		t.Fatal("GetStdlibUnits returned empty slice")
+	}
+	unitByPath := make(map[string]bool)
+	for _, u := range units {
+		unitByPath[u.Path] = u.Authority.AllowsRaw(u.Path, u.Program)
+	}
+
+	err = fs.WalkDir(stdlibFS, ".", func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d == nil || d.IsDir() || !strings.HasSuffix(path, ".joss") {
+			return nil
+		}
+		vpath := "<std/" + path + ">"
+		if allowed, present := unitByPath[vpath]; present {
+			if allowed != needsRawMemory(path) {
+				t.Errorf("unit %s AllowsRaw=%v disagrees with needsRawMemory=%v", vpath, allowed, needsRawMemory(path))
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk stdlibFS: %v", err)
+	}
+
+	if needsRawMemory("app/user.joss") || needsRawMemory("http/controller.joss") {
+		t.Fatal("non-allowlisted paths unexpectedly granted raw memory")
+	}
+}

@@ -87,3 +87,78 @@ func LinkFileReader(prog *Program, bytes bool) (*Program, error) {
 	}
 	return &linked, nil
 }
+
+// LinkTimezoneData binds __joss_timezone_data to the pure-Joss owner in
+// std/system/file_bytes.joss for the target OS without manual ISA emitters.
+func LinkTimezoneData(prog *Program, targetOS string) (*Program, error) {
+	const symbol = "__joss_timezone_data"
+	if prog == nil || prog.Functions == nil {
+		return nil, fmt.Errorf("missing timezone program")
+	}
+	if prog.Functions[symbol] != nil || prog.Functions["fn_"+symbol] != nil {
+		return nil, fmt.Errorf("reserved timezone symbol %s", symbol)
+	}
+	if targetOS != "windows" && (prog.Functions["file_get_contents"] == nil || prog.Functions["__joss_view_bytes"] == nil) {
+		var err error
+		prog, err = LinkFileReader(prog, true)
+		if err != nil {
+			return nil, err
+		}
+	}
+	owner := "__joss_timezone_data_posix"
+	if targetOS == "windows" {
+		owner = "__joss_timezone_data_empty"
+	}
+	prepared, err := fileByteLibrary()
+	if err != nil {
+		return nil, err
+	}
+	graph := analyzer.NewReachabilityGraph("")
+	graph.LiveFiles["<std/system/file_bytes.joss>"] = true
+	graph.LiveFunctions[owner] = true
+	library, err := LowerAndVerify(prepared, "timezone_data", graph)
+	if err != nil {
+		return nil, err
+	}
+	f := library.Functions[owner]
+	if f == nil || f.SourceFile != "<std/system/file_bytes.joss>" || len(f.Params) != 0 || !f.ReturnType.Equal(ArrayType(TypeI64)) {
+		return nil, fmt.Errorf("invalid Joss timezone ABI for %s", owner)
+	}
+	copied := *f
+	copied.Name = symbol
+	linked := *prog
+	linked.Functions = maps.Clone(prog.Functions)
+	linked.Functions[symbol] = &copied
+	return &linked, nil
+}
+
+// EmitTimezoneData exposes the timezone data owners to nativeinventory bindings.
+func EmitTimezoneData(prog *Program, targetOS string, label func(string), emit func(*Function) error) error {
+	if prog == nil || prog.Functions == nil {
+		return fmt.Errorf("missing timezone program")
+	}
+	if prog.Functions["__joss_timezone_data"] != nil || prog.Functions["fn___joss_timezone_data"] != nil {
+		return fmt.Errorf("reserved timezone symbol __joss_timezone_data")
+	}
+	owner := "__joss_timezone_data_posix"
+	if targetOS == "windows" {
+		owner = "__joss_timezone_data_empty"
+	}
+	prepared, err := fileByteLibrary()
+	if err != nil {
+		return err
+	}
+	graph := analyzer.NewReachabilityGraph("")
+	graph.LiveFiles["<std/system/file_bytes.joss>"] = true
+	graph.LiveFunctions[owner] = true
+	library, err := LowerAndVerify(prepared, "timezone_data", graph)
+	if err != nil {
+		return err
+	}
+	f := library.Functions[owner]
+	if f == nil || f.SourceFile != "<std/system/file_bytes.joss>" || len(f.Params) != 0 || !f.ReturnType.Equal(ArrayType(TypeI64)) {
+		return fmt.Errorf("invalid Joss timezone ABI for %s", owner)
+	}
+	label("fn___joss_timezone_data")
+	return emit(f)
+}

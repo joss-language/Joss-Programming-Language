@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -27,7 +28,10 @@ func run(check bool, compiler string) error {
 	if err != nil {
 		return err
 	}
-	var ref struct{ SHA256 string }
+	var ref struct {
+		SHA256 string
+		Hosts  map[string]struct{ SHA256 string }
+	}
 	if err = json.Unmarshal(metadata, &ref); err != nil {
 		return err
 	}
@@ -47,8 +51,11 @@ func run(check bool, compiler string) error {
 	if err != nil {
 		return err
 	}
-	if digest(binary) != ref.SHA256 {
-		return fmt.Errorf("reference compiler digest mismatch")
+	if got := digest(binary); got != ref.SHA256 {
+		host := ref.Hosts[runtime.GOOS+"-"+runtime.GOARCH]
+		if host.SHA256 == "" || got != host.SHA256 {
+			return fmt.Errorf("reference compiler digest mismatch")
+		}
 	}
 	src, err := leaf.Source()
 	if err != nil {

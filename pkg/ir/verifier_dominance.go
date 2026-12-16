@@ -226,6 +226,7 @@ func (g *verificationGraph) verifyDominance() {
 			}
 		}
 	}
+	g.verifyLocalSlotInit(nodes)
 	if g.hasRelease {
 		g.verifyBufferLifetime(nodes)
 	}

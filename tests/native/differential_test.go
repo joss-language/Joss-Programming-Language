@@ -4404,3 +4404,421 @@ echo $pair->y
 		t.Fatalf("stdout=%q stderr=%q", out, stderr)
 	}
 }
+
+func TestDifferential_Phase2SystemsSafeBufferAndCollection(t *testing.T) {
+	const source = `
+struct ImageHeader {
+    explicit u32 width,
+    explicit u32 height,
+    explicit u16 channels,
+    explicit u16 depth
+}
+
+public class TrackedHandle {
+    public int $id = 0
+    public func Init(int $id): void { $this->id = $id }
+    public func free(): void { print("free:" . strval($this->id)) }
+}
+
+public func consumeHandle(own<TrackedHandle> $h): int {
+    return $h->id
+}
+
+public func exerciseOwnership(bool $doThrow): int {
+    own<TrackedHandle> $first = new TrackedHandle(10)
+    own<TrackedHandle> $second = new TrackedHandle(20)
+    ($doThrow) ? { throw "abort" }
+    return consumeHandle(move $second)
+}
+
+public func runPhase2(): int {
+    explicit i8 $minI8 = -128
+    explicit i8 $step = 2
+    explicit u8 $b = 250
+    explicit u16 $u16v = 65500
+    explicit u32 $u32v = 4000000000
+    explicit u64 $u64v = 123456789012
+    explicit usize $sz = 64
+    print(sizeof(i8))
+    print(alignof(u16))
+    print(sizeof(u32))
+    print(alignof(usize))
+    print($minI8 + $step)
+    print($b)
+    print($u16v)
+    print($u32v)
+    print($u64v)
+    print($sz)
+
+    ImageHeader $hdr = new ImageHeader(1920, 1080, 4, 8)
+    print($hdr->width)
+    print($hdr->height)
+    print($hdr->channels)
+    print($hdr->depth)
+
+    print(exerciseOwnership(false))
+    try {
+        print(exerciseOwnership(true))
+    } catch ($err) {
+        print("caught:" . $err)
+    }
+
+    array<int> $nums = [11, 22, 33, 44]
+    slice<int> $s1 = new JossIntView($nums, 1, 2)
+    slice<int> $s2 = $s1->subview(1, 1)
+    print($s1[0])
+    print($s2[0])
+    try { print($s1[2]) } catch ($e) { print("slice-bounds") }
+
+    slice<u8> $bv = new JossByteView("Joss", 1, 2)
+    print($bv[0])
+    print($bv[1])
+
+    region $reg(64) {
+        ArenaHandle $slot = $reg->allocChecked(16)
+        $reg->writeWord($slot, 0, 777)
+        print($reg->readWord($slot, 0))
+        print($reg->bytesUsed())
+        try { $reg->allocChecked(999) } catch ($e) { print("region-budget") }
+    }
+    return 0
+}
+runPhase2()
+`
+	const want = "1 2 4 8 -126 250 65500 4000000000 123456789012 64 1920 1080 4 8 free:20 free:10 20 free:20 free:10 caught:abort 22 33 slice-bounds 111 115 777 16 region-budget"
+
+	cli := wbBuildJossCLI(t)
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "main.joss")
+	if err := os.WriteFile(mainPath, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, stderr := jitAndAOTStreams(t, cli, dir)
+	if stderr != "" || strings.Join(strings.Fields(out), " ") != want {
+		t.Fatalf("JIT/AOT mismatch:\nstdout=%q\nstderr=%q\nwant=%q", out, stderr, want)
+	}
+
+	coreSource := `
+struct ImageHeader {
+    explicit u32 width,
+    explicit u32 height,
+    explicit u16 channels,
+    explicit u16 depth
+}
+explicit i8 $minI8 = -128
+explicit i8 $step = 2
+explicit u8 $b = 250
+explicit u16 $u16v = 65500
+explicit u32 $u32v = 4000000000
+explicit u64 $u64v = 123456789012
+explicit usize $sz = 64
+print(sizeof(i8))
+print(alignof(u16))
+print(sizeof(u32))
+print(alignof(usize))
+print($minI8 + $step)
+print($b)
+print($u16v)
+print($u32v)
+print($u64v)
+print($sz)
+ImageHeader $hdr = new ImageHeader(1920, 1080, 4, 8)
+print($hdr->width)
+print($hdr->height)
+print($hdr->channels)
+print($hdr->depth)
+`
+	interp, ok, diag := runInterpreter(t, coreSource)
+	if !ok || strings.Join(strings.Fields(interp), " ") != "1 2 4 8 -126 250 65500 4000000000 123456789012 64 1920 1080 4 8" {
+		t.Fatalf("Core interpreter mismatch ok=%v diag=%s:\nout=%q", ok, diag, interp)
+	}
+
+	if qemu, err := exec.LookPath("qemu-aarch64"); err == nil {
+		armExe, buildOut, buildErr := wbBuildWithCLI(t, dir, "main.joss", "phase2_arm64", "", "--target", "linux-arm64")
+		if buildErr != nil {
+			t.Fatalf("linux-arm64 build failed: %v\n%s", buildErr, buildOut)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, qemu, armExe)
+		cmd.Dir = dir
+		var armOut, armErr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &armOut, &armErr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("qemu-aarch64 run failed: %v\nout=%q\nerr=%q", err, armOut.String(), armErr.String())
+		}
+		if armOut.String() != out || armErr.String() != stderr {
+			t.Fatalf("linux-arm64 byte mismatch vs amd64:\narm64=(%q,%q)\namd64=(%q,%q)", armOut.String(), armErr.String(), out, stderr)
+		}
+	}
+}
+
+func TestPhase3_StringByteAtPilotMatrix(t *testing.T) {
+	source := `
+public func runBytePilot(): int {
+    print(__joss_string_byte_at("", 0))
+    print(__joss_string_byte_at("", -1))
+    print(__joss_string_byte_at("", 1))
+    print(__joss_string_byte_at("A", 0))
+    print(__joss_string_byte_at("A", 1))
+    print(__joss_string_byte_at("A", -1))
+
+    string $utf8 = "áB"
+    print(__joss_binary_length($utf8))
+    print(strlen($utf8))
+    print(__joss_string_byte_at($utf8, 0))
+    print(__joss_string_byte_at($utf8, 1))
+    print(__joss_string_byte_at($utf8, 2))
+    print(__joss_string_byte_at($utf8, 3))
+    print(__joss_string_byte_at($utf8, (-9223372036854775807 - 1)))
+    print(__joss_string_byte_at($utf8, 9223372036854775807))
+    print(substr($utf8, 1, 1))
+
+    ByteBuffer $buf = new ByteBuffer(8)
+    $buf->appendByte(0)
+    $buf->appendByte(65)
+    $buf->appendByte(0)
+    $buf->appendByte(255)
+    string $bin = $buf->toString()
+    print(__joss_binary_length($bin))
+    print(__joss_string_byte_at($bin, 0))
+    print(__joss_string_byte_at($bin, 1))
+    print(__joss_string_byte_at($bin, 2))
+    print(__joss_string_byte_at($bin, 3))
+    print(__joss_string_byte_at($bin, 4))
+
+    slice<u8> $view = new JossByteView($bin, 1, 2)
+    print($view[0])
+    print($view[1])
+    bool $oobCaught = false
+    try { print($view[2]) } catch ($e) { $oobCaught = true }
+    print($oobCaught)
+    $buf->free()
+
+    map $s0 = Memory::gcStats()
+    map $s1 = Memory::gcStats()
+    int $statCost = $s1["total_allocs"] - $s0["total_allocs"]
+    int $sum = 0
+    int $i = 0
+    while ($i < 1000) {
+        $sum = $sum + __joss_string_byte_at($bin, $i % 4)
+        $i++
+    }
+    map $s2 = Memory::gcStats()
+    int $loopDelta = $s2["total_allocs"] - $s1["total_allocs"]
+    print($sum)
+    print($s2["collections"] == $s1["collections"] && $loopDelta == $statCost)
+    return 0
+}
+runBytePilot()
+`
+	const want = "0 0 0 65 0 0 -1 2 195 161 66 0 0 0 B 4 0 65 0 255 0 65 0 true 80000 true"
+
+	cli := wbBuildJossCLI(t)
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "main.joss")
+	if err := os.WriteFile(mainPath, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, stderr := jitAndAOTStreams(t, cli, dir)
+	if stderr != "" || strings.Join(strings.Fields(out), " ") != want {
+		t.Fatalf("JIT/AOT byte pilot mismatch:\nstdout=%q\nstderr=%q\nwant=%q", out, stderr, want)
+	}
+
+	if qemu, err := exec.LookPath("qemu-aarch64"); err == nil {
+		armExe, buildOut, buildErr := wbBuildWithCLI(t, dir, "main.joss", "phase3_byte_arm64", "", "--target", "linux-arm64")
+		if buildErr != nil {
+			t.Fatalf("linux-arm64 build failed: %v\n%s", buildErr, buildOut)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, qemu, armExe)
+		cmd.Dir = dir
+		var armOut, armErr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &armOut, &armErr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("qemu-aarch64 run failed: %v\nout=%q\nerr=%q", err, armOut.String(), armErr.String())
+		}
+		if armOut.String() != out || armErr.String() != stderr {
+			t.Fatalf("linux-arm64 byte mismatch vs amd64:\narm64=(%q,%q)\namd64=(%q,%q)", armOut.String(), armErr.String(), out, stderr)
+		}
+	}
+}
+
+func TestPhase3_SingleJossOwnerPolicyPropagation(t *testing.T) {
+	cli := wbBuildJossCLI(t)
+	runPolicy := func(tag string, discount int) string {
+		source := fmt.Sprintf(`
+private func __phase3_policy_rate(int $tier): int {
+    ($tier >= 2) ? {
+        return %d
+    }
+    return 10
+}
+
+private func runPolicyCheck(): int {
+    print(__phase3_policy_rate(1))
+    print(__phase3_policy_rate(3))
+    print(__joss_string_byte_at("Joss", 1))
+    ByteBuffer $buf = new ByteBuffer(4)
+    $buf->appendByte(79)
+    $buf->appendByte(75)
+    print($buf->toString())
+    $buf->free()
+    map $stats = Memory::gcStats()
+    print($stats["live_objects"] >= 0)
+    return 0
+}
+runPolicyCheck()
+`, discount)
+
+		dir := t.TempDir()
+		mainPath := filepath.Join(dir, "main.joss")
+		if err := os.WriteFile(mainPath, []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		out, stderr := jitAndAOTStreams(t, cli, dir)
+		if stderr != "" {
+			t.Fatalf("%s unexpected stderr: %q", tag, stderr)
+		}
+		if qemu, err := exec.LookPath("qemu-aarch64"); err == nil {
+			armExe, buildOut, buildErr := wbBuildWithCLI(t, dir, "main.joss", "phase3_policy_"+tag, "", "--target", "linux-arm64")
+			if buildErr != nil {
+				t.Fatalf("%s linux-arm64 build failed: %v\n%s", tag, buildErr, buildOut)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, qemu, armExe)
+			cmd.Dir = dir
+			var armOut, armErr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &armOut, &armErr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("%s qemu-aarch64 run failed: %v\nout=%q\nerr=%q", tag, err, armOut.String(), armErr.String())
+			}
+			if armOut.String() != out || armErr.String() != stderr {
+				t.Fatalf("%s linux-arm64 mismatch vs amd64:\narm64=(%q,%q)\namd64=(%q,%q)", tag, armOut.String(), armErr.String(), out, stderr)
+			}
+		}
+		return strings.Join(strings.Fields(out), " ")
+	}
+
+	gotV1 := runPolicy("v1", 25)
+	if gotV1 != "10 25 111 OK true" {
+		t.Fatalf("policy v1 output mismatch: got=%q", gotV1)
+	}
+	gotV2 := runPolicy("v2", 42)
+	if gotV2 != "10 42 111 OK true" {
+		t.Fatalf("policy v2 output mismatch: got=%q", gotV2)
+	}
+	if gotV1 == gotV2 {
+		t.Fatalf("mutating Joss policy did not propagate to native outputs: %q", gotV1)
+	}
+}
+
+func TestPhase4_OptimizationEquivalenceAndAutoDP(t *testing.T) {
+	source := `
+struct AccPair {
+    int a,
+    int b
+}
+
+private class Phase4PurityTracker {
+    public static int $calls = 0
+}
+
+private func pureFib(int $n): int {
+    ($n <= 1) ? {
+        return $n
+    }
+    return pureFib($n - 1) + pureFib($n - 2)
+}
+
+private func impureFibLike(int $n): int {
+    Phase4PurityTracker::$calls = Phase4PurityTracker::$calls + 1
+    ($n <= 1) ? {
+        return $n
+    }
+    return impureFibLike($n - 1) + impureFibLike($n - 2)
+}
+
+private func runPhase4Check(): int {
+    map $s0 = Memory::gcStats()
+    map $s1 = Memory::gcStats()
+    int $statCost = $s1["total_allocs"] - $s0["total_allocs"]
+
+    int $structSum = 0
+    int $i = 0
+    while ($i < 1000) {
+        AccPair $p = new AccPair($i, $i * 8)
+        int $deadVal = ($p->a + $p->b) * 4
+        $structSum = $structSum + ($p->a + $p->b - $p->a)
+        $i++
+    }
+    map $s2 = Memory::gcStats()
+    int $loopDelta = $s2["total_allocs"] - $s1["total_allocs"]
+    print($structSum)
+    print($loopDelta == $statCost)
+
+    array<int> $arr = [10, 20, 30, 40, 50]
+    int $arrSum = 0
+    int $k = 0
+    while ($k < count($arr)) {
+        ($k >= 0 && $k < count($arr)) ? {
+            $arrSum = $arrSum + $arr[$k]
+        }
+        $k++
+    }
+    print($arrSum)
+
+    int $neg = -7
+    print($neg * 8)
+    print($neg + 0)
+    print($neg - $neg)
+    print($neg * 0)
+    int $minI = (-9223372036854775807 - 1)
+    print($minI)
+    float $negZero = 0.0 * -1.0
+    print(1.0 / $negZero < 0.0)
+
+    print(pureFib(22))
+    print(impureFibLike(5))
+    print(Phase4PurityTracker::$calls)
+    return 0
+}
+runPhase4Check()
+`
+	const want = "3996000 true 150 -56 -7 0 0 -9223372036854775808 true 17711 5 15"
+
+	cli := wbBuildJossCLI(t)
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "main.joss")
+	if err := os.WriteFile(mainPath, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, stderr := jitAndAOTStreams(t, cli, dir)
+	if stderr != "" || strings.Join(strings.Fields(out), " ") != want {
+		t.Fatalf("JIT/AOT Phase 4 differential mismatch:\nstdout=%q\nstderr=%q\nwant=%q", out, stderr, want)
+	}
+
+	if qemu, err := exec.LookPath("qemu-aarch64"); err == nil {
+		armExe, buildOut, buildErr := wbBuildWithCLI(t, dir, "main.joss", "phase4_opt_arm64", "", "--target", "linux-arm64")
+		if buildErr != nil {
+			t.Fatalf("linux-arm64 build failed: %v\n%s", buildErr, buildOut)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, qemu, armExe)
+		cmd.Dir = dir
+		var armOut, armErr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &armOut, &armErr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("qemu-aarch64 Phase 4 run failed: %v\nout=%q\nerr=%q", err, armOut.String(), armErr.String())
+		}
+		if armOut.String() != out || armErr.String() != stderr {
+			t.Fatalf("linux-arm64 Phase 4 mismatch vs amd64:\narm64=(%q,%q)\namd64=(%q,%q)", armOut.String(), armErr.String(), out, stderr)
+		}
+	}
+}

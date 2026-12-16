@@ -15,7 +15,8 @@ func needsRawMemory(module string) bool {
 		"sys/file_syscalls.linux-amd64.joss", "sys/file_syscalls.linux-arm64.joss",
 		"sys/os.joss", "sys/file_reader.joss", "sys/environment.posix.joss", "sys/environment.windows.joss", "sys/tcp_address.linux.joss", "sys/linux.joss",
 		"sys/tcp_syscalls.linux-amd64.joss", "sys/tcp_syscalls.linux-arm64.joss",
-		"system/cache.joss", "system/channel.joss", "system/events.joss", "system/io_streams.joss", "strings/utf8.joss":
+		"system/cache.joss", "system/channel.joss", "system/events.joss", "system/io_streams.joss", "strings/utf8.joss",
+		"compiler/native/host/bridge.joss":
 		return true
 	}
 	return false

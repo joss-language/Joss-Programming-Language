@@ -221,3 +221,96 @@ print(fib(28));
 			resNat.ExecutableSize, float64(resNat.ExecutableSize)/(1024*1024), natCold, numReqs, natTotal, natRPS, natTotal/numReqs, natRSS)
 	})
 }
+
+func TestBenchmark_Phase4OptimizerGains(t *testing.T) {
+	source := `
+struct BenchVec {
+    int x,
+    int y
+}
+
+public func p4Fib(int $n): int {
+    ($n <= 1) ? {
+        return $n
+    }
+    return p4Fib($n - 1) + p4Fib($n - 2)
+}
+
+public func runBench(): int {
+    int $structAcc = 0
+    int $i = 0
+    while ($i < 100000) {
+        BenchVec $v = new BenchVec($i, $i * 4)
+        $structAcc = $structAcc + $v->x + $v->y
+        $i++
+    }
+
+    array<int> $arr = [1, 2, 3, 4, 5, 6, 7, 8]
+    int $arrAcc = 0
+    int $outer = 0
+    while ($outer < 12500) {
+        int $j = 0
+        while ($j < count($arr)) {
+            ($j >= 0 && $j < count($arr)) ? {
+                $arrAcc = $arrAcc + $arr[$j]
+            }
+            $j++
+        }
+        $outer++
+    }
+
+    int $f = p4Fib(28)
+    print($structAcc)
+    print($arrAcc)
+    print($f)
+    return 0
+}
+runBench()
+`
+	tLower0 := time.Now()
+	p := parser.NewParser(parser.NewLexer(source))
+	prog := p.ParseProgram()
+	if len(p.Errors()) > 0 {
+		t.Fatalf("parse errors: %v", p.Errors())
+	}
+	units := []analyzer.SourceUnit{{Path: "phase4_bench.joss", Program: prog}}
+	prep := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
+	if prep.HasErrors() {
+		t.Fatalf("analysis errors: %v", prep.Diagnostics)
+	}
+	irProg, err := ir.NewLowerer(prep, nil).LowerProgram("phase4_bench")
+	if err != nil {
+		t.Fatalf("lowering failed: %v", err)
+	}
+	if err := ir.NewVerifier().Verify(irProg); err != nil {
+		t.Fatalf("verify failed: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	outExe := filepath.Join(tmpDir, "phase4_bench")
+	if runtime.GOOS == "windows" {
+		outExe += ".exe"
+	}
+	res, err := backend.BuildProgram(irProg, backend.BuildOptions{
+		Target:     backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH},
+		Backend:    backend.BackendAuto,
+		OutputPath: outExe,
+	})
+	if err != nil {
+		t.Fatalf("BuildProgram failed: %v", err)
+	}
+	compileDur := time.Since(tLower0)
+
+	tRun0 := time.Now()
+	out, err := exec.Command(outExe).CombinedOutput()
+	runDur := time.Since(tRun0)
+	if err != nil {
+		t.Fatalf("phase4_bench run failed: %v\n%s", err, string(out))
+	}
+	got := strings.Join(strings.Fields(string(out)), " ")
+	const want = "24999750000 450000 317811"
+	if got != want {
+		t.Fatalf("phase4_bench output mismatch: got=%q want=%q", got, want)
+	}
+	t.Logf("[Phase 4 Optimizer Gains] compile=%v, exec=%v, binary=%d bytes", compileDur, runDur, res.ExecutableSize)
+}

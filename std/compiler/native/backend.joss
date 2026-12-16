@@ -1,0 +1,234 @@
+// Controlador principal del backend nativo en Joss puro (Wire v1 "JNB1" -> "JBC1").
+
+public class NativeWireReader {
+    public array<int> $data = []
+    public int $pos = 0
+
+    Init(array<int> $data) {
+        $this->data = $data
+        $this->pos = 0
+    }
+
+    public func ensure(int $n): void {
+        guard ($n >= 0 && $this->pos + $n <= count($this->data)) : {
+            throw "JOSS-WIRE-002: paquete IR truncado en offset " . strval($this->pos)
+        }
+    }
+
+    public func u8(): int {
+        $this->ensure(1)
+        int $v = __joss_bit_and($this->data [$this->pos], 255)
+        $this->pos = $this->pos + 1
+        return $v
+    }
+
+    public func u32(): int {
+        $this->ensure(4)
+        int $b0 = __joss_bit_and($this->data [$this->pos], 255)
+        int $b1 = __joss_bit_and($this->data [$this->pos + 1], 255)
+        int $b2 = __joss_bit_and($this->data [$this->pos + 2], 255)
+        int $b3 = __joss_bit_and($this->data [$this->pos + 3], 255)
+        $this->pos = $this->pos + 4
+        return __joss_bit_or(__joss_bit_or($b0, $b1 << 8), __joss_bit_or($b2 << 16, $b3 << 24))
+    }
+
+    public func i64(): int {
+        $this->ensure(8)
+        int $lo = $this->u32()
+        int $hi = $this->u32()
+        return __joss_bit_or($lo, $hi << 32)
+    }
+
+    public func str(): string {
+        int $len = $this->u32()
+        $this->ensure($len)
+        guard ($len > 0) : {
+            return ""
+        }
+        // Decodificación ASCII/byte segura a string
+        array<string> $parts = []
+        int $i = 0
+        while ($i < $len) {
+            int $ch = __joss_bit_and($this->data [$this->pos + $i], 255)
+            $parts [] = chr($ch)
+            $i++
+        }
+        $this->pos = $this->pos + $len
+        return implode("", $parts)
+    }
+}
+
+public class NativeBackendDriver {
+    public static func compileWireBytes(array<int> $req): array<int> {
+        NativeWireReader $r = new NativeWireReader($req)
+        guard (count($req) >= 8) : {
+            throw "JOSS-WIRE-001: cabecera wire demasiado corta"
+        }
+        int $m0 = $r->u8()
+        int $m1 = $r->u8()
+        int $m2 = $r->u8()
+        int $m3 = $r->u8()
+        guard ($m0 == 74 && $m1 == 78 && $m2 == 66 && $m3 == 49) : {
+            throw "JOSS-WIRE-001: firma mágica wire inválida (se esperaba JNB1)"
+        }
+        int $version = $r->u32()
+        guard ($version == 1) : {
+            throw "JOSS-WIRE-001: versión de contrato IR no soportada: " . strval($version)
+        }
+
+        string $targetOS = $r->str()
+        string $targetArch = $r->str()
+        string $sinkMode = $r->str()
+        bool $guiMode = ($r->u8() != 0)
+        guard ($sinkMode == "aot" || $sinkMode == "jit") : {
+            throw "JOSS-WIRE-003: sinkMode inválido: " . $sinkMode
+        }
+
+        int $numGlobals = $r->u32()
+        array<NativeWireGlobal> $globals = []
+        int $gi = 0
+        while ($gi < $numGlobals) {
+            string $gn = $r->str()
+            string $gt = $r->str()
+            $globals [] = new NativeWireGlobal($gn, $gt)
+            $gi++
+        }
+
+        int $numFuncs = $r->u32()
+        array<NativeWireFunction> $functions = []
+        int $fi = 0
+        while ($fi < $numFuncs) {
+            string $fnName = $r->str()
+            string $retType = $r->str()
+            int $numParams = $r->u32()
+            array<string> $pNames = []
+            int $pi = 0
+            while ($pi < $numParams) {
+                $r->u32()
+                $pNames [] = $r->str()
+                $r->str()
+                $pi++
+            }
+            int $numBlocks = $r->u32()
+            array<NativeWireBlock> $blocks = []
+            int $bi = 0
+            while ($bi < $numBlocks) {
+                string $lbl = $r->str()
+                int $numInsts = $r->u32()
+                array<NativeWireInst> $insts = []
+                int $ii = 0
+                while ($ii < $numInsts) {
+                    string $op = $r->str()
+                    string $dest = $r->str()
+                    string $destType = $r->str()
+                    string $callee = $r->str()
+                    string $extra = $r->str()
+                    int $numArgs = $r->u32()
+                    array<NativeWireOperand> $args = []
+                    int $ai = 0
+                    while ($ai < $numArgs) {
+                        $args [] = NativeBackendDriver::readOperand($r)
+                        $ai++
+                    }
+                    $insts [] = new NativeWireInst($op, $dest, $destType, $callee, $extra, $args)
+                    $ii++
+                }
+                string $termOp = $r->str()
+                int $numTermOps = $r->u32()
+                array<NativeWireOperand> $tOps = []
+                int $ti = 0
+                while ($ti < $numTermOps) {
+                    $tOps [] = NativeBackendDriver::readOperand($r)
+                    $ti++
+                }
+                int $numSuccs = $r->u32()
+                array<string> $succs = []
+                int $si = 0
+                while ($si < $numSuccs) {
+                    $succs [] = $r->str()
+                    $si++
+                }
+                $blocks [] = new NativeWireBlock($lbl, $insts, $termOp, $tOps, $succs)
+                $bi++
+            }
+            $functions [] = new NativeWireFunction($fnName, $retType, $pNames, $blocks)
+            $fi++
+        }
+
+        NativeWireProgram $prog = new NativeWireProgram($globals, $functions)
+        NativeABIDescriptor $abi = selectNativeABI($targetOS, $targetArch)
+        NativeIRSelector $sel = new NativeIRSelector($abi, $sinkMode)
+        NativeSelectorResult $selRes = $sel->selectProgram($prog)
+        NativeBackendImage $img = NativeImageLinker::link($abi, $sinkMode, $guiMode, $selRes->functions, $selRes->rodataPool, $selRes->dataOffsets, $selRes->dataBytes, $selRes->imports)
+        return NativeBackendDriver::encodeSuccessResponse($img)
+    }
+
+    private static func readOperand(NativeWireReader $r): NativeWireOperand {
+        int $kind = $r->u8()
+        string $valType = $r->str()
+        ($kind == 0) ? {
+            return new NativeWireOperand(0, 0, false, "", - 1, $valType)
+        }
+        ($kind == 1 || $kind == 3) ? {
+            int $iv = $r->i64()
+            return new NativeWireOperand($kind, $iv, false, "", - 1, $valType)
+        }
+        ($kind == 2) ? {
+            bool $bv = ($r->u8() != 0)
+            return new NativeWireOperand(2, 0, $bv, "", - 1, $valType)
+        }
+        ($kind == 4 || $kind == 5 || $kind == 7) ? {
+            string $sv = $r->str()
+            return new NativeWireOperand($kind, 0, false, $sv, - 1, $valType)
+        }
+        ($kind == 6) ? {
+            int $pIdx = $r->u32()
+            string $pName = $r->str()
+            return new NativeWireOperand(6, 0, false, $pName, $pIdx, $valType)
+        }
+        throw "JOSS-WIRE-004: kind de operando desconocido: " . strval($kind)
+    }
+
+    public static func encodeErrorResponse(string $errMsg) : array<int> {
+        NativeByteBuffer $out = new NativeByteBuffer()
+        $out->appendBytes([74, 66, 67, 49])->u32(1)->u8(1)
+        $out->u32(strlen($errMsg))->writeASCII($errMsg, false)
+        return $out->bytes
+    }
+
+    private static func encodeSuccessResponse(NativeBackendImage $img) : array<int> {
+        NativeByteBuffer $out = new NativeByteBuffer()
+        $out->appendBytes([74, 66, 67, 49])->u32(1)->u8(0)
+        $out->u32(strlen($img->format))->writeASCII($img->format, false)
+        $out->u32($img->layout->textRVA)->u32($img->layout->rodataRVA)->u32($img->layout->dataRVA)
+        $out->u32($img->dataSize)->u32($img->layout->pageAlign)
+
+        $out->u32(count($img->text))->appendBytes($img->text)
+        $out->u32(count($img->rodata))->appendBytes($img->rodata)
+
+        $out->u32(count($img->dataOffsets))
+        foreach ($img->dataOffsets as $dName => $dOff) {
+            $out->u32(strlen($dName))->writeASCII($dName, false)->u32($dOff)
+        }
+
+        $out->u32(count($img->rodataOffsets))
+        foreach ($img->rodataOffsets as $rName => $rOff) {
+            $out->u32(strlen($rName))->writeASCII($rName, false)->u32($rOff)
+        }
+
+        $out->u32(count($img->relocs))
+        foreach ($img->relocs as $rel) {
+            $out->u32($rel->offset)->u32($rel->kind)->u32(strlen($rel->target))->writeASCII($rel->target, false)->u64($rel->addend)
+        }
+
+        $out->u32(count($img->imports))
+        foreach ($img->imports as $imp) {
+            $out->u32(strlen($imp->library))->writeASCII($imp->library, false)
+            $out->u32(strlen($imp->symbol))->writeASCII($imp->symbol, false)
+            $out->u32($imp->dataSlotOffset)
+        }
+
+        $out->u32(count($img->executableBytes))->appendBytes($img->executableBytes)
+        return $out->bytes
+    }
+}

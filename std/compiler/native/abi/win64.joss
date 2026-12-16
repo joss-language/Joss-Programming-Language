@@ -1,0 +1,29 @@
+// Descriptor ABI compartido y convención Win64 (Windows x86-64).
+
+struct NativeABIDescriptor {
+    string name,
+    string os,
+    string arch,
+    string format,
+    int pointerBytes,
+    int stackAlign,
+    int pageAlign,
+    int shadowSpace,
+    int redZone,
+    int returnReg,
+    int frameReg,
+    int stackReg,
+    array<int> argRegs,
+    array<int> allocatableRegs,
+    array<int> calleeSavedRegs,
+    array<int> scratchRegs,
+    bool usesWinAPI,
+    bool preservesX18,
+    int syscallWrite,
+    int syscallExit,
+    string defaultImportLib
+}
+
+public func nativeWin64ABI(): NativeABIDescriptor {
+    return new NativeABIDescriptor("win64", "windows", "amd64", "pe", 8, 16, 4096, 32, 0, 0, 5, 4, [1, 2, 8, 9], [12, 13, 14, 15, 3, 6, 7, 1, 2, 8, 9], [3, 12, 13, 14, 15], [10, 11], true, false, 0, 0, "KERNEL32.dll")
+}

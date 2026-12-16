@@ -27,3 +27,61 @@ private func __joss_managed_leaf_bytes(int $requested): int {
     }
     return $owner
 }
+
+private func __joss_bytes_new(int $dataPtr, int $length) : int {
+    int $header = __joss_managed_alloc(24)
+    guard ($header != 0) : {
+        throw "JOSS-MEM-007: unable to allocate byte buffer header"
+    }
+    unsafe {
+        explicit * int $slot0 = $header
+        explicit * int $slot1 = $header + 8
+        explicit * int $slot2 = $header + 16
+        (* $slot0) = $dataPtr
+        (* $slot1) = $length
+        (* $slot2) = $length
+    }
+    return $header
+}
+
+private func __joss_mutex_new() : int {
+    return __joss_gc_alloc(16)
+}
+
+// Zero-allocation parser for /proc/self/statm second decimal field (resident pages).
+private func __joss_parse_statm_pages(int $buf, int $length): int {
+    guard ($buf != 0 && $length > 0) : {
+        return 0
+    }
+    int $i = 0
+    while ($i < $length) {
+        int $b = joss_raw_byte($buf + $i)
+        ($b <= 32) ? {
+            break
+        }
+        $i++
+    }
+    while ($i < $length) {
+        int $b = joss_raw_byte($buf + $i)
+        ($b == 0) ? {
+            return 0
+        }
+        ($b > 32) ? {
+            break
+        }
+        $i++
+    }
+    guard ($i < $length) : {
+        return 0
+    }
+    int $pages = 0
+    while ($i < $length) {
+        int $d = joss_raw_byte($buf + $i) - 48
+        ($d < 0 || $d > 9) ? {
+            break
+        }
+        $pages = ($pages * 10) + $d
+        $i++
+    }
+    return $pages
+}

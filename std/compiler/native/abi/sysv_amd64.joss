@@ -1,0 +1,44 @@
+// Convención System V AMD64 ABI (Linux y macOS x86-64) y selector único ABI.
+
+public func nativeSysVAMD64ABI(string $os): NativeABIDescriptor {
+    ($os == "darwin") ? {
+        return new NativeABIDescriptor("sysv_amd64_darwin", "darwin", "amd64", "macho", 8, 16, 4096, 0, 128, 0, 5, 4, [7, 6, 2, 1, 8, 9], [12, 13, 14, 15, 3, 6, 7, 1, 2, 8, 9], [3, 12, 13, 14, 15], [10, 11], false, false, 33554436, 33554433, "/usr/lib/libSystem.B.dylib")
+    }
+    return new NativeABIDescriptor("sysv_amd64", "linux", "amd64", "elf", 8, 16, 4096, 0, 128, 0, 5, 4, [7, 6, 2, 1, 8, 9], [12, 13, 14, 15, 3, 6, 7, 1, 2, 8, 9], [3, 12, 13, 14, 15], [10, 11], false, false, 1, 60, "libc.so.6")
+}
+
+public func selectNativeABI(string $os, string $arch) : NativeABIDescriptor {
+    string $normOS = $os
+    ($normOS == "macos") ? {
+        $normOS = "darwin"
+    }
+    string $normArch = $arch
+    ($normArch == "x86_64") ? {
+        $normArch = "amd64"
+    }
+    ($normArch == "aarch64") ? {
+        $normArch = "arm64"
+    }
+    ($normArch == "amd64") ? {
+        ($normOS == "windows") ? {
+            return nativeWin64ABI()
+        }
+        ($normOS == "linux" || $normOS == "darwin") ? {
+            return nativeSysVAMD64ABI($normOS)
+        }
+        throw "JOSS-ABI-001: SO x86-64 no soportado: " . $os
+    }
+    ($normArch == "arm64") ? {
+        ($normOS == "linux" || $normOS == "android") ? {
+            return nativeAAPCS64ABI($normOS)
+        }
+        ($normOS == "windows") ? {
+            return nativeWindowsARM64ABI()
+        }
+        ($normOS == "darwin") ? {
+            return nativeDarwinARM64ABI()
+        }
+        throw "JOSS-ABI-002: SO AArch64 no soportado: " . $os
+    }
+    throw "JOSS-ABI-003: arquitectura no soportada: " . $arch
+}

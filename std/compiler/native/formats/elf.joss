@@ -1,0 +1,209 @@
+// Generador de ejecutables ELF64 en Joss puro para Linux (amd64/arm64) y Android (arm64).
+
+public class NativeELFGenerator {
+    public static func emitStatic(NativeSectionLayout $layout, array<int> $textBytes, array<int> $rodataBytes, int $dataSize, string $arch): array<int> {
+        int $eMachine = ($arch == "arm64") ? 183 : 62
+        int $pageAlign = 4096
+        int $elfBaseAddr = 4194304
+        int $roLen = count($rodataBytes)
+        int $codeSegmentFileSize = $layout->rodataRVA + (($roLen == 0) ? 1 : $roLen)
+        int $dataFileOffset = $layout->dataRVA
+
+        NativeByteBuffer $out = new NativeByteBuffer()
+
+        // 1. Cabecera ELF64 (64 bytes)
+        $out->appendBytes([127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+        $out->u16(2)
+        $out->u16($eMachine)
+        $out->u32(1)
+        $out->u64($elfBaseAddr + $layout->textRVA)
+        $out->u64(64)
+        $out->u64(0)
+        $out->u32(0)
+        $out->u16(64)
+        $out->u16(56)
+        $out->u16(2)
+        $out->u16(0)
+        $out->u16(0)
+        $out->u16(0)
+
+        // 2. PHDR 0: PT_LOAD (PF_R | PF_X = 5)
+        $out->u32(1)
+        $out->u32(5)
+        $out->u64(0)
+        $out->u64($elfBaseAddr)
+        $out->u64($elfBaseAddr)
+        $out->u64($codeSegmentFileSize)
+        $out->u64($codeSegmentFileSize)
+        $out->u64($pageAlign)
+
+        // 3. PHDR 1: PT_LOAD (PF_R | PF_W = 6)
+        $out->u32(1)
+        $out->u32(6)
+        $out->u64($dataFileOffset)
+        $out->u64($elfBaseAddr + $layout->dataRVA)
+        $out->u64($elfBaseAddr + $layout->dataRVA)
+        $out->u64($dataSize)
+        $out->u64($dataSize)
+        $out->u64($pageAlign)
+
+        $out->padTo($layout->textRVA, 0)
+        $out->appendBytes($textBytes)
+        $out->padTo($layout->rodataRVA, 0)
+        ($roLen == 0) ? {
+            $out->u8(0)
+        } : {
+            $out->appendBytes($rodataBytes)
+        }
+        $out->padTo($dataFileOffset, 0)
+        $out->pad($dataSize, 0)
+        return $out->bytes
+    }
+
+    public static func emitDynamic(NativeSectionLayout $layout, array<int> $textBytes, array<int> $rodataBytes, int $dataSize, array<NativeImportEntry> $imports, string $os, string $arch): array<int> {
+        (count($imports) == 0) ? {
+            return NativeELFGenerator::emitStatic($layout, $textBytes, $rodataBytes, $dataSize, $arch)
+        }
+        bool $isARM64 = ($arch == "arm64")
+        int $eMachine = $isARM64 ? 183 : 62
+        int $pageAlign = 4096
+        int $elfBaseAddr = 4194304
+        int $relocType = $isARM64 ? 1025 : 6
+        string $interpStr = "/lib64/ld-linux-x86-64.so.2"
+        ($isARM64) ? {
+            $interpStr = ($os == "android") ? "/system/bin/linker64" : "/lib/ld-linux-aarch64.so.1"
+        }
+
+        array<string> $libs = []
+        map<string, bool> $libSeen = {
+    }
+    array<string> $syms = []
+    map<string, bool> $symSeen = {
+}
+foreach ($imports as $imp) {
+    string $lib = $imp->library
+    ($lib == "" || $lib == "c" || $lib == "libc") ? {
+        $lib = ($os == "android") ? "libc.so" : "libc.so.6"
+    }
+    (!isset($libSeen [$lib])) ? {
+        $libSeen [$lib] = true
+        $libs [] = $lib
+    }
+    ($imp->symbol != "" &&!isset($symSeen [$imp->symbol])) ? {
+        $symSeen [$imp->symbol] = true
+        $syms [] = $imp->symbol
+    }
+}
+
+NativeByteBuffer $dynstr = new NativeByteBuffer()
+$dynstr->u8(0)
+array<int> $libNameOff = []
+foreach ($libs as $l) {
+    $libNameOff [] = $dynstr->len()
+    $dynstr->writeASCII($l, true)
+}
+array<int> $symNameOff = []
+foreach ($syms as $s) {
+    $symNameOff [] = $dynstr->len()
+    $dynstr->writeASCII($s, true)
+}
+
+NativeByteBuffer $dynsym = new NativeByteBuffer()
+$dynsym->pad(24, 0)
+foreach ($symNameOff as $so) {
+    $dynsym->u32($so)
+    $dynsym->u8(18)
+    $dynsym->u8(0)
+    $dynsym->u16(0)
+    $dynsym->u64(0)
+    $dynsym->u64(0)
+}
+
+NativeByteBuffer $elfHash = new NativeByteBuffer()
+int $numSyms = count($syms)
+$elfHash->u32(1)
+$elfHash->u32($numSyms + 1)
+$elfHash->u32(($numSyms > 0) ? 1 : 0)
+$elfHash->u32(0)
+int $hi = 1
+while ($hi < $numSyms) {
+    $elfHash->u32($hi + 1)
+    $hi++
+}
+($numSyms > 0) ? {
+    $elfHash->u32(0)
+}
+
+int $interpBytesLen = strlen($interpStr) + 1
+int $metaBaseRVA = nativeAlignUp($layout->rodataRVA + count($rodataBytes) + 16, 16)
+int $interpRVA = $metaBaseRVA
+int $dynstrRVA = nativeAlignUp($interpRVA + $interpBytesLen, 8)
+int $dynsymRVA = nativeAlignUp($dynstrRVA + $dynstr->len(), 8)
+int $hashRVA = nativeAlignUp($dynsymRVA + $dynsym->len(), 8)
+int $relaRVA = nativeAlignUp($hashRVA + $elfHash->len(), 8)
+int $relaSize = $numSyms * 24
+int $dynamicRVA = nativeAlignUp($relaRVA + $relaSize, 8)
+int $dynamicSize = (count($libs) + 10) * 16
+int $rxEndRVA = $dynamicRVA + $dynamicSize
+
+int $dataRVA = $layout->dataRVA
+int $minDataRVA = nativeAlignUp($rxEndRVA, $pageAlign)
+($dataRVA < $minDataRVA) ? {
+    $dataRVA = $minDataRVA
+}
+int $gotRVA = $dataRVA + nativeAlignUp($dataSize, 8)
+int $totalDataSize = ($gotRVA - $dataRVA) + ($numSyms * 8)
+
+NativeByteBuffer $rela = new NativeByteBuffer()
+int $si = 0
+while ($si < $numSyms) {
+    int $slotVA = $elfBaseAddr + $gotRVA + ($si * 8)
+    int $rInfo = (($si + 1) << 32) + $relocType
+    $rela->u64($slotVA)
+    $rela->u64($rInfo)
+    $rela->u64(0)
+    $si++
+}
+
+NativeByteBuffer $dynamic = new NativeByteBuffer()
+foreach ($libNameOff as $lOff) {
+    $dynamic->u64(1)
+    $dynamic->u64($lOff)
+}
+$dynamic->u64(4)->u64($elfBaseAddr + $hashRVA)
+$dynamic->u64(5)->u64($elfBaseAddr + $dynstrRVA)
+$dynamic->u64(6)->u64($elfBaseAddr + $dynsymRVA)
+$dynamic->u64(7)->u64($elfBaseAddr + $relaRVA)
+$dynamic->u64(8)->u64($relaSize)
+$dynamic->u64(9)->u64(24)
+$dynamic->u64(10)->u64($dynstr->len())
+$dynamic->u64(11)->u64(24)
+$dynamic->u64(0)->u64(0)
+
+NativeByteBuffer $out = new NativeByteBuffer()
+$out->appendBytes([127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+$out->u16(2)->u16($eMachine)->u32(1)
+$out->u64($elfBaseAddr + $layout->textRVA)
+$out->u64(64)->u64(0)->u32(0)->u16(64)->u16(56)->u16(4)->u16(0)->u16(0)->u16(0)
+
+// PHDR 0: PT_LOAD (RX)
+$out->u32(1)->u32(5)->u64(0)->u64($elfBaseAddr)->u64($elfBaseAddr)->u64($rxEndRVA)->u64($rxEndRVA)->u64($pageAlign)
+// PHDR 1: PT_LOAD (RW)
+$out->u32(1)->u32(6)->u64($dataRVA)->u64($elfBaseAddr + $dataRVA)->u64($elfBaseAddr + $dataRVA)->u64($totalDataSize)->u64($totalDataSize)->u64($pageAlign)
+// PHDR 2: PT_INTERP
+$out->u32(3)->u32(4)->u64($interpRVA)->u64($elfBaseAddr + $interpRVA)->u64($elfBaseAddr + $interpRVA)->u64($interpBytesLen)->u64($interpBytesLen)->u64(1)
+// PHDR 3: PT_DYNAMIC
+$out->u32(2)->u32(6)->u64($dynamicRVA)->u64($elfBaseAddr + $dynamicRVA)->u64($elfBaseAddr + $dynamicRVA)->u64($dynamic->len())->u64($dynamic->len())->u64(8)
+
+$out->padTo($layout->textRVA, 0)->appendBytes($textBytes)
+$out->padTo($layout->rodataRVA, 0)->appendBytes($rodataBytes)
+$out->padTo($interpRVA, 0)->writeASCII($interpStr, true)
+$out->padTo($dynstrRVA, 0)->appendBytes($dynstr->bytes)
+$out->padTo($dynsymRVA, 0)->appendBytes($dynsym->bytes)
+$out->padTo($hashRVA, 0)->appendBytes($elfHash->bytes)
+$out->padTo($relaRVA, 0)->appendBytes($rela->bytes)
+$out->padTo($dynamicRVA, 0)->appendBytes($dynamic->bytes)
+$out->padTo($dataRVA, 0)->pad($totalDataSize, 0)
+return $out->bytes
+}
+}

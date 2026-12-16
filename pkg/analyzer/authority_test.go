@@ -277,3 +277,54 @@ public func allocAndTimer(): int {
 		t.Fatalf("authorized embedded unit unexpectedly failed with JOSS-MEM-006: %v", ds)
 	}
 }
+
+func TestTransitiveDependencyPrivilegeIsolation(t *testing.T) {
+	parse := func(path, src string) SourceUnit {
+		t.Helper()
+		p := parser.NewParser(parser.NewLexer(src))
+		u := SourceUnit{Path: path, Program: p.ParseProgram()}
+		if len(p.Errors()) != 0 {
+			t.Fatalf("%s parse errors: %v", path, p.Errors())
+		}
+		return u
+	}
+
+	app := parse("app.joss", `public func main(): int { return helper() }`)
+	dep := parse("dep.joss", `public func helper(): int { unsafe { return __joss_gc_allocate(8) } }`)
+	ds := Analyze([]SourceUnit{app, dep}, NewEnvironment())
+	if !hasCode(ds, "JOSS-MEM-006") {
+		t.Fatalf("expected dependency call to __joss_gc_allocate to fail with JOSS-MEM-006, got %v", ds)
+	}
+
+	// Unsafe struct fields and raw pointer expressions must not leak outside unsafe blocks.
+	unsafeLib := parse("unsafe_lib.joss", `unsafe {
+		struct UnsafeBox {
+			explicit *int $ptr
+		}
+	}`)
+	caller := parse("main.joss", `public func useBox(UnsafeBox $box): void {
+		var $x = $box->ptr
+		print($x)
+	}`)
+	ds = Analyze([]SourceUnit{unsafeLib, caller}, NewEnvironment())
+	if !hasCode(ds, "JOSS-MEM-004") && !hasCode(ds, "JOSS-MEM-006") {
+		t.Fatalf("expected raw pointer field read outside unsafe to be rejected, got %v", ds)
+	}
+}
+
+func TestCompoundAndIndirectPrivilegedRestrictions(t *testing.T) {
+	for _, tc := range []struct {
+		name, src, code string
+	}{
+		{"array_raw_ptr_outside_unsafe", `public func f(): void { explicit array<*int> $a = [] }`, "JOSS-MEM-004"},
+		{"map_raw_ptr_outside_unsafe", `public func f(): void { explicit map<string, *int> $m = {} }`, "JOSS-MEM-004"},
+		{"own_raw_ptr_outside_unsafe", `public func f(): void { own<*int> $o = 0 }`, "JOSS-MEM-004"},
+		{"indirect_ternary_extern", "extern \"C\" library \"sample\" { public func probe(): int; }\npublic func f(bool $c): int { unsafe { return ($c ? probe : probe)() } }", "JOSS-MEM-004"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if prep := analyzeMemorySnippet(t, tc.src); !hasDiagCode(prep, tc.code) {
+				t.Fatalf("expected %s, got %v", tc.code, prep.Diagnostics)
+			}
+		})
+	}
+}

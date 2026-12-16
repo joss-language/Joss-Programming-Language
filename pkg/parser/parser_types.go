@@ -17,13 +17,6 @@ func (p *Parser) parseTypeReference() Token {
 	token := p.curToken
 	first := p.parseSingleType()
 	parts := []string{first}
-	// Joss accepts both the canonical prefix spelling `*T` and the familiar
-	// C-family postfix spelling `T*`. The AST always stores `*T` so the type
-	// system, analyzer and native IR have one representation.
-	for p.peekToken.Type == ASTERISK {
-		p.nextToken()
-		parts[0] = "*" + parts[0]
-	}
 	for p.peekToken.Type == TYPE_UNION {
 		p.nextToken()
 		if !isTypeStart(p.peekToken) {
@@ -80,6 +73,14 @@ func (p *Parser) parseSingleType() string {
 			p.addError(p.peekToken, "Se esperaba `>` para cerrar el tipo genérico.")
 		}
 		name = name + "<" + strings.Join(genericParts, ", ") + ">"
+	}
+	// Joss accepts both the canonical prefix spelling `*T` and C-family postfix
+	// spelling `T*`. Normalize atom/generic postfix pointers before union/explicit
+	// wrappers so `null | u8*` and `explicit u8*` normalize to `null|*u8` and
+	// `explicit *u8`.
+	for p.peekToken.Type == ASTERISK {
+		p.nextToken()
+		name = "*" + name
 	}
 	return name
 }

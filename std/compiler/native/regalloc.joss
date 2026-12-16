@@ -1,0 +1,155 @@
+// Asignador de registros Linear Scan con reserva de callee-saved y derrame automático a pila.
+
+struct NativeVRegLocation {
+    int vreg,
+    bool inReg,
+    int reg,
+    int slotOffset
+}
+
+struct NativeLiveRange {
+    int vreg,
+    int startPos,
+    int endPos
+}
+
+public class NativeLinearScanAllocator {
+    public NativeABIDescriptor $abi = nativeSysVAMD64ABI("linux")
+    public map<string, NativeVRegLocation> $locations = {
+}
+public array<int> $usedCalleeSaved = []
+public int $nextSlotOffset = 8
+public int $frameBytes = 16
+
+Init(NativeABIDescriptor $abi) {
+    $this->abi = $abi
+}
+
+public func reset(int $reservedSlotBytes = 0): void {
+    $this->locations = {
+}
+$this->usedCalleeSaved = []
+$this->nextSlotOffset = ($reservedSlotBytes > 0) ? $reservedSlotBytes + 8 : 8
+$this->frameBytes = nativeAlignUp($this->nextSlotOffset + 16, 16)
+}
+
+private func isScratchClobberedReg(int $reg): bool {
+    ($this->abi->arch == "amd64") ? {
+        // RAX(0), RCX(1), RDX(2), R10(10), R11(11) se usan en ABI/idiv/shl/scratch
+        return $reg == 0 || $reg == 1 || $reg == 2 || $reg == 10 || $reg == 11
+    }
+    // X0(0), X14(14), X15(15), X16(16), X17(17) se usan como retorno y scratch
+    return $reg == 0 || $reg == 14 || $reg == 15 || $reg == 16 || $reg == 17
+}
+
+public func allocate(array<NativeLiveRange> $ranges, bool $calleeSavedOnly) : void {
+    array<int> $pool = []
+    foreach ($this->abi->calleeSavedRegs as $r) {
+        $pool [] = $r
+    }
+    (!$calleeSavedOnly) ? {
+        foreach ($this->abi->allocatableRegs as $r) {
+            (!$this->isScratchClobberedReg($r)) ? {
+                bool $seen = false
+                foreach ($pool as $p) {
+                    ($p == $r) ? {
+                        $seen = true
+                    }
+                }
+                (!$seen) ? {
+                    $pool [] = $r
+                }
+            }
+        }
+    }
+
+    // Ordenación por startPos (inserción simple segura)
+    array<NativeLiveRange> $sorted = []
+    foreach ($ranges as $item) {
+        $sorted [] = $item
+    }
+    int $i = 1
+    while ($i < count($sorted)) {
+        NativeLiveRange $key = $sorted [$i]
+        int $j = $i - 1
+        while ($j >= 0 && $sorted [$j]->startPos > $key->startPos) {
+            $sorted [$j + 1] = $sorted [$j]
+            $j = $j - 1
+        }
+        $sorted [$j + 1] = $key
+        $i++
+    }
+
+    array<NativeLiveRange> $active = []
+    map<string, int> $activeReg = {
+}
+map<string, bool> $freeReg = {
+}
+foreach ($pool as $r) {
+    $freeReg [strval($r)] = true
+}
+
+foreach ($sorted as $cur) {
+    // Expirar intervalos terminados antes de cur.startPos
+    array<NativeLiveRange> $kept = []
+    foreach ($active as $act) {
+        ($act->endPos < $cur->startPos) ? {
+            int $rFreed = $activeReg [strval($act->vreg)]
+            $freeReg [strval($rFreed)] = true
+        } : {
+            $kept [] = $act
+        }
+    }
+    $active = $kept
+
+    int $chosen = - 1
+    foreach ($pool as $cand) {
+        ($chosen < 0 && $freeReg [strval($cand)]) ? {
+            $chosen = $cand
+        }
+    }
+    ($chosen >= 0) ? {
+        $freeReg [strval($chosen)] = false
+        $active [] = $cur
+        $activeReg [strval($cur->vreg)] = $chosen
+        $this->locations [strval($cur->vreg)] = new NativeVRegLocation($cur->vreg, true, $chosen, 0)
+        $this->recordIfCalleeSaved($chosen)
+    } : {
+        int $slot = $this->nextSlotOffset
+        $this->nextSlotOffset = $this->nextSlotOffset + 8
+        $this->locations [strval($cur->vreg)] = new NativeVRegLocation($cur->vreg, false, - 1, $slot)
+    }
+}
+int $saveBytes = count($this->usedCalleeSaved) * 8
+$this->frameBytes = nativeAlignUp($this->nextSlotOffset + $saveBytes + $this->abi->shadowSpace + 16, 16)
+}
+
+public func getLocation(int $vreg) : NativeVRegLocation {
+    string $k = strval($vreg)
+    guard (isset($this->locations [$k])) : {
+        throw "JOSS-RA-001: vreg no asignado: " . $k
+    }
+    return $this->locations [$k]
+}
+
+public func allocSlot() : int {
+    int $slot = $this->nextSlotOffset
+    $this->nextSlotOffset = $this->nextSlotOffset + 8
+    $this->frameBytes = nativeAlignUp($this->nextSlotOffset + count($this->usedCalleeSaved) * 8 + $this->abi->shadowSpace + 16, 16)
+    return $slot
+}
+
+private func recordIfCalleeSaved(int $reg) : void {
+    foreach ($this->abi->calleeSavedRegs as $cs) {
+        ($cs == $reg) ? {
+            foreach ($this->usedCalleeSaved as $already) {
+                ($already == $reg) ? {
+                    return
+                }
+            }
+            $this->usedCalleeSaved [] = $reg
+            return
+        }
+    }
+}
+}

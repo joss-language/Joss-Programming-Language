@@ -68,6 +68,23 @@ func Reference(operation string, variant uint32) (*ReferencePlan, error) {
 	return plan, nil
 }
 
+// ReferenceKeyOf returns the canonical (operation, variant) key for an embedded ReferencePlan.
+func ReferenceKeyOf(plan *ReferencePlan) (string, uint32, bool) {
+	if plan == nil {
+		return "", 0, false
+	}
+	t, err := load()
+	if err != nil {
+		return "", 0, false
+	}
+	for k, p := range t.references {
+		if p == plan {
+			return k.operation, k.variant, true
+		}
+	}
+	return "", 0, false
+}
+
 func (p *ReferencePlan) Text() string     { return p.code }
 func (p *ReferencePlan) Mnemonic() string { return p.mnemonic }
 

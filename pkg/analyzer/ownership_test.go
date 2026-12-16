@@ -211,3 +211,47 @@ func TestMemoryLifetimeAcrossBoundaries(t *testing.T) {
 		})
 	}
 }
+
+func TestLoopOwnershipAndBorrowChecker(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+		code string
+	}{
+		{
+			name: "while_moves_outer_owner_repeats",
+			src:  "public func f(bool $c): void { own<int> $r = 1; while ($c) { var $v = move $r; print($v) } }",
+			code: "JOSS-MEM-002",
+		},
+		{
+			name: "while_moves_outer_owner_with_break",
+			src:  "public func f(bool $c): void { own<int> $r = 1; while ($c) { ($c) ? { var $v = move $r; print($v); break } } }",
+			code: "",
+		},
+		{
+			name: "foreach_moves_outer_owner",
+			src:  "public func f(array<int> $items): void { own<int> $r = 1; foreach ($items as $x) { var $v = move $r; print($v) } }",
+			code: "JOSS-MEM-002",
+		},
+		{
+			name: "dowhile_moves_outer_owner",
+			src:  "public func f(bool $c): void { own<int> $r = 1; do { var $v = move $r; print($v) } while ($c) }",
+			code: "JOSS-MEM-002",
+		},
+		{
+			name: "async_rejects_outer_owner_capture",
+			src:  "public func f(): void { own<int> $r = 1; var $t = async { print($r) }; print($t) }",
+			code: "JOSS-MEM-003",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := analyzeMemorySnippet(t, tc.src)
+			if tc.code != "" && !hasDiagCode(p, tc.code) {
+				t.Fatalf("expected %s, got %v", tc.code, p.Diagnostics)
+			}
+			if tc.code == "" && p.HasErrors() {
+				t.Fatalf("unexpected diagnostics: %v", p.Diagnostics)
+			}
+		})
+	}
+}

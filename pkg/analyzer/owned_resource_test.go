@@ -100,3 +100,90 @@ func TestTypedViewContracts(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedAndExclusiveBorrowRules(t *testing.T) {
+	const header = `
+public class JossIntView {
+    public func Init(array<int> $owner, int $start, int $length): void {}
+    public func get(int $idx): int { return 0 }
+    public func subview(int $start, int $length): JossIntView { return new JossIntView([], 0, 0) }
+}
+public func array_push(array<int> $arr, int $val): void {}
+public func mutate(ref array<int> $arr): void {}
+`
+	for _, tc := range []struct {
+		name string
+		body string
+		code string
+	}{
+		{
+			name: "multiple_shared_readers_allowed",
+			body: `array<int> $values = [1, 2, 3]
+slice<int> $a = new JossIntView($values, 0, 2)
+slice<int> $b = new JossIntView($values, 1, 2)
+slice<int> $c = $a->subview(0, 1)
+print($a->get(0) + $b->get(0) + $c->get(0))`,
+			code: "",
+		},
+		{
+			name: "reject_reassignment_while_view_borrowed",
+			body: `array<int> $values = [1, 2, 3]
+slice<int> $v = new JossIntView($values, 0, 2)
+$values = [9]
+print($v->get(0))`,
+			code: "JOSS-MEM-003",
+		},
+		{
+			name: "reject_element_write_while_view_borrowed",
+			body: `array<int> $values = [1, 2, 3]
+slice<int> $v = new JossIntView($values, 0, 2)
+$values[0] = 99
+print($v->get(0))`,
+			code: "JOSS-MEM-003",
+		},
+		{
+			name: "reject_array_push_while_view_borrowed",
+			body: `array<int> $values = [1, 2, 3]
+slice<int> $v = new JossIntView($values, 0, 2)
+array_push($values, 4)
+print($v->get(0))`,
+			code: "JOSS-MEM-003",
+		},
+		{
+			name: "reject_exclusive_ref_while_view_borrowed",
+			body: `array<int> $values = [1, 2, 3]
+slice<int> $v = new JossIntView($values, 0, 2)
+mutate(ref $values)
+print($v->get(0))`,
+			code: "JOSS-MEM-003",
+		},
+		{
+			name: "reject_shared_view_while_exclusive_pointer_active",
+			body: `array<int> $values = [1, 2, 3]
+unsafe {
+    explicit *array<int> $p = &$values
+    slice<int> $v = new JossIntView($values, 0, 2)
+    print($v->get(0))
+}`,
+			code: "JOSS-MEM-003",
+		},
+		{
+			name: "mutation_allowed_after_view_block_ends",
+			body: `array<int> $values = [1, 2, 3]
+{
+    slice<int> $v = new JossIntView($values, 0, 2)
+    print($v->get(0))
+}
+array_push($values, 4)
+$values[0] = 99`,
+			code: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := analyzeMemorySnippet(t, header+"public func f(): void {\n"+tc.body+"\n}")
+			if tc.code == "" && p.HasErrors() || tc.code != "" && !hasDiagCode(p, tc.code) {
+				t.Fatalf("expected %q, got %v", tc.code, p.Diagnostics)
+			}
+		})
+	}
+}

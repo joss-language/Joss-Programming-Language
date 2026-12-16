@@ -78,6 +78,10 @@ func (inv *inventory) scanBindings(owners map[string][]string) error {
 	if err := ir.EmitCheckedDivision(prog, all, emit); err != nil {
 		return err
 	}
+	family = "database"
+	if err := ir.EmitGranDBStore(prog, label, emit); err != nil {
+		return err
+	}
 	family = "tasks"
 	if err := ir.EmitTimers(prog, true, true, label, emit); err != nil {
 		return err
@@ -89,6 +93,9 @@ func (inv *inventory) scanBindings(owners map[string][]string) error {
 	for _, osName := range []string{"linux", "darwin", "windows", "android"} {
 		family, target = "system", osName+"/any"
 		if err := ir.EmitClock(prog, osName, true, true, label, emit); err != nil {
+			return err
+		}
+		if err := ir.EmitTimezoneData(prog, osName, label, emit); err != nil {
 			return err
 		}
 		if osName == "android" {

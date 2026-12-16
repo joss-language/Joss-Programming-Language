@@ -1,0 +1,40 @@
+private class JossGranDBStore {
+    public static map $tables = {
+}
+public static bool $initialized = false
+}
+
+private func __joss_grandb_seed_tables(): map {
+    map $seeded = {
+}
+return $seeded
+}
+
+private func __joss_grandb_ensure_store(): map {
+    (!JossGranDBStore::$initialized) ? {
+        JossGranDBStore::$initialized = true
+        map $seeded = __joss_grandb_seed_tables()
+        JossGranDBStore::$tables = is_map($seeded) ? $seeded : {
+        }
+    }
+    (!is_map(JossGranDBStore::$tables)) ? {
+        JossGranDBStore::$tables = {
+    }
+}
+return JossGranDBStore::$tables
+}
+
+private func __joss_grandb_store_get(string $tableName) : array {
+    map $tables = __joss_grandb_ensure_store()
+    (!array_key_exists($tableName, $tables)) ? {
+        $tables [$tableName] = []
+    }
+    mixed $rows = $tables [$tableName]
+    return is_array($rows) ? $rows : []
+}
+
+private func __joss_grandb_store_set(string $tableName, array $rows) : bool {
+    map $tables = __joss_grandb_ensure_store()
+    $tables [$tableName] = $rows
+    return true
+}

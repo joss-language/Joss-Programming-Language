@@ -1,0 +1,127 @@
+// Resolución única de reubicaciones IP-relative (x86-64) y ADRP/Branch (AArch64).
+
+public class NativeRelocationResolver {
+    public static func resolve(string $arch, NativeSectionLayout $layout, NativeByteBuffer $text, array<NativeMachineReloc> $relocs, map<string, int> $textSymbols, map<string, int> $rodataOffsets, map<string, int> $dataOffsets, map<string, int> $iatOffsets, int $imageBaseOverride = - 1): void {
+        int $baseAddr = ($imageBaseOverride >= 0) ? $imageBaseOverride : $layout->baseAddr
+        foreach ($relocs as $rel) {
+            ($rel->kind == 1) ? {
+                guard (isset($textSymbols [$rel->target])) : {
+                    throw "JOSS-REL-001: símbolo .text no resuelto: " . $rel->target
+                }
+                int $targetVA = $baseAddr + $layout->textRVA + $textSymbols [$rel->target] + $rel->addend
+                int $nextIP = $baseAddr + $layout->textRVA + $rel->offset + 4
+                int $disp = $targetVA - $nextIP
+                NativeRelocationResolver::checkRel32Range($disp, $rel->target)
+                $text->patchU32($rel->offset, $disp)
+            }
+            ($rel->kind == 2) ? {
+                int $rOff = NativeRelocationResolver::lookupOffset($rodataOffsets, $rel->target, ".rodata")
+                int $targetVA = $baseAddr + $layout->rodataRVA + $rOff + $rel->addend
+                int $nextIP = $baseAddr + $layout->textRVA + $rel->offset + 4
+                int $disp = $targetVA - $nextIP
+                NativeRelocationResolver::checkRel32Range($disp, $rel->target)
+                $text->patchU32($rel->offset, $disp)
+            }
+            ($rel->kind == 3) ? {
+                int $dOff = NativeRelocationResolver::lookupOffset($dataOffsets, $rel->target, ".data")
+                int $targetVA = $baseAddr + $layout->dataRVA + $dOff + $rel->addend
+                int $nextIP = $baseAddr + $layout->textRVA + $rel->offset + 4
+                int $disp = $targetVA - $nextIP
+                NativeRelocationResolver::checkRel32Range($disp, $rel->target)
+                $text->patchU32($rel->offset, $disp)
+            }
+            ($rel->kind == 4) ? {
+                int $iOff = NativeRelocationResolver::lookupOffset($iatOffsets, $rel->target, "IAT/GOT")
+                int $targetVA = $baseAddr + $iOff + $rel->addend
+                int $nextIP = $baseAddr + $layout->textRVA + $rel->offset + 4
+                int $disp = $targetVA - $nextIP
+                NativeRelocationResolver::checkRel32Range($disp, $rel->target)
+                $text->patchU32($rel->offset, $disp)
+            }
+            ($rel->kind == 5) ? {
+                guard (isset($textSymbols [$rel->target])) : {
+                    throw "JOSS-REL-002: destino ARM64 b/bl no resuelto: " . $rel->target
+                }
+                int $byteDelta = ($textSymbols [$rel->target] + $rel->addend) - $rel->offset
+                guard (($byteDelta % 4) == 0 && $byteDelta >= - 134217728 && $byteDelta <= 134217724) : {
+                    throw "JOSS-REL-003: salto ARM64 b26 fuera de rango hacia " . $rel->target
+                }
+                int $word = $text->readU32($rel->offset)
+                int $imm26 = __joss_bit_and($byteDelta >> 2, 67108863)
+                int $cleared = $word - __joss_bit_and($word, 67108863)
+                $text->patchU32($rel->offset, __joss_bit_or($cleared, $imm26))
+            }
+            ($rel->kind == 6) ? {
+                guard (isset($textSymbols [$rel->target])) : {
+                    throw "JOSS-REL-004: destino ARM64 b.cond no resuelto: " . $rel->target
+                }
+                int $byteDelta = ($textSymbols [$rel->target] + $rel->addend) - $rel->offset
+                guard (($byteDelta % 4) == 0 && $byteDelta >= - 1048576 && $byteDelta <= 1048572) : {
+                    throw "JOSS-REL-005: salto condicional ARM64 fuera de rango hacia " . $rel->target
+                }
+                int $word = $text->readU32($rel->offset)
+                int $imm19 = __joss_bit_and($byteDelta >> 2, 524287)
+                int $mask = 524287 << 5
+                int $cleared = $word - __joss_bit_and($word, $mask)
+                $text->patchU32($rel->offset, __joss_bit_or($cleared, $imm19 << 5))
+            }
+            ($rel->kind == 7 || $rel->kind == 8 || $rel->kind == 9) ? {
+                int $targetVA = 0
+                ($rel->kind == 7) ? {
+                    $targetVA = $baseAddr + $layout->rodataRVA + NativeRelocationResolver::lookupOffset($rodataOffsets, $rel->target, ".rodata") + $rel->addend
+                }
+                ($rel->kind == 8) ? {
+                    $targetVA = $baseAddr + $layout->dataRVA + NativeRelocationResolver::lookupOffset($dataOffsets, $rel->target, ".data") + $rel->addend
+                }
+                ($rel->kind == 9) ? {
+                    $targetVA = $baseAddr + NativeRelocationResolver::lookupOffset($iatOffsets, $rel->target, "IAT/GOT") + $rel->addend
+                }
+                int $pcVA = $baseAddr + $layout->textRVA + $rel->offset
+                NativeRelocationResolver::patchARM64AdrpPair($text, $rel->offset, $pcVA, $targetVA)
+            }
+        }
+    }
+
+    private static func lookupOffset(map<string, int> $tbl, string $target, string $secName) : int {
+        guard (isset($tbl [$target])) : {
+            throw "JOSS-REL-006: símbolo en " . $secName . " no encontrado: " . $target
+        }
+        return $tbl [$target]
+    }
+
+    private static func checkRel32Range(int $disp, string $target) : void {
+        guard ($disp >= - 2147483648 && $disp <= 2147483647) : {
+            throw "JOSS-REL-007: desplazamiento rel32 fuera de +-2 GiB hacia " . $target
+        }
+    }
+
+    private static func patchARM64AdrpPair(NativeByteBuffer $text, int $offset, int $pcVA, int $targetVA) : void {
+        int $targetPage = $targetVA >> 12
+        int $pcPage = $pcVA >> 12
+        int $pageDelta = $targetPage - $pcPage
+        guard ($pageDelta >= - 1048576 && $pageDelta <= 1048575) : {
+            throw "JOSS-REL-008: destino ADRP fuera de rango +-4 GiB"
+        }
+        int $imm21 = __joss_bit_and($pageDelta, 2097151)
+        int $immLo = __joss_bit_and($imm21, 3)
+        int $immHi = __joss_bit_and($imm21 >> 2, 524287)
+        int $adrpWord = $text->readU32($offset)
+        int $adrpMask = __joss_bit_or(3 << 29, 524287 << 5)
+        int $adrpCleared = $adrpWord - __joss_bit_and($adrpWord, $adrpMask)
+        $text->patchU32($offset, __joss_bit_or($adrpCleared, __joss_bit_or($immLo << 29, $immHi << 5)))
+
+        int $pageOff = __joss_bit_and($targetVA, 4095)
+        int $pairWord = $text->readU32($offset + 4)
+        int $top = __joss_bit_and($pairWord >> 24, 255)
+        int $imm12 = $pageOff
+        ($top == 249) ? {
+            guard (($pageOff % 8) == 0) : {
+                throw "JOSS-REL-009: LDR/STR 64-bit pageoff desalineado: " . strval($pageOff)
+            }
+            $imm12 = $pageOff >> 3
+        }
+        int $imm12Mask = 4095 << 10
+        int $pairCleared = $pairWord - __joss_bit_and($pairWord, $imm12Mask)
+        $text->patchU32($offset + 4, __joss_bit_or($pairCleared, __joss_bit_and($imm12, 4095) << 10))
+    }
+}

@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -52,5 +53,44 @@ func TestArchitecture_ConstantAndAddressPlans(t *testing.T) {
 			}
 			return true
 		})
+	}
+}
+
+func TestArchitecture_Phase3NoRetiredRuntimeHelpers(t *testing.T) {
+	cmd := exec.Command("go", "run", "./tools/nativeinventory", "--matrix", "--check")
+	cmd.Dir = "../.."
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("native migration matrix check: %v\n%s", err, out)
+	}
+
+	paths, err := filepath.Glob("../../pkg/backend/native/*.go")
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("native backend glob: %v", err)
+	}
+	forbidden := []string{
+		"joss_bcrypt_verify_raw",
+		"emitNativeTimezoneData",
+		`defineLabel("joss_bytes_new")`,
+		`defineLabel("fn_Mutex_new")`,
+		`defineLabel("__joss_grandb_get_tables")`,
+		`defineLabel("fn___joss_db_get_table")`,
+		`defineLabel("fn___joss_db_set_table")`,
+		".rss_skip_f1",
+		".arm_rss_skip_f1",
+	}
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := string(raw)
+		for _, symbol := range forbidden {
+			if strings.Contains(src, symbol) {
+				t.Errorf("%s: retired Phase 3 helper/symbol %q must stay migrated to pure Joss", path, symbol)
+			}
+		}
 	}
 }

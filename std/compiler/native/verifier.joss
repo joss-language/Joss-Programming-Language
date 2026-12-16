@@ -1,0 +1,148 @@
+// Verificador de código máquina tipado previo a la codificación declarativa.
+
+public func nativeMachineIsValidOp(string $op): bool {
+    ($op == "mach.prologue" || $op == "mach.epilogue" || $op == "mach.ret") ? {
+        return true
+    }
+    ($op == "mach.save_callee" || $op == "mach.restore_callee") ? {
+        return true
+    }
+    ($op == "mach.mov_reg" || $op == "mach.mov_imm") ? {
+        return true
+    }
+    ($op == "mach.load_slot" || $op == "mach.store_slot" || $op == "mach.addr_slot") ? {
+        return true
+    }
+    ($op == "mach.load_mem" || $op == "mach.store_mem" || $op == "mach.load_u8" || $op == "mach.store_u8" || $op == "mach.align_stack") ? {
+        return true
+    }
+    ($op == "mach.lea_rodata" || $op == "mach.lea_data" || $op == "mach.load_data" || $op == "mach.store_data") ? {
+        return true
+    }
+    ($op == "mach.add" || $op == "mach.sub" || $op == "mach.mul" || $op == "mach.div" || $op == "mach.mod") ? {
+        return true
+    }
+    ($op == "mach.neg" || $op == "mach.not" || $op == "mach.and" || $op == "mach.or" || $op == "mach.xor") ? {
+        return true
+    }
+    ($op == "mach.shl" || $op == "mach.shr" || $op == "mach.cmp_set") ? {
+        return true
+    }
+    ($op == "mach.jmp" || $op == "mach.jcc" || $op == "mach.cmp_imm_jcc") ? {
+        return true
+    }
+    ($op == "mach.call_label" || $op == "mach.call_reg" || $op == "mach.call_iat" || $op == "mach.syscall") ? {
+        return true
+    }
+    return false
+}
+
+public class NativeMachineVerifier {
+    public func verifyFunctions(string $arch, array<NativeMachineFunction> $functions) : void {
+        guard ($arch == "amd64" || $arch == "arm64") : {
+            throw "JOSS-MACH-VER-001: arquitectura no soportada por verificador de máquina: " . $arch
+        }
+        guard (count($functions) > 0) : {
+            throw "JOSS-MACH-VER-002: el programa de máquina no contiene funciones"
+        }
+        map<string, bool> $definedFuncs = {
+    }
+    foreach ($functions as $fn) {
+        guard ($fn->name != "") : {
+            throw "JOSS-MACH-VER-003: función de máquina sin nombre"
+        }
+        guard (!isset($definedFuncs [$fn->name])) : {
+            throw "JOSS-MACH-VER-004: función de máquina duplicada: " . $fn->name
+        }
+        $definedFuncs [$fn->name] = true
+    }
+    foreach ($functions as $fn) {
+        $this->verifyFunction($arch, $fn, $definedFuncs)
+    }
+}
+
+private func verifyFunction(string $arch, NativeMachineFunction $fn, map<string, bool> $definedFuncs) : void {
+    guard ($fn->frameBytes >= 0 && ($fn->frameBytes % 16) == 0) : {
+        throw "JOSS-MACH-VER-005: frame no alineado a 16 bytes en " . $fn->name
+    }
+    guard ($fn->maxLocalSlots >= 0) : {
+        throw "JOSS-MACH-VER-006: maxLocalSlots negativo en " . $fn->name
+    }
+    guard (count($fn->blocks) > 0) : {
+        throw "JOSS-MACH-VER-007: función sin bloques básicos: " . $fn->name
+    }
+    map<string, bool> $labels = {
+}
+foreach ($fn->blocks as $blk) {
+    guard ($blk->label != "") : {
+        throw "JOSS-MACH-VER-008: bloque sin etiqueta en " . $fn->name
+    }
+    guard (!isset($labels [$blk->label])) : {
+        throw "JOSS-MACH-VER-009: etiqueta de bloque duplicada: " . $blk->label
+    }
+    $labels [$blk->label] = true
+}
+foreach ($fn->blocks as $blk) {
+    foreach ($blk->instructions as $inst) {
+        $this->verifyInstruction($arch, $fn, $blk->label, $inst, $labels, $definedFuncs)
+    }
+}
+}
+
+private func verifyInstruction(string $arch, NativeMachineFunction $fn, string $blockLabel, NativeMachineInstruction $inst, map<string, bool> $labels, map<string, bool> $definedFuncs): void {
+    guard (nativeMachineIsValidOp($inst->op)) : {
+        throw "JOSS-MACH-VER-010: opcode de máquina desconocido '" . $inst->op . "' en " . $fn->name . ":" . $blockLabel
+    }
+    guard ($inst->width == 8 || $inst->width == 32 || $inst->width == 64) : {
+        throw "JOSS-MACH-VER-011: ancho inválido (" . strval($inst->width) . ") en " . $inst->op
+    }
+    foreach ($inst->operands as $op) {
+        guard ($op->kind >= 0 && $op->kind <= 8 && $op->kind != 7) : {
+            throw "JOSS-MACH-VER-012: operando no materializado o inválido (kind=" . strval($op->kind) . ") en " . $inst->op
+        }
+        ($op->kind == 1) ? {
+            ($arch == "amd64") ? {
+                guard (nativeX86IsValidReg($op->reg)) : {
+                    throw "JOSS-MACH-VER-013: registro x86-64 fuera de rango: " . strval($op->reg)
+                }
+            } : {
+                guard (nativeARM64IsValidReg($op->reg)) : {
+                    throw "JOSS-MACH-VER-014: registro AArch64 fuera de rango: " . strval($op->reg)
+                }
+            }
+        }
+        ($op->kind == 3) ? {
+            guard ($op->offset > 0 && ($op->offset % 8) == 0 && $op->offset <= $fn->frameBytes) : {
+                throw "JOSS-MACH-VER-015: slot de pila inválido " . strval($op->offset) . " (frameBytes=" . strval($fn->frameBytes) . ") en " . $fn->name
+            }
+        }
+    }
+    ($inst->op == "mach.jmp" || $inst->op == "mach.jcc") ? {
+        guard (count($inst->operands) == 1 && $inst->operands [0]->kind == 5) : {
+            throw "JOSS-MACH-VER-016: salto sin destino simbólico en " . $fn->name
+        }
+        string $target = $inst->operands [0]->symbol
+        guard (isset($labels [$target]) || isset($definedFuncs [$target])) : {
+            throw "JOSS-MACH-VER-017: salto a etiqueta inexistente '" . $target . "' en " . $fn->name
+        }
+    }
+    ($inst->op == "mach.cmp_imm_jcc") ? {
+        guard (count($inst->operands) == 3 && $inst->operands [0]->kind == 1 && $inst->operands [1]->kind == 2 && $inst->operands [2]->kind == 5) : {
+            throw "JOSS-MACH-VER-018: cmp_imm_jcc mal formado en " . $fn->name
+        }
+        string $target = $inst->operands [2]->symbol
+        guard (isset($labels [$target]) || isset($definedFuncs [$target])) : {
+            throw "JOSS-MACH-VER-017: salto a etiqueta inexistente '" . $target . "' en " . $fn->name
+        }
+    }
+    ($inst->op == "mach.call_label") ? {
+        guard (count($inst->operands) == 1 && $inst->operands [0]->kind == 5) : {
+            throw "JOSS-MACH-VER-019: call_label sin destino en " . $fn->name
+        }
+        string $callee = $inst->operands [0]->symbol
+        guard (isset($definedFuncs [$callee])) : {
+            throw "JOSS-MACH-VER-020: llamada a función no definida '" . $callee . "'"
+        }
+    }
+}
+}

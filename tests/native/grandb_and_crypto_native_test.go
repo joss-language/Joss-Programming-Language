@@ -1,6 +1,8 @@
 package native_test
 
 import (
+	"bytes"
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"golang.org/x/crypto/pbkdf2"
@@ -10,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
@@ -183,5 +186,149 @@ foreach ($digest%d as $byte%d) { print($byte%d) }
 	got, exit, err := compileAndRunNative(t, source.String(), "pbkdf2_full")
 	if err != nil || exit != 0 || strings.TrimSpace(got) != strings.TrimSpace(want.String()) {
 		t.Fatalf("PBKDF2 mismatch exit=%d err=%v got=%q", exit, err, got)
+	}
+}
+
+func TestPhase3_GranDBInMemoryStoreAndSeedTables(t *testing.T) {
+	sourceInMem := `
+int $ins1 = GranDB::table("users")->insert({"name": "Alice", "role": "admin"})
+int $ins2 = GranDB::table("users")->insert({"name": "Bob", "role": "member"})
+array $all = GranDB::table("users")->get()
+array $admins = GranDB::table("users")->where("role", "admin")->get()
+int $upd = GranDB::table("users")->where("name", "Bob")->update({"role": "lead"})
+var $bob = GranDB::table("users")->where("name", "Bob")->first()
+int $del = GranDB::table("users")->where("name", "Alice")->delete()
+array $after = GranDB::table("users")->get()
+print($ins1)
+print($ins2)
+print(count($all))
+print(count($admins))
+print($upd)
+print($bob["role"])
+print($del)
+print(count($after))
+print($after[0]["name"])
+`
+	const wantInMem = "1 2 2 1 1 lead 1 1 Bob"
+
+	cli := wbBuildJossCLI(t)
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "main.joss")
+	if err := os.WriteFile(mainPath, []byte(sourceInMem), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr := jitAndAOTStreams(t, cli, dir)
+	if stderr != "" || strings.Join(strings.Fields(out), " ") != wantInMem {
+		t.Fatalf("JIT/AOT GranDB in-memory mismatch:\nstdout=%q\nstderr=%q\nwant=%q", out, stderr, wantInMem)
+	}
+	runQemuARM64 := func(exe string) ([]byte, []byte, bool, error) {
+		qemu, err := exec.LookPath("qemu-aarch64")
+		if err != nil {
+			return nil, nil, false, nil
+		}
+		var args []string
+		if _, err := os.Stat("/usr/aarch64-linux-gnu/lib/ld-linux-aarch64.so.1"); err == nil {
+			args = []string{"-L", "/usr/aarch64-linux-gnu", exe}
+		} else if _, err := os.Stat("/lib/ld-linux-aarch64.so.1"); err == nil {
+			args = []string{exe}
+		} else {
+			return nil, nil, false, nil
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, qemu, args...)
+		cmd.Dir = dir
+		var armOut, armErr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &armOut, &armErr
+		err = cmd.Run()
+		return armOut.Bytes(), armErr.Bytes(), true, err
+	}
+
+	if _, err := exec.LookPath("qemu-aarch64"); err == nil {
+		armExe, buildOut, buildErr := wbBuildWithCLI(t, dir, "main.joss", "phase3_grandb_inmem_arm64", "", "--target", "linux-arm64")
+		if buildErr != nil {
+			t.Fatalf("linux-arm64 in-memory GranDB build failed: %v\n%s", buildErr, buildOut)
+		}
+		if armOut, armErr, ran, err := runQemuARM64(armExe); ran {
+			if err != nil {
+				t.Fatalf("qemu-aarch64 in-memory GranDB run failed: %v\nout=%q\nerr=%q", err, string(armOut), string(armErr))
+			}
+			if string(armOut) != out || string(armErr) != stderr {
+				t.Fatalf("linux-arm64 in-memory GranDB mismatch vs amd64:\narm64=(%q,%q)\namd64=(%q,%q)", string(armOut), string(armErr), out, stderr)
+			}
+		}
+	}
+
+	sourceSeeded := `
+array $seeded = GranDB::table("seeded_items")->get()
+var $first = GranDB::table("seeded_items")->where("id", "1")->first()
+int $upd = GranDB::table("seeded_items")->where("id", "2")->update({"label": "beta2"})
+var $second = GranDB::table("seeded_items")->where("id", "2")->first()
+print(count($seeded))
+print($first["label"])
+print($upd)
+print($second["label"])
+`
+	const wantSeeded = "2 alpha 1 beta2"
+
+	p := parser.NewParser(parser.NewLexer(sourceSeeded))
+	prog := p.ParseProgram()
+	if len(p.Errors()) > 0 {
+		t.Fatalf("parser errors: %v", p.Errors())
+	}
+	units := append([]analyzer.SourceUnit{{Path: "grandb_seeded.joss", Program: prog}}, std.GetStdlibUnits()...)
+	prep := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
+	if prep.HasErrors() {
+		t.Fatalf("analyzer errors: %v", prep.Diagnostics)
+	}
+	irProg, err := ir.NewLowerer(prep, nil).LowerProgram("grandb_seeded")
+	if err != nil {
+		t.Fatalf("lowering failed: %v", err)
+	}
+	seeds := map[string][]map[string]string{
+		"seeded_items": {
+			{"id": "1", "label": "alpha"},
+			{"id": "2", "label": "beta"},
+		},
+	}
+
+	hostExe := filepath.Join(dir, "grandb_seeded_host")
+	if runtime.GOOS == "windows" {
+		hostExe += ".exe"
+	}
+	if _, err := backend.BuildProgram(irProg, backend.BuildOptions{
+		Target:     backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH},
+		Backend:    backend.BackendAuto,
+		OutputPath: hostExe,
+		SeedTables: seeds,
+	}); err != nil {
+		t.Fatalf("host BuildProgram(SeedTables) failed: %v", err)
+	}
+	hostOut, hostErr := exec.Command(hostExe).CombinedOutput()
+	if hostErr != nil {
+		t.Fatalf("host seeded binary failed: %v\n%s", hostErr, string(hostOut))
+	}
+	if strings.Join(strings.Fields(string(hostOut)), " ") != wantSeeded {
+		t.Fatalf("host seeded GranDB mismatch: got=%q want=%q", string(hostOut), wantSeeded)
+	}
+
+	if _, err := exec.LookPath("qemu-aarch64"); err == nil {
+		armSeedExe := filepath.Join(dir, "grandb_seeded_arm64")
+		if _, err := backend.BuildProgram(irProg, backend.BuildOptions{
+			Target:     backend.Target{OS: "linux", Arch: "arm64"},
+			Backend:    backend.BackendAuto,
+			OutputPath: armSeedExe,
+			SeedTables: seeds,
+		}); err != nil {
+			t.Fatalf("arm64 BuildProgram(SeedTables) failed: %v", err)
+		}
+		if armSeedOut, armSeedErr, ran, err := runQemuARM64(armSeedExe); ran {
+			if err != nil {
+				t.Fatalf("arm64 seeded binary failed: %v\nout=%q\nerr=%q", err, string(armSeedOut), string(armSeedErr))
+			}
+			if string(armSeedOut) != string(hostOut) {
+				t.Fatalf("arm64 seeded GranDB mismatch vs amd64: arm64=%q amd64=%q", string(armSeedOut), string(hostOut))
+			}
+		}
 	}
 }

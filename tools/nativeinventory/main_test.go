@@ -204,3 +204,50 @@ func TestPublishedRuntimeBindings(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrationMatrixGeneration(t *testing.T) {
+	inv := &inventory{
+		Privileges: map[string]map[string]int{
+			"joss.unsafe": {"std/mem/arena.joss": 1},
+		},
+		Families: map[string]family{
+			"runtime":  {Category: "Runtime", Phase: "3", Destination: "std/mem", Contract: "Verified memory"},
+			"encoding": {Category: "ISA", Phase: "5", Destination: "std/compiler/native/isa", Contract: "Declarative"},
+		},
+		Operations: map[string]*operation{
+			"symbol:foo": {
+				Family: "runtime",
+				Status: "migrated",
+				Variants: []*variant{
+					{Platform: "x86-64", Selection: map[string]int{"selectForm": 2}},
+					{Platform: "aarch64", Selection: map[string]int{"selectForm": 1}},
+				},
+			},
+			"native:bar": {
+				Family: "encoding",
+				Status: "pending",
+				Variants: []*variant{
+					{Platform: "x86-64", Emission: map[string]int{"emitBytes": 3}},
+				},
+			},
+		},
+	}
+	limits := map[string]map[string]int{
+		"pkg/jit/call_unix_amd64.s:callFunc0": {"TEXT": 1},
+	}
+	out := string(renderMatrix(inv, limits))
+	for _, want := range []string{
+		"# Joss Native Migration Matrix",
+		"| Total tracked operations | 2 |",
+		"| Migrated operations | 1 |",
+		"| Verified completion (migrated + retired) | 50.00% |",
+		"| `runtime` | Runtime | `3` | `std/mem` | 1 | 1 | 0 | 0 | 0 | 1 | 1 | 0 | 3 | 0 | Verified memory |",
+		"| `encoding` | ISA | `5` | `std/compiler/native/isa` | 1 | 0 | 0 | 0 | 1 | 1 | 0 | 0 | 0 | 3 | Declarative |",
+		"| `pkg/jit/call_unix_amd64.s:callFunc0` | `TEXT=1` |",
+		"| `joss.unsafe` | 1 | 1 |",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("matrix output missing %q:\n%s", want, out)
+		}
+	}
+}

@@ -104,5 +104,10 @@
     "family": "websocket",
     "status": "migrated",
     "evidence": ["std/websocket/runtime.joss:joss_ws_run_loop", "std/websocket/websocket.joss"]
+  },
+  "native:Builder.emitNativeTimezoneData": {
+    "family": "system",
+    "status": "retired",
+    "evidence": ["std/system/file_bytes.joss:__joss_timezone_data_posix", "std/timezone_test.go"]
   }
 }

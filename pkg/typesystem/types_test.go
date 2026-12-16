@@ -235,3 +235,12 @@ func TestClosureReferenceSignature(t *testing.T) {
 		t.Fatal("lost passing mode")
 	}
 }
+
+func TestPostfixPointerSyntaxInTypeSystem(t *testing.T) {
+	if Parse("int*").String() != Parse("*int").String() || Parse("u8* | null").String() != Parse("*u8|null").String() {
+		t.Fatalf("postfix T* failed equivalence: %q vs %q", Parse("u8* | null").String(), Parse("*u8|null").String())
+	}
+	if !Assignable(Parse("u8*|null"), Parse("u8*")) || !Assignable(Parse("u8* | null"), Parse("null")) {
+		t.Fatalf("postfix union T* assignability failed")
+	}
+}

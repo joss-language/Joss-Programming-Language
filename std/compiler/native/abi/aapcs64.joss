@@ -1,0 +1,5 @@
+// Convención AAPCS64 para Linux ARM64 y Android ARM64.
+
+public func nativeAAPCS64ABI(string $os): NativeABIDescriptor {
+    return new NativeABIDescriptor("aapcs64", $os, "arm64", "elf", 8, 16, 4096, 0, 0, 0, 29, 31, [0, 1, 2, 3, 4, 5, 6, 7], [19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 9, 10, 11, 12, 13, 14, 15], [19, 20, 21, 22, 23, 24, 25, 26, 27, 28], [16, 17], false, false, 64, 93, "libc.so.6")
+}

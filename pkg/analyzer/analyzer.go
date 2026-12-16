@@ -29,6 +29,7 @@ type Analyzer struct {
 	unsafeDepth        int
 	externs            map[string]bool
 	movingOwner        parser.Expression
+	memLoopDepth       int
 	currentClass       string
 	inConstructor      bool
 	currentReturnType  typesystem.Type

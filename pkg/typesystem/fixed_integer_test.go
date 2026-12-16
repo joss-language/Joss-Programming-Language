@@ -30,4 +30,13 @@ func TestFixedIntegerContract(t *testing.T) {
 	if Parse("int").IsFixedInteger() || Parse("i64").Kind == Int {
 		t.Fatal("int aliased")
 	}
+	u8Ptr := Parse("u8*")
+	u8PtrPrefix := Parse("*u8")
+	if u8Ptr.Kind != Ptr || u8Ptr.Element == nil || u8Ptr.Element.Kind != U8 || u8Ptr.String() != u8PtrPrefix.String() {
+		t.Fatalf("expected u8* == *u8, got %#v vs %#v", u8Ptr, u8PtrPrefix)
+	}
+	nullableU8 := Parse("explicit u8?")
+	if nullableU8.Kind != Union || !Assignable(nullableU8, Parse("u8")) || !Assignable(nullableU8, Parse("null")) {
+		t.Fatalf("unexpected nullable fixed integer: %#v", nullableU8)
+	}
 }

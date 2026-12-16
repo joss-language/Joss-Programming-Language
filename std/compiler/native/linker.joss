@@ -1,0 +1,146 @@
+// Linker nativo único para imágenes AOT (ELF/PE/Mach-O) y JIT en memoria.
+
+public class NativeImageLinker {
+    public static func link(NativeABIDescriptor $abi, string $sinkMode, bool $guiMode, array<NativeMachineFunction> $machineFunctions, NativeRodataPool $rodataPool, map<string, int> $dataOffsets, int $dataBytes, array<NativeImportEntry> $imports): NativeBackendImage {
+        bool $isJIT = ($sinkMode == "jit")
+        NativeMachineVerifier $verifier = new NativeMachineVerifier()
+        $verifier->verifyFunctions($abi->arch, $machineFunctions)
+
+        NativeDeclarativeEncoder $encoder = new NativeDeclarativeEncoder($abi->arch)
+        $encoder->encodeProgram($machineFunctions)
+        array<int> $textBytes = $encoder->text->bytes
+        array<int> $roBytes = $rodataPool->buf->bytes
+        int $effectiveData = ($dataBytes < 4096) ? 4096 : nativeAlignUp($dataBytes, 16)
+
+        map<string, int> $iatOffsets = {
+    }
+    NativeSectionLayout $layout = NativeLayoutCalculator::computeForJIT($abi, count($textBytes), count($roBytes), $effectiveData)
+    NativePELayoutResult $peLayout = new NativePELayoutResult($layout, [], {
+}, 0, 0, 0, 0)
+
+(!$isJIT) ? {
+    ($abi->format == "pe") ? {
+        $peLayout = NativePEGenerator::prepareLayout(count($textBytes), $roBytes, $imports, $effectiveData)
+        $layout = $peLayout->layout
+        $iatOffsets = $peLayout->iatRVAs
+    } : {
+        $layout = NativeLayoutCalculator::computeForAOT($abi, count($textBytes), count($roBytes), $effectiveData)
+        ($abi->format == "elf" && count($imports) > 0) ? {
+            $iatOffsets = NativeImageLinker::computeDynamicELFSlots($abi, $layout, count($roBytes), $effectiveData, $imports)
+        }
+        ($abi->format == "macho" && count($imports) > 0) ? {
+            $iatOffsets = NativeImageLinker::computeMachOSlots($layout, $effectiveData, $imports)
+        }
+    }
+    NativeRelocationResolver::resolve($abi->arch, $layout, $encoder->text, $encoder->relocs, $encoder->symbols, $rodataPool->offsets, $dataOffsets, $iatOffsets, - 1)
+} : {
+    // JIT: la reubicación contra dirección virtual anfitriona ocurre al asignar páginas W^X,
+    // pero los saltos/llamadas internos (.text -> .text) se resuelven aquí de inmediato.
+    array<NativeMachineReloc> $textRelocs = []
+    array<NativeMachineReloc> $remaining = []
+    foreach ($encoder->relocs as $rel) {
+        ($rel->kind == 1 || $rel->kind == 5 || $rel->kind == 6) ? {
+            $textRelocs [] = $rel
+        } : {
+            $remaining [] = $rel
+        }
+    }
+    NativeRelocationResolver::resolve($abi->arch, $layout, $encoder->text, $textRelocs, $encoder->symbols, $rodataPool->offsets, $dataOffsets, $iatOffsets, 0)
+    $encoder->relocs = $remaining
+}
+
+array<int> $finalText = $encoder->text->bytes
+array<int> $exeBytes = []
+(!$isJIT) ? {
+    ($abi->format == "elf") ? {
+        $exeBytes = NativeELFGenerator::emitDynamic($layout, $finalText, $roBytes, $effectiveData, $imports, $abi->os, $abi->arch)
+    } : {
+        ($abi->format == "pe") ? {
+            $exeBytes = NativePEGenerator::emit($peLayout, $finalText, $guiMode, $abi->arch)
+        } : {
+            ($abi->format == "macho") ? {
+                $exeBytes = NativeMachOGenerator::emit($layout, $finalText, $roBytes, $effectiveData, $imports, $iatOffsets, $abi->arch)
+            } : {
+                throw "JOSS-LNK-001: formato desconocido: " . $abi->format
+            }
+        }
+    }
+}
+
+return new NativeBackendImage($abi->os, $abi->arch, $isJIT ? "jit" : $abi->format, $layout, $finalText, $roBytes, $effectiveData, $encoder->relocs, $imports, $encoder->symbols, $rodataPool->offsets, $dataOffsets, $exeBytes)
+}
+
+private static func computeDynamicELFSlots(NativeABIDescriptor $abi, NativeSectionLayout $layout, int $roLen, int $dataSize, array<NativeImportEntry> $imports) : map<string, int> {
+    bool $isARM64 = ($abi->arch == "arm64")
+    string $interpStr = "/lib64/ld-linux-x86-64.so.2"
+    ($isARM64) ? {
+        $interpStr = ($abi->os == "android") ? "/system/bin/linker64" : "/lib/ld-linux-aarch64.so.1"
+    }
+    array<string> $libs = []
+    map<string, bool> $libSeen = {
+}
+array<string> $syms = []
+map<string, bool> $symSeen = {
+}
+int $dynstrLen = 1
+foreach ($imports as $imp) {
+    string $lib = $imp->library
+    ($lib == "" || $lib == "c" || $lib == "libc") ? {
+        $lib = ($abi->os == "android") ? "libc.so" : "libc.so.6"
+    }
+    (!isset($libSeen [$lib])) ? {
+        $libSeen [$lib] = true
+        $libs [] = $lib
+        $dynstrLen = $dynstrLen + strlen($lib) + 1
+    }
+    ($imp->symbol != "" &&!isset($symSeen [$imp->symbol])) ? {
+        $symSeen [$imp->symbol] = true
+        $syms [] = $imp->symbol
+        $dynstrLen = $dynstrLen + strlen($imp->symbol) + 1
+    }
+}
+int $dynsymLen = (1 + count($syms)) * 24
+int $hashLen = (4 + count($syms)) * 4
+int $metaBaseRVA = nativeAlignUp($layout->rodataRVA + $roLen + 16, 16)
+int $dynstrRVA = nativeAlignUp($metaBaseRVA + strlen($interpStr) + 1, 8)
+int $dynsymRVA = nativeAlignUp($dynstrRVA + $dynstrLen, 8)
+int $hashRVA = nativeAlignUp($dynsymRVA + $dynsymLen, 8)
+int $relaRVA = nativeAlignUp($hashRVA + $hashLen, 8)
+int $dynamicRVA = nativeAlignUp($relaRVA + (count($syms) * 24), 8)
+int $rxEndRVA = $dynamicRVA + ((count($libs) + 10) * 16)
+int $dataRVA = $layout->dataRVA
+int $minDataRVA = nativeAlignUp($rxEndRVA, 4096)
+($dataRVA < $minDataRVA) ? {
+    $dataRVA = $minDataRVA
+}
+int $gotRVA = $dataRVA + nativeAlignUp($dataSize, 8)
+map<string, int> $slots = {
+}
+int $si = 0
+while ($si < count($syms)) {
+    string $sym = $syms [$si]
+    int $off = $gotRVA + ($si * 8)
+    $slots [$sym] = $off
+    foreach ($imports as $imp) {
+        ($imp->symbol == $sym) ? {
+            $slots [$imp->library . "::" . $sym] = $off
+        }
+    }
+    $si++
+}
+return $slots
+}
+
+private static func computeMachOSlots(NativeSectionLayout $layout, int $dataSize, array<NativeImportEntry> $imports) : map<string, int> {
+    int $slotOff = $layout->dataRVA + nativeAlignUp($dataSize, 8)
+    map<string, int> $slots = {
+}
+int $i = 0
+while ($i < count($imports)) {
+    NativeImportEntry $imp = $imports [$i]
+    $slots [$imp->library . "::" . $imp->symbol] = $slotOff + ($i * 8)
+    $i++
+}
+return $slots
+}
+}

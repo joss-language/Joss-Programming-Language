@@ -14,7 +14,7 @@ import (
 	"sync"
 )
 
-//go:embed *.joss isa/*.joss
+//go:embed addresses.joss arithmetic.joss blocks.joss call_targets.joss choices.joss comparisons.joss constants.joss contract.joss encoding.joss frames.joss operands.joss references.joss values.joss isa/address.joss isa/context.joss isa/forms.joss isa/immediates.joss isa/indexed.joss isa/integer.joss isa/operations.joss isa/registers.joss isa/transfer.joss
 var sources embed.FS
 
 // CanonicalSource matches the LF representation of Joss files in Git.

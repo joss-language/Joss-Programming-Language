@@ -30,15 +30,16 @@
       "pkg/pluginruntime/types.go → github.com/jossecurity/joss/pkg/pluginpkg": 1
     },
     "go.unsafe": {
+      "pkg/backend/native/joss_backend.go": 1,
       "pkg/backend/native/process.go": 1,
       "pkg/backend/native/process_signal_linux.go": 1,
       "pkg/core/native_driver.go": 1,
+      "pkg/jit/allocator_darwin.go": 1,
       "pkg/jit/allocator_unix.go": 1,
       "pkg/jit/host_bridge.go": 1,
       "pkg/mobile/mobile_cgo.go": 1
     },
     "joss.extern": {
-      "std/auth/crypto_host.joss:joss_bcrypt_verify_raw": 1,
       "std/auth/crypto_host.joss:joss_csprng_bytes": 1,
       "std/auth/rsa_native.joss:BIO_free": 1,
       "std/auth/rsa_native.joss:BIO_new_mem_buf": 1,
@@ -299,6 +300,7 @@
       "std/mem/managed_array.joss:__joss_managed_array_write_int": 1,
       "std/mem/managed_closure.joss:__joss_managed_closure_alloc": 1,
       "std/mem/managed_closure.joss:__joss_managed_closure_prepare": 2,
+      "std/mem/managed_leaf.joss:__joss_bytes_new": 1,
       "std/mem/managed_leaf.joss:__joss_managed_leaf_bytes": 1,
       "std/mem/managed_map.joss:__joss_managed_map_delete": 1,
       "std/mem/managed_map.joss:__joss_managed_map_find": 1,
@@ -401,6 +403,14 @@
     "CGO_ENABLED": "1",
     "build": "go build -trimpath -buildvcs=false -o reference.exe ./cmd/joss",
     "sha256": "7fb8dc2990430c3c64f980c0baf0737195edf20636c32e9003dfb24db376af59",
+    "hosts": {
+      "windows-amd64": {
+        "sha256": "7fb8dc2990430c3c64f980c0baf0737195edf20636c32e9003dfb24db376af59"
+      },
+      "linux-amd64": {
+        "sha256": "b949ff813fe5730ce8bd099f2a4942c7cd89b03b8b1c2730c6ab17090928557e"
+      }
+    },
     "probe": {
       "path": "tools/nativeinventory/testdata/probe.joss",
       "sha256": "f2521bae7e6c3e589fc30e742380abf23f0b3267280e2640a34ff7e283f96070",
@@ -1394,7 +1404,8 @@
       "family": "extern",
       "status": "pending",
       "callers": [
-        "std/mem/managed_leaf.joss:__joss_managed_leaf_bytes"
+        "std/mem/managed_leaf.joss:__joss_managed_leaf_bytes",
+        "std/mem/managed_leaf.joss:__joss_mutex_new"
       ],
       "variants": [
         {
@@ -1416,6 +1427,7 @@
         "std/mem/managed_array.joss:__joss_managed_array_new",
         "std/mem/managed_array.joss:__joss_managed_array_reserve",
         "std/mem/managed_closure.joss:__joss_managed_closure_alloc",
+        "std/mem/managed_leaf.joss:__joss_bytes_new",
         "std/mem/managed_leaf.joss:__joss_managed_leaf_bytes",
         "std/mem/managed_map.joss:__joss_managed_map_new",
         "std/mem/managed_map.joss:__joss_managed_map_reserve",
@@ -2006,21 +2018,6 @@
           "mode": "JIT+AOT",
           "labels": [
             "joss_atomic_i32_load_callback"
-          ],
-          "abi": "C"
-        }
-      ]
-    },
-    "extern:joss_bcrypt_verify_raw": {
-      "family": "extern",
-      "status": "pending",
-      "variants": [
-        {
-          "source": "std/auth/crypto_host.joss:joss_bcrypt_verify_raw",
-          "platform": "any/any",
-          "mode": "JIT+AOT",
-          "labels": [
-            "joss_bcrypt_verify_raw"
           ],
           "abi": "C"
         }
@@ -3026,11 +3023,13 @@
         "std/auth/rsa_native.joss:__joss_builtin_rsa_sign_sha256",
         "std/auth/rsa_native.joss:__joss_rsa_evp_digest",
         "std/auth/rsa_native.joss:__joss_rsa_extract_pkcs1_from_pkcs8",
+        "std/compiler/native/host/bridge.joss:__joss_backend_mailbox_run",
         "std/database/sqlite_ffi.joss:__joss_cstr_to_string",
         "std/mem/buffer.joss:JossBuffer_get",
         "std/mem/byte_view.joss:__joss_view_byte",
         "std/mem/byte_view.joss:__joss_view_bytes",
         "std/mem/byte_view.joss:__joss_view_has_nul",
+        "std/mem/managed_leaf.joss:__joss_parse_statm_pages",
         "std/mem/managed_map.joss:__joss_managed_map_compare",
         "std/mem/managed_object.joss:__joss_managed_object_read",
         "std/mem/managed_object.joss:__joss_managed_object_slot",
@@ -5695,6 +5694,27 @@
         }
       ]
     },
+    "ir:synthesizeGranDBSeedTables": {
+      "family": "database",
+      "status": "partial",
+      "callers": [
+        "std/database/grandb_store.joss:__joss_grandb_ensure_store",
+        "symbol:__joss_grandb_seed_tables"
+      ],
+      "joss_owners": [
+        "std/database/grandb_store.joss:__joss_grandb_seed_tables"
+      ],
+      "variants": [
+        {
+          "source": "pkg/ir/grandb_store.go:synthesizeGranDBSeedTables",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_grandb_seed_tables"
+          ]
+        }
+      ]
+    },
     "jit:AllocateExecutable": {
       "family": "jit",
       "status": "pending",
@@ -5714,7 +5734,9 @@
       "status": "pending",
       "callers": [
         "jit:AllocateExecutable",
-        "native:Builder.CompileInMemory"
+        "native:Builder.CompileInMemory",
+        "native:JossNativeBackend.CompileInMemory",
+        "native:loadOrInitHostSeedRuntime"
       ],
       "variants": [
         {
@@ -5877,6 +5899,17 @@
         }
       ]
     },
+    "jit:ExecutableBlock.ReadDataUint64": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/jit/allocator.go:ExecutableBlock.ReadDataUint64",
+          "platform": "any/any",
+          "mode": "JIT"
+        }
+      ]
+    },
     "jit:ExecutableBlock.WithEntry": {
       "family": "jit",
       "status": "pending",
@@ -5884,7 +5917,10 @@
         {
           "source": "pkg/jit/allocator.go:ExecutableBlock.WithEntry",
           "platform": "any/any",
-          "mode": "JIT"
+          "mode": "JIT",
+          "calls": [
+            "jit:reserveJITStack"
+          ]
         }
       ]
     },
@@ -5899,6 +5935,17 @@
           "calls": [
             "jit:ExecutableBlock.releaseLocked"
           ]
+        }
+      ]
+    },
+    "jit:ExecutableBlock.WriteDataUint64": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/jit/allocator.go:ExecutableBlock.WriteDataUint64",
+          "platform": "any/any",
+          "mode": "JIT"
         }
       ]
     },
@@ -6024,6 +6071,11 @@
         "jit:AllocateJITImage"
       ],
       "variants": [
+        {
+          "source": "pkg/jit/allocator_darwin.go:allocateMapping",
+          "platform": "darwin/any",
+          "mode": "JIT"
+        },
         {
           "source": "pkg/jit/allocator_unix.go:allocateMapping",
           "platform": "unix/any",
@@ -6168,6 +6220,11 @@
       "status": "pending",
       "variants": [
         {
+          "source": "pkg/jit/allocator_darwin.go:platformMapping.free",
+          "platform": "darwin/any",
+          "mode": "JIT"
+        },
+        {
           "source": "pkg/jit/allocator_unix.go:platformMapping.free",
           "platform": "unix/any",
           "mode": "JIT"
@@ -6184,6 +6241,14 @@
       "status": "pending",
       "variants": [
         {
+          "source": "pkg/jit/allocator_darwin.go:platformMapping.publish",
+          "platform": "darwin/any",
+          "mode": "JIT",
+          "calls": [
+            "jit:flushInstructionCache"
+          ]
+        },
+        {
           "source": "pkg/jit/allocator_unix.go:platformMapping.publish",
           "platform": "unix/any",
           "mode": "JIT",
@@ -6198,10 +6263,36 @@
         }
       ]
     },
+    "jit:platformMapping.readUint64": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/jit/allocator_darwin.go:platformMapping.readUint64",
+          "platform": "darwin/any",
+          "mode": "JIT"
+        },
+        {
+          "source": "pkg/jit/allocator_unix.go:platformMapping.readUint64",
+          "platform": "unix/any",
+          "mode": "JIT"
+        },
+        {
+          "source": "pkg/jit/allocator_windows.go:platformMapping.readUint64",
+          "platform": "windows/any",
+          "mode": "JIT"
+        }
+      ]
+    },
     "jit:platformMapping.write": {
       "family": "jit",
       "status": "pending",
       "variants": [
+        {
+          "source": "pkg/jit/allocator_darwin.go:platformMapping.write",
+          "platform": "darwin/any",
+          "mode": "JIT"
+        },
         {
           "source": "pkg/jit/allocator_unix.go:platformMapping.write",
           "platform": "unix/any",
@@ -6211,6 +6302,45 @@
           "source": "pkg/jit/allocator_windows.go:platformMapping.write",
           "platform": "windows/any",
           "mode": "JIT"
+        }
+      ]
+    },
+    "jit:platformMapping.writeUint64": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/jit/allocator_darwin.go:platformMapping.writeUint64",
+          "platform": "darwin/any",
+          "mode": "JIT"
+        },
+        {
+          "source": "pkg/jit/allocator_unix.go:platformMapping.writeUint64",
+          "platform": "unix/any",
+          "mode": "JIT"
+        },
+        {
+          "source": "pkg/jit/allocator_windows.go:platformMapping.writeUint64",
+          "platform": "windows/any",
+          "mode": "JIT"
+        }
+      ]
+    },
+    "jit:reserveJITStack": {
+      "family": "jit",
+      "status": "pending",
+      "callers": [
+        "jit:ExecutableBlock.WithEntry",
+        "jit:reserveJITStack"
+      ],
+      "variants": [
+        {
+          "source": "pkg/jit/allocator.go:reserveJITStack",
+          "platform": "any/any",
+          "mode": "JIT",
+          "calls": [
+            "jit:reserveJITStack"
+          ]
         }
       ]
     },
@@ -6716,7 +6846,6 @@
         "native:Builder.emitNativeServer",
         "native:Builder.emitNativeServerWindowsARM64",
         "native:Builder.emitNativeTime",
-        "native:Builder.emitNativeTimezoneData",
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPanicHelpers",
@@ -7616,7 +7745,6 @@
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitGCPauseCounters",
         "native:Builder.emitGCSystemHeadroom",
-        "native:Builder.emitGranDBAndStdlibARM64",
         "native:Builder.emitIOWaitUpdate",
         "native:Builder.emitLinuxCancellableProcessWait",
         "native:Builder.emitLinuxCancellableSocketOps",
@@ -7709,7 +7837,6 @@
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureInvoke",
         "native:Builder.emitGCPauseCounters",
-        "native:Builder.emitGranDBAndStdlibARM64",
         "native:Builder.emitIOWaitUpdate",
         "native:Builder.emitInstruction",
         "native:Builder.emitLinuxCancellableProcessWait",
@@ -7719,7 +7846,6 @@
         "native:Builder.emitLinuxWorkerCapacity",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeServer",
-        "native:Builder.emitNativeTimezoneData",
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitSocketTLSWait",
@@ -7854,10 +7980,8 @@
         "native:Builder.emitLinuxFileRing",
         "native:Builder.emitLinuxLibraryResolver",
         "native:Builder.emitLinuxWorkerCapacity",
-        "native:Builder.emitNativeIntrinsics",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeServer",
-        "native:Builder.emitNativeTimezoneData",
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPanicHelpers",
@@ -8218,7 +8342,6 @@
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitGCPauseCounters",
         "native:Builder.emitGCSystemHeadroom",
-        "native:Builder.emitGranDBAndStdlibARM64",
         "native:Builder.emitIOWaitUpdate",
         "native:Builder.emitInstruction",
         "native:Builder.emitLinuxCancellableProcessWait",
@@ -9150,6 +9273,7 @@
         "std/mem/managed_array.joss:__joss_managed_array_new",
         "std/mem/managed_array.joss:__joss_managed_array_reserve",
         "std/mem/managed_closure.joss:__joss_managed_closure_alloc",
+        "std/mem/managed_leaf.joss:__joss_bytes_new",
         "std/mem/managed_leaf.joss:__joss_managed_leaf_bytes",
         "std/mem/managed_map.joss:__joss_managed_map_new",
         "std/mem/managed_map.joss:__joss_managed_map_reserve",
@@ -9215,7 +9339,6 @@
             "native:Builder.emitNativeMemoryHelpers",
             "native:Builder.emitNativePageSize",
             "native:Builder.emitNativeTime",
-            "native:Builder.emitNativeTimezoneData",
             "native:Builder.emitNativeWaitSafepoint",
             "native:Builder.emitProlog",
             "native:Builder.emitRet",
@@ -9265,7 +9388,6 @@
             "__joss_sched_spawn",
             "fn___joss_init_static_globals",
             "fn___joss_local_utc_offset",
-            "fn___joss_timezone_data",
             "fn_async",
             "fn_await",
             "fn_cancel",
@@ -9379,7 +9501,6 @@
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureInvoke",
         "native:Builder.emitGCSystemHeadroom",
-        "native:Builder.emitGranDBAndStdlibARM64",
         "native:Builder.emitLinuxCancellableProcessWait",
         "native:Builder.emitLinuxCancellableSocketOps",
         "native:Builder.emitLinuxCancellableSocketRead",
@@ -9391,7 +9512,6 @@
         "native:Builder.emitNativeServer",
         "native:Builder.emitNativeServerWindowsARM64",
         "native:Builder.emitNativeTime",
-        "native:Builder.emitNativeTimezoneData",
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPlatformFutureJoinLock",
@@ -10554,14 +10674,6 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitProgram",
-        "std/database/grandb.joss:GranDB_delete",
-        "std/database/grandb.joss:GranDB_getWithLimit",
-        "std/database/grandb.joss:GranDB_insertWithResult",
-        "std/database/grandb.joss:GranDB_update",
-        "symbol:__joss_db_get_table",
-        "symbol:__joss_db_set_table",
-        "symbol:__joss_grandb_get_tables",
-        "symbol:__joss_grandb_seed_tables",
         "symbol:math_unused_end"
       ],
       "variants": [
@@ -10572,36 +10684,14 @@
           "calls": [
             "native:Builder.defineLabel",
             "native:Builder.emitBranch",
-            "native:Builder.emitBranchCond",
-            "native:Builder.emitCall",
-            "native:Builder.emitCmp",
-            "native:Builder.emitEpilog",
-            "native:Builder.emitLdr",
-            "native:Builder.emitLoadDataAddr",
-            "native:Builder.emitLoadImm64",
             "native:Builder.emitLoadStringAddr",
             "native:Builder.emitNativeServer",
-            "native:Builder.emitProlog",
-            "native:Builder.emitStr",
             "native:hasProgramFunction"
           ],
           "labels": [
-            "__joss_grandb_get_tables",
-            "__joss_grandb_seed_tables",
-            "fn___joss_db_get_table",
-            "fn___joss_db_set_table",
             "fn_math_unused_end"
           ],
           "references": [
-            "__joss_grandb_get_tables",
-            "__joss_grandb_seed_tables",
-            "fn___joss_db_get_table",
-            "fn___joss_db_set_table",
-            "joss_arr_new",
-            "joss_arr_push_i64",
-            "joss_map_get_i64",
-            "joss_map_new",
-            "joss_map_set_i64",
             "joss_panic"
           ],
           "dynamic": [
@@ -11395,7 +11485,6 @@
         "native:Builder.emitLinuxCancellableSocketRead",
         "native:Builder.emitLinuxLibraryResolver",
         "native:Builder.emitLinuxWorkerCapacity",
-        "native:Builder.emitNativeIntrinsics",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWorkerCapacity",
@@ -11503,7 +11592,6 @@
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitGCPauseCounters",
         "native:Builder.emitGCSystemHeadroom",
-        "native:Builder.emitGranDBAndStdlibARM64",
         "native:Builder.emitInstruction",
         "native:Builder.emitLinuxCancellableProcessWait",
         "native:Builder.emitLinuxCancellableSocketOps",
@@ -11561,7 +11649,6 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
-        "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeServer"
       ],
       "variants": [
@@ -11604,8 +11691,7 @@
       "family": "values",
       "status": "pending",
       "callers": [
-        "native:Builder.emitDarwinGCSystemHeadroom",
-        "native:Builder.emitNativeIntrinsics"
+        "native:Builder.emitDarwinGCSystemHeadroom"
       ],
       "variants": [
         {
@@ -11710,7 +11796,6 @@
         "native:Builder.emitLinuxCancellableSocketRead",
         "native:Builder.emitLinuxLibraryResolver",
         "native:Builder.emitNativeIntrinsics",
-        "native:Builder.emitNativeTimezoneData",
         "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitSocketTLS",
         "native:Builder.emitWindowsCancellableSocketRead"
@@ -11836,7 +11921,6 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitNativeIntrinsics",
         "native:Builder.emitPanicHelpers",
         "native:Builder.emitSocketTLS"
       ],
@@ -12658,7 +12742,6 @@
         "native:Builder.emitGCParkedUnlock",
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitGCPauseCounters",
-        "native:Builder.emitGranDBAndStdlibARM64",
         "native:Builder.emitIOWaitUpdate",
         "native:Builder.emitInstruction",
         "native:Builder.emitJITAbortBoundary",
@@ -12742,7 +12825,6 @@
         "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCSystemHeadroom",
-        "native:Builder.emitGranDBAndStdlibARM64",
         "native:Builder.emitInstruction",
         "native:Builder.emitLinuxCancellableProcessWait",
         "native:Builder.emitLinuxCancellableSocketOps",
@@ -12761,7 +12843,6 @@
         "native:Builder.emitNativeServer",
         "native:Builder.emitNativeServerWindowsARM64",
         "native:Builder.emitNativeTime",
-        "native:Builder.emitNativeTimezoneData",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPromoteSharedRequestArena",
         "native:Builder.emitPushNativeStackFrame",
@@ -12834,7 +12915,6 @@
         "native:Builder.emitLoadValToReg",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeServer",
-        "native:Builder.emitNativeTimezoneData",
         "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitSocketTLS",
         "native:Builder.emitUnixProcess",
@@ -13045,7 +13125,6 @@
         "native:Builder.emitGCPauseCounters",
         "native:Builder.emitInstruction",
         "native:Builder.emitJITAbortBoundary",
-        "native:Builder.emitNativeIntrinsics",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitPanicHelpers",
         "native:Builder.emitPushNativeStackFrame",
@@ -13159,7 +13238,6 @@
         "native:Builder.emitLinuxLibraryResolver",
         "native:Builder.emitLinuxWorkerCapacity",
         "native:Builder.emitNativeFileStreams",
-        "native:Builder.emitNativeIntrinsics",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeProcess",
         "native:Builder.emitNativeServer",
@@ -13599,12 +13677,8 @@
         "std/http/server.joss:HttpServer_run",
         "symbol:Auth_enabledSocialProviders",
         "symbol:__joss_db_execute",
-        "symbol:__joss_db_get_table",
         "symbol:__joss_db_is_connected",
-        "symbol:__joss_db_query",
-        "symbol:__joss_db_set_table",
-        "symbol:__joss_grandb_get_tables",
-        "symbol:__joss_grandb_seed_tables"
+        "symbol:__joss_db_query"
       ],
       "joss_owners": [
         "std/database/db_native.joss:__joss_db_execute",
@@ -13619,43 +13693,23 @@
           "calls": [
             "native:Builder.defineLabel",
             "native:Builder.emitCallIAT",
-            "native:Builder.emitCallLabel",
             "native:Builder.emitJmpLabel",
-            "native:Builder.emitJneLabel",
-            "native:Builder.emitLeaR8String",
             "native:Builder.emitLeaRCXString",
-            "native:Builder.emitLeaRDXString",
-            "native:Builder.emitMovDataRAX",
-            "native:Builder.emitMovRAXData",
             "native:Builder.emitX64Form",
-            "native:Builder.emitX64MoveInt",
             "native:Builder.emitX64Register",
             "native:hasProgramFunction"
           ],
           "labels": [
-            "__joss_grandb_get_tables",
-            "__joss_grandb_seed_tables",
             "fn_Auth_enabledSocialProviders",
             "fn___joss_db_execute",
-            "fn___joss_db_get_table",
             "fn___joss_db_is_connected",
-            "fn___joss_db_query",
-            "fn___joss_db_set_table"
+            "fn___joss_db_query"
           ],
           "references": [
-            "__joss_grandb_get_tables",
-            "__joss_grandb_seed_tables",
             "fn_Auth_enabledSocialProviders",
             "fn___joss_db_execute",
-            "fn___joss_db_get_table",
             "fn___joss_db_is_connected",
             "fn___joss_db_query",
-            "fn___joss_db_set_table",
-            "joss_arr_new",
-            "joss_arr_push_i64",
-            "joss_map_get_i64",
-            "joss_map_new",
-            "joss_map_set_i64",
             "joss_panic"
           ],
           "dynamic": [
@@ -13663,9 +13717,8 @@
             "hasRelocTarget(lbl)"
           ],
           "go_selection": {
-            "emitX64Form": 56,
-            "emitX64MoveInt": 3,
-            "emitX64Register": 19
+            "emitX64Form": 16,
+            "emitX64Register": 6
           }
         }
       ]
@@ -13762,6 +13815,7 @@
         "std/mem/diagnostics.joss:__joss_memory_collect_if_due",
         "std/mem/diagnostics.joss:__joss_memory_watchdog_tick",
         "std/mem/managed_leaf.joss:__joss_managed_leaf_bytes",
+        "std/mem/managed_leaf.joss:__joss_mutex_new",
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
         "std/mem/managed_object.joss:__joss_managed_object_text",
         "std/system/cache.joss:JossCache_flush",
@@ -13772,14 +13826,11 @@
         "std/system/channel.joss:JossNativeChannel_sendPermit",
         "std/system/cron_scheduler.joss:__joss_cron_run_scoped",
         "symbol:Mutex_lock",
-        "symbol:Mutex_new",
         "symbol:Mutex_unlock",
         "symbol:__joss_arena_switch_to",
         "symbol:__joss_arena_sync_out",
         "symbol:__joss_gc_alloc",
         "symbol:__joss_gc_mark_ptr",
-        "symbol:joss_bcrypt_verify_raw",
-        "symbol:joss_bytes_new",
         "symbol:joss_csprng_bytes",
         "symbol:joss_memory_arena_used_raw",
         "symbol:joss_memory_gc_collect_raw",
@@ -13823,7 +13874,6 @@
             "native:Builder.emitGCPauseCounters",
             "native:Builder.emitGCSystemHeadroom",
             "native:Builder.emitLdr",
-            "native:Builder.emitLdrb",
             "native:Builder.emitLinuxSocketAddressPrimitives",
             "native:Builder.emitLoadDataAddr",
             "native:Builder.emitLoadImm64",
@@ -13836,7 +13886,6 @@
             "native:Builder.emitRawMemoryPrimitives",
             "native:Builder.emitRet",
             "native:Builder.emitStr",
-            "native:Builder.emitStrb",
             "native:Builder.emitSub",
             "native:Builder.emitSubImm",
             "native:Builder.emitSyscall",
@@ -13850,10 +13899,7 @@
             "__joss_gc_alloc",
             "__joss_gc_mark_ptr",
             "fn_Mutex_lock",
-            "fn_Mutex_new",
             "fn_Mutex_unlock",
-            "joss_bcrypt_verify_raw",
-            "joss_bytes_new",
             "joss_csprng_bytes",
             "joss_memory_arena_used_raw",
             "joss_memory_gc_collect_raw",
@@ -13874,18 +13920,16 @@
             "__joss_arena_switch_to",
             "__joss_arena_sync_out",
             "__joss_future_join",
-            "__joss_gc_alloc",
             "__joss_gc_mark_ptr",
-            "__joss_os_alloc",
             "__joss_os_alloc_pages",
             "__joss_os_free_pages",
+            "__joss_parse_statm_pages",
             "__joss_req_promote_if_shared",
             "__joss_rt_strlen",
             "fn___joss_gc_mark_native",
             "fn___joss_gc_pace_native",
             "fn_async",
-            "fn_await",
-            "joss_bytes_new"
+            "fn_await"
           ],
           "dynamic": [
             "defineLabel(doneLbl + \"_failed\")",
@@ -13960,10 +14004,7 @@
             "__joss_gc_alloc",
             "__joss_gc_mark_ptr",
             "fn_Mutex_lock",
-            "fn_Mutex_new",
             "fn_Mutex_unlock",
-            "joss_bcrypt_verify_raw",
-            "joss_bytes_new",
             "joss_csprng_bytes",
             "joss_memory_arena_used_raw",
             "joss_memory_gc_collect_raw",
@@ -13984,19 +14025,17 @@
             "__joss_arena_switch_to",
             "__joss_arena_sync_out",
             "__joss_future_join",
-            "__joss_gc_alloc",
             "__joss_gc_mark_ptr",
-            "__joss_os_alloc",
             "__joss_os_alloc_pages",
             "__joss_os_free_pages",
+            "__joss_parse_statm_pages",
             "__joss_req_promote_if_shared",
             "__joss_rt_strlen",
             "__joss_thread_trampoline",
             "fn___joss_gc_mark_native",
             "fn___joss_gc_pace_native",
             "fn_async",
-            "fn_await",
-            "joss_bytes_new"
+            "fn_await"
           ],
           "dynamic": [
             "defineLabel(fmt.Sprintf(\".gc_stat_%d\", idx))",
@@ -14004,11 +14043,11 @@
             "emitCallLabel(gcHeadroomLabel)"
           ],
           "go_selection": {
-            "emitX64Form": 282,
-            "emitX64Memory": 92,
-            "emitX64MoveInt": 18,
-            "emitX64Pair32": 38,
-            "emitX64Register": 27,
+            "emitX64Form": 258,
+            "emitX64Memory": 89,
+            "emitX64MoveInt": 16,
+            "emitX64Pair32": 36,
+            "emitX64Register": 25,
             "registers.block": 2,
             "ripReference": 3
           }
@@ -14454,59 +14493,10 @@
     },
     "native:Builder.emitNativeTimezoneData": {
       "family": "system",
-      "status": "pending",
-      "callers": [
-        "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitSharedCode",
-        "std/date/now.joss:now",
-        "symbol:__joss_timezone_data"
-      ],
-      "variants": [
-        {
-          "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitNativeTimezoneData",
-          "platform": "any/arm64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.defineLabel",
-            "native:Builder.emitCall",
-            "native:Builder.emitEpilog",
-            "native:Builder.emitLoadImm64",
-            "native:Builder.emitLoadStringAddr",
-            "native:Builder.emitProlog"
-          ],
-          "labels": [
-            "fn___joss_timezone_data"
-          ],
-          "references": [
-            "fn___joss_file_get_bytes",
-            "joss_arr_new"
-          ]
-        },
-        {
-          "source": "pkg/backend/native/machine_code_x86_64.go:MachineCodeBuilder.emitNativeTimezoneData",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.defineLabel",
-            "native:Builder.emitCallLabel",
-            "native:Builder.emitLeaRCXString",
-            "native:Builder.emitX64Form",
-            "native:Builder.emitX64Pair32",
-            "native:Builder.emitX64Register"
-          ],
-          "labels": [
-            "fn___joss_timezone_data"
-          ],
-          "references": [
-            "fn___joss_file_get_bytes",
-            "joss_arr_new"
-          ],
-          "go_selection": {
-            "emitX64Form": 7,
-            "emitX64Pair32": 1,
-            "emitX64Register": 2
-          }
-        }
+      "status": "retired",
+      "evidence": [
+        "std/system/file_bytes.joss:__joss_timezone_data_posix",
+        "std/timezone_test.go"
       ]
     },
     "native:Builder.emitNativeURLDecode": {
@@ -15011,7 +15001,6 @@
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureInvoke",
         "native:Builder.emitGCSystemHeadroom",
-        "native:Builder.emitGranDBAndStdlibARM64",
         "native:Builder.emitLinuxCancellableProcessWait",
         "native:Builder.emitLinuxCancellableSocketOps",
         "native:Builder.emitLinuxCancellableSocketRead",
@@ -15023,7 +15012,6 @@
         "native:Builder.emitNativeServer",
         "native:Builder.emitNativeServerWindowsARM64",
         "native:Builder.emitNativeTime",
-        "native:Builder.emitNativeTimezoneData",
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPlatformFutureJoinLock",
@@ -15538,7 +15526,6 @@
             "native:Builder.emitNativeLocalUTCOffset",
             "native:Builder.emitNativeServer",
             "native:Builder.emitNativeTime",
-            "native:Builder.emitNativeTimezoneData",
             "native:Builder.emitNativeWorkerCapacity",
             "native:Builder.emitPanicHelpers",
             "native:Builder.emitPromoteSharedRequestArena",
@@ -15551,7 +15538,6 @@
           "references": [
             "__joss_rt_throw",
             "fn___joss_local_utc_offset",
-            "fn___joss_timezone_data",
             "fn_async",
             "fn_await",
             "fn_cancel",
@@ -16058,7 +16044,6 @@
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitGCPauseCounters",
         "native:Builder.emitGCSystemHeadroom",
-        "native:Builder.emitGranDBAndStdlibARM64",
         "native:Builder.emitInstruction",
         "native:Builder.emitJITAbortBoundary",
         "native:Builder.emitLinuxCancellableProcessWait",
@@ -16106,7 +16091,6 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
-        "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeServer",
         "native:Builder.emitWindowsProcess"
       ],
@@ -17945,7 +17929,6 @@
         "native:Builder.emitNativeProcess",
         "native:Builder.emitNativeServer",
         "native:Builder.emitNativeTime",
-        "native:Builder.emitNativeTimezoneData",
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPanicHelpers",
@@ -18233,7 +18216,6 @@
         "native:Builder.emitLinuxIOPoll",
         "native:Builder.emitLinuxLibraryResolver",
         "native:Builder.emitLinuxWorkerCapacity",
-        "native:Builder.emitNativeIntrinsics",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativePageSize",
         "native:Builder.emitNativeProcess",
@@ -18320,7 +18302,6 @@
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeServer",
         "native:Builder.emitNativeTime",
-        "native:Builder.emitNativeTimezoneData",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPromoteSharedRequestArena",
         "native:Builder.emitSchedSpinLock",
@@ -18394,7 +18375,6 @@
         "native:Builder.emitNativeIntrinsics",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeServer",
-        "native:Builder.emitNativeTimezoneData",
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPanicHelpers",
@@ -19103,6 +19083,42 @@
         }
       ]
     },
+    "native:DecodeJossBackendResponse": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:JossNativeBackend.compileViaWire"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:DecodeJossBackendResponse",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "dynamic": [
+            "[]byte"
+          ]
+        }
+      ]
+    },
+    "native:EmitBackendSeedPayload": {
+      "family": "instructions",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/seed_export.go:EmitBackendSeedPayload",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:NewARM64Builder",
+            "native:NewMachineCodeBuilder",
+            "native:resolveLocalTextRelocsAndCaptureRest"
+          ],
+          "dynamic": [
+            "[]byte"
+          ]
+        }
+      ]
+    },
     "native:EmitELF64DynamicExecutable": {
       "family": "image",
       "status": "pending",
@@ -19216,6 +19232,24 @@
         }
       ]
     },
+    "native:EncodeJossBackendRequest": {
+      "family": "server",
+      "status": "pending",
+      "callers": [
+        "native:JossNativeBackend.compileViaWire"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:EncodeJossBackendRequest",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:encodeWireOperand",
+            "native:writeWireString"
+          ]
+        }
+      ]
+    },
     "native:HostTarget": {
       "family": "driver",
       "status": "pending",
@@ -19225,6 +19259,7 @@
         "joss:executeViaNativeLLVMJIT",
         "joss:handleTargetsCommand",
         "native:Builder.CompileInMemory",
+        "native:JossNativeBackend.CompileInMemory",
         "native:LookupTargetCapabilities",
         "native:NewMachineCodeBuilder",
         "native:ParseTarget",
@@ -19281,6 +19316,122 @@
           "source": "pkg/backend/native/machine_code_x86_64.go:JITExecutable.Free",
           "platform": "any/amd64",
           "mode": "JIT"
+        }
+      ]
+    },
+    "native:JossNativeBackend.Compile": {
+      "family": "driver",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:JossNativeBackend.Compile",
+          "platform": "any/any",
+          "mode": "AOT",
+          "calls": [
+            "native:JossNativeBackend.compileViaWire",
+            "native:SupportsNativeTarget"
+          ]
+        }
+      ]
+    },
+    "native:JossNativeBackend.CompileInMemory": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:JossNativeBackend.CompileInMemory",
+          "platform": "any/any",
+          "mode": "JIT",
+          "calls": [
+            "jit:AllocateJITImage",
+            "native:HostTarget",
+            "native:JossNativeBackend.compileViaWire",
+            "native:getPlatformIATPointers",
+            "native:jitImageLayout",
+            "native:resolveDynamicImportAddress",
+            "native:resolveJossJITRelocs"
+          ],
+          "dynamic": [
+            "[]byte"
+          ]
+        }
+      ]
+    },
+    "native:JossNativeBackend.CompileJITWireImage": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:JossNativeBackend.CompileJITWireImage",
+          "platform": "any/any",
+          "mode": "JIT",
+          "calls": [
+            "native:JossNativeBackend.compileViaWire"
+          ]
+        }
+      ]
+    },
+    "native:JossNativeBackend.CompileWireRaw": {
+      "family": "driver",
+      "status": "pending",
+      "callers": [
+        "native:JossNativeBackend.compileViaWire"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:JossNativeBackend.CompileWireRaw",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:jitImageLayout",
+            "native:loadOrInitHostSeedRuntime"
+          ],
+          "dynamic": [
+            "[]byte"
+          ]
+        }
+      ]
+    },
+    "native:JossNativeBackend.NeedsHostBridge": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:JossNativeBackend.NeedsHostBridge",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:JossNativeBackend.SetSeedTables": {
+      "family": "instructions",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:JossNativeBackend.SetSeedTables",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:JossNativeBackend.compileViaWire": {
+      "family": "driver",
+      "status": "pending",
+      "callers": [
+        "native:JossNativeBackend.Compile",
+        "native:JossNativeBackend.CompileInMemory",
+        "native:JossNativeBackend.CompileJITWireImage"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:JossNativeBackend.compileViaWire",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:DecodeJossBackendResponse",
+            "native:EncodeJossBackendRequest",
+            "native:JossNativeBackend.CompileWireRaw"
+          ]
         }
       ]
     },
@@ -19347,6 +19498,7 @@
       "family": "driver",
       "status": "pending",
       "callers": [
+        "native:EmitBackendSeedPayload",
         "native:SelectCodeEmitter"
       ],
       "variants": [
@@ -19360,10 +19512,22 @@
         }
       ]
     },
+    "native:NewJossNativeBackend": {
+      "family": "instructions",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:NewJossNativeBackend",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
+        }
+      ]
+    },
     "native:NewMachineCodeBuilder": {
       "family": "driver",
       "status": "pending",
       "callers": [
+        "native:EmitBackendSeedPayload",
         "native:SelectCodeEmitter"
       ],
       "variants": [
@@ -19397,6 +19561,7 @@
         "native:PrepareMachOLayoutWithImportsForArch",
         "native:PreparePERDataWithImports",
         "native:buildMachOBindInfo",
+        "native:loadOrInitHostSeedRuntime",
         "native:nativeImage.registerDynamicImport"
       ],
       "variants": [
@@ -19672,12 +19837,24 @@
         }
       ]
     },
+    "native:StripMailboxStaticInit": {
+      "family": "values",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/seed_export.go:StripMailboxStaticInit",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
+        }
+      ]
+    },
     "native:SupportsNativeTarget": {
       "family": "driver",
       "status": "pending",
       "callers": [
         "native:Builder.Compile",
-        "native:Builder.emitProgram"
+        "native:Builder.emitProgram",
+        "native:JossNativeBackend.Compile"
       ],
       "variants": [
         {
@@ -19926,6 +20103,20 @@
         }
       ]
     },
+    "native:capturePendingSeedReloc": {
+      "family": "image",
+      "status": "pending",
+      "callers": [
+        "native:resolveLocalTextRelocsAndCaptureRest"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/seed_export.go:capturePendingSeedReloc",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
+        }
+      ]
+    },
     "native:cleanName": {
       "family": "instructions",
       "status": "pending",
@@ -20104,6 +20295,23 @@
         }
       ]
     },
+    "native:encodeWireOperand": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:EncodeJossBackendRequest"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:encodeWireOperand",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:writeWireString"
+          ]
+        }
+      ]
+    },
     "native:fieldEncoding": {
       "family": "instructions",
       "status": "pending",
@@ -20161,7 +20369,9 @@
       "family": "extern",
       "status": "pending",
       "callers": [
-        "native:Builder.CompileInMemory"
+        "native:Builder.CompileInMemory",
+        "native:JossNativeBackend.CompileInMemory",
+        "native:loadOrInitHostSeedRuntime"
       ],
       "variants": [
         {
@@ -20442,7 +20652,10 @@
       "family": "jit",
       "status": "pending",
       "callers": [
-        "native:Builder.CompileInMemory"
+        "native:Builder.CompileInMemory",
+        "native:JossNativeBackend.CompileInMemory",
+        "native:JossNativeBackend.CompileWireRaw",
+        "native:loadOrInitHostSeedRuntime"
       ],
       "variants": [
         {
@@ -20501,6 +20714,31 @@
           "source": "pkg/backend/native/linux_sqlite_loader.go:linuxLibraryResolver",
           "platform": "linux/any",
           "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:loadOrInitHostSeedRuntime": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:JossNativeBackend.CompileWireRaw"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:loadOrInitHostSeedRuntime",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "jit:AllocateJITImage",
+            "native:PEImportKey",
+            "native:getPlatformIATPointers",
+            "native:jitImageLayout",
+            "native:resolveDynamicImportAddress"
+          ],
+          "dynamic": [
+            "[]byte",
+            "machineReloc.targetLabel(pr.TargetLabel)"
+          ]
         }
       ]
     },
@@ -21383,7 +21621,9 @@
       "family": "extern",
       "status": "pending",
       "callers": [
-        "native:Builder.CompileInMemory"
+        "native:Builder.CompileInMemory",
+        "native:JossNativeBackend.CompileInMemory",
+        "native:loadOrInitHostSeedRuntime"
       ],
       "variants": [
         {
@@ -21403,6 +21643,37 @@
           "source": "pkg/backend/native/jit_procs_windows.go:resolveDynamicImportAddress",
           "platform": "windows/any",
           "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:resolveJossJITRelocs": {
+      "family": "jit",
+      "status": "pending",
+      "callers": [
+        "native:JossNativeBackend.CompileInMemory"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:resolveJossJITRelocs",
+          "platform": "any/any",
+          "mode": "JIT"
+        }
+      ]
+    },
+    "native:resolveLocalTextRelocsAndCaptureRest": {
+      "family": "image",
+      "status": "pending",
+      "callers": [
+        "native:EmitBackendSeedPayload"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/seed_export.go:resolveLocalTextRelocsAndCaptureRest",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:capturePendingSeedReloc"
+          ]
         }
       ]
     },
@@ -21831,6 +22102,83 @@
         }
       ]
     },
+    "native:wireByteReader.i64": {
+      "family": "instructions",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:wireByteReader.i64",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:wireByteReader.readBytes"
+          ]
+        }
+      ]
+    },
+    "native:wireByteReader.readBytes": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:wireByteReader.i64",
+        "native:wireByteReader.str",
+        "native:wireByteReader.u32",
+        "native:wireByteReader.u8"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:wireByteReader.readBytes",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:wireByteReader.str": {
+      "family": "instructions",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:wireByteReader.str",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:wireByteReader.readBytes",
+            "native:wireByteReader.u32"
+          ]
+        }
+      ]
+    },
+    "native:wireByteReader.u32": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:wireByteReader.str"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:wireByteReader.u32",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:wireByteReader.readBytes"
+          ]
+        }
+      ]
+    },
+    "native:wireByteReader.u8": {
+      "family": "instructions",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:wireByteReader.u8",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:wireByteReader.readBytes"
+          ]
+        }
+      ]
+    },
     "native:wordKind": {
       "family": "instructions",
       "status": "pending",
@@ -21856,6 +22204,21 @@
           "source": "pkg/backend/native/pe_emitter.go:writePESectionHeader",
           "platform": "any/any",
           "mode": "AOT"
+        }
+      ]
+    },
+    "native:writeWireString": {
+      "family": "values",
+      "status": "pending",
+      "callers": [
+        "native:EncodeJossBackendRequest",
+        "native:encodeWireOperand"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:writeWireString",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
         }
       ]
     },
@@ -22920,32 +23283,25 @@
       ]
     },
     "symbol:Mutex_new": {
-      "family": "system",
-      "status": "pending",
+      "family": "values",
+      "status": "partial",
       "callers": [
         "native:Builder.emitChannelEvents"
       ],
+      "joss_owners": [
+        "std/mem/managed_leaf.joss:__joss_mutex_new"
+      ],
       "variants": [
         {
-          "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitNativeMemoryHelpers",
-          "platform": "any/arm64",
+          "binding": "runtime",
+          "source": "std/mem/managed_leaf.joss:__joss_mutex_new",
+          "platform": "any/any",
           "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitNativeMemoryHelpers"
-          ],
           "labels": [
-            "Mutex_new"
-          ]
-        },
-        {
-          "source": "pkg/backend/native/machine_code_x86_64.go:MachineCodeBuilder.emitNativeMemoryHelpers",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitNativeMemoryHelpers"
+            "fn_Mutex_new"
           ],
-          "labels": [
-            "Mutex_new"
+          "references": [
+            "__joss_gc_alloc"
           ]
         }
       ]
@@ -23594,6 +23950,27 @@
         }
       ]
     },
+    "symbol:__joss_bytes_new": {
+      "family": "values",
+      "status": "partial",
+      "joss_owners": [
+        "std/mem/managed_leaf.joss:__joss_bytes_new"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/managed_leaf.joss:__joss_bytes_new",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_bytes_new"
+          ],
+          "references": [
+            "__joss_managed_alloc"
+          ]
+        }
+      ]
+    },
     "symbol:__joss_cancel_socket_io": {
       "family": "socket",
       "status": "pending",
@@ -24177,36 +24554,27 @@
     },
     "symbol:__joss_db_get_table": {
       "family": "database",
-      "status": "pending",
+      "status": "partial",
       "callers": [
-        "native:Builder.emitGranDBAndStdlibARM64",
-        "native:Builder.emitNativeIntrinsics",
         "std/database/grandb.joss:GranDB_delete",
         "std/database/grandb.joss:GranDB_getWithLimit",
         "std/database/grandb.joss:GranDB_insertWithResult",
         "std/database/grandb.joss:GranDB_update"
       ],
+      "joss_owners": [
+        "std/database/grandb_store.joss:__joss_grandb_store_get"
+      ],
       "variants": [
         {
-          "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitGranDBAndStdlibARM64",
-          "platform": "any/arm64",
+          "binding": "runtime",
+          "source": "std/database/grandb_store.joss:__joss_grandb_store_get",
+          "platform": "any/any",
           "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitGranDBAndStdlibARM64"
-          ],
           "labels": [
-            "__joss_db_get_table"
-          ]
-        },
-        {
-          "source": "pkg/backend/native/native_intrinsics_x86_64.go:MachineCodeBuilder.emitNativeIntrinsics",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitNativeIntrinsics"
+            "fn___joss_db_get_table"
           ],
-          "labels": [
-            "__joss_db_get_table"
+          "references": [
+            "__joss_grandb_ensure_store"
           ]
         }
       ]
@@ -24315,35 +24683,26 @@
     },
     "symbol:__joss_db_set_table": {
       "family": "database",
-      "status": "pending",
+      "status": "partial",
       "callers": [
-        "native:Builder.emitGranDBAndStdlibARM64",
-        "native:Builder.emitNativeIntrinsics",
         "std/database/grandb.joss:GranDB_delete",
         "std/database/grandb.joss:GranDB_insertWithResult",
         "std/database/grandb.joss:GranDB_update"
       ],
+      "joss_owners": [
+        "std/database/grandb_store.joss:__joss_grandb_store_set"
+      ],
       "variants": [
         {
-          "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitGranDBAndStdlibARM64",
-          "platform": "any/arm64",
+          "binding": "runtime",
+          "source": "std/database/grandb_store.joss:__joss_grandb_store_set",
+          "platform": "any/any",
           "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitGranDBAndStdlibARM64"
-          ],
           "labels": [
-            "__joss_db_set_table"
-          ]
-        },
-        {
-          "source": "pkg/backend/native/native_intrinsics_x86_64.go:MachineCodeBuilder.emitNativeIntrinsics",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitNativeIntrinsics"
+            "fn___joss_db_set_table"
           ],
-          "labels": [
-            "__joss_db_set_table"
+          "references": [
+            "__joss_grandb_ensure_store"
           ]
         }
       ]
@@ -25002,11 +25361,13 @@
         "native:Builder.emitChannelEvents",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
-        "native:Builder.emitNativeMemoryHelpers",
         "std/mem/managed_leaf.joss:__joss_managed_leaf_bytes",
+        "std/mem/managed_leaf.joss:__joss_mutex_new",
+        "symbol:Mutex_new",
         "symbol:__joss_alloc_leaf_bytes",
         "symbol:__joss_alloc_leaf_text",
         "symbol:__joss_managed_leaf_bytes",
+        "symbol:__joss_mutex_new",
         "symbol:__joss_socket_alloc_receive_buffer"
       ],
       "variants": [
@@ -25191,66 +25552,106 @@
         }
       ]
     },
-    "symbol:__joss_grandb_get_tables": {
+    "symbol:__joss_grandb_ensure_store": {
       "family": "database",
-      "status": "pending",
+      "status": "partial",
       "callers": [
-        "native:Builder.emitGranDBAndStdlibARM64",
-        "native:Builder.emitNativeIntrinsics"
+        "std/database/grandb_store.joss:__joss_grandb_store_get",
+        "std/database/grandb_store.joss:__joss_grandb_store_set",
+        "symbol:__joss_db_get_table",
+        "symbol:__joss_db_set_table",
+        "symbol:__joss_grandb_store_get",
+        "symbol:__joss_grandb_store_set"
+      ],
+      "joss_owners": [
+        "std/database/grandb_store.joss:__joss_grandb_ensure_store"
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitGranDBAndStdlibARM64",
-          "platform": "any/arm64",
+          "binding": "runtime",
+          "source": "std/database/grandb_store.joss:__joss_grandb_ensure_store",
+          "platform": "any/any",
           "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitGranDBAndStdlibARM64"
-          ],
           "labels": [
-            "__joss_grandb_get_tables"
-          ]
-        },
-        {
-          "source": "pkg/backend/native/native_intrinsics_x86_64.go:MachineCodeBuilder.emitNativeIntrinsics",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitNativeIntrinsics"
+            "__joss_grandb_ensure_store"
           ],
-          "labels": [
-            "__joss_grandb_get_tables"
+          "references": [
+            "__joss_grandb_seed_tables"
           ]
         }
       ]
     },
     "symbol:__joss_grandb_seed_tables": {
       "family": "database",
-      "status": "pending",
+      "status": "partial",
       "callers": [
-        "native:Builder.emitGranDBAndStdlibARM64",
-        "native:Builder.emitNativeIntrinsics"
+        "std/database/grandb_store.joss:__joss_grandb_ensure_store",
+        "symbol:__joss_grandb_ensure_store"
+      ],
+      "joss_owners": [
+        "std/database/grandb_store.joss:__joss_grandb_seed_tables"
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitGranDBAndStdlibARM64",
-          "platform": "any/arm64",
+          "source": "pkg/ir/grandb_store.go:synthesizeGranDBSeedTables",
+          "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.emitGranDBAndStdlibARM64"
+            "ir:synthesizeGranDBSeedTables"
           ],
           "labels": [
             "__joss_grandb_seed_tables"
           ]
         },
         {
-          "source": "pkg/backend/native/native_intrinsics_x86_64.go:MachineCodeBuilder.emitNativeIntrinsics",
-          "platform": "any/amd64",
+          "binding": "runtime",
+          "source": "std/database/grandb_store.joss:__joss_grandb_seed_tables",
+          "platform": "any/any",
           "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitNativeIntrinsics"
-          ],
           "labels": [
             "__joss_grandb_seed_tables"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_grandb_store_get": {
+      "family": "database",
+      "status": "partial",
+      "joss_owners": [
+        "std/database/grandb_store.joss:__joss_grandb_store_get"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/database/grandb_store.joss:__joss_grandb_store_get",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_grandb_store_get"
+          ],
+          "references": [
+            "__joss_grandb_ensure_store"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_grandb_store_set": {
+      "family": "database",
+      "status": "partial",
+      "joss_owners": [
+        "std/database/grandb_store.joss:__joss_grandb_store_set"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/database/grandb_store.joss:__joss_grandb_store_set",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_grandb_store_set"
+          ],
+          "references": [
+            "__joss_grandb_ensure_store"
           ]
         }
       ]
@@ -25760,6 +26161,7 @@
         "std/mem/managed_array.joss:__joss_managed_array_new",
         "std/mem/managed_array.joss:__joss_managed_array_reserve",
         "std/mem/managed_closure.joss:__joss_managed_closure_alloc",
+        "std/mem/managed_leaf.joss:__joss_bytes_new",
         "std/mem/managed_leaf.joss:__joss_managed_leaf_bytes",
         "std/mem/managed_map.joss:__joss_managed_map_new",
         "std/mem/managed_map.joss:__joss_managed_map_reserve",
@@ -25773,6 +26175,7 @@
         "symbol:__joss_arr_ensure_cap",
         "symbol:__joss_box_value",
         "symbol:__joss_byte_string",
+        "symbol:__joss_bytes_new",
         "symbol:__joss_managed_array_new",
         "symbol:__joss_managed_array_reserve",
         "symbol:__joss_managed_closure_alloc",
@@ -25786,6 +26189,7 @@
         "symbol:__joss_socket_alloc_receive_buffer",
         "symbol:joss_arr_new",
         "symbol:joss_box_value",
+        "symbol:joss_bytes_new",
         "symbol:joss_closure_alloc",
         "symbol:joss_map_new",
         "symbol:joss_map_set_i64",
@@ -27010,12 +27414,32 @@
         }
       ]
     },
+    "symbol:__joss_mutex_new": {
+      "family": "values",
+      "status": "partial",
+      "joss_owners": [
+        "std/mem/managed_leaf.joss:__joss_mutex_new"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/managed_leaf.joss:__joss_mutex_new",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_mutex_new"
+          ],
+          "references": [
+            "__joss_gc_alloc"
+          ]
+        }
+      ]
+    },
     "symbol:__joss_os_alloc": {
       "family": "system",
       "status": "pending",
       "callers": [
         "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitNativeMemoryHelpers",
         "std/mem/buffer.joss:__joss_view_snapshot",
         "std/mem/word_format.joss:__joss_format_i64",
         "std/sys/file_reader.joss:__joss_read_open_file",
@@ -27211,6 +27635,30 @@
           ],
           "labels": [
             "__joss_os_write"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_parse_statm_pages": {
+      "family": "values",
+      "status": "partial",
+      "callers": [
+        "native:Builder.emitNativeMemoryHelpers"
+      ],
+      "joss_owners": [
+        "std/mem/managed_leaf.joss:__joss_parse_statm_pages"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/managed_leaf.joss:__joss_parse_statm_pages",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_parse_statm_pages"
+          ],
+          "references": [
+            "joss_raw_byte"
           ]
         }
       ]
@@ -30134,33 +30582,121 @@
     },
     "symbol:__joss_timezone_data": {
       "family": "system",
-      "status": "pending",
+      "status": "partial",
       "callers": [
-        "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitSharedCode",
         "std/date/now.joss:now"
+      ],
+      "joss_owners": [
+        "std/system/file_bytes.joss:__joss_timezone_data_empty",
+        "std/system/file_bytes.joss:__joss_timezone_data_posix"
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitNativeTimezoneData",
-          "platform": "any/arm64",
+          "binding": "runtime",
+          "source": "std/system/file_bytes.joss:__joss_timezone_data_empty",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitNativeTimezoneData"
-          ],
           "labels": [
-            "__joss_timezone_data"
+            "fn___joss_timezone_data"
           ]
         },
         {
-          "source": "pkg/backend/native/machine_code_x86_64.go:MachineCodeBuilder.emitNativeTimezoneData",
-          "platform": "any/amd64",
+          "binding": "runtime",
+          "source": "std/system/file_bytes.joss:__joss_timezone_data_posix",
+          "platform": "android/any",
           "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitNativeTimezoneData"
-          ],
           "labels": [
-            "__joss_timezone_data"
+            "fn___joss_timezone_data"
+          ],
+          "references": [
+            "__joss_view_bytes"
+          ]
+        },
+        {
+          "binding": "runtime",
+          "source": "std/system/file_bytes.joss:__joss_timezone_data_posix",
+          "platform": "darwin/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "fn___joss_timezone_data"
+          ],
+          "references": [
+            "__joss_view_bytes"
+          ]
+        },
+        {
+          "binding": "runtime",
+          "source": "std/system/file_bytes.joss:__joss_timezone_data_posix",
+          "platform": "linux/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "fn___joss_timezone_data"
+          ],
+          "references": [
+            "__joss_view_bytes"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_timezone_data_empty": {
+      "family": "system",
+      "status": "partial",
+      "joss_owners": [
+        "std/system/file_bytes.joss:__joss_timezone_data_empty"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/system/file_bytes.joss:__joss_timezone_data_empty",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_timezone_data_empty"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_timezone_data_posix": {
+      "family": "system",
+      "status": "partial",
+      "joss_owners": [
+        "std/system/file_bytes.joss:__joss_timezone_data_posix"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/system/file_bytes.joss:__joss_timezone_data_posix",
+          "platform": "android/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_timezone_data_posix"
+          ],
+          "references": [
+            "__joss_view_bytes"
+          ]
+        },
+        {
+          "binding": "runtime",
+          "source": "std/system/file_bytes.joss:__joss_timezone_data_posix",
+          "platform": "darwin/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_timezone_data_posix"
+          ],
+          "references": [
+            "__joss_view_bytes"
+          ]
+        },
+        {
+          "binding": "runtime",
+          "source": "std/system/file_bytes.joss:__joss_timezone_data_posix",
+          "platform": "linux/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_timezone_data_posix"
+          ],
+          "references": [
+            "__joss_view_bytes"
           ]
         }
       ]
@@ -30995,6 +31531,7 @@
         "std/database/grandb.joss:GranDB_matchesPredicates",
         "std/database/grandb.joss:GranDB_pluck",
         "std/database/grandb.joss:GranDB_renderPredicates",
+        "std/database/grandb_store.joss:__joss_grandb_store_get",
         "std/database/model_native.joss:Model_getAttr",
         "std/database/model_native.joss:Model_isDirty",
         "std/database/model_native.joss:Model_save",
@@ -31525,12 +32062,41 @@
         "std/compiler/native.joss:PEContainer_emitPrintAndExit",
         "std/compiler/native/arithmetic.joss:arithmeticField",
         "std/compiler/native/arithmetic.joss:nativeArithmeticRules",
+        "std/compiler/native/backend.joss:NativeBackendDriver_compileWireBytes",
+        "std/compiler/native/backend.joss:NativeBackendDriver_encodeSuccessResponse",
+        "std/compiler/native/backend.joss:NativeWireReader_ensure",
         "std/compiler/native/blocks.joss:NativeBlockWriter_appendForm",
         "std/compiler/native/blocks.joss:NativeBlockWriter_position",
         "std/compiler/native/comparisons.joss:nativeComparison",
         "std/compiler/native/constants.joss:nativeARM64Constant",
+        "std/compiler/native/encoder.joss:NativeDeclarativeEncoder_emitForm",
+        "std/compiler/native/encoder.joss:NativeDeclarativeEncoder_encodeARM64",
+        "std/compiler/native/formats/elf.joss:NativeELFGenerator_emitDynamic",
+        "std/compiler/native/formats/elf.joss:NativeELFGenerator_emitStatic",
+        "std/compiler/native/formats/macho.joss:NativeMachOGenerator_buildBindInfo",
+        "std/compiler/native/formats/macho.joss:NativeMachOGenerator_emit",
+        "std/compiler/native/formats/pe.joss:NativePEGenerator_emit",
+        "std/compiler/native/formats/pe.joss:NativePEGenerator_prepareLayout",
         "std/compiler/native/frames.joss:nativeCallPlan",
+        "std/compiler/native/host/bridge.joss:__joss_backend_mailbox_run",
+        "std/compiler/native/host/bridge.joss:__joss_bridge_write_raw_bytes",
+        "std/compiler/native/instruction.joss:NativeByteBuffer_len",
+        "std/compiler/native/instruction.joss:NativeByteBuffer_padTo",
+        "std/compiler/native/instruction.joss:NativeByteBuffer_patchU32",
+        "std/compiler/native/instruction.joss:NativeByteBuffer_readU32",
+        "std/compiler/native/linker.joss:NativeImageLinker_computeDynamicELFSlots",
+        "std/compiler/native/linker.joss:NativeImageLinker_computeMachOSlots",
+        "std/compiler/native/linker.joss:NativeImageLinker_link",
         "std/compiler/native/references.joss:nativeReferencePlans",
+        "std/compiler/native/regalloc.joss:NativeLinearScanAllocator_allocSlot",
+        "std/compiler/native/regalloc.joss:NativeLinearScanAllocator_allocate",
+        "std/compiler/native/selector.joss:NativeIRSelector_buildStartFunction",
+        "std/compiler/native/selector.joss:NativeIRSelector_emitWireInst",
+        "std/compiler/native/selector.joss:NativeIRSelector_emitWireTerminator",
+        "std/compiler/native/selector.joss:NativeIRSelector_selectFunction",
+        "std/compiler/native/verifier.joss:NativeMachineVerifier_verifyFunction",
+        "std/compiler/native/verifier.joss:NativeMachineVerifier_verifyFunctions",
+        "std/compiler/native/verifier.joss:NativeMachineVerifier_verifyInstruction",
         "std/compiler/parser.joss:CompilerParser_addLocalSlot",
         "std/compiler/parser.joss:CompilerParser_collectScalarDeclarations",
         "std/compiler/parser.joss:CompilerParser_parseArrayLiteral",
@@ -31757,6 +32323,7 @@
         "std/compiler/native.joss:PEContainer_emitExit",
         "std/compiler/runtime.joss:CompilerRuntime_truthy",
         "std/database/grandb.joss:GranDB_select",
+        "std/database/grandb_store.joss:__joss_grandb_store_get",
         "std/database/model_native.joss:Model_with",
         "std/database/schema_host.joss:__joss_schema_foreign_columns",
         "std/database/schema_sqlite.joss:__joss_sqlite_has_relationship",
@@ -31898,6 +32465,7 @@
       "callers": [
         "ir:Lowerer.lowerForeach",
         "std/auth/crypto_host.joss:__joss_builtin_jwt_verify",
+        "std/database/grandb_store.joss:__joss_grandb_ensure_store",
         "std/database/model_native.joss:Model_get",
         "std/database/model_native.joss:Model_refresh",
         "std/database/model_native.joss:Model_registerClass",
@@ -32111,9 +32679,6 @@
       "family": "values",
       "status": "partial",
       "callers": [
-        "native:Builder.emitGranDBAndStdlibARM64",
-        "native:Builder.emitNativeIntrinsics",
-        "native:Builder.emitNativeTimezoneData",
         "native:emitCollectionCalls"
       ],
       "joss_owners": [
@@ -32138,8 +32703,6 @@
       "family": "values",
       "status": "partial",
       "callers": [
-        "native:Builder.emitGranDBAndStdlibARM64",
-        "native:Builder.emitNativeIntrinsics",
         "native:emitCollectionCalls"
       ],
       "joss_owners": [
@@ -32277,34 +32840,6 @@
         }
       ]
     },
-    "symbol:joss_bcrypt_verify_raw": {
-      "family": "system",
-      "status": "pending",
-      "variants": [
-        {
-          "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitNativeMemoryHelpers",
-          "platform": "any/arm64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitNativeMemoryHelpers"
-          ],
-          "labels": [
-            "joss_bcrypt_verify_raw"
-          ]
-        },
-        {
-          "source": "pkg/backend/native/machine_code_x86_64.go:MachineCodeBuilder.emitNativeMemoryHelpers",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitNativeMemoryHelpers"
-          ],
-          "labels": [
-            "joss_bcrypt_verify_raw"
-          ]
-        }
-      ]
-    },
     "symbol:joss_bool_to_str": {
       "family": "values",
       "status": "partial",
@@ -32351,33 +32886,25 @@
       ]
     },
     "symbol:joss_bytes_new": {
-      "family": "system",
-      "status": "pending",
+      "family": "values",
+      "status": "partial",
       "callers": [
-        "ir:Lowerer.synthesizeEmbeddedAssetsFunction",
-        "native:Builder.emitNativeMemoryHelpers"
+        "ir:Lowerer.synthesizeEmbeddedAssetsFunction"
+      ],
+      "joss_owners": [
+        "std/mem/managed_leaf.joss:__joss_bytes_new"
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitNativeMemoryHelpers",
-          "platform": "any/arm64",
+          "binding": "runtime",
+          "source": "std/mem/managed_leaf.joss:__joss_bytes_new",
+          "platform": "any/any",
           "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitNativeMemoryHelpers"
-          ],
           "labels": [
             "joss_bytes_new"
-          ]
-        },
-        {
-          "source": "pkg/backend/native/machine_code_x86_64.go:MachineCodeBuilder.emitNativeMemoryHelpers",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitNativeMemoryHelpers"
           ],
-          "labels": [
-            "joss_bytes_new"
+          "references": [
+            "__joss_managed_alloc"
           ]
         }
       ]
@@ -33776,10 +34303,6 @@
     "symbol:joss_map_get_i64": {
       "family": "values",
       "status": "partial",
-      "callers": [
-        "native:Builder.emitGranDBAndStdlibARM64",
-        "native:Builder.emitNativeIntrinsics"
-      ],
       "joss_owners": [
         "std/mem/managed_object.joss:__joss_managed_object_get"
       ],
@@ -33879,8 +34402,6 @@
       "family": "values",
       "status": "partial",
       "callers": [
-        "native:Builder.emitGranDBAndStdlibARM64",
-        "native:Builder.emitNativeIntrinsics",
         "native:emitCollectionCalls"
       ],
       "joss_owners": [
@@ -33904,10 +34425,6 @@
     "symbol:joss_map_set_i64": {
       "family": "values",
       "status": "partial",
-      "callers": [
-        "native:Builder.emitGranDBAndStdlibARM64",
-        "native:Builder.emitNativeIntrinsics"
-      ],
       "joss_owners": [
         "std/mem/managed_object.joss:__joss_managed_object_set"
       ],
@@ -36061,6 +36578,20 @@
         "std/compiler/native.joss:NativeCodegen_emitLoopOperand",
         "std/compiler/native.joss:NativeCodegen_emitX86Flow",
         "std/compiler/native.joss:NativeCodegen_emitX86Instruction",
+        "std/compiler/native/backend.joss:NativeBackendDriver_compileWireBytes",
+        "std/compiler/native/backend.joss:NativeBackendDriver_readOperand",
+        "std/compiler/native/backend.joss:NativeWireReader_ensure",
+        "std/compiler/native/host/bridge.joss:__joss_backend_mailbox_run",
+        "std/compiler/native/isa/aarch64.joss:nativeARM64ConditionCode",
+        "std/compiler/native/isa/x86_64.joss:nativeX86ConditionJumpForm",
+        "std/compiler/native/isa/x86_64.joss:nativeX86ConditionSetForm",
+        "std/compiler/native/regalloc.joss:NativeLinearScanAllocator_allocate",
+        "std/compiler/native/regalloc.joss:NativeLinearScanAllocator_getLocation",
+        "std/compiler/native/relocation.joss:NativeRelocationResolver_patchARM64AdrpPair",
+        "std/compiler/native/selector.joss:NativeIRSelector_loadOperandInto",
+        "std/compiler/native/selector.joss:NativeIRSelector_operandKey",
+        "std/compiler/native/selector.joss:NativeIRSelector_selectFunction",
+        "std/compiler/native/verifier.joss:NativeMachineVerifier_verifyInstruction",
         "std/compiler/parser.joss:CompilerParser_collectScalarDeclarations",
         "std/compiler/parser.joss:CompilerParser_parseArrayLiteral",
         "std/compiler/parser.joss:CompilerParser_parseBlockConditional",
