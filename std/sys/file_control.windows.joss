@@ -1,4 +1,7 @@
 extern "win64" library "KERNEL32.dll" {
+private func MultiByteToWideChar(int $page, int $flags, string $input, int $count, int $output, int $capacity): int
+private func CreateDirectoryW(int $path, int $security): int
+private func GetFileAttributesW(int $path): int
 private func CreateFileA(string $path, int $access, int $share, int $security, int $creation, int $flags, int $template): int
 private func SetFileInformationByHandle(int $handle, int $kind, int $value, int $bytes): int
 private func LockFileEx(int $handle, int $flags, int $reserved, int $lengthLow, int $lengthHigh, int $overlapped): int
@@ -66,4 +69,42 @@ public func __joss_file_range_lock(int $stream, int $offset, int $length, int $o
         return 0
     }
     return($operation != 0 && $error == 33) ? 1 : - 1
+}
+
+public func __joss_directory_normalize(string $name) : string {
+    return str_replace("\\", "/", $name)
+}
+
+public func __joss_directory_create(string $name) : bool {
+    int $result = 0
+    unsafe {
+        $result = CreateDirectoryW(__joss_windows_wide_name($name), 0)
+    }
+    return $result != 0
+}
+
+public func __joss_directory_kind(string $name): int {
+    int $attributes = 0
+    unsafe {
+        $attributes = GetFileAttributesW(__joss_windows_wide_name($name))
+    }
+    guard (__joss_bit_and($attributes, 4294967295) != 4294967295) : {
+        return 0
+    }
+    return __joss_bit_and($attributes, 16) != 0 ? 1 : 2
+}
+
+public func __joss_windows_wide_name(string $key): int {
+    int $capacity = strlen($key) + 1
+    int $name = __joss_managed_alloc($capacity * 2)
+    guard ($name != 0) : {
+        throw "JOSS-MEM-007: unable to allocate Windows name"
+    }
+    unsafe {
+        int $units = MultiByteToWideChar(65001, 8, $key, - 1, $name, $capacity)
+        guard ($units > 0) : {
+            throw "Invalid UTF-8 Windows name"
+        }
+    }
+    return $name
 }

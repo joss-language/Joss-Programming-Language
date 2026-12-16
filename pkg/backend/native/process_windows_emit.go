@@ -5,96 +5,79 @@ package native
 func (b *MachineCodeBuilder) emitWindowsProcess() {
 	// Outgoing parameters: 0..79. STARTUPINFOA: 80. PROCESS_INFORMATION: 184.
 	// Exit code: 208. Command line: 216. System directory buffer: 224.
-	b.emitBytes(0x48, 0x81, 0xEC)
-	b.emitU32(488)
-	b.emitBytes(0x48, 0x89, 0x8C, 0x24)
-	b.emitU32(216) // save command line
-	b.emitBytes(0x48, 0x8D, 0x8C, 0x24)
-	b.emitU32(224)
-	b.emitBytes(0xBA)
-	b.emitU32(260)
+	b.emitX64Form("Subtract64Imm32", x64RSP, 488)
+	b.emitX64Memory("Store", x64RCX, x64RSP, 216) // save command line
+	b.emitX64Memory("Address", x64RCX, x64RSP, 224)
+	b.emitX64MoveInt(x64RDX, 260)
 	b.emitKernel32Call("GetSystemDirectoryA")
-	b.emitBytes(0x85, 0xC0) // test eax, eax
+	b.emitX64Pair32("Test32", x64RAX, x64RAX) // test eax, eax
 	b.emitJeLabel(".process_windows_failure")
-	b.emitBytes(0x3D) // cmp eax, largest prefix that fits with suffix and NUL
-	b.emitU32(251)
+	b.emitX64Form("CompareAccumulator32", 251) // cmp eax, largest prefix that fits with suffix and NUL
 	b.emitJaLabel(".process_windows_failure")
-	b.emitBytes(0x4C, 0x8D, 0x84, 0x24)
-	b.emitU32(224)
-	b.emitBytes(0x48, 0xBA, '\\', 'c', 'm', 'd', '.', 'e', 'x', 'e')
-	b.emitBytes(0x49, 0x89, 0x14, 0x00)       // mov [r8+rax], rdx
-	b.emitBytes(0x41, 0xC6, 0x44, 0x00, 8, 0) // NUL terminator
-	b.emitBytes(0x31, 0xC0)
+	b.emitX64Memory("Address", x64R8, x64RSP, 224)
+	b.emitWideConstant(x64RDX, 0x6578652e646d635c)
+	b.emitX64Form("StoreIndexed1", x64RDX, x64R8, x64RAX)        // mov [r8+rax], rdx
+	b.emitX64Form("StoreOctetIndexedExtAt", x64R8, x64RAX, 8, 0) // NUL terminator
+	b.emitX64Pair32("Xor32", x64RAX, x64RAX)
 	for offset := uint32(80); offset < 184; offset += 8 {
-		b.emitBytes(0x48, 0x89, 0x84, 0x24)
-		b.emitU32(offset)
+		b.emitX64Form("StoreStackOffset32", x64RAX, x64RSP, offset)
 	}
-	b.emitBytes(0xC7, 0x44, 0x24, 80, 104, 0, 0, 0) // startup.cb
-	b.emitBytes(0x4C, 0x89, 0xC1)                   // rcx = application path
-	b.emitBytes(0x48, 0x8B, 0x94, 0x24)
-	b.emitU32(216)                                      // rdx = mutable command line
-	b.emitBytes(0x45, 0x31, 0xC0, 0x45, 0x31, 0xC9)     // no security descriptors
-	b.emitBytes(0x48, 0xC7, 0x44, 0x24, 32, 1, 0, 0, 0) // inherit handles
+	b.emitX64Form("Write32MemoryStackOffset8", x64RSP, 80, 104) // startup.cb
+	b.emitX64Form("Mov", x64RCX, x64R8)                         // rcx = application path
+	b.emitX64Memory("Load", x64RDX, x64RSP, 216)                // rdx = mutable command line
+	b.emitX64Pair32("Xor32", x64R8, x64R8)
+	b.emitX64Pair32("Xor32", x64R9, x64R9) // no security descriptors
+	b.emitX64Form("Write64MemoryStackOffset8", x64RSP, 32)
+	b.emitX64Form("Word32", 1) // inherit handles
 	for _, offset := range []byte{40, 48, 56} {
-		b.emitBytes(0x48, 0x89, 0x44, 0x24, offset) // zero flags, env and cwd
+		b.emitX64Form("StoreStackOffset8", x64RAX, x64RSP, uint32(offset)) // zero flags, env and cwd
 	}
-	b.emitBytes(0x48, 0x8D, 0x44, 0x24, 80)
-	b.emitBytes(0x48, 0x89, 0x44, 0x24, 64) // argument 9 = &startup
-	b.emitBytes(0x48, 0x8D, 0x84, 0x24)
-	b.emitU32(184)
-	b.emitBytes(0x48, 0x89, 0x44, 0x24, 72) // argument 10 = &process
+	b.emitX64Memory("Address", x64RAX, x64RSP, 80)
+	b.emitX64Memory("Store", x64RAX, x64RSP, 64) // argument 9 = &startup
+	b.emitX64Memory("Address", x64RAX, x64RSP, 184)
+	b.emitX64Memory("Store", x64RAX, x64RSP, 72) // argument 10 = &process
 	b.emitKernel32Call("CreateProcessA")
-	b.emitBytes(0x85, 0xC0)
+	b.emitX64Pair32("Test32", x64RAX, x64RAX)
 	b.emitJeLabel(".process_windows_failure")
-	b.emitBytes(0x48, 0x8B, 0x8C, 0x24)
-	b.emitU32(192)
+	b.emitX64Memory("Load", x64RCX, x64RSP, 192)
 	b.emitKernel32Call("CloseHandle") // close thread handle
-	b.emitBytes(0x48, 0x8B, 0x8C, 0x24)
-	b.emitU32(184)
+	b.emitX64Memory("Load", x64RCX, x64RSP, 184)
 	cancellable := usesWindowsIOCancellation(b.target, b.prog)
 	if cancellable {
 		b.emitCallLabel("__joss_win_wait_process")
-		b.emitBytes(0x83, 0xF8, 1)
+		b.emitX64Form("Compare32Imm8", x64RAX, 1)
 		b.emitJeLabel(".process_windows_cancelled")
 	} else {
-		b.emitBytes(0xBA, 0xFF, 0xFF, 0xFF, 0xFF)
+		b.emitX64MoveInt(x64RDX, 0xffffffff)
 		b.emitKernel32Call("WaitForSingleObject")
 	}
-	b.emitBytes(0x85, 0xC0)
+	b.emitX64Pair32("Test32", x64RAX, x64RAX)
 	b.emitJneLabel(".process_windows_wait_failure")
-	b.emitBytes(0x48, 0x8B, 0x8C, 0x24)
-	b.emitU32(184)
-	b.emitBytes(0x48, 0x8D, 0x94, 0x24)
-	b.emitU32(208)
+	b.emitX64Memory("Load", x64RCX, x64RSP, 184)
+	b.emitX64Memory("Address", x64RDX, x64RSP, 208)
 	b.emitKernel32Call("GetExitCodeProcess")
-	b.emitBytes(0x85, 0xC0)
+	b.emitX64Pair32("Test32", x64RAX, x64RAX)
 	b.emitJneLabel(".process_windows_close")
 	b.defineLabel(".process_windows_wait_failure")
-	b.emitBytes(0xC7, 0x84, 0x24)
-	b.emitU32(208)
-	b.emitU32(^uint32(0))
+	b.emitX64Form("Write32MemoryStackOffset32", 208)
+	b.emitX64Form("Word32", ^uint32(0))
 	b.defineLabel(".process_windows_close")
-	b.emitBytes(0x48, 0x8B, 0x8C, 0x24)
-	b.emitU32(184)
+	b.emitX64Memory("Load", x64RCX, x64RSP, 184)
 	b.emitKernel32Call("CloseHandle")
-	b.emitBytes(0x48, 0x63, 0x84, 0x24)
-	b.emitU32(208)
+	b.emitX64Form("SignExtend64StackOffset32", x64RAX, x64RSP, uint32(208))
 	b.emitJmpLabel(".process_windows_done")
 	if cancellable {
 		b.defineLabel(".process_windows_cancelled")
-		b.emitBytes(0x48, 0x8B, 0x8C, 0x24)
-		b.emitU32(184)
+		b.emitX64Memory("Load", x64RCX, x64RSP, 184)
 		b.emitKernel32Call("CloseHandle")
-		b.emitBytes(0x48, 0xB8)
-		b.emitU64(processWaitCancelledBits)
+		b.emitWideConstant(x64RAX, processWaitCancelledBits)
 		b.emitJmpLabel(".process_windows_done")
 	}
 	b.defineLabel(".process_windows_failure")
-	b.emitBytes(0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF)
+	b.emitX64Form("Set64", x64RAX, 0xffffffff)
 	b.defineLabel(".process_windows_done")
-	b.emitBytes(0x48, 0x81, 0xC4)
-	b.emitU32(488)
-	b.emitBytes(0xC3)
+	b.emitX64Form("Add64Imm32", x64RSP, 488)
+	b.emitX64Form("Return")
 	if cancellable {
 		b.emitWindowsCancellableProcessWait()
 	}
@@ -165,7 +148,7 @@ func (b *ARM64Builder) emitWindowsProcess() {
 	b.emitLdr(regX0, regSP, 120)
 	b.emitDynamicImportCall("KERNEL32.dll", "CloseHandle")
 	b.emitLdr(regX0, regSP, 144)
-	b.emitInst(0x93407C00) // sxtw x0, w0
+	b.registers.write(&b.text, "arm64.Sxtw", regX0, regX0) // sxtw x0, w0
 	b.emitBranch(".process_windows_done")
 	if cancellable {
 		b.defineLabel(".process_windows_cancelled")

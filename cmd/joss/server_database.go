@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/jossecurity/joss/pkg/core"
-	"github.com/jossecurity/joss/std"
 )
 
 // prepareServerDatabase initializes the persistent project database before the
@@ -15,6 +14,9 @@ import (
 // migrations out of the native runtime's emergency in-memory fallback.
 func prepareServerDatabase() error {
 	detected := core.DetectAndLoadEnv(nil)
+	if detected.Err != nil {
+		return detected.Err
+	}
 	driver := strings.ToLower(strings.TrimSpace(detected.EnvMap["DB"]))
 	if driver == "" {
 		driver = strings.ToLower(strings.TrimSpace(detected.EnvMap["DB_CONNECTION"]))
@@ -41,7 +43,9 @@ func prepareServerDatabase() error {
 
 	rt := core.NewRuntimeWithoutPlugins()
 	defer rt.Free()
-	rt.LoadEnv(nil)
+	if err := rt.LoadEnv(nil); err != nil {
+		return err
+	}
 	// The native schema treats unset or empty PREFIX as DB_PREFIX (or no prefix).
 	// Use that same effective value for the host connection and its migration log.
 	if rt.Env["PREFIX"] == "" {
@@ -91,14 +95,11 @@ func prepareServerDatabase() error {
 }
 
 func ensureNativeFrameworkSchema(rt *core.Runtime) error {
-	source := std.FrameworkSchemaSource()
-	if strings.TrimSpace(source) == "" {
-		return fmt.Errorf("no se pudo cargar std/database/framework_schema.joss")
-	}
-	source += "\nFrameworkSchema::ensure();\n"
+	// The analyzer loads the canonical schema through the embedded std units.
+	const source = "FrameworkSchema::ensure();"
 	// Pass the effective project configuration, including SQLite defaults, to
 	// the native executable that initializes the same database we verify below.
-	_, stderr, exitCode, err := executeInlineSourceNativeAnalyzed("<std/database/framework_schema.joss>", source, true, rt.Env, rt.AnalyzeSourceUnits)
+	_, stderr, exitCode, err := executeInlineSourceNativeAnalyzed("<framework-schema-bootstrap>", source, true, rt.Env, rt.AnalyzeSourceUnits)
 	if err != nil || exitCode != 0 {
 		return fmt.Errorf("bootstrap Joss del esquema framework falló (exit=%d): %v%s", exitCode, err, stderr)
 	}

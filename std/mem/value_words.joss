@@ -1,0 +1,174 @@
+// Internal word ABI. A pointer-range word must come from managed storage,
+// a literal or a box. Range tests alone cannot validate arbitrary addresses.
+// Literal byte addresses need not be aligned. Only aligned words can be boxes.
+private func __joss_word_payload(int $word): int {
+    guard ($word >= 4194304 && $word < 281474976710656 && ($word % 8) == 0) : {
+        return $word
+    }
+    int $result = 0
+    unsafe {
+        explicit * int $base = $word
+        int $header = * $base
+        // 0x8192A3B4 in the high word. Byte views keep their length header.
+        int $magic = - 9110039102727651328
+        guard ($header >= $magic && $header < $magic + 4294967296 && $header != $magic + 8) : {
+            return $word
+        }
+        explicit * int $payload = $word + 8
+        $result = * $payload
+    }
+    return $result
+}
+
+private func __joss_word_present(int $word): bool {
+    guard ($word >= 4194304 && $word < 281474976710656 && ($word % 8) == 0) : {
+        return $word != 0
+    }
+    int $result = 0
+    unsafe {
+        explicit * int $base = $word
+        $result = * $base
+    }
+    return $result != - 9110039102727651328
+}
+
+// The decimal owner receives its coefficient object via the internal word ABI.
+extern "C" library "" {
+private func fn___joss_decimal_truthy(int $parts): bool
+}
+
+// Direct IR without a decimal runtime must never silently accept a decimal tag.
+private func __joss_word_missing_decimal(int $parts): bool {
+    throw "JOSS-ARITH-001: decimal truth conversion requires the decimal runtime"
+}
+
+private func __joss_word_truthy(int $word): bool {
+    guard ($word >= 4194304 && $word < 281474976710656) : {
+        return $word != 0
+    }
+    (($word % 8) != 0) ? {
+        return joss_raw_byte($word) != 0
+    }
+    int $header = 0
+    unsafe {
+        explicit * int $base = $word
+        $header = * $base
+    }
+    int $magic = - 9110039102727651328
+    int $mapMagic = 5354590099210326049
+    int $map = $word
+    ($header >= $magic && $header < $magic + 4294967296) ? {
+        int $tag = $header - $magic
+        ($tag == 0) ? {
+            return false
+        }
+        int $value = 0
+        unsafe {
+            explicit * int $payload = $word + 8
+            $value = * $payload
+        }
+        ($tag == 8) ? {
+            int $length = 0
+            unsafe {
+                explicit * int $size = $word + 16
+                $length = * $size
+            }
+            return $length != 0
+        }
+        ($value == 0) ? {
+            return false
+        }
+        ($tag == 2) ? {
+            // A negative zero has only its IEEE-754 sign bit set.
+            return $value != (- 9223372036854775807 - 1)
+        }
+        ($tag == 10) ? {
+            return fn___joss_decimal_truthy($value)
+        }
+        ($tag == 4) ? {
+            return joss_raw_byte($value) != 0
+        }
+        ($tag != 6) ? {
+            return true
+        }
+        $map = $value
+    } : {
+        // Managed maps and arrays both store their count after the tag.
+        ($header != $mapMagic && $header != - 6838082708466679807) ? {
+            return joss_raw_byte($word) != 0
+        }
+    }
+    int $count = 0
+    unsafe {
+        explicit * int $used = $map + 8
+        $count = * $used
+    }
+    return $count != 0
+}
+
+// Internal tag numbers differ from the public kind IDs for collections.
+// A raw byte string can start at any address. Managed headers are aligned.
+private func __joss_word_kind(int $word) : int {
+    ($word == 0) ? {
+        return 0
+    }
+    guard ($word >= 4194304 && $word < 281474976710656) : {
+        return 1
+    }
+    (($word % 8) != 0) ? {
+        return 4
+    }
+    int $header = 0
+    unsafe {
+        explicit * int $first = $word
+        $header = * $first
+    }
+    int $magic = - 9110039102727651328
+    ($header >= $magic && $header < $magic + 4294967296) ? {
+        int $tag = $header - $magic
+        ($tag <= 4 || $tag == 10) ? {
+            return $tag
+        }
+        ($tag == 5) ? {
+            return 6
+        }
+        ($tag == 6 || $tag == 7) ? {
+            return 7
+        }
+        ($tag == 8) ? {
+            return 4
+        }
+        return 8
+    }
+    ($header == 5354590099210326049 || $header == 5333757304452239362) ? {
+        return 7
+    }
+    ($header == - 6838082708466679807) ? {
+        return 6
+    }
+    return 4
+}
+
+private func __joss_word_is_int(int $word) : bool {
+    return __joss_word_kind($word) == 1
+}
+
+private func __joss_word_is_string(int $word) : bool {
+    return __joss_word_kind($word) == 4
+}
+
+private func __joss_word_is_array(int $word) : bool {
+    return __joss_word_kind($word) == 6
+}
+
+private func __joss_word_is_map(int $word) : bool {
+    return __joss_word_kind($word) == 7
+}
+
+private func __joss_word_is_float(int $word) : bool {
+    return __joss_word_kind($word) == 2
+}
+
+private func __joss_word_is_null(int $word) : bool {
+    return __joss_word_kind($word) == 0
+}

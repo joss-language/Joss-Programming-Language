@@ -3,6 +3,9 @@ package native
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
+
+	leaf "github.com/jossecurity/joss/std/compiler/native"
 )
 
 const (
@@ -143,9 +146,22 @@ type ELFRelocPatch struct {
 
 // EmitELF64DynamicExecutable serializes a Linux x86_64 or arm64 ELF64 executable with
 // PT_INTERP, PT_DYNAMIC, .dynsym, .dynstr, .hash, .rela.dyn, and .got for dynamic ExternCallInst linking.
+// This compatibility API panics on invalid relocations. Compiler callers
+// use the checked implementation and propagate the error before publication.
 func EmitELF64DynamicExecutable(layout *ELFImageLayout, textBytes []byte, rodataBytes []byte, dataSize uint32, imports []ELFImportSpec, patches []ELFRelocPatch, arch string) []byte {
+	image, err := emitELF64DynamicExecutable(layout, textBytes, rodataBytes, dataSize, imports, patches, arch)
+	if err != nil {
+		panic(err)
+	}
+	return image
+}
+
+func emitELF64DynamicExecutable(layout *ELFImageLayout, textBytes []byte, rodataBytes []byte, dataSize uint32, imports []ELFImportSpec, patches []ELFRelocPatch, arch string) ([]byte, error) {
+	if len(imports) == 0 && len(patches) > 0 {
+		return nil, fmt.Errorf("ELF patches require imports")
+	}
 	if len(imports) == 0 {
-		return EmitELF64Executable(layout, textBytes, rodataBytes, dataSize, arch)
+		return EmitELF64Executable(layout, textBytes, rodataBytes, dataSize, arch), nil
 	}
 
 	isARM64 := (arch == "arm64" || arch == "aarch64")
@@ -249,6 +265,9 @@ func EmitELF64DynamicExecutable(layout *ELFImageLayout, textBytes []byte, rodata
 	if dataRVA < alignUpU32(rxEndRVA, elfPageAlign) {
 		dataRVA = alignUpU32(rxEndRVA, elfPageAlign)
 	}
+	if uint64(dataRVA)+((uint64(dataSize)+7)&^7)+uint64(len(syms))*8 > 1<<32-1 {
+		return nil, fmt.Errorf("GOT exceeds ELF image range")
+	}
 	gotRVA := dataRVA + alignUpU32(dataSize, 8)
 	totalDataSize := (gotRVA - dataRVA) + uint32(len(syms)*8)
 
@@ -268,22 +287,22 @@ func EmitELF64DynamicExecutable(layout *ELFImageLayout, textBytes []byte, rodata
 	patchedText := append([]byte(nil), textBytes...)
 	for _, p := range patches {
 		slotVA, ok := gotSlotVAddr[p.Symbol]
-		if !ok {
+		if !ok || p.IsARM64 != isARM64 {
+			return nil, fmt.Errorf("invalid %s ELF relocation for %s", arch, p.Symbol)
+		}
+		if isARM64 {
+			if err := patchARM64Address(patchedText, int(p.TextOffset), slotVA, 0, 0, false); err != nil {
+				return nil, fmt.Errorf("ARM64 GOT %s: %w", p.Symbol, err)
+			}
 			continue
 		}
-		if p.IsARM64 && int(p.TextOffset)+12 <= len(patchedText) {
-			imm0 := uint32(slotVA & 0xFFFF)
-			imm1 := uint32((slotVA >> 16) & 0xFFFF)
-			imm2 := uint32((slotVA >> 32) & 0xFFFF)
-			for idx, imm := range []uint32{imm0, imm1, imm2} {
-				off := p.TextOffset + uint32(idx*4)
-				insn := (binary.LittleEndian.Uint32(patchedText[off:]) & 0xFFE0001F) | (imm << 5)
-				binary.LittleEndian.PutUint32(patchedText[off:], insn)
-			}
-		} else if !p.IsARM64 && int(p.TextOffset)+4 <= len(patchedText) {
-			nextRIP := elfBaseAddr + uint64(layout.TextRVA) + uint64(p.TextOffset) + 4
-			disp := int32(int64(slotVA) - int64(nextRIP))
-			binary.LittleEndian.PutUint32(patchedText[p.TextOffset:], uint32(disp))
+		plan, err := leaf.Reference("amd64.import", 0)
+		if err != nil {
+			return nil, err
+		}
+		pc := elfBaseAddr + uint64(layout.TextRVA) + uint64(p.TextOffset)
+		if err := plan.Patch("amd64", patchedText, int(p.TextOffset), int64(slotVA)-int64(pc)); err != nil {
+			return nil, fmt.Errorf("AMD64 GOT %s: %w", p.Symbol, err)
 		}
 	}
 
@@ -388,5 +407,5 @@ func EmitELF64DynamicExecutable(layout *ELFImageLayout, textBytes []byte, rodata
 	padTo(dataRVA)
 	out.Write(make([]byte, totalDataSize))
 
-	return out.Bytes()
+	return out.Bytes(), nil
 }

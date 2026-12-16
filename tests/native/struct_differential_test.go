@@ -5,10 +5,7 @@ import (
 
 	"github.com/jossecurity/joss/pkg/analyzer"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
-	core "github.com/jossecurity/joss/pkg/core"
-	"github.com/jossecurity/joss/pkg/ir"
 	"github.com/jossecurity/joss/pkg/parser"
-	"github.com/jossecurity/joss/std"
 )
 
 const structParitySource = `
@@ -31,13 +28,30 @@ func TestDifferentialStructValueAndMutation(t *testing.T) {
 	if !success {
 		t.Fatalf("interpreter failed: %s", interpreterErr)
 	}
-	units := structStdlibUnits()
-	nativeOut, exitCode, err := compileAndRunNativeWithUnits(t, structParitySource, "struct_value_mutation", units)
+	nativeOut, exitCode, err := compileAndRunNative(t, structParitySource, "struct_value_mutation")
 	if err != nil {
 		t.Fatalf("native failed: %v", err)
 	}
 	if exitCode != 0 || nativeOut != interpreterOut || nativeOut != "cafe\n19.5\n4\n5" {
 		t.Fatalf("struct parity mismatch: interpreter=%q native=%q exit=%d", interpreterOut, nativeOut, exitCode)
+	}
+}
+
+func TestDifferentialStructPaddingAndAlias(t *testing.T) {
+	const source = `
+struct Pair { int x, int y }
+Pair $original = new Pair(6, 9)
+Pair $alias = $original
+$alias->y = 12
+echo $original->x
+echo $original->y
+echo sizeof(Pair)
+echo alignof(Pair)
+`
+	observed, ok, stderr := runInterpreter(t, source)
+	out, code, err := compileAndRunNative(t, source, "struct_padding")
+	if !ok || err != nil || code != 0 || observed != out || out != "6\n12\n32\n8" {
+		t.Fatalf("core=%q stderr=%q native=%q exit=%d err=%v", observed, stderr, out, code, err)
 	}
 }
 
@@ -70,17 +84,10 @@ func TestStructEmitsAMD64AndAArch64(t *testing.T) {
 	if errs := p.Errors(); len(errs) != 0 {
 		t.Fatalf("parser errors: %v", errs)
 	}
-	units := append([]analyzer.SourceUnit{{Path: "struct_arch.joss", Program: program}}, structStdlibUnits()...)
-	prepared := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
-	if prepared.HasErrors() {
-		t.Fatalf("analysis errors: %v", prepared.Diagnostics)
-	}
-	irProgram, err := ir.LowerAndVerify(prepared, "struct_arch", nil)
-	if err != nil {
-		t.Fatalf("lowering failed: %v", err)
-	}
+	units := []analyzer.SourceUnit{{Path: "struct_arch.joss", Program: program}}
 	for _, target := range []backend.Target{{OS: "linux", Arch: "amd64"}, {OS: "linux", Arch: "arm64"}} {
 		t.Run(target.Arch, func(t *testing.T) {
+			irProgram := lowerDifferentialTarget(t, units, target)
 			binary, _, err := backend.SelectCodeEmitter(target, false).Compile(irProgram)
 			if err != nil {
 				t.Fatalf("%s emission failed: %v", target.Arch, err)
@@ -90,14 +97,4 @@ func TestStructEmitsAMD64AndAArch64(t *testing.T) {
 			}
 		})
 	}
-}
-
-func structStdlibUnits() []analyzer.SourceUnit {
-	result := []analyzer.SourceUnit{}
-	for _, unit := range std.GetStdlibUnits() {
-		if unit.Path == "<std/math/decimal.joss>" || unit.Path == "<std/strings/strings.joss>" || unit.Path == "<std/strings/web_builtins.joss>" {
-			result = append(result, unit)
-		}
-	}
-	return result
 }

@@ -1,0 +1,45 @@
+{
+  "source": "296cb7aeb266cf9ba264eae9fc9dec1a6253350e",
+  "compiler": "Joss v3.6.8.6 (native)",
+  "host": "windows-amd64",
+  "go": "go1.27.3",
+  "CGO_ENABLED": "1",
+  "build": "go build -trimpath -buildvcs=false -o reference.exe ./cmd/joss",
+  "sha256": "7fb8dc2990430c3c64f980c0baf0737195edf20636c32e9003dfb24db376af59",
+  "probe": {
+    "path": "tools/nativeinventory/testdata/probe.joss",
+    "sha256": "f2521bae7e6c3e589fc30e742380abf23f0b3267280e2640a34ff7e283f96070",
+    "input": "",
+    "jit": [
+      "run",
+      "probe.joss"
+    ],
+    "aot": [
+      "build",
+      "probe.joss"
+    ],
+    "expected": {
+      "stdout": "42\n4\ntwo\n",
+      "stderr": "",
+      "exit": 0
+    }
+  },
+  "corpus": {
+    "TestNativeSocketListenHonorsIPv4Host": {
+      "path": "tests/native/socket_bind_test.go",
+      "sha256": "c66cc59f78332900a85ace2f8e07011018039dcfa4a2daff1a9dcc46d4b3d1b8"
+    },
+    "TestNativeWebApp_TutorialWeb_LiveHTTP": {
+      "path": "tests/native/tutorial_web_probe_test.go",
+      "sha256": "329e5381e64209255a907656d30680af8bec175f0c402548bdbaf8bfa9fe0d66"
+    },
+    "TestNative_WebSocketRFC6455AndCronParity": {
+      "path": "tests/native/ws_sitemap_services_test.go",
+      "sha256": "e862131a68c9343ba46317c3805e7cec9a0992d34961617b305b3f86992d539d"
+    },
+    "TestDifferential_PureJossJSONDecoder": {
+      "path": "tests/native/differential_test.go",
+      "sha256": "362e52e3b24455cf502ab9b4d3a0c3e0f338b4b39da696eca6af93f1ad7f60a2"
+    }
+  }
+}

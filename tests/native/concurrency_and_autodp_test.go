@@ -586,7 +586,7 @@ joss_req_arena_reset()
 print($leftResult == 1 && $rightResult == 1)
 print($parentIntact)
 `
-	out, stderr := compileAndRunNativeMemoryProbe(t, "thread_local_request_arenas", source)
+	out, stderr := compileAndRunNativeMemoryProbe(t, "<std/mem/thread_local_request_arenas.joss>", source)
 	if got := strings.Join(strings.Fields(out), " "); got != "true true" {
 		t.Fatalf("expected request allocations and resets to remain private to their threads: stdout=%q stderr=%q", out, stderr)
 	}

@@ -78,3 +78,24 @@ public func __joss_in_array_bool(mixed $needle, array<bool> $items) : bool {
     }
     return false
 }
+
+// The two-argument form supplies a zero start during lowering.
+public func __joss_builtin_array_fill(mixed $offset, mixed $amount, mixed $value) : array<mixed> {
+    array<mixed> $result = []
+    int $start = intval($offset)
+    int $size = intval($amount)
+    guard ($start >= 0 && $size > 0 && $start <= 1152921504606846967 - $size) : {
+        return $result
+    }
+    int $i = 0
+    while ($i < $start) {
+        $result [] = null
+        $i++
+    }
+    int $end = $start + $size
+    while ($i < $end) {
+        $result [] = $value
+        $i++
+    }
+    return $result
+}

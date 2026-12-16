@@ -65,7 +65,7 @@ public func __joss_cstr_to_string(int $ptr) : string {
     string $out = ""
     int $i = 0
     while ($i < 65536) {
-        int $b = __joss_bit_and(__joss_mem_read_word($ptr + $i), 255)
+        int $b = joss_raw_byte($ptr + $i)
         ($b == 0) ? {
             break
         }

@@ -1,6 +1,10 @@
 package ir
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/jossecurity/joss/pkg/analyzer"
+)
 
 var decimalBoxRuntime = [...]string{"__joss_decimal_format", "__joss_decimal_truthy", "__joss_decimal_to_int"}
 
@@ -29,6 +33,8 @@ func (l *Lowerer) emitDecimalCall(operation string, resultType Type, args ...Val
 	callType := resultType
 	if resultType.Kind == TypeKindDecimal {
 		callType = partsType
+	} else if operation == "to_float_bits" {
+		callType = TypeI64
 	}
 	result := l.currentFn.NewTemp(callType, "decimal_"+operation)
 	l.currBlock.AddInstruction(&CallInst{
@@ -40,6 +46,12 @@ func (l *Lowerer) emitDecimalCall(operation string, resultType Type, args ...Val
 		boxed := l.currentFn.NewTemp(TypeDecimal, "decimal")
 		l.currBlock.AddInstruction(&BoxValueInst{Dest: boxed, Val: result})
 		return boxed
+	}
+	if operation == "to_float_bits" && resultType.IsFloat() {
+		// The helper returns the IEEE bit pattern in an integer ABI slot.
+		decoded := l.currentFn.NewTemp(resultType, "float_bits")
+		l.currBlock.AddInstruction(&MoveInst{Dest: decoded, Src: result})
+		return decoded
 	}
 	return result
 }
@@ -97,25 +109,38 @@ func (l *Lowerer) convertMixedDecimal(value Value) Value {
 func (l *Lowerer) convertMixedFloat(value Value) Value {
 	kind := l.currentFn.NewTemp(TypeI64, "float_input_kind")
 	l.currBlock.AddInstruction(&CallBuiltinInst{Dest: kind, BuiltinID: "__joss_value_kind", Args: []Value{value}})
-	isDecimal := l.currentFn.NewTemp(TypeBool, "float_input_is_decimal")
-	l.currBlock.AddInstruction(&CompareInst{Op: OpCmpEq, Dest: isDecimal, Left: kind, Right: NewConstInt(10, TypeI64)})
 	slot := l.currentFn.NewTemp(PtrType(TypeF64), "float_conversion")
 	l.currentFn.EntryBlock.AddInstruction(&AllocaInst{Dest: slot, AllocType: TypeF64})
-	fromDecimal := l.currentFn.NewBlock("float_convert_decimal")
-	checkFloat := l.currentFn.NewBlock("float_check_kind")
+	checkFloat := l.currBlock
 	fromFloat := l.currentFn.NewBlock("float_convert_float")
 	fromOther := l.currentFn.NewBlock("float_convert_other")
 	done := l.currentFn.NewBlock("float_convert_done")
-	l.currBlock.SetTerminator(&BranchTerminator{Cond: isDecimal, TrueBlock: fromDecimal, FalseBlock: checkFloat})
+	if l.reachGraph.HasCapability(analyzer.CapDecimal) {
+		isDecimal := l.currentFn.NewTemp(TypeBool, "float_input_is_decimal")
+		l.currBlock.AddInstruction(&CompareInst{Op: OpCmpEq, Dest: isDecimal, Left: kind, Right: NewConstInt(10, TypeI64)})
+		fromDecimal := l.currentFn.NewBlock("float_convert_decimal")
+		checkFloat = l.currentFn.NewBlock("float_check_kind")
+		l.currBlock.SetTerminator(&BranchTerminator{Cond: isDecimal, TrueBlock: fromDecimal, FalseBlock: checkFloat})
 
-	l.currBlock = fromDecimal
-	converted := l.emitDecimalCall("to_float_bits", TypeF64, l.unboxIfTyped(value, TypeDecimal))
-	fromDecimal.AddInstruction(&StoreInst{Val: converted, Ptr: slot})
-	fromDecimal.SetTerminator(&JumpTerminator{Target: done})
-
+		l.currBlock = fromDecimal
+		converted := l.emitDecimalCall("to_float_bits", TypeF64, l.unboxIfTyped(value, TypeDecimal))
+		fromDecimal.AddInstruction(&StoreInst{Val: converted, Ptr: slot})
+		fromDecimal.SetTerminator(&JumpTerminator{Target: done})
+	}
 	isFloat := l.currentFn.NewTemp(TypeBool, "float_input_is_float")
 	checkFloat.AddInstruction(&CompareInst{Op: OpCmpEq, Dest: isFloat, Left: kind, Right: NewConstInt(2, TypeI64)})
-	checkFloat.SetTerminator(&BranchTerminator{Cond: isFloat, TrueBlock: fromFloat, FalseBlock: fromOther})
+	checkText := l.currentFn.NewBlock("float_check_text")
+	checkFloat.SetTerminator(&BranchTerminator{Cond: isFloat, TrueBlock: fromFloat, FalseBlock: checkText})
+	isText := l.currentFn.NewTemp(TypeBool, "float_input_is_text")
+	checkText.AddInstruction(&CompareInst{Op: OpCmpEq, Dest: isText, Left: kind, Right: NewConstInt(4, TypeI64)})
+	fromText := l.currentFn.NewBlock("float_convert_text")
+	checkText.SetTerminator(&BranchTerminator{Cond: isText, TrueBlock: fromText, FalseBlock: fromOther})
+	text := l.currentFn.NewTemp(TypeString, "float_text")
+	fromText.AddInstruction(&UnboxValueInst{Dest: text, Val: value})
+	parsed := l.currentFn.NewTemp(TypeF64, "parsed_float")
+	fromText.AddInstruction(&CallBuiltinInst{Dest: parsed, BuiltinID: "floatval", Args: []Value{text}})
+	fromText.AddInstruction(&StoreInst{Val: parsed, Ptr: slot})
+	fromText.SetTerminator(&JumpTerminator{Target: done})
 
 	unchanged := l.currentFn.NewTemp(TypeF64, "float_unboxed")
 	fromFloat.AddInstruction(&UnboxValueInst{Dest: unchanged, Val: value})

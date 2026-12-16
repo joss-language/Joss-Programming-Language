@@ -32,3 +32,28 @@ func TestComplexityIRSkipsEmptyJumpsAndRetainsEffects(t *testing.T) {
 		t.Fatal("the surviving empty loop must still cycle")
 	}
 }
+
+func TestPruneUnreachableBlocksBeforeInlining(t *testing.T) {
+	p := NewProgram("pure_leaf")
+	leaf := NewFunction("shift", TypeI64)
+	leaf.Attributes["visibility"] = "private"
+	x := leaf.AddParam("x", TypeI64)
+	out := leaf.NewTemp(TypeI64, "out")
+	leaf.EntryBlock.AddInstruction(&BinaryInst{Dest: out, Op: OpShr, Left: x, Right: NewConstInt(1, TypeI64)})
+	leaf.EntryBlock.SetTerminator(&ReturnTerminator{Val: out})
+	dead := leaf.NewBlock("dead")
+	dead.AddInstruction(&CallRuntimeInst{Func: "never_called"})
+	dead.SetTerminator(&ReturnTerminator{Val: NewConstInt(0, TypeI64)})
+	p.AddFunction(leaf)
+	main := NewFunction("main", TypeI64)
+	result := main.NewTemp(TypeI64, "result")
+	main.EntryBlock.AddInstruction(&CallInst{Dest: result, Callee: "shift", Args: []Value{NewConstInt(42, TypeI64)}})
+	main.EntryBlock.SetTerminator(&ReturnTerminator{Val: result})
+	p.AddFunction(main)
+	if err := verifyAndOptimize(p, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if p.Functions["shift"] != nil || len(leaf.Blocks) != 1 {
+		t.Fatalf("dead tail kept leaf alive: %s", p.Dump())
+	}
+}

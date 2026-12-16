@@ -202,3 +202,11 @@ func TestCapabilitiesPropagateToFork(t *testing.T) {
 		t.Fatal("expected CanExecuteProcess to be false on forked runtime")
 	}
 }
+
+func TestStorageCannotBypassUserStorage(t *testing.T) {
+	for _, name := range []string{"__joss_storage_get", "__joss_storage_put", "__joss_storage_delete"} {
+		if IsBuiltin(name) {
+			t.Errorf("retired storage bypass is registered: %s", name)
+		}
+	}
+}

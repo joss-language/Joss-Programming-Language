@@ -380,3 +380,25 @@ func TestReachabilityKeepsSEORenderOwnerForRoutedTemplates(t *testing.T) {
 		t.Fatal("routed view templates must retain the Pure Joss SEO owner before template lowering")
 	}
 }
+
+func TestReachabilityFileReaderCapability(t *testing.T) {
+	for _, name := range []string{"file_get_contents", "__joss_file_get_bytes"} {
+		env := NewEnvironment()
+		env.Builtins[name] = Callable{Name: name, ReturnType: typesystem.Type{Kind: typesystem.Mixed}, Variadic: true}
+		for _, live := range []bool{true, false} {
+			source := "echo 1"
+			library := `public func readIt(): mixed {return ` + name + `("data.bin")}`
+			if live {
+				source = "echo readIt()"
+			}
+			prep := PrepareProgram([]SourceUnit{parseReachUnit("main.joss", source), parseReachUnit("reader.joss", library)}, env)
+			if prep.HasErrors() {
+				t.Fatal(prep.Diagnostics)
+			}
+			g := BuildReachabilityGraph(prep, ReachabilityOptions{Entrypoint: "main.joss"})
+			if g.HasCapability(CapFilesystem) != live {
+				t.Errorf("%s live=%v: %v", name, live, g.RuntimeCapabilities)
+			}
+		}
+	}
+}

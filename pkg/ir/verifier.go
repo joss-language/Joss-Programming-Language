@@ -1,6 +1,10 @@
 package ir
 
-import "fmt"
+import (
+	"fmt"
+	"reflect"
+	"strings"
+)
 
 // IRVerifier valida la consistencia estructural del programa en IR.
 type IRVerifier struct {
@@ -17,140 +21,221 @@ func (v *IRVerifier) Verify(prog *Program) error {
 		return fmt.Errorf("verifier: programa nil")
 	}
 
+	v.verifyLayouts(prog)
 	for fnName, fn := range prog.Functions {
 		if fn == nil {
 			v.addError("función %q es nil", fnName)
 			continue
 		}
-		v.verifyFunction(fn)
+		v.verifyFunction(prog, fn)
 	}
 
 	if len(v.errors) > 0 {
-		return fmt.Errorf("verifier: errores detectados:\n  - %s", joinErrors(v.errors, "\n  - "))
+		return fmt.Errorf("verifier: errores detectados:\n  - %s", strings.Join(v.errors, "\n  - "))
 	}
 	return nil
 }
 
-func (v *IRVerifier) verifyFunction(fn *Function) {
-	if fn.EntryBlock == nil {
-		v.addError("función @%s no tiene entry block", fn.Name)
-	}
-	if len(fn.Blocks) == 0 {
-		v.addError("función @%s no tiene bloques básicos", fn.Name)
-		return
-	}
-
-	blockLabels := make(map[string]bool)
-	blockMap := make(map[*BasicBlock]bool)
-
-	for _, block := range fn.Blocks {
-		if blockLabels[block.Label] {
-			v.addError("función @%s tiene bloque duplicado con etiqueta %q", fn.Name, block.Label)
-		}
-		blockLabels[block.Label] = true
-		blockMap[block] = true
-
-		// Verificar que el bloque termine en un terminator
-		if block.Terminator == nil {
-			v.addError("bloque %s en @%s carece de terminador", block.Label, fn.Name)
-		} else {
-			// Verificar tipo del terminador y sucesores
-			for _, succ := range block.Successors() {
-				if succ == nil {
-					v.addError("bloque %s en @%s tiene sucesor nil", block.Label, fn.Name)
-				}
-			}
-
-			// Validar ReturnTerminator contra ReturnType
-			if ret, ok := block.Terminator.(*ReturnTerminator); ok {
-				if ret.Val == nil {
-					if fn.ReturnType.Kind != TypeKindVoid {
-						v.addError("función @%s declara retorno %s pero tiene return void en %s", fn.Name, fn.ReturnType, block.Label)
-					}
-				} else {
-					if fn.ReturnType.Kind == TypeKindVoid {
-						v.addError("función @%s declara void pero retorna valor %s en %s", fn.Name, ret.Val.Type(), block.Label)
-					}
-				}
-			}
-
-			// Validar BranchTerminator
-			if br, ok := block.Terminator.(*BranchTerminator); ok {
-				if br.Cond == nil {
-					v.addError("branch en bloque %s de @%s tiene condición nil", block.Label, fn.Name)
-				} else if br.Cond.Type().Kind != TypeKindBool {
-					v.addError("branch en bloque %s de @%s requiere condición bool, pero recibió %s", block.Label, fn.Name, br.Cond.Type())
-				}
-				if br.TrueBlock == nil || br.FalseBlock == nil {
-					v.addError("branch en bloque %s de @%s tiene destino nil", block.Label, fn.Name)
-				}
-			}
-		}
-
-		// Validar instrucciones
-		for _, inst := range block.Instructions {
-			v.verifyInstruction(fn, block, inst)
-		}
-	}
-	v.verifyDominance(fn)
+// An IR interface can contain a typed nil. Never call its methods before
+// checking both forms of nil, including inside a nested exception region.
+func nilIR(x any) bool {
+	return x == nil || (reflect.ValueOf(x).Kind() == reflect.Pointer && reflect.ValueOf(x).IsNil())
 }
 
-func (v *IRVerifier) verifyInstruction(fn *Function, block *BasicBlock, inst Instruction) {
-	if inst == nil {
+func (v *IRVerifier) verifyFunction(prog *Program, fn *Function) {
+	if fn.EntryBlock == nil {
+		v.addError("función @%s no tiene entry block", fn.Name)
+		return
+	}
+	if len(fn.Blocks) == 0 || fn.Blocks[0] != fn.EntryBlock {
+		v.addError("función @%s no empieza en su entry block", fn.Name)
+		return
+	}
+	if !validIRType(fn.ReturnType) {
+		v.addError("tipo de retorno inválido en @%s", fn.Name)
+		return
+	}
+	for idx, param := range fn.Params {
+		if param == nil || param.Index != idx || !validIRType(param.Type()) {
+			v.addError("parámetro %d inválido en @%s", idx, fn.Name)
+			return
+		}
+	}
+	g := newVerificationGraph(v, prog, fn)
+	startErrors := len(v.errors)
+	g.region(fn.Blocks, nil, nil, false)
+	if len(v.errors) == startErrors {
+		g.verifyDominance()
+	}
+}
+
+func (v *IRVerifier) verifyTerminator(fn *Function, block *BasicBlock) {
+	term := block.Terminator
+	if nilIR(term) {
+		v.addError("bloque %s en @%s carece de terminador", block.Label, fn.Name)
+		return
+	}
+	switch t := term.(type) {
+	case *ReturnTerminator:
+		if t.Val == nil {
+			if fn.ReturnType.Kind != TypeKindVoid {
+				v.addError("función @%s declara retorno %s pero tiene return void en %s", fn.Name, fn.ReturnType.Kind, block.Label)
+			}
+		} else if nilIR(t.Val) || fn.ReturnType.Kind == TypeKindVoid {
+			v.addError("función @%s tiene retorno inválido en %s", fn.Name, block.Label)
+		}
+	case *BranchTerminator:
+		if nilIR(t.Cond) || t.Cond.Type().Kind != TypeKindBool {
+			v.addError("branch en bloque %s de @%s requiere condición bool", block.Label, fn.Name)
+		}
+	case *JumpTerminator, *UnreachableTerminator:
+	default:
+		v.addError("terminador desconocido %T en @%s", term, fn.Name)
+	}
+}
+
+func (v *IRVerifier) verifyInstruction(prog *Program, fn *Function, block *BasicBlock, inst Instruction) {
+	if nilIR(inst) {
 		v.addError("instrucción nil en bloque %s de @%s", block.Label, fn.Name)
 		return
 	}
 
+	if _, term := inst.(Terminator); term {
+		v.addError("terminador interno en bloque %s de @%s", block.Label, fn.Name)
+		return
+	}
+	for _, op := range inst.Operands() {
+		if nilIR(op) {
+			v.addError("operando nil en %T en bloque %s de @%s", inst, block.Label, fn.Name)
+			return
+		}
+	}
+	switch inst.(type) {
+	case *MoveInst, *AllocaInst, *LoadInst, *BinaryInst, *UnaryInst, *CompareInst, *CastInst,
+		*BoxValueInst, *UnboxValueInst, *NewArrayInst, *ArrayGetInst, *NewMapInst, *MapGetInst:
+		if inst.Result() == nil {
+			v.addError("destino nil en %T en bloque %s de @%s", inst, block.Label, fn.Name)
+			return
+		}
+	}
 	switch i := inst.(type) {
-	case *BinaryInst:
-		if i.Left == nil || i.Right == nil {
-			v.addError("instrucción binaria %s en %s tiene operandos nulos", i.Op, block.Label)
-		}
-	case *StoreInst:
-		if i.Val == nil || i.Ptr == nil {
-			v.addError("store en %s tiene valor o puntero nulo", block.Label)
-		}
-	case *LoadInst:
-		if i.Ptr == nil {
-			v.addError("load en %s tiene puntero nulo", block.Label)
-		}
-	case *GlobalLoadInst:
-		if i.Dest == nil || i.GlobalName == "" {
-			v.addError("global_load en %s tiene destino o nombre vacío", block.Label)
-		}
-	case *GlobalStoreInst:
-		if i.Val == nil || i.GlobalName == "" {
-			v.addError("global_store en %s tiene valor o nombre vacío", block.Label)
-		}
+	case *ThrowInst:
+	// Their complete structural contract is covered by the generic checks.
+	case *MoveInst:
+		v.verifyMove(prog, fn, i)
 	case *BoxValueInst:
-		if i.Dest == nil || i.Val == nil {
-			v.addError("box_value en %s tiene operando nulo", block.Label)
+		if i.Dest == nil || nilIR(i.Val) || !validIRType(i.Dest.Type()) || !validIRType(i.Val.Type()) ||
+			i.Dest.Type().Kind == TypeKindVoid || i.Val.Type().Kind == TypeKindVoid {
+			v.addError("box_value con operandos o tipos inválidos en @%s", fn.Name)
 		}
 	case *UnboxValueInst:
-		if i.Dest == nil || i.Val == nil {
-			v.addError("unbox_value en %s tiene operando nulo", block.Label)
+		if i.Dest == nil || nilIR(i.Val) || !validIRType(i.Dest.Type()) || !validIRType(i.Val.Type()) ||
+			i.Dest.Type().Kind == TypeKindVoid || i.Val.Type().Kind == TypeKindVoid {
+			v.addError("unbox_value con operandos o tipos inválidos en @%s", fn.Name)
 		}
-	case *AllocBufferInst:
-		if i.Dest == nil || i.Cap == nil {
-			v.addError("alloc_buffer en %s tiene operando nulo", block.Label)
+	case *NewArrayInst:
+		if i.Dest == nil || !validIRType(i.Dest.Type()) || i.Dest.Type().Kind == TypeKindVoid || !validIRType(i.ElemType) {
+			v.addError("new_array con destino o tipo de elemento inválido en @%s", fn.Name)
+			return
 		}
-	case *FreeBufferInst:
-		if i.Buf == nil {
-			v.addError("free_buffer en %s tiene operando nulo", block.Label)
+		for _, elem := range i.Elements {
+			if nilIR(elem) || !validIRType(elem.Type()) || elem.Type().Kind == TypeKindVoid {
+				v.addError("new_array con elemento inválido en @%s", fn.Name)
+				return
+			}
 		}
-	case *BufferLenInst:
-		if i.Dest == nil || i.Buf == nil {
-			v.addError("buffer_len en %s tiene operando nulo", block.Label)
+	case *ArrayGetInst:
+		if i.Dest == nil || nilIR(i.Array) || nilIR(i.Index) ||
+			!validIRType(i.Dest.Type()) || !validIRType(i.Array.Type()) || !validIRType(i.Index.Type()) ||
+			i.Dest.Type().Kind == TypeKindVoid || i.Array.Type().Kind == TypeKindVoid || i.Index.Type().Kind == TypeKindVoid {
+			v.addError("array_get con operandos o tipos inválidos en @%s", fn.Name)
 		}
-	case *BufferGetInst:
-		if i.Dest == nil || i.Buf == nil || i.Index == nil {
-			v.addError("buffer_get en %s tiene operando nulo", block.Label)
+	case *ArraySetInst:
+		if nilIR(i.Val) || nilIR(i.Array) || nilIR(i.Index) ||
+			!validIRType(i.Val.Type()) || !validIRType(i.Array.Type()) || !validIRType(i.Index.Type()) ||
+			i.Val.Type().Kind == TypeKindVoid || i.Array.Type().Kind == TypeKindVoid || i.Index.Type().Kind == TypeKindVoid {
+			v.addError("array_set con operandos o tipos inválidos en @%s", fn.Name)
 		}
-	case *BufferSetInst:
-		if i.Buf == nil || i.Index == nil || i.Val == nil {
-			v.addError("buffer_set en %s tiene operando nulo", block.Label)
+	case *NewMapInst:
+		if i.Dest == nil || !validIRType(i.Dest.Type()) || i.Dest.Type().Kind == TypeKindVoid {
+			v.addError("new_map con destino inválido en @%s", fn.Name)
+			return
+		}
+		for _, pair := range i.Pairs {
+			if nilIR(pair[0]) || nilIR(pair[1]) || !validIRType(pair[0].Type()) || !validIRType(pair[1].Type()) ||
+				pair[0].Type().Kind == TypeKindVoid || pair[1].Type().Kind == TypeKindVoid {
+				v.addError("new_map con par clave/valor inválido en @%s", fn.Name)
+				return
+			}
+		}
+	case *MapGetInst:
+		if i.Dest == nil || nilIR(i.Map) || nilIR(i.Key) ||
+			!validIRType(i.Dest.Type()) || !validIRType(i.Map.Type()) || !validIRType(i.Key.Type()) ||
+			i.Dest.Type().Kind == TypeKindVoid || i.Map.Type().Kind == TypeKindVoid || i.Key.Type().Kind == TypeKindVoid {
+			v.addError("map_get con operandos o tipos inválidos en @%s", fn.Name)
+		}
+	case *MapSetInst:
+		if nilIR(i.Val) || nilIR(i.Map) || nilIR(i.Key) ||
+			!validIRType(i.Val.Type()) || !validIRType(i.Map.Type()) || !validIRType(i.Key.Type()) ||
+			i.Val.Type().Kind == TypeKindVoid || i.Map.Type().Kind == TypeKindVoid || i.Key.Type().Kind == TypeKindVoid {
+			v.addError("map_set con operandos o tipos inválidos en @%s", fn.Name)
+		}
+	case *MapDeleteInst:
+		if nilIR(i.Map) || nilIR(i.Key) ||
+			!validIRType(i.Map.Type()) || !validIRType(i.Key.Type()) ||
+			i.Map.Type().Kind == TypeKindVoid || i.Key.Type().Kind == TypeKindVoid {
+			v.addError("map_delete con operandos o tipos inválidos en @%s", fn.Name)
+		}
+	case *CallInst:
+		v.verifyCall(prog, fn, i)
+	case *CallRuntimeInst:
+		if i.Func == "" {
+			v.addError("call_runtime sin nombre en @%s", fn.Name)
+		}
+	case *CastInst:
+		if !validIRType(i.TargetType) || !validIRType(i.Dest.Type()) || !i.Dest.Type().Equal(i.TargetType) {
+			v.addError("cast con tipo de destino incompatible en @%s", fn.Name)
+		}
+	case *AllocaInst:
+		if !validIRType(i.AllocType) || !validIRType(i.Dest.Type()) || !i.Dest.Type().Equal(PtrType(i.AllocType)) {
+			v.addError("alloca incompatible con su destino en @%s", fn.Name)
+		}
+	case *BinaryInst:
+		v.verifyBinary(fn, i)
+	case *UnaryInst:
+		if i.Op != OpNeg && i.Op != OpNot {
+			v.addError("operación unaria inválida %q en @%s", i.Op, fn.Name)
+		}
+		if i.Op == OpNot && (i.Val == nil || i.Val.Type().Kind != TypeKindBool || i.Dest == nil || i.Dest.Type().Kind != TypeKindBool) {
+			v.addError("negación lógica requiere entrada y resultado bool en @%s", fn.Name)
+		}
+	case *CompareInst:
+		switch i.Op {
+		case OpCmpEq, OpCmpNe, OpCmpLt, OpCmpLe, OpCmpGt, OpCmpGe:
+			if i.Dest.Type().Kind != TypeKindBool {
+				v.addError("comparación sin resultado bool en @%s", fn.Name)
+			}
+		case OpSpaceship:
+			if !i.Dest.Type().IsInteger() {
+				v.addError("comparación sin resultado entero en @%s", fn.Name)
+			}
+		default:
+			v.addError("comparación inválida %q en @%s", i.Op, fn.Name)
+		}
+	case *StoreInst:
+		v.verifyAccess(prog, fn, i.Ptr, i.Val.Type(), true)
+	case *LoadInst:
+		v.verifyAccess(prog, fn, i.Ptr, i.Dest.Type(), false)
+	case *GlobalLoadInst:
+		if i.Dest == nil || i.GlobalName == "" || prog.Globals[i.GlobalName] == nil {
+			v.addError("global_load en %s tiene destino o global inválido %q", block.Label, i.GlobalName)
+		}
+	case *GlobalStoreInst:
+		if i.GlobalName == "" || prog.Globals[i.GlobalName] == nil {
+			v.addError("global_store en %s tiene global inválido %q", block.Label, i.GlobalName)
 		}
 	case *ExternCallInst:
+		v.verifyExtern(fn, i)
 		if i.Symbol == "" {
 			v.addError("extern_call en %s tiene símbolo vacío", block.Label)
 		}
@@ -159,44 +244,18 @@ func (v *IRVerifier) verifyInstruction(fn *Function, block *BasicBlock, inst Ins
 			v.addError("new_object en %s tiene destino o nombre de clase inválido", block.Label)
 		}
 	case *LoadFieldInst:
-		if i.Dest == nil || i.Obj == nil || i.FieldName == "" {
+		if i.Dest == nil || i.FieldName == "" {
 			v.addError("load_field en %s tiene operandos inválidos", block.Label)
+		} else {
+			v.verifyStructField(prog, i.Obj, i.FieldName, false)
 		}
 	case *StoreFieldInst:
-		if i.Obj == nil || i.Val == nil || i.FieldName == "" {
+		if i.FieldName == "__joss_cls" {
+			v.addError("cabecera de objeto inmutable en %s", block.Label)
+		} else if i.FieldName == "" {
 			v.addError("store_field en %s tiene operandos inválidos", block.Label)
-		}
-	case *NewArrayInst:
-		if i.Dest == nil {
-			v.addError("new_array en %s tiene destino nulo", block.Label)
-		}
-	case *ArrayGetInst:
-		if i.Dest == nil || i.Array == nil || i.Index == nil {
-			v.addError("array_get en %s tiene operandos inválidos", block.Label)
-		}
-	case *ArraySetInst:
-		if i.Array == nil || i.Index == nil || i.Val == nil {
-			v.addError("array_set en %s tiene operandos inválidos", block.Label)
-		}
-	case *NewMapInst:
-		if i.Dest == nil {
-			v.addError("new_map en %s tiene destino nulo", block.Label)
-		}
-	case *MapGetInst:
-		if i.Dest == nil || i.Map == nil || i.Key == nil {
-			v.addError("map_get en %s tiene operandos inválidos", block.Label)
-		}
-	case *MapSetInst:
-		if i.Map == nil || i.Key == nil || i.Val == nil {
-			v.addError("map_set en %s tiene operandos inválidos", block.Label)
-		}
-	case *MapDeleteInst:
-		if i.Map == nil || i.Key == nil {
-			v.addError("map_delete en %s tiene operandos inválidos", block.Label)
-		}
-	case *ThrowInst:
-		if i.Val == nil {
-			v.addError("throw en %s tiene valor nulo", block.Label)
+		} else {
+			v.verifyStructField(prog, i.Obj, i.FieldName, true)
 		}
 	case *TryCatchInst:
 		if i.CatchVar == "" {
@@ -218,170 +277,78 @@ func (v *IRVerifier) verifyInstruction(fn *Function, block *BasicBlock, inst Ins
 		if i.CalleeVal == nil {
 			v.addError("call_indirect en %s tiene callee nulo", block.Label)
 		}
+	default:
+		v.addError("instrucción desconocida %T en @%s", inst, fn.Name)
+	}
+}
+
+func (v *IRVerifier) verifyMove(prog *Program, fn *Function, i *MoveInst) {
+	if i.Dest == nil || nilIR(i.Src) {
+		v.addError("move con operando nil en @%s", fn.Name)
+		return
+	}
+	dstType := i.Dest.Type()
+	srcType := i.Src.Type()
+	if !validIRType(dstType) || !validIRType(srcType) || dstType.Kind == TypeKindVoid || srcType.Kind == TypeKindVoid {
+		v.addError("move con tipo inválido en @%s (%s <- %s)", fn.Name, dstType.Kind, srcType.Kind)
+		return
+	}
+	if !compatibleMove(prog, dstType, srcType) {
+		v.addError("move incompatible en @%s (%s <- %s)", fn.Name, dstType.Kind, srcType.Kind)
+	}
+}
+
+func compatibleMove(prog *Program, dst, src Type) bool {
+	if compatibleWord(dst, src) || inheritedObject(prog, dst, src) {
+		return true
+	}
+	// ABI bit reinterpretation between float and integer slots.
+	if (dst.IsFloat() && src.IsInteger()) || (dst.IsInteger() && src.IsFloat()) {
+		return true
+	}
+	return false
+}
+
+func (v *IRVerifier) verifyBinary(fn *Function, i *BinaryInst) {
+	if i.Dest == nil || nilIR(i.Left) || nilIR(i.Right) {
+		v.addError("operación binaria %q con operando nil en @%s", i.Op, fn.Name)
+		return
+	}
+	if !validIRType(i.Dest.Type()) || !validIRType(i.Left.Type()) || !validIRType(i.Right.Type()) {
+		v.addError("operación binaria %q con tipo inválido en @%s", i.Op, fn.Name)
+		return
+	}
+	switch i.Op {
+	case OpAdd, OpSub, OpMul, OpDiv, OpMod, OpAnd, OpOr, OpXor, OpShl, OpShr:
+	default:
+		v.addError("operación binaria inválida %q en @%s", i.Op, fn.Name)
+		return
+	}
+	if !validBinaryType(i.Op, i.Left.Type()) || !validBinaryType(i.Op, i.Right.Type()) || !validBinaryType(i.Op, i.Dest.Type()) {
+		v.addError("operación binaria %q con tipo incompatible en @%s (%s, %s -> %s)", i.Op, fn.Name, i.Left.Type().Kind, i.Right.Type().Kind, i.Dest.Type().Kind)
+	}
+}
+
+func validBinaryType(op Opcode, t Type) bool {
+	if t.IsInteger() {
+		return true
+	}
+	switch t.Kind {
+	case TypeKindMixed, TypeKindUnknown, TypeKindUnion:
+		return true
+	case TypeKindF32, TypeKindF64, TypeKindDecimal:
+		return op == OpAdd || op == OpSub || op == OpMul || op == OpDiv || op == OpMod
+	case TypeKindBool:
+		return op == OpAnd || op == OpOr || op == OpXor
+	case TypeKindString:
+		return op == OpAdd
+	case TypeKindPtr:
+		return op == OpAdd || op == OpSub || op == OpAnd || op == OpOr || op == OpXor
+	default:
+		return false
 	}
 }
 
 func (v *IRVerifier) addError(format string, args ...interface{}) {
 	v.errors = append(v.errors, fmt.Sprintf(format, args...))
-}
-
-func (v *IRVerifier) verifyDominance(fn *Function) {
-	if fn.EntryBlock == nil || len(fn.Blocks) == 0 {
-		return
-	}
-	// 1. Collect reachable blocks and predecessors via DFS
-	reachable := make(map[*BasicBlock]bool)
-	var rpo []*BasicBlock
-	var dfs func(b *BasicBlock)
-	dfs = func(b *BasicBlock) {
-		if b == nil || reachable[b] {
-			return
-		}
-		reachable[b] = true
-		for _, succ := range b.Successors() {
-			dfs(succ)
-		}
-		rpo = append(rpo, b)
-	}
-	dfs(fn.EntryBlock)
-
-	// Reverse postorder
-	for i, j := 0, len(rpo)-1; i < j; i, j = i+1, j-1 {
-		rpo[i], rpo[j] = rpo[j], rpo[i]
-	}
-
-	preds := make(map[*BasicBlock][]*BasicBlock)
-	for _, b := range rpo {
-		for _, succ := range b.Successors() {
-			if reachable[succ] {
-				preds[succ] = append(preds[succ], b)
-			}
-		}
-	}
-
-	// 2. Iterative dominator computation
-	dom := make(map[*BasicBlock]map[*BasicBlock]bool, len(rpo))
-	for _, b := range rpo {
-		if b == fn.EntryBlock {
-			dom[b] = map[*BasicBlock]bool{b: true}
-		} else {
-			all := make(map[*BasicBlock]bool, len(rpo))
-			for _, other := range rpo {
-				all[other] = true
-			}
-			dom[b] = all
-		}
-	}
-	changed := true
-	for changed {
-		changed = false
-		for _, b := range rpo {
-			if b == fn.EntryBlock || len(preds[b]) == 0 {
-				continue
-			}
-			newDom := make(map[*BasicBlock]bool)
-			firstPred := preds[b][0]
-			for candidate := range dom[firstPred] {
-				inAll := true
-				for _, p := range preds[b][1:] {
-					if !dom[p][candidate] {
-						inAll = false
-						break
-					}
-				}
-				if inAll {
-					newDom[candidate] = true
-				}
-			}
-			newDom[b] = true
-			if len(newDom) != len(dom[b]) {
-				dom[b] = newDom
-				changed = true
-			} else {
-				for k := range newDom {
-					if !dom[b][k] {
-						dom[b] = newDom
-						changed = true
-						break
-					}
-				}
-			}
-		}
-	}
-
-	// 3. Index definitions in reachable blocks (and nested try/catch blocks)
-	type defLoc struct {
-		block *BasicBlock
-		index int
-	}
-	defs := make(map[int]defLoc)
-	var indexNested func(host *BasicBlock, idx int, inst Instruction)
-	indexNested = func(host *BasicBlock, idx int, inst Instruction) {
-		if res := inst.Result(); res != nil {
-			defs[res.ID] = defLoc{block: host, index: idx}
-		}
-		if tc, ok := inst.(*TryCatchInst); ok {
-			for _, tb := range tc.TryBlocks {
-				for _, ti := range tb.Instructions {
-					indexNested(host, idx, ti)
-				}
-			}
-			for _, cb := range tc.CatchBlocks {
-				for _, ci := range cb.Instructions {
-					indexNested(host, idx, ci)
-				}
-			}
-		}
-	}
-	for _, b := range rpo {
-		for idx, inst := range b.Instructions {
-			indexNested(b, idx, inst)
-		}
-	}
-
-	// 4. Verify every TempValue use is dominated by its definition
-	checkUse := func(useBlock *BasicBlock, useIdx int, op Value) {
-		t, ok := op.(*TempValue)
-		if !ok {
-			return
-		}
-		loc, defined := defs[t.ID]
-		if !defined {
-			v.addError("SSA dominance: temporal %s usado en %s de @%s sin definición alcanzable", t, useBlock.Label, fn.Name)
-			return
-		}
-		if loc.block == useBlock {
-			if loc.index >= useIdx {
-				v.addError("SSA dominance: temporal %s usado antes de su definición en %s de @%s", t, useBlock.Label, fn.Name)
-			}
-			return
-		}
-		if !dom[useBlock][loc.block] {
-			v.addError("SSA dominance: definición de %s en %s no domina su uso en %s de @%s", t, loc.block.Label, useBlock.Label, fn.Name)
-		}
-	}
-
-	for _, b := range rpo {
-		for idx, inst := range b.Instructions {
-			for _, op := range inst.Operands() {
-				checkUse(b, idx, op)
-			}
-		}
-		if b.Terminator != nil {
-			for _, op := range b.Terminator.Operands() {
-				checkUse(b, len(b.Instructions), op)
-			}
-		}
-	}
-}
-
-func joinErrors(errs []string, sep string) string {
-	res := ""
-	for i, e := range errs {
-		if i > 0 {
-			res += sep
-		}
-		res += e
-	}
-	return res
 }

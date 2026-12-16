@@ -1,7 +1,6 @@
 package native_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
@@ -9,7 +8,6 @@ import (
 	"github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
 	"github.com/jossecurity/joss/pkg/parser"
-	"github.com/jossecurity/joss/std"
 )
 
 func TestPureJossNowCompilesForSupportedTargets(t *testing.T) {
@@ -19,22 +17,6 @@ func TestPureJossNowCompilesForSupportedTargets(t *testing.T) {
 		t.Fatalf("parse now() fixture: %v", errs)
 	}
 	units := []analyzer.SourceUnit{{Path: "now_target_test.joss", Program: program}}
-	for _, unit := range std.GetStdlibUnits() {
-		if strings.HasPrefix(unit.Path, "<std/date/") {
-			units = append(units, unit)
-		}
-	}
-	prepared := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
-	if prepared.HasErrors() {
-		t.Fatalf("analyze now() fixture: %v", prepared.Diagnostics)
-	}
-	lowered, err := ir.NewLowerer(prepared, nil).LowerProgram("pure_joss_now_targets")
-	if err != nil {
-		t.Fatalf("lower now() fixture: %v", err)
-	}
-	if err := (ir.NewVerifier()).Verify(lowered); err != nil {
-		t.Fatalf("verify now() IR: %v", err)
-	}
 	targets := []backend.Target{
 		{OS: "linux", Arch: "amd64"},
 		{OS: "linux", Arch: "arm64"},
@@ -45,6 +27,15 @@ func TestPureJossNowCompilesForSupportedTargets(t *testing.T) {
 	}
 	for _, target := range targets {
 		t.Run(target.DashString(), func(t *testing.T) {
+			prepared := core.AnalyzeSourceUnitsForTarget(units, target.OS, target.Arch).Prepared
+			if prepared.HasErrors() {
+				t.Fatal(prepared.Diagnostics)
+			}
+			reach := analyzer.BuildReachabilityGraph(prepared, analyzer.ReachabilityOptions{Entrypoint: units[0].Path})
+			lowered, err := ir.LowerAndVerify(prepared, "pure_joss_now_targets", reach)
+			if err != nil {
+				t.Fatal(err)
+			}
 			binary, _, err := backend.SelectCodeEmitter(target, false).Compile(lowered)
 			if err != nil {
 				t.Fatalf("compile %s: %v", target, err)

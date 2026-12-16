@@ -1,0 +1,23 @@
+Router::get("/ready", func() {
+    return Response::raw("ready")
+})
+Router::ws("/chat/{room}", "ChatController@connect")
+
+public class ChatController {
+    public func connect(WebSocket $ws, string $room): void {
+        int $sequence = 0
+        $ws->onMessage(func(string $message): void {
+            $sequence = $sequence + 1
+            $ws->send($room . ":" . strval($sequence) . ":" . $message)
+        })
+        $ws->onClose(func(): void {
+            print("closed-" . $room)
+        })
+    }
+}
+
+public class Main {
+    Init main() {
+        Server::start()
+    }
+}

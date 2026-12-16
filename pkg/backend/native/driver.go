@@ -103,6 +103,15 @@ func (e *unsupportedCodeEmitter) CompileInMemory(_ *ir.Program) (InMemoryExecuta
 func (e *unsupportedCodeEmitter) NeedsHostBridge() bool                        { return false }
 func (e *unsupportedCodeEmitter) SetSeedTables(map[string][]map[string]string) {}
 
+// The listing, standalone API and CLI use the same target and seed tables.
+func emitterForBuild(opts BuildOptions) NativeCodeEmitter {
+	emitter := SelectCodeEmitter(opts.Target, opts.GUI)
+	if len(opts.SeedTables) > 0 {
+		emitter.SetSeedTables(opts.SeedTables)
+	}
+	return emitter
+}
+
 // BuildProgram compila un ir.Program directamente a código máquina nativo (PE32+ / ELF64)
 // sin invocar compiladores externos (sin Go, sin GCC, sin Clang, sin MSVC).
 func BuildProgram(prog *ir.Program, opts BuildOptions) (*BuildResult, error) {
@@ -181,17 +190,16 @@ func BuildProgram(prog *ir.Program, opts BuildOptions) (*BuildResult, error) {
 	// 5. Compilación según el backend seleccionado
 	switch selectedBackend {
 	case BackendNative, BackendStandalone:
-		mcBuilder := SelectCodeEmitter(target, opts.GUI)
-		if len(opts.SeedTables) > 0 {
-			mcBuilder.SetSeedTables(opts.SeedTables)
-		}
+		mcBuilder := emitterForBuild(opts)
 		binBytes, asmListing, err := mcBuilder.Compile(prog)
 		if err != nil {
 			return nil, err
 		}
 		if opts.Trace {
 			asmFile := filepath.Join(traceDir, baseName+".asm")
-			_ = os.WriteFile(asmFile, []byte(asmListing), 0644)
+			if err := os.WriteFile(asmFile, []byte(asmListing), 0644); err != nil {
+				return nil, fmt.Errorf("no se pudo guardar el listado nativo en %s: %w", asmFile, err)
+			}
 			res.ASMPath = asmFile
 			if selectedBackend == BackendStandalone {
 				res.BootstrapPath = asmFile

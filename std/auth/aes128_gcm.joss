@@ -1,10 +1,29 @@
 // AES-128-GCM with a 96-bit nonce and 128-bit authentication tag.
 public class JossAES128GCM {
-    private JossAES128 $aes
+    private JossAESGCM $engine
+
+    public func Init(array<int> $key): void {
+        guard (count($key) == 16) : {
+            throw "AES-128 requires a 16-byte key"
+        }
+        $this->engine = new JossAESGCM($key)
+    }
+
+    public func seal(array<int> $nonce, array<int> $aad, array<int> $plaintext): array<int> {
+        return $this->engine->seal($nonce, $aad, $plaintext)
+    }
+
+    public func open(array<int> $nonce, array<int> $aad, array<int> $sealed): array<int> {
+        return $this->engine->open($nonce, $aad, $sealed)
+    }
+}
+
+public class JossAESGCM {
+    private JossAESBlock $aes
     private array<int> $hashKey
 
     public func Init(array<int> $key): void {
-        $this->aes = new JossAES128($key)
+        $this->aes = new JossAESBlock($key)
         $this->hashKey = $this->aes->encrypt(self::zeroBlock())
     }
 

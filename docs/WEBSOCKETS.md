@@ -4,6 +4,8 @@
 
 Un WebSocket mantiene abierta una conexión para intercambiar mensajes en ambas direcciones. Úsalo para chat o actualizaciones continuas; una consulta puntual puede resolverse con HTTP. Los ejemplos son fragmentos para el servidor integrado.
 
+Para abrir la conexión, usa `GET`, `Sec-WebSocket-Version: 13` y una clave `Sec-WebSocket-Key` de 16 bytes codificada en Base64. El servidor responde con HTTP 400 si el método o el formato de la clave son incorrectos. Si falta la versión o es incompatible, devuelve HTTP 426 e indica la versión 13.
+
 Las rutas aceptan parámetros dinámicos. El primer argumento del handler es la conexión y después se inyectan los parámetros en orden.
 
 ```joss
@@ -35,8 +37,7 @@ public func connect(WebSocket $ws) {
 
 Cada closure conserva su propia captura. No asumas que onClose ve las reasignaciones locales realizadas por otra closure onMessage.
 
-Cada conexión se ejecuta sobre su propio `Runtime.Fork()`, por lo que el
-contexto capturado no se comparte con otras conexiones.
+Cada conexión nativa mantiene sus callbacks en un objeto `JossWsConnection` independiente. El servidor reúne los fragmentos de texto antes de llamar a `onMessage`. Acepta mensajes de hasta 1 MiB, valida UTF-8 y responde a ping entre fragmentos. El cierre libera las suscripciones y llama a `onClose` una sola vez. Un error de protocolo cierra con 1002, un mensaje binario con 1003, texto inválido con 1007 y exceso de tamaño con 1009.
 
 La conexión expone:
 

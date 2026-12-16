@@ -33,7 +33,7 @@ joss update [-f|--canary|--stable]
 - `program start`: Compila e inicia o aplicativo de desktop. No Windows, aplicativos que iniciam com `Server::start()` escutam em loopback e abrem uma janela do Microsoft Edge no modo de aplicativo. Fechar essa janela encerra o servidor local. Os executáveis gerados com `joss build --gui` têm o mesmo ciclo de vida no Windows. Ao executar `joss program start` em um terminal, você também pode encerrá-lo com `q`.
 - `build [archivo.joss]`: Analisa o projeto, converte o `PreparedProgram` para IR, verifica SSA e emite um executável nativo (`pkg/backend/native`). O carregador da plataforma resolve as bibliotecas compartilhadas usadas pelo aplicativo.
   - O tamanho depende das funções alcançáveis e do formato de destino.
-  - Aplicativos web podem incluir assets e a configuração criptografada (`env.enc`) no executável.
+  - Se houver `env.joss` ou `.env`, o executável inclui o arquivo criptografado `env.enc`. A chave externa é obrigatória ao compilar e ao iniciar. Consulte [Configuração](CONFIGURACION.md).
   - `-o <salida>`: Nome ou caminho personalizado do binário executável final.
   - `--target=<os>-<arch>` (ou atalhos diretos `joss build linux`, `joss build macos`, `joss build android`): Compilação cruzada integrada para `windows-amd64`, `windows-arm64`, `linux-amd64`, `linux-arm64`, `darwin-arm64` (Apple Silicon), `darwin-amd64` e `android-arm64` (Termux).
   - `--release`: Compilação para produção sem símbolos de depuração.

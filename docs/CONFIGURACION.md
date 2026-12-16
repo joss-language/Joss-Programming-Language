@@ -2,7 +2,11 @@
 
 [Índice](README.md)
 
-El runtime busca `env.joss`, después `env.enc` y finalmente `.env`; en desarrollo también intenta directorios padre. Las variables del sistema operativo sobrescriben el archivo. `System::env("KEY", "default")` consulta el entorno cargado.
+Si el proyecto incluye `env.joss` o `.env`, `joss build` cifra la configuración y empaqueta `env.enc` dentro del ejecutable. `joss build web` guarda el mismo formato en `build/env.enc`. Define `JOSS_ENV_KEY` o `JOSS_MASTER_KEY` en el entorno del proceso al compilar y al iniciar el programa. La primera tiene prioridad. Usa la misma clave en ambos pasos y distribúyela por separado. Una clave ausente o incorrecta detiene el arranque antes de ejecutar la aplicación.
+
+El programa usa la configuración autenticada del paquete. En desarrollo sin paquete, busca el primer archivo no vacío en este orden, desde el directorio de trabajo. Primero prueba `env.joss` y `.env`, luego `../env.joss` y `../.env`.
+
+Cada línea contiene una clave y un valor separados por el primer signo `=`. Se ignoran los comentarios que empiezan con `#` y las líneas sin separador. Si una clave se repite, prevalece la última. Una variable de proceso no vacía tiene prioridad sobre el archivo. `System::env("KEY", "default")` conserva un valor vacío explícito del archivo y usa el valor predeterminado cuando falta la clave.
 
 ```env
 APP_ENV="development"
@@ -102,7 +106,7 @@ REDIS_DB="0"
 
 ## Procesos y plugins
 
-- `ALLOW_SYSTEM_RUN=true` habilita `System::Run()`.
+- `ALLOW_SYSTEM_RUN=true` habilita `System::Run()`. El comando se copia en UTF-8. Si contiene un byte NUL, la llamada devuelve `-1` sin iniciar el proceso.
 - `JOSS_PLUGIN_SIGNING_KEY` permite seleccionar una llave privada Ed25519 existente para compilar JP. Si no se especifica, Joss genera y gestiona una llave automáticamente por plugin bajo `~/.joss/keys/`.
 - Los plugins `.jp` se ejecutan directamente en memoria (bytecode VM y AST Engine), con acceso al mapa de entorno `r.Env` según su ejecutor; esto no constituye un sandbox del sistema operativo.
 

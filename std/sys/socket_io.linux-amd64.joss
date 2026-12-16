@@ -1,0 +1,29 @@
+// MSG_DONTWAIT applies to a single call, including shared descriptors.
+private func __joss_linux_recv_once(int $fd, int $buffer, int $size): int {
+    return __joss_syscall(45, $fd, $buffer, $size, 64, 0, 0)
+}
+
+private func __joss_linux_send_once(int $fd, int $buffer, int $size): int {
+    return __joss_syscall(44, $fd, $buffer, $size, 64, 0, 0)
+}
+
+private func __joss_linux_accept_once(int $fd): int {
+    return __joss_syscall(43, $fd, 0, 0)
+}
+
+private func __joss_linux_socket_fcntl(int $fd, int $command, int $flags): int {
+    return __joss_syscall(72, $fd, $command, $flags)
+}
+
+private func __joss_platform_nonblock_mask(): int {
+    return 2048
+}
+
+private func __joss_linux_connect_once(int $fd, int $address, int $length): int {
+    return __joss_syscall(42, $fd, $address, $length)
+}
+
+private func __joss_linux_socket_error(int $fd, int $value, int $length): int {
+    // SOL_SOCKET, SO_ERROR
+    return __joss_syscall(55, $fd, 1, 4, $value, $length)
+}

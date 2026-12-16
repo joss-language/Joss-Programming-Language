@@ -1,0 +1,41 @@
+extern "win64" library "KERNEL32.dll" {
+private func GetEnvironmentVariableW(int $key, int $buffer, int $size): int
+private func WideCharToMultiByte(int $page, int $flags, int $input, int $count, int $output, int $capacity, int $defaultChar, int $usedDefault): int
+}
+
+// Windows stores the process environment in UTF-16. Match the UTF-8 bytes
+// used by the build host, including for non-ASCII encryption passwords.
+public func __joss_process_environment(string $key): string {
+    guard ($key != "") : {
+        return ""
+    }
+    int $name = __joss_windows_wide_name($key)
+    int $buffer = 0
+    int $written = 0
+    unsafe {
+        int $size = GetEnvironmentVariableW($name, 0, 0)
+        guard ($size > 0) : {
+            return ""
+        }
+        int $wide = __joss_alloc_leaf_bytes($size * 2)
+        guard ($wide != 0) : {
+            throw "JOSS-MEM-007: unable to allocate environment value"
+        }
+        int $length = GetEnvironmentVariableW($name, $wide, $size)
+        guard ($length < $size) : {
+            throw "Environment variable changed during lookup"
+        }
+        guard ($length > 0) : {
+            return ""
+        }
+        $buffer = __joss_alloc_leaf_bytes($length * 3)
+        guard ($buffer != 0) : {
+            throw "JOSS-MEM-007: unable to allocate UTF-8 environment value"
+        }
+        $written = WideCharToMultiByte(65001, 128, $wide, $length, $buffer, $length * 3, 0, 0)
+        guard ($written > 0) : {
+            throw "Invalid UTF-16 environment value"
+        }
+    }
+    return __joss_view_snapshot($buffer, $written)
+}

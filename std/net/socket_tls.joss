@@ -1,0 +1,22 @@
+extern "C" library "" {
+private func fn___joss_tls_step(int $socket, int $address, int $size, int $operation): int
+}
+
+// Retry only WANT_READ and WANT_WRITE. The adapter keeps both the socket
+// and the buffer alive across waits and owns the cancellation resource.
+public func __joss_socket_tls_retry(int $socket, int $address, int $size, int $operation, int $fds): int {
+    guard ($socket != 0 && $fds != 0 && $operation >= 0 && $operation <= 2) : {
+        return - 1
+    }
+    int $result = fn___joss_tls_step($socket, $address, $size, $operation)
+    while ($result == - 3 || $result == - 4) {
+        int $events = $result == - 3 ? 1 : 4
+        int $ready = __joss_socket_tls_ready($socket, $fds, $events)
+        ($ready <= 0) ? {
+            $result = $ready == 0 ? - 2 : - 1
+            break
+        }
+        $result = fn___joss_tls_step($socket, $address, $size, $operation)
+    }
+    return $result
+}

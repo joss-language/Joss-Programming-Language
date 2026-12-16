@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -12,19 +13,21 @@ import (
 )
 
 // EnvironmentFileCandidates defines all supported environment file variants in order of priority.
+// As in native startup, a deployed package takes precedence over loose files.
 var EnvironmentFileCandidates = []string{
+	"env.enc",
+	".env.enc",
 	"env.joss",
 	".env",
 	"joss.env",
 	".env.local",
-	"env.enc",
-	".env.enc",
 	"env.json",
 	".env.json",
 }
 
 // EnvFileDetectResult contains detected file metadata and parsed environment key-value pairs.
 type EnvFileDetectResult struct {
+	Err         error             `json:"-"`
 	FilePath    string            `json:"file_path"`
 	IsEncrypted bool              `json:"is_encrypted"`
 	IsJSON      bool              `json:"is_json"`
@@ -43,40 +46,33 @@ func DetectAndLoadEnv(fs http.FileSystem) EnvFileDetectResult {
 
 		if fs != nil {
 			f, openErr := fs.Open(name)
-			if openErr == nil {
-				stat, _ := f.Stat()
-				content = make([]byte, stat.Size())
-				f.Read(content)
+			err = openErr
+			if err == nil {
+				content, err = io.ReadAll(f)
 				f.Close()
 			}
 		} else {
 			content, err = os.ReadFile(name)
 		}
-
-		if err == nil && len(content) > 0 {
+		if os.IsNotExist(err) {
+			continue
+		}
+		encrypted := strings.HasSuffix(name, ".enc")
+		if err != nil {
 			result.FilePath = name
-
-			// 1. Decrypt if encrypted format (env.enc, .env.enc)
-			if strings.HasSuffix(name, ".enc") {
+			result.Err = fmt.Errorf("%s: %w", name, err)
+			return result
+		}
+		if encrypted || len(content) > 0 {
+			result.FilePath = name
+			if encrypted {
 				result.IsEncrypted = true
-				if len(content) > 16 {
-					salt := content[:16]
-					ciphertext := content[16:]
-					masterSecret, keyErr := crypto.ResolveEnvEncryptionKey()
-					if keyErr != nil {
-						fmt.Printf("[EnvLoader] Error desencriptando %s: %v\n", name, keyErr)
-					} else {
-						key := crypto.DeriveKey(masterSecret, salt)
-						decrypted, decErr := crypto.DecryptAES(ciphertext, key)
-						if decErr == nil {
-							content = decrypted
-						} else {
-							fmt.Printf("[EnvLoader] Error desencriptando %s: %v\n", name, decErr)
-						}
-					}
+				content, err = openEnvironment(content)
+				if err != nil {
+					result.Err = fmt.Errorf("%s: %w", name, err)
+					return result
 				}
 			}
-
 			// 2. Parse JSON format if env.json / .env.json or starts with '{'
 			if strings.HasSuffix(name, ".json") || (len(content) > 0 && bytes.HasPrefix(bytes.TrimSpace(content), []byte("{"))) {
 				result.IsJSON = true
@@ -110,6 +106,14 @@ func DetectAndLoadEnv(fs http.FileSystem) EnvFileDetectResult {
 	}
 
 	return result
+}
+
+func openEnvironment(content []byte) ([]byte, error) {
+	master, err := crypto.ResolveEnvEncryptionKey()
+	if err != nil {
+		return nil, err
+	}
+	return crypto.OpenEnvironment(content, master)
 }
 
 // GetEnvFile returns the active environment file path or "env.joss" as fallback.
@@ -146,6 +150,12 @@ func ReadEnvFile(path string) map[string]string {
 	if err != nil {
 		return m
 	}
+	if strings.HasSuffix(path, ".enc") {
+		content, err = openEnvironment(content)
+		if err != nil {
+			return m
+		}
+	}
 	lines := strings.Split(string(content), "\n")
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
@@ -165,6 +175,9 @@ func ReadEnvFile(path string) map[string]string {
 
 // UpdateEnvFile updates or appends a key=value pair in an environment file.
 func UpdateEnvFile(path, key, value string) error {
+	if strings.HasSuffix(strings.ToLower(path), ".enc") {
+		return fmt.Errorf("cannot edit encrypted environment %s in place", path)
+	}
 	content, _ := os.ReadFile(path)
 	lines := strings.Split(string(content), "\n")
 	found := false
@@ -185,6 +198,9 @@ func UpdateEnvFile(path, key, value string) error {
 
 // RemoveEnvKey removes a key from an environment file.
 func RemoveEnvKey(path, key string) error {
+	if strings.HasSuffix(strings.ToLower(path), ".enc") {
+		return fmt.Errorf("cannot edit encrypted environment %s in place", path)
+	}
 	content, err := os.ReadFile(path)
 	if err != nil {
 		return err

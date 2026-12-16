@@ -7,33 +7,35 @@ func (b *MachineCodeBuilder) emitTaskCancelCallback() {
 		return
 	}
 	b.defineLabel("joss_task_cancel_address")
-	if b.usesAsync && b.programUsesAny("cancel") {
+	if b.usesAsync && b.programUsesAny("fn_cancel") {
 		b.emitMovRAXData(dataOffGCWorkerFuture)
-		b.emitBytes(0x48, 0x85, 0xC0)
+		b.emitX64Form("Test", x64RAX, x64RAX)
 		b.emitJeLabel(".task_cancel_address_return")
-		b.emitBytes(0x48, 0x83, 0xC0, futureCancelOffset)
+		b.emitX64Form("Add64Imm8", x64RAX, uint32(futureCancelOffset))
 	} else {
-		b.emitBytes(0x31, 0xC0)
+		b.emitX64Pair32("Xor32", x64RAX, x64RAX)
 	}
 	b.defineLabel(".task_cancel_address_return")
-	b.emitBytes(0xC3)
+	b.emitX64Form("Return")
 	b.defineLabel("joss_atomic_i32_load_callback")
 	b.emitLeaRAXLabel("__joss_atomic_i32_load_callback")
-	b.emitBytes(0xC3)
+	b.emitX64Form("Return")
 	b.defineLabel("__joss_atomic_i32_load_callback")
 	if b.target.OS == "windows" {
-		b.emitBytes(0x8B, 0x01, 0xC3) // mov eax,[rcx]; ret
+		b.emitX64Form("ReadRegister32", x64RAX, x64RCX)
+		b.emitX64Form("Return") // mov eax,[rcx]; ret
 	} else {
-		b.emitBytes(0x8B, 0x07, 0xC3) // mov eax,[rdi]; ret
+		b.emitX64Form("ReadRegister32", x64RAX, x64RDI)
+		b.emitX64Form("Return") // mov eax,[rdi]; ret
 	}
 }
 
 func (b *ARM64Builder) emitTaskCancelCallback() {
-	if !programUsesAny(b.prog, "joss_task_cancel_address", "joss_atomic_i32_load_callback") {
+	if !b.programUsesAny("joss_task_cancel_address", "joss_atomic_i32_load_callback") {
 		return
 	}
 	b.defineLabel("joss_task_cancel_address")
-	if b.usesAsync && programUsesAny(b.prog, "cancel") {
+	if b.usesAsync && b.programUsesAny("fn_cancel") {
 		b.emitLoadDataAddr(regX0, dataOffGCWorkerFuture)
 		b.emitLdr(regX0, regX0, 0)
 		b.emitCmp(regX0, regXZR)
@@ -48,6 +50,6 @@ func (b *ARM64Builder) emitTaskCancelCallback() {
 	b.emitLoadCodeAddr(regX0, "__joss_atomic_i32_load_callback")
 	b.emitRet(regX30)
 	b.defineLabel("__joss_atomic_i32_load_callback")
-	b.emitInst(0x88DFFC00) // ldar w0,[x0]
+	b.registers.write(&b.text, "arm64.LdarW", regX0, regX0) // ldar w0,[x0]
 	b.emitRet(regX30)
 }

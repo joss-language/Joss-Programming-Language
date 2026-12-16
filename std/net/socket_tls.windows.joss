@@ -1,0 +1,27 @@
+extern "C" library "" {
+private func __joss_win_wait_multiple(int $handles): int
+}
+
+// WSAEventSelect watches read, write and close on one auto-reset event.
+// WaitForMultipleObjects returns the index of the signalled handle.
+public func __joss_socket_tls_ready(int $socket, int $fds, int $events): int {
+    int $index = __joss_win_wait_multiple($fds)
+    ($index == 0) ? {
+        return 1
+    }
+    return $index == 1 ? 0 : - 1
+}
+
+private func __joss_socket_tls_wait(int $socket, int $address, int $size, int $operation, int $fds) : int {
+    guard ($fds != 0) : {
+        return - 1
+    }
+    unsafe {
+        explicit * int $network = $fds
+        explicit * int $cancel = $fds + 8
+        (* $network == 0 || * $cancel == 0) ? {
+            return - 1
+        }
+    }
+    return __joss_socket_tls_retry($socket, $address, $size, $operation, $fds)
+}

@@ -254,9 +254,11 @@ punteros creados por `alloca`, nunca sobre memoria externa. Una dirección de un
 `region` no puede escapar del bloque y un `own<T>` queda inválido después de
 `move`.
 
-`region` delimita préstamos léxicos. Las asignaciones normales conservan el
-ámbito de memoria que estaba activo al entrar al bloque. Usa
-`JossArena::withScope` para asignar memoria en una arena con vida propia.
+Un recurso de clase `own<T>` necesita un método de instancia `public func free(): void`. Inicialízalo con `new`, una función que devuelva `own<T>` o `move`. Al salir del ámbito, los recursos aún propios se liberan en orden inverso. No llames a `free` manualmente.
+
+En `region $r { ... }`, `$r->allocChecked(8)` reserva ocho bytes en la arena del bloque. El handle pertenece a esa región y no puede escapar. Las demás asignaciones conservan su ámbito habitual.
+
+Las vistas de solo lectura `slice<int>` y `slice<u8>` conservan el propietario. Usa `new JossIntView($valores, 0, 2)` para dos enteros o `new JossByteView($texto, 0, 2)` para dos bytes. El índice empieza en cero. Tanto el acceso como `subview(inicio, longitud)` comprueban los límites y lanzan `JOSS-INDEX-001` si el rango es inválido.
 
 ## Ausencias y compatibilidad
 

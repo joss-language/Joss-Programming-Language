@@ -107,6 +107,15 @@ func simplifyConstantBranches(fn *Function) {
 		return
 	}
 	skipEmptyJumpBlocks(fn.Blocks)
+	pruneUnreachableBlocks(fn)
+}
+
+// Run only on verified CFGs. Exception handlers are separate roots of
+// their protected instructions and may jump back into the outer graph.
+func pruneUnreachableBlocks(fn *Function) {
+	if len(fn.Blocks) < 2 {
+		return
+	}
 	reachable := make(map[*BasicBlock]bool, len(fn.Blocks))
 	var visit func(*BasicBlock)
 	visit = func(block *BasicBlock) {

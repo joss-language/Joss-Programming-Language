@@ -232,7 +232,7 @@ public func __joss_strtotime(string $text): int {
     return intval($dt ["ts"])
 }
 
-public func __joss_gmdate(string $fmt = "D, d M Y H:i:s", int $ts = 0): string {
+public func __joss_builtin_gmdate(string $fmt = "D, d M Y H:i:s", int $ts = 0): string {
     int $t = ($ts <= 0) ? time() : $ts
     map<string, int> $p = __joss_dt_parts_from_epoch($t, 0)
     int $y = $p ["year"]
@@ -300,8 +300,8 @@ public func __joss_gmdate(string $fmt = "D, d M Y H:i:s", int $ts = 0): string {
     return $out
 }
 
-public func __joss_date(string $fmt = "Y-m-d H:i:s", int $ts = 0) : string {
+public func __joss_builtin_date(string $fmt = "Y-m-d H:i:s", int $ts = 0) : string {
     int $useTs = ($ts == 0) ? time() : $ts
     int $off = __joss_local_utc_offset()
-    return __joss_gmdate($fmt, $useTs + $off)
+    return __joss_builtin_gmdate($fmt, $useTs + $off)
 }

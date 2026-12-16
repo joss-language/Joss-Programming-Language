@@ -7,7 +7,7 @@ import (
 	"github.com/jossecurity/joss/pkg/ir"
 )
 
-// StandaloneBuilder produce un ejecutable nativo puro (PE32+ / ELF64) directamente
+// StandaloneBuilder produce un ejecutable nativo puro (PE32+ / ELF64 / Mach-O) directamente
 // desde Joss Native IR usando el generador de código máquina integrado, sin invocar
 // 'go build', 'gcc', 'clang' ni ningún otro compilador externo.
 type StandaloneBuilder struct{}
@@ -16,10 +16,10 @@ func NewStandaloneBuilder() *StandaloneBuilder {
 	return &StandaloneBuilder{}
 }
 
-// GenerateSource devuelve el listado de ensamblador x86_64 nativo generado desde Joss IR
+// GenerateSource devuelve el listado nativo del host generado desde Joss IR
 // para inspección y auditoría de trazabilidad.
 func (b *StandaloneBuilder) GenerateSource(prog *ir.Program) string {
-	mc := NewMachineCodeBuilder(HostTarget(), false)
+	mc := emitterForBuild(BuildOptions{Target: HostTarget()})
 	_, asmListing, err := mc.Compile(prog)
 	if err != nil {
 		return "; error generating assembly listing: " + err.Error()
@@ -43,21 +43,7 @@ func (b *StandaloneBuilder) BuildNativeExecutableWithTarget(prog *ir.Program, ou
 // BuildNativeExecutableWithOptions compila un ir.Program directamente a código máquina nativo
 // sin requerir herramientas externas instaladas.
 func (b *StandaloneBuilder) BuildNativeExecutableWithOptions(prog *ir.Program, outputPath string, opts BuildOptions) error {
-	target := opts.Target
-	if target.OS == "" && target.Arch == "" {
-		target = HostTarget()
-	}
-
-	// Native output is a single standalone executable. Runtime calls must be
-	// lowered to emitted code or rejected by the selected backend; no bridge DLL
-	// is linked or inferred here.
-	mc := SelectCodeEmitter(target, opts.GUI)
-	binBytes, asmSource, err := mc.Compile(prog)
-	if err != nil {
-		return err
-	}
-
-	_ = asmSource
+	binBytes, _, err := emitterForBuild(opts).Compile(prog)
 	if err != nil {
 		return err
 	}

@@ -1,8 +1,8 @@
 package ir
 
 import (
+	"encoding/hex"
 	"fmt"
-	"maps"
 	"sort"
 	"strings"
 
@@ -19,12 +19,16 @@ type pendingVirtualMethod struct {
 }
 
 type Lowerer struct {
+	encryptedEnvironment           []byte
+	unusedTables                   map[string]*GlobalStoreInst
+	hasMiddlewareRegistration      bool
 	prep                           *analyzer.PreparedProgram
 	reachGraph                     *analyzer.ReachabilityGraph
 	currentFn                      *Function
 	currBlock                      *BasicBlock
 	prog                           *Program
 	varLocals                      map[string]Value // Mapea variables a sus punteros locales (alloca)
+	futureReceivers                map[*Type]Type
 	externDecls                    map[string]externDecl
 	viewDataParam                  Value // Parámetro $__data activo al compilar vistas .joss.html a IR
 	loopStack                      []loopContext
@@ -35,7 +39,7 @@ type Lowerer struct {
 	disableComplexityOptimizations bool
 	disableAutoDP                  bool
 	activeClosureCaptured          map[string]bool
-	activeClosureEnvMap            Value
+	activeClosureEnv               Value
 	pendingVirtualMethods          []pendingVirtualMethod
 	currentFnStmts                 []parser.Statement
 	deferred                       deferState
@@ -84,7 +88,9 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 	l.prog = NewProgram(name)
 
 	// Registrar layouts de clases antes de procesar métodos
-	l.buildAllClassLayouts()
+	if err := l.buildAllClassLayouts(); err != nil {
+		return nil, err
+	}
 	l.registerStaticClassProperties()
 
 	// Pre-pasada: registrar todos los bloques extern antes de bajar funciones/clases
@@ -198,12 +204,7 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 	if entryUnit != nil {
 		hasTopLevelStmts := false
 		for _, stmt := range entryUnit.Statements {
-			switch stmt.(type) {
-			case *parser.MethodStatement, *parser.ClassStatement, *parser.InterfaceStatement, *parser.EnumStatement, *parser.InitStatement, *parser.ExternLibraryStatement:
-				continue
-			default:
-				hasTopLevelStmts = true
-			}
+			hasTopLevelStmts = executableTopLevel(stmt)
 			if hasTopLevelStmts {
 				break
 			}
@@ -247,9 +248,16 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 	// in unavailable platform services (for example DB calls beside pure toSql).
 	l.injectRuntimeShutdownCalls()
 	l.PruneUnreachableFunctions()
+	// Warm the shared configuration before any request arena or worker starts.
+	// A static initializer may have already triggered this idempotent hook.
+	if init := l.prog.Functions["JossEnvironment_initialize"]; init != nil && init.SourceFile == "<std/system/environment.joss>" {
+		if main := l.prog.Functions["main"]; main != nil {
+			main.EntryBlock.Instructions = append([]Instruction{&CallInst{Callee: init.Name}}, main.EntryBlock.Instructions...)
+		}
+	}
 
-	if l.OptLevel > 0 {
-		optimizeProgram(l.prog, !l.disableComplexityOptimizations)
+	if err := verifyAndOptimize(l.prog, l.OptLevel > 0, !l.disableComplexityOptimizations); err != nil {
+		return nil, err
 	}
 
 	return l.prog, nil
@@ -312,6 +320,14 @@ func (l *Lowerer) registerExternLibrary(stmt *parser.ExternLibraryStatement) {
 	}
 }
 
+func executableTopLevel(stmt parser.Statement) bool {
+	switch stmt.(type) {
+	case *parser.MethodStatement, *parser.ClassStatement, *parser.InterfaceStatement, *parser.EnumStatement, *parser.InitStatement, *parser.ExternLibraryStatement:
+		return false
+	}
+	return true
+}
+
 func (l *Lowerer) synthesizeMainFunction(stmts []parser.Statement) error {
 	mainFn := NewFunction("main", TypeI64)
 	if l.currentUnitPath != "" {
@@ -332,14 +348,15 @@ func (l *Lowerer) synthesizeMainFunction(stmts []parser.Statement) error {
 		l.deferred = savedDeferred
 	}()
 
+	var executable []parser.Statement
 	for _, stmt := range stmts {
-		switch stmt.(type) {
-		case *parser.MethodStatement, *parser.ClassStatement, *parser.InterfaceStatement, *parser.EnumStatement, *parser.InitStatement, *parser.ExternLibraryStatement:
+		if !executableTopLevel(stmt) {
 			continue
 		}
-		if err := l.lowerStatement(stmt); err != nil {
-			return err
-		}
+		executable = append(executable, stmt)
+	}
+	if err := l.lowerStatements(executable, nil); err != nil {
+		return err
 	}
 
 	// Si el bloque actual no tiene terminador, añadir return 0.
@@ -358,6 +375,9 @@ func (l *Lowerer) synthesizeMainFunction(stmts []parser.Statement) error {
 func (l *Lowerer) lowerMethod(stmt *parser.MethodStatement) error {
 	retType := l.inferMethodReturnType(stmt)
 	fn := NewFunction(stmt.Name.Value, retType)
+	if stmt.Visibility == "private" {
+		fn.Attributes["visibility"] = stmt.Visibility
+	}
 	fn.SourceFile = l.currentUnitPath
 	fn.SourceLine = stmt.Token.Line
 	l.currentFn = fn
@@ -379,21 +399,13 @@ func (l *Lowerer) lowerMethod(stmt *parser.MethodStatement) error {
 	// Parámetros formales
 	for _, param := range stmt.Parameters {
 		paramType := l.mapType(param.Type.Literal)
-		paramVal := fn.AddParam(param.Name.Value, paramType)
+		l.bindParameter(param, paramType)
 		fn.DefaultArgs = append(fn.DefaultArgs, l.lowerConstantDefault(param.DefaultValue, paramType))
-
-		// Crear alloca local para el parámetro de modo que sea mutable en el cuerpo
-		ptrTemp := fn.NewTemp(PtrType(paramType), param.Name.Value+"_ptr")
-		l.currBlock.AddInstruction(&AllocaInst{Dest: ptrTemp, AllocType: paramType})
-		l.currBlock.AddInstruction(&StoreInst{Val: paramVal, Ptr: ptrTemp})
-		l.varLocals[cleanVarName(param.Name.Value)] = ptrTemp
 	}
 
 	if stmt.Body != nil {
-		for _, bodyStmt := range stmt.Body.Statements {
-			if err := l.lowerStatement(bodyStmt); err != nil {
-				return err
-			}
+		if err := l.lowerStatements(stmt.Body.Statements, stmt.Parameters); err != nil {
+			return err
 		}
 	}
 
@@ -454,20 +466,13 @@ func (l *Lowerer) lowerClassMethod(className string, stmt *parser.MethodStatemen
 		if pIdx == 0 && l.isModelClass(className) && strings.HasPrefix(stmt.Name.Value, "scope") {
 			paramType = PtrType(StructType(className, nil))
 		}
-		paramVal := fn.AddParam(param.Name.Value, paramType)
+		l.bindParameter(param, paramType)
 		fn.DefaultArgs = append(fn.DefaultArgs, l.lowerConstantDefault(param.DefaultValue, paramType))
-
-		ptrTemp := fn.NewTemp(PtrType(paramType), param.Name.Value+"_ptr")
-		l.currBlock.AddInstruction(&AllocaInst{Dest: ptrTemp, AllocType: paramType})
-		l.currBlock.AddInstruction(&StoreInst{Val: paramVal, Ptr: ptrTemp})
-		l.varLocals[cleanVarName(param.Name.Value)] = ptrTemp
 	}
 
 	if stmt.Body != nil {
-		for _, bodyStmt := range stmt.Body.Statements {
-			if err := l.lowerStatement(bodyStmt); err != nil {
-				return err
-			}
+		if err := l.lowerStatements(stmt.Body.Statements, stmt.Parameters); err != nil {
+			return err
 		}
 	}
 
@@ -524,7 +529,38 @@ func (l *Lowerer) lowerStaticPropertyInitializer() error {
 	l.currBlock = fn.EntryBlock
 	l.varLocals = make(map[string]Value)
 	initialized := make(map[string]bool)
-	for _, unit := range l.prep.Units {
+	l.unusedTables = make(map[string]*GlobalStoreInst)
+	// The authenticated package must be available before any application
+	// initializer can observe configuration or run side effects. Initialize
+	// the embedded runtime (including the SHA tables) first.
+	units := l.prep.Units
+	boundary := -1
+	if len(l.encryptedEnvironment) > 0 {
+		boot := l.prog.Functions["__joss_environment_boot"]
+		if boot == nil || boot.SourceFile != "<std/system/environment.joss>" || len(boot.Params) != 1 || !boot.Params[0].Type().Equal(TypeString) || !boot.ReturnType.Equal(TypeVoid) {
+			return fmt.Errorf("missing env.enc startup owner")
+		}
+		units = make([]analyzer.SourceUnit, 0, len(l.prep.Units))
+		for _, unit := range l.prep.Units {
+			if unit.Authority.Matches(unit.Path, unit.Program) && strings.HasPrefix(unit.Path, "<std/") {
+				units = append(units, unit)
+			}
+		}
+		boundary = len(units)
+		for _, unit := range l.prep.Units {
+			if !unit.Authority.Matches(unit.Path, unit.Program) || !strings.HasPrefix(unit.Path, "<std/") {
+				units = append(units, unit)
+			}
+		}
+	}
+	for index := 0; index <= len(units); index++ {
+		if index == boundary {
+			l.currBlock.AddInstruction(&CallInst{Callee: "__joss_environment_boot", Args: []Value{NewConstString(hex.EncodeToString(l.encryptedEnvironment))}})
+		}
+		if index == len(units) {
+			break
+		}
+		unit := units[index]
 		if unit.Program == nil {
 			continue
 		}
@@ -560,7 +596,13 @@ func (l *Lowerer) lowerStaticPropertyInitializer() error {
 				if l.prog.Globals[globalName].Type.Kind == TypeKindDecimal {
 					value = l.boxIfMixed(value, TypeDecimal)
 				}
-				l.currBlock.AddInstruction(&GlobalStoreInst{GlobalName: globalName, Val: value})
+				store := &GlobalStoreInst{GlobalName: globalName, Val: value}
+				l.currBlock.AddInstruction(store)
+				// Only embedded literal tables can be omitted. Application initializers
+				// and expressions with observable effects always run.
+				if _, literal := field.Value.(*parser.ArrayLiteral); literal && unit.Authority.Matches(unit.Path, unit.Program) && strings.HasPrefix(unit.Path, "<std/") {
+					l.unusedTables[globalName] = store
+				}
 			}
 		}
 	}
@@ -616,18 +658,7 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 		}
 		return nil
 	case *parser.RegionStatement:
-		if s.Capacity != nil {
-			if _, err := l.lowerExpression(s.Capacity); err != nil {
-				return err
-			}
-		}
-		// A borrow region is lexical. Its lifetime ends with its bindings.
-		// Allocations keep the lifetime of the surrounding runtime context.
-		previousLocals := l.varLocals
-		l.varLocals = maps.Clone(previousLocals)
-		err := l.lowerBlock(s.Body)
-		l.varLocals = previousLocals
-		return err
+		return l.lowerRegion(s)
 	case *parser.LetStatement:
 		valType := l.mapType(s.Token.Literal)
 		var val Value
@@ -966,13 +997,42 @@ func (l *Lowerer) ensureBoolCond(val Value) Value {
 	if val == nil {
 		return NewConstBool(false)
 	}
-	if val.Type().Kind == TypeKindBool {
-		return val
+	if _, ok := val.(*ConstNull); ok {
+		return NewConstBool(false)
 	}
-	if val.Type().Kind == TypeKindDecimal {
+	typ := val.Type()
+	switch typ.Kind {
+	case TypeKindBool:
+		return val
+	case TypeKindDecimal:
 		return l.emitDecimalCall("truthy", TypeBool, val)
 	}
 	dest := l.currentFn.NewTemp(TypeBool, "truthy")
+	// Preserve the value's type until truth conversion. In particular, integers
+	// are never storage addresses, and both signs of floating zero are false.
+	var zero Value
+	switch {
+	case typ.IsInteger():
+		zero = NewConstInt(0, typ)
+	case typ.Kind == TypeKindF64:
+		zero = NewConstFloat(0, typ)
+	case typ.Kind == TypeKindArray, typ.Kind == TypeKindPtr && typ.Elem != nil && typ.Elem.Name == "map", typ.Kind == TypeKindString && l.prog != nil && l.prog.Functions["__joss_view_size"] != nil:
+		length := l.currentFn.NewTemp(TypeI64, "length")
+		args := []Value{val}
+		switch typ.Kind {
+		case TypeKindArray:
+			l.currBlock.AddInstruction(&CallBuiltinInst{Dest: length, BuiltinID: "count", Args: args})
+		case TypeKindPtr:
+			l.currBlock.AddInstruction(&CallInst{Dest: length, Callee: "joss_map_len", Args: args})
+		case TypeKindString:
+			l.currBlock.AddInstruction(&CallInst{Dest: length, Callee: "__joss_view_size", Args: args})
+		}
+		val, zero = length, NewConstInt(0, TypeI64)
+	}
+	if zero != nil {
+		l.currBlock.AddInstruction(&CompareInst{Dest: dest, Op: OpCmpNe, Left: val, Right: zero})
+		return dest
+	}
 	l.currBlock.AddInstruction(&CallRuntimeInst{
 		Dest: dest,
 		Func: "is_truthy",
@@ -990,13 +1050,7 @@ func (l *Lowerer) assignIdentifier(ident *parser.Identifier, val Value) {
 			storeVal = l.unboxIfTyped(storeVal, *ptr.Type().Elem)
 		}
 		l.currBlock.AddInstruction(&StoreInst{Val: storeVal, Ptr: ptr})
-		if l.activeClosureEnvMap != nil && l.activeClosureCaptured[varName] {
-			l.currBlock.AddInstruction(&MapSetInst{
-				Map: l.activeClosureEnvMap,
-				Key: NewConstString(varName),
-				Val: l.boxIfMixed(storeVal, TypeMixed),
-			})
-		}
+		l.writeCapture(varName, storeVal)
 		return
 	}
 	allocType := val.Type()
@@ -1141,7 +1195,7 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 	if s.Key != "" {
 		keyName := cleanVarName(s.Key)
 		kp, exists := l.varLocals[keyName]
-		if !exists {
+		if !exists || !kp.Type().ElemType().Equal(keyType) {
 			newKeyPtr := l.currentFn.NewTemp(PtrType(keyType), keyName+"_ptr")
 			l.currentFn.EntryBlock.AddInstruction(&AllocaInst{Dest: newKeyPtr, AllocType: keyType})
 			l.varLocals[keyName] = newKeyPtr
@@ -1352,12 +1406,8 @@ func (l *Lowerer) lowerTryCatch(s *parser.TryCatchStatement) error {
 	tryBlock := l.currentFn.NewBlock(fmt.Sprintf("try_%d", tcID))
 	l.currBlock = tryBlock
 
-	if s.TryBlock != nil {
-		for _, stmt := range s.TryBlock.Statements {
-			if err := l.lowerStatement(stmt); err != nil {
-				return err
-			}
-		}
+	if err := l.lowerBlock(s.TryBlock); err != nil {
+		return err
 	}
 	tryBlocks := l.finishTryCatchRegion(startTryIdx, fmt.Sprintf("try_exit_%d", tcID))
 	l.currentFn.Blocks = l.currentFn.Blocks[:startTryIdx]
@@ -1377,12 +1427,8 @@ func (l *Lowerer) lowerTryCatch(s *parser.TryCatchStatement) error {
 	catchBlock := l.currentFn.NewBlock(fmt.Sprintf("catch_%d", tcID))
 	l.currBlock = catchBlock
 
-	if s.CatchBlock != nil {
-		for _, stmt := range s.CatchBlock.Statements {
-			if err := l.lowerStatement(stmt); err != nil {
-				return err
-			}
-		}
+	if err := l.lowerBlock(s.CatchBlock); err != nil {
+		return err
 	}
 	catchBlocks := l.finishTryCatchRegion(startCatchIdx, fmt.Sprintf("catch_exit_%d", tcID))
 	l.currentFn.Blocks = l.currentFn.Blocks[:startCatchIdx]
@@ -1435,12 +1481,7 @@ func (l *Lowerer) lowerBlock(block *parser.BlockStatement) error {
 	if block == nil {
 		return nil
 	}
-	for _, stmt := range block.Statements {
-		if err := l.lowerStatement(stmt); err != nil {
-			return err
-		}
-	}
-	return nil
+	return l.lowerStatements(block.Statements, nil)
 }
 
 func (l *Lowerer) lowerTernaryStatement(e *parser.TernaryExpression) error {
@@ -1572,6 +1613,57 @@ func (l *Lowerer) lowerReturnTernary(e *parser.TernaryExpression) error {
 
 	l.currBlock = l.currentFn.NewBlock("dead")
 	return nil
+}
+
+// isset checks existence. A binding or element may itself hold null, zero
+// or false. Reuse the ordinary short-circuit path for multiple lookups.
+func (l *Lowerer) lowerIsset(e *parser.IssetExpression) (Value, error) {
+	if len(e.Arguments) == 0 {
+		return NewConstBool(false), nil
+	}
+	if len(e.Arguments) > 1 {
+		return l.lowerExpression(&parser.InfixExpression{
+			Operator: "&&",
+			Left:     &parser.IssetExpression{Token: e.Token, Arguments: e.Arguments[:1]},
+			Right:    &parser.IssetExpression{Token: e.Token, Arguments: e.Arguments[1:]},
+		})
+	}
+	hasKey := func(container, key Value) Value {
+		found := l.currentFn.NewTemp(TypeI64, "key_present")
+		l.currBlock.AddInstruction(&CallBuiltinInst{Dest: found, BuiltinID: "array_key_exists", Args: []Value{key, container}})
+		return l.ensureBoolCond(found)
+	}
+	switch arg := e.Arguments[0].(type) {
+	case *parser.Identifier:
+		name := cleanVarName(arg.Value)
+		_, bound := l.varLocals[name]
+		if !bound && l.viewDataParam != nil {
+			return hasKey(l.viewDataParam, NewConstString(name)), nil
+		}
+		return NewConstBool(bound), nil
+	case *parser.IndexExpression:
+		if id, ok := arg.Left.(*parser.Identifier); ok && l.viewDataParam == nil {
+			if _, bound := l.varLocals[cleanVarName(id.Value)]; !bound {
+				return NewConstBool(false), nil
+			}
+		}
+		container, err := l.lowerExpression(arg.Left)
+		if err != nil {
+			return nil, err
+		}
+		key, err := l.lowerExpression(arg.Index)
+		if err != nil {
+			return nil, err
+		}
+		found := l.currentFn.NewTemp(TypeBool, "index_present")
+		l.currBlock.AddInstruction(&CallInst{Dest: found, Callee: "__joss_index_present", Args: []Value{l.boxIfMixed(container, TypeMixed), l.boxIfMixed(key, TypeMixed)}})
+		return found, nil
+	}
+	val, err := l.lowerExpression(e.Arguments[0])
+	if err != nil {
+		return nil, err
+	}
+	return l.ensureBoolCond(val), nil
 }
 
 func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
@@ -1730,6 +1822,12 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			}
 			if resType.Kind == TypeKindUnknown || resType.Kind == TypeKindUnion {
 				resType = right.Type()
+			}
+			// Null coalescing may combine two concrete types. Keep the value
+			// boxed instead of allocating a slot for only the left arm.
+			rightIsNull := right.Type().Kind == TypeKindPtr && right.Type().Elem != nil && right.Type().Elem.Kind == TypeKindVoid
+			if !rightIsNull && resType.Kind != TypeKindMixed && !resType.Equal(right.Type()) {
+				resType = TypeMixed
 			}
 
 			resPtr := l.currentFn.NewTemp(PtrType(resType), "coal_ptr")
@@ -1919,24 +2017,24 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		if err != nil {
 			return nil, err
 		}
+		if e.Operator == "!" {
+			right = l.ensureBoolCond(right)
+			dest := l.currentFn.NewTemp(TypeBool, "not")
+			l.currBlock.AddInstruction(&UnaryInst{Op: OpNot, Dest: dest, Val: right})
+			return dest, nil
+		}
 		if right.Type().Kind == TypeKindDecimal {
 			switch e.Operator {
 			case "-":
 				return l.emitDecimalCall("negate", TypeDecimal, right), nil
 			case "+":
 				return right, nil
-			case "!":
-				right = l.emitDecimalCall("truthy", TypeBool, right)
 			default:
 				return nil, fmt.Errorf("unsupported decimal prefix operator %s", e.Operator)
 			}
 		}
 		right = l.unboxIfMixed(right)
 		switch e.Operator {
-		case "!":
-			dest := l.currentFn.NewTemp(TypeBool, "not")
-			l.currBlock.AddInstruction(&UnaryInst{Op: OpNot, Dest: dest, Val: right})
-			return dest, nil
 		case "-":
 			dest := l.currentFn.NewTemp(right.Type(), "neg")
 			l.currBlock.AddInstruction(&UnaryInst{Op: OpNeg, Dest: dest, Val: right})
@@ -1958,13 +2056,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				varName := cleanVarName(ident.Value)
 				if ptr, exists := l.varLocals[varName]; exists {
 					l.currBlock.AddInstruction(&StoreInst{Val: dest, Ptr: ptr})
-					if l.activeClosureEnvMap != nil && l.activeClosureCaptured[varName] {
-						l.currBlock.AddInstruction(&MapSetInst{
-							Map: l.activeClosureEnvMap,
-							Key: NewConstString(varName),
-							Val: l.boxIfMixed(dest, TypeMixed),
-						})
-					}
+					l.writeCapture(varName, dest)
 				}
 			}
 			return dest, nil
@@ -1993,13 +2085,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			varName := cleanVarName(ident.Value)
 			if ptr, exists := l.varLocals[varName]; exists {
 				l.currBlock.AddInstruction(&StoreInst{Val: newVal, Ptr: ptr})
-				if l.activeClosureEnvMap != nil && l.activeClosureCaptured[varName] {
-					l.currBlock.AddInstruction(&MapSetInst{
-						Map: l.activeClosureEnvMap,
-						Key: NewConstString(varName),
-						Val: l.boxIfMixed(newVal, TypeMixed),
-					})
-				}
+				l.writeCapture(varName, newVal)
 			}
 		} else if member, ok := e.Left.(*parser.MemberExpression); ok {
 			if objVal, err := l.lowerExpression(member.Left); err == nil {
@@ -2022,42 +2108,16 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		return l.lowerFunctionLiteral(e, TypeUnknown, true)
 
 	case *parser.IssetExpression:
-		if len(e.Arguments) == 0 {
-			return NewConstBool(false), nil
-		}
-		var combined Value
-		for _, arg := range e.Arguments {
-			val, err := l.lowerExpression(arg)
-			if err != nil {
-				return nil, err
-			}
-			cmp := l.ensureBoolCond(val)
-			if combined == nil {
-				combined = cmp
-			} else {
-				andTemp := l.currentFn.NewTemp(TypeBool, "isset_and")
-				l.currBlock.AddInstruction(&BinaryInst{
-					Op:    OpAnd,
-					Dest:  andTemp,
-					Left:  combined,
-					Right: cmp,
-				})
-				combined = andTemp
-			}
-		}
-		return combined, nil
+		return l.lowerIsset(e)
 
 	case *parser.EmptyExpression:
 		val, err := l.lowerExpression(e.Argument)
 		if err != nil {
 			return nil, err
 		}
+		truth := l.ensureBoolCond(val)
 		dest := l.currentFn.NewTemp(TypeBool, "is_empty")
-		l.currBlock.AddInstruction(&CallRuntimeInst{
-			Dest: dest,
-			Func: "is_empty",
-			Args: []Value{val},
-		})
+		l.currBlock.AddInstruction(&UnaryInst{Op: OpNot, Dest: dest, Val: truth})
 		return dest, nil
 
 	case *parser.IsExpression:
@@ -2080,21 +2140,26 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		return l.lowerExpression(e.Value)
 
 	case *parser.ReferenceExpression:
-		return l.lowerExpression(e.Target)
+		return nil, fmt.Errorf("lowering: ref is only valid as a call argument")
 	case *parser.MoveExpression:
-		return l.lowerExpression(e.Target)
+		value, err := l.lowerExpression(e.Target)
+		if err == nil {
+			l.disarmMovedOwner(e)
+		}
+		return value, err
 	case *parser.AddrOfExpression:
 		if ident, ok := e.Target.(*parser.Identifier); ok {
 			if ptr, exists := l.varLocals[cleanVarName(ident.Value)]; exists {
 				return ptr, nil
 			}
 		}
-		return l.lowerExpression(e.Target)
+		return nil, fmt.Errorf("address-of requires a local storage slot at line %d", e.Token.Line)
 	case *parser.DerefExpression:
 		ptrVal, err := l.lowerExpression(e.Target)
 		if err != nil {
 			return nil, err
 		}
+		l.guardWordAddress(ptrVal, e.Token.Line)
 		elemT := TypeI64
 		if ptrVal.Type().Kind == TypeKindPtr && ptrVal.Type().Elem != nil {
 			elemT = *ptrVal.Type().Elem
@@ -2103,27 +2168,12 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		l.currBlock.AddInstruction(&LoadInst{Dest: dest, Ptr: ptrVal})
 		return dest, nil
 	case *parser.SizeOfExpression:
-		sz := int64(8)
-		switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(e.Target)), "explicit ") {
-		case "u8", "i8", "bool":
-			sz = 1
-		case "u16", "i16":
-			sz = 2
-		case "u32", "i32":
-			sz = 4
+		if layout := l.prog.ClassLayouts[e.Target]; layout != nil && layout.IsStruct {
+			return NewConstInt(int64(layout.AllocSize), TypeI64), nil
 		}
-		return NewConstInt(sz, TypeI64), nil
+		return NewConstInt(typesystem.Parse(e.Target).ScalarLayoutBytes(), TypeI64), nil
 	case *parser.AlignOfExpression:
-		al := int64(8)
-		switch strings.TrimPrefix(strings.ToLower(strings.TrimSpace(e.Target)), "explicit ") {
-		case "u8", "i8", "bool":
-			al = 1
-		case "u16", "i16":
-			al = 2
-		case "u32", "i32":
-			al = 4
-		}
-		return NewConstInt(al, TypeI64), nil
+		return NewConstInt(typesystem.Parse(e.Target).ScalarLayoutBytes(), TypeI64), nil
 
 	case *parser.TernaryExpression:
 		condVal, err := l.lowerExpression(e.Condition)
@@ -2172,6 +2222,9 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		resType := trueVal.Type()
 		if trueDead && !falseDead && falseVal != nil {
 			resType = falseVal.Type()
+		} else if !trueDead && !falseDead && falseVal != nil && resType.Kind != falseVal.Type().Kind {
+			// Both live arms must agree on a representation before the merge.
+			resType = TypeMixed
 		}
 		if falseVal == nil {
 			if resType.Kind == TypeKindString {
@@ -2227,26 +2280,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 
 	case *parser.NewExpression:
 		className := e.Class.Value
-		if className == "ByteBuffer" {
-			var capVal Value = NewConstInt(64, TypeI64)
-			if len(e.Arguments) > 0 {
-				v, err := l.lowerExpression(e.Arguments[0])
-				if err != nil {
-					return nil, err
-				}
-				capVal = l.unboxIfMixed(v)
-			}
-			bufType := PtrType(StructType("ByteBuffer", nil))
-			bufTemp := l.currentFn.NewTemp(bufType, "buf")
-			l.currBlock.AddInstruction(&AllocBufferInst{Dest: bufTemp, Cap: capVal})
-			return bufTemp, nil
-		}
-		if className == "StringBuilder" {
-			sbType := PtrType(StructType("StringBuilder", nil))
-			sbTemp := l.currentFn.NewTemp(sbType, "sb")
-			l.currBlock.AddInstruction(&CallRuntimeInst{Dest: sbTemp, Func: "joss_sb_new"})
-			return sbTemp, nil
-		}
+		className = standardOwnerClass(className)
 		if l.isModelClass(className) {
 			objType := PtrType(StructType(className, nil))
 			objTemp := l.currentFn.NewTemp(objType, "model_obj")
@@ -2292,14 +2326,6 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 
 		// Inicializar propiedades por defecto de la jerarquía y detectar constructor propio
 		hierarchy := l.collectClassHierarchy(className)
-		if len(hierarchy) > 1 || l.classHasSubclasses(className) {
-			l.currBlock.AddInstruction(&StoreFieldInst{
-				Val:       NewConstString(className),
-				Obj:       objTemp,
-				FieldName: "__joss_cls",
-			})
-		}
-
 		hasCtor := false
 		ctorName := ""
 		var ctorNode *parser.MethodStatement
@@ -2309,9 +2335,6 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		} else if l.prog.Functions[className+"_constructor"] != nil {
 			hasCtor = true
 			ctorName = className + "_constructor"
-		} else if className == "Exception" {
-			hasCtor = true
-			ctorName = "Exception_constructor"
 		}
 
 		inheritsGranDB := false
@@ -2586,6 +2609,17 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			return nil, err
 		}
 		resType := l.inferNodeType(e)
+		if l.prep != nil && l.prep.Facts != nil {
+			if t := l.prep.Facts.InferredTypes[e.Left].AsSlice(); t.Kind == typesystem.Slice {
+				cls := t.SliceClass()
+				if cls == "" {
+					return nil, fmt.Errorf("unsupported slice element for %s", t.String())
+				}
+				dest := l.currentFn.NewTemp(resType, "slice_read")
+				l.currBlock.AddInstruction(&CallInst{Dest: dest, Callee: cls + "_get", Args: []Value{container, idxVal}})
+				return dest, nil
+			}
+		}
 		isDecimal := resType.Kind == TypeKindDecimal
 		if isDecimal {
 			// Collections use the tagged representation even after a typed read.
@@ -2703,13 +2737,9 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		}
 
 		if indirectCallee != nil {
-			var args []Value
-			for _, a := range e.Arguments {
-				v, err := l.lowerExpression(a)
-				if err != nil {
-					return nil, err
-				}
-				args = append(args, v)
+			args, err := l.lowerArguments(e.Arguments, false)
+			if err != nil {
+				return nil, err
 			}
 			retType := TypeMixed
 			resolvedIndirectRet := false
@@ -2774,25 +2804,68 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			}
 		}
 
+		// Static Session access belongs to the active request. The instance
+		// methods with the same names operate on an explicit Session object.
+		requestSession := false
+		if member, ok := e.Function.(*parser.MemberExpression); ok && receiverObj == nil {
+			if id, ok := member.Left.(*parser.Identifier); ok && id.Value == "Session" {
+				switch calleeName {
+				case "Session_get", "Session_put", "Session_has", "Session_forget":
+					requestSession = true
+				}
+			}
+		}
+		// Source plugin facades may expose an instance method through Class::method.
+		// Their IR signatures still carry a concrete receiver in slot zero.
+		if !requestSession && receiverObj == nil && resolvedMethodStmt != nil && !resolvedMethodStmt.IsStatic {
+			if member, ok := e.Function.(*parser.MemberExpression); ok {
+				if class, ok := member.Left.(*parser.Identifier); ok && !strings.HasPrefix(class.Value, "$") {
+					receiver, err := l.lowerExpression(&parser.NewExpression{Class: class, Token: class.Token})
+					if err != nil {
+						return nil, err
+					}
+					receiverObj = receiver
+				}
+			}
+		}
+		if receiverObj == nil && resolvedMethodStmt == nil && calleeName == "Router_registerMiddleware" {
+			return l.lowerMiddlewareRegistration(e)
+		}
+		if receiverObj == nil && calleeName == "Response_stream" && len(e.Arguments) == 1 {
+			if cb, ok := e.Arguments[0].(*parser.FunctionLiteral); ok && len(cb.Parameters) == 1 {
+				callback, err := l.lowerClosureWithReceiver(cb, TypeUnknown, true, "JossResponseEvents")
+				if err != nil {
+					return nil, err
+				}
+				result := l.currentFn.NewTemp(l.mapType("WebResponse"), "event_response")
+				l.currBlock.AddInstruction(&CallInst{Dest: result, Callee: "__joss_response_events", Args: []Value{callback}})
+				return result, nil
+			}
+		}
 		var args []Value
 		if receiverObj != nil && (resolvedMethodStmt == nil || !resolvedMethodStmt.IsStatic) {
 			args = append(args, receiverObj)
 		}
-		for _, a := range e.Arguments {
-			var v Value
-			var err error
-			if closure, ok := a.(*parser.FunctionLiteral); calleeName == "async" && receiverObj == nil && ok {
-				// Await exposes mixed. Preserve the value kind at the producer boundary.
-				v, err = l.lowerFunctionLiteral(closure, TypeMixed, false)
-			} else {
-				v, err = l.lowerExpression(a)
-			}
-			if err != nil {
-				return nil, err
-			}
-			args = append(args, v)
+		provided, err := l.lowerArguments(e.Arguments, calleeName == "async" && receiverObj == nil)
+		if err != nil {
+			return nil, err
 		}
-		if len(args) == 1 && args[0].Type().Kind == TypeKindDecimal {
+		args = append(args, provided...)
+		// Plugin bodies may lack call facts. Resolve an identifier once, and
+		// never use a global declaration to supply a member's ABI or defaults.
+		_, globalCall := e.Function.(*parser.Identifier)
+		var sourceFunction *parser.MethodStatement
+		if globalCall {
+			sourceFunction, _ = l.resolveFunction(calleeName)
+		}
+		_, local := l.varLocals[cleanVarName(calleeName)]
+		builtinCandidate := globalCall && sourceFunction == nil && !local
+		// strtotime can return a mixed value. The native date owners take an
+		// integer timestamp, so preserve the value rather than the box address.
+		if builtinCandidate && (calleeName == "date" || calleeName == "gmdate") && len(args) == 2 {
+			args[1] = l.unboxIfMixed(args[1])
+		}
+		if builtinCandidate && len(args) == 1 && args[0].Type().Kind == TypeKindDecimal {
 			switch calleeName {
 			case "strval", "to_string":
 				return l.emitDecimalCall("format", TypeString, args[0]), nil
@@ -2808,14 +2881,14 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				return l.emitDecimalCall("to_float_bits", TypeF64, args[0]), nil
 			}
 		}
-		if len(args) == 1 && (calleeName == "floatval" || calleeName == "doubleval") &&
-			args[0].Type().Kind == TypeKindMixed && l.reachGraph.HasCapability(analyzer.CapDecimal) {
+		if builtinCandidate && len(args) == 1 && (calleeName == "floatval" || calleeName == "doubleval") &&
+			args[0].Type().Kind == TypeKindMixed {
 			return l.convertMixedFloat(args[0]), nil
 		}
-		if len(args) == 1 && calleeName == "is_decimal" {
+		if builtinCandidate && len(args) == 1 && calleeName == "is_decimal" {
 			return l.lowerIsDecimal(args[0]), nil
 		}
-		if len(args) == 1 && calleeName == "sum" {
+		if builtinCandidate && len(args) == 1 && calleeName == "sum" {
 			arrayType := args[0].Type()
 			if arrayType.Kind == TypeKindArray && arrayType.Elem != nil {
 				var helper string
@@ -2835,7 +2908,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				}
 			}
 		}
-		if len(args) == 1 && calleeName == "boolval" && args[0].Type().Kind == TypeKindMixed {
+		if builtinCandidate && len(args) == 1 && calleeName == "boolval" {
 			return l.ensureBoolCond(args[0]), nil
 		}
 
@@ -2857,7 +2930,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				}
 				args = append(args, NewConstNull(PtrType(TypeVoid)))
 			}
-		} else if fnStmt, foundFn := l.resolveFunction(calleeName); foundFn {
+		} else if fnStmt := sourceFunction; fnStmt != nil {
 			for pIdx := len(args); pIdx < len(fnStmt.Parameters); pIdx++ {
 				param := fnStmt.Parameters[pIdx]
 				if param.DefaultValue != nil {
@@ -2891,7 +2964,9 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			calleeName = "view"
 		}
 		if (calleeName == "env" || calleeName == "request" || calleeName == "Request_input" || calleeName == "Session_get" || calleeName == "gmdate" || calleeName == "date") && len(args) == 1 {
-			if calleeName == "Session_get" {
+			if calleeName == "env" {
+				args = append(args, NewConstString(""))
+			} else if calleeName == "Session_get" || calleeName == "Request_input" || calleeName == "request" {
 				args = append(args, NewConstNull(PtrType(TypeVoid)))
 			} else {
 				args = append(args, NewConstInt(0, TypeI64))
@@ -2906,12 +2981,13 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 
 		// Determinar tipo de retorno usando AnalysisFacts o resolución de método en jerarquía
 		retType := TypeI64
-		var isBuiltin, isHost, isPrimitive, directlyResolved bool
+		var isBuiltin, isHost, isPrimitive, directlyResolved, knownReturn bool
 		var targetID string
 
 		if l.prep != nil && l.prep.Facts != nil {
 			if resolved, ok := l.prep.Facts.ResolvedCalls[e]; ok {
 				retType = l.mapTypeSystemType(resolved.ReturnType)
+				knownReturn = resolved.ReturnType.Kind != typesystem.Unknown
 				targetID = resolved.TargetID
 				directlyResolved = resolved.Kind != analyzer.CallKindClosure
 				if resolved.Kind == analyzer.CallKindBuiltin {
@@ -2923,8 +2999,23 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				}
 			}
 		}
+		// A nominal receiver recovered at await may have no member call fact:
+		// the public await signature is mixed. Use the same native method table
+		// as the analyzer so the Joss host-service owner remains reachable.
+		if !directlyResolved && resolvedMethodStmt == nil && receiverObj != nil && l.prep != nil {
+			recv := receiverObj.Type()
+			if member, ok := e.Function.(*parser.MemberExpression); ok && member.Property != nil &&
+				recv.Kind == TypeKindPtr && recv.Elem != nil && recv.Elem.Kind == TypeKindStruct {
+				className, method := recv.Elem.Name, member.Property.Value
+				if signature, found := l.prep.Environment.Classes[className].Methods[method]; found && signature.File == "" {
+					isHost, directlyResolved = true, true
+					targetID = className + "::" + method
+					retType = l.mapTypeSystemType(signature.ReturnType)
+				}
+			}
+		}
 		// Keep numeric conversion built-ins typed even for standalone AOT probes.
-		if _, globalCall := e.Function.(*parser.Identifier); globalCall && calleeName == "decimal" {
+		if builtinCandidate && calleeName == "decimal" {
 			if len(args) == 0 {
 				return l.promoteDecimal(NewConstInt(0, TypeI64)), nil
 			}
@@ -2951,7 +3042,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				}
 				return nil, fmt.Errorf("decimal conversion from %s is not implemented", value.Type())
 			}
-		} else if calleeName == "floatval" || calleeName == "doubleval" {
+		} else if builtinCandidate && (calleeName == "floatval" || calleeName == "doubleval") {
 			retType = TypeF64
 			isBuiltin = true
 			targetID = calleeName
@@ -2974,30 +3065,18 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				}
 			}
 		}
-		if !isBuiltin && !isHost && !isPrimitive && retType.Kind == TypeKindI64 {
-			if resolvedMethodStmt != nil && strings.TrimSpace(resolvedMethodStmt.ReturnType.Literal) == "" {
-				retType = l.inferMethodReturnType(resolvedMethodStmt)
-			} else if receiverObj == nil {
-				if fnStmt, foundFn := l.resolveFunction(calleeName); foundFn && fnStmt != nil && strings.TrimSpace(fnStmt.ReturnType.Literal) == "" {
-					retType = l.inferMethodReturnType(fnStmt)
-				}
-			}
+		source := resolvedMethodStmt
+		if source == nil {
+			source = sourceFunction
 		}
-		if receiverObj == nil {
-			switch calleeName {
-			case "Session_get", "Session_put", "Session_has", "Session_forget":
-				isHost = true
-				isBuiltin = false
-				isPrimitive = false
-				targetID = "Session::" + strings.TrimPrefix(calleeName, "Session_")
-			}
+		if source != nil && !isBuiltin && !isHost && !isPrimitive && !knownReturn {
+			retType = l.inferMethodReturnType(source)
 		}
-		if retType.Kind == TypeKindI64 && receiverObj != nil && receiverObj.Type().Kind == TypeKindPtr && receiverObj.Type().Elem != nil {
-			if member, ok := e.Function.(*parser.MemberExpression); ok && member.Property != nil {
-				if _, mRet, _, found := l.resolveClassMethod(receiverObj.Type().Elem.Name, member.Property.Value); found {
-					retType = mRet
-				}
-			}
+		if requestSession {
+			isHost = true
+			isBuiltin = false
+			isPrimitive = false
+			targetID = "Session::" + strings.TrimPrefix(calleeName, "Session_")
 		}
 
 		isBlueprintCall := false
@@ -3055,76 +3134,135 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			}
 		}
 
-		if calleeName == "Router_registerMiddleware" && len(args) >= 2 {
-			regTemp := l.currentFn.NewTemp(TypeI64, "mw_reg")
-			l.currBlock.AddInstruction(&CallRuntimeInst{
-				Dest: regTemp,
-				Func: "joss_router_register_middleware",
-				Args: []Value{args[0], args[1]},
-			})
-			return regTemp, nil
-		}
-
-		// Native WebSocket connection object ($ws) method dispatch:
-		// onMessage(cb), onClose(cb), subscribe(channel), send(msg) on mixed $ws, close() on mixed $ws.
-		if receiverObj != nil {
-			recvIsDynamicWS := receiverObj.Type().Kind == TypeKindMixed ||
-				(receiverObj.Type().Kind == TypeKindPtr && receiverObj.Type().Elem != nil && receiverObj.Type().Elem.Name == "WebSocket")
-			switch calleeName {
-			case "onMessage":
-				if len(args) >= 2 {
-					retTmp := l.currentFn.NewTemp(TypeI64, "ws_onmsg")
-					l.currBlock.AddInstruction(&CallRuntimeInst{
-						Dest: retTmp,
-						Func: "joss_ws_obj_on_message",
-						Args: []Value{args[0], args[1]},
-					})
-					return retTmp, nil
+		// A WebSocket is the public facade of the per-connection Joss owner.
+		// Static services (publish, subscriberCount) keep their normal binding.
+		if receiverObj != nil && len(args) > 0 && args[0] == receiverObj {
+			receiverType := receiverObj.Type()
+			typed := receiverType.Kind == TypeKindPtr && receiverType.Elem != nil && receiverType.Elem.Name == "WebSocket"
+			if typed || receiverType.Kind == TypeKindMixed {
+				method := strings.TrimPrefix(calleeName, "WebSocket_")
+				target := ""
+				switch method {
+				case "onMessage":
+					target = "joss_ws_obj_on_message"
+				case "onClose":
+					target = "joss_ws_obj_on_close"
+				case "subscribe":
+					target = "joss_ws_obj_subscribe"
+				case "send":
+					target = "joss_ws_obj_send"
+				case "close":
+					target = "joss_ws_obj_close"
 				}
-			case "onClose":
-				if len(args) >= 2 {
-					retTmp := l.currentFn.NewTemp(TypeI64, "ws_onclose")
-					l.currBlock.AddInstruction(&CallRuntimeInst{
-						Dest: retTmp,
-						Func: "joss_ws_obj_on_close",
-						Args: []Value{args[0], args[1]},
-					})
-					return retTmp, nil
-				}
-			case "subscribe":
-				if len(args) >= 2 {
-					retTmp := l.currentFn.NewTemp(TypeI64, "ws_sub")
-					l.currBlock.AddInstruction(&CallRuntimeInst{
-						Dest: retTmp,
-						Func: "joss_ws_obj_subscribe",
-						Args: []Value{args[0], args[1]},
-					})
-					return retTmp, nil
-				}
-			case "send":
-				if recvIsDynamicWS && len(args) == 2 {
-					retTmp := l.currentFn.NewTemp(TypeI64, "ws_send")
-					l.currBlock.AddInstruction(&CallRuntimeInst{
-						Dest: retTmp,
-						Func: "joss_ws_obj_send",
-						Args: []Value{args[0], args[1]},
-					})
-					return retTmp, nil
-				}
-			case "close":
-				if recvIsDynamicWS && len(args) == 1 {
-					retTmp := l.currentFn.NewTemp(TypeI64, "ws_close")
-					l.currBlock.AddInstruction(&CallRuntimeInst{
-						Dest: retTmp,
-						Func: "joss_ws_obj_close",
-						Args: []Value{args[0]},
-					})
-					return retTmp, nil
+				if target != "" {
+					owner := l.currentFn.NewTemp(PtrType(StructType("JossWsConnection", nil)), "ws_owner")
+					l.currBlock.AddInstruction(&CastInst{Dest: owner, Val: receiverObj, TargetType: owner.Type()})
+					args[0] = owner
+					call := &CallInst{Callee: target, Args: args}
+					if method == "send" {
+						call.Dest = l.currentFn.NewTemp(TypeBool, "ws_sent")
+					}
+					l.currBlock.AddInstruction(call)
+					if call.Dest == nil {
+						return nil, nil
+					}
+					return call.Dest, nil
 				}
 			}
 		}
 
-		if !isBlueprintCall {
+		// Plugin bodies can arrive without call facts. Only route unbound
+		// global calls to the standard owners, preserving user declarations.
+		if builtinCandidate && !directlyResolved && l.prep != nil {
+			_, declared := l.prep.Environment.Functions[calleeName]
+			signature, builtin := l.prep.Builtins()[calleeName]
+			if builtin && !declared {
+				isBuiltin = true
+				targetID = calleeName
+				if signature.ReturnType.Kind != typesystem.Unknown {
+					retType = l.mapTypeSystemType(signature.ReturnType)
+				}
+			}
+		}
+		if isBuiltin {
+			var owner string
+			resultType := TypeString
+			switch calleeName {
+			case "rand":
+				owner, resultType = "__joss_builtin_rand", TypeI64
+				if len(args) < 2 {
+					args = []Value{NewConstInt(0, TypeI64), NewConstInt(2147483647, TypeI64)}
+				} else {
+					args = []Value{l.unboxIfTyped(args[0], TypeI64), l.unboxIfTyped(args[1], TypeI64)}
+				}
+			case "abs", "min", "max", "round", "floor", "ceil":
+				return l.lowerScalarMath(calleeName, args)
+			case "env":
+				if len(args) != 2 {
+					return nil, fmt.Errorf("env requires a key and optional default")
+				}
+				owner = "__joss_builtin_env"
+				args[1] = l.boxIfMixed(args[1], TypeMixed)
+			case "urldecode", "rawurldecode":
+				if len(args) != 1 {
+					return nil, fmt.Errorf("%s requires one argument", calleeName)
+				}
+				owner = "__joss_builtin_" + calleeName
+			case "strpos":
+				if len(args) != 2 {
+					return nil, fmt.Errorf("strpos requires a haystack and a needle")
+				}
+				owner, resultType = "__joss_utf8_strpos", TypeMixed
+			case "strtolower":
+				if len(args) != 1 {
+					return nil, fmt.Errorf("strtolower requires one argument")
+				}
+				owner = "__joss_utf8_lower"
+			case "strtoupper":
+				if len(args) != 1 {
+					return nil, fmt.Errorf("strtoupper requires one argument")
+				}
+				owner = "__joss_utf8_upper"
+			case "strlen":
+				if len(args) != 1 {
+					return nil, fmt.Errorf("strlen requires one argument")
+				}
+				owner, resultType = "__joss_utf8_length", TypeI64
+			case "substr":
+				if len(args) != 2 && len(args) != 3 {
+					return nil, fmt.Errorf("substr requires a string, a start and an optional length")
+				}
+				owner = "__joss_utf8_suffix"
+				if len(args) == 3 {
+					owner = "__joss_utf8_substr"
+				}
+				for index := 1; index < len(args); index++ {
+					args[index] = l.unboxIfTyped(args[index], TypeI64)
+				}
+			case "chr":
+				if len(args) != 1 {
+					return nil, fmt.Errorf("chr requires one argument")
+				}
+				args[0] = l.unboxIfTyped(args[0], TypeI64)
+				owner = "__joss_builtin_chr"
+			}
+			if owner != "" {
+				result := l.currentFn.NewTemp(resultType, calleeName)
+				l.currBlock.AddInstruction(&CallInst{Dest: result, Callee: owner, Args: args})
+				return result, nil
+			}
+		}
+		if isBuiltin && calleeName == "__joss_string_byte_at" {
+			if len(args) != 2 {
+				return nil, fmt.Errorf("%s requires a byte source and an index", calleeName)
+			}
+			// Use a direct dependency even in methods discovered after the
+			// initial host-service pass. Dead-code pruning follows this edge.
+			result := l.currentFn.NewTemp(TypeI64, "view_byte")
+			l.currBlock.AddInstruction(&CallInst{Dest: result, Callee: "__joss_view_byte", Args: []Value{args[0], l.unboxIfTyped(args[1], TypeI64)}})
+			return result, nil
+		}
+		if !isBlueprintCall && (source == nil || isBuiltin || isHost || isPrimitive) {
 			if calleeName == "__joss_dev_view_chunk" && len(args) == 2 {
 				retTmp := l.currentFn.NewTemp(TypeString, "view_chunk")
 				l.currBlock.AddInstruction(&CallInst{
@@ -3145,7 +3283,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				args[0] = convArg
 			}
 			switch calleeName {
-			case "view", "SEO_render", "html_escape", "csrf_field", "Markdown_readFile", "Markdown_toHtml", "Str_trim", "file_get_contents", "__joss_byte_string", "toSql", "GranDB_toSql", "json", "response", "redirect", "with", "withCookie", "WebResponse_with", "WebResponse_withCookie", "substr", "str_replace", "strtolower", "strtoupper", "trim", "ltrim", "rtrim", "implode", "sprintf", "date", "now", "ucfirst", "ucwords", "urlencode", "urldecode", "base64_encode", "base64_decode", "strval", "to_string":
+			case "view", "SEO_render", "html_escape", "csrf_field", "Markdown_readFile", "Markdown_toHtml", "Str_trim", "__joss_byte_string", "toSql", "GranDB_toSql", "json", "response", "redirect", "with", "withCookie", "WebResponse_with", "WebResponse_withCookie", "substr", "str_replace", "strtolower", "strtoupper", "trim", "ltrim", "rtrim", "implode", "sprintf", "date", "now", "ucfirst", "ucwords", "urlencode", "urldecode", "base64_encode", "base64_decode", "strval", "to_string":
 				retType = TypeString
 			case "explode":
 				retType = ArrayType(TypeString)
@@ -3157,7 +3295,25 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				retType = TypeDecimal
 			case "async":
 				retType = PtrType(StructType("Future", nil))
+				// Each async expression has its own nominal type node. Copies
+				// and closure captures share it without changing the Future ABI.
+				if builtinCandidate && len(e.Arguments) == 1 && l.prep != nil && l.prep.Facts != nil {
+					sig := l.prep.Facts.InferredTypes[e.Arguments[0]]
+					if sig.Kind == typesystem.Callable && sig.Element != nil && sig.Element.Kind == typesystem.Class {
+						if l.futureReceivers == nil {
+							l.futureReceivers = make(map[*Type]Type)
+						}
+						l.futureReceivers[retType.Elem] = l.mapTypeSystemType(*sig.Element)
+					}
+				}
 			case "await":
+				retType = TypeMixed
+				if builtinCandidate && len(args) == 1 && args[0].Type().Kind == TypeKindPtr {
+					if receiver, ok := l.futureReceivers[args[0].Type().Elem]; ok {
+						retType = receiver
+					}
+				}
+			case "file_get_contents":
 				retType = TypeMixed
 			case "cancel", "check_cancellation":
 				retType = TypeVoid
@@ -3169,18 +3325,8 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				}
 			case "intval", "strlen", "len", "count":
 				retType = TypeI64
-			case "abs":
-				if len(args) > 0 && args[0].Type().IsInteger() {
-					retType = args[0].Type()
-				}
 			case "boolval", "str_contains", "contains":
 				retType = TypeBool
-			case "min", "max":
-				if len(args) > 0 {
-					retType = args[0].Type()
-				} else {
-					retType = TypeI64
-				}
 			case "array_pop":
 				if len(args) > 0 && args[0].Type().Kind == TypeKindArray && args[0].Type().Elem != nil {
 					retType = *args[0].Type().Elem
@@ -3199,13 +3345,43 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		if ext, ok := l.externDecls[calleeName]; ok && !isBuiltin {
 			retType = ext.RetType
 		}
+		// Internal bit operations use the same integer IR as ordinary expressions.
+		if isBuiltin && builtinCandidate {
+			var op Opcode
+			switch calleeName {
+			case "__joss_bit_and":
+				op = OpAnd
+			case "__joss_bit_or":
+				op = OpOr
+			case "__joss_bit_xor":
+				op = OpXor
+			}
+			if op != "" {
+				if len(args) != 2 {
+					return nil, fmt.Errorf("%s requires two operands", calleeName)
+				}
+				left, right := l.unboxIfMixed(args[0]), l.unboxIfMixed(args[1])
+				result := l.currentFn.NewTemp(TypeI64, "bits")
+				l.currBlock.AddInstruction(&BinaryInst{Dest: result, Op: op, Left: left, Right: right})
+				return result, nil
+			}
+		}
+		// Keep the ratio calculation (including precision checks) intact.
+		// A conversion of its result must also reject +2^63 on both CPUs.
+		if builtinCandidate && calleeName == "intval" && len(args) == 1 && len(l.currBlock.Instructions) > 0 {
+			if call, ok := l.currBlock.Instructions[len(l.currBlock.Instructions)-1].(*CallInst); ok && call.Callee == integerRatio && call.Dest == args[0] {
+				dest := l.currentFn.NewTemp(TypeI64, "truncated_ratio")
+				l.currBlock.AddInstruction(&CallInst{Dest: dest, Callee: truncateRatio, Args: args})
+				return dest, nil
+			}
+		}
 		// intval(int) is an identity conversion. Keeping it in IR as a runtime
 		// call is unsafe for large untagged integers because the legacy C ABI
 		// cannot distinguish them from raw pointers. Typed values need no cast.
-		if calleeName == "intval" && len(args) == 1 && args[0].Type().IsInteger() {
+		if builtinCandidate && calleeName == "intval" && len(args) == 1 && args[0].Type().IsInteger() {
 			return args[0], nil
 		}
-		if (calleeName == "strval" || calleeName == "to_string") && len(args) == 1 && args[0].Type().IsInteger() {
+		if builtinCandidate && (calleeName == "strval" || calleeName == "to_string") && len(args) == 1 && args[0].Type().IsInteger() {
 			strDest := l.currentFn.NewTemp(TypeString, "i64_str")
 			l.currBlock.AddInstruction(&CallRuntimeInst{
 				Dest: strDest,
@@ -3222,9 +3398,9 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		if isBuiltin {
 			unboxedArgs := make([]Value, len(args))
 			for idx, a := range args {
-				if calleeName == "floatval" || calleeName == "boolval" || calleeName == "abs" || calleeName == "min" || calleeName == "max" || calleeName == "chr" || (idx > 0 && (calleeName == "substr" || calleeName == "array_slice")) {
+				if calleeName == "floatval" || calleeName == "boolval" || calleeName == "chr" || (idx > 0 && (calleeName == "substr" || calleeName == "array_slice")) {
 					unboxedArgs[idx] = l.unboxIfMixed(a)
-				} else if idx == 0 && (calleeName == "is_string" || calleeName == "is_array" || calleeName == "is_map" || calleeName == "__joss_value_kind") {
+				} else if idx == 0 && needsTaggedOperand(calleeName) {
 					unboxedArgs[idx] = l.boxIfMixed(a, TypeMixed)
 				} else {
 					unboxedArgs[idx] = a
@@ -3273,17 +3449,43 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				typeKind = parts[0]
 				methodName = parts[1]
 			}
+			if strings.HasPrefix(strings.ToLower(typeKind), "array") && methodName == "push" {
+				// Pack the already evaluated arguments once. The Joss method owns
+				// copy semantics and is shared by all target ABIs.
+				if len(args) == 0 || args[0] != receiverObj || retType.Kind != TypeKindArray || retType.Elem == nil {
+					return nil, fmt.Errorf("lowerer: invalid array push receiver or result")
+				}
+				elem := *retType.Elem
+				values := make([]Value, len(args)-1)
+				for j, v := range args[1:] {
+					if elem.Kind == TypeKindMixed || elem.Kind == TypeKindDecimal {
+						values[j] = l.boxIfMixed(v, elem)
+					} else {
+						values[j] = l.unboxIfTyped(v, elem)
+					}
+				}
+				suffix := l.currentFn.NewTemp(retType, "push_values")
+				l.currBlock.AddInstruction(&NewArrayInst{Dest: suffix, ElemType: elem, Elements: values})
+				l.currBlock.AddInstruction(&CallInst{Dest: dest, Callee: "__joss_array_pushed", Args: []Value{receiverObj, suffix}})
+				return dest, nil
+			}
+			if strings.HasPrefix(strings.ToLower(typeKind), "string") && methodName == "length" {
+				l.currBlock.AddInstruction(&CallInst{Dest: dest, Callee: "__joss_utf8_length", Args: []Value{receiverObj}})
+				return dest, nil
+			}
+			if len(args) == 0 || args[0] != receiverObj {
+				return nil, fmt.Errorf("lowerer: missing primitive receiver for %s", methodName)
+			}
 			unboxedArgs := make([]Value, len(args))
 			for idx, a := range args {
 				unboxedArgs[idx] = l.unboxIfMixed(a)
 			}
-			l.currBlock.AddInstruction(&CallPrimitiveMethodInst{
-				Dest:       dest,
-				TypeKind:   typeKind,
-				MethodName: methodName,
-				Recv:       l.unboxIfMixed(receiverObj),
-				Args:       unboxedArgs,
-			})
+			call := &CallPrimitiveMethodInst{Dest: dest, TypeKind: typeKind, MethodName: methodName, Recv: unboxedArgs[0], Args: unboxedArgs[1:]}
+			if builtin := call.CollectionBuiltin(); builtin != nil {
+				l.currBlock.AddInstruction(builtin)
+			} else {
+				l.currBlock.AddInstruction(call)
+			}
 		} else if isHost {
 			parts := strings.Split(targetID, "::")
 			className := ""
@@ -3294,98 +3496,22 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			} else {
 				className = targetID
 			}
-			methodArgs := args
-			if receiverObj != nil && len(args) > 0 {
-				methodArgs = args[1:]
-			}
-			if className == "ByteBuffer" {
-				switch methodName {
-				case "new", "Init":
-					var capVal Value = NewConstInt(64, TypeI64)
-					if len(methodArgs) > 0 {
-						capVal = l.unboxIfMixed(methodArgs[0])
+			if owner := standardOwnerClass(className); owner != className {
+				if owner == "JossBuffer" && (methodName == "new" || methodName == "Init") {
+					var capacity Value = NewConstInt(64, TypeI64)
+					if len(e.Arguments) != 0 {
+						capacity = l.unboxIfTyped(args[len(args)-1], TypeI64)
 					}
-					if dest == nil {
-						dest = l.currentFn.NewTemp(PtrType(StructType("ByteBuffer", nil)), "buf")
-					}
-					l.currBlock.AddInstruction(&AllocBufferInst{Dest: dest, Cap: capVal})
-					return dest, nil
-				case "len":
-					if dest == nil {
-						dest = l.currentFn.NewTemp(TypeI64, "buflen")
-					}
-					l.currBlock.AddInstruction(&BufferLenInst{Dest: dest, Buf: receiverObj})
-					return dest, nil
-				case "get":
-					if dest == nil {
-						dest = l.currentFn.NewTemp(TypeI64, "bufget")
-					}
-					var idxVal Value = NewConstInt(0, TypeI64)
-					if len(methodArgs) > 0 {
-						idxVal = l.unboxIfMixed(methodArgs[0])
-					}
-					l.currBlock.AddInstruction(&BufferGetInst{Dest: dest, Buf: receiverObj, Index: idxVal})
-					return dest, nil
-				case "set":
-					if len(methodArgs) >= 2 {
-						l.currBlock.AddInstruction(&BufferSetInst{Buf: receiverObj, Index: l.unboxIfMixed(methodArgs[0]), Val: l.unboxIfMixed(methodArgs[1])})
-					}
-					return NewConstInt(0, TypeVoid), nil
-				case "free":
-					l.currBlock.AddInstruction(&FreeBufferInst{Buf: receiverObj})
-					return NewConstInt(0, TypeVoid), nil
-				case "appendByte":
-					if len(methodArgs) > 0 {
-						l.currBlock.AddInstruction(&CallRuntimeInst{Func: "joss_buf_append_byte", Args: []Value{receiverObj, l.unboxIfMixed(methodArgs[0])}})
-					}
-					return NewConstInt(0, TypeVoid), nil
-				case "appendString":
-					if len(methodArgs) > 0 {
-						l.currBlock.AddInstruction(&CallRuntimeInst{Func: "joss_buf_append_cstr", Args: []Value{receiverObj, l.unboxIfMixed(methodArgs[0])}})
-					}
-					return NewConstInt(0, TypeVoid), nil
-				case "toString":
-					if dest == nil {
-						dest = l.currentFn.NewTemp(TypeString, "bufstr")
-					}
-					l.currBlock.AddInstruction(&CallRuntimeInst{Dest: dest, Func: "joss_buf_to_cstr", Args: []Value{receiverObj}})
-					return dest, nil
+					obj := l.currentFn.NewTemp(PtrType(StructType(owner, nil)), "buffer")
+					l.currBlock.AddInstruction(&NewObjectInst{Dest: obj, ClassName: owner})
+					l.currBlock.AddInstruction(&CallInst{Callee: owner + "_Init", Args: []Value{obj, capacity}})
+					return obj, nil
 				}
-			}
-			if className == "StringBuilder" {
-				switch methodName {
-				case "new", "Init":
-					if dest == nil {
-						dest = l.currentFn.NewTemp(PtrType(StructType("StringBuilder", nil)), "sb")
-					}
-					l.currBlock.AddInstruction(&CallRuntimeInst{Dest: dest, Func: "joss_sb_new"})
-					return dest, nil
-				case "append":
-					if len(methodArgs) > 0 {
-						l.currBlock.AddInstruction(&CallRuntimeInst{Func: "joss_sb_append", Args: []Value{receiverObj, l.unboxIfMixed(methodArgs[0])}})
-					}
-					return NewConstInt(0, TypeVoid), nil
-				case "appendInt":
-					if len(methodArgs) > 0 {
-						l.currBlock.AddInstruction(&CallRuntimeInst{Func: "joss_sb_append_i64", Args: []Value{receiverObj, l.unboxIfMixed(methodArgs[0])}})
-					}
-					return NewConstInt(0, TypeVoid), nil
-				case "len":
-					if dest == nil {
-						dest = l.currentFn.NewTemp(TypeI64, "sblen")
-					}
-					l.currBlock.AddInstruction(&BufferLenInst{Dest: dest, Buf: receiverObj})
-					return dest, nil
-				case "toString":
-					if dest == nil {
-						dest = l.currentFn.NewTemp(TypeString, "sbstr")
-					}
-					l.currBlock.AddInstruction(&CallRuntimeInst{Dest: dest, Func: "joss_sb_to_string", Args: []Value{receiverObj}})
-					return dest, nil
-				case "free":
-					l.currBlock.AddInstruction(&FreeBufferInst{Buf: receiverObj})
+				l.currBlock.AddInstruction(&CallInst{Dest: dest, Callee: owner + "_" + methodName, Args: args})
+				if dest == nil {
 					return NewConstInt(0, TypeVoid), nil
 				}
+				return dest, nil
 			}
 			hostArgs := args
 			hostRecv := receiverObj
@@ -3419,7 +3545,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				Args:       hostArgs,
 			})
 		} else {
-			if l.prog.Functions[calleeName] == nil && (calleeName == "cancel" || calleeName == "check_cancellation") {
+			if builtinCandidate && l.prog.Functions[calleeName] == nil && (calleeName == "cancel" || calleeName == "check_cancellation") {
 				want := 0
 				if calleeName == "cancel" {
 					want = 1
@@ -3431,8 +3557,8 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 					args[0] = l.boxIfMixed(args[0], TypeMixed)
 				}
 				l.currBlock.AddInstruction(&CallBuiltinInst{BuiltinID: calleeName, Args: args})
-			} else if l.prog.Functions[calleeName] == nil && (calleeName == "strlen" || calleeName == "count" || calleeName == "len" || calleeName == "array_push" || calleeName == "append" || calleeName == "to_string" ||
-				calleeName == "abs" || calleeName == "min" || calleeName == "max" || calleeName == "intval" || calleeName == "floatval" || calleeName == "boolval" || calleeName == "array_pop" ||
+			} else if builtinCandidate && l.prog.Functions[calleeName] == nil && (calleeName == "strlen" || calleeName == "count" || calleeName == "len" || calleeName == "array_push" || calleeName == "append" || calleeName == "to_string" ||
+				calleeName == "intval" || calleeName == "floatval" || calleeName == "boolval" || calleeName == "array_pop" ||
 				calleeName == "microtime" || calleeName == "array_fill" || calleeName == "file_get_contents" || calleeName == "explode" || calleeName == "async" || calleeName == "await" ||
 				calleeName == "str_contains" || calleeName == "contains" || calleeName == "map_delete") {
 				unboxedArgs := make([]Value, len(args))
@@ -3467,7 +3593,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 					ArgTypes:    ext.ArgTypes,
 				})
 			} else {
-				if ptr, ok := l.varLocals[cleanVarName(calleeName)]; ok && !directlyResolved {
+				if ptr, ok := l.varLocals[cleanVarName(calleeName)]; ok && globalCall && sourceFunction == nil && !directlyResolved {
 					closureVal := l.currentFn.NewTemp(ptr.Type().ElemType(), cleanVarName(calleeName)+"_val")
 					l.currBlock.AddInstruction(&LoadInst{Dest: closureVal, Ptr: ptr})
 					l.currBlock.AddInstruction(&CallIndirectInst{
@@ -3487,7 +3613,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 								if resolvedMethodStmt != nil {
 									for _, p := range resolvedMethodStmt.Parameters {
 										if p != nil {
-											paramTypes = append(paramTypes, l.mapType(p.Type.Literal))
+											paramTypes = append(paramTypes, parameterABI(p, l.mapType(p.Type.Literal)))
 										}
 									}
 								}
@@ -3516,17 +3642,15 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 							if receiverObj != nil && !resolvedMethodStmt.IsStatic {
 								paramOffset = 1
 							}
-						} else if receiverObj == nil {
-							if fnStmt, ok := l.resolveFunction(calleeName); ok && fnStmt != nil {
-								expectedParams = fnStmt.Parameters
-							}
+						} else if sourceFunction != nil {
+							expectedParams = sourceFunction.Parameters
 						}
 						if len(expectedParams) > 0 {
 							callArgs = make([]Value, len(args))
 							for idx, a := range args {
 								pIdx := idx - paramOffset
 								if pIdx >= 0 && pIdx < len(expectedParams) && expectedParams[pIdx] != nil && expectedParams[pIdx].Type.Literal != "" {
-									callArgs[idx] = l.boxIfMixed(a, l.mapType(expectedParams[pIdx].Type.Literal))
+									callArgs[idx] = l.boxIfMixed(a, parameterABI(expectedParams[pIdx], l.mapType(expectedParams[pIdx].Type.Literal)))
 								} else {
 									callArgs[idx] = a
 								}
@@ -3560,6 +3684,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			if ptrErr != nil {
 				return nil, ptrErr
 			}
+			l.guardWordAddress(ptr, deref.Token.Line)
 			storeVal := val
 			if ptr.Type().Kind == TypeKindPtr && ptr.Type().Elem != nil {
 				storeVal = l.boxIfMixed(storeVal, *ptr.Type().Elem)
@@ -3662,7 +3787,48 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 	}
 }
 
+func (l *Lowerer) closureCaptures(e *parser.FunctionLiteral, savedLocals map[string]Value, fields map[string]typesystem.Type) map[string]bool {
+	// Collect outer local variable names referenced inside the closure body.
+	paramSet := make(map[string]bool, len(e.Parameters))
+	for _, p := range e.Parameters {
+		if p != nil && p.Name != nil {
+			paramSet[cleanVarName(p.Name.Value)] = true
+		}
+	}
+	capturedSet := make(map[string]bool)
+	// A resolved call target is not a lexical variable. Compare AST identity:
+	// a genuine variable with the same spelling may occur in an argument.
+	staticNames := make(map[*parser.Identifier]bool)
+	if e.Body != nil {
+		walkASTNode(e.Body, false, func(n parser.Node) {
+			if call, ok := n.(*parser.CallExpression); ok {
+				if id, ok := call.Function.(*parser.Identifier); ok {
+					if fact, known := l.prep.ResolvedCall(call); known && (fact.Kind == analyzer.CallKindBuiltin || fact.Kind == analyzer.CallKindFunction || fact.Kind == analyzer.CallKindPrimitive) {
+						staticNames[id] = true
+					}
+				}
+			}
+			if v, ok := n.(*parser.Identifier); ok && !staticNames[v] {
+				name := cleanVarName(v.Value)
+				if !paramSet[name] && savedLocals[name] != nil {
+					capturedSet[name] = true
+					if fields != nil && l.prep != nil && l.prep.Facts != nil {
+						if t, ok := l.prep.Facts.InferredTypes[v]; ok {
+							fields[captureField(name)] = t
+						}
+					}
+				}
+			}
+		})
+	}
+	return capturedSet
+}
+
 func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral, resultABI Type, boxCaptureless bool) (Value, error) {
+	return l.lowerClosureWithReceiver(e, resultABI, boxCaptureless, "")
+}
+
+func (l *Lowerer) lowerClosureWithReceiver(e *parser.FunctionLiteral, resultABI Type, boxCaptureless bool, owner string) (Value, error) {
 	closureID := l.closureCounter
 	l.closureCounter++
 	closureName := fmt.Sprintf("__closure_%d", closureID)
@@ -3686,35 +3852,31 @@ func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral, resultABI Type
 	savedLoops := l.loopStack
 	savedFnStmts := l.currentFnStmts
 	savedClosureCaptured := l.activeClosureCaptured
-	savedClosureEnvMap := l.activeClosureEnvMap
+	savedClosureEnv := l.activeClosureEnv
 	savedDeferred := l.deferred
 	l.deferred = deferState{}
 	defer func() { l.deferred = savedDeferred }()
 
-	// Collect outer local variable names referenced inside the closure body.
-	paramSet := make(map[string]bool, len(e.Parameters))
-	for _, p := range e.Parameters {
-		if p != nil && p.Name != nil {
-			paramSet[cleanVarName(p.Name.Value)] = true
-		}
-	}
-	capturedSet := make(map[string]bool)
-	if e.Body != nil {
-		walkASTNode(e.Body, false, func(n parser.Node) {
-			if v, ok := n.(*parser.Identifier); ok {
-				name := cleanVarName(v.Value)
-				if !paramSet[name] && savedLocals[name] != nil {
-					capturedSet[name] = true
-				}
-			}
-		})
-	}
+	fields := make(map[string]typesystem.Type)
+	capturedSet := l.closureCaptures(e, savedLocals, fields)
 	capturedKeys := make([]string, 0, len(capturedSet))
 	for k := range capturedSet {
 		capturedKeys = append(capturedKeys, k)
 	}
 	sort.Strings(capturedKeys)
 
+	var envType Type
+	if len(capturedKeys) > 0 {
+		layout, typ, err := closureLayout(closureName, capturedKeys, fields, savedLocals)
+		if err != nil {
+			return nil, err
+		}
+		if l.prog.ClassLayouts[layout.Name] != nil {
+			return nil, fmt.Errorf("duplicate closure layout %s", layout.Name)
+		}
+		l.prog.ClassLayouts[layout.Name] = layout
+		envType = typ
+	}
 	fn := NewFunction(closureName, retType)
 	l.currentFn = fn
 	l.currBlock = fn.EntryBlock
@@ -3726,68 +3888,45 @@ func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral, resultABI Type
 		l.currentFnStmts = nil
 	}
 	l.activeClosureCaptured = nil
-	l.activeClosureEnvMap = nil
+	l.activeClosureEnv = nil
 
 	if len(capturedKeys) > 0 {
-		envMap := fn.NewTemp(PtrType(StructType("map", nil)), "closure_env")
-		l.currBlock.AddInstruction(&CallRuntimeInst{
-			Dest: envMap,
-			Func: "joss_closure_env_get",
-		})
+		env := fn.NewTemp(envType, "closure_env")
+		l.currBlock.AddInstruction(&CallRuntimeInst{Dest: env, Func: "joss_closure_env_get"})
 		l.activeClosureCaptured = capturedSet
-		l.activeClosureEnvMap = envMap
+		l.activeClosureEnv = env
 		for _, k := range capturedKeys {
-			outerPtr := savedLocals[k]
-			elemT := outerPtr.Type().ElemType()
+			elemT := savedLocals[k].Type().ElemType()
 			ptrTemp := fn.NewTemp(PtrType(elemT), k+"_cap_ptr")
 			l.currBlock.AddInstruction(&AllocaInst{Dest: ptrTemp, AllocType: elemT})
-			var capVal Value
-			if isScalarBoxedKind(elemT.Kind) {
-				capRaw := fn.NewTemp(TypeMixed, k+"_cap_raw")
-				l.currBlock.AddInstruction(&MapGetInst{
-					Dest: capRaw,
-					Map:  envMap,
-					Key:  NewConstString(k),
-				})
-				capVal = l.unboxIfTyped(capRaw, elemT)
-			} else {
-				capTmp := fn.NewTemp(elemT, k+"_cap_val")
-				l.currBlock.AddInstruction(&MapGetInst{
-					Dest: capTmp,
-					Map:  envMap,
-					Key:  NewConstString(k),
-				})
-				capVal = capTmp
-			}
+			capVal := fn.NewTemp(elemT, k+"_cap_val")
+			l.currBlock.AddInstruction(&LoadFieldInst{Dest: capVal, Obj: env, FieldName: captureField(k)})
 			l.currBlock.AddInstruction(&StoreInst{Val: capVal, Ptr: ptrTemp})
 			l.varLocals[k] = ptrTemp
 		}
 	}
 
-	for _, param := range e.Parameters {
+	for index, param := range e.Parameters {
 		paramType := l.mapType(param.Type.Literal)
+		if index == 0 && owner != "" && paramType.Kind == TypeKindMixed {
+			paramType = PtrType(StructType(owner, nil))
+		}
 		if paramType.Kind == TypeKindUnknown {
 			paramType = TypeI64
 		}
-		paramVal := fn.AddParam(param.Name.Value, paramType)
-		ptrTemp := fn.NewTemp(PtrType(paramType), param.Name.Value+"_ptr")
-		l.currBlock.AddInstruction(&AllocaInst{Dest: ptrTemp, AllocType: paramType})
-		l.currBlock.AddInstruction(&StoreInst{Val: paramVal, Ptr: ptrTemp})
-		l.varLocals[cleanVarName(param.Name.Value)] = ptrTemp
+		l.bindParameter(param, paramType)
 	}
 
 	if e.Body != nil {
-		for _, bodyStmt := range e.Body.Statements {
-			if err := l.lowerStatement(bodyStmt); err != nil {
-				l.currentFn = savedFn
-				l.currBlock = savedBlock
-				l.varLocals = savedLocals
-				l.loopStack = savedLoops
-				l.currentFnStmts = savedFnStmts
-				l.activeClosureCaptured = savedClosureCaptured
-				l.activeClosureEnvMap = savedClosureEnvMap
-				return nil, err
-			}
+		if err := l.lowerStatements(e.Body.Statements, e.Parameters); err != nil {
+			l.currentFn = savedFn
+			l.currBlock = savedBlock
+			l.varLocals = savedLocals
+			l.loopStack = savedLoops
+			l.currentFnStmts = savedFnStmts
+			l.activeClosureCaptured = savedClosureCaptured
+			l.activeClosureEnv = savedClosureEnv
+			return nil, err
 		}
 	}
 
@@ -3814,33 +3953,35 @@ func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral, resultABI Type
 	l.loopStack = savedLoops
 	l.currentFnStmts = savedFnStmts
 	l.activeClosureCaptured = savedClosureCaptured
-	l.activeClosureEnvMap = savedClosureEnvMap
+	l.activeClosureEnv = savedClosureEnv
 
 	fnPtr := NewConstFnPtr(closureName, PtrType(TypeVoid))
 	if len(capturedKeys) == 0 && !boxCaptureless {
 		return fnPtr, nil
 	}
-	var env Value = NewConstNull(PtrType(StructType("map", nil)))
+	var env Value = NewConstNull(PtrType(TypeVoid))
 	if len(capturedKeys) > 0 {
-		pairs := make([][2]Value, 0, len(capturedKeys))
+		obj := l.currentFn.NewTemp(envType, "closure_env_out")
+		l.currBlock.AddInstruction(&NewObjectInst{Dest: obj, ClassName: envType.Elem.Name})
 		for _, k := range capturedKeys {
-			outerPtr := savedLocals[k]
-			elemT := outerPtr.Type().ElemType()
-			loaded := l.currentFn.NewTemp(elemT, k+"_cap_out")
-			l.currBlock.AddInstruction(&LoadInst{Dest: loaded, Ptr: outerPtr})
-			pairs = append(pairs, [2]Value{NewConstString(k), l.boxIfMixed(loaded, TypeMixed)})
+			outer := savedLocals[k]
+			loaded := l.currentFn.NewTemp(outer.Type().ElemType(), k+"_cap_out")
+			l.currBlock.AddInstruction(&LoadInst{Dest: loaded, Ptr: outer})
+			l.currBlock.AddInstruction(&StoreFieldInst{Obj: obj, FieldName: captureField(k), Val: loaded})
 		}
-		envMap := l.currentFn.NewTemp(PtrType(StructType("map", nil)), "closure_env_out")
-		l.currBlock.AddInstruction(&NewMapInst{Dest: envMap, Pairs: pairs})
-		env = envMap
+		env = obj
 	}
+	return l.allocateClosure(fnPtr, env), nil
+}
+
+func (l *Lowerer) allocateClosure(fnPtr, env Value) Value {
 	closureBox := l.currentFn.NewTemp(PtrType(TypeVoid), "closure_box")
 	l.currBlock.AddInstruction(&CallRuntimeInst{
 		Dest: closureBox,
 		Func: "joss_closure_alloc",
 		Args: []Value{fnPtr, env},
 	})
-	return closureBox, nil
+	return closureBox
 }
 
 func (l *Lowerer) lowerMatchExpression(e *parser.MatchExpression) (Value, error) {
@@ -4086,17 +4227,22 @@ func (l *Lowerer) inferMethodReturnTypeVisited(stmt *parser.MethodStatement, vis
 
 	var inferred []Type
 	hasConcrete := false
+	hasValueReturn := false
 	walkASTNode(stmt.Body, true, func(n parser.Node) {
 		ret, ok := n.(*parser.ReturnStatement)
 		if !ok || ret.ReturnValue == nil {
 			return
 		}
+		hasValueReturn = true
 		if t, known := l.inferExprConcreteType(ret.ReturnValue, visited); known {
 			inferred = append(inferred, t)
 			hasConcrete = true
 		}
 	})
 	if !hasConcrete || len(inferred) == 0 {
+		if hasValueReturn {
+			return TypeMixed
+		}
 		return TypeI64
 	}
 	first := inferred[0]
@@ -4155,6 +4301,9 @@ func (l *Lowerer) inferExprConcreteType(expr parser.Expression, visited map[*par
 		case "+", "-", "*", "/", "%":
 			lt, lOk := l.inferExprConcreteType(e.Left, visited)
 			rt, rOk := l.inferExprConcreteType(e.Right, visited)
+			if e.Operator == "/" && lOk && rOk && lt.Equal(TypeI64) && rt.Equal(TypeI64) {
+				return TypeF64, true
+			}
 			if (lOk && lt.Kind == TypeKindF64) || (rOk && rt.Kind == TypeKindF64) {
 				return TypeF64, true
 			}
@@ -4190,11 +4339,42 @@ func (l *Lowerer) inferExprConcreteType(expr parser.Expression, visited map[*par
 			if id, ok := fn.Left.(*parser.Identifier); ok {
 				className = id.Value
 			}
+			// A member never inherits a global function's signature. Only use
+			// the declaring class here when the receiver is statically known.
+			if ctor, ok := fn.Left.(*parser.NewExpression); ok && ctor.Class != nil {
+				className = ctor.Class.Value
+			}
+			if className == "" || l.prep == nil {
+				return TypeUnknown, false
+			}
+			class, ok := l.prep.Environment.Classes[className]
+			if !ok {
+				return TypeUnknown, false
+			}
+			if method, ok := class.Methods[name]; ok && method.ReturnType.Kind != typesystem.Unknown {
+				return l.mapTypeSystemType(method.ReturnType), true
+			}
+			return TypeUnknown, false
+		}
+		if l.prep != nil {
+			if fn, ok := l.prep.Environment.Functions[name]; ok && fn.ReturnType.Kind != typesystem.Unknown {
+				return l.mapTypeSystemType(fn.ReturnType), true
+			}
+		}
+		if visited != nil {
+			if fnStmt, ok := l.resolveFunction(name); ok && fnStmt != nil {
+				if visited[fnStmt] {
+					return TypeUnknown, false
+				}
+				return l.inferMethodReturnTypeVisited(fnStmt, visited), true
+			}
 		}
 		switch name {
+		case "file_get_contents":
+			return TypeMixed, true
 		case "view", "json", "response", "redirect", "back", "with", "withCookie",
 			"render", "html_escape", "csrf_field", "readFile", "toHtml", "trim",
-			"file_get_contents", "__joss_byte_string", "toSql", "strval", "to_string",
+			"__joss_byte_string", "toSql", "strval", "to_string",
 			"strtolower", "strtoupper", "substr", "implode", "sprintf", "format",
 			"base64_encode", "hash", "env", "str_replace":
 			return TypeString, true
@@ -4205,15 +4385,6 @@ func (l *Lowerer) inferExprConcreteType(expr parser.Expression, visited map[*par
 		case "boolval", "str_contains", "contains", "str_starts_with", "str_ends_with",
 			"is_string", "is_array", "is_map", "empty", "isset":
 			return TypeBool, true
-		}
-		if visited != nil {
-			if className == "" {
-				if fnStmt, ok := l.resolveFunction(name); ok && fnStmt != nil && !visited[fnStmt] {
-					return l.inferMethodReturnTypeVisited(fnStmt, visited), true
-				}
-			} else if _, mRet, mStmt, ok := l.resolveClassMethod(className, name); ok && mStmt != nil && !visited[mStmt] {
-				return mRet, true
-			}
 		}
 	}
 	return TypeUnknown, false
@@ -4235,6 +4406,12 @@ func (l *Lowerer) isVarReassignedIncompatible(varName string, initType Type, stm
 			}
 			ident, ok := assign.Left.(*parser.Identifier)
 			if !ok || cleanVarName(ident.Value) != varName {
+				return
+			}
+			// A later Future can have an unrelated payload even if its ABI
+			// matches the first one. Only specialize a stable binding.
+			if _, recorded := l.futureReceivers[initType.Elem]; recorded && initType.Kind == TypeKindPtr {
+				incompatible = true
 				return
 			}
 			rhsType, known := l.inferExprConcreteType(assign.Value, nil)
@@ -4291,7 +4468,15 @@ func (l *Lowerer) inferNodeType(expr parser.Node) Type {
 }
 
 func (l *Lowerer) mapTypeSystemType(t typesystem.Type) Type {
+	if cls := t.SliceClass(); cls != "" {
+		return PtrType(StructType(cls, nil))
+	}
 	switch t.Kind {
+	case typesystem.Own:
+		if t.Element != nil {
+			return l.mapTypeSystemType(*t.Element)
+		}
+		return TypeUnknown
 	case typesystem.Int:
 		return TypeI64
 	case typesystem.Float:
@@ -4305,7 +4490,7 @@ func (l *Lowerer) mapTypeSystemType(t typesystem.Type) Type {
 	case typesystem.Null:
 		return PtrType(TypeVoid)
 	case typesystem.Class:
-		return PtrType(StructType(t.Name, nil))
+		return PtrType(StructType(standardOwnerClass(t.Name), nil))
 	case typesystem.Array:
 		elem := TypeMixed
 		if t.Element != nil {
@@ -4347,6 +4532,13 @@ func (l *Lowerer) mapTypeSystemType(t typesystem.Type) Type {
 }
 
 func (l *Lowerer) lookupClassPropertyType(className, propName string) (Type, bool) {
+	if l.prog != nil {
+		if layout := l.prog.ClassLayouts[className]; layout != nil && layout.IsStruct {
+			if field, ok := layout.FieldTypes[propName]; ok {
+				return l.mapType(field.String()), true
+			}
+		}
+	}
 	if l.prep == nil {
 		return TypeI64, false
 	}
@@ -4388,9 +4580,9 @@ func (l *Lowerer) lookupClassPropertyType(className, propName string) (Type, boo
 	return TypeI64, false
 }
 
-func (l *Lowerer) buildAllClassLayouts() {
+func (l *Lowerer) buildAllClassLayouts() error {
 	if l.prep == nil {
-		return
+		return nil
 	}
 	classMap := make(map[string]*parser.ClassStatement)
 	interfaceNames := make(map[string]bool)
@@ -4403,6 +4595,13 @@ func (l *Lowerer) buildAllClassLayouts() {
 			case *parser.ClassStatement:
 				if s.Name != nil {
 					classMap[s.Name.Value] = s
+					if s.IsStruct {
+						layout, err := typesystem.StructLayout(s)
+						if err != nil {
+							return err
+						}
+						l.prog.ClassLayouts[s.Name.Value] = layout
+					}
 				}
 			case *parser.InterfaceStatement:
 				if s.Name != nil {
@@ -4424,15 +4623,18 @@ func (l *Lowerer) buildAllClassLayouts() {
 
 		layout := &ClassLayout{
 			Name:         name,
+			FieldTypes:   map[string]typesystem.Type{},
 			FieldOffsets: map[string]int32{"__joss_cls": 0},
 		}
 
-		var currentOffset int32 = 8 // [0..7] reservado para puntero de clase/RTTI
+		var currentOffset int32 = 2 * typesystem.ObjectWord // RTTI and dynamic field list
 		if cs.SuperClass != nil && cs.SuperClass.Value != "" {
 			parentLayout := getOrBuildLayout(cs.SuperClass.Value)
 			if parentLayout != nil {
+				layout.Parent = parentLayout.Name
 				for fName, off := range parentLayout.FieldOffsets {
 					layout.FieldOffsets[fName] = off
+					layout.FieldTypes[fName] = parentLayout.FieldTypes[fName]
 					if off+8 > currentOffset {
 						currentOffset = off + 8
 					}
@@ -4446,6 +4648,7 @@ func (l *Lowerer) buildAllClassLayouts() {
 				case *parser.LetStatement:
 					if m.Name != nil {
 						fName := cleanVarName(m.Name.Value)
+						layout.FieldTypes[fName] = typesystem.Parse(m.Token.Literal)
 						if _, exists := layout.FieldOffsets[fName]; !exists {
 							layout.FieldOffsets[fName] = currentOffset
 							currentOffset += 8
@@ -4455,6 +4658,7 @@ func (l *Lowerer) buildAllClassLayouts() {
 					for _, d := range m.Declarations {
 						if d.Name != nil {
 							fName := cleanVarName(d.Name.Value)
+							layout.FieldTypes[fName] = typesystem.Parse(m.TypeToken.Literal)
 							if _, exists := layout.FieldOffsets[fName]; !exists {
 								layout.FieldOffsets[fName] = currentOffset
 								currentOffset += 8
@@ -4465,11 +4669,7 @@ func (l *Lowerer) buildAllClassLayouts() {
 			}
 		}
 
-		allocSize := uint32((currentOffset + 15) & -16)
-		if allocSize < 16 {
-			allocSize = 16
-		}
-		layout.AllocSize = allocSize
+		layout.AllocSize = typesystem.ObjectAllocationBytes(int(currentOffset) / typesystem.ObjectWord)
 		l.prog.ClassLayouts[name] = layout
 		return layout
 	}
@@ -4486,6 +4686,7 @@ func (l *Lowerer) buildAllClassLayouts() {
 			}
 		}
 	}
+	return nil
 }
 
 func (l *Lowerer) resolveClassMethod(className, methodName string) (string, Type, *parser.MethodStatement, bool) {
@@ -4538,10 +4739,28 @@ func (l *Lowerer) resolveFunction(fnName string) (*parser.MethodStatement, bool)
 	return nil, false
 }
 
+// Public host types use the private storage layout and ordinary methods
+// of the standard library. The analyzer retains their distinct public APIs.
+func standardOwnerClass(name string) string {
+	if name == "Exception" {
+		return "JossException"
+	}
+	if name == "ByteBuffer" || name == "StringBuilder" {
+		return "JossBuffer"
+	}
+	return name
+}
+
 func (l *Lowerer) mapType(lit string) Type {
-	lit = strings.TrimSpace(lit)
+	lit = standardOwnerClass(strings.TrimSpace(lit))
+	if strings.HasPrefix(lit, "slice<") {
+		return l.mapTypeSystemType(typesystem.Parse(lit))
+	}
 	if strings.HasPrefix(lit, "explicit ") {
 		return l.mapType(strings.TrimSpace(strings.TrimPrefix(lit, "explicit ")))
+	}
+	if strings.HasPrefix(lit, "own<") && strings.HasSuffix(lit, ">") {
+		return l.mapType(lit[4 : len(lit)-1])
 	}
 	if strings.HasPrefix(lit, "*") {
 		return PtrType(l.mapType(strings.TrimSpace(strings.TrimPrefix(lit, "*"))))
@@ -4586,10 +4805,11 @@ func (l *Lowerer) mapType(lit string) Type {
 		elem := l.mapType(strings.TrimSuffix(lit, "[]"))
 		return ArrayType(elem)
 	}
-	switch lit {
-	case "int", "i64", "u64", "usize":
+	if (typesystem.Type{Kind: typesystem.Kind(strings.ToLower(lit))}).IsFixedInteger() {
 		return TypeI64
-	case "i32", "u32", "u16", "u8":
+	}
+	switch lit {
+	case "int":
 		return TypeI64
 	case "float":
 		return TypeF64
@@ -4629,51 +4849,58 @@ func (l *Lowerer) mapType(lit string) Type {
 }
 
 func (l *Lowerer) lowerConstructorArguments(receiver Value, provided []parser.Expression, source *parser.MethodStatement, constructor *Function) ([]Value, error) {
-	args := []Value{receiver}
-	for _, expr := range provided {
-		arg, err := l.lowerExpression(expr)
-		if err != nil {
-			return nil, err
-		}
-		args = append(args, arg)
-	}
+	var defaults func([]Value) ([]Value, error)
 	if source != nil && len(provided) < len(source.Parameters) {
-		// Defaults belong to the constructor frame and can observe earlier
-		// parameters. Explicit expressions above were evaluated in the caller.
-		callerLocals := l.varLocals
-		l.varLocals = make(map[string]Value)
-		defer func() { l.varLocals = callerLocals }()
-		this := l.currentFn.NewTemp(PtrType(receiver.Type()), "default_this")
-		l.currBlock.AddInstruction(&AllocaInst{Dest: this, AllocType: receiver.Type()})
-		l.currBlock.AddInstruction(&StoreInst{Val: receiver, Ptr: this})
-		l.varLocals["this"] = this
-		for i, param := range source.Parameters {
-			target := l.mapType(param.Type.Literal)
-			var arg Value
-			if i < len(provided) {
-				arg = args[i+1]
-			} else {
-				if param.DefaultValue == nil {
-					break
+		defaults = func(explicit []Value) ([]Value, error) {
+			var extra []Value
+			// Defaults belong to the constructor frame and can observe earlier
+			// parameters. Explicit expressions above were evaluated in the caller.
+			callerLocals := l.varLocals
+			l.varLocals = make(map[string]Value)
+			defer func() { l.varLocals = callerLocals }()
+			this := l.currentFn.NewTemp(PtrType(receiver.Type()), "default_this")
+			l.currBlock.AddInstruction(&AllocaInst{Dest: this, AllocType: receiver.Type()})
+			l.currBlock.AddInstruction(&StoreInst{Val: receiver, Ptr: this})
+			l.varLocals["this"] = this
+			for i, param := range source.Parameters {
+				target := l.mapType(param.Type.Literal)
+				var arg Value
+				if i < len(provided) {
+					arg = explicit[i]
+					if param.ByReference {
+						l.varLocals[cleanVarName(param.Name.Value)] = arg
+						continue
+					}
+				} else {
+					if param.DefaultValue == nil {
+						break
+					}
+					var err error
+					arg, err = l.lowerExpression(param.DefaultValue)
+					if err != nil {
+						return nil, err
+					}
 				}
-				var err error
-				arg, err = l.lowerExpression(param.DefaultValue)
-				if err != nil {
-					return nil, err
+				arg = l.unboxIfTyped(l.boxIfMixed(arg, target), target)
+				if i >= len(provided) {
+					extra = append(extra, arg)
+				}
+				if i+1 < len(source.Parameters) {
+					slot := l.currentFn.NewTemp(PtrType(target), "default_param")
+					l.currBlock.AddInstruction(&AllocaInst{Dest: slot, AllocType: target})
+					l.currBlock.AddInstruction(&StoreInst{Val: arg, Ptr: slot})
+					l.varLocals[cleanVarName(param.Name.Value)] = slot
 				}
 			}
-			arg = l.unboxIfTyped(l.boxIfMixed(arg, target), target)
-			if i >= len(provided) {
-				args = append(args, arg)
-			}
-			if i+1 < len(source.Parameters) {
-				slot := l.currentFn.NewTemp(PtrType(target), "default_param")
-				l.currBlock.AddInstruction(&AllocaInst{Dest: slot, AllocType: target})
-				l.currBlock.AddInstruction(&StoreInst{Val: arg, Ptr: slot})
-				l.varLocals[cleanVarName(param.Name.Value)] = slot
-			}
+			return extra, nil
 		}
-	} else if source == nil && constructor != nil && len(args) < len(constructor.DefaultArgs) {
+	}
+	actual, err := l.lowerArgumentTail(provided, false, nil, defaults)
+	if err != nil {
+		return nil, err
+	}
+	args := append([]Value{receiver}, actual...)
+	if source == nil && constructor != nil && len(args) < len(constructor.DefaultArgs) {
 		for _, value := range constructor.DefaultArgs[len(args):] {
 			if value == nil {
 				break
@@ -4772,6 +4999,11 @@ func (l *Lowerer) lowerPlainInfix(operator string, left, right Value) (Value, er
 		return strictResult, nil
 	}
 
+	if operator == "/" && left.Type().Equal(TypeI64) && right.Type().Equal(TypeI64) && !(l.currentFn.Name == checkedQuotient && l.currentFn.SourceFile == divisionSource) {
+		result := l.currentFn.NewTemp(TypeF64, "integer_ratio")
+		l.currBlock.AddInstruction(&CallInst{Dest: result, Callee: integerRatio, Args: []Value{left, right}})
+		return result, nil
+	}
 	op, isCmp := mapInfixOp(operator)
 	if isCmp {
 		cmpLeft := left
@@ -4822,10 +5054,20 @@ func (l *Lowerer) lowerPlainInfix(operator string, left, right Value) (Value, er
 			return eqRes, nil
 		}
 		if (operator == "==" || operator == "!=") && cmpLeft.Type().Kind == TypeKindMixed && cmpRight.Type().Kind == TypeKindMixed {
-			// Two independently boxed scalar values must compare by payload.
-			// Previously both operands stayed boxed and compared allocation addresses.
-			cmpLeft = l.unboxIfMixed(cmpLeft)
-			cmpRight = l.unboxIfMixed(cmpRight)
+			equal := l.currentFn.NewTemp(TypeBool, "mixed_equal")
+			l.currBlock.AddInstruction(&CallRuntimeInst{Dest: equal, Func: "joss_word_equal", Args: []Value{cmpLeft, cmpRight}})
+			if operator == "!=" {
+				different := l.currentFn.NewTemp(TypeBool, "mixed_different")
+				l.currBlock.AddInstruction(&UnaryInst{Op: OpNot, Dest: different, Val: equal})
+				return different, nil
+			}
+			return equal, nil
+		}
+		// A boxed float carries IEEE bits. Decode its kind before numeric comparison.
+		if cmpLeft.Type().Kind == TypeKindMixed && cmpRight.Type().IsFloat() {
+			cmpLeft = l.convertMixedFloat(cmpLeft)
+		} else if cmpRight.Type().Kind == TypeKindMixed && cmpLeft.Type().IsFloat() {
+			cmpRight = l.convertMixedFloat(cmpRight)
 		}
 		if cmpLeft.Type().Kind == TypeKindMixed && cmpRight.Type().Kind != TypeKindString && cmpRight.Type().Kind != TypeKindMixed {
 			cmpLeft = l.unboxIfMixed(cmpLeft)
@@ -4953,6 +5195,16 @@ func describeUnsupportedExpression(expr parser.Expression) string {
 	}
 }
 
+// Type predicates must distinguish zero, false and null before crossing
+// the single-word native ABI. Dynamic values already carry their tag.
+func needsTaggedOperand(name string) bool {
+	switch name {
+	case "sleep", "usleep", "is_int", "is_integer", "is_float", "is_double", "is_null", "is_string", "is_array", "is_map", "__joss_value_kind":
+		return true
+	}
+	return false
+}
+
 func isScalarBoxedKind(k TypeKind) bool {
 	return k == TypeKindI64 || k == TypeKindI32 || k == TypeKindU8 ||
 		k == TypeKindBool || k == TypeKindF64 || k == TypeKindF32 || k == TypeKindDecimal
@@ -4968,15 +5220,19 @@ func (l *Lowerer) boxIfMixed(val Value, targetType Type) Value {
 	if val == nil || targetType.Kind != TypeKindMixed {
 		return val
 	}
+	return boxMixedResult(l.currentFn, l.currBlock, val)
+}
+
+func boxMixedResult(fn *Function, block *BasicBlock, val Value) Value {
 	if !isScalarBoxedKind(val.Type().Kind) {
 		return val
 	}
-	boxed := l.currentFn.NewTemp(TypeMixed, "boxed")
+	boxed := fn.NewTemp(TypeMixed, "boxed")
 	if val.Type().Kind == TypeKindDecimal {
-		l.currBlock.AddInstruction(&MoveInst{Dest: boxed, Src: val})
+		block.AddInstruction(&MoveInst{Dest: boxed, Src: val})
 		return boxed
 	}
-	l.currBlock.AddInstruction(&BoxValueInst{Dest: boxed, Val: val})
+	block.AddInstruction(&BoxValueInst{Dest: boxed, Val: val})
 	return boxed
 }
 
@@ -5083,32 +5339,6 @@ func (l *Lowerer) collectClassHierarchy(className string) []*parser.ClassStateme
 	return chain
 }
 
-func (l *Lowerer) classHasSubclasses(className string) bool {
-	if l.prep == nil || className == "" {
-		return false
-	}
-	for _, unit := range l.prep.Units {
-		if unit.Program == nil {
-			continue
-		}
-		for _, stmt := range unit.Program.Statements {
-			cs, ok := stmt.(*parser.ClassStatement)
-			if !ok {
-				continue
-			}
-			if cs.SuperClass != nil && cs.SuperClass.Value == className {
-				return true
-			}
-			for _, iface := range cs.Interfaces {
-				if iface != nil && iface.Value == className {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
 type virtualOverride struct {
 	subClass  string
 	implFn    string
@@ -5193,14 +5423,14 @@ func (l *Lowerer) ensureVirtualDispatchHelper(staticCls, methodName string, retT
 	savedLocals := l.varLocals
 	savedLoops := l.loopStack
 	savedCap := l.activeClosureCaptured
-	savedEnv := l.activeClosureEnvMap
+	savedEnv := l.activeClosureEnv
 	defer func() {
 		l.currentFn = savedFn
 		l.currBlock = savedBlock
 		l.varLocals = savedLocals
 		l.loopStack = savedLoops
 		l.activeClosureCaptured = savedCap
-		l.activeClosureEnvMap = savedEnv
+		l.activeClosureEnv = savedEnv
 	}()
 
 	fn := NewFunction(vcallName, retType)
@@ -5208,7 +5438,7 @@ func (l *Lowerer) ensureVirtualDispatchHelper(staticCls, methodName string, retT
 	l.varLocals = nil
 	l.loopStack = nil
 	l.activeClosureCaptured = nil
-	l.activeClosureEnvMap = nil
+	l.activeClosureEnv = nil
 
 	thisVal := fn.AddParam("this", PtrType(StructType(staticCls, nil)))
 	fn.DefaultArgs = append(fn.DefaultArgs, nil)
@@ -5232,10 +5462,22 @@ func (l *Lowerer) ensureVirtualDispatchHelper(staticCls, methodName string, retT
 		l.currBlock = blk
 		callArgs := make([]Value, len(params))
 		copy(callArgs, params)
+		// The dispatch helper receives the statically declared base handle,
+		// while an override implementation has the concrete receiver type.
+		// The RTTI comparison above proves that this branch is the matching
+		// subtype; materialize the nominal pointer cast before the call.
+		if len(callArgs) > 0 {
+			owner := strings.TrimSuffix(callee, "_"+methodName)
+			if owner != "" && owner != staticCls {
+				concrete := fn.NewTemp(PtrType(StructType(owner, nil)), "vcall_receiver")
+				blk.AddInstruction(&CastInst{Dest: concrete, Val: callArgs[0], TargetType: concrete.Type()})
+				callArgs[0] = concrete
+			}
+		}
 		if mStmt != nil {
 			for pIdx, p := range mStmt.Parameters {
 				argIdx := pIdx + 1
-				if argIdx < len(callArgs) && p != nil && p.Type.Literal != "" {
+				if argIdx < len(callArgs) && p != nil && !p.ByReference && p.Type.Literal != "" {
 					pType := l.mapType(p.Type.Literal)
 					v := l.boxIfMixed(callArgs[argIdx], pType)
 					v = l.unboxIfTyped(v, pType)
@@ -5328,14 +5570,14 @@ func (l *Lowerer) flushPendingVirtualMethods() error {
 	savedLocals := l.varLocals
 	savedLoops := l.loopStack
 	savedCap := l.activeClosureCaptured
-	savedEnv := l.activeClosureEnvMap
+	savedEnv := l.activeClosureEnv
 	defer func() {
 		l.currentFn = savedFn
 		l.currBlock = savedBlock
 		l.varLocals = savedLocals
 		l.loopStack = savedLoops
 		l.activeClosureCaptured = savedCap
-		l.activeClosureEnvMap = savedEnv
+		l.activeClosureEnv = savedEnv
 	}()
 
 	seen := make(map[string]bool)
@@ -5353,7 +5595,7 @@ func (l *Lowerer) flushPendingVirtualMethods() error {
 			seen[fnName] = true
 			l.loopStack = nil
 			l.activeClosureCaptured = nil
-			l.activeClosureEnvMap = nil
+			l.activeClosureEnv = nil
 			if err := l.lowerClassMethod(item.className, item.method); err != nil {
 				return err
 			}
@@ -5415,10 +5657,36 @@ func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
 			}
 		}
 	}
+	// Bind the optional generated router once. The stdlib owns the behavior
+	// of a program without routes, including WebSocket upgrades.
+	dispatch := "__joss_http_dispatch"
+	if l.prog.Functions[dispatch] == nil {
+		dispatch = "__joss_http_without_routes"
+	}
 	var scanBlocks func([]*BasicBlock, map[string]bool)
 	scanBlocks = func(blocks []*BasicBlock, missing map[string]bool) {
 		for _, bb := range blocks {
-			for _, inst := range bb.Instructions {
+			for pos, inst := range bb.Instructions {
+				if callsListener(inst) && l.prog.Functions[listenerEndpoint] == nil {
+					if _, ok := index[listenerEndpoint]; ok {
+						missing[listenerEndpoint] = true
+					}
+				}
+				switch call := inst.(type) {
+				case *CallBuiltinInst:
+					if call.BuiltinID == "__joss_http_dispatch" {
+						inst = &CallInst{Dest: call.Dest, Callee: dispatch, Args: call.Args}
+					}
+				case *CallRuntimeInst:
+					if call.Func == "__joss_http_dispatch" {
+						inst = &CallInst{Dest: call.Dest, Callee: dispatch, Args: call.Args}
+					}
+				case *CallInst:
+					if call.Callee == "__joss_http_dispatch" {
+						call.Callee = dispatch
+					}
+				}
+				bb.Instructions[pos] = inst
 				switch c := inst.(type) {
 				case *BoxValueInst:
 					if c.Dest.Type().Kind == TypeKindDecimal {
@@ -5432,11 +5700,6 @@ func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
 					if c.Callee == "strtotime" && l.prog.Functions["__joss_strtotime"] == nil {
 						if _, ok := index["__joss_strtotime"]; ok {
 							missing["__joss_strtotime"] = true
-						}
-					}
-					if c.Callee == "csrf_field" && l.prog.Functions["__joss_csrf_field"] == nil {
-						if _, ok := index["__joss_csrf_field"]; ok {
-							missing["__joss_csrf_field"] = true
 						}
 					}
 					if c.Callee == "base64_decode" && l.prog.Functions["__joss_base64url_decode_str"] == nil {
@@ -5459,16 +5722,6 @@ func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
 							missing["__joss_md5"] = true
 						}
 					}
-					if c.Callee == "gmdate" && l.prog.Functions["__joss_gmdate"] == nil {
-						if _, ok := index["__joss_gmdate"]; ok {
-							missing["__joss_gmdate"] = true
-						}
-					}
-					if c.Callee == "rsa_sign_sha256" && l.prog.Functions["__joss_rsa_sign_sha256"] == nil {
-						if _, ok := index["__joss_rsa_sign_sha256"]; ok {
-							missing["__joss_rsa_sign_sha256"] = true
-						}
-					}
 					if l.prog.Functions[c.Callee] == nil {
 						lookup := strings.TrimPrefix(c.Callee, "fn_")
 						if _, ok := index[c.Callee]; ok {
@@ -5480,21 +5733,6 @@ func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
 						}
 					}
 				case *CallRuntimeInst:
-					if (c.Func == "csrf_field" || c.Func == "joss_csrf_field") && l.prog.Functions["__joss_csrf_field"] == nil {
-						if _, ok := index["__joss_csrf_field"]; ok {
-							missing["__joss_csrf_field"] = true
-						}
-					}
-					if (c.Func == "gmdate" || c.Func == "joss_gmdate") && l.prog.Functions["__joss_gmdate"] == nil {
-						if _, ok := index["__joss_gmdate"]; ok {
-							missing["__joss_gmdate"] = true
-						}
-					}
-					if (c.Func == "rsa_sign_sha256" || c.Func == "joss_rsa_sign_sha256") && l.prog.Functions["__joss_rsa_sign_sha256"] == nil {
-						if _, ok := index["__joss_rsa_sign_sha256"]; ok {
-							missing["__joss_rsa_sign_sha256"] = true
-						}
-					}
 					if l.prog.Functions[c.Func] == nil {
 						if _, ok := index[c.Func]; ok {
 							missing[c.Func] = true
@@ -5506,19 +5744,9 @@ func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
 						}
 					}
 				case *CallBuiltinInst:
-					if c.BuiltinID == "csrf_field" && l.prog.Functions["__joss_csrf_field"] == nil {
-						if _, ok := index["__joss_csrf_field"]; ok {
-							missing["__joss_csrf_field"] = true
-						}
-					}
-					if c.BuiltinID == "gmdate" && l.prog.Functions["__joss_gmdate"] == nil {
-						if _, ok := index["__joss_gmdate"]; ok {
-							missing["__joss_gmdate"] = true
-						}
-					}
-					if c.BuiltinID == "rsa_sign_sha256" && l.prog.Functions["__joss_rsa_sign_sha256"] == nil {
-						if _, ok := index["__joss_rsa_sign_sha256"]; ok {
-							missing["__joss_rsa_sign_sha256"] = true
+					if owner := "__joss_builtin_" + c.BuiltinID; l.prog.Functions[owner] == nil {
+						if unit, ok := index[owner]; ok && strings.HasPrefix(unit.unitPath, "<std/") {
+							missing[owner] = true
 						}
 					}
 					if c.BuiltinID == "strtotime" && l.prog.Functions["__joss_strtotime"] == nil {
@@ -5552,16 +5780,12 @@ func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
 						}
 					}
 				case *CallHostServiceInst:
-					h1 := "__joss_host_" + c.ClassName + "_" + c.MethodName
-					h2 := c.ClassName + "_" + c.MethodName
-					if l.prog.Functions[h1] == nil {
-						if _, ok := index[h1]; ok {
-							missing[h1] = true
-						}
-					}
-					if l.prog.Functions[h2] == nil {
-						if _, ok := index[h2]; ok {
-							missing[h2] = true
+					// Match the same source owners used by lowerJossHostServiceCalls,
+					// including instance methods discovered in late stdlib bodies.
+					method := c.ClassName + "_" + c.MethodName
+					for _, name := range []string{"__joss_host_" + method, "__joss_native_" + method, method} {
+						if _, ok := index[name]; ok && l.prog.Functions[name] == nil {
+							missing[name] = true
 						}
 					}
 				case *TryCatchInst:
@@ -5571,13 +5795,9 @@ func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
 			}
 		}
 	}
+	initialCount := len(l.prog.Functions)
 	for {
 		missing := make(map[string]bool)
-		if l.reachGraph != nil && l.reachGraph.HasCapability(analyzer.CapWebSocket) && l.prog.Functions["__joss_http_dispatch"] == nil && l.prog.Functions["joss_ws_run_loop"] == nil {
-			if _, ok := index["joss_ws_run_loop"]; ok {
-				missing["joss_ws_run_loop"] = true
-			}
-		}
 		for _, fn := range l.prog.Functions {
 			scanBlocks(fn.Blocks, missing)
 		}
@@ -5604,6 +5824,12 @@ func (l *Lowerer) lowerMissingReachableStdlibCalls() error {
 		if !progressed {
 			break
 		}
+
+	}
+	// Newly reached functions (for example decimal parsing) can themselves
+	// call built-ins whose Joss owners were unavailable in the first pass.
+	if len(l.prog.Functions) != initialCount {
+		l.lowerJossHostServiceCalls()
 	}
 	return nil
 }

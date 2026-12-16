@@ -18,6 +18,38 @@ public func __joss_host_Response_stream(mixed $body, mixed $contentType = "text/
     return Response::raw($body, 200, $ct)
 }
 
+// The native response adapter collects events until the callback returns.
+// Each response owns its list. A closed writer rejects subsequent sends.
+public class JossResponseEvents {
+    private array<string> $events = []
+    private bool $closed = false
+
+    public func send(mixed $value): bool {
+        ($this->closed) ? {
+            return false
+        }
+        $this->events [] = "data: " . JSON::stringify($value) . "\n\n"
+        return true
+    }
+
+    public func close() : void {
+        $this->closed = true
+    }
+
+    public func content(): string {
+        return implode("", $this->events)
+    }
+}
+
+public func __joss_response_events(mixed $callback): WebResponse {
+    JossResponseEvents $writer = new JossResponseEvents()
+    defer {
+        $writer->close()
+    }
+    $callback($writer)
+    return Response::raw($writer->content(), 200, "text/event-stream")
+}
+
 public func __joss_host_Response_redirect(mixed $url, int $status = 302): WebResponse {
     return redirect($url, $status)
 }
@@ -87,17 +119,6 @@ private func __joss_http_raw(mixed $body, mixed $status, mixed $contentType): st
     }
     int $size = __joss_binary_length($body)
     string $text = ($body == null) ? "" : strval($body)
-    ($size < 0 && str_starts_with($text, "__JOSS_BIN_B64__:")) ? {
-        int $bLen = strlen($text) - 17
-        int $pad = 0
-        ($bLen >= 1 && substr($text, strlen($text) - 1, 1) == "=") ? {
-            $pad = $pad + 1
-        }
-        ($bLen >= 2 && substr($text, strlen($text) - 2, 1) == "=") ? {
-            $pad = $pad + 1
-        }
-        $size = intval($bLen / 4) * 3 - $pad
-    }
     ($size >= 0) ? {
         $head = $head . "Content-Length: " . $size . "\r\n"
     }

@@ -1,6 +1,7 @@
 package native
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/jossecurity/joss/pkg/ir"
@@ -47,6 +48,11 @@ func hasJossHostServiceImplementation(program *ir.Program, className, methodName
 
 func jossHostServiceFunctionName(program *ir.Program, className, methodName string) string {
 	if program != nil {
+		// Older prepared programs can reference the facade without including it.
+		// Bind the existing Joss owner directly, without an ISA trampoline.
+		if className == "Server" && methodName == "start" && !programHasJossHostService(program, className, methodName) && programHasJossHostService(program, "HttpServer", "start") {
+			return "HttpServer_start"
+		}
 		owner := "__joss_host_" + className + "_" + methodName
 		if program.Functions[owner] != nil {
 			return owner
@@ -68,4 +74,15 @@ func isUnimplementedFrameworkTarget(label string) bool {
 		strings.HasPrefix(label, "fn_Plugin_") ||
 		strings.HasPrefix(label, "fn_GranDB_") ||
 		strings.HasPrefix(label, "fn_HttpServer_")
+}
+
+// The source ABI requires a string port. Older direct IR clients also
+// provide integer literals. Normalize them before passing them as pointers.
+func hostServiceArguments(call *ir.CallHostServiceInst) []ir.Value {
+	if call.ClassName == "Socket" && call.MethodName == "listen" && len(call.Args) == 2 {
+		if port, ok := call.Args[1].(*ir.ConstInt); ok {
+			return []ir.Value{call.Args[0], ir.NewConstString(strconv.FormatInt(port.Val, 10))}
+		}
+	}
+	return call.Args
 }

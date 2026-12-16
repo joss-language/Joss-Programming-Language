@@ -1,0 +1,26 @@
+// The allocator lock protects the list and serializes cancellation.
+// Never dereference the supplied value. Compare it to a managed payload,
+// then check the allocation kind before reading any Future fields.
+// Return zero for invalid input, -1 for a repeated cancel, or a live Future.
+private func __joss_future_for_cancel(int $candidate, int $head): int {
+    int $header = $head
+    unsafe {
+        while ($header != 0) {
+            int $payload = $header + 24
+            ($payload == $candidate) ? {
+                explicit * int $flags = $header + 16
+                (__joss_bit_and(* $flags, 4) == 0) ? {
+                    return 0
+                }
+                explicit * int $cancelled = $payload + 40
+                (* $cancelled != 0) ? {
+                    return - 1
+                }
+                return $payload
+            }
+            explicit * int $next = $header
+            $header = * $next
+        }
+    }
+    return 0
+}

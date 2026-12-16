@@ -1,0 +1,40 @@
+// The linker supplies an absolute address or a signed page displacement
+// followed by the offset within the destination page. Both occupy one slot.
+public func nativeARM64Address(int $reg, bool $pie): array<NativeFrameStep> {
+    guard ($reg >= 0 && $reg < 31) : {
+        throw "JOSS-ADDRESS: invalid destination register"
+    }
+    ($pie) ? {
+        return [
+        new NativeFrameStep("arm64.Adrp", [$reg, 0], 2, 12, 21, false),
+        new NativeFrameStep("arm64.AddImm", [$reg, $reg, 0], 3, 0, 12, false),
+        new NativeFrameStep("arm64.Nop", [], 0, 0, 0, false)
+        ]
+    }
+    return [
+    new NativeFrameStep("arm64.MovZ", [$reg, 0, 0], 2, 0, 16, false),
+    new NativeFrameStep("arm64.MovK", [$reg, 0, 1], 2, 16, 16, false),
+    new NativeFrameStep("arm64.MovK", [$reg, 0, 2], 2, 32, 16, false)
+    ]
+}
+
+// Materialize the address of an alloca. The destination doubles as the
+// temporary for wide offsets, so no other live register is clobbered.
+struct NativeLocalAddress {
+    int maximum,
+    array<NativeFrameStep> steps
+}
+
+public func nativeARM64LocalAddress(int $reg, int $base) : array<NativeLocalAddress> {
+    guard ($reg >= 0 && $reg < $base) : {
+        throw "JOSS-ADDRESS: invalid local destination"
+    }
+    NativeFrameStep $low = new NativeFrameStep("arm64.MovZ", [$reg, 0, 0], 2, 0, 16, false)
+    NativeFrameStep $high = new NativeFrameStep("arm64.MovK", [$reg, 0, 1], 2, 16, 16, false)
+    NativeFrameStep $add = new NativeFrameStep("arm64.Add", [$reg, $base, $reg], 0, 0, 0, false)
+    return [
+    new NativeLocalAddress(4095, [new NativeFrameStep("arm64.AddImm", [$reg, $base, 0], 3, 0, 12, false)]),
+    new NativeLocalAddress(65535, [$low, $add]),
+    new NativeLocalAddress(2147483647, [$low, $high, $add])
+    ]
+}

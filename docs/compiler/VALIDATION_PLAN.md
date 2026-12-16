@@ -7,7 +7,7 @@
 - `go test -tags "nodb noredis nowebview2" ./tests/native` (differential interpreter vs native AOT)
 
 ## 2. Security Validation
-- Verify no `.env` / `env.joss` / `env.enc` secrets are embedded in `joss build` binaries by default.
+- Verify that `joss build` packages authenticated `env.enc` when `.env` or `env.joss` exists. Reject missing external keys at build and startup, tampered data and wrong keys. Check binaries for plaintext secrets and key material.
 - Verify no hardcoded cryptographic master secrets remain in production code.
 - Verify HTTP path traversal (`..`, `\`, `%2e%2e`, symlink escape) is blocked with 403/404 in `pkg/server`.
 

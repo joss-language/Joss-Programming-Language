@@ -1,0 +1,16 @@
+private func addSix(int $a, int $b, int $c, int $d, int $e, int $f): int {
+    return $a + $b + $c + $d + $e + $f
+}
+private func makeAdder(int $k): mixed {
+    return func(int $x): int {
+        return addSix($x, $k, 2, 3, 4, 5)
+    }
+}
+mixed $add = makeAdder(1)
+int $i = 0
+int $total = 0
+while ($i < 4000000) {
+    $total = $total + $add($i)
+    $i = $i + 1
+}
+echo $total

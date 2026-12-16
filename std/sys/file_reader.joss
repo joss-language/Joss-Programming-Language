@@ -1,0 +1,85 @@
+extern "C" library "" {
+public func joss_raw_zero(int $destination, int $size): void
+public func joss_stream_open(string $path, int $mode): int
+public func joss_stream_read(int $stream, int $buffer, int $bytes): int
+public func joss_stream_seek(int $stream, int $offset, int $whence): int
+public func joss_stream_close(int $stream): int
+private func joss_stream_extent(int $stream, int $offset, int $whence): int
+}
+
+// A successful read owns its entire payload. Keep the stream local until close.
+private func __joss_read_contents(string $path): mixed {
+    guard (__joss_binary_length($path) < 0 && __joss_view_size($path) > 0) : {
+        return null
+    }
+    int $stream = 0
+    unsafe {
+        $stream = joss_stream_open($path, 0)
+    }
+    guard ($stream != 0) : {
+        return null
+    }
+    mixed $result = null
+    try {
+        $result = __joss_read_open_file($stream)
+    }  catch ($error) {
+        unsafe {
+            joss_stream_close($stream)
+        }
+        throw $error
+    }
+    int $closed = - 1
+    unsafe {
+        $closed = joss_stream_close($stream)
+    }
+    guard ($closed == 0) : {
+        return null
+    }
+    return $result
+}
+
+private func __joss_read_open_file(int $stream): mixed {
+    int $size = - 1
+    int $start = - 1
+    unsafe {
+        $size = joss_stream_extent($stream, 0, 2)
+        $start = joss_stream_seek($stream, 0, 0)
+    }
+    ($size == 0 && $start == 0) ? {
+        return ""
+    }
+    guard ($size > 0 && $size < 281474976710656 && $start == 0) : {
+        return null
+    }
+    string $data = __joss_alloc_leaf_text($size + 1)
+    int $base = __joss_view_storage($data)
+    guard ($base != 0) : {
+        throw "JOSS-MEM-007: unable to allocate file contents"
+    }
+    int $done = 0
+    while ($done < $size) {
+        check_cancellation()
+        int $remaining = $size - $done
+        int $chunk = $remaining > 1073741824 ? 1073741824 : $remaining
+        int $count = 0
+        unsafe {
+            $count = joss_stream_read($stream, $base + $done, $chunk)
+        }
+        ($count == - 995) ? {
+            check_cancellation()
+        }
+        guard ($count > 0 && $count <= $chunk) : {
+            return null
+        }
+        $done = $done + $count
+    }
+    unsafe {
+        joss_raw_zero($base + $size, 1)
+    }
+    guard (__joss_view_has_nul($base, $size)) : {
+        return $data
+    }
+    string $header = __joss_os_alloc(24)
+    __joss_view_init_binary(__joss_view_storage($header), $base, $size)
+    return $header
+}

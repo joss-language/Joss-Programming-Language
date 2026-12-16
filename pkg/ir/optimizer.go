@@ -1,34 +1,69 @@
 package ir
 
+import (
+	"fmt"
+	"github.com/jossecurity/joss/pkg/typesystem"
+)
+
 // OptimizeProgram aplica pasadas de optimización sobre el programa IR:
 // 1. Inlining de funciones pequeñas (hoja) de un solo bloque básico.
 // 2. Eliminación de cargas redundantes (forwarding de store a load en un mismo bloque básico).
-func OptimizeProgram(prog *Program) {
-	optimizeProgram(prog, true)
+func OptimizeProgram(prog *Program) error {
+	return verifyAndOptimize(prog, true, true)
 }
 
-func optimizeProgram(prog *Program, optimizeComplexity bool) {
+func optimizeProgram(prog *Program, optimizeComplexity bool) error {
 	if prog == nil {
-		return
+		return nil
+	}
+	checkpoint := func(pass string) error {
+		if err := NewVerifier().Verify(prog); err != nil {
+			return fmt.Errorf("verificación posterior a %s: %w", pass, err)
+		}
+		return nil
+	}
+
+	// Lowering continues in a disconnected block after an explicit return.
+	// Only expose additional private leaves. Public and plugin entry points
+	// must retain their canonical symbols even when their bodies are tiny.
+	for _, fn := range prog.Functions {
+		if fn.Attributes["visibility"] == "private" {
+			pruneUnreachableBlocks(fn)
+		}
+	}
+	if err := checkpoint("bloques inalcanzables"); err != nil {
+		return err
 	}
 
 	// Pase 1: Inlining de funciones hoja simples (ej. swap, getters/setters elementales)
 	InlineLeafFunctions(prog)
+	if err := checkpoint("inline"); err != nil {
+		return err
+	}
 
 	// Pase 2: Forwarding de cargas locales en cada bloque básico
 	for _, fn := range prog.Functions {
 		ForwardLocalLoads(fn)
 		EliminateRedundantBoxing(fn)
 	}
+	if err := checkpoint("memoria local"); err != nil {
+		return err
+	}
 
 	// Pase 3: Elevación de cargas de memoria invariantes en bucles (LICM)
 	for _, fn := range prog.Functions {
 		HoistLoopInvariantLoads(fn)
 	}
+	if err := checkpoint("LICM"); err != nil {
+		return err
+	}
 
 	// Pase 4: Eliminación de variables locales muertas (alloca/store sin loads)
 	for _, fn := range prog.Functions {
 		EliminateDeadAllocasAndStores(fn)
+	}
+	if err := checkpoint("eliminación de memoria muerta"); err != nil {
+		return err
 	}
 
 	// Pase 5: Plegado y propagación de constantes (Constant Folding)
@@ -43,9 +78,13 @@ func optimizeProgram(prog *Program, optimizeComplexity bool) {
 			simplifyConstantBranches(fn)
 		}
 	}
+	if err := checkpoint("plegado y control"); err != nil {
+		return err
+	}
 
 	// Pase 6: Eliminación de funciones y variables globales inalcanzables (Dead Function Elimination)
 	EliminateDeadFunctions(prog)
+	return checkpoint("poda de funciones")
 }
 
 type inlineCandidate struct {
@@ -55,7 +94,7 @@ type inlineCandidate struct {
 }
 
 // InlineLeafFunctions identifica funciones que tienen un solo bloque básico, terminan en Return,
-// no son recursivas y tienen <= 20 instrucciones, e inyecta su cuerpo directamente en las llamadas @fn.
+// no son recursivas y tienen <= 40 instrucciones, e inyecta su cuerpo directamente en las llamadas @fn.
 func InlineLeafFunctions(prog *Program) {
 	candidates := make(map[string]*inlineCandidate)
 
@@ -118,7 +157,7 @@ func inlineInFunction(caller *Function, candidates map[string]*inlineCandidate) 
 			}
 
 			cand, isCand := candidates[call.Callee]
-			if !isCand {
+			if !isCand || len(call.Args) != len(cand.fn.Params) {
 				newInsts = append(newInsts, inst)
 				continue
 			}
@@ -175,7 +214,7 @@ func cloneInstructionWithRemap(caller *Function, inst Instruction, valMap map[Va
 
 	switch i := inst.(type) {
 	case *AllocaInst:
-		newDest := caller.NewTemp(i.AllocType, i.Dest.Hint)
+		newDest := caller.NewTemp(i.Dest.Type(), i.Dest.Hint)
 		valMap[i.Dest] = newDest
 		return &AllocaInst{
 			Dest:      newDest,
@@ -248,27 +287,6 @@ func cloneInstructionWithRemap(caller *Function, inst Instruction, valMap map[Va
 			Dest: newDest,
 			Val:  remap(i.Val),
 		}
-
-	case *AllocBufferInst:
-		newDest := caller.NewTemp(i.Dest.Type(), i.Dest.Hint)
-		valMap[i.Dest] = newDest
-		return &AllocBufferInst{Dest: newDest, Cap: remap(i.Cap)}
-
-	case *FreeBufferInst:
-		return &FreeBufferInst{Buf: remap(i.Buf)}
-
-	case *BufferLenInst:
-		newDest := caller.NewTemp(i.Dest.Type(), i.Dest.Hint)
-		valMap[i.Dest] = newDest
-		return &BufferLenInst{Dest: newDest, Buf: remap(i.Buf)}
-
-	case *BufferGetInst:
-		newDest := caller.NewTemp(i.Dest.Type(), i.Dest.Hint)
-		valMap[i.Dest] = newDest
-		return &BufferGetInst{Dest: newDest, Buf: remap(i.Buf), Index: remap(i.Index)}
-
-	case *BufferSetInst:
-		return &BufferSetInst{Buf: remap(i.Buf), Index: remap(i.Index), Val: remap(i.Val)}
 
 	case *ExternCallInst:
 		var newDest *TempValue
@@ -403,6 +421,46 @@ func collectAllocaIDs(blocks []*BasicBlock, ids map[int]bool) {
 	}
 }
 
+// LocalOnlySlots returns allocas referenced exclusively by direct loads and
+// stores. Once a slot address is copied or passed elsewhere, even an indirect
+// store through an unrelated temporary can change its value.
+func LocalOnlySlots(fn *Function) map[int]bool {
+	ids := make(map[int]bool)
+	collectAllocaIDs(fn.Blocks, ids)
+	escape := func(value Value) {
+		if temp, ok := value.(*TempValue); ok {
+			delete(ids, temp.ID)
+		}
+	}
+	var scan func([]*BasicBlock)
+	scan = func(blocks []*BasicBlock) {
+		for _, block := range blocks {
+			for _, inst := range block.Instructions {
+				switch i := inst.(type) {
+				case *LoadInst:
+				case *StoreInst:
+					escape(i.Val)
+				case *TryCatchInst:
+					escape(i.CatchVarPtr)
+					scan(i.TryBlocks)
+					scan(i.CatchBlocks)
+				default:
+					for _, operand := range inst.Operands() {
+						escape(operand)
+					}
+				}
+			}
+			if block.Terminator != nil {
+				for _, operand := range block.Terminator.Operands() {
+					escape(operand)
+				}
+			}
+		}
+	}
+	scan(fn.Blocks)
+	return ids
+}
+
 func forwardBlocksLocalLoads(blocks []*BasicBlock, allocaIDs map[int]bool) {
 	for _, blk := range blocks {
 		availMap := make(map[int]Value) // allocaTempID -> latest Value available in this basic block
@@ -418,7 +476,7 @@ func forwardBlocksLocalLoads(blocks []*BasicBlock, allocaIDs map[int]bool) {
 
 			case *LoadInst:
 				if ptrTemp, ok := i.Ptr.(*TempValue); ok && allocaIDs[ptrTemp.ID] {
-					if existingVal, exists := availMap[ptrTemp.ID]; exists && i.Dest != nil && existingVal != nil && i.Dest.Type().Kind == existingVal.Type().Kind {
+					if existingVal, exists := availMap[ptrTemp.ID]; exists && i.Dest != nil && existingVal != nil && i.Dest.Type().Equal(existingVal.Type()) {
 						// Transformar en MoveInst directo: %dest = move %existingVal
 						newInsts = append(newInsts, &MoveInst{
 							Dest: i.Dest,
@@ -455,100 +513,81 @@ func forwardBlocksLocalLoads(blocks []*BasicBlock, allocaIDs map[int]bool) {
 }
 
 func ForwardLocalLoads(fn *Function) {
-	allocaIDs := make(map[int]bool)
-	collectAllocaIDs(fn.Blocks, allocaIDs)
-	forwardBlocksLocalLoads(fn.Blocks, allocaIDs)
+	forwardBlocksLocalLoads(fn.Blocks, LocalOnlySlots(fn))
 }
 
-// canReachWithout returns true if 'from' can reach 'to' without passing through 'avoid'.
-func canReachWithout(from, to, avoid *BasicBlock) bool {
-	visited := make(map[*BasicBlock]bool)
-	if avoid != nil {
-		visited[avoid] = true
-	}
-	var queue []*BasicBlock
-	for _, succ := range from.Successors() {
-		if succ == to {
-			return true
-		}
-		if !visited[succ] {
-			visited[succ] = true
-			queue = append(queue, succ)
-		}
-	}
-	for len(queue) > 0 {
-		curr := queue[0]
-		queue = queue[1:]
-		for _, succ := range curr.Successors() {
-			if succ == to {
-				return true
-			}
-			if !visited[succ] {
-				visited[succ] = true
-				queue = append(queue, succ)
+// reachableWithout computes all external paths in a single traversal.
+func reachableWithout(entry, excluded *BasicBlock) map[*BasicBlock]bool {
+	seen := map[*BasicBlock]bool{entry: true}
+	work := []*BasicBlock{entry}
+	for len(work) > 0 {
+		b := work[len(work)-1]
+		work = work[:len(work)-1]
+		for _, next := range b.Successors() {
+			if next != nil && next != excluded && !seen[next] {
+				seen[next] = true
+				work = append(work, next)
 			}
 		}
 	}
-	return false
+	return seen
 }
 
 // HoistLoopInvariantLoads identifica cargas de memoria (*ir.LoadInst) dentro de bucles
 // que leen punteros locales que NUNCA son modificados dentro del bucle, y las eleva
 // al bloque preheader para ejecutarlas una sola vez antes de entrar al bucle.
 func HoistLoopInvariantLoads(fn *Function) {
-	for _, hdr := range fn.Blocks {
-		var backEdgeBlocks []*BasicBlock
-		var preheader *BasicBlock
-
-		// Analizar todos los bloques que transfieren el control a 'hdr'
-		for _, blk := range fn.Blocks {
-			jumpsToHdr := false
-			for _, succ := range blk.Successors() {
-				if succ == hdr {
-					jumpsToHdr = true
-					break
-				}
-			}
-			if !jumpsToHdr {
-				continue
-			}
-
-			// Si blk es el EntryBlock o es alcanzable desde EntryBlock sin pasar por 'hdr',
-			// es un predecesor externo (preheader o entrada al bucle).
-			// Si no, 'hdr' domina a 'blk', por lo que 'blk' está en el bucle y es back-edge.
-			isBackEdge := blk != fn.EntryBlock && !canReachWithout(fn.EntryBlock, blk, hdr)
-			if isBackEdge {
-				backEdgeBlocks = append(backEdgeBlocks, blk)
-			} else {
-				// Es un predecesor externo (preheader o entrada al bucle)
-				if preheader == nil {
-					preheader = blk
-				}
-			}
+	local := LocalOnlySlots(fn)
+	eligible := make(map[int]bool)
+	for _, inst := range fn.EntryBlock.Instructions {
+		if slot, ok := inst.(*AllocaInst); ok && local[slot.Dest.ID] {
+			eligible[slot.Dest.ID] = true
 		}
-
-		if len(backEdgeBlocks) == 0 || preheader == nil {
+	}
+	if len(eligible) == 0 {
+		return
+	}
+	live := reachableWithout(fn.EntryBlock, nil)
+	preds := make(map[*BasicBlock][]*BasicBlock)
+	for _, b := range fn.Blocks {
+		if !live[b] {
 			continue
 		}
-
-		// Construir el conjunto de bloques que componen el bucle natural
-		loopBlocksMap := make(map[*BasicBlock]bool)
-		loopBlocksMap[hdr] = true
-		for _, b := range backEdgeBlocks {
-			loopBlocksMap[b] = true
+		for _, succ := range b.Successors() {
+			preds[succ] = append(preds[succ], b)
 		}
-		for changed := true; changed; {
-			changed = false
-			for _, blk := range fn.Blocks {
-				if loopBlocksMap[blk] || blk == preheader {
-					continue
-				}
-				// Si blk puede alcanzar hdr sin pasar por preheader y es alcanzable desde hdr
-				if canReachWithout(hdr, blk, preheader) && canReachWithout(blk, hdr, preheader) {
-					loopBlocksMap[blk] = true
-					changed = true
-				}
+	}
+	for _, hdr := range fn.Blocks {
+		if hdr == fn.EntryBlock || len(preds[hdr]) < 2 {
+			continue
+		}
+		outside := reachableWithout(fn.EntryBlock, hdr)
+		var preheader *BasicBlock
+		var pending []*BasicBlock
+		for _, pred := range preds[hdr] {
+			if !outside[pred] {
+				pending = append(pending, pred)
+			} else if preheader == nil {
+				preheader = pred
+			} else if preheader != pred {
+				// No single incoming edge dominates this header.
+				preheader = nil
+				break
 			}
+		}
+		if preheader == nil || len(pending) == 0 || len(preheader.Successors()) != 1 {
+			continue
+		}
+		// Walk back from all latches, stopping at the dominating header.
+		loopBlocksMap := map[*BasicBlock]bool{hdr: true}
+		for len(pending) > 0 {
+			b := pending[len(pending)-1]
+			pending = pending[:len(pending)-1]
+			if loopBlocksMap[b] {
+				continue
+			}
+			loopBlocksMap[b] = true
+			pending = append(pending, preds[b]...)
 		}
 
 		// Identificar todos los punteros destino modificados por StoreInst en el bucle (incluyendo try/catch)
@@ -575,12 +614,16 @@ func HoistLoopInvariantLoads(fn *Function) {
 
 		// Elevar cargas invariantes al preheader
 		hoistedMap := make(map[int]*TempValue) // ptrTempID -> hoisted Dest TempValue
-		for blk := range loopBlocksMap {
+		// Preserve source order when selecting the canonical SSA definition.
+		for _, blk := range fn.Blocks {
+			if !loopBlocksMap[blk] {
+				continue
+			}
 			remainingInsts := make([]Instruction, 0, len(blk.Instructions))
 			for _, inst := range blk.Instructions {
 				if load, ok := inst.(*LoadInst); ok {
 					if ptrTemp, isTemp := load.Ptr.(*TempValue); isTemp {
-						if !storedPtrs[ptrTemp.ID] {
+						if eligible[ptrTemp.ID] && !storedPtrs[ptrTemp.ID] {
 							if alreadyHoistedVal, exists := hoistedMap[ptrTemp.ID]; exists && load.Dest != nil && alreadyHoistedVal != nil && load.Dest.Type().Kind == alreadyHoistedVal.Type().Kind {
 								// Ya fue elevado para este mismo puntero: reemplazar por un Move directo
 								remainingInsts = append(remainingInsts, &MoveInst{
@@ -706,8 +749,7 @@ func EliminateRedundantArrayGets(fn *Function) {
 // EliminateDeadAllocasAndStores elimina variables locales (alloca) y sus escrituras (store)
 // cuando el puntero asignado nunca es leído por ninguna instrucción LoadInst de la función.
 func EliminateDeadAllocasAndStores(fn *Function) {
-	allocaIDs := make(map[int]bool)
-	collectAllocaIDs(fn.Blocks, allocaIDs)
+	allocaIDs := LocalOnlySlots(fn)
 	loadCount := make(map[int]int)
 	var scanLoads func(blocks []*BasicBlock)
 	scanLoads = func(blocks []*BasicBlock) {
@@ -737,7 +779,7 @@ func EliminateDeadAllocasAndStores(fn *Function) {
 			for _, inst := range blk.Instructions {
 				switch i := inst.(type) {
 				case *AllocaInst:
-					if i.Dest != nil && loadCount[i.Dest.ID] == 0 {
+					if i.Dest != nil && allocaIDs[i.Dest.ID] && loadCount[i.Dest.ID] == 0 {
 						continue
 					}
 				case *StoreInst:
@@ -827,12 +869,12 @@ func PropagateCopies(fn *Function) {
 					if _, isTemp := src.(*TempValue); isTemp && defCount[src] > 1 {
 						srcSingleDef = false
 					}
-					if defCount[mv.Dest] == 1 && srcSingleDef && mv.Dest.Type().Kind == src.Type().Kind {
+					if defCount[mv.Dest] == 1 && srcSingleDef && mv.Dest.Type().Equal(src.Type()) {
 						globalMap[mv.Dest] = src
 						combinedMap[mv.Dest] = src
 						continue
 					}
-					if mv.Dest.Type().Kind == src.Type().Kind {
+					if mv.Dest.Type().Equal(src.Type()) {
 						localMap[mv.Dest] = src
 						combinedMap[mv.Dest] = src
 					}
@@ -977,19 +1019,6 @@ func remapInstructionValues(inst Instruction, valMap map[Value]Value) {
 		i.Val = remap(i.Val)
 	case *UnboxValueInst:
 		i.Val = remap(i.Val)
-	case *AllocBufferInst:
-		i.Cap = remap(i.Cap)
-	case *FreeBufferInst:
-		i.Buf = remap(i.Buf)
-	case *BufferLenInst:
-		i.Buf = remap(i.Buf)
-	case *BufferGetInst:
-		i.Buf = remap(i.Buf)
-		i.Index = remap(i.Index)
-	case *BufferSetInst:
-		i.Buf = remap(i.Buf)
-		i.Index = remap(i.Index)
-		i.Val = remap(i.Val)
 	case *ExternCallInst:
 		for idx := range i.Args {
 			i.Args[idx] = remap(i.Args[idx])
@@ -1035,7 +1064,11 @@ func FoldConstants(fn *Function) {
 				}
 				remapInstructionValues(inst, constMap)
 				if mv, ok := inst.(*MoveInst); ok && mv.Dest != nil {
-					constMap[mv.Dest] = mv.Src
+					// Moves between ABI classes reinterpret bits. Replacing an
+					// f64 result by its i64 source changes register selection.
+					if mv.Dest.Type().Equal(mv.Src.Type()) {
+						constMap[mv.Dest] = mv.Src
+					}
 					newInsts = append(newInsts, inst)
 					continue
 				}
@@ -1053,18 +1086,14 @@ func FoldConstants(fn *Function) {
 							res = cLeft.Val - cRight.Val
 						case OpMul:
 							res = cLeft.Val * cRight.Val
-						case OpDiv:
-							if cRight.Val != 0 {
-								res = cLeft.Val / cRight.Val
-							} else {
-								valid = false
+						case OpDiv, OpMod:
+							op := "/"
+							if i.Op == OpMod {
+								op = "%"
 							}
-						case OpMod:
-							if cRight.Val != 0 {
-								res = cLeft.Val % cRight.Val
-							} else {
-								valid = false
-							}
+							var fault typesystem.ArithmeticFault
+							res, fault = typesystem.CheckedIntBinary(op, cLeft.Val, cRight.Val)
+							valid = fault == typesystem.ArithmeticOK
 						case OpAnd:
 							res = cLeft.Val & cRight.Val
 						case OpOr:
@@ -1072,9 +1101,9 @@ func FoldConstants(fn *Function) {
 						case OpXor:
 							res = cLeft.Val ^ cRight.Val
 						case OpShl:
-							res = cLeft.Val << uint(cRight.Val)
+							res = cLeft.Val << (uint64(cRight.Val) & 63)
 						case OpShr:
-							res = cLeft.Val >> uint(cRight.Val)
+							res = cLeft.Val >> (uint64(cRight.Val) & 63)
 						default:
 							valid = false
 						}
@@ -1213,9 +1242,6 @@ func EliminateDeadFunctions(prog *Program) {
 	enqueue("__joss_init")
 	enqueue("__joss_init_static_globals")
 	enqueue("__joss_http_dispatch")
-	enqueue("__joss_csrf_field")
-	enqueue("__joss_gmdate")
-	enqueue("__joss_rsa_sign_sha256")
 	// The native scheduler calls these stdlib hooks directly under its queue lock.
 	enqueue("__joss_sched_worker_action")
 	enqueue("__joss_sched_queue_push")
@@ -1238,9 +1264,6 @@ func EliminateDeadFunctions(prog *Program) {
 		"__joss_arena_destroy",
 		"__joss_owned_scope_create",
 		"__joss_owned_scope_destroy",
-		"__joss_buffer_create",
-		"__joss_buffer_grow",
-		"__joss_buffer_destroy",
 		"__joss_memory_watchdog_tick",
 	} {
 		enqueue(name)
@@ -1264,6 +1287,9 @@ func EliminateDeadFunctions(prog *Program) {
 	scanBlocks = func(blocks []*BasicBlock) {
 		for _, blk := range blocks {
 			for _, inst := range blk.Instructions {
+				if callsListener(inst) {
+					enqueue(listenerEndpoint)
+				}
 				switch i := inst.(type) {
 				case *BoxValueInst:
 					if i.Dest.Type().Kind == TypeKindDecimal {
@@ -1305,9 +1331,7 @@ func EliminateDeadFunctions(prog *Program) {
 					}
 				case *CallBuiltinInst:
 					enqueue(i.BuiltinID)
-					if i.BuiltinID == "__joss_http_dispatch" && prog.Functions["__joss_http_dispatch"] == nil {
-						enqueue("joss_ws_run_loop")
-					} else if i.BuiltinID == "strtotime" {
+					if i.BuiltinID == "strtotime" {
 						enqueue("__joss_strtotime")
 					} else if i.BuiltinID == "base64_decode" {
 						enqueue("__joss_base64url_decode_str")
@@ -1375,10 +1399,10 @@ func EliminateDeadFunctions(prog *Program) {
 	}
 }
 
-// The backend calls these Joss functions from its collection and trim primitives.
+// The backend calls these Joss functions from its collection primitive.
 func nativeCollectorHooks(symbol string) []string {
 	switch symbol {
-	case "joss_memory_gc_collect_raw", "joss_memory_trim_raw":
+	case "joss_memory_gc_collect_raw":
 		return []string{"__joss_gc_mark_native", "__joss_gc_pace_native"}
 	default:
 		return nil

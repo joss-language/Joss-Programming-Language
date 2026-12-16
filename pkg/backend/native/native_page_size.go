@@ -8,10 +8,10 @@ const auxPageSize = 6 // Linux AT_PAGESZ in the ELF auxiliary vector.
 // and RDX. The supported kernels report power-of-two page sizes.
 func (b *MachineCodeBuilder) emitRoundUpToNativePage() {
 	b.emitMovRAXData(dataOffPageBytes)
-	b.emitBytes(0x48, 0x8D, 0x54, 0x01, 0xFF) // lea rdx, [rcx + rax - 1]
-	b.emitBytes(0x48, 0xF7, 0xD8)             // neg rax (page mask)
-	b.emitBytes(0x48, 0x89, 0xD1)             // mov rcx, rdx
-	b.emitBytes(0x48, 0x21, 0xC1)             // and rcx, rax
+	b.emitX64Form("AddressIndexed1At", x64RDX, x64RCX, x64RAX, 255) // lea rdx, [rcx + rax - 1]
+	b.emitX64Form("Negate", x64RAX)                                 // neg rax (page mask)
+	b.emitX64Form("Mov", x64RCX, x64RDX)                            // mov rcx, rdx
+	b.emitX64Form("And", x64RCX, x64RAX)                            // and rcx, rax
 }
 
 func (b *MachineCodeBuilder) emitNativePageSize() {
@@ -19,28 +19,27 @@ func (b *MachineCodeBuilder) emitNativePageSize() {
 	if b.isJITMode {
 		pageBytes = os.Getpagesize()
 	}
-	b.emitBytes(0xBA) // mov edx, pageBytes
-	b.emitU32(uint32(pageBytes))
+	b.emitX64MoveInt(x64RDX, uint32(pageBytes)) // mov edx, pageBytes
 	if !b.isJITMode && (b.target.OS == "linux" || b.target.OS == "android") {
-		b.emitBytes(0x48, 0x8B, 0x45, 0x08)       // mov rax, [rbp + 8] (argc, above the entry frame)
-		b.emitBytes(0x4C, 0x8D, 0x44, 0xC5, 0x18) // lea r8, [rbp + rax*8 + 24] (envp)
+		b.emitX64Memory("Load", x64RAX, x64RBP, 8)                    // mov rax, [rbp + 8] (argc, above the entry frame)
+		b.emitX64Form("AddressIndexed8At", x64R8, x64RBP, x64RAX, 24) // lea r8, [rbp + rax*8 + 24] (envp)
 		b.defineLabel(".page_size_env")
-		b.emitBytes(0x49, 0x83, 0x38, 0) // cmp qword ptr [r8], 0
+		b.emitX64Form("Compare64Memory", x64R8, 0) // cmp qword ptr [r8], 0
 		b.emitJeLabel(".page_size_aux_start")
-		b.emitBytes(0x49, 0x83, 0xC0, 8)
+		b.emitX64Form("AddSmall", x64R8, 8)
 		b.emitJmpLabel(".page_size_env")
 		b.defineLabel(".page_size_aux_start")
-		b.emitBytes(0x49, 0x83, 0xC0, 8)
+		b.emitX64Form("AddSmall", x64R8, 8)
 		b.defineLabel(".page_size_aux")
-		b.emitBytes(0x49, 0x8B, 0x08) // mov rcx, [r8] (type)
-		b.emitBytes(0x48, 0x85, 0xC9)
+		b.emitX64Memory("Load", x64RCX, x64R8, 0) // mov rcx, [r8] (type)
+		b.emitX64Form("Test", x64RCX, x64RCX)
 		b.emitJeLabel(".page_size_ready")
-		b.emitBytes(0x48, 0x83, 0xF9, auxPageSize)
+		b.emitX64Form("Compare64Imm8", x64RCX, uint32(auxPageSize))
 		b.emitJeLabel(".page_size_read")
-		b.emitBytes(0x49, 0x83, 0xC0, 16)
+		b.emitX64Form("AddSmall", x64R8, 16)
 		b.emitJmpLabel(".page_size_aux")
 		b.defineLabel(".page_size_read")
-		b.emitBytes(0x49, 0x8B, 0x50, 8) // mov rdx, [r8 + 8] (value)
+		b.emitX64Memory("Load", x64RDX, x64R8, 8) // mov rdx, [r8 + 8] (value)
 		b.defineLabel(".page_size_ready")
 	}
 	b.emitMovDataRDX(dataOffPageBytes)

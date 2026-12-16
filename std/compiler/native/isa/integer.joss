@@ -1,0 +1,36 @@
+// The accumulator and source registers are independent operands. The low
+// bank uses compact 32-bit forms; the extended bank carries the high bits.
+public func nativeAMD64IntegerForms(): array<NativeRegisterForm> {
+    return [
+    new NativeRegisterForm("amd64.Mov32Low", 2, 49289, [new NativeRegisterField(0, 0, 3, 8), new NativeRegisterField(1, 0, 3, 11)]),
+    new NativeRegisterForm("amd64.Mov32Ext", 3, 12618048, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 3, 19), new NativeRegisterField(1, 3, 1, 2)]),
+    new NativeRegisterForm("amd64.Test", 3, 12617032, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 3, 19), new NativeRegisterField(1, 3, 1, 2)]),
+    new NativeRegisterForm("amd64.Test32Low", 2, 49285, [new NativeRegisterField(0, 0, 3, 8), new NativeRegisterField(1, 0, 3, 11)]),
+    new NativeRegisterForm("amd64.Test32Ext", 3, 12617024, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 3, 19), new NativeRegisterField(1, 3, 1, 2)]),
+    new NativeRegisterForm("amd64.Compare", 3, 12597576, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 3, 19), new NativeRegisterField(1, 3, 1, 2)]),
+    new NativeRegisterForm("amd64.Xor", 3, 12595528, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 3, 19), new NativeRegisterField(1, 3, 1, 2)]),
+    new NativeRegisterForm("amd64.Xor32Low", 2, 49201, [new NativeRegisterField(0, 0, 3, 8), new NativeRegisterField(1, 0, 3, 11)]),
+    new NativeRegisterForm("amd64.Xor32Ext", 3, 12595520, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 3, 19), new NativeRegisterField(1, 3, 1, 2)]),
+    new NativeRegisterForm("amd64.Add", 3, 12583240, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 3, 19), new NativeRegisterField(1, 3, 1, 2)]),
+    new NativeRegisterForm("amd64.Add32Low", 2, 49153, [new NativeRegisterField(0, 0, 3, 8), new NativeRegisterField(1, 0, 3, 11)]),
+    new NativeRegisterForm("amd64.Add32Ext", 3, 12583232, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 3, 19), new NativeRegisterField(1, 3, 1, 2)]),
+    new NativeRegisterForm("amd64.Subtract", 3, 12593480, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 3, 19), new NativeRegisterField(1, 3, 1, 2)]),
+    new NativeRegisterForm("amd64.Or", 3, 12585288, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 3, 19), new NativeRegisterField(1, 3, 1, 2)]),
+    new NativeRegisterForm("amd64.And", 3, 12591432, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 3, 19), new NativeRegisterField(1, 3, 1, 2)]),
+    new NativeRegisterForm("amd64.Increment", 3, 12648264, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.Decrement", 3, 13172552, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.DivideUnsigned", 3, 15791944, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.DivideSigned", 3, 16316232, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.Negate", 3, 14219080, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.PushHigh", 2, 20544, [new NativeRegisterField(0, 0, 3, 8), new NativeRegisterField(0, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.PopHigh", 2, 22592, [new NativeRegisterField(0, 0, 3, 8), new NativeRegisterField(0, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.CallLow", 2, 53503, [new NativeRegisterField(0, 0, 3, 8)]),
+    new NativeRegisterForm("amd64.CallHigh", 3, 13696832, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.JumpLow", 2, 57599, [new NativeRegisterField(0, 0, 3, 8)]),
+    new NativeRegisterForm("amd64.JumpHigh", 3, 14745408, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.Syscall", 2, 1295, []),
+    new NativeRegisterForm("amd64.SignExtend32", 3, 12608328, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 16), new NativeRegisterField(1, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.AddSmall", 4, 12616520, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 7, 24)]),
+    new NativeRegisterForm("amd64.SubtractSmall", 4, 15237960, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 7, 24)])
+    ]
+}

@@ -308,7 +308,9 @@ func (p *Parser) parseStatementInternal() Statement {
 		}
 	}
 	// Check for typed variable declaration: type $name = value
-	if isTypeStart(p.curToken) && (p.peekToken.Type == VAR || isTypeContinuation(p.peekToken.Type)) {
+	// Pointer declarations were handled above. A leading * followed by $
+	// starts a dereference expression, including a store through the pointer.
+	if p.curToken.Type != ASTERISK && isTypeStart(p.curToken) && (p.peekToken.Type == VAR || isTypeContinuation(p.peekToken.Type)) {
 		return p.parseLetStatement()
 	}
 	// Check for Increment: $i++

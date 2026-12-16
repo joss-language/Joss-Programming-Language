@@ -12,7 +12,43 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	backend "github.com/jossecurity/joss/pkg/backend/native"
+	"github.com/jossecurity/joss/pkg/ir"
 )
+
+func TestProcessCommandCopyAcrossTargets(t *testing.T) {
+	for _, target := range []backend.Target{
+		{OS: "windows", Arch: "amd64"}, {OS: "windows", Arch: "arm64"},
+		{OS: "linux", Arch: "amd64"}, {OS: "linux", Arch: "arm64"},
+		{OS: "darwin", Arch: "amd64"}, {OS: "darwin", Arch: "arm64"},
+		{OS: "android", Arch: "arm64"},
+	} {
+		t.Run(target.DashString(), func(t *testing.T) {
+			program := lowerTestProgram(t, `print(System::Run("echo café"))`, "process_copy", target, true)
+			run := program.Functions["JossOS_systemRaw"]
+			if run == nil {
+				t.Fatal("missing JossOS::systemRaw")
+			}
+			calls := map[string]int{}
+			for _, block := range run.Blocks {
+				for _, instruction := range block.Instructions {
+					if call, ok := instruction.(*ir.CallInst); ok {
+						calls[call.Callee]++
+					}
+				}
+			}
+			for _, name := range []string{"__joss_view_size", "__joss_view_base", "JossOS_copyRaw"} {
+				if calls[name] != 1 {
+					t.Errorf("expected one call to %s, got %d", name, calls[name])
+				}
+			}
+			if _, _, err := backend.SelectCodeEmitter(target, false).Compile(program); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
 
 func TestNativeProcessWaitCancellation(t *testing.T) {
 	if dir := os.Getenv("JOSS_TEST_PROCESS_WAIT_DIR"); dir != "" {
@@ -323,11 +359,15 @@ $lines->close()
 	switch runtime.GOOS {
 	case "windows":
 		source += "print(System::Run(\"echo %JOSS_PROCESS_PROBE%\"))\nprint(System::Run(\"exit 7\"))\n"
-		want += "\ninherited\n0\n7"
+		source += "print(System::Run(\"echo caféé >nul & exit 9\"))\n"
+		want += "\ninherited\n0\n7\n9"
 	case "linux", "darwin":
 		source += "print(System::Run(\"printenv JOSS_PROCESS_PROBE\"))\nprint(System::Run(\"exit 7\"))\n"
-		want += "\ninherited\n0\n1792"
+		source += "print(System::Run(\"echo caféé >/dev/null; exit 9\"))\n"
+		want += "\ninherited\n0\n1792\n2304"
 	}
+	source += "print(System::Run(urldecode(\"exit+1%00exit+2\")))\n"
+	want += "\n-1"
 	path := filepath.Join(dir, "io.joss")
 	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
 		t.Fatal(err)

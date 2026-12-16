@@ -149,6 +149,21 @@ return $request
 // Request facade policy lives in Joss. Request::input is the narrow runtime
 // primitive that exposes the current request map; all derived accessors share
 // these rules in the interpreter, JIT, and AOT.
+public func __joss_native_Request_input(string $key, mixed $fallback = null) : mixed {
+    return JossHTTPContext::input($key, $fallback)
+}
+
+public func __joss_native_Request_post(string $key, mixed $fallback = null) : mixed {
+    return JossHTTPContext::input($key, $fallback)
+}
+
+public func __joss_builtin_request(mixed $key = null, mixed $fallback = null) : mixed {
+    ($key === null) ? {
+        return Request::all()
+    }
+    return JossHTTPContext::input(strval($key), $fallback)
+}
+
 public func __joss_host_Request_root() : string {
     mixed $missing = "__JOSS_REQUEST_CONTEXT_MISSING__"
     mixed $hostValue = Request::input("_host", $missing)

@@ -1,0 +1,213 @@
+// Native strings carry either a NUL terminator or a managed byte view.
+// Only complete, aligned words use pointer access. Literals can start at any byte.
+extern "C" library "" {
+private func joss_i64_to_str(int $number): int
+}
+
+private func __joss_managed_string_header(int $word): int {
+    guard ($word >= 4194304 && $word < 281474976710656 && ($word % 8) == 0) : {
+        return 0
+    }
+    int $tag = 0
+    unsafe {
+        explicit * int $header = $word
+        $tag = * $header
+    }
+    return $tag
+}
+
+private func __joss_managed_string_binary(int $word): bool {
+    return __joss_managed_string_header($word) == - 9110039102727651320
+}
+
+// The public binary-length probe uses -1 for ordinary NUL-terminated strings.
+private func __joss_managed_string_binary_length(int $word): int {
+    guard (__joss_managed_string_binary($word)) : {
+        return - 1
+    }
+    int $length = 0
+    unsafe {
+        explicit * int $size = $word + 16
+        $length = * $size
+    }
+    guard ($length >= 0 && $length < 281474976710656) : {
+        throw "JOSS-MEM-007: invalid byte view length"
+    }
+    return $length
+}
+
+private func __joss_managed_string_length(int $word): int {
+    guard ($word >= 4194304 && $word < 281474976710656) : {
+        return 0
+    }
+    int $binary = __joss_managed_string_binary_length($word)
+    ($binary >= 0) ? {
+        return $binary
+    }
+    int $cursor = $word
+    while (joss_raw_byte($cursor) != 0) {
+        $cursor++
+    }
+    return $cursor - $word
+}
+
+private func __joss_managed_string_data(int $word) : int {
+    (__joss_managed_string_binary($word)) ? {
+        unsafe {
+            explicit * int $data = $word + 8
+            return * $data
+        }
+    }
+    return $word
+}
+
+// The caller owns eight extra bytes after the combined payload. The tail
+// writes a terminator without reading past the end of either input.
+private func __joss_managed_string_copy(int $dst, int $src, int $size) : void {
+    int $at = 0
+    int $shift = $dst % 8
+    int $base = $dst - $shift
+    unsafe {
+        // The previous segment zero-filled the high bytes of this word.
+        ($shift != 0) ? {
+            explicit * int $head = $base
+            int $prefix = * $head
+            while ($at < $size && $shift < 8) {
+                $prefix = $prefix + (joss_raw_byte($src + $at) << ($shift * 8))
+                $shift++
+                $at++
+            }
+            (* $head) = $prefix
+            ($shift < 8) ? {
+                return
+            }
+            $base = $base + 8
+        }
+        (($src + $at) % 8 == 0) ? {
+            while ($at + 8 <= $size) {
+                explicit * int $input = $src + $at
+                explicit * int $output = $base
+                (* $output) = * $input
+                $at = $at + 8
+                $base = $base + 8
+            }
+        }
+        int $tail = 0
+        int $bits = 0
+        while ($at < $size) {
+            $tail = $tail + (joss_raw_byte($src + $at) << $bits)
+            $at++
+            $bits = $bits + 8
+            ($bits == 64) ? {
+                explicit * int $chunk = $base
+                (* $chunk) = $tail
+                $base = $base + 8
+                $tail = 0
+                $bits = 0
+            }
+        }
+        explicit * int $last = $base
+        (* $last) = $tail
+    }
+}
+
+private func __joss_managed_string_concat(int $left, int $right) : int {
+    int $a = __joss_managed_string_length($left)
+    int $b = __joss_managed_string_length($right)
+    int $bytes = $a + $b
+    bool $binary = __joss_managed_string_binary($left) || __joss_managed_string_binary($right)
+    int $prefix = $binary ? 24 : 0
+    int $owner = __joss_managed_alloc($prefix + $bytes + 8)
+    guard ($owner != 0) : {
+        throw "JOSS-MEM-007: unable to allocate joined string"
+    }
+    int $base = $owner + $prefix
+    ($binary) ? {
+        unsafe {
+            explicit * int $header = $owner
+            explicit * int $data = $owner + 8
+            explicit * int $size = $owner + 16
+            (* $header) = - 9110039102727651320
+            (* $data) = $base
+            (* $size) = $bytes
+        }
+    }
+    __joss_managed_string_copy($base, __joss_managed_string_data($left), $a)
+    __joss_managed_string_copy($base + $a, __joss_managed_string_data($right), $b)
+    return $owner
+}
+
+// A full little-endian word stores the low byte and its NUL terminator.
+// Zero therefore produces the empty C string, as in the native byte ABI.
+private func __joss_managed_string_byte(int $value) : int {
+    int $octet = $value % 256
+    ($octet < 0) ? {
+        $octet = $octet + 256
+    }
+    int $owner = __joss_managed_alloc(8)
+    guard ($owner != 0) : {
+        throw "JOSS-MEM-007: unable to allocate byte string"
+    }
+    unsafe {
+        explicit * int $data = $owner
+        (* $data) = $octet
+    }
+    return $owner
+}
+
+private func __joss_managed_string_append_int(int $left, int $right) : int {
+    return __joss_managed_string_concat($left, joss_i64_to_str($right))
+}
+
+public func __joss_managed_string_compare(int $left, int $right) : int {
+    ($left == $right) ? {
+        return 0
+    }
+    guard ($left >= 4194304 && $left < 281474976710656 && $right >= 4194304 && $right < 281474976710656) : {
+        return 1
+    }
+    (__joss_managed_string_binary($left) || __joss_managed_string_binary($right)) ? {
+        int $size = __joss_managed_string_length($left)
+        ($size != __joss_managed_string_length($right)) ? {
+            return 1
+        }
+        int $a = __joss_managed_string_data($left)
+        int $b = __joss_managed_string_data($right)
+        int $index = 0
+        while ($index < $size) {
+            int $diff = joss_raw_byte($a + $index) - joss_raw_byte($b + $index)
+            ($diff != 0) ? {
+                return $diff
+            }
+            $index++
+        }
+        return 0
+    }
+    int $first = joss_raw_byte($left)
+    int $second = joss_raw_byte($right)
+    while ($first == $second && $first != 0) {
+        $left++
+        $right++
+        $first = joss_raw_byte($left)
+        $second = joss_raw_byte($right)
+    }
+    return $first - $second
+}
+
+// Only tagged strings and byte views can be compared by content here.
+// An opaque pointer must never be scanned as NUL-terminated text.
+private func __joss_managed_string_word_equal(int $left, int $right) : bool {
+    ($left == $right) ? {
+        return true
+    }
+    int $a = joss_unbox_value($left)
+    int $b = joss_unbox_value($right)
+    int $first = __joss_managed_string_header($left)
+    ($first == - 9110039102727651324 || $first == - 9110039102727651320) ? {
+        int $second = __joss_managed_string_header($right)
+        ($second == - 9110039102727651324 || $second == - 9110039102727651320) ? {
+            return __joss_managed_string_compare($a, $b) == 0
+        }
+    }
+    return $a == $b
+}

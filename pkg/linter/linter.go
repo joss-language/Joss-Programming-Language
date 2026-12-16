@@ -1,6 +1,7 @@
 package linter
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"io/fs"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/jossecurity/joss/pkg/diagnostics"
 	"github.com/jossecurity/joss/pkg/parser"
 	"github.com/jossecurity/joss/pkg/viewtemplate"
+	"github.com/jossecurity/joss/std"
 )
 
 type RuleCategory string
@@ -74,7 +76,18 @@ func (l *Linter) LintSource(filename, src string) ([]LintIssue, error) {
 	}
 
 	// 2. Semantic Analysis integration
-	report := core.AnalyzeSourceUnitsForMigration([]semanticanalyzer.SourceUnit{{Path: filename, Program: prog}})
+	unit := semanticanalyzer.SourceUnit{Path: filename, Program: prog}
+	// Analyze only the original embedded AST with its grant, never a caller-supplied tree.
+	if strings.HasPrefix(filename, "<std/") {
+		digest := sha256.Sum256([]byte(src))
+		for _, embedded := range std.GetStdlibUnits() {
+			if embedded.Path == filename && embedded.SourceHash == digest {
+				unit = embedded
+				break
+			}
+		}
+	}
+	report := core.AnalyzeSourceUnitsForMigration([]semanticanalyzer.SourceUnit{unit})
 	issues = append(issues, lintIssuesFromDiagnostics(report.Diagnostics, filename)...)
 
 	// 3. Static AST Lint Rules

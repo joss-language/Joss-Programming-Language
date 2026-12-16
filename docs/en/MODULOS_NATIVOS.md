@@ -15,10 +15,9 @@ parameter metadata in part of the library.
 
 `Request` policy lives in the Joss owners in `std/http/request.joss`:
 `all`, `except`, `cookie`, `header`, `root`, `method`, `isMethod`, `path`,
-`url`, `uri`, `ip`, `userAgent`, `bearerToken`, `has`, `file`, and `hasFile` are derived from `Request::input`. The
-latter is the narrow primitive that reads the request context. Its AOT
-intrinsic is available on AMD64 and ARM64 for Windows, Linux, and macOS, and on
-ARM64 for Android. `Request::header` returns `""` when the header is absent.
+`url`, `uri`, `ip`, `userAgent`, `bearerToken`, `has`, `file`, and `hasFile` are derived from `Request::input`.
+
+On AMD64 and ARM64, `request` and `Request::input` read the same Joss context in `std/http/session_host.joss`. The default applies only to missing keys. Explicit `null`, `false` and `0` values are preserved. Each task holds its own request and session. Cleanup releases those references and clears flash data, the session error and the CSRF token before resetting the arena. `Request::header` returns `""` when the header is absent.
 
 ## Utilities without external services
 
@@ -130,7 +129,8 @@ can receive hot reload in development.
 | `UserStorage::path([ruta])` | Local route under storage; does not download OCI objects. |
 
 The standard library signs OCI requests from Joss. Signing uses `libcrypto.so.3` on Linux and CryptoAPI on Windows.
-| `Zip::extract(archivo,destino)` | Bool; requires filesystem capability and checks paths. It may write before a later error: extraction is not atomic. |
+
+`Zip::extract(archivo,destino)` — Native `run` and `build` report that ZIP extraction is unavailable. The Go test oracle checks paths and size limits. An interrupted extraction can leave partial files.
 
 Do not use a cache as the only copy of irreplaceable information. A saved map
 in Cache can still share its content: the concurrent container does not
@@ -143,6 +143,8 @@ automatically makes all stored values safe.
 In native execution, `worker_capacity` reports the number of logical CPUs detected by the runtime on its first successful query. Linux uses the main thread’s affinity. On Windows with multiple processor groups, the process mask may cover only the primary group. This capacity is independent of the number of active threads or tasks.
 
 Several tasks can await the same `Future`. The task publishes its result and notifies each waiter, including in programs without `cancel`. If the task has a dedicated thread, a single thread joins it and releases its native resource.
+
+In native execution, `$socket->send($texto)` returns the number of bytes written in one attempt. A partial write can end inside a UTF-8 character. HTTP, WebSocket and TLS resume at the next unsent byte. `$socket->receive($limite)` can return fewer bytes than requested. It preserves embedded zeros and uses 4096 bytes when the limit is zero or negative.
 
 On Linux and Windows, `cancel` wakes a blocked plain TCP read inside an `async` task. If cancellation wins the wait, `await` propagates `ExecutionCancelled`. The connection stays open and another task can read from it.
 

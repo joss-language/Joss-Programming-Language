@@ -47,3 +47,72 @@ print($producto->stock)
 		t.Fatalf("struct field operations missing from IR:\n%s", program.Dump())
 	}
 }
+
+func TestClosureEnvironmentUsesVerifiedFields(t *testing.T) {
+	prepared := preparedForPipeline(t, `
+public func counter(int $start, int $delta): mixed {
+    return func(): int {
+        $start = $start + $delta
+        return $start
+    }
+}
+mixed $next = counter(4,2)
+echo $next()
+echo $next()
+`)
+	if prepared.HasErrors() {
+		t.Fatal(prepared.Diagnostics)
+	}
+	prog, err := ir.LowerAndVerify(prepared, "counter", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := prog.ClassLayouts["@env.__closure_0"]
+	if env == nil || !env.IsStruct || env.FieldOffsets["$delta"] != 8 || env.FieldOffsets["$start"] != 16 {
+		t.Fatalf("unexpected capture layout %#v", env)
+	}
+	var loads, writes int
+	for _, block := range prog.Functions["__closure_0"].Blocks {
+		for _, inst := range block.Instructions {
+			switch v := inst.(type) {
+			case *ir.LoadFieldInst:
+				if _, ok := prog.FieldOffset(v.Obj, v.FieldName, true); !ok {
+					t.Fatal(v)
+				}
+				loads++
+			case *ir.StoreFieldInst:
+				if v.FieldName != "$start" {
+					t.Fatal(v)
+				}
+				writes++
+			case *ir.MapGetInst, *ir.MapSetInst, *ir.BoxValueInst, *ir.UnboxValueInst:
+				t.Fatalf("unexpected dynamic capture operation %v", v)
+			}
+		}
+	}
+	if loads != 2 || writes != 1 {
+		t.Fatal(prog.Dump())
+	}
+}
+
+func TestClassHeaderAndInheritedOffsets(t *testing.T) {
+	prepared := preparedForPipeline(t, `public class Base { public int $first = 1; }
+ public class Child extends Base { public int $second = 2; }
+ Child $child = new Child();
+ echo $child->first;`)
+	if prepared.HasErrors() {
+		t.Fatal(prepared.Diagnostics)
+	}
+	prog, err := ir.LowerAndVerify(prepared, "class_header", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := prog.ClassLayouts["Child"]
+	if child == nil || child.FieldOffsets["first"] != 16 || child.FieldOffsets["second"] != 24 || child.AllocSize < 32 {
+		t.Fatalf("layout: %+v", child)
+	}
+	child.FieldOffsets["first"] = 8
+	if ir.NewVerifier().Verify(prog) == nil {
+		t.Fatal("accepted overlapping dynamic head")
+	}
+}

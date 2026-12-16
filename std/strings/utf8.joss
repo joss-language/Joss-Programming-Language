@@ -1,0 +1,158 @@
+// Text indices count UTF-8 code points. Tagged binary strings use byte
+// indices, even when their payload happens to contain UTF-8 sequences.
+public func __joss_utf8_length(string $owner): int {
+    int $size = __joss_view_size($owner)
+    ($size == 0 || __joss_binary_length($owner) >= 0) ? {
+        return $size
+    }
+    int $base = __joss_view_base($owner)
+    int $count = 0
+    int $index = 0
+    while ($index < $size) {
+        int $byte = joss_raw_byte($base + $index)
+        ($byte < 128 || $byte >= 192) ? {
+            $count++
+        }
+        $index++
+    }
+    return $count
+}
+
+public func __joss_utf8_suffix(string $owner, int $start) : string {
+    return __joss_utf8_substr($owner, $start, 9223372036854775807)
+}
+
+// A positive slice never adds two unbounded integers. A negative start
+// or length is relative to the end, so only those cases require a count.
+public func __joss_utf8_substr(string $owner, int $start, int $length) : string {
+    int $size = __joss_view_size($owner)
+    ($size == 0 || $length == 0 || $start >= $size) ? {
+        return ""
+    }
+    bool $binary = __joss_binary_length($owner) >= 0
+    int $total = $size
+    (!$binary && ($start < 0 || $length < 0)) ? {
+        $total = __joss_utf8_length($owner)
+    }
+    ($start < 0) ? {
+        $start = $total + $start
+        ($start < 0) ? {
+            $start = 0
+        }
+    }
+    ($start >= $total) ? {
+        return ""
+    }
+    ($length < 0) ? {
+        $length = ($total - $start) + $length
+    }
+    ($length <= 0) ? {
+        return ""
+    }
+    ($length > $total - $start) ? {
+        $length = $total - $start
+    }
+
+    int $base = __joss_view_base($owner)
+    ($binary) ? {
+        return __joss_view_snapshot($base + $start, $length)
+    }
+    int $end = $start + $length
+    int $first = $size
+    int $index = 0
+    int $point = 0
+    while ($index < $size) {
+        int $byte = joss_raw_byte($base + $index)
+        ($byte < 128 || $byte >= 192) ? {
+            ($point == $end) ? {
+                break
+            }
+            ($point == $start) ? {
+                $first = $index
+            }
+            $point++
+        }
+        $index++
+    }
+    return __joss_view_snapshot($base + $first, $index - $first)
+}
+
+// These built-ins are policy-level string operations. They deliberately use
+// the UTF-8 view primitives above so JIT and AOT share one implementation.
+public func __joss_utf8_strpos(string $haystack, string $needle) : mixed {
+    int $size = __joss_view_size($haystack)
+    int $width = __joss_view_size($needle)
+    ($width == 0) ? {
+        return 0
+    }
+    ($width > $size) ? {
+        return false
+    }
+    // Prefix lengths let overlapping matches reuse comparisons. No temporary
+    // substring is allocated for each candidate in the input.
+    int $pattern = __joss_view_base($needle)
+    array<int> $prefix = [0]
+    int $matched = 0
+    int $i = 1
+    while ($i < $width) {
+        int $next = joss_raw_byte($pattern + $i)
+        while ($matched > 0 && $next != joss_raw_byte($pattern + $matched)) {
+            $matched = $prefix [$matched - 1]
+        }
+        ($next == joss_raw_byte($pattern + $matched)) ? {
+            $matched++
+        }
+        $prefix [] = $matched
+        $i++
+    }
+    int $base = __joss_view_base($haystack)
+    bool $binary = __joss_binary_length($haystack) >= 0
+    int $position = 0
+    $matched = 0
+    $i = 0
+    while ($i < $size) {
+        int $byte = joss_raw_byte($base + $i)
+        while ($matched > 0 && $byte != joss_raw_byte($pattern + $matched)) {
+            $matched = $prefix [$matched - 1]
+        }
+        ($byte == joss_raw_byte($pattern + $matched)) ? {
+            $matched++
+        }
+        ($matched == $width) ? {
+            return $position
+        }
+        ($i >= $width - 1) ? {
+            int $first = joss_raw_byte($base + ($i - ($width - 1)))
+            ($binary || $first < 128 || $first >= 192) ? {
+                $position++
+            }
+        }
+        $i++
+    }
+    return false
+}
+
+private func __joss_ascii_case(mixed $value, int $low, int $delta) : string {
+    string $source = ($value == null) ? "" : strval($value)
+    int $size = __joss_view_size($source)
+    int $base = __joss_view_base($source)
+    own < JossBuffer > $buffer = new JossBuffer($size)
+    int $index = 0
+    while ($index < $size) {
+        int $byte = joss_raw_byte($base + $index)
+        ($byte >= $low && $byte <= $low + 25) ? {
+            $byte = $byte + $delta
+        }
+        $buffer->appendByte($byte)
+        $index++
+    }
+    return $buffer->toString()
+}
+
+public func __joss_utf8_lower(mixed $value) : string {
+    return __joss_ascii_case($value, 65, 32)
+}
+
+public func __joss_utf8_upper(mixed $value) : string {
+    return __joss_ascii_case($value, 97, - 32)
+}

@@ -25,6 +25,10 @@ type Analyzer struct {
 	enums              map[string]Enum
 	enumTokens         map[string]functionDeclaration
 	file               string
+	rawAllowed         bool
+	unsafeDepth        int
+	externs            map[string]bool
+	movingOwner        parser.Expression
 	currentClass       string
 	inConstructor      bool
 	currentReturnType  typesystem.Type
@@ -45,6 +49,7 @@ func analyzeWithFacts(units []SourceUnit, environment Environment) ([]diagnostic
 	facts := NewAnalysisFacts()
 	a := &Analyzer{
 		environment:       environment,
+		externs:           make(map[string]bool),
 		functions:         make(map[string]functionDeclaration),
 		classes:           make(map[string]Class),
 		classTokens:       make(map[string]functionDeclaration),
@@ -86,9 +91,10 @@ func analyzeWithFacts(units []SourceUnit, environment Environment) ([]diagnostic
 	return items, facts, a.environment
 }
 
-func (a *Analyzer) withSourceFile(file string, analyze func()) {
-	previousFile := a.file
-	a.file = file
-	defer func() { a.file = previousFile }()
+func (a *Analyzer) withSourceUnit(unit SourceUnit, analyze func()) {
+	previousFile, previousRaw := a.file, a.rawAllowed
+	a.file = unit.Path
+	a.rawAllowed = unit.Authority.AllowsRaw(unit.Path, unit.Program)
+	defer func() { a.file, a.rawAllowed = previousFile, previousRaw }()
 	analyze()
 }

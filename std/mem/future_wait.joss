@@ -1,0 +1,64 @@
+// The caller holds the allocation lock for every operation in this file.
+// A waiting task owns its stack record (next, event, backlink) until removal.
+// Completion can signal all subscribers without allocating or retaining them.
+private func __joss_future_subscribe(int $target, int $record): int {
+    unsafe {
+        explicit * int $done = $target + 56
+        (* $done != 0) ? {
+            return 0
+        }
+        explicit * int $head = $target + 64
+        int $previous = * $head
+        explicit * int $next = $record
+        (* $next) = $previous
+        explicit * int $back = $record + 16
+        (* $back) = $target + 64
+        (* $head) = $record
+        ($previous != 0) ? {
+            explicit * int $oldBack = $previous + 16
+            (* $oldBack) = $record
+        }
+    }
+    return 1
+}
+
+private func __joss_future_unsubscribe(int $record) : void {
+    unsafe {
+        explicit * int $next = $record
+        int $following = * $next
+        explicit * int $back = $record + 16
+        int $previous = * $back
+        explicit * int $link = $previous
+        (* $link) = $following
+        ($following != 0) ? {
+            explicit * int $newBack = $following + 16
+            (* $newBack) = $previous
+        }
+    }
+}
+
+private func __joss_future_notify(int $target) : void {
+    unsafe {
+        explicit * int $head = $target + 64
+        int $record = * $head
+        while ($record != 0) {
+            explicit * int $event = $record + 8
+            joss_channel_event_signal(* $event)
+            explicit * int $next = $record
+            $record = * $next
+        }
+    }
+}
+
+// Unlike I/O token withdrawal, unregistering a task wait is also a
+// cancellation checkpoint. Always clear the slot before reporting cancellation.
+private func __joss_future_wait_update(int $future, int $event) : int {
+    int $running = 0
+    unsafe {
+        explicit * int $slot = $future + 48
+        (* $slot) = $event
+        explicit * int $cancelled = $future + 40
+        $running = * $cancelled == 0 ? 1 : 0
+    }
+    return $running
+}

@@ -34,37 +34,40 @@ func (b *MachineCodeBuilder) emitNativeWaitSafepointArgs(entry, platform string,
 	const record = 32
 	const argument = record + parkedRecordBytes
 	locals := byte((argument+argc*8+7)&^15 + 8)
-	b.emitBytes(0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57)
-	b.emitBytes(0x48, 0x83, 0xEC, locals) // shadow space, record, argument, alignment
-	b.emitBytes(0x48, 0x89, 0x4C, 0x24, argument)
+	b.emitX64Register("Push", x64RBX, x64RBP, x64RSI, x64RDI, x64R12, x64R13, x64R14, x64R15)
+	b.emitX64Form("Subtract64Imm8", x64RSP, uint32(locals)) // shadow space, record, argument, alignment
+	b.emitX64Memory("Store", x64RCX, x64RSP, int32(argument))
 	if argc >= 2 {
-		b.emitBytes(0x48, 0x89, 0x54, 0x24, argument+8)
+		b.emitX64Memory("Store", x64RDX, x64RSP, int32(argument+8))
 	}
 	if argc >= 3 {
-		b.emitBytes(0x4C, 0x89, 0x44, 0x24, argument+16)
+		b.emitX64Memory("Store", x64R8, x64RSP, int32(argument+16))
 	}
 	if argc == 4 {
-		b.emitBytes(0x4C, 0x89, 0x4C, 0x24, argument+24)
+		b.emitX64Memory("Store", x64R9, x64RSP, int32(argument+24))
 	}
-	b.emitBytes(0x48, 0xC7, 0x44, 0x24, record+parkedFuture, 0, 0, 0, 0)
-	b.emitBytes(0x48, 0x8D, 0x4C, 0x24, record)
+	b.emitX64Form("Write64MemoryStackOffset8", x64RSP, uint32(record+parkedFuture))
+	b.emitX64Form("Word32", 0)
+	b.emitX64Memory("Address", x64RCX, x64RSP, int32(record))
 	b.emitCallLabel("__joss_gc_park_worker")
-	b.emitBytes(0x48, 0x8B, 0x4C, 0x24, argument)
+	b.emitX64Memory("Load", x64RCX, x64RSP, int32(argument))
 	if argc >= 2 {
-		b.emitBytes(0x48, 0x8B, 0x54, 0x24, argument+8)
+		b.emitX64Memory("Load", x64RDX, x64RSP, int32(argument+8))
 	}
 	if argc >= 3 {
-		b.emitBytes(0x4C, 0x8B, 0x44, 0x24, argument+16)
+		b.emitX64Memory("Load", x64R8, x64RSP, int32(argument+16))
 	}
 	if argc == 4 {
-		b.emitBytes(0x4C, 0x8B, 0x4C, 0x24, argument+24)
+		b.emitX64Memory("Load", x64R9, x64RSP, int32(argument+24))
 	}
 	b.emitCallLabel(platform)
-	b.emitBytes(0x49, 0x89, 0xC4) // mov r12, rax without touching the published stack
-	b.emitBytes(0x48, 0x8D, 0x4C, 0x24, record)
+	b.emitX64Form("Mov", x64R12, x64RAX) // mov r12, rax without touching the published stack
+	b.emitX64Memory("Address", x64RCX, x64RSP, int32(record))
 	b.emitCallLabel("__joss_gc_unpark_worker")
-	b.emitBytes(0x4C, 0x89, 0xE0, 0x48, 0x83, 0xC4, locals) // mov rax, r12; add rsp, locals
-	b.emitBytes(0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5F, 0x5E, 0x5D, 0x5B, 0xC3)
+	b.emitX64Form("Mov", x64RAX, x64R12)
+	b.emitX64Form("Add64Imm8", x64RSP, uint32(locals)) // mov rax, r12; add rsp, locals
+	b.emitX64Register("Pop", x64R15, x64R14, x64R13, x64R12, x64RDI, x64RSI, x64RBP, x64RBX)
+	b.emitX64Form("Return")
 	b.defineLabel(platform)
 }
 
@@ -72,48 +75,52 @@ func (b *MachineCodeBuilder) emitGCParkedWorkers() {
 	b.defineLabel("__joss_gc_park_worker") // rcx = record
 	for _, offset := range []uint32{dataOffActiveArena, dataOffRequestState} {
 		b.emitMovRAXData(offset)
-		b.emitBytes(0x48, 0x85, 0xC0)
+		b.emitX64Form("Test", x64RAX, x64RAX)
 		b.emitJneLabel(".gc_park_ret")
 	}
 	b.emitMovRAXData(dataOffGCWorkerFuture)
-	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitX64Form("Test", x64RAX, x64RAX)
 	b.emitJeLabel(".gc_park_ret")
 	b.emitLeaRDXData(dataOffStackBottom)
-	b.emitBytes(0x48, 0x8B, 0x12) // mov rdx, [rdx]
-	b.emitBytes(0x48, 0x89, 0x41, parkedFuture, 0x48, 0x89, 0x49, parkedStackLow, 0x48, 0x89, 0x51, parkedStackHigh)
+	b.emitX64Memory("Load", x64RDX, x64RDX, 0) // mov rdx, [rdx]
+	b.emitX64Memory("Store", x64RAX, x64RCX, int32(parkedFuture))
+	b.emitX64Memory("Store", x64RCX, x64RCX, int32(parkedStackLow))
+	b.emitX64Memory("Store", x64RDX, x64RCX, int32(parkedStackHigh))
 	b.emitMovRAXData(dataOffExceptionVal)
-	b.emitBytes(0x48, 0x89, 0x41, parkedException)
+	b.emitX64Memory("Store", x64RAX, x64RCX, int32(parkedException))
 	b.emitLeaRDXData(dataOffTaskRoots)
-	b.emitBytes(0x48, 0x89, 0x51, parkedRootsLow)
+	b.emitX64Memory("Store", x64RDX, x64RCX, int32(parkedRootsLow))
 	b.emitLeaRDXData(dataOffTaskRootsEnd)
-	b.emitBytes(0x48, 0x89, 0x51, parkedRootsHigh)
+	b.emitX64Memory("Store", x64RDX, x64RCX, int32(parkedRootsHigh))
 	b.emitGCParkedLock(".gc_park_lock")
 	b.emitMovRAXData(dataOffGCParkedHead)
-	b.emitBytes(0x48, 0x89, 0x01) // record.next = head
+	b.emitX64Memory("Store", x64RAX, x64RCX, 0) // record.next = head
 	b.emitMovDataRCX(dataOffGCParkedHead)
 	b.emitLeaRDXData(dataOffGCParkedCount)
-	b.emitBytes(0xF0, 0x48, 0xFF, 0x02) // increment the published count
+	b.emitX64Form("AtomicIncrement64", x64RDX) // increment the published count
 	b.emitGCParkedUnlock()
 	b.defineLabel(".gc_park_ret")
-	b.emitBytes(0xC3)
+	b.emitX64Form("Return")
 
 	b.defineLabel("__joss_gc_unpark_worker") // rcx = record
-	b.emitBytes(0x48, 0x83, 0x79, parkedFuture, 0)
+	b.emitX64Form("Compare64MemoryOffset8", x64RCX, uint32(parkedFuture), 0)
 	b.emitJeLabel(".gc_unpark_ret")
 	b.emitGCParkedLock(".gc_unpark_lock")
 	b.emitLeaRDXData(dataOffGCParkedHead)
 	b.defineLabel(".gc_unpark_find")
-	b.emitBytes(0x48, 0x8B, 0x02, 0x48, 0x39, 0xC8) // current = *link, compare with record
+	b.emitX64Memory("Load", x64RAX, x64RDX, 0)
+	b.emitX64Form("Compare", x64RAX, x64RCX) // current = *link, compare with record
 	b.emitJeLabel(".gc_unpark_unlink")
-	b.emitBytes(0x48, 0x89, 0xC2) // link = &current.next
+	b.emitX64Form("Mov", x64RDX, x64RAX) // link = &current.next
 	b.emitJmpLabel(".gc_unpark_find")
 	b.defineLabel(".gc_unpark_unlink")
-	b.emitBytes(0x48, 0x8B, 0x01, 0x48, 0x89, 0x02) // *link = record.next
+	b.emitX64Memory("Load", x64RAX, x64RCX, 0)
+	b.emitX64Memory("Store", x64RAX, x64RDX, 0) // *link = record.next
 	b.emitLeaRDXData(dataOffGCParkedCount)
-	b.emitBytes(0xF0, 0x48, 0xFF, 0x0A)
+	b.emitX64Form("AtomicDecrement64", x64RDX)
 	b.emitGCParkedUnlock()
 	b.defineLabel(".gc_unpark_ret")
-	b.emitBytes(0xC3)
+	b.emitX64Form("Return")
 }
 
 func (b *ARM64Builder) emitNativeWaitSafepoint(entry, platform string) {
@@ -215,30 +222,32 @@ func (b *ARM64Builder) emitGCParkedLock(label string) {
 	b.emitLoadDataAddr(regX1, dataOffGCParkedLock)
 	b.emitLoadImm64(regX2, 1)
 	b.defineLabel(label)
-	b.emitInst(0x885FFC23) // ldaxr w3, [x1]
+	b.registers.write(&b.text, "arm64.LdaxrW", regX3, regX1) // ldaxr w3, [x1]
 	b.emitCmp(regX3, regXZR)
 	b.emitBranchCond(condNE, label)
-	b.emitInst(0x88037C22) // stxr w3, w2, [x1]
+	b.registers.write(&b.text, "arm64.StxrW", regX3, regX2, regX1) // stxr w3, w2, [x1]
 	b.emitCmp(regX3, regXZR)
 	b.emitBranchCond(condNE, label)
 }
 
 func (b *ARM64Builder) emitGCParkedUnlock() {
 	b.emitLoadDataAddr(regX1, dataOffGCParkedLock)
-	b.emitInst(0x889FFC3F) // stlr wzr, [x1]
+	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1) // stlr wzr, [x1]
 }
 
 func (b *MachineCodeBuilder) emitGCParkedLock(label string) {
 	b.emitLeaRDXData(dataOffGCParkedLock)
 	b.defineLabel(label)
-	b.emitBytes(0xB8, 1, 0, 0, 0, 0x87, 0x02, 0x85, 0xC0) // xchg eax,[rdx]; test eax,eax
+	b.emitX64MoveInt(x64RAX, 1)
+	b.emitX64Form("Exchange32", x64RAX, x64RDX)
+	b.emitX64Pair32("Test32", x64RAX, x64RAX) // xchg eax,[rdx]; test eax,eax
 	b.emitJeLabel(label + "_acquired")
-	b.emitBytes(0xF3, 0x90) // pause
+	b.emitX64Form("Pause") // pause
 	b.emitJmpLabel(label)
 	b.defineLabel(label + "_acquired")
 }
 
 func (b *MachineCodeBuilder) emitGCParkedUnlock() {
 	b.emitLeaRDXData(dataOffGCParkedLock)
-	b.emitBytes(0xC7, 0x02, 0, 0, 0, 0) // mov dword ptr [rdx], 0
+	b.emitX64Form("Write32", x64RDX, 0) // mov dword ptr [rdx], 0
 }

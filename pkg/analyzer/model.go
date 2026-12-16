@@ -4,11 +4,13 @@
 package analyzer
 
 import (
+	"github.com/jossecurity/joss/internal/sourceauth"
 	"github.com/jossecurity/joss/pkg/parser"
 	"github.com/jossecurity/joss/pkg/typesystem"
 )
 
 type SourceUnit struct {
+	Authority  sourceauth.Grant
 	Path       string
 	Program    *parser.Program
 	SourceHash [32]byte // SHA-256 of the input that produced Program, when available.
@@ -34,6 +36,7 @@ type Callable struct {
 	Owner        string
 	File         string
 	IsAbstract   bool
+	IsStatic     bool
 }
 
 type Field struct {
@@ -52,14 +55,15 @@ type Interface struct {
 }
 
 type Class struct {
-	Name       string
-	SuperClass string
-	Interfaces []string
-	Methods    map[string]Callable
-	Fields     map[string]Field
-	Visibility string
-	File       string
-	IsAbstract bool
+	Name           string
+	TypeParameters []string
+	SuperClass     string
+	Interfaces     []string
+	Methods        map[string]Callable
+	Fields         map[string]Field
+	Visibility     string
+	File           string
+	IsAbstract     bool
 }
 
 type Enum struct {

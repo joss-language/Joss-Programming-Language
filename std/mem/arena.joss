@@ -48,7 +48,7 @@ public class JossArena {
         }
         int $requested = ($bytes > 0) ? $bytes : 8
         int $aligned = intval(($requested + 7) / 8) * 8
-        (($this->maxBytes > 0) && (($this->used + $aligned) > $this->maxBytes)) ? {
+        (($this->maxBytes > 0) && ($aligned > $this->maxBytes - $this->used)) ? {
             $this->lastError = "JOSS-MEM-007: presupuesto de arena excedido"
             return 0
         }
@@ -65,7 +65,7 @@ public class JossArena {
 
         int $cap = intval($this->chunkCaps [$this->current])
         int $offset = intval($this->chunkUsed [$this->current])
-        (($offset + $aligned) > $cap) ? {
+        ($aligned > $cap - $offset) ? {
             int $nextCap = ($aligned > $this->capacity) ? $aligned : $this->capacity
             int $next = JossOS::allocRaw($nextCap)
             ($next == 0) ? {
@@ -129,10 +129,18 @@ public class JossArena {
         return $moved
     }
 
-    public func writeWord(ArenaHandle $h, int $offset, int $value) : bool {
+    private func wordSlot(ArenaHandle $h, int $offset) : int {
         int $slot = $this->issuedSlot($h)
-        (($slot < 0) || ($offset < 0) || ($offset > ($this->sizes [$slot] - 8))) ? {
+        (($slot < 0) || ($offset < 0) || ($offset % 8 != 0) || ($offset > ($this->sizes [$slot] - 8))) ? {
             $this->lastError = "JOSS-MEM-003: acceso a ArenaHandle inválido o fuera de rango"
+            return - 1
+        }
+        return $slot
+    }
+
+    public func writeWord(ArenaHandle $h, int $offset, int $value) : bool {
+        int $slot = $this->wordSlot($h, $offset)
+        ($slot < 0) ? {
             return false
         }
         __joss_mem_write_word($this->addresses [$slot] + $offset, $value)
@@ -140,10 +148,17 @@ public class JossArena {
     }
 
     public func readWord(ArenaHandle $h, int $offset) : int {
-        int $slot = $this->issuedSlot($h)
-        (($slot < 0) || ($offset < 0) || ($offset > ($this->sizes [$slot] - 8))) ? {
-            $this->lastError = "JOSS-MEM-003: acceso a ArenaHandle inválido o fuera de rango"
+        int $slot = $this->wordSlot($h, $offset)
+        ($slot < 0) ? {
             return 0
+        }
+        return __joss_mem_read_word($this->addresses [$slot] + $offset)
+    }
+
+    public func readChecked(ArenaHandle $h, int $offset) : int {
+        int $slot = $this->wordSlot($h, $offset)
+        guard ($slot >= 0) : {
+            throw "JOSS-MEM-003: invalid region read"
         }
         return __joss_mem_read_word($this->addresses [$slot] + $offset)
     }
@@ -253,27 +268,71 @@ public class JossArena {
     }
 }
 
+// A lexical region owns only explicit reservations. Its budget includes
+// alignment padding. JossArena allocates the first chunk lazily.
+public class JossRegion {
+    private JossArena $arena
+    private bool $active = false
+
+    public func Init(int $capacity = 65536) : void {
+        guard (!$this->active && $capacity > 0 && $capacity <= 1073741824) : {
+            throw "JOSS-MEM-007: invalid region capacity"
+        }
+        $this->arena = new JossArena($capacity)
+        $this->arena->setMaxBytes($capacity)
+        $this->active = true
+    }
+
+    public func allocChecked(int $bytes) : ArenaHandle {
+        guard ($this->active && $bytes > 0) : {
+            throw "JOSS-MEM-007: invalid region reservation"
+        }
+        ArenaHandle $handle = $this->arena->allocChecked($bytes)
+        guard ($this->arena->isHandleValid($handle)) : {
+            throw "JOSS-MEM-007: region reservation failed"
+        }
+        return $handle
+    }
+
+    public func isHandleValid(ArenaHandle $handle): bool {
+        return $this->active && $this->arena->isHandleValid($handle)
+    }
+
+    public func writeWord(ArenaHandle $handle, int $offset, int $value): bool {
+        guard ($this->active && $this->arena->writeWord($handle, $offset, $value)) : {
+            throw "JOSS-MEM-003: invalid region write"
+        }
+        return true
+    }
+
+    public func readWord(ArenaHandle $handle, int $offset): int {
+        guard ($this->active) : {
+            throw "JOSS-MEM-003: invalid region read"
+        }
+        return $this->arena->readChecked($handle, $offset)
+    }
+
+    public func bytesUsed(): int {
+        return $this->active ? $this->arena->bytesUsed() : 0
+    }
+
+    public func free(): void {
+        ($this->active) ? {
+            $this->active = false
+            $this->arena->destroy()
+        }
+    }
+}
+
 // Runtime arena ABI, implemented in Joss over native raw allocation.
 // Layout (64-bit words): arena=[head, defaultCap], chunk=[next, used, cap, data...].
 // These functions deliberately allocate no Joss objects, so the native runtime
 // can call them while an arena is already active without allocator recursion.
-public func __joss_mem_read_word(int $address) : int {
-    int $result = 0
-    unsafe {
-        explicit * int $word = $address
-        $result = * $word
-    }
-    return $result
-}
-
-public func __joss_mem_write_word(int $address, int $value) : void {
-    unsafe {
-        explicit * int $word = $address
-        (* $word) = $value
-    }
-}
-
 public func __joss_arena_new_chunk(int $capacity) : int {
+    // The chunk and the raw allocator add 24 and 16 bytes respectively.
+    guard ($capacity > 0 && $capacity <= 9223372036854775767) : {
+        return 0
+    }
     int $chunk = JossOS::allocRaw(24 + $capacity)
     ($chunk == 0) ? {
         return 0
@@ -301,15 +360,16 @@ public func __joss_arena_create(int $initialCapacity) : int {
 }
 
 public func __joss_arena_alloc(int $arena, int $bytes) : int {
-    ($arena == 0) ? {
+    // Reject impossible rounded capacities before adding the padding.
+    ($arena == 0 || $bytes < 0 || $bytes > 9223372036854775760) ? {
         return 0
     }
     int $requested = ($bytes > 0) ? $bytes : 8
-    int $aligned = intval(($requested + 7) / 8) * 8
+    int $aligned = (($requested + 7) >> 3) << 3
     int $head = __joss_mem_read_word($arena)
     int $used = ($head != 0) ? __joss_mem_read_word($head + 8) : 0
     int $capacity = ($head != 0) ? __joss_mem_read_word($head + 16) : 0
-    (($head == 0) || (($used + $aligned) > $capacity)) ? {
+    (($head == 0) || ($aligned > $capacity - $used)) ? {
         int $defaultCapacity = __joss_mem_read_word($arena + 8)
         int $nextCapacity = ($aligned > $defaultCapacity) ? $aligned : $defaultCapacity
         int $next = __joss_arena_new_chunk($nextCapacity)
@@ -358,11 +418,13 @@ public func __joss_arena_reset(int $arena) : int {
     }
     int $capacity = __joss_mem_read_word($head + 16)
     int $used = __joss_mem_read_word($head + 8)
-    ($capacity > ($defaultCapacity * 2)) ? {
-        JossOS::freeRaw($head)
-        $head = __joss_arena_new_chunk($defaultCapacity)
-        __joss_mem_write_word($arena, $head)
-        return 1
+    ($capacity - $defaultCapacity > $defaultCapacity) ? {
+        int $replacement = __joss_arena_new_chunk($defaultCapacity)
+        ($replacement != 0) ? {
+            __joss_mem_write_word($arena, $replacement)
+            JossOS::freeRaw($head)
+            return 1
+        }
     }
     __joss_mem_write_word($head, 0)
     __joss_mem_write_word($head + 8, 0)

@@ -63,6 +63,14 @@ atribuível a `Otro*`.
 
 ---
 
+### Inteiros de largura fixa
+
+Em variáveis locais use `explicit i8 $x = -128`. Omitir `explicit` gera `JOSS-MEM-005`. É possível copiar um valor do mesmo tipo ou inicializá-lo com um literal inteiro dentro do intervalo. `explicit i8 $x = 128` gera `JOSS-TYPE-002`. Reatribuições inválidas geram `JOSS-TYPE-001`. Strings e conversões de uma variável `int` sem prova do intervalo são rejeitadas. `i64` mantém uma identidade distinta de `int`.
+
+Em destinos de 64 bits, `sizeof` e `alignof` retornam 1, 2, 4 e 8 bytes para larguras de 8, 16, 32 e 64 bits. Para N bits, os tipos com sinal (`i8`, `i16`, `i32`, `i64`) vão de −2^(N−1) a 2^(N−1)−1. Os tipos sem sinal (`u8`, `u16`, `u32`, `u64`, `usize`) vão de 0 a 2^N−1. `usize` tem 64 bits. Literais positivos chegam até 2^63−1. O backend reserva uma palavra por variável local. O tamanho declarado não garante acessos dessa largura por ponteiros.
+
+Um `struct` conserva sua identidade na atribuição. `sizeof(T)` inclui um cabeçalho de 8 bytes, uma palavra de 8 bytes por campo em ordem de declaração e preenchimento final até um múltiplo de 16. `alignof(T)` retorna 8. Um `struct` de dois campos ocupa 32 bytes. Esse formato corresponde a objetos gerenciados por Joss. A compatibilidade por valor em `extern` não é garantida.
+
 ## 2. Inferência e formas de declarar variáveis
 
 Joss combina a agilidade da inferência moderna com a segurança das linguagens fortemente tipadas:

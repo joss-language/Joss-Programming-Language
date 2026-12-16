@@ -1,0 +1,4 @@
+public func twice(int $n): int { return $n * 2 }
+print(twice(21))
+print(strlen("café"))
+print(json_decode("[\"one\",\"two\"]")[1])

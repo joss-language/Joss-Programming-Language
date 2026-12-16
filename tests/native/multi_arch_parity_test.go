@@ -79,7 +79,7 @@ try {
 
 	units := []analyzer.SourceUnit{{Path: "parity.joss", Program: prog}}
 	for _, unit := range std.GetStdlibUnits() {
-		if unit.Path == "<std/auth/auth.joss>" || unit.Path == "<std/http/session_host.joss>" || unit.Path == "<std/strings/strings.joss>" || strings.HasPrefix(unit.Path, "<std/date/") {
+		if unit.Path == "<std/auth/auth.joss>" || unit.Path == "<std/http/session_host.joss>" || unit.Path == "<std/strings/strings.joss>" || unit.Path == "<std/system/events.joss>" || strings.HasPrefix(unit.Path, "<std/date/") {
 			units = append(units, unit)
 		}
 	}
@@ -162,8 +162,7 @@ try {
 }
 
 // TestMultiArchAndDistro_WebServerParity verifies the Joss-owned HTTP server
-// loop is emitted on targets with a socket ABI and explicitly rejected on
-// Windows ARM64 until that ABI is implemented.
+// loop is emitted on all seven targets without an ISA-specific facade.
 func TestMultiArchAndDistro_WebServerParity(t *testing.T) {
 	source := `
 public class Main {
@@ -223,13 +222,13 @@ public class HttpServer {
 				t.Fatalf("Binary size for %s too small: %d bytes", target.DashString(), len(binBytes))
 			}
 
-			if !strings.Contains(asmListing, "fn_Server_start:") {
-				t.Fatalf("[%s] asmListing does not define fn_Server_start", target.DashString())
+			if strings.Contains(asmListing, "fn_Server_start:") || !strings.Contains(asmListing, "fn_HttpServer_start:") {
+				t.Fatalf("[%s] expected a direct call to the Joss HTTP implementation", target.DashString())
 			}
 
 			// Ensure the accept loop exists (not a dummy exit stub!)
-			if !strings.Contains(asmListing, "accept") && !strings.Contains(asmListing, "Accept") && !strings.Contains(asmListing, "srv_") {
-				t.Fatalf("[%s] fn_Server_start appears to be a stub without a server loop", target.DashString())
+			if !strings.Contains(asmListing, "accept") && !strings.Contains(asmListing, "Accept") {
+				t.Fatalf("[%s] fn_HttpServer_start appears to be a stub without a server loop", target.DashString())
 			}
 		})
 	}

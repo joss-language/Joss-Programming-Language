@@ -1,25 +1,25 @@
 // DNS-over-TCP against a configured numeric recursive server.
 public class JossLinuxDNS {
-    public static func connectSystem(string $host, int $port): mixed {
-        guard ($port > 0 && $port <= 65535) : {
+    public static func connectSystem(string $host, int $port, int $timeoutMs = 0): mixed {
+        guard ($port > 0 && $port <= 65535 && $timeoutMs >= 0 && $timeoutMs <= 2147483647) : {
             return null
         }
         array<int> $numeric = JossIPAddress::parse($host)
         (count($numeric) > 0) ? {
-            return JossLinuxTCP::connectBytes($numeric, $port)
+            return JossLinuxTCP::connectBytes($numeric, $port, $timeoutMs)
         }
         array<JossDNSAddress> $local = JossLinuxDNSConfig::hosts(self::readConfig("/etc/hosts"), $host)
         (count($local) > 0) ? {
-            return self::connectCandidates($local, $port)
+            return self::connectCandidates($local, $port, $timeoutMs)
         }
         JossDNSConfiguration $config = JossLinuxDNSConfig::parse(self::readConfig("/etc/resolv.conf"))
         foreach (JossLinuxDNSConfig::candidates($host, $config) as $name) {
             foreach ([1, 28] as $kind) {
                 foreach ($config->servers as $server) {
                     try {
-                        JossDNSReply $reply = self::lookup($name, $kind, $server)
+                        JossDNSReply $reply = self::lookup($name, $kind, $server, 53, $timeoutMs > 0 ? $timeoutMs : 5000)
                         ($reply->code == 0) ? {
-                            mixed $socket = self::connectCandidates($reply->addresses, $port)
+                            mixed $socket = self::connectCandidates($reply->addresses, $port, $timeoutMs)
                             ($socket !== null) ? {
                                 return $socket
                             }
@@ -37,9 +37,9 @@ public class JossLinuxDNS {
         return null
     }
 
-    private static func connectCandidates(array<JossDNSAddress> $addresses, int $port) : mixed {
+    private static func connectCandidates(array<JossDNSAddress> $addresses, int $port, int $timeoutMs) : mixed {
         foreach ($addresses as $address) {
-            mixed $socket = JossLinuxTCP::connectBytes($address->bytes, $port)
+            mixed $socket = JossLinuxTCP::connectBytes($address->bytes, $port, $timeoutMs)
             ($socket !== null) ? {
                 return $socket
             }

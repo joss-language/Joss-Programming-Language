@@ -22,124 +22,131 @@ func (b *MachineCodeBuilder) emitDesktopHost() {
 	desktop := b.guiMode && b.target.OS == "windows"
 	b.defineLabel(desktopModeSymbol)
 	if desktop {
-		b.emitBytes(0xB8, 1, 0, 0, 0, 0xC3)
+		b.emitX64MoveInt(x64RAX, 1)
+		b.emitX64Form("Return")
 	} else {
-		b.emitBytes(0x31, 0xC0, 0xC3)
+		b.emitX64Pair32("Xor32", x64RAX, x64RAX)
+		b.emitX64Form("Return")
 	}
 	b.defineLabel(desktopOpenSymbol)
 	if !desktop {
-		b.emitBytes(0x31, 0xC0, 0xC3)
+		b.emitX64Pair32("Xor32", x64RAX, x64RAX)
+		b.emitX64Form("Return")
 		return
 	}
 	const shellOffset = 48
 	const frameBytes = 168
-	b.emitBytes(0x48, 0x81, 0xEC)
-	b.emitU32(frameBytes)
-	b.emitBytes(0x31, 0xC0) // zero the SHELLEXECUTEINFOA
+	b.emitX64Form("Subtract64Imm32", x64RSP, frameBytes)
+	b.emitX64Pair32("Xor32", x64RAX, x64RAX) // zero the SHELLEXECUTEINFOA
 	for offset := shellOffset; offset < shellOffset+desktopShellSize; offset += 8 {
-		b.emitBytes(0x48, 0x89, 0x84, 0x24)
-		b.emitU32(uint32(offset))
+		b.emitX64Form("StoreStackOffset32", x64RAX, x64RSP, uint32(offset))
 	}
-	b.emitBytes(0x48, 0x89, 0x4C, 0x24, shellOffset+32) // lpParameters
-	b.emitBytes(0xC7, 0x44, 0x24, shellOffset)
-	b.emitU32(desktopShellSize)
-	b.emitBytes(0xC7, 0x44, 0x24, shellOffset+4)
-	b.emitU32(desktopShellFlags)
+	b.emitX64Memory("Store", x64RCX, x64RSP, int32(shellOffset+32)) // lpParameters
+	b.emitX64Form("Write32MemoryStackOffset8", x64RSP, uint32(shellOffset), uint32(desktopShellSize))
+	b.emitX64Form("Write32MemoryStackOffset8", x64RSP, uint32(shellOffset+4), uint32(desktopShellFlags))
 	b.emitLeaRAXString(desktopBrowser)
-	b.emitBytes(0x48, 0x89, 0x44, 0x24, shellOffset+24)
-	b.emitBytes(0xC7, 0x44, 0x24, shellOffset+48, 1, 0, 0, 0) // SW_SHOWNORMAL
-	b.emitBytes(0x48, 0x8D, 0x4C, 0x24, shellOffset)
+	b.emitX64Memory("Store", x64RAX, x64RSP, int32(shellOffset+24))
+	b.emitX64Form("Write32MemoryStackOffset8", x64RSP, uint32(shellOffset+48), 1) // SW_SHOWNORMAL
+	b.emitX64Memory("Address", x64RCX, x64RSP, int32(shellOffset))
 	b.emitPlatformImportCall("SHELL32.dll", "ShellExecuteExA")
-	b.emitBytes(0x85, 0xC0)
+	b.emitX64Pair32("Test32", x64RAX, x64RAX)
 	b.emitJeLabel(".desktop_open_failed")
-	b.emitBytes(0x48, 0x8B, 0x8C, 0x24)
-	b.emitU32(shellOffset + 104) // hProcess
-	b.emitBytes(0x48, 0x85, 0xC9)
+	b.emitX64Form("LoadStackOffset32", x64RCX, x64RSP, shellOffset+104) // hProcess
+	b.emitX64Form("Test", x64RCX, x64RCX)
 	b.emitJeLabel(".desktop_open_failed")
 	b.emitPlatformImportCall("KERNEL32.dll", "GetProcessId")
-	b.emitBytes(0x85, 0xC0)
+	b.emitX64Pair32("Test32", x64RAX, x64RAX)
 	b.emitJeLabel(".desktop_close_process")
-	b.emitBytes(0x89, 0x44, 0x24, shellOffset+8) // scratch process ID
+	b.emitX64Form("WriteRegister32StackOffset8", x64RAX, x64RSP, uint32(shellOffset+8)) // scratch process ID
 	b.emitPlatformImportCall("KERNEL32.dll", "GetProcessHeap")
-	b.emitBytes(0x48, 0x89, 0x44, 0x24, shellOffset+16) // process heap
-	b.emitBytes(0x48, 0x89, 0xC1, 0xBA, 8, 0, 0, 0)     // HEAP_ZERO_MEMORY
-	b.emitBytes(0x41, 0xB8)
-	b.emitU32(desktopWatchBytes)
+	b.emitX64Memory("Store", x64RAX, x64RSP, int32(shellOffset+16)) // process heap
+	b.emitX64Form("Mov", x64RCX, x64RAX)
+	b.emitX64MoveInt(x64RDX, 8) // HEAP_ZERO_MEMORY
+	b.emitX64MoveInt(x64R8, desktopWatchBytes)
 	b.emitPlatformImportCall("KERNEL32.dll", "HeapAlloc")
-	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitX64Form("Test", x64RAX, x64RAX)
 	b.emitJeLabel(".desktop_close_process")
-	b.emitBytes(0x8B, 0x4C, 0x24, shellOffset+8, 0x89, 0x08) // store process ID
-	b.emitBytes(0x48, 0x89, 0x44, 0x24, shellOffset+32)      // retain context on registration failure
-	b.emitBytes(0x49, 0x89, 0xC1)                            // callback context
-	b.emitBytes(0x48, 0x8D, 0x4C, 0x24, shellOffset)         // output wait handle
-	b.emitBytes(0x48, 0x8B, 0x94, 0x24)
-	b.emitU32(shellOffset + 104)
+	b.emitX64Form("ReadRegister32StackOffset8", x64RCX, x64RSP, uint32(shellOffset+8))
+	b.emitX64Form("WriteRegister32", x64RCX, x64RAX)                // store process ID
+	b.emitX64Memory("Store", x64RAX, x64RSP, int32(shellOffset+32)) // retain context on registration failure
+	b.emitX64Form("Mov", x64R9, x64RAX)                             // callback context
+	b.emitX64Memory("Address", x64RCX, x64RSP, int32(shellOffset))  // output wait handle
+	b.emitX64Form("LoadStackOffset32", x64RDX, x64RSP, shellOffset+104)
 	b.emitLeaR8Label(desktopWatch)
-	b.emitBytes(0xC7, 0x44, 0x24, 32)
-	b.emitU32(desktopWaitMS)
-	b.emitBytes(0xC7, 0x44, 0x24, 40)
-	b.emitU32(desktopWaitFlags)
+	b.emitX64Form("Write32MemoryStackOffset8", x64RSP, 32, uint32(desktopWaitMS))
+	b.emitX64Form("Write32MemoryStackOffset8", x64RSP, 40, uint32(desktopWaitFlags))
 	b.emitPlatformImportCall("KERNEL32.dll", "RegisterWaitForSingleObject")
-	b.emitBytes(0x85, 0xC0)
+	b.emitX64Pair32("Test32", x64RAX, x64RAX)
 	b.emitJneLabel(".desktop_open_done")
-	b.emitBytes(0x48, 0x8B, 0x4C, 0x24, shellOffset+16, 0x31, 0xD2)
-	b.emitBytes(0x4C, 0x8B, 0x44, 0x24, shellOffset+32)
+	b.emitX64Memory("Load", x64RCX, x64RSP, int32(shellOffset+16))
+	b.emitX64Pair32("Xor32", x64RDX, x64RDX)
+	b.emitX64Memory("Load", x64R8, x64RSP, int32(shellOffset+32))
 	b.emitPlatformImportCall("KERNEL32.dll", "HeapFree")
 	b.defineLabel(".desktop_close_process")
-	b.emitBytes(0x48, 0x8B, 0x8C, 0x24)
-	b.emitU32(shellOffset + 104)
+	b.emitX64Form("LoadStackOffset32", x64RCX, x64RSP, shellOffset+104)
 	b.emitPlatformImportCall("KERNEL32.dll", "CloseHandle")
 	b.defineLabel(".desktop_open_failed")
-	b.emitBytes(0x31, 0xC0)
+	b.emitX64Pair32("Xor32", x64RAX, x64RAX)
 	b.defineLabel(".desktop_open_done")
-	b.emitBytes(0x48, 0x81, 0xC4)
-	b.emitU32(frameBytes)
-	b.emitBytes(0xC3)
+	b.emitX64Form("Add64Imm32", x64RSP, frameBytes)
+	b.emitX64Form("Return")
 	// A browser may keep background processes after its app window closes.
 	// Observe its window while it lives and exit on window or process shutdown.
 	b.defineLabel(desktopWatch)
-	b.emitBytes(0x48, 0x83, 0xEC, 40, 0x84, 0xD2) // test timedOut
+	b.emitX64Form("Subtract64Imm8", x64RSP, 40)
+	b.emitX64Form("TestByte32Pair", x64RDX, x64RDX) // test timedOut
 	b.emitJeLabel(".desktop_exit")
-	b.emitBytes(0x48, 0x8B, 0x41, 8, 0x48, 0x85, 0xC0) // observed HWND
+	b.emitX64Memory("Load", x64RAX, x64RCX, 8)
+	b.emitX64Form("Test", x64RAX, x64RAX) // observed HWND
 	b.emitJeLabel(".desktop_discover")
-	b.emitBytes(0x48, 0x89, 0xC1)
+	b.emitX64Form("Mov", x64RCX, x64RAX)
 	b.emitPlatformImportCall("USER32.dll", "IsWindowVisible")
-	b.emitBytes(0x85, 0xC0)
+	b.emitX64Pair32("Test32", x64RAX, x64RAX)
 	b.emitJneLabel(".desktop_watch_return")
 	b.defineLabel(".desktop_exit")
-	b.emitBytes(0x31, 0xC9)
+	b.emitX64Pair32("Xor32", x64RCX, x64RCX)
 	b.emitPlatformImportCall("KERNEL32.dll", "ExitProcess")
 	b.defineLabel(".desktop_discover")
-	b.emitBytes(0x48, 0x89, 0xCA)
+	b.emitX64Form("Mov", x64RDX, x64RCX)
 	b.emitLeaRCXLabel(desktopFindWindow)
 	b.emitPlatformImportCall("USER32.dll", "EnumWindows")
 	b.defineLabel(".desktop_watch_return")
-	b.emitBytes(0x48, 0x83, 0xC4, 40, 0xC3)
+	b.emitX64Form("AddSmall", x64RSP, 40)
+	b.emitX64Form("Return")
 	b.defineLabel(desktopFindWindow)
-	b.emitBytes(0x48, 0x83, 0xEC, 56)
-	b.emitBytes(0x48, 0x89, 0x4C, 0x24, 32, 0x48, 0x89, 0x54, 0x24, 40)
-	b.emitBytes(0x48, 0x8D, 0x54, 0x24, 48)
+	b.emitX64Form("SubtractSmall", x64RSP, 56)
+	b.emitX64Memory("Store", x64RCX, x64RSP, 32)
+	b.emitX64Memory("Store", x64RDX, x64RSP, 40)
+	b.emitX64Memory("Address", x64RDX, x64RSP, 48)
 	b.emitPlatformImportCall("USER32.dll", "GetWindowThreadProcessId")
-	b.emitBytes(0x85, 0xC0)
+	b.emitX64Pair32("Test32", x64RAX, x64RAX)
 	b.emitJeLabel(".desktop_enum_next")
-	b.emitBytes(0x48, 0x8B, 0x54, 0x24, 40, 0x8B, 0x44, 0x24, 48, 0x3B, 0x02)
+	b.emitX64Memory("Load", x64RDX, x64RSP, 40)
+	b.emitX64Form("ReadRegister32StackOffset8", x64RAX, x64RSP, 48)
+	b.emitX64Form("CompareWithMemory32", x64RAX, x64RDX)
 	b.emitJneLabel(".desktop_enum_next")
-	b.emitBytes(0x48, 0x8B, 0x4C, 0x24, 32)
+	b.emitX64Memory("Load", x64RCX, x64RSP, 32)
 	b.emitPlatformImportCall("USER32.dll", "IsWindowVisible")
-	b.emitBytes(0x85, 0xC0)
+	b.emitX64Pair32("Test32", x64RAX, x64RAX)
 	b.emitJeLabel(".desktop_enum_next")
-	b.emitBytes(0x48, 0x8B, 0x4C, 0x24, 32)
+	b.emitX64Memory("Load", x64RCX, x64RSP, 32)
 	b.emitPlatformImportCall("USER32.dll", "GetWindowTextLengthW")
-	b.emitBytes(0x85, 0xC0)
+	b.emitX64Pair32("Test32", x64RAX, x64RAX)
 	b.emitJeLabel(".desktop_enum_next")
-	b.emitBytes(0x48, 0x8B, 0x54, 0x24, 40, 0x48, 0x8B, 0x44, 0x24, 32, 0x48, 0x89, 0x42, 8)
-	b.emitBytes(0x31, 0xC0, 0x48, 0x83, 0xC4, 56, 0xC3)
+	b.emitX64Memory("Load", x64RDX, x64RSP, 40)
+	b.emitX64Memory("Load", x64RAX, x64RSP, 32)
+	b.emitX64Memory("Store", x64RAX, x64RDX, 8)
+	b.emitX64Pair32("Xor32", x64RAX, x64RAX)
+	b.emitX64Form("AddSmall", x64RSP, 56)
+	b.emitX64Form("Return")
 	b.defineLabel(".desktop_enum_next")
-	b.emitBytes(0xB8, 1, 0, 0, 0, 0x48, 0x83, 0xC4, 56, 0xC3)
+	b.emitX64MoveInt(x64RAX, 1)
+	b.emitX64Form("Add64Imm8", x64RSP, 56)
+	b.emitX64Form("Return")
 }
 
 func (b *ARM64Builder) emitDesktopHost() {
-	if !programUsesAny(b.prog, desktopModeSymbol, desktopOpenSymbol) {
+	if !b.programUsesAny(desktopModeSymbol, desktopOpenSymbol) {
 		return
 	}
 	desktop := b.guiMode && b.target.OS == "windows"

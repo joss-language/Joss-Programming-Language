@@ -1,6 +1,7 @@
 package jit_test
 
 import (
+	"encoding/binary"
 	"os"
 	"runtime"
 	"testing"
@@ -34,16 +35,14 @@ func TestJITHostBridgeSupportMatchesCallbackABI(t *testing.T) {
 }
 
 func TestJIT_AllocateAndExecuteBasic(t *testing.T) {
-	if runtime.GOARCH != "amd64" {
-		t.Skip("JIT basic test is x86_64 amd64 only")
-	}
-
-	// x86_64 Machine Code:
-	// mov eax, 42   (B8 2A 00 00 00)
-	// ret           (C3)
-	code := []byte{
-		0xB8, 0x2A, 0x00, 0x00, 0x00, // mov eax, 42
-		0xC3, // ret
+	var code []byte
+	switch runtime.GOARCH {
+	case "amd64":
+		code = []byte{0xb8, 42, 0, 0, 0, 0xc3}
+	case "arm64":
+		code = []byte{0x40, 0x05, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6}
+	default:
+		t.Skipf("no JIT fixture for %s", runtime.GOARCH)
 	}
 
 	block, err := jit.AllocateExecutable(code)
@@ -56,7 +55,7 @@ func TestJIT_AllocateAndExecuteBasic(t *testing.T) {
 		}
 	}()
 
-	ret, err := jit.CallFunc0(block.Addr)
+	ret, err := block.WithEntry(jit.CallFunc0)
 	if err != nil {
 		t.Fatalf("CallFunc0 failed: %v", err)
 	}
@@ -67,12 +66,13 @@ func TestJIT_AllocateAndExecuteBasic(t *testing.T) {
 }
 
 func TestJIT_ArithmeticAdd(t *testing.T) {
-	if runtime.GOARCH != "amd64" {
-		t.Skip("JIT basic test is x86_64 amd64 only")
-	}
-
 	var code []byte
-	if runtime.GOOS == "windows" {
+	switch {
+	case runtime.GOARCH == "arm64":
+		code = []byte{0, 0, 1, 0x8b, 0xc0, 0x03, 0x5f, 0xd6}
+	case runtime.GOARCH != "amd64":
+		t.Skipf("no JIT fixture for %s", runtime.GOARCH)
+	case runtime.GOOS == "windows":
 		// Windows x64 ABI: arg1 in RCX, arg2 in RDX, return in RAX
 		// lea rax, [rcx + rdx]  -> 48 8D 04 11
 		// ret                   -> C3
@@ -80,7 +80,7 @@ func TestJIT_ArithmeticAdd(t *testing.T) {
 			0x48, 0x8D, 0x04, 0x11, // lea rax, [rcx + rdx]
 			0xC3, // ret
 		}
-	} else {
+	default:
 		// System V AMD64 ABI: arg1 in RDI, arg2 in RSI, return in RAX
 		// lea rax, [rdi + rsi]  -> 48 8D 04 37
 		// ret                   -> C3
@@ -96,8 +96,69 @@ func TestJIT_ArithmeticAdd(t *testing.T) {
 	}
 	defer block.Free()
 
-	ret, _ := jit.CallFunc2(block.Addr, 15, 27)
+	ret, err := block.WithEntry(func(entry uintptr) (uintptr, error) {
+		return jit.CallFunc2(entry, 15, 27)
+	})
+	if err != nil {
+		t.Fatalf("CallFunc2 failed: %v", err)
+	}
 	if ret != 42 {
 		t.Fatalf("expected return 42 (15 + 27), got %d", ret)
+	}
+}
+
+// Both independent ABI fixtures follow a relocated pointer at text+32 to
+// a constant slot, then increment and return the global it points to.
+// Two calls must observe the same live data after the staging bytes change.
+func TestJITRelocatedSections(t *testing.T) {
+	var fixture []byte
+	switch runtime.GOARCH {
+	case "amd64":
+		fixture = []byte{
+			0x48, 0x8b, 0x05, 25, 0, 0, 0, // load the literal at +32
+			0x48, 0x8b, 0x00, // read the constant slot
+			0x48, 0xff, 0x00, // increment the global
+			0x48, 0x8b, 0x00, 0xc3,
+		}
+	case "arm64":
+		fixture = []byte{
+			0x00, 0x01, 0x00, 0x58, // load the literal at +32
+			0x00, 0x00, 0x40, 0xf9, // read the constant slot
+			0x01, 0x00, 0x40, 0xf9,
+			0x21, 0x04, 0x00, 0x91,
+			0x01, 0x00, 0x00, 0xf9,
+			0x00, 0x00, 0x40, 0xf9, // read back the updated global
+			0xc0, 0x03, 0x5f, 0xd6,
+		}
+	default:
+		t.Skipf("no JIT fixture for %s", runtime.GOARCH)
+	}
+	page := os.Getpagesize()
+	raw := make([]byte, 3*page)
+	block, err := jit.AllocateJITImage(len(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := block.Free(); err != nil {
+			t.Error(err)
+		}
+	}()
+	copy(raw, fixture)
+	binary.LittleEndian.PutUint64(raw[32:], uint64(block.Addr)+uint64(page))
+	binary.LittleEndian.PutUint64(raw[page:], uint64(block.Addr)+2*uint64(page))
+	binary.LittleEndian.PutUint64(raw[2*page:], 41)
+	if err := block.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := block.FinalizeImage(40, 2*page); err != nil {
+		t.Fatal(err)
+	}
+	clear(raw)
+	for _, want := range []uintptr{42, 43} {
+		got, err := block.WithEntry(jit.CallFunc0)
+		if err != nil || got != want {
+			t.Fatalf("relocated image returned %d, %v, want %d", got, err, want)
+		}
 	}
 }

@@ -253,9 +253,11 @@ variable elimination only operate on pointers created by `alloca`, never on
 external memory. An address from a `region` cannot escape its block, and an
 `own<T>` becomes invalid after `move`.
 
-`region` bounds lexical borrows. Regular allocations stay in the memory
-scope that was active on entry to the block. Use `JossArena::withScope`
-to allocate in an arena with its own lifetime.
+A class resource of type `own<T>` requires a `public func free(): void` instance method. Initialize it with `new`, a function returning `own<T>`, or `move`. Resources still owned on scope exit are freed in reverse order. Do not call `free` manually.
+
+Inside `region $r { ... }`, `$r->allocChecked(8)` reserves eight bytes in the block arena. The handle belongs to that region and cannot escape. Other allocations keep their usual scope.
+
+Read-only views `slice<int>` and `slice<u8>` retain the owner. Use `new JossIntView($valores, 0, 2)` for two integers or `new JossByteView($texto, 0, 2)` for two bytes. Indices start at zero. Indexing and `subview(inicio, longitud)` check bounds and throw `JOSS-INDEX-001` for invalid ranges.
 
 ## Omissions and Compatibility
 

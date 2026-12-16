@@ -1,68 +1,160 @@
-// Canonical pure-Joss growable byte buffer (`std/mem/buffer.joss`).
-// Backed directly by `JossOS::allocRaw` / `JossOS::freeRaw` with deterministic
-// growth and explicit `free()` (zero GC overhead).
-public class JossBuffer {
-    public int $ptr = 0
-    public int $len = 0
-    public int $cap = 0
+// Take an independent managed copy. If the source contains NUL, keep a
+// tagged length and the payload together in a single managed allocation.
+public func __joss_view_snapshot(int $data, int $bytes): string {
+    ($bytes == 0) ? {
+        return ""
+    }
+    guard ($data != 0 && $bytes > 0 && $bytes <= 9223372036854775775) : {
+        throw "JOSS-MEM-007: invalid byte snapshot"
+    }
+    int $offset = 0
+    (__joss_view_has_nul($data, $bytes)) ? {
+        $offset = 24
+    }
+    string $copy = __joss_os_alloc($bytes + $offset + 1)
+    int $base = __joss_view_storage($copy)
+    guard ($base != 0) : {
+        throw "JOSS-MEM-007: unable to allocate byte snapshot"
+    }
+    int $payload = $base + $offset
+    JossOS::copyRaw($payload, $data, $bytes)
+    JossOS::zeroRaw($payload + $bytes, 1)
+    ($offset != 0) ? {
+        __joss_view_init_binary($base, $payload, $bytes)
+    }
+    return $copy
+}
 
-    public func Init(int $initialCap = 64): void {
-        int $c = ($initialCap > 0) ? $initialCap : 64
-        $this->ptr = JossOS::allocRaw($c)
-        $this->len = 0
-        $this->cap = ($this->ptr != 0) ? $c : 0
+// The limit is expressed in elements and includes room for the raw allocation
+// header. When doubling would exceed it, request exactly the remaining need.
+public func __joss_mem_growth_capacity(int $current, int $required, int $limit) : int {
+    guard ($current > 0 && $current <= $limit && $required >= 0 && $required <= $limit) : {
+        return 0
+    }
+    int $next = $current
+    while ($next < $required) {
+        ($next > $limit - $next) ? {
+            return $required
+        }
+        $next = $next * 2
+    }
+    return $next
+}
+
+// The private handle owns both the header and its backing allocation.
+public class JossBuffer {
+    private int $handle = 0
+
+    public func Init(int $initialCap = 64) : void {
+        int $capacity = ($initialCap == 0) ? 64 : $initialCap
+        int $next = __joss_buffer_create($capacity)
+        guard ($next != 0) : {
+            throw "JOSS-MEM-007: unable to allocate byte buffer"
+        }
+        $this->free()
+        $this->handle = $next
     }
 
     public func len(): int {
-        return $this->len
+        ($this->handle == 0) ? {
+            return 0
+        }
+        return __joss_mem_read_word($this->handle + 8)
     }
 
-    public func cap(): int {
-        return $this->cap
+    public func cap() : int {
+        ($this->handle == 0) ? {
+            return 0
+        }
+        return __joss_mem_read_word($this->handle + 16)
     }
 
-    public func ensure(int $extra): bool {
-        int $needed = $this->len + $extra
-        ($needed <= $this->cap) ? {
-            return true
-        }
-        int $newCap = ($this->cap > 0) ? ($this->cap * 2) : 64
-        while ($newCap < $needed) {
-            $newCap = $newCap * 2
-        }
-        int $newPtr = JossOS::allocRaw($newCap)
-        ($newPtr == 0) ? {
+    public func ensure(int $extra) : bool {
+        int $length = $this->len()
+        guard ($this->handle != 0 && $length >= 0 && $extra >= 0 && $extra <= 9223372036854775791 - $length) : {
             return false
         }
-        ($this->ptr != 0) ? {
-            JossOS::copyRaw($newPtr, $this->ptr, $this->len)
-            JossOS::freeRaw($this->ptr)
+        return __joss_buffer_grow($this->handle, $length + $extra) == 1
+    }
+
+    private func storeByte(int $index, int $value): void {
+        // Copy the low byte through the header's private scratch word.
+        // This keeps the store bounded even at the last byte of a page.
+        int $slot = $this->handle + 24
+        __joss_mem_write_word($slot, $value)
+        JossOS::copyRaw(__joss_mem_read_word($this->handle) + $index, $slot, 1)
+    }
+
+    public func appendByte(int $value): void {
+        guard ($this->ensure(1)) : {
+            throw "JOSS-MEM-007: unable to append byte"
         }
-        $this->ptr = $newPtr
-        $this->cap = $newCap
-        return true
+        int $length = $this->len()
+        $this->storeByte($length, $value)
+        __joss_mem_write_word($this->handle + 8, $length + 1)
+    }
+
+    public func appendString(string $value): void {
+        int $extra = __joss_view_size($value)
+        guard ($this->ensure($extra)) : {
+            throw "JOSS-MEM-007: unable to append string"
+        }
+        int $length = $this->len()
+        int $data = __joss_mem_read_word($this->handle)
+        JossOS::copyRaw($data + $length, __joss_view_base($value), $extra)
+        __joss_mem_write_word($this->handle + 8, $length + $extra)
+    }
+
+    public func append(string $value): void {
+        $this->appendString($value)
+    }
+
+    public func appendInt(int $value): void {
+        $this->appendString(strval($value))
+    }
+
+    public func get(int $index): int {
+        guard ($index >= 0 && $index < $this->len()) : {
+            throw "JOSS-MEM-007: byte index out of bounds"
+        }
+        return joss_raw_byte(__joss_mem_read_word($this->handle) + $index)
+    }
+
+    public func set(int $index, int $value): void {
+        guard ($index >= 0 && $index < $this->len()) : {
+            throw "JOSS-MEM-007: byte index out of bounds"
+        }
+        $this->storeByte($index, $value)
+    }
+
+    public func toString(): string {
+        ($this->handle == 0) ? {
+            return ""
+        }
+        return __joss_view_snapshot(__joss_mem_read_word($this->handle), $this->len())
     }
 
     public func reset() : void {
-        $this->len = 0
+        ($this->handle != 0) ? {
+            __joss_mem_write_word($this->handle + 8, 0)
+        }
     }
 
     public func free() : void {
-        ($this->ptr != 0) ? {
-            JossOS::freeRaw($this->ptr)
-            $this->ptr = 0
-        }
-        $this->len = 0
-        $this->cap = 0
+        int $owned = $this->handle
+        $this->handle = 0
+        __joss_buffer_destroy($owned)
     }
 }
 
-// Runtime ByteBuffer ABI policy. Layout: [data pointer, length, capacity].
-// C reads and writes bytes through this stable layout, while Joss exclusively
-// owns allocation, growth/copy and deterministic release.
-public func __joss_buffer_create(int $initialCapacity) : int {
+// Runtime ByteBuffer ABI: [data pointer, length, capacity], followed by
+// one private scratch word used for bounded single-byte writes.
+public func __joss_buffer_create(int $initialCapacity): int {
+    guard ($initialCapacity >= 0 && $initialCapacity <= 9223372036854775791) : {
+        return 0
+    }
     int $capacity = ($initialCapacity >= 16) ? $initialCapacity : 16
-    int $buffer = JossOS::allocRaw(24)
+    int $buffer = JossOS::allocRaw(32)
     ($buffer == 0) ? {
         return 0
     }
@@ -83,37 +175,32 @@ public func __joss_buffer_grow(int $buffer, int $requiredCapacity) : int {
         return 0
     }
     int $capacity = __joss_mem_read_word($buffer + 16)
-    ($requiredCapacity <= $capacity) ? {
-        return 1
+    int $data = __joss_mem_read_word($buffer)
+    int $length = __joss_mem_read_word($buffer + 8)
+    guard ($data != 0 && $length >= 0 && $length <= $capacity) : {
+        return 0
     }
-    int $nextCapacity = ($capacity > 0) ? ($capacity * 2) : 16
-    while ($nextCapacity < $requiredCapacity) {
-        $nextCapacity = $nextCapacity * 2
+    int $nextCapacity = __joss_mem_growth_capacity($capacity, $requiredCapacity, 9223372036854775791)
+    ($nextCapacity == 0) ? {
+        return 0
+    }
+    ($nextCapacity == $capacity) ? {
+        return 1
     }
     int $next = JossOS::allocRaw($nextCapacity)
     ($next == 0) ? {
         return 0
     }
-    int $data = __joss_mem_read_word($buffer)
-    int $length = __joss_mem_read_word($buffer + 8)
-    (($data != 0) && ($length > 0)) ? {
-        JossOS::copyRaw($next, $data, $length)
-    }
-    ($data != 0) ? {
-        JossOS::freeRaw($data)
-    }
+    JossOS::copyRaw($next, $data, $length)
     __joss_mem_write_word($buffer, $next)
     __joss_mem_write_word($buffer + 16, $nextCapacity)
+    JossOS::freeRaw($data)
     return 1
 }
 
 public func __joss_buffer_destroy(int $buffer) : void {
-    ($buffer == 0) ? {
-        return
+    ($buffer != 0) ? {
+        JossOS::freeRaw(__joss_mem_read_word($buffer))
+        JossOS::freeRaw($buffer)
     }
-    int $data = __joss_mem_read_word($buffer)
-    ($data != 0) ? {
-        JossOS::freeRaw($data)
-    }
-    JossOS::freeRaw($buffer)
 }

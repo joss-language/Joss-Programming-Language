@@ -54,3 +54,31 @@ func TestCustomMiddlewareReceivesRequestAndHeaders(t *testing.T) {
 		t.Errorf("Expected header Bearer test-secret-token, got %q", capturedHeader)
 	}
 }
+
+func TestCustomMiddlewareRegistrationAndFailure(t *testing.T) {
+	r := NewRuntime()
+	defer r.Free()
+	r.RegisterNativeClasses()
+	r.Routes["GET"] = map[string]interface{}{"/test": map[string]interface{}{
+		"middleware": []string{"gate"},
+		"handler":    func([]interface{}) interface{} { t.Fatal("controller reached"); return nil },
+	}}
+	dispatch := func() (interface{}, error) { return r.Dispatch("GET", "/test", nil, nil) }
+	if _, err := dispatch(); err == nil {
+		t.Fatal("missing handler accepted")
+	}
+	r.executeRouterMethod(nil, "registerMiddleware", []interface{}{"gate", func([]interface{}) interface{} { return false }})
+	if _, err := dispatch(); err == nil {
+		t.Fatal("invalid response accepted")
+	}
+	blocked := &Instance{Fields: map[string]interface{}{"_type": "REDIRECT", "url": "/login"}}
+	r.executeRouterMethod(nil, "registerMiddleware", []interface{}{"gate", func(args []interface{}) interface{} {
+		if len(args) != 1 || args[0] != "gate" {
+			t.Fatalf("arguments: %v", args)
+		}
+		return blocked
+	}})
+	if got, err := dispatch(); err != nil || got != blocked {
+		t.Fatalf("dispatch got %v (%v)", got, err)
+	}
+}

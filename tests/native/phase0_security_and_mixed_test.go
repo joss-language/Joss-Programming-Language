@@ -2,10 +2,10 @@ package native_test
 
 import (
 	"bytes"
+	"crypto/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -99,9 +99,7 @@ func TestPhase0_NoHardcodedEnvMasterSecret(t *testing.T) {
 }
 
 func TestNative_UnixProcessEnvironmentParity(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		t.Skip("requires a Linux or macOS native runner")
-	}
+	t.Setenv("JOSS_ENV_KEY", rand.Text())
 	dir := t.TempDir()
 	source := filepath.Join(dir, "main.joss")
 	if err := os.WriteFile(source, []byte(`
@@ -153,5 +151,240 @@ func TestPhase0_ARM64RejectsSilentStubs(t *testing.T) {
 	emitter := native.SelectCodeEmitter(native.Target{OS: "linux", Arch: "arm64"}, false)
 	if _, _, err := emitter.Compile(program); err == nil || !strings.Contains(err.Error(), "JOSS-NATIVE-001") {
 		t.Fatalf("expected ARM64 to reject unimplemented file_exists with JOSS-NATIVE-001, got %v", err)
+	}
+}
+
+func TestNative_EnvironmentRuntimeFiles(t *testing.T) {
+	cli := buildJossCLIBinaryForTest(t)
+	dir := t.TempDir()
+	work := filepath.Join(dir, "app")
+	if err := os.Mkdir(work, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(file, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(work, file), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("main.joss", `
+print(env("JOSS_TEST_PARENT","fallback"))
+print(env("JOSS_TEST_RUNTIME","fallback"))
+print(env("JOSS_TEST_UTF8"))
+print(env("JOSS_TEST_EMPTY","bad") . "end")
+print(env("JOSS_TEST_MISSING",42))
+print(env("JOSS_TEST_DUPLICATE"))
+print(env("JOSS_TEST_EQUALS"))
+print(env("JOSS_TEST_MISSING") . "end")
+print(env("JOSS_TEST_QUOTED"))
+`)
+	// This binary is intentionally built without configuration to test runtime-only lookup.
+	binary := filepath.Join(work, "lookup.exe")
+	build := exec.Command(cli, "build", "main.joss", "-o", binary)
+	build.Dir = work
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v %s", err, out)
+	}
+	longValue := strings.Repeat("value", 160)
+	t.Setenv("JOSS_TEST_RUNTIME", longValue)
+	for _, key := range []string{"PARENT", "UTF8", "EMPTY", "MISSING", "DUPLICATE", "EQUALS", "QUOTED"} {
+		t.Setenv("JOSS_TEST_"+key, "")
+	}
+	config := "# header\r\n JOSS_TEST_UTF8 = \"café mañana\"\r\nJOSS_TEST_EMPTY=\nJOSS_TEST_DUPLICATE=first\nJOSS_TEST_DUPLICATE=second\nbad line\nJOSS_TEST_EQUALS=x=y=z\nJOSS_TEST_QUOTED=\"a b#c\""
+	check := func(first string) {
+		t.Helper()
+		want := first + "\n" + longValue + "\ncafé mañana\nend\n42\nsecond\nx=y=z\nend\na b#c\n"
+		for mode, cmd := range map[string]*exec.Cmd{"jit": exec.Command(cli, "run", "main.joss"), "aot": exec.Command(binary)} {
+			cmd.Dir = work
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+			if err := cmd.Run(); err != nil || stdout.String() != want || stderr.Len() != 0 {
+				t.Fatalf("%s: %v stdout=%q stderr=%q", mode, err, stdout.String(), stderr.String())
+			}
+		}
+	}
+	write("../env.joss", "JOSS_TEST_PARENT=parent\n"+config)
+	write(".env", "JOSS_TEST_PARENT='local'\n"+config)
+	check("local")
+	write("env.joss", "JOSS_TEST_PARENT=preferred\n"+config)
+	check("preferred")
+	write("env.joss", "")
+	write(".env", "")
+	check("parent")
+}
+
+func TestNative_EnvironmentOwnerReachability(t *testing.T) {
+	for _, target := range []native.Target{{OS: "windows", Arch: "amd64"}, {OS: "windows", Arch: "arm64"}, {OS: "linux", Arch: "amd64"}, {OS: "linux", Arch: "arm64"}, {OS: "darwin", Arch: "amd64"}, {OS: "darwin", Arch: "arm64"}, {OS: "android", Arch: "arm64"}} {
+		t.Run(target.OS+"_"+target.Arch, func(t *testing.T) {
+			p := lowerTestProgram(t, `print(env("JOSS_TEST_RUNTIME", "default"))`, "env_owner", target, true)
+			owner := p.Functions["__joss_builtin_env"]
+			if owner == nil || owner.SourceFile != "<std/system/environment.joss>" {
+				t.Fatal("missing shared environment owner")
+			}
+			adapter := p.Functions["__joss_process_environment"]
+			suffix := "posix"
+			if target.OS == "windows" {
+				suffix = "windows"
+			}
+			if adapter == nil || adapter.SourceFile != "<std/sys/environment."+suffix+".joss>" {
+				t.Fatal("incorrect process adapter")
+			}
+			warm, ok := p.Functions["main"].EntryBlock.Instructions[0].(*ir.CallInst)
+			if !ok || warm.Callee != "JossEnvironment_initialize" {
+				t.Fatal("environment not initialized before application code")
+			}
+			if _, err := native.BuildProgram(p, native.BuildOptions{Target: target, Backend: native.BackendNative, OutputPath: filepath.Join(t.TempDir(), "env_probe")}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	unused := lowerTestProgram(t, `print(123)`, "no_environment", native.HostTarget(), true)
+	for _, name := range []string{"__joss_builtin_env", "JossEnvironment_initialize", "__joss_process_environment"} {
+		if unused.Functions[name] != nil {
+			t.Fatalf("unexpected environment dependency %s", name)
+		}
+	}
+}
+
+func TestNative_EncryptedEnvironmentStartup(t *testing.T) {
+	cli := buildJossCLIBinaryForTest(t)
+	t.Setenv("JOSS_ENV_KEY", "")
+	t.Setenv("JOSS_MASTER_KEY", "")
+	t.Setenv("JOSS_PACKAGE_PROBE", "")
+	dir := t.TempDir()
+	source := filepath.Join(dir, "main.joss")
+	binary := filepath.Join(dir, "app.exe")
+	secret := rand.Text()
+	key := rand.Text() + "ñ🔐"
+	if err := os.WriteFile(source, []byte(`print("reached-main")
+print(env("JOSS_PACKAGE_PROBE", "missing"))`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	writeEnv := func(value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("JOSS_PACKAGE_PROBE="+value+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeEnv(secret)
+	run := func(command string, args ...string) (string, error) {
+		cmd := exec.Command(command, args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run(cli, "build", source, "-o", binary); err == nil || !strings.Contains(out, "JOSS_ENV_KEY") {
+		t.Fatalf("build without key: %v %q", err, out)
+	}
+	if _, err := os.Stat(binary); !os.IsNotExist(err) {
+		t.Fatal("published executable despite missing key")
+	}
+	t.Setenv("JOSS_ENV_KEY", key)
+	if out, err := run(cli, "build", source, "-o", binary); err != nil {
+		t.Fatalf("build: %v %s", err, out)
+	}
+	data, err := os.ReadFile(binary)
+	if err != nil || bytes.Contains(data, []byte(secret)) || bytes.Contains(data, []byte(key)) {
+		t.Fatal("plaintext or key present in native package")
+	}
+	writeEnv("changed-after-build")
+	t.Setenv("JOSS_ENV_KEY", "")
+	for _, password := range []string{"", rand.Text()} {
+		t.Setenv("JOSS_MASTER_KEY", password)
+		out, err := run(binary)
+		if err == nil || strings.Contains(out, "reached-main") || strings.Contains(out, secret) {
+			t.Fatalf("startup without valid key: %v", err)
+		}
+	}
+	t.Setenv("JOSS_MASTER_KEY", key)
+	if out, err := run(binary); err != nil || out != "reached-main\n"+secret+"\n" {
+		t.Fatalf("package not restored: %v (%d bytes)", err, len(out))
+	}
+}
+
+func TestNative_WebPackageRequiresKeyBeforeMain(t *testing.T) {
+	cli := buildJossCLIBinaryForTest(t)
+	dir := t.TempDir()
+	t.Setenv("JOSS_ENV_KEY", "")
+	t.Setenv("JOSS_MASTER_KEY", rand.Text())
+	t.Setenv("JOSS_WEB_PROBE", "")
+	for _, folder := range []string{"app", "config"} {
+		if err := os.Mkdir(filepath.Join(dir, folder), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for file, body := range map[string]string{
+		"main.joss": `print(env("JOSS_WEB_PROBE","wrong"))`,
+		"api.joss":  "", "routes.joss": "", "env.joss": "JOSS_WEB_PROBE=from-package\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command(cli, "build", "web")
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("web: %v %s", err, out)
+	}
+	work := filepath.Join(dir, "build")
+	if _, err := os.Stat(filepath.Join(work, "env.enc")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "env.joss"), []byte("JOSS_WEB_PROBE=wrong"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := func() (string, error) {
+		cmd := exec.Command(cli, "run", "main.joss")
+		cmd.Dir = work
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run(); err != nil || out != "from-package\n" {
+		t.Fatalf("packaged JIT: %v %s", err, out)
+	}
+	t.Setenv("JOSS_MASTER_KEY", "")
+	if out, err := run(); err == nil || strings.Contains(out, "from-package") {
+		t.Fatal("missing key did not stop packaged JIT")
+	}
+}
+
+func TestNative_EncryptedEnvironmentBeforeStaticsWithoutEnvCall(t *testing.T) {
+	cli := buildJossCLIBinaryForTest(t)
+	dir := t.TempDir()
+	t.Setenv("JOSS_ENV_KEY", rand.Text())
+	t.Setenv("JOSS_MASTER_KEY", "")
+	binary := filepath.Join(dir, "probe.exe")
+	source := `public func markStartup(): int {
+    print("reached-static")
+    return 42
+}
+public class Probe {
+    public static int $value = markStartup()
+}
+print("reached-main")
+print(Probe::$value)`
+	for name, body := range map[string]string{"main.joss": source, "env.joss": "PROBE=on"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	build := exec.Command(cli, "build", "main.joss", "-o", binary)
+	build.Dir = dir
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v %s", err, out)
+	}
+	run := func() (string, error) {
+		cmd := exec.Command(binary)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if out, err := run(); err != nil || out != "reached-static\nreached-main\n42\n" {
+		t.Fatalf("authenticated: %v %q", err, out)
+	}
+	t.Setenv("JOSS_ENV_KEY", "")
+	if out, err := run(); err == nil || strings.Contains(out, "reached-") || !strings.Contains(out, "JOSS_ENV_KEY") {
+		t.Fatalf("unauthenticated: %v %q", err, out)
 	}
 }

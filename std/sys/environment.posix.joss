@@ -1,0 +1,41 @@
+// The ABI supplies a null-terminated vector of C strings, valid for
+// the process lifetime (or the duration of a JIT invocation).
+extern "C" library "" {
+private func joss_process_envp(): int
+}
+
+public func __joss_process_environment(string $key): string {
+    int $size = __joss_view_size($key)
+    guard ($size > 0) : {
+        return ""
+    }
+    int $name = __joss_view_base($key)
+    int $cursor = 0
+    unsafe {
+        $cursor = joss_process_envp()
+    }
+    while ($cursor != 0) {
+        int $entry = __joss_mem_read_word($cursor)
+        ($entry == 0) ? {
+            break
+        }
+        $cursor = $cursor + 8
+        int $i = 0
+        while ($i < $size) {
+            int $c = joss_raw_byte($entry + $i)
+            ($c == 0 || $c == 61 || $c != joss_raw_byte($name + $i)) ? {
+                break
+            }
+            $i++
+        }
+        ($i == $size && joss_raw_byte($entry + $i) == 61) ? {
+            int $start = $entry + $i + 1
+            int $length = 0
+            while (joss_raw_byte($start + $length) != 0) {
+                $length++
+            }
+            return __joss_view_snapshot($start, $length)
+        }
+    }
+    return ""
+}

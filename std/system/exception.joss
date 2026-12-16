@@ -1,0 +1,18 @@
+// Ordinary Joss storage shared by JIT and AOT. Stack unwinding is separate.
+private class JossException {
+    private string $message = ""
+    private int $code = 0
+
+    public func Init(string $message = "", int $code = 0): void {
+        $this->message = $message
+        $this->code = $code
+    }
+
+    public func getMessage(): string {
+        return $this->message
+    }
+
+    public func getCode(): int {
+        return $this->code
+    }
+}

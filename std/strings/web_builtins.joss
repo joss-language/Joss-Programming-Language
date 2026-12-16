@@ -77,59 +77,7 @@ public func __joss_builtin_ord(string $value): int {
     return __joss_string_byte_at($value, 0)
 }
 
-private func __joss_hex_val(int $c): int {
-    ($c >= 48 && $c <= 57) ? {
-        return $c - 48
-    }
-    ($c >= 65 && $c <= 70) ? {
-        return $c - 55
-    }
-    ($c >= 97 && $c <= 102) ? {
-        return $c - 87
-    }
-    return - 1
-}
-
-public func __joss_builtin_urldecode(mixed $v) : string {
-    string $s = ($v == null) ? "" : strval($v)
-    (!str_contains($s, "%") &&!str_contains($s, "+")) ? {
-        return $s
-    }
-    array<string> $parts = []
-    int $i = 0
-    int $c = __joss_string_byte_at($s, $i)
-    while ($c != 0) {
-        ($c == 43) ? {
-            $parts [] = " "
-            $i = $i + 1
-        } : {
-            ($c == 37) ? {
-                int $b1 = __joss_string_byte_at($s, $i + 1)
-                int $b2 = ($b1 != 0) ? __joss_string_byte_at($s, $i + 2) : 0
-                int $h1 = __joss_hex_val($b1)
-                int $h2 = __joss_hex_val($b2)
-                ($h1 >= 0 && $h2 >= 0) ? {
-                    $parts [] = __joss_byte_string(($h1 * 16) + $h2)
-                    $i = $i + 3
-                } : {
-                    $parts [] = "%"
-                    $i = $i + 1
-                }
-            } : {
-                $parts [] = __joss_byte_string($c)
-                $i = $i + 1
-            }
-        }
-        $c = __joss_string_byte_at($s, $i)
-    }
-    return implode("", $parts)
-}
-
-public func __joss_builtin_rawurldecode(mixed $v) : string {
-    return __joss_builtin_urldecode($v)
-}
-
-private func __joss_trim_contains(string $character, mixed $cutset) : bool {
+private func __joss_trim_contains(string $character, mixed $cutset): bool {
     ($cutset != null) ? {
         return str_contains(strval($cutset), $character)
     }
@@ -138,76 +86,26 @@ private func __joss_trim_contains(string $character, mixed $cutset) : bool {
 }
 
 public func __joss_builtin_trim(mixed $v, mixed $cutset = null) : string {
+    return __joss_trim_edges($v, $cutset, true, true)
+}
+
+public func __joss_builtin_ltrim(mixed $v, mixed $cutset = null): string {
+    return __joss_trim_edges($v, $cutset, true, false)
+}
+
+public func __joss_builtin_rtrim(mixed $v, mixed $cutset = null): string {
+    return __joss_trim_edges($v, $cutset, false, true)
+}
+
+private func __joss_trim_edges(mixed $v, mixed $cutset, bool $left, bool $right): string {
     string $s = ($v == null) ? "" : strval($v)
     int $start = 0
     int $end = strlen($s)
-    while ($start < $end && __joss_trim_contains(substr($s, $start, 1), $cutset)) {
+    while ($left && $start < $end && __joss_trim_contains(substr($s, $start, 1), $cutset)) {
         $start = $start + 1
     }
-    while ($end > $start && __joss_trim_contains(substr($s, $end - 1, 1), $cutset)) {
+    while ($right && $end > $start && __joss_trim_contains(substr($s, $end - 1, 1), $cutset)) {
         $end = $end - 1
     }
     return substr($s, $start, $end - $start)
-}
-
-public func __joss_builtin_strtolower(mixed $v) : string {
-    string $s = ($v == null) ? "" : strval($v)
-    int $i = 0
-    int $c = __joss_string_byte_at($s, $i)
-    bool $needsChange = false
-    while ($c != 0) {
-        ($c >= 65 && $c <= 90) ? {
-            $needsChange = true
-            break
-        }
-        $i = $i + 1
-        $c = __joss_string_byte_at($s, $i)
-    }
-    (!$needsChange) ? {
-        return $s
-    }
-    array<string> $parts = []
-    int $j = 0
-    int $b = __joss_string_byte_at($s, $j)
-    while ($b != 0) {
-        ($b >= 65 && $b <= 90) ? {
-            $parts [] = __joss_byte_string($b + 32)
-        } : {
-            $parts [] = __joss_byte_string($b)
-        }
-        $j = $j + 1
-        $b = __joss_string_byte_at($s, $j)
-    }
-    return implode("", $parts)
-}
-
-public func __joss_builtin_strtoupper(mixed $v) : string {
-    string $s = ($v == null) ? "" : strval($v)
-    int $i = 0
-    int $c = __joss_string_byte_at($s, $i)
-    bool $needsChange = false
-    while ($c != 0) {
-        ($c >= 97 && $c <= 122) ? {
-            $needsChange = true
-            break
-        }
-        $i = $i + 1
-        $c = __joss_string_byte_at($s, $i)
-    }
-    (!$needsChange) ? {
-        return $s
-    }
-    array<string> $parts = []
-    int $j = 0
-    int $b = __joss_string_byte_at($s, $j)
-    while ($b != 0) {
-        ($b >= 97 && $b <= 122) ? {
-            $parts [] = __joss_byte_string($b - 32)
-        } : {
-            $parts [] = __joss_byte_string($b)
-        }
-        $j = $j + 1
-        $b = __joss_string_byte_at($s, $j)
-    }
-    return implode("", $parts)
 }

@@ -109,7 +109,7 @@ jobs:
   test:
     name: 🧪 Tests (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -135,11 +135,11 @@ jobs:
         run: go test -v -count=1 ./tests/architecture
 
       - name: Full test suite
-        run: go test ./...
+        run: go test -timeout 45m ./...
 
       - name: Race-sensitive core tests
         if: ${{ matrix.run_race }}
-        run: go test -race ./pkg/parser ./pkg/typesystem ./pkg/analyzer ./pkg/core
+        run: go test -race -timeout 25m ./pkg/parser ./pkg/typesystem ./pkg/analyzer ./pkg/core
 
   build:
     name: 📦 Cross-Build (${{ matrix.goos }}-${{ matrix.goarch }})

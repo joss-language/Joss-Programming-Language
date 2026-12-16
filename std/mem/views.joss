@@ -1,0 +1,62 @@
+// Check by subtraction before adding an offset or multiplying by a stride.
+private func __joss_view_range(int $size, int $start, int $length): void {
+    guard ($start >= 0 && $start <= $size && $length >= 0 && $length <= $size - $start) : {
+        throw "JOSS-INDEX-001: view outside owner"
+    }
+}
+
+public class JossIntView {
+    private array<int> $owner = []
+    private int $start = 0
+    private int $length = 0
+
+    public func Init(array<int> $owner, int $start, int $length): void {
+        __joss_view_range(count($owner), $start, $length)
+        $this->owner = $owner
+        $this->start = $start
+        $this->length = $length
+    }
+
+    public func len(): int {
+        return $this->length
+    }
+
+    public func get(int $index): int {
+        __joss_view_range($this->length, $index, 1)
+        __joss_view_range(count($this->owner), $this->start, $this->length)
+        return $this->owner [$this->start + $index]
+    }
+
+    public func subview(int $start, int $length): JossIntView {
+        __joss_view_range($this->length, $start, $length)
+        return new JossIntView($this->owner, $this->start + $start, $length)
+    }
+}
+
+public class JossByteView {
+    private string $owner = ""
+    private int $start = 0
+    private int $length = 0
+
+    public func Init(string $owner, int $start, int $length): void {
+        __joss_view_range(__joss_view_size($owner), $start, $length)
+        $this->owner = $owner
+        $this->start = $start
+        $this->length = $length
+    }
+
+    public func len(): int {
+        return $this->length
+    }
+
+    public func get(int $index): int {
+        __joss_view_range($this->length, $index, 1)
+        // Init validated the full range against the immutable string.
+        return joss_raw_byte(__joss_view_base($this->owner) + $this->start + $index)
+    }
+
+    public func subview(int $start, int $length): JossByteView {
+        __joss_view_range($this->length, $start, $length)
+        return new JossByteView($this->owner, $this->start + $start, $length)
+    }
+}

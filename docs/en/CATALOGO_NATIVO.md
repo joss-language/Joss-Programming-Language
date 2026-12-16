@@ -642,13 +642,13 @@ Implementación: [executeSEOMethod](../pkg/core/native_seo.go#L14).
 
 | Método | Retorno publicado al analizador |
 |---|---|
-| `canonical` | `SEO` |
-| `description` | `SEO` |
-| `keywords` | `SEO` |
-| `meta` | `SEO` |
-| `og` | `SEO` |
+| `canonical` | `void` |
+| `description` | `void` |
+| `keywords` | `void` |
+| `meta` | `void` |
+| `og` | `void` |
 | `render` | `string` |
-| `title` | `SEO` |
+| `title` | `void` |
 
 ## SQLite
 
@@ -943,9 +943,6 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `__joss_socket_recv_bytes`
 - `__joss_socket_send_bytes`
 - `__joss_socket_send_raw`
-- `__joss_storage_delete`
-- `__joss_storage_get`
-- `__joss_storage_put`
 - `__joss_string_byte_at`
 - `__joss_syscall`
 - `__joss_tcp_close`
@@ -1089,4 +1086,4 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `values`
 - `view`
 
-Total: 55 clases, 559 métodos y 179 built-ins.
+Total: 55 classes, 559 methods and 178 built-ins.

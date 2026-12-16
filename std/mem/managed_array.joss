@@ -1,0 +1,243 @@
+// Managed language arrays use [tag, length, capacity, items]. Both allocations
+// belong to the active request arena or the collector, never to JossRawVec.
+extern "C" library "" {
+public func joss_unbox_value(int $value): int
+public func __joss_managed_alloc(int $bytes): int
+}
+
+private func __joss_managed_array_new(int $requested): int {
+    // Reserve room for alignment and allocator metadata before multiplying.
+    guard ($requested >= 0 && $requested <= 1152921504606846967) : {
+        throw "JOSS-MEM-007: invalid array capacity"
+    }
+    int $capacity = ($requested < 64) ? 64 : $requested
+    int $header = __joss_managed_alloc(32)
+    guard ($header != 0) : {
+        throw "JOSS-MEM-007: unable to allocate array header"
+    }
+    int $items = __joss_managed_alloc($capacity * 8)
+    guard ($items != 0) : {
+        throw "JOSS-MEM-007: unable to allocate array data"
+    }
+    unsafe {
+        explicit * int $kind = $header
+        explicit * int $length = $header + 8
+        explicit * int $capSlot = $header + 16
+        explicit * int $dataSlot = $header + 24
+        (* $kind) = - 6838082708466679807
+        (* $length) = 0
+        (* $capSlot) = $capacity
+        (* $dataSlot) = $items
+    }
+    return $header
+}
+
+private func __joss_managed_array_reserve(int $header, int $needed): void {
+    guard ($header != 0 && $needed >= 0 && $needed <= 1152921504606846967) : {
+        throw "JOSS-MEM-007: invalid array growth"
+    }
+    unsafe {
+        explicit * int $kind = $header
+        guard (* $kind == - 6838082708466679807) : {
+            throw "JOSS-MEM-007: invalid array receiver"
+        }
+        explicit * int $length = $header + 8
+        explicit * int $capSlot = $header + 16
+        explicit * int $dataSlot = $header + 24
+        int $capacity = * $capSlot
+        ($needed <= $capacity) ? {
+            return
+        }
+        int $used = * $length
+        int $old = * $dataSlot
+        guard ($used >= 0 && $used <= $capacity && ($old != 0 || $used == 0)) : {
+            throw "JOSS-MEM-007: inconsistent array storage"
+        }
+        int $next = $needed
+        ($capacity <= 576460752303423483 && $capacity * 2 > $needed) ? {
+            $next = $capacity * 2
+        }
+        int $items = __joss_managed_alloc($next * 8)
+        guard ($items != 0) : {
+            throw "JOSS-MEM-007: unable to grow array"
+        }
+        int $i = 0
+        while ($i < $used) {
+            explicit * int $src = $old + $i * 8
+            explicit * int $dst = $items + $i * 8
+            (* $dst) = * $src
+            $i++
+        }
+        (* $dataSlot) = $items
+        (* $capSlot) = $next
+    }
+}
+
+// The caller provides a word in the element's existing representation.
+private func __joss_managed_array_push(int $header, int $value): int {
+    ($header == 0) ? {
+        return 0
+    }
+    unsafe {
+        explicit * int $kind = $header
+        guard (* $kind == - 6838082708466679807) : {
+            throw "JOSS-MEM-007: invalid array receiver"
+        }
+        explicit * int $length = $header + 8
+        explicit * int $capacity = $header + 16
+        explicit * int $data = $header + 24
+        int $used = * $length
+        guard ($used >= 0 && $used < 1152921504606846967) : {
+            throw "JOSS-MEM-007: invalid array length"
+        }
+        ($used >= * $capacity) ? {
+            __joss_managed_array_reserve($header, $used + 1)
+        }
+        int $base = * $data
+        explicit * int $slot = $base + $used * 8
+        (* $slot) = $value
+        (* $length) = $used + 1
+    }
+    return $header
+}
+
+// array_pop and end return the last element without mutating the array.
+private func __joss_managed_array_last(int $header) : int {
+    ($header == 0) ? {
+        return 0
+    }
+    int $value = 0
+    unsafe {
+        explicit * int $kind = $header
+        guard (* $kind == - 6838082708466679807) : {
+            throw "JOSS-MEM-007: invalid array receiver"
+        }
+        explicit * int $length = $header + 8
+        int $used = * $length
+        ($used > 0) ? {
+            explicit * int $data = $header + 24
+            int $base = * $data
+            explicit * int $slot = $base + ($used - 1) * 8
+            $value = * $slot
+        }
+    }
+    return $value
+}
+
+// Keep typed indices as integers. Only a dynamic index may need unboxing.
+// Maps retain the original key, including a key that looks like a number.
+// Their first word is JOSSMAP! (0x4A4F53534D415021).
+private func __joss_managed_array_get(int $receiver, int $key, int $dynamic, int $missing) : int {
+    int $header = joss_unbox_value($receiver)
+    guard ($header >= 4194304 && $header < 281474976710656) : {
+        return $missing
+    }
+    int $value = 0
+    unsafe {
+        explicit * int $kind = $header
+        (* $kind == 5354590099210326049) ? {
+            $value = __joss_managed_map_get($header, $key)
+        } : {
+            guard (* $kind == - 6838082708466679807) : {
+                return $missing
+            }
+            explicit * int $length = $header + 8
+            int $used = * $length
+            int $index = ($dynamic == 1) ? joss_unbox_value($key) : $key
+            guard ($index >= 0 && $index < $used) : {
+                return $missing
+            }
+            explicit * int $data = $header + 24
+            int $base = * $data
+            explicit * int $slot = $base + $index * 8
+            $value = * $slot
+        }
+    }
+    return($value == 0) ? $missing : $value
+}
+
+private func __joss_managed_array_set(int $receiver, int $key, int $value, int $dynamic): void {
+    int $header = joss_unbox_value($receiver)
+    guard ($header >= 4194304 && $header < 281474976710656) : {
+        return
+    }
+    unsafe {
+        explicit * int $kind = $header
+        (* $kind == 5354590099210326049) ? {
+            __joss_managed_map_set($header, $key, $value)
+            return
+        }
+        guard (* $kind == - 6838082708466679807) : {
+            throw "JOSS-MEM-007: invalid array receiver"
+        }
+        explicit * int $length = $header + 8
+        int $used = * $length
+        int $index = ($dynamic == 1) ? joss_unbox_value($key) : $key
+        ($index < 0) ? {
+            return
+        }
+        guard ($index < 1152921504606846967) : {
+            throw "JOSS-MEM-007: invalid array index"
+        }
+        explicit * int $capacity = $header + 16
+        ($index >= * $capacity) ? {
+            __joss_managed_array_reserve($header, $index + 1)
+        }
+        explicit * int $data = $header + 24
+        int $base = * $data
+        explicit * int $slot = $base + $index * 8
+        (* $slot) = $value
+        ($index >= $used) ? {
+            (* $length) = $index + 1
+        }
+    }
+}
+
+// A statically typed integer index is already a raw word. Only access
+// existing slots here. Boxed receivers, maps and growth use the full path.
+private func __joss_managed_array_read_int(int $header, int $index) : int {
+    guard ($header >= 4194304 && $header < 281474976710656 && $index >= 0) : {
+        return 0
+    }
+    unsafe {
+        explicit * int $kind = $header
+        guard (* $kind == - 6838082708466679807) : {
+            return __joss_managed_array_get($header, $index, 0, 0)
+        }
+        explicit * int $length = $header + 8
+        int $used = * $length
+        ($used >= 0 && $used <= 1152921504606846967) ? {
+            guard ($index < $used) : {
+                return 0
+            }
+            explicit * int $data = $header + 24
+            int $base = * $data
+            explicit * int $slot = $base + $index * 8
+            return * $slot
+        }
+    }
+    return __joss_managed_array_get($header, $index, 0, 0)
+}
+
+private func __joss_managed_array_write_int(int $header, int $index, int $value): void {
+    guard ($header >= 4194304 && $header < 281474976710656 && $index >= 0) : {
+        return
+    }
+    unsafe {
+        explicit * int $kind = $header
+        guard (* $kind == - 6838082708466679807) : {
+            __joss_managed_array_set($header, $index, $value, 0)
+            return
+        }
+        explicit * int $length = $header + 8
+        int $used = * $length
+        ($index < $used && $used <= 1152921504606846967) ? {
+            explicit * int $data = $header + 24
+            int $base = * $data
+            explicit * int $slot = $base + $index * 8
+            (* $slot) = $value
+            return
+        }
+    }
+    __joss_managed_array_set($header, $index, $value, 0)
+}

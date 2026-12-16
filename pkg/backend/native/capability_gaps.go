@@ -15,10 +15,7 @@ import (
 // project preparation that can touch external services, so unsupported AOT
 // features fail before those side effects occur.
 func ValidateAOTCapabilities(program *ir.Program, target Target) error {
-	if target.OS == "" {
-		target = HostTarget()
-	}
-	return validateSharedBackendCapabilities(program, target, false)
+	return ValidateAOTCapabilitiesForBackend(program, target, BackendNative)
 }
 
 // ValidateAOTCapabilitiesForBackend validates AOT capabilities for a specific
@@ -27,7 +24,14 @@ func ValidateAOTCapabilitiesForBackend(program *ir.Program, target Target, backe
 	if target.OS == "" {
 		target = HostTarget()
 	}
-	return validateSharedBackendCapabilitiesForBackend(program, target, false, backend)
+	if program == nil {
+		return fmt.Errorf("backend nativo: programa IR nulo")
+	}
+	linked, err := linkImageLibraries(program, target)
+	if err != nil {
+		return err
+	}
+	return validateSharedBackendCapabilitiesForBackend(linked, target, false, backend)
 }
 
 func isDatabaseHostBridgeRuntime(name string) bool {
@@ -91,17 +95,23 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 			report("product service " + strings.TrimPrefix(name, "fn_") + " (missing Joss implementation; placeholder emission is disabled)")
 		}
 	}
-	checkARM64Stub := func(name string) {
-		if target.Arch != "arm64" {
-			return
-		}
+	// HTTP helpers are ordinary linked Joss calls on every architecture.
+	// A remaining raw builtin would otherwise reach an undefined ABI.
+	checkBuiltinOwner := func(name string) {
 		clean := strings.TrimPrefix(name, "fn_")
-		if hasProgramFunction(program, clean) {
-			return
-		}
 		switch clean {
-		case "redirect", "json", "response":
-			report("arm64 intrinsic " + clean + " (not yet implemented for ARM64; silent stub disabled)")
+		case "__joss_zip_extract", "joss_zip_extract":
+			if !hasProgramFunction(program, clean) {
+				report("Zip::extract (native archive extraction is unavailable)")
+			}
+		case "file_get_contents", "__joss_file_get_bytes", "env", "mkdir", "is_dir", "is_file", "file_exists":
+			if !hasProgramFunction(program, clean) {
+				report(clean + " (missing Joss implementation)")
+			}
+		case "redirect", "response", "json", "session":
+			if !hasProgramFunction(program, clean) {
+				report("HTTP helper " + clean + " (missing Joss implementation)")
+			}
 		}
 	}
 	// Rendering is verified in the linked executable on Linux ARM64.
@@ -128,7 +138,7 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 				case *ir.CallBuiltinInst:
 					checkTargetBuiltin(call.BuiltinID)
 					checkProductShim(call.BuiltinID)
-					checkARM64Stub(call.BuiltinID)
+					checkBuiltinOwner(call.BuiltinID)
 					if call.BuiltinID == "json_decode" {
 						if !hasProgramFunction(program, "__joss_host_JSON_decode") && (!jitMode || !jit.SupportsInProcessHostBridge() || !jit.HasHostBridgeHandler("json_decode")) {
 							report("builtin json_decode (native implementation unavailable; JIT host callback unavailable)")
@@ -139,12 +149,12 @@ func validateSharedBackendCapabilitiesForBackend(program *ir.Program, target Tar
 					checkTargetBuiltin(call.Func)
 					checkDatabaseCall(call.Func)
 					checkProductShim(call.Func)
-					checkARM64Stub(call.Func)
+					checkBuiltinOwner(call.Func)
 				case *ir.CallInst:
 					checkTargetBuiltin(call.Callee)
 					checkDatabaseCall(call.Callee)
 					checkProductShim(call.Callee)
-					checkARM64Stub(call.Callee)
+					checkBuiltinOwner(call.Callee)
 					if program.Functions[call.Callee] == nil && isUnimplementedFrameworkTarget("fn_"+call.Callee) {
 						report("framework method " + call.Callee + " (missing Joss implementation; placeholder emission is disabled)")
 					}

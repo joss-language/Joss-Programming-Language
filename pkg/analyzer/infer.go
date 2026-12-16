@@ -14,6 +14,7 @@ func (a *Analyzer) inferExpression(expression parser.Expression, current *scope)
 	inferred := a.inferExpressionNode(expression, current)
 	if expression != nil && a.facts != nil {
 		a.facts.InferredTypes[expression] = inferred
+		a.validateOwnerUse(expression, inferred)
 	}
 	return inferred
 }
@@ -25,7 +26,7 @@ func (a *Analyzer) inferExpressionNode(expression parser.Expression, current *sc
 	switch node := expression.(type) {
 	case *parser.StringLiteral:
 		return typesystem.Type{Kind: typesystem.String}
-	case *parser.IntegerLiteral:
+	case *parser.IntegerLiteral, *parser.SizeOfExpression, *parser.AlignOfExpression:
 		return typesystem.Type{Kind: typesystem.Int}
 	case *parser.FloatLiteral:
 		return typesystem.Type{Kind: typesystem.Float}
@@ -36,7 +37,6 @@ func (a *Analyzer) inferExpressionNode(expression parser.Expression, current *sc
 	case *parser.NullLiteral:
 		return typesystem.Type{Kind: typesystem.Null}
 	case *parser.Identifier:
-		a.checkRawMemoryReference(node)
 		return a.inferIdentifier(node, current)
 	case *parser.ArrayLiteral:
 		var elemType *typesystem.Type
@@ -99,6 +99,9 @@ func (a *Analyzer) inferExpressionNode(expression parser.Expression, current *sc
 		if node.Operator == "-" && valueType.IsKnown() && !valueType.IsNumeric() {
 			a.invalidOperator(node.Token, node.Operator, valueType, typesystem.Type{})
 		}
+		if node.Operator == "-" && valueType.IsFixedInteger() {
+			return typesystem.Type{Kind: typesystem.Int}
+		}
 		return valueType
 	case *parser.ReferenceExpression:
 		valueType := a.inferExpression(node.Target, current)
@@ -108,7 +111,7 @@ func (a *Analyzer) inferExpressionNode(expression parser.Expression, current *sc
 		return valueType
 	case *parser.PostfixExpression:
 		valueType := a.inferExpression(node.Left, current)
-		if valueType.IsKnown() && !valueType.IsNumeric() {
+		if valueType.IsFixedInteger() || valueType.IsKnown() && !valueType.IsNumeric() {
 			a.invalidOperator(node.Token, node.Operator, valueType, typesystem.Type{})
 		}
 		return valueType
@@ -124,11 +127,11 @@ func (a *Analyzer) inferExpressionNode(expression parser.Expression, current *sc
 		a.mergeBranchInitialization(current, trueScope, falseScope, node.True, node.False)
 		return commonType(trueType, falseType)
 	case *parser.IndexExpression:
-		containerType := a.inferExpression(node.Left, current)
+		containerType := a.inferExpression(node.Left, current).AsSlice()
 		indexType := a.inferExpression(node.Index, current)
 		if containerType.IsKnown() {
 			switch containerType.Kind {
-			case typesystem.Array:
+			case typesystem.Array, typesystem.Slice:
 				if indexType.IsKnown() && indexType.Kind != typesystem.Int {
 					a.add("JOSS-TYPE-006", diagnostics.SeverityError, a.file, node.Token,
 						fmt.Sprintf("`%s` values require an `int` index, got `%s`.", containerType.String(), indexType.String()),
@@ -168,8 +171,31 @@ func (a *Analyzer) inferExpressionNode(expression parser.Expression, current *sc
 	case *parser.MemberExpression:
 		a.checkRawMemoryReference(node)
 		return a.inferMember(node, current)
+	case *parser.MoveExpression:
+		previous := a.movingOwner
+		a.movingOwner = node.Target
+		source := a.inferExpression(node.Target, current)
+		a.movingOwner = previous
+		if _, ok := node.Target.(*parser.Identifier); !ok {
+			a.addMemDiag(a.file, node.Token, "JOSS-MEM-002", "move requiere una variable propietaria.", "Usa una variable local own<T>.")
+		}
+		if ownsResource(source) {
+			return source
+		}
+		if source.Kind == typesystem.Own && source.Element != nil {
+			return *source.Element
+		}
+		a.addMemDiag(a.file, node.Token, "JOSS-MEM-002", "Solo se puede transferir un propietario activo con move.", "Declara el origen como own<T> y muévelo una vez.")
+		return typesystem.Type{Kind: typesystem.Unknown}
 	case *parser.AddrOfExpression:
 		target := a.inferExpression(node.Target, current)
+		if id, ok := node.Target.(*parser.Identifier); ok {
+			if binding, found := current.resolve(cleanName(id.Value)); found && binding.Constant {
+				a.addMemDiag(a.file, node.Token, "JOSS-MEM-003", "No se puede prestar una constante como puntero mutable.", "Usa una copia local mutable.")
+			}
+		} else {
+			a.addMemDiag(a.file, node.Token, "JOSS-MEM-003", "Se requiere una variable con almacenamiento local estable.", "Guarda primero el valor en una variable local mutable.")
+		}
 		return typesystem.Type{Kind: typesystem.Ptr, Element: &target}
 	case *parser.DerefExpression:
 		pointer := a.inferExpression(node.Target, current)
@@ -187,15 +213,11 @@ func (a *Analyzer) inferExpressionNode(expression parser.Expression, current *sc
 		returnType := typeFromToken(node.ReturnType)
 		a.validateDeclaredType(returnType, node.ReturnType, "return annotation")
 		returnType = a.analyzeCallable(node.Parameters, node.Body, current, "", returnType, false)
-		parameters := make([]typesystem.Type, 0, len(node.Parameters))
-		for _, parameter := range node.Parameters {
-			parameterType := typesystem.Type{Kind: typesystem.Mixed}
-			if parameter != nil && parameter.Type.Literal != "" && parameter.Type.Type != parser.VAR {
-				parameterType = typesystem.Parse(parameter.Type.Literal)
-			}
-			parameters = append(parameters, parameterType)
+		parameters := make([]typesystem.CallableParameter, 0, len(node.Parameters))
+		for _, p := range parametersFromAST(node.Parameters) {
+			parameters = append(parameters, typesystem.CallableParameter{Type: p.Type, ByReference: p.ByReference})
 		}
-		return typesystem.NewCallable(parameters, returnType)
+		return typesystem.NewCallableSignature(parameters, returnType)
 	case *parser.IssetExpression:
 		a.suppressUndefined++
 		for _, argument := range node.Arguments {
@@ -314,6 +336,7 @@ func (a *Analyzer) inferIdentifier(identifier *parser.Identifier, current *scope
 		value.Used = true
 		return value.Type
 	}
+	a.checkRawMemoryReference(identifier)
 	if _, exists := a.classes[name]; exists {
 		return typesystem.Type{Kind: typesystem.Class, Name: name}
 	}
@@ -360,6 +383,9 @@ func (a *Analyzer) inferAssignment(assignment *parser.AssignExpression, current 
 					existing.Origin.Type = targetType
 				}
 				existing.Type = targetType
+			}
+			if ownsResource(targetType) {
+				a.addMemDiag(a.file, identifier.Token, "JOSS-MEM-003", "Una reasignación puede sobrescribir un recurso activo.", "Usa una nueva variable propietaria.")
 			}
 			if !existing.Dynamic && !a.assignableExpression(targetType, valueType, assignment.Value) {
 				a.typeMismatch("JOSS-TYPE-001", name, targetType, valueType, identifier.Token, "assignment")
@@ -501,8 +527,12 @@ func (a *Analyzer) inferAssignment(assignment *parser.AssignExpression, current 
 		return valueType
 	}
 	if index, ok := assignment.Left.(*parser.IndexExpression); ok {
-		containerType := a.inferExpression(index.Left, current)
+		containerType := a.inferExpression(index.Left, current).AsSlice()
 		a.inferExpression(index, current)
+		if containerType.Kind == typesystem.Slice {
+			a.add("JOSS-TYPE-001", diagnostics.SeverityError, a.file, index.Token, "Cannot write through a read-only slice.", "A view borrows managed storage.", "Update the owner before creating the view.")
+			return valueType
+		}
 		if containerType.Element != nil && !a.assignableExpression(*containerType.Element, valueType, assignment.Value) {
 			a.add("JOSS-TYPE-001", diagnostics.SeverityError, a.file, index.Token,
 				fmt.Sprintf("Cannot assign `%s` to an element of `%s`.", valueType.String(), containerType.String()),
@@ -568,7 +598,7 @@ func (a *Analyzer) inferInfix(expression *parser.InfixExpression, current *scope
 		if expression.Operator == "/" || left.Kind == typesystem.Float || right.Kind == typesystem.Float {
 			return typesystem.Type{Kind: typesystem.Float}
 		}
-		if left.Kind == typesystem.Int && right.Kind == typesystem.Int {
+		if left.IsFixedInteger() && left.Kind == right.Kind || left.Kind == typesystem.Int && right.Kind == typesystem.Int {
 			return typesystem.Type{Kind: typesystem.Int}
 		}
 		return typesystem.Type{Kind: typesystem.Unknown}
@@ -583,7 +613,7 @@ func unsafeImplicitNumericMix(left, right typesystem.Type) bool {
 	if !left.IsKnown() || !right.IsKnown() || !left.IsNumeric() || !right.IsNumeric() || left.Kind == right.Kind {
 		return false
 	}
-	return left.Kind == typesystem.Float || right.Kind == typesystem.Float
+	return left.IsFixedInteger() || right.IsFixedInteger() || left.Kind == typesystem.Float || right.Kind == typesystem.Float
 }
 
 func (a *Analyzer) checkConstantIntegerOperation(expression *parser.InfixExpression) {

@@ -1,0 +1,74 @@
+// Contract v1 is a leaf returning a single verified i64 SSA result.
+// Copies only scalar operands and the resolved target. No addresses,
+// retained storage, calls, writable data, imports or relocations.
+struct NativeLeafRequest {
+    int version,
+    string platform,
+    string architecture,
+    int width,
+    string operation,
+    int left,
+    int right
+}
+
+// The accumulator is the sole virtual register in the leaf subset. Its
+// physical binding is the integer result register in the selected ABI.
+struct NativeLeafInstruction {
+    string operation,
+    int width,
+    int operand
+}
+
+// Each fragment is at most four bytes and has at most one relocated field.
+// Operand zero is a literal. Operands one and two are typed i64 inputs.
+struct NativeLeafForm {
+    int size,
+    int base,
+    int operand,
+    int sourceBit,
+    int bits,
+    int destinationBit
+}
+
+public class NativeLeafSelector {
+    public static func selectLeaf(NativeLeafRequest $request): array<NativeLeafInstruction> {
+        guard ($request->version == 1) : {
+            throw "JOSS-LEAF: incompatible contract version"
+        }
+        guard ($request->width == 64) : {
+            throw "JOSS-LEAF: expected i64"
+        }
+        bool $cpu = $request->architecture == "amd64" || $request->architecture == "arm64"
+        bool $desktop = $request->platform == "linux" || $request->platform == "windows" || $request->platform == "darwin"
+        bool $mobile = $request->platform == "android" && $request->architecture == "arm64"
+        guard ($cpu && ($desktop || $mobile)) : {
+            throw "JOSS-LEAF: unsupported target"
+        }
+        NativeLeafInstruction $first = new NativeLeafInstruction("move", 64, 1)
+        NativeLeafInstruction $last = new NativeLeafInstruction("return", 64, 0)
+        ($request->operation == "return") ? {
+            guard ($request->right == 0) : {
+                throw "JOSS-LEAF: unexpected return operand"
+            }
+            return [$first, $last]
+        }
+        ($request->operation == "param_return") ? {
+            guard ($request->left == 0 && $request->right == 0) : {
+                throw "JOSS-LEAF: invalid parameter return"
+            }
+            return [new NativeLeafInstruction("param_move", 64, 1), $last]
+        }
+        ($request->operation == "param_add" || $request->operation == "param_sub") ? {
+            guard ($request->left == 0 && $request->right == 1) : {
+                throw "JOSS-LEAF: expected first two parameters"
+            }
+            return [new NativeLeafInstruction("param_move", 64, 1), new NativeLeafInstruction($request->operation, 64, 0), $last]
+        }
+        guard ($request->operation == "add" || $request->operation == "sub") : {
+            throw "JOSS-LEAF: unsupported operation"
+        }
+        NativeLeafInstruction $second = new NativeLeafInstruction("move", 64, 2)
+        NativeLeafInstruction $step = new NativeLeafInstruction($request->operation, 64, 0)
+        return [$first, $second, $step, $last]
+    }
+}

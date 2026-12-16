@@ -79,6 +79,9 @@ $response = Http::request("POST", "https://api.ejemplo.com/v1/resource", {
     $json = $response["json"]
 } : {}
 ```
+
+O cliente HTTP lê blocos de até 32 KiB. Se a resposta exceder 8 MiB, incluindo os cabeçalhos, o cliente fecha a conexão e lança um erro. O cliente calcula `Content-Length` e os tamanhos dos blocos em bytes. Para `Transfer-Encoding: chunked`, aceita extensões, verifica os separadores CRLF e rejeita mensagens incompletas.
+
 ##Solicitar
 
 - `input()` e `post()` leem o mapa combinado da solicitação.
@@ -95,3 +98,5 @@ $response = Http::request("POST", "https://api.ejemplo.com/v1/resource", {
 - `stream($callback)` para SSE.
 
 Uma resposta suporta `->with()`, `->withCookie()`, `->withHeader()` e `->status()`. Para binários use `raw`; uma string HTML normal pode receber o script de recarga a quente durante o desenvolvimento.
+
+`Response::stream` acumula eventos na memória. Cada chamada a `send()` adiciona um evento SSE com o valor serializado em JSON. Quando o callback termina, o escritor é fechado e o servidor envia todos os eventos em ordem em uma única resposta.

@@ -1,0 +1,55 @@
+// A named owner is optional. If absent, the linker resolves the original
+// symbol and reports an unresolved reference if no implementation exists.
+struct NativeCallTarget {
+    string scope,
+    string name,
+    string operand,
+    string owner,
+    string label
+}
+
+public func nativeCallTargets(): array<NativeCallTarget> {
+    array<NativeCallTarget> $targets = []
+    foreach (["direct", "builtin", "runtime"] as $scope) {
+        foreach (["is_not_null", "joss_is_not_null"] as $operation) {
+            $targets [] = new NativeCallTarget($scope, $operation, "any", "-", "joss_is_not_null")
+        }
+        foreach (["strval", "to_string"] as $operation) {
+            $targets [] = new NativeCallTarget($scope, $operation, "bool", "-", "joss_bool_to_str")
+            $targets [] = new NativeCallTarget($scope, $operation, "integer", "-", "joss_i64_to_str")
+            $targets [] = new NativeCallTarget($scope, $operation, "float", "-", "joss_f64_to_string")
+            $targets [] = new NativeCallTarget($scope, $operation, "any", "-", "joss_to_string")
+        }
+        ($scope != "runtime") ? {
+            $targets [] = new NativeCallTarget($scope, "intval", "integer", "-", "copy")
+            $targets [] = new NativeCallTarget($scope, "intval", "ordinal-extra", "-", "copy")
+            $targets [] = new NativeCallTarget($scope, "intval", "bool", "-", "copy")
+            $targets [] = new NativeCallTarget($scope, "intval", "float", "-", "float.truncate")
+            $targets [] = new NativeCallTarget($scope, "intval", "any", "-", "fn_intval")
+            foreach (["floatval", "doubleval"] as $conversion) {
+                $targets [] = new NativeCallTarget($scope, $conversion, "integer", "-", "integer.toFloat")
+                $targets [] = new NativeCallTarget($scope, $conversion, "float", "-", "copy")
+                $targets [] = new NativeCallTarget($scope, $conversion, "string", "-", "fn___joss_parse_float")
+                $targets [] = new NativeCallTarget($scope, $conversion, "any", "-", "fn_" . $conversion)
+            }
+            $targets [] = new NativeCallTarget($scope, "strtotime", "any", "__joss_strtotime", "fn___joss_strtotime")
+            $targets [] = new NativeCallTarget($scope, "base64_decode", "any", "__joss_base64url_decode_str", "fn___joss_base64url_decode_str")
+            $targets [] = new NativeCallTarget($scope, "file_put_contents", "any", "__joss_file_put_contents", "fn___joss_file_put_contents")
+            $targets [] = new NativeCallTarget($scope, "unlink", "any", "__joss_unlink", "fn___joss_unlink")
+            $targets [] = new NativeCallTarget($scope, "md5", "any", "__joss_md5", "fn___joss_md5")
+        }
+    }
+    foreach (["print", "println", "echo"] as $output) {
+        $targets [] = new NativeCallTarget("direct", $output, "string", "-", "joss_print_string")
+        $targets [] = new NativeCallTarget("direct", $output, "bool", "-", "joss_print_bool")
+        $targets [] = new NativeCallTarget("direct", $output, "integer", "-", "joss_print_i64")
+        $targets [] = new NativeCallTarget("direct", $output, "float", "-", "joss_print_f64")
+        $targets [] = new NativeCallTarget("direct", $output, "any", "-", "joss_print_mixed")
+    }
+    $targets [] = new NativeCallTarget("builtin", "cerr", "any", "-", "fn_Console_error")
+    $targets [] = new NativeCallTarget("builtin", "json_decode", "any", "__joss_host_JSON_decode", "fn___joss_host_JSON_decode")
+    $targets [] = new NativeCallTarget("builtin", "json_encode", "any", "__joss_host_JSON_encode", "fn___joss_host_JSON_encode")
+    $targets [] = new NativeCallTarget("direct", "__joss_host_Plugin_call", "any", "__joss_plugin_dispatch", "fn___joss_plugin_dispatch")
+    $targets [] = new NativeCallTarget("runtime", "joss_dev_view_chunk", "any", "-", "fn___joss_dev_view_chunk")
+    return $targets
+}

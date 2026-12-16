@@ -1,0 +1,24 @@
+// Two consecutive native pollfd words on supported little-endian Unix targets.
+// The adapter owns both descriptors and their stack storage across the wait.
+extern "C" library "" {
+private func __joss_socket_poll_once(int $fds): int
+}
+
+public func __joss_socket_poll(int $fds): int {
+    int $result = __joss_socket_poll_once($fds)
+    // Both Unix adapters normalize EINTR to -4. An infinite wait cannot expire.
+    while ($result == - 4 || $result == 0) {
+        $result = __joss_socket_poll_once($fds)
+    }
+    ($result < 0) ? {
+        return - 1
+    }
+    // Cancellation wins even if the socket became ready at the same time.
+    unsafe {
+        explicit * int $event = $fds + 8
+        ((* $event >> 48) != 0) ? {
+            return 0
+        }
+    }
+    return 1
+}

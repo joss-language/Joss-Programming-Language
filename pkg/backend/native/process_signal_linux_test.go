@@ -25,7 +25,7 @@ func TestLinuxJITEntryMasksHostSignals(t *testing.T) {
 		b.emitAddImm(regX2, regSP, 0)
 		b.emitLoadImm64(regX3, 8)
 		b.emitLoadImm64(regX8, syscall.SYS_RT_SIGPROCMASK)
-		b.emitInst(0xD4000001) // svc #0
+		b.registers.write(&b.text, "arm64.Svc", 0) // svc #0
 		b.emitLdr(regX0, regSP, 0)
 		b.emitAddImm(regSP, regSP, 16)
 		b.emitRet(regX30)

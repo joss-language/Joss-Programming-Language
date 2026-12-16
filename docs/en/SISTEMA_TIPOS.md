@@ -63,6 +63,14 @@ assignable to `Otro*`.
 
 ---
 
+### Fixed-width integers
+
+Use `explicit i8 $x = -128` for locals. Omitting `explicit` produces `JOSS-MEM-005`. You may copy a value of the same type or initialize it with an integer literal in range. `explicit i8 $x = 128` produces `JOSS-TYPE-002`. Invalid reassignments produce `JOSS-TYPE-001`. Strings and conversions from an `int` variable without proof of range are rejected. `i64` retains a distinct identity from `int`.
+
+On 64-bit targets, `sizeof` and `alignof` return 1, 2, 4 and 8 bytes for widths of 8, 16, 32 and 64 bits. For N bits, signed types (`i8`, `i16`, `i32`, `i64`) range from −2^(N−1) to 2^(N−1)−1. Unsigned types (`u8`, `u16`, `u32`, `u64`, `usize`) range from 0 to 2^N−1. `usize` is 64 bits wide. Positive literals are limited to 2^63−1. The backend reserves one word per local. The declared size does not guarantee pointer accesses of that width.
+
+A `struct` retains its identity on assignment. `sizeof(T)` includes an 8-byte header, one 8-byte word per field in declaration order and tail padding to a multiple of 16. `alignof(T)` returns 8. A two-field `struct` occupies 32 bytes. This layout describes managed Joss objects. By-value `extern` compatibility is not guaranteed.
+
 ## 2. Inference and ways to declare variables
 
 Joss combines the agility of modern inference with the safety of strongly typed languages:

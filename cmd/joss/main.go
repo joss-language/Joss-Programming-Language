@@ -505,7 +505,10 @@ func handleBuildCommand(args []string) {
 		return
 	}
 	if first == "web" {
-		buildWeb()
+		if err := buildWeb(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		return
 	}
 
@@ -627,9 +630,35 @@ func projectReachabilityOptions(filename string) semanticanalyzer.ReachabilityOp
 // pipeline. It gives run, build, and emit-ir identical reachability inputs and
 // the same lowering/verifier behavior.
 func lowerPreparedProject(prepared *semanticanalyzer.PreparedProgram, filename string) (*ir.Program, error) {
-	reachability := semanticanalyzer.BuildReachabilityGraph(prepared, projectReachabilityOptions(filename))
+	// A deployed web package contains env.enc alongside its sources.
+	// Resolve only packaged input here. A plain development file stays
+	// a runtime input for an unpackaged JIT invocation.
+	dir := filepath.Dir(filename)
+	for _, name := range []string{"env.enc", ".env.enc"} {
+		encoded, err := os.ReadFile(filepath.Join(dir, name))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if len(encoded) < 44 {
+			return nil, fmt.Errorf("%s: invalid env.enc", name)
+		}
+		return lowerPreparedProjectWithEnvironment(prepared, filename, encoded)
+	}
+	return lowerPreparedProjectWithEnvironment(prepared, filename, nil)
+}
+
+func lowerPreparedProjectWithEnvironment(prepared *semanticanalyzer.PreparedProgram, filename string, environment []byte) (*ir.Program, error) {
+	opts := projectReachabilityOptions(filename)
+	if len(environment) > 0 {
+		opts.KeepSymbols = append(opts.KeepSymbols, "__joss_environment_boot")
+	}
+	reachability := semanticanalyzer.BuildReachabilityGraph(prepared, opts)
 	name := strings.TrimSuffix(filepath.Base(filename), filepath.Ext(filename))
 	return ir.LowerAndVerify(prepared, name, reachability, ir.PipelineOptions{
+		EncryptedEnvironment:           environment,
 		DisableComplexityOptimizations: complexityOptimizationsDisabled(),
 		DisableAutoDP:                  autoDPDisabled(),
 	})
@@ -698,7 +727,12 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 	if trace {
 		fmt.Println("  [trace] 2. Generando Joss Native IR (Lowering)...")
 	}
-	irProg, err := lowerPreparedProject(report.Prepared, filename)
+	environment, err := buildEnvironment(filepath.Dir(filename))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return "", err
+	}
+	irProg, err := lowerPreparedProjectWithEnvironment(report.Prepared, filename, environment)
 	if err != nil {
 		fmt.Printf("Error de compilación nativa AOT: %v\n", err)
 		return "", fmt.Errorf("error preparando IR: %w", err)

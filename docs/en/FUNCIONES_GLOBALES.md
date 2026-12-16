@@ -20,7 +20,7 @@ Families share examples at the end.Function aliases like
 |`floatval(valor)` , `doubleval(valor)` |Approximate float;invalid gives 0. |`floatval("1.5")` |
 |`decimal([valor])` |Decimal from number/text/bool;invalid or null gives zero.Textual suffixes m/M/d/D are trimmed.|`decimal("1.25")` |
 |`strval(valor)` |Text by Go format, null gives empty text.It is not JSON.|`strval(12)` |
-|`boolval(valor)` |Bool according to runtime truth.Zero float and empty map have differences from other languages.|`boolval("")` → false |
+| `boolval(valor)` | Returns `bool` using the same rules as conditions. Both signs of zero and empty collections are false. The string `"0"` is true. | `boolval("")` → false |
 |`is_numeric(valor)` |Bool: number or text interpretable as float/decimal.It does not validate a domain such as “age”.|`is_numeric("12")` |
 |`is_int(valor)` , `is_integer(valor)` |Bool;integer, without converting strings.|`is_int("12")` → false |
 |`is_float(valor)` , `is_double(valor)` |Bool;float, unconverted.|`is_float(1.5)` |
@@ -28,8 +28,10 @@ Families share examples at the end.Function aliases like
 |`is_string(valor)` |Bool;specific text.|`is_string("a")` |
 |`is_array(valor)` |Bool;array/slice, not map.|`is_array([1])` |
 |`is_null(valor)` |Bool;absence of value;no argument also true.|`is_null(null)` |
-|`isset(expresiones...)` |Special form of the parser: existence query without error due to missing variable.A variable bound to null counts as existing;It does not serve as a general check for map keys.|`isset($nombre)` |
+| `isset(expresiones...)` | Checks whether variables, array indices and map keys exist. A binding with the value `null`, `false` or `0` is present. Evaluation stops at the first missing entry. | `isset($nombre)` |
 |`empty(expresion)` |Special form: true if it does not exist or if the value is false according to runtime rules.|`empty($ausente)` |
+
+In native execution, `intval`, `floatval` and `doubleval` accept surrounding Unicode whitespace, a sign and a decimal exponent. For example, `intval(" +1.5e2 ")` returns `150` and `intval("12abc")` returns `0`. The parser reads signed 64-bit integers exactly. Conversion to float retains up to 18 significant digits and may round differently for longer inputs. Hexadecimal text, `NaN` and `Inf` return `0`.
 
 Explicit conversions are permissive;They are not a substitute for validation.
 For exact conditions compare against `0` , `null` or `""` depending on what
@@ -101,17 +103,17 @@ compound emojis, see [COLECCIONES.md](COLECCIONES.md) text units.
 
 |Signature |Result and limits |Example |
 |---|---|---|
-|`round(numero,[precision])` |Rounded float;Default precision 0. Does not process decimal.Decimal.|`round(1.25,1)` |
-|`floor(numero)` , `ceil(numero)` |Integer down/up;They accept float/int, not decimal.|`floor(1.9)` → 1 |
-|`abs(numero)` |int/float magnitude.The minimum int64 can overflow without diagnostics here.|`abs(-2)` |
-|`min(valores...)` , `max(valores...)` |They also accept a non-empty array;no null arguments.A single empty array is returned as such.|`max([1,3,2])` |
-|`rand([min,max])` |inclusive integer;without two limits use 0..MaxInt32.max<=min returns min.Not cryptographic.|`rand(1,6)` |
+| `round(numero,[precision])` | Returns a float and rounds ties away from zero. Precision defaults to 0 and ranges from −308 to 308. | `round(1.25,1)` → 1.3 |
+| `floor(numero)`, `ceil(numero)` | Return an int rounded down or up. Both accept int and float. An out-of-range result raises `JOSS-ARITH-001`. | `floor(1.9)` → 1 |
+| `abs(numero)` | Returns the absolute value of an int or float. The minimum integer raises `JOSS-ARITH-001`. | `abs(-2)` |
+| `min(valores...)`, `max(valores...)` | Accept multiple values or an array. With no arguments they return `null`. They preserve a single empty array and keep the first value on ties. | `max([1,3,2])` |
+| `rand([min,max])` | Returns an integer in the inclusive range using operating system entropy. With fewer than two bounds it uses 0..2147483647. If max ≤ min it returns min. An unavailable entropy source raises an error. | `rand(1,6)` |
 |`time()` |Unix seconds as integer.|`time()` |
 |`microtime([comoFloat])` |With true, float in seconds;by default text "fraction seconds".|`microtime(true)` |
 |`date([formato,timestamp])` |Text;default Ymd H:i:s and current time.Timestamp supports number, text, or host time.Time value.|`date("Y-m-d",0)` |
 |`now([formato[, días]])` |Local date text; default format `Y-m-d H:i:s`. The `días` argument shifts the calendar date while preserving local wall time across daylight-saving transitions. Offsets and abbreviations come from TZif parsed in Joss on Linux/macOS; Windows reads the offset from the system clock and synthesizes `UTC±HH:MM` for token `T`.|`now("H:i:s", 2)` |
 |`strtotime(texto,[base])` |Unix integer or null if the text is not recognized.Recognizes RFC3339 with an explicit zone; dates without a zone use the base's local time zone.Limited parser of dates and displacements.|`strtotime("+1 day",0)` |
-|`sleep(segundos)` , `usleep(microsegundos)` |They lock the current task;return null.sleep supports float fractions.|`sleep(0.01)` |
+|`sleep(segundos)` , `usleep(microsegundos)` | Pause the current task and return null. Both accept int and float. Windows rounds positive waits up to the next millisecond. Zero or negative durations check for cancellation without waiting. |`sleep(0.01)` |
 
 The supported tokens for `date()` and relative expressions are implemented in
 [date_utils.go](../../pkg/core/date_utils.go) ; the `now()` formatter and TZif
@@ -125,7 +127,7 @@ tests that must be identical on every machine.
 |---|---|---|
 |`file_exists(ruta)` |Bool;includes directories;false on stat error.|`file_exists("datos.json")` |
 |`is_dir(ruta)` , `is_file(ruta)` |Bool;is_file means existing and not directory.|`is_dir("storage")` |
-|`file_get_contents(ruta)` |Byte string or null on failure.Local files only.|`file_get_contents("datos.json")` |
+|`file_get_contents(ruta)` |Reads a local file. Preserves NUL bytes and returns an empty string for an empty file or null on failure.|`file_get_contents("datos.json")` |
 |`file_put_contents(ruta,texto)` |Overwrite/create file;true or false.Don't create parents.|`file_put_contents("nota.txt","Hola")` |
 |`unlink(ruta)` , `file_delete(ruta)` |Delete empty file or directory;success bool.|`unlink("nota.txt")` |
 |`mkdir(ruta)` |Create parent including directories;bool.|`mkdir("storage/informes")` |
@@ -145,7 +147,7 @@ file sandbox.The complete example is in [purchasing report](PROYECTO_CONSOLA.md)
 
 |Signature |Contract and availability |
 |---|---|
-|`env(clave,[default])` , `config(clave,[default])` |Query r.Env;returns string or arbitrary default if absent/empty.It doesn't read .env again.|
+| `env(clave,[default])`, `config(clave,[default])` | Checks the process environment and then the configuration loaded at startup. Native execution returns text. |
 |`view(nombre,[datos])` |Delegate View::render;project template context.|
 |`json(datos,[status])` |Delegates Response::json and returns WebResponse;**it is not serialization to string**.|
 |`response(cuerpo,[status,mime,headers])` |Delegates Response::raw.|
@@ -183,10 +185,9 @@ print(floor(2.8))
 
 ## Differences between metadata and implementation
 
-Incomplete posted returns have been observed: boolval announces int but
-returns bool;json announces string but returns WebResponse;microtime
-announces float although without true it returns string;strpos and base64_decode can
-return false;array_merge also returns map.Do not attribute these
+Some signatures remain incomplete. `json` declares a string but returns WebResponse.
+`microtime` declares a float but returns a string without true. `base64_decode` can
+return false and `array_merge` can also return a map. Do not attribute these
 errors to the user or force incompatible annotations to satisfy the catalog.
 The [audit report](DOCUMENTATION_AUDIT.md) records this debt.
 

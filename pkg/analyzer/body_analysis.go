@@ -23,7 +23,7 @@ func (a *Analyzer) validateNominalContracts(units []SourceUnit, global *scope) {
 		if unit.Program == nil {
 			continue
 		}
-		a.withSourceFile(unit.Path, func() {
+		a.withSourceUnit(unit, func() {
 			for _, statement := range unit.Program.Statements {
 				switch node := statement.(type) {
 				case *parser.ClassStatement:
@@ -41,7 +41,7 @@ func (a *Analyzer) analyzeSourceBodies(units []SourceUnit, global *scope) {
 		if unit.Program == nil {
 			continue
 		}
-		a.withSourceFile(unit.Path, func() {
+		a.withSourceUnit(unit, func() {
 			fileScope := newScope(global)
 			for _, statement := range unit.Program.Statements {
 				switch node := statement.(type) {
@@ -81,6 +81,9 @@ func (a *Analyzer) warnMissingNamedReturn(node *parser.MethodStatement) {
 }
 
 func (a *Analyzer) analyzeCallable(parameters []*parser.Parameter, body *parser.BlockStatement, parent *scope, className string, returnType typesystem.Type, inConstructor bool) typesystem.Type {
+	previousUnsafe := a.unsafeDepth
+	a.unsafeDepth = 0
+	defer func() { a.unsafeDepth = previousUnsafe }()
 	defer a.withLoopContext(false)()
 	previousReturnType := a.currentReturnType
 	previousReturnTypes := a.currentReturnTypes
@@ -115,6 +118,10 @@ func (a *Analyzer) analyzeCallable(parameters []*parser.Parameter, body *parser.
 		if parameter.Type.Literal != "" && parameter.Type.Type != parser.VAR {
 			parameterType = typesystem.Parse(parameter.Type.Literal)
 			a.validateDeclaredType(parameterType, parameter.Type, "parameter type")
+			a.checkDestructor(parameterType, parameter.Type)
+			if ownsResource(parameterType) && (parameter.ByReference || parameter.DefaultValue != nil || parameter.Visibility.Literal != "") {
+				a.addMemDiag(a.file, parameter.Type, "JOSS-MEM-003", "Un parámetro propietario requiere una transferencia explícita.", "Elimina ref, la promoción a campo o el valor predeterminado.")
+			}
 		}
 		if _, exists := local.local(parameter.Name.Value); exists {
 			a.redeclaration(parameter.Name.Value, parameter.Name.Token)
@@ -179,14 +186,23 @@ func (a *Analyzer) analyzeStatement(statement parser.Statement, current *scope) 
 		return a.analyzeBlock(node, newScope(current))
 	case *parser.UnsafeBlockStatement:
 		if node.Body != nil {
+			a.unsafeDepth++
+			defer func() { a.unsafeDepth-- }()
 			return a.analyzeBlock(node.Body, newScope(current))
 		}
 	case *parser.RegionStatement:
 		if node.Capacity != nil {
-			a.inferExpression(node.Capacity, current)
+			capacity := a.inferExpression(node.Capacity, current)
+			if capacity.IsKnown() && capacity.Kind != typesystem.Int {
+				a.typeMismatch("JOSS-TYPE-002", "capacity", typesystem.Type{Kind: typesystem.Int}, capacity, node.Token, "region capacity")
+			}
 		}
 		if node.Body != nil {
-			return a.analyzeBlock(node.Body, newScope(current))
+			local := newScope(current)
+			if node.Name != nil {
+				local.put(&symbol{Name: node.Name.Value, Type: typesystem.Type{Kind: typesystem.Class, Name: "JossRegion"}, Kind: symbolVariable, Token: node.Name.Token, File: a.file, Initialized: true, Constant: true, Used: true})
+			}
+			return a.analyzeBlock(node.Body, local)
 		}
 	case *parser.MultiLetStatement:
 		a.analyzeMultiDeclaration(node, current, true)
@@ -209,6 +225,7 @@ func (a *Analyzer) analyzeStatement(statement parser.Statement, current *scope) 
 	case *parser.ReturnStatement:
 		actualType := typesystem.Type{Kind: typesystem.Void}
 		if node.ReturnValue != nil {
+			a.acceptOwner(a.currentReturnType, node.ReturnValue, node.Token)
 			actualType = a.inferExpression(node.ReturnValue, current)
 		}
 		a.currentReturnTypes = append(a.currentReturnTypes, actualType)
@@ -369,6 +386,8 @@ func (a *Analyzer) analyzeDeclaration(node *parser.LetStatement, current *scope,
 	}
 	declaredType := typesystem.Parse(node.Token.Literal)
 	a.validateDeclaredType(declaredType, node.Token, "variable type")
+	a.checkDestructor(declaredType, node.Token)
+	a.acceptOwner(declaredType, node.Value, node.Token)
 	inferred := strings.EqualFold(node.Token.Literal, "var")
 	dynamic := declaredType.Kind == typesystem.Mixed
 	valueType := typesystem.Type{Kind: typesystem.Unknown}
@@ -377,7 +396,11 @@ func (a *Analyzer) analyzeDeclaration(node *parser.LetStatement, current *scope,
 	}
 	if inferred {
 		declaredType = typesystem.MergeInference(declaredType, valueType)
-	} else if node.Value != nil && !isExplicitRawPointerCast(node.Token.Literal, declaredType, valueType) && !a.assignableExpression(declaredType, valueType, node.Value) {
+	} else if node.Value != nil && isExplicitRawPointerCast(node.Token.Literal, declaredType, valueType) {
+		if !a.rawAllowed {
+			a.addMemDiag(a.file, node.Token, "JOSS-MEM-006", "Un entero no acredita el origen de un puntero.", "Obtén la dirección de una variable local con & dentro de unsafe.")
+		}
+	} else if node.Value != nil && !a.assignableExpression(declaredType, valueType, node.Value) {
 		a.typeMismatch("JOSS-TYPE-002", name, declaredType, valueType, node.Name.Token, "initializer")
 	} else if node.Value != nil {
 		a.warnUnsafeCollectionNarrowing(declaredType, valueType, node.Value, node.Name.Token)
@@ -387,7 +410,7 @@ func (a *Analyzer) analyzeDeclaration(node *parser.LetStatement, current *scope,
 		kind = symbolImplicit
 	}
 	initialized := node.Value != nil || !warnUnused || kind != symbolVariable
-	current.put(&symbol{Name: name, Type: declaredType, Kind: kind, Token: node.Name.Token, File: a.file, Dynamic: dynamic, Inferred: inferred, Constant: node.IsConst, Used: !warnUnused, Initialized: initialized})
+	current.put(&symbol{Name: name, Type: declaredType, Kind: kind, Token: node.Name.Token, File: a.file, Dynamic: dynamic, Inferred: inferred, Constant: node.IsConst, Used: !warnUnused || ownsResource(declaredType), Initialized: initialized})
 }
 
 func isExplicitRawPointerCast(source string, destination, value typesystem.Type) bool {
@@ -400,6 +423,12 @@ func (a *Analyzer) validateDeclaredType(declaredType typesystem.Type, token pars
 		return
 	}
 	for _, member := range declaredType.Members() {
+		if member.Kind == typesystem.Slice && member.SliceClass() == "" {
+			a.add("JOSS-TYPE-002", diagnostics.SeverityError, a.file, token,
+				fmt.Sprintf("Unsupported view type %s in %s.", member.String(), context),
+				"The view requires a managed owner for its element type.",
+				"Use slice<int> for an integer array or slice<u8> for string bytes.")
+		}
 		if member.Kind != typesystem.Class {
 			continue
 		}

@@ -33,7 +33,7 @@ joss update [-f|--canary|--stable]
 - `program start`: Builds and starts the desktop application. On Windows, apps that start with `Server::start()` listen on loopback and open a Microsoft Edge app window. Closing that window stops the local server. Executables created by `joss build --gui` have the same lifecycle on Windows. When you run `joss program start` from a terminal, you can also stop it with `q`.
 - `build [archivo.joss]`: Analyzes the project, lowers the `PreparedProgram` to IR, verifies SSA, and emits a native executable (`pkg/backend/native`). The platform loader resolves shared libraries used by the application.
   - Size depends on the reachable functions and the target format.
-  - Web applications can embed assets and encrypted configuration (`env.enc`) in the executable.
+  - When `env.joss` or `.env` exists, the executable includes encrypted `env.enc`. An external key is required at build time and at startup. See [Configuration](CONFIGURACION.md).
   - `-o <salida>`: Custom name or path for the final executable binary.
   - `--target=<os>-<arch>` (or direct shortcuts `joss build linux`, `joss build macos`, `joss build android`): Built-in cross-compilation for `windows-amd64`, `windows-arm64`, `linux-amd64`, `linux-arm64`, `darwin-arm64` (Apple Silicon), `darwin-amd64`, and `android-arm64` (Termux).
   - `--release`: Production build without debug symbols.

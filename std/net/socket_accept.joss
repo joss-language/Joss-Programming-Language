@@ -1,0 +1,72 @@
+extern "C" library "" {
+private func __joss_socket_fcntl(int $fd, int $command, int $flags): int
+private func __joss_socket_accept_once(int $fd): int
+private func __joss_socket_close_fd(int $fd): int
+private func __joss_socket_nonblock_mask(): int
+}
+
+// F_GETFL and F_SETFL are shared by Linux and Darwin. The O_NONBLOCK mask
+// belongs to the target ABI. Keep the old flags for the owner of the wait.
+public func __joss_socket_flags(int $fd, int $command, int $flags): int {
+    int $result = __joss_socket_fcntl($fd, $command, $flags)
+    while ($result == - 4) {
+        $result = __joss_socket_fcntl($fd, $command, $flags)
+    }
+    return $result
+}
+
+public func __joss_socket_mode(int $fd, int $enable): int {
+    int $old = __joss_socket_flags($fd, 3, 0)
+    ($old < 0) ? {
+        return - 1
+    }
+    int $mask = __joss_socket_nonblock_mask()
+    int $cleared = $old - __joss_bit_and($old, $mask)
+    int $next = $enable == 0 ? $cleared : $cleared + $mask
+    ($next != $old && __joss_socket_flags($fd, 4, $next) < 0) ? {
+        return - 1
+    }
+    return $old
+}
+
+// The adapter owns the event until this returns. Do not throw across it.
+// Only transfer a client descriptor after both modes have been restored.
+private func __joss_socket_accept_wait(int $fds, int $wouldBlock) : int {
+    int $fd = 0
+    unsafe {
+        explicit * int $listener = $fds
+        $fd = __joss_bit_and(* $listener, 4294967295)
+    }
+    int $old = __joss_socket_mode($fd, 1)
+    ($old < 0) ? {
+        return - 1
+    }
+    bool $cancelled = false
+    int $client = __joss_socket_accept_once($fd)
+    while ($client == - 4 || $client == - $wouldBlock) {
+        ($client == - $wouldBlock) ? {
+            int $ready = __joss_socket_poll($fds)
+            ($ready <= 0) ? {
+                $cancelled = $ready == 0
+                $client = - 1
+                break
+            }
+        }
+        $client = __joss_socket_accept_once($fd)
+    }
+    bool $restore = __joss_bit_and($old, __joss_socket_nonblock_mask()) == 0
+    ($restore && __joss_socket_flags($fd, 4, $old) < 0) ? {
+        ($client >= 0) ? {
+            __joss_socket_close_fd($client)
+        }
+        return - 1
+    }
+    ($client < 0) ? {
+        return $cancelled ? - 2 : - 1
+    }
+    (__joss_socket_mode($client, 0) < 0) ? {
+        __joss_socket_close_fd($client)
+        return - 1
+    }
+    return $client
+}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,7 @@ func TestNative_SleepUsesJossCallingConvention(t *testing.T) {
 		name, source string
 		minimum      time.Duration
 	}{
+		{"fractional", `sleep(0.125); print("SLEEP_DONE")`, 110 * time.Millisecond},
 		{"sleep", `sleep(1); print("SLEEP_DONE")`, 950 * time.Millisecond},
 		{"usleep", `usleep(200000); print("SLEEP_DONE")`, 180 * time.Millisecond},
 	} {
@@ -235,4 +237,25 @@ Node $child = $longLived->next
 print("GC_OK:" . strval($longLived->val) . ":" . strval($child->val) . ":" . strval($sum))
 `
 	wbRunCLISourceAcrossBackends(t, "mini_gc_cycles", src, []string{"llvm"}, nil)
+}
+
+func TestNative_ConsoleWriteFailure(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires the Linux /dev/full device")
+	}
+	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer full.Close()
+	exe := buildNativeTestServerExe(t, `echo "unwritable"`, "console_write_failure")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe)
+	cmd.Stdout = full
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 || !strings.Contains(stderr.String(), "ConsoleWriteError: cannot write stream") || !strings.Contains(stderr.String(), "word_format.joss:") {
+		t.Fatalf("expected console failure, got %v, %q", err, stderr.String())
+	}
 }

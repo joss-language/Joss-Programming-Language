@@ -291,7 +291,13 @@ func TestNativeSocketHostServicesMatchEmittedTargetABIs(t *testing.T) {
 		{target: Target{OS: "windows", Arch: "arm64"}, want: true},
 	}
 	for _, tc := range cases {
-		for _, method := range []string{"listen", "accept", "receive", "send", "close"} {
+		if isSupportedHostService(tc.target, "Socket", "receive") {
+			t.Errorf("Socket.receive without its Joss owner on %s", tc.target)
+		}
+		if isSupportedHostService(tc.target, "Socket", "send") {
+			t.Errorf("Socket.send without its Joss owner on %s", tc.target)
+		}
+		for _, method := range []string{"listen", "accept", "close"} {
 			if got := isSupportedHostService(tc.target, "Socket", method); got != tc.want {
 				t.Errorf("Socket::%s support for %s = %v, want %v", method, tc.target, got, tc.want)
 			}
@@ -310,7 +316,7 @@ func TestNativeSocketHostServicesMatchEmittedTargetABIs(t *testing.T) {
 	}
 }
 
-func TestNativeRequestInputSupportMatchesEmittedIntrinsic(t *testing.T) {
+func TestNativeRequestInputRequiresJossOwner(t *testing.T) {
 	for _, target := range []Target{
 		{OS: "windows", Arch: "amd64"},
 		{OS: "linux", Arch: "amd64"},
@@ -320,13 +326,14 @@ func TestNativeRequestInputSupportMatchesEmittedIntrinsic(t *testing.T) {
 		{OS: "darwin", Arch: "arm64"},
 		{OS: "android", Arch: "arm64"},
 	} {
-		want := SupportsNativeTarget(target)
-		if got := isSupportedHostService(target, "Request", "input"); got != want {
-			t.Errorf("Request::input support for %s = %v, want %v", target, got, want)
+		for _, method := range []string{"input", "all", "post"} {
+			if isSupportedHostService(target, "Request", method) {
+				t.Errorf("Request::%s must resolve to its Joss owner on %s", method, target)
+			}
 		}
 	}
-	if isSupportedHostService(Target{OS: "linux", Arch: "amd64"}, "Request", "all") {
-		t.Fatal("Request::all must remain unsupported until a matching target intrinsic exists")
+	if isNativeBuiltin("request") {
+		t.Error("request must resolve to its Joss owner")
 	}
 }
 
@@ -438,10 +445,13 @@ func TestJITRejectsCrossTargetCompilation(t *testing.T) {
 }
 
 func TestJITBridgeBuiltinsHaveExplicitHandlerNames(t *testing.T) {
-	for _, id := range []string{"json", "rawurldecode", "__joss_db_query"} {
+	for _, id := range []string{"json_decode", "rawurldecode", "__joss_db_query"} {
 		if handler, ok := jitBuiltinBridgeHandler(id); !ok || handler != id {
 			t.Errorf("JIT bridge builtin %q maps to (%q, %v), want (%q, true)", id, handler, ok, id)
 		}
+	}
+	if _, ok := jitBuiltinBridgeHandler("json"); ok {
+		t.Fatal("HTTP json must use the Joss response owner")
 	}
 	if _, ok := jitBuiltinBridgeHandler("strpos"); ok {
 		t.Fatal("native JIT strpos must not be routed through a Go callback")
@@ -614,7 +624,7 @@ func TestUnresolvedRuntimeSymbolsFailForBothNativeBackends(t *testing.T) {
 
 	t.Run("arm64", func(t *testing.T) {
 		b := NewARM64Builder(Target{OS: "linux", Arch: "arm64"}, false)
-		b.relocs = append(b.relocs, arm64Reloc{kind: arm64RelocBranch, targetLabel: "fn_strpos"})
+		b.relocs = append(b.relocs, machineReloc{kind: relocBranch, targetLabel: "fn_strpos"})
 		err := b.applyRelocations(make([]byte, 4), 0, 0, 0)
 		if err == nil || !strings.Contains(err.Error(), "fn_strpos") {
 			t.Fatalf("expected unresolved fn_strpos error, got %v", err)

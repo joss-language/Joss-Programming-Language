@@ -56,8 +56,10 @@ func nativeGlobalOffset(program *ir.Program, name string) (uint32, bool) {
 
 func nativeTaskGlobalOffset(name string) (uint32, bool) {
 	switch name {
-	case "__joss_request_params":
+	case "JossHTTPContext::$request":
 		return dataOffRequestParams, true
+	case "JossHTTPContext::$session":
+		return dataOffActiveSession, true
 	case "JossSessionRuntimeState::$flash":
 		return dataOffHTTPFlash, true
 	case "JossSessionRuntimeState::$lastError":

@@ -1,3 +1,4 @@
-public func __joss_database_tcp_connect(string $host, int $port): mixed {
-    return __joss_tcp_connect($host, $port)
+public func __joss_platform_tcp_connect(string $host, int $port, int $timeoutMs): mixed {
+    // Socket::tcp currently uses the platform timeout.
+    return __joss_tcp_connect_system($host, $port)
 }

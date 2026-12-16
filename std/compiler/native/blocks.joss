@@ -1,0 +1,233 @@
+// Fixed ABI blocks are compiled once by Joss. Their bytes are part of the
+// versioned seed. Each operand is checked against the declared ISA fields.
+public class NativeBlockWriter {
+    public array<NativeRegisterForm> $forms = []
+    public BinaryWriter $text = new BinaryWriter()
+
+    public func position(): int {
+        return count($this->text->bytes)
+    }
+
+    public func bindRelative(string $name, int $offset, int $target): void {
+        int $size = $this->position()
+        guard ($offset >= 0 && $offset <= $size - 4 && $target >= 0 && $target <= $size) : {
+            throw "JOSS-BLOCK: relocation outside block"
+        }
+        foreach (nativeRelativeFields() as $field) {
+            ($field->name == $name) ? {
+                int $delta = $target - $offset - $field->bias
+                int $limit = 1 << ($field->bits - 1)
+                guard ($delta % $field->scale == 0 && $delta >= (0 - $limit) * $field->scale && $delta < $limit * $field->scale) : {
+                    throw "JOSS-BLOCK: unrepresentable displacement"
+                }
+                int $encoded = intval($delta / $field->scale)
+                ($encoded < 0) ? {
+                    $encoded = $encoded + (1 << $field->bits)
+                }
+                int $word = 0
+                int $i = 0
+                while ($i < 4) {
+                    int $octet = $this->text->bytes [$offset + $i]
+                    $word = $word + ($octet << ($i * 8))
+                    $i++
+                }
+                int $mask = ((1 << $field->bits) - 1) << $field->destinationBit
+                guard (__joss_bit_and($word, $mask) == 0) : {
+                    throw "JOSS-BLOCK: displacement already bound"
+                }
+                $this->text->patchU32($offset, $word + ($encoded << $field->destinationBit))
+                return
+            }
+        }
+        throw "JOSS-BLOCK: unknown relocation"
+    }
+
+    public func appendForm(string $name, array<int> $operands): void {
+        foreach ($this->forms as $form) {
+            ($form->name == $name) ? {
+                int $word = $form->base
+                int $arity = 0
+                foreach ($form->fields as $field) {
+                    guard ($field->operand < count($operands)) : {
+                        throw "JOSS-BLOCK: missing operand"
+                    }
+                    ($arity <= $field->operand) ? {
+                        $arity = $field->operand + 1
+                    }
+                    int $value = $operands [$field->operand]
+                    int $mask = (1 << $field->bits) - 1
+                    int $part = __joss_bit_and($value >> $field->sourceBit, $mask)
+                    $word = $word + ($part << $field->destinationBit)
+                }
+                guard ($arity == count($operands)) : {
+                    throw "JOSS-BLOCK: wrong operand count"
+                }
+                int $index = 0
+                foreach ($operands as $operand) {
+                    int $limit = 0
+                    foreach ($form->fields as $slot) {
+                        ($slot->operand == $index) ? {
+                            $limit = $limit + (((1 << $slot->bits) - 1) << $slot->sourceBit)
+                        }
+                    }
+                    guard ($operand >= 0 && $operand <= $limit) : {
+                        throw "JOSS-BLOCK: operand outside form"
+                    }
+                    $index++
+                }
+                int $byteIndex = 0
+                while ($byteIndex < $form->size) {
+                    $this->text->u8(__joss_bit_and($word, 255))
+                    $word = $word >> 8
+                    $byteIndex++
+                }
+                guard ($word == 0) : {
+                    throw "JOSS-BLOCK: invalid width"
+                }
+                return
+            }
+        }
+        throw "JOSS-BLOCK: unknown form"
+    }
+}
+
+// Both foreign ABIs use the same physical copy and fill operations.
+// Windows preserves the string registers. System V already supplies them.
+public func nativeByteTransfer(bool $windows, bool $copy): array<int> {
+    NativeBlockWriter $block = new NativeBlockWriter()
+    $block->forms = nativeAMD64RegisterForms()
+    int $destination = 7
+    int $source = 6
+    int $counter = 1
+    ($windows) ? {
+        $block->appendForm("amd64.PushLow", [$destination])
+        ($copy) ? {
+            $block->appendForm("amd64.PushLow", [$source])
+        }
+        $block->appendForm("amd64.Mov", [$destination, 1])
+        ($copy) ? {
+            $block->appendForm("amd64.Mov", [$source, 2])
+            $block->appendForm("amd64.Mov", [$counter, 8])
+        } : {
+            $block->appendForm("amd64.Mov", [$counter, 2])
+        }
+    } : {
+        $block->appendForm("amd64.Mov", [$counter, ($copy ? 2 : 6)])
+    }
+    ($copy) ? {
+        $block->appendForm("amd64.CopyBytes", [])
+    } : {
+        $block->appendForm("amd64.ZeroAccumulator", [])
+        $block->appendForm("amd64.FillBytes", [])
+    }
+    ($windows) ? {
+        ($copy) ? {
+            $block->appendForm("amd64.PopLow", [$source])
+        }
+        $block->appendForm("amd64.PopLow", [$destination])
+    }
+    $block->appendForm("amd64.Return", [])
+    return $block->text->bytes
+}
+
+// AArch64 uses the same external integer argument registers on all targets.
+// The word loop handles complete words. Only the remainder reaches the byte loop.
+private func nativeTransferLoop(NativeBlockWriter $block, bool $copy, int $width) : void {
+    int $counter = $copy ? 2 : 1
+    int $value = $copy ? 3 : 31
+    int $entry = $block->position()
+    $block->appendForm("arm64.CmpImm", [$counter, $width])
+    int $exit = $block->position()
+    $block->appendForm("arm64.bcond", [3])
+    ($copy) ? {
+        $block->appendForm(($width == 8) ? "arm64.Ldr" : "arm64.Ldrb", [$value, 1, 0])
+        $block->appendForm("arm64.AddImm", [1, 1, $width])
+    }
+    $block->appendForm(($width == 8) ? "arm64.Str" : "arm64.Strb", [$value, 0, 0])
+    $block->appendForm("arm64.AddImm", [0, 0, $width])
+    $block->appendForm("arm64.SubImm", [$counter, $counter, $width])
+    int $back = $block->position()
+    $block->appendForm("arm64.b", [])
+    $block->bindRelative("arm64.branch", $back, $entry)
+    $block->bindRelative("arm64.conditional", $exit, $block->position())
+}
+
+public func nativeArmByteTransfer(bool $copy) : array<int> {
+    NativeBlockWriter $block = new NativeBlockWriter()
+    $block->forms = nativeARM64RegisterForms()
+    nativeTransferLoop($block, $copy, 8)
+    nativeTransferLoop($block, $copy, 1)
+    $block->appendForm("arm64.Ret", [30])
+    return $block->text->bytes
+}
+
+// Atomic operations follow the external ABI used by the channel and WebSocket
+// runtimes. The release path stores zero. Only acquisition retries.
+public func nativeAMD64Mutex(bool $windows, bool $acquire) : array<int> {
+    NativeBlockWriter $block = new NativeBlockWriter()
+    $block->forms = nativeAMD64RegisterForms()
+    foreach (nativeAMD64IntegerForms() as $form) {
+        $block->forms [] = $form
+    }
+    foreach (nativeAMD64ImmediateForms() as $form) {
+        $block->forms [] = $form
+    }
+    foreach (nativeAMD64IndexedForms() as $form) {
+        $block->forms [] = $form
+    }
+    int $lock = 1
+    (!$windows) ? {
+        $block->appendForm("amd64.Mov", [$lock, 7])
+    }
+    $block->appendForm("amd64.Test", [$lock, $lock])
+    $block->appendForm("amd64.je", [])
+    int $exit = $block->position()
+    $block->appendForm("amd64.rel32", [])
+    ($acquire) ? {
+        int $retry = $block->position()
+        $block->appendForm("amd64.MoveInt", [0, 1])
+        $block->appendForm("amd64.Exchange32", [0, $lock])
+        $block->appendForm("amd64.Test32Low", [0, 0])
+        $block->appendForm("amd64.jne", [])
+        int $back = $block->position()
+        $block->appendForm("amd64.rel32", [])
+        $block->bindRelative("amd64.rel32", $back, $retry)
+    } : {
+        $block->appendForm("amd64.Write32", [$lock, 0])
+    }
+    $block->bindRelative("amd64.rel32", $exit, $block->position())
+    $block->appendForm("amd64.Return", [])
+    return $block->text->bytes
+}
+
+public func nativeARM64Mutex(bool $acquire) : array<int> {
+    NativeBlockWriter $block = new NativeBlockWriter()
+    $block->forms = nativeARM64RegisterForms()
+    foreach (nativeARM64ExtendedForms() as $form) {
+        $block->forms [] = $form
+    }
+    int $lock = 0
+    int $zero = 31
+    $block->appendForm("arm64.Cmp", [$lock, $zero])
+    int $exit = $block->position()
+    $block->appendForm("arm64.bcond", [0])
+    ($acquire) ? {
+        $block->appendForm("arm64.MovZ", [1, 1, 0])
+        int $retry = $block->position()
+        $block->appendForm("arm64.LdaxrW", [2, $lock])
+        $block->appendForm("arm64.Cmp", [2, $zero])
+        int $busy = $block->position()
+        $block->appendForm("arm64.bcond", [1])
+        $block->appendForm("arm64.StxrW", [3, 1, $lock])
+        $block->appendForm("arm64.Cmp", [3, $zero])
+        int $lost = $block->position()
+        $block->appendForm("arm64.bcond", [1])
+        $block->bindRelative("arm64.conditional", $busy, $retry)
+        $block->bindRelative("arm64.conditional", $lost, $retry)
+    } : {
+        $block->appendForm("arm64.StlrW", [$zero, $lock])
+    }
+    $block->bindRelative("arm64.conditional", $exit, $block->position())
+    $block->appendForm("arm64.Ret", [30])
+    return $block->text->bytes
+}

@@ -23,45 +23,59 @@ func (b *MachineCodeBuilder) emitDarwinFileAIO() {
 		return
 	}
 	if !usesDarwinFileAIO(b.target, b.prog) {
-		for _, symbol := range darwinAIOExports {
-			b.defineLabel(symbol)
-			b.emitBytes(0x31, 0xC0, 0xC3)
-		}
+		b.emitInactiveFileIO(darwinAIOExports[:])
 		return
 	}
 	b.defineLabel("joss_darwin_file_aio_supported")
-	b.emitBytes(0xB8, 1, 0, 0, 0, 0xC3)
+	b.emitX64MoveInt(x64RAX, 1)
+	b.emitX64Form("Return")
 	b.defineLabel("joss_darwin_file_aio_active")
 	b.emitMovRAXData(dataOffGCWorkerFuture)
-	b.emitBytes(0x48, 0x85, 0xC0, 0xB8, 0, 0, 0, 0, 0x0F, 0x95, 0xC0, 0xC3)
+	b.emitX64Form("Test", x64RAX, x64RAX)
+	b.emitX64MoveInt(x64RAX, 0)
+	b.emitX64Form("SetNotEqual32", x64RAX)
+	b.emitX64Form("Return")
 	b.defineLabel("joss_darwin_file_aio_append")
-	b.emitBytes(0x48, 0xFF, 0xCF, 0xBE, 3, 0, 0, 0, 0x31, 0xD2) // fcntl(F_GETFL)
+	b.emitX64Form("Decrement", x64RDI)
+	b.emitX64MoveInt(x64RSI, 3)
+	b.emitX64Pair32("Xor32", x64RDX, x64RDX) // fcntl(F_GETFL)
 	b.emitStreamSyscall(0, 92)
 	b.emitJbLabel(".darwin_file_aio_append_false")
-	b.emitBytes(0xA8, 8, 0xB8, 0, 0, 0, 0, 0x0F, 0x95, 0xC0, 0xC3) // O_APPEND
+	b.emitX64Form("TestAL", 8)
+	b.emitX64MoveInt(x64RAX, 0)
+	b.emitX64Form("SetNotEqual32", x64RAX)
+	b.emitX64Form("Return") // O_APPEND
 	b.defineLabel(".darwin_file_aio_append_false")
-	b.emitBytes(0x31, 0xC0, 0xC3)
+	b.emitX64Pair32("Xor32", x64RAX, x64RAX)
+	b.emitX64Form("Return")
 
 	// The user control block stays live until aio_return has consumed the result.
 	b.defineLabel("joss_darwin_file_aio_transfer")
-	b.emitBytes(0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x81, 0xEC)
-	b.emitU32(128)
-	b.emitBytes(0x4C, 0x8D, 0x64, 0x24, 48) // Darwin's 80-byte struct aiocb
-	b.emitBytes(0x49, 0x89, 0x3C, 0x24, 0x49, 0x89, 0x74, 0x24, 8)
-	b.emitBytes(0x49, 0x89, 0x54, 0x24, 16, 0x49, 0x89, 0x4C, 0x24, 24)
+	b.emitX64Register("Push", x64RBX)
+	b.emitX64Register("Push", x64R12)
+	b.emitX64Register("Push", x64R13)
+	b.emitX64Register("Push", x64R14)
+	b.emitX64Register("Push", x64R15)
+	b.emitX64Form("Subtract64Imm32", x64RSP, uint32(128))
+	b.emitX64Memory("Address", x64R12, x64RSP, 48) // Darwin's 80-byte struct aiocb
+	b.emitX64Memory("Store", x64RDI, x64R12, 0)
+	b.emitX64Memory("Store", x64RSI, x64R12, 8)
+	b.emitX64Memory("Store", x64RDX, x64R12, 16)
+	b.emitX64Memory("Store", x64RCX, x64R12, 24)
 	for offset := byte(32); offset < 80; offset += 8 {
-		b.emitBytes(0x49, 0xC7, 0x44, 0x24, offset, 0, 0, 0, 0) // includes SIGEV_NONE
+		b.emitX64Form("Write64MemoryStackOffset8", x64R12, uint32(offset))
+		b.emitX64Form("Word32", 0) // includes SIGEV_NONE
 	}
-	b.emitMovX64(13, 8)                     // write
-	b.emitBytes(0x4C, 0x89, 0x64, 0x24, 32) // aio_suspend list
+	b.emitMovX64(13, 8)                          // write
+	b.emitX64Memory("Store", x64R12, x64RSP, 32) // aio_suspend list
 	b.emitMovRAXData(dataOffGCWorkerFuture)
 	b.emitMovX64(3, 0)
 	b.emitFutureCancelLock(".darwin_file_aio_before")
-	b.emitBytes(0x83, 0x7B, futureCancelOffset, 0)
+	b.emitX64Form("CompareAt", x64RBX, uint32(futureCancelOffset), 0)
 	b.emitJneLabel(".darwin_file_aio_already_cancelled")
-	b.emitBytes(0xC7, 0x02, 0, 0, 0, 0)
+	b.emitX64Form("Write32", x64RDX, 0)
 	b.emitMovX64(7, 12)
-	b.emitBytes(0x4D, 0x85, 0xED)
+	b.emitX64Form("Test", x64R13, x64R13)
 	b.emitJeLabel(".darwin_file_aio_read")
 	b.emitStreamSyscall(0, 319) // aio_write
 	b.emitJmpLabel(".darwin_file_aio_submitted")
@@ -70,78 +84,76 @@ func (b *MachineCodeBuilder) emitDarwinFileAIO() {
 	b.defineLabel(".darwin_file_aio_submitted")
 	b.emitJbLabel(".darwin_file_aio_unavailable")
 	b.emitFutureCancelLock(".darwin_file_aio_register")
-	b.emitBytes(0x48, 0xB8)
-	b.emitU64(darwinFileAIOFlag)
-	b.emitBytes(0x4C, 0x09, 0xE0, 0x48, 0x89, 0x43, futureIOEvent)
-	b.emitBytes(0x83, 0x7B, futureCancelOffset, 0)
-	b.emitJeLabel(".darwin_file_aio_wait_unlock")
-	b.emitBytes(0x41, 0x8B, 0x3C, 0x24) // fd
+	b.emitWideConstant(x64RAX, darwinFileAIOFlag)
+	b.emitX64Form("Or", x64RAX, x64R12)
+	b.emitIOWaitUpdate("")
+	b.emitX64Form("Test", x64RAX, x64RAX)
+	b.emitJneLabel(".darwin_file_aio_wait_unlock")
+	b.emitX64Form("ReadRegister32ExtStack", x64RDI, x64R12) // fd
 	b.emitMovX64(6, 12)
 	b.emitStreamSyscall(0, 316) // aio_cancel; a concurrent early cancel might have preceded submission
 	b.defineLabel(".darwin_file_aio_wait_unlock")
 	b.emitLeaRDXData(dataOffGCAllocLock)
-	b.emitBytes(0xC7, 0x02, 0, 0, 0, 0)
+	b.emitX64Form("Write32", x64RDX, 0)
 	b.defineLabel(".darwin_file_aio_wait")
-	b.emitBytes(0x48, 0x8D, 0x4C, 0x24, 32)
+	b.emitX64Memory("Address", x64RCX, x64RSP, 32)
 	b.emitCallLabel("__joss_darwin_file_aio_suspend")
 	b.emitMovX64(7, 12)
 	b.emitStreamSyscall(0, 317) // aio_error
 	b.emitMovX64(14, 0)
-	b.emitBytes(0x83, 0xF8, darwinAIOInProgress)
+	b.emitX64Form("Compare32Imm8", x64RAX, uint32(darwinAIOInProgress))
 	b.emitJeLabel(".darwin_file_aio_wait")
 	b.emitMovX64(7, 12)
 	b.emitStreamSyscall(0, 314) // aio_return
 	b.emitMovX64(15, 0)
 	b.emitJaeLabel(".darwin_file_aio_result")
-	b.emitBytes(0x49, 0xC7, 0xC7, 0xFF, 0xFF, 0xFF, 0xFF)
+	b.emitX64Form("Set64", x64R15, 0xffffffff)
 	b.defineLabel(".darwin_file_aio_result")
 	b.emitFutureCancelLock(".darwin_file_aio_unlink")
-	b.emitBytes(0x48, 0xC7, 0x43, futureIOEvent, 0, 0, 0, 0, 0xC7, 0x02, 0, 0, 0, 0)
-	b.emitBytes(0x41, 0x83, 0xFE, darwinAIOCancelled)
+	b.emitIOWaitClear()
+	b.emitX64Form("Write32", x64RDX, 0)
+	b.emitX64Form("Compare32ExtImm8", x64R14, uint32(darwinAIOCancelled))
 	b.emitJeLabel(".darwin_file_aio_cancelled")
 	b.emitMovX64(0, 15)
 	b.emitJmpLabel(".darwin_file_aio_return")
 	b.defineLabel(".darwin_file_aio_already_cancelled")
-	b.emitBytes(0xC7, 0x02, 0, 0, 0, 0)
+	b.emitX64Form("Write32", x64RDX, 0)
 	b.defineLabel(".darwin_file_aio_cancelled")
-	b.emitBytes(0x48, 0xC7, 0xC0)
-	b.emitU32(^uint32(winIOAborted - 1))
+	b.emitX64Form("Set64", x64RAX, ^uint32(winIOAborted-1))
 	b.emitJmpLabel(".darwin_file_aio_return")
 	b.defineLabel(".darwin_file_aio_unavailable")
-	b.emitBytes(0x48, 0xB8)
 	unavailable := int64(nativeFileTransferUnavailable)
-	b.emitU64(uint64(unavailable))
+	b.emitWideConstant(x64RAX, uint64(unavailable))
 	b.defineLabel(".darwin_file_aio_return")
-	b.emitBytes(0x48, 0x81, 0xC4)
-	b.emitU32(128)
-	b.emitBytes(0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5B, 0xC3)
+	b.emitX64Form("Add64Imm32", x64RSP, 128)
+	b.emitX64Register("Pop", x64R15, x64R14, x64R13, x64R12, x64RBX)
+	b.emitX64Form("Return")
 
 	b.emitNativeWaitSafepoint("__joss_darwin_file_aio_suspend", ".darwin_file_aio_suspend_platform")
 	b.emitMovX64(7, 1)
-	b.emitBytes(0xBE, 1, 0, 0, 0, 0x31, 0xD2)
+	b.emitX64MoveInt(x64RSI, 1)
+	b.emitX64Pair32("Xor32", x64RDX, x64RDX)
 	b.emitStreamSyscall(0, 315) // aio_suspend
-	b.emitBytes(0xC3)
+	b.emitX64Form("Return")
 
-	b.defineLabel("__joss_darwin_cancel_file_io")       // allocation lock held
-	b.emitBytes(0x57, 0x56, 0x48, 0x0F, 0xBA, 0xF0, 62) // clear tag from control block
-	b.emitBytes(0x8B, 0x38)
+	b.defineLabel("__joss_darwin_cancel_file_io") // allocation lock held
+	b.emitX64Register("Push", x64RDI)
+	b.emitX64Register("Push", x64RSI)
+	b.emitX64Form("BitClear", x64RAX, 62) // clear tag from control block
+	b.emitX64Form("ReadRegister32", x64RDI, x64RAX)
 	b.emitMovX64(6, 0)
 	b.emitStreamSyscall(0, 316)
-	b.emitBytes(0x5E, 0x5F)
+	b.emitX64Register("Pop", x64RSI, x64RDI)
 	b.emitLeaRDXData(dataOffGCAllocLock)
 	b.emitJmpLabel(".future_cancel_release")
 }
 
 func (b *ARM64Builder) emitDarwinFileAIO() {
-	if !programUsesAny(b.prog, darwinAIOExports[:]...) {
+	if !b.programUsesAny(darwinAIOExports[:]...) {
 		return
 	}
 	if !usesDarwinFileAIO(b.target, b.prog) {
-		for _, symbol := range darwinAIOExports {
-			b.defineLabel(symbol)
-			b.emitMovReg(regX0, regXZR)
-			b.emitRet(regX30)
-		}
+		b.emitInactiveFileIO(darwinAIOExports[:])
 		return
 	}
 	b.defineLabel("joss_darwin_file_aio_supported")
@@ -151,7 +163,7 @@ func (b *ARM64Builder) emitDarwinFileAIO() {
 	b.emitLoadDataAddr(regX1, dataOffGCWorkerFuture)
 	b.emitLdr(regX0, regX1, 0)
 	b.emitCmp(regX0, regXZR)
-	b.emitInst(0x1A9F07E0) // cset w0, ne
+	b.registers.write(&b.text, "arm64.CsetWNE", regX0) // cset w0, ne
 	b.emitRet(regX30)
 	b.defineLabel("joss_darwin_file_aio_append")
 	b.emitSubImm(regX0, regX0, 1)
@@ -162,7 +174,7 @@ func (b *ARM64Builder) emitDarwinFileAIO() {
 	b.emitLoadImm64(regX1, 8)
 	b.emitAndW(regX0, regX0, regX1)
 	b.emitCmp(regX0, regXZR)
-	b.emitInst(0x1A9F07E0)
+	b.registers.write(&b.text, "arm64.CsetWNE", regX0)
 	b.emitRet(regX30)
 	b.defineLabel(".arm_darwin_file_aio_append_false")
 	b.emitMovReg(regX0, regXZR)
@@ -189,7 +201,7 @@ func (b *ARM64Builder) emitDarwinFileAIO() {
 	b.emitLdr(regX0, regX19, futureCancelOffset)
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condNE, ".arm_darwin_file_aio_already_cancelled")
-	b.emitInst(0x889FFC3F)
+	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1)
 	b.emitMovReg(regX0, regX20)
 	b.emitCmp(regX21, regXZR)
 	b.emitBranchCond(condEQ, ".arm_darwin_file_aio_read")
@@ -201,17 +213,17 @@ func (b *ARM64Builder) emitDarwinFileAIO() {
 	b.emitBranchCond(condCS, ".arm_darwin_file_aio_unavailable")
 	b.emitFutureCancelLock(".arm_darwin_file_aio_register")
 	b.emitLoadImm64(regX2, darwinFileAIOFlag)
-	b.emitInst(0xAA020280) // orr x0, x20, x2
-	b.emitStr(regX0, regX19, futureIOEvent)
-	b.emitLdr(regX0, regX19, futureCancelOffset)
+	b.registers.write(&b.text, "arm64.Orr", regX0, regX20, regX2) // orr x0, x20, x2
+	b.emitMovReg(regX3, regX0)
+	b.emitIOWaitUpdate(regX19, "")
 	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_darwin_file_aio_wait_unlock")
+	b.emitBranchCond(condNE, ".arm_darwin_file_aio_wait_unlock")
 	b.emitLdr(regX0, regX20, 0)
 	b.emitMovReg(regX1, regX20)
 	b.emitStreamSyscall(0, 316)
 	b.defineLabel(".arm_darwin_file_aio_wait_unlock")
 	b.emitLoadDataAddr(regX1, dataOffGCAllocLock)
-	b.emitInst(0x889FFC3F)
+	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1)
 	b.defineLabel(".arm_darwin_file_aio_wait")
 	b.emitAddImm(regX0, regSP, 56)
 	b.emitCall("__joss_darwin_file_aio_suspend")
@@ -227,14 +239,14 @@ func (b *ARM64Builder) emitDarwinFileAIO() {
 	b.emitLoadImm64(regX23, ^uint64(0))
 	b.defineLabel(".arm_darwin_file_aio_result")
 	b.emitFutureCancelLock(".arm_darwin_file_aio_unlink")
-	b.emitStr(regXZR, regX19, futureIOEvent)
-	b.emitInst(0x889FFC3F)
+	b.emitIOWaitClear(regX19)
+	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1)
 	b.emitCmpImm(regX22, darwinAIOCancelled)
 	b.emitBranchCond(condEQ, ".arm_darwin_file_aio_cancelled")
 	b.emitMovReg(regX0, regX23)
 	b.emitBranch(".arm_darwin_file_aio_return")
 	b.defineLabel(".arm_darwin_file_aio_already_cancelled")
-	b.emitInst(0x889FFC3F)
+	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1)
 	b.defineLabel(".arm_darwin_file_aio_cancelled")
 	b.emitLoadImm64(regX0, ^uint64(winIOAborted-1))
 	b.emitBranch(".arm_darwin_file_aio_return")
@@ -253,12 +265,12 @@ func (b *ARM64Builder) emitDarwinFileAIO() {
 	b.emitStreamSyscall(0, 315)
 	b.emitRet(regX30)
 
-	b.defineLabel("__joss_darwin_cancel_file_io") // allocation lock held
-	b.emitInst(0x9240F461)                        // and x1, x3, #0x3fffffffffffffff
+	b.defineLabel("__joss_darwin_cancel_file_io")                             // allocation lock held
+	b.registers.write(&b.text, "arm64.AndMask3FFFFFFFFFFFFFFF", regX1, regX3) // and x1, x3, #0x3fffffffffffffff
 	b.emitLdr(regX0, regX1, 0)
 	b.emitStreamSyscall(0, 316)
 	b.emitLoadDataAddr(regX1, dataOffGCAllocLock)
-	b.emitInst(0x889FFC3F)
+	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1)
 	b.emitMovReg(regX0, regXZR)
 	b.emitRet(regX30)
 }

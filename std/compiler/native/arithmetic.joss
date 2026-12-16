@@ -1,0 +1,132 @@
+// Every scalar plan consumes the same registers as its operand loader.
+// For immediates the first matching range wins. A value outside all ranges
+// is loaded as a second operand and uses the ordinary register plan.
+struct NativeArithmeticRule {
+    string name,
+    int minimum,
+    int maximum,
+    int width,
+    array<NativeFrameStep> steps
+}
+
+private func arithmeticFixed(string $name, array<int> $args): NativeFrameStep {
+    return new NativeFrameStep($name, $args, 0, 0, 0, false)
+}
+
+private func arithmeticRule(string $name, array<NativeFrameStep> $steps): NativeArithmeticRule {
+    return new NativeArithmeticRule($name, 0, 0, 0, $steps)
+}
+
+private func arithmeticField(string $name, string $form, array<int> $args, int $width): NativeArithmeticRule {
+    int $limit = 1 << ($width - 1)
+    return new NativeArithmeticRule($name, 0 - $limit, $limit - 1, $width, [
+    new NativeFrameStep($form, $args, count($args), 0, $width, false)
+    ])
+}
+
+private func arithmeticUnit(string $name, string $form, int $value): NativeArithmeticRule {
+    return new NativeArithmeticRule($name, $value, $value, 0, [arithmeticFixed($form, [0])])
+}
+
+public func nativeArithmeticRules(): array<NativeArithmeticRule> {
+    array<NativeArithmeticRule> $rules = []
+    array<string> $ops = ["add", "sub", "mul", "and", "or", "xor", "shl", "shr"]
+    array<string> $amd = ["Add", "Subtract", "Multiply", "And", "Or", "Xor", "ShiftLeftCount", "ShiftSignedCount"]
+    array<string> $arm = ["Add", "Sub", "Mul", "And", "Orr", "Eor", "Lslv", "Asrv"]
+    int $i = 0
+    while ($i < count($ops)) {
+        string $op = $ops [$i]
+        array<int> $args = [0, 1]
+        ($op == "shl" || $op == "shr") ? {
+            $args = [0]
+        }
+        $rules [] = arithmeticRule("amd64.integer." . $op, [arithmeticFixed("amd64." . $amd [$i], $args)])
+        $rules [] = arithmeticRule("arm64.integer." . $op, [arithmeticFixed("arm64." . $arm [$i], [2, 0, 1])])
+        $i++
+    }
+    $rules [] = arithmeticRule("amd64.integer.div", [
+    arithmeticFixed("amd64.ExtendDividend", []),
+    arithmeticFixed("amd64.DivideSigned", [1])
+    ])
+    $rules [] = arithmeticRule("amd64.integer.mod", [
+    arithmeticFixed("amd64.ExtendDividend", []),
+    arithmeticFixed("amd64.DivideSigned", [1]),
+    arithmeticFixed("amd64.Mov", [0, 2])
+    ])
+    $rules [] = arithmeticRule("arm64.integer.div", [arithmeticFixed("arm64.SDiv", [2, 0, 1])])
+    $rules [] = arithmeticRule("arm64.integer.mod", [
+    arithmeticFixed("arm64.SDiv", [3, 0, 1]),
+    arithmeticFixed("arm64.Mul", [4, 3, 1]),
+    arithmeticFixed("arm64.Sub", [2, 0, 4])
+    ])
+    // Verified address in register zero, unsigned octet in the same register.
+    $rules [] = arithmeticRule("amd64.integer.rawByte", [arithmeticFixed("amd64.ZeroExtendByte32", [0, 0])])
+    $rules [] = arithmeticRule("arm64.integer.rawByte", [arithmeticFixed("arm64.Ldrb", [0, 0, 0])])
+    // Both unary conversions consume and return the raw word in register 0.
+    // Calls through a function value still receive their first word in RCX.
+    foreach ([0, 1] as $source) {
+        string $conversion = ($source == 0) ? "toFloat" : "argumentToFloat"
+        $rules [] = arithmeticRule("amd64.integer." . $conversion, [
+        arithmeticFixed("amd64.ToDoubleExtended", [0, $source]),
+        arithmeticFixed("amd64.FromVectorExtended", [0, 0])
+        ])
+    }
+    $rules [] = arithmeticRule("arm64.integer.toFloat", [
+    arithmeticFixed("arm64.Scvtf", [0, 0]),
+    arithmeticFixed("arm64.FmovToGen", [0, 0])
+    ])
+    $rules [] = arithmeticRule("amd64.float.truncate", [
+    arithmeticFixed("amd64.ToVectorExtended", [0, 0]),
+    arithmeticFixed("amd64.TruncateDoubleExtended", [0, 0])
+    ])
+    $rules [] = arithmeticRule("arm64.float.truncate", [
+    arithmeticFixed("arm64.FmovFromGen", [0, 0]),
+    arithmeticFixed("arm64.Fcvtzs", [0, 0])
+    ])
+    $rules [] = arithmeticRule("amd64.integer.neg", [arithmeticFixed("amd64.Negate", [0])])
+    $rules [] = arithmeticRule("arm64.integer.neg", [arithmeticFixed("arm64.Sub", [1, 31, 0])])
+    $rules [] = arithmeticRule("amd64.float.neg", [arithmeticFixed("amd64.BitToggle", [0, 63])])
+    $rules [] = arithmeticRule("arm64.float.neg", [
+    arithmeticFixed("arm64.FmovFromGen", [0, 0]),
+    arithmeticFixed("arm64.Fneg", [0, 0]),
+    arithmeticFixed("arm64.FmovToGen", [1, 0])
+    ])
+    array<string> $floats = ["add", "sub", "mul", "div"]
+    array<string> $scalar = ["AddDouble", "SubDouble", "MulDouble", "DivDouble"]
+    $i = 0
+    while ($i < count($floats)) {
+        string $kind = $floats [$i]
+        string $form = "amd64." . $scalar [$i]
+        $rules [] = arithmeticRule("amd64.float." . $kind, [arithmeticFixed($form, [0, 1])])
+        $rules [] = arithmeticField("amd64.stack." . $kind, $form . "Offset32", [0, 5, 0], 32)
+        $rules [] = arithmeticRule("arm64.float." . $kind, [
+        arithmeticFixed("arm64.FmovFromGen", [0, 0]),
+        arithmeticFixed("arm64.FmovFromGen", [1, 1]),
+        arithmeticFixed("arm64.F" . $kind, [2, 0, 1]),
+        arithmeticFixed("arm64.FmovToGen", [2, 2])
+        ])
+        $i++
+    }
+    $rules [] = arithmeticUnit("amd64.immediate.add", "amd64.Increment", 1)
+    $rules [] = arithmeticUnit("amd64.immediate.add", "amd64.Decrement", 0 - 1)
+    $rules [] = arithmeticUnit("amd64.immediate.sub", "amd64.Decrement", 1)
+    $rules [] = arithmeticUnit("amd64.immediate.sub", "amd64.Increment", 0 - 1)
+    $rules [] = arithmeticField("amd64.immediate.add", "amd64.Add64Imm8", [0, 0], 8)
+    $rules [] = arithmeticField("amd64.immediate.add", "amd64.AddAccumulator", [0], 32)
+    $rules [] = arithmeticField("amd64.immediate.sub", "amd64.Subtract64Imm8", [0, 0], 8)
+    $rules [] = arithmeticField("amd64.immediate.sub", "amd64.SubtractAccumulator", [0], 32)
+    $rules [] = arithmeticField("amd64.immediate.mul", "amd64.MultiplySmall", [0, 0, 0], 8)
+    $rules [] = arithmeticField("amd64.immediate.mul", "amd64.MultiplyImm32", [0, 0, 0], 32)
+    $rules [] = arithmeticField("amd64.immediate.and", "amd64.And64Imm8", [0, 0], 8)
+    $rules [] = arithmeticField("amd64.immediate.and", "amd64.AndAccumulator", [0], 32)
+    $rules [] = arithmeticRule("amd64.integer.not", [
+    arithmeticFixed("amd64.Test", [0, 0]),
+    arithmeticFixed("amd64.SetEqual32", [0]),
+    arithmeticFixed("amd64.ZeroExtendByte64Pair", [0, 0])
+    ])
+    $rules [] = arithmeticRule("arm64.integer.not", [
+    arithmeticFixed("arm64.Cmp", [0, 31]),
+    arithmeticFixed("arm64.Cset", [1, 1])
+    ])
+    return $rules
+}

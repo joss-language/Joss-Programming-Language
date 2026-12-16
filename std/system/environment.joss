@@ -1,0 +1,111 @@
+// Process values win when nonempty. File values are captured once before
+// request arenas and worker threads start, and remain private to this class.
+private class JossEnvironment {
+    private static bool $ready = false
+    private static map $values
+
+    // Read only the named file. Some generic path helpers also search the
+    // parent, which could override a local .env with a parent's env.joss.
+    private static func readCandidate(string $path): string {
+        int $stream = JossOS::fopenRaw($path, "rb")
+        guard ($stream != 0) : {
+            return ""
+        }
+        int $size = 0
+        int $buffer = 0
+        try {
+            guard (JossOS::fseekRaw($stream, 0, 2) == 0) : {
+                throw "Cannot seek environment file"
+            }
+            $size = JossOS::ftellRaw($stream)
+            guard ($size >= 0 && $size <= 2147483647 && JossOS::fseekRaw($stream, 0, 0) == 0) : {
+                throw "Invalid environment file size"
+            }
+            ($size > 0) ? {
+                $buffer = __joss_alloc_leaf_bytes($size)
+                guard ($buffer != 0 && JossOS::freadRaw($buffer, 1, $size, $stream) == $size) : {
+                    throw "Incomplete environment file read"
+                }
+            }
+        }  catch ($error) {
+            JossOS::fcloseRaw($stream)
+            throw $error
+        }
+        guard (JossOS::fcloseRaw($stream) == 0) : {
+            throw "Cannot close environment file"
+        }
+        return __joss_view_snapshot($buffer, $size)
+    }
+
+    private static func readFile(): string {
+        string $source = JossEnvironment::readCandidate("env.joss")
+        ($source == "") ? {
+            $source = JossEnvironment::readCandidate(".env")
+        }
+        ($source == "") ? {
+            $source = JossEnvironment::readCandidate("../env.joss")
+        }
+        ($source == "") ? {
+            $source = JossEnvironment::readCandidate("../.env")
+        }
+        return $source
+    }
+
+    public static func initialize() : void {
+        (JossEnvironment::$ready) ? {
+            return
+        }
+        JossEnvironment::load(JossEnvironment::readFile())
+    }
+
+    public static func load(string $source) : void {
+        map $values = JossEnvironment::$values
+        foreach (explode("\n", $source) as $line) {
+            string $text = trim($line)
+            ($text == "" || substr($text, 0, 1) == "#") ? {
+                continue
+            }
+            mixed $separator = strpos($text, "=")
+            ($separator === false) ? {
+                continue
+            }
+            int $at = intval($separator)
+            string $name = trim(substr($text, 0, $at))
+            ($name == "") ? {
+                continue
+            }
+            string $value = trim(substr($text, $at + 1))
+            $values [$name] = trim(trim($value, "\""), "'")
+        }
+        JossEnvironment::$values = $values
+        JossEnvironment::$ready = true
+    }
+
+    public static func lookup(string $key, mixed $fallback) : string {
+        string $process = __joss_process_environment($key)
+        ($process != "") ? {
+            return $process
+        }
+        JossEnvironment::initialize()
+        (array_key_exists($key, JossEnvironment::$values)) ? {
+            return strval(JossEnvironment::$values [$key])
+        }
+        return($fallback == null) ? "" : strval($fallback)
+    }
+}
+
+public func __joss_builtin_env(string $key, mixed $fallback = "") : string {
+    return JossEnvironment::lookup($key, $fallback)
+}
+
+// Called by the native initializer before application statics and main.
+public func __joss_environment_boot(string $encoded) : void {
+    string $password = __joss_process_environment("JOSS_ENV_KEY")
+    ($password == "") ? {
+        $password = __joss_process_environment("JOSS_MASTER_KEY")
+    }
+    guard ($password != "") : {
+        throw "env.enc requires JOSS_ENV_KEY or JOSS_MASTER_KEY"
+    }
+    JossEnvironment::load(__joss_open_environment($encoded, $password))
+}

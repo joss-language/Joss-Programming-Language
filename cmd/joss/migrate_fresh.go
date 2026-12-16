@@ -21,7 +21,9 @@ func runMigrateFresh() {
 
 	// 1. Initialize Runtime
 	rt := core.NewRuntime()
-	rt.LoadEnv(nil)
+	if err := rt.LoadEnv(nil); err != nil {
+		panic(err)
+	}
 
 	if rt.GetDB() == nil {
 		fmt.Println(i18n.Tr("dbConnError"))

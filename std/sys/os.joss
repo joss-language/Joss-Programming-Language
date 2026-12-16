@@ -3,16 +3,11 @@
 extern "C" library "" {
 private func joss_raw_map(int $size): int
 private func joss_raw_unmap(int $base, int $size): void
-private func joss_raw_zero(int $destination, int $size): void
 private func joss_raw_copy(int $destination, int $source, int $size): void
 private func joss_file_remove(string $path): int
-private func joss_stream_open(string $path, int $mode): int
 private func joss_stream_has_overlapped_cursor(int $stream): bool
 private func joss_stream_read_capacity(): int
-private func joss_stream_read(int $stream, int $buffer, int $bytes): int
 private func joss_stream_write(int $stream, int $buffer, int $bytes): int
-private func joss_stream_seek(int $stream, int $offset, int $whence): int
-private func joss_stream_close(int $stream): int
 private func joss_stream_sync(int $stream): int
 private func joss_file_install_new(string $source, string $destination): int
 private func joss_file_ring_slot(): int
@@ -29,7 +24,6 @@ private func joss_darwin_file_aio_active(): bool
 private func joss_darwin_file_aio_append(int $stream): bool
 private func joss_darwin_file_aio_transfer(int $fd, int $position, int $buffer, int $bytes, bool $write): int
 private func joss_process_mode(): int
-private func joss_process_copy(int $destination, string $command, int $bytes): void
 private func joss_process_run(int $command): int
 }
 
@@ -426,19 +420,26 @@ public class JossOS {
 
     public static func systemRaw(string $cmd): int {
         check_cancellation()
+        // A shell command must fit in a single NUL-terminated string.
+        guard (__joss_binary_length($cmd) < 0) : {
+            return - 1
+        }
         int $mode = 0
         unsafe {
             $mode = joss_process_mode()
         }
         string $command = ($mode == 1) ? "cmd.exe /d /s /c \"" . $cmd . "\"" : $cmd
-        int $length = strlen($command)
+        int $length = __joss_view_size($command)
         int $commandBuffer = JossOS::allocRaw($length + 1)
         guard ($commandBuffer != 0) : {
             return - 1
         }
+        // The OS may modify the command. Keep this independent copy alive
+        // through the wait, and terminate it at the byte boundary.
+        JossOS::copyRaw($commandBuffer, __joss_view_base($command), $length)
+        JossOS::zeroRaw($commandBuffer + $length, 1)
         int $status = - 1
         unsafe {
-            joss_process_copy($commandBuffer, $command, $length)
             $status = joss_process_run($commandBuffer)
         }
         JossOS::freeRaw($commandBuffer)
@@ -743,4 +744,48 @@ private func __joss_linux_file_ring_transfer(int $stream, int $buffer, int $byte
         return - 2147483650
     }
     return($result == - 125) ? - 995 : $result
+}
+
+// mkdir follows the core MkdirAll contract. Check the final component first
+// so roots, existing directories and concurrent creators remain idempotent.
+public func __joss_builtin_mkdir(string $path, int $mode = 493, bool $recursive = true) : mixed {
+    guard ($path != "") : {
+        return false
+    }
+    string $name = __joss_directory_normalize($path)
+    (__joss_directory_ensure($name)) ? {
+        return true
+    }
+    int $size = strlen($name)
+    int $i = 1
+    while ($i < $size) {
+        (substr($name, $i, 1) == "/" && substr($name, $i - 1, 1) != "/") ? {
+            string $parent = substr($name, 0, $i)
+            guard (__joss_directory_ensure($parent)) : {
+                return false
+            }
+        }
+        $i++
+    }
+    return __joss_directory_ensure($name)
+}
+
+public func __joss_directory_ensure(string $name) : bool {
+    return __joss_directory_create($name) || __joss_builtin_is_dir($name)
+}
+
+public func __joss_builtin_is_dir(string $name) : bool {
+    return $name != "" && __joss_directory_kind($name) == 1
+}
+
+public func __joss_builtin_is_file(string $name) : bool {
+    return $name != "" && __joss_directory_kind($name) == 2
+}
+
+public func __joss_builtin_file_exists(mixed $value) : bool {
+    guard (is_string($value)) : {
+        return false
+    }
+    string $name = strval($value)
+    return $name != "" && __joss_directory_kind($name) != 0
 }

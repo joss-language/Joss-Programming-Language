@@ -317,13 +317,16 @@ func copyFunctionPlanMap(source map[*parser.FunctionLiteral]*runtimeplan.Callabl
 }
 
 // LoadEnv loads environment variables from env.joss
-func (r *Runtime) LoadEnv(fs http.FileSystem) {
+func (r *Runtime) LoadEnv(fs http.FileSystem) error {
 	fmt.Println("[Security] Cargando entorno...")
 
 	// Initialize I18n
 	i18n.GlobalManager.Load(fs)
 
 	detect := DetectAndLoadEnv(fs)
+	if detect.Err != nil {
+		return detect.Err
+	}
 	if detect.FilePath != "" {
 		fmt.Printf("[Security] Entorno cargado desde '%s'\n", detect.FilePath)
 	}
@@ -336,7 +339,9 @@ func (r *Runtime) LoadEnv(fs http.FileSystem) {
 	if _, hasKey := r.Env["APP_KEY"]; !hasKey || r.Env["APP_KEY"] == "" {
 		newKey := generateSecureKey()
 		r.Env["APP_KEY"] = newKey
-		r.writeEnvJoss()
+		if !detect.IsEncrypted {
+			r.writeEnvJoss()
+		}
 	}
 
 	// 4. Override with System Environment Variables (Docker/System Priority)
@@ -372,15 +377,16 @@ func (r *Runtime) LoadEnv(fs http.FileSystem) {
 		fmt.Println("[Security] Advertencia: APP_KEY inexistente o debil. Autogenerando uno nuevo y seguro...")
 	}
 
-	if updatedEnv {
+	if updatedEnv && !detect.IsEncrypted {
 		r.writeEnvJoss()
 	}
+	return nil
 }
 
 func generateSecureKey() string {
 	bytes := make([]byte, 32)
 	if _, err := rand.Read(bytes); err != nil {
-		return "joss_fallback_secret_secure_key_123456"
+		panic(fmt.Errorf("secure key generation: %w", err))
 	}
 	return hex.EncodeToString(bytes)
 }

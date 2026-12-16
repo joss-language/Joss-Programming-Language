@@ -12,8 +12,10 @@ type deferSite struct {
 }
 
 type deferState struct {
-	stack Value
-	sites []deferSite
+	stack   Value
+	sites   []deferSite
+	owners  map[Value]bool
+	lexical bool
 }
 
 func (l *Lowerer) lowerDefer(body parser.Statement) {

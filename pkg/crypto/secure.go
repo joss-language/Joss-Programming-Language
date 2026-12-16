@@ -103,3 +103,14 @@ func SignRSASHA256(data string, pemKey string) (string, error) {
 	}
 	return base64.StdEncoding.EncodeToString(sig), nil
 }
+
+// OpenEnvironment authenticates the full env.enc envelope before returning plaintext.
+func OpenEnvironment(data, master []byte) ([]byte, error) {
+	if len(data) < 16+12+16 {
+		return nil, errors.New("invalid env.enc")
+	}
+	if len(master) == 0 {
+		return nil, errors.New("missing environment key")
+	}
+	return DecryptAES(data[16:], DeriveKey(master, data[:16]))
+}

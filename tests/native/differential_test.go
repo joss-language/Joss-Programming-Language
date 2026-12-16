@@ -22,6 +22,7 @@ import (
 	"github.com/jossecurity/joss/pkg/ir"
 	"github.com/jossecurity/joss/pkg/mobile"
 	"github.com/jossecurity/joss/pkg/parser"
+	"github.com/jossecurity/joss/pkg/typesystem"
 	"github.com/jossecurity/joss/std"
 	"github.com/shopspring/decimal"
 	_ "modernc.org/sqlite"
@@ -67,13 +68,21 @@ func runInterpreterWithUnits(t *testing.T, source string, additionalUnits []anal
 // compileAndRunNative compila código Joss mediante la ruta oficial de compilador nativo (joss build)
 // y ejecuta el binario resultante.
 func compileAndRunNative(t *testing.T, source string, name string) (string, int, error) {
-	var stringUnits []analyzer.SourceUnit
-	for _, unit := range std.GetStdlibUnits() {
-		if unit.Path == "<std/strings/strings.joss>" || unit.Path == "<std/strings/web_builtins.joss>" {
-			stringUnits = append(stringUnits, unit)
-		}
+	return compileAndRunNativeWithUnits(t, source, name, nil)
+}
+
+func lowerDifferentialTarget(t *testing.T, units []analyzer.SourceUnit, target backend.Target) *ir.Program {
+	t.Helper()
+	prep := core.AnalyzeSourceUnitsForTarget(units, target.OS, target.Arch).Prepared
+	if prep.HasErrors() {
+		t.Fatalf("analyze %s on %s: %v", units[0].Path, target.DashString(), prep.Diagnostics)
 	}
-	return compileAndRunNativeWithUnits(t, source, name, stringUnits)
+	graph := analyzer.BuildReachabilityGraph(prep, analyzer.ReachabilityOptions{Entrypoint: units[0].Path, RouteFiles: []string{"routes.joss", "api.joss"}})
+	module, err := ir.LowerAndVerify(prep, strings.TrimSuffix(units[0].Path, ".joss"), graph)
+	if err != nil {
+		t.Fatalf("lower %s on %s: %v", units[0].Path, target.DashString(), err)
+	}
+	return module
 }
 
 func compileAndRunNativeWithUnits(t *testing.T, source string, name string, additionalUnits []analyzer.SourceUnit) (string, int, error) {
@@ -85,19 +94,15 @@ func compileAndRunNativeWithUnits(t *testing.T, source string, name string, addi
 	}
 
 	units := append([]analyzer.SourceUnit{{Path: name + ".joss", Program: prog}}, additionalUnits...)
-	prep := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
+	prep := core.AnalyzeSourceUnitsForTarget(units, runtime.GOOS, runtime.GOARCH).Prepared
 	if prep.HasErrors() {
 		t.Fatalf("analyzer errors in %s: %v", name, prep.Diagnostics)
 	}
 
-	lowerer := ir.NewLowerer(prep, nil)
-	irProg, err := lowerer.LowerProgram(name)
+	graph := analyzer.BuildReachabilityGraph(prep, analyzer.ReachabilityOptions{Entrypoint: units[0].Path})
+	irProg, err := ir.LowerAndVerify(prep, name, graph)
 	if err != nil {
 		return "", -1, err
-	}
-	verifier := ir.NewVerifier()
-	if err := verifier.Verify(irProg); err != nil {
-		t.Fatalf("IR verification failed in %s: %v", name, err)
 	}
 
 	tempDir := t.TempDir()
@@ -130,6 +135,54 @@ func compileAndRunNativeWithUnits(t *testing.T, source string, name string, addi
 	}
 
 	return strings.TrimSpace(string(outBytes)), exitCode, nil
+}
+
+func TestDifferential_FloatOrder(t *testing.T) {
+	const source = `public func order(float $left, float $right): int {
+    return $left <=> $right
+}
+public func verify(float $left, float $right): int {
+    int $mask = 0
+    ($left == $right) ? { $mask = $mask + 1 }
+    ($left != $right) ? { $mask = $mask + 2 }
+    ($left < $right) ? { $mask = $mask + 4 }
+    ($left <= $right) ? { $mask = $mask + 8 }
+    ($left > $right) ? { $mask = $mask + 16 }
+    ($left >= $right) ? { $mask = $mask + 32 }
+    return $mask
+}
+
+    echo order(-2.5, 0.25)
+    echo order(0.25, 0.25)
+    echo order(2.5, 0.25)
+    echo verify(-2.5, 0.25)
+    echo verify(0.25, 0.25)
+    echo verify(2.5, 0.25)
+`
+	observed, ok, stderr := runInterpreter(t, source)
+	out, code, err := compileAndRunNative(t, source, "float_order")
+	if !ok || code != 0 || err != nil || out != observed || out != "-1\n0\n1\n14\n41\n50" {
+		t.Fatalf("float order: native=%q code=%d err=%v interpreter=%q stderr=%s", out, code, err, observed, stderr)
+	}
+}
+
+func TestDifferential_StackArguments(t *testing.T) {
+	const source = stackArgumentsProbe + `echo $observed; echo $counter;`
+	observed, ok, stderr := runInterpreter(t, source)
+	out, code, err := compileAndRunNative(t, source, "stack_arguments")
+	if !ok || err != nil || code != 0 || observed != out || out != "10\n11" {
+		t.Fatalf("core=%q stderr=%q native=%q exit=%d err=%v", observed, stderr, out, code, err)
+	}
+}
+
+func TestDifferential_FixedIntegerLayout(t *testing.T) {
+	const source = `explicit i8 $a = -128; explicit i16 $b = 32767; explicit i64 $c = 42;
+	echo $a; echo $b; echo $c; echo sizeof(i8); echo alignof(i16); echo sizeof(i64);`
+	observed, ok, stderr := runInterpreter(t, source)
+	out, code, err := compileAndRunNative(t, source, "fixed_integer_layout")
+	if !ok || err != nil || code != 0 || observed != out || out != "-128\n32767\n42\n1\n2\n8" {
+		t.Fatalf("core=%q stderr=%q native=%q exit=%d err=%v", observed, stderr, out, code, err)
+	}
 }
 
 func TestDifferential_PureJossOrd(t *testing.T) {
@@ -209,14 +262,7 @@ echo count(Request::except(["email"]));`
 
 	parsed := parser.NewParser(parser.NewLexer(source))
 	program := parsed.ParseProgram()
-	prepared := analyzer.PrepareProgram(append([]analyzer.SourceUnit{{Path: "pure_joss_request_facades.joss", Program: program}}, requestUnit...), core.BuildAnalysisEnvironment())
-	if prepared.HasErrors() {
-		t.Fatalf("analyze Request facade target matrix: %v", prepared.Diagnostics)
-	}
-	irProgram, err := ir.LowerAndVerify(prepared, "pure_joss_request_facades", nil)
-	if err != nil {
-		t.Fatalf("lower Request facade target matrix: %v", err)
-	}
+	units := []analyzer.SourceUnit{{Path: "pure_joss_request_facades.joss", Program: program}}
 	for _, target := range []backend.Target{
 		{OS: "windows", Arch: "amd64"},
 		{OS: "linux", Arch: "amd64"},
@@ -226,6 +272,7 @@ echo count(Request::except(["email"]));`
 		{OS: "darwin", Arch: "arm64"},
 		{OS: "android", Arch: "arm64"},
 	} {
+		irProgram := lowerDifferentialTarget(t, units, target)
 		if _, _, err := backend.SelectCodeEmitter(target, false).Compile(irProgram); err != nil {
 			t.Errorf("compile Request facade for %s: %v", target.DashString(), err)
 		}
@@ -269,17 +316,7 @@ func TestNativeRequestAllUsesCompiledRequestContext(t *testing.T) {
 		t.Fatalf("parse request dispatcher entrypoint: %v", mainParser.Diagnostics())
 	}
 	allUnits := append([]analyzer.SourceUnit{{Path: "main.joss", Program: mainProgram}}, projectUnits...)
-	prepared := analyzer.PrepareProgram(allUnits, core.BuildAnalysisEnvironment())
-	if prepared.HasErrors() {
-		t.Fatalf("analyze request dispatcher project: %v", prepared.Diagnostics)
-	}
-	irProgram, err := ir.NewLowerer(prepared, nil).LowerProgram("native_request_all_context")
-	if err != nil {
-		t.Fatalf("lower request dispatcher: %v", err)
-	}
-	if err := ir.NewVerifier().Verify(irProgram); err != nil {
-		t.Fatalf("verify request dispatcher: %v", err)
-	}
+	irProgram := lowerDifferentialTarget(t, allUnits, backend.HostTarget())
 	if irProgram.Functions["__joss_http_dispatch"] == nil {
 		t.Fatal("request route did not produce the shared native HTTP dispatcher")
 	}
@@ -292,7 +329,8 @@ func TestNativeRequestAllUsesCompiledRequestContext(t *testing.T) {
 		{OS: "darwin", Arch: "arm64"},
 		{OS: "android", Arch: "arm64"},
 	} {
-		if _, _, err := backend.SelectCodeEmitter(target, false).Compile(irProgram); err != nil {
+		targetModule := lowerDifferentialTarget(t, allUnits, target)
+		if _, _, err := backend.SelectCodeEmitter(target, false).Compile(targetModule); err != nil {
 			t.Errorf("compile request dispatcher for %s: %v", target.DashString(), err)
 		}
 	}
@@ -352,15 +390,7 @@ echo JSONDecoder::decode("-0.5E+2") != null;`
 	if issues := parsed.Diagnostics(); len(issues) > 0 {
 		t.Fatalf("parse JSON decoder target matrix: %v", issues)
 	}
-	units := append([]analyzer.SourceUnit{{Path: "pure_joss_json_decoder.joss", Program: program}}, jsonUnits...)
-	prepared := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
-	if prepared.HasErrors() {
-		t.Fatalf("analyze JSON decoder target matrix: %v", prepared.Diagnostics)
-	}
-	irProgram, err := ir.LowerAndVerify(prepared, "pure_joss_json_decoder", nil)
-	if err != nil {
-		t.Fatalf("lower and verify JSON decoder target matrix: %v", err)
-	}
+	units := []analyzer.SourceUnit{{Path: "pure_joss_json_decoder.joss", Program: program}}
 	targets := []backend.Target{
 		{OS: "linux", Arch: "amd64"}, {OS: "linux", Arch: "arm64"},
 		{OS: "windows", Arch: "amd64"}, {OS: "windows", Arch: "arm64"},
@@ -369,6 +399,7 @@ echo JSONDecoder::decode("-0.5E+2") != null;`
 	}
 	for _, target := range targets {
 		t.Run("target/"+target.DashString(), func(t *testing.T) {
+			irProgram := lowerDifferentialTarget(t, units, target)
 			if _, _, err := backend.SelectCodeEmitter(target, false).Compile(irProgram); err != nil {
 				t.Fatalf("compile pure Joss JSON decoder for %s: %v", target.DashString(), err)
 			}
@@ -477,6 +508,64 @@ echo $stringSelect == $arraySelect
 	}
 }
 
+func TestDifferential_ManagedStringBoundaries(t *testing.T) {
+	dir := t.TempDir()
+	const source = `public func joinWords(string $a, string $b, int $number): void {
+    echo $a . $b
+    echo $b . $a
+    echo $a . $number
+    echo $a == $b
+    echo $a != $b
+}
+joinWords("12345678", "ñ1234567", -9223372036854775807 - 1)
+joinWords("", "", 0)
+joinWords("texto", "texto", 99)
+var $x = file_get_contents("sample411.bin")
+var $y = file_get_contents("other413.bin")
+echo $x . "text"
+echo "start" . $x
+echo $x . $y
+echo $x . 123
+echo $x == $y
+echo $x != $y
+echo $x == file_get_contents("sample411.bin")
+echo $x != file_get_contents("sample411.bin")
+public func sameBytes(string $a, string $b): bool { return $a == $b }
+echo sameBytes($x ?? "", $y ?? "")
+echo sameBytes($x ?? "", file_get_contents("sample411.bin") ?? "")`
+	for file, data := range map[string]string{"sample411.bin": "A\x00B\xff", "other413.bin": "A\x00C\xff", "main.joss": source} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, stderr := jitAndAOTStreams(t, wbBuildJossCLI(t), dir)
+	want := "12345678ñ1234567\nñ123456712345678\n12345678-9223372036854775808\nfalse\ntrue\n\n\n0\ntrue\nfalse\ntextotexto\ntextotexto\ntexto99\ntrue\nfalse\nA\x00B\xfftext\nstartA\x00B\xff\nA\x00B\xffA\x00C\xff\nA\x00B\xff123\nfalse\ntrue\ntrue\nfalse\nfalse\ntrue\n"
+	if out != want || stderr != "" {
+		t.Fatalf("stdout=%q stderr=%q want=%q", out, stderr, want)
+	}
+}
+
+func TestDifferential_ConsoleByteStreams(t *testing.T) {
+	dir := t.TempDir()
+	source := `echo null
+echo ""
+echo 0
+echo "Joss ñ"
+echo file_get_contents("sample411.bin")
+cerr("error ñ")
+cerr("")`
+	if err := os.WriteFile(filepath.Join(dir, "sample411.bin"), []byte{65, 0, 66, 255}, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.joss"), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr := jitAndAOTStreams(t, wbBuildJossCLI(t), dir)
+	if out != "null\n\n0\nJoss ñ\nA\x00B\xff\n" || stderr != "error ñ\n\n" {
+		t.Fatalf("stdout=%q stderr=%q", out, stderr)
+	}
+}
+
 func TestDifferential_NullConsoleOutput(t *testing.T) {
 	assertDifferential(t, "null_console_output", `echo null; echo ""; echo 0;`)
 }
@@ -487,6 +576,57 @@ func TestDifferential_TimeBuiltinUsesUnixWallClock(t *testing.T) {
 
 func TestDifferential_FloatToIntConversion(t *testing.T) {
 	assertDifferential(t, "float_to_int_conversion", `echo intval(floatval(1.25));`)
+}
+
+func TestDifferential_ScalarConversionPlans(t *testing.T) {
+	const source = `public func convertWord(int $x, float $y, string $text): void {
+    echo intval(floatval($x))
+    echo intval(doubleval($x))
+    echo intval($y)
+    echo intval(doubleval($y))
+    echo intval(floatval($text))
+    echo intval(doubleval($text))
+    echo intval($x)
+    echo intval($y > floatval($x))
+}
+convertWord(-42, -2.75, "17.25")
+convertWord(9007199254740991, 3.75, "-10.75")`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "-42 -42 -2 -2 17 17 -42 1 9007199254740991 9007199254740991 3 3 -10 -10 9007199254740991 0")
+}
+
+func TestDifferential_WordFormatting(t *testing.T) {
+	const source = `public func showInteger(int $value): void {
+    echo strval($value)
+}
+public func showMixed(mixed $value): void {
+    echo $value
+    echo strval($value)
+}
+showInteger(0)
+showInteger(12345678)
+showInteger(-1234567890123456)
+showInteger(9223372036854775807)
+showInteger(-9223372036854775807 - 1)
+showMixed(-41)
+showMixed(false)
+showMixed(true)
+showMixed("text")
+showMixed(floatval(-0.5))
+showMixed(0.1m + 0.2m)`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "0 12345678 -1234567890123456 9223372036854775807 -9223372036854775808 -41 -41 false false true true text text -0.5000 -0.5000 0.3 0.3")
+}
+
+func TestDifferential_ManagedScalarBoxes(t *testing.T) {
+	const source = `public func carry(mixed $value): mixed { return $value }
+var $items = {"one": carry(9007199254740991), "two": carry(-42), "no": carry(false), "yes": carry(true), "real": carry(floatval(-2.75)), "money": carry(0.1m + 0.2m)}
+echo is_int($items["one"])
+echo intval($items["one"])
+echo intval($items["two"])
+echo strval($items["no"])
+echo strval($items["yes"])
+echo is_float($items["real"])
+echo $items["money"]`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true 9007199254740991 -42 false true true 0.3")
 }
 
 func TestDifferential_BoxedScalarConversion(t *testing.T) {
@@ -626,7 +766,21 @@ echo $request["password_confirmation"];
 	if !interpSuccess {
 		t.Fatalf("interpreter failed: %s", interpErr)
 	}
-	_, _, err := compileAndRunNativeWithUnits(t, source, "pure_joss_http_form_parser", requestUnits)
+	// Deliberately omit the JSON owner here to test the unsupported-capability
+	// diagnostic. The normal target loader supplies this dependency.
+	p := parser.NewParser(parser.NewLexer(source))
+	units := append([]analyzer.SourceUnit{{Path: "pure_joss_http_form_parser.joss", Program: p.ParseProgram()}}, requestUnits...)
+	if len(p.Errors()) > 0 {
+		t.Fatal(p.Errors())
+	}
+	prep := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
+	if prep.HasErrors() {
+		t.Fatal(prep.Diagnostics)
+	}
+	module, err := ir.LowerAndVerify(prep, "pure_joss_http_form_parser", nil)
+	if err == nil {
+		_, err = backend.BuildProgram(module, backend.BuildOptions{OutputPath: filepath.Join(t.TempDir(), "incomplete.exe"), Backend: backend.BackendAuto})
+	}
 	if err == nil || !strings.Contains(err.Error(), "JOSS-NATIVE-001") || !strings.Contains(err.Error(), "json_decode") {
 		t.Fatalf("AOT must report the JSON decoder gap before emitting a partial HTTP parser, got %v (interpreter output %q)", err, interpOut)
 	}
@@ -658,19 +812,7 @@ func TestDifferential_HTTPParserStringPrimitives(t *testing.T) {
 
 func TestJITAndAOTShareUnicodeStringIR(t *testing.T) {
 	source := `public func main(): int { return strlen(substr("aé😊z", -2, 1)) + intval(strpos("aé😊z", "😊")); }`
-	p := parser.NewParser(parser.NewLexer(source))
-	parsed := p.ParseProgram()
-	if parseErrors := p.Errors(); len(parseErrors) > 0 {
-		t.Fatalf("parse string parity program: %v", parseErrors)
-	}
-	prepared := analyzer.PrepareProgram([]analyzer.SourceUnit{{Path: "string_parity.joss", Program: parsed}}, core.BuildAnalysisEnvironment())
-	if prepared.HasErrors() {
-		t.Fatalf("analyze string parity program: %v", prepared.Diagnostics)
-	}
-	program, err := ir.LowerAndVerify(prepared, "string_parity", nil)
-	if err != nil {
-		t.Fatalf("lower and verify string parity program: %v", err)
-	}
+	program := lowerTestProgram(t, source, "string_parity", backend.HostTarget(), true)
 	jitExecutable, err := backend.SelectCodeEmitter(backend.HostTarget(), true).CompileInMemory(program)
 	if err != nil {
 		t.Fatalf("JIT compile string parity program: %v", err)
@@ -1920,13 +2062,13 @@ private func visitRegions(bool $stop): void {
 		print(Memory::arenaUsed() > 0)
 	}
 }
-joss_req_arena_begin()
+__joss_http_request_begin()
 string $requestState = str_repeat("a", 8192)
 print($requestState != "" && Memory::arenaUsed() > 0)
 visitRegions(false)
 visitRegions(true)
 print(Memory::arenaUsed() > 0)
-joss_req_arena_reset()
+__joss_http_request_end()
 `
 	workDir := t.TempDir()
 	file := filepath.Join(workDir, "request_regions.joss")
@@ -2015,6 +2157,55 @@ func TestDifferential_ClosuresAndIndirectCalls(t *testing.T) {
 	assertDifferential(t, "closures_indirect_parity", source)
 }
 
+func TestDifferential_CaptureSlotWrites(t *testing.T) {
+	assertDifferential(t, "capture_slot_writes", `
+public func makeCounter(int $start, int $step): mixed {
+    string $label = "count"
+    return func(): string {
+        $start++
+        $start++
+        $start = $start + $step
+        return $label . strval($start)
+    }
+}
+mixed $a = makeCounter(1,3)
+mixed $b = makeCounter(8,2)
+string $first = $a()
+string $other = $b()
+string $second = $a()
+guard ($first == "count6" && $other == "count12" && $second == "count11") : {
+    throw "wrong closure state"
+}
+echo $second
+`)
+}
+
+func TestDifferential_ClosureCaptureManyArgumentsAndTemporaries(t *testing.T) {
+	source := `
+public func weighted(int $p1, int $p2, int $p3, int $p4, int $p5, int $p6, int $p7, int $p8, int $p9, int $p10, int $p11, int $p12): int {
+    return $p1 + $p2 * 10 + $p3 * 100 + $p4 * 1000 + $p5 * 10000 + $p6 * 100000 + $p7 * 1000000 + $p8 * 10000000 + $p9 * 100000000 + $p10 * 1000000000 + $p11 * 10000000000 + $p12 * 100000000000
+}
+public func makeCaptured(int $seed): mixed {
+    int $first = $seed * 100
+    int $second = $seed * 200
+    string $label = "captured-" . strval($seed)
+    return func(int $p1, int $p2, int $p3, int $p4, int $p5, int $p6, int $p7, int $p8, int $p9, int $p10, int $p11, int $p12): string {
+        int $total = weighted($p1, $p2, $p3, $p4, $p5, $p6, $p7, $p8, $p9, $p10, $p11, $p12)
+        return $label . ":" . strval($first + $second + $total)
+    }
+}
+mixed $captured = makeCaptured(7)
+string $one = $captured(1 + 0, 1 + 1, 1 + 2, 1 + 3, 1 + 4, 1 + 5, 1 + 6, 1 + 7, 1 + 8, 1 + 9, 1 + 10, 1 + 11)
+string $two = $captured(2 + 0, 2 + 1, 2 + 2, 2 + 3, 2 + 4, 2 + 5, 2 + 6, 2 + 7, 2 + 8, 2 + 9, 2 + 10, 2 + 11)
+guard ($one == "captured-7:1320987656421" && $two == "captured-7:1432098767532") : {
+    throw "wrong captured arguments"
+}
+echo $one
+echo $two
+`
+	assertDifferential(t, "closure_capture_many_args_temporaries", source)
+}
+
 func TestNativeAOT_StandaloneBinaryDoesNotContainASTInterpreter(t *testing.T) {
 	source := `
 		int $x = 10;
@@ -2052,9 +2243,12 @@ func TestNativeAOT_StandaloneBinaryDoesNotContainASTInterpreter(t *testing.T) {
 		t.Fatalf("build failed: %v", err)
 	}
 
-	// Verify generated standalone Go source code does NOT import AST/core/parser packages
+	// Standalone inspection must describe the same target as the executable.
 	standalone := backend.NewStandaloneBuilder()
 	src := standalone.GenerateSource(irProg)
+	if !strings.Contains(src, "; Target: "+res.Target.OS+"/"+res.Target.Arch+"\n") {
+		t.Fatalf("missing native target in standalone listing: %.180s", src)
+	}
 	forbidden := []string{
 		"github.com/jossecurity/joss/pkg/core",
 		"github.com/jossecurity/joss/pkg/parser",
@@ -2562,9 +2756,9 @@ print(await($nullTask) === null)
 func TestDifferential_NativeChannelLifecycle(t *testing.T) {
 	const source = `
 private func publishRequestValue(mixed $channel, int $id): void {
-    joss_req_arena_begin()
+    __joss_http_request_begin()
     send($channel, "request:" . strval($id))
-    joss_req_arena_reset()
+    __joss_http_request_end()
 }
 
 var $buffer = make_chan(2)
@@ -2880,7 +3074,7 @@ private func observe(mixed $task): bool {
 }
 
 var $task = async {
-    joss_req_arena_begin()
+    __joss_http_request_begin()
     string $reason = "worker" . "-failure"
     throw {"code": 42, "message": $reason}
 }
@@ -3272,5 +3466,941 @@ public class Main {
 	kept, _ := run(cli, "analyze", "main.joss")
 	if strings.Count(kept, "JOSS-LINT-009") != 1 || !strings.Contains(kept, "Main::extra") {
 		t.Fatalf("keep overrides ignored: %s", kept)
+	}
+}
+
+func TestDifferential_InternalMemoryRejectedBeforeEmission(t *testing.T) {
+	cli := buildJossCLIBinaryForTest(t)
+	dir := filepath.Join(t.TempDir(), "std", "mem")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, operation := range []string{"__joss_arr_new(8)", "__joss_socket_send_raw(null, 1, 1)", "__joss_socket_receive_into(null, 1, 1)", "__joss_socket_alloc_receive_buffer(1)", "__joss_managed_alloc(8)", "__joss_managed_array_push(1, 2)", "joss_unbox_value(8)", "__joss_word_payload(8)", "__joss_word_present(8)", "__joss_word_truthy(8)", "__joss_word_kind(8)", "__joss_word_is_float(8)", "__joss_word_is_null(8)", "__joss_word_is_int(8)", "__joss_word_is_map(8)", "__joss_word_is_array(8)", "__joss_word_is_string(8)", "fn___joss_decimal_truthy(8)", "joss_raw_byte(1)", "__joss_managed_map_set(1, 2, 3)"} {
+		source := `public class Main { Init main() { unsafe { ` + operation + ` } } }`
+		if err := os.WriteFile(filepath.Join(dir, "raw.joss"), []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"analyze", "raw.joss"}, {"run", "raw.joss"}, {"build", "raw.joss", "-o", "rejected.exe"}} {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			cmd := exec.CommandContext(ctx, cli, args...)
+			cmd.Dir = dir
+			out, err := cmd.CombinedOutput()
+			cancel()
+			if err == nil || !bytes.Contains(out, []byte("JOSS-MEM-006")) {
+				t.Errorf("%v: %v, %.1024s", args, err, out)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "rejected.exe")); !os.IsNotExist(err) {
+		t.Fatalf("unexpected output file: %v", err)
+	}
+}
+
+func TestDifferential_ResourceAndViewLifetime(t *testing.T) {
+	cli := buildJossCLIBinaryForTest(t)
+	for _, tc := range []struct{ name, source, want string }{
+		{"transfer", `public func main(): int {
+    int $i = 0
+    string $s = ""
+    while ($i < 130) {
+        var $buffer = new ByteBuffer(1)
+        $buffer->appendString($s)
+        $buffer->appendString("é")
+        $buffer->appendByte(0)
+        string $binary = $buffer->toString()
+        $buffer->free()
+        guard (strlen($binary) == $i + 3 && __joss_string_byte_at($binary, $i + 2) == 0) : {return 1}
+        guard (substr($binary, 0, $i) == $s) : {return 2}
+        $s = $s . "a"
+        $i++
+    }
+    echo "transfer-ok"
+    return 0
+}`, "transfer-ok"},
+		{"views", `public func main(): int {
+    array<int> $values = [10, 20, 30, 40]
+    slice<int> $v = new JossIntView($values, 1, 2)
+    print($v[0])
+    print($v[1])
+    slice<int> $tail = $v->subview(1, 1)
+    print($tail[0])
+    slice<u8> $bytes = new JossByteView("ñZ", 1, 2)
+    print($bytes[0])
+    print($bytes[1])
+    try { print($v[2]) } catch ($e) { print("bounds") }
+    try { print($bytes[-1]) } catch ($e) { print("negative") }
+    try { var $bad = $v->subview(1, 9223372036854775807) } catch ($e) { print("overflow") }
+    return 0
+}`, "20 30 30 177 90 bounds negative overflow"},
+		{"owner", `public class Resource {
+    public int $id = 0
+    public func Init(int $id): void { $this->id = $id }
+    public func free(): void { print($this->id) }
+}
+public func consume(own<Resource> $r): int { return $r->id }
+public func test(bool $fail): int {
+    own<Resource> $a = new Resource(1)
+    defer { print("defer") }
+    own<Resource> $b = new Resource(2)
+    ($fail) ? { throw "bad" }
+    return consume(move $b)
+}
+public func main(): int {
+    print(test(false))
+    try { print(test(true)) } catch ($error) { print("caught") }
+    return 0
+}`, "2 defer 1 2 2 defer 1 caught"},
+		{"loop", `public class Resource {
+    public int $id = 0
+    public func Init(int $id): void { $this->id = $id }
+    public func free(): void { print($this->id) }
+}
+public func main(): int {
+    int $i = 0
+    while ($i < 4) {
+        $i++
+        own<Resource> $r = new Resource($i)
+        ($i == 1) ? { continue }
+        ($i == 3) ? { break }
+        print("body")
+    }
+    print("end")
+    return 0
+}`, "1 body 2 3 end"},
+		{"region", `public func nested(bool $early): void {
+    region $outer(16) {
+        ArenaHandle $a = $outer->allocChecked(16)
+        $outer->writeWord($a, 8, 42)
+        defer { print($outer->readWord($a, 8)) }
+        region $inner(8) {
+            ArenaHandle $b = $inner->allocChecked(8)
+            $inner->writeWord($b, 0, 7)
+            print($inner->readWord($b, 0))
+            ($early) ? { return }
+            try { $inner->allocChecked(1) } catch ($error) { print("budget") }
+            try { $inner->allocChecked(9223372036854775807) } catch ($error) { print("overflow") }
+            try { $inner->readWord($b, 1) } catch ($error) { print("alignment") }
+            print($inner->bytesUsed())
+        }
+        print($outer->bytesUsed())
+    }
+}
+public func main(): int {
+    nested(false)
+    nested(true)
+    try {
+        region $invalid(0) { print($invalid->bytesUsed()) }
+    } catch ($err) { print("capacity") }
+    return 0
+}`, "7 budget overflow alignment 8 16 42 7 42 capacity"},
+		{"cancel_region", `public func main(): int {
+    var $ready = make_chan()
+    var $task = async {
+        region $scratch(8) {
+            ArenaHandle $handle = $scratch->allocChecked(8)
+            $scratch->writeWord($handle, 0, 27)
+            defer { print($scratch->readWord($handle, 0)) }
+            send($ready, true)
+            while (true) { check_cancellation() }
+        }
+    }
+    recv($ready)
+    cancel($task)
+    try { await($task) } catch ($error) { print("cancelled") }
+    return 0
+}`, "27 cancelled"},
+		{"argument_failure", `public class Resource {
+    public int $id = 0
+    public func Init(int $id): void { $this->id = $id }
+    public func free(): void { print($this->id) }
+}
+public func fail(): int { throw "bad argument" }
+public func consume(own<Resource> $first, own<Resource> $second, int $last): void {
+    print($last)
+}
+public func main(): int {
+    own<Resource> $first = new Resource(1)
+    try {
+        consume(move $first, new Resource(2), fail())
+    } catch ($error) { print("caught") }
+    consume(new Resource(3), new Resource(4), 5)
+    return 0
+}`, "2 1 caught 5 4 3"},
+		{"nested_cleanup", `public class Resource {
+    public int $id = 0
+    public func Init(int $id): void { $this->id = $id }
+    public func free(): void { print($this->id) }
+}
+public func fail(): int { throw "failed" }
+public class Receiver {
+    public func Init(own<Resource> $r, int $value = fail()): void { print($value) }
+}
+public func work(): int {
+    own<Resource> $outer = new Resource(11)
+    try {
+        own<Resource> $inner = new Resource(22)
+        defer { print("finally") }
+        var $receiver = new Receiver(new Resource(33))
+        return 1
+    } catch ($e) {
+        print("caught")
+        return 2
+    }
+}
+public func main(): int {
+    print(work())
+    return 0
+}`, "33 finally 22 caught 11 2"},
+		{"partial", `public class Resource {
+    public int $id = 0
+    public func Init(int $id): void { $this->id = $id }
+    public func free(): void { print($this->id) }
+}
+public func fail(): own<Resource> { throw "failed" }
+public func acquire(): void {
+    own<Resource> $a = new Resource(11)
+    own<Resource> $b = fail()
+}
+public func main(): int {
+    try { acquire() } catch ($err) { print("caught") }
+    return 0
+}`, "11 caught"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assertJITAndAOTOutput(t, cli, tc.source, tc.want)
+		})
+	}
+}
+
+func assertJITAndAOTOutput(t *testing.T, cli, source, want string) {
+	t.Helper()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "main.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr := jitAndAOTStreams(t, cli, dir)
+	if stderr != "" || strings.Join(strings.Fields(out), " ") != want {
+		t.Fatalf("stdout=%q stderr=%q expected %q", out, stderr, want)
+	}
+}
+
+func jitAndAOTStreams(t *testing.T, cli, dir string) (string, string) {
+	t.Helper()
+	file := filepath.Join(dir, "main.joss")
+	exe := filepath.Join(dir, "probe")
+	if runtime.GOOS == "windows" {
+		exe += ".exe"
+	}
+	run := func(name string, args ...string) (string, string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Dir = dir
+		var out, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("%v failed: %v\n%s\n%s", args, err, out.String(), stderr.String())
+		}
+		return out.String(), stderr.String()
+	}
+	run(cli, "build", file, "-o", exe)
+	aot, ae := run(exe)
+	jit, je := run(cli, "run", file)
+	if jit != aot || je != ae {
+		t.Fatalf("JIT (%q,%q), AOT (%q,%q)", jit, je, aot, ae)
+	}
+	return aot, ae
+}
+
+func TestDifferential_ArithmeticPlans(t *testing.T) {
+	const source = `public func arithmeticInt(int $x, int $y): void {
+ echo $x << $y
+ echo $x >> $y
+ echo -$x
+ echo $x % 5
+ echo (($x + 128) * 3 - 1)
+}
+public func arithmeticFloat(float $a, float $b): void {
+ echo intval(-($a + $b) * ($a - $b))
+ echo intval($a / $b)
+}
+arithmeticInt(-9, 65)
+arithmeticFloat(floatval(7), floatval(2))
+echo 3 << 64
+echo 3 << 65`
+	assertDifferential(t, "arithmetic_plans", source)
+}
+
+func TestDifferential_ArithmeticTruth(t *testing.T) {
+	const source = `public func truthInt(int $x): void {
+ echo !$x ? 1 : 0
+ echo $x ? 1 : 0
+}
+public func truthFloat(float $x): void {
+ echo !$x ? 1 : 0
+ echo $x ? 1 : 0
+}
+public func truthString(string $x): void {
+ echo !$x ? 1 : 0
+ echo $x ? 1 : 0
+}
+truthInt(0)
+truthInt(12345678)
+truthInt(-1)
+truthFloat(-floatval(0))
+truthFloat(floatval(-1))
+truthString("")
+truthString("0")
+truthString("abc")
+var $items = []
+echo !$items ? 1 : 0
+$items[] = 1
+echo !$items ? 1 : 0
+var $m = {}
+echo !$m ? 1 : 0
+$m["x"] = 0
+echo !$m ? 1 : 0
+echo !null ? 1 : 0
+public func truthMixed(mixed $x): void {
+ echo !$x ? 1 : 0
+ echo $x ? 1 : 0
+}
+truthMixed(0)
+truthMixed(1)
+truthMixed(false)
+truthMixed("")
+truthMixed("0")`
+	assertDifferential(t, "typed_truth", source)
+}
+
+func TestDifferential_TrimEdges(t *testing.T) {
+	const src = `echo "[" . ltrim("  hi  ") . "]"
+echo "[" . rtrim("  hi  ") . "]"
+echo "[" . trim("  hi  ") . "]"
+echo rtrim("https://cdn.test///", "/")
+echo ltrim("áéñoá", "áé")
+echo rtrim("áñoéá", "éá")
+echo "[" . ltrim("////", "/") . "]"
+echo "[" . rtrim("a  ", "") . "]"`
+	assertDifferential(t, "trim_edges", src)
+}
+
+func TestDifferential_ManagedMapOrderAndGrowth(t *testing.T) {
+	assertDifferential(t, "managed_map_order_growth", `
+map $items = {"z": 0, "a": 1, "ñ": 3, "ab": 4, "": 7}
+$items["a"] = 42
+map_delete($items,"z")
+$items["z"] = 99
+foreach ($items as $key => $val) {
+    print("[" . $key . "]=" . strval($val))
+}
+int $i = 150
+while ($i > 0) {
+    $items["k" . strval($i)] = $i
+    $i--
+}
+print(count($items))
+map_delete($items,"k25")
+print(array_key_exists("k25", $items))
+print($items["k26"])
+print($items["k150"])
+print(count($items))
+`)
+}
+
+func TestDifferential_DirectoryTree(t *testing.T) {
+	root := filepath.ToSlash(t.TempDir())
+	file := root + "/file"
+	if err := os.WriteFile(file, []byte("ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	source := fmt.Sprintf(`string $base = "%s"
+string $child = $base . "/one/two"
+string $file = $base . "/file"
+print(mkdir($child))
+print(mkdir($child, 0755, true))
+print(is_dir($child))
+print(is_file($file))
+print(mkdir($file))
+print(mkdir($file . "/child"))
+print(is_dir($file))
+print(is_file($child))
+print(file_exists($file))
+map $entry = {"path":$file, "other":false}
+print(file_exists($entry["path"]))
+print(file_exists($entry["other"]))
+print(file_exists($child))
+print(file_exists($child . "/missing"))
+print(mkdir(""))
+`, root)
+	want, ok, why := runInterpreter(t, source)
+	if !ok {
+		t.Fatal(why)
+	}
+	nativeRoot := filepath.ToSlash(t.TempDir())
+	if err := os.WriteFile(nativeRoot+"/file", []byte("ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, exit, err := compileAndRunNative(t, strings.Replace(source, root, nativeRoot, 1), "directory_tree")
+	if err != nil || exit != 0 || strings.TrimSpace(strings.ReplaceAll(out, "\r\n", "\n")) != want {
+		t.Fatalf("directory_tree: %v exit %d got %q want %q", err, exit, out, want)
+	}
+	root = nativeRoot
+	if info, err := os.Stat(root + "/one/two"); err != nil || !info.IsDir() {
+		t.Fatal("missing directory", err)
+	}
+}
+
+func TestDifferential_WindowsClockEpoch(t *testing.T) {
+	assertDifferential(t, "clock_epoch", `int $before = time()
+float $instant = microtime(true)
+int $after = time()
+print($before > 0)
+print($instant >= floatval($before))
+print($instant < floatval($after + 1))`)
+}
+
+func TestDifferential_EmptyTypedValues(t *testing.T) {
+	const source = `public func checkFloat(float $value): bool {
+    return empty($value)
+}
+echo empty(null)
+echo empty(false)
+echo empty(0)
+echo checkFloat(-0.0)
+echo empty("")
+echo empty("0")
+echo empty([])
+echo empty([1])
+echo empty(2147483647)
+`
+	observed, ok, stderr := runInterpreter(t, source)
+	out, code, err := compileAndRunNative(t, source, "empty_typed")
+	if !ok || code != 0 || err != nil || out != observed || out != "true\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\nfalse\nfalse" {
+		t.Fatalf("empty: native=%q code=%d err=%v interpreter=%q stderr=%s", out, code, err, observed, stderr)
+	}
+}
+
+func TestDifferential_IssetPresence(t *testing.T) {
+	const source = `public func observedIndex(): int {
+    echo "index"
+    return 0
+}
+var $zero = 0
+var $no = false
+var $nothing = null
+var $values = [0]
+var $names = {"entry": false}
+echo isset($zero, $no, $nothing)
+echo isset($values[0])
+echo isset($values[1])
+echo isset($values[-1])
+echo isset($names["entry"])
+echo isset($names["missing"])
+echo isset($undefined, $values[observedIndex()])
+echo isset($values[observedIndex()])
+`
+	observed, ok, stderr := runInterpreter(t, source)
+	out, code, err := compileAndRunNative(t, source, "isset_presence")
+	if !ok || code != 0 || err != nil || out != observed || out != "true\ntrue\nfalse\nfalse\ntrue\nfalse\nfalse\nindex\ntrue" {
+		t.Fatalf("isset: core=%q stderr=%q native=%q code=%d err=%v", observed, stderr, out, code, err)
+	}
+}
+
+func TestDifferential_ValueWords(t *testing.T) {
+	assertDifferential(t, "value_words", `var $items = {"zero": 0, "no": false, "n": null, "count": 2147483647}
+echo $items["zero"] ?? 9
+echo $items["no"] ?? true
+echo $items["n"] ?? 7
+echo $items["missing"] ?? 8
+echo intval($items["count"])
+var $array = [42, 3]
+echo $array[0] + $array[1]
+`)
+}
+
+func TestDifferential_TruthConversions(t *testing.T) {
+	const source = `public func truth(mixed $v): bool {
+    return boolval($v)
+}
+echo boolval("")
+echo boolval("0")
+echo boolval([])
+echo boolval([0])
+echo boolval(-0.0)
+echo truth(false)
+echo truth(2147483647)
+echo truth(-0.0)
+echo truth("0")
+echo truth(0.0m)
+echo truth(1.5m)
+`
+	observed, ok, stderr := runInterpreter(t, source)
+	out, code, err := compileAndRunNative(t, source, "truth_conversions")
+	if !ok || code != 0 || err != nil || out != observed || out != "false\ntrue\nfalse\ntrue\nfalse\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue" {
+		t.Fatalf("truth conversions: core=%q stderr=%q native=%q code=%d err=%v", observed, stderr, out, code, err)
+	}
+}
+
+func TestDifferential_TruthCollections(t *testing.T) {
+	assertDifferential(t, "truth_collections", `public func truth(mixed $value): bool {
+    return boolval($value)
+}
+echo truth([])
+echo truth(array_fill(256, 0))
+echo truth(array_fill(512, 0))
+echo truth([1])
+echo truth({})
+echo truth({"one": 1})
+echo truth(null)
+echo truth("")
+echo truth("a")
+echo truth(0)
+echo truth(1)
+echo truth(0.0)
+echo truth(1.5)
+`)
+}
+
+func TestDifferential_WordPredicates(t *testing.T) {
+	const source = `public func inspectValue(mixed $v): int {
+    int $mask = 0
+    (is_int($v)) ? { $mask = $mask + 1 }
+    (is_string($v)) ? { $mask = $mask + 2 }
+    (is_array($v)) ? { $mask = $mask + 4 }
+    (is_map($v)) ? { $mask = $mask + 8 }
+    return $mask
+}
+echo inspectValue(2147483647)
+echo inspectValue(0)
+echo inspectValue(false)
+echo inspectValue(null)
+echo inspectValue("x")
+echo inspectValue([])
+echo inspectValue([0])
+echo inspectValue({})
+echo inspectValue({"one": 1})
+echo inspectValue(0.25)
+echo inspectValue(0.25m)
+echo is_string(2147483647)
+echo is_int(false)
+`
+	observed, ok, stderr := runInterpreter(t, source)
+	out, code, err := compileAndRunNative(t, source, "word_predicates")
+	if !ok || code != 0 || err != nil || out != observed || out != "1\n1\n0\n0\n2\n4\n4\n8\n8\n0\n0\nfalse\nfalse" {
+		t.Fatalf("word predicates: core=%q stderr=%q native=%q code=%d err=%v", observed, stderr, out, code, err)
+	}
+}
+
+func TestDifferential_WordAliases(t *testing.T) {
+	const source = `public func classify(mixed $value): int {
+    int $mask = 0
+    (is_float($value)) ? { $mask = $mask + 1 }
+    (is_double($value)) ? { $mask = $mask + 2 }
+    (is_integer($value)) ? { $mask = $mask + 4 }
+    (is_null($value)) ? { $mask = $mask + 8 }
+    return $mask
+}
+echo classify(null)
+echo classify(0)
+echo classify(-0.0)
+echo classify(1.25)
+echo classify(0m)
+echo classify(false)
+echo classify("0")
+echo is_null(false)
+echo is_float(2.5)
+echo is_integer(0)
+echo is_double(1)
+`
+	observed, ok, stderr := runInterpreter(t, source)
+	out, code, err := compileAndRunNative(t, source, "word_aliases")
+	if !ok || code != 0 || err != nil || out != observed || out != "8\n4\n3\n3\n0\n0\n0\nfalse\ntrue\ntrue\nfalse" {
+		t.Fatalf("word aliases: core=%q stderr=%q native=%q code=%d err=%v", observed, stderr, out, code, err)
+	}
+}
+
+func TestNativeLargeArrayKind(t *testing.T) {
+	const source = `public func check(mixed $values): void {
+    echo is_array($values)
+    echo is_string($values)
+    echo boolval($values)
+}
+array<int> $values = [5]
+$values[1048575] = 7
+check($values)
+echo count($values)
+echo $values[1048575]
+echo $values[0]
+`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true false true 1048576 7 5")
+}
+
+func TestDifferential_DynamicPresence(t *testing.T) {
+	const source = `public func existsAt(mixed $items, mixed $key): bool {
+    return isset($items[$key])
+}
+private func lastIndex(): int {
+    echo "index"
+    return 1
+}
+private func noValue(): int {
+    echo "empty"
+    return 0
+}
+var $values = [0, 0]
+var $names = {"one": false, "2": null}
+echo existsAt($values, 0)
+echo existsAt($values, 2)
+echo existsAt($values, "0")
+echo existsAt($names, "one")
+echo existsAt($names, 2)
+echo existsAt($names, "unknown")
+echo isset($values[lastIndex()])
+echo empty(noValue())
+`
+	observed, ok, stderr := runInterpreter(t, source)
+	out, code, err := compileAndRunNative(t, source, "dynamic_presence")
+	if !ok || code != 0 || err != nil || out != observed || out != "true\nfalse\nfalse\ntrue\ntrue\nfalse\nindex\ntrue\nempty\ntrue" {
+		t.Fatalf("dynamic presence: core=%q stderr=%q native=%q code=%d err=%v", observed, stderr, out, code, err)
+	}
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true false false true true false index true empty true")
+}
+
+func TestDifferential_FileBytes(t *testing.T) {
+	dir := t.TempDir()
+	for name, data := range map[string][]byte{"sample.bin": {65, 0, 66, 255}, "empty.bin": {}} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := strings.ReplaceAll(`var $data = __joss_file_get_bytes("DIR/sample.bin")
+echo count($data)
+echo $data[0]
+echo $data[1]
+echo $data[2]
+echo $data[3]
+echo count(__joss_file_get_bytes("DIR/empty.bin"))
+echo count(__joss_file_get_bytes("DIR/missing.bin"))
+echo is_null(file_get_contents("DIR/missing.bin"))
+echo is_null(file_get_contents("DIR/empty.bin"))
+echo strlen(file_get_contents("DIR/sample.bin"))
+echo strlen(file_get_contents("DIR/empty.bin"))
+echo file_get_contents("DIR/missing.bin") ?? "fallback"
+`, "DIR/", filepath.ToSlash(dir)+"/")
+	observed, ok, stderr := runInterpreter(t, source)
+	if !ok || observed != "4\n65\n0\n66\n255\n0\n0\ntrue\nfalse\n4\n0\nfallback" || stderr != "" {
+		t.Fatalf("core file bytes: %q, stderr=%q", observed, stderr)
+	}
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "4 65 0 66 255 0 0 true false 4 0 fallback")
+}
+
+func TestDifferential_CheckedIntegerDivision(t *testing.T) {
+	const source = `private func remainderOf(int $a, int $b): int {
+    return $a % $b
+}
+try {
+    echo remainderOf(9, 0)
+} catch ($err) {
+    echo str_contains(strval($err), "JOSS-ARITH-002")
+}
+echo remainderOf(- 9223372036854775807 - 1, - 1)
+echo remainderOf(-11, 3)
+echo remainderOf(11, -3)
+private func divideBy(int $a, int $b): int {
+    return intval($a / $b)
+}
+try {
+    echo divideBy(15, 0)
+} catch ($err) {
+    echo str_contains(strval($err), "JOSS-ARITH-002")
+}
+echo divideBy(-11, 3)
+echo divideBy(11, -1)
+try {
+    echo divideBy(-9223372036854775807 - 1, -1)
+} catch ($err) {
+    echo str_contains(strval($err), "JOSS-ARITH-001")
+}`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true 0 -2 2 true -3 -11 true")
+}
+
+func TestDifferential_IntegerRatio(t *testing.T) {
+	const source = `private func ratio(int $a, int $b): float {
+    return $a / $b
+}
+echo 7 / 2
+echo ratio(-7, 2)
+echo is_float(7 / 2)
+echo intval(7 / 2)
+try {
+    echo ratio(7, 0)
+} catch ($err) {
+    echo str_contains(strval($err), "JOSS-ARITH-002")
+}
+try {
+    echo ratio(9007199254740993, 2)
+} catch ($err) {
+    echo str_contains(strval($err), "JOSS-ARITH-003")
+}
+echo ratio(9007199254740994, 2) == 4503599627370497.0
+try {
+    int $wide = 9007199254740993
+    echo intval($wide / 2)
+} catch ($err) {
+    echo str_contains(strval($err), "JOSS-ARITH-003")
+}`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "3.5000 -3.5000 true 3 true true true true")
+}
+
+func TestDifferential_ScalarExtrema(t *testing.T) {
+	const source = `private func magnitude(mixed $x): mixed {
+    return abs($x)
+}
+echo abs(-7)
+echo abs(-2.75) == 2.75
+echo abs(-0.0) == 0.0
+echo magnitude(-4)
+float $number = magnitude(-1.5)
+echo $number == 1.5
+echo magnitude(-1.5) == 1.5
+echo 1.25 < magnitude(-1.5)
+echo 5.5 > magnitude(-4)
+echo floatval(magnitude(-3.25)) == 3.25
+echo min(13, -19, 4, -41)
+echo max(-3.5, -1.25, -9.0) == -1.25
+echo min(10, 3)
+echo max(-9, -4)
+try {
+    int $least = -9223372036854775807 - 1
+    echo abs($least)
+} catch ($error) {
+    echo str_contains(strval($error), "JOSS-ARITH-001")
+}`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "7 true true 4 true true true true true -41 true 3 -4 true")
+}
+
+func TestDifferential_ExtremaCollections(t *testing.T) {
+	const source = `echo is_null(min())
+echo is_null(max())
+echo min(7)
+echo is_array(max([]))
+echo min([8, -3, 2])
+echo max([-3.5, 1.75, -2.0]) == 1.75
+echo max([false, true])
+echo min("zed", "alpha", "bar")
+echo max(["z", "aa", "az"])
+echo min(4, -1.5, 3) == -1.5
+echo is_int(max(2, 2.0))
+echo is_float(max(2.0, 2))
+echo is_null(min(4, null))
+echo max(null, 42)`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true true 7 true -3 true true alpha z true true true true 42")
+}
+
+func TestDifferential_ExtremaExactAndOrder(t *testing.T) {
+	const source = `private func observe(int $x): int {
+    echo $x
+    return $x
+}
+echo min(observe(3), observe(1), observe(2))
+echo max(9m, 11m) == 11m
+echo min(2, 10m) == 2
+echo min([12m, 3m]) == 3m
+echo min(9007199254740993, 9007199254740992)
+echo max("a", "ab")
+echo min("é", "z")`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "3 1 2 1 true true true 9007199254740992 ab z")
+}
+
+func TestDifferential_RoundingOwners(t *testing.T) {
+	const source = `echo floor(-1.25)
+echo ceil(-1.25)
+echo ceil(1.1)
+echo floor(9007199254740993)
+echo round(2.5) == 3.0
+echo round(-2.5) == -3.0
+echo round(1.25, 1) == 1.3
+echo round(-125, -1) == -130.0
+echo round(0.49999999999999994) == 0.0
+echo round(2.5, 0) == 3.0
+echo round(15) == 15.0
+echo round(1.75, 1) == 1.8
+echo round(-1.75, 1) == -1.8
+echo Math::ceil(1000000000000000000000.0) == 1000000000000000000000.0
+try {
+    echo ceil(9223372036854775808.0)
+} catch ($error) {
+    echo str_contains(strval($error), "JOSS-ARITH-001")
+}
+try {
+    echo round(1.25, 309)
+} catch ($error) {
+    echo str_contains(strval($error), "JOSS-ARITH-001")
+}`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "-2 -1 2 9007199254740993 true true true true true true true true true true true true")
+}
+
+func TestDifferential_TimerUnits(t *testing.T) {
+	const source = `sleep(-1)
+usleep(-1)
+usleep(0)
+sleep(0)
+echo is_null(usleep(500))
+echo is_null(sleep(0.001))
+echo "timer"`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true true timer")
+}
+
+func TestNativeTimerAndMathTargets(t *testing.T) {
+	const source = `public func main(): int {
+    echo intval(" +1.5e2 ")
+    echo floatval("12.34")
+    echo doubleval("-.25")
+    echo microtime(true)
+    sleep(0.0001)
+    usleep(100)
+    echo abs(-2)
+    echo max(12, 3)
+    echo min([2, -1])
+    echo round(1.25, 1)
+    echo floor(-1.25)
+    echo ceil(1.25)
+    return 0
+}`
+	for _, target := range []backend.Target{
+		{OS: "windows", Arch: "amd64"}, {OS: "windows", Arch: "arm64"},
+		{OS: "linux", Arch: "amd64"}, {OS: "linux", Arch: "arm64"},
+		{OS: "darwin", Arch: "amd64"}, {OS: "darwin", Arch: "arm64"},
+		{OS: "android", Arch: "arm64"},
+	} {
+		t.Run(target.DashString(), func(t *testing.T) {
+			program := lowerTestProgram(t, source, "timer_math", target, true)
+			if _, _, err := backend.SelectCodeEmitter(target, false).Compile(program); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Replace only the physical wait. Exercise the production conversions and
+// chunking without blocking for weeks or depending on clock resolution.
+func TestDifferential_TimerBoundaries(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "std", "date", "timer.joss"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, ok := strings.Cut(string(data), "}")
+	if !ok {
+		t.Fatal("missing physical wait declaration")
+	}
+	body = strings.NewReplacer("__joss_", "probe_", "joss_timer_wait", "captureWait", "unsafe {", "(true) ? {").Replace(body)
+	source := body + `
+private func captureWait(int $ns, int $s, int $rem, int $ms): int {
+    echo $ns
+    echo $s
+    echo $rem
+    echo $ms
+    return ($ns == 17) ? -1 : 0
+}
+echo probe_delay_nanos(9223372037, 1000000000, 9223372036)
+echo probe_delay_nanos(9223372036, 1000000000, 9223372036)
+probe_sleep_micros(0.5)
+probe_sleep_seconds(1.125)
+probe_wait_nanos(4294967294000001)
+try {
+    probe_wait_nanos(17)
+} catch ($e) {
+    echo str_contains(strval($e), "Native timer wait failed")
+}`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "9223372036854775807 9223372036000000000 500 0 500 1 1125000000 1 125000000 1125 4294967294000000 4294967 294000000 4294967294 1 0 1 1 17 0 17 1 true")
+}
+
+func TestDifferential_RandomRange(t *testing.T) {
+	const source = `int $i = 0
+int $least = -9223372036854775807 - 1
+while ($i < 24) {
+    int $roll = rand(-3, 2)
+    int $usual = rand()
+    int $single = rand(1)
+    int $negative = rand($least, $least + 2)
+    int $wide = rand($least, 9223372036854775807)
+    guard ($roll >= -3 && $roll <= 2 && $usual >= 0 && $usual <= 2147483647 && $single >= 0 && $single <= 2147483647 && $negative <= $least + 2 && $wide >= $least) : {
+        throw "out of range"
+    }
+    $i++
+}
+echo rand(12, 12)
+echo rand(11, 4)
+echo $i`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "12 11 24")
+}
+
+// A nullable parameter can arrive through the direct IR API. Its eventual
+// dereference must report a language error, never a host access violation.
+func TestNativeStructReceiverCheck(t *testing.T) {
+	for _, write := range []bool{false, true} {
+		p := ir.NewProgram("struct_check")
+		p.ClassLayouts["Pair"] = &ir.ClassLayout{Name: "Pair", IsStruct: true, AllocSize: 32, FieldOffsets: map[string]int32{"__joss_cls": 0, "x": 8, "y": 16}, FieldTypes: map[string]typesystem.Type{"x": typesystem.Parse("int"), "y": typesystem.Parse("int")}}
+		typ := ir.PtrType(ir.StructType("Pair", nil))
+		access := ir.NewFunction("access", ir.TypeI64)
+		obj := access.AddParam("pair", typ)
+		if write {
+			access.EntryBlock.AddInstruction(&ir.StoreFieldInst{Obj: obj, FieldName: "x", Val: ir.NewConstInt(8, ir.TypeI64)})
+			access.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstInt(0, ir.TypeI64)})
+		} else {
+			x := access.NewTemp(ir.TypeI64, "x")
+			access.EntryBlock.AddInstruction(&ir.LoadFieldInst{Obj: obj, FieldName: "x", Dest: x})
+			access.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: x})
+		}
+		p.AddFunction(access)
+		main := ir.NewFunction("main", ir.TypeI64)
+		result := main.NewTemp(ir.TypeI64, "result")
+		main.EntryBlock.AddInstruction(&ir.CallInst{Callee: "access", Dest: result, Args: []ir.Value{ir.NewConstNull(typ)}})
+		main.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: result})
+		p.AddFunction(main)
+		image, _, err := backend.SelectCodeEmitter(backend.HostTarget(), false).Compile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(t.TempDir(), "checked.exe")
+		if err = os.WriteFile(file, image, 0700); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cmd := exec.CommandContext(ctx, file)
+		out, err := cmd.CombinedOutput()
+		cancel()
+		if err == nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 || !bytes.Contains(out, []byte("Invalid or unaligned native word address")) {
+			t.Fatalf("write=%v: %v %q", write, err, out)
+		}
+	}
+}
+
+// A checked parameter keeps the identity of the original managed struct.
+func TestDifferential_StructParameter(t *testing.T) {
+	const source = `struct Pair { int x, int y }
+public func bump(Pair $value): int {
+    $value->y = $value->y + 1
+    return $value->x + $value->y
+}
+Pair $pair = new Pair(7, 11)
+echo bump($pair)
+echo bump($pair)
+echo $pair->y
+`
+	interp, ok, diagnostic := runInterpreter(t, source)
+	if !ok || interp != "19\n20\n13" {
+		t.Fatalf("core=%q error=%s", interp, diagnostic)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.joss"), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr := jitAndAOTStreams(t, wbBuildJossCLI(t), dir)
+	if out != interp+"\n" || stderr != "" {
+		t.Fatalf("stdout=%q stderr=%q", out, stderr)
 	}
 }

@@ -1,0 +1,47 @@
+// Plans use one input value. An ARM64 mask marks the nonzero 16-bit lanes.
+// The first live lane initializes the register and the rest preserve it.
+public func nativeARM64Constant(int $reg, int $mask): array<NativeFrameStep> {
+    guard ($reg >= 0 && $reg < 31 && $mask >= 0 && $mask < 16) : {
+        throw "JOSS-CONSTANT: invalid ARM64 register or mask"
+    }
+    ($mask == 0) ? {
+        return [new NativeFrameStep("arm64.MovReg", [$reg, 31], 0, 0, 0, false)]
+    }
+    array<NativeFrameStep> $steps = []
+    int $lane = 0
+    while ($lane < 4) {
+        (__joss_bit_and($mask, 1 << $lane) != 0) ? {
+            string $form = (count($steps) == 0 ? "arm64.MovZ" : "arm64.MovK")
+            $steps [] = new NativeFrameStep($form, [$reg, 0, $lane], 2, $lane * 16, 16, false)
+        }
+        $lane++
+    }
+    return $steps
+}
+
+// Zero, positive signed word, negative signed word, or an exact bit pattern.
+// Wide moves preserve flags even when their value happens to be zero.
+public func nativeAMD64Constant(int $reg, string $kind) : array<NativeFrameStep> {
+    guard ($reg >= 0 && $reg < 16) : {
+        throw "JOSS-CONSTANT: invalid AMD64 register"
+    }
+    ($kind == "zero") ? {
+        string $zero = ($reg < 8 ? "amd64.Xor32Low" : "amd64.Xor")
+        return [new NativeFrameStep($zero, [$reg, $reg], 0, 0, 0, false)]
+    }
+    ($kind == "positive") ? {
+        string $move = ($reg < 8 ? "amd64.MoveInt" : "amd64.MoveIntExt")
+        return [new NativeFrameStep($move, [$reg, 0], 2, 0, 32, false)]
+    }
+    ($kind == "negative") ? {
+        return [new NativeFrameStep("amd64.Set64", [$reg, 0], 2, 0, 32, false)]
+    }
+    guard ($kind == "wide") : {
+        throw "JOSS-CONSTANT: unknown AMD64 constant kind"
+    }
+    return [
+    new NativeFrameStep("amd64.MoveWide", [$reg], 0, 0, 0, false),
+    new NativeFrameStep("amd64.Word32", [0], 1, 0, 32, false),
+    new NativeFrameStep("amd64.Word32", [0], 1, 32, 32, false)
+    ]
+}

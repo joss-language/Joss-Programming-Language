@@ -1,0 +1,64 @@
+// The resolver owns the list. A node is borrowed until the head is freed.
+// Each unsuccessful descriptor is released before advancing to the next node.
+extern "C" library "" {
+private func joss_dial_resolve(string $host, string $service): int
+private func joss_dial_next(int $node): int
+private func joss_dial_free(int $head): void
+private func joss_dial_open(int $node): int
+private func joss_dial_connect(int $fd, int $node): int
+private func joss_dial_release(int $fd): int
+}
+
+private func __joss_dial_fd(string $host, string $service): int {
+    // The OS resolver requires NUL-terminated text, never a binary header.
+    (__joss_binary_length($host) >= 0 || __joss_binary_length($service) >= 0) ? {
+        return - 1
+    }
+    int $head = 0
+    unsafe {
+        $head = joss_dial_resolve($host, $service)
+    }
+    guard ($head != 0) : {
+        return - 1
+    }
+    int $node = $head
+    int $result = - 1
+    int $released = 0
+    while ($node != 0) {
+        int $fd = - 1
+        unsafe {
+            $fd = joss_dial_open($node)
+        }
+        ($fd >= 0) ? {
+            int $status = - 1
+            unsafe {
+                $status = joss_dial_connect($fd, $node)
+            }
+            ($status == 0) ? {
+                $result = $fd
+                break
+            }
+            unsafe {
+                $released = joss_dial_release($fd)
+            }
+            // The adapter propagates cancellation only after resolver cleanup.
+            ($status == - 2) ? {
+                $result = - 2
+                break
+            }
+            ($released != 0) ? {
+                break
+            }
+        }
+        unsafe {
+            $node = joss_dial_next($node)
+        }
+    }
+    unsafe {
+        joss_dial_free($head)
+    }
+    ($released != 0) ? {
+        throw "Socket::tcp could not release the descriptor"
+    }
+    return $result
+}

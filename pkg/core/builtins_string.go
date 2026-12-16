@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"html"
 	"math"
-	"math/rand"
+	"math/big"
 	"net/url"
 	"strconv"
 	"strings"
@@ -22,6 +22,7 @@ import (
 	"unicode"
 
 	"github.com/jossecurity/joss/pkg/crypto"
+	"github.com/jossecurity/joss/pkg/diagnostics"
 	"github.com/jossecurity/joss/pkg/i18n"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -466,7 +467,13 @@ func (r *Runtime) callBuiltinString(name string, args []interface{}) (interface{
 					precision = int(p)
 				}
 			}
+			if precision > 308 || precision < -308 {
+				panic(&JossError{Type: "ArithmeticError", Code: diagnostics.CodeArithmeticOverflow, Message: "round precision outside supported range", File: r.CurrentFile})
+			}
 			ratio := math.Pow(10, float64(precision))
+			if precision >= 0 && math.Abs(f*ratio) >= 4503599627370496 {
+				return f, true
+			}
 			return math.Round(f*ratio) / ratio, true
 		}
 		return float64(0), true
@@ -483,6 +490,9 @@ func (r *Runtime) callBuiltinString(name string, args []interface{}) (interface{
 				return int64(v), true
 			case int64:
 				return v, true
+			}
+			if f >= 9223372036854775808.0 || f < -9223372036854775808.0 || math.IsNaN(f) {
+				panic(&JossError{Type: "ArithmeticError", Code: diagnostics.CodeArithmeticOverflow, Message: "rounded result outside int range", File: r.CurrentFile})
 			}
 			return int64(math.Floor(f)), true
 		}
@@ -501,12 +511,19 @@ func (r *Runtime) callBuiltinString(name string, args []interface{}) (interface{
 			case int64:
 				return v, true
 			}
+			if f >= 9223372036854775808.0 || f < -9223372036854775808.0 || math.IsNaN(f) {
+				panic(&JossError{Type: "ArithmeticError", Code: diagnostics.CodeArithmeticOverflow, Message: "rounded result outside int range", File: r.CurrentFile})
+			}
 			return int64(math.Ceil(f)), true
 		}
 		return int64(0), true
 
 	case "abs":
 		if len(args) > 0 {
+			if v, ok := normalizeNumber(args[0]).(int64); ok && v == math.MinInt64 {
+				panic(&JossError{Type: "ArithmeticError", Code: diagnostics.CodeArithmeticOverflow, Message: "integer magnitude exceeds int range", File: r.CurrentFile})
+			}
+
 			switch v := args[0].(type) {
 			case int:
 				if v < 0 {
@@ -588,7 +605,14 @@ func (r *Runtime) callBuiltinString(name string, args []interface{}) (interface{
 		if maxVal <= minVal {
 			return minVal, true
 		}
-		return minVal + rand.Int63n(maxVal-minVal+1), true
+		low := big.NewInt(minVal)
+		width := new(big.Int).Sub(big.NewInt(maxVal), low)
+		width.Add(width, big.NewInt(1))
+		sample, err := crand.Int(crand.Reader, width)
+		if err != nil {
+			panic(&JossError{Type: "RuntimeError", Message: "Operating system entropy unavailable", File: r.CurrentFile})
+		}
+		return sample.Add(sample, low).Int64(), true
 
 	case "__joss_bit_and", "__joss_bit_or", "__joss_bit_xor":
 		var a, b int64

@@ -14,32 +14,28 @@ const (
 )
 
 func (b *MachineCodeBuilder) emitDarwinResidentMemory() {
-	b.emitBytes(0x48, 0x83, 0xEC, darwinTaskInfoSize) // reserve struct proc_taskinfo
-	b.emitBytes(0xB8)
-	b.emitU32(darwinUnixSyscallClass | darwinGetpid)
-	b.emitBytes(0x0F, 0x05) // syscall
+	b.emitX64Form("Subtract64Imm8", x64RSP, uint32(darwinTaskInfoSize)) // reserve struct proc_taskinfo
+	b.emitX64MoveInt(x64RAX, darwinUnixSyscallClass|darwinGetpid)
+	b.emitX64Form("Syscall") // syscall
 	b.emitJbLabel(".rss_darwin_unavailable")
-	b.emitBytes(0x89, 0xC6) // mov esi, eax (pid)
-	b.emitBytes(0xBF)
-	b.emitU32(darwinProcInfoCallPIDInfo)
-	b.emitBytes(0xBA)
-	b.emitU32(darwinTaskInfoFlavor)
-	b.emitBytes(0x45, 0x31, 0xD2) // xor r10d, r10d (arg)
-	b.emitBytes(0x49, 0x89, 0xE0) // mov r8, rsp (buffer)
-	b.emitBytes(0x41, 0xB9)
-	b.emitU32(darwinTaskInfoSize)
-	b.emitBytes(0xB8)
-	b.emitU32(darwinUnixSyscallClass | darwinProcInfo)
-	b.emitBytes(0x0F, 0x05)
+	b.emitX64Pair32("Mov32", x64RSI, x64RAX) // mov esi, eax (pid)
+	b.emitX64MoveInt(x64RDI, darwinProcInfoCallPIDInfo)
+	b.emitX64MoveInt(x64RDX, darwinTaskInfoFlavor)
+	b.emitX64Pair32("Xor32", x64R10, x64R10) // xor r10d, r10d (arg)
+	b.emitX64Form("Mov", x64R8, x64RSP)      // mov r8, rsp (buffer)
+	b.emitX64MoveInt(x64R9, darwinTaskInfoSize)
+	b.emitX64MoveInt(x64RAX, darwinUnixSyscallClass|darwinProcInfo)
+	b.emitX64Form("Syscall")
 	b.emitJbLabel(".rss_darwin_unavailable")
-	b.emitBytes(0x83, 0xF8, darwinTaskInfoSize)
+	b.emitX64Form("Compare32Imm8", x64RAX, uint32(darwinTaskInfoSize))
 	b.emitJneLabel(".rss_darwin_unavailable")
-	b.emitBytes(0x48, 0x8B, 0x44, 0x24, darwinTaskInfoResidentOffset)
+	b.emitX64Memory("Load", x64RAX, x64RSP, int32(darwinTaskInfoResidentOffset))
 	b.emitJmpLabel(".rss_darwin_done")
 	b.defineLabel(".rss_darwin_unavailable")
-	b.emitBytes(0x31, 0xC0)
+	b.emitX64Pair32("Xor32", x64RAX, x64RAX)
 	b.defineLabel(".rss_darwin_done")
-	b.emitBytes(0x48, 0x83, 0xC4, darwinTaskInfoSize, 0xC3)
+	b.emitX64Form("Add64Imm8", x64RSP, uint32(darwinTaskInfoSize))
+	b.emitX64Form("Return")
 }
 
 func (b *ARM64Builder) emitDarwinResidentMemory() {

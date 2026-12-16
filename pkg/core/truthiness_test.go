@@ -37,3 +37,17 @@ func TestTruthinessUsesSemanticCategories(t *testing.T) {
 		})
 	}
 }
+
+func TestEmptyExpressionsAndAbsentBindings(t *testing.T) {
+	rt := executeTypingSource(t, `public func value(): int { return 7 }
+bool $literal = empty("0")
+bool $call = empty(value())
+bool $zero = empty(-0.0)
+bool $missing = empty($undefined)`)
+	defer rt.Free()
+	for name, want := range map[string]bool{"literal": false, "call": false, "zero": true, "missing": true} {
+		if got := rt.Variables[name]; got != want {
+			t.Errorf("%s = %v, want %v", name, got, want)
+		}
+	}
+}

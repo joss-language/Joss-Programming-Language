@@ -44,7 +44,10 @@ const (
 	U16      Kind = "u16"
 	U32      Kind = "u32"
 	U64      Kind = "u64"
+	I8       Kind = "i8"
+	I16      Kind = "i16"
 	I32      Kind = "i32"
+	I64      Kind = "i64"
 	Usize    Kind = "usize"
 	Ptr      Kind = "ptr"
 	Own      Kind = "own"
@@ -116,25 +119,48 @@ func (t Type) String() string {
 	return string(t.Kind)
 }
 
-// NewCallable constructs the semantic type of a closure without introducing a
-// second callable model. Parameter types are stored canonically in Name and the
-// return contract in Element so Type remains compact and comparable.
+type CallableParameter struct {
+	Type        Type
+	ByReference bool
+}
+
 func NewCallable(parameters []Type, returned Type) Type {
-	names := make([]string, 0, len(parameters))
-	for _, parameter := range parameters {
-		names = append(names, parameter.String())
+	params := make([]CallableParameter, len(parameters))
+	for i, t := range parameters {
+		params[i].Type = t
+	}
+	return NewCallableSignature(params, returned)
+}
+
+// Keep passing modes in the canonical parameter list so Type remains comparable.
+func NewCallableSignature(parameters []CallableParameter, returned Type) Type {
+	names := make([]string, len(parameters))
+	for i, p := range parameters {
+		names[i] = p.Type.String()
+		if p.ByReference {
+			names[i] = "ref " + names[i]
+		}
 	}
 	return Type{Kind: Callable, Name: strings.Join(names, ","), Element: &returned}
 }
 
 func (t Type) CallableParameters() []Type {
+	var result []Type
+	for _, p := range t.CallableSignature() {
+		result = append(result, p.Type)
+	}
+	return result
+}
+
+func (t Type) CallableSignature() []CallableParameter {
 	if t.Kind != Callable || strings.TrimSpace(t.Name) == "" {
 		return nil
 	}
 	parts := splitGenericArgs(t.Name)
-	result := make([]Type, 0, len(parts))
-	for _, part := range parts {
-		result = append(result, Parse(part))
+	result := make([]CallableParameter, len(parts))
+	for i, part := range parts {
+		name, ref := strings.CutPrefix(part, "ref ")
+		result[i] = CallableParameter{Type: Parse(name), ByReference: ref}
 	}
 	return result
 }
@@ -160,7 +186,7 @@ func (t Type) IsNumeric() bool {
 		}
 		return true
 	}
-	return t.Kind == Int || t.Kind == Float || t.Kind == Decimal
+	return t.Kind == Int || t.Kind == Float || t.Kind == Decimal || t.IsFixedInteger()
 }
 
 // Members returns the normalized alternatives of a union. Non-union types
@@ -263,20 +289,10 @@ func Parse(name string) Type {
 		elem := Parse(inner)
 		return Type{Kind: Slice, Element: &elem}
 	}
-	switch lower {
-	case "u8":
-		return Type{Kind: U8}
-	case "u16":
-		return Type{Kind: U16}
-	case "u32":
-		return Type{Kind: U32}
-	case "u64":
-		return Type{Kind: U64}
-	case "i32":
-		return Type{Kind: I32}
-	case "usize":
-		return Type{Kind: Usize}
-	case "region":
+	if fixed := (Type{Kind: Kind(lower)}); fixed.IsFixedInteger() {
+		return fixed
+	}
+	if lower == "region" {
 		return Type{Kind: Region}
 	}
 	if strings.HasPrefix(lower, "array<") && strings.HasSuffix(name, ">") {
@@ -407,6 +423,9 @@ func genericArgsOf(name string) []string {
 // destination. Unknown is deliberately non-accusatory: lack of information is
 // not evidence of invalid user code.
 func Assignable(destination, source Type) bool {
+	if destination.Kind == Slice && source.Kind == Class {
+		return destination.SliceClass() != "" && destination.SliceClass() == source.Name
+	}
 	if destination.Kind == Mixed || source.Kind == Mixed || destination.Kind == Unknown || source.Kind == Unknown {
 		return true
 	}
@@ -424,9 +443,6 @@ func Assignable(destination, source Type) bool {
 		return true
 	}
 	if destination.Kind == Own && destination.Element != nil && Assignable(*destination.Element, source) {
-		return true
-	}
-	if (destination.Kind == U8 || destination.Kind == U16 || destination.Kind == U32 || destination.Kind == U64 || destination.Kind == I32 || destination.Kind == Usize) && source.Kind == Int {
 		return true
 	}
 	if destination.Kind == Union {
@@ -487,7 +503,7 @@ func Assignable(destination, source Type) bool {
 			}
 			return invariantlyAssignable(*destination.Key, *source.Key) && invariantlyAssignable(*destination.Element, *source.Element)
 		}
-		if destination.Kind == Ptr {
+		if destination.Kind == Ptr || destination.Kind == Slice || destination.Kind == Own {
 			if destination.Element == nil || source.Element == nil {
 				return destination.Element == nil && source.Element == nil
 			}

@@ -1,0 +1,86 @@
+// The owner stays live throughout the call. Only reviewed modules may project the
+// native storage address. Neither the address nor a borrowed view escapes.
+extern "C" library "" {
+public func __joss_os_alloc(int $size): string
+public func __joss_alloc_leaf_text(int $size): string
+public func __joss_alloc_leaf_bytes(int $size): int
+private func joss_storage_size(string $owner): int
+public func joss_storage_base(string $owner): int
+public func joss_raw_byte(int $address): int
+}
+
+// Fresh storage has no initialized header. Do not inspect a tag before writing it.
+public func __joss_view_storage(string $owner): int {
+    return joss_storage_base($owner)
+}
+
+public func __joss_mem_read_word(int $address): int {
+    int $result = 0
+    unsafe {
+        explicit * int $word = $address
+        $result = * $word
+    }
+    return $result
+}
+
+public func __joss_view_size(string $owner): int {
+    return joss_storage_size($owner)
+}
+
+// Internal sentinel contract. String indexing uses its own Unicode semantics.
+public func __joss_view_byte(string $owner, int $index): int {
+    guard ($index >= 0 && $index < joss_storage_size($owner)) : {
+        return 0
+    }
+    return joss_raw_byte(__joss_view_base($owner) + $index)
+}
+
+public func __joss_view_base(string $owner): int {
+    int $base = joss_storage_base($owner)
+    (__joss_binary_length($owner) >= 0) ? {
+        $base = __joss_mem_read_word($base + 8)
+    }
+    return $base
+}
+
+public func __joss_view_bytes(string $owner) : array<int> {
+    int $length = joss_storage_size($owner)
+    array<int> $bytes = []
+    guard ($length > 0) : {
+        return $bytes
+    }
+    int $base = __joss_view_base($owner)
+    int $i = 0
+    while ($i < $length) {
+        $bytes [] = joss_raw_byte($base + $i)
+        $i++
+    }
+    return $bytes
+}
+
+public func __joss_mem_write_word(int $address, int $value): void {
+    unsafe {
+        explicit * int $word = $address
+        (* $word) = $value
+    }
+}
+
+public func __joss_view_has_nul(int $data, int $bytes): bool {
+    int $index = 0
+    while ($index < $bytes) {
+        (joss_raw_byte($data + $index) == 0) ? {
+            return true
+        }
+        $index++
+    }
+    return false
+}
+
+public func __joss_view_init_binary(int $base, int $payload, int $bytes) : void {
+    guard ($base != 0 && $payload != 0 && $bytes > 0) : {
+        throw "JOSS-MEM-007: invalid binary storage"
+    }
+    __joss_mem_write_word($base, - 9110039102727651320)
+    __joss_mem_write_word($base + 8, $payload)
+    __joss_mem_write_word($base + 16, $bytes)
+}

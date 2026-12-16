@@ -105,8 +105,8 @@ func computeNativeJITCacheKey(filename string, prepared *semanticanalyzer.Prepar
 			h.Write([]byte("file:" + extra + ":" + strconv.FormatInt(info.Size(), 10) + ":" + strconv.FormatInt(info.ModTime().UnixNano(), 10) + "\n"))
 		}
 	}
-	for _, config := range []string{"env.joss", ".env"} {
-		if data, err := os.ReadFile(config); err == nil {
+	for _, config := range []string{"env.joss", ".env", "env.enc", ".env.enc"} {
+		if data, err := os.ReadFile(filepath.Join(filepath.Dir(filename), config)); err == nil {
 			value := sha256.Sum256(data)
 			fmt.Fprintf(h, "config:%s:%x\n", config, value)
 		}

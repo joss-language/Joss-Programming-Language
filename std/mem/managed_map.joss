@@ -1,0 +1,249 @@
+// Stable header [JOSSMAP!, count, capacity, data]. The arena or collector
+// owns both blocks. Keys are live C strings, values are opaque words.
+private func __joss_managed_map_new(): int {
+    int $header = __joss_managed_alloc(32)
+    guard ($header != 0) : {
+        throw "JOSS-MEM-007: unable to allocate map header"
+    }
+    unsafe {
+        explicit * int $magic = $header
+        explicit * int $count = $header + 8
+        explicit * int $capacity = $header + 16
+        explicit * int $data = $header + 24
+        (* $magic) = 5354590099210326049
+        (* $count) = 0
+        (* $capacity) = 0
+        (* $data) = 0
+    }
+    return $header
+}
+
+private func __joss_managed_map_len(int $map): int {
+    guard ($map >= 4194304 && $map < 281474976710656) : {
+        return 0
+    }
+    int $used = 0
+    unsafe {
+        explicit * int $magic = $map
+        guard (* $magic == 5354590099210326049) : {
+            return 0
+        }
+        explicit * int $count = $map + 8
+        explicit * int $capacity = $map + 16
+        explicit * int $data = $map + 24
+        $used = * $count
+        int $limit = * $capacity
+        guard ($used >= 0 && $used <= $limit && $limit <= 576460752303423483 && ($limit == 0 || * $data != 0)) : {
+            throw "JOSS-MEM-007: inconsistent map storage"
+        }
+    }
+    return $used
+}
+
+private func __joss_managed_map_compare(int $left, int $right): int {
+    ($left == $right) ? {
+        return 0
+    }
+    int $a = joss_raw_byte($left)
+    int $b = joss_raw_byte($right)
+    while ($a == $b && $a != 0) {
+        $left++
+        $right++
+        $a = joss_raw_byte($left)
+        $b = joss_raw_byte($right)
+    }
+    return $a - $b
+}
+
+// A miss encodes the insertion point as -(index + 1).
+private func __joss_managed_map_find(int $map, int $key, int $used) : int {
+    guard ($used > 0 && $key >= 4194304 && $key < 281474976710656) : {
+        return - 1
+    }
+    int $low = 0
+    int $high = $used
+    unsafe {
+        explicit * int $data = $map + 24
+        int $base = * $data
+        while ($low < $high) {
+            int $mid = ($low + $high) >> 1
+            explicit * int $candidate = $base + $mid * 16
+            int $order = __joss_managed_map_compare(* $candidate, $key)
+            ($order == 0) ? {
+                return $mid
+            }
+            ($order < 0) ? {
+                $low = $mid + 1
+            } : {
+                $high = $mid
+            }
+        }
+    }
+    return - 1 - $low
+}
+
+private func __joss_managed_map_key_at(int $map, int $index) : int {
+    $map = joss_unbox_value($map)
+    guard ($index >= 0 && $index < __joss_managed_map_len($map)) : {
+        return 0
+    }
+    int $key = 0
+    unsafe {
+        explicit * int $data = $map + 24
+        int $base = * $data
+        explicit * int $slot = $base + $index * 16
+        $key = * $slot
+    }
+    return $key
+}
+
+private func __joss_managed_map_val_at(int $map, int $index): int {
+    $map = joss_unbox_value($map)
+    guard ($index >= 0 && $index < __joss_managed_map_len($map)) : {
+        return 0
+    }
+    int $value = 0
+    unsafe {
+        explicit * int $data = $map + 24
+        int $base = * $data
+        explicit * int $slot = $base + $index * 16 + 8
+        $value = * $slot
+    }
+    return $value
+}
+
+public func __joss_managed_map_get(int $map, int $key): int {
+    $key = joss_unbox_value($key)
+    int $index = __joss_managed_map_find($map, $key, __joss_managed_map_len($map))
+    ($index < 0) ? {
+        return 0
+    }
+    return __joss_managed_map_val_at($map, $index)
+}
+
+private func __joss_managed_map_has(int $key, int $map) : int {
+    $key = joss_unbox_value($key)
+    $map = joss_unbox_value($map)
+    int $index = __joss_managed_map_find($map, $key, __joss_managed_map_len($map))
+    return($index >= 0) ? 1 : 0
+}
+
+// The caller validated count and capacity. Leave room for allocator metadata.
+private func __joss_managed_map_reserve(int $map, int $used): int {
+    guard ($used < 576460752303423483) : {
+        throw "JOSS-MEM-007: map capacity exceeded"
+    }
+    int $items = 0
+    unsafe {
+        explicit * int $capacity = $map + 16
+        explicit * int $data = $map + 24
+        int $old = * $data
+        ($used < * $capacity) ? {
+            return $old
+        }
+        int $next = ($used == 0) ? 8 : $used * 2
+        ($next > 576460752303423483) ? {
+            $next = 576460752303423483
+        }
+        $items = __joss_managed_alloc($next * 16)
+        guard ($items != 0) : {
+            throw "JOSS-MEM-007: unable to grow map"
+        }
+        int $offset = 0
+        while ($offset < $used * 16) {
+            explicit * int $src = $old + $offset
+            explicit * int $dst = $items + $offset
+            (* $dst) = * $src
+            $offset = $offset + 8
+        }
+        (* $data) = $items
+        (* $capacity) = $next
+    }
+    return $items
+}
+
+public func __joss_managed_map_set(int $map, int $key, int $value) : void {
+    $key = joss_unbox_value($key)
+    guard ($map >= 4194304 && $map < 281474976710656 && $key >= 4194304 && $key < 281474976710656) : {
+        return
+    }
+    unsafe {
+        explicit * int $magic = $map
+        guard (* $magic == 5354590099210326049) : {
+            return
+        }
+        int $used = __joss_managed_map_len($map)
+        int $index = __joss_managed_map_find($map, $key, $used)
+        explicit * int $data = $map + 24
+        int $base = * $data
+        ($index >= 0) ? {
+            explicit * int $existing = $base + $index * 16 + 8
+            (* $existing) = $value
+            return
+        }
+        $index = - 1 - $index
+        $base = __joss_managed_map_reserve($map, $used)
+        int $offset = $used * 16
+        while ($offset > $index * 16) {
+            $offset = $offset - 8
+            explicit * int $src = $base + $offset
+            explicit * int $dst = $base + $offset + 16
+            (* $dst) = * $src
+        }
+        explicit * int $keySlot = $base + $index * 16
+        explicit * int $valueSlot = $base + $index * 16 + 8
+        explicit * int $count = $map + 8
+        (* $keySlot) = $key
+        (* $valueSlot) = $value
+        (* $count) = $used + 1
+    }
+}
+
+private func __joss_managed_map_delete(int $map, int $key) : void {
+    $key = joss_unbox_value($key)
+    $map = joss_unbox_value($map)
+    int $used = __joss_managed_map_len($map)
+    int $index = __joss_managed_map_find($map, $key, $used)
+    ($index < 0) ? {
+        return
+    }
+    unsafe {
+        explicit * int $data = $map + 24
+        int $base = * $data
+        int $offset = $index * 16
+        int $end = ($used - 1) * 16
+        while ($offset < $end) {
+            explicit * int $src = $base + $offset + 16
+            explicit * int $dst = $base + $offset
+            (* $dst) = * $src
+            $offset = $offset + 8
+        }
+        // Do not keep deleted keys or values alive through unused capacity.
+        explicit * int $lastKey = $base + $end
+        explicit * int $lastValue = $base + $end + 8
+        explicit * int $count = $map + 8
+        (* $lastKey) = 0
+        (* $lastValue) = 0
+        (* $count) = $used - 1
+    }
+}
+
+private func __joss_managed_map_length(int $receiver) : int {
+    int $header = joss_unbox_value($receiver)
+    guard ($header >= 4194304 && $header < 281474976710656) : {
+        return 0
+    }
+    int $used = 0
+    unsafe {
+        explicit * int $first = $header
+        (* $first == 5354590099210326049) ? {
+            return __joss_managed_map_len($header)
+        }
+        guard (* $first == - 6838082708466679807) : {
+            return 0
+        }
+        explicit * int $length = $header + 8
+        $used = * $length
+    }
+    return $used
+}

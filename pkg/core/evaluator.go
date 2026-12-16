@@ -17,6 +17,17 @@ func (r *Runtime) evaluateExpression(exp parser.Expression) interface{} {
 		return e.Value
 	case *parser.IntegerLiteral:
 		return e.Value
+	case *parser.SizeOfExpression:
+		if decl := r.Classes[e.Target]; decl != nil && decl.IsStruct {
+			layout, err := typesystem.StructLayout(decl)
+			if err != nil {
+				panic(&JossError{Type: "InvalidStruct", Message: err.Error(), File: r.CurrentFile, Line: e.Token.Line})
+			}
+			return int64(layout.AllocSize)
+		}
+		return typesystem.Parse(e.Target).ScalarLayoutBytes()
+	case *parser.AlignOfExpression:
+		return typesystem.Parse(e.Target).ScalarLayoutBytes()
 	case *parser.FloatLiteral:
 		return e.Value
 	case *parser.DecimalLiteral:

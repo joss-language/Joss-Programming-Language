@@ -41,6 +41,11 @@ func startBuiltServer(t *testing.T, exePath string, port int, extraEnv []string)
 	t.Helper()
 	cmd := exec.Command(exePath)
 	cmd.Dir = filepath.Dir(exePath)
+	return startServerCommand(t, cmd, port, extraEnv)
+}
+
+func startServerCommand(t *testing.T, cmd *exec.Cmd, port int, extraEnv []string) (*exec.Cmd, *bytes.Buffer) {
+	t.Helper()
 	env := append(cmd.Environ(), "HOST=127.0.0.1", fmt.Sprintf("PORT=%d", port))
 	env = append(env, extraEnv...)
 	cmd.Env = env
@@ -185,6 +190,10 @@ Router::post("/api/arena-probe", func() {
 	return "arena:" . strval(Memory::arenaUsed())
 })
 
+Router::get("/literal-body", func() {
+    return Response::raw("__JOSS_BIN_B64__:áé🚀", 200, "text/plain; charset=utf-8")
+})
+
 Router::get("/download-probe", func() {
 	return Response::download("fixture.bin")->withCookie("pref", "dark")
 })
@@ -206,13 +215,28 @@ public class Main {
 		t.Fatalf("parser errors: %v", p.Errors())
 	}
 
-	units := append([]analyzer.SourceUnit{{Path: "http_conc_mw.joss", Program: prog}}, std.GetStdlibUnits()...)
+	routes := parser.NewParser(parser.NewLexer(`
+Router::registerMiddleware("referer", func(string $name) {
+    (Request::header("Referer") == "/one") ? {
+        return Response::redirect("/first")
+    }
+    return Response::redirect("/second")
+})
+Router::middleware("referer")
+Router::get("/custom-probe", func() { return Response::raw("unexpected") })
+Router::end()
+`))
+	routeProgram := routes.ParseProgram()
+	if len(routes.Errors()) > 0 {
+		t.Fatal(routes.Errors())
+	}
+	units := append([]analyzer.SourceUnit{{Path: "http_conc_mw.joss", Program: prog}, {Path: "routes.joss", Program: routeProgram}}, std.GetStdlibUnits()...)
 	prep := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
 	if prep.HasErrors() {
 		t.Fatalf("analyzer errors: %v", prep.Diagnostics)
 	}
 
-	reach := analyzer.BuildReachabilityGraph(prep, analyzer.ReachabilityOptions{Entrypoint: "http_conc_mw.joss"})
+	reach := analyzer.BuildReachabilityGraph(prep, analyzer.ReachabilityOptions{Entrypoint: "http_conc_mw.joss", RouteFiles: []string{"routes.joss"}})
 	irProg, err := ir.LowerAndVerify(prep, "http_conc_mw", reach)
 	if err != nil {
 		t.Fatalf("LowerAndVerify failed: %v", err)
@@ -282,6 +306,18 @@ public class Main {
 			return http.ErrUseLastResponse
 		},
 	}
+	t.Run("literal_utf8_body", func(t *testing.T) {
+		resp, err := clientNoRedirect.Get(base1 + "/literal-body")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != 200 || string(body) != "__JOSS_BIN_B64__:áé🚀" {
+			t.Fatalf("status=%d, body=%q, err=%v", resp.StatusCode, body, err)
+		}
+	})
+
 	t.Run("binary_download", func(t *testing.T) {
 		resp, err := clientNoRedirect.Get(base1 + "/download-probe")
 		if err != nil {
@@ -357,6 +393,9 @@ public class Main {
 			path, referer, location string
 			status                  int
 		}{
+			{"/custom-probe", "/one", "/first", 302},
+			{"/custom-probe", "", "/second", 302},
+			{"/custom-probe", "/one", "/first", 302},
 			{"/redirect-probe", "", "/target", 308},
 			{"/back-probe", "", "/", 302},
 			{"/back-probe", "/previous", "/previous", 302},

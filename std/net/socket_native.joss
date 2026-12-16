@@ -4,9 +4,34 @@
 // send, receive, close). Buffer conversion, retry loops and protocol framing
 // remain here so Windows, Linux, macOS and Android share one implementation.
 public func __joss_tcp_connect(string $host, int $port, int $timeoutMs = 3000): mixed {
-    // The timeout is retained in the stable stdlib contract. Platform adapters
-    // will apply it through socket options once non-blocking connect is exposed.
+    guard ($port > 0 && $port <= 65535 && $timeoutMs >= 0 && $timeoutMs <= 2147483647) : {
+        return null
+    }
+    return __joss_platform_tcp_connect($host, $port, $timeoutMs)
+}
+
+// Targets using the system resolver share the same Socket entry point.
+public func __joss_tcp_connect_system(string $host, int $port): mixed {
     return Socket::tcp($host, strval($port))
+}
+
+// Database connections keep their existing system timeout policy.
+public func __joss_database_tcp_connect(string $host, int $port): mixed {
+    return __joss_tcp_connect($host, $port, 0)
+}
+
+// Socket.send performs one write. Protocols requiring the whole payload
+// use __joss_tcp_write, which advances by the number of transmitted bytes.
+public func __joss_native_Socket_send(Socket $socket, string $data): int {
+    int $length = __joss_view_size($data)
+    ($length == 0) ? {
+        return 0
+    }
+    int $sent = __joss_socket_send_raw($socket, __joss_view_base($data), $length)
+    guard ($sent > 0 && $sent <= $length) : {
+        throw "Socket::send failed"
+    }
+    return $sent
 }
 
 public func __joss_tcp_write(mixed $socket, string $data): int {
@@ -14,17 +39,33 @@ public func __joss_tcp_write(mixed $socket, string $data): int {
         return - 1
     }
     int $total = 0
-    int $length = strlen($data)
+    // Socket results count bytes, even when a write splits a UTF-8 sequence.
+    Socket $sock = $socket
+    int $length = __joss_view_size($data)
+    int $base = __joss_view_base($data)
     while ($total < $length) {
-        string $remaining = ($total == 0) ? $data : substr($data, $total)
-        Socket $sock = $socket
-        int $written = intval($sock->send($remaining))
-        ($written <= 0) ? {
-            return($total > 0) ? $total : - 1
+        int $remaining = $length - $total
+        int $written = __joss_socket_send_raw($sock, $base + $total, $remaining)
+        ($written <= 0 || $written > $remaining) ? {
+            return - 1
         }
         $total = $total + $written
     }
     return $total
+}
+
+// Winsock and SSL_read require a signed 32-bit count with room for NUL.
+public func __joss_native_Socket_receive(Socket $socket, int $maxBytes) : string {
+    int $limit = ($maxBytes <= 0) ? 4096 : $maxBytes
+    return __joss_view_receive($socket, $limit)
+}
+
+public func __joss_socket_recv_bytes(mixed $socket, int $maxBytes) : array<int> {
+    ($socket == null) ? {
+        return []
+    }
+    Socket $sock = $socket
+    return __joss_view_bytes($sock->receive($maxBytes))
 }
 
 public func __joss_tcp_read_bytes(mixed $socket, int $n) : string {
@@ -39,7 +80,7 @@ public func __joss_tcp_read_line(mixed $socket) : string {
     return __joss_tcp_read_bytes($socket, 4096)
 }
 
-public func __joss_tcp_read(mixed $socket, int $n = 4096) : string {
+public func __joss_tcp_read(mixed $socket, int $n = 4096): string {
     return __joss_tcp_read_bytes($socket, $n)
 }
 
@@ -51,10 +92,25 @@ public func __joss_tcp_close(mixed $socket): void {
 }
 
 public func __joss_tcp_write_byte_array(mixed $socket, array<int> $bytes) : int {
-    ($socket == null || count($bytes) == 0) ? {
+    return __joss_socket_send_bytes($socket, $bytes)
+}
+
+// Pack once. The shared byte writer retries without rebuilding array tails.
+public func __joss_socket_send_bytes(mixed $socket, array<int> $bytes): int {
+    int $length = count($bytes)
+    ($length == 0) ? {
         return 0
     }
-    return __joss_socket_send_bytes($socket, $bytes)
+    ($socket == null) ? {
+        return - 1
+    }
+    own < JossBuffer > $buffer = new JossBuffer($length)
+    int $index = 0
+    while ($index < $length) {
+        $buffer->appendByte($bytes [$index])
+        $index++
+    }
+    return __joss_tcp_write($socket, $buffer->toString())
 }
 
 public func __joss_tcp_read_byte_array(mixed $socket, int $n) : array<int> {
@@ -75,4 +131,44 @@ public func __joss_tcp_read_byte_array(mixed $socket, int $n) : array<int> {
         }
     }
     return $out
+}
+
+// A connection owns its unread bytes. One receive can supply a whole small
+// frame or several pipelined frames. A short read never implies end of frame.
+public class JossTCPBufferedReader {
+    private Socket $socket
+    private array<int> $pending
+    private int $offset
+
+    public func Init(Socket $socket) : void {
+        $this->socket = $socket
+        $this->pending = []
+        $this->offset = 0
+    }
+
+    public func readExact(int $length) : array<int> {
+        array<int> $result = []
+        while (count($result) < $length) {
+            int $cursor = $this->offset
+            ($cursor == count($this->pending)) ? {
+                $this->pending = __joss_socket_recv_bytes($this->socket, 1024)
+                $this->offset = 0
+                $cursor = 0
+                (count($this->pending) == 0) ? {
+                    break
+                }
+            }
+            array<int> $chunk = $this->pending
+            int $end = $cursor + ($length - count($result))
+            ($end > count($chunk)) ? {
+                $end = count($chunk)
+            }
+            while ($cursor < $end) {
+                $result [] = $chunk [$cursor]
+                $cursor++
+            }
+            $this->offset = $cursor
+        }
+        return $result
+    }
 }

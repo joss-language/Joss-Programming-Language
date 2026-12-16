@@ -72,7 +72,7 @@ During the source-code audit and test execution, the following runtime behaviors
 2. **Non-mutating behavior of `array_pop` and `array_shift`**:
    - Global functions `array_pop($arr)` and `array_shift($arr)` return the last or first element without shrinking the length of the original slice, unlike the mutating method `$arr->pop()`.
 3. **Differences between published metadata and dynamic return values in some built-ins**:
-   - Certain legacy functions (`boolval`, `json`, `microtime`, `strpos`, `base64_decode`, `array_merge`) have simplified static signatures in `builtins.go` even though at runtime they return composite or boolean values on failure.
+   - Certain legacy functions (`json`, `microtime`, `base64_decode`, `array_merge`) have simplified static signatures in `builtins.go` even though at runtime they return composite or boolean values on failure.
 
 ---
 

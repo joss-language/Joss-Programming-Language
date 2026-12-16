@@ -6,20 +6,23 @@ func (b *MachineCodeBuilder) emitFileInstallNew() {
 	const name = "joss_file_install_new"
 	b.defineLabel(name)
 	if b.target.OS == "windows" {
-		b.emitBytes(0x48, 0x83, 0xEC, 40)   // shadow space
-		b.emitBytes(0x41, 0xB8, 8, 0, 0, 0) // MOVEFILE_WRITE_THROUGH
+		b.emitX64Form("SubtractSmall", x64RSP, 40) // shadow space
+		b.emitX64MoveInt(x64R8, 8)                 // MOVEFILE_WRITE_THROUGH
 		b.emitKernel32Call("MoveFileExA")
-		b.emitBytes(0x48, 0x83, 0xC4, 40)
-		b.emitBytes(0x85, 0xC0)
+		b.emitX64Form("AddSmall", x64RSP, 40)
+		b.emitX64Pair32("Test32", x64RAX, x64RAX)
 		b.emitJeLabel(name + "_fail")
-		b.emitBytes(0xB8, 1, 0, 0, 0, 0xC3)
+		b.emitX64MoveInt(x64RAX, 1)
+		b.emitX64Form("Return")
 	} else {
 		b.emitStreamSyscall(86, 9) // link
 		b.emitStreamErrorBranch(name + "_fail")
-		b.emitBytes(0x31, 0xC0, 0xC3)
+		b.emitX64Pair32("Xor32", x64RAX, x64RAX)
+		b.emitX64Form("Return")
 	}
 	b.defineLabel(name + "_fail")
-	b.emitBytes(0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0xC3)
+	b.emitX64Form("Set64", x64RAX, 0xffffffff)
+	b.emitX64Form("Return")
 }
 
 func (b *ARM64Builder) emitFileInstallNew() {

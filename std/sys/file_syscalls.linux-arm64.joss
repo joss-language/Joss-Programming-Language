@@ -5,3 +5,14 @@ public func __joss_file_syscall_resize(int $descriptor, int $size): int {
 public func __joss_file_syscall_fcntl(int $descriptor, int $operation, int $lock): int {
     return __joss_syscall(25, $descriptor, $operation, $lock)
 }
+
+public func __joss_directory_create(string $name): bool {
+    return __joss_syscall(34, - 100, $name, 493) == 0
+}
+
+public func __joss_file_stat_mode(string $name, int $data): int {
+    guard (__joss_syscall(79, - 100, $name, $data, 0) == 0) : {
+        return - 1
+    }
+    return __joss_bit_and(__joss_mem_read_word($data + 16) >> 0, 65535)
+}

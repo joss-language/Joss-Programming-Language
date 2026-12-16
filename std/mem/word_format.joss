@@ -1,0 +1,173 @@
+// The internal text ABI carries string handles and binary64 bits as words.
+// Only a managed allocation, a literal or a checked value may supply a handle.
+extern "C" library "" {
+private func fn___joss_checked_quotient(int $left, int $right): int
+private func fn___joss_decimal_format(int $parts): int
+private func joss_f64_to_string(int $bits): int
+private func __joss_os_write(int $fd, int $address, int $length): int
+private func __joss_rt_strlen(int $text): int
+}
+
+private func __joss_missing_decimal_format(int $parts): int {
+    throw "JOSS-ARITH-001: decimal formatting requires the decimal runtime"
+}
+
+private func __joss_format_bool(int $value): int {
+    return __joss_view_storage(($value == 0) ? "false" : "true")
+}
+
+// Prepend ASCII digits into three little-endian words. A signed 64-bit
+// integer needs at most 20 characters, leaving room for the terminator.
+// Take the absolute value of a remainder only, never of the minimum integer.
+private func __joss_format_i64(int $value): int {
+    int $low = 0
+    int $middle = 0
+    int $high = 0
+    int $rest = $value
+    bool $more = true
+    while ($more) {
+        int $quotient = fn___joss_checked_quotient($rest, 10)
+        int $digit = $rest - $quotient * 10
+        ($digit < 0) ? {
+            $digit = - $digit
+        }
+        $high = ($high << 8) + ($middle >> 56)
+        $middle = ($middle << 8) + ($low >> 56)
+        $low = ($low << 8) + (48 + $digit)
+        $rest = $quotient
+        $more = $rest != 0
+    }
+    ($value < 0) ? {
+        $high = ($high << 8) + ($middle >> 56)
+        $middle = ($middle << 8) + ($low >> 56)
+        $low = ($low << 8) + 45
+    }
+    string $owner = __joss_os_alloc(24)
+    int $base = __joss_view_storage($owner)
+    guard ($base != 0) : {
+        throw "JOSS-MEM-007: unable to allocate integer text"
+    }
+    unsafe {
+        explicit * int $first = $base
+        explicit * int $second = $base + 8
+        explicit * int $third = $base + 16
+        (* $first) = $low
+        (* $second) = $middle
+        (* $third) = $high
+    }
+    return $base
+}
+
+// A zero result denotes a boxed null. Rendering it as text yields an
+// empty string, while printing it directly must not append a newline.
+private func __joss_display_word(int $word) : int {
+    guard ($word >= 4194304 && $word < 281474976710656) : {
+        return __joss_format_i64($word)
+    }
+    (($word % 8) != 0) ? {
+        return $word
+    }
+    int $magic = - 9110039102727651328
+    int $tag = 0
+    int $payload = 0
+    unsafe {
+        explicit * int $first = $word
+        int $header = * $first
+        guard ($header >= $magic && $header < $magic + 4294967296) : {
+            return $word
+        }
+        $tag = $header - $magic
+        ($tag == 8) ? {
+            return $word
+        }
+        explicit * int $data = $word + 8
+        $payload = * $data
+    }
+    ($tag == 0) ? {
+        return 0
+    }
+    ($tag == 2) ? {
+        return joss_f64_to_string($payload)
+    }
+    ($tag == 3) ? {
+        return __joss_format_bool($payload)
+    }
+    ($tag == 4) ? {
+        return $payload
+    }
+    ($tag == 10) ? {
+        return fn___joss_decimal_format($payload)
+    }
+    return __joss_format_i64($payload)
+}
+
+private func __joss_format_mixed(int $word) : int {
+    int $text = __joss_display_word($word)
+    ($text == 0) ? {
+        return __joss_view_storage("")
+    }
+    return $text
+}
+
+private func __joss_print_mixed(int $word) : void {
+    int $text = __joss_display_word($word)
+    ($text != 0) ? {
+        __joss_print_string($text)
+    }
+}
+
+private func __joss_print_f64(int $bits) : void {
+    __joss_print_string(joss_f64_to_string($bits))
+}
+
+private func __joss_print_bool(int $value) : void {
+    __joss_print_string(__joss_format_bool($value))
+}
+
+// __joss_os_write receives the same descriptor and byte count on every host.
+private func __joss_console_write(int $fd, int $base, int $size) : void {
+    int $offset = 0
+    while ($offset < $size) {
+        int $remaining = $size - $offset
+        int $written = __joss_os_write($fd, $base + $offset, $remaining)
+        guard ($written > 0 && $written <= $remaining) : {
+            throw "ConsoleWriteError: cannot write stream"
+        }
+        $offset = $offset + $written
+    }
+}
+
+private func __joss_console_line(int $fd, int $word) : void {
+    int $base = $word
+    ($word == 0) ? {
+        $base = __joss_view_storage("null")
+    }
+    int $size = __joss_rt_strlen($base)
+    guard ($size >= 0) : {
+        throw "ConsoleWriteError: invalid string size"
+    }
+    // A byte view stores its payload address after the header.
+    ($size > 0 && ($base % 8) == 0) ? {
+        unsafe {
+            explicit * int $header = $base
+            ((* $header) == - 9110039102727651320) ? {
+                explicit * int $data = $base + 8
+                $base = * $data
+            }
+        }
+    }
+    __joss_console_write($fd, $base, $size)
+    __joss_console_write($fd, __joss_view_storage("\n"), 1)
+}
+
+private func __joss_print_string(int $word) : void {
+    __joss_console_line(1, $word)
+}
+
+private func __joss_print_error(int $word) : void {
+    __joss_console_line(2, $word)
+}
+
+private func __joss_print_i64(int $word) : void {
+    __joss_print_string(__joss_format_i64($word))
+}

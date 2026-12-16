@@ -14,67 +14,88 @@ func (b *MachineCodeBuilder) emitGCSystemHeadroom() {
 	b.defineLabel(gcHeadroomLabel)
 	switch b.target.OS {
 	case "windows":
-		b.emitBytes(0x48, 0x83, 0xEC, 104)             // shadow space + MEMORYSTATUSEX
-		b.emitBytes(0xC7, 0x44, 0x24, 32, 64, 0, 0, 0) // dwLength
-		b.emitBytes(0x48, 0x8D, 0x4C, 0x24, 32)        // rcx = &status
+		b.emitX64Form("SubtractSmall", x64RSP, 104)                // shadow space + MEMORYSTATUSEX
+		b.emitX64Form("Write32MemoryStackOffset8", x64RSP, 32, 64) // dwLength
+		b.emitX64Memory("Address", x64RCX, x64RSP, 32)             // rcx = &status
 		b.emitPlatformImportCall("KERNEL32.dll", "GlobalMemoryStatusEx")
-		b.emitBytes(0x85, 0xC0)
+		b.emitX64Pair32("Test32", x64RAX, x64RAX)
 		b.emitJeLabel(".gc_win_headroom_unavailable")
-		b.emitBytes(0x48, 0x8B, 0x44, 0x24, 48, 0x48, 0x8B, 0x54, 0x24, 64) // available physical and commit
-		b.emitBytes(0x48, 0x39, 0xD0, 0x48, 0x0F, 0x47, 0xC2)               // min(rax, rdx)
+		b.emitX64Memory("Load", x64RAX, x64RSP, 48)
+		b.emitX64Memory("Load", x64RDX, x64RSP, 64) // available physical and commit
+		b.emitX64Form("Compare", x64RAX, x64RDX)
+		b.emitX64Form("MoveAbove64", x64RAX, x64RDX) // min(rax, rdx)
 		b.emitJmpLabel(".gc_win_headroom_done")
 		b.defineLabel(".gc_win_headroom_unavailable")
-		b.emitBytes(0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF)
+		b.emitX64Form("Set64", x64RAX, 0xffffffff)
 		b.defineLabel(".gc_win_headroom_done")
-		b.emitBytes(0x48, 0x83, 0xC4, 104, 0xC3)
+		b.emitX64Form("AddSmall", x64RSP, 104)
+		b.emitX64Form("Return")
 	case "darwin":
 		b.emitDarwinGCSystemHeadroom()
 	default:
-		b.emitBytes(0x57, 0x48, 0x83, 0xEC, 112) // save rdi, reserve struct sysinfo
-		b.emitBytes(0x48, 0x89, 0xE7, 0xB8, 99, 0, 0, 0, 0x0F, 0x05)
-		b.emitBytes(0x85, 0xC0)
+		b.emitX64Register("Push", x64RDI)
+		b.emitX64Form("SubtractSmall", x64RSP, 112) // save rdi, reserve struct sysinfo
+		b.emitX64Form("Mov", x64RDI, x64RSP)
+		b.emitX64MoveInt(x64RAX, 99)
+		b.emitX64Form("Syscall")
+		b.emitX64Pair32("Test32", x64RAX, x64RAX)
 		b.emitJneLabel(".gc_linux_headroom_unavailable")
-		b.emitBytes(0x48, 0x8B, 0x44, 0x24, 40, 0x48, 0x03, 0x44, 0x24, 56) // free + buffer RAM
-		b.emitBytes(0x8B, 0x4C, 0x24, 104, 0x48, 0x0F, 0xAF, 0xC1)          // multiply by mem_unit
+		b.emitX64Memory("Load", x64RAX, x64RSP, 40)
+		b.emitX64Form("AddMemory64StackOffset8", x64RAX, x64RSP, 56) // free + buffer RAM
+		b.emitX64Form("ReadRegister32StackOffset8", x64RCX, x64RSP, 104)
+		b.emitX64Form("Multiply", x64RAX, x64RCX) // multiply by mem_unit
 		b.emitJmpLabel(".gc_linux_headroom_done")
 		b.defineLabel(".gc_linux_headroom_unavailable")
-		b.emitBytes(0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF)
+		b.emitX64Form("Set64", x64RAX, 0xffffffff)
 		b.defineLabel(".gc_linux_headroom_done")
-		b.emitBytes(0x48, 0x83, 0xC4, 112, 0x5F, 0xC3)
+		b.emitX64Form("AddSmall", x64RSP, 112)
+		b.emitX64Register("Pop", x64RDI)
+		b.emitX64Form("Return")
 	}
 }
 
 func (b *MachineCodeBuilder) emitDarwinGCSystemHeadroom() {
-	b.emitBytes(0x57, 0x56, 0x48, 0x83, 0xEC, 32)
-	b.emitBytes(0x48, 0xC7, 0x04, 0x24, 0, 0, 0, 0)                          // [rsp] = {0, 0}
-	b.emitBytes(0xC7, 0x44, 0x24, 4, darwinNameToMIB, 0, 0, 0)               // [rsp+4] = 3
-	b.emitBytes(0x48, 0xC7, 0x44, 0x24, 16, darwinPressureMIBBytes, 0, 0, 0) // size_t mib length
-	b.emitBytes(0x48, 0x89, 0xE7, 0xBE, 2, 0, 0, 0)                          // rdi = name, esi = 2
-	b.emitBytes(0x48, 0x8D, 0x54, 0x24, 8, 0x4C, 0x8D, 0x54, 0x24, 16)       // rdx = &mib, r10 = &length
+	b.emitX64Register("Push", x64RDI, x64RSI)
+	b.emitX64Form("SubtractSmall", x64RSP, 32)
+	b.emitX64Form("Write64MemoryStack", x64RSP, 0)                                 // [rsp] = {0, 0}
+	b.emitX64Form("Write32MemoryStackOffset8", x64RSP, 4, uint32(darwinNameToMIB)) // [rsp+4] = 3
+	b.emitX64Form("Write64MemoryStackOffset8", x64RSP, 16)
+	b.emitX64Form("Word32", uint32(darwinPressureMIBBytes)) // size_t mib length
+	b.emitX64Form("Mov", x64RDI, x64RSP)
+	b.emitX64MoveInt(x64RSI, 2) // rdi = name, esi = 2
+	b.emitX64Memory("Address", x64RDX, x64RSP, 8)
+	b.emitX64Memory("Address", x64R10, x64RSP, 16) // rdx = &mib, r10 = &length
 	b.emitLeaR8String(darwinPressure)
-	b.emitBytes(0x41, 0xB9)
-	b.emitU32(uint32(len(darwinPressure)))
-	b.emitBytes(0xB8)
-	b.emitU32(darwinUnixSyscallClass | darwinSysctl)
-	b.emitBytes(0x0F, 0x05)
+	b.emitX64MoveInt(x64R9, uint32(len(darwinPressure)))
+	b.emitX64MoveInt(x64RAX, darwinUnixSyscallClass|darwinSysctl)
+	b.emitX64Form("Syscall")
 	b.emitJbLabel(".gc_darwin_headroom_unavailable")
-	b.emitBytes(0x48, 0x83, 0x7C, 0x24, 16, darwinPressureMIBBytes)
+	b.emitX64Form("Compare64MemoryStackOffset8", x64RSP, 16, uint32(darwinPressureMIBBytes))
 	b.emitJneLabel(".gc_darwin_headroom_unavailable")
-	b.emitBytes(0x48, 0xC7, 0x44, 0x24, 16, 4, 0, 0, 0)                 // size_t for int32 pressure
-	b.emitBytes(0x48, 0x8D, 0x7C, 0x24, 8, 0xBE, 2, 0, 0, 0)            // rdi = mib, esi = 2
-	b.emitBytes(0x48, 0x8D, 0x54, 0x24, 24, 0x4C, 0x8D, 0x54, 0x24, 16) // rdx = &pressure, r10 = &length
-	b.emitBytes(0x45, 0x31, 0xC0, 0x45, 0x31, 0xC9, 0xB8)
-	b.emitU32(darwinUnixSyscallClass | darwinSysctl)
-	b.emitBytes(0x0F, 0x05)
+	b.emitX64Form("Write64MemoryStackOffset8", x64RSP, 16)
+	b.emitX64Form("Word32", 4) // size_t for int32 pressure
+	b.emitX64Memory("Address", x64RDI, x64RSP, 8)
+	b.emitX64MoveInt(x64RSI, 2) // rdi = mib, esi = 2
+	b.emitX64Memory("Address", x64RDX, x64RSP, 24)
+	b.emitX64Memory("Address", x64R10, x64RSP, 16) // rdx = &pressure, r10 = &length
+	b.emitX64Pair32("Xor32", x64R8, x64R8)
+	b.emitX64Pair32("Xor32", x64R9, x64R9)
+	b.emitX64MoveInt(x64RAX, darwinUnixSyscallClass|darwinSysctl)
+	b.emitX64Form("Syscall")
 	b.emitJbLabel(".gc_darwin_headroom_unavailable")
-	b.emitBytes(0x8B, 0x44, 0x24, 24, 0x83, 0xF8, 1) // DISPATCH_MEMORYPRESSURE_NORMAL
+	b.emitX64Form("ReadRegister32StackOffset8", x64RAX, x64RSP, 24)
+	b.emitX64Form("Compare32Imm8", x64RAX, 1) // DISPATCH_MEMORYPRESSURE_NORMAL
 	b.emitJbLabel(".gc_darwin_headroom_unavailable")
-	b.emitBytes(0x0F, 0x97, 0xC0, 0x0F, 0xB6, 0xC0, 0x48, 0x83, 0xE8, 3) // normal = -3, elevated = -2
+	b.emitX64Form("SetAbove32", x64RAX)
+	b.emitX64Form("ZeroExtendByte32Pair", x64RAX, x64RAX)
+	b.emitX64Form("Subtract64Imm8", x64RAX, 3) // normal = -3, elevated = -2
 	b.emitJmpLabel(".gc_darwin_headroom_done")
 	b.defineLabel(".gc_darwin_headroom_unavailable")
-	b.emitBytes(0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF)
+	b.emitX64Form("Set64", x64RAX, 0xffffffff)
 	b.defineLabel(".gc_darwin_headroom_done")
-	b.emitBytes(0x48, 0x83, 0xC4, 32, 0x5E, 0x5F, 0xC3)
+	b.emitX64Form("AddSmall", x64RSP, 32)
+	b.emitX64Register("Pop", x64RSI, x64RDI)
+	b.emitX64Form("Return")
 }
 
 func (b *ARM64Builder) emitGCSystemHeadroom() {
@@ -110,7 +131,7 @@ func (b *ARM64Builder) emitGCSystemHeadroom() {
 		b.emitLdr(regX0, regSP, 16+40) // freeram
 		b.emitLdr(regX1, regSP, 16+56) // bufferram
 		b.emitAdd(regX0, regX0, regX1)
-		b.emitInst(0xB9407BE1) // ldr w1,[sp,#120] (mem_unit)
+		b.registers.write(&b.text, "arm64.LdrW", regX1, regSP, 30) // ldr w1,[sp,#120] (mem_unit)
 		b.emitMul(regX0, regX0, regX1)
 		b.emitBranch(".arm_gc_linux_headroom_done")
 		b.defineLabel(".arm_gc_linux_headroom_unavailable")
@@ -149,7 +170,7 @@ func (b *ARM64Builder) emitDarwinGCSystemHeadroom() {
 	b.emitLoadImm64(regX16, darwinSysctl)
 	b.emitSyscall()
 	b.emitBranchCond(condCS, ".arm_gc_darwin_headroom_unavailable")
-	b.emitInst(0xB9402BE0) // ldr w0,[sp,#40] (pressure)
+	b.registers.write(&b.text, "arm64.LdrW", regX0, regSP, 10) // ldr w0,[sp,#40] (pressure)
 	b.emitCmpImm(regX0, 1)
 	b.emitBranchCond(condCC, ".arm_gc_darwin_headroom_unavailable")
 	b.emitBranchCond(condEQ, ".arm_gc_darwin_headroom_normal")

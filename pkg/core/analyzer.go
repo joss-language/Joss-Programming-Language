@@ -104,23 +104,17 @@ func analyzeSourceUnits(units []semanticanalyzer.SourceUnit, migrationWarnings b
 }
 
 func analyzeTargetSourceUnits(units []semanticanalyzer.SourceUnit, migrationWarnings bool, rt *Runtime, osName, arch string) *AnalysisReport {
-	existingStdRel := make(map[string]bool)
+	included := make(map[string]bool)
 	for _, u := range units {
-		clean := strings.ReplaceAll(u.Path, "\\", "/")
-		if strings.HasPrefix(clean, "<std/") && strings.HasSuffix(clean, ">") {
-			existingStdRel[strings.TrimSuffix(strings.TrimPrefix(clean, "<std/"), ">")] = true
-		} else if strings.HasPrefix(clean, "std/") {
-			existingStdRel[strings.TrimPrefix(clean, "std/")] = true
-		} else if idx := strings.Index(clean, "/std/"); idx >= 0 {
-			existingStdRel[clean[idx+len("/std/"):]] = true
+		if u.Authority.Matches(u.Path, u.Program) {
+			included[u.Path] = true
 		}
 	}
 	stdUnits := std.GetStdlibUnitsForTarget(osName, arch)
 	allUnits := make([]semanticanalyzer.SourceUnit, 0, len(units)+len(stdUnits))
 	allUnits = append(allUnits, units...)
 	for _, su := range stdUnits {
-		rel := strings.TrimSuffix(strings.TrimPrefix(strings.ReplaceAll(su.Path, "\\", "/"), "<std/"), ">")
-		if existingStdRel[rel] {
+		if included[su.Path] {
 			continue
 		}
 		allUnits = append(allUnits, su)

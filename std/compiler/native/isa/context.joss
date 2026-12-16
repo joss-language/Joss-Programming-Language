@@ -1,0 +1,22 @@
+// MOVDQU, GS and wide stores use a following Word32 for the trailing
+// displacement or immediate when the full instruction exceeds eight bytes.
+public func nativeAMD64ContextForms(): array<NativeRegisterForm> {
+    return [
+    new NativeRegisterForm("amd64.PushFlags", 1, 156, []),
+    new NativeRegisterForm("amd64.PopFlags", 1, 157, []),
+    new NativeRegisterForm("amd64.JumpNoOverflowShort", 2, 113, [new NativeRegisterField(0, 0, 8, 8)]),
+    new NativeRegisterForm("amd64.Write64MemoryOffset32", 7, 8439624, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 32, 24)]),
+    new NativeRegisterForm("amd64.Write64MemoryStackOffset32", 8, 545572680, [new NativeRegisterField(0, 0, 3, 24), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 32, 32)]),
+    new NativeRegisterForm("amd64.Compare64MemoryOffset32", 8, 12092232, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 32, 24), new NativeRegisterField(2, 0, 8, 56)]),
+    new NativeRegisterForm("amd64.LoadGS", 5, 158990026853, [new NativeRegisterField(0, 0, 3, 27), new NativeRegisterField(0, 3, 1, 10)]),
+    new NativeRegisterForm("amd64.StoreGS", 5, 158989895781, [new NativeRegisterField(0, 0, 3, 27), new NativeRegisterField(0, 3, 1, 10)]),
+    new NativeRegisterForm("amd64.LoadVectorOffset32", 4, 2154762227, [new NativeRegisterField(0, 0, 3, 27), new NativeRegisterField(1, 0, 3, 24)]),
+    new NativeRegisterForm("amd64.LoadVectorOffset32Ext", 5, 551619084531, [new NativeRegisterField(0, 0, 3, 35), new NativeRegisterField(0, 3, 1, 10), new NativeRegisterField(1, 0, 3, 32)]),
+    new NativeRegisterForm("amd64.LoadVectorStackOffset32", 5, 156840693747, [new NativeRegisterField(0, 0, 3, 27)]),
+    new NativeRegisterForm("amd64.LoadVectorStackOffset32Ext", 6, 40151217553651, [new NativeRegisterField(0, 0, 3, 35), new NativeRegisterField(0, 3, 1, 10)]),
+    new NativeRegisterForm("amd64.StoreVectorOffset32", 4, 2155810803, [new NativeRegisterField(0, 0, 3, 27), new NativeRegisterField(1, 0, 3, 24)]),
+    new NativeRegisterForm("amd64.StoreVectorOffset32Ext", 5, 551887519987, [new NativeRegisterField(0, 0, 3, 35), new NativeRegisterField(0, 3, 1, 10), new NativeRegisterField(1, 0, 3, 32)]),
+    new NativeRegisterForm("amd64.StoreVectorStackOffset32", 5, 156841742323, [new NativeRegisterField(0, 0, 3, 27)]),
+    new NativeRegisterForm("amd64.StoreVectorStackOffset32Ext", 6, 40151485989107, [new NativeRegisterField(0, 0, 3, 35), new NativeRegisterField(0, 3, 1, 10)])
+    ]
+}

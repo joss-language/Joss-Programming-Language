@@ -129,6 +129,10 @@ func (r *Runtime) executeDirectMethodCall(member *parser.MemberExpression, argum
 	if !ok || instance == nil || instance.Class == nil || instance.Class.Name == nil {
 		return nil, false
 	}
+	return r.executeResolvedMethod(instance, member, arguments)
+}
+
+func (r *Runtime) executeResolvedMethod(instance *Instance, member *parser.MemberExpression, arguments []interface{}) (interface{}, bool) {
 	instance.Mu.RLock()
 	destroyed := instance.Destroyed
 	instance.Mu.RUnlock()

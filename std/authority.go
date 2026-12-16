@@ -1,0 +1,22 @@
+package std
+
+// Only the embedded loader can grant access to these reviewed modules.
+// Module paths from user projects and plugins never enter this switch.
+func needsRawMemory(module string) bool {
+	switch module {
+	case "net/socket_tls.joss", "net/socket_tls.posix.joss", "net/socket_tls.windows.joss", "net/socket_connect.joss", "net/socket_accept.joss", "net/socket_transfer.joss", "sys/socket_io.linux-amd64.joss", "sys/socket_io.linux-arm64.joss", "net/socket_poll.joss", "net/socket_object.joss", "mem/future_io.joss", "net/dial.joss", "net/listener.joss", "math/integer_value.joss", "date/posix_clock.joss", "date/timer.joss", "date/task_timer.joss", "date/timer_queue.joss", "date/windows_clock.joss", "auth/tls12_connection.joss", "auth/tls13_connection.joss", "compiler/autodp.joss",
+		"database/mysql_native.joss", "database/postgres_native.joss", "database/sqlserver_native.joss",
+		"system/cron_scheduler.joss", "system/environment.joss", "auth/crypto_host.joss", "auth/rsa_native.joss", "database/sqlite_ffi.joss",
+		"http/runtime_helpers.joss", "http/server.joss", "websocket/runtime.joss", "net/socket_native.joss", "net/socket_buffer.joss",
+		"mem/managed_leaf.joss", "mem/managed_object.joss", "mem/managed_string.joss", "mem/word_format.joss", "mem/value_words.joss", "mem/byte_view.joss", "mem/views.joss", "mem/arena.joss", "mem/array.joss", "mem/managed_closure.joss", "mem/managed_array.joss", "mem/managed_map.joss", "mem/box.joss", "mem/buffer.joss", "mem/collections.joss",
+		"mem/diagnostics.joss", "mem/gc.joss", "mem/map.joss", "mem/nominal.joss", "mem/raw.joss", "mem/scheduler_queue.joss", "mem/future_cancel.joss", "mem/future_wait.joss",
+		"sys/directory.posix.joss", "sys/file_control.darwin.joss", "sys/file_control.linux.joss", "sys/file_control.windows.joss",
+		"sys/file_syscalls.darwin-amd64.joss", "sys/file_syscalls.darwin-arm64.joss",
+		"sys/file_syscalls.linux-amd64.joss", "sys/file_syscalls.linux-arm64.joss",
+		"sys/os.joss", "sys/file_reader.joss", "sys/environment.posix.joss", "sys/environment.windows.joss", "sys/tcp_address.linux.joss", "sys/linux.joss",
+		"sys/tcp_syscalls.linux-amd64.joss", "sys/tcp_syscalls.linux-arm64.joss",
+		"system/cache.joss", "system/channel.joss", "system/events.joss", "system/io_streams.joss", "strings/utf8.joss":
+		return true
+	}
+	return false
+}

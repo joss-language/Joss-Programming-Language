@@ -7,8 +7,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jossecurity/joss/pkg/analyzer"
 	backend "github.com/jossecurity/joss/pkg/backend/native"
+	"github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/ir"
+	"github.com/jossecurity/joss/pkg/parser"
 )
 
 func TestARM64WindowsCoreRuntimeUsesWin32Imports(t *testing.T) {
@@ -234,33 +237,34 @@ func TestARM64_ArithmeticAndFunctions(t *testing.T) {
 }
 
 func TestARM64_StringLengthCountsUTF8Runes(t *testing.T) {
-	prog := ir.NewProgram("strlen_arm64")
-	fn := ir.NewFunction("main", ir.TypeI64)
-	length := fn.NewTemp(ir.TypeI64, "length")
-	fn.EntryBlock.AddInstruction(&ir.CallBuiltinInst{
-		Dest:      length,
-		BuiltinID: "strlen",
-		Args:      []ir.Value{ir.NewConstString("Ñ🚀")},
-	})
-	fn.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: length})
-	prog.AddFunction(fn)
-
+	p := parser.NewParser(parser.NewLexer(`public func main(): int { return strlen("Ñ🚀") }`))
+	units := []analyzer.SourceUnit{{Path: "strlen_arm64.joss", Program: p.ParseProgram()}}
+	if len(p.Errors()) != 0 {
+		t.Fatal(p.Errors())
+	}
 	for _, target := range []backend.Target{
-		{OS: "linux", Arch: "arm64"},
-		{OS: "windows", Arch: "arm64"},
-		{OS: "darwin", Arch: "arm64"},
+		{OS: "linux", Arch: "arm64"}, {OS: "windows", Arch: "arm64"}, {OS: "darwin", Arch: "arm64"}, {OS: "android", Arch: "arm64"},
 	} {
 		t.Run(target.OS, func(t *testing.T) {
+			prepared := core.AnalyzeSourceUnitsForTarget(units, target.OS, target.Arch).Prepared
+			if prepared.HasErrors() {
+				t.Fatal(prepared.Diagnostics)
+			}
+			reach := analyzer.BuildReachabilityGraph(prepared, analyzer.ReachabilityOptions{Entrypoint: units[0].Path})
+			prog, err := ir.LowerAndVerify(prepared, "strlen_arm64", reach)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if owner := prog.Functions["__joss_utf8_length"]; owner == nil || owner.SourceFile != "<std/strings/utf8.joss>" {
+				t.Fatal("missing canonical UTF-8 owner")
+			}
 			builder := backend.NewARM64Builder(target, false)
 			bin, listing, err := builder.Compile(prog)
 			if err != nil {
 				t.Fatalf("Compile(%s) failed: %v", target, err)
 			}
-			if len(bin) == 0 {
-				t.Fatal("empty ARM64 binary")
-			}
-			if !strings.Contains(listing, "fn_strlen:") || !strings.Contains(listing, "cmp x0, x31") || !strings.Contains(listing, "and w6, w4, w5") || !strings.Contains(listing, ".strlen_rune_loop:") {
-				t.Fatalf("%s strlen emitter does not count UTF-8 leading bytes:\n%s", target, listing)
+			if len(bin) == 0 || !strings.Contains(listing, "fn___joss_utf8_length:") || strings.Contains(listing, ".strlen_rune_loop:") {
+				t.Fatalf("%s must use the shared Joss UTF-8 implementation", target)
 			}
 		})
 	}
@@ -483,6 +487,10 @@ func TestARM64_ServerStart_FullEmission(t *testing.T) {
 	loop := httpStart.NewBlock("server_accept_loop")
 	httpStart.EntryBlock.SetTerminator(&ir.JumpTerminator{Target: loop})
 	loop.AddInstruction(&ir.CallHostServiceInst{ClassName: "Socket", MethodName: "listen", Args: []ir.Value{ir.NewConstString("0.0.0.0"), ir.NewConstInt(80, ir.TypeI64)}})
+	// Force both I/O owners to be reachable even in this synthetic server.
+	args := []ir.Value{ir.NewConstInt(0, ir.TypeI64), ir.NewConstInt(0, ir.TypeI64), ir.NewConstInt(32, ir.TypeI64)}
+	loop.AddInstruction(&ir.ExternCallInst{Symbol: "__joss_socket_receive_into", CallingConv: "c", RetType: ir.TypeI64, Args: args})
+	loop.AddInstruction(&ir.CallBuiltinInst{BuiltinID: "__joss_socket_send_raw", Args: args})
 	loop.SetTerminator(&ir.JumpTerminator{Target: loop})
 	prog.AddFunction(httpStart)
 
@@ -499,8 +507,8 @@ func TestARM64_ServerStart_FullEmission(t *testing.T) {
 		if len(binBytes) < 4096 {
 			t.Fatalf("Binario ARM64(%s) demasiado pequeño: %d", target, len(binBytes))
 		}
-		if !strings.Contains(asmListing, "fn_Server_start:") || !strings.Contains(asmListing, "fn_HttpServer_start:") {
-			t.Errorf("asmListing(%s) no contiene la etiqueta fn_Server_start", target)
+		if strings.Contains(asmListing, "fn_Server_start:") || !strings.Contains(asmListing, "fn_HttpServer_start:") {
+			t.Errorf("asmListing(%s) debe enlazar directamente con HttpServer_start sin trampolín", target)
 		}
 		if !strings.Contains(asmListing, "server_accept_loop") {
 			t.Errorf("asmListing(%s) no contiene el bucle de aceptación Joss", target)
@@ -515,16 +523,22 @@ func TestARM64_ServerStart_FullEmission(t *testing.T) {
 				}
 			}
 		}
+		for _, label := range []string{"fn_Socket_receive:", "fn_Socket_send:", "fn___joss_socket_recv_bytes:", "fn___joss_socket_send_bytes:"} {
+			if strings.Contains(asmListing, label) {
+				t.Errorf("server adapter %s still defines retired socket policy %s", target, label)
+			}
+		}
 		if target.OS == "darwin" {
 			for _, fragment := range []string{
-				"strb w0, [x29, #65]",
-				"b.cs .arm_sock_fail",
-				"b.cs .arm_sock_close_fail",
+				"strb w2, [x29, #17]",
+				"b.cs .arm_listener_open_fail",
+				"b.cs .arm_listener_bind_fail", "b.cs .arm_listener_start_fail", "b.cs .arm_listener_release_fail",
 				"b.cs .arm_platform_accept_failed",
 				"b.lt .arm_acc_fail",
 				"b.cs .arm_platform_read_failed",
-				"b.le .arm_recv_zero",
-				"b.cs .arm_send_zero",
+				"fn___joss_socket_read_checked:", "fn___joss_socket_io_address:",
+				"fn___joss_socket_send_checked:",
+				"b.cs .arm_send_raw_zero",
 			} {
 				if !strings.Contains(asmListing, fragment) {
 					t.Errorf("Darwin ARM64 server ABI is missing %q", fragment)

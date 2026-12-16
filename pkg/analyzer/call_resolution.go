@@ -9,7 +9,7 @@ import (
 )
 
 func (a *Analyzer) inferCall(call *parser.CallExpression, current *scope) typesystem.Type {
-	a.checkRawMemoryReference(call.Function)
+	a.checkMemoryAccess(call.Function, true)
 	if identifier, ok := call.Function.(*parser.Identifier); ok {
 		name := identifier.Value
 		if builtin, exists := a.environment.Builtins[name]; exists {
@@ -34,7 +34,7 @@ func (a *Analyzer) inferCall(call *parser.CallExpression, current *scope) typesy
 			a.checkCall(builtin, call.Arguments, current, identifier.Token)
 			returnType := builtin.ReturnType
 			if name == "abs" && len(call.Arguments) == 1 && a.facts != nil {
-				if argumentType, ok := a.facts.InferredTypes[call.Arguments[0]]; ok && argumentType.Kind == typesystem.Int {
+				if argumentType, ok := a.facts.InferredTypes[call.Arguments[0]]; ok && (argumentType.Kind == typesystem.Int || argumentType.Kind == typesystem.Mixed) {
 					returnType = argumentType
 				}
 			}
@@ -72,14 +72,7 @@ func (a *Analyzer) inferCall(call *parser.CallExpression, current *scope) typesy
 		if variable, exists := current.resolve(name); exists {
 			variable.Used = true
 			if variable.Type.Kind == typesystem.Callable {
-				parameters := variable.Type.CallableParameters()
-				callable := Callable{Name: name, ReturnType: typesystem.Type{Kind: typesystem.Unknown}}
-				if variable.Type.Element != nil {
-					callable.ReturnType = *variable.Type.Element
-				}
-				for index, parameterType := range parameters {
-					callable.Parameters = append(callable.Parameters, Parameter{Name: fmt.Sprintf("arg%d", index+1), Type: parameterType})
-				}
+				callable := closureCallable(name, variable.Type)
 				a.checkCall(callable, call.Arguments, current, identifier.Token)
 				a.recordResolvedCall(call, "var:"+name, CallKindClosure, callable.ReturnType)
 				return callable.ReturnType
@@ -153,14 +146,7 @@ func (a *Analyzer) inferCall(call *parser.CallExpression, current *scope) typesy
 	}
 	functionType := a.inferExpression(call.Function, current)
 	if functionType.Kind == typesystem.Callable {
-		parameters := functionType.CallableParameters()
-		callable := Callable{Name: "closure", ReturnType: typesystem.Type{Kind: typesystem.Unknown}}
-		if functionType.Element != nil {
-			callable.ReturnType = *functionType.Element
-		}
-		for index, parameterType := range parameters {
-			callable.Parameters = append(callable.Parameters, Parameter{Name: fmt.Sprintf("arg%d", index+1), Type: parameterType})
-		}
+		callable := closureCallable("closure", functionType)
 		a.checkCall(callable, call.Arguments, current, tokenOfExpression(call.Function))
 		a.recordResolvedCall(call, "indirect", CallKindIndirect, callable.ReturnType)
 		return callable.ReturnType
@@ -169,6 +155,17 @@ func (a *Analyzer) inferCall(call *parser.CallExpression, current *scope) typesy
 		a.inferExpression(argument, current)
 	}
 	return functionType
+}
+
+func closureCallable(name string, signature typesystem.Type) Callable {
+	callable := Callable{Name: name, ReturnType: typesystem.Type{Kind: typesystem.Unknown}}
+	if signature.Element != nil {
+		callable.ReturnType = *signature.Element
+	}
+	for index, p := range signature.CallableSignature() {
+		callable.Parameters = append(callable.Parameters, Parameter{Name: fmt.Sprintf("arg%d", index+1), Type: p.Type, ByReference: p.ByReference})
+	}
+	return callable
 }
 
 func (a *Analyzer) inferPrimitiveMethod(receiver typesystem.Type, method string, call *parser.CallExpression, current *scope) (typesystem.Type, bool) {
@@ -259,6 +256,7 @@ func (a *Analyzer) inferCallArgument(argument parser.Expression, current *scope)
 
 func (a *Analyzer) validateCallArgument(callable Callable, index int, argument parser.Expression, current *scope) {
 	parameter := callable.Parameters[index]
+	a.acceptOwner(parameter.Type, argument, tokenOfExpression(argument))
 	argumentType := a.inferCallArgument(argument, current)
 	reference, argumentIsReference := argument.(*parser.ReferenceExpression)
 	if parameter.ByReference != argumentIsReference {

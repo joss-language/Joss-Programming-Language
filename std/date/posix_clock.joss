@@ -1,0 +1,39 @@
+// Both fields come from a single clock sample. The primitive writes the
+// fractional field only on success. Its address never leaves the call.
+extern "C" library "" {
+private func joss_posix_clock(explicit * int $fraction): int
+}
+
+private func __joss_posix_time(): int {
+    int $fraction = - 1
+    int $seconds = 0
+    unsafe {
+        explicit * int $out = & $fraction
+        $seconds = joss_posix_clock($out)
+    }
+    guard ($fraction >= 0) : {
+        throw "System clock unavailable"
+    }
+    return $seconds
+}
+
+private func __joss_posix_instant(float $units): float {
+    int $fraction = - 1
+    int $seconds = 0
+    unsafe {
+        explicit * int $out = & $fraction
+        $seconds = joss_posix_clock($out)
+    }
+    guard ($fraction >= 0 && floatval($fraction) < $units) : {
+        throw "System clock unavailable"
+    }
+    return floatval($seconds) + floatval($fraction) / $units
+}
+
+private func __joss_posix_microtime(bool $asFloat = true): float {
+    return __joss_posix_instant(1000000000.0)
+}
+
+private func __joss_darwin_microtime(bool $asFloat = true): float {
+    return __joss_posix_instant(1000000.0)
+}

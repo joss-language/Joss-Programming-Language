@@ -1,6 +1,9 @@
 package native_test
 
 import (
+	"crypto/sha256"
+	"fmt"
+	"golang.org/x/crypto/pbkdf2"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -158,7 +161,27 @@ print(password_verify($h, "WrongPass"));
 	natOut, _ := compileAndRunNativeMemoryProbe(t, "openssl_crypto", source)
 	lines := strings.Split(strings.TrimSpace(natOut), "\n")
 	if len(lines) != 4 || lines[0] != "5d08c17929884fb7c199d17ed77fce23847382ad1ea0486f68aa9b7ffeabb63c" || lines[1] != "119" || lines[2] != "true" || lines[3] != "false" {
-		t.Fatalf("unexpected Rust/Joss crypto output:\ngot:\n%s", natOut)
+		t.Fatalf("unexpected native crypto output:\ngot:\n%s", natOut)
 	}
-	t.Logf("[Joss + Rust Native Crypto] SHA-256=%s, PBKDF2-HMAC-SHA256(100k) len=%s verify OK", lines[0], lines[1])
+	t.Logf("[Joss native crypto] SHA-256=%s, PBKDF2-HMAC-SHA256(100k) len=%s verify OK", lines[0], lines[1])
+}
+
+func TestNativePBKDF2FullDigest(t *testing.T) {
+	var source, want strings.Builder
+	for i, iterations := range []int{1, 2, 17, 100000} {
+		pass := "abcd"
+		if i == 2 {
+			pass = strings.Repeat("A", 65)
+		}
+		fmt.Fprintf(&source, `array<int> $digest%d = __joss_pbkdf2_sha256_bytes(__joss_view_bytes("%s"), [0, 1, 127, 255], %d)
+foreach ($digest%d as $byte%d) { print($byte%d) }
+`, i, pass, iterations, i, i, i)
+		for _, b := range pbkdf2.Key([]byte(pass), []byte{0, 1, 127, 255}, iterations, 32, sha256.New) {
+			fmt.Fprintln(&want, b)
+		}
+	}
+	got, exit, err := compileAndRunNative(t, source.String(), "pbkdf2_full")
+	if err != nil || exit != 0 || strings.TrimSpace(got) != strings.TrimSpace(want.String()) {
+		t.Fatalf("PBKDF2 mismatch exit=%d err=%v got=%q", exit, err, got)
+	}
 }

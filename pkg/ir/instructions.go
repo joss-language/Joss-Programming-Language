@@ -50,13 +50,6 @@ const (
 	OpBoxValue   Opcode = "box_value"
 	OpUnboxValue Opcode = "unbox_value"
 
-	// Buffers Deterministas y Memoria Indexada (Phase 1)
-	OpAllocBuffer Opcode = "alloc_buffer"
-	OpFreeBuffer  Opcode = "free_buffer"
-	OpBufferLen   Opcode = "buffer_len"
-	OpBufferGet   Opcode = "buffer_get"
-	OpBufferSet   Opcode = "buffer_set"
-
 	// Objetos y Clases Dinámicas en Heap
 	OpNewObject   Opcode = "new_object"
 	OpLoadField   Opcode = "load_field"
@@ -296,6 +289,42 @@ type CallPrimitiveMethodInst struct {
 	MethodName string
 	Recv       Value
 	Args       []Value
+}
+
+// CollectionBuiltin translates the existing direct-IR form to the normal
+// builtin ABI. Source calls to push use the copying Joss method instead.
+func (i *CallPrimitiveMethodInst) CollectionBuiltin() *CallBuiltinInst {
+	kind, _, _ := strings.Cut(strings.ToLower(i.TypeKind), "<")
+	if kind != "array" && kind != "map" {
+		return nil
+	}
+	id := "count"
+	switch i.MethodName {
+	case "length", "count":
+	case "pop":
+		if kind != "array" {
+			return nil
+		}
+		id = "array_pop"
+	default:
+		return nil
+	}
+	recv := i.Recv
+	// Older IR may carry the receiver as the first argument as well.
+	// None of these methods takes additional arguments.
+	if len(i.Args) > 1 {
+		return nil
+	}
+	if len(i.Args) == 1 {
+		if recv != nil && recv != i.Args[0] {
+			return nil
+		}
+		recv = i.Args[0]
+	}
+	if recv == nil {
+		return nil
+	}
+	return &CallBuiltinInst{Dest: i.Dest, BuiltinID: id, Args: []Value{recv}}
 }
 
 func (i *CallPrimitiveMethodInst) Opcode() Opcode     { return OpCall }
@@ -654,68 +683,6 @@ func (i *UnboxValueInst) Result() *TempValue { return i.Dest }
 func (i *UnboxValueInst) Operands() []Value  { return []Value{i.Val} }
 func (i *UnboxValueInst) String() string {
 	return fmt.Sprintf("%s = unbox_value %s", i.Dest, i.Val)
-}
-
-// AllocBufferInst: %dst = alloc_buffer %cap
-type AllocBufferInst struct {
-	Dest *TempValue
-	Cap  Value
-}
-
-func (i *AllocBufferInst) Opcode() Opcode     { return OpAllocBuffer }
-func (i *AllocBufferInst) Result() *TempValue { return i.Dest }
-func (i *AllocBufferInst) Operands() []Value  { return []Value{i.Cap} }
-func (i *AllocBufferInst) String() string {
-	return fmt.Sprintf("%s = alloc_buffer %s", i.Dest, i.Cap)
-}
-
-// FreeBufferInst: free_buffer %buf
-type FreeBufferInst struct {
-	Buf Value
-}
-
-func (i *FreeBufferInst) Opcode() Opcode     { return OpFreeBuffer }
-func (i *FreeBufferInst) Result() *TempValue { return nil }
-func (i *FreeBufferInst) Operands() []Value  { return []Value{i.Buf} }
-func (i *FreeBufferInst) String() string     { return fmt.Sprintf("free_buffer %s", i.Buf) }
-
-// BufferLenInst: %dst = buffer_len %buf
-type BufferLenInst struct {
-	Dest *TempValue
-	Buf  Value
-}
-
-func (i *BufferLenInst) Opcode() Opcode     { return OpBufferLen }
-func (i *BufferLenInst) Result() *TempValue { return i.Dest }
-func (i *BufferLenInst) Operands() []Value  { return []Value{i.Buf} }
-func (i *BufferLenInst) String() string     { return fmt.Sprintf("%s = buffer_len %s", i.Dest, i.Buf) }
-
-// BufferGetInst: %dst = buffer_get %buf, %idx
-type BufferGetInst struct {
-	Dest  *TempValue
-	Buf   Value
-	Index Value
-}
-
-func (i *BufferGetInst) Opcode() Opcode     { return OpBufferGet }
-func (i *BufferGetInst) Result() *TempValue { return i.Dest }
-func (i *BufferGetInst) Operands() []Value  { return []Value{i.Buf, i.Index} }
-func (i *BufferGetInst) String() string {
-	return fmt.Sprintf("%s = buffer_get %s, %s", i.Dest, i.Buf, i.Index)
-}
-
-// BufferSetInst: buffer_set %buf, %idx, %val
-type BufferSetInst struct {
-	Buf   Value
-	Index Value
-	Val   Value
-}
-
-func (i *BufferSetInst) Opcode() Opcode     { return OpBufferSet }
-func (i *BufferSetInst) Result() *TempValue { return nil }
-func (i *BufferSetInst) Operands() []Value  { return []Value{i.Buf, i.Index, i.Val} }
-func (i *BufferSetInst) String() string {
-	return fmt.Sprintf("buffer_set %s, %s, %s", i.Buf, i.Index, i.Val)
 }
 
 // ExternCallInst: %dst = extern_call @symbol(%arg1, ...)

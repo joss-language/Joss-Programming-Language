@@ -1,0 +1,3 @@
+private func __joss_platform_nonblock_mask(): int {
+    return 4
+}

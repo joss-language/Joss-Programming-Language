@@ -1,0 +1,83 @@
+// A PC-relative operation owns its opcode, displacement field and trace mnemonic.
+// The condition numbers are shared by both selectors. Only the supported
+// operations are projected. An absent key is a compilation error.
+struct NativeRelativePlan {
+    string operation,
+    int variant,
+    string mnemonic,
+    string field,
+    array<int> bytes
+}
+
+private func nativeAMD64Reference(NativeBlockWriter $writer, string $op, int $variant, string $mnemonic): NativeRelativePlan {
+    $writer->text = new BinaryWriter()
+    $writer->appendForm("amd64." . $mnemonic, [])
+    $writer->appendForm("amd64.rel32", [])
+    return new NativeRelativePlan("amd64." . $op, $variant, $mnemonic, "amd64.rel32", $writer->text->bytes)
+}
+
+private func nativeARM64Reference(NativeBlockWriter $writer, string $op, int $variant, string $mnemonic, string $form, array<int> $args, string $field): NativeRelativePlan {
+    $writer->text = new BinaryWriter()
+    $writer->appendForm("arm64." . $form, $args)
+    return new NativeRelativePlan("arm64." . $op, $variant, $mnemonic, "arm64." . $field, $writer->text->bytes)
+}
+
+private func nativeRIPReference(NativeBlockWriter $writer, string $op, int $reg, string $form, array<int> $args): NativeRelativePlan {
+    $writer->text = new BinaryWriter()
+    $writer->appendForm("amd64." . $form, $args)
+    $writer->appendForm("amd64.rel32", [])
+    return new NativeRelativePlan("amd64." . $op, $reg, $form, "amd64.rel32", $writer->text->bytes)
+}
+
+public func nativeReferencePlans(): array<NativeRelativePlan> {
+    NativeBlockWriter $x = new NativeBlockWriter()
+    $x->forms = nativeAMD64RegisterForms()
+    NativeBlockWriter $a = new NativeBlockWriter()
+    $a->forms = nativeARM64RegisterForms()
+    foreach (nativeARM64ExtendedForms() as $extra) {
+        $a->forms [] = $extra
+    }
+    array<NativeRelativePlan> $plans = [
+    nativeAMD64Reference($x, "call", 0, "call"),
+    nativeAMD64Reference($x, "jump", 0, "jmp"),
+    nativeARM64Reference($a, "call", 0, "bl", "bl", [], "branch"),
+    nativeARM64Reference($a, "jump", 0, "b", "b", [], "branch")
+    ]
+    array<string> $names = ["eq", "ne", "cs", "cc", "mi", "pl", "vs", "vc", "hi", "ls", "ge", "lt", "gt", "le", "al"]
+    array<string> $jumps = ["je", "jne", "jae", "jb", "", "jns", "", "", "ja", "", "jge", "jl", "jg", "jle", ""]
+    int $index = 0
+    foreach ($names as $name) {
+        $plans [] = nativeARM64Reference($a, "condition", $index, "b." . $name, "bcond", [$index], "conditional")
+        string $jump = $jumps [$index]
+        ($jump != "") ? {
+            $plans [] = nativeAMD64Reference($x, "condition", $index, $jump)
+        }
+        $index++
+    }
+    // Fused signed comparisons use the same predicate order as materialized
+    // booleans. The three-way comparison must always return an integer.
+    array<int> $signed = nativeSignedConditions()
+    array<string> $ops = nativeComparisonNames()
+    int $predicate = 0
+    while ($predicate < count($signed)) {
+        int $condition = $signed [$predicate]
+        string $op = $ops [$predicate]
+        $plans [] = nativeAMD64Reference($x, $op, 0, $jumps [$condition])
+        $plans [] = nativeARM64Reference($a, $op, 0, "b." . $names [$condition], "bcond", [$condition], "conditional")
+        $predicate++
+    }
+    int $reg = 0
+    while ($reg < 31) {
+        $plans [] = nativeARM64Reference($a, "zero", $reg, "cbz", "Cbz", [$reg], "conditional")
+        $reg++
+    }
+    $plans [] = nativeRIPReference($x, "import", 0, "CallImport", [])
+    $reg = 0
+    while ($reg < 16) {
+        $plans [] = nativeRIPReference($x, "address", $reg, "AddressRelative", [$reg])
+        $plans [] = nativeRIPReference($x, "load", $reg, "LoadRelative", [$reg])
+        $plans [] = nativeRIPReference($x, "store", $reg, "StoreRelative", [$reg])
+        $reg++
+    }
+    return $plans
+}

@@ -53,7 +53,7 @@ func (l *Lowerer) lowerChannelSelect(statement *parser.SelectStatement) error {
 		operations = append(operations, operation)
 	}
 	array := l.currentFn.NewTemp(ArrayType(operationType), "select_operations")
-	l.currBlock.AddInstruction(&NewArrayInst{Dest: array, Elements: operations})
+	l.currBlock.AddInstruction(&NewArrayInst{Dest: array, ElemType: operationType, Elements: operations})
 	entry := l.currentFn.NewTemp(entryType, "select_entry")
 	l.currBlock.AddInstruction(&CallInst{Dest: entry, Callee: "__joss_channel_select", Args: []Value{array, NewConstInt(defaultIndex, TypeI64)}})
 	chosen := l.currentFn.NewTemp(TypeI64, "select_case_index")

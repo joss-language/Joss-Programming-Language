@@ -1,71 +1,72 @@
-// Canonical pure-Joss Dynamic Array implementation (`std/mem/array.joss`).
-// Binary compatible with native JossArray layout: [magic, len, cap, items]
+// Joss-owned i64 array: [tag, length, capacity, items]. The maximum capacity
+// is floor((MaxInt64 - 16 bytes of raw allocation metadata) / 8).
 public func __joss_arr_new(int $initialCap = 8): int {
-    int $c = ($initialCap >= 8) ? $initialCap : 8
-    // 32 bytes for Array header: [magic, len, cap, items]
+    guard ($initialCap >= 0 && $initialCap <= 1152921504606846973) : {
+        return 0
+    }
+    int $capacity = ($initialCap >= 8) ? $initialCap : 8
     int $arr = JossOS::allocRaw(32)
     ($arr == 0) ? {
         return 0
     }
-    // Set Magic (0xA11A4001A11A4001 as signed int: -6838080913614225407)
+    int $items = JossOS::allocRaw($capacity * 8)
+    ($items == 0) ? {
+        JossOS::freeRaw($arr)
+        return 0
+    }
+    JossOS::zeroRaw($items, $capacity * 8)
     __joss_mem_write_word($arr, - 6838080913614225407)
-    __joss_mem_write_word($arr + 8, 0) // len = 0
-    __joss_mem_write_word($arr + 16, $c) // cap = $c
-
-    // Allocate items ($c * 8 bytes)
-    int $items = JossOS::allocRaw($c * 8)
-    JossOS::zeroRaw($items, $c * 8)
+    __joss_mem_write_word($arr + 8, 0)
+    __joss_mem_write_word($arr + 16, $capacity)
     __joss_mem_write_word($arr + 24, $items)
-
     return $arr
 }
 
-public func __joss_arr_grow(int $arr) : void {
+public func __joss_arr_reserve(int $arr, int $needed) : bool {
     ($arr == 0) ? {
-        return
+        return false
     }
     int $oldCap = __joss_mem_read_word($arr + 16)
     int $oldItems = __joss_mem_read_word($arr + 24)
     int $len = __joss_mem_read_word($arr + 8)
-    int $newCap = ($oldCap > 0) ? ($oldCap * 2) : 8
-
+    guard ($oldItems != 0 && $len >= 0 && $len <= $oldCap) : {
+        return false
+    }
+    int $newCap = __joss_mem_growth_capacity($oldCap, $needed, 1152921504606846973)
+    ($newCap == 0) ? {
+        return false
+    }
+    ($newCap == $oldCap) ? {
+        return true
+    }
     int $newItems = JossOS::allocRaw($newCap * 8)
-    JossOS::zeroRaw($newItems, $newCap * 8)
-
-    (($oldItems != 0) && ($len > 0)) ? {
-        JossOS::copyRaw($newItems, $oldItems, $len * 8)
+    ($newItems == 0) ? {
+        return false
     }
-
-    ($oldItems != 0) ? {
-        JossOS::freeRaw($oldItems)
-    }
-
+    JossOS::copyRaw($newItems, $oldItems, $len * 8)
+    JossOS::zeroRaw($newItems + ($len * 8), ($newCap - $len) * 8)
     __joss_mem_write_word($arr + 16, $newCap)
     __joss_mem_write_word($arr + 24, $newItems)
+    JossOS::freeRaw($oldItems)
+    return true
+}
+
+public func __joss_arr_grow(int $arr) : void {
+    ($arr == 0) ? {
+        throw "JOSS-MEM-007: missing array storage"
+    }
+    int $cap = __joss_mem_read_word($arr + 16)
+    guard ($cap < 1152921504606846973 && __joss_arr_reserve($arr, $cap + 1)) : {
+        throw "JOSS-MEM-007: unable to grow array"
+    }
 }
 
 public func __joss_arr_push_i64(int $arr, int $val) : void {
-    ($arr == 0) ? {
-        return
-    }
-    int $len = __joss_mem_read_word($arr + 8)
-    int $cap = __joss_mem_read_word($arr + 16)
-
-    ($len >= $cap) ? {
-        __joss_arr_grow($arr)
-    }
-
-    int $items = __joss_mem_read_word($arr + 24)
-    __joss_mem_write_word($items + ($len * 8), $val)
-    __joss_mem_write_word($arr + 8, $len + 1)
+    __joss_arr_set_i64($arr, __joss_arr_len($arr), $val)
 }
 
 public func __joss_arr_get_i64(int $arr, int $idx) : int {
-    ($arr == 0) ? {
-        return 0
-    }
-    int $len = __joss_mem_read_word($arr + 8)
-    (($idx < 0) || ($idx >= $len)) ? {
+    (($idx < 0) || ($idx >= __joss_arr_len($arr))) ? {
         return 0
     }
     int $items = __joss_mem_read_word($arr + 24)
@@ -73,20 +74,12 @@ public func __joss_arr_get_i64(int $arr, int $idx) : int {
 }
 
 public func __joss_arr_set_i64(int $arr, int $idx, int $val) : void {
-    (($arr == 0) || ($idx < 0)) ? {
-        return
+    guard ($idx >= 0 && $idx < 1152921504606846973 && __joss_arr_reserve($arr, $idx + 1)) : {
+        throw "JOSS-MEM-007: invalid array index or allocation failure"
     }
-    int $cap = __joss_mem_read_word($arr + 16)
-    while ($idx >= $cap) {
-        __joss_arr_grow($arr)
-        $cap = __joss_mem_read_word($arr + 16)
-    }
-
     int $items = __joss_mem_read_word($arr + 24)
     __joss_mem_write_word($items + ($idx * 8), $val)
-
-    int $len = __joss_mem_read_word($arr + 8)
-    ($idx >= $len) ? {
+    ($idx >= __joss_arr_len($arr)) ? {
         __joss_mem_write_word($arr + 8, $idx + 1)
     }
 }
@@ -99,26 +92,40 @@ public func __joss_arr_len(int $arr) : int {
 }
 
 public func __joss_arr_pop(int $arr) : int {
-    ($arr == 0) ? {
-        return 0
-    }
-    int $len = __joss_mem_read_word($arr + 8)
+    int $len = __joss_arr_len($arr)
     ($len <= 0) ? {
         return 0
     }
-    int $items = __joss_mem_read_word($arr + 24)
-    int $val = __joss_mem_read_word($items + (($len - 1) * 8))
+    int $slot = __joss_mem_read_word($arr + 24) + (($len - 1) * 8)
+    int $val = __joss_mem_read_word($slot)
+    // A later sparse write must not expose a popped element.
+    __joss_mem_write_word($slot, 0)
     __joss_mem_write_word($arr + 8, $len - 1)
     return $val
 }
 
 public func __joss_arr_destroy(int $arr) : void {
-    ($arr == 0) ? {
-        return
+    ($arr != 0) ? {
+        JossOS::freeRaw(__joss_mem_read_word($arr + 24))
+        JossOS::freeRaw($arr)
     }
-    int $items = __joss_mem_read_word($arr + 24)
-    ($items != 0) ? {
-        JossOS::freeRaw($items)
+}
+
+// The method returns a shallow copy, including when no values are supplied.
+// Slots retain their representation. The mutating array_push builtin is separate.
+private func __joss_array_pushed(array<mixed> $source, array<mixed> $values) : array<mixed> {
+    array<mixed> $result = []
+    int $i = 0
+    int $length = count($source)
+    while ($i < $length) {
+        $result [] = $source [$i]
+        $i++
     }
-    JossOS::freeRaw($arr)
+    $i = 0
+    $length = count($values)
+    while ($i < $length) {
+        $result [] = $values [$i]
+        $i++
+    }
+    return $result
 }

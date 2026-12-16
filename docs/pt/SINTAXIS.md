@@ -253,9 +253,11 @@ e eliminação de variáveis mortas só operam sobre ponteiros criados por `allo
 nunca sobre memória externa. Um endereço de uma `region` não pode escapar do
 bloco e um `own<T>` fica inválido depois de `move`.
 
-`region` delimita empréstimos léxicos. As alocações normais permanecem no
-escopo de memória que estava ativo ao entrar no bloco. Use
-`JossArena::withScope` para alocar memória em uma arena com vida própria.
+Um recurso de classe `own<T>` exige um método de instância `public func free(): void`. Inicialize com `new`, uma função que devolva `own<T>` ou `move`. Ao sair do escopo, os recursos ainda sob sua responsabilidade são liberados em ordem inversa. Não chame `free` manualmente.
+
+Em `region $r { ... }`, `$r->allocChecked(8)` reserva oito bytes na arena do bloco. O handle pertence à região e não pode sair dela. As outras alocações mantêm seu escopo habitual.
+
+As visões somente leitura `slice<int>` e `slice<u8>` retêm o proprietário. Use `new JossIntView($valores, 0, 2)` para dois inteiros ou `new JossByteView($texto, 0, 2)` para dois bytes. Os índices começam em zero. A indexação e `subview(inicio, longitud)` verificam os limites e lançam `JOSS-INDEX-001` para intervalos inválidos.
 
 ## Ausências e compatibilidade
 

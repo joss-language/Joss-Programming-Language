@@ -63,6 +63,14 @@ escritura de ese campo también requiere `unsafe`. Un puntero acepta `null`, per
 
 ---
 
+### Enteros de ancho fijo
+
+En variables locales usa `explicit i8 $x = -128`. Omitir `explicit` produce `JOSS-MEM-005`. Puedes copiar un valor del mismo tipo o inicializarlo con un literal entero en rango. `explicit i8 $x = 128` produce `JOSS-TYPE-002`. Las reasignaciones inválidas producen `JOSS-TYPE-001`. Se rechazan cadenas y conversiones desde un `int` variable sin prueba de rango. `i64` conserva una identidad distinta de `int`.
+
+En los destinos de 64 bits, `sizeof` y `alignof` devuelven 1, 2, 4 y 8 bytes para anchos de 8, 16, 32 y 64 bits. Para N bits, los tipos con signo (`i8`, `i16`, `i32`, `i64`) admiten de −2^(N−1) a 2^(N−1)−1. Los tipos sin signo (`u8`, `u16`, `u32`, `u64`, `usize`) van de 0 a 2^N−1. `usize` tiene 64 bits. Los literales positivos llegan hasta 2^63−1. El backend conserva una palabra por variable local. El tamaño declarado no garantiza accesos de ese ancho mediante punteros.
+
+Los `struct` conservan identidad al asignarlos. `sizeof(T)` incluye una cabecera de 8 bytes, una palabra de 8 bytes por campo en orden de declaración y relleno final hasta un múltiplo de 16. `alignof(T)` devuelve 8. Un `struct` de dos campos ocupa 32 bytes. Este formato corresponde a objetos administrados de Joss. Para `extern` no se garantiza compatibilidad por valor.
+
 ## 2. Inferencia y formas de declarar variables
 
 Joss combina la agilidad de la inferencia moderna con la seguridad de los lenguajes fuertemente tipados:

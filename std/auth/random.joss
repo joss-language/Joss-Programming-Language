@@ -1,0 +1,49 @@
+// Sample uniformly over a closed signed interval. For ranges wider than
+// 2^63 use the complete signed word. Narrower ranges need only a bit mask.
+public func __joss_builtin_rand(int $low, int $high): int {
+    ($high <= $low) ? {
+        return $low
+    }
+    bool $wide = $low < 0 && $high > 9223372036854775807 + $low
+    int $span = 0
+    int $mask = 0
+    (!$wide) ? {
+        $span = $high - $low
+        while ($mask < $span) {
+            $mask = $mask * 2 + 1
+        }
+    }
+    int $tries = 0
+    while ($tries < 128) {
+        array<int> $bytes = __joss_csprng_read32()
+        guard (count($bytes) == 32) : {
+            throw "Operating system entropy unavailable"
+        }
+        int $offset = 0
+        while ($offset < 32) {
+            int $first = $bytes [$offset]
+            int $candidate = __joss_bit_and($first, 127)
+            int $i = 1
+            while ($i < 8) {
+                $candidate = $candidate * 256 + $bytes [$offset + $i]
+                $i++
+            }
+            ($wide) ? {
+                ($first >= 128) ? {
+                    $candidate = - 1 - $candidate
+                }
+                ($candidate >= $low && $candidate <= $high) ? {
+                    return $candidate
+                }
+            } : {
+                $candidate = __joss_bit_and($candidate, $mask)
+                ($candidate <= $span) ? {
+                    return $low + $candidate
+                }
+            }
+            $offset = $offset + 8
+            $tries++
+        }
+    }
+    throw "Operating system entropy did not produce an in-range integer"
+}

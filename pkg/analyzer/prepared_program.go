@@ -12,11 +12,14 @@ import (
 // AnalysisFacts stores sidecar semantic information indexed by AST node or callable name,
 // without mutating the AST shared across execution frames or runtime forks.
 type AnalysisFacts struct {
-	InferredTypes map[parser.Node]typesystem.Type
-	Symbols       map[string]SymbolFact
-	CallableTypes map[string]typesystem.Type
-	Effects       map[string][]string
-	ResolvedCalls map[*parser.CallExpression]ResolvedCallFact
+	// OwnerDestinations records the concrete resource class whose cleanup
+	// obligation passes to a declaration, return or argument.
+	OwnerDestinations map[parser.Expression]string
+	InferredTypes     map[parser.Node]typesystem.Type
+	Symbols           map[string]SymbolFact
+	CallableTypes     map[string]typesystem.Type
+	Effects           map[string][]string
+	ResolvedCalls     map[*parser.CallExpression]ResolvedCallFact
 }
 
 // CallKind is the closed vocabulary describing how the analyzer resolved a call.
@@ -62,11 +65,12 @@ func canonicalSourcePath(sourcePath string) string {
 // NewAnalysisFacts constructs an initialized facts container.
 func NewAnalysisFacts() *AnalysisFacts {
 	return &AnalysisFacts{
-		InferredTypes: make(map[parser.Node]typesystem.Type),
-		Symbols:       make(map[string]SymbolFact),
-		CallableTypes: make(map[string]typesystem.Type),
-		Effects:       make(map[string][]string),
-		ResolvedCalls: make(map[*parser.CallExpression]ResolvedCallFact),
+		OwnerDestinations: make(map[parser.Expression]string),
+		InferredTypes:     make(map[parser.Node]typesystem.Type),
+		Symbols:           make(map[string]SymbolFact),
+		CallableTypes:     make(map[string]typesystem.Type),
+		Effects:           make(map[string][]string),
+		ResolvedCalls:     make(map[*parser.CallExpression]ResolvedCallFact),
 	}
 }
 

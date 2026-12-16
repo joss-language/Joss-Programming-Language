@@ -73,10 +73,11 @@ Unlike generic error messages in older tools, every Joss diagnostic is designed 
 | `JOSS-MEMBER-001` | Members | Attempting to invoke a method that does not exist on the resolved receiver class. | `$usuario->metodoInexistente()` | Check the method name in the class definition or in the native catalog. |
 | `JOSS-MEM-001` | Memory | An `own<T>` variable is used after ownership was transferred with `move`. | `var $b = move $a; print($a)` | Use the original owner only before `move`. |
 | `JOSS-MEM-002` | Memory | The same owned value is moved twice. | `move $a; move $a` | Transfer each `own<T>` value only once. |
-| `JOSS-MEM-003` | Memory | A borrowed pointer attempts to outlive the `region` that owns its storage. Indirect returns and assignments to outer bindings are also detected. | `region $r { explicit *int $p = &$x; return $p; }` | Keep the pointer inside the region or return an independently owned copy. |
-| `JOSS-MEM-004` | Memory | A raw-pointer declaration, field, read, write, or dereference is used outside `unsafe`. | `struct Nodo { Nodo* siguiente }` | Wrap the declaration and every pointer use in `unsafe { ... }`; use `ref` for safe temporary aliases. |
+| `JOSS-MEM-003` | Memory | A local or regional address may escape through a return, capture, exception or external storage. | `region $r { explicit *int $p = &$x; return $p; }` | Keep the pointer inside the region or return an independently owned copy. |
+| `JOSS-MEM-004` | Memory | Raw pointer access and direct external calls require `unsafe`. External functions cannot be stored as values. | `struct Nodo { Nodo* siguiente }` | Wrap the declaration and every pointer use in `unsafe { ... }`; use `ref` for safe temporary aliases. |
 | `JOSS-MEM-005` | Memory | A fixed-width type is declared without the `explicit` modifier. | `u8 $byte = 65` | Write `explicit u8 $byte = 65`. |
-| `JOSS-MEM-006` | Memory | Application code tries to use an internal raw-memory operation or store it as a callable. | `var $allocate = JossOS::allocRaw` | Use `ref` or `JossArena::withScope` with checked handles. |
+| `JOSS-MEM-006` | Memory | `unsafe` does not authorize integer-to-address casts, empty library declarations or access to internal primitives. | `var $allocate = JossOS::allocRaw` | Use `ref` or `JossArena::withScope` with checked handles. |
+| `JOSS-MEM-007` | Memory | Allocation or buffer growth failed. | `$r->allocChecked(0)` | Use `$r->allocChecked(1)` for one byte in a region with available space. |
 | `JOSS-ACCESS-001` | Visibility | Attempting to use a class or function declared as `private` from another file. | Calling a private function from another file. | Declare the function or class as `public` if it must be shared across the project. |
 | `JOSS-ACCESS-002` | Visibility | Attempting to access a `private` or `protected` property or method outside its authorized scope. | `$cuenta->saldo` (being private) | Access through authorized public methods (getters/setters). |
 
@@ -133,7 +134,7 @@ Warnings allow execution to continue. Set `JOSS_SUPPRESS_COMPLEXITY` in the CLI 
 
 | Code | Category | Invalid operation at Runtime | How to prevent it |
 |---|---|---|---|
-| `JOSS-ARITH-001` | Runtime | 64-bit signed integer overflow (−2⁶³ to 2⁶³−1). | Validate bounds before operating or use the `decimal` type for large-scale calculations. |
+| `JOSS-ARITH-001` | Runtime | Signed 64-bit integer overflow or out-of-range rounding precision. For example, `round(1.25, 309)` fails and `round(1.25, 308)` is valid. | Validate bounds before operating or use the `decimal` type for large-scale calculations. |
 | `JOSS-ARITH-002` | Runtime | Division or modulo by zero (`$x / 0` or `$x % 0`). | Check that the divisor is non-zero before dividing: `($divisor != 0) ? ($x / $divisor) : 0.0`. |
 | `JOSS-INDEX-001` | Runtime | Index out of bounds: accessing a negative position or one greater than/equal to the length. | Check `count($arr)` before indexing or verify existence with `array_key_exists`. |
 | `JOSS-INDEX-002` | Runtime | Index type incompatible with the data structure. | Index arrays with integers and maps with text strings. |
@@ -268,6 +269,8 @@ print(signo(0))
 ---
 
 ### Lossy numeric conversion (`JOSS-ARITH-003`)
+
+With two `int` operands, `/` produces a `float`. For example, `7 / 2` gives `3.5`. When an operand is known only at runtime, Joss checks that its conversion is exact before dividing, even inside `intval(...)`.
 
 <!-- joss-error: JOSS-ARITH-003 -->
 ```joss-invalid

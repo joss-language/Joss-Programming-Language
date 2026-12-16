@@ -1,3 +1,5 @@
+//go:build !windows && arm64
+
 #include "textflag.h"
 
 // func callFunc0(entry uintptr) uintptr

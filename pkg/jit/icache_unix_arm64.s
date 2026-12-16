@@ -1,3 +1,5 @@
+//go:build !windows && arm64
+
 #include "textflag.h"
 
 // func flushInstructionCache(addr uintptr, size uintptr)

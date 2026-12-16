@@ -36,23 +36,8 @@ public class JossTLS13Socket {
     }
 
     private func writeAll(array<int> $record): void {
-        int $offset = 0
-        int $length = count($record)
-        while ($offset < $length) {
-            array<int> $pending = $record
-            ($offset > 0) ? {
-                $pending = []
-                int $index = $offset
-                while ($index < $length) {
-                    $pending [] = $record [$index]
-                    $index++
-                }
-            }
-            int $sent = __joss_tcp_write_byte_array($this->socket, $pending)
-            guard ($sent > 0 && $sent <= $length - $offset) : {
-                throw "TLS connection could not send a complete record"
-            }
-            $offset += $sent
+        guard (__joss_tcp_write_byte_array($this->socket, $record) == count($record)) : {
+            throw "TLS connection could not send a complete record"
         }
     }
 

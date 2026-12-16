@@ -1,0 +1,22 @@
+// Windows supplies 100 ns ticks since 1601. Convert the epoch once in Joss
+// for both architectures. Only the read of the shared page is platform ABI.
+extern "C" library "" {
+private func joss_windows_clock_ticks(): int
+}
+
+private func __joss_windows_time(): int {
+    int $ticks = 0
+    unsafe {
+        $ticks = joss_windows_clock_ticks()
+    }
+    // Drop seven low bits before division. 10000000 = 128 * 78125.
+    return intval(floatval($ticks >> 7) / 78125.0) - 11644473600
+}
+
+private func __joss_windows_microtime(bool $asFloat = true): float {
+    int $ticks = 0
+    unsafe {
+        $ticks = joss_windows_clock_ticks()
+    }
+    return floatval($ticks - 116444736000000000) / 10000000.0
+}

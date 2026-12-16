@@ -17,10 +17,9 @@ La política de `Request` vive en los propietarios Joss de
 `std/http/request.joss`: `all`, `except`, `cookie`, `header`, `root`, `method`,
 `isMethod`, `path`, `url`, `uri`, `ip`, `userAgent`, `bearerToken`, `has`,
 `file` y `hasFile` se derivan de
-`Request::input`. Este último es la primitiva acotada que lee el contexto de la
-petición. Su intrínseco AOT está disponible en AMD64 y ARM64 para Windows,
-Linux y macOS, y en ARM64 para Android. `Request::header` devuelve `""` si
-falta la cabecera.
+`Request::input`.
+
+En AMD64 y ARM64, `request` y `Request::input` consultan el mismo contexto de Joss en `std/http/session_host.joss`. El valor por defecto solo se usa cuando falta la clave. Se conservan los valores explícitos `null`, `false` y `0`. Cada tarea mantiene su petición y su sesión. Al finalizar se liberan esas referencias y se limpian el mensaje temporal, el error de sesión y el token CSRF antes de reiniciar la arena. `Request::header` devuelve `""` si falta la cabecera.
 
 ## Utilidades sin servicios externos
 
@@ -139,7 +138,8 @@ puede recibir hot reload en desarrollo.
 | `UserStorage::path([ruta])` | Ruta local bajo storage; no descarga objetos OCI. |
 
 La biblioteca estándar firma las solicitudes OCI desde Joss. En Linux usa `libcrypto.so.3` al firmar y en Windows usa CryptoAPI.
-| `Zip::extract(archivo,destino)` | Bool; requiere capacidad de filesystem y comprueba rutas. Puede escribir antes de encontrar un error posterior: no es operación atómica. |
+
+`Zip::extract(archivo,destino)` — El compilador nativo informa que la extracción ZIP aún no está disponible en `run` y `build`. El oráculo de pruebas de Go valida rutas y límites de tamaño. Una extracción interrumpida puede dejar archivos parciales.
 
 No uses una cache como única copia de información irremplazable. Un map guardado
 en Cache puede seguir compartiendo su contenido: el contenedor concurrente no
@@ -152,6 +152,8 @@ vuelve automáticamente seguros todos los valores almacenados.
 En ejecución nativa, `worker_capacity` indica cuántas CPU lógicas detectó el runtime en la primera consulta exitosa. En Linux se usa la afinidad del hilo principal. En Windows con varios grupos de procesadores, la máscara del proceso puede representar solo el grupo principal. El valor describe la capacidad detectada y es independiente de cuántas tareas o hilos están activos.
 
 Varias tareas pueden esperar el mismo `Future`. La tarea publica su resultado y avisa a quienes esperan, incluso en programas sin `cancel`. Si la tarea tiene un hilo dedicado, un solo hilo recoge y libera su recurso nativo.
+
+En la ejecución nativa, `$socket->send($texto)` devuelve los bytes escritos en un intento. Una escritura parcial puede terminar dentro de un carácter UTF-8. HTTP, WebSocket y TLS reintentan desde el siguiente byte pendiente. `$socket->receive($limite)` puede devolver menos bytes de los solicitados. Conserva los ceros binarios y usa 4096 bytes si el límite es cero o negativo.
 
 En Linux y Windows, `cancel` despierta una lectura TCP sin TLS que esté bloqueada dentro de una tarea `async`. Si la cancelación gana la espera, `await` propaga `ExecutionCancelled`. La conexión sigue abierta y se puede volver a leer desde otra tarea.
 

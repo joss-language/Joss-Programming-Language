@@ -73,12 +73,16 @@ func TestEliminateDeadFunctionsPreservesPureJossMemoryCallbacks(t *testing.T) {
 		"__joss_arena_destroy",
 		"__joss_owned_scope_create",
 		"__joss_owned_scope_destroy",
-		"__joss_buffer_create",
-		"__joss_buffer_grow",
-		"__joss_buffer_destroy",
 	} {
 		if prog.Functions[name] == nil {
 			t.Fatalf("optimizer removed callback-only memory function %s", name)
+		}
+	}
+	// Buffer operations are ordinary Joss calls after the runtime migration.
+	// They must disappear when no reachable function uses a buffer.
+	for _, name := range []string{"__joss_buffer_create", "__joss_buffer_grow", "__joss_buffer_destroy"} {
+		if prog.Functions[name] != nil {
+			t.Fatalf("optimizer retained unused buffer function %s", name)
 		}
 	}
 }
@@ -171,5 +175,27 @@ func TestOptimizerPropagatesCopiesIntoGlobalStores(t *testing.T) {
 	}
 	if err := NewVerifier().Verify(prog); err != nil {
 		t.Fatalf("optimized global store IR is invalid: %v\n%s", err, prog.Dump())
+	}
+}
+
+func TestHoistRequiresUniquePreheader(t *testing.T) {
+	fn := NewFunction("split_loop", TypeI64)
+	cond := fn.AddParam("cond", TypeBool)
+	slot := fn.NewTemp(PtrType(TypeI64), "slot")
+	fn.EntryBlock.AddInstruction(&AllocaInst{Dest: slot, AllocType: TypeI64})
+	left, right, head, exit := fn.NewBlock("left"), fn.NewBlock("right"), fn.NewBlock("head"), fn.NewBlock("exit")
+	fn.EntryBlock.SetTerminator(&BranchTerminator{Cond: cond, TrueBlock: left, FalseBlock: right})
+	for i, arm := range []*BasicBlock{left, right} {
+		arm.AddInstruction(&StoreInst{Ptr: slot, Val: NewConstInt(int64(i), TypeI64)})
+		arm.SetTerminator(&JumpTerminator{Target: head})
+	}
+	v := fn.NewTemp(TypeI64, "result")
+	load := &LoadInst{Dest: v, Ptr: slot}
+	head.AddInstruction(load)
+	head.SetTerminator(&BranchTerminator{Cond: cond, TrueBlock: head, FalseBlock: exit})
+	exit.SetTerminator(&ReturnTerminator{Val: v})
+	HoistLoopInvariantLoads(fn)
+	if len(head.Instructions) != 1 || head.Instructions[0] != load {
+		t.Fatal("a load from only one arm cannot dominate the loop")
 	}
 }

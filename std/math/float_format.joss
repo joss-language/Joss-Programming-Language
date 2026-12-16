@@ -1,0 +1,86 @@
+// Emit four fractional digits, truncating after scaling as in the native ABI.
+// Work with the magnitude so values between -1 and 0 retain their sign.
+private func __joss_format_f64(float $value): string {
+    bool $negative = $value < 0.0
+    float $magnitude = $negative ? - $value : $value
+    string $sign = $negative ? "-" : ""
+    ($magnitude != $magnitude) ? {
+        return "NaN"
+    }
+    ($magnitude >= 9223372036854775808.0) ? {
+        return $sign . __joss_format_wide_f64($magnitude)
+    }
+    int $whole = intval($magnitude)
+    int $fraction = intval(($magnitude - floatval($whole)) * 10000.0)
+    string $point = "."
+    ($fraction < 10) ? {
+        $point = ".000"
+    }
+    ($fraction >= 10 && $fraction < 100) ? {
+        $point = ".00"
+    }
+    ($fraction >= 100 && $fraction < 1000) ? {
+        $point = ".0"
+    }
+    string $integer = strval($whole)
+    ($negative) ? {
+        $integer = "-" . $integer
+    }
+    return $integer . $point . strval($fraction)
+}
+
+// Scaling by powers of two is exact for finite binary64 magnitudes >= 2^63.
+// Use decimal limbs so no intermediate or final integer exceeds int64.
+private func __joss_format_wide_f64(float $magnitude) : string {
+    // Reduce to an exactly representable integer with at most 53 bits.
+    int $shifts = 0
+    while ($magnitude >= 9007199254740992.0) {
+        float $half = $magnitude * 0.5
+        ($half == $magnitude) ? {
+            return "Inf"
+        }
+        $magnitude = $half
+        $shifts++
+    }
+    int $base = 1000000000
+    int $whole = intval($magnitude)
+    array<int> $limbs = []
+    while ($whole > 0) {
+        $limbs [] = $whole % 1000000000
+        $whole = intval(floatval($whole) / 1000000000.0)
+    }
+    while ($shifts > 0) {
+        int $carry = 0
+        int $i = 0
+        while ($i < count($limbs)) {
+            int $digit = $limbs [$i] * 2 + $carry
+            $carry = $digit >= $base ? 1 : 0
+            $limbs [$i] = $digit - $carry * $base
+            $i++
+        }
+        ($carry != 0) ? {
+            $limbs [] = $carry
+        }
+        $shifts--
+    }
+    int $last = count($limbs) - 1
+    string $text = strval($limbs [$last])
+    while ($last > 0) {
+        $last--
+        int $limb = $limbs [$last]
+        string $part = strval($limb)
+        int $minimum = 100000000
+        while ($minimum > 1 && $limb < $minimum) {
+            $part = "0" . $part
+            $minimum = intval(floatval($minimum) * 0.1)
+        }
+        $text = $text . $part
+    }
+    return $text . ".0000"
+}
+
+// Indirect calls receive a signed ordinal word. The statically typed
+// conversion uses the same nativeCallTargets rule as a direct integer call.
+private func __joss_ordinal_float(int $value) : float {
+    return floatval($value)
+}

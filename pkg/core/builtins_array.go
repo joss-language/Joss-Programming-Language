@@ -534,37 +534,25 @@ func (r *Runtime) callBuiltinArray(name string, args []interface{}) (interface{}
 		return []interface{}{}, true
 
 	case "array_fill":
-		if len(args) == 2 {
-			num := toInt(args[0])
-			val := args[1]
-			if num > 0 {
-				res := make([]interface{}, num)
-				for i := 0; i < num; i++ {
-					res[i] = val
-				}
-				return res, true
-			}
+		if len(args) < 2 || len(args) > 3 {
 			return []interface{}{}, true
 		}
-		if len(args) >= 3 {
-			startIdx := toInt(args[0])
-			num := toInt(args[1])
-			val := args[2]
-			if num > 0 {
-				total := startIdx + num
-				if total > 0 {
-					res := make([]interface{}, total)
-					for i := 0; i < startIdx; i++ {
-						res[i] = nil
-					}
-					for i := startIdx; i < total; i++ {
-						res[i] = val
-					}
-					return res, true
-				}
-			}
+		start := int64(0)
+		if len(args) == 3 {
+			offset, _ := r.callBuiltinArray("intval", args[:1])
+			start = offset.(int64)
+			args = args[1:]
 		}
-		return []interface{}{}, true
+		count, _ := r.callBuiltinArray("intval", args[:1])
+		n := count.(int64)
+		if start < 0 || n <= 0 || start > 1152921504606846967-n || start > math.MaxInt-n {
+			return []interface{}{}, true
+		}
+		result := make([]interface{}, start+n)
+		for i := int(start); i < len(result); i++ {
+			result[i] = args[1]
+		}
+		return result, true
 
 	case "array_column":
 		if len(args) >= 2 {

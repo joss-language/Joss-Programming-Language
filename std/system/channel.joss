@@ -1,11 +1,6 @@
 // Channel queues and rendezvous are shared by every native target. Only the
 // one-shot event used to block a waiter has an OS-specific implementation.
 extern "C" library "" {
-public func joss_channel_event_new(): int
-public func joss_channel_event_wait(int $event): void
-public func joss_channel_event_register(int $event): bool
-public func joss_channel_event_signal(int $event): void
-public func joss_channel_event_destroy(int $event): void
 public func joss_channel_share_request(bool $publish): bool
 public func joss_channel_is_valid(mixed $channel): bool
 public func joss_channel_lock_new(): int

@@ -17,19 +17,19 @@ public class MathUtils {
             $y = $x % $y
             $x = $t
         }
-        return($x < 0) ? - $x : $x
+        return __joss_abs_int($x)
     }
 
     public static func abs(int $n): int {
-        return($n < 0) ? - $n : $n
+        return __joss_abs_int($n)
     }
 
     public static func min(int $a, int $b): int {
-        return($a < $b) ? $a : $b
+        return __joss_min_int($a, $b)
     }
 
     public static func max(int $a, int $b): int {
-        return($a > $b) ? $a : $b
+        return __joss_max_int($a, $b)
     }
 
     public static func pow(int $base, int $exp): int {
@@ -54,21 +54,128 @@ public class MathUtils {
 // Native backends bind Math::ceil to this shared Joss implementation instead
 // of maintaining separate numeric behavior in each machine-code emitter.
 public func __joss_host_Math_ceil(float $value): float {
+    ($value >= 4503599627370496.0 || $value <= - 4503599627370496.0) ? {
+        return $value
+    }
     int $truncated = intval($value)
     float $truncatedFloat = floatval($truncated)
     return($value > $truncatedFloat) ? floatval($truncated + 1) : $truncatedFloat
 }
 
-public func __joss_host_Math_floor(float $value): float {
+public func __joss_host_Math_floor(float $value) : float {
+    ($value >= 4503599627370496.0 || $value <= - 4503599627370496.0) ? {
+        return $value
+    }
     int $truncated = intval($value)
     float $truncatedFloat = floatval($truncated)
     return($value < $truncatedFloat) ? floatval($truncated - 1) : $truncatedFloat
 }
 
-public func __joss_host_Math_round(float $value): float {
-    return($value >= 0.0) ? floatval(intval($value + 0.5)) : floatval(intval($value - 0.5))
+public func __joss_host_Math_round(float $value) : float {
+    // At 2^52 the spacing of binary64 values is already one or greater.
+    ($value >= 4503599627370496.0 || $value <= - 4503599627370496.0 || $value == 0.0) ? {
+        return $value
+    }
+    float $whole = floatval(intval($value))
+    float $fraction = $value - $whole
+    ($fraction >= 0.5) ? {
+        return $whole + 1.0
+    }
+    ($fraction <= - 0.5) ? {
+        return $whole - 1.0
+    }
+    return $whole
 }
 
-public func __joss_host_Math_abs(float $value): float {
+private func __joss_round_precision(mixed $input, mixed $places) : float {
+    float $value = 0.0
+    (is_int($input)) ? {
+        $value = floatval(intval($input))
+    }
+    : (is_float($input)) ? {
+        $value = $input
+    }
+    int $precision = is_int($places) ? intval($places) : 0
+    ($precision == 0) ? {
+        return __joss_host_Math_round($value)
+    }
+    guard ($precision >= - 308 && $precision <= 308) : {
+        throw "JOSS-ARITH-001: round precision outside supported range"
+    }
+    int $n = ($precision < 0) ? - $precision : $precision
+    float $factor = 1.0
+    float $power = 10.0
+    while ($n > 0) {
+        ($n % 2 == 1) ? {
+            $factor = $factor * $power
+        }
+        $n = $n >> 1
+        ($n > 0) ? {
+            $power = $power * $power
+        }
+    }
+    ($precision < 0) ? {
+        $factor = 1.0 / $factor
+    }
+    float $scaled = $value * $factor
+    ($precision >= 0 && ($scaled >= 4503599627370496.0 || $scaled <= - 4503599627370496.0)) ? {
+        return $value
+    }
+    return __joss_host_Math_round($scaled) / $factor
+}
+
+private func __joss_round_integer(mixed $value, bool $up) : int {
+    (is_int($value)) ? {
+        return intval($value)
+    }
+    guard (is_float($value)) : {
+        return 0
+    }
+    float $number = $value
+    guard ($number >= - 9223372036854775808.0 && $number < 9223372036854775808.0) : {
+        throw "JOSS-ARITH-001: rounded result outside int range"
+    }
+    return($up) ? intval(__joss_host_Math_ceil($number)) : intval(__joss_host_Math_floor($number))
+}
+
+public func __joss_host_Math_abs(float $value) : float {
+    ($value == 0.0) ? {
+        return 0.0
+    }
     return($value < 0.0) ? (0.0 - $value) : $value
+}
+
+private func __joss_abs_int(int $value) : int {
+    ($value == - 9223372036854775807 - 1) ? {
+        throw "JOSS-ARITH-001: integer magnitude exceeds int range"
+    }
+    return($value < 0) ? - $value : $value
+}
+
+private func __joss_abs_mixed(mixed $value) : mixed {
+    (is_int($value)) ? {
+        return __joss_abs_int(intval($value))
+    }
+    (is_float($value)) ? {
+        float $number = $value
+        return __joss_host_Math_abs($number)
+    }
+    // The global builtin returns integer zero for non-numeric values.
+    return 0
+}
+
+private func __joss_min_int(int $a, int $b) : int {
+    return($b < $a) ? $b : $a
+}
+
+private func __joss_max_int(int $a, int $b) : int {
+    return($b > $a) ? $b : $a
+}
+
+private func __joss_min_float(float $a, float $b) : float {
+    return($b < $a) ? $b : $a
+}
+
+private func __joss_max_float(float $a, float $b) : float {
+    return($b > $a) ? $b : $a
 }

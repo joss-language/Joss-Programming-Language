@@ -438,9 +438,9 @@ func (r *Runtime) executeNativeMethod(instance *Instance, method string, args []
 	currentClass := instance.Class
 	for currentClass != nil {
 		className := currentClass.Name.Value
-		// The reference evaluator uses the existing UUID handler for OS entropy.
-		// The Joss implementation requires native raw memory and is lowered by IR.
-		if owner := r.Functions["__joss_host_"+className+"_"+method]; className != "UUID" && owner != nil && owner.Body != nil {
+		// The reference evaluator owns OS entropy and callback-backed WebSocket
+		// instances. Native Joss handlers expect raw memory and physical sockets.
+		if owner := r.Functions["__joss_host_"+className+"_"+method]; className != "UUID" && className != "WebSocket" && owner != nil && owner.Body != nil {
 			required := 0
 			for _, parameter := range owner.Parameters {
 				if parameter.DefaultValue == nil {

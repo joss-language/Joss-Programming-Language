@@ -1,0 +1,43 @@
+// Only a worker with a current Future enters this function. The scheduler
+// owns the timer queue. The worker owns its event until it is unregistered.
+extern "C" library "" {
+private func __joss_timer_enqueue(int $event, int $nanos): int
+private func __joss_timer_cancel(int $event): void
+}
+
+private func __joss_task_delay(int $nanos): int {
+    // Even a zero sleep is a cancellation checkpoint.
+    guard (joss_channel_event_register(0)) : {
+        throw "ExecutionCancelled: task cancelled"
+    }
+    ($nanos <= 0) ? {
+        return 0
+    }
+    int $event = joss_channel_event_new()
+    guard ($event != 0) : {
+        throw "unable to allocate a task wait event"
+    }
+    // Registration and cancellation serialize on the Future lock. If
+    // cancellation won, unregister the published event without parking.
+    int $queued = 1
+    (joss_channel_event_register($event)) ? {
+        unsafe {
+            $queued = __joss_timer_enqueue($event, $nanos)
+        }
+        ($queued != 0) ? {
+            joss_channel_event_wait($event)
+            unsafe {
+                __joss_timer_cancel($event)
+            }
+        }
+    }
+    bool $running = joss_channel_event_register(0)
+    joss_channel_event_destroy($event)
+    guard ($running) : {
+        throw "ExecutionCancelled: task cancelled"
+    }
+    guard ($queued != 0) : {
+        throw "unable to start task timer"
+    }
+    return 0
+}

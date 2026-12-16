@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"strings"
+
+	"github.com/jossecurity/joss/pkg/typesystem"
 )
 
 // BasicBlock representa una secuencia lineal de instrucciones sin saltos intermedios,
@@ -109,10 +111,20 @@ type GlobalVar struct {
 	DataOffset uint32
 }
 
-type ClassLayout struct {
-	Name         string
-	FieldOffsets map[string]int32
-	AllocSize    uint32
+type ClassLayout = typesystem.ObjectLayout
+
+// FieldOffset resolves the verified managed layout for a statically typed
+// receiver. A missing layout still uses the dynamic class path.
+func (p *Program) FieldOffset(obj Value, name string, structsOnly bool) (int32, bool) {
+	if p == nil || obj == nil || obj.Type().Elem == nil {
+		return 0, false
+	}
+	layout := p.ClassLayouts[obj.Type().Elem.Name]
+	if layout == nil || structsOnly && !layout.IsStruct {
+		return 0, false
+	}
+	off, ok := layout.FieldOffsets[name]
+	return off, ok
 }
 
 // Program representa el módulo completo de IR que será verificado y compilado.

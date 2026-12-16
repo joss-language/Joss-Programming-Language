@@ -1,0 +1,8 @@
+// Channels and scheduled delays share the same one-shot event ABI.
+extern "C" library "" {
+public func joss_channel_event_new(): int
+public func joss_channel_event_wait(int $event): void
+public func joss_channel_event_register(int $event): bool
+public func joss_channel_event_signal(int $event): void
+public func joss_channel_event_destroy(int $event): void
+}

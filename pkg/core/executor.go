@@ -34,7 +34,9 @@ func (r *Runtime) ExecutePrepared(prep *semanticanalyzer.PreparedProgram) {
 	}()
 
 	if len(r.Env) == 0 {
-		r.LoadEnv(nil)
+		if err := r.LoadEnv(nil); err != nil {
+			panic(err)
+		}
 	}
 
 	// Register declarations across all units in the semantic model
@@ -139,7 +141,9 @@ func (r *Runtime) Execute(program *parser.Program) {
 
 	// Ensure env is loaded
 	if len(r.Env) == 0 {
-		r.LoadEnv(nil)
+		if err := r.LoadEnv(nil); err != nil {
+			panic(err)
+		}
 	}
 
 	// First pass: Register classes, interfaces and functions

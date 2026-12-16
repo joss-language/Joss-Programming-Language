@@ -1,0 +1,57 @@
+// The physical wait receives a scheduler duration, a POSIX timespec and
+// a finite Windows timeout. Only the active platform consumes its fields.
+extern "C" library "" {
+private func joss_timer_wait(int $nanos, int $seconds, int $remainder, int $millis): int
+}
+
+private func __joss_wait_nanos(int $remaining): int {
+    // Keep zero waits as cancellation checkpoints. Every chunk fits exactly
+    // in binary64, and its rounded timeout stays below Windows INFINITE.
+    while ($remaining >= 0) {
+        int $chunk = ($remaining > 4294967294000000) ? 4294967294000000 : $remaining
+        int $seconds = intval(floatval($chunk) / 1000000000.0)
+        int $remainder = $chunk - $seconds * 1000000000
+        int $millis = intval(floatval($chunk + 999999) / 1000000.0)
+        int $status = 0
+        unsafe {
+            $status = joss_timer_wait($chunk, $seconds, $remainder, $millis)
+        }
+        ($status != 0) ? {
+            throw "Native timer wait failed"
+        }
+        $remaining = $remaining - $chunk
+        ($remaining == 0) ? {
+            return 0
+        }
+    }
+    throw "Negative timer duration"
+}
+
+private func __joss_delay_nanos(mixed $amount, int $scale, int $limit) : int {
+    (is_float($amount)) ? {
+        float $value = $amount
+        ($value <= 0.0) ? {
+            return 0
+        }
+        float $nanos = $value * floatval($scale)
+        return($nanos >= 9223372036854775808.0) ? 9223372036854775807 : intval($nanos)
+    }
+    guard (is_int($amount)) : {
+        return 0
+    }
+    int $n = $amount
+    ($n <= 0) ? {
+        return 0
+    }
+    return($n > $limit) ? 9223372036854775807 : $n * $scale
+}
+
+private func __joss_sleep_seconds(mixed $seconds) : mixed {
+    __joss_wait_nanos(__joss_delay_nanos($seconds, 1000000000, 9223372036))
+    return null
+}
+
+private func __joss_sleep_micros(mixed $micros) : mixed {
+    __joss_wait_nanos(__joss_delay_nanos($micros, 1000, 9223372036854775))
+    return null
+}

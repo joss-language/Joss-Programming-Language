@@ -1,24 +1,30 @@
-// The backend owns the queue lock and passes the addresses of the two slots.
+// The scheduler holds its lock. Each slot points to a live task or zero.
 // The first word of a task control block holds its queue link.
 private func __joss_sched_queue_push(int $headSlot, int $tailSlot, int $task): void {
-    int $tail = __joss_mem_read_word($tailSlot)
-    ($tail == 0) ? {
-        __joss_mem_write_word($headSlot, $task)
-    } : {
-        __joss_mem_write_word($tail, $task)
+    unsafe {
+        explicit * int $tail = $tailSlot
+        int $last = * $tail
+        int $destination = $last == 0 ? $headSlot : $last
+        explicit * int $link = $destination
+        (* $link) = $task
+        (* $tail) = $task
     }
-    __joss_mem_write_word($tailSlot, $task)
 }
 
 private func __joss_sched_queue_pop(int $headSlot, int $tailSlot): int {
-    int $head = __joss_mem_read_word($headSlot)
-    guard ($head != 0) : {
-        return 0
+    int $first = 0
+    unsafe {
+        explicit * int $head = $headSlot
+        $first = * $head
+        ($first != 0) ? {
+            explicit * int $link = $first
+            int $next = * $link
+            (* $head) = $next
+            ($next == 0) ? {
+                explicit * int $tail = $tailSlot
+                (* $tail) = 0
+            }
+        }
     }
-    int $next = __joss_mem_read_word($head)
-    __joss_mem_write_word($headSlot, $next)
-    ($next == 0) ? {
-        __joss_mem_write_word($tailSlot, 0)
-    }
-    return $head
+    return $first
 }

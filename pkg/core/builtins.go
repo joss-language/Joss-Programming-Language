@@ -44,10 +44,10 @@ func joinBuiltinGroups(groups ...[]builtinDefinition) []builtinDefinition {
 // semantic analysis.
 var builtinDefinitions = joinBuiltinGroups(
 	builtinGroup(builtinCollections, typesystem.Bool,
-		"isset", "empty", "is_string", "is_numeric", "is_int", "is_integer", "is_float", "is_double", "is_decimal",
+		"isset", "empty", "boolval", "is_string", "is_numeric", "is_int", "is_integer", "is_float", "is_double", "is_decimal",
 		"is_array", "is_map", "is_null", "in_array", "array_key_exists", "any", "all"),
 	builtinGroup(builtinCollections, typesystem.Void, "map_delete"),
-	builtinGroup(builtinCollections, typesystem.Int, "intval", "boolval", "len", "count", "__joss_value_kind"),
+	builtinGroup(builtinCollections, typesystem.Int, "intval", "len", "count", "__joss_value_kind"),
 	builtinGroup(builtinCollections, typesystem.Float, "floatval", "doubleval"),
 	builtinGroup(builtinCollections, typesystem.Decimal, "decimal"),
 	builtinGroup(builtinCollections, typesystem.String, "strval"),
@@ -76,11 +76,11 @@ var builtinDefinitions = joinBuiltinGroups(
 		{name: "__joss_timezone_data", domain: builtinIO, returnType: typesystem.Type{Kind: typesystem.Array, Element: &typesystem.Type{Kind: typesystem.Int}}},
 		{name: "__joss_file_get_bytes", domain: builtinIO, returnType: typesystem.Type{Kind: typesystem.Array, Element: &typesystem.Type{Kind: typesystem.Int}}},
 	},
-	builtinGroup(builtinIO, typesystem.Int, "__joss_db_execute", "__joss_rate_limit_check", "__joss_session_save", "__joss_session_destroy", "__joss_tcp_connect", "__joss_tcp_write", "__joss_tcp_close", "__joss_syscall", "__joss_socket_send_raw"),
-	builtinGroup(builtinIO, typesystem.Bool, "__joss_db_set_table", "__joss_db_is_connected", "__joss_storage_put", "__joss_storage_delete"),
+	builtinGroup(builtinIO, typesystem.Int, "__joss_db_execute", "__joss_rate_limit_check", "__joss_session_save", "__joss_session_destroy", "__joss_tcp_write", "__joss_tcp_close", "__joss_syscall", "__joss_socket_send_raw"),
+	builtinGroup(builtinIO, typesystem.Bool, "__joss_db_set_table", "__joss_db_is_connected"),
 	builtinGroup(builtinIO, typesystem.Mixed,
-		"back", "response", "request", "session", "redirect", "file_get_contents", "file_put_contents", "unlink",
-		"file_delete", "mkdir", "toon_decode", "hive_read_box", "run", "__joss_storage_get", "__joss_http_read_request", "__joss_http_inject_header"),
+		"__joss_tcp_connect", "back", "response", "request", "session", "redirect", "file_get_contents", "file_put_contents", "unlink",
+		"file_delete", "mkdir", "toon_decode", "hive_read_box", "run", "__joss_http_read_request", "__joss_http_inject_header"),
 	[]builtinDefinition{{name: "__joss_socket_recv_bytes", domain: builtinIO, returnType: typesystem.Parse("array<int>")}},
 	builtinGroup(builtinIO, typesystem.Int, "__joss_socket_send_bytes"),
 
@@ -90,7 +90,8 @@ var builtinDefinitions = joinBuiltinGroups(
 
 	builtinGroup(builtinString, typesystem.Int, "strlen", "rand", "ord", "__joss_string_byte_at", "__joss_binary_length", "__joss_bit_and", "__joss_bit_or", "__joss_bit_xor"),
 	[]builtinDefinition{{name: "strpos", domain: builtinString, returnType: typesystem.Parse("int|bool")}},
-	builtinGroup(builtinString, typesystem.Float, "round", "floor", "ceil", "abs"),
+	builtinGroup(builtinString, typesystem.Float, "round", "abs"),
+	builtinGroup(builtinString, typesystem.Int, "floor", "ceil"),
 	builtinGroup(builtinString, typesystem.Bool, "password_verify", "jwt_verify", "totp_verify"),
 	builtinGroup(builtinString, typesystem.String,
 		"__joss_byte_string",

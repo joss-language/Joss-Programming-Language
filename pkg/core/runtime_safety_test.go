@@ -181,3 +181,36 @@ func TestAsyncForkReleasesBorrowedDriverBeforeFutureCompletes(t *testing.T) {
 		t.Fatalf("async fork left %d driver owners, want parent only", owners)
 	}
 }
+
+func TestRuntimeAbsOverflowIsStructured(t *testing.T) {
+	defer func() {
+		err, ok := recover().(*JossError)
+		if !ok || err.Type != "ArithmeticError" || err.Code != diagnostics.CodeArithmeticOverflow {
+			t.Fatalf("wrong abs error: %#v", err)
+		}
+	}()
+	safetyExpression(t, `abs(-9223372036854775807 - 1)`)
+}
+
+func TestRuntimeRounding(t *testing.T) {
+	for source, want := range map[string]any{
+		"round(2.5)": 3.0, "round(-2.5)": -3.0, "round(1.25, 1)": 1.3,
+		"round(-125, -1)": -130.0, "floor(-1.25)": int64(-2), "ceil(-1.25)": int64(-1),
+		"floor(9007199254740993)": int64(9007199254740993),
+	} {
+		if got := safetyExpression(t, source); got != want {
+			t.Errorf("%s = %v (%T), want %v", source, got, got, want)
+		}
+	}
+	for _, source := range []string{"round(2.5, 309)", "ceil(9223372036854775808.0)", "floor(-10000000000000000000.0)"} {
+		t.Run(source, func(t *testing.T) {
+			defer func() {
+				err, ok := recover().(*JossError)
+				if !ok || err.Code != diagnostics.CodeArithmeticOverflow {
+					t.Fatalf("expected arithmetic overflow, got %#v", err)
+				}
+			}()
+			safetyExpression(t, source)
+		})
+	}
+}

@@ -15,31 +15,81 @@ public class WebSocketProtocol {
     }
 
     public static func isUpgradeRequest(string $upgradeHeader, string $connectionHeader): bool {
-        bool $isUp = (strtolower(trim($upgradeHeader)) == "websocket" && str_contains(strtolower($connectionHeader), "upgrade"))
-        return $isUp
+        guard (strtolower(trim($upgradeHeader)) == "websocket") : {
+            return false
+        }
+        foreach (explode(",", strtolower($connectionHeader)) as $token) {
+            (trim($token) == "upgrade") ? {
+                return true
+            }
+        }
+        return false
     }
 
-    public static func encodeTextFrame(string $payload): string {
-        int $len = strlen($payload)
-        guard ($len >= 126) : {
-            return "\x81" . chr($len) . $payload
-        }
-        guard ($len > 65535) : {
-            int $b1 = ($len >> 8) % 256
-            int $b2 = $len % 256
-            return "\x81\x7E" . chr($b1) . chr($b2) . $payload
-        }
-        // 64-bit length
-        var $bytes = ""
-        var $i = 7
-        while ($i >= 0) {
-            int $shift = $i * 8
-            int $b = ($len >> $shift) % 256
-            $bytes = $bytes . chr($b)
-            $i--
-        }
-        return "\x81\x7F" . $bytes . $payload
+    public static func encodeTextFrame(string $payload) : string {
+        return __joss_ws_bytes_string(__joss_ws_frame_bytes(129, __joss_view_bytes($payload)))
     }
+}
+
+// A 16-byte nonce has 22 Base64 digits followed by two padding bytes.
+private func __joss_ws_nonce(string $key): bool {
+    guard (__joss_view_size($key) == 24 && substr($key, 22) == "==") : {
+        return false
+    }
+    int $i = 0
+    while ($i < 22) {
+        int $c = __joss_view_byte($key, $i)
+        guard (($c >= 65 && $c <= 90) || ($c >= 97 && $c <= 122) || ($c >= 48 && $c <= 57) || $c == 43 || $c == 47) : {
+            return false
+        }
+        $i++
+    }
+    return true
+}
+
+public func __joss_ws_upgrade(mixed $client, string $method, map $headers): string {
+    string $key = trim(strval($headers ["sec-websocket-key"] ?? ""))
+    guard ($client != null && $method == "GET" && __joss_ws_nonce($key)) : {
+        return "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
+    }
+    guard (trim(strval($headers ["sec-websocket-version"] ?? "")) == "13") : {
+        return "HTTP/1.1 426 Upgrade Required\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nConnection: close\r\n\r\n"
+    }
+    Socket $socket = $client
+    string $response = WebSocketProtocol::handshakeResponse($key)
+    guard (__joss_tcp_write($socket, $response) == __joss_view_size($response)) : {
+        throw "WebSocket handshake write failed"
+    }
+    return ""
+}
+
+public func __joss_ws_frame_bytes(int $firstByte, array<int> $bytes): array<int> {
+    int $n = count($bytes)
+    array<int> $wire = [$firstByte]
+    ($n <= 125) ? {
+        $wire [] = $n
+    } : {
+        int $width = ($n <= 65535) ? 2 : 8
+        $wire [] = ($width == 2) ? 126 : 127
+        while ($width > 0) {
+            $width--
+            $wire [] = __joss_bit_and($n >> ($width * 8), 255)
+        }
+    }
+    int $i = 0
+    while ($i < $n) {
+        $wire [] = $bytes [$i]
+        $i++
+    }
+    return $wire
+}
+
+public func __joss_ws_bytes_string(array<int> $bytes): string {
+    own < JossBuffer > $buffer = new JossBuffer(count($bytes))
+    foreach ($bytes as $byte) {
+        $buffer->appendByte($byte)
+    }
+    return $buffer->toString()
 }
 
 public class WebSocketHub {

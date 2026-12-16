@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/md5"
+	envrand "crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base64"
@@ -30,10 +31,21 @@ import (
 )
 
 var (
-	wbJossOnce sync.Once
-	wbJossBin  string
-	wbJossErr  error
+	wbJossMu  sync.Mutex
+	wbJossDir string
 )
+
+// The CLI belongs to the package run, not to the first test that needs it.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if wbJossDir != "" {
+		if err := os.RemoveAll(wbJossDir); err != nil {
+			fmt.Fprintln(os.Stderr, "clean up test CLI:", err)
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
 
 func wbRepoRoot(t *testing.T) string {
 	t.Helper()
@@ -50,30 +62,39 @@ func wbRepoRoot(t *testing.T) string {
 
 func wbBuildJossCLI(t *testing.T) string {
 	t.Helper()
-	wbJossOnce.Do(func() {
-		root := wbRepoRoot(t)
-		dir, err := os.MkdirTemp("", "joss-wb-cli-*")
-		if err != nil {
-			wbJossErr = err
-			return
-		}
-		exeName := "joss"
-		if runtime.GOOS == "windows" {
-			exeName += ".exe"
-		}
-		out := filepath.Join(dir, exeName)
-		cmd := exec.Command("go", "build", "-tags", "nodb noredis nowebview2", "-o", out, "./cmd/joss")
-		cmd.Dir = root
-		if b, err := cmd.CombinedOutput(); err != nil {
-			wbJossErr = fmt.Errorf("go build ./cmd/joss failed: %w\n%s", err, string(b))
-			return
-		}
-		wbJossBin = out
-	})
-	if wbJossErr != nil {
-		t.Fatalf("%v", wbJossErr)
+	wbJossMu.Lock()
+	defer wbJossMu.Unlock()
+	exeName := "joss"
+	if runtime.GOOS == "windows" {
+		exeName += ".exe"
 	}
-	return wbJossBin
+	if wbJossDir != "" {
+		out := filepath.Join(wbJossDir, exeName)
+		if info, err := os.Stat(out); err == nil && info.Mode().IsRegular() {
+			return out
+		}
+	}
+	root := wbRepoRoot(t)
+	if wbJossDir == "" {
+		buildDir := filepath.Join(root, "build")
+		if err := os.MkdirAll(buildDir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		dir, err := os.MkdirTemp(buildDir, "joss-wb-cli-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wbJossDir = dir
+	} else if err := os.MkdirAll(wbJossDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(wbJossDir, exeName)
+	cmd := exec.Command("go", "build", "-tags", "nodb noredis nowebview2", "-o", out, "./cmd/joss")
+	cmd.Dir = root
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build ./cmd/joss failed: %v\n%s", err, output)
+	}
+	return out
 }
 
 func wbBuildWithCLI(t *testing.T, workDir, srcFile, outName, backendFlag string, extraFlags ...string) (string, string, error) {
@@ -166,7 +187,9 @@ func wbRunCLISourceAcrossBackends(t *testing.T, name, source string, backends []
 	return interpOut
 }
 
-func wbCopyDir(t *testing.T, src, dst string) {
+// Copy only application inputs. Never carry credentials, uploads, sessions or
+// an existing database from a developer checkout into an executable.
+func copyJosSecurityFixture(t *testing.T, src, dst string) {
 	t.Helper()
 	err := filepath.Walk(src, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -176,11 +199,24 @@ func wbCopyDir(t *testing.T, src, dst string) {
 		if err != nil {
 			return err
 		}
-		if rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) ||
-			rel == "build" || strings.HasPrefix(rel, "build"+string(filepath.Separator)) {
+		first, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
+		switch first {
+		case ".", "app", "assets", "config", "plugins", "public", "main.joss", "routes.joss", "api.joss", "joss.yaml", "joss.lock":
+		default:
 			if info.IsDir() {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		if !info.IsDir() && !info.Mode().IsRegular() {
+			return nil
+		}
+		switch strings.ToLower(info.Name()) {
+		case "env.joss", ".env", "env.enc":
+			return nil
+		}
+		switch strings.ToLower(filepath.Ext(rel)) {
+		case ".pem", ".key", ".sqlite", ".db":
 			return nil
 		}
 		target := filepath.Join(dst, rel)
@@ -689,6 +725,7 @@ $buf->free();
 // ============================================================================
 
 func TestWhiteBoxAudit_04_HTTPConcurrentMultipartMiddlewareSessions(t *testing.T) {
+	t.Setenv("JOSS_ENV_KEY", envrand.Text())
 	dir := t.TempDir()
 	// Create a sensitive file on disk in server working dir to test static path exposure
 	_ = os.WriteFile(filepath.Join(dir, "env.joss"), []byte("APP_KEY=top_secret_audit_key\nJWT_SECRET=super_jwt_secret_123456\n"), 0644)
@@ -1865,6 +1902,7 @@ print("SMTP_EMPTY:" . strval(SmtpClient::send("", "Subj", "Body")));
 // ============================================================================
 
 func TestWhiteBoxAudit_08_PluginsJPAndJosSecurityDefaultBuild(t *testing.T) {
+	t.Setenv("JOSS_ENV_KEY", envrand.Text())
 	jossBin := wbBuildJossCLI(t)
 
 	t.Run("jp_plugin_package_build_and_dispatch", func(t *testing.T) {
@@ -1935,7 +1973,10 @@ print("JP_RES:" . strval($r1));
 			t.Skipf("external project %s not present in checkout", srcDir)
 		}
 		tmpDir := t.TempDir()
-		wbCopyDir(t, srcDir, tmpDir)
+		copyJosSecurityFixture(t, srcDir, tmpDir)
+		if err := os.WriteFile(filepath.Join(tmpDir, "env.joss"), []byte("APP_ENV=testing\nHOST=127.0.0.1\nDB=sqlite\nDB_PATH=database.sqlite\nAPP_KEY="+envrand.Text()+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
 
 		// 1. Strict native build (--native --backend=llvm)
 		outExeStrict := filepath.Join(tmpDir, "build", "jossec_llvm.exe")

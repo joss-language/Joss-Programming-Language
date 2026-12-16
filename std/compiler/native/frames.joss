@@ -1,0 +1,270 @@
+// Ordered alternatives describe one complete, balanced entry/exit pair.
+// An operand index of zero means all inputs are constants. Otherwise the
+// one-based slot receives a slice of the aligned size or its negation.
+struct NativeFrameStep {
+    string form,
+    array<int> operands,
+    int sizeSlot,
+    int sourceBit,
+    int width,
+    bool negative
+}
+
+struct NativeFramePlan {
+    int maximum,
+    int zeroMask,
+    array<NativeFrameStep> entry,
+    array<NativeFrameStep> exitSteps
+}
+
+// Encoding of frame-relative register saves and restores.
+struct NativeSaveABI {
+    string store,
+    string load,
+    int base,
+    int scale,
+    array<int> registers
+}
+
+// Argument slots use the stack pointer until the callee establishes a frame.
+struct NativeStackABI {
+    int slotBytes,
+    int headerBytes,
+    bool descending,
+    int homeBytes,
+    int linkBytes,
+    array<int> registers,
+    NativeSaveABI saved
+}
+
+// Spill arguments before assigning registers. The closure entry and
+// environment must survive every move, including a long stack address.
+struct NativeCallPlan {
+    int scratch,
+    int entry,
+    int environment,
+    bool reverseSpills,
+    array<int> registerOrder
+}
+
+public func nativeCallPlan(NativeFrameABI $abi): NativeCallPlan {
+    array<int> $order = []
+    int $n = count($abi->stack->registers)
+    int $i = 0
+    while ($i < $n) {
+        $order [] = $abi->stack->descending ? $n - 1 - $i : $i
+        $i = $i + 1
+    }
+    ($abi->cpu == "amd64") ? {
+        return new NativeCallPlan(0, 11, 10, true, $order)
+    }
+    guard ($abi->cpu == "arm64") : {
+        throw "Unsupported internal call ABI"
+    }
+    return new NativeCallPlan(16, 9, 10, false, $order)
+}
+
+// Preserve the entry across argument materialization. A closure uses
+// the same invocation sequence in a worker as in an ordinary function.
+struct NativeInvocation {
+    array<NativeFrameStep> output,
+    array<NativeFrameStep> preserve,
+    array<NativeFrameStep> invoke,
+    array<NativeFrameStep> direct,
+    array<NativeFrameStep> spill,
+    int spillBase,
+    array<NativeFramePlan> outgoing
+}
+
+public func nativeInvocation(NativeFrameABI $abi, NativeCallPlan $call): NativeInvocation {
+    int $entry = $call->entry
+    ($abi->cpu == "amd64") ? {
+        int $env = $call->environment
+        return new NativeInvocation([
+        frameFixed("amd64.SubtractSmall", [4, 16]),
+        frameFixed("amd64.AddressStackOffset8", [2, 4, 32])
+        ], [
+        frameFixed("amd64.LoadStackOffset8", [$env, 4, 32]),
+        frameFixed("amd64.AddSmall", [4, 16]),
+        frameFixed("amd64.Mov", [$entry, 0])
+        ], [
+        frameFixed("amd64.Mov", [0, $env]),
+        new NativeFrameStep("amd64.MoveIntExt", [$env, 0], 2, 0, 32, false),
+        frameFixed("amd64.CallHigh", [$entry])
+        ], [
+        new NativeFrameStep("amd64.MoveIntExt", [$env, 0], 2, 0, 32, false)
+        ], [
+        new NativeFrameStep("amd64.StoreStackOffset32", [$call->scratch, 4, 0], 3, 0, 32, false)
+        ], 4, [])
+    }
+    guard ($abi->cpu == "arm64") : {
+        throw "JOSS-FRAME: unknown invocation ABI"
+    }
+    // X9 and X10 stay live. Use the transfer scratch for large areas,
+    // before writing arguments and after receiving the result in X0.
+    int $scratch = $call->scratch
+    int $sp = 31
+    NativeFrameStep $lo = new NativeFrameStep("arm64.MovZ", [$scratch, 0, 0], 2, 0, 16, false)
+    NativeFrameStep $hi = new NativeFrameStep("arm64.MovK", [$scratch, 0, 1], 2, 16, 16, false)
+    return new NativeInvocation([
+    frameFixed("arm64.SubImm", [$sp, $sp, 16]),
+    frameFixed("arm64.AddImm", [1, $sp, 0])
+    ], [
+    frameFixed("arm64.Ldr", [$call->environment, $sp, 0]),
+    frameFixed("arm64.AddImm", [$sp, $sp, 16]),
+    frameFixed("arm64.MovReg", [$entry, 0])
+    ], [frameFixed("arm64.Blr", [$entry])], [], [], $sp, [
+    new NativeFramePlan(4095, 0,
+    [new NativeFrameStep("arm64.SubImm", [$sp, $sp, 0], 3, 0, 12, false)],
+    [new NativeFrameStep("arm64.AddImm", [$sp, $sp, 0], 3, 0, 12, false)]),
+    new NativeFramePlan(2147483647, 0,
+    [$lo, $hi, frameFixed("arm64.SubExtended", [$sp, $sp, $scratch])],
+    [$lo, $hi, frameFixed("arm64.AddExtended", [$sp, $sp, $scratch])])
+    ])
+}
+
+// Clear unused argument registers in the same order as ordinary transfers.
+public func nativeEmptyArgument(NativeFrameABI $abi, int $reg): array<NativeFrameStep> {
+    ($abi->cpu == "amd64") ? {
+        string $form = ($reg < 8) ? "amd64.Xor32Low" : "amd64.Xor32Ext"
+        return [frameFixed($form, [$reg, $reg])]
+    }
+    guard ($abi->cpu == "arm64") : {
+        throw "JOSS-FRAME: unsupported argument register"
+    }
+    return [frameFixed("arm64.MovZ", [$reg, 0, 0])]
+}
+
+struct NativeFrameABI {
+    string cpu,
+    int alignment,
+    int minimum,
+    NativeStackABI stack,
+    array<NativeFramePlan> plans
+}
+
+private func frameFixed(string $form, array<int> $operands): NativeFrameStep {
+    return new NativeFrameStep($form, $operands, 0, 0, 0, false)
+}
+
+private func amd64FramePlan(int $maximum, string $adjust, int $width): NativeFramePlan {
+    int $fp = 5
+    int $sp = 4
+    array<NativeFrameStep> $entry = [
+    frameFixed("amd64.PushLow", [$fp]),
+    frameFixed("amd64.Mov", [$fp, $sp]),
+    new NativeFrameStep($adjust, [$sp, 0], 2, 0, $width, false)
+    ]
+    array<NativeFrameStep> $end = [
+    frameFixed("amd64.Mov", [$sp, $fp]),
+    frameFixed("amd64.PopLow", [$fp]),
+    frameFixed("amd64.Return", [])
+    ]
+    return new NativeFramePlan($maximum, 0, $entry, $end)
+}
+
+public func nativeAMD64Frames(): NativeFrameABI {
+    return new NativeFrameABI("amd64", 16, 32, new NativeStackABI(8, 0, true, 32, 16, [1, 2, 8, 9], new NativeSaveABI("amd64.StoreOffset32", "amd64.LoadOffset32", 5, 1, [3, 12, 13, 14, 15])), [
+    amd64FramePlan(127, "amd64.Subtract64Imm8", 8),
+    amd64FramePlan(2147483647, "amd64.Subtract64Imm32", 32)
+    ])
+}
+
+// Frames that cannot use the pair's signed displacement are adjusted
+// separately. X9 is volatile and the stack remains aligned throughout.
+private func arm64FramePlan(int $maximum, int $zeroMask): NativeFramePlan {
+    int $sp = 31
+    int $fp = 29
+    int $scratch = 9
+    array<NativeFrameStep> $entry = []
+    array<NativeFrameStep> $end = []
+    ($maximum <= 504) ? {
+        $entry [] = new NativeFrameStep("arm64.SaveFrame", [0], 1, 3, 7, true)
+        $end [] = new NativeFrameStep("arm64.RestoreFrame", [0], 1, 3, 7, false)
+    } : {
+        $end [] = frameFixed("arm64.LoadFrame", [])
+        ($maximum <= 4095) ? {
+            $entry [] = new NativeFrameStep("arm64.SubImm", [$sp, $sp, 0], 3, 0, 12, false)
+            $end [] = new NativeFrameStep("arm64.AddImm", [$sp, $sp, 0], 3, 0, 12, false)
+        } : {
+            bool $highOnly = $zeroMask != 0
+            int $half = $highOnly ? 1 : 0
+            NativeFrameStep $start = new NativeFrameStep("arm64.MovZ", [$scratch, 0, $half], 2, $half * 16, 16, false)
+            $entry [] = $start
+            $end [] = $start
+            (!$highOnly && $maximum > 65535) ? {
+                NativeFrameStep $high = new NativeFrameStep("arm64.MovK", [$scratch, 0, 1], 2, 16, 16, false)
+                $entry [] = $high
+                $end [] = $high
+            }
+            $entry [] = frameFixed("arm64.SubStack", [])
+            $end [] = frameFixed("arm64.AddStack", [])
+        }
+        $entry [] = frameFixed("arm64.StoreFrame", [])
+    }
+    $entry [] = frameFixed("arm64.AddImm", [$fp, $sp, 0])
+    $end [] = frameFixed("arm64.Ret", [30])
+    return new NativeFramePlan($maximum, $zeroMask, $entry, $end)
+}
+
+public func nativeARM64Frames() : NativeFrameABI {
+    return new NativeFrameABI("arm64", 16, 16, new NativeStackABI(8, 16, false, 0, 0, [0, 1, 2, 3, 4, 5, 6, 7], new NativeSaveABI("arm64.Str", "arm64.Ldr", 29, 8, [19, 20, 21, 22, 23, 24, 25, 26, 27, 28])), [
+    arm64FramePlan(504, 0),
+    arm64FramePlan(4095, 0),
+    arm64FramePlan(65535, 0),
+    arm64FramePlan(2147483647, 65535),
+    arm64FramePlan(2147483647, 0)
+    ])
+}
+
+// The extended add accepts either SP or FP. X17 is volatile and distinct
+// from X16, which carries the stack argument during a memory-to-memory move.
+struct NativeStackAddress {
+    int base,
+    int scratch,
+    array<NativeFrameStep> steps
+}
+
+public func nativeStackAddresses(NativeFrameABI $abi): array<NativeStackAddress> {
+    array<NativeStackAddress> $plans = []
+    ($abi->cpu == "arm64") ? {
+        int $scratch = 17
+        foreach ([$abi->stack->saved->base, 31] as $base) {
+            array<NativeFrameStep> $steps = [
+            new NativeFrameStep("arm64.MovZ", [$scratch, 0, 0], 2, 0, 16, false),
+            new NativeFrameStep("arm64.MovK", [$scratch, 0, 1], 2, 16, 16, false),
+            frameFixed("arm64.AddExtended", [$scratch, $base, $scratch])
+            ]
+            $plans [] = new NativeStackAddress($base, $scratch, $steps)
+        }
+    }
+    return $plans
+}
+
+// Touch each page before moving the stack pointer across the Windows guard.
+// The AMD64 entry also pushes the old frame pointer. No incoming argument,
+// closure environment or return address is used as a temporary.
+struct NativeStackWalk {
+    string platform,
+    int stride,
+    int entryBytes,
+    array<NativeFrameStep> steps
+}
+
+public func nativeStackWalk(NativeFrameABI $abi) : NativeStackWalk {
+    ($abi->cpu == "amd64") ? {
+        return new NativeStackWalk("windows", 4096, 8, [
+        new NativeFrameStep("amd64.LoadStackOffset32", [11, 4, 0], 3, 0, 32, true)
+        ])
+    }
+    guard ($abi->cpu == "arm64") : {
+        throw "JOSS-FRAME: unknown platform stack"
+    }
+    int $scratch = 17
+    return new NativeStackWalk("windows", 4096, 0, [
+    new NativeFrameStep("arm64.MovZ", [$scratch, 0, 0], 2, 0, 16, false),
+    new NativeFrameStep("arm64.MovK", [$scratch, 0, 1], 2, 16, 16, false),
+    frameFixed("arm64.SubExtended", [$scratch, 31, $scratch]),
+    frameFixed("arm64.Ldr", [31, $scratch, 0])
+    ])
+}

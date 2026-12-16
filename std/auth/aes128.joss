@@ -1,5 +1,21 @@
-// AES-128 block encryption. SubBytes is computed without a secret-indexed table.
+// AES-128 and AES-256 block encryption. SubBytes is computed without a secret-indexed table.
 public class JossAES128 {
+    private JossAESBlock $block
+
+    public func Init(array<int> $key): void {
+        guard (count($key) == 16) : {
+            throw "AES-128 requires a 16-byte key"
+        }
+        $this->block = new JossAESBlock($key)
+    }
+
+    public func encrypt(array<int> $input): array<int> {
+        return $this->block->encrypt($input)
+    }
+}
+
+public class JossAESBlock {
+    private int $rounds
     private array<int> $keys
 
     private static func xtime(int $a): int {
@@ -40,24 +56,27 @@ public class JossAES128 {
     }
 
     public func Init(array<int> $key) : void {
-        guard (count($key) == 16) : {
-            throw "AES-128 requires a 16-byte key"
+        int $width = count($key)
+        guard ($width == 16 || $width == 32) : {
+            throw "AES requires a 16-byte or 32-byte key"
         }
+        $this->rounds = ($width == 16) ? 10 : 14
+        int $expanded = 16 * ($this->rounds + 1)
         array<int> $keys = []
         foreach ($key as $byte) {
             guard ($byte >= 0 && $byte <= 255) : {
-                throw "Invalid AES-128 key byte"
+                throw "Invalid AES key byte"
             }
             $keys [] = $byte
         }
         int $roundConstant = 1
-        int $offset = 16
-        while ($offset < 176) {
+        int $offset = $width
+        while ($offset < $expanded) {
             int $a = $keys [$offset - 4]
             int $b = $keys [$offset - 3]
             int $c = $keys [$offset - 2]
             int $d = $keys [$offset - 1]
-            ($offset % 16 == 0) ? {
+            ($offset % $width == 0) ? {
                 int $previous = $a
                 $a = __joss_bit_xor(self::subByte($b), $roundConstant)
                 $b = self::subByte($c)
@@ -65,10 +84,17 @@ public class JossAES128 {
                 $d = self::subByte($previous)
                 $roundConstant = self::xtime($roundConstant)
             }
-            $keys [] = __joss_bit_xor($keys [$offset - 16], $a)
-            $keys [] = __joss_bit_xor($keys [$offset - 15], $b)
-            $keys [] = __joss_bit_xor($keys [$offset - 14], $c)
-            $keys [] = __joss_bit_xor($keys [$offset - 13], $d)
+            ($width == 32 && $offset % 32 == 16) ? {
+                $a = self::subByte($a)
+                $b = self::subByte($b)
+                $c = self::subByte($c)
+                $d = self::subByte($d)
+            }
+            int $back = $offset - $width
+            $keys [] = __joss_bit_xor($keys [$back], $a)
+            $keys [] = __joss_bit_xor($keys [$back + 1], $b)
+            $keys [] = __joss_bit_xor($keys [$back + 2], $c)
+            $keys [] = __joss_bit_xor($keys [$back + 3], $d)
             $offset += 4
         }
         $this->keys = $keys
@@ -90,7 +116,7 @@ public class JossAES128 {
         }
     }
 
-    public func encrypt(array<int> $input): array<int> {
+    public func encrypt(array<int> $input) : array<int> {
         guard (count($input) == 16) : {
             throw "AES encryption requires a 16-byte block"
         }
@@ -107,14 +133,14 @@ public class JossAES128 {
         }
         array<int> $shift = [0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12, 1, 6, 11]
         int $round = 1
-        while ($round <= 10) {
+        while ($round <= $this->rounds) {
             array<int> $next = []
             $i = 0
             while ($i < 16) {
                 $next [] = self::subByte($state [$shift [$i]])
                 $i++
             }
-            ($round < 10) ? {
+            ($round < $this->rounds) ? {
                 self::mixColumns($next)
             }
             $i = 0

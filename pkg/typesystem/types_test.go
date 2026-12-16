@@ -225,3 +225,13 @@ func TestAssignableLawsForPublishedStructuralTypes(t *testing.T) {
 		}
 	}
 }
+func TestClosureReferenceSignature(t *testing.T) {
+	sig := NewCallableSignature([]CallableParameter{{Type: Parse("string")}, {Type: Parse("int"), ByReference: true}}, Parse("void"))
+	params := sig.CallableSignature()
+	if len(params) != 2 || params[0].ByReference || !params[1].ByReference || params[1].Type.Kind != Int {
+		t.Fatalf("%+v", params)
+	}
+	if sig.Name == NewCallable(sig.CallableParameters(), Parse("void")).Name {
+		t.Fatal("lost passing mode")
+	}
+}

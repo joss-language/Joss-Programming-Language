@@ -1,25 +1,32 @@
-// Canonical pure-Joss low-level collections, bump-pointer Arena, and GC stats
-// (`std/mem/collections.joss`) backed directly by `JossOS::allocRaw`/`freeRaw`.
+// Internal bump allocator. Allocations are borrowed until reset or free.
 public class JossRawArena {
-    public int $base = 0
-    public int $cap = 0
-    public int $used = 0
-    public int $resets = 0
+    private int $base = 0
+    private int $cap = 0
+    private int $used = 0
 
     public func Init(int $capacity = 65536): void {
-        int $c = ($capacity > 0) ? $capacity : 65536
-        $this->base = JossOS::allocRaw($c)
-        $this->cap = ($this->base != 0) ? $c : 0
-        $this->used = 0
-        $this->resets = 0
+        int $c = ($capacity == 0) ? 65536 : $capacity
+        int $next = JossOS::allocRaw($c)
+        guard ($next != 0) : {
+            throw "JOSS-MEM-007: unable to allocate arena"
+        }
+        $this->free()
+        $this->base = $next
+        $this->cap = $c
     }
 
     public func alloc(int $bytes): int {
-        int $aligned = intval(($bytes + 15) / 16) * 16
-        ($aligned <= 0) ? {
-            $aligned = 16
+        guard ($this->base != 0 && $bytes >= 0 && $bytes <= $this->cap - $this->used) : {
+            return 0
         }
-        ($this->used + $aligned > $this->cap) ? {
+        // cap is bounded by allocRaw at MaxInt64 - 16. Use integer
+        // arithmetic for alignment, including requests beyond 2^53.
+        int $aligned = ($bytes > 0) ? $bytes : 16
+        int $tail = $aligned % 16
+        ($tail != 0) ? {
+            $aligned = $aligned + (16 - $tail)
+        }
+        ($aligned > $this->cap - $this->used) ? {
             return 0
         }
         int $ptr = $this->base + $this->used
@@ -29,57 +36,56 @@ public class JossRawArena {
 
     public func reset() : void {
         $this->used = 0
-        $this->resets = $this->resets + 1
     }
 
     public func free() : void {
-        ($this->base != 0) ? {
-            JossOS::freeRaw($this->base)
-            $this->base = 0
-        }
+        int $owned = $this->base
+        $this->base = 0
         $this->cap = 0
         $this->used = 0
+        JossOS::freeRaw($owned)
     }
 }
 
 public class JossRawVec {
-    public int $ptr = 0
+    private int $handle = 0
+    // Compatibility snapshots. Bounds always come from the owned header.
     public int $len = 0
     public int $cap = 0
 
-    public func Init(int $initialCap = 8) : void {
-        int $c = ($initialCap > 0) ? $initialCap : 8
-        $this->ptr = JossOS::allocRaw($c * 8)
-        $this->cap = ($this->ptr != 0) ? $c : 0
-        $this->len = 0
+    public func Init(int $initialCap = 8): void {
+        int $next = __joss_arr_new($initialCap)
+        guard ($next != 0) : {
+            throw "JOSS-MEM-007: unable to allocate vector"
+        }
+        $this->free()
+        $this->handle = $next
+        $this->cap = __joss_mem_read_word($next + 16)
     }
 
     public func reserve(int $minCap): bool {
-        ($minCap <= $this->cap) ? {
-            return true
-        }
-        int $newCap = ($this->cap > 0) ? ($this->cap * 2) : 8
-        while ($newCap < $minCap) {
-            $newCap = $newCap * 2
-        }
-        int $newPtr = JossOS::allocRaw($newCap * 8)
-        ($newPtr == 0) ? {
+        guard (__joss_arr_reserve($this->handle, $minCap)) : {
             return false
         }
-        ($this->ptr != 0) ? {
-            JossOS::freeRaw($this->ptr)
-        }
-        $this->ptr = $newPtr
-        $this->cap = $newCap
+        $this->cap = __joss_mem_read_word($this->handle + 16)
         return true
     }
 
-    public func free() : void {
-        ($this->ptr != 0) ? {
-            JossOS::freeRaw($this->ptr)
-            $this->ptr = 0
-        }
+    public func push(int $value): void {
+        __joss_arr_push_i64($this->handle, $value)
+        $this->len = __joss_arr_len($this->handle)
+        $this->cap = __joss_mem_read_word($this->handle + 16)
+    }
+
+    public func get(int $index): int {
+        return __joss_arr_get_i64($this->handle, $index)
+    }
+
+    public func free(): void {
+        int $owned = $this->handle
+        $this->handle = 0
         $this->cap = 0
         $this->len = 0
+        __joss_arr_destroy($owned)
     }
 }

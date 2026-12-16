@@ -72,7 +72,7 @@ Durante a auditoria do código-fonte e a execução de testes, registraram-se os
 2. **Comportamento não mutante de `array_pop` e `array_shift`**:
    - As funções globais `array_pop($arr)` e `array_shift($arr)` devolvem o último ou primeiro elemento sem reduzir o comprimento do slice original, diferentemente do método mutante `$arr->pop()`.
 3. **Diferenças entre metadados publicados e retorno dinâmico em alguns built-ins**:
-   - Certas funções herdadas (`boolval`, `json`, `microtime`, `strpos`, `base64_decode`, `array_merge`) têm assinaturas estáticas simplificadas em `builtins.go`, embora em tempo de execução devolvam tipos compostos ou booleanos em caso de falha.
+   - Certas funções herdadas (`json`, `microtime`, `base64_decode`, `array_merge`) têm assinaturas estáticas simplificadas em `builtins.go`, embora em tempo de execução devolvam tipos compostos ou booleanos em caso de falha.
 
 ---
 

@@ -1,0 +1,29 @@
+extern "C" library "" {
+private func __joss_active_arena(): int
+private func __joss_gc_alloc(int $size): int
+}
+
+// Platform reads may still be writing while a collector scans other roots.
+// Only GC payloads have a flags word. Arena storage must never touch it.
+private func __joss_managed_leaf_bytes(int $requested): int {
+    guard ($requested > 0 && $requested <= 281474976710656) : {
+        throw "JOSS-MEM-007: invalid byte allocation size"
+    }
+    int $owner = 0
+    unsafe {
+        (__joss_active_arena() != 0) ? {
+            return __joss_managed_alloc($requested)
+        }
+        int $size = ($requested < 16) ? 16 : (($requested + 7) >> 3) << 3
+        $owner = __joss_gc_alloc($size)
+        ($owner != 0) ? {
+            explicit * int $flags = $owner - 8
+            int $bits = * $flags
+            // Preserve page ownership and all other collector flags.
+            (($bits >> 3) % 2 == 0) ? {
+                (* $flags) = $bits + 8
+            }
+        }
+    }
+    return $owner
+}

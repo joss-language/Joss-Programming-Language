@@ -1,0 +1,15 @@
+// Existence concerns the slot itself. Its value may be zero, false or null.
+private func __joss_index_present(mixed $items, mixed $key): bool {
+    (is_array($items)) ? {
+        guard (is_int($key)) : {
+            return false
+        }
+        int $index = intval($key)
+        return $index >= 0 && $index < count($items)
+    }
+    guard (is_map($items) && (is_string($key) || is_int($key))) : {
+        return false
+    }
+    string $name = strval($key)
+    return $name != "" && array_key_exists($name, $items)
+}

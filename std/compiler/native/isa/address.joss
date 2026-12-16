@@ -1,0 +1,24 @@
+// Operand 0 is the data register, operand 1 the address base.
+// Operand 2 holds the signed displacement at the selected width.
+public func nativeAMD64AddressForms(): array<NativeRegisterForm> {
+    return [
+    new NativeRegisterForm("amd64.Load", 3, 35656, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 16), new NativeRegisterField(1, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.LoadOffset8", 4, 4229960, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 16), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 8, 24)]),
+    new NativeRegisterForm("amd64.LoadOffset32", 7, 8424264, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 16), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 32, 24)]),
+    new NativeRegisterForm("amd64.LoadStack", 4, 537168712, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.LoadStackOffset8", 5, 541363016, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 8, 32)]),
+    new NativeRegisterForm("amd64.LoadStackOffset32", 8, 545557320, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 32, 32)]),
+    new NativeRegisterForm("amd64.Store", 3, 35144, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 16), new NativeRegisterField(1, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.StoreOffset8", 4, 4229448, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 16), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 8, 24)]),
+    new NativeRegisterForm("amd64.StoreOffset32", 7, 8423752, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 16), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 32, 24)]),
+    new NativeRegisterForm("amd64.StoreStack", 4, 537168200, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.StoreStackOffset8", 5, 541362504, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 8, 32)]),
+    new NativeRegisterForm("amd64.StoreStackOffset32", 8, 545556808, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 32, 32)]),
+    new NativeRegisterForm("amd64.Address", 3, 36168, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 16), new NativeRegisterField(1, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.AddressOffset8", 4, 4230472, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 16), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 8, 24)]),
+    new NativeRegisterForm("amd64.AddressOffset32", 7, 8424776, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 16), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 32, 24)]),
+    new NativeRegisterForm("amd64.AddressStack", 4, 537169224, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.AddressStackOffset8", 5, 541363528, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 8, 32)]),
+    new NativeRegisterForm("amd64.AddressStackOffset32", 8, 545557832, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 32, 32)])
+    ]
+}

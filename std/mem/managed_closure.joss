@@ -1,0 +1,53 @@
+// IR supplies the entry and environment as native handles. Both the
+// environment and this three-word box belong to the active managed scope.
+private func __joss_managed_closure_alloc(int $entry, int $environment): int {
+    guard ($entry != 0) : {
+        throw "JOSS-MEM-007: missing closure entry"
+    }
+    int $box = __joss_managed_alloc(24)
+    guard ($box != 0) : {
+        throw "JOSS-MEM-007: unable to allocate closure"
+    }
+    unsafe {
+        explicit * int $tag = $box
+        explicit * int $code = $box + 8
+        explicit * int $context = $box + 16
+        (* $tag) = - 9110039102727651319
+        (* $code) = $entry
+        (* $context) = $environment
+    }
+    return $box
+}
+
+// The caller provides one temporary word for the hidden environment.
+// Plain function references carry no environment. No shared scratch state.
+private func __joss_managed_closure_prepare(int $value, int $output): int {
+    guard ($value != 0 && $output != 0) : {
+        throw "JOSS-MEM-007: missing callable or environment slot"
+    }
+    // A direct code label may be unaligned. Only managed boxes have
+    // a word-aligned header. No environment is shared across calls.
+    int $entry = $value
+    int $environment = 0
+    ($value >= 4194304 && $value < 281474976710656 && ($value % 8) == 0) ? {
+        unsafe {
+            explicit * int $tag = $value
+            ((* $tag) == - 9110039102727651319) ? {
+                explicit * int $code = $value + 8
+                explicit * int $context = $value + 16
+                $entry = * $code
+                $environment = * $context
+            } : {
+                $entry = joss_unbox_value($value)
+            }
+        }
+    }
+    guard ($entry != 0) : {
+        throw "JOSS-MEM-007: empty callable entry"
+    }
+    unsafe {
+        explicit * int $slot = $output
+        (* $slot) = $environment
+    }
+    return $entry
+}

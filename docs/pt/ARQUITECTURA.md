@@ -39,11 +39,57 @@ flowchart TD
 
 Todos os comandos de execução e compilação do usuário (`joss run`, `joss server start`, `joss program start`, `joss build`, `joss test`, `joss eval`, `joss repl` e `joss emit-ir`) operam **100% sobre Joss Native (`BackendNative` x86_64 e AArch64)** com **zero Rust e zero runtime C11 no núcleo** (garantido por `TestArchitecture_ZeroRustAndZeroCInCore` e `TestArchitecture_ZeroGoRuntimeEngineOrLegacyRunner`).
 
-O runtime completo vive em **Joss puro (`std/*.joss`)** apoiado em vínculos `extern` declarativos para DLLs e syscalls do sistema operacional (`kernel32.dll`, `ws2_32.dll`, `bcrypt.dll`, `winsqlite3.dll`, `libc`, `libsqlite3`):
+A biblioteca padrão em **Joss (`std/*.joss`)** compartilha lógica entre plataformas e usa vínculos `extern` e adaptadores nativos para acessar o sistema operacional.
+
+Os planos em `std/compiler/native/constants.joss` descrevem como AMD64 e ARM64 carregam constantes. `addresses.joss` define endereços absolutos e relativos à página em ARM64. O adaptador de inicialização em Go ainda resolve símbolos e importações para JIT e AOT.
+
+Nas chamadas internas, `std/compiler/native/frames.joss` define a ordem dos argumentos e reserva os registradores de entrada e ambiente das funções com capturas. O adaptador em Go valida o plano, coloca primeiro os argumentos na pilha e depois carrega os registradores. As duas CPUs compartilham o mapeamento dos parâmetros para posições locais. As chamadas externas mantêm a ABI da plataforma.
+
+Em AMD64 e ARM64, `std/compiler/native/call_targets.joss` define os redirecionamentos de chamadas diretas, internas e do runtime. O adaptador verifica se o programa inclui a função necessária. A ligação falha explicitamente se faltar `__joss_dev_view_chunk`.
+
+As regras em `std/compiler/native/call_targets.joss` selecionam as conversões de `intval`, `floatval` e `doubleval`. As sequências numéricas são definidas em `arithmetic.joss`. Após a otimização da IR, `values.joss` determina quais conversões preservam a representação e qual etiqueta cada valor requer. `std/mem/box.joss` reserva duas palavras gerenciadas para o cabeçalho e o dado. O decimal conserva o ponteiro para suas partes com a etiqueta 10. `std/mem/value_words.joss` recupera o dado sem alterar as vistas de bytes.
+
+O verificador rejeita receptores constantes de um `struct`, inclusive os que passam por cópias SSA ou conversões de palavra. Para receptores sem alocação direta, `GuardStructAccesses` verifica antes de cada leitura ou escrita o endereço mínimo, o alinhamento e se toda a estrutura cabe no intervalo de endereços gerenciados. A propriedade e a vida útil do armazenamento exigem verificações independentes.
+
+`std/mem/word_format.joss` formata valores e escreve na saída padrão ou na saída de erros com os descritores 1 e 2, respectivamente. Uma escrita parcial continua a partir do primeiro byte pendente. Se o sistema indicar um erro ou deixar de avançar, Joss lança `ConsoleWriteError`.
+
+`std/mem/managed_object.joss` inicializa objetos com o tamanho do descritor verificado. Os campos dinâmicos são pesquisados por nome em uma lista de nós gerenciados. O mesmo código delega as operações de mapas a `managed_map.joss`. A leitura de uma string sem valor retorna a string vazia nas duas arquiteturas. O verificador acompanha as referências a buffers em variáveis locais quando o endereço não escapa e todos os caminhos concordam quanto ao valor armazenado.
+
+Em AMD64 e ARM64, as classes reservam duas palavras para o nome da classe e a lista de campos dinâmicos. O primeiro campo fixo começa no byte 16. As estruturas e os ambientes de closures mantêm o primeiro campo no byte 8. O verificador rejeita o uso comprovado de um buffer liberado. Dentro de um bloco `try` com tratador, os métodos verificados de JossBuffer preservam a exceção capturável `JOSS-MEM-007`.
+
+Quando o receptor é `mixed`, o compilador fornece os deslocamentos verificados para o nome solicitado. Joss seleciona o correspondente ao tipo real. A leitura e a escrita compartilham o armazenamento do acesso tipado. Um campo ausente em uma estrutura gera um erro antes de acessar os dados.
+
+O descritor também identifica campos inteiros, de ponto flutuante e booleanos para preservar sua representação ao cruzar o limite de `mixed`. Uma escrita escalar incompatível falha antes de modificar o campo. `std/system/exception.joss` implementa a mensagem e o código de `Exception`, incluindo valores padrão, com métodos comuns de Joss. O desenrolamento da pilha ainda depende do backend.
+
+`std/mem/managed_string.joss` mede o tamanho em bytes, compara e concatena strings nativas. Uma vista binária preserva o tamanho, incluindo os zeros internos. A cópia usa palavras inteiras quando os dois endereços estão alinhados e trata os demais bytes individualmente. O proprietário do resultado reserva espaço para o terminador.
+
+As duas CPUs usam `std/mem/managed_string.joss` para criar uma string de um octeto e consultar o comprimento binário. A consulta retorna −1 para texto terminado em NUL. `std/mem/managed_leaf.joss` diferencia o armazenamento da requisição daquele gerenciado pelo coletor. Apenas o segundo recebe uma marca para impedir a varredura de bytes durante a recepção, a leitura de arquivos e o carregamento do ambiente. O cabeçalho de um arquivo binário mantém a referência ao conteúdo e continua visível para o coletor. A camada TLS de `std/net/socket_object.joss` especifica a operação de conexão, leitura ou escrita antes de chamar o adaptador de plataforma.
+
+As chamadas internas diretas e indiretas compartilham o plano de argumentos de `std/compiler/native/frames.joss`. O adaptador carrega os valores e consome as etapas para registradores vazios e argumentos na pilha. O verificador acompanha a origem dos ponteiros em variáveis locais cujo endereço não escapa quando todos os caminhos de entrada coincidem.
+
+O módulo `std/mem/managed_closure.joss` cria a representação de uma função com capturas e recupera sua entrada e seu ambiente. Funções sem capturas podem ter um endereço de código desalinhado. O adaptador reserva uma palavra temporária por chamada para receber o ambiente e a libera antes de posicionar os argumentos.
+
+Chamadas indiretas e tarefas de `Future` usam o mesmo plano de invocação em Joss. No ARM64, o ajuste de pilha de chamadas grandes usa um registrador temporário distinto dos que guardam a entrada e o ambiente. No Windows, cada página é verificada antes de mover o ponteiro da pilha.
+
+Cada instância de uma função com capturas guarda suas variáveis em uma estrutura interna. O compilador ordena os nomes uma vez e verifica os deslocamentos dos campos. As chamadas leem os valores diretamente e as atribuições atualizam o ambiente da instância. Uma variável do tipo `mixed` mantém sua etiqueta dinâmica.
+
+Nas duas arquiteturas, `references.joss` seleciona saltos e chamadas e `comparisons.joss` converte os indicadores da comparação em resultados booleanos ou inteiros. Para dois valores `float` comparáveis, `<=>` retorna -1, 0 ou 1 conforme o primeiro seja menor, igual ou maior que o segundo.
+
+Nas duas CPUs, `arithmetic.joss` define as operações inteiras, de bits e de ponto flutuante. A IR converte a condição em um booleano antes de aplicar `!`. A avaliação de deslocamentos constantes usa os seis bits inferiores do contador, como na execução. Se o imediato não couber, o adaptador usa o plano de registradores. Uma operação sem plano gera um erro.
+
 - `std/sys/os.joss`, `std/mem/arena.joss`, `std/mem/gc.joss`: alocador Arena per-request, Mini-GC e primitivas do sistema operacional.
-- `std/net/socket_native.joss`, `std/http/server.joss`, `std/http/runtime_helpers.joss`, `std/http/client_host.joss`: servidor HTTP/TCP concorrente, WebSockets, sessões, rate-limiting e cliente HTTP em Joss puro.
+- `std/net/socket_native.joss`, `std/http/server.joss`, `std/http/runtime_helpers.joss`, `std/http/client_host.joss` · Servidor HTTP/TCP, sessões, limites de requisições e cliente HTTP.
+- `std/websocket/runtime.joss` · Cada conexão WebSocket usa seu próprio `JossTCPBufferedReader`. Ele preserva os bytes do próximo quadro e reúne cabeçalhos ou mensagens divididos entre leituras TCP.
 - `std/auth/crypto_host.joss`: SHA-256, PBKDF2, HMAC, MD5, JWT e TOTP em Joss puro, com CSPRNG direto do SO (`BCryptGenRandom` / `getrandom`).
 - `std/database/db_native.joss`, `std/database/sqlite_ffi.joss`, `std/database/blueprint.joss`, `std/database/model_native.joss`, `std/database/grandb.joss`: despacho de conexões, adaptador FFI do SQLite, Schema DDL e Model ORM.
+- A fila de tarefas e a decisão de acordar ou iniciar um trabalhador ficam em `std/mem/scheduler_queue.joss` e `std/system/scheduler.joss`. O compilador vincula as mesmas funções quando recebe IR diretamente.
+- Antes do cancelamento, `std/mem/future_cancel.joss` procura o valor na lista de alocações gerenciadas e verifica a marca de Future. Em `std/mem/future_wait.joss`, cada tarefa em espera mantém seu registro até removê-lo da lista. A conclusão avisa todas as tarefas que continuam esperando.
+- Sockets, arquivos e processos compartilham o registro dos eventos de cancelamento em `std/mem/future_io.joss`. Os adaptadores do sistema mantêm o bloqueio enquanto publicam ou removem o evento. Eles liberam o recurso após a remoção. Quando o adaptador assíncrono de arquivos está inativo, as consultas de disponibilidade indicam essa condição e as operações diretas lançam um erro.
+- No Linux e no macOS, `std/net/socket_poll.joss` repete as esperas interrompidas e prioriza o cancelamento quando o socket também está pronto. O adaptador mantém os dois descritores até o fim da espera.
+- No Linux e no macOS, as operações canceláveis de leitura, envio, aceitação, conexão e TLS compartilham os módulos `std/net/socket_*.joss`. Quando uma conexão não bloqueante fica pendente, o runtime aguarda o socket e verifica o valor e o comprimento de `SO_ERROR`. A aceitação, a conexão e o TLS restauram os indicadores originais do descritor antes de retornar.
+- Windows, Linux e macOS compartilham as novas tentativas de leitura e escrita TLS em `std/net/socket_tls.joss`. No Windows, o primeiro evento sinaliza atividade de rede e é redefinido automaticamente. O segundo sinaliza o cancelamento. Se o registro ou a espera falhar, a operação retorna um erro.
+- A saída nativa de `float` e a conversão com `strval` usam `std/math/float_format.joss`, inclusive para valores `mixed`. O formatador trunca a fração após multiplicá-la por 10 000 e exibe quatro dígitos. Para magnitudes a partir de 2⁶³, reconstrói o inteiro representado em grupos de nove dígitos para evitar exceder o limite de `int`.
+- Em tarefas assíncronas, `std/date/task_timer.joss` registra e libera o evento de espera de `sleep` e `usleep`, mesmo se a tarefa for cancelada ou o temporizador falhar ao iniciar. `std/date/timer_queue.joss` ordena os prazos e preserva a ordem de inserção em caso de empate. A thread nativa só precisa consultar o início da fila.
 - `std/date/datetime.joss`, `std/json/decoder.joss`, `std/system/io_streams.joss`, `std/system/cron_host.joss`, `std/system/cron_scheduler.joss`: datas, JSON, streams de arquivos e tarefas Cron em Joss puro.
 - **Bibliotecas do sistema e do aplicativo** podem ser declaradas com `extern`. O backend nativo emite as chamadas diretamente. Veja o [exemplo com uma biblioteca C](CLI.md#extern).
 
@@ -130,6 +176,8 @@ empacotar escalares para parâmetros `mixed` e adaptar um array tipado a
 `array` preservando sua representação. O receptor da instância é passado
 como primeiro argumento. A fachada `Request` consulta diretamente o contexto
 da requisição. Os emissores JIT e AOT consomem a mesma chamada IR.
+
+Os arrays gerenciados por `std/mem/managed_array.joss` usam quatro palavras de 64 bits para a etiqueta, o comprimento, a capacidade e o endereço dos elementos, nessa ordem. O cabeçalho e os elementos pertencem ao mesmo escopo de memória gerenciada. `std/mem/value_words.joss` identifica o array pela etiqueta e verifica o comprimento completo na conversão para booleano. Essa disposição é interna. O código nativo que lê diretamente o cabeçalho anterior precisa ser atualizado e recompilado.
 
 `semanticanalyzer.LoadProject` preserva cada arquivo como uma `analyzer.SourceUnit` (incluindo `main.joss`, `routes.joss`, `api.joss` e todos os arquivos `.joss` sob `app/`); não concatena ASTs perdendo a origem. Primeiro registra declarações globais de funções, classes, interfaces e enums, depois valida contratos nominais e finalmente analisa cada método com um escopo léxico independente. As classes nativas provêm de `Runtime.RegisterNativeClasses`; os plugins fornecem seus índices de símbolos JP v2.
 
@@ -231,7 +279,21 @@ antigas funções `fn_Cache_*` e suas tabelas globais foram removidas de C.
 
 Um símbolo global de runtime sem implementação para o target interrompe a compilação com erro de símbolo não resolvido. A CLI valida as capacidades AOT antes de preparar CSS ou consultar dados externos; assim, um target incompleto falha antes desses efeitos. Adaptadores transitórios de passagem ficam reservados às famílias de métodos `Router`, `Schema`, `Plugin`, `GranDB` e `HttpServer`; eles não substituem funções da Standard Library nem comprovam paridade funcional desses serviços. Os placeholders de `Auth`, `SEO` e `Turnstile` não ocultam mais a lógica ausente: essas chamadas exigem uma implementação Joss e falham com `JOSS-NATIVE-001` quando ela não existe. A paridade AOT de `strpos`, `substr`, `urldecode` e outras primitivas deve ser verificada separadamente em AMD64 e ARM64 antes de considerar completo um fluxo HTTP.
 
+A decodificação de URL fica em `std/strings/url_decode.joss`. `urldecode` interpreta o sinal de mais como espaço e `rawurldecode` o preserva. Um escape percentual incompleto ou inválido preserva a entrada inteira.
+
 As primitivas nativas `Socket::listen`, `Socket::accept`, `Socket::receive`, `Socket::send`, `Socket::close` e `Socket::tcp` são verificadas conforme a ABI. `Socket::tcp` delega apenas resolução (`getaddrinfo`) e `connect` ao sistema: Winsock no Windows, libc mais syscall no Linux/Android e libSystem mais syscall no macOS; HTTP/TLS permanece em Joss. No modo JIT, os callbacks de HostBridge continuam limitados a Windows AMD64; programas sem callbacks podem usar as primitivas nativas de socket nos targets compatíveis. Programas que apenas escutam ou usam sockets já abertos omitem as importações do resolvedor de conexões de saída.
+
+As duas arquiteturas validam `Socket::listen` em `std/net/listener.joss`. O host deve ser `localhost` ou quatro octetos IPv4 de um a três dígitos decimais cada. São permitidos zeros à esquerda. A porta deve conter de um a cinco dígitos e estar entre 0 e 65535. Com `"0"`, o sistema escolhe uma porta livre. Se o host ou a porta forem inválidos, a chamada nativa retorna `null` antes de abrir o socket. Os adaptadores recebem a porta e o endereço na ordem de bytes da rede.
+
+Em `std/net/listener.joss`, Joss abre o descritor, associa o endereço e solicita uma fila de 128 conexões. Se a associação ou a escuta falhar, libera o descritor. Para conexões de saída, `std/net/dial.joss` percorre os endereços do resolvedor, fecha cada tentativa malsucedida e libera a lista antes de retornar o socket ou propagar um cancelamento. `std/net/socket_object.joss` cria os sockets de conexão e de aceitação, valida o descritor e o tamanho de cada leitura ou escrita e marca o socket como fechado antes de liberar os recursos TLS e o descritor. Repetir o fechamento em sequência preserva qualquer nova conexão que tenha reutilizado esse número. Em POSIX, o descritor zero é válido.
+
+O mesmo módulo Joss controla a negociação de `Socket::tls` com OpenSSL e escolhe o transporte de cada leitura e escrita. Exige os caminhos de confiança, a verificação do certificado e a identidade do servidor. Se uma dessas operações estiver indisponível ou a verificação falhar, libera os recursos e retorna `null`. Em uma tarefa cancelável, Joss determina se deve aguardar leitura ou escrita. Cancelar uma negociação libera a sessão, o contexto, o descritor e a referência à biblioteca antes de propagar o cancelamento.
+
+Quando uma tarefa retorna um objeto e a variável que contém o `Future` não recebe outra atribuição, a geração de IR preserva o tipo nominal ao usar `await`. Assim, outra tarefa pode usar o socket retornado sem uma conversão explícita.
+
+No Linux, `__joss_tcp_connect` passa o tempo limite em milissegundos ao resolvedor de Joss e a cada conexão TCP. O padrão é 3000. O valor 0 mantém os tempos limite de socket do sistema e o limite de 5000 ms por consulta DNS. Os limites de leitura e escrita bloqueantes se aplicam a cada operação. Novas tentativas e consultas sucessivas podem aumentar o tempo total. No Windows, macOS e Android, esse caminho ainda usa o tempo limite do sistema.
+
+O método `$array->push(...)` retorna uma cópia superficial com os valores adicionados em ordem. A chamada sem argumentos também cria uma cópia. A implementação compartilhada está em `std/mem/array.joss`. A função `array_push` modifica o array recebido.
 
 No Linux, `JossLinuxTCP::connectAddress(host, port)` abre conexões para endereços IPv4 e IPv6 numéricos. Joss prepara o endereço e entrega o descritor conectado ao mesmo `Socket` usado pelo transporte habitual. O caminho numérico pode ser executado no JIT em memória. A resolução de nomes continua em `Socket::tcp`.
 
@@ -304,3 +366,9 @@ A quinta fase consolida ownership, concorrência segura, contratos de sessão e 
 ## Vinculação de bibliotecas compartilhadas
 
 Go compila o CLI de bootstrap. Os aplicativos usam o emissor de código de máquina do projeto e compartilham o mesmo IR em JIT e AOT. O [exemplo de `extern`](CLI.md#extern) mostra como declarar e testar uma biblioteca externa nos dois modos.
+
+Os privilégios internos ficam vinculados à árvore sintática e ao caminho do módulo incorporado revisado em `std/authority.go`. Aplicações e plugins não os herdam ao chamar uma API pública ou imitar o caminho do módulo. Cada chamada externa direta exige um bloco `unsafe` dentro da função que a executa. Esse controle não isola a biblioteca externa do processo.
+
+O JIT escreve e realoca a imagem sem permissão de execução. `FinalizeImage` publica código de leitura e execução em páginas separadas dos dados graváveis. `WithEntry` mantém a imagem ativa durante a chamada. A liberação aguarda as chamadas em andamento.
+
+`JossBuffer` mantém o armazenamento privado. Consulte-o com `len()` e `cap()`. Se `ensure()` retornar `false`, o conteúdo e a capacidade anteriores permanecem válidos. Uma falha de alocação ao inicializar gera `JOSS-MEM-007`.

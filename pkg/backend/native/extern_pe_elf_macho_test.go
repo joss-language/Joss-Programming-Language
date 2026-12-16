@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"debug/macho"
 	"encoding/binary"
-	"runtime"
+
 	"strings"
 	"testing"
 
@@ -346,61 +346,6 @@ func verifyMachOAdHocSignature(t *testing.T, bin []byte) {
 		hashStart := hashOffset + slot*sha256.Size
 		if !bytes.Equal(codeDirectory[hashStart:hashStart+sha256.Size], want[:]) {
 			t.Fatalf("CodeDirectory page hash %d does not match", slot)
-		}
-	}
-}
-
-func TestNativeByteBuffer_MultiArchAndJIT(t *testing.T) {
-	prog := ir.NewProgram("bytebuf_test")
-	fn := ir.NewFunction("main", ir.TypeI64)
-	bb := fn.EntryBlock
-
-	buf := fn.NewTemp(ir.PtrType(ir.TypeI64), "buf")
-	bb.AddInstruction(&ir.AllocBufferInst{Dest: buf, Cap: &ir.ConstInt{Val: 32, ValueType: ir.TypeI64}})
-	bb.AddInstruction(&ir.BufferSetInst{Buf: buf, Index: &ir.ConstInt{Val: 0, ValueType: ir.TypeI64}, Val: &ir.ConstInt{Val: 65, ValueType: ir.TypeI64}})
-	bb.AddInstruction(&ir.BufferSetInst{Buf: buf, Index: &ir.ConstInt{Val: 1, ValueType: ir.TypeI64}, Val: &ir.ConstInt{Val: 7, ValueType: ir.TypeI64}})
-
-	blen := fn.NewTemp(ir.TypeI64, "blen")
-	bb.AddInstruction(&ir.BufferLenInst{Dest: blen, Buf: buf})
-	b0 := fn.NewTemp(ir.TypeI64, "b0")
-	bb.AddInstruction(&ir.BufferGetInst{Dest: b0, Buf: buf, Index: &ir.ConstInt{Val: 0, ValueType: ir.TypeI64}})
-	b1 := fn.NewTemp(ir.TypeI64, "b1")
-	bb.AddInstruction(&ir.BufferGetInst{Dest: b1, Buf: buf, Index: &ir.ConstInt{Val: 1, ValueType: ir.TypeI64}})
-
-	sum1 := fn.NewTemp(ir.TypeI64, "s1")
-	bb.AddInstruction(&ir.BinaryInst{Op: ir.OpAdd, Dest: sum1, Left: b0, Right: b1})
-	sum2 := fn.NewTemp(ir.TypeI64, "s2")
-	bb.AddInstruction(&ir.BinaryInst{Op: ir.OpAdd, Dest: sum2, Left: sum1, Right: blen})
-	bb.AddInstruction(&ir.FreeBufferInst{Buf: buf})
-	bb.SetTerminator(&ir.ReturnTerminator{Val: sum2})
-	prog.AddFunction(fn)
-
-	for _, tgt := range []Target{
-		{OS: "windows", Arch: "amd64"},
-		{OS: "windows", Arch: "arm64"},
-		{OS: "linux", Arch: "amd64"},
-		{OS: "linux", Arch: "arm64"},
-		{OS: "darwin", Arch: "amd64"},
-		{OS: "darwin", Arch: "arm64"},
-	} {
-		if _, _, err := SelectCodeEmitter(tgt, false).Compile(prog); err != nil {
-			t.Fatalf("%s ByteBuffer compile failed: %v", tgt, err)
-		}
-	}
-
-	if runtime.GOOS == "windows" && runtime.GOARCH == "amd64" {
-		jitExe, err := NewMachineCodeBuilder(HostTarget(), false).CompileInMemory(prog)
-		if err != nil {
-			t.Fatalf("CompileInMemory ByteBuffer failed: %v", err)
-		}
-		defer jitExe.Free()
-		code, err := jitExe.Execute()
-		if err != nil {
-			t.Fatalf("Execute ByteBuffer failed: %v", err)
-		}
-		// 65 + 7 + len(2) = 74
-		if code != 74 {
-			t.Fatalf("ByteBuffer JIT result = %d, want 74", code)
 		}
 	}
 }

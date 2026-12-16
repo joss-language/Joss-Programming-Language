@@ -243,3 +243,23 @@ func TestStringAPIsRejectWrongArgumentTypes(t *testing.T) {
 		}
 	}
 }
+
+func TestBoolvalBuiltinSignature(t *testing.T) {
+	if got := buildAnalysisEnvironment().Builtins["boolval"].ReturnType.Kind; got != typesystem.Bool {
+		t.Fatalf("boolval returns %v, want bool", got)
+	}
+	rt := executeTypingSource(t, "bool $zero = boolval(-0.0)\nbool $text = boolval(\"0\")\nbool $emptyArray = boolval([])")
+	defer rt.Free()
+	if rt.Variables["zero"] != false || rt.Variables["text"] != true || rt.Variables["emptyArray"] != false {
+		t.Fatal("boolval disagrees with truth conversion")
+	}
+}
+
+func TestTCPConnectBuiltinPreservesSocketObject(t *testing.T) {
+	// The native implementation returns a Socket or null. An integer return
+	// would make lowering box the object's address as a scalar in mixed fields.
+	callable, ok := buildAnalysisEnvironment().Builtins["__joss_tcp_connect"]
+	if !ok || callable.ReturnType.Kind != typesystem.Mixed {
+		t.Fatalf("__joss_tcp_connect must preserve the mixed result, got %v (present=%v)", callable.ReturnType, ok)
+	}
+}

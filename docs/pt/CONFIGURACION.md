@@ -2,7 +2,11 @@
 
 [Índice](README.md)
 
-O tempo de execução procura `env.joss` , depois `env.enc` e finalmente `.env` ; o desenvolvimento também tenta diretórios pais. Variáveis ​​do sistema operacional substituem o arquivo. `System::env("KEY", "default")` consulta o ambiente carregado.
+Se o projeto incluir `env.joss` ou `.env`, `joss build` criptografa a configuração e empacota `env.enc` dentro do executável. `joss build web` grava o mesmo formato em `build/env.enc`. Defina `JOSS_ENV_KEY` ou `JOSS_MASTER_KEY` no ambiente do processo ao compilar e ao iniciar o programa. A primeira tem prioridade. Use a mesma chave nas duas etapas e distribua-a separadamente. Uma chave ausente ou incorreta interrompe a inicialização antes da execução do código da aplicação.
+
+O programa usa a configuração autenticada do pacote. Durante o desenvolvimento sem pacote, usa o primeiro arquivo não vazio que encontrar. Primeiro procura `env.joss` e `.env` no diretório de trabalho, depois `../env.joss` e `../.env`.
+
+Cada linha contém uma chave e um valor separados pelo primeiro sinal `=`. Linhas iniciadas por `#` e linhas sem separador são ignoradas. A última ocorrência de uma chave prevalece. Uma variável de processo não vazia tem prioridade sobre o arquivo. `System::env("KEY", "default")` preserva um valor explicitamente vazio do arquivo e usa o valor padrão quando falta a chave.
 
 ```env
 APP_ENV="development"
@@ -102,7 +106,7 @@ REDIS_DB="0"
 
 ##
 
-Processos e plug-ins - `ALLOW_SYSTEM_RUN=true` ativa `System::Run()` .
+Processos e plug-ins - `ALLOW_SYSTEM_RUN=true` ativa `System::Run()`. O comando é copiado em UTF-8. Se contiver um byte NUL, a chamada retorna `-1` sem iniciar o processo.
 - `JOSS_PLUGIN_SIGNING_KEY` permite selecionar uma chave privada Ed25519 existente para compilar JP. Se não for especificado, Joss gera e gerencia uma chave automaticamente por plugin em `~/.joss/keys/` .
 - Plugins `.jp` rodam diretamente na memória (bytecode VM e AST Engine), com acesso ao mapa do ambiente `r.Env` de acordo com seu executor; isso não constitui uma sandbox do sistema operacional.
 

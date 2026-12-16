@@ -1,0 +1,327 @@
+// Build only. Serialize typed fragments and relocations once per operation.
+// There are no input-value tables or runtime compiler processes.
+public func projectLeafPlan(string $cpu, string $operation): void {
+    NativeLeafRequest $request = new NativeLeafRequest(1, "linux", $cpu, 64, $operation, 0, ($operation == "param_add" || $operation == "param_sub") ? 1 : 0)
+    array<NativeLeafInstruction> $instructions = NativeLeafSelector::selectLeaf($request)
+    foreach ($instructions as $instruction) {
+        array<NativeLeafForm> $forms = NativeLeafISA::forms($cpu, $instruction)
+        foreach ($forms as $form) {
+            echo $form->size
+            echo $form->base
+            echo $form->operand
+            echo $form->sourceBit
+            echo $form->bits
+            echo $form->destinationBit
+        }
+    }
+    echo 0
+}
+
+public func projectLeafTarget(string $cpu): void {
+    projectLeafPlan($cpu, "return")
+    projectLeafPlan($cpu, "add")
+    projectLeafPlan($cpu, "sub")
+    projectLeafPlan($cpu, "param_return")
+    projectLeafPlan($cpu, "param_add")
+    projectLeafPlan($cpu, "param_sub")
+}
+
+projectLeafTarget("amd64")
+projectLeafTarget("arm64")
+
+public func projectRegisterForms(array<NativeRegisterForm> $registers): void {
+    foreach ($registers as $register) {
+        echo $register->name
+        echo $register->size
+        echo $register->base
+        echo count($register->fields)
+        foreach ($register->fields as $field) {
+            echo $field->operand
+            echo $field->sourceBit
+            echo $field->bits
+            echo $field->destinationBit
+        }
+    }
+}
+
+array<NativeRegisterForm> $amd64Registers = nativeAMD64RegisterForms()
+array<NativeRegisterForm> $arm64Registers = nativeARM64RegisterForms()
+array<NativeRegisterForm> $amd64Integer = nativeAMD64IntegerForms()
+array<NativeRegisterForm> $arm64Extended = nativeARM64ExtendedForms()
+array<NativeRegisterForm> $amd64Address = nativeAMD64AddressForms()
+array<NativeRegisterForm> $amd64Immediate = nativeAMD64ImmediateForms()
+array<NativeRegisterForm> $amd64Memory = nativeAMD64MemoryForms()
+array<NativeRegisterForm> $amd64Condition = nativeAMD64ConditionForms()
+array<NativeRegisterForm> $amd64Scalar = nativeAMD64ScalarForms()
+array<NativeRegisterForm> $amd64Indexed = nativeAMD64IndexedForms()
+array<NativeRegisterForm> $amd64Transfer = nativeAMD64TransferForms()
+array<NativeRegisterForm> $amd64Additional = nativeAMD64AdditionalForms()
+array<NativeRegisterForm> $amd64Context = nativeAMD64ContextForms()
+echo count($amd64Registers) + count($arm64Registers) + count($amd64Integer) + count($arm64Extended) + count($amd64Address) + count($amd64Context) + count($amd64Additional) + count($amd64Transfer) + count($amd64Indexed) + count($amd64Scalar) + count($amd64Condition) + count($amd64Memory) + count($amd64Immediate)
+projectRegisterForms($amd64Registers)
+projectRegisterForms($amd64Integer)
+projectRegisterForms($arm64Registers)
+projectRegisterForms($arm64Extended)
+projectRegisterForms($amd64Address)
+projectRegisterForms($amd64Context)
+projectRegisterForms($amd64Additional)
+projectRegisterForms($amd64Transfer)
+projectRegisterForms($amd64Indexed)
+projectRegisterForms($amd64Scalar)
+projectRegisterForms($amd64Condition)
+projectRegisterForms($amd64Memory)
+projectRegisterForms($amd64Immediate)
+
+array<NativeRelativeField> $relatives = nativeRelativeFields()
+echo count($relatives)
+foreach ($relatives as $relative) {
+    echo $relative->name
+    echo $relative->bits
+    echo $relative->destinationBit
+    echo $relative->scale
+    echo $relative->bias
+}
+
+public func projectNativeBlock(string $name, array<int> $bytes): void {
+    echo $name
+    echo count($bytes)
+    foreach ($bytes as $octet) {
+        echo $octet
+    }
+}
+
+array<string> $comparisonNames = nativeComparisonNames()
+echo 12 + count($comparisonNames) * 4
+projectNativeBlock("amd64.windows.zero", nativeByteTransfer(true, false))
+projectNativeBlock("amd64.windows.copy", nativeByteTransfer(true, true))
+projectNativeBlock("amd64.sysv.zero", nativeByteTransfer(false, false))
+projectNativeBlock("amd64.sysv.copy", nativeByteTransfer(false, true))
+projectNativeBlock("arm64.zero", nativeArmByteTransfer(false))
+projectNativeBlock("arm64.copy", nativeArmByteTransfer(true))
+projectNativeBlock("amd64.windows.lock", nativeAMD64Mutex(true, true))
+projectNativeBlock("amd64.windows.unlock", nativeAMD64Mutex(true, false))
+projectNativeBlock("amd64.sysv.lock", nativeAMD64Mutex(false, true))
+projectNativeBlock("amd64.sysv.unlock", nativeAMD64Mutex(false, false))
+projectNativeBlock("arm64.lock", nativeARM64Mutex(true))
+projectNativeBlock("arm64.unlock", nativeARM64Mutex(false))
+
+public func projectComparisons(string $cpu, array<string> $names): void {
+    NativeBlockWriter $writer = nativeComparisonWriter($cpu)
+    int $index = 0
+    foreach ($names as $name) {
+        projectNativeBlock($cpu . ".integer." . $name, nativeComparison($writer, $cpu, $index, false))
+        projectNativeBlock($cpu . ".float." . $name, nativeComparison($writer, $cpu, $index, true))
+        $index++
+    }
+}
+
+projectComparisons("amd64", $comparisonNames)
+projectComparisons("arm64", $comparisonNames)
+
+public func projectChoices(string $op, array<NativeChoice> $choices): void {
+    echo $op
+    echo count($choices)
+    foreach ($choices as $choice) {
+        echo $op . $choice->form
+        echo $choice->scale
+        echo count($choice->bounds)
+        foreach ($choice->bounds as $value) {
+            echo $value
+        }
+    }
+}
+
+echo 17
+projectChoices("amd64.Push", nativeSingleRegister())
+projectChoices("amd64.Pop", nativeSingleRegister())
+projectChoices("amd64.Call", nativeSingleRegister())
+projectChoices("amd64.Jump", nativeSingleRegister())
+projectChoices("amd64.Add32", nativeRegisterPair())
+projectChoices("amd64.Mov32", nativeRegisterPair())
+projectChoices("amd64.Test32", nativeRegisterPair())
+projectChoices("amd64.Xor32", nativeRegisterPair())
+projectChoices("amd64.Load", nativeMemoryAddress())
+projectChoices("amd64.Store", nativeMemoryAddress())
+projectChoices("amd64.Address", nativeMemoryAddress())
+projectChoices("arm64.CmpImm", nativeArmCompare())
+projectChoices("arm64.Ldr", nativeArmWord())
+projectChoices("arm64.Str", nativeArmWord())
+projectChoices("arm64.LdrD", nativeArmWord())
+projectChoices("arm64.StrD", nativeArmWord())
+projectChoices("amd64.MoveInt", nativeIntegerMove())
+
+public func projectFrameSteps(array<NativeFrameStep> $steps): void {
+    echo count($steps)
+    foreach ($steps as $step) {
+        echo $step->form
+        echo count($step->operands)
+        foreach ($step->operands as $operand) {
+            echo $operand
+        }
+        echo $step->sizeSlot
+        echo $step->sourceBit
+        echo $step->width
+        echo ($step->negative ? 1 : 0)
+    }
+}
+
+public func projectFrames(NativeFrameABI $abi): void {
+    echo $abi->cpu
+    echo $abi->alignment
+    echo $abi->minimum
+    NativeStackABI $stack = $abi->stack
+    echo $stack->slotBytes
+    echo $stack->headerBytes
+    echo ($stack->descending ? 1 : 0)
+    echo $stack->homeBytes
+    echo $stack->linkBytes
+    echo count($stack->registers)
+    foreach ($stack->registers as $reg) {
+        echo $reg
+    }
+    NativeCallPlan $call = nativeCallPlan($abi)
+    echo $call->scratch
+    echo $call->entry
+    echo $call->environment
+    echo ($call->reverseSpills ? 1 : 0)
+    foreach ($call->registerOrder as $index) {
+        echo $index
+    }
+    NativeInvocation $invocation = nativeInvocation($abi, $call)
+    projectFrameSteps($invocation->output)
+    projectFrameSteps($invocation->preserve)
+    projectFrameSteps($invocation->invoke)
+    projectFrameSteps($invocation->direct)
+    projectFrameSteps($invocation->spill)
+    echo $invocation->spillBase
+    foreach ($stack->registers as $register) {
+        projectFrameSteps(nativeEmptyArgument($abi, $register))
+    }
+    echo count($invocation->outgoing)
+    foreach ($invocation->outgoing as $area) {
+        echo $area->maximum
+        echo $area->zeroMask
+        projectFrameSteps($area->entry)
+        projectFrameSteps($area->exitSteps)
+    }
+    NativeSaveABI $saved = $stack->saved
+    echo $saved->store
+    echo $saved->load
+    echo $saved->base
+    echo $saved->scale
+    echo count($saved->registers)
+    foreach ($saved->registers as $reg) {
+        echo $reg
+    }
+    array<NativeStackAddress> $addresses = nativeStackAddresses($abi)
+    echo count($addresses)
+    foreach ($addresses as $address) {
+        echo $address->base
+        echo $address->scratch
+        projectFrameSteps($address->steps)
+    }
+    NativeStackWalk $walk = nativeStackWalk($abi)
+    echo $walk->platform
+    echo $walk->stride
+    echo $walk->entryBytes
+    projectFrameSteps($walk->steps)
+    echo count($abi->plans)
+    foreach ($abi->plans as $plan) {
+        echo $plan->maximum
+        echo $plan->zeroMask
+        projectFrameSteps($plan->entry)
+        projectFrameSteps($plan->exitSteps)
+    }
+}
+
+echo 2
+projectFrames(nativeAMD64Frames())
+projectFrames(nativeARM64Frames())
+
+int $addressReg = 0
+while ($addressReg < 31) {
+    projectFrameSteps(nativeARM64Address($addressReg, false))
+    projectFrameSteps(nativeARM64Address($addressReg, true))
+    $addressReg++
+}
+
+NativeFrameABI $localABI = nativeARM64Frames()
+int $localBase = $localABI->stack->saved->base
+int $localReg = 0
+echo $localBase
+while ($localReg < $localBase) {
+    array<NativeLocalAddress> $localPlans = nativeARM64LocalAddress($localReg, $localBase)
+    echo count($localPlans)
+    foreach ($localPlans as $localPlan) {
+        echo $localPlan->maximum
+        projectFrameSteps($localPlan->steps)
+    }
+    $localReg = $localReg + 1
+}
+
+int $constantReg = 0
+while ($constantReg < 16) {
+    projectFrameSteps(nativeAMD64Constant($constantReg, "zero"))
+    projectFrameSteps(nativeAMD64Constant($constantReg, "positive"))
+    projectFrameSteps(nativeAMD64Constant($constantReg, "negative"))
+    projectFrameSteps(nativeAMD64Constant($constantReg, "wide"))
+    $constantReg++
+}
+$constantReg = 0
+while ($constantReg < 31) {
+    int $constantMask = 0
+    while ($constantMask < 16) {
+        projectFrameSteps(nativeARM64Constant($constantReg, $constantMask))
+        $constantMask++
+    }
+    $constantReg++
+}
+
+array<NativeRelativePlan> $references = nativeReferencePlans()
+echo count($references)
+foreach ($references as $branch) {
+    echo $branch->operation
+    echo $branch->variant
+    echo $branch->mnemonic
+    projectNativeBlock($branch->field, $branch->bytes)
+}
+
+array<NativeArithmeticRule> $arithmetic = nativeArithmeticRules()
+echo count($arithmetic)
+foreach ($arithmetic as $rule) {
+    echo $rule->name
+    echo $rule->minimum + 2147483648
+    echo $rule->maximum + 2147483648
+    echo $rule->width
+    projectFrameSteps($rule->steps)
+}
+
+echo "operands-v1"
+foreach ([false, true] as $address) {
+    foreach ([false, true] as $assigned) {
+        foreach ([false, true] as $slot) {
+            echo nativeTempOperand($address, $assigned, $slot)
+        }
+    }
+}
+
+echo "calls-v1"
+array<NativeCallTarget> $targets = nativeCallTargets()
+echo count($targets)
+foreach ($targets as $target) {
+    echo $target->scope
+    echo $target->name
+    echo $target->operand
+    echo $target->owner
+    echo $target->label
+}
+
+echo "words-v1"
+array<NativeWordRule> $wordRules = nativeWordRules()
+echo count($wordRules)
+foreach ($wordRules as $wordRule) {
+    echo $wordRule->operation
+    echo $wordRule->source
+    echo $wordRule->destination
+    echo $wordRule->tag
+}

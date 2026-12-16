@@ -1,0 +1,42 @@
+extern "C" library "" {
+private func __joss_socket_recv_once(int $fd, int $buffer, int $size): int
+private func __joss_socket_send_once(int $fd, int $buffer, int $size): int
+}
+
+// The worker owns the buffer and both poll descriptors until it unlinks
+// the event. Report cancellation to the caller so it can clean up first.
+private func __joss_socket_transfer(int $fds, int $buffer, int $size, int $wouldBlock): int {
+    int $word = 0
+    unsafe {
+        explicit * int $socket = $fds
+        $word = * $socket
+    }
+    int $fd = __joss_bit_and($word, 4294967295)
+    int $events = __joss_bit_and($word >> 32, 65535)
+    guard ($events == 1 || $events == 4) : {
+        return - 1
+    }
+    bool $reading = $events == 1
+    bool $wait = $reading
+    int $result = - 1
+    while ($result < 0) {
+        ($wait) ? {
+            int $ready = __joss_socket_poll($fds)
+            ($ready <= 0) ? {
+                return $ready == 0 ? - 125 : - 1
+            }
+        }
+        ($reading) ? {
+            $result = __joss_socket_recv_once($fd, $buffer, $size)
+        } : {
+            $result = __joss_socket_send_once($fd, $buffer, $size)
+        }
+        // EINTR retries a write immediately. A read always rechecks the
+        // cancellation event before touching the socket again.
+        guard ($result >= 0 || $result == - $wouldBlock || $result == - 4) : {
+            return - 1
+        }
+        $wait = $reading || $result == - $wouldBlock
+    }
+    return $result
+}

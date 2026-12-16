@@ -20,6 +20,7 @@ func (e *PipelineError) Error() string {
 func (e *PipelineError) Unwrap() error { return e.Err }
 
 type PipelineOptions struct {
+	EncryptedEnvironment           []byte
 	DisableComplexityOptimizations bool
 	DisableAutoDP                  bool
 }
@@ -36,14 +37,35 @@ func LowerAndVerify(prepared *analyzer.PreparedProgram, name string, reachabilit
 	if len(options) != 0 {
 		lowerer.disableComplexityOptimizations = options[0].DisableComplexityOptimizations
 		lowerer.disableAutoDP = options[0].DisableAutoDP
+		lowerer.encryptedEnvironment = options[0].EncryptedEnvironment
 	}
 	program, err := lowerer.LowerProgram(name)
 	if err != nil {
+		if _, staged := err.(*PipelineError); staged {
+			return nil, err
+		}
 		return nil, &PipelineError{Stage: "lowering", Err: err}
 	}
 
-	if err := NewVerifier().Verify(program); err != nil {
-		return nil, &PipelineError{Stage: "verification", Err: err}
-	}
 	return program, nil
+}
+
+// Keep all callers, including direct users of LowerProgram and
+// OptimizeProgram, on the same verification path.
+func verifyAndOptimize(program *Program, optimize, complexity bool) error {
+	verifier := NewVerifier()
+	if optimize {
+		// Forwarding and dead code elimination can otherwise erase an
+		// invalid use before it can be diagnosed.
+		if err := verifier.Verify(program); err != nil {
+			return &PipelineError{Stage: "pre-optimization verification", Err: err}
+		}
+		if err := optimizeProgram(program, complexity); err != nil {
+			return &PipelineError{Stage: "post-optimization verification", Err: err}
+		}
+	}
+	if err := verifier.Verify(program); err != nil {
+		return &PipelineError{Stage: "verification", Err: err}
+	}
+	return nil
 }

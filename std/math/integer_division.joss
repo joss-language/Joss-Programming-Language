@@ -1,0 +1,52 @@
+// Checked signed IR operations. Only the final division in each function is
+// lowered directly to a hardware operation with prevalidated operands.
+private func __joss_checked_quotient(int $left, int $right): int {
+    ($right == 0) ? {
+        throw "JOSS-ARITH-002: division by zero"
+    }
+    ($right == - 1 && $left == - 9223372036854775807 - 1) ? {
+        throw "JOSS-ARITH-001: signed division overflow"
+    }
+    return intval($left / $right)
+}
+
+private func __joss_checked_remainder(int $left, int $right) : int {
+    ($right == 0) ? {
+        throw "JOSS-ARITH-002: remainder by zero"
+    }
+    ($right == - 1) ? {
+        return 0
+    }
+    return $left % $right
+}
+
+// Binary64 preserves the leading 53 significant bits. Larger signed integers
+// are exact only if every discarded bit is zero.
+private func __joss_exact_division_operand(int $value) : bool {
+    while ($value > 9007199254740992 || $value < - 9007199254740992) {
+        ($value % 2 != 0) ? {
+            return false
+        }
+        $value = $value >> 1
+    }
+    return true
+}
+
+private func __joss_integer_ratio(int $left, int $right) : float {
+    ($right == 0) ? {
+        throw "JOSS-ARITH-002: division by zero"
+    }
+    guard (__joss_exact_division_operand($left) && __joss_exact_division_operand($right)) : {
+        throw "JOSS-ARITH-003: inexact integer conversion in division"
+    }
+    float $x = floatval($left)
+    float $y = floatval($right)
+    return $x / $y
+}
+
+private func __joss_truncate_ratio(float $value) : int {
+    ($value >= 9223372036854775808.0) ? {
+        throw "JOSS-ARITH-001: signed division overflow"
+    }
+    return intval($value)
+}

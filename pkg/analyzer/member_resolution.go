@@ -2,6 +2,7 @@ package analyzer
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/jossecurity/joss/pkg/diagnostics"
 	"github.com/jossecurity/joss/pkg/parser"
@@ -9,15 +10,19 @@ import (
 )
 
 func (a *Analyzer) inferNew(expression *parser.NewExpression, current *scope) typesystem.Type {
-	for _, argument := range expression.Arguments {
-		a.inferExpression(argument, current)
+	inferArguments := func() {
+		for _, argument := range expression.Arguments {
+			a.inferExpression(argument, current)
+		}
 	}
 	if expression.Class == nil {
+		inferArguments()
 		return typesystem.Type{Kind: typesystem.Unknown}
 	}
 	className := expression.Class.Value
 	class, exists := a.classes[className]
 	if !exists {
+		inferArguments()
 		a.add("JOSS-SYM-004", diagnostics.SeverityError, a.file, expression.Class.Token,
 			fmt.Sprintf("Class `%s` does not exist.", className),
 			"The class was not found in project sources, native classes or loaded plugin symbols.", "Check the class name and plugin configuration.")
@@ -29,15 +34,48 @@ func (a *Analyzer) inferNew(expression *parser.NewExpression, current *scope) ty
 			"Private project declarations are visible only in their source file.", "Use a public class or instantiate it from its declaring file.")
 	}
 	if class.IsAbstract {
+		inferArguments()
 		a.add("JOSS-DECL-006", diagnostics.SeverityError, a.file, expression.Class.Token,
 			fmt.Sprintf("Cannot instantiate abstract class `%s`.", className),
 			"Abstract classes cannot be directly instantiated.", "Instantiate a concrete subclass that implements all abstract methods.")
 		return typesystem.Type{Kind: typesystem.Unknown}
 	}
-	if constructor, ok := class.Methods["constructor"]; ok {
-		a.checkCall(constructor, expression.Arguments, current, expression.Class.Token)
+	constructor, ok := class.Methods["Init"]
+	if !ok {
+		constructor, ok = class.Methods["constructor"]
 	}
-	return typesystem.Type{Kind: typesystem.Class, Name: className}
+	if ok {
+		constructor = instantiateGenericCallable(constructor, class, expression.TypeArguments)
+		a.checkCall(constructor, expression.Arguments, current, expression.Class.Token)
+	} else {
+		inferArguments()
+	}
+	instanceName := className
+	if len(expression.TypeArguments) > 0 {
+		args := make([]string, 0, len(expression.TypeArguments))
+		for _, argument := range expression.TypeArguments {
+			args = append(args, argument.Literal)
+		}
+		instanceName += "<" + strings.Join(args, ", ") + ">"
+	}
+	return typesystem.Type{Kind: typesystem.Class, Name: instanceName}
+}
+
+func instantiateGenericCallable(callable Callable, class Class, arguments []parser.Token) Callable {
+	if len(class.TypeParameters) == 0 || len(arguments) != len(class.TypeParameters) {
+		return callable
+	}
+	bindings := make(map[string]typesystem.Type, len(arguments))
+	for i, parameter := range class.TypeParameters {
+		bindings[parameter] = typesystem.Parse(arguments[i].Literal)
+	}
+	// A Callable copy still shares the declaration's parameter slice.
+	callable.Parameters = append([]Parameter(nil), callable.Parameters...)
+	for i := range callable.Parameters {
+		callable.Parameters[i].Type = callable.Parameters[i].Type.Substitute(bindings)
+	}
+	callable.ReturnType = callable.ReturnType.Substitute(bindings)
+	return callable
 }
 
 func (a *Analyzer) inferMember(expression *parser.MemberExpression, current *scope) typesystem.Type {
@@ -66,6 +104,15 @@ func (a *Analyzer) inferMember(expression *parser.MemberExpression, current *sco
 
 func (a *Analyzer) resolvedMemberReceiver(expression *parser.MemberExpression, current *scope) (typesystem.Type, bool) {
 	receiver := a.memberReceiverType(expression, current)
+	if cls := receiver.SliceClass(); cls != "" {
+		receiver = typesystem.Type{Kind: typesystem.Class, Name: cls}
+	}
+	if ownsResource(receiver) {
+		if expression.Property != nil && expression.Property.Value == "free" {
+			a.addMemDiag(a.file, expression.Property.Token, "JOSS-MEM-002", "El propietario ya libera el recurso al salir de su ámbito.", "Elimina la llamada manual a free.")
+		}
+		receiver = *receiver.Element
+	}
 	if receiver.Kind != typesystem.Union || !hasTypeKind(receiver, typesystem.Null) {
 		return receiver, false
 	}
@@ -167,6 +214,7 @@ func (a *Analyzer) receiverType(expression parser.Expression, current *scope) ty
 }
 
 func (a *Analyzer) lookupMethod(className, methodName string) (Callable, bool) {
+	className = genericBaseName(className)
 	if iface, ok := a.interfaces[className]; ok {
 		return a.lookupInterfaceMethod(iface, methodName, map[string]bool{})
 	}
@@ -204,6 +252,7 @@ func (a *Analyzer) lookupInterfaceMethod(iface Interface, methodName string, vis
 }
 
 func (a *Analyzer) lookupField(className, fieldName string) (Field, bool) {
+	className = genericBaseName(className)
 	visited := map[string]bool{}
 	for className != "" && !visited[className] {
 		visited[className] = true
@@ -217,4 +266,11 @@ func (a *Analyzer) lookupField(className, fieldName string) (Field, bool) {
 		className = class.SuperClass
 	}
 	return Field{}, false
+}
+
+func genericBaseName(name string) string {
+	if index := strings.IndexByte(name, '<'); index >= 0 {
+		return strings.TrimSpace(name[:index])
+	}
+	return name
 }

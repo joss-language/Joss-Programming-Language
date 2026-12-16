@@ -4,13 +4,40 @@ import (
 	"sort"
 
 	"github.com/jossecurity/joss/pkg/ir"
+	leaf "github.com/jossecurity/joss/std/compiler/native"
 )
 
-// Callee-saved register pools for x86_64 and AArch64.
+// Compatibility snapshots for clients of AllocateRegisters. Production
+// frames use their own immutable ABI, independent of mutations to these slices.
 var (
-	X86_64CalleeSavedPool = []int{3, 12, 13, 14, 15}                      // RBX, R12, R13, R14, R15
-	ARM64CalleeSavedPool  = []int{19, 20, 21, 22, 23, 24, 25, 26, 27, 28} // X19..X28
+	X86_64CalleeSavedPool = leaf.AMD64Preserved()
+	ARM64CalleeSavedPool  = leaf.ARM64Preserved()
 )
+
+// Keep only registers that still carry live values after addressable and
+// aliased temporaries have been assigned to their backing slots.
+func allocateFrameRegisters(fn *ir.Function, abi leaf.StackABI, excluded map[int]bool, first int) *RegAllocResult {
+	alloc := AllocateRegisters(fn, abi.Preserved())
+	alloc.firstSaveSlot = first
+	var live uint32
+	for id, iv := range alloc.Intervals {
+		if excluded[id] {
+			iv.Spilled = true
+			iv.Reg = -1
+		}
+		if !iv.Spilled && iv.Reg >= 0 {
+			live |= 1 << iv.Reg
+		}
+	}
+	saved := alloc.UsedCalleeSaved[:0]
+	for _, reg := range alloc.UsedCalleeSaved {
+		if live&(1<<reg) != 0 {
+			saved = append(saved, reg)
+		}
+	}
+	alloc.UsedCalleeSaved = saved
+	return alloc
+}
 
 // LiveInterval tracks the lifetime of an SSA TempValue across linearized IR positions.
 type LiveInterval struct {
@@ -25,6 +52,7 @@ type LiveInterval struct {
 type RegAllocResult struct {
 	Intervals       map[int]*LiveInterval
 	UsedCalleeSaved []int
+	firstSaveSlot   int
 }
 
 // AssignedReg returns the allocated physical register for tempID, or (0, false) if spilled/unallocated.
@@ -37,6 +65,27 @@ func (r *RegAllocResult) AssignedReg(tempID int) (int, bool) {
 		return 0, false
 	}
 	return iv.Reg, true
+}
+
+// Pointers, strings and tagged values can be the only reference keeping an
+// allocation alive. Keep the backing stack slot visible to the conservative
+// collector when a call may allocate, suspend the task or enter native code.
+// Scalars that cannot carry a managed reference remain register candidates.
+func mayHoldRoot(t ir.Type) bool {
+	return !t.IsNumeric() && t.Kind != ir.TypeKindBool && t.Kind != ir.TypeKindVoid
+}
+
+func maySafepoint(inst ir.Instruction) bool {
+	switch i := inst.(type) {
+	case *ir.CallInst, *ir.CallIndirectInst, *ir.CallBuiltinInst, *ir.CallPrimitiveMethodInst,
+		*ir.CallHostServiceInst, *ir.CallRuntimeInst, *ir.ExternCallInst, *ir.TryCatchInst,
+		*ir.NewArrayInst, *ir.NewMapInst, *ir.NewObjectInst, *ir.BoxValueInst, *ir.UnboxValueInst,
+		*ir.MapSetInst, *ir.ArraySetInst, *ir.StoreFieldInst:
+		return true
+	case *ir.BinaryInst:
+		return i.Dest != nil && mayHoldRoot(i.Dest.Type())
+	}
+	return false
 }
 
 // AllocateRegisters runs Poletto & Sarkar Linear-Scan Register Allocation over fn's SSA temps.
@@ -58,6 +107,8 @@ func AllocateRegisters(fn *ir.Function, pool []int) *RegAllocResult {
 		end   int
 	}
 	bbRanges := make([]bbRange, len(fn.Blocks))
+	roots := make(map[int]bool)
+	var safepoints []int
 	pos := 0
 
 	touchDef := func(v *ir.TempValue, at int) {
@@ -90,11 +141,17 @@ func AllocateRegisters(fn *ir.Function, pool []int) *RegAllocResult {
 	for bi, bb := range fn.Blocks {
 		bbStart := pos
 		for _, inst := range bb.Instructions {
+			if maySafepoint(inst) {
+				safepoints = append(safepoints, pos)
+			}
 			for _, op := range inst.Operands() {
 				touchUse(op, pos)
 			}
 			if def := inst.Result(); def != nil {
 				touchDef(def, pos)
+				if mayHoldRoot(def.Type()) {
+					roots[def.ID] = true
+				}
 			}
 			pos++
 		}
@@ -144,6 +201,16 @@ func AllocateRegisters(fn *ir.Function, pool []int) *RegAllocResult {
 
 	sorted := make([]*LiveInterval, 0, len(res.Intervals))
 	for _, iv := range res.Intervals {
+		// Process after extending loop-carried lifetimes. A result does not
+		// exist during its own producing call, but an argument is still live
+		// while the consuming call is in progress.
+		if roots[iv.TempID] {
+			next := sort.SearchInts(safepoints, iv.Start+1)
+			if next < len(safepoints) && safepoints[next] <= iv.End {
+				iv.Spilled = true
+				continue
+			}
+		}
 		sorted = append(sorted, iv)
 	}
 	sort.Slice(sorted, func(i, j int) bool {

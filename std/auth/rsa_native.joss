@@ -69,38 +69,46 @@ private func __joss_rsa_extract_pkcs1_from_pkcs8(int $derBuf, int $derLen): map 
     // followed by NULL (05 00) and OCTET STRING (04 <len> <pkcs1_der>)
     int $i = 0
     while ($i + 16 < $derLen) {
-        int $b0 = __joss_bit_and(__joss_mem_read_word($derBuf + $i), 255)
-        int $b1 = __joss_bit_and(__joss_mem_read_word($derBuf + $i + 1), 255)
-        int $b2 = __joss_bit_and(__joss_mem_read_word($derBuf + $i + 2), 255)
-        int $b3 = __joss_bit_and(__joss_mem_read_word($derBuf + $i + 3), 255)
+        int $b0 = joss_raw_byte($derBuf + $i)
+        int $b1 = joss_raw_byte($derBuf + $i + 1)
+        int $b2 = joss_raw_byte($derBuf + $i + 2)
+        int $b3 = joss_raw_byte($derBuf + $i + 3)
         ($b0 == 6 && $b1 == 9 && $b2 == 42 && $b3 == 134) ? {
             // Skip OID (11 bytes) + optional NULL (2 bytes) to find 0x04 OCTET STRING
             int $p = $i + 11
-            ($p + 2 < $derLen && __joss_bit_and(__joss_mem_read_word($derBuf + $p), 255) == 5) ? {
+            ($p + 2 < $derLen && joss_raw_byte($derBuf + $p) == 5) ? {
                 $p = $p + 2
             }
-            ($p + 4 < $derLen && __joss_bit_and(__joss_mem_read_word($derBuf + $p), 255) == 4) ? {
+            ($p + 4 < $derLen && joss_raw_byte($derBuf + $p) == 4) ? {
                 $p = $p + 1
-                int $lb = __joss_bit_and(__joss_mem_read_word($derBuf + $p), 255)
+                int $lb = joss_raw_byte($derBuf + $p)
                 $p = $p + 1
                 int $innerLen = $lb
                 ($lb >= 128) ? {
                     int $numLenBytes = $lb - 128
-                    $innerLen = 0
-                    int $li = 0
-                    while ($li < $numLenBytes && $p < $derLen) {
-                        $innerLen = ($innerLen << 8) + __joss_bit_and(__joss_mem_read_word($derBuf + $p), 255)
-                        $p = $p + 1
-                        $li = $li + 1
+                    guard ($numLenBytes > 0 && $numLenBytes <= 4 && $numLenBytes <= $derLen - $p) : {
+                        return {"ptr" : 0, "len" : 0
                     }
                 }
-                return {"ptr" : $derBuf + $p, "len" : $innerLen
+                $innerLen = 0
+                int $li = 0
+                while ($li < $numLenBytes && $p < $derLen) {
+                    $innerLen = ($innerLen << 8) + joss_raw_byte($derBuf + $p)
+                    $p = $p + 1
+                    $li = $li + 1
+                }
+            }
+            guard ($innerLen > 0 && $innerLen <= $derLen - $p) : {
+                return {"ptr": 0, "len": 0
             }
         }
+        return {"ptr": $derBuf + $p, "len": $innerLen
     }
-    $i = $i + 1
 }
-return {"ptr" : $derBuf, "len" : $derLen
+}
+$i = $i + 1
+}
+return {"ptr": $derBuf, "len": $derLen
 }
 }
 
@@ -146,8 +154,8 @@ private func __joss_rsa_evp_digest(string $data, int $context, int $key) : strin
     guard ($status == 1) : {
         return ""
     }
-    int $dataLength = strlen($data)
-    int $dataBuffer = JossOS::allocRaw($dataLength + 8)
+    int $dataLength = __joss_view_size($data)
+    int $dataBuffer = JossOS::allocRaw($dataLength)
     int $lengthPointer = JossOS::allocRaw(8)
     ($dataBuffer == 0 || $lengthPointer == 0) ? {
         ($dataBuffer != 0) ? {
@@ -158,11 +166,7 @@ private func __joss_rsa_evp_digest(string $data, int $context, int $key) : strin
         }
         return ""
     }
-    int $offset = 0
-    while ($offset < $dataLength) {
-        __joss_mem_write_word($dataBuffer + $offset, __joss_string_byte_at($data, $offset))
-        $offset = $offset + 1
-    }
+    JossOS::copyRaw($dataBuffer, __joss_view_base($data), $dataLength)
     __joss_mem_write_word($lengthPointer, 0)
     unsafe {
         $status = EVP_DigestSign($context, 0, $lengthPointer, $dataBuffer, $dataLength)
@@ -180,7 +184,7 @@ private func __joss_rsa_evp_digest(string $data, int $context, int $key) : strin
                 array<int> $bytes = []
                 int $i = 0
                 while ($i < $written) {
-                    $bytes [] = __joss_bit_and(__joss_mem_read_word($signature + $i), 255)
+                    $bytes [] = joss_raw_byte($signature + $i)
                     $i = $i + 1
                 }
                 $result = __joss_rsa_b64_encode($bytes)
@@ -193,11 +197,15 @@ private func __joss_rsa_evp_digest(string $data, int $context, int $key) : strin
     return $result
 }
 
-public func __joss_rsa_sign_sha256(string $data, string $pemKey) : string {
+public func __joss_builtin_rsa_sign_sha256(string $data, string $pemKey) : string {
     (env("OS", "") != "Windows_NT" && strlen(env("WINDIR", "")) == 0) ? {
         return __joss_rsa_sign_evp($data, $pemKey)
     }
     (strlen($pemKey) == 0) ? {
+        return ""
+    }
+    int $dataLen = __joss_view_size($data)
+    guard ($dataLen >= 0 && $dataLen <= 4294967295) : {
         return ""
     }
     int $derLenPtr = JossOS::allocRaw(16)
@@ -227,6 +235,11 @@ public func __joss_rsa_sign_sha256(string $data, string $pemKey) : string {
         map $ex = __joss_rsa_extract_pkcs1_from_pkcs8($derBuf, $derLen)
         $pkcs1Ptr = intval($ex ["ptr"])
         $pkcs1Len = intval($ex ["len"])
+        guard ($pkcs1Ptr != 0 && $pkcs1Len > 0) : {
+            JossOS::freeRaw($derBuf)
+            JossOS::freeRaw($derLenPtr)
+            return ""
+        }
     }
     // Decode PKCS#1 RSA private key to Windows PRIVATEKEYBLOB (PKCS_RSA_PRIVATE_KEY = 43)
     int $blobLenPtr = JossOS::allocRaw(16)
@@ -293,13 +306,16 @@ public func __joss_rsa_sign_sha256(string $data, string $pemKey) : string {
         }
         return ""
     }
-    int $dataLen = strlen($data)
-    int $dataBuf = JossOS::allocRaw($dataLen + 16)
-    int $di = 0
-    while ($di < $dataLen) {
-        __joss_mem_write_word($dataBuf + $di, __joss_string_byte_at($data, $di))
-        $di = $di + 1
+    int $dataBuf = JossOS::allocRaw($dataLen)
+    guard ($dataBuf != 0) : {
+        unsafe {
+            CryptDestroyHash($hHash)
+            CryptDestroyKey($hKey)
+            CryptReleaseContext($hProv, 0)
+        }
+        return ""
     }
+    JossOS::copyRaw($dataBuf, __joss_view_base($data), $dataLen)
     unsafe {
         $ok = CryptHashData($hHash, $dataBuf, $dataLen, 0)
     }
@@ -329,7 +345,7 @@ public func __joss_rsa_sign_sha256(string $data, string $pemKey) : string {
             array<int> $beBytes = []
             int $si = $sigLen - 1
             while ($si >= 0) {
-                $beBytes [] = __joss_bit_and(__joss_mem_read_word($sigBuf + $si), 255)
+                $beBytes [] = joss_raw_byte($sigBuf + $si)
                 $si = $si - 1
             }
             $result = __joss_rsa_b64_encode($beBytes)
@@ -376,40 +392,4 @@ public func __joss_b64_encode_raw(int $buf, int $len) : string {
     }
     JossOS::freeRaw($outBuf)
     return $res
-}
-
-public func __joss_send_b64_binary(Socket $client, string $b64) : int {
-    (strlen($b64) == 0) ? {
-        return 0
-    }
-    int $rawLenPtr = JossOS::allocRaw(16)
-    __joss_mem_write_word($rawLenPtr, 0)
-    int $ok = 0
-    unsafe {
-        $ok = CryptStringToBinaryA($b64, 0, 1, 0, $rawLenPtr, 0, 0)
-    }
-    int $rawLen = __joss_bit_and(__joss_mem_read_word($rawLenPtr), 4294967295)
-    ($ok == 0 || $rawLen <= 0 || $rawLen > 16777216) ? {
-        JossOS::freeRaw($rawLenPtr)
-        return 0
-    }
-    int $rawBuf = JossOS::allocRaw($rawLen + 16)
-    unsafe {
-        $ok = CryptStringToBinaryA($b64, 0, 1, $rawBuf, $rawLenPtr, 0, 0)
-    }
-    JossOS::freeRaw($rawLenPtr)
-    ($ok == 0) ? {
-        JossOS::freeRaw($rawBuf)
-        return 0
-    }
-    int $sent = 0
-    while ($sent < $rawLen) {
-        int $n = __joss_socket_send_raw($client, $rawBuf + $sent, $rawLen - $sent)
-        ($n <= 0) ? {
-            break
-        }
-        $sent = $sent + $n
-    }
-    JossOS::freeRaw($rawBuf)
-    return $sent
 }

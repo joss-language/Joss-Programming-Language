@@ -92,22 +92,30 @@ string $headerLines = ""
 }
 string $req = $verb . " " . $path . " HTTP/1.1\r\nHost: " . $authority . "\r\nConnection: close\r\n" . $headerLines
 (strlen($body) > 0) ? {
-    $req = $req . "Content-Length: " . strval(strlen($body)) . "\r\n"
+    $req = $req . "Content-Length: " . strval(__joss_view_size($body)) . "\r\n"
 }
 $req = $req . "\r\n" . $body
-$sock->send($req)
-string $raw = ""
+(__joss_tcp_write($sock, $req) < 0) ? {
+    $sock->close()
+    return {"status" : 0, "body" : "", "headers" : {
+    }, "error": "HTTP request write failed"
+}
+}
+own < JossBuffer > $received = new JossBuffer(4096)
 while (true) {
     string $chunk = strval($sock->receive(32768))
-    (strlen($chunk) == 0) ? {
+    int $bytes = __joss_view_size($chunk)
+    ($bytes == 0) ? {
         break
     }
-    $raw = $raw . $chunk
-    (strlen($raw) > 8388608) ? {
-        break
+    ($bytes > 8388608 - $received->len()) ? {
+        $sock->close()
+        throw "HTTP response exceeds 8 MiB"
     }
+    $received->appendString($chunk)
 }
 $sock->close()
+string $raw = $received->toString()
 var $sepPos = strpos($raw, "\r\n\r\n")
 int $sep = ($sepPos === false) ? - 1 : intval($sepPos)
 string $hdrBlock = ($sep >= 0) ? substr($raw, 0, $sep) : $raw
@@ -142,61 +150,85 @@ bool $isChunked = false
         }
     }
 }
-($isChunked && strlen($respBody) > 0) ? {
-    string $decoded = ""
-    int $pos = 0
-    int $blen = strlen($respBody)
-    while ($pos < $blen) {
-        var $crlf = strpos($respBody, "\r\n", $pos)
-        ($crlf === false) ? {
-            break
-        }
-        int $lineEnd = intval($crlf)
-        string $hexLen = trim(substr($respBody, $pos, $lineEnd - $pos))
-        var $semi = strpos($hexLen, ";")
-        ($semi !== false) ? {
-            $hexLen = trim(substr($hexLen, 0, intval($semi)))
-        }
-        int $chunkSize = __joss_parse_hex_int($hexLen)
-        ($chunkSize <= 0) ? {
-            break
-        }
-        int $dataStart = $lineEnd + 2
-        ($dataStart + $chunkSize > $blen) ? {
-            $decoded = $decoded . substr($respBody, $dataStart)
-            break
-        }
-        $decoded = $decoded . substr($respBody, $dataStart, $chunkSize)
-        $pos = $dataStart + $chunkSize + 2
-    }
-    $respBody = $decoded
+($isChunked) ? {
+    $respBody = __joss_http_decode_chunks($respBody)
 }
 return {"status" : $status, "success" : ($status >= 200 && $status < 300), "body" : $respBody, "headers" : $respHeaders
 }
 }
 
-private func __joss_parse_hex_int(string $hex) : int {
-    string $s = strtolower(trim($hex))
-    int $val = 0
-    int $i = 0
-    int $n = strlen($s)
-    while ($i < $n) {
-        int $c = __joss_string_byte_at($s, $i)
-        int $d = - 1
-        ($c >= 48 && $c <= 57) ? {
-            $d = $c - 48
-        } : {
-            ($c >= 97 && $c <= 102) ? {
-                $d = $c - 87
+// Chunk lengths and framing offsets are octets, even for UTF-8 bodies.
+// Consume each header and payload once and reject incomplete responses.
+public func __joss_http_decode_chunks(string $body) : string {
+    int $size = __joss_view_size($body)
+    slice < u8 > $data = new JossByteView($body, 0, $size)
+    own < JossBuffer > $output = new JossBuffer(64)
+    int $pos = 0
+    while ($pos < $size) {
+        int $start = $pos
+        int $length = 0
+        while ($pos < $size) {
+            int $c = $data->get($pos)
+            ($c == 13 || $c == 59) ? {
+                break
             }
+            int $digit = - 1
+            ($c >= 48 && $c <= 57) ? {
+                $digit = $c - 48
+            }
+            : ($c >= 65 && $c <= 70) ? {
+                $digit = $c - 55
+            }
+            : ($c >= 97 && $c <= 102) ? {
+                $digit = $c - 87
+            }
+            guard ($digit >= 0 && $length <= ($size >> 4)) : {
+                throw "Invalid HTTP chunk size"
+            }
+            $length = $length * 16 + $digit
+            $pos++
         }
-        ($d < 0) ? {
-            break
+        guard ($pos > $start) : {
+            throw "Missing HTTP chunk size"
         }
-        $val = ($val * 16) + $d
-        $i = $i + 1
+        while ($pos < $size && $data->get($pos) != 13 && $data->get($pos) != 10) {
+            $pos++
+        }
+        guard ($size - $pos >= 2 && $data->get($pos) == 13 && $data->get($pos + 1) == 10) : {
+            throw "Incomplete HTTP chunk header"
+        }
+        $pos = $pos + 2
+        ($length == 0) ? {
+            // Skip complete trailer lines up to the terminating empty line.
+            while ($pos < $size) {
+                int $line = $pos
+                while ($pos < $size && $data->get($pos) != 13 && $data->get($pos) != 10) {
+                    $pos++
+                }
+                guard ($size - $pos >= 2 && $data->get($pos) == 13 && $data->get($pos + 1) == 10) : {
+                    throw "Incomplete HTTP trailer"
+                }
+                ($line == $pos) ? {
+                    return $output->toString()
+                }
+                $pos = $pos + 2
+            }
+            throw "Missing HTTP trailer terminator"
+        }
+        guard ($length <= $size - $pos - 2) : {
+            throw "Incomplete HTTP chunk payload"
+        }
+        int $end = $pos + $length
+        guard ($data->get($end) == 13 && $data->get($end + 1) == 10) : {
+            throw "Missing HTTP chunk terminator"
+        }
+        while ($pos < $end) {
+            $output->appendByte($data->get($pos))
+            $pos++
+        }
+        $pos = $pos + 2
     }
-    return $val
+    throw "Missing final HTTP chunk"
 }
 
 public func __joss_host_Http_get(string $url, mixed $headers = null) : string {

@@ -1,0 +1,31 @@
+// Only the declared raw word casts preserve the representation.
+// 'array' as a destination means erasure of the element type.
+struct NativeWordRule {
+    string operation,
+    string source,
+    string destination,
+    int tag
+}
+
+public func nativeWordRules(): array<NativeWordRule> {
+    array<NativeWordRule> $rules = []
+    foreach (["integer", "mixed", "string"] as $kind) {
+        $rules [] = new NativeWordRule("cast", $kind, "ptr", 0)
+        $rules [] = new NativeWordRule("cast", "ptr", $kind, 0)
+    }
+    foreach (["integer", "string"] as $kind) {
+        $rules [] = new NativeWordRule("cast", $kind, "mixed", 0)
+        $rules [] = new NativeWordRule("cast", "mixed", $kind, 0)
+    }
+    $rules [] = new NativeWordRule("cast", "ptr", "ptr", 0)
+    $rules [] = new NativeWordRule("cast", "array", "array", 0)
+    $rules [] = new NativeWordRule("box", "null", "mixed", 0)
+    $rules [] = new NativeWordRule("box", "integer", "mixed", 1)
+    $rules [] = new NativeWordRule("box", "f32", "mixed", 2)
+    $rules [] = new NativeWordRule("box", "f64", "mixed", 2)
+    $rules [] = new NativeWordRule("box", "bool", "mixed", 3)
+    $rules [] = new NativeWordRule("box", "string", "mixed", 4)
+    $rules [] = new NativeWordRule("box", "ptr", "mixed", 5)
+    $rules [] = new NativeWordRule("box", "ptr", "decimal", 10)
+    return $rules
+}

@@ -247,7 +247,7 @@ func TestNativeMathCeilUsesPureJossOwner(t *testing.T) {
 	}
 }
 
-func TestNativeRequestInputUsesEmittedAMD64Intrinsic(t *testing.T) {
+func TestNativeRequestInputUsesJossOwner(t *testing.T) {
 	source := `public func main(): int { echo Request::input("missing", "fallback"); return 0; }`
 	p := parser.NewParser(parser.NewLexer(source))
 	mainProgram := p.ParseProgram()
@@ -259,11 +259,15 @@ func TestNativeRequestInputUsesEmittedAMD64Intrinsic(t *testing.T) {
 	if prepared.HasErrors() {
 		t.Fatalf("analyze Request::input program: %v", prepared.Diagnostics)
 	}
-	program, err := ir.LowerAndVerify(prepared, "request_input_intrinsic", nil)
+	program, err := ir.LowerAndVerify(prepared, "request_input_owner", nil)
 	if err != nil {
 		t.Fatalf("lower Request::input program: %v", err)
 	}
+	if program.Functions["__joss_native_Request_input"] == nil || program.Functions["JossHTTPContext_input"] == nil {
+		t.Fatal("Request::input must use Joss context policy")
+	}
 	for _, target := range []backend.Target{
+		{OS: "windows", Arch: "arm64"}, {OS: "linux", Arch: "arm64"}, {OS: "darwin", Arch: "arm64"}, {OS: "android", Arch: "arm64"},
 		{OS: "windows", Arch: "amd64"},
 		{OS: "linux", Arch: "amd64"},
 		{OS: "darwin", Arch: "amd64"},
@@ -273,7 +277,7 @@ func TestNativeRequestInputUsesEmittedAMD64Intrinsic(t *testing.T) {
 		}
 	}
 
-	outputPath := filepath.Join(t.TempDir(), "request_input_intrinsic")
+	outputPath := filepath.Join(t.TempDir(), "request_input_owner")
 	if backend.HostTarget().OS == "windows" {
 		outputPath += ".exe"
 	}
@@ -445,4 +449,39 @@ func TestNativeJSONDecodeUsesPureJossOwner(t *testing.T) {
 	if got, want := strings.ReplaceAll(string(output), "\r\n", "\n"), "null\nliteral\nplain\nJoss!\n2\ntrue\ntrue\ntrue\ntrue\n2\ntrue\n"; got != want {
 		t.Fatalf("AOT JSON owner output=%q, want %q", got, want)
 	}
+}
+
+func TestNativeSocketSendUsesJossOwner(t *testing.T) {
+	source := `public func main(): int { var $sock = Socket::tcp("127.0.0.1", "1234"); print($sock->send("text")); array<int> $data = [0,255]; print(__joss_tcp_write_byte_array($sock, $data)); print($sock->receive(1)); print(__joss_tcp_read_byte_array($sock, 2)); return 0; }`
+	p := parser.NewParser(parser.NewLexer(source))
+	mainProgram := p.ParseProgram()
+	if issues := p.Diagnostics(); len(issues) > 0 {
+		t.Fatalf("parse Socket.send program: %v", issues)
+	}
+	units := append([]analyzer.SourceUnit{{Path: "main.joss", Program: mainProgram}}, std.GetStdlibUnits()...)
+	prepared := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
+	if prepared.HasErrors() {
+		t.Fatalf("analyze Socket.send program: %v", prepared.Diagnostics)
+	}
+	program, err := ir.LowerAndVerify(prepared, "socket_send_owner", nil)
+	if err != nil {
+		t.Fatalf("lower Socket.send program: %v", err)
+	}
+	if program.Functions["__joss_native_Socket_receive"] == nil || program.Functions["__joss_socket_recv_bytes"] == nil {
+		t.Fatal("Socket.receive must use the Joss transport")
+	}
+	if program.Functions["__joss_native_Socket_send"] == nil || program.Functions["__joss_socket_send_bytes"] == nil {
+		t.Fatal("Socket.send must use the Joss transport")
+	}
+	for _, target := range []backend.Target{
+		{OS: "windows", Arch: "arm64"}, {OS: "linux", Arch: "arm64"}, {OS: "darwin", Arch: "arm64"}, {OS: "android", Arch: "arm64"},
+		{OS: "windows", Arch: "amd64"},
+		{OS: "linux", Arch: "amd64"},
+		{OS: "darwin", Arch: "amd64"},
+	} {
+		if _, _, err := backend.SelectCodeEmitter(target, false).Compile(program); err != nil {
+			t.Errorf("AOT compile Socket.send for %s: %v", target.DashString(), err)
+		}
+	}
+
 }

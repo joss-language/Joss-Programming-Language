@@ -4,6 +4,8 @@
 
 A WebSocket keeps a connection open to exchange messages in both directions. Use it for chat or continuous updates; a specific query can be resolved with HTTP. The examples are snippets for the integrated server.
 
+Open the connection with `GET`, `Sec-WebSocket-Version: 13` and a Base64-encoded 16-byte `Sec-WebSocket-Key`. The server returns HTTP 400 for an invalid method or key format. If the version is missing or unsupported, it returns HTTP 426 and advertises version 13.
+
 Routes accept dynamic parameters. The first argument of the handler is the connection and then the parameters are injected in order.```joss
 Router::ws("/rooms/{room}/users/{id}", "ChatController@connect")
 
@@ -29,8 +31,7 @@ public func connect(WebSocket $ws) {
 ```
 Each closure retains its own catch. Don't assume that onClose sees local reallocations made by another onMessage closure.
 
-Each connection runs on its own `Runtime.Fork()`, so the
-Captured context is not shared with other connections.
+Each native connection keeps callbacks in a separate `JossWsConnection` object. The server assembles text fragments before calling `onMessage`. It accepts messages up to 1 MiB, validates UTF-8 and responds to pings between fragments. Closing releases subscriptions and calls `onClose` once. Close codes are 1002 for protocol errors, 1003 for binary messages, 1007 for invalid text and 1009 for oversized messages.
 
 The connection exposes:
 

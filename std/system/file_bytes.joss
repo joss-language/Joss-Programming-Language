@@ -1,0 +1,8 @@
+// File storage and socket payloads share the same length-aware byte view.
+private func __joss_read_file_bytes(string $path): array<int> {
+    mixed $content = file_get_contents($path)
+    ($content == null) ? {
+        return []
+    }
+    return __joss_view_bytes($content)
+}

@@ -2,7 +2,11 @@
 
 [Index](README.md)
 
-The runtime looks for `env.joss` , then `env.enc` , and finally `.env` ;development also tries parent directories.Operating system variables overwrite the file.`System::env("KEY", "default")` queries the loaded environment.
+When a project includes `env.joss` or `.env`, `joss build` encrypts the configuration and packages `env.enc` inside the executable. `joss build web` writes the same format to `build/env.enc`. Set `JOSS_ENV_KEY` or `JOSS_MASTER_KEY` in the process environment at build time and at startup. The first takes precedence. Use the same key for both steps and distribute it separately. A missing or incorrect key stops startup before application code runs.
+
+The program uses the authenticated configuration in the package. In development without a package, it uses the first nonempty file it finds. It checks `env.joss` and `.env` in the working directory, followed by `../env.joss` and `../.env`.
+
+Each line contains a key and a value separated by the first `=`. Lines starting with `#` and lines without a separator are ignored. The last occurrence of a key wins. A nonempty process variable takes precedence over the file. `System::env("KEY", "default")` preserves an explicitly empty file value and uses the default when the key is absent.
 
 ```env
 APP_ENV="development"
@@ -102,7 +106,7 @@ REDIS_DB="0"
 
 ## Processes and plugins
 
-- `ALLOW_SYSTEM_RUN=true` enables `System::Run()` .
+- `ALLOW_SYSTEM_RUN=true` enables `System::Run()`. The command is copied as UTF-8. If it contains a NUL byte, the call returns `-1` without starting the process.
 - `JOSS_PLUGIN_SIGNING_KEY` allows selecting an existing Ed25519 private key to compile JP.If not specified, Joss generates and manages one key automatically per plugin under `~/.joss/keys/` .
 - `.jp` plugins run directly in memory (VM and AST Engine bytecode), with access to the `r.Env` environment map according to their executor;this does not constitute an operating system sandbox.
 

@@ -1,0 +1,45 @@
+extern "C" library "" {
+private func __joss_socket_connect_once(int $fd, int $address, int $length): int
+private func __joss_socket_error(int $fd, int $value, int $length): int
+}
+
+// Only the adapter owns the event. Cancellation must return through its
+// cleanup path before the caller may release the pending socket.
+private func __joss_socket_connect_wait(int $fds, int $address, int $length, int $inProgress): int {
+    guard ($fds != 0 && $address != 0 && $length > 0 && $length <= 4294967295) : {
+        return - 1
+    }
+    int $fd = 0
+    unsafe {
+        explicit * int $socket = $fds
+        $fd = __joss_bit_and(* $socket, 4294967295)
+    }
+    int $old = __joss_socket_mode($fd, 1)
+    ($old < 0) ? {
+        return - 1
+    }
+    int $status = __joss_socket_connect_once($fd, $address, $length)
+    int $result = $status == 0 ? 0 : - 1
+    // An interrupted connect may still complete. Do not initiate it twice.
+    ($status == - $inProgress || $status == - 4) ? {
+        int $ready = __joss_socket_poll($fds)
+        ($ready == 0) ? {
+            $result = - 2
+        }
+        ($ready > 0) ? {
+            // Polling is finished. The first pollfd now holds a 32-bit
+            // SO_ERROR and its 32-bit length. Require both to be written.
+            unsafe {
+                explicit * int $option = $fds
+                (* $option) = (4 << 32) + 4294967295
+                (__joss_socket_error($fd, $fds, $fds + 4) == 0 && * $option == (4 << 32)) ? {
+                    $result = 0
+                }
+            }
+        }
+    }
+    (__joss_socket_flags($fd, 4, $old) < 0) ? {
+        return - 1
+    }
+    return $result
+}

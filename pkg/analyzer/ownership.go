@@ -11,10 +11,13 @@ import (
 
 type memVarState struct {
 	isOwn       bool
+	isRegion    bool
 	moved       bool
 	movedLine   int
 	declDepth   int
 	borrowDepth int
+	loanSource  string
+	captured    bool
 	regionDepth int
 }
 
@@ -27,9 +30,6 @@ func childMemScope(vars map[string]*memVarState) map[string]*memVarState {
 }
 
 func forkMemScope(vars map[string]*memVarState) map[string]*memVarState {
-	if len(vars) == 0 {
-		return nil
-	}
 	fork := make(map[string]*memVarState, len(vars))
 	for name, state := range vars {
 		copy := *state
@@ -44,13 +44,25 @@ func memBorrowDepth(expr parser.Expression, vars map[string]*memVarState, region
 	}
 	switch e := expr.(type) {
 	case *parser.AddrOfExpression:
-		return regionDepth
+		return max(1, regionDepth)
 	case *parser.Identifier:
 		if state := vars[e.Value]; state != nil {
 			return state.borrowDepth
 		}
-	case *parser.DerefExpression:
+	case *parser.NamedArgument:
+		return memBorrowDepth(e.Value, vars, regionDepth)
+	case *parser.MoveExpression:
 		return memBorrowDepth(e.Target, vars, regionDepth)
+	case *parser.CallExpression:
+		if owner, method := regionCall(e, vars); owner != nil && method == "allocChecked" {
+			return owner.declDepth
+		}
+	case *parser.MatchExpression:
+		depth := 0
+		for _, arm := range e.Arms {
+			depth = max(depth, memBorrowDepth(arm.Value, vars, regionDepth))
+		}
+		return depth
 	case *parser.IndexExpression:
 		return memBorrowDepth(e.Left, vars, regionDepth)
 	case *parser.MemberExpression:
@@ -63,8 +75,8 @@ func memBorrowDepth(expr parser.Expression, vars map[string]*memVarState, region
 		return depth
 	case *parser.MapLiteral:
 		depth := 0
-		for _, value := range e.Pairs {
-			depth = max(depth, memBorrowDepth(value, vars, regionDepth))
+		for key, value := range e.Pairs {
+			depth = max(depth, memBorrowDepth(key, vars, regionDepth), memBorrowDepth(value, vars, regionDepth))
 		}
 		return depth
 	case *parser.SpreadExpression:
@@ -80,8 +92,7 @@ func memBorrowDepth(expr parser.Expression, vars map[string]*memVarState, region
 	return 0
 }
 
-// checkProgramMemorySafety enforces Joss's compile-time Rust-inspired memory
-// rules (JOSS-MEM-001..005) without requiring explicit lifetime annotations.
+// Track transfers and lexical loans independently in each source unit.
 func (a *Analyzer) checkProgramMemorySafety(unit SourceUnit) {
 	if unit.Program == nil {
 		return
@@ -93,18 +104,27 @@ func (a *Analyzer) checkProgramMemorySafety(unit SourceUnit) {
 func (a *Analyzer) addMemDiag(path string, tok parser.Token, code, msg, suggestion string) {
 	pos := diagnostics.Position{Line: tok.Line, Column: tok.Column}
 	a.diagnostics.Add(diagnostics.Diagnostic{
-		Code:       code,
-		Severity:   diagnostics.SeverityError,
-		File:       path,
-		Range:      diagnostics.Range{Start: pos, End: pos},
-		Message:    msg,
-		Suggestion: suggestion,
+		Code:        code,
+		Severity:    diagnostics.SeverityError,
+		File:        path,
+		Range:       diagnostics.Range{Start: pos, End: pos},
+		Message:     msg,
+		Explanation: "La operación debe respetar el origen, la duración y los permisos del recurso.",
+		Suggestion:  suggestion,
 	})
 }
 
 func (a *Analyzer) checkMemStmts(path string, stmts []parser.Statement, vars map[string]*memVarState, unsafeDepth, regionDepth int) {
+	var deferred []parser.Statement
 	for _, s := range stmts {
+		if d, ok := s.(*parser.DeferStatement); ok {
+			deferred = append(deferred, d.Body)
+			continue
+		}
 		a.checkMemStmt(path, s, vars, unsafeDepth, regionDepth)
+	}
+	for i := len(deferred) - 1; i >= 0; i-- {
+		a.checkMemStmt(path, deferred[i], vars, unsafeDepth, regionDepth)
 	}
 }
 
@@ -113,16 +133,42 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 		return
 	}
 	switch node := stmt.(type) {
+	case *parser.InitStatement:
+		a.checkMemStmt(path, &parser.MethodStatement{Parameters: node.Parameters, Body: node.Body}, vars, unsafeDepth, 0)
+	case *parser.MultiLetStatement:
+		for _, decl := range node.Declarations {
+			a.checkMemStmt(path, &parser.LetStatement{Token: node.TypeToken, Name: decl.Name, Value: decl.Value}, vars, unsafeDepth, regionDepth)
+		}
+	case *parser.DestructureStatement:
+		a.checkMemExpr(path, node.Value, vars, unsafeDepth, regionDepth)
+		a.rejectBorrowEscape(path, node.Token, node.Value, vars, regionDepth)
+	case *parser.ThrowStatement:
+		a.checkMemExpr(path, node.Value, vars, unsafeDepth, regionDepth)
+		a.rejectBorrowEscape(path, node.Token, node.Value, vars, regionDepth)
+	case *parser.TryCatchStatement:
+		if node.TryBlock != nil {
+			a.checkMemStmt(path, node.TryBlock, vars, unsafeDepth, regionDepth)
+		}
+		if node.CatchBlock != nil {
+			handler := forkMemScope(vars)
+			a.checkMemStmt(path, node.CatchBlock, handler, unsafeDepth, regionDepth)
+			mergeMemRisk(vars, handler)
+		}
+	case *parser.DoWhileStatement:
+		if node.Body != nil {
+			a.checkMemStmt(path, node.Body, vars, unsafeDepth, regionDepth)
+		}
+		a.checkMemExpr(path, node.Condition, vars, unsafeDepth, regionDepth)
 	case *parser.BlockStatement:
 		a.checkMemStmts(path, node.Statements, childMemScope(vars), unsafeDepth, regionDepth)
 	case *parser.UnsafeBlockStatement:
 		if node.Body != nil {
-			a.checkMemStmts(path, node.Body.Statements, vars, unsafeDepth+1, regionDepth)
+			a.checkMemStmts(path, node.Body.Statements, childMemScope(vars), unsafeDepth+1, regionDepth+1)
 		}
 	case *parser.RegionStatement:
 		regionVars := childMemScope(vars)
 		if node.Name != nil {
-			regionVars[node.Name.Value] = &memVarState{declDepth: regionDepth + 1, regionDepth: regionDepth + 1}
+			regionVars[node.Name.Value] = &memVarState{isRegion: true, declDepth: regionDepth + 1, borrowDepth: regionDepth + 1, regionDepth: regionDepth + 1}
 		}
 		if node.Capacity != nil {
 			a.checkMemExpr(path, node.Capacity, vars, unsafeDepth, regionDepth)
@@ -139,8 +185,7 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 				"Mueve la declaración a un bloque `unsafe` o usa una referencia segura `ref`.")
 		}
 		// JOSS-MEM-005: fixed-width system types require `explicit`
-		switch lowerType {
-		case "u8", "u16", "u32", "u64", "i32", "usize":
+		if !strings.HasPrefix(lowerType, "explicit ") && typesystem.Parse(rawType).IsFixedInteger() {
 			a.addMemDiag(
 				path,
 				node.Token,
@@ -151,6 +196,10 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 		}
 		if node.Value != nil {
 			a.checkMemExpr(path, node.Value, vars, unsafeDepth, regionDepth)
+			a.checkLoanBinding(path, node.Token, node.Value, vars)
+			if lowerType == "mixed" {
+				a.rejectBorrowEscape(path, node.Token, node.Value, vars, regionDepth)
+			}
 		}
 		if node.Name != nil {
 			isOwn := strings.HasPrefix(lowerType, "own<") || strings.HasPrefix(lowerType, "explicit own<")
@@ -159,6 +208,7 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 					isOwn:       isOwn,
 					declDepth:   regionDepth,
 					borrowDepth: memBorrowDepth(node.Value, vars, regionDepth),
+					loanSource:  loanSource(node.Value),
 					regionDepth: regionDepth,
 				}
 			} else {
@@ -181,7 +231,7 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 					path,
 					node.Token,
 					"JOSS-MEM-003",
-					"No se puede retornar un puntero prestado desde una `region` (escaparía de su arena).",
+					"No se puede retornar la dirección de un valor local o regional.",
 					"Copia el valor o devuelve un `own<T>` movido con `move`.",
 				)
 			}
@@ -202,6 +252,11 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 		}
 		if node.Body != nil {
 			fnVars := make(map[string]*memVarState)
+			for _, param := range node.Parameters {
+				if param != nil && param.Name != nil && typesystem.Parse(param.Type.Literal).Kind == typesystem.Own {
+					fnVars[param.Name.Value] = &memVarState{isOwn: true}
+				}
+			}
 			a.checkMemStmts(path, node.Body.Statements, fnVars, unsafeDepth, 0)
 		}
 	case *parser.ClassStatement:
@@ -222,12 +277,82 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 			a.checkMemStmt(path, node.Body, vars, unsafeDepth, regionDepth)
 		}
 	case *parser.SelectStatement:
+		result := forkMemScope(vars)
 		for _, arm := range node.Cases {
-			a.checkMemStmt(path, arm.Comm, vars, unsafeDepth, regionDepth)
+			branch := forkMemScope(vars)
+			a.checkMemStmt(path, arm.Comm, branch, unsafeDepth, regionDepth)
 			if arm.Body != nil {
-				a.checkMemStmt(path, arm.Body, vars, unsafeDepth, regionDepth)
+				a.checkMemStmt(path, arm.Body, branch, unsafeDepth, regionDepth)
 			}
+			mergeMemRisk(result, branch)
 		}
+		mergeMemRisk(vars, result)
+	}
+}
+
+func mergeMemRisk(dst, src map[string]*memVarState) {
+	for name, v := range dst {
+		if other := src[name]; other != nil {
+			if other.loanSource != "" {
+				v.loanSource = other.loanSource
+			}
+			if other.moved {
+				v.moved, v.movedLine = true, other.movedLine
+			}
+			v.borrowDepth = max(v.borrowDepth, other.borrowDepth)
+		}
+	}
+}
+
+func loanSource(value parser.Expression) string {
+	if address, ok := value.(*parser.AddrOfExpression); ok {
+		if id, ok := address.Target.(*parser.Identifier); ok {
+			return id.Value
+		}
+	}
+	return ""
+}
+
+func regionCall(call *parser.CallExpression, vars map[string]*memVarState) (*memVarState, string) {
+	member, ok := call.Function.(*parser.MemberExpression)
+	if !ok || member.Property == nil {
+		return nil, ""
+	}
+	id, ok := member.Left.(*parser.Identifier)
+	if !ok {
+		return nil, ""
+	}
+	owner := vars[id.Value]
+	if owner == nil || !owner.isRegion {
+		return nil, ""
+	}
+	return owner, member.Property.Value
+}
+
+func (a *Analyzer) checkLoanBinding(path string, tok parser.Token, expr parser.Expression, vars map[string]*memVarState) {
+	if id, ok := expr.(*parser.Identifier); ok {
+		if src := vars[id.Value]; src != nil && (src.loanSource != "" || src.isOwn) {
+			a.addMemDiag(path, tok, "JOSS-MEM-003", "Un préstamo mutable o un propietario no admite una segunda copia.", "Usa el préstamo existente o transfiere el propietario mediante move.")
+		}
+	}
+}
+
+func (a *Analyzer) checkExclusiveUse(path string, expr parser.Expression, vars map[string]*memVarState) {
+	id, ok := expr.(*parser.Identifier)
+	if !ok || id.Value == "" {
+		return
+	}
+	for _, st := range vars {
+		if st.loanSource == id.Value {
+			a.addMemDiag(path, id.Token, "JOSS-MEM-003", "La variable ya tiene un préstamo mutable activo.", "Usa el puntero existente o termina su bloque antes de modificar o mover la variable.")
+			return
+		}
+	}
+}
+
+func (a *Analyzer) rejectBorrowEscape(path string, tok parser.Token, expr parser.Expression, vars map[string]*memVarState, depth int) {
+	if memBorrowDepth(expr, vars, depth) > 0 {
+		a.addMemDiag(path, tok, "JOSS-MEM-003", "La dirección prestada puede sobrevivir al almacenamiento local.", "Copia el valor mientras el dueño siga activo.")
 	}
 }
 
@@ -256,7 +381,54 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 		return
 	}
 	switch e := expr.(type) {
+	case *parser.FunctionLiteral:
+		local := forkMemScope(vars)
+		for _, st := range local {
+			st.captured = true
+		}
+		for _, p := range e.Parameters {
+			if p != nil && p.Name != nil {
+				delete(local, p.Name.Value)
+			}
+		}
+		if e.Body != nil {
+			a.checkMemStmts(path, e.Body.Statements, local, 0, 0)
+		}
+	case *parser.NamedArgument:
+		a.checkMemExpr(path, e.Value, vars, unsafeDepth, regionDepth)
+	case *parser.ReferenceExpression:
+		a.checkExclusiveUse(path, e.Target, vars)
+		a.checkMemExpr(path, e.Target, vars, unsafeDepth, regionDepth)
+	case *parser.PostfixExpression:
+		a.checkExclusiveUse(path, e.Left, vars)
+		a.checkMemExpr(path, e.Left, vars, unsafeDepth, regionDepth)
+	case *parser.IsExpression:
+		a.checkMemExpr(path, e.Left, vars, unsafeDepth, regionDepth)
+	case *parser.IssetExpression:
+		for _, arg := range e.Arguments {
+			a.checkMemExpr(path, arg, vars, unsafeDepth, regionDepth)
+		}
+	case *parser.EmptyExpression:
+		a.checkMemExpr(path, e.Argument, vars, unsafeDepth, regionDepth)
+	case *parser.MatchExpression:
+		a.checkMemExpr(path, e.Subject, vars, unsafeDepth, regionDepth)
+		result := forkMemScope(vars)
+		for _, arm := range e.Arms {
+			branch := forkMemScope(vars)
+			for _, key := range arm.Keys {
+				a.checkMemExpr(path, key, branch, unsafeDepth, regionDepth)
+			}
+			a.checkMemExpr(path, arm.Value, branch, unsafeDepth, regionDepth)
+			mergeMemRisk(result, branch)
+		}
+		mergeMemRisk(vars, result)
+	case *parser.YieldExpression:
+		for _, v := range []parser.Expression{e.Key, e.Value} {
+			a.checkMemExpr(path, v, vars, unsafeDepth, regionDepth)
+			a.rejectBorrowEscape(path, e.Token, v, vars, regionDepth)
+		}
 	case *parser.AddrOfExpression:
+		a.checkExclusiveUse(path, e.Target, vars)
 		if unsafeDepth == 0 {
 			a.addMemDiag(
 				path,
@@ -279,8 +451,12 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 		}
 		a.checkMemExpr(path, e.Target, vars, unsafeDepth, regionDepth)
 	case *parser.MoveExpression:
+		a.checkExclusiveUse(path, e.Target, vars)
 		if v, ok := e.Target.(*parser.Identifier); ok {
 			if st, exists := vars[v.Value]; exists && st.isOwn {
+				if st.captured {
+					a.addMemDiag(path, e.Token, "JOSS-MEM-003", "Una closure no puede mover un recurso capturado.", "Transfiere la propiedad mediante un parámetro explícito.")
+				}
 				if st.moved {
 					a.addMemDiag(
 						path,
@@ -294,8 +470,17 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 					st.movedLine = e.Token.Line
 				}
 			}
+		} else {
+			a.checkMemExpr(path, e.Target, vars, unsafeDepth, regionDepth)
 		}
 	case *parser.Identifier:
+		if st := vars[e.Value]; st != nil && st.isRegion {
+			a.addMemDiag(path, e.Token, "JOSS-MEM-003", "El dueño de una región solo puede usarse como receptor dentro de su bloque.", "Usa sus métodos de reserva y acceso sin transferir la región.")
+			return
+		}
+		if st := vars[e.Value]; st != nil && st.captured && (st.borrowDepth > 0 || st.isOwn) {
+			a.addMemDiag(path, e.Token, "JOSS-MEM-003", "Una closure puede sobrevivir al préstamo o al dueño capturado.", "Captura una copia del valor.")
+		}
 		if unsafeDepth == 0 && a.facts != nil && containsRawPointer(a.facts.InferredTypes[e]) {
 			a.addMemDiag(path, e.Token, "JOSS-MEM-004",
 				fmt.Sprintf("El puntero crudo `$%s` solo puede usarse dentro de `unsafe { ... }`.", e.Value),
@@ -311,6 +496,8 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 			)
 		}
 	case *parser.AssignExpression:
+		a.checkExclusiveUse(path, e.Left, vars)
+		a.checkLoanBinding(path, e.Token, e.Value, vars)
 		a.checkMemExpr(path, e.Value, vars, unsafeDepth, regionDepth)
 		borrowDepth := memBorrowDepth(e.Value, vars, regionDepth)
 		if ident, ok := e.Left.(*parser.Identifier); ok {
@@ -330,6 +517,7 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 			}
 			if state != nil {
 				state.borrowDepth = borrowDepth
+				state.loanSource = loanSource(e.Value)
 				state.moved = false
 				state.movedLine = 0
 			}
@@ -397,9 +585,27 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 	case *parser.PrefixExpression:
 		a.checkMemExpr(path, e.Right, vars, unsafeDepth, regionDepth)
 	case *parser.CallExpression:
-		a.checkMemExpr(path, e.Function, vars, unsafeDepth, regionDepth)
-		for _, arg := range e.Arguments {
+		owner, method := regionCall(e, vars)
+		if owner != nil {
+			if owner.captured || method == "free" || method == "Init" {
+				a.addMemDiag(path, e.Token, "JOSS-MEM-003", "El bloque region controla la inicialización y liberación de su almacenamiento.", "Usa la región directamente dentro del bloque que la declara.")
+			}
+		} else {
+			a.checkMemExpr(path, e.Function, vars, unsafeDepth, regionDepth)
+		}
+		for i, arg := range e.Arguments {
 			a.checkMemExpr(path, arg, vars, unsafeDepth, regionDepth)
+			if depth := memBorrowDepth(arg, vars, regionDepth); depth > 0 && !a.rawAllowed {
+				if owner != nil && i == 0 && owner.declDepth == depth && (method == "readWord" || method == "writeWord" || method == "isHandleValid") {
+					continue
+				}
+				if id, ok := e.Function.(*parser.Identifier); ok && unsafeDepth > 0 {
+					if internal, exists := a.externs[id.Value]; exists && !internal {
+						continue
+					}
+				}
+				a.rejectBorrowEscape(path, e.Token, arg, vars, regionDepth)
+			}
 		}
 	case *parser.NewExpression:
 		if unsafeDepth == 0 && e.Class != nil {
@@ -416,47 +622,48 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 		}
 		for _, arg := range e.Arguments {
 			a.checkMemExpr(path, arg, vars, unsafeDepth, regionDepth)
+			a.rejectBorrowEscape(path, e.Token, arg, vars, regionDepth)
 		}
 	}
 }
 
 func (a *Analyzer) checkRawMemoryReference(expression parser.Expression) {
-	if strings.HasPrefix(a.file, "<std/") && strings.HasSuffix(a.file, ">") {
+	a.checkMemoryAccess(expression, false)
+}
+
+func (a *Analyzer) checkMemoryAccess(expression parser.Expression, directCall bool) {
+	if a.rawAllowed {
 		return
 	}
 	switch node := expression.(type) {
 	case *parser.Identifier:
-		switch node.Value {
-		case "__joss_mem_read_word", "__joss_mem_write_word",
-			"__joss_raw_allocate", "__joss_raw_resize", "__joss_raw_reallocate", "__joss_raw_release",
-			"__joss_arena_new_chunk", "__joss_arena_create", "__joss_arena_alloc",
-			"__joss_arena_bytes_used", "__joss_arena_reset", "__joss_arena_destroy",
-			"__joss_owned_scope_create", "__joss_owned_scope_destroy",
-			"__joss_gc_free_object", "__joss_gc_sweep", "__joss_gc_mark_candidate", "__joss_gc_mark_native",
-			"__joss_gc_scan_range", "__joss_gc_scan_roots", "__joss_gc_trace_children",
-			"__joss_gc_trace", "__joss_gc_allocate", "__joss_gc_pace_native",
-			"joss_channel_event_new", "joss_channel_event_wait", "joss_channel_event_signal",
-			"joss_channel_event_destroy", "joss_channel_share_request", "joss_channel_is_valid", "joss_channel_lock_new",
-			"__joss_channel_operation", "__joss_channel_select",
-			"joss_task_cancel_address", "joss_atomic_i32_load_callback",
-			"__joss_file_syscall_fcntl",
-			"__joss_sched_queue_push", "__joss_sched_queue_pop":
-		default:
-			return
+		if !isInternalPrivilegedSymbol(node.Value) {
+			// Builtins such as send and recv take precedence over platform
+			// declarations with the same name (e.g. Winsock).
+			if _, builtin := a.environment.Builtins[node.Value]; builtin {
+				return
+			}
+			internal, external := a.externs[node.Value]
+			if !external {
+				return
+			}
+			if !internal {
+				if !directCall || a.unsafeDepth == 0 {
+					a.addMemDiag(a.file, node.Token, "JOSS-MEM-004", "Una función externa solo admite llamadas directas dentro de unsafe.", "Realiza la llamada en un bloque unsafe tras validar la firma y la biblioteca.")
+				}
+				return
+			}
 		}
 	case *parser.MemberExpression:
 		owner, ok := node.Left.(*parser.Identifier)
 		if !ok || node.Token.Literal != "::" || node.Property == nil {
 			return
 		}
-		switch owner.Value + "::" + node.Property.Value {
-		case "JossOS::allocRaw", "JossOS::freeRaw", "JossOS::reallocRaw", "JossOS::zeroRaw",
-			"JossOS::copyRaw", "JossOS::freadRaw", "JossOS::fwriteRaw", "JossNativeChannel::selectOperation":
-		default:
+		if !isInternalPrivilegedMember(owner.Value, node.Property.Value) {
 			return
 		}
 	case *parser.NewExpression:
-		if node.Class == nil || (node.Class.Value != "JossRawArena" && node.Class.Value != "JossRawVec") {
+		if node.Class == nil || !isInternalPrivilegedClass(node.Class.Value) {
 			return
 		}
 	default:

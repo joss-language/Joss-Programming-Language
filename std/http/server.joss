@@ -152,13 +152,8 @@ public class HttpServer {
             return HttpServer::webSocketPath($response)
         } : {
             HttpServer::logResponse($rawCheck, $response)
-            var $binPos = strpos($response, "\r\n\r\n__JOSS_BIN_B64__:")
-            ($binPos !== false && intval($binPos) >= 0) ? {
-                int $bp = intval($binPos)
-                $client->send(substr($response, 0, $bp + 4))
-                __joss_send_b64_binary($client, substr($response, $bp + 21))
-            } : {
-                $client->send($response)
+            (__joss_tcp_write($client, $response) < 0) ? {
+                throw "HTTP response write failed"
             }
             $client->close()
         }
@@ -240,16 +235,11 @@ public class HttpServer {
     }
     var $upgradeHeader = strval($headers ["upgrade"] ?? "")
     var $connectionHeader = strval($headers ["connection"] ?? "")
-    var $secKey = strval($headers ["sec-websocket-key"] ?? "")
-
-    // WebSocket Upgrade detection
-    var $isWebSocket = WebSocketProtocol::isUpgradeRequest($upgradeHeader, $connectionHeader)
-    ($isWebSocket) ? {
-        guard ($secKey != "" && $client != null) : {
-            return "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
+    (WebSocketProtocol::isUpgradeRequest($upgradeHeader, $connectionHeader)) ? {
+        string $failure = __joss_ws_upgrade($client, $_method, $headers)
+        ($failure != "") ? {
+            return $failure
         }
-        Socket $wsSocket = $client
-        $wsSocket->send(WebSocketProtocol::handshakeResponse($secKey))
         return "__JOSS_WEBSOCKET_HANDLED__" . $path
     }
 

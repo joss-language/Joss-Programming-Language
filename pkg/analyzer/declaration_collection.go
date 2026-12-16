@@ -19,7 +19,14 @@ func (a *Analyzer) collectDeclarations(units []SourceUnit) {
 			case *parser.MethodStatement:
 				a.declareFunction(node, unit.Path)
 			case *parser.ExternLibraryStatement:
+				internal := node.LibraryPath == ""
+				if internal && !unit.Authority.AllowsRaw(unit.Path, unit.Program) {
+					a.addMemDiag(unit.Path, node.Token, "JOSS-MEM-006", "Las primitivas internas requieren autorización del compilador.", "Declara una biblioteca externa con nombre o utiliza la API pública de Joss.")
+				}
 				for _, fn := range node.Functions {
+					if fn != nil && fn.Name != nil {
+						a.externs[fn.Name.Value] = internal
+					}
 					a.declareFunction(fn, unit.Path)
 				}
 			case *parser.ClassStatement:
@@ -134,7 +141,12 @@ func (a *Analyzer) declareClass(classNode *parser.ClassStatement, file string) {
 			"Interfaces and classes share one project-wide type namespace.", "Choose a unique name.")
 		return
 	}
-	class := Class{Name: name, Methods: make(map[string]Callable), Fields: make(map[string]Field), Visibility: classNode.Visibility, File: file, IsAbstract: classNode.IsAbstract}
+	class := Class{Name: name, TypeParameters: make([]string, 0, len(classNode.TypeParameters)), Methods: make(map[string]Callable), Fields: make(map[string]Field), Visibility: classNode.Visibility, File: file, IsAbstract: classNode.IsAbstract}
+	for _, parameter := range classNode.TypeParameters {
+		if parameter != nil {
+			class.TypeParameters = append(class.TypeParameters, parameter.Value)
+		}
+	}
 	if nativeBase != nil {
 		class.SuperClass = nativeBase.SuperClass
 		class.Interfaces = append(class.Interfaces, nativeBase.Interfaces...)
@@ -157,6 +169,9 @@ func (a *Analyzer) declareClass(classNode *parser.ClassStatement, file string) {
 	if classNode.Body != nil {
 		for _, member := range classNode.Body.Statements {
 			if declaration, ok := member.(*parser.LetStatement); ok && declaration.Name != nil {
+				if ownsResource(typeFromToken(declaration.Token)) {
+					a.addMemDiag(file, declaration.Token, "JOSS-MEM-003", "Un campo no tiene un ámbito de liberación local.", "Usa un propietario local.")
+				}
 				class.Fields[declaration.Name.Value] = Field{Type: typeFromToken(declaration.Token), Constant: declaration.IsConst, Visibility: declaration.Visibility, Owner: name}
 				continue
 			}
@@ -305,6 +320,7 @@ func callableFromMethod(method *parser.MethodStatement) Callable {
 		ReturnType: typeFromToken(method.ReturnType),
 		Visibility: method.Visibility,
 		IsAbstract: method.IsAbstract,
+		IsStatic:   method.IsStatic,
 	}
 }
 

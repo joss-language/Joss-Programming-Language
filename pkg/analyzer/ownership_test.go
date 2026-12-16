@@ -179,8 +179,8 @@ public func f(): void {
 	region $arena(4096) {
 		explicit u8 $b = 65
 		unsafe {
-			explicit *u8 $p = &$b
-			*$p = 66
+			explicit *u8 $p = &$b;
+			(*$p) = 66
 		}
 	}
 }
@@ -191,4 +191,23 @@ public func f(): void {
 			}
 		}
 	})
+}
+
+func TestMemoryLifetimeAcrossBoundaries(t *testing.T) {
+	for _, tc := range []struct{ body, code string }{
+		{"unsafe { int $x = 1; return &$x }", "JOSS-MEM-003"},
+		{"unsafe { int $x = 1; explicit *int $p = &$x; return *$p }", ""},
+		{"unsafe { int $x = 1; var $p = &$x; var $f = func(): int { unsafe { return *$p } } }", "JOSS-MEM-003"},
+		{"unsafe { int $x = 1; throw &$x }", "JOSS-MEM-003"},
+		{"own<int> $o = 4; defer { print($o) }\nvar $v = move $o", "JOSS-MEM-001"},
+		{"own<int> $o = 4; try { var $v = move $o } catch ($err) { print($o) }", "JOSS-MEM-001"},
+		{"unsafe { mixed $n = 4096; explicit *int $p = $n }", "JOSS-TYPE-002"},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			p := analyzeMemorySnippet(t, "public func f(): mixed { "+tc.body+"\nreturn 0 }")
+			if tc.code != "" && !hasDiagCode(p, tc.code) || tc.code == "" && p.HasErrors() {
+				t.Fatalf("want %q, got %v", tc.code, p.Diagnostics)
+			}
+		})
+	}
 }

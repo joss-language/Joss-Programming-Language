@@ -20,7 +20,7 @@ As famílias compartilham exemplos no final. Aliases de funções como
 | `floatval(valor)` , `doubleval(valor)` | Flutuação aproximada; inválido dá 0. | `floatval("1.5")` |
 | `decimal([valor])` | Decimal de número/texto/bool; inválido ou nulo dá zero. Os sufixos textuais m/M/d/D são cortados. | `decimal("1.25")` |
 | `strval(valor)` | Formato Text by Go, null fornece texto vazio. Não é JSON. | `strval(12)` |
-| `boolval(valor)` | Bool de acordo com a verdade do tempo de execução. Zero float e mapa vazio têm diferenças de outras linguagens. | `boolval("")` → falso |
+| `boolval(valor)` | Retorna `bool` com as mesmas regras das condições. Ambos os sinais de zero e as coleções vazias são falsos. O texto `"0"` é verdadeiro. | `boolval("")` → false |
 | `is_numeric(valor)` | Bool: número ou texto interpretável como float/decimal. Não valida um domínio como “idade”. | `is_numeric("12")` |
 | `is_int(valor)` , `is_integer(valor)` | Bool; inteiro, sem converter strings. | `is_int("12")` → falso |
 | `is_float(valor)` , `is_double(valor)` | Bool; flutuar, não convertido. | `is_float(1.5)` |
@@ -28,8 +28,10 @@ As famílias compartilham exemplos no final. Aliases de funções como
 | `is_string(valor)` | Bool; texto específico. | `is_string("a")` |
 | `is_array(valor)` | Bool; matriz/fatia, não mapa. | `is_array([1])` |
 | `is_null(valor)` | Bool; ausência de valor; nenhum argumento também é verdadeiro. | `is_null(null)` |
-| `isset(expresiones...)` | Forma especial do analisador: consulta de existência sem erro por falta de variável. Uma variável vinculada a nulo conta como existente; Não serve como uma verificação geral das chaves do mapa. | `isset($nombre)` |
+| `isset(expresiones...)` | Verifica a existência de variáveis, índices de array e chaves de map. Um valor vinculado a `null`, `false` ou `0` conta como presente. A avaliação para na primeira ausência. | `isset($nombre)` |
 | `empty(expresion)` | Forma especial: verdadeiro se não existir ou se o valor for falso de acordo com as regras de tempo de execução. | `empty($ausente)` |
+
+Na execução nativa, `intval`, `floatval` e `doubleval` aceitam espaços Unicode nas extremidades, sinal e expoente decimal. Por exemplo, `intval(" +1.5e2 ")` retorna `150` e `intval("12abc")` retorna `0`. A leitura de inteiros de 64 bits com sinal é exata. A conversão para float mantém até 18 algarismos significativos e o arredondamento pode variar para entradas mais longas. Texto hexadecimal, `NaN` e `Inf` retornam `0`.
 
 As conversões explícitas são permissivas; Eles não substituem a validação.
 Para condições exatas, compare com `0` , `null` ou `""` dependendo de qual
@@ -101,17 +103,17 @@ Para senhas, use o contrato Auth. Para caracteres percebidos como emojis compost
 
 | Assinatura | Resultado e limites | Exemplo |
 |---|---|---|
-| `round(numero,[precision])` | Flutuador arredondado; Precisão padrão 0. Não processa decimal.Decimal. | `round(1.25,1)` |
-| `floor(numero)` , `ceil(numero)` | Número inteiro para baixo/para cima; Eles aceitam float/int, não decimal. | `floor(1.9)` → 1 |
-| `abs(numero)` | magnitude int/float. O int64 mínimo pode estourar sem diagnóstico aqui. | `abs(-2)` |
-| `min(valores...)` , `max(valores...)` | Eles também aceitam um array não vazio; sem argumentos nulos. Uma única matriz vazia é retornada como tal. | `max([1,3,2])` |
-| `rand([min,max])` | inteiro inclusivo; sem dois limites use 0..MaxInt32. max<=min retorna min. Não criptográfico. | `rand(1,6)` |
+| `round(numero,[precision])` | Retorna um float e arredonda as metades para longe de zero. A precisão padrão é 0 e o intervalo aceito vai de −308 a 308. | `round(1.25,1)` → 1.3 |
+| `floor(numero)`, `ceil(numero)` | Retornam um int arredondado para baixo ou para cima. Aceitam int e float. Um resultado fora do intervalo gera `JOSS-ARITH-001`. | `floor(1.9)` → 1 |
+| `abs(numero)` | Retorna o valor absoluto de um int ou float. O menor inteiro gera o erro `JOSS-ARITH-001`. | `abs(-2)` |
+| `min(valores...)`, `max(valores...)` | Aceitam vários valores ou um array. Sem argumentos retornam `null`. Preservam o array vazio quando é o único argumento e mantêm o primeiro valor em caso de empate. | `max([1,3,2])` |
+| `rand([min,max])` | Gera um inteiro no intervalo inclusivo com entropia do sistema operacional. Com menos de dois limites usa 0..2147483647. Se max ≤ min retorna min. Se a fonte de entropia falhar lança um erro. | `rand(1,6)` |
 | `time()` | Segundos Unix como número inteiro. | `time()` |
 | `microtime([comoFloat])` | Com true, flutue em segundos; por padrão, texto "fração de segundos". | `microtime(true)` |
 | `date([formato,timestamp])` | Texto; padrão Ymd H:i:s e hora atual. O carimbo de data/hora oferece suporte a número, texto ou hora do host.Valor de hora. | `date("Y-m-d",0)` |
 | `now([formato[, días]])` | Texto da data local; formato padrão `Y-m-d H:i:s`. O argumento `días` altera a data do calendário e preserva a hora local ao cruzar mudanças de horário sazonal. Deslocamentos e abreviações vêm do TZif analisado em Joss no Linux/macOS; o Windows lê o deslocamento do relógio do sistema e sintetiza `UTC±HH:MM` para o token `T`. | `now("H:i:s", 2)` |
 | `strtotime(texto,[base])` | Inteiro Unix ou nulo se o texto não for reconhecido. Reconhece RFC3339 com zona explícita; datas sem zona usam o fuso horário local da base. Analisador limitado de datas e deslocamentos. | `strtotime("+1 day",0)` |
-| `sleep(segundos)` , `usleep(microsegundos)` | Eles bloqueiam a tarefa atual; retornar nulo. sleep suporta frações flutuantes. | `sleep(0.01)` |
+| `sleep(segundos)` , `usleep(microsegundos)` | Pausam a tarefa atual e retornam null. Aceitam int e float. No Windows, esperas positivas são arredondadas para cima em milissegundos. Durações nulas ou negativas verificam o cancelamento sem esperar. | `sleep(0.01)` |
 
 Os tokens de `date()` e expressões relativas suportados são implementados em
 [date_utils.go](../../pkg/core/date_utils.go) ; o formatador de `now()` e o
@@ -125,7 +127,7 @@ saídas locais em testes que devem ser idênticos em qualquer máquina.
 |---|---|---|
 | `file_exists(ruta)` | Bool; inclui diretórios; false em erro de estatística. | `file_exists("datos.json")` |
 | `is_dir(ruta)` , `is_file(ruta)` | Bool; is_file significa existente e não diretório. | `is_dir("storage")` |
-| `file_get_contents(ruta)` | String de bytes ou nulo em caso de falha. Somente arquivos locais. | `file_get_contents("datos.json")` |
+| `file_get_contents(ruta)` | Lê um arquivo local. Preserva os bytes NUL e retorna uma string vazia para um arquivo vazio ou null em caso de falha. | `file_get_contents("datos.json")` |
 | `file_put_contents(ruta,texto)` | Substituir/criar arquivo; verdadeiro ou falso. Não crie pais. | `file_put_contents("nota.txt","Hola")` |
 | `unlink(ruta)` , `file_delete(ruta)` | Exclua arquivo ou diretório vazio; sucesso bool. | `unlink("nota.txt")` |
 | `mkdir(ruta)` | Crie pai incluindo diretórios; bool. | `mkdir("storage/informes")` |
@@ -145,7 +147,7 @@ caixa de areia de arquivo. O exemplo completo está no relatório de compras [PR
 
 | Assinatura | Contrato e disponibilidade |
 |---|---|
-| `env(clave,[default])` , `config(clave,[default])` | Consulta r.Env; retorna string ou padrão arbitrário se estiver ausente/vazio. Ele não lê .env novamente. |
+| `env(clave,[default])`, `config(clave,[default])` | Consulta o ambiente do processo e depois a configuração carregada ao iniciar. A execução nativa retorna texto. |
 | `view(nombre,[datos])` | Delegar Visualização::render; contexto do modelo de projeto. |
 | `json(datos,[status])` | Delega Response::json e retorna WebResponse; **não é serialização para string**. |
 | `response(cuerpo,[status,mime,headers])` | Resposta dos delegados::raw. |
@@ -183,10 +185,9 @@ print(floor(2.8))
 
 ## Diferenças entre metadados e implementação
 
-Foram observados retornos postados incompletos: boolval anuncia int mas
-retorna bool; json anuncia string mas retorna WebResponse; microtime
-anuncia float embora sem true ele retorne string; strpos e base64_decode podem
-retornar falso; array_merge também retorna mapa. Não atribua esses erros
+Algumas assinaturas ainda estão incompletas. `json` declara string, mas retorna WebResponse.
+`microtime` declara float, mas retorna string sem true. `base64_decode` pode
+retornar false e `array_merge` também pode retornar map. Não atribua esses erros
 ao usuário nem force anotações incompatíveis para satisfazer o catálogo.
 O relatório de auditoria [DOCUMENTATION_AUDIT.md](DOCUMENTATION_AUDIT.md) registra esta dívida.
 

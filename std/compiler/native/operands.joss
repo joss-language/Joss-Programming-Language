@@ -1,0 +1,11 @@
+// Selection is independent of the physical destination. An alloca denotes
+// an address even when the allocator also recorded a register for its ID.
+public func nativeTempOperand(bool $address, bool $assigned, bool $slot): string {
+    ($address) ? {
+        return $slot ? "address" : "reject"
+    }
+    ($assigned) ? {
+        return "register"
+    }
+    return $slot ? "load" : "reject"
+}

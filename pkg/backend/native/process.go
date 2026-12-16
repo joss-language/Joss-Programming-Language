@@ -63,87 +63,18 @@ func processShell(target Target) string {
 	return "/bin/sh"
 }
 
-// emitDarwinEnvLookup reads the envp supplied by LC_MAIN or the JIT trampoline.
-func (b *MachineCodeBuilder) emitDarwinEnvLookup() {
-	b.emitMovRAXData(dataOffProcessEnv)
-	b.emitBytes(0x49, 0x89, 0xC1) // mov r9, rax (envp)
-	b.emitBytes(0x4D, 0x85, 0xC9) // test r9, r9
-	b.emitJeLabel(".env_try_map")
-	b.emitBytes(0x48, 0x8B, 0x55, 0xF0) // mov rdx, [rbp - 16] (key)
-	b.emitBytes(0x48, 0x85, 0xD2)       // test rdx, rdx
-	b.emitJeLabel(".env_use_default")
-	b.defineLabel(".env_darwin_entry")
-	b.emitBytes(0x49, 0x8B, 0x09)       // mov rcx, [r9]
-	b.emitBytes(0x49, 0x83, 0xC1, 0x08) // add r9, 8
-	b.emitBytes(0x48, 0x85, 0xC9)       // test rcx, rcx
-	b.emitJeLabel(".env_try_map")
-	b.emitBytes(0x45, 0x31, 0xC0) // xor r8d, r8d (index)
-	b.defineLabel(".env_darwin_compare")
-	b.emitBytes(0x42, 0x8A, 0x04, 0x02) // mov al, [rdx + r8]
-	b.emitBytes(0x84, 0xC0)             // test al, al
-	b.emitJeLabel(".env_darwin_equals")
-	b.emitBytes(0x42, 0x3A, 0x04, 0x01) // cmp al, [rcx + r8]
-	b.emitJneLabel(".env_darwin_entry")
-	b.emitBytes(0x49, 0xFF, 0xC0) // inc r8
-	b.emitJmpLabel(".env_darwin_compare")
-	b.defineLabel(".env_darwin_equals")
-	b.emitBytes(0x42, 0x80, 0x3C, 0x01, '=') // cmp byte ptr [rcx + r8], '='
-	b.emitJneLabel(".env_darwin_entry")
-	b.emitBytes(0x4A, 0x8D, 0x44, 0x01, 0x01) // lea rax, [rcx + r8 + 1]
-	b.emitBytes(0x80, 0x38, 0x00)             // cmp byte ptr [rax], 0
-	b.emitJeLabel(".env_try_map")
-	b.emitJmpLabel(".env_have_val")
-}
-
-// emitLookupProcessEnv reads the initial envp without copying its values.
-// fn_env falls through to the file lookup when a key is missing or empty.
-func (b *ARM64Builder) emitLookupProcessEnv() {
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm64_env_use_default")
-	b.emitLoadDataAddr(regX2, dataOffProcessEnv)
-	b.emitLdr(regX2, regX2, 0)
-	b.emitCmp(regX2, regXZR)
-	b.emitBranchCond(condEQ, ".arm64_env_lookup_file")
-
-	b.defineLabel(".arm64_env_next_entry")
-	b.emitLdr(regX3, regX2, 0)
-	b.emitCmp(regX3, regXZR)
-	b.emitBranchCond(condEQ, ".arm64_env_lookup_file")
-	b.emitAddImm(regX2, regX2, 8)
-	b.emitMovReg(regX4, regX0)
-
-	b.defineLabel(".arm64_env_compare_key")
-	b.emitLdrb(regX5, regX4, 0)
-	b.emitLdrb(regX6, regX3, 0)
-	b.emitCmp(regX5, regXZR)
-	b.emitBranchCond(condEQ, ".arm64_env_check_equals")
-	b.emitCmp(regX5, regX6)
-	b.emitBranchCond(condNE, ".arm64_env_next_entry")
-	b.emitAddImm(regX3, regX3, 1)
-	b.emitAddImm(regX4, regX4, 1)
-	b.emitBranch(".arm64_env_compare_key")
-
-	b.defineLabel(".arm64_env_check_equals")
-	b.emitCmpImm(regX6, '=')
-	b.emitBranchCond(condNE, ".arm64_env_next_entry")
-	b.emitLdrb(regX5, regX3, 1)
-	b.emitCmp(regX5, regXZR)
-	b.emitBranchCond(condEQ, ".arm64_env_lookup_file")
-	b.emitAddImm(regX0, regX3, 1)
-	b.emitEpilog(32)
-	b.defineLabel(".arm64_env_lookup_file")
-}
-
 func (b *MachineCodeBuilder) emitNativeProcess() {
-	if !b.programUsesAny("joss_process_run", "joss_process_mode", "joss_process_copy") {
+	if b.usesProcessEnvironment() && b.programUsesAny("joss_process_envp") {
+		b.defineLabel("joss_process_envp")
+		b.emitMovRAXData(dataOffProcessEnv)
+		b.emitX64Form("Return")
+	}
+	if !b.programUsesAny("joss_process_run", "joss_process_mode") {
 		return
 	}
 	b.defineLabel("joss_process_mode")
-	b.emitBytes(0xB8) // mov eax, mode
-	b.emitU32(processMode(b.target))
-	b.emitBytes(0xC3)
-	b.defineLabel("joss_process_copy")
-	b.emitJmpLabel("joss_raw_copy")
+	b.emitX64MoveInt(x64RAX, processMode(b.target)) // mov eax, mode
+	b.emitX64Form("Return")
 	b.defineLabel("joss_process_run")
 	switch b.target.OS {
 	case "windows":
@@ -155,71 +86,74 @@ func (b *MachineCodeBuilder) emitNativeProcess() {
 
 func (b *MachineCodeBuilder) emitUnixProcess() {
 	// argv = {"/bin/sh", "-c", command, NULL}, followed by envp, pid and status.
-	b.emitBytes(0x48, 0x83, 0xEC, 56)       // sub rsp, 56
-	b.emitBytes(0x48, 0x89, 0x7C, 0x24, 16) // [rsp+16] = command
+	b.emitX64Form("SubtractSmall", x64RSP, 56)   // sub rsp, 56
+	b.emitX64Memory("Store", x64RDI, x64RSP, 16) // [rsp+16] = command
 	b.emitMovRDXData(dataOffProcessEnv)
-	b.emitBytes(0x48, 0x89, 0x54, 0x24, 32) // [rsp+32] = envp
+	b.emitX64Memory("Store", x64RDX, x64RSP, 32) // [rsp+32] = envp
 	b.emitLeaRAXString(processShell(b.target))
-	b.emitBytes(0x48, 0x89, 0x04, 0x24) // [rsp] = shell
+	b.emitX64Memory("Store", x64RAX, x64RSP, 0) // [rsp] = shell
 	b.emitLeaRAXString("-c")
-	b.emitBytes(0x48, 0x89, 0x44, 0x24, 8)              // [rsp+8] = -c
-	b.emitBytes(0x48, 0xC7, 0x44, 0x24, 24, 0, 0, 0, 0) // argv terminator
-	b.emitStreamSyscall(57, 2)                          // fork
+	b.emitX64Memory("Store", x64RAX, x64RSP, 8) // [rsp+8] = -c
+	b.emitX64Form("Write64MemoryStackOffset8", x64RSP, 24)
+	b.emitX64Form("Word32", 0) // argv terminator
+	b.emitStreamSyscall(57, 2) // fork
 	b.emitStreamErrorBranch(".process_unix_failure")
 	if b.target.OS == "darwin" {
-		b.emitBytes(0x85, 0xD2) // test edx, XNU child flag
+		b.emitX64Pair32("Test32", x64RDX, x64RDX) // test edx, XNU child flag
 		b.emitJneLabel(".process_unix_child")
 	} else {
 		b.emitJeLabel(".process_unix_child")
 	}
-	b.emitBytes(0x48, 0x89, 0x44, 0x24, 40) // pid
+	b.emitX64Memory("Store", x64RAX, x64RSP, 40) // pid
 	cancellable := usesLinkedProcessCancellation(b.target, b.prog)
 	if cancellable {
 		b.emitMovX64(1, 0)
 		b.emitCallLabel("__joss_unix_wait_process")
-		b.emitBytes(0x85, 0xC0)
+		b.emitX64Pair32("Test32", x64RAX, x64RAX)
 		b.emitJeLabel(".process_unix_wait")
-		b.emitBytes(0x48, 0xB8)
-		b.emitU64(processWaitCancelledBits)
+		b.emitWideConstant(x64RAX, processWaitCancelledBits)
 		b.emitJmpLabel(".process_unix_done")
 	}
 	b.defineLabel(".process_unix_wait")
-	b.emitBytes(0x48, 0x8B, 0x7C, 0x24, 40)   // mov rdi, pid
-	b.emitBytes(0x48, 0x8D, 0x74, 0x24, 48)   // lea rsi, status
-	b.emitBytes(0x31, 0xD2, 0x45, 0x31, 0xD2) // options = 0, rusage = NULL
-	b.emitStreamSyscall(61, 7)                // wait4
+	b.emitX64Memory("Load", x64RDI, x64RSP, 40)    // mov rdi, pid
+	b.emitX64Memory("Address", x64RSI, x64RSP, 48) // lea rsi, status
+	b.emitX64Pair32("Xor32", x64RDX, x64RDX)
+	b.emitX64Pair32("Xor32", x64R10, x64R10) // options = 0, rusage = NULL
+	b.emitStreamSyscall(61, 7)               // wait4
 	if b.target.OS == "darwin" {
 		b.emitJaeLabel(".process_unix_waited")
-		b.emitBytes(0x48, 0x83, 0xF8, 4) // EINTR
+		b.emitX64Form("Compare64Imm8", x64RAX, 4) // EINTR
 	} else {
-		b.emitBytes(0x48, 0x85, 0xC0)
+		b.emitX64Form("Test", x64RAX, x64RAX)
 		b.emitJgeLabel(".process_unix_waited")
-		b.emitBytes(0x48, 0x83, 0xF8, 0xFC) // -EINTR
+		b.emitX64Form("Compare64Imm8", x64RAX, 252) // -EINTR
 	}
 	b.emitJeLabel(".process_unix_wait")
 	b.emitJmpLabel(".process_unix_failure")
 	b.defineLabel(".process_unix_waited")
-	b.emitBytes(0x8B, 0x44, 0x24, 48) // return the POSIX wait status
+	b.emitX64Form("ReadRegister32StackOffset8", x64RAX, x64RSP, 48) // return the POSIX wait status
 	b.emitJmpLabel(".process_unix_done")
 	b.defineLabel(".process_unix_child")
 	if b.isJITMode && (b.target.OS == "linux" || b.target.OS == "android") {
-		b.emitBytes(0x48, 0x8B, 0x74, 0x24, 32)         // mov rsi, envp
-		b.emitBytes(0x48, 0x83, 0xEE, 8)                // sub rsi, 8 (mask)
-		b.emitBytes(0xBF, 2, 0, 0, 0)                   // SIG_SETMASK
-		b.emitBytes(0x31, 0xD2, 0x41, 0xBA, 8, 0, 0, 0) // old = NULL, mask size = 8
-		b.emitStreamSyscall(14, 0)                      // rt_sigprocmask
+		b.emitX64Memory("Load", x64RSI, x64RSP, 32) // mov rsi, envp
+		b.emitX64Form("SubtractSmall", x64RSI, 8)   // sub rsi, 8 (mask)
+		b.emitX64MoveInt(x64RDI, 2)                 // SIG_SETMASK
+		b.emitX64Pair32("Xor32", x64RDX, x64RDX)
+		b.emitX64MoveInt(x64R10, 8) // old = NULL, mask size = 8
+		b.emitStreamSyscall(14, 0)  // rt_sigprocmask
 	}
-	b.emitBytes(0x48, 0x8B, 0x3C, 0x24)     // mov rdi, shell
-	b.emitBytes(0x48, 0x89, 0xE6)           // mov rsi, rsp (argv)
-	b.emitBytes(0x48, 0x8B, 0x54, 0x24, 32) // mov rdx, envp
-	b.emitStreamSyscall(59, 59)             // execve
-	b.emitBytes(0xBF, 127, 0, 0, 0)         // exit 127 if the shell cannot exec
+	b.emitX64Memory("Load", x64RDI, x64RSP, 0)  // mov rdi, shell
+	b.emitX64Form("Mov", x64RSI, x64RSP)        // mov rsi, rsp (argv)
+	b.emitX64Memory("Load", x64RDX, x64RSP, 32) // mov rdx, envp
+	b.emitStreamSyscall(59, 59)                 // execve
+	b.emitX64MoveInt(x64RDI, 127)               // exit 127 if the shell cannot exec
 	b.emitStreamSyscall(60, 1)
-	b.emitBytes(0x0F, 0x0B) // ud2
+	b.emitX64Form("Trap") // ud2
 	b.defineLabel(".process_unix_failure")
-	b.emitBytes(0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF)
+	b.emitX64Form("Set64", x64RAX, 0xffffffff)
 	b.defineLabel(".process_unix_done")
-	b.emitBytes(0x48, 0x83, 0xC4, 56, 0xC3)
+	b.emitX64Form("AddSmall", x64RSP, 56)
+	b.emitX64Form("Return")
 	if cancellable {
 		if b.target.OS == "darwin" {
 			b.emitDarwinCancellableProcessWait()
@@ -230,14 +164,18 @@ func (b *MachineCodeBuilder) emitUnixProcess() {
 }
 
 func (b *ARM64Builder) emitNativeProcess() {
-	if !programUsesAny(b.prog, "joss_process_run", "joss_process_mode", "joss_process_copy") {
+	if b.usesProcessEnvironment() && b.programUsesAny("joss_process_envp") {
+		b.defineLabel("joss_process_envp")
+		b.emitLoadDataAddr(regX0, dataOffProcessEnv)
+		b.emitLdr(regX0, regX0, 0)
+		b.emitRet(regX30)
+	}
+	if !b.programUsesAny("joss_process_run", "joss_process_mode") {
 		return
 	}
 	b.defineLabel("joss_process_mode")
 	b.emitLoadImm64(regX0, uint64(processMode(b.target)))
 	b.emitRet(regX30)
-	b.defineLabel("joss_process_copy")
-	b.emitBranch("joss_raw_copy")
 	b.defineLabel("joss_process_run")
 	switch b.target.OS {
 	case "windows":
@@ -318,8 +256,8 @@ func (b *ARM64Builder) emitUnixProcess() {
 	b.emitLdr(regX2, regSP, 48)
 	b.emitStreamSyscall(221, 59) // execve
 	b.emitLoadImm64(regX0, 127)
-	b.emitStreamSyscall(93, 1) // exit
-	b.emitInst(0xD4200000)     // brk
+	b.emitStreamSyscall(93, 1)                 // exit
+	b.registers.write(&b.text, "arm64.Brk", 0) // brk
 	b.defineLabel(".process_unix_failure")
 	b.emitLoadImm64(regX0, ^uint64(0))
 	b.defineLabel(".process_unix_done")

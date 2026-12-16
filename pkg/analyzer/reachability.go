@@ -286,7 +286,17 @@ func buildReachabilityGraph(prepared *PreparedProgram, opts ReachabilityOptions,
 	// template lowering can bind those expressions instead of leaving a runtime
 	// shim in the native IR.
 	if graph.RuntimeCapabilities[CapServer] || graph.RuntimeCapabilities[CapHTTP] {
+		// Template calls enter the graph after source analysis.
+		ctx.markFunctionLive("__joss_builtin_csrf_field")
+		ctx.markFunctionLive("__joss_builtin_html_escape")
 		ctx.markFunctionLive("__joss_host_SEO_render")
+		ctx.markMethodLive("JossHTTPContext", "bind")
+		ctx.markMethodLive("JossHTTPContext", "session")
+		ctx.markMethodLive("JossHTTPContext", "fields")
+		ctx.markFunctionLive("__joss_native_Request_input")
+		ctx.markFunctionLive("__joss_http_register_middleware")
+		ctx.markFunctionLive("__joss_http_middleware_names")
+		ctx.markFunctionLive("__joss_http_check_middleware")
 		ctx.markFunctionLive("__joss_route_matches")
 		ctx.markFunctionLive("__joss_route_param")
 		ctx.markFunctionLive("__joss_http_redirect")
@@ -317,9 +327,6 @@ func buildReachabilityGraph(prepared *PreparedProgram, opts ReachabilityOptions,
 	ctx.markFunctionLive("__joss_arena_destroy")
 	ctx.markFunctionLive("__joss_owned_scope_create")
 	ctx.markFunctionLive("__joss_owned_scope_destroy")
-	ctx.markFunctionLive("__joss_buffer_create")
-	ctx.markFunctionLive("__joss_buffer_grow")
-	ctx.markFunctionLive("__joss_buffer_destroy")
 
 	// Transitive expansion for all marked classes and functions
 	ctx.expandTransitive()
@@ -492,7 +499,17 @@ func (ctx *reachabilityContext) scanNode(node parser.Node) {
 		for _, s := range n.Statements {
 			ctx.scanNode(s)
 		}
+	case *parser.UnsafeBlockStatement:
+		if n.Body != nil {
+			ctx.scanNode(n.Body)
+		}
+	case *parser.MoveExpression:
+		ctx.scanNode(n.Target)
 	case *parser.RegionStatement:
+		if n.Name != nil {
+			ctx.markClassInstantiated("JossRegion")
+			ctx.markMethodLive("JossRegion", "free")
+		}
 		ctx.scanNode(n.Capacity)
 		if n.Body != nil {
 			ctx.scanNode(n.Body)
@@ -558,9 +575,23 @@ func (ctx *reachabilityContext) scanNode(node parser.Node) {
 	case *parser.AssignExpression:
 		ctx.scanNode(n.Left)
 		ctx.scanNode(n.Value)
+	case *parser.IssetExpression:
+		for _, arg := range n.Arguments {
+			if _, indexed := arg.(*parser.IndexExpression); indexed {
+				ctx.markFunctionLive("__joss_index_present")
+			}
+			ctx.scanNode(arg)
+		}
+	case *parser.EmptyExpression:
+		ctx.scanNode(n.Argument)
 	case *parser.IndexExpression:
 		ctx.scanNode(n.Left)
 		ctx.scanNode(n.Index)
+		if ctx.facts != nil {
+			if cls := ctx.facts.InferredTypes[n.Left].AsSlice().SliceClass(); cls != "" {
+				ctx.markMethodLive(cls, "get")
+			}
+		}
 	case *parser.MatchExpression:
 		ctx.scanNode(n.Subject)
 		for _, arm := range n.Arms {
@@ -630,6 +661,14 @@ func (ctx *reachabilityContext) inspectCall(call *parser.CallExpression) {
 		}
 		if identifier.Value == "__joss_http_check_middleware" {
 			ctx.markFunctionLive("__joss_http_redirect")
+		}
+		if identifier.Value == "min" || identifier.Value == "max" {
+			ctx.markFunctionLive("__joss_extreme")
+			if len(call.Arguments) == 1 {
+				for _, kind := range []string{"int", "float", "bool"} {
+					ctx.markFunctionLive("__joss_extreme_" + kind)
+				}
+			}
 		}
 		if identifier.Value == "in_array" {
 			ctx.markFunctionLive("__joss_in_array_bool")
@@ -767,6 +806,9 @@ func (ctx *reachabilityContext) inspectCall(call *parser.CallExpression) {
 	if ident, ok := call.Function.(*parser.Identifier); ok {
 		fnName := ident.Value
 		ctx.markFunctionLive(fnName)
+		if fnName == "file_get_contents" || fnName == "__joss_file_get_bytes" {
+			ctx.graph.RuntimeCapabilities[CapFilesystem] = true
+		}
 		if fnName == "view" {
 			// Compiled templates may call SEO::render even though those calls are
 			// discovered after source reachability. Retain its Pure Joss owner so

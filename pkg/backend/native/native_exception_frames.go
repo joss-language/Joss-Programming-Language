@@ -1,6 +1,9 @@
 package native
 
-import "github.com/jossecurity/joss/pkg/ir"
+import (
+	"fmt"
+	"github.com/jossecurity/joss/pkg/ir"
+)
 
 // JIT fatal errors unwind to the entrypoint or native worker that owns the stack.
 const (
@@ -9,7 +12,7 @@ const (
 )
 
 func (b *MachineCodeBuilder) emitJITAbortBoundary(target string) {
-	b.emitBytes(0x48, 0x89, 0xE8) // mov rax, rbp
+	b.emitX64Form("Mov", x64RAX, x64RBP) // mov rax, rbp
 	b.emitMovDataRAX(dataOffJITAbortFP)
 	b.emitLeaRAXLabel(target)
 	b.emitMovDataRAX(dataOffJITAbortPC)
@@ -60,15 +63,17 @@ var x64TrySavedRegisters = [...]int{3, 6, 7, 12, 13, 14, 15} // rbx, rsi, rdi, r
 
 // The record address is held in r8.
 func (b *MachineCodeBuilder) emitTryFrameRegister(reg int, offset byte, load bool) {
-	prefix := byte(0x49)
-	if reg >= 8 {
-		prefix |= 4
+	if reg < 0 || reg > int(x64R15) {
+		if b.registers.err == nil {
+			b.registers.err = fmt.Errorf("invalid try-frame register %d", reg)
+		}
+		return
 	}
-	opcode := byte(0x89)
+	form := "StoreOffset8"
 	if load {
-		opcode = 0x8B
+		form = "LoadOffset8"
 	}
-	b.emitBytes(prefix, opcode, 0x40|byte(reg&7)<<3, offset)
+	b.emitX64Form(form, uint32(reg), x64R8, uint32(offset))
 }
 
 // Publish only after recording all the state needed by the throw trampoline.
@@ -114,7 +119,7 @@ func (b *MachineCodeBuilder) emitPopTryFrames(current, target int) {
 	}
 	b.emitMovRCXData(dataOffTryFrame)
 	for depth := target; depth < current; depth++ {
-		b.emitBytes(0x48, 0x8B, 0x09) // mov rcx,[rcx+prev]
+		b.emitX64Memory("Load", x64RCX, x64RCX, 0) // mov rcx,[rcx+prev]
 	}
 	b.emitMovDataRCX(dataOffTryFrame)
 	b.invalidateRegCache()

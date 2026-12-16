@@ -768,3 +768,83 @@ var $sock = Socket::tls("127.0.0.1", env("PORT", "9000"))
 		t.Fatalf("tls probe exited: %v\n%s", err, stderr.String())
 	}
 }
+
+func TestNativeTCPWriteTextAndBinary(t *testing.T) {
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	source := fmt.Sprintf(`
+var $sender = Socket::tcp("127.0.0.1", "%d")
+($sender == null) ? { throw "connect failed" }
+array<int> $bytes = [65, 0, 255, 90]
+print($sender->send("ñ"))
+print(__joss_tcp_write($sender, "á🚀"))
+print(__joss_tcp_write_byte_array($sender, $bytes))
+// An invalid size must not consume the first byte.
+print($sender->receive(2147483647) == "")
+array<int> $received = __joss_tcp_read_byte_array($sender, 7)
+foreach ($received as $byte) { print(intval($byte)) }
+print($sender->receive(1) == "")
+$sender->close()
+`, listener.Addr().(*net.TCPAddr).Port)
+	exe := buildNativeTestServerExe(t, source, "tcp_write_bytes")
+	path := filepath.Join(t.TempDir(), "tcp_write_bytes.joss")
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, probe := range []struct {
+		name string
+		args []string
+	}{
+		{"AOT", []string{exe}},
+		{"run", []string{wbBuildJossCLI(t), "run", path}},
+	} {
+		t.Run(probe.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, probe.args[0], probe.args[1:]...)
+			cmd.Dir = t.TempDir()
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if cmd.ProcessState == nil {
+					cancel()
+					_ = cmd.Wait()
+				}
+			}()
+			if err := listener.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			conn, err := listener.AcceptTCP()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			got, err := io.ReadAll(io.LimitReader(conn, 12))
+			want := append([]byte("ñá🚀"), 65, 0, 255, 90)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("received %x, want %x, err=%v", got, want, err)
+			}
+			if _, err := conn.Write([]byte{0, 65, 0, 255, 66, 0}); err != nil {
+				t.Fatal(err)
+			}
+			if err := conn.CloseWrite(); err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Wait(); err != nil {
+				t.Fatalf("probe failed: %v, %s", err, stderr.Bytes())
+			}
+			if got := bytes.ReplaceAll(stdout.Bytes(), []byte("\r\n"), []byte("\n")); !bytes.Equal(got, []byte("2\n6\n4\ntrue\n0\n65\n0\n255\n66\n0\ntrue\n")) || stderr.Len() != 0 {
+				t.Fatalf("socket probe stdout=%q stderr=%q", got, stderr.Bytes())
+			}
+		})
+	}
+}

@@ -1,0 +1,212 @@
+// Skip Unicode White_Space, including NEL and the non-breaking spaces.
+// Work in bytes so an incomplete UTF-8 sequence cannot be trimmed.
+private func __joss_number_skip_space(string $text, int $start, int $end): int {
+    int $i = $start
+    while ($i < $end) {
+        int $a = __joss_view_byte($text, $i)
+        ($a == 32 || ($a >= 9 && $a <= 13)) ? {
+            $i = $i + 1
+            continue
+        }
+        ($a < 194 || $i + 1 >= $end) ? {
+            break
+        }
+        int $b = __joss_view_byte($text, $i + 1)
+        ($a == 194 && ($b == 133 || $b == 160)) ? {
+            $i = $i + 2
+            continue
+        }
+        ($i + 2 >= $end) ? {
+            break
+        }
+        int $c = __joss_view_byte($text, $i + 2)
+        bool $space = ($a == 225 && $b == 154 && $c == 128) || ($a == 227 && $b == 128 && $c == 128)
+        ($a == 226) ? {
+            $space = ($b == 128 && (($c >= 128 && $c <= 138) || $c == 168 || $c == 169 || $c == 175)) || ($b == 129 && $c == 159)
+        }
+        (!$space) ? {
+            break
+        }
+        $i = $i + 3
+    }
+    return $i
+}
+
+public func __joss_parse_integer(string $text) : int {
+    int $end = __joss_view_size($text)
+    int $i = __joss_number_skip_space($text, 0, $end)
+    ($i == $end) ? {
+        return 0
+    }
+    int $first = __joss_view_byte($text, $i)
+    bool $negative = $first == 45
+    ($negative || $first == 43) ? {
+        $i = $i + 1
+    }
+    // Accumulate below zero to keep MinInt64 representable throughout.
+    int $value = 0
+    int $limit = $negative ? 8 : 7
+    while ($i < $end) {
+        int $digit = __joss_view_byte($text, $i) - 48
+        ($digit < 0 || $digit > 9) ? {
+            break
+        }
+        ($value < - 922337203685477580 || ($value == - 922337203685477580 && $digit > $limit)) ? {
+            break
+        }
+        $value = $value * 10 - $digit
+        $i = $i + 1
+    }
+    (__joss_number_skip_space($text, $i, $end) == $end) ? {
+        ($negative) ? {
+            return $value
+        }
+        return - $value
+    }
+    float $number = __joss_parse_float($text)
+    ($number >= 9223372036854775808.0 || $number <= - 9223372036854775808.0) ? {
+        return - 9223372036854775807 - 1
+    }
+    return intval($number)
+}
+
+// Keep a residual alongside the rounded value. Multiplication by 8 and
+// 2 is exact, so their sum also exposes the rounding error of x * 10.
+private func __joss_number_scale(int $digits, int $power) : float {
+    ($digits == 0 || $power < - 342 || $power > 308) ? {
+        return 0.0
+    }
+    float $value = floatval($digits)
+    ($power == 0) ? {
+        return $value
+    }
+    float $error = floatval($digits - intval($value))
+    int $steps = $power < 0 ? - $power : $power
+    // Keep intermediate values normal and finite, including the residual.
+    float $shift = 1.0
+    ($steps > 250) ? {
+        int $k = 0
+        while ($k < 16) {
+            $shift = $shift * 4294967296.0
+            $k = $k + 1
+        }
+        ($power < 0) ? {
+            $value = $value * $shift
+            $error = $error * $shift
+        } : {
+            $value = $value / $shift
+            $error = $error / $shift
+        }
+    }
+    while ($steps > 0) {
+        float $rounded = 0.0
+        ($power < 0) ? {
+            $rounded = $value / 10.0
+            $error = (($value - $rounded * 8.0) - $rounded * 2.0 + $error) / 10.0
+        } : {
+            $rounded = $value * 10.0
+            $error = ($value * 8.0 - $rounded) + $value * 2.0 + $error * 10.0
+        }
+        $value = $rounded + $error
+        $error = ($rounded - $value) + $error
+        $steps = $steps - 1
+    }
+    ($power < 0) ? {
+        return $value / $shift
+    }
+    $value = $value * $shift
+    // A positive infinity signals a range error in ParseFloat.
+    ($value == $value * 0.5) ? {
+        return 0.0
+    }
+    return $value
+}
+
+public func __joss_parse_float(string $text) : float {
+    int $end = __joss_view_size($text)
+    int $i = __joss_number_skip_space($text, 0, $end)
+    ($i == $end) ? {
+        return 0.0
+    }
+    int $first = __joss_view_byte($text, $i)
+    bool $negative = $first == 45
+    ($negative || $first == 43) ? {
+        $i = $i + 1
+    }
+    int $digits = 0
+    int $power = 0
+    bool $point = false
+    bool $seen = false
+    bool $previousDigit = false
+    while ($i < $end) {
+        int $byte = __joss_view_byte($text, $i)
+        ($byte >= 48 && $byte <= 57) ? {
+            $seen = true
+            $previousDigit = true
+            ($point) ? {
+                $power = $power - 1
+            }
+            ($digits < 100000000000000000) ? {
+                $digits = $digits * 10 + ($byte - 48)
+            } : {
+                $power = $power + 1
+            }
+        } : {
+            ($byte == 46 &&!$point) ? {
+                $point = true
+            } : {
+                ($byte != 95 ||!$previousDigit || $i + 1 >= $end) ? {
+                    break
+                }
+                int $next = __joss_view_byte($text, $i + 1)
+                ($next < 48 || $next > 57) ? {
+                    return 0.0
+                }
+            }
+            $previousDigit = false
+        }
+        $i = $i + 1
+    }
+    (!$seen) ? {
+        return 0.0
+    }
+    ($i < $end) ? {
+        int $marker = __joss_view_byte($text, $i)
+        ($marker == 69 || $marker == 101) ? {
+            $i = $i + 1
+            ($i == $end) ? {
+                return 0.0
+            }
+            int $sign = __joss_view_byte($text, $i)
+            ($sign == 43 || $sign == 45) ? {
+                $i = $i + 1
+            }
+            int $exponent = 0
+            $previousDigit = false
+            while ($i < $end) {
+                int $d = __joss_view_byte($text, $i) - 48
+                ($d == 47 && $previousDigit) ? {
+                    $previousDigit = false
+                } : {
+                    ($d < 0 || $d > 9) ? {
+                        break
+                    }
+                    $previousDigit = true
+                    ($exponent <= $end + 342) ? {
+                        $exponent = $exponent * 10 + $d
+                    }
+                }
+                $i = $i + 1
+            }
+            (!$previousDigit) ? {
+                return 0.0
+            }
+            $power = $sign == 45 ? $power - $exponent : $power + $exponent
+        }
+    }
+    (__joss_number_skip_space($text, $i, $end) != $end) ? {
+        return 0.0
+    }
+    float $result = __joss_number_scale($digits, $power)
+    return $negative ? - $result : $result
+}

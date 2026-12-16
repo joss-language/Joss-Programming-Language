@@ -1,0 +1,92 @@
+// The return register and the second scratch register are caller-saved on
+// all supported targets. No stack, calls, unwind records or data references.
+public class NativeLeafISA {
+    public static func forms(string $architecture, NativeLeafInstruction $op): array<NativeLeafForm> {
+        guard ($op->width == 64) : {
+            throw "JOSS-LEAF: invalid instruction width"
+        }
+        int $operand = $op->operand
+        // Joss internal calls use RCX/RDX on every x86-64 target and
+        // X0/X1 on AArch64. Foreign calls have their own platform ABI.
+        ($op->operation == "param_move") ? {
+            guard ($operand == 1) : {
+                throw "JOSS-LEAF: expected first parameter"
+            }
+            ($architecture == "amd64") ? {
+                return [new NativeLeafForm(3, 13142344, 0, 0, 0, 0)]
+            }
+            ($architecture == "arm64") ? {
+                return []
+            }
+            throw "JOSS-LEAF: missing parameter form"
+        }
+        ($op->operation == "param_add" || $op->operation == "param_sub") ? {
+            guard ($operand == 0) : {
+                throw "JOSS-LEAF: unexpected operand"
+            }
+            ($architecture == "amd64") ? {
+                ($op->operation == "param_add") ? {
+                    return [new NativeLeafForm(3, 13631816, 0, 0, 0, 0)]
+                }
+                return [new NativeLeafForm(3, 13642056, 0, 0, 0, 0)]
+            }
+            ($architecture == "arm64") ? {
+                ($op->operation == "param_add") ? {
+                    return [new NativeLeafForm(4, 2332098560, 0, 0, 0, 0)]
+                }
+                return [new NativeLeafForm(4, 3405840384, 0, 0, 0, 0)]
+            }
+            throw "JOSS-LEAF: missing parameter form"
+        }
+        ($op->operation == "move") ? {
+            guard ($operand == 1 || $operand == 2) : {
+                throw "JOSS-LEAF: invalid source operand"
+            }
+            int $reg = $operand - 1
+            ($architecture == "amd64") ? {
+                // MOVABS RAX or RCX, imm64. Split the input into unsigned
+                // halves to keep the writer out of floating point arithmetic.
+                return [
+                new NativeLeafForm(2, 47176 + $reg * 256, 0, 0, 0, 0),
+                new NativeLeafForm(4, 0, $operand, 0, 32, 0),
+                new NativeLeafForm(4, 0, $operand, 32, 32, 0)
+                ]
+            }
+            ($architecture == "arm64") ? {
+                // MOVZ + three MOVK writes to X0 or X1.
+                return [
+                new NativeLeafForm(4, 3531603968 + $reg, $operand, 0, 16, 5),
+                new NativeLeafForm(4, 4070572032 + $reg, $operand, 16, 16, 5),
+                new NativeLeafForm(4, 4072669184 + $reg, $operand, 32, 16, 5),
+                new NativeLeafForm(4, 4074766336 + $reg, $operand, 48, 16, 5)
+                ]
+            }
+        }
+        guard ($operand == 0) : {
+            throw "JOSS-LEAF: unexpected operand"
+        }
+        ($architecture == "amd64") ? {
+            ($op->operation == "add") ? {
+                return [new NativeLeafForm(3, 13107528, 0, 0, 0, 0)]
+            }
+            ($op->operation == "sub") ? {
+                return [new NativeLeafForm(3, 13117768, 0, 0, 0, 0)]
+            }
+            ($op->operation == "return") ? {
+                return [new NativeLeafForm(1, 195, 0, 0, 0, 0)]
+            }
+        }
+        ($architecture == "arm64") ? {
+            ($op->operation == "add") ? {
+                return [new NativeLeafForm(4, 2332098560, 0, 0, 0, 0)]
+            }
+            ($op->operation == "sub") ? {
+                return [new NativeLeafForm(4, 3405840384, 0, 0, 0, 0)]
+            }
+            ($op->operation == "return") ? {
+                return [new NativeLeafForm(4, 3596551104, 0, 0, 0, 0)]
+            }
+        }
+        throw "JOSS-LEAF: missing instruction form"
+    }
+}

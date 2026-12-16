@@ -1,0 +1,242 @@
+// Dynamic objects use [class name, head]. Classes add fixed fields after the head. Structs have no head.
+// The managed allocator owns the header and each [key, value, next] node.
+private func __joss_managed_object_new(int $className, int $bytes): int {
+    guard ($bytes >= 0 && $bytes <= 4294967295) : {
+        throw "JOSS-MEM-007: invalid object size"
+    }
+    int $size = ($bytes < 16) ? 16 : $bytes
+    int $header = __joss_managed_alloc($size)
+    guard ($header != 0) : {
+        throw "JOSS-MEM-007: unable to allocate object"
+    }
+    unsafe {
+        explicit * int $name = $header
+        explicit * int $head = $header + 8
+        (* $name) = $className
+        (* $head) = 0
+    }
+    return $header
+}
+
+private func __joss_managed_object_find(int $node, int $key): int {
+    unsafe {
+        while ($node != 0) {
+            guard ($node >= 65536 && $node < 281474976710656) : {
+                return 0
+            }
+            explicit * int $name = $node
+            int $stored = * $name
+            ($stored == $key || __joss_managed_string_compare($stored, $key) == 0) ? {
+                return $node
+            }
+            explicit * int $next = $node + 16
+            $node = * $next
+        }
+    }
+    return 0
+}
+
+private func __joss_managed_object_get(int $receiver, int $key) : int {
+    int $result = 0
+    int $header = __joss_managed_object_receiver($receiver)
+    guard ($header >= 4194304 && $header < 281474976710656) : {
+        return 0
+    }
+    unsafe {
+        explicit * int $kind = $header
+        (* $kind == 5354590099210326049) ? {
+            return __joss_managed_map_get($header, $key)
+        }
+        explicit * int $head = $header + 8
+        int $node = __joss_managed_object_find(* $head, $key)
+        guard ($node != 0) : {
+            return 0
+        }
+        explicit * int $slot = $node + 8
+        $result = * $slot
+    }
+    return $result
+}
+
+private func __joss_managed_object_set(int $receiver, int $key, int $value): void {
+    int $header = __joss_managed_object_receiver($receiver)
+    guard ($header >= 4194304 && $header < 281474976710656) : {
+        return
+    }
+    unsafe {
+        explicit * int $kind = $header
+        (* $kind == 5354590099210326049) ? {
+            __joss_managed_map_set($header, $key, $value)
+            return
+        }
+        explicit * int $head = $header + 8
+        int $node = __joss_managed_object_find(* $head, $key)
+        ($node != 0) ? {
+            explicit * int $slot = $node + 8
+            (* $slot) = $value
+            return
+        }
+        int $fresh = __joss_managed_alloc(24)
+        guard ($fresh != 0) : {
+            throw "JOSS-MEM-007: unable to allocate object field"
+        }
+        explicit * int $name = $fresh
+        explicit * int $data = $fresh + 8
+        explicit * int $next = $fresh + 16
+        (* $name) = $key
+        (* $data) = $value
+        (* $next) = * $head
+        (* $head) = $fresh
+    }
+}
+
+private func __joss_managed_object_text(int $receiver, int $key) : int {
+    int $value = __joss_managed_object_get($receiver, $key)
+    ($value == 0) ? {
+        return joss_storage_base("")
+    }
+    return $value
+}
+
+// Check the original tag before interpreting a payload as an object.
+// A boxed number is not an address. An array's second word is its length.
+private func __joss_managed_object_receiver(int $receiver) : int {
+    guard ($receiver >= 4194304 && $receiver < 281474976710656 && $receiver % 8 == 0) : {
+        return 0
+    }
+    int $header = $receiver
+    unsafe {
+        explicit * int $tag = $receiver
+        int $typeWord = * $tag
+        ($typeWord == - 9110039102727651323) ? {
+            $header = joss_unbox_value($receiver)
+        }
+        guard ($header >= 4194304 && $header < 281474976710656 && $header % 8 == 0) : {
+            throw "JOSS-MEM-007: invalid object reference"
+        }
+        explicit * int $type = $header
+        int $kind = * $type
+        guard ($kind == 5354590099210326049 || ($kind >= 4194304 && $kind < 281474976710656)) : {
+            throw "JOSS-MEM-007: expected object or map"
+        }
+    }
+    return $header
+}
+
+// The first digit describes the access. Each compiler-owned row contains
+// a field encoding, decimal displacement, a colon and
+// the exact UTF-8 type name followed by LF. Zero denotes a closed struct
+// without this field. Classes without a matching row use the dynamic list.
+private func __joss_managed_object_slot(int $receiver, int $rows): int {
+    int $header = __joss_managed_object_receiver($receiver)
+    guard ($header >= 4194304 && $header < 281474976710656) : {
+        return 0
+    }
+    int $name = 0
+    unsafe {
+        explicit * int $kind = $header
+        $name = * $kind
+    }
+    guard ($name >= 4194304 && $name < 281474976710656) : {
+        return 0
+    }
+    $rows++
+    while (joss_raw_byte($rows) != 0) {
+        int $encoding = joss_raw_byte($rows) - 48
+        $rows++
+        int $offset = 0
+        int $ch = joss_raw_byte($rows)
+        while ($ch >= 48 && $ch <= 57) {
+            $offset = $offset * 10 + ($ch - 48)
+            $rows++
+            $ch = joss_raw_byte($rows)
+        }
+        guard ($ch == 58 && $offset <= 2147483647 && $offset % 8 == 0) : {
+            throw "JOSS-MEM-007: invalid field descriptor"
+        }
+        $rows++
+        int $cursor = $name
+        bool $matches = true
+        $ch = joss_raw_byte($rows)
+        while ($ch != 10) {
+            guard ($ch != 0) : {
+                throw "JOSS-MEM-007: incomplete field descriptor"
+            }
+            ($matches) ? {
+                $matches = joss_raw_byte($cursor) == $ch
+                $cursor++
+            }
+            $rows++
+            $ch = joss_raw_byte($rows)
+        }
+        ($matches && joss_raw_byte($cursor) == 0) ? {
+            guard ($offset != 0) : {
+                throw "JOSS-MEM-007: unknown struct field"
+            }
+            return($offset << 4) + $encoding
+        }
+        $rows++
+    }
+    return 0
+}
+
+private func __joss_managed_object_read(int $receiver, int $key, int $rows) : int {
+    int $entry = __joss_managed_object_slot($receiver, $rows)
+    ($entry == 0) ? {
+        return __joss_managed_object_get($receiver, $key)
+    }
+    int $result = 0
+    int $slot = __joss_managed_object_receiver($receiver) + ($entry >> 4)
+    int $field = $entry % 16
+    int $access = joss_raw_byte($rows) - 48
+    unsafe {
+        explicit * int $ptr = $slot
+        $result = * $ptr
+    }
+    ($access == 9 && $field >= 1 && $field <= 3) ? {
+        return __joss_box_value($field, $result)
+    }
+    return $result
+}
+
+private func __joss_managed_object_read_text(int $receiver, int $key, int $rows) : int {
+    int $value = __joss_managed_object_read($receiver, $key, $rows)
+    ($value == 0) ? {
+        return joss_storage_base("")
+    }
+    return $value
+}
+
+private func __joss_managed_object_write(int $receiver, int $key, int $rows, int $value) : void {
+    int $entry = __joss_managed_object_slot($receiver, $rows)
+    ($entry == 0) ? {
+        __joss_managed_object_set($receiver, $key, $value)
+        return
+    }
+    int $slot = __joss_managed_object_receiver($receiver) + ($entry >> 4)
+    int $field = $entry % 16
+    int $access = joss_raw_byte($rows) - 48
+    unsafe {
+        explicit * int $ptr = $slot
+        ($field >= 1 && $field <= 3) ? {
+            ($access == 9) ? {
+                guard ($value >= 4194304 && $value < 281474976710656 && $value % 8 == 0) : {
+                    throw "JOSS-MEM-007: expected boxed field value"
+                }
+                explicit * int $tag = $value
+                guard (* $tag == - 9110039102727651328 + $field) : {
+                    throw "JOSS-MEM-007: incompatible boxed field value"
+                }
+                $value = joss_unbox_value($value)
+            } : {
+                guard ($access == $field) : {
+                    throw "JOSS-MEM-007: incompatible scalar field value"
+                }
+            }
+        }
+        ($field == 9 && $access >= 1 && $access <= 3) ? {
+            $value = __joss_box_value($access, $value)
+        }
+        (* $ptr) = $value
+    }
+}

@@ -1,0 +1,18 @@
+// The caller holds the Future cancellation lock throughout this operation.
+// Only live worker Futures with an I/O slot are accepted by the native ABI.
+// Event tokens are opaque: the host encodes descriptors and overlapped I/O.
+// Never allocate, wait or invoke user code while this lock is held.
+private func __joss_future_io_update(int $future, int $event): int {
+    unsafe {
+        ($event != 0) ? {
+            explicit * int $cancelled = $future + 40
+            (* $cancelled != 0) ? {
+                return 0
+            }
+        }
+        // Withdrawal must succeed even if cancellation won the race.
+        explicit * int $slot = $future + 72
+        (* $slot) = $event
+    }
+    return 1
+}

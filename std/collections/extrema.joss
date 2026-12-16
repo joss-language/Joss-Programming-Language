@@ -1,0 +1,101 @@
+// Preserve the original value and type when two arguments compare equal.
+private func __joss_extreme_less(mixed $left, mixed $right): bool {
+    (is_null($left)) ? {
+        return!is_null($right)
+    }
+    (is_null($right)) ? {
+        return false
+    }
+    ((__joss_value_kind($left) == 10 && (__joss_value_kind($right) == 10 || is_int($right))) || (__joss_value_kind($right) == 10 && is_int($left))) ? {
+        return $left < $right
+    }
+    (is_int($left) && is_int($right)) ? {
+        return intval($left) < intval($right)
+    }
+    ((is_int($left) || is_float($left)) && (is_int($right) || is_float($right))) ? {
+        return floatval($left) < floatval($right)
+    }
+    string $a = strval($left)
+    string $b = strval($right)
+    int $na = __joss_view_size($a)
+    int $nb = __joss_view_size($b)
+    int $i = 0
+    while ($i < $na && $i < $nb) {
+        int $x = __joss_view_byte($a, $i)
+        int $y = __joss_view_byte($b, $i)
+        ($x != $y) ? {
+            return $x < $y
+        }
+        $i++
+    }
+    return $na < $nb
+}
+
+public func __joss_extreme(mixed $items, bool $maximum) : mixed {
+    guard (is_array($items) && count($items) > 0) : {
+        return $items
+    }
+    mixed $best = $items [0]
+    int $n = count($items)
+    int $i = 1
+    while ($i < $n) {
+        mixed $next = $items [$i]
+        bool $replace = $maximum ? __joss_extreme_less($best, $next) : __joss_extreme_less($next, $best)
+        ($replace) ? {
+            $best = $next
+        }
+        $i++
+    }
+    return $best
+}
+
+public func __joss_extreme_int(array<int> $items, bool $maximum) : mixed {
+    int $n = count($items)
+    guard ($n > 0) : {
+        return $items
+    }
+    int $best = $items [0]
+    int $i = 1
+    while ($i < $n) {
+        int $next = $items [$i]
+        (($maximum && $best < $next) || (!$maximum && $next < $best)) ? {
+            $best = $next
+        }
+        $i++
+    }
+    return $best
+}
+
+public func __joss_extreme_float(array<float> $items, bool $maximum) : mixed {
+    int $n = count($items)
+    guard ($n > 0) : {
+        return $items
+    }
+    float $best = $items [0]
+    int $i = 1
+    while ($i < $n) {
+        float $next = $items [$i]
+        (($maximum && $best < $next) || (!$maximum && $next < $best)) ? {
+            $best = $next
+        }
+        $i++
+    }
+    return $best
+}
+
+public func __joss_extreme_bool(array<bool> $items, bool $maximum) : mixed {
+    int $n = count($items)
+    guard ($n > 0) : {
+        return $items
+    }
+    bool $best = $items [0]
+    int $i = 1
+    while ($i < $n) {
+        bool $next = $items [$i]
+        (($maximum &&!$best && $next) || (!$maximum && $best &&!$next)) ? {
+            $best = $next
+        }
+        $i++
+    }
+    return $best
+}

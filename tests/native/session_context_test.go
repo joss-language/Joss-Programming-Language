@@ -1,6 +1,7 @@
 package native_test
 
 import (
+	envrand "crypto/rand"
 	"fmt"
 	"io"
 	"net/http"
@@ -141,6 +142,7 @@ func TestNativeSessionContextFlowsThroughCompiledHTTPDispatcher(t *testing.T) {
 }
 
 func TestNativeDatabaseSessionsPersistAcrossJITAndAOT(t *testing.T) {
+	t.Setenv("JOSS_ENV_KEY", envrand.Text())
 	const source = `
 Session::useDatabase()
 JossDatabaseSessions::initialize()
@@ -211,6 +213,7 @@ JossDatabaseSessions::initialize()
 }
 
 func TestNativeDatabaseSessionReplacesUnknownBrowserCookie(t *testing.T) {
+	t.Setenv("JOSS_ENV_KEY", envrand.Text())
 	const secret = "local-session-regression-secret"
 	const source = `
 public class SessionProbe {
@@ -281,6 +284,7 @@ Server::start()
 }
 
 func TestNativeDatabasePersistsOnlyAuthenticatedBrowserSessions(t *testing.T) {
+	t.Setenv("JOSS_ENV_KEY", envrand.Text())
 	const source = `
 public class SessionProbe {
     public func show(): string {

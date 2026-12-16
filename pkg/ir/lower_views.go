@@ -1,8 +1,6 @@
 package ir
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +9,7 @@ import (
 
 	"github.com/jossecurity/joss/pkg/analyzer"
 	"github.com/jossecurity/joss/pkg/parser"
+	"github.com/jossecurity/joss/pkg/typesystem"
 	"github.com/jossecurity/joss/pkg/viewtemplate"
 )
 
@@ -396,10 +395,7 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 	reachable := make(map[string]bool)
 	var worklist []string
 
-	roots := []string{"main", "__joss_http_dispatch", "__joss_plugin_dispatch", "__joss_csrf_field", "__joss_gmdate", "__joss_rsa_sign_sha256", "__joss_gc_should_manage", "__joss_gc_should_collect", "__joss_gc_sweep", "__joss_gc_trace", "__joss_gc_allocate", "__joss_gc_mark_candidate", "__joss_gc_scan_range", "__joss_gc_scan_roots", "__joss_arena_create", "__joss_arena_alloc", "__joss_arena_reset", "__joss_arena_bytes_used", "__joss_arena_destroy", "__joss_owned_scope_create", "__joss_owned_scope_destroy", "__joss_buffer_create", "__joss_buffer_grow", "__joss_buffer_destroy"}
-	if l.reachGraph != nil && l.reachGraph.HasCapability(analyzer.CapWebSocket) && l.prog.Functions["__joss_http_dispatch"] == nil {
-		roots = append(roots, "joss_ws_run_loop")
-	}
+	roots := []string{"main", "__joss_http_dispatch", "__joss_plugin_dispatch", "__joss_gc_should_manage", "__joss_gc_should_collect", "__joss_gc_sweep", "__joss_gc_trace", "__joss_gc_allocate", "__joss_gc_mark_candidate", "__joss_gc_scan_range", "__joss_gc_scan_roots", "__joss_arena_create", "__joss_arena_alloc", "__joss_arena_reset", "__joss_arena_bytes_used", "__joss_arena_destroy", "__joss_owned_scope_create", "__joss_owned_scope_destroy"}
 	roots = append(roots, "__joss_init_static_globals")
 	if l.prog.Functions["__joss_http_dispatch"] != nil {
 		roots = append(roots, "__joss_memory_watchdog_tick")
@@ -430,7 +426,16 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 	scanBlocks = func(blocks []*BasicBlock) {
 		for _, blk := range blocks {
 			for _, inst := range blk.Instructions {
+				if callsListener(inst) {
+					enqueue(listenerEndpoint)
+				}
 				switch i := inst.(type) {
+				case *GlobalLoadInst:
+					delete(l.unusedTables, i.GlobalName)
+				case *GlobalStoreInst:
+					if l.unusedTables[i.GlobalName] != i {
+						delete(l.unusedTables, i.GlobalName)
+					}
 				case *BoxValueInst:
 					if i.Dest.Type().Kind == TypeKindDecimal {
 						for _, fn := range decimalBoxRuntime {
@@ -562,6 +567,43 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 			delete(l.prog.Functions, fnName)
 		}
 	}
+	l.pruneUnusedTables()
+}
+
+// The lowerer emits a fresh temporary for an array literal immediately before
+// its unique initializing store. Keep both if the shape ever changes.
+func (l *Lowerer) pruneUnusedTables() {
+	initFn := l.prog.Functions["__joss_init_static_globals"]
+	if initFn == nil || len(l.unusedTables) == 0 {
+		return
+	}
+	for _, block := range initFn.Blocks {
+		kept := block.Instructions[:0]
+		for _, inst := range block.Instructions {
+			store, ok := inst.(*GlobalStoreInst)
+			if ok && l.unusedTables[store.GlobalName] == store && len(kept) > 0 {
+				if arr, ok := kept[len(kept)-1].(*NewArrayInst); ok && arr.Dest == store.Val && literalTable(arr) {
+					kept = kept[:len(kept)-1]
+					delete(l.prog.Globals, store.GlobalName)
+					continue
+				}
+			}
+			kept = append(kept, inst)
+		}
+		clear(block.Instructions[len(kept):])
+		block.Instructions = kept
+	}
+}
+
+func literalTable(arr *NewArrayInst) bool {
+	for _, item := range arr.Elements {
+		switch item.(type) {
+		case *ConstInt, *ConstString:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // lowerRequestSessionContext threads request-local session state through the
@@ -695,7 +737,7 @@ func (l *Lowerer) lowerRequestSessionContext() {
 			}
 		}
 		tmp := fn.NewTemp(contextType, "active_sess")
-		*emit = append(*emit, &CallRuntimeInst{Dest: tmp, Func: "joss_get_active_session"})
+		*emit = append(*emit, &CallInst{Dest: tmp, Callee: "JossHTTPContext_session"})
 		return tmp
 	}
 	var rewriteBlocks func(*Function, []*BasicBlock)
@@ -890,7 +932,7 @@ func (l *Lowerer) lowerRequestSEOContext() {
 		}
 		if strings.HasPrefix(fn.Name, "__closure_") || fn.Name == "__joss_plugin_dispatch" {
 			tmp := fn.NewTemp(contextType, "active_req")
-			*emit = append(*emit, &CallRuntimeInst{Dest: tmp, Func: "joss_get_active_request"})
+			*emit = append(*emit, &CallInst{Dest: tmp, Callee: "JossHTTPContext_fields"})
 			return tmp
 		}
 		return NewConstNull(contextType)
@@ -1054,7 +1096,7 @@ func (l *Lowerer) synthesizeViewDispatcherFunction(views []compiledViewEntry) er
 	curr.AddInstruction(&MapSetInst{Map: dataParam, Key: NewConstString("auth_email"), Val: NewConstString("")})
 
 	sessTmp := fn.NewTemp(PtrType(StructType("map", nil)), "view_sess")
-	curr.AddInstruction(&CallRuntimeInst{Dest: sessTmp, Func: "joss_get_active_session"})
+	curr.AddInstruction(&CallInst{Dest: sessTmp, Callee: "JossHTTPContext_session"})
 	sessNotNull := fn.NewTemp(TypeBool, "view_sess_ok")
 	curr.AddInstruction(&CallRuntimeInst{Dest: sessNotNull, Func: "joss_is_not_null", Args: []Value{sessTmp}})
 	sessBlk := fn.NewBlock("view_sess_inject")
@@ -1163,6 +1205,93 @@ type compiledRouteEntry struct {
 	isWS        bool
 }
 
+// The registry invokes a string -> mixed callback. Keep the original
+// closure ABI intact for callers outside the registry and box its typed
+// result at this boundary. A void callback supplies no return register.
+func (l *Lowerer) adaptMiddlewareCallback(callback Value, callable typesystem.Type, withName bool) (Value, error) {
+	if callable.Element == nil || callable.Element.Kind == typesystem.Unknown {
+		return nil, fmt.Errorf("Router::registerMiddleware requires a known callback return type")
+	}
+	resultType := l.mapTypeSystemType(*callable.Element)
+	if resultType.Kind == TypeKindMixed && withName {
+		return callback, nil
+	}
+	envType := PtrType(StructType("map", nil))
+	key := NewConstString("callback")
+	env := l.currentFn.NewTemp(envType, "middleware_capture")
+	l.currBlock.AddInstruction(&NewMapInst{Dest: env, Pairs: [][2]Value{{key, callback}}})
+	name := fmt.Sprintf("__closure_%d", l.closureCounter)
+	l.closureCounter++
+	adapter := NewFunction(name, TypeMixed)
+	adapter.SourceFile = l.currentUnitPath
+	param := adapter.AddParam("name", TypeString)
+	block := adapter.EntryBlock
+	local := adapter.NewTemp(envType, "middleware_environment")
+	block.AddInstruction(&CallRuntimeInst{Dest: local, Func: "joss_closure_env_get"})
+	callee := adapter.NewTemp(callback.Type(), "handler")
+	block.AddInstruction(&MapGetInst{Dest: callee, Map: local, Key: key})
+	call := &CallIndirectInst{CalleeVal: callee}
+	if withName {
+		call.Args = []Value{param}
+	}
+	if resultType.Kind != TypeKindVoid {
+		call.Dest = adapter.NewTemp(resultType, "handler_result")
+	}
+	block.AddInstruction(call)
+	var result Value = NewConstNull(TypeMixed)
+	if call.Dest != nil {
+		result = boxMixedResult(adapter, block, call.Dest)
+	}
+	block.SetTerminator(&ReturnTerminator{Val: result})
+	l.prog.AddFunction(adapter)
+	return l.allocateClosure(NewConstFnPtr(name, PtrType(TypeVoid)), env), nil
+}
+
+func (l *Lowerer) lowerMiddlewareRegistration(e *parser.CallExpression) (Value, error) {
+	if len(e.Arguments) != 2 {
+		return nil, fmt.Errorf("Router::registerMiddleware requires a name and handler")
+	}
+	args, err := l.lowerArguments(e.Arguments[:1], false)
+	if err != nil {
+		return nil, err
+	}
+	if args[0].Type().Kind != TypeKindString && args[0].Type().Kind != TypeKindMixed {
+		return nil, fmt.Errorf("Router::registerMiddleware requires a string name")
+	}
+	var callback Value
+	var signature []typesystem.CallableParameter
+	literal, inline := e.Arguments[1].(*parser.FunctionLiteral)
+	if inline {
+		for _, param := range literal.Parameters {
+			signature = append(signature, typesystem.CallableParameter{Type: typesystem.Parse(param.Type.Literal), ByReference: param.ByReference})
+		}
+	} else {
+		if l.prep == nil || l.prep.Facts == nil || l.prep.Facts.InferredTypes[e.Arguments[1]].Kind != typesystem.Callable {
+			return nil, fmt.Errorf("Router::registerMiddleware requires a statically known callable")
+		}
+		signature = l.prep.Facts.InferredTypes[e.Arguments[1]].CallableSignature()
+	}
+	if len(signature) > 1 || (len(signature) == 1 && (signature[0].ByReference || !typesystem.Assignable(signature[0].Type, typesystem.Type{Kind: typesystem.String}))) {
+		return nil, fmt.Errorf("Router::registerMiddleware expects a closure accepting zero arguments or one middleware name")
+	}
+	if inline {
+		// A callback may return a WebResponse, true or nothing. Keep the result tag.
+		callback, err = l.lowerFunctionLiteral(literal, TypeMixed, true)
+	} else {
+		callback, err = l.lowerExpression(e.Arguments[1])
+		if err == nil {
+			callback, err = l.adaptMiddlewareCallback(callback, l.prep.Facts.InferredTypes[e.Arguments[1]], len(signature) == 1)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	l.hasMiddlewareRegistration = true
+	result := l.currentFn.NewTemp(TypeI64, "mw_reg")
+	l.currBlock.AddInstruction(&CallInst{Dest: result, Callee: "__joss_http_register_middleware", Args: append(args, callback)})
+	return result, nil
+}
+
 // synthesizeHTTPDispatchFunction inspects routes.joss / api.joss AST in l.prep.Units,
 // extracts Router::get / Router::post / Router::match / Router::group / closure registrations,
 // and synthesizes `__joss_http_dispatch(...)` with full route middleware enforcement.
@@ -1179,25 +1308,30 @@ func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 	// Lower inline closure routes into concrete IR functions before dispatch emission.
 	closureCallees := make([]string, len(routes))
 	for idx, rt := range routes {
-		if rt.closureFn != nil && !rt.isWS {
+		if rt.closureFn != nil {
 			fnPtrVal, err := l.lowerFunctionLiteral(rt.closureFn, TypeUnknown, false)
-			if err == nil {
-				if cfp, ok := fnPtrVal.(*ConstFnPtr); ok {
-					closureCallees[idx] = cfp.FnName
-				}
+			if err != nil {
+				return fmt.Errorf("route %s %s: %w", rt.method, rt.path, err)
 			}
+			cfp, ok := fnPtrVal.(*ConstFnPtr)
+			if !ok {
+				return fmt.Errorf("route %s %s requires a statically bound handler", rt.method, rt.path)
+			}
+			closureCallees[idx] = cfp.FnName
 		}
 	}
 
 	fn := NewFunction("__joss_http_dispatch", TypeString)
 	methodParam := fn.AddParam("method", TypeString)
 	pathParam := fn.AddParam("path", TypeString)
-	requestParam := fn.AddParam("request", PtrType(StructType("map", nil)))
+	// The dispatcher ABI carries map|Socket. Only the upgrade branch
+	// hands the third argument to a WebSocket handler.
+	requestParam := fn.AddParam("request", Type{Kind: TypeKindUnion})
 	sessionParam := fn.AddParam("session", PtrType(StructType("map", nil)))
 	fn.AddParam("cookieHeader", TypeString)
-	requestGlobal := l.prog.AddGlobal("__joss_request_params", requestParam.Type(), nil, false)
-	fn.EntryBlock.AddInstruction(&GlobalStoreInst{GlobalName: requestGlobal.Name, Val: requestParam})
-	fn.EntryBlock.AddInstruction(&CallRuntimeInst{Func: "joss_set_active_session", Args: []Value{sessionParam}})
+	bindContext := func(block *BasicBlock, request Value) {
+		block.AddInstruction(&CallInst{Callee: "JossHTTPContext_bind", Args: []Value{request, sessionParam}})
+	}
 	if l.prog.Functions["__joss_get_embedded_asset"] != nil {
 		fn.EntryBlock.AddInstruction(&CallInst{
 			Callee: "joss_register_embedded_asset_resolver",
@@ -1206,6 +1340,7 @@ func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 	}
 
 	curr := fn.EntryBlock
+	dispatched := 0
 	hasWSDispatch := l.reachGraph != nil && l.reachGraph.HasCapability(analyzer.CapWebSocket)
 	if !hasWSDispatch {
 		for _, rt := range routes {
@@ -1220,11 +1355,10 @@ func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 	}
 	if hasWSDispatch {
 		wsCheck := fn.NewTemp(TypeBool, "is_ws_dispatch")
-		curr.AddInstruction(&CompareInst{
-			Op:    OpCmpEq,
-			Dest:  wsCheck,
-			Left:  methodParam,
-			Right: NewConstString("__websocket__"),
+		curr.AddInstruction(&CallInst{
+			Dest:   wsCheck,
+			Callee: "__joss_ws_is_dispatch",
+			Args:   []Value{methodParam},
 		})
 		wsBlk := fn.NewBlock("ws_dispatch")
 		httpBlk := fn.NewBlock("http_dispatch")
@@ -1236,12 +1370,13 @@ func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 
 		// Dispatch registered Router::ws(...) controller/closure handlers with a
 		// native WebSocket connection object ($ws) and run its RFC 6455 event loop.
+		bindContext(wsBlk, NewConstNull(TypeMixed))
 		wsCurr := wsBlk
 		wsObj := fn.NewTemp(TypeMixed, "ws_obj")
-		wsCurr.AddInstruction(&CallRuntimeInst{
-			Dest: wsObj,
-			Func: "joss_ws_wrap",
-			Args: []Value{requestParam},
+		wsCurr.AddInstruction(&CallInst{
+			Dest:   wsObj,
+			Callee: "joss_ws_wrap",
+			Args:   []Value{requestParam},
 		})
 		for idx, rt := range routes {
 			if !rt.isWS {
@@ -1271,20 +1406,11 @@ func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 			}
 			numPlaceholders := strings.Count(rt.path, "{")
 			wsPathMatch := fn.NewTemp(TypeBool, fmt.Sprintf("ws_rpath_%d", idx))
-			if numPlaceholders == 0 {
-				wsCurr.AddInstruction(&CompareInst{
-					Op:    OpCmpEq,
-					Dest:  wsPathMatch,
-					Left:  pathParam,
-					Right: NewConstString(rt.path),
-				})
-			} else {
-				wsCurr.AddInstruction(&CallInst{
-					Dest:   wsPathMatch,
-					Callee: "__joss_route_matches",
-					Args:   []Value{pathParam, NewConstString(rt.path)},
-				})
-			}
+			wsCurr.AddInstruction(&CallInst{
+				Dest:   wsPathMatch,
+				Callee: "__joss_route_matches",
+				Args:   []Value{pathParam, NewConstString(rt.path)},
+			})
 			wsMatchBlk := fn.NewBlock(fmt.Sprintf("ws_match_%d", idx))
 			wsNextBlk := fn.NewBlock(fmt.Sprintf("ws_next_%d", idx))
 			wsCurr.SetTerminator(&BranchTerminator{
@@ -1333,24 +1459,27 @@ func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 				})
 			}
 			wsLoopRet := fn.NewTemp(TypeString, fmt.Sprintf("ws_loop_ret_%d", idx))
-			wsMatchBlk.AddInstruction(&CallRuntimeInst{
-				Dest: wsLoopRet,
-				Func: "joss_ws_run_loop",
-				Args: []Value{wsObj},
+			wsMatchBlk.AddInstruction(&CallInst{
+				Dest:   wsLoopRet,
+				Callee: "__joss_ws_dispatch",
+				Args:   []Value{wsObj},
 			})
 			wsMatchBlk.SetTerminator(&ReturnTerminator{Val: wsLoopRet})
 			wsCurr = wsNextBlk
+			dispatched++
 		}
 
 		wsRet := fn.NewTemp(TypeString, "ws_dispatch_ret")
-		wsCurr.AddInstruction(&CallRuntimeInst{
-			Dest: wsRet,
-			Func: "joss_ws_run_loop",
-			Args: []Value{wsObj},
+		wsCurr.AddInstruction(&CallInst{
+			Dest:   wsRet,
+			Callee: "__joss_ws_dispatch",
+			Args:   []Value{wsObj},
 		})
 		wsCurr.SetTerminator(&ReturnTerminator{Val: wsRet})
 		curr = httpBlk
 	}
+
+	bindContext(curr, requestParam)
 
 	// Collect non-Router top-level bootstrap statements from routes.joss / api.joss
 	// (e.g. `var $loader = new MiddlewareLoader(); $loader->load()`) so custom
@@ -1365,7 +1494,7 @@ func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 			continue
 		}
 		for _, stmt := range unit.Program.Statements {
-			if isRouterRegistrationStmt(stmt) {
+			if !executableTopLevel(stmt) || isRouterRegistrationStmt(stmt) {
 				continue
 			}
 			bootstrapStmts = append(bootstrapStmts, stmt)
@@ -1386,7 +1515,9 @@ func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 			if l.currBlock.Terminator != nil {
 				break
 			}
-			_ = l.lowerStatement(st)
+			if err := l.lowerStatement(st); err != nil {
+				return fmt.Errorf("HTTP bootstrap: %w", err)
+			}
 		}
 		if l.currBlock.Terminator == nil {
 			l.currBlock.SetTerminator(&ReturnTerminator{Val: nil})
@@ -1460,12 +1591,14 @@ func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 		if hasBootstrapFn {
 			bootBlk.AddInstruction(&CallInst{Callee: "__joss_http_bootstrap"})
 		}
-		mwListVal := fn.NewTemp(TypeString, "custom_mw_list")
-		bootBlk.AddInstruction(&CallRuntimeInst{
-			Dest: mwListVal,
-			Func: "joss_router_list_custom_middlewares",
-		})
-		bootBlk.SetTerminator(&ReturnTerminator{Val: mwListVal})
+		// With no registrations, the empty set is known at compile time.
+		var names Value = NewConstString("")
+		if l.hasMiddlewareRegistration {
+			mwListVal := fn.NewTemp(TypeString, "custom_mw_list")
+			bootBlk.AddInstruction(&CallInst{Dest: mwListVal, Callee: "__joss_http_middleware_names"})
+			names = mwListVal
+		}
+		bootBlk.SetTerminator(&ReturnTerminator{Val: names})
 		curr = afterBootBlk
 
 		// 2. __debug_summary__: compact startup summary
@@ -1504,8 +1637,6 @@ func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 		dbgBlk.SetTerminator(&ReturnTerminator{Val: NewConstString(fullSB.String())})
 		curr = routesBlk
 	}
-
-	dispatched := 0
 
 	for idx, rt := range routes {
 		if rt.isWS {
@@ -1573,27 +1704,27 @@ func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 		execBlk := matchBlk
 		if len(rt.middlewares) > 0 {
 			mwResp := fn.NewTemp(TypeString, fmt.Sprintf("mw_resp_%d", idx))
-			matchBlk.AddInstruction(&CallBuiltinInst{
-				Dest:      mwResp,
-				BuiltinID: "__joss_http_check_middleware",
+			matchBlk.AddInstruction(&CallInst{
+				Dest:   mwResp,
+				Callee: "__joss_http_check_middleware",
 				Args: []Value{
 					NewConstString(strings.Join(rt.middlewares, "\n")),
 					requestParam,
 					sessionParam,
 				},
 			})
-			mwEmpty := fn.NewTemp(TypeBool, fmt.Sprintf("mw_empty_%d", idx))
+			mwRejected := fn.NewTemp(TypeBool, fmt.Sprintf("mw_rejected_%d", idx))
 			matchBlk.AddInstruction(&CallRuntimeInst{
-				Dest: mwEmpty,
-				Func: "is_empty",
+				Dest: mwRejected,
+				Func: "is_truthy",
 				Args: []Value{mwResp},
 			})
 			mwRejectBlk := fn.NewBlock(fmt.Sprintf("mw_reject_%d", idx))
 			mwPassBlk := fn.NewBlock(fmt.Sprintf("mw_pass_%d", idx))
 			matchBlk.SetTerminator(&BranchTerminator{
-				Cond:       mwEmpty,
-				TrueBlock:  mwPassBlk,
-				FalseBlock: mwRejectBlk,
+				Cond:       mwRejected,
+				TrueBlock:  mwRejectBlk,
+				FalseBlock: mwPassBlk,
 			})
 			mwRejectBlk.SetTerminator(&ReturnTerminator{Val: mwResp})
 			execBlk = mwPassBlk
@@ -1905,29 +2036,20 @@ func extractRouteFromCallExprWithMW(call *parser.CallExpression, mwStack *[][]st
 	return out
 }
 
-func encryptEmbeddedBlob(plain []byte) string {
-	key := make([]byte, 32)
-	_, _ = rand.Read(key)
-	cipherBytes := make([]byte, len(plain))
-	var state uint64 = 0x9e3779b97f4a7c15
-	for i := 0; i < len(key); i++ {
-		state ^= uint64(key[i]) << ((uint(i) % 8) * 8)
-		state *= 0xbf58476d1ce4e5b9
+// Environment files are runtime inputs. They stay external even if
+// a project keeps copies under a public asset directory.
+func runtimeEnvironmentFile(name string) bool {
+	name = strings.ToLower(name)
+	switch name {
+	case "env.joss", "joss.env", "env.enc", "env.json", ".env":
+		return true
 	}
-	for i, b := range plain {
-		state ^= state >> 12
-		state ^= state << 25
-		state ^= state >> 27
-		ks := byte((state*0x2545f4914f6cdd1d)>>56) ^ key[i%len(key)]
-		cipherBytes[i] = b ^ ks
-	}
-	return "JOSSENV1:" + hex.EncodeToString(key) + ":" + hex.EncodeToString(cipherBytes)
+	return strings.HasPrefix(name, ".env.")
 }
 
 // synthesizeEmbeddedAssetsFunction walks static asset directories (such as public/ and assets/)
-// and private project data/secret directories (such as storage/secrets/, config/, and custom folders)
 // and synthesizes the native IR function `__joss_get_embedded_asset(path: string): string`
-// which serves public assets and decrypted private files directly from the standalone binary (.rodata section).
+// which serves only public assets from the standalone binary.
 func (l *Lowerer) synthesizeEmbeddedAssetsFunction() error {
 	if l.prog.Functions["__joss_get_embedded_asset"] != nil {
 		return nil
@@ -1960,7 +2082,7 @@ func (l *Lowerer) synthesizeEmbeddedAssetsFunction() error {
 				continue
 			}
 			_ = filepath.Walk(root, func(path string, fi os.FileInfo, walkErr error) error {
-				if walkErr != nil || fi == nil || fi.IsDir() {
+				if walkErr != nil || fi == nil || fi.IsDir() || !fi.Mode().IsRegular() || runtimeEnvironmentFile(fi.Name()) {
 					return nil
 				}
 				slashPath := filepath.ToSlash(path)
@@ -1969,15 +2091,6 @@ func (l *Lowerer) synthesizeEmbeddedAssetsFunction() error {
 					return nil
 				}
 				ext := strings.ToLower(filepath.Ext(path))
-				if (ext == ".pem" || ext == ".key" || ext == ".p12" || ext == ".pfx") && fi.Size() <= 2<<20 {
-					if pemBytes, err := os.ReadFile(path); err == nil && len(pemBytes) > 0 {
-						assets = append(assets, assetEntry{
-							aliases: []string{"__joss_priv_" + slashPath},
-							content: encryptEmbeddedBlob(pemBytes),
-						})
-					}
-					return nil
-				}
 				if !staticExts[ext] || fi.Size() > 2<<20 {
 					return nil
 				}
@@ -2022,108 +2135,6 @@ func (l *Lowerer) synthesizeEmbeddedAssetsFunction() error {
 				}
 				return nil
 			})
-		}
-	}
-
-	// Embed private project files and custom folders (e.g. storage/secrets/*, config/*, etc.)
-	// encrypted under __joss_priv_<path> so the standalone binary works from any directory
-	// without exposing secrets in plaintext or over HTTP.
-	skipPrivateTopDirs := map[string]bool{
-		".git": true, ".vscode": true, ".idea": true, "build": true, "dist": true,
-		"vendor": true, "node_modules": true, ".gemini": true, ".codex": true,
-		".agents": true, ".github": true, "tests": true, "test": true, "testdata": true,
-		"app": true, "plugins": true, "public": true, "assets": true,
-	}
-	skipEphemeralPrefixes := []string{
-		"storage/sessions/", "storage/logs/", "storage/cache/",
-		"storage/framework/", "storage/tmp/", "storage/temp/",
-	}
-	skipPrivateExts := map[string]bool{
-		".joss": true, ".exe": true, ".dll": true, ".so": true, ".dylib": true,
-		".o": true, ".obj": true, ".a": true, ".lib": true, ".pdb": true,
-		".ilk": true, ".exp": true, ".map": true, ".jp": true, ".db": true,
-		".sqlite": true, ".sqlite3": true, ".log": true, ".tmp": true, ".bak": true,
-		".zip": true, ".tar": true, ".gz": true, ".7z": true, ".rar": true,
-		".mp4": true, ".mov": true, ".avi": true,
-	}
-	isJossProjectDir := false
-	for _, marker := range []string{"joss.yaml", "env.joss", ".env", "routes.joss", "storage"} {
-		if _, err := os.Stat(marker); err == nil {
-			isJossProjectDir = true
-			break
-		}
-	}
-	const maxPrivateFiles = 256
-	const maxPrivateTotalBytes int64 = 16 << 20
-	privateFilesCount := 0
-	var privateTotalBytes int64 = 0
-	if isJossProjectDir && !isHotReloadDev {
-		if entries, err := os.ReadDir("."); err == nil {
-			for _, entry := range entries {
-				if privateFilesCount >= maxPrivateFiles || privateTotalBytes >= maxPrivateTotalBytes {
-					break
-				}
-				name := entry.Name()
-				if skipPrivateTopDirs[name] || name == "env.joss" || name == ".env" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "build_") || strings.HasPrefix(name, "build-") {
-					continue
-				}
-				if !entry.IsDir() {
-					continue
-				}
-				_ = filepath.Walk(name, func(path string, fi os.FileInfo, walkErr error) error {
-					if walkErr != nil || fi == nil {
-						return nil
-					}
-					if privateFilesCount >= maxPrivateFiles || privateTotalBytes >= maxPrivateTotalBytes {
-						return filepath.SkipDir
-					}
-					slashPath := filepath.ToSlash(path)
-					lowerSlash := strings.ToLower(slashPath)
-					if fi.IsDir() {
-						for _, ep := range skipEphemeralPrefixes {
-							if lowerSlash+"/" == ep || strings.HasPrefix(lowerSlash+"/", ep) {
-								return filepath.SkipDir
-							}
-						}
-						return nil
-					}
-					for _, ep := range skipEphemeralPrefixes {
-						if strings.HasPrefix(lowerSlash, ep) {
-							return nil
-						}
-					}
-					ext := strings.ToLower(filepath.Ext(path))
-					if skipPrivateExts[ext] || fi.Size() <= 0 || fi.Size() > 2<<20 {
-						return nil
-					}
-					if privateTotalBytes+fi.Size() > maxPrivateTotalBytes {
-						return nil
-					}
-					rawBytes, err := os.ReadFile(path)
-					if err != nil || len(rawBytes) == 0 {
-						return nil
-					}
-					assets = append(assets, assetEntry{
-						aliases: []string{"__joss_priv_" + slashPath},
-						content: encryptEmbeddedBlob(rawBytes),
-					})
-					privateFilesCount++
-					privateTotalBytes += int64(len(rawBytes))
-					return nil
-				})
-			}
-		}
-	}
-
-	// Encrypt and embed project env.joss / .env so standalone binaries carry
-	// protected configuration without exposing plaintext secrets in the executable.
-	for _, envFile := range []string{"env.joss", ".env"} {
-		if envBytes, err := os.ReadFile(envFile); err == nil && len(envBytes) > 0 {
-			assets = append(assets, assetEntry{
-				aliases: []string{"__joss_embedded_env_enc"},
-				content: encryptEmbeddedBlob(envBytes),
-			})
-			break
 		}
 	}
 

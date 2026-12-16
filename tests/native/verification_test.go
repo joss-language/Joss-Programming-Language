@@ -2,6 +2,7 @@ package native_test
 
 import (
 	"bytes"
+	"github.com/jossecurity/joss/internal/sourceauth"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,10 +36,12 @@ func lowerTestProgram(t *testing.T, source string, name string, target backend.T
 	}
 
 	unitPath := name + ".joss"
+	var grant sourceauth.Grant
 	if strings.HasPrefix(name, "<std/") {
 		unitPath = name
+		grant = sourceauth.Embedded(unitPath, prog, true)
 	}
-	units := []analyzer.SourceUnit{{Path: unitPath, Program: prog}}
+	units := []analyzer.SourceUnit{{Path: unitPath, Program: prog, Authority: grant}}
 	report := core.AnalyzeSourceUnitsForTarget(units, target.OS, target.Arch)
 	prep := report.Prepared
 	if prep.HasErrors() {
@@ -83,7 +86,9 @@ public func __joss_sqlserver_read_insert_key(string $table, string $key, string 
 
 	units := []analyzer.SourceUnit{{Path: name + ".joss", Program: program}}
 	for _, unit := range std.GetStdlibUnits() {
-		if unit.Path == "<std/database/grandb.joss>" || unit.Path == "<std/database/dialect.joss>" || unit.Path == "<std/strings/strings.joss>" || unit.Path == "<std/strings/web_builtins.joss>" {
+		switch unit.Path {
+		case "<std/database/grandb.joss>", "<std/database/dialect.joss>", "<std/strings/web_builtins.joss>",
+			"<std/strings/strings.joss>":
 			units = append(units, unit)
 		}
 	}

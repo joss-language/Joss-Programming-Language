@@ -1,6 +1,7 @@
 package std
 
 import (
+	"crypto/sha256"
 	"embed"
 	"io/fs"
 	"path/filepath"
@@ -8,11 +9,12 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/jossecurity/joss/internal/sourceauth"
 	semanticanalyzer "github.com/jossecurity/joss/pkg/analyzer"
 	"github.com/jossecurity/joss/pkg/parser"
 )
 
-//go:embed database/*.joss storage/*.joss math/*.joss strings/*.joss http/*.joss websocket/*.joss auth/*.joss date/*.joss json/*.joss system/*.joss collections/*.joss markdown/*.joss gui/*.joss mem/*.joss sys/*.joss net/*.joss compiler/*.joss cli/*.joss
+//go:embed database/*.joss storage/*.joss math/*.joss strings/*.joss http/*.joss websocket/*.joss auth/*.joss date/*.joss json/*.joss system/*.joss collections/*.joss markdown/*.joss gui/*.joss mem/*.joss sys/*.joss net/*.joss compiler/*.joss compiler/native/*.joss compiler/native/isa/*.joss cli/*.joss
 var stdlibFS embed.FS
 
 var (
@@ -27,6 +29,7 @@ func GetStdlibUnits() []semanticanalyzer.SourceUnit {
 
 // GetStdlibUnitsForTarget selects platform modules before semantic analysis.
 // Platform modules in std/sys and std/net may end in .os.joss or .os-arch.joss.
+// A .posix.joss module is shared by Linux, Android and Darwin.
 func GetStdlibUnitsForTarget(osName, arch string) []semanticanalyzer.SourceUnit {
 	stdlibUnitsOnce.Do(func() {
 		units := make([]semanticanalyzer.SourceUnit, 0)
@@ -49,8 +52,10 @@ func GetStdlibUnitsForTarget(osName, arch string) []semanticanalyzer.SourceUnit 
 			prog := p.ParseProgram()
 			if prog != nil {
 				units = append(units, semanticanalyzer.SourceUnit{
-					Path:    virtualPath,
-					Program: prog,
+					Path:       virtualPath,
+					SourceHash: sha256.Sum256(content),
+					Authority:  sourceauth.Embedded(virtualPath, prog, needsRawMemory(normalizedPath)),
+					Program:    prog,
 				})
 			}
 			return nil
@@ -67,21 +72,12 @@ func GetStdlibUnitsForTarget(osName, arch string) []semanticanalyzer.SourceUnit 
 			}
 			base := strings.TrimSuffix(unit.Path, ".joss>")
 			suffix := strings.TrimPrefix(filepath.Ext(base), ".")
-			if suffix != "" && suffix != targetOS && suffix != targetOS+"-"+arch {
+			posix := suffix == "posix" && (targetOS == "linux" || targetOS == "android" || targetOS == "darwin")
+			if !posix && suffix != "" && suffix != targetOS && suffix != targetOS+"-"+arch {
 				continue
 			}
 		}
 		result = append(result, unit)
 	}
 	return result
-}
-
-// FrameworkSchemaSource returns the canonical Joss-only framework schema
-// bootstrap used by the CLI before project migrations.
-func FrameworkSchemaSource() string {
-	data, err := stdlibFS.ReadFile("database/framework_schema.joss")
-	if err != nil {
-		return ""
-	}
-	return string(data)
 }

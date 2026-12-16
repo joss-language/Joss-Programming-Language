@@ -15,6 +15,12 @@ func (r *Runtime) evaluateNumericInfix(expression *parser.InfixExpression, left,
 	rightInteger, rightIsInteger := runtimeInteger(right)
 	if leftIsInteger && rightIsInteger {
 		switch expression.Operator {
+		// Match the low six count bits and signed right shift of both
+		// native 64-bit targets. Stream operators were handled earlier.
+		case "<<":
+			return leftInteger << (uint64(rightInteger) & 63), true
+		case ">>":
+			return leftInteger >> (uint64(rightInteger) & 63), true
 		case "+", "-", "*", "%":
 			result, fault := typesystem.CheckedIntBinary(expression.Operator, leftInteger, rightInteger)
 			if fault != typesystem.ArithmeticOK {

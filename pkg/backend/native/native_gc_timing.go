@@ -25,38 +25,43 @@ const (
 // denominator so the in-memory JIT can sample the same clock as AOT.
 func (b *MachineCodeBuilder) emitDarwinGCClock() {
 	b.defineLabel(gcClockLabel)
-	b.emitBytes(0x57, 0x56, 0x48, 0x83, 0xEC, 16) // preserve rdi/rsi, reserve ticks and timebase
+	b.emitX64Register("Push", x64RDI, x64RSI)
+	b.emitX64Form("SubtractSmall", x64RSP, 16) // preserve rdi/rsi, reserve ticks and timebase
 	b.emitMovRAXData(dataOffMachTimebase)
-	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitX64Form("Test", x64RAX, x64RAX)
 	b.emitJneLabel(".gc_clock_darwin_timebase_ready")
-	b.emitBytes(0x48, 0x89, 0xE7) // rdi = &timebase
-	b.emitBytes(0xB8)
-	b.emitU32(darwinMachSyscallClass | darwinMachTimebaseInfo)
-	b.emitBytes(0x0F, 0x05, 0x85, 0xC0)
+	b.emitX64Form("Mov", x64RDI, x64RSP) // rdi = &timebase
+	b.emitX64MoveInt(x64RAX, darwinMachSyscallClass|darwinMachTimebaseInfo)
+	b.emitX64Form("Syscall")
+	b.emitX64Pair32("Test32", x64RAX, x64RAX)
 	b.emitJneLabel(".gc_clock_darwin_unavailable")
-	b.emitBytes(0x48, 0x8B, 0x04, 0x24) // rax = {numerator, denominator}
+	b.emitX64Memory("Load", x64RAX, x64RSP, 0) // rax = {numerator, denominator}
 	b.emitMovDataRAX(dataOffMachTimebase)
 	b.defineLabel(".gc_clock_darwin_timebase_ready")
-	b.emitBytes(0x31, 0xFF, 0x31, 0xF6)                   // rdi = rsi = NULL
-	b.emitBytes(0x48, 0x8D, 0x54, 0x24, 8)                // rdx = &ticks
-	b.emitBytes(0x48, 0xC7, 0x02, 0x00, 0x00, 0x00, 0x00) // clear ticks
-	b.emitBytes(0xB8)
-	b.emitU32(darwinUnixSyscallClass | darwinGettimeofday)
-	b.emitBytes(0x0F, 0x05)
+	b.emitX64Pair32("Xor32", x64RDI, x64RDI)
+	b.emitX64Pair32("Xor32", x64RSI, x64RSI)      // rdi = rsi = NULL
+	b.emitX64Memory("Address", x64RDX, x64RSP, 8) // rdx = &ticks
+	b.emitX64Form("Write64", x64RDX, 0)           // clear ticks
+	b.emitX64MoveInt(x64RAX, darwinUnixSyscallClass|darwinGettimeofday)
+	b.emitX64Form("Syscall")
 	b.emitJbLabel(".gc_clock_darwin_unavailable")
 	b.emitMovRCXData(dataOffMachTimebase)
-	b.emitBytes(0x41, 0x89, 0xC8, 0x48, 0xC1, 0xE9, 32) // r8 = numer, rcx = denom
-	b.emitBytes(0x48, 0x85, 0xC9)
+	b.emitX64Pair32("Mov32", x64R8, x64RCX)
+	b.emitX64Form("ShiftRight", x64RCX, 32) // r8 = numer, rcx = denom
+	b.emitX64Form("Test", x64RCX, x64RCX)
 	b.emitJeLabel(".gc_clock_darwin_unavailable")
-	b.emitBytes(0x48, 0x8B, 0x44, 0x24, 8, 0x49, 0xF7, 0xE0) // rdx:rax = ticks * numer
-	b.emitBytes(0x48, 0x39, 0xCA)                            // cmp rdx, rcx
-	b.emitJaeLabel(".gc_clock_darwin_unavailable")           // quotient overflow
-	b.emitBytes(0x48, 0xF7, 0xF1)                            // div rcx
+	b.emitX64Memory("Load", x64RAX, x64RSP, 8)
+	b.emitX64Form("MultiplyUnsigned", x64R8)       // rdx:rax = ticks * numer
+	b.emitX64Form("Compare", x64RDX, x64RCX)       // cmp rdx, rcx
+	b.emitJaeLabel(".gc_clock_darwin_unavailable") // quotient overflow
+	b.emitX64Form("DivideUnsigned", x64RCX)        // div rcx
 	b.emitJmpLabel(".gc_clock_darwin_done")
 	b.defineLabel(".gc_clock_darwin_unavailable")
-	b.emitBytes(0x31, 0xC0)
+	b.emitX64Pair32("Xor32", x64RAX, x64RAX)
 	b.defineLabel(".gc_clock_darwin_done")
-	b.emitBytes(0x48, 0x83, 0xC4, 16, 0x5E, 0x5F, 0xC3)
+	b.emitX64Form("AddSmall", x64RSP, 16)
+	b.emitX64Register("Pop", x64RSI, x64RDI)
+	b.emitX64Form("Return")
 }
 
 func (b *ARM64Builder) emitDarwinGCClock() {
@@ -84,8 +89,8 @@ func (b *ARM64Builder) emitDarwinGCClock() {
 	b.emitBranchCond(condCS, ".arm_gc_clock_unavailable")
 	b.emitLoadDataAddr(regX1, dataOffMachTimebase)
 	b.emitLdr(regX1, regX1, 0)
-	b.emitInst(0x2A0103E2) // mov w2, w1 (numerator)
-	b.emitInst(0xD360FC21) // lsr x1, x1, #32 (denominator)
+	b.registers.write(&b.text, "arm64.MovW", regX2, regX1)       // mov w2, w1 (numerator)
+	b.registers.write(&b.text, "arm64.LsrImm", regX1, regX1, 32) // lsr x1, x1, #32 (denominator)
 	b.emitCmp(regX1, regXZR)
 	b.emitBranchCond(condEQ, ".arm_gc_clock_unavailable")
 	b.emitLdr(regX0, regSP, 24)
@@ -109,17 +114,17 @@ func (b *MachineCodeBuilder) emitGCPauseCounters() {
 	b.emitCallLabel(gcClockLabel)
 	b.emitMovDataRAX(dataOffGCEndedNS)
 	b.emitMovRDXData(dataOffGCStartedNS)
-	b.emitBytes(0x48, 0x85, 0xD2)
+	b.emitX64Form("Test", x64RDX, x64RDX)
 	b.emitJeLabel(".gc_pause_done")
-	b.emitBytes(0x48, 0x39, 0xC2) // cmp rdx, rax
+	b.emitX64Form("Compare", x64RDX, x64RAX) // cmp rdx, rax
 	b.emitJaeLabel(".gc_pause_done")
-	b.emitBytes(0x48, 0x29, 0xD0) // sub rax, rdx
+	b.emitX64Form("Subtract", x64RAX, x64RDX) // sub rax, rdx
 	b.emitMovDataRAX(dataOffGCLastPauseNS)
 	b.emitMovRDXData(dataOffGCTotalPauseNS)
-	b.emitBytes(0x48, 0x01, 0xC2) // add rdx, rax
+	b.emitX64Form("Add", x64RDX, x64RAX) // add rdx, rax
 	b.emitMovDataRDX(dataOffGCTotalPauseNS)
 	b.emitMovRDXData(dataOffGCMaxPauseNS)
-	b.emitBytes(0x48, 0x39, 0xC2) // cmp rdx, rax
+	b.emitX64Form("Compare", x64RDX, x64RAX) // cmp rdx, rax
 	b.emitJaeLabel(".gc_pause_done")
 	b.emitMovDataRAX(dataOffGCMaxPauseNS)
 	b.defineLabel(".gc_pause_done")

@@ -1,6 +1,47 @@
+// Both slots are roots of the current task. Never publish a WebSocket as a map.
+public class JossHTTPContext {
+    private static mixed $request = null
+    private static mixed $session = null
+
+    public static func bind(mixed $request, map $session): void {
+        JossHTTPContext::$request = $request
+        JossHTTPContext::$session = $session
+    }
+
+    public static func clear(): void {
+        JossHTTPContext::$request = null
+        JossHTTPContext::$session = null
+    }
+
+    public static func fields(): map {
+        return JossHTTPContext::$request ?? {
+    }
+}
+
+public static func session(): map {
+    return JossHTTPContext::$session ?? {
+}
+}
+
+public static func currentSession(): mixed {
+    return JossHTTPContext::$session
+}
+
+public static func input(string $key, mixed $fallback): mixed {
+    guard (JossHTTPContext::$request !== null) : {
+        return $fallback
+    }
+    map $fields = JossHTTPContext::$request
+    ($key == "__joss_request_all_fields") ? {
+        return $fields
+    }
+    return array_key_exists($key, $fields) ? $fields [$key] : $fallback
+}
+}
+
 // Static Session host-service policy is expressed in Joss. The HTTP lowering
 // supplies request-local session data as an ordinary argument.
-private func __joss_host_Session_get(map $requestSession, string $key, mixed $defaultValue = null): mixed {
+private func __joss_host_Session_get(map $requestSession, string $key, mixed $defaultValue = null) : mixed {
     return($requestSession != null && isset($requestSession [$key])) ? $requestSession [$key] : $defaultValue
 }
 
@@ -18,4 +59,11 @@ private func __joss_host_Session_forget(map $requestSession, string $key): void 
     ($requestSession != null && isset($requestSession [$key])) ? {
         map_delete($requestSession, $key)
     }
+}
+
+public func __joss_builtin_session(mixed $key = null, mixed $fallback = null) : mixed {
+    ($key === null) ? {
+        return JossHTTPContext::currentSession()
+    }
+    return __joss_host_Session_get(JossHTTPContext::session(), strval($key), $fallback)
 }

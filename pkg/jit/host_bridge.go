@@ -23,10 +23,20 @@ func SetLastFileSizeAddress(addr uintptr) {
 	lastFileSizeAddr = addr
 }
 
+// Drain prior writes before unmapping this image. A newer image may already
+// have installed its own slot, in which case its registration must survive.
+func clearLastFileSizeAddress(base, size uintptr) {
+	hostBridgeMu.Lock()
+	defer hostBridgeMu.Unlock()
+	if lastFileSizeAddr >= base && lastFileSizeAddr-base < size {
+		lastFileSizeAddr = 0
+	}
+}
+
 // RecordLastFileSize stores the size of the most recent binary payload.
 func RecordLastFileSize(size int64) {
-	hostBridgeMu.RLock()
-	defer hostBridgeMu.RUnlock()
+	hostBridgeMu.Lock()
+	defer hostBridgeMu.Unlock()
 	if lastFileSizeAddr != 0 {
 		p := toUnsafe(lastFileSizeAddr)
 		*(*int64)(p) = size

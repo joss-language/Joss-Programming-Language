@@ -1,0 +1,114 @@
+// A listener accepts exactly four decimal octets, including leading zeroes.
+// Return the network bytes in little-endian storage order. Every 32-bit
+// address is valid, including zero and broadcast, so failure uses -1.
+public func __joss_socket_ipv4(string $host): int {
+    int $length = __joss_view_size($host)
+    guard ($length >= 7 && $length <= 15) : {
+        return - 1
+    }
+    ($length == 9 && $host == "localhost") ? {
+        return 16777343
+    }
+    int $word = 0
+    int $index = 0
+    int $shift = 0
+    int $value = 0
+    int $digits = 0
+    while ($index < $length) {
+        int $byte = __joss_view_byte($host, $index)
+        ($byte == 46) ? {
+            guard ($digits > 0 && $shift < 24) : {
+                return - 1
+            }
+            $word = $word + ($value << $shift)
+            $shift = $shift + 8
+            $digits = 0
+            $value = 0
+        } : {
+            guard ($byte >= 48 && $byte <= 57 && $digits < 3) : {
+                return - 1
+            }
+            $value = $value * 10 + ($byte - 48)
+            guard ($value <= 255) : {
+                return - 1
+            }
+            $digits++
+        }
+        $index++
+    }
+    guard ($shift == 24 && $digits > 0) : {
+        return - 1
+    }
+    return $word + ($value << 24)
+}
+
+// The six bytes beginning at sin_port fit in a nonnegative 64-bit word.
+// Zero requests an ephemeral port from the OS. Malformed input must never
+// select a different port through prefix parsing or truncation.
+public func __joss_socket_endpoint(string $host, string $port): int {
+    int $length = __joss_view_size($port)
+    guard ($length > 0 && $length <= 5) : {
+        return - 1
+    }
+    int $number = 0
+    int $index = 0
+    while ($index < $length) {
+        int $digit = __joss_view_byte($port, $index) - 48
+        guard ($digit >= 0 && $digit <= 9) : {
+            return - 1
+        }
+        $number = $number * 10 + $digit
+        guard ($number <= 65535) : {
+            return - 1
+        }
+        $index++
+    }
+    int $address = __joss_socket_ipv4($host)
+    guard ($address >= 0) : {
+        return - 1
+    }
+    return($address << 16) + (($number % 256) << 8) + ($number >> 8)
+}
+
+// Descriptor zero is valid on POSIX. Ownership transfers to the Socket only
+// after both operations succeed. A failed close must not be retried on a
+// descriptor the operating system may already have recycled.
+extern "C" library "" {
+private func joss_listener_open(): int
+private func joss_listener_bind(int $fd, int $endpoint): int
+private func joss_listener_start(int $fd, int $backlog): int
+private func joss_listener_release(int $fd): int
+}
+
+private func __joss_listener_fd(string $host, string $port): int {
+    int $endpoint = __joss_socket_endpoint($host, $port)
+    guard ($endpoint >= 0) : {
+        return - 1
+    }
+    int $fd = - 1
+    int $status = - 1
+    unsafe {
+        $fd = joss_listener_open()
+    }
+    guard ($fd >= 0) : {
+        return - 1
+    }
+    unsafe {
+        $status = joss_listener_bind($fd, $endpoint)
+    }
+    ($status == 0) ? {
+        unsafe {
+            $status = joss_listener_start($fd, 128)
+        }
+    }
+    ($status != 0) ? {
+        unsafe {
+            $status = joss_listener_release($fd)
+        }
+        ($status != 0) ? {
+            throw "Socket::listen could not release the descriptor"
+        }
+        return - 1
+    }
+    return $fd
+}

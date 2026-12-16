@@ -35,12 +35,8 @@ public class JossLinuxTCP {
             __joss_mem_write_word($memory, __joss_bit_or($header, self::addressWord($address, 0, 4) << 32))
         }
         int $descriptor = __joss_linux_tcp_socket($family)
-        // The established Socket ABI uses zero as its absent descriptor.
-        ($descriptor == 0) ? {
-            $descriptor = __joss_file_syscall_fcntl(0, 1030, 3)
-            __joss_linux_tcp_close(0)
-        }
-        guard ($descriptor > 0) : {
+        // A process without stdin can receive descriptor zero.
+        guard ($descriptor >= 0) : {
             JossOS::freeRaw($memory)
             return null
         }
@@ -63,13 +59,10 @@ public class JossLinuxTCP {
         unsafe {
             $socket = joss_linux_socket_adopt($descriptor)
         }
-        ($socket == null) ? {
-            __joss_linux_tcp_close($descriptor)
-        }
         return $socket
     }
 
-    private static func setBlockingTimeout(int $descriptor, int $timeoutMs) : bool {
+    private static func setBlockingTimeout(int $descriptor, int $timeoutMs): bool {
         int $timeval = JossOS::allocRaw(16)
         guard ($timeval != 0) : {
             return false

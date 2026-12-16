@@ -3,6 +3,7 @@ package native_test
 import (
 	"context"
 	"fmt"
+	"github.com/jossecurity/joss/internal/sourceauth"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -153,10 +154,12 @@ func compileAndRunNativeMemoryProbe(t *testing.T, name, src string) (string, str
 		t.Fatalf("parse errors: %v", p.Errors())
 	}
 	unitPath := name + ".joss"
+	var grant sourceauth.Grant
 	if strings.HasPrefix(name, "<std/") {
 		unitPath = name
+		grant = sourceauth.Embedded(unitPath, astProg, true)
 	}
-	units := append([]analyzer.SourceUnit{{Path: unitPath, Program: astProg}}, std.GetStdlibUnits()...)
+	units := append([]analyzer.SourceUnit{{Path: unitPath, Program: astProg, Authority: grant}}, std.GetStdlibUnits()...)
 	prep := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
 	if prep.HasErrors() {
 		t.Fatalf("analyze errors: %v", prep.Diagnostics)
@@ -582,6 +585,11 @@ public func runRuntimeArenaProbe(): void {
 	int $first = __joss_arena_alloc($arena, 128)
 	int $large = __joss_arena_alloc($arena, 20000)
 	int $used = __joss_arena_bytes_used($arena)
+	int $overflow = __joss_arena_alloc($arena, 9223372036854775807)
+	int $invalid = __joss_arena_alloc($arena, -1)
+	($overflow != 0 || $invalid != 0 || __joss_arena_bytes_used($arena) != $used) ? {
+		print("FAIL_ARENA_SIZE")
+	}
 	int $shrunk = __joss_arena_reset($arena)
 	int $after = __joss_arena_bytes_used($arena)
 	int $reused = __joss_arena_alloc($arena, 128)

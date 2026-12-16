@@ -1,0 +1,29 @@
+// JIT and AOT use the same owned text with entry offset zero.
+public class NativeLeafEncoder {
+    public static func emit(NativeLeafRequest $request): NativeImage {
+        array<NativeLeafInstruction> $instructions = NativeLeafSelector::selectLeaf($request)
+        BinaryWriter $writer = new BinaryWriter()
+        foreach ($instructions as $instruction) {
+            array<NativeLeafForm> $forms = NativeLeafISA::forms($request->architecture, $instruction)
+            foreach ($forms as $form) {
+                int $word = $form->base
+                ($form->operand != 0) ? {
+                    int $value = ($form->operand == 1) ? $request->left : $request->right
+                    int $mask = (1 << $form->bits) - 1
+                    int $field = __joss_bit_and($value >> $form->sourceBit, $mask)
+                    $word = $word + ($field << $form->destinationBit)
+                }
+                int $index = 0
+                while ($index < $form->size) {
+                    $writer->u8(__joss_bit_and($word, 255))
+                    $word = $word >> 8
+                    $index++
+                }
+                guard ($word == 0) : {
+                    throw "JOSS-LEAF: word does not fit form"
+                }
+            }
+        }
+        return new NativeImage($request->architecture, $writer->bytes)
+    }
+}

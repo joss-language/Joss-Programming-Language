@@ -1,35 +1,18 @@
-// Canonical pure-Joss boxed values and closures (`std/mem/box.joss`).
-// Replaces C implementation (`joss_rt.c`) of JossBoxedValue and JossClosureBox.
+// Two managed words. The payload is opaque, including decimal parts.
+// Byte views and closures have different layouts and their own constructors.
 public func __joss_box_value(int $tag, int $payload): int {
-    int $box = JossOS::allocRaw(16)
-    ($box == 0) ? {
-        return 0
+    guard (($tag >= 0 && $tag <= 5) || $tag == 10) : {
+        throw "JOSS-MEM-007: invalid scalar box tag"
     }
-    // Set Header: (JOSS_BOX_MAGIC << 32) | tag
-    // JOSS_BOX_MAGIC = 0x8192A3B4 = 2173879220
-    int $magic = 2173879220
-    int $header = ($magic * 4294967296) + ($tag % 4294967296)
-    __joss_mem_write_word($box, $header)
-    __joss_mem_write_word($box + 8, $payload)
+    int $box = __joss_managed_alloc(16)
+    guard ($box != 0) : {
+        throw "JOSS-MEM-007: unable to allocate scalar box"
+    }
+    unsafe {
+        explicit * int $header = $box
+        explicit * int $data = $box + 8
+        (* $header) = - 9110039102727651328 + $tag
+        (* $data) = $payload
+    }
     return $box
-}
-
-public func __joss_is_boxed_ptr(int $val) : bool {
-    // Check if $val is a valid aligned pointer and has BOX magic
-    int $v = $val
-    (($v >= 65536) && (($v % 8) == 0)) ? {
-        int $header = __joss_mem_read_word($v)
-        int $hMagic = intval($header / 4294967296)
-        ($hMagic == 2173879220) ? {
-            return true
-        }
-    }
-    return false
-}
-
-public func __joss_unbox_value(int $val) : int {
-    (__joss_is_boxed_ptr($val)) ? {
-        return __joss_mem_read_word($val + 8)
-    }
-    return $val
 }

@@ -51,6 +51,18 @@ func (l *Lowerer) lowerJossHostServiceCalls() {
 						call.Args = args
 					}
 					owner = l.prog.Functions["__joss_builtin_"+call.BuiltinID]
+					if call.BuiltinID == "array_fill" && owner != nil {
+						switch len(call.Args) {
+						case 2:
+							call.Args = append([]Value{NewConstInt(0, TypeI64)}, call.Args...)
+						case 3:
+							// Already in canonical order.
+						default:
+							// Invalid forms produce an empty array after argument evaluation.
+							zero := NewConstInt(0, TypeI64)
+							call.Args = []Value{zero, zero, zero}
+						}
+					}
 					if call.BuiltinID == "json" && owner != nil && len(call.Args) == 2 {
 						statusType := call.Args[1].Type().Kind
 						if statusType == TypeKindMixed || statusType == TypeKindUnknown {

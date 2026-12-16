@@ -1,6 +1,7 @@
 package analyzer
 
 import (
+	"github.com/jossecurity/joss/internal/sourceauth"
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/diagnostics"
@@ -35,6 +36,16 @@ func countCode(items []diagnostics.Diagnostic, code string) int {
 		}
 	}
 	return count
+}
+
+func TestEmptyProducesBool(t *testing.T) {
+	items := analyzeSource(t, `bool $zero = empty(-0.0)
+bool $text = empty("0")
+bool $absent = empty($undefined)
+int $wrong = empty([1])`, NewEnvironment())
+	if countCode(items, "JOSS-TYPE-002") != 1 {
+		t.Fatalf("expected only the int initializer to reject bool, got %v", items)
+	}
 }
 
 func TestInferredVariableKeepsFirstConcreteType(t *testing.T) {
@@ -415,7 +426,12 @@ func TestAnalyzerRejectsRawOSMemoryInUserCode(t *testing.T) {
 			t.Errorf("%s: expected sixteen raw-memory diagnostics, got %d", path, got)
 		}
 	}
-	items := Analyze([]SourceUnit{{Path: "<std/mem/raw.joss>", Program: program}}, NewEnvironment())
+	unit := SourceUnit{Path: "<std/mem/raw.joss>", Program: program}
+	if got := countCode(Analyze([]SourceUnit{unit}, NewEnvironment()), "JOSS-MEM-006"); got != 16 {
+		t.Fatalf("untrusted virtual path granted raw access: %d", got)
+	}
+	unit.Authority = sourceauth.Embedded(unit.Path, program, true)
+	items := Analyze([]SourceUnit{unit}, NewEnvironment())
 	if hasCode(items, "JOSS-MEM-006") {
 		t.Errorf("embedded stdlib source must be able to use raw memory")
 	}
@@ -431,5 +447,19 @@ func TestAnalyzerRejectsInvalidChannelSelectCases(t *testing.T) {
 }`, NewEnvironment())
 	if count := countCode(items, "JOSS-SELECT-001"); count != 2 {
 		t.Fatalf("expected diagnostics for the invalid case and duplicate default, got %v", items)
+	}
+}
+func TestClosureReferenceArguments(t *testing.T) {
+	const decl = "var $f = func(int $a, ref int $b): int { $b = $a; return $b; }; int $x = 1; "
+	for _, tc := range []struct{ call, code string }{
+		{"$f(2, ref $x);", ""},
+		{"$f(2, $x);", "JOSS-REF-001"},
+		{"$f(ref $x, ref $x);", "JOSS-REF-001"},
+		{"string $s = \"a\"; $f(2, ref $s);", "JOSS-REF-004"},
+	} {
+		items := analyzeSource(t, decl+tc.call, NewEnvironment())
+		if tc.code == "" && len(items) != 0 || tc.code != "" && !hasCode(items, tc.code) {
+			t.Errorf("%s: %v", tc.call, items)
+		}
 	}
 }

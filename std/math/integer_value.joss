@@ -1,0 +1,32 @@
+// Dynamic values carry a tag or a borrowed string. Only unwrap scalars
+// after classification so large integers never become candidate addresses.
+extern "C" library "" {
+private func fn___joss_decimal_to_int(int $parts): int
+}
+
+private func __joss_integer_value(mixed $value): int {
+    int $kind = __joss_value_kind($value)
+    ($kind == 4) ? {
+        string $text = $value
+        return __joss_parse_integer($text)
+    }
+    ($kind == 2) ? {
+        float $number = $value
+        return intval($number)
+    }
+    ($kind == 1 || $kind == 3) ? {
+        int $integer = $value
+        return $integer
+    }
+    ($kind == 10) ? {
+        int $parts = $value
+        unsafe {
+            return fn___joss_decimal_to_int($parts)
+        }
+    }
+    return 0
+}
+
+private func __joss_missing_decimal_integer(int $parts) : int {
+    throw "JOSS-ARITH-001: integer conversion requires the decimal runtime"
+}

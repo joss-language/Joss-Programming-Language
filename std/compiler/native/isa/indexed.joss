@@ -1,0 +1,36 @@
+// Indexed addressing, arithmetic and scalar conversions.
+public func nativeAMD64IndexedForms(): array<NativeRegisterForm> {
+    return [
+    new NativeRegisterForm("amd64.AddressIndexed1", 4, 298312, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 3, 27), new NativeRegisterField(2, 3, 1, 1)]),
+    new NativeRegisterForm("amd64.AddressIndexed1At", 5, 4492616, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 3, 27), new NativeRegisterField(2, 3, 1, 1), new NativeRegisterField(3, 0, 8, 32)]),
+    new NativeRegisterForm("amd64.AddressIndexed8", 4, 3221523784, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 3, 27), new NativeRegisterField(2, 3, 1, 1)]),
+    new NativeRegisterForm("amd64.AddressIndexed8At", 5, 3225718088, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 3, 27), new NativeRegisterField(2, 3, 1, 1), new NativeRegisterField(3, 0, 8, 32)]),
+    new NativeRegisterForm("amd64.AndAccumulator", 6, 9544, [new NativeRegisterField(0, 0, 32, 16)]),
+    new NativeRegisterForm("amd64.ClearVectorBits", 4, 3226931046, [new NativeRegisterField(0, 0, 3, 27), new NativeRegisterField(1, 0, 3, 24)]),
+    new NativeRegisterForm("amd64.CompareAL", 2, 60, [new NativeRegisterField(0, 0, 8, 8)]),
+    new NativeRegisterForm("amd64.CompareAt", 4, 30851, [new NativeRegisterField(0, 0, 3, 8), new NativeRegisterField(1, 0, 8, 16), new NativeRegisterField(2, 0, 8, 24)]),
+    new NativeRegisterForm("amd64.CompareDouble", 4, 3224309606, [new NativeRegisterField(0, 0, 3, 27), new NativeRegisterField(1, 0, 3, 24)]),
+    new NativeRegisterForm("amd64.Decrement32", 2, 51455, [new NativeRegisterField(0, 0, 3, 8)]),
+    new NativeRegisterForm("amd64.Double64", 3, 14733640, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.Exchange32", 2, 135, [new NativeRegisterField(0, 0, 3, 11), new NativeRegisterField(1, 0, 3, 8)]),
+    new NativeRegisterForm("amd64.Exchange64", 3, 34632, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 16), new NativeRegisterField(1, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.Exchange64Offset8", 4, 4228936, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 16), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 8, 24)]),
+    new NativeRegisterForm("amd64.ExtendDividend", 2, 39240, []),
+    new NativeRegisterForm("amd64.FillWords", 3, 11225331, []),
+    new NativeRegisterForm("amd64.FromVectorExtended", 5, 826748651622, [new NativeRegisterField(0, 0, 3, 35), new NativeRegisterField(0, 3, 1, 10), new NativeRegisterField(1, 0, 3, 32), new NativeRegisterField(1, 3, 1, 8)]),
+    new NativeRegisterForm("amd64.Increment32Ext", 3, 12648256, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.LoadIndexed1", 4, 297800, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 3, 27), new NativeRegisterField(2, 3, 1, 1)]),
+    new NativeRegisterForm("amd64.LoadIndexed8", 4, 3221523272, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 3, 27), new NativeRegisterField(2, 3, 1, 1)]),
+    new NativeRegisterForm("amd64.MoveAligned", 4, 3223850854, [new NativeRegisterField(0, 0, 3, 27), new NativeRegisterField(1, 0, 3, 24)]),
+    new NativeRegisterForm("amd64.Multiply", 4, 3232698184, [new NativeRegisterField(0, 0, 3, 27), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0)]),
+    new NativeRegisterForm("amd64.MultiplySmall", 4, 12610376, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 16), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 8, 24)]),
+    new NativeRegisterForm("amd64.Pause", 2, 37107, []),
+    new NativeRegisterForm("amd64.ReadFloat32Offset32", 8, 2148536306, [new NativeRegisterField(0, 0, 3, 27), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(2, 0, 32, 32)]),
+    new NativeRegisterForm("amd64.StoreIndexed1", 4, 297288, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 3, 27), new NativeRegisterField(2, 3, 1, 1)]),
+    new NativeRegisterForm("amd64.StoreIndexed8", 4, 3221522760, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(1, 3, 1, 0), new NativeRegisterField(2, 0, 3, 27), new NativeRegisterField(2, 3, 1, 1)]),
+    new NativeRegisterForm("amd64.ToDoubleExtended", 5, 825339365618, [new NativeRegisterField(0, 0, 3, 35), new NativeRegisterField(0, 3, 1, 10), new NativeRegisterField(1, 0, 3, 32), new NativeRegisterField(1, 3, 1, 8)]),
+    new NativeRegisterForm("amd64.ToVectorExtended", 5, 826480216166, [new NativeRegisterField(0, 0, 3, 35), new NativeRegisterField(0, 3, 1, 10), new NativeRegisterField(1, 0, 3, 32), new NativeRegisterField(1, 3, 1, 8)]),
+    new NativeRegisterForm("amd64.TruncateDoubleExtended", 5, 825372920050, [new NativeRegisterField(0, 0, 3, 35), new NativeRegisterField(0, 3, 1, 10), new NativeRegisterField(1, 0, 3, 32), new NativeRegisterField(1, 3, 1, 8)]),
+    new NativeRegisterForm("amd64.WriteFloat32Offset32", 8, 2148601842, [new NativeRegisterField(0, 0, 3, 27), new NativeRegisterField(1, 0, 3, 24), new NativeRegisterField(2, 0, 32, 32)])
+    ]
+}

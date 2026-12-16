@@ -330,6 +330,13 @@ func (r *Runtime) evaluateIndex(ie *parser.IndexExpression) interface{} {
 
 	left := r.evaluateExpression(ie.Left)
 	index := r.evaluateExpression(ie.Index)
+	if view, ok := left.(*Instance); ok && runtimeTypeOf(view).AsSlice().Kind == typesystem.Slice {
+		member := &parser.MemberExpression{Property: &parser.Identifier{Token: ie.Token, Value: "get"}}
+		if result, found := r.executeResolvedMethod(view, member, []interface{}{index}); found {
+			return result
+		}
+		panic(&JossError{Code: diagnostics.CodeInvalidIndexType, Type: "TypeError", Message: "Missing slice accessor", File: r.CurrentFile, Line: ie.Token.Line})
+	}
 
 	if list, ok := left.([]interface{}); ok {
 		if idx, ok := index.(int64); ok {
@@ -380,12 +387,15 @@ func (r *Runtime) evaluateIsset(ie *parser.IssetExpression) bool {
 }
 
 func (r *Runtime) evaluateEmpty(ee *parser.EmptyExpression) bool {
-	if !r.checkExistence(ee.Argument) {
-		return true
+	// Only a lookup can be absent. Literals and calls have a value of
+	// their own and must participate in the usual truth conversion.
+	switch ee.Argument.(type) {
+	case *parser.Identifier, *parser.IndexExpression, *parser.MemberExpression:
+		if !r.checkExistence(ee.Argument) {
+			return true
+		}
 	}
-
-	val := r.evaluateExpression(ee.Argument)
-	return isFalsy(val)
+	return isFalsy(r.evaluateExpression(ee.Argument))
 }
 
 func (r *Runtime) updateVariable(exp parser.Expression, newVal interface{}) interface{} {

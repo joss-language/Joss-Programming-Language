@@ -1,20 +1,33 @@
 package native
 
+// These internal symbols can be referenced before the socket routines are
+// emitted. They use the Joss calling convention even on System V.
+func isSocketPrimitive(symbol string) bool {
+	switch symbol {
+	case "joss_tls_try_connect", "joss_tls_try_read", "joss_tls_try_write", "joss_tls_error", "joss_tls_connect", "fn___joss_listener_fd", "fn___joss_dial_fd", "joss_tls_open", "joss_tls_bind", "joss_tls_unload", "joss_socket_tls_read", "joss_socket_tls_send", "joss_socket_read_platform", "joss_socket_send_platform", "joss_socket_storage", "joss_socket_accept_fd", "joss_linux_socket_adopt", "joss_socket_type_id", "joss_socket_release", "joss_tls_shutdown", "joss_tls_free", "joss_tls_free_context",
+		"joss_dial_resolve", "joss_dial_next", "joss_dial_free", "joss_dial_open", "joss_dial_connect", "joss_dial_release",
+		"__joss_socket_accept_once", "__joss_socket_fcntl", "__joss_socket_close_fd", "__joss_socket_nonblock_mask", "__joss_socket_connect_once", "__joss_socket_error", "fn___joss_tls_step", "__joss_win_wait_multiple", "__joss_socket_recv_once", "__joss_socket_send_once", "__joss_socket_poll_once", "__joss_socket_alloc_receive_buffer", "__joss_socket_receive_into", "joss_listener_open", "joss_listener_bind", "joss_listener_start", "joss_listener_release":
+		return true
+	}
+	for _, call := range tlsPhysicalCalls {
+		if symbol == call.label {
+			return true
+		}
+	}
+	return false
+}
+
 // Both public receive forms use this bridge. OpenSSL uses its native callbacks
 // only. The buffer was allocated as a leaf before either wait can publish roots.
 func (b *MachineCodeBuilder) emitSocketReceiveWait() {
-	b.defineLabel("__joss_socket_receive_into")         // rcx = Socket, rdx = buffer, r8 = size
-	b.emitBytes(0x48, 0x8B, 0x41, 24, 0x48, 0x85, 0xC0) // SSL state
-	b.emitJeLabel(".socket_receive_plain")
-	if usesSocketIOCancellation(b.target, b.prog) {
-		b.emitBytes(0x41, 0xB9, 1, 0, 0, 0) // r9d = 1 (SSL_read)
-		b.emitJmpLabel("__joss_socket_tls_op_cancellable")
-	} else {
-		b.emitBytes(0x4C, 0x8B, 0x49, 32, 0x48, 0x89, 0xC1) // r9 = SSL_read, rcx = SSL state
+	b.emitTLSAttempts()
+	if !usesFutureIOCancellation(b.target, b.prog) {
+		b.defineLabel("joss_socket_tls_read")
+		b.emitX64Memory("Load", x64R9, x64RCX, 32)
+		b.emitX64Memory("Load", x64RCX, x64RCX, 24) // SSL state
 		b.emitJmpLabel("__joss_socket_wait_tls_read")
 	}
-	b.defineLabel(".socket_receive_plain")
-	b.emitBytes(0x48, 0x8B, 0x49, 8) // rcx = descriptor
+	b.defineLabel("joss_socket_read_platform") // fd, buffer, size
 	if usesLinuxIOCancellation(b.target, b.prog) {
 		b.emitJmpLabel("__joss_socket_read_cancellable")
 		b.emitLinuxCancellableSocketRead()
@@ -32,31 +45,34 @@ func (b *MachineCodeBuilder) emitSocketReceiveWait() {
 	}
 
 	b.emitNativeWaitSafepointArgs("__joss_socket_wait_tls_read", "__joss_socket_tls_read_platform", 4)
+	b.defineLabel(".socket_ssl_call") // SSL_read and SSL_write share a physical ABI
 	if b.target.OS == "windows" {
-		b.emitBytes(0x48, 0x83, 0xEC, 0x28, 0x41, 0xFF, 0xD1, 0x48, 0x83, 0xC4, 0x28)
+		b.emitX64Form("SubtractSmall", x64RSP, 40)
+		b.emitX64Register("Call", x64R9)
+		b.emitX64Form("AddSmall", x64RSP, 40)
 	} else {
-		b.emitBytes(0x57, 0x56, 0x48, 0x83, 0xEC, 8)                      // preserve rdi/rsi and align the stack
-		b.emitBytes(0x48, 0x89, 0xCF, 0x48, 0x89, 0xD6, 0x44, 0x89, 0xC2) // System V arguments
-		b.emitBytes(0x41, 0xFF, 0xD1, 0x48, 0x83, 0xC4, 8, 0x5E, 0x5F)
+		b.emitX64Register("Push", x64RDI, x64RSI)
+		b.emitX64Form("SubtractSmall", x64RSP, 8) // preserve rdi/rsi and align the stack
+		b.emitX64Form("Mov", x64RDI, x64RCX)
+		b.emitX64Form("Mov", x64RSI, x64RDX)
+		b.emitX64Pair32("Mov32", x64RDX, x64R8) // System V arguments
+		b.emitX64Register("Call", x64R9)
+		b.emitX64Form("AddSmall", x64RSP, 8)
+		b.emitX64Register("Pop", x64RSI, x64RDI)
 	}
-	b.emitBytes(0x48, 0x63, 0xC0, 0xC3) // sign-extend SSL_read's int result
+	b.emitX64Form("SignExtend32", x64RAX, x64RAX)
+	b.emitX64Form("Return") // sign-extend SSL_read's int result
 }
 
 func (b *ARM64Builder) emitSocketReceiveWait() {
-	b.defineLabel("__joss_socket_receive_into") // x0 = Socket, x1 = buffer, x2 = size
-	b.emitLdr(regX4, regX0, 24)
-	b.emitCmp(regX4, regXZR)
-	b.emitBranchCond(condEQ, ".arm_socket_receive_plain")
-	if usesSocketIOCancellation(b.target, b.prog) {
-		b.emitLoadImm64(regX3, 1) // opKind = 1 (SSL_read)
-		b.emitBranch("__joss_socket_tls_op_cancellable")
-	} else {
+	b.emitTLSAttempts()
+	if !usesFutureIOCancellation(b.target, b.prog) {
+		b.defineLabel("joss_socket_tls_read")
 		b.emitLdr(regX3, regX0, 32) // SSL_read
-		b.emitMovReg(regX0, regX4)  // SSL state
+		b.emitLdr(regX0, regX0, 24) // SSL state
 		b.emitBranch("__joss_socket_wait_tls_read")
 	}
-	b.defineLabel(".arm_socket_receive_plain")
-	b.emitLdr(regX0, regX0, 8) // descriptor
+	b.defineLabel("joss_socket_read_platform") // fd, buffer, size
 	if usesLinuxIOCancellation(b.target, b.prog) {
 		b.emitBranch("__joss_socket_read_cancellable")
 		b.emitLinuxCancellableSocketRead()
@@ -74,60 +90,35 @@ func (b *ARM64Builder) emitSocketReceiveWait() {
 	}
 
 	b.emitNativeWaitSafepointArgs("__joss_socket_wait_tls_read", "__joss_socket_tls_read_platform", 4)
+	b.defineLabel(".arm_socket_ssl_call")
 	b.emitProlog(16)
-	b.emitInst(0xD63F0060) // blr x3
-	b.emitInst(0x93407C00) // sxtw x0, w0
+	b.registers.write(&b.text, "arm64.Blr", regX3)         // blr x3
+	b.registers.write(&b.text, "arm64.Sxtw", regX0, regX0) // sxtw x0, w0
 	b.emitEpilog(16)
 }
 
-// Winsock and SSL_read take a signed 32-bit size. Reserve one byte for NUL.
-const nativeSocketMaxReceive = 1<<31 - 2
-
-// The platform writes only bytes into receive buffers. Outside an arena they
-// are managed leaf objects, so the collector can retain them without reading
-// their payload while another thread is blocked in the platform read.
-func (b *MachineCodeBuilder) emitSocketReceiveBuffer() {
-	b.defineLabel("__joss_socket_alloc_receive_buffer")
-	b.emitMovRAXData(dataOffActiveArena)
-	b.emitBytes(0x48, 0x85, 0xC0)
-	b.emitJneLabel("__joss_os_alloc")
-	b.emitBytes(0x48, 0x83, 0xF9, 16)
-	b.emitJgeLabel(".socket_buffer_align")
-	b.emitBytes(0xB9, 16, 0, 0, 0)
-	b.defineLabel(".socket_buffer_align")
-	b.emitBytes(0x48, 0x83, 0xC1, 7, 0x48, 0x83, 0xE1, 0xF8) // align size to eight bytes
-	b.emitBytes(0x48, 0x83, 0xEC, 0x28)
-	b.emitCallLabel("__joss_gc_alloc")
-	b.emitBytes(0x48, 0x83, 0xC4, 0x28, 0x48, 0x85, 0xC0)
-	b.emitJeLabel(".socket_buffer_alloc_done")
-	b.emitBytes(0x48, 0x83, 0x48, 0xF8, nativeGCBytesFlag) // or qword ptr [rax-8], flag
-	b.defineLabel(".socket_buffer_alloc_done")
-	b.emitBytes(0xC3)
+// Callback slots in the native Socket ABI. Only these fixed slots can be
+// invoked by the authorized owner, never an arbitrary supplied address.
+var socketTLSCallbacks = [...]struct {
+	name   string
+	offset uint32
+}{
+	{"joss_tls_shutdown", 48}, {"joss_tls_free", 56}, {"joss_tls_free_context", 64},
 }
 
-func (b *ARM64Builder) emitSocketReceiveBuffer() {
-	b.defineLabel("__joss_socket_alloc_receive_buffer")
-	b.emitLoadDataAddr(regX1, dataOffActiveArena)
-	b.emitLdr(regX1, regX1, 0)
-	b.emitCmp(regX1, regXZR)
-	b.emitBranchCond(condEQ, ".arm_socket_buffer_managed")
-	b.emitBranch("__joss_os_alloc")
-	b.defineLabel(".arm_socket_buffer_managed")
-	b.emitCmpImm(regX0, 16)
-	b.emitBranchCond(condGE, ".arm_socket_buffer_align")
-	b.emitLoadImm64(regX0, 16)
-	b.defineLabel(".arm_socket_buffer_align")
-	b.emitAddImm(regX0, regX0, 7)
-	b.emitInst(0x927DF000) // and x0, x0, #-8
-	b.emitProlog(16)
-	b.emitCall("__joss_gc_alloc")
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_socket_buffer_alloc_done")
-	b.emitSubImm(regX1, regX0, 8)
-	b.emitLdr(regX2, regX1, 0)
-	b.emitLoadImm64(regX3, nativeGCBytesFlag)
-	b.emitInst(0xAA030042) // orr x2, x2, x3
-	b.emitStr(regX2, regX1, 0)
-	b.defineLabel(".arm_socket_buffer_alloc_done")
-	b.emitEpilog(16)
+func (b *nativeImage) needsSocketClose() bool {
+	return b.hasRelocTarget("fn_Socket_close", "Socket_close", "fn_Socket_tls", "Socket_tls") ||
+		(b.hasRelocTarget("fn_close") && b.prog.Functions["close"] == nil)
+}
+func (b *nativeImage) needsSocketRuntime() bool {
+	return b.needsSocketClose() || b.hasRelocTarget("fn___joss_tls_step", "fn_Socket_accept", "Socket_accept", "fn_Socket_listen", "Socket_listen", "fn_Socket_tcp", "Socket_tcp", "__joss_socket_receive_into", "__joss_socket_alloc_receive_buffer", "fn___joss_socket_send_raw") || b.programUsesAny("joss_linux_socket_connect", "joss_linux_socket_adopt")
+}
+
+// The Joss caller supplies the operation and all four arguments.
+// Cancellable transports share one entry point on every platform.
+func defineCancellableTLS(label func(string)) {
+	label("joss_tls_connect")
+	label("joss_socket_tls_read")
+	label("joss_socket_tls_send")
+	label("__joss_socket_tls_op_cancellable")
 }

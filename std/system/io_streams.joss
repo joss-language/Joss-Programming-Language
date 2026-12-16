@@ -98,47 +98,26 @@ public func __joss_host_FileStream_write(map $stream, string $data): int {
 }
 
 public func __joss_stream_byte_length(string $data) : int {
-    int $bytes = __joss_binary_length($data)
-    ($bytes >= 0) ? {
-        return $bytes
-    }
-    $bytes = 0
-    while (__joss_string_byte_at($data, $bytes) != 0) {
-        $bytes++
-    }
-    return $bytes
+    return __joss_view_size($data)
 }
 
-private func __joss_write_stream(map $stream, string $data) : int {
+private func __joss_write_stream(map $stream, string $data): int {
     check_cancellation()
     int $fp = isset($stream ["handle"]) ? intval($stream ["handle"]) : 0
     int $len = __joss_stream_byte_length($data)
     guard ($fp != 0 && $len > 0) : {
         return 0
     }
-    int $buf = JossOS::allocRaw($len + 8)
+    // A blocked write can park across collection. Keep a stable private copy.
+    int $buf = JossOS::allocRaw($len)
     guard ($buf != 0) : {
-        return 0
+        throw "JOSS-MEM-007: unable to allocate stream buffer"
     }
-    JossOS::zeroRaw($buf, $len + 8)
-    int $i = 0
-    while ($i < $len) {
-        int $wordOff = intval($i / 8) * 8
-        int $shift = ($i % 8) * 8
-        int $b = __joss_string_byte_at($data, $i)
-        int $cur = __joss_mem_read_word($buf + $wordOff)
-        __joss_mem_write_word($buf + $wordOff, __joss_bit_or($cur, ($b << $shift)))
-        $i = $i + 1
-    }
-    int $written = 0
-    try {
-        $written = JossOS::fwriteRaw($buf, 1, $len, $fp)
-    }  catch ($failure) {
+    defer {
         JossOS::freeRaw($buf)
-        throw $failure
     }
-    JossOS::freeRaw($buf)
-    return $written
+    JossOS::copyRaw($buf, __joss_view_base($data), $len)
+    return JossOS::fwriteRaw($buf, 1, $len, $fp)
 }
 
 public func __joss_host_FileStream_seek(map $stream, int $offset, int $whence = 0): int {

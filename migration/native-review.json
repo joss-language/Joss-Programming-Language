@@ -1,0 +1,108 @@
+{
+  "native:Builder.emitSocketReceiveBuffer": {
+    "family": "socket",
+    "status": "retired",
+    "evidence": [
+      "std/mem/managed_leaf.joss",
+      "TestNative_RuntimeGCCollectsWhileSocketReadWaits"
+    ]
+  },
+  "native:Builder.emitValueLengthAndTypeHelpers": {
+    "family": "values",
+    "status": "retired",
+    "evidence": [
+      "std/math/float_format.joss",
+      "TestOrdinalFloatOwner"
+    ]
+  },
+  "native:Builder.emitNativeByteString": {
+    "family": "values",
+    "status": "retired",
+    "evidence": [
+      "std/mem/managed_string.joss",
+      "TestNativeManagedByteStrings"
+    ]
+  },
+  "native:Builder.emitNativeBinaryLength": {
+    "family": "instructions",
+    "status": "retired",
+    "evidence": [
+      "std/mem/managed_string.joss",
+      "TestNativeManagedByteStrings"
+    ]
+  },
+  "native:Builder.emitExceptionHelpers": {
+    "family": "values",
+    "status": "retired",
+    "evidence": [
+      "std/system/exception.joss",
+      "TestNativeExceptionOwner"
+    ]
+  },
+  "native:Builder.emitMapAndObjectHelpers": {
+    "family": "values",
+    "status": "retired",
+    "evidence": [
+      "std/mem/managed_object.joss",
+      "TestNativeManagedObjectsMigration"
+    ]
+  },
+  "native:Builder.emitUnboxRCXMapArr": {
+    "family": "values",
+    "status": "retired",
+    "evidence": [
+      "std/mem/managed_object.joss",
+      "TestNativeManagedObjectsMigration"
+    ]
+  },
+  "native:Builder.emitNativeURLDecode": {
+    "family": "values",
+    "status": "retired",
+    "evidence": ["std/strings/url_decode.joss","TestNativeUTF8Owners"]
+  },
+  "native:Builder.emitNativeStringUpper": {
+    "family": "values",
+    "status": "retired",
+    "evidence": ["std/strings/utf8.joss","TestNativeUTF8Owners"]
+  },
+  "native:Builder.emitNativeStringLower": {
+    "family": "values",
+    "status": "retired",
+    "evidence": ["std/strings/utf8.joss","TestNativeUTF8Owners"]
+  },
+  "native:Builder.emitNativeStrpos": {
+    "family": "values",
+    "status": "retired",
+    "evidence": ["std/strings/utf8.joss","TestNativeUTF8Owners"]
+  },
+  "native:Builder.emitNativeSubstr": {
+    "family": "values",
+    "status": "retired",
+    "evidence": ["std/strings/utf8.joss","TestJITAndAOTShareUnicodeStringIR"]
+  },
+  "native:Builder.emitNativeUTF8Helpers": {
+    "family": "values",
+    "status": "retired",
+    "evidence": ["std/strings/utf8.joss","TestJITAndAOTShareUnicodeStringIR"]
+  },
+  "native:Builder.emitNativeStringByteAt": {
+    "family": "byte",
+    "status": "retired",
+    "evidence": ["std/mem/byte_view.joss:__joss_view_byte", "TestDifferential_PureJossJSONDecoder"]
+  },
+  "symbol:Server_start": {
+    "family": "server",
+    "status": "migrated",
+    "evidence": ["std/http/server.joss:Server", "pkg/backend/native/adapter_policy.go", "TestMultiArchAndDistro_WebServerParity"]
+  },
+  "symbol:__joss_http_dispatch": {
+    "family": "server",
+    "status": "partial",
+    "evidence": ["std/http/server.joss", "pkg/ir/lower_views.go"]
+  },
+  "symbol:joss_ws_run_loop": {
+    "family": "websocket",
+    "status": "migrated",
+    "evidence": ["std/websocket/runtime.joss:joss_ws_run_loop", "std/websocket/websocket.joss"]
+  }
+}

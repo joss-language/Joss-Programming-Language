@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	_ "embed"
@@ -20,7 +21,7 @@ import (
 	"github.com/jossecurity/joss/pkg/pluginpkg"
 )
 
-func buildWeb() {
+func buildWeb() error {
 	fmt.Println(i18n.T("buildWebStart"))
 
 	// 1. Validate Structure (Strict Topology)
@@ -35,24 +36,28 @@ func buildWeb() {
 	for _, f := range required {
 		if _, err := os.Stat(f); os.IsNotExist(err) {
 			fmt.Println(i18n.T("buildMissingRequired", map[string]any{"file": f}))
-			fmt.Println(i18n.T("buildStrictStructure"))
-			return
+			return fmt.Errorf("%s", i18n.T("buildStrictStructure"))
 		}
 	}
 
-	// Check for environment file (env.joss OR .env)
-	if _, err := os.Stat(GetEnvFile()); os.IsNotExist(err) {
-		fmt.Println(i18n.T("buildMissingEnv"))
-		return
+	// Authenticate the input before replacing a previous build.
+	var port string
+	envelope, err := packageEnvironment(".", &port)
+	if err != nil {
+		return err
+	}
+	if len(envelope) == 0 {
+		return fmt.Errorf("%s", i18n.T("buildMissingEnv"))
 	}
 
 	// 2. Prepare Build Directory
 	buildDir := "build"
 	fmt.Println(i18n.T("buildCreatingDir", map[string]any{"dir": buildDir}))
-	os.RemoveAll(buildDir)
+	if err := os.RemoveAll(buildDir); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(buildDir, 0755); err != nil {
-		fmt.Println(i18n.Tr("buildCreateDirError", i18n.M{"error": err.Error()}))
-		return
+		return fmt.Errorf("%s", i18n.Tr("buildCreateDirError", i18n.M{"error": err.Error()}))
 	}
 
 	// 3. Copy Project Files
@@ -104,7 +109,7 @@ func buildWeb() {
 				// The previous code copied specific root files.
 				// User said "anexe todas las carpetas". He didn't specify files, but implied "everything".
 				// Let's copy all root files except specific ignores
-				if name == "joss.exe" || strings.HasSuffix(name, ".log") || strings.HasSuffix(name, ".enc") || parser.IsEnvFile(name) {
+				if !f.Type().IsRegular() || name == "joss.exe" || strings.HasSuffix(name, ".log") || strings.HasSuffix(name, ".enc") || parser.IsEnvFile(name) {
 					continue
 				}
 				copyFile(name, filepath.Join(buildDir, name))
@@ -132,8 +137,6 @@ func buildWeb() {
 	}
 
 	// 4. Create nginx_port.conf
-	envFile := GetEnvFile()
-	port := getEnvPort(envFile)
 	if port == "" {
 		port = "8000"
 	}
@@ -147,11 +150,16 @@ func buildWeb() {
 
 	// 5. Encrypt env.joss to build/env.enc
 	fmt.Println(i18n.T("buildEncryptingEnv"))
-	encryptEnvTo(filepath.Join(buildDir, "env.enc"))
+	path := filepath.Join(buildDir, "env.enc")
+	if err := os.WriteFile(path, envelope, 0600); err != nil {
+		return fmt.Errorf("%s", i18n.Tr("buildWriteEnvError", i18n.M{"path": path, "error": err.Error()}))
+	}
+	fmt.Println(i18n.T("buildEnvEncryptedSaved", map[string]any{"path": path}))
 
 	fmt.Println(i18n.T("buildWebSuccess"))
 	fmt.Println(i18n.T("buildDeployTip"))
 	fmt.Println(i18n.T("buildRunTip"))
+	return nil
 }
 
 func copyFile(src, dst string) error {
@@ -182,99 +190,91 @@ func copyDir(src string, dst string) error {
 		if info.IsDir() {
 			return os.MkdirAll(dstPath, info.Mode())
 		}
+		if !info.Mode().IsRegular() || parser.IsEnvFile(info.Name()) {
+			return nil
+		}
 		return copyFile(path, dstPath)
 	})
 }
 
-func encryptEnvTo(destPath string) {
-	envPath := GetEnvFile()
-	if _, err := os.Stat(envPath); os.IsNotExist(err) {
-		fmt.Println(i18n.Tr("buildEnvNotFound"))
-		return
-	}
-
-	data, err := os.ReadFile(envPath)
-	if err != nil {
-		fmt.Println(i18n.Tr("buildReadEnvError", i18n.M{"path": envPath, "error": err.Error()}))
-		return
-	}
-
-	// Generate a random salt
-	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
-		fmt.Println(i18n.Tr("buildSaltError", i18n.M{"error": err.Error()}))
-		return
-	}
-
-	// Derive key (In a real scenario, this key needs to be shared securely or embedded in a way the runtime can recover it,
-	// but for this "Gran Biblia" spec, the runtime generates a master key in RAM.
-	// However, to decrypt, the runtime needs the SAME key used here.
-	// The spec says: "Runtime: Al ejecutar main.joss, el motor genera una llave maestra efímera en RAM para desencriptar el entorno".
-	// This implies the key is either derived from something constant or embedded.
-	// For simplicity and to match the "embedded in build" concept, we will generate a key, encrypt the env,
-	// and then we need to decide how the runtime gets it.
-	// The spec says: "Encriptador de Entorno: Toma env.joss ... genera una sal ... y lo cifra ... El resultado se incrusta en el build."
-	// And "Runtime ... genera una llave maestra efímera ... para desencriptar".
-	// This is slightly contradictory if the key is ephemeral and random.
-	// Let's assume the "llave maestra" is derived from a hardcoded secret in the engine + the salt,
-	// or the key is stored in the build but obfuscated.
-	// Let's use a fixed internal secret for now to allow the runtime to decrypt it,
-	// as the runtime needs to know how to decrypt it without user input.
-
-	masterSecret, keyErr := crypto.ResolveEnvEncryptionKey()
-	if keyErr != nil {
-		fmt.Println(i18n.Tr("buildEncryptEnvError", i18n.M{"error": keyErr.Error()}))
-		return
-	}
-	key := crypto.DeriveKey(masterSecret, salt)
-
-	encrypted, err := crypto.EncryptAES(data, key)
-	if err != nil {
-		fmt.Println(i18n.Tr("buildEncryptEnvError", i18n.M{"error": err.Error()}))
-		return
-	}
-
-	// Format: [Salt 16] [Encrypted Data]
-	finalData := append(salt, encrypted...)
-
-	err = os.WriteFile(destPath, finalData, 0644)
-	if err != nil {
-		fmt.Println(i18n.Tr("buildWriteEnvError", i18n.M{"path": destPath, "error": err.Error()}))
-		return
-	}
-	fmt.Println(i18n.T("buildEnvEncryptedSaved", map[string]any{"path": destPath}))
+// buildEnvironment creates the same env.enc payload for both web packages
+// and single-file native builds. The master secret is never serialized.
+func buildEnvironment(dir string) ([]byte, error) {
+	return packageEnvironment(dir, nil)
 }
 
-func getEnvPort(envPath string) string {
-	content, err := os.ReadFile(envPath)
-	if err != nil {
-		return ""
-	}
-
-	lines := strings.Split(string(content), "\n")
-	for _, line := range lines {
-		line = strings.TrimSpace(line)
-		// Handle "PORT=..." and "PORT = ..."
-		if strings.HasPrefix(line, "#") {
+// Web metadata must come from the same authenticated input as the package.
+func packageEnvironment(dir string, webPort *string) ([]byte, error) {
+	for _, name := range []string{"env.joss", ".env", "env.enc", ".env.enc"} {
+		path := filepath.Join(dir, name)
+		data, err := os.ReadFile(path)
+		if os.IsNotExist(err) {
 			continue
 		}
-
-		upper := strings.ToUpper(line)
-		if strings.HasPrefix(upper, "PORT") || strings.HasPrefix(upper, "JOSS_PORT") {
-			parts := strings.SplitN(line, "=", 2)
-			if len(parts) == 2 {
-				// Verify key is exactly PORT or JOSS_PORT (ignoring case/space)
-				key := strings.TrimSpace(strings.ToUpper(parts[0]))
-				if key == "PORT" || key == "JOSS_PORT" {
-					val := strings.TrimSpace(parts[1])
-					val = strings.Trim(val, "\"")
-					val = strings.Trim(val, "'")
-					return val
-				}
+		if err != nil {
+			return nil, err
+		}
+		if name == "env.joss" && len(data) == 0 {
+			if other, readErr := os.ReadFile(filepath.Join(dir, ".env")); readErr == nil {
+				data = other
+			} else if !os.IsNotExist(readErr) {
+				return nil, readErr
 			}
 		}
+		master, err := crypto.ResolveEnvEncryptionKey()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		if strings.HasSuffix(name, ".enc") {
+			plain, err := crypto.OpenEnvironment(data, master)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+			if webPort != nil {
+				*webPort, err = getEnvPort(plain)
+				if err != nil {
+					return nil, err
+				}
+			}
+			return data, nil
+		}
+		if webPort != nil {
+			*webPort, err = getEnvPort(data)
+			if err != nil {
+				return nil, err
+			}
+		}
+		salt := make([]byte, 16)
+		if _, err := rand.Read(salt); err != nil {
+			return nil, err
+		}
+		sealed, err := crypto.EncryptAES(data, crypto.DeriveKey(master, salt))
+		if err != nil {
+			return nil, err
+		}
+		return append(salt, sealed...), nil
 	}
-	return ""
+	return nil, nil
+}
+
+func getEnvPort(content []byte) (string, error) {
+	for _, line := range strings.Split(string(content), "\n") {
+		name, value, ok := strings.Cut(line, "=")
+		name = strings.ToUpper(strings.TrimSpace(name))
+		if !ok || (name != "PORT" && name != "JOSS_PORT") {
+			continue
+		}
+		value = strings.Trim(strings.TrimSpace(value), "\"'")
+		if value == "" {
+			return "", nil
+		}
+		port, err := strconv.ParseUint(value, 10, 16)
+		if err != nil || port == 0 {
+			return "", fmt.Errorf("invalid %s in environment", name)
+		}
+		return strconv.FormatUint(port, 10), nil
+	}
+	return "", nil
 }
 
 func buildPackage(pkgPath string) {

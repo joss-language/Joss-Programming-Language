@@ -1,0 +1,33 @@
+extern "C" library "" {
+private func __joss_socket_alloc_receive_buffer(int $size): string
+private func __joss_socket_receive_into(Socket $socket, int $address, int $size): int
+}
+
+// Keep the leaf alive across the blocking call. Inspect untrusted bytes
+// directly until the payload has a terminator or a managed binary tag.
+public func __joss_view_receive(Socket $socket, int $limit): string {
+    guard ($limit > 0 && $limit <= 2147483646 && $socket != null) : {
+        return ""
+    }
+    string $owner = __joss_socket_alloc_receive_buffer($limit + 1)
+    int $base = __joss_view_storage($owner)
+    guard ($base != 0) : {
+        throw "JOSS-MEM-007: unable to allocate socket buffer"
+    }
+    int $size = __joss_socket_receive_into($socket, $base, $limit)
+    ($size <= 0) ? {
+        return ""
+    }
+    guard ($size <= $limit) : {
+        throw "Socket::receive exceeded its buffer"
+    }
+    JossOS::zeroRaw($base + $size, 1)
+    int $i = 0
+    while ($i < $size) {
+        (joss_raw_byte($base + $i) == 0) ? {
+            return __joss_view_snapshot($base, $size)
+        }
+        $i++
+    }
+    return $owner
+}

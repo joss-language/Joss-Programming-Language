@@ -12,6 +12,15 @@ import (
 // project-specific nominal graph and literal coercion. Runtime execution does
 // not depend on this analyzer-owned graph.
 func (a *Analyzer) assignableExpression(destination, source typesystem.Type, expression parser.Expression) bool {
+	if destination.IsFixedInteger() && source.Kind != destination.Kind {
+		// Narrow only a proven literal. Native word slots do not check ranges
+		// when storing dynamic values, so a runtime conversion would be lossy.
+		value, ok := constantInteger(expression)
+		return ok && destination.FitsInteger(value)
+	}
+	if !a.rawAllowed && destination.Kind == typesystem.Ptr && source.Kind != typesystem.Ptr && source.Kind != typesystem.Null {
+		return false
+	}
 	if typesystem.Assignable(destination, source) {
 		return true
 	}

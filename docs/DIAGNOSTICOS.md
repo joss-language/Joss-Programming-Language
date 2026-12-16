@@ -73,10 +73,11 @@ A diferencia de los mensajes de error genéricos de herramientas antiguas, cada 
 | `JOSS-MEMBER-001` | Miembros | Se intenta invocar un método que no existe en la clase receptora resuelta. | `$usuario->metodoInexistente()` | Comprobar el nombre del método en la definición de la clase o en el catálogo nativo. |
 | `JOSS-MEM-001` | Memoria | Se usa una variable `own<T>` después de transferirla con `move`. | `var $b = move $a; print($a)` | Usar el propietario original solamente antes de `move`. |
 | `JOSS-MEM-002` | Memoria | Se intenta mover dos veces el mismo valor propietario. | `move $a; move $a` | Transferir cada valor `own<T>` una sola vez. |
-| `JOSS-MEM-003` | Memoria | Un puntero prestado intenta sobrevivir a la `region` que posee su almacenamiento. También se detectan retornos indirectos y asignaciones a bindings exteriores. | `region $r { explicit *int $p = &$x; return $p; }` | Mantener el puntero dentro de la región o devolver una copia con ownership propio. |
-| `JOSS-MEM-004` | Memoria | Una declaración, campo, lectura, escritura o desreferencia de puntero crudo se usa fuera de `unsafe`. | `struct Nodo { Nodo* siguiente }` | Encapsular la declaración y cada uso del puntero en `unsafe { ... }`; para alias temporales seguros usa `ref`. |
+| `JOSS-MEM-003` | Memoria | Una dirección local o regional puede escapar por retorno, captura, excepción o almacenamiento externo. | `region $r { explicit *int $p = &$x; return $p; }` | Mantener el puntero dentro de la región o devolver una copia con ownership propio. |
+| `JOSS-MEM-004` | Memoria | El acceso a un puntero crudo o la llamada directa a una función externa requiere `unsafe`. Una función externa no puede guardarse como valor. | `struct Nodo { Nodo* siguiente }` | Encapsular la declaración y cada uso del puntero en `unsafe { ... }`; para alias temporales seguros usa `ref`. |
 | `JOSS-MEM-005` | Memoria | Un tipo de ancho fijo se declara sin el modificador `explicit`. | `u8 $byte = 65` | Escribir `explicit u8 $byte = 65`. |
-| `JOSS-MEM-006` | Memoria | El código de aplicación intenta usar o guardar como callable una operación interna de memoria cruda. | `var $allocate = JossOS::allocRaw` | Usar `ref` o `JossArena::withScope` con handles comprobados. |
+| `JOSS-MEM-006` | Memoria | `unsafe` no autoriza convertir enteros a direcciones, declarar una biblioteca vacía ni acceder a primitivas internas. | `var $allocate = JossOS::allocRaw` | Usar `ref` o `JossArena::withScope` con handles comprobados. |
+| `JOSS-MEM-007` | Memoria | Falló una reserva o el crecimiento de un buffer. | `$r->allocChecked(0)` | Para reservar un byte en una región con espacio usa `$r->allocChecked(1)`. |
 | `JOSS-ACCESS-001` | Visibilidad | Se intenta usar una clase o función declarada como `private` desde otro archivo. | Llamar a una función privada de otro archivo. | Declarar la función o clase como `public` si debe ser compartida en el proyecto. |
 | `JOSS-ACCESS-002` | Visibilidad | Intento de acceder a una propiedad o método `private` o `protected` fuera de su ámbito autorizado. | `$cuenta->saldo` (siendo privado) | Acceder a través de métodos públicos autorizados (getters/setters). |
 
@@ -133,7 +134,7 @@ Los avisos permiten continuar. Define `JOSS_SUPPRESS_COMPLEXITY` en el entorno d
 
 | Código | Categoría | Operación inválida en Runtime | Cómo prevenirlo |
 |---|---|---|---|
-| `JOSS-ARITH-001` | Runtime | Desbordamiento de entero con signo de 64 bits (−2⁶³ a 2⁶³−1). | Validar los límites antes de operar o utilizar el tipo `decimal` para cálculos de gran escala. |
+| `JOSS-ARITH-001` | Runtime | Desbordamiento de entero con signo de 64 bits o precisión de redondeo fuera del intervalo. Por ejemplo, `round(1.25, 309)` falla y `round(1.25, 308)` es válido. | Validar los límites antes de operar o utilizar el tipo `decimal` para cálculos de gran escala. |
 | `JOSS-ARITH-002` | Runtime | División o módulo por cero (`$x / 0` o `$x % 0`). | Comprobar que el divisor sea distinto de cero antes de ejecutar la división: `($divisor != 0) ? ($x / $divisor) : 0.0`. |
 | `JOSS-INDEX-001` | Runtime | Índice fuera de rango: acceso a posición negativa o mayor/igual a la longitud. | Verificar `count($arr)` antes de indexar o comprobar la existencia con `array_key_exists`. |
 | `JOSS-INDEX-002` | Runtime | Tipo de índice no compatible con la estructura de datos. | Indexar arrays con números enteros y maps con cadenas de texto. |
@@ -267,6 +268,8 @@ print(signo(0))
 ---
 
 ### Conversión numérica con pérdida (`JOSS-ARITH-003`)
+
+Con dos operandos de tipo `int`, `/` produce un `float`. Por ejemplo, `7 / 2` da `3.5`. Cuando un operando se conoce solo al ejecutar, Joss comprueba que su conversión sea exacta antes de dividir, incluso dentro de `intval(...)`.
 
 <!-- joss-error: JOSS-ARITH-003 -->
 ```joss-invalid

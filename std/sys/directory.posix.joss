@@ -1,0 +1,16 @@
+public func __joss_directory_normalize(string $name): string {
+    return $name
+}
+
+public func __joss_directory_kind(string $name): int {
+    int $data = JossOS::allocRaw(256)
+    guard ($data != 0) : {
+        throw "JOSS-MEM-007: unable to allocate file metadata"
+    }
+    int $mode = __joss_file_stat_mode($name, $data)
+    JossOS::freeRaw($data)
+    guard ($mode >= 0) : {
+        return 0
+    }
+    return __joss_bit_and($mode, 61440) == 16384 ? 1 : 2
+}

@@ -1,0 +1,87 @@
+// All comparison results are either a canonical boolean or the difference
+// between the greater-than and less-than predicates. Unordered values have
+// neither ordering predicate and only the inequality predicate is true.
+public func nativeComparisonNames(): array<string> {
+    return ["cmp_eq", "cmp_ne", "cmp_lt", "cmp_le", "cmp_gt", "cmp_ge", "cmp_spaceship"]
+}
+
+public func nativeComparisonWriter(string $cpu): NativeBlockWriter {
+    NativeBlockWriter $writer = new NativeBlockWriter()
+    ($cpu == "arm64") ? {
+        $writer->forms = nativeARM64RegisterForms()
+        return $writer
+    }
+    guard ($cpu == "amd64") : {
+        throw "JOSS-COMPARE: unknown architecture"
+    }
+    $writer->forms = nativeAMD64ConditionForms()
+    foreach (nativeAMD64ScalarForms() as $scalar) {
+        $writer->forms [] = $scalar
+    }
+    foreach (nativeAMD64IntegerForms() as $integer) {
+        $writer->forms [] = $integer
+    }
+    return $writer
+}
+
+private func nativeSetARM64(NativeBlockWriter $writer, int $reg, int $condition): void {
+    // CSET is CSINC with both sources zero and an inverted predicate.
+    $writer->appendForm("arm64.Cset", [$reg, __joss_bit_xor($condition, 1)])
+}
+
+private func nativeSetAMD64(NativeBlockWriter $writer, int $reg, string $predicate, bool $ordered): void {
+    $writer->appendForm("amd64.Set" . $predicate . "32", [$reg])
+    ($ordered) ? {
+        // UCOMISD sets parity for an unordered pair. Preserve its flags
+        // until every predicate that needs them has been materialized.
+        ($predicate == "NotEqual") ? {
+            $writer->appendForm("amd64.SetParity32", [1])
+            $writer->appendForm("amd64.Or", [$reg, 1])
+        } : {
+            $writer->appendForm("amd64.SetNoParity32", [1])
+            $writer->appendForm("amd64.And", [$reg, 1])
+        }
+    }
+    $writer->appendForm("amd64.ZeroExtendByte64Pair", [$reg, $reg])
+}
+
+public func nativeComparison(NativeBlockWriter $writer, string $cpu, int $index, bool $floating) : array<int> {
+    guard ($index >= 0 && $index < count(nativeComparisonNames())) : {
+        throw "JOSS-COMPARE: unknown predicate"
+    }
+    $writer->text = new BinaryWriter()
+    ($cpu == "arm64") ? {
+        array<int> $conditions = nativeSignedConditions()
+        ($floating) ? {
+            // MI and LS exclude the unordered FCMP flag combination.
+            $conditions = [0, 1, 4, 9, 12, 10]
+        }
+        ($index == 6) ? {
+            nativeSetARM64($writer, 2, $conditions [4])
+            nativeSetARM64($writer, 3, $conditions [2])
+            $writer->appendForm("arm64.Sub", [2, 2, 3])
+        } : {
+            nativeSetARM64($writer, 2, $conditions [$index])
+        }
+        return $writer->text->bytes
+    }
+    guard ($cpu == "amd64") : {
+        throw "JOSS-COMPARE: unsupported architecture"
+    }
+    array<string> $predicates = ["Equal", "NotEqual", "Less", "LessEqual", "Greater", "GreaterEqual"]
+    ($floating) ? {
+        $predicates = ["Equal", "NotEqual", "Carry", "BelowEqual", "Above", "NoCarry"]
+    }
+    ($index == 6) ? {
+        nativeSetAMD64($writer, 0, $predicates [4], false)
+        nativeSetAMD64($writer, 2, $predicates [2], $floating)
+        $writer->appendForm("amd64.Subtract", [0, 2])
+    } : {
+        nativeSetAMD64($writer, 0, $predicates [$index], $floating && $index < 4)
+    }
+    return $writer->text->bytes
+}
+
+public func nativeSignedConditions() : array<int> {
+    return [0, 1, 11, 13, 12, 10]
+}

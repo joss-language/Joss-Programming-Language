@@ -72,23 +72,8 @@ public class JossTLS12Socket {
     }
 
     private func writeTCP(array<int> $data): void {
-        int $offset = 0
-        int $length = count($data)
-        while ($offset < $length) {
-            array<int> $chunk = $data
-            ($offset > 0) ? {
-                $chunk = []
-                int $index = $offset
-                while ($index < $length) {
-                    $chunk [] = $data [$index]
-                    $index++
-                }
-            }
-            int $sent = __joss_tcp_write_byte_array($this->socket, $chunk)
-            guard ($sent > 0 && $sent <= $length - $offset) : {
-                throw "TLS 1.2 connection could not write a record"
-            }
-            $offset += $sent
+        guard (__joss_tcp_write_byte_array($this->socket, $data) == count($data)) : {
+            throw "TLS 1.2 connection could not write a record"
         }
     }
 

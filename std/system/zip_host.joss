@@ -1,5 +1,4 @@
-// Canonical Zip host policy. Archive parsing and filesystem extraction are a
-// low-level memory-safe Rust primitive; public value semantics stay in Joss.
+// The native capability check rejects a missing archive reader before execution.
 public func __joss_host_Zip_extract(string $zipPath, string $destination): bool {
     ((strlen($zipPath) == 0) || (strlen($destination) == 0)) ? {
         return false

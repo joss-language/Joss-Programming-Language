@@ -1,0 +1,48 @@
+// Called only by scheduled workers holding the timer lock. The head and
+// each next slot contain event addresses. Preserve FIFO for equal deadlines.
+// No allocation, blocking, callbacks or safepoints inside this critical section.
+private func __joss_timer_insert(int $event, int $head): int {
+    int $slot = $head
+    unsafe {
+        explicit * int $due = $event + 24
+        int $deadline = * $due
+        while (true) {
+            explicit * int $link = $slot
+            int $current = * $link
+            ($current != 0) ? {
+                explicit * int $other = $current + 24
+                (* $other <= $deadline) ? {
+                    $slot = $current + 16
+                    continue
+                }
+            }
+            explicit * int $next = $event + 16
+            (* $next) = $current
+            (* $link) = $event
+            break
+        }
+    }
+    return $slot == $head ? 1 : 0
+}
+
+// Cancellation can race expiry. A missing event was already detached.
+private func __joss_timer_remove(int $event, int $head) : int {
+    int $slot = $head
+    unsafe {
+        while (true) {
+            explicit * int $link = $slot
+            int $current = * $link
+            ($current == 0) ? {
+                break
+            }
+            ($current == $event) ? {
+                explicit * int $next = $current + 16
+                (* $link) = * $next
+                (* $next) = 0
+                return 1
+            }
+            $slot = $current + 16
+        }
+    }
+    return 0
+}

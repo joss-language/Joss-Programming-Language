@@ -12,40 +12,45 @@ const (
 func (b *MachineCodeBuilder) emitChannelOwnership() {
 	b.defineLabel("joss_channel_share_request")
 	if b.target.OS != "windows" {
-		b.emitBytes(0x48, 0x89, 0xF9) // rcx = publish
+		b.emitX64Form("Mov", x64RCX, x64RDI) // rcx = publish
 	}
 	b.emitMovRAXData(dataOffActiveArena)
-	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitX64Form("Test", x64RAX, x64RAX)
 	b.emitJeLabel(".channel_share_allowed")
 	b.emitLeaRDXData(dataOffReqArena)
-	b.emitBytes(0x48, 0x39, 0xD0)
+	b.emitX64Form("Compare", x64RAX, x64RDX)
 	b.emitJneLabel(".channel_share_rejected")
 	b.defineLabel(".channel_share_allowed")
-	b.emitBytes(0x48, 0x85, 0xC9)
+	b.emitX64Form("Test", x64RCX, x64RCX)
 	b.emitJeLabel(".channel_share_done")
 	b.emitMovRAXData(dataOffRequestState)
-	b.emitBytes(0x48, 0x83, 0xF8, nativeRequestOpen)
+	b.emitX64Form("Compare64Imm8", x64RAX, uint32(nativeRequestOpen))
 	b.emitJneLabel(".channel_share_done")
-	b.emitBytes(0xBA, nativeRequestShared, 0, 0, 0)
+	b.emitX64MoveInt(x64RDX, uint32(nativeRequestShared))
 	b.emitMovDataRDX(dataOffRequestState)
 	b.defineLabel(".channel_share_done")
-	b.emitBytes(0xB8, 1, 0, 0, 0, 0xC3)
+	b.emitX64MoveInt(x64RAX, 1)
+	b.emitX64Form("Return")
 	b.defineLabel(".channel_share_rejected")
-	b.emitBytes(0x31, 0xC0, 0xC3)
+	b.emitX64Pair32("Xor32", x64RAX, x64RAX)
+	b.emitX64Form("Return")
 
 	b.defineLabel("joss_channel_is_valid")
 	if b.target.OS != "windows" {
-		b.emitBytes(0x48, 0x89, 0xF9)
+		b.emitX64Form("Mov", x64RCX, x64RDI)
 	}
-	b.emitBytes(0x31, 0xC0, 0x48, 0x81, 0xF9, 0, 0, 0x40, 0)
+	b.emitX64Pair32("Xor32", x64RAX, x64RAX)
+	b.emitX64Form("Compare64Imm32", x64RCX, 0x400000)
 	b.emitJbLabel(".channel_validate_return")
-	b.emitBytes(0x48, 0x89, 0xCA, 0x48, 0xC1, 0xEA, 48)
+	b.emitX64Form("Mov", x64RDX, x64RCX)
+	b.emitX64Form("ShiftRight", x64RDX, 48)
 	b.emitJneLabel(".channel_validate_return")
-	b.emitBytes(0x48, 0x8B, 0x11)
+	b.emitX64Memory("Load", x64RDX, x64RCX, 0)
 	b.emitLeaRCXString(channelClass)
-	b.emitBytes(0x48, 0x39, 0xCA, 0x0F, 0x94, 0xC0)
+	b.emitX64Form("Compare", x64RDX, x64RCX)
+	b.emitX64Form("SetEqual32", x64RAX)
 	b.defineLabel(".channel_validate_return")
-	b.emitBytes(0xC3)
+	b.emitX64Form("Return")
 }
 
 func (b *ARM64Builder) emitChannelOwnership() {
@@ -78,7 +83,7 @@ func (b *ARM64Builder) emitChannelOwnership() {
 	b.emitLoadImm64(regX1, 0x400000)
 	b.emitCmp(regX0, regX1)
 	b.emitBranchCond(condCC, ".arm_channel_invalid")
-	b.emitInst(0xD370FC10) // lsr x16, x0, #48
+	b.registers.write(&b.text, "arm64.LsrImm", regX16, regX0, 48) // lsr x16, x0, #48
 	b.emitCmp(regX16, regXZR)
 	b.emitBranchCond(condNE, ".arm_channel_invalid")
 	b.emitLdr(regX1, regX0, 0)
@@ -96,18 +101,19 @@ func (b *ARM64Builder) emitChannelOwnership() {
 // the waiter enters the kernel. Only the waiter releases the event.
 func (b *MachineCodeBuilder) emitChannelEvents(prog *ir.Program) {
 	channels := programUsesAny(prog, "joss_channel_share_request")
-	if !channels && !b.usesAsync && !usesFutureCompletion(prog) && !usesCancellableTimers(prog) {
+	if !channels && !b.usesAsync && !usesFutureCompletion(prog) {
 		return
 	}
 	if channels {
 		b.emitChannelOwnership()
 	}
-	b.emitChannelCancelRegistration(programUsesAny(prog, "cancel"))
+	b.emitChannelCancelRegistration(programUsesAny(prog, "fn_cancel"))
 	if channels {
 		b.defineLabel("joss_channel_lock_new")
 		if hasProgramFunction(prog, "__joss_channel_select") || usesFileCursorPermits(b.target, prog) {
 			b.emitLeaRDXData(dataOffChannelSelect)
-			b.emitBytes(0x48, 0x89, 0xD0, 0xC3) // mov rax, rdx; ret
+			b.emitX64Form("Mov", x64RAX, x64RDX)
+			b.emitX64Form("Return") // mov rax, rdx; ret
 		} else {
 			b.emitJmpLabel("fn_Mutex_new")
 		}
@@ -119,37 +125,44 @@ func (b *MachineCodeBuilder) emitChannelEvents(prog *ir.Program) {
 	b.defineLabel("joss_channel_event_new")
 	switch b.target.OS {
 	case "windows":
-		b.emitBytes(0x31, 0xC9, 0xBA, 1, 0, 0, 0, 0x45, 0x31, 0xC0, 0x45, 0x31, 0xC9)
+		b.emitX64Pair32("Xor32", x64RCX, x64RCX)
+		b.emitX64MoveInt(x64RDX, 1)
+		b.emitX64Pair32("Xor32", x64R8, x64R8)
+		b.emitX64Pair32("Xor32", x64R9, x64R9)
 		b.emitChannelEventImport("CreateEventW", "")
 	case "darwin":
-		b.emitBytes(0x31, 0xFF) // initial semaphore count = 0
+		b.emitX64Pair32("Xor32", x64RDI, x64RDI) // initial semaphore count = 0
 		b.emitChannelEventImport("", "dispatch_semaphore_create")
 	default:
-		b.emitBytes(0xB9, 8, 0, 0, 0)
+		b.emitX64MoveInt(x64RCX, 8)
 		b.emitJmpLabel("__joss_gc_alloc")
 	}
 	b.defineLabel("joss_channel_event_wait")
 	if b.target.OS != "windows" {
-		b.emitBytes(0x48, 0x89, 0xF9) // internal safepoint takes its argument in RCX
+		b.emitX64Form("Mov", x64RCX, x64RDI) // internal safepoint takes its argument in RCX
 	}
 	b.emitNativeWaitSafepoint(".channel_event_wait", ".channel_event_wait_platform")
 	switch b.target.OS {
 	case "windows":
-		b.emitBytes(0xBA, 0xFF, 0xFF, 0xFF, 0xFF) // INFINITE
+		b.emitX64MoveInt(x64RDX, 0xffffffff) // INFINITE
 		b.emitChannelEventImport("WaitForSingleObject", "")
 	case "darwin":
-		b.emitBytes(0x48, 0x89, 0xCF, 0x48, 0xC7, 0xC6, 0xFF, 0xFF, 0xFF, 0xFF) // DISPATCH_TIME_FOREVER
+		b.emitX64Form("Mov", x64RDI, x64RCX)
+		b.emitX64Form("Set64", x64RSI, 0xffffffff) // DISPATCH_TIME_FOREVER
 		b.emitChannelEventImport("", "dispatch_semaphore_wait")
 	default:
-		b.emitBytes(0x48, 0x89, 0xCF)
+		b.emitX64Form("Mov", x64RDI, x64RCX)
 		b.defineLabel(".channel_event_recheck")
-		b.emitBytes(0x83, 0x3F, 0)
+		b.emitX64Form("CompareMemory", x64RDI, 0)
 		b.emitJneLabel(".channel_event_ready")
-		b.emitBytes(0xBE, futexWaitPrivate, 0, 0, 0, 0x31, 0xD2, 0x45, 0x31, 0xD2)
-		b.emitBytes(0xB8, 202, 0, 0, 0, 0x0F, 0x05)
+		b.emitX64MoveInt(x64RSI, uint32(futexWaitPrivate))
+		b.emitX64Pair32("Xor32", x64RDX, x64RDX)
+		b.emitX64Pair32("Xor32", x64R10, x64R10)
+		b.emitX64MoveInt(x64RAX, 202)
+		b.emitX64Form("Syscall")
 		b.emitJmpLabel(".channel_event_recheck")
 		b.defineLabel(".channel_event_ready")
-		b.emitBytes(0xC3)
+		b.emitX64Form("Return")
 	}
 	b.defineLabel("joss_channel_event_signal")
 	switch b.target.OS {
@@ -158,9 +171,12 @@ func (b *MachineCodeBuilder) emitChannelEvents(prog *ir.Program) {
 	case "darwin":
 		b.emitChannelEventImport("", "dispatch_semaphore_signal")
 	default:
-		b.emitBytes(0xC7, 0x07, 1, 0, 0, 0) // store-release on x86-64
-		b.emitBytes(0xBE, futexWakePrivate, 0, 0, 0, 0xBA, 1, 0, 0, 0)
-		b.emitBytes(0xB8, 202, 0, 0, 0, 0x0F, 0x05, 0xC3)
+		b.emitX64Form("Write32", x64RDI, 1) // store-release on x86-64
+		b.emitX64MoveInt(x64RSI, uint32(futexWakePrivate))
+		b.emitX64MoveInt(x64RDX, 1)
+		b.emitX64MoveInt(x64RAX, 202)
+		b.emitX64Form("Syscall")
+		b.emitX64Form("Return")
 	}
 	b.defineLabel("joss_channel_event_destroy")
 	switch b.target.OS {
@@ -169,32 +185,32 @@ func (b *MachineCodeBuilder) emitChannelEvents(prog *ir.Program) {
 	case "darwin":
 		b.emitChannelEventImport("", "dispatch_release")
 	default:
-		b.emitBytes(0xC3) // the GC owns the futex word
+		b.emitX64Form("Return") // the GC owns the futex word
 	}
 }
 
 func (b *MachineCodeBuilder) emitChannelEventImport(windows, darwin string) {
 	if b.target.OS == "windows" {
-		b.emitBytes(0x48, 0x83, 0xEC, 0x28)
+		b.emitX64Form("SubtractSmall", x64RSP, 40)
 		b.emitPlatformImportCall("kernel32.dll", windows)
-		b.emitBytes(0x48, 0x83, 0xC4, 0x28)
+		b.emitX64Form("AddSmall", x64RSP, 40)
 	} else {
-		b.emitBytes(0x48, 0x83, 0xEC, 8)
+		b.emitX64Form("SubtractSmall", x64RSP, 8)
 		b.emitPlatformImportCall("c", darwin)
-		b.emitBytes(0x48, 0x83, 0xC4, 8)
+		b.emitX64Form("AddSmall", x64RSP, 8)
 	}
-	b.emitBytes(0xC3)
+	b.emitX64Form("Return")
 }
 
 func (b *ARM64Builder) emitChannelEvents(prog *ir.Program) {
 	channels := programUsesAny(prog, "joss_channel_share_request")
-	if !channels && !b.usesAsync && !usesFutureCompletion(prog) && !usesCancellableTimers(prog) {
+	if !channels && !b.usesAsync && !usesFutureCompletion(prog) {
 		return
 	}
 	if channels {
 		b.emitChannelOwnership()
 	}
-	b.emitChannelCancelRegistration(programUsesAny(prog, "cancel"))
+	b.emitChannelCancelRegistration(programUsesAny(prog, "fn_cancel"))
 	if channels {
 		b.defineLabel("joss_channel_lock_new")
 		if hasProgramFunction(prog, "__joss_channel_select") || usesFileCursorPermits(b.target, prog) {
@@ -234,7 +250,7 @@ func (b *ARM64Builder) emitChannelEvents(prog *ir.Program) {
 	default:
 		b.emitMovReg(regX7, regX0)
 		b.defineLabel(".arm_channel_event_recheck")
-		b.emitInst(0x88DFFCE6) // ldar w6, [x7]
+		b.registers.write(&b.text, "arm64.LdarW", regX6, regX7) // ldar w6, [x7]
 		b.emitCmp(regX6, regXZR)
 		b.emitBranchCond(condNE, ".arm_channel_event_ready")
 		b.emitMovReg(regX0, regX7)
@@ -255,7 +271,7 @@ func (b *ARM64Builder) emitChannelEvents(prog *ir.Program) {
 		b.emitChannelEventImport("", "dispatch_semaphore_signal")
 	default:
 		b.emitLoadImm64(regX2, 1)
-		b.emitInst(0x889FFC02) // stlr w2, [x0]
+		b.registers.write(&b.text, "arm64.StlrW", regX2, regX0) // stlr w2, [x0]
 		b.emitLoadImm64(regX1, futexWakePrivate)
 		b.emitLoadImm64(regX8, 98)
 		b.emitSyscall()
@@ -290,23 +306,30 @@ func (b *MachineCodeBuilder) emitChannelCancelRegistration(enabled bool) {
 	b.defineLabel("joss_channel_event_register")
 	if !enabled {
 		b.defineLabel("__joss_event_register")
-		b.emitBytes(0xB8, 1, 0, 0, 0, 0xC3)
+		b.emitX64MoveInt(x64RAX, 1)
+		b.emitX64Form("Return")
 		return
 	}
 	if b.target.OS != "windows" {
-		b.emitBytes(0x48, 0x89, 0xF9) // rcx = event (incoming SysV arg)
+		b.emitX64Form("Mov", x64RCX, x64RDI) // rcx = event (incoming SysV arg)
 	}
 	b.defineLabel("__joss_event_register")
 	b.emitMovRAXData(dataOffGCWorkerFuture)
-	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitX64Form("Test", x64RAX, x64RAX)
 	b.emitJeLabel(".channel_cancel_register_ready")
-	b.emitBytes(0x49, 0x89, 0xC0) // r8 = current Future
+	b.emitX64Form("Mov", x64R8, x64RAX) // r8 = current Future
 	b.emitFutureCancelLock(".channel_cancel_register")
-	b.emitBytes(0x49, 0x89, 0x48, futureWaitEvent)                                     // zero unregisters
-	b.emitBytes(0x31, 0xC0, 0x41, 0x83, 0x78, futureCancelOffset, 0, 0x0F, 0x94, 0xC0) // eax = !cancelled
-	b.emitBytes(0xC7, 0x02, 0, 0, 0, 0, 0xC3)
+	b.emitMovX64(2, 1)
+	b.emitMovX64(1, 8)
+	b.emitX64Form("SubtractSmall", x64RSP, 40)
+	b.emitCallLabel("fn___joss_future_wait_update")
+	b.emitX64Form("AddSmall", x64RSP, 40)
+	b.emitLeaRDXData(dataOffGCAllocLock)
+	b.emitX64Form("Write32", x64RDX, 0)
+	b.emitX64Form("Return")
 	b.defineLabel(".channel_cancel_register_ready")
-	b.emitBytes(0xB8, 1, 0, 0, 0, 0xC3)
+	b.emitX64MoveInt(x64RAX, 1)
+	b.emitX64Form("Return")
 }
 
 func (b *ARM64Builder) emitChannelCancelRegistration(enabled bool) {
@@ -317,13 +340,13 @@ func (b *ARM64Builder) emitChannelCancelRegistration(enabled bool) {
 		b.emitCmp(regX4, regXZR)
 		b.emitBranchCond(condEQ, ".arm_channel_cancel_register_ready")
 		b.emitFutureCancelLock(".arm_channel_cancel_register")
-		b.emitStr(regX0, regX4, futureWaitEvent)
-		b.emitLdr(regX0, regX4, futureCancelOffset)
-		b.emitCmp(regX0, regXZR)
-		b.emitInst(0x889FFC3F) // stlr wzr,[x1]
-		b.emitBranchCond(condEQ, ".arm_channel_cancel_register_ready")
-		b.emitMovReg(regX0, regXZR)
-		b.emitRet(regX30)
+		b.emitProlog(16)
+		b.emitMovReg(regX1, regX0)
+		b.emitMovReg(regX0, regX4)
+		b.emitCall("fn___joss_future_wait_update")
+		b.emitLoadDataAddr(regX1, dataOffGCAllocLock)
+		b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1)
+		b.emitEpilog(16)
 		b.defineLabel(".arm_channel_cancel_register_ready")
 	}
 	b.emitLoadImm64(regX0, 1)
@@ -332,195 +355,218 @@ func (b *ARM64Builder) emitChannelCancelRegistration(enabled bool) {
 
 func (b *MachineCodeBuilder) emitX64AsyncChannelEvents() {
 	b.defineLabel("joss_channel_event_new")
-	b.emitBytes(0x48, 0x83, 0xEC, 40)
+	b.emitX64Form("SubtractSmall", x64RSP, 40)
 	b.emitSchedSpinLock(dataOffSchedLock, ".ev_new_pop")
 	b.emitMovRAXData(dataOffSchedFreeEvents)
-	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitX64Form("Test", x64RAX, x64RAX)
 	b.emitJneLabel(".ev_new_pop_ok")
 	b.emitSchedSpinUnlock(dataOffSchedLock)
-	b.emitBytes(0xB9, 0x00, 0x10, 0x00, 0x00) // 4096 bytes
+	b.emitX64MoveInt(x64RCX, 0x1000) // 4096 bytes
 	b.emitCallLabel("__joss_os_alloc_pages")
-	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitX64Form("Test", x64RAX, x64RAX)
 	b.emitJeLabel(".ev_new_oom")
 	// Carve 4096 bytes into 128 x 32-byte JossEvents; return first, push remaining 127 to freelist
-	b.emitBytes(0x48, 0x8D, 0x50, 32) // rdx = page + 32
-	b.emitBytes(0x49, 0x89, 0xC0)     // r8 = page (return value)
-	b.emitBytes(0x48, 0x8D, 0x88)     // lea rcx, [rax + 4096]
-	b.emitU32(4096)
+	b.emitX64Memory("Address", x64RDX, x64RAX, 32)   // rdx = page + 32
+	b.emitX64Form("Mov", x64R8, x64RAX)              // r8 = page (return value)
+	b.emitX64Memory("Address", x64RCX, x64RAX, 4096) // lea rcx, [rax + 4096]
 	b.defineLabel(".ev_new_carve_loop")
-	b.emitBytes(0x48, 0x8D, 0x42, nativeEventSize) // rax = rdx + 32
-	b.emitBytes(0x48, 0x39, 0xC8)                  // cmp rax, rcx
+	b.emitX64Memory("Address", x64RAX, x64RDX, int32(nativeEventSize)) // rax = rdx + 32
+	b.emitX64Form("Compare", x64RAX, x64RCX)                           // cmp rax, rcx
 	b.emitJaeLabel(".ev_new_carve_last")
-	b.emitBytes(0x48, 0x89, 0x02) // [rdx] = rdx + 32
-	b.emitBytes(0x48, 0x89, 0xC2) // rdx = rax
+	b.emitX64Memory("Store", x64RAX, x64RDX, 0) // [rdx] = rdx + 32
+	b.emitX64Form("Mov", x64RDX, x64RAX)        // rdx = rax
 	b.emitJmpLabel(".ev_new_carve_loop")
 	b.defineLabel(".ev_new_carve_last")
 	b.emitSchedSpinLock(dataOffSchedLock, ".ev_new_push_slab")
 	b.emitMovRAXData(dataOffSchedFreeEvents)
-	b.emitBytes(0x48, 0x89, 0x02) // last->next = old head
-	b.emitBytes(0x49, 0x8D, 0x48, nativeEventSize)
+	b.emitX64Memory("Store", x64RAX, x64RDX, 0) // last->next = old head
+	b.emitX64Memory("Address", x64RCX, x64R8, int32(nativeEventSize))
 	b.emitMovDataRCX(dataOffSchedFreeEvents)
 	b.emitSchedSpinUnlock(dataOffSchedLock)
 	b.emitMovX64(0, 8) // rax = first event (already zeroed by alloc_pages)
-	b.emitBytes(0x48, 0x83, 0xC4, 40, 0xC3)
+	b.emitX64Form("AddSmall", x64RSP, 40)
+	b.emitX64Form("Return")
 	b.defineLabel(".ev_new_pop_ok")
-	b.emitBytes(0x48, 0x8B, 0x10)
+	b.emitX64Memory("Load", x64RDX, x64RAX, 0)
 	b.emitMovDataRDX(dataOffSchedFreeEvents)
 	b.emitSchedSpinUnlock(dataOffSchedLock)
 	for _, off := range []byte{evState, evOSEvent, evTimerNext, evTimerDeadline} {
-		b.emitBytes(0x48, 0xC7, 0x40, off, 0, 0, 0, 0)
+		b.emitX64Form("Write64At", x64RAX, uint32(off), 0)
 	}
 	b.defineLabel(".ev_new_oom")
-	b.emitBytes(0x48, 0x83, 0xC4, 40, 0xC3)
+	b.emitX64Form("AddSmall", x64RSP, 40)
+	b.emitX64Form("Return")
 
 	b.defineLabel("joss_channel_event_wait")
 	if b.target.OS != "windows" {
-		b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi
+		b.emitX64Form("Mov", x64RCX, x64RDI) // mov rcx, rdi
 	}
 	b.defineLabel(".channel_event_wait")
-	b.emitBytes(0x48, 0x83, 0x79, evState, 1)
+	b.emitX64Form("Compare64MemoryOffset8", x64RCX, uint32(evState), 1)
 	b.emitJeLabel(".ev_wait_fast_ret")
-	b.emitBytes(0x53, 0x41, 0x54, 0x48, 0x83, 0xEC, 40)
+	b.emitX64Register("Push", x64RBX, x64R12)
+	b.emitX64Form("SubtractSmall", x64RSP, 40)
 	b.emitMovX64(3, 1) // rbx = ev
 	b.emitCallLabel("__joss_thread_data")
-	b.emitBytes(0x4C, 0x8B, 0x60, byte(dataOffGCWorkerFuture)) // r12 = workerFuture
-	b.emitBytes(0x4D, 0x85, 0xE4)
+	b.emitX64Form("LoadOffset8", x64R12, x64RAX, uint32(byte(dataOffGCWorkerFuture))) // r12 = workerFuture
+	b.emitX64Form("Test", x64R12, x64R12)
 	b.emitJeLabel(".ev_wait_entry_thread")
 	// M:N task suspension
-	b.emitBytes(0x4C, 0x8B, 0xA0)
-	b.emitU32(dataOffSchedCurrentTask) // r12 = tcb
-	b.emitBytes(0x49, 0xC7, 0x44, 0x24, tcbStatus)
-	b.emitU32(taskStatusParking)
-	b.emitBytes(0x31, 0xC0, 0xF0, 0x4C, 0x0F, 0xB1, 0x23) // xor eax,eax; lock cmpxchg [rbx], r12
+	b.emitX64Form("LoadOffset32", x64R12, x64RAX, dataOffSchedCurrentTask) // r12 = tcb
+	b.emitX64Form("Write64MemoryStackOffset8", x64R12, uint32(tcbStatus))
+	b.emitX64Form("Word32", taskStatusParking)
+	b.emitX64Pair32("Xor32", x64RAX, x64RAX)
+	b.emitX64Form("AtomicCompareExchange64", x64R12, x64RBX) // xor eax,eax; lock cmpxchg [rbx], r12
 	b.emitJeLabel(".ev_wait_task_park")
-	b.emitBytes(0x49, 0xC7, 0x44, 0x24, tcbStatus)
-	b.emitU32(taskStatusRunning)
-	b.emitBytes(0x48, 0x83, 0xC4, 40, 0x41, 0x5C, 0x5B, 0xC3)
+	b.emitX64Form("Write64MemoryStackOffset8", x64R12, uint32(tcbStatus))
+	b.emitX64Form("Word32", taskStatusRunning)
+	b.emitX64Form("AddSmall", x64RSP, 40)
+	b.emitX64Register("Pop", x64R12, x64RBX)
+	b.emitX64Form("Return")
 	b.defineLabel(".ev_wait_task_park")
 	b.emitMovX64(1, 12) // rcx = tcb
 	b.emitCallLabel("__joss_sched_park_switch")
-	b.emitBytes(0x48, 0x83, 0xC4, 40, 0x41, 0x5C, 0x5B, 0xC3)
+	b.emitX64Form("AddSmall", x64RSP, 40)
+	b.emitX64Register("Pop", x64R12, x64RBX)
+	b.emitX64Form("Return")
 
 	// Entry thread OS wait
 	b.defineLabel(".ev_wait_entry_thread")
 	switch b.target.OS {
 	case "windows":
-		b.emitBytes(0x48, 0x83, 0x7B, evOSEvent, 0)
+		b.emitX64Form("Compare64MemoryOffset8", x64RBX, uint32(evOSEvent), 0)
 		b.emitJneLabel(".ev_wait_entry_cas")
-		b.emitBytes(0x31, 0xC9, 0xBA, 1, 0, 0, 0, 0x45, 0x31, 0xC0, 0x45, 0x31, 0xC9)
+		b.emitX64Pair32("Xor32", x64RCX, x64RCX)
+		b.emitX64MoveInt(x64RDX, 1)
+		b.emitX64Pair32("Xor32", x64R8, x64R8)
+		b.emitX64Pair32("Xor32", x64R9, x64R9)
 		b.emitPlatformImportCall("kernel32.dll", "CreateEventW")
-		b.emitBytes(0x48, 0x89, 0x43, evOSEvent)
+		b.emitX64Memory("Store", x64RAX, x64RBX, int32(evOSEvent))
 	case "darwin":
-		b.emitBytes(0x48, 0x83, 0x7B, evOSEvent, 0)
+		b.emitX64Form("Compare64MemoryOffset8", x64RBX, uint32(evOSEvent), 0)
 		b.emitJneLabel(".ev_wait_entry_cas")
-		b.emitBytes(0x57, 0x31, 0xFF)
+		b.emitX64Register("Push", x64RDI)
+		b.emitX64Pair32("Xor32", x64RDI, x64RDI)
 		b.emitPlatformImportCall("c", "dispatch_semaphore_create")
-		b.emitBytes(0x5F, 0x48, 0x89, 0x43, evOSEvent)
+		b.emitX64Register("Pop", x64RDI)
+		b.emitX64Memory("Store", x64RAX, x64RBX, int32(evOSEvent))
 	}
 	b.defineLabel(".ev_wait_entry_cas")
-	b.emitBytes(0x31, 0xC0, 0x48, 0xC7, 0xC2, 0xFF, 0xFF, 0xFF, 0xFF) // xor eax,eax; mov rdx,-1
-	b.emitBytes(0xF0, 0x48, 0x0F, 0xB1, 0x13)                         // lock cmpxchg [rbx], rdx
+	b.emitX64Pair32("Xor32", x64RAX, x64RAX)
+	b.emitX64Form("Set64", x64RDX, 0xffffffff)               // xor eax,eax; mov rdx,-1
+	b.emitX64Form("AtomicCompareExchange64", x64RDX, x64RBX) // lock cmpxchg [rbx], rdx
 	b.emitJneLabel(".ev_wait_entry_done")
 	switch b.target.OS {
 	case "windows":
-		b.emitBytes(0x48, 0x8B, 0x4B, evOSEvent)
-		b.emitBytes(0xBA, 0xFF, 0xFF, 0xFF, 0xFF)
+		b.emitX64Memory("Load", x64RCX, x64RBX, int32(evOSEvent))
+		b.emitX64MoveInt(x64RDX, 0xffffffff)
 		b.emitPlatformImportCall("kernel32.dll", "WaitForSingleObject")
 	case "darwin":
-		b.emitBytes(0x57, 0x56)
-		b.emitBytes(0x48, 0x8B, 0x7B, evOSEvent, 0x48, 0xC7, 0xC6, 0xFF, 0xFF, 0xFF, 0xFF)
+		b.emitX64Register("Push", x64RDI, x64RSI)
+		b.emitX64Memory("Load", x64RDI, x64RBX, int32(evOSEvent))
+		b.emitX64Form("Set64", x64RSI, 0xffffffff)
 		b.emitPlatformImportCall("c", "dispatch_semaphore_wait")
-		b.emitBytes(0x5E, 0x5F)
+		b.emitX64Register("Pop", x64RSI, x64RDI)
 	default:
-		b.emitBytes(0x57, 0x56)
-		b.emitBytes(0x48, 0x8D, 0x7B, evOSEvent)
+		b.emitX64Register("Push", x64RDI, x64RSI)
+		b.emitX64Memory("Address", x64RDI, x64RBX, int32(evOSEvent))
 		b.defineLabel(".ev_wait_linux_recheck")
-		b.emitBytes(0x83, 0x3F, 0)
+		b.emitX64Form("CompareMemory", x64RDI, 0)
 		b.emitJneLabel(".ev_wait_linux_ready")
-		b.emitBytes(0xBE, futexWaitPrivate, 0, 0, 0, 0x31, 0xD2, 0x45, 0x31, 0xD2)
-		b.emitBytes(0xB8, 202, 0, 0, 0, 0x0F, 0x05)
+		b.emitX64MoveInt(x64RSI, uint32(futexWaitPrivate))
+		b.emitX64Pair32("Xor32", x64RDX, x64RDX)
+		b.emitX64Pair32("Xor32", x64R10, x64R10)
+		b.emitX64MoveInt(x64RAX, 202)
+		b.emitX64Form("Syscall")
 		b.emitJmpLabel(".ev_wait_linux_recheck")
 		b.defineLabel(".ev_wait_linux_ready")
-		b.emitBytes(0x5E, 0x5F)
+		b.emitX64Register("Pop", x64RSI, x64RDI)
 	}
 	b.defineLabel(".ev_wait_entry_done")
-	b.emitBytes(0x48, 0x83, 0xC4, 40, 0x41, 0x5C, 0x5B)
+	b.emitX64Form("AddSmall", x64RSP, 40)
+	b.emitX64Register("Pop", x64R12, x64RBX)
 	b.defineLabel(".ev_wait_fast_ret")
-	b.emitBytes(0xC3)
+	b.emitX64Form("Return")
 
 	b.defineLabel("joss_channel_event_signal")
 	if b.target.OS != "windows" {
-		b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi
+		b.emitX64Form("Mov", x64RCX, x64RDI) // mov rcx, rdi
 	}
-	b.emitBytes(0x48, 0x85, 0xC9)
+	b.emitX64Form("Test", x64RCX, x64RCX)
 	b.emitJeLabel(".ev_signal_ret")
-	b.emitBytes(0xB8, 1, 0, 0, 0)
-	b.emitBytes(0x48, 0x87, 0x01) // xchg [rcx], rax
-	b.emitBytes(0x48, 0x85, 0xC0)
+	b.emitX64MoveInt(x64RAX, 1)
+	b.emitX64Form("Exchange64", x64RAX, x64RCX) // xchg [rcx], rax
+	b.emitX64Form("Test", x64RAX, x64RAX)
 	b.emitJeLabel(".ev_signal_ret")
-	b.emitBytes(0x48, 0x83, 0xF8, 1)
+	b.emitX64Form("Compare64Imm8", x64RAX, 1)
 	b.emitJeLabel(".ev_signal_ret")
-	b.emitBytes(0x48, 0x83, 0xF8, 0xFF) // cmp rax, -1
+	b.emitX64Form("Compare64Imm8", x64RAX, 255) // cmp rax, -1
 	b.emitJeLabel(".ev_signal_os")
 	// rax = waiting TCB*
-	b.emitBytes(0xBA, taskStatusWoken, 0, 0, 0)
-	b.emitBytes(0x48, 0x87, 0x50, tcbStatus) // xchg [rax+tcbStatus], rdx
-	b.emitBytes(0x48, 0x83, 0xFA, taskStatusParked)
+	b.emitX64MoveInt(x64RDX, uint32(taskStatusWoken))
+	b.emitX64Form("Exchange64Offset8", x64RDX, x64RAX, uint32(tcbStatus)) // xchg [rax+tcbStatus], rdx
+	b.emitX64Form("Compare64Imm8", x64RDX, uint32(taskStatusParked))
 	b.emitJneLabel(".ev_signal_ret")
 	b.emitMovX64(1, 0) // rcx = tcb
 	b.emitJmpLabel("__joss_sched_enqueue")
 	b.defineLabel(".ev_signal_os")
-	b.emitBytes(0x48, 0x83, 0xEC, 40)
+	b.emitX64Form("SubtractSmall", x64RSP, 40)
 	switch b.target.OS {
 	case "windows":
-		b.emitBytes(0x48, 0x8B, 0x49, evOSEvent)
+		b.emitX64Memory("Load", x64RCX, x64RCX, int32(evOSEvent))
 		b.emitPlatformImportCall("kernel32.dll", "SetEvent")
 	case "darwin":
-		b.emitBytes(0x57, 0x48, 0x8B, 0x79, evOSEvent)
+		b.emitX64Register("Push", x64RDI)
+		b.emitX64Memory("Load", x64RDI, x64RCX, int32(evOSEvent))
 		b.emitPlatformImportCall("c", "dispatch_semaphore_signal")
-		b.emitBytes(0x5F)
+		b.emitX64Register("Pop", x64RDI)
 	default:
-		b.emitBytes(0x57, 0x56)
-		b.emitBytes(0x48, 0x8D, 0x79, evOSEvent)
-		b.emitBytes(0xC7, 0x07, 1, 0, 0, 0)
-		b.emitBytes(0xBE, futexWakePrivate, 0, 0, 0, 0xBA, 1, 0, 0, 0)
-		b.emitBytes(0xB8, 202, 0, 0, 0, 0x0F, 0x05)
-		b.emitBytes(0x5E, 0x5F)
+		b.emitX64Register("Push", x64RDI, x64RSI)
+		b.emitX64Memory("Address", x64RDI, x64RCX, int32(evOSEvent))
+		b.emitX64Form("Write32", x64RDI, 1)
+		b.emitX64MoveInt(x64RSI, uint32(futexWakePrivate))
+		b.emitX64MoveInt(x64RDX, 1)
+		b.emitX64MoveInt(x64RAX, 202)
+		b.emitX64Form("Syscall")
+		b.emitX64Register("Pop", x64RSI, x64RDI)
 	}
-	b.emitBytes(0x48, 0x83, 0xC4, 40)
+	b.emitX64Form("AddSmall", x64RSP, 40)
 	b.defineLabel(".ev_signal_ret")
-	b.emitBytes(0xC3)
+	b.emitX64Form("Return")
 
 	b.defineLabel("joss_channel_event_destroy")
 	if b.target.OS != "windows" {
-		b.emitBytes(0x48, 0x89, 0xF9) // mov rcx, rdi
+		b.emitX64Form("Mov", x64RCX, x64RDI) // mov rcx, rdi
 	}
-	b.emitBytes(0x48, 0x85, 0xC9)
+	b.emitX64Form("Test", x64RCX, x64RCX)
 	b.emitJeLabel(".ev_destroy_ret")
-	b.emitBytes(0x53, 0x48, 0x83, 0xEC, 32)
+	b.emitX64Register("Push", x64RBX)
+	b.emitX64Form("SubtractSmall", x64RSP, 32)
 	b.emitMovX64(3, 1) // rbx = ev
 	if b.target.OS == "windows" || b.target.OS == "darwin" {
-		b.emitBytes(0x48, 0x8B, 0x4B, evOSEvent)
-		b.emitBytes(0x48, 0x85, 0xC9)
+		b.emitX64Memory("Load", x64RCX, x64RBX, int32(evOSEvent))
+		b.emitX64Form("Test", x64RCX, x64RCX)
 		b.emitJeLabel(".ev_destroy_pool")
 		if b.target.OS == "windows" {
 			b.emitPlatformImportCall("kernel32.dll", "CloseHandle")
 		} else {
-			b.emitBytes(0x57, 0x48, 0x89, 0xCF)
+			b.emitX64Register("Push", x64RDI)
+			b.emitX64Form("Mov", x64RDI, x64RCX)
 			b.emitPlatformImportCall("c", "dispatch_release")
-			b.emitBytes(0x5F)
+			b.emitX64Register("Pop", x64RDI)
 		}
 		b.defineLabel(".ev_destroy_pool")
 	}
 	b.emitSchedSpinLock(dataOffSchedLock, ".ev_destroy_push")
 	b.emitMovRAXData(dataOffSchedFreeEvents)
-	b.emitBytes(0x48, 0x89, 0x03) // ev->next = head
+	b.emitX64Memory("Store", x64RAX, x64RBX, 0) // ev->next = head
 	b.emitMovX64(1, 3)
 	b.emitMovDataRCX(dataOffSchedFreeEvents)
 	b.emitSchedSpinUnlock(dataOffSchedLock)
-	b.emitBytes(0x48, 0x83, 0xC4, 32, 0x5B)
+	b.emitX64Form("AddSmall", x64RSP, 32)
+	b.emitX64Register("Pop", x64RBX)
 	b.defineLabel(".ev_destroy_ret")
-	b.emitBytes(0xC3)
+	b.emitX64Form("Return")
 }
 
 func (b *ARM64Builder) emitARM64AsyncChannelEvents() {
@@ -567,7 +613,7 @@ func (b *ARM64Builder) emitARM64AsyncChannelEvents() {
 	b.emitEpilog(16)
 
 	b.defineLabel("joss_channel_event_wait")
-	b.emitInst(0xC8DFFC01) // ldar x1, [x0]
+	b.registers.write(&b.text, "arm64.Ldar", regX1, regX0) // ldar x1, [x0]
 	b.emitCmpImm(regX1, 1)
 	b.emitBranchCond(condEQ, ".arm_ev_wait_fast_ret")
 	b.emitProlog(32)
@@ -583,10 +629,10 @@ func (b *ARM64Builder) emitARM64AsyncChannelEvents() {
 	b.emitLoadImm64(regX1, taskStatusParking)
 	b.emitStr(regX1, regX20, tcbStatus)
 	b.defineLabel(".arm_ev_wait_task_cas")
-	b.emitInst(0xC85FFE61) // ldaxr x1, [x19]
+	b.registers.write(&b.text, "arm64.Ldaxr", regX1, regX19) // ldaxr x1, [x19]
 	b.emitCmp(regX1, regXZR)
 	b.emitBranchCond(condNE, ".arm_ev_wait_task_signaled")
-	b.emitInst(0xC802FE74) // stlxr w2, x20, [x19]
+	b.registers.write(&b.text, "arm64.Stlxr", regX2, regX20, regX19) // stlxr w2, x20, [x19]
 	b.emitCmp(regX2, regXZR)
 	b.emitBranchCond(condNE, ".arm_ev_wait_task_cas")
 	b.emitMovReg(regX0, regX20)
@@ -595,7 +641,7 @@ func (b *ARM64Builder) emitARM64AsyncChannelEvents() {
 	b.emitLdr(regX20, regSP, 24)
 	b.emitEpilog(32)
 	b.defineLabel(".arm_ev_wait_task_signaled")
-	b.emitInst(0xD5033F5F) // clrex
+	b.registers.write(&b.text, "arm64.Clrex") // clrex
 	b.emitLoadImm64(regX1, taskStatusRunning)
 	b.emitStr(regX1, regX20, tcbStatus)
 	b.emitLdr(regX19, regSP, 16)
@@ -625,10 +671,10 @@ func (b *ARM64Builder) emitARM64AsyncChannelEvents() {
 	b.defineLabel(".arm_ev_wait_entry_cas")
 	b.emitLoadImm64(regX3, ^uint64(0))
 	b.defineLabel(".arm_ev_wait_entry_cas_loop")
-	b.emitInst(0xC85FFE61) // ldaxr x1, [x19]
+	b.registers.write(&b.text, "arm64.Ldaxr", regX1, regX19) // ldaxr x1, [x19]
 	b.emitCmp(regX1, regXZR)
 	b.emitBranchCond(condNE, ".arm_ev_wait_entry_cas_fail")
-	b.emitInst(0xC802FE63) // stlxr w2, x3, [x19]
+	b.registers.write(&b.text, "arm64.Stlxr", regX2, regX3, regX19) // stlxr w2, x3, [x19]
 	b.emitCmp(regX2, regXZR)
 	b.emitBranchCond(condNE, ".arm_ev_wait_entry_cas_loop")
 	switch b.target.OS {
@@ -643,7 +689,7 @@ func (b *ARM64Builder) emitARM64AsyncChannelEvents() {
 	default:
 		b.emitAddImm(regX7, regX19, evOSEvent)
 		b.defineLabel(".arm_ev_wait_linux_recheck")
-		b.emitInst(0x88DFFCE6) // ldar w6, [x7]
+		b.registers.write(&b.text, "arm64.LdarW", regX6, regX7) // ldar w6, [x7]
 		b.emitCmp(regX6, regXZR)
 		b.emitBranchCond(condNE, ".arm_ev_wait_entry_done")
 		b.emitMovReg(regX0, regX7)
@@ -656,7 +702,7 @@ func (b *ARM64Builder) emitARM64AsyncChannelEvents() {
 	}
 	b.emitBranch(".arm_ev_wait_entry_done")
 	b.defineLabel(".arm_ev_wait_entry_cas_fail")
-	b.emitInst(0xD5033F5F) // clrex
+	b.registers.write(&b.text, "arm64.Clrex") // clrex
 	b.defineLabel(".arm_ev_wait_entry_done")
 	b.emitLdr(regX19, regSP, 16)
 	b.emitLdr(regX20, regSP, 24)
@@ -669,8 +715,8 @@ func (b *ARM64Builder) emitARM64AsyncChannelEvents() {
 	b.emitBranchCond(condEQ, ".arm_ev_signal_ret")
 	b.emitLoadImm64(regX2, 1)
 	b.defineLabel(".arm_ev_signal_xchg")
-	b.emitInst(0xC85FFC01) // ldaxr x1, [x0]
-	b.emitInst(0xC803FC02) // stlxr w3, x2, [x0]
+	b.registers.write(&b.text, "arm64.Ldaxr", regX1, regX0)        // ldaxr x1, [x0]
+	b.registers.write(&b.text, "arm64.Stlxr", regX3, regX2, regX0) // stlxr w3, x2, [x0]
 	b.emitCmp(regX3, regXZR)
 	b.emitBranchCond(condNE, ".arm_ev_signal_xchg")
 	b.emitCmp(regX1, regXZR)
@@ -684,8 +730,8 @@ func (b *ARM64Builder) emitARM64AsyncChannelEvents() {
 	b.emitAddImm(regX2, regX1, tcbStatus)
 	b.emitLoadImm64(regX3, taskStatusWoken)
 	b.defineLabel(".arm_ev_signal_tcb_xchg")
-	b.emitInst(0xC85FFC44) // ldaxr x4, [x2]
-	b.emitInst(0xC805FC43) // stlxr w5, x3, [x2]
+	b.registers.write(&b.text, "arm64.Ldaxr", regX4, regX2)        // ldaxr x4, [x2]
+	b.registers.write(&b.text, "arm64.Stlxr", regX5, regX3, regX2) // stlxr w5, x3, [x2]
 	b.emitCmp(regX5, regXZR)
 	b.emitBranchCond(condNE, ".arm_ev_signal_tcb_xchg")
 	b.emitCmpImm(regX4, taskStatusParked)
@@ -704,7 +750,7 @@ func (b *ARM64Builder) emitARM64AsyncChannelEvents() {
 	default:
 		b.emitAddImm(regX0, regX0, evOSEvent)
 		b.emitLoadImm64(regX2, 1)
-		b.emitInst(0x889FFC02) // stlr w2, [x0]
+		b.registers.write(&b.text, "arm64.StlrW", regX2, regX0) // stlr w2, [x0]
 		b.emitLoadImm64(regX1, futexWakePrivate)
 		b.emitLoadImm64(regX8, 98)
 		b.emitSyscall()

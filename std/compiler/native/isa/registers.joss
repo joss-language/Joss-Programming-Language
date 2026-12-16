@@ -1,0 +1,171 @@
+// Register forms use the same little-endian layout as the leaf writer.
+// Each field takes bits from an operand by index. Split fields express
+// register extensions without platform-specific branches in the loader.
+struct NativeRegisterField {
+    int operand,
+    int sourceBit,
+    int bits,
+    int destinationBit
+}
+
+struct NativeRegisterForm {
+    string name,
+    int size,
+    int base,
+    array<NativeRegisterField> fields
+}
+
+public func nativeAMD64RegisterForms(): array<NativeRegisterForm> {
+    return [
+    new NativeRegisterForm("amd64.PushLow", 1, 80, [new NativeRegisterField(0, 0, 3, 0)]),
+    new NativeRegisterForm("amd64.PopLow", 1, 88, [new NativeRegisterField(0, 0, 3, 0)]),
+    new NativeRegisterForm("amd64.Return", 1, 195, []),
+    new NativeRegisterForm("amd64.ZeroAccumulator", 2, 49201, []),
+    new NativeRegisterForm("amd64.FillBytes", 2, 43763, []),
+    new NativeRegisterForm("amd64.CopyBytes", 2, 42227, []),
+    new NativeRegisterForm("amd64.rel32", 4, 0, []),
+    new NativeRegisterForm("amd64.call", 1, 232, []),
+    new NativeRegisterForm("amd64.jmp", 1, 233, []),
+    new NativeRegisterForm("amd64.je", 2, 33807, []),
+    new NativeRegisterForm("amd64.jne", 2, 34063, []),
+    new NativeRegisterForm("amd64.jl", 2, 35855, []),
+    new NativeRegisterForm("amd64.jb", 2, 33295, []),
+    new NativeRegisterForm("amd64.jge", 2, 36111, []),
+    new NativeRegisterForm("amd64.jae", 2, 33551, []),
+    new NativeRegisterForm("amd64.ja", 2, 34575, []),
+    new NativeRegisterForm("amd64.jle", 2, 36367, []),
+    new NativeRegisterForm("amd64.jg", 2, 36623, []),
+    new NativeRegisterForm("amd64.jns", 2, 35087, []),
+    new NativeRegisterForm("amd64.AddressRelative", 3, 363848, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2)]),
+    new NativeRegisterForm("amd64.LoadRelative", 3, 363336, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2)]),
+    new NativeRegisterForm("amd64.StoreRelative", 3, 362824, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2)]),
+    new NativeRegisterForm("amd64.LoadBase", 3, 35656, [new NativeRegisterField(0, 0, 3, 19), new NativeRegisterField(0, 3, 1, 2), new NativeRegisterField(1, 0, 2, 16)]),
+    new NativeRegisterForm("amd64.CallImport", 2, 5631, []),
+    new NativeRegisterForm("amd64.Mov", 3, 12618056, [new NativeRegisterField(0, 0, 3, 16), new NativeRegisterField(0, 3, 1, 0), new NativeRegisterField(1, 0, 3, 19), new NativeRegisterField(1, 3, 1, 2)])
+    ]
+}
+
+public func nativeARM64RegisterForms(): array<NativeRegisterForm> {
+    return [
+    new NativeRegisterForm("arm64.Cset", 4, 2594113504, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 4, 12)]),
+    new NativeRegisterForm("arm64.AddImm", 4, 2432696320, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 12, 10)]),
+    new NativeRegisterForm("arm64.SubImm", 4, 3506438144, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 12, 10)]),
+    new NativeRegisterForm("arm64.Ldr", 4, 4181721088, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 12, 10)]),
+    new NativeRegisterForm("arm64.Str", 4, 4177526784, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 12, 10)]),
+    new NativeRegisterForm("arm64.Ldrb", 4, 960495616, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 12, 10)]),
+    new NativeRegisterForm("arm64.Strb", 4, 956301312, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 12, 10)]),
+    new NativeRegisterForm("arm64.CmpImm", 4, 4043309087, [new NativeRegisterField(0, 0, 5, 5), new NativeRegisterField(1, 0, 12, 10)]),
+    new NativeRegisterForm("arm64.CmpImmHigh", 4, 4047503391, [new NativeRegisterField(0, 0, 5, 5), new NativeRegisterField(1, 0, 12, 10)]),
+    new NativeRegisterForm("arm64.MovZ", 4, 3531603968, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 16, 5), new NativeRegisterField(2, 0, 2, 21)]),
+    new NativeRegisterForm("arm64.MovK", 4, 4068474880, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 16, 5), new NativeRegisterField(2, 0, 2, 21)]),
+    new NativeRegisterForm("arm64.Svc", 4, 3556769793, [new NativeRegisterField(0, 0, 16, 5)]),
+    new NativeRegisterForm("arm64.SaveFrame", 4, 2843769853, [new NativeRegisterField(0, 0, 7, 15)]),
+    new NativeRegisterForm("arm64.RestoreFrame", 4, 2831186941, [new NativeRegisterField(0, 0, 7, 15)]),
+    new NativeRegisterForm("arm64.StoreFrame", 4, 2835381245, []),
+    new NativeRegisterForm("arm64.LoadFrame", 4, 2839575549, []),
+    new NativeRegisterForm("arm64.SubStack", 4, 3408487423, []),
+    new NativeRegisterForm("arm64.SubExtended", 4, 3407896576, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.AddExtended", 4, 2334154752, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.AddStack", 4, 2334745599, []),
+    new NativeRegisterForm("arm64.b", 4, 335544320, []),
+    new NativeRegisterForm("arm64.bl", 4, 2483027968, []),
+    new NativeRegisterForm("arm64.bcond", 4, 1409286144, [new NativeRegisterField(0, 0, 4, 0)]),
+    new NativeRegisterForm("arm64.Ret", 4, 3596550144, [new NativeRegisterField(0, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.MovReg", 4, 2852127712, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Add", 4, 2332033024, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.AndW", 4, 167772160, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Sub", 4, 3405774848, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Mul", 4, 2600500224, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.SDiv", 4, 2596277248, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.UDiv", 4, 2596276224, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Cmp", 4, 3942645791, [new NativeRegisterField(0, 0, 5, 5), new NativeRegisterField(1, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Lslv", 4, 2596282368, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Asrv", 4, 2596284416, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Blr", 4, 3594452992, [new NativeRegisterField(0, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.Br", 4, 3592355840, [new NativeRegisterField(0, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.FmovFromGen", 4, 2657550336, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.FmovToGen", 4, 2657484800, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.Fcvtzs", 4, 2658664448, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.Scvtf", 4, 2657222656, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.Fadd", 4, 509618176, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Fsub", 4, 509622272, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Fmul", 4, 509609984, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Fdiv", 4, 509614080, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Fneg", 4, 509689856, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.Fcmp", 4, 509616128, [new NativeRegisterField(0, 0, 5, 5), new NativeRegisterField(1, 0, 5, 16)])
+    ]
+}
+
+// Offsets are measured from the start of the patch, in bytes. The signed
+// displacement uses a scale of four for aligned ARM64 instruction addresses.
+struct NativeRelativeField {
+    string name,
+    int bits,
+    int destinationBit,
+    int scale,
+    int bias
+}
+
+public func nativeRelativeFields(): array<NativeRelativeField> {
+    return [
+    new NativeRelativeField("amd64.rel32", 32, 0, 1, 4),
+    new NativeRelativeField("arm64.branch", 26, 0, 4, 0),
+    new NativeRelativeField("arm64.conditional", 19, 5, 4, 0)
+    ]
+}
+
+// ARM64 helper operations. Mask suffixes are the exact 64-bit values.
+public func nativeARM64ExtendedForms(): array<NativeRegisterForm> {
+    return [
+    new NativeRegisterForm("arm64.Adrp", 4, 2415919104, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 2, 29), new NativeRegisterField(1, 2, 19, 5)]),
+    new NativeRegisterForm("arm64.Nop", 4, 3573751839, []),
+    new NativeRegisterForm("arm64.StlrW", 4, 2292186112, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.Stlr", 4, 3365927936, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.LdarW", 4, 2296380416, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.Ldar", 4, 3370122240, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.LdaxrW", 4, 2287991808, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.Ldaxr", 4, 3361733632, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.LdxrW", 4, 2287959040, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.StxrW", 4, 2281733120, [new NativeRegisterField(0, 0, 5, 16), new NativeRegisterField(1, 0, 5, 0), new NativeRegisterField(2, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.StlxrW", 4, 2281765888, [new NativeRegisterField(0, 0, 5, 16), new NativeRegisterField(1, 0, 5, 0), new NativeRegisterField(2, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.Stlxr", 4, 3355507712, [new NativeRegisterField(0, 0, 5, 16), new NativeRegisterField(1, 0, 5, 0), new NativeRegisterField(2, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.LdrW", 4, 3107979264, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 12, 10)]),
+    new NativeRegisterForm("arm64.StrW", 4, 3103784960, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 12, 10)]),
+    new NativeRegisterForm("arm64.Sxtw", 4, 2470476800, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.MovW", 4, 704644064, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.LsrImm", 4, 3544251392, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 6, 16)]),
+    new NativeRegisterForm("arm64.Orr", 4, 2852126720, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.And", 4, 2315255808, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Eor", 4, 3388997632, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Bic", 4, 2317352960, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Mvn", 4, 2854224864, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Adds", 4, 2868903936, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Umulh", 4, 2613083136, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16)]),
+    new NativeRegisterForm("arm64.Yield", 4, 3573751871, []),
+    new NativeRegisterForm("arm64.Clrex", 4, 3573759839, []),
+    new NativeRegisterForm("arm64.Brk", 4, 3558866944, [new NativeRegisterField(0, 0, 16, 5)]),
+    new NativeRegisterForm("arm64.ReadCounter", 4, 3577471040, [new NativeRegisterField(0, 0, 5, 0)]),
+    new NativeRegisterForm("arm64.ReadNZCV", 4, 3577430528, [new NativeRegisterField(0, 0, 5, 0)]),
+    new NativeRegisterForm("arm64.WriteNZCV", 4, 3575333376, [new NativeRegisterField(0, 0, 5, 0)]),
+    new NativeRegisterForm("arm64.Msub", 4, 2600501248, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16), new NativeRegisterField(3, 0, 5, 10)]),
+    new NativeRegisterForm("arm64.Csel", 4, 2592079872, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 5, 16), new NativeRegisterField(3, 0, 4, 12)]),
+    new NativeRegisterForm("arm64.CsetWNE", 4, 446629856, [new NativeRegisterField(0, 0, 5, 0)]),
+    new NativeRegisterForm("arm64.CsetNE", 4, 2594113504, [new NativeRegisterField(0, 0, 5, 0)]),
+    new NativeRegisterForm("arm64.CsetCC", 4, 2594121696, [new NativeRegisterField(0, 0, 5, 0)]),
+    new NativeRegisterForm("arm64.CsetEQ", 4, 2594117600, [new NativeRegisterField(0, 0, 5, 0)]),
+    new NativeRegisterForm("arm64.Cbz", 4, 3019898880, [new NativeRegisterField(0, 0, 5, 0)]),
+    new NativeRegisterForm("arm64.StrD", 4, 4244635648, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 12, 10)]),
+    new NativeRegisterForm("arm64.LdrD", 4, 4248829952, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 12, 10)]),
+    new NativeRegisterForm("arm64.StrQ", 4, 1031798784, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 12, 10)]),
+    new NativeRegisterForm("arm64.LdrQ", 4, 1035993088, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5), new NativeRegisterField(2, 0, 12, 10)]),
+    new NativeRegisterForm("arm64.AndMask0000000000000003", 4, 2453668864, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.AndMaskFFFFFFFFFFFFFFFC", 4, 2457793536, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.AndMask3FFFFFFFFFFFFFFF", 4, 2453730304, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.AndMask00000000FFFFFFFF", 4, 2453699584, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.AndMaskFFFFFFFFFFFFFFF8", 4, 2457726976, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.AndMask3FFFFFFFFFFFFFFE", 4, 2457858048, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.AndMask4000000000000000", 4, 2453798912, [new NativeRegisterField(0, 0, 5, 0), new NativeRegisterField(1, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.TstMask0000000000000002", 4, 4068409375, [new NativeRegisterField(0, 0, 5, 5)]),
+    new NativeRegisterForm("arm64.TstMask0000000000000001", 4, 4064280607, [new NativeRegisterField(0, 0, 5, 5)])
+    ]
+}

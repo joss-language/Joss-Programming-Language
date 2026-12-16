@@ -14,6 +14,10 @@ func (r *Runtime) checkType(val interface{}, typeName string) bool {
 }
 
 func (r *Runtime) checkParsedType(val interface{}, destination typesystem.Type) bool {
+	if destination.IsFixedInteger() {
+		v, ok := val.(int64)
+		return ok && destination.FitsInteger(v)
+	}
 	if destination.Kind == typesystem.Void {
 		return val == nil
 	}
@@ -344,6 +348,9 @@ func (r *Runtime) coerceToParsedType(val interface{}, destination typesystem.Typ
 // Used when a variable is declared without an initializer (e.g., int $x).
 func (r *Runtime) getZeroValue(typeName string) interface{} {
 	parsed := typesystem.Parse(typeName)
+	if parsed.IsFixedInteger() {
+		return int64(0)
+	}
 	if parsed.Kind == typesystem.Union {
 		members := parsed.Members()
 		for _, member := range members {

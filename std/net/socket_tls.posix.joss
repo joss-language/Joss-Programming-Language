@@ -1,0 +1,33 @@
+// Only the first pollfd belongs to the TLS operation.
+public func __joss_socket_tls_ready(int $socket, int $fds, int $events): int {
+    int $fd = 0
+    unsafe {
+        explicit * int $descriptor = $socket + 8
+        $fd = * $descriptor
+    }
+    unsafe {
+        explicit * int $first = $fds
+        (* $first) = $fd + ($events << 32)
+    }
+    return __joss_socket_poll($fds)
+}
+
+private func __joss_socket_tls_wait(int $socket, int $address, int $size, int $operation, int $fds): int {
+    guard ($socket != 0 && $fds != 0 && $operation >= 0 && $operation <= 2) : {
+        return - 1
+    }
+    int $fd = 0
+    unsafe {
+        explicit * int $descriptor = $socket + 8
+        $fd = * $descriptor
+    }
+    int $old = __joss_socket_mode($fd, 1)
+    ($old < 0) ? {
+        return - 1
+    }
+    int $result = __joss_socket_tls_retry($socket, $address, $size, $operation, $fds)
+    (__joss_socket_flags($fd, 4, $old) < 0) ? {
+        return - 1
+    }
+    return $result
+}

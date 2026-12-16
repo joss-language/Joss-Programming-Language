@@ -41,6 +41,8 @@ var streamOperations = [...]struct {
 }{
 	{"joss_stream_read", "ReadFile", 0, 63, 3},
 	{"joss_stream_write", "WriteFile", 1, 64, 4},
+	// Unix measures via SEEK_END. Windows queries the size without moving the cursor.
+	{"joss_stream_extent", "GetFileSizeEx", 8, 62, 199},
 	{"joss_stream_seek", "SetFilePointerEx", 8, 62, 199},
 	{"joss_stream_close", "CloseHandle", 3, 57, 6},
 	{"joss_stream_sync", "FlushFileBuffers", 74, 82, 95},
@@ -50,21 +52,73 @@ func (b *MachineCodeBuilder) emitKernel32Call(symbol string) {
 	b.emitPlatformImportCall("KERNEL32.dll", symbol)
 }
 
+// Capability probes allow std/sys/os.joss to choose synchronous I/O.
+// Reaching an actual operation on an inactive adapter is a runtime error.
+func inactiveFileIO(symbols []string, needed func(...string) bool, label func(string), emitAbsentProbe, emitError func()) {
+	var probes, operations []string
+	for _, symbol := range symbols {
+		if !needed(symbol) {
+			continue
+		}
+		switch symbol {
+		case "joss_file_ring_slot", "joss_file_ring_page_bytes", "joss_darwin_file_aio_supported", "joss_darwin_file_aio_active":
+			probes = append(probes, symbol)
+		default:
+			operations = append(operations, symbol)
+		}
+	}
+	for _, symbol := range probes {
+		label(symbol)
+	}
+	if len(probes) > 0 {
+		emitAbsentProbe()
+	}
+	for _, symbol := range operations {
+		label(symbol)
+	}
+	if len(operations) > 0 {
+		emitError()
+	}
+}
+
+const inactiveFileIOError = "asynchronous file operation unavailable on this target or outside a cancellable task"
+
+func (b *MachineCodeBuilder) emitInactiveFileIO(symbols []string) {
+	inactiveFileIO(symbols, b.programUsesAny, b.defineLabel, func() {
+		b.emitX64Pair32("Xor32", x64RAX, x64RAX)
+		b.emitX64Form("Return")
+	}, func() {
+		b.emitLeaRCXString(inactiveFileIOError)
+		b.emitJmpLabel("__joss_rt_throw")
+	})
+}
+
+func (b *ARM64Builder) emitInactiveFileIO(symbols []string) {
+	inactiveFileIO(symbols, b.programUsesAny, b.defineLabel, func() {
+		b.emitMovReg(regX0, regXZR)
+		b.emitRet(regX30)
+	}, func() {
+		b.emitLoadStringAddr(regX0, inactiveFileIOError)
+		b.emitBranch("__joss_rt_throw")
+	})
+}
+
 func (b *MachineCodeBuilder) emitNativeFileStreams() {
 	b.emitLinuxFileRing()
 	b.emitDarwinFileAIO()
 	if b.programUsesAny("joss_stream_read_capacity") {
 		b.defineLabel("joss_stream_read_capacity")
 		b.emitMovRAXData(dataOffPageBytes)
-		b.emitBytes(0xC3)
+		b.emitX64Form("Return")
 	}
 	if b.programUsesAny("joss_stream_has_overlapped_cursor") {
 		b.defineLabel("joss_stream_has_overlapped_cursor")
-		b.emitBytes(0x31, 0xC0)
+		b.emitX64Pair32("Xor32", x64RAX, x64RAX)
 		if usesWindowsIOCancellation(b.target, b.prog) {
-			b.emitBytes(0xF6, 0xC1, winOverlappedFile, 0x0F, 0x95, 0xC0)
+			b.emitX64Form("TestByteRegister", x64RCX, uint32(winOverlappedFile))
+			b.emitX64Form("SetNotEqual32", x64RAX)
 		}
-		b.emitBytes(0xC3)
+		b.emitX64Form("Return")
 	}
 	if b.programUsesAny("joss_stream_open") {
 		b.emitStreamOpen()
@@ -83,22 +137,26 @@ func (b *MachineCodeBuilder) emitNativeFileStreams() {
 		}
 		if b.usesAsync && isStreamTransfer(op.windows) {
 			// The GC wait wrapper receives arguments in the internal ABI.
-			b.emitBytes(0x49, 0x89, 0xD0, 0x48, 0x89, 0xF2, 0x48, 0x89, 0xF9)
+			b.emitX64Form("Mov", x64R8, x64RDX)
+			b.emitX64Form("Mov", x64RDX, x64RSI)
+			b.emitX64Form("Mov", x64RCX, x64RDI)
 			b.emitNativeWaitSafepointArgs(op.name+"_wait", op.name+"_platform", 3)
-			b.emitBytes(0x48, 0x89, 0xCF, 0x48, 0x89, 0xD6, 0x4C, 0x89, 0xC2)
+			b.emitX64Form("Mov", x64RDI, x64RCX)
+			b.emitX64Form("Mov", x64RSI, x64RDX)
+			b.emitX64Form("Mov", x64RDX, x64R8)
 		}
-		b.emitBytes(0x48, 0xFF, 0xCF) // dec rdi (unpack fd)
+		b.emitX64Form("Decrement", x64RDI) // dec rdi (unpack fd)
 		b.defineLabel(op.name + "_call")
 		b.emitStreamSyscall(op.linuxAMD64, op.darwin)
 		if isStreamTransfer(op.windows) {
 			// EINTR leaves the transfer untouched. Retry before returning to Joss.
 			if b.target.OS == "darwin" {
 				b.emitJaeLabel(op.name + "_done")
-				b.emitBytes(0x48, 0x83, 0xF8, 4) // cmp rax, EINTR
+				b.emitX64Form("Compare64Imm8", x64RAX, 4) // cmp rax, EINTR
 			} else {
-				b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
+				b.emitX64Form("Test", x64RAX, x64RAX) // test rax, rax
 				b.emitJgeLabel(op.name + "_done")
-				b.emitBytes(0x48, 0x83, 0xF8, 0xFC) // cmp rax, -EINTR
+				b.emitX64Form("Compare64Imm8", x64RAX, 252) // cmp rax, -EINTR
 			}
 			b.emitJeLabel(op.name + "_call")
 			b.emitJmpLabel(op.name + "_fail")
@@ -110,30 +168,30 @@ func (b *MachineCodeBuilder) emitNativeFileStreams() {
 func (b *ARM64Builder) emitNativeFileStreams() {
 	b.emitLinuxFileRing()
 	b.emitDarwinFileAIO()
-	if programUsesAny(b.prog, "joss_stream_read_capacity") {
+	if b.programUsesAny("joss_stream_read_capacity") {
 		b.defineLabel("joss_stream_read_capacity")
 		b.emitLoadDataAddr(regX1, dataOffPageBytes)
 		b.emitLdr(regX0, regX1, 0)
 		b.emitRet(regX30)
 	}
-	if programUsesAny(b.prog, "joss_stream_has_overlapped_cursor") {
+	if b.programUsesAny("joss_stream_has_overlapped_cursor") {
 		b.defineLabel("joss_stream_has_overlapped_cursor")
 		if usesWindowsIOCancellation(b.target, b.prog) {
-			b.emitInst(0xF27F001F) // tst x0,#2
-			b.emitInst(0x1A9F07E0) // cset w0, ne
+			b.registers.write(&b.text, "arm64.TstMask0000000000000002", regX0) // tst x0,#2
+			b.registers.write(&b.text, "arm64.CsetWNE", regX0)                 // cset w0, ne
 		} else {
 			b.emitMovReg(regX0, regXZR)
 		}
 		b.emitRet(regX30)
 	}
-	if programUsesAny(b.prog, "joss_stream_open") {
+	if b.programUsesAny("joss_stream_open") {
 		b.emitStreamOpen()
 	}
-	if programUsesAny(b.prog, "joss_file_install_new") {
+	if b.programUsesAny("joss_file_install_new") {
 		b.emitFileInstallNew()
 	}
 	for _, op := range streamOperations {
-		if !programUsesAny(b.prog, op.name) {
+		if !b.programUsesAny(op.name) {
 			continue
 		}
 		b.defineLabel(op.name)
@@ -266,10 +324,10 @@ func (b *ARM64Builder) emitStreamOpen() {
 
 func (b *ARM64Builder) emitWindowsStreamOperation(name, api string) {
 	if usesWindowsIOCancellation(b.target, b.prog) {
-		b.emitInst(0x92400403) // and x3,x0,#3 (handle tag)
+		b.registers.write(&b.text, "arm64.AndMask0000000000000003", regX3, regX0) // and x3,x0,#3 (handle tag)
 		b.emitCmp(regX3, regXZR)
 		b.emitBranchCond(condEQ, name+"_synchronous")
-		b.emitInst(0x927EF400) // and x0,x0,#-4 (real handle)
+		b.registers.write(&b.text, "arm64.AndMaskFFFFFFFFFFFFFFFC", regX0, regX0) // and x0,x0,#-4 (real handle)
 		if isStreamTransfer(api) {
 			b.emitBranch(name + "_overlapped")
 		}
@@ -284,6 +342,8 @@ func (b *ARM64Builder) emitWindowsStreamOperation(name, api string) {
 		b.emitStr(regXZR, regSP, 16) // DWORD written into a zeroed word
 		b.emitAddImm(regX3, regSP, 16)
 		b.emitMovReg(regX4, regXZR)
+	case "GetFileSizeEx":
+		b.emitAddImm(regX1, regSP, 16)
 	case "SetFilePointerEx":
 		b.emitMovReg(regX3, regX2)
 		b.emitAddImm(regX2, regSP, 16)
@@ -292,7 +352,7 @@ func (b *ARM64Builder) emitWindowsStreamOperation(name, api string) {
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, name+"_fail")
 	switch api {
-	case "ReadFile", "WriteFile", "SetFilePointerEx":
+	case "ReadFile", "WriteFile", "SetFilePointerEx", "GetFileSizeEx":
 		b.emitLdr(regX0, regSP, 16)
 	default:
 		b.emitMovReg(regX0, regXZR)
@@ -331,31 +391,27 @@ func (b *MachineCodeBuilder) emitStreamOpen() {
 	windows := b.target.OS == "windows"
 	cancellable := usesWindowsIOCancellation(b.target, b.prog)
 	if windows {
-		b.emitBytes(0x48, 0x83, 0xEC, 72)
-		b.emitBytes(0x48, 0x89, 0x54, 0x24, 56) // original mode
+		b.emitX64Form("SubtractSmall", x64RSP, 72)
+		b.emitX64Memory("Store", x64RDX, x64RSP, 56) // original mode
 	}
 	for index, mode := range streamOpenModes {
 		miss := fmt.Sprintf(".stream_open_mode_%d", index)
 		if windows {
-			b.emitBytes(0x48, 0x83, 0xFA, byte(index)) // cmp rdx, mode
+			b.emitX64Form("Compare64Imm8", x64RDX, uint32(byte(index))) // cmp rdx, mode
 		} else {
-			b.emitBytes(0x48, 0x83, 0xFE, byte(index)) // cmp rsi, mode
+			b.emitX64Form("Compare64Imm8", x64RSI, uint32(byte(index))) // cmp rsi, mode
 		}
 		b.emitJneLabel(miss)
 		if windows {
-			b.emitBytes(0xBA) // mov edx, access
-			b.emitU32(mode.windowsAccess)
-			b.emitBytes(0x41, 0xBA) // mov r10d, disposition
-			b.emitU32(mode.disposition)
+			b.emitX64MoveInt(x64RDX, mode.windowsAccess) // mov edx, access
+			b.emitX64MoveInt(x64R10, mode.disposition)   // mov r10d, disposition
 		} else {
 			flags := mode.linux | 0x80000 // O_CLOEXEC
 			if b.target.OS == "darwin" {
 				flags = mode.darwin | 0x1000000
 			}
-			b.emitBytes(0xBE) // mov esi, flags
-			b.emitU32(flags)
-			b.emitBytes(0xBA) // mov edx, mode
-			b.emitU32(mode.permissions)
+			b.emitX64MoveInt(x64RSI, flags)            // mov esi, flags
+			b.emitX64MoveInt(x64RDX, mode.permissions) // mov edx, mode
 		}
 		b.emitJmpLabel(".stream_open_call")
 		b.defineLabel(miss)
@@ -363,56 +419,59 @@ func (b *MachineCodeBuilder) emitStreamOpen() {
 	b.emitJmpLabel(name + "_fail")
 	b.defineLabel(".stream_open_call")
 	if windows {
-		b.emitBytes(0x48, 0xC7, 0x44, 0x24, 40, 128, 0, 0, 0) // FILE_ATTRIBUTE_NORMAL
+		b.emitX64Form("Write64MemoryStackOffset8", x64RSP, 40)
+		b.emitX64Form("Word32", 128) // FILE_ATTRIBUTE_NORMAL
 		if cancellable {
-			b.emitBytes(0x48, 0xC7, 0x44, 0x24, 40)
-			b.emitU32(0x40000080) // FILE_FLAG_OVERLAPPED | FILE_ATTRIBUTE_NORMAL
+			b.emitX64Form("Write64MemoryStackOffset8", x64RSP, 40)
+			b.emitX64Form("Word32", 0x40000080) // FILE_FLAG_OVERLAPPED | FILE_ATTRIBUTE_NORMAL
 		}
-		b.emitBytes(0x41, 0xB8, 7, 0, 0, 0)                 // mov r8d, share read/write/delete
-		b.emitBytes(0x45, 0x31, 0xC9)                       // xor r9d, r9d (security)
-		b.emitBytes(0x4C, 0x89, 0x54, 0x24, 32)             // [rsp+32] = disposition
-		b.emitBytes(0x48, 0xC7, 0x44, 0x24, 48, 0, 0, 0, 0) // template = NULL
+		b.emitX64MoveInt(x64R8, 7)                   // mov r8d, share read/write/delete
+		b.emitX64Pair32("Xor32", x64R9, x64R9)       // xor r9d, r9d (security)
+		b.emitX64Memory("Store", x64R10, x64RSP, 32) // [rsp+32] = disposition
+		b.emitX64Form("Write64MemoryStackOffset8", x64RSP, 48)
+		b.emitX64Form("Word32", 0) // template = NULL
 		b.emitKernel32Call("CreateFileA")
-		b.emitBytes(0x48, 0x83, 0xF8, 0xFF) // cmp rax, INVALID_HANDLE_VALUE
+		b.emitX64Form("Compare64Imm8", x64RAX, 255) // cmp rax, INVALID_HANDLE_VALUE
 		b.emitJeLabel(name + "_fail")
 		if cancellable {
-			b.emitBytes(0x48, 0x89, 0x44, 0x24, 64)
+			b.emitX64Memory("Store", x64RAX, x64RSP, 64)
 			b.emitMovX64(1, 0)
 			b.emitKernel32Call("GetFileType")
-			b.emitBytes(0x83, 0xF8, 1, 0x48, 0x8B, 0x44, 0x24, 64) // FILE_TYPE_DISK
+			b.emitX64Form("Compare32Imm8", x64RAX, 1)
+			b.emitX64Memory("Load", x64RAX, x64RSP, 64) // FILE_TYPE_DISK
 			b.emitJneLabel(name + "_tag_device")
-			b.emitBytes(0x48, 0x83, 0x7C, 0x24, 56, 2) // append mode
+			b.emitX64Form("Compare64MemoryStackOffset8", x64RSP, 56, 2) // append mode
 			b.emitJeLabel(name + "_tag_append")
-			b.emitBytes(0x48, 0x83, 0xC0, winOverlappedFile)
+			b.emitX64Form("Add64Imm8", x64RAX, uint32(winOverlappedFile))
 			b.emitJmpLabel(name + "_done")
 			b.defineLabel(name + "_tag_append")
-			b.emitBytes(0x48, 0x83, 0xC0, winOverlappedAppend)
+			b.emitX64Form("Add64Imm8", x64RAX, uint32(winOverlappedAppend))
 			b.emitJmpLabel(name + "_done")
 			b.defineLabel(name + "_tag_device")
-			b.emitBytes(0x48, 0x83, 0xC0, winOverlappedDevice)
+			b.emitX64Form("Add64Imm8", x64RAX, uint32(winOverlappedDevice))
 		}
 		b.emitJmpLabel(name + "_done")
 	} else {
 		b.emitStreamSyscall(2, 5)
 		b.emitStreamErrorBranch(name + "_fail")
-		b.emitBytes(0x48, 0xFF, 0xC0) // inc rax; reserve zero for failure
+		b.emitX64Form("Increment", x64RAX) // inc rax; reserve zero for failure
 		b.emitJmpLabel(name + "_done")
 	}
 	b.defineLabel(name + "_fail")
-	b.emitBytes(0x31, 0xC0) // xor eax, eax
+	b.emitX64Pair32("Xor32", x64RAX, x64RAX) // xor eax, eax
 	b.defineLabel(name + "_done")
 	if windows {
-		b.emitBytes(0x48, 0x83, 0xC4, 72)
+		b.emitX64Form("AddSmall", x64RSP, 72)
 	}
-	b.emitBytes(0xC3)
+	b.emitX64Form("Return")
 }
 
 func (b *MachineCodeBuilder) emitWindowsStreamOperation(name, api string) {
 	if usesWindowsIOCancellation(b.target, b.prog) {
 		b.emitMovX64(9, 1)
-		b.emitBytes(0x41, 0x83, 0xE1, 3) // tagged mode
+		b.emitX64Form("And32ExtImm8", x64R9, 3) // tagged mode
 		b.emitJeLabel(name + "_synchronous")
-		b.emitBytes(0x48, 0x83, 0xE1, 0xFC)
+		b.emitX64Form("And64Imm8", x64RCX, 252)
 		if isStreamTransfer(api) {
 			b.emitJmpLabel(name + "_overlapped")
 		}
@@ -421,31 +480,35 @@ func (b *MachineCodeBuilder) emitWindowsStreamOperation(name, api string) {
 	if b.usesAsync && isStreamTransfer(api) {
 		b.emitNativeWaitSafepointArgs(name+"_wait", name+"_platform", 3)
 	}
-	b.emitBytes(0x48, 0x83, 0xEC, 56) // sub rsp, 56
+	b.emitX64Form("SubtractSmall", x64RSP, 56) // sub rsp, 56
 	switch api {
 	case "ReadFile", "WriteFile":
-		b.emitBytes(0x48, 0xC7, 0x44, 0x24, 32, 0, 0, 0, 0) // lpOverlapped = NULL
-		b.emitBytes(0x4C, 0x8D, 0x4C, 0x24, 40)             // r9 = &transferred
+		b.emitX64Form("Write64MemoryStackOffset8", x64RSP, 32)
+		b.emitX64Form("Word32", 0)                    // lpOverlapped = NULL
+		b.emitX64Memory("Address", x64R9, x64RSP, 40) // r9 = &transferred
+	case "GetFileSizeEx":
+		b.emitX64Memory("Address", x64RDX, x64RSP, 40)
 	case "SetFilePointerEx":
-		b.emitBytes(0x4D, 0x89, 0xC1)           // mov r9, r8 (whence)
-		b.emitBytes(0x4C, 0x8D, 0x44, 0x24, 40) // r8 = &position
+		b.emitX64Form("Mov", x64R9, x64R8)            // mov r9, r8 (whence)
+		b.emitX64Memory("Address", x64R8, x64RSP, 40) // r8 = &position
 	}
 	b.emitKernel32Call(api)
-	b.emitBytes(0x85, 0xC0) // test eax, eax
+	b.emitX64Pair32("Test32", x64RAX, x64RAX) // test eax, eax
 	b.emitJeLabel(name + "_fail")
 	switch api {
 	case "ReadFile", "WriteFile":
-		b.emitBytes(0x8B, 0x44, 0x24, 40) // mov eax, transferred (DWORD)
-	case "SetFilePointerEx":
-		b.emitBytes(0x48, 0x8B, 0x44, 0x24, 40) // mov rax, position
+		b.emitX64Form("ReadRegister32StackOffset8", x64RAX, x64RSP, 40) // mov eax, transferred (DWORD)
+	case "SetFilePointerEx", "GetFileSizeEx":
+		b.emitX64Memory("Load", x64RAX, x64RSP, 40) // mov rax, position
 	default:
-		b.emitBytes(0x31, 0xC0) // CloseHandle success -> zero
+		b.emitX64Pair32("Xor32", x64RAX, x64RAX) // CloseHandle success -> zero
 	}
 	b.emitJmpLabel(name + "_done")
 	b.defineLabel(name + "_fail")
-	b.emitBytes(0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF) // mov rax, -1
+	b.emitX64Form("Set64", x64RAX, 0xffffffff) // mov rax, -1
 	b.defineLabel(name + "_done")
-	b.emitBytes(0x48, 0x83, 0xC4, 56, 0xC3)
+	b.emitX64Form("AddSmall", x64RSP, 56)
+	b.emitX64Form("Return")
 	if usesWindowsIOCancellation(b.target, b.prog) && isStreamTransfer(api) {
 		b.emitWindowsOverlappedStreamOperation(name, api)
 	}
@@ -455,16 +518,15 @@ func (b *MachineCodeBuilder) emitStreamSyscall(linux, darwin uint32) {
 	if b.target.OS == "darwin" {
 		linux = 0x2000000 | darwin
 	}
-	b.emitBytes(0xB8) // mov eax, SYS_*
-	b.emitU32(linux)
-	b.emitBytes(0x0F, 0x05) // syscall
+	b.emitX64MoveInt(x64RAX, linux) // mov eax, SYS_*
+	b.emitX64Form("Syscall")        // syscall
 }
 
 func (b *MachineCodeBuilder) emitStreamErrorBranch(fail string) {
 	if b.target.OS == "darwin" {
 		b.emitJbLabel(fail)
 	} else {
-		b.emitBytes(0x48, 0x85, 0xC0) // test rax, rax
+		b.emitX64Form("Test", x64RAX, x64RAX) // test rax, rax
 		b.emitJlLabel(fail)
 	}
 }
@@ -472,7 +534,8 @@ func (b *MachineCodeBuilder) emitStreamErrorBranch(fail string) {
 func (b *MachineCodeBuilder) emitStreamResultBranches(name string) {
 	b.emitStreamErrorBranch(name + "_fail")
 	b.defineLabel(name + "_done")
-	b.emitBytes(0xC3)
+	b.emitX64Form("Return")
 	b.defineLabel(name + "_fail")
-	b.emitBytes(0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0xC3)
+	b.emitX64Form("Set64", x64RAX, 0xffffffff)
+	b.emitX64Form("Return")
 }

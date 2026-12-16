@@ -168,6 +168,11 @@ func TestCleanEnvironment002_PEAndELFBinaryInspection_ZeroGoZeroInterpreter(t *t
 	`
 	windows := backend.Target{OS: "windows", Arch: "amd64"}
 	irProg := lowerTestProgram(t, src, "binary_audit", windows, true)
+	for name := range irProg.Globals {
+		if strings.HasPrefix(name, "__JossSha256Consts::$") || strings.HasPrefix(name, "__JossBlowfishConsts::$") {
+			t.Fatalf("arithmetic-only program retains unused cryptographic table %s", name)
+		}
+	}
 	tempDir := t.TempDir()
 
 	// 1. Build and inspect Windows x86_64 PE32+ executable
