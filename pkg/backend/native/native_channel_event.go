@@ -445,10 +445,10 @@ func (b *MachineCodeBuilder) emitX64AsyncChannelEvents() {
 	case "darwin":
 		b.emitX64Form("Compare64MemoryOffset8", x64RBX, uint32(evOSEvent), 0)
 		b.emitJneLabel(".ev_wait_entry_cas")
-		b.emitX64Register("Push", x64RDI)
+		b.emitX64Register("Push", x64RDI, x64RSI)
 		b.emitX64Pair32("Xor32", x64RDI, x64RDI)
 		b.emitPlatformImportCall("c", "dispatch_semaphore_create")
-		b.emitX64Register("Pop", x64RDI)
+		b.emitX64Register("Pop", x64RSI, x64RDI)
 		b.emitX64Memory("Store", x64RAX, x64RBX, int32(evOSEvent))
 	}
 	b.defineLabel(".ev_wait_entry_cas")
@@ -516,10 +516,10 @@ func (b *MachineCodeBuilder) emitX64AsyncChannelEvents() {
 		b.emitX64Memory("Load", x64RCX, x64RCX, int32(evOSEvent))
 		b.emitPlatformImportCall("kernel32.dll", "SetEvent")
 	case "darwin":
-		b.emitX64Register("Push", x64RDI)
+		b.emitX64Register("Push", x64RDI, x64RSI)
 		b.emitX64Memory("Load", x64RDI, x64RCX, int32(evOSEvent))
 		b.emitPlatformImportCall("c", "dispatch_semaphore_signal")
-		b.emitX64Register("Pop", x64RDI)
+		b.emitX64Register("Pop", x64RSI, x64RDI)
 	default:
 		b.emitX64Register("Push", x64RDI, x64RSI)
 		b.emitX64Memory("Address", x64RDI, x64RCX, int32(evOSEvent))
@@ -550,10 +550,10 @@ func (b *MachineCodeBuilder) emitX64AsyncChannelEvents() {
 		if b.target.OS == "windows" {
 			b.emitPlatformImportCall("kernel32.dll", "CloseHandle")
 		} else {
-			b.emitX64Register("Push", x64RDI)
+			b.emitX64Register("Push", x64RDI, x64RSI)
 			b.emitX64Form("Mov", x64RDI, x64RCX)
 			b.emitPlatformImportCall("c", "dispatch_release")
-			b.emitX64Register("Pop", x64RDI)
+			b.emitX64Register("Pop", x64RSI, x64RDI)
 		}
 		b.defineLabel(".ev_destroy_pool")
 	}
