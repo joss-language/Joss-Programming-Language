@@ -2,14 +2,10 @@ package native
 
 import (
 	"github.com/jossecurity/joss/pkg/ir"
-	"runtime"
 	"testing"
 )
 
 func TestArithmeticPlansJIT(t *testing.T) {
-	if runtime.GOOS == "windows" && runtime.GOARCH == "arm64" {
-		t.Skip("Windows ARM64 JIT is unavailable")
-	}
 	for _, tc := range []struct {
 		op   ir.Opcode
 		x, y int64

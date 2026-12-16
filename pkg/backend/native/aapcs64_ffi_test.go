@@ -47,7 +47,16 @@ func TestAAPCS64ExternClassifiesRegistersAndSpillsOverflowArgs(t *testing.T) {
 }
 
 func TestDarwinARM64AddressRelocationUsesPositionIndependentADRPADD(t *testing.T) {
-	builder := NewARM64Builder(Target{OS: "darwin", Arch: "arm64"}, false)
+	checkPositionIndependentARM64Address(t, "darwin")
+}
+
+func TestWindowsARM64AddressRelocationUsesPositionIndependentADRPADD(t *testing.T) {
+	checkPositionIndependentARM64Address(t, "windows")
+}
+
+func checkPositionIndependentARM64Address(t *testing.T, os string) {
+	t.Helper()
+	builder := NewARM64Builder(Target{OS: os, Arch: "arm64"}, false)
 	builder.emitLoadDataAddr(regX16, 0x234)
 	code := builder.text.Bytes()
 	if err := builder.applyRelocations(code, 0x1000, 0, 0x5000); err != nil {

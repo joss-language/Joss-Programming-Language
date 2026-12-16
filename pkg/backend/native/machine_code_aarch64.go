@@ -132,15 +132,12 @@ func (j *ARM64JITExecutable) Free() error {
 }
 
 // CompileInMemory uses the same ARM64 emitter as AOT, then applies image-base
-// relocations to the allocated memory image. Windows ARM64 currently permits
-// only a pure core subset until its operating-system primitives are emitted.
+// relocations to the allocated memory image. Win32 and Unix imports both use
+// per-image slots resolved before the text pages become executable.
 func (b *ARM64Builder) CompileInMemory(prog *ir.Program) (InMemoryExecutable, error) {
 	host := HostTarget()
 	if runtime.GOARCH != "arm64" || b.target != host {
 		return nil, fmt.Errorf("ARM64 in-memory JIT requires the current ARM64 target (host %s, requested %s)", host, b.target)
-	}
-	if runtime.GOOS == "windows" {
-		return nil, fmt.Errorf("JOSS-NATIVE-001: Windows ARM64 JIT no está disponible hasta implementar resolución IAT en memoria; use AOT")
 	}
 	if usesLinkedProcessCancellation(b.target, prog) {
 		return nil, fmt.Errorf("JOSS-NATIVE-001: cancellable Unix process waits require a linked native executable")
@@ -2782,7 +2779,10 @@ func (b *ARM64Builder) applyRelocationsAt(textBytes []byte, textRVA, rodataRVA, 
 	if b.registers.err != nil {
 		return b.registers.err
 	}
-	return (imageRelocations{text: textRVA, rodata: rodataRVA, data: dataRVA, labels: b.labels, imports: b.dynamicIATRVAs, arm64: true, base: baseAddr, pie: b.target.OS == "darwin"}).apply(textBytes, b.relocs)
+	// Both loaders may move the whole image. Keep data and import references
+	// page-relative using the same verified address plan as Mach-O.
+	pie := b.target.OS == "darwin" || b.target.OS == "windows"
+	return (imageRelocations{text: textRVA, rodata: rodataRVA, data: dataRVA, labels: b.labels, imports: b.dynamicIATRVAs, arm64: true, base: baseAddr, pie: pie}).apply(textBytes, b.relocs)
 }
 
 // emitProgram is the shared ARM64 instruction pipeline for both executable-file

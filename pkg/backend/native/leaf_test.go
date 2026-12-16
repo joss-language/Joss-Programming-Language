@@ -5,7 +5,6 @@ import (
 	"errors"
 	"github.com/jossecurity/joss/pkg/ir"
 	"io"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -27,9 +26,6 @@ func TestJossSeedLeafJITAndAOT(t *testing.T) {
 				t.Fatalf("AOT trace or image missing: %v", err)
 			}
 		})
-	}
-	if runtime.GOOS == "windows" && runtime.GOARCH == "arm64" {
-		t.Skip("Windows ARM64 JIT is unavailable")
 	}
 	emitter := SelectCodeEmitter(HostTarget(), false)
 	exe, err := emitter.CompileInMemory(leafProgram())
@@ -102,9 +98,6 @@ func TestJossSeedLeafInternalArguments(t *testing.T) {
 				if err != nil || !strings.Contains(trace, "Joss leaf v1 calculate param_"+tc.name+" ") {
 					t.Fatalf("%s: missing leaf or compile error: %v", arch, err)
 				}
-			}
-			if runtime.GOOS == "windows" && runtime.GOARCH == "arm64" {
-				t.Skip("Windows ARM64 JIT is unavailable")
 			}
 			exe, err := SelectCodeEmitter(HostTarget(), false).CompileInMemory(prog)
 			if err != nil {

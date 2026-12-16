@@ -38,7 +38,7 @@ jobs:
             os: macos-15-intel
             arch: amd64
           - label: macOS arm64
-            os: macos-latest
+            os: macos-15
             arch: arm64
     steps:
       - uses: actions/checkout@v4
@@ -54,16 +54,36 @@ jobs:
         run: test "$(go env GOARCH)" = "$EXPECTED_ARCH"
 
       - name: Run Architecture, Go, Joss Stdlib & Zero Rust/C11 Gates
+        id: contracts
         run: go test -count=1 -v ./tools/nativeinventory ./tests/architecture
 
+      - name: Diagnose the frozen AOT probe on macOS
+        if: failure() && runner.os == 'macOS' && steps.contracts.outcome == 'failure'
+        shell: bash
+        run: |
+          go build -o "$RUNNER_TEMP/joss" ./cmd/joss
+          cp tools/nativeinventory/testdata/probe.joss "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP"
+          ./joss build probe.joss -o probe
+          otool -l probe
+          lldb --batch -o run -k 'thread backtrace' -k 'disassemble --pc --count 12' ./probe
+
       - name: Verify bounds proofs and JIT publication on the host
+        if: "!cancelled()"
         run: go test -count=1 -v ./pkg/ir ./pkg/jit
 
+      - name: Exercise host arithmetic, comparisons and JIT entry points
+        if: "!cancelled()"
+        run: go test -count=1 -v ./pkg/backend/native -run 'Test(ArithmeticPlansJIT|ComparisonPlansJIT|ComparisonBranchLifetime|JossSeedLeaf|WindowsARM64AddressRelocation|ARM64WindowsCoreRuntime)'
+
       - name: Verify privileged units and transitive dependencies
+        if: "!cancelled()"
         run: go test -count=1 -v ./pkg/analyzer ./std -run 'Authority|Privileged|PrivilegeIsolation'
 
       - name: Compare memory checks in the CLI and standalone executable
+        if: "!cancelled()"
         run: go test -count=1 -v ./tests/native -run '^(TestDifferential_BoundsAfterAliasedMutation|TestDifferential_ClosureLocalAfterEarlyReturn|TestDifferential_InternalMemoryRejectedBeforeEmission|TestNative_UnsafeRawPointerLoadStore|TestDifferential_ResourceAndViewLifetime)$'
 
       - name: Run Native Memory::* Diagnostics & Leak Growth Guard
+        if: "!cancelled()"
         run: go test -v ./tests/native -run 'TestNative_(Memory|RuntimeGC|GCReleases|AsyncRetainsRequestCapture|AsyncAfterClosedRequest|ConcurrentAwait)|TestDifferential_Native(Channel|Future|GCPauseMetrics)|TestWhiteBoxAudit_07_WebSocketsCronSitemapIndexNowSMTP/websocket'

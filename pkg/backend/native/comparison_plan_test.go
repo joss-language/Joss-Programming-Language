@@ -2,16 +2,12 @@ package native
 
 import (
 	"math"
-	"runtime"
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/ir"
 )
 
 func TestComparisonPlansJIT(t *testing.T) {
-	if runtime.GOOS == "windows" && runtime.GOARCH == "arm64" {
-		t.Skip("Windows ARM64 JIT is unavailable")
-	}
 	predicates := []ir.Opcode{ir.OpCmpEq, ir.OpCmpNe, ir.OpCmpLt, ir.OpCmpLe, ir.OpCmpGt, ir.OpCmpGe, ir.OpSpaceship}
 	for _, tc := range []struct {
 		left, right float64
@@ -51,9 +47,6 @@ func TestComparisonPlansJIT(t *testing.T) {
 }
 
 func TestComparisonBranchLifetime(t *testing.T) {
-	if runtime.GOOS == "windows" && runtime.GOARCH == "arm64" {
-		t.Skip("Windows ARM64 JIT is unavailable")
-	}
 	for _, tc := range []struct {
 		op   ir.Opcode
 		want int

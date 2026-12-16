@@ -2,6 +2,7 @@ package native_test
 
 import (
 	"bytes"
+	"debug/pe"
 	"encoding/binary"
 	"runtime"
 	"strings"
@@ -31,6 +32,15 @@ func TestARM64WindowsCoreRuntimeUsesWin32Imports(t *testing.T) {
 	}
 	if !bytes.Contains(binaryImage, []byte("KERNEL32.dll\x00")) {
 		t.Fatal("Windows ARM64 allocator is missing its kernel32 import descriptor")
+	}
+	image, err := pe.NewFile(bytes.NewReader(binaryImage))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer image.Close()
+	header, ok := image.OptionalHeader.(*pe.OptionalHeader64)
+	if !ok || image.Machine != pe.IMAGE_FILE_MACHINE_ARM64 || header.DllCharacteristics&0x160 != 0x160 {
+		t.Fatal("Windows ARM64 requires a relocatable PE32+ image with ASLR and NX")
 	}
 }
 

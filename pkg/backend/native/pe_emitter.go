@@ -344,13 +344,17 @@ func EmitPE32PlusExecutableForArch(layout *PEImageLayout, textBytes []byte, data
 	_ = binary.Write(&out, binary.LittleEndian, uint32(headersFileSize))  // SizeOfHeaders
 	_ = binary.Write(&out, binary.LittleEndian, uint32(0))                // CheckSum
 	_ = binary.Write(&out, binary.LittleEndian, subsystem)                // Subsystem
-	_ = binary.Write(&out, binary.LittleEndian, uint16(0x0100))           // DllCharacteristics (NX_COMPAT)
-	_ = binary.Write(&out, binary.LittleEndian, uint64(0x00400000))       // SizeOfStackReserve (4 MB)
-	_ = binary.Write(&out, binary.LittleEndian, uint64(0x00010000))       // SizeOfStackCommit (64 KB)
-	_ = binary.Write(&out, binary.LittleEndian, uint64(0x01000000))       // SizeOfHeapReserve (16 MB)
-	_ = binary.Write(&out, binary.LittleEndian, uint64(0x00010000))       // SizeOfHeapCommit (64 KB)
-	_ = binary.Write(&out, binary.LittleEndian, uint32(0))                // LoaderFlags
-	_ = binary.Write(&out, binary.LittleEndian, uint32(16))               // NumberOfRvaAndSizes
+	dllCharacteristics := uint16(0x0100)                                  // NX_COMPAT
+	if machine == 0xAA64 {
+		dllCharacteristics |= 0x0040 | 0x0020 // DYNAMIC_BASE | HIGH_ENTROPY_VA
+	}
+	_ = binary.Write(&out, binary.LittleEndian, dllCharacteristics)
+	_ = binary.Write(&out, binary.LittleEndian, uint64(0x00400000)) // SizeOfStackReserve (4 MB)
+	_ = binary.Write(&out, binary.LittleEndian, uint64(0x00010000)) // SizeOfStackCommit (64 KB)
+	_ = binary.Write(&out, binary.LittleEndian, uint64(0x01000000)) // SizeOfHeapReserve (16 MB)
+	_ = binary.Write(&out, binary.LittleEndian, uint64(0x00010000)) // SizeOfHeapCommit (64 KB)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0))          // LoaderFlags
+	_ = binary.Write(&out, binary.LittleEndian, uint32(16))         // NumberOfRvaAndSizes
 
 	// Data Directories (16 * 8 = 128 bytes)
 	var dataDirs [16][2]uint32
