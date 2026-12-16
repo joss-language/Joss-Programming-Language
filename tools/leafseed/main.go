@@ -35,6 +35,7 @@ func run(check bool, compiler string) error {
 	if err != nil {
 		return err
 	}
+	driver = leaf.CanonicalSource(driver)
 	if check {
 		return leaf.Verify(ref.SHA256, driver)
 	}

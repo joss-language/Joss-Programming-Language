@@ -1,6 +1,7 @@
 package nativeleaf
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"testing"
@@ -21,6 +22,16 @@ func TestEmbeddedLeafSeedInputs(t *testing.T) {
 	}
 	if err = Verify(ref.SHA256, driver); err != nil {
 		t.Fatal(err)
+	}
+	windows := bytes.ReplaceAll(CanonicalSource(driver), []byte("\n"), []byte("\r\n"))
+	if err = Verify(ref.SHA256, windows); err != nil {
+		t.Fatalf("CRLF driver: %v", err)
+	}
+	if err = Verify(ref.SHA256, append(windows, ' ')); err == nil {
+		t.Fatal("accepted altered driver")
+	}
+	if got := string(CanonicalSource([]byte("a\r\nb\rc\n"))); got != "a\nb\rc\n" {
+		t.Fatalf("source changed: %q", got)
 	}
 	src, err := Source()
 	if err != nil {

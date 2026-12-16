@@ -6,7 +6,7 @@ func AMD64Preserved() []int { return []int{3, 12, 13, 14, 15} }
 func ARM64Preserved() []int { return []int{19, 20, 21, 22, 23, 24, 25, 26, 27, 28} }
 
 func init() {
-	artifact.Source = "260231132911f61fd6a74d8268093b74ad84288a41a08ba3da3659d956119116"
+	artifact.Source = "8ec778b4250f214b9a415645ab44a9c1e423717c45b7a5ec18b5e58c67fa5727"
 	artifact.Payload = "b539e82cbdb8186c26f0864d03c7cd8e8b470eb7e1fd911605f3b3226e6b0170"
 	artifact.Reference = "7fb8dc2990430c3c64f980c0baf0737195edf20636c32e9003dfb24db376af59"
 	artifact.Driver = "c9b60419a3f757d035c9d208173f39d8f74d95d811ff4a368797b0592e2c171c"

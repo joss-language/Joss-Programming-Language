@@ -17,6 +17,15 @@ import (
 //go:embed *.joss isa/*.joss
 var sources embed.FS
 
+// CanonicalSource matches the LF representation of Joss files in Git.
+// Use these same bytes for both compilation and the seed fingerprint.
+func CanonicalSource(b []byte) []byte {
+	if !bytes.Contains(b, []byte("\r\n")) {
+		return b
+	}
+	return bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
+}
+
 func Source() ([]byte, error) {
 	var out bytes.Buffer
 	err := fs.WalkDir(sources, ".", func(path string, d fs.DirEntry, err error) error {
@@ -27,7 +36,7 @@ func Source() ([]byte, error) {
 		if err != nil {
 			return err
 		}
-		out.Write(b)
+		out.Write(CanonicalSource(b))
 		out.WriteByte('\n')
 		return nil
 	})
@@ -237,7 +246,7 @@ func Lookup(cpu, operation string, left, right int64) (string, bool, error) {
 }
 
 func Verify(reference string, driver []byte) error {
-	if reference != artifact.Reference || digest(driver) != artifact.Driver {
+	if reference != artifact.Reference || digest(CanonicalSource(driver)) != artifact.Driver {
 		return fmt.Errorf("leaf generator inputs have changed")
 	}
 	_, err := load()
