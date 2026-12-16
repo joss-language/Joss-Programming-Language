@@ -80,10 +80,22 @@ public class JossOS {
     }
 
     public static func copyRaw(int $destination, int $source, int $bytes) : void {
-        (($destination != 0) && ($source != 0) && ($bytes > 0)) ? {
-            unsafe {
-                joss_raw_copy($destination, $source, $bytes)
+        guard ($destination != 0 && $source != 0 && $bytes > 0 && $destination != $source) : {
+            return
+        }
+        // The physical copy runs forward. A right shift must consume the
+        // tail first, in disjoint chunks, without allocating a scratch buffer.
+        ($destination > $source) ? {
+            int $gap = $destination - $source
+            while ($bytes > $gap) {
+                $bytes = $bytes - $gap
+                unsafe {
+                    joss_raw_copy($destination + $bytes, $source + $bytes, $gap)
+                }
             }
+        }
+        unsafe {
+            joss_raw_copy($destination, $source, $bytes)
         }
     }
 

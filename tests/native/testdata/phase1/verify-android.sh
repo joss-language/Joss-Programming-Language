@@ -14,4 +14,11 @@ for name in limits systems; do
     cmp "$name.stdout" actual.stdout
     printf '%s passed\n' "$name"
 done
+for name in transfer growth buffer; do
+    chmod 700 "$name"
+    "./$name" >actual.stdout 2>actual.stderr
+    test ! -s actual.stderr
+    test ! -s actual.stdout
+    printf '%s passed\n' "$name"
+done
 printf 'Android API %s %s AOT passed at %s\n' "$(/system/bin/getprop ro.build.version.sdk)" "$abi" "$(cat revision)"

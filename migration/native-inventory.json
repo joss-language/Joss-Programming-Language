@@ -367,7 +367,7 @@
       "std/sys/file_reader.joss:__joss_read_contents": 3,
       "std/sys/file_reader.joss:__joss_read_open_file": 3,
       "std/sys/os.joss:JossOS_allocRaw": 1,
-      "std/sys/os.joss:JossOS_copyRaw": 1,
+      "std/sys/os.joss:JossOS_copyRaw": 2,
       "std/sys/os.joss:JossOS_fcloseRaw": 1,
       "std/sys/os.joss:JossOS_fileStreamNeedsCursorPermit": 1,
       "std/sys/os.joss:JossOS_fileStreamReadCapacity": 1,

@@ -490,6 +490,63 @@ runRegionProbe()
 	}
 }
 
+const transferProbe = `
+public func main(): int {
+    int $base = __joss_raw_allocate(48, 1)
+    guard ($base != 0 && $base % 16 == 0) : { return 1 }
+    guard (__joss_mem_read_word($base + 40) == 0) : { return 2 }
+    __joss_mem_write_word($base, 1)
+    __joss_mem_write_word($base + 8, 2)
+    __joss_mem_write_word($base + 16, 3)
+    JossOS::copyRaw($base + 3, $base, 21)
+    guard (__joss_mem_read_word($base) == 16777217) : { return 3 }
+    guard (__joss_mem_read_word($base + 8) == 33554432) : { return 4 }
+    guard (__joss_mem_read_word($base + 16) == 50331648) : { return 5 }
+    JossOS::copyRaw($base, $base + 3, 21)
+    JossOS::copyRaw($base + 9, $base, 17)
+    guard (__joss_mem_read_word($base + 8) == 258) : { return 6 }
+    guard (__joss_mem_read_word($base + 16) == 512) : { return 7 }
+    guard (__joss_mem_read_word($base + 24) == 768) : { return 8 }
+    guard (__joss_raw_resize($base, 48, -1) == 0) : { return 9 }
+    guard (__joss_mem_read_word($base) == 1) : { return 10 }
+    __joss_raw_release($base)
+    return 0
+}`
+
+func TestNativeMemoryTransfer(t *testing.T) {
+	const name = "<std/mem/transfer_probe.joss>"
+	assertNativeProbeSuccess(t, lowerTestProgram(t, transferProbe, name, backend.HostTarget(), true))
+}
+
+// Export only fixed test sources. An external file must never acquire a
+// standard-library grant through the test harness.
+func TestAndroidMemoryImages(t *testing.T) {
+	dir := os.Getenv("JOSS_ANDROID_PROBE_DIR")
+	if dir == "" {
+		dir = t.TempDir()
+	}
+	target := backend.Target{OS: "android", Arch: "arm64"}
+	for _, probe := range []struct{ name, source string }{
+		{"transfer", transferProbe},
+		{"growth", memoryGrowthProbe},
+		{"buffer", bufferOwnerSource},
+	} {
+		t.Run(probe.name, func(t *testing.T) {
+			unit := "<std/mem/" + probe.name + "_probe.joss>"
+			if probe.name == "buffer" {
+				unit = "buffer_owner"
+			}
+			program := lowerTestProgram(t, probe.source, unit, target, true)
+			path := filepath.Join(dir, probe.name)
+			if _, err := backend.BuildProgram(program, backend.BuildOptions{
+				Target: target, Backend: backend.BackendAuto, OutputPath: path,
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestNative_PureJossOSMemory(t *testing.T) {
 	src := `
 public func runOSMemProbe(): void {
@@ -498,8 +555,29 @@ public func runOSMemProbe(): void {
 		print("FAIL_ALLOC")
 		return
 	}
+	(($buf % 16) != 0) ? { print("FAIL_ALIGNMENT") }
+	__joss_mem_write_word($buf, 1)
+	__joss_mem_write_word($buf + 8, 2)
+	JossOS::copyRaw($buf + 1, $buf, 15)
+	((__joss_mem_read_word($buf) != 257) || (__joss_mem_read_word($buf + 8) != 512)) ? {
+		print("FAIL_OVERLAP_RIGHT")
+	}
+	JossOS::copyRaw($buf, $buf + 1, 15)
+	JossOS::copyRaw($buf, $buf, 16)
+	JossOS::copyRaw($buf + 1, $buf, 0)
+	((__joss_mem_read_word($buf) != 1) || (__joss_mem_read_word($buf + 8) != 2)) ? {
+		print("FAIL_OVERLAP_LEFT")
+	}
 	__joss_mem_write_word($buf, 123)
 	__joss_mem_write_word($buf + 8, 258)
+	((__joss_raw_allocate(-1, 1) != 0) || (__joss_raw_resize($buf, 24, -1) != 0)) ? {
+		print("FAIL_NEGATIVE_SIZE")
+		return
+	}
+	((__joss_raw_resize($buf, -1, 24) != 0) || (__joss_raw_reallocate($buf, -1) != 0)) ? {
+		print("FAIL_NEGATIVE_SIZE")
+		return
+	}
 	int $copy = JossOS::allocRaw(24)
 	guard ($copy != 0) : {
 		JossOS::freeRaw($buf)

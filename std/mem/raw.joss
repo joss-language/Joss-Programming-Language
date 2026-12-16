@@ -2,6 +2,7 @@
 // wrapped by arenas, owned scopes or the Mini-GC. JossOS allocates and releases
 // memory using the backend's native page primitives.
 public func __joss_raw_allocate(int $bytes, int $zeroed): int {
+    ($bytes < 0) ? { return 0 }
     int $size = ($bytes > 0) ? $bytes : 1
     int $ptr = JossOS::allocRaw($size)
     (($ptr != 0) && ($zeroed != 0)) ? {
@@ -11,6 +12,7 @@ public func __joss_raw_allocate(int $bytes, int $zeroed): int {
 }
 
 public func __joss_raw_resize(int $ptr, int $oldBytes, int $newBytes) : int {
+    ($oldBytes < 0 || $newBytes < 0) ? { return 0 }
     int $size = ($newBytes > 0) ? $newBytes : 1
     int $next = JossOS::allocRaw($size)
     ($next == 0) ? {
@@ -29,6 +31,7 @@ public func __joss_raw_resize(int $ptr, int $oldBytes, int $newBytes) : int {
 // Compatibility resize for native modules whose legacy ABI does not expose
 // the previous allocation size. The ownership decision still resides in Joss.
 public func __joss_raw_reallocate(int $ptr, int $newBytes) : int {
+    ($newBytes < 0) ? { return 0 }
     int $size = ($newBytes > 0) ? $newBytes : 1
     return JossOS::reallocRaw($ptr, $size)
 }

@@ -4,7 +4,7 @@
 
 ## Continuidad
 
-**Estado actual** · Fase 1 verificada en `327bc61e`. Revalidación de la fase 2. La referencia congelada sigue en `296cb7ae`. El alcance llega hasta la fase 6 inclusive. La fase 7 queda fuera de este encargo. Conservar la referencia hasta demostrar las condiciones de retirada.
+**Estado actual** · Fase 1 verificada en `327bc61e` y fase 2 en `f33e84c6`. Fase activa 3.1. La referencia congelada sigue en `296cb7ae`. El alcance llega hasta la fase 6 inclusive. La fase 7 queda fuera de este encargo. Conservar la referencia hasta demostrar las condiciones de retirada.
 
 **Decisión del proyecto** · Una mejora semántica se escribe una vez en Joss y llega a todas las arquitecturas. Al cerrar **3.5**, solo se permite emisión mecánica y el soporte mínimo de ejecución. Al cerrar **5.2**, se puede construir sin el emisor heredado. En **6** se elimina físicamente el 100 % de la emisión manual, incluidos auxiliares. En **7** se completa el autoalojamiento.
 
@@ -19,7 +19,7 @@
 | Fase | Entrega que habilita la siguiente | Estado |
 |---|---|---|
 | 1 | Inventario, referencia de comportamiento, verificación y publicación JIT | Verificada |
-| 2 | Tipos, propiedad, préstamos, regiones y vistas | En curso |
+| 2 | Tipos, propiedad, préstamos, regiones y vistas | Verificada |
 | 3.1–3.4 | Primitivas mínimas y migración de algoritmos | En curso |
 | 3.5 | Una implementación Joss de cada comportamiento, incluidas HTTP y WS | En curso |
 | 4 | Optimización medida y verificada | En curso |
@@ -32,6 +32,9 @@
 Estados admitidos: pendiente, en curso, bloqueada, verificada. Para marcar una fase verificada, adjuntar resultados de sus criterios y de la validación transversal. Una plataforma omitida o una prueba saltada quedan pendientes.
 
 ### Último relevo
+
+- **446 · Cierre de 2** · Pasaron la [CI general](https://github.com/joss-language/Joss-Programming-Language/actions/runs/49921965969) y la [matriz](https://github.com/joss-language/Joss-Programming-Language/actions/runs/49921964247) en `f33e84c6`. En macOS Intel el contador de recolecciones de WebSocket permaneció en cero la primera vez. Pasó al repetir el trabajo sin cambios. Causa por confirmar. En Android físico API 37 arm64-v8a se ejecutaron con éxito `limits` y `systems` del [artefacto](https://github.com/joss-language/Joss-Programming-Language/actions/runs/49921964247/artifacts/17055343904) tras validar hashes, sin errores ni diferencias de salida. Pasaron localmente los controles de la sección 7, el inventario, la matriz y las semillas (999,279 s en tests/native). Persisten los avisos de npm.
+- **447 · Fase 3.1** · La sonda de copia desplazada un byte a la derecha falló antes del cambio en Windows AMD64. La implementación común de `JossOS::copyRaw` consume la cola antes de reutilizar los bytes de origen. Los tamaños negativos fallan en los tres adaptadores de reserva. Pasaron localmente las pruebas de transferencias, alineación, reserva, crecimiento y buffer. Verificar en los demás destinos, incluido Android real, antes del cierre. El paso de Android de Actions ejecuta ELF en Linux ARM64 y genera el paquete para el dispositivo.
 
 - **445 · Fase 2** · `AnalyzeStorage` propaga el escape al empaquetar y desempaquetar mixed. El sufijo `_free` en una llamada desconocida ya no demuestra que el argumento quede local. Se mantiene la prueba de un destructor vacío. Pasaron `TestAnalyzeStorageMixedAndCallEscape`, las pruebas de almacenamiento y fase 4 del IR y `TestDifferential_Phase2SystemsSafeBufferAndCollection` en Windows AMD64. La sonda de sistemas en `tests/native/testdata/phase2` compara los bytes completos y comparte la entrada entre la matriz de escritorio y Android. Pendiente repetir esta sonda en los destinos y validar el conjunto completo.
 

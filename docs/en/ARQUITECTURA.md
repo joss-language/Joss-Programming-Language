@@ -263,6 +263,12 @@ the optimizer may only remove or forward stores whose destination is a known
 `AllocaInst`. External memory, arena chunks, and mini-GC headers always retain
 their side effects.
 
+In privileged code, `JossOS::copyRaw` supports valid overlapping ranges.
+When the destination starts inside the source at a higher address, it copies
+disjoint chunks from the end without allocating temporary storage. Allocation
+and resize helpers in `std/mem/raw.joss` return zero for negative sizes and
+retain the original block if resizing fails.
+
 The effective native-memory policy lives in `std/mem/`: `arena.joss` creates,
 grows, measures, resets, and destroys arenas and `JossOwnedScope`; `gc.joss`
 allocates, discovers roots, marks, traces, and sweeps the Mini-GC;

@@ -262,6 +262,12 @@ otimizador só pode remover ou encaminhar stores cujo destino seja um
 `AllocaInst` conhecido. Memória externa, chunks do arena e headers do mini-GC
 sempre preservam seus efeitos laterais.
 
+Em código privilegiado, `JossOS::copyRaw` aceita intervalos válidos sobrepostos.
+Quando o destino começa dentro da origem em um endereço maior, a cópia começa
+pelo fim em blocos disjuntos, sem alocar memória auxiliar. As funções de alocação
+e redimensionamento de `std/mem/raw.joss` retornam zero para tamanhos negativos
+e preservam o bloco original se o redimensionamento falhar.
+
 A política efetiva de memória nativa vive em `std/mem/`: `arena.joss` cria,
 expande, mede, reinicia e destrói arenas e `JossOwnedScope`; `gc.joss` aloca,
 descobre raízes, marca, rastreia e varre o Mini-GC; `buffer.joss` controla a

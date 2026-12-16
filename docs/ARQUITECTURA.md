@@ -264,6 +264,12 @@ un bloque `unsafe`. El IR los representa mediante `LoadInst`, `StoreInst` y
 sea un `AllocaInst` conocido. La memoria externa, los chunks del arena y los
 headers del mini-GC conservan siempre sus efectos laterales.
 
+En el código privilegiado, `JossOS::copyRaw` admite rangos válidos que se solapan.
+Si el destino empieza dentro del origen y a su derecha, copia desde el final en
+bloques disjuntos sin reservar memoria auxiliar. Los adaptadores de reserva y
+redimensionamiento de `std/mem/raw.joss` devuelven cero ante tamaños negativos
+y conservan el bloque original cuando falla el cambio de tamaño.
+
 La política efectiva de memoria nativa vive en `std/mem/`: `arena.joss` crea,
 crece, mide, reinicia y destruye arenas y `JossOwnedScope`; `gc.joss` asigna,
 descubre raíces, marca, traza y barre el Mini-GC; `buffer.joss` controla la
