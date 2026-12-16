@@ -132,7 +132,7 @@ jobs:
 
       - name: Check memory transfers, allocation failure and buffer ownership
         if: "!cancelled()"
-        run: go test -count=1 -v ./tests/native -run '^(TestNative_PureJossOSMemory|TestNativeMemoryTransfer|TestNativeCheckedMemoryGrowth|TestNativeJossBufferOwner)$'
+        run: go test -count=1 -v ./tests/native -run '^(TestNative_PureJossOSMemory|TestNativeMemoryTransfer|TestNativeCheckedMemoryGrowth|TestNativeJossBufferOwner|TestDifferential_TimerUnits|TestTaskTimerLifetime|TestDifferential_TimeBuiltinUsesUnixWallClock)$'
 
       - name: Run Native Memory::* Diagnostics & Leak Growth Guard
         if: "!cancelled()"
