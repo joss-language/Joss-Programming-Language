@@ -134,10 +134,11 @@ O caminho nativo centraliza lowering e verificação em `ir.LowerAndVerify`.
 e preservam a etapa do erro de lowering ou verificação. JIT e AOT compartilham
 a emissão de instruções x86_64; diferem apenas ao publicar o código em memória
 ou em um executável. O JIT em memória também tem um caminho ARM64 Unix, com
-relocations e páginas de código RX separadas dos dados RW. O Windows ARM64 tem
-suporte AOT `emit-only` para memória, console, arquivos e encerramento por
-imports Win32 (`VirtualAlloc`, `WriteFile`, `CreateFileA` e `ExitProcess`), mas
-o JIT falha com `JOSS-NATIVE-001` até existir resolução IAT em memória.
+relocations e páginas de código RX separadas dos dados RW. No Windows ARM64,
+o executável PE usa endereços relativos à página e permite a aleatorização do
+endereço de carga. O JIT resolve as importações Win32 na tabela de cada imagem
+antes de publicar o código com permissões de leitura e execução. A classificação
+`emit-only` continua até a verificação do conjunto de serviços no destino.
 Primitivas POSIX sem adapter Windows, incluindo `__joss_syscall`, falham antes
 da emissão PE; assim um binário Windows nunca incorpora syscalls Unix.
 

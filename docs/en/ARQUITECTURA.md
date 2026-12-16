@@ -135,10 +135,11 @@ input and preserve whether an error occurred during lowering or verification.
 JIT and AOT share x86_64 instruction emission; they differ only in publishing
 code to memory or an executable container. The in-memory JIT also has an ARM64
 Unix path with relocations and RX code pages separated from RW data pages.
-Windows ARM64 has `emit-only` AOT support for memory, console output, files,
-and process termination through Win32 imports (`VirtualAlloc`, `WriteFile`,
-`CreateFileA`, and `ExitProcess`), but JIT fails with `JOSS-NATIVE-001` until
-in-memory IAT resolution exists. POSIX primitives without a Windows adapter,
+On Windows ARM64 the PE executable uses page-relative addresses and supports
+load address randomization. The JIT resolves Win32 imports in each image's
+import address table before publishing the code with read and execute permissions.
+The target retains its `emit-only` rating until the full set of services has
+been verified on the host. POSIX primitives without a Windows adapter,
 including `__joss_syscall`, fail before PE emission, so a Windows binary never
 embeds Unix syscalls.
 

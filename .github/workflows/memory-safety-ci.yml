@@ -14,6 +14,35 @@ permissions:
   contents: read
 
 jobs:
+  android-image:
+    name: Android ARM64 AOT image (Linux ARM64 smoke only)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Cross-build and compare the static ELF on Linux ARM64
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          go build -o "$RUNNER_TEMP/joss" ./cmd/joss
+          cd tests/native/testdata/phase1
+          "$RUNNER_TEMP/joss" build limits.joss --target android-arm64 -o limits
+          readelf -h limits | grep -E 'Machine:.*AArch64'
+          ./limits >"$RUNNER_TEMP/actual.stdout" 2>"$RUNNER_TEMP/actual.stderr"
+          test ! -s "$RUNNER_TEMP/actual.stderr"
+          cmp limits.stdout "$RUNNER_TEMP/actual.stdout"
+          echo "$GITHUB_SHA" >revision
+          sha256sum limits limits.joss limits.stdout revision >SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase1-android-arm64
+          path: tests/native/testdata/phase1/
+          if-no-files-found: error
+
   static-gates-and-native-guard:
     name: Static Go/Joss Gates & Native Memory Guard (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
@@ -57,16 +86,19 @@ jobs:
         id: contracts
         run: go test -count=1 -v ./tools/nativeinventory ./tests/architecture
 
-      - name: Diagnose the frozen AOT probe on macOS
+      - name: Diagnose AOT programs with and without imports on macOS
         if: failure() && runner.os == 'macOS' && steps.contracts.outcome == 'failure'
         shell: bash
         run: |
           go build -o "$RUNNER_TEMP/joss" ./cmd/joss
           cp tools/nativeinventory/testdata/probe.joss "$RUNNER_TEMP/"
           cd "$RUNNER_TEMP"
-          ./joss build probe.joss -o probe
-          otool -l probe
-          lldb --batch -o run -k 'thread backtrace' -k 'disassemble --pc --count 12' ./probe
+          echo 'print(42)' >minimal.joss
+          for name in minimal probe; do
+            ./joss build "$name.joss" -o "$name"
+            otool -l "$name"
+            lldb --batch -o 'settings set target.disable-aslr false' -o run -k 'thread backtrace' -k 'disassemble --pc --count 12' "./$name"
+          done
 
       - name: Verify bounds proofs and JIT publication on the host
         if: "!cancelled()"

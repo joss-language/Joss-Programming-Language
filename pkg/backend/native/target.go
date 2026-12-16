@@ -76,9 +76,9 @@ var targetCapabilityRegistry = map[string]TargetCapabilities{
 	},
 	"windows-arm64": {
 		Target: Target{OS: "windows", Arch: "arm64"}, Level: SupportEmitOnly,
-		Format: "PE32+", ABI: "Windows AArch64", AOT: true,
+		Format: "PE32+", ABI: "Windows AArch64", AOT: true, JIT: true,
 		Services: []string{"console", "files", "memory", "sockets"},
-		Reasons:  []string{"core Win32 and Winsock imports, including resolver/connect, are emitted but require real Windows ARM64 execution"},
+		Reasons:  []string{"JIT and AOT memory probes passed on Windows ARM64; full service parity remains unverified"},
 	},
 	"linux-amd64": {
 		Target: Target{OS: "linux", Arch: "amd64"}, Level: SupportCoreVerified,
@@ -90,7 +90,7 @@ var targetCapabilityRegistry = map[string]TargetCapabilities{
 		Target: Target{OS: "linux", Arch: "arm64"}, Level: SupportEmitOnly,
 		Format: "ELF64", ABI: "AAPCS64", AOT: true, JIT: true,
 		Services: []string{"console", "files", "memory", "sockets"},
-		Reasons:  []string{"core Linux syscalls and libc resolver binding are emitted; awaiting execution and memory verification on real Linux ARM64 hardware"},
+		Reasons:  []string{"JIT and AOT memory probes passed on Linux ARM64; full service parity remains unverified"},
 	},
 	"darwin-amd64": {
 		Target: Target{OS: "darwin", Arch: "amd64"}, Level: SupportEmitOnly,
@@ -102,7 +102,7 @@ var targetCapabilityRegistry = map[string]TargetCapabilities{
 		Target: Target{OS: "darwin", Arch: "arm64"}, Level: SupportEmitOnly,
 		Format: "Mach-O 64", ABI: "AAPCS64", AOT: true, JIT: true,
 		Services: []string{"console", "files", "memory", "sockets", "extern-ffi"},
-		Reasons:  []string{"Darwin sockets, dyld extern binding, PIE relocations, and ad-hoc signing are emitted but require real Apple Silicon execution"},
+		Reasons:  []string{"JIT and AOT memory probes passed on Apple Silicon; full service parity remains unverified"},
 	},
 	"android-arm64": {
 		Target: Target{OS: "android", Arch: "arm64"}, Level: SupportEmitOnly,

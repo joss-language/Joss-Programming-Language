@@ -121,7 +121,7 @@ jobs:
             os: windows-latest
             run_race: false
           - label: macOS arm64
-            os: macos-latest
+            os: macos-15
             run_race: false
     steps:
       - uses: actions/checkout@v4

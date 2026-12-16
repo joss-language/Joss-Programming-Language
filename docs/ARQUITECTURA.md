@@ -135,10 +135,11 @@ AMD64, JIT y AOT comparten ahora la emisión de instrucciones y solo separan la
 publicación en memoria o en el contenedor ejecutable. ARM64 Unix también tiene
 el destino JIT en memoria, con relocaciones a la dirección asignada y páginas
 de código RX separadas de los datos RW; su prueba de ejecución se activa en un
-host ARM64. Windows ARM64 dispone de emisión AOT `emit-only` para memoria,
-consola, archivos y terminación mediante imports Win32 (`VirtualAlloc`,
-`WriteFile`, `CreateFileA` y `ExitProcess`), pero el JIT se rechaza con
-`JOSS-NATIVE-001` hasta implementar resolución IAT en memoria. Las primitivas
+host ARM64. En Windows ARM64 el ejecutable PE usa direcciones relativas a la
+página y admite aleatorización de la base de carga. El JIT resuelve las
+importaciones Win32 en la tabla de cada imagen antes de publicar el código
+con permisos de lectura y ejecución. La calificación `emit-only` se mantiene
+hasta verificar el conjunto de servicios en el destino. Las primitivas
 POSIX sin adapter Windows, como `__joss_syscall`, fallan antes de emitir el PE;
 así nunca se incorporan syscalls Unix en un binario Windows.
 El ABI de sockets de servidor cubre Windows AMD64/ARM64, Linux/Android AMD64,

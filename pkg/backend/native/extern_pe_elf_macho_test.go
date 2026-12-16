@@ -74,8 +74,19 @@ func TestMachO64Emitter_CompleteLoadCommands_AMD64AndARM64(t *testing.T) {
 			t.Fatalf("%s magic = 0x%x, want 0x%x", arch, magic, macho64Magic)
 		}
 		ncmds := binary.LittleEndian.Uint32(bin[16:20])
-		if ncmds != 8 {
-			t.Fatalf("%s ncmds = %d, want 8 with __LINKEDIT and LC_CODE_SIGNATURE", arch, ncmds)
+		if ncmds != 9 {
+			t.Fatalf("%s ncmds = %d, want 9 including dyld info and signature", arch, ncmds)
+		}
+		var bindOff, bindSize uint32
+		for off, i := uint32(32), uint32(0); i < ncmds; i++ {
+			if binary.LittleEndian.Uint32(bin[off:]) == 0x80000022 {
+				bindOff = binary.LittleEndian.Uint32(bin[off+16:])
+				bindSize = binary.LittleEndian.Uint32(bin[off+20:])
+			}
+			off += binary.LittleEndian.Uint32(bin[off+4:])
+		}
+		if bindOff == 0 || bindSize != 1 || int(bindOff) >= len(bin) || bin[bindOff] != 0 {
+			t.Fatalf("%s missing empty dyld bind stream at offset %d, size %d", arch, bindOff, bindSize)
 		}
 		for _, expected := range []string{"__PAGEZERO", "__TEXT", "__DATA", "__LINKEDIT", "/usr/lib/dyld", "/usr/lib/libSystem.B.dylib"} {
 			if !bytes.Contains(bin, []byte(expected)) {

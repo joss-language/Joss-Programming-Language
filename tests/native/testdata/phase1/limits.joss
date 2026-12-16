@@ -1,0 +1,29 @@
+public func checkLimits(): int {
+    map $entries = {"first": 1, "second": 2}
+    var $alias = $entries
+    int $index = 1
+    ($index >= 0 && $index < count($entries)) ? {
+        map_delete($alias, "second")
+        print($index < count($entries))
+    }
+    array<int> $values = [11, 22, 33]
+    slice<int> $view = new JossIntView($values, 1, 2)
+    print($view[1])
+    try {
+        print($view[2])
+    } catch ($e) {
+        print("slice-bounds")
+    }
+    region $arena(64) {
+        ArenaHandle $slot = $arena->allocChecked(16)
+        $arena->writeWord($slot, 0, 777)
+        print($arena->readWord($slot, 0))
+        try {
+            $arena->allocChecked(999)
+        } catch ($e) {
+            print("region-budget")
+        }
+    }
+    return 0
+}
+checkLimits()

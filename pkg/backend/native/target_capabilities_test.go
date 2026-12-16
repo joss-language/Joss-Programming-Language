@@ -19,6 +19,9 @@ func TestTargetCapabilitiesDoNotEquateEmissionWithVerification(t *testing.T) {
 		if !ok || !capability.AOT {
 			t.Fatalf("%s must remain an emit-capable target", name)
 		}
+		if name == "windows-arm64" && !capability.JIT {
+			t.Fatal("Windows ARM64 must expose its in-memory import and relocation path")
+		}
 		if capability.Level != SupportEmitOnly {
 			t.Fatalf("%s level = %s, want %s until real-hardware execution passes", name, capability.Level, SupportEmitOnly)
 		}

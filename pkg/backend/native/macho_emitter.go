@@ -158,12 +158,8 @@ func emitMachO64Executable(layout *MachOImageLayout, textBytes []byte, rodataByt
 	signatureSize := adHocSignatureSize(signatureOff)
 	linkEditSize := uint64(signatureOff) - linkEditFileOff + uint64(signatureSize)
 
-	ncmds := uint32(7 + len(dylibs)) // base commands + __LINKEDIT + LC_CODE_SIGNATURE
-	sizeofcmds := uint32(72 + 152 + 152 + dylinkerCmdSize + totalDylibCmdSize + mainCmdSize + 72 + 16)
-	if len(bindInfo) > 0 {
-		ncmds++
-		sizeofcmds += 48
-	}
+	ncmds := uint32(8 + len(dylibs)) // includes LC_DYLD_INFO_ONLY for every image
+	sizeofcmds := uint32(72 + 152 + 152 + dylinkerCmdSize + totalDylibCmdSize + mainCmdSize + 72 + 48 + 16)
 
 	// 1. Mach-O 64 Header (32 bytes)
 	_ = binary.Write(&out, binary.LittleEndian, macho64Magic)
@@ -290,16 +286,15 @@ func emitMachO64Executable(layout *MachOImageLayout, textBytes []byte, rodataByt
 	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
 	_ = binary.Write(&out, binary.LittleEndian, uint32(0))
 
-	if len(bindInfo) > 0 {
-		_ = binary.Write(&out, binary.LittleEndian, lcDyldInfoOnly)
-		_ = binary.Write(&out, binary.LittleEndian, uint32(48))
-		_ = binary.Write(&out, binary.LittleEndian, uint32(0)) // rebase_off
-		_ = binary.Write(&out, binary.LittleEndian, uint32(0)) // rebase_size
-		_ = binary.Write(&out, binary.LittleEndian, uint32(linkEditFileOff))
-		_ = binary.Write(&out, binary.LittleEndian, uint32(len(bindInfo)))
-		for index := 0; index < 6; index++ {
-			_ = binary.Write(&out, binary.LittleEndian, uint32(0))
-		}
+	// Use a single dyld binding format, including programs with no imports.
+	_ = binary.Write(&out, binary.LittleEndian, lcDyldInfoOnly)
+	_ = binary.Write(&out, binary.LittleEndian, uint32(48))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0)) // rebase_off
+	_ = binary.Write(&out, binary.LittleEndian, uint32(0)) // rebase_size
+	_ = binary.Write(&out, binary.LittleEndian, uint32(linkEditFileOff))
+	_ = binary.Write(&out, binary.LittleEndian, uint32(len(bindInfo)))
+	for index := 0; index < 6; index++ {
+		_ = binary.Write(&out, binary.LittleEndian, uint32(0))
 	}
 
 	_ = binary.Write(&out, binary.LittleEndian, lcCodeSignature)
@@ -332,9 +327,7 @@ func emitMachO64Executable(layout *MachOImageLayout, textBytes []byte, rodataByt
 		out.Write(make([]byte, int(textSegSize)-out.Len()))
 	}
 	out.Write(make([]byte, int(dataSegSize)))
-	if len(bindInfo) > 0 {
-		out.Write(bindInfo)
-	}
+	out.Write(bindInfo)
 	if out.Len() < int(signatureOff) {
 		out.Write(make([]byte, int(signatureOff)-out.Len()))
 	}
@@ -439,10 +432,9 @@ func appendMachOULEB(dst []byte, value uint64) []byte {
 }
 
 func buildMachOBindInfo(layout *MachOImageLayout, imports []PEImportSpec, libraries []string, ordinals map[string]uint64) []byte {
-	if len(imports) == 0 {
-		return nil
-	}
-	bind := make([]byte, 0, len(imports)*32)
+	// Empty streams still carry BIND_OPCODE_DONE. Without dyld metadata the
+	// loader may fall back to legacy symbol tables that Joss never emits.
+	bind := make([]byte, 0, len(imports)*32+1)
 	for index, imp := range imports {
 		ordinal := ordinals[libraries[index]]
 		if ordinal <= 15 {
