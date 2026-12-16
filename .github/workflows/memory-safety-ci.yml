@@ -119,3 +119,13 @@ jobs:
       - name: Run Native Memory::* Diagnostics & Leak Growth Guard
         if: "!cancelled()"
         run: go test -v ./tests/native -run 'TestNative_(Memory|RuntimeGC|GCReleases|AsyncRetainsRequestCapture|AsyncAfterClosedRequest|ConcurrentAwait)|TestDifferential_Native(Channel|Future|GCPauseMetrics)|TestWhiteBoxAudit_07_WebSocketsCronSitemapIndexNowSMTP/websocket'
+
+      - name: Diagnose async worker startup on macOS
+        if: failure() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          go build -o "$RUNNER_TEMP/joss" ./cmd/joss
+          cd "$RUNNER_TEMP"
+          echo 'var $task = async { return 42; }; print(await $task);' >worker.joss
+          ./joss build worker.joss -o worker
+          lldb --batch -o 'settings set target.disable-aslr false' -o run -k 'thread backtrace all' -k 'disassemble --pc --count 12' ./worker

@@ -405,13 +405,14 @@ func (b *MachineCodeBuilder) emitX64SchedEnqueueAndSpawn() {
 		b.emitX64Form("AddSmall", x64RSP, 40)
 		b.emitX64Form("Return")
 	case "darwin":
-		b.emitX64Register("Push", x64RDI)
+		// Two saved registers plus one slot align the SysV call from entry.
+		b.emitX64Register("Push", x64RDI, x64RSI)
 		b.emitX64Form("SubtractSmall", x64RSP, 8)
 		b.emitMovRAXData(dataOffSchedWorkSem)
 		b.emitX64Form("Mov", x64RDI, x64RAX)
 		b.emitPlatformImportCall("c", "dispatch_semaphore_signal")
 		b.emitX64Form("AddSmall", x64RSP, 8)
-		b.emitX64Register("Pop", x64RDI)
+		b.emitX64Register("Pop", x64RSI, x64RDI)
 		b.emitX64Form("Return")
 	default:
 		b.emitX64Register("Push", x64RDI, x64RSI)
@@ -446,10 +447,11 @@ func (b *MachineCodeBuilder) emitX64SchedEnqueueAndSpawn() {
 			b.emitX64Pair32("Xor32", x64R9, x64R9)
 			b.emitPlatformImportCall("KERNEL32.dll", "CreateSemaphoreW")
 		} else {
-			b.emitX64Register("Push", x64RDI)
+			// The 56-byte worker frame is already aligned for libdispatch.
+			b.emitX64Register("Push", x64RDI, x64RSI)
 			b.emitX64Pair32("Xor32", x64RDI, x64RDI)
 			b.emitPlatformImportCall("c", "dispatch_semaphore_create")
-			b.emitX64Register("Pop", x64RDI)
+			b.emitX64Register("Pop", x64RSI, x64RDI)
 		}
 		b.emitMovDataRAX(dataOffSchedWorkSem)
 		b.defineLabel(".sched_sem_unlock")
