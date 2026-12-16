@@ -824,7 +824,7 @@ func (b *ARM64Builder) emitNativeLocalUTCOffset() {
 func (b *ARM64Builder) emitNativeTime() {
 	if b.hasRelocTarget("fn_sleep", "fn_usleep") {
 		b.emitTaskTimerEntry()
-		b.emitProlog(32)
+		b.emitProlog(48)
 		if b.target.OS == "windows" {
 			b.emitMovReg(regX0, regX3)
 			b.emitDynamicImportCall("KERNEL32.dll", "Sleep")
@@ -833,15 +833,31 @@ func (b *ARM64Builder) emitNativeTime() {
 			b.emitStr(regX1, regSP, 16) // tv_sec
 			b.emitStr(regX2, regSP, 24) // tv_nsec
 			b.emitAddImm(regX0, regSP, 16)
-			b.emitLoadImm64(regX1, 0)
+			b.emitAddImm(regX1, regSP, 32) // remaining timespec on EINTR
 			if b.target.OS == "darwin" {
 				b.emitDynamicImportCall("/usr/lib/libSystem.B.dylib", "nanosleep")
+				b.registers.write(&b.text, "arm64.Sxtw", regX0, regX0) // C int
+				b.emitCmp(regX0, regXZR)
+				b.emitBranchCond(condEQ, ".timer_wait_return")
+				b.emitDynamicImportCall("c", "__error")
+				b.registers.write(&b.text, "arm64.LdrW", regX0, regX0, 0)
+				b.emitSub(regX0, regXZR, regX0)
 			} else {
 				b.emitLoadImm64(regX8, 101) // __NR_nanosleep
 				b.emitSyscall()
 			}
+			// Both ABIs now report -errno. Only EINTR initializes the remainder.
+			b.emitLoadImm64(regX1, ^uint64(3))
+			b.emitCmp(regX0, regX1)
+			b.emitBranchCond(condNE, ".timer_wait_return")
+			b.emitLdr(regX0, regSP, 32)
+			b.emitLoadImm64(regX1, nanosPerSecond)
+			b.emitMul(regX0, regX0, regX1)
+			b.emitLdr(regX1, regSP, 40)
+			b.emitAdd(regX0, regX0, regX1)
+			b.defineLabel(".timer_wait_return")
 		}
-		b.emitEpilog(32)
+		b.emitEpilog(48)
 	}
 
 	if b.target.OS == "windows" {

@@ -11,7 +11,7 @@
 | Partial operations | 329 |
 | Pending operations | 882 |
 | Verified completion (migrated + retired) | 1.38% |
-| Go selection call sites (`go_selection`) | 3753 |
+| Go selection call sites (`go_selection`) | 3764 |
 | Raw manual emission call sites (`manual_emission`) | 7 |
 | Remaining emission allowlist entries (`native-emission-limits.json`) | 7 |
 
@@ -30,7 +30,7 @@
 | `memory` | primitive | `3.2` | `std/mem` | 36 | 0 | 0 | 2 | 34 | 31 | 31 | 3 | 586 | 0 | Preserve ownership, bounds and live roots across allocation and collection |
 | `server` | service | `3.5` | `std/http` | 20 | 1 | 0 | 7 | 12 | 4 | 5 | 15 | 130 | 0 | Server::start dispatches to HttpServer::start with isolated request state |
 | `socket` | primitive | `3.5` | `std/net` | 90 | 0 | 1 | 46 | 43 | 57 | 58 | 28 | 818 | 0 | Bind the requested address, preserve partial I/O progress and propagate cancellation |
-| `system` | primitive | `3.5` | `std/sys` | 174 | 0 | 1 | 72 | 101 | 86 | 82 | 85 | 558 | 0 | Return platform results and errors through the common Joss policy |
+| `system` | primitive | `3.5` | `std/sys` | 174 | 0 | 1 | 72 | 101 | 86 | 82 | 85 | 569 | 0 | Return platform results and errors through the common Joss policy |
 | `tasks` | service | `3.5` | `std/system` | 119 | 0 | 0 | 22 | 97 | 73 | 72 | 36 | 1015 | 0 | Preserve task context, cancellation and result lifetime |
 | `values` | semantics | `3.4` | `std/mem` | 192 | 0 | 11 | 159 | 22 | 10 | 2 | 181 | 110 | 0 | Preserve value tags, conversions, comparisons and visible output |
 | `websocket` | service | `3.5` | `std/websocket` | 4 | 1 | 0 | 3 | 0 | 0 | 0 | 4 | 0 | 0 | Transfer the upgraded socket once and preserve frame and callback order |

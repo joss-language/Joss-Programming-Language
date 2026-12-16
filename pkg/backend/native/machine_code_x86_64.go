@@ -1442,19 +1442,32 @@ func (b *MachineCodeBuilder) emitNativeTime() {
 			b.emitX64Form("AddSmall", x64RSP, 40)    // add rsp, 40
 			b.emitX64Form("Return")
 		} else {
-			b.emitX64Form("SubtractSmall", x64RSP, 24)
+			b.emitX64Form("SubtractSmall", x64RSP, 40)
 			b.emitX64Memory("Store", x64RDX, x64RSP, 0)
 			b.emitX64Memory("Store", x64R8, x64RSP, 8)
-			b.emitX64Form("Mov", x64RDI, x64RSP)     // mov rdi, rsp
-			b.emitX64Pair32("Xor32", x64RSI, x64RSI) // xor esi, esi
+			b.emitX64Form("Mov", x64RDI, x64RSP)
+			b.emitX64Memory("Address", x64RSI, x64RSP, 16) // remaining timespec
 			if b.target.OS == "darwin" {
 				key := b.registerDynamicImport("/usr/lib/libSystem.B.dylib", "nanosleep")
 				b.ripReference("import", 0, machineReloc{kind: relocDynamicIAT, dynamicIATKey: key})
+				b.emitX64Pair32("Test32", x64RAX, x64RAX)
+				b.emitJeLabel(".timer_wait_return")
+				b.emitPlatformImportCall("c", "__error")
+				b.emitX64Form("ReadRegister32", x64RAX, x64RAX)
+				b.emitX64Form("Negate", x64RAX)
 			} else {
 				b.emitX64MoveInt(x64RAX, 35)
 				b.emitX64Form("Syscall") // mov eax, 35 (sys_nanosleep); syscall
 			}
-			b.emitX64Form("AddSmall", x64RSP, 24) // add rsp, 24
+			b.emitX64Form("Compare64Imm8", x64RAX, 252) // -EINTR
+			b.emitJneLabel(".timer_wait_return")
+			b.emitX64Memory("Load", x64RAX, x64RSP, 16)
+			b.emitX64MoveInt(x64RDX, nanosPerSecond)
+			b.emitX64Form("Multiply", x64RAX, x64RDX)
+			b.emitX64Memory("Load", x64RDX, x64RSP, 24)
+			b.emitX64Form("Add", x64RAX, x64RDX)
+			b.defineLabel(".timer_wait_return")
+			b.emitX64Form("AddSmall", x64RSP, 40)
 			b.emitX64Form("Return")
 		}
 

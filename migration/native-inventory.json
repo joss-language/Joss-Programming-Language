@@ -7421,6 +7421,7 @@
         "native:Builder.emitLinuxWorkerCapacity",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativePageSize",
+        "native:Builder.emitNativeTime",
         "native:Builder.emitPromoteSharedRequestArena",
         "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitTryCatch",
@@ -11351,6 +11352,7 @@
         "native:Builder.emitNativeFileStreams",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativePageSize",
+        "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPanicHelpers",
         "native:Builder.emitPromoteSharedRequestArena",
@@ -13648,6 +13650,7 @@
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitNativeMemoryHelpers",
+        "native:Builder.emitNativeTime",
         "native:Builder.emitPushNativeStackFrame"
       ],
       "variants": [
@@ -14592,6 +14595,7 @@
           "mode": "JIT+AOT",
           "calls": [
             "native:Builder.defineLabel",
+            "native:Builder.emitAdd",
             "native:Builder.emitAddImm",
             "native:Builder.emitBranchCond",
             "native:Builder.emitCmp",
@@ -14600,12 +14604,15 @@
             "native:Builder.emitLdr",
             "native:Builder.emitLoadImm64",
             "native:Builder.emitMovReg",
+            "native:Builder.emitMul",
             "native:Builder.emitProlog",
             "native:Builder.emitRet",
             "native:Builder.emitStr",
+            "native:Builder.emitSub",
             "native:Builder.emitSubImm",
             "native:Builder.emitSyscall",
-            "native:Builder.emitTaskTimerEntry"
+            "native:Builder.emitTaskTimerEntry",
+            "native:registerWriter.write"
           ],
           "labels": [
             "joss_posix_clock",
@@ -14616,7 +14623,10 @@
             "fn_sleep",
             "fn_time",
             "fn_usleep"
-          ]
+          ],
+          "go_selection": {
+            "registers.write": 2
+          }
         },
         {
           "source": "pkg/backend/native/machine_code_x86_64.go:MachineCodeBuilder.emitNativeTime",
@@ -14625,7 +14635,9 @@
           "calls": [
             "native:Builder.defineLabel",
             "native:Builder.emitJbLabel",
+            "native:Builder.emitJeLabel",
             "native:Builder.emitJneLabel",
+            "native:Builder.emitPlatformImportCall",
             "native:Builder.emitTaskTimerEntry",
             "native:Builder.emitWideConstant",
             "native:Builder.emitX64Form",
@@ -14646,9 +14658,9 @@
           ],
           "go_selection": {
             "emitWideConstant": 1,
-            "emitX64Form": 17,
-            "emitX64Memory": 10,
-            "emitX64MoveInt": 3,
+            "emitX64Form": 22,
+            "emitX64Memory": 13,
+            "emitX64MoveInt": 4,
             "emitX64Pair32": 5,
             "ripReference": 2
           }
@@ -14976,6 +14988,7 @@
         "native:Builder.emitKernel32Call",
         "native:Builder.emitLinuxCancellableProcessWait",
         "native:Builder.emitLinuxLibraryResolver",
+        "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPlatformFutureJoinLock",
         "native:Builder.emitSocketDial",
@@ -16505,7 +16518,8 @@
         "native:Builder.emitDarwinGCClock",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitGCPauseCounters",
-        "native:Builder.emitNativeMemoryHelpers"
+        "native:Builder.emitNativeMemoryHelpers",
+        "native:Builder.emitNativeTime"
       ],
       "variants": [
         {
@@ -22009,6 +22023,7 @@
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeServer",
         "native:Builder.emitNativeServerWindowsARM64",
+        "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPromoteSharedRequestArena",
         "native:Builder.emitRet",

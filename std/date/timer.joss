@@ -16,10 +16,12 @@ private func __joss_wait_nanos(int $remaining): int {
         unsafe {
             $status = joss_timer_wait($chunk, $seconds, $remainder, $millis)
         }
-        ($status != 0) ? {
+        // Zero means completion, a positive value is the unslept part of
+        // this chunk on interruption, and negative values are OS failures.
+        ($status < 0 || $status > $chunk) ? {
             throw "Native timer wait failed"
         }
-        $remaining = $remaining - $chunk
+        $remaining = $remaining - $chunk + $status
         ($remaining == 0) ? {
             return 0
         }

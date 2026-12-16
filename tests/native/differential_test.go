@@ -4271,6 +4271,11 @@ usleep(0)
 sleep(0)
 echo is_null(usleep(500))
 echo is_null(sleep(0.001))
+int $i = 0
+while ($i < 64) {
+    usleep(500)
+    $i++
+}
 echo "timer"`
 	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true true timer")
 }
@@ -4324,6 +4329,9 @@ private func captureWait(int $ns, int $s, int $rem, int $ms): int {
     echo $s
     echo $rem
     echo $ms
+    ($ns == 23) ? { return 11 }
+    ($ns == 11) ? { return 3 }
+    ($ns == 19) ? { return 20 }
     return ($ns == 17) ? -1 : 0
 }
 echo probe_delay_nanos(9223372037, 1000000000, 9223372036)
@@ -4331,12 +4339,18 @@ echo probe_delay_nanos(9223372036, 1000000000, 9223372036)
 probe_sleep_micros(0.5)
 probe_sleep_seconds(1.125)
 probe_wait_nanos(4294967294000001)
+probe_wait_nanos(23)
+try {
+    probe_wait_nanos(19)
+} catch ($e) {
+    echo str_contains(strval($e), "Native timer wait failed")
+}
 try {
     probe_wait_nanos(17)
 } catch ($e) {
     echo str_contains(strval($e), "Native timer wait failed")
 }`
-	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "9223372036854775807 9223372036000000000 500 0 500 1 1125000000 1 125000000 1125 4294967294000000 4294967 294000000 4294967294 1 0 1 1 17 0 17 1 true")
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "9223372036854775807 9223372036000000000 500 0 500 1 1125000000 1 125000000 1125 4294967294000000 4294967 294000000 4294967294 1 0 1 1 23 0 23 1 11 0 11 1 3 0 3 1 19 0 19 1 true 17 0 17 1 true")
 }
 
 func TestDifferential_RandomRange(t *testing.T) {
