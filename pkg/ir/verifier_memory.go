@@ -1,8 +1,10 @@
 package ir
 
 import (
-	"github.com/jossecurity/joss/pkg/typesystem"
+	"maps"
 	"math"
+
+	"github.com/jossecurity/joss/pkg/typesystem"
 )
 
 // Each parameter or SSA definition is a distinct identity. The verifier follows
@@ -495,8 +497,91 @@ func (g *verificationGraph) verifyAccessOrigin(nodes []*verificationNode, n *ver
 			origin = inst.Src
 		case *CastInst:
 			origin = inst.Val
+		case *CompareInst:
+			g.v.addError("%s desde resultado de comparación en @%s", op, g.fn.Name)
+			return
+		case *UnaryInst:
+			if inst.Op == OpNot || inst.Val.Type().IsFloat() {
+				g.v.addError("%s desde operación unaria inválida en @%s", op, g.fn.Name)
+				return
+			}
+			return
+		case *BoxValueInst:
+			g.v.addError("%s desde valor encapsulado en @%s", op, g.fn.Name)
+			return
+		case *BinaryInst:
+			if inst.Left.Type().IsFloat() || inst.Right.Type().IsFloat() {
+				g.v.addError("%s desde aritmética flotante en @%s", op, g.fn.Name)
+				return
+			}
+			return
 		default:
 			return
+		}
+	}
+}
+
+// Conservative may-init dataflow check for non-escaping local alloca slots.
+// Escaping slots (including TryCatchInst.CatchVarPtr and address-taken locals)
+// are already excluded by LocalOnlySlots.
+func (g *verificationGraph) verifyLocalSlotInit(nodes []*verificationNode) {
+	slots := LocalOnlySlots(g.fn)
+	if len(slots) == 0 {
+		return
+	}
+	inInit := make(map[*verificationNode]map[int]bool, len(nodes))
+	outInit := make(map[*verificationNode]map[int]bool, len(nodes))
+	for _, n := range nodes {
+		inInit[n] = make(map[int]bool)
+		outInit[n] = make(map[int]bool)
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, n := range nodes {
+			cur := make(map[int]bool)
+			for _, pred := range n.pred {
+				for id := range outInit[pred] {
+					cur[id] = true
+				}
+			}
+			inInit[n] = cur
+			next := maps.Clone(cur)
+			for _, use := range n.uses {
+				id := use.value.ID
+				if !slots[id] || use.index >= len(n.block.Instructions) {
+					continue
+				}
+				if st, ok := n.block.Instructions[use.index].(*StoreInst); ok {
+					if ptr, ok := st.Ptr.(*TempValue); ok && ptr.ID == id {
+						next[id] = true
+					}
+				}
+			}
+			if !maps.Equal(next, outInit[n]) {
+				outInit[n] = next
+				changed = true
+			}
+		}
+	}
+	reported := make(map[int]bool)
+	for _, n := range nodes {
+		cur := maps.Clone(inInit[n])
+		for _, use := range n.uses {
+			id := use.value.ID
+			if !slots[id] || use.index >= len(n.block.Instructions) {
+				continue
+			}
+			switch inst := n.block.Instructions[use.index].(type) {
+			case *StoreInst:
+				if ptr, ok := inst.Ptr.(*TempValue); ok && ptr.ID == id {
+					cur[id] = true
+				}
+			case *LoadInst:
+				if ptr, ok := inst.Ptr.(*TempValue); ok && ptr.ID == id && !cur[id] && !reported[id] {
+					reported[id] = true
+					g.v.addError("lectura de slot local %s sin inicializar en %s de @%s", ptr, n.block.Label, g.fn.Name)
+				}
+			}
 		}
 	}
 }

@@ -179,7 +179,8 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 	case *parser.LetStatement:
 		rawType := strings.TrimSpace(node.Token.Literal)
 		lowerType := strings.ToLower(rawType)
-		if containsRawPointer(typesystem.Parse(rawType)) && unsafeDepth == 0 {
+		inferredRaw := node.Value != nil && a.facts != nil && containsRawPointer(a.facts.InferredTypes[node.Value])
+		if (containsRawPointer(typesystem.Parse(rawType)) || inferredRaw) && unsafeDepth == 0 {
 			a.addMemDiag(path, node.Token, "JOSS-MEM-004",
 				fmt.Sprintf("El tipo de puntero crudo `%s` solo puede declararse dentro de `unsafe { ... }`.", rawType),
 				"Mueve la declaración a un bloque `unsafe` o usa una referencia segura `ref`.")
@@ -363,6 +364,13 @@ func containsRawPointer(value typesystem.Type) bool {
 	if value.Kind == typesystem.Union {
 		for _, member := range value.Members() {
 			if containsRawPointer(member) {
+				return true
+			}
+		}
+	}
+	if value.Kind == typesystem.Callable {
+		for _, param := range value.CallableParameters() {
+			if containsRawPointer(param) {
 				return true
 			}
 		}
@@ -585,6 +593,11 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 	case *parser.PrefixExpression:
 		a.checkMemExpr(path, e.Right, vars, unsafeDepth, regionDepth)
 	case *parser.CallExpression:
+		if unsafeDepth == 0 && a.facts != nil && containsRawPointer(a.facts.InferredTypes[e]) {
+			a.addMemDiag(path, e.Token, "JOSS-MEM-004",
+				"Una llamada que devuelve un puntero crudo solo puede realizarse dentro de `unsafe { ... }`.",
+				"Envuelve la llamada en `unsafe { ... }` o usa una interfaz segura.")
+		}
 		owner, method := regionCall(e, vars)
 		if owner != nil {
 			if owner.captured || method == "free" || method == "Init" {

@@ -561,3 +561,204 @@ func TestVerifyPointerOriginThroughSlots(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifyUninitializedLocalSlot(t *testing.T) {
+	t.Run("rejects guaranteed uninitialized local read", func(t *testing.T) {
+		p := NewProgram("uninit_slot")
+		f := NewFunction("main", TypeI64)
+		p.AddFunction(f)
+		slot := f.NewTemp(PtrType(TypeI64), "slot")
+		f.EntryBlock.AddInstruction(&AllocaInst{Dest: slot, AllocType: TypeI64})
+		val := f.NewTemp(TypeI64, "val")
+		f.EntryBlock.AddInstruction(&LoadInst{Dest: val, Ptr: slot})
+		f.EntryBlock.SetTerminator(&ReturnTerminator{Val: val})
+		if err := NewVerifier().Verify(p); err == nil || !strings.Contains(err.Error(), "sin inicializar") {
+			t.Fatalf("expected uninitialized slot error, got %v", err)
+		}
+	})
+
+	t.Run("allows slot initialized before load", func(t *testing.T) {
+		p := NewProgram("init_slot")
+		f := NewFunction("main", TypeI64)
+		p.AddFunction(f)
+		slot := f.NewTemp(PtrType(TypeI64), "slot")
+		f.EntryBlock.AddInstruction(&AllocaInst{Dest: slot, AllocType: TypeI64})
+		f.EntryBlock.AddInstruction(&StoreInst{Ptr: slot, Val: NewConstInt(9, TypeI64)})
+		val := f.NewTemp(TypeI64, "val")
+		f.EntryBlock.AddInstruction(&LoadInst{Dest: val, Ptr: slot})
+		f.EntryBlock.SetTerminator(&ReturnTerminator{Val: val})
+		if err := NewVerifier().Verify(p); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+}
+
+func TestVerifyPointerOriginRejectsComparisonAndFloat(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		build      func(*Function) Value
+	}{
+		{
+			name: "comparison result cast to pointer",
+			want: "origen constante o no-puntero",
+			build: func(f *Function) Value {
+				a := f.AddParam("a", TypeI64)
+				b := f.AddParam("b", TypeI64)
+				cmp := f.NewTemp(TypeBool, "cmp")
+				f.EntryBlock.AddInstruction(&CompareInst{Op: OpCmpLt, Dest: cmp, Left: a, Right: b})
+				ptr := f.NewTemp(PtrType(TypeI64), "ptr")
+				f.EntryBlock.AddInstruction(&CastInst{Dest: ptr, Val: cmp, TargetType: PtrType(TypeI64)})
+				return ptr
+			},
+		},
+		{
+			name: "float arithmetic result cast to pointer",
+			want: "origen constante o no-puntero",
+			build: func(f *Function) Value {
+				x := f.AddParam("x", TypeF64)
+				sum := f.NewTemp(TypeF64, "sum")
+				f.EntryBlock.AddInstruction(&BinaryInst{Op: OpAdd, Dest: sum, Left: x, Right: x})
+				ptr := f.NewTemp(PtrType(TypeI64), "ptr")
+				f.EntryBlock.AddInstruction(&CastInst{Dest: ptr, Val: sum, TargetType: PtrType(TypeI64)})
+				return ptr
+			},
+		},
+		{
+			name: "boxed value moved into pointer via mixed intermediate",
+			want: "valor encapsulado",
+			build: func(f *Function) Value {
+				x := f.AddParam("x", TypeI64)
+				boxed := f.NewTemp(TypeMixed, "boxed")
+				f.EntryBlock.AddInstruction(&BoxValueInst{Dest: boxed, Val: x})
+				ptr := f.NewTemp(PtrType(TypeI64), "ptr")
+				f.EntryBlock.AddInstruction(&CastInst{Dest: ptr, Val: boxed, TargetType: PtrType(TypeI64)})
+				return ptr
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := NewProgram("bad_ptr_origin")
+			f := NewFunction("main", TypeI64)
+			p.AddFunction(f)
+			ptr := tc.build(f)
+			loaded := f.NewTemp(TypeI64, "loaded")
+			f.EntryBlock.AddInstruction(&LoadInst{Dest: loaded, Ptr: ptr})
+			f.EntryBlock.SetTerminator(&ReturnTerminator{Val: loaded})
+			err := NewVerifier().Verify(p)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected %q error, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestVerifyCastGlobalAndCallValidation(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		build      func(*Program, *Function)
+	}{
+		{
+			name: "struct to scalar cast rejected",
+			want: "cast inválido entre struct",
+			build: func(_ *Program, f *Function) {
+				s := f.AddParam("s", StructType("Item", []Type{TypeI64}))
+				dst := f.NewTemp(TypeI64, "dst")
+				f.EntryBlock.AddInstruction(&CastInst{Dest: dst, Val: s, TargetType: TypeI64})
+			},
+		},
+		{
+			name: "alloca void rejected",
+			want: "alloca incompatible",
+			build: func(_ *Program, f *Function) {
+				p := f.NewTemp(PtrType(TypeVoid), "p")
+				f.EntryBlock.AddInstruction(&AllocaInst{Dest: p, AllocType: TypeVoid})
+			},
+		},
+		{
+			name: "unary neg on bool rejected",
+			want: "negación aritmética",
+			build: func(_ *Program, f *Function) {
+				b := f.AddParam("b", TypeBool)
+				dst := f.NewTemp(TypeI64, "dst")
+				f.EntryBlock.AddInstruction(&UnaryInst{Op: OpNeg, Dest: dst, Val: b})
+			},
+		},
+		{
+			name: "incompatible global load rejected",
+			want: "global_load @g con tipo incompatible",
+			build: func(p *Program, f *Function) {
+				p.Globals["g"] = &GlobalVar{Name: "g", Type: TypeF64}
+				dst := f.NewTemp(TypeString, "dst")
+				f.EntryBlock.AddInstruction(&GlobalLoadInst{Dest: dst, GlobalName: "g"})
+			},
+		},
+		{
+			name: "incompatible global store rejected",
+			want: "global_store @g con tipo incompatible",
+			build: func(p *Program, f *Function) {
+				p.Globals["g"] = &GlobalVar{Name: "g", Type: TypeI64}
+				s := f.AddParam("s", TypeString)
+				f.EntryBlock.AddInstruction(&GlobalStoreInst{GlobalName: "g", Val: s})
+			},
+		},
+		{
+			name: "float call_indirect callee rejected",
+			want: "call_indirect con callee inválido",
+			build: func(_ *Program, f *Function) {
+				x := f.AddParam("x", TypeF64)
+				f.EntryBlock.AddInstruction(&CallIndirectInst{CalleeVal: x})
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := NewProgram("inst_checks")
+			f := NewFunction("main", TypeVoid)
+			p.AddFunction(f)
+			tc.build(p, f)
+			f.EntryBlock.SetTerminator(&ReturnTerminator{})
+			if err := NewVerifier().Verify(p); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestVerifyBoundsDominance(t *testing.T) {
+	f := NewFunction("check", TypeI64)
+	arr := f.AddParam("arr", ArrayType(TypeI64))
+	idx := f.AddParam("idx", TypeI64)
+
+	checkUpper := f.NewBlock("check_upper")
+	guardedRead := f.NewBlock("guarded_read")
+	afterMut := f.NewBlock("after_mut")
+	oob := f.NewBlock("oob")
+
+	c0 := f.NewTemp(TypeBool, "ge0")
+	f.EntryBlock.AddInstruction(&CompareInst{Op: OpCmpGe, Dest: c0, Left: idx, Right: NewConstInt(0, TypeI64)})
+	f.EntryBlock.SetTerminator(&BranchTerminator{Cond: c0, TrueBlock: checkUpper, FalseBlock: oob})
+
+	n := f.NewTemp(TypeI64, "len")
+	checkUpper.AddInstruction(&CallBuiltinInst{Dest: n, BuiltinID: "count", Args: []Value{arr}})
+	c1 := f.NewTemp(TypeBool, "lt_len")
+	checkUpper.AddInstruction(&CompareInst{Op: OpCmpLt, Dest: c1, Left: idx, Right: n})
+	checkUpper.SetTerminator(&BranchTerminator{Cond: c1, TrueBlock: guardedRead, FalseBlock: oob})
+
+	el := f.NewTemp(TypeI64, "el")
+	guardedRead.AddInstruction(&ArrayGetInst{Dest: el, Array: arr, Index: idx})
+	guardedRead.AddInstruction(&CallBuiltinInst{BuiltinID: "array_pop", Args: []Value{arr}})
+	guardedRead.SetTerminator(&JumpTerminator{Target: afterMut})
+
+	afterMut.SetTerminator(&ReturnTerminator{Val: el})
+	oob.SetTerminator(&ReturnTerminator{Val: NewConstInt(-1, TypeI64)})
+
+	v := NewVerifier()
+	if !v.VerifyBoundsDominance(f, guardedRead, arr, idx) {
+		t.Fatal("expected dominating bounds proof in guarded_read block")
+	}
+	if v.VerifyBoundsDominance(f, oob, arr, idx) {
+		t.Fatal("unexpected bounds proof in oob block")
+	}
+	if v.VerifyBoundsDominance(f, afterMut, arr, idx) {
+		t.Fatal("bounds proof must be invalidated after mutating array_pop")
+	}
+}

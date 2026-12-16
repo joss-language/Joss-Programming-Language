@@ -373,9 +373,16 @@ func run(check bool) error {
 	return os.WriteFile(manifest, data, 0644)
 }
 func main() {
-	check := flag.Bool("check", false, "verify the checked-in native inventory without writing")
+	check := flag.Bool("check", false, "verify checked-in migration outputs without writing")
+	matrix := flag.Bool("matrix", false, "generate or verify migration/MIGRATION_MATRIX.md")
 	flag.Parse()
-	if err := run(*check); err != nil {
+	var err error
+	if *matrix {
+		err = runMatrix(*check)
+	} else {
+		err = run(*check)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

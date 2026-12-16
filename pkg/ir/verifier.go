@@ -2,6 +2,7 @@ package ir
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 )
@@ -94,6 +95,10 @@ func (v *IRVerifier) verifyTerminator(fn *Function, block *BasicBlock) {
 	}
 }
 
+func validCallArgValue(val Value) bool {
+	return !nilIR(val) && validIRType(val.Type()) && val.Type().Kind != TypeKindVoid
+}
+
 func (v *IRVerifier) verifyInstruction(prog *Program, fn *Function, block *BasicBlock, inst Instruction) {
 	if nilIR(inst) {
 		v.addError("instrucción nil en bloque %s de @%s", block.Label, fn.Name)
@@ -138,6 +143,10 @@ func (v *IRVerifier) verifyInstruction(prog *Program, fn *Function, block *Basic
 			v.addError("new_array con destino o tipo de elemento inválido en @%s", fn.Name)
 			return
 		}
+		if int64(len(i.Elements)) > math.MaxInt32/8 {
+			v.addError("new_array excede límite de elementos en @%s", fn.Name)
+			return
+		}
 		for _, elem := range i.Elements {
 			if nilIR(elem) || !validIRType(elem.Type()) || elem.Type().Kind == TypeKindVoid {
 				v.addError("new_array con elemento inválido en @%s", fn.Name)
@@ -159,6 +168,10 @@ func (v *IRVerifier) verifyInstruction(prog *Program, fn *Function, block *Basic
 	case *NewMapInst:
 		if i.Dest == nil || !validIRType(i.Dest.Type()) || i.Dest.Type().Kind == TypeKindVoid {
 			v.addError("new_map con destino inválido en @%s", fn.Name)
+			return
+		}
+		if int64(len(i.Pairs)) > math.MaxInt32/16 {
+			v.addError("new_map excede límite de pares en @%s", fn.Name)
 			return
 		}
 		for _, pair := range i.Pairs {
@@ -192,24 +205,56 @@ func (v *IRVerifier) verifyInstruction(prog *Program, fn *Function, block *Basic
 		if i.Func == "" {
 			v.addError("call_runtime sin nombre en @%s", fn.Name)
 		}
+		if i.Dest != nil && !validIRType(i.Dest.Type()) {
+			v.addError("call_runtime con destino inválido en @%s", fn.Name)
+		}
+		for _, arg := range i.Args {
+			if !validCallArgValue(arg) {
+				v.addError("call_runtime %q con argumento inválido en @%s", i.Func, fn.Name)
+				break
+			}
+		}
 	case *CastInst:
-		if !validIRType(i.TargetType) || !validIRType(i.Dest.Type()) || !i.Dest.Type().Equal(i.TargetType) {
+		if nilIR(i.Val) || !validIRType(i.Val.Type()) || !validIRType(i.TargetType) || !validIRType(i.Dest.Type()) || !i.Dest.Type().Equal(i.TargetType) {
 			v.addError("cast con tipo de destino incompatible en @%s", fn.Name)
+			return
+		}
+		srcKind, dstKind := i.Val.Type().Kind, i.TargetType.Kind
+		if srcKind == TypeKindVoid || dstKind == TypeKindVoid {
+			v.addError("cast desde o hacia void en @%s", fn.Name)
+		} else if (srcKind == TypeKindStruct) != (dstKind == TypeKindStruct) {
+			v.addError("cast inválido entre struct y escalar/puntero en @%s (%s -> %s)", fn.Name, srcKind, dstKind)
 		}
 	case *AllocaInst:
-		if !validIRType(i.AllocType) || !validIRType(i.Dest.Type()) || !i.Dest.Type().Equal(PtrType(i.AllocType)) {
+		if !validIRType(i.AllocType) || i.AllocType.Kind == TypeKindVoid || !validIRType(i.Dest.Type()) || !i.Dest.Type().Equal(PtrType(i.AllocType)) {
 			v.addError("alloca incompatible con su destino en @%s", fn.Name)
 		}
 	case *BinaryInst:
 		v.verifyBinary(fn, i)
 	case *UnaryInst:
-		if i.Op != OpNeg && i.Op != OpNot {
+		if i.Dest == nil || nilIR(i.Val) || !validIRType(i.Dest.Type()) || !validIRType(i.Val.Type()) {
+			v.addError("operación unaria %q con operandos inválidos en @%s", i.Op, fn.Name)
+			return
+		}
+		switch i.Op {
+		case OpNot:
+			if i.Val.Type().Kind != TypeKindBool || i.Dest.Type().Kind != TypeKindBool {
+				v.addError("negación lógica requiere entrada y resultado bool en @%s", fn.Name)
+			}
+		case OpNeg:
+			switch i.Val.Type().Kind {
+			case TypeKindVoid, TypeKindBool, TypeKindString, TypeKindPtr, TypeKindStruct, TypeKindArray, TypeKindFunc:
+				v.addError("negación aritmética con tipo inválido %s en @%s", i.Val.Type().Kind, fn.Name)
+			}
+		default:
 			v.addError("operación unaria inválida %q en @%s", i.Op, fn.Name)
 		}
-		if i.Op == OpNot && (i.Val == nil || i.Val.Type().Kind != TypeKindBool || i.Dest == nil || i.Dest.Type().Kind != TypeKindBool) {
-			v.addError("negación lógica requiere entrada y resultado bool en @%s", fn.Name)
-		}
 	case *CompareInst:
+		if i.Dest == nil || nilIR(i.Left) || nilIR(i.Right) || !validIRType(i.Left.Type()) || !validIRType(i.Right.Type()) ||
+			i.Left.Type().Kind == TypeKindVoid || i.Right.Type().Kind == TypeKindVoid {
+			v.addError("comparación %q con operandos inválidos en @%s", i.Op, fn.Name)
+			return
+		}
 		switch i.Op {
 		case OpCmpEq, OpCmpNe, OpCmpLt, OpCmpLe, OpCmpGt, OpCmpGe:
 			if i.Dest.Type().Kind != TypeKindBool {
@@ -229,10 +274,20 @@ func (v *IRVerifier) verifyInstruction(prog *Program, fn *Function, block *Basic
 	case *GlobalLoadInst:
 		if i.Dest == nil || i.GlobalName == "" || prog.Globals[i.GlobalName] == nil {
 			v.addError("global_load en %s tiene destino o global inválido %q", block.Label, i.GlobalName)
+			return
+		}
+		g := prog.Globals[i.GlobalName]
+		if !validIRType(i.Dest.Type()) || (!compatibleWord(g.Type, i.Dest.Type()) && !inheritedObject(prog, g.Type, i.Dest.Type())) {
+			v.addError("global_load @%s con tipo incompatible (%s vs %s) en @%s", i.GlobalName, g.Type.Kind, i.Dest.Type().Kind, fn.Name)
 		}
 	case *GlobalStoreInst:
-		if i.GlobalName == "" || prog.Globals[i.GlobalName] == nil {
+		if i.GlobalName == "" || prog.Globals[i.GlobalName] == nil || nilIR(i.Val) || !validIRType(i.Val.Type()) || i.Val.Type().Kind == TypeKindVoid {
 			v.addError("global_store en %s tiene global inválido %q", block.Label, i.GlobalName)
+			return
+		}
+		g := prog.Globals[i.GlobalName]
+		if !compatibleWord(g.Type, i.Val.Type()) && !inheritedObject(prog, g.Type, i.Val.Type()) {
+			v.addError("global_store @%s con tipo incompatible (%s vs %s) en @%s", i.GlobalName, g.Type.Kind, i.Val.Type().Kind, fn.Name)
 		}
 	case *ExternCallInst:
 		v.verifyExtern(fn, i)
@@ -252,7 +307,7 @@ func (v *IRVerifier) verifyInstruction(prog *Program, fn *Function, block *Basic
 	case *StoreFieldInst:
 		if i.FieldName == "__joss_cls" {
 			v.addError("cabecera de objeto inmutable en %s", block.Label)
-		} else if i.FieldName == "" {
+		} else if i.FieldName == "" || nilIR(i.Val) || !validIRType(i.Val.Type()) || i.Val.Type().Kind == TypeKindVoid {
 			v.addError("store_field en %s tiene operandos inválidos", block.Label)
 		} else {
 			v.verifyStructField(prog, i.Obj, i.FieldName, true)
@@ -265,17 +320,49 @@ func (v *IRVerifier) verifyInstruction(prog *Program, fn *Function, block *Basic
 		if i.BuiltinID == "" {
 			v.addError("call_builtin en %s tiene ID vacío", block.Label)
 		}
+		for _, arg := range i.Args {
+			if !validCallArgValue(arg) {
+				v.addError("call_builtin %q con argumento inválido en @%s", i.BuiltinID, fn.Name)
+				break
+			}
+		}
 	case *CallPrimitiveMethodInst:
-		if i.TypeKind == "" || i.MethodName == "" || i.Recv == nil {
+		if i.TypeKind == "" || i.MethodName == "" || nilIR(i.Recv) || !validIRType(i.Recv.Type()) || i.Recv.Type().Kind == TypeKindVoid {
 			v.addError("call_primitive en %s tiene operandos inválidos", block.Label)
+		}
+		for _, arg := range i.Args {
+			if !validCallArgValue(arg) {
+				v.addError("call_primitive %s.%s con argumento inválido en @%s", i.TypeKind, i.MethodName, fn.Name)
+				break
+			}
 		}
 	case *CallHostServiceInst:
 		if i.ClassName == "" || i.MethodName == "" {
 			v.addError("call_host en %s tiene operandos inválidos", block.Label)
 		}
+		if i.Recv != nil && (!validIRType(i.Recv.Type()) || i.Recv.Type().Kind == TypeKindVoid) {
+			v.addError("call_host %s::%s con receptor inválido en @%s", i.ClassName, i.MethodName, fn.Name)
+		}
+		for _, arg := range i.Args {
+			if !validCallArgValue(arg) {
+				v.addError("call_host %s::%s con argumento inválido en @%s", i.ClassName, i.MethodName, fn.Name)
+				break
+			}
+		}
 	case *CallIndirectInst:
-		if i.CalleeVal == nil {
+		if nilIR(i.CalleeVal) || !validIRType(i.CalleeVal.Type()) {
 			v.addError("call_indirect en %s tiene callee nulo", block.Label)
+			return
+		}
+		switch i.CalleeVal.Type().Kind {
+		case TypeKindVoid, TypeKindBool, TypeKindF32, TypeKindF64, TypeKindDecimal:
+			v.addError("call_indirect con callee inválido %s en @%s", i.CalleeVal.Type().Kind, fn.Name)
+		}
+		for _, arg := range i.Args {
+			if !validCallArgValue(arg) {
+				v.addError("call_indirect con argumento inválido en @%s", fn.Name)
+				break
+			}
 		}
 	default:
 		v.addError("instrucción desconocida %T en @%s", inst, fn.Name)

@@ -33,6 +33,7 @@
       "pkg/backend/native/process.go": 1,
       "pkg/backend/native/process_signal_linux.go": 1,
       "pkg/core/native_driver.go": 1,
+      "pkg/jit/allocator_darwin.go": 1,
       "pkg/jit/allocator_unix.go": 1,
       "pkg/jit/host_bridge.go": 1,
       "pkg/mobile/mobile_cgo.go": 1
@@ -6033,6 +6034,11 @@
       ],
       "variants": [
         {
+          "source": "pkg/jit/allocator_darwin.go:allocateMapping",
+          "platform": "darwin/any",
+          "mode": "JIT"
+        },
+        {
           "source": "pkg/jit/allocator_unix.go:allocateMapping",
           "platform": "unix/any",
           "mode": "JIT"
@@ -6176,6 +6182,11 @@
       "status": "pending",
       "variants": [
         {
+          "source": "pkg/jit/allocator_darwin.go:platformMapping.free",
+          "platform": "darwin/any",
+          "mode": "JIT"
+        },
+        {
           "source": "pkg/jit/allocator_unix.go:platformMapping.free",
           "platform": "unix/any",
           "mode": "JIT"
@@ -6191,6 +6202,14 @@
       "family": "jit",
       "status": "pending",
       "variants": [
+        {
+          "source": "pkg/jit/allocator_darwin.go:platformMapping.publish",
+          "platform": "darwin/any",
+          "mode": "JIT",
+          "calls": [
+            "jit:flushInstructionCache"
+          ]
+        },
         {
           "source": "pkg/jit/allocator_unix.go:platformMapping.publish",
           "platform": "unix/any",
@@ -6210,6 +6229,11 @@
       "family": "jit",
       "status": "pending",
       "variants": [
+        {
+          "source": "pkg/jit/allocator_darwin.go:platformMapping.write",
+          "platform": "darwin/any",
+          "mode": "JIT"
+        },
         {
           "source": "pkg/jit/allocator_unix.go:platformMapping.write",
           "platform": "unix/any",
