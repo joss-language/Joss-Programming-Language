@@ -4,7 +4,6 @@
 // CSPRNG uses OS entropy (`joss_csprng_bytes`).
 extern "C" library "" {
 public func joss_csprng_bytes(int $output, int $length): int
-public func joss_bcrypt_verify_raw(string $hash, string $password): int
 }
 
 public class __JossSha256Consts {

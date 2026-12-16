@@ -805,9 +805,6 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	if b.hasRelocTarget("fn___joss_local_utc_offset") {
 		b.emitNativeLocalUTCOffset()
 	}
-	if b.hasRelocTarget("fn___joss_timezone_data") {
-		b.emitNativeTimezoneData()
-	}
 }
 
 func (b *ARM64Builder) emitNativeLocalUTCOffset() {
@@ -824,21 +821,6 @@ func (b *ARM64Builder) emitNativeLocalUTCOffset() {
 	b.emitLoadImm64(regX2, 10_000_000)
 	b.emitSDiv(regX0, regX0, regX2)
 	b.emitRet(regX30)
-}
-
-func (b *ARM64Builder) emitNativeTimezoneData() {
-	b.defineLabel("fn___joss_timezone_data")
-	if b.target.OS == "windows" {
-		b.emitProlog(32)
-		b.emitLoadImm64(regX0, 0)
-		b.emitCall("joss_arr_new")
-		b.emitEpilog(32)
-		return
-	}
-	b.emitProlog(32)
-	b.emitLoadStringAddr(regX0, "/etc/localtime")
-	b.emitCall("fn___joss_file_get_bytes")
-	b.emitEpilog(32)
 }
 
 // emitNativeTime emits the standalone OS clock primitive used by time().
@@ -2493,38 +2475,8 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 		b.emitLdr(regX1, regSP, 152)
 		b.emitCmp(regX1, regXZR)
 		b.emitBranchCond(condLE, ".arm_rss_linux_fallback")
-		b.emitAddImm(regX2, regSP, 24)
-		b.emitAdd(regX3, regX2, regX1)
-		b.emitStrb(regXZR, regX3, 0)
-		b.defineLabel(".arm_rss_skip_f1")
-		b.emitLdrb(regX4, regX2, 0)
-		b.emitCmpImm(regX4, 32)
-		b.emitBranchCond(condLS, ".arm_rss_skip_ws")
-		b.emitAddImm(regX2, regX2, 1)
-		b.emitBranch(".arm_rss_skip_f1")
-		b.defineLabel(".arm_rss_skip_ws")
-		b.emitLdrb(regX4, regX2, 0)
-		b.emitCmpImm(regX4, 0)
-		b.emitBranchCond(condEQ, ".arm_rss_linux_fallback")
-		b.emitCmpImm(regX4, 32)
-		b.emitBranchCond(condHI, ".arm_rss_parse_f2")
-		b.emitAddImm(regX2, regX2, 1)
-		b.emitBranch(".arm_rss_skip_ws")
-		b.defineLabel(".arm_rss_parse_f2")
-		b.emitLoadImm64(regX0, 0)
-		b.defineLabel(".arm_rss_f2_loop")
-		b.emitLdrb(regX4, regX2, 0)
-		b.emitCmpImm(regX4, 48)
-		b.emitBranchCond(condLT, ".arm_rss_f2_done")
-		b.emitCmpImm(regX4, 57)
-		b.emitBranchCond(condGT, ".arm_rss_f2_done")
-		b.emitLoadImm64(regX5, 10)
-		b.emitMul(regX0, regX0, regX5)
-		b.emitSubImm(regX4, regX4, 48)
-		b.emitAdd(regX0, regX0, regX4)
-		b.emitAddImm(regX2, regX2, 1)
-		b.emitBranch(".arm_rss_f2_loop")
-		b.defineLabel(".arm_rss_f2_done")
+		b.emitAddImm(regX0, regSP, 24)
+		b.emitCall("__joss_parse_statm_pages")
 		b.emitLoadDataAddr(regX1, dataOffPageBytes)
 		b.emitLdr(regX1, regX1, 0)
 		b.emitMul(regX0, regX0, regX1)
@@ -2608,40 +2560,10 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.emitLoadImm64(regX0, 1)
 	b.emitRet(regX30)
 
-	b.defineLabel("joss_bcrypt_verify_raw")
-	b.emitLoadImm64(regX0, 0)
-	b.emitRet(regX30)
-
-	// fn_Mutex_new() -> x0 = 16-byte zeroed persistent mutex handle
-	b.defineLabel("fn_Mutex_new")
-	b.emitProlog(16)
-	b.emitLoadImm64(regX0, 16)
-	b.emitCall("__joss_gc_alloc")
-	b.emitEpilog(16)
-
 	b.defineLabel("fn_Mutex_lock")
 	b.registers.block(&b.text, "arm64.lock")
 	b.defineLabel("fn_Mutex_unlock")
 	b.registers.block(&b.text, "arm64.unlock")
-
-	// joss_bytes_new(x0 = dataPtr, x1 = len) -> x0 = 24-byte buffer header
-	if b.hasRelocTarget("joss_bytes_new") {
-		b.defineLabel("joss_bytes_new")
-		b.emitProlog(32)
-		b.emitStr(regX19, regX29, 16)
-		b.emitStr(regX20, regX29, 24)
-		b.emitMovReg(regX19, regX0)
-		b.emitMovReg(regX20, regX1)
-		b.emitLoadImm64(regX0, 24)
-		b.emitCall("__joss_os_alloc")
-		b.emitStr(regX19, regX0, 0)
-		b.emitStr(regX20, regX0, 8)
-		b.emitStr(regX20, regX0, 16)
-		b.emitLdr(regX19, regX29, 16)
-		b.emitLdr(regX20, regX29, 24)
-		b.emitEpilog(32)
-	}
-
 }
 
 func (b *ARM64Builder) emitExternCall(layout *arm64FrameLayout, i *ir.ExternCallInst) {
@@ -2823,111 +2745,14 @@ func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
 	// Unimplemented intrinsics on ARM64 are rejected by validateSharedBackendCapabilities.
 	// Never emit silent true/false/empty placeholders.
 	for _, unimpl := range []string{
-		"fn_Auth_check", "fn_Auth_id", "fn_Auth_user", "fn_Auth_logout",
-		"fn_Turnstile_siteKey",
+		"fn_Auth_guest", "fn_Auth_check", "fn_Auth_id", "fn_Auth_user", "fn_Auth_logout",
+		"fn_Auth_enabledSocialProviders", "fn_Turnstile_siteKey",
 	} {
 		clean := strings.TrimPrefix(unimpl, "fn_")
 		if !hasProgramFunction(b.prog, clean) && b.hasRelocTarget(unimpl) {
 			b.defineLabel(unimpl)
 			b.emitLoadStringAddr(regX0, "unimplemented native intrinsic on ARM64: "+clean)
 			b.emitBranch("joss_panic")
-		}
-	}
-
-	if b.hasRelocTarget("__joss_grandb_get_tables", "fn___joss_db_get_table", "fn___joss_db_set_table") {
-		// GranDB QueryBuilder in AArch64 machine code
-		b.defineLabel("__joss_grandb_get_tables")
-		b.emitProlog(16)
-		b.emitLoadDataAddr(regX1, dataOffGranDBTables)
-		b.emitLdr(regX0, regX1, 0)
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condNE, ".arm64_gdb_tbl_ok")
-		b.emitLoadImm64(regX0, 16)
-		b.emitCall("joss_map_new")
-		b.emitLoadDataAddr(regX1, dataOffGranDBTables)
-		b.emitStr(regX0, regX1, 0)
-
-		if len(b.seedTables) > 0 {
-			b.emitCall("__joss_grandb_seed_tables")
-		}
-
-		b.defineLabel(".arm64_gdb_tbl_ok")
-		b.emitLoadDataAddr(regX1, dataOffGranDBTables)
-		b.emitLdr(regX0, regX1, 0)
-		b.emitEpilog(16)
-
-		b.defineLabel("fn___joss_db_get_table")
-		b.emitProlog(48)
-		b.emitStr(regX0, regSP, 16) // tableName
-		b.emitCall("__joss_grandb_get_tables")
-		b.emitStr(regX0, regSP, 24) // tablesMap
-		b.emitLdr(regX1, regSP, 16) // tableName
-		b.emitCall("joss_map_get_i64")
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condNE, ".arm64_db_get_done")
-		b.emitLoadImm64(regX0, 16)
-		b.emitCall("joss_arr_new")
-		b.emitStr(regX0, regSP, 32) // newArr
-		b.emitLdr(regX0, regSP, 24) // tablesMap
-		b.emitLdr(regX1, regSP, 16) // tableName
-		b.emitLdr(regX2, regSP, 32) // newArr
-		b.emitCall("joss_map_set_i64")
-		b.emitLdr(regX0, regSP, 32)
-		b.defineLabel(".arm64_db_get_done")
-		b.emitEpilog(48)
-
-		b.defineLabel("fn___joss_db_set_table")
-		b.emitProlog(32)
-		b.emitStr(regX0, regSP, 16) // tableName
-		b.emitStr(regX1, regSP, 24) // rowsArr
-		b.emitCall("__joss_grandb_get_tables")
-		b.emitLdr(regX1, regSP, 16) // tableName
-		b.emitLdr(regX2, regSP, 24) // rowsArr
-		b.emitCall("joss_map_set_i64")
-		b.emitLoadImm64(regX0, 1)
-		b.emitEpilog(32)
-
-		if len(b.seedTables) > 0 {
-			b.defineLabel("__joss_grandb_seed_tables")
-			b.emitProlog(64)
-
-			b.emitLoadDataAddr(regX1, dataOffGranDBTables)
-			b.emitLdr(regX19, regX1, 0) // x19 = tablesMap
-			b.emitStr(regX19, regSP, 16)
-
-			for tblName, rows := range b.seedTables {
-				capVal := len(rows)
-				if capVal < 16 {
-					capVal = 16
-				}
-				b.emitLoadImm64(regX0, uint64(capVal))
-				b.emitCall("joss_arr_new")
-				b.emitStr(regX0, regSP, 24) // [sp, 24] = rowsArr
-
-				b.emitLdr(regX0, regSP, 16) // x0 = tablesMap
-				b.emitLoadStringAddr(regX1, tblName)
-				b.emitLdr(regX2, regSP, 24) // x2 = rowsArr
-				b.emitCall("joss_map_set_i64")
-
-				for _, row := range rows {
-					b.emitLoadImm64(regX0, 16)
-					b.emitCall("joss_map_new")
-					b.emitStr(regX0, regSP, 32) // [sp, 32] = rowMap
-
-					for colName, colVal := range row {
-						b.emitLdr(regX0, regSP, 32) // x0 = rowMap
-						b.emitLoadStringAddr(regX1, colName)
-						b.emitLoadStringAddr(regX2, colVal)
-						b.emitCall("joss_map_set_i64")
-					}
-
-					b.emitLdr(regX0, regSP, 24) // x0 = rowsArr
-					b.emitLdr(regX1, regSP, 32) // x1 = rowMap
-					b.emitCall("joss_arr_push_i64")
-				}
-			}
-
-			b.emitEpilog(64)
 		}
 	}
 
@@ -2970,7 +2795,7 @@ func (b *ARM64Builder) emitProgram(prog *ir.Program, jitMode bool) error {
 		return fmt.Errorf("backend nativo: IR no verificado: %w", err)
 	}
 	var err error
-	prog, err = linkImageLibraries(prog, b.target)
+	prog, err = linkImageLibraries(prog, b.target, b.seedTables)
 	if err != nil {
 		return err
 	}

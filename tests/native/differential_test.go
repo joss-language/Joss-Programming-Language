@@ -4553,3 +4553,166 @@ print($hdr->depth)
 		}
 	}
 }
+
+func TestPhase3_StringByteAtPilotMatrix(t *testing.T) {
+	source := `
+public func runBytePilot(): int {
+    print(__joss_string_byte_at("", 0))
+    print(__joss_string_byte_at("", -1))
+    print(__joss_string_byte_at("", 1))
+    print(__joss_string_byte_at("A", 0))
+    print(__joss_string_byte_at("A", 1))
+    print(__joss_string_byte_at("A", -1))
+
+    string $utf8 = "áB"
+    print(__joss_binary_length($utf8))
+    print(strlen($utf8))
+    print(__joss_string_byte_at($utf8, 0))
+    print(__joss_string_byte_at($utf8, 1))
+    print(__joss_string_byte_at($utf8, 2))
+    print(__joss_string_byte_at($utf8, 3))
+    print(__joss_string_byte_at($utf8, (-9223372036854775807 - 1)))
+    print(__joss_string_byte_at($utf8, 9223372036854775807))
+    print(substr($utf8, 1, 1))
+
+    ByteBuffer $buf = new ByteBuffer(8)
+    $buf->appendByte(0)
+    $buf->appendByte(65)
+    $buf->appendByte(0)
+    $buf->appendByte(255)
+    string $bin = $buf->toString()
+    print(__joss_binary_length($bin))
+    print(__joss_string_byte_at($bin, 0))
+    print(__joss_string_byte_at($bin, 1))
+    print(__joss_string_byte_at($bin, 2))
+    print(__joss_string_byte_at($bin, 3))
+    print(__joss_string_byte_at($bin, 4))
+
+    slice<u8> $view = new JossByteView($bin, 1, 2)
+    print($view[0])
+    print($view[1])
+    bool $oobCaught = false
+    try { print($view[2]) } catch ($e) { $oobCaught = true }
+    print($oobCaught)
+    $buf->free()
+
+    map $s0 = Memory::gcStats()
+    map $s1 = Memory::gcStats()
+    int $statCost = $s1["total_allocs"] - $s0["total_allocs"]
+    int $sum = 0
+    int $i = 0
+    while ($i < 1000) {
+        $sum = $sum + __joss_string_byte_at($bin, $i % 4)
+        $i++
+    }
+    map $s2 = Memory::gcStats()
+    int $loopDelta = $s2["total_allocs"] - $s1["total_allocs"]
+    print($sum)
+    print($s2["collections"] == $s1["collections"] && $loopDelta == $statCost)
+    return 0
+}
+runBytePilot()
+`
+	const want = "0 0 0 65 0 0 -1 2 195 161 66 0 0 0 B 4 0 65 0 255 0 65 0 true 80000 true"
+
+	cli := wbBuildJossCLI(t)
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "main.joss")
+	if err := os.WriteFile(mainPath, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, stderr := jitAndAOTStreams(t, cli, dir)
+	if stderr != "" || strings.Join(strings.Fields(out), " ") != want {
+		t.Fatalf("JIT/AOT byte pilot mismatch:\nstdout=%q\nstderr=%q\nwant=%q", out, stderr, want)
+	}
+
+	if qemu, err := exec.LookPath("qemu-aarch64"); err == nil {
+		armExe, buildOut, buildErr := wbBuildWithCLI(t, dir, "main.joss", "phase3_byte_arm64", "", "--target", "linux-arm64")
+		if buildErr != nil {
+			t.Fatalf("linux-arm64 build failed: %v\n%s", buildErr, buildOut)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, qemu, armExe)
+		cmd.Dir = dir
+		var armOut, armErr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &armOut, &armErr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("qemu-aarch64 run failed: %v\nout=%q\nerr=%q", err, armOut.String(), armErr.String())
+		}
+		if armOut.String() != out || armErr.String() != stderr {
+			t.Fatalf("linux-arm64 byte mismatch vs amd64:\narm64=(%q,%q)\namd64=(%q,%q)", armOut.String(), armErr.String(), out, stderr)
+		}
+	}
+}
+
+func TestPhase3_SingleJossOwnerPolicyPropagation(t *testing.T) {
+	cli := wbBuildJossCLI(t)
+	runPolicy := func(tag string, discount int) string {
+		source := fmt.Sprintf(`
+private func __phase3_policy_rate(int $tier): int {
+    ($tier >= 2) ? {
+        return %d
+    }
+    return 10
+}
+
+private func runPolicyCheck(): int {
+    print(__phase3_policy_rate(1))
+    print(__phase3_policy_rate(3))
+    print(__joss_string_byte_at("Joss", 1))
+    ByteBuffer $buf = new ByteBuffer(4)
+    $buf->appendByte(79)
+    $buf->appendByte(75)
+    print($buf->toString())
+    $buf->free()
+    map $stats = Memory::gcStats()
+    print($stats["live_objects"] >= 0)
+    return 0
+}
+runPolicyCheck()
+`, discount)
+
+		dir := t.TempDir()
+		mainPath := filepath.Join(dir, "main.joss")
+		if err := os.WriteFile(mainPath, []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		out, stderr := jitAndAOTStreams(t, cli, dir)
+		if stderr != "" {
+			t.Fatalf("%s unexpected stderr: %q", tag, stderr)
+		}
+		if qemu, err := exec.LookPath("qemu-aarch64"); err == nil {
+			armExe, buildOut, buildErr := wbBuildWithCLI(t, dir, "main.joss", "phase3_policy_"+tag, "", "--target", "linux-arm64")
+			if buildErr != nil {
+				t.Fatalf("%s linux-arm64 build failed: %v\n%s", tag, buildErr, buildOut)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, qemu, armExe)
+			cmd.Dir = dir
+			var armOut, armErr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &armOut, &armErr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("%s qemu-aarch64 run failed: %v\nout=%q\nerr=%q", tag, err, armOut.String(), armErr.String())
+			}
+			if armOut.String() != out || armErr.String() != stderr {
+				t.Fatalf("%s linux-arm64 mismatch vs amd64:\narm64=(%q,%q)\namd64=(%q,%q)", tag, armOut.String(), armErr.String(), out, stderr)
+			}
+		}
+		return strings.Join(strings.Fields(out), " ")
+	}
+
+	gotV1 := runPolicy("v1", 25)
+	if gotV1 != "10 25 111 OK true" {
+		t.Fatalf("policy v1 output mismatch: got=%q", gotV1)
+	}
+	gotV2 := runPolicy("v2", 42)
+	if gotV2 != "10 42 111 OK true" {
+		t.Fatalf("policy v2 output mismatch: got=%q", gotV2)
+	}
+	if gotV1 == gotV2 {
+		t.Fatalf("mutating Joss policy did not propagate to native outputs: %q", gotV1)
+	}
+}

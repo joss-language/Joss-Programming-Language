@@ -51,6 +51,9 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 		result  Type
 	}{
 		{"__joss_managed_leaf_bytes", []string{"__joss_socket_alloc_receive_buffer", "__joss_alloc_leaf_text", "__joss_alloc_leaf_bytes"}, 1, TypeI64},
+		{"__joss_bytes_new", []string{"joss_bytes_new"}, 2, TypeI64},
+		{"__joss_mutex_new", []string{"fn_Mutex_new"}, 0, TypeI64},
+		{"__joss_parse_statm_pages", nil, 2, TypeI64},
 		{"__joss_managed_object_receiver", nil, 1, TypeI64},
 		{"__joss_managed_object_slot", nil, 2, TypeI64},
 		{"__joss_managed_object_read", []string{"joss_obj_resolved_read"}, 3, TypeI64},
@@ -116,7 +119,7 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 	for _, entry := range entries {
 		f := lib.Functions[entry.name]
 		source := managedArraySource
-		if entry.name == "__joss_managed_leaf_bytes" {
+		if entry.name == "__joss_managed_leaf_bytes" || entry.name == "__joss_bytes_new" || entry.name == "__joss_mutex_new" || entry.name == "__joss_parse_statm_pages" {
 			source = managedLeafSource
 		} else if strings.HasPrefix(entry.name, "__joss_managed_object_") {
 			source = managedObjectSource

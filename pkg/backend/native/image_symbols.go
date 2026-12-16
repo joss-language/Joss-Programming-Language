@@ -181,7 +181,7 @@ func numericTextUses(prog *ir.Program) (integer, floating bool) {
 	return
 }
 
-func linkImageLibraries(prog *ir.Program, target Target) (*ir.Program, error) {
+func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[string][]map[string]string) (*ir.Program, error) {
 	var symbols nativeImage
 	symbols.prog = prog
 	linked, err := ir.LinkScalarMath(prog, symbols.programUsesAny)
@@ -240,9 +240,26 @@ func linkImageLibraries(prog *ir.Program, target Target) (*ir.Program, error) {
 		prog = linked
 	}
 
-	bytes := programUsesAny(prog, "fn___joss_file_get_bytes") || (target.OS != "windows" && programUsesAny(prog, "fn___joss_timezone_data"))
+	tz := programUsesAny(prog, "fn___joss_timezone_data", "__joss_timezone_data")
+	bytes := programUsesAny(prog, "fn___joss_file_get_bytes") || (target.OS != "windows" && tz)
 	if bytes || programUsesAny(prog, "fn_file_get_contents") {
 		prog, err = ir.LinkFileReader(prog, bytes)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if tz {
+		prog, err = ir.LinkTimezoneData(prog, target.OS)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if programUsesAny(prog, "__joss_db_get_table", "fn___joss_db_get_table", "__joss_db_set_table", "fn___joss_db_set_table") {
+		var seeds map[string][]map[string]string
+		if len(seedTables) > 0 {
+			seeds = seedTables[0]
+		}
+		prog, err = ir.LinkGranDBStore(prog, seeds)
 		if err != nil {
 			return nil, err
 		}
@@ -288,7 +305,7 @@ func (b *nativeImage) emitFutureIO(target Target, emit func(*ir.Function) error)
 // same internal argument convention even on System V hosts.
 func internalRuntimeSymbol(symbol string) bool {
 	switch symbol {
-	case "__joss_alloc_leaf_text", "__joss_alloc_leaf_bytes", "joss_unbox_value", "joss_timer_wait", "__joss_timer_enqueue", "__joss_timer_cancel", "fn___joss_decimal_to_int":
+	case "__joss_alloc_leaf_text", "__joss_alloc_leaf_bytes", "joss_unbox_value", "joss_timer_wait", "__joss_timer_enqueue", "__joss_timer_cancel", "fn___joss_decimal_to_int", "fn_Mutex_new":
 		return true
 	}
 	return internalFormatSymbol(symbol) || isSocketPrimitive(symbol)

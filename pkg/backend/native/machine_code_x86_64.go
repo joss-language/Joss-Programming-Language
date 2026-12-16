@@ -232,7 +232,7 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 		return fmt.Errorf("backend nativo: IR no verificado: %w", err)
 	}
 	var err error
-	prog, err = linkImageLibraries(prog, b.target)
+	prog, err = linkImageLibraries(prog, b.target, b.seedTables)
 	if err != nil {
 		return err
 	}
@@ -299,9 +299,6 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 	}
 	if b.hasRelocTarget("fn___joss_local_utc_offset") {
 		b.emitNativeLocalUTCOffset()
-	}
-	if b.hasRelocTarget("fn___joss_timezone_data") {
-		b.emitNativeTimezoneData()
 	}
 
 	if b.needsSocketRuntime() {
@@ -1430,26 +1427,6 @@ func (b *MachineCodeBuilder) emitNativeLocalUTCOffset() {
 	b.emitWideConstant(x64RCX, 10_000_000)
 	b.emitX64Form("DivideSigned", x64RCX)
 	b.emitX64Form("Return") // signed divide; return seconds
-}
-
-func (b *MachineCodeBuilder) emitNativeTimezoneData() {
-	b.defineLabel("fn___joss_timezone_data")
-	if b.target.OS == "windows" {
-		b.emitX64Form("SubtractSmall", x64RSP, 40)
-		b.emitX64Pair32("Xor32", x64RCX, x64RCX) // capacity = 0
-		b.emitCallLabel("joss_arr_new")
-		b.emitX64Form("AddSmall", x64RSP, 40)
-		b.emitX64Form("Return")
-		return
-	}
-	b.emitX64Register("Push", x64RBP)
-	b.emitX64Form("Mov", x64RBP, x64RSP)
-	b.emitX64Form("SubtractSmall", x64RSP, 32)
-	b.emitLeaRCXString("/etc/localtime")
-	b.emitCallLabel("fn___joss_file_get_bytes")
-	b.emitX64Form("Mov", x64RSP, x64RBP)
-	b.emitX64Register("Pop", x64RBP)
-	b.emitX64Form("Return")
 }
 
 // emitNativeTime emits the small target clock primitive used by time().
@@ -3216,8 +3193,8 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		} else if b.target.OS == "darwin" && b.programUsesAny("joss_memory_rss_raw") {
 			b.emitDarwinResidentMemory()
 		} else if b.target.OS == "linux" || b.target.OS == "android" {
-			b.emitX64Register("Push", x64RBX, x64RSI, x64RDI) // push rbx; push rsi; push rdi
-			b.emitX64Form("Subtract64Imm32", x64RSP, 136)     // sub rsp, 136
+			b.emitX64Register("Push", x64RBX, x64RSI, x64RDI) // push rbx; push rsi; push rdi (rsp aligned to 16)
+			b.emitX64Form("Subtract64Imm32", x64RSP, 144)     // sub rsp, 144 (keeps 16B alignment)
 			b.emitX64MoveInt(x64RDI, 0xffffff9c)              // mov edi, -100 (AT_FDCWD)
 			b.emitLeaRSIString("/proc/self/statm")
 			b.emitX64Pair32("Xor32", x64RDX, x64RDX) // xor edx, edx
@@ -3226,53 +3203,26 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 			b.emitX64Form("Syscall")
 			b.emitX64Form("Compare64Imm8", x64RAX, 0)
 			b.emitJlLabel(".rss_linux_fallback")
-			b.emitX64Form("Mov", x64RBX, x64RAX)     // mov rbx, rax (fd)
-			b.emitX64Form("Mov", x64RDI, x64RBX)     // mov rdi, rbx
+			b.emitX64Form("Mov", x64RDI, x64RAX)     // mov rdi, rax (fd)
 			b.emitX64Form("Mov", x64RSI, x64RSP)     // mov rsi, rsp
 			b.emitX64MoveInt(x64RDX, 127)            // mov edx, 127
 			b.emitX64Pair32("Xor32", x64RAX, x64RAX) // xor eax, eax (SYS_read)
 			b.emitX64Form("Syscall")
 			b.emitX64Form("Mov", x64RBX, x64RAX) // mov rbx, rax (bytesRead)
-			b.emitX64MoveInt(x64RAX, 3)          // mov eax, 3 (SYS_close)
+			b.emitX64MoveInt(x64RAX, 3)          // mov eax, 3 (SYS_close; rdi holds fd)
 			b.emitX64Form("Syscall")
 			b.emitX64Form("Compare64Imm8", x64RBX, 0)
 			b.emitJleLabel(".rss_linux_fallback")
-			b.emitX64Form("StoreOctetIndexed", x64RSP, x64RBX, 0) // mov byte ptr [rsp+rbx], 0
-			b.emitX64Form("Mov", x64RSI, x64RSP)                  // mov rsi, rsp
-			// Skip first field (size)
-			b.defineLabel(".rss_skip_f1")
-			b.emitX64Form("ZeroExtendByte32", x64RAX, x64RSI)
-			b.emitX64Form("CompareAL", 32)
-			b.emitJleLabel(".rss_skip_ws")
-			b.emitX64Form("Increment", x64RSI)
-			b.emitJmpLabel(".rss_skip_f1")
-			b.defineLabel(".rss_skip_ws")
-			b.emitX64Form("ZeroExtendByte32", x64RAX, x64RSI)
-			b.emitX64Form("TestByte32Pair", x64RAX, x64RAX)
-			b.emitJeLabel(".rss_linux_fallback")
-			b.emitX64Form("CompareAL", 32)
-			b.emitJaLabel(".rss_parse_f2")
-			b.emitX64Form("Increment", x64RSI)
-			b.emitJmpLabel(".rss_skip_ws")
-			b.defineLabel(".rss_parse_f2")
-			b.emitX64Pair32("Xor32", x64RAX, x64RAX) // xor eax, eax
-			b.defineLabel(".rss_f2_loop")
-			b.emitX64Form("ZeroExtendByte32", x64RDX, x64RSI)
-			b.emitX64Form("SubtractOctet32Register", x64RDX, 48)
-			b.emitX64Form("CompareByte", x64RDX, 9)
-			b.emitJaLabel(".rss_f2_done")
-			b.emitX64Form("MultiplySmall", x64RAX, x64RAX, 10)
-			b.emitX64Form("Add", x64RAX, x64RDX)
-			b.emitX64Form("Increment", x64RSI)
-			b.emitJmpLabel(".rss_f2_loop")
-			b.defineLabel(".rss_f2_done")
+			b.emitX64Form("Mov", x64RCX, x64RSP) // arg0 = buf
+			b.emitX64Form("Mov", x64RDX, x64RBX) // arg1 = length
+			b.emitCallLabel("__joss_parse_statm_pages")
 			b.emitMovRDXData(dataOffPageBytes)
 			b.emitX64Form("Multiply", x64RAX, x64RDX) // imul rax, rdx (pages * page bytes)
-			b.emitX64Form("Add64Imm32", x64RSP, 136)
+			b.emitX64Form("Add64Imm32", x64RSP, 144)
 			b.emitX64Register("Pop", x64RDI, x64RSI, x64RBX)
 			b.emitX64Form("Return")
 			b.defineLabel(".rss_linux_fallback")
-			b.emitX64Form("Add64Imm32", x64RSP, 136)
+			b.emitX64Form("Add64Imm32", x64RSP, 144)
 			b.emitX64Register("Pop", x64RDI, x64RSI, x64RBX)
 		}
 		b.emitX64Pair32("Xor32", x64RAX, x64RAX)
@@ -3315,25 +3265,7 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		}
 	}
 
-	// joss_bcrypt_verify_raw(hash, password) -> 0
-	if b.usesExtendedStdlib {
-		b.defineLabel("joss_bcrypt_verify_raw")
-		b.emitX64Pair32("Xor32", x64RAX, x64RAX)
-		b.emitX64Form("Return")
-	}
-
-	// fn_Mutex_new() -> rax = 16-byte zeroed persistent mutex handle
 	if b.usesExtendedStdlib || b.programUsesAny("fn_Mutex_new", "fn_Mutex_lock", "fn_Mutex_unlock", "joss_channel_lock_new") {
-		b.defineLabel("fn_Mutex_new")
-		b.emitX64Form("SubtractSmall", x64RSP, 40) // sub rsp, 40
-		b.emitX64MoveInt(x64RCX, 16)               // mov ecx, 16
-		if b.target.OS != "windows" {
-			b.emitX64MoveInt(x64RDI, 16) // mov edi, 16
-		}
-		b.emitCallLabel("__joss_gc_alloc")
-		b.emitX64Form("AddSmall", x64RSP, 40)
-		b.emitX64Form("Return") // add rsp, 40; ret
-
 		abi := "windows"
 		if b.target.OS != "windows" {
 			abi = "sysv"
@@ -3343,23 +3275,6 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.registers.block(&b.text, "amd64."+abi+".lock")
 		b.defineLabel("fn_Mutex_unlock")
 		b.registers.block(&b.text, "amd64."+abi+".unlock")
-	}
-
-	// joss_bytes_new(dataPtr, len) -> rax = 24-byte buffer header [dataPtr, len, cap]
-	if b.hasRelocTarget("joss_bytes_new") {
-		b.defineLabel("joss_bytes_new")
-		b.emitX64Register("Push", x64RBX, x64R12)
-		b.emitX64Form("SubtractSmall", x64RSP, 40) // push rbx; push r12; sub rsp, 40
-		b.emitX64Form("Mov", x64RBX, x64RCX)       // mov rbx, rcx (dataPtr)
-		b.emitX64Form("Mov", x64R12, x64RDX)       // mov r12, rdx (len)
-		b.emitX64Form("Set64", x64RCX, 24)         // mov rcx, 24
-		b.emitCallLabel("__joss_os_alloc")
-		b.emitX64Memory("Store", x64RBX, x64RAX, 0)  // [rax] = dataPtr
-		b.emitX64Memory("Store", x64R12, x64RAX, 8)  // [rax+8] = len
-		b.emitX64Memory("Store", x64R12, x64RAX, 16) // [rax+16] = cap (len)
-		b.emitX64Form("AddSmall", x64RSP, 40)
-		b.emitX64Register("Pop", x64R12, x64RBX)
-		b.emitX64Form("Return")
 	}
 }
 

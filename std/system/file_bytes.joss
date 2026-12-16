@@ -6,3 +6,17 @@ private func __joss_read_file_bytes(string $path): array<int> {
     }
     return __joss_view_bytes($content)
 }
+
+private func __joss_timezone_data_posix() : array<int> {
+    mixed $content = file_get_contents("/etc/localtime")
+    ($content == null) ? {
+        array<int> $empty = []
+        return $empty
+    }
+    return __joss_view_bytes($content)
+}
+
+private func __joss_timezone_data_empty() : array<int> {
+    array<int> $empty = []
+    return $empty
+}

@@ -762,3 +762,42 @@ func TestVerifyBoundsDominance(t *testing.T) {
 		t.Fatal("bounds proof must be invalidated after mutating array_pop")
 	}
 }
+
+func TestPhase3_ByteViewBoundsProofRejectedOnUncheckedBranch(t *testing.T) {
+	f := NewFunction("join_bounds", TypeI64)
+	view := f.AddParam("view", PtrType(StructType("JossByteView", nil)))
+	idx := f.AddParam("idx", TypeI64)
+	flag := f.AddParam("flag", TypeBool)
+
+	checkedLower := f.NewBlock("checked_lower")
+	checkedBoth := f.NewBlock("checked_both")
+	uncheckedPath := f.NewBlock("unchecked_path")
+	joinRead := f.NewBlock("join_read")
+	oob := f.NewBlock("oob")
+
+	f.EntryBlock.SetTerminator(&BranchTerminator{Cond: flag, TrueBlock: checkedLower, FalseBlock: uncheckedPath})
+
+	c0 := f.NewTemp(TypeBool, "ge0")
+	checkedLower.AddInstruction(&CompareInst{Op: OpCmpGe, Dest: c0, Left: idx, Right: NewConstInt(0, TypeI64)})
+	checkedLower.SetTerminator(&BranchTerminator{Cond: c0, TrueBlock: checkedBoth, FalseBlock: oob})
+
+	n := f.NewTemp(TypeI64, "len")
+	checkedBoth.AddInstruction(&CallInst{Dest: n, Callee: "JossByteView_len", Args: []Value{view}})
+	c1 := f.NewTemp(TypeBool, "lt_len")
+	checkedBoth.AddInstruction(&CompareInst{Op: OpCmpLt, Dest: c1, Left: idx, Right: n})
+	checkedBoth.SetTerminator(&BranchTerminator{Cond: c1, TrueBlock: joinRead, FalseBlock: oob})
+
+	uncheckedPath.SetTerminator(&JumpTerminator{Target: joinRead})
+	oob.SetTerminator(&ReturnTerminator{Val: NewConstInt(-1, TypeI64)})
+	joinRead.SetTerminator(&ReturnTerminator{Val: NewConstInt(0, TypeI64)})
+
+	v := NewVerifier()
+	if v.VerifyBoundsDominance(f, joinRead, view, idx) {
+		t.Fatal("bounds proof must not hold at join block when one incoming path lacks bounds checks")
+	}
+	// Once uncheckedPath flows directly into oob instead, both incoming paths (only checkedBoth) dominate joinRead.
+	uncheckedPath.SetTerminator(&JumpTerminator{Target: oob})
+	if !v.VerifyBoundsDominance(f, joinRead, view, idx) {
+		t.Fatal("expected bounds proof when all live incoming branches establish bounds")
+	}
+}

@@ -396,7 +396,6 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 	var worklist []string
 
 	roots := []string{"main", "__joss_http_dispatch", "__joss_plugin_dispatch", "__joss_gc_should_manage", "__joss_gc_should_collect", "__joss_gc_sweep", "__joss_gc_trace", "__joss_gc_allocate", "__joss_gc_mark_candidate", "__joss_gc_scan_range", "__joss_gc_scan_roots", "__joss_arena_create", "__joss_arena_alloc", "__joss_arena_reset", "__joss_arena_bytes_used", "__joss_arena_destroy", "__joss_owned_scope_create", "__joss_owned_scope_destroy"}
-	roots = append(roots, "__joss_init_static_globals")
 	if l.prog.Functions["__joss_http_dispatch"] != nil {
 		roots = append(roots, "__joss_memory_watchdog_tick")
 	}
@@ -410,6 +409,10 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 	}
 	if len(worklist) == 0 {
 		return
+	}
+	if l.prog.Functions["__joss_init_static_globals"] != nil {
+		reachable["__joss_init_static_globals"] = true
+		worklist = append(worklist, "__joss_init_static_globals")
 	}
 
 	pluginFnNames := l.collectDeclaredPluginIRFunctions()
