@@ -2,6 +2,48 @@ package ir
 
 import "testing"
 
+func TestAnalyzeStorageMixedAndCallEscape(t *testing.T) {
+	point := PtrType(StructType("Point", nil))
+	for _, mode := range []string{"boxed", "unboxed", "unknown_free", "publish_free", "local"} {
+		t.Run(mode, func(t *testing.T) {
+			prog := NewProgram("escape")
+			fn := NewFunction("example", TypeVoid)
+			prog.AddFunction(fn)
+			obj := fn.NewTemp(point, "obj")
+			fn.EntryBlock.AddInstruction(&NewObjectInst{Dest: obj, ClassName: "Point"})
+			box := fn.NewTemp(TypeMixed, "box")
+			fn.EntryBlock.AddInstruction(&BoxValueInst{Dest: box, Val: obj})
+			value := fn.NewTemp(point, "value")
+			fn.EntryBlock.AddInstruction(&UnboxValueInst{Dest: value, Val: box})
+			ret := &ReturnTerminator{}
+			switch mode {
+			case "boxed":
+				fn.ReturnType, ret.Val = TypeMixed, box
+			case "unboxed":
+				fn.ReturnType, ret.Val = point, value
+			case "publish_free", "unknown_free":
+				if mode == "publish_free" {
+					callee := NewFunction(mode, TypeVoid)
+					p := callee.AddParam("p", point)
+					callee.EntryBlock.AddInstruction(&CallInst{Callee: "publish", Args: []Value{p}})
+					callee.EntryBlock.SetTerminator(&ReturnTerminator{})
+					prog.AddFunction(callee)
+				}
+				fn.EntryBlock.AddInstruction(&CallInst{Callee: mode, Args: []Value{obj}})
+			}
+			fn.EntryBlock.SetTerminator(ret)
+			report := AnalyzeStorage(prog, fn)
+			want := StorageGC
+			if mode == "local" {
+				want = StorageStack
+			}
+			if got := report.ClassOf(obj); got != want {
+				t.Fatalf("original object classified as %s, want %s", got, want)
+			}
+		})
+	}
+}
+
 func TestAnalyzeStorageSelectionAndEscape(t *testing.T) {
 	prog := NewProgram("escape_test")
 

@@ -4427,96 +4427,23 @@ echo $pair->y
 }
 
 func TestDifferential_Phase2SystemsSafeBufferAndCollection(t *testing.T) {
-	const source = `
-struct ImageHeader {
-    explicit u32 width,
-    explicit u32 height,
-    explicit u16 channels,
-    explicit u16 depth
-}
-
-public class TrackedHandle {
-    public int $id = 0
-    public func Init(int $id): void { $this->id = $id }
-    public func free(): void { print("free:" . strval($this->id)) }
-}
-
-public func consumeHandle(own<TrackedHandle> $h): int {
-    return $h->id
-}
-
-public func exerciseOwnership(bool $doThrow): int {
-    own<TrackedHandle> $first = new TrackedHandle(10)
-    own<TrackedHandle> $second = new TrackedHandle(20)
-    ($doThrow) ? { throw "abort" }
-    return consumeHandle(move $second)
-}
-
-public func runPhase2(): int {
-    explicit i8 $minI8 = -128
-    explicit i8 $step = 2
-    explicit u8 $b = 250
-    explicit u16 $u16v = 65500
-    explicit u32 $u32v = 4000000000
-    explicit u64 $u64v = 123456789012
-    explicit usize $sz = 64
-    print(sizeof(i8))
-    print(alignof(u16))
-    print(sizeof(u32))
-    print(alignof(usize))
-    print($minI8 + $step)
-    print($b)
-    print($u16v)
-    print($u32v)
-    print($u64v)
-    print($sz)
-
-    ImageHeader $hdr = new ImageHeader(1920, 1080, 4, 8)
-    print($hdr->width)
-    print($hdr->height)
-    print($hdr->channels)
-    print($hdr->depth)
-
-    print(exerciseOwnership(false))
-    try {
-        print(exerciseOwnership(true))
-    } catch ($err) {
-        print("caught:" . $err)
-    }
-
-    array<int> $nums = [11, 22, 33, 44]
-    slice<int> $s1 = new JossIntView($nums, 1, 2)
-    slice<int> $s2 = $s1->subview(1, 1)
-    print($s1[0])
-    print($s2[0])
-    try { print($s1[2]) } catch ($e) { print("slice-bounds") }
-
-    slice<u8> $bv = new JossByteView("Joss", 1, 2)
-    print($bv[0])
-    print($bv[1])
-
-    region $reg(64) {
-        ArenaHandle $slot = $reg->allocChecked(16)
-        $reg->writeWord($slot, 0, 777)
-        print($reg->readWord($slot, 0))
-        print($reg->bytesUsed())
-        try { $reg->allocChecked(999) } catch ($e) { print("region-budget") }
-    }
-    return 0
-}
-runPhase2()
-`
-	const want = "1 2 4 8 -126 250 65500 4000000000 123456789012 64 1920 1080 4 8 free:20 free:10 20 free:20 free:10 caught:abort 22 33 slice-bounds 111 115 777 16 region-budget"
-
+	source, err := os.ReadFile("testdata/phase2/systems.joss")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile("testdata/phase2/systems.stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
 	cli := wbBuildJossCLI(t)
 	dir := t.TempDir()
 	mainPath := filepath.Join(dir, "main.joss")
-	if err := os.WriteFile(mainPath, []byte(source), 0600); err != nil {
+	if err := os.WriteFile(mainPath, source, 0600); err != nil {
 		t.Fatal(err)
 	}
 
 	out, stderr := jitAndAOTStreams(t, cli, dir)
-	if stderr != "" || strings.Join(strings.Fields(out), " ") != want {
+	if stderr != "" || out != string(want) {
 		t.Fatalf("JIT/AOT mismatch:\nstdout=%q\nstderr=%q\nwant=%q", out, stderr, want)
 	}
 

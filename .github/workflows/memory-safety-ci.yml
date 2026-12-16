@@ -30,13 +30,16 @@ jobs:
           test "$(uname -m)" = aarch64
           go build -o "$RUNNER_TEMP/joss" ./cmd/joss
           cd tests/native/testdata/phase1
-          "$RUNNER_TEMP/joss" build limits.joss --target android-arm64 -o limits
-          readelf -h limits | grep -E 'Machine:.*AArch64'
-          ./limits >"$RUNNER_TEMP/actual.stdout" 2>"$RUNNER_TEMP/actual.stderr"
-          test ! -s "$RUNNER_TEMP/actual.stderr"
-          cmp limits.stdout "$RUNNER_TEMP/actual.stdout"
+          cp ../phase2/systems.{joss,stdout} .
+          for name in limits systems; do
+            "$RUNNER_TEMP/joss" build "$name.joss" --target android-arm64 -o "$name"
+            readelf -h "$name" | grep -E 'Machine:.*AArch64'
+            "./$name" >"$RUNNER_TEMP/actual.stdout" 2>"$RUNNER_TEMP/actual.stderr"
+            test ! -s "$RUNNER_TEMP/actual.stderr"
+            cmp "$name.stdout" "$RUNNER_TEMP/actual.stdout"
+          done
           echo "$GITHUB_SHA" >revision
-          sha256sum limits limits.joss limits.stdout revision >SHA256SUMS
+          sha256sum limits limits.joss limits.stdout systems systems.joss systems.stdout revision >SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: phase1-android-arm64
@@ -115,6 +118,10 @@ jobs:
       - name: Compare memory checks in the CLI and standalone executable
         if: "!cancelled()"
         run: go test -count=1 -v ./tests/native -run '^(TestDifferential_BoundsAfterAliasedMutation|TestDifferential_ClosureLocalAfterEarlyReturn|TestDifferential_InternalMemoryRejectedBeforeEmission|TestNative_UnsafeRawPointerLoadStore|TestDifferential_ResourceAndViewLifetime)$'
+
+      - name: Check ownership, layouts, views and storage on the host
+        if: "!cancelled()"
+        run: go test -count=1 -v ./pkg/parser ./pkg/typesystem ./pkg/analyzer ./pkg/core ./tests/native -run 'Phase2SystemsSafeBufferAndCollection|StructLayout|StructABI|FixedWidth|Ownership|Borrow|OwnedResource|SliceView|StructParameter|StructReceiverCheck'
 
       - name: Run Native Memory::* Diagnostics & Leak Growth Guard
         if: "!cancelled()"

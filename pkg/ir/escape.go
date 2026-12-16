@@ -1,7 +1,5 @@
 package ir
 
-import "strings"
-
 // StorageClass identifies the compiler's chosen storage tier for an IR value
 // based on escape analysis and ownership/region provenance.
 type StorageClass string
@@ -80,6 +78,10 @@ func AnalyzeStorage(prog *Program, fn *Function) *EscapeReport {
 					addAlias(i.Dest, i.Src)
 				case *CastInst:
 					addAlias(i.Dest, i.Val)
+				case *BoxValueInst:
+					addAlias(i.Dest, i.Val)
+				case *UnboxValueInst:
+					addAlias(i.Dest, i.Val)
 				case *LoadInst:
 					if pt, ok := i.Ptr.(*TempValue); ok && localSlots[pt.ID] {
 						addAlias(i.Dest, i.Ptr)
@@ -114,7 +116,7 @@ func AnalyzeStorage(prog *Program, fn *Function) *EscapeReport {
 					markEscaped(i.Key)
 					markEscaped(i.Val)
 				case *CallInst:
-					if !isNonEscapingEscapeCall(i.Callee) {
+					if !isNonEscapingEscapeCall(i.Callee) && !isEmptyStorageCall(prog, i.Callee) {
 						for _, arg := range i.Args {
 							markEscaped(arg)
 						}
@@ -252,7 +254,22 @@ func isNonEscapingEscapeCall(name string) bool {
 		"JossRegion_free", "JossArena_free", "JossBuffer_free", "JossBuffer_len":
 		return true
 	}
-	return strings.HasSuffix(name, "_free")
+	return false
+}
+
+// A user destructor may publish its receiver. Only a proven empty body
+// guarantees that a user call neither retains nor returns its arguments.
+func isEmptyStorageCall(prog *Program, name string) bool {
+	if prog == nil {
+		return false
+	}
+	fn := prog.Functions[name]
+	if fn == nil || fn.EntryBlock == nil || len(fn.Blocks) != 1 ||
+		fn.Blocks[0] != fn.EntryBlock || len(fn.EntryBlock.Instructions) != 0 {
+		return false
+	}
+	ret, ok := fn.EntryBlock.Terminator.(*ReturnTerminator)
+	return ok && ret != nil && ret.Val == nil && fn.ReturnType.Kind == TypeKindVoid
 }
 
 func isRegionAllocCall(name string) bool {
