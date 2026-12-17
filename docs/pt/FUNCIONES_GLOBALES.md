@@ -33,6 +33,8 @@ As famílias compartilham exemplos no final. Aliases de funções como
 
 Na execução nativa, `intval`, `floatval` e `doubleval` aceitam espaços Unicode nas extremidades, sinal e expoente decimal. Por exemplo, `intval(" +1.5e2 ")` retorna `150` e `intval("12abc")` retorna `0`. A leitura de inteiros de 64 bits com sinal é exata. A conversão para float mantém até 18 algarismos significativos e o arredondamento pode variar para entradas mais longas. Texto hexadecimal, `NaN` e `Inf` retornam `0`.
 
+Quando um valor do tipo `float` está fora do intervalo dos inteiros de 64 bits com sinal, `intval` retorna `-9223372036854775808` nas duas arquiteturas. Para valores dentro do intervalo, trunca em direção a zero.
+
 As conversões explícitas são permissivas; Eles não substituem a validação.
 Para condições exatas, compare com `0` , `null` ou `""` dependendo de qual
 você precisa. Consulte os tipos [SISTEMA_TIPOS.md](SISTEMA_TIPOS.md) e a sintaxe [SINTAXIS.md](SINTAXIS.md) .

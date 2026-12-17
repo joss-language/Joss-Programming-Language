@@ -64,9 +64,6 @@ public func __joss_parse_integer(string $text) : int {
         return - $value
     }
     float $number = __joss_parse_float($text)
-    ($number >= 9223372036854775808.0 || $number <= - 9223372036854775808.0) ? {
-        return - 9223372036854775807 - 1
-    }
     return intval($number)
 }
 

@@ -1,9 +1,30 @@
 package native_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestPhase34FloatTruncation(t *testing.T) {
+	dir := t.TempDir()
+	source, err := os.ReadFile("testdata/phase3/truncation.joss")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile("testdata/phase3/truncation.stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.joss"), source, 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr := jitAndAOTStreams(t, wbBuildJossCLI(t), dir)
+	if stderr != "" || out != string(want) {
+		t.Fatalf("truncation stdout=%q stderr=%q want=%q", out, stderr, want)
+	}
+}
 
 func TestNative_NumberTextOwners(t *testing.T) {
 	const source = `

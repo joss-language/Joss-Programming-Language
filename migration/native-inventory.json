@@ -4593,15 +4593,16 @@
         }
       ]
     },
-    "ir:CheckedDivisionInstruction": {
+    "ir:CheckedIntegerInstruction": {
       "family": "ir",
       "status": "pending",
       "variants": [
         {
-          "source": "pkg/ir/integer_division.go:CheckedDivisionInstruction",
+          "source": "pkg/ir/integer_division.go:CheckedIntegerInstruction",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "dynamic": [
+            "CallInst.Callee(checkedTruncation)",
             "CallInst.Callee(owner)"
           ]
         }
@@ -24589,6 +24590,24 @@
           "mode": "JIT+AOT",
           "labels": [
             "__joss_checked_remainder"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_checked_truncation": {
+      "family": "values",
+      "status": "partial",
+      "joss_owners": [
+        "std/math/integer_division.joss:__joss_checked_truncation"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/math/integer_division.joss:__joss_checked_truncation",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_checked_truncation"
           ]
         }
       ]

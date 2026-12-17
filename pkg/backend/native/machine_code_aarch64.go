@@ -1014,7 +1014,7 @@ func (b *ARM64Builder) emitLoadValToReg(layout *arm64FrameLayout, reg uint32, va
 }
 
 func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout, inst ir.Instruction) error {
-	inst, err := selectWordInstruction(selectObjectAllocation(b.prog, ir.CheckedDivisionInstruction(fn, inst)))
+	inst, err := selectWordInstruction(selectObjectAllocation(b.prog, ir.CheckedIntegerInstruction(fn, inst)))
 	if err != nil {
 		return err
 	}

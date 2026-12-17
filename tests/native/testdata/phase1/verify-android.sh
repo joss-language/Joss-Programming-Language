@@ -7,7 +7,7 @@ test "$abi" = arm64-v8a
 test "$(/system/bin/getprop ro.kernel.qemu)" != 1
 test "$(/system/bin/getprop ro.boot.qemu)" != 1
 sha256sum -c SHA256SUMS
-for name in limits systems timer bytes; do
+for name in limits systems timer bytes truncation; do
     chmod 700 "$name"
     "./$name" >actual.stdout 2>actual.stderr
     test ! -s actual.stderr

@@ -9,11 +9,12 @@ import (
 )
 
 const (
-	integerRatio     = "__joss_integer_ratio"
-	truncateRatio    = "__joss_truncate_ratio"
-	checkedQuotient  = "__joss_checked_quotient"
-	checkedRemainder = "__joss_checked_remainder"
-	divisionSource   = "<std/math/integer_division.joss>"
+	integerRatio      = "__joss_integer_ratio"
+	truncateRatio     = "__joss_truncate_ratio"
+	checkedQuotient   = "__joss_checked_quotient"
+	checkedRemainder  = "__joss_checked_remainder"
+	checkedTruncation = "__joss_checked_truncation"
+	divisionSource    = "<std/math/integer_division.joss>"
 )
 
 var divisionLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
@@ -25,7 +26,21 @@ var divisionLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) 
 
 // Select a checked Joss call before register selection. A nonzero constant
 // other than -1 cannot trigger either signed hardware exception.
-func CheckedDivisionInstruction(fn *Function, inst Instruction) Instruction {
+func CheckedIntegerInstruction(fn *Function, inst Instruction) Instruction {
+	// Only the validated conversion inside the owner uses raw CPU truncation.
+	var name string
+	switch call := inst.(type) {
+	case *CallBuiltinInst:
+		name = call.BuiltinID
+	case *CallInst:
+		name = call.Callee
+	}
+	if name == "intval" && (fn.Name != checkedTruncation || fn.SourceFile != divisionSource) {
+		args := inst.Operands()
+		if len(args) == 1 && args[0].Type().Equal(TypeF64) {
+			return &CallInst{Dest: inst.Result(), Callee: checkedTruncation, Args: args}
+		}
+	}
 	op, ok := inst.(*BinaryInst)
 	if !ok || (op.Op != OpDiv && op.Op != OpMod) || !op.Left.Type().Equal(TypeI64) || !op.Right.Type().Equal(TypeI64) {
 		return inst
@@ -47,7 +62,7 @@ func CheckedDivisionInstruction(fn *Function, inst Instruction) Instruction {
 func EmitCheckedDivision(prog *Program, needs func(...string) bool, emit func(*Function) error) error {
 	graph := analyzer.NewReachabilityGraph("")
 	graph.LiveFiles[divisionSource] = true
-	names := []string{checkedQuotient, checkedRemainder}
+	names := []string{checkedQuotient, checkedRemainder, checkedTruncation}
 	for _, name := range names {
 		if prog.Functions[name] != nil || prog.Functions["fn_"+name] != nil {
 			return fmt.Errorf("reserved division owner %s", name)
@@ -72,8 +87,17 @@ func EmitCheckedDivision(prog *Program, needs func(...string) bool, emit func(*F
 			continue
 		}
 		f := lib.Functions[name]
-		if f == nil || f.SourceFile != divisionSource || len(f.Params) != 2 || !f.Params[0].Type().Equal(TypeI64) || !f.Params[1].Type().Equal(TypeI64) || !f.ReturnType.Equal(TypeI64) {
-			return fmt.Errorf("invalid division owner %s", name)
+		params := []Type{TypeI64, TypeI64}
+		if name == checkedTruncation {
+			params = []Type{TypeF64}
+		}
+		if f == nil || f.SourceFile != divisionSource || len(f.Params) != len(params) || !f.ReturnType.Equal(TypeI64) {
+			return fmt.Errorf("invalid integer owner %s", name)
+		}
+		for i, typ := range params {
+			if !f.Params[i].Type().Equal(typ) {
+				return fmt.Errorf("invalid integer owner parameter %s[%d]", name, i)
+			}
 		}
 		if err := emit(f); err != nil {
 			return err

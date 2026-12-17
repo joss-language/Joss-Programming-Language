@@ -2,6 +2,26 @@ package ir
 
 import "testing"
 
+func TestCheckedTruncationSelection(t *testing.T) {
+	fn := NewFunction("convert", TypeI64)
+	x := fn.AddParam("x", TypeF64)
+	dest := fn.NewTemp(TypeI64, "result")
+	for _, inst := range []Instruction{
+		&CallBuiltinInst{Dest: dest, BuiltinID: "intval", Args: []Value{x}},
+		&CallInst{Dest: dest, Callee: "intval", Args: []Value{x}},
+	} {
+		got, ok := CheckedIntegerInstruction(fn, inst).(*CallInst)
+		if !ok || got.Callee != checkedTruncation || got.Dest != dest || got.Args[0] != x {
+			t.Fatalf("wrong truncation selection: %v", got)
+		}
+		owner := NewFunction(checkedTruncation, TypeI64)
+		owner.SourceFile = divisionSource
+		if CheckedIntegerInstruction(owner, inst) != inst {
+			t.Fatal("recursive truncation")
+		}
+	}
+}
+
 func TestCheckedDivisionSelection(t *testing.T) {
 	fn := NewFunction("operations", TypeI64)
 	x := fn.AddParam("x", TypeI64)
@@ -16,7 +36,7 @@ func TestCheckedDivisionSelection(t *testing.T) {
 		{OpDiv, NewConstInt(-2, TypeI64), ""}, {OpMod, NewConstInt(5, TypeI64), ""}, {OpAdd, y, ""},
 	} {
 		inst := &BinaryInst{Op: tc.op, Left: x, Right: tc.divisor, Dest: fn.NewTemp(TypeI64, "result")}
-		got := CheckedDivisionInstruction(fn, inst)
+		got := CheckedIntegerInstruction(fn, inst)
 		if tc.owner == "" {
 			if got != inst {
 				t.Fatalf("unexpected call for %v", tc)

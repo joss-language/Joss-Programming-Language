@@ -5,10 +5,10 @@
 
 | Metric | Value |
 |---|---:|
-| Total tracked operations | 1230 |
+| Total tracked operations | 1231 |
 | Migrated operations | 2 |
 | Retired operations | 15 |
-| Partial operations | 331 |
+| Partial operations | 332 |
 | Pending operations | 882 |
 | Verified completion (migrated + retired) | 1.38% |
 | Go selection call sites (`go_selection`) | 3634 |
@@ -32,7 +32,7 @@
 | `socket` | primitive | `3.5` | `std/net` | 90 | 0 | 1 | 46 | 43 | 57 | 58 | 28 | 818 | 0 | Bind the requested address, preserve partial I/O progress and propagate cancellation |
 | `system` | primitive | `3.5` | `std/sys` | 174 | 0 | 1 | 72 | 101 | 86 | 82 | 85 | 569 | 0 | Return platform results and errors through the common Joss policy |
 | `tasks` | service | `3.5` | `std/system` | 119 | 0 | 0 | 22 | 97 | 73 | 72 | 36 | 1015 | 0 | Preserve task context, cancellation and result lifetime |
-| `values` | semantics | `3.4` | `std/mem` | 192 | 0 | 11 | 159 | 22 | 10 | 2 | 181 | 110 | 0 | Preserve value tags, conversions, comparisons and visible output |
+| `values` | semantics | `3.4` | `std/mem` | 193 | 0 | 11 | 160 | 22 | 10 | 2 | 182 | 110 | 0 | Preserve value tags, conversions, comparisons and visible output |
 | `websocket` | service | `3.5` | `std/websocket` | 4 | 1 | 0 | 3 | 0 | 0 | 0 | 4 | 0 | 0 | Transfer the upgraded socket once and preserve frame and callback order |
 
 ## Remaining Emission & Assembly Allowlist

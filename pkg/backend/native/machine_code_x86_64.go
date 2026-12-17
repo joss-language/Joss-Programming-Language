@@ -1777,7 +1777,7 @@ func (b *MachineCodeBuilder) emitTryCatch(fn *ir.Function, layout *fnFrameLayout
 }
 
 func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLayout, inst ir.Instruction) error {
-	inst, err := selectWordInstruction(selectObjectAllocation(b.prog, ir.CheckedDivisionInstruction(fn, inst)))
+	inst, err := selectWordInstruction(selectObjectAllocation(b.prog, ir.CheckedIntegerInstruction(fn, inst)))
 	if err != nil {
 		return err
 	}

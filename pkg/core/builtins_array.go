@@ -12,6 +12,13 @@ import (
 	"github.com/shopspring/decimal"
 )
 
+func truncateIntval(v float64) int64 {
+	if !(v >= -0x1p63 && v < 0x1p63) {
+		return math.MinInt64
+	}
+	return int64(v)
+}
+
 func (r *Runtime) callBuiltinArray(name string, args []interface{}) (interface{}, bool) {
 	switch name {
 	case "isset":
@@ -177,9 +184,9 @@ func (r *Runtime) callBuiltinArray(name string, args []interface{}) (interface{}
 		case int64:
 			return v, true
 		case float64:
-			return int64(v), true
+			return truncateIntval(v), true
 		case float32:
-			return int64(v), true
+			return truncateIntval(float64(v)), true
 		case decimal.Decimal:
 			number := v.BigInt()
 			if !number.IsInt64() {
@@ -196,8 +203,8 @@ func (r *Runtime) callBuiltinArray(name string, args []interface{}) (interface{}
 			if n, err := strconv.ParseInt(vStr, 10, 64); err == nil {
 				return n, true
 			}
-			if f, err := strconv.ParseFloat(vStr, 64); err == nil {
-				return int64(f), true
+			if f, err := strconv.ParseFloat(vStr, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+				return truncateIntval(f), true
 			}
 		}
 		return int64(0), true

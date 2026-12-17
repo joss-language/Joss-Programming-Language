@@ -5,6 +5,23 @@ import (
 	"testing"
 )
 
+func TestIntvalFloatRange(t *testing.T) {
+	r := new(Runtime)
+	for _, tc := range []struct {
+		input any
+		want  int64
+	}{
+		{0x1p63, math.MinInt64}, {math.Nextafter(0x1p63, 0), math.MaxInt64 - 1023},
+		{-0x1p63, math.MinInt64}, {float32(0x1p63), math.MinInt64},
+		{math.NaN(), math.MinInt64}, {math.Inf(1), math.MinInt64},
+		{"9223372036854775808.0", math.MinInt64}, {"Inf", 0}, {"NaN", 0}, {-1.75, -1},
+	} {
+		if got, ok := r.callBuiltinArray("intval", []any{tc.input}); !ok || got != tc.want {
+			t.Fatalf("intval(%v) = %v, want %d", tc.input, got, tc.want)
+		}
+	}
+}
+
 func TestMathRandomSupportsFullInt64RangeWithoutHostPanic(t *testing.T) {
 	r := NewRuntime()
 	defer r.Free()

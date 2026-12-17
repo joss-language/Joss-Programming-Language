@@ -1,0 +1,11 @@
+public func checkTruncation(float $number, mixed $boxed): void {
+    echo intval($number)
+    echo intval($boxed)
+}
+checkTruncation(9223372036854775808.0, 9223372036854775808.0)
+checkTruncation(9223372036854774784.0, 9223372036854774784.0)
+checkTruncation(-9223372036854775808.0, -9223372036854775808.0)
+checkTruncation(-9223372036854777856.0, -9223372036854777856.0)
+checkTruncation(1.75, -1.75)
+echo intval("9223372036854775808.0")
+echo intval("9223372036854775807")

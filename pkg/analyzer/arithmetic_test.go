@@ -4,7 +4,17 @@ import (
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/diagnostics"
+	"github.com/jossecurity/joss/pkg/typesystem"
 )
+
+func TestAnalyzerExplicitFloatTruncation(t *testing.T) {
+	env := NewEnvironment()
+	env.Builtins["intval"] = Callable{Name: "intval", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
+	items := analyzeSource(t, `int $n = intval(9223372036854775808.0) echo $n`, env)
+	if len(items) != 0 {
+		t.Fatalf("explicit conversion must be checked at runtime: %v", items)
+	}
+}
 
 func TestAnalyzerDetectsConstantIntegerOverflow(t *testing.T) {
 	items := analyzeSource(t, `$value = 9223372036854775807 + 1`, NewEnvironment())

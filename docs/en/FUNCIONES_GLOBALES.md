@@ -33,6 +33,8 @@ Families share examples at the end.Function aliases like
 
 In native execution, `intval`, `floatval` and `doubleval` accept surrounding Unicode whitespace, a sign and a decimal exponent. For example, `intval(" +1.5e2 ")` returns `150` and `intval("12abc")` returns `0`. The parser reads signed 64-bit integers exactly. Conversion to float retains up to 18 significant digits and may round differently for longer inputs. Hexadecimal text, `NaN` and `Inf` return `0`.
 
+For a `float` outside the signed 64-bit integer range, `intval` returns `-9223372036854775808` on both architectures. For values within range, it truncates toward zero.
+
 Explicit conversions are permissive;They are not a substitute for validation.
 For exact conditions compare against `0` , `null` or `""` depending on what
 you need.See [types](SISTEMA_TIPOS.md) and [syntax](SINTAXIS.md) .
