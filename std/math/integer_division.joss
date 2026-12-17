@@ -45,14 +45,14 @@ private func __joss_integer_ratio(int $left, int $right) : float {
 }
 
 // Hardware truncation disagrees across CPUs outside the signed 64-bit range.
-private func __joss_checked_truncation(float $value): int {
-    guard ($value >= -9223372036854775808.0 && $value < 9223372036854775808.0) : {
-        return -9223372036854775807 - 1
+private func __joss_checked_truncation(float $value) : int {
+    guard ($value >= - 9223372036854775808.0 && $value < 9223372036854775808.0) : {
+        return - 9223372036854775807 - 1
     }
     return intval($value)
 }
 
-private func __joss_truncate_ratio(float $value) : int {
+private func __joss_truncate_ratio(float $value): int {
     ($value >= 9223372036854775808.0) ? {
         throw "JOSS-ARITH-001: signed division overflow"
     }

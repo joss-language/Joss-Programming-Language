@@ -658,6 +658,7 @@ func (ctx *reachabilityContext) inspectCall(call *parser.CallExpression) {
 			ctx.markFunctionLive("__joss_sched_worker_action")
 			ctx.markFunctionLive("__joss_sched_queue_push")
 			ctx.markFunctionLive("__joss_sched_queue_pop")
+			ctx.markFunctionLive("__joss_sched_stack_pool")
 		}
 		if identifier.Value == "__joss_http_check_middleware" {
 			ctx.markFunctionLive("__joss_http_redirect")

@@ -142,6 +142,7 @@ func TestMemoryAuthorityRequiresDirectUnsafeExternCall(t *testing.T) {
 		`unsafe { joss_darwin_file_aio_transfer(1, 2, 3, 4, false) }`,
 		`unsafe { __joss_timer_insert(1, 2) }`,
 		`unsafe { __joss_timer_remove(1, 2) }`,
+		`unsafe { __joss_timer_take_due(1, 2) }`,
 		`unsafe { joss_channel_event_register(1) }`,
 		`unsafe { joss_socket_tls_send(1, 2, 3) }`,
 		`unsafe { joss_socket_read_platform(1, 2, 3) }`,

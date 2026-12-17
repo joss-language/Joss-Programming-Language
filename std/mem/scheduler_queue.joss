@@ -1,6 +1,10 @@
 // The scheduler holds its lock. Each slot points to a live task or zero.
 // The first word of a task control block holds its queue link.
-private func __joss_sched_queue_push(int $headSlot, int $tailSlot, int $task): void {
+private func __joss_sched_queue_push(int $headSlot, int $tailSlot, int $task, int $workers): int {
+    // A failed first launch returns the task stack to the pool. Never link it.
+    guard ($workers > 0) : {
+        return 0
+    }
     unsafe {
         explicit * int $tail = $tailSlot
         int $last = * $tail
@@ -9,6 +13,7 @@ private func __joss_sched_queue_push(int $headSlot, int $tailSlot, int $task): v
         (* $link) = $task
         (* $tail) = $task
     }
+    return 1
 }
 
 private func __joss_sched_queue_pop(int $headSlot, int $tailSlot): int {
@@ -27,4 +32,34 @@ private func __joss_sched_queue_pop(int $headSlot, int $tailSlot): int {
         }
     }
     return $first
+}
+
+// With the scheduler lock held, passing zero takes a stack. Returning a
+// nonzero stack transfers it to the caller, including when the pool is full.
+private func __joss_sched_stack_pool(int $headSlot, int $countSlot, int $task) : int {
+    int $result = 0
+    unsafe {
+        explicit * int $head = $headSlot
+        explicit * int $count = $countSlot
+        int $size = * $count
+        ($task == 0) ? {
+            $result = * $head
+            ($result != 0) ? {
+                explicit * int $next = $result
+                (* $head) = * $next
+                (* $next) = 0
+                (* $count) = $size - 1
+            }
+        } : {
+            ($size >= 128) ? {
+                $result = $task
+            } : {
+                explicit * int $link = $task
+                (* $link) = * $head
+                (* $head) = $task
+                (* $count) = $size + 1
+            }
+        }
+    }
+    return $result
 }

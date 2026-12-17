@@ -38,7 +38,7 @@ func TestTaskTimerLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Functions) != 0 || len(linked.Functions) != 3 || linked.Functions["__joss_timer_insert"] == nil || linked.Functions["__joss_timer_remove"] == nil || linked.Functions["__joss_task_delay"] == nil {
+	if len(p.Functions) != 0 || len(linked.Functions) != 4 || linked.Functions["__joss_timer_insert"] == nil || linked.Functions["__joss_timer_remove"] == nil || linked.Functions["__joss_timer_take_due"] == nil || linked.Functions["__joss_task_delay"] == nil {
 		t.Fatal("incorrect task timer linkage")
 	}
 	if again, err := LinkTaskTimer(linked); err != nil || again != linked {

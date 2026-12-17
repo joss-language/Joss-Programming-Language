@@ -72,7 +72,7 @@ try { echo await($worker) } catch ($err) { echo $err }`
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !strings.Contains(listing, "fn___joss_task_delay:") || !strings.Contains(listing, "fn___joss_timer_insert:") || !strings.Contains(listing, "fn___joss_timer_remove:") || strings.Contains(listing, "__joss_task_timer_platform:") {
+			if !strings.Contains(listing, "fn___joss_task_delay:") || !strings.Contains(listing, "fn___joss_timer_insert:") || !strings.Contains(listing, "fn___joss_timer_remove:") || !strings.Contains(listing, "fn___joss_timer_take_due:") || strings.Contains(listing, "__joss_task_timer_platform:") {
 				t.Fatal("worker wait must use the Joss task timer")
 			}
 		})

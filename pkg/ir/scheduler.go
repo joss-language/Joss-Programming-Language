@@ -17,11 +17,15 @@ var schedulerLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error)
 // LinkScheduler supplies missing hooks to direct IR users and verifies
 // owners already retained by the analyzer. Both paths use the same Joss.
 func LinkScheduler(prog *Program) (*Program, error) {
-	queue, err := linkRuntimeFunction(prog, "__joss_sched_queue_push", schedulerQueueSource, schedulerLibrary, TypeVoid, TypeI64, TypeI64, TypeI64)
+	queue, err := linkRuntimeFunction(prog, "__joss_sched_queue_push", schedulerQueueSource, schedulerLibrary, TypeI64, TypeI64, TypeI64, TypeI64, TypeI64)
 	if err != nil {
 		return nil, err
 	}
 	queue, err = linkRuntimeFunction(queue, "__joss_sched_queue_pop", schedulerQueueSource, schedulerLibrary, TypeI64, TypeI64, TypeI64)
+	if err != nil {
+		return nil, err
+	}
+	queue, err = linkRuntimeFunction(queue, "__joss_sched_stack_pool", schedulerQueueSource, schedulerLibrary, TypeI64, TypeI64, TypeI64, TypeI64)
 	if err != nil {
 		return nil, err
 	}

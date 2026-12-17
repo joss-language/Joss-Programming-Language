@@ -8,13 +8,13 @@ func TestSchedulerDirectIR(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Functions) != 0 || len(linked.Functions) != 3 {
+	if len(p.Functions) != 0 || len(linked.Functions) != 4 {
 		t.Fatal("scheduler linkage must be isolated")
 	}
 	if again, err := LinkScheduler(linked); err != nil || again != linked {
 		t.Fatalf("relink: %v", err)
 	}
-	for _, name := range []string{"__joss_sched_queue_pop", "__joss_sched_queue_push", "__joss_sched_worker_action"} {
+	for _, name := range []string{"__joss_sched_queue_pop", "__joss_sched_queue_push", "__joss_sched_worker_action", "__joss_sched_stack_pool"} {
 		if linked.Functions[name] == nil {
 			t.Fatalf("missing %s", name)
 		}

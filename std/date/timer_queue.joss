@@ -25,6 +25,25 @@ private func __joss_timer_insert(int $event, int $head): int {
     return $slot == $head ? 1 : 0
 }
 
+// Keep the lock through the caller's signal so cancellation cannot free
+// the detached event. Equal deadlines are consumed in insertion order.
+private func __joss_timer_take_due(int $head, int $now) : int {
+    unsafe {
+        explicit * int $slot = $head
+        int $event = * $slot
+        ($event != 0) ? {
+            explicit * int $due = $event + 24
+            (* $due <= $now) ? {
+                explicit * int $next = $event + 16
+                (* $slot) = * $next
+                (* $next) = 0
+                return $event
+            }
+        }
+    }
+    return 0
+}
+
 // Cancellation can race expiry. A missing event was already detached.
 private func __joss_timer_remove(int $event, int $head) : int {
     int $slot = $head

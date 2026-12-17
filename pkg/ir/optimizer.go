@@ -1278,6 +1278,7 @@ func EliminateDeadFunctions(prog *Program) {
 	enqueue("__joss_sched_worker_action")
 	enqueue("__joss_sched_queue_push")
 	enqueue("__joss_sched_queue_pop")
+	enqueue("__joss_sched_stack_pool")
 	// These functions are invoked through callbacks registered by the LLVM
 	// prologue, so their edges are not represented by ordinary IR CallInsts.
 	for _, name := range []string{

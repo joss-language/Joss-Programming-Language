@@ -400,7 +400,7 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 		roots = append(roots, "__joss_memory_watchdog_tick")
 	}
 	// The native scheduler calls these stdlib hooks without IR CallInsts.
-	roots = append(roots, "__joss_sched_worker_action", "__joss_sched_queue_push", "__joss_sched_queue_pop")
+	roots = append(roots, "__joss_sched_worker_action", "__joss_sched_queue_push", "__joss_sched_queue_pop", "__joss_sched_stack_pool")
 	for _, root := range roots {
 		if l.prog.Functions[root] != nil {
 			reachable[root] = true

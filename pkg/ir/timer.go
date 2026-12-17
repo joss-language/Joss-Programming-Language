@@ -87,7 +87,7 @@ var taskTimerLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error)
 // LinkTaskTimer retains the event owner only for a program that can park a
 // scheduled worker. A synchronous sleep goes directly to the platform wait.
 func LinkTaskTimer(prog *Program) (*Program, error) {
-	for _, name := range []string{"__joss_timer_insert", "__joss_timer_remove"} {
+	for _, name := range []string{"__joss_timer_insert", "__joss_timer_remove", "__joss_timer_take_due"} {
 		linked, err := linkRuntimeFunction(prog, name, timerQueueSource, taskTimerLibrary, TypeI64, TypeI64, TypeI64)
 		if err != nil {
 			return nil, err

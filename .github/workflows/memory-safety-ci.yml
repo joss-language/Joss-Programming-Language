@@ -136,6 +136,10 @@ jobs:
       - name: Check scalar and mixed integer conversion on the host
         run: go test -count=1 -v ./tests/native -run '^(TestPhase34FloatTruncation|TestDifferential_CheckedIntegerDivision|TestDifferential_ScalarConversionPlans|TestNative_NumberTextOwners|TestDifferential_NumberTextMixed)$'
 
+      - name: Exercise scheduler publication, stack reuse and timer expiry
+        if: "!cancelled()"
+        run: go test -count=1 -v ./tests/native -run '^(TestSchedulerQueuePublication|TestSchedulerStackPoolLimit|TestSchedulerRetryAfterWorkerFailure|TestNative_MNSchedulerSleepingTasksReusePool|TestNativeTimerQueueInsertRemove|TestDifferential_NativeFutureStartFailure|TestTaskTimerStartFailure)$'
+
       - name: Check memory transfers, allocation failure and buffer ownership
         if: "!cancelled()"
         run: go test -count=1 -v ./tests/native -run '^(TestByteViewOwner|TestNativeManagedByteStrings|TestPhase3_StringByteAtPilotMatrix|TestNative_PureJossOSMemory|TestNativeMemoryTransfer|TestNativeMemoryMapFailurePreservesState|TestNativeCheckedMemoryGrowth|TestNativeJossBufferOwner|TestDifferential_ManagedArrayGrowth|TestDifferential_ManagedScalarBoxes|TestDifferential_ArraysAndMaps|TestDifferential_TimerUnits|TestDifferential_TimerBoundaries|TestTaskTimerLifetime|TestDifferential_TimeBuiltinUsesUnixWallClock)$'

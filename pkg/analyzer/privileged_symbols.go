@@ -303,6 +303,7 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	"joss_atomic_i32_load_callback": domainScheduler,
 	"__joss_sched_queue_push":       domainScheduler,
 	"__joss_sched_queue_pop":        domainScheduler,
+	"__joss_sched_stack_pool":       domainScheduler,
 
 	// future: future subscription, notification, and I/O state updates
 	"__joss_future_io_update":   domainFuture,
@@ -331,6 +332,7 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	"__joss_timer_cancel":      domainTimer,
 	"__joss_timer_insert":      domainTimer,
 	"__joss_timer_remove":      domainTimer,
+	"__joss_timer_take_due":    domainTimer,
 	"__joss_task_delay":        domainTimer,
 	"joss_windows_clock_ticks": domainTimer,
 

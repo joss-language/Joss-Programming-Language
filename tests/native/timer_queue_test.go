@@ -15,6 +15,7 @@ func TestNativeTimerQueueInsertRemove(t *testing.T) {
 	queue := strings.NewReplacer(
 		"__joss_timer_insert", "probe_timer_insert",
 		"__joss_timer_remove", "probe_timer_remove",
+		"__joss_timer_take_due", "probe_timer_take_due",
 	).Replace(string(body))
 	source := queue + `
 private func word(int $address): int {
@@ -66,6 +67,13 @@ print(word($a + 16) == 0)
 print(probe_timer_remove($a, $head) == 1)
 print(word($head) == 0 && word($a + 16) == 0)
 print(probe_timer_remove($a, $head) == 0)
+print(probe_timer_take_due($head, 100) == 0)
+print(probe_timer_insert($a, $head) == 1)
+print(probe_timer_insert($c, $head) == 0)
+print(probe_timer_take_due($head, 19) == 0 && word($head) == $a)
+print(probe_timer_take_due($head, 20) == $a && word($a + 16) == 0)
+print(probe_timer_remove($a, $head) == 0)
+print(probe_timer_take_due($head, 21) == $c && word($head) == 0)
 
 JossOS::freeRaw($head)
 JossOS::freeRaw($a)
@@ -74,7 +82,7 @@ JossOS::freeRaw($c)
 JossOS::freeRaw($d)
 `
 	out, stderr := compileAndRunNativeMemoryProbe(t, "<std/date/timer_queue.joss>", source)
-	if strings.Join(strings.Fields(out), " ") != strings.TrimSpace(strings.Repeat("true ", 18)) || stderr != "" {
+	if strings.Join(strings.Fields(out), " ") != strings.TrimSpace(strings.Repeat("true ", 25)) || stderr != "" {
 		t.Fatalf("queue stdout=%q stderr=%q", out, stderr)
 	}
 }

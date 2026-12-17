@@ -18,6 +18,86 @@ import (
 	"github.com/jossecurity/joss/std"
 )
 
+func TestSchedulerQueuePublication(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", "std", "mem", "scheduler_queue.joss"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := strings.ReplaceAll(string(body), "__joss_sched_", "probe_") + `
+int $head = JossOS::allocRaw(32)
+int $tail = $head + 8
+int $first = $head + 16
+int $second = $head + 24
+unsafe {
+    explicit * int $h = $head
+    explicit * int $t = $tail
+    explicit * int $a = $first
+    explicit * int $b = $second
+    (*$h) = 0
+    (*$t) = 0
+    (*$a) = 0
+    (*$b) = 0
+}
+echo probe_queue_push($head, $tail, $first, 0)
+echo probe_queue_pop($head, $tail)
+echo probe_queue_push($head, $tail, $first, 1)
+echo probe_queue_push($head, $tail, $second, 1)
+echo (probe_queue_pop($head, $tail) == $first)
+echo (probe_queue_pop($head, $tail) == $second)
+echo probe_queue_pop($head, $tail)
+JossOS::freeRaw($head)
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "<std/mem/scheduler_queue.joss>", source)
+	if out != "0\n0\n1\n1\ntrue\ntrue\n0\n" || stderr != "" {
+		t.Fatalf("queue stdout=%q stderr=%q", out, stderr)
+	}
+}
+
+func TestSchedulerStackPoolLimit(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", "std", "mem", "scheduler_queue.joss"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := strings.ReplaceAll(string(body), "__joss_sched_", "probe_") + `
+int $head = JossOS::allocRaw(16 + 129 * 8)
+int $count = $head + 8
+int $base = $head + 16
+unsafe {
+    explicit * int $h = $head
+    explicit * int $c = $count
+    (*$h) = 0
+    (*$c) = 0
+}
+echo probe_stack_pool($head, $count, 0)
+int $i = 0
+while ($i < 128) {
+    guard (probe_stack_pool($head, $count, $base + $i * 8) == 0) : { throw "early eviction" }
+    $i++
+}
+int $extra = $base + 128 * 8
+echo (probe_stack_pool($head, $count, $extra) == $extra)
+while ($i > 0) {
+    $i--
+    int $item = probe_stack_pool($head, $count, 0)
+    guard ($item == $base + $i * 8) : { throw "wrong stack" }
+    unsafe {
+        explicit * int $next = $item
+        guard (*$next == 0) : { throw "stale link" }
+    }
+}
+echo probe_stack_pool($head, $count, 0)
+unsafe {
+    explicit * int $size = $count
+    echo *$size
+}
+JossOS::freeRaw($head)
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "<std/mem/scheduler_queue.joss>", source)
+	if out != "0\ntrue\n0\n0\n" || stderr != "" {
+		t.Fatalf("stack pool stdout=%q stderr=%q", out, stderr)
+	}
+}
+
 func TestNative_MNSchedulerSleepingTasksReusePool(t *testing.T) {
 	const source = `
 array<mixed> $tasks = []
@@ -192,7 +272,7 @@ print($v + $r1 + $r2)
 	if policy := irProg.Functions["__joss_sched_worker_action"]; policy == nil || policy.SourceFile != "<std/system/scheduler.joss>" {
 		t.Fatal("async must retain the standard library worker policy through lowering")
 	}
-	for _, name := range []string{"__joss_sched_queue_push", "__joss_sched_queue_pop"} {
+	for _, name := range []string{"__joss_sched_queue_push", "__joss_sched_queue_pop", "__joss_sched_stack_pool"} {
 		if operation := irProg.Functions[name]; operation == nil || operation.SourceFile != "<std/mem/scheduler_queue.joss>" {
 			t.Fatalf("async must retain the standard library queue operation %s through lowering", name)
 		}

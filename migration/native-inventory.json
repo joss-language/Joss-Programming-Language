@@ -279,6 +279,7 @@
       "std/date/timer.joss:__joss_wait_nanos": 1,
       "std/date/timer_queue.joss:__joss_timer_insert": 1,
       "std/date/timer_queue.joss:__joss_timer_remove": 1,
+      "std/date/timer_queue.joss:__joss_timer_take_due": 1,
       "std/date/windows_clock.joss:__joss_windows_microtime": 1,
       "std/date/windows_clock.joss:__joss_windows_time": 1,
       "std/math/integer_value.joss:__joss_integer_value": 1,
@@ -330,6 +331,7 @@
       "std/mem/managed_string.joss:__joss_managed_string_header": 1,
       "std/mem/scheduler_queue.joss:__joss_sched_queue_pop": 1,
       "std/mem/scheduler_queue.joss:__joss_sched_queue_push": 1,
+      "std/mem/scheduler_queue.joss:__joss_sched_stack_pool": 1,
       "std/mem/value_words.joss:__joss_word_kind": 1,
       "std/mem/value_words.joss:__joss_word_payload": 1,
       "std/mem/value_words.joss:__joss_word_present": 1,
@@ -7133,6 +7135,7 @@
             "__joss_monotonic_ns",
             "fn___joss_timer_insert",
             "fn___joss_timer_remove",
+            "fn___joss_timer_take_due",
             "fn_sleep",
             "fn_usleep",
             "joss_channel_event_signal"
@@ -7312,11 +7315,9 @@
           "calls": [
             "native:Builder.defineLabel",
             "native:Builder.emitAdd",
-            "native:Builder.emitAddImm",
             "native:Builder.emitBranchCond",
             "native:Builder.emitCall",
             "native:Builder.emitCmp",
-            "native:Builder.emitCmpImm",
             "native:Builder.emitEpilog",
             "native:Builder.emitLdr",
             "native:Builder.emitLoadDataAddr",
@@ -7325,8 +7326,7 @@
             "native:Builder.emitProlog",
             "native:Builder.emitSchedSpinLock",
             "native:Builder.emitSchedSpinUnlock",
-            "native:Builder.emitStr",
-            "native:Builder.emitSubImm"
+            "native:Builder.emitStr"
           ],
           "labels": [
             "__joss_sched_alloc_stack",
@@ -7334,7 +7334,8 @@
           ],
           "references": [
             "__joss_os_alloc_pages",
-            "__joss_os_free_pages"
+            "__joss_os_free_pages",
+            "fn___joss_sched_stack_pool"
           ]
         }
       ]
@@ -7477,7 +7478,6 @@
         "native:Builder.emitARM64MonotonicClockAndTimers",
         "native:Builder.emitARM64SchedEnqueueAndSpawn",
         "native:Builder.emitARM64SchedParkSwitch",
-        "native:Builder.emitARM64SchedStackPool",
         "native:Builder.emitARM64WorkerLoop",
         "native:Builder.emitAtomicCountChange",
         "native:Builder.emitDarwinCancellableProcessWait",
@@ -8450,7 +8450,6 @@
       "callers": [
         "native:Builder.emitARM64AsyncChannelEvents",
         "native:Builder.emitARM64SchedEnqueueAndSpawn",
-        "native:Builder.emitARM64SchedStackPool",
         "native:Builder.emitARM64WorkerLoop",
         "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableProcessWait",
@@ -11414,8 +11413,7 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
-        "native:Builder.emitLinuxWorkerCapacity",
-        "native:Builder.emitX64MonotonicClockAndTimers"
+        "native:Builder.emitLinuxWorkerCapacity"
       ],
       "variants": [
         {
@@ -11439,8 +11437,7 @@
         "native:Builder.emitNativeFileStreams",
         "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitUnixProcess",
-        "native:Builder.emitWindowsCancellableSocketOps",
-        "native:Builder.emitX64SchedStackPool"
+        "native:Builder.emitWindowsCancellableSocketOps"
       ],
       "variants": [
         {
@@ -11632,6 +11629,7 @@
         "native:Builder.emitX64SchedEnqueueAndSpawn",
         "native:Builder.emitX64SchedParkSwitch",
         "native:Builder.emitX64SchedShutdown",
+        "native:Builder.emitX64SchedStackPool",
         "native:Builder.emitX64WorkerLoop"
       ],
       "variants": [
@@ -13293,7 +13291,6 @@
         "native:Builder.emitX64ReleaseTimerWake",
         "native:Builder.emitX64SchedEnqueueAndSpawn",
         "native:Builder.emitX64SchedShutdown",
-        "native:Builder.emitX64SchedStackPool",
         "native:Builder.emitX64WorkerLoop"
       ],
       "variants": [
@@ -13322,8 +13319,7 @@
         "native:Builder.emitPopTryFrames",
         "native:Builder.emitX64AsyncChannelEvents",
         "native:Builder.emitX64SchedEnqueueAndSpawn",
-        "native:Builder.emitX64SchedParkSwitch",
-        "native:Builder.emitX64SchedStackPool"
+        "native:Builder.emitX64SchedParkSwitch"
       ],
       "variants": [
         {
@@ -13352,8 +13348,7 @@
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativePageSize",
         "native:Builder.emitPromoteSharedRequestArena",
-        "native:Builder.emitX64AsyncChannelEvents",
-        "native:Builder.emitX64SchedStackPool"
+        "native:Builder.emitX64AsyncChannelEvents"
       ],
       "variants": [
         {
@@ -13420,7 +13415,6 @@
         "native:Builder.emitX64SchedEnqueueAndSpawn",
         "native:Builder.emitX64SchedParkSwitch",
         "native:Builder.emitX64SchedShutdown",
-        "native:Builder.emitX64SchedStackPool",
         "native:Builder.emitX64WorkerLoop"
       ],
       "variants": [
@@ -13635,6 +13629,7 @@
         "native:Builder.emitX64SchedEnqueueAndSpawn",
         "native:Builder.emitX64SchedParkSwitch",
         "native:Builder.emitX64SchedShutdown",
+        "native:Builder.emitX64SchedStackPool",
         "native:Builder.emitX64WorkerLoop",
         "native:Builder.materializeScalar"
       ],
@@ -16530,7 +16525,6 @@
       "callers": [
         "native:Builder.emitARM64SchedEnqueueAndSpawn",
         "native:Builder.emitARM64SchedShutdown",
-        "native:Builder.emitARM64SchedStackPool",
         "native:Builder.emitARM64WorkerLoop",
         "native:Builder.emitAtomicCountChange",
         "native:Builder.emitDarwinCancellableSocketOps",
@@ -18387,7 +18381,6 @@
             "native:Builder.elfImport",
             "native:Builder.emitCallLabel",
             "native:Builder.emitJeLabel",
-            "native:Builder.emitJgLabel",
             "native:Builder.emitJleLabel",
             "native:Builder.emitJmpLabel",
             "native:Builder.emitJneLabel",
@@ -18421,6 +18414,7 @@
             "__joss_timer_thread",
             "fn___joss_timer_insert",
             "fn___joss_timer_remove",
+            "fn___joss_timer_take_due",
             "fn_sleep",
             "fn_usleep",
             "joss_channel_event_signal"
@@ -18428,8 +18422,8 @@
           "go_selection": {
             "elfImport": 1,
             "emitWideConstant": 1,
-            "emitX64Form": 51,
-            "emitX64Memory": 10,
+            "emitX64Form": 50,
+            "emitX64Memory": 7,
             "emitX64MoveInt": 13,
             "emitX64Pair32": 18,
             "emitX64Register": 27,
@@ -18583,6 +18577,7 @@
         "native:Builder.emitX64ReleaseTimerWake",
         "native:Builder.emitX64SchedEnqueueAndSpawn",
         "native:Builder.emitX64SchedShutdown",
+        "native:Builder.emitX64SchedStackPool",
         "native:Builder.emitX64TaskEntry",
         "native:Builder.emitX64WorkerLoop"
       ],
@@ -18758,10 +18753,10 @@
           ],
           "go_selection": {
             "elfImport": 1,
-            "emitX64Form": 48,
+            "emitX64Form": 46,
             "emitX64Memory": 8,
             "emitX64MoveInt": 7,
-            "emitX64Pair32": 16,
+            "emitX64Pair32": 15,
             "emitX64Register": 16,
             "ripReference": 1
           }
@@ -18868,17 +18863,15 @@
             "native:Builder.defineLabel",
             "native:Builder.emitCallLabel",
             "native:Builder.emitJeLabel",
-            "native:Builder.emitJgeLabel",
+            "native:Builder.emitJneLabel",
             "native:Builder.emitLeaRDXData",
-            "native:Builder.emitMovDataRAX",
-            "native:Builder.emitMovDataRCX",
-            "native:Builder.emitMovDataRDX",
-            "native:Builder.emitMovRAXData",
+            "native:Builder.emitMovX64",
             "native:Builder.emitSchedSpinLock",
             "native:Builder.emitSchedSpinUnlock",
             "native:Builder.emitX64Form",
             "native:Builder.emitX64Memory",
-            "native:Builder.emitX64MoveInt"
+            "native:Builder.emitX64MoveInt",
+            "native:Builder.emitX64Pair32"
           ],
           "labels": [
             "__joss_sched_alloc_stack",
@@ -18886,12 +18879,14 @@
           ],
           "references": [
             "__joss_os_alloc_pages",
-            "__joss_os_free_pages"
+            "__joss_os_free_pages",
+            "fn___joss_sched_stack_pool"
           ],
           "go_selection": {
-            "emitX64Form": 23,
-            "emitX64Memory": 6,
-            "emitX64MoveInt": 1
+            "emitX64Form": 16,
+            "emitX64Memory": 4,
+            "emitX64MoveInt": 1,
+            "emitX64Pair32": 1
           }
         }
       ]
@@ -28982,6 +28977,27 @@
         }
       ]
     },
+    "symbol:__joss_sched_stack_pool": {
+      "family": "tasks",
+      "status": "partial",
+      "callers": [
+        "native:Builder.emitARM64SchedStackPool",
+        "native:Builder.emitX64SchedStackPool"
+      ],
+      "joss_owners": [
+        "std/mem/scheduler_queue.joss:__joss_sched_stack_pool"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/scheduler_queue.joss:__joss_sched_stack_pool",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_sched_stack_pool"
+          ]
+        }
+      ]
+    },
     "symbol:__joss_sched_start_worker": {
       "family": "tasks",
       "status": "pending",
@@ -31045,6 +31061,27 @@
           "mode": "JIT+AOT",
           "labels": [
             "__joss_timer_remove"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_timer_take_due": {
+      "family": "tasks",
+      "status": "partial",
+      "callers": [
+        "native:Builder.emitARM64MonotonicClockAndTimers",
+        "native:Builder.emitX64MonotonicClockAndTimers"
+      ],
+      "joss_owners": [
+        "std/date/timer_queue.joss:__joss_timer_take_due"
+      ],
+      "variants": [
+        {
+          "source": "std/date/timer_queue.joss:__joss_timer_take_due",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_timer_take_due"
           ]
         }
       ]

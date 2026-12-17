@@ -408,7 +408,8 @@ func TestAnalyzerRejectsRawOSMemoryInUserCode(t *testing.T) {
     var $arena = new JossRawArena(4096)
     joss_channel_event_destroy($p)
     mixed $signal = joss_channel_event_signal
-    __joss_sched_queue_push($p, $p, $p)
+    __joss_sched_queue_push($p, $p, $p, 1)
+    __joss_sched_stack_pool($p, $p, $p)
     mixed $pop = __joss_sched_queue_pop
     joss_task_cancel_address()
     mixed $progress = joss_atomic_i32_load_callback
@@ -422,12 +423,12 @@ func TestAnalyzerRejectsRawOSMemoryInUserCode(t *testing.T) {
 	}
 	for _, path := range []string{"test.joss", "std/user.joss", "project/std/user.joss"} {
 		items := Analyze([]SourceUnit{{Path: path, Program: program}}, NewEnvironment())
-		if got := countCode(items, "JOSS-MEM-006"); got != 16 {
-			t.Errorf("%s: expected sixteen raw-memory diagnostics, got %d", path, got)
+		if got := countCode(items, "JOSS-MEM-006"); got != 17 {
+			t.Errorf("%s: expected seventeen raw-memory diagnostics, got %d", path, got)
 		}
 	}
 	unit := SourceUnit{Path: "<std/mem/raw.joss>", Program: program}
-	if got := countCode(Analyze([]SourceUnit{unit}, NewEnvironment()), "JOSS-MEM-006"); got != 16 {
+	if got := countCode(Analyze([]SourceUnit{unit}, NewEnvironment()), "JOSS-MEM-006"); got != 17 {
 		t.Fatalf("untrusted virtual path granted raw access: %d", got)
 	}
 	unit.Authority = sourceauth.Embedded(unit.Path, program, true)
