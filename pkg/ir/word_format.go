@@ -123,3 +123,16 @@ func EmitWordFormat(prog *Program, needs func(...string) bool, label func(string
 	}
 	return nil
 }
+
+// EmitPanicReport resolves the diagnostic path after all potential throw sites.
+func EmitPanicReport(prog *Program, emit func(*Function) error) error {
+	const name = "__joss_panic_report"
+	if prog.Functions[name] != nil {
+		return fmt.Errorf("reserved panic report owner")
+	}
+	linked, err := linkRuntimeFunction(prog, name, wordFormatSource, wordFormatLibrary, TypeVoid, TypeI64, TypeI64, TypeI64, TypeI64)
+	if err != nil {
+		return err
+	}
+	return emit(linked.Functions[name])
+}

@@ -339,6 +339,7 @@
       "std/mem/word_format.joss:__joss_console_line": 1,
       "std/mem/word_format.joss:__joss_display_word": 1,
       "std/mem/word_format.joss:__joss_format_i64": 1,
+      "std/mem/word_format.joss:__joss_panic_report": 1,
       "std/net/dial.joss:__joss_dial_fd": 6,
       "std/net/listener.joss:__joss_listener_fd": 4,
       "std/net/socket_accept.joss:__joss_socket_accept_wait": 1,
@@ -1498,7 +1499,8 @@
       "family": "extern",
       "status": "pending",
       "callers": [
-        "std/mem/word_format.joss:__joss_console_write"
+        "std/mem/word_format.joss:__joss_console_write",
+        "std/mem/word_format.joss:__joss_panic_report"
       ],
       "variants": [
         {
@@ -1516,7 +1518,8 @@
       "family": "extern",
       "status": "pending",
       "callers": [
-        "std/mem/word_format.joss:__joss_console_line"
+        "std/mem/word_format.joss:__joss_console_line",
+        "std/mem/word_format.joss:__joss_panic_report"
       ],
       "variants": [
         {
@@ -3421,7 +3424,8 @@
         "std/mem/byte_view.joss:__joss_view_base",
         "std/mem/byte_view.joss:__joss_view_storage",
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
-        "std/mem/managed_object.joss:__joss_managed_object_text"
+        "std/mem/managed_object.joss:__joss_managed_object_text",
+        "std/mem/word_format.joss:__joss_panic_report"
       ],
       "variants": [
         {
@@ -9358,6 +9362,7 @@
         "std/mem/managed_string.joss:__joss_managed_string_concat",
         "std/mem/word_format.joss:__joss_console_write",
         "std/mem/word_format.joss:__joss_format_i64",
+        "std/mem/word_format.joss:__joss_panic_report",
         "std/net/socket_object.joss:__joss_socket_adopt_fd",
         "std/sys/file_control.windows.joss:__joss_windows_wide_name",
         "std/sys/file_reader.joss:__joss_read_open_file",
@@ -9453,14 +9458,13 @@
             "__joss_jit_abort",
             "__joss_os_exit",
             "__joss_os_init",
-            "__joss_os_write",
-            "__joss_rt_strlen",
             "__joss_rt_throw",
             "__joss_sched_shutdown",
             "__joss_sched_spawn",
             "fn___joss_init_static_globals",
             "fn___joss_local_utc_offset",
             "fn___joss_managed_arena_allocate",
+            "fn___joss_panic_report",
             "fn_async",
             "fn_await",
             "fn_cancel",
@@ -9468,10 +9472,6 @@
             "fn_main",
             "joss_panic",
             "joss_unbox_value"
-          ],
-          "dynamic": [
-            "defineLabel(skipLabel)",
-            "emitBranchCond(skipLabel)"
           ],
           "go_selection": {
             "registers.write": 5
@@ -11462,7 +11462,6 @@
         "native:Builder.emitLinuxWorkerCapacity",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeServer",
-        "native:Builder.emitPanicHelpers",
         "native:Builder.emitSocketDial",
         "native:Builder.emitSocketListen",
         "native:Builder.emitStreamErrorBranch"
@@ -11486,7 +11485,6 @@
         "native:Builder.emitLinuxWorkerCapacity",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeWorkerCapacity",
-        "native:Builder.emitPanicHelpers",
         "native:Builder.emitPopNativeStackFrame",
         "native:Builder.emitWindowsOverlappedStreamOperation",
         "native:Builder.emitX64MonotonicClockAndTimers"
@@ -11541,7 +11539,6 @@
         "native:Builder.emitNativePageSize",
         "native:Builder.emitNativeServer",
         "native:Builder.emitNativeWorkerCapacity",
-        "native:Builder.emitPanicHelpers",
         "native:Builder.emitPromoteSharedRequestArena",
         "native:Builder.emitRawMemoryPrimitives",
         "native:Builder.emitSchedSpinLock",
@@ -12050,7 +12047,6 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitPanicHelpers",
         "native:Builder.emitSocketTLS"
       ],
       "variants": [
@@ -13986,6 +13982,7 @@
         "std/mem/managed_leaf.joss:__joss_mutex_new",
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
         "std/mem/managed_object.joss:__joss_managed_object_text",
+        "std/mem/word_format.joss:__joss_panic_report",
         "std/system/cache.joss:JossCache_flush",
         "std/system/cache.joss:JossCache_forget",
         "std/system/cache.joss:JossCache_put",
@@ -14913,11 +14910,7 @@
             "native:Builder.defineLabel",
             "native:Builder.emitCallLabel",
             "native:Builder.emitJeLabel",
-            "native:Builder.emitJlLabel",
-            "native:Builder.emitJleLabel",
-            "native:Builder.emitJmpLabel",
             "native:Builder.emitLeaRDXData",
-            "native:Builder.emitLeaRDXString",
             "native:Builder.emitMovDataRAX",
             "native:Builder.emitMovDataRCX",
             "native:Builder.emitMovRAXData",
@@ -14935,13 +14928,12 @@
           ],
           "references": [
             "__joss_os_exit",
-            "__joss_os_write",
-            "__joss_rt_strlen",
+            "fn___joss_panic_report",
             "joss_panic"
           ],
           "go_selection": {
-            "emitX64Form": 21,
-            "emitX64MoveInt": 8,
+            "emitX64Form": 5,
+            "emitX64MoveInt": 3,
             "emitX64Register": 4
           }
         }
@@ -21164,7 +21156,11 @@
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
-            "native:nativeImage.emitFutureIO"
+            "native:nativeImage.emitFutureIO",
+            "native:nativeImage.hasRelocTarget"
+          ],
+          "references": [
+            "fn___joss_panic_report"
           ]
         }
       ]
@@ -21195,6 +21191,7 @@
       "callers": [
         "native:nativeImage.emitFloatFormat",
         "native:nativeImage.emitFutureIO",
+        "native:nativeImage.emitManagedOwners",
         "native:nativeImage.needsSocketClose",
         "native:nativeImage.needsSocketRuntime"
       ],
@@ -28104,9 +28101,8 @@
       "family": "system",
       "status": "pending",
       "callers": [
-        "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitPanicHelpers",
         "std/mem/word_format.joss:__joss_console_write",
+        "std/mem/word_format.joss:__joss_panic_report",
         "symbol:__joss_console_write"
       ],
       "variants": [
@@ -28130,6 +28126,28 @@
           ],
           "labels": [
             "__joss_os_write"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_panic_report": {
+      "family": "values",
+      "status": "partial",
+      "callers": [
+        "native:Builder.emitEntrypointAndRuntime",
+        "native:Builder.emitPanicHelpers",
+        "native:nativeImage.emitManagedOwners"
+      ],
+      "joss_owners": [
+        "std/mem/word_format.joss:__joss_panic_report"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/word_format.joss:__joss_panic_report",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_panic_report"
           ]
         }
       ]
@@ -28653,10 +28671,9 @@
       "family": "values",
       "status": "partial",
       "callers": [
-        "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitNativeMemoryHelpers",
-        "native:Builder.emitPanicHelpers",
         "std/mem/word_format.joss:__joss_console_line",
+        "std/mem/word_format.joss:__joss_panic_report",
         "symbol:__joss_console_line"
       ],
       "joss_owners": [
@@ -36377,6 +36394,7 @@
         "std/mem/byte_view.joss:__joss_view_storage",
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
         "std/mem/managed_object.joss:__joss_managed_object_text",
+        "std/mem/word_format.joss:__joss_panic_report",
         "symbol:__joss_managed_object_read_text",
         "symbol:__joss_managed_object_text",
         "symbol:__joss_view_storage",

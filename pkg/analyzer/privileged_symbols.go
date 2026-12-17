@@ -345,6 +345,7 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	"__joss_os_write":      domainOS,
 	"__joss_rt_strlen":     domainOS,
 	"__joss_console_write": domainOS,
+	"__joss_panic_report":  domainOS,
 	"__joss_console_line":  domainOS,
 	"__joss_print_string":  domainOS,
 	"__joss_print_i64":     domainOS,

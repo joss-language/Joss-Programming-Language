@@ -2,6 +2,29 @@ package ir
 
 import "testing"
 
+func TestPanicReportOwner(t *testing.T) {
+	const name = "__joss_panic_report"
+	p := NewProgram("panic")
+	count := 0
+	emit := func(f *Function) error {
+		count++
+		if f.Name != name || f.SourceFile != wordFormatSource || len(f.Params) != 4 || !f.ReturnType.Equal(TypeVoid) {
+			t.Fatalf("unexpected panic ABI: %s", f.Name)
+		}
+		return nil
+	}
+	if err := EmitPanicReport(p, emit); err != nil || count != 1 || len(p.Functions) != 0 {
+		t.Fatalf("panic linkage: %v, count=%d", err, count)
+	}
+	for _, symbol := range []string{name, "fn_" + name} {
+		p.AddFunction(NewFunction(symbol, TypeVoid))
+		if err := EmitPanicReport(p, emit); err == nil || count != 1 {
+			t.Fatalf("accepted forged %s", symbol)
+		}
+		delete(p.Functions, symbol)
+	}
+}
+
 func TestWordFormatOwners(t *testing.T) {
 	for _, tc := range []struct {
 		root  string

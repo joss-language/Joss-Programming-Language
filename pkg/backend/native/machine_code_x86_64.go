@@ -1066,47 +1066,12 @@ func (b *MachineCodeBuilder) emitPanicHelpers() {
 	b.emitX64Register("Push", x64RBX)
 	b.emitX64Form("SubtractSmall", x64RSP, 40)
 	b.emitX64Form("Mov", x64RBX, x64RCX) // mov rbx, rcx
-	b.emitX64MoveInt(x64RCX, 2)          // stderr = 2
-	b.emitLeaRDXString("Panic: ")
-	b.emitX64Form("Set64", x64R8, 7) // len = 7
-	b.emitCallLabel("__joss_os_write")
-	b.emitX64Form("Mov", x64RCX, x64RBX) // mov rcx, rbx
-	b.emitCallLabel("__joss_rt_strlen")
-	b.emitX64Form("Mov", x64R8, x64RAX)  // mov r8, rax
-	b.emitX64Form("Mov", x64RDX, x64RBX) // mov rdx, rbx
-	b.emitX64MoveInt(x64RCX, 2)          // stderr = 2
-	b.emitCallLabel("__joss_os_write")
-	b.emitX64MoveInt(x64RCX, 2) // stderr = 2
-	b.emitLeaRDXString("\n")
-	b.emitX64Form("Set64", x64R8, 1) // len = 1
-	b.emitCallLabel("__joss_os_write")
-	b.emitX64MoveInt(x64RCX, 2) // stderr = 2
-	b.emitLeaRDXString("Stack trace:\n")
-	b.emitX64Form("Set64", x64R8, 13) // len = 13
-	b.emitCallLabel("__joss_os_write")
 	b.emitMovRAXData(dataOffCallStackDepth)
-	b.emitX64Form("Test", x64RAX, x64RAX) // test rax, rax
-	b.emitJleLabel(".panic_trace_done")
-	b.emitX64Form("Compare64Imm8", x64RAX, uint32(nativeCallStackMaxFrames)) // cmp rax, frame capacity
-	b.emitJleLabel(".panic_trace_count_ready")
-	b.emitX64MoveInt(x64RAX, uint32(nativeCallStackMaxFrames)) // mov eax, frame capacity
-	b.defineLabel(".panic_trace_count_ready")
-	b.emitX64Form("Mov", x64R12, x64RAX) // mov r12, rax
-	b.emitX64Form("Decrement", x64R12)   // dec r12
-	b.defineLabel(".panic_trace_loop")
-	b.emitX64Form("Test", x64R12, x64R12) // test r12, r12
-	b.emitJlLabel(".panic_trace_done")
 	b.emitLeaRDXData(dataOffCallStackFrames)
-	b.emitX64Form("LoadIndexed8", x64RCX, x64RDX, x64R12) // mov rcx, [rdx + r12*8]
-	b.emitX64Form("Mov", x64RBX, x64RCX)                  // mov rbx, rcx
-	b.emitCallLabel("__joss_rt_strlen")
-	b.emitX64Form("Mov", x64R8, x64RAX)  // mov r8, rax
-	b.emitX64Form("Mov", x64RDX, x64RBX) // mov rdx, rbx
-	b.emitX64MoveInt(x64RCX, 2)          // stderr = 2
-	b.emitCallLabel("__joss_os_write")
-	b.emitX64Form("Decrement", x64R12) // dec r12
-	b.emitJmpLabel(".panic_trace_loop")
-	b.defineLabel(".panic_trace_done")
+	b.emitMovX64(8, 0)
+	b.emitMovX64(1, 3)
+	b.emitX64MoveInt(x64R9, nativeCallStackMaxFrames)
+	b.emitCallLabel("fn___joss_panic_report")
 	if b.isJITMode {
 		b.defineLabel("__joss_jit_abort")
 		b.emitMovRAXData(dataOffJITAbortFP)

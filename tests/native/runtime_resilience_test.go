@@ -134,6 +134,43 @@ print("continued after uncaught throw")`, "deep_trace")
 	}
 }
 
+func TestNativePanicReportParity(t *testing.T) {
+	cli := wbBuildJossCLI(t)
+	dir := t.TempDir()
+	source := `private func fail(int $depth): int {
+    ($depth == 0) ? { throw "límite excedido" }
+    return 1 + fail($depth - 1)
+}
+print(fail(48))
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.joss"), []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	exe, log, err := wbBuildWithCLI(t, dir, "main.joss", "panic_depth", "")
+	if err != nil {
+		t.Fatalf("build: %v %s", err, log)
+	}
+	run := func(name string, args ...string) string {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Dir = dir
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 || stdout.Len() != 0 {
+			t.Fatalf("exit=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+		}
+		return stderr.String()
+	}
+	aot := run(exe)
+	jit := run(cli, "run", "main.joss")
+	if jit != aot || !strings.HasPrefix(aot, "Panic: límite excedido\nStack trace:\n") ||
+		strings.Count(aot, "  at ") != 30 || !strings.Contains(aot, "  at main (") {
+		t.Fatalf("unexpected trace: AOT=%q JIT=%q", aot, jit)
+	}
+}
+
 func TestNative_UncaughtThrowExitParity(t *testing.T) {
 	joss := wbBuildJossCLI(t)
 	for _, tc := range []struct {

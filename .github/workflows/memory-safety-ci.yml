@@ -136,6 +136,10 @@ jobs:
       - name: Check scalar and mixed integer conversion on the host
         run: go test -count=1 -v ./tests/native -run '^(TestPhase34FloatTruncation|TestDifferential_CheckedIntegerDivision|TestDifferential_ScalarConversionPlans|TestNative_NumberTextOwners|TestDifferential_NumberTextMixed)$'
 
+      - name: Compare uncaught errors and bounded stack traces
+        if: "!cancelled()"
+        run: go test -count=1 -v ./tests/native -run '^(TestNativePanicReportParity|TestNative_UncaughtThrowExitParity|TestNative_StackTraceRetainsOuterFramesAfterDeepRecursion|TestNative_ReadableStackTraceOnUncaughtThrow)$'
+
       - name: Exercise scheduler publication, stack reuse and timer expiry
         if: "!cancelled()"
         run: go test -count=1 -v ./tests/native -run '^(TestSchedulerQueuePublication|TestSchedulerStackPoolLimit|TestSchedulerRetryAfterWorkerFailure|TestNative_MNSchedulerSleepingTasksReusePool|TestNativeTimerQueueInsertRemove|TestDifferential_NativeFutureStartFailure|TestTaskTimerStartFailure)$'

@@ -5,13 +5,13 @@
 
 | Metric | Value |
 |---|---:|
-| Total tracked operations | 1233 |
+| Total tracked operations | 1234 |
 | Migrated operations | 2 |
 | Retired operations | 15 |
-| Partial operations | 334 |
+| Partial operations | 335 |
 | Pending operations | 882 |
 | Verified completion (migrated + retired) | 1.38% |
-| Go selection call sites (`go_selection`) | 3619 |
+| Go selection call sites (`go_selection`) | 3598 |
 | Raw manual emission call sites (`manual_emission`) | 7 |
 | Remaining emission allowlist entries (`native-emission-limits.json`) | 7 |
 
@@ -32,7 +32,7 @@
 | `socket` | primitive | `3.5` | `std/net` | 90 | 0 | 1 | 46 | 43 | 57 | 58 | 28 | 818 | 0 | Bind the requested address, preserve partial I/O progress and propagate cancellation |
 | `system` | primitive | `3.5` | `std/sys` | 174 | 0 | 1 | 72 | 101 | 86 | 82 | 85 | 569 | 0 | Return platform results and errors through the common Joss policy |
 | `tasks` | service | `3.5` | `std/system` | 121 | 0 | 0 | 24 | 97 | 73 | 72 | 38 | 1000 | 0 | Preserve task context, cancellation and result lifetime |
-| `values` | semantics | `3.4` | `std/mem` | 193 | 0 | 11 | 160 | 22 | 10 | 2 | 182 | 110 | 0 | Preserve value tags, conversions, comparisons and visible output |
+| `values` | semantics | `3.4` | `std/mem` | 194 | 0 | 11 | 161 | 22 | 10 | 2 | 183 | 89 | 0 | Preserve value tags, conversions, comparisons and visible output |
 | `websocket` | service | `3.5` | `std/websocket` | 4 | 1 | 0 | 3 | 0 | 0 | 0 | 4 | 0 | 0 | Transfer the upgraded socket once and preserve frame and callback order |
 
 ## Remaining Emission & Assembly Allowlist
@@ -55,4 +55,4 @@
 | `go.unsafe` | 8 | 8 |
 | `joss.extern` | 212 | 212 |
 | `joss.plugin` | 2 | 2 |
-| `joss.unsafe` | 139 | 224 |
+| `joss.unsafe` | 140 | 225 |
