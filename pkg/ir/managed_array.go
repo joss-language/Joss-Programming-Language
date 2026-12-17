@@ -9,6 +9,7 @@ import (
 )
 
 const managedLeafSource = "<std/mem/managed_leaf.joss>"
+const managedHeapSource = "<std/mem/managed_heap.joss>"
 const managedObjectSource = "<std/mem/managed_object.joss>"
 const managedStringSource = "<std/mem/managed_string.joss>"
 const managedBoxSource = "<std/mem/box.joss>"
@@ -19,7 +20,7 @@ const managedArraySource = "<std/mem/managed_array.joss>"
 // Collection instructions need the same runtime even for clients that supply
 // verified IR directly. Keep its immutable declarations apart from user IR.
 var managedCollectionLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
-	return prepareByteLibrary("managed collections", managedArraySource, managedMapSource, managedClosureSource, managedBoxSource, managedStringSource, managedObjectSource, managedLeafSource)
+	return prepareByteLibrary("managed collections", managedArraySource, managedMapSource, managedClosureSource, managedBoxSource, managedStringSource, managedObjectSource, managedLeafSource, managedHeapSource)
 })
 
 // EmitManagedCollections validates every reserved name and ABI before publishing
@@ -44,12 +45,15 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 	graph.LiveFiles[managedStringSource] = true
 	graph.LiveFiles[managedObjectSource] = true
 	graph.LiveFiles[managedLeafSource] = true
+	graph.LiveFiles[managedHeapSource] = true
 	entries := []struct {
 		name    string
 		aliases []string
 		args    int
 		result  Type
 	}{
+		{"__joss_managed_heap_allocate", nil, 4, TypeI64},
+		{"__joss_managed_arena_allocate", nil, 4, TypeI64},
 		{"__joss_managed_leaf_bytes", []string{"__joss_socket_alloc_receive_buffer", "__joss_alloc_leaf_text", "__joss_alloc_leaf_bytes"}, 1, TypeI64},
 		{"__joss_bytes_new", []string{"joss_bytes_new"}, 2, TypeI64},
 		{"__joss_mutex_new", []string{"fn_Mutex_new"}, 0, TypeI64},
@@ -100,6 +104,7 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 		{"__joss_managed_array_last", []string{"fn_array_pop"}, 1, TypeI64},
 	}
 	reserved := map[string]bool{"__joss_gc_alloc": true, "__joss_active_arena": true, "__joss_managed_alloc": true, "joss_raw_byte": true, "joss_unbox_value": true}
+	reserved["__joss_os_alloc_pages"] = true
 	for _, entry := range entries {
 		graph.LiveFunctions[entry.name] = true
 		reserved[entry.name] = true
@@ -119,7 +124,9 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 	for _, entry := range entries {
 		f := lib.Functions[entry.name]
 		source := managedArraySource
-		if entry.name == "__joss_managed_leaf_bytes" || entry.name == "__joss_bytes_new" || entry.name == "__joss_mutex_new" || entry.name == "__joss_parse_statm_pages" {
+		if entry.name == "__joss_managed_heap_allocate" || entry.name == "__joss_managed_arena_allocate" {
+			source = managedHeapSource
+		} else if entry.name == "__joss_managed_leaf_bytes" || entry.name == "__joss_bytes_new" || entry.name == "__joss_mutex_new" || entry.name == "__joss_parse_statm_pages" {
 			source = managedLeafSource
 		} else if strings.HasPrefix(entry.name, "__joss_managed_object_") {
 			source = managedObjectSource

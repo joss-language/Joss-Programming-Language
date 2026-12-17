@@ -263,6 +263,8 @@ otimizador só pode remover ou encaminhar stores cujo destino seja um
 `AllocaInst` conhecido. Memória externa, chunks do arena e headers do mini-GC
 sempre preservam seus efeitos laterais.
 
+Nas duas CPUs, `std/mem/managed_heap.joss` decide quando reutilizar um bloco, ampliar uma arena ou solicitar páginas ao sistema. O coletor mantém um cabeçalho de 24 bytes por bloco. As arenas reservam esse espaço para transferir páginas ao coletor. Se a alocação falhar, a função retorna zero antes de alterar cursores, listas ou contadores. O adaptador nativo fornece o estado local da thread, o tamanho da página e a sincronização.
+
 Em código privilegiado, `JossOS::copyRaw` aceita intervalos válidos sobrepostos.
 Quando o destino começa dentro da origem em um endereço maior, a cópia começa
 pelo fim em blocos disjuntos, sem alocar memória auxiliar. As funções de alocação

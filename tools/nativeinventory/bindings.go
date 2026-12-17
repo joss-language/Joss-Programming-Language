@@ -59,6 +59,9 @@ func (inv *inventory) scanBindings(owners map[string][]string) error {
 			inv.add(id, v)
 			op := inv.Operations[id]
 			op.Family = family
+			if f.SourceFile == "<std/mem/managed_heap.joss>" {
+				op.Family = "memory"
+			}
 			if v.Binding == "runtime" {
 				op.Owners = append(op.Owners, source)
 			}

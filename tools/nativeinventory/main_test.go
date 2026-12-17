@@ -217,12 +217,17 @@ func TestPublishedRuntimeBindings(t *testing.T) {
 		t.Fatal(err)
 	}
 	for alias, source := range map[string]string{
-		"joss_word_equal":  "std/mem/managed_string.joss:__joss_managed_string_word_equal",
-		"joss_box_value":   "std/mem/box.joss:__joss_box_value",
-		"Socket_accept":    "std/net/socket_object.joss:__joss_accept_socket",
-		"__joss_rt_strlen": "std/mem/managed_string.joss:__joss_managed_string_length",
+		"__joss_managed_heap_allocate":  "std/mem/managed_heap.joss:__joss_managed_heap_allocate",
+		"__joss_managed_arena_allocate": "std/mem/managed_heap.joss:__joss_managed_arena_allocate",
+		"joss_word_equal":               "std/mem/managed_string.joss:__joss_managed_string_word_equal",
+		"joss_box_value":                "std/mem/box.joss:__joss_box_value",
+		"Socket_accept":                 "std/net/socket_object.joss:__joss_accept_socket",
+		"__joss_rt_strlen":              "std/mem/managed_string.joss:__joss_managed_string_length",
 	} {
 		op := inv.Operations["symbol:"+alias]
+		if strings.HasPrefix(source, "std/mem/managed_heap.joss:") && (op == nil || op.Family != "memory") {
+			t.Fatalf("missing memory family for %s", alias)
+		}
 		if op == nil || !slices.Contains(op.Owners, source) || len(op.Callers) == 0 {
 			t.Fatalf("missing runtime binding or caller for %s: %+v", alias, op)
 		}

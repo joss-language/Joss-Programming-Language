@@ -4,7 +4,7 @@
 
 ## Continuidad
 
-**Estado actual** · Fase 1 verificada en `327bc61e` y fase 2 en `f33e84c6`. Fase activa 3.1. La referencia congelada sigue en `296cb7ae`. El alcance llega hasta la fase 6 inclusive. La fase 7 queda fuera de este encargo. Conservar la referencia hasta demostrar las condiciones de retirada.
+**Estado actual** · Fase 1 verificada en `327bc61e`, fase 2 en `f33e84c6` y 3.1 en `27eaf3a8`. Fase activa 3.2. La referencia congelada sigue en `296cb7ae`. El alcance llega hasta la fase 6 inclusive. La fase 7 queda fuera de este encargo. Conservar la referencia hasta demostrar las condiciones de retirada.
 
 **Decisión del proyecto** · Una mejora semántica se escribe una vez en Joss y llega a todas las arquitecturas. Al cerrar **3.5**, solo se permite emisión mecánica y el soporte mínimo de ejecución. Al cerrar **5.2**, se puede construir sin el emisor heredado. En **6** se elimina físicamente el 100 % de la emisión manual, incluidos auxiliares. En **7** se completa el autoalojamiento.
 
@@ -20,7 +20,8 @@
 |---|---|---|
 | 1 | Inventario, referencia de comportamiento, verificación y publicación JIT | Verificada |
 | 2 | Tipos, propiedad, préstamos, regiones y vistas | Verificada |
-| 3.1–3.4 | Primitivas mínimas y migración de algoritmos | En curso |
+| 3.1 | Primitivas mínimas | Verificada |
+| 3.2–3.4 | Memoria, vistas de bytes y migración de algoritmos | En curso |
 | 3.5 | Una implementación Joss de cada comportamiento, incluidas HTTP y WS | En curso |
 | 4 | Optimización medida y verificada | En curso |
 | 5 | Backend tipado, tablas y arranque reproducible | En curso |
@@ -32,6 +33,9 @@
 Estados admitidos: pendiente, en curso, bloqueada, verificada. Para marcar una fase verificada, adjuntar resultados de sus criterios y de la validación transversal. Una plataforma omitida o una prueba saltada quedan pendientes.
 
 ### Último relevo
+
+- **450 · Cierre de 3.1** · `27eaf3a8` superó la [matriz 7/7](https://github.com/joss-language/Joss-Programming-Language/actions/runs/49932315237) y la [CI general 12/12](https://github.com/joss-language/Joss-Programming-Language/actions/runs/49932315078). Los seis casos de [Android](https://github.com/joss-language/Joss-Programming-Language/actions/runs/49932315237/artifacts/17061426046) pasaron por ADB en API 37 arm64-v8a, incluidos `timer`, `growth`, `transfer` y `buffer`. Pasaron la suite local, carreras, documentación, extensión y comprobaciones específicas de reloj y espera. La validación local se solapó con los últimos ajustes. Actions comprobó la revisión publicada.
+- **451 · Fase 3.2** · `std/mem/managed_heap.joss` sustituye las decisiones de reserva duplicadas en los emisores para arenas, lista de bloques libres, páginas dedicadas y contadores. Quedan en el adaptador el estado del hilo, el bloqueo y las páginas físicas. El inventario baja de 3764 a 3634 selecciones Go. Las siete rutinas ASM siguen pendientes. En Windows AMD64 pasaron `TestNativeMemoryMapFailurePreservesState`, `TestNativeCheckedMemoryGrowth`, `TestManagedHeapRecordABI`, los controles de privilegios, IR, backend, inventario, arquitectura y std. Verificar las otras CPU, la suite completa, los efectos en rendimiento y el nuevo paquete Android antes de cerrar.
 
 - **449 · Espera POSIX en 3.1** · Las cinco pruebas pasaron en el dispositivo con `36c5c7c3`. En [macOS ARM64](https://github.com/joss-language/Joss-Programming-Language/actions/runs/49929329062/job/153888666756) falló `TestDifferential_TimerUnits` con `Native timer wait failed`. No se registró errno. Al revisar la espera se encontró que descartaba la duración pendiente en EINTR. El adaptador físico devuelve el tiempo restante y `std/date/timer.joss` reintenta solo esa parte. Se mantienen errores negativos y se rechaza un resto mayor que la solicitud. La prueba de límites simula dos interrupciones y errores. El inventario suma 11 selecciones mecánicas para leer el resultado POSIX y convertir timespec. Verificar la matriz completa y el nuevo caso de Android.
 

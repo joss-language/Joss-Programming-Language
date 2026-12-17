@@ -265,6 +265,8 @@ un bloque `unsafe`. El IR los representa mediante `LoadInst`, `StoreInst` y
 sea un `AllocaInst` conocido. La memoria externa, los chunks del arena y los
 headers del mini-GC conservan siempre sus efectos laterales.
 
+En ambas CPU, `std/mem/managed_heap.joss` decide cuándo reutilizar un bloque, ampliar una arena o pedir páginas al sistema. El recolector conserva una cabecera de 24 bytes por bloque. Las arenas reservan ese espacio para poder transferir páginas al recolector. Si el sistema deniega una reserva, se devuelve cero antes de modificar los cursores, las listas o los contadores. El adaptador nativo suministra el estado local del hilo, el tamaño de página y la sincronización.
+
 En el código privilegiado, `JossOS::copyRaw` admite rangos válidos que se solapan.
 Si el destino empieza dentro del origen y a su derecha, copia desde el final en
 bloques disjuntos sin reservar memoria auxiliar. Los adaptadores de reserva y

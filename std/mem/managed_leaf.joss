@@ -1,6 +1,6 @@
 extern "C" library "" {
 private func __joss_active_arena(): int
-private func __joss_gc_alloc(int $size): int
+public func __joss_gc_alloc(int $size): int
 }
 
 // Platform reads may still be writing while a collector scans other roots.

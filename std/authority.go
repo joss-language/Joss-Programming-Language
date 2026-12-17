@@ -8,7 +8,7 @@ func needsRawMemory(module string) bool {
 		"database/mysql_native.joss", "database/postgres_native.joss", "database/sqlserver_native.joss",
 		"system/cron_scheduler.joss", "system/environment.joss", "auth/crypto_host.joss", "auth/rsa_native.joss", "database/sqlite_ffi.joss",
 		"http/runtime_helpers.joss", "http/server.joss", "websocket/runtime.joss", "net/socket_native.joss", "net/socket_buffer.joss",
-		"mem/managed_leaf.joss", "mem/managed_object.joss", "mem/managed_string.joss", "mem/word_format.joss", "mem/value_words.joss", "mem/byte_view.joss", "mem/views.joss", "mem/arena.joss", "mem/array.joss", "mem/managed_closure.joss", "mem/managed_array.joss", "mem/managed_map.joss", "mem/box.joss", "mem/buffer.joss", "mem/collections.joss",
+		"mem/managed_heap.joss", "mem/managed_leaf.joss", "mem/managed_object.joss", "mem/managed_string.joss", "mem/word_format.joss", "mem/value_words.joss", "mem/byte_view.joss", "mem/views.joss", "mem/arena.joss", "mem/array.joss", "mem/managed_closure.joss", "mem/managed_array.joss", "mem/managed_map.joss", "mem/box.joss", "mem/buffer.joss", "mem/collections.joss",
 		"mem/diagnostics.joss", "mem/gc.joss", "mem/map.joss", "mem/nominal.joss", "mem/raw.joss", "mem/scheduler_queue.joss", "mem/future_cancel.joss", "mem/future_wait.joss",
 		"sys/directory.posix.joss", "sys/file_control.darwin.joss", "sys/file_control.linux.joss", "sys/file_control.windows.joss",
 		"sys/file_syscalls.darwin-amd64.joss", "sys/file_syscalls.darwin-arm64.joss",

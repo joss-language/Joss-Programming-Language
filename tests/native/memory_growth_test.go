@@ -2,8 +2,10 @@ package native_test
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +17,13 @@ import (
 // space of any supported target. Exercise the actual OS allocation error path.
 const memoryGrowthProbe = `
 public func main(): int {
+    int $objects = joss_memory_gc_stat_raw(0)
+    int $live = joss_memory_gc_stat_raw(1)
+    int $reserved = joss_memory_gc_stat_raw(7)
+    unsafe {
+        guard (__joss_gc_alloc(1152921504606846976) == 0) : { return 35 }
+    }
+    guard (joss_memory_gc_stat_raw(0) == $objects && joss_memory_gc_stat_raw(1) == $live && joss_memory_gc_stat_raw(7) == $reserved) : { return 36 }
     guard (__joss_mem_growth_capacity(8, 31, 31) == 31) : { return 1 }
     guard (__joss_mem_growth_capacity(8, 32, 31) == 0) : { return 2 }
     guard (__joss_mem_growth_capacity(4611686018427387904, 9223372036854775791, 9223372036854775791) == 9223372036854775791) : { return 3 }
@@ -92,6 +101,47 @@ func TestNativeCheckedMemoryGrowth(t *testing.T) {
 	target := backend.HostTarget()
 	program := lowerTestProgram(t, memoryGrowthProbe, "<std/mem/growth_probe.joss>", target, true)
 	assertNativeProbeSuccess(t, program)
+}
+
+func TestNativeMemoryMapFailurePreservesState(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "std", "mem", "managed_heap.joss"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, ok := strings.Cut(string(data), "}")
+	if !ok {
+		t.Fatal("missing physical page mapping declaration")
+	}
+	// Run the production policy with a deterministic failure at its sole
+	// external mapping boundary. No real address-space exhaustion is needed.
+	source := strings.NewReplacer("__joss_managed_heap_allocate", "probeHeap", "__joss_managed_arena_allocate", "probeArena", "__joss_os_alloc_pages", "failMapping").Replace(body) + `
+private func failMapping(int $bytes): int { return 0 }
+public func main(): int {
+    int $state = __joss_raw_allocate(256, 1)
+    guard ($state != 0) : { return 1 }
+    int $metrics = $state + 96
+    int $arena = $state + 160
+    int $bounds = $state + 192
+    int $old = $state + 208
+    __joss_mem_write_word($state + 16, 71)
+    __joss_mem_write_word($metrics + 32, 42)
+    __joss_mem_write_word($arena, $old)
+    __joss_mem_write_word($arena + 8, $old)
+    __joss_mem_write_word($old + 24, 4096)
+    __joss_mem_write_word($bounds, $old + 40)
+    __joss_mem_write_word($bounds + 8, $old + 40)
+    guard (probeHeap(16, $state, $metrics, 4096) == 0) : { return 2 }
+    guard (probeHeap(8192, $state, $metrics, 4096) == 0) : { return 3 }
+    guard (__joss_mem_read_word($state + 16) == 71 && __joss_mem_read_word($metrics + 32) == 42) : { return 4 }
+    guard (__joss_mem_read_word($state) == 0 && __joss_mem_read_word($state + 72) == 0 && __joss_mem_read_word($state + 80) == 0) : { return 5 }
+    guard (probeArena(32, $arena, $bounds, 4096) == 0 && probeArena(65537, $arena, $bounds, 4096) == 0) : { return 6 }
+    guard (__joss_mem_read_word($arena) == $old && __joss_mem_read_word($arena + 8) == $old) : { return 7 }
+    guard (__joss_mem_read_word($arena + 16) == 0 && __joss_mem_read_word($arena + 24) == 0) : { return 8 }
+    guard (__joss_mem_read_word($bounds) == $old + 40 && __joss_mem_read_word($old + 16) == 0) : { return 9 }
+    __joss_raw_release($state)
+    return 0
+}`
+	assertNativeProbeSuccess(t, lowerTestProgram(t, source, "<std/mem/failure_probe.joss>", backend.HostTarget(), true))
 }
 
 func assertNativeProbeSuccess(t *testing.T, program *ir.Program) {

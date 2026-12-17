@@ -264,6 +264,8 @@ the optimizer may only remove or forward stores whose destination is a known
 `AllocaInst`. External memory, arena chunks, and mini-GC headers always retain
 their side effects.
 
+On both CPUs, `std/mem/managed_heap.joss` decides when to reuse a block, grow an arena, or request pages from the operating system. The collector keeps a 24-byte header per block. Arenas reserve that space so they can transfer pages to the collector. A failed mapping returns zero before any cursor, list, or counter changes. The native adapter provides thread-local state, page size, and synchronization.
+
 In privileged code, `JossOS::copyRaw` supports valid overlapping ranges.
 When the destination starts inside the source at a higher address, it copies
 disjoint chunks from the end without allocating temporary storage. Allocation

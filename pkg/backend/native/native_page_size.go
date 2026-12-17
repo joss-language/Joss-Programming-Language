@@ -4,16 +4,6 @@ import "os"
 
 const auxPageSize = 6 // Linux AT_PAGESZ in the ELF auxiliary vector.
 
-// emitRoundUpToNativePage rounds RCX up to a page boundary and clobbers RAX
-// and RDX. The supported kernels report power-of-two page sizes.
-func (b *MachineCodeBuilder) emitRoundUpToNativePage() {
-	b.emitMovRAXData(dataOffPageBytes)
-	b.emitX64Form("AddressIndexed1At", x64RDX, x64RCX, x64RAX, 255) // lea rdx, [rcx + rax - 1]
-	b.emitX64Form("Negate", x64RAX)                                 // neg rax (page mask)
-	b.emitX64Form("Mov", x64RCX, x64RDX)                            // mov rcx, rdx
-	b.emitX64Form("And", x64RCX, x64RAX)                            // and rcx, rax
-}
-
 func (b *MachineCodeBuilder) emitNativePageSize() {
 	pageBytes := 4096
 	if b.isJITMode {

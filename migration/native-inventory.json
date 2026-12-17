@@ -110,6 +110,7 @@
       "std/mem/diagnostics.joss:joss_native_worker_capacity": 1,
       "std/mem/managed_array.joss:__joss_managed_alloc": 1,
       "std/mem/managed_array.joss:joss_unbox_value": 1,
+      "std/mem/managed_heap.joss:__joss_os_alloc_pages": 1,
       "std/mem/managed_leaf.joss:__joss_active_arena": 1,
       "std/mem/managed_leaf.joss:__joss_gc_alloc": 1,
       "std/mem/managed_string.joss:joss_i64_to_str": 1,
@@ -300,6 +301,8 @@
       "std/mem/managed_array.joss:__joss_managed_array_write_int": 1,
       "std/mem/managed_closure.joss:__joss_managed_closure_alloc": 1,
       "std/mem/managed_closure.joss:__joss_managed_closure_prepare": 2,
+      "std/mem/managed_heap.joss:__joss_managed_arena_allocate": 1,
+      "std/mem/managed_heap.joss:__joss_managed_heap_allocate": 1,
       "std/mem/managed_leaf.joss:__joss_bytes_new": 1,
       "std/mem/managed_leaf.joss:__joss_managed_leaf_bytes": 1,
       "std/mem/managed_map.joss:__joss_managed_map_delete": 1,
@@ -1404,6 +1407,7 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/mem/managed_heap.joss:__joss_managed_arena_allocate",
         "std/mem/managed_leaf.joss:__joss_managed_leaf_bytes",
         "std/mem/managed_leaf.joss:__joss_mutex_new"
       ],
@@ -1464,6 +1468,25 @@
           "mode": "JIT+AOT",
           "labels": [
             "__joss_os_alloc"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_os_alloc_pages": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/mem/managed_heap.joss:__joss_managed_arena_allocate",
+        "std/mem/managed_heap.joss:__joss_managed_heap_allocate"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/managed_heap.joss:__joss_os_alloc_pages",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_os_alloc_pages"
           ],
           "abi": "C"
         }
@@ -9323,6 +9346,8 @@
         "std/mem/managed_array.joss:__joss_managed_array_new",
         "std/mem/managed_array.joss:__joss_managed_array_reserve",
         "std/mem/managed_closure.joss:__joss_managed_closure_alloc",
+        "std/mem/managed_heap.joss:__joss_managed_arena_allocate",
+        "std/mem/managed_heap.joss:__joss_managed_heap_allocate",
         "std/mem/managed_leaf.joss:__joss_bytes_new",
         "std/mem/managed_leaf.joss:__joss_managed_leaf_bytes",
         "std/mem/managed_map.joss:__joss_managed_map_new",
@@ -9384,7 +9409,6 @@
             "native:Builder.emitLoadStringAddr",
             "native:Builder.emitLslv",
             "native:Builder.emitMovReg",
-            "native:Builder.emitMul",
             "native:Builder.emitNativeLocalUTCOffset",
             "native:Builder.emitNativeMemoryHelpers",
             "native:Builder.emitNativePageSize",
@@ -9394,11 +9418,9 @@
             "native:Builder.emitRet",
             "native:Builder.emitSchedulerPrimitives",
             "native:Builder.emitStr",
-            "native:Builder.emitSub",
             "native:Builder.emitSubImm",
             "native:Builder.emitSyscall",
             "native:Builder.emitThreadContextInit",
-            "native:Builder.emitUDiv",
             "native:Builder.usesProcessEnvironment",
             "native:registerWriter.write",
             "native:usesFutureCompletion",
@@ -9429,7 +9451,6 @@
             "__joss_future_wait_handle",
             "__joss_gc_alloc",
             "__joss_jit_abort",
-            "__joss_os_alloc_pages",
             "__joss_os_exit",
             "__joss_os_init",
             "__joss_os_write",
@@ -9439,6 +9460,7 @@
             "__joss_sched_spawn",
             "fn___joss_init_static_globals",
             "fn___joss_local_utc_offset",
+            "fn___joss_managed_arena_allocate",
             "fn_async",
             "fn_await",
             "fn_cancel",
@@ -9452,7 +9474,7 @@
             "emitBranchCond(skipLabel)"
           ],
           "go_selection": {
-            "registers.write": 6
+            "registers.write": 5
           }
         },
         {
@@ -9464,13 +9486,10 @@
             "native:Builder.emitCallIAT",
             "native:Builder.emitCallLabel",
             "native:Builder.emitJITAbortBoundary",
-            "native:Builder.emitJaLabel",
             "native:Builder.emitJaeLabel",
             "native:Builder.emitJeLabel",
-            "native:Builder.emitJgLabel",
             "native:Builder.emitJgeLabel",
             "native:Builder.emitJmpLabel",
-            "native:Builder.emitJneLabel",
             "native:Builder.emitLeaRCXString",
             "native:Builder.emitLeaRDXString",
             "native:Builder.emitMovDataRAX",
@@ -9479,7 +9498,6 @@
             "native:Builder.emitMovRCXData",
             "native:Builder.emitNativeMemoryHelpers",
             "native:Builder.emitNativePageSize",
-            "native:Builder.emitRoundUpToNativePage",
             "native:Builder.emitThreadContextInit",
             "native:Builder.emitThreadDataAddress",
             "native:Builder.emitX64Form",
@@ -9502,22 +9520,21 @@
             "joss_socket_storage"
           ],
           "references": [
-            "__joss_gc_alloc",
             "__joss_os_alloc",
-            "__joss_os_alloc_pages",
             "__joss_os_exit",
             "__joss_os_init",
             "__joss_sched_shutdown",
             "fn___joss_init_static_globals",
+            "fn___joss_managed_arena_allocate",
             "fn_main"
           ],
           "go_selection": {
-            "emitX64Form": 123,
-            "emitX64Memory": 28,
-            "emitX64MoveInt": 18,
+            "emitX64Form": 72,
+            "emitX64Memory": 5,
+            "emitX64MoveInt": 17,
             "emitX64Pair32": 11,
-            "emitX64Register": 41,
-            "ripReference": 1
+            "emitX64Register": 35,
+            "ripReference": 2
           }
         }
       ]
@@ -11246,7 +11263,6 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
-        "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitWindowsProcess"
       ],
@@ -11397,9 +11413,7 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
-        "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitLinuxWorkerCapacity",
-        "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitX64MonotonicClockAndTimers"
       ],
       "variants": [
@@ -11583,7 +11597,6 @@
         "native:Builder.emitDarwinIOCancelSignal",
         "native:Builder.emitDarwinResidentMemory",
         "native:Builder.emitDesktopHost",
-        "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
         "native:Builder.emitFileRemove",
         "native:Builder.emitFutureAwait",
@@ -13390,7 +13403,6 @@
         "native:Builder.emitPromoteSharedRequestArena",
         "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitPushTryFrame",
-        "native:Builder.emitRoundUpToNativePage",
         "native:Builder.emitSocketListen",
         "native:Builder.emitTaskCancelCallback",
         "native:Builder.emitTaskTimerEntry",
@@ -13647,7 +13659,6 @@
         "native:Builder.emitARM64MonotonicClock",
         "native:Builder.emitARM64MonotonicClockAndTimers",
         "native:Builder.emitDarwinGCClock",
-        "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeTime",
@@ -13974,6 +13985,7 @@
         "std/mem/diagnostics.joss:__joss_host_Memory_trim",
         "std/mem/diagnostics.joss:__joss_memory_collect_if_due",
         "std/mem/diagnostics.joss:__joss_memory_watchdog_tick",
+        "std/mem/managed_heap.joss:__joss_managed_arena_allocate",
         "std/mem/managed_leaf.joss:__joss_managed_leaf_bytes",
         "std/mem/managed_leaf.joss:__joss_mutex_new",
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
@@ -14050,7 +14062,6 @@
             "native:Builder.emitSubImm",
             "native:Builder.emitSyscall",
             "native:Builder.emitTaskCancelCallback",
-            "native:Builder.emitUDiv",
             "native:hasProgramFunction",
             "native:registerWriter.address",
             "native:registerWriter.block",
@@ -14091,6 +14102,7 @@
             "__joss_rt_strlen",
             "fn___joss_gc_mark_native",
             "fn___joss_gc_pace_native",
+            "fn___joss_managed_heap_allocate",
             "fn_async",
             "fn_await"
           ],
@@ -14133,7 +14145,6 @@
             "native:Builder.emitJaeLabel",
             "native:Builder.emitJbLabel",
             "native:Builder.emitJeLabel",
-            "native:Builder.emitJgLabel",
             "native:Builder.emitJlLabel",
             "native:Builder.emitJleLabel",
             "native:Builder.emitJmpLabel",
@@ -14149,7 +14160,6 @@
             "native:Builder.emitNativeFileStreams",
             "native:Builder.emitNativeProcess",
             "native:Builder.emitRawMemoryPrimitives",
-            "native:Builder.emitRoundUpToNativePage",
             "native:Builder.emitTaskCancelCallback",
             "native:Builder.emitX64Form",
             "native:Builder.emitX64Memory",
@@ -14198,6 +14208,7 @@
             "__joss_thread_trampoline",
             "fn___joss_gc_mark_native",
             "fn___joss_gc_pace_native",
+            "fn___joss_managed_heap_allocate",
             "fn_async",
             "fn_await"
           ],
@@ -14208,13 +14219,13 @@
             "emitJeLabel(fmt.Sprintf(\".gc_stat_%d\", idx))"
           ],
           "go_selection": {
-            "emitX64Form": 258,
-            "emitX64Memory": 89,
-            "emitX64MoveInt": 16,
-            "emitX64Pair32": 36,
+            "emitX64Form": 228,
+            "emitX64Memory": 76,
+            "emitX64MoveInt": 14,
+            "emitX64Pair32": 35,
             "emitX64Register": 25,
             "registers.block": 2,
-            "ripReference": 3
+            "ripReference": 4
           }
         }
       ]
@@ -15503,28 +15514,6 @@
         }
       ]
     },
-    "native:Builder.emitRoundUpToNativePage": {
-      "family": "instructions",
-      "status": "pending",
-      "callers": [
-        "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitNativeMemoryHelpers"
-      ],
-      "variants": [
-        {
-          "source": "pkg/backend/native/native_page_size.go:MachineCodeBuilder.emitRoundUpToNativePage",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitMovRAXData",
-            "native:Builder.emitX64Form"
-          ],
-          "go_selection": {
-            "emitX64Form": 4
-          }
-        }
-      ]
-    },
     "native:Builder.emitSDiv": {
       "family": "instructions",
       "status": "pending",
@@ -16516,7 +16505,6 @@
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
         "native:Builder.emitDarwinGCClock",
-        "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitGCPauseCounters",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeTime"
@@ -17194,9 +17182,7 @@
       "callers": [
         "native:Builder.emitARM64MonotonicClock",
         "native:Builder.emitARM64MonotonicClockAndTimers",
-        "native:Builder.emitDarwinGCClock",
-        "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitNativeMemoryHelpers"
+        "native:Builder.emitDarwinGCClock"
       ],
       "variants": [
         {
@@ -18202,7 +18188,6 @@
         "native:Builder.emitPopNativeStackFrame",
         "native:Builder.emitPromoteSharedRequestArena",
         "native:Builder.emitPushNativeStackFrame",
-        "native:Builder.emitRoundUpToNativePage",
         "native:Builder.emitSchedSpinLock",
         "native:Builder.emitSchedSpinUnlock",
         "native:Builder.emitSocketDial",
@@ -25802,11 +25787,13 @@
         "native:Builder.emitChannelEvents",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
+        "std/mem/managed_heap.joss:__joss_managed_arena_allocate",
         "std/mem/managed_leaf.joss:__joss_managed_leaf_bytes",
         "std/mem/managed_leaf.joss:__joss_mutex_new",
         "symbol:Mutex_new",
         "symbol:__joss_alloc_leaf_bytes",
         "symbol:__joss_alloc_leaf_text",
+        "symbol:__joss_managed_arena_allocate",
         "symbol:__joss_managed_leaf_bytes",
         "symbol:__joss_mutex_new",
         "symbol:__joss_socket_alloc_receive_buffer"
@@ -26667,6 +26654,31 @@
         }
       ]
     },
+    "symbol:__joss_managed_arena_allocate": {
+      "family": "memory",
+      "status": "partial",
+      "callers": [
+        "native:Builder.emitEntrypointAndRuntime"
+      ],
+      "joss_owners": [
+        "std/mem/managed_heap.joss:__joss_managed_arena_allocate"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/managed_heap.joss:__joss_managed_arena_allocate",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_managed_arena_allocate"
+          ],
+          "references": [
+            "__joss_gc_alloc",
+            "__joss_os_alloc_pages"
+          ]
+        }
+      ]
+    },
     "symbol:__joss_managed_array_get": {
       "family": "values",
       "status": "partial",
@@ -26894,6 +26906,30 @@
           ],
           "references": [
             "joss_unbox_value"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_managed_heap_allocate": {
+      "family": "memory",
+      "status": "partial",
+      "callers": [
+        "native:Builder.emitNativeMemoryHelpers"
+      ],
+      "joss_owners": [
+        "std/mem/managed_heap.joss:__joss_managed_heap_allocate"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/managed_heap.joss:__joss_managed_heap_allocate",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_managed_heap_allocate"
+          ],
+          "references": [
+            "__joss_os_alloc_pages"
           ]
         }
       ]
@@ -27919,11 +27955,14 @@
       "callers": [
         "native:Builder.emitARM64AsyncChannelEvents",
         "native:Builder.emitARM64SchedStackPool",
-        "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitRawMemoryPrimitives",
         "native:Builder.emitX64AsyncChannelEvents",
-        "native:Builder.emitX64SchedStackPool"
+        "native:Builder.emitX64SchedStackPool",
+        "std/mem/managed_heap.joss:__joss_managed_arena_allocate",
+        "std/mem/managed_heap.joss:__joss_managed_heap_allocate",
+        "symbol:__joss_managed_arena_allocate",
+        "symbol:__joss_managed_heap_allocate"
       ],
       "variants": [
         {

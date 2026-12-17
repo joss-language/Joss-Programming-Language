@@ -1,0 +1,162 @@
+// The runtime holds the allocation lock. This owner must never allocate
+// through the managed heap, box a value, run a callback or throw.
+extern "C" library "" {
+private func __joss_os_alloc_pages(int $bytes): int
+}
+
+// A request owns the chunk list. Only a successful mapping can replace
+// its current chunk or charge the space used outside it.
+private func __joss_managed_arena_allocate(int $size, int $arena, int $bounds, int $page): int {
+    guard ($size >= 0 && $size <= 281474976710656 && $page > 0 && $page <= 1073741824) : {
+        return 0
+    }
+    int $bytes = ($size < 16) ? 16 : (($size + 7) >> 3) << 3
+    int $result = 0
+    unsafe {
+        ($arena == 0) ? {
+            return __joss_gc_alloc($bytes)
+        }
+        explicit * int $cursor = $bounds
+        explicit * int $limit = $bounds + 8
+        int $start = * $cursor
+        bool $small = $bytes <= 65536
+        ($small && $start != 0 && $bytes <= (* $limit) - $start) ? {
+            (* $cursor) = $start + $bytes
+            return $start
+        }
+        explicit * int $head = $arena
+        explicit * int $current = $arena + 8
+        explicit * int $outside = $arena + 16
+        explicit * int $chunks = $arena + 24
+        int $old = * $current
+        // 24 bytes reserved for GC promotion, then a 32-byte chunk header.
+        int $rounded = $bytes + 55 + $page
+        int $total = $rounded - ($rounded % $page)
+        ($small && $old != 0) ? {
+            explicit * int $oldSize = $old + 24
+            int $growth = (* $oldSize) * 2
+            ($growth > 65536) ? {
+                $growth = 65536
+            }
+            ($growth > $total) ? {
+                $total = $growth
+            }
+        }
+        int $base = __joss_os_alloc_pages($total)
+        guard ($base != 0) : {
+            return 0
+        }
+        int $chunk = $base + 24
+        explicit * int $next = $chunk
+        explicit * int $end = $chunk + 8
+        explicit * int $used = $chunk + 16
+        explicit * int $capacity = $chunk + 24
+        (* $next) = * $head
+        (* $end) = $base + $total
+        (* $capacity) = $total
+        (* $head) = $chunk
+        (* $chunks) = (* $chunks) + 1
+        ($small) ? {
+            ($old != 0) ? {
+                explicit * int $oldUsed = $old + 16
+                (* $oldUsed) = $start
+                (* $outside) = (* $outside) + ($start - $old - 32)
+            }
+            (* $current) = $chunk
+            (* $used) = $chunk + 32 + $bytes
+            (* $cursor) = * $used
+            (* $limit) = * $end
+        } : {
+            (* $used) = * $end
+            (* $outside) = (* $outside) + ($total - 56)
+        }
+        $result = $chunk + 32
+    }
+    return $result
+}
+
+// The first record starts at GCHead and the second at GCBytesAllocated.
+// The backend checks this layout for every target. Each block stores
+// [next, payload bytes, flags] immediately before its aligned payload.
+private func __joss_managed_heap_allocate(int $size, int $state, int $metrics, int $page) : int {
+    guard ($size > 0 && $size <= 281474976710656 && $page > 0 && $page <= 1073741824) : {
+        return 0
+    }
+    int $bytes = (($size + 7) >> 3) << 3
+    int $block = 0
+    int $flags = 0
+    unsafe {
+        explicit * int $head = $state
+        explicit * int $objects = $state + 8
+        explicit * int $live = $state + 16
+        explicit * int $allocations = $state + 24
+        explicit * int $allocated = $metrics
+        explicit * int $reserved = $metrics + 32
+        explicit * int $reusable = $metrics + 40
+        ($bytes > 4096) ? {
+            int $rounded = $bytes + 23 + $page
+            int $total = $rounded - ($rounded % $page)
+            $block = __joss_os_alloc_pages($total)
+            guard ($block != 0) : {
+                return 0
+            }
+            (* $reserved) = (* $reserved) + $total
+            $bytes = $total - 24
+            $flags = 2
+        } : {
+            int $link = $state + 64
+            int $steps = 16
+            while ($steps > 0) {
+                explicit * int $slot = $link
+                int $candidate = * $slot
+                ($candidate == 0) ? {
+                    break
+                }
+                explicit * int $capacity = $candidate + 8
+                ((* $capacity) >= $bytes) ? {
+                    explicit * int $next = $candidate
+                    (* $slot) = * $next
+                    $block = $candidate
+                    $bytes = * $capacity
+                    (* $reusable) = (* $reusable) - $bytes
+                    int $cursor = $block + 24
+                    int $end = $cursor + $bytes
+                    while ($cursor < $end) {
+                        explicit * int $word = $cursor
+                        (* $word) = 0
+                        $cursor = $cursor + 8
+                    }
+                    break
+                }
+                $link = $candidate
+                $steps--
+            }
+            ($block == 0) ? {
+                explicit * int $current = $state + 72
+                explicit * int $limit = $state + 80
+                $block = * $current
+                ($block == 0 || $bytes + 24 > (* $limit) - $block) ? {
+                    $block = __joss_os_alloc_pages(262144)
+                    guard ($block != 0) : {
+                        return 0
+                    }
+                    (* $reserved) = (* $reserved) + 262144
+                    (* $limit) = $block + 262144
+                }
+                (* $current) = $block + 24 + $bytes
+            }
+        }
+        explicit * int $previous = $block
+        explicit * int $payload = $block + 8
+        explicit * int $kind = $block + 16
+        (* $previous) = * $head
+        (* $payload) = $bytes
+        (* $kind) = $flags
+        (* $head) = $block
+        (* $objects) = (* $objects) + 1
+        (* $live) = (* $live) + $bytes
+        (* $allocated) = (* $allocated) + $bytes
+        (* $allocations) = (* $allocations) + 1
+    }
+    return $block + 24
+}

@@ -1025,130 +1025,15 @@ func (b *MachineCodeBuilder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.defineLabel("__joss_managed_alloc")
 	b.defineLabel("joss_socket_storage")
 	b.defineLabel("__joss_os_alloc")
-	b.emitX64Form("Compare64Imm8", x64RCX, 16) // cmp rcx, 16
-	b.emitJgeLabel(".os_alloc_align")
-	b.emitX64Form("Set64", x64RCX, 16) // mov rcx, 16
-	b.defineLabel(".os_alloc_align")
-	b.emitX64Form("AddSmall", x64RCX, 7)    // add rcx, 7
-	b.emitX64Form("And64Imm8", x64RCX, 248) // and rcx, -8
-	// Fast bump-pointer arena path for allocations <= 65536 bytes
-	b.emitX64Form("Compare64Imm32", x64RCX, 0x10000) // cmp rcx, 65536
-	b.emitJgLabel(".os_alloc_direct")
+	b.emitMovRAXData(dataOffActiveArena)
+	b.emitX64Form("Mov", x64RDX, x64RAX)
 	if b.usesAsync {
 		b.emitThreadDataAddress(8, dataOffArenaCur)
-		b.emitX64Memory("Load", x64RAX, x64R8, 0) // mov rax,[r8]
 	} else {
-		b.emitMovRAXData(dataOffArenaCur)
+		b.ripReference("address", x64R8, machineReloc{kind: relocData, targetOff: dataOffArenaCur})
 	}
-	b.emitX64Form("Test", x64RAX, x64RAX) // test rax, rax
-	b.emitJeLabel(".os_alloc_refill")
-	b.emitX64Form("AddressIndexed1", x64RDX, x64RAX, x64RCX) // lea rdx, [rax + rcx]
-	if b.usesAsync {
-		b.emitX64Form("CompareWithMemory64Offset8", x64RDX, x64R8, uint32(byte(dataOffArenaEnd-dataOffArenaCur))) // cmp rdx,[r8+arenaEnd]
-		b.emitJaLabel(".os_alloc_refill")
-		b.emitX64Memory("Store", x64RDX, x64R8, 0) // mov [r8],rdx
-	} else {
-		b.ripReference("load", x64R8, machineReloc{kind: relocData, targetOff: dataOffArenaEnd})
-		b.emitX64Form("Compare", x64RDX, x64R8) // cmp rdx, r8
-		b.emitJaLabel(".os_alloc_refill")
-		b.emitMovDataRDX(dataOffArenaCur)
-	}
-	b.emitX64Form("Return") // ret (fast path)
-
-	b.defineLabel(".os_alloc_refill")
-	b.emitX64Register("Push", x64RBX, x64R12, x64R13) // push rbx; push r12; push r13
-	b.emitX64Form("SubtractSmall", x64RSP, 32)        // sub rsp, 32
-	b.emitX64Form("Mov", x64RBX, x64RCX)              // mov rbx, rcx (save aligned size)
-	b.emitMovRAXData(dataOffActiveArena)
-	b.emitX64Form("Test", x64RAX, x64RAX) // test rax, rax
-	b.emitJneLabel(".refill_have_arena")
-	b.emitX64Form("Mov", x64RCX, x64RBX) // mov rcx, rbx
-	b.emitCallLabel("__joss_gc_alloc")
-	b.emitX64Form("AddSmall", x64RSP, 32)
-	b.emitX64Register("Pop", x64R13, x64R12, x64RBX)
-	b.emitX64Form("Return")
-	b.defineLabel(".refill_have_arena")
-	b.emitX64Form("Mov", x64R12, x64RAX)       // mov r12, rax (arena)
-	b.emitX64Memory("Load", x64RCX, x64R12, 8) // mov rcx, [r12 + 8] (curChunk)
-	b.emitX64Form("Test", x64RCX, x64RCX)      // test rcx, rcx
-	b.emitJeLabel(".refill_no_prev")
-	b.emitMovRAXData(dataOffArenaCur)
-	b.emitX64Memory("Store", x64RAX, x64RCX, 16) // mov [rcx + 16], rax
-	b.emitX64Form("Subtract", x64RAX, x64RCX)
-	b.emitX64Form("SubtractSmall", x64RAX, 32)                     // used = cur - chunk - header
-	b.emitX64Form("AddRegister64StackOffset8", x64RAX, x64R12, 16) // arena.usedOutsideCurrent += used
-	b.defineLabel(".refill_no_prev")
-	// Start with one page and grow to fit the allocation. Larger requests
-	// already take the dedicated-chunk path.
-	b.emitX64Memory("Address", x64RCX, x64RBX, int32(nativeArenaChunkHeaderBytes+nativeGCHeaderBytes)) // lea rcx, [rbx + headers]
-	b.emitRoundUpToNativePage()
-	b.emitX64Form("Mov", x64R13, x64RCX)       // mov r13, rcx
-	b.emitX64Memory("Load", x64RAX, x64R12, 8) // rax = previous bump chunk
-	b.emitX64Form("Test", x64RAX, x64RAX)
-	b.emitJeLabel(".refill_size_ready")
-	b.emitX64Memory("Load", x64RAX, x64RAX, 24)
-	b.emitX64Form("Add", x64RAX, x64RAX) // candidate = previous size * 2
-	b.emitX64MoveInt(x64RDX, 0x10000)    // maximum growth on the small allocation path
-	b.emitX64Form("Compare", x64RAX, x64RDX)
-	b.emitX64Form("MoveAbove64", x64RAX, x64RDX) // min(candidate, 65536)
-	b.emitX64Form("Compare", x64R13, x64RAX)
-	b.emitX64Form("MoveBelow64", x64R13, x64RAX) // max(required, candidate)
-	b.defineLabel(".refill_size_ready")
-	b.emitX64Form("Mov", x64RCX, x64R13) // rcx = mapping size
-	b.emitCallLabel("__joss_os_alloc_pages")
-	b.emitX64Form("Add64Imm8", x64RAX, uint32(nativeGCHeaderBytes)) // skip the managed header
-	b.emitX64Memory("Load", x64RCX, x64R12, 0)                      // mov rcx, [r12 + 0] (headChunk)
-	b.emitX64Memory("Store", x64RCX, x64RAX, 0)                     // mov [rax + 0], rcx
-	b.emitX64Form("AddressIndexed1At", x64RDX, x64RAX, x64R13, 232) // lea rdx, [rax+r13-24]
-	b.emitX64Memory("Store", x64RDX, x64RAX, 8)                     // mov [rax + 8], rdx
-	b.emitX64Memory("Store", x64R13, x64RAX, 24)                    // mov [rax + 24], r13
-	b.emitX64Form("AddressIndexed1At", x64R13, x64RAX, x64RBX, 32)  // lea r13, [rax + rbx + 32]
-	b.emitX64Memory("Store", x64R13, x64RAX, 16)                    // mov [rax + 16], r13
-	b.emitX64Memory("Store", x64RAX, x64R12, 0)                     // mov [r12 + 0], rax
-	b.emitX64Memory("Store", x64RAX, x64R12, 8)                     // mov [r12 + 8], rax
-	b.emitX64Form("IncrementMemory64StackOffset8", x64R12, 24)      // inc qword ptr [r12 + 24]
-	b.emitX64Form("Mov", x64RDX, x64R13)                            // mov rdx, r13
-	b.emitMovDataRDX(dataOffArenaCur)
-	b.emitX64Memory("Load", x64RDX, x64RAX, 8) // mov rdx, [rax + 8] (end)
-	b.emitMovDataRDX(dataOffArenaEnd)
-	b.emitX64Form("AddSmall", x64RAX, 32) // add rax, 32
-	b.emitX64Form("AddSmall", x64RSP, 32)
-	b.emitX64Register("Pop", x64R13, x64R12, x64RBX)
-	b.emitX64Form("Return")
-
-	b.defineLabel(".os_alloc_direct")
-	b.emitX64Register("Push", x64RBX, x64R12)  // push rbx; push r12
-	b.emitX64Form("SubtractSmall", x64RSP, 40) // sub rsp, 40
-	b.emitX64Form("Mov", x64RBX, x64RCX)       // mov rbx, rcx
-	b.emitMovRAXData(dataOffActiveArena)
-	b.emitX64Form("Mov", x64R12, x64RAX)  // mov r12, rax
-	b.emitX64Form("Test", x64R12, x64R12) // test r12, r12
-	b.emitJeLabel(".os_alloc_direct_global")
-	b.emitX64Memory("Address", x64RCX, x64RBX, int32(nativeArenaChunkHeaderBytes+nativeGCHeaderBytes)) // lea rcx, [rbx + headers]
-	b.emitRoundUpToNativePage()
-	b.emitX64Form("Mov", x64RBX, x64RCX) // mov rbx, rcx (totalAlloc)
-	b.emitCallLabel("__joss_os_alloc_pages")
-	b.emitX64Form("Add64Imm8", x64RAX, uint32(nativeGCHeaderBytes)) // skip the managed header
-	b.emitX64Memory("Load", x64RCX, x64R12, 0)                      // mov rcx, [r12 + 0]
-	b.emitX64Memory("Store", x64RCX, x64RAX, 0)                     // mov [rax + 0], rcx
-	b.emitX64Form("AddressIndexed1At", x64RDX, x64RAX, x64RBX, 232) // lea rdx, [rax+rbx-24]
-	b.emitX64Memory("Store", x64RDX, x64RAX, 8)                     // mov [rax + 8], rdx
-	b.emitX64Memory("Store", x64RDX, x64RAX, 16)                    // mov [rax + 16], rdx
-	b.emitX64Memory("Store", x64RBX, x64RAX, 24)                    // mov [rax + 24], rbx
-	b.emitX64Memory("Store", x64RAX, x64R12, 0)                     // mov [r12 + 0], rax
-	b.emitX64Form("IncrementMemory64StackOffset8", x64R12, 24)      // inc qword ptr [r12 + 24]
-	b.emitX64Memory("Address", x64RDX, x64RBX, -56)                 // lea rdx, [rbx - 56] (dedicated payload capacity)
-	b.emitX64Form("AddRegister64StackOffset8", x64RDX, x64R12, 16)  // arena.usedOutsideCurrent += capacity
-	b.emitX64Form("AddSmall", x64RAX, 32)                           // add rax, 32
-	b.emitX64Form("AddSmall", x64RSP, 40)
-	b.emitX64Register("Pop", x64R12, x64RBX)
-	b.emitX64Form("Return")
-	b.defineLabel(".os_alloc_direct_global")
-	b.emitX64Form("Mov", x64RCX, x64RBX) // mov rcx, rbx
-	b.emitCallLabel("__joss_gc_alloc")
-	b.emitX64Form("AddSmall", x64RSP, 40)
-	b.emitX64Register("Pop", x64R12, x64RBX)
-	b.emitX64Form("Return")
+	b.ripReference("load", x64R9, machineReloc{kind: relocData, targetOff: dataOffPageBytes})
+	b.emitJmpLabel("fn___joss_managed_arena_allocate")
 
 	// __joss_os_exit(rcx = exitCode)
 	b.defineLabel("__joss_os_exit")
@@ -2758,114 +2643,19 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	b.emitJneLabel(".gc_alloc_lock_wait")
 	b.emitJmpLabel(".gc_alloc_lock_try")
 	b.defineLabel(".gc_alloc_locked")
-	b.emitX64Form("Compare64Imm32", x64RBX, 0x1000) // cmp rbx, 4096
-	b.emitJgLabel(".gc_alloc_large")
-	// Scan freelist (up to 16 nodes) for block with payloadSize >= rbx
-	b.emitX64Pair32("Xor32", x64R12, x64R12) // xor r12d, r12d (prev = 0)
-	b.emitMovRAXData(dataOffGCFreeList)
-	b.emitX64MoveInt(x64RCX, 16) // mov ecx, 16 (max steps)
-	b.defineLabel(".gc_free_scan")
-	b.emitX64Form("Test", x64RAX, x64RAX) // test rax, rax
-	b.emitJeLabel(".gc_alloc_slab")
-	b.emitX64Form("CompareWithRegister64Offset8", x64RBX, x64RAX, 8) // cmp [rax + 8], rbx
-	b.emitJaeLabel(".gc_free_reuse")
-	b.emitX64Form("Mov", x64R12, x64RAX)       // mov r12, rax
-	b.emitX64Memory("Load", x64RAX, x64RAX, 0) // mov rax, [rax + 0]
-	b.emitX64Form("Decrement32", x64RCX)       // dec ecx
-	b.emitJneLabel(".gc_free_scan")
-	b.emitJmpLabel(".gc_alloc_slab")
-	b.defineLabel(".gc_free_reuse")
-	b.emitX64Memory("Load", x64RDX, x64RAX, 0) // mov rdx, [rax + 0] (nxt)
-	b.emitX64Form("Test", x64R12, x64R12)      // test r12, r12
-	b.emitJneLabel(".gc_free_unlink_prev")
-	b.emitMovDataRDX(dataOffGCFreeList)
-	b.emitJmpLabel(".gc_free_zero")
-	b.defineLabel(".gc_free_unlink_prev")
-	b.emitX64Memory("Store", x64RDX, x64R12, 0) // mov [r12 + 0], rdx
-	b.defineLabel(".gc_free_zero")
-	b.emitX64Form("Write64At", x64RAX, 16, 0)      // mov qword ptr [rax + 16], 0 (new object)
-	b.emitX64Memory("Address", x64RCX, x64RAX, 24) // lea rcx, [rax + 24]
-	b.emitMovRDXData(dataOffGCBytesReusable)
-	b.emitX64Form("SubtractFromMemory", x64RDX, x64RAX, 8) // sub rdx, [rax + 8]
-	b.emitMovDataRDX(dataOffGCBytesReusable)
-	b.emitX64Memory("Load", x64RDX, x64RAX, 8) // mov rdx, [rax + 8]
-	b.emitX64Form("Add", x64RDX, x64RCX)       // add rdx, rcx (end)
-	b.defineLabel(".gc_free_zero_loop")
-	b.emitX64Form("Compare", x64RCX, x64RDX)
-	b.emitJaeLabel(".gc_alloc_link")
-	b.emitX64Form("Write64", x64RCX, 0)
-	b.emitX64Form("AddSmall", x64RCX, 8)
-	b.emitJmpLabel(".gc_free_zero_loop")
-
-	b.defineLabel(".gc_alloc_slab")
-	b.emitX64Memory("Address", x64R13, x64RBX, 24) // lea r13, [rbx + 24] (total)
-	b.emitMovRAXData(dataOffGCSlabCur)
-	b.emitX64Form("Test", x64RAX, x64RAX) // test rax, rax
-	b.emitJeLabel(".gc_slab_refill")
-	b.emitX64Form("AddressIndexed1", x64RDX, x64RAX, x64R13) // lea rdx, [rax + r13]
-	b.ripReference("load", x64R8, machineReloc{kind: relocData, targetOff: dataOffGCSlabEnd})
-	b.emitX64Form("Compare", x64RDX, x64R8) // cmp rdx, r8
-	b.emitJaLabel(".gc_slab_refill")
-	b.emitMovDataRDX(dataOffGCSlabCur)
-	b.emitX64Memory("Store", x64RBX, x64RAX, 8) // mov [rax + 8], rbx
-	b.emitX64Form("Write64At", x64RAX, 16, 0)   // mov qword ptr [rax + 16], 0
-	b.emitJmpLabel(".gc_alloc_link")
-
-	b.defineLabel(".gc_slab_refill")
-	b.emitX64MoveInt(x64RCX, 0x40000) // mov ecx, 0x40000
-	b.emitCallLabel("__joss_os_alloc_pages")
-	b.emitMovRDXData(dataOffGCBytesReserved)
-	b.emitX64Form("Add64Imm32", x64RDX, 0x40000) // add rdx, 0x40000
-	b.emitMovDataRDX(dataOffGCBytesReserved)
-	b.emitX64Form("AddressIndexed1", x64RDX, x64RAX, x64R13) // lea rdx, [rax + r13]
-	b.emitMovDataRDX(dataOffGCSlabCur)
-	b.emitX64Memory("Address", x64RDX, x64RAX, 262144) // lea rdx, [rax + 0x40000]
-	b.emitMovDataRDX(dataOffGCSlabEnd)
-	b.emitX64Memory("Store", x64RBX, x64RAX, 8) // mov [rax + 8], rbx
-	b.emitX64Form("Write64At", x64RAX, 16, 0)   // mov qword ptr [rax + 16], 0
-	b.emitJmpLabel(".gc_alloc_link")
-
-	b.defineLabel(".gc_alloc_large")
-	b.emitX64Memory("Address", x64RCX, x64RBX, 24) // lea rcx, [rbx + 24]
-	b.emitRoundUpToNativePage()
-	b.emitX64Form("Mov", x64RBX, x64RCX) // mov rbx, rcx (totalAlloc)
-	b.emitCallLabel("__joss_os_alloc_pages")
-	b.emitMovRDXData(dataOffGCBytesReserved)
-	b.emitX64Form("Add", x64RDX, x64RBX) // add rdx, rbx
-	b.emitMovDataRDX(dataOffGCBytesReserved)
-	b.emitX64Form("SubtractSmall", x64RBX, 24)  // sub rbx, 24 (payloadSize)
-	b.emitX64Memory("Store", x64RBX, x64RAX, 8) // mov [rax + 8], rbx
-	b.emitX64Form("Write64At", x64RAX, 16, 2)   // mov qword ptr [rax + 16], 2 (dedicated OS pages)
-
-	b.defineLabel(".gc_alloc_link")
-	b.emitX64Form("Mov", x64RDX, x64RAX) // mov rdx, rax
-	b.emitMovRAXData(dataOffGCHead)
-	b.emitX64Memory("Store", x64RAX, x64RDX, 0) // mov [rdx + 0], rax
-	b.emitMovDataRDX(dataOffGCHead)
-	b.emitX64Form("Mov", x64R12, x64RDX) // mov r12, rdx (hdr)
-	b.emitMovRAXData(dataOffGCObjectsLive)
-	b.emitX64Form("Increment", x64RAX)
-	b.emitX64Form("Mov", x64RDX, x64RAX)
-	b.emitMovDataRDX(dataOffGCObjectsLive)
-	b.emitMovRAXData(dataOffGCBytesLive)
-	b.emitX64Form("AddMemory64StackOffset8", x64RAX, x64R12, 8) // add rax, [r12 + 8]
-	b.emitX64Form("Mov", x64RDX, x64RAX)
-	b.emitMovDataRDX(dataOffGCBytesLive)
-	b.emitMovRAXData(dataOffGCBytesAllocated)
-	b.emitX64Form("AddMemory64StackOffset8", x64RAX, x64R12, 8) // add rax, [r12+8] (payload size)
-	b.emitX64Form("Mov", x64RDX, x64RAX)
-	b.emitMovDataRDX(dataOffGCBytesAllocated)
-	b.emitMovRAXData(dataOffGCTotalAllocs)
-	b.emitX64Form("Increment", x64RAX)
-	b.emitX64Form("Mov", x64RDX, x64RAX)
-	b.emitMovDataRDX(dataOffGCTotalAllocs)
+	b.emitX64Form("Mov", x64RCX, x64RBX)
+	b.emitLeaRDXData(dataOffGCHead)
+	b.ripReference("address", x64R8, machineReloc{kind: relocData, targetOff: dataOffGCBytesAllocated})
+	b.ripReference("load", x64R9, machineReloc{kind: relocData, targetOff: dataOffPageBytes})
+	b.emitCallLabel("fn___joss_managed_heap_allocate")
+	b.emitX64Form("Mov", x64R12, x64RAX)
 	b.emitMovRAXData(dataOffGCThreadsStarted)
 	b.emitX64Form("Test", x64RAX, x64RAX)
 	b.emitJeLabel(".gc_alloc_return")
 	b.emitLeaRDXData(dataOffGCAllocLock)
 	b.emitX64Form("Write32", x64RDX, 0) // mov dword ptr [rdx], 0 (release)
 	b.defineLabel(".gc_alloc_return")
-	b.emitX64Memory("Address", x64RAX, x64R12, 24) // lea rax, [r12 + 24]
+	b.emitX64Form("Mov", x64RAX, x64R12)
 	b.emitX64Form("AddSmall", x64RSP, 32)
 	b.emitX64Register("Pop", x64R13, x64R12, x64RBX)
 	b.emitX64Form("Return")
