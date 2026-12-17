@@ -4517,75 +4517,24 @@ print($hdr->depth)
 }
 
 func TestPhase3_StringByteAtPilotMatrix(t *testing.T) {
-	source := `
-public func runBytePilot(): int {
-    print(__joss_string_byte_at("", 0))
-    print(__joss_string_byte_at("", -1))
-    print(__joss_string_byte_at("", 1))
-    print(__joss_string_byte_at("A", 0))
-    print(__joss_string_byte_at("A", 1))
-    print(__joss_string_byte_at("A", -1))
-
-    string $utf8 = "áB"
-    print(__joss_binary_length($utf8))
-    print(strlen($utf8))
-    print(__joss_string_byte_at($utf8, 0))
-    print(__joss_string_byte_at($utf8, 1))
-    print(__joss_string_byte_at($utf8, 2))
-    print(__joss_string_byte_at($utf8, 3))
-    print(__joss_string_byte_at($utf8, (-9223372036854775807 - 1)))
-    print(__joss_string_byte_at($utf8, 9223372036854775807))
-    print(substr($utf8, 1, 1))
-
-    ByteBuffer $buf = new ByteBuffer(8)
-    $buf->appendByte(0)
-    $buf->appendByte(65)
-    $buf->appendByte(0)
-    $buf->appendByte(255)
-    string $bin = $buf->toString()
-    print(__joss_binary_length($bin))
-    print(__joss_string_byte_at($bin, 0))
-    print(__joss_string_byte_at($bin, 1))
-    print(__joss_string_byte_at($bin, 2))
-    print(__joss_string_byte_at($bin, 3))
-    print(__joss_string_byte_at($bin, 4))
-
-    slice<u8> $view = new JossByteView($bin, 1, 2)
-    print($view[0])
-    print($view[1])
-    bool $oobCaught = false
-    try { print($view[2]) } catch ($e) { $oobCaught = true }
-    print($oobCaught)
-    $buf->free()
-
-    map $s0 = Memory::gcStats()
-    map $s1 = Memory::gcStats()
-    int $statCost = $s1["total_allocs"] - $s0["total_allocs"]
-    int $sum = 0
-    int $i = 0
-    while ($i < 1000) {
-        $sum = $sum + __joss_string_byte_at($bin, $i % 4)
-        $i++
-    }
-    map $s2 = Memory::gcStats()
-    int $loopDelta = $s2["total_allocs"] - $s1["total_allocs"]
-    print($sum)
-    print($s2["collections"] == $s1["collections"] && $loopDelta == $statCost)
-    return 0
-}
-runBytePilot()
-`
-	const want = "0 0 0 65 0 0 -1 2 195 161 66 0 0 0 B 4 0 65 0 255 0 65 0 true 80000 true"
+	source, err := os.ReadFile("testdata/phase3/bytes.joss")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile("testdata/phase3/bytes.stdout")
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	cli := wbBuildJossCLI(t)
 	dir := t.TempDir()
 	mainPath := filepath.Join(dir, "main.joss")
-	if err := os.WriteFile(mainPath, []byte(source), 0600); err != nil {
+	if err := os.WriteFile(mainPath, source, 0600); err != nil {
 		t.Fatal(err)
 	}
 
 	out, stderr := jitAndAOTStreams(t, cli, dir)
-	if stderr != "" || strings.Join(strings.Fields(out), " ") != want {
+	if stderr != "" || out != string(want) {
 		t.Fatalf("JIT/AOT byte pilot mismatch:\nstdout=%q\nstderr=%q\nwant=%q", out, stderr, want)
 	}
 
