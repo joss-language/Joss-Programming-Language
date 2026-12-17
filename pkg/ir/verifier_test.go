@@ -765,7 +765,9 @@ func TestVerifyBoundsDominance(t *testing.T) {
 
 func TestPhase3_ByteViewBoundsProofRejectedOnUncheckedBranch(t *testing.T) {
 	f := NewFunction("join_bounds", TypeI64)
-	view := f.AddParam("view", PtrType(StructType("JossByteView", nil)))
+	viewType := PtrType(StructType("JossByteView", nil))
+	view := f.AddParam("view", viewType)
+	other := f.AddParam("other", viewType)
 	idx := f.AddParam("idx", TypeI64)
 	flag := f.AddParam("flag", TypeBool)
 
@@ -799,5 +801,8 @@ func TestPhase3_ByteViewBoundsProofRejectedOnUncheckedBranch(t *testing.T) {
 	uncheckedPath.SetTerminator(&JumpTerminator{Target: oob})
 	if !v.VerifyBoundsDominance(f, joinRead, view, idx) {
 		t.Fatal("expected bounds proof when all live incoming branches establish bounds")
+	}
+	if v.VerifyBoundsDominance(f, joinRead, other, idx) {
+		t.Fatal("bounds checked on one byte view must not authorize reads from another")
 	}
 }
