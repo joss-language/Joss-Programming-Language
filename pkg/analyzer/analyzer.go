@@ -15,30 +15,32 @@ type functionDeclaration struct {
 }
 
 type Analyzer struct {
-	environment        Environment
-	diagnostics        diagnostics.Bag
-	functions          map[string]functionDeclaration
-	classes            map[string]Class
-	classTokens        map[string]functionDeclaration
-	interfaces         map[string]Interface
-	interfaceTokens    map[string]functionDeclaration
-	enums              map[string]Enum
-	enumTokens         map[string]functionDeclaration
-	file               string
-	rawAllowed         bool
-	unsafeDepth        int
-	externs            map[string]bool
-	movingOwner        parser.Expression
-	memLoopDepth       int
-	currentClass       string
-	inConstructor      bool
-	currentReturnType  typesystem.Type
-	currentReturnTypes []typesystem.Type
-	currentTypeParams  map[string]bool
-	suppressUndefined  int
-	facts              *AnalysisFacts
-	inLoop             bool
-	complexityReported map[parser.Node]bool
+	environment                         Environment
+	diagnostics                         diagnostics.Bag
+	functions                           map[string]functionDeclaration
+	classes                             map[string]Class
+	classTokens                         map[string]functionDeclaration
+	interfaces                          map[string]Interface
+	interfaceTokens                     map[string]functionDeclaration
+	enums                               map[string]Enum
+	enumTokens                          map[string]functionDeclaration
+	file                                string
+	rawAllowed                          bool
+	unsafeDepth                         int
+	externs                             map[string]bool
+	movingOwner                         parser.Expression
+	memLoopDepth                        int
+	memDeferred, memConditional, memTry int
+	memOwners                           []*manualResource
+	currentClass                        string
+	inConstructor                       bool
+	currentReturnType                   typesystem.Type
+	currentReturnTypes                  []typesystem.Type
+	currentTypeParams                   map[string]bool
+	suppressUndefined                   int
+	facts                               *AnalysisFacts
+	inLoop                              bool
+	complexityReported                  map[parser.Node]bool
 }
 
 func Analyze(units []SourceUnit, environment Environment) []diagnostics.Diagnostic {

@@ -78,8 +78,16 @@ Unlike generic error messages in older tools, every Joss diagnostic is designed 
 | `JOSS-MEM-005` | Memory | A fixed-width type is declared without the `explicit` modifier. | `u8 $byte = 65` | Write `explicit u8 $byte = 65`. |
 | `JOSS-MEM-006` | Memory | `unsafe` does not authorize integer-to-address casts, empty library declarations or access to internal primitives. | `var $allocate = JossOS::allocRaw` | Use `ref` or `JossArena::withScope` with checked handles. |
 | `JOSS-MEM-007` | Memory | Allocation or buffer growth failed. | `$r->allocChecked(0)` | Use `$r->allocChecked(1)` for one byte in a region with available space. |
+| `JOSS-MEM-008` | Memory | Unreleased manual allocation | `var $b = new ByteBuffer(8)` | `defer { $b->free() }` |
+| `JOSS-MEM-009` | Memory | Access after release | `$b->free() → $b->appendByte(1)` | `$b->appendByte(1) → $b->free()` |
+| `JOSS-MEM-010` | Memory | A path may skip cleanup | `($ok) ? { $b->free() }` | `defer { $b->free() }` |
+| `JOSS-MEM-011` | Memory | Null pointer | `$p = null → * $p` | `$p = &$n → * $p` |
+| `JOSS-BINARY-001` | Memory | Zero terminates decoded data | `while (__joss_string_byte_at($data, $i) != 0)` | `while ($i < strlen($data))` |
+| `JOSS-BINARY-002` | Memory | Conversion can lose a zero byte | `chr(__joss_string_byte_at($data, $i))` | `$b->appendByte(__joss_string_byte_at($data, $i))` |
 | `JOSS-ACCESS-001` | Visibility | Attempting to use a class or function declared as `private` from another file. | Calling a private function from another file. | Declare the function or class as `public` if it must be shared across the project. |
 | `JOSS-ACCESS-002` | Visibility | Attempting to access a `private` or `protected` property or method outside its authorized scope. | `$cuenta->saldo` (being private) | Access through authorized public methods (getters/setters). |
+
+In `joss analyze main.joss`, each `[memory]` entry identifies a source operation and its origin `L`. Aliases share an allocation. `?` marks conditional paths, `defer` a scheduled action and `scope-exit` expected automatic cleanup. Collection time is unknown for `GC`. Local tracking cannot prove cleanup inside other functions or through fields. MEM-010 warns. MEM-008, 009, 011 and BINARY-001, 002 block execution and compilation.
 
 When you catch `throw new Exception("error", 77)`, you can call `$e->getMessage()` and `$e->getCode()` in `catch ($e)`. If you catch `throw "error"`, the string lacks these methods. Calling them in native code raises `JOSS-MEMBER-001`.
 

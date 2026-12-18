@@ -127,7 +127,7 @@ jobs:
 
       - name: Measure server compiler memory and verify embedded binary images
         if: "!cancelled()"
-        run: go test -count=1 -v ./tests/native -run '^(TestNativeServerCompilerMemory|TestNativeEmbeddedBinaryImage|TestNativeBinaryCodecs|TestNativeBinaryStreams|TestNativeBinaryFields)$'
+        run: go test -count=1 -v ./tests/native -run '^(TestNativeServerCompilerMemory|TestNativeEmbeddedBinaryImage|TestNativeBinaryCodecs|TestNativeBinaryStreams|TestNativeBinaryFields|TestNativeResourceSafetyCLI)$'
 
       - name: Verify local keys and explicit deployment keys before application startup
         if: "!cancelled()"

@@ -202,7 +202,9 @@ func main() {
 		filename := args[0]
 		if !noWatch && (forceWatch || isInteractiveTerminal()) {
 			if projectUsesHTTPServer(filename) {
-				runServerSupervisor(filename, "", false, nil, false, "127.0.0.1")
+				if code := runServerSupervisor(filename, "", false, nil, false, "127.0.0.1"); code != 0 {
+					os.Exit(code)
+				}
 				return
 			}
 			runScriptWithWatch(filename)
@@ -416,6 +418,18 @@ func analyzeScript(filename string) {
 	report := core.AnalyzeSourceUnits(units)
 	if !report.HasErrors() {
 		report.Diagnostics = append(report.Diagnostics, semanticanalyzer.UnusedDeclarations(report.Prepared, projectReachabilityOptions(filename))...)
+	}
+	if report.Prepared != nil && report.Prepared.Facts != nil {
+		for _, e := range report.Prepared.Facts.MemoryEvents {
+			flags := ""
+			if e.Deferred {
+				flags += " defer"
+			}
+			if e.Conditional {
+				flags += " ?"
+			}
+			fmt.Printf("[memory] %s:%d:%d %s %s%s (L%d)\n", e.File, e.Line, e.Column, e.Name, e.Action, flags, e.Origin)
+		}
 	}
 	report.PrintReport()
 
@@ -720,7 +734,7 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 		report.PrintReport()
 		return "", fmt.Errorf("falló análisis semántico")
 	}
-	report.PrintComplexityWarnings(os.Stderr)
+	report.PrintBuildWarnings(os.Stderr)
 	for _, warning := range semanticanalyzer.UnusedDeclarations(report.Prepared, projectReachabilityOptions(filename)) {
 		fmt.Fprintln(os.Stderr, warning.String())
 	}

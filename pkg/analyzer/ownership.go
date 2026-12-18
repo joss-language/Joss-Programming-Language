@@ -10,6 +10,8 @@ import (
 )
 
 type memVarState struct {
+	manual           *manualResource
+	nullPointer      bool
 	isOwn            bool
 	isRegion         bool
 	moved            bool
@@ -32,8 +34,19 @@ func childMemScope(vars map[string]*memVarState) map[string]*memVarState {
 
 func forkMemScope(vars map[string]*memVarState) map[string]*memVarState {
 	fork := make(map[string]*memVarState, len(vars))
+	var copies map[*manualResource]*manualResource
 	for name, state := range vars {
 		copy := *state
+		if state.manual != nil {
+			if copies == nil {
+				copies = make(map[*manualResource]*manualResource)
+			}
+			if copies[state.manual] == nil {
+				r := *state.manual
+				copies[state.manual] = &r
+			}
+			copy.manual = copies[state.manual]
+		}
 		fork[name] = &copy
 	}
 	return fork
@@ -117,16 +130,26 @@ func (a *Analyzer) addMemDiag(path string, tok parser.Token, code, msg, suggesti
 
 func (a *Analyzer) checkMemStmts(path string, stmts []parser.Statement, vars map[string]*memVarState, unsafeDepth, regionDepth int) {
 	var deferred []parser.Statement
+	base := len(a.memOwners)
 	for _, s := range stmts {
 		if d, ok := s.(*parser.DeferStatement); ok {
 			deferred = append(deferred, d.Body)
 			continue
 		}
 		a.checkMemStmt(path, s, vars, unsafeDepth, regionDepth)
+		if statementTerminatesCallable(s) {
+			break
+		}
 	}
+	a.memDeferred++
 	for i := len(deferred) - 1; i >= 0; i-- {
 		a.checkMemStmt(path, deferred[i], vars, unsafeDepth, regionDepth)
 	}
+	a.memDeferred--
+	for _, r := range a.memOwners[base:] {
+		a.checkManualExit(path, r)
+	}
+	a.memOwners = a.memOwners[:base]
 }
 
 func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[string]*memVarState, unsafeDepth, regionDepth int) {
@@ -148,12 +171,16 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 		a.rejectBorrowEscape(path, node.Token, node.Value, vars, regionDepth)
 	case *parser.TryCatchStatement:
 		if node.TryBlock != nil {
+			a.memTry++
 			a.checkMemStmt(path, node.TryBlock, vars, unsafeDepth, regionDepth)
+			a.memTry--
 		}
 		if node.CatchBlock != nil {
 			handler := forkMemScope(vars)
 			a.checkMemStmt(path, node.CatchBlock, handler, unsafeDepth, regionDepth)
-			mergeMemRisk(vars, handler)
+			if !blockTerminatesCallable(node.CatchBlock) {
+				mergeMemRisk(vars, handler)
+			}
 		}
 	case *parser.DoWhileStatement:
 		a.checkMemLoopBody(path, node.Body, node.Condition, vars, unsafeDepth, regionDepth, true)
@@ -166,6 +193,7 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 	case *parser.RegionStatement:
 		regionVars := childMemScope(vars)
 		if node.Name != nil {
+			a.memoryEvent(path, node.Name.Token, "$"+cleanName(node.Name.Value), "region / scope-exit", node.Name.Token.Line)
 			regionVars[node.Name.Value] = &memVarState{isRegion: true, declDepth: regionDepth + 1, borrowDepth: regionDepth + 1, regionDepth: regionDepth + 1}
 		}
 		if node.Capacity != nil {
@@ -204,9 +232,13 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 			isOwn := strings.HasPrefix(lowerType, "own<") || strings.HasPrefix(lowerType, "explicit own<")
 			loanSrc := loanSource(node.Value)
 			sharedSrc := sharedLoanSourceOf(node.Value, vars)
-			if isOwn || regionDepth > 0 || loanSrc != "" || sharedSrc != "" {
+			resource := a.trackBinding(path, node.Name, node.Value, isOwn, vars)
+			_, isNull := node.Value.(*parser.NullLiteral)
+			if resource != nil || isOwn || regionDepth > 0 || loanSrc != "" || sharedSrc != "" {
 				vars[node.Name.Value] = &memVarState{
 					isOwn:            isOwn,
+					manual:           resource,
+					nullPointer:      isNull && containsRawPointer(typesystem.Parse(rawType)),
 					declDepth:        regionDepth,
 					borrowDepth:      memBorrowDepth(node.Value, vars, regionDepth),
 					loanSource:       loanSrc,
@@ -224,9 +256,24 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 	case *parser.GuardStatement:
 		a.checkMemExpr(path, node.Condition, vars, unsafeDepth, regionDepth)
 		if node.Body != nil {
-			a.checkMemStmt(path, node.Body, forkMemScope(vars), unsafeDepth, regionDepth)
+			branch := forkMemScope(vars)
+			a.memConditional++
+			a.checkMemStmt(path, node.Body, branch, unsafeDepth, regionDepth)
+			a.memConditional--
+			if blockTerminatesCallable(node.Body) {
+				for name, st := range vars {
+					if other := branch[name]; other != nil {
+						noteEarlyExit(st.manual, other.manual)
+					}
+				}
+			}
 		}
 	case *parser.ReturnStatement:
+		if r := manualOf(node.ReturnValue, vars); r != nil {
+			a.checkReleased(path, node.Token, r, false)
+			a.memoryEvent(path, node.Token, r.name, "return", r.token.Line)
+			r.status = manualTransferred
+		}
 		if node.ReturnValue != nil {
 			if borrowDepth := memBorrowDepth(node.ReturnValue, vars, regionDepth); borrowDepth > 0 {
 				a.addMemDiag(
@@ -306,6 +353,11 @@ func (a *Analyzer) checkMemLoopBody(path string, body parser.Statement, condOrIt
 	if postCond && condOrIter != nil {
 		a.checkMemExpr(path, condOrIter, loopVars, unsafeDepth, regionDepth)
 	}
+	for name, st := range vars {
+		if other := loopVars[name]; other != nil {
+			mergeManual(st.manual, st.manual, other.manual)
+		}
+	}
 	canRepeat := body != nil && !stmtAlwaysExitsLoop(body)
 	needsSecondPass := false
 	if canRepeat {
@@ -317,8 +369,15 @@ func (a *Analyzer) checkMemLoopBody(path string, body parser.Statement, condOrIt
 		}
 	}
 	if needsSecondPass {
+		events := 0
+		if a.facts != nil {
+			events = len(a.facts.MemoryEvents)
+		}
 		pass2 := forkMemScope(loopVars)
 		a.checkMemStmt(path, body, pass2, unsafeDepth, regionDepth)
+		if a.facts != nil {
+			a.facts.MemoryEvents = a.facts.MemoryEvents[:events]
+		}
 	}
 }
 
@@ -358,6 +417,7 @@ func expressionTerminatesLoop(expr parser.Expression) bool {
 func mergeMemRisk(dst, src map[string]*memVarState) {
 	for name, v := range dst {
 		if other := src[name]; other != nil {
+			mergeManual(v.manual, v.manual, other.manual)
 			if other.loanSource != "" {
 				v.loanSource = other.loanSource
 			}
@@ -583,6 +643,13 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 		}
 		a.checkMemExpr(path, e.Target, vars, unsafeDepth, regionDepth)
 	case *parser.DerefExpression:
+		if id, ok := e.Target.(*parser.Identifier); ok && vars[id.Value] != nil {
+			state := vars[id.Value]
+			a.checkReleased(path, e.Token, state.manual, false)
+			if state.nullPointer {
+				a.memoryFinding(path, e.Token, diagnostics.CodeInvalidPointer, "Desreferencia de un puntero nulo.", "La dirección no apunta a un objeto válido.", "Inicializa el puntero con una dirección válida antes de usarlo.")
+			}
+		}
 		if unsafeDepth == 0 {
 			a.addMemDiag(
 				path,
@@ -609,6 +676,7 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 						"No puedes mover dos veces la misma propiedad.",
 					)
 				} else {
+					a.memoryEvent(path, e.Token, "$"+cleanName(v.Value), "move", e.Token.Line)
 					st.moved = true
 					st.movedLine = e.Token.Line
 				}
@@ -661,13 +729,15 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 			loanSrc := loanSource(e.Value)
 			sharedSrc := sharedLoanSourceOf(e.Value, vars)
 			if state != nil {
+				_, state.nullPointer = e.Value.(*parser.NullLiteral)
+				state.manual = a.trackBinding(path, ident, e.Value, state.isOwn, vars)
 				state.borrowDepth = borrowDepth
 				state.loanSource = loanSrc
 				state.sharedLoanSource = sharedSrc
 				state.moved = false
 				state.movedLine = 0
-			} else if loanSrc != "" || sharedSrc != "" {
-				vars[ident.Value] = &memVarState{
+			} else if r := a.trackBinding(path, ident, e.Value, false, vars); r != nil || loanSrc != "" || sharedSrc != "" {
+				vars[ident.Value] = &memVarState{manual: r,
 					declDepth:        regionDepth,
 					borrowDepth:      borrowDepth,
 					loanSource:       loanSrc,
@@ -679,6 +749,10 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 			a.checkMemExpr(path, e.Left, vars, unsafeDepth, regionDepth)
 			switch e.Left.(type) {
 			case *parser.IndexExpression, *parser.MemberExpression:
+				if r := manualOf(e.Value, vars); r != nil {
+					a.memoryEvent(path, e.Token, r.name, "store", r.token.Line)
+					r.status = manualTransferred
+				}
 				if borrowDepth > 0 {
 					a.addMemDiag(path, e.Token, "JOSS-MEM-003",
 						"Un contenedor o campo puede sobrevivir al puntero prestado de la región.",
@@ -693,12 +767,16 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 	case *parser.TernaryExpression:
 		a.checkMemExpr(path, e.Condition, vars, unsafeDepth, regionDepth)
 		whenTrue, whenFalse := forkMemScope(vars), forkMemScope(vars)
+		refineAllocation(e.Condition, whenTrue, whenFalse)
+		a.memConditional++
 		a.checkMemExpr(path, e.True, whenTrue, unsafeDepth, regionDepth)
 		a.checkMemExpr(path, e.False, whenFalse, unsafeDepth, regionDepth)
+		a.memConditional--
 		trueReturns := e.True != nil && (expressionTerminatesCallable(e.True) || (a.memLoopDepth > 0 && expressionTerminatesLoop(e.True)))
 		falseReturns := e.False != nil && (expressionTerminatesCallable(e.False) || (a.memLoopDepth > 0 && expressionTerminatesLoop(e.False)))
 		for name, state := range vars {
 			left, right := whenTrue[name], whenFalse[name]
+			resource := state.manual
 			switch {
 			case trueReturns:
 				*state = *right
@@ -713,6 +791,22 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 					state.sharedLoanSource = right.sharedLoanSource
 				}
 				state.borrowDepth = max(left.borrowDepth, right.borrowDepth)
+			}
+			if resource != nil {
+				if trueReturns && right.manual != nil {
+					*resource = *right.manual
+				} else if falseReturns && left.manual != nil {
+					*resource = *left.manual
+				} else {
+					mergeManual(resource, left.manual, right.manual)
+				}
+				if expressionTerminatesCallable(e.True) {
+					noteEarlyExit(resource, left.manual)
+				}
+				if expressionTerminatesCallable(e.False) {
+					noteEarlyExit(resource, right.manual)
+				}
+				state.manual = resource
 			}
 		}
 	case *parser.ArrayLiteral:
@@ -742,6 +836,7 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 	case *parser.PrefixExpression:
 		a.checkMemExpr(path, e.Right, vars, unsafeDepth, regionDepth)
 	case *parser.CallExpression:
+
 		if unsafeDepth == 0 && a.facts != nil && containsRawPointer(a.facts.InferredTypes[e]) {
 			a.addMemDiag(path, e.Token, "JOSS-MEM-004",
 				"Una llamada que devuelve un puntero crudo solo puede realizarse dentro de `unsafe { ... }`.",
@@ -774,6 +869,7 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 				a.rejectBorrowEscape(path, e.Token, arg, vars, regionDepth)
 			}
 		}
+		a.manualCall(path, e, vars)
 	case *parser.NewExpression:
 		if unsafeDepth == 0 && e.Class != nil {
 			if class, exists := a.classes[e.Class.Value]; exists {

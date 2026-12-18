@@ -56,10 +56,10 @@ func (ar *AnalysisReport) PrintReportTo(w io.Writer) {
 	fmt.Fprintf(w, "%d error(s), %d warning(s)\n", ar.Count(diagnostics.SeverityError), ar.Count(diagnostics.SeverityWarning))
 }
 
-func (ar *AnalysisReport) PrintComplexityWarnings(w io.Writer) {
+func (ar *AnalysisReport) PrintBuildWarnings(w io.Writer) {
 	for _, item := range ar.Diagnostics {
 		switch item.Code {
-		case diagnostics.CodeNestedDecision, diagnostics.CodeRepeatedSearch:
+		case diagnostics.CodeNestedDecision, diagnostics.CodeRepeatedSearch, diagnostics.CodeUncertainMemory:
 			printAnalysisDiagnostic(w, item)
 		}
 	}

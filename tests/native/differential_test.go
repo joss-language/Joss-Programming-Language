@@ -4842,3 +4842,20 @@ runPhase4Check()
 		}
 	}
 }
+
+func TestNativeResourceCleanupParity(t *testing.T) {
+	assertDifferential(t, "deferred_binary_cleanup", `
+public func snapshotBytes(): string {
+    var $b = new ByteBuffer(4)
+    defer { $b->free() }
+    string $data = base64_decode("QQBC")
+    int $i = 0
+    while ($i < strlen($data)) {
+        $b->appendByte(__joss_string_byte_at($data, $i))
+        $i++
+    }
+    return $b->toString()
+}
+echo base64_encode(snapshotBytes())
+`)
+}

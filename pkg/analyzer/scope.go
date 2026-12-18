@@ -18,6 +18,7 @@ const (
 )
 
 type symbol struct {
+	binary      binaryKind
 	Name        string
 	Type        typesystem.Type
 	Kind        symbolKind

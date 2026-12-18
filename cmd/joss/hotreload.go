@@ -425,10 +425,12 @@ func handleServerStart(args []string) {
 		os.Exit(1)
 	}
 
-	runServerSupervisor("main.joss", "", gui, extraArgs, noWatch, bindHost)
+	if code := runServerSupervisor("main.joss", "", gui, extraArgs, noWatch, bindHost); code != 0 {
+		os.Exit(code)
+	}
 }
 
-func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []string, noWatch bool, bindHost string) {
+func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []string, noWatch bool, bindHost string) (exitCode int) {
 	selfExe, err := os.Executable()
 	if err != nil || selfExe == "" {
 		selfExe = "joss"
@@ -456,7 +458,7 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 		child, err := startManagedServerChild(cmd)
 		if err != nil {
 			fmt.Printf("❌ Error iniciando servidor: %v\n", err)
-			return
+			return 1
 		}
 		select {
 		case err := <-child.done:
@@ -464,9 +466,9 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 				return
 			}
 			if exitErr, ok := err.(*exec.ExitError); ok {
-				os.Exit(exitErr.ExitCode())
+				return exitErr.ExitCode()
 			}
-			os.Exit(1)
+			return 1
 		case <-cliShutdownRequested:
 			stopManagedServerChild(child)
 		case sig := <-sigChan:
@@ -525,7 +527,7 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 	fmt.Println("⚡ [Joss Server] Iniciando servidor Joss Native (JIT)...")
 	if err := startChild(); err != nil {
 		fmt.Printf("❌ Error iniciando servidor: %v\n", err)
-		return
+		return 1
 	}
 
 	fmt.Println("\n========================================================")
@@ -558,6 +560,7 @@ func runServerSupervisor(entryFile, outExe string, enableGUI bool, extraArgs []s
 		case err := <-childDone:
 			currentChild = nil
 			if err != nil {
+				exitCode = 1
 				fmt.Printf("\n[Joss Server] El proceso del servidor terminó con error: %v\n", err)
 			} else {
 				fmt.Println("\n[Joss Server] El proceso del servidor terminó.")

@@ -91,6 +91,8 @@ function Remove-DistOutput {
 
 Push-Location $root
 try {
+    Invoke-Checked 'Std memory and binary safety' { go test -count=1 ./pkg/core -run '^TestStdlibResourceSafety$' }
+    Invoke-Checked 'Native safety regression tests' { go test -count=1 ./tests/native -run '^(TestNativeResourceSafetyCLI|TestNativeEmbeddedBinaryImage|TestNativeBinaryCodecs|TestNativeBinaryStreams|TestNativeBinaryFields)$' }
     Remove-ReleaseWork
     Remove-DistOutput
     New-Item -ItemType Directory -Force -Path $work, $dist | Out-Null

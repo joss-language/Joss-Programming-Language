@@ -17,6 +17,12 @@ const (
 )
 
 const (
+	CodeBinaryTerminator  = "JOSS-BINARY-001"
+	CodeBinaryConversion  = "JOSS-BINARY-002"
+	CodeManualLeak        = "JOSS-MEM-008"
+	CodeReleasedMemory    = "JOSS-MEM-009"
+	CodeUncertainMemory   = "JOSS-MEM-010"
+	CodeInvalidPointer    = "JOSS-MEM-011"
 	CodeUnusedDeclaration = "JOSS-LINT-009"
 	CodeNestedDecision    = "JOSS-COMPLEXITY-001"
 	CodeRepeatedSearch    = "JOSS-COMPLEXITY-002"

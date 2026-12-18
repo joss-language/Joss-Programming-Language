@@ -1,0 +1,289 @@
+package analyzer
+
+import (
+	"fmt"
+	"github.com/jossecurity/joss/pkg/diagnostics"
+	"github.com/jossecurity/joss/pkg/parser"
+	"strings"
+	"unicode/utf8"
+)
+
+// A resource is shared by local aliases but copied when control flow forks.
+// Resolution at a join retains every possible disposition.
+type manualStatus uint8
+
+const (
+	manualLive manualStatus = 1 << iota
+	manualFreed
+	manualTransferred
+)
+
+type manualResource struct {
+	early               bool
+	name, kind, release string
+	token               parser.Token
+	status              manualStatus
+	freeLine            int
+	raw                 bool
+}
+type memVars = map[string]*memVarState
+
+func manualOf(e parser.Expression, vars memVars) *manualResource {
+	if id, ok := e.(*parser.Identifier); ok && vars[id.Value] != nil {
+		return vars[id.Value].manual
+	}
+	return nil
+}
+
+func (a *Analyzer) allocation(e parser.Expression, id *parser.Identifier) *manualResource {
+	if id == nil {
+		return nil
+	}
+	r := &manualResource{token: id.Token, name: "$" + cleanName(id.Value), status: manualLive}
+	switch n := e.(type) {
+	case *parser.NewExpression:
+		if n.Class == nil {
+			return nil
+		}
+		r.kind = n.Class.Value
+		switch r.kind {
+		case "JossBuffer", "ByteBuffer", "StringBuilder":
+			r.release = "free"
+		case "JossArena":
+			r.release = "destroy"
+		default:
+			return nil
+		}
+		if c, exists := a.classes[r.kind]; exists && c.File != "" && !strings.HasPrefix(c.File, "<std/") {
+			return nil
+		}
+	case *parser.CallExpression:
+		switch a.memoryCall(n) {
+		case "JossOS::allocRaw":
+			r.kind, r.release = "JossOS::allocRaw", "JossOS::freeRaw"
+		case "__joss_raw_allocate":
+			r.kind, r.release = "__joss_raw_allocate", "__joss_raw_release"
+		case "malloc", "calloc":
+			r.kind, r.release = a.memoryCall(n), "free"
+		default:
+			return nil
+		}
+		r.raw = true
+	default:
+		return nil
+	}
+	return r
+}
+
+func (a *Analyzer) memoryCall(c *parser.CallExpression) string {
+	switch fn := c.Function.(type) {
+	case *parser.Identifier:
+		if _, ok := a.externs[fn.Value]; ok || fn.Value == "__joss_raw_allocate" || fn.Value == "__joss_raw_release" {
+			return fn.Value
+		}
+	case *parser.MemberExpression:
+		if id, ok := fn.Left.(*parser.Identifier); ok && id.Value == "JossOS" && fn.Property != nil {
+			return "JossOS::" + fn.Property.Value
+		}
+	}
+	return ""
+}
+
+func (a *Analyzer) memoryFinding(path string, t parser.Token, code, msg, why, fix string) {
+	severity := diagnostics.SeverityError
+	if code == diagnostics.CodeUncertainMemory {
+		severity = diagnostics.SeverityWarning
+	}
+	start := diagnostics.Position{Line: t.Line, Column: t.Column}
+	end := start
+	end.Column += max(1, utf8.RuneCountInString(t.Literal))
+	a.diagnostics.Add(diagnostics.Diagnostic{Code: code, Severity: severity, File: path, Range: diagnostics.Range{Start: start, End: end}, Message: msg, Explanation: why, Suggestion: fix})
+}
+
+func (r *manualResource) origin() string {
+	return fmt.Sprintf("%s (%s, línea %d)", r.name, r.kind, r.token.Line)
+}
+
+func (a *Analyzer) checkManualExit(path string, r *manualResource) {
+	if r == nil || (r.status&manualLive == 0 && !r.early) {
+		return
+	}
+	code, msg := diagnostics.CodeManualLeak, "Falta liberar "
+	if r.status != manualLive {
+		code, msg = diagnostics.CodeUncertainMemory, "Hay una ruta que podría dejar sin liberar "
+	}
+	a.memoryEvent(path, r.token, r.name, code, r.token.Line)
+	cleanup := r.name + "->" + r.release + "()"
+	if r.raw {
+		cleanup = r.release + "(" + r.name + ")"
+	}
+	a.memoryFinding(path, r.token, code, msg+r.origin()+".", "El GC no libera el almacenamiento manual asociado a esta reserva.",
+		"Registra defer { "+cleanup+" } tras validar la reserva o transfiere su propiedad al devolverla.")
+}
+
+func (a *Analyzer) checkReleased(path string, t parser.Token, r *manualResource, release bool) {
+	if r == nil || r.status&manualFreed == 0 {
+		return
+	}
+	if release && !r.raw {
+		return
+	} // Buffer cleanup is idempotent.
+	code := diagnostics.CodeReleasedMemory
+	msg := "Uso posterior a la liberación de "
+	if release {
+		msg = "Segunda liberación de "
+	}
+	if r.status != manualFreed {
+		code = diagnostics.CodeUncertainMemory
+		msg = "Posible acceso a memoria liberada de "
+	}
+	a.memoryFinding(path, t, code, msg+r.origin()+".", fmt.Sprintf("La liberación de la línea %d también afecta a los alias.", r.freeLine),
+		"Mantén un único dueño y termina todos los accesos antes de liberar.")
+}
+
+func (a *Analyzer) manualCall(path string, c *parser.CallExpression, vars memVars) {
+	if id, ok := c.Function.(*parser.Identifier); ok && len(c.Arguments) >= 2 && a.rawAllowed {
+		_, field := c.Arguments[0].(*parser.MemberExpression)
+		if id.Value == "__joss_mem_write_word" || (id.Value == "array_push" && field) {
+			if o := manualOf(c.Arguments[1], vars); o != nil && o.raw {
+				o.status = manualTransferred
+			}
+		}
+	}
+	var r *manualResource
+	release := false
+	if member, ok := c.Function.(*parser.MemberExpression); ok && member.Property != nil {
+		if obj := manualOf(member.Left, vars); obj != nil && !obj.raw {
+			r = obj
+			method := member.Property.Value
+			release = method == r.release
+			if !release {
+				switch method {
+				case "len", "cap", "ensure", "toString", "isHandleValid", "chunkCount", "free", "destroy":
+					return
+				}
+				if a.memTry == 0 {
+					a.checkReleased(path, member.Property.Token, r, false)
+					return
+				}
+				if r.status&manualFreed != 0 {
+					a.memoryFinding(path, member.Property.Token, diagnostics.CodeUncertainMemory, "Operación sobre un recurso cerrado: "+r.origin()+".", fmt.Sprintf("Se liberó en la línea %d. La operación puede lanzar una excepción.", r.freeLine), "Comprueba su vigencia o crea un recurso nuevo.")
+				}
+				return
+			}
+		}
+	}
+	if r == nil && len(c.Arguments) > 0 {
+		name := a.memoryCall(c)
+		if name == "JossOS::copyRaw" && len(c.Arguments) > 1 {
+			src := manualOf(c.Arguments[1], vars)
+			if src != nil && src.raw && src != manualOf(c.Arguments[0], vars) {
+				a.checkReleased(path, c.Token, src, false)
+			}
+		}
+		r = manualOf(c.Arguments[0], vars)
+		if r == nil || !r.raw {
+			return
+		}
+		release = name == r.release
+		if !release && name != "JossOS::copyRaw" && name != "JossOS::zeroRaw" && name != "JossOS::reallocRaw" {
+			return
+		}
+	}
+	if r == nil {
+		return
+	}
+	a.checkReleased(path, c.Token, r, release)
+	if release {
+		a.memoryEvent(path, c.Token, r.name, r.release, r.token.Line)
+		if a.memDeferred > 0 {
+			r.early = false
+		}
+		r.status = manualFreed
+		r.freeLine = c.Token.Line
+	}
+}
+
+func mergeManual(dst, left, right *manualResource) {
+	if dst == nil || left == nil || right == nil {
+		return
+	}
+	dst.early = left.early || right.early
+	dst.status = left.status | right.status
+	dst.freeLine = max(left.freeLine, right.freeLine)
+}
+
+// MemoryEvent describes a source location, never an observed GC timestamp.
+type MemoryEvent struct {
+	File, Name, Action    string
+	Line, Column, Origin  int
+	Deferred, Conditional bool
+}
+
+func (a *Analyzer) memoryEvent(path string, t parser.Token, name, action string, origin int) {
+	if a.facts == nil || strings.HasPrefix(path, "<std/") {
+		return
+	}
+	event := MemoryEvent{path, name, action, t.Line, t.Column, origin, a.memDeferred > 0, a.memConditional > 0 || a.memLoopDepth > 0}
+	a.facts.MemoryEvents = append(a.facts.MemoryEvents, event)
+}
+func (a *Analyzer) trackBinding(path string, id *parser.Identifier, value parser.Expression, own bool, vars memVars) *manualResource {
+	name := "$" + cleanName(id.Value)
+	if own {
+		a.memoryEvent(path, id.Token, name, "own / scope-exit", id.Token.Line)
+		return nil
+	}
+	if r := manualOf(value, vars); r != nil {
+		a.memoryEvent(path, id.Token, name, "alias "+r.name, r.token.Line)
+		return r
+	}
+	if r := a.allocation(value, id); r != nil {
+		a.memOwners = append(a.memOwners, r)
+		a.memoryEvent(path, id.Token, name, "alloc "+r.kind+" / manual / "+r.release, r.token.Line)
+		return r
+	}
+	switch n := value.(type) {
+	case *parser.NewExpression:
+		if n.Class != nil {
+			a.memoryEvent(path, id.Token, name, "new "+n.Class.Value+" / GC", id.Token.Line)
+		}
+	case *parser.AddrOfExpression:
+		a.memoryEvent(path, id.Token, name, "borrow", id.Token.Line)
+	}
+	return nil
+}
+
+// A failed raw allocation owns nothing on the null branch.
+func refineAllocation(cond parser.Expression, yes, no memVars) {
+	cmp, ok := cond.(*parser.InfixExpression)
+	if !ok {
+		return
+	}
+	target, zero := cmp.Left, cmp.Right
+	if _, ok := target.(*parser.IntegerLiteral); ok {
+		target, zero = zero, target
+	}
+	lit, ok := zero.(*parser.IntegerLiteral)
+	if !ok || lit.Value != 0 {
+		return
+	}
+	switch cmp.Operator {
+	case "!=", "!==":
+		yes = no
+	case "==", "===":
+	default:
+		return
+	}
+	if r := manualOf(target, yes); r != nil && r.raw && r.status == manualLive {
+		r.status = 0
+	}
+}
+
+// Preserve a possible leak when a branch leaves the function before a
+// later release. Allocation failure paths for raw pointers need separate
+// null checks, so this summary is limited to successfully constructed objects.
+func noteEarlyExit(dst, branch *manualResource) {
+	if dst != nil && branch != nil && !dst.raw && dst.token == branch.token && branch.status&manualLive != 0 {
+		dst.early = true
+	}
+}

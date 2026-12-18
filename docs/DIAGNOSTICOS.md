@@ -78,8 +78,16 @@ A diferencia de los mensajes de error genéricos de herramientas antiguas, cada 
 | `JOSS-MEM-005` | Memoria | Un tipo de ancho fijo se declara sin el modificador `explicit`. | `u8 $byte = 65` | Escribir `explicit u8 $byte = 65`. |
 | `JOSS-MEM-006` | Memoria | `unsafe` no autoriza convertir enteros a direcciones, declarar una biblioteca vacía ni acceder a primitivas internas. | `var $allocate = JossOS::allocRaw` | Usar `ref` o `JossArena::withScope` con handles comprobados. |
 | `JOSS-MEM-007` | Memoria | Falló una reserva o el crecimiento de un buffer. | `$r->allocChecked(0)` | Para reservar un byte en una región con espacio usa `$r->allocChecked(1)`. |
+| `JOSS-MEM-008` | Memoria | Reserva manual sin liberar | `var $b = new ByteBuffer(8)` | `defer { $b->free() }` |
+| `JOSS-MEM-009` | Memoria | Acceso tras liberar | `$b->free() → $b->appendByte(1)` | `$b->appendByte(1) → $b->free()` |
+| `JOSS-MEM-010` | Memoria | Una ruta puede omitir la limpieza | `($ok) ? { $b->free() }` | `defer { $b->free() }` |
+| `JOSS-MEM-011` | Memoria | Puntero nulo | `$p = null → * $p` | `$p = &$n → * $p` |
+| `JOSS-BINARY-001` | Memoria | Cero usado como terminador de datos decodificados | `while (__joss_string_byte_at($data, $i) != 0)` | `while ($i < strlen($data))` |
+| `JOSS-BINARY-002` | Memoria | Conversión que puede perder un byte cero | `chr(__joss_string_byte_at($data, $i))` | `$b->appendByte(__joss_string_byte_at($data, $i))` |
 | `JOSS-ACCESS-001` | Visibilidad | Se intenta usar una clase o función declarada como `private` desde otro archivo. | Llamar a una función privada de otro archivo. | Declarar la función o clase como `public` si debe ser compartida en el proyecto. |
 | `JOSS-ACCESS-002` | Visibilidad | Intento de acceder a una propiedad o método `private` o `protected` fuera de su ámbito autorizado. | `$cuenta->saldo` (siendo privado) | Acceder a través de métodos públicos autorizados (getters/setters). |
+
+Con `joss analyze main.joss`, cada entrada `[memory]` identifica una operación en el código y su origen `L`. Los alias comparten la reserva. `?` marca rutas condicionales, `defer` una operación programada y `scope-exit` la limpieza automática prevista. Para `GC` se desconoce el momento de recolección. El seguimiento es local y no demuestra la limpieza dentro de otras funciones ni mediante campos. MEM-010 advierte y los demás casos de la tabla de memoria 008–011 y binarios 001–002 bloquean la ejecución y la compilación.
 
 Al capturar `throw new Exception("error", 77)`, puedes llamar a `$e->getMessage()` y `$e->getCode()` en `catch ($e)`. Si capturas `throw "error"`, la cadena carece de esos métodos. Intentar usarlos en ejecución nativa produce `JOSS-MEMBER-001`.
 

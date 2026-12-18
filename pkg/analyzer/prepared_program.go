@@ -12,6 +12,7 @@ import (
 // AnalysisFacts stores sidecar semantic information indexed by AST node or callable name,
 // without mutating the AST shared across execution frames or runtime forks.
 type AnalysisFacts struct {
+	MemoryEvents []MemoryEvent
 	// OwnerDestinations records the concrete resource class whose cleanup
 	// obligation passes to a declaration, return or argument.
 	OwnerDestinations map[parser.Expression]string

@@ -15,6 +15,9 @@ func (a *Analyzer) inferExpression(expression parser.Expression, current *scope)
 	if expression != nil && a.facts != nil {
 		a.facts.InferredTypes[expression] = inferred
 		a.validateOwnerUse(expression, inferred)
+		if call, ok := expression.(*parser.CallExpression); ok {
+			a.checkByteConversion(call, current)
+		}
 	}
 	return inferred
 }
@@ -394,6 +397,11 @@ func (a *Analyzer) inferAssignment(assignment *parser.AssignExpression, current 
 			}
 			if existing.Synthetic {
 				existing.Type = valueType
+			}
+			if local, ok := current.local(name); ok {
+				local.binary = a.binaryKindOf(assignment.Value, current)
+			} else {
+				existing.binary = binaryUnknown
 			}
 			current.markInitialized(name)
 			if _, isLocal := current.local(name); isLocal {

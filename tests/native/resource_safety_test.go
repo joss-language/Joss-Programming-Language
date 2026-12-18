@@ -1,0 +1,41 @@
+package native_test
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNativeResourceSafetyCLI(t *testing.T) {
+	cli := wbBuildJossCLI(t)
+	dir := t.TempDir()
+	run := func(src, args string, fail bool, want ...string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "main.joss"), []byte(src), 0600); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, cli, strings.Fields(args)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if ctx.Err() != nil || (err != nil) != fail {
+			t.Fatalf("%s %v: %s", args, err, out)
+		}
+		for _, s := range want {
+			if !strings.Contains(string(out), s) {
+				t.Errorf("%s missing %s: %s", args, s, out)
+			}
+		}
+	}
+	for _, args := range []string{"check .", "run main.joss", "build main.joss", "server start --no-watch", "server start", "program start"} {
+		run("var $b=new ByteBuffer(8)\necho $b->len()", args, true, "JOSS-MEM-008")
+	}
+	run("var $b=new ByteBuffer(8)\nvar $x=$b\ndefer { $x->free() }", "analyze main.joss", false, "alloc ByteBuffer", "alias $b", "free defer")
+	run("var $b=new ByteBuffer(8)\n$b->free()\n$b->appendByte(1)", "analyze main.joss", true, "JOSS-MEM-009")
+	run("string $data=base64_decode(\"QQBC\")\nint $i=0\nwhile (__joss_string_byte_at($data,$i)!=0){$i++}\necho chr(__joss_string_byte_at($data,0))", "check .", true, "JOSS-BINARY-001", "JOSS-BINARY-002")
+}

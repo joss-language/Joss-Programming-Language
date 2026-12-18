@@ -257,6 +257,7 @@ func (a *Analyzer) analyzeStatement(statement parser.Statement, current *scope) 
 	case *parser.WhileStatement:
 		defer a.withLoopContext(true)()
 		a.inferExpression(node.Condition, current)
+		a.checkByteTerminator(node.Condition, current)
 		if node.Body != nil {
 			a.analyzeBlock(node.Body, newScope(current))
 		}
@@ -266,6 +267,7 @@ func (a *Analyzer) analyzeStatement(statement parser.Statement, current *scope) 
 			a.analyzeBlock(node.Body, current)
 		}
 		a.inferExpression(node.Condition, current)
+		a.checkByteTerminator(node.Condition, current)
 	case *parser.ForeachStatement:
 		a.inferExpression(node.Iterable, current)
 		defer a.withLoopContext(true)()
@@ -410,7 +412,7 @@ func (a *Analyzer) analyzeDeclaration(node *parser.LetStatement, current *scope,
 		kind = symbolImplicit
 	}
 	initialized := node.Value != nil || !warnUnused || kind != symbolVariable
-	current.put(&symbol{Name: name, Type: declaredType, Kind: kind, Token: node.Name.Token, File: a.file, Dynamic: dynamic, Inferred: inferred, Constant: node.IsConst, Used: !warnUnused || ownsResource(declaredType), Initialized: initialized})
+	current.put(&symbol{binary: a.binaryKindOf(node.Value, current), Name: name, Type: declaredType, Kind: kind, Token: node.Name.Token, File: a.file, Dynamic: dynamic, Inferred: inferred, Constant: node.IsConst, Used: !warnUnused || ownsResource(declaredType), Initialized: initialized})
 }
 
 func isExplicitRawPointerCast(source string, destination, value typesystem.Type) bool {
