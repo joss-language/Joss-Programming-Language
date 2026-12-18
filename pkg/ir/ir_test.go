@@ -187,6 +187,23 @@ func TestIR_FunctionDefinitionAndCall(t *testing.T) {
 	}
 }
 
+func TestIR_ThrowPreservesScalarTag(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		boxed bool
+	}{
+		{`"message"`, false},
+		{"false", true},
+		{"0", true},
+		{"1.5", true},
+	} {
+		prog, dump := compileSourceToIR(t, "throw "+tc.value)
+		if prog.RuntimeRequirements["mixed_throw"] != tc.boxed || strings.Contains(dump, "box_value") != tc.boxed {
+			t.Fatalf("unexpected throw representation for %s:\n%s", tc.value, dump)
+		}
+	}
+}
+
 func TestIR_RuntimeRequirementsTracking(t *testing.T) {
 	src := `
 		echo "Hola Mundo";

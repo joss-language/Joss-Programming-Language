@@ -339,7 +339,7 @@
       "std/mem/word_format.joss:__joss_console_string_payload": 1,
       "std/mem/word_format.joss:__joss_display_word": 1,
       "std/mem/word_format.joss:__joss_format_i64": 1,
-      "std/mem/word_format.joss:__joss_panic_report": 1,
+      "std/mem/word_format.joss:__joss_panic_text": 1,
       "std/net/dial.joss:__joss_dial_fd": 6,
       "std/net/listener.joss:__joss_listener_fd": 4,
       "std/net/socket_accept.joss:__joss_socket_accept_wait": 1,
@@ -1500,7 +1500,7 @@
       "status": "pending",
       "callers": [
         "std/mem/word_format.joss:__joss_console_write",
-        "std/mem/word_format.joss:__joss_panic_report"
+        "std/mem/word_format.joss:__joss_panic_text"
       ],
       "variants": [
         {
@@ -1519,7 +1519,7 @@
       "status": "pending",
       "callers": [
         "std/mem/word_format.joss:__joss_console_line",
-        "std/mem/word_format.joss:__joss_panic_report"
+        "std/mem/word_format.joss:__joss_panic_text"
       ],
       "variants": [
         {
@@ -3425,7 +3425,8 @@
         "std/mem/byte_view.joss:__joss_view_storage",
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
         "std/mem/managed_object.joss:__joss_managed_object_text",
-        "std/mem/word_format.joss:__joss_panic_report"
+        "std/mem/word_format.joss:__joss_panic_report",
+        "std/mem/word_format.joss:__joss_panic_text"
       ],
       "variants": [
         {
@@ -9485,7 +9486,7 @@
         "std/mem/managed_string.joss:__joss_managed_string_concat",
         "std/mem/word_format.joss:__joss_console_write",
         "std/mem/word_format.joss:__joss_format_i64",
-        "std/mem/word_format.joss:__joss_panic_report",
+        "std/mem/word_format.joss:__joss_panic_text",
         "std/net/socket_object.joss:__joss_socket_adopt_fd",
         "std/sys/file_control.windows.joss:__joss_windows_wide_name",
         "std/sys/file_reader.joss:__joss_read_open_file",
@@ -14117,6 +14118,7 @@
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
         "std/mem/managed_object.joss:__joss_managed_object_text",
         "std/mem/word_format.joss:__joss_panic_report",
+        "std/mem/word_format.joss:__joss_panic_text",
         "std/system/cache.joss:JossCache_flush",
         "std/system/cache.joss:JossCache_forget",
         "std/system/cache.joss:JossCache_put",
@@ -21322,7 +21324,8 @@
           ],
           "references": [
             "fn___joss_console_string_payload",
-            "fn___joss_panic_report"
+            "fn___joss_panic_report",
+            "fn___joss_panic_text"
           ]
         }
       ]
@@ -24835,7 +24838,7 @@
       "callers": [
         "native:nativeImage.emitManagedOwners",
         "std/mem/word_format.joss:__joss_console_line",
-        "std/mem/word_format.joss:__joss_panic_report",
+        "std/mem/word_format.joss:__joss_panic_text",
         "symbol:__joss_console_line"
       ],
       "joss_owners": [
@@ -25468,6 +25471,7 @@
       "status": "partial",
       "callers": [
         "std/mem/word_format.joss:__joss_format_mixed",
+        "std/mem/word_format.joss:__joss_panic_report",
         "std/mem/word_format.joss:__joss_print_mixed",
         "symbol:__joss_format_mixed",
         "symbol:__joss_print_mixed",
@@ -28291,7 +28295,7 @@
       "status": "pending",
       "callers": [
         "std/mem/word_format.joss:__joss_console_write",
-        "std/mem/word_format.joss:__joss_panic_report",
+        "std/mem/word_format.joss:__joss_panic_text",
         "symbol:__joss_console_write"
       ],
       "variants": [
@@ -28337,6 +28341,27 @@
           "mode": "JIT+AOT",
           "labels": [
             "__joss_panic_report"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_panic_text": {
+      "family": "values",
+      "status": "partial",
+      "callers": [
+        "native:nativeImage.emitManagedOwners",
+        "std/mem/word_format.joss:__joss_panic_report"
+      ],
+      "joss_owners": [
+        "std/mem/word_format.joss:__joss_panic_text"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/word_format.joss:__joss_panic_text",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_panic_text"
           ]
         }
       ]
@@ -28862,7 +28887,7 @@
       "callers": [
         "native:Builder.emitNativeMemoryHelpers",
         "std/mem/word_format.joss:__joss_console_line",
-        "std/mem/word_format.joss:__joss_panic_report",
+        "std/mem/word_format.joss:__joss_panic_text",
         "symbol:__joss_console_line"
       ],
       "joss_owners": [
@@ -36586,6 +36611,7 @@
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
         "std/mem/managed_object.joss:__joss_managed_object_text",
         "std/mem/word_format.joss:__joss_panic_report",
+        "std/mem/word_format.joss:__joss_panic_text",
         "symbol:__joss_managed_object_read_text",
         "symbol:__joss_managed_object_text",
         "symbol:__joss_view_storage",

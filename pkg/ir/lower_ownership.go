@@ -131,11 +131,11 @@ func (l *Lowerer) lowerArgumentTail(expressions []parser.Expression, async bool,
 		}
 		body := l.finishTryCatchRegion(start, "arguments_done")
 		fn.Blocks = fn.Blocks[:start]
-		caught := fn.NewTemp(PtrType(TypeString), "argument_exception")
-		fn.EntryBlock.AddInstruction(&AllocaInst{Dest: caught, AllocType: TypeString})
+		caught := fn.NewTemp(PtrType(TypeMixed), "argument_exception")
+		fn.EntryBlock.AddInstruction(&AllocaInst{Dest: caught, AllocType: TypeMixed})
 		catch := fn.NewBlock("argument_failed")
 		fn.Blocks = fn.Blocks[:start]
-		message := fn.NewTemp(TypeString, "argument_error")
+		message := fn.NewTemp(TypeMixed, "argument_error")
 		catch.AddInstruction(&LoadInst{Dest: message, Ptr: caught})
 		catch.AddInstruction(&CallInst{Callee: target, Args: []Value{value}})
 		catch.AddInstruction(&ThrowInst{Val: message})
@@ -252,7 +252,7 @@ func (l *Lowerer) lowerCleanupScope(stmts []parser.Statement, params []*parser.P
 		return ptr
 	}
 	reason := slot(TypeI64, "cleanup_reason")
-	exception := slot(TypeString, "cleanup_exception")
+	exception := slot(TypeMixed, "cleanup_exception")
 	var result *TempValue
 	outer.AddInstruction(&StoreInst{Ptr: reason, Val: NewConstInt(0, TypeI64)})
 	start := len(fn.Blocks)
@@ -342,7 +342,7 @@ func (l *Lowerer) lowerCleanupScope(stmts []parser.Statement, params []*parser.P
 		l.currBlock.SetTerminator(&BranchTerminator{Cond: match, TrueBlock: run, FalseBlock: next})
 		switch code {
 		case rethrow:
-			message := fn.NewTemp(TypeString, "cleanup_error")
+			message := fn.NewTemp(TypeMixed, "cleanup_error")
 			run.AddInstruction(&LoadInst{Dest: message, Ptr: exception})
 			run.AddInstruction(&ThrowInst{Val: message})
 			run.SetTerminator(&UnreachableTerminator{})

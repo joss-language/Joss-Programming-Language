@@ -25,6 +25,30 @@ func TestConsolePayloadOwner(t *testing.T) {
 	}
 }
 
+func TestMixedPanicReportLinksTextOnce(t *testing.T) {
+	p := NewProgram("mixed_panic")
+	p.RequireRuntime("mixed_throw")
+	counts := map[string]int{}
+	emit := func(f *Function) error {
+		counts[f.Name]++
+		return nil
+	}
+	if err := EmitWordFormat(p, func(...string) bool { return false }, func(string) {}, emit); err != nil {
+		t.Fatal(err)
+	}
+	if err := EmitPanicReport(p, emit); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"__joss_panic_report", "__joss_panic_text", "__joss_display_word"} {
+		if counts[name] != 1 {
+			t.Fatalf("expected one %s, got %v", name, counts)
+		}
+	}
+	if len(p.Functions) != 0 {
+		t.Fatal("linking modified the input program")
+	}
+}
+
 func TestPanicReportOwner(t *testing.T) {
 	const name = "__joss_panic_report"
 	p := NewProgram("panic")
@@ -39,7 +63,7 @@ func TestPanicReportOwner(t *testing.T) {
 	if err := EmitPanicReport(p, emit); err != nil || count != 1 || len(p.Functions) != 0 {
 		t.Fatalf("panic linkage: %v, count=%d", err, count)
 	}
-	for _, symbol := range []string{name, "fn_" + name} {
+	for _, symbol := range []string{name, "fn_" + name, "__joss_panic_text", "fn___joss_panic_text"} {
 		p.AddFunction(NewFunction(symbol, TypeVoid))
 		if err := EmitPanicReport(p, emit); err == nil || count != 1 {
 			t.Fatalf("accepted forged %s", symbol)

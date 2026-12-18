@@ -19,7 +19,8 @@ var wordFormatLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error
 func EmitWordFormat(prog *Program, needs func(...string) bool, label func(string), emit func(*Function) error) error {
 	printMixed := needs("joss_print_mixed")
 	strMixed := needs("joss_to_string", "fn_to_string", "fn_strval")
-	display := printMixed || strMixed
+	panicMixed := prog.RuntimeRequirements["mixed_throw"]
+	display := printMixed || strMixed || panicMixed
 	printFloat := needs("joss_print_f64")
 	printBool := needs("joss_print_bool")
 	printInt := needs("joss_print_i64")
@@ -47,6 +48,7 @@ func EmitWordFormat(prog *Program, needs func(...string) bool, label func(string
 		{integer, "__joss_format_i64", []string{"joss_i64_to_str", "fn_joss_i64_to_str"}, TypeI64, 1},
 		{boolean, "__joss_format_bool", []string{"joss_bool_to_str"}, TypeI64, 1},
 		{display, "__joss_display_word", nil, TypeI64, 1},
+		{panicMixed, "__joss_panic_report", nil, TypeVoid, 4},
 		{strMixed, "__joss_format_mixed", []string{"joss_to_string", "fn_to_string", "fn_strval"}, TypeI64, 1},
 		{console, "__joss_console_write", nil, TypeVoid, 3},
 		{console, "__joss_console_line", nil, TypeVoid, 2},
@@ -139,13 +141,21 @@ func EmitConsolePayload(prog *Program, emit func(*Function) error) error {
 
 // EmitPanicReport resolves the diagnostic path after all potential throw sites.
 func EmitPanicReport(prog *Program, emit func(*Function) error) error {
-	const name = "__joss_panic_report"
-	if prog.Functions[name] != nil {
+	const name = "__joss_panic_text"
+	if prog.Functions[name] != nil || prog.Functions["__joss_panic_report"] != nil || prog.Functions["fn___joss_panic_report"] != nil {
 		return fmt.Errorf("reserved panic report owner")
 	}
 	linked, err := linkRuntimeFunction(prog, name, wordFormatSource, wordFormatLibrary, TypeVoid, TypeI64, TypeI64, TypeI64, TypeI64)
 	if err != nil {
 		return err
 	}
-	return emit(linked.Functions[name])
+	text := linked.Functions[name]
+	// String-only programs can use the text writer directly at the common
+	// entry point. Never mutate the linked library shared by other builds.
+	if !prog.RuntimeRequirements["mixed_throw"] {
+		entry := *text
+		entry.Name = "__joss_panic_report"
+		return emit(&entry)
+	}
+	return emit(text)
 }

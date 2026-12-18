@@ -176,9 +176,17 @@ private func __joss_print_i64(int $word): void {
     __joss_print_string(__joss_format_i64($word))
 }
 
+private func __joss_panic_report(int $word, int $frames, int $depth, int $capacity): void {
+    int $message = __joss_display_word($word)
+    ($message == 0) ? {
+        $message = joss_storage_base("null")
+    }
+    __joss_panic_text($message, $frames, $depth, $capacity)
+}
+
 // The faulting thread owns the frame slots until the platform aborts.
 // Never throw from this path, even on a closed or partially written stderr.
-private func __joss_panic_report(int $message, int $frames, int $depth, int $capacity): void {
+private func __joss_panic_text(int $message, int $frames, int $depth, int $capacity) : void {
     int $count = $depth > $capacity ? $capacity : $depth
     int $part = 0
     unsafe {

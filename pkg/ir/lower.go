@@ -971,7 +971,10 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 			if err != nil {
 				return err
 			}
-			throwVal = v
+			throwVal = l.boxIfMixed(v, TypeMixed)
+			if throwVal.Type().Kind == TypeKindMixed {
+				l.prog.RequireRuntime("mixed_throw")
+			}
 		} else {
 			throwVal = NewConstString("exception")
 		}
@@ -1422,7 +1425,7 @@ func (l *Lowerer) lowerTryCatch(s *parser.TryCatchStatement) error {
 	if catchVarName == "" {
 		catchVarName = "e"
 	}
-	catchType := TypeString
+	catchType := TypeMixed
 	ptrTemp := l.currentFn.NewTemp(PtrType(catchType), catchVarName+"_ptr")
 	l.currentFn.EntryBlock.AddInstruction(&AllocaInst{Dest: ptrTemp, AllocType: catchType})
 	// The handler shadows the outer binding only while lowering its body.

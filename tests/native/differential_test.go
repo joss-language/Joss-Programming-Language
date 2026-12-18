@@ -3693,6 +3693,40 @@ public func main(): int {
 	}
 }
 
+func TestNativeAsyncThrownScalarValues(t *testing.T) {
+	const source = `private func fail(mixed $value): int { throw $value }
+public func main(): int {
+    mixed $a = async { return fail(false) }
+    mixed $b = async { return fail(0) }
+    try { echo await($a) } catch ($e) { echo is_null($e); echo $e }
+    try { echo await($b) } catch ($e) { echo is_int($e); echo $e }
+    return 0
+}`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "false false true 0")
+}
+
+func TestDifferential_ThrownScalarValues(t *testing.T) {
+	const source = `private func fail(mixed $value): void { throw $value }
+public func main(): int {
+    try { throw false } catch ($e) { echo is_null($e); echo $e }
+    try { throw 0 } catch ($e) { echo is_null($e); echo is_int($e); echo $e }
+    try { throw true } catch ($e) { echo $e }
+    try {
+        try { throw -42 } catch ($e) { throw $e }
+    } catch ($outer) { echo is_int($outer); echo $outer }
+    try { fail(9007199254740991) } catch ($e) { echo $e }
+    try { throw 1.5 } catch ($e) { echo is_float($e) }
+    try { throw 0.125m } catch ($e) { echo is_decimal($e); echo $e }
+    return 0
+}`
+	const want = "false false false true 0 true true -42 9007199254740991 true true 0.125"
+	out, ok, diagnostics := runInterpreterWithUnits(t, source+"\nmain();", nil)
+	if !ok || diagnostics != "" || strings.Join(strings.Fields(out), " ") != want {
+		t.Errorf("core output=%q diagnostics=%s", out, diagnostics)
+	}
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, want)
+}
+
 func TestDifferential_CatchShadowing(t *testing.T) {
 	const source = `public func main(): int {
     var $err = "outer"

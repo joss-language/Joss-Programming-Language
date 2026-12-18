@@ -135,6 +135,11 @@ print("continued after uncaught throw")`, "deep_trace")
 }
 
 func TestNativePanicReportParity(t *testing.T) {
+	t.Run("zero", func(t *testing.T) { checkPanicReport(t, "0", "0") })
+	t.Run("false", func(t *testing.T) { checkPanicReport(t, "false", "false") })
+	t.Run("negative", func(t *testing.T) { checkPanicReport(t, "-42", "-42") })
+	t.Run("decimal", func(t *testing.T) { checkPanicReport(t, "0.125m", "0.125") })
+	t.Run("float", func(t *testing.T) { checkPanicReport(t, "1.5", "1.5000") })
 	t.Run("text", func(t *testing.T) { checkPanicReport(t, `"límite excedido"`, "límite excedido") })
 	t.Run("binary", func(t *testing.T) { checkPanicReport(t, `file_get_contents("message.bin")`, "A\x00B\xff") })
 }

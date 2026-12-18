@@ -184,6 +184,7 @@ corpo (função/laço) delimita um bloco.
   estritamente, primeiro braço correspondente; sem correspondência/default retorna nulo.
 - `try { ... } catch ($error) { ... }`, `throw expresión`: recuperação em runtime.
 - A variável de `catch` é local ao bloco. Uma variável externa com o mesmo nome mantém seu valor ao sair do bloco, mesmo se o bloco relançar a exceção.
+- Ao lançar um inteiro, um booleano, um `float` ou um `decimal`, o tratador recebe o valor com o tipo original. Por exemplo, `throw false` e `throw 0` continuam distintos de `null` mesmo após relançar o valor.
 - `return [expresión]`: sai do callable.
 - `async { ... }`: cria um `Future`; é recolhido com `await($futuro)` ou `await $futuro`.
 - `select { case ... default: ... }`: multiplexação sobre canais.

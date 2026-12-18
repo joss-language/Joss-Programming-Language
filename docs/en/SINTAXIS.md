@@ -183,6 +183,7 @@ body (function/loop) delimits a block.
   strictly, first matching arm; without match/default returns null.
 - `try { ... } catch ($error) { ... }`, `throw expresión`: runtime recovery.
 - The `catch` variable is local to its block. An outer variable with the same name keeps its value when the block exits, even if the handler rethrows the exception.
+- When you throw an integer, a boolean, a `float` or a `decimal`, the handler receives the value with its original type. For example, `throw false` and `throw 0` remain distinct from `null` even after a rethrow.
 - `return [expresión]`: exits the callable.
 - `async { ... }`: creates a `Future`; collected with `await($futuro)` or `await $futuro`.
 - `select { case ... default: ... }`: multiplexing over channels.
