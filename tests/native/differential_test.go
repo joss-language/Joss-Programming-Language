@@ -3263,6 +3263,41 @@ print(Memory::gcStats()["thread_handles"] == 0)
 	}
 }
 
+func TestDifferential_AutomaticLoopGC(t *testing.T) {
+	const source = `private func churn(int $n): int {
+    string $temp = str_repeat("x", 8192)
+    return strlen($temp) + $n
+}
+string $keep = str_repeat("a", 8200)
+int $n = 0
+int $sum = 0
+int $before = Memory::gcStats()["collections"]
+while ($n < 512) {
+    $sum = $sum + churn(0)
+    $n = $n + 1
+    continue
+}
+var $after = Memory::gcStats()
+print($after["collections"] > $before && $after["bytes_reclaimed"] > 1048576)
+print($sum == 4194304 && strlen($keep) == 8200)
+$before = $after["collections"]
+do {
+    try {
+        $sum = $sum + churn(1)
+    } catch ($error) { throw $error }
+    $n = $n - 1
+} while ($n > 0)
+print(Memory::gcStats()["collections"] > $before && $sum == 8389120)
+$before = Memory::gcStats()["collections"]
+foreach ([1,2,3,4,5,6,7,8] as $i) {
+    string $text = str_repeat("m", 262144)
+    $n = $n + strlen($text) + $i
+}
+print(Memory::gcStats()["collections"] > $before && $n == 2097188)
+print($keep == str_repeat("a", 8200))`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true true true true true")
+}
+
 func TestDifferential_NativeGCPauseMetrics(t *testing.T) {
 	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("native monotonic clock is covered on Windows, Linux, and macOS")

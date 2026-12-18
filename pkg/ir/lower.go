@@ -20,6 +20,7 @@ type pendingVirtualMethod struct {
 }
 
 type Lowerer struct {
+	hasLoopGC                      bool
 	encryptedEnvironment           []byte
 	unusedTables                   map[string]*GlobalStoreInst
 	hasMiddlewareRegistration      bool
@@ -88,6 +89,12 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 	}
 
 	l.prog = NewProgram(name)
+	for _, unit := range l.prep.Units {
+		if unit.Path == "<std/mem/diagnostics.joss>" && unit.Authority.Matches(unit.Path, unit.Program) {
+			l.hasLoopGC = true
+			break
+		}
+	}
 
 	// Registrar layouts de clases antes de procesar métodos
 	if err := l.buildAllClassLayouts(); err != nil {
@@ -810,6 +817,7 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 		return nil
 
 	case *parser.WhileStatement:
+		loopStart := len(l.currentFn.Blocks)
 		condBlock := l.currentFn.NewBlock("while_cond")
 		bodyBlock := l.currentFn.NewBlock("while_body")
 		afterBlock := l.currentFn.NewBlock("while_exit")
@@ -845,10 +853,12 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 			}
 		}
 
+		l.pollLoopGC(condBlock, loopStart)
 		l.currBlock = afterBlock
 		return nil
 
 	case *parser.DoWhileStatement:
+		loopStart := len(l.currentFn.Blocks)
 		bodyBlock := l.currentFn.NewBlock("dowhile_body")
 		condBlock := l.currentFn.NewBlock("dowhile_cond")
 		afterBlock := l.currentFn.NewBlock("dowhile_exit")
@@ -883,6 +893,7 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 			FalseBlock: afterBlock,
 		})
 
+		l.pollLoopGC(condBlock, loopStart)
 		l.currBlock = afterBlock
 		return nil
 
@@ -1209,6 +1220,7 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 		keyPtr = kp
 	}
 
+	loopStart := len(l.currentFn.Blocks)
 	condBlock := l.currentFn.NewBlock(fmt.Sprintf("foreach_cond_%d_", feID))
 	bodyBlock := l.currentFn.NewBlock(fmt.Sprintf("foreach_body_%d_", feID))
 	stepBlock := l.newDetachedBlock(fmt.Sprintf("foreach_step_%d_", feID))
@@ -1375,6 +1387,7 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 	l.currBlock.AddInstruction(&StoreInst{Val: nextIdx, Ptr: idxPtr})
 	l.currBlock.SetTerminator(&JumpTerminator{Target: condBlock})
 
+	l.pollLoopGC(condBlock, loopStart)
 	l.currentFn.Blocks = append(l.currentFn.Blocks, afterBlock)
 	l.currBlock = afterBlock
 	return nil

@@ -179,6 +179,24 @@ public func __joss_host_Memory_checkGrowth(map<string, int> $before, int $maxDel
     return true
 }
 
+// A tight loop may reach a safepoint after just one allocation. Keep the
+// initial 1 MiB budget for small heaps unless the last pressure sample
+// indicates less room. Larger adaptive goals remain in effect.
+public func __joss_memory_loop_poll() : void {
+    int $live = joss_memory_gc_stat_raw(1)
+    int $goal = joss_memory_gc_stat_raw(5)
+    ($goal <= 0 || $live < $goal) ? {
+        return
+    }
+    ($live < 1048576) ? {
+        int $room = joss_memory_gc_stat_raw(18)
+        ($room == - 1 || $room == - 3 || $room >= 1048576) ? {
+            return
+        }
+    }
+    joss_memory_gc_collect_raw()
+}
+
 public func __joss_memory_collect_if_due() : void {
     int $threshold = joss_memory_gc_stat_raw(5)
     ($threshold > 0 && joss_memory_gc_stat_raw(1) >= $threshold) ? {
