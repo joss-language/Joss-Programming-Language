@@ -56,3 +56,25 @@ func TestRawAllocationLifetime(t *testing.T) {
 		}
 	}
 }
+
+func TestResizeOwnership(t *testing.T) {
+	const source = `public func probe(): void {
+ int $p=JossOS::allocRaw(16)
+ int $alias=$p
+ int $next=JossOS::reallocRaw($p,32)
+ guard ($next != 0) : { JossOS::freeRaw($p)
+ return }
+ `
+	for _, tc := range []struct{ body, code string }{
+		{"JossOS::freeRaw($next)", ""},
+		{"JossOS::freeRaw($alias)\nJossOS::freeRaw($next)", diagnostics.CodeReleasedMemory},
+		{"echo $next", diagnostics.CodeManualLeak},
+	} {
+		items := analyzeSource(t, source+tc.body+"\n}", NewEnvironment())
+		for _, code := range []string{diagnostics.CodeManualLeak, diagnostics.CodeReleasedMemory} {
+			if hasCode(items, code) != (code == tc.code) {
+				t.Errorf("%s expected %s got %v", tc.body, tc.code, items)
+			}
+		}
+	}
+}

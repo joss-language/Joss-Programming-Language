@@ -107,9 +107,68 @@ private func __joss_managed_arena_resume(int $request, int $active, int $bounds,
     }
 }
 
+// Persistent snapshots use one page for the arena, saved thread state and
+// an inline chunk. Only overflow mappings belong to the arena's chunk list.
+private func __joss_managed_arena_scope_begin(int $request, int $active, int $bounds, int $page) : int {
+    guard ($page >= 80 && $page <= 1073741824) : {
+        return 0
+    }
+    int $scope = __joss_os_alloc_pages($page)
+    guard ($scope != 0) : {
+        return 0
+    }
+    unsafe {
+        explicit * int $slot = $active
+        explicit * int $flag = $request + 32
+        explicit * int $current = $scope + 8
+        explicit * int $previous = $scope + 32
+        explicit * int $enabled = $scope + 40
+        explicit * int $limit = $scope + 56
+        explicit * int $cursor = $scope + 64
+        (* $current) = $scope + 48
+        (* $previous) = * $slot
+        (* $enabled) = * $flag
+        (* $limit) = $scope + $page
+        (* $cursor) = $scope + 80
+        __joss_managed_arena_switch($scope, $active, $bounds)
+        (* $flag) = 0
+    }
+    return $scope
+}
+
+// Once detached, a snapshot may be destroyed by a different worker. Restore
+// the saved state only when this thread is still using the scope.
+private func __joss_managed_arena_scope_end(int $request, int $active, int $bounds, int $scope) : void {
+    guard ($scope != 0) : {
+        return
+    }
+    unsafe {
+        explicit * int $slot = $active
+        ((* $slot) == $scope) ? {
+            explicit * int $flag = $request + 32
+            explicit * int $previous = $scope + 32
+            explicit * int $enabled = $scope + 40
+            __joss_managed_arena_switch(* $previous, $active, $bounds)
+            (* $flag) = * $enabled
+        }
+    }
+}
+
+private func __joss_managed_arena_scope_destroy(int $request, int $active, int $bounds, int $scope) : void {
+    guard ($scope != 0) : {
+        return
+    }
+    __joss_managed_arena_scope_end($request, $active, $bounds, $scope)
+    __joss_managed_arena_reset($scope, 0)
+    unsafe {
+        explicit * int $limit = $scope + 56
+        __joss_os_free_pages($scope, (* $limit) - $scope)
+    }
+}
+
 // A request owns the chunk list. Only a successful mapping can replace
 // its current chunk or charge the space used outside it.
-private func __joss_managed_arena_allocate(int $size, int $arena, int $bounds, int $page) : int {
+private func __joss_managed_arena_allocate(int $size, int $arena, int $bounds, int $page): int {
     guard ($size >= 0 && $size <= 281474976710656 && $page > 0 && $page <= 1073741824) : {
         return 0
     }
@@ -353,4 +412,24 @@ private func __joss_managed_arena_reset(int $arena, int $keepSize) : void {
         (* $outside) = 0
         (* $chunks) = ($keep == 0) ? 0 : 1
     }
+}
+
+// Detach before shared objects are promoted under the platform lock.
+// A final release must not detach a different active scope.
+private func __joss_managed_arena_detach(int $request, int $active, int $bounds, int $release) : void {
+    unsafe {
+        explicit * int $slot = $active
+        ($release == 0 || (* $slot) == $request) ? {
+            __joss_managed_arena_switch(0, $active, $bounds)
+        }
+    }
+}
+
+private func __joss_managed_arena_finish(int $request, int $keepSize) : int {
+    __joss_managed_arena_reset($request, $keepSize)
+    unsafe {
+        explicit * int $enabled = $request + 32
+        (* $enabled) = 0
+    }
+    return 0
 }

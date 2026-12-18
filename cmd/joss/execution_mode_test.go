@@ -541,6 +541,7 @@ func TestCLI_NativeMemoryGCAndArenaZeroLeaks(t *testing.T) {
 	mainPath := filepath.Join(project, "main.joss")
 	src := `public func main(): int {
     JossGC $gc = new JossGC()
+    defer { $gc->freeAll() }
     $gc->setGOGC(100)
     $gc->setSoftMemLimit(16777216)
     int $a = $gc->alloc(64)
@@ -557,6 +558,7 @@ func TestCLI_NativeMemoryGCAndArenaZeroLeaks(t *testing.T) {
     (($freed2 != 2) || !$gc->assertZeroLeaks()) ? { return 12 }
 
     JossArena $arena = new JossArena(4096)
+    defer { $arena->destroy() }
     ArenaHandle $h1 = $arena->allocChecked(64)
     (!$arena->isHandleValid($h1)) ? { return 13 }
     (!$arena->writeWord($h1, 0, 123456)) ? { return 14 }
@@ -663,7 +665,9 @@ func TestCLI_Stage1SelfHostedCompilerAndStdlibNativeAOT(t *testing.T) {
 	mainPath := filepath.Join(project, "main.joss")
 	src := `public func main(): int {
     JossGC $gc = new JossGC()
+    defer { $gc->freeAll() }
     JossArena $arena = new JossArena(4096)
+    defer { $arena->destroy() }
     SelfHostedCLI $cli = new SelfHostedCLI()
     string $progSrc = "int $i = 0\nint $s = 0\nwhile ($i < 10) { $s = $s + $i; $i = $i + 1 }\nreturn $s"
     bool $fixed = $cli->verifyStage1Stage2FixedPoint($progSrc, "pe", "amd64")

@@ -261,6 +261,7 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 			a.checkMemStmt(path, node.Body, branch, unsafeDepth, regionDepth)
 			a.memConditional--
 			if blockTerminatesCallable(node.Body) {
+				a.refineResize(path, node.Condition, vars)
 				for name, st := range vars {
 					if other := branch[name]; other != nil {
 						noteEarlyExit(st.manual, other.manual)

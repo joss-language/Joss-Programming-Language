@@ -1421,12 +1421,15 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 		b.emitFileRemove()
 	}
 	// Pass thread-local slots to the shared arena operations.
-	arenaCall := func(op string) {
+	arenaArgs := func(op string) {
 		if op != "switch" {
 			b.emitLoadDataAddr(regX0, dataOffReqArena)
 		}
 		b.emitLoadDataAddr(regX1, dataOffActiveArena)
 		b.emitLoadDataAddr(regX2, dataOffArenaCur)
+	}
+	arenaCall := func(op string) {
+		arenaArgs(op)
 		b.emitBranch("fn___joss_managed_arena_" + op)
 	}
 	b.defineLabel("__joss_arena_switch_to")
@@ -1441,39 +1444,26 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	}
 	arenaCall("begin")
 
-	b.defineLabel("joss_req_arena_reset")
-	b.emitProlog(16)
-	b.emitLoadImm64(regX0, 0)
-	b.emitCall("__joss_arena_switch_to")
-	if b.sharesRequestArena {
-		b.emitCall("__joss_req_promote_if_shared")
-	}
-	b.emitLoadDataAddr(regX1, dataOffPageBytes)
-	b.emitLdr(regX1, regX1, 0)
-	b.emitBranch(".arm_req_cleanup")
+	for release, op := range []string{"reset", "release"} {
+		b.defineLabel("joss_req_arena_" + op)
 
-	b.defineLabel("joss_req_arena_release")
-	b.emitProlog(16)
-	b.emitLoadDataAddr(regX0, dataOffActiveArena)
-	b.emitLdr(regX0, regX0, 0)
-	b.emitLoadDataAddr(regX1, dataOffReqArena)
-	b.emitCmp(regX0, regX1)
-	b.emitBranchCond(condNE, ".arm_req_release_detached")
-	b.emitLoadImm64(regX0, 0)
-	b.emitCall("__joss_arena_switch_to")
-	b.defineLabel(".arm_req_release_detached")
-	if b.sharesRequestArena {
-		b.emitCall("__joss_req_promote_if_shared")
+		b.emitProlog(16)
+		arenaArgs("detach")
+		b.emitLoadImm64(regX3, uint64(release))
+		b.emitCall("fn___joss_managed_arena_detach")
+		if b.sharesRequestArena {
+			b.emitCall("__joss_req_promote_if_shared")
+		}
+		b.emitLoadDataAddr(regX0, dataOffReqArena)
+		if release == 0 {
+			b.emitLoadDataAddr(regX1, dataOffPageBytes)
+			b.emitLdr(regX1, regX1, 0)
+		} else {
+			b.emitLoadImm64(regX1, 0)
+		}
+		b.emitCall("fn___joss_managed_arena_finish")
+		b.emitEpilog(16)
 	}
-	b.emitLoadImm64(regX1, 0)
-	b.defineLabel(".arm_req_cleanup")
-	b.emitLoadDataAddr(regX0, dataOffReqArena)
-	b.emitCall("fn___joss_managed_arena_reset")
-	b.emitLoadDataAddr(regX1, dataOffReqArenaActive)
-	b.emitStr(regXZR, regX1, 0)
-	b.emitLoadImm64(regX0, 0)
-	b.emitEpilog(16)
-
 	b.defineLabel("joss_req_arena_pause")
 	arenaCall("pause")
 	b.defineLabel("joss_req_arena_resume")
@@ -1481,88 +1471,15 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	arenaCall("resume")
 
 	b.defineLabel("joss_owned_scope_begin")
-	b.emitProlog(32)
-	b.emitStr(regX19, regSP, 16)
-	b.emitLoadDataAddr(regX0, dataOffPageBytes)
-	b.emitLdr(regX0, regX0, 0)
-	b.emitCall("__joss_os_alloc_pages")
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_scope_begin_done")
-	b.emitMovReg(regX19, regX0)
-	b.emitLoadDataAddr(regX1, dataOffPageBytes)
-	b.emitLdr(regX1, regX1, 0)
-	b.emitAdd(regX2, regX19, regX1)
-	b.emitStr(regX2, regX19, 56) // endPtr
-	b.emitAddImm(regX2, regX19, 80)
-	b.emitStr(regX2, regX19, 64) // curPtr
-	b.emitAddImm(regX2, regX19, 48)
-	b.emitStr(regX2, regX19, 8) // curChunk
-	b.emitLoadDataAddr(regX1, dataOffActiveArena)
-	b.emitLdr(regX2, regX1, 0)
-	b.emitStr(regX2, regX19, 32)
-	b.emitLoadDataAddr(regX1, dataOffReqArenaActive)
-	b.emitLdr(regX2, regX1, 0)
-	b.emitStr(regX2, regX19, 40)
-	b.emitMovReg(regX0, regX19)
-	b.emitCall("__joss_arena_switch_to")
-	b.emitLoadDataAddr(regX1, dataOffReqArenaActive)
-	b.emitStr(regXZR, regX1, 0)
-	b.emitMovReg(regX0, regX19)
-	b.defineLabel(".arm_scope_begin_done")
-	b.emitLdr(regX19, regSP, 16)
-	b.emitEpilog(32)
+	b.emitLoadDataAddr(regX3, dataOffPageBytes)
+	b.emitLdr(regX3, regX3, 0)
+	arenaCall("scope_begin")
 
-	b.defineLabel("joss_owned_scope_end")
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_scope_end_ret")
-	b.emitProlog(32)
-	b.emitStr(regX19, regSP, 16)
-	b.emitMovReg(regX19, regX0)
-	b.emitLdr(regX0, regX19, 32)
-	b.emitCall("__joss_arena_switch_to")
-	b.emitLdr(regX1, regX19, 40)
-	b.emitLoadDataAddr(regX2, dataOffReqArenaActive)
-	b.emitStr(regX1, regX2, 0)
-	b.emitLoadImm64(regX0, 0)
-	b.emitLdr(regX19, regSP, 16)
-	b.emitEpilog(32)
-	b.defineLabel(".arm_scope_end_ret")
-	b.emitLoadImm64(regX0, 0)
-	b.emitRet(regX30)
-
-	b.defineLabel("joss_owned_scope_destroy")
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_scope_destroy_ret")
-	b.emitProlog(48)
-	b.emitStr(regX19, regSP, 16)
-	b.emitStr(regX20, regSP, 24)
-	b.emitStr(regX21, regSP, 32)
-	b.emitMovReg(regX19, regX0)
-	b.emitLoadDataAddr(regX1, dataOffActiveArena)
-	b.emitLdr(regX2, regX1, 0)
-	b.emitCmp(regX2, regX19)
-	b.emitBranchCond(condNE, ".arm_scope_destroy_chunks")
-	b.emitLdr(regX0, regX19, 32)
-	b.emitCall("__joss_arena_switch_to")
-	b.emitLdr(regX1, regX19, 40)
-	b.emitLoadDataAddr(regX2, dataOffReqArenaActive)
-	b.emitStr(regX1, regX2, 0)
-	b.defineLabel(".arm_scope_destroy_chunks")
-	b.emitMovReg(regX0, regX19)
-	b.emitLoadImm64(regX1, 0)
-	b.emitCall("fn___joss_managed_arena_reset")
-	b.emitMovReg(regX0, regX19)
-	b.emitLoadDataAddr(regX1, dataOffPageBytes)
-	b.emitLdr(regX1, regX1, 0)
-	b.emitCall("__joss_os_free_pages")
-	b.emitLoadImm64(regX0, 0)
-	b.emitLdr(regX19, regSP, 16)
-	b.emitLdr(regX20, regSP, 24)
-	b.emitLdr(regX21, regSP, 32)
-	b.emitEpilog(48)
-	b.defineLabel(".arm_scope_destroy_ret")
-	b.emitLoadImm64(regX0, 0)
-	b.emitRet(regX30)
+	for _, op := range []string{"scope_end", "scope_destroy"} {
+		b.defineLabel("joss_owned_" + op)
+		b.emitMovReg(regX3, regX0)
+		arenaCall(op)
+	}
 
 	// __joss_gc_alloc(x0 = alignedSize) -> x0 = zeroed payload ptr (with 24-byte GC header)
 	b.defineLabel("__joss_gc_alloc")

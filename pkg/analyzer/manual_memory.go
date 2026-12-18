@@ -20,6 +20,7 @@ const (
 )
 
 type manualResource struct {
+	resizedFrom         parser.Token
 	early               bool
 	name, kind, release string
 	token               parser.Token
@@ -60,8 +61,8 @@ func (a *Analyzer) allocation(e parser.Expression, id *parser.Identifier) *manua
 		}
 	case *parser.CallExpression:
 		switch a.memoryCall(n) {
-		case "JossOS::allocRaw":
-			r.kind, r.release = "JossOS::allocRaw", "JossOS::freeRaw"
+		case "JossOS::allocRaw", "JossOS::reallocRaw":
+			r.kind, r.release = a.memoryCall(n), "JossOS::freeRaw"
 		case "__joss_raw_allocate":
 			r.kind, r.release = "__joss_raw_allocate", "__joss_raw_release"
 		case "malloc", "calloc":
@@ -159,6 +160,10 @@ func (a *Analyzer) manualCall(path string, c *parser.CallExpression, vars memVar
 			method := member.Property.Value
 			release = method == r.release
 			if !release {
+				// Both operations check the cleared handle and return a failure sentinel.
+				if (r.kind == "JossRawVec" && method == "reserve") || (r.kind == "JossRawArena" && method == "alloc") {
+					return
+				}
 				switch method {
 				case "len", "cap", "ensure", "toString", "isHandleValid", "chunkCount", "free", "destroy":
 					return
@@ -239,6 +244,14 @@ func (a *Analyzer) trackBinding(path string, id *parser.Identifier, value parser
 		return r
 	}
 	if r := a.allocation(value, id); r != nil {
+		if r.kind == "JossOS::reallocRaw" {
+			call := value.(*parser.CallExpression)
+			if len(call.Arguments) > 0 {
+				if old := manualOf(call.Arguments[0], vars); old != nil && old.raw {
+					r.resizedFrom = old.token
+				}
+			}
+		}
 		a.memOwners = append(a.memOwners, r)
 		a.memoryEvent(path, id.Token, name, "alloc "+r.kind+" / manual / "+r.release, r.token.Line)
 		return r
@@ -304,4 +317,41 @@ func pointerNullability(value parser.Expression, vars memVars) (definite, possib
 func mergeNullability(dst, l, r *memVarState) {
 	dst.nullPointer = l.nullPointer && r.nullPointer
 	dst.maybeNull = l.maybeNull || r.maybeNull
+}
+
+// reallocRaw preserves the old allocation on failure. Only retire its
+// aliases on the path where the result is known to be nonzero.
+func (a *Analyzer) refineResize(path string, condition parser.Expression, vars memVars) {
+	cmp, ok := condition.(*parser.InfixExpression)
+	if !ok {
+		return
+	}
+	value, zero := cmp.Left, cmp.Right
+	if _, ok := value.(*parser.IntegerLiteral); ok {
+		value, zero = zero, value
+	}
+	lit, ok := zero.(*parser.IntegerLiteral)
+	if !ok || lit.Value != 0 {
+		return
+	}
+	r := manualOf(value, vars)
+	if r == nil || r.kind != "JossOS::reallocRaw" {
+		return
+	}
+	switch cmp.Operator {
+	case "==", "===":
+		r.status = 0
+	case "!=", "!==":
+		if r.resizedFrom.Line == 0 {
+			return
+		}
+		for _, st := range vars {
+			old := st.manual
+			if old != nil && old.token == r.resizedFrom && old.status == manualLive {
+				old.status = manualFreed
+				old.freeLine = r.token.Line
+				a.memoryEvent(path, r.token, old.name, "reallocRaw", old.token.Line)
+			}
+		}
+	}
 }

@@ -29,6 +29,7 @@ public func main(): int {
     guard (__joss_mem_growth_capacity(4611686018427387904, 9223372036854775791, 9223372036854775791) == 9223372036854775791) : { return 3 }
 
     var $owner = new JossBuffer(16)
+    defer { $owner->free() }
     guard (!$owner->ensure(-1) && !$owner->ensure(9223372036854775807)) : { return 4 }
     guard (!$owner->ensure(1152921504606846976) && $owner->cap() == 16) : { return 5 }
     guard ($owner->ensure(100) && $owner->cap() == 128) : { return 6 }
@@ -67,6 +68,7 @@ public func main(): int {
     __joss_arr_destroy($arr)
 
     var $vec = new JossRawVec(8)
+    defer { $vec->free() }
     $vec->push(12)
     guard (!$vec->reserve(-1) && !$vec->reserve(144115188075855872)) : { return 24 }
     guard ($vec->cap == 8 && $vec->len == 1 && $vec->get(0) == 12) : { return 25 }
@@ -76,6 +78,7 @@ public func main(): int {
     guard (!$vec->reserve(8) && $vec->len == 0) : { return 27 }
 
     var $arena = new JossRawArena(48)
+    defer { $arena->free() }
     guard ($arena->alloc(-1) == 0 && $arena->alloc(9223372036854775807) == 0) : { return 28 }
     int $first = $arena->alloc(17)
     guard ($first != 0 && $arena->alloc(17) == 0 && $arena->alloc(0) == $first + 32) : { return 29 }
@@ -120,6 +123,11 @@ func managedHeapProbeSource(t *testing.T) string {
 		"__joss_managed_arena_begin", "probeBegin",
 		"__joss_managed_arena_pause", "probePause",
 		"__joss_managed_arena_resume", "probeResume",
+		"__joss_managed_arena_scope_begin", "probeScopeBegin",
+		"__joss_managed_arena_detach", "probeDetach",
+		"__joss_managed_arena_finish", "probeFinish",
+		"__joss_managed_arena_scope_end", "probeScopeEnd",
+		"__joss_managed_arena_scope_destroy", "probeScopeDestroy",
 		"__joss_managed_arena_reset", "probeReset",
 		"__joss_os_free_pages", "probeFree",
 		"__joss_managed_heap_link", "probeLink",
@@ -168,12 +176,64 @@ public func main(): int {
     guard (__joss_mem_read_word($active) == $request && __joss_mem_read_word($bounds) == $chunk + 104) : { return 8 }
     probeSwitch($scope, $active, $bounds)
     guard (__joss_mem_read_word($bounds) == 0 && probeUsed($request, $active, $bounds) == 0) : { return 9 }
+    probeDetach($request, $active, $bounds, 1)
+    guard (__joss_mem_read_word($active) == $scope) : { return 11 }
+    probeDetach($request, $active, $bounds, 0)
+    guard (__joss_mem_read_word($active) == 0) : { return 12 }
     probeBegin($request, $active, $bounds, $state)
     guard (__joss_mem_read_word($state) == 2 && probeUsed($request, $active, $bounds) == 120) : { return 10 }
+    probeDetach($request, $active, $bounds, 1)
+    guard (__joss_mem_read_word($active) == 0) : { return 13 }
+    guard (probeFinish($request, 0) == 0 && __joss_mem_read_word($request + 32) == 0) : { return 14 }
     __joss_raw_release($request)
     return 0
 }`
 	assertNativeProbeSuccess(t, lowerTestProgram(t, source, "<std/mem/switch_probe.joss>", backend.HostTarget(), true))
+}
+
+func TestNativeOwnedScopeLifecycle(t *testing.T) {
+	// Supply zeroed mappings and keep them readable after simulated release.
+	source := strings.Replace(managedHeapProbeSource(t), "private func failMapping(int $bytes): int { return 0 }", `
+private func failMapping(int $bytes): int {
+    ($bytes == 16384) ? { return 0 }
+    return __joss_raw_allocate($bytes, 1)
+}`, 1) + `
+public func main(): int {
+    int $request = __joss_raw_allocate(256, 1)
+    guard ($request != 0) : { return 1 }
+    int $active = $request + 40
+    int $bounds = $request + 48
+    int $chunk = $request + 128
+    __joss_mem_write_word($request + 8, $chunk)
+    __joss_mem_write_word($chunk + 8, $chunk + 128)
+    __joss_mem_write_word($chunk + 16, $chunk + 56)
+    probeBegin($request, $active, $bounds, 0)
+    guard (probeScopeBegin($request, $active, $bounds, 16384) == 0) : { return 2 }
+    guard (__joss_mem_read_word($active) == $request && __joss_mem_read_word($request + 32) == 1) : { return 3 }
+    int $outer = probeScopeBegin($request, $active, $bounds, 4096)
+    guard ($outer != 0 && __joss_mem_read_word($bounds) == $outer + 80 && __joss_mem_read_word($bounds + 8) == $outer + 4096) : { return 4 }
+    guard (probeArena(32, $outer, $bounds, 4096) == $outer + 80) : { return 5 }
+    int $inner = probeScopeBegin($request, $active, $bounds, 4096)
+    guard ($inner != 0 && __joss_mem_read_word($request + 32) == 0) : { return 6 }
+    int $extra = probeArena(4064, $inner, $bounds, 4096)
+    guard ($extra != 0 && $extra != $inner + 80) : { return 7 }
+    probeScopeDestroy($request, $active, $bounds, $inner)
+    guard (__joss_mem_read_word($active) == $outer && __joss_mem_read_word($bounds) == $outer + 112) : { return 8 }
+    guard (__joss_mem_read_word($inner) == 4096 && __joss_mem_read_word($inner + 8) == 1) : { return 9 }
+    guard (__joss_mem_read_word($extra - 56) == 8192 && __joss_mem_read_word($extra - 48) == 1) : { return 10 }
+    probeScopeEnd($request, $active, $bounds, $outer)
+    guard (__joss_mem_read_word($request + 32) == 1 && __joss_mem_read_word($bounds) == $chunk + 56) : { return 11 }
+    probePause($request, $active, $bounds)
+    probeScopeDestroy($request, $active, $bounds, $outer)
+    guard (__joss_mem_read_word($active) == 0 && __joss_mem_read_word($request + 32) == 0) : { return 12 }
+    guard (__joss_mem_read_word($outer) == 4096 && __joss_mem_read_word($outer + 8) == 1) : { return 13 }
+    __joss_raw_release($extra - 56)
+    __joss_raw_release($inner)
+    __joss_raw_release($outer)
+    __joss_raw_release($request)
+    return 0
+}`
+	assertNativeProbeSuccess(t, lowerTestProgram(t, source, "<std/mem/owned_probe.joss>", backend.HostTarget(), true))
 }
 
 func TestNativeRequestPageReuse(t *testing.T) {
