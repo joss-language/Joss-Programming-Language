@@ -279,6 +279,10 @@ func (b *nativeImage) emitFutureIO(target Target, emit func(*ir.Function) error)
 		if err := ir.EmitWindowsSocketTLS(b.prog, target.Arch, emit); err != nil {
 			return err
 		}
+	} else if target.OS == "darwin" && !usesDarwinIOCancellation(target, b.prog) && b.hasRelocTarget("fn___joss_socket_connect_wait") {
+		if err := ir.EmitDarwinDial(b.prog, target.Arch, b.defineLabel, emit); err != nil {
+			return err
+		}
 	} else if b.hasRelocTarget("fn___joss_socket_transfer", "fn___joss_socket_connect_wait",
 		"fn___joss_socket_accept_wait", "fn___joss_socket_tls_wait") {
 		if err := ir.EmitSocketTransfer(b.prog, target.OS, target.Arch, b.defineLabel, emit); err != nil {

@@ -6842,6 +6842,8 @@
         "native:Builder.emitDarwinGCSystemHeadroom",
         "native:Builder.emitDarwinIOCancelSignal",
         "native:Builder.emitDarwinResidentMemory",
+        "native:Builder.emitDarwinSocketModeOps",
+        "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitDesktopHost",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
@@ -7492,6 +7494,7 @@
         "native:Builder.emitDarwinGCSystemHeadroom",
         "native:Builder.emitDarwinIOCancelSignal",
         "native:Builder.emitDarwinResidentMemory",
+        "native:Builder.emitDarwinSocketModeOps",
         "native:Builder.emitDesktopHost",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExternCall",
@@ -7699,6 +7702,7 @@
         "native:Builder.emitDarwinGCClock",
         "native:Builder.emitDarwinGCSystemHeadroom",
         "native:Builder.emitDarwinResidentMemory",
+        "native:Builder.emitDarwinSocketModeOps",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitFileRemove",
         "native:Builder.emitFutureCancelLock",
@@ -7780,6 +7784,8 @@
         "native:Builder.emitDarwinGCSystemHeadroom",
         "native:Builder.emitDarwinIOCancelSignal",
         "native:Builder.emitDarwinResidentMemory",
+        "native:Builder.emitDarwinSocketModeOps",
+        "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitDesktopHost",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitFileInstallNew",
@@ -8386,6 +8392,8 @@
         "native:Builder.emitDarwinFileAIO",
         "native:Builder.emitDarwinGCClock",
         "native:Builder.emitDarwinIOCancelSignal",
+        "native:Builder.emitDarwinSocketModeOps",
+        "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitDesktopHost",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitFileInstallNew",
@@ -8637,15 +8645,8 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitSocketReceiveWait",
-        "std/net/socket_accept.joss:__joss_socket_accept_wait",
-        "std/net/socket_accept.joss:__joss_socket_flags",
-        "std/net/socket_connect.joss:__joss_socket_connect_wait",
         "symbol:__joss_socket_accept_cancellable",
-        "symbol:__joss_socket_accept_once",
         "symbol:__joss_socket_connect_cancellable",
-        "symbol:__joss_socket_connect_once",
-        "symbol:__joss_socket_error",
-        "symbol:__joss_socket_fcntl",
         "symbol:__joss_socket_send_cancellable"
       ],
       "variants": [
@@ -8660,6 +8661,7 @@
             "native:Builder.emitBranchCond",
             "native:Builder.emitCall",
             "native:Builder.emitCmp",
+            "native:Builder.emitDarwinSocketModeOps",
             "native:Builder.emitDynamicImportCall",
             "native:Builder.emitEpilog",
             "native:Builder.emitFutureCancelLock",
@@ -8672,19 +8674,13 @@
             "native:Builder.emitProlog",
             "native:Builder.emitSocketTLSWait",
             "native:Builder.emitStr",
-            "native:Builder.emitSub",
-            "native:Builder.emitSubImm",
             "native:Builder.emitTLSStep",
             "native:defineCancellableTLS",
             "native:registerWriter.write"
           ],
           "labels": [
             "__joss_socket_accept_cancellable",
-            "__joss_socket_accept_once",
             "__joss_socket_connect_cancellable",
-            "__joss_socket_connect_once",
-            "__joss_socket_error",
-            "__joss_socket_fcntl",
             "__joss_socket_send_cancellable"
           ],
           "references": [
@@ -8695,7 +8691,7 @@
             "fn_check_cancellation"
           ],
           "go_selection": {
-            "registers.write": 36
+            "registers.write": 33
           }
         },
         {
@@ -8705,11 +8701,11 @@
           "calls": [
             "native:Builder.defineLabel",
             "native:Builder.emitCallLabel",
+            "native:Builder.emitDarwinSocketModeOps",
             "native:Builder.emitFutureCancelLock",
             "native:Builder.emitIOWaitClear",
             "native:Builder.emitIOWaitUpdate",
             "native:Builder.emitJeLabel",
-            "native:Builder.emitJgeLabel",
             "native:Builder.emitJmpLabel",
             "native:Builder.emitJneLabel",
             "native:Builder.emitMovRAXData",
@@ -8726,11 +8722,7 @@
           ],
           "labels": [
             "__joss_socket_accept_cancellable",
-            "__joss_socket_accept_once",
             "__joss_socket_connect_cancellable",
-            "__joss_socket_connect_once",
-            "__joss_socket_error",
-            "__joss_socket_fcntl",
             "__joss_socket_send_cancellable"
           ],
           "references": [
@@ -8741,11 +8733,11 @@
             "fn_check_cancellation"
           ],
           "go_selection": {
-            "emitX64Form": 98,
+            "emitX64Form": 87,
             "emitX64Memory": 7,
-            "emitX64MoveInt": 5,
-            "emitX64Pair32": 7,
-            "emitX64Register": 14
+            "emitX64MoveInt": 3,
+            "emitX64Pair32": 4,
+            "emitX64Register": 9
           }
         }
       ]
@@ -8773,6 +8765,7 @@
             "native:Builder.emitBranchCond",
             "native:Builder.emitCall",
             "native:Builder.emitCmp",
+            "native:Builder.emitDarwinSocketPoll",
             "native:Builder.emitDynamicImportCall",
             "native:Builder.emitEpilog",
             "native:Builder.emitFutureCancelLock",
@@ -8783,7 +8776,6 @@
             "native:Builder.emitLoadImm64",
             "native:Builder.emitLoadStringAddr",
             "native:Builder.emitMovReg",
-            "native:Builder.emitNativeWaitSafepoint",
             "native:Builder.emitProlog",
             "native:Builder.emitStr",
             "native:Builder.emitSub",
@@ -8801,7 +8793,7 @@
             "fn_check_cancellation"
           ],
           "go_selection": {
-            "registers.write": 12
+            "registers.write": 10
           }
         },
         {
@@ -8811,6 +8803,7 @@
           "calls": [
             "native:Builder.defineLabel",
             "native:Builder.emitCallLabel",
+            "native:Builder.emitDarwinSocketPoll",
             "native:Builder.emitFutureCancelLock",
             "native:Builder.emitIOWaitClear",
             "native:Builder.emitIOWaitUpdate",
@@ -8821,7 +8814,6 @@
             "native:Builder.emitLeaRCXString",
             "native:Builder.emitMovRAXData",
             "native:Builder.emitMovX64",
-            "native:Builder.emitNativeWaitSafepoint",
             "native:Builder.emitPlatformImportCall",
             "native:Builder.emitX64Form",
             "native:Builder.emitX64Memory",
@@ -8841,11 +8833,11 @@
             "fn_check_cancellation"
           ],
           "go_selection": {
-            "emitX64Form": 31,
+            "emitX64Form": 24,
             "emitX64Memory": 2,
-            "emitX64MoveInt": 4,
+            "emitX64MoveInt": 2,
             "emitX64Pair32": 3,
-            "emitX64Register": 7
+            "emitX64Register": 5
           }
         }
       ]
@@ -9208,6 +9200,133 @@
         }
       ]
     },
+    "native:Builder.emitDarwinSocketModeOps": {
+      "family": "socket",
+      "status": "pending",
+      "callers": [
+        "native:Builder.emitDarwinCancellableSocketOps",
+        "native:Builder.emitNativeServer",
+        "native:Builder.emitSocketDial",
+        "std/net/socket_accept.joss:__joss_socket_accept_wait",
+        "std/net/socket_accept.joss:__joss_socket_flags",
+        "std/net/socket_connect.joss:__joss_socket_connect_wait",
+        "symbol:__joss_socket_accept_once",
+        "symbol:__joss_socket_connect_once",
+        "symbol:__joss_socket_error",
+        "symbol:__joss_socket_fcntl"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/native_darwin_socket_cancel.go:ARM64Builder.emitDarwinSocketModeOps",
+          "platform": "darwin/arm64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.defineLabel",
+            "native:Builder.emitAddImm",
+            "native:Builder.emitBranch",
+            "native:Builder.emitBranchCond",
+            "native:Builder.emitCmp",
+            "native:Builder.emitDynamicImportCall",
+            "native:Builder.emitEpilog",
+            "native:Builder.emitLoadImm64",
+            "native:Builder.emitMovReg",
+            "native:Builder.emitProlog",
+            "native:Builder.emitStr",
+            "native:Builder.emitSub",
+            "native:Builder.emitSubImm",
+            "native:registerWriter.write"
+          ],
+          "labels": [
+            "__joss_socket_accept_once",
+            "__joss_socket_connect_once",
+            "__joss_socket_error",
+            "__joss_socket_fcntl"
+          ],
+          "go_selection": {
+            "registers.write": 3
+          }
+        },
+        {
+          "source": "pkg/backend/native/native_darwin_socket_cancel.go:MachineCodeBuilder.emitDarwinSocketModeOps",
+          "platform": "darwin/amd64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.defineLabel",
+            "native:Builder.emitJgeLabel",
+            "native:Builder.emitJmpLabel",
+            "native:Builder.emitMovX64",
+            "native:Builder.emitPlatformImportCall",
+            "native:Builder.emitX64Form",
+            "native:Builder.emitX64MoveInt",
+            "native:Builder.emitX64Pair32",
+            "native:Builder.emitX64Register"
+          ],
+          "labels": [
+            "__joss_socket_accept_once",
+            "__joss_socket_connect_once",
+            "__joss_socket_error",
+            "__joss_socket_fcntl"
+          ],
+          "go_selection": {
+            "emitX64Form": 11,
+            "emitX64MoveInt": 2,
+            "emitX64Pair32": 3,
+            "emitX64Register": 5
+          }
+        }
+      ]
+    },
+    "native:Builder.emitDarwinSocketPoll": {
+      "family": "socket",
+      "status": "pending",
+      "callers": [
+        "native:Builder.emitDarwinCancellableSocketRead",
+        "native:Builder.emitNativeServer",
+        "native:Builder.emitSocketDial"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/native_darwin_socket_cancel.go:ARM64Builder.emitDarwinSocketPoll",
+          "platform": "darwin/arm64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.defineLabel",
+            "native:Builder.emitBranchCond",
+            "native:Builder.emitCmp",
+            "native:Builder.emitDynamicImportCall",
+            "native:Builder.emitEpilog",
+            "native:Builder.emitLoadImm64",
+            "native:Builder.emitNativeWaitSafepoint",
+            "native:Builder.emitProlog",
+            "native:Builder.emitSub",
+            "native:registerWriter.write"
+          ],
+          "go_selection": {
+            "registers.write": 2
+          }
+        },
+        {
+          "source": "pkg/backend/native/native_darwin_socket_cancel.go:MachineCodeBuilder.emitDarwinSocketPoll",
+          "platform": "darwin/amd64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.defineLabel",
+            "native:Builder.emitJgeLabel",
+            "native:Builder.emitMovX64",
+            "native:Builder.emitNativeWaitSafepoint",
+            "native:Builder.emitPlatformImportCall",
+            "native:Builder.emitX64Form",
+            "native:Builder.emitX64MoveInt",
+            "native:Builder.emitX64Register"
+          ],
+          "go_selection": {
+            "emitX64Form": 7,
+            "emitX64MoveInt": 2,
+            "emitX64Register": 2
+          }
+        }
+      ]
+    },
     "native:Builder.emitDesktopHost": {
       "family": "system",
       "status": "pending",
@@ -9293,6 +9412,8 @@
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
         "native:Builder.emitDarwinIOCancelSignal",
+        "native:Builder.emitDarwinSocketModeOps",
+        "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitDesktopHost",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExternCall",
@@ -9561,6 +9682,8 @@
         "native:Builder.emitDarwinGCSystemHeadroom",
         "native:Builder.emitDarwinIOCancelSignal",
         "native:Builder.emitDarwinResidentMemory",
+        "native:Builder.emitDarwinSocketModeOps",
+        "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitDesktopHost",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitFileInstallNew",
@@ -11431,8 +11554,9 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitDarwinCancellableProcessWait",
-        "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
+        "native:Builder.emitDarwinSocketModeOps",
+        "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitNativeFileStreams",
         "native:Builder.emitPushNativeStackFrame",
@@ -11514,6 +11638,7 @@
         "native:Builder.emitDarwinGCSystemHeadroom",
         "native:Builder.emitDarwinIOCancelSignal",
         "native:Builder.emitDarwinResidentMemory",
+        "native:Builder.emitDarwinSocketModeOps",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
         "native:Builder.emitFutureCancelLock",
@@ -12952,6 +13077,8 @@
         "native:Builder.emitDarwinGCSystemHeadroom",
         "native:Builder.emitDarwinIOCancelSignal",
         "native:Builder.emitDarwinResidentMemory",
+        "native:Builder.emitDarwinSocketModeOps",
+        "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitDesktopHost",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExternCall",
@@ -13522,6 +13649,7 @@
         "native:Builder.emitDarwinGCSystemHeadroom",
         "native:Builder.emitDarwinIOCancelSignal",
         "native:Builder.emitDarwinResidentMemory",
+        "native:Builder.emitDarwinSocketModeOps",
         "native:Builder.emitDesktopHost",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExternCall",
@@ -13593,6 +13721,8 @@
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
         "native:Builder.emitDarwinFileAIO",
+        "native:Builder.emitDarwinSocketModeOps",
+        "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitExtendedRuntimeAndExceptions",
         "native:Builder.emitFutureAwait",
         "native:Builder.emitFutureCancelRequest",
@@ -13610,6 +13740,7 @@
         "native:Builder.emitPanicHelpers",
         "native:Builder.emitPushTryFrame",
         "native:Builder.emitRawMemoryPrimitives",
+        "native:Builder.emitSocketDial",
         "native:Builder.emitStoreTempFromRAX",
         "native:Builder.emitStreamOpen",
         "native:Builder.emitUnixProcess",
@@ -14374,6 +14505,8 @@
             "native:Builder.emitBranchCond",
             "native:Builder.emitCall",
             "native:Builder.emitCmp",
+            "native:Builder.emitDarwinSocketModeOps",
+            "native:Builder.emitDarwinSocketPoll",
             "native:Builder.emitDynamicImportCall",
             "native:Builder.emitEpilog",
             "native:Builder.emitLdr",
@@ -14391,6 +14524,7 @@
             "native:Builder.emitSocketTLSSend",
             "native:Builder.emitStr",
             "native:Builder.emitStrb",
+            "native:Builder.emitSubImm",
             "native:Builder.emitSyscall",
             "native:registerWriter.write",
             "native:usesDarwinIOCancellation",
@@ -14423,6 +14557,7 @@
             "fn_Socket_listen",
             "fn_Socket_tcp",
             "fn_Socket_tls",
+            "fn___joss_socket_connect_wait",
             "joss_socket_release"
           ],
           "dynamic": [
@@ -14700,8 +14835,8 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitChannelEvents",
-        "native:Builder.emitDarwinCancellableSocketRead",
         "native:Builder.emitDarwinFileAIO",
+        "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
         "native:Builder.emitFutureJoinLock",
@@ -14981,6 +15116,8 @@
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
         "native:Builder.emitDarwinIOCancelSignal",
+        "native:Builder.emitDarwinSocketModeOps",
+        "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitDesktopHost",
         "native:Builder.emitExtendedRuntimeAndExceptions",
         "native:Builder.emitGCSystemHeadroom",
@@ -15172,6 +15309,8 @@
         "native:Builder.emitDarwinGCSystemHeadroom",
         "native:Builder.emitDarwinIOCancelSignal",
         "native:Builder.emitDarwinResidentMemory",
+        "native:Builder.emitDarwinSocketModeOps",
+        "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitDesktopHost",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitFileInstallNew",
@@ -15747,15 +15886,19 @@
           "calls": [
             "native:Builder.defineLabel",
             "native:Builder.emitCallLabel",
+            "native:Builder.emitDarwinSocketModeOps",
+            "native:Builder.emitDarwinSocketPoll",
             "native:Builder.emitJbLabel",
             "native:Builder.emitJeLabel",
             "native:Builder.emitJlLabel",
             "native:Builder.emitJmpLabel",
             "native:Builder.emitJneLabel",
+            "native:Builder.emitMovX64",
             "native:Builder.emitPlatformImportCall",
             "native:Builder.emitSocketSyscall",
             "native:Builder.emitX64Form",
             "native:Builder.emitX64Memory",
+            "native:Builder.emitX64MoveInt",
             "native:Builder.emitX64Pair32",
             "native:usesFutureIOCancellation"
           ],
@@ -15767,11 +15910,13 @@
             "joss_dial_resolve"
           ],
           "references": [
-            "__joss_socket_connect_cancellable"
+            "__joss_socket_connect_cancellable",
+            "fn___joss_socket_connect_wait"
           ],
           "go_selection": {
-            "emitX64Form": 40,
-            "emitX64Memory": 9,
+            "emitX64Form": 45,
+            "emitX64Memory": 10,
+            "emitX64MoveInt": 1,
             "emitX64Pair32": 3
           }
         }
@@ -16214,6 +16359,7 @@
         "native:Builder.emitDarwinGCClock",
         "native:Builder.emitDarwinGCSystemHeadroom",
         "native:Builder.emitDarwinIOCancelSignal",
+        "native:Builder.emitDarwinSocketModeOps",
         "native:Builder.emitDesktopHost",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExternCall",
@@ -16490,9 +16636,10 @@
       "callers": [
         "native:Builder.emitARM64MonotonicClock",
         "native:Builder.emitARM64MonotonicClockAndTimers",
-        "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
         "native:Builder.emitDarwinGCClock",
+        "native:Builder.emitDarwinSocketModeOps",
+        "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitGCPauseCounters",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeTime"
@@ -16519,9 +16666,9 @@
         "native:Builder.emitARM64SchedShutdown",
         "native:Builder.emitARM64WorkerLoop",
         "native:Builder.emitAtomicCountChange",
-        "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinFileAIO",
         "native:Builder.emitDarwinIOCancelSignal",
+        "native:Builder.emitDarwinSocketModeOps",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExternCall",
         "native:Builder.emitFutureCancelRequest",
@@ -16529,6 +16676,7 @@
         "native:Builder.emitLinuxIOCancelSignal",
         "native:Builder.emitNativeFileStreams",
         "native:Builder.emitNativeMemoryHelpers",
+        "native:Builder.emitNativeServer",
         "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPopNativeStackFrame",
@@ -18127,6 +18275,8 @@
         "native:Builder.emitDarwinGCSystemHeadroom",
         "native:Builder.emitDarwinIOCancelSignal",
         "native:Builder.emitDarwinResidentMemory",
+        "native:Builder.emitDarwinSocketModeOps",
+        "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitDesktopHost",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
@@ -18439,6 +18589,8 @@
         "native:Builder.emitDarwinGCSystemHeadroom",
         "native:Builder.emitDarwinIOCancelSignal",
         "native:Builder.emitDarwinResidentMemory",
+        "native:Builder.emitDarwinSocketModeOps",
+        "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitDesktopHost",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
@@ -18466,6 +18618,7 @@
         "native:Builder.emitPanicHelpers",
         "native:Builder.emitPromoteSharedRequestArena",
         "native:Builder.emitSchedSpinLock",
+        "native:Builder.emitSocketDial",
         "native:Builder.emitSocketListen",
         "native:Builder.emitSocketSyscall",
         "native:Builder.emitSocketTLS",
@@ -18513,6 +18666,7 @@
         "native:Builder.emitDarwinGCClock",
         "native:Builder.emitDarwinGCSystemHeadroom",
         "native:Builder.emitDarwinResidentMemory",
+        "native:Builder.emitDarwinSocketModeOps",
         "native:Builder.emitDesktopHost",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
@@ -18598,6 +18752,8 @@
         "native:Builder.emitDarwinGCClock",
         "native:Builder.emitDarwinGCSystemHeadroom",
         "native:Builder.emitDarwinIOCancelSignal",
+        "native:Builder.emitDarwinSocketModeOps",
+        "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
         "native:Builder.emitExternCall",
@@ -21133,7 +21289,8 @@
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
-            "native:nativeImage.hasRelocTarget"
+            "native:nativeImage.hasRelocTarget",
+            "native:usesDarwinIOCancellation"
           ],
           "references": [
             "fn___joss_socket_accept_wait",
@@ -21968,6 +22125,8 @@
         "native:Builder.emitDarwinGCClock",
         "native:Builder.emitDarwinGCSystemHeadroom",
         "native:Builder.emitDarwinIOCancelSignal",
+        "native:Builder.emitDarwinSocketModeOps",
+        "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitDynamicImportCall",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExternCall",
@@ -22261,6 +22420,7 @@
         "native:Builder.emitFutureCancellation",
         "native:Builder.emitNativeServer",
         "native:Builder.emitSocketReceiveWait",
+        "native:nativeImage.emitFutureIO",
         "native:usesDarwinFileAIO",
         "native:usesDarwinProcessCancellation",
         "native:usesFutureIOCancellation"
@@ -29229,22 +29389,22 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/native_darwin_socket_cancel.go:ARM64Builder.emitDarwinCancellableSocketOps",
+          "source": "pkg/backend/native/native_darwin_socket_cancel.go:ARM64Builder.emitDarwinSocketModeOps",
           "platform": "darwin/arm64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.emitDarwinCancellableSocketOps"
+            "native:Builder.emitDarwinSocketModeOps"
           ],
           "labels": [
             "__joss_socket_accept_once"
           ]
         },
         {
-          "source": "pkg/backend/native/native_darwin_socket_cancel.go:MachineCodeBuilder.emitDarwinCancellableSocketOps",
+          "source": "pkg/backend/native/native_darwin_socket_cancel.go:MachineCodeBuilder.emitDarwinSocketModeOps",
           "platform": "darwin/amd64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.emitDarwinCancellableSocketOps"
+            "native:Builder.emitDarwinSocketModeOps"
           ],
           "labels": [
             "__joss_socket_accept_once"
@@ -29572,22 +29732,22 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/native_darwin_socket_cancel.go:ARM64Builder.emitDarwinCancellableSocketOps",
+          "source": "pkg/backend/native/native_darwin_socket_cancel.go:ARM64Builder.emitDarwinSocketModeOps",
           "platform": "darwin/arm64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.emitDarwinCancellableSocketOps"
+            "native:Builder.emitDarwinSocketModeOps"
           ],
           "labels": [
             "__joss_socket_connect_once"
           ]
         },
         {
-          "source": "pkg/backend/native/native_darwin_socket_cancel.go:MachineCodeBuilder.emitDarwinCancellableSocketOps",
+          "source": "pkg/backend/native/native_darwin_socket_cancel.go:MachineCodeBuilder.emitDarwinSocketModeOps",
           "platform": "darwin/amd64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.emitDarwinCancellableSocketOps"
+            "native:Builder.emitDarwinSocketModeOps"
           ],
           "labels": [
             "__joss_socket_connect_once"
@@ -29619,6 +29779,8 @@
       "callers": [
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitLinuxCancellableSocketOps",
+        "native:Builder.emitNativeServer",
+        "native:Builder.emitSocketDial",
         "native:nativeImage.emitFutureIO"
       ],
       "joss_owners": [
@@ -29704,22 +29866,22 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/native_darwin_socket_cancel.go:ARM64Builder.emitDarwinCancellableSocketOps",
+          "source": "pkg/backend/native/native_darwin_socket_cancel.go:ARM64Builder.emitDarwinSocketModeOps",
           "platform": "darwin/arm64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.emitDarwinCancellableSocketOps"
+            "native:Builder.emitDarwinSocketModeOps"
           ],
           "labels": [
             "__joss_socket_error"
           ]
         },
         {
-          "source": "pkg/backend/native/native_darwin_socket_cancel.go:MachineCodeBuilder.emitDarwinCancellableSocketOps",
+          "source": "pkg/backend/native/native_darwin_socket_cancel.go:MachineCodeBuilder.emitDarwinSocketModeOps",
           "platform": "darwin/amd64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.emitDarwinCancellableSocketOps"
+            "native:Builder.emitDarwinSocketModeOps"
           ],
           "labels": [
             "__joss_socket_error"
@@ -29758,22 +29920,22 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/native_darwin_socket_cancel.go:ARM64Builder.emitDarwinCancellableSocketOps",
+          "source": "pkg/backend/native/native_darwin_socket_cancel.go:ARM64Builder.emitDarwinSocketModeOps",
           "platform": "darwin/arm64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.emitDarwinCancellableSocketOps"
+            "native:Builder.emitDarwinSocketModeOps"
           ],
           "labels": [
             "__joss_socket_fcntl"
           ]
         },
         {
-          "source": "pkg/backend/native/native_darwin_socket_cancel.go:MachineCodeBuilder.emitDarwinCancellableSocketOps",
+          "source": "pkg/backend/native/native_darwin_socket_cancel.go:MachineCodeBuilder.emitDarwinSocketModeOps",
           "platform": "darwin/amd64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.emitDarwinCancellableSocketOps"
+            "native:Builder.emitDarwinSocketModeOps"
           ],
           "labels": [
             "__joss_socket_fcntl"

@@ -205,6 +205,10 @@ func (b *ARM64Builder) emitNativeServer() {
 		b.defineLabel(".arm_dial_open_ret")
 		b.emitEpilog(16)
 
+		if darwin && !cancellable {
+			b.emitDarwinSocketPoll()
+			b.emitDarwinSocketModeOps()
+		}
 		b.defineLabel("joss_dial_connect")
 		b.emitProlog(32)
 		b.emitStr(regX21, regX29, 16)
@@ -221,9 +225,17 @@ func (b *ARM64Builder) emitNativeServer() {
 		if cancellable {
 			b.emitCall("__joss_socket_connect_cancellable")
 		} else if darwin {
-			// Match the blocking path of the Darwin cancellation adapter.
-			b.emitDynamicImportCall("c", "connect")
-			b.registers.write(&b.text, "arm64.Sxtw", regX0, regX0)
+			// The second pollfd is disabled when there is no cancellation pipe.
+			b.emitSubImm(regSP, regSP, 16)
+			b.emitLoadImm64(regX3, 4<<32)
+			b.registers.write(&b.text, "arm64.Orr", regX4, regX3, regX0)
+			b.emitStr(regX4, regSP, 0)
+			b.emitLoadImm64(regX4, 0xffffffff)
+			b.emitStr(regX4, regSP, 8)
+			b.emitAddImm(regX0, regSP, 0)
+			b.emitLoadImm64(regX3, darwinInProgress)
+			b.emitCall("fn___joss_socket_connect_wait")
+			b.emitAddImm(regSP, regSP, 16)
 		} else {
 			call("connect", sysConnect)
 			if windows {

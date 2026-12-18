@@ -395,6 +395,10 @@ func (b *MachineCodeBuilder) emitSocketDial() {
 	b.emitX64Form("AddSmall", x64RSP, 40)
 	b.emitX64Form("Return")
 
+	if b.target.OS == "darwin" && !usesFutureIOCancellation(b.target, b.prog) {
+		b.emitDarwinSocketPoll()
+		b.emitDarwinSocketModeOps()
+	}
 	b.defineLabel("joss_dial_connect")
 	b.emitX64Form("SubtractSmall", x64RSP, 40)
 	b.emitX64Form("Mov", x64R10, x64RDX)
@@ -418,8 +422,17 @@ func (b *MachineCodeBuilder) emitSocketDial() {
 		b.emitX64Memory("Load", x64RSI, x64R10, int32(addrOffset))
 		b.emitX64Form("ReadRegister32ExtOffset8", x64RDX, x64R10, 16)
 		if b.target.OS == "darwin" {
-			b.emitPlatformImportCall("c", "connect")
-			b.emitX64Form("SignExtend32", x64RAX, x64RAX)
+			b.emitX64Form("SubtractSmall", x64RSP, 16)
+			b.emitX64Form("WriteRegister32StackOffset8", x64RDI, x64RSP, 32)
+			b.emitX64Form("Write32MemoryStackOffset8", x64RSP, 36, 4)
+			b.emitX64Form("Write32MemoryStackOffset8", x64RSP, 40, 0xffffffff)
+			b.emitX64Form("Write32MemoryStackOffset8", x64RSP, 44, 0)
+			b.emitX64Memory("Address", x64RCX, x64RSP, 32)
+			b.emitMovX64(8, 2)
+			b.emitMovX64(2, 6)
+			b.emitX64MoveInt(x64R9, darwinInProgress)
+			b.emitCallLabel("fn___joss_socket_connect_wait")
+			b.emitX64Form("AddSmall", x64RSP, 16)
 		} else {
 			b.emitSocketSyscall(42, 98)
 			b.emitX64Form("Syscall")

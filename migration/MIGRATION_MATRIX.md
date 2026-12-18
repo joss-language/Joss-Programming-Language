@@ -5,13 +5,13 @@
 
 | Metric | Value |
 |---|---:|
-| Total tracked operations | 1234 |
+| Total tracked operations | 1236 |
 | Migrated operations | 2 |
 | Retired operations | 15 |
 | Partial operations | 335 |
-| Pending operations | 882 |
+| Pending operations | 884 |
 | Verified completion (migrated + retired) | 1.38% |
-| Go selection call sites (`go_selection`) | 3600 |
+| Go selection call sites (`go_selection`) | 3607 |
 | Raw manual emission call sites (`manual_emission`) | 7 |
 | Remaining emission allowlist entries (`native-emission-limits.json`) | 7 |
 
@@ -29,7 +29,7 @@
 | `jit` | ABI | `5.2` | `std/compiler/native/image` | 51 | 0 | 0 | 0 | 51 | 13 | 14 | 38 | 2 | 7 | Publish executable text separately from writable data and release it once |
 | `memory` | primitive | `3.2` | `std/mem` | 38 | 0 | 0 | 4 | 34 | 31 | 31 | 5 | 541 | 0 | Preserve ownership, bounds and live roots across allocation and collection |
 | `server` | service | `3.5` | `std/http` | 20 | 1 | 0 | 7 | 12 | 4 | 5 | 15 | 131 | 0 | Server::start dispatches to HttpServer::start with isolated request state |
-| `socket` | primitive | `3.5` | `std/net` | 90 | 0 | 1 | 46 | 43 | 57 | 58 | 28 | 819 | 0 | Bind the requested address, preserve partial I/O progress and propagate cancellation |
+| `socket` | primitive | `3.5` | `std/net` | 92 | 0 | 1 | 46 | 45 | 59 | 60 | 28 | 826 | 0 | Bind the requested address, preserve partial I/O progress and propagate cancellation |
 | `system` | primitive | `3.5` | `std/sys` | 174 | 0 | 1 | 72 | 101 | 86 | 82 | 85 | 569 | 0 | Return platform results and errors through the common Joss policy |
 | `tasks` | service | `3.5` | `std/system` | 121 | 0 | 0 | 24 | 97 | 73 | 72 | 38 | 1000 | 0 | Preserve task context, cancellation and result lifetime |
 | `values` | semantics | `3.4` | `std/mem` | 194 | 0 | 11 | 161 | 22 | 10 | 2 | 183 | 89 | 0 | Preserve value tags, conversions, comparisons and visible output |

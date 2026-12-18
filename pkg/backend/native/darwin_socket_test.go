@@ -8,6 +8,32 @@ import (
 	"github.com/jossecurity/joss/pkg/ir"
 )
 
+func TestDarwinDialWithoutWorkerUsesConnectWait(t *testing.T) {
+	for _, arch := range []string{"amd64", "arm64"} {
+		target := Target{OS: "darwin", Arch: arch}
+		p := ir.NewProgram("darwin_dial")
+		main := ir.NewFunction("main", ir.TypeI64)
+		main.EntryBlock.AddInstruction(&ir.CallHostServiceInst{
+			ClassName: "Socket", MethodName: "tcp",
+			Args: []ir.Value{ir.NewConstString("127.0.0.1"), ir.NewConstString("80")},
+		})
+		main.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstInt(0, ir.TypeI64)})
+		p.AddFunction(main)
+		_, listing, err := SelectCodeEmitter(target, false).Compile(p)
+		if err != nil {
+			t.Fatal(target, err)
+		}
+		for _, symbol := range []string{"fn___joss_socket_connect_wait:", "__joss_socket_connect_once:", "__joss_socket_error:", "__joss_socket_poll_once:"} {
+			if strings.Count(listing, symbol) != 1 {
+				t.Errorf("%s missing or duplicate %s", target, symbol)
+			}
+		}
+		if strings.Contains(listing, "__joss_socket_connect_cancellable:") {
+			t.Fatalf("%s linked cancellation for a synchronous dial", target)
+		}
+	}
+}
+
 func TestDarwinAMD64ServerUsesDarwinSocketABI(t *testing.T) {
 	program := ir.NewProgram("darwin_socket_abi")
 	main := ir.NewFunction("main", ir.TypeI64)

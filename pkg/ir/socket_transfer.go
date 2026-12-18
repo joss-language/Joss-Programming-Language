@@ -52,15 +52,20 @@ func EmitSocketTransfer(prog *Program, osName, arch string, label func(string), 
 	if osName == "windows" {
 		return fmt.Errorf("POSIX socket transfers unavailable on Windows")
 	}
-	return emitSocketPolicy(prog, osName, arch, label, emit)
+	return emitSocketPolicy(prog, osName, arch, label, emit, false)
+}
+
+// EmitDarwinDial uses the same connect policy without importing worker events.
+func EmitDarwinDial(prog *Program, arch string, label func(string), emit func(*Function) error) error {
+	return emitSocketPolicy(prog, "darwin", arch, label, emit, true)
 }
 
 // EmitWindowsSocketTLS only links the common retry loop and Winsock events.
 func EmitWindowsSocketTLS(prog *Program, arch string, emit func(*Function) error) error {
-	return emitSocketPolicy(prog, "windows", arch, nil, emit)
+	return emitSocketPolicy(prog, "windows", arch, nil, emit, false)
 }
 
-func emitSocketPolicy(prog *Program, osName, arch string, label func(string), emit func(*Function) error) error {
+func emitSocketPolicy(prog *Program, osName, arch string, label func(string), emit func(*Function) error, dialOnly bool) error {
 	if prog == nil || prog.Functions == nil {
 		return fmt.Errorf("missing program for socket transfer")
 	}
@@ -86,14 +91,15 @@ func emitSocketPolicy(prog *Program, osName, arch string, label func(string), em
 		}
 		owners = []owner{
 			{"__joss_socket_poll", socketPollSource, "", 1},
-			{"__joss_socket_transfer", socketTransferSource, "", 4},
 			{"__joss_socket_connect_wait", socketConnectSource, "", 4},
-			{"__joss_socket_accept_wait", socketAcceptSource, "", 2},
 			{"__joss_socket_flags", socketAcceptSource, "", 3},
 			{"__joss_socket_mode", socketAcceptSource, "", 2},
 			{"__joss_platform_nonblock_mask", platform, "__joss_socket_nonblock_mask", 0},
 		}
-		if osName == "darwin" {
+		if !dialOnly {
+			owners = append(owners, owner{"__joss_socket_transfer", socketTransferSource, "", 4}, owner{"__joss_socket_accept_wait", socketAcceptSource, "", 2})
+		}
+		if osName == "darwin" && !dialOnly {
 			owners = append(owners, owner{"__joss_darwin_send_once", platform, "__joss_socket_send_once", 3})
 		}
 		if osName == "linux" {
@@ -107,11 +113,13 @@ func emitSocketPolicy(prog *Program, osName, arch string, label func(string), em
 			)
 		}
 	}
-	owners = append(owners,
-		owner{"__joss_socket_tls_wait", adapter, "", 5},
-		owner{"__joss_socket_tls_ready", adapter, "", 3},
-		owner{"__joss_socket_tls_retry", socketTLSSource, "", 5},
-	)
+	if !dialOnly {
+		owners = append(owners,
+			owner{"__joss_socket_tls_wait", adapter, "", 5},
+			owner{"__joss_socket_tls_ready", adapter, "", 3},
+			owner{"__joss_socket_tls_retry", socketTLSSource, "", 5},
+		)
+	}
 	// An application must never be able to shadow a physical operation.
 	for _, name := range []string{"__joss_socket_poll_once", "__joss_socket_recv_once", "__joss_socket_send_once", "__joss_darwin_send_raw",
 		"__joss_socket_connect_once", "__joss_socket_error", "__joss_socket_accept_once", "__joss_socket_fcntl",

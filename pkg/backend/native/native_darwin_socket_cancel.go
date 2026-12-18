@@ -167,6 +167,10 @@ func (b *MachineCodeBuilder) emitDarwinCancellableSocketRead() {
 	b.emitX64Register("Pop", x64RSI, x64RDI)
 	b.emitX64Form("Return")
 
+	b.emitDarwinSocketPoll()
+}
+
+func (b *MachineCodeBuilder) emitDarwinSocketPoll() {
 	b.emitNativeWaitSafepoint("__joss_socket_poll_once", "__joss_io_poll_platform")
 	b.emitX64Register("Push", x64RDI, x64RSI)
 	b.emitX64Form("SubtractSmall", x64RSP, 8)
@@ -288,6 +292,10 @@ func (b *ARM64Builder) emitDarwinCancellableSocketRead() {
 	b.defineLabel(".arm_darwin_transfer_ret")
 	b.emitEpilog(16)
 
+	b.emitDarwinSocketPoll()
+}
+
+func (b *ARM64Builder) emitDarwinSocketPoll() {
 	b.emitNativeWaitSafepoint("__joss_socket_poll_once", "__joss_io_poll_platform")
 	b.emitProlog(16)
 	b.emitLoadImm64(regX1, 2)
@@ -307,54 +315,7 @@ func (b *MachineCodeBuilder) emitDarwinCancellableSocketOps() {
 	const pollfds = 32
 	const pipefds = 48
 
-	b.defineLabel("__joss_socket_fcntl")
-	b.emitX64Register("Push", x64RSI, x64RDI)
-	b.emitX64Form("SubtractSmall", x64RSP, 8)
-	b.emitMovX64(7, 1)
-	b.emitMovX64(6, 2)
-	b.emitMovX64(2, 8)
-	b.emitX64Pair32("Xor32", x64RAX, x64RAX) // no vector arguments to variadic fcntl
-	b.emitPlatformImportCall("c", "fcntl")
-	b.emitJmpLabel(".darwin_socket_int_result")
-
-	b.defineLabel("__joss_socket_connect_once")
-	b.emitX64Register("Push", x64RSI, x64RDI)
-	b.emitX64Form("SubtractSmall", x64RSP, 8)
-	b.emitMovX64(7, 1)
-	b.emitMovX64(6, 2)
-	b.emitMovX64(2, 8)
-	b.emitPlatformImportCall("c", "connect")
-	b.emitJmpLabel(".darwin_socket_int_result")
-
-	b.defineLabel("__joss_socket_error")
-	b.emitX64Register("Push", x64RSI, x64RDI)
-	b.emitX64Form("SubtractSmall", x64RSP, 8)
-	b.emitMovX64(7, 1)               // fd
-	b.emitMovX64(1, 2)               // optval; optlen already in R8
-	b.emitX64MoveInt(x64RSI, 0xffff) // SOL_SOCKET
-	b.emitX64MoveInt(x64RDX, 0x1007) // SO_ERROR
-	b.emitPlatformImportCall("c", "getsockopt")
-	b.emitX64Form("SignExtend32", x64RAX, x64RAX)
-	b.emitJmpLabel(".darwin_socket_int_ret")
-
-	b.defineLabel("__joss_socket_accept_once")
-	b.emitX64Register("Push", x64RSI, x64RDI)
-	b.emitX64Form("SubtractSmall", x64RSP, 8)
-	b.emitMovX64(7, 1)
-	b.emitX64Pair32("Xor32", x64RSI, x64RSI)
-	b.emitX64Pair32("Xor32", x64RDX, x64RDX)
-	b.emitPlatformImportCall("c", "accept")
-	b.defineLabel(".darwin_socket_int_result")
-	b.emitX64Form("SignExtend32", x64RAX, x64RAX)
-	b.emitX64Form("Test", x64RAX, x64RAX)
-	b.emitJgeLabel(".darwin_socket_int_ret")
-	b.emitPlatformImportCall("c", "__error")
-	b.emitX64Form("ReadRegister32", x64RAX, x64RAX)
-	b.emitX64Form("Negate", x64RAX)
-	b.defineLabel(".darwin_socket_int_ret")
-	b.emitX64Form("AddSmall", x64RSP, 8)
-	b.emitX64Register("Pop", x64RDI, x64RSI)
-	b.emitX64Form("Return")
+	b.emitDarwinSocketModeOps()
 
 	// __joss_socket_accept_cancellable(listenFd) -> clientFd or -1
 	b.defineLabel("__joss_socket_accept_cancellable")
@@ -631,44 +592,7 @@ func (b *ARM64Builder) emitDarwinCancellableSocketOps() {
 		b.emitEpilog(128)
 	}
 
-	b.defineLabel("__joss_socket_fcntl")
-	b.emitProlog(16)
-	// Darwin passes the first variadic argument at SP, below saved FP/LR.
-	b.emitSubImm(regSP, regSP, 16)
-	b.emitStr(regX2, regSP, 0)
-	b.emitDynamicImportCall("c", "fcntl")
-	b.emitAddImm(regSP, regSP, 16)
-	b.emitBranch(".arm_darwin_socket_int_result")
-
-	b.defineLabel("__joss_socket_connect_once")
-	b.emitProlog(16)
-	b.emitDynamicImportCall("c", "connect")
-	b.emitBranch(".arm_darwin_socket_int_result")
-
-	b.defineLabel("__joss_socket_error")
-	b.emitProlog(16)
-	b.emitMovReg(regX3, regX1)     // optval
-	b.emitMovReg(regX4, regX2)     // optlen
-	b.emitLoadImm64(regX1, 0xffff) // SOL_SOCKET
-	b.emitLoadImm64(regX2, 0x1007) // SO_ERROR
-	b.emitDynamicImportCall("c", "getsockopt")
-	b.registers.write(&b.text, "arm64.Sxtw", regX0, regX0)
-	b.emitEpilog(16)
-
-	b.defineLabel("__joss_socket_accept_once")
-	b.emitProlog(16)
-	b.emitMovReg(regX1, regXZR)
-	b.emitMovReg(regX2, regXZR)
-	b.emitDynamicImportCall("c", "accept")
-	b.defineLabel(".arm_darwin_socket_int_result")
-	b.registers.write(&b.text, "arm64.Sxtw", regX0, regX0)
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condGE, ".arm_darwin_socket_int_ret")
-	b.emitDynamicImportCall("c", "__error")
-	b.registers.write(&b.text, "arm64.LdrW", regX0, regX0, 0)
-	b.emitSub(regX0, regXZR, regX0)
-	b.defineLabel(".arm_darwin_socket_int_ret")
-	b.emitEpilog(16)
+	b.emitDarwinSocketModeOps()
 
 	// __joss_socket_accept_cancellable(listenFd)
 	b.defineLabel("__joss_socket_accept_cancellable")
@@ -919,4 +843,96 @@ func (b *ARM64Builder) emitDarwinCancellableSocketOps() {
 	b.defineLabel(".arm_darwin_tls_blocking")
 	b.emitTLSStep()
 	restore()
+}
+
+func (b *MachineCodeBuilder) emitDarwinSocketModeOps() {
+	b.defineLabel("__joss_socket_fcntl")
+	b.emitX64Register("Push", x64RSI, x64RDI)
+	b.emitX64Form("SubtractSmall", x64RSP, 8)
+	b.emitMovX64(7, 1)
+	b.emitMovX64(6, 2)
+	b.emitMovX64(2, 8)
+	b.emitX64Pair32("Xor32", x64RAX, x64RAX) // no vector arguments to variadic fcntl
+	b.emitPlatformImportCall("c", "fcntl")
+	b.emitJmpLabel(".darwin_socket_int_result")
+
+	b.defineLabel("__joss_socket_connect_once")
+	b.emitX64Register("Push", x64RSI, x64RDI)
+	b.emitX64Form("SubtractSmall", x64RSP, 8)
+	b.emitMovX64(7, 1)
+	b.emitMovX64(6, 2)
+	b.emitMovX64(2, 8)
+	b.emitPlatformImportCall("c", "connect")
+	b.emitJmpLabel(".darwin_socket_int_result")
+
+	b.defineLabel("__joss_socket_error")
+	b.emitX64Register("Push", x64RSI, x64RDI)
+	b.emitX64Form("SubtractSmall", x64RSP, 8)
+	b.emitMovX64(7, 1)               // fd
+	b.emitMovX64(1, 2)               // optval; optlen already in R8
+	b.emitX64MoveInt(x64RSI, 0xffff) // SOL_SOCKET
+	b.emitX64MoveInt(x64RDX, 0x1007) // SO_ERROR
+	b.emitPlatformImportCall("c", "getsockopt")
+	b.emitX64Form("SignExtend32", x64RAX, x64RAX)
+	b.emitJmpLabel(".darwin_socket_int_ret")
+
+	b.defineLabel("__joss_socket_accept_once")
+	b.emitX64Register("Push", x64RSI, x64RDI)
+	b.emitX64Form("SubtractSmall", x64RSP, 8)
+	b.emitMovX64(7, 1)
+	b.emitX64Pair32("Xor32", x64RSI, x64RSI)
+	b.emitX64Pair32("Xor32", x64RDX, x64RDX)
+	b.emitPlatformImportCall("c", "accept")
+	b.defineLabel(".darwin_socket_int_result")
+	b.emitX64Form("SignExtend32", x64RAX, x64RAX)
+	b.emitX64Form("Test", x64RAX, x64RAX)
+	b.emitJgeLabel(".darwin_socket_int_ret")
+	b.emitPlatformImportCall("c", "__error")
+	b.emitX64Form("ReadRegister32", x64RAX, x64RAX)
+	b.emitX64Form("Negate", x64RAX)
+	b.defineLabel(".darwin_socket_int_ret")
+	b.emitX64Form("AddSmall", x64RSP, 8)
+	b.emitX64Register("Pop", x64RDI, x64RSI)
+	b.emitX64Form("Return")
+}
+
+func (b *ARM64Builder) emitDarwinSocketModeOps() {
+	b.defineLabel("__joss_socket_fcntl")
+	b.emitProlog(16)
+	// Darwin passes the first variadic argument at SP, below saved FP/LR.
+	b.emitSubImm(regSP, regSP, 16)
+	b.emitStr(regX2, regSP, 0)
+	b.emitDynamicImportCall("c", "fcntl")
+	b.emitAddImm(regSP, regSP, 16)
+	b.emitBranch(".arm_darwin_socket_int_result")
+
+	b.defineLabel("__joss_socket_connect_once")
+	b.emitProlog(16)
+	b.emitDynamicImportCall("c", "connect")
+	b.emitBranch(".arm_darwin_socket_int_result")
+
+	b.defineLabel("__joss_socket_error")
+	b.emitProlog(16)
+	b.emitMovReg(regX3, regX1)     // optval
+	b.emitMovReg(regX4, regX2)     // optlen
+	b.emitLoadImm64(regX1, 0xffff) // SOL_SOCKET
+	b.emitLoadImm64(regX2, 0x1007) // SO_ERROR
+	b.emitDynamicImportCall("c", "getsockopt")
+	b.registers.write(&b.text, "arm64.Sxtw", regX0, regX0)
+	b.emitEpilog(16)
+
+	b.defineLabel("__joss_socket_accept_once")
+	b.emitProlog(16)
+	b.emitMovReg(regX1, regXZR)
+	b.emitMovReg(regX2, regXZR)
+	b.emitDynamicImportCall("c", "accept")
+	b.defineLabel(".arm_darwin_socket_int_result")
+	b.registers.write(&b.text, "arm64.Sxtw", regX0, regX0)
+	b.emitCmp(regX0, regXZR)
+	b.emitBranchCond(condGE, ".arm_darwin_socket_int_ret")
+	b.emitDynamicImportCall("c", "__error")
+	b.registers.write(&b.text, "arm64.LdrW", regX0, regX0, 0)
+	b.emitSub(regX0, regXZR, regX0)
+	b.defineLabel(".arm_darwin_socket_int_ret")
+	b.emitEpilog(16)
 }
