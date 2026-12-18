@@ -879,6 +879,11 @@ func (b *ARM64Builder) emitIRFunction(fn *ir.Function) error {
 		return err
 	}
 
+	if err := initializeParkedFrame(fn, layout.stack, len(layout.tempOffsets), func(off int32) {
+		b.registers.frameAccess(&b.text, layout.stack, regXZR, regX29, off, false)
+	}); err != nil {
+		return err
+	}
 	return b.emitBlocks(fn, layout, fn.Blocks)
 }
 

@@ -1634,6 +1634,16 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 	if err := b.registers.parameters(&b.text, abi, frameSize, fn, paramOffsets); err != nil {
 		return err
 	}
+	firstHome := true
+	if err := initializeParkedFrame(fn, abi, fn.NextTempID, func(off int32) {
+		if firstHome {
+			b.emitX64Pair32("Xor32", x64RAX, x64RAX)
+			firstHome = false
+		}
+		b.emitStoreRAXToRBP(off)
+	}); err != nil {
+		return err
+	}
 	if len(fn.Params) > 0 && abi.Register(0) == x64RCX {
 		b.cachedRCXVal = fn.Params[0]
 	}

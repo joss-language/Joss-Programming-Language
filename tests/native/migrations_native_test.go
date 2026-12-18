@@ -53,11 +53,17 @@ public class CreateSync extends Migration {
 		t.Fatalf("build migration CLI: %v\n%s", err, out)
 	}
 	migrate := func() (string, error) {
+		t.Helper()
+		started := time.Now()
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, joss, "migrate")
 		cmd.Dir = dir
 		out, err := cmd.CombinedOutput()
+		if ctx.Err() != nil {
+			t.Fatalf("joss migrate after %s: %v (process: %v)\n%s", time.Since(started), ctx.Err(), err, out)
+		}
+		t.Logf("joss migrate completed in %s (process: %v)", time.Since(started), err)
 		return string(out), err
 	}
 	if out, err := migrate(); err != nil {

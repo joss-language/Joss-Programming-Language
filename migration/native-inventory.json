@@ -11193,7 +11193,9 @@
             "native:Builder.defineLabel",
             "native:Builder.emitBlocks",
             "native:emitSeedLeaf",
+            "native:initializeParkedFrame",
             "native:registerWriter.frame",
+            "native:registerWriter.frameAccess",
             "native:registerWriter.parameters",
             "native:registerWriter.saved"
           ],
@@ -11203,6 +11205,7 @@
           ],
           "go_selection": {
             "registers.frame": 1,
+            "registers.frameAccess": 1,
             "registers.parameters": 1,
             "registers.saved": 1
           }
@@ -11215,12 +11218,14 @@
             "native:Builder.defineLabel",
             "native:Builder.emitBlocks",
             "native:Builder.emitMovX64",
+            "native:Builder.emitStoreRAXToRBP",
             "native:Builder.emitX64Pair32",
             "native:Builder.invalidateRegCache",
             "native:allocateFrameRegisters",
             "native:closureEnvironment",
             "native:countTempOperands",
             "native:emitSeedLeaf",
+            "native:initializeParkedFrame",
             "native:nativeTryBlockDepth",
             "native:registerWriter.frame",
             "native:registerWriter.parameters",
@@ -11231,7 +11236,7 @@
             "defineLabel(fnLabel)"
           ],
           "go_selection": {
-            "emitX64Pair32": 1,
+            "emitX64Pair32": 2,
             "registers.frame": 2,
             "registers.parameters": 1,
             "registers.saved": 2
@@ -16339,6 +16344,7 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
+        "native:Builder.emitIRFunction",
         "native:Builder.emitInstruction",
         "native:Builder.emitStoreTempFromRAX",
         "native:Builder.emitTryCatch"
@@ -21111,6 +21117,23 @@
         }
       ]
     },
+    "native:initializeParkedFrame": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "native:Builder.emitIRFunction"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/native_gc_safepoints.go:initializeParkedFrame",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:publishesEventStack"
+          ]
+        }
+      ]
+    },
     "native:internalFormatSymbol": {
       "family": "instructions",
       "status": "pending",
@@ -22011,6 +22034,24 @@
         }
       ]
     },
+    "native:publishesEventStack": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:initializeParkedFrame",
+        "native:publishesEventStack"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/native_gc_safepoints.go:publishesEventStack",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:publishesEventStack"
+          ]
+        }
+      ]
+    },
     "native:registerWriter.address": {
       "family": "instructions",
       "status": "pending",
@@ -22168,6 +22209,7 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "native:Builder.emitIRFunction",
         "native:Builder.emitInstruction",
         "native:Builder.emitLoadValToReg",
         "native:Builder.emitStoreTempReg",

@@ -3263,6 +3263,33 @@ print(Memory::gcStats()["thread_handles"] == 0)
 	}
 }
 
+// Exercise the first wait immediately after discarding a large temporary.
+// An extra allocation before sleeping could mask an old pointer in the frame.
+func TestDifferential_ParkedStackHomes(t *testing.T) {
+	const source = `private func discard(): int {
+    string $body = str_repeat("x", 2097152)
+    return strlen($body)
+}
+var $task = async {
+    int $count = discard()
+    usleep(1200000)
+    return $count
+}
+int $tries = 0
+while (Memory::gcStats()["parked_threads"] != 1 && $tries < 500) {
+    usleep(1000)
+    $tries = $tries + 1
+}
+int $before = Memory::gcStats()["collections"]
+Memory::gcCollect()
+var $snapshot = Memory::gcStats()
+print($snapshot["parked_threads"] == 1 && $snapshot["collections"] > $before)
+print($snapshot["bytes_live"] < 2097152)
+print(intval(await($task)) == 2097152)
+`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true true true")
+}
+
 // A worker that has moved on to a second payload must not keep a discarded
 // exception alive in its parked context. A catch still in use must survive GC.
 func TestDifferential_ParkedExceptionLifetime(t *testing.T) {

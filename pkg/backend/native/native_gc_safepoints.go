@@ -1,5 +1,46 @@
 package native
 
+import (
+	"github.com/jossecurity/joss/pkg/ir"
+	leaf "github.com/jossecurity/joss/std/compiler/native"
+)
+
+// The scheduler publishes the whole frame, including stack homes that
+// register allocation or a branch may leave unwritten. Initialize those
+// homes before evaluating the first instruction, never when suspending:
+// a catch binding or another local can already be live at suspension.
+func initializeParkedFrame(fn *ir.Function, abi leaf.StackABI, homes int, storeZero func(int32)) error {
+	if !publishesEventStack(fn.Blocks) {
+		return nil
+	}
+	for i := 0; i < homes; i++ {
+		offset, err := abi.Local(len(fn.Params) + i)
+		if err != nil {
+			return err
+		}
+		storeZero(offset)
+	}
+	return nil
+}
+
+func publishesEventStack(blocks []*ir.BasicBlock) bool {
+	for _, bb := range blocks {
+		for _, inst := range bb.Instructions {
+			switch op := inst.(type) {
+			case *ir.ExternCallInst:
+				if op.Symbol == "joss_channel_event_wait" {
+					return true
+				}
+			case *ir.TryCatchInst:
+				if publishesEventStack(op.TryBlocks) || publishesEventStack(op.CatchBlocks) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 const (
 	dataOffGCParkedHead   uint32 = 0x0038
 	dataOffGCParkedLock   uint32 = 0x0040
