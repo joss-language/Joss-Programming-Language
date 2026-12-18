@@ -341,19 +341,20 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	"__joss_win_wait_multiple": domainProcess,
 
 	// os: OS-level memory allocation, console, and raw output
-	"__joss_os_alloc":      domainOS,
-	"__joss_os_write":      domainOS,
-	"__joss_rt_strlen":     domainOS,
-	"__joss_console_write": domainOS,
-	"__joss_panic_report":  domainOS,
-	"__joss_console_line":  domainOS,
-	"__joss_print_string":  domainOS,
-	"__joss_print_i64":     domainOS,
-	"__joss_print_error":   domainOS,
-	"__joss_print_bool":    domainOS,
-	"__joss_print_f64":     domainOS,
-	"__joss_print_mixed":   domainOS,
-	"joss_print_string":    domainOS,
+	"__joss_os_alloc":               domainOS,
+	"__joss_os_write":               domainOS,
+	"__joss_rt_strlen":              domainOS,
+	"__joss_console_write":          domainOS,
+	"__joss_panic_report":           domainOS,
+	"__joss_console_line":           domainOS,
+	"__joss_console_string_payload": domainOS,
+	"__joss_print_string":           domainOS,
+	"__joss_print_i64":              domainOS,
+	"__joss_print_error":            domainOS,
+	"__joss_print_bool":             domainOS,
+	"__joss_print_f64":              domainOS,
+	"__joss_print_mixed":            domainOS,
+	"joss_print_string":             domainOS,
 }
 
 // internalPrivilegedMembers is the canonical registry of static member calls

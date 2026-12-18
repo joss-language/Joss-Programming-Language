@@ -223,6 +223,22 @@ foreach ($two as $item) { echo $item }`, NewEnvironment())
 	}
 }
 
+func TestCatchBindingScope(t *testing.T) {
+	for _, tc := range []struct {
+		prefix    string
+		undefined bool
+	}{{`var $err = "outer"`, false}, {"", true}} {
+		items := analyzeSource(t, `public func readError(): string {
+			`+tc.prefix+`
+			try { throw "inner" } catch ($err) { echo $err }
+			return $err
+		}`, NewEnvironment())
+		if hasCode(items, "JOSS-SYM-001") != tc.undefined {
+			t.Fatalf("prefix=%q diagnostics=%v", tc.prefix, items)
+		}
+	}
+}
+
 func TestLocalReceiverShadowsSameNamedClassAndCountsAsUse(t *testing.T) {
 	items := analyzeSource(t, `public class repository {
   public func first() { return 1 }

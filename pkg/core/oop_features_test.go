@@ -57,6 +57,23 @@ func TestCoreMethodDefaultParameters(t *testing.T) {
 	}
 }
 
+func TestCoreCatchRestoresGlobalAfterRethrow(t *testing.T) {
+	rt, err := executeJossScript(`
+	$err = "outer"
+	$seen = ""
+	try {
+		try { throw "inner" } catch ($err) { throw $err }
+	} catch ($other) { $seen = $other }
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Free()
+	if _, leaked := rt.Variables["other"]; leaked || rt.Variables["err"] != "outer" || rt.Variables["seen"] != "inner" {
+		t.Fatalf("catch leaked=%v outer=%v seen=%v", leaked, rt.Variables["err"], rt.Variables["seen"])
+	}
+}
+
 func TestCoreTryCatchAndThrow(t *testing.T) {
 	src := `
 	$caughtMsg = ""

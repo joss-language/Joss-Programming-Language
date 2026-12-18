@@ -183,6 +183,7 @@ corpo (função/laço) delimita um bloco.
 - `match (valor) { clave, clave => resultado, default => resultado }`: compara
   estritamente, primeiro braço correspondente; sem correspondência/default retorna nulo.
 - `try { ... } catch ($error) { ... }`, `throw expresión`: recuperação em runtime.
+- A variável de `catch` é local ao bloco. Uma variável externa com o mesmo nome mantém seu valor ao sair do bloco, mesmo se o bloco relançar a exceção.
 - `return [expresión]`: sai do callable.
 - `async { ... }`: cria um `Future`; é recolhido com `await($futuro)` ou `await $futuro`.
 - `select { case ... default: ... }`: multiplexação sobre canais.

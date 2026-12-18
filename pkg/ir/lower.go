@@ -1425,7 +1425,16 @@ func (l *Lowerer) lowerTryCatch(s *parser.TryCatchStatement) error {
 	catchType := TypeString
 	ptrTemp := l.currentFn.NewTemp(PtrType(catchType), catchVarName+"_ptr")
 	l.currentFn.EntryBlock.AddInstruction(&AllocaInst{Dest: ptrTemp, AllocType: catchType})
+	// The handler shadows the outer binding only while lowering its body.
+	outer, existed := l.varLocals[catchVarName]
 	l.varLocals[catchVarName] = ptrTemp
+	defer func() {
+		if existed {
+			l.varLocals[catchVarName] = outer
+		} else {
+			delete(l.varLocals, catchVarName)
+		}
+	}()
 
 	// 3. Lower catch block
 	startCatchIdx := len(l.currentFn.Blocks)

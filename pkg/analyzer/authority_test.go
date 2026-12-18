@@ -88,6 +88,7 @@ func TestMemoryAuthorityRequiresDirectUnsafeExternCall(t *testing.T) {
 		`unsafe { __joss_managed_string_length(1) }`,
 		`unsafe { __joss_os_write(1, 1, 1) }`,
 		`unsafe { __joss_console_line(1, 1) }`,
+		`unsafe { __joss_console_string_payload(1, 1) }`,
 		`unsafe { __joss_panic_report(1, 2, 3, 4) }`,
 		`unsafe { joss_print_string(1) }`,
 		`unsafe { __joss_box_value(1, 42) }`,

@@ -376,7 +376,12 @@ func (b *nativeImage) emitManagedOwners(target Target, label func(string), emit 
 			return err
 		}
 		if b.hasRelocTarget("fn___joss_panic_report") {
-			return ir.EmitPanicReport(b.prog, emit)
+			if err := ir.EmitPanicReport(b.prog, emit); err != nil {
+				return err
+			}
+		}
+		if b.hasRelocTarget("fn___joss_console_string_payload") {
+			return ir.EmitConsolePayload(b.prog, emit)
 		}
 		return nil
 	})

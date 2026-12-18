@@ -336,7 +336,7 @@
       "std/mem/value_words.joss:__joss_word_payload": 1,
       "std/mem/value_words.joss:__joss_word_present": 1,
       "std/mem/value_words.joss:__joss_word_truthy": 4,
-      "std/mem/word_format.joss:__joss_console_line": 1,
+      "std/mem/word_format.joss:__joss_console_string_payload": 1,
       "std/mem/word_format.joss:__joss_display_word": 1,
       "std/mem/word_format.joss:__joss_format_i64": 1,
       "std/mem/word_format.joss:__joss_panic_report": 1,
@@ -21321,6 +21321,7 @@
             "native:nativeImage.hasRelocTarget"
           ],
           "references": [
+            "fn___joss_console_string_payload",
             "fn___joss_panic_report"
           ]
         }
@@ -24820,9 +24821,33 @@
             "__joss_console_line"
           ],
           "references": [
+            "__joss_console_string_payload",
             "__joss_console_write",
             "__joss_rt_strlen",
             "__joss_view_storage"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_console_string_payload": {
+      "family": "values",
+      "status": "partial",
+      "callers": [
+        "native:nativeImage.emitManagedOwners",
+        "std/mem/word_format.joss:__joss_console_line",
+        "std/mem/word_format.joss:__joss_panic_report",
+        "symbol:__joss_console_line"
+      ],
+      "joss_owners": [
+        "std/mem/word_format.joss:__joss_console_string_payload"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/word_format.joss:__joss_console_string_payload",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_console_string_payload"
           ]
         }
       ]

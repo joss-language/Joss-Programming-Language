@@ -3693,6 +3693,29 @@ public func main(): int {
 	}
 }
 
+func TestDifferential_CatchShadowing(t *testing.T) {
+	const source = `public func main(): int {
+    var $err = "outer"
+    try {
+        throw "first"
+    } catch ($err) {
+        echo $err
+        try { throw "second" } catch ($err) { echo $err }
+        echo $err
+    }
+    echo $err
+    try { echo "ok" } catch ($err) { echo $err }
+    echo $err
+    return 0
+}`
+	const want = "first second first outer ok outer"
+	out, ok, diagnostics := runInterpreterWithUnits(t, source+"\nmain();", nil)
+	if !ok || diagnostics != "" || strings.Join(strings.Fields(out), " ") != want {
+		t.Errorf("core output=%q diagnostics=%s", out, diagnostics)
+	}
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, want)
+}
+
 func assertJITAndAOTOutput(t *testing.T, cli, source, want string) {
 	t.Helper()
 	dir := t.TempDir()

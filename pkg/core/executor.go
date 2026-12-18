@@ -712,23 +712,40 @@ func (r *Runtime) executeTryCatch(tcs *parser.TryCatchStatement) (result interfa
 				errVal = err
 			}
 
-			// Bind error variable
-			if r.currentFrame != nil {
-				if slot, exists := r.currentFrame.plan.CatchSlots[tcs]; exists {
-					r.bindSlot(slot, errVal)
-				} else {
-					r.Variables[tcs.CatchVar] = errVal
-				}
-			} else {
-				r.Variables[tcs.CatchVar] = errVal
-			}
-
-			// Execute catch block
+			defer r.bindCatch(tcs, errVal)()
 			result = r.executeBlock(tcs.CatchBlock)
 		}
 	}()
 
 	return r.executeBlock(tcs.TryBlock)
+}
+
+// The callable plan reuses a slot by name. Restore the entire binding even
+// when a handler returns or throws through another handler.
+func (r *Runtime) bindCatch(tcs *parser.TryCatchStatement, value interface{}) func() {
+	if frame := r.currentFrame; frame != nil {
+		if index, ok := frame.plan.CatchSlots[tcs]; ok {
+			slot := &frame.slots[index]
+			outer := *slot
+			slot.Clear()
+			slot.Name = outer.Name
+			slot.TypeName = "object"
+			slot.Type = typesystem.Type{Kind: typesystem.Object}
+			slot.Set(value)
+			return func() { *slot = outer }
+		}
+	}
+	name := tcs.CatchVar
+	vars := r.Variables
+	outer, exists := vars[name]
+	vars[name] = value
+	return func() {
+		if exists {
+			vars[name] = outer
+		} else {
+			delete(vars, name)
+		}
+	}
 }
 
 func (r *Runtime) executeThrow(ts *parser.ThrowStatement) interface{} {

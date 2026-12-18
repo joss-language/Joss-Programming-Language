@@ -124,6 +124,19 @@ func EmitWordFormat(prog *Program, needs func(...string) bool, label func(string
 	return nil
 }
 
+// EmitConsolePayload links the shared byte view after console and panic sites.
+func EmitConsolePayload(prog *Program, emit func(*Function) error) error {
+	const name = "__joss_console_string_payload"
+	if prog.Functions[name] != nil {
+		return fmt.Errorf("reserved console payload owner")
+	}
+	linked, err := linkRuntimeFunction(prog, name, wordFormatSource, wordFormatLibrary, TypeI64, TypeI64, TypeI64)
+	if err != nil {
+		return err
+	}
+	return emit(linked.Functions[name])
+}
+
 // EmitPanicReport resolves the diagnostic path after all potential throw sites.
 func EmitPanicReport(prog *Program, emit func(*Function) error) error {
 	const name = "__joss_panic_report"

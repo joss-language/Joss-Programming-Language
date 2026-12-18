@@ -182,6 +182,7 @@ body (function/loop) delimits a block.
 - `match (valor) { clave, clave => resultado, default => resultado }`: compares
   strictly, first matching arm; without match/default returns null.
 - `try { ... } catch ($error) { ... }`, `throw expresión`: runtime recovery.
+- The `catch` variable is local to its block. An outer variable with the same name keeps its value when the block exits, even if the handler rethrows the exception.
 - `return [expresión]`: exits the callable.
 - `async { ... }`: creates a `Future`; collected with `await($futuro)` or `await $futuro`.
 - `select { case ... default: ... }`: multiplexing over channels.
