@@ -9252,10 +9252,12 @@
           "mode": "JIT+AOT",
           "calls": [
             "native:Builder.defineLabel",
+            "native:Builder.emitJaeLabel",
             "native:Builder.emitJgeLabel",
             "native:Builder.emitJmpLabel",
             "native:Builder.emitMovX64",
             "native:Builder.emitPlatformImportCall",
+            "native:Builder.emitSocketSyscall",
             "native:Builder.emitX64Form",
             "native:Builder.emitX64MoveInt",
             "native:Builder.emitX64Pair32",
@@ -9268,7 +9270,7 @@
             "__joss_socket_fcntl"
           ],
           "go_selection": {
-            "emitX64Form": 11,
+            "emitX64Form": 13,
             "emitX64MoveInt": 2,
             "emitX64Pair32": 3,
             "emitX64Register": 5
@@ -11407,6 +11409,7 @@
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinFileAIO",
         "native:Builder.emitDarwinGCClock",
+        "native:Builder.emitDarwinSocketModeOps",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitGCPauseCounters",
         "native:Builder.emitLinuxWorkerCapacity",
@@ -16068,6 +16071,7 @@
       "family": "socket",
       "status": "pending",
       "callers": [
+        "native:Builder.emitDarwinSocketModeOps",
         "native:Builder.emitLinuxSocketAddressPrimitives",
         "native:Builder.emitNativeServer",
         "native:Builder.emitSocketDial",

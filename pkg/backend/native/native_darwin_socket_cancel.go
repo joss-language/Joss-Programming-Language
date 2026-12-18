@@ -862,8 +862,13 @@ func (b *MachineCodeBuilder) emitDarwinSocketModeOps() {
 	b.emitMovX64(7, 1)
 	b.emitMovX64(6, 2)
 	b.emitMovX64(2, 8)
-	b.emitPlatformImportCall("c", "connect")
-	b.emitJmpLabel(".darwin_socket_int_result")
+	// Darwin returns errno in RAX with carry set. The Joss wait policy
+	// consumes negative errno, including EINTR and EINPROGRESS.
+	b.emitSocketSyscall(42, 98)
+	b.emitX64Form("Syscall")
+	b.emitJaeLabel(".darwin_socket_int_ret")
+	b.emitX64Form("Negate", x64RAX)
+	b.emitJmpLabel(".darwin_socket_int_ret")
 
 	b.defineLabel("__joss_socket_error")
 	b.emitX64Register("Push", x64RSI, x64RDI)
