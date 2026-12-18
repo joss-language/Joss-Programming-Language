@@ -698,6 +698,11 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 		outExe += ".exe"
 	}
 
+	environment, err := sealEnvironment(filepath.Dir(filename), nil, target == native.HostTarget())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return "", err
+	}
 	fmt.Printf("🔨 Compilando nativamente: %s -> %s (target: %s)\n", filename, outExe, target.DashString())
 	if trace {
 		fmt.Println("  [trace] 1. Analizando código fuente con frontend...")
@@ -726,11 +731,6 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 	}
 	if trace {
 		fmt.Println("  [trace] 2. Generando Joss Native IR (Lowering)...")
-	}
-	environment, err := buildEnvironment(filepath.Dir(filename))
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return "", err
 	}
 	irProg, err := lowerPreparedProjectWithEnvironment(report.Prepared, filename, environment)
 	if err != nil {

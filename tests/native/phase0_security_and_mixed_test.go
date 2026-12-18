@@ -388,3 +388,65 @@ print(Probe::$value)`
 		t.Fatalf("unauthenticated: %v %q", err, out)
 	}
 }
+
+func TestNative_LocalEnvironmentKey(t *testing.T) {
+	cli := buildJossCLIBinaryForTest(t)
+	dir, home := t.TempDir(), t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	t.Setenv("JOSS_ENV_KEY", "")
+	t.Setenv("JOSS_MASTER_KEY", "")
+	secret := rand.Text()
+	for name, body := range map[string]string{"main.joss": `print("reached-main")
+print(env("LOCAL_ENV_PROBE","missing"))`, "env.joss": "LOCAL_ENV_PROBE=" + secret} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(bin string, args ...string) (string, error) {
+		cmd := exec.Command(bin, args...)
+		cmd.Dir = dir
+		output, err := cmd.CombinedOutput()
+		return string(output), err
+	}
+	var key []byte
+	var path string
+	for _, name := range []string{"first.exe", "second.exe"} {
+		if output, err := run(cli, "build", "main.joss", "-o", name); err != nil {
+			t.Fatalf("automatic build: %v %s", err, output)
+		}
+		paths, err := filepath.Glob(filepath.Join(home, ".joss-env-keys", "*.key"))
+		if err != nil || len(paths) != 1 {
+			t.Fatalf("expected one external key, got %d", len(paths))
+		}
+		path = paths[0]
+		data, err := os.ReadFile(path)
+		if err != nil || len(data) != 64 || key != nil && !bytes.Equal(key, data) {
+			t.Fatal("invalid or replaced key")
+		}
+		key = data
+		image, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || bytes.Contains(image, key) || bytes.Contains(image, []byte(secret)) {
+			t.Fatal("key or configuration leaked into binary")
+		}
+	}
+	if err := os.Remove(filepath.Join(dir, "env.joss")); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(dir, "first.exe")
+	if out, err := run(binary); err != nil || out != "reached-main\n"+secret+"\n" {
+		t.Fatalf("local startup failed: %v", err)
+	}
+	if err := os.WriteFile(path, bytes.Repeat([]byte("0"), 64), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(binary); err == nil || strings.Contains(out, "reached-main") {
+		t.Fatal("accepted wrong key")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(binary); err == nil || strings.Contains(out, "reached-main") {
+		t.Fatal("accepted missing key")
+	}
+}

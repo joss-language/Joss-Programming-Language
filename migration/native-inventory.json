@@ -6537,18 +6537,19 @@
           "mode": "AOT",
           "calls": [
             "native:BuildProgram",
+            "native:HostTarget",
             "native:ParseTarget",
             "native:ValidateAOTCapabilitiesForBackend"
           ]
         }
       ]
     },
-    "joss:executeInlineSourceNativeAnalyzed": {
+    "joss:executeInlineNativePlan": {
       "family": "driver",
       "status": "pending",
       "variants": [
         {
-          "source": "cmd/joss/native_exec.go:executeInlineSourceNativeAnalyzed",
+          "source": "cmd/joss/native_exec.go:executeInlineNativePlan",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
@@ -6658,7 +6659,7 @@
       "status": "pending",
       "callers": [
         "joss:buildNativeProgram",
-        "joss:executeInlineSourceNativeAnalyzed",
+        "joss:executeInlineNativePlan",
         "joss:executeViaNativeLLVMJIT",
         "tester:Runner.runTestFile"
       ],
@@ -6746,7 +6747,7 @@
       "family": "jit",
       "status": "pending",
       "callers": [
-        "joss:executeInlineSourceNativeAnalyzed",
+        "joss:executeInlineNativePlan",
         "joss:executeScript"
       ],
       "variants": [
@@ -19751,7 +19752,8 @@
       "family": "driver",
       "status": "pending",
       "callers": [
-        "joss:executeInlineSourceNativeAnalyzed",
+        "joss:buildNativeProgram",
+        "joss:executeInlineNativePlan",
         "joss:executeScript",
         "joss:executeViaNativeLLVMJIT",
         "joss:handleTargetsCommand",
@@ -20244,7 +20246,7 @@
       "family": "driver",
       "status": "pending",
       "callers": [
-        "joss:executeInlineSourceNativeAnalyzed",
+        "joss:executeInlineNativePlan",
         "joss:executeScript",
         "native:emitterForBuild"
       ],
@@ -20423,7 +20425,7 @@
       "status": "pending",
       "callers": [
         "joss:buildNativeProgram",
-        "joss:executeInlineSourceNativeAnalyzed",
+        "joss:executeInlineNativePlan",
         "joss:executeViaNativeLLVMJIT",
         "native:ValidateAOTCapabilities"
       ],

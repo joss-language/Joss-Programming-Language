@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -122,4 +123,47 @@ func TestPrepareServerDatabaseDefaultsToSQLite(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(project, "database.sqlite")); err != nil || info.Size() == 0 {
 		t.Fatalf("default SQLite database was not persisted: err=%v info=%v", err, info)
 	}
+}
+
+func TestMigrationBatchStopsAndResumes(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("DB", "sqlite")
+	t.Setenv("DB_PATH", "batch.sqlite")
+	t.Setenv("PREFIX", "")
+	t.Setenv("DB_PREFIX", "")
+	migrations := filepath.Join("app", "database", "migrations")
+	if err := os.MkdirAll(migrations, 0700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, body string) {
+		source := "public class " + name + " extends Migration { public func up(): void { " + body + " } }"
+		if err := os.WriteFile(filepath.Join(migrations, name+".joss"), []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("FirstStep", `Schema::create("first_step", func(mixed $t) { $t->id() })`)
+	write("MiddleStep", `throw "stop here"`)
+	write("ThirdStep", `Schema::create("third_step", func(mixed $t) { $t->id() })`)
+	if err := prepareServerDatabase(); err == nil || !strings.Contains(err.Error(), "MiddleStep.joss") {
+		t.Fatalf("expected named failure: %v", err)
+	}
+	db, err := sql.Open("sqlite", "batch.sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	check := func(expected string) {
+		t.Helper()
+		var got string
+		if err := db.QueryRow("SELECT group_concat(migration || ':' || batch, ',') FROM (SELECT migration,batch FROM migration ORDER BY id)").Scan(&got); err != nil || got != expected {
+			t.Fatalf("ledger %q, err %v", got, err)
+		}
+	}
+	check("FirstStep.joss:1")
+	write("MiddleStep", `Schema::create("middle_step", func(mixed $t) { $t->id() })`)
+	if err := prepareServerDatabase(); err != nil {
+		t.Fatal(err)
+	}
+	check("FirstStep.joss:1,MiddleStep.joss:2,ThirdStep.joss:2")
 }

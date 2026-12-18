@@ -28,6 +28,14 @@ func executeInlineSourceNativeWithEnv(virtualName, source string, capture bool, 
 }
 
 func executeInlineSourceNativeAnalyzed(virtualName, source string, capture bool, envOverrides map[string]string, analyze func([]semanticanalyzer.SourceUnit) *core.AnalysisReport) (string, string, int, error) {
+	return executeInlineNativePlan(virtualName, source, capture, envOverrides, analyze, nil)
+}
+
+// A migration batch can reuse one native image while running each up() in
+// a separate process. The image lives only for this invocation.
+type nativeImageRunner func(run func(map[string]string) (string, string, int, error)) (string, string, int, error)
+
+func executeInlineNativePlan(virtualName, source string, capture bool, envOverrides map[string]string, analyze func([]semanticanalyzer.SourceUnit) *core.AnalysisReport, runner nativeImageRunner) (string, string, int, error) {
 	l := parser.NewLexer(source)
 	p := parser.NewParser(l)
 	prog := p.ParseProgram()
@@ -67,7 +75,7 @@ func executeInlineSourceNativeAnalyzed(virtualName, source string, capture bool,
 	}
 
 	// Fast path: Tier-1 in-memory JIT when output streaming is requested.
-	if !capture && len(envOverrides) == 0 {
+	if runner == nil && !capture && len(envOverrides) == 0 {
 		emitter := native.SelectCodeEmitter(native.HostTarget(), false)
 		if jitExe, jitErr := emitter.CompileInMemory(irProg); jitErr == nil {
 			defer jitExe.Free()
@@ -101,6 +109,15 @@ func executeInlineSourceNativeAnalyzed(virtualName, source string, capture bool,
 		return "", "", 1, buildErr
 	}
 
+	if runner != nil {
+		return runner(func(env map[string]string) (string, string, int, error) {
+			return runInlineNativeImage(binPath, capture, env)
+		})
+	}
+	return runInlineNativeImage(binPath, capture, envOverrides)
+}
+
+func runInlineNativeImage(binPath string, capture bool, envOverrides map[string]string) (string, string, int, error) {
 	cmd := exec.Command(binPath)
 	cmd.Env = os.Environ()
 	for key, value := range envOverrides {

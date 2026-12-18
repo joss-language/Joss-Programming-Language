@@ -68,9 +68,6 @@ func prepareServerDatabase() error {
 	default:
 		return fmt.Errorf("no se pudo abrir la base de datos configurada: motor nativo no soportado (driver=%s)", driver)
 	}
-	if err := ensureNativeFrameworkSchema(rt); err != nil {
-		return err
-	}
 	if err := performProjectMigrations(rt, true); err != nil {
 		return fmt.Errorf("ejecutando migraciones pendientes: %w", err)
 	}

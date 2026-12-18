@@ -2,7 +2,9 @@
 
 [Index](README.md)
 
-When a project includes `env.joss` or `.env`, `joss build` encrypts the configuration and packages `env.enc` inside the executable. `joss build web` writes the same format to `build/env.enc`. Set `JOSS_ENV_KEY` or `JOSS_MASTER_KEY` in the process environment at build time and at startup. The first takes precedence. Use the same key for both steps and distribute it separately. A missing or incorrect key stops startup before application code runs.
+With `env.joss`, `joss build` encrypts the configuration and embeds `env.enc` in the executable. When building for the current machine without a key variable, Joss generates a random per-project key in `.joss-env-keys` under the user profile. The executable reads it automatically before starting the application. Keep this directory private. If the key is lost, rebuild from the original file.
+
+For deployment to another machine, set `JOSS_ENV_KEY` or `JOSS_MASTER_KEY` at build time and startup. The first takes precedence. Distribute the key separately. Projects using only `.env`, cross-compilation and `joss build web` require an explicit key. The web package stores `build/env.enc`. A missing or incorrect key prevents startup.
 
 The program uses the authenticated configuration in the package. In development without a package, it uses the first nonempty file it finds. It checks `env.joss` and `.env` in the working directory, followed by `../env.joss` and `../.env`.
 

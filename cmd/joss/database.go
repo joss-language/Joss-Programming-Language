@@ -254,9 +254,6 @@ func prepareDestinationSchema(target string, envMap map[string]string) error {
 	}
 	rt.Env["DB"] = target
 
-	if err := ensureNativeFrameworkSchema(rt); err != nil {
-		return fmt.Errorf("preparando esquema del destino: %w", err)
-	}
 	if err := performProjectMigrations(rt, true); err != nil {
 		return fmt.Errorf("ejecutando migraciones del destino: %w", err)
 	}

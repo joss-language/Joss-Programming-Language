@@ -6,6 +6,8 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 
 	"github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/i18n"
@@ -32,6 +34,11 @@ func performProjectMigrations(rt *core.Runtime, nativeLedger bool) error {
 	}
 
 	if len(files) == 0 {
+		if nativeLedger {
+			if err := ensureNativeFrameworkSchema(rt); err != nil {
+				return err
+			}
+		}
 		fmt.Println(i18n.Tr("migrateNoneFound"))
 		return nil
 	}
@@ -43,8 +50,10 @@ func performProjectMigrations(rt *core.Runtime, nativeLedger bool) error {
 	env := maps.Clone(rt.Env)
 	env["JOSS_VERIFY_MIGRATION_SCHEMA"] = "1"
 	if nativeLedger {
-		const ledger = `print(JSON::stringify(FrameworkSchema::migrationLedger()))`
-		stdout, stderr, exit, err := executeInlineSourceNativeWithEnv("migration_ledger.joss", ledger, true, env)
+		// Bootstrap and query the ledger in one image. Neither needs app/ or plugins.
+		const ledger = `FrameworkSchema::ensure()
+print(JSON::stringify(FrameworkSchema::migrationLedger()))`
+		stdout, stderr, exit, err := executeInlineSourceNativeAnalyzed("<framework-schema-ledger>", ledger, true, env, rt.AnalyzeSourceUnits)
 		if err != nil || exit != 0 {
 			return fmt.Errorf("no se pudo leer el registro nativo de migraciones (exit=%d): %v%s", exit, err, stderr)
 		}
@@ -58,6 +67,22 @@ func performProjectMigrations(rt *core.Runtime, nativeLedger bool) error {
 		executed, batch = state.Applied, state.NextBatch
 	} else {
 		executed = rt.GetExecutedMigrations()
+	}
+
+	// Compile ordinary class-only migrations together. Files containing
+	// top-level statements must keep their original entrypoint semantics.
+	if nativeLedger {
+		var pending []string
+		for _, file := range files {
+			if !executed[filepath.Base(file)] {
+				pending = append(pending, file)
+			}
+		}
+		if len(pending) > 1 {
+			if source, names, ok := migrationBatchSource(pending); ok {
+				return runMigrationBatch(source, pending, names, batch, env)
+			}
+		}
 	}
 
 	// 4. Execute pending migrations
@@ -140,5 +165,74 @@ func performProjectMigrations(rt *core.Runtime, nativeLedger bool) error {
 	} else {
 		fmt.Println(i18n.Tr("migrateCompleted"))
 	}
+	return nil
+}
+
+func migrationBatchSource(files []string) (string, []string, bool) {
+	var body strings.Builder
+	names := make([]string, 0, len(files))
+	body.WriteString(`string $__joss_step = env("JOSS_MIGRATION_STEP", "")
+string $__joss_file = env("JOSS_MIGRATION_FILE", "")
+int $__joss_batch = intval(env("JOSS_MIGRATION_BATCH", "0"))
+guard ($__joss_file != "" && $__joss_batch > 0) : { throw "Invalid migration batch" }
+bool $__joss_ran = false
+`)
+	for i, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return "", nil, false
+		}
+		p := parser.NewParser(parser.NewLexer(string(data)))
+		prog := p.ParseProgram()
+		if len(p.Errors()) != 0 || len(prog.Statements) != 1 {
+			return "", nil, false
+		}
+		class, ok := prog.Statements[0].(*parser.ClassStatement)
+		if !ok || class.Name == nil || class.Body == nil {
+			return "", nil, false
+		}
+		found := false
+		for _, statement := range class.Body.Statements {
+			if method, ok := statement.(*parser.MethodStatement); ok && method.Name.Value == "up" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return "", nil, false
+		}
+		names = append(names, class.Name.Value)
+		fmt.Fprintf(&body, `($__joss_step == "%d") ? {
+    var $__joss_mig%d = new %s()
+    $__joss_mig%d->up()
+    FrameworkSchema::recordMigration($__joss_file, $__joss_batch)
+    $__joss_ran = true
+}
+`, i, i, class.Name.Value, i)
+	}
+	body.WriteString(`guard ($__joss_ran) : { throw "Unknown migration step" }`)
+	return body.String(), names, true
+}
+
+func runMigrationBatch(source string, files, names []string, batch int, env map[string]string) error {
+	_, stderr, exit, err := executeInlineNativePlan("<migration-batch>", source, true, env, core.AnalyzeSourceUnits, func(run func(map[string]string) (string, string, int, error)) (string, string, int, error) {
+		for i, file := range files {
+			name := filepath.Base(file)
+			fmt.Println(i18n.Tr("migrateItem", i18n.M{"name": name, "batch": batch}))
+			fmt.Println(i18n.Tr("migrateRunningUp", i18n.M{"class": names[i]}))
+			env["JOSS_MIGRATION_STEP"] = strconv.Itoa(i)
+			env["JOSS_MIGRATION_FILE"] = name
+			env["JOSS_MIGRATION_BATCH"] = strconv.Itoa(batch)
+			_, stderr, exit, err := run(env)
+			if err != nil || exit != 0 {
+				return "", stderr, exit, fmt.Errorf("migration %s (exit=%d): %v", name, exit, err)
+			}
+		}
+		return "", "", 0, nil
+	})
+	if err != nil || exit != 0 {
+		return fmt.Errorf("migration batch (exit=%d): %v%s", exit, err, stderr)
+	}
+	fmt.Println(i18n.Tr("migrateCompleted"))
 	return nil
 }

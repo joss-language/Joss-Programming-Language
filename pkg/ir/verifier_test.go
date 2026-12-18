@@ -806,3 +806,29 @@ func TestPhase3_ByteViewBoundsProofRejectedOnUncheckedBranch(t *testing.T) {
 		t.Fatal("bounds checked on one byte view must not authorize reads from another")
 	}
 }
+
+func TestVerifyLocalSlotAcrossWords(t *testing.T) {
+	p := NewProgram("wide_slots")
+	f := NewFunction("main", TypeI64)
+	p.AddFunction(f)
+	next := f.NewBlock("read")
+	f.EntryBlock.SetTerminator(&JumpTerminator{Target: next})
+	var last *TempValue
+	for i := 0; i < 137; i++ {
+		slot := f.NewTemp(PtrType(TypeI64), "slot")
+		f.EntryBlock.AddInstruction(&AllocaInst{Dest: slot, AllocType: TypeI64})
+		f.EntryBlock.AddInstruction(&StoreInst{Ptr: slot, Val: NewConstInt(int64(i), TypeI64)})
+		last = f.NewTemp(TypeI64, "read")
+		next.AddInstruction(&LoadInst{Dest: last, Ptr: slot})
+	}
+	next.SetTerminator(&ReturnTerminator{Val: last})
+	if err := NewVerifier().Verify(p); err != nil {
+		t.Fatal(err)
+	}
+	code := f.EntryBlock.Instructions
+	f.EntryBlock.Instructions = code[:len(code)-1]
+	next.AddInstruction(code[len(code)-1])
+	if err := NewVerifier().Verify(p); err == nil || !strings.Contains(err.Error(), "sin inicializar") {
+		t.Fatalf("late store accepted: %v", err)
+	}
+}

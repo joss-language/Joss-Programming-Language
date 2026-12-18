@@ -37,6 +37,29 @@ private class JossEnvironment {
         return __joss_view_snapshot($buffer, $size)
     }
 
+    public static func loadLocal(string $encoded): void {
+        string $id = substr($encoded, 16, 64)
+        string $home = __joss_process_environment("USERPROFILE")
+        ($home == "") ? {
+            $home = __joss_process_environment("HOME")
+        }
+        guard ($home != "" && strlen($id) == 64) : {
+            throw "Local env.enc key unavailable"
+        }
+        int $i = 0
+        while ($i < 64) {
+            guard (strpos("0123456789abcdef", substr($id, $i, 1)) !== false) : {
+                throw "Invalid local env.enc key identifier"
+            }
+            $i++
+        }
+        string $key = JossEnvironment::readCandidate($home . "/.joss-env-keys/" . $id . ".key")
+        guard (strlen($key) == 64) : {
+            throw "Missing local env.enc key. Rebuild with JOSS_ENV_KEY for deployment."
+        }
+        JossEnvironment::load(__joss_open_environment(substr($encoded, 80), $key))
+    }
+
     private static func readFile(): string {
         string $source = JossEnvironment::readCandidate("env.joss")
         ($source == "") ? {
@@ -100,6 +123,11 @@ public func __joss_builtin_env(string $key, mixed $fallback = "") : string {
 
 // Called by the native initializer before application statics and main.
 public func __joss_environment_boot(string $encoded) : void {
+    // JOSSKEY1 and a 32-byte project identifier, hex encoded by lowering.
+    (substr($encoded, 0, 16) == "4a4f53534b455931") ? {
+        JossEnvironment::loadLocal($encoded)
+        return
+    }
     string $password = __joss_process_environment("JOSS_ENV_KEY")
     ($password == "") ? {
         $password = __joss_process_environment("JOSS_MASTER_KEY")

@@ -2,7 +2,9 @@
 
 [Índice](README.md)
 
-Se o projeto incluir `env.joss` ou `.env`, `joss build` criptografa a configuração e empacota `env.enc` dentro do executável. `joss build web` grava o mesmo formato em `build/env.enc`. Defina `JOSS_ENV_KEY` ou `JOSS_MASTER_KEY` no ambiente do processo ao compilar e ao iniciar o programa. A primeira tem prioridade. Use a mesma chave nas duas etapas e distribua-a separadamente. Uma chave ausente ou incorreta interrompe a inicialização antes da execução do código da aplicação.
+Com `env.joss`, `joss build` criptografa a configuração e inclui `env.enc` no executável. Ao compilar para a máquina atual sem variáveis de chave, o Joss gera uma chave aleatória por projeto em `.joss-env-keys` no perfil do usuário. O executável lê a chave automaticamente antes de iniciar a aplicação. Mantenha essa pasta privada. Se perder a chave, compile novamente a partir do arquivo original.
+
+Para distribuir o programa em outra máquina, defina `JOSS_ENV_KEY` ou `JOSS_MASTER_KEY` ao compilar e ao iniciar o programa. A primeira tem prioridade. Distribua a chave separadamente. Projetos que usam apenas `.env`, compilação cruzada e `joss build web` exigem uma chave explícita. O pacote web armazena `build/env.enc`. Uma chave ausente ou incorreta impede a inicialização.
 
 O programa usa a configuração autenticada do pacote. Durante o desenvolvimento sem pacote, usa o primeiro arquivo não vazio que encontrar. Primeiro procura `env.joss` e `.env` no diretório de trabalho, depois `../env.joss` e `../.env`.
 

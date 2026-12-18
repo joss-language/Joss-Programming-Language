@@ -1,7 +1,6 @@
 package ir
 
 import (
-	"maps"
 	"math"
 
 	"github.com/jossecurity/joss/pkg/typesystem"
@@ -529,55 +528,69 @@ func (g *verificationGraph) verifyLocalSlotInit(nodes []*verificationNode) {
 	if len(slots) == 0 {
 		return
 	}
-	inInit := make(map[*verificationNode]map[int]bool, len(nodes))
-	outInit := make(map[*verificationNode]map[int]bool, len(nodes))
-	for _, n := range nodes {
-		inInit[n] = make(map[int]bool)
-		outInit[n] = make(map[int]bool)
+	// Slot IDs may be sparse. Compact them once and propagate stores by
+	// union. There are no kills in this may-init analysis, so each outgoing
+	// set only grows. Reconstruct entry sets separately for instruction order.
+	index := make(map[int]int, len(slots))
+	for id := range slots {
+		index[id] = len(index)
+	}
+	words := (len(slots) + 63) / 64
+	out := make(map[*verificationNode][]uint64, len(nodes))
+	bits := make([]uint64, words*len(nodes))
+	for i, n := range nodes {
+		row := bits[i*words : (i+1)*words]
+		out[n] = row
+		for _, use := range n.uses {
+			pos, ok := index[use.value.ID]
+			if !ok || use.index >= len(n.block.Instructions) {
+				continue
+			}
+			if st, ok := n.block.Instructions[use.index].(*StoreInst); ok {
+				if ptr, ok := st.Ptr.(*TempValue); ok && ptr.ID == use.value.ID {
+					row[pos/64] |= uint64(1) << (pos % 64)
+				}
+			}
+		}
+	}
+	merge := func(dst []uint64, n *verificationNode) bool {
+		changed := false
+		for _, pred := range n.pred {
+			for w, value := range out[pred] {
+				if value&^dst[w] != 0 {
+					dst[w] |= value
+					changed = true
+				}
+			}
+		}
+		return changed
 	}
 	for changed := true; changed; {
 		changed = false
 		for _, n := range nodes {
-			cur := make(map[int]bool)
-			for _, pred := range n.pred {
-				for id := range outInit[pred] {
-					cur[id] = true
-				}
-			}
-			inInit[n] = cur
-			next := maps.Clone(cur)
-			for _, use := range n.uses {
-				id := use.value.ID
-				if !slots[id] || use.index >= len(n.block.Instructions) {
-					continue
-				}
-				if st, ok := n.block.Instructions[use.index].(*StoreInst); ok {
-					if ptr, ok := st.Ptr.(*TempValue); ok && ptr.ID == id {
-						next[id] = true
-					}
-				}
-			}
-			if !maps.Equal(next, outInit[n]) {
-				outInit[n] = next
+			if merge(out[n], n) {
 				changed = true
 			}
 		}
 	}
 	reported := make(map[int]bool)
+	cur := make([]uint64, words)
 	for _, n := range nodes {
-		cur := maps.Clone(inInit[n])
+		clear(cur)
+		merge(cur, n)
 		for _, use := range n.uses {
 			id := use.value.ID
-			if !slots[id] || use.index >= len(n.block.Instructions) {
+			pos, tracked := index[id]
+			if !tracked || use.index >= len(n.block.Instructions) {
 				continue
 			}
 			switch inst := n.block.Instructions[use.index].(type) {
 			case *StoreInst:
 				if ptr, ok := inst.Ptr.(*TempValue); ok && ptr.ID == id {
-					cur[id] = true
+					cur[pos/64] |= uint64(1) << (pos % 64)
 				}
 			case *LoadInst:
-				if ptr, ok := inst.Ptr.(*TempValue); ok && ptr.ID == id && !cur[id] && !reported[id] {
+				if ptr, ok := inst.Ptr.(*TempValue); ok && ptr.ID == id && cur[pos/64]&(uint64(1)<<(pos%64)) == 0 && !reported[id] {
 					reported[id] = true
 					g.v.addError("lectura de slot local %s sin inicializar en %s de @%s", ptr, n.block.Label, g.fn.Name)
 				}

@@ -205,6 +205,10 @@ func buildEnvironment(dir string) ([]byte, error) {
 
 // Web metadata must come from the same authenticated input as the package.
 func packageEnvironment(dir string, webPort *string) ([]byte, error) {
+	return sealEnvironment(dir, webPort, false)
+}
+
+func sealEnvironment(dir string, webPort *string, local bool) ([]byte, error) {
 	for _, name := range []string{"env.joss", ".env", "env.enc", ".env.enc"} {
 		path := filepath.Join(dir, name)
 		data, err := os.ReadFile(path)
@@ -217,11 +221,16 @@ func packageEnvironment(dir string, webPort *string) ([]byte, error) {
 		if name == "env.joss" && len(data) == 0 {
 			if other, readErr := os.ReadFile(filepath.Join(dir, ".env")); readErr == nil {
 				data = other
+				name = ".env"
 			} else if !os.IsNotExist(readErr) {
 				return nil, readErr
 			}
 		}
 		master, err := crypto.ResolveEnvEncryptionKey()
+		var prefix []byte
+		if err != nil && local && name == "env.joss" {
+			master, prefix, err = localEnvironmentKey(dir)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
@@ -252,7 +261,7 @@ func packageEnvironment(dir string, webPort *string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return append(salt, sealed...), nil
+		return append(append(prefix, salt...), sealed...), nil
 	}
 	return nil, nil
 }
