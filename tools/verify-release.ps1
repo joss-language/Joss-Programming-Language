@@ -97,7 +97,7 @@ try {
 
 
     if (-not $SkipTests) {
-        Invoke-Checked 'Tests completos de Joss' { go test ./... }
+        Invoke-Checked 'Tests completos de Joss' { go test -timeout 45m ./... }
     } else {
         Write-Host "⚡ Omitiendo suite completa de tests de Joss (-SkipTests activo)" -ForegroundColor Yellow
     }

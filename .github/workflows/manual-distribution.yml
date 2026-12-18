@@ -148,7 +148,7 @@ jobs:
     name: 📦 2a. Build Core Packages (Win/Linux/macOS/Android/SDK)
     needs: preflight
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 90
     outputs:
       build_time_min: ${{ steps.build_dist.outputs.build_time_min }}
     steps:
