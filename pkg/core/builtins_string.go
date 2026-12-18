@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jossecurity/joss/pkg/crypto"
 	"github.com/jossecurity/joss/pkg/diagnostics"
@@ -131,47 +132,25 @@ func (r *Runtime) callBuiltinString(name string, args []interface{}) (interface{
 
 	case "substr":
 		if len(args) >= 2 {
-			str := fmt.Sprintf("%v", args[0])
-			start := 0
-			switch v := args[1].(type) {
-			case int:
-				start = v
-			case int64:
-				start = int(v)
+			str, ok := args[0].(string)
+			if !ok {
+				str = fmt.Sprint(args[0])
 			}
-			runes := []rune(str)
-			rLen := len(runes)
-			if start < 0 {
-				start = rLen + start
-				if start < 0 {
-					start = 0
-				}
-			}
-			if start > rLen {
-				return "", true
-			}
-			if len(args) >= 3 {
-				length := 0
-				switch v := args[2].(type) {
+			index := func(v any) int {
+				switch n := v.(type) {
 				case int:
-					length = v
+					return n
 				case int64:
-					length = int(v)
+					return int(n)
 				}
-				if length < 0 {
-					end := rLen + length
-					if end <= start {
-						return "", true
-					}
-					return string(runes[start:end]), true
-				}
-				end := start + length
-				if end > rLen {
-					end = rLen
-				}
-				return string(runes[start:end]), true
+				return 0
 			}
-			return string(runes[start:]), true
+			start := index(args[1])
+			length := len(str)
+			if len(args) > 2 {
+				length = index(args[2])
+			}
+			return runeSubstring(str, start, length), true
 		}
 		return "", true
 
@@ -386,8 +365,11 @@ func (r *Runtime) callBuiltinString(name string, args []interface{}) (interface{
 			if args[0] == nil {
 				return int64(0), true
 			}
-			str := fmt.Sprintf("%v", args[0])
-			return int64(len([]rune(str))), true
+			str, ok := args[0].(string)
+			if !ok {
+				str = fmt.Sprint(args[0])
+			}
+			return int64(utf8.RuneCountInString(str)), true
 		}
 		return int64(0), true
 
@@ -815,4 +797,42 @@ func jossTOTPVerify(secret, code string, unixTime int64) bool {
 		}
 	}
 	return false
+}
+
+// Keep the oracle's rune offsets and malformed UTF-8 replacement behavior.
+// Copy only the result so a short token cannot keep the entire source alive.
+func runeSubstring(s string, start, length int) string {
+	if start < 0 || length < 0 {
+		count := utf8.RuneCountInString(s)
+		if start < 0 {
+			start = max(0, count+start)
+		}
+		if start >= count {
+			return ""
+		}
+		if length < 0 {
+			length = count + length - start
+		}
+	}
+	if start >= len(s) || length <= 0 {
+		return ""
+	}
+	end := start + min(length, len(s)-start)
+	first, last := len(s), len(s)
+	n := 0
+	for pos := range s {
+		if n == start {
+			first = pos
+		}
+		if n == end {
+			last = pos
+			break
+		}
+		n++
+	}
+	part := s[first:last]
+	if !utf8.ValidString(part) {
+		return string([]rune(part))
+	}
+	return strings.Clone(part)
 }

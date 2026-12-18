@@ -4859,3 +4859,22 @@ public func snapshotBytes(): string {
 echo base64_encode(snapshotBytes())
 `)
 }
+
+func TestSelfHostLexerLongestSymbol(t *testing.T) {
+	var symbols []string
+	var want strings.Builder
+	col := 1
+	for _, def := range parser.SymbolDefinitions() {
+		symbols = append(symbols, def.Literal)
+		fmt.Fprintf(&want, "%d:%s;\n", col, def.Literal)
+		col += len(def.Literal) + 1
+	}
+	source := fmt.Sprintf(`var $lex = new CompilerLexer("%s")
+foreach ($lex->tokenize() as $token) {
+    ($token->kind == "symbol") ? {
+        echo strval($token->column) . ":" . $token->lexeme . ";"
+    }
+}
+`, strings.Join(symbols, " "))
+	assertManagedOutput(t, []byte(source), want.String())
+}

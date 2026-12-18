@@ -7,14 +7,20 @@ public class CompilerLexer {
     public int $column = 1
     public string $error = ""
     public array<CompilerToken> $tokens = []
-    private bool $afterDollar = false
-    private map<string, bool> $keywordMap = {
+    private map<string, bool> $symbolMap = {
+}
+private bool $afterDollar = false
+private map<string, bool> $keywordMap = {
 }
 private map<string, bool> $removedKeywordMap = {
 }
 
 Init(string $source) {
     $this->source = $source
+    array<string> $symbols = ["!==", "===", "<=>", "...", "?->", "??=", "==", "!=", "<=", ">=", "<<", ">>", "&&", "||", "++", "--", "..", "->", "::", "|>", "??", "=>", "+=", "-=", "*=", "/=", "=", "+", "-", "!", "*", "&", "/", "%", "<", ">", ",", ";", ":", "?", "(", ")", "{", "}", "[", "]", ".", "|", "$"]
+    foreach ($symbols as $symbol) {
+        $this->symbolMap [$symbol] = true
+    }
     foreach ($this->canonicalKeywords() as $kw) {
         $this->keywordMap [$kw] = true
     }
@@ -71,7 +77,7 @@ public func tokenize(): array<CompilerToken> {
             continue
         }
         int $startColumn = $this->column
-        string $symbol = $this->scanSymbol()
+        string $symbol = $this->scanSymbol($char, $pair)
         ($symbol != "") ? {
             $this->afterDollar = ($symbol == "$")
             $this->tokens = array_push($this->tokens, new CompilerToken("symbol", $symbol, $this->line, $startColumn))
@@ -211,13 +217,20 @@ private func skipBlockComment(): void {
     $this->advance(2)
 }
 
-private func scanSymbol(): string {
-    array<string> $symbols = ["!==", "===", "<=>", "...", "?->", "??=", "==", "!=", "<=", ">=", "<<", ">>", "&&", "||", "++", "--", "..", "->", "::", "|>", "??", "=>", "+=", "-=", "*=", "/=", "=", "+", "-", "!", "*", "&", "/", "%", "<", ">", ",", ";", ":", "?", "(", ")", "{", "}", "[", "]", ".", "|", "$"]
-    foreach ($symbols as $symbol) {
-        (substr($this->source, $this->cursor, strlen($symbol)) == $symbol) ? {
-            $this->advance(strlen($symbol))
-            return $symbol
-        }
+private func scanSymbol(string $char, string $pair): string {
+    // Maximal munch. Reuse the lookahead already read for comments.
+    string $candidate = substr($this->source, $this->cursor, 3)
+    (isset($this->symbolMap [$candidate])) ? {
+        $this->advance(strlen($candidate))
+        return $candidate
+    }
+    (isset($this->symbolMap [$pair])) ? {
+        $this->advance(strlen($pair))
+        return $pair
+    }
+    (isset($this->symbolMap [$char])) ? {
+        $this->advance(1)
+        return $char
     }
     return ""
 }
@@ -227,12 +240,12 @@ private func canonicalKeywords() : array<string> {
     return $keywords
 }
 
-private func canonicalRemovedKeywords(): array<string> {
+private func canonicalRemovedKeywords() : array<string> {
     array<string> $removed = ["function", "import", "@import", "use", "Use", "Import", "namespace", "Namespace"]
     return $removed
 }
 
-private func isKeyword(string $lexeme): bool {
+private func isKeyword(string $lexeme) : bool {
     return isset($this->keywordMap [$lexeme])
 }
 
