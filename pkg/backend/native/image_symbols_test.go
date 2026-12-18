@@ -84,3 +84,58 @@ func TestSavedHandlerOffset(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedTraceSize(t *testing.T) {
+	fn := ir.NewFunction("caller", ir.TypeVoid)
+	const sites = 128
+	for _, arch := range []string{"amd64", "arm64"} {
+		t.Run(arch, func(t *testing.T) {
+			var image *nativeImage
+			var push func(*ir.Function, int)
+			var pop, enter, leave, ret func()
+			target := Target{OS: "linux", Arch: arch}
+			if arch == "amd64" {
+				b := NewMachineCodeBuilder(target, false)
+				b.usesAsync = true
+				image, push, pop = &b.nativeImage, b.emitPushNativeStackFrame, b.emitPopNativeStackFrame
+				enter, leave, ret = b.emitTraceEnterBody, b.emitTraceLeaveBody, func() { b.emitX64Form("Return") }
+			} else {
+				b := NewARM64Builder(target, false)
+				b.usesAsync = true
+				image, push, pop = &b.nativeImage, b.emitPushNativeStackFrame, b.emitPopNativeStackFrame
+				enter, leave, ret = b.emitTraceEnterBody, b.emitTraceLeaveBody, func() { b.emitRet(regX30) }
+			}
+			image.emitTraceHelpers(enter, leave, ret)
+			if image.text.Len() != 0 {
+				t.Fatal("unused trace helpers emitted")
+			}
+			for i := 1; i <= sites; i++ {
+				push(fn, i)
+				pop()
+			}
+			image.emitTraceHelpers(enter, leave, ret)
+			if image.registers.err != nil {
+				t.Fatal(image.registers.err)
+			}
+			for _, key := range []string{".trace_enter", ".trace_leave"} {
+				if _, ok := image.labels[key]; !ok {
+					t.Fatal("missing", key)
+				}
+				count := 0
+				for _, r := range image.relocs {
+					if r.targetLabel == key {
+						count++
+					}
+				}
+				if count != sites {
+					t.Fatalf("%s referenced %d times", key, count)
+				}
+			}
+			// Each pair needs a string address and two branches, plus a fixed
+			// allowance for the two helpers independent of call count.
+			if got := image.text.Len(); got > sites*20+384 {
+				t.Fatalf("%d trace sites took %d bytes", sites, got)
+			}
+		})
+	}
+}

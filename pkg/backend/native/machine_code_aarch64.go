@@ -736,7 +736,7 @@ type arm64FrameLayout struct {
 	paramOffsets map[string]int32
 	regAlloc     *RegAllocResult
 
-	inTryDepth    int
+	nativeTryRegion
 	tryFrameBase  uint32
 	tryBlockDepth map[*ir.BasicBlock]int
 }
@@ -930,11 +930,9 @@ func (b *ARM64Builder) emitTryCatch(fn *ir.Function, layout *arm64FrameLayout, t
 	b.emitAdd(regX9, regX29, regX9)
 	b.emitPushTryFrame(catchEntryLbl)
 
-	layout.inTryDepth++
-	if err := b.emitBlocks(fn, layout, tc.TryBlocks); err != nil {
+	if err := layout.protected(catchEntryLbl, func() error { return b.emitBlocks(fn, layout, tc.TryBlocks) }); err != nil {
 		return err
 	}
-	layout.inTryDepth--
 
 	// The normal exit drops this handler. The throw path already dropped it.
 	b.emitPopTryFrames(layout, layout.inTryDepth+1, layout.inTryDepth)
@@ -1311,6 +1309,14 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		b.emitExternCall(layout, i)
 
 	case *ir.ThrowInst:
+		if layout.localCatch != "" && layout.regAlloc == nil {
+			b.emitLoadValToReg(layout, regX0, i.Val)
+			b.emitLoadDataAddr(regX1, dataOffExceptionVal)
+			b.emitStr(regX0, regX1, 0)
+			b.emitPopTryFrames(layout, layout.inTryDepth, layout.inTryDepth-1)
+			b.emitBranch(layout.localCatch)
+			return nil
+		}
 		b.emitPushNativeStackFrame(fn, i.SourceLine)
 		b.emitLoadValToReg(layout, regX0, i.Val)
 		b.emitCall(nativeExceptionTarget(fn))
@@ -1324,25 +1330,42 @@ func (b *ARM64Builder) emitPushNativeStackFrame(fn *ir.Function, line int) {
 	if frame == "" {
 		return
 	}
+	b.emitLoadStringAddr(regX13, frame)
+	if !b.usesAsync {
+		b.emitTraceEnterBody()
+		return
+	}
+	b.emitCall(".trace_enter")
+}
+
+func (b *ARM64Builder) emitPopNativeStackFrame() {
+	if !b.usesAsync {
+		b.emitTraceLeaveBody()
+		return
+	}
+	b.emitCall(".trace_leave")
+}
+
+// The frame text arrives in X13. The matching leave preserves the call result.
+func (b *ARM64Builder) emitTraceEnterBody() {
 	countLabel := fmt.Sprintf(".arm_stack_push_count_%d", b.text.Len())
 	b.emitLoadDataAddr(regX9, dataOffCallStackDepth)
 	b.emitLdr(regX10, regX9, 0)
 	b.emitLoadImm64(regX11, nativeCallStackMaxFrames)
 	b.emitCmp(regX10, regX11)
 	b.emitBranchCond(condGE, countLabel)
-	b.emitLoadDataAddr(regX11, dataOffCallStackFrames)
+	b.emitAddImm(regX11, regX9, dataOffCallStackFrames-dataOffCallStackDepth)
 	b.emitLoadImm64(regX12, 8)
 	b.emitMul(regX12, regX10, regX12)
 	b.emitAdd(regX11, regX11, regX12)
-	b.emitLoadStringAddr(regX12, frame)
-	b.emitStr(regX12, regX11, 0)
+	b.emitStr(regX13, regX11, 0)
 	b.defineLabel(countLabel)
 	// Count even omitted frames so the matching pops preserve the outer trace.
 	b.emitAddImm(regX10, regX10, 1)
 	b.emitStr(regX10, regX9, 0)
 }
 
-func (b *ARM64Builder) emitPopNativeStackFrame() {
+func (b *ARM64Builder) emitTraceLeaveBody() {
 	doneLabel := fmt.Sprintf(".arm_stack_pop_done_%d", b.text.Len())
 	b.emitLoadDataAddr(regX9, dataOffCallStackDepth)
 	b.emitLdr(regX10, regX9, 0)
@@ -2315,7 +2338,11 @@ func (b *ARM64Builder) emitProgram(prog *ir.Program, jitMode bool) error {
 			return err
 		}
 	}
-	return b.emitManagedOwners(b.target, b.defineLabel, b.emitIRFunction, func() error { return b.registers.err })
+	if err := b.emitManagedOwners(b.target, b.defineLabel, b.emitIRFunction, func() error { return b.registers.err }); err != nil {
+		return err
+	}
+	b.emitTraceHelpers(b.emitTraceEnterBody, b.emitTraceLeaveBody, func() { b.emitRet(regX30) })
+	return b.registers.err
 }
 
 // Compile translates verified ARM64 IR into a standalone ELF64, Mach-O, or PE32+ executable.

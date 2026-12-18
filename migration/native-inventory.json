@@ -7028,9 +7028,7 @@
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPanicHelpers",
-        "native:Builder.emitPopNativeStackFrame",
         "native:Builder.emitPromoteSharedRequestArena",
-        "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitRawMemoryPrimitives",
         "native:Builder.emitSchedSpinLock",
         "native:Builder.emitSocketDial",
@@ -7046,6 +7044,8 @@
         "native:Builder.emitTerminator",
         "native:Builder.emitThreadContextHelpers",
         "native:Builder.emitThreadContextInit",
+        "native:Builder.emitTraceEnterBody",
+        "native:Builder.emitTraceLeaveBody",
         "native:Builder.emitTryCatch",
         "native:Builder.emitUnixProcess",
         "native:Builder.emitWindowsCancellableProcessWait",
@@ -7604,7 +7604,7 @@
         "native:Builder.emitNativePageSize",
         "native:Builder.emitNativeTime",
         "native:Builder.emitPopTryFrames",
-        "native:Builder.emitPushNativeStackFrame",
+        "native:Builder.emitTraceEnterBody",
         "native:Builder.emitTryCatch",
         "native:Builder.emitWindowsOverlappedStreamOperation",
         "native:Builder.emitWindowsProcess",
@@ -7665,13 +7665,13 @@
         "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
-        "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitPushTryFrame",
         "native:Builder.emitSocketTLSWait",
         "native:Builder.emitStreamOpen",
         "native:Builder.emitTaskCancelCallback",
         "native:Builder.emitThreadContextInit",
         "native:Builder.emitThreadDataAddress",
+        "native:Builder.emitTraceEnterBody",
         "native:Builder.emitUnixProcess",
         "native:Builder.emitWindowsCancellableProcessWait",
         "native:Builder.emitWindowsCancellableSocketOps",
@@ -7864,6 +7864,7 @@
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitGranDBAndStdlibARM64",
         "native:Builder.emitInactiveFileIO",
+        "native:Builder.emitInstruction",
         "native:Builder.emitLinuxCancellableProcessWait",
         "native:Builder.emitLinuxCancellableSocketOps",
         "native:Builder.emitLinuxCancellableSocketRead",
@@ -7961,9 +7962,7 @@
         "native:Builder.emitNativeServer",
         "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWorkerCapacity",
-        "native:Builder.emitPopNativeStackFrame",
         "native:Builder.emitPromoteSharedRequestArena",
-        "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitSchedSpinLock",
         "native:Builder.emitSocketTLS",
         "native:Builder.emitStreamErrorBranch",
@@ -7973,6 +7972,8 @@
         "native:Builder.emitTerminator",
         "native:Builder.emitThreadContextHelpers",
         "native:Builder.emitThreadContextInit",
+        "native:Builder.emitTraceEnterBody",
+        "native:Builder.emitTraceLeaveBody",
         "native:Builder.emitUnixProcess",
         "native:Builder.emitWindowsCancellableProcessWait",
         "native:Builder.emitWindowsCancellableSocketOps",
@@ -8050,7 +8051,9 @@
         "native:Builder.emitNativeServer",
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
+        "native:Builder.emitPopNativeStackFrame",
         "native:Builder.emitPromoteSharedRequestArena",
+        "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitSocketTLSWait",
         "native:Builder.emitTLSStep",
         "native:Builder.emitThreadDataAddress",
@@ -8194,7 +8197,9 @@
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPanicHelpers",
+        "native:Builder.emitPopNativeStackFrame",
         "native:Builder.emitPromoteSharedRequestArena",
+        "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitSocketDial",
         "native:Builder.emitSocketTLSWait",
         "native:Builder.emitTLSStep",
@@ -8546,9 +8551,7 @@
         "native:Builder.emitNativeServer",
         "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWorkerCapacity",
-        "native:Builder.emitPopNativeStackFrame",
         "native:Builder.emitPromoteSharedRequestArena",
-        "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitSchedSpinLock",
         "native:Builder.emitSocketTLS",
         "native:Builder.emitStreamErrorBranch",
@@ -8558,6 +8561,8 @@
         "native:Builder.emitTerminator",
         "native:Builder.emitThreadContextHelpers",
         "native:Builder.emitThreadContextInit",
+        "native:Builder.emitTraceEnterBody",
+        "native:Builder.emitTraceLeaveBody",
         "native:Builder.emitUnixProcess",
         "native:Builder.emitWindowsCancellableProcessWait",
         "native:Builder.emitWindowsCancellableSocketOps",
@@ -11311,6 +11316,7 @@
           "mode": "JIT+AOT",
           "calls": [
             "native:Builder.emitAddImm",
+            "native:Builder.emitBranch",
             "native:Builder.emitCall",
             "native:Builder.emitCmp",
             "native:Builder.emitExternCall",
@@ -11325,6 +11331,7 @@
             "native:Builder.emitLoadValToReg",
             "native:Builder.emitMovReg",
             "native:Builder.emitPopNativeStackFrame",
+            "native:Builder.emitPopTryFrames",
             "native:Builder.emitPushNativeStackFrame",
             "native:Builder.emitStoreTempReg",
             "native:Builder.emitStr",
@@ -11357,6 +11364,7 @@
           ],
           "dynamic": [
             "b.emitExternCall(layout, i)",
+            "emitBranch(layout.localCatch)",
             "emitCall(fnLabel)",
             "emitCall(fnLabel.Label)",
             "emitCall(nativeExceptionTarget(fn))",
@@ -11383,6 +11391,7 @@
             "native:Builder.emitInlineScalar",
             "native:Builder.emitInstruction",
             "native:Builder.emitIntegerComparison",
+            "native:Builder.emitJmpLabel",
             "native:Builder.emitLeaRAXString",
             "native:Builder.emitLoadRAXFromRBP",
             "native:Builder.emitLoadValToR8",
@@ -11395,6 +11404,7 @@
             "native:Builder.emitMovRAXData",
             "native:Builder.emitMovX64",
             "native:Builder.emitPopNativeStackFrame",
+            "native:Builder.emitPopTryFrames",
             "native:Builder.emitPushNativeStackFrame",
             "native:Builder.emitStoreRAXToRBP",
             "native:Builder.emitStoreTempFromRAX",
@@ -11430,7 +11440,8 @@
             "b.emitCallWithArgs(layout, fnLabel.Label, i.Args)",
             "b.emitCallWithArgs(layout, label.Label, i.Args)",
             "b.emitExternCall(layout, i)",
-            "emitCallLabel(nativeExceptionTarget(fn))"
+            "emitCallLabel(nativeExceptionTarget(fn))",
+            "emitJmpLabel(layout.localCatch)"
           ],
           "go_selection": {
             "emitX64Form": 31,
@@ -11683,7 +11694,7 @@
         "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitNativeFileStreams",
-        "native:Builder.emitPushNativeStackFrame",
+        "native:Builder.emitTraceEnterBody",
         "native:Builder.emitUnixProcess",
         "native:Builder.emitWindowsCancellableSocketOps"
       ],
@@ -11733,7 +11744,7 @@
         "native:Builder.emitLinuxWorkerCapacity",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeWorkerCapacity",
-        "native:Builder.emitPopNativeStackFrame",
+        "native:Builder.emitTraceLeaveBody",
         "native:Builder.emitWindowsOverlappedStreamOperation",
         "native:Builder.emitX64MonotonicClockAndTimers"
       ],
@@ -11775,6 +11786,7 @@
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitInactiveFileIO",
+        "native:Builder.emitInstruction",
         "native:Builder.emitLinuxCancellableProcessWait",
         "native:Builder.emitLinuxCancellableSocketOps",
         "native:Builder.emitLinuxCancellableSocketRead",
@@ -11976,9 +11988,7 @@
         "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
-        "native:Builder.emitPopNativeStackFrame",
         "native:Builder.emitPopTryFrames",
-        "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitPushTryFrame",
         "native:Builder.emitSocketReceiveWait",
         "native:Builder.emitSocketTLS",
@@ -11990,6 +12000,8 @@
         "native:Builder.emitThreadContextHelpers",
         "native:Builder.emitThreadContextInit",
         "native:Builder.emitThreadDataAddress",
+        "native:Builder.emitTraceEnterBody",
+        "native:Builder.emitTraceLeaveBody",
         "native:Builder.emitTryCatch",
         "native:Builder.emitUnixProcess",
         "native:Builder.emitWindowsCancellableProcessWait",
@@ -12230,9 +12242,10 @@
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPanicHelpers",
         "native:Builder.emitPromoteSharedRequestArena",
-        "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitSchedSpinLock",
         "native:Builder.emitSchedSpinUnlock",
+        "native:Builder.emitTraceEnterBody",
+        "native:Builder.emitTraceLeaveBody",
         "native:Builder.emitWindowsCancellableSocketRead",
         "native:Builder.emitWindowsIOCancelSignal",
         "native:Builder.emitWindowsOverlappedStreamOperation",
@@ -13139,10 +13152,8 @@
         "native:Builder.emitNativePageSize",
         "native:Builder.emitNativeProcess",
         "native:Builder.emitNativeWorkerCapacity",
-        "native:Builder.emitPopNativeStackFrame",
         "native:Builder.emitPopTryFrames",
         "native:Builder.emitPromoteSharedRequestArena",
-        "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitPushTryFrame",
         "native:Builder.emitSchedSpinLock",
         "native:Builder.emitSchedSpinUnlock",
@@ -13150,6 +13161,8 @@
         "native:Builder.emitTaskTimerEntry",
         "native:Builder.emitThreadContextHelpers",
         "native:Builder.emitThreadContextInit",
+        "native:Builder.emitTraceEnterBody",
+        "native:Builder.emitTraceLeaveBody",
         "native:Builder.emitTryCatch",
         "native:Builder.emitUnixProcess",
         "native:Builder.emitWindowsCancellableProcessWait",
@@ -13229,13 +13242,13 @@
         "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPopTryFrames",
-        "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitSchedSpinLock",
         "native:Builder.emitSocketTLS",
         "native:Builder.emitStreamOpen",
         "native:Builder.emitStreamSyscall",
         "native:Builder.emitTerminator",
         "native:Builder.emitThreadContextInit",
+        "native:Builder.emitTraceEnterBody",
         "native:Builder.emitTryCatch",
         "native:Builder.emitUnixProcess",
         "native:Builder.emitWindowsCancellableProcessWait",
@@ -13522,7 +13535,6 @@
         "native:Builder.emitInstruction",
         "native:Builder.emitJITAbortBoundary",
         "native:Builder.emitNativeMemoryHelpers",
-        "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitPushTryFrame",
         "native:Builder.emitThreadContextInit",
         "native:Builder.emitX64MonotonicClock",
@@ -13554,7 +13566,6 @@
       "callers": [
         "native:Builder.emitFutureInvoke",
         "native:Builder.emitGCParkedWorkers",
-        "native:Builder.emitPopNativeStackFrame",
         "native:Builder.emitPopTryFrames",
         "native:Builder.emitX64SchedEnqueueAndSpawn",
         "native:Builder.emitX64SchedParkSwitch"
@@ -13631,7 +13642,6 @@
         "native:Builder.emitNativeServer",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPanicHelpers",
-        "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitPushTryFrame",
         "native:Builder.emitSocketListen",
         "native:Builder.emitTaskCancelCallback",
@@ -13677,7 +13687,6 @@
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitPanicHelpers",
-        "native:Builder.emitPopNativeStackFrame",
         "native:Builder.emitThreadContextHelpers",
         "native:Builder.emitX64MonotonicClock",
         "native:Builder.emitX64MonotonicClockAndTimers",
@@ -13894,7 +13903,7 @@
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeTime",
-        "native:Builder.emitPushNativeStackFrame"
+        "native:Builder.emitTraceEnterBody"
       ],
       "variants": [
         {
@@ -15271,17 +15280,8 @@
           "platform": "any/arm64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.defineLabel",
-            "native:Builder.emitBranchCond",
-            "native:Builder.emitCmp",
-            "native:Builder.emitLdr",
-            "native:Builder.emitLoadDataAddr",
-            "native:Builder.emitStr",
-            "native:Builder.emitSubImm"
-          ],
-          "dynamic": [
-            "defineLabel(doneLabel)",
-            "emitBranchCond(doneLabel)"
+            "native:Builder.emitCall",
+            "native:Builder.emitTraceLeaveBody"
           ]
         },
         {
@@ -15289,20 +15289,9 @@
           "platform": "any/amd64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.defineLabel",
-            "native:Builder.emitJleLabel",
-            "native:Builder.emitMovDataRCX",
-            "native:Builder.emitMovRCXData",
-            "native:Builder.emitX64Form",
-            "native:Builder.nextInlineLabelID"
-          ],
-          "dynamic": [
-            "defineLabel(doneLabel)",
-            "emitJleLabel(doneLabel)"
-          ],
-          "go_selection": {
-            "emitX64Form": 2
-          }
+            "native:Builder.emitCallLabel",
+            "native:Builder.emitTraceLeaveBody"
+          ]
         }
       ]
     },
@@ -15310,6 +15299,7 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "native:Builder.emitInstruction",
         "native:Builder.emitTerminator",
         "native:Builder.emitTryCatch"
       ],
@@ -15365,6 +15355,7 @@
             "native:Builder.emitNativeServer",
             "native:Builder.emitNativeWorkerCapacity",
             "native:Builder.emitPromoteSharedRequestArena",
+            "native:Builder.emitRet",
             "native:Builder.emitThreadContextHelpers",
             "native:SupportsNativeTarget",
             "native:assignNativeGlobalOffsets",
@@ -15539,22 +15530,10 @@
           "platform": "any/arm64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.defineLabel",
-            "native:Builder.emitAdd",
-            "native:Builder.emitAddImm",
-            "native:Builder.emitBranchCond",
-            "native:Builder.emitCmp",
-            "native:Builder.emitLdr",
-            "native:Builder.emitLoadDataAddr",
-            "native:Builder.emitLoadImm64",
+            "native:Builder.emitCall",
             "native:Builder.emitLoadStringAddr",
-            "native:Builder.emitMul",
-            "native:Builder.emitStr",
+            "native:Builder.emitTraceEnterBody",
             "native:nativeStackFrameText"
-          ],
-          "dynamic": [
-            "defineLabel(countLabel)",
-            "emitBranchCond(countLabel)"
           ]
         },
         {
@@ -15562,23 +15541,11 @@
           "platform": "any/amd64",
           "mode": "JIT+AOT",
           "calls": [
-            "native:Builder.defineLabel",
-            "native:Builder.emitJgeLabel",
+            "native:Builder.emitCallLabel",
             "native:Builder.emitLeaRCXString",
-            "native:Builder.emitLeaRDXData",
-            "native:Builder.emitMovDataRAX",
-            "native:Builder.emitMovRAXData",
-            "native:Builder.emitX64Form",
-            "native:Builder.nextInlineLabelID",
+            "native:Builder.emitTraceEnterBody",
             "native:nativeStackFrameText"
-          ],
-          "dynamic": [
-            "defineLabel(countLabel)",
-            "emitJgeLabel(countLabel)"
-          ],
-          "go_selection": {
-            "emitX64Form": 3
-          }
+          ]
         }
       ]
     },
@@ -15719,6 +15686,7 @@
         "native:Builder.emitNativeServer",
         "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWorkerCapacity",
+        "native:Builder.emitProgram",
         "native:Builder.emitStreamOpen",
         "native:Builder.emitTaskCancelCallback",
         "native:Builder.emitThreadContextHelpers"
@@ -15938,6 +15906,7 @@
             "native:Builder.emitPanicHelpers",
             "native:Builder.emitPromoteSharedRequestArena",
             "native:Builder.emitThreadContextHelpers",
+            "native:Builder.emitX64Form",
             "native:Builder.validateProgramCalls",
             "native:assignNativeGlobalOffsets",
             "native:linkImageLibraries",
@@ -15958,7 +15927,10 @@
           ],
           "dynamic": [
             "hasRelocTarget(lib.resolver)"
-          ]
+          ],
+          "go_selection": {
+            "emitX64Form": 1
+          }
         }
       ]
     },
@@ -16480,15 +16452,15 @@
         "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
-        "native:Builder.emitPopNativeStackFrame",
         "native:Builder.emitPopTryFrames",
-        "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitPushTryFrame",
         "native:Builder.emitSocketTLS",
         "native:Builder.emitStreamOpen",
         "native:Builder.emitThreadContextHelpers",
         "native:Builder.emitThreadContextInit",
         "native:Builder.emitThreadDataAddress",
+        "native:Builder.emitTraceEnterBody",
+        "native:Builder.emitTraceLeaveBody",
         "native:Builder.emitUnixProcess",
         "native:Builder.emitWindowsCancellableProcessWait",
         "native:Builder.emitWindowsCancellableSocketOps",
@@ -16774,9 +16746,9 @@
         "native:Builder.emitNativeServer",
         "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWorkerCapacity",
-        "native:Builder.emitPopNativeStackFrame",
         "native:Builder.emitThreadContextHelpers",
         "native:Builder.emitThreadDataAddress",
+        "native:Builder.emitTraceLeaveBody",
         "native:Builder.emitUnixProcess",
         "native:Builder.emitWindowsIOCancelSignal",
         "native:Builder.emitWindowsProcess"
@@ -17326,6 +17298,105 @@
           "go_selection": {
             "emitX64Form": 1,
             "emitX64Register": 2
+          }
+        }
+      ]
+    },
+    "native:Builder.emitTraceEnterBody": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:Builder.emitPushNativeStackFrame"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitTraceEnterBody",
+          "platform": "any/arm64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.defineLabel",
+            "native:Builder.emitAdd",
+            "native:Builder.emitAddImm",
+            "native:Builder.emitBranchCond",
+            "native:Builder.emitCmp",
+            "native:Builder.emitLdr",
+            "native:Builder.emitLoadDataAddr",
+            "native:Builder.emitLoadImm64",
+            "native:Builder.emitMul",
+            "native:Builder.emitStr"
+          ],
+          "dynamic": [
+            "defineLabel(countLabel)",
+            "emitBranchCond(countLabel)"
+          ]
+        },
+        {
+          "source": "pkg/backend/native/machine_code_x86_64.go:MachineCodeBuilder.emitTraceEnterBody",
+          "platform": "any/amd64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.defineLabel",
+            "native:Builder.emitJgeLabel",
+            "native:Builder.emitLeaRDXData",
+            "native:Builder.emitX64Form",
+            "native:Builder.emitX64Memory",
+            "native:Builder.nextInlineLabelID"
+          ],
+          "dynamic": [
+            "defineLabel(countLabel)",
+            "emitJgeLabel(countLabel)"
+          ],
+          "go_selection": {
+            "emitX64Form": 3,
+            "emitX64Memory": 2
+          }
+        }
+      ]
+    },
+    "native:Builder.emitTraceLeaveBody": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:Builder.emitPopNativeStackFrame"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitTraceLeaveBody",
+          "platform": "any/arm64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.defineLabel",
+            "native:Builder.emitBranchCond",
+            "native:Builder.emitCmp",
+            "native:Builder.emitLdr",
+            "native:Builder.emitLoadDataAddr",
+            "native:Builder.emitStr",
+            "native:Builder.emitSubImm"
+          ],
+          "dynamic": [
+            "defineLabel(doneLabel)",
+            "emitBranchCond(doneLabel)"
+          ]
+        },
+        {
+          "source": "pkg/backend/native/machine_code_x86_64.go:MachineCodeBuilder.emitTraceLeaveBody",
+          "platform": "any/amd64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.defineLabel",
+            "native:Builder.emitJleLabel",
+            "native:Builder.emitLeaRDXData",
+            "native:Builder.emitX64Form",
+            "native:Builder.emitX64Memory",
+            "native:Builder.nextInlineLabelID"
+          ],
+          "dynamic": [
+            "defineLabel(doneLabel)",
+            "emitJleLabel(doneLabel)"
+          ],
+          "go_selection": {
+            "emitX64Form": 2,
+            "emitX64Memory": 2
           }
         }
       ]
@@ -18418,11 +18489,10 @@
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPanicHelpers",
         "native:Builder.emitPlatformFutureJoinLock",
-        "native:Builder.emitPopNativeStackFrame",
         "native:Builder.emitPromoteSharedRequestArena",
-        "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitSchedSpinLock",
         "native:Builder.emitSchedSpinUnlock",
+        "native:Builder.emitSharedCode",
         "native:Builder.emitSocketDial",
         "native:Builder.emitSocketListen",
         "native:Builder.emitSocketReceiveWait",
@@ -18441,6 +18511,8 @@
         "native:Builder.emitThreadContextInit",
         "native:Builder.emitThreadDataAddress",
         "native:Builder.emitThreadDataStore",
+        "native:Builder.emitTraceEnterBody",
+        "native:Builder.emitTraceLeaveBody",
         "native:Builder.emitTryFrameRegister",
         "native:Builder.emitUnixProcess",
         "native:Builder.emitWindowsCancellableProcessWait",
@@ -18520,6 +18592,8 @@
         "native:Builder.emitTLSAttempts",
         "native:Builder.emitThreadContextHelpers",
         "native:Builder.emitThreadContextInit",
+        "native:Builder.emitTraceEnterBody",
+        "native:Builder.emitTraceLeaveBody",
         "native:Builder.emitUnixProcess",
         "native:Builder.emitWindowsCancellableProcessWait",
         "native:Builder.emitWindowsCancellableSocketOps",
@@ -19405,9 +19479,9 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
-        "native:Builder.emitPopNativeStackFrame",
-        "native:Builder.emitPushNativeStackFrame",
-        "native:Builder.emitTerminator"
+        "native:Builder.emitTerminator",
+        "native:Builder.emitTraceEnterBody",
+        "native:Builder.emitTraceLeaveBody"
       ],
       "variants": [
         {
@@ -21357,6 +21431,9 @@
     "native:nativeImage.defineLabel": {
       "family": "image",
       "status": "pending",
+      "callers": [
+        "native:nativeImage.emitTraceHelpers"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/native_image.go:nativeImage.defineLabel",
@@ -21450,6 +21527,21 @@
         }
       ]
     },
+    "native:nativeImage.emitTraceHelpers": {
+      "family": "image",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/image_symbols.go:nativeImage.emitTraceHelpers",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:nativeImage.defineLabel",
+            "native:nativeImage.hasRelocTarget"
+          ]
+        }
+      ]
+    },
     "native:nativeImage.hasRelocTarget": {
       "family": "image",
       "status": "pending",
@@ -21457,6 +21549,7 @@
         "native:nativeImage.emitFloatFormat",
         "native:nativeImage.emitFutureIO",
         "native:nativeImage.emitManagedOwners",
+        "native:nativeImage.emitTraceHelpers",
         "native:nativeImage.needsSocketClose",
         "native:nativeImage.needsSocketRuntime"
       ],
@@ -21643,6 +21736,17 @@
       "variants": [
         {
           "source": "pkg/backend/native/native_exception_frames.go:nativeTryBlockDepth",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:nativeTryRegion.protected": {
+      "family": "instructions",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/native_exception_frames.go:nativeTryRegion.protected",
           "platform": "any/any",
           "mode": "JIT+AOT"
         }

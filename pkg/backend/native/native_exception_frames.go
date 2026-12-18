@@ -38,6 +38,24 @@ const (
 	armTryFrameBytes = tryFrameRegisters + 10*8
 )
 
+// A throw in a protected block can branch directly to its lexical handler.
+// Enter the outer region again before emitting the catch, including rethrows.
+// These functions spill all values to the physical frame, and a local branch
+// neither pushes a logical call frame nor changes the machine stack pointer.
+type nativeTryRegion struct {
+	inTryDepth int
+	localCatch string
+}
+
+func (r *nativeTryRegion) protected(label string, emit func() error) error {
+	outer := *r
+	r.inTryDepth++
+	r.localCatch = label
+	err := emit()
+	*r = outer
+	return err
+}
+
 // Catch blocks execute after their own handler has already been popped.
 func nativeTryBlockDepth(blocks []*ir.BasicBlock) (map[*ir.BasicBlock]int, int) {
 	depths := make(map[*ir.BasicBlock]int)

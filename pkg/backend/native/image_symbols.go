@@ -343,6 +343,21 @@ func nativeExceptionTarget(fn *ir.Function) string {
 	return "__joss_rt_throw"
 }
 
+// Emit one copy of each referenced task-local trace sequence, after late
+// runtime owners. Synchronous calls use the shorter direct address forms.
+func (b *nativeImage) emitTraceHelpers(enter, leave, ret func()) {
+	if b.hasRelocTarget(".trace_enter") {
+		b.defineLabel(".trace_enter")
+		enter()
+		ret()
+	}
+	if b.hasRelocTarget(".trace_leave") {
+		b.defineLabel(".trace_leave")
+		leave()
+		ret()
+	}
+}
+
 func nativeStackFrameText(fn *ir.Function, line int) string {
 	if fn == nil {
 		return ""

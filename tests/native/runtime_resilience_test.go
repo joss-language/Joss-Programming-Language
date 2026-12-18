@@ -134,6 +134,64 @@ print("continued after uncaught throw")`, "deep_trace")
 	}
 }
 
+// Keep the async trace path active even after the worker has completed.
+// Nested throws must preserve the outer frames and the original call arguments.
+func TestNativeSharedTraceParity(t *testing.T) {
+	const source = `private func deepest(int $a,int $b,int $c,int $d,int $e,int $f,int $g,int $h,int $i): int {
+    try { throw "caught" } catch ($message) {
+        ($message == "caught" && $a + $b + $c + $d + $e + $f + $g + $h + $i == 45) ? {
+            throw "trace-ok"
+        }
+    }
+    return 0
+}
+private func middle(): int {
+    return deepest(1,2,3,4,5,6,7,8,9)
+}
+mixed $job = async { return 7 }
+(intval(await($job)) == 7) ? { echo middle() }
+`
+	dir := t.TempDir()
+	path := filepath.Join(dir, "shared.joss")
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cli := wbBuildJossCLI(t)
+	exe := filepath.Join(dir, "probe")
+	if runtime.GOOS == "windows" {
+		exe += ".exe"
+	}
+	build := exec.Command(cli, "build", "shared.joss", "-o", exe)
+	build.Dir = dir
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v %s", err, out)
+	}
+	var previous string
+	for _, args := range [][]string{{exe}, {cli, "run", "shared.joss", "--no-watch"}} {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+		cmd.Dir = dir
+		var out, stderr bytes.Buffer
+		cmd.Stdout = &out
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		cancel()
+		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 || out.Len() != 0 {
+			t.Fatalf("%v exit=%v stdout=%q stderr=%q", args, err, out.String(), stderr.String())
+		}
+		trace := stderr.String()
+		for _, want := range []string{"Panic: trace-ok", "at deepest (shared.joss:4)", "at middle (shared.joss:9)", "at main (shared.joss:1)"} {
+			if !strings.Contains(trace, want) {
+				t.Fatalf("missing %q in %q", want, trace)
+			}
+		}
+		if previous != "" && previous != trace {
+			t.Fatalf("different traces: %q, %q", previous, trace)
+		}
+		previous = trace
+	}
+}
+
 func TestNativePanicReportParity(t *testing.T) {
 	t.Run("exception", func(t *testing.T) { checkPanicReport(t, `new Exception("smoke", 77)`, "smoke") })
 	t.Run("zero", func(t *testing.T) { checkPanicReport(t, "0", "0") })

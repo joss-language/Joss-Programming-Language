@@ -312,13 +312,17 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 			return err
 		}
 	}
-	return b.emitManagedOwners(b.target, b.defineLabel, b.emitIRFunction, func() error {
+	if err := b.emitManagedOwners(b.target, b.defineLabel, b.emitIRFunction, func() error {
 		// Verified Joss owners can also introduce checked pointer operations.
 		if b.usesAsync || b.usesExtendedStdlib || b.hasRelocTarget("joss_panic", "__joss_rt_throw", "fn_cancel", "fn_check_cancellation") {
 			b.emitPanicHelpers()
 		}
 		return b.registers.err
-	})
+	}); err != nil {
+		return err
+	}
+	b.emitTraceHelpers(b.emitTraceEnterBody, b.emitTraceLeaveBody, func() { b.emitX64Form("Return") })
+	return b.registers.err
 }
 
 // JITExecutable represents compiled machine code and data loaded directly into RAM.
@@ -1378,8 +1382,8 @@ type fnFrameLayout struct {
 	aliasedOffsets map[int32]bool
 	regAlloc       *RegAllocResult
 
-	frameSize     uint32
-	inTryDepth    int
+	frameSize uint32
+	nativeTryRegion
 	tryFrameBase  int32
 	tryBlockDepth map[*ir.BasicBlock]int
 }
@@ -1716,11 +1720,9 @@ func (b *MachineCodeBuilder) emitTryCatch(fn *ir.Function, layout *fnFrameLayout
 	b.emitPushTryFrame(catchEntryLbl)
 
 	// 2. Emit TryBlocks with incremented inTryDepth
-	layout.inTryDepth++
-	if err := b.emitBlocks(fn, layout, tc.TryBlocks); err != nil {
+	if err := layout.protected(catchEntryLbl, func() error { return b.emitBlocks(fn, layout, tc.TryBlocks) }); err != nil {
 		return err
 	}
-	layout.inTryDepth--
 
 	// The normal exit drops this handler. The throw path already dropped it.
 	b.emitPopTryFrames(layout, layout.inTryDepth+1, layout.inTryDepth)
@@ -2177,6 +2179,13 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		b.emitExternCall(layout, i)
 
 	case *ir.ThrowInst:
+		if layout.localCatch != "" && layout.regAlloc == nil {
+			b.emitLoadValToRAX(layout, i.Val)
+			b.emitMovDataRAX(dataOffExceptionVal)
+			b.emitPopTryFrames(layout, layout.inTryDepth, layout.inTryDepth-1)
+			b.emitJmpLabel(layout.localCatch)
+			return nil
+		}
 		b.emitPushNativeStackFrame(fn, i.SourceLine)
 		b.emitLoadValToRAX(layout, i.Val)
 		b.emitX64Form("Mov", x64RCX, x64RAX) // mov rcx, rax
@@ -2190,26 +2199,46 @@ func (b *MachineCodeBuilder) emitPushNativeStackFrame(fn *ir.Function, line int)
 	if frame == "" {
 		return
 	}
+	b.emitLeaRCXString(frame)
+	if !b.usesAsync {
+		b.emitTraceEnterBody()
+		return
+	}
+	b.emitCallLabel(".trace_enter")
+}
+
+func (b *MachineCodeBuilder) emitPopNativeStackFrame() {
+	if !b.usesAsync {
+		b.emitTraceLeaveBody()
+		return
+	}
+	b.emitCallLabel(".trace_leave")
+}
+
+// The frame text arrives in RCX. The matching leave preserves the call result.
+func (b *MachineCodeBuilder) emitTraceEnterBody() {
 	countLabel := fmt.Sprintf(".stack_push_count_%d", b.nextInlineLabelID())
-	b.emitMovRAXData(dataOffCallStackDepth)
+	// Resolve the task-local address once, also when a worker is active.
+	b.emitLeaRDXData(dataOffCallStackFrames)
+	const depthOffset = int32(dataOffCallStackDepth) - int32(dataOffCallStackFrames)
+	b.emitX64Memory("Load", x64RAX, x64RDX, depthOffset)
 	b.emitX64Form("Compare64Imm8", x64RAX, uint32(nativeCallStackMaxFrames)) // cmp rax, 30
 	b.emitJgeLabel(countLabel)
-	b.emitLeaRDXData(dataOffCallStackFrames)
-	b.emitLeaRCXString(frame)
 	b.emitX64Form("StoreIndexed8", x64RCX, x64RDX, x64RAX) // mov [rdx + rax*8], rcx
 	b.defineLabel(countLabel)
 	// Count even omitted frames so the matching pops preserve the outer trace.
 	b.emitX64Form("Increment", x64RAX) // inc rax
-	b.emitMovDataRAX(dataOffCallStackDepth)
+	b.emitX64Memory("Store", x64RAX, x64RDX, depthOffset)
 }
 
-func (b *MachineCodeBuilder) emitPopNativeStackFrame() {
+func (b *MachineCodeBuilder) emitTraceLeaveBody() {
 	doneLabel := fmt.Sprintf(".stack_pop_done_%d", b.nextInlineLabelID())
-	b.emitMovRCXData(dataOffCallStackDepth)
+	b.emitLeaRDXData(dataOffCallStackDepth)
+	b.emitX64Memory("Load", x64RCX, x64RDX, 0)
 	b.emitX64Form("Test", x64RCX, x64RCX) // test rcx, rcx
 	b.emitJleLabel(doneLabel)
 	b.emitX64Form("Decrement", x64RCX) // dec rcx
-	b.emitMovDataRCX(dataOffCallStackDepth)
+	b.emitX64Memory("Store", x64RCX, x64RDX, 0)
 	b.defineLabel(doneLabel)
 }
 

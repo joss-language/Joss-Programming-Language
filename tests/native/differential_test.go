@@ -3732,6 +3732,28 @@ public func main(): int {
 	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "false false true 0")
 }
 
+func TestDifferential_LocalCatchAndRethrow(t *testing.T) {
+	const source = `private func nestedThrow(int $i): int {
+    try {
+        try { throw $i } catch ($inner) {
+            echo $inner
+            throw "again"
+        }
+    } catch ($outer) {
+        echo $outer
+        return $i + 10
+    }
+}
+public func main(): int {
+    mixed $job = async { return 42 }
+    echo nestedThrow(0)
+    echo nestedThrow(3)
+    echo await($job)
+    return 0
+}`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "0 again 10 3 again 13 42")
+}
+
 func TestDifferential_ExceptionLoops(t *testing.T) {
 	cli := wbBuildJossCLI(t)
 	for _, name := range []string{"try_return", "try_throw"} {
