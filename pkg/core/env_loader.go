@@ -73,39 +73,48 @@ func DetectAndLoadEnv(fs http.FileSystem) EnvFileDetectResult {
 					return result
 				}
 			}
-			// 2. Parse JSON format if env.json / .env.json or starts with '{'
-			if strings.HasSuffix(name, ".json") || (len(content) > 0 && bytes.HasPrefix(bytes.TrimSpace(content), []byte("{"))) {
-				result.IsJSON = true
-				var jsonMap map[string]interface{}
-				if jsonErr := json.Unmarshal(content, &jsonMap); jsonErr == nil {
-					for k, v := range jsonMap {
-						result.EnvMap[k] = fmt.Sprintf("%v", v)
-					}
-					return result
-				}
-			}
-
-			// 3. Standard Key=Value / Dotenv / Joss parser
-			lines := bytes.Split(content, []byte("\n"))
-			for _, line := range lines {
-				line = bytes.TrimSpace(line)
-				if len(line) == 0 || bytes.HasPrefix(line, []byte("#")) {
-					continue
-				}
-				parts := bytes.SplitN(line, []byte("="), 2)
-				if len(parts) == 2 {
-					key := string(bytes.TrimSpace(parts[0]))
-					val := string(bytes.TrimSpace(parts[1]))
-					val = strings.Trim(val, "\"")
-					val = strings.Trim(val, "'")
-					result.EnvMap[key] = val
-				}
-			}
+			result.EnvMap, result.IsJSON = ParseEnvironmentContent(name, content)
 			return result
 		}
 	}
 
 	return result
+}
+
+// ParseEnvironmentContent parses plaintext already read or authenticated by the caller.
+// A packager must inspect exactly the input it seals, without reopening another file.
+func ParseEnvironmentContent(name string, content []byte) (map[string]string, bool) {
+	values := make(map[string]string)
+	isJSON := false
+	// Parse JSON format if env.json / .env.json or starts with '{'
+	if strings.HasSuffix(name, ".json") || (len(content) > 0 && bytes.HasPrefix(bytes.TrimSpace(content), []byte("{"))) {
+		isJSON = true
+		var jsonMap map[string]interface{}
+		if jsonErr := json.Unmarshal(content, &jsonMap); jsonErr == nil {
+			for k, v := range jsonMap {
+				values[k] = fmt.Sprintf("%v", v)
+			}
+			return values, isJSON
+		}
+	}
+
+	// Standard Key=Value / Dotenv / Joss parser
+	lines := bytes.Split(content, []byte("\n"))
+	for _, line := range lines {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 || bytes.HasPrefix(line, []byte("#")) {
+			continue
+		}
+		parts := bytes.SplitN(line, []byte("="), 2)
+		if len(parts) == 2 {
+			key := string(bytes.TrimSpace(parts[0]))
+			val := string(bytes.TrimSpace(parts[1]))
+			val = strings.Trim(val, "\"")
+			val = strings.Trim(val, "'")
+			values[key] = val
+		}
+	}
+	return values, isJSON
 }
 
 func openEnvironment(content []byte) ([]byte, error) {

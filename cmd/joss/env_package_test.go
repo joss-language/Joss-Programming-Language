@@ -139,3 +139,102 @@ func TestWebPortFromAuthenticatedEnvelope(t *testing.T) {
 		t.Fatal("accepted invalid port")
 	}
 }
+
+func TestBuildSQLiteSelection(t *testing.T) {
+	for _, key := range []string{"DB", "DB_CONNECTION", "DB_DRIVER", "DB_MOTOR", "DB_HOST", "DB_DATABASE", "DB_PATH"} {
+		t.Setenv(key, "")
+	}
+	for _, tc := range []struct {
+		data    string
+		include bool
+	}{
+		{"", true}, {"DB=sqlite3\nDB_PATH=./database.sqlite", true}, {"DB=sqlite\nDB_PATH=:memory:", false},
+		{"DB_DATABASE=elsewhere.sqlite", false}, {"DB_HOST=127.0.0.1", false}, {"DB=sqlite\nDB=mysql", false},
+		{"DB_MOTOR='PostgreSQL'", false}, {"DB_CONNECTION=sqlserver", false}, {"DB_DRIVER=pgx", false},
+		{"DB=unknown", false}, {"DB=sqlite\nDB_HOST=localhost", true}, {"{\"DB\":\"mysql\"}", false},
+	} {
+		var m buildMetadata
+		m.read("env.joss", []byte(tc.data))
+		if got := m.includeSQLite(); got != tc.include {
+			t.Errorf("%q included SQLite=%v", tc.data, got)
+		}
+	}
+	t.Setenv("DB", "mysql")
+	if (buildMetadata{}).includeSQLite() {
+		t.Fatal("process selected remote database")
+	}
+}
+
+func TestBuildDatabaseSidecars(t *testing.T) {
+	for _, tc := range []struct {
+		driver           string
+		encrypted, local bool
+	}{
+		{"mysql", false, false}, {"postgresql", true, false}, {"sqlsrv", false, false}, {"sqlite", true, true},
+	} {
+		t.Run(tc.driver, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			for _, key := range []string{"DB", "DB_CONNECTION", "DB_DRIVER", "DB_MOTOR", "DB_HOST", "DB_DATABASE", "DB_PATH"} {
+				t.Setenv(key, "")
+			}
+			t.Setenv("JOSS_ENV_KEY", rand.Text())
+			for _, dir := range []string{"app", "config", "Storage"} {
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			put := func(path string, data []byte) {
+				t.Helper()
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			put("main.joss", []byte("print(123)\n"))
+			put("config/database.sqlite", []byte("unused local database"))
+			put("api.joss", nil)
+			put("routes.joss", nil)
+			put(".env", []byte("DB="+tc.driver+"\n"))
+			if tc.encrypted {
+				envelope, err := buildEnvironment(".")
+				if err != nil {
+					t.Fatal(err)
+				}
+				put("env.enc", envelope)
+				if err := os.Remove(".env"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			marker := []byte(rand.Text())
+			for _, name := range []string{sqliteDbFile, sqliteShmFile, sqliteWalFile} {
+				put(name, marker)
+				put(filepath.Join("Storage", name), marker)
+			}
+			exe, err := buildNativeProgram("main.joss", "", "", false, false, false, false, "auto")
+			if err != nil {
+				t.Fatal(err)
+			}
+			blob, err := os.ReadFile(exe)
+			if err != nil || bytes.Contains(blob, marker) {
+				t.Fatalf("database marker in executable or read failure: %v", err)
+			}
+			check := func(dir string, want bool) {
+				t.Helper()
+				for _, name := range []string{sqliteDbFile, sqliteShmFile, sqliteWalFile} {
+					path := filepath.Join(dir, name)
+					data, err := os.ReadFile(path)
+					if want && (err != nil || !bytes.Equal(data, marker)) || !want && !os.IsNotExist(err) {
+						t.Fatalf("%s expected copy=%v, err=%v", path, want, err)
+					}
+				}
+			}
+			check(filepath.Join("build", "Storage"), tc.local)
+			if err := buildWeb(); err != nil {
+				t.Fatal(err)
+			}
+			check("build", tc.local)
+			check(filepath.Join("build", "config"), false)
+			check(filepath.Join("build", "Storage"), false)
+			check(".", true)
+		})
+	}
+}

@@ -30,6 +30,8 @@ DB="sqlite"
 DB_PATH="database.sqlite"
 ```
 
+Con MySQL, PostgreSQL o SQL Server, `joss build` y el paquete web omiten la copia automática de `database.sqlite`, `database.sqlite-wal` y `database.sqlite-shm`. La base remota permanece en su servidor. Para SQLite local, la copia de la base predeterminada queda fuera del ejecutable. Una compilación nativa conserva los archivos de compilaciones anteriores.
+
 MySQL usa el puerto 3306 cuando `DB_HOST` no lo incluye:
 
 ```env

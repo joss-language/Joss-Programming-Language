@@ -712,7 +712,8 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 		outExe += ".exe"
 	}
 
-	environment, err := sealEnvironment(filepath.Dir(filename), nil, target == native.HostTarget())
+	var metadata buildMetadata
+	environment, err := sealEnvironment(filepath.Dir(filename), nil, target == native.HostTarget(), &metadata)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return "", err
@@ -790,10 +791,9 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 	}
 
 	outDir := filepath.Dir(outExe)
-	if _, err := os.Stat(sqliteDbFile); err == nil {
-		if outDir != "" && outDir != "." {
-			_ = os.MkdirAll(filepath.Join(outDir, "Storage"), 0755)
-			copyDatabaseFiles(outDir)
+	if outDir != "" && outDir != "." && metadata.includeSQLite() {
+		if err := copyDatabaseFiles(filepath.Dir(filename), filepath.Join(outDir, "Storage"), "🗄️  "+i18n.Tr("nativeBuildDbCopied")); err != nil {
+			return "", err
 		}
 	}
 

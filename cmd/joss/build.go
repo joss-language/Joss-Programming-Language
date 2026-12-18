@@ -42,7 +42,8 @@ func buildWeb() error {
 
 	// Authenticate the input before replacing a previous build.
 	var port string
-	envelope, err := packageEnvironment(".", &port)
+	var metadata buildMetadata
+	envelope, err := sealEnvironment(".", &port, false, &metadata)
 	if err != nil {
 		return err
 	}
@@ -109,7 +110,7 @@ func buildWeb() error {
 				// The previous code copied specific root files.
 				// User said "anexe todas las carpetas". He didn't specify files, but implied "everything".
 				// Let's copy all root files except specific ignores
-				if !f.Type().IsRegular() || name == "joss.exe" || strings.HasSuffix(name, ".log") || strings.HasSuffix(name, ".enc") || parser.IsEnvFile(name) {
+				if !f.Type().IsRegular() || sqliteSidecar(name) || name == "joss.exe" || strings.HasSuffix(name, ".log") || strings.HasSuffix(name, ".enc") || parser.IsEnvFile(name) {
 					continue
 				}
 				copyFile(name, filepath.Join(buildDir, name))
@@ -122,17 +123,9 @@ func buildWeb() error {
 		copyDir("node_modules", filepath.Join(buildDir, "node_modules"))
 	}
 
-	// 4. Copy Database and WAL files
-	if _, err := os.Stat("database.sqlite"); err == nil {
-		copyFile("database.sqlite", filepath.Join(buildDir, "database.sqlite"))
-		fmt.Println(i18n.T("buildDbCopied"))
-
-		// Copy WAL files if they exist
-		if _, err := os.Stat("database.sqlite-shm"); err == nil {
-			copyFile("database.sqlite-shm", filepath.Join(buildDir, "database.sqlite-shm"))
-		}
-		if _, err := os.Stat("database.sqlite-wal"); err == nil {
-			copyFile("database.sqlite-wal", filepath.Join(buildDir, "database.sqlite-wal"))
+	if metadata.includeSQLite() {
+		if err := copyDatabaseFiles(".", buildDir, i18n.T("buildDbCopied")); err != nil {
+			return err
 		}
 	}
 
@@ -190,7 +183,7 @@ func copyDir(src string, dst string) error {
 		if info.IsDir() {
 			return os.MkdirAll(dstPath, info.Mode())
 		}
-		if !info.Mode().IsRegular() || parser.IsEnvFile(info.Name()) {
+		if !info.Mode().IsRegular() || sqliteSidecar(info.Name()) || parser.IsEnvFile(info.Name()) {
 			return nil
 		}
 		return copyFile(path, dstPath)
@@ -205,10 +198,10 @@ func buildEnvironment(dir string) ([]byte, error) {
 
 // Web metadata must come from the same authenticated input as the package.
 func packageEnvironment(dir string, webPort *string) ([]byte, error) {
-	return sealEnvironment(dir, webPort, false)
+	return sealEnvironment(dir, webPort, false, nil)
 }
 
-func sealEnvironment(dir string, webPort *string, local bool) ([]byte, error) {
+func sealEnvironment(dir string, webPort *string, local bool, metadata *buildMetadata) ([]byte, error) {
 	for _, name := range []string{"env.joss", ".env", "env.enc", ".env.enc"} {
 		path := filepath.Join(dir, name)
 		data, err := os.ReadFile(path)
@@ -239,6 +232,7 @@ func sealEnvironment(dir string, webPort *string, local bool) ([]byte, error) {
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", name, err)
 			}
+			metadata.read(name, plain)
 			if webPort != nil {
 				*webPort, err = getEnvPort(plain)
 				if err != nil {
@@ -247,6 +241,7 @@ func sealEnvironment(dir string, webPort *string, local bool) ([]byte, error) {
 			}
 			return data, nil
 		}
+		metadata.read(name, data)
 		if webPort != nil {
 			*webPort, err = getEnvPort(data)
 			if err != nil {
