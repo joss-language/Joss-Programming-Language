@@ -116,6 +116,7 @@ When you catch `throw new Exception("error", 77)`, you can call `$e->getMessage(
 | `JOSS-FLOW-005` | Error | The `: { ... }` block of a `guard` clause does not terminate callable flow with `return` or `throw`. | Make sure the `guard` block always ends with `return` or `throw`. |
 | `JOSS-COMPLEXITY-001` | Warning | A nested value ternary or a `guard` inside the failure block of another `guard`. | Name the intermediate decision or separate failure handling while preserving evaluation order. |
 | `JOSS-COMPLEXITY-002` | Warning | `in_array` may scan an array on each loop iteration, taking up to `O(n × m)` comparisons. | If the collection is stable, consider a lookup map with equivalent keys and equality rules. |
+| `JOSS-COMPLEXITY-003` | Warning | In a loop, `substr($texto, $i, 1)` may rescan the Unicode prefix each time the index changes. | Reuse the result or read the text in a single pass. A fixed offset such as `substr($texto, 0, 1)` falls outside this rule. |
 | `JOSS-LINT-001` | Warning | Local variable declared but never read in the body. | Use the variable or remove it to keep the code clean. |
 | `JOSS-SYNTAX-001` | Error | Syntax error caught during the linter analysis phase. | Fix the punctuation or structure pointed out by the parser. |
 | `JOSS-LINT-002` | Error | Untyped parameter reported by the linter. | Add the corresponding type annotation (`int`, `string`, `mixed`). |

@@ -11,6 +11,7 @@ import (
 )
 
 func TestNativeResourceSafetyCLI(t *testing.T) {
+	t.Setenv("JOSS_SUPPRESS_COMPLEXITY", "")
 	cli := wbBuildJossCLI(t)
 	dir := t.TempDir()
 	run := func(src, args string, fail bool, want ...string) {
@@ -38,4 +39,15 @@ func TestNativeResourceSafetyCLI(t *testing.T) {
 	run("var $b=new ByteBuffer(8)\nvar $x=$b\ndefer { $x->free() }", "analyze main.joss", false, "alloc ByteBuffer", "alias $b", "free defer")
 	run("var $b=new ByteBuffer(8)\n$b->free()\n$b->appendByte(1)", "analyze main.joss", true, "JOSS-MEM-009")
 	run("string $data=base64_decode(\"QQBC\")\nint $i=0\nwhile (__joss_string_byte_at($data,$i)!=0){$i++}\necho chr(__joss_string_byte_at($data,0))", "check .", true, "JOSS-BINARY-001", "JOSS-BINARY-002")
+
+	const scan = `string $text = "aé🙂"
+int $i = 0
+while ($i < 3) {
+    echo substr($text, $i, 1)
+    $i++
+}`
+	for _, cmd := range []string{"check .", "analyze main.joss", "build main.joss"} {
+		run(scan, cmd, false, "JOSS-COMPLEXITY-003")
+	}
+	run(scan, "run main.joss", false, "JOSS-COMPLEXITY-003", "a\né\n🙂")
 }

@@ -39,7 +39,7 @@ type Analyzer struct {
 	currentTypeParams                   map[string]bool
 	suppressUndefined                   int
 	facts                               *AnalysisFacts
-	inLoop                              bool
+	loopOuter                           *scope
 	complexityReported                  map[parser.Node]bool
 }
 

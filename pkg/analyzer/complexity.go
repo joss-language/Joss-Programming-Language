@@ -12,10 +12,10 @@ import (
 
 // withLoopContext returns the restoration action for a loop or callable.
 // A closure defined in a loop has its own execution context.
-func (a *Analyzer) withLoopContext(inLoop bool) func() {
-	previous := a.inLoop
-	a.inLoop = inLoop
-	return func() { a.inLoop = previous }
+func (a *Analyzer) withLoopContext(outer *scope) func() {
+	previous := a.loopOuter
+	a.loopOuter = outer
+	return func() { a.loopOuter = previous }
 }
 
 func (a *Analyzer) checkNestedTernary(node *parser.TernaryExpression) {
@@ -91,4 +91,56 @@ func (a *Analyzer) complexityWarning(node parser.Node, token parser.Token, code,
 			End:   diagnostics.Position{Line: token.Line, Column: token.Column + utf8.RuneCountInString(token.Literal)},
 		},
 	})
+}
+
+// A changing offset can force a fresh UTF-8 prefix scan even for a
+// one-character result. Ignore literal data and loop-local input.
+func (a *Analyzer) checkRepeatedSubstring(call *parser.CallExpression, current *scope) {
+	if len(call.Arguments) != 3 {
+		return
+	}
+	source := a.substringOperand(call.Arguments[0], current, typesystem.String)
+	if source == "" {
+		return
+	}
+	width, ok := call.Arguments[2].(*parser.IntegerLiteral)
+	if !ok || width.Value <= 0 {
+		return
+	}
+	index := a.substringOperand(call.Arguments[1], current, typesystem.Int)
+	if index == "" {
+		return
+	}
+	a.complexityWarning(call, tokenOfExpression(call.Function), diagnostics.CodeRepeatedSubstring,
+		"substr puede recorrer el prefijo de $"+source+" en cada iteración.",
+		"Si $"+index+" avanza con el texto, localizar cada posición Unicode desde el inicio puede costar O(n²).",
+		"Reutiliza los fragmentos ya leídos o recorre los caracteres en una sola pasada.")
+}
+
+func (a *Analyzer) substringOperand(expr parser.Expression, current *scope, kind typesystem.Kind) string {
+	switch n := expr.(type) {
+	case *parser.Identifier:
+		name := cleanName(n.Value)
+		sym, ok := current.resolve(name)
+		if !ok || sym.Type.Kind != kind {
+			return ""
+		}
+		if kind == typesystem.Int {
+			if sym.Constant {
+				return ""
+			}
+			return name
+		}
+		outer, ok := a.loopOuter.resolve(name)
+		if !ok || outer != sym || sym.Kind == symbolIteration || sym.binary == binaryPayload {
+			return ""
+		}
+		return name
+	case *parser.MemberExpression:
+		receiver, ok := n.Left.(*parser.Identifier)
+		if ok && cleanName(receiver.Value) == "this" && n.Property != nil && a.facts != nil && a.facts.InferredTypes[n].Kind == kind {
+			return "this->" + cleanName(n.Property.Value)
+		}
+	}
+	return ""
 }

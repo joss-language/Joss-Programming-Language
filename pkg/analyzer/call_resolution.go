@@ -39,7 +39,10 @@ func (a *Analyzer) inferCall(call *parser.CallExpression, current *scope) typesy
 				}
 			}
 			a.recordResolvedCall(call, "builtin::"+name, CallKindBuiltin, returnType)
-			if name == "in_array" && a.inLoop {
+			if name == "substr" && a.loopOuter != nil {
+				a.checkRepeatedSubstring(call, current)
+			}
+			if name == "in_array" && a.loopOuter != nil {
 				a.checkRepeatedSearch(call)
 			}
 			if name == "send" && len(call.Arguments) >= 2 {

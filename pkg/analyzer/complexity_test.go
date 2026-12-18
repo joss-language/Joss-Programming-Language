@@ -43,3 +43,60 @@ func TestComplexityWarningsAreSpecificAndSuppressible(t *testing.T) {
 		t.Fatalf("suppression changed unrelated diagnostics: %#v", items)
 	}
 }
+
+func TestRepeatedSubstringWarning(t *testing.T) {
+	env := NewEnvironment()
+	env.Builtins["substr"] = Callable{Variadic: true, ReturnType: typesystem.Type{Kind: typesystem.String}}
+	source := `public func walk(string $text, int $i): void {
+    echo substr($text,$i,1)
+    while ($i < 3) {
+        echo substr($text,$i,1)
+        echo substr($text,0,1)
+        echo substr("abc",$i,1)
+        string $local = "abc"
+        echo substr($local,$i,1)
+        var $callback = func(): string { return substr($text,$i,1) }
+        echo $callback()
+        $i++
+    }
+}`
+	items := analyzeSource(t, source, env)
+	for _, item := range items {
+		if item.Severity == diagnostics.SeverityError {
+			t.Fatal(item)
+		}
+		if item.Code == diagnostics.CodeRepeatedSubstring && (item.Range.Start.Line != 4 || item.Severity != diagnostics.SeverityWarning || item.Explanation == "" || item.Suggestion == "") {
+			t.Fatal(item)
+		}
+	}
+	if countCode(items, diagnostics.CodeRepeatedSubstring) != 1 {
+		t.Fatalf("warnings: %v", items)
+	}
+	env.SuppressedComplexityWarnings = []string{diagnostics.CodeRepeatedSubstring}
+	if hasCode(analyzeSource(t, source, env), diagnostics.CodeRepeatedSubstring) {
+		t.Fatal("suppression ignored")
+	}
+}
+
+func TestRepeatedSubstringFields(t *testing.T) {
+	env := NewEnvironment()
+	env.Builtins["substr"] = Callable{Variadic: true, ReturnType: typesystem.Type{Kind: typesystem.String}}
+	items := analyzeSource(t, `public class Scanner {
+ private string $source="abc"
+ private int $cursor=0
+ public func walk(): void {
+ while ($this->cursor < 3) {
+ echo substr($this->source,$this->cursor,1)
+ $this->cursor=$this->cursor+1
+ }
+ }
+ }`, env)
+	if countCode(items, diagnostics.CodeRepeatedSubstring) != 1 {
+		t.Fatalf("diagnostics %v", items)
+	}
+	for _, d := range items {
+		if d.Severity == diagnostics.SeverityError {
+			t.Fatal(d)
+		}
+	}
+}

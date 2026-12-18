@@ -116,6 +116,7 @@ Al capturar `throw new Exception("error", 77)`, puedes llamar a `$e->getMessage(
 | `JOSS-FLOW-005` | Error | El bloque `: { ... }` de una cláusula `guard` no termina el flujo del callable con `return` o `throw`. | Asegurarse de que el bloque `guard` finalice siempre con `return` o `throw`. |
 | `JOSS-COMPLEXITY-001` | Warning | Ternario de valor anidado o `guard` dentro del bloque de fallo de otro `guard`. | Dar nombre a la decisión intermedia o separar el manejo del fallo conservando el orden de evaluación. |
 | `JOSS-COMPLEXITY-002` | Warning | Una llamada a `in_array` puede recorrer un array por cada iteración de un bucle, con hasta `O(n × m)` comparaciones. | Si la colección es estable, valorar un mapa de consulta con claves y reglas de igualdad equivalentes. |
+| `JOSS-COMPLEXITY-003` | Warning | En un bucle, `substr($texto, $i, 1)` puede recorrer de nuevo el prefijo Unicode con cada cambio de índice. | Reutiliza la lectura o recorre el texto una vez. Una lectura de posición fija como `substr($texto, 0, 1)` queda fuera de esta regla. |
 | `JOSS-LINT-001` | Warning | Variable local declarada pero nunca leída en el cuerpo. | Utilizar la variable o retirarla para mantener el código limpio. |
 | `JOSS-SYNTAX-001` | Error | Error sintáctico capturado durante la fase de análisis del linter. | Corregir la puntuación o estructura señalada por el parser. |
 | `JOSS-LINT-002` | Error | Parámetro sin tipo explícito reportado por el linter. | Añadir la anotación de tipo correspondiente (`int`, `string`, `mixed`). |

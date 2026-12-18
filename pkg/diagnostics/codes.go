@@ -25,6 +25,7 @@ const (
 	CodeInvalidPointer    = "JOSS-MEM-011"
 	CodeUnusedDeclaration = "JOSS-LINT-009"
 	CodeNestedDecision    = "JOSS-COMPLEXITY-001"
+	CodeRepeatedSubstring = "JOSS-COMPLEXITY-003"
 	CodeRepeatedSearch    = "JOSS-COMPLEXITY-002"
 )
 

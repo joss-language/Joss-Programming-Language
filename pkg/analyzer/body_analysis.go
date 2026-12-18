@@ -84,7 +84,7 @@ func (a *Analyzer) analyzeCallable(parameters []*parser.Parameter, body *parser.
 	previousUnsafe := a.unsafeDepth
 	a.unsafeDepth = 0
 	defer func() { a.unsafeDepth = previousUnsafe }()
-	defer a.withLoopContext(false)()
+	defer a.withLoopContext(nil)()
 	previousReturnType := a.currentReturnType
 	previousReturnTypes := a.currentReturnTypes
 	a.currentReturnType = returnType
@@ -255,14 +255,14 @@ func (a *Analyzer) analyzeStatement(statement parser.Statement, current *scope) 
 			a.applyNarrowedScope(current, trueScope)
 		}
 	case *parser.WhileStatement:
-		defer a.withLoopContext(true)()
+		defer a.withLoopContext(current)()
 		a.inferExpression(node.Condition, current)
 		a.checkByteTerminator(node.Condition, current)
 		if node.Body != nil {
 			a.analyzeBlock(node.Body, newScope(current))
 		}
 	case *parser.DoWhileStatement:
-		defer a.withLoopContext(true)()
+		defer a.withLoopContext(current)()
 		if node.Body != nil {
 			a.analyzeBlock(node.Body, current)
 		}
@@ -270,7 +270,7 @@ func (a *Analyzer) analyzeStatement(statement parser.Statement, current *scope) 
 		a.checkByteTerminator(node.Condition, current)
 	case *parser.ForeachStatement:
 		a.inferExpression(node.Iterable, current)
-		defer a.withLoopContext(true)()
+		defer a.withLoopContext(current)()
 		loopScope := newScope(current)
 		if node.Key != "" {
 			keyName := cleanName(node.Key)
