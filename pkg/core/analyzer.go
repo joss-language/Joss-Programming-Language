@@ -67,6 +67,12 @@ func (ar *AnalysisReport) PrintBuildWarnings(w io.Writer) {
 
 func printAnalysisDiagnostic(w io.Writer, item diagnostics.Diagnostic) {
 	fmt.Fprintln(w, item.String())
+	switch item.Code {
+	case diagnostics.CodeManualLeak, diagnostics.CodeReleasedMemory, diagnostics.CodeUncertainMemory, diagnostics.CodeInvalidPointer, diagnostics.CodeBinaryTerminator, diagnostics.CodeBinaryConversion:
+		if item.Explanation != "" {
+			fmt.Fprintln(w, " ", item.Explanation)
+		}
+	}
 	if item.Suggestion != "" {
 		fmt.Fprintf(w, "  suggestion: %s\n", item.Suggestion)
 	}

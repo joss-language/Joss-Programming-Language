@@ -1,9 +1,10 @@
 package analyzer
 
 import (
+	"strings"
+
 	"github.com/jossecurity/joss/pkg/diagnostics"
 	"github.com/jossecurity/joss/pkg/parser"
-	"strings"
 )
 
 // Follow local copies of length-delimited data. Do not classify arbitrary

@@ -10,18 +10,18 @@ import (
 )
 
 type memVarState struct {
-	manual           *manualResource
-	nullPointer      bool
-	isOwn            bool
-	isRegion         bool
-	moved            bool
-	movedLine        int
-	declDepth        int
-	borrowDepth      int
-	loanSource       string
-	sharedLoanSource string
-	captured         bool
-	regionDepth      int
+	manual                 *manualResource
+	nullPointer, maybeNull bool
+	isOwn                  bool
+	isRegion               bool
+	moved                  bool
+	movedLine              int
+	declDepth              int
+	borrowDepth            int
+	loanSource             string
+	sharedLoanSource       string
+	captured               bool
+	regionDepth            int
 }
 
 func childMemScope(vars map[string]*memVarState) map[string]*memVarState {
@@ -233,12 +233,12 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 			loanSrc := loanSource(node.Value)
 			sharedSrc := sharedLoanSourceOf(node.Value, vars)
 			resource := a.trackBinding(path, node.Name, node.Value, isOwn, vars)
-			_, isNull := node.Value.(*parser.NullLiteral)
+			isNull, possibleNull := pointerNullability(node.Value, vars)
 			if resource != nil || isOwn || regionDepth > 0 || loanSrc != "" || sharedSrc != "" {
 				vars[node.Name.Value] = &memVarState{
-					isOwn:            isOwn,
-					manual:           resource,
-					nullPointer:      isNull && containsRawPointer(typesystem.Parse(rawType)),
+					isOwn:       isOwn,
+					manual:      resource,
+					nullPointer: isNull, maybeNull: possibleNull,
 					declDepth:        regionDepth,
 					borrowDepth:      memBorrowDepth(node.Value, vars, regionDepth),
 					loanSource:       loanSrc,
@@ -355,6 +355,7 @@ func (a *Analyzer) checkMemLoopBody(path string, body parser.Statement, condOrIt
 	}
 	for name, st := range vars {
 		if other := loopVars[name]; other != nil {
+			mergeNullability(st, st, other)
 			mergeManual(st.manual, st.manual, other.manual)
 		}
 	}
@@ -417,6 +418,7 @@ func expressionTerminatesLoop(expr parser.Expression) bool {
 func mergeMemRisk(dst, src map[string]*memVarState) {
 	for name, v := range dst {
 		if other := src[name]; other != nil {
+			mergeNullability(v, v, other)
 			mergeManual(v.manual, v.manual, other.manual)
 			if other.loanSource != "" {
 				v.loanSource = other.loanSource
@@ -646,7 +648,9 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 		if id, ok := e.Target.(*parser.Identifier); ok && vars[id.Value] != nil {
 			state := vars[id.Value]
 			a.checkReleased(path, e.Token, state.manual, false)
-			if state.nullPointer {
+			if state.maybeNull && !state.nullPointer {
+				a.memoryFinding(path, e.Token, diagnostics.CodeUncertainMemory, "El puntero $"+cleanName(id.Value)+" puede ser nulo.", "Una rama deja la dirección sin inicializar.", "Inicializa el puntero en todas las rutas antes de usarlo.")
+			} else if state.nullPointer {
 				a.memoryFinding(path, e.Token, diagnostics.CodeInvalidPointer, "Desreferencia de un puntero nulo.", "La dirección no apunta a un objeto válido.", "Inicializa el puntero con una dirección válida antes de usarlo.")
 			}
 		}
@@ -729,7 +733,7 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 			loanSrc := loanSource(e.Value)
 			sharedSrc := sharedLoanSourceOf(e.Value, vars)
 			if state != nil {
-				_, state.nullPointer = e.Value.(*parser.NullLiteral)
+				state.nullPointer, state.maybeNull = pointerNullability(e.Value, vars)
 				state.manual = a.trackBinding(path, ident, e.Value, state.isOwn, vars)
 				state.borrowDepth = borrowDepth
 				state.loanSource = loanSrc
@@ -784,6 +788,7 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 				*state = *left
 			default:
 				*state = *left
+				mergeNullability(state, left, right)
 				if right.moved && !left.moved {
 					state.moved, state.movedLine = true, right.movedLine
 				}

@@ -2,10 +2,11 @@ package analyzer
 
 import (
 	"fmt"
-	"github.com/jossecurity/joss/pkg/diagnostics"
-	"github.com/jossecurity/joss/pkg/parser"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/jossecurity/joss/pkg/diagnostics"
+	"github.com/jossecurity/joss/pkg/parser"
 )
 
 // A resource is shared by local aliases but copied when control flow forks.
@@ -47,7 +48,7 @@ func (a *Analyzer) allocation(e parser.Expression, id *parser.Identifier) *manua
 		}
 		r.kind = n.Class.Value
 		switch r.kind {
-		case "JossBuffer", "ByteBuffer", "StringBuilder":
+		case "JossBuffer", "ByteBuffer", "StringBuilder", "JossRawArena", "JossRawVec", "JossRegion":
 			r.release = "free"
 		case "JossArena":
 			r.release = "destroy"
@@ -286,4 +287,21 @@ func noteEarlyExit(dst, branch *manualResource) {
 	if dst != nil && branch != nil && !dst.raw && dst.token == branch.token && branch.status&manualLive != 0 {
 		dst.early = true
 	}
+}
+
+// A copied pointer retains the nullability of its source until reassigned.
+func pointerNullability(value parser.Expression, vars memVars) (definite, possible bool) {
+	switch n := value.(type) {
+	case *parser.NullLiteral:
+		return true, true
+	case *parser.Identifier:
+		if st := vars[n.Value]; st != nil {
+			return st.nullPointer, st.maybeNull
+		}
+	}
+	return false, false
+}
+func mergeNullability(dst, l, r *memVarState) {
+	dst.nullPointer = l.nullPointer && r.nullPointer
+	dst.maybeNull = l.maybeNull || r.maybeNull
 }
