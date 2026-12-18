@@ -25462,7 +25462,7 @@
     },
     "symbol:__joss_decimal_format": {
       "family": "values",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/mysql_prepared_results.joss:JossMySQLPreparedResults_readFloat32",
         "std/database/mysql_prepared_results.joss:JossMySQLPreparedResults_readFloat64",
@@ -25470,7 +25470,19 @@
         "std/database/sqlite_schema_reader.joss:JossSQLiteSchemaReader_numberDefault",
         "symbol:__joss_display_word"
       ],
+      "joss_owners": [
+        "std/math/decimal.joss:__joss_decimal_format"
+      ],
       "variants": [
+        {
+          "binding": "decimal-library",
+          "source": "std/math/decimal.joss:__joss_decimal_format",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "fn___joss_decimal_format"
+          ]
+        },
         {
           "binding": "missing-decimal-error",
           "source": "std/mem/word_format.joss:__joss_missing_decimal_format",
@@ -25505,14 +25517,26 @@
     },
     "symbol:__joss_decimal_truthy": {
       "family": "values",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "symbol:__joss_word_truthy",
         "symbol:boolval",
         "symbol:is_truthy",
         "symbol:joss_is_truthy"
       ],
+      "joss_owners": [
+        "std/math/decimal.joss:__joss_decimal_truthy"
+      ],
       "variants": [
+        {
+          "binding": "decimal-library",
+          "source": "std/math/decimal.joss:__joss_decimal_truthy",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "fn___joss_decimal_truthy"
+          ]
+        },
         {
           "binding": "missing-decimal-error",
           "source": "std/mem/value_words.joss:__joss_word_missing_decimal",

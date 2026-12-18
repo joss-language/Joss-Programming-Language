@@ -64,6 +64,16 @@ func (inv *inventory) scanBindings(owners map[string][]string) error {
 			}
 			if v.Binding == "runtime" {
 				op.Owners = append(op.Owners, source)
+			} else if v.Binding == "missing-decimal-error" {
+				// The empty program selects the throw path. Ordinary lowering supplies
+				// the decimal library when a boxed decimal is reachable. Keep the two
+				// sources distinct and require the same origin as the ABI checks in IR.
+				owner := "std/math/decimal.joss:" + key
+				if !slices.Contains(owners[key], owner) {
+					return fmt.Errorf("missing decimal library owner %s", owner)
+				}
+				inv.add(id, &variant{Source: owner, Platform: target, Mode: "JIT+AOT", Labels: []string{"fn_" + key}, Binding: "decimal-library"})
+				op.Owners = append(op.Owners, owner)
 			}
 		}
 		return nil

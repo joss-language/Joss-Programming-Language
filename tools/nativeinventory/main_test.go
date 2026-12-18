@@ -243,6 +243,12 @@ func TestPublishedRuntimeBindings(t *testing.T) {
 		}) {
 			t.Fatalf("decimal error mistaken for owner: %s", key)
 		}
+		source := "std/math/decimal.joss:" + key
+		if !slices.Equal(op.Owners, []string{source}) || !slices.ContainsFunc(op.Variants, func(v *variant) bool {
+			return v.Binding == "decimal-library" && v.Source == source && slices.Contains(v.Labels, "fn_"+key)
+		}) {
+			t.Fatalf("decimal production owner missing: %s", key)
+		}
 	}
 }
 
