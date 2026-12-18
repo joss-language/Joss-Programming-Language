@@ -53,6 +53,87 @@ JossOS::freeRaw($head)
 	}
 }
 
+// Exercise the embedded pool with a deterministic mapping boundary. Returning
+// an event during mapping models another task releasing its handle.
+func TestSchedulerEventPool(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "std", "mem", "scheduler_events.joss"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, ok := strings.Cut(string(data), "}")
+	if !ok {
+		t.Fatal("missing event lock declarations")
+	}
+	source := strings.NewReplacer(
+		"__joss_sched_event_pool", "probePool",
+		"joss_sched_event_lock()", "probeLock($headSlot, 1)",
+		"joss_sched_event_unlock()", "probeLock($headSlot, 0)",
+		"__joss_os_alloc_pages(", "probePage($headSlot, ",
+	).Replace(body) + `
+private func probeLock(int $base, int $state): void {
+    unsafe {
+        explicit * int $held = $base + 8
+        guard (*$held != $state) : { throw "unbalanced lock" }
+        (*$held) = $state
+    }
+}
+private func probePage(int $base, int $size): int {
+    unsafe {
+        explicit * int $held = $base + 8
+        guard (*$held == 0 && $size == 4096) : { throw "mapping under lock or wrong size" }
+        explicit * int $ready = $base + 16
+        guard (*$ready != 0) : { return 0 }
+        (*$ready) = 0
+    }
+    probePool($base, $base + 32)
+    return $base + 64
+}
+int $base = JossOS::allocRaw(4160)
+unsafe {
+    explicit * int $head = $base
+    explicit * int $held = $base + 8
+    explicit * int $ready = $base + 16
+    (*$head) = 0
+    (*$held) = 0
+    (*$ready) = 0
+    echo (probePool($base, 0) == 0 && *$head == 0 && *$held == 0)
+    (*$ready) = 1
+}
+int $i = 0
+while ($i < 128) {
+    int $event = probePool($base, 0)
+    guard ($event == $base + 64 + $i * 32) : { throw "lost or duplicate event" }
+    unsafe {
+        explicit * int $handle = $event + 8
+        explicit * int $next = $event + 16
+        explicit * int $deadline = $event + 24
+        (*$handle) = 7
+        (*$next) = 8
+        (*$deadline) = 9
+    }
+    probePool($base, $event)
+    guard (probePool($base, 0) == $event) : { throw "lost recycled event" }
+    int $offset = 0
+    while ($offset < 32) {
+        unsafe {
+            explicit * int $word = $event + $offset
+            guard (*$word == 0) : { throw "stale event state" }
+        }
+        $offset = $offset + 8
+    }
+    $i++
+}
+echo $i
+echo (probePool($base, 0) == $base + 32)
+echo (probePool($base, 0) == 0)
+JossOS::freeRaw($base)
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "<std/mem/scheduler_events.joss>", source)
+	if out != "true\n128\ntrue\ntrue\n" || stderr != "" {
+		t.Fatalf("pool stdout=%q stderr=%q", out, stderr)
+	}
+}
+
 func TestSchedulerStackPoolLimit(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("..", "..", "std", "mem", "scheduler_queue.joss"))
 	if err != nil {

@@ -1,0 +1,56 @@
+// The free list owns idle events. A caller owns a checked-out event until
+// it has unlinked all waiters and timers and released the platform handle.
+extern "C" library "" {
+private func joss_sched_event_lock(): void
+private func joss_sched_event_unlock(): void
+}
+
+private func __joss_sched_event_pool(int $headSlot, int $returned): int {
+    int $event = 0
+    unsafe {
+        explicit * int $head = $headSlot
+        joss_sched_event_lock()
+        ($returned != 0) ? {
+            explicit * int $link = $returned
+            (* $link) = * $head
+            (* $head) = $returned
+            joss_sched_event_unlock()
+            return 0
+        }
+        $event = * $head
+        ($event != 0) ? {
+            explicit * int $next = $event
+            (* $head) = * $next
+        }
+        joss_sched_event_unlock()
+
+        // Keep the first record. Build the other 127 links privately, then
+        // splice the chain onto the current head in one critical section.
+        ($event == 0) ? {
+            $event = __joss_os_alloc_pages(4096)
+            guard ($event != 0) : {
+                return 0
+            }
+            int $cursor = $event + 32
+            while ($cursor + 32 < $event + 4096) {
+                explicit * int $next = $cursor
+                (* $next) = $cursor + 32
+                $cursor = $cursor + 32
+            }
+            explicit * int $last = $cursor
+            joss_sched_event_lock()
+            (* $last) = * $head
+            (* $head) = $event + 32
+            joss_sched_event_unlock()
+        }
+        explicit * int $state = $event
+        explicit * int $handle = $event + 8
+        explicit * int $timer = $event + 16
+        explicit * int $deadline = $event + 24
+        (* $state) = 0
+        (* $handle) = 0
+        (* $timer) = 0
+        (* $deadline) = 0
+    }
+    return $event
+}

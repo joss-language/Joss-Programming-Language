@@ -354,48 +354,18 @@ func (b *ARM64Builder) emitChannelCancelRegistration(enabled bool) {
 }
 
 func (b *MachineCodeBuilder) emitX64AsyncChannelEvents() {
+	b.defineLabel("joss_sched_event_lock")
+	b.emitSchedSpinLock(dataOffSchedLock, ".ev_pool")
+	b.emitX64Form("Return")
+	b.defineLabel("joss_sched_event_unlock")
+	b.emitSchedSpinUnlock(dataOffSchedLock)
+	b.emitX64Form("Return")
+
 	b.defineLabel("joss_channel_event_new")
-	b.emitX64Form("SubtractSmall", x64RSP, 40)
-	b.emitSchedSpinLock(dataOffSchedLock, ".ev_new_pop")
-	b.emitMovRAXData(dataOffSchedFreeEvents)
-	b.emitX64Form("Test", x64RAX, x64RAX)
-	b.emitJneLabel(".ev_new_pop_ok")
-	b.emitSchedSpinUnlock(dataOffSchedLock)
-	b.emitX64MoveInt(x64RCX, 0x1000) // 4096 bytes
-	b.emitCallLabel("__joss_os_alloc_pages")
-	b.emitX64Form("Test", x64RAX, x64RAX)
-	b.emitJeLabel(".ev_new_oom")
-	// Carve 4096 bytes into 128 x 32-byte JossEvents; return first, push remaining 127 to freelist
-	b.emitX64Memory("Address", x64RDX, x64RAX, 32)   // rdx = page + 32
-	b.emitX64Form("Mov", x64R8, x64RAX)              // r8 = page (return value)
-	b.emitX64Memory("Address", x64RCX, x64RAX, 4096) // lea rcx, [rax + 4096]
-	b.defineLabel(".ev_new_carve_loop")
-	b.emitX64Memory("Address", x64RAX, x64RDX, int32(nativeEventSize)) // rax = rdx + 32
-	b.emitX64Form("Compare", x64RAX, x64RCX)                           // cmp rax, rcx
-	b.emitJaeLabel(".ev_new_carve_last")
-	b.emitX64Memory("Store", x64RAX, x64RDX, 0) // [rdx] = rdx + 32
-	b.emitX64Form("Mov", x64RDX, x64RAX)        // rdx = rax
-	b.emitJmpLabel(".ev_new_carve_loop")
-	b.defineLabel(".ev_new_carve_last")
-	b.emitSchedSpinLock(dataOffSchedLock, ".ev_new_push_slab")
-	b.emitMovRAXData(dataOffSchedFreeEvents)
-	b.emitX64Memory("Store", x64RAX, x64RDX, 0) // last->next = old head
-	b.emitX64Memory("Address", x64RCX, x64R8, int32(nativeEventSize))
-	b.emitMovDataRCX(dataOffSchedFreeEvents)
-	b.emitSchedSpinUnlock(dataOffSchedLock)
-	b.emitMovX64(0, 8) // rax = first event (already zeroed by alloc_pages)
-	b.emitX64Form("AddSmall", x64RSP, 40)
-	b.emitX64Form("Return")
-	b.defineLabel(".ev_new_pop_ok")
-	b.emitX64Memory("Load", x64RDX, x64RAX, 0)
-	b.emitMovDataRDX(dataOffSchedFreeEvents)
-	b.emitSchedSpinUnlock(dataOffSchedLock)
-	for _, off := range []byte{evState, evOSEvent, evTimerNext, evTimerDeadline} {
-		b.emitX64Form("Write64At", x64RAX, uint32(off), 0)
-	}
-	b.defineLabel(".ev_new_oom")
-	b.emitX64Form("AddSmall", x64RSP, 40)
-	b.emitX64Form("Return")
+	b.emitLeaRDXData(dataOffSchedFreeEvents)
+	b.emitMovX64(1, 2)
+	b.emitX64Pair32("Xor32", x64RDX, x64RDX)
+	b.emitJmpLabel("fn___joss_sched_event_pool")
 
 	b.defineLabel("joss_channel_event_wait")
 	if b.target.OS != "windows" {
@@ -557,12 +527,11 @@ func (b *MachineCodeBuilder) emitX64AsyncChannelEvents() {
 		}
 		b.defineLabel(".ev_destroy_pool")
 	}
-	b.emitSchedSpinLock(dataOffSchedLock, ".ev_destroy_push")
-	b.emitMovRAXData(dataOffSchedFreeEvents)
-	b.emitX64Memory("Store", x64RAX, x64RBX, 0) // ev->next = head
-	b.emitMovX64(1, 3)
-	b.emitMovDataRCX(dataOffSchedFreeEvents)
-	b.emitSchedSpinUnlock(dataOffSchedLock)
+	b.emitLeaRDXData(dataOffSchedFreeEvents)
+	b.emitMovX64(1, 2)
+	b.emitMovX64(2, 3)
+	b.emitCallLabel("fn___joss_sched_event_pool")
+
 	b.emitX64Form("AddSmall", x64RSP, 32)
 	b.emitX64Register("Pop", x64RBX)
 	b.defineLabel(".ev_destroy_ret")
@@ -570,47 +539,17 @@ func (b *MachineCodeBuilder) emitX64AsyncChannelEvents() {
 }
 
 func (b *ARM64Builder) emitARM64AsyncChannelEvents() {
+	b.defineLabel("joss_sched_event_lock")
+	b.emitSchedSpinLock(dataOffSchedLock, ".arm_ev_pool")
+	b.emitRet(regX30)
+	b.defineLabel("joss_sched_event_unlock")
+	b.emitSchedSpinUnlock(dataOffSchedLock)
+	b.emitRet(regX30)
+
 	b.defineLabel("joss_channel_event_new")
-	b.emitProlog(16)
-	b.emitSchedSpinLock(dataOffSchedLock, ".arm_ev_new_pop")
-	b.emitLoadDataAddr(regX1, dataOffSchedFreeEvents)
-	b.emitLdr(regX0, regX1, 0)
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condNE, ".arm_ev_new_pop_ok")
-	b.emitSchedSpinUnlock(dataOffSchedLock)
-	b.emitLoadImm64(regX0, 4096)
-	b.emitCall("__joss_os_alloc_pages")
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_ev_new_oom")
-	b.emitAddImm(regX1, regX0, nativeEventSize) // x1 = page + 32
-	b.emitLoadImm64(regX2, 4096)
-	b.emitAdd(regX3, regX0, regX2) // x3 = page + 4096
-	b.emitMovReg(regX2, regX1)     // x2 = cursor
-	b.defineLabel(".arm_ev_new_carve_loop")
-	b.emitAddImm(regX4, regX2, nativeEventSize)
-	b.emitCmp(regX4, regX3)
-	b.emitBranchCond(condCS, ".arm_ev_new_carve_last")
-	b.emitStr(regX4, regX2, 0)
-	b.emitMovReg(regX2, regX4)
-	b.emitBranch(".arm_ev_new_carve_loop")
-	b.defineLabel(".arm_ev_new_carve_last")
-	b.emitSchedSpinLock(dataOffSchedLock, ".arm_ev_new_push_slab")
-	b.emitLoadDataAddr(regX4, dataOffSchedFreeEvents)
-	b.emitLdr(regX5, regX4, 0)
-	b.emitStr(regX5, regX2, 0)
-	b.emitStr(regX1, regX4, 0)
-	b.emitSchedSpinUnlock(dataOffSchedLock)
-	b.emitEpilog(16)
-	b.defineLabel(".arm_ev_new_pop_ok")
-	b.emitLdr(regX2, regX0, 0)
-	b.emitStr(regX2, regX1, 0)
-	b.emitSchedSpinUnlock(dataOffSchedLock)
-	b.emitStr(regXZR, regX0, evState)
-	b.emitStr(regXZR, regX0, evOSEvent)
-	b.emitStr(regXZR, regX0, evTimerNext)
-	b.emitStr(regXZR, regX0, evTimerDeadline)
-	b.defineLabel(".arm_ev_new_oom")
-	b.emitEpilog(16)
+	b.emitLoadDataAddr(regX0, dataOffSchedFreeEvents)
+	b.emitMovReg(regX1, regXZR)
+	b.emitBranch("fn___joss_sched_event_pool")
 
 	b.defineLabel("joss_channel_event_wait")
 	b.registers.write(&b.text, "arm64.Ldar", regX1, regX0) // ldar x1, [x0]
@@ -776,12 +715,10 @@ func (b *ARM64Builder) emitARM64AsyncChannelEvents() {
 		}
 		b.defineLabel(".arm_ev_destroy_pool")
 	}
-	b.emitSchedSpinLock(dataOffSchedLock, ".arm_ev_destroy_push")
-	b.emitLoadDataAddr(regX1, dataOffSchedFreeEvents)
-	b.emitLdr(regX2, regX1, 0)
-	b.emitStr(regX2, regX19, 0)
-	b.emitStr(regX19, regX1, 0)
-	b.emitSchedSpinUnlock(dataOffSchedLock)
+	b.emitLoadDataAddr(regX0, dataOffSchedFreeEvents)
+	b.emitMovReg(regX1, regX19)
+	b.emitCall("fn___joss_sched_event_pool")
+
 	b.emitLdr(regX19, regSP, 16)
 	b.emitEpilog(32)
 	b.defineLabel(".arm_ev_destroy_ret")

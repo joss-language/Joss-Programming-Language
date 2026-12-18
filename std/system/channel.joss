@@ -95,13 +95,6 @@ private func __joss_channel_publish_scope() : void {
     __joss_channel_check_scope(true)
 }
 
-private func __joss_channel_wait_event(int $event) : void {
-    (joss_channel_event_register($event)) ? {
-        joss_channel_event_wait($event)
-    }
-    joss_channel_event_register(0)
-}
-
 public class JossNativeChannel {
     private int $lock = 0
     private int $capacity = 0

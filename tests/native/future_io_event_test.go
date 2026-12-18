@@ -86,7 +86,7 @@ try { print(await($child)) } catch ($err) { print($err) }
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, fn := range []string{"__joss_future_for_cancel", "__joss_future_io_update", "__joss_future_subscribe", "__joss_future_unsubscribe", "__joss_future_notify", "__joss_future_wait_update", "__joss_sched_queue_push", "__joss_sched_queue_pop", "__joss_sched_stack_pool", "__joss_sched_worker_action"} {
+				for _, fn := range []string{"__joss_future_for_cancel", "__joss_future_io_update", "__joss_sched_event_pool", "__joss_future_wait", "__joss_channel_wait_event", "__joss_future_subscribe", "__joss_future_unsubscribe", "__joss_future_notify", "__joss_future_wait_update", "__joss_sched_queue_push", "__joss_sched_queue_pop", "__joss_sched_stack_pool", "__joss_sched_worker_action"} {
 					if !strings.Contains(listing, "fn_"+fn+":") {
 						t.Fatalf("missing Joss owner %s", fn)
 					}

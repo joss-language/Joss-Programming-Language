@@ -6,3 +6,11 @@ public func joss_channel_event_register(int $event): bool
 public func joss_channel_event_signal(int $event): void
 public func joss_channel_event_destroy(int $event): void
 }
+
+// Withdraw the registration even when cancellation won before the wait.
+public func __joss_channel_wait_event(int $event): void {
+    (joss_channel_event_register($event)) ? {
+        joss_channel_event_wait($event)
+    }
+    joss_channel_event_register(0)
+}

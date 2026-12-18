@@ -152,7 +152,7 @@ jobs:
 
       - name: Exercise scheduler publication, stack reuse and timer expiry
         if: "!cancelled()"
-        run: go test -count=1 -v ./tests/native -run '^(TestSchedulerQueuePublication|TestSchedulerStackPoolLimit|TestSchedulerRetryAfterWorkerFailure|TestNative_MNSchedulerSleepingTasksReusePool|TestNativeTimerQueueInsertRemove|TestDifferential_NativeFutureStartFailure|TestTaskTimerStartFailure)$'
+        run: go test -count=1 -v ./tests/native -run '^(TestSchedulerQueuePublication|TestSchedulerStackPoolLimit|TestSchedulerEventPool|TestFutureWaitManySubscribers|TestDifferential_NativeFutureCancellation|TestSchedulerRetryAfterWorkerFailure|TestNative_MNSchedulerSleepingTasksReusePool|TestNativeTimerQueueInsertRemove|TestDifferential_NativeFutureStartFailure|TestTaskTimerStartFailure)$'
 
       - name: Check memory transfers, allocation failure and buffer ownership
         if: "!cancelled()"

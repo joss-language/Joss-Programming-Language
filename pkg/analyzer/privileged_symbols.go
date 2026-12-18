@@ -306,11 +306,18 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	"__joss_sched_queue_push":       domainScheduler,
 	"__joss_sched_queue_pop":        domainScheduler,
 	"__joss_sched_stack_pool":       domainScheduler,
+	"__joss_sched_event_pool":       domainScheduler,
+	"joss_sched_event_lock":         domainScheduler,
+	"joss_sched_event_unlock":       domainScheduler,
 
 	// future: future subscription, notification, and I/O state updates
 	"__joss_future_io_update":   domainFuture,
 	"__joss_future_for_cancel":  domainFuture,
 	"__joss_future_wait_update": domainFuture,
+	"__joss_future_wait":        domainFuture,
+	"joss_future_wait_lock":     domainFuture,
+	"joss_future_wait_unlock":   domainFuture,
+	"__joss_channel_wait_event": domainChannel,
 	"__joss_future_subscribe":   domainFuture,
 	"__joss_future_unsubscribe": domainFuture,
 	"__joss_future_notify":      domainFuture,

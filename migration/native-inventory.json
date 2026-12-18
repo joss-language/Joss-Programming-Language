@@ -108,6 +108,8 @@
       "std/mem/diagnostics.joss:joss_memory_gc_stat_raw": 1,
       "std/mem/diagnostics.joss:joss_memory_rss_raw": 1,
       "std/mem/diagnostics.joss:joss_native_worker_capacity": 1,
+      "std/mem/future_wait.joss:joss_future_wait_lock": 1,
+      "std/mem/future_wait.joss:joss_future_wait_unlock": 1,
       "std/mem/managed_array.joss:__joss_managed_alloc": 1,
       "std/mem/managed_array.joss:joss_unbox_value": 1,
       "std/mem/managed_heap.joss:__joss_os_alloc_pages": 1,
@@ -116,6 +118,8 @@
       "std/mem/managed_string.joss:joss_i64_to_str": 1,
       "std/mem/map.joss:joss_fast_hash": 1,
       "std/mem/map.joss:strcmp": 1,
+      "std/mem/scheduler_events.joss:joss_sched_event_lock": 1,
+      "std/mem/scheduler_events.joss:joss_sched_event_unlock": 1,
       "std/mem/value_words.joss:fn___joss_decimal_truthy": 1,
       "std/mem/word_format.joss:__joss_os_write": 1,
       "std/mem/word_format.joss:__joss_rt_strlen": 1,
@@ -291,6 +295,7 @@
       "std/mem/future_wait.joss:__joss_future_notify": 1,
       "std/mem/future_wait.joss:__joss_future_subscribe": 1,
       "std/mem/future_wait.joss:__joss_future_unsubscribe": 1,
+      "std/mem/future_wait.joss:__joss_future_wait": 1,
       "std/mem/future_wait.joss:__joss_future_wait_update": 1,
       "std/mem/managed_array.joss:__joss_managed_array_get": 1,
       "std/mem/managed_array.joss:__joss_managed_array_last": 1,
@@ -331,6 +336,7 @@
       "std/mem/managed_string.joss:__joss_managed_string_copy": 1,
       "std/mem/managed_string.joss:__joss_managed_string_data": 1,
       "std/mem/managed_string.joss:__joss_managed_string_header": 1,
+      "std/mem/scheduler_events.joss:__joss_sched_event_pool": 1,
       "std/mem/scheduler_queue.joss:__joss_sched_queue_pop": 1,
       "std/mem/scheduler_queue.joss:__joss_sched_queue_push": 1,
       "std/mem/scheduler_queue.joss:__joss_sched_stack_pool": 1,
@@ -1484,7 +1490,8 @@
       "status": "pending",
       "callers": [
         "std/mem/managed_heap.joss:__joss_managed_arena_allocate",
-        "std/mem/managed_heap.joss:__joss_managed_heap_allocate"
+        "std/mem/managed_heap.joss:__joss_managed_heap_allocate",
+        "std/mem/scheduler_events.joss:__joss_sched_event_pool"
       ],
       "variants": [
         {
@@ -2059,6 +2066,7 @@
       "status": "pending",
       "callers": [
         "std/date/task_timer.joss:__joss_task_delay",
+        "std/mem/future_wait.joss:__joss_future_wait",
         "std/system/channel.joss:JossNativeChannel_selectOperation",
         "std/system/channel.joss:JossNativeChannel_wait"
       ],
@@ -2079,6 +2087,7 @@
       "status": "pending",
       "callers": [
         "std/date/task_timer.joss:__joss_task_delay",
+        "std/mem/future_wait.joss:__joss_future_wait",
         "std/system/channel.joss:JossNativeChannel_selectOperation",
         "std/system/channel.joss:JossNativeChannel_wait"
       ],
@@ -2099,7 +2108,7 @@
       "status": "pending",
       "callers": [
         "std/date/task_timer.joss:__joss_task_delay",
-        "std/system/channel.joss:__joss_channel_wait_event"
+        "std/system/events.joss:__joss_channel_wait_event"
       ],
       "variants": [
         {
@@ -2137,7 +2146,7 @@
       "status": "pending",
       "callers": [
         "std/date/task_timer.joss:__joss_task_delay",
-        "std/system/channel.joss:__joss_channel_wait_event"
+        "std/system/events.joss:__joss_channel_wait_event"
       ],
       "variants": [
         {
@@ -2682,6 +2691,42 @@
           "mode": "JIT+AOT",
           "labels": [
             "joss_file_ring_store32"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:joss_future_wait_lock": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/mem/future_wait.joss:__joss_future_wait"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/future_wait.joss:joss_future_wait_lock",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "joss_future_wait_lock"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:joss_future_wait_unlock": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/mem/future_wait.joss:__joss_future_wait"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/future_wait.joss:joss_future_wait_unlock",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "joss_future_wait_unlock"
           ],
           "abi": "C"
         }
@@ -3269,6 +3314,42 @@
           "mode": "JIT+AOT",
           "labels": [
             "joss_req_arena_resume"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:joss_sched_event_lock": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/mem/scheduler_events.joss:__joss_sched_event_pool"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/scheduler_events.joss:joss_sched_event_lock",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "joss_sched_event_lock"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:joss_sched_event_unlock": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/mem/scheduler_events.joss:__joss_sched_event_pool"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/scheduler_events.joss:joss_sched_event_unlock",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "joss_sched_event_unlock"
           ],
           "abi": "C"
         }
@@ -6990,14 +7071,18 @@
         "native:Builder.emitChannelEvents",
         "std/date/task_timer.joss:__joss_task_delay",
         "std/mem/future_wait.joss:__joss_future_notify",
+        "std/mem/future_wait.joss:__joss_future_wait",
+        "std/mem/scheduler_events.joss:__joss_sched_event_pool",
         "std/system/channel.joss:JossNativeChannel_selectOperation",
         "std/system/channel.joss:JossNativeChannel_signal",
         "std/system/channel.joss:JossNativeChannel_wait",
-        "std/system/channel.joss:__joss_channel_wait_event",
+        "std/system/events.joss:__joss_channel_wait_event",
         "symbol:joss_channel_event_destroy",
         "symbol:joss_channel_event_new",
         "symbol:joss_channel_event_signal",
-        "symbol:joss_channel_event_wait"
+        "symbol:joss_channel_event_wait",
+        "symbol:joss_sched_event_lock",
+        "symbol:joss_sched_event_unlock"
       ],
       "variants": [
         {
@@ -7006,7 +7091,6 @@
           "mode": "JIT+AOT",
           "calls": [
             "native:Builder.defineLabel",
-            "native:Builder.emitAdd",
             "native:Builder.emitAddImm",
             "native:Builder.emitBranch",
             "native:Builder.emitBranchCond",
@@ -7031,13 +7115,15 @@
             "joss_channel_event_destroy",
             "joss_channel_event_new",
             "joss_channel_event_signal",
-            "joss_channel_event_wait"
+            "joss_channel_event_wait",
+            "joss_sched_event_lock",
+            "joss_sched_event_unlock"
           ],
           "references": [
-            "__joss_os_alloc_pages",
             "__joss_sched_enqueue",
             "__joss_sched_park_switch",
-            "__joss_thread_data"
+            "__joss_thread_data",
+            "fn___joss_sched_event_pool"
           ],
           "go_selection": {
             "registers.write": 13
@@ -7466,7 +7552,6 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
-        "native:Builder.emitARM64AsyncChannelEvents",
         "native:Builder.emitARM64MonotonicClock",
         "native:Builder.emitARM64MonotonicClockAndTimers",
         "native:Builder.emitARM64SchedStackPool",
@@ -8128,7 +8213,7 @@
       "callers": [
         "native:Builder.emitChannelEvents",
         "std/date/task_timer.joss:__joss_task_delay",
-        "std/system/channel.joss:__joss_channel_wait_event",
+        "std/system/events.joss:__joss_channel_wait_event",
         "symbol:__joss_event_register",
         "symbol:joss_channel_event_register"
       ],
@@ -8230,10 +8315,11 @@
         "native:Builder.emitSharedCode",
         "std/date/task_timer.joss:__joss_task_delay",
         "std/mem/future_wait.joss:__joss_future_notify",
+        "std/mem/future_wait.joss:__joss_future_wait",
         "std/system/channel.joss:JossNativeChannel_selectOperation",
         "std/system/channel.joss:JossNativeChannel_signal",
         "std/system/channel.joss:JossNativeChannel_wait",
-        "std/system/channel.joss:__joss_channel_wait_event",
+        "std/system/events.joss:__joss_channel_wait_event",
         "symbol:joss_channel_event_destroy",
         "symbol:joss_channel_event_new",
         "symbol:joss_channel_event_signal",
@@ -9509,6 +9595,7 @@
         "std/mem/managed_object.joss:__joss_managed_object_throw",
         "std/mem/managed_string.joss:__joss_managed_string_byte",
         "std/mem/managed_string.joss:__joss_managed_string_concat",
+        "std/mem/scheduler_events.joss:__joss_sched_event_pool",
         "std/mem/word_format.joss:__joss_console_write",
         "std/mem/word_format.joss:__joss_format_i64",
         "std/mem/word_format.joss:__joss_panic_text",
@@ -10153,8 +10240,11 @@
       "callers": [
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
+        "std/mem/future_wait.joss:__joss_future_wait",
         "symbol:__joss_future_await_ready",
-        "symbol:__joss_future_complete"
+        "symbol:__joss_future_complete",
+        "symbol:joss_future_wait_lock",
+        "symbol:joss_future_wait_unlock"
       ],
       "variants": [
         {
@@ -10171,29 +10261,25 @@
             "native:Builder.emitFutureCancelLock",
             "native:Builder.emitLdr",
             "native:Builder.emitLoadDataAddr",
-            "native:Builder.emitLoadStringAddr",
             "native:Builder.emitMovReg",
             "native:Builder.emitProlog",
+            "native:Builder.emitRet",
             "native:Builder.emitStr",
             "native:registerWriter.write"
           ],
           "labels": [
             "__joss_future_await_ready",
-            "__joss_future_complete"
+            "__joss_future_complete",
+            "joss_future_wait_lock",
+            "joss_future_wait_unlock"
           ],
           "references": [
-            "__joss_rt_throw",
             "fn___joss_future_notify",
-            "fn___joss_future_subscribe",
-            "fn___joss_future_unsubscribe",
-            "fn_check_cancellation",
-            "joss_channel_event_destroy",
-            "joss_channel_event_new",
-            "joss_channel_event_register",
-            "joss_channel_event_wait"
+            "fn___joss_future_wait",
+            "fn_check_cancellation"
           ],
           "go_selection": {
-            "registers.write": 5
+            "registers.write": 4
           }
         },
         {
@@ -10204,34 +10290,27 @@
             "native:Builder.defineLabel",
             "native:Builder.emitCallLabel",
             "native:Builder.emitFutureCancelLock",
-            "native:Builder.emitJeLabel",
             "native:Builder.emitJneLabel",
-            "native:Builder.emitLeaRCXString",
             "native:Builder.emitLeaRDXData",
             "native:Builder.emitMovX64",
             "native:Builder.emitX64Form",
             "native:Builder.emitX64Memory",
-            "native:Builder.emitX64Pair32",
             "native:Builder.emitX64Register"
           ],
           "labels": [
             "__joss_future_await_ready",
-            "__joss_future_complete"
+            "__joss_future_complete",
+            "joss_future_wait_lock",
+            "joss_future_wait_unlock"
           ],
           "references": [
-            "__joss_event_register",
-            "__joss_rt_throw",
             "fn___joss_future_notify",
-            "fn___joss_future_subscribe",
-            "fn___joss_future_unsubscribe",
-            "fn_check_cancellation",
-            "joss_channel_event_destroy",
-            "joss_channel_event_new"
+            "fn___joss_future_wait",
+            "fn_check_cancellation"
           ],
           "go_selection": {
-            "emitX64Form": 13,
-            "emitX64Memory": 3,
-            "emitX64Pair32": 2,
+            "emitX64Form": 12,
+            "emitX64Memory": 1,
             "emitX64Register": 2
           }
         }
@@ -11442,8 +11521,7 @@
         "native:Builder.emitNativeFileStreams",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeServer",
-        "native:Builder.emitUnixProcess",
-        "native:Builder.emitX64AsyncChannelEvents"
+        "native:Builder.emitUnixProcess"
       ],
       "variants": [
         {
@@ -11501,7 +11579,6 @@
         "native:Builder.emitExtendedRuntimeAndExceptions",
         "native:Builder.emitFileInstallNew",
         "native:Builder.emitFileRemove",
-        "native:Builder.emitFutureAwait",
         "native:Builder.emitFutureCancelLock",
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
@@ -12069,7 +12146,6 @@
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
         "native:Builder.emitExternCall",
-        "native:Builder.emitFutureAwait",
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
         "native:Builder.emitInactiveFileIO",
@@ -12146,6 +12222,7 @@
         "native:Builder.emitWindowsCancellableSocketRead",
         "native:Builder.emitWindowsIOCancelSignal",
         "native:Builder.emitWindowsOverlappedStreamOperation",
+        "native:Builder.emitX64AsyncChannelEvents",
         "native:Builder.emitX64MonotonicClockAndTimers",
         "native:Builder.emitX64SchedEnqueueAndSpawn",
         "native:Builder.emitX64SchedParkSwitch",
@@ -13201,7 +13278,6 @@
         "native:Builder.emitDesktopHost",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExternCall",
-        "native:Builder.emitFutureAwait",
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
         "native:Builder.emitGranDBAndStdlibARM64",
@@ -13469,7 +13545,6 @@
         "native:Builder.emitPanicHelpers",
         "native:Builder.emitPopNativeStackFrame",
         "native:Builder.emitPopTryFrames",
-        "native:Builder.emitX64AsyncChannelEvents",
         "native:Builder.emitX64SchedEnqueueAndSpawn",
         "native:Builder.emitX64SchedParkSwitch"
       ],
@@ -13499,8 +13574,7 @@
         "native:Builder.emitGCPauseCounters",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativePageSize",
-        "native:Builder.emitPromoteSharedRequestArena",
-        "native:Builder.emitX64AsyncChannelEvents"
+        "native:Builder.emitPromoteSharedRequestArena"
       ],
       "variants": [
         {
@@ -13560,7 +13634,6 @@
         "native:Builder.emitWindowsCancellableSocketOps",
         "native:Builder.emitWindowsCancellableSocketRead",
         "native:Builder.emitWindowsOverlappedStreamOperation",
-        "native:Builder.emitX64AsyncChannelEvents",
         "native:Builder.emitX64MonotonicClock",
         "native:Builder.emitX64MonotonicClockAndTimers",
         "native:Builder.emitX64ReleaseTimerWake",
@@ -15637,6 +15710,7 @@
         "native:Builder.emitDesktopHost",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitFileInstallNew",
+        "native:Builder.emitFutureAwait",
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
         "native:Builder.emitFutureJoinLock",
@@ -18181,14 +18255,18 @@
         "native:Builder.emitChannelEvents",
         "std/date/task_timer.joss:__joss_task_delay",
         "std/mem/future_wait.joss:__joss_future_notify",
+        "std/mem/future_wait.joss:__joss_future_wait",
+        "std/mem/scheduler_events.joss:__joss_sched_event_pool",
         "std/system/channel.joss:JossNativeChannel_selectOperation",
         "std/system/channel.joss:JossNativeChannel_signal",
         "std/system/channel.joss:JossNativeChannel_wait",
-        "std/system/channel.joss:__joss_channel_wait_event",
+        "std/system/events.joss:__joss_channel_wait_event",
         "symbol:joss_channel_event_destroy",
         "symbol:joss_channel_event_new",
         "symbol:joss_channel_event_signal",
-        "symbol:joss_channel_event_wait"
+        "symbol:joss_channel_event_wait",
+        "symbol:joss_sched_event_lock",
+        "symbol:joss_sched_event_unlock"
       ],
       "variants": [
         {
@@ -18198,13 +18276,10 @@
           "calls": [
             "native:Builder.defineLabel",
             "native:Builder.emitCallLabel",
-            "native:Builder.emitJaeLabel",
             "native:Builder.emitJeLabel",
             "native:Builder.emitJmpLabel",
             "native:Builder.emitJneLabel",
-            "native:Builder.emitMovDataRCX",
-            "native:Builder.emitMovDataRDX",
-            "native:Builder.emitMovRAXData",
+            "native:Builder.emitLeaRDXData",
             "native:Builder.emitMovX64",
             "native:Builder.emitPlatformImportCall",
             "native:Builder.emitSchedSpinLock",
@@ -18219,19 +18294,21 @@
             "joss_channel_event_destroy",
             "joss_channel_event_new",
             "joss_channel_event_signal",
-            "joss_channel_event_wait"
+            "joss_channel_event_wait",
+            "joss_sched_event_lock",
+            "joss_sched_event_unlock"
           ],
           "references": [
-            "__joss_os_alloc_pages",
             "__joss_sched_enqueue",
             "__joss_sched_park_switch",
-            "__joss_thread_data"
+            "__joss_thread_data",
+            "fn___joss_sched_event_pool"
           ],
           "go_selection": {
-            "emitX64Form": 55,
-            "emitX64Memory": 17,
-            "emitX64MoveInt": 10,
-            "emitX64Pair32": 8,
+            "emitX64Form": 46,
+            "emitX64Memory": 9,
+            "emitX64MoveInt": 9,
+            "emitX64Pair32": 9,
             "emitX64Register": 18
           }
         }
@@ -18705,7 +18782,6 @@
         "native:Builder.emitExternCall",
         "native:Builder.emitFileInstallNew",
         "native:Builder.emitFileRemove",
-        "native:Builder.emitFutureAwait",
         "native:Builder.emitFutureCancelLock",
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
@@ -25601,9 +25677,6 @@
     "symbol:__joss_event_register": {
       "family": "system",
       "status": "pending",
-      "callers": [
-        "native:Builder.emitFutureAwait"
-      ],
       "variants": [
         {
           "source": "pkg/backend/native/native_channel_event.go:MachineCodeBuilder.emitChannelCancelRegistration",
@@ -25970,42 +26043,22 @@
         }
       ]
     },
-    "symbol:__joss_future_subscribe": {
+    "symbol:__joss_future_wait": {
       "family": "tasks",
       "status": "partial",
       "callers": [
         "native:Builder.emitFutureAwait"
       ],
       "joss_owners": [
-        "std/mem/future_wait.joss:__joss_future_subscribe"
+        "std/mem/future_wait.joss:__joss_future_wait"
       ],
       "variants": [
         {
-          "source": "std/mem/future_wait.joss:__joss_future_subscribe",
+          "source": "std/mem/future_wait.joss:__joss_future_wait",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "labels": [
-            "__joss_future_subscribe"
-          ]
-        }
-      ]
-    },
-    "symbol:__joss_future_unsubscribe": {
-      "family": "tasks",
-      "status": "partial",
-      "callers": [
-        "native:Builder.emitFutureAwait"
-      ],
-      "joss_owners": [
-        "std/mem/future_wait.joss:__joss_future_unsubscribe"
-      ],
-      "variants": [
-        {
-          "source": "std/mem/future_wait.joss:__joss_future_unsubscribe",
-          "platform": "any/any",
-          "mode": "JIT+AOT",
-          "labels": [
-            "__joss_future_unsubscribe"
+            "__joss_future_wait"
           ]
         }
       ]
@@ -28256,16 +28309,16 @@
       "family": "system",
       "status": "pending",
       "callers": [
-        "native:Builder.emitARM64AsyncChannelEvents",
         "native:Builder.emitARM64SchedStackPool",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitRawMemoryPrimitives",
-        "native:Builder.emitX64AsyncChannelEvents",
         "native:Builder.emitX64SchedStackPool",
         "std/mem/managed_heap.joss:__joss_managed_arena_allocate",
         "std/mem/managed_heap.joss:__joss_managed_heap_allocate",
+        "std/mem/scheduler_events.joss:__joss_sched_event_pool",
         "symbol:__joss_managed_arena_allocate",
-        "symbol:__joss_managed_heap_allocate"
+        "symbol:__joss_managed_heap_allocate",
+        "symbol:__joss_sched_event_pool"
       ],
       "variants": [
         {
@@ -29015,7 +29068,6 @@
         "native:Builder.emitDarwinCancellableSocketRead",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
-        "native:Builder.emitFutureAwait",
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
         "native:Builder.emitInactiveFileIO",
@@ -29132,6 +29184,33 @@
           ],
           "labels": [
             "__joss_sched_enqueue"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_sched_event_pool": {
+      "family": "values",
+      "status": "partial",
+      "callers": [
+        "native:Builder.emitARM64AsyncChannelEvents",
+        "native:Builder.emitX64AsyncChannelEvents"
+      ],
+      "joss_owners": [
+        "std/mem/scheduler_events.joss:__joss_sched_event_pool"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/scheduler_events.joss:__joss_sched_event_pool",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_sched_event_pool"
+          ],
+          "references": [
+            "__joss_os_alloc_pages",
+            "joss_sched_event_lock",
+            "joss_sched_event_unlock"
           ]
         }
       ]
@@ -33782,8 +33861,8 @@
       "family": "tasks",
       "status": "pending",
       "callers": [
-        "native:Builder.emitFutureAwait",
         "std/date/task_timer.joss:__joss_task_delay",
+        "std/mem/future_wait.joss:__joss_future_wait",
         "std/system/channel.joss:JossNativeChannel_selectOperation",
         "std/system/channel.joss:JossNativeChannel_wait"
       ],
@@ -33838,8 +33917,8 @@
       "family": "tasks",
       "status": "pending",
       "callers": [
-        "native:Builder.emitFutureAwait",
         "std/date/task_timer.joss:__joss_task_delay",
+        "std/mem/future_wait.joss:__joss_future_wait",
         "std/system/channel.joss:JossNativeChannel_selectOperation",
         "std/system/channel.joss:JossNativeChannel_wait"
       ],
@@ -33894,9 +33973,8 @@
       "family": "tasks",
       "status": "pending",
       "callers": [
-        "native:Builder.emitFutureAwait",
         "std/date/task_timer.joss:__joss_task_delay",
-        "std/system/channel.joss:__joss_channel_wait_event"
+        "std/system/events.joss:__joss_channel_wait_event"
       ],
       "variants": [
         {
@@ -33984,9 +34062,8 @@
       "family": "tasks",
       "status": "pending",
       "callers": [
-        "native:Builder.emitFutureAwait",
         "std/date/task_timer.joss:__joss_task_delay",
-        "std/system/channel.joss:__joss_channel_wait_event"
+        "std/system/events.joss:__joss_channel_wait_event"
       ],
       "variants": [
         {
@@ -34892,6 +34969,68 @@
           ],
           "labels": [
             "joss_file_ring_store32"
+          ]
+        }
+      ]
+    },
+    "symbol:joss_future_wait_lock": {
+      "family": "tasks",
+      "status": "pending",
+      "callers": [
+        "std/mem/future_wait.joss:__joss_future_wait"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/native_future_wait.go:ARM64Builder.emitFutureAwait",
+          "platform": "any/arm64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.emitFutureAwait"
+          ],
+          "labels": [
+            "joss_future_wait_lock"
+          ]
+        },
+        {
+          "source": "pkg/backend/native/native_future_wait.go:MachineCodeBuilder.emitFutureAwait",
+          "platform": "any/amd64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.emitFutureAwait"
+          ],
+          "labels": [
+            "joss_future_wait_lock"
+          ]
+        }
+      ]
+    },
+    "symbol:joss_future_wait_unlock": {
+      "family": "tasks",
+      "status": "pending",
+      "callers": [
+        "std/mem/future_wait.joss:__joss_future_wait"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/native_future_wait.go:ARM64Builder.emitFutureAwait",
+          "platform": "any/arm64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.emitFutureAwait"
+          ],
+          "labels": [
+            "joss_future_wait_unlock"
+          ]
+        },
+        {
+          "source": "pkg/backend/native/native_future_wait.go:MachineCodeBuilder.emitFutureAwait",
+          "platform": "any/amd64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.emitFutureAwait"
+          ],
+          "labels": [
+            "joss_future_wait_unlock"
           ]
         }
       ]
@@ -36467,6 +36606,70 @@
           ],
           "labels": [
             "joss_req_arena_resume"
+          ]
+        }
+      ]
+    },
+    "symbol:joss_sched_event_lock": {
+      "family": "tasks",
+      "status": "pending",
+      "callers": [
+        "std/mem/scheduler_events.joss:__joss_sched_event_pool",
+        "symbol:__joss_sched_event_pool"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/native_channel_event.go:ARM64Builder.emitARM64AsyncChannelEvents",
+          "platform": "any/arm64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.emitARM64AsyncChannelEvents"
+          ],
+          "labels": [
+            "joss_sched_event_lock"
+          ]
+        },
+        {
+          "source": "pkg/backend/native/native_channel_event.go:MachineCodeBuilder.emitX64AsyncChannelEvents",
+          "platform": "any/amd64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.emitX64AsyncChannelEvents"
+          ],
+          "labels": [
+            "joss_sched_event_lock"
+          ]
+        }
+      ]
+    },
+    "symbol:joss_sched_event_unlock": {
+      "family": "tasks",
+      "status": "pending",
+      "callers": [
+        "std/mem/scheduler_events.joss:__joss_sched_event_pool",
+        "symbol:__joss_sched_event_pool"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/native_channel_event.go:ARM64Builder.emitARM64AsyncChannelEvents",
+          "platform": "any/arm64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.emitARM64AsyncChannelEvents"
+          ],
+          "labels": [
+            "joss_sched_event_unlock"
+          ]
+        },
+        {
+          "source": "pkg/backend/native/native_channel_event.go:MachineCodeBuilder.emitX64AsyncChannelEvents",
+          "platform": "any/amd64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.emitX64AsyncChannelEvents"
+          ],
+          "labels": [
+            "joss_sched_event_unlock"
           ]
         }
       ]

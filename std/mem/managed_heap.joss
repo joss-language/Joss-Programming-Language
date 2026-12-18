@@ -1,7 +1,7 @@
 // The runtime holds the allocation lock. This owner must never allocate
 // through the managed heap, box a value, run a callback or throw.
 extern "C" library "" {
-private func __joss_os_alloc_pages(int $bytes): int
+public func __joss_os_alloc_pages(int $bytes): int
 }
 
 // A request owns the chunk list. Only a successful mapping can replace

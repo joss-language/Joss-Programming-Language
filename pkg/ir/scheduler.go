@@ -1,6 +1,7 @@
 package ir
 
 import (
+	"maps"
 	"sync"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
@@ -62,8 +63,28 @@ var futureWaitLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error
 
 // LinkFutureWait selects only operations required by the scheduler.
 func LinkFutureWait(prog *Program, completion, registration bool) (*Program, error) {
-	var err error
 	if completion {
+		// Lowering the wait can also retain its callees. Validate existing
+		// owners independently and reuse those already linked by channels.
+		const wait = "__joss_future_wait"
+		input := NewProgram(wait)
+		for _, name := range []string{wait, "fn_" + wait} {
+			if f := prog.Functions[name]; f != nil {
+				input.Functions[name] = f
+			}
+		}
+		linked, err := linkRuntimeFunction(input, wait, futureWaitSource, futureWaitLibrary, TypeVoid, TypeI64, TypeI64)
+		if err != nil {
+			return nil, err
+		}
+		result := *prog
+		result.Functions = maps.Clone(prog.Functions)
+		result.Functions[wait] = linked.Functions[wait]
+		prog = &result
+		prog, err = linkRuntimeFunction(prog, "__joss_channel_wait_event", "<std/system/events.joss>", futureWaitLibrary, TypeVoid, TypeI64)
+		if err != nil {
+			return nil, err
+		}
 		prog, err = linkRuntimeFunction(prog, "__joss_future_subscribe", futureWaitSource, futureWaitLibrary, TypeI64, TypeI64, TypeI64)
 		if err != nil {
 			return nil, err

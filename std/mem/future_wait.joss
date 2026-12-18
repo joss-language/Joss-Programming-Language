@@ -1,7 +1,35 @@
-// The caller holds the allocation lock for every operation in this file.
+extern "C" library "" {
+private func joss_future_wait_lock(): void
+private func joss_future_wait_unlock(): void
+}
+
+// The target may finish between the acquire load and subscription.
+// Only list changes run under the allocation lock. Never park with it held.
+private func __joss_future_wait(int $target, int $record): void {
+    int $event = joss_channel_event_new()
+    guard ($event != 0) : {
+        throw "unable to allocate a task wait event"
+    }
+    unsafe {
+        explicit * int $slot = $record + 8
+        (* $slot) = $event
+    }
+    joss_future_wait_lock()
+    int $linked = __joss_future_subscribe($target, $record)
+    joss_future_wait_unlock()
+    ($linked != 0) ? {
+        __joss_channel_wait_event($event)
+        joss_future_wait_lock()
+        __joss_future_unsubscribe($record)
+        joss_future_wait_unlock()
+    }
+    joss_channel_event_destroy($event)
+}
+
+// The caller holds the allocation lock for the list operations below.
 // A waiting task owns its stack record (next, event, backlink) until removal.
 // Completion can signal all subscribers without allocating or retaining them.
-private func __joss_future_subscribe(int $target, int $record): int {
+private func __joss_future_subscribe(int $target, int $record) : int {
     unsafe {
         explicit * int $done = $target + 56
         (* $done != 0) ? {

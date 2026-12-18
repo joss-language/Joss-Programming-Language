@@ -64,11 +64,26 @@ func TestFutureIOOwner(t *testing.T) {
 	}
 }
 
+func TestFutureWaitReusesChannelWait(t *testing.T) {
+	p := NewProgram("channel")
+	channel, err := linkRuntimeFunction(p, "__joss_channel_wait_event", "<std/system/events.joss>", futureWaitLibrary, TypeVoid, TypeI64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked, err := LinkFutureWait(channel, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(channel.Functions) != 1 || linked.Functions["__joss_channel_wait_event"] != channel.Functions["__joss_channel_wait_event"] {
+		t.Fatal("linking the future must preserve the channel owner's identity and input program")
+	}
+}
+
 func TestFutureWaitOwners(t *testing.T) {
 	for _, tc := range []struct {
 		completion, registration bool
 		count                    int
-	}{{false, false, 0}, {true, false, 3}, {false, true, 1}, {true, true, 4}} {
+	}{{false, false, 0}, {true, false, 5}, {false, true, 1}, {true, true, 6}} {
 		p := NewProgram("wait")
 		linked, err := LinkFutureWait(p, tc.completion, tc.registration)
 		if err != nil {
@@ -78,7 +93,11 @@ func TestFutureWaitOwners(t *testing.T) {
 			t.Fatalf("wrong wait hooks for %+v", tc)
 		}
 		for name, fn := range linked.Functions {
-			if fn.SourceFile != futureWaitSource {
+			source := futureWaitSource
+			if name == "__joss_channel_wait_event" {
+				source = "<std/system/events.joss>"
+			}
+			if fn.SourceFile != source {
 				t.Fatalf("unexpected owner for %s", name)
 			}
 			for _, symbol := range []string{name, "fn_" + name} {

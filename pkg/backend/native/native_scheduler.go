@@ -59,7 +59,6 @@ const (
 	evOSEvent       = 0x08 // lazily created OS handle / futex word
 	evTimerNext     = 0x10 // intrusive link in timer list
 	evTimerDeadline = 0x18 // monotonic deadline in ns
-	nativeEventSize = 32
 )
 
 func (b *MachineCodeBuilder) emitSchedSpinLock(lockOff uint32, label string) {
