@@ -336,6 +336,9 @@ $lineReader->close()
 				data, readErr := os.ReadFile(filepath.Join(work, "stream.txt"))
 				t.Fatalf("%v: output %q, error %v, stream.txt=%q (%v)", cmd.Args, got, err, data, readErr)
 			}
+			if data, err := os.ReadFile(filepath.Join(work, "stream.txt")); err != nil || string(data) != "abcXY" {
+				t.Fatalf("stream after read/write/seek: %q, error %v", data, err)
+			}
 		})
 	}
 }

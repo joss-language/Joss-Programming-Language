@@ -3077,7 +3077,10 @@ func (b *MachineCodeBuilder) emitExternCall(layout *fnFrameLayout, i *ir.ExternC
 		return
 	}
 	_, isLocalLabel := b.labels[i.Symbol]
-	if i.LibraryPath == "" && isLocalLabel {
+	// The short word sequence only covers four arguments. Wider local calls
+	// need the same register and spill placement as imported C functions.
+	local := i.LibraryPath == "" && isLocalLabel
+	if local && len(i.Args) <= 4 {
 		// Internal native runtime helper (e.g. joss_memory_*_raw, joss_owned_scope_*).
 		if b.target.OS == "windows" {
 			b.emitX64Form("SubtractSmall", x64RSP, 32) // sub rsp, 32
@@ -3129,9 +3132,6 @@ func (b *MachineCodeBuilder) emitExternCall(layout *fnFrameLayout, i *ir.ExternC
 		return
 	}
 	if b.target.OS == "windows" {
-		dll := normalizeWindowsDLL(i.LibraryPath)
-		key := b.registerDynamicImport(dll, i.Symbol)
-
 		stackArgs := 0
 		if len(i.Args) > 4 {
 			stackArgs = len(i.Args) - 4
@@ -3181,10 +3181,12 @@ func (b *MachineCodeBuilder) emitExternCall(layout *fnFrameLayout, i *ir.ExternC
 			b.emitX64Pair32("Xor32", x64RCX, x64RCX) // xor ecx, ecx
 		}
 
-		b.ripReference("import", 0, machineReloc{
-			kind: relocDynamicIAT,
-
-			dynamicIATKey: key})
+		if local {
+			b.emitCallLabel(i.Symbol)
+		} else {
+			key := b.registerDynamicImport(normalizeWindowsDLL(i.LibraryPath), i.Symbol)
+			b.ripReference("import", 0, machineReloc{kind: relocDynamicIAT, dynamicIATKey: key})
+		}
 
 		b.emitX64Form("Add64Imm32", x64RSP, allocBytes) // add rsp, imm32
 	} else {

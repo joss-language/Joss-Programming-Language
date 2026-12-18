@@ -7,6 +7,29 @@ import (
 	"github.com/jossecurity/joss/pkg/ir"
 )
 
+func TestLocalExternFifthArgument(t *testing.T) {
+	for _, osName := range []string{"darwin", "linux", "windows"} {
+		encode := func(write bool) []byte {
+			b := NewMachineCodeBuilder(Target{OS: osName, Arch: "amd64"}, false)
+			const name = "joss_darwin_file_aio_transfer"
+			b.defineLabel(name)
+			b.emitExternCall(&fnFrameLayout{}, &ir.ExternCallInst{
+				Symbol: name, CallingConv: "c", RetType: ir.TypeI64,
+				Args: []ir.Value{ir.NewConstInt(7, ir.TypeI64), ir.NewConstInt(0, ir.TypeI64),
+					ir.NewConstInt(1024, ir.TypeI64), ir.NewConstInt(5, ir.TypeI64), ir.NewConstBool(write)},
+			})
+			if b.registers.err != nil {
+				t.Fatal(b.registers.err)
+			}
+			return b.text.Bytes()
+		}
+		read, write := encode(false), encode(true)
+		if bytes.Equal(read, write) {
+			t.Fatalf("%s: read and write omit the fifth argument", osName)
+		}
+	}
+}
+
 func TestSysVExternClassifiesRegistersAndSpillsOverflowArgs(t *testing.T) {
 	program := ir.NewProgram("sysv_ffi_args")
 	main := ir.NewFunction("main", ir.TypeI64)
