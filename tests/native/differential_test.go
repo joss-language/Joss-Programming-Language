@@ -4878,3 +4878,17 @@ foreach ($lex->tokenize() as $token) {
 `, strings.Join(symbols, " "))
 	assertManagedOutput(t, []byte(source), want.String())
 }
+
+func TestNativeResourceFunctionParity(t *testing.T) {
+	assertManagedOutput(t, []byte(`public func newBytes(): ByteBuffer { return new ByteBuffer(4) }
+public func releaseBytes(ByteBuffer $bytes): void { $bytes->free() }
+public func readBytes(): string {
+    var $b = newBytes()
+    defer { releaseBytes($b) }
+    $b->appendByte(65)
+    $b->appendByte(0)
+    $b->appendByte(66)
+    return $b->toString()
+}
+echo base64_encode(readBytes())`), "QQBC\n")
+}

@@ -17,9 +17,12 @@ const (
 	manualLive manualStatus = 1 << iota
 	manualFreed
 	manualTransferred
+	manualUnresolved
 )
 
 type manualResource struct {
+	returnedAt          parser.Token
+	createdAt           string
 	resizedFrom         parser.Token
 	early               bool
 	name, kind, release string
@@ -60,6 +63,13 @@ func (a *Analyzer) allocation(e parser.Expression, id *parser.Identifier) *manua
 			return nil
 		}
 	case *parser.CallExpression:
+		if fn := a.resourceCallee(n); fn != nil {
+			if factory := fn.result.factory; factory != nil {
+				r.kind, r.release, r.createdAt = factory.kind, factory.release, factory.createdAt
+				return r
+			}
+			return nil
+		}
 		switch a.memoryCall(n) {
 		case "JossOS::allocRaw", "JossOS::reallocRaw":
 			r.kind, r.release = a.memoryCall(n), "JossOS::freeRaw"
@@ -103,6 +113,9 @@ func (a *Analyzer) memoryFinding(path string, t parser.Token, code, msg, why, fi
 }
 
 func (r *manualResource) origin() string {
+	if r.createdAt != "" {
+		return fmt.Sprintf("%s (%s, línea %d, creado en %s)", r.name, r.kind, r.token.Line, r.createdAt)
+	}
 	return fmt.Sprintf("%s (%s, línea %d)", r.name, r.kind, r.token.Line)
 }
 
@@ -144,6 +157,28 @@ func (a *Analyzer) checkReleased(path string, t parser.Token, r *manualResource,
 }
 
 func (a *Analyzer) manualCall(path string, c *parser.CallExpression, vars memVars) {
+	if fn := a.resourceCallee(c); fn != nil {
+		if fn.unknown {
+			for _, arg := range c.Arguments {
+				if r := a.resourceValue(arg, vars); r != nil && !r.raw && r.status&manualLive != 0 {
+					r.status |= manualUnresolved
+					a.memoryEvent(path, c.Token, r.name, "? "+fn.body.Name.Value, r.token.Line)
+				}
+			}
+			return
+		}
+		for _, effect := range fn.releases {
+			if effect.param > len(c.Arguments) {
+				continue
+			}
+			obj := a.resourceValue(c.Arguments[effect.param-1], vars)
+			if obj == nil || obj.raw || obj.release != effect.method {
+				continue
+			}
+			a.recordRelease(path, c.Token, obj, effect.method+" @ "+effect.site)
+		}
+		return
+	}
 	if id, ok := c.Function.(*parser.Identifier); ok && len(c.Arguments) >= 2 && a.rawAllowed {
 		_, field := c.Arguments[0].(*parser.MemberExpression)
 		if id.Value == "__joss_mem_write_word" || (id.Value == "array_push" && field) {
@@ -155,7 +190,7 @@ func (a *Analyzer) manualCall(path string, c *parser.CallExpression, vars memVar
 	var r *manualResource
 	release := false
 	if member, ok := c.Function.(*parser.MemberExpression); ok && member.Property != nil {
-		if obj := manualOf(member.Left, vars); obj != nil && !obj.raw {
+		if obj := a.resourceValue(member.Left, vars); obj != nil && !obj.raw {
 			r = obj
 			method := member.Property.Value
 			release = method == r.release
@@ -201,13 +236,22 @@ func (a *Analyzer) manualCall(path string, c *parser.CallExpression, vars memVar
 	}
 	a.checkReleased(path, c.Token, r, release)
 	if release {
-		a.memoryEvent(path, c.Token, r.name, r.release, r.token.Line)
-		if a.memDeferred > 0 {
-			r.early = false
-		}
-		r.status = manualFreed
-		r.freeLine = c.Token.Line
+		a.recordRelease(path, c.Token, r, r.release)
 	}
+}
+
+func (a *Analyzer) recordRelease(path string, t parser.Token, r *manualResource, action string) {
+	if r.returnedAt.Line > 0 && a.memDeferred > 0 && !r.raw && r.status == manualTransferred {
+		a.memoryFinding(path, r.returnedAt, diagnostics.CodeReleasedMemory, "Se devuelve un recurso que se libera al salir: "+r.origin()+".",
+			fmt.Sprintf("El defer de la línea %d se ejecuta antes de que quien llama pueda usar el recurso.", t.Line),
+			"Transfiere el recurso sin cerrarlo o devuelve una copia independiente.")
+	}
+	a.memoryEvent(path, t, r.name, action, r.token.Line)
+	if a.memDeferred > 0 {
+		r.early = false
+	}
+	r.status = manualFreed
+	r.freeLine = t.Line
 }
 
 func mergeManual(dst, left, right *manualResource) {
@@ -239,6 +283,7 @@ func (a *Analyzer) trackBinding(path string, id *parser.Identifier, value parser
 		a.memoryEvent(path, id.Token, name, "own / scope-exit", id.Token.Line)
 		return nil
 	}
+	value = a.resourceSource(value)
 	if r := manualOf(value, vars); r != nil {
 		a.memoryEvent(path, id.Token, name, "alias "+r.name, r.token.Line)
 		return r
@@ -253,7 +298,11 @@ func (a *Analyzer) trackBinding(path string, id *parser.Identifier, value parser
 			}
 		}
 		a.memOwners = append(a.memOwners, r)
-		a.memoryEvent(path, id.Token, name, "alloc "+r.kind+" / manual / "+r.release, r.token.Line)
+		action := "alloc " + r.kind + " / manual / " + r.release
+		if r.createdAt != "" {
+			action += " @ " + r.createdAt
+		}
+		a.memoryEvent(path, id.Token, name, action, r.token.Line)
 		return r
 	}
 	switch n := value.(type) {

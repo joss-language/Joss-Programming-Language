@@ -15,6 +15,7 @@ type functionDeclaration struct {
 }
 
 type Analyzer struct {
+	resourceFunctions                   map[string]*resourceFunction
 	environment                         Environment
 	diagnostics                         diagnostics.Bag
 	functions                           map[string]functionDeclaration

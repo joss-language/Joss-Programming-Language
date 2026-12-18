@@ -50,4 +50,18 @@ while ($i < 3) {
 		run(scan, cmd, false, "JOSS-COMPLEXITY-003")
 	}
 	run(scan, "run main.joss", false, "JOSS-COMPLEXITY-003", "a\né\n🙂")
+
+	const factory = `public func makeBuffer(): ByteBuffer { return new ByteBuffer(8) }
+public func closeBuffer(ByteBuffer $b): void { $b->free() }
+public func borrowBuffer(ByteBuffer $b): ByteBuffer { return $b }
+`
+	run(factory+`public func invalidBuffer(): ByteBuffer {
+ var $b=makeBuffer()
+ defer { closeBuffer($b) }
+ return $b
+}`, "check .", true, "JOSS-MEM-009")
+	run(factory+"var $b=borrowBuffer(makeBuffer())\necho $b->len()", "check .", true, "JOSS-MEM-008")
+	run(factory+"makeBuffer()", "check .", true, "JOSS-MEM-008", "main.joss:1")
+	run(factory+"var $b=makeBuffer()\ncloseBuffer($b)\n$b->appendByte(1)", "analyze main.joss", true, "JOSS-MEM-009", "free @ main.joss:2", "creado en main.joss:1")
+	run(factory+"var $b=makeBuffer()\ndefer { closeBuffer($b) }\n$b->appendByte(65)\necho $b->toString()", "run main.joss", false, "A")
 }

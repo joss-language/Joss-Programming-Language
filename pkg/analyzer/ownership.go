@@ -251,6 +251,15 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 		}
 	case *parser.ExpressionStatement:
 		a.checkMemExpr(path, node.Expression, vars, unsafeDepth, regionDepth)
+		if call, ok := a.resourceSource(node.Expression).(*parser.CallExpression); ok {
+			if fn := a.resourceCallee(call); fn != nil && fn.result.factory != nil {
+				origin := fn.result.factory
+				a.memoryFinding(path, tokenOfExpression(call.Function), diagnostics.CodeManualLeak,
+					fmt.Sprintf("Se descarta el recurso %s creado en %s.", origin.kind, origin.createdAt),
+					"El resultado requiere limpieza manual y se pierde al terminar la llamada.",
+					"Guarda el resultado y registra defer { $recurso->"+origin.release+"() }.")
+			}
+		}
 	case *parser.EchoStatement:
 		a.checkMemExpr(path, node.Value, vars, unsafeDepth, regionDepth)
 	case *parser.GuardStatement:
@@ -270,8 +279,9 @@ func (a *Analyzer) checkMemStmt(path string, stmt parser.Statement, vars map[str
 			}
 		}
 	case *parser.ReturnStatement:
-		if r := manualOf(node.ReturnValue, vars); r != nil {
+		if r := a.resourceValue(node.ReturnValue, vars); r != nil {
 			a.checkReleased(path, node.Token, r, false)
+			r.returnedAt = node.Token
 			a.memoryEvent(path, node.Token, r.name, "return", r.token.Line)
 			r.status = manualTransferred
 		}
@@ -754,7 +764,7 @@ func (a *Analyzer) checkMemExpr(path string, expr parser.Expression, vars map[st
 			a.checkMemExpr(path, e.Left, vars, unsafeDepth, regionDepth)
 			switch e.Left.(type) {
 			case *parser.IndexExpression, *parser.MemberExpression:
-				if r := manualOf(e.Value, vars); r != nil {
+				if r := a.resourceValue(e.Value, vars); r != nil {
 					a.memoryEvent(path, e.Token, r.name, "store", r.token.Line)
 					r.status = manualTransferred
 				}

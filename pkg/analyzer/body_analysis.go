@@ -65,8 +65,15 @@ func (a *Analyzer) analyzeSourceBodies(units []SourceUnit, global *scope) {
 				}
 			}
 			a.reportUnused(fileScope)
-			a.checkProgramMemorySafety(unit)
 		})
+	}
+	// Resolve all callees before borrowing their lifetime contracts. A call may
+	// precede the definition, including across source files.
+	a.indexResourceFunctions(units)
+	for _, unit := range units {
+		if unit.Program != nil {
+			a.withSourceUnit(unit, func() { a.checkProgramMemorySafety(unit) })
+		}
 	}
 }
 
