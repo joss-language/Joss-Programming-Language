@@ -4752,6 +4752,7 @@
           "calls": [
             "ir:Lowerer.emitModelMetadataRegistrations",
             "ir:Lowerer.injectRuntimeShutdownCalls",
+            "ir:Lowerer.insertLoopGCPolls",
             "ir:Lowerer.lowerClassMethod",
             "ir:Lowerer.lowerJossHostServiceCalls",
             "ir:Lowerer.lowerMethod",
@@ -4997,6 +4998,23 @@
         }
       ]
     },
+    "ir:Lowerer.insertLoopGCPolls": {
+      "family": "memory",
+      "status": "pending",
+      "callers": [
+        "ir:Lowerer.LowerProgram"
+      ],
+      "variants": [
+        {
+          "source": "pkg/ir/loop_gc.go:Lowerer.insertLoopGCPolls",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "references": [
+            "__joss_memory_loop_poll"
+          ]
+        }
+      ]
+    },
     "ir:Lowerer.lowerArgumentTail": {
       "family": "extern",
       "status": "pending",
@@ -5195,7 +5213,6 @@
           "calls": [
             "ir:Lowerer.lowerExpression",
             "ir:Lowerer.lowerForeachChannel",
-            "ir:Lowerer.pollLoopGC",
             "ir:Lowerer.unboxIfTyped"
           ],
           "references": [
@@ -5601,7 +5618,6 @@
             "ir:Lowerer.lowerExpression",
             "ir:Lowerer.lowerForeach",
             "ir:Lowerer.lowerStatement",
-            "ir:Lowerer.pollLoopGC",
             "ir:Lowerer.unboxIfTyped"
           ],
           "references": [
@@ -5634,24 +5650,6 @@
           ],
           "references": [
             "__joss_environment_boot"
-          ]
-        }
-      ]
-    },
-    "ir:Lowerer.pollLoopGC": {
-      "family": "memory",
-      "status": "pending",
-      "callers": [
-        "ir:Lowerer.lowerForeach",
-        "ir:Lowerer.lowerStatement"
-      ],
-      "variants": [
-        {
-          "source": "pkg/ir/loop_gc.go:Lowerer.pollLoopGC",
-          "platform": "any/any",
-          "mode": "JIT+AOT",
-          "references": [
-            "__joss_memory_loop_poll"
           ]
         }
       ]
@@ -28760,7 +28758,7 @@
       "family": "memory",
       "status": "partial",
       "callers": [
-        "ir:Lowerer.pollLoopGC"
+        "ir:Lowerer.insertLoopGCPolls"
       ],
       "joss_owners": [
         "std/mem/diagnostics.joss:__joss_memory_loop_poll"

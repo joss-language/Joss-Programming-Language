@@ -142,7 +142,7 @@ jobs:
         run: go test -count=1 -v ./pkg/parser ./pkg/typesystem ./pkg/analyzer ./pkg/core ./tests/native -run 'Phase2SystemsSafeBufferAndCollection|StructLayout|StructABI|FixedWidth|Ownership|Borrow|OwnedResource|SliceView|StructParameter|StructReceiverCheck'
 
       - name: Check scalar and mixed integer conversion on the host
-        run: go test -count=1 -v ./tests/native -run '^(TestPhase34FloatTruncation|TestDifferential_CheckedIntegerDivision|TestDifferential_ScalarConversionPlans|TestNative_NumberTextOwners|TestDifferential_NumberTextMixed)$'
+        run: go test -count=1 -v ./tests/native -run '^(TestWBCleanupCLI|TestPhase34FloatTruncation|TestDifferential_CheckedIntegerDivision|TestDifferential_ScalarConversionPlans|TestNative_NumberTextOwners|TestDifferential_NumberTextMixed)$'
 
       - name: Verify phase 3.4 runtime families on the host
         if: "!cancelled()"

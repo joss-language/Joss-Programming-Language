@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -24,6 +25,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -39,12 +41,60 @@ var (
 func TestMain(m *testing.M) {
 	code := m.Run()
 	if wbJossDir != "" {
-		if err := os.RemoveAll(wbJossDir); err != nil {
+		if err := wbCleanupCLI(wbJossDir, os.RemoveAll, time.Sleep); err != nil {
 			fmt.Fprintln(os.Stderr, "clean up test CLI:", err)
 			code = 1
 		}
 	}
 	os.Exit(code)
+}
+
+// Windows can briefly hold the image after the final command exits.
+// Retry only ERROR_SHARING_VIOLATION and still report a persistent lock.
+func wbCleanupCLI(dir string, remove func(string) error, sleep func(time.Duration)) error {
+	const sharingViolation = syscall.Errno(32)
+	for delay := 10 * time.Millisecond; ; delay *= 2 {
+		err := remove(dir)
+		if runtime.GOOS != "windows" || !errors.Is(err, sharingViolation) || delay > time.Second {
+			return err
+		}
+		sleep(delay)
+	}
+}
+
+func TestWBCleanupCLI(t *testing.T) {
+	locked := &os.PathError{Op: "unlink", Path: "joss.exe", Err: syscall.Errno(32)}
+	for _, tc := range []struct {
+		name              string
+		first, errorAfter error
+	}{
+		{"success", nil, nil}, {"locked", locked, nil}, {"persistent", locked, locked}, {"permission", os.ErrPermission, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attempts := 0
+			var elapsed time.Duration
+			got := wbCleanupCLI("temp", func(dir string) error {
+				attempts++
+				if dir != "temp" || attempts > 8 {
+					t.Fatal("unexpected cleanup attempt")
+				}
+				if attempts == 1 {
+					return tc.first
+				}
+				return tc.errorAfter
+			}, func(d time.Duration) { elapsed += d })
+			want, n := tc.first, 1
+			if runtime.GOOS == "windows" && tc.first == locked {
+				want, n = tc.errorAfter, 2
+				if want != nil {
+					n = 8
+				}
+			}
+			if got != want || attempts != n || elapsed > 2*time.Second || (n > 1 && elapsed == 0) {
+				t.Fatalf("err=%v attempts=%d elapsed=%s", got, attempts, elapsed)
+			}
+		})
+	}
 }
 
 func wbRepoRoot(t *testing.T) string {

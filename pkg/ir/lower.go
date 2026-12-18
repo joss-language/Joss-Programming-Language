@@ -21,6 +21,7 @@ type pendingVirtualMethod struct {
 
 type Lowerer struct {
 	hasLoopGC                      bool
+	pendingLoopGC                  []loopGCCheck
 	encryptedEnvironment           []byte
 	unusedTables                   map[string]*GlobalStoreInst
 	hasMiddlewareRegistration      bool
@@ -249,6 +250,7 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 	if l.OptLevel > 0 && !l.disableAutoDP {
 		l.lowerAutoDP()
 	}
+	l.insertLoopGCPolls()
 	if err := l.lowerMissingReachableStdlibCalls(); err != nil {
 		return nil, err
 	}
@@ -853,7 +855,7 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 			}
 		}
 
-		l.pollLoopGC(condBlock, loopStart)
+		l.recordLoopGC(condBlock, afterBlock, loopStart)
 		l.currBlock = afterBlock
 		return nil
 
@@ -893,7 +895,7 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 			FalseBlock: afterBlock,
 		})
 
-		l.pollLoopGC(condBlock, loopStart)
+		l.recordLoopGC(condBlock, afterBlock, loopStart)
 		l.currBlock = afterBlock
 		return nil
 
@@ -1387,7 +1389,7 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 	l.currBlock.AddInstruction(&StoreInst{Val: nextIdx, Ptr: idxPtr})
 	l.currBlock.SetTerminator(&JumpTerminator{Target: condBlock})
 
-	l.pollLoopGC(condBlock, loopStart)
+	l.recordLoopGC(condBlock, afterBlock, loopStart)
 	l.currentFn.Blocks = append(l.currentFn.Blocks, afterBlock)
 	l.currBlock = afterBlock
 	return nil
