@@ -523,13 +523,14 @@ private func __joss_base64url_val(int $ch) : int {
 }
 
 public func __joss_base64url_decode_str(string $s) : string {
-    int $n = strlen($s)
-    array<string> $parts = []
+    int $n = __joss_view_size($s)
+    slice < u8 > $input = new JossByteView($s, 0, $n)
+    own < JossBuffer > $out = new JossBuffer($n)
     int $buf = 0
     int $bits = 0
     int $i = 0
     while ($i < $n) {
-        int $ch = __joss_string_byte_at($s, $i)
+        int $ch = $input->get($i)
         ($ch == 61) ? {
             break
         }
@@ -539,13 +540,13 @@ public func __joss_base64url_decode_str(string $s) : string {
             $bits = $bits + 6
             ($bits >= 8) ? {
                 $bits = $bits - 8
-                $parts [] = __joss_byte_string(__joss_bit_and($buf >> $bits, 255))
+                $out->appendByte(__joss_bit_and($buf >> $bits, 255))
                 $buf = __joss_bit_and($buf, (1 << $bits) - 1)
             }
         }
         $i++
     }
-    return implode("", $parts)
+    return $out->toString()
 }
 
 private func __joss_base32_decode(string $secret) : array<int> {

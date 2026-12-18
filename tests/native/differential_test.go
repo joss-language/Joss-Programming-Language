@@ -800,6 +800,8 @@ func TestDifferential_HTTPParserStringPrimitives(t *testing.T) {
 		"urldecode":              `echo urldecode("a%20b");`,
 		"urldecode_plus":         `echo urldecode("a+b");`,
 		"urldecode_utf8":         `echo urldecode("%C3%A9");`,
+		"binary_base64":          `echo base64_encode(base64_decode("QQBCAP8="));`,
+		"binary_url":             `echo rawurlencode(rawurldecode("A%00B%00%FF"));`,
 		"urldecode_invalid":      `echo urldecode("bad%2Xescape");`,
 		"strtoupper_ascii":       `echo strtoupper("get");`,
 		"strtolower_ascii":       `echo strtolower("POST");`,

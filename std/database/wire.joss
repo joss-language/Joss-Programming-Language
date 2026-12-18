@@ -87,3 +87,14 @@ public class JossDbWire {
         return $b0 + ($b1 * 256) + ($b2 * 65536)
     }
 }
+
+// Length-prefixed text may contain zero bytes.
+public func __joss_db_bytes_text(JossBytes $bytes): string {
+    own < JossBuffer > $out = new JossBuffer($bytes->len())
+    int $index = 0
+    while ($index < $bytes->len()) {
+        $out->appendByte($bytes->readU8($index))
+        $index++
+    }
+    return $out->toString()
+}

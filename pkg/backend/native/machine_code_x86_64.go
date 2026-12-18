@@ -50,8 +50,8 @@ const (
 	dataOffGCBytesReusable  uint32 = 0x0758
 	dataOffGCBytesReleased  uint32 = 0x0760
 	dataOffGCThreadHandles  uint32 = 0x0768
-	dataOffReqArena         uint32 = 0x0770 // [0]=headChunk, [8]=curChunk, [16]=usedOutsideCurrent, [24]=chunkCount
-	dataOffReqArenaActive   uint32 = 0x0790 // 0 or 1
+	dataOffReqArena         uint32 = 0x0770               // [0]=headChunk, [8]=curChunk, [16]=usedOutsideCurrent, [24]=chunkCount
+	dataOffReqArenaActive   uint32 = dataOffReqArena + 32 // fifth word in managed_heap.joss
 	dataOffStackBottom      uint32 = 0x0798
 	dataOffGCHead           uint32 = 0x07A0
 	dataOffGCObjectsLive    uint32 = 0x07A8
@@ -2254,90 +2254,31 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	if b.programUsesAny("joss_file_remove") {
 		b.emitFileRemove()
 	}
-	// __joss_arena_sync_out() -> clobbers rax, rcx, rdx
-	b.defineLabel("__joss_arena_sync_out")
-	b.emitMovRAXData(dataOffActiveArena)
-	b.emitX64Form("Test", x64RAX, x64RAX) // test rax, rax
-	b.emitJeLabel(".sync_out_ret")
-	b.emitX64Memory("Load", x64RCX, x64RAX, 8) // mov rcx, [rax + 8] (curChunk)
-	b.emitX64Form("Test", x64RCX, x64RCX)      // test rcx, rcx
-	b.emitJeLabel(".sync_out_ret")
-	b.emitMovRAXData(dataOffArenaCur)
-	b.emitX64Memory("Store", x64RAX, x64RCX, 16) // mov [rcx + 16], rax
-	b.defineLabel(".sync_out_ret")
-	b.emitX64Form("Return")
-
-	// __joss_arena_switch_to(rcx = targetArena or 0 for global)
+	// Pass thread-local slots to the shared arena operations.
+	arenaCall := func(op string) {
+		if op != "switch" {
+			b.emitLeaRDXData(dataOffReqArena)
+			b.emitMovX64(1, 2)
+		}
+		b.emitLeaRDXData(dataOffArenaCur)
+		b.emitMovX64(8, 2)
+		b.emitLeaRDXData(dataOffActiveArena)
+		b.emitJmpLabel("fn___joss_managed_arena_" + op)
+	}
 	b.defineLabel("__joss_arena_switch_to")
-	b.emitX64Register("Push", x64R12)    // push r12
-	b.emitX64Form("Mov", x64R12, x64RCX) // mov r12, rcx
-	b.emitCallLabel("__joss_arena_sync_out")
-	b.emitX64Form("Mov", x64RDX, x64R12) // mov rdx, r12
-	b.emitMovDataRDX(dataOffActiveArena)
-	b.emitX64Form("Test", x64R12, x64R12) // test r12, r12
-	b.emitJeLabel(".switch_empty")
-	b.emitX64Memory("Load", x64RCX, x64R12, 8) // mov rcx, [r12 + 8] (curChunk)
-	b.emitX64Form("Test", x64RCX, x64RCX)      // test rcx, rcx
-	b.emitJeLabel(".switch_empty")
-	b.emitX64Memory("Load", x64RDX, x64RCX, 16) // mov rdx, [rcx + 16] (curPtr)
-	b.emitMovDataRDX(dataOffArenaCur)
-	b.emitX64Memory("Load", x64RDX, x64RCX, 8) // mov rdx, [rcx + 8] (endPtr)
-	b.emitMovDataRDX(dataOffArenaEnd)
-	b.emitX64Register("Pop", x64R12)
-	b.emitX64Form("Return") // pop r12; ret
-	b.defineLabel(".switch_empty")
-	b.emitX64Pair32("Xor32", x64RDX, x64RDX) // xor edx, edx
-	b.emitMovDataRDX(dataOffArenaCur)
-	b.emitMovDataRDX(dataOffArenaEnd)
-	b.emitX64Register("Pop", x64R12)
-	b.emitX64Form("Return") // pop r12; ret
-
-	// joss_memory_arena_used_raw() -> rax = used bytes in active (or request) arena
+	arenaCall("switch")
 	if b.usesAsync || b.usesExtendedStdlib || b.programUsesAny("joss_memory_arena_used_raw", "joss_req_arena_begin", "req_arena_begin", "joss_req_arena_reset", "req_arena_reset", "joss_req_arena_release", "req_arena_release", "joss_req_arena_pause", "joss_req_arena_resume", "joss_owned_scope_begin", "joss_owned_scope_end", "joss_owned_scope_destroy") {
 		b.defineLabel("joss_memory_arena_used_raw")
-		b.emitX64Form("SubtractSmall", x64RSP, 40) // sub rsp, 40
-		b.emitCallLabel("__joss_arena_sync_out")
-		b.emitMovRAXData(dataOffActiveArena)
-		b.emitX64Form("Test", x64RAX, x64RAX) // test rax, rax
-		b.emitJneLabel(".arena_used_have")
-		b.emitLeaRDXData(dataOffReqArena)
-		b.emitX64Form("Mov", x64RAX, x64RDX) // mov rax, rdx
-		b.defineLabel(".arena_used_have")
-		b.emitX64Form("Mov", x64RDX, x64RAX)        // mov rdx, rax (arena)
-		b.emitX64Memory("Load", x64RAX, x64RDX, 16) // mov rax, [rdx + 16] (usedOutsideCurrent)
-		b.emitX64Memory("Load", x64RCX, x64RDX, 8)  // mov rcx, [rdx + 8] (curChunk)
-		b.emitX64Form("Test", x64RCX, x64RCX)       // test rcx, rcx
-		b.emitJeLabel(".arena_used_ret")
-		b.emitX64Memory("Load", x64R8, x64RCX, 16) // mov r8, [rcx + 16]
-		b.emitX64Form("Subtract", x64R8, x64RCX)   // sub r8, rcx
-		b.emitX64Form("SubtractSmall", x64R8, 32)  // sub r8, 32
-		b.emitX64Form("Compare64Imm8", x64R8, 0)   // cmp r8, 0
-		b.emitJleLabel(".arena_used_ret")
-		b.emitX64Form("Add", x64RAX, x64R8) // add rax, r8
-		b.defineLabel(".arena_used_ret")
-		b.emitX64Form("AddSmall", x64RSP, 40)
-		b.emitX64Form("Return")
-
-		// joss_req_arena_begin() -> 1
+		arenaCall("used")
 		b.defineLabel("joss_req_arena_begin")
-		b.emitX64Form("SubtractSmall", x64RSP, 40) // sub rsp, 40
-		b.emitLeaRDXData(dataOffReqArena)
-		b.emitX64Form("Mov", x64RCX, x64RDX) // mov rcx, rdx
-		b.emitCallLabel("__joss_arena_switch_to")
-		b.emitX64MoveInt(x64RDX, 1)
-		b.emitMovDataRDX(dataOffReqArenaActive)
 		if b.sharesRequestArena {
-			b.emitMovRAXData(dataOffRequestState)
-			b.emitX64Form("Test", x64RAX, x64RAX)
-			b.emitJneLabel(".req_begin_state_done")
-			b.emitMovDataRDX(dataOffRequestState)
-			b.defineLabel(".req_begin_state_done")
+			b.emitLeaRDXData(dataOffRequestState)
+			b.emitMovX64(9, 2)
+		} else {
+			b.emitX64Pair32("Xor32", x64R9, x64R9)
 		}
-		b.emitX64MoveInt(x64RAX, 1)
-		b.emitX64Form("AddSmall", x64RSP, 40)
-		b.emitX64Form("Return")
+		arenaCall("begin")
 
-		// Synchronize the cursor before reuse. Release preserves a different active scope.
 		b.defineLabel("joss_req_arena_reset")
 		b.emitX64Form("SubtractSmall", x64RSP, 40)
 		b.emitX64Pair32("Xor32", x64RCX, x64RCX)
@@ -2373,39 +2314,15 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitX64Form("Return")
 
 		b.defineLabel("joss_req_arena_pause")
-		b.emitMovRAXData(dataOffReqArenaActive)
-		b.emitX64Form("Test", x64RAX, x64RAX)
-		b.emitJeLabel(".req_pause_ret")
-		b.emitX64Register("Push", x64RAX)
-		b.emitX64Form("SubtractSmall", x64RSP, 32) // push rax; sub rsp, 32
-		b.emitX64Pair32("Xor32", x64RCX, x64RCX)   // xor ecx, ecx
-		b.emitCallLabel("__joss_arena_switch_to")
-		b.emitX64Pair32("Xor32", x64RDX, x64RDX)
-		b.emitMovDataRDX(dataOffReqArenaActive)
-		b.emitX64Form("AddSmall", x64RSP, 32)
-		b.emitX64Register("Pop", x64RAX) // add rsp, 32; pop rax
-		b.defineLabel(".req_pause_ret")
-		b.emitX64Form("Return")
-
-		// joss_req_arena_resume(rcx/rdi = previous) -> void
+		arenaCall("pause")
 		b.defineLabel("joss_req_arena_resume")
-		if b.target.OS != "windows" {
-			b.emitX64Form("Mov", x64RCX, x64RDI) // mov rcx, rdi
+		if b.target.OS == "windows" {
+			b.emitMovX64(9, 1)
+		} else {
+			b.emitMovX64(9, 7)
 		}
-		b.emitX64Form("Test", x64RCX, x64RCX)
-		b.emitJeLabel(".req_resume_ret")
-		b.emitX64Form("SubtractSmall", x64RSP, 40) // sub rsp, 40
-		b.emitLeaRDXData(dataOffReqArena)
-		b.emitX64Form("Mov", x64RCX, x64RDX)
-		b.emitCallLabel("__joss_arena_switch_to")
-		b.emitX64MoveInt(x64RDX, 1)
-		b.emitMovDataRDX(dataOffReqArenaActive)
-		b.emitX64Form("AddSmall", x64RSP, 40)
-		b.defineLabel(".req_resume_ret")
-		b.emitX64Pair32("Xor32", x64RAX, x64RAX)
-		b.emitX64Form("Return")
+		arenaCall("resume")
 
-		// joss_owned_scope_begin() -> rax = scope handle (one page)
 		b.defineLabel("joss_owned_scope_begin")
 		b.emitX64Register("Push", x64RBX)
 		b.emitX64Form("SubtractSmall", x64RSP, 32) // push rbx; sub rsp, 32

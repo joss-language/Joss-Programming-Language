@@ -5,9 +5,111 @@ private func __joss_os_free_pages(int $base, int $size): int
 public func __joss_os_alloc_pages(int $bytes): int
 }
 
+// The fast allocation cursor lives in the thread's bounds until the next
+// observation or switch. Save it before changing the active arena.
+private func __joss_managed_arena_sync(int $active, int $bounds): int {
+    int $arena = 0
+    unsafe {
+        explicit * int $slot = $active
+        $arena = * $slot
+        ($arena != 0) ? {
+            explicit * int $current = $arena + 8
+            int $chunk = * $current
+            ($chunk != 0) ? {
+                explicit * int $saved = $chunk + 16
+                explicit * int $cursor = $bounds
+                (* $saved) = * $cursor
+            }
+        }
+    }
+    return $arena
+}
+
+private func __joss_managed_arena_switch(int $target, int $active, int $bounds) : void {
+    __joss_managed_arena_sync($active, $bounds)
+    unsafe {
+        explicit * int $slot = $active
+        explicit * int $cursor = $bounds
+        explicit * int $limit = $bounds + 8
+        (* $slot) = $target
+        int $chunk = 0
+        ($target != 0) ? {
+            explicit * int $current = $target + 8
+            $chunk = * $current
+        }
+        ($chunk == 0) ? {
+            (* $cursor) = 0
+            (* $limit) = 0
+        } : {
+            explicit * int $saved = $chunk + 16
+            explicit * int $end = $chunk + 8
+            (* $cursor) = * $saved
+            (* $limit) = * $end
+        }
+    }
+}
+
+private func __joss_managed_arena_used(int $request, int $active, int $bounds) : int {
+    int $arena = __joss_managed_arena_sync($active, $bounds)
+    ($arena == 0) ? {
+        $arena = $request
+    }
+    int $used = 0
+    unsafe {
+        explicit * int $outside = $arena + 16
+        explicit * int $current = $arena + 8
+        int $chunk = * $current
+        $used = * $outside
+        ($chunk != 0) ? {
+            explicit * int $saved = $chunk + 16
+            int $bytes = (* $saved) - $chunk - 32
+            ($bytes > 0) ? {
+                $used = $used + $bytes
+            }
+        }
+    }
+    return $used
+}
+
+// Only request arenas have an active flag following the four arena words.
+// Beginning an already published request must preserve its sharing state.
+private func __joss_managed_arena_begin(int $request, int $active, int $bounds, int $state) : int {
+    __joss_managed_arena_switch($request, $active, $bounds)
+    unsafe {
+        explicit * int $flag = $request + 32
+        (* $flag) = 1
+        ($state != 0) ? {
+            explicit * int $publication = $state
+            ((* $publication) == 0) ? {
+                (* $publication) = 1
+            }
+        }
+    }
+    return 1
+}
+
+private func __joss_managed_arena_pause(int $request, int $active, int $bounds) : int {
+    int $previous = 0
+    unsafe {
+        explicit * int $flag = $request + 32
+        $previous = * $flag
+        ($previous != 0) ? {
+            __joss_managed_arena_switch(0, $active, $bounds)
+            (* $flag) = 0
+        }
+    }
+    return $previous
+}
+
+private func __joss_managed_arena_resume(int $request, int $active, int $bounds, int $previous) : void {
+    ($previous != 0) ? {
+        __joss_managed_arena_begin($request, $active, $bounds, 0)
+    }
+}
+
 // A request owns the chunk list. Only a successful mapping can replace
 // its current chunk or charge the space used outside it.
-private func __joss_managed_arena_allocate(int $size, int $arena, int $bounds, int $page): int {
+private func __joss_managed_arena_allocate(int $size, int $arena, int $bounds, int $page) : int {
     guard ($size >= 0 && $size <= 281474976710656 && $page > 0 && $page <= 1073741824) : {
         return 0
     }

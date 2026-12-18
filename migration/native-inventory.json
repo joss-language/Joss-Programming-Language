@@ -311,7 +311,12 @@
       "std/mem/managed_closure.joss:__joss_managed_closure_alloc": 1,
       "std/mem/managed_closure.joss:__joss_managed_closure_prepare": 2,
       "std/mem/managed_heap.joss:__joss_managed_arena_allocate": 1,
+      "std/mem/managed_heap.joss:__joss_managed_arena_begin": 1,
+      "std/mem/managed_heap.joss:__joss_managed_arena_pause": 1,
       "std/mem/managed_heap.joss:__joss_managed_arena_reset": 1,
+      "std/mem/managed_heap.joss:__joss_managed_arena_switch": 1,
+      "std/mem/managed_heap.joss:__joss_managed_arena_sync": 1,
+      "std/mem/managed_heap.joss:__joss_managed_arena_used": 1,
       "std/mem/managed_heap.joss:__joss_managed_heap_allocate": 1,
       "std/mem/managed_heap.joss:__joss_managed_heap_link": 1,
       "std/mem/managed_heap.joss:__joss_managed_heap_promote": 1,
@@ -14219,7 +14224,6 @@
         "symbol:Mutex_lock",
         "symbol:Mutex_unlock",
         "symbol:__joss_arena_switch_to",
-        "symbol:__joss_arena_sync_out",
         "symbol:__joss_gc_alloc",
         "symbol:__joss_gc_mark_ptr",
         "symbol:joss_csprng_bytes",
@@ -14288,7 +14292,6 @@
           ],
           "labels": [
             "__joss_arena_switch_to",
-            "__joss_arena_sync_out",
             "__joss_gc_alloc",
             "__joss_gc_mark_ptr",
             "fn_Mutex_lock",
@@ -14311,7 +14314,6 @@
           ],
           "references": [
             "__joss_arena_switch_to",
-            "__joss_arena_sync_out",
             "__joss_future_join",
             "__joss_gc_mark_ptr",
             "__joss_os_alloc_pages",
@@ -14332,6 +14334,7 @@
             "defineLabel(fmt.Sprintf(\".arm_gc_stat_%d\", idx))",
             "defineLabel(loopLbl + \"_chunk_ok\")",
             "defineLabel(loopLbl)",
+            "emitBranch(\"fn___joss_managed_arena_\" + op)",
             "emitBranch(loopLbl)",
             "emitBranchCond(doneLbl + \"_failed\")",
             "emitBranchCond(doneLbl)",
@@ -14395,7 +14398,6 @@
           ],
           "labels": [
             "__joss_arena_switch_to",
-            "__joss_arena_sync_out",
             "__joss_gc_alloc",
             "__joss_gc_mark_ptr",
             "fn_Mutex_lock",
@@ -14418,7 +14420,6 @@
           ],
           "references": [
             "__joss_arena_switch_to",
-            "__joss_arena_sync_out",
             "__joss_future_join",
             "__joss_gc_mark_ptr",
             "__joss_os_alloc_pages",
@@ -14438,14 +14439,15 @@
             "defineLabel(fmt.Sprintf(\".gc_stat_%d\", idx))",
             "emitCallLabel(gcClockLabel)",
             "emitCallLabel(gcHeadroomLabel)",
-            "emitJeLabel(fmt.Sprintf(\".gc_stat_%d\", idx))"
+            "emitJeLabel(fmt.Sprintf(\".gc_stat_%d\", idx))",
+            "emitJmpLabel(\"fn___joss_managed_arena_\" + op)"
           ],
           "go_selection": {
-            "emitX64Form": 195,
-            "emitX64Memory": 50,
-            "emitX64MoveInt": 14,
-            "emitX64Pair32": 33,
-            "emitX64Register": 21,
+            "emitX64Form": 160,
+            "emitX64Memory": 42,
+            "emitX64MoveInt": 11,
+            "emitX64Pair32": 30,
+            "emitX64Register": 16,
             "registers.block": 2,
             "ripReference": 4
           }
@@ -24297,37 +24299,6 @@
         }
       ]
     },
-    "symbol:__joss_arena_sync_out": {
-      "family": "memory",
-      "status": "pending",
-      "callers": [
-        "native:Builder.emitNativeMemoryHelpers"
-      ],
-      "variants": [
-        {
-          "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitNativeMemoryHelpers",
-          "platform": "any/arm64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitNativeMemoryHelpers"
-          ],
-          "labels": [
-            "__joss_arena_sync_out"
-          ]
-        },
-        {
-          "source": "pkg/backend/native/machine_code_x86_64.go:MachineCodeBuilder.emitNativeMemoryHelpers",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitNativeMemoryHelpers"
-          ],
-          "labels": [
-            "__joss_arena_sync_out"
-          ]
-        }
-      ]
-    },
     "symbol:__joss_arr_ensure_cap": {
       "family": "values",
       "status": "partial",
@@ -24493,6 +24464,8 @@
         "std/database/wire.joss:JossDbWire_pgTextLength",
         "std/http/response_host.joss:__joss_builtin_response",
         "std/http/response_host.joss:__joss_http_raw",
+        "std/json/decoder.joss:JSONDecoder_decode",
+        "std/json/decoder.joss:JSONDecoder_verify",
         "std/mem/byte_view.joss:__joss_view_base",
         "std/net/dial.joss:__joss_dial_fd",
         "std/net/dns_message.joss:JossDNSMessage_questionName",
@@ -24597,29 +24570,20 @@
       "family": "values",
       "status": "partial",
       "callers": [
-        "std/auth/crypto_host.joss:__joss_base64url_decode_str",
         "std/database/mysql_native.joss:__joss_mysql_read_public_modulus",
-        "std/database/mysql_prepared_results.joss:JossMySQLPreparedResults_bytesToString",
         "std/database/postgres_native.joss:__joss_pg_auth_text",
         "std/database/postgres_native.joss:__joss_pg_supports_scram",
         "std/database/postgres_prepared_wire.joss:JossPostgresWire_byteSlice",
         "std/database/postgres_prepared_wire.joss:JossPostgresWire_rewritePlaceholders",
         "std/database/postgres_scram.joss:JossPostgresScram_escapeUsername",
-        "std/database/sqlite_record.joss:JossSQLiteRecord_bytesToString",
         "std/database/sqlite_schema_reader.joss:JossSQLiteSchemaReader_byteSlice",
         "std/database/sqlite_schema_reader.joss:JossSQLiteSchemaReader_tokenQuoted",
-        "std/database/sqlserver_results.joss:JossSqlServerResults_asciiBytes",
-        "std/database/sqlserver_results.joss:JossSqlServerResults_utf16",
         "std/database/sqlserver_rpc.joss:JossSqlServerRpc_markers",
         "std/date/format.joss:DateFormatter_formatEpoch",
         "std/date/timezone.joss:TimeZoneRules_abbreviation",
         "std/http/route_matching.joss:__joss_route_param",
-        "std/json/decoder.joss:JSONDecoder_encodeCodepoint",
-        "std/json/decoder.joss:JSONDecoder_parseString",
         "std/markdown/markdown.joss:Markdown_slugify",
-        "std/strings/web_builtins.joss:__joss_builtin_chr",
-        "std/strings/web_builtins.joss:__joss_builtin_rawurlencode",
-        "std/system/io_streams.joss:__joss_read_stream_line"
+        "std/strings/web_builtins.joss:__joss_builtin_chr"
       ],
       "joss_owners": [
         "std/mem/managed_string.joss:__joss_managed_string_byte"
@@ -27010,6 +26974,52 @@
         }
       ]
     },
+    "symbol:__joss_managed_arena_begin": {
+      "family": "memory",
+      "status": "partial",
+      "callers": [
+        "std/mem/managed_heap.joss:__joss_managed_arena_resume",
+        "symbol:__joss_managed_arena_resume"
+      ],
+      "joss_owners": [
+        "std/mem/managed_heap.joss:__joss_managed_arena_begin"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/managed_heap.joss:__joss_managed_arena_begin",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_managed_arena_begin"
+          ],
+          "references": [
+            "__joss_managed_arena_switch"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_managed_arena_pause": {
+      "family": "memory",
+      "status": "partial",
+      "joss_owners": [
+        "std/mem/managed_heap.joss:__joss_managed_arena_pause"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/managed_heap.joss:__joss_managed_arena_pause",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_managed_arena_pause"
+          ],
+          "references": [
+            "__joss_managed_arena_switch"
+          ]
+        }
+      ]
+    },
     "symbol:__joss_managed_arena_reset": {
       "family": "memory",
       "status": "partial",
@@ -27030,6 +27040,99 @@
           ],
           "references": [
             "__joss_os_free_pages"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_managed_arena_resume": {
+      "family": "memory",
+      "status": "partial",
+      "joss_owners": [
+        "std/mem/managed_heap.joss:__joss_managed_arena_resume"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/managed_heap.joss:__joss_managed_arena_resume",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_managed_arena_resume"
+          ],
+          "references": [
+            "__joss_managed_arena_begin"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_managed_arena_switch": {
+      "family": "memory",
+      "status": "partial",
+      "callers": [
+        "std/mem/managed_heap.joss:__joss_managed_arena_begin",
+        "std/mem/managed_heap.joss:__joss_managed_arena_pause",
+        "symbol:__joss_managed_arena_begin",
+        "symbol:__joss_managed_arena_pause"
+      ],
+      "joss_owners": [
+        "std/mem/managed_heap.joss:__joss_managed_arena_switch"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/managed_heap.joss:__joss_managed_arena_switch",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_managed_arena_switch"
+          ],
+          "references": [
+            "__joss_managed_arena_sync"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_managed_arena_sync": {
+      "family": "memory",
+      "status": "partial",
+      "callers": [
+        "std/mem/managed_heap.joss:__joss_managed_arena_switch",
+        "std/mem/managed_heap.joss:__joss_managed_arena_used",
+        "symbol:__joss_managed_arena_switch",
+        "symbol:__joss_managed_arena_used"
+      ],
+      "joss_owners": [
+        "std/mem/managed_heap.joss:__joss_managed_arena_sync"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/managed_heap.joss:__joss_managed_arena_sync",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_managed_arena_sync"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_managed_arena_used": {
+      "family": "memory",
+      "status": "partial",
+      "joss_owners": [
+        "std/mem/managed_heap.joss:__joss_managed_arena_used"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/managed_heap.joss:__joss_managed_arena_used",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_managed_arena_used"
+          ],
+          "references": [
+            "__joss_managed_arena_sync"
           ]
         }
       ]
@@ -32034,6 +32137,7 @@
       "status": "partial",
       "callers": [
         "ir:Lowerer.ensureBoolCond",
+        "std/auth/crypto_host.joss:__joss_base64url_decode_str",
         "std/auth/rsa_native.joss:__joss_builtin_rsa_sign_sha256",
         "std/auth/rsa_native.joss:__joss_rsa_evp_digest",
         "std/collections/extrema.joss:__joss_extreme_less",
@@ -32051,6 +32155,8 @@
         "std/strings/utf8.joss:__joss_utf8_length",
         "std/strings/utf8.joss:__joss_utf8_strpos",
         "std/strings/utf8.joss:__joss_utf8_substr",
+        "std/strings/web_builtins.joss:__joss_builtin_base64_encode",
+        "std/strings/web_builtins.joss:__joss_builtin_rawurlencode",
         "std/sys/environment.posix.joss:__joss_process_environment",
         "std/sys/file_reader.joss:__joss_read_contents",
         "std/sys/os.joss:JossOS_systemRaw",
@@ -33261,6 +33367,7 @@
         "std/database/mysql_native.joss:__joss_mysql_prepared",
         "std/database/mysql_native.joss:__joss_mysql_query_exchange",
         "std/database/mysql_native.joss:__joss_mysql_read_lenenc_b",
+        "std/database/mysql_native.joss:__joss_mysql_read_lenenc_str_b",
         "std/database/mysql_native.joss:__joss_mysql_read_pkt",
         "std/database/mysql_native.joss:__joss_mysql_read_prepared_packet_seq",
         "std/database/mysql_native.joss:__joss_mysql_write_full_password",

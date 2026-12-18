@@ -388,3 +388,5 @@ La autorización para primitivas internas se vincula al árbol y la ruta del mó
 La imagen JIT se escribe y reubica sin permiso de ejecución. `FinalizeImage` publica código de lectura y ejecución en páginas separadas de los datos escribibles. `WithEntry` mantiene la imagen activa hasta que termina la llamada. La liberación espera a las llamadas en curso.
 
 `JossBuffer` mantiene el almacenamiento privado. Usa `len()` y `cap()` para consultarlo. Si `ensure()` devuelve `false`, el contenido y la capacidad anteriores siguen siendo válidos. Un fallo de reserva al inicializar produce `JOSS-MEM-007`.
+
+Los códecs Base64 y URL recorren una vista por tamaño en bytes. Un byte cero forma parte del contenido, incluso al final. FileStream conserva los bytes leídos y StreamReader mantiene los ceros dentro de una línea. JSON distingue el escape válido \u0000 de un cero literal inválido. Los lectores de campos de longitud declarada preservan los ceros en el texto. Las cadenas C y los campos de protocolo terminados en cero conservan su regla de terminación.

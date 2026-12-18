@@ -3230,7 +3230,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				}
 				owner = "__joss_builtin_env"
 				args[1] = l.boxIfMixed(args[1], TypeMixed)
-			case "urldecode", "rawurldecode":
+			case "urldecode", "rawurldecode", "urlencode", "rawurlencode", "base64_encode":
 				if len(args) != 1 {
 					return nil, fmt.Errorf("%s requires one argument", calleeName)
 				}

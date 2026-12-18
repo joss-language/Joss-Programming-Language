@@ -34,7 +34,7 @@ public class JossMySQLPreparedResults {
         int $type = $packet->readU8($offset + 6)
         int $flags = $packet->readU16LE($offset + 7)
         int $decimals = $packet->readU8($offset + 9)
-        return new JossMySQLColumn(self::bytesToString($name ["value"]), $type, $flags, $charset, $decimals, $length)
+        return new JossMySQLColumn(__joss_db_bytes_text($name ["value"]), $type, $flags, $charset, $decimals, $length)
     }
 
     public static func decodeRow(JossBytes $packet, array $columns): map {
@@ -188,7 +188,7 @@ private static func readValue(JossBytes $packet, int $offset, JossMySQLColumn $c
         ($column->charset == 63 && ($type == 15 || ($type >= 249 && $type <= 254))) ? {
             return $text
         }
-        return {"value" : self::bytesToString($text ["value"]), "next" : $text ["next"]
+        return {"value" : __joss_db_bytes_text($text ["value"]), "next" : $text ["next"]
     }
 }
 throw "Unsupported MySQL binary result type: " . strval($type)
@@ -234,15 +234,7 @@ return {"value" : strval($value), "next" : $offset + $width
 }
 }
 
-private static func bytesToString(JossBytes $bytes) : string {
-    string $text = ""
-    int $index = 0
-    while ($index < $bytes->len()) {
-        $text = $text . __joss_byte_string($bytes->readU8($index))
-        $index++
-    }
-    return $text
-}
+
 
 private static func readFloat32(JossBytes $packet, int $offset) : map {
     guard ($offset + 4 <= $packet->len()) : {

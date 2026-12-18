@@ -2,6 +2,7 @@
 // the same parser and value construction rules.
 public class JSONDecoder {
     public static func decode(string $source): mixed {
+        (__joss_binary_length($source) >= 0) ? { return null }
         string $input = trim($source)
         int $startIdx = 0
         (__joss_string_byte_at($input, 0) == 239 && __joss_string_byte_at($input, 1) == 187 && __joss_string_byte_at($input, 2) == 191) ? {
@@ -22,6 +23,7 @@ public class JSONDecoder {
 }
 
 public static func verify(string $source) : bool {
+    (__joss_binary_length($source) >= 0) ? { return false }
     string $input = trim($source)
     int $startIdx = 0
     (__joss_string_byte_at($input, 0) == 239 && __joss_string_byte_at($input, 1) == 187 && __joss_string_byte_at($input, 2) == 191) ? {
@@ -182,13 +184,14 @@ private static func parseString(string $source, map $state, int $length) : mixed
         return null
     }
     $idx = $idx + 1
-    array<string> $parts = []
+    var $out = new ByteBuffer(64)
+    defer { $out->free() }
     while ($idx < $length) {
         int $b = __joss_string_byte_at($source, $idx)
         $idx = $idx + 1
         ($b == 34) ? {
             $state ["index"] = $idx
-            return implode("", $parts)
+            return $out->toString()
         }
         ($b < 32) ? {
             $state ["invalid"] = true
@@ -202,28 +205,28 @@ private static func parseString(string $source, map $state, int $length) : mixed
             int $esc = __joss_string_byte_at($source, $idx)
             $idx = $idx + 1
             ($esc == 34) ? {
-                $parts [] = "\""
+                $out->appendString("\"")
             } : {
                 ($esc == 92) ? {
-                    $parts [] = "\\"
+                    $out->appendString("\\")
                 } : {
                     ($esc == 47) ? {
-                        $parts [] = "/"
+                        $out->appendString("/")
                     } : {
                         ($esc == 98) ? {
-                            $parts [] = "\x08"
+                            $out->appendString("\x08")
                         } : {
                             ($esc == 102) ? {
-                                $parts [] = "\x0c"
+                                $out->appendString("\x0c")
                             } : {
                                 ($esc == 110) ? {
-                                    $parts [] = "\n"
+                                    $out->appendString("\n")
                                 } : {
                                     ($esc == 114) ? {
-                                        $parts [] = "\r"
+                                        $out->appendString("\r")
                                     } : {
                                         ($esc == 116) ? {
-                                            $parts [] = "\t"
+                                            $out->appendString("\t")
                                         } : {
                                             ($esc == 117) ? {
                                                 $state ["index"] = $idx
@@ -252,7 +255,7 @@ private static func parseString(string $source, map $state, int $length) : mixed
                                                         return null
                                                     }
                                                 }
-                                                $parts [] = JSONDecoder::encodeCodepoint($codepoint)
+                                                foreach (__joss_utf8_scalar_bytes($codepoint) as $octet) { $out->appendByte($octet) }
                                             } : {
                                                 $state ["invalid"] = true
                                                 return null
@@ -266,7 +269,7 @@ private static func parseString(string $source, map $state, int $length) : mixed
                 }
             }
         } : {
-            $parts [] = __joss_byte_string($b)
+            $out->appendByte($b)
         }
     }
     $state ["invalid"] = true
@@ -307,18 +310,7 @@ private static func hexDigitByte(int $b) : int {
     return - 1
 }
 
-private static func encodeCodepoint(int $codepoint) : string {
-    ($codepoint <= 127) ? {
-        return __joss_byte_string($codepoint)
-    }
-    ($codepoint <= 2047) ? {
-        return __joss_byte_string(192 + intval($codepoint / 64)) . __joss_byte_string(128 + ($codepoint % 64))
-    }
-    ($codepoint <= 65535) ? {
-        return __joss_byte_string(224 + intval($codepoint / 4096)) . __joss_byte_string(128 + (intval($codepoint / 64) % 64)) . __joss_byte_string(128 + ($codepoint % 64))
-    }
-    return __joss_byte_string(240 + intval($codepoint / 262144)) . __joss_byte_string(128 + (intval($codepoint / 4096) % 64)) . __joss_byte_string(128 + (intval($codepoint / 64) % 64)) . __joss_byte_string(128 + ($codepoint % 64))
-}
+
 
 private static func parseNumber(string $source, map $state, int $length) : mixed {
     int $index = intval($state ["index"])

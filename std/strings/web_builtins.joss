@@ -13,22 +13,25 @@ public func __joss_builtin_html_escape(mixed $v): string {
 public func __joss_builtin_rawurlencode(mixed $v): string {
     string $s = ($v == null) ? "" : strval($v)
     string $hex = "0123456789ABCDEF"
-    array<string> $parts = []
+    int $size = __joss_view_size($s)
+    slice < u8 > $input = new JossByteView($s, 0, $size)
+    own < JossBuffer > $out = new JossBuffer($size)
     int $i = 0
-    int $c = __joss_string_byte_at($s, $i)
-    while ($c != 0) {
+    while ($i < $size) {
+        int $c = $input->get($i)
         bool $safe = ($c >= 65 && $c <= 90) || ($c >= 97 && $c <= 122) || ($c >= 48 && $c <= 57) || $c == 45 || $c == 95 || $c == 46 || $c == 126
         ($safe) ? {
-            $parts [] = __joss_byte_string($c)
+            $out->appendByte($c)
         } : {
             int $hi = intval($c / 16) % 16
             int $lo = $c % 16
-            $parts [] = "%" . substr($hex, $hi, 1) . substr($hex, $lo, 1)
+            $out->appendByte(37)
+            $out->appendByte(__joss_string_byte_at($hex, $hi))
+            $out->appendByte(__joss_string_byte_at($hex, $lo))
         }
         $i = $i + 1
-        $c = __joss_string_byte_at($s, $i)
     }
-    return implode("", $parts)
+    return $out->toString()
 }
 
 public func __joss_builtin_urlencode(mixed $v): string {
@@ -44,27 +47,25 @@ public func __joss_builtin_config(string $key, string $def = ""): string {
 
 public func __joss_builtin_base64_encode(string $s) : string {
     string $tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-    array<string> $parts = []
+    // Padding depends on the number of input bytes, including zero octets.
+    int $size = __joss_view_size($s)
+    slice < u8 > $input = new JossByteView($s, 0, $size)
+    own < JossBuffer > $out = new JossBuffer($size)
     int $i = 0
-    int $b0 = __joss_string_byte_at($s, $i)
-    while ($b0 != 0) {
-        int $b1 = __joss_string_byte_at($s, $i + 1)
-        int $b2 = ($b1 != 0) ? __joss_string_byte_at($s, $i + 2) : 0
+    while ($i < $size) {
+        int $b0 = $input->get($i)
+        bool $has1 = $i + 1 < $size
+        bool $has2 = $i + 2 < $size
+        int $b1 = $has1 ? $input->get($i + 1) : 0
+        int $b2 = $has2 ? $input->get($i + 2) : 0
         int $v = ($b0 * 65536) + ($b1 * 256) + $b2
-        int $c0 = intval($v / 262144) % 64
-        int $c1 = intval($v / 4096) % 64
-        int $c2 = intval($v / 64) % 64
-        int $c3 = $v % 64
-        string $p2 = ($b1 != 0) ? substr($tbl, $c2, 1) : "="
-        string $p3 = ($b2 != 0) ? substr($tbl, $c3, 1) : "="
-        $parts [] = substr($tbl, $c0, 1) . substr($tbl, $c1, 1) . $p2 . $p3
-        ($b1 == 0 || $b2 == 0) ? {
-            break
-        }
+        $out->appendByte(__joss_string_byte_at($tbl, ($v >> 18) % 64))
+        $out->appendByte(__joss_string_byte_at($tbl, ($v >> 12) % 64))
+        $out->appendByte($has1 ? __joss_string_byte_at($tbl, ($v >> 6) % 64) : 61)
+        $out->appendByte($has2 ? __joss_string_byte_at($tbl, $v % 64) : 61)
         $i = $i + 3
-        $b0 = __joss_string_byte_at($s, $i)
     }
-    return implode("", $parts)
+    return $out->toString()
 }
 
 public func __joss_builtin_chr(int $code) : string {

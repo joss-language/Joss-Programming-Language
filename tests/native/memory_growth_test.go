@@ -114,6 +114,12 @@ func managedHeapProbeSource(t *testing.T) string {
 		t.Fatal("missing physical page mapping declaration")
 	}
 	return strings.NewReplacer(
+		"__joss_managed_arena_sync", "probeSync",
+		"__joss_managed_arena_switch", "probeSwitch",
+		"__joss_managed_arena_used", "probeUsed",
+		"__joss_managed_arena_begin", "probeBegin",
+		"__joss_managed_arena_pause", "probePause",
+		"__joss_managed_arena_resume", "probeResume",
 		"__joss_managed_arena_reset", "probeReset",
 		"__joss_os_free_pages", "probeFree",
 		"__joss_managed_heap_link", "probeLink",
@@ -131,6 +137,43 @@ private func probeFree(int $base, int $bytes): int {
     return 1
 }
 `
+}
+
+func TestNativeRequestArenaSwitch(t *testing.T) {
+	source := managedHeapProbeSource(t) + `
+public func main(): int {
+    int $request = __joss_raw_allocate(512, 1)
+    guard ($request != 0) : { return 1 }
+    int $active = $request + 40
+    int $bounds = $request + 48
+    int $state = $request + 64
+    int $scope = $request + 80
+    int $chunk = $request + 128
+    __joss_mem_write_word($request + 8, $chunk)
+    __joss_mem_write_word($request + 16, 48)
+    __joss_mem_write_word($chunk + 8, $chunk + 256)
+    __joss_mem_write_word($chunk + 16, $chunk + 32)
+    guard (probeBegin($request, $active, $bounds, $state) == 1 && __joss_mem_read_word($state) == 1) : { return 2 }
+    guard (__joss_mem_read_word($bounds) == $chunk + 32 && __joss_mem_read_word($bounds + 8) == $chunk + 256) : { return 3 }
+    __joss_mem_write_word($state, 2)
+    __joss_mem_write_word($bounds, $chunk + 96)
+    guard (probeUsed($request, $active, $bounds) == 112 && __joss_mem_read_word($chunk + 16) == $chunk + 96) : { return 4 }
+    __joss_mem_write_word($bounds, $chunk + 104)
+    int $previous = probePause($request, $active, $bounds)
+    guard ($previous == 1 && probePause($request, $active, $bounds) == 0) : { return 5 }
+    probeResume($request, $active, $bounds, 0)
+    guard (__joss_mem_read_word($active) == 0 && __joss_mem_read_word($bounds) == 0 && __joss_mem_read_word($bounds + 8) == 0) : { return 6 }
+    guard (probeUsed($request, $active, $bounds) == 120) : { return 7 }
+    probeResume($request, $active, $bounds, $previous)
+    guard (__joss_mem_read_word($active) == $request && __joss_mem_read_word($bounds) == $chunk + 104) : { return 8 }
+    probeSwitch($scope, $active, $bounds)
+    guard (__joss_mem_read_word($bounds) == 0 && probeUsed($request, $active, $bounds) == 0) : { return 9 }
+    probeBegin($request, $active, $bounds, $state)
+    guard (__joss_mem_read_word($state) == 2 && probeUsed($request, $active, $bounds) == 120) : { return 10 }
+    __joss_raw_release($request)
+    return 0
+}`
+	assertNativeProbeSuccess(t, lowerTestProgram(t, source, "<std/mem/switch_probe.joss>", backend.HostTarget(), true))
 }
 
 func TestNativeRequestPageReuse(t *testing.T) {

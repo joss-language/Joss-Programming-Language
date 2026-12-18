@@ -15,14 +15,7 @@ public class JossMySQLState {
 }
 
 private func __joss_mysql_str_to_bytes(string $s) : array<int> {
-    array<int> $out = []
-    int $n = strlen($s)
-    int $i = 0
-    while ($i < $n) {
-        $out [] = __joss_string_byte_at($s, $i)
-        $i = $i + 1
-    }
-    return $out
+    return __joss_view_bytes($s)
 }
 
 private func __joss_mysql_bytes_slice_str(array<int> $arr, int $start, int $length): string {
@@ -129,7 +122,16 @@ private func __joss_mysql_read_lenenc_str_b(array<int> $pkt, int $pos): map {
     map $lenInfo = __joss_mysql_read_lenenc_b($pkt, $pos)
     int $slen = intval($lenInfo ["val"])
     int $start = intval($lenInfo ["next"])
-    string $val = ($slen > 0) ? __joss_mysql_bytes_slice_str($pkt, $start, $slen) : ""
+    guard ($slen >= 0 && $start >= 0 && $slen <= count($pkt) - $start) : {
+        throw "Invalid MySQL length-encoded field"
+    }
+    own < JossBuffer > $text = new JossBuffer($slen)
+    int $i = 0
+    while ($i < $slen) {
+        $text->appendByte($pkt [$start + $i])
+        $i++
+    }
+    string $val = $text->toString()
     return {"val": $val, "next": $start + $slen
 }
 }

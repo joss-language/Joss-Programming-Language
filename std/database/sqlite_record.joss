@@ -90,7 +90,7 @@ private static func readField(JossBytes $record, int $offset, int $serialType): 
         return {"value" : $record->slice($offset, $size), "next": $offset + $size
     }
 }
-return {"value": self::bytesToString($record->slice($offset, $size)), "next": $offset + $size
+return {"value": __joss_db_bytes_text($record->slice($offset, $size)), "next": $offset + $size
 }
 }
 }
@@ -124,13 +124,5 @@ private static func real(JossBytes $record, int $offset): map {
 }
 }
 
-private static func bytesToString(JossBytes $bytes): string {
-    string $value = ""
-    int $i = 0
-    while ($i < $bytes->len()) {
-        $value = $value . __joss_byte_string($bytes->readU8($i))
-        $i++
-    }
-    return $value
-}
+
 }

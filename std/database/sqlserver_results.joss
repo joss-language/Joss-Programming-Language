@@ -587,7 +587,7 @@ private static func utf16(JossBytes $payload, int $offset, int $bytes): string {
     guard ($bytes % 2 == 0 && $offset + $bytes <= $payload->len()) : {
         throw "Invalid SQL Server UTF-16 value"
     }
-    string $out = ""
+    own < JossBuffer > $out = new JossBuffer($bytes)
     int $i = $offset
     while ($i < $offset + $bytes) {
         int $unit = $payload->readU16LE($i)
@@ -607,20 +607,10 @@ private static func utf16(JossBytes $payload, int $offset, int $bytes): string {
                 throw "Invalid SQL Server UTF-16 low surrogate"
             }
         }
-        ($codepoint < 128) ? {
-            $out = $out . __joss_byte_string($codepoint)
-        }
-        : ($codepoint < 2048) ? {
-            $out = $out . __joss_byte_string(192 + intval($codepoint / 64)) . __joss_byte_string(128 + ($codepoint % 64))
-        }
-        : ($codepoint < 65536) ? {
-            $out = $out . __joss_byte_string(224 + intval($codepoint / 4096)) . __joss_byte_string(128 + (intval($codepoint / 64) % 64)) . __joss_byte_string(128 + ($codepoint % 64))
-        } : {
-            $out = $out . __joss_byte_string(240 + intval($codepoint / 262144)) . __joss_byte_string(128 + (intval($codepoint / 4096) % 64)) . __joss_byte_string(128 + (intval($codepoint / 64) % 64)) . __joss_byte_string(128 + ($codepoint % 64))
-        }
+        foreach (__joss_utf8_scalar_bytes($codepoint) as $octet) { $out->appendByte($octet) }
         $i = $i + 2
     }
-    return $out
+    return $out->toString()
 }
 
 // VARCHAR/CHAR bytes are collation/code-page data, not necessarily UTF-8.
@@ -630,16 +620,16 @@ private static func asciiBytes(JossBytes $payload, int $offset, int $bytes): str
     guard ($offset + $bytes <= $payload->len()) : {
         throw "Truncated SQL Server VARCHAR value"
     }
-    string $out = ""
+    own < JossBuffer > $out = new JossBuffer($bytes)
     int $i = $offset
     while ($i < $offset + $bytes) {
         int $byte = $payload->readU8($i)
         guard ($byte < 128) : {
             throw "SQL Server VARCHAR value is not ASCII; use NVARCHAR for Unicode data"
         }
-        $out = $out . __joss_byte_string($byte)
+        $out->appendByte($byte)
         $i++
     }
-    return $out
+    return $out->toString()
 }
 }

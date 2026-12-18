@@ -386,3 +386,5 @@ Os privilégios internos ficam vinculados à árvore sintática e ao caminho do 
 O JIT escreve e realoca a imagem sem permissão de execução. `FinalizeImage` publica código de leitura e execução em páginas separadas dos dados graváveis. `WithEntry` mantém a imagem ativa durante a chamada. A liberação aguarda as chamadas em andamento.
 
 `JossBuffer` mantém o armazenamento privado. Consulte-o com `len()` e `cap()`. Se `ensure()` retornar `false`, o conteúdo e a capacidade anteriores permanecem válidos. Uma falha de alocação ao inicializar gera `JOSS-MEM-007`.
+
+Os codecs Base64 e URL percorrem uma visão pelo tamanho em bytes. Um byte zero faz parte do conteúdo, mesmo no fim. FileStream preserva os bytes lidos e StreamReader mantém os zeros dentro de uma linha. JSON distingue o escape válido \u0000 de um byte zero literal inválido. Os leitores preservam os zeros em campos de texto com comprimento declarado. As strings C e os campos de protocolo terminados em zero mantêm as regras de terminação.

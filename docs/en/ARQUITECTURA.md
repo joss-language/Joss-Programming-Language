@@ -387,3 +387,5 @@ Internal privileges are bound to the syntax tree and path of an embedded module 
 The JIT writes and relocates its image without execution permission. `FinalizeImage` publishes read-only executable code on pages separate from writable data. `WithEntry` keeps the image alive throughout the call. Release waits for active calls.
 
 `JossBuffer` keeps storage private. Query it with `len()` and `cap()`. If `ensure()` returns `false`, the original contents and capacity remain valid. Allocation failure during initialization raises `JOSS-MEM-007`.
+
+Base64 and URL codecs read a view using its byte length. A zero byte is part of the payload, even at the end. FileStream preserves the bytes it reads and StreamReader retains zeros within a line. JSON distinguishes a valid \u0000 escape from an invalid literal zero byte. Readers preserve zeros in length-prefixed text fields. C strings and zero-terminated protocol fields keep their termination rules.

@@ -2,8 +2,11 @@ package native_test
 
 import (
 	"context"
+	"encoding/base64"
+	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,4 +81,87 @@ func TestNativeManagedByteStrings(t *testing.T) {
     echo (__joss_byte_string(0) === "")
     return 0
 }`), "-1\n3\n255\n65\n255\ntrue\n")
+}
+
+func TestNativeBinaryCodecs(t *testing.T) {
+	data := make([]byte, 256)
+	var escaped strings.Builder
+	for i := range data {
+		data[i] = byte(i)
+		c := byte(i)
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("-_.~", rune(c)) {
+			escaped.WriteByte(c)
+		} else {
+			fmt.Fprintf(&escaped, "%%%02X", c)
+		}
+	}
+	encoded := base64.StdEncoding.EncodeToString(data)
+	src := fmt.Sprintf(`string $bytes = urldecode("%s")
+echo base64_encode($bytes)
+echo urlencode(base64_decode("%s"))
+echo rawurlencode($bytes)
+string $framed = "2\r\n" . urldecode("A%%00") . "\r\n2\r\n" . urldecode("B%%FF") . "\r\n0\r\n\r\n"
+echo base64_encode(__joss_http_decode_chunks($framed))
+echo base64_encode(__joss_ws_bytes_string([65,0,66,255]))
+echo base64_encode(urldecode("%%00"))
+echo base64_encode(urldecode("%%00%%00"))
+echo base64_encode(urldecode("%%00%%00%%00"))
+echo base64_encode("é")
+echo strlen(base64_decode(base64_encode(str_repeat(urldecode("A%%00B%%FF"), 16384))))
+echo base64_encode("")
+echo base64_decode("")
+echo rawurlencode(base64_decode("QQBCAP8="))
+`, escaped.String(), encoded)
+	assertManagedOutput(t, []byte(src), encoded+"\n"+escaped.String()+"\n"+escaped.String()+"\nQQBC/w==\nQQBC/w==\nAA==\nAAA=\nAAAA\nw6k=\n65536\n\n\nA%00B%00%FF\n")
+}
+
+func TestNativeBinaryStreams(t *testing.T) {
+	assertManagedOutput(t, []byte(`string $data = urldecode("A%00B%0A%00%FF")
+var $writer = FileStream::open("binary.dat", "w")
+echo $writer->write($data)
+$writer->close()
+var $stream = FileStream::open("binary.dat", "r")
+echo base64_encode($stream->read(3))
+echo base64_encode($stream->read(100))
+echo strlen($stream->read(1))
+$stream->close()
+var $lines = StreamReader::open("binary.dat")
+echo base64_encode($lines->readLine())
+echo base64_encode($lines->readLine())
+$lines->close()
+echo base64_encode(file_get_contents("binary.dat"))
+`), "6\nQQBC\nCgD/\n0\nQQBC\nAP8=\nQQBCCgD/\n")
+}
+
+func TestNativeBinaryFields(t *testing.T) {
+	assertManagedOutput(t, []byte(`var $sqlite = new JossBytes()
+foreach ([2,19,65,0,66] as $byte) { $sqlite->writeU8($byte) }
+map $record = JossSQLiteRecord::decode($sqlite)
+array<JossSQLiteField> $fields = $record["fields"]
+JossSQLiteField $field = $fields[0]
+echo base64_encode($field->value)
+var $mysql = new JossBytes()
+foreach ([0,0,3,65,0,66] as $byte) { $mysql->writeU8($byte) }
+var $col = new JossMySQLColumn("s",253,0,45,0,32)
+map $row = JossMySQLPreparedResults::decodeRow($mysql,[$col])
+echo base64_encode($row["s"])
+echo base64_encode(json_decode("\"A\\u0000B\""))
+echo base64_encode(json_decode("\"a\\u0000\\u00e9\\u20ac\\ud83d\\ude00\""))
+echo json_verify(urldecode("true%00false"))
+foreach ([167,231] as $type) {
+    var $tds = new JossBytes()
+    foreach ([129,1,0,0,0,0,0,1,0,$type,32,0,0,0,0,0,0,1,120,0,209] as $b) { $tds->writeU8($b) }
+    ($type == 167) ? {
+        foreach ([3,0,65,0,66] as $b) { $tds->writeU8($b) }
+    } : {
+        foreach ([6,0,65,0,0,0,66,0] as $b) { $tds->writeU8($b) }
+    }
+    $tds->writeU8(253)
+    int $i = 0
+    while ($i < 12) { $tds->writeU8(0); $i++ }
+    map $result = JossSqlServerResults::decode($tds)
+    array $rows = $result["rows"]
+    echo base64_encode($rows[0]["x"])
+}
+`), "QQBC\nQQBC\nQQBC\n"+base64.StdEncoding.EncodeToString([]byte("a\x00é€😀"))+"\nfalse\nQQBC\nQQBC\n")
 }

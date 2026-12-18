@@ -421,7 +421,7 @@ public static func decodeRowDescription(JossBytes $packet): array<JossPgColumn> 
             throw "Truncated PostgreSQL RowDescription column"
         }
         $columns [] = new JossPgColumn(
-        self::bytesToString($name ["value"]),
+        __joss_db_bytes_text($name ["value"]),
         $packet->readU32BE($offset),
         $packet->readU16BE($offset + 4),
         $packet->readU32BE($offset + 6),
@@ -455,8 +455,8 @@ public static func decodeParameterStatus(JossBytes $packet): map {
         throw "Unexpected bytes after PostgreSQL ParameterStatus"
     }
     return {
-    "name": self::bytesToString($name ["value"]),
-    "value": self::bytesToString($value ["value"])
+    "name": __joss_db_bytes_text($name ["value"]),
+    "value": __joss_db_bytes_text($value ["value"])
 }
 }
 
@@ -489,7 +489,7 @@ while ($index < $count) {
         guard ($size <= $packet->len() - $offset) : {
             throw "Invalid PostgreSQL DataRow field length"
         }
-        string $text = self::bytesToString($packet->slice($offset, $size))
+        string $text = __joss_db_bytes_text($packet->slice($offset, $size))
         ($columns [$index]->typeOid == 17) ? {
             $row [$name] = self::decodeBytea($packet->slice($offset, $size))
         } : {
@@ -614,7 +614,7 @@ while ($offset < $packet->len() && $packet->readU8($offset) != 0) {
     $offset++
     map $value = self::readCString($packet, $offset)
     $offset = $value ["next"]
-    $fields [chr($kind)] = self::bytesToString($value ["value"])
+    $fields [chr($kind)] = __joss_db_bytes_text($value ["value"])
 }
 return {"code": $fields ["C"], "message": $fields ["M"], "fields": $fields
 }
@@ -634,7 +634,7 @@ public static func decodeAffected(JossBytes $packet): int {
         throw "Invalid PostgreSQL CommandComplete length"
     }
     map $tag = self::readCString($packet, 5)
-    string $command = self::bytesToString($tag ["value"])
+    string $command = __joss_db_bytes_text($tag ["value"])
     array<string> $parts = explode(" ", $command)
     string $tail = $parts [count($parts) - 1]
     int $tailLength = strlen($tail)
@@ -687,13 +687,5 @@ private static func readCString(JossBytes $packet, int $offset): map {
 }
 }
 
-private static func bytesToString(JossBytes $bytes): string {
-    string $out = ""
-    int $index = 0
-    while ($index < $bytes->len()) {
-        $out = $out . chr($bytes->readU8($index))
-        $index++
-    }
-    return $out
-}
+
 }
