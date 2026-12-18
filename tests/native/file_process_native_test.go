@@ -254,8 +254,16 @@ print(await($task) === true)
 var $transfer = async {
     string $before = $stream->read(3)
     int $written = $stream->write("XY")
-    $stream->seek(0, 0)
-    return $before === "abc" && $written === 2 && $stream->read(5) === "abcXY"
+    int $seek = $stream->seek(0, 0)
+    string $after = $stream->read(5)
+    guard ($before === "abc" && $written === 2 && $after === "abcXY") : {
+        print($before)
+        print($written)
+        print($seek)
+        print($after)
+        return false
+    }
+    return true
 }
 print(await($transfer) === true)
 $stream->close()
@@ -325,7 +333,8 @@ $lineReader->close()
 			out, err := cmd.CombinedOutput()
 			got := strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n"))
 			if err != nil || got != "true\ntrue\ntrue\ntrue\ntrue" {
-				t.Fatalf("%v: output %q, error %v", cmd.Args, got, err)
+				data, readErr := os.ReadFile(filepath.Join(work, "stream.txt"))
+				t.Fatalf("%v: output %q, error %v, stream.txt=%q (%v)", cmd.Args, got, err, data, readErr)
 			}
 		})
 	}

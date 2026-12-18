@@ -143,7 +143,7 @@ jobs:
           -run '^(TestDifferential_ValueWords|TestNativeManagedTypedAndMixedFields|TestDifferential_ClosuresAndIndirectCalls|TestDifferential_Exceptions_TryCatch|TestNativeFileStreamsAndProcessWithoutLibc|TestNativeProcessWaitCancellation|TestNativeFileStreamCancellationPreservesHandleAndData|TestDifferential_HTTPParserStringPrimitives|TestNativeWebSocketConnectionCallbacks|TestNative_ParallelAsyncAwaitMatchesReference|TestNativePBKDF2FullDigest|TestPhase3_GranDBInMemoryStoreAndSeedTables|TestPhase3_SingleJossOwnerPolicyPropagation)$'
 
       - name: Check Darwin reconnect and authenticated TLS across repeated connections
-        if: runner.os == 'macOS'
+        if: "!cancelled() && runner.os == 'macOS'"
         run: go test -count=3 -v ./tests/native -run '^(TestNativeSocketTCPReconnectsAfterRefusedConnections|TestDifferential_TLS13AuthenticatedSocket|TestDifferential_TLS12AuthenticatedSocket|TestDifferential_TLS12AESAuthenticatedSocket)$'
 
       - name: Compare uncaught errors and bounded stack traces
