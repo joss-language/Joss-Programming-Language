@@ -80,6 +80,10 @@ private func __joss_display_word(int $word) : int {
         ($tag == 8) ? {
             return $word
         }
+        ($tag == 11) ? {
+            explicit * int $message = $word + 16
+            return * $message
+        }
         explicit * int $data = $word + 8
         $payload = * $data
     }
@@ -172,7 +176,7 @@ private func __joss_print_error(int $word) : void {
     __joss_console_line(2, $word)
 }
 
-private func __joss_print_i64(int $word): void {
+private func __joss_print_i64(int $word) : void {
     __joss_print_string(__joss_format_i64($word))
 }
 

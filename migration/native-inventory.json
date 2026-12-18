@@ -315,6 +315,7 @@
       "std/mem/managed_map.joss:__joss_managed_map_reserve": 1,
       "std/mem/managed_map.joss:__joss_managed_map_set": 1,
       "std/mem/managed_map.joss:__joss_managed_map_val_at": 1,
+      "std/mem/managed_object.joss:__joss_managed_object_exception": 1,
       "std/mem/managed_object.joss:__joss_managed_object_find": 1,
       "std/mem/managed_object.joss:__joss_managed_object_get": 1,
       "std/mem/managed_object.joss:__joss_managed_object_new": 1,
@@ -322,6 +323,7 @@
       "std/mem/managed_object.joss:__joss_managed_object_receiver": 1,
       "std/mem/managed_object.joss:__joss_managed_object_set": 1,
       "std/mem/managed_object.joss:__joss_managed_object_slot": 1,
+      "std/mem/managed_object.joss:__joss_managed_object_throw": 1,
       "std/mem/managed_object.joss:__joss_managed_object_write": 1,
       "std/mem/managed_string.joss:__joss_managed_string_binary_length": 1,
       "std/mem/managed_string.joss:__joss_managed_string_byte": 1,
@@ -1440,6 +1442,7 @@
         "std/mem/managed_map.joss:__joss_managed_map_reserve",
         "std/mem/managed_object.joss:__joss_managed_object_new",
         "std/mem/managed_object.joss:__joss_managed_object_set",
+        "std/mem/managed_object.joss:__joss_managed_object_throw",
         "std/mem/managed_string.joss:__joss_managed_string_byte",
         "std/mem/managed_string.joss:__joss_managed_string_concat",
         "std/sys/file_control.windows.joss:__joss_windows_wide_name"
@@ -3423,6 +3426,7 @@
       "callers": [
         "std/mem/byte_view.joss:__joss_view_base",
         "std/mem/byte_view.joss:__joss_view_storage",
+        "std/mem/managed_object.joss:__joss_managed_object_exception",
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
         "std/mem/managed_object.joss:__joss_managed_object_text",
         "std/mem/word_format.joss:__joss_panic_report",
@@ -4653,7 +4657,8 @@
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
-            "ir:Lowerer.allocateClosure"
+            "ir:Lowerer.allocateClosure",
+            "ir:boxMixedResult"
           ],
           "references": [
             "joss_closure_env_get"
@@ -5686,7 +5691,26 @@
           "platform": "any/any",
           "mode": "JIT+AOT",
           "references": [
-            "__joss_decimal_require"
+            "__joss_decimal_require",
+            "joss_exception_receiver"
+          ]
+        }
+      ]
+    },
+    "ir:boxMixedResult": {
+      "family": "values",
+      "status": "pending",
+      "callers": [
+        "ir:Lowerer.adaptMiddlewareCallback"
+      ],
+      "variants": [
+        {
+          "source": "pkg/ir/lower.go:boxMixedResult",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "references": [
+            "JossException_getMessage",
+            "joss_exception_box"
           ]
         }
       ]
@@ -9482,6 +9506,7 @@
         "std/mem/managed_map.joss:__joss_managed_map_reserve",
         "std/mem/managed_object.joss:__joss_managed_object_new",
         "std/mem/managed_object.joss:__joss_managed_object_set",
+        "std/mem/managed_object.joss:__joss_managed_object_throw",
         "std/mem/managed_string.joss:__joss_managed_string_byte",
         "std/mem/managed_string.joss:__joss_managed_string_concat",
         "std/mem/word_format.joss:__joss_console_write",
@@ -14115,6 +14140,7 @@
         "std/mem/managed_heap.joss:__joss_managed_arena_allocate",
         "std/mem/managed_leaf.joss:__joss_managed_leaf_bytes",
         "std/mem/managed_leaf.joss:__joss_mutex_new",
+        "std/mem/managed_object.joss:__joss_managed_object_exception",
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
         "std/mem/managed_object.joss:__joss_managed_object_text",
         "std/mem/word_format.joss:__joss_panic_report",
@@ -22861,6 +22887,26 @@
         }
       ]
     },
+    "symbol:JossException_getMessage": {
+      "family": "values",
+      "status": "partial",
+      "callers": [
+        "ir:boxMixedResult"
+      ],
+      "joss_owners": [
+        "std/system/exception.joss:JossException_getMessage"
+      ],
+      "variants": [
+        {
+          "source": "std/system/exception.joss:JossException_getMessage",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "JossException_getMessage"
+          ]
+        }
+      ]
+    },
     "symbol:JossHTTPContext_bind": {
       "family": "server",
       "status": "partial",
@@ -26800,6 +26846,7 @@
         "std/mem/managed_map.joss:__joss_managed_map_reserve",
         "std/mem/managed_object.joss:__joss_managed_object_new",
         "std/mem/managed_object.joss:__joss_managed_object_set",
+        "std/mem/managed_object.joss:__joss_managed_object_throw",
         "std/mem/managed_string.joss:__joss_managed_string_byte",
         "std/mem/managed_string.joss:__joss_managed_string_concat",
         "std/sys/file_control.windows.joss:__joss_windows_wide_name",
@@ -26817,6 +26864,7 @@
         "symbol:__joss_managed_map_reserve",
         "symbol:__joss_managed_object_new",
         "symbol:__joss_managed_object_set",
+        "symbol:__joss_managed_object_throw",
         "symbol:__joss_managed_string_byte",
         "symbol:__joss_managed_string_concat",
         "symbol:__joss_socket_alloc_receive_buffer",
@@ -26824,6 +26872,7 @@
         "symbol:joss_box_value",
         "symbol:joss_bytes_new",
         "symbol:joss_closure_alloc",
+        "symbol:joss_exception_box",
         "symbol:joss_map_new",
         "symbol:joss_map_set_i64",
         "symbol:joss_map_set_str",
@@ -27491,6 +27540,29 @@
         }
       ]
     },
+    "symbol:__joss_managed_object_exception": {
+      "family": "values",
+      "status": "partial",
+      "joss_owners": [
+        "std/mem/managed_object.joss:__joss_managed_object_exception"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/managed_object.joss:__joss_managed_object_exception",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_managed_object_exception"
+          ],
+          "references": [
+            "__joss_managed_object_receiver",
+            "__joss_managed_string_compare",
+            "joss_storage_base"
+          ]
+        }
+      ]
+    },
     "symbol:__joss_managed_object_find": {
       "family": "values",
       "status": "partial",
@@ -27633,16 +27705,19 @@
       "family": "values",
       "status": "partial",
       "callers": [
+        "std/mem/managed_object.joss:__joss_managed_object_exception",
         "std/mem/managed_object.joss:__joss_managed_object_get",
         "std/mem/managed_object.joss:__joss_managed_object_read",
         "std/mem/managed_object.joss:__joss_managed_object_set",
         "std/mem/managed_object.joss:__joss_managed_object_slot",
         "std/mem/managed_object.joss:__joss_managed_object_write",
+        "symbol:__joss_managed_object_exception",
         "symbol:__joss_managed_object_get",
         "symbol:__joss_managed_object_read",
         "symbol:__joss_managed_object_set",
         "symbol:__joss_managed_object_slot",
         "symbol:__joss_managed_object_write",
+        "symbol:joss_exception_receiver",
         "symbol:joss_map_get_i64",
         "symbol:joss_map_set_i64",
         "symbol:joss_map_set_str",
@@ -27747,6 +27822,27 @@
           "references": [
             "__joss_managed_object_get",
             "joss_storage_base"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_managed_object_throw": {
+      "family": "values",
+      "status": "partial",
+      "joss_owners": [
+        "std/mem/managed_object.joss:__joss_managed_object_throw"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/managed_object.joss:__joss_managed_object_throw",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_managed_object_throw"
+          ],
+          "references": [
+            "__joss_managed_alloc"
           ]
         }
       ]
@@ -27885,10 +27981,13 @@
       "family": "values",
       "status": "partial",
       "callers": [
+        "std/mem/managed_object.joss:__joss_managed_object_exception",
         "std/mem/managed_object.joss:__joss_managed_object_find",
         "std/mem/managed_string.joss:__joss_managed_string_word_equal",
+        "symbol:__joss_managed_object_exception",
         "symbol:__joss_managed_object_find",
         "symbol:__joss_managed_string_word_equal",
+        "symbol:joss_exception_receiver",
         "symbol:joss_word_equal"
       ],
       "joss_owners": [
@@ -34411,6 +34510,56 @@
         }
       ]
     },
+    "symbol:joss_exception_box": {
+      "family": "values",
+      "status": "partial",
+      "callers": [
+        "ir:boxMixedResult"
+      ],
+      "joss_owners": [
+        "std/mem/managed_object.joss:__joss_managed_object_throw"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/managed_object.joss:__joss_managed_object_throw",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "joss_exception_box"
+          ],
+          "references": [
+            "__joss_managed_alloc"
+          ]
+        }
+      ]
+    },
+    "symbol:joss_exception_receiver": {
+      "family": "values",
+      "status": "partial",
+      "callers": [
+        "ir:Lowerer.unboxIfTyped"
+      ],
+      "joss_owners": [
+        "std/mem/managed_object.joss:__joss_managed_object_exception"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/managed_object.joss:__joss_managed_object_exception",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "joss_exception_receiver"
+          ],
+          "references": [
+            "__joss_managed_object_receiver",
+            "__joss_managed_string_compare",
+            "joss_storage_base"
+          ]
+        }
+      ]
+    },
     "symbol:joss_f64_to_string": {
       "family": "values",
       "status": "partial",
@@ -36608,13 +36757,16 @@
       "callers": [
         "std/mem/byte_view.joss:__joss_view_base",
         "std/mem/byte_view.joss:__joss_view_storage",
+        "std/mem/managed_object.joss:__joss_managed_object_exception",
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
         "std/mem/managed_object.joss:__joss_managed_object_text",
         "std/mem/word_format.joss:__joss_panic_report",
         "std/mem/word_format.joss:__joss_panic_text",
+        "symbol:__joss_managed_object_exception",
         "symbol:__joss_managed_object_read_text",
         "symbol:__joss_managed_object_text",
         "symbol:__joss_view_storage",
+        "symbol:joss_exception_receiver",
         "symbol:joss_map_get_str",
         "symbol:joss_obj_get_field_str",
         "symbol:joss_obj_resolved_read_text"

@@ -129,7 +129,7 @@ private func __joss_word_kind(int $word) : int {
         ($tag <= 4 || $tag == 10) ? {
             return $tag
         }
-        ($tag == 5) ? {
+        ($tag == 5 || $tag == 11) ? {
             return 6
         }
         ($tag == 6 || $tag == 7) ? {

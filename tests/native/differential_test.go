@@ -3693,6 +3693,31 @@ public func main(): int {
 	}
 }
 
+func TestDifferential_CaughtExceptionMethods(t *testing.T) {
+	const source = `private func fail(): void { throw new Exception("smoke", 77) }
+private func pass(mixed $value): void { throw $value }
+public func main(): int {
+    try {
+        try { fail() } catch ($e) { echo $e->getMessage(); throw $e }
+    } catch ($e) { echo $e->getCode() }
+    try { pass(new Exception("mixed", 42)) } catch ($e) { echo $e->getMessage(); echo $e->getCode() }
+    return 0
+}`
+	const want = "smoke 77 mixed 42"
+	out, ok, diagnostics := runInterpreterWithUnits(t, source+"\nmain();", nil)
+	if !ok || diagnostics != "" || strings.Join(strings.Fields(out), " ") != want {
+		t.Errorf("core output=%q diagnostics=%s", out, diagnostics)
+	}
+	cli := wbBuildJossCLI(t)
+	assertJITAndAOTOutput(t, cli, source, want)
+	assertJITAndAOTOutput(t, cli, `public func main(): int {
+    try {
+        try { throw "text" } catch ($e) { echo $e->getCode() }
+    } catch ($error) { echo $error }
+    return 0
+}`, "JOSS-MEMBER-001: expected Exception")
+}
+
 func TestNativeAsyncThrownScalarValues(t *testing.T) {
 	const source = `private func fail(mixed $value): int { throw $value }
 public func main(): int {

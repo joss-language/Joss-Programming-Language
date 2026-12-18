@@ -140,7 +140,7 @@ jobs:
         if: "!cancelled()"
         run: >-
           go test -count=1 -timeout 20m -v ./tests/native
-          -run '^(TestDifferential_ValueWords|TestNativeManagedTypedAndMixedFields|TestDifferential_ClosuresAndIndirectCalls|TestDifferential_Exceptions_TryCatch|TestDifferential_CatchShadowing|TestDifferential_ThrownScalarValues|TestNativeAsyncThrownScalarValues|TestNativeFileStreamsAndProcessWithoutLibc|TestNativeProcessWaitCancellation|TestNativeFileStreamCancellationPreservesHandleAndData|TestDifferential_HTTPParserStringPrimitives|TestNativeWebSocketConnectionCallbacks|TestNative_ParallelAsyncAwaitMatchesReference|TestNativePBKDF2FullDigest|TestPhase3_GranDBInMemoryStoreAndSeedTables|TestPhase3_SingleJossOwnerPolicyPropagation)$'
+          -run '^(TestDifferential_ValueWords|TestNativeManagedTypedAndMixedFields|TestDifferential_ClosuresAndIndirectCalls|TestDifferential_Exceptions_TryCatch|TestDifferential_CatchShadowing|TestDifferential_CaughtExceptionMethods|TestDifferential_ThrownScalarValues|TestNativeAsyncThrownScalarValues|TestNativeFileStreamsAndProcessWithoutLibc|TestNativeProcessWaitCancellation|TestNativeFileStreamCancellationPreservesHandleAndData|TestDifferential_HTTPParserStringPrimitives|TestNativeWebSocketConnectionCallbacks|TestNative_ParallelAsyncAwaitMatchesReference|TestNativePBKDF2FullDigest|TestPhase3_GranDBInMemoryStoreAndSeedTables|TestPhase3_SingleJossOwnerPolicyPropagation)$'
 
       - name: Check Darwin reconnect and authenticated TLS across repeated connections
         if: "!cancelled() && runner.os == 'macOS'"

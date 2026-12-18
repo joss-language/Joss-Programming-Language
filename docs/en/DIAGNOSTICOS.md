@@ -81,6 +81,8 @@ Unlike generic error messages in older tools, every Joss diagnostic is designed 
 | `JOSS-ACCESS-001` | Visibility | Attempting to use a class or function declared as `private` from another file. | Calling a private function from another file. | Declare the function or class as `public` if it must be shared across the project. |
 | `JOSS-ACCESS-002` | Visibility | Attempting to access a `private` or `protected` property or method outside its authorized scope. | `$cuenta->saldo` (being private) | Access through authorized public methods (getters/setters). |
 
+When you catch `throw new Exception("error", 77)`, you can call `$e->getMessage()` and `$e->getCode()` in `catch ($e)`. If you catch `throw "error"`, the string lacks these methods. Calling them in native code raises `JOSS-MEMBER-001`.
+
 ---
 
 ## 3. Temporary references (`ref`)

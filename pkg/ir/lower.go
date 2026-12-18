@@ -29,6 +29,7 @@ type Lowerer struct {
 	currBlock                      *BasicBlock
 	prog                           *Program
 	varLocals                      map[string]Value // Mapea variables a sus punteros locales (alloca)
+	catchBindings                  map[Value]bool
 	futureReceivers                map[*Type]Type
 	externDecls                    map[string]externDecl
 	viewDataParam                  Value // Parámetro $__data activo al compilar vistas .joss.html a IR
@@ -1431,7 +1432,12 @@ func (l *Lowerer) lowerTryCatch(s *parser.TryCatchStatement) error {
 	// The handler shadows the outer binding only while lowering its body.
 	outer, existed := l.varLocals[catchVarName]
 	l.varLocals[catchVarName] = ptrTemp
+	if l.catchBindings == nil {
+		l.catchBindings = make(map[Value]bool)
+	}
+	l.catchBindings[ptrTemp] = true
 	defer func() {
+		delete(l.catchBindings, ptrTemp)
 		if existed {
 			l.varLocals[catchVarName] = outer
 		} else {
@@ -2694,6 +2700,9 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 					l.currBlock.AddInstruction(&LoadInst{Dest: dest, Ptr: ptr})
 					receiverObj = dest
 					calleeName = member.Property.Value
+					if l.catchBindings[ptr] && (calleeName == "getMessage" || calleeName == "getCode") {
+						receiverObj = l.unboxIfTyped(dest, PtrType(StructType("JossException", nil)))
+					}
 				} else {
 					if l.isModelClass(identLeft.Value) {
 						if _, _, _, found := l.resolveClassMethod(identLeft.Value, member.Property.Value); !found {
@@ -5342,6 +5351,13 @@ func (l *Lowerer) boxIfMixed(val Value, targetType Type) Value {
 }
 
 func boxMixedResult(fn *Function, block *BasicBlock, val Value) Value {
+	if typ := val.Type(); typ.Kind == TypeKindPtr && typ.Elem != nil && typ.Elem.Name == "JossException" {
+		box := fn.NewTemp(TypeMixed, "exception")
+		message := fn.NewTemp(TypeString, "exception_message")
+		block.AddInstruction(&CallInst{Dest: message, Callee: "JossException_getMessage", Args: []Value{val}})
+		block.AddInstruction(&CallRuntimeInst{Dest: box, Func: "joss_exception_box", Args: []Value{val, message}})
+		return box
+	}
 	if !isScalarBoxedKind(val.Type().Kind) {
 		return val
 	}
@@ -5366,6 +5382,11 @@ func (l *Lowerer) unboxIfMixed(val Value) Value {
 func (l *Lowerer) unboxIfTyped(val Value, targetType Type) Value {
 	if val == nil || val.Type().Kind != TypeKindMixed {
 		return val
+	}
+	if targetType.Kind == TypeKindPtr && targetType.Elem != nil && targetType.Elem.Name == "JossException" {
+		checked := l.currentFn.NewTemp(targetType, "checked_exception")
+		l.currBlock.AddInstruction(&CallRuntimeInst{Dest: checked, Func: "joss_exception_receiver", Args: []Value{val}})
+		return checked
 	}
 	if targetType.Kind == TypeKindDecimal {
 		result := l.currentFn.NewTemp(TypeDecimal, "checked_decimal")

@@ -51,6 +51,8 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	"__joss_managed_leaf_bytes":           domainMem,
 	"__joss_managed_alloc":                domainMem,
 	"__joss_managed_object_receiver":      domainMem,
+	"__joss_managed_object_exception":     domainMem,
+	"__joss_managed_object_throw":         domainMem,
 	"__joss_managed_object_slot":          domainMem,
 	"__joss_managed_object_read":          domainMem,
 	"joss_obj_resolved_read":              domainMem,

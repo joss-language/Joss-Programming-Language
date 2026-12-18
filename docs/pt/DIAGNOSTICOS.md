@@ -81,6 +81,8 @@ Ao contrário das mensagens de erro genéricas de ferramentas antigas, cada diag
 | `JOSS-ACCESS-001` | Visibilidade | Tenta-se usar uma classe ou função declarada como `private` a partir de outro arquivo. | Chamar uma função privada de outro arquivo. | Declarar a função ou classe como `public` se deve ser compartilhada no projeto. |
 | `JOSS-ACCESS-002` | Visibilidade | Tentativa de acessar uma propriedade ou método `private` ou `protected` fora de seu escopo autorizado. | `$cuenta->saldo` (sendo privado) | Acessar através de métodos públicos autorizados (getters/setters). |
 
+Ao capturar `throw new Exception("error", 77)`, você pode chamar `$e->getMessage()` e `$e->getCode()` em `catch ($e)`. Se capturar `throw "error"`, a string não possui esses métodos. Chamá-los na execução nativa gera `JOSS-MEMBER-001`.
+
 ---
 
 ## 3. Referências temporárias (`ref`)

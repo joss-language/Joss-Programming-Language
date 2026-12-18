@@ -59,6 +59,8 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 		{"__joss_mutex_new", []string{"fn_Mutex_new"}, 0, TypeI64},
 		{"__joss_parse_statm_pages", nil, 2, TypeI64},
 		{"__joss_managed_object_receiver", nil, 1, TypeI64},
+		{"__joss_managed_object_exception", []string{"joss_exception_receiver"}, 1, TypeI64},
+		{"__joss_managed_object_throw", []string{"joss_exception_box"}, 2, TypeI64},
 		{"__joss_managed_object_slot", nil, 2, TypeI64},
 		{"__joss_managed_object_read", []string{"joss_obj_resolved_read"}, 3, TypeI64},
 		{"__joss_managed_object_read_text", []string{"joss_obj_resolved_read_text"}, 3, TypeI64},

@@ -135,6 +135,7 @@ print("continued after uncaught throw")`, "deep_trace")
 }
 
 func TestNativePanicReportParity(t *testing.T) {
+	t.Run("exception", func(t *testing.T) { checkPanicReport(t, `new Exception("smoke", 77)`, "smoke") })
 	t.Run("zero", func(t *testing.T) { checkPanicReport(t, "0", "0") })
 	t.Run("false", func(t *testing.T) { checkPanicReport(t, "false", "false") })
 	t.Run("negative", func(t *testing.T) { checkPanicReport(t, "-42", "-42") })

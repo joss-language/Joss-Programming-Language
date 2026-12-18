@@ -81,6 +81,8 @@ A diferencia de los mensajes de error genéricos de herramientas antiguas, cada 
 | `JOSS-ACCESS-001` | Visibilidad | Se intenta usar una clase o función declarada como `private` desde otro archivo. | Llamar a una función privada de otro archivo. | Declarar la función o clase como `public` si debe ser compartida en el proyecto. |
 | `JOSS-ACCESS-002` | Visibilidad | Intento de acceder a una propiedad o método `private` o `protected` fuera de su ámbito autorizado. | `$cuenta->saldo` (siendo privado) | Acceder a través de métodos públicos autorizados (getters/setters). |
 
+Al capturar `throw new Exception("error", 77)`, puedes llamar a `$e->getMessage()` y `$e->getCode()` en `catch ($e)`. Si capturas `throw "error"`, la cadena carece de esos métodos. Intentar usarlos en ejecución nativa produce `JOSS-MEMBER-001`.
+
 ---
 
 ## 3. Referencias temporales (`ref`)

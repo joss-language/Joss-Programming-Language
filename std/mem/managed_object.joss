@@ -98,9 +98,47 @@ private func __joss_managed_object_text(int $receiver, int $key) : int {
     return $value
 }
 
+// Tag 11 retains the object and message during unwinding. Reporting the
+// uncaught value must never invoke a method on the faulting stack.
+private func __joss_managed_object_throw(int $object, int $message) : int {
+    int $box = __joss_managed_alloc(24)
+    guard ($box != 0) : {
+        throw "JOSS-MEM-007: unable to allocate exception"
+    }
+    unsafe {
+        explicit * int $tag = $box
+        explicit * int $receiver = $box + 8
+        explicit * int $text = $box + 16
+        (* $tag) = - 9110039102727651328 + 11
+        (* $receiver) = $object
+        (* $text) = $message
+    }
+    return $box
+}
+
+// Only a tagged object can be used as an exception method receiver.
+private func __joss_managed_object_exception(int $word): int {
+    int $object = 0
+    guard ($word >= 4194304 && $word < 281474976710656 && $word % 8 == 0) : {
+        throw "JOSS-MEMBER-001: expected Exception"
+    }
+    unsafe {
+        explicit * int $tag = $word
+        guard (* $tag == - 9110039102727651328 + 11) : {
+            throw "JOSS-MEMBER-001: expected Exception"
+        }
+        $object = __joss_managed_object_receiver($word)
+        explicit * int $className = $object
+        guard (* $className != 5354590099210326049 && __joss_managed_string_compare(* $className, joss_storage_base("JossException")) == 0) : {
+            throw "JOSS-MEMBER-001: expected Exception"
+        }
+    }
+    return $object
+}
+
 // Check the original tag before interpreting a payload as an object.
 // A boxed number is not an address. An array's second word is its length.
-private func __joss_managed_object_receiver(int $receiver) : int {
+private func __joss_managed_object_receiver(int $receiver): int {
     guard ($receiver >= 4194304 && $receiver < 281474976710656 && $receiver % 8 == 0) : {
         return 0
     }
@@ -108,7 +146,7 @@ private func __joss_managed_object_receiver(int $receiver) : int {
     unsafe {
         explicit * int $tag = $receiver
         int $typeWord = * $tag
-        ($typeWord == - 9110039102727651323) ? {
+        ($typeWord == - 9110039102727651323 || $typeWord == - 9110039102727651328 + 11) ? {
             $header = joss_unbox_value($receiver)
         }
         guard ($header >= 4194304 && $header < 281474976710656 && $header % 8 == 0) : {
