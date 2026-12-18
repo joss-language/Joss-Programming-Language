@@ -10,6 +10,7 @@ import (
 
 const managedLeafSource = "<std/mem/managed_leaf.joss>"
 const managedHeapSource = "<std/mem/managed_heap.joss>"
+const channelOwnerSource = "<std/mem/channel_owner.joss>"
 const schedulerEventsSource = "<std/mem/scheduler_events.joss>"
 const managedObjectSource = "<std/mem/managed_object.joss>"
 const managedStringSource = "<std/mem/managed_string.joss>"
@@ -21,7 +22,7 @@ const managedArraySource = "<std/mem/managed_array.joss>"
 // Collection instructions need the same runtime even for clients that supply
 // verified IR directly. Keep its immutable declarations apart from user IR.
 var managedCollectionLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
-	return prepareByteLibrary("managed collections", managedArraySource, managedMapSource, managedClosureSource, managedBoxSource, managedStringSource, managedObjectSource, managedLeafSource, managedHeapSource, schedulerEventsSource)
+	return prepareByteLibrary("managed collections", managedArraySource, managedMapSource, managedClosureSource, managedBoxSource, managedStringSource, managedObjectSource, managedLeafSource, managedHeapSource, schedulerEventsSource, channelOwnerSource)
 })
 
 // EmitManagedCollections validates every reserved name and ABI before publishing
@@ -48,6 +49,7 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 	graph.LiveFiles[managedLeafSource] = true
 	graph.LiveFiles[managedHeapSource] = true
 	graph.LiveFiles[schedulerEventsSource] = true
+	graph.LiveFiles[channelOwnerSource] = true
 	entries := []struct {
 		name    string
 		aliases []string
@@ -55,6 +57,9 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 		result  Type
 	}{
 		{"__joss_managed_heap_allocate", nil, 4, TypeI64},
+		{"__joss_request_publish", nil, 1, TypeVoid},
+		{"__joss_channel_share", nil, 4, TypeBool},
+		{"__joss_channel_validate", []string{"joss_channel_is_valid"}, 1, TypeBool},
 		{"__joss_sched_event_pool", nil, 2, TypeI64},
 		{"__joss_managed_arena_allocate", nil, 4, TypeI64},
 		{"__joss_managed_leaf_bytes", []string{"__joss_socket_alloc_receive_buffer", "__joss_alloc_leaf_text", "__joss_alloc_leaf_bytes"}, 1, TypeI64},
@@ -133,6 +138,8 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 			source = managedHeapSource
 		} else if entry.name == "__joss_sched_event_pool" {
 			source = schedulerEventsSource
+		} else if entry.name == "__joss_request_publish" || entry.name == "__joss_channel_share" || entry.name == "__joss_channel_validate" {
+			source = channelOwnerSource
 		} else if entry.name == "__joss_managed_leaf_bytes" || entry.name == "__joss_bytes_new" || entry.name == "__joss_mutex_new" || entry.name == "__joss_parse_statm_pages" {
 			source = managedLeafSource
 		} else if strings.HasPrefix(entry.name, "__joss_managed_object_") {

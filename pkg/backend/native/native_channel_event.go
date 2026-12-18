@@ -2,99 +2,26 @@ package native
 
 import "github.com/jossecurity/joss/pkg/ir"
 
-const (
-	channelClass                = "JossNativeChannel"
-	dataOffChannelSelect uint32 = 0x0058
-)
+const dataOffChannelSelect uint32 = 0x0058
 
-// Channel operations can publish request allocations to other tasks. An
-// explicit owned scope cannot be published because its owner can destroy it.
+// Pass the current thread's arena addresses to the shared Joss policy.
 func (b *MachineCodeBuilder) emitChannelOwnership() {
 	b.defineLabel("joss_channel_share_request")
-	if b.target.OS != "windows" {
-		b.emitX64Form("Mov", x64RCX, x64RDI) // rcx = publish
-	}
 	b.emitMovRAXData(dataOffActiveArena)
-	b.emitX64Form("Test", x64RAX, x64RAX)
-	b.emitJeLabel(".channel_share_allowed")
+	b.emitMovX64(9, 0)
 	b.emitLeaRDXData(dataOffReqArena)
-	b.emitX64Form("Compare", x64RAX, x64RDX)
-	b.emitJneLabel(".channel_share_rejected")
-	b.defineLabel(".channel_share_allowed")
-	b.emitX64Form("Test", x64RCX, x64RCX)
-	b.emitJeLabel(".channel_share_done")
-	b.emitMovRAXData(dataOffRequestState)
-	b.emitX64Form("Compare64Imm8", x64RAX, uint32(nativeRequestOpen))
-	b.emitJneLabel(".channel_share_done")
-	b.emitX64MoveInt(x64RDX, uint32(nativeRequestShared))
-	b.emitMovDataRDX(dataOffRequestState)
-	b.defineLabel(".channel_share_done")
-	b.emitX64MoveInt(x64RAX, 1)
-	b.emitX64Form("Return")
-	b.defineLabel(".channel_share_rejected")
-	b.emitX64Pair32("Xor32", x64RAX, x64RAX)
-	b.emitX64Form("Return")
-
-	b.defineLabel("joss_channel_is_valid")
-	if b.target.OS != "windows" {
-		b.emitX64Form("Mov", x64RCX, x64RDI)
-	}
-	b.emitX64Pair32("Xor32", x64RAX, x64RAX)
-	b.emitX64Form("Compare64Imm32", x64RCX, 0x400000)
-	b.emitJbLabel(".channel_validate_return")
-	b.emitX64Form("Mov", x64RDX, x64RCX)
-	b.emitX64Form("ShiftRight", x64RDX, 48)
-	b.emitJneLabel(".channel_validate_return")
-	b.emitX64Memory("Load", x64RDX, x64RCX, 0)
-	b.emitLeaRCXString(channelClass)
-	b.emitX64Form("Compare", x64RDX, x64RCX)
-	b.emitX64Form("SetEqual32", x64RAX)
-	b.defineLabel(".channel_validate_return")
-	b.emitX64Form("Return")
+	b.emitMovX64(8, 2)
+	b.emitLeaRDXData(dataOffRequestState)
+	b.emitJmpLabel("fn___joss_channel_share")
 }
 
 func (b *ARM64Builder) emitChannelOwnership() {
 	b.defineLabel("joss_channel_share_request")
-	b.emitMovReg(regX2, regX0) // publish
-	b.emitLoadDataAddr(regX1, dataOffActiveArena)
-	b.emitLdr(regX0, regX1, 0)
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_channel_share_allowed")
-	b.emitLoadDataAddr(regX1, dataOffReqArena)
-	b.emitCmp(regX0, regX1)
-	b.emitBranchCond(condNE, ".arm_channel_share_rejected")
-	b.defineLabel(".arm_channel_share_allowed")
-	b.emitCmp(regX2, regXZR)
-	b.emitBranchCond(condEQ, ".arm_channel_share_done")
 	b.emitLoadDataAddr(regX1, dataOffRequestState)
-	b.emitLdr(regX0, regX1, 0)
-	b.emitCmpImm(regX0, nativeRequestOpen)
-	b.emitBranchCond(condNE, ".arm_channel_share_done")
-	b.emitLoadImm64(regX0, nativeRequestShared)
-	b.emitStr(regX0, regX1, 0)
-	b.defineLabel(".arm_channel_share_done")
-	b.emitLoadImm64(regX0, 1)
-	b.emitRet(regX30)
-	b.defineLabel(".arm_channel_share_rejected")
-	b.emitMovReg(regX0, regXZR)
-	b.emitRet(regX30)
-
-	b.defineLabel("joss_channel_is_valid")
-	b.emitLoadImm64(regX1, 0x400000)
-	b.emitCmp(regX0, regX1)
-	b.emitBranchCond(condCC, ".arm_channel_invalid")
-	b.registers.write(&b.text, "arm64.LsrImm", regX16, regX0, 48) // lsr x16, x0, #48
-	b.emitCmp(regX16, regXZR)
-	b.emitBranchCond(condNE, ".arm_channel_invalid")
-	b.emitLdr(regX1, regX0, 0)
-	b.emitLoadStringAddr(regX2, channelClass)
-	b.emitCmp(regX1, regX2)
-	b.emitBranchCond(condNE, ".arm_channel_invalid")
-	b.emitLoadImm64(regX0, 1)
-	b.emitRet(regX30)
-	b.defineLabel(".arm_channel_invalid")
-	b.emitMovReg(regX0, regXZR)
-	b.emitRet(regX30)
+	b.emitLoadDataAddr(regX2, dataOffReqArena)
+	b.emitLoadDataAddr(regX3, dataOffActiveArena)
+	b.emitLdr(regX3, regX3, 0)
+	b.emitBranch("fn___joss_channel_share")
 }
 
 // A channel waiter owns a one-shot event. Its peer can signal before or after

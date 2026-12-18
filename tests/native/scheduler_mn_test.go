@@ -424,3 +424,37 @@ print($sum)
 		}
 	}
 }
+
+func TestChannelRequestOwnership(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "std", "mem", "channel_owner.joss"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _, ok := strings.Cut(string(data), "private func __joss_channel_validate")
+	if !ok {
+		t.Fatal("missing channel validation")
+	}
+	source := strings.ReplaceAll(body, "__joss_", "probe_") + `
+int $slot = JossOS::allocRaw(8)
+unsafe {
+    explicit * int $state = $slot
+    (* $state) = 0
+    echo probe_channel_share(1, $slot, 16, 0)
+    echo * $state
+    (* $state) = 1
+    echo probe_channel_share(1, $slot, 16, 32)
+    echo * $state
+    echo probe_channel_share(0, $slot, 16, 16)
+    echo * $state
+    echo probe_channel_share(1, $slot, 16, 16)
+    echo * $state
+    probe_request_publish($slot)
+    echo * $state
+}
+JossOS::freeRaw($slot)
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "<std/mem/channel_owner.joss>", source)
+	if out != "true\n0\nfalse\n1\ntrue\n1\ntrue\n2\n2\n" || stderr != "" {
+		t.Fatalf("ownership stdout=%q stderr=%q", out, stderr)
+	}
+}

@@ -1,0 +1,33 @@
+// Only an open request can transfer its pages to shared ownership.
+// A task start and a publishing channel operation use the same transition.
+private func __joss_request_publish(int $stateSlot): void {
+    unsafe {
+        explicit * int $state = $stateSlot
+        (* $state == 1) ? {
+            (* $state) = 2
+        }
+    }
+}
+
+private func __joss_channel_share(int $publish, int $stateSlot, int $request, int $active) : bool {
+    // Explicit scopes may be destroyed while the receiver is still running.
+    ($active != 0 && $active != $request) ? {
+        return false
+    }
+    ($publish != 0) ? {
+        __joss_request_publish($stateSlot)
+    }
+    return true
+}
+
+private func __joss_channel_validate(int $channel) : bool {
+    guard ($channel >= 4194304 && $channel < 281474976710656 && $channel % 8 == 0) : {
+        return false
+    }
+    bool $valid = false
+    unsafe {
+        explicit * int $tag = $channel
+        $valid = * $tag == joss_storage_base("JossNativeChannel")
+    }
+    return $valid
+}

@@ -1158,12 +1158,9 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.emitCallLabel("__joss_sched_spawn")
 		b.emitX64Pair32("Test32", x64RAX, x64RAX)
 		b.emitJeLabel(".async_start_failed")
-		b.emitMovRAXData(dataOffRequestState)
-		b.emitX64Form("Compare64Imm8", x64RAX, uint32(nativeRequestOpen))
-		b.emitJneLabel(".async_request_marked")
-		b.emitX64MoveInt(x64RDX, uint32(nativeRequestShared))
-		b.emitMovDataRDX(dataOffRequestState)
-		b.defineLabel(".async_request_marked")
+		b.emitLeaRDXData(dataOffRequestState)
+		b.emitMovX64(1, 2)
+		b.emitCallLabel("fn___joss_request_publish")
 		b.emitX64Form("Mov", x64RAX, x64R12)  // mov rax, r12
 		b.emitX64Form("AddSmall", x64RSP, 64) // add rsp, 64
 		b.emitX64Register("Pop", x64R12, x64RBX, x64RBP)

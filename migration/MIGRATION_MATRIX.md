@@ -5,13 +5,13 @@
 
 | Metric | Value |
 |---|---:|
-| Total tracked operations | 1252 |
+| Total tracked operations | 1255 |
 | Migrated operations | 2 |
 | Retired operations | 15 |
-| Partial operations | 342 |
-| Pending operations | 893 |
-| Verified completion (migrated + retired) | 1.36% |
-| Go selection call sites (`go_selection`) | 3586 |
+| Partial operations | 346 |
+| Pending operations | 892 |
+| Verified completion (migrated + retired) | 1.35% |
+| Go selection call sites (`go_selection`) | 3564 |
 | Raw manual emission call sites (`manual_emission`) | 7 |
 | Remaining emission allowlist entries (`native-emission-limits.json`) | 7 |
 
@@ -31,8 +31,8 @@
 | `server` | service | `3.5` | `std/http` | 20 | 1 | 0 | 7 | 12 | 4 | 5 | 15 | 131 | 0 | Server::start dispatches to HttpServer::start with isolated request state |
 | `socket` | primitive | `3.5` | `std/net` | 92 | 0 | 1 | 46 | 45 | 59 | 60 | 28 | 828 | 0 | Bind the requested address, preserve partial I/O progress and propagate cancellation |
 | `system` | primitive | `3.5` | `std/sys` | 174 | 0 | 1 | 72 | 101 | 86 | 82 | 85 | 569 | 0 | Return platform results and errors through the common Joss policy |
-| `tasks` | service | `3.5` | `std/system` | 124 | 0 | 0 | 23 | 101 | 77 | 76 | 37 | 977 | 0 | Preserve task context, cancellation and result lifetime |
-| `values` | semantics | `3.4` | `std/mem` | 203 | 0 | 11 | 169 | 23 | 10 | 2 | 192 | 89 | 0 | Preserve value tags, conversions, comparisons and visible output |
+| `tasks` | service | `3.5` | `std/system` | 123 | 0 | 0 | 23 | 100 | 76 | 75 | 37 | 957 | 0 | Preserve task context, cancellation and result lifetime |
+| `values` | semantics | `3.4` | `std/mem` | 207 | 0 | 11 | 173 | 23 | 10 | 2 | 196 | 87 | 0 | Preserve value tags, conversions, comparisons and visible output |
 | `websocket` | service | `3.5` | `std/websocket` | 4 | 1 | 0 | 3 | 0 | 0 | 0 | 4 | 0 | 0 | Transfer the upgraded socket once and preserve frame and callback order |
 
 ## Remaining Emission & Assembly Allowlist
@@ -55,4 +55,4 @@
 | `go.unsafe` | 8 | 8 |
 | `joss.extern` | 216 | 216 |
 | `joss.plugin` | 2 | 2 |
-| `joss.unsafe` | 144 | 229 |
+| `joss.unsafe` | 146 | 231 |

@@ -290,6 +290,8 @@
       "std/mem/box.joss:__joss_box_value": 1,
       "std/mem/byte_view.joss:__joss_mem_read_word": 1,
       "std/mem/byte_view.joss:__joss_mem_write_word": 1,
+      "std/mem/channel_owner.joss:__joss_channel_validate": 1,
+      "std/mem/channel_owner.joss:__joss_request_publish": 1,
       "std/mem/future_cancel.joss:__joss_future_for_cancel": 1,
       "std/mem/future_io.joss:__joss_future_io_update": 1,
       "std/mem/future_wait.joss:__joss_future_notify": 1,
@@ -3507,6 +3509,7 @@
       "callers": [
         "std/mem/byte_view.joss:__joss_view_base",
         "std/mem/byte_view.joss:__joss_view_storage",
+        "std/mem/channel_owner.joss:__joss_channel_validate",
         "std/mem/managed_object.joss:__joss_managed_object_exception",
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
         "std/mem/managed_object.joss:__joss_managed_object_text",
@@ -7805,6 +7808,7 @@
         "native:Builder.emitARM64WorkerLoop",
         "native:Builder.emitBlocks",
         "native:Builder.emitChannelEvents",
+        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
@@ -7885,7 +7889,6 @@
         "native:Builder.emitAtomicCountChange",
         "native:Builder.emitChannelCancelRegistration",
         "native:Builder.emitChannelEvents",
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
@@ -8412,13 +8415,7 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitChannelEvents",
-        "std/system/channel.joss:__joss_builtin_close",
-        "std/system/channel.joss:__joss_builtin_send",
         "std/system/channel.joss:__joss_channel_check_scope",
-        "std/system/channel.joss:__joss_channel_iterable",
-        "std/system/channel.joss:__joss_channel_next",
-        "std/system/channel.joss:__joss_channel_operation",
-        "symbol:joss_channel_is_valid",
         "symbol:joss_channel_share_request"
       ],
       "variants": [
@@ -8428,25 +8425,16 @@
           "mode": "JIT+AOT",
           "calls": [
             "native:Builder.defineLabel",
-            "native:Builder.emitBranchCond",
-            "native:Builder.emitCmp",
-            "native:Builder.emitCmpImm",
+            "native:Builder.emitBranch",
             "native:Builder.emitLdr",
-            "native:Builder.emitLoadDataAddr",
-            "native:Builder.emitLoadImm64",
-            "native:Builder.emitLoadStringAddr",
-            "native:Builder.emitMovReg",
-            "native:Builder.emitRet",
-            "native:Builder.emitStr",
-            "native:registerWriter.write"
+            "native:Builder.emitLoadDataAddr"
           ],
           "labels": [
-            "joss_channel_is_valid",
             "joss_channel_share_request"
           ],
-          "go_selection": {
-            "registers.write": 1
-          }
+          "references": [
+            "fn___joss_channel_share"
+          ]
         },
         {
           "source": "pkg/backend/native/native_channel_event.go:MachineCodeBuilder.emitChannelOwnership",
@@ -8454,28 +8442,17 @@
           "mode": "JIT+AOT",
           "calls": [
             "native:Builder.defineLabel",
-            "native:Builder.emitJbLabel",
-            "native:Builder.emitJeLabel",
-            "native:Builder.emitJneLabel",
-            "native:Builder.emitLeaRCXString",
+            "native:Builder.emitJmpLabel",
             "native:Builder.emitLeaRDXData",
-            "native:Builder.emitMovDataRDX",
             "native:Builder.emitMovRAXData",
-            "native:Builder.emitX64Form",
-            "native:Builder.emitX64Memory",
-            "native:Builder.emitX64MoveInt",
-            "native:Builder.emitX64Pair32"
+            "native:Builder.emitMovX64"
           ],
           "labels": [
-            "joss_channel_is_valid",
             "joss_channel_share_request"
           ],
-          "go_selection": {
-            "emitX64Form": 14,
-            "emitX64Memory": 1,
-            "emitX64MoveInt": 2,
-            "emitX64Pair32": 2
-          }
+          "references": [
+            "fn___joss_channel_share"
+          ]
         }
       ]
     },
@@ -8496,7 +8473,6 @@
         "native:Builder.emitBlocks",
         "native:Builder.emitChannelCancelRegistration",
         "native:Builder.emitChannelEvents",
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
@@ -8574,7 +8550,6 @@
         "native:Builder.emitARM64AsyncChannelEvents",
         "native:Builder.emitARM64SchedEnqueueAndSpawn",
         "native:Builder.emitARM64WorkerLoop",
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinFileAIO",
         "native:Builder.emitDarwinGCSystemHeadroom",
@@ -9701,6 +9676,7 @@
             "fn___joss_local_utc_offset",
             "fn___joss_managed_arena_allocate",
             "fn___joss_panic_report",
+            "fn___joss_request_publish",
             "fn_async",
             "fn_await",
             "fn_cancel",
@@ -9919,6 +9895,7 @@
             "__joss_rt_throw",
             "__joss_sched_spawn",
             "__joss_thread_trampoline",
+            "fn___joss_request_publish",
             "fn_async",
             "fn_await",
             "fn_cancel",
@@ -9926,9 +9903,9 @@
             "joss_unbox_value"
           ],
           "go_selection": {
-            "emitX64Form": 41,
+            "emitX64Form": 40,
             "emitX64Memory": 7,
-            "emitX64MoveInt": 4,
+            "emitX64MoveInt": 3,
             "emitX64Pair32": 6,
             "emitX64Register": 12
           }
@@ -11538,7 +11515,6 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinFileAIO",
         "native:Builder.emitDarwinGCClock",
         "native:Builder.emitDarwinGCSystemHeadroom",
@@ -11567,7 +11543,6 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitChannelCancelRegistration",
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
@@ -11736,6 +11711,7 @@
       "callers": [
         "native:Builder.emitBlocks",
         "native:Builder.emitChannelEvents",
+        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
@@ -11813,7 +11789,6 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitChannelEvents",
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
@@ -12141,7 +12116,6 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitCallHostBridge",
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableSocketRead",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
@@ -13174,7 +13148,6 @@
         "native:Builder.emitARM64WorkerLoop",
         "native:Builder.emitChannelCancelRegistration",
         "native:Builder.emitChannelEvents",
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
@@ -13272,7 +13245,6 @@
       "family": "values",
       "status": "pending",
       "callers": [
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableSocketRead",
         "native:Builder.emitDarwinGCSystemHeadroom",
         "native:Builder.emitDesktopHost",
@@ -13568,7 +13540,6 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
         "native:Builder.emitGCPauseCounters",
@@ -13742,7 +13713,6 @@
         "native:Builder.emitARM64WorkerLoop",
         "native:Builder.emitChannelCancelRegistration",
         "native:Builder.emitChannelEvents",
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
@@ -13819,6 +13789,7 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitChannelCancelRegistration",
+        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
@@ -14203,6 +14174,7 @@
         "std/mem/byte_view.joss:__joss_view_bytes",
         "std/mem/byte_view.joss:__joss_view_size",
         "std/mem/byte_view.joss:__joss_view_storage",
+        "std/mem/channel_owner.joss:__joss_channel_validate",
         "std/mem/diagnostics.joss:__joss_host_Memory_arenaUsed",
         "std/mem/diagnostics.joss:__joss_host_Memory_gcCollect",
         "std/mem/diagnostics.joss:__joss_host_Memory_gcStats",
@@ -15704,7 +15676,6 @@
         "native:Builder.emitARM64ContextSwitch",
         "native:Builder.emitChannelCancelRegistration",
         "native:Builder.emitChannelEvents",
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinFileAIO",
         "native:Builder.emitDesktopHost",
@@ -16457,7 +16428,6 @@
         "native:Builder.emitARM64SchedStackPool",
         "native:Builder.emitARM64TaskEntry",
         "native:Builder.emitARM64WorkerLoop",
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
@@ -18374,7 +18344,6 @@
         "native:Builder.emitChannelCancelRegistration",
         "native:Builder.emitChannelEventImport",
         "native:Builder.emitChannelEvents",
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitContextVector",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinCancellableSocketOps",
@@ -18494,7 +18463,6 @@
       "family": "memory",
       "status": "pending",
       "callers": [
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
@@ -18689,7 +18657,6 @@
       "callers": [
         "native:Builder.emitChannelCancelRegistration",
         "native:Builder.emitChannelEvents",
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
@@ -18767,7 +18734,6 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitChannelEvents",
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinCancellableSocketOps",
         "native:Builder.emitDarwinCancellableSocketRead",
@@ -22226,7 +22192,6 @@
         "native:Builder.emitBr",
         "native:Builder.emitChannelCancelRegistration",
         "native:Builder.emitChannelEvents",
-        "native:Builder.emitChannelOwnership",
         "native:Builder.emitCmp",
         "native:Builder.emitDarwinCancellableProcessWait",
         "native:Builder.emitDarwinCancellableSocketOps",
@@ -24832,6 +24797,51 @@
           "mode": "JIT+AOT",
           "labels": [
             "__joss_channel_select"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_channel_share": {
+      "family": "values",
+      "status": "partial",
+      "callers": [
+        "native:Builder.emitChannelOwnership"
+      ],
+      "joss_owners": [
+        "std/mem/channel_owner.joss:__joss_channel_share"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/channel_owner.joss:__joss_channel_share",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_channel_share"
+          ],
+          "references": [
+            "__joss_request_publish"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_channel_validate": {
+      "family": "values",
+      "status": "partial",
+      "joss_owners": [
+        "std/mem/channel_owner.joss:__joss_channel_validate"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/channel_owner.joss:__joss_channel_validate",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_channel_validate"
+          ],
+          "references": [
+            "joss_storage_base"
           ]
         }
       ]
@@ -28941,6 +28951,30 @@
           ],
           "labels": [
             "__joss_req_promote_if_shared"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_request_publish": {
+      "family": "values",
+      "status": "partial",
+      "callers": [
+        "native:Builder.emitEntrypointAndRuntime",
+        "native:Builder.emitExtendedRuntimeAndExceptions",
+        "std/mem/channel_owner.joss:__joss_channel_share",
+        "symbol:__joss_channel_share"
+      ],
+      "joss_owners": [
+        "std/mem/channel_owner.joss:__joss_request_publish"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/channel_owner.joss:__joss_request_publish",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_request_publish"
           ]
         }
       ]
@@ -34102,8 +34136,8 @@
       ]
     },
     "symbol:joss_channel_is_valid": {
-      "family": "tasks",
-      "status": "pending",
+      "family": "values",
+      "status": "partial",
       "callers": [
         "std/system/channel.joss:__joss_builtin_close",
         "std/system/channel.joss:__joss_builtin_send",
@@ -34111,27 +34145,20 @@
         "std/system/channel.joss:__joss_channel_next",
         "std/system/channel.joss:__joss_channel_operation"
       ],
+      "joss_owners": [
+        "std/mem/channel_owner.joss:__joss_channel_validate"
+      ],
       "variants": [
         {
-          "source": "pkg/backend/native/native_channel_event.go:ARM64Builder.emitChannelOwnership",
-          "platform": "any/arm64",
+          "binding": "runtime",
+          "source": "std/mem/channel_owner.joss:__joss_channel_validate",
+          "platform": "any/any",
           "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitChannelOwnership"
-          ],
           "labels": [
             "joss_channel_is_valid"
-          ]
-        },
-        {
-          "source": "pkg/backend/native/native_channel_event.go:MachineCodeBuilder.emitChannelOwnership",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitChannelOwnership"
           ],
-          "labels": [
-            "joss_channel_is_valid"
+          "references": [
+            "joss_storage_base"
           ]
         }
       ]
@@ -36960,15 +36987,18 @@
       "callers": [
         "std/mem/byte_view.joss:__joss_view_base",
         "std/mem/byte_view.joss:__joss_view_storage",
+        "std/mem/channel_owner.joss:__joss_channel_validate",
         "std/mem/managed_object.joss:__joss_managed_object_exception",
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
         "std/mem/managed_object.joss:__joss_managed_object_text",
         "std/mem/word_format.joss:__joss_panic_report",
         "std/mem/word_format.joss:__joss_panic_text",
+        "symbol:__joss_channel_validate",
         "symbol:__joss_managed_object_exception",
         "symbol:__joss_managed_object_read_text",
         "symbol:__joss_managed_object_text",
         "symbol:__joss_view_storage",
+        "symbol:joss_channel_is_valid",
         "symbol:joss_exception_receiver",
         "symbol:joss_map_get_str",
         "symbol:joss_obj_get_field_str",
