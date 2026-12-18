@@ -103,7 +103,8 @@ func TestNativeCheckedMemoryGrowth(t *testing.T) {
 	assertNativeProbeSuccess(t, program)
 }
 
-func TestNativeMemoryMapFailurePreservesState(t *testing.T) {
+func managedHeapProbeSource(t *testing.T) string {
+	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "std", "mem", "managed_heap.joss"))
 	if err != nil {
 		t.Fatal(err)
@@ -112,10 +113,111 @@ func TestNativeMemoryMapFailurePreservesState(t *testing.T) {
 	if !ok {
 		t.Fatal("missing physical page mapping declaration")
 	}
-	// Run the production policy with a deterministic failure at its sole
-	// external mapping boundary. No real address-space exhaustion is needed.
-	source := strings.NewReplacer("__joss_managed_heap_allocate", "probeHeap", "__joss_managed_arena_allocate", "probeArena", "__joss_os_alloc_pages", "failMapping").Replace(body) + `
+	return strings.NewReplacer(
+		"__joss_managed_arena_reset", "probeReset",
+		"__joss_os_free_pages", "probeFree",
+		"__joss_managed_heap_link", "probeLink",
+		"__joss_managed_request_take", "probeTake",
+		"__joss_managed_heap_promote", "probePromote",
+		"__joss_managed_heap_allocate", "probeHeap",
+		"__joss_managed_arena_allocate", "probeArena",
+		"__joss_os_alloc_pages", "failMapping",
+	).Replace(body) + `
 private func failMapping(int $bytes): int { return 0 }
+// Record release size and count in the reserved prefix of a simulated page.
+private func probeFree(int $base, int $bytes): int {
+    __joss_mem_write_word($base, $bytes)
+    __joss_mem_write_word($base + 8, __joss_mem_read_word($base + 8) + 1)
+    return 1
+}
+`
+}
+
+func TestNativeRequestPageReuse(t *testing.T) {
+	source := managedHeapProbeSource(t) + `
+public func main(): int {
+    int $arena = __joss_raw_allocate(16448, 1)
+    guard ($arena != 0) : { return 1 }
+    int $large = $arena + 64
+    int $keep = $large + 8192
+    int $other = $keep + 4096
+    __joss_mem_write_word($arena, $large + 24)
+    __joss_mem_write_word($arena + 8, $other + 24)
+    __joss_mem_write_word($arena + 16, 16)
+    __joss_mem_write_word($arena + 24, 3)
+    __joss_mem_write_word($large + 24, $keep + 24)
+    __joss_mem_write_word($large + 48, 8192)
+    __joss_mem_write_word($keep + 24, $other + 24)
+    __joss_mem_write_word($keep + 32, $keep + 4096)
+    __joss_mem_write_word($keep + 40, $keep + 72)
+    __joss_mem_write_word($keep + 48, 4096)
+    __joss_mem_write_word($keep + 56, 1234)
+    __joss_mem_write_word($keep + 64, 5678)
+    __joss_mem_write_word($other + 48, 4096)
+    probeReset($arena, 4096)
+    probeReset($arena, 4096)
+    guard (__joss_mem_read_word($arena) == $keep + 24 && __joss_mem_read_word($arena + 8) == $keep + 24) : { return 2 }
+    guard (__joss_mem_read_word($arena + 16) == 0 && __joss_mem_read_word($arena + 24) == 1) : { return 3 }
+    guard (__joss_mem_read_word($keep + 24) == 0 && __joss_mem_read_word($keep + 40) == $keep + 56) : { return 4 }
+    guard (__joss_mem_read_word($keep + 56) == 0 && __joss_mem_read_word($keep + 64) == 0) : { return 5 }
+    guard (__joss_mem_read_word($large) == 8192 && __joss_mem_read_word($other) == 4096 && __joss_mem_read_word($keep) == 0) : { return 6 }
+    probeReset($arena, 0)
+    probeReset($arena, 0)
+    guard (__joss_mem_read_word($arena) == 0 && __joss_mem_read_word($arena + 8) == 0 && __joss_mem_read_word($arena + 24) == 0) : { return 7 }
+    guard (__joss_mem_read_word($large + 8) == 1 && __joss_mem_read_word($other + 8) == 1 && __joss_mem_read_word($keep + 8) == 1) : { return 8 }
+    __joss_raw_release($arena)
+    return 0
+}`
+	assertNativeProbeSuccess(t, lowerTestProgram(t, source, "<std/mem/reuse_probe.joss>", backend.HostTarget(), true))
+}
+
+func TestNativeSharedRequestPromotion(t *testing.T) {
+	source := managedHeapProbeSource(t) + `
+public func main(): int {
+    int $heap = __joss_raw_allocate(12544, 1)
+    guard ($heap != 0) : { return 1 }
+    int $metrics = $heap + 96
+    int $arena = $heap + 160
+    int $slot = $heap + 192
+    int $a = $heap + 256
+    int $b = $a + 4096
+    __joss_mem_write_word($heap, 88)
+    __joss_mem_write_word($heap + 8, 3)
+    __joss_mem_write_word($heap + 16, 48)
+    __joss_mem_write_word($heap + 24, 9)
+    __joss_mem_write_word($metrics, 104)
+    __joss_mem_write_word($metrics + 32, 4096)
+    __joss_mem_write_word($arena, $b + 24)
+    __joss_mem_write_word($arena + 8, $a + 24)
+    __joss_mem_write_word($arena + 16, 80)
+    __joss_mem_write_word($arena + 24, 2)
+    __joss_mem_write_word($b + 24, $a + 24)
+    __joss_mem_write_word($a + 48, 4096)
+    __joss_mem_write_word($b + 48, 8192)
+    __joss_mem_write_word($b + 56, 123)
+    __joss_mem_write_word($slot, 1)
+    guard (probeTake($slot, $arena) == 0 && __joss_mem_read_word($slot) == 0 && __joss_mem_read_word($arena) == $b + 24) : { return 2 }
+    __joss_mem_write_word($slot, 2)
+    int $shared = probeTake($slot, $arena)
+    guard ($shared == $arena && probeTake($slot, $arena) == 0) : { return 3 }
+    probePromote($shared, $heap, $metrics)
+    probePromote($shared, $heap, $metrics)
+    guard (__joss_mem_read_word($arena) == 0 && __joss_mem_read_word($arena + 8) == 0 && __joss_mem_read_word($arena + 16) == 0 && __joss_mem_read_word($arena + 24) == 0) : { return 4 }
+    guard (__joss_mem_read_word($heap) == $a && __joss_mem_read_word($a) == $b && __joss_mem_read_word($b) == 88) : { return 5 }
+    guard (__joss_mem_read_word($a + 8) == 4072 && __joss_mem_read_word($b + 8) == 8168) : { return 6 }
+    guard (__joss_mem_read_word($a + 16) == 2 && __joss_mem_read_word($b + 16) == 2) : { return 7 }
+    guard (__joss_mem_read_word($b + 24) == 0 && __joss_mem_read_word($b + 56) == 123) : { return 8 }
+    guard (__joss_mem_read_word($heap + 8) == 5 && __joss_mem_read_word($heap + 24) == 11) : { return 9 }
+    guard (__joss_mem_read_word($heap + 16) == 12288 && __joss_mem_read_word($metrics) == 12344 && __joss_mem_read_word($metrics + 32) == 16384) : { return 10 }
+    __joss_raw_release($heap)
+    return 0
+}`
+	assertNativeProbeSuccess(t, lowerTestProgram(t, source, "<std/mem/promotion_probe.joss>", backend.HostTarget(), true))
+}
+
+func TestNativeMemoryMapFailurePreservesState(t *testing.T) {
+	// Fail at the physical mapping boundary without exhausting address space.
+	source := managedHeapProbeSource(t) + `
 public func main(): int {
     int $state = __joss_raw_allocate(256, 1)
     guard ($state != 0) : { return 1 }

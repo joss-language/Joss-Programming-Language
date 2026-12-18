@@ -1,6 +1,7 @@
 // The runtime holds the allocation lock. This owner must never allocate
 // through the managed heap, box a value, run a callback or throw.
 extern "C" library "" {
+private func __joss_os_free_pages(int $base, int $size): int
 public func __joss_os_alloc_pages(int $bytes): int
 }
 
@@ -86,11 +87,6 @@ private func __joss_managed_heap_allocate(int $size, int $state, int $metrics, i
     int $block = 0
     int $flags = 0
     unsafe {
-        explicit * int $head = $state
-        explicit * int $objects = $state + 8
-        explicit * int $live = $state + 16
-        explicit * int $allocations = $state + 24
-        explicit * int $allocated = $metrics
         explicit * int $reserved = $metrics + 32
         explicit * int $reusable = $metrics + 40
         ($bytes > 4096) ? {
@@ -146,17 +142,113 @@ private func __joss_managed_heap_allocate(int $size, int $state, int $metrics, i
                 (* $current) = $block + 24 + $bytes
             }
         }
+        explicit * int $kind = $block + 16
+        (* $kind) = $flags
+        __joss_managed_heap_link($block, $state, $metrics, $bytes)
+    }
+    return $block + 24
+}
+
+// All heap entries use the same payload accounting, including dedicated
+// mappings transferred from an arena. The caller holds the allocation lock.
+private func __joss_managed_heap_link(int $block, int $state, int $metrics, int $bytes) : void {
+    unsafe {
+        explicit * int $head = $state
+        explicit * int $objects = $state + 8
+        explicit * int $live = $state + 16
+        explicit * int $allocations = $state + 24
+        explicit * int $allocated = $metrics
         explicit * int $previous = $block
         explicit * int $payload = $block + 8
-        explicit * int $kind = $block + 16
         (* $previous) = * $head
         (* $payload) = $bytes
-        (* $kind) = $flags
         (* $head) = $block
         (* $objects) = (* $objects) + 1
         (* $live) = (* $live) + $bytes
         (* $allocated) = (* $allocated) + $bytes
         (* $allocations) = (* $allocations) + 1
     }
-    return $block + 24
+}
+
+// Consume the thread-local publication state once. Private arenas stay
+// attached for normal reset. Shared lists stay rooted until we hold the lock.
+private func __joss_managed_request_take(int $slot, int $arena) : int {
+    int $shared = 0
+    unsafe {
+        explicit * int $status = $slot
+        (* $status == 2) ? {
+            $shared = $arena
+        }
+        (* $status) = 0
+    }
+    return $shared
+}
+
+// Under the allocation lock, turn reserved prefixes into heap headers in
+// place. Clear old links so unrelated pages are not retained by the payload.
+private func __joss_managed_heap_promote(int $arena, int $state, int $metrics) : void {
+    unsafe {
+        explicit * int $head = $arena
+        explicit * int $current = $arena + 8
+        explicit * int $outside = $arena + 16
+        explicit * int $chunks = $arena + 24
+        int $chunk = * $head
+        (* $head) = 0
+        (* $current) = 0
+        (* $outside) = 0
+        (* $chunks) = 0
+        explicit * int $reserved = $metrics + 32
+        while ($chunk != 0) {
+            explicit * int $link = $chunk
+            explicit * int $capacity = $chunk + 24
+            int $next = * $link
+            int $total = * $capacity
+            (* $link) = 0
+            int $block = $chunk - 24
+            explicit * int $kind = $block + 16
+            (* $kind) = 2
+            (* $reserved) = (* $reserved) + $total
+            __joss_managed_heap_link($block, $state, $metrics, $total - 24)
+            $chunk = $next
+        }
+    }
+}
+
+// The caller has switched away from the arena. Keep only the first mapping
+// of the requested size for reuse. A zero size means full destruction.
+private func __joss_managed_arena_reset(int $arena, int $keepSize) : void {
+    unsafe {
+        explicit * int $head = $arena
+        explicit * int $current = $arena + 8
+        explicit * int $outside = $arena + 16
+        explicit * int $chunks = $arena + 24
+        int $chunk = * $head
+        int $keep = 0
+        while ($chunk != 0) {
+            explicit * int $link = $chunk
+            explicit * int $capacity = $chunk + 24
+            int $next = * $link
+            int $total = * $capacity
+            ($keep == 0 && $keepSize > 0 && $total == $keepSize) ? {
+                $keep = $chunk
+                (* $link) = 0
+                explicit * int $used = $chunk + 16
+                int $cursor = $chunk + 32
+                int $limit = * $used
+                (* $used) = $cursor
+                while ($cursor < $limit) {
+                    explicit * int $word = $cursor
+                    (* $word) = 0
+                    $cursor = $cursor + 8
+                }
+            } : {
+                __joss_os_free_pages($chunk - 24, $total)
+            }
+            $chunk = $next
+        }
+        (* $head) = $keep
+        (* $current) = $keep
+        (* $outside) = 0
+        (* $chunks) = ($keep == 0) ? 0 : 1
+    }
 }

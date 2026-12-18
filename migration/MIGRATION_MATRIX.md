@@ -5,13 +5,13 @@
 
 | Metric | Value |
 |---|---:|
-| Total tracked operations | 1255 |
+| Total tracked operations | 1260 |
 | Migrated operations | 2 |
 | Retired operations | 15 |
-| Partial operations | 346 |
-| Pending operations | 892 |
+| Partial operations | 350 |
+| Pending operations | 893 |
 | Verified completion (migrated + retired) | 1.35% |
-| Go selection call sites (`go_selection`) | 3564 |
+| Go selection call sites (`go_selection`) | 3478 |
 | Raw manual emission call sites (`manual_emission`) | 7 |
 | Remaining emission allowlist entries (`native-emission-limits.json`) | 7 |
 
@@ -22,13 +22,13 @@
 | `byte` | primitive | `3.3` | `std/mem` | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | Distinguish byte offsets from characters and preserve embedded zeros and internal sentinels |
 | `database` | service | `3.5` | `std/database` | 12 | 0 | 0 | 10 | 2 | 3 | 1 | 11 | 0 | 0 | Preserve database dispatch, bindings and native CRUD effects |
 | `driver` | ABI | `5.2` | `std/compiler/native` | 47 | 0 | 0 | 0 | 47 | 9 | 4 | 37 | 152 | 0 | Select a supported destination and report unsupported targets explicitly |
-| `extern` | ABI | `5.2` | `std/compiler/native/abi` | 254 | 0 | 0 | 7 | 247 | 16 | 11 | 233 | 82 | 0 | Respect the declared external signature and target calling convention |
+| `extern` | ABI | `5.2` | `std/compiler/native/abi` | 255 | 0 | 0 | 7 | 248 | 16 | 11 | 234 | 82 | 0 | Respect the declared external signature and target calling convention |
 | `image` | format | `5.2` | `std/compiler/native/formats` | 45 | 0 | 0 | 0 | 45 | 1 | 3 | 42 | 1 | 0 | Preserve the target image format, relocations, imports and entry point |
 | `instructions` | ISA | `5.1` | `std/compiler/native/isa` | 154 | 0 | 1 | 1 | 152 | 72 | 44 | 51 | 214 | 0 | Select valid encodings and resolve registers, branch ranges and stack offsets |
 | `ir` | semantics | `5.1` | `std/compiler/lower.joss` | 33 | 0 | 0 | 0 | 33 | 0 | 0 | 33 | 0 | 0 | Lower resolved calls and synthetic symbols using the shared verified program |
 | `jit` | ABI | `5.2` | `std/compiler/native/image` | 51 | 0 | 0 | 0 | 51 | 13 | 14 | 38 | 2 | 7 | Publish executable text separately from writable data and release it once |
-| `memory` | primitive | `3.2` | `std/mem` | 38 | 0 | 0 | 4 | 34 | 31 | 31 | 5 | 541 | 0 | Preserve ownership, bounds and live roots across allocation and collection |
-| `server` | service | `3.5` | `std/http` | 20 | 1 | 0 | 7 | 12 | 4 | 5 | 15 | 131 | 0 | Server::start dispatches to HttpServer::start with isolated request state |
+| `memory` | primitive | `3.2` | `std/mem` | 42 | 0 | 0 | 8 | 34 | 31 | 31 | 9 | 476 | 0 | Preserve ownership, bounds and live roots across allocation and collection |
+| `server` | service | `3.5` | `std/http` | 20 | 1 | 0 | 7 | 12 | 4 | 5 | 15 | 110 | 0 | Server::start dispatches to HttpServer::start with isolated request state |
 | `socket` | primitive | `3.5` | `std/net` | 92 | 0 | 1 | 46 | 45 | 59 | 60 | 28 | 828 | 0 | Bind the requested address, preserve partial I/O progress and propagate cancellation |
 | `system` | primitive | `3.5` | `std/sys` | 174 | 0 | 1 | 72 | 101 | 86 | 82 | 85 | 569 | 0 | Return platform results and errors through the common Joss policy |
 | `tasks` | service | `3.5` | `std/system` | 123 | 0 | 0 | 23 | 100 | 76 | 75 | 37 | 957 | 0 | Preserve task context, cancellation and result lifetime |
@@ -53,6 +53,6 @@
 |---|---:|---:|
 | `go.plugin` | 27 | 27 |
 | `go.unsafe` | 8 | 8 |
-| `joss.extern` | 216 | 216 |
+| `joss.extern` | 217 | 217 |
 | `joss.plugin` | 2 | 2 |
-| `joss.unsafe` | 146 | 231 |
+| `joss.unsafe` | 150 | 235 |

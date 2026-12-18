@@ -311,7 +311,7 @@ func internalRuntimeSymbol(symbol string) bool {
 	switch symbol {
 	case "joss_channel_share_request", "joss_channel_is_valid", "joss_future_wait_lock", "joss_future_wait_unlock":
 		return true
-	case "__joss_os_alloc_pages":
+	case "__joss_os_alloc_pages", "__joss_os_free_pages":
 		return true
 	case "__joss_alloc_leaf_text", "__joss_alloc_leaf_bytes", "joss_unbox_value", "joss_timer_wait", "__joss_timer_enqueue", "__joss_timer_cancel", "fn___joss_decimal_to_int", "fn_Mutex_new":
 		return true

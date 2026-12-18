@@ -56,11 +56,15 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 		args    int
 		result  Type
 	}{
+		{"__joss_managed_heap_link", nil, 4, TypeVoid},
+		{"__joss_managed_request_take", nil, 2, TypeI64},
+		{"__joss_managed_heap_promote", nil, 3, TypeVoid},
 		{"__joss_managed_heap_allocate", nil, 4, TypeI64},
 		{"__joss_request_publish", nil, 1, TypeVoid},
 		{"__joss_channel_share", nil, 4, TypeBool},
 		{"__joss_channel_validate", []string{"joss_channel_is_valid"}, 1, TypeBool},
 		{"__joss_sched_event_pool", nil, 2, TypeI64},
+		{"__joss_managed_arena_reset", nil, 2, TypeVoid},
 		{"__joss_managed_arena_allocate", nil, 4, TypeI64},
 		{"__joss_managed_leaf_bytes", []string{"__joss_socket_alloc_receive_buffer", "__joss_alloc_leaf_text", "__joss_alloc_leaf_bytes"}, 1, TypeI64},
 		{"__joss_bytes_new", []string{"joss_bytes_new"}, 2, TypeI64},
@@ -115,6 +119,7 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 	}
 	reserved := map[string]bool{"__joss_gc_alloc": true, "__joss_active_arena": true, "__joss_managed_alloc": true, "joss_raw_byte": true, "joss_unbox_value": true}
 	reserved["__joss_os_alloc_pages"] = true
+	reserved["__joss_os_free_pages"] = true
 	for _, entry := range entries {
 		graph.LiveFunctions[entry.name] = true
 		reserved[entry.name] = true
@@ -134,7 +139,7 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 	for _, entry := range entries {
 		f := lib.Functions[entry.name]
 		source := managedArraySource
-		if entry.name == "__joss_managed_heap_allocate" || entry.name == "__joss_managed_arena_allocate" {
+		if strings.HasPrefix(entry.name, "__joss_managed_heap_") || entry.name == "__joss_managed_request_take" || strings.HasPrefix(entry.name, "__joss_managed_arena_") {
 			source = managedHeapSource
 		} else if entry.name == "__joss_sched_event_pool" {
 			source = schedulerEventsSource
