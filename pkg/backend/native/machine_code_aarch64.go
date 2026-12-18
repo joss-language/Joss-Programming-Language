@@ -940,11 +940,10 @@ func (b *ARM64Builder) emitTryCatch(fn *ir.Function, layout *arm64FrameLayout, t
 
 	// Catch block entry
 	b.defineLabel(catchEntryLbl)
+	b.emitTakeException()
 	if tc.CatchVarPtr != nil {
 		if temp, ok := tc.CatchVarPtr.(*ir.TempValue); ok {
 			if disp, exists := layout.tempOffsets[temp.ID]; exists {
-				b.emitLoadDataAddr(regX1, dataOffExceptionVal)
-				b.emitLdr(regX0, regX1, 0)
 				b.registers.frameAccess(&b.text, layout.stack, regX0, regX29, disp, false)
 			}
 		}

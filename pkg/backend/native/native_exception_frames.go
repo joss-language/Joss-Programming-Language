@@ -163,3 +163,18 @@ func (b *ARM64Builder) emitPopTryFrames(layout *arm64FrameLayout, current, targe
 	b.emitLoadDataAddr(regX1, dataOffTryFrame)
 	b.emitStr(regX2, regX1, 0)
 }
+
+// The transfer slot is a GC root while unwinding. Consume it exactly once
+// before publishing another parked stack. There is no safepoint between
+// taking the value and storing it in the catch binding or Future.
+func (b *MachineCodeBuilder) emitTakeException() {
+	b.emitLeaRDXData(dataOffExceptionVal)
+	b.emitX64Memory("Load", x64RAX, x64RDX, 0)
+	b.emitX64Form("Write64At", x64RDX, uint32(0), uint32(0))
+}
+
+func (b *ARM64Builder) emitTakeException() {
+	b.emitLoadDataAddr(regX1, dataOffExceptionVal)
+	b.emitLdr(regX0, regX1, 0)
+	b.emitStr(regXZR, regX1, 0)
+}

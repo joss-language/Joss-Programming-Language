@@ -3263,6 +3263,48 @@ print(Memory::gcStats()["thread_handles"] == 0)
 	}
 }
 
+// A worker that has moved on to a second payload must not keep a discarded
+// exception alive in its parked context. A catch still in use must survive GC.
+func TestDifferential_ParkedExceptionLifetime(t *testing.T) {
+	const source = `private func discard(): int {
+    try {
+        throw str_repeat("x", 2097152)
+    } catch ($message) {
+        return strlen($message)
+    }
+}
+var $task = async {
+    int $count = discard()
+    string $other = str_repeat("z", 32768)
+    $count = $count + strlen($other) - 32768
+    usleep(1200000)
+    return $count
+}
+int $tries = 0
+while (Memory::gcStats()["parked_threads"] != 1 && $tries < 500) {
+    usleep(1000)
+    $tries = $tries + 1
+}
+int $before = Memory::gcStats()["collections"]
+Memory::gcCollect()
+var $snapshot = Memory::gcStats()
+print($snapshot["parked_threads"] == 1 && $snapshot["collections"] > $before)
+print($snapshot["bytes_live"] < 2097152)
+print(intval(await($task)) == 2097152)
+private func rethrow(): void {
+    try {
+        throw str_repeat("live", 16384)
+    } catch ($kept) {
+        Memory::gcCollect()
+        throw $kept
+    }
+}
+try { rethrow() } catch ($outer) {
+    print($outer == str_repeat("live", 16384))
+}`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true true true true")
+}
+
 func TestDifferential_AutomaticLoopGC(t *testing.T) {
 	const source = `private func churn(int $n): int {
     string $temp = str_repeat("x", 8192)

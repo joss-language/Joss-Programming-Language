@@ -1730,9 +1730,9 @@ func (b *MachineCodeBuilder) emitTryCatch(fn *ir.Function, layout *fnFrameLayout
 
 	// 4. Catch handler entry: the throw path has already restored registers and removed this handler
 	b.defineLabel(catchEntryLbl)
+	b.emitTakeException()
 	if tc.CatchVarPtr != nil {
 		if temp, ok := tc.CatchVarPtr.(*ir.TempValue); ok {
-			b.emitMovRAXData(dataOffExceptionVal)
 			b.emitStoreRAXToRBP(layout.tempOffsets[temp.ID])
 		}
 	}
