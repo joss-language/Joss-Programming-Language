@@ -598,17 +598,17 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	}
 
 	b.defineLabel("__joss_rt_throw")
+	b.emitSubImm(regSP, regSP, 16)
+	b.emitStr(regX0, regSP, 0) // retain the uncaught word
 	b.emitLoadDataAddr(regX1, dataOffTryFrame)
-	b.emitLdr(regX9, regX1, 0)
+	b.emitLoadDataAddr(regX2, dataOffExceptionVal)
+	b.emitLoadDataAddr(regX3, dataOffCallStackDepth)
+	b.emitCall("fn___joss_unwind_exception")
+	b.emitMovReg(regX9, regX0)
+	b.emitLdr(regX0, regSP, 0)
+	b.emitAddImm(regSP, regSP, 16)
 	b.emitCmp(regX9, regXZR)
 	b.emitBranchCond(condEQ, "joss_panic")
-	b.emitLdr(regX2, regX9, tryFramePrev)
-	b.emitStr(regX2, regX1, 0)
-	b.emitLoadDataAddr(regX1, dataOffExceptionVal)
-	b.emitStr(regX0, regX1, 0)
-	b.emitLdr(regX2, regX9, tryFrameCallDepth)
-	b.emitLoadDataAddr(regX1, dataOffCallStackDepth)
-	b.emitStr(regX2, regX1, 0)
 	for reg := regX19; reg <= regX28; reg++ {
 		b.emitLdr(reg, regX9, tryFrameRegisters+(reg-regX19)*8)
 	}
@@ -937,7 +937,7 @@ func (b *ARM64Builder) emitTryCatch(fn *ir.Function, layout *arm64FrameLayout, t
 	layout.inTryDepth--
 
 	// The normal exit drops this handler. The throw path already dropped it.
-	b.emitPopTryFrames(1, 0)
+	b.emitPopTryFrames(layout, layout.inTryDepth+1, layout.inTryDepth)
 	b.emitBranch(tryEndLbl)
 
 	// Catch block entry
@@ -1313,7 +1313,7 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 	case *ir.ThrowInst:
 		b.emitPushNativeStackFrame(fn, i.SourceLine)
 		b.emitLoadValToReg(layout, regX0, i.Val)
-		b.emitCall("__joss_rt_throw")
+		b.emitCall(nativeExceptionTarget(fn))
 	}
 
 	return nil
@@ -2154,12 +2154,12 @@ func (b *ARM64Builder) emitTerminator(fn *ir.Function, layout *arm64FrameLayout,
 		} else {
 			b.emitLoadImm64(regX0, 0)
 		}
-		b.emitPopTryFrames(layout.inTryDepth, 0)
+		b.emitPopTryFrames(layout, layout.inTryDepth, 0)
 		b.registers.saved(&b.text, layout.stack, layout.regAlloc, true)
 		b.emitEpilog(layout.frameSize)
 
 	case *ir.JumpTerminator:
-		b.emitPopTryFrames(layout.inTryDepth, layout.tryBlockDepth[t.Target])
+		b.emitPopTryFrames(layout, layout.inTryDepth, layout.tryBlockDepth[t.Target])
 		targetLabel := fmt.Sprintf(".L_%s_%s", fn.Name, t.Target.Label)
 		b.emitBranch(targetLabel)
 
@@ -2171,13 +2171,13 @@ func (b *ARM64Builder) emitTerminator(fn *ir.Function, layout *arm64FrameLayout,
 		if trueDepth := layout.tryBlockDepth[t.TrueBlock]; trueDepth < layout.inTryDepth {
 			fallthroughLabel := fmt.Sprintf(".arm_try_branch_false_%d", b.text.Len())
 			b.emitBranchCond(condEQ, fallthroughLabel)
-			b.emitPopTryFrames(layout.inTryDepth, trueDepth)
+			b.emitPopTryFrames(layout, layout.inTryDepth, trueDepth)
 			b.emitBranch(trueLabel)
 			b.defineLabel(fallthroughLabel)
 		} else {
 			b.emitBranchCond(condNE, trueLabel)
 		}
-		b.emitPopTryFrames(layout.inTryDepth, layout.tryBlockDepth[t.FalseBlock])
+		b.emitPopTryFrames(layout, layout.inTryDepth, layout.tryBlockDepth[t.FalseBlock])
 		b.emitBranch(falseLabel)
 	}
 

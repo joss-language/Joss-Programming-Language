@@ -5,13 +5,13 @@
 
 | Metric | Value |
 |---|---:|
-| Total tracked operations | 1266 |
+| Total tracked operations | 1269 |
 | Migrated operations | 2 |
 | Retired operations | 15 |
-| Partial operations | 363 |
-| Pending operations | 886 |
+| Partial operations | 364 |
+| Pending operations | 888 |
 | Verified completion (migrated + retired) | 1.34% |
-| Go selection call sites (`go_selection`) | 3375 |
+| Go selection call sites (`go_selection`) | 3380 |
 | Raw manual emission call sites (`manual_emission`) | 7 |
 | Remaining emission allowlist entries (`native-emission-limits.json`) | 7 |
 
@@ -24,15 +24,15 @@
 | `driver` | ABI | `5.2` | `std/compiler/native` | 47 | 0 | 0 | 0 | 47 | 9 | 4 | 37 | 152 | 0 | Select a supported destination and report unsupported targets explicitly |
 | `extern` | ABI | `5.2` | `std/compiler/native/abi` | 255 | 0 | 0 | 7 | 248 | 16 | 11 | 234 | 82 | 0 | Respect the declared external signature and target calling convention |
 | `image` | format | `5.2` | `std/compiler/native/formats` | 45 | 0 | 0 | 0 | 45 | 1 | 3 | 42 | 1 | 0 | Preserve the target image format, relocations, imports and entry point |
-| `instructions` | ISA | `5.1` | `std/compiler/native/isa` | 154 | 0 | 1 | 1 | 152 | 72 | 44 | 51 | 214 | 0 | Select valid encodings and resolve registers, branch ranges and stack offsets |
+| `instructions` | ISA | `5.1` | `std/compiler/native/isa` | 155 | 0 | 1 | 1 | 153 | 72 | 44 | 52 | 214 | 0 | Select valid encodings and resolve registers, branch ranges and stack offsets |
 | `ir` | semantics | `5.1` | `std/compiler/lower.joss` | 33 | 0 | 0 | 0 | 33 | 0 | 0 | 33 | 0 | 0 | Lower resolved calls and synthetic symbols using the shared verified program |
 | `jit` | ABI | `5.2` | `std/compiler/native/image` | 51 | 0 | 0 | 0 | 51 | 13 | 14 | 38 | 2 | 7 | Publish executable text separately from writable data and release it once |
 | `memory` | primitive | `3.2` | `std/mem` | 50 | 0 | 0 | 19 | 31 | 28 | 28 | 20 | 373 | 0 | Preserve ownership, bounds and live roots across allocation and collection |
 | `server` | service | `3.5` | `std/http` | 20 | 1 | 0 | 7 | 12 | 4 | 5 | 15 | 110 | 0 | Server::start dispatches to HttpServer::start with isolated request state |
 | `socket` | primitive | `3.5` | `std/net` | 92 | 0 | 1 | 46 | 45 | 59 | 60 | 28 | 828 | 0 | Bind the requested address, preserve partial I/O progress and propagate cancellation |
 | `system` | primitive | `3.5` | `std/sys` | 172 | 0 | 1 | 72 | 99 | 84 | 80 | 85 | 569 | 0 | Return platform results and errors through the common Joss policy |
-| `tasks` | service | `3.5` | `std/system` | 123 | 0 | 0 | 23 | 100 | 76 | 75 | 37 | 957 | 0 | Preserve task context, cancellation and result lifetime |
-| `values` | semantics | `3.4` | `std/mem` | 207 | 0 | 11 | 175 | 21 | 10 | 2 | 196 | 87 | 0 | Preserve value tags, conversions, comparisons and visible output |
+| `tasks` | service | `3.5` | `std/system` | 123 | 0 | 0 | 23 | 100 | 76 | 75 | 37 | 958 | 0 | Preserve task context, cancellation and result lifetime |
+| `values` | semantics | `3.4` | `std/mem` | 209 | 0 | 11 | 176 | 22 | 10 | 2 | 198 | 91 | 0 | Preserve value tags, conversions, comparisons and visible output |
 | `websocket` | service | `3.5` | `std/websocket` | 4 | 1 | 0 | 3 | 0 | 0 | 0 | 4 | 0 | 0 | Transfer the upgraded socket once and preserve frame and callback order |
 
 ## Remaining Emission & Assembly Allowlist
@@ -55,4 +55,4 @@
 | `go.unsafe` | 8 | 8 |
 | `joss.extern` | 217 | 217 |
 | `joss.plugin` | 2 | 2 |
-| `joss.unsafe` | 160 | 245 |
+| `joss.unsafe` | 161 | 246 |

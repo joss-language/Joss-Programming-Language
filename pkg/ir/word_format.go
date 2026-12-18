@@ -139,6 +139,24 @@ func EmitConsolePayload(prog *Program, emit func(*Function) error) error {
 	return emit(linked.Functions[name])
 }
 
+// IsExceptionUnwinder identifies the trusted handler transition.
+func IsExceptionUnwinder(fn *Function) bool {
+	return fn != nil && fn.SourceFile == wordFormatSource && fn.Name == "__joss_unwind_exception"
+}
+
+// EmitExceptionUnwind links the handler transition only for throw trampolines.
+func EmitExceptionUnwind(prog *Program, emit func(*Function) error) error {
+	const name = "__joss_unwind_exception"
+	if prog.Functions[name] != nil {
+		return fmt.Errorf("reserved exception unwind owner")
+	}
+	linked, err := linkRuntimeFunction(prog, name, wordFormatSource, wordFormatLibrary, TypeI64, TypeI64, TypeI64, TypeI64, TypeI64)
+	if err != nil {
+		return err
+	}
+	return emit(linked.Functions[name])
+}
+
 // EmitPanicReport resolves the diagnostic path after all potential throw sites.
 func EmitPanicReport(prog *Program, emit func(*Function) error) error {
 	const name = "__joss_panic_text"

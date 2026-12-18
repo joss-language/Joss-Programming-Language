@@ -113,26 +113,35 @@ func (b *ARM64Builder) emitPushTryFrame(handler string) {
 	b.emitStr(regX9, regX1, 0)
 }
 
-func (b *MachineCodeBuilder) emitPopTryFrames(current, target int) {
+// On a normal exit the first discarded record already contains the
+// destination handler, even when a return crosses several nested tries.
+// Its address is relative to the current physical frame, unlike a throw
+// which may have to restore a different function's stack.
+func savedHandlerOffset(current, target, stride int) (int, bool) {
 	if current <= target {
+		return 0, false
+	}
+	return target*stride + tryFramePrev, true
+}
+
+func (b *MachineCodeBuilder) emitPopTryFrames(layout *fnFrameLayout, current, target int) {
+	offset, ok := savedHandlerOffset(current, target, x64TryFrameBytes)
+	if !ok {
 		return
 	}
-	b.emitMovRCXData(dataOffTryFrame)
-	for depth := target; depth < current; depth++ {
-		b.emitX64Memory("Load", x64RCX, x64RCX, 0) // mov rcx,[rcx+prev]
-	}
+	b.emitX64Memory("Load", x64RCX, x64RBP, layout.tryFrameBase+int32(offset))
 	b.emitMovDataRCX(dataOffTryFrame)
 	b.invalidateRegCache()
 }
 
-func (b *ARM64Builder) emitPopTryFrames(current, target int) {
-	if current <= target {
+func (b *ARM64Builder) emitPopTryFrames(layout *arm64FrameLayout, current, target int) {
+	offset, ok := savedHandlerOffset(current, target, armTryFrameBytes)
+	if !ok {
 		return
 	}
+	b.emitLoadImm64(regX9, uint64(layout.tryFrameBase)+uint64(offset))
+	b.emitAdd(regX9, regX29, regX9)
+	b.emitLdr(regX2, regX9, 0)
 	b.emitLoadDataAddr(regX1, dataOffTryFrame)
-	b.emitLdr(regX2, regX1, 0)
-	for depth := target; depth < current; depth++ {
-		b.emitLdr(regX2, regX2, tryFramePrev)
-	}
 	b.emitStr(regX2, regX1, 0)
 }

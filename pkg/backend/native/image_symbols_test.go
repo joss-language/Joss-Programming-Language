@@ -50,3 +50,37 @@ func TestNativeStackFrameSource(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeUnwindFaultDoesNotReenterHandler(t *testing.T) {
+	if tryFramePrev != 0 || tryFrameCallDepth != 32 {
+		t.Fatal("handler layout disagrees with std/mem/word_format.joss")
+	}
+	fn := ir.NewFunction("__joss_unwind_exception", ir.TypeI64)
+	if nativeExceptionTarget(fn) != "__joss_rt_throw" {
+		t.Fatal("unexpected privilege by name")
+	}
+	fn.SourceFile = "<std/mem/word_format.joss>"
+	if nativeExceptionTarget(fn) != "joss_panic" {
+		t.Fatal("recursive unwind on pointer guard failure")
+	}
+	fn.Name = "__joss_missing_decimal_format"
+	if nativeExceptionTarget(fn) != "__joss_rt_throw" {
+		t.Fatal("unexpected privilege by file")
+	}
+}
+
+func TestSavedHandlerOffset(t *testing.T) {
+	for _, stride := range []int{x64TryFrameBytes, armTryFrameBytes} {
+		for _, tc := range []struct {
+			current, target, offset int
+			restore                 bool
+		}{
+			{0, 0, 0, false}, {1, 1, 0, false}, {1, 2, 0, false}, {1, 0, 0, true}, {5, 0, 0, true}, {5, 2, 2 * stride, true}, {5, 4, 4 * stride, true},
+		} {
+			offset, restore := savedHandlerOffset(tc.current, tc.target, stride)
+			if restore != tc.restore || offset != tc.offset {
+				t.Fatalf("depth %d to %d at stride %d got offset %d restore %v", tc.current, tc.target, stride, offset, restore)
+			}
+		}
+	}
+}

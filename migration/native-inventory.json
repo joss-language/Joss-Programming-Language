@@ -365,6 +365,7 @@
       "std/mem/word_format.joss:__joss_display_word": 1,
       "std/mem/word_format.joss:__joss_format_i64": 1,
       "std/mem/word_format.joss:__joss_panic_text": 1,
+      "std/mem/word_format.joss:__joss_unwind_exception": 1,
       "std/net/dial.joss:__joss_dial_fd": 6,
       "std/net/listener.joss:__joss_listener_fd": 4,
       "std/net/socket_accept.joss:__joss_socket_accept_wait": 1,
@@ -7602,6 +7603,7 @@
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativePageSize",
         "native:Builder.emitNativeTime",
+        "native:Builder.emitPopTryFrames",
         "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitTryCatch",
         "native:Builder.emitWindowsOverlappedStreamOperation",
@@ -9714,6 +9716,7 @@
             "fn___joss_managed_arena_allocate",
             "fn___joss_panic_report",
             "fn___joss_request_publish",
+            "fn___joss_unwind_exception",
             "fn_async",
             "fn_await",
             "fn_cancel",
@@ -10615,7 +10618,6 @@
             "native:Builder.emitLoadDataAddr",
             "native:Builder.emitLoadImm64",
             "native:Builder.emitMovReg",
-            "native:Builder.emitPopTryFrames",
             "native:Builder.emitProlog",
             "native:Builder.emitPushTryFrame",
             "native:Builder.emitStr",
@@ -10641,9 +10643,9 @@
             "native:Builder.emitCallLabel",
             "native:Builder.emitJmpLabel",
             "native:Builder.emitMovDataRAX",
+            "native:Builder.emitMovDataRCX",
             "native:Builder.emitMovRAXData",
             "native:Builder.emitMovX64",
-            "native:Builder.emitPopTryFrames",
             "native:Builder.emitPushTryFrame",
             "native:Builder.emitX64Form",
             "native:Builder.emitX64Memory",
@@ -10661,7 +10663,7 @@
           ],
           "go_selection": {
             "emitX64Form": 5,
-            "emitX64Memory": 4,
+            "emitX64Memory": 5,
             "emitX64Pair32": 1,
             "emitX64Register": 3,
             "registers.invokeWorker": 1
@@ -11338,6 +11340,7 @@
             "native:isNativeBuiltin",
             "native:isSupportedHostService",
             "native:jossHostServiceFunctionName",
+            "native:nativeExceptionTarget",
             "native:nativeGlobalOffset",
             "native:registerWriter.arithmetic",
             "native:registerWriter.block",
@@ -11350,13 +11353,13 @@
           ],
           "references": [
             "__joss_rt_strcmp",
-            "__joss_rt_throw",
             "fn_intval"
           ],
           "dynamic": [
             "b.emitExternCall(layout, i)",
             "emitCall(fnLabel)",
             "emitCall(fnLabel.Label)",
+            "emitCall(nativeExceptionTarget(fn))",
             "emitCall(targetLabel.Label)"
           ],
           "go_selection": {
@@ -11409,6 +11412,7 @@
             "native:hasJossHostServiceImplementation",
             "native:hostServiceArguments",
             "native:jossHostServiceFunctionName",
+            "native:nativeExceptionTarget",
             "native:nativeGlobalOffset",
             "native:registerWriter.arithmetic",
             "native:registerWriter.block",
@@ -11418,7 +11422,6 @@
             "native:selectWordInstruction"
           ],
           "references": [
-            "__joss_rt_throw",
             "fn_intval"
           ],
           "dynamic": [
@@ -11426,7 +11429,8 @@
             "b.emitCallWithArgs(layout, fnLabel, args)",
             "b.emitCallWithArgs(layout, fnLabel.Label, i.Args)",
             "b.emitCallWithArgs(layout, label.Label, i.Args)",
-            "b.emitExternCall(layout, i)"
+            "b.emitExternCall(layout, i)",
+            "emitCallLabel(nativeExceptionTarget(fn))"
           ],
           "go_selection": {
             "emitX64Form": 31,
@@ -13224,6 +13228,7 @@
         "native:Builder.emitNativeServerWindowsARM64",
         "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWorkerCapacity",
+        "native:Builder.emitPopTryFrames",
         "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitSchedSpinLock",
         "native:Builder.emitSocketTLS",
@@ -13517,7 +13522,6 @@
         "native:Builder.emitInstruction",
         "native:Builder.emitJITAbortBoundary",
         "native:Builder.emitNativeMemoryHelpers",
-        "native:Builder.emitPanicHelpers",
         "native:Builder.emitPushNativeStackFrame",
         "native:Builder.emitPushTryFrame",
         "native:Builder.emitThreadContextInit",
@@ -13548,8 +13552,8 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
+        "native:Builder.emitFutureInvoke",
         "native:Builder.emitGCParkedWorkers",
-        "native:Builder.emitPanicHelpers",
         "native:Builder.emitPopNativeStackFrame",
         "native:Builder.emitPopTryFrames",
         "native:Builder.emitX64SchedEnqueueAndSpawn",
@@ -13674,7 +13678,6 @@
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitPanicHelpers",
         "native:Builder.emitPopNativeStackFrame",
-        "native:Builder.emitPopTryFrames",
         "native:Builder.emitThreadContextHelpers",
         "native:Builder.emitX64MonotonicClock",
         "native:Builder.emitX64MonotonicClockAndTimers",
@@ -15142,8 +15145,6 @@
             "native:Builder.emitCallLabel",
             "native:Builder.emitJeLabel",
             "native:Builder.emitLeaRDXData",
-            "native:Builder.emitMovDataRAX",
-            "native:Builder.emitMovDataRCX",
             "native:Builder.emitMovRAXData",
             "native:Builder.emitMovRCXData",
             "native:Builder.emitMovX64",
@@ -15160,12 +15161,13 @@
           "references": [
             "__joss_os_exit",
             "fn___joss_panic_report",
+            "fn___joss_unwind_exception",
             "joss_panic"
           ],
           "go_selection": {
-            "emitX64Form": 5,
+            "emitX64Form": 7,
             "emitX64MoveInt": 3,
-            "emitX64Register": 4
+            "emitX64Register": 6
           }
         }
       ]
@@ -15308,7 +15310,6 @@
       "family": "extern",
       "status": "pending",
       "callers": [
-        "native:Builder.emitFutureInvoke",
         "native:Builder.emitTerminator",
         "native:Builder.emitTryCatch"
       ],
@@ -15318,9 +15319,12 @@
           "platform": "any/arm64",
           "mode": "JIT+AOT",
           "calls": [
+            "native:Builder.emitAdd",
             "native:Builder.emitLdr",
             "native:Builder.emitLoadDataAddr",
-            "native:Builder.emitStr"
+            "native:Builder.emitLoadImm64",
+            "native:Builder.emitStr",
+            "native:savedHandlerOffset"
           ]
         },
         {
@@ -15329,9 +15333,9 @@
           "mode": "JIT+AOT",
           "calls": [
             "native:Builder.emitMovDataRCX",
-            "native:Builder.emitMovRCXData",
             "native:Builder.emitX64Memory",
-            "native:Builder.invalidateRegCache"
+            "native:Builder.invalidateRegCache",
+            "native:savedHandlerOffset"
           ],
           "go_selection": {
             "emitX64Memory": 1
@@ -21305,6 +21309,20 @@
         }
       ]
     },
+    "native:nativeExceptionTarget": {
+      "family": "values",
+      "status": "pending",
+      "callers": [
+        "native:Builder.emitInstruction"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/image_symbols.go:nativeExceptionTarget",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
+        }
+      ]
+    },
     "native:nativeGlobalOffset": {
       "family": "instructions",
       "status": "pending",
@@ -21406,7 +21424,8 @@
           "references": [
             "fn___joss_console_string_payload",
             "fn___joss_panic_report",
-            "fn___joss_panic_text"
+            "fn___joss_panic_text",
+            "fn___joss_unwind_exception"
           ]
         }
       ]
@@ -22340,6 +22359,20 @@
           "calls": [
             "native:capturePendingSeedReloc"
           ]
+        }
+      ]
+    },
+    "native:savedHandlerOffset": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:Builder.emitPopTryFrames"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/native_exception_frames.go:savedHandlerOffset",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
         }
       ]
     },
@@ -29466,7 +29499,6 @@
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
         "native:Builder.emitInactiveFileIO",
-        "native:Builder.emitInstruction",
         "native:Builder.emitLinuxCancellableSocketRead",
         "native:Builder.emitLinuxLibraryResolver",
         "native:Builder.emitSharedCode",
@@ -32183,6 +32215,28 @@
           ],
           "labels": [
             "__joss_unix_wait_process"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_unwind_exception": {
+      "family": "values",
+      "status": "partial",
+      "callers": [
+        "native:Builder.emitEntrypointAndRuntime",
+        "native:Builder.emitPanicHelpers",
+        "native:nativeImage.emitManagedOwners"
+      ],
+      "joss_owners": [
+        "std/mem/word_format.joss:__joss_unwind_exception"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/word_format.joss:__joss_unwind_exception",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_unwind_exception"
           ]
         }
       ]

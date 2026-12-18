@@ -1086,15 +1086,19 @@ func (b *MachineCodeBuilder) emitPanicHelpers() {
 
 	// __joss_rt_throw(rcx = exceptionVal)
 	b.defineLabel("__joss_rt_throw")
-	b.emitMovRAXData(dataOffTryFrame)
+	b.emitX64Register("Push", x64RCX) // retain the uncaught word
+	b.emitX64Form("SubtractSmall", x64RSP, 32)
+	b.emitLeaRDXData(dataOffCallStackDepth)
+	b.emitMovX64(9, 2)
+	b.emitLeaRDXData(dataOffExceptionVal)
+	b.emitMovX64(8, 2)
+	b.emitLeaRDXData(dataOffTryFrame)
+	b.emitCallLabel("fn___joss_unwind_exception")
+	b.emitX64Form("AddSmall", x64RSP, 32)
+	b.emitX64Register("Pop", x64RCX)
 	b.emitX64Form("Test", x64RAX, x64RAX)
 	b.emitJeLabel("joss_panic")
 	b.emitMovX64(8, 0)
-	b.emitMovDataRCX(dataOffExceptionVal)
-	b.emitTryFrameRegister(0, tryFramePrev, true)
-	b.emitMovDataRAX(dataOffTryFrame)
-	b.emitTryFrameRegister(0, tryFrameCallDepth, true)
-	b.emitMovDataRAX(dataOffCallStackDepth)
 	for idx, reg := range x64TrySavedRegisters {
 		b.emitTryFrameRegister(reg, byte(tryFrameRegisters+idx*8), true)
 	}
@@ -1719,7 +1723,7 @@ func (b *MachineCodeBuilder) emitTryCatch(fn *ir.Function, layout *fnFrameLayout
 	layout.inTryDepth--
 
 	// The normal exit drops this handler. The throw path already dropped it.
-	b.emitPopTryFrames(1, 0)
+	b.emitPopTryFrames(layout, layout.inTryDepth+1, layout.inTryDepth)
 	b.emitJmpLabel(tryEndLbl)
 
 	// 4. Catch handler entry: the throw path has already restored registers and removed this handler
@@ -2176,7 +2180,7 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		b.emitPushNativeStackFrame(fn, i.SourceLine)
 		b.emitLoadValToRAX(layout, i.Val)
 		b.emitX64Form("Mov", x64RCX, x64RAX) // mov rcx, rax
-		b.emitCallLabel("__joss_rt_throw")
+		b.emitCallLabel(nativeExceptionTarget(fn))
 	}
 	return nil
 }
@@ -3062,14 +3066,14 @@ func (b *MachineCodeBuilder) emitTerminator(fn *ir.Function, layout *fnFrameLayo
 		} else {
 			b.emitX64Pair32("Xor32", x64RAX, x64RAX) // xor eax, eax
 		}
-		b.emitPopTryFrames(layout.inTryDepth, 0)
+		b.emitPopTryFrames(layout, layout.inTryDepth, 0)
 		b.invalidateRegCache()
 		b.registers.saved(&b.text, layout.stack, layout.regAlloc, true)
 		b.invalidateRegCache()
 		b.registers.frame(&b.text, &b.asmListing, "amd64", b.target.OS, int64(layout.frameSize), true)
 
 	case *ir.JumpTerminator:
-		b.emitPopTryFrames(layout.inTryDepth, layout.tryBlockDepth[t.Target])
+		b.emitPopTryFrames(layout, layout.inTryDepth, layout.tryBlockDepth[t.Target])
 		b.emitJmpLabel(fmt.Sprintf("%s_blk_%s", layout.fnLabel, t.Target.Label))
 
 	case *ir.BranchTerminator:
@@ -3080,13 +3084,13 @@ func (b *MachineCodeBuilder) emitTerminator(fn *ir.Function, layout *fnFrameLayo
 		if trueDepth := layout.tryBlockDepth[t.TrueBlock]; trueDepth < layout.inTryDepth {
 			fallthroughLabel := fmt.Sprintf(".try_branch_false_%d", b.nextInlineLabelID())
 			b.emitJeLabel(fallthroughLabel)
-			b.emitPopTryFrames(layout.inTryDepth, trueDepth)
+			b.emitPopTryFrames(layout, layout.inTryDepth, trueDepth)
 			b.emitJmpLabel(trueLabel)
 			b.defineLabel(fallthroughLabel)
 		} else {
 			b.emitJneLabel(trueLabel)
 		}
-		b.emitPopTryFrames(layout.inTryDepth, layout.tryBlockDepth[t.FalseBlock])
+		b.emitPopTryFrames(layout, layout.inTryDepth, layout.tryBlockDepth[t.FalseBlock])
 		b.emitJmpLabel(falseLabel)
 
 	case *ir.UnreachableTerminator:

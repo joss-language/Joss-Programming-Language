@@ -180,7 +180,31 @@ private func __joss_print_i64(int $word) : void {
     __joss_print_string(__joss_format_i64($word))
 }
 
-private func __joss_panic_report(int $word, int $frames, int $depth, int $capacity): void {
+// The throw trampoline supplies task-local slots. The first and fifth
+// words of either architecture's handler save the parent and logical depth.
+// No allocations or user calls. Failed address guards are fatal here.
+private func __joss_unwind_exception(int $word, int $head, int $exception, int $depth): int {
+    int $frame = 0
+    unsafe {
+        explicit * int $top = $head
+        $frame = * $top
+        ($frame == 0) ? {
+            return 0
+        }
+        explicit * int $parent = $frame
+        explicit * int $savedDepth = $frame + 32
+        explicit * int $value = $exception
+        explicit * int $currentDepth = $depth
+        int $previous = * $parent
+        int $restoredDepth = * $savedDepth
+        (* $value) = $word
+        (* $top) = $previous
+        (* $currentDepth) = $restoredDepth
+    }
+    return $frame
+}
+
+private func __joss_panic_report(int $word, int $frames, int $depth, int $capacity) : void {
     int $message = __joss_display_word($word)
     ($message == 0) ? {
         $message = joss_storage_base("null")

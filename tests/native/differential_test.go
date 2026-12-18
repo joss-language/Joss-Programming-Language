@@ -3732,6 +3732,61 @@ public func main(): int {
 	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "false false true 0")
 }
 
+func TestDifferential_ExceptionLoops(t *testing.T) {
+	cli := wbBuildJossCLI(t)
+	for _, name := range []string{"try_return", "try_throw"} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join("testdata", "phase3", name)
+			source, err := os.ReadFile(path + ".joss")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := os.ReadFile(path + ".stdout")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "main.joss"), source, 0600); err != nil {
+				t.Fatal(err)
+			}
+			out, stderr := jitAndAOTStreams(t, cli, dir)
+			if out != string(want) || stderr != "" {
+				t.Fatalf("stdout=%q stderr=%q expected %q", out, stderr, want)
+			}
+		})
+	}
+}
+
+func TestDifferential_ExceptionUnwind(t *testing.T) {
+	const source = `private func leaveEarly(): int {
+    try {
+        try { return 12345 } catch ($inner) { return 12 }
+    } catch ($outer) { return 13 }
+}
+private func unwindLeaf(int $i): void {
+    throw $i
+}
+private func unwindMiddle(int $i): void {
+    try { unwindLeaf($i) } catch ($inner) {
+        echo $inner
+        throw "forwarded"
+    }
+}
+public func main(): int {
+    int $i = 0
+    while ($i < 3) {
+        try { echo leaveEarly(); unwindMiddle($i) } catch ($outer) {
+            echo $outer
+            try { throw "nested" } catch ($nested) { echo $nested }
+            echo $outer
+        }
+        $i++
+    }
+    return 0
+}`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "12345 0 forwarded nested forwarded 12345 1 forwarded nested forwarded 12345 2 forwarded nested forwarded")
+}
+
 func TestDifferential_ThrownScalarValues(t *testing.T) {
 	const source = `private func fail(mixed $value): void { throw $value }
 public func main(): int {

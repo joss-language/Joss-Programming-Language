@@ -119,7 +119,7 @@ jobs:
 
       - name: Exercise host arithmetic, comparisons and JIT entry points
         if: "!cancelled()"
-        run: go test -count=1 -v ./pkg/backend/native -run 'Test(ArithmeticPlansJIT|ComparisonPlansJIT|ComparisonBranchLifetime|JossSeedLeaf|WindowsARM64AddressRelocation|ARM64WindowsCoreRuntime)'
+        run: go test -count=1 -v ./pkg/backend/native -run 'Test(SavedHandlerOffset|NativeUnwindFaultDoesNotReenterHandler|ArithmeticPlansJIT|ComparisonPlansJIT|ComparisonBranchLifetime|JossSeedLeaf|WindowsARM64AddressRelocation|ARM64WindowsCoreRuntime)'
 
       - name: Verify privileged units and transitive dependencies
         if: "!cancelled()"
@@ -164,7 +164,7 @@ jobs:
 
       - name: Check memory transfers, allocation failure and buffer ownership
         if: "!cancelled()"
-        run: go test -count=1 -v ./tests/native -run '^(TestByteViewOwner|TestNativeManagedByteStrings|TestPhase3_StringByteAtPilotMatrix|TestNative_PureJossOSMemory|TestNativeMemoryTransfer|TestNativeMemoryMapFailurePreservesState|TestNativeSharedRequestPromotion|TestNativeRequestPageReuse|TestNativeRequestArenaSwitch|TestNativeOwnedScopeLifecycle|TestNativeCheckedMemoryGrowth|TestNativeJossBufferOwner|TestDifferential_ManagedArrayGrowth|TestDifferential_ManagedScalarBoxes|TestDifferential_ArraysAndMaps|TestDifferential_TimerUnits|TestDifferential_TimerBoundaries|TestTaskTimerLifetime|TestDifferential_TimeBuiltinUsesUnixWallClock)$'
+        run: go test -count=1 -v ./tests/native -run '^(TestByteViewOwner|TestNativeManagedByteStrings|TestPhase3_StringByteAtPilotMatrix|TestNative_PureJossOSMemory|TestNativeMemoryTransfer|TestNativeMemoryMapFailurePreservesState|TestNativeSharedRequestPromotion|TestNativeRequestPageReuse|TestNativeRequestArenaSwitch|TestNativeOwnedScopeLifecycle|TestDifferential_ExceptionUnwind|TestDifferential_ExceptionLoops|TestNative_ExceptionFramesStayOnTheirOwningThread|TestNative_ReadableStackTraceOnUncaughtThrow|TestNativeCheckedMemoryGrowth|TestNativeJossBufferOwner|TestDifferential_ManagedArrayGrowth|TestDifferential_ManagedScalarBoxes|TestDifferential_ArraysAndMaps|TestDifferential_TimerUnits|TestDifferential_TimerBoundaries|TestTaskTimerLifetime|TestDifferential_TimeBuiltinUsesUnixWallClock)$'
 
       - name: Run Native Memory::* Diagnostics & Leak Growth Guard
         if: "!cancelled()"

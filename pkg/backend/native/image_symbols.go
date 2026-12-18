@@ -334,6 +334,15 @@ func (b *nativeImage) emitFloatFormat(emit func(*ir.Function) error) error {
 	return ir.EmitFloatFormat(b.prog, b.defineLabel, emit)
 }
 
+// A failed pointer guard in the unwinder cannot safely consult that same
+// handler chain again. Keep the fault message and abort through the panic path.
+func nativeExceptionTarget(fn *ir.Function) string {
+	if ir.IsExceptionUnwinder(fn) {
+		return "joss_panic"
+	}
+	return "__joss_rt_throw"
+}
+
 func nativeStackFrameText(fn *ir.Function, line int) string {
 	if fn == nil {
 		return ""
@@ -376,6 +385,11 @@ func (b *nativeImage) emitManagedOwners(target Target, label func(string), emit 
 		}
 		if err := finish(); err != nil {
 			return err
+		}
+		if b.hasRelocTarget("fn___joss_unwind_exception") {
+			if err := ir.EmitExceptionUnwind(b.prog, emit); err != nil {
+				return err
+			}
 		}
 		if b.hasRelocTarget("fn___joss_panic_report", "fn___joss_panic_text") {
 			if err := ir.EmitPanicReport(b.prog, emit); err != nil {

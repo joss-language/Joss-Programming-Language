@@ -49,6 +49,37 @@ func TestMixedPanicReportLinksTextOnce(t *testing.T) {
 	}
 }
 
+func TestExceptionUnwindOwner(t *testing.T) {
+	const name = "__joss_unwind_exception"
+	p := NewProgram("unwind")
+	count := 0
+	emit := func(f *Function) error {
+		count++
+		if f.Name != name || f.SourceFile != wordFormatSource || len(f.Params) != 4 || !f.ReturnType.Equal(TypeI64) {
+			t.Fatalf("unexpected unwind ABI: %s", f.Name)
+		}
+		for _, block := range f.Blocks {
+			for _, inst := range block.Instructions {
+				switch inst.(type) {
+				case *CallInst, *ExternCallInst:
+					t.Fatalf("unwind must remain a leaf, found %T", inst)
+				}
+			}
+		}
+		return nil
+	}
+	if err := EmitExceptionUnwind(p, emit); err != nil || count != 1 || len(p.Functions) != 0 {
+		t.Fatalf("unwind linkage: %v, count=%d", err, count)
+	}
+	for _, symbol := range []string{name, "fn_" + name} {
+		p.AddFunction(NewFunction(symbol, TypeI64))
+		if err := EmitExceptionUnwind(p, emit); err == nil || count != 1 {
+			t.Fatalf("accepted forged %s", symbol)
+		}
+		delete(p.Functions, symbol)
+	}
+}
+
 func TestPanicReportOwner(t *testing.T) {
 	const name = "__joss_panic_report"
 	p := NewProgram("panic")

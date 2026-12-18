@@ -1,0 +1,16 @@
+private func work(int $value): int {
+    try {
+        ($value >= 0) ? { throw "positive" }
+        return $value + 1
+    } catch ($error) {
+        return $value + 1
+    }
+}
+public func main(): int {
+    int $v = 0
+    while ($v < 5000000) {
+        $v = work($v)
+    }
+    echo $v
+    return 0
+}
