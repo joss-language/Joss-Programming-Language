@@ -125,6 +125,10 @@ jobs:
         if: "!cancelled()"
         run: go test -count=1 -v ./pkg/analyzer ./std -run 'Authority|Privileged|PrivilegeIsolation'
 
+      - name: Measure server compiler memory on the host
+        if: "!cancelled()"
+        run: go test -count=1 -v ./tests/native -run '^TestNativeServerCompilerMemory$'
+
       - name: Verify local keys and explicit deployment keys before application startup
         if: "!cancelled()"
         run: go test -count=1 -v ./tests/native -run '^(TestNative_LocalEnvironmentKey|TestNative_EncryptedEnvironmentStartup|TestNative_EncryptedEnvironmentBeforeStaticsWithoutEnvCall|TestPhase0_NoBuildTimeEnvSecretEmbedding)$'

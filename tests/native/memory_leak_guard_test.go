@@ -21,6 +21,41 @@ import (
 	"github.com/jossecurity/joss/std"
 )
 
+// Measure the process after lowering, at the point where a long-lived
+// server would start serving requests. RSS includes the Go host in JIT mode.
+func TestNativeServerCompilerMemory(t *testing.T) {
+	cli := wbBuildJossCLI(t)
+	dir := t.TempDir()
+	var source strings.Builder
+	source.WriteString("int $value = 0\n")
+	for i := 0; i < 512; i++ {
+		fmt.Fprintf(&source, "int $slot%d = $value + 1\n$value = $slot%d\n", i, i)
+	}
+	source.WriteString("print($value)\nprint(Memory::rss())\n")
+	if err := os.WriteFile(filepath.Join(dir, "main.joss"), []byte(source.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"0", "1"} {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		cmd := exec.CommandContext(ctx, cli, "run", "main.joss")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "JOSS_SERVER_MODE="+mode, "JOSS_HOT_RELOAD_URL=")
+		output, err := cmd.Output()
+		cancel()
+		lines := strings.Fields(string(output))
+		if err != nil || len(lines) != 2 || lines[0] != "512" {
+			t.Fatalf("server mode %s: %v, output %q", mode, err, output)
+		}
+		rss, err := strconv.ParseInt(lines[1], 10, 64)
+		if err != nil || rss <= 0 {
+			t.Fatalf("invalid RSS %q", lines[1])
+		}
+		// Scavenging and resident accounting differ by OS. Report the
+		// measured values instead of imposing a fixed Windows threshold.
+		t.Logf("%s/%s JOSS_SERVER_MODE=%s RSS=%d bytes", runtime.GOOS, runtime.GOARCH, mode, rss)
+	}
+}
+
 func TestNative_MemoryDiagnosticsInStandaloneCLI(t *testing.T) {
 	cli := wbBuildJossCLI(t)
 	for _, test := range []struct {

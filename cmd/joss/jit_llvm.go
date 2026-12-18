@@ -208,6 +208,14 @@ func announceNativeJITCacheHit() {
 	}
 }
 
+// A server can stay in native code for hours without another Go allocation.
+// Reclaim transient compilation data once, before entering the request loop.
+func releaseServerCompilerMemory() {
+	if os.Getenv("JOSS_SERVER_MODE") == "1" {
+		debug.FreeOSMemory()
+	}
+}
+
 func executeLinkedNativeJIT(cachePath string) (int, error) {
 	cmd := exec.Command(cachePath)
 	cmd.Stdout = os.Stdout
@@ -218,11 +226,7 @@ func executeLinkedNativeJIT(cachePath string) (int, error) {
 	if startErr := cmd.Start(); startErr != nil {
 		return 1, startErr
 	}
-	if os.Getenv("JOSS_SERVER_MODE") == "1" {
-		// This process now supervises only the native child. Return the heap
-		// pages used during parsing, lowering and emission to the OS once.
-		debug.FreeOSMemory()
-	}
+	releaseServerCompilerMemory()
 
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()

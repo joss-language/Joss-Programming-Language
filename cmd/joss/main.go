@@ -852,6 +852,7 @@ func executeScript(filename string) {
 	jitExe, jitErr := emitter.CompileInMemory(irProg)
 	if jitErr == nil {
 		defer jitExe.Free()
+		releaseServerCompilerMemory()
 		exitCode, execErr := jitExe.Execute()
 		if execErr != nil {
 			fmt.Fprintf(os.Stderr, "JIT execution failed: %v\n", execErr)
