@@ -37,8 +37,10 @@ private func __joss_bytes_new(int $dataPtr, int $length) : int {
         explicit * int $slot0 = $header
         explicit * int $slot1 = $header + 8
         explicit * int $slot2 = $header + 16
-        (* $slot0) = $dataPtr
-        (* $slot1) = $length
+        // Embedded assets are binary strings. Match __joss_view_init_binary
+        // so concatenation reads the payload instead of the pointer bytes.
+        (* $slot0) = - 9110039102727651320
+        (* $slot1) = $dataPtr
         (* $slot2) = $length
     }
     return $header

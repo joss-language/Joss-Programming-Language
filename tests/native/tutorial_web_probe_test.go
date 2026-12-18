@@ -47,6 +47,43 @@ func httpGetLocal(addr, path string) (string, error) {
 	return resp.String(), nil
 }
 
+func TestNativeEmbeddedBinaryImage(t *testing.T) {
+	t.Setenv("JOSS_HOT_RELOAD_URL", "")
+	t.Setenv("JOSS_SERVER_MODE", "0")
+	dir := t.TempDir()
+	images := filepath.Join(dir, "public", "images")
+	if err := os.MkdirAll(images, 0700); err != nil {
+		t.Fatal(err)
+	}
+	payload := bytes.Repeat([]byte("\x89PNG\r\n\x1a\n\x00\xff\x00"), 7000)
+	if err := os.WriteFile(filepath.Join(images, "cover.png"), payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	src := `string $response = HttpServer::handle("GET /images/cover.png HTTP/1.1\r\nHost: localhost\r\n\r\n")
+file_put_contents("response.bin", $response)
+`
+	if err := os.WriteFile(filepath.Join(dir, "main.joss"), []byte(src), 0600); err != nil {
+		t.Fatal(err)
+	}
+	exe, log, err := wbBuildWithCLI(t, dir, "main.joss", "image", "")
+	if err != nil {
+		t.Fatalf("build: %v %s", err, log)
+	}
+	// Run away from public/ so disk fallback cannot hide a broken embedded image.
+	runDir := t.TempDir()
+	if out, code, err := wbRunBinary(t, exe, runDir, nil); err != nil || code != 0 {
+		t.Fatalf("run: %v exit %d %s", err, code, out)
+	}
+	response, err := os.ReadFile(filepath.Join(runDir, "response.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers, body, ok := bytes.Cut(response, []byte("\r\n\r\n"))
+	if !ok || !bytes.HasPrefix(headers, []byte("HTTP/1.1 200 ")) || !bytes.Contains(headers, []byte("Content-Type: image/png")) || !bytes.Equal(body, payload) {
+		t.Fatalf("invalid embedded image: response=%d bytes, body=%d, want=%d", len(response), len(body), len(payload))
+	}
+}
+
 func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 	t.Setenv("JOSS_HOT_RELOAD_URL", "http://127.0.0.1:19000")
 	origWd, err := os.Getwd()
