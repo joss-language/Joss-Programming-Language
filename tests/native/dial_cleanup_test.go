@@ -18,8 +18,8 @@ import (
 )
 
 func TestNativeSocketTCPReconnectsAfterRefusedConnections(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
-		t.Skip("Socket::tcp cleanup probe requires Linux or Windows")
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		t.Skip("Socket::tcp cleanup probe requires a desktop host")
 	}
 	attempts := 32
 	if runtime.GOOS == "windows" {

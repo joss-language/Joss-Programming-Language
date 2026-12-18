@@ -417,11 +417,12 @@ func (b *MachineCodeBuilder) emitSocketDial() {
 		b.emitX64Form("Mov", x64RDI, x64RCX)
 		b.emitX64Memory("Load", x64RSI, x64R10, int32(addrOffset))
 		b.emitX64Form("ReadRegister32ExtOffset8", x64RDX, x64R10, 16)
-		b.emitSocketSyscall(42, 98)
-		b.emitX64Form("Syscall")
 		if b.target.OS == "darwin" {
-			b.emitJbLabel(".dial_connect_fail")
+			b.emitPlatformImportCall("c", "connect")
+			b.emitX64Form("SignExtend32", x64RAX, x64RAX)
 		} else {
+			b.emitSocketSyscall(42, 98)
+			b.emitX64Form("Syscall")
 			b.emitX64Form("Test", x64RAX, x64RAX)
 			b.emitJneLabel(".dial_connect_fail")
 		}

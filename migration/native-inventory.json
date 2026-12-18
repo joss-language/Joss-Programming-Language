@@ -14433,7 +14433,7 @@
             "emitCall(accept)"
           ],
           "go_selection": {
-            "registers.write": 5
+            "registers.write": 6
           }
         },
         {
@@ -15770,7 +15770,7 @@
             "__joss_socket_connect_cancellable"
           ],
           "go_selection": {
-            "emitX64Form": 39,
+            "emitX64Form": 40,
             "emitX64Memory": 9,
             "emitX64Pair32": 3
           }

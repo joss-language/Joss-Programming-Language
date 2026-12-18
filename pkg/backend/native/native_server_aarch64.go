@@ -23,7 +23,6 @@ func (b *ARM64Builder) emitNativeServer() {
 		sysBind = 0x2000068
 		sysListen = 0x200006A
 		sysAccept = 0x200001E // SYS_accept on Darwin
-		sysConnect = 0x2000062
 		sysRead = 0x2000003
 		sysWrite = 0x2000004
 		sysClose = 0x2000006
@@ -221,17 +220,17 @@ func (b *ARM64Builder) emitNativeServer() {
 		}
 		if cancellable {
 			b.emitCall("__joss_socket_connect_cancellable")
+		} else if darwin {
+			// Match the blocking path of the Darwin cancellation adapter.
+			b.emitDynamicImportCall("c", "connect")
+			b.registers.write(&b.text, "arm64.Sxtw", regX0, regX0)
 		} else {
 			call("connect", sysConnect)
-			if darwin {
-				b.emitBranchCond(condCS, ".arm_dial_connect_fail")
-			} else {
-				if windows {
-					b.registers.write(&b.text, "arm64.MovW", regX0, regX0)
-				}
-				b.emitCmp(regX0, regXZR)
-				b.emitBranchCond(condNE, ".arm_dial_connect_fail")
+			if windows {
+				b.registers.write(&b.text, "arm64.MovW", regX0, regX0)
 			}
+			b.emitCmp(regX0, regXZR)
+			b.emitBranchCond(condNE, ".arm_dial_connect_fail")
 			b.emitBranch(".arm_dial_connect_ret")
 			b.defineLabel(".arm_dial_connect_fail")
 			b.emitLoadImm64(regX0, ^uint64(0))
