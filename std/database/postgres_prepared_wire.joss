@@ -687,5 +687,4 @@ private static func readCString(JossBytes $packet, int $offset): map {
 }
 }
 
-
 }

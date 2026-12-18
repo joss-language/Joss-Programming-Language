@@ -124,5 +124,4 @@ private static func real(JossBytes $record, int $offset): map {
 }
 }
 
-
 }

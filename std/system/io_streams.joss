@@ -67,11 +67,13 @@ private func __joss_read_stream(map $stream, int $bytes) : string {
         JossOS::freeRaw($buf)
     }
     int $n = JossOS::freadRaw($buf, 1, $bytes, $fp)
-    ($n <= 0) ? { return "" }
+    ($n <= 0) ? {
+        return ""
+    }
     return __joss_view_snapshot($buf, $n)
 }
 
-public func __joss_host_FileStream_write(map $stream, string $data): int {
+public func __joss_host_FileStream_write(map $stream, string $data) : int {
     JossNativeChannel ? $permit = $stream ["cursorPermit"]
     ($permit != null) ? {
         return intval(__joss_with_stream_cursor($permit, func() : int {
@@ -202,7 +204,9 @@ private func __joss_read_stream_line(map $stream, bool $buffered = false) : stri
     guard ($buf != 0) : {
         return ""
     }
-    defer { JossOS::freeRaw($buf) }
+    defer {
+        JossOS::freeRaw($buf)
+    }
     while (true) {
         int $n = JossOS::freadRaw($buf, 1, $capacity, $fp)
         ($n <= 0) ? {

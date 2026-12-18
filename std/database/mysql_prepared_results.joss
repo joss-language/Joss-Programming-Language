@@ -234,8 +234,6 @@ return {"value" : strval($value), "next" : $offset + $width
 }
 }
 
-
-
 private static func readFloat32(JossBytes $packet, int $offset) : map {
     guard ($offset + 4 <= $packet->len()) : {
         throw "Invalid MySQL FLOAT result: truncated value"
@@ -279,7 +277,7 @@ private static func readFloat64(JossBytes $packet, int $offset) : map {
 }
 }
 
-private static func readTemporal(JossBytes $packet, int $offset, int $type): map {
+private static func readTemporal(JossBytes $packet, int $offset, int $type) : map {
     guard ($offset < $packet->len()) : {
         throw "Invalid MySQL temporal result: missing length"
     }

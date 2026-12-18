@@ -607,7 +607,9 @@ private static func utf16(JossBytes $payload, int $offset, int $bytes): string {
                 throw "Invalid SQL Server UTF-16 low surrogate"
             }
         }
-        foreach (__joss_utf8_scalar_bytes($codepoint) as $octet) { $out->appendByte($octet) }
+        foreach (__joss_utf8_scalar_bytes($codepoint) as $octet) {
+            $out->appendByte($octet)
+        }
         $i = $i + 2
     }
     return $out->toString()

@@ -68,7 +68,7 @@ public func __joss_builtin_base64_encode(string $s) : string {
     return $out->toString()
 }
 
-public func __joss_builtin_chr(int $code) : string {
+public func __joss_builtin_chr(int $code): string {
     return __joss_byte_string($code)
 }
 
