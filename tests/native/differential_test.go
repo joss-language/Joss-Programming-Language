@@ -1,12 +1,14 @@
 package native_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"math"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -5239,4 +5241,57 @@ echo $db->warning
 			t.Fatalf("missing %q or unexpected warning: %q %q", want, out, stderr)
 		}
 	}
+}
+
+func TestDifferential_RedisFrames(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	done := make(chan struct{})
+	defer func() { ln.Close(); <-done }()
+	go func() {
+		defer close(done)
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			func() {
+				defer c.Close()
+				c.SetDeadline(time.Now().Add(5 * time.Second))
+				args, err := readRESPCommand(bufio.NewReader(c))
+				if err != nil || len(args) != 2 || args[0] != "GET" {
+					t.Errorf("GET %q: %v", args, err)
+					return
+				}
+				replies := map[string]string{
+					"ñ": "$6\r\nñ\r\n\x00x\r\n", "empty": "$0\r\n\r\n", "nil": "$-1\r\n",
+					"bad": "$x\r\n\r\n", "end": "$1\r\nx\n\r", "short": "$9\r\nx", "error": "-ERR failure\r\n", "limit": "$536870913\r\n", "type": "+OK\r\n"}
+				switch args[1] {
+				case "split":
+					for _, s := range []string{"$", "5\r", "\nh", "ell", "o\r", "\n"} {
+						fmt.Fprint(c, s)
+						time.Sleep(2 * time.Millisecond)
+					}
+				case "big":
+					fmt.Fprintf(c, "$80000\r\n%s\r\n", strings.Repeat("abcd", 20000))
+				default:
+					fmt.Fprint(c, replies[args[1]])
+				}
+			}()
+		}
+	}()
+	src := fmt.Sprintf(`
+Redis::connect(%q)
+print(base64_encode(strval(Redis::get("ñ"))))
+print(strval(Redis::get("empty") === ""))
+print(Redis::get("split"))
+print(strval(Redis::get("big") == str_repeat("abcd", 20000)))
+foreach (["nil","bad","end","short","error","limit","type"] as $key) {
+    print(strval(Redis::get($key) === null))
+}
+`, ln.Addr().String())
+	assertManagedOutput(t, []byte(src), "w7ENCgB4\ntrue\nhello\n"+strings.Repeat("true\n", 8))
 }

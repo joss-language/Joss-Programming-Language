@@ -423,47 +423,6 @@ private func __joss_ensure_parent_dir(string $filePath) : void {
     }
 }
 
-private func __joss_resp_cmd(array<string> $args) : string {
-    string $out = "*" . strval(count($args)) . "\r\n"
-    foreach ($args as $a) {
-        string $s = strval($a)
-        $out = $out . "$" . strval(strlen($s)) . "\r\n" . $s . "\r\n"
-    }
-    return $out
-}
-
-private func __joss_session_redis_connect() : mixed {
-    string $host = trim(env("REDIS_HOST", "127.0.0.1"))
-    (strlen($host) == 0) ? {
-        $host = "127.0.0.1"
-    }
-    int $port = intval(env("REDIS_PORT", "6379"))
-    ($port <= 0) ? {
-        $port = 6379
-    }
-    mixed $fd = __joss_tcp_connect($host, $port, 3000)
-    ($fd == null) ? {
-        return null
-    }
-    string $pass = env("REDIS_PASSWORD", "")
-    (strlen($pass) > 0) ? {
-        (__joss_tcp_write($fd, __joss_resp_cmd(["AUTH", $pass])) < 0) ? {
-            __joss_tcp_close($fd)
-            return null
-        }
-        __joss_tcp_read_line($fd)
-    }
-    string $db = trim(env("REDIS_DB", ""))
-    (strlen($db) > 0) ? {
-        (__joss_tcp_write($fd, __joss_resp_cmd(["SELECT", $db])) < 0) ? {
-            __joss_tcp_close($fd)
-            return null
-        }
-        __joss_tcp_read_line($fd)
-    }
-    return $fd
-}
-
 public func __joss_session_load(string $id, string $driver = "file") : map {
     JossSessionRuntimeState::$lastError = ""
     string $drv = __joss_effective_session_driver($driver)
@@ -500,29 +459,18 @@ return {
 }
 }
 ($drv == "redis") ? {
-    mixed $fd = __joss_session_redis_connect()
-    ($fd == null) ? {
-        JossSessionRuntimeState::$lastError = "redis connection failed"
+    mixed $payload = __joss_redis_session_get($id)
+    ($payload === null) ? {
+        JossSessionRuntimeState::$lastError = "redis GET failed"
         return {
     }
 }
-defer __joss_tcp_close($fd)
-(__joss_tcp_write($fd, __joss_resp_cmd(["GET", "session:" . $id])) < 0) ? {
-    JossSessionRuntimeState::$lastError = "redis GET write failed"
-    return {
-}
-}
-string $resp = __joss_tcp_read($fd, 32768)
-mixed $nl = strpos($resp, "\r\n")
-($nl !== false && str_starts_with($resp, "$")) ? {
-    int $len = intval(substr($resp, 1, intval($nl) - 1))
-    ($len > 0) ? {
-        string $payload = substr($resp, intval($nl) + 2, $len)
-        var $decodedR = json_decode($payload)
-        (is_map($decodedR)) ? {
-            return $decodedR
-        }
+($payload !== "") ? {
+    mixed $decodedR = json_decode(strval($payload))
+    (is_map($decodedR)) ? {
+        return $decodedR
     }
+    JossSessionRuntimeState::$lastError = "invalid redis session data"
 }
 return {
 }
@@ -587,21 +535,14 @@ public func __joss_session_save(string $id, mixed $driverOrData, mixed $maybeDat
         return false
     }
     ($drv == "redis") ? {
-        mixed $fd = __joss_session_redis_connect()
-        ($fd == null) ? {
-            JossSessionRuntimeState::$lastError = "redis connection failed"
-            return false
-        }
-        defer __joss_tcp_close($fd)
         int $ttl = intval(env("SESSION_TTL_SECONDS", "2592000"))
         ($ttl <= 0) ? {
             $ttl = 2592000
         }
-        (__joss_tcp_write($fd, __joss_resp_cmd(["SETEX", "session:" . $id, strval($ttl), json_encode($data)])) < 0) ? {
-            JossSessionRuntimeState::$lastError = "redis SETEX write failed"
+        (!__joss_redis_session_set($id, json_encode($data), $ttl)) ? {
+            JossSessionRuntimeState::$lastError = "redis SETEX failed"
             return false
         }
-        __joss_tcp_read_line($fd)
         return true
     }
     bool $prevArenaFile = joss_req_arena_pause()

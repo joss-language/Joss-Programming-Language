@@ -417,7 +417,19 @@ bool $fl = Redis::flush();
 print("FLUSH:" . strval($fl) . "|AFTER:" . strval(Redis::has("k_flush_a")) . "," . strval(Redis::has("k_flush_b")));
 `, addr)
 
-	wbRunCLISourceAcrossBackends(t, "redis_parity", src, []string{"llvm"}, nil)
+	want := `CONN:true
+SET:true,true
+GET1:hello_redis
+GET2:expiring_val
+HAS1:true
+HAS_MISSING:false
+TTL_OK:true
+DEL:true|HAS_AFTER_DEL:false
+FORGET:true|HAS_AFTER_FORGET:false
+MISS_IS_NULL:true
+FLUSH:true|AFTER:false,false
+`
+	assertManagedOutput(t, []byte(src), want)
 }
 
 func TestNativeParity_ConsoleColors(t *testing.T) {

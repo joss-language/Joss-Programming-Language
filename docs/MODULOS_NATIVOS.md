@@ -130,8 +130,8 @@ puede recibir hot reload en desarrollo.
 | `SQLite::open(ruta)`, `query(sql,[bindings])`, `close()` | Conexión SQLite nativa; open/close bool, query colección o null e impresión de error. Conserva conexión en la instancia. |
 | `Cache::put(clave,valor,[segundos=60])` | Cache global en memoria del proceso; true o null por argumentos inválidos. No persistente. |
 | `Cache::get(clave,[default])`, `has(clave)`, `forget(clave)` | get retorna valor/default/null. Entrada expirada retorna null aun si se entregó default. has bool; forget true/null. |
-| `Redis::connect(host,[password,db])` | Configura cliente; también auto-conecta con REDIS_URL o REDIS_HOST. Requiere Redis externo. |
-| `Redis::set(clave,valor,[ttl])`, `get(clave)`, `has(clave)` | Escritura, lectura o existencia; ausencia/errores pueden producir null/false. Revisa serialización antes de asumir el tipo recuperado. |
+| `Redis::connect(host,[password,db])` | Configura host:puerto para el cliente. Sin configuración manual se usan REDIS_HOST, REDIS_PORT, REDIS_USER, REDIS_PASSWORD y REDIS_DB. Las sesiones usan siempre el entorno. |
+| `Redis::set(clave,valor,[ttl])`, `get(clave)`, `has(clave)` | RESP2 nativo. get conserva los bytes, incluida la cadena vacía, y devuelve null ante ausencia o error. TTL en segundos. |
 | `Redis::del(clave)`, `forget(clave)`, `ttl(clave)`, `flush()` | Borrado, TTL en segundos (-1 sin expiración, -2 ausente); flush vacía la DB Redis actual. |
 | `UserStorage::put(token,nombre,contenido)` | Bool; almacenamiento local/OCI seleccionado por entorno; requiere configuración y tablas internas. |
 | `UserStorage::get(token,nombre)`, `getToFile(token,nombre,destino)`, `delete(token,nombre)` | String/null, bool y bool respectivamente. Token puede ser usuario con user_token. |
