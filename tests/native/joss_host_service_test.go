@@ -393,27 +393,31 @@ func TestNativeJSONDecodeUsesPureJossOwner(t *testing.T) {
 	if issues := p.Diagnostics(); len(issues) > 0 {
 		t.Fatalf("parse JSON owner program: %v", issues)
 	}
-	units := append([]analyzer.SourceUnit{{Path: "main.joss", Program: mainProgram}}, std.GetStdlibUnits()...)
-	prepared := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
-	if prepared.HasErrors() {
-		t.Fatalf("analyze JSON owner program: %v", prepared.Diagnostics)
-	}
-	program, err := ir.LowerAndVerify(prepared, "json_decode_owner", nil)
-	if err != nil {
-		t.Fatalf("lower JSON owner program: %v", err)
-	}
-	for _, function := range program.Functions {
-		for _, block := range function.Blocks {
-			for _, instruction := range block.Instructions {
-				if builtin, ok := instruction.(*ir.CallBuiltinInst); ok && builtin.BuiltinID == "json_decode" {
-					owner := program.Functions["__joss_builtin_json_decode"]
-					t.Fatalf("json_decode remained a backend builtin instead of a shared Joss call (owner=%v, dest=%v, args=%v)", owner, builtin.Dest, builtin.Args)
-				}
-				if call, ok := instruction.(*ir.CallHostServiceInst); ok && call.ClassName == "JSON" && (call.MethodName == "parse" || call.MethodName == "decode") {
-					t.Fatalf("JSON::%s remained a platform host call", call.MethodName)
+	// CPU accounting uses target-specific clocks even when tracing is disabled.
+	lowerJSON := func(target backend.Target) *ir.Program {
+		units := append([]analyzer.SourceUnit{{Path: "main.joss", Program: mainProgram}}, std.GetStdlibUnitsForTarget(target.OS, target.Arch)...)
+		prepared := analyzer.PrepareProgram(units, core.BuildAnalysisEnvironment())
+		if prepared.HasErrors() {
+			t.Fatalf("analyze JSON owner program: %v", prepared.Diagnostics)
+		}
+		program, err := ir.LowerAndVerify(prepared, "json_decode_owner", nil)
+		if err != nil {
+			t.Fatalf("lower JSON owner program: %v", err)
+		}
+		for _, function := range program.Functions {
+			for _, block := range function.Blocks {
+				for _, instruction := range block.Instructions {
+					if builtin, ok := instruction.(*ir.CallBuiltinInst); ok && builtin.BuiltinID == "json_decode" {
+						owner := program.Functions["__joss_builtin_json_decode"]
+						t.Fatalf("json_decode remained a backend builtin instead of a shared Joss call (owner=%v, dest=%v, args=%v)", owner, builtin.Dest, builtin.Args)
+					}
+					if call, ok := instruction.(*ir.CallHostServiceInst); ok && call.ClassName == "JSON" && (call.MethodName == "parse" || call.MethodName == "decode") {
+						t.Fatalf("JSON::%s remained a platform host call", call.MethodName)
+					}
 				}
 			}
 		}
+		return program
 	}
 	for _, target := range []backend.Target{
 		{OS: "linux", Arch: "amd64"}, {OS: "linux", Arch: "arm64"},
@@ -421,11 +425,13 @@ func TestNativeJSONDecodeUsesPureJossOwner(t *testing.T) {
 		{OS: "darwin", Arch: "amd64"}, {OS: "darwin", Arch: "arm64"},
 		{OS: "android", Arch: "arm64"},
 	} {
+		program := lowerJSON(target)
 		if _, _, err := backend.SelectCodeEmitter(target, false).Compile(program); err != nil {
 			t.Errorf("JSON decoder AOT compile for %s failed: %v", target.DashString(), err)
 		}
 	}
 
+	program := lowerJSON(backend.HostTarget())
 	jitExecutable, err := backend.SelectCodeEmitter(backend.HostTarget(), true).CompileInMemory(program)
 	if err != nil {
 		t.Fatalf("JIT compile JSON owner program: %v", err)
