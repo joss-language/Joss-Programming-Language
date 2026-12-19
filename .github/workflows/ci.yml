@@ -134,6 +134,15 @@ jobs:
       - name: Architectural Contract Gate
         run: go test -v -count=1 ./tests/architecture
 
+      - name: Test native and legacy installer layouts
+        if: runner.os != 'Windows'
+        run: bash install/test-install.sh
+
+      - name: Test native and legacy Windows installer layouts
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./install/test-install.ps1
+
       - name: Full test suite
         # Keep cold CLI builds from competing with timed migration checks on Windows.
         run: go test ${{ runner.os == 'Windows' && '-p 1' || '' }} -timeout 45m ./...

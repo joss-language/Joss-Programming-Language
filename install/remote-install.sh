@@ -152,18 +152,18 @@ install_jossecurity() {
         return 1
     fi
 
-    RUNNERS_SOURCE=$(find "$TEMP_DIR" -type d -name runners -print -quit)
-    if [ -z "$RUNNERS_SOURCE" ]; then
-        log ERROR "[X] Legacy runners directory not found in release package."
-        return 1
+    # Native releases are self-contained. Only older archives ship runners.
+    local RUNNERS_SOURCE
+    RUNNERS_SOURCE="$(dirname "$BINARY_PATH")/runners"
+    if [ -d "$RUNNERS_SOURCE" ]; then
+        if ! run_privileged rm -rf "$INSTALL_DIR/runners" ||
+           ! run_privileged mkdir -p "$INSTALL_DIR/runners" ||
+           ! run_privileged cp -R "$RUNNERS_SOURCE/." "$INSTALL_DIR/runners/" ||
+           ! run_privileged find "$INSTALL_DIR/runners" -type f -exec chmod +x {} +; then
+            log ERROR "[X] Failed to install legacy runners in $INSTALL_DIR/runners."
+            return 1
+        fi
     fi
-    if ! run_privileged rm -rf "$INSTALL_DIR/runners" ||
-       ! run_privileged mkdir -p "$INSTALL_DIR/runners" ||
-       ! run_privileged cp -R "$RUNNERS_SOURCE/." "$INSTALL_DIR/runners/"; then
-        log ERROR "[X] Failed to install legacy runners in $INSTALL_DIR/runners."
-        return 1
-    fi
-    run_privileged find "$INSTALL_DIR/runners" -type f -exec chmod +x {} \;
 
     # Instalar toolchain nativo empaquetado (solo la arquitectura del host) si existe en el paquete
     TOOLCHAIN_SOURCE=$(find "$TEMP_DIR" -type d -name toolchain -print -quit)

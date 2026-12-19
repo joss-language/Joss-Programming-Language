@@ -1,6 +1,6 @@
 # Instalación oficial
 
-Los instaladores remotos descargan dos artefactos del último release: el runtime de la plataforma y `jossecurity-vscode.zip`. El SDK multilenguaje legacy ya no forma parte de la distribución.
+Los instaladores remotos descargan el runtime de la plataforma. En escritorio también descargan `jossecurity-vscode.zip`. En Termux solo se instala el binario Android en `$PREFIX/bin/joss`. Los paquetes nativos son autónomos. Los instaladores copian la carpeta `runners` únicamente si se incluye junto al binario en un paquete antiguo.
 
 ## Windows
 

@@ -174,16 +174,15 @@ function Install-JosSecurity {
 
         Copy-Item -Path $binaryPath.FullName -Destination "$InstallDir\joss.exe" -Force
 
-        $runnerRoot = Get-ChildItem -Path $TempDir -Directory -Filter "runners" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-        if ($null -eq $runnerRoot) {
-            Write-Log "[X] Legacy runners directory not found in release package" "ERROR"
-            return $false
+        # Native releases are self-contained. Only older archives ship runners.
+        $runnerRoot = Join-Path $binaryPath.DirectoryName "runners"
+        if (Test-Path -LiteralPath $runnerRoot -PathType Container) {
+            $installedRunners = Join-Path $InstallDir "runners"
+            if (Test-Path -LiteralPath $installedRunners) {
+                Remove-Item -LiteralPath $installedRunners -Recurse -Force
+            }
+            Copy-Item -LiteralPath $runnerRoot -Destination $installedRunners -Recurse -Force
         }
-        $installedRunners = Join-Path $InstallDir "runners"
-        if (Test-Path -LiteralPath $installedRunners) {
-            Remove-Item -LiteralPath $installedRunners -Recurse -Force
-        }
-        Copy-Item -LiteralPath $runnerRoot.FullName -Destination $installedRunners -Recurse -Force
 
         # Instalar toolchain nativo empaquetado (solo la arquitectura del host) si existe en el paquete
         $toolchainRoot = Get-ChildItem -Path $TempDir -Directory -Filter "toolchain" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
