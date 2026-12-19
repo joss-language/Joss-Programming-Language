@@ -1,6 +1,7 @@
 // ZIP32 with stored and RFC 1951 entries. Require a fresh destination so
 // pre-existing links cannot redirect extraction. Never honor archive modes.
-public func __joss_host_Zip_extract(string $zipPath, string $destination): bool {
+// JIT and AOT share this implementation. The reference evaluator owns its file handles.
+public func __joss_native_Zip_extract(string $zipPath, string $destination): bool {
     return JossZipArchive::extractSelected($zipPath, $destination, [])
 }
 
