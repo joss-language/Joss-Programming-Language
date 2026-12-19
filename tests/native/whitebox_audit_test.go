@@ -1665,7 +1665,8 @@ Router::ws("/ws/chat", "WsCtrl@chat")
 		mainSrc := `
 public class WsCtrl {
 	public func info(): string {
-		return strval(Memory::gcStats()["collections"])
+		var $stats = Memory::gcStats()
+		return strval($stats["collections"]) . " " . strval($stats["worker_capacity"])
 	}
 	public func chat(): void {
 		print("WS_ARENA:" . strval(Memory::arenaUsed()))
@@ -1700,8 +1701,8 @@ public class Main {
 		}
 		infoBytes, _ := io.ReadAll(infoResp.Body)
 		_ = infoResp.Body.Close()
-		var collectionsBefore int
-		if _, err := fmt.Sscan(string(infoBytes), &collectionsBefore); infoResp.StatusCode != http.StatusOK || err != nil {
+		var collectionsBefore, workers int
+		if _, err := fmt.Sscan(string(infoBytes), &collectionsBefore, &workers); infoResp.StatusCode != http.StatusOK || err != nil {
 			t.Fatalf("GET /ws-info status=%d body=%q, parse error=%v", infoResp.StatusCode, infoBytes, err)
 		}
 
@@ -1789,7 +1790,20 @@ public class Main {
 				t.Fatalf("pong %d: opcode=%d, payload=%q, error=%v", i, op, data, err)
 			}
 		}
-		_ = conn.Close()
+		// Admission is a GC safepoint only while all workers are parked. Keep
+		// the reader waiting for a frame instead of racing disconnect cleanup.
+		// A single worker must finish the upgrade before serving HTTP again.
+		if workers == 1 {
+			if err := wsWriteMaskedFrame(conn, 8, nil); err != nil {
+				t.Fatal(err)
+			}
+			if op, data, err := wsReadFrame(br); err != nil || op != 8 || len(data) != 0 {
+				t.Fatalf("close: opcode=%d payload=%q error=%v", op, data, err)
+			}
+			if _, err := br.ReadByte(); err != io.EOF {
+				t.Fatalf("expected EOF after close, got %v", err)
+			}
+		}
 		statsResp, err := (&http.Client{Timeout: 3 * time.Second}).Get(base + "/ws-info")
 		if err != nil {
 			t.Fatalf("GET /ws-info after frames: %v", err)
@@ -1800,6 +1814,15 @@ public class Main {
 		if _, err := fmt.Sscan(string(stats), &collectionsAfter); statsResp.StatusCode != http.StatusOK || err != nil || collectionsAfter <= collectionsBefore {
 			t.Errorf("expected collection during WebSocket traffic, before=%d after=%q status=%d parse error=%v", collectionsBefore, stats, statsResp.StatusCode, err)
 		}
+		if workers > 1 {
+			if err := wsWriteMaskedFrame(conn, 9, pingPayload); err != nil {
+				t.Fatal(err)
+			}
+			if op, data, err := wsReadFrame(br); err != nil || op != 10 || !bytes.Equal(data, pingPayload) {
+				t.Fatalf("pong after GC: opcode=%d payload=%q error=%v", op, data, err)
+			}
+		}
+		_ = conn.Close()
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		if !strings.Contains(strings.ReplaceAll(logs.String(), "\r\n", "\n"), "WS_ARENA:0\n") {
