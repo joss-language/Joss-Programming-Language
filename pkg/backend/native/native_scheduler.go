@@ -181,10 +181,11 @@ func (b *MachineCodeBuilder) emitX64TaskEntry() {
 	b.emitCallLabel("__joss_thread_context_install")
 	if publishCompletion {
 		b.emitX64Memory("Load", x64RCX, x64RBX, int32(tcbFuture)) // mov rcx, [rbx+tcbFuture]
-		b.emitCallLabel("__joss_future_complete")
+		b.emitCallLabel("fn___joss_future_notify")
+	} else {
+		b.emitLeaRDXData(dataOffGCActiveThreads)
+		b.emitX64Form("AtomicDecrement64", x64RDX)
 	}
-	b.emitLeaRDXData(dataOffGCActiveThreads)
-	b.emitX64Form("AtomicDecrement64", x64RDX) // lock dec qword ptr [rdx]
 	b.emitX64Form("Write64At", x64RBX, uint32(tcbStatus), uint32(taskStatusDone))
 	b.emitX64Memory("Load", x64RAX, x64RBX, int32(tcbContext))           // mov rax, [rbx+tcbContext]
 	b.emitX64Form("LoadOffset32", x64RDX, x64RAX, dataOffSchedWorkerCtx) // mov rdx, [rax+dataOffSchedWorkerCtx]
@@ -1180,9 +1181,10 @@ func (b *ARM64Builder) emitARM64TaskEntry() {
 	b.emitCall("__joss_thread_context_install")
 	if publishCompletion {
 		b.emitLdr(regX0, regX19, tcbFuture)
-		b.emitCall("__joss_future_complete")
+		b.emitCall("fn___joss_future_notify")
+	} else {
+		b.emitGCWorkerCountChange(".arm_task_gc_release", false)
 	}
-	b.emitGCWorkerCountChange(".arm_task_gc_release", false)
 	b.emitLoadImm64(regX0, taskStatusDone)
 	b.emitStr(regX0, regX19, tcbStatus)
 	b.emitLdr(regX2, regX19, tcbContext)

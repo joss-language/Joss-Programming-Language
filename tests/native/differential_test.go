@@ -3084,6 +3084,48 @@ print(await($writer) === true)
 	}
 }
 
+func TestDifferential_NativeFutureCollectionAfterAwait(t *testing.T) {
+	const source = `
+__joss_http_request_begin()
+string $body = str_repeat("a", 25)
+int $length = strlen($body)
+__joss_http_request_end()
+int $i = 0
+while ($i < 128) {
+    var $future = async { return 1 }
+    int $result = intval(await($future))
+    int $before = Memory::gcStats()["collections"]
+    Memory::gcCollect()
+    ($length != 25 || $result != 1 || Memory::gcStats()["collections"] <= $before) ? {
+        throw "GC unavailable after await"
+    }
+    $i++
+}
+print($i)
+`
+	dir := t.TempDir()
+	file := filepath.Join(dir, "future_collect.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	bin, output, err := wbBuildWithCLI(t, dir, file, "future_collect", "native")
+	if err != nil {
+		t.Fatalf("build: %v\n%s", err, output)
+	}
+	for _, args := range [][]string{{wbBuildJossCLI(t), "run", file, "--no-watch"}, {bin}} {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
+		cmd.Dir = dir
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		cancel()
+		if err != nil || string(out) != "128\n" || stderr.Len() != 0 {
+			t.Fatalf("%v: stdout=%q stderr=%q err=%v", args, out, stderr.String(), err)
+		}
+	}
+}
+
 func TestDifferential_NativeFutureRethrowsAtAwait(t *testing.T) {
 	const source = `
 private func observe(mixed $task): bool {

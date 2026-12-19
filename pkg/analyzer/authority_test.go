@@ -161,6 +161,7 @@ func TestMemoryAuthorityRequiresDirectUnsafeExternCall(t *testing.T) {
 		`unsafe { __joss_sched_event_pool(1, 2) }`,
 		`unsafe { joss_sched_event_lock() }`,
 		`unsafe { joss_sched_event_unlock() }`,
+		`unsafe { joss_future_publish(1) }`,
 		`unsafe { joss_future_wait_lock() }`,
 		`unsafe { joss_future_wait_unlock() }`,
 		`unsafe { __joss_channel_wait_event(1) }`,

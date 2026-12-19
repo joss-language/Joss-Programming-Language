@@ -331,6 +331,7 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	"__joss_future_for_cancel":  domainFuture,
 	"__joss_future_wait_update": domainFuture,
 	"__joss_future_wait":        domainFuture,
+	"joss_future_publish":       domainFuture,
 	"joss_future_wait_lock":     domainFuture,
 	"joss_future_wait_unlock":   domainFuture,
 	"__joss_channel_wait_event": domainChannel,

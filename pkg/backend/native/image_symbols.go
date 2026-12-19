@@ -309,7 +309,7 @@ func (b *nativeImage) emitFutureIO(target Target, emit func(*ir.Function) error)
 // same internal argument convention even on System V hosts.
 func internalRuntimeSymbol(symbol string) bool {
 	switch symbol {
-	case "joss_channel_share_request", "joss_channel_is_valid", "joss_future_wait_lock", "joss_future_wait_unlock":
+	case "joss_channel_share_request", "joss_channel_is_valid", "joss_future_wait_lock", "joss_future_wait_unlock", "joss_future_publish":
 		return true
 	case "__joss_os_alloc_pages", "__joss_os_free_pages":
 		return true

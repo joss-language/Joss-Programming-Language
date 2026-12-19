@@ -108,6 +108,7 @@
       "std/mem/diagnostics.joss:joss_memory_gc_stat_raw": 1,
       "std/mem/diagnostics.joss:joss_memory_rss_raw": 1,
       "std/mem/diagnostics.joss:joss_native_worker_capacity": 1,
+      "std/mem/future_wait.joss:joss_future_publish": 1,
       "std/mem/future_wait.joss:joss_future_wait_lock": 1,
       "std/mem/future_wait.joss:joss_future_wait_unlock": 1,
       "std/mem/managed_array.joss:__joss_managed_alloc": 1,
@@ -2734,10 +2735,29 @@
         }
       ]
     },
+    "extern:joss_future_publish": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/mem/future_wait.joss:__joss_future_notify"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/future_wait.joss:joss_future_publish",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "joss_future_publish"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
     "extern:joss_future_wait_lock": {
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/mem/future_wait.joss:__joss_future_notify",
         "std/mem/future_wait.joss:__joss_future_wait"
       ],
       "variants": [
@@ -2756,6 +2776,7 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/mem/future_wait.joss:__joss_future_notify",
         "std/mem/future_wait.joss:__joss_future_wait"
       ],
       "variants": [
@@ -7549,9 +7570,9 @@
           ],
           "references": [
             "__joss_ctx_switch",
-            "__joss_future_complete",
             "__joss_future_invoke",
             "__joss_thread_context_install",
+            "fn___joss_future_notify",
             "fn___joss_linux_file_ring_cleanup",
             "joss_req_arena_release"
           ]
@@ -10283,9 +10304,10 @@
       "callers": [
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
+        "std/mem/future_wait.joss:__joss_future_notify",
         "std/mem/future_wait.joss:__joss_future_wait",
         "symbol:__joss_future_await_ready",
-        "symbol:__joss_future_complete",
+        "symbol:joss_future_publish",
         "symbol:joss_future_wait_lock",
         "symbol:joss_future_wait_unlock"
       ],
@@ -10302,8 +10324,12 @@
             "native:Builder.emitCmp",
             "native:Builder.emitEpilog",
             "native:Builder.emitFutureCancelLock",
+            "native:Builder.emitGCParkedLock",
+            "native:Builder.emitGCParkedUnlock",
+            "native:Builder.emitGCWorkerCountChange",
             "native:Builder.emitLdr",
             "native:Builder.emitLoadDataAddr",
+            "native:Builder.emitLoadImm64",
             "native:Builder.emitMovReg",
             "native:Builder.emitProlog",
             "native:Builder.emitRet",
@@ -10312,17 +10338,16 @@
           ],
           "labels": [
             "__joss_future_await_ready",
-            "__joss_future_complete",
+            "joss_future_publish",
             "joss_future_wait_lock",
             "joss_future_wait_unlock"
           ],
           "references": [
-            "fn___joss_future_notify",
             "fn___joss_future_wait",
             "fn_check_cancellation"
           ],
           "go_selection": {
-            "registers.write": 4
+            "registers.write": 3
           }
         },
         {
@@ -10333,6 +10358,8 @@
             "native:Builder.defineLabel",
             "native:Builder.emitCallLabel",
             "native:Builder.emitFutureCancelLock",
+            "native:Builder.emitGCParkedLock",
+            "native:Builder.emitGCParkedUnlock",
             "native:Builder.emitJneLabel",
             "native:Builder.emitLeaRDXData",
             "native:Builder.emitMovX64",
@@ -10342,17 +10369,16 @@
           ],
           "labels": [
             "__joss_future_await_ready",
-            "__joss_future_complete",
+            "joss_future_publish",
             "joss_future_wait_lock",
             "joss_future_wait_unlock"
           ],
           "references": [
-            "fn___joss_future_notify",
             "fn___joss_future_wait",
             "fn_check_cancellation"
           ],
           "go_selection": {
-            "emitX64Form": 12,
+            "emitX64Form": 10,
             "emitX64Memory": 1,
             "emitX64Register": 2
           }
@@ -10761,6 +10787,7 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitARM64SchedParkSwitch",
+        "native:Builder.emitFutureAwait",
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitX64SchedParkSwitch"
@@ -10818,6 +10845,7 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitARM64SchedParkSwitch",
+        "native:Builder.emitFutureAwait",
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitX64SchedParkSwitch"
@@ -11031,7 +11059,8 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitARM64TaskEntry",
-        "native:Builder.emitEntrypointAndRuntime"
+        "native:Builder.emitEntrypointAndRuntime",
+        "native:Builder.emitFutureAwait"
       ],
       "variants": [
         {
@@ -13240,6 +13269,7 @@
         "native:Builder.emitExternCall",
         "native:Builder.emitFileInstallNew",
         "native:Builder.emitFileRemove",
+        "native:Builder.emitFutureAwait",
         "native:Builder.emitFutureCancelLock",
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureInvoke",
@@ -19291,9 +19321,9 @@
           ],
           "references": [
             "__joss_ctx_switch",
-            "__joss_future_complete",
             "__joss_future_invoke",
             "__joss_thread_context_install",
+            "fn___joss_future_notify",
             "fn___joss_linux_file_ring_cleanup",
             "joss_req_arena_release"
           ],
@@ -26090,38 +26120,6 @@
         }
       ]
     },
-    "symbol:__joss_future_complete": {
-      "family": "tasks",
-      "status": "pending",
-      "callers": [
-        "native:Builder.emitARM64TaskEntry",
-        "native:Builder.emitX64TaskEntry"
-      ],
-      "variants": [
-        {
-          "source": "pkg/backend/native/native_future_wait.go:ARM64Builder.emitFutureAwait",
-          "platform": "any/arm64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitFutureAwait"
-          ],
-          "labels": [
-            "__joss_future_complete"
-          ]
-        },
-        {
-          "source": "pkg/backend/native/native_future_wait.go:MachineCodeBuilder.emitFutureAwait",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitFutureAwait"
-          ],
-          "labels": [
-            "__joss_future_complete"
-          ]
-        }
-      ]
-    },
     "symbol:__joss_future_for_cancel": {
       "family": "tasks",
       "status": "partial",
@@ -26264,7 +26262,8 @@
       "family": "tasks",
       "status": "partial",
       "callers": [
-        "native:Builder.emitFutureAwait"
+        "native:Builder.emitARM64TaskEntry",
+        "native:Builder.emitX64TaskEntry"
       ],
       "joss_owners": [
         "std/mem/future_wait.joss:__joss_future_notify"
@@ -35637,10 +35636,42 @@
         }
       ]
     },
+    "symbol:joss_future_publish": {
+      "family": "tasks",
+      "status": "pending",
+      "callers": [
+        "std/mem/future_wait.joss:__joss_future_notify"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/native_future_wait.go:ARM64Builder.emitFutureAwait",
+          "platform": "any/arm64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.emitFutureAwait"
+          ],
+          "labels": [
+            "joss_future_publish"
+          ]
+        },
+        {
+          "source": "pkg/backend/native/native_future_wait.go:MachineCodeBuilder.emitFutureAwait",
+          "platform": "any/amd64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.emitFutureAwait"
+          ],
+          "labels": [
+            "joss_future_publish"
+          ]
+        }
+      ]
+    },
     "symbol:joss_future_wait_lock": {
       "family": "tasks",
       "status": "pending",
       "callers": [
+        "std/mem/future_wait.joss:__joss_future_notify",
         "std/mem/future_wait.joss:__joss_future_wait"
       ],
       "variants": [
@@ -35672,6 +35703,7 @@
       "family": "tasks",
       "status": "pending",
       "callers": [
+        "std/mem/future_wait.joss:__joss_future_notify",
         "std/mem/future_wait.joss:__joss_future_wait"
       ],
       "variants": [

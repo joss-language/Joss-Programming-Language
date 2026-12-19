@@ -32,14 +32,14 @@ func (b *MachineCodeBuilder) emitFutureAwait(cancellable bool) {
 	b.emitX64Form("Write32", x64RDX, 0)
 	b.emitX64Form("Return")
 
-	b.defineLabel("__joss_future_complete")
-	b.emitX64Form("SubtractSmall", x64RSP, 40)
-	b.emitFutureCancelLock(".future_complete")
+	// Publish completion and retire the worker as one transition with
+	// respect to the collector. No Future access after releasing this lock.
+	b.defineLabel("joss_future_publish")
+	b.emitGCParkedLock(".future_publish_gc")
+	b.emitLeaRDXData(dataOffGCActiveThreads)
+	b.emitX64Form("AtomicDecrement64", x64RDX)
 	b.emitX64Form("Write64At", x64RCX, uint32(futureCompleted), 1)
-	b.emitCallLabel("fn___joss_future_notify")
-	b.emitLeaRDXData(dataOffGCAllocLock)
-	b.emitX64Form("Write32", x64RDX, 0)
-	b.emitX64Form("AddSmall", x64RSP, 40)
+	b.emitGCParkedUnlock()
 	b.emitX64Form("Return")
 }
 
@@ -74,13 +74,12 @@ func (b *ARM64Builder) emitFutureAwait(cancellable bool) {
 	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1)
 	b.emitRet(regX30)
 
-	b.defineLabel("__joss_future_complete")
-	b.emitProlog(16)
-	b.emitFutureCancelLock(".arm_future_complete")
+	b.defineLabel("joss_future_publish")
+	b.emitGCParkedLock(".arm_future_publish_gc")
+	b.emitGCWorkerCountChange(".arm_future_retire", false)
+	b.emitLoadImm64(regX2, 1)
 	b.emitAddImm(regX3, regX0, futureCompleted)
-	b.registers.write(&b.text, "arm64.Stlr", regX2, regX3) // stlr x2,[x3]
-	b.emitCall("fn___joss_future_notify")
-	b.emitLoadDataAddr(regX1, dataOffGCAllocLock)
-	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1)
-	b.emitEpilog(16)
+	b.registers.write(&b.text, "arm64.Stlr", regX2, regX3)
+	b.emitGCParkedUnlock()
+	b.emitRet(regX30)
 }

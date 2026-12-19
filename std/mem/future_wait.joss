@@ -1,4 +1,5 @@
 extern "C" library "" {
+private func joss_future_publish(int $target): void
 private func joss_future_wait_lock(): void
 private func joss_future_wait_unlock(): void
 }
@@ -65,7 +66,11 @@ private func __joss_future_unsubscribe(int $record) : void {
     }
 }
 
+// Waiters must reacquire the list lock before returning. Signal them
+// while the worker still protects the list, then publish for fast awaiters.
+// No allocations, suspension or target access after publication.
 private func __joss_future_notify(int $target) : void {
+    joss_future_wait_lock()
     unsafe {
         explicit * int $head = $target + 64
         int $record = * $head
@@ -76,6 +81,8 @@ private func __joss_future_notify(int $target) : void {
             $record = * $next
         }
     }
+    joss_future_publish($target)
+    joss_future_wait_unlock()
 }
 
 // Unlike I/O token withdrawal, unregistering a task wait is also a
