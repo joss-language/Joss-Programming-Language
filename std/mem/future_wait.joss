@@ -7,7 +7,7 @@ private func joss_future_wait_unlock(): void
 // Only the worker writes these slots, before publishing completion. Store
 // the raw result (including thrown values) before dropping the closure. The
 // result may itself own a captured object. Never allocate or park here.
-private func __joss_future_finish(int $target, int $payload, int $failure) : void {
+private func __joss_future_finish(int $target, int $payload, int $failure): void {
     unsafe {
         explicit * int $closure = $target
         explicit * int $result = $target + 8

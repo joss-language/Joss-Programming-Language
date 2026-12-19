@@ -273,6 +273,17 @@ func (r *Runtime) executeBlock(block *parser.BlockStatement) interface{} {
 }
 
 func (r *Runtime) registerClass(stmt *parser.ClassStatement) {
+	r.registerClassBindings(stmt)
+	if stmt.Body != nil {
+		for _, member := range stmt.Body.Statements {
+			if method, ok := member.(*parser.MethodStatement); ok && method.Body != nil {
+				r.planForMethod(method)
+			}
+		}
+	}
+}
+
+func (r *Runtime) registerClassBindings(stmt *parser.ClassStatement) {
 	r.Classes[stmt.Name.Value] = stmt
 	if stmt.Body != nil {
 		for _, member := range stmt.Body.Statements {
@@ -285,11 +296,6 @@ func (r *Runtime) registerClass(stmt *parser.ClassStatement) {
 				initial = r.evaluateExpression(declaration.Value)
 			}
 			r.initializeStaticProperty(stmt.Name.Value, declaration.Name.Value, initial)
-		}
-		for _, member := range stmt.Body.Statements {
-			if method, ok := member.(*parser.MethodStatement); ok && method.Body != nil {
-				r.planForMethod(method)
-			}
 		}
 	}
 }

@@ -219,3 +219,44 @@ func BenchmarkRuntimeLifecycle(b *testing.B) {
 		}
 	})
 }
+
+func TestStdlibPlanLifetimeAcrossFork(t *testing.T) {
+	parent := NewRuntimeWithoutPlugins()
+	defer parent.Free()
+	fn := parent.Functions["__joss_memory_watchdog_tick"]
+	if fn == nil || parent.callablePlans[fn] != nil {
+		t.Fatal("catalog should register the function without compiling its body")
+	}
+	child := parent.Fork()
+	defer child.Free()
+	plan := child.planForMethod(fn)
+	if plan == nil || plan.Owner != "" || plan != child.planForMethod(fn) || parent.callablePlans[fn] != nil {
+		t.Fatal("lazy plan must be reused only by the runtime that created it")
+	}
+	parentPlan := parent.planForMethod(fn)
+	next := parent.Fork()
+	defer next.Free()
+	if parentPlan == nil || parentPlan != next.planForMethod(fn) {
+		t.Fatal("fork should reuse the immutable parent plan")
+	}
+}
+
+func TestForkDuringFirstStdlibCalls(t *testing.T) {
+	parent := NewRuntimeWithoutPlugins()
+	defer parent.Free()
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for _, method := range parent.Functions {
+			if method != nil && method.Body != nil {
+				parent.planForMethod(method)
+			}
+		}
+	}()
+	for i := 0; i < 16; i++ {
+		child := parent.Fork()
+		child.Free()
+	}
+	wg.Wait()
+}

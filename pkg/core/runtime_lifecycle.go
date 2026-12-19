@@ -178,6 +178,8 @@ func isNativeOnlyStdlibUnit(path string) bool {
 	return false
 }
 
+// Loading the catalog does not execute std. Build callable plans only for
+// the functions and classes reached by the runtime, as for plugin calls.
 func (r *Runtime) loadStdlib() {
 	units := std.GetStdlibUnits()
 	for _, unit := range units {
@@ -186,7 +188,7 @@ func (r *Runtime) loadStdlib() {
 		}
 		for _, stmt := range unit.Program.Statements {
 			if classStmt, ok := stmt.(*parser.ClassStatement); ok {
-				r.registerClass(classStmt)
+				r.registerClassBindings(classStmt)
 			}
 			if ifaceStmt, ok := stmt.(*parser.InterfaceStatement); ok {
 				r.RegisterInterface(ifaceStmt)
@@ -196,7 +198,6 @@ func (r *Runtime) loadStdlib() {
 			}
 			if methodStmt, ok := stmt.(*parser.MethodStatement); ok {
 				r.Functions[methodStmt.Name.Value] = methodStmt
-				r.planForMethod(methodStmt)
 			}
 		}
 	}

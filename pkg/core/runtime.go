@@ -46,7 +46,11 @@ func ReadFileBytes(filePath string) ([]byte, error) {
 
 // Fork creates a lightweight copy of the runtime for request isolation
 func (r *Runtime) Fork() *Runtime {
-	// fmt.Printf("[RUNTIME] Forking from %p\n", r)
+	// A first call can populate either plan cache while another request forks.
+	r.planMu.Lock()
+	methods := copyCallablePlanMap(r.callablePlans)
+	functions := copyFunctionPlanMap(r.functionPlans)
+	r.planMu.Unlock()
 	newR := &Runtime{
 		Env:                  make(map[string]string, len(r.Env)),
 		Classes:              copyClassMap(r.Classes),
@@ -67,8 +71,8 @@ func (r *Runtime) Fork() *Runtime {
 		NativeDrivers:        copyNativeDriverMap(r.NativeDrivers),
 		staticProperties:     r.staticProperties,
 		ownsStaticProperties: false,
-		callablePlans:        copyCallablePlanMap(r.callablePlans),
-		functionPlans:        copyFunctionPlanMap(r.functionPlans),
+		callablePlans:        methods,
+		functionPlans:        functions,
 		classMetadataCache:   make(map[string]*classMetadata),
 		MaxCallDepth:         r.MaxCallDepth,
 		PluginRegistry:       nil,
