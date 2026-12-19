@@ -1,0 +1,11 @@
+// Run the compiled fixture from this directory in a disposable copy.
+public class Main {
+    Init main() {
+        guard (Zip::extract("valid.zip", "out") && file_exists("out/nested/data.bin")) : { throw "ZIP decode" }
+        guard (!Zip::extract("valid.zip", "out")) : { throw "overwrite" }
+        guard (!Zip::extract("invalid.zip", "slip") && !file_exists("outside.txt")) : { throw "traversal" }
+        guard (!Zip::extract("crc.zip", "crc")) : { throw "CRC" }
+        guard (JossZipArchive::extractSelected("valid.zip", "filtered", ["stored.txt"]) && !file_exists("filtered/fixed.txt")) : { throw "filter" }
+        print("ZIP OK")
+    }
+}

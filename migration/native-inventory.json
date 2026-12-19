@@ -9660,6 +9660,7 @@
         "native:Builder.emitProgram",
         "native:Builder.emitSharedCode",
         "std/http/runtime_helpers.joss:__joss_http_serve_concurrent",
+        "std/http/server.joss:HttpServer_handleClient",
         "std/mem/box.joss:__joss_box_value",
         "std/mem/buffer.joss:__joss_view_snapshot",
         "std/mem/managed_array.joss:__joss_managed_array_new",
@@ -9953,6 +9954,7 @@
       "callers": [
         "native:Builder.emitSharedCode",
         "std/http/runtime_helpers.joss:__joss_http_serve_concurrent",
+        "std/http/server.joss:HttpServer_handleClient",
         "std/system/cron_scheduler.joss:JossCronScheduler_schedule",
         "std/system/cron_scheduler.joss:JossCronScheduler_shutdown",
         "symbol:__joss_future_join",
@@ -33362,6 +33364,7 @@
         "native:Builder.emitProgram",
         "native:Builder.emitSharedCode",
         "std/http/runtime_helpers.joss:__joss_http_serve_concurrent",
+        "std/http/server.joss:HttpServer_handleClient",
         "std/system/cron_scheduler.joss:JossCronScheduler_schedule"
       ],
       "variants": [
@@ -33961,6 +33964,8 @@
         "std/system/cron_scheduler.joss:JossCronScheduler_register",
         "std/system/cron_scheduler.joss:JossCronScheduler_tick",
         "std/system/redis_host.joss:__joss_redis_header",
+        "std/system/zip_host.joss:JossZipArchive_checksum",
+        "std/system/zip_host.joss:JossZipArchive_readArchive",
         "std/websocket/runtime.joss:__joss_host_WebSocket_publish",
         "std/websocket/runtime.joss:__joss_host_WebSocket_subscriberCount",
         "std/websocket/runtime.joss:__joss_ws_utf8",
@@ -38629,6 +38634,7 @@
         "std/system/redis_host.joss:__joss_redis_session_set",
         "std/system/system.joss:__joss_host_System_env",
         "std/system/system.joss:__joss_host_System_log",
+        "std/system/zip_host.joss:JossZipArchive_readArchive",
         "std/websocket/hub.joss:JossWsHub_lastMessage",
         "std/websocket/runtime.joss:joss_ws_obj_close",
         "std/websocket/runtime.joss:joss_ws_obj_subscribe",

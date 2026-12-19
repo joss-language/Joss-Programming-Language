@@ -9,6 +9,7 @@ private func __joss_empty_request_session(): map {
 }
 
 public class HttpServer {
+    private static bool $serial = false
     private static JossNativeChannel ? $responseGate = null
 
     public static func start() : void {
@@ -98,7 +99,8 @@ public class HttpServer {
         }
 
         bool $sharedDatabase = __joss_db_is_connected()
-        ($sharedDatabase || $sessionDriver == "file" || $sessionDriver == "") ? {
+        HttpServer::$serial = env("JOSS_HTTP_SERIAL", "0") == "1"
+        (!HttpServer::$serial && ($sharedDatabase || $sessionDriver == "file" || $sessionDriver == "")) ? {
             HttpServer::$responseGate = HttpServer::createResponseGate()
         }
 
@@ -119,7 +121,7 @@ public class HttpServer {
             }  catch ($requestError) {
                 $client->close()
             }
-        })
+        }, !HttpServer::$serial)
     }
 
     public static func handleClient(Socket $client) : void {
@@ -135,6 +137,18 @@ public class HttpServer {
         }
         __joss_http_request_end()
         ($upgrade != "") ? {
+            // webSocketPath lives outside the request arena. A long-lived
+            // socket must never occupy the serial accept loop.
+            (HttpServer::$serial) ? {
+                async {
+                    try {
+                        HttpServer::dispatchWebSocket($client, $upgrade)
+                    } catch ($error) {
+                        $client->close()
+                    }
+                }
+                return
+            }
             HttpServer::dispatchWebSocket($client, $upgrade)
         }
     }

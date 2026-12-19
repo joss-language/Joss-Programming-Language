@@ -1,0 +1,257 @@
+// RFC 1951. Canonical codes are read MSB first, extra bits LSB first.
+// Reuse fixed-size workspaces across blocks, even for fragmented input.
+private class JossZipTree {
+    public array<int> $counts = []
+    public array<int> $symbols = []
+    private array<int> $offsets = []
+
+    public func Init(): void {
+        int $i = 0
+        while ($i < 16) {
+            $this->counts [] = 0
+            $this->offsets [] = 0
+            $i++
+        }
+        $i = 0
+        while ($i < 288) {
+            $this->symbols [] = 0
+            $i++
+        }
+    }
+
+    public func build(array<int> $lens, int $start, int $size, bool $codes): bool {
+        int $i = 0
+        while ($i < 16) {
+            $this->counts [$i] = 0
+            $i++
+        }
+        $i = 0
+        while ($i < $size) {
+            int $width = $lens [$start + $i]
+            $this->counts [$width] = $this->counts [$width] + 1
+            $i++
+        }
+        int $left = 1
+        int $index = 0
+        $i = 1
+        while ($i <= 15) {
+            $left = $left * 2 - $this->counts [$i]
+            ($left < 0) ? {
+                return false
+            }
+            $this->offsets [$i] = $index
+            $index = $index + $this->counts [$i]
+            $i++
+        }
+        // Only the one-symbol tree and an unused distance alphabet may be incomplete.
+        ($left != 0 && ($codes || $index != $this->counts [1])) ? {
+            return false
+        }
+        $i = 0
+        while ($i < $size) {
+            int $bits = $lens [$start + $i]
+            ($bits > 0) ? {
+                int $at = $this->offsets [$bits]
+                $this->symbols [$at] = $i
+                $this->offsets [$bits] = $at + 1
+            }
+            $i++
+        }
+        return true
+    }
+}
+
+private class JossZipInflater {
+    private JossBuffer $input
+    private int $end = 0
+    private int $pos = 0
+    private array<int> $lens = []
+    private array<int> $order = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15]
+
+    public func Init(): void {
+        int $i = 0
+        while ($i < 320) {
+            $this->lens [] = 0
+            $i++
+        }
+    }
+
+    // The validated compressed range precedes the central directory, so
+    // two lookahead bytes are always readable. Never consume past end.
+    private func peek(): int {
+        int $p = $this->pos >> 3
+        return ($this->input->get($p) + ($this->input->get($p + 1) << 8) + ($this->input->get($p + 2) << 16)) >> ($this->pos % 8)
+    }
+
+    private func bits(int $n): int {
+        ($this->pos + $n > $this->end) ? {
+            throw "Truncated DEFLATE block"
+        }
+        int $v = __joss_bit_and($this->peek(), (1 << $n) - 1)
+        $this->pos = $this->pos + $n
+        return $v
+    }
+
+    private func symbol(JossZipTree $tree): int {
+        int $word = $this->peek()
+        int $code = 0
+        int $offset = 0
+        int $i = 1
+        while ($i <= 15) {
+            $code = $code * 2 + __joss_bit_and($word, 1)
+            int $n = $tree->counts [$i]
+            ($code < $n && $this->pos + $i <= $this->end) ? {
+                $this->pos = $this->pos + $i
+                return $tree->symbols [$offset + $code]
+            }
+            ($code < $n) ? {
+                break
+            }
+            $code = $code - $n
+            $offset = $offset + $n
+            $word = $word >> 1
+            $i++
+        }
+        throw "Invalid DEFLATE symbol"
+    }
+
+    private func trees(int $kind, JossZipTree $lit, JossZipTree $dist): bool {
+        int $i = 0
+        ($kind == 1) ? {
+            while ($i < 320) {
+                int $width = 8
+                ($i >= 288) ? {
+                    $width = 5
+                }
+                ($i >= 256 && $i < 280) ? {
+                    $width = 7
+                }
+                ($i >= 144 && $i < 256) ? {
+                    $width = 9
+                }
+                $this->lens [$i] = $width
+                $i++
+            }
+            return $lit->build($this->lens, 0, 288, false) && $dist->build($this->lens, 288, 32, false)
+        }
+        int $nl = $this->bits(5) + 257
+        int $nd = $this->bits(5) + 1
+        int $nc = $this->bits(4) + 4
+        ($nl > 286 || $nd > 30) ? {
+            return false
+        }
+        while ($i < 19) {
+            int $slot = $this->order [$i]
+            $this->lens [$slot] = $i < $nc ? $this->bits(3) : 0
+            $i++
+        }
+        (!$lit->build($this->lens, 0, 19, true)) ? {
+            return false
+        }
+        $i = 0
+        while ($i < $nl + $nd) {
+            int $v = $this->symbol($lit)
+            int $repeat = 1
+            ($v == 16) ? {
+                ($i == 0) ? {
+                    return false
+                }
+                $v = $this->lens [$i - 1]
+                $repeat = $this->bits(2) + 3
+            }
+            ($v == 17) ? {
+                $v = 0
+                $repeat = $this->bits(3) + 3
+            }
+            ($v == 18) ? {
+                $v = 0
+                $repeat = $this->bits(7) + 11
+            }
+            ($i + $repeat > $nl + $nd) ? {
+                return false
+            }
+            while ($repeat > 0) {
+                $this->lens [$i] = $v
+                $i++
+                $repeat--
+            }
+        }
+        return $this->lens [256] != 0 && $lit->build($this->lens, 0, $nl, false) && $dist->build($this->lens, $nl, $nd, false)
+    }
+
+    // Caller owns both buffers and supplies two lookahead bytes.
+    public func decode(JossBuffer $src, int $packed, JossBuffer $out, int $size, JossZipTree $lit, JossZipTree $dist): bool {
+        $this->input = $src
+        $this->end = $packed * 8
+        $this->pos = 0
+        int $used = 0
+        int $last = 0
+        while ($last == 0) {
+            $last = $this->bits(1)
+            int $kind = $this->bits(2)
+            ($kind == 0) ? {
+                $this->pos = (($this->pos + 7) >> 3) * 8
+                int $raw = $this->bits(16)
+                ($raw + $this->bits(16) != 65535 || $raw > $size - $used || $this->pos + $raw * 8 > $this->end) ? {
+                    return false
+                }
+                int $j = 0
+                while ($j < $raw) {
+                    $out->appendByte($src->get(($this->pos >> 3) + $j))
+                    $j++
+                }
+                $this->pos = $this->pos + $raw * 8
+                $used = $used + $raw
+                continue
+            }
+            ($kind == 3 || !$this->trees($kind, $lit, $dist)) ? {
+                return false
+            }
+            while (true) {
+                int $sym = $this->symbol($lit)
+                ($sym == 256) ? {
+                    break
+                }
+                ($used >= $size || $sym > 285) ? {
+                    return false
+                }
+                ($sym < 256) ? {
+                    $out->appendByte($sym)
+                    $used++
+                    continue
+                }
+                int $length = $sym - 254
+                ($sym == 285) ? {
+                    $length = 258
+                }
+                ($sym >= 265 && $sym < 285) ? {
+                    int $le = (($sym - 257) >> 2) - 1
+                    $length = ((4 + (($sym - 257) % 4)) << $le) + 3 + $this->bits($le)
+                }
+                int $ds = $this->symbol($dist)
+                ($ds > 29 || $length > $size - $used) ? {
+                    return false
+                }
+                int $back = $ds + 1
+                ($ds >= 4) ? {
+                    int $de = ($ds >> 1) - 1
+                    $back = ((2 + ($ds % 2)) << $de) + 1 + $this->bits($de)
+                }
+                ($back > $used) ? {
+                    return false
+                }
+                while ($length > 0) {
+                    $out->appendByte($out->get($used - $back))
+                    $used++
+                    $length--
+                }
+            }
+        }
+        return $used == $size && (($this->pos + 7) >> 3) == $packed
+    }
+}
+public func __joss_inflate_buffer(JossBuffer $src, int $packed, JossBuffer $out, int $size): bool {
+    guard ($packed >= 0 && $packed <= $src->len() - 2 && $size >= 0 && $size <= 134217728 && $out->len() == 0) : { return false }
+    var $decoder = new JossZipInflater()
+    return $decoder->decode($src, $packed, $out, $size, new JossZipTree(), new JossZipTree())
+}

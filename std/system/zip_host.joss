@@ -1,7 +1,158 @@
-// The native capability check rejects a missing archive reader before execution.
+// ZIP32 with stored and RFC 1951 entries. Require a fresh destination so
+// pre-existing links cannot redirect extraction. Never honor archive modes.
 public func __joss_host_Zip_extract(string $zipPath, string $destination): bool {
-    ((strlen($zipPath) == 0) || (strlen($destination) == 0)) ? {
-        return false
+    return JossZipArchive::extractSelected($zipPath, $destination, [])
+}
+
+public class JossZipArchive {
+    private array<int> $crcTable = []
+
+    public static func extractSelected(string $path, string $dest, array<string> $allowed): bool {
+        guard ($path != "" && $dest != "" && !file_exists($dest)) : { return false }
+        try {
+            map $file = __joss_host_FileStream_open($path, "rb")
+            defer { __joss_host_FileStream_close($file) }
+            int $size = __joss_host_FileStream_size($file)
+            guard ($size >= 22 && $size <= 536870912) : { return false }
+            var $reader = new JossZipArchive()
+            return $reader->readArchive($file, $size, $dest, $allowed)
+        } catch ($error) {
+            return false
+        }
     }
-    return __joss_zip_extract($zipPath, $destination)
+
+    private func window(map $file, int $offset, int $length): JossBuffer {
+        guard (__joss_host_FileStream_seek($file, $offset, 0) == 0) : { throw "ZIP seek failed" }
+        string $bytes = __joss_host_FileStream_read($file, $length)
+        guard (__joss_stream_byte_length($bytes) == $length) : { throw "Short ZIP read" }
+        var $buffer = new JossBuffer($length + 2)
+        $buffer->appendString($bytes)
+        $buffer->appendByte(0)
+        $buffer->appendByte(0)
+        return $buffer
+    }
+
+    private func u16(JossBuffer $b, int $p): int {
+        return $b->get($p) + ($b->get($p + 1) << 8)
+    }
+
+    private func u32(JossBuffer $b, int $p): int {
+        return $this->u16($b, $p) + ($this->u16($b, $p + 2) << 16)
+    }
+
+    private func checksum(JossBuffer $data, int $size): int {
+        int $n = 0
+        while (count($this->crcTable) < 256) {
+            int $v = $n
+            int $i = 0
+            while ($i < 8) {
+                $v = ($v % 2 == 1) ? __joss_bit_xor($v >> 1, 3988292384) : ($v >> 1)
+                $i++
+            }
+            $this->crcTable [] = $v
+            $n++
+        }
+        int $crc = 4294967295
+        int $pos = 0
+        while ($pos < $size) {
+            int $index = __joss_bit_xor($crc % 256, $data->get($pos))
+            $crc = __joss_bit_xor($crc >> 8, $this->crcTable [$index])
+            $pos++
+        }
+        return __joss_bit_xor($crc, 4294967295)
+    }
+
+    private func readArchive(map $file, int $size, string $dest, array<string> $allowed): bool {
+        int $tailSize = ($size > 65557) ? 65557 : $size
+        var $tail = $this->window($file, $size - $tailSize, $tailSize)
+        defer { $tail->free() }
+        int $p = $tailSize - 22
+        while ($p >= 0 && ($this->u32($tail, $p) != 101010256 || $p + 22 + $this->u16($tail, $p + 20) != $tailSize)) { $p-- }
+        guard ($p >= 0 && $this->u32($tail, $p + 4) == 0) : { return false }
+        int $entries = $this->u16($tail, $p + 10)
+        int $length = $this->u32($tail, $p + 12)
+        int $start = $this->u32($tail, $p + 16)
+        guard ($entries > 0 && $entries <= 4096 && $entries == $this->u16($tail, $p + 8) && $length <= 8388608 && $start + $length == $size - $tailSize + $p) : { return false }
+        var $dir = $this->window($file, $start, $length)
+        defer { $dir->free() }
+        guard (__joss_directory_create($dest)) : { return false }
+        int $total = 0
+        int $written = 0
+        int $at = 0
+        while ($entries > 0) {
+            guard ($at + 46 <= $length && $this->u32($dir, $at) == 33639248) : { return false }
+            int $nameSize = $this->u16($dir, $at + 28)
+            int $next = $at + 46 + $nameSize + $this->u16($dir, $at + 30) + $this->u16($dir, $at + 32)
+            guard ($nameSize > 0 && $nameSize <= 512 && $next <= $length) : { return false }
+            string $name = ""
+            int $j = 0
+            while ($j < $nameSize) {
+                int $c = $dir->get($at + 46 + $j)
+                guard ($c >= 32 && $c < 127 && $c != 92 && $c != 58) : { return false }
+                $name = $name . chr($c)
+                $j++
+            }
+            bool $selected = count($allowed) == 0
+            foreach ($allowed as $item) {
+                ($name == $item) ? { $selected = true }
+            }
+            ($selected) ? {
+                int $kind = $this->u16($dir, $at + 40) >> 12
+                guard (($kind == 0 || $kind == 4 || $kind == 8) && !str_starts_with($name, "/") && !str_contains($name, "//")) : { return false }
+                string $target = $dest
+                foreach (explode("/", $name) as $part) {
+                    guard ($part != "." && $part != ".." && !str_ends_with($part, " ") && !str_ends_with($part, ".")) : { return false }
+                    ($part != "") ? {
+                        var $parts = explode(".", strtolower($part))
+                        string $baseName = trim(strval($parts [0] ?? ""))
+                        guard ($baseName != "aux" && $baseName != "con" && $baseName != "prn" && $baseName != "nul" && !(strlen($baseName) == 4 && (str_starts_with($baseName, "com") || str_starts_with($baseName, "lpt")) && str_contains("0123456789", substr($baseName, 3, 1)))) : { return false }
+                        guard (mkdir($target, 448, true)) : { return false }
+                        $target = $target . "/" . $part
+                    }
+                }
+                (str_ends_with($name, "/")) ? {
+                    guard (mkdir($target, 448, true)) : { return false }
+                } : {
+                    int $bytes = $this->u32($dir, $at + 24)
+                    $total = $total + $bytes
+                    guard ($bytes <= 134217728 && $total <= 536870912 && !file_exists($target)) : { return false }
+                    guard ($this->entry($file, $dir, $at, $target, $start, $bytes)) : { return false }
+                    $written++
+                }
+            }
+            $at = $next
+            $entries--
+        }
+        return $at == $length && $written > 0
+    }
+
+    private func entry(map $file, JossBuffer $dir, int $at, string $target, int $end, int $size): bool {
+        int $offset = $this->u32($dir, $at + 42)
+        int $method = $this->u16($dir, $at + 10)
+        int $packed = $this->u32($dir, $at + 20)
+        guard ($offset + 30 <= $end && $packed <= 135266304 && ($method == 8 || ($method == 0 && $packed == $size)) && $this->u16($dir, $at + 8) % 2 == 0) : { return false }
+        var $header = $this->window($file, $offset, 30)
+        defer { $header->free() }
+        guard ($this->u32($header, 0) == 67324752 && $this->u16($header, 8) == $method && $this->u16($header, 6) == $this->u16($dir, $at + 8)) : { return false }
+        int $base = $offset + 30 + $this->u16($header, 26) + $this->u16($header, 28)
+        guard ($base + $packed <= $end) : { return false }
+        var $src = $this->window($file, $base, $packed)
+        defer { $src->free() }
+        var $out = new JossBuffer($size + 1)
+        defer { $out->free() }
+        ($method == 8) ? {
+            guard (__joss_inflate_buffer($src, $packed, $out, $size)) : { return false }
+        } : {
+            int $i = 0
+            while ($i < $size) {
+                $out->appendByte($src->get($i))
+                $i++
+            }
+        }
+        guard ($this->checksum($out, $size) == $this->u32($dir, $at + 16)) : { return false }
+        map $sink = __joss_host_FileStream_open($target, "wb")
+        guard (intval($sink ["handle"] ?? 0) != 0) : { return false }
+        int $sent = __joss_host_FileStream_write($sink, $out->toString())
+        return __joss_host_FileStream_close($sink) && $sent == $size
+    }
 }
