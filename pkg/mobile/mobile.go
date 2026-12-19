@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jossecurity/joss/pkg/analyzer"
 	"github.com/jossecurity/joss/pkg/core"
 	"github.com/jossecurity/joss/pkg/diagnostics"
 	"github.com/jossecurity/joss/pkg/parser"
@@ -165,8 +166,19 @@ func RunDirect(source string, timeoutMs int) *ExecutionResult {
 		}
 	}
 
-	// 3. Semantic Analysis
-	report := core.AnalyzeProgram(program)
+	// Analyze against the exact bindings that will execute the prepared entry.
+	// Keep ownership here until the execution goroutine takes over, including
+	// on semantic errors where execution never starts.
+	execMutex.Lock()
+	defer execMutex.Unlock()
+	rt := core.NewRuntime()
+	transferred := false
+	defer func() {
+		if !transferred {
+			rt.Free()
+		}
+	}()
+	report := rt.AnalyzeSourceUnits([]analyzer.SourceUnit{{Path: "<memory>", Program: program}})
 	if report != nil && report.HasErrors() {
 		items := make([]DiagnosticItem, 0, len(report.Diagnostics))
 		var errMsgs []string
@@ -196,15 +208,9 @@ func RunDirect(source string, timeoutMs int) *ExecutionResult {
 		return &ExecutionResult{Success: false, Error: "semantic analysis did not prepare an entrypoint", DurationMs: time.Since(start).Milliseconds()}
 	}
 
-	// 4. Thread-safe execution with isolated output buffers and timeout guard
-	execMutex.Lock()
-	defer execMutex.Unlock()
-
+	core.GetAssetManager().Initialized = true
 	stdoutBuf := &captureBuffer{}
 	stderrBuf := &captureBuffer{}
-
-	core.GetAssetManager().Initialized = true
-	rt := core.NewRuntime()
 	rt.Out = stdoutBuf
 	rt.ErrOut = stderrBuf
 
@@ -220,6 +226,7 @@ func RunDirect(source string, timeoutMs int) *ExecutionResult {
 	done := make(chan struct{})
 	var panicErr any
 
+	transferred = true
 	go func() {
 		defer func() {
 			if rec := recover(); rec != nil {

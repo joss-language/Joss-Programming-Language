@@ -112,6 +112,19 @@ test();
 	}
 }
 
+func TestRunAfterSemanticErrorUsesCleanBindings(t *testing.T) {
+	bad := RunDirect(`public func value(): int { return "wrong" }
+print(value())`, 3000)
+	if bad.Success || len(bad.Diagnostics) == 0 || bad.Stdout != "" {
+		t.Fatalf("invalid program executed or lacked diagnostics: %+v", bad)
+	}
+	good := RunDirect(`public func value(): int { return 42 }
+print(value())`, 3000)
+	if !good.Success || strings.TrimSpace(good.Stdout) != "42" || good.Stderr != "" {
+		t.Fatalf("unexpected bindings after failed analysis: %+v", good)
+	}
+}
+
 func TestAnalyze(t *testing.T) {
 	validCode := `
 public func suma(int $a, int $b): int {

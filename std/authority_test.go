@@ -71,3 +71,28 @@ func TestStdAuthorityAllowlistMatchesEmbeddedFS(t *testing.T) {
 		t.Fatal("non-allowlisted paths unexpectedly granted raw memory")
 	}
 }
+
+func TestEmbeddedUnitOrderAndOwnership(t *testing.T) {
+	units := GetStdlibUnits()
+	index := 0
+	err := fs.WalkDir(stdlibFS, ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || !strings.HasSuffix(path, ".joss") {
+			return nil
+		}
+		if index >= len(stdlibUnits) {
+			t.Fatalf("missing embedded unit %s", path)
+		}
+		unit := stdlibUnits[index]
+		if unit.Path != "<std/"+path+">" || !unit.Authority.Matches(unit.Path, unit.Program) {
+			t.Fatalf("unit %d: expected %s, got %s or invalid authority", index, path, unit.Path)
+		}
+		index++
+		return nil
+	})
+	if err != nil || index != len(stdlibUnits) || len(units) == 0 {
+		t.Fatalf("loaded %d of %d units: %v", len(stdlibUnits), index, err)
+	}
+}
