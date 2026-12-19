@@ -1,0 +1,38 @@
+name: Parked GC diagnostics
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Identify roots in an isolated compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(go env GOARCH)" = arm64
+          src=$(mktemp -d)
+          probe=$(mktemp -d)
+          git archive HEAD | tar -x -C "$src"
+          python3 tests/native/testdata/trace_parked_gc.py "$src" "$probe"
+          (cd "$src" && go build -tags 'nodb noredis nowebview2' -o "$probe/joss" ./cmd/joss)
+          cd "$probe"
+          failed=0
+          for case in ParkedStackHomes ParkedExceptionLifetime; do
+            ./joss build "$case.joss" -o probe
+            for i in {1..10}; do
+              echo "$case $i"
+              ./probe > aot.log
+              ./joss run "$case.joss" --no-watch > jit.log
+              if grep -q false aot.log jit.log || ! cmp aot.log jit.log; then
+                cat aot.log jit.log
+                failed=1
+              fi
+            done
+          done
+          exit "$failed"
