@@ -20,6 +20,12 @@ func TestParkedFrameHomes(t *testing.T) {
 			if err := initializeParkedFrame(fn, abi, 3, collect); err != nil || len(offsets) != 0 {
 				t.Fatalf("ordinary frame %v, %v", offsets, err)
 			}
+			timer := ir.NewFunction("delay", ir.TypeVoid)
+			timer.EntryBlock.AddInstruction(&ir.ExternCallInst{Symbol: "joss_timer_wait"})
+			if err := initializeParkedFrame(timer, abi, 1, collect); err != nil || len(offsets) != 1 {
+				t.Fatalf("timer frame %v, %v", offsets, err)
+			}
+			offsets = nil
 			handler := ir.NewBasicBlock(1, "handler")
 			handler.AddInstruction(&ir.ExternCallInst{Symbol: "joss_channel_event_wait"})
 			fn.EntryBlock.AddInstruction(&ir.TryCatchInst{CatchBlocks: []*ir.BasicBlock{handler}})

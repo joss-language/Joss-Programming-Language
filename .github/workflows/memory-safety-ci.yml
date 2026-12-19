@@ -166,6 +166,10 @@ jobs:
         if: "!cancelled()"
         run: go test -count=1 -v ./tests/native -run '^(TestByteViewOwner|TestNativeManagedByteStrings|TestPhase3_StringByteAtPilotMatrix|TestNative_PureJossOSMemory|TestNativeMemoryTransfer|TestNativeMemoryMapFailurePreservesState|TestNativeSharedRequestPromotion|TestNativeRequestPageReuse|TestNativeRequestArenaSwitch|TestNativeOwnedScopeLifecycle|TestDifferential_ParkedStackHomes|TestDifferential_ParkedExceptionLifetime|TestDifferential_AutomaticLoopGC|TestNativeSharedTraceParity|TestDifferential_LocalCatchAndRethrow|TestNative_StackTraceRetainsOuterFramesAfterDeepRecursion|TestDifferential_ExceptionUnwind|TestDifferential_ExceptionLoops|TestNative_ExceptionFramesStayOnTheirOwningThread|TestNative_ReadableStackTraceOnUncaughtThrow|TestNativeCheckedMemoryGrowth|TestNativeJossBufferOwner|TestDifferential_ManagedArrayGrowth|TestDifferential_ManagedScalarBoxes|TestDifferential_ArraysAndMaps|TestDifferential_TimerUnits|TestDifferential_TimerBoundaries|TestTaskTimerLifetime|TestDifferential_TimeBuiltinUsesUnixWallClock)$'
 
+      - name: Repeat parked worker root checks on the host
+        if: "!cancelled()"
+        run: go test -count=3 -v ./tests/native -run '^TestDifferential_Parked(StackHomes|ExceptionLifetime)$'
+
       - name: Run Native Memory::* Diagnostics & Leak Growth Guard
         if: "!cancelled()"
         run: go test -v ./tests/native -run 'TestNative_(Memory|RuntimeGC|GCReleases|AsyncRetainsRequestCapture|AsyncAfterClosedRequest|ConcurrentAwait)|TestDifferential_Native(Channel|Future|GCPauseMetrics)|TestWhiteBoxAudit_07_WebSocketsCronSitemapIndexNowSMTP/websocket'

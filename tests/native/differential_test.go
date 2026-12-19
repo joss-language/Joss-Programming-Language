@@ -3285,6 +3285,9 @@ Memory::gcCollect()
 var $snapshot = Memory::gcStats()
 print($snapshot["parked_threads"] == 1 && $snapshot["collections"] > $before)
 print($snapshot["bytes_live"] < 2097152)
+($snapshot["bytes_live"] >= 2097152) ? {
+    cerr("parked live bytes=" . strval($snapshot["bytes_live"]) . " collections=" . strval($snapshot["collections"]) . " workers=" . strval($snapshot["parked_threads"]))
+}
 print(intval(await($task)) == 2097152)
 `
 	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true true true")
@@ -3317,6 +3320,9 @@ Memory::gcCollect()
 var $snapshot = Memory::gcStats()
 print($snapshot["parked_threads"] == 1 && $snapshot["collections"] > $before)
 print($snapshot["bytes_live"] < 2097152)
+($snapshot["bytes_live"] >= 2097152) ? {
+    cerr("parked live bytes=" . strval($snapshot["bytes_live"]) . " collections=" . strval($snapshot["collections"]) . " workers=" . strval($snapshot["parked_threads"]))
+}
 print(intval(await($task)) == 2097152)
 private func rethrow(): void {
     try {

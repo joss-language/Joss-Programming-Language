@@ -28,7 +28,9 @@ func publishesEventStack(blocks []*ir.BasicBlock) bool {
 		for _, inst := range bb.Instructions {
 			switch op := inst.(type) {
 			case *ir.ExternCallInst:
-				if op.Symbol == "joss_channel_event_wait" {
+				// The worker timer tail-branches to the event owner. Both
+				// frames remain visible during the same parked interval.
+				if op.Symbol == "joss_channel_event_wait" || op.Symbol == "joss_timer_wait" {
 					return true
 				}
 			case *ir.TryCatchInst:
