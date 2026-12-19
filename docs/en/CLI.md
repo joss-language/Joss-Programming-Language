@@ -145,6 +145,8 @@ environment. For MySQL, set `DB=mysql` and its connection settings. Adjust
 with `docker run --rm mi-proyecto`. It starts with no additional runtime
 packages. Package and plugin projects are imported into another application.
 
+By default, the web and console Dockerfiles select the most recently published GitHub prerelease. If none exists, they use the latest stable release. Run `docker build --no-cache` to refresh the selection or use `--build-arg JOSS_RELEASE=TAG` to pin a tag.
+
 ---
 
 ## 3. Code Generators (`make:*` and `remove:*`)

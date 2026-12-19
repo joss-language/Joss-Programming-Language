@@ -30,7 +30,7 @@ func TestGeneratedProjectsUseCanonicalParsableJoss(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, contract := range []string{"sha256sum -c", "joss build main.joss", "COPY --from=builder", "USER 10001:10001", `ENTRYPOINT ["/app/main"]`} {
+			for _, contract := range []string{"ARG JOSS_RELEASE=\n", "per_page=100&page=", ".prerelease", ".draft", "max_by(.published_at)", "$api/latest", "sha256sum -c", "joss build main.joss", "COPY --from=builder", "USER 10001:10001", `ENTRYPOINT ["/app/main"]`} {
 				if !strings.Contains(string(dockerfile), contract) {
 					t.Errorf("%s Dockerfile is missing %q", tt.name, contract)
 				}

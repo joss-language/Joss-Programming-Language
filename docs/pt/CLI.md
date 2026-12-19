@@ -145,6 +145,8 @@ Para MySQL, defina `DB=mysql` e os dados da conexão. Ajuste
 console com `docker run --rm mi-proyecto`. Ele começa sem pacotes adicionais
 de runtime. Projetos de pacote e plugin são importados em outra aplicação.
 
+Por padrão, os Dockerfiles para web e console selecionam a versão preliminar publicada mais recentemente no GitHub. Se não houver nenhuma, usam a última versão estável. Execute `docker build --no-cache` para atualizar a seleção ou use `--build-arg JOSS_RELEASE=TAG` para fixar uma tag.
+
 ---
 
 ## 3. Geradores de Código (`make:*` e `remove:*`)

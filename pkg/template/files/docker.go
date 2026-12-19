@@ -22,11 +22,31 @@ log.txt
 
 const dockerBuilder = `FROM debian:bookworm-slim AS builder
 
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl unzip jq \
     && rm -rf /var/lib/apt/lists/*
 
-ARG JOSS_RELEASE=v3.6.8.6-beta.13
+# Use docker build --no-cache to refresh releases, or pin a tag with --build-arg JOSS_RELEASE=...
+ARG JOSS_RELEASE=
 RUN set -eu; \
+    if [ -z "$JOSS_RELEASE" ]; then \
+        api="https://api.github.com/repos/joss-language/Joss-Programming-Language/releases"; \
+        pages="$(mktemp -d)"; \
+        page=1; \
+        while :; do \
+            curl -fsSL --retry 3 "$api?per_page=100&page=$page" -o "$pages/$page.json"; \
+            count="$(jq -er 'if type == "array" then length else error("Invalid release list") end' "$pages/$page.json")"; \
+            [ "$count" -eq 100 ] || break; \
+            page=$((page + 1)); \
+        done; \
+        JOSS_RELEASE="$(jq -sr 'add | map(select(.prerelease and (.draft | not) and .published_at)) | max_by(.published_at) | .tag_name // empty' "$pages"/*.json)"; \
+        rm -rf "$pages"; \
+        if [ -z "$JOSS_RELEASE" ]; then \
+            curl -fsSL --retry 3 "$api/latest" -o /tmp/joss-latest.json; \
+            JOSS_RELEASE="$(jq -er '.tag_name | select(type == "string" and length > 0)' /tmp/joss-latest.json)"; \
+            rm -f /tmp/joss-latest.json; \
+        fi; \
+    fi; \
+    echo "Joss $JOSS_RELEASE"; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in amd64|arm64) ;; *) echo "Unsupported architecture: $arch" >&2; exit 1 ;; esac; \
     release="https://github.com/joss-language/Joss-Programming-Language/releases/download/${JOSS_RELEASE}"; \

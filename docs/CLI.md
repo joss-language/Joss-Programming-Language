@@ -144,6 +144,8 @@ de despliegue. Para MySQL, indica `DB=mysql` y su configuración. Puedes ajustar
 se ejecuta con `docker run --rm mi-proyecto` y comienza sin paquetes adicionales
 de runtime. Los proyectos de paquete y plugin se importan en otra aplicación.
 
+Por defecto, el Dockerfile de web y consola selecciona la última versión preliminar publicada en GitHub. Si no hay ninguna, usa la última estable. Ejecuta `docker build --no-cache` para renovar la selección o usa `--build-arg JOSS_RELEASE=TAG` para fijar una etiqueta.
+
 ---
 
 ## 3. Generadores de Código (`make:*` y `remove:*`)
