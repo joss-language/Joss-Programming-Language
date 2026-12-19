@@ -108,7 +108,14 @@ public class JSONEncoder {
     }
 
     public static func encode(mixed $value) : string {
-        return JSONEncoder::encodeValue($value)
+        JossRequestMetrics ? $trace = JossRequestMetrics::$active
+        ($trace == null) ? {
+            return JSONEncoder::encodeValue($value)
+        }
+        int $sample = CPUWatch::micros()
+        string $text = JSONEncoder::encodeValue($value)
+        $trace->recordJSON(false, $sample)
+        return $text
     }
 }
 

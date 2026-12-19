@@ -150,7 +150,7 @@ func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 	cmd := exec.CommandContext(ctx, outExe)
 	port := strconv.Itoa(allocFreePort(t))
 	addr := net.JoinHostPort("127.0.0.1", port)
-	cmd.Env = append(os.Environ(), "HOST=127.0.0.1", "PORT="+port)
+	cmd.Env = append(os.Environ(), "HOST=127.0.0.1", "PORT="+port, "JOSS_REQUEST_METRICS=1", "JOSS_CPU_WARN_PERCENT=80")
 	var outBuf bytes.Buffer
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &outBuf
@@ -200,5 +200,13 @@ func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 	loginResp, err := httpGetLocal(addr, "/login")
 	if err != nil || !strings.Contains(loginResp, "HTTP/1.1 200 OK") {
 		t.Fatalf("unexpected GET /login response (err=%v):\n%s", err, loginResp)
+	}
+	_ = cmd.Process.Kill()
+	<-exited
+	log := outBuf.String()
+	for _, part := range []string{"process_us_at_listen=", "GET / [process wall_us=", "cpu_us=", "cpu_pct=", "rss_before=", "rss_after=", "rss_delta=", "cpu_focus=", "wall_focus=", "gc_attempts=", "gc_runs=", "gc_pause_ns=", "sql_count=", "http_count=", "json_decode_cpu_us=", "json_encode_cpu_us="} {
+		if !strings.Contains(log, part) {
+			t.Errorf("missing %q in request metrics: %s", part, log)
+		}
 	}
 }

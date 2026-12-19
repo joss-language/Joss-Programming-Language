@@ -1,0 +1,20 @@
+extern "win64" library "KERNEL32.dll" {
+private func GetProcessTimes(int $process, int $created, int $exited, int $kernel, int $user): int
+}
+
+public func __joss_cpu_micros(): int {
+    int $buf = JossOS::allocRaw(32)
+    guard ($buf != 0) : {
+        return - 1
+    }
+    int $ok = 0
+    unsafe {
+        $ok = GetProcessTimes(- 1, $buf, $buf + 8, $buf + 16, $buf + 24)
+    }
+    int $value = - 1
+    ($ok != 0) ? {
+        $value = intval((__joss_mem_read_word($buf + 16) + __joss_mem_read_word($buf + 24)) / 10)
+    }
+    JossOS::freeRaw($buf)
+    return $value
+}

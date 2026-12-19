@@ -59,6 +59,7 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	"__joss_managed_heap_promote":         domainGC,
 	"__joss_managed_heap_allocate":        domainGC,
 	"__joss_managed_arena_reset":          domainGC,
+	"__joss_cpu_usage":                    domainOS,
 	"__joss_os_free_pages":                domainOS,
 	"__joss_os_alloc_pages":               domainOS,
 	"__joss_active_arena":                 domainArena,

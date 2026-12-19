@@ -262,6 +262,7 @@ func (a *Analyzer) analyzeStatement(statement parser.Statement, current *scope) 
 			a.applyNarrowedScope(current, trueScope)
 		}
 	case *parser.WhileStatement:
+		a.checkBusyLoop(node, node.Token, node.Condition, node.Body)
 		defer a.withLoopContext(current)()
 		a.inferExpression(node.Condition, current)
 		a.checkByteTerminator(node.Condition, current)
@@ -269,6 +270,7 @@ func (a *Analyzer) analyzeStatement(statement parser.Statement, current *scope) 
 			a.analyzeBlock(node.Body, newScope(current))
 		}
 	case *parser.DoWhileStatement:
+		a.checkBusyLoop(node, node.Token, node.Condition, node.Body)
 		defer a.withLoopContext(current)()
 		if node.Body != nil {
 			a.analyzeBlock(node.Body, current)

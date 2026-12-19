@@ -1,0 +1,4 @@
+// getrusage(RUSAGE_SELF, usage)
+public func __joss_cpu_usage(int $usage): int {
+    return __joss_syscall(98, 0, $usage)
+}

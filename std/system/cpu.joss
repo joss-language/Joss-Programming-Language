@@ -1,0 +1,226 @@
+// One observer per owner. Samples are window deltas, never cumulative totals.
+public class CPUWatch {
+    private int $baseline = 0
+    private int $samples = 0
+    private int $streak = 0
+    private string $reason = ""
+    private int $previous = 0
+    private int $stamp = 0
+    private int $connections = 0
+    private int $runs = 0
+    private int $allocations = 0
+    private int $pause = 0
+
+    public func begin(): void {
+        $this->previous = CPUWatch::micros()
+        $this->stamp = time()
+        $this->connections = 0
+        var $initial = Memory::gcStats()
+        $this->runs = intval($initial ["collections"])
+        $this->allocations = intval($initial ["total_allocs"])
+        $this->pause = intval($initial ["total_pause_ns"])
+        ($this->previous < 0) ? {
+            cerr("[JOSS-CPU-003] CPU time unavailable")
+        } : {
+            cerr("[CPU] process_us_at_listen=" . strval($this->previous))
+        }
+    }
+
+    // Snapshot deltas belong to the whole process, including overlapping workers.
+    public static func requestMetrics(float $start, int $cpu, int $rss, int $pauseNs): string {
+        int $end = CPUWatch::micros()
+        int $elapsed = intval((microtime(true) - $start) * 1000000.0)
+        int $after = Memory::rss()
+        string $usage = "cpu_us=n/a cpu_pct=n/a"
+        ($cpu >= 0 && $end >= $cpu) ? {
+            int $used = $end - $cpu
+            string $percent = $elapsed > 0 ? strval(intval(($used / $elapsed) * 100.0)) : "n/a"
+            $usage = "cpu_us=" . strval($used) . " cpu_pct=" . $percent
+        }
+        JossRequestMetrics ? $trace = JossRequestMetrics::$active
+        ($trace != null) ? {
+            int $cost = $cpu >= 0 && $end >= $cpu ? $end - $cpu : - 1
+            $usage = $usage . $trace->focus($elapsed, $cost, $pauseNs)
+        }
+        string $ram = "rss_bytes=n/a"
+        ($after > 0 && $rss > 0) ? {
+            $ram = "rss_before=" . strval($rss) . " rss_after=" . strval($after) . " rss_delta=" . strval($after - $rss)
+        }
+        string $duration = $elapsed >= 0 ? strval($elapsed) : "n/a"
+        return " [process wall_us=" . $duration . " " . $usage . " " . $ram . "]"
+    }
+
+    public static func micros() : int {
+        return __joss_cpu_micros()
+    }
+
+    public func baselineMicros() : int {
+        return $this->baseline
+    }
+
+    public func observe(int $cpuUs, int $elapsedUs, int $units, int $limit = 80) : string {
+        ($cpuUs < 0 || $elapsedUs <= 0 || $units < 0 || $limit <= 0) ? {
+            $this->streak = 0
+            $this->reason = ""
+            return "JOSS-CPU-003"
+        }
+        string $reason = ""
+        int $percent = intval(($cpuUs / $elapsedUs) * 100.0)
+        ($units >= 10) ? {
+            int $cost = intval($cpuUs / $units)
+            ($this->samples < 3) ? {
+                $this->baseline = intval(($this->baseline * $this->samples + $cost) / ($this->samples + 1))
+                $this->samples = $this->samples + 1
+            } : {
+                ($cost >= $this->baseline * 2 && $cost - $this->baseline >= 1000) ? {
+                    $reason = "JOSS-CPU-002"
+                }
+            }
+        }
+        ($reason == "" && $percent >= $limit) ? {
+            $reason = "JOSS-CPU-001"
+        }
+        ($reason != $this->reason || $reason == "") ? {
+            $this->streak = 0
+            $this->reason = $reason
+        }
+        ($reason != "" && $this->streak < 4) ? {
+            $this->streak = $this->streak + 1
+            ($this->streak == 3) ? {
+                return $reason
+            }
+        }
+        return ""
+    }
+
+    // The accept loop is the only writer. Do not start a timer or wake idle workers.
+    public func accepted(int $limit) : void {
+        int $now = time()
+        ($this->stamp == 0 || $now < $this->stamp) ? {
+            $this->stamp = $now
+            $this->previous = CPUWatch::micros()
+            $this->connections = 1
+            return
+        }
+        int $seconds = $now - $this->stamp
+        ($seconds >= 5) ? {
+            int $current = CPUWatch::micros()
+            int $used = $current - $this->previous
+            ($current < 0 || $this->previous < 0) ? {
+                $used = - 1
+            }
+            int $count = $this->connections
+            $this->stamp = $now
+            $this->previous = $current
+            $this->connections = 0
+            var $metrics = Memory::gcStats()
+            int $runs = intval($metrics ["collections"])
+            int $allocs = intval($metrics ["total_allocs"])
+            int $pause = intval($metrics ["total_pause_ns"])
+            string $gc = " gc_runs=" . strval($runs - $this->runs) . " allocs=" . strval($allocs - $this->allocations) . " gc_pause_ns=" . strval($pause - $this->pause)
+            $this->runs = $runs
+            $this->allocations = $allocs
+            $this->pause = $pause
+            string $alert = $this->observe($used, $seconds * 1000000, $count, $limit)
+            ($used < 0) ? {
+                cerr("[JOSS-CPU-003] CPU time unavailable")
+            } : {
+                string $label = $alert == "" ? "CPU" : $alert
+                cerr("[" . $label . "] cpu_pct=" . strval(intval($used / ($seconds * 10000))) . " seconds=" . strval($seconds) . " accepted=" . strval($count) . " us_per_accept=" . ($count > 0 ? strval(intval($used / $count)) : "n/a") . " baseline_us=" . strval($this->baseline) . " limit_pct=" . strval($limit) . $gc)
+            }
+        }
+        $this->connections = $this->connections + 1
+    }
+}
+
+// A task root for one HTTP request. No SQL text, URLs, payloads or headers.
+public class JossRequestMetrics {
+    public static JossRequestMetrics ? $active = null
+    private int $sqlCount = 0
+    private int $sqlWall = 0
+    private int $sqlCPU = 0
+    private int $httpCount = 0
+    private int $httpWall = 0
+    private int $httpCPU = 0
+    private int $sqlMax = 0
+    private int $httpMax = 0
+
+    private int $decodeCPU = 0
+    private int $encodeCPU = 0
+
+    private int $gcAttempts = 0
+
+    public static func collecting() : void {
+        JossRequestMetrics ? $trace = JossRequestMetrics::$active
+        ($trace != null) ? {
+            $trace->gcAttempts = $trace->gcAttempts + 1
+        }
+    }
+
+    public func recordJSON(bool $decode, int $start) : void {
+        int $end = CPUWatch::micros()
+        int $delta = $start >= 0 && $end >= $start ? $end - $start : - 1
+        ($decode) ? {
+            $this->decodeCPU = $delta < 0 || $this->decodeCPU < 0 ? - 1 : $this->decodeCPU + $delta
+        } : {
+            $this->encodeCPU = $delta < 0 || $this->encodeCPU < 0 ? - 1 : $this->encodeCPU + $delta
+        }
+    }
+
+    public func record(bool $http, float $start, int $cpu) : void {
+        int $end = CPUWatch::micros()
+        int $elapsed = intval((microtime(true) - $start) * 1000000.0)
+        int $used = $cpu >= 0 && $end >= $cpu ? $end - $cpu : - 1
+        ($http) ? {
+            $this->httpCount = $this->httpCount + 1
+            $this->httpWall = $elapsed < 0 || $this->httpWall < 0 ? - 1 : $this->httpWall + $elapsed
+            $this->httpCPU = $used < 0 || $this->httpCPU < 0 ? - 1 : $this->httpCPU + $used
+            ($elapsed > $this->httpMax) ? {
+                $this->httpMax = $elapsed
+            }
+        } : {
+            $this->sqlCount = $this->sqlCount + 1
+            $this->sqlWall = $elapsed < 0 || $this->sqlWall < 0 ? - 1 : $this->sqlWall + $elapsed
+            $this->sqlCPU = $used < 0 || $this->sqlCPU < 0 ? - 1 : $this->sqlCPU + $used
+            ($elapsed > $this->sqlMax) ? {
+                $this->sqlMax = $elapsed
+            }
+        }
+    }
+
+    // These are overlapping windows, not exclusive buckets. A wall-time
+    // majority need not be a CPU majority. Never subtract GC pauses from CPU.
+    public func focus(int $wall, int $cpu, int $pauseNs) : string {
+        string $wait = "other"
+        string $work = "other"
+        ($wall <= 0) ? {
+            $wait = "unknown"
+        }
+        : ($pauseNs >= $wall * 500) ? {
+            $wait = "gc"
+        }
+        : ($this->httpWall * 2 >= $wall) ? {
+            $wait = "http"
+        }
+        : ($this->sqlWall * 2 >= $wall) ? {
+            $wait = "sql"
+        }
+        ($cpu <= 0) ? {
+            $work = "unknown"
+        }
+        : ($this->decodeCPU >= 0 && $this->encodeCPU >= 0 && ($this->decodeCPU + $this->encodeCPU) * 2 >= $cpu) ? {
+            $work = "json"
+        }
+        : ($this->httpCPU * 2 >= $cpu) ? {
+            $work = "http"
+        }
+        : ($this->sqlCPU * 2 >= $cpu) ? {
+            $work = "sql"
+        }
+        return " cpu_focus=" . $work . " wall_focus=" . $wait
+    }
+
+    public func report() : string {
+        return " [gc_attempts=" . strval($this->gcAttempts) . " sql_count=" . strval($this->sqlCount) . " sql_us=" . strval($this->sqlWall) . " sql_cpu_us=" . strval($this->sqlCPU) . " sql_max_us=" . strval($this->sqlMax) . " http_count=" . strval($this->httpCount) . " http_us=" . strval($this->httpWall) . " http_cpu_us=" . strval($this->httpCPU) . " http_max_us=" . strval($this->httpMax) . " json_decode_cpu_us=" . strval($this->decodeCPU) . " json_encode_cpu_us=" . strval($this->encodeCPU) . "]"
+    }
+}

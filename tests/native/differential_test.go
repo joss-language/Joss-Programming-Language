@@ -5157,3 +5157,40 @@ public func readBytes(): string {
 }
 echo base64_encode(readBytes())`), "QQBC\n")
 }
+
+func TestNative_CPUWatch(t *testing.T) {
+	source := `
+var $w = new CPUWatch()
+int $start = CPUWatch::micros()
+print($start >= 0 && CPUWatch::micros() >= $start)
+print($w->observe(-1, 1000000, 1))
+int $i = 0
+while ($i < 3) {
+    print($w->observe(100000, 1000000, 10) == "")
+    $i++
+}
+print($w->baselineMicros())
+// Three times the traffic at the same cost, then a single spike.
+print($w->observe(300000, 1000000, 30) == "")
+print($w->observe(200000, 1000000, 10) == "")
+print($w->observe(100000, 1000000, 10) == "")
+$i = 0
+while ($i < 4) {
+    print("cost=" . $w->observe(200000, 1000000, 10))
+    $i++
+}
+$i = 0
+while ($i < 2) {
+    print("reset=" . $w->observe(0, 1000000, 0))
+    print("busy=" . $w->observe(900000, 1000000, 0))
+    print("busy=" . $w->observe(900000, 1000000, 0))
+    print("busy=" . $w->observe(900000, 1000000, 0))
+    $i++
+}
+`
+	stdout, stderr := compileAndRunNativeMemoryProbe(t, "cpu_watch", source)
+	want := "true\nJOSS-CPU-003\ntrue\ntrue\ntrue\n10000\ntrue\ntrue\ntrue\ncost=\ncost=\ncost=JOSS-CPU-002\ncost=" + strings.Repeat("\nreset=\nbusy=\nbusy=\nbusy=JOSS-CPU-001", 2)
+	if strings.TrimSpace(strings.ReplaceAll(stdout, "\r\n", "\n")) != want || stderr != "" {
+		t.Fatalf("CPU observer stdout %q stderr %q", stdout, stderr)
+	}
+}

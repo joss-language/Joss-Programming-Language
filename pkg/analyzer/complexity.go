@@ -144,3 +144,29 @@ func (a *Analyzer) substringOperand(expr parser.Expression, current *scope, kind
 	}
 	return ""
 }
+
+// Calls in the condition can block. Only warn for a literal true or a
+// simple flag with no work or exit before the next iteration.
+func (a *Analyzer) checkBusyLoop(node parser.Node, token parser.Token, condition parser.Expression, body *parser.BlockStatement) {
+	if body == nil {
+		return
+	}
+	switch c := condition.(type) {
+	case *parser.Boolean:
+		if !c.Value {
+			return
+		}
+	case *parser.Identifier:
+	default:
+		return
+	}
+	if len(body.Statements) > 0 {
+		if _, ok := body.Statements[0].(*parser.ContinueStatement); !ok {
+			return
+		}
+	}
+	a.complexityWarning(node, token, diagnostics.CodeBusyLoop,
+		"Possible CPU busy loop without progress.",
+		"While the condition remains true, the loop can consume a full core without waiting or changing its state.",
+		"Wait for a channel or event, or update the condition before continuing.")
+}

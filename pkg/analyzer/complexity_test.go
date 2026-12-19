@@ -100,3 +100,27 @@ func TestRepeatedSubstringFields(t *testing.T) {
 		}
 	}
 }
+
+func TestCPUWatchBusyLoop(t *testing.T) {
+	env := NewEnvironment()
+	source := `public func probe(bool $waiting): void {
+ while ($waiting) { continue; }
+ while (false) {}
+ while (true) { break; }
+ while ($waiting) { $waiting = false; }
+ while (true) {}
+}`
+	items := analyzeSource(t, source, env)
+	if countCode(items, diagnostics.CodeBusyLoop) != 2 {
+		t.Fatalf("unexpected warnings: %#v", items)
+	}
+	for _, d := range items {
+		if d.Code == diagnostics.CodeBusyLoop && (d.Severity != diagnostics.SeverityWarning || d.Explanation == "" || d.Suggestion == "" || d.Range.Start.Column <= 0) {
+			t.Fatal(d)
+		}
+	}
+	env.SuppressedComplexityWarnings = []string{diagnostics.CodeBusyLoop}
+	if hasCode(analyzeSource(t, source, env), diagnostics.CodeBusyLoop) {
+		t.Fatal("busy loop suppression ignored")
+	}
+}

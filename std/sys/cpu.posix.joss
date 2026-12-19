@@ -1,0 +1,17 @@
+// The first two timevals are user and system CPU. Darwin uses a 32-bit
+// microsecond field with padding, Linux uses a full word.
+public func __joss_cpu_micros(): int {
+    int $buf = JossOS::allocRaw(256)
+    guard ($buf != 0) : {
+        return - 1
+    }
+    int $value = - 1
+    (__joss_cpu_usage($buf) == 0) ? {
+        int $seconds = __joss_mem_read_word($buf) + __joss_mem_read_word($buf + 16)
+        int $user = __joss_bit_and(__joss_mem_read_word($buf + 8), 4294967295)
+        int $system = __joss_bit_and(__joss_mem_read_word($buf + 24), 4294967295)
+        $value = $seconds * 1000000 + $user + $system
+    }
+    JossOS::freeRaw($buf)
+    return $value
+}

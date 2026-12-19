@@ -65,6 +65,24 @@ public func __joss_db_is_connected() : bool {
 }
 
 public func __joss_db_query(string $sql, array $bindings = []) : array {
+    JossRequestMetrics ? $trace = JossRequestMetrics::$active
+    ($trace == null) ? {
+        return __joss_db_query_impl($sql, $bindings)
+    }
+    float $started = microtime(true)
+    int $sample = CPUWatch::micros()
+    array $result = []
+    try {
+        $result = __joss_db_query_impl($sql, $bindings)
+    }  catch ($failure) {
+        $trace->record(false, $started, $sample)
+        throw $failure
+    }
+    $trace->record(false, $started, $sample)
+    return $result
+}
+
+private func __joss_db_query_impl(string $sql, array $bindings = []) : array {
     guard (__joss_db_ensure_connected()) : {
         return []
     }
@@ -81,6 +99,24 @@ public func __joss_db_query(string $sql, array $bindings = []) : array {
 }
 
 public func __joss_db_execute(string $sql, array $bindings = [], bool $interruptible = true) : int {
+    JossRequestMetrics ? $trace = JossRequestMetrics::$active
+    ($trace == null) ? {
+        return __joss_db_execute_impl($sql, $bindings, $interruptible)
+    }
+    float $started = microtime(true)
+    int $sample = CPUWatch::micros()
+    int $result = 0
+    try {
+        $result = __joss_db_execute_impl($sql, $bindings, $interruptible)
+    }  catch ($failure) {
+        $trace->record(false, $started, $sample)
+        throw $failure
+    }
+    $trace->record(false, $started, $sample)
+    return $result
+}
+
+private func __joss_db_execute_impl(string $sql, array $bindings = [], bool $interruptible = true) : int {
     guard (__joss_db_ensure_connected()) : {
         return 0
     }

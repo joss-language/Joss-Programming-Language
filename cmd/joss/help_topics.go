@@ -162,6 +162,7 @@ func printTopicHelpTools(cmd string) bool {
 		fmt.Println(i18n.Tr("helpTopicCheck"))
 		fmt.Println(helpHeaderExamples)
 		fmt.Println("  joss check .")
+		fmt.Println("  joss check --cpu server.log")
 		return true
 
 	case "emit-ir":

@@ -11,6 +11,17 @@ import (
 )
 
 func handleCheckCommand(args []string) {
+	if len(args) > 0 && args[0] == "--cpu" {
+		if len(args) != 2 {
+			fmt.Fprintln(os.Stderr, i18n.Tr("cliUsageLabel"), "joss check --cpu <log|->")
+			os.Exit(2)
+		}
+		if err := checkCPULog(args[1], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "JOSS-CPU-003", err)
+			os.Exit(1)
+		}
+		return
+	}
 	var targetPath string
 	if len(args) > 0 {
 		targetPath = args[0]

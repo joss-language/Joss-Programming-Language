@@ -141,6 +141,21 @@ Declaring `public func doble(int $n): int { return $n * 2 }` and running only `p
 
 Warnings allow execution to continue. Set `JOSS_SUPPRESS_COMPLEXITY` in the CLI environment to a comma-separated list of diagnostic codes to silence. JIT and AOT simplify constant branches, reuse scalar comparisons over identical values and can arrange `match` expressions with literal integer keys into a search tree. A `match` with keys that require evaluation keeps its original sequence. Set `JOSS_DISABLE_COMPLEXITY_OPT=1` to disable these three transformations when comparing results or performance.
 
+### CPU diagnostics by route
+
+Set `JOSS_REQUEST_METRICS=1` at server startup. Each HTTP response logs elapsed time from completed read through send, process CPU in microseconds, RSS before and after in bytes, GC allocations and pauses in nanoseconds. GranDB SQL operations, outbound HTTP and JSON are measured within the current task. Metrics omit URL queries. Paths may contain private identifiers.
+
+The task counts standard library collection attempts in `gc_attempts`. The process counts completed collections in `gc_runs`. An active request can prevent collection. On Windows, short intervals may read zero due to CPU clock resolution.
+
+Use `joss check --cpu server.log` or `joss check --cpu -` for standard input. Routes are sorted by summed observed CPU. Averages use complete samples. `cpu_focus` and `wall_focus` indicate components occupying at least half of CPU or elapsed time respectively. The summary requires a majority of samples. `other` means no measured component dominates. Concurrent requests share process CPU, RSS and GC and their windows overlap. A GC pause measures elapsed time. An RSS increase before request cleanup may be temporary.
+
+With `JOSS_CPU_WARN_PERCENT=80`, the server reports on accept in windows of at least five seconds. One core equals 100 %. Without new connections, sampling waits. Both options default to off. `CPUWatch::micros()` measures cumulative CPU. `observe` accepts CPU and elapsed deltas in microseconds, work units and a percentage limit.
+
+- `JOSS-CPU-001` warns after three consecutive windows at or above the limit. A single spike is ignored.
+- `JOSS-CPU-002` warns after three windows where cost per connection is at least double and 1000 µs above the mean of the first three valid windows. Each window requires ten connections. More traffic at the same cost is ignored.
+- `JOSS-CPU-003` indicates invalid or missing samples. Use positive elapsed times and logs with metrics.
+- `JOSS-CPU-004` flags potential busy waits like `while (true) { continue; }`. Blocking waits like `while (true) { recv($canal); }` are excluded.
+
 ## 5. Runtime arithmetic and indexing errors
 
 | Code | Category | Invalid operation at Runtime | How to prevent it |

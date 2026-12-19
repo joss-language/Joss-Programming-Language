@@ -95,11 +95,13 @@ public func __joss_host_Memory_gcStats(): map<string, int> {
 }
 
 public func __joss_host_Memory_gcCollect(): int {
+    JossRequestMetrics::collecting()
     return joss_memory_gc_collect_raw()
 }
 
 public func __joss_host_Memory_trim(): bool {
     int $before = joss_memory_gc_stat_raw(4)
+    JossRequestMetrics::collecting()
     joss_memory_gc_collect_raw()
     return joss_memory_gc_stat_raw(4) > $before
 }
@@ -194,12 +196,14 @@ public func __joss_memory_loop_poll() : void {
             return
         }
     }
+    JossRequestMetrics::collecting()
     joss_memory_gc_collect_raw()
 }
 
 public func __joss_memory_collect_if_due() : void {
     int $threshold = joss_memory_gc_stat_raw(5)
     ($threshold > 0 && joss_memory_gc_stat_raw(1) >= $threshold) ? {
+        JossRequestMetrics::collecting()
         joss_memory_gc_collect_raw()
     }
 }
@@ -232,6 +236,7 @@ public func __joss_memory_watchdog_tick() : void {
     bool $postSpikeDrop = ((JossMemDiagnostics::$peakRss > 8388608) && (($rss * 4) < (JossMemDiagnostics::$peakRss * 3)))
     bool $explicitTrim = JossMemDiagnostics::watchTrimLimit($rss, $trimMb)
     ($trendTrim || $postSpikeDrop || $explicitTrim) ? {
+        JossRequestMetrics::collecting()
         joss_memory_gc_collect_raw()
         $rss = joss_memory_rss_raw()
         ($postSpikeDrop && $rss > 0) ? {

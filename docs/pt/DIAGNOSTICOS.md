@@ -141,6 +141,21 @@ Declarar `public func doble(int $n): int { return $n * 2 }` e executar apenas `p
 
 Os avisos permitem continuar. Defina `JOSS_SUPPRESS_COMPLEXITY` no ambiente da CLI com os códigos de diagnóstico que deseja silenciar, separados por vírgulas. JIT e AOT simplificam ramos constantes, reutilizam comparações escalares sobre os mesmos valores e podem organizar `match` com chaves inteiras literais em uma árvore de busca. Um `match` com chaves que precisam ser avaliadas conserva a sequência original. Para comparar resultados ou desempenho, defina `JOSS_DISABLE_COMPLEXITY_OPT=1` para desativar essas três transformações.
 
+### Diagnóstico de CPU por rota
+
+Ative `JOSS_REQUEST_METRICS=1` ao iniciar o servidor. Cada resposta HTTP registra a duração desde a leitura completa até o envio, CPU do processo em microssegundos, RSS antes e depois em bytes, alocações do GC e pausas em nanossegundos. As operações SQL do GranDB, HTTP de saída e JSON são medidas na tarefa atual. As métricas omitem a consulta da URL. Os caminhos podem conter identificadores privados.
+
+A tarefa conta as tentativas de coleta da biblioteca padrão em `gc_attempts`. O processo conta as coletas executadas em `gc_runs`. Uma requisição ativa pode impedir a coleta. No Windows, intervalos curtos podem registrar zero devido à resolução do relógio de CPU.
+
+Use `joss check --cpu server.log` ou `joss check --cpu -` para ler a entrada padrão. As rotas são ordenadas pela soma da CPU observada. As médias usam amostras completas. `cpu_focus` e `wall_focus` indicam componentes que ocupam pelo menos metade da CPU ou da duração, respectivamente. O resumo exige maioria das amostras. `other` indica que nenhum componente medido domina. Com concorrência, CPU, RSS e GC são compartilhados e as janelas se sobrepõem. Uma pausa do GC mede tempo decorrido. Um aumento do RSS antes da limpeza da requisição pode ser temporário.
+
+Com `JOSS_CPU_WARN_PERCENT=80`, o servidor informa ao aceitar conexões em janelas de pelo menos cinco segundos. Um núcleo equivale a 100 %. Sem novas conexões, a amostragem aguarda. Ambas as opções ficam desativadas por padrão. `CPUWatch::micros()` mede CPU acumulada. `observe` recebe os incrementos de CPU e duração em microssegundos, unidades de trabalho e limite percentual.
+
+- `JOSS-CPU-001` avisa após três janelas consecutivas no limite ou acima dele. Um pico isolado é ignorado.
+- `JOSS-CPU-002` avisa após três janelas com custo por conexão pelo menos duas vezes maior e 1000 µs acima da média das três primeiras janelas válidas. São necessárias dez conexões por janela. Mais tráfego com o mesmo custo é ignorado.
+- `JOSS-CPU-003` indica amostra inválida ou ausente. Use duração positiva e registros com métricas.
+- `JOSS-CPU-004` sinaliza possível espera ativa como `while (true) { continue; }`. Uma espera bloqueante como `while (true) { recv($canal); }` fica de fora.
+
 ## 5. Erros aritméticos e indexação em tempo de execução
 
 | Código | Categoria | Operação inválida em Runtime | Como prevenir |

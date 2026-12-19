@@ -9,6 +9,7 @@ private func __joss_empty_request_session(): map {
 }
 
 public class HttpServer {
+    private static bool $traceRequests = false
     private static JossNativeChannel ? $responseGate = null
 
     public static func start() : void {
@@ -113,6 +114,7 @@ public class HttpServer {
             }
         }
 
+        HttpServer::$traceRequests = env("JOSS_REQUEST_METRICS", "0") == "1"
         __joss_http_serve_concurrent($server, func(Socket $client) : void {
             try {
                 HttpServer::handleClient($client)
@@ -146,17 +148,52 @@ public class HttpServer {
             $client->close()
             return ""
         }
+        int $gcRuns = 0
+        int $gcPause = 0
+        int $gcAllocs = 0
+        int $rss = 0
+        int $cpu = - 1
+        float $start = 0.0
+        (HttpServer::$traceRequests) ? {
+            JossRequestMetrics::$active = new JossRequestMetrics()
+            $gcRuns = joss_memory_gc_stat_raw(4)
+            $gcPause = joss_memory_gc_stat_raw(14)
+            $gcAllocs = joss_memory_gc_stat_raw(2)
+            $rss = Memory::rss()
+            $start = microtime(true)
+            $cpu = CPUWatch::micros()
+        }
         string $peerIp = __joss_socket_peer_ip($client)
         string $response = HttpServer::prepareClientResponse($raw, $client, $peerIp)
-        (str_starts_with($response, "__JOSS_WEBSOCKET_HANDLED__")) ? {
-            return HttpServer::webSocketPath($response)
-        } : {
-            HttpServer::logResponse($rawCheck, $response)
-            (__joss_tcp_write($client, $response) < 0) ? {
-                throw "HTTP response write failed"
-            }
-            $client->close()
+        bool $websocket = str_starts_with($response, "__JOSS_WEBSOCKET_HANDLED__")
+        bool $failed = false
+        (!$websocket) ? {
+            $failed = __joss_tcp_write($client, $response) < 0
         }
+        string $metrics = ""
+        (HttpServer::$traceRequests) ? {
+            int $runs = joss_memory_gc_stat_raw(4) - $gcRuns
+            int $pause = joss_memory_gc_stat_raw(14) - $gcPause
+            int $allocs = joss_memory_gc_stat_raw(2) - $gcAllocs
+            $metrics = CPUWatch::requestMetrics($start, $cpu, $rss, $pause)
+            $metrics = $metrics . " [gc_runs=" . strval($runs) . " gc_pause_ns=" . strval($pause) . " allocs=" . strval($allocs) . "]"
+            JossRequestMetrics ? $trace = JossRequestMetrics::$active
+            ($trace != null) ? {
+                $metrics = $metrics . $trace->report()
+            }
+        }
+        ($websocket) ? {
+            (HttpServer::$traceRequests) ? {
+                HttpServer::writeLog($rawCheck, "HTTP/1.1 101 Switching Protocols\r\n\r\n", $metrics)
+            }
+            return HttpServer::webSocketPath($response)
+        }
+        HttpServer::writeLog($rawCheck, $response, $failed ? $metrics . " [write_failed]" : $metrics)
+        ($failed) ? {
+            throw "HTTP response write failed"
+        }
+        $client->close()
+
         return ""
     }
 
@@ -680,6 +717,10 @@ private static func isUnsafeStaticPath(string $path) : bool {
 }
 
 public static func logResponse(string $rawReq, string $response) : void {
+    HttpServer::writeLog($rawReq, $response, "")
+}
+
+private static func writeLog(string $rawReq, string $response, string $metrics) : void {
     // 1. Extraer método y ruta desde la primera línea de la petición
     string $reqFirst = $rawReq
     mixed $reqEnd = strpos($rawReq, "\r\n")
@@ -695,7 +736,7 @@ public static func logResponse(string $rawReq, string $response) : void {
     }
 
     // Omitir endpoints internos de hot-reload para no saturar la consola
-    ($path == "/__joss_health" || $path == "/__joss_live.js" || $path == "/__hot_reload") ? {
+    ($metrics == "" && ($path == "/__joss_health" || $path == "/__joss_live.js" || $path == "/__hot_reload")) ? {
         return
     }
 
@@ -726,7 +767,7 @@ public static func logResponse(string $rawReq, string $response) : void {
 
     // 3. Respuestas exitosas / redirecciones (2xx / 3xx)
     ($statusCode < 400) ? {
-        print("[Server] [status:" . strval($statusCode) . "] " . $method . " " . $path)
+        print("[Server] [status:" . strval($statusCode) . "] " . $method . " " . $path . $metrics)
         return
     }
 
@@ -757,7 +798,7 @@ public static func logResponse(string $rawReq, string $response) : void {
     // 5. Errores críticos 5xx: banner muy visible en consola
     ($statusCode >= 500) ? {
         print("========================================================================")
-        print("🚨 [SERVER ERROR " . strval($statusCode) . "] [status:" . strval($statusCode) . "] " . $method . " " . $path)
+        print("🚨 [SERVER ERROR " . strval($statusCode) . "] [status:" . strval($statusCode) . "] " . $method . " " . $path . $metrics)
         (strlen($detail) > 0) ? {
             print("⚠️  Detalle: [" . $detail . "]")
         }
@@ -767,10 +808,10 @@ public static func logResponse(string $rawReq, string $response) : void {
 
     // 6. Errores de cliente 4xx: mostrar status + detalle + método + ruta
     (strlen($detail) > 0) ? {
-        print("[Server] [status:" . strval($statusCode) . "] [" . $detail . "] " . $method . " " . $path)
+        print("[Server] [status:" . strval($statusCode) . "] [" . $detail . "] " . $method . " " . $path . $metrics)
         return
     }
-    print("[Server] [status:" . strval($statusCode) . "] " . $method . " " . $path)
+    print("[Server] [status:" . strval($statusCode) . "] " . $method . " " . $path . $metrics)
 }
 
 }

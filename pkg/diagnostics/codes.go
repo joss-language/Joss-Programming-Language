@@ -26,6 +26,7 @@ const (
 	CodeUnusedDeclaration = "JOSS-LINT-009"
 	CodeNestedDecision    = "JOSS-COMPLEXITY-001"
 	CodeRepeatedSubstring = "JOSS-COMPLEXITY-003"
+	CodeBusyLoop          = "JOSS-CPU-004"
 	CodeRepeatedSearch    = "JOSS-COMPLEXITY-002"
 )
 

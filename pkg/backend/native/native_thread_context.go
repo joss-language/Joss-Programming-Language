@@ -16,7 +16,8 @@ const (
 	dataOffHTTPFlash               = dataOffTaskRoots + 16
 	dataOffHTTPSessionError        = dataOffTaskRoots + 24
 	dataOffHTTPCSRF                = dataOffTaskRoots + 32
-	dataOffTaskRootsEnd            = dataOffTaskRoots + 40
+	dataOffRequestMetrics          = dataOffTaskRoots + 40
+	dataOffTaskRootsEnd            = dataOffTaskRoots + 48
 	dataOffArenaScopeDepth         = dataOffTaskRootsEnd
 )
 
@@ -28,7 +29,7 @@ var nativeThreadZeroOffsets = [...]uint32{
 	dataOffReqArenaActive,
 	dataOffTryFrame, dataOffExceptionVal, dataOffCallStackDepth,
 	dataOffRequestParams, dataOffActiveSession,
-	dataOffHTTPFlash, dataOffHTTPSessionError, dataOffHTTPCSRF, dataOffArenaScopeDepth,
+	dataOffHTTPFlash, dataOffHTTPSessionError, dataOffHTTPCSRF, dataOffRequestMetrics, dataOffArenaScopeDepth,
 	dataOffFileRing,
 }
 
@@ -44,7 +45,7 @@ func nativeThreadData(offset uint32) bool {
 		dataOffCallStackDepth, dataOffJITAbortFP, dataOffJITAbortPC,
 		dataOffStackBottom, dataOffGCWorkerFuture,
 		dataOffRequestParams, dataOffActiveSession,
-		dataOffHTTPFlash, dataOffHTTPSessionError, dataOffHTTPCSRF, dataOffArenaScopeDepth, dataOffFileRing:
+		dataOffHTTPFlash, dataOffHTTPSessionError, dataOffHTTPCSRF, dataOffRequestMetrics, dataOffArenaScopeDepth, dataOffFileRing:
 		return true
 	default:
 		return false

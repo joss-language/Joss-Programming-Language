@@ -59,7 +59,7 @@ func (ar *AnalysisReport) PrintReportTo(w io.Writer) {
 func (ar *AnalysisReport) PrintBuildWarnings(w io.Writer) {
 	for _, item := range ar.Diagnostics {
 		switch item.Code {
-		case diagnostics.CodeNestedDecision, diagnostics.CodeRepeatedSearch, diagnostics.CodeRepeatedSubstring, diagnostics.CodeUncertainMemory:
+		case diagnostics.CodeNestedDecision, diagnostics.CodeRepeatedSearch, diagnostics.CodeRepeatedSubstring, diagnostics.CodeBusyLoop, diagnostics.CodeUncertainMemory:
 			printAnalysisDiagnostic(w, item)
 		}
 	}
@@ -68,7 +68,7 @@ func (ar *AnalysisReport) PrintBuildWarnings(w io.Writer) {
 func printAnalysisDiagnostic(w io.Writer, item diagnostics.Diagnostic) {
 	fmt.Fprintln(w, item.String())
 	switch item.Code {
-	case diagnostics.CodeRepeatedSubstring, diagnostics.CodeManualLeak, diagnostics.CodeReleasedMemory, diagnostics.CodeUncertainMemory, diagnostics.CodeInvalidPointer, diagnostics.CodeBinaryTerminator, diagnostics.CodeBinaryConversion:
+	case diagnostics.CodeRepeatedSubstring, diagnostics.CodeBusyLoop, diagnostics.CodeManualLeak, diagnostics.CodeReleasedMemory, diagnostics.CodeUncertainMemory, diagnostics.CodeInvalidPointer, diagnostics.CodeBinaryTerminator, diagnostics.CodeBinaryConversion:
 		if item.Explanation != "" {
 			fmt.Fprintln(w, " ", item.Explanation)
 		}

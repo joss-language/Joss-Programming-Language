@@ -2,6 +2,17 @@
 // the same parser and value construction rules.
 public class JSONDecoder {
     public static func decode(string $source): mixed {
+        JossRequestMetrics ? $trace = JossRequestMetrics::$active
+        ($trace == null) ? {
+            return JSONDecoder::decodeInput($source)
+        }
+        int $sample = CPUWatch::micros()
+        mixed $value = JSONDecoder::decodeInput($source)
+        $trace->recordJSON(true, $sample)
+        return $value
+    }
+
+    private static func decodeInput(string $source) : mixed {
         (__joss_binary_length($source) >= 0) ? {
             return null
         }
@@ -44,7 +55,7 @@ JSONDecoder::skipWhitespace($input, $state, $length)
 return $state ["invalid"] != true && intval($state ["index"]) == $length
 }
 
-private static func skipWhitespace(string $source, map $state, int $length): void {
+private static func skipWhitespace(string $source, map $state, int $length) : void {
     int $idx = intval($state ["index"])
     while ($idx < $length) {
         int $b = __joss_string_byte_at($source, $idx)

@@ -142,6 +142,7 @@ public func __joss_flash_get(string $key, string $defaultVal = "") : string {
 }
 
 private func joss_http_clear_context() : void {
+    JossRequestMetrics::$active = null
     JossHTTPContext::clear()
     JossSessionRuntimeState::$flash = null
     JossSessionRuntimeState::$lastError = ""
@@ -162,6 +163,11 @@ public func __joss_http_request_end(): void {
 public func __joss_http_serve_concurrent(Socket $server, mixed $handler, bool $spawnWorkers = true): void {
     guard ($server != null && $handler != null) : {
         return
+    }
+    int $cpuLimit = intval(env("JOSS_CPU_WARN_PERCENT", "0"))
+    var $cpuWatch = new CPUWatch()
+    ($cpuLimit > 0) ? {
+        $cpuWatch->begin()
     }
     int $workers = $spawnWorkers ? joss_native_worker_capacity() : 0
     mixed $pending = null
@@ -199,6 +205,9 @@ public func __joss_http_serve_concurrent(Socket $server, mixed $handler, bool $s
     while (true) {
         var $client = $server->accept()
         ($client != null) ? {
+            ($cpuLimit > 0) ? {
+                $cpuWatch->accepted($cpuLimit)
+            }
             ($workers > 0) ? {
                 __joss_memory_watchdog_tick()
                 send($pending, $client)

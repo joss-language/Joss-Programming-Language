@@ -1,6 +1,25 @@
 // Canonical HTTP client policy written in pure Joss. Platform adapters expose
 // only Socket transport primitives; HTTP parsing and request construction stay here.
 public func __joss_host_Http_request(string $method, string $url, mixed $bodyOrOpts = "", mixed $headers = null): map {
+    JossRequestMetrics ? $trace = JossRequestMetrics::$active
+    ($trace == null) ? {
+        return __joss_host_Http_request_impl($method, $url, $bodyOrOpts, $headers)
+    }
+    float $started = microtime(true)
+    int $sample = CPUWatch::micros()
+    map $result = {
+}
+try {
+    $result = __joss_host_Http_request_impl($method, $url, $bodyOrOpts, $headers)
+}  catch ($failure) {
+    $trace->record(true, $started, $sample)
+    throw $failure
+}
+$trace->record(true, $started, $sample)
+return $result
+}
+
+private func __joss_host_Http_request_impl(string $method, string $url, mixed $bodyOrOpts = "", mixed $headers = null) : map {
     string $body = ""
     map $hdrs = {
 }
@@ -68,7 +87,7 @@ int $colonIdx = ($colonPos === false) ? - 1 : intval($colonPos)
     $port = intval(substr($hostPort, $colonIdx + 1))
 }
 guard (strlen($host) > 0) : {
-    return {"status" : 0, "body": "", "headers" : {
+    return {"status" : 0, "body" : "", "headers" : {
     }, "error": "empty host"
 }
 }
