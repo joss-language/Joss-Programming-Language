@@ -38,13 +38,14 @@ RUN set -eu; \
             [ "$count" -eq 100 ] || break; \
             page=$((page + 1)); \
         done; \
-        JOSS_RELEASE="$(jq -sr 'add | map(select(.prerelease and (.draft | not) and .published_at)) | max_by(.published_at) | .tag_name // empty' "$pages"/*.json)"; \
+        JOSS_RELEASE="$(jq -esr 'add | map( \
+            select((.draft | not) and .published_at) | \
+            (.tag_name | capture("^v?(?<core>[0-9]+([.][0-9]+)*)(-(?<pre>[0-9A-Za-z.-]+))?([+][0-9A-Za-z.-]+)?$")) as $v | \
+            .key = [($v.core | split(".") | map(tonumber) | reverse | until(length == 0 or .[0] != 0; .[1:]) | reverse), \
+                    ((.prerelease or $v.pre) | not), \
+                    (($v.pre // "") | split(".") | map(tonumber? // .)), .published_at] \
+        ) | max_by(.key) | .tag_name // error("No published Joss version")' "$pages"/*.json)"; \
         rm -rf "$pages"; \
-        if [ -z "$JOSS_RELEASE" ]; then \
-            curl -fsSL --retry 3 "$api/latest" -o /tmp/joss-latest.json; \
-            JOSS_RELEASE="$(jq -er '.tag_name | select(type == "string" and length > 0)' /tmp/joss-latest.json)"; \
-            rm -f /tmp/joss-latest.json; \
-        fi; \
     fi; \
     echo "Joss $JOSS_RELEASE"; \
     arch="$(dpkg --print-architecture)"; \
