@@ -10,7 +10,10 @@ import (
 // homes before evaluating the first instruction, never when suspending:
 // a catch binding or another local can already be live at suspension.
 func initializeParkedFrame(fn *ir.Function, abi leaf.StackABI, homes int, storeZero func(int32)) error {
-	if !publishesEventStack(fn.Blocks) {
+	// The entry frame can reuse stack memory left by runtime initialization.
+	// A future temporary may otherwise appear to be an interior pointer before
+	// its first assignment when the entry thread scans a parked worker.
+	if fn.Name != "main" && !publishesEventStack(fn.Blocks) {
 		return nil
 	}
 	for i := 0; i < homes; i++ {
