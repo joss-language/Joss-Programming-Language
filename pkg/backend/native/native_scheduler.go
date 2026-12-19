@@ -197,7 +197,9 @@ func (b *MachineCodeBuilder) emitX64TaskEntry() {
 		b.emitX64Memory("Address", x64RSP, x64RBP, -48) // lea rsp, [rbp-48]
 		b.emitX64Memory("Load", x64RBX, x64RSP, 32)
 		b.emitX64Memory("Load", x64RCX, x64RBX, int32(tcbFuture))
-		b.emitX64Form("Write64At", x64RCX, uint32(futureFailureOffset), 1)
+		b.emitX64Pair32("Xor32", x64RDX, x64RDX)
+		b.emitX64MoveInt(x64R8, 1)
+		b.emitCallLabel("fn___joss_future_finish")
 		b.emitJmpLabel(".task_cleanup")
 	}
 }
@@ -1195,8 +1197,10 @@ func (b *ARM64Builder) emitARM64TaskEntry() {
 	if b.isJITMode {
 		b.defineLabel(".arm_jit_worker_abort")
 		b.emitLdr(regX19, regSP, 16)
-		b.emitLdr(regX1, regX19, tcbFuture)
-		b.emitStr(regX0, regX1, futureFailureOffset)
+		b.emitMovReg(regX2, regX0)
+		b.emitMovReg(regX1, regXZR)
+		b.emitLdr(regX0, regX19, tcbFuture)
+		b.emitCall("fn___joss_future_finish")
 		b.emitBranch(".arm_task_cleanup")
 	}
 }

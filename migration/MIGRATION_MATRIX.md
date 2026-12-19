@@ -5,10 +5,10 @@
 
 | Metric | Value |
 |---|---:|
-| Total tracked operations | 1279 |
+| Total tracked operations | 1280 |
 | Migrated operations | 2 |
 | Retired operations | 15 |
-| Partial operations | 365 |
+| Partial operations | 366 |
 | Pending operations | 897 |
 | Verified completion (migrated + retired) | 1.33% |
 | Go selection call sites (`go_selection`) | 3385 |
@@ -31,7 +31,7 @@
 | `server` | service | `3.5` | `std/http` | 20 | 1 | 0 | 7 | 12 | 4 | 5 | 15 | 110 | 0 | Server::start dispatches to HttpServer::start with isolated request state |
 | `socket` | primitive | `3.5` | `std/net` | 92 | 0 | 1 | 46 | 45 | 59 | 60 | 28 | 828 | 0 | Bind the requested address, preserve partial I/O progress and propagate cancellation |
 | `system` | primitive | `3.5` | `std/sys` | 172 | 0 | 1 | 72 | 99 | 84 | 80 | 85 | 569 | 0 | Return platform results and errors through the common Joss policy |
-| `tasks` | service | `3.5` | `std/system` | 123 | 0 | 0 | 23 | 100 | 76 | 75 | 37 | 954 | 0 | Preserve task context, cancellation and result lifetime |
+| `tasks` | service | `3.5` | `std/system` | 124 | 0 | 0 | 24 | 100 | 76 | 75 | 38 | 954 | 0 | Preserve task context, cancellation and result lifetime |
 | `values` | semantics | `3.4` | `std/mem` | 210 | 0 | 11 | 176 | 23 | 11 | 3 | 198 | 93 | 0 | Preserve value tags, conversions, comparisons and visible output |
 | `websocket` | service | `3.5` | `std/websocket` | 4 | 1 | 0 | 3 | 0 | 0 | 0 | 4 | 0 | 0 | Transfer the upgraded socket once and preserve frame and callback order |
 
@@ -55,4 +55,4 @@
 | `go.unsafe` | 8 | 8 |
 | `joss.extern` | 218 | 218 |
 | `joss.plugin` | 2 | 2 |
-| `joss.unsafe` | 161 | 246 |
+| `joss.unsafe` | 162 | 247 |

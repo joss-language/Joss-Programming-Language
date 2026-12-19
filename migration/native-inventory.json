@@ -296,6 +296,7 @@
       "std/mem/channel_owner.joss:__joss_request_publish": 1,
       "std/mem/future_cancel.joss:__joss_future_for_cancel": 1,
       "std/mem/future_io.joss:__joss_future_io_update": 1,
+      "std/mem/future_wait.joss:__joss_future_finish": 1,
       "std/mem/future_wait.joss:__joss_future_notify": 1,
       "std/mem/future_wait.joss:__joss_future_subscribe": 1,
       "std/mem/future_wait.joss:__joss_future_unsubscribe": 1,
@@ -7572,6 +7573,7 @@
             "__joss_ctx_switch",
             "__joss_future_invoke",
             "__joss_thread_context_install",
+            "fn___joss_future_finish",
             "fn___joss_future_notify",
             "fn___joss_linux_file_ring_cleanup",
             "joss_req_arena_release"
@@ -10679,6 +10681,7 @@
             "__joss_future_invoke"
           ],
           "references": [
+            "fn___joss_future_finish",
             "fn_cancel",
             "fn_check_cancellation"
           ],
@@ -10700,6 +10703,8 @@
             "native:Builder.emitTakeException",
             "native:Builder.emitX64Form",
             "native:Builder.emitX64Memory",
+            "native:Builder.emitX64MoveInt",
+            "native:Builder.emitX64Pair32",
             "native:Builder.emitX64Register",
             "native:Builder.invalidateRegCache",
             "native:registerWriter.invokeWorker"
@@ -10708,12 +10713,15 @@
             "__joss_future_invoke"
           ],
           "references": [
+            "fn___joss_future_finish",
             "fn_cancel",
             "fn_check_cancellation"
           ],
           "go_selection": {
-            "emitX64Form": 5,
-            "emitX64Memory": 5,
+            "emitX64Form": 4,
+            "emitX64Memory": 3,
+            "emitX64MoveInt": 1,
+            "emitX64Pair32": 1,
             "emitX64Register": 3,
             "registers.invokeWorker": 1
           }
@@ -18854,6 +18862,7 @@
         "native:Builder.emitFileInstallNew",
         "native:Builder.emitFileRemove",
         "native:Builder.emitFutureCancelLock",
+        "native:Builder.emitFutureInvoke",
         "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCSystemHeadroom",
@@ -18892,6 +18901,7 @@
         "native:Builder.emitX64SchedEnqueueAndSpawn",
         "native:Builder.emitX64SchedShutdown",
         "native:Builder.emitX64SchedStackPool",
+        "native:Builder.emitX64TaskEntry",
         "native:Builder.emitX64WorkerLoop"
       ],
       "variants": [
@@ -18930,6 +18940,7 @@
         "native:Builder.emitFutureCancelLock",
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
+        "native:Builder.emitFutureInvoke",
         "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCSystemHeadroom",
@@ -19310,6 +19321,7 @@
             "native:Builder.emitLeaRDXData",
             "native:Builder.emitX64Form",
             "native:Builder.emitX64Memory",
+            "native:Builder.emitX64MoveInt",
             "native:Builder.emitX64Pair32",
             "native:Builder.emitX64Register",
             "native:hasProgramFunction",
@@ -19323,14 +19335,16 @@
             "__joss_ctx_switch",
             "__joss_future_invoke",
             "__joss_thread_context_install",
+            "fn___joss_future_finish",
             "fn___joss_future_notify",
             "fn___joss_linux_file_ring_cleanup",
             "joss_req_arena_release"
           ],
           "go_selection": {
-            "emitX64Form": 8,
+            "emitX64Form": 7,
             "emitX64Memory": 8,
-            "emitX64Pair32": 2,
+            "emitX64MoveInt": 1,
+            "emitX64Pair32": 3,
             "emitX64Register": 1
           }
         }
@@ -26116,6 +26130,28 @@
           ],
           "labels": [
             "__joss_future_await_ready"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_future_finish": {
+      "family": "tasks",
+      "status": "partial",
+      "callers": [
+        "native:Builder.emitARM64TaskEntry",
+        "native:Builder.emitFutureInvoke",
+        "native:Builder.emitX64TaskEntry"
+      ],
+      "joss_owners": [
+        "std/mem/future_wait.joss:__joss_future_finish"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/future_wait.joss:__joss_future_finish",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_future_finish"
           ]
         }
       ]

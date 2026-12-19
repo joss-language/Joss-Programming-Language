@@ -166,6 +166,7 @@ func TestMemoryAuthorityRequiresDirectUnsafeExternCall(t *testing.T) {
 		`unsafe { joss_future_wait_unlock() }`,
 		`unsafe { __joss_channel_wait_event(1) }`,
 		`mixed $notify = __joss_future_notify`,
+		`unsafe { __joss_future_finish(1, 2, 0) }`,
 		`unsafe { __joss_future_wait_update(1, 2) }`,
 		`unsafe { __joss_future_unsubscribe(1) }`,
 		`unsafe { joss_file_ring_register(1) }`,

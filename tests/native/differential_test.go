@@ -3084,6 +3084,37 @@ print(await($writer) === true)
 	}
 }
 
+func TestDifferential_NativeFutureReleasesCaptures(t *testing.T) {
+	const source = `
+private func makeTask(bool $fail): mixed {
+    string $body = str_repeat("x", 2097152)
+    return async {
+        int $size = strlen($body)
+        ($fail) ? { throw {"size": $size} }
+        return {"size": $size}
+    }
+}
+private func observe(mixed $task, bool $fail): bool {
+    try {
+        mixed $value = await($task)
+        return !$fail && $value["size"] == 2097152
+    } catch ($err) {
+        mixed $failure = $err
+        return $fail && $failure["size"] == 2097152
+    }
+}
+var $ok = makeTask(false)
+var $bad = makeTask(true)
+print(observe($ok, false))
+print(observe($bad, true))
+Memory::gcCollect()
+print(Memory::gcStats()["bytes_live"] < 2097152)
+print(observe($ok, false))
+print(observe($bad, true))
+`
+	checkFutureLifetime(t, source, strings.Repeat("true\n", 5))
+}
+
 func TestDifferential_NativeFutureCollectionAfterAwait(t *testing.T) {
 	const source = `
 __joss_http_request_begin()
@@ -3103,6 +3134,11 @@ while ($i < 128) {
 }
 print($i)
 `
+	checkFutureLifetime(t, source, "128\n")
+}
+
+func checkFutureLifetime(t *testing.T, source, want string) {
+	t.Helper()
 	dir := t.TempDir()
 	file := filepath.Join(dir, "future_collect.joss")
 	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
@@ -3120,7 +3156,7 @@ print($i)
 		cmd.Stderr = &stderr
 		out, err := cmd.Output()
 		cancel()
-		if err != nil || string(out) != "128\n" || stderr.Len() != 0 {
+		if err != nil || string(out) != want || stderr.Len() != 0 {
 			t.Fatalf("%v: stdout=%q stderr=%q err=%v", args, out, stderr.String(), err)
 		}
 	}

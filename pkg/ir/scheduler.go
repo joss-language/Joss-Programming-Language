@@ -30,6 +30,10 @@ func LinkScheduler(prog *Program) (*Program, error) {
 	if err != nil {
 		return nil, err
 	}
+	queue, err = linkRuntimeFunction(queue, "__joss_future_finish", futureWaitSource, futureWaitLibrary, TypeVoid, TypeI64, TypeI64, TypeI64)
+	if err != nil {
+		return nil, err
+	}
 	return linkRuntimeFunction(queue, "__joss_sched_worker_action", schedulerPolicySource, schedulerLibrary, TypeI64, TypeI64, TypeI64, TypeI64)
 }
 

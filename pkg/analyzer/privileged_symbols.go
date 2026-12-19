@@ -337,6 +337,7 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	"__joss_channel_wait_event": domainChannel,
 	"__joss_future_subscribe":   domainFuture,
 	"__joss_future_unsubscribe": domainFuture,
+	"__joss_future_finish":      domainFuture,
 	"__joss_future_notify":      domainFuture,
 
 	// channel: native channel events, locks, and select operations
