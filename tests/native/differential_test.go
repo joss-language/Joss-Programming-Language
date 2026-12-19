@@ -360,6 +360,17 @@ func TestDifferential_PureJossJSONDecoder(t *testing.T) {
 mixed $decoded = json_decode($source);
 echo count($decoded["items"]);
 echo JSONDecoder::decode("\"plain\"");
+echo JSON::parse("\"Ñ🚀\\nfin\"");
+echo JSON::parse("\"🚀\"");
+echo JSONDecoder::verify("{\"a\":[true,null,2]}");
+echo JSONDecoder::verify("\"\\uD800\"");
+echo JSONDecoder::verify("\"unterminated");
+echo JSONDecoder::verify("[1e");
+echo JSONDecoder::verify("  null\t ");
+echo JSONDecoder::verify("  false ");
+echo JSONDecoder::verify("  ` + "\uFEFF" + `[1]  ");
+echo JSONDecoder::verify("  [1]  x ");
+echo JSON::stringify("Ñ🚀\\\"\t\n");
 echo JSONDecoder::decode("[1,]") == null;
 echo JSONDecoder::decode("\"raw\ncontrol\"") == null;
 echo JSONDecoder::decode("01") == null;
@@ -5192,5 +5203,40 @@ while ($i < 2) {
 	want := "true\nJOSS-CPU-003\ntrue\ntrue\ntrue\n10000\ntrue\ntrue\ntrue\ncost=\ncost=\ncost=JOSS-CPU-002\ncost=" + strings.Repeat("\nreset=\nbusy=\nbusy=\nbusy=JOSS-CPU-001", 2)
 	if strings.TrimSpace(strings.ReplaceAll(stdout, "\r\n", "\n")) != want || stderr != "" {
 		t.Fatalf("CPU observer stdout %q stderr %q", stdout, stderr)
+	}
+}
+
+func TestNativeRequestCostWarnings(t *testing.T) {
+	source := `
+var $m = new JossRequestMetrics()
+$m->focus(5000,5000,0)
+echo $m->warning == ""
+$m->focus(499999,99999,49999999)
+echo $m->warning == ""
+$m->focus(50000,1000,50000000)
+echo $m->warning
+$m->focus(500000,100000,0)
+echo $m->warning
+$m->recordJSONCost(true,2239031)
+$m->recordJSONCost(false,91207)
+$m->focus(3175242,2390124,0)
+echo $m->warning
+$m->focus(1000,1000,0)
+echo $m->warning == ""
+var $external = new JossRequestMetrics()
+$external->record(true,microtime(true) - 1.0,CPUWatch::micros())
+$external->focus(1100000,2000,0)
+echo $external->warning
+var $db = new JossRequestMetrics()
+$db->record(false,microtime(true) - 1.0,CPUWatch::micros())
+$db->focus(1100000,2000,0)
+echo $db->warning
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "request_cost_warnings", source)
+	out = strings.ReplaceAll(out, "\r\n", "\n")
+	for _, want := range []string{"true\ntrue\n", "[pausa GC 50 ms]", "[CPU proceso 100 ms, sin atribucion]", "JSONDecoder::decode 2239 ms, JSONEncoder::encode 91 ms", "[duracion 3175 ms, CPU proceso]", "[duracion 1100 ms, HTTP externo", "[duracion 1100 ms, GranDB SQL"} {
+		if !strings.Contains(out, want) || strings.Count(out, "[JOSS-CPU-005]") != 5 || strings.Count(out, "true") != 3 || stderr != "" {
+			t.Fatalf("missing %q or unexpected warning: %q %q", want, out, stderr)
+		}
 	}
 }

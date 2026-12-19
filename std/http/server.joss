@@ -9,7 +9,6 @@ private func __joss_empty_request_session(): map {
 }
 
 public class HttpServer {
-    private static bool $traceRequests = false
     private static JossNativeChannel ? $responseGate = null
 
     public static func start() : void {
@@ -114,7 +113,6 @@ public class HttpServer {
             }
         }
 
-        HttpServer::$traceRequests = env("JOSS_REQUEST_METRICS", "0") == "1"
         __joss_http_serve_concurrent($server, func(Socket $client) : void {
             try {
                 HttpServer::handleClient($client)
@@ -148,21 +146,13 @@ public class HttpServer {
             $client->close()
             return ""
         }
-        int $gcRuns = 0
-        int $gcPause = 0
-        int $gcAllocs = 0
-        int $rss = 0
-        int $cpu = - 1
-        float $start = 0.0
-        (HttpServer::$traceRequests) ? {
-            JossRequestMetrics::$active = new JossRequestMetrics()
-            $gcRuns = joss_memory_gc_stat_raw(4)
-            $gcPause = joss_memory_gc_stat_raw(14)
-            $gcAllocs = joss_memory_gc_stat_raw(2)
-            $rss = Memory::rss()
-            $start = microtime(true)
-            $cpu = CPUWatch::micros()
-        }
+        JossRequestMetrics::$active = new JossRequestMetrics()
+        int $gcRuns = joss_memory_gc_stat_raw(4)
+        int $gcPause = joss_memory_gc_stat_raw(14)
+        int $gcAllocs = joss_memory_gc_stat_raw(2)
+        int $rss = Memory::rss()
+        float $start = microtime(true)
+        int $cpu = CPUWatch::micros()
         string $peerIp = __joss_socket_peer_ip($client)
         string $response = HttpServer::prepareClientResponse($raw, $client, $peerIp)
         bool $websocket = str_starts_with($response, "__JOSS_WEBSOCKET_HANDLED__")
@@ -170,22 +160,17 @@ public class HttpServer {
         (!$websocket) ? {
             $failed = __joss_tcp_write($client, $response) < 0
         }
-        string $metrics = ""
-        (HttpServer::$traceRequests) ? {
-            int $runs = joss_memory_gc_stat_raw(4) - $gcRuns
-            int $pause = joss_memory_gc_stat_raw(14) - $gcPause
-            int $allocs = joss_memory_gc_stat_raw(2) - $gcAllocs
-            $metrics = CPUWatch::requestMetrics($start, $cpu, $rss, $pause)
-            $metrics = $metrics . " [gc_runs=" . strval($runs) . " gc_pause_ns=" . strval($pause) . " allocs=" . strval($allocs) . "]"
-            JossRequestMetrics ? $trace = JossRequestMetrics::$active
-            ($trace != null) ? {
-                $metrics = $metrics . $trace->report()
-            }
+        int $runs = joss_memory_gc_stat_raw(4) - $gcRuns
+        int $pause = joss_memory_gc_stat_raw(14) - $gcPause
+        int $allocs = joss_memory_gc_stat_raw(2) - $gcAllocs
+        string $metrics = CPUWatch::requestMetrics($start, $cpu, $rss, $pause)
+        $metrics = $metrics . " [gc_runs=" . strval($runs) . " gc_pause_ns=" . strval($pause) . " allocs=" . strval($allocs) . "]"
+        JossRequestMetrics ? $trace = JossRequestMetrics::$active
+        ($trace != null) ? {
+            $metrics = $metrics . $trace->report()
         }
         ($websocket) ? {
-            (HttpServer::$traceRequests) ? {
-                HttpServer::writeLog($rawCheck, "HTTP/1.1 101 Switching Protocols\r\n\r\n", $metrics)
-            }
+            HttpServer::writeLog($rawCheck, "HTTP/1.1 101 Switching Protocols\r\n\r\n", $metrics)
             return HttpServer::webSocketPath($response)
         }
         HttpServer::writeLog($rawCheck, $response, $failed ? $metrics . " [write_failed]" : $metrics)
@@ -738,6 +723,13 @@ private static func writeLog(string $rawReq, string $response, string $metrics) 
     // Omitir endpoints internos de hot-reload para no saturar la consola
     ($metrics == "" && ($path == "/__joss_health" || $path == "/__joss_live.js" || $path == "/__hot_reload")) ? {
         return
+    }
+
+    JossRequestMetrics ? $sample = JossRequestMetrics::$active
+    ($sample != null) ? {
+        ($metrics != "") ? {
+            $method = $sample->warning . "[Metodo: " . $method . "] " . $sample->summary
+        }
     }
 
     // 2. Extraer línea de estado HTTP sin recorrer cuerpos binarios grandes

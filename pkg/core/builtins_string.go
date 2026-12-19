@@ -293,7 +293,23 @@ func (r *Runtime) callBuiltinString(name string, args []interface{}) (interface{
 		}
 		return int64(0), true
 
-	case "__joss_string_byte_at":
+	case "__joss_string_size":
+		if len(args) == 1 {
+			if s, ok := args[0].(string); ok {
+				return int64(len(s)), true
+			}
+		}
+		panic(&JossError{Type: "TypeError", Message: "Expected a string for byte size"})
+	case "__joss_view_copy":
+		if len(args) == 3 {
+			s, ok := args[0].(string)
+			start, n := toIntVal(args[1]), toIntVal(args[2])
+			if ok && start >= 0 && start <= len(s) && n >= 0 && n <= len(s)-start {
+				return strings.Clone(s[start : start+n]), true
+			}
+		}
+		panic(&JossError{Type: "IndexError", Message: "JOSS-INDEX-001: view outside owner"})
+	case "__joss_view_load", "__joss_string_byte_at":
 		if len(args) >= 2 {
 			str, ok := args[0].(string)
 			index := toIntVal(args[1])

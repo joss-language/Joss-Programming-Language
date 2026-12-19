@@ -944,6 +944,7 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `__joss_socket_send_bytes`
 - `__joss_socket_send_raw`
 - `__joss_string_byte_at`
+- `__joss_string_size`
 - `__joss_syscall`
 - `__joss_tcp_close`
 - `__joss_tcp_connect`
@@ -952,6 +953,8 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `__joss_tcp_write`
 - `__joss_timezone_data`
 - `__joss_value_kind`
+- `__joss_view_copy`
+- `__joss_view_load`
 - `__joss_zip_extract`
 - `abs`
 - `all`
@@ -1086,4 +1089,4 @@ se explican juntas allí; esta lista conserva todas las grafías registradas.
 - `values`
 - `view`
 
-Total: 55 classes, 559 métodos e 178 funções integradas.
+Total: 55 classes, 559 métodos e 181 funções integradas.

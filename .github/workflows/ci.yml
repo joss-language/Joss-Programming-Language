@@ -143,9 +143,28 @@ jobs:
         shell: pwsh
         run: ./install/test-install.ps1
 
+      - name: Restore recent main test timings
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/joss-timings.json
+          key: timings-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            timings-v1-${{ runner.os }}-${{ runner.arch }}-
+
       - name: Full test suite
         # Keep cold CLI builds from competing with timed migration checks on Windows.
-        run: go test ${{ runner.os == 'Windows' && '-p 1' || '' }} -timeout 45m ./...
+        shell: bash
+        run: |
+          set -eo pipefail
+          go test -json ${{ runner.os == 'Windows' && '-p 1' || '' }} -timeout 45m ./... |
+            go run ./tools/testperf "$RUNNER_TEMP/joss-timings.json"
+
+      - name: Save successful main test timings
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/joss-timings.json
+          key: timings-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Race-sensitive core tests
         if: ${{ matrix.run_race }}

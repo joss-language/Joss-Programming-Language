@@ -23,10 +23,10 @@ func checkCPULog(path string, out io.Writer) error {
 }
 
 type cpuRoute struct {
-	count, errors int
-	sums          map[string]float64
-	peakRSS       int64
-	focus         [2]map[string]int
+	count, errors, alerts int
+	sums                  map[string]float64
+	peakRSS               int64
+	focus                 [2]map[string]int
 }
 
 func majorityCPU(counts map[string]int, n int) string {
@@ -65,6 +65,13 @@ func summarizeCPU(r io.Reader, out io.Writer) error {
 			continue
 		}
 		method, path := head[len(head)-2], head[len(head)-1]
+		if _, tail, found := strings.Cut(prefix, "[Metodo: "); found {
+			method, _, _ = strings.Cut(tail, "]")
+			if method == "" || strings.ContainsAny(method, " \t") {
+				skipped++
+				continue
+			}
+		}
 		path, _, _ = strings.Cut(path, "?")
 		status, err := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(head[0], "[status:"), "]"))
 		if err != nil || status < 100 || status > 599 || !strings.HasPrefix(path, "/") || len(method) > 16 || len(path) > 512 {
@@ -100,6 +107,9 @@ func summarizeCPU(r io.Reader, out io.Writer) error {
 			routes[name] = row
 		}
 		row.count++
+		if strings.Contains(prefix, "[JOSS-CPU-005] Advertencia ") {
+			row.alerts++
+		}
 		if status >= 400 {
 			row.errors++
 		}
@@ -121,7 +131,7 @@ func summarizeCPU(r io.Reader, out io.Writer) error {
 	}
 	fmt.Fprintf(out, "[CPU] routes=%d skipped=%d JOSS-CPU-001=%d JOSS-CPU-002=%d\n", len(routes), skipped, high, growth)
 	if len(routes) == 0 {
-		return fmt.Errorf("JOSS_REQUEST_METRICS=1")
+		return fmt.Errorf("JOSS-CPU-003: no complete HTTP metrics")
 	}
 	names := make([]string, 0, len(routes))
 	for name := range routes {
@@ -141,7 +151,7 @@ func summarizeCPU(r io.Reader, out io.Writer) error {
 		for _, k := range keys[:len(keys)-1] {
 			fmt.Fprintf(out, " avg_%s=%.2f", k, row.sums[k]/n)
 		}
-		fmt.Fprintln(out)
+		fmt.Fprintf(out, " JOSS-CPU-005=%d\n", row.alerts)
 	}
 	return nil
 }

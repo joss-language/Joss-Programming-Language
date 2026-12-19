@@ -4,61 +4,57 @@ public class JSONDecoder {
     public static func decode(string $source): mixed {
         JossRequestMetrics ? $trace = JossRequestMetrics::$active
         ($trace == null) ? {
-            return JSONDecoder::decodeInput($source)
+            return JSONDecoder::decodeInput($source, false)
         }
         int $sample = CPUWatch::micros()
-        mixed $value = JSONDecoder::decodeInput($source)
+        mixed $value = JSONDecoder::decodeInput($source, false)
         $trace->recordJSON(true, $sample)
         return $value
     }
 
-    private static func decodeInput(string $source) : mixed {
+    public static func verify(string $source) : bool {
+        return JSONDecoder::decodeInput($source, true) === true
+    }
+
+    // Preserve trim's outer ASCII whitespace set. Inside JSON only the four
+    // JSON whitespace bytes are permitted. All positions are byte offsets.
+    private static func outerSpace(int $b) : bool {
+        return $b == 32 || ($b >= 9 && $b <= 13)
+    }
+
+    private static func decodeInput(string $source, bool $verify): mixed {
         (__joss_binary_length($source) >= 0) ? {
             return null
         }
-        string $input = trim($source)
-        int $startIdx = 0
-        (__joss_string_byte_at($input, 0) == 239 && __joss_string_byte_at($input, 1) == 187 && __joss_string_byte_at($input, 2) == 191) ? {
-            $startIdx = 3
+        int $length = __joss_string_size($source)
+        var $input = new JossByteView($source, 0, $length)
+        int $start = 0
+        while ($start < $length && JSONDecoder::outerSpace($input->byteOrZero($start))) {
+            $start++
         }
-        int $length = $startIdx
-        while (__joss_string_byte_at($input, $length) != 0) {
-            $length = $length + 1
+        while ($length > $start && JSONDecoder::outerSpace($input->byteOrZero($length - 1))) {
+            $length = $length - 1
         }
-        map $state = {"index" : $startIdx, "invalid" : false
+        ($input->byteOrZero($start) == 239 && $input->byteOrZero($start + 1) == 187 && $input->byteOrZero($start + 2) == 191) ? {
+            $start = $start + 3
+        }
+        map $state = {"index" : $start, "invalid" : false
     }
     mixed $value = JSONDecoder::parseValue($input, $state, $length)
     JSONDecoder::skipWhitespace($input, $state, $length)
     ($state ["invalid"] == true || intval($state ["index"]) != $length) ? {
         return null
     }
+    ($verify) ? {
+        return true
+    }
     return $value
 }
 
-public static func verify(string $source) : bool {
-    (__joss_binary_length($source) >= 0) ? {
-        return false
-    }
-    string $input = trim($source)
-    int $startIdx = 0
-    (__joss_string_byte_at($input, 0) == 239 && __joss_string_byte_at($input, 1) == 187 && __joss_string_byte_at($input, 2) == 191) ? {
-        $startIdx = 3
-    }
-    int $length = $startIdx
-    while (__joss_string_byte_at($input, $length) != 0) {
-        $length = $length + 1
-    }
-    map $state = {"index" : $startIdx, "invalid" : false
-}
-JSONDecoder::parseValue($input, $state, $length)
-JSONDecoder::skipWhitespace($input, $state, $length)
-return $state ["invalid"] != true && intval($state ["index"]) == $length
-}
-
-private static func skipWhitespace(string $source, map $state, int $length) : void {
+private static func skipWhitespace(JossByteView $source, map $state, int $length) : void {
     int $idx = intval($state ["index"])
     while ($idx < $length) {
-        int $b = __joss_string_byte_at($source, $idx)
+        int $b = $source->byteOrZero($idx)
         ($b == 32 || $b == 9 || $b == 13 || $b == 10) ? {
             $idx = $idx + 1
         } : {
@@ -68,14 +64,14 @@ private static func skipWhitespace(string $source, map $state, int $length) : vo
     $state ["index"] = $idx
 }
 
-private static func parseValue(string $source, map $state, int $length): mixed {
+private static func parseValue(JossByteView $source, map $state, int $length) : mixed {
     JSONDecoder::skipWhitespace($source, $state, $length)
     int $index = intval($state ["index"])
     ($index >= $length) ? {
         $state ["invalid"] = true
         return null
     }
-    int $b = __joss_string_byte_at($source, $index)
+    int $b = $source->byteOrZero($index)
     ($b == 34) ? {
         return JSONDecoder::parseString($source, $state, $length)
     }
@@ -97,7 +93,7 @@ private static func parseValue(string $source, map $state, int $length): mixed {
     return JSONDecoder::parseNumber($source, $state, $length)
 }
 
-private static func parseLiteral(string $source, map $state, int $length, string $literal, mixed $value) : mixed {
+private static func parseLiteral(JossByteView $source, map $state, int $length, string $literal, mixed $value) : mixed {
     int $index = intval($state ["index"])
     int $literalLength = strlen($literal)
     ($index + $literalLength > $length) ? {
@@ -106,7 +102,7 @@ private static func parseLiteral(string $source, map $state, int $length, string
     }
     int $i = 0
     while ($i < $literalLength) {
-        (__joss_string_byte_at($source, $index + $i) != __joss_string_byte_at($literal, $i)) ? {
+        ($source->byteOrZero($index + $i) != __joss_string_byte_at($literal, $i)) ? {
             $state ["invalid"] = true
             return null
         }
@@ -116,12 +112,12 @@ private static func parseLiteral(string $source, map $state, int $length, string
     return $value
 }
 
-private static func parseObject(string $source, map $state, int $length) : mixed {
+private static func parseObject(JossByteView $source, map $state, int $length) : mixed {
     $state ["index"] = intval($state ["index"]) + 1
     JSONDecoder::skipWhitespace($source, $state, $length)
     map $result = {
 }
-(__joss_string_byte_at($source, intval($state ["index"])) == 125) ? {
+($source->byteOrZero(intval($state ["index"])) == 125) ? {
     $state ["index"] = intval($state ["index"]) + 1
     return $result
 }
@@ -133,7 +129,7 @@ while (intval($state ["index"]) < $length && $state ["invalid"] != true) {
         return null
     }
     JSONDecoder::skipWhitespace($source, $state, $length)
-    (__joss_string_byte_at($source, intval($state ["index"])) != 58) ? {
+    ($source->byteOrZero(intval($state ["index"])) != 58) ? {
         $state ["invalid"] = true
         return null
     }
@@ -144,7 +140,7 @@ while (intval($state ["index"]) < $length && $state ["invalid"] != true) {
     }
     $result [strval($keyValue)] = $value
     JSONDecoder::skipWhitespace($source, $state, $length)
-    int $sep = __joss_string_byte_at($source, intval($state ["index"]))
+    int $sep = $source->byteOrZero(intval($state ["index"]))
     ($sep == 125) ? {
         $state ["index"] = intval($state ["index"]) + 1
         return $result
@@ -160,11 +156,11 @@ $state ["invalid"] = true
 return null
 }
 
-private static func parseArray(string $source, map $state, int $length) : mixed {
+private static func parseArray(JossByteView $source, map $state, int $length) : mixed {
     $state ["index"] = intval($state ["index"]) + 1
     JSONDecoder::skipWhitespace($source, $state, $length)
     array<mixed> $result = []
-    (__joss_string_byte_at($source, intval($state ["index"])) == 93) ? {
+    ($source->byteOrZero(intval($state ["index"])) == 93) ? {
         $state ["index"] = intval($state ["index"]) + 1
         return $result
     }
@@ -176,7 +172,7 @@ private static func parseArray(string $source, map $state, int $length) : mixed 
         }
         $result [] = $value
         JSONDecoder::skipWhitespace($source, $state, $length)
-        int $sep = __joss_string_byte_at($source, intval($state ["index"]))
+        int $sep = $source->byteOrZero(intval($state ["index"]))
         ($sep == 93) ? {
             $state ["index"] = intval($state ["index"]) + 1
             return $result
@@ -192,19 +188,39 @@ private static func parseArray(string $source, map $state, int $length) : mixed 
     return null
 }
 
-private static func parseString(string $source, map $state, int $length) : mixed {
+private static func parseString(JossByteView $source, map $state, int $length) : mixed {
     int $idx = intval($state ["index"])
-    (__joss_string_byte_at($source, $idx) != 34) ? {
+    ($source->byteOrZero($idx) != 34) ? {
         $state ["invalid"] = true
         return null
     }
     $idx = $idx + 1
+    // Copy plain UTF-8 runs once. Only escaped strings need a buffer.
+    int $start = $idx
+    while ($idx < $length) {
+        int $next = $source->byteOrZero($idx)
+        ($next == 34) ? {
+            $state ["index"] = $idx + 1
+            return $source->snapshot($start, $idx - $start)
+        }
+        ($next < 32) ? {
+            $state ["invalid"] = true
+            return null
+        }
+        ($next == 92) ? {
+            break
+        }
+        $idx++
+    }
     var $out = new ByteBuffer(64)
     defer {
         $out->free()
     }
+    ($idx > $start) ? {
+        $out->appendString($source->snapshot($start, $idx - $start))
+    }
     while ($idx < $length) {
-        int $b = __joss_string_byte_at($source, $idx)
+        int $b = $source->byteOrZero($idx)
         $idx = $idx + 1
         ($b == 34) ? {
             $state ["index"] = $idx
@@ -219,7 +235,7 @@ private static func parseString(string $source, map $state, int $length) : mixed
                 $state ["invalid"] = true
                 return null
             }
-            int $esc = __joss_string_byte_at($source, $idx)
+            int $esc = $source->byteOrZero($idx)
             $idx = $idx + 1
             ($esc == 34) ? {
                 $out->appendString("\"")
@@ -254,7 +270,7 @@ private static func parseString(string $source, map $state, int $length) : mixed
                                                 }
                                                 $idx = intval($state ["index"])
                                                 ($codepoint >= 55296 && $codepoint <= 56319) ? {
-                                                    ($idx + 1 >= $length || __joss_string_byte_at($source, $idx) != 92 || __joss_string_byte_at($source, $idx + 1) != 117) ? {
+                                                    ($idx + 1 >= $length || $source->byteOrZero($idx) != 92 || $source->byteOrZero($idx + 1) != 117) ? {
                                                         $state ["invalid"] = true
                                                         return null
                                                     }
@@ -295,7 +311,7 @@ private static func parseString(string $source, map $state, int $length) : mixed
     return null
 }
 
-private static func parseHex4(string $source, map $state, int $length) : int {
+private static func parseHex4(JossByteView $source, map $state, int $length) : int {
     int $value = 0
     int $digit = 0
     int $idx = intval($state ["index"])
@@ -303,7 +319,7 @@ private static func parseHex4(string $source, map $state, int $length) : int {
         ($idx >= $length) ? {
             return - 1
         }
-        int $b = __joss_string_byte_at($source, $idx)
+        int $b = $source->byteOrZero($idx)
         int $hex = JSONDecoder::hexDigitByte($b)
         ($hex < 0) ? {
             return - 1
@@ -329,11 +345,11 @@ private static func hexDigitByte(int $b) : int {
     return - 1
 }
 
-private static func parseNumber(string $source, map $state, int $length) : mixed {
+private static func parseNumber(JossByteView $source, map $state, int $length) : mixed {
     int $index = intval($state ["index"])
     int $start = $index
     bool $negative = false
-    (__joss_string_byte_at($source, $index) == 45) ? {
+    ($source->byteOrZero($index) == 45) ? {
         $negative = true
         $index = $index + 1
     }
@@ -341,7 +357,7 @@ private static func parseNumber(string $source, map $state, int $length) : mixed
         $state ["invalid"] = true
         return null
     }
-    int $firstValue = JSONDecoder::decimalDigitByte(__joss_string_byte_at($source, $index))
+    int $firstValue = JSONDecoder::decimalDigitByte($source->byteOrZero($index))
     ($firstValue < 0) ? {
         $state ["invalid"] = true
         return null
@@ -349,7 +365,7 @@ private static func parseNumber(string $source, map $state, int $length) : mixed
     float $value = 0.0
     int $integerDigits = 0
     while ($index < $length) {
-        int $digit = JSONDecoder::decimalDigitByte(__joss_string_byte_at($source, $index))
+        int $digit = JSONDecoder::decimalDigitByte($source->byteOrZero($index))
         ($digit < 0) ? {
             break
         }
@@ -361,17 +377,17 @@ private static func parseNumber(string $source, map $state, int $length) : mixed
     ($negative) ? {
         $integerStart = $start + 1
     }
-    ($integerDigits > 1 && __joss_string_byte_at($source, $integerStart) == 48) ? {
+    ($integerDigits > 1 && $source->byteOrZero($integerStart) == 48) ? {
         $state ["invalid"] = true
         return null
     }
     int $fractionDigits = 0
-    (__joss_string_byte_at($source, $index) == 46) ? {
+    ($source->byteOrZero($index) == 46) ? {
         $index = $index + 1
         int $fractionStart = $index
         float $scale = 0.1
         while ($index < $length) {
-            int $digit = JSONDecoder::decimalDigitByte(__joss_string_byte_at($source, $index))
+            int $digit = JSONDecoder::decimalDigitByte($source->byteOrZero($index))
             ($digit < 0) ? {
                 break
             }
@@ -386,18 +402,18 @@ private static func parseNumber(string $source, map $state, int $length) : mixed
         }
     }
     int $exponent = 0
-    int $exponentMarker = __joss_string_byte_at($source, $index)
+    int $exponentMarker = $source->byteOrZero($index)
     ($exponentMarker == 101 || $exponentMarker == 69) ? {
         $index = $index + 1
         bool $exponentNegative = false
-        int $signByte = __joss_string_byte_at($source, $index)
+        int $signByte = $source->byteOrZero($index)
         ($signByte == 45 || $signByte == 43) ? {
             $exponentNegative = ($signByte == 45)
             $index = $index + 1
         }
         int $exponentDigits = 0
         while ($index < $length) {
-            int $digit = JSONDecoder::decimalDigitByte(__joss_string_byte_at($source, $index))
+            int $digit = JSONDecoder::decimalDigitByte($source->byteOrZero($index))
             ($digit < 0) ? {
                 break
             }

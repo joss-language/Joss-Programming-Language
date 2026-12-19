@@ -8,45 +8,63 @@ public class JSONEncoder {
     }
 
     private static func escape(string $value): string {
-        string $result = "\""
+        int $length = __joss_string_size($value)
+        var $input = new JossByteView($value, 0, $length)
         int $index = 0
-        int $length = strlen($value)
         while ($index < $length) {
-            string $character = substr($value, $index, 1)
-            int $byte = __joss_string_byte_at($character, 0)
-            ($character == "\"") ? {
-                $result = $result . "\\\""
+            int $next = $input->byteOrZero($index)
+            ($next < 32 || $next == 34 || $next == 92) ? {
+                break
             }
-            : ($character == "\\") ? {
-                $result = $result . "\\\\"
+            $index++
+        }
+        ($index == $length) ? {
+            return "\"" . $value . "\""
+        }
+        var $out = new ByteBuffer($length + 2)
+        defer {
+            $out->free()
+        }
+        $out->appendByte(34)
+        ($index > 0) ? {
+            $out->appendString($input->snapshot(0, $index))
+        }
+        while ($index < $length) {
+            int $byte = $input->byteOrZero($index)
+            ($byte == 34) ? {
+                $out->appendString("\\\"")
+            }
+            : ($byte == 92) ? {
+                $out->appendString("\\\\")
             }
             : ($byte == 8) ? {
-                $result = $result . "\\b"
+                $out->appendString("\\b")
             }
             : ($byte == 12) ? {
-                $result = $result . "\\f"
+                $out->appendString("\\f")
             }
             : ($byte == 10) ? {
-                $result = $result . "\\n"
+                $out->appendString("\\n")
             }
             : ($byte == 13) ? {
-                $result = $result . "\\r"
+                $out->appendString("\\r")
             }
             : ($byte == 9) ? {
-                $result = $result . "\\t"
+                $out->appendString("\\t")
             }
             : ($byte >= 0 && $byte < 32) ? {
-                $result = $result . "\\u00" . JSONEncoder::hexDigit(intval($byte / 16)) . JSONEncoder::hexDigit($byte % 16)
+                $out->appendString("\\u00" . JSONEncoder::hexDigit(intval($byte / 16)) . JSONEncoder::hexDigit($byte % 16))
             }
             : {
-                $result = $result . $character
+                $out->appendByte($byte)
             }
             $index = $index + 1
         }
-        return $result . "\""
+        $out->appendByte(34)
+        return $out->toString()
     }
 
-    private static func encodeValue(mixed $value): string {
+    private static func encodeValue(mixed $value) : string {
         ($value === null) ? {
             return "null"
         }

@@ -255,3 +255,12 @@ func TestLoopOwnershipAndBorrowChecker(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckedByteViewPrimitivesRequireTrustedModule(t *testing.T) {
+	for _, name := range []string{"__joss_view_load", "__joss_view_copy", "__joss_checked_view_load", "__joss_checked_view_copy"} {
+		prep := analyzeMemorySnippet(t, `public func bad(): void { `+name+`("a", 42) }`)
+		if !hasDiagCode(prep, "JOSS-MEM-006") {
+			t.Errorf("%s allowed: %v", name, prep.Diagnostics)
+		}
+	}
+}

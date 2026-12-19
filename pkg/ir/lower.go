@@ -3245,6 +3245,26 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				}
 				owner = "__joss_builtin_env"
 				args[1] = l.boxIfMixed(args[1], TypeMixed)
+			case "__joss_string_size":
+				if len(args) != 1 {
+					return nil, fmt.Errorf("%s requires one string", calleeName)
+				}
+				owner, resultType = "__joss_view_size", TypeI64
+			case "__joss_view_load", "__joss_view_copy":
+				if calleeName == "__joss_view_load" {
+					if len(args) != 2 {
+						return nil, fmt.Errorf("%s requires owner and offset", calleeName)
+					}
+					owner, resultType = "__joss_checked_view_load", TypeI64
+				} else {
+					if len(args) != 3 {
+						return nil, fmt.Errorf("%s requires owner, offset and length", calleeName)
+					}
+					owner = "__joss_checked_view_copy"
+				}
+				for i := 1; i < len(args); i++ {
+					args[i] = l.unboxIfTyped(args[i], TypeI64)
+				}
 			case "urldecode", "rawurldecode", "urlencode", "rawurlencode", "base64_encode":
 				if len(args) != 1 {
 					return nil, fmt.Errorf("%s requires one argument", calleeName)

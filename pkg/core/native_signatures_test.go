@@ -59,8 +59,15 @@ func TestBuiltinCatalogHasUniqueDefinitionsAndReachableHandlers(t *testing.T) {
 
 		t.Run(definition.name, func(t *testing.T) {
 			var args []interface{}
-			if definition.name == "cancel" {
+			switch definition.name {
+			case "cancel":
 				args = []interface{}{&Future{}}
+			case "__joss_string_size":
+				args = []interface{}{"ñ"}
+			case "__joss_view_load":
+				args = []interface{}{"ñ", int64(1)}
+			case "__joss_view_copy":
+				args = []interface{}{"ñ", int64(0), int64(2)}
 			}
 			defer func() {
 				if recovered := recover(); recovered != nil {
