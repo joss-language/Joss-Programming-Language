@@ -3,6 +3,15 @@
 public record JossMySQLPreparedResponse(array $rows, int $affected, string $error, mixed $insertId)
 
 public class JossMySQLState {
+    public static func setError(string $message): void {
+        JossDatabaseScope ? $scope = JossDbState::$scope
+        ($scope != null) ? {
+            $scope->mysqlLastError = $message
+        } : {
+            JossMySQLState::$lastError = $message
+        }
+    }
+
     public static JossDatabaseTransport|null $fd = null
     public static bool $connected = false
     public static string $host = "127.0.0.1"
@@ -18,7 +27,7 @@ private func __joss_mysql_str_to_bytes(string $s) : array<int> {
     return __joss_view_bytes($s)
 }
 
-private func __joss_mysql_bytes_slice_str(array<int> $arr, int $start, int $length): string {
+private func __joss_mysql_bytes_slice_str(array<int> $arr, int $start, int $length) : string {
     string $out = ""
     int $total = count($arr)
     int $i = 0
@@ -202,19 +211,26 @@ private func __joss_mysql_send_full_password(JossDatabaseTransport $fd, string $
 }
 
 public func __joss_mysql_connect(string $hostPort, string $user, string $pass, string $db): bool {
+    JossDatabaseScope ? $dbScope = JossDbState::$scope
     JossDatabaseEndpoint $endpoint = __joss_database_endpoint("MySQL", $hostPort, "3306", "127.0.0.1")
     string $host = $endpoint->host
     int $port = $endpoint->port
-    JossMySQLState::$host = $host
-    JossMySQLState::$port = $port
-    JossMySQLState::$user = $user
-    JossMySQLState::$pass = $pass
-    JossMySQLState::$db = $db
-    JossMySQLState::$connected = false
-    JossMySQLState::$lastError = ""
+    (JossDbState::$scope == null) ? {
+        JossMySQLState::$host = $host
+        JossMySQLState::$port = $port
+        JossMySQLState::$user = $user
+        JossMySQLState::$pass = $pass
+        JossMySQLState::$db = $db
+    }
+    ($dbScope != null) ? {
+        $dbScope->mysqlConnected = false
+    } : {
+        JossMySQLState::$connected = false
+    }
+    JossMySQLState::setError("")
     string $tls = strtolower(env("DB_SSLMODE", "disable"))
     guard ($tls == "disable" || $tls == "verify-full") : {
-        JossMySQLState::$lastError = "MySQL: DB_SSLMODE must be disable or verify-full"
+        JossMySQLState::setError("MySQL: DB_SSLMODE must be disable or verify-full")
         return false
     }
     bool $previousArena = joss_req_arena_pause()
@@ -225,12 +241,12 @@ public func __joss_mysql_connect(string $hostPort, string $user, string $pass, s
             $anchor = JossX509Anchor::load(env("DB_SSLROOTCERT", ""))
         }
     }  catch ($error) {
-        JossMySQLState::$lastError = strval($error)
+        JossMySQLState::setError(strval($error))
         return false
     }
     mixed $tcp = __joss_database_tcp_connect($host, $port)
     ($tcp == null) ? {
-        JossMySQLState::$lastError = "tcp_connect failed"
+        JossMySQLState::setError("tcp_connect failed")
         return false
     }
     JossDatabaseTransport $fd = new JossDatabaseTransport($tcp)
@@ -238,17 +254,29 @@ public func __joss_mysql_connect(string $hostPort, string $user, string $pass, s
     try {
         $connected = __joss_mysql_login($fd, $host, $user, $pass, $db, $anchor)
     }  catch ($error) {
-        JossMySQLState::$lastError = strval($error)
+        JossMySQLState::setError(strval($error))
     }
     (!$connected) ? {
         $fd->close()
         return false
     }
-    (JossMySQLState::$wirePermit == null) ? {
-        JossMySQLState::$wirePermit = __joss_mysql_create_wire_permit()
+    (($dbScope != null ? $dbScope->mysqlWirePermit : JossMySQLState::$wirePermit) == null) ? {
+        ($dbScope != null) ? {
+            $dbScope->mysqlWirePermit = __joss_mysql_create_wire_permit()
+        } : {
+            JossMySQLState::$wirePermit = __joss_mysql_create_wire_permit()
+        }
     }
-    JossMySQLState::$fd = $fd
-    JossMySQLState::$connected = true
+    ($dbScope != null) ? {
+        $dbScope->mysqlFd = $fd
+    } : {
+        JossMySQLState::$fd = $fd
+    }
+    ($dbScope != null) ? {
+        $dbScope->mysqlConnected = true
+    } : {
+        JossMySQLState::$connected = true
+    }
     return true
 }
 
@@ -256,7 +284,7 @@ private func __joss_mysql_login(JossDatabaseTransport $fd, string $host, string 
     array<int> $hs = __joss_mysql_read_pkt($fd, 0)
     int $hsLen = count($hs)
     ($hsLen < 20 || $hs [0] != 10) ? {
-        JossMySQLState::$lastError = "bad handshake len=" . strval($hsLen)
+        JossMySQLState::setError("bad handshake len=" . strval($hsLen))
         return false
     }
     // Skip server version (NUL-terminated)
@@ -333,7 +361,7 @@ private func __joss_mysql_login(JossDatabaseTransport $fd, string $host, string 
     $resp = __joss_mysql_append_str($resp, $pluginName)
     $resp [] = 0
     (!__joss_mysql_write_pkt($fd, $responseSequence, $resp)) ? {
-        JossMySQLState::$lastError = "MySQL handshake response could not be written"
+        JossMySQLState::setError("MySQL handshake response could not be written")
         return false
     }
     int $serverSequence = $responseSequence + 1
@@ -363,7 +391,7 @@ private func __joss_mysql_login(JossDatabaseTransport $fd, string $host, string 
     }
     int $b0 = (count($okPkt) > 0) ? $okPkt [0] : - 1
     int $b1 = (count($okPkt) > 1) ? $okPkt [1] : - 1
-    JossMySQLState::$lastError = "plugin=" . $pluginName . " len=" . strval(count($okPkt)) . " b0=" . strval($b0) . " b1=" . strval($b1) . " msg=" . __joss_mysql_bytes_slice_str($okPkt, 3, count($okPkt) - 3)
+    JossMySQLState::setError("plugin=" . $pluginName . " len=" . strval(count($okPkt)) . " b0=" . strval($b0) . " b1=" . strval($b1) . " msg=" . __joss_mysql_bytes_slice_str($okPkt, 3, count($okPkt) - 3))
     return false
 }
 
@@ -391,7 +419,7 @@ private func __joss_mysql_read_prepared_packet_seq(JossDatabaseTransport $fd, in
     return $packet
 }
 
-private func __joss_mysql_send_prepared_packet(JossDatabaseTransport $fd, JossBytes $payload): void {
+private func __joss_mysql_send_prepared_packet(JossDatabaseTransport $fd, JossBytes $payload) : void {
     guard (__joss_mysql_write_pkt($fd, 0, $payload->data)) : {
         throw "MySQL prepared statement packet could not be sent"
     }
@@ -532,9 +560,10 @@ private func __joss_mysql_prepared_exchange(JossDatabaseTransport $fd, string $s
 }
 
 private func __joss_mysql_prepared(string $sql, array $bindings) : JossMySQLPreparedResponse {
+    JossDatabaseScope ? $dbScope = JossDbState::$scope
     // Encode before touching the socket so a local parameter error preserves the connection.
     JossBytes $execute = JossMySQLPreparedWire::execute(0, $bindings)
-    JossDatabaseTransport|null $fd = JossMySQLState::$fd
+    JossDatabaseTransport|null $fd = ($dbScope != null ? $dbScope->mysqlFd : JossMySQLState::$fd)
     guard ($fd !== null) : {
         throw "MySQL connection is no longer usable"
     }
@@ -543,8 +572,16 @@ private func __joss_mysql_prepared(string $sql, array $bindings) : JossMySQLPrep
         $result = __joss_mysql_prepared_exchange($fd, $sql, $execute, count($bindings))
     }  catch ($failure) {
         // The protocol position is unknown after an interrupted exchange. Never replay a write.
-        JossMySQLState::$fd = null
-        JossMySQLState::$connected = false
+        ($dbScope != null) ? {
+            $dbScope->mysqlFd = null
+        } : {
+            JossMySQLState::$fd = null
+        }
+        ($dbScope != null) ? {
+            $dbScope->mysqlConnected = false
+        } : {
+            JossMySQLState::$connected = false
+        }
         $fd->close()
         throw $failure
     }
@@ -555,7 +592,8 @@ private func __joss_mysql_prepared(string $sql, array $bindings) : JossMySQLPrep
 }
 
 public func __joss_mysql_query(string $sql, array $bindings) : array {
-    JossNativeChannel ? $permit = JossMySQLState::$wirePermit
+    JossDatabaseScope ? $dbScope = JossDbState::$scope
+    JossNativeChannel ? $permit = ($dbScope != null ? $dbScope->mysqlWirePermit : JossMySQLState::$wirePermit)
     guard ($permit != null) : {
         return []
     }
@@ -572,9 +610,10 @@ public func __joss_mysql_query(string $sql, array $bindings) : array {
     return $rows
 }
 
-private func __joss_mysql_query_exchange(string $sql, array $bindings): array {
+private func __joss_mysql_query_exchange(string $sql, array $bindings) : array {
+    JossDatabaseScope ? $dbScope = JossDbState::$scope
     array $rows = []
-    JossDatabaseTransport|null $fd = JossMySQLState::$fd
+    JossDatabaseTransport|null $fd = ($dbScope != null ? $dbScope->mysqlFd : JossMySQLState::$fd)
     guard ($fd !== null) : {
         throw "MySQL connection is no longer usable"
     }
@@ -640,7 +679,8 @@ return $rows
 }
 
 public func __joss_mysql_execute(string $sql, array $bindings) : int {
-    JossNativeChannel ? $permit = JossMySQLState::$wirePermit
+    JossDatabaseScope ? $dbScope = JossDbState::$scope
+    JossNativeChannel ? $permit = ($dbScope != null ? $dbScope->mysqlWirePermit : JossMySQLState::$wirePermit)
     guard ($permit != null) : {
         return 0
     }
@@ -657,7 +697,8 @@ public func __joss_mysql_execute(string $sql, array $bindings) : int {
 }
 
 private func __joss_mysql_execute_exchange(string $sql, array $bindings) : int {
-    JossDatabaseTransport|null $fd = JossMySQLState::$fd
+    JossDatabaseScope ? $dbScope = JossDbState::$scope
+    JossDatabaseTransport|null $fd = ($dbScope != null ? $dbScope->mysqlFd : JossMySQLState::$fd)
     guard ($fd !== null) : {
         throw "MySQL connection is no longer usable"
     }
@@ -682,7 +723,8 @@ private func __joss_mysql_execute_exchange(string $sql, array $bindings) : int {
 }
 
 public func __joss_mysql_insert_id(string $sql, array $bindings) : mixed {
-    JossNativeChannel|null $permit = JossMySQLState::$wirePermit
+    JossDatabaseScope ? $dbScope = JossDbState::$scope
+    JossNativeChannel|null $permit = ($dbScope != null ? $dbScope->mysqlWirePermit : JossMySQLState::$wirePermit)
     guard ($permit !== null) : {
         throw "MySQL connection is no longer usable"
     }

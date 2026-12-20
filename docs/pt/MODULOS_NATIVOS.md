@@ -94,6 +94,10 @@ $respuesta["success"] ? {
 
 ## Servidor, solicitação e resposta
 
+A tabela de conexões HTTP e WebSocket cresce sob demanda, sem um teto fixo do Joss. A memória, os descritores disponíveis e os limites do sistema determinam a capacidade real. Mensagens incompletas liberam os trabalhadores enquanto aguardam dados. Os cabeçalhos HTTP admitem até 64 KiB e o corpo até 8 MiB. Solicitações incompletas expiram após 30 segundos. Os controladores usam um grupo limitado de trabalhadores. Cada solicitação HTTP ou evento de WebSocket que usa GranDB abre uma conexão própria sob demanda e a fecha ao terminar. Conclua cada transação no mesmo evento. Use um arquivo para compartilhar dados SQLite entre solicitações. Cada conexão a `:memory:` cria um banco independente. Use `JOSS_HTTP_SERIAL=1` para processar eventos em série.
+
+Por padrão não há cota de solicitações por IP. Um valor positivo de `RATE_LIMIT_REQUESTS` ativa a cota para HTTP e a abertura de WebSockets. A janela padrão é de 60 segundos. Mensagens de conexões abertas não consomem essa cota.
+
 | Classe | Contratos |
 |---|---|
 | `Router` | get/post/put/patch/delete/head/options/query(caminho,manipulador); qualquer(caminho,manipulador); match(métodos, caminho, manipulador); api(caminho,manipulador); ws(caminho, manipulador). Cadastrar rotas; não faz solicitações de saída. group(name,callback), middleware(name), RegisterMiddleware(name,callback), end() gerencia middleware. Consulte [HTTP](CONTROLADORES.md) e [middleware](MIDDLEWARE.md). |
@@ -131,7 +135,7 @@ pode receber recarga a quente em desenvolvimento.
 
 A biblioteca padrão assina requisições OCI em Joss. A assinatura usa `libcrypto.so.3` no Linux e CryptoAPI no Windows.
 
-`Zip::extract(archivo,destino)` — O compilador nativo informa que a extração ZIP ainda está indisponível em `run` e `build`. O oráculo de testes em Go verifica caminhos e limites de tamanho. Uma extração interrompida pode deixar arquivos parciais.
+`Zip::extract(archivo,destino)` — Em `run` e `build`, Joss Native extrai ZIP32 de volume único com nomes ASCII e entradas armazenadas ou DEFLATE. Exige um destino novo com diretório pai existente. Os limites são 4096 entradas, 128 MiB por arquivo e 512 MiB no total. Descarte o destino parcial se retornar false.
 
 Não use um cache como única cópia de informações insubstituíveis. Um mapa salvo
 no Cache ainda pode compartilhar seu conteúdo: o contêiner simultâneo não

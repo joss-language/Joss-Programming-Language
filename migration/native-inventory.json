@@ -222,6 +222,7 @@
       "std/sys/os.joss:joss_stream_read_capacity": 1,
       "std/sys/os.joss:joss_stream_sync": 1,
       "std/sys/os.joss:joss_stream_write": 1,
+      "std/sys/readiness.windows.joss:WSAPoll": 1,
       "std/sys/socket_io.darwin.joss:__joss_darwin_send_raw": 1,
       "std/sys/tcp_address.linux.joss:joss_linux_socket_adopt": 1,
       "std/sys/tcp_address.linux.joss:joss_linux_socket_connect": 1,
@@ -269,6 +270,7 @@
       "std/auth/rsa_native.joss:__joss_builtin_rsa_sign_sha256": 15,
       "std/auth/rsa_native.joss:__joss_rsa_evp_digest": 3,
       "std/auth/rsa_native.joss:__joss_rsa_sign_evp": 4,
+      "std/database/db_native.joss:JossDbState_finishRequest": 1,
       "std/database/sqlite_ffi.joss:__joss_db_bind_params": 3,
       "std/database/sqlite_ffi.joss:__joss_host_SQLite_close": 1,
       "std/database/sqlite_ffi.joss:__joss_sqlite_bind_blob_hex": 1,
@@ -421,6 +423,7 @@
       "std/sys/os.joss:__joss_linux_file_ring_transfer": 11,
       "std/sys/os.joss:__joss_stream_position": 1,
       "std/sys/os.joss:__joss_stream_transfer": 1,
+      "std/sys/readiness.windows.joss:__joss_ready_wait": 1,
       "std/sys/tcp_address.linux.joss:JossLinuxTCP_connectBytes": 2,
       "std/sys/win32.joss:JossWin32_allocZeroed": 1,
       "std/sys/win32.joss:JossWin32_free": 1,
@@ -1341,6 +1344,25 @@
           "mode": "JIT+AOT",
           "labels": [
             "WSACleanup"
+          ],
+          "abi": "win64",
+          "library": "ws2_32.dll"
+        }
+      ]
+    },
+    "extern:WSAPoll": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/readiness.windows.joss:__joss_ready_wait"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/readiness.windows.joss:WSAPoll",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "WSAPoll"
           ],
           "abi": "win64",
           "library": "ws2_32.dll"
@@ -3328,7 +3350,7 @@
         "std/http/runtime_helpers.joss:JossSessionRuntimeState_loadMemory",
         "std/http/runtime_helpers.joss:JossSessionRuntimeState_saveMemory",
         "std/http/runtime_helpers.joss:__joss_rate_limit_check",
-        "std/http/runtime_helpers.joss:__joss_session_save",
+        "std/http/server.joss:HttpServer_delegate",
         "std/http/server.joss:HttpServer_webSocketPath",
         "std/system/cache.joss:JossCache_flush",
         "std/system/cache.joss:JossCache_forget",
@@ -3382,7 +3404,7 @@
         "std/http/runtime_helpers.joss:JossSessionRuntimeState_loadMemory",
         "std/http/runtime_helpers.joss:JossSessionRuntimeState_saveMemory",
         "std/http/runtime_helpers.joss:__joss_rate_limit_check",
-        "std/http/runtime_helpers.joss:__joss_session_save",
+        "std/http/server.joss:HttpServer_delegate",
         "std/http/server.joss:HttpServer_webSocketPath",
         "std/system/cache.joss:JossCache_flush",
         "std/system/cache.joss:JossCache_forget",
@@ -4412,6 +4434,7 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/database/db_native.joss:JossDbState_finishRequest",
         "std/database/sqlite_ffi.joss:__joss_host_SQLite_close",
         "std/database/sqlite_ffi.joss:__joss_sqlite_open"
       ],
@@ -9660,7 +9683,7 @@
         "native:Builder.emitProgram",
         "native:Builder.emitSharedCode",
         "std/http/runtime_helpers.joss:__joss_http_serve_concurrent",
-        "std/http/server.joss:HttpServer_handleClient",
+        "std/http/server.joss:HttpServer_delegate",
         "std/mem/box.joss:__joss_box_value",
         "std/mem/buffer.joss:__joss_view_snapshot",
         "std/mem/managed_array.joss:__joss_managed_array_new",
@@ -9954,7 +9977,7 @@
       "callers": [
         "native:Builder.emitSharedCode",
         "std/http/runtime_helpers.joss:__joss_http_serve_concurrent",
-        "std/http/server.joss:HttpServer_handleClient",
+        "std/http/server.joss:HttpServer_delegate",
         "std/system/cron_scheduler.joss:JossCronScheduler_schedule",
         "std/system/cron_scheduler.joss:JossCronScheduler_shutdown",
         "symbol:__joss_future_join",
@@ -10585,6 +10608,7 @@
         "native:Builder.emitExtendedRuntimeAndExceptions",
         "std/database/sqlite_ffi.joss:__joss_sqlite_execute_handle",
         "std/database/sqlite_ffi.joss:__joss_sqlite_query_handle",
+        "std/http/runtime_helpers.joss:__joss_http_serve_concurrent",
         "std/sys/dns_resolver.linux.joss:JossLinuxDNS_connectSystem",
         "std/sys/dns_resolver.linux.joss:JossLinuxDNS_lookup",
         "std/sys/file_reader.joss:__joss_read_open_file",
@@ -10601,6 +10625,7 @@
         "std/system/io_streams.joss:__joss_read_stream",
         "std/system/io_streams.joss:__joss_read_stream_line",
         "std/system/io_streams.joss:__joss_write_stream",
+        "std/websocket/runtime.joss:joss_ws_run_loop",
         "symbol:check_cancellation"
       ],
       "variants": [
@@ -14168,7 +14193,6 @@
         "std/database/transfer_file.joss:JossDatabaseTransfer_isExistingFrameworkSeed",
         "std/database/transfer_file.joss:JossDatabaseTransfer_restoreSnapshot",
         "std/database/transfer_file.joss:JossDatabaseTransfer_writeSnapshot",
-        "std/http/server.joss:HttpServer_run",
         "symbol:Auth_enabledSocialProviders",
         "symbol:__joss_db_execute",
         "symbol:__joss_db_is_connected",
@@ -14293,7 +14317,7 @@
         "std/http/runtime_helpers.joss:JossSessionRuntimeState_saveMemory",
         "std/http/runtime_helpers.joss:__joss_http_request_begin",
         "std/http/runtime_helpers.joss:__joss_rate_limit_check",
-        "std/http/runtime_helpers.joss:__joss_session_save",
+        "std/http/server.joss:HttpServer_delegate",
         "std/http/server.joss:HttpServer_readHttpRequest",
         "std/http/server.joss:HttpServer_webSocketPath",
         "std/mem/byte_view.joss:__joss_view_base",
@@ -25639,8 +25663,7 @@
         "std/database/session_storage.joss:JossDatabaseSessions_write",
         "std/database/sqlite_ffi.joss:__joss_sqlite_schema_lock",
         "std/database/transfer_file.joss:JossDatabaseTransfer_restoreSnapshot",
-        "std/database/transfer_file.joss:JossDatabaseTransfer_writeSnapshot",
-        "std/http/server.joss:HttpServer_run"
+        "std/database/transfer_file.joss:JossDatabaseTransfer_writeSnapshot"
       ],
       "joss_owners": [
         "std/database/db_native.joss:__joss_db_is_connected"
@@ -33364,7 +33387,7 @@
         "native:Builder.emitProgram",
         "native:Builder.emitSharedCode",
         "std/http/runtime_helpers.joss:__joss_http_serve_concurrent",
-        "std/http/server.joss:HttpServer_handleClient",
+        "std/http/server.joss:HttpServer_delegate",
         "std/system/cron_scheduler.joss:JossCronScheduler_schedule"
       ],
       "variants": [
@@ -33511,6 +33534,7 @@
         "native:Builder.emitWindowsCancellableSocketRead",
         "std/database/sqlite_ffi.joss:__joss_sqlite_execute_handle",
         "std/database/sqlite_ffi.joss:__joss_sqlite_query_handle",
+        "std/http/runtime_helpers.joss:__joss_http_serve_concurrent",
         "std/sys/dns_resolver.linux.joss:JossLinuxDNS_connectSystem",
         "std/sys/dns_resolver.linux.joss:JossLinuxDNS_lookup",
         "std/sys/file_reader.joss:__joss_read_open_file",
@@ -33526,7 +33550,8 @@
         "std/system/io_streams.joss:__joss_host_StreamReader_readToEnd",
         "std/system/io_streams.joss:__joss_read_stream",
         "std/system/io_streams.joss:__joss_read_stream_line",
-        "std/system/io_streams.joss:__joss_write_stream"
+        "std/system/io_streams.joss:__joss_write_stream",
+        "std/websocket/runtime.joss:joss_ws_run_loop"
       ],
       "variants": [
         {
@@ -33907,11 +33932,13 @@
         "std/http/indexnow_host.joss:__joss_host_IndexNow_submit",
         "std/http/mime.joss:Mime_fromPath",
         "std/http/request.joss:HttpRequestParser_parse",
+        "std/http/runtime_helpers.joss:JossHttpPeer_readPart",
         "std/http/runtime_helpers.joss:JossSessionRuntimeState_saveMemory",
         "std/http/runtime_helpers.joss:__joss_ensure_parent_dir",
         "std/http/runtime_helpers.joss:__joss_http_check_middleware",
+        "std/http/runtime_helpers.joss:__joss_http_serve_concurrent",
         "std/http/runtime_helpers.joss:__joss_jwt_parse_verified",
-        "std/http/server.joss:HttpServer_expectedRequestBytes",
+        "std/http/server.joss:HttpServer_delegate",
         "std/http/server.joss:HttpServer_prepareResponse",
         "std/http/server.joss:HttpServer_staticCacheHeader",
         "std/http/server.joss:HttpServer_writeLog",
@@ -33968,9 +33995,9 @@
         "std/system/zip_host.joss:JossZipArchive_readArchive",
         "std/websocket/runtime.joss:__joss_host_WebSocket_publish",
         "std/websocket/runtime.joss:__joss_host_WebSocket_subscriberCount",
+        "std/websocket/runtime.joss:__joss_ws_read_ready",
         "std/websocket/runtime.joss:__joss_ws_utf8",
         "std/websocket/runtime.joss:__joss_ws_write_frame",
-        "std/websocket/runtime.joss:joss_ws_run_loop",
         "std/websocket/websocket.joss:WebSocketHub_subscriberCount",
         "std/websocket/websocket.joss:__joss_ws_bytes_string",
         "std/websocket/websocket.joss:__joss_ws_frame_bytes"
@@ -34175,7 +34202,9 @@
         "std/http/runtime_helpers.joss:__joss_flash_put",
         "std/http/runtime_helpers.joss:__joss_http_check_middleware",
         "std/http/runtime_helpers.joss:__joss_session_load",
+        "std/http/runtime_helpers.joss:__joss_session_load_file",
         "std/http/runtime_helpers.joss:__joss_session_save",
+        "std/http/runtime_helpers.joss:__joss_session_save_file",
         "std/http/session_snapshot.joss:JossSessionSnapshot_decode",
         "std/http/session_snapshot.joss:JossSessionSnapshot_encodeValue",
         "std/http/sitemap_host.joss:__joss_host_Sitemap_add",
@@ -37160,7 +37189,7 @@
         "std/http/runtime_helpers.joss:JossSessionRuntimeState_loadMemory",
         "std/http/runtime_helpers.joss:JossSessionRuntimeState_saveMemory",
         "std/http/runtime_helpers.joss:__joss_rate_limit_check",
-        "std/http/runtime_helpers.joss:__joss_session_save",
+        "std/http/server.joss:HttpServer_delegate",
         "std/http/server.joss:HttpServer_webSocketPath",
         "std/system/cache.joss:JossCache_flush",
         "std/system/cache.joss:JossCache_forget",
@@ -37209,7 +37238,7 @@
         "std/http/runtime_helpers.joss:JossSessionRuntimeState_loadMemory",
         "std/http/runtime_helpers.joss:JossSessionRuntimeState_saveMemory",
         "std/http/runtime_helpers.joss:__joss_rate_limit_check",
-        "std/http/runtime_helpers.joss:__joss_session_save",
+        "std/http/server.joss:HttpServer_delegate",
         "std/http/server.joss:HttpServer_webSocketPath",
         "std/system/cache.joss:JossCache_flush",
         "std/system/cache.joss:JossCache_forget",
@@ -38536,20 +38565,24 @@
         "std/http/runtime_helpers.joss:__joss_flash_get",
         "std/http/runtime_helpers.joss:__joss_http_check_middleware",
         "std/http/runtime_helpers.joss:__joss_http_parse_multipart",
-        "std/http/runtime_helpers.joss:__joss_http_read_request",
         "std/http/runtime_helpers.joss:__joss_http_register_middleware",
         "std/http/runtime_helpers.joss:__joss_jwt_parse_verified",
         "std/http/runtime_helpers.joss:__joss_session_load",
+        "std/http/runtime_helpers.joss:__joss_session_load_file",
         "std/http/runtime_helpers.joss:__joss_session_save",
+        "std/http/runtime_helpers.joss:__joss_session_save_file",
         "std/http/seo_host.joss:__joss_host_SEO_canonical",
         "std/http/seo_host.joss:__joss_host_SEO_description",
         "std/http/seo_host.joss:__joss_host_SEO_meta",
         "std/http/seo_host.joss:__joss_host_SEO_og",
         "std/http/seo_host.joss:__joss_host_SEO_render",
         "std/http/seo_host.joss:__joss_host_SEO_title",
+        "std/http/server.joss:HttpServer_delegate",
+        "std/http/server.joss:HttpServer_expectedRequestBytes",
         "std/http/server.joss:HttpServer_isJsonRequest",
         "std/http/server.joss:HttpServer_prepareResponse",
         "std/http/server.joss:HttpServer_readHttpRequest",
+        "std/http/server.joss:HttpServer_relay",
         "std/http/server.joss:HttpServer_renderCustomErrorOr",
         "std/http/server.joss:HttpServer_run",
         "std/http/server.joss:HttpServer_start",
@@ -38684,9 +38717,11 @@
         "std/http/csrf.joss:Csrf_token",
         "std/http/ratelimit.joss:RateLimiter_check",
         "std/http/ratelimit.joss:RateLimiter_hit",
+        "std/http/runtime_helpers.joss:JossHttpPeer_Init",
         "std/http/runtime_helpers.joss:JossSessionRuntimeState_loadMemory",
         "std/http/runtime_helpers.joss:JossSessionRuntimeState_saveMemory",
         "std/http/runtime_helpers.joss:__joss_http_parse_multipart",
+        "std/http/runtime_helpers.joss:__joss_http_serve_concurrent",
         "std/http/runtime_helpers.joss:__joss_rate_limit_check",
         "std/http/runtime_helpers.joss:__joss_session_load",
         "std/http/runtime_helpers.joss:__joss_session_save",

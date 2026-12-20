@@ -9,21 +9,29 @@ public class JossPostgresState {
 }
 
 private func __joss_pg_remember_parameter(JossBytes $message) : void {
+    JossDatabaseScope ? $dbScope = JossDbState::$scope
     // The reported value lasts for the connection, even when read during HTTP.
     bool $previousArena = joss_req_arena_pause()
     defer joss_req_arena_resume($previousArena)
     map $parameter = JossPostgresWire::decodeParameterStatus($message)
-    JossPostgresState::$parameters [$parameter ["name"]] = $parameter ["value"]
+    map<string, string> $parameters = ($dbScope != null ? $dbScope->pgParameters : JossPostgresState::$parameters)
+    $parameters [$parameter ["name"]] = $parameter ["value"]
 }
 
-private func __joss_pg_clear_parameters(): void {
+private func __joss_pg_clear_parameters() : void {
+    JossDatabaseScope ? $dbScope = JossDbState::$scope
     bool $previousArena = joss_req_arena_pause()
+    ($dbScope != null) ? {
+        $dbScope->pgParameters = {
+    }
+} : {
     JossPostgresState::$parameters = {
+}
 }
 joss_req_arena_resume($previousArena)
 }
 
-private func __joss_pg_send(JossDatabaseTransport $socket, JossBytes $message): void {
+private func __joss_pg_send(JossDatabaseTransport $socket, JossBytes $message) : void {
     guard ($socket->write($message->data) == $message->len()) : {
         throw "PostgreSQL: incomplete socket write"
     }
@@ -174,6 +182,7 @@ private func __joss_pg_create_wire_permit(): JossNativeChannel {
 }
 
 public func __joss_postgres_connect(string $address, string $user, string $password, string $database): bool {
+    JossDatabaseScope ? $dbScope = JossDbState::$scope
     // ParameterStatus belongs to this connection; never expose stale values
     // after a reconnect or a failed authentication attempt.
     __joss_pg_clear_parameters()
@@ -214,8 +223,16 @@ public func __joss_postgres_connect(string $address, string $user, string $passw
         $socket->close()
         throw $error
     }
-    JossPostgresState::$wirePermit = __joss_pg_create_wire_permit()
-    JossPostgresState::$socket = $socket
+    ($dbScope != null) ? {
+        $dbScope->pgWirePermit = __joss_pg_create_wire_permit()
+    } : {
+        JossPostgresState::$wirePermit = __joss_pg_create_wire_permit()
+    }
+    ($dbScope != null) ? {
+        $dbScope->pgSocket = $socket
+    } : {
+        JossPostgresState::$socket = $socket
+    }
     return true
 }
 
@@ -263,19 +280,20 @@ private func __joss_pg_exchange(JossDatabaseTransport $socket, JossBytes $reques
 }
 
 private func __joss_pg_request(string $sql, array $bindings): JossPostgresResponse {
-    JossNativeChannel ? $permit = JossPostgresState::$wirePermit
+    JossDatabaseScope ? $dbScope = JossDbState::$scope
+    JossNativeChannel ? $permit = ($dbScope != null ? $dbScope->pgWirePermit : JossPostgresState::$wirePermit)
     guard ($permit != null) : {
         throw "PostgreSQL: connection is unavailable"
     }
     $permit->receivePermit()
-    JossDatabaseTransport|null $socket = JossPostgresState::$socket
+    JossDatabaseTransport|null $socket = ($dbScope != null ? $dbScope->pgSocket : JossPostgresState::$socket)
     guard ($socket != null) : {
         $permit->sendPermit()
         throw "PostgreSQL: connection is no longer usable"
     }
     JossBytes $request = new JossBytes()
     try {
-        bool $ordinaryBackslashEscapes = JossPostgresState::$parameters ["standard_conforming_strings"] === "off"
+        bool $ordinaryBackslashEscapes = ($dbScope != null ? $dbScope->pgParameters : JossPostgresState::$parameters) ["standard_conforming_strings"] === "off"
         $request = (count($bindings) == 0) ? JossDbWire::encodePgQuery($sql) : JossPostgresWire::encodeExtended($sql, $bindings, $ordinaryBackslashEscapes)
     }  catch ($argumentError) {
         $permit->sendPermit()
@@ -285,7 +303,11 @@ private func __joss_pg_request(string $sql, array $bindings): JossPostgresRespon
     try {
         $result = __joss_pg_exchange($socket, $request)
     }  catch ($error) {
-        JossPostgresState::$socket = null
+        ($dbScope != null) ? {
+            $dbScope->pgSocket = null
+        } : {
+            JossPostgresState::$socket = null
+        }
         __joss_pg_clear_parameters()
         $socket->close()
         $permit->sendPermit()

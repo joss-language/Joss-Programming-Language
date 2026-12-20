@@ -524,6 +524,10 @@ func TestPureJossHTTPServerWaitsForDeclaredFormBody(t *testing.T) {
 		t.Fatalf("incomplete headers expected byte count = %#v, want -1", got)
 	}
 	headers := "POST /login HTTP/1.1\r\nContent-Length: 12\r\n\r\n"
+	if got := runtime.CallMethodEvaluated(expectedBytes, nil, []interface{}{headers}); got != int64(len(headers)+12) {
+		t.Fatalf("incorrect ASCII request length: %v", got)
+	}
+	headers = "POST /login HTTP/1.1\r\nX-Name: café\r\nContent-Length: 12\r\n\r\n"
 	want := int64(len(headers) + 12)
 	if got := runtime.CallMethodEvaluated(expectedBytes, nil, []interface{}{headers}); got != want {
 		t.Fatalf("request byte count = %#v, want %d", got, want)

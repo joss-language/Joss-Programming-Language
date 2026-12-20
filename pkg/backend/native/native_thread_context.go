@@ -10,14 +10,16 @@ const (
 // These managed roots belong to an individual execution context. Keep them
 // contiguous so both the entry thread and parked tasks can publish one range.
 const (
-	dataOffTaskRoots        uint32 = 0x0100
-	dataOffRequestParams           = dataOffTaskRoots
-	dataOffActiveSession           = dataOffTaskRoots + 8
-	dataOffHTTPFlash               = dataOffTaskRoots + 16
-	dataOffHTTPSessionError        = dataOffTaskRoots + 24
-	dataOffHTTPCSRF                = dataOffTaskRoots + 32
-	dataOffRequestMetrics          = dataOffTaskRoots + 40
-	dataOffTaskRootsEnd            = dataOffTaskRoots + 48
+	dataOffTaskRoots        uint32 = 0x00F8
+	dataOffDatabaseScope           = dataOffTaskRoots
+	dataOffHTTPRoots               = dataOffTaskRoots + 8
+	dataOffRequestParams           = dataOffHTTPRoots
+	dataOffActiveSession           = dataOffHTTPRoots + 8
+	dataOffHTTPFlash               = dataOffHTTPRoots + 16
+	dataOffHTTPSessionError        = dataOffHTTPRoots + 24
+	dataOffHTTPCSRF                = dataOffHTTPRoots + 32
+	dataOffRequestMetrics          = dataOffHTTPRoots + 40
+	dataOffTaskRootsEnd            = dataOffHTTPRoots + 48
 	dataOffArenaScopeDepth         = dataOffTaskRootsEnd
 )
 
@@ -28,7 +30,7 @@ var nativeThreadZeroOffsets = [...]uint32{
 	dataOffReqArena, dataOffReqArena + 8, dataOffReqArena + 16, dataOffReqArena + 24,
 	dataOffReqArenaActive,
 	dataOffTryFrame, dataOffExceptionVal, dataOffCallStackDepth,
-	dataOffRequestParams, dataOffActiveSession,
+	dataOffDatabaseScope, dataOffRequestParams, dataOffActiveSession,
 	dataOffHTTPFlash, dataOffHTTPSessionError, dataOffHTTPCSRF, dataOffRequestMetrics, dataOffArenaScopeDepth,
 	dataOffFileRing,
 }
@@ -44,7 +46,7 @@ func nativeThreadData(offset uint32) bool {
 		dataOffReqArenaActive, dataOffRequestState, dataOffTryFrame, dataOffExceptionVal,
 		dataOffCallStackDepth, dataOffJITAbortFP, dataOffJITAbortPC,
 		dataOffStackBottom, dataOffGCWorkerFuture,
-		dataOffRequestParams, dataOffActiveSession,
+		dataOffDatabaseScope, dataOffRequestParams, dataOffActiveSession,
 		dataOffHTTPFlash, dataOffHTTPSessionError, dataOffHTTPCSRF, dataOffRequestMetrics, dataOffArenaScopeDepth, dataOffFileRing:
 		return true
 	default:

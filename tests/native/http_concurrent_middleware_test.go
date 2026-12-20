@@ -700,6 +700,19 @@ Router::end()
 			t.Fatalf("rl req 4 expected 429 Retry-After:10, got %d Retry-After=%q", r4.StatusCode, r4.Header.Get("Retry-After"))
 		}
 
+		upgrade, _ := http.NewRequest("GET", base2+"/chat", nil)
+		upgrade.Header.Set("X-Forwarded-For", "203.0.113.9")
+		upgrade.Header.Set("Connection", "Upgrade")
+		upgrade.Header.Set("Upgrade", "websocket")
+		blocked, err := clientNoRedirect.Do(upgrade)
+		if err != nil {
+			t.Fatal(err)
+		}
+		blocked.Body.Close()
+		if blocked.StatusCode != http.StatusTooManyRequests {
+			t.Fatalf("WebSocket handshake ignored configured quota: %d", blocked.StatusCode)
+		}
+
 		// Different IP is unaffected
 		reqOther, _ := http.NewRequest("GET", base2+"/ads.txt", nil)
 		reqOther.Header.Set("X-Forwarded-For", "203.0.113.10")

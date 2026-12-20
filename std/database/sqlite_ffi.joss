@@ -326,23 +326,28 @@ private func __joss_sqlite_execute_handle(int $dbHandle, string $sql, array $bin
 }
 
 public func __joss_sqlite_open_default(string $path) : bool {
-    JossDbState::$dbHandle = __joss_sqlite_open($path)
-    return JossDbState::$dbHandle != 0
+    JossDatabaseScope ? $dbScope = JossDbState::$scope
+    ($dbScope != null) ? {
+        $dbScope->dbHandle = __joss_sqlite_open($path)
+    } : {
+        JossDbState::$dbHandle = __joss_sqlite_open($path)
+    }
+    return JossDbState::dbHandle() != 0
 }
 
 public func __joss_sqlite_query(string $sql, array $bindings) : array {
-    return __joss_sqlite_query_handle(JossDbState::$dbHandle, $sql, $bindings)
+    return __joss_sqlite_query_handle(JossDbState::dbHandle(), $sql, $bindings)
 }
 
 public func __joss_sqlite_execute(string $sql, array $bindings, bool $interruptible) : int {
-    return __joss_sqlite_execute_handle(JossDbState::$dbHandle, $sql, $bindings, false, $interruptible)
+    return __joss_sqlite_execute_handle(JossDbState::dbHandle(), $sql, $bindings, false, $interruptible)
 }
 
 public func __joss_sqlite_schema_lock() : int {
-    guard (__joss_db_is_connected() && JossDbState::$driver == "sqlite") : {
+    guard (__joss_db_is_connected() && JossDbState::driver() == "sqlite") : {
         throw "La reconstrucción requiere una conexión SQLite"
     }
-    int $db = JossDbState::$dbHandle
+    int $db = JossDbState::dbHandle()
     int $mutex = 0
     int $autocommit = 0
     unsafe {
@@ -368,7 +373,7 @@ private func __joss_sqlite_schema_unlock(int $mutex) : void {
     }
 }
 
-public func __joss_sqlite_schema_query(int $db, string $sql, array $bindings = []): array {
+public func __joss_sqlite_schema_query(int $db, string $sql, array $bindings = []) : array {
     return __joss_sqlite_query_handle($db, $sql, $bindings, true)
 }
 

@@ -5295,3 +5295,43 @@ foreach (["nil","bad","end","short","error","limit","type"] as $key) {
 `, ln.Addr().String())
 	assertManagedOutput(t, []byte(src), "w7ENCgB4\ntrue\nhello\n"+strings.Repeat("true\n", 8))
 }
+
+// ZIP extraction requires a fresh destination, including between JIT and AOT.
+func TestDifferential_NativeZipFixture(t *testing.T) {
+	cli := wbBuildJossCLI(t)
+	for _, mode := range []string{"run", "build"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, name := range []string{"main.joss", "valid.zip", "invalid.zip", "crc.zip"} {
+				data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "native_zip", name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, cli, "run", "main.joss")
+			if mode == "build" {
+				exe, out, err := wbBuildWithCLI(t, dir, "main.joss", "archive", "")
+				if err != nil {
+					t.Fatalf("build: %v %s", err, out)
+				}
+				cmd = exec.CommandContext(ctx, exe)
+			}
+			cmd.Dir = dir
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			if err := cmd.Run(); err != nil || stdout.String() != "ZIP OK\n" || stderr.Len() != 0 {
+				t.Fatalf("ZIP: %v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+			}
+			for _, file := range []string{"stored.txt", "fixed.txt", "nested/data.bin"} {
+				if _, err := os.Stat(filepath.Join(dir, "out", file)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}

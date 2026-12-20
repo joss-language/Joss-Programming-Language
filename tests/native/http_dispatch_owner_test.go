@@ -71,7 +71,7 @@ func TestNativeWebSocketConnectionCallbacks(t *testing.T) {
 func checkWebSocketServer(t *testing.T, server *exec.Cmd) {
 	t.Helper()
 	port := allocFreePort(t)
-	cmd, logs := startServerCommand(t, server, port, []string{"RATE_LIMIT_REQUESTS=0"})
+	cmd, logs := startServerCommand(t, server, port, nil)
 	defer func() {
 		stopTestServer(t, cmd)
 		if t.Failed() {
@@ -122,6 +122,37 @@ func checkWebSocketServer(t *testing.T, server *exec.Cmd) {
 			t.Fatalf("expected %d %q, got %d %q, error %v", opcode, want, got, data, err)
 		}
 	}
+	// No implicit quota after 60 requests from the same address.
+	for i := 0; i < 65; i++ {
+		response, err := client.Get("http://" + addr + "/ready")
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("default request %d returned %d", i+1, response.StatusCode)
+		}
+	}
+	// Force poll table growth while preserving split frame headers
+	// and partial HTTP requests. Each peer must later resume its own callback.
+	var parked []net.Conn
+	var readers []*bufio.Reader
+	for i := 0; i < 32; i++ {
+		c, r := connect(fmt.Sprintf("idle%d", i))
+		if _, err := c.Write([]byte{0x81}); err != nil {
+			t.Fatal(err)
+		}
+		parked = append(parked, c)
+		readers = append(readers, r)
+		slow, err := net.DialTimeout("tcp", addr, 2*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer slow.Close()
+		if _, err := io.WriteString(slow, "GET /ready HTTP/1.1\r\nHost: localhost\r\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
 	a, ra := connect("alpha")
 	b, rb := connect("beta")
 	exchange(a, ra, 1, "one", "alpha:1:one")
@@ -134,6 +165,19 @@ func checkWebSocketServer(t *testing.T, server *exec.Cmd) {
 	resp.Body.Close()
 	if err != nil || resp.StatusCode != http.StatusOK || string(body) != "ready" {
 		t.Fatalf("HTTP while upgraded: %d %q %v", resp.StatusCode, body, err)
+	}
+	for i, c := range parked {
+		if err := c.SetDeadline(time.Now().Add(4 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Write([]byte{0x81, 1, 2, 3, 4, 'x' ^ 1}); err != nil {
+			t.Fatal(err)
+		}
+		op, msg, err := wsReadFrame(readers[i])
+		if err != nil || op != 1 || string(msg) != fmt.Sprintf("idle%d:1:x", i) {
+			t.Fatalf("parked %d: %q %v", i, msg, err)
+		}
+		c.Close()
 	}
 	exchange(b, rb, 1, "two", "beta:1:two")
 	exchange(a, ra, 1, "three", "alpha:2:three")

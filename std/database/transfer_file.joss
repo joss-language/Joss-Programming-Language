@@ -5,7 +5,7 @@ public class JossDatabaseTransfer {
         guard (__joss_db_is_connected()) : {
             throw "GranDB transfer could not connect to the source"
         }
-        string $driver = JossDbState::$driver
+        string $driver = JossDbState::driver()
         map $file = __joss_host_StreamWriter_open($path)
         int $total = 0
         bool $transaction = false
@@ -69,7 +69,7 @@ public static func restoreSnapshot(string $path): int {
     guard (__joss_db_is_connected()) : {
         throw "GranDB transfer could not connect to the destination"
     }
-    string $driver = JossDbState::$driver
+    string $driver = JossDbState::driver()
     map $file = __joss_host_StreamReader_open($path)
     int $total = 0
     bool $transaction = false
@@ -210,8 +210,8 @@ private static func begin(string $driver, bool $source): void {
 }
 
 private static func execute(string $sql) : void {
-    (JossDbState::$driver == "sqlite") ? {
-        __joss_sqlite_schema_exec(JossDbState::$dbHandle, $sql)
+    (JossDbState::driver() == "sqlite") ? {
+        __joss_sqlite_schema_exec(JossDbState::dbHandle(), $sql)
         return
     }
     __joss_db_execute($sql)

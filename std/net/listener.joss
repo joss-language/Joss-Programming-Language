@@ -98,7 +98,7 @@ private func __joss_listener_fd(string $host, string $port): int {
     }
     ($status == 0) ? {
         unsafe {
-            $status = joss_listener_start($fd, 128)
+            $status = joss_listener_start($fd, 2147483647)
         }
     }
     ($status != 0) ? {

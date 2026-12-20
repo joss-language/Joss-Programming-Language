@@ -8,7 +8,7 @@ public class JossDatabaseCopySource {
         guard ($limit > 0 && $offset >= 0 && count($columns) > 0) : {
             throw "GranDB received an invalid migration page"
         }
-        string $driver = JossDbState::$driver
+        string $driver = JossDbState::driver()
         array<string> $fields = []
         map<string, string> $key = {
     }
@@ -39,7 +39,7 @@ public class JossDatabaseCopySource {
     }
     ($driver == "sqlite") ? {
         string $sqlitePage = $sql . " LIMIT " . strval($limit) . " OFFSET " . strval($offset)
-        return __joss_sqlite_schema_query(JossDbState::$dbHandle, $sqlitePage)
+        return __joss_sqlite_schema_query(JossDbState::dbHandle(), $sqlitePage)
     }
     return __joss_db_query($sql . " LIMIT ? OFFSET ?", [$limit, $offset])
 }

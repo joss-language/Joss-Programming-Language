@@ -1,23 +1,108 @@
-// Shared GranDB connection state and database dispatch.
+// A request owns its entire driver session, including transaction identifiers.
+// No transport or credentials are shared with unrelated HTTP or WS handlers.
+public class JossDatabaseScope {
+    public int $dbHandle = 0
+    public bool $initialized = false
+    public bool $connected = false
+    public string $driver = ""
+    public JossDatabaseTransport|null $mysqlFd = null
+    public JossNativeChannel|null $mysqlWirePermit = null
+    public bool $mysqlConnected = false
+    public string $mysqlLastError = ""
+    public JossDatabaseTransport|null $pgSocket = null
+    public JossNativeChannel|null $pgWirePermit = null
+    public map<string, string> $pgParameters = {
+}
+public JossDatabaseTransport|null $tdsSocket = null
+public JossNativeChannel|null $tdsWirePermit = null
+public int $tdsTransactionLow = 0
+public int $tdsTransactionHigh = 0
+}
+
 public class JossDbState {
+    public static JossDatabaseScope|null $scope = null
+
+    public static func finishRequest(): void {
+        JossDatabaseScope ? $scope = JossDbState::$scope
+        guard ($scope != null) : {
+            return
+        }
+        JossDbState::$scope = null
+        ($scope->dbHandle != 0) ? {
+            unsafe {
+                sqlite3_close($scope->dbHandle)
+            }
+        }
+        JossDatabaseTransport ? $mysql = $scope->mysqlFd
+        ($mysql != null) ? {
+            $mysql->close()
+        }
+        JossDatabaseTransport ? $pg = $scope->pgSocket
+        ($pg != null) ? {
+            $pg->close()
+        }
+        JossDatabaseTransport ? $tds = $scope->tdsSocket
+        ($tds != null) ? {
+            $tds->close()
+        }
+    }
+
     public static int $dbHandle = 0
     public static bool $initialized = false
     public static bool $connected = false
     public static string $driver = ""
 
-    public static func openSQLite(string $path): bool {
-        JossDbState::$initialized = true
-        JossDbState::$driver = "sqlite"
-        JossDbState::$connected = __joss_sqlite_open_default($path)
-        return JossDbState::$connected
+    public static func driver() : string {
+        JossDatabaseScope ? $scope = JossDbState::$scope
+        return $scope != null ? $scope->driver : JossDbState::$driver
+    }
+
+    public static func dbHandle() : int {
+        JossDatabaseScope ? $scope = JossDbState::$scope
+        return $scope != null ? $scope->dbHandle : JossDbState::$dbHandle
+    }
+
+    public static func selectDriver(string $driver) : void {
+        JossDatabaseScope ? $scope = JossDbState::$scope
+        ($scope != null) ? {
+            $scope->driver = $driver
+        } : {
+            JossDbState::$driver = $driver
+        }
+    }
+
+    public static func setConnected(bool $connected) : void {
+        JossDatabaseScope ? $scope = JossDbState::$scope
+        ($scope != null) ? {
+            $scope->connected = $connected
+        } : {
+            JossDbState::$connected = $connected
+        }
+    }
+
+    public static func openSQLite(string $path) : bool {
+        JossDatabaseScope ? $dbScope = JossDbState::$scope
+        ($dbScope != null) ? {
+            $dbScope->initialized = true
+        } : {
+            JossDbState::$initialized = true
+        }
+        JossDbState::selectDriver("sqlite")
+        JossDbState::setConnected(__joss_sqlite_open_default($path))
+        return($dbScope != null ? $dbScope->connected : JossDbState::$connected)
     }
 }
 
-private func __joss_db_ensure_connected(): bool {
-    (JossDbState::$initialized) ? {
-        return JossDbState::$connected
+private func __joss_db_ensure_connected() : bool {
+    JossDatabaseScope ? $dbScope = JossDbState::$scope
+    (($dbScope != null ? $dbScope->initialized : JossDbState::$initialized)) ? {
+        return($dbScope != null ? $dbScope->connected : JossDbState::$connected)
     }
-    JossDbState::$initialized = true
+    ($dbScope != null) ? {
+        $dbScope->initialized = true
+    } : {
+        JossDbState::$initialized = true
+    }
     string $drv = __joss_database_configured_dialect()
     string $dbPath = env("DB_DATABASE", env("DB_PATH", ""))
     (($drv == "" && strlen($dbPath) == 0 && file_exists("database.sqlite"))) ? {
@@ -28,36 +113,36 @@ private func __joss_db_ensure_connected(): bool {
         $dbPath = "database.sqlite"
     }
     (($drv == "mysql")) ? {
-        JossDbState::$driver = "mysql"
+        JossDbState::selectDriver("mysql")
         string $host = env("DB_HOST", "127.0.0.1")
         string $user = env("DB_USER", env("DB_USERNAME", "root"))
         string $pass = env("DB_PASS", env("DB_PASSWORD", ""))
         string $dbName = env("DB_NAME", env("DB_DATABASE", ""))
-        JossDbState::$connected = __joss_mysql_connect($host, $user, $pass, $dbName)
-        return JossDbState::$connected
+        JossDbState::setConnected(__joss_mysql_connect($host, $user, $pass, $dbName))
+        return($dbScope != null ? $dbScope->connected : JossDbState::$connected)
     }
     ($drv == "postgres") ? {
-        JossDbState::$driver = "postgres"
+        JossDbState::selectDriver("postgres")
         string $host = env("DB_HOST", "127.0.0.1")
         string $user = env("DB_USER", env("DB_USERNAME", "postgres"))
         string $password = env("DB_PASS", env("DB_PASSWORD", ""))
         string $database = env("DB_NAME", env("DB_DATABASE", $user))
-        JossDbState::$connected = __joss_postgres_connect($host, $user, $password, $database)
-        return JossDbState::$connected
+        JossDbState::setConnected(__joss_postgres_connect($host, $user, $password, $database))
+        return($dbScope != null ? $dbScope->connected : JossDbState::$connected)
     }
     ($drv == "sqlsrv") ? {
-        JossDbState::$driver = "sqlsrv"
+        JossDbState::selectDriver("sqlsrv")
         string $host = env("DB_HOST", "127.0.0.1")
         string $user = env("DB_USER", env("DB_USERNAME", "sa"))
         string $password = env("DB_PASS", env("DB_PASSWORD", ""))
         string $database = env("DB_NAME", env("DB_DATABASE", "master"))
-        JossDbState::$connected = __joss_sqlserver_connect($host, $user, $password, $database)
-        return JossDbState::$connected
+        JossDbState::setConnected(__joss_sqlserver_connect($host, $user, $password, $database))
+        return($dbScope != null ? $dbScope->connected : JossDbState::$connected)
     }
     (($drv == "sqlite") && strlen($dbPath) > 0) ? {
         return JossDbState::openSQLite($dbPath)
     }
-    return JossDbState::$connected
+    return($dbScope != null ? $dbScope->connected : JossDbState::$connected)
 }
 
 public func __joss_db_is_connected() : bool {
@@ -86,13 +171,13 @@ private func __joss_db_query_impl(string $sql, array $bindings = []) : array {
     guard (__joss_db_ensure_connected()) : {
         return []
     }
-    (JossDbState::$driver == "mysql") ? {
+    (JossDbState::driver() == "mysql") ? {
         return __joss_mysql_query($sql, $bindings)
     }
-    (JossDbState::$driver == "postgres") ? {
+    (JossDbState::driver() == "postgres") ? {
         return __joss_postgres_query($sql, $bindings)
     }
-    (JossDbState::$driver == "sqlsrv") ? {
+    (JossDbState::driver() == "sqlsrv") ? {
         return __joss_sqlserver_query($sql, $bindings)
     }
     return __joss_sqlite_query($sql, $bindings)
@@ -120,13 +205,13 @@ private func __joss_db_execute_impl(string $sql, array $bindings = [], bool $int
     guard (__joss_db_ensure_connected()) : {
         return 0
     }
-    (JossDbState::$driver == "mysql") ? {
+    (JossDbState::driver() == "mysql") ? {
         return __joss_mysql_execute($sql, $bindings)
     }
-    (JossDbState::$driver == "postgres") ? {
+    (JossDbState::driver() == "postgres") ? {
         return __joss_postgres_execute($sql, $bindings)
     }
-    (JossDbState::$driver == "sqlsrv") ? {
+    (JossDbState::driver() == "sqlsrv") ? {
         return __joss_sqlserver_execute($sql, $bindings)
     }
     return __joss_sqlite_execute($sql, $bindings, $interruptible)

@@ -5,10 +5,12 @@ public func __joss_ws_is_dispatch(string $method): bool {
 // The router registers callbacks on the connection first. Both registered
 // routes and the default endpoint then enter this same event loop.
 public func __joss_ws_dispatch(JossWsConnection $client): string {
-    defer {
+    try {
+        joss_ws_run_loop($client)
+    }  catch ($error) {
         joss_ws_obj_close($client)
+        throw $error
     }
-    joss_ws_run_loop($client)
     return ""
 }
 
@@ -18,6 +20,9 @@ public class JossWsConnection {
     public mixed $closeHandler = null
     public bool $closed = false
     public array $channels = []
+    public array<int> $pending = []
+    public array<int> $message = []
+    public bool $fragmented = false
 
     public func Init(Socket $client): void {
         $this->socket = $client
@@ -174,72 +179,91 @@ public func joss_ws_run_loop(JossWsConnection $owner) : void {
     ($owner->messageHandler == null) ? {
         joss_ws_obj_subscribe($owner, $channel)
     }
-    JossTCPBufferedReader $input = new JossTCPBufferedReader($ws)
-    bool $fragmented = false
-    array<int> $message = []
-    while (!$owner->closed) {
-        // Read exactly one frame. TCP may split a header or coalesce frames.
-        array<int> $header = $input->readExact(2)
-        guard (count($header) == 2) : {
-            return
-        }
-        int $first = $header [0]
-        int $second = $header [1]
+    (JossHttpInbox::$enabled) ? {
+        JossHttpInbox::watch(new JossHttpPeer($ws, $owner))
+        return
+    }
+    while (__joss_ws_read_ready($owner)) {
+        check_cancellation()
+    }
+    joss_ws_obj_close($owner)
+}
+
+// One read per readiness notification. Incomplete frames and continuation
+// state belong to this connection, not to a worker or a request arena.
+public func __joss_ws_read_ready(JossWsConnection $owner) : bool {
+    guard (!$owner->closed) : {
+        return false
+    }
+    Socket $ws = $owner->socket
+    array<int> $chunk = __joss_socket_recv_bytes($ws, 4096)
+    guard (count($chunk) > 0) : {
+        return false
+    }
+    foreach ($chunk as $value) {
+        $owner->pending [] = $value
+    }
+    array<int> $wire = $owner->pending
+    int $limit = count($wire)
+    int $start = 0
+    bool $fragmented = $owner->fragmented
+    array<int> $message = $owner->message
+    while (!$owner->closed && $limit - $start >= 2) {
+        int $first = $wire [$start]
+        int $second = $wire [$start + 1]
+        int $cursor = $start + 2
         int $opcode = __joss_bit_and($first, 15)
         int $payloadLength = __joss_bit_and($second, 127)
         guard (__joss_bit_and($second, 128) != 0 && __joss_bit_and($first, 112) == 0) : {
             __joss_ws_error($ws, 1002)
-            return
+            return false
         }
         guard ($opcode < 8 || ($payloadLength <= 125 && $first >= 128)) : {
             __joss_ws_error($ws, 1002)
-            return
+            return false
         }
         guard (($opcode == 0 && $fragmented) || ($opcode == 1 &&!$fragmented) || $opcode == 8 || $opcode == 9 || $opcode == 10) : {
             __joss_ws_error($ws, ($opcode == 2 &&!$fragmented) ? 1003 : 1002)
-            return
+            return false
         }
         ($payloadLength > 125) ? {
             int $width = ($payloadLength == 126) ? 2 : 8
-            array<int> $size = $input->readExact($width)
-            guard (count($size) == $width) : {
-                return
+            ($limit - $cursor < $width) ? {
+                break
             }
             $payloadLength = 0
             int $offset = 0
             while ($offset < $width) {
                 guard ($payloadLength <= 4096) : {
                     __joss_ws_error($ws, 1009)
-                    return
+                    return false
                 }
-                $payloadLength = ($payloadLength * 256) + $size [$offset]
+                $payloadLength = ($payloadLength * 256) + $wire [$cursor + $offset]
                 $offset++
             }
+            $cursor = $cursor + $width
             guard ($payloadLength >= 126 && ($width == 2 || $payloadLength >= 65536)) : {
                 __joss_ws_error($ws, 1002)
-                return
+                return false
             }
         }
         guard ($opcode >= 8 || $payloadLength <= 1048576 - count($message)) : {
             __joss_ws_error($ws, 1009)
-            return
+            return false
         }
-        array<int> $mask = $input->readExact(4)
-        guard (count($mask) == 4) : {
-            return
+        ($limit - $cursor < 4 + $payloadLength) ? {
+            break
         }
-        array<int> $bytes = $input->readExact($payloadLength)
-        guard (count($bytes) == $payloadLength) : {
-            return
-        }
+        $start = $cursor + 4 + $payloadLength
+        array<int> $bytes = []
         int $i = 0
         while ($i < $payloadLength) {
-            $bytes [$i] = __joss_bit_xor($bytes [$i], $mask [$i % 4])
+            $bytes [] = __joss_bit_xor($wire [$cursor + 4 + $i], $wire [$cursor + ($i % 4)])
             $i++
         }
         ($opcode == 9) ? {
             guard (__joss_ws_write_frame($ws, 138, $bytes)) : {
-                return
+                return false
             }
         }
         : ($opcode == 1 || $opcode == 0) ? {
@@ -256,7 +280,7 @@ public func joss_ws_run_loop(JossWsConnection $owner) : void {
             }
             guard (__joss_ws_utf8($message, 0)) : {
                 __joss_ws_error($ws, 1007)
-                return
+                return false
             }
             string $payload = __joss_ws_bytes_string($message)
             $message = []
@@ -264,30 +288,40 @@ public func joss_ws_run_loop(JossWsConnection $owner) : void {
             ($callback != null) ? {
                 $callback($payload)
             } : {
-                __joss_host_WebSocket_publish($channel, $payload)
+                __joss_host_WebSocket_publish("/ws", $payload)
             }
         }
         : ($opcode == 8) ? {
             ($payloadLength == 1) ? {
                 __joss_ws_error($ws, 1002)
-                return
+                return false
             }
             ($payloadLength >= 2) ? {
                 int $status = $bytes [0] * 256 + $bytes [1]
                 guard (($status >= 1000 && $status <= 1014 && $status != 1004 && $status != 1005 && $status != 1006) || ($status >= 3000 && $status < 5000)) : {
                     __joss_ws_error($ws, 1002)
-                    return
+                    return false
                 }
                 guard (__joss_ws_utf8($bytes, 2)) : {
                     __joss_ws_error($ws, 1007)
-                    return
+                    return false
                 }
             }
             __joss_ws_write_frame($ws, 136, $bytes)
-            return
+            return false
         }
         __joss_memory_collect_if_due()
     }
+    ($start > 0) ? {
+        $owner->pending = []
+        while ($start < $limit) {
+            $owner->pending [] = $wire [$start]
+            $start++
+        }
+    }
+    $owner->fragmented = $fragmented
+    $owner->message = $message
+    return!$owner->closed
 }
 
 public func __joss_host_WebSocket_publish(string $channel, string $msg) : int {

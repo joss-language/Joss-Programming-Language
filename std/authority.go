@@ -4,7 +4,8 @@ package std
 // Module paths from user projects and plugins never enter this switch.
 func needsRawMemory(module string) bool {
 	switch module {
-	case "sys/cpu.linux-amd64.joss", "sys/cpu.linux-arm64.joss", "sys/cpu.darwin-amd64.joss", "sys/cpu.darwin-arm64.joss", "sys/cpu.posix.joss", "sys/cpu.windows.joss",
+	case "sys/readiness.linux-amd64.joss", "sys/readiness.linux-arm64.joss", "sys/readiness.darwin-amd64.joss", "sys/readiness.darwin-arm64.joss", "sys/readiness.windows.joss",
+		"sys/cpu.linux-amd64.joss", "sys/cpu.linux-arm64.joss", "sys/cpu.darwin-amd64.joss", "sys/cpu.darwin-arm64.joss", "sys/cpu.posix.joss", "sys/cpu.windows.joss",
 		"net/socket_tls.joss", "net/socket_tls.posix.joss", "net/socket_tls.windows.joss", "net/socket_connect.joss", "net/socket_accept.joss", "net/socket_transfer.joss", "sys/socket_io.darwin.joss", "sys/socket_io.linux-amd64.joss", "sys/socket_io.linux-arm64.joss", "net/socket_poll.joss", "net/socket_object.joss", "mem/future_io.joss", "net/dial.joss", "net/listener.joss", "math/integer_value.joss", "date/posix_clock.joss", "date/timer.joss", "date/task_timer.joss", "date/timer_queue.joss", "date/windows_clock.joss", "auth/tls12_connection.joss", "auth/tls13_connection.joss", "compiler/autodp.joss",
 		"database/mysql_native.joss", "database/postgres_native.joss", "database/sqlserver_native.joss",
 		"system/cron_scheduler.joss", "system/environment.joss", "auth/crypto_host.joss", "auth/rsa_native.joss", "database/sqlite_ffi.joss",

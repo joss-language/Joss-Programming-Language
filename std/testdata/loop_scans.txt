@@ -140,8 +140,7 @@
 <std/http/runtime_helpers.joss>.__joss_http_check_middleware substr 2
 <std/http/runtime_helpers.joss>.__joss_http_parse_multipart strlen 3
 <std/http/runtime_helpers.joss>.__joss_http_parse_multipart substr 13
-<std/http/runtime_helpers.joss>.__joss_http_read_request strlen 3
-<std/http/runtime_helpers.joss>.__joss_http_read_request substr 3
+<std/http/server.joss>.HttpServer.expectedRequestBytes substr 1
 <std/http/session.joss>.Session.parseCookies strlen 1
 <std/http/session.joss>.Session.parseCookies substr 2
 <std/http/session.joss>.Session.validId substr 1

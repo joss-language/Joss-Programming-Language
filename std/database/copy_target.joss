@@ -7,7 +7,7 @@ public class JossDatabaseCopyTarget {
         guard (count($columns) > 0) : {
             throw "GranDB destination table is missing: " . $table
         }
-        string $driver = JossDbState::$driver
+        string $driver = JossDbState::driver()
         string $tableName = JossDatabaseCopySource::quote($table, $driver)
         array<string> $fields = []
         array<string> $parameters = []
@@ -56,7 +56,7 @@ public class JossDatabaseCopyTarget {
                 }
                 int $affected = 0
                 ($driver == "sqlite") ? {
-                    $affected = __joss_sqlite_schema_exec(JossDbState::$dbHandle, $sql, $values, $binaryColumns)
+                    $affected = __joss_sqlite_schema_exec(JossDbState::dbHandle(), $sql, $values, $binaryColumns)
                 } : {
                     $affected = __joss_db_execute($sql, $values)
                 }

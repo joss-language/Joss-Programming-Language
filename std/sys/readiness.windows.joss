@@ -1,0 +1,15 @@
+extern "win64" library "ws2_32.dll" {
+private func WSAPoll(int $fds, int $count, int $milliseconds): int
+}
+
+public func __joss_ready_stride(): int {
+    return 16
+}
+
+public func __joss_ready_wait(int $fds, int $count, int $timeout, int $milliseconds): int {
+    int $result = 0
+    unsafe {
+        $result = WSAPoll($fds, $count, $milliseconds)
+    }
+    return $result
+}

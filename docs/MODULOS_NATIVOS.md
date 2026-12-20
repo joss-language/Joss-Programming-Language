@@ -101,6 +101,10 @@ $respuesta["success"] ? {
 
 ## Servidor, petición y respuesta
 
+La tabla de conexiones HTTP y WebSocket crece bajo demanda, sin un máximo fijo de Joss. La memoria, los descriptores disponibles y los límites del sistema determinan la capacidad real. Un mensaje incompleto no ocupa un trabajador mientras espera datos. Las cabeceras HTTP admiten hasta 64 KiB y el cuerpo hasta 8 MiB. Las solicitudes incompletas vencen tras 30 segundos. Los controladores usan un grupo limitado de trabajadores. Cada petición HTTP o evento de WebSocket que utiliza GranDB abre su propia conexión bajo demanda y la cierra al terminar. Una transacción debe completarse dentro de ese evento. Para compartir datos entre peticiones con SQLite usa un archivo en disco. Cada conexión a `:memory:` crea una base independiente. Con `JOSS_HTTP_SERIAL=1` se procesan los eventos en serie.
+
+Por defecto no hay cuota de peticiones por IP. Si el proyecto configura `RATE_LIMIT_REQUESTS` con un valor positivo, la cuota incluye HTTP y la apertura de WebSockets. La ventana por defecto es de 60 segundos. Los mensajes de una conexión abierta no consumen esta cuota.
+
 | Clase | Contratos |
 |---|---|
 | `Router` | get/post/put/patch/delete/head/options/query(ruta,handler); any(ruta,handler); match(metodos,ruta,handler); api(ruta,handler); ws(ruta,handler). Registra rutas; no hace peticiones salientes. group(nombre,callback), middleware(nombre), registerMiddleware(nombre,callback), end() administran middleware. Véase [HTTP](CONTROLADORES.md) y [middleware](MIDDLEWARE.md). |
@@ -139,7 +143,7 @@ puede recibir hot reload en desarrollo.
 
 La biblioteca estándar firma las solicitudes OCI desde Joss. En Linux usa `libcrypto.so.3` al firmar y en Windows usa CryptoAPI.
 
-`Zip::extract(archivo,destino)` — El compilador nativo informa que la extracción ZIP aún no está disponible en `run` y `build`. El oráculo de pruebas de Go valida rutas y límites de tamaño. Una extracción interrumpida puede dejar archivos parciales.
+`Zip::extract(archivo,destino)` — En `run` y `build`, Joss Native extrae ZIP32 de un volumen con nombres ASCII y entradas almacenadas o DEFLATE. Requiere una carpeta de destino nueva con padre existente. Admite 4096 entradas, 128 MiB por archivo y 512 MiB en total. Si devuelve false, descarta el destino parcial.
 
 No uses una cache como única copia de información irremplazable. Un map guardado
 en Cache puede seguir compartiendo su contenido: el contenedor concurrente no

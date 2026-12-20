@@ -13,9 +13,8 @@ public static int $lock = 0
 }
 
 public class JossSessionRuntimeState {
-    public static map $memorySessions = {
-}
-private static map $snapshots = {
+    public static JossNativeChannel ? $fileGate = null
+    private static map $snapshots = {
 }
 private static map<string, int> $lastUse = {
 }
@@ -25,7 +24,7 @@ public static string $lastError = ""
 public static string $activeCsrf = ""
 public static int $lock = 0
 
-private static func sessionLock(): int {
+private static func sessionLock() : int {
     (JossSessionRuntimeState::$lock == 0) ? {
         JossSessionRuntimeState::$lock = fn_Mutex_new()
     }
@@ -155,12 +154,159 @@ public func __joss_http_request_begin() : void {
 }
 
 public func __joss_http_request_end(): void {
+    JossDbState::finishRequest()
     joss_http_clear_context()
     joss_req_arena_reset()
     JossArena::$activeDepth = (JossArena::$activeDepth > 0) ? (JossArena::$activeDepth - 1) : 0
 }
 
-public func __joss_http_serve_concurrent(Socket $server, mixed $handler, bool $spawnWorkers = true): void {
+// The listener owns the poll table. A peer is either in that table, in
+// transit, or owned by one worker. Never poll a socket being read elsewhere.
+public class JossHttpPeer {
+    public Socket $socket
+    public JossWsConnection ? $ws = null
+    public string $raw = ""
+    private int $expected = - 1
+    private int $received = 0
+    private array<string> $chunks = []
+    public int $since = 0
+
+    public func Init(Socket $socket, JossWsConnection ? $ws = null) : void {
+        $this->socket = $socket
+        $this->ws = $ws
+        $this->since = time()
+    }
+
+    public func dispose() : void {
+        JossWsConnection ? $owner = $this->ws
+        ($owner != null) ? {
+            joss_ws_obj_close($owner)
+        } : {
+            $this->socket->close()
+        }
+    }
+
+    // Return true only for a complete HTTP request. Close on EOF, invalid
+    // length or excessive headers. Count octets rather than Unicode scalars.
+    public func readPart() : bool {
+        int $limit = $this->expected < 0 ? 8192 : 65536
+        string $chunk = $this->socket->receive($limit)
+        int $got = __joss_stream_byte_length($chunk)
+        guard ($got > 0) : {
+            $this->dispose()
+            return false
+        }
+        $this->received = $this->received + $got
+        ($this->expected < 0) ? {
+            $this->raw = $this->raw . $chunk
+            $this->expected = HttpServer::expectedRequestBytes($this->raw)
+            ($this->expected == - 2 || ($this->expected < 0 && $this->received > 65536)) ? {
+                $this->dispose()
+                return false
+            }
+        } : {
+            $this->chunks [] = $chunk
+        }
+        ($this->expected >= 0 && $this->received >= $this->expected) ? {
+            (count($this->chunks) > 0) ? {
+                own < JossBuffer > $body = new JossBuffer($this->received)
+                $body->appendString($this->raw)
+                foreach ($this->chunks as $part) {
+                    $body->appendString($part)
+                }
+                $this->raw = $body->toString()
+                $this->chunks = []
+            }
+            return true
+        }
+        JossHttpInbox::watch($this)
+        return false
+    }
+
+    public func serve(mixed $handler, bool $buffered) : void {
+        JossDbState::$scope = new JossDatabaseScope()
+        defer {
+            JossDbState::finishRequest()
+        }
+        try {
+            JossWsConnection ? $owner = $this->ws
+            ($owner != null) ? {
+                (__joss_ws_read_ready($owner)) ? {
+                    JossHttpInbox::watch($this)
+                } : {
+                    $this->dispose()
+                }
+            }
+            : ($buffered) ? {
+                ($this->readPart()) ? {
+                    $handler($this->socket, $this->raw)
+                }
+            } : {
+                $handler($this->socket)
+            }
+        }  catch ($error) {
+            try {
+                $this->dispose()
+            }  catch ($closeError) {
+                $this->socket->close()
+            }
+        }
+    }
+}
+
+// Only the small handoff list crosses workers. Do not hold the lock over
+// poll, channel waits, application callbacks, network I/O or cleanup.
+public class JossHttpInbox {
+    public static bool $enabled = false
+    private static int $mutex = 0
+    private static JossChannelQueue ? $queue = null
+
+    public static func begin() : void {
+        JossHttpInbox::$mutex = fn_Mutex_new()
+        JossHttpInbox::$queue = new JossChannelQueue()
+        JossHttpInbox::$enabled = true
+    }
+
+    public static func watch(JossHttpPeer $peer) : void {
+        JossChannelEntry $entry = new JossChannelEntry()
+        $entry->value = $peer
+        JossChannelQueue ? $queue = JossHttpInbox::$queue
+        guard ($queue != null) : {
+            throw "HTTP inbox is not initialized"
+        }
+        fn_Mutex_lock(JossHttpInbox::$mutex)
+        $queue->push($entry)
+        fn_Mutex_unlock(JossHttpInbox::$mutex)
+    }
+
+    public static func pop() : mixed {
+        JossChannelQueue ? $queue = JossHttpInbox::$queue
+        guard ($queue != null) : {
+            throw "HTTP inbox is not initialized"
+        }
+        fn_Mutex_lock(JossHttpInbox::$mutex)
+        JossChannelEntry ? $entry = $queue->shift()
+        fn_Mutex_unlock(JossHttpInbox::$mutex)
+        guard ($entry != null) : {
+            return null
+        }
+        return $entry->value
+    }
+}
+
+public func __joss_http_serve_concurrent(Socket $server, mixed $handler, bool $spawnWorkers = true, bool $buffered = false) : void {
+    int $stride = __joss_ready_stride()
+    int $capacity = 32
+    int $bytes = ($capacity + 1) * $stride
+    // The listener owns this stable handle even when its poll array moves.
+    int $table = __joss_buffer_create($bytes + 16)
+    guard ($table != 0) : {
+        throw "Unable to allocate HTTP poll table"
+    }
+    defer {
+        __joss_buffer_destroy($table)
+    }
+    int $base = __joss_mem_read_word($table)
     guard ($server != null && $handler != null) : {
         return
     }
@@ -178,6 +324,9 @@ public func __joss_http_serve_concurrent(Socket $server, mixed $handler, bool $s
         (JossWsRuntimeState::$lock == 0) ? {
             JossWsRuntimeState::$lock = fn_Mutex_new()
         }
+        JossNativeChannel $fileGate = new JossNativeChannel(1)
+        $fileGate->sendPermit()
+        JossSessionRuntimeState::$fileGate = $fileGate
         $pending = make_chan($workers)
         int $i = 0
         while ($i < $workers) {
@@ -187,29 +336,102 @@ public func __joss_http_serve_concurrent(Socket $server, mixed $handler, bool $s
                     ($next == null) ? {
                         return
                     }
-                    Socket $acceptedClient = $next
-                    try {
-                        $handler($acceptedClient)
-                    }  catch ($requestError) {
-                        $acceptedClient->close()
-                    }
+                    JossHttpPeer $acceptedClient = $next
+                    $acceptedClient->serve($handler, $buffered)
                     joss_http_clear_context()
                 }
             }
             $i = $i + 1
         }
     }
+    JossHttpInbox::begin()
+    __joss_ready_set($base, $stride, 0, $server)
+    array $peers = [null]
+    int $active = 0
+    int $previous = time()
     while (true) {
-        var $client = $server->accept()
-        ($client != null) ? {
-            $cpuWatch->accepted(80)
-            ($workers > 0) ? {
-                __joss_memory_watchdog_tick()
-                send($pending, $client)
-            } : {
-                $handler($client)
-                __joss_memory_watchdog_tick()
+        check_cancellation()
+        while (true) {
+            mixed $item = JossHttpInbox::pop()
+            ($item == null) ? {
+                break
             }
+            JossHttpPeer $peer = $item
+            ($active == $capacity) ? {
+                // Preserve all registered descriptors, excluding ppoll scratch.
+                __joss_mem_write_word($table + 8, $bytes)
+                int $required = ($capacity * 2 + 1) * $stride + 16
+                (__joss_buffer_grow($table, $required) == 0) ? {
+                    $peer->dispose()
+                    print("[Server] Insufficient memory to expand the socket table")
+                    continue
+                }
+                $base = __joss_mem_read_word($table)
+                $capacity = $capacity * 2
+                $bytes = ($capacity + 1) * $stride
+            }
+            $active++
+            ($active == count($peers)) ? {
+                $peers [] = $peer
+            } : {
+                $peers [$active] = $peer
+            }
+            __joss_ready_set($base, $stride, $active, $peer->socket)
+        }
+        int $events = __joss_ready_wait($base, $active + 1, $base + $bytes, 20)
+        ($events == - 4) ? {
+            continue
+        }
+        guard ($events >= 0 && $events <= $active + 1) : {
+            throw "HTTP poll failed"
+        }
+        bool $accepting = __joss_ready_event($base, $stride, 0)
+        ($accepting) ? {
+            $events--
+        }
+        int $now = time()
+        bool $expire = $now != $previous
+        $previous = $now
+        // Walk backwards so removing an entry cannot skip an unread event.
+        int $index = $active
+        while ($index > 0 && ($expire || $events > 0)) {
+            bool $ready = __joss_ready_event($base, $stride, $index)
+            ($ready || $expire) ? {
+                JossHttpPeer $nextPeer = $peers [$index]
+                ($ready || ($nextPeer->ws == null && $now - $nextPeer->since > 30)) ? {
+                    ($index != $active) ? {
+                        JossHttpPeer $tail = $peers [$active]
+                        $peers [$index] = $tail
+                        __joss_ready_set($base, $stride, $index, $tail->socket)
+                    }
+                    $peers [$active] = null
+                    $active--
+                    (!$ready) ? {
+                        $nextPeer->dispose()
+                    } : {
+                        $events--
+                        ($workers > 0) ? {
+                            send($pending, $nextPeer)
+                        } : {
+                            $nextPeer->serve($handler, $buffered)
+                        }
+                    }
+                }
+            }
+            $index--
+        }
+        // Drain a burst without scanning every idle socket per accept.
+        // Bound the batch so established peers get their next turn.
+        int $batch = 0
+        while ($accepting && $batch < 64) {
+            var $client = $server->accept()
+            ($client != null) ? {
+                $cpuWatch->accepted(80)
+                __joss_memory_watchdog_tick()
+                JossHttpInbox::watch(new JossHttpPeer($client))
+            }
+            $batch++
+            $accepting = __joss_ready_wait($base, 1, $base + $bytes, 0) == 1
         }
     }
 }
@@ -219,37 +441,25 @@ public func __joss_http_read_request(Socket $client) : string {
         return ""
     }
     string $raw = ""
-    int $expectedTotal = - 1
+    int $expected = - 1
     while (true) {
-        string $chunk = strval($client->receive(8192))
-        (strlen($chunk) == 0) ? {
-            break
+        string $chunk = $client->receive(8192)
+        (__joss_stream_byte_length($chunk) == 0) ? {
+            return ""
         }
         $raw = $raw . $chunk
-        ($expectedTotal < 0) ? {
-            var $sepPos = strpos($raw, "\r\n\r\n")
-            ($sepPos !== false) ? {
-                int $hdrEnd = intval($sepPos) + 4
-                string $hdrs = strtolower(substr($raw, 0, intval($sepPos)))
-                var $clPos = strpos($hdrs, "content-length:")
-                int $contentLen = 0
-                ($clPos !== false) ? {
-                    string $after = substr($hdrs, intval($clPos) + 15)
-                    var $nlPos = strpos($after, "\n")
-                    string $valStr = ($nlPos !== false) ? substr($after, 0, intval($nlPos)) : $after
-                    $contentLen = intval(trim($valStr))
-                }
-                $expectedTotal = $hdrEnd + $contentLen
-            }
+        ($expected < 0) ? {
+            $expected = HttpServer::expectedRequestBytes($raw)
         }
-        ($expectedTotal >= 0 && strlen($raw) >= $expectedTotal) ? {
-            break
+        int $size = __joss_stream_byte_length($raw)
+        ($expected == - 2 || ($expected < 0 && $size > 65536)) ? {
+            return ""
         }
-        (strlen($raw) > 8388608) ? {
-            break
+        ($expected >= 0 && $size >= $expected) ? {
+            return $raw
         }
     }
-    return $raw
+    return ""
 }
 
 public func __joss_socket_peer_ip(Socket $client) : string {
@@ -475,17 +685,32 @@ return {
 return {
 }
 }
-string $sessFile = trim(env("SESSION_FILE", ""))
-(strlen($sessFile) > 0) ? {
-    (file_exists($sessFile)) ? {
-        var $rawAll = file_get_contents($sessFile)
-        var $decAll = json_decode(strval($rawAll))
-        (is_map($decAll) && isset($decAll [$id]) && is_map($decAll [$id])) ? {
-            return $decAll [$id]
+return __joss_session_load_file($id)
+}
+
+// Serialize the file operation (including shared SESSION_FILE updates),
+// never the user handler. Always release the permit on exceptions.
+private func __joss_session_load_file(string $id) : map {
+    JossNativeChannel ? $gate = JossSessionRuntimeState::$fileGate
+    ($gate != null) ? {
+        $gate->receivePermit()
+    }
+    defer {
+        ($gate != null) ? {
+            $gate->sendPermit()
         }
     }
-    return {
-}
+    string $sessFile = trim(env("SESSION_FILE", ""))
+    (strlen($sessFile) > 0) ? {
+        (file_exists($sessFile)) ? {
+            var $rawAll = file_get_contents($sessFile)
+            var $decAll = json_decode(strval($rawAll))
+            (is_map($decAll) && isset($decAll [$id]) && is_map($decAll [$id])) ? {
+                return $decAll [$id]
+            }
+        }
+        return {
+    }
 }
 string $path = "Storage/sessions/" . $id . ".json"
 (file_exists($path)) ? {
@@ -494,9 +719,6 @@ string $path = "Storage/sessions/" . $id . ".json"
     (is_map($decoded)) ? {
         return $decoded
     }
-}
-(isset(JossSessionRuntimeState::$memorySessions [$id])) ? {
-    return JossSessionRuntimeState::$memorySessions [$id]
 }
 return {
 }
@@ -545,12 +767,19 @@ public func __joss_session_save(string $id, mixed $driverOrData, mixed $maybeDat
         }
         return true
     }
-    bool $prevArenaFile = joss_req_arena_pause()
-    string $idOwnedFile = substr($id, 0, strlen($id))
-    var $decodedOwnedFile = json_decode(json_encode($data))
-    JossSessionRuntimeState::$memorySessions [$idOwnedFile] = is_map($decodedOwnedFile) ? $decodedOwnedFile : {
+    return __joss_session_save_file($id, $data)
+}
+
+private func __joss_session_save_file(string $id, map $data) : bool {
+    JossNativeChannel ? $gate = JossSessionRuntimeState::$fileGate
+    ($gate != null) ? {
+        $gate->receivePermit()
     }
-    joss_req_arena_resume($prevArenaFile)
+    defer {
+        ($gate != null) ? {
+            $gate->sendPermit()
+        }
+    }
     string $sessFile = trim(env("SESSION_FILE", ""))
     (strlen($sessFile) > 0) ? {
         __joss_ensure_parent_dir($sessFile)
@@ -751,4 +980,27 @@ public func __joss_host_Plugin_path(string $plugin) : string {
 public func __joss_builtin_csrf_field() : string {
     string $tok = JossSessionRuntimeState::$activeCsrf ?? ""
     return "<input type=\"hidden\" name=\"_token\" value=\"" . $tok . "\">"
+}
+
+// One polling table per listener. Winsock uses an eight-byte SOCKET and
+// POLLRDNORM, Unix a four-byte descriptor and POLLIN. Never publish raw fds.
+private func __joss_ready_set(int $base, int $stride, int $index, Socket $socket) : void {
+    mixed $value = $socket
+    int $object = $value
+    guard ($object != 0) : {
+        throw "Missing poll socket"
+    }
+    int $fd = __joss_mem_read_word($object + 8)
+    int $address = $base + $stride * $index
+    ($stride == 16) ? {
+        __joss_mem_write_word($address, $fd)
+        __joss_mem_write_word($address + 8, 256)
+    } : {
+        __joss_mem_write_word($address, $fd + 4294967296)
+    }
+}
+
+private func __joss_ready_event(int $base, int $stride, int $index) : bool {
+    int $word = __joss_mem_read_word($base + ($index + 1) * $stride - 8)
+    return($stride == 16 ? ($word >> 16) : ($word >> 48)) != 0
 }

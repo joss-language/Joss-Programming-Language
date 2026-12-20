@@ -1,0 +1,10 @@
+public func __joss_ready_stride(): int {
+    return 8
+}
+
+public func __joss_ready_wait(int $fds, int $count, int $timeout, int $milliseconds): int {
+    // ppoll may modify the timeout.
+    __joss_mem_write_word($timeout, 0)
+    __joss_mem_write_word($timeout + 8, $milliseconds * 1000000)
+    return __joss_syscall(73, $fds, $count, $timeout, 0, 8)
+}

@@ -91,7 +91,7 @@ private static func connectedDriver() : string {
     guard (__joss_db_is_connected()) : {
         throw "GranDB could not connect for database catalog inspection"
     }
-    string $driver = JossDbState::$driver
+    string $driver = JossDbState::driver()
     guard ($driver == "sqlite" || $driver == "mysql" || $driver == "postgres" || $driver == "sqlsrv") : {
         throw "GranDB does not support catalog inspection for this engine"
     }

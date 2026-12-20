@@ -401,7 +401,7 @@ mixed $creating = __joss_model_method($self, "creating")
         return false
     }
 }
-(__joss_db_is_connected() && JossDbState::$driver == "sqlite") ? {
+(__joss_db_is_connected() && JossDbState::driver() == "sqlite") ? {
     mixed $insertedKey = $db->insertReturningKey($attrs, $pk)
     ($insertedKey === null) ? {
         return false

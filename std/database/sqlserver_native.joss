@@ -124,6 +124,7 @@ private func __joss_tds_permit(): JossNativeChannel {
 }
 
 public func __joss_sqlserver_connect(string $address, string $user, string $password, string $database): bool {
+    JossDatabaseScope ? $dbScope = JossDbState::$scope
     JossDatabaseEndpoint $endpoint = __joss_database_endpoint("SQL Server", $address, "1433", "")
     string $host = $endpoint->host
     int $port = $endpoint->port
@@ -160,20 +161,29 @@ public func __joss_sqlserver_connect(string $address, string $user, string $pass
         $socket->close()
         throw $failure
     }
-    JossSqlServerState::$wirePermit = __joss_tds_permit()
-    JossSqlServerState::$socket = $socket
+    ($dbScope != null) ? {
+        $dbScope->tdsWirePermit = __joss_tds_permit()
+    } : {
+        JossSqlServerState::$wirePermit = __joss_tds_permit()
+    }
+    ($dbScope != null) ? {
+        $dbScope->tdsSocket = $socket
+    } : {
+        JossSqlServerState::$socket = $socket
+    }
     return true
 }
 
 private func __joss_tds_exchange(JossDatabaseTransport $socket, JossBytes $packet): map {
+    JossDatabaseScope ? $dbScope = JossDbState::$scope
     int $kind = $packet->readU8(0)
     guard (($kind == 1 || $kind == 3) && $packet->len() >= 30 && $packet->readU32LE(8) == 22) : {
         throw "SQL Server: invalid request transaction header"
     }
     int $offset = 0
     while ($offset < 4) {
-        $packet->writeAt(18 + $offset, JossSqlServerState::$transactionLow >> ($offset * 8))
-        $packet->writeAt(22 + $offset, JossSqlServerState::$transactionHigh >> ($offset * 8))
+        $packet->writeAt(18 + $offset, ($dbScope != null ? $dbScope->tdsTransactionLow : JossSqlServerState::$transactionLow) >> ($offset * 8))
+        $packet->writeAt(22 + $offset, ($dbScope != null ? $dbScope->tdsTransactionHigh : JossSqlServerState::$transactionHigh) >> ($offset * 8))
         $offset++
     }
     __joss_tds_send($socket, $packet)
@@ -186,20 +196,29 @@ private func __joss_tds_exchange(JossDatabaseTransport $socket, JossBytes $packe
             guard ($value->len() == 0 || $value->len() == 8) : {
                 throw "SQL Server: invalid transaction descriptor"
             }
-            JossSqlServerState::$transactionLow = $value->readU32LE(0)
-            JossSqlServerState::$transactionHigh = $value->readU32LE(4)
+            ($dbScope != null) ? {
+                $dbScope->tdsTransactionLow = $value->readU32LE(0)
+            } : {
+                JossSqlServerState::$transactionLow = $value->readU32LE(0)
+            }
+            ($dbScope != null) ? {
+                $dbScope->tdsTransactionHigh = $value->readU32LE(4)
+            } : {
+                JossSqlServerState::$transactionHigh = $value->readU32LE(4)
+            }
         }
     }
     return $result
 }
 
 private func __joss_sqlserver_request(JossBytes $packet): map {
-    JossNativeChannel ? $permit = JossSqlServerState::$wirePermit
+    JossDatabaseScope ? $dbScope = JossDbState::$scope
+    JossNativeChannel ? $permit = ($dbScope != null ? $dbScope->tdsWirePermit : JossSqlServerState::$wirePermit)
     guard ($permit != null) : {
         throw "SQL Server: connection is unavailable"
     }
     $permit->receivePermit()
-    JossDatabaseTransport|null $socket = JossSqlServerState::$socket
+    JossDatabaseTransport|null $socket = ($dbScope != null ? $dbScope->tdsSocket : JossSqlServerState::$socket)
     guard ($socket != null) : {
         $permit->sendPermit()
         throw "SQL Server: connection is no longer usable"
@@ -209,7 +228,11 @@ private func __joss_sqlserver_request(JossBytes $packet): map {
 try {
     $result = __joss_tds_exchange($socket, $packet)
 }  catch ($failure) {
-    JossSqlServerState::$socket = null
+    ($dbScope != null) ? {
+        $dbScope->tdsSocket = null
+    } : {
+        JossSqlServerState::$socket = null
+    }
     $socket->close()
     $permit->sendPermit()
     throw $failure

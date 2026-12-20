@@ -93,6 +93,10 @@ $respuesta["success"] ? {
 
 ## Server, request and response
 
+The HTTP and WebSocket connection table grows on demand without a fixed Joss cap. Memory, available descriptors and operating system limits determine actual capacity. Incomplete messages release workers while waiting for data. HTTP headers are limited to 64 KiB and bodies to 8 MiB. Incomplete requests expire after 30 seconds. Handlers use a bounded worker pool. Each HTTP request or WebSocket event using GranDB opens its own connection on demand and closes it when finished. Transactions must complete within that event. Use a file to share SQLite data across requests. Each `:memory:` connection creates a separate database. Set `JOSS_HTTP_SERIAL=1` to process events serially.
+
+There is no default per-IP request quota. Setting a positive `RATE_LIMIT_REQUESTS` applies a quota to HTTP requests and WebSocket handshakes. The default window is 60 seconds. Messages on established connections do not count toward this quota.
+
 | Class | Contracts |
 |---|---|
 | `Router` | get/post/put/patch/delete/head/options/query(path,handler); any(path,handler); match(methods, path, handler); api(path,handler); ws(path,handler). Register routes; does not make outgoing requests. group(name,callback), middleware(name), registerMiddleware(name,callback), end() manage middleware. See [HTTP](CONTROLADORES.md) and [middleware](MIDDLEWARE.md). |
@@ -130,7 +134,7 @@ can receive hot reload in development.
 
 The standard library signs OCI requests from Joss. Signing uses `libcrypto.so.3` on Linux and CryptoAPI on Windows.
 
-`Zip::extract(archivo,destino)` — Native `run` and `build` report that ZIP extraction is unavailable. The Go test oracle checks paths and size limits. An interrupted extraction can leave partial files.
+`Zip::extract(archivo,destino)` — In `run` and `build`, Joss Native extracts single-volume ZIP32 files with ASCII names and stored or DEFLATE entries. It requires a new destination with an existing parent. Limits are 4096 entries, 128 MiB per file and 512 MiB total. Discard partial output on false.
 
 Do not use a cache as the only copy of irreplaceable information. A saved map
 in Cache can still share its content: the concurrent container does not

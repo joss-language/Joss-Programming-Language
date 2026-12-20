@@ -1,0 +1,7 @@
+public func __joss_ready_stride(): int {
+    return 8
+}
+
+public func __joss_ready_wait(int $fds, int $count, int $timeout, int $milliseconds): int {
+    return __joss_syscall(230, $fds, $count, $milliseconds)
+}

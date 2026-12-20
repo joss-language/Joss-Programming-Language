@@ -10,447 +10,479 @@ private func __joss_empty_request_session(): map {
 
 public class HttpServer {
     private static bool $serial = false
-    private static JossNativeChannel ? $responseGate = null
 
-    public static func start() : void {
-        var $portStr = env("PORT")
-        var $port = ($portStr != null && strlen($portStr) > 0) ? intval($portStr) : 80
-        try {
-            HttpServer::run($port)
-        }  catch ($ex) {
-            ($port == 80 && str_starts_with(strval($ex), "No se pudo abrir el socket HTTP")) ? {
-                print("[Server] Puerto 80 no disponible o requiere permisos de administrador. Reintentando en puerto 8000...\n")
-                HttpServer::run(8000)
-            } : {
-                throw $ex
-            }
-        }
+    private static map $isolated = {
+}
+
+// Only explicitly registered HTTP routes can use a loopback worker.
+// Register before start. The worker runs the normal middleware stack.
+public static func isolate(string $route, int $port): void {
+    guard ($port > 0 && $port <= 65535) : {
+        throw "Invalid HTTP worker port"
     }
+    HttpServer::$isolated [$route] = $port
+}
 
-    public static func run(int $port): void {
-        print("[Server::start] Iniciando servidor web...\n")
+private static func delegate(Socket $client, string $raw): bool {
+    guard (count(HttpServer::$isolated) > 0) : {
+        return false
+    }
+    string $line = substr($raw, 0, 4096)
+    var $parts = explode(" ", $line)
+    guard (count($parts) >= 3) : {
+        return false
+    }
+    var $path = explode("?", strval($parts [1]))
+    string $key = strval($parts [0]) . " " . strval($path [0])
+    int $port = intval(HttpServer::$isolated [$key] ?? 0)
+    guard ($port > 0) : {
+        return false
+    }
+    // The worker may outlive the incoming request arena.
+    bool $previous = joss_req_arena_pause()
+    string $copy = substr(" " . $raw, 1)
+    async {
+        HttpServer::relay($client, $copy, $port)
+    }
+    joss_req_arena_resume($previous)
+    return true
+}
 
-        var $smokeCheck = env("JOSS_NATIVE_CHECK_ONLY")
-        ($smokeCheck != null && strlen($smokeCheck) > 0) ? {
-            print("[Joss Native Server] Escuchando en http://localhost:" . $port . "\n")
-            return
-        }
-
-        var $guiHeadless = env("JOSS_GUI_HEADLESS")
-        ($guiHeadless == "1" || $guiHeadless == "true") ? {
-            return
-        }
-
-        string $startEnv = strtolower(trim(env("APP_ENV", "local")))
-        bool $startProd = ($startEnv == "production" || $startEnv == "prod")
-        bool $desktop = joss_desktop_mode_raw()
-        string $bindHost = trim(env("HOST", env("JOSS_HOST", "")))
-        (env("JOSS_SERVER_MODE", "") == "1") ? {
-            $bindHost = trim(env("JOSS_DEV_BIND", "127.0.0.1"))
-        }
-        (strlen($bindHost) == 0) ? {
-            bool $isDevWatch = (!$startProd) && (strlen(trim(env("JOSS_HOT_RELOAD_URL", ""))) > 0 || env("JOSS_SERVER_MODE", "") == "1")
-            $bindHost = ($isDevWatch) ? "127.0.0.1" : "0.0.0.0"
-        }
-        ($desktop) ? {
-            $bindHost = "127.0.0.1"
-        }
-
-        string $sessionDriver = __joss_effective_session_driver("file")
-        var $server = Socket::listen($bindHost, "" . $port)
-        guard ($server != null) : {
-            throw "No se pudo abrir el socket HTTP en " . $bindHost . ":" . strval($port)
-        }
-
-        // Execute route-file bootstrap (e.g. MiddlewareLoader::load() from DB) in all modes
-        string $customMws = __joss_http_dispatch("__bootstrap__", "/", __joss_empty_request_session(), __joss_empty_request_session(), "")
-        ($sessionDriver == "database") ? {
-            try {
-                JossDatabaseSessions::initialize()
-                Session::initializeHttp()
-            }  catch ($error) {
-                $server->close()
-                throw $error
-            }
-        }
-        print("[Server] Socket TCP enlazado con éxito en " . $bindHost . ":" . $port . ". Servidor listo para peticiones.\n")
-
-        string $startDebugVal = strtolower(trim(env("APP_DEBUG", env("DEBUG", ""))))
-        bool $showStartupDebug = (!$startProd) || ($startDebugVal == "true" || $startDebugVal == "1")
-        ($showStartupDebug) ? {
-            string $decVal = strtolower(trim(env("SECURITY_DECEPTION", "")))
-            bool $decOn = ($decVal != "false" && $decVal != "0" && $decVal != "no" && $decVal != "off")
-            string $hrState = (strlen(trim(env("JOSS_HOT_RELOAD_URL", ""))) > 0) ? "activo (DOM/CSS)" : "desactivado (standalone)"
-            print("[Server] Entorno: " . $startEnv . " | Sesión: " . $sessionDriver . " | Decepción: " . ($decOn ? "ON" : "OFF") . " | Hot-Reload: " . $hrState)
-            string $summary = __joss_http_dispatch("__debug_summary__", "/", __joss_empty_request_session(), __joss_empty_request_session(), "")
-            (strlen($summary) > 0) ? {
-                print($summary)
-            }
-            (strlen($customMws) > 0) ? {
-                print("[Server] Middlewares personalizados (DB/dinámicos): " . $customMws)
-            }
-            string $verboseRoutes = strtolower(trim(env("JOSS_DEBUG_ROUTES", env("APP_DEBUG_ROUTES", ""))))
-            ($verboseRoutes == "1" || $verboseRoutes == "true") ? {
-                string $routeDump = __joss_http_dispatch("__debug_routes__", "/", __joss_empty_request_session(), __joss_empty_request_session(), "")
-                (strlen($routeDump) > 0) ? {
-                    print($routeDump)
+private static func relay(Socket $client, string $request, int $port): void {
+    mixed $peer = null
+    bool $started = false
+    try {
+        $peer = __joss_tcp_connect("127.0.0.1", $port, 30000)
+        ($peer != null && __joss_tcp_write($peer, $request) > 0) ? {
+            Socket $socket = $peer
+            while (true) {
+                string $chunk = $socket->receive(65536)
+                (__joss_stream_byte_length($chunk) == 0) ? {
+                    break
+                }
+                $started = true
+                (__joss_tcp_write($client, $chunk) < 0) ? {
+                    break
                 }
             }
         }
+    }  catch ($error) {
+        print("[Server] HTTP worker unavailable on port " . strval($port))
+    }
+    ($peer != null) ? {
+        Socket $upstream = $peer
+        $upstream->close()
+    }
+    (!$started) ? {
+        __joss_tcp_write($client, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+    }
+    $client->close()
+}
 
-        bool $sharedDatabase = __joss_db_is_connected()
-        HttpServer::$serial = env("JOSS_HTTP_SERIAL", "0") == "1"
-        (!HttpServer::$serial && ($sharedDatabase || $sessionDriver == "file" || $sessionDriver == "")) ? {
-            HttpServer::$responseGate = HttpServer::createResponseGate()
+public static func start() : void {
+    var $portStr = env("PORT")
+    var $port = ($portStr != null && strlen($portStr) > 0) ? intval($portStr) : 80
+    try {
+        HttpServer::run($port)
+    }  catch ($ex) {
+        ($port == 80 && str_starts_with(strval($ex), "No se pudo abrir el socket HTTP")) ? {
+            print("[Server] Puerto 80 no disponible o requiere permisos de administrador. Reintentando en puerto 8000...\n")
+            HttpServer::run(8000)
+        } : {
+            throw $ex
         }
+    }
+}
 
-        ($desktop) ? {
-            string $portText = strval($port)
-            string $profile = env("LOCALAPPDATA", env("TEMP", ".")) . "\\Joss\\Desktop\\" . $portText
-            string $arguments = "--no-first-run --disable-background-mode --user-data-dir=\"" . $profile . "\" --app=http://127.0.0.1:" . $portText . "/"
-            bool $opened = joss_desktop_open_raw($arguments)
-            (!$opened) ? {
-                $server->close()
-                throw "No se pudo abrir la ventana de escritorio con Microsoft Edge."
-            }
-        }
+public static func run(int $port) : void {
+    print("[Server::start] Iniciando servidor web...\n")
 
-        __joss_http_serve_concurrent($server, func(Socket $client) : void {
-            try {
-                HttpServer::handleClient($client)
-            }  catch ($requestError) {
-                $client->close()
-            }
-        }, !HttpServer::$serial)
+    var $smokeCheck = env("JOSS_NATIVE_CHECK_ONLY")
+    ($smokeCheck != null && strlen($smokeCheck) > 0) ? {
+        print("[Joss Native Server] Escuchando en http://localhost:" . $port . "\n")
+        return
     }
 
-    public static func handleClient(Socket $client) : void {
-        guard ($client != null) : {
-            return
-        }
-        string $upgrade = ""
-        __joss_http_request_begin()
+    var $guiHeadless = env("JOSS_GUI_HEADLESS")
+    ($guiHeadless == "1" || $guiHeadless == "true") ? {
+        return
+    }
+
+    string $startEnv = strtolower(trim(env("APP_ENV", "local")))
+    bool $startProd = ($startEnv == "production" || $startEnv == "prod")
+    bool $desktop = joss_desktop_mode_raw()
+    string $bindHost = trim(env("HOST", env("JOSS_HOST", "")))
+    (env("JOSS_SERVER_MODE", "") == "1") ? {
+        $bindHost = trim(env("JOSS_DEV_BIND", "127.0.0.1"))
+    }
+    (strlen($bindHost) == 0) ? {
+        bool $isDevWatch = (!$startProd) && (strlen(trim(env("JOSS_HOT_RELOAD_URL", ""))) > 0 || env("JOSS_SERVER_MODE", "") == "1")
+        $bindHost = ($isDevWatch) ? "127.0.0.1" : "0.0.0.0"
+    }
+    ($desktop) ? {
+        $bindHost = "127.0.0.1"
+    }
+
+    string $sessionDriver = __joss_effective_session_driver("file")
+    var $server = Socket::listen($bindHost, "" . $port)
+    guard ($server != null) : {
+        throw "No se pudo abrir el socket HTTP en " . $bindHost . ":" . strval($port)
+    }
+
+    // Execute route-file bootstrap (e.g. MiddlewareLoader::load() from DB) in all modes
+    string $customMws = __joss_http_dispatch("__bootstrap__", "/", __joss_empty_request_session(), __joss_empty_request_session(), "")
+    ($sessionDriver == "database") ? {
         try {
-            $upgrade = HttpServer::readHttpRequest($client)
+            JossDatabaseSessions::initialize()
+            Session::initializeHttp()
+        }  catch ($error) {
+            $server->close()
+            throw $error
+        }
+    }
+    print("[Server] Socket TCP enlazado con éxito en " . $bindHost . ":" . $port . ". Servidor listo para peticiones.\n")
+
+    string $startDebugVal = strtolower(trim(env("APP_DEBUG", env("DEBUG", ""))))
+    bool $showStartupDebug = (!$startProd) || ($startDebugVal == "true" || $startDebugVal == "1")
+    ($showStartupDebug) ? {
+        string $decVal = strtolower(trim(env("SECURITY_DECEPTION", "")))
+        bool $decOn = ($decVal != "false" && $decVal != "0" && $decVal != "no" && $decVal != "off")
+        string $hrState = (strlen(trim(env("JOSS_HOT_RELOAD_URL", ""))) > 0) ? "activo (DOM/CSS)" : "desactivado (standalone)"
+        print("[Server] Entorno: " . $startEnv . " | Sesión: " . $sessionDriver . " | Decepción: " . ($decOn ? "ON" : "OFF") . " | Hot-Reload: " . $hrState)
+        string $summary = __joss_http_dispatch("__debug_summary__", "/", __joss_empty_request_session(), __joss_empty_request_session(), "")
+        (strlen($summary) > 0) ? {
+            print($summary)
+        }
+        (strlen($customMws) > 0) ? {
+            print("[Server] Middlewares personalizados (DB/dinámicos): " . $customMws)
+        }
+        string $verboseRoutes = strtolower(trim(env("JOSS_DEBUG_ROUTES", env("APP_DEBUG_ROUTES", ""))))
+        ($verboseRoutes == "1" || $verboseRoutes == "true") ? {
+            string $routeDump = __joss_http_dispatch("__debug_routes__", "/", __joss_empty_request_session(), __joss_empty_request_session(), "")
+            (strlen($routeDump) > 0) ? {
+                print($routeDump)
+            }
+        }
+    }
+
+    HttpServer::$serial = env("JOSS_HTTP_SERIAL", "0") == "1"
+
+    ($desktop) ? {
+        string $portText = strval($port)
+        string $profile = env("LOCALAPPDATA", env("TEMP", ".")) . "\\Joss\\Desktop\\" . $portText
+        string $arguments = "--no-first-run --disable-background-mode --user-data-dir=\"" . $profile . "\" --app=http://127.0.0.1:" . $portText . "/"
+        bool $opened = joss_desktop_open_raw($arguments)
+        (!$opened) ? {
+            $server->close()
+            throw "No se pudo abrir la ventana de escritorio con Microsoft Edge."
+        }
+    }
+
+    __joss_http_serve_concurrent($server, func(Socket $client, string $request) : void {
+        try {
+            HttpServer::handleClient($client, $request)
         }  catch ($requestError) {
             $client->close()
         }
-        __joss_http_request_end()
-        ($upgrade != "") ? {
-            // webSocketPath lives outside the request arena. A long-lived
-            // socket must never occupy the serial accept loop.
-            (HttpServer::$serial) ? {
-                async {
-                    try {
-                        HttpServer::dispatchWebSocket($client, $upgrade)
-                    }  catch ($error) {
-                        $client->close()
-                    }
-                }
-                return
-            }
-            HttpServer::dispatchWebSocket($client, $upgrade)
-        }
+    }, !HttpServer::$serial, true)
+}
+
+public static func handleClient(Socket $client, string $request = "") : void {
+    guard ($client != null) : {
+        return
     }
-
-    private static func readHttpRequest(Socket $client) : string {
-        mixed $raw = __joss_http_read_request($client)
-        string $rawCheck = strval($raw)
-        (strlen($rawCheck) == 0) ? {
-            $client->close()
-            return ""
-        }
-        JossRequestMetrics::$active = new JossRequestMetrics()
-        int $gcRuns = joss_memory_gc_stat_raw(4)
-        int $gcPause = joss_memory_gc_stat_raw(14)
-        int $gcAllocs = joss_memory_gc_stat_raw(2)
-        int $rss = Memory::rss()
-        float $start = microtime(true)
-        int $cpu = CPUWatch::micros()
-        string $peerIp = __joss_socket_peer_ip($client)
-        string $response = HttpServer::prepareClientResponse($raw, $client, $peerIp)
-        bool $websocket = str_starts_with($response, "__JOSS_WEBSOCKET_HANDLED__")
-        bool $failed = false
-        (!$websocket) ? {
-            $failed = __joss_tcp_write($client, $response) < 0
-        }
-        int $runs = joss_memory_gc_stat_raw(4) - $gcRuns
-        int $pause = joss_memory_gc_stat_raw(14) - $gcPause
-        int $allocs = joss_memory_gc_stat_raw(2) - $gcAllocs
-        string $metrics = CPUWatch::requestMetrics($start, $cpu, $rss, $pause)
-        $metrics = $metrics . " [gc_runs=" . strval($runs) . " gc_pause_ns=" . strval($pause) . " allocs=" . strval($allocs) . "]"
-        JossRequestMetrics ? $trace = JossRequestMetrics::$active
-        ($trace != null) ? {
-            $metrics = $metrics . $trace->report()
-        }
-        ($websocket) ? {
-            HttpServer::writeLog($rawCheck, "HTTP/1.1 101 Switching Protocols\r\n\r\n", $metrics)
-            return HttpServer::webSocketPath($response)
-        }
-        HttpServer::writeLog($rawCheck, $response, $failed ? $metrics . " [write_failed]" : $metrics)
-        ($failed) ? {
-            throw "HTTP response write failed"
-        }
+    string $upgrade = ""
+    __joss_http_request_begin()
+    try {
+        $upgrade = HttpServer::readHttpRequest($client, $request)
+    }  catch ($requestError) {
         $client->close()
+    }
+    __joss_http_request_end()
+    ($upgrade != "") ? {
+        JossDbState::$scope = new JossDatabaseScope()
+        HttpServer::dispatchWebSocket($client, $upgrade)
+    }
+}
 
+private static func readHttpRequest(Socket $client, string $request) : string {
+    mixed $raw = $request == "" ? __joss_http_read_request($client) : $request
+    string $rawCheck = strval($raw)
+    (strlen($rawCheck) == 0) ? {
+        $client->close()
         return ""
     }
+    (HttpServer::delegate($client, $rawCheck)) ? {
+        return ""
+    }
+    JossRequestMetrics::$active = new JossRequestMetrics()
+    int $gcRuns = joss_memory_gc_stat_raw(4)
+    int $gcPause = joss_memory_gc_stat_raw(14)
+    int $gcAllocs = joss_memory_gc_stat_raw(2)
+    int $rss = Memory::rss()
+    float $start = microtime(true)
+    int $cpu = CPUWatch::micros()
+    string $peerIp = __joss_socket_peer_ip($client)
+    string $response = HttpServer::prepareResponse($raw, $client, $peerIp)
+    bool $websocket = str_starts_with($response, "__JOSS_WEBSOCKET_HANDLED__")
+    bool $failed = false
+    (!$websocket) ? {
+        $failed = __joss_tcp_write($client, $response) < 0
+    }
+    int $runs = joss_memory_gc_stat_raw(4) - $gcRuns
+    int $pause = joss_memory_gc_stat_raw(14) - $gcPause
+    int $allocs = joss_memory_gc_stat_raw(2) - $gcAllocs
+    string $metrics = CPUWatch::requestMetrics($start, $cpu, $rss, $pause)
+    $metrics = $metrics . " [gc_runs=" . strval($runs) . " gc_pause_ns=" . strval($pause) . " allocs=" . strval($allocs) . "]"
+    JossRequestMetrics ? $trace = JossRequestMetrics::$active
+    ($trace != null) ? {
+        $metrics = $metrics . $trace->report()
+    }
+    ($websocket) ? {
+        HttpServer::writeLog($rawCheck, "HTTP/1.1 101 Switching Protocols\r\n\r\n", $metrics)
+        return HttpServer::webSocketPath($response)
+    }
+    HttpServer::writeLog($rawCheck, $response, $failed ? $metrics . " [write_failed]" : $metrics)
+    ($failed) ? {
+        throw "HTTP response write failed"
+    }
+    $client->close()
 
-    private static func createResponseGate() : JossNativeChannel {
-        JossNativeChannel $gate = new JossNativeChannel(1)
-        $gate->sendPermit()
-        return $gate
+    return ""
+}
+
+public static func handle(mixed $raw, mixed $client = null, string $peerIp = "127.0.0.1") : string {
+    string $response = HttpServer::prepareResponse($raw, $client, $peerIp)
+    (str_starts_with($response, "__JOSS_WEBSOCKET_HANDLED__") && $client != null) ? {
+        Socket $socket = $client
+        HttpServer::dispatchWebSocket($socket, HttpServer::webSocketPath($response))
+        return "__JOSS_WEBSOCKET_HANDLED__"
+    }
+    return $response
+}
+
+private static func webSocketPath(string $upgrade) : string {
+    bool $previousArena = joss_req_arena_pause()
+    int $prefixLength = strlen("__JOSS_WEBSOCKET_HANDLED__")
+    string $path = substr($upgrade, $prefixLength, strlen($upgrade) - $prefixLength)
+    joss_req_arena_resume($previousArena)
+    return $path
+}
+
+private static func dispatchWebSocket(Socket $client, string $path) : void {
+    map $websocketSession = __joss_empty_request_session()
+    __joss_http_dispatch("__websocket__", $path, $client, $websocketSession, "")
+}
+
+private static func prepareResponse(mixed $raw, mixed $client, string $peerIp) : string {
+    string $rawText = strval($raw)
+    string $headText = $rawText
+    mixed $reqHdrEnd = strpos($rawText, "\r\n\r\n")
+    ($reqHdrEnd !== false && intval($reqHdrEnd) >= 0) ? {
+        $headText = substr($rawText, 0, intval($reqHdrEnd))
+    }
+    var $lines = explode("\r\n", $headText)
+    guard (count($lines) > 0) : {
+        return "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
     }
 
-    private static func prepareClientResponse(mixed $raw, Socket $client, string $peerIp) : string {
-        JossNativeChannel ? $gate = HttpServer::$responseGate
-        ($gate == null) ? {
-            return HttpServer::prepareResponse($raw, $client, $peerIp)
-        }
-        $gate->receivePermit()
-        string $response = ""
-        try {
-            $response = HttpServer::prepareResponse($raw, $client, $peerIp)
-        }  catch ($failure) {
-            $gate->sendPermit()
-            throw $failure
-        }
-        $gate->sendPermit()
-        return $response
+    var $reqLine = explode(" ", $lines [0])
+    guard (count($reqLine) >= 2) : {
+        return "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
     }
 
-    public static func handle(mixed $raw, mixed $client = null, string $peerIp = "127.0.0.1") : string {
-        string $response = HttpServer::prepareResponse($raw, $client, $peerIp)
-        (str_starts_with($response, "__JOSS_WEBSOCKET_HANDLED__") && $client != null) ? {
-            Socket $socket = $client
-            HttpServer::dispatchWebSocket($socket, HttpServer::webSocketPath($response))
-            return "__JOSS_WEBSOCKET_HANDLED__"
-        }
-        return $response
+    string $_method = $reqLine [0]
+    string $path = $reqLine [1]
+    var $requestData = HttpRequestParser::parse($rawText)
+    mixed $qPos = strpos($path, "?")
+    ($qPos !== false && intval($qPos) >= 0) ? {
+        $path = substr($path, 0, intval($qPos))
     }
 
-    private static func webSocketPath(string $upgrade) : string {
-        bool $previousArena = joss_req_arena_pause()
-        int $prefixLength = strlen("__JOSS_WEBSOCKET_HANDLED__")
-        string $path = substr($upgrade, $prefixLength, strlen($upgrade) - $prefixLength)
-        joss_req_arena_resume($previousArena)
-        return $path
+    var $headers = $requestData ["_headers"] ?? {
+}
+// Only apply an IP quota when the application explicitly sets one.
+string $trustProxy = strtolower(trim(env("TRUST_PROXY", "true")))
+string $xff = ($trustProxy != "false" && $trustProxy != "0") ? strval($headers ["x-forwarded-for"] ?? "") : ""
+string $clientIp = $peerIp
+(strlen($xff) > 0) ? {
+    var $xffParts = explode(",", $xff)
+    (count($xffParts) > 0 && strlen(trim(strval($xffParts [0]))) > 0) ? {
+        $clientIp = trim(strval($xffParts [0]))
+    }
+}
+(strlen($clientIp) == 0) ? {
+    $clientIp = "127.0.0.1"
+}
+$requestData ["_ip"] = $clientIp
+
+string $rlMaxStr = env("RATE_LIMIT_REQUESTS", "0")
+string $rlWinStr = env("RATE_LIMIT_WINDOW_SECONDS", "60")
+int $rlMax = intval($rlMaxStr)
+int $rlWin = intval($rlWinStr)
+($rlMax > 0 && $rlWin > 0) ? {
+    int $rlRem = __joss_rate_limit_check($clientIp, $rlMax, $rlWin)
+    ($rlRem < 0) ? {
+        return RateLimiter::response429($rlWin)
+    }
+}
+
+var $upgradeHeader = strval($headers ["upgrade"] ?? "")
+var $connectionHeader = strval($headers ["connection"] ?? "")
+(WebSocketProtocol::isUpgradeRequest($upgradeHeader, $connectionHeader)) ? {
+    string $failure = __joss_ws_upgrade($client, $_method, $headers)
+    ($failure != "") ? {
+        return $failure
+    }
+    return "__JOSS_WEBSOCKET_HANDLED__" . $path
+}
+
+string $appEnv = strtolower(trim(env("APP_ENV", "")))
+bool $isProd = ($appEnv == "production" || $appEnv == "prod")
+string $hrUrl = trim(env("JOSS_HOT_RELOAD_URL", ""))
+bool $isHotReload = (!$isProd) && (strlen($hrUrl) > 0) && (env("JOSS_HOT_RELOAD", "") != "false")
+
+// Health & live-reload endpoints are strictly disabled in compiled production binaries
+($isHotReload) ? {
+    guard ($path != "/__joss_health") : {
+        return "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-cache, no-store\r\nConnection: close\r\n\r\n" . time()
     }
 
-    private static func dispatchWebSocket(Socket $client, string $path) : void {
-        map $websocketSession = __joss_empty_request_session()
-        __joss_http_dispatch("__websocket__", $path, $client, $websocketSession, "")
+    // Live script for Hot-Reload DOM diffing / morphing
+    guard ($path != "/__joss_live.js") : {
+        return "HTTP/1.1 200 OK\r\nContent-Type: application/javascript; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n" . HotReload::liveJs()
     }
 
-    private static func prepareResponse(mixed $raw, mixed $client, string $peerIp) : string {
-        string $rawText = strval($raw)
-        string $headText = $rawText
-        mixed $reqHdrEnd = strpos($rawText, "\r\n\r\n")
-        ($reqHdrEnd !== false && intval($reqHdrEnd) >= 0) ? {
-            $headText = substr($rawText, 0, intval($reqHdrEnd))
-        }
-        var $lines = explode("\r\n", $headText)
-        guard (count($lines) > 0) : {
-            return "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
-        }
-
-        var $reqLine = explode(" ", $lines [0])
-        guard (count($reqLine) >= 2) : {
-            return "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
-        }
-
-        string $_method = $reqLine [0]
-        string $path = $reqLine [1]
-        var $requestData = HttpRequestParser::parse($rawText)
-        mixed $qPos = strpos($path, "?")
-        ($qPos !== false && intval($qPos) >= 0) ? {
-            $path = substr($path, 0, intval($qPos))
-        }
-
-        var $headers = $requestData ["_headers"] ?? {
+    // WebSocket endpoint for Hot-Reload compatibility
+    guard ($path != "/__hot_reload") : {
+        return "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-cache, no-store\r\nConnection: close\r\n\r\nok"
     }
-    var $upgradeHeader = strval($headers ["upgrade"] ?? "")
-    var $connectionHeader = strval($headers ["connection"] ?? "")
-    (WebSocketProtocol::isUpgradeRequest($upgradeHeader, $connectionHeader)) ? {
-        string $failure = __joss_ws_upgrade($client, $_method, $headers)
-        ($failure != "") ? {
-            return $failure
-        }
-        return "__JOSS_WEBSOCKET_HANDLED__" . $path
+}
+
+// Early /favicon.ico fallback
+($path == "/favicon.ico") ? {
+    (file_exists("public/favicon.ico")) ? {
+        return "HTTP/1.1 200 OK\r\nContent-Type: image/x-icon\r\nCache-Control: public, max-age=86400\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . file_get_contents("public/favicon.ico")
     }
-
-    string $appEnv = strtolower(trim(env("APP_ENV", "")))
-    bool $isProd = ($appEnv == "production" || $appEnv == "prod")
-    string $hrUrl = trim(env("JOSS_HOT_RELOAD_URL", ""))
-    bool $isHotReload = (!$isProd) && (strlen($hrUrl) > 0) && (env("JOSS_HOT_RELOAD", "") != "false")
-
-    // Health & live-reload endpoints are strictly disabled in compiled production binaries
-    ($isHotReload) ? {
-        guard ($path != "/__joss_health") : {
-            return "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-cache, no-store\r\nConnection: close\r\n\r\n" . time()
-        }
-
-        // Live script for Hot-Reload DOM diffing / morphing
-        guard ($path != "/__joss_live.js") : {
-            return "HTTP/1.1 200 OK\r\nContent-Type: application/javascript; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n" . HotReload::liveJs()
-        }
-
-        // WebSocket endpoint for Hot-Reload compatibility
-        guard ($path != "/__hot_reload") : {
-            return "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-cache, no-store\r\nConnection: close\r\n\r\nok"
-        }
+    (file_exists("public/favicon.svg")) ? {
+        return "HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\nCache-Control: public, max-age=86400\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . file_get_contents("public/favicon.svg")
     }
+    (file_exists("assets/logo.png")) ? {
+        return "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nCache-Control: public, max-age=86400\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . file_get_contents("assets/logo.png")
+    }
+    (file_exists("assets/logo.ico")) ? {
+        return "HTTP/1.1 200 OK\r\nContent-Type: image/x-icon\r\nCache-Control: public, max-age=86400\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . file_get_contents("assets/logo.ico")
+    }
+}
 
-    // Early /favicon.ico fallback
-    ($path == "/favicon.ico") ? {
-        (file_exists("public/favicon.ico")) ? {
-            return "HTTP/1.1 200 OK\r\nContent-Type: image/x-icon\r\nCache-Control: public, max-age=86400\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . file_get_contents("public/favicon.ico")
-        }
-        (file_exists("public/favicon.svg")) ? {
-            return "HTTP/1.1 200 OK\r\nContent-Type: image/svg+xml\r\nCache-Control: public, max-age=86400\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . file_get_contents("public/favicon.svg")
-        }
-        (file_exists("assets/logo.png")) ? {
-            return "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nCache-Control: public, max-age=86400\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . file_get_contents("assets/logo.png")
-        }
-        (file_exists("assets/logo.ico")) ? {
-            return "HTTP/1.1 200 OK\r\nContent-Type: image/x-icon\r\nCache-Control: public, max-age=86400\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . file_get_contents("assets/logo.ico")
+// IndexNow verification key endpoint (/<INDEXNOW_KEY>.txt)
+string $indexNowKey = trim(env("INDEXNOW_KEY", ""))
+(strlen($indexNowKey) > 0 && $path == ("/" . $indexNowKey . ".txt")) ? {
+    return "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $indexNowKey
+}
+
+bool $unsafeStatic = HttpServer::isUnsafeStaticPath($path)
+bool $isLegacyPublicPrefix = (str_starts_with($path, "/public/") || $path == "/public")
+
+// 1. Static assets embedded directly in the standalone executable binary (.rodata)
+// In Hot-Reload dev mode, prefer live disk assets so CSS/SCSS/JS updates apply instantly without recompiling.
+(!$unsafeStatic &&!$isLegacyPublicPrefix &&!$isHotReload) ? {
+    var $embedded = __joss_get_embedded_asset($path)
+    guard ($embedded == "" || $embedded == null) : {
+        var $mime = Mime::fromPath($path)
+        string $cacheCtrl = HttpServer::staticCacheHeader($path)
+        return "HTTP/1.1 200 OK\r\nContent-Type: " . $mime . "\r\nCache-Control: " . $cacheCtrl . "\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $embedded
+    }
+}
+
+// 2. Dynamic disk-backed assets:
+//    - /assets/css/*.css -> first check ephemeral SCSS cache assets/.joss_cache/css/, then assets/css/
+//    - /assets/...       -> serve directly from assets/
+//    - /<file>           -> serve directly from public/<file> (without /public/ prefix)
+var $isStatic = (!$unsafeStatic) && (!$isLegacyPublicPrefix) && (str_starts_with($path, "/assets/") || str_contains($path, "."))
+var $foundStatic = false
+var $staticContent = ""
+var $staticMime = ""
+($isStatic) ? {
+    string $filePath = (str_starts_with($path, "/")) ? substr($path, 1, strlen($path) - 1) : $path
+    (str_starts_with($filePath, "assets/css/") && str_ends_with(strtolower($filePath), ".css")) ? {
+        string $cachedCss = "assets/.joss_cache/css/" . substr($filePath, 11, strlen($filePath) - 11)
+        (file_exists($cachedCss)) ? {
+            $foundStatic = true
+            $staticContent = file_get_contents($cachedCss)
+            $staticMime = "text/css; charset=utf-8"
         }
     }
-
-    // IndexNow verification key endpoint (/<INDEXNOW_KEY>.txt)
-    string $indexNowKey = trim(env("INDEXNOW_KEY", ""))
-    (strlen($indexNowKey) > 0 && $path == ("/" . $indexNowKey . ".txt")) ? {
-        return "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $indexNowKey
-    }
-
-    bool $unsafeStatic = HttpServer::isUnsafeStaticPath($path)
-    bool $isLegacyPublicPrefix = (str_starts_with($path, "/public/") || $path == "/public")
-
-    // 1. Static assets embedded directly in the standalone executable binary (.rodata)
-    // In Hot-Reload dev mode, prefer live disk assets so CSS/SCSS/JS updates apply instantly without recompiling.
-    (!$unsafeStatic &&!$isLegacyPublicPrefix &&!$isHotReload) ? {
-        var $embedded = __joss_get_embedded_asset($path)
-        guard ($embedded == "" || $embedded == null) : {
-            var $mime = Mime::fromPath($path)
-            string $cacheCtrl = HttpServer::staticCacheHeader($path)
-            return "HTTP/1.1 200 OK\r\nContent-Type: " . $mime . "\r\nCache-Control: " . $cacheCtrl . "\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $embedded
+    (!$foundStatic && str_starts_with($filePath, "assets/")) ? {
+        (file_exists($filePath)) ? {
+            $foundStatic = true
+            $staticContent = file_get_contents($filePath)
+            $staticMime = Mime::fromPath($filePath)
         }
     }
-
-    // 2. Dynamic disk-backed assets:
-    //    - /assets/css/*.css -> first check ephemeral SCSS cache assets/.joss_cache/css/, then assets/css/
-    //    - /assets/...       -> serve directly from assets/
-    //    - /<file>           -> serve directly from public/<file> (without /public/ prefix)
-    var $isStatic = (!$unsafeStatic) && (!$isLegacyPublicPrefix) && (str_starts_with($path, "/assets/") || str_contains($path, "."))
-    var $foundStatic = false
-    var $staticContent = ""
-    var $staticMime = ""
-    ($isStatic) ? {
-        string $filePath = (str_starts_with($path, "/")) ? substr($path, 1, strlen($path) - 1) : $path
-        (str_starts_with($filePath, "assets/css/") && str_ends_with(strtolower($filePath), ".css")) ? {
-            string $cachedCss = "assets/.joss_cache/css/" . substr($filePath, 11, strlen($filePath) - 11)
-            (file_exists($cachedCss)) ? {
-                $foundStatic = true
-                $staticContent = file_get_contents($cachedCss)
-                $staticMime = "text/css; charset=utf-8"
-            }
-        }
-        (!$foundStatic && str_starts_with($filePath, "assets/")) ? {
-            (file_exists($filePath)) ? {
+    (!$foundStatic &&!str_starts_with($filePath, "assets/")) ? {
+        var $publicFile = "public/" . $filePath
+        (file_exists($publicFile)) ? {
+            $foundStatic = true
+            $staticContent = file_get_contents($publicFile)
+            $staticMime = Mime::fromPath($publicFile)
+        } : {
+            // Allow direct uploads/ or project-relative non-public static paths (e.g. /uploads/...)
+            (str_starts_with($filePath, "uploads/") && file_exists($filePath)) ? {
                 $foundStatic = true
                 $staticContent = file_get_contents($filePath)
                 $staticMime = Mime::fromPath($filePath)
             }
         }
-        (!$foundStatic &&!str_starts_with($filePath, "assets/")) ? {
-            var $publicFile = "public/" . $filePath
-            (file_exists($publicFile)) ? {
-                $foundStatic = true
-                $staticContent = file_get_contents($publicFile)
-                $staticMime = Mime::fromPath($publicFile)
-            } : {
-                // Allow direct uploads/ or project-relative non-public static paths (e.g. /uploads/...)
-                (str_starts_with($filePath, "uploads/") && file_exists($filePath)) ? {
-                    $foundStatic = true
-                    $staticContent = file_get_contents($filePath)
-                    $staticMime = Mime::fromPath($filePath)
-                }
-            }
-        }
     }
-    guard (!$foundStatic) : {
-        string $cacheCtrl = ($isHotReload) ? "no-cache" : HttpServer::staticCacheHeader($path)
-        return "HTTP/1.1 200 OK\r\nContent-Type: " . $staticMime . "\r\nCache-Control: " . $cacheCtrl . "\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $staticContent
-    }
+}
+guard (!$foundStatic) : {
+    string $cacheCtrl = ($isHotReload) ? "no-cache" : HttpServer::staticCacheHeader($path)
+    return "HTTP/1.1 200 OK\r\nContent-Type: " . $staticMime . "\r\nCache-Control: " . $cacheCtrl . "\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $staticContent
+}
 
-    // Fallback to embedded static assets in Hot-Reload mode if not present on disk
-    (!$unsafeStatic &&!$isLegacyPublicPrefix && $isHotReload) ? {
-        var $embeddedDev = __joss_get_embedded_asset($path)
-        guard ($embeddedDev == "" || $embeddedDev == null) : {
-            var $mimeDev = Mime::fromPath($path)
-            return "HTTP/1.1 200 OK\r\nContent-Type: " . $mimeDev . "\r\nCache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $embeddedDev
-        }
+// Fallback to embedded static assets in Hot-Reload mode if not present on disk
+(!$unsafeStatic &&!$isLegacyPublicPrefix && $isHotReload) ? {
+    var $embeddedDev = __joss_get_embedded_asset($path)
+    guard ($embeddedDev == "" || $embeddedDev == null) : {
+        var $mimeDev = Mime::fromPath($path)
+        return "HTTP/1.1 200 OK\r\nContent-Type: " . $mimeDev . "\r\nCache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n" . $embeddedDev
     }
+}
 
-    // Keep request session state in the canonical Joss Session store.
-    string $trustProxy = strtolower(trim(env("TRUST_PROXY", "true")))
-    string $xff = ($trustProxy != "false" && $trustProxy != "0") ? strval($headers ["x-forwarded-for"] ?? "") : ""
-    string $clientIp = $peerIp
-    (strlen($xff) > 0) ? {
-        var $xffParts = explode(",", $xff)
-        (count($xffParts) > 0 && strlen(trim(strval($xffParts [0]))) > 0) ? {
-            $clientIp = trim(strval($xffParts [0]))
-        }
-    }
-    (strlen($clientIp) == 0) ? {
-        $clientIp = "127.0.0.1"
-    }
+string $ctHeader = strtolower(strval($headers ["content-type"] ?? ""))
+(str_contains($ctHeader, "multipart/form-data")) ? {
+    __joss_http_parse_multipart($raw, $requestData)
     $requestData ["_ip"] = $clientIp
+}
 
-    string $rlMaxStr = env("RATE_LIMIT_REQUESTS", "60")
-    string $rlWinStr = env("RATE_LIMIT_WINDOW_SECONDS", "60")
-    int $rlMax = intval($rlMaxStr)
-    int $rlWin = intval($rlWinStr)
-    ($rlMax > 0 && $rlWin > 0) ? {
-        int $rlRem = __joss_rate_limit_check($clientIp, $rlMax, $rlWin)
-        ($rlRem < 0) ? {
-            return RateLimiter::response429($rlWin)
-        }
-    }
+// CORS Preflight (OPTIONS) - supports both CORS_WEB (Go parity) and CORS_ALLOWED_ORIGINS
+string $originHeader = strval($headers ["origin"] ?? "")
+string $corsAllowed = trim(env("CORS_WEB", ""))
+(strlen($corsAllowed) == 0) ? {
+    $corsAllowed = trim(env("CORS_ALLOWED_ORIGINS", ""))
+}
+bool $corsMatch = ($corsAllowed == "*") || (strlen($originHeader) > 0 && str_contains($corsAllowed, $originHeader))
+($_method == "OPTIONS" && $corsMatch) ? {
+    string $allowOrigin = ($corsAllowed == "*") ? "*" : $originHeader
+    string $credHdr = ($corsAllowed != "*") ? "Access-Control-Allow-Credentials: true\r\n" : ""
+    return "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: " . $allowOrigin . "\r\n" . $credHdr . "Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-CSRF-Token, X-Requested-With\r\nAccess-Control-Max-Age: 86400\r\nConnection: close\r\n\r\n"
+}
 
-    string $ctHeader = strtolower(strval($headers ["content-type"] ?? ""))
-    (str_contains($ctHeader, "multipart/form-data")) ? {
-        __joss_http_parse_multipart($raw, $requestData)
-        $requestData ["_ip"] = $clientIp
-    }
-
-    // CORS Preflight (OPTIONS) - supports both CORS_WEB (Go parity) and CORS_ALLOWED_ORIGINS
-    string $originHeader = strval($headers ["origin"] ?? "")
-    string $corsAllowed = trim(env("CORS_WEB", ""))
-    (strlen($corsAllowed) == 0) ? {
-        $corsAllowed = trim(env("CORS_ALLOWED_ORIGINS", ""))
-    }
-    bool $corsMatch = ($corsAllowed == "*") || (strlen($originHeader) > 0 && str_contains($corsAllowed, $originHeader))
-    ($_method == "OPTIONS" && $corsMatch) ? {
-        string $allowOrigin = ($corsAllowed == "*") ? "*" : $originHeader
-        string $credHdr = ($corsAllowed != "*") ? "Access-Control-Allow-Credentials: true\r\n" : ""
-        return "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: " . $allowOrigin . "\r\n" . $credHdr . "Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-CSRF-Token, X-Requested-With\r\nAccess-Control-Max-Age: 86400\r\nConnection: close\r\n\r\n"
-    }
-
-    string $cookieHeader = strval($headers ["cookie"] ?? "")
-    Session $webSession = new Session()
-    try {
-        $webSession = Session::startHttp($cookieHeader)
-    }  catch ($error) {
-        print("[Session] HTTP session could not be initialized")
-        return "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nSession temporarily unavailable"
-    }
-    string $sessLoadErr = __joss_session_last_error()
-    (strlen($sessLoadErr) > 0) ? {
-        return "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nSession error: " . $sessLoadErr
-    }
-    array $prevFlashKeys = isset($webSession->data ["_flash_keys"]) && is_array($webSession->data ["_flash_keys"]) ? $webSession->data ["_flash_keys"] : []
-    JossSessionRuntimeState::$flash = {
+string $cookieHeader = strval($headers ["cookie"] ?? "")
+Session $webSession = new Session()
+try {
+    $webSession = Session::startHttp($cookieHeader)
+}  catch ($error) {
+    print("[Session] HTTP session could not be initialized")
+    return "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nConnection: close\r\n\r\nSession temporarily unavailable"
+}
+string $sessLoadErr = __joss_session_last_error()
+(strlen($sessLoadErr) > 0) ? {
+    return "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nSession error: " . $sessLoadErr
+}
+array $prevFlashKeys = isset($webSession->data ["_flash_keys"]) && is_array($webSession->data ["_flash_keys"]) ? $webSession->data ["_flash_keys"] : []
+JossSessionRuntimeState::$flash = {
 }
 
 // Auto-restore authenticated session from valid joss_token JWT cookie (Go applyJWTPersistence parity)
@@ -639,24 +671,31 @@ return __joss_http_inject_header($respStr, $webSession->getCookieHeader())
 return HttpServer::renderCustomErrorOr(404, "404 Not Found", ErrorPages::render404($path))
 }
 
+// -1 means incomplete headers, -2 means invalid framing.
 public static func expectedRequestBytes(string $raw) : int {
-    mixed $separator = strpos($raw, "\r\n\r\n")
-    guard ($separator !== false) : {
+    var $end = strpos($raw, "\r\n\r\n")
+    ($end === false) ? {
         return - 1
     }
-    int $headerEnd = intval($separator)
-    string $headers = substr($raw, 0, $headerEnd)
-    int $expected = $headerEnd + 4
-    foreach (explode("\r\n", $headers) as $line) {
-        string $normalized = strtolower(trim($line))
-        str_starts_with($normalized, "content-length:") ? {
-            var $parts = explode(":", $line)
-            (count($parts) > 1) ? {
-                $expected = $headerEnd + 4 + intval(trim($parts [1]))
+    string $head = substr($raw, 0, intval($end))
+    int $bytes = __joss_string_size($head) + 4
+    ($bytes > 65536) ? {
+        return - 2
+    }
+    int $length = 0
+    bool $seen = false
+    foreach (explode("\r\n", $head) as $line) {
+        string $lower = strtolower(trim($line))
+        (str_starts_with($lower, "content-length:")) ? {
+            string $value = trim(substr($lower, 15))
+            $length = intval($value)
+            ($seen || $length < 0 || $length > 8388608 || strval($length) != $value) ? {
+                return - 2
             }
+            $seen = true
         }
     }
-    return $expected
+    return $bytes + $length
 }
 
 private static func renderCustomErrorOr(int $code, string $statusText, string $fallback) : string {

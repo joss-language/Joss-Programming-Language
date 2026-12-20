@@ -12,6 +12,12 @@ import (
 )
 
 func TestNativeHTTPWorkersIsolateOverlappingRequests(t *testing.T) {
+	for _, driver := range []string{"file", "memory"} {
+		t.Run(driver, func(t *testing.T) { checkHTTPWorkerIsolation(t, driver) })
+	}
+}
+
+func checkHTTPWorkerIsolation(t *testing.T, driver string) {
 	dir := t.TempDir()
 	source := filepath.Join(dir, "main.joss")
 	if err := os.WriteFile(source, []byte(`
@@ -46,7 +52,7 @@ Router::post("/second", "Hello@second")
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 	port := allocFreePort(t)
-	cmd, _ := startBuiltServer(t, executable, port, []string{"SESSION_DRIVER=memory"})
+	cmd, _ := startBuiltServer(t, executable, port, []string{"SESSION_DRIVER=" + driver})
 	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 	client := &http.Client{Timeout: 7 * time.Second}
@@ -138,5 +144,80 @@ Router::post("/second", "Hello@second")
 				t.Errorf("status=%d want=%d", post.StatusCode, tc.want)
 			}
 		})
+	}
+}
+
+func TestNativeHTTPWorkersSeparateTransactions(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.joss"), []byte(`
+public class Ledger {
+    public func writer(): string {
+        __joss_db_execute("CREATE TABLE ledger (id INTEGER)", [])
+        __joss_db_execute("BEGIN", [])
+        __joss_db_execute("INSERT INTO ledger VALUES (1)", [])
+        file_put_contents("writer.ready", "ok")
+        while (!file_exists("release")) {
+            usleep(1000)
+        }
+        __joss_db_execute("ROLLBACK", [])
+        return "done"
+    }
+    public func reader(): string {
+        array $rows = __joss_db_query("SELECT COUNT(*) AS n FROM ledger", [])
+        return strval($rows [0]["n"] ?? "missing")
+    }
+}
+public class Main { Init main() { Server::start() } }
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "routes.joss"), []byte(`
+Router::get("/writer", "Ledger@writer")
+Router::get("/reader", "Ledger@reader")
+`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	exe, out, err := wbBuildWithCLI(t, dir, "main.joss", "ledger", "native")
+	if err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	port := allocFreePort(t)
+	cmd, logs := startBuiltServer(t, exe, port, []string{"SESSION_DRIVER=memory", "DB_CONNECTION=sqlite", "DB_DRIVER=sqlite", "DB_DATABASE=" + filepath.Join(dir, "ledger.sqlite")})
+	defer func() {
+		stopTestServer(t, cmd)
+		if t.Failed() {
+			t.Log(logs.String())
+		}
+	}()
+	client := &http.Client{Timeout: 10 * time.Second}
+	get := func(path string) string {
+		resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/%s", port, path))
+		if err != nil {
+			return err.Error()
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return err.Error()
+		}
+		return string(body)
+	}
+	done := make(chan string, 1)
+	go func() { done <- get("writer") }()
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if _, err := os.Stat(filepath.Join(dir, "writer.ready")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("writer did not start")
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	got := get("reader")
+	if err := os.WriteFile(filepath.Join(dir, "release"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if writer := <-done; writer != "done" || got != "0" {
+		t.Fatalf("writer=%q reader=%q, expected concurrent read of committed data only", writer, got)
 	}
 }
