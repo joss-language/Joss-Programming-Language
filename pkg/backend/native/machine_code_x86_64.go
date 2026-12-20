@@ -1076,8 +1076,8 @@ func (b *MachineCodeBuilder) emitPanicHelpers() {
 	b.emitMovX64(1, 3)
 	b.emitX64MoveInt(x64R9, nativeCallStackMaxFrames)
 	b.emitCallLabel("fn___joss_panic_report")
+	b.defineLabel("__joss_runtime_abort")
 	if b.isJITMode {
-		b.defineLabel("__joss_jit_abort")
 		b.emitMovRAXData(dataOffJITAbortFP)
 		b.emitMovRCXData(dataOffJITAbortPC)
 		b.emitX64Form("Mov", x64RBP, x64RAX) // mov rbp, rax
@@ -1114,13 +1114,12 @@ func (b *MachineCodeBuilder) emitPanicHelpers() {
 }
 
 func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
-	// __joss_thread_trampoline(rcx = taskBox) -> eax = 0 (Win32 LPTHREAD_START_ROUTINE)
 	if b.hasRelocTarget("fn_cancel", "fn_check_cancellation") {
 		b.emitFutureCancellation()
 	}
 
-	// taskBox layout: closure, result, thread handle, failure, join lock, cancel request.
-	if b.hasRelocTarget("fn_async", "fn_await", "__joss_thread_trampoline") {
+	// Worker completion publishes the result to all awaiters.
+	if b.hasRelocTarget("fn_async", "fn_await") {
 		publishCompletion := usesFutureCompletion(b.prog)
 		taskBytes := byte(futureCompleted)
 		if publishCompletion {
@@ -1147,16 +1146,6 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.emitX64Form("Mov", x64R12, x64RAX)                                       // mov r12, rax (taskBox)
 		b.emitX64Form("Or64StackOffset8", x64R12, 248, uint32(nativeGCFutureFlag)) // or qword ptr [r12 - 8], Future flag
 		b.emitX64Memory("Store", x64RBX, x64R12, 0)                                // mov [r12 + 0], rbx (fnPtr)
-		b.emitX64Form("Write64MemoryStackOffset8", x64R12, 16)
-		b.emitX64Form("Word32", 0) // mov qword ptr [r12 + 16], 0 (hThread)
-		b.emitX64Form("Write64MemoryStackOffset8", x64R12, uint32(futureFailureOffset))
-		b.emitX64Form("Word32", 0)
-		b.emitX64Form("Write64MemoryStackOffset8", x64R12, uint32(futureJoinLock))
-		b.emitX64Form("Word32", 0)
-		if taskBytes == futureIOBytes {
-			b.emitX64Form("Write64MemoryStackOffset8", x64R12, uint32(futureIOEvent))
-			b.emitX64Form("Word32", 0)
-		}
 		b.emitLeaRDXData(dataOffGCActiveThreads)
 		b.emitX64Form("AtomicIncrement64", x64RDX) // lock inc qword ptr [rdx] before starting the worker
 		b.emitMovRAXData(dataOffThreadContextKey)
@@ -1196,19 +1185,18 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 			b.emitMovX64(1, 3)
 			b.emitCallLabel("__joss_future_await_ready")
 		}
-		b.emitX64Form("Mov", x64RCX, x64RBX) // mov rcx, rbx
-		b.emitCallLabel("__joss_future_join")
-		b.emitX64Form("Compare64MemoryOffset8", x64RBX, uint32(futureFailureOffset), uint32(futureThrown))
-		b.emitJeLabel(".await_throw")
-		if b.isJITMode {
-			b.emitX64Form("Compare64MemoryOffset8", x64RBX, uint32(futureFailureOffset), 0) // cmp qword ptr [rbx+24], 0
-			b.emitJneLabel("__joss_jit_abort")
-		}
-		b.emitX64Memory("Load", x64RAX, x64RBX, 8) // mov rax, [rbx + 8] (result)
-		b.emitJmpLabel(".await_epilogue")
-		b.defineLabel(".await_throw")
-		b.emitX64Memory("Load", x64RCX, x64RBX, 8) // rcx = original thrown value
+		b.emitMovX64(1, 3)
+		b.emitX64Memory("Address", x64RDX, x64RSP, 32)
+		b.emitCallLabel("fn___joss_future_read")
+		b.emitX64Form("Test", x64RAX, x64RAX)
+		b.emitJeLabel(".await_value")
+		b.emitX64Form("Compare64Imm8", x64RAX, 1)
+		b.emitJneLabel("__joss_runtime_abort")
+		b.emitX64Memory("Load", x64RCX, x64RSP, 32)
 		b.emitCallLabel("__joss_rt_throw")
+		b.defineLabel(".await_value")
+		b.emitX64Memory("Load", x64RAX, x64RSP, 32)
+		b.emitJmpLabel(".await_epilogue")
 		b.defineLabel(".await_ret_zero")
 		b.emitX64Pair32("Xor32", x64RAX, x64RAX) // xor eax, eax
 		b.defineLabel(".await_epilogue")
@@ -1217,52 +1205,6 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.defineLabel(".await_ret_null")
 		b.emitX64Form("Return")
 
-		// Await and the sweep share ownership of a joinable thread.
-		b.defineLabel("__joss_future_join")
-		b.emitX64Register("Push", x64RBX)
-		b.emitX64Form("SubtractSmall", x64RSP, 32)                        // push rbx; sub rsp, 32
-		b.emitX64Form("Mov", x64RBX, x64RCX)                              // mov rbx, rcx
-		b.emitX64Memory("Address", x64RCX, x64RBX, int32(futureJoinLock)) // lea rcx, [rbx + join lock]
-		b.emitCallLabel("__joss_future_join_lock")
-		b.emitX64Memory("Load", x64RCX, x64RBX, 16) // mov rcx, [rbx + 16]
-		b.emitX64Form("Test", x64RCX, x64RCX)
-		b.emitJeLabel(".future_join_done")
-		b.emitCallLabel("__joss_future_wait_handle")
-		b.emitX64Pair32("Test32", x64RAX, x64RAX) // test eax, eax (WAIT_OBJECT_0 or successful pthread_join)
-		b.emitJneLabel(".future_join_done")
-		if b.target.OS == "windows" {
-			b.emitX64Memory("Load", x64RCX, x64RBX, 16) // mov rcx, [rbx + 16]
-			b.emitMovRAXData(dataOffCloseHandle)
-			b.emitX64Register("Call", x64RAX)
-			b.emitX64Pair32("Test32", x64RAX, x64RAX) // call rax; test eax, eax
-			b.emitJeLabel(".future_join_done")
-		}
-		b.emitX64Form("Write64At", x64RBX, 16, 0) // mov qword ptr [rbx + 16], 0
-		b.emitLeaRDXData(dataOffGCThreadHandles)
-		b.emitX64Form("AtomicDecrement64", x64RDX) // lock dec qword ptr [rdx]
-		b.defineLabel(".future_join_done")
-		b.emitX64Memory("Address", x64RCX, x64RBX, int32(futureJoinLock))
-		b.emitCallLabel("__joss_future_join_unlock")
-		b.emitX64Form("AddSmall", x64RSP, 32)
-		b.emitX64Register("Pop", x64RBX)
-		b.emitX64Form("Return")
-
-		b.emitFutureJoinLock()
-		b.emitNativeWaitSafepoint("__joss_future_wait_handle", "__joss_future_wait_platform")
-		b.emitX64Form("SubtractSmall", x64RSP, 40) // align stack and reserve shadow space
-		if b.target.OS == "windows" {
-			b.emitX64MoveInt(x64RDX, 0xffffffff) // mov edx, INFINITE
-			b.emitMovRAXData(dataOffWaitSingleObject)
-			b.emitX64Register("Call", x64RAX)
-		} else {
-			b.emitX64Register("Push", x64RDI, x64RSI)
-			b.emitX64Form("Mov", x64RDI, x64RCX)
-			b.emitX64Pair32("Xor32", x64RSI, x64RSI) // save rdi, rsi; mov rdi, rcx; xor esi, esi
-			b.emitPlatformImportCall("c", "pthread_join")
-			b.emitX64Register("Pop", x64RSI, x64RDI)
-		}
-		b.emitX64Form("AddSmall", x64RSP, 40)
-		b.emitX64Form("Return")
 	}
 
 }
@@ -2610,13 +2552,6 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.defineLabel(".gc_sweep_unlink_prev")
 		b.emitX64Memory("Store", x64RDX, x64R12, 0) // mov [r12 + 0], rdx
 		b.defineLabel(".gc_sweep_update_stats")
-		if b.hasRelocTarget("fn_async", "fn_await", "__joss_thread_trampoline") {
-			b.emitX64Form("Test64Offset8", x64RBX, 16, uint32(nativeGCFutureFlag))
-			b.emitJeLabel(".gc_sweep_update_counters")
-			b.emitX64Memory("Address", x64RCX, x64RBX, 24) // lea rcx, [rbx + 24] (Future payload)
-			b.emitCallLabel("__joss_future_join")
-			b.defineLabel(".gc_sweep_update_counters")
-		}
 		b.emitX64Form("Increment", x64R13) // inc r13 (freedCount++)
 		b.emitMovRAXData(dataOffGCObjectsLive)
 		b.emitX64Form("Decrement", x64RAX)

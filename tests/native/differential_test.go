@@ -3921,6 +3921,23 @@ public func main(): int {
 }`, "JOSS-MEMBER-001: expected Exception")
 }
 
+func TestDifferential_AwaitRepeatedZeroAndThrownZero(t *testing.T) {
+	const source = `private func fail(mixed $value): int { throw $value }
+public func main(): int {
+    mixed $ok = async { return 0 }
+    mixed $bad = async { return fail(0) }
+    int $i = 0
+    while ($i < 2) {
+        $i = $i + 1
+        echo await($ok) === 0
+        try { echo await($bad) } catch ($e) { echo $e === 0 }
+        Memory::gcCollect()
+    }
+    return 0
+}`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true true true true")
+}
+
 func TestNativeAsyncThrownScalarValues(t *testing.T) {
 	const source = `private func fail(mixed $value): int { throw $value }
 public func main(): int {

@@ -472,12 +472,6 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.registers.write(&b.text, "arm64.Orr", regX2, regX2, regX3) // orr x2, x2, x3
 		b.emitStr(regX2, regX1, 0)
 		b.emitStr(regX19, regX20, 0)
-		b.emitStr(regXZR, regX20, 16)
-		b.emitStr(regXZR, regX20, futureFailureOffset)
-		b.emitStr(regXZR, regX20, futureJoinLock)
-		if taskBytes == futureIOBytes {
-			b.emitStr(regXZR, regX20, futureIOEvent)
-		}
 		b.emitGCWorkerCountChange(".arm_async_gc_reserve", true)
 		b.emitLoadDataAddr(regX1, dataOffThreadContextKey)
 		b.emitLdr(regX2, regX1, 0)
@@ -511,62 +505,23 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 			b.emitCall("__joss_future_await_ready")
 			b.emitMovReg(regX0, regX19)
 		}
-		b.emitCall("__joss_future_join")
-		b.emitLdr(regX0, regX19, futureFailureOffset)
-		b.emitCmpImm(regX0, futureThrown)
-		b.emitBranchCond(condEQ, ".arm_await_throw")
-		if b.isJITMode {
-			b.emitCmp(regX0, regXZR)
-			b.emitBranchCond(condNE, "__joss_jit_abort")
-		}
-		b.emitLdr(regX0, regX19, 8)
+		b.emitAddImm(regX1, regSP, 24)
+		b.emitCall("fn___joss_future_read")
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condNE, ".arm_await_failure")
+		b.emitLdr(regX0, regSP, 24)
 		b.defineLabel(".arm_await_zero")
 		b.emitLdr(regX19, regSP, 16)
 		b.emitEpilog(32)
-		b.defineLabel(".arm_await_throw")
-		b.emitLdr(regX0, regX19, 8)
+		b.defineLabel(".arm_await_failure")
+		b.emitCmpImm(regX0, 1)
+		b.emitBranchCond(condNE, "__joss_runtime_abort")
+		b.emitLdr(regX0, regSP, 24)
 		b.emitCall("__joss_rt_throw")
 		b.defineLabel(".arm_await_null")
 		b.emitLoadImm64(regX0, 0)
 		b.emitRet(regX30)
 
-		b.defineLabel("__joss_future_join")
-		b.emitProlog(32)
-		b.emitStr(regX19, regSP, 16)
-		b.emitMovReg(regX19, regX0)
-		b.emitAddImm(regX0, regX19, futureJoinLock)
-		b.emitCall("__joss_future_join_lock")
-		b.emitLdr(regX0, regX19, 16)
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condEQ, ".arm_future_join_done")
-		b.emitCall("__joss_future_wait_handle")
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condNE, ".arm_future_join_done")
-		if b.target.OS == "windows" {
-			b.emitLdr(regX0, regX19, 16)
-			b.emitDynamicImportCall("KERNEL32.dll", "CloseHandle")
-			b.emitCmp(regX0, regXZR)
-			b.emitBranchCond(condEQ, ".arm_future_join_done")
-		}
-		b.emitStr(regXZR, regX19, 16)
-		b.emitAtomicCountChange(dataOffGCThreadHandles, ".arm_handle_release", false)
-		b.defineLabel(".arm_future_join_done")
-		b.emitAddImm(regX0, regX19, futureJoinLock)
-		b.emitCall("__joss_future_join_unlock")
-		b.emitLdr(regX19, regSP, 16)
-		b.emitEpilog(32)
-
-		b.emitFutureJoinLock()
-		b.emitNativeWaitSafepoint("__joss_future_wait_handle", "__joss_future_wait_platform")
-		b.emitProlog(16)
-		if b.target.OS == "windows" {
-			b.emitLoadImm64(regX1, 0xFFFFFFFF)
-			b.emitDynamicImportCall("KERNEL32.dll", "WaitForSingleObject")
-		} else {
-			b.emitLoadImm64(regX1, 0)
-			b.emitDynamicImportCall("c", "pthread_join")
-		}
-		b.emitEpilog(16)
 	}
 	// joss_panic(x0 = message): report the uncaught value and logical Joss frames.
 	b.defineLabel("joss_panic")
@@ -580,8 +535,8 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	b.emitLoadImm64(regX3, nativeCallStackMaxFrames)
 	b.emitMovReg(regX0, regX19)
 	b.emitCall("fn___joss_panic_report")
+	b.defineLabel("__joss_runtime_abort")
 	if b.isJITMode {
-		b.defineLabel("__joss_jit_abort")
 		b.emitLoadDataAddr(regX1, dataOffJITAbortFP)
 		b.emitLdr(regX29, regX1, 0)
 		b.emitLoadDataAddr(regX1, dataOffJITAbortPC)
@@ -1779,16 +1734,6 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.defineLabel(".arm_gc_sweep_unlink_prev")
 	b.emitStr(regX22, regX19, 0)
 	b.defineLabel(".arm_gc_sweep_stats")
-	if b.hasRelocTarget("fn_async", "fn_await") {
-		b.emitLdr(regX2, regX20, 16)
-		b.emitLoadImm64(regX3, nativeGCFutureFlag)
-		b.emitAndW(regX4, regX2, regX3)
-		b.emitCmp(regX4, regXZR)
-		b.emitBranchCond(condEQ, ".arm_gc_sweep_counters")
-		b.emitAddImm(regX0, regX20, 24)
-		b.emitCall("__joss_future_join")
-		b.defineLabel(".arm_gc_sweep_counters")
-	}
 	b.emitAddImm(regX21, regX21, 1)
 	b.emitLoadDataAddr(regX1, dataOffGCObjectsLive)
 	b.emitLdr(regX3, regX1, 0)

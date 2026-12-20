@@ -8,13 +8,18 @@ func TestSchedulerDirectIR(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Functions) != 0 || len(linked.Functions) != 5 || linked.Functions["__joss_future_finish"] == nil || linked.Functions["__joss_future_finish"].SourceFile != futureWaitSource {
+	if len(p.Functions) != 0 || len(linked.Functions) != 6 {
 		t.Fatal("scheduler linkage must be isolated")
+	}
+	for _, name := range []string{"__joss_future_finish", "__joss_future_read"} {
+		if fn := linked.Functions[name]; fn == nil || fn.SourceFile != futureWaitSource {
+			t.Fatalf("unexpected owner for %s", name)
+		}
 	}
 	if again, err := LinkScheduler(linked); err != nil || again != linked {
 		t.Fatalf("relink: %v", err)
 	}
-	for _, name := range []string{"__joss_sched_queue_pop", "__joss_sched_queue_push", "__joss_sched_worker_action", "__joss_sched_stack_pool", "__joss_future_finish"} {
+	for _, name := range []string{"__joss_sched_queue_pop", "__joss_sched_queue_push", "__joss_sched_worker_action", "__joss_sched_stack_pool", "__joss_future_read", "__joss_future_finish"} {
 		if linked.Functions[name] == nil {
 			t.Fatalf("missing %s", name)
 		}

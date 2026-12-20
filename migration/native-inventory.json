@@ -301,6 +301,7 @@
       "std/mem/future_io.joss:__joss_future_io_update": 1,
       "std/mem/future_wait.joss:__joss_future_finish": 1,
       "std/mem/future_wait.joss:__joss_future_notify": 1,
+      "std/mem/future_wait.joss:__joss_future_read": 1,
       "std/mem/future_wait.joss:__joss_future_subscribe": 1,
       "std/mem/future_wait.joss:__joss_future_unsubscribe": 1,
       "std/mem/future_wait.joss:__joss_future_wait": 1,
@@ -7087,7 +7088,6 @@
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
         "native:Builder.emitFutureInvoke",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitGCPauseCounters",
@@ -7814,7 +7814,6 @@
         "native:Builder.emitARM64SchedEnqueueAndSpawn",
         "native:Builder.emitARM64SchedParkSwitch",
         "native:Builder.emitARM64SchedShutdown",
-        "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitGCWorkerCountChange"
       ],
@@ -7947,7 +7946,6 @@
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
         "native:Builder.emitFutureInvoke",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitGranDBAndStdlibARM64",
@@ -8031,7 +8029,6 @@
         "native:Builder.emitFutureCancelLock",
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitGCPauseCounters",
@@ -8619,7 +8616,6 @@
         "native:Builder.emitFutureCancelLock",
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitGCPauseCounters",
@@ -8686,7 +8682,6 @@
         "native:Builder.emitDarwinIOCancelSignal",
         "native:Builder.emitDarwinResidentMemory",
         "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitNativeFileStreams",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativePageSize",
@@ -9644,7 +9639,6 @@
         "native:Builder.emitNativeServerWindowsARM64",
         "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWorkerCapacity",
-        "native:Builder.emitPlatformFutureJoinLock",
         "native:Builder.emitSocketTLS",
         "native:Builder.emitStreamOpen",
         "native:Builder.emitThreadContextHelpers",
@@ -9712,8 +9706,6 @@
         "std/sys/file_reader.joss:__joss_read_open_file",
         "std/system/cron_scheduler.joss:JossCronScheduler_schedule",
         "std/system/cron_scheduler.joss:JossCronScheduler_shutdown",
-        "symbol:__joss_future_join",
-        "symbol:__joss_jit_abort",
         "symbol:__joss_managed_alloc",
         "symbol:__joss_os_alloc",
         "symbol:__joss_os_alloc_pages",
@@ -9722,6 +9714,7 @@
         "symbol:__joss_os_init",
         "symbol:__joss_os_write",
         "symbol:__joss_rt_throw",
+        "symbol:__joss_runtime_abort",
         "symbol:_start",
         "symbol:async",
         "symbol:await",
@@ -9737,7 +9730,6 @@
             "native:Builder.defineLabel",
             "native:Builder.emitAdd",
             "native:Builder.emitAddImm",
-            "native:Builder.emitAtomicCountChange",
             "native:Builder.emitBr",
             "native:Builder.emitBranch",
             "native:Builder.emitBranchCond",
@@ -9749,7 +9741,6 @@
             "native:Builder.emitFutureAwait",
             "native:Builder.emitFutureCancellation",
             "native:Builder.emitFutureInvoke",
-            "native:Builder.emitFutureJoinLock",
             "native:Builder.emitGCWorkerCountChange",
             "native:Builder.emitJITAbortBoundary",
             "native:Builder.emitLdr",
@@ -9762,7 +9753,6 @@
             "native:Builder.emitNativeMemoryHelpers",
             "native:Builder.emitNativePageSize",
             "native:Builder.emitNativeTime",
-            "native:Builder.emitNativeWaitSafepoint",
             "native:Builder.emitProlog",
             "native:Builder.emitRet",
             "native:Builder.emitSchedulerPrimitives",
@@ -9776,8 +9766,6 @@
             "native:usesFutureIOCancellation"
           ],
           "labels": [
-            "__joss_future_join",
-            "__joss_jit_abort",
             "__joss_managed_alloc",
             "__joss_os_alloc",
             "__joss_os_alloc_pages",
@@ -9786,6 +9774,7 @@
             "__joss_os_init",
             "__joss_os_write",
             "__joss_rt_throw",
+            "__joss_runtime_abort",
             "_start",
             "fn_async",
             "fn_await",
@@ -9794,17 +9783,14 @@
           ],
           "references": [
             "__joss_future_await_ready",
-            "__joss_future_join",
-            "__joss_future_join_lock",
-            "__joss_future_join_unlock",
-            "__joss_future_wait_handle",
             "__joss_gc_alloc",
-            "__joss_jit_abort",
             "__joss_os_exit",
             "__joss_os_init",
             "__joss_rt_throw",
+            "__joss_runtime_abort",
             "__joss_sched_shutdown",
             "__joss_sched_spawn",
+            "fn___joss_future_read",
             "fn___joss_init_static_globals",
             "fn___joss_local_utc_offset",
             "fn___joss_managed_arena_allocate",
@@ -9930,7 +9916,6 @@
         "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
-        "native:Builder.emitPlatformFutureJoinLock",
         "native:Builder.emitPromoteSharedRequestArena",
         "native:Builder.emitSocketReceiveWait",
         "native:Builder.emitSocketTLS",
@@ -9980,7 +9965,6 @@
         "std/http/server.joss:HttpServer_delegate",
         "std/system/cron_scheduler.joss:JossCronScheduler_schedule",
         "std/system/cron_scheduler.joss:JossCronScheduler_shutdown",
-        "symbol:__joss_future_join",
         "symbol:async",
         "symbol:await"
       ],
@@ -9995,7 +9979,6 @@
             "native:Builder.emitFutureAwait",
             "native:Builder.emitFutureCancellation",
             "native:Builder.emitFutureInvoke",
-            "native:Builder.emitFutureJoinLock",
             "native:Builder.emitJeLabel",
             "native:Builder.emitJmpLabel",
             "native:Builder.emitJneLabel",
@@ -10004,8 +9987,6 @@
             "native:Builder.emitMovDataRDX",
             "native:Builder.emitMovRAXData",
             "native:Builder.emitMovX64",
-            "native:Builder.emitNativeWaitSafepoint",
-            "native:Builder.emitPlatformImportCall",
             "native:Builder.emitSchedulerPrimitives",
             "native:Builder.emitX64Form",
             "native:Builder.emitX64Memory",
@@ -10016,21 +9997,16 @@
             "native:usesFutureIOCancellation"
           ],
           "labels": [
-            "__joss_future_join",
             "fn_async",
             "fn_await"
           ],
           "references": [
             "__joss_future_await_ready",
-            "__joss_future_join",
-            "__joss_future_join_lock",
-            "__joss_future_join_unlock",
-            "__joss_future_wait_handle",
             "__joss_gc_alloc",
-            "__joss_jit_abort",
             "__joss_rt_throw",
+            "__joss_runtime_abort",
             "__joss_sched_spawn",
-            "__joss_thread_trampoline",
+            "fn___joss_future_read",
             "fn___joss_request_publish",
             "fn_async",
             "fn_await",
@@ -10039,11 +10015,11 @@
             "joss_unbox_value"
           ],
           "go_selection": {
-            "emitX64Form": 40,
-            "emitX64Memory": 7,
-            "emitX64MoveInt": 3,
-            "emitX64Pair32": 6,
-            "emitX64Register": 12
+            "emitX64Form": 20,
+            "emitX64Memory": 4,
+            "emitX64MoveInt": 2,
+            "emitX64Pair32": 3,
+            "emitX64Register": 6
           }
         }
       ]
@@ -10773,68 +10749,6 @@
             "emitX64Pair32": 1,
             "emitX64Register": 3,
             "registers.invokeWorker": 1
-          }
-        }
-      ]
-    },
-    "native:Builder.emitFutureJoinLock": {
-      "family": "tasks",
-      "status": "pending",
-      "callers": [
-        "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitExtendedRuntimeAndExceptions",
-        "symbol:__joss_future_join_unlock"
-      ],
-      "variants": [
-        {
-          "source": "pkg/backend/native/native_future.go:ARM64Builder.emitFutureJoinLock",
-          "platform": "any/arm64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.defineLabel",
-            "native:Builder.emitBranch",
-            "native:Builder.emitBranchCond",
-            "native:Builder.emitCmp",
-            "native:Builder.emitCmpImm",
-            "native:Builder.emitLoadImm64",
-            "native:Builder.emitMovReg",
-            "native:Builder.emitNativeWaitSafepoint",
-            "native:Builder.emitPlatformFutureJoinLock",
-            "native:Builder.emitRet",
-            "native:Builder.emitSyscall",
-            "native:registerWriter.write"
-          ],
-          "labels": [
-            "__joss_future_join_unlock"
-          ],
-          "go_selection": {
-            "registers.write": 6
-          }
-        },
-        {
-          "source": "pkg/backend/native/native_future.go:MachineCodeBuilder.emitFutureJoinLock",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.defineLabel",
-            "native:Builder.emitJeLabel",
-            "native:Builder.emitJmpLabel",
-            "native:Builder.emitJneLabel",
-            "native:Builder.emitNativeWaitSafepoint",
-            "native:Builder.emitPlatformFutureJoinLock",
-            "native:Builder.emitX64Form",
-            "native:Builder.emitX64MoveInt",
-            "native:Builder.emitX64Pair32",
-            "native:Builder.emitX64Register"
-          ],
-          "labels": [
-            "__joss_future_join_unlock"
-          ],
-          "go_selection": {
-            "emitX64Form": 10,
-            "emitX64MoveInt": 8,
-            "emitX64Pair32": 6,
-            "emitX64Register": 5
           }
         }
       ]
@@ -11720,7 +11634,6 @@
         "native:Builder.emitFutureCancelLock",
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitGCPauseCounters",
@@ -11890,7 +11803,6 @@
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
         "native:Builder.emitFutureInvoke",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitGCSystemHeadroom",
@@ -11965,7 +11877,6 @@
         "native:Builder.emitFileRemove",
         "native:Builder.emitFutureAwait",
         "native:Builder.emitFutureCancelRequest",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitLinuxCancellableProcessWait",
@@ -13330,7 +13241,6 @@
         "native:Builder.emitFutureCancelLock",
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureInvoke",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitInstruction",
@@ -13882,7 +13792,6 @@
         "native:Builder.emitFutureAwait",
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureInvoke",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitIOWaitClear",
@@ -14432,7 +14341,6 @@
             "joss_storage_size"
           ],
           "references": [
-            "__joss_future_join",
             "__joss_gc_mark_ptr",
             "__joss_os_free_pages",
             "__joss_parse_statm_pages",
@@ -14442,9 +14350,7 @@
             "fn___joss_gc_pace_native",
             "fn___joss_managed_arena_detach",
             "fn___joss_managed_arena_finish",
-            "fn___joss_managed_heap_allocate",
-            "fn_async",
-            "fn_await"
+            "fn___joss_managed_heap_allocate"
           ],
           "dynamic": [
             "defineLabel(\"joss_owned_\" + op)",
@@ -14535,20 +14441,16 @@
             "joss_storage_size"
           ],
           "references": [
-            "__joss_future_join",
             "__joss_gc_mark_ptr",
             "__joss_os_free_pages",
             "__joss_parse_statm_pages",
             "__joss_req_promote_if_shared",
             "__joss_rt_strlen",
-            "__joss_thread_trampoline",
             "fn___joss_gc_mark_native",
             "fn___joss_gc_pace_native",
             "fn___joss_managed_arena_detach",
             "fn___joss_managed_arena_finish",
-            "fn___joss_managed_heap_allocate",
-            "fn_async",
-            "fn_await"
+            "fn___joss_managed_heap_allocate"
           ],
           "dynamic": [
             "defineLabel(\"joss_owned_\" + op)",
@@ -14560,8 +14462,8 @@
             "emitJmpLabel(\"fn___joss_managed_arena_\" + op)"
           ],
           "go_selection": {
-            "emitX64Form": 135,
-            "emitX64Memory": 31,
+            "emitX64Form": 134,
+            "emitX64Memory": 30,
             "emitX64MoveInt": 11,
             "emitX64Pair32": 23,
             "emitX64Register": 10,
@@ -15054,9 +14956,6 @@
         "native:Builder.emitChannelEvents",
         "native:Builder.emitDarwinFileAIO",
         "native:Builder.emitDarwinSocketPoll",
-        "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitExtendedRuntimeAndExceptions",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitLinuxIOPoll",
         "native:Builder.emitNativeServer",
         "native:Builder.emitNativeServerWindowsARM64",
@@ -15249,8 +15148,8 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitSharedCode",
-        "symbol:__joss_jit_abort",
         "symbol:__joss_rt_throw",
+        "symbol:__joss_runtime_abort",
         "symbol:joss_panic"
       ],
       "variants": [
@@ -15272,8 +15171,8 @@
             "native:Builder.emitX64Register"
           ],
           "labels": [
-            "__joss_jit_abort",
             "__joss_rt_throw",
+            "__joss_runtime_abort",
             "joss_panic"
           ],
           "references": [
@@ -15290,39 +15189,6 @@
         }
       ]
     },
-    "native:Builder.emitPlatformFutureJoinLock": {
-      "family": "tasks",
-      "status": "pending",
-      "callers": [
-        "native:Builder.emitFutureJoinLock"
-      ],
-      "variants": [
-        {
-          "source": "pkg/backend/native/native_future.go:ARM64Builder.emitPlatformFutureJoinLock",
-          "platform": "any/arm64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitDynamicImportCall",
-            "native:Builder.emitEpilog",
-            "native:Builder.emitProlog"
-          ]
-        },
-        {
-          "source": "pkg/backend/native/native_future.go:MachineCodeBuilder.emitPlatformFutureJoinLock",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitPlatformImportCall",
-            "native:Builder.emitX64Form",
-            "native:Builder.emitX64Register"
-          ],
-          "go_selection": {
-            "emitX64Form": 4,
-            "emitX64Register": 2
-          }
-        }
-      ]
-    },
     "native:Builder.emitPlatformImportCall": {
       "family": "extern",
       "status": "pending",
@@ -15335,14 +15201,12 @@
         "native:Builder.emitDarwinSocketModeOps",
         "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitDesktopHost",
-        "native:Builder.emitExtendedRuntimeAndExceptions",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitKernel32Call",
         "native:Builder.emitLinuxCancellableProcessWait",
         "native:Builder.emitLinuxLibraryResolver",
         "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWorkerCapacity",
-        "native:Builder.emitPlatformFutureJoinLock",
         "native:Builder.emitSocketDial",
         "native:Builder.emitSocketTLS",
         "native:Builder.emitThreadContextHelpers",
@@ -15532,7 +15396,6 @@
         "native:Builder.emitNativeTime",
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
-        "native:Builder.emitPlatformFutureJoinLock",
         "native:Builder.emitPromoteSharedRequestArena",
         "native:Builder.emitSocketReceiveWait",
         "native:Builder.emitSocketTLS",
@@ -15781,7 +15644,6 @@
         "native:Builder.emitFutureAwait",
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedWorkers",
         "native:Builder.emitInactiveFileIO",
         "native:Builder.emitLinuxCancellableProcessWait",
@@ -16894,7 +16756,6 @@
         "native:Builder.emitDarwinResidentMemory",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitFileRemove",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitInstruction",
         "native:Builder.emitLinuxCancellableSocketOps",
@@ -18600,7 +18461,6 @@
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
         "native:Builder.emitFutureInvoke",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCParkedUnlock",
         "native:Builder.emitGCParkedWorkers",
@@ -18632,7 +18492,6 @@
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPanicHelpers",
-        "native:Builder.emitPlatformFutureJoinLock",
         "native:Builder.emitPromoteSharedRequestArena",
         "native:Builder.emitSchedSpinLock",
         "native:Builder.emitSchedSpinUnlock",
@@ -18912,7 +18771,6 @@
         "native:Builder.emitFileRemove",
         "native:Builder.emitFutureCancelLock",
         "native:Builder.emitFutureInvoke",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitLinuxCancellableProcessWait",
@@ -18990,7 +18848,6 @@
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
         "native:Builder.emitFutureInvoke",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitIOWaitClear",
@@ -19071,7 +18928,6 @@
         "native:Builder.emitFutureAwait",
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureInvoke",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitInstruction",
         "native:Builder.emitLinuxCancellableProcessWait",
@@ -19087,7 +18943,6 @@
         "native:Builder.emitNativeWaitSafepointArgs",
         "native:Builder.emitNativeWorkerCapacity",
         "native:Builder.emitPanicHelpers",
-        "native:Builder.emitPlatformFutureJoinLock",
         "native:Builder.emitSocketListen",
         "native:Builder.emitSocketReceiveWait",
         "native:Builder.emitSocketTLS",
@@ -22535,7 +22390,6 @@
         "native:Builder.emitFutureCancelLock",
         "native:Builder.emitFutureCancelRequest",
         "native:Builder.emitFutureCancellation",
-        "native:Builder.emitFutureJoinLock",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCParkedUnlock",
         "native:Builder.emitGCSystemHeadroom",
@@ -26276,71 +26130,6 @@
         }
       ]
     },
-    "symbol:__joss_future_join": {
-      "family": "tasks",
-      "status": "pending",
-      "callers": [
-        "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitExtendedRuntimeAndExceptions",
-        "native:Builder.emitNativeMemoryHelpers"
-      ],
-      "variants": [
-        {
-          "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitEntrypointAndRuntime",
-          "platform": "any/arm64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitEntrypointAndRuntime"
-          ],
-          "labels": [
-            "__joss_future_join"
-          ]
-        },
-        {
-          "source": "pkg/backend/native/machine_code_x86_64.go:MachineCodeBuilder.emitExtendedRuntimeAndExceptions",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitExtendedRuntimeAndExceptions"
-          ],
-          "labels": [
-            "__joss_future_join"
-          ]
-        }
-      ]
-    },
-    "symbol:__joss_future_join_unlock": {
-      "family": "tasks",
-      "status": "pending",
-      "callers": [
-        "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitExtendedRuntimeAndExceptions"
-      ],
-      "variants": [
-        {
-          "source": "pkg/backend/native/native_future.go:ARM64Builder.emitFutureJoinLock",
-          "platform": "any/arm64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitFutureJoinLock"
-          ],
-          "labels": [
-            "__joss_future_join_unlock"
-          ]
-        },
-        {
-          "source": "pkg/backend/native/native_future.go:MachineCodeBuilder.emitFutureJoinLock",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitFutureJoinLock"
-          ],
-          "labels": [
-            "__joss_future_join_unlock"
-          ]
-        }
-      ]
-    },
     "symbol:__joss_future_notify": {
       "family": "tasks",
       "status": "partial",
@@ -26358,6 +26147,27 @@
           "mode": "JIT+AOT",
           "labels": [
             "__joss_future_notify"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_future_read": {
+      "family": "tasks",
+      "status": "partial",
+      "callers": [
+        "native:Builder.emitEntrypointAndRuntime",
+        "native:Builder.emitExtendedRuntimeAndExceptions"
+      ],
+      "joss_owners": [
+        "std/mem/future_wait.joss:__joss_future_read"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/future_wait.joss:__joss_future_read",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_future_read"
           ]
         }
       ]
@@ -26889,38 +26699,6 @@
           ],
           "labels": [
             "__joss_init_static_globals"
-          ]
-        }
-      ]
-    },
-    "symbol:__joss_jit_abort": {
-      "family": "jit",
-      "status": "pending",
-      "callers": [
-        "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitExtendedRuntimeAndExceptions"
-      ],
-      "variants": [
-        {
-          "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitEntrypointAndRuntime",
-          "platform": "any/arm64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitEntrypointAndRuntime"
-          ],
-          "labels": [
-            "__joss_jit_abort"
-          ]
-        },
-        {
-          "source": "pkg/backend/native/machine_code_x86_64.go:MachineCodeBuilder.emitPanicHelpers",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.emitPanicHelpers"
-          ],
-          "labels": [
-            "__joss_jit_abort"
           ]
         }
       ]
@@ -29825,6 +29603,38 @@
           ],
           "labels": [
             "__joss_rt_throw"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_runtime_abort": {
+      "family": "system",
+      "status": "pending",
+      "callers": [
+        "native:Builder.emitEntrypointAndRuntime",
+        "native:Builder.emitExtendedRuntimeAndExceptions"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitEntrypointAndRuntime",
+          "platform": "any/arm64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.emitEntrypointAndRuntime"
+          ],
+          "labels": [
+            "__joss_runtime_abort"
+          ]
+        },
+        {
+          "source": "pkg/backend/native/machine_code_x86_64.go:MachineCodeBuilder.emitPanicHelpers",
+          "platform": "any/amd64",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:Builder.emitPanicHelpers"
+          ],
+          "labels": [
+            "__joss_runtime_abort"
           ]
         }
       ]
@@ -33383,7 +33193,6 @@
       "callers": [
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
-        "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitProgram",
         "native:Builder.emitSharedCode",
         "std/http/runtime_helpers.joss:__joss_http_serve_concurrent",
@@ -33421,7 +33230,6 @@
       "callers": [
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
-        "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitProgram",
         "native:Builder.emitSharedCode",
         "std/system/cron_scheduler.joss:JossCronScheduler_shutdown"

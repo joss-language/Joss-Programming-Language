@@ -18,9 +18,27 @@ private func __joss_future_finish(int $target, int $payload, int $failure): void
     }
 }
 
+// Read only after completion. Each awaiter owns its output word on the
+// stack. Never clear or rebox the shared payload, even when it is zero.
+// Return the control transfer: 0 return, 1 rethrow, 2 propagate a runtime abort.
+private func __joss_future_read(int $target, int $output): int {
+    int $failure = 0
+    unsafe {
+        explicit * int $result = $target + 8
+        explicit * int $status = $target + 24
+        explicit * int $slot = $output
+        (* $slot) = * $result
+        $failure = * $status
+    }
+    ($failure == 2) ? {
+        return 1
+    }
+    return $failure == 0 ? 0 : 2
+}
+
 // The target may finish between the acquire load and subscription.
 // Only list changes run under the allocation lock. Never park with it held.
-private func __joss_future_wait(int $target, int $record): void {
+private func __joss_future_wait(int $target, int $record) : void {
     int $event = joss_channel_event_new()
     guard ($event != 0) : {
         throw "unable to allocate a task wait event"

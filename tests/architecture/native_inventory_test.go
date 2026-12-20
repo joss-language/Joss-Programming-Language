@@ -70,6 +70,9 @@ func TestArchitecture_Phase3NoRetiredRuntimeHelpers(t *testing.T) {
 	forbidden := []string{
 		"joss_bcrypt_verify_raw",
 		"emitNativeTimezoneData",
+		"__joss_future_join",
+		"__joss_future_wait_handle",
+		"emitFutureJoinLock",
 		`defineLabel("joss_bytes_new")`,
 		`defineLabel("fn_Mutex_new")`,
 		`defineLabel("__joss_grandb_get_tables")`,

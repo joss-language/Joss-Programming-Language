@@ -3,16 +3,16 @@ package native
 import "github.com/jossecurity/joss/pkg/ir"
 
 const (
-	futureFailureOffset = 24
-	futureJoinLock      = 32
-	futureCancelOffset  = 40
-	futureWaitEvent     = 48
-	futureCompleted     = 56
-	futureWaiters       = 64
-	futureBytes         = 72
-	futureIOEvent       = futureBytes
-	futureIOBytes       = futureIOEvent + 8
-	futureThrown        = 2
+	// Offsets 16 and 32 remain reserved in the Future ABI. Pooled workers
+	// belong to the scheduler and are never joined by await or sweep.
+	futureCancelOffset = 40
+	futureWaitEvent    = 48
+	futureCompleted    = 56
+	futureWaiters      = 64
+	futureBytes        = 72
+	futureIOEvent      = futureBytes
+	futureIOBytes      = futureIOEvent + 8
+	futureThrown       = 2
 
 	futexWaitPrivate = 128
 	futexWakePrivate = 129
@@ -293,139 +293,6 @@ func (b *ARM64Builder) emitFutureInvoke() {
 	b.emitCall("fn___joss_future_finish")
 	b.emitLdr(regX19, regSP, 16)
 	b.emitEpilog(locals)
-}
-
-// Only the owner of this per-Future lock may join or close its thread handle.
-// The lock stays at a fixed address for the lifetime of the Future.
-func (b *MachineCodeBuilder) emitFutureJoinLock() {
-	b.emitNativeWaitSafepoint("__joss_future_join_lock", "__joss_future_join_lock_platform")
-	if b.target.OS == "windows" || b.target.OS == "darwin" {
-		b.emitPlatformFutureJoinLock("AcquireSRWLockExclusive", "os_unfair_lock_lock")
-		b.defineLabel("__joss_future_join_unlock")
-		b.emitPlatformFutureJoinLock("ReleaseSRWLockExclusive", "os_unfair_lock_unlock")
-		return
-	}
-
-	// A private futex word is zero when free, one when held, and two when contended.
-	b.emitX64Pair32("Xor32", x64RAX, x64RAX)
-	b.emitX64MoveInt(x64RDX, 1)                              // xor eax,eax; mov edx,1
-	b.emitX64Form("AtomicCompareExchange32", x64RDX, x64RCX) // lock cmpxchg [rcx],edx
-	b.emitJeLabel(".future_lock_fast_return")
-	b.emitX64Register("Push", x64RDI, x64RSI)
-	b.emitX64Form("Mov", x64RDI, x64RCX) // save rdi/rsi; mov rdi,rcx
-	b.defineLabel(".future_lock_contended")
-	b.emitX64MoveInt(x64RAX, 2)
-	b.emitX64Form("Exchange32", x64RAX, x64RDI)
-	b.emitX64Pair32("Test32", x64RAX, x64RAX) // xchg eax,[rdi]; test eax,eax
-	b.emitJeLabel(".future_lock_slow_return")
-	b.emitX64MoveInt(x64RSI, uint32(futexWaitPrivate))
-	b.emitX64MoveInt(x64RDX, 2)
-	b.emitX64Pair32("Xor32", x64R10, x64R10)
-	b.emitX64Pair32("Xor32", x64R8, x64R8)
-	b.emitX64Pair32("Xor32", x64R9, x64R9) // no timeout or secondary address
-	b.emitX64MoveInt(x64RAX, 202)
-	b.emitX64Form("Syscall") // Linux x86-64 futex
-	b.emitJmpLabel(".future_lock_contended")
-	b.defineLabel(".future_lock_slow_return")
-	b.emitX64Register("Pop", x64RSI, x64RDI)
-	b.defineLabel(".future_lock_fast_return")
-	b.emitX64Form("Return")
-
-	b.defineLabel("__joss_future_join_unlock")
-	b.emitX64Pair32("Xor32", x64RAX, x64RAX)
-	b.emitX64Form("Exchange32", x64RAX, x64RCX)
-	b.emitX64Form("Compare32Imm8", x64RAX, 2) // xchg eax,[rcx]; cmp eax,2
-	b.emitJneLabel(".future_unlock_return")
-	b.emitX64Register("Push", x64RDI, x64RSI)
-	b.emitX64Form("Mov", x64RDI, x64RCX)
-	b.emitX64MoveInt(x64RSI, uint32(futexWakePrivate))
-	b.emitX64MoveInt(x64RDX, 1)
-	b.emitX64MoveInt(x64RAX, 202)
-	b.emitX64Form("Syscall")
-	b.emitX64Register("Pop", x64RSI)
-	b.emitX64Register("Pop", x64RDI)
-	b.defineLabel(".future_unlock_return")
-	b.emitX64Form("Return")
-}
-
-func (b *MachineCodeBuilder) emitPlatformFutureJoinLock(windows, darwin string) {
-	if b.target.OS == "windows" {
-		b.emitX64Form("SubtractSmall", x64RSP, 40)
-		b.emitPlatformImportCall("KERNEL32.dll", windows)
-		b.emitX64Form("AddSmall", x64RSP, 40)
-	} else {
-		b.emitX64Register("Push", x64RDI)
-		b.emitX64Form("Mov", x64RDI, x64RCX) // push rdi; mov rdi,rcx
-		b.emitPlatformImportCall("c", darwin)
-		b.emitX64Register("Pop", x64RDI)
-	}
-	b.emitX64Form("Return")
-}
-
-func (b *ARM64Builder) emitFutureJoinLock() {
-	b.emitNativeWaitSafepoint("__joss_future_join_lock", "__joss_future_join_lock_platform")
-	if b.target.OS == "windows" || b.target.OS == "darwin" {
-		b.emitPlatformFutureJoinLock("AcquireSRWLockExclusive", "os_unfair_lock_lock")
-		b.defineLabel("__joss_future_join_unlock")
-		b.emitPlatformFutureJoinLock("ReleaseSRWLockExclusive", "os_unfair_lock_unlock")
-		return
-	}
-
-	b.emitLoadImm64(regX1, 1)
-	b.defineLabel(".arm_future_lock_fast")
-	b.registers.write(&b.text, "arm64.LdaxrW", regX2, regX0) // ldaxr w2,[x0]
-	b.emitCmp(regX2, regXZR)
-	b.emitBranchCond(condNE, ".arm_future_lock_contended")
-	b.registers.write(&b.text, "arm64.StxrW", regX3, regX1, regX0) // stxr w3,w1,[x0]
-	b.emitCmp(regX3, regXZR)
-	b.emitBranchCond(condNE, ".arm_future_lock_fast")
-	b.emitRet(regX30)
-	b.defineLabel(".arm_future_lock_contended")
-	b.emitLoadImm64(regX1, 2)
-	b.defineLabel(".arm_future_lock_exchange")
-	b.registers.write(&b.text, "arm64.LdaxrW", regX2, regX0)       // ldaxr w2,[x0]
-	b.registers.write(&b.text, "arm64.StxrW", regX3, regX1, regX0) // stxr w3,w1,[x0]
-	b.emitCmp(regX3, regXZR)
-	b.emitBranchCond(condNE, ".arm_future_lock_exchange")
-	b.emitCmp(regX2, regXZR)
-	b.emitBranchCond(condEQ, ".arm_future_lock_return")
-	b.emitMovReg(regX6, regX0)
-	b.emitLoadImm64(regX1, futexWaitPrivate)
-	b.emitLoadImm64(regX2, 2)
-	b.emitMovReg(regX3, regXZR)
-	b.emitMovReg(regX4, regXZR)
-	b.emitMovReg(regX5, regXZR)
-	b.emitLoadImm64(regX8, 98) // Linux AArch64 futex
-	b.emitSyscall()
-	b.emitMovReg(regX0, regX6)
-	b.emitBranch(".arm_future_lock_contended")
-	b.defineLabel(".arm_future_lock_return")
-	b.emitRet(regX30)
-
-	b.defineLabel("__joss_future_join_unlock")
-	b.defineLabel(".arm_future_unlock_exchange")
-	b.registers.write(&b.text, "arm64.LdxrW", regX2, regX0)          // ldxr w2,[x0]
-	b.registers.write(&b.text, "arm64.StlxrW", regX3, regXZR, regX0) // stlxr w3,wzr,[x0]
-	b.emitCmp(regX3, regXZR)
-	b.emitBranchCond(condNE, ".arm_future_unlock_exchange")
-	b.emitCmpImm(regX2, 2)
-	b.emitBranchCond(condNE, ".arm_future_unlock_return")
-	b.emitLoadImm64(regX1, futexWakePrivate)
-	b.emitLoadImm64(regX2, 1)
-	b.emitLoadImm64(regX8, 98)
-	b.emitSyscall()
-	b.defineLabel(".arm_future_unlock_return")
-	b.emitRet(regX30)
-}
-
-func (b *ARM64Builder) emitPlatformFutureJoinLock(windows, darwin string) {
-	b.emitProlog(16)
-	if b.target.OS == "windows" {
-		b.emitDynamicImportCall("KERNEL32.dll", windows)
-	} else {
-		b.emitDynamicImportCall("c", darwin)
-	}
-	b.emitEpilog(16)
 }
 
 // The native adapters hold the cancellation lock. Pass the live worker
