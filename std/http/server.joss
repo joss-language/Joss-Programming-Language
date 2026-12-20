@@ -198,6 +198,8 @@ public static func handleClient(Socket $client, string $request = "") : void {
     }  catch ($requestError) {
         $client->close()
     }
+    // Release driver resources before resetting request-owned memory.
+    JossDbState::finishRequest()
     __joss_http_request_end()
     ($upgrade != "") ? {
         JossDbState::$scope = new JossDatabaseScope()

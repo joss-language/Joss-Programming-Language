@@ -154,7 +154,6 @@ public func __joss_http_request_begin() : void {
 }
 
 public func __joss_http_request_end(): void {
-    JossDbState::finishRequest()
     joss_http_clear_context()
     joss_req_arena_reset()
     JossArena::$activeDepth = (JossArena::$activeDepth > 0) ? (JossArena::$activeDepth - 1) : 0
