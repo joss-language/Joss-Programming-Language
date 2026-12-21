@@ -116,7 +116,7 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 	if sinkMode != "aot" && sinkMode != "jit" {
 		return nil, fmt.Errorf("JOSS-WIRE-003: sinkMode inválido: %q", sinkMode)
 	}
-	managedFuncs, aliasToCanonical, err := attachManagedRuntimeForWire(prog)
+	managedFuncs, aliasToCanonical, err := attachManagedRuntimeForWire(prog, target)
 	if err != nil {
 		return nil, err
 	}
@@ -348,18 +348,19 @@ func scanRefsInBlocks(prog *ir.Program, blocks []*ir.BasicBlock, refs map[string
 	}
 }
 
-func attachManagedRuntimeForWire(prog *ir.Program) ([]*ir.Function, map[string]string, error) {
+func attachManagedRuntimeForWire(prog *ir.Program, target Target) ([]*ir.Function, map[string]string, error) {
 	refs := make(map[string]bool)
 	for _, fn := range prog.Functions {
 		scanRefsInBlocks(prog, fn.Blocks, refs)
 	}
 	aliasToCanonical := make(map[string]string)
+	emittedNames := make(map[string]bool)
 	var pendingAliases []string
 	var managedFuncs []*ir.Function
 
 	referenced := func(names ...string) bool {
 		for _, n := range names {
-			if refs[n] {
+			if refs[n] || refs["fn_"+n] {
 				return true
 			}
 		}
@@ -369,11 +370,19 @@ func attachManagedRuntimeForWire(prog *ir.Program) ([]*ir.Function, map[string]s
 		pendingAliases = append(pendingAliases, alias)
 	}
 	emitFn := func(fn *ir.Function) error {
+		if fn == nil {
+			pendingAliases = nil
+			return nil
+		}
 		aliasToCanonical["fn_"+fn.Name] = fn.Name
 		for _, a := range pendingAliases {
 			aliasToCanonical[a] = fn.Name
 		}
 		pendingAliases = nil
+		if emittedNames[fn.Name] {
+			return nil
+		}
+		emittedNames[fn.Name] = true
 		managedFuncs = append(managedFuncs, fn)
 		scanRefsInBlocks(prog, fn.Blocks, refs)
 		return nil
@@ -381,6 +390,63 @@ func attachManagedRuntimeForWire(prog *ir.Program) ([]*ir.Function, map[string]s
 
 	if err := ir.EmitManagedCollections(prog, referenced, registerLabel, emitFn); err != nil {
 		return nil, nil, err
+	}
+	if err := ir.EmitCheckedDivision(prog, referenced, emitFn); err != nil {
+		return nil, nil, err
+	}
+	if err := ir.EmitValueWords(prog, referenced, registerLabel, emitFn); err != nil {
+		return nil, nil, err
+	}
+	if err := ir.EmitOrdinalFloat(prog, referenced, registerLabel, emitFn); err != nil {
+		return nil, nil, err
+	}
+	if err := ir.EmitTimers(prog, referenced("fn_sleep", "sleep"), referenced("fn_usleep", "usleep"), registerLabel, emitFn); err != nil {
+		return nil, nil, err
+	}
+	if err := ir.EmitClock(prog, target.OS, referenced("fn_time", "time"), referenced("fn_microtime", "microtime"), registerLabel, emitFn); err != nil {
+		return nil, nil, err
+	}
+	if referenced("joss_print_mixed", "joss_to_string", "fn_to_string", "fn_strval",
+		"joss_print_f64", "joss_print_bool", "joss_print_i64", "joss_print_string",
+		"fn_Console_error", "joss_str_concat_i64", "joss_f64_to_string",
+		"joss_i64_to_str", "fn_joss_i64_to_str", "joss_bool_to_str") {
+		if err := ir.EmitWordFormat(prog, referenced, registerLabel, emitFn); err != nil {
+			return nil, nil, err
+		}
+		if referenced("__joss_panic_report", "__joss_panic_text") {
+			if err := ir.EmitPanicReport(prog, emitFn); err != nil {
+				return nil, nil, err
+			}
+		}
+		if referenced("__joss_console_string_payload") {
+			if err := ir.EmitConsolePayload(prog, emitFn); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+	if referenced("__joss_socket_listen", "__joss_socket_accept", "__joss_socket_send", "__joss_socket_receive", "__joss_socket_close", "__joss_tcp_connect", "__joss_tls_connect", "Socket::listen", "Socket::tcp") {
+		if err := ir.EmitSocketLifecycle(prog, referenced, registerLabel, emitFn); err != nil {
+			return nil, nil, err
+		}
+		if target.OS == "windows" {
+			if err := ir.EmitWindowsSocketOperations(prog, target.Arch, emitFn); err != nil {
+				return nil, nil, err
+			}
+			if err := ir.EmitWindowsSocketTLS(prog, target.Arch, emitFn); err != nil {
+				return nil, nil, err
+			}
+		} else if target.OS == "darwin" {
+			if err := ir.EmitDarwinDial(prog, target.Arch, registerLabel, emitFn); err != nil {
+				return nil, nil, err
+			}
+			if err := ir.EmitSocketTransfer(prog, target.OS, target.Arch, registerLabel, emitFn); err != nil {
+				return nil, nil, err
+			}
+		} else if target.OS == "linux" {
+			if err := ir.EmitSocketTransfer(prog, target.OS, target.Arch, registerLabel, emitFn); err != nil {
+				return nil, nil, err
+			}
+		}
 	}
 	return managedFuncs, aliasToCanonical, nil
 }

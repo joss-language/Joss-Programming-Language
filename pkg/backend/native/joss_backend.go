@@ -309,7 +309,11 @@ func (b *JossNativeBackend) CompileInMemory(prog *ir.Program) (InMemoryExecutabl
 		return nil, err
 	}
 
-	rodataRVA, dataRVA, totalSize, err := jitImageLayout(len(img.Text), len(img.ROData), int(iatSlotCount), len(img.Imports))
+	effData := uint32(img.DataSize)
+	if effData < dataFixedSize {
+		effData = dataFixedSize
+	}
+	rodataRVA, dataRVA, totalSize, err := jitImageLayoutWithData(len(img.Text), len(img.ROData), int(effData), int(iatSlotCount), len(img.Imports))
 	if err != nil {
 		return nil, err
 	}
@@ -320,7 +324,7 @@ func (b *JossNativeBackend) CompileInMemory(prog *ir.Program) (InMemoryExecutabl
 
 	textBytes := append([]byte(nil), img.Text...)
 	// Resolve remaining position-independent section relocations (ROData / Data / IAT) against real host block.Addr
-	if err := resolveJossJITRelocs(b.target, textBytes, uint64(block.Addr), 0, rodataRVA, dataRVA, img); err != nil {
+	if err := resolveJossJITRelocs(b.target, textBytes, uint64(block.Addr), 0, rodataRVA, dataRVA, effData, img); err != nil {
 		_ = block.Free()
 		return nil, err
 	}
@@ -331,10 +335,10 @@ func (b *JossNativeBackend) CompileInMemory(prog *ir.Program) (InMemoryExecutabl
 
 	iatPtrs := getPlatformIATPointers()
 	for idx, ptrVal := range iatPtrs {
-		slotOff := dataRVA + dataFixedSize + uint32(idx*8)
+		slotOff := dataRVA + effData + uint32(idx*8)
 		binary.LittleEndian.PutUint64(fullImage[slotOff:slotOff+8], uint64(ptrVal))
 	}
-	dynBase := dataRVA + dataFixedSize + uint32(iatSlotCount)*8
+	dynBase := dataRVA + effData + uint32(iatSlotCount)*8
 	for idx, imp := range img.Imports {
 		addr, err := resolveDynamicImportAddress(imp.Library, imp.Symbol)
 		if err != nil {
@@ -354,15 +358,36 @@ func (b *JossNativeBackend) CompileInMemory(prog *ir.Program) (InMemoryExecutabl
 		return nil, fmt.Errorf("JIT memory W^X publish failed: %w", err)
 	}
 
-	if b.target.Arch == "arm64" {
-		return &ARM64JITExecutable{Block: block, inheritProcessEnv: false}, nil
-	}
-	return &JITExecutable{Block: block, inheritProcessEnv: false}, nil
+	return &jossJITExecutable{block: block}, nil
 }
 
-func resolveJossJITRelocs(target Target, text []byte, baseAddr uint64, textRVA, rodataRVA, dataRVA uint32, img *JossBackendImageResult) error {
+type jossJITExecutable struct {
+	block *jit.ExecutableBlock
+}
+
+func (e *jossJITExecutable) Execute() (int, error) {
+	if e == nil || e.block == nil {
+		return 0, fmt.Errorf("JIT executable is nil or freed")
+	}
+	rc, err := e.block.WithEntry(jit.CallFunc0)
+	if err != nil {
+		return 0, err
+	}
+	return int(rc), nil
+}
+
+func (e *jossJITExecutable) Free() error {
+	if e == nil || e.block == nil {
+		return nil
+	}
+	err := e.block.Free()
+	e.block = nil
+	return err
+}
+
+func resolveJossJITRelocs(target Target, text []byte, baseAddr uint64, textRVA, rodataRVA, dataRVA, effData uint32, img *JossBackendImageResult) error {
 	importSlots := make(map[string]uint32, len(img.Imports))
-	dynBase := dataRVA + dataFixedSize + uint32(iatSlotCount)*8
+	dynBase := dataRVA + effData + uint32(iatSlotCount)*8
 	for idx, imp := range img.Imports {
 		importSlots[imp.Library+"::"+imp.Symbol] = dynBase + uint32(idx*8)
 	}

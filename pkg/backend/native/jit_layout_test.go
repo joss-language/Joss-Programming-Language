@@ -20,3 +20,18 @@ func TestJITImageLayout(t *testing.T) {
 		}
 	}
 }
+
+func TestJITImageLayoutWithData(t *testing.T) {
+	page := os.Getpagesize()
+	ro, data, total, err := jitImageLayoutWithData(page+1, 16, int(dataFixedSize)+2048, 3, 2)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	wantDataSize := dataFixedSize + 2048
+	if int(ro) != page*2 || int(data) != page*3 || total != data+wantDataSize+40 {
+		t.Fatalf("unexpected layout: ro=%d data=%d total=%d", ro, data, total)
+	}
+	if _, _, _, err := jitImageLayoutWithData(1, 0, -1, 0, 0); err == nil {
+		t.Fatal("expected error for negative data size")
+	}
+}
