@@ -1,0 +1,108 @@
+// The compiler supplies immutable route data and callable adapters for
+// application-specific controller signatures. Never retain the request,
+// a session or a connection in that process-wide table.
+// The first two entries hold startup reports. Each following row has
+// four strings: method, path, middleware chain and route kind.
+private func __joss_http_route_request(string $method, string $path, mixed $request, map $session, array<string> $table, map $literals, array<int> $next, bool $websocket, mixed $bootstrapProject, mixed $checkRouteMiddleware, mixed $upgradeRoute, mixed $invokeRoute): string {
+    // Only internal startup and diagnostic requests begin with an underscore.
+    (!$websocket && __joss_string_byte_at($method, 0) == 95) ? {
+        ($method == "__bootstrap__") ? {
+            ($bootstrapProject != null) ? {
+                return $bootstrapProject()
+            }
+            return ""
+        }
+        ($method == "__debug_summary__") ? {
+            return $table [0]
+        }
+        ($method == "__debug_routes__") ? {
+            return $table [1]
+        }
+    }
+
+    // Merge the two ordered lists. A pattern declared earlier than a
+    // literal wins. A rejected middleware must not try a later route.
+    int $literal = $literals [$path] ?? 0
+    int $pattern = $next [0]
+    int $row = - 1
+    while ($literal != 0 || $pattern != 0) {
+        bool $dynamic = $pattern != 0 && ($literal == 0 || $pattern < $literal)
+        int $slot = $dynamic ? $pattern : $literal
+        // One-based slot, after the two startup report fields.
+        int $start = $slot * 4 - 2
+        string $verb = $table [$start]
+        bool $matches = false
+        ($websocket) ? {
+            $matches = $table [$start + 3] == "ws"
+        }
+        : ($verb == "ANY") ? {
+            string $kind = $table [$start + 3]
+            $matches = true
+            ($kind != "") ? {
+                // Multi-action ANY maps one action per verb, then
+                // reuses its last action for remaining registered verbs.
+                int $action = intval($kind)
+                int $position = __joss_http_verb_position($method)
+                $matches = $action > 0 ? $position == $action : $position >= (0 - $action)
+            }
+        } : {
+            $matches = $verb == $method && ($method != "WS" || $table [$start + 3] != "ws")
+        }
+        ($matches) ? {
+            (!$dynamic || __joss_route_matches($path, $table [$start + 1])) ? {
+                $row = $start
+                break
+            }
+        }
+        ($dynamic) ? {
+            $pattern = $next [$slot]
+        } : {
+            $literal = $next [$slot]
+        }
+    }
+    ($websocket) ? {
+        return $upgradeRoute($request, $invokeRoute, $row, $path)
+    }
+    guard ($row >= 0) : {
+        return ""
+    }
+    // The compiler omits the callback only if no route uses middleware.
+    ($checkRouteMiddleware != null) ? {
+        string $chain = $table [$row + 2]
+        ($chain != "") ? {
+            string $blocked = $checkRouteMiddleware($chain, $request, $session)
+            ($blocked != "") ? {
+                return $blocked
+            }
+        }
+    }
+    return $invokeRoute($row, $path, null)
+}
+
+private func __joss_http_verb_position(string $method) : int {
+    ($method == "GET") ? {
+        return 1
+    }
+    ($method == "POST") ? {
+        return 2
+    }
+    ($method == "PUT") ? {
+        return 3
+    }
+    ($method == "PATCH") ? {
+        return 4
+    }
+    ($method == "DELETE") ? {
+        return 5
+    }
+    ($method == "OPTIONS") ? {
+        return 6
+    }
+    ($method == "HEAD") ? {
+        return 7
+    }
+    ($method == "QUERY") ? {
+        return 8
+    }
+    return 0
+}

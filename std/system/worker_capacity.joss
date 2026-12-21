@@ -1,0 +1,23 @@
+extern "C" library "" {
+private func joss_worker_capacity_publish(int $observed): int
+}
+
+// Never cache an unavailable OS sample. A later submission can retry.
+private func __joss_worker_capacity(int $page): int {
+    int $observed = __joss_worker_query($page)
+    guard ($observed > 0) : {
+        return 1
+    }
+    return joss_worker_capacity_publish($observed)
+}
+
+// Count bit 63 separately so clearing the low bit never subtracts from INT_MIN.
+public func __joss_affinity_bits(int $mask): int {
+    int $count = $mask < 0 ? 1 : 0
+    int $bits = __joss_bit_and($mask, 9223372036854775807)
+    while ($bits != 0) {
+        $bits = __joss_bit_and($bits, $bits - 1)
+        $count++
+    }
+    return $count
+}

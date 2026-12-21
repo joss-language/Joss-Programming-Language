@@ -8,7 +8,7 @@ func TestSchedulerDirectIR(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Functions) != 0 || len(linked.Functions) != 6 {
+	if len(p.Functions) != 0 || len(linked.Functions) != 7 {
 		t.Fatal("scheduler linkage must be isolated")
 	}
 	for _, name := range []string{"__joss_future_finish", "__joss_future_read"} {
@@ -19,7 +19,7 @@ func TestSchedulerDirectIR(t *testing.T) {
 	if again, err := LinkScheduler(linked); err != nil || again != linked {
 		t.Fatalf("relink: %v", err)
 	}
-	for _, name := range []string{"__joss_sched_queue_pop", "__joss_sched_queue_push", "__joss_sched_worker_action", "__joss_sched_stack_pool", "__joss_future_read", "__joss_future_finish"} {
+	for _, name := range []string{"__joss_sched_submit", "__joss_sched_queue_pop", "__joss_sched_queue_push", "__joss_sched_worker_action", "__joss_sched_stack_pool", "__joss_future_read", "__joss_future_finish"} {
 		if linked.Functions[name] == nil {
 			t.Fatalf("missing %s", name)
 		}
@@ -39,7 +39,7 @@ func TestFutureCancelOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Functions) != 0 || len(linked.Functions) != 1 || linked.Functions["__joss_future_for_cancel"] == nil {
+	if len(p.Functions) != 0 || len(linked.Functions) != 2 || linked.Functions["__joss_future_find"] == nil || linked.Functions["__joss_future_for_cancel"] == nil {
 		t.Fatal("unexpected cancellation linkage")
 	}
 	for _, name := range []string{"__joss_future_for_cancel", "fn___joss_future_for_cancel"} {
@@ -48,6 +48,40 @@ func TestFutureCancelOwner(t *testing.T) {
 			t.Fatalf("forged %s", name)
 		}
 		delete(p.Functions, name)
+	}
+}
+
+func TestFutureCancelRequestOwners(t *testing.T) {
+	for _, tasks := range []bool{false, true} {
+		p := NewProgram("cancel")
+		linked, err := LinkFutureCancelRequest(p, tasks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]string{"__joss_future_invalid": futureControlSource}
+		if tasks {
+			want["__joss_future_cancel"] = futureControlSource
+			want["__joss_future_find"] = futureCancelSource
+			want["__joss_future_for_cancel"] = futureCancelSource
+		}
+		if len(p.Functions) != 0 || len(linked.Functions) != len(want) {
+			t.Fatalf("unexpected cancel graph, tasks=%t: %v", tasks, linked.Functions)
+		}
+		if again, err := LinkFutureCancelRequest(linked, tasks); err != nil || again != linked {
+			t.Fatalf("cancel relink: %v", err)
+		}
+		for name, owner := range want {
+			if f := linked.Functions[name]; f == nil || f.SourceFile != owner {
+				t.Fatalf("invalid owner for %s", name)
+			}
+			for _, alias := range []string{name, "fn_" + name} {
+				p.Functions[alias] = NewFunction(alias, TypeI64)
+				if _, err := LinkFutureCancelRequest(p, tasks); err == nil {
+					t.Fatalf("accepted forged %s", alias)
+				}
+				delete(p.Functions, alias)
+			}
+		}
 	}
 }
 
@@ -113,5 +147,37 @@ func TestFutureWaitOwners(t *testing.T) {
 				delete(p.Functions, symbol)
 			}
 		}
+	}
+}
+
+func TestFutureCheckSharesValidatedLookup(t *testing.T) {
+	empty := NewProgram("check")
+	checked, err := LinkFutureCheck(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(empty.Functions) != 0 || len(checked.Functions) != 2 || checked.Functions["__joss_future_checked"].SourceFile != futureWaitSource || checked.Functions["__joss_future_find"].SourceFile != futureCancelSource {
+		t.Fatal("unexpected lookup graph")
+	}
+	for _, reverse := range []bool{false, true} {
+		first, second := LinkFutureCheck, LinkFutureCancellation
+		if reverse {
+			first, second = second, first
+		}
+		partial, err := first(empty)
+		if err != nil {
+			t.Fatal(err)
+		}
+		linked, err := second(partial)
+		if err != nil || len(linked.Functions) != 3 || linked.Functions["__joss_future_find"] != partial.Functions["__joss_future_find"] {
+			t.Fatalf("lost lookup: %v", err)
+		}
+	}
+	for _, name := range []string{"__joss_future_find", "fn___joss_future_find", "__joss_future_checked", "fn___joss_future_checked"} {
+		empty.Functions[name] = NewFunction(name, TypeI64)
+		if _, err := LinkFutureCheck(empty); err == nil {
+			t.Fatalf("accepted forged %s", name)
+		}
+		delete(empty.Functions, name)
 	}
 }

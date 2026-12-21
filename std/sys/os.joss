@@ -4,12 +4,10 @@ extern "C" library "" {
 private func joss_raw_map(int $size): int
 private func joss_raw_unmap(int $base, int $size): void
 private func joss_raw_copy(int $destination, int $source, int $size): void
-private func joss_file_remove(string $path): int
 private func joss_stream_has_overlapped_cursor(int $stream): bool
 private func joss_stream_read_capacity(): int
 private func joss_stream_write(int $stream, int $buffer, int $bytes): int
 private func joss_stream_sync(int $stream): int
-private func joss_file_install_new(string $source, string $destination): int
 private func joss_file_ring_slot(): int
 private func joss_file_ring_page_bytes(): int
 private func joss_file_ring_setup(int $params): int
@@ -23,8 +21,6 @@ private func joss_darwin_file_aio_supported(): bool
 private func joss_darwin_file_aio_active(): bool
 private func joss_darwin_file_aio_append(int $stream): bool
 private func joss_darwin_file_aio_transfer(int $fd, int $position, int $buffer, int $bytes, bool $write): int
-private func joss_process_mode(): int
-private func joss_process_run(int $command): int
 }
 
 public record JossFileRange(JossBytes $bytes, int $fileSize)
@@ -338,10 +334,7 @@ public class JossOS {
             self::removeRaw($stage)
             throw "Could not close the staging file"
         }
-        int $result = - 1
-        unsafe {
-            $result = joss_file_install_new($stage, $path)
-        }
+        int $result = __joss_file_install_new($stage, $path)
         guard ($result >= 0) : {
             self::removeRaw($stage)
             throw "Could not publish the file without replacing an existing destination"
@@ -436,15 +429,14 @@ public class JossOS {
         guard (__joss_binary_length($cmd) < 0) : {
             return - 1
         }
-        int $mode = 0
-        unsafe {
-            $mode = joss_process_mode()
-        }
-        string $command = ($mode == 1) ? "cmd.exe /d /s /c \"" . $cmd . "\"" : $cmd
+        string $command = __joss_process_command($cmd)
         int $length = __joss_view_size($command)
         int $commandBuffer = JossOS::allocRaw($length + 1)
         guard ($commandBuffer != 0) : {
             return - 1
+        }
+        defer {
+            JossOS::freeRaw($commandBuffer)
         }
         // The OS may modify the command. Keep this independent copy alive
         // through the wait, and terminate it at the byte boundary.
@@ -454,7 +446,6 @@ public class JossOS {
         unsafe {
             $status = joss_process_run($commandBuffer)
         }
-        JossOS::freeRaw($commandBuffer)
         ($status == - 2147483649) ? {
             check_cancellation()
             return - 1
@@ -463,11 +454,7 @@ public class JossOS {
     }
 
     public static func removeRaw(string $path) : int {
-        int $res = - 1
-        unsafe {
-            $res = joss_file_remove($path)
-        }
-        return $res
+        return __joss_file_remove($path)
     }
 }
 
@@ -497,13 +484,16 @@ private func __joss_stream_transfer(int $buffer, int $size, int $count, int $str
             $result = __joss_darwin_file_transfer($stream, $buffer + $transferred, $chunk, $write)
         }
         ($result == - 2147483650) ? {
-            check_cancellation()
-            unsafe {
-                $write ? {
-                    $result = joss_stream_write($stream, $buffer + $transferred, $chunk)
-                } : {
-                    $result = joss_stream_read($stream, $buffer + $transferred, $chunk)
+            $write ? {
+                $result = - 4
+                while ($result == - 4) {
+                    check_cancellation()
+                    unsafe {
+                        $result = joss_stream_write($stream, $buffer + $transferred, $chunk)
+                    }
                 }
+            } : {
+                $result = __joss_stream_read_retry($stream, $buffer + $transferred, $chunk)
             }
         }
         ($result == - 995) ? {

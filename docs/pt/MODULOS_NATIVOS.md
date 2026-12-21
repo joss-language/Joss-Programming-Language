@@ -176,7 +176,7 @@ Com `MEMORY_WARN_MB`, o servidor avisa quando o RSS atinge o limite em MiB. Ele 
 | Assinatura | Contrato |
 |---|---|
 | `System::env(clave,[default])` | Valor de r.Env ou padrão. |
-| `System::Run(comando,[arrayArgs])` | Executa processo externo e retorna saída; requer ALLOW_SYSTEM_RUN=true/1. Não avalia o código Joss. |
+| `System::Run(comando)` | A execução nativa passa um comando de confiança ao interpretador de comandos e retorna um `int`. O Windows fornece o código de saída e o POSIX fornece o estado bruto de espera. Para `exit 7` os valores são `7` e `1792`, respectivamente. O zero continua sendo um inteiro em `mixed` e após `await`. Um byte nulo no comando resulta em `-1`. |
 | `System::load_driver(ruta,[nombre])` | Bool ao carregar DLL/SO/dylib ABI C v1; depende da plataforma/construção. |
 | `System::driver_call(nombre,metodo,[args])` | Resultado JSON decodificado, texto ou nulo em caso de erro. |
 | `System::log(mensaje)`, `sleep(segundos)`, `now([días])` | Log, espera inteira e data textual delegada a `now("Y-m-d H:i:s", días)` da biblioteca Joss. |

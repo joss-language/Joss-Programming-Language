@@ -1,0 +1,28 @@
+extern "C" library "" {
+private func joss_process_eventfd(): int
+private func joss_process_register(int $token): int
+private func joss_process_poll(int $records): int
+private func joss_process_close(int $event): int
+}
+
+// WaitForMultipleObjects selects the lowest ready index. Leave the
+// process first so that completion takes precedence over cancellation.
+private func __joss_process_events(int $process, int $records): int {
+    int $result = 1
+    unsafe {
+        int $event = joss_process_eventfd()
+        guard ($event != 0) : {
+            return 4294967295
+        }
+        (joss_process_register(__joss_bit_or($event, 1)) != 0) ? {
+            explicit * int $child = $records
+            explicit * int $cancel = $records + 8
+            (* $child) = $process
+            (* $cancel) = $event
+            $result = joss_process_poll($records)
+            joss_process_register(0)
+        }
+        joss_process_close($event)
+    }
+    return $result
+}

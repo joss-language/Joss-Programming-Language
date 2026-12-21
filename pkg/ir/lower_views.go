@@ -45,11 +45,11 @@ func (l *Lowerer) programNeedsEmbeddedAssets() bool {
 			for _, inst := range blk.Instructions {
 				switch i := inst.(type) {
 				case *CallInst:
-					if i.Callee == "env" || i.Callee == "config" || i.Callee == "file_get_contents" || i.Callee == "file_exists" || i.Callee == "is_file" || i.Callee == "is_dir" {
+					if i.Callee == "__joss_get_embedded_asset" || i.Callee == "env" || i.Callee == "config" || i.Callee == "file_get_contents" || i.Callee == "file_exists" || i.Callee == "is_file" || i.Callee == "is_dir" {
 						return true
 					}
 				case *CallBuiltinInst:
-					if i.BuiltinID == "env" || i.BuiltinID == "config" || i.BuiltinID == "file_get_contents" || i.BuiltinID == "file_exists" || i.BuiltinID == "is_file" || i.BuiltinID == "is_dir" || i.BuiltinID == "__joss_file_get_bytes" {
+					if i.BuiltinID == "__joss_get_embedded_asset" || i.BuiltinID == "env" || i.BuiltinID == "config" || i.BuiltinID == "file_get_contents" || i.BuiltinID == "file_exists" || i.BuiltinID == "is_file" || i.BuiltinID == "is_dir" || i.BuiltinID == "__joss_file_get_bytes" {
 						return true
 					}
 				case *CallRuntimeInst:
@@ -399,8 +399,8 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 	if l.prog.Functions["__joss_http_dispatch"] != nil {
 		roots = append(roots, "__joss_memory_watchdog_tick")
 	}
-	// The native scheduler calls these stdlib hooks without IR CallInsts.
-	roots = append(roots, "__joss_sched_worker_action", "__joss_sched_queue_push", "__joss_sched_queue_pop", "__joss_sched_stack_pool")
+	scheduler := analyzer.SchedulerRuntimeRoots()
+	roots = append(roots, scheduler[:]...)
 	for _, root := range roots {
 		if l.prog.Functions[root] != nil {
 			reachable[root] = true
@@ -1206,6 +1206,8 @@ type compiledRouteEntry struct {
 	middlewares []string
 	closureFn   *parser.FunctionLiteral
 	isWS        bool
+	// For a multi-action Router::any the last index is negative to mark the tail.
+	anyAction int
 }
 
 // The registry invokes a string -> mixed callback. Keep the original
@@ -1295,195 +1297,245 @@ func (l *Lowerer) lowerMiddlewareRegistration(e *parser.CallExpression) (Value, 
 	return result, nil
 }
 
-// synthesizeHTTPDispatchFunction inspects routes.joss / api.joss AST in l.prep.Units,
-// extracts Router::get / Router::post / Router::match / Router::group / closure registrations,
-// and synthesizes `__joss_http_dispatch(...)` with full route middleware enforcement.
+// The project contributes only route data and direct, typed links to
+// application handlers. The decision to match a route, stop on a rejected
+// middleware, or hand off an upgraded connection belongs to std/http.
 func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 	if l.prog.Functions["__joss_http_dispatch"] != nil {
 		return nil
 	}
-
 	routes := l.extractProjectRoutesFromAST()
 	if len(routes) == 0 {
 		return nil
 	}
 
-	// Lower inline closure routes into concrete IR functions before dispatch emission.
 	closureCallees := make([]string, len(routes))
 	for idx, rt := range routes {
-		if rt.closureFn != nil {
-			fnPtrVal, err := l.lowerFunctionLiteral(rt.closureFn, TypeUnknown, false)
-			if err != nil {
-				return fmt.Errorf("route %s %s: %w", rt.method, rt.path, err)
-			}
-			cfp, ok := fnPtrVal.(*ConstFnPtr)
-			if !ok {
-				return fmt.Errorf("route %s %s requires a statically bound handler", rt.method, rt.path)
-			}
-			closureCallees[idx] = cfp.FnName
+		if rt.closureFn == nil {
+			continue
 		}
+		fnPtrVal, err := l.lowerFunctionLiteral(rt.closureFn, TypeUnknown, false)
+		if err != nil {
+			return fmt.Errorf("route %s %s: %w", rt.method, rt.path, err)
+		}
+		cfp, ok := fnPtrVal.(*ConstFnPtr)
+		if !ok {
+			return fmt.Errorf("route %s %s requires a statically bound handler", rt.method, rt.path)
+		}
+		closureCallees[idx] = cfp.FnName
+	}
+
+	summary, report := compiledRouteReports(routes)
+	table := []Value{NewConstString(summary), NewConstString(report)}
+	// Like a source closure, this adapter keeps a fixed call signature.
+	// Context lowering supplies session and SEO arguments to its callees
+	// from the request that is bound in the current task.
+	invoke := NewFunction(fmt.Sprintf("__closure_%d", l.closureCounter), TypeString)
+	l.closureCounter++
+	row := invoke.AddParam("row", TypeI64)
+	path := invoke.AddParam("path", TypeString)
+	socket := invoke.AddParam("socket", TypeMixed)
+	curr := invoke.EntryBlock
+	websocket := l.reachGraph != nil && l.reachGraph.HasCapability(analyzer.CapWebSocket)
+	websocket = websocket || l.prog.Functions["Server_start"] != nil || l.prog.Functions["HttpServer_start"] != nil
+	middleware := false
+	literals := make(map[string]int)
+	tails := make(map[string]int)
+	var patternTail int
+	links := []Value{NewConstInt(0, TypeI64)}
+	for idx, rt := range routes {
+		websocket = websocket || rt.isWS || strings.EqualFold(rt.method, "WS")
+		closure := closureCallees[idx] != ""
+		target := closureCallees[idx]
+		if !closure {
+			target = rt.controller + "_" + rt.action
+		}
+		handler := l.prog.Functions[target]
+		if handler == nil && rt.isWS && !closure {
+			for name, f := range l.prog.Functions {
+				if strings.EqualFold(name, target) {
+					target, handler = name, f
+					break
+				}
+			}
+		}
+		if handler == nil {
+			continue
+		}
+		n := strings.Count(rt.path, "{")
+		argc := len(handler.Params)
+		if !closure {
+			argc--
+		}
+		if !rt.isWS && n > argc {
+			continue
+		}
+		kind := ""
+		if rt.isWS {
+			kind = "ws"
+		} else if rt.anyAction != 0 {
+			kind = fmt.Sprint(rt.anyAction)
+		}
+		middleware = middleware || len(rt.middlewares) != 0 && !rt.isWS
+		offset := len(table)
+		slot := len(links)
+		links = append(links, NewConstInt(0, TypeI64))
+		if n > 0 {
+			links[patternTail] = NewConstInt(int64(slot), TypeI64)
+			patternTail = slot
+		} else {
+			if tail := tails[rt.path]; tail != 0 {
+				links[tail] = NewConstInt(int64(slot), TypeI64)
+			} else {
+				literals[rt.path] = slot
+			}
+			tails[rt.path] = slot
+		}
+		table = append(table, NewConstString(strings.ToUpper(rt.method)), NewConstString(rt.path), NewConstString(strings.Join(rt.middlewares, "\n")), NewConstString(kind))
+
+		// Only integer slot selection is generated. The Joss caller has
+		// already resolved the method, path and middleware outcome.
+		selected := invoke.NewTemp(TypeBool, fmt.Sprintf("handler_%d", idx))
+		curr.AddInstruction(&CompareInst{Op: OpCmpEq, Dest: selected, Left: row, Right: NewConstInt(int64(offset), TypeI64)})
+		call := invoke.NewBlock(fmt.Sprintf("invoke_%d", idx))
+		next := invoke.NewBlock(fmt.Sprintf("next_%d", idx))
+		curr.SetTerminator(&BranchTerminator{Cond: selected, TrueBlock: call, FalseBlock: next})
+		var args []Value
+		if !closure {
+			obj := invoke.NewTemp(PtrType(StructType(rt.controller, nil)), fmt.Sprintf("ctrl_%d", idx))
+			call.AddInstruction(&NewObjectInst{Dest: obj, ClassName: rt.controller})
+			args = append(args, obj)
+		}
+		if rt.isWS {
+			args = append(args, socket)
+		}
+		for p := 0; p < n; p++ {
+			arg := invoke.NewTemp(TypeString, fmt.Sprintf("parg_%d_%d", idx, p))
+			call.AddInstruction(&CallInst{Dest: arg, Callee: "__joss_route_param", Args: []Value{path, NewConstString(rt.path), NewConstInt(int64(p), TypeI64)}})
+			args = append(args, arg)
+		}
+		for len(args) < len(handler.Params) {
+			args = append(args, NewConstString(""))
+		}
+		inst := &CallInst{Callee: target, Args: args[:len(handler.Params)]}
+		if handler.ReturnType.Kind != TypeKindVoid {
+			inst.Dest = invoke.NewTemp(handler.ReturnType, fmt.Sprintf("raw_%d", idx))
+		}
+		call.AddInstruction(inst)
+		var result Value = NewConstString("")
+		if !rt.isWS && inst.Dest != nil {
+			result = inst.Dest
+			if handler.ReturnType.Kind != TypeKindString {
+				converted := invoke.NewTemp(TypeString, fmt.Sprintf("ret_%d", idx))
+				call.AddInstruction(&CallRuntimeInst{Dest: converted, Func: "to_string", Args: []Value{result}})
+				result = converted
+			}
+		}
+		call.SetTerminator(&ReturnTerminator{Val: result})
+		curr = next
+	}
+	if len(table) == 2 {
+		return nil
+	}
+	curr.AddInstruction(&ThrowInst{Val: NewConstString("Invalid application route index")})
+	curr.SetTerminator(&UnreachableTerminator{})
+	l.prog.AddFunction(invoke)
+
+	bootstrap, err := l.compileRouteBootstrap()
+	if err != nil {
+		return err
+	}
+	if err = l.installCompiledRoutes(table, literals, links); err != nil {
+		return err
+	}
+	if err = l.linkRouteSelector(); err != nil {
+		return err
 	}
 
 	fn := NewFunction("__joss_http_dispatch", TypeString)
-	methodParam := fn.AddParam("method", TypeString)
-	pathParam := fn.AddParam("path", TypeString)
-	// The dispatcher ABI carries map|Socket. Only the upgrade branch
-	// hands the third argument to a WebSocket handler.
-	requestParam := fn.AddParam("request", Type{Kind: TypeKindUnion})
-	sessionParam := fn.AddParam("session", PtrType(StructType("map", nil)))
+	method := fn.AddParam("method", TypeString)
+	requestPath := fn.AddParam("path", TypeString)
+	request := fn.AddParam("request", Type{Kind: TypeKindUnion})
+	session := fn.AddParam("session", PtrType(StructType("map", nil)))
 	fn.AddParam("cookieHeader", TypeString)
-	bindContext := func(block *BasicBlock, request Value) {
-		block.AddInstruction(&CallInst{Callee: "JossHTTPContext_bind", Args: []Value{request, sessionParam}})
+	block := fn.EntryBlock
+	var wsCheck Value = NewConstBool(false)
+	var upgrade Value = NewConstNull(TypeMixed)
+	if websocket {
+		ws := fn.NewTemp(TypeBool, "is_ws_dispatch")
+		block.AddInstruction(&CallInst{Dest: ws, Callee: "__joss_ws_is_dispatch", Args: []Value{method}})
+		wsCheck = ws
+		upgrade = NewConstFnPtr("__joss_ws_route_request", TypeMixed)
 	}
-	if l.prog.Functions["__joss_get_embedded_asset"] != nil {
-		fn.EntryBlock.AddInstruction(&CallInst{
-			Callee: "joss_register_embedded_asset_resolver",
-			Args:   []Value{NewConstFnPtr("__joss_get_embedded_asset", TypeMixed)},
-		})
+	var check Value = NewConstNull(TypeMixed)
+	if middleware {
+		check = NewConstFnPtr("__joss_http_check_middleware", TypeMixed)
 	}
+	block.AddInstruction(&CallInst{Callee: "__joss_http_bind_request", Args: []Value{request, session, wsCheck}})
+	rows := fn.NewTemp(ArrayType(TypeString), "routes")
+	block.AddInstruction(&GlobalLoadInst{Dest: rows, GlobalName: compiledRouteTable})
+	literalMap := fn.NewTemp(PtrType(StructType("map", nil)), "literals")
+	block.AddInstruction(&GlobalLoadInst{Dest: literalMap, GlobalName: compiledRouteLiterals})
+	nextSlots := fn.NewTemp(ArrayType(TypeI64), "next_slots")
+	block.AddInstruction(&GlobalLoadInst{Dest: nextSlots, GlobalName: compiledRouteNext})
+	result := fn.NewTemp(TypeString, "response")
+	block.AddInstruction(&CallInst{Dest: result, Callee: "__joss_http_route_request", Args: []Value{
+		method, requestPath, request, session, rows, literalMap, nextSlots, wsCheck, bootstrap, check, upgrade, NewConstFnPtr(invoke.Name, TypeMixed),
+	}})
+	block.SetTerminator(&ReturnTerminator{Val: result})
+	l.prog.AddFunction(fn)
+	return nil
+}
 
-	curr := fn.EntryBlock
-	dispatched := 0
-	hasWSDispatch := l.reachGraph != nil && l.reachGraph.HasCapability(analyzer.CapWebSocket)
-	if !hasWSDispatch {
-		for _, rt := range routes {
-			if rt.isWS || strings.EqualFold(rt.method, "WS") {
-				hasWSDispatch = true
-				break
-			}
+const (
+	compiledRouteTable    = "__joss_project_route_table"
+	compiledRouteLiterals = "__joss_project_route_literals"
+	compiledRouteNext     = "__joss_project_route_next"
+)
+
+// Materialize immutable data once before user code can start workers or a
+// request arena. No session, socket or request can reach these globals.
+func (l *Lowerer) installCompiledRoutes(values []Value, literals map[string]int, links []Value) error {
+	main := l.prog.Functions["main"]
+	if main == nil || main.EntryBlock == nil {
+		return fmt.Errorf("compiled HTTP routes require a main entrypoint")
+	}
+	for _, name := range []string{compiledRouteTable, compiledRouteLiterals, compiledRouteNext} {
+		if l.prog.Globals[name] != nil {
+			return fmt.Errorf("reserved HTTP table %s", name)
 		}
 	}
-	if !hasWSDispatch && (l.prog.Functions["Server_start"] != nil || l.prog.Functions["HttpServer_start"] != nil) {
-		hasWSDispatch = true
+	var init []Instruction
+	makeArray := func(t Type, vals []Value) Value {
+		arr := main.NewTemp(ArrayType(t), "route_fields")
+		init = append(init, &NewArrayInst{Dest: arr, ElemType: t, Elements: vals})
+		return arr
 	}
-	if hasWSDispatch {
-		wsCheck := fn.NewTemp(TypeBool, "is_ws_dispatch")
-		curr.AddInstruction(&CallInst{
-			Dest:   wsCheck,
-			Callee: "__joss_ws_is_dispatch",
-			Args:   []Value{methodParam},
-		})
-		wsBlk := fn.NewBlock("ws_dispatch")
-		httpBlk := fn.NewBlock("http_dispatch")
-		curr.SetTerminator(&BranchTerminator{
-			Cond:       wsCheck,
-			TrueBlock:  wsBlk,
-			FalseBlock: httpBlk,
-		})
-
-		// Dispatch registered Router::ws(...) controller/closure handlers with a
-		// native WebSocket connection object ($ws) and run its RFC 6455 event loop.
-		bindContext(wsBlk, NewConstNull(TypeMixed))
-		wsCurr := wsBlk
-		wsObj := fn.NewTemp(TypeMixed, "ws_obj")
-		wsCurr.AddInstruction(&CallInst{
-			Dest:   wsObj,
-			Callee: "joss_ws_wrap",
-			Args:   []Value{requestParam},
-		})
-		for idx, rt := range routes {
-			if !rt.isWS {
-				continue
-			}
-			isClosure := closureCallees[idx] != ""
-			targetFnName := ""
-			var targetFn *Function
-			if isClosure {
-				targetFnName = closureCallees[idx]
-				targetFn = l.prog.Functions[targetFnName]
-			} else {
-				targetFnName = rt.controller + "_" + rt.action
-				targetFn = l.prog.Functions[targetFnName]
-				if targetFn == nil {
-					for fnName, fObj := range l.prog.Functions {
-						if strings.EqualFold(fnName, targetFnName) {
-							targetFnName = fnName
-							targetFn = fObj
-							break
-						}
-					}
-				}
-			}
-			if targetFn == nil {
-				continue
-			}
-			numPlaceholders := strings.Count(rt.path, "{")
-			wsPathMatch := fn.NewTemp(TypeBool, fmt.Sprintf("ws_rpath_%d", idx))
-			wsCurr.AddInstruction(&CallInst{
-				Dest:   wsPathMatch,
-				Callee: "__joss_route_matches",
-				Args:   []Value{pathParam, NewConstString(rt.path)},
-			})
-			wsMatchBlk := fn.NewBlock(fmt.Sprintf("ws_match_%d", idx))
-			wsNextBlk := fn.NewBlock(fmt.Sprintf("ws_next_%d", idx))
-			wsCurr.SetTerminator(&BranchTerminator{
-				Cond:       wsPathMatch,
-				TrueBlock:  wsMatchBlk,
-				FalseBlock: wsNextBlk,
-			})
-
-			var wsArgs []Value
-			if !isClosure {
-				objType := PtrType(StructType(rt.controller, nil))
-				ctrlTemp := fn.NewTemp(objType, fmt.Sprintf("ws_ctrl_%d", idx))
-				wsMatchBlk.AddInstruction(&NewObjectInst{
-					Dest:      ctrlTemp,
-					ClassName: rt.controller,
-				})
-				wsArgs = append(wsArgs, ctrlTemp)
-			}
-			wsArgs = append(wsArgs, wsObj)
-			for pIdx := 0; pIdx < numPlaceholders; pIdx++ {
-				pTemp := fn.NewTemp(TypeString, fmt.Sprintf("ws_parg_%d_%d", idx, pIdx))
-				wsMatchBlk.AddInstruction(&CallInst{
-					Dest:   pTemp,
-					Callee: "__joss_route_param",
-					Args:   []Value{pathParam, NewConstString(rt.path), NewConstInt(int64(pIdx), TypeI64)},
-				})
-				wsArgs = append(wsArgs, pTemp)
-			}
-			for len(wsArgs) < len(targetFn.Params) {
-				wsArgs = append(wsArgs, NewConstString(""))
-			}
-			if len(wsArgs) > len(targetFn.Params) {
-				wsArgs = wsArgs[:len(targetFn.Params)]
-			}
-			if targetFn.ReturnType.Kind == TypeKindVoid {
-				wsMatchBlk.AddInstruction(&CallInst{
-					Callee: targetFnName,
-					Args:   wsArgs,
-				})
-			} else {
-				ig := fn.NewTemp(targetFn.ReturnType, fmt.Sprintf("ws_hret_%d", idx))
-				wsMatchBlk.AddInstruction(&CallInst{
-					Dest:   ig,
-					Callee: targetFnName,
-					Args:   wsArgs,
-				})
-			}
-			wsLoopRet := fn.NewTemp(TypeString, fmt.Sprintf("ws_loop_ret_%d", idx))
-			wsMatchBlk.AddInstruction(&CallInst{
-				Dest:   wsLoopRet,
-				Callee: "__joss_ws_dispatch",
-				Args:   []Value{wsObj},
-			})
-			wsMatchBlk.SetTerminator(&ReturnTerminator{Val: wsLoopRet})
-			wsCurr = wsNextBlk
-			dispatched++
-		}
-
-		wsRet := fn.NewTemp(TypeString, "ws_dispatch_ret")
-		wsCurr.AddInstruction(&CallInst{
-			Dest:   wsRet,
-			Callee: "__joss_ws_dispatch",
-			Args:   []Value{wsObj},
-		})
-		wsCurr.SetTerminator(&ReturnTerminator{Val: wsRet})
-		curr = httpBlk
+	publish := func(name string, value Value) {
+		l.prog.AddGlobal(name, value.Type(), nil, false)
+		init = append(init, &GlobalStoreInst{GlobalName: name, Val: value})
 	}
+	publish(compiledRouteTable, makeArray(TypeString, values))
+	publish(compiledRouteNext, makeArray(TypeI64, links))
+	keys := make([]string, 0, len(literals))
+	for key := range literals {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	pairs := make([][2]Value, 0, len(keys))
+	for _, key := range keys {
+		slot := main.NewTemp(TypeMixed, "first_route")
+		init = append(init, &BoxValueInst{Dest: slot, Val: NewConstInt(int64(literals[key]), TypeI64)})
+		pairs = append(pairs, [2]Value{NewConstString(key), slot})
+	}
+	literalMap := main.NewTemp(PtrType(StructType("map", nil)), "route_lookup")
+	init = append(init, &NewMapInst{Dest: literalMap, Pairs: pairs})
+	publish(compiledRouteLiterals, literalMap)
+	main.EntryBlock.Instructions = append(init, main.EntryBlock.Instructions...)
+	return nil
+}
 
-	bindContext(curr, requestParam)
-
+func (l *Lowerer) compileRouteBootstrap() (Value, error) {
 	// Collect non-Router top-level bootstrap statements from routes.joss / api.joss
 	// (e.g. `var $loader = new MiddlewareLoader(); $loader->load()`) so custom
 	// middlewares from DB/code are registered at native server startup.
@@ -1503,306 +1555,84 @@ func (l *Lowerer) synthesizeHTTPDispatchFunction() error {
 			bootstrapStmts = append(bootstrapStmts, stmt)
 		}
 	}
-	hasBootstrapFn := false
-	if len(bootstrapStmts) > 0 {
-		bootFn := NewFunction("__joss_http_bootstrap", TypeVoid)
-		savedFn := l.currentFn
-		savedBlock := l.currBlock
-		savedLocals := l.varLocals
-		savedLoopStack := l.loopStack
-		l.currentFn = bootFn
-		l.currBlock = bootFn.EntryBlock
-		l.varLocals = make(map[string]Value)
-		l.loopStack = nil
-		for _, st := range bootstrapStmts {
-			if l.currBlock.Terminator != nil {
-				break
-			}
-			if err := l.lowerStatement(st); err != nil {
-				return fmt.Errorf("HTTP bootstrap: %w", err)
-			}
-		}
-		if l.currBlock.Terminator == nil {
-			l.currBlock.SetTerminator(&ReturnTerminator{Val: nil})
-		}
-		l.prog.AddFunction(bootFn)
-		l.currentFn = savedFn
-		l.currBlock = savedBlock
-		l.varLocals = savedLocals
-		l.loopStack = savedLoopStack
-		hasBootstrapFn = true
+
+	if len(bootstrapStmts) == 0 && !l.hasMiddlewareRegistration {
+		return NewConstNull(TypeMixed), nil
 	}
-
-	// Synthesize compile-time startup bootstrap & debug reports
-	// (__bootstrap__, __debug_summary__, __debug_routes__).
-	{
-		var fullSB strings.Builder
-		mwSet := make(map[string]struct{})
-		webCount, apiCount, wsCount := 0, 0, 0
-		fullSB.WriteString(fmt.Sprintf("[Debug] Rutas registradas (%d):\n", len(routes)))
-		for idx, rt := range routes {
-			methodLabel := strings.ToUpper(rt.method)
-			if rt.isWS {
-				methodLabel = "WS"
-				wsCount++
-			} else if strings.HasPrefix(rt.path, "/api/") {
-				apiCount++
-			} else {
-				webCount++
-			}
-			target := rt.controller + "@" + rt.action
-			if closureCallees[idx] != "" {
-				target = "<closure>"
-			}
-			if len(rt.middlewares) > 0 {
-				for _, mw := range rt.middlewares {
-					mwSet[mw] = struct{}{}
-				}
-				fullSB.WriteString(fmt.Sprintf("  [%-6s] %-38s -> %s  [middleware: %s]\n", methodLabel, rt.path, target, strings.Join(rt.middlewares, ", ")))
-			} else {
-				fullSB.WriteString(fmt.Sprintf("  [%-6s] %-38s -> %s\n", methodLabel, rt.path, target))
-			}
+	fn := NewFunction(fmt.Sprintf("__closure_%d", l.closureCounter), TypeString)
+	l.closureCounter++
+	savedFn, savedBlock, savedLocals, savedLoops := l.currentFn, l.currBlock, l.varLocals, l.loopStack
+	defer func() {
+		l.currentFn, l.currBlock, l.varLocals, l.loopStack = savedFn, savedBlock, savedLocals, savedLoops
+	}()
+	l.currentFn = fn
+	l.currBlock = fn.EntryBlock
+	l.varLocals = make(map[string]Value)
+	l.loopStack = nil
+	for _, stmt := range bootstrapStmts {
+		if l.currBlock.Terminator != nil {
+			break
 		}
-		mwListStr := "ninguno"
-		if len(mwSet) > 0 {
-			mws := make([]string, 0, len(mwSet))
-			for mw := range mwSet {
-				mws = append(mws, mw)
-			}
-			sort.Strings(mws)
-			mwListStr = strings.Join(mws, ", ")
+		if err := l.lowerStatement(stmt); err != nil {
+			return nil, fmt.Errorf("HTTP bootstrap: %w", err)
 		}
-		summaryStr := fmt.Sprintf("[Server] Rutas: %d (Web: %d, API: %d, WS: %d) | Middlewares en rutas (%d): %s",
-			len(routes), webCount, apiCount, wsCount, len(mwSet), mwListStr)
-		fullSB.WriteString(fmt.Sprintf("[Debug] Middlewares en rutas (%d): %s\n", len(mwSet), mwListStr))
-
-		// 1. __bootstrap__: run route-file bootstrap (e.g. MiddlewareLoader) and return registered custom middlewares
-		bootCheck := fn.NewTemp(TypeBool, "is_boot_dispatch")
-		curr.AddInstruction(&CompareInst{
-			Op:    OpCmpEq,
-			Dest:  bootCheck,
-			Left:  methodParam,
-			Right: NewConstString("__bootstrap__"),
-		})
-		bootBlk := fn.NewBlock("boot_dispatch")
-		afterBootBlk := fn.NewBlock("after_boot_dispatch")
-		curr.SetTerminator(&BranchTerminator{
-			Cond:       bootCheck,
-			TrueBlock:  bootBlk,
-			FalseBlock: afterBootBlk,
-		})
-		if hasBootstrapFn {
-			bootBlk.AddInstruction(&CallInst{Callee: "__joss_http_bootstrap"})
-		}
-		// With no registrations, the empty set is known at compile time.
+	}
+	if l.currBlock.Terminator == nil {
 		var names Value = NewConstString("")
 		if l.hasMiddlewareRegistration {
-			mwListVal := fn.NewTemp(TypeString, "custom_mw_list")
-			bootBlk.AddInstruction(&CallInst{Dest: mwListVal, Callee: "__joss_http_middleware_names"})
-			names = mwListVal
+			list := fn.NewTemp(TypeString, "custom_mw_list")
+			l.currBlock.AddInstruction(&CallInst{Dest: list, Callee: "__joss_http_middleware_names"})
+			names = list
 		}
-		bootBlk.SetTerminator(&ReturnTerminator{Val: names})
-		curr = afterBootBlk
-
-		// 2. __debug_summary__: compact startup summary
-		sumCheck := fn.NewTemp(TypeBool, "is_dbg_summary")
-		curr.AddInstruction(&CompareInst{
-			Op:    OpCmpEq,
-			Dest:  sumCheck,
-			Left:  methodParam,
-			Right: NewConstString("__debug_summary__"),
-		})
-		sumBlk := fn.NewBlock("dbg_summary")
-		afterSumBlk := fn.NewBlock("after_dbg_summary")
-		curr.SetTerminator(&BranchTerminator{
-			Cond:       sumCheck,
-			TrueBlock:  sumBlk,
-			FalseBlock: afterSumBlk,
-		})
-		sumBlk.SetTerminator(&ReturnTerminator{Val: NewConstString(summaryStr)})
-		curr = afterSumBlk
-
-		// 3. __debug_routes__: full verbose route table (opt-in via JOSS_DEBUG_ROUTES=1)
-		dbgCheck := fn.NewTemp(TypeBool, "is_dbg_routes")
-		curr.AddInstruction(&CompareInst{
-			Op:    OpCmpEq,
-			Dest:  dbgCheck,
-			Left:  methodParam,
-			Right: NewConstString("__debug_routes__"),
-		})
-		dbgBlk := fn.NewBlock("dbg_routes")
-		routesBlk := fn.NewBlock("routes_dispatch")
-		curr.SetTerminator(&BranchTerminator{
-			Cond:       dbgCheck,
-			TrueBlock:  dbgBlk,
-			FalseBlock: routesBlk,
-		})
-		dbgBlk.SetTerminator(&ReturnTerminator{Val: NewConstString(fullSB.String())})
-		curr = routesBlk
+		l.currBlock.SetTerminator(&ReturnTerminator{Val: names})
 	}
-
-	for idx, rt := range routes {
-		if rt.isWS {
-			continue
-		}
-
-		isClosure := closureCallees[idx] != ""
-		targetFnName := rt.controller + "_" + rt.action
-		if isClosure {
-			targetFnName = closureCallees[idx]
-		}
-		targetFn, exists := l.prog.Functions[targetFnName]
-		if !exists {
-			continue
-		}
-
-		numPlaceholders := strings.Count(rt.path, "{")
-		expectedParams := len(targetFn.Params)
-		if !isClosure {
-			if len(targetFn.Params) < 1 {
-				continue
-			}
-			expectedParams = len(targetFn.Params) - 1
-		}
-		if numPlaceholders > expectedParams {
-			continue
-		}
-
-		matchBlk := fn.NewBlock(fmt.Sprintf("route_match_%d", idx))
-		nextBlk := fn.NewBlock(fmt.Sprintf("route_next_%d", idx))
-
-		pathMatch := fn.NewTemp(TypeBool, fmt.Sprintf("rpath_%d", idx))
-		if numPlaceholders == 0 {
-			curr.AddInstruction(&CompareInst{
-				Op:    OpCmpEq,
-				Dest:  pathMatch,
-				Left:  pathParam,
-				Right: NewConstString(rt.path),
-			})
-		} else {
-			curr.AddInstruction(&CallInst{
-				Dest:   pathMatch,
-				Callee: "__joss_route_matches",
-				Args:   []Value{pathParam, NewConstString(rt.path)},
-			})
-		}
-		cmpTemp := pathMatch
-		if rt.method != "ANY" {
-			methodMatch := fn.NewTemp(TypeBool, fmt.Sprintf("rmethod_%d", idx))
-			curr.AddInstruction(&CompareInst{
-				Op:    OpCmpEq,
-				Dest:  methodMatch,
-				Left:  methodParam,
-				Right: NewConstString(strings.ToUpper(rt.method)),
-			})
-			cmpTemp = fn.NewTemp(TypeBool, fmt.Sprintf("rcmp_%d", idx))
-			curr.AddInstruction(&BinaryInst{Dest: cmpTemp, Op: OpAnd, Left: methodMatch, Right: pathMatch})
-		}
-		curr.SetTerminator(&BranchTerminator{
-			Cond:       cmpTemp,
-			TrueBlock:  matchBlk,
-			FalseBlock: nextBlk,
-		})
-
-		execBlk := matchBlk
-		if len(rt.middlewares) > 0 {
-			mwResp := fn.NewTemp(TypeString, fmt.Sprintf("mw_resp_%d", idx))
-			matchBlk.AddInstruction(&CallInst{
-				Dest:   mwResp,
-				Callee: "__joss_http_check_middleware",
-				Args: []Value{
-					NewConstString(strings.Join(rt.middlewares, "\n")),
-					requestParam,
-					sessionParam,
-				},
-			})
-			mwRejected := fn.NewTemp(TypeBool, fmt.Sprintf("mw_rejected_%d", idx))
-			matchBlk.AddInstruction(&CallRuntimeInst{
-				Dest: mwRejected,
-				Func: "is_truthy",
-				Args: []Value{mwResp},
-			})
-			mwRejectBlk := fn.NewBlock(fmt.Sprintf("mw_reject_%d", idx))
-			mwPassBlk := fn.NewBlock(fmt.Sprintf("mw_pass_%d", idx))
-			matchBlk.SetTerminator(&BranchTerminator{
-				Cond:       mwRejected,
-				TrueBlock:  mwRejectBlk,
-				FalseBlock: mwPassBlk,
-			})
-			mwRejectBlk.SetTerminator(&ReturnTerminator{Val: mwResp})
-			execBlk = mwPassBlk
-		}
-
-		var callArgs []Value
-		if !isClosure {
-			objType := PtrType(StructType(rt.controller, nil))
-			ctrlTemp := fn.NewTemp(objType, fmt.Sprintf("ctrl_%d", idx))
-			execBlk.AddInstruction(&NewObjectInst{
-				Dest:      ctrlTemp,
-				ClassName: rt.controller,
-			})
-			callArgs = []Value{ctrlTemp}
-		}
-		for pIdx := 0; pIdx < numPlaceholders; pIdx++ {
-			pTemp := fn.NewTemp(TypeString, fmt.Sprintf("parg_%d_%d", idx, pIdx))
-			execBlk.AddInstruction(&CallInst{
-				Dest:   pTemp,
-				Callee: "__joss_route_param",
-				Args:   []Value{pathParam, NewConstString(rt.path), NewConstInt(int64(pIdx), TypeI64)},
-			})
-			callArgs = append(callArgs, pTemp)
-		}
-		for pIdx := numPlaceholders; pIdx < expectedParams; pIdx++ {
-			callArgs = append(callArgs, NewConstString(""))
-		}
-
-		if targetFn.ReturnType.Kind == TypeKindVoid {
-			execBlk.AddInstruction(&CallInst{
-				Callee: targetFnName,
-				Args:   callArgs,
-			})
-			execBlk.SetTerminator(&ReturnTerminator{Val: NewConstString("")})
-		} else if targetFn.ReturnType.Kind != TypeKindString {
-			rawRet := fn.NewTemp(targetFn.ReturnType, fmt.Sprintf("rraw_%d", idx))
-			execBlk.AddInstruction(&CallInst{
-				Dest:   rawRet,
-				Callee: targetFnName,
-				Args:   callArgs,
-			})
-			strRet := fn.NewTemp(TypeString, fmt.Sprintf("rret_%d", idx))
-			execBlk.AddInstruction(&CallRuntimeInst{
-				Dest: strRet,
-				Func: "to_string",
-				Args: []Value{rawRet},
-			})
-			execBlk.SetTerminator(&ReturnTerminator{Val: strRet})
-		} else {
-			retTemp := fn.NewTemp(TypeString, fmt.Sprintf("rret_%d", idx))
-			execBlk.AddInstruction(&CallInst{
-				Dest:   retTemp,
-				Callee: targetFnName,
-				Args:   callArgs,
-			})
-			execBlk.SetTerminator(&ReturnTerminator{Val: retTemp})
-		}
-
-		curr = nextBlk
-		dispatched++
-	}
-
-	if dispatched == 0 {
-		return nil
-	}
-
-	// Return empty string on unmatched routes so HttpServer::handle can render
-	// canonical HTTP/1.1 404 Not Found (JSON for APIs, custom error view or
-	// anti-fingerprinting ErrorPages::render404 for HTML).
-	curr.SetTerminator(&ReturnTerminator{
-		Val: NewConstString(""),
-	})
-
 	l.prog.AddFunction(fn)
-	return nil
+	return NewConstFnPtr(fn.Name, TypeMixed), nil
+}
+
+// The startup reports contain only compile-time route metadata.
+func compiledRouteReports(routes []compiledRouteEntry) (string, string) {
+	var fullSB strings.Builder
+	mwSet := make(map[string]struct{})
+	webCount, apiCount, wsCount := 0, 0, 0
+	fullSB.WriteString(fmt.Sprintf("[Debug] Rutas registradas (%d):\n", len(routes)))
+	for _, rt := range routes {
+		methodLabel := strings.ToUpper(rt.method)
+		if rt.isWS {
+			methodLabel = "WS"
+			wsCount++
+		} else if strings.HasPrefix(rt.path, "/api/") {
+			apiCount++
+		} else {
+			webCount++
+		}
+		target := rt.controller + "@" + rt.action
+		if rt.closureFn != nil {
+			target = "<closure>"
+		}
+		if len(rt.middlewares) > 0 {
+			for _, mw := range rt.middlewares {
+				mwSet[mw] = struct{}{}
+			}
+			fullSB.WriteString(fmt.Sprintf("  [%-6s] %-38s -> %s  [middleware: %s]\n", methodLabel, rt.path, target, strings.Join(rt.middlewares, ", ")))
+		} else {
+			fullSB.WriteString(fmt.Sprintf("  [%-6s] %-38s -> %s\n", methodLabel, rt.path, target))
+		}
+	}
+	mwListStr := "ninguno"
+	if len(mwSet) > 0 {
+		mws := make([]string, 0, len(mwSet))
+		for mw := range mwSet {
+			mws = append(mws, mw)
+		}
+		sort.Strings(mws)
+		mwListStr = strings.Join(mws, ", ")
+	}
+	summaryStr := fmt.Sprintf("[Server] Rutas: %d (Web: %d, API: %d, WS: %d) | Middlewares en rutas (%d): %s",
+		len(routes), webCount, apiCount, wsCount, len(mwSet), mwListStr)
+	fullSB.WriteString(fmt.Sprintf("[Debug] Middlewares en rutas (%d): %s\n", len(mwSet), mwListStr))
+
+	return summaryStr, fullSB.String()
 }
 
 func isRouterRegistrationStmt(stmt parser.Statement) bool {
@@ -1893,6 +1723,17 @@ func appendRouteTarget(out []compiledRouteEntry, httpMethod, path string, target
 	}
 	if targetLit, ok := targetExpr.(*parser.StringLiteral); ok && strings.Contains(targetLit.Value, "@") {
 		parts := strings.Split(targetLit.Value, "@")
+		if httpMethod == "ANY" && len(parts) > 2 {
+			for i, action := range parts[1:] {
+				index := i + 1
+				if index == len(parts)-1 {
+					index = -index
+				}
+				out = append(out, compiledRouteEntry{method: httpMethod, path: path, controller: parts[0], action: action,
+					middlewares: append([]string(nil), mws...), anyAction: index})
+			}
+			return out
+		}
 		if len(parts) >= 2 {
 			return append(out, compiledRouteEntry{
 				method:      httpMethod,
@@ -1946,7 +1787,7 @@ func extractRouteFromCallExprWithMW(call *parser.CallExpression, mwStack *[][]st
 		if pushed && len(*mwStack) > 0 {
 			*mwStack = (*mwStack)[:len(*mwStack)-1]
 		}
-	case "get", "post", "put", "patch", "delete", "options":
+	case "get", "post", "put", "patch", "delete", "options", "head", "query":
 		if len(call.Arguments) >= 2 {
 			if pathLit, ok1 := call.Arguments[0].(*parser.StringLiteral); ok1 {
 				out = appendRouteTarget(out, strings.ToUpper(method), pathLit.Value, call.Arguments[1], flattenMW(), false)
@@ -1973,66 +1814,32 @@ func extractRouteFromCallExprWithMW(call *parser.CallExpression, mwStack *[][]st
 			}
 		}
 	case "match":
-		if len(call.Arguments) >= 3 {
-			methodsLit, _ := call.Arguments[0].(*parser.StringLiteral)
-			pathLit, ok1 := call.Arguments[1].(*parser.StringLiteral)
-			if !ok1 {
-				return out
-			}
-			mws := flattenMW()
-			if fnLit, okFn := call.Arguments[2].(*parser.FunctionLiteral); okFn {
-				methods := []string{"ANY"}
-				if methodsLit != nil && methodsLit.Value != "" {
-					methods = strings.Split(methodsLit.Value, "|")
-				}
-				for _, m := range methods {
-					out = append(out, compiledRouteEntry{
-						method:      strings.ToUpper(strings.TrimSpace(m)),
-						path:        pathLit.Value,
-						middlewares: append([]string(nil), mws...),
-						closureFn:   fnLit,
-					})
-				}
-				return out
-			}
-			targetLit, ok2 := call.Arguments[2].(*parser.StringLiteral)
-			if ok2 && strings.Contains(targetLit.Value, "@") {
-				parts := strings.Split(targetLit.Value, "@")
-				if len(parts) == 2 {
-					methods := []string{"ANY"}
-					if methodsLit != nil && methodsLit.Value != "" {
-						methods = strings.Split(methodsLit.Value, "|")
-					}
-					for _, m := range methods {
-						out = append(out, compiledRouteEntry{
-							method:      strings.ToUpper(strings.TrimSpace(m)),
-							path:        pathLit.Value,
-							controller:  parts[0],
-							action:      parts[1],
-							middlewares: append([]string(nil), mws...),
-						})
-					}
-				} else if len(parts) > 2 {
-					controller := parts[0]
-					actions := parts[1:]
-					methods := []string{"ANY"}
-					if methodsLit != nil && methodsLit.Value != "" {
-						methods = strings.Split(methodsLit.Value, "|")
-					}
-					for i, action := range actions {
-						m := "ANY"
-						if i < len(methods) {
-							m = strings.ToUpper(strings.TrimSpace(methods[i]))
-						}
-						out = append(out, compiledRouteEntry{
-							method:      m,
-							path:        pathLit.Value,
-							controller:  controller,
-							action:      action,
-							middlewares: append([]string(nil), mws...),
-						})
-					}
-				}
+		if len(call.Arguments) < 3 {
+			return out
+		}
+		path, ok := call.Arguments[1].(*parser.StringLiteral)
+		if !ok {
+			return out
+		}
+		methods := []string{"ANY"}
+		if literal, ok := call.Arguments[0].(*parser.StringLiteral); ok && literal.Value != "" {
+			methods = strings.Split(literal.Value, "|")
+		}
+		mws := flattenMW()
+		target := call.Arguments[2]
+		var parts []string
+		if literal, ok := target.(*parser.StringLiteral); ok {
+			parts = strings.Split(literal.Value, "@")
+		}
+		// Bind only explicit verb/action pairs. An extra controller
+		// action must never create an implicit catch-all route.
+		for i, verb := range methods {
+			method := strings.ToUpper(strings.TrimSpace(verb))
+			if len(parts) <= 2 {
+				out = appendRouteTarget(out, method, path.Value, target, mws, false)
+			} else if i+1 < len(parts) {
+				out = append(out, compiledRouteEntry{method: method, path: path.Value, controller: parts[0],
+					action: parts[i+1], middlewares: append([]string(nil), mws...)})
 			}
 		}
 	}
@@ -2141,7 +1948,10 @@ func (l *Lowerer) synthesizeEmbeddedAssetsFunction() error {
 		}
 	}
 
-	if len(assets) == 0 {
+	// A program with an empty asset table still needs the ordinary
+	// lookup miss when it calls the resolver. Never synthesize it just
+	// because a directory contains private configuration files.
+	if len(assets) == 0 && !l.callsAssetResolver() {
 		return nil
 	}
 
@@ -2186,14 +1996,39 @@ func (l *Lowerer) synthesizeEmbeddedAssetsFunction() error {
 
 	curr.SetTerminator(&ReturnTerminator{Val: NewConstString("")})
 	l.prog.AddFunction(fn)
-	if mainFn := l.prog.Functions["main"]; mainFn != nil && mainFn.EntryBlock != nil {
-		regInst := &CallInst{
-			Callee: "joss_register_embedded_asset_resolver",
-			Args:   []Value{NewConstFnPtr("__joss_get_embedded_asset", TypeMixed)},
-		}
-		mainFn.EntryBlock.Instructions = append([]Instruction{regInst}, mainFn.EntryBlock.Instructions...)
-	}
 	return nil
+}
+
+func (l *Lowerer) callsAssetResolver() bool {
+	const name = "__joss_get_embedded_asset"
+	var calls func([]*BasicBlock) bool
+	calls = func(blocks []*BasicBlock) bool {
+		for _, block := range blocks {
+			for _, inst := range block.Instructions {
+				switch c := inst.(type) {
+				case *CallInst:
+					if c.Callee == name {
+						return true
+					}
+				case *CallBuiltinInst:
+					if c.BuiltinID == name {
+						return true
+					}
+				case *TryCatchInst:
+					if calls(c.TryBlocks) || calls(c.CatchBlocks) {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+	for _, fn := range l.prog.Functions {
+		if calls(fn.Blocks) {
+			return true
+		}
+	}
+	return false
 }
 
 type pluginCallableDecl struct {

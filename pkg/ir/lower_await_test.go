@@ -78,3 +78,62 @@ await($changed)
 		t.Fatalf("awaited sockets=%d mixed=%d receive calls=%d\n%s", sockets, mixed, receives, program.Dump())
 	}
 }
+
+func TestAwaitValidatesOnlyUnprovenFutures(t *testing.T) {
+	const src = `public func viaMixed(mixed $v): mixed { return await($v) }
+var $task = async { return 42 }
+await($task)
+await(4194304)
+viaMixed($task)
+`
+	p := parser.NewParser(parser.NewLexer(src))
+	ast := p.ParseProgram()
+	if errs := p.Errors(); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	env := analyzer.NewEnvironment()
+	for _, name := range []string{"async", "await"} {
+		env.Builtins[name] = analyzer.Callable{Name: name, Variadic: true, ReturnType: typesystem.Type{Kind: typesystem.Mixed}}
+	}
+	prep := analyzer.PrepareProgram([]analyzer.SourceUnit{{Path: "await_checked.joss", Program: ast}}, env)
+	if prep.HasErrors() {
+		t.Fatal(prep.Diagnostics)
+	}
+	for _, level := range []int{0, 1} {
+		l := ir.NewLowerer(prep, nil)
+		l.OptLevel = level
+		prog, err := l.LowerProgram("await_checked")
+		if err != nil {
+			t.Fatal(err)
+		}
+		checked, known := 0, 0
+		for _, fn := range prog.Functions {
+			guards := map[ir.Value]bool{}
+			for _, block := range fn.Blocks {
+				for _, inst := range block.Instructions {
+					switch c := inst.(type) {
+					case *ir.CallRuntimeInst:
+						if c.Func == "fn___joss_future_checked" {
+							if len(c.Args) != 1 || c.Args[0].Type().Kind != ir.TypeKindMixed {
+								t.Fatalf("unboxed lookup %v", c)
+							}
+							guards[c.Dest] = true
+						}
+					case *ir.CallBuiltinInst:
+						if c.BuiltinID != "await" {
+							continue
+						}
+						if guards[c.Args[0]] {
+							checked++
+						} else {
+							known++
+						}
+					}
+				}
+			}
+		}
+		if checked != 2 || known != 1 {
+			t.Fatalf("level %d: %d checked, %d proven\n%s", level, checked, known, prog.Dump())
+		}
+	}
+}

@@ -182,6 +182,17 @@ func numericTextUses(prog *ir.Program) (integer, floating bool) {
 }
 
 func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[string][]map[string]string) (*ir.Program, error) {
+	if programUsesAny(prog, "__joss_get_embedded_asset") {
+		fn := prog.Functions["__joss_get_embedded_asset"]
+		if fn == nil || len(fn.Params) != 1 || !fn.Params[0].Type().Equal(ir.TypeString) || !fn.ReturnType.Equal(ir.TypeString) {
+			return nil, fmt.Errorf("invalid or missing embedded asset resolver __joss_get_embedded_asset")
+		}
+	}
+	if programUsesAny(prog, "joss_memory_gc_collect_raw") {
+		if err := ir.VerifyCollectorOwners(prog); err != nil {
+			return nil, err
+		}
+	}
 	var symbols nativeImage
 	symbols.prog = prog
 	linked, err := ir.LinkScalarMath(prog, symbols.programUsesAny)
@@ -203,13 +214,25 @@ func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[strin
 		}
 		prog = linked
 	}
+	if programUsesAny(prog, "fn_async", "fn_await", "joss_native_worker_capacity") {
+		prog, err = ir.LinkWorkerCapacity(prog, target.OS, target.Arch)
+		if err != nil {
+			return nil, err
+		}
+	}
 	registerWait := programUsesAny(prog, "fn_cancel") && programUsesAny(prog, "fn_async", "fn_await", "joss_channel_share_request")
 	prog, err = ir.LinkFutureWait(prog, usesFutureCompletion(prog), registerWait)
 	if err != nil {
 		return nil, err
 	}
+	if programUsesAny(prog, "fn___joss_future_checked") {
+		prog, err = ir.LinkFutureCheck(prog)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if programUsesAny(prog, "fn_cancel") {
-		prog, err = ir.LinkFutureCancellation(prog)
+		prog, err = ir.LinkFutureCancelRequest(prog, usesFutureIOCancellation(target, prog))
 		if err != nil {
 			return nil, err
 		}
@@ -243,7 +266,25 @@ func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[strin
 	tz := programUsesAny(prog, "fn___joss_timezone_data", "__joss_timezone_data")
 	bytes := programUsesAny(prog, "fn___joss_file_get_bytes") || (target.OS != "windows" && tz)
 	if bytes || programUsesAny(prog, "fn_file_get_contents") {
-		prog, err = ir.LinkFileReader(prog, bytes)
+		prog, err = ir.LinkFileReaderForTarget(prog, bytes, target.OS, target.Arch)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if usesFileTransferOwner(target, prog) {
+		prog, err = ir.LinkFileTransfer(prog, target.OS, target.Arch)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if target.OS != "windows" && programUsesAny(prog, "joss_process_run") {
+		prog, err = ir.LinkProcessWait(prog, target.OS, target.Arch)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if usesProcessEvents(target, prog) {
+		prog, err = ir.LinkProcessEvents(prog, target.OS, target.Arch)
 		if err != nil {
 			return nil, err
 		}
@@ -275,7 +316,11 @@ func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[strin
 // Only a physical wait adapter introduces this call. Async programs that
 // cancel timers or channels alone need no I/O registration code.
 func (b *nativeImage) emitFutureIO(target Target, emit func(*ir.Function) error) error {
-	if target.OS == "windows" && b.hasRelocTarget("fn___joss_socket_tls_wait") {
+	if target.OS == "windows" && b.hasRelocTarget("fn___joss_win_socket_dispatch") {
+		if err := ir.EmitWindowsSocketOperations(b.prog, target.Arch, emit); err != nil {
+			return err
+		}
+	} else if target.OS == "windows" && b.hasRelocTarget("fn___joss_socket_tls_wait") {
 		if err := ir.EmitWindowsSocketTLS(b.prog, target.Arch, emit); err != nil {
 			return err
 		}
@@ -285,7 +330,11 @@ func (b *nativeImage) emitFutureIO(target Target, emit func(*ir.Function) error)
 		}
 	} else if b.hasRelocTarget("fn___joss_socket_transfer", "fn___joss_socket_connect_wait",
 		"fn___joss_socket_accept_wait", "fn___joss_socket_tls_wait") {
-		if err := ir.EmitSocketTransfer(b.prog, target.OS, target.Arch, b.defineLabel, emit); err != nil {
+		osName := target.OS
+		if osName == "android" && target.Arch == "arm64" {
+			osName = "linux" // eventfd, poll and socket syscalls share the AArch64 kernel ABI
+		}
+		if err := ir.EmitSocketTransfer(b.prog, osName, target.Arch, b.defineLabel, emit); err != nil {
 			return err
 		}
 	}
@@ -309,6 +358,12 @@ func (b *nativeImage) emitFutureIO(target Target, emit func(*ir.Function) error)
 // same internal argument convention even on System V hosts.
 func internalRuntimeSymbol(symbol string) bool {
 	switch symbol {
+	case "__joss_sched_start_worker", "__joss_sched_wake_one", "joss_sched_event_lock", "joss_sched_event_unlock":
+		return true
+	case "joss_worker_capacity_publish", "joss_worker_active_cpus":
+		return true
+	case "joss_future_cancel_store", "joss_future_cancel_release", "joss_future_reserve", "joss_future_rollback", "__joss_sched_spawn":
+		return true
 	case "joss_channel_share_request", "joss_channel_is_valid", "joss_future_wait_lock", "joss_future_wait_unlock", "joss_future_publish":
 		return true
 	case "__joss_os_alloc_pages", "__joss_os_free_pages":

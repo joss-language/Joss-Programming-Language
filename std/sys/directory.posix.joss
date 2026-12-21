@@ -2,6 +2,22 @@ public func __joss_directory_normalize(string $name): string {
     return $name
 }
 
+// Linux reports negative errno. XNU returns positive EISDIR or EPERM for
+// a directory. A failed unlink of any other kind must not trigger rmdir.
+public func __joss_file_remove(string $path): int {
+    int $result = __joss_file_syscall_unlink($path)
+    ($result == - 21 || $result == 21 || $result == 1) ? {
+        $result = __joss_file_syscall_rmdir($path)
+    }
+    return $result == 0 ? 0 : - 1
+}
+
+// link creates a second name without replacing an existing destination.
+// The caller removes the staging name only after publication.
+public func __joss_file_install_new(string $source, string $destination) : int {
+    return __joss_file_syscall_link($source, $destination) == 0 ? 0 : - 1
+}
+
 public func __joss_directory_kind(string $name): int {
     int $data = JossOS::allocRaw(256)
     guard ($data != 0) : {

@@ -1,0 +1,20 @@
+extern "win64" library "KERNEL32.dll" {
+private func __joss_win_GetProcessAffinityMask(int $process, explicit * int $mask, explicit * int $system): int
+private func __joss_win_GetActiveProcessorCount(int $group): int
+}
+
+// The process can span multiple groups. In that case the mask is empty.
+public func __joss_worker_query(int $page): int {
+    int $mask = 0
+    int $system = 0
+    int $ok = 0
+    unsafe {
+        explicit * int $processMask = & $mask
+        explicit * int $systemMask = & $system
+        $ok = __joss_win_GetProcessAffinityMask(- 1, $processMask, $systemMask)
+    }
+    ($ok != 0 && $mask != 0) ? {
+        return __joss_affinity_bits($mask)
+    }
+    return __joss_win_GetActiveProcessorCount(65535)
+}

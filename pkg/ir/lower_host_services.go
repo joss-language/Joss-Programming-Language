@@ -171,7 +171,7 @@ func hostServiceArgumentMatches(parameter, argument Type) bool {
 	return parameter.Kind == TypeKindMixed || parameter.Equal(argument)
 }
 
-// hostServiceOwnerCall adapts arguments and return types via CastInst when
+// hostServiceOwnerCall adapts arguments and results at the call boundary when
 // a pure-Joss owner has compatible but non-identical static types.
 func hostServiceOwnerCall(fn *Function, owner *Function, call *CallHostServiceInst) ([]Instruction, bool) {
 	if owner == nil || call == nil {
@@ -194,11 +194,7 @@ func hostServiceOwnerCall(fn *Function, owner *Function, call *CallHostServiceIn
 		paramType := owner.Params[index].Type()
 		if paramType.Kind == TypeKindMixed && isScalarBoxedKind(arg.Type().Kind) {
 			boxed := fn.NewTemp(TypeMixed, "host_arg")
-			if arg.Type().Kind == TypeKindDecimal {
-				preInsts = append(preInsts, &MoveInst{Dest: boxed, Src: arg})
-			} else {
-				preInsts = append(preInsts, &BoxValueInst{Dest: boxed, Val: arg})
-			}
+			preInsts = append(preInsts, scalarToMixed(boxed, arg))
 			args = append(args, boxed)
 			continue
 		}
@@ -225,20 +221,25 @@ func hostServiceOwnerCall(fn *Function, owner *Function, call *CallHostServiceIn
 		args = append(args, defaultValue)
 	}
 	callDest := call.Dest
-	var resultCast *CastInst
+	var adaptResult Instruction
 	switch {
 	case callDest == nil && owner.ReturnType.Kind != TypeKindVoid:
 		callDest = fn.NewTemp(owner.ReturnType, "host_discard")
+	case callDest != nil && callDest.Type().Kind == TypeKindMixed && isScalarBoxedKind(owner.ReturnType.Kind):
+		// An untagged zero returned by a typed owner would appear as null.
+		// Preserve the declared ABI, then tag the result exactly once.
+		callDest = fn.NewTemp(owner.ReturnType, "host_ret")
+		adaptResult = scalarToMixed(call.Dest, callDest)
 	case callDest != nil && !owner.ReturnType.Equal(callDest.Type()):
 		if !hostServiceArrayErasure(callDest.Type(), owner.ReturnType) && !hostServicePointerCompat(callDest.Type(), owner.ReturnType) {
 			return nil, false
 		}
 		callDest = fn.NewTemp(owner.ReturnType, "host_ret")
-		resultCast = &CastInst{Dest: call.Dest, Val: callDest, TargetType: call.Dest.Type()}
+		adaptResult = &CastInst{Dest: call.Dest, Val: callDest, TargetType: call.Dest.Type()}
 	}
 	replacement := append(preInsts, &CallInst{Dest: callDest, Callee: owner.Name, Args: args})
-	if resultCast != nil {
-		replacement = append(replacement, resultCast)
+	if adaptResult != nil {
+		replacement = append(replacement, adaptResult)
 	}
 	return replacement, true
 }

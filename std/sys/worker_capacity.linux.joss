@@ -1,0 +1,30 @@
+// Query the thread group leader, even if a worker initializes the cache.
+// sched_getaffinity returns a byte count, not the number of available CPUs.
+public func __joss_worker_query(int $page): int {
+    int $bytes = $page
+    while ($bytes > 0 && $bytes <= 2147483647) {
+        int $mask = __joss_os_alloc_pages($bytes)
+        guard ($mask != 0) : {
+            return 0
+        }
+        int $used = __joss_worker_affinity($mask, $bytes)
+        int $count = 0
+        unsafe {
+            ($used > 0 && $used <= $bytes && $used % 8 == 0) ? {
+                int $offset = 0
+                while ($offset < $used) {
+                    explicit * int $word = $mask + $offset
+                    $count = $count + __joss_affinity_bits(* $word)
+                    $offset = $offset + 8
+                }
+            }
+            __joss_os_free_pages($mask, $bytes)
+        }
+        // -EINVAL means the kernel needs a wider mask.
+        ($used != - 22) ? {
+            return $count
+        }
+        $bytes = $bytes + $bytes
+    }
+    return 0
+}

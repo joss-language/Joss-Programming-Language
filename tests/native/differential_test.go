@@ -3222,6 +3222,24 @@ print(await(async { return 7 }) === 7)
 	}
 }
 
+func TestDifferential_HeadRoute(t *testing.T) {
+	const source = `Router::head("/head", func(): string { return "pong" })
+public func main(): int {
+    print(__joss_http_dispatch("HEAD", "/head", {}, {}, ""))
+    return 0
+}`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "pong")
+}
+
+func TestDifferential_CancelWithoutWorker(t *testing.T) {
+	const source = `public func main(): int {
+    check_cancellation()
+    try { cancel(42) } catch ($e) { print(strval($e)) }
+    return 0
+}`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "JOSS-TYPE-002: cancel expects a Future")
+}
+
 func TestDifferential_NativeFutureCancellation(t *testing.T) {
 	const source = `
 var $started = make_chan()
@@ -5350,5 +5368,62 @@ func TestDifferential_NativeZipFixture(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDifferential_AwaitChecksDynamicValue(t *testing.T) {
+	const noTask = `public func waitFor(mixed $value): mixed {return await($value)}
+public func main(): int {
+    print(await(42) === null)
+    print(waitFor(4194304) === null)
+    print(waitFor("text") === null)
+    print(waitFor(null) === null)
+    print(waitFor(false) === null)
+    print(waitFor([1, 2]) === null)
+    print(waitFor({"a": 1}) === null)
+    return 0
+}`
+	const withTask = `public func waitFor(mixed $value): mixed {return await($value)}
+public func main(): int {
+    var $task = async {return 42}
+    print(waitFor(4194304) === null)
+    print(waitFor($task) === 42)
+    cancel($task)
+    print(waitFor($task) === 42)
+    print(await($task) === 42)
+    var $tasks = [$task]
+    print(await($tasks[0]) === 42)
+    print(waitFor("text") === null)
+    return 0
+}`
+	cli := wbBuildJossCLI(t)
+	assertJITAndAOTOutput(t, cli, noTask, "true true true true true true true")
+	assertJITAndAOTOutput(t, cli, withTask, "true true true true true true")
+}
+
+func TestDifferential_EmbeddedAssetTable(t *testing.T) {
+	cli := wbBuildJossCLI(t)
+	for _, embedded := range []bool{false, true} {
+		dir := t.TempDir()
+		if embedded {
+			if err := os.Mkdir(filepath.Join(dir, "public"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "public", "hello.txt"), []byte("hola"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const source = `public func main(): int {
+    print(__joss_get_embedded_asset("/hello.txt") == "hola")
+    print(__joss_get_embedded_asset("/absent.txt") == "")
+    return 0
+}`
+		if err := os.WriteFile(filepath.Join(dir, "main.joss"), []byte(source), 0600); err != nil {
+			t.Fatal(err)
+		}
+		out, stderr := jitAndAOTStreams(t, cli, dir)
+		if got, want := strings.Join(strings.Fields(out), " "), fmt.Sprintf("%t true", embedded); got != want || stderr != "" {
+			t.Fatalf("stdout=%q, stderr=%q, want %q", got, stderr, want)
+		}
 	}
 }

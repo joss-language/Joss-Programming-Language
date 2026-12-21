@@ -1,8 +1,8 @@
 // The free list owns idle events. A caller owns a checked-out event until
 // it has unlinked all waiters and timers and released the platform handle.
 extern "C" library "" {
-private func joss_sched_event_lock(): void
-private func joss_sched_event_unlock(): void
+public func joss_sched_event_lock(): void
+public func joss_sched_event_unlock(): void
 }
 
 private func __joss_sched_event_pool(int $headSlot, int $returned): int {

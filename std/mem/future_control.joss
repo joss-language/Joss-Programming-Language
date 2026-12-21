@@ -1,0 +1,36 @@
+extern "C" library "" {
+private func joss_future_cancel_store(int $slot): void
+private func joss_future_cancel_release(int $token): void
+}
+
+private func __joss_future_invalid(): void {
+    throw "JOSS-TYPE-002: cancel expects a Future"
+}
+
+// The allocator lock stays held from the head snapshot until the wakeup.
+// Only the first cancellation can signal an event. Entry and withdrawal of
+// both I/O and channel waits use this same lock, so the token remains live.
+private func __joss_future_cancel(int $candidate, int $head): void {
+    int $target = __joss_future_for_cancel($candidate, $head)
+    guard ($target > 0) : {
+        joss_future_cancel_release(0)
+        ($target == 0) ? {
+            __joss_future_invalid()
+        }
+        return
+    }
+    joss_future_cancel_store($target + 40)
+    int $token = 0
+    unsafe {
+        explicit * int $io = $target + 72
+        $token = * $io
+        ($token == 0) ? {
+            explicit * int $wait = $target + 48
+            int $event = * $wait
+            ($event != 0) ? {
+                joss_channel_event_signal($event)
+            }
+        }
+    }
+    joss_future_cancel_release($token)
+}

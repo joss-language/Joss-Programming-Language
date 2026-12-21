@@ -2,6 +2,8 @@ package ir
 
 import (
 	"fmt"
+
+	"github.com/jossecurity/joss/pkg/analyzer"
 	"github.com/jossecurity/joss/pkg/typesystem"
 )
 
@@ -1274,11 +1276,9 @@ func EliminateDeadFunctions(prog *Program) {
 	enqueue("__joss_init")
 	enqueue("__joss_init_static_globals")
 	enqueue("__joss_http_dispatch")
-	// The native scheduler calls these stdlib hooks directly under its queue lock.
-	enqueue("__joss_sched_worker_action")
-	enqueue("__joss_sched_queue_push")
-	enqueue("__joss_sched_queue_pop")
-	enqueue("__joss_sched_stack_pool")
+	for _, name := range analyzer.SchedulerRuntimeRoots() {
+		enqueue(name)
+	}
 	// These functions are invoked through callbacks registered by the LLVM
 	// prologue, so their edges are not represented by ordinary IR CallInsts.
 	for _, name := range []string{

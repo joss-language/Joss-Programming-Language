@@ -28,6 +28,9 @@ func prepareByteLibrary(name string, sources ...string) (*analyzer.PreparedProgr
 	}
 	env := analyzer.NewEnvironment()
 	env.Builtins["__joss_binary_length"] = analyzer.Callable{Name: "__joss_binary_length", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
+	if paths[managedHeapSource] {
+		env.Builtins["__joss_bit_and"] = analyzer.Callable{Name: "__joss_bit_and", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
+	}
 	return prepareEmbeddedLibrary(name, paths, env)
 }
 
@@ -98,19 +101,9 @@ func linkRuntimeFunction(prog *Program, name, source string, prepare func() (*an
 	if prog.Functions["fn_"+name] != nil {
 		return nil, fmt.Errorf("reserved runtime alias %s", name)
 	}
-	valid := func(f *Function) bool {
-		if f == nil || f.SourceFile != source || len(f.Params) != len(params) || !f.ReturnType.Equal(result) {
-			return false
-		}
-		for n, arg := range params {
-			if !f.Params[n].Type().Equal(arg) {
-				return false
-			}
-		}
-		return true
-	}
+	entry := runtimeEntry{name, source, result, params}
 	if f := prog.Functions[name]; f != nil {
-		if !valid(f) {
+		if !entry.matches(f) {
 			return nil, fmt.Errorf("invalid %s owner or ABI", name)
 		}
 		return prog, nil
@@ -128,7 +121,7 @@ func linkRuntimeFunction(prog *Program, name, source string, prepare func() (*an
 	if err != nil {
 		return nil, err
 	}
-	if !valid(library.Functions[name]) {
+	if !entry.matches(library.Functions[name]) {
 		return nil, fmt.Errorf("missing Joss owner %s", name)
 	}
 	linked := *prog

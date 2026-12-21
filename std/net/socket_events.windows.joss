@@ -1,0 +1,255 @@
+extern "win64" library "KERNEL32.dll" {
+private func __joss_win_CreateEventW(int $attributes, int $manual, int $initial, int $name): int
+private func __joss_win_ResetEvent(int $event): int
+}
+
+extern "win64" library "ws2_32.dll" {
+private func __joss_win_WSAEventSelect(int $fd, int $event, int $mask): int
+private func __joss_win_WSAGetLastError(): int
+private func __joss_win_ioctlsocket(int $fd, int $command, int $value): int
+private func __joss_win_getsockopt(int $fd, int $level, int $option, int $value, int $length): int
+}
+
+extern "C" library "" {
+private func __joss_win_socket_update(int $future, int $token): int
+private func __joss_win_socket_check(int $future): int
+private func __joss_win_socket_connect(int $fd, int $address, int $size): int
+private func __joss_win_socket_send(int $fd, int $address, int $size): int
+private func __joss_socket_wait_accept(int $fd): int
+private func __joss_socket_wait_read(int $fd, int $address, int $size): int
+private func __joss_win_socket_submit(int $future, int $work): int
+private func __joss_wait_windows_read(int $work): int
+}
+
+// Detach the event before clearing FIONBIO. An accepted descriptor inherits
+// its listener's event selection and must be restored before being adopted.
+private func __joss_win_socket_restore(int $fd, int $scratch): int {
+    int $status = - 1
+    unsafe {
+        explicit * int $value = $scratch
+        (* $value) = 0
+        int $detached = __joss_win_WSAEventSelect($fd, 0, 0)
+        int $mode = __joss_win_ioctlsocket($fd, 2147772030, $scratch)
+        ($detached == 0 && $mode == 0) ? {
+            $status = 0
+        }
+    }
+    return $status
+}
+
+// The first two words are ordered as required by WaitForMultipleObjects.
+// A pending connect is initiated just once. Verify both SO_ERROR and its
+// returned length before transferring the descriptor to the caller.
+private func __joss_win_socket_perform(int $fd, int $address, int $size, int $operation, int $work) : int {
+    unsafe {
+        ($operation == 2) ? {
+            (__joss_win_socket_connect($fd, $address, $size) == 0) ? {
+                return 0
+            }
+            (__joss_win_WSAGetLastError() != 10035) ? {
+                return - 1
+            }
+            int $ready = __joss_socket_tls_ready($fd, $work, 4)
+            ($ready <= 0) ? {
+                return $ready == 0 ? - 2 : - 1
+            }
+            explicit * int $option = $work + 16
+            (* $option) = (4 << 32) + 4294967295
+            (__joss_win_getsockopt($fd, 65535, 4103, $work + 16, $work + 20) == 0 && * $option == (4 << 32)) ? {
+                return 0
+            }
+            return - 1
+        }
+        explicit * int $network = $work
+        while (__joss_win_ResetEvent(* $network) != 0) {
+            int $result = - 1
+            ($operation == 1) ? {
+                $result = accept($fd, 0, 0)
+            } : {
+                $result = __joss_win_socket_send($fd, $address, $size)
+            }
+            ($result >= 0) ? {
+                return $result
+            }
+            // Only WSAEWOULDBLOCK can be retried after network readiness.
+            (__joss_win_WSAGetLastError() != 10035) ? {
+                return - 1
+            }
+            int $ready = __joss_socket_tls_ready($fd, $work, $operation == 1 ? 1 : 4)
+            ($ready <= 0) ? {
+                return $ready == 0 ? - 2 : - 1
+            }
+        }
+    }
+    return - 1
+}
+
+// Operations 0..2 are TLS handshake/read/write, 4..6 are TCP
+// send/accept/connect. The first two words hold the wait handles, followed
+// by one word of scratch space and the subscribed descriptor.
+private func __joss_socket_watch(int $work, int $socket, int $operation, int $future) : int {
+    guard ($work != 0 && $future != 0 && $operation >= 0 && $operation <= 6 && $operation != 3) : {
+        return - 1
+    }
+    bool $dial = $operation == 0 || $operation == 6
+    (__joss_win_socket_check($future) != 0) ? {
+        (!$dial) ? {
+            check_cancellation()
+        }
+        return - 2
+    }
+    int $fd = $socket
+    bool $tls = $operation < 3
+    ($tls) ? {
+        ($socket == 0) ? {
+            return - 1
+        }
+        unsafe {
+            explicit * int $descriptor = $socket + 8
+            $fd = * $descriptor
+        }
+    }
+    // TCP explicitly resets its event for each new attempt. TLS retries
+    // require an auto-reset event. The cancellation event is manual-reset.
+    int $net = __joss_win_CreateEventW(0, $tls ? 0 : 1, 0, 0)
+    ($net == 0) ? {
+        return - 1
+    }
+    int $cancel = __joss_win_CreateEventW(0, 1, 0, 0)
+    ($cancel == 0) ? {
+        CloseHandle($net)
+        return - 1
+    }
+    unsafe {
+        explicit * int $first = $work
+        explicit * int $second = $work + 8
+        explicit * int $subscribed = $work + 24
+        (* $first) = $net
+        (* $second) = $cancel
+        (* $subscribed) = $fd
+    }
+    // The low bit distinguishes a signal event from an OVERLAPPED.
+    (__joss_win_socket_update($future, $cancel + 1) == 0) ? {
+        CloseHandle($cancel)
+        CloseHandle($net)
+        (!$dial) ? {
+            check_cancellation()
+        }
+        return - 2
+    }
+    // TLS watches FD_READ | FD_WRITE | FD_CLOSE. TCP watches FD_ACCEPT |
+    // FD_CLOSE, FD_CONNECT or FD_WRITE | FD_CLOSE.
+    int $mask = $tls ? 35 : ($operation == 5 ? 40 : ($operation == 6 ? 16 : 34))
+    (__joss_win_WSAEventSelect($fd, $net, $mask) != 0) ? {
+        __joss_win_socket_update($future, 0)
+        CloseHandle($cancel)
+        CloseHandle($net)
+        return - 1
+    }
+    return 0
+}
+
+private func __joss_socket_unwatch(int $work, int $result, int $operation, int $future) : int {
+    int $status = $result
+    unsafe {
+        explicit * int $network = $work
+        explicit * int $cancel = $work + 8
+        explicit * int $subscribed = $work + 24
+        int $restore = __joss_win_socket_restore(* $subscribed, $work + 16)
+        ($operation == 5 && $result >= 0) ? {
+            ($restore != 0 || __joss_win_socket_restore($result, $work + 16) != 0) ? {
+                closesocket($result)
+                $status = - 1
+            }
+        }
+        ($restore != 0 && $result != - 2) ? {
+            $status = - 1
+        }
+        __joss_win_socket_update($future, 0)
+        CloseHandle(* $cancel)
+        CloseHandle(* $network)
+    }
+    // The owner of a pending connection releases it before rethrowing.
+    ($result == - 2 && $operation != 0 && $operation != 6) ? {
+        check_cancellation()
+    }
+    return $status
+}
+
+// The main thread retains the synchronous path, with no event allocation.
+private func __joss_win_socket_dispatch(int $fd, int $address, int $size, int $operation, int $work) : int {
+    guard ($work != 0 && $operation >= 1 && $operation <= 3) : {
+        return - 1
+    }
+    int $future = 0
+    unsafe {
+        explicit * int $worker = $work + 24
+        $future = * $worker
+    }
+    ($future == 0) ? {
+        ($operation == 1) ? {
+            return __joss_socket_wait_accept($fd)
+        }
+        ($operation == 2) ? {
+            return __joss_win_socket_connect($fd, $address, $size)
+        }
+        return __joss_win_socket_send($fd, $address, $size)
+    }
+    int $kind = $operation == 1 ? 5 : ($operation == 2 ? 6 : 4)
+    int $status = __joss_socket_watch($work, $fd, $kind, $future)
+    ($status != 0) ? {
+        return $status
+    }
+    int $result = __joss_win_socket_perform($fd, $address, $size, $operation, $work)
+    return __joss_socket_unwatch($work, $result, $kind, $future)
+}
+
+// The native caller lends an aligned OVERLAPPED record until completion.
+// Submission checks cancellation, calls WSARecv and publishes the record
+// under one lock. Wait for completion before unlinking even if cancelled.
+private func __joss_win_socket_read(int $fd, int $address, int $size, int $work) : int {
+    guard ($work != 0) : {
+        return - 1
+    }
+    int $future = 0
+    unsafe {
+        explicit * int $owner = $work
+        $future = * $owner
+    }
+    ($future == 0) ? {
+        return __joss_socket_wait_read($fd, $address, $size)
+    }
+    check_cancellation()
+    int $event = __joss_win_CreateEventW(0, 1, 0, 0)
+    ($event == 0) ? {
+        throw "unable to allocate a socket cancellation event"
+    }
+    unsafe {
+        explicit * int $descriptor = $work
+        explicit * int $internal = $work + 8
+        explicit * int $high = $work + 16
+        explicit * int $offset = $work + 24
+        explicit * int $handle = $work + 32
+        explicit * int $length = $work + 40
+        explicit * int $buffer = $work + 48
+        explicit * int $flags = $work + 56
+        (* $descriptor) = $fd
+        (* $internal) = 0
+        (* $high) = 0
+        (* $offset) = 0
+        (* $handle) = $event
+        (* $length) = $size
+        (* $buffer) = $address
+        (* $flags) = 0
+    }
+    int $result = __joss_win_socket_submit($future, $work)
+    ($result == 0) ? {
+        $result = __joss_wait_windows_read($work)
+        __joss_win_socket_update($future, 0)
+    }
+    CloseHandle($event)
+    ($result == - 995) ? {
+        check_cancellation()
+    }
+    return $result
+}

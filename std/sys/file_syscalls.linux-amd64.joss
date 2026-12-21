@@ -1,3 +1,15 @@
+public func __joss_file_syscall_unlink(string $path): int {
+    return __joss_syscall(87, $path)
+}
+
+public func __joss_file_syscall_rmdir(string $path): int {
+    return __joss_syscall(84, $path)
+}
+
+public func __joss_file_syscall_link(string $source, string $destination): int {
+    return __joss_syscall(86, $source, $destination)
+}
+
 public func __joss_file_syscall_resize(int $descriptor, int $size): int {
     return __joss_syscall(77, $descriptor, $size)
 }

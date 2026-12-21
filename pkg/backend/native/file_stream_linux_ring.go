@@ -57,28 +57,7 @@ func (b *MachineCodeBuilder) emitLinuxFileRing() {
 	b.emitStreamSyscall(linuxIORingEnter, 0)
 	b.emitX64Form("Return")
 
-	b.defineLabel("joss_file_ring_event")
-	b.emitX64Pair32("Xor32", x64RDI, x64RDI)
-	b.emitX64MoveInt(x64RSI, linuxEventFDFlags) // initial count = 0
-	b.emitStreamSyscall(290, 0)                 // eventfd2
-	b.emitX64Form("Return")
-
-	b.defineLabel("joss_file_ring_register") // rdi = event fd + 1; 0 clears
-	b.emitMovRAXData(dataOffGCWorkerFuture)
-	b.emitMovX64(1, 0)
-	b.emitFutureCancelLock(".file_ring_register")
-	b.emitMovX64(2, 7)
-	b.emitX64Form("SubtractSmall", x64RSP, 40)
-	b.emitCallLabel("fn___joss_future_io_update")
-	b.emitX64Form("AddSmall", x64RSP, 40)
-	b.emitLeaRDXData(dataOffGCAllocLock)
-	b.emitX64Form("Write32", x64RDX, 0)
-	b.emitX64Form("Return")
-
-	b.defineLabel("joss_file_ring_poll")
-	b.emitMovX64(1, 7)
-	b.emitJmpLabel("__joss_io_poll")
-	b.emitLinuxIOPoll()
+	b.emitLinuxFileProcessEvents()
 	b.defineLabel("joss_file_ring_load32")
 	b.emitX64Form("ReadRegister32", x64RAX, x64RDI)
 	b.emitX64Form("Return") // x86 loads already acquire
@@ -124,26 +103,7 @@ func (b *ARM64Builder) emitLinuxFileRing() {
 	b.emitStreamSyscall(linuxIORingEnter, 0)
 	b.emitRet(regX30)
 
-	b.defineLabel("joss_file_ring_event")
-	b.emitMovReg(regX0, regXZR)
-	b.emitLoadImm64(regX1, linuxEventFDFlags)
-	b.emitStreamSyscall(19, 0) // eventfd2
-	b.emitRet(regX30)
-
-	b.defineLabel("joss_file_ring_register")
-	b.emitMovReg(regX4, regX0) // event fd + 1; 0 clears
-	b.emitLoadDataAddr(regX5, dataOffGCWorkerFuture)
-	b.emitLdr(regX5, regX5, 0)
-	b.emitFutureCancelLock(".arm_file_ring_register")
-	b.emitProlog(16)
-	b.emitMovReg(regX3, regX4)
-	b.emitIOWaitUpdate(regX5, "")
-	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1)
-	b.emitEpilog(16)
-
-	b.defineLabel("joss_file_ring_poll")
-	b.emitBranch("__joss_io_poll")
-	b.emitLinuxIOPoll()
+	b.emitLinuxFileProcessEvents()
 	b.defineLabel("joss_file_ring_load32")
 	b.registers.write(&b.text, "arm64.LdarW", regX0, regX0) // ldar w0,[x0]
 	b.emitRet(regX30)

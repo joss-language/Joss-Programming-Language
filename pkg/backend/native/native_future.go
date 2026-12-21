@@ -18,8 +18,16 @@ const (
 	futexWakePrivate = 129
 )
 
-const futureCancelArgument = "JOSS-TYPE-002: cancel expects a Future"
-const futureCancelled = "ExecutionCancelled: task cancelled"
+// The image only includes the storage used by its linked wait and I/O adapters.
+func futureRecordBytes(target Target, prog *ir.Program) uint32 {
+	if usesFutureIOCancellation(target, prog) {
+		return futureIOBytes
+	}
+	if usesFutureCompletion(prog) {
+		return futureBytes
+	}
+	return futureCompleted
+}
 
 func usesFutureCompletion(prog *ir.Program) bool {
 	return programUsesAny(prog, "fn_async") && programUsesAny(prog, "fn_await")
@@ -30,7 +38,7 @@ func usesCancellableTasks(prog *ir.Program) bool {
 }
 
 func usesLinuxIOCancellation(target Target, prog *ir.Program) bool {
-	return target.OS == "linux" && usesCancellableTasks(prog)
+	return (target.OS == "linux" || target.OS == "android") && usesCancellableTasks(prog)
 }
 
 func usesWindowsIOCancellation(target Target, prog *ir.Program) bool {
@@ -58,8 +66,7 @@ func (b *MachineCodeBuilder) emitFutureCancellation() {
 	b.emitJeLabel(".future_cancel_check_done")
 	b.emitX64Form("CompareAt", x64RAX, uint32(futureCancelOffset), 0)
 	b.emitJeLabel(".future_cancel_check_done")
-	b.emitLeaRCXString(futureCancelled)
-	b.emitJmpLabel("__joss_rt_throw")
+	b.emitJmpLabel("fn___joss_future_cancelled")
 	b.defineLabel(".future_cancel_check_done")
 	b.emitX64Pair32("Xor32", x64RAX, x64RAX)
 	b.emitX64Form("Return")
@@ -76,53 +83,31 @@ func (b *MachineCodeBuilder) emitFutureCancellation() {
 
 func (b *MachineCodeBuilder) emitFutureCancelRequest() {
 	b.defineLabel("fn_cancel")
+	if !usesFutureIOCancellation(b.target, b.prog) {
+		b.emitJmpLabel("fn___joss_future_invalid")
+		return
+	}
 	b.emitFutureCancelLock(".future_cancel")
 	b.emitMovRDXData(dataOffGCHead)
-	b.emitX64Form("SubtractSmall", x64RSP, 40)
-	b.emitCallLabel("fn___joss_future_for_cancel")
-	b.emitX64Form("AddSmall", x64RSP, 40)
-	b.emitLeaRDXData(dataOffGCAllocLock)
+	b.emitJmpLabel("fn___joss_future_cancel")
+
+	b.defineLabel("joss_future_cancel_store")
+	b.emitX64Form("Write32At", x64RCX, 0, 1) // release-store
+	b.emitX64Form("Return")
+
+	// A nonzero OS token is consumed before releasing the lock.
+	b.defineLabel("joss_future_cancel_release")
+	b.emitMovX64(0, 1)
 	b.emitX64Form("Test", x64RAX, x64RAX)
-	b.emitJeLabel(".future_cancel_bad_argument")
-	b.emitJlLabel(".future_cancel_release")
-	b.emitMovX64(1, 0)
-	b.emitX64Form("Write32At", x64RCX, uint32(futureCancelOffset), 1) // release-store
-	if usesFutureIOCancellation(b.target, b.prog) {
-		b.emitX64Memory("Load", x64RAX, x64RCX, int32(futureIOEvent))
-		b.emitX64Form("Test", x64RAX, x64RAX)
-		if usesDarwinProcessCancellation(b.target, b.prog) {
-			b.emitJlLabel("__joss_darwin_cancel_process_io")
-		}
-		b.emitJneLabel("__joss_cancel_socket_io")
+	if usesDarwinProcessCancellation(b.target, b.prog) {
+		b.emitJlLabel("__joss_darwin_cancel_process_io")
 	}
-	if b.programUsesAny("joss_channel_event_register") || usesFutureCompletion(b.prog) {
-		b.emitX64Memory("Load", x64RCX, x64RCX, int32(futureWaitEvent)) // rcx = registered event
-		b.emitX64Form("Test", x64RCX, x64RCX)
-		b.emitJeLabel(".future_cancel_release")
-		if b.target.OS != "windows" {
-			b.emitX64Register("Push", x64RDI, x64RSI)
-			b.emitX64Form("SubtractSmall", x64RSP, 8)
-			b.emitX64Form("Mov", x64RDI, x64RCX) // preserve rdi/rsi; SysV arg 1
-		} else {
-			b.emitX64Form("SubtractSmall", x64RSP, 40)
-		}
-		b.emitCallLabel("joss_channel_event_signal")
-		if b.target.OS != "windows" {
-			b.emitX64Form("AddSmall", x64RSP, 8)
-			b.emitX64Register("Pop", x64RSI, x64RDI)
-		} else {
-			b.emitX64Form("AddSmall", x64RSP, 40)
-		}
-		b.emitLeaRDXData(dataOffGCAllocLock)
-	}
+	b.emitJneLabel("__joss_cancel_socket_io")
+	b.emitLeaRDXData(dataOffGCAllocLock)
 	b.defineLabel(".future_cancel_release")
 	b.emitX64Form("Write32", x64RDX, 0)
 	b.emitX64Pair32("Xor32", x64RAX, x64RAX)
-	b.emitX64Form("Return") // unlock; return
-	b.defineLabel(".future_cancel_bad_argument")
-	b.emitX64Form("Write32", x64RDX, 0)
-	b.emitLeaRCXString(futureCancelArgument)
-	b.emitJmpLabel("__joss_rt_throw")
+	b.emitX64Form("Return")
 }
 
 func (b *ARM64Builder) emitFutureCancellation() {
@@ -138,8 +123,7 @@ func (b *ARM64Builder) emitFutureCancellation() {
 	b.registers.write(&b.text, "arm64.LdarW", regX0, regX0) // ldar w0,[x0]
 	b.emitCmp(regX0, regXZR)
 	b.emitBranchCond(condEQ, ".arm_future_cancel_check_done")
-	b.emitLoadStringAddr(regX0, futureCancelled)
-	b.emitBranch("__joss_rt_throw")
+	b.emitBranch("fn___joss_future_cancelled")
 	b.defineLabel(".arm_future_cancel_check_done")
 	b.emitRet(regX30)
 	if usesLinuxIOCancellation(b.target, b.prog) {
@@ -155,48 +139,30 @@ func (b *ARM64Builder) emitFutureCancellation() {
 
 func (b *ARM64Builder) emitFutureCancelRequest() {
 	b.defineLabel("fn_cancel")
+	if !usesFutureIOCancellation(b.target, b.prog) {
+		b.emitBranch("fn___joss_future_invalid")
+		return
+	}
 	b.emitFutureCancelLock(".arm_future_cancel")
 	b.emitLoadDataAddr(regX1, dataOffGCHead)
 	b.emitLdr(regX1, regX1, 0)
-	b.emitSubImm(regSP, regSP, 16)
-	b.emitStr(regX30, regSP, 8)
-	b.emitCall("fn___joss_future_for_cancel")
-	b.emitLdr(regX30, regSP, 8)
-	b.emitAddImm(regSP, regSP, 16)
-	b.emitLoadDataAddr(regX1, dataOffGCAllocLock)
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_future_cancel_bad_argument")
-	b.emitBranchCond(condLT, ".arm_future_cancel_release")
-	b.emitAddImm(regX0, regX0, futureCancelOffset)
+	b.emitBranch("fn___joss_future_cancel")
+
+	b.defineLabel("joss_future_cancel_store")
 	b.emitLoadImm64(regX2, 1)
-	b.registers.write(&b.text, "arm64.StlrW", regX2, regX0) // stlr w2,[x0]
-	if usesFutureIOCancellation(b.target, b.prog) {
-		b.emitLdr(regX3, regX0, futureIOEvent-futureCancelOffset)
-		b.emitCmp(regX3, regXZR)
-		if usesDarwinProcessCancellation(b.target, b.prog) {
-			b.emitBranchCond(condLT, "__joss_darwin_cancel_process_io")
-		}
-		b.emitBranchCond(condNE, "__joss_cancel_socket_io")
-	}
-	if b.programUsesAny("joss_channel_event_register") || usesFutureCompletion(b.prog) {
-		b.emitLdr(regX0, regX0, futureWaitEvent-futureCancelOffset)
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condEQ, ".arm_future_cancel_release")
-		b.emitProlog(16)
-		b.emitCall("joss_channel_event_signal")
-		b.emitLoadDataAddr(regX1, dataOffGCAllocLock)
-		b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1) // stlr wzr,[x1]
-		b.emitMovReg(regX0, regXZR)
-		b.emitEpilog(16)
-	}
-	b.defineLabel(".arm_future_cancel_release")
-	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1) // stlr wzr,[x1] (unlock)
-	b.emitMovReg(regX0, regXZR)
+	b.registers.write(&b.text, "arm64.StlrW", regX2, regX0)
 	b.emitRet(regX30)
-	b.defineLabel(".arm_future_cancel_bad_argument")
-	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1) // stlr wzr,[x1] (unlock)
-	b.emitLoadStringAddr(regX0, futureCancelArgument)
-	b.emitBranch("__joss_rt_throw")
+
+	b.defineLabel("joss_future_cancel_release")
+	b.emitMovReg(regX3, regX0)
+	b.emitCmp(regX3, regXZR)
+	if usesDarwinProcessCancellation(b.target, b.prog) {
+		b.emitBranchCond(condLT, "__joss_darwin_cancel_process_io")
+	}
+	b.emitBranchCond(condNE, "__joss_cancel_socket_io")
+	b.emitLoadDataAddr(regX1, dataOffGCAllocLock)
+	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1)
+	b.emitRet(regX30)
 }
 
 func (b *MachineCodeBuilder) emitFutureCancelLock(label string) {

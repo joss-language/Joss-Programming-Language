@@ -1,0 +1,21 @@
+// Open all streams with O_CLOEXEC. Use O_APPEND for kernel-atomic append
+// and O_EXCL for the private staging file used by installFileNew.
+public func __joss_file_open_flags(int $mode): int {
+    int $cloexec = 524288
+    ($mode == 0) ? {
+        return $cloexec
+    }
+    ($mode == 1) ? {
+        return $cloexec + 577
+    }
+    ($mode == 2) ? {
+        return $cloexec + 1089
+    }
+    ($mode == 3) ? {
+        return $cloexec + 2
+    }
+    ($mode == 4) ? {
+        return $cloexec + 193
+    }
+    return - 1
+}

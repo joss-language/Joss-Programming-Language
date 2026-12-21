@@ -2,22 +2,30 @@ extern "win64" library "KERNEL32.dll" {
 private func MultiByteToWideChar(int $page, int $flags, string $input, int $count, int $output, int $capacity): int
 private func CreateDirectoryW(int $path, int $security): int
 private func GetFileAttributesW(int $path): int
-private func CreateFileA(string $path, int $access, int $share, int $security, int $creation, int $flags, int $template): int
+private func __joss_win_DeleteFileA(string $path): int
+private func __joss_win_MoveFileExA(string $source, string $destination, int $flags): int
 private func SetFileInformationByHandle(int $handle, int $kind, int $value, int $bytes): int
 private func LockFileEx(int $handle, int $flags, int $reserved, int $lengthLow, int $lengthHigh, int $overlapped): int
 private func UnlockFileEx(int $handle, int $reserved, int $lengthLow, int $lengthHigh, int $overlapped): int
 private func GetLastError(): int
 }
 
-public func __joss_file_open_lockable(string $path, bool $writable): int {
-    int $handle = 0
+public func __joss_file_remove(string $path): int {
+    int $ok = 0
     unsafe {
-        // Existing file, shared for read and write. Use a synchronous handle
-        // so the OS cannot retain the OVERLAPPED after the call returns.
-        $handle = CreateFileA($path, $writable ? 3221225472 : 2147483648, 3, 0, 3, 128, 0)
+        $ok = __joss_win_DeleteFileA($path)
     }
-    // The return is a Win64 HANDLE. Its low bits are reserved by Joss streams.
-    return $handle == - 1 ? 0 : $handle
+    return $ok != 0 ? 0 : - 1
+}
+
+// MOVEFILE_WRITE_THROUGH without MOVEFILE_REPLACE_EXISTING. A successful
+// move consumes the staging name, unlike a POSIX hard link.
+public func __joss_file_install_new(string $source, string $destination): int {
+    int $ok = 0
+    unsafe {
+        $ok = __joss_win_MoveFileExA($source, $destination, 8)
+    }
+    return $ok != 0 ? 1 : - 1
 }
 
 public func __joss_file_resize(int $stream, int $size): int {

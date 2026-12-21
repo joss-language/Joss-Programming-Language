@@ -1,0 +1,4 @@
+public func __joss_worker_affinity(int $mask, int $bytes): int {
+    int $pid = __joss_syscall(39)
+    return __joss_syscall(204, $pid, $bytes, $mask)
+}

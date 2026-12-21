@@ -84,7 +84,7 @@ const (
 	condAL uint32 = 14 // Always
 )
 
-// ARM64Builder produce código máquina nativo AArch64 (ARMv8-A) directamente desde Joss Native IR.
+// ARM64Builder produce cÃ³digo mÃ¡quina nativo AArch64 (ARMv8-A) directamente desde Joss Native IR.
 type ARM64Builder struct {
 	nativeImage
 	target             Target
@@ -97,7 +97,7 @@ type ARM64Builder struct {
 	seedTables         map[string][]map[string]string
 }
 
-// NewARM64Builder inicializa un generador de código AArch64 puro.
+// NewARM64Builder inicializa un generador de cÃ³digo AArch64 puro.
 func NewARM64Builder(target Target, guiMode bool) *ARM64Builder {
 	b := &ARM64Builder{
 		target:      target,
@@ -208,7 +208,7 @@ func (b *ARM64Builder) UsesExtendedStdlib() bool {
 }
 
 // -----------------------------------------------------------------------------
-// Emisión de Instrucciones AArch64 (Little-Endian de 32 bits)
+// EmisiÃ³n de Instrucciones AArch64 (Little-Endian de 32 bits)
 // -----------------------------------------------------------------------------
 
 func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
@@ -444,13 +444,11 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	}
 	if b.hasRelocTarget("fn_async", "fn_await") {
 		publishCompletion := usesFutureCompletion(b.prog)
-		taskBytes := uint64(futureCompleted)
-		if publishCompletion {
-			taskBytes = futureBytes
-			b.emitFutureAwait(b.programUsesAny("fn_cancel"))
+		if publishCompletion || b.programUsesAny("fn___joss_future_checked") {
+			b.emitFutureWaitLock()
 		}
-		if usesFutureIOCancellation(b.target, b.prog) {
-			taskBytes = futureIOBytes
+		if publishCompletion {
+			b.emitFutureAwait(b.programUsesAny("fn_cancel"))
 		}
 		b.emitFutureInvoke()
 		b.emitSchedulerPrimitives()
@@ -459,47 +457,24 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitLoadDataAddr(regX1, dataOffGCThreadsStarted)
 		b.emitLoadImm64(regX2, 1)
 		b.emitStr(regX2, regX1, 0)
-		b.emitProlog(48)
-		b.emitStr(regX19, regSP, 32)
-		b.emitStr(regX20, regSP, 40)
-		b.emitMovReg(regX19, regX0) // fnPtr
-		b.emitLoadImm64(regX0, taskBytes)
-		b.emitCall("__joss_gc_alloc") // futures may be awaited after their creating request
-		b.emitMovReg(regX20, regX0)   // taskBox
-		b.emitSubImm(regX1, regX20, 8)
-		b.emitLdr(regX2, regX1, 0)
-		b.emitLoadImm64(regX3, nativeGCFutureFlag)
-		b.registers.write(&b.text, "arm64.Orr", regX2, regX2, regX3) // orr x2, x2, x3
-		b.emitStr(regX2, regX1, 0)
-		b.emitStr(regX19, regX20, 0)
+		b.emitLoadDataAddr(regX1, dataOffRequestState)
+		b.emitLoadImm64(regX2, uint64(futureRecordBytes(b.target, b.prog)))
+		b.emitBranch("fn___joss_future_start")
+
+		b.defineLabel("joss_future_reserve")
 		b.emitGCWorkerCountChange(".arm_async_gc_reserve", true)
 		b.emitLoadDataAddr(regX1, dataOffThreadContextKey)
-		b.emitLdr(regX2, regX1, 0)
-		b.emitCmp(regX2, regXZR)
-		b.emitBranchCond(condEQ, ".arm_async_start_failed")
-		b.emitMovReg(regX0, regX20)
-		b.emitCall("__joss_sched_spawn")
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condEQ, ".arm_async_start_failed")
-		b.emitLoadDataAddr(regX0, dataOffRequestState)
-		b.emitCall("fn___joss_request_publish")
-		b.emitMovReg(regX0, regX20)
-		b.emitLdr(regX19, regSP, 32)
-		b.emitLdr(regX20, regSP, 40)
-		b.emitEpilog(48)
-		b.defineLabel(".arm_async_start_failed")
+		b.emitLdr(regX0, regX1, 0)
+		b.emitRet(regX30)
+		b.defineLabel("joss_future_rollback")
 		b.emitGCWorkerCountChange(".arm_async_gc_release", false)
-		b.emitLoadStringAddr(regX0, nativeThreadStartError)
-		b.emitCall("__joss_rt_throw")
+		b.emitRet(regX30)
 
 		b.defineLabel("fn_await")
 		b.emitCmp(regX0, regXZR)
 		b.emitBranchCond(condEQ, ".arm_await_null")
 		b.emitProlog(32)
 		b.emitStr(regX19, regSP, 16)
-		b.emitCall("joss_unbox_value")
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condEQ, ".arm_await_zero")
 		b.emitMovReg(regX19, regX0)
 		if publishCompletion {
 			b.emitCall("__joss_future_await_ready")
@@ -510,7 +485,6 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 		b.emitCmp(regX0, regXZR)
 		b.emitBranchCond(condNE, ".arm_await_failure")
 		b.emitLdr(regX0, regSP, 24)
-		b.defineLabel(".arm_await_zero")
 		b.emitLdr(regX19, regSP, 16)
 		b.emitEpilog(32)
 		b.defineLabel(".arm_await_failure")
@@ -679,7 +653,7 @@ func (b *ARM64Builder) emitNativeTime() {
 }
 
 // -----------------------------------------------------------------------------
-// Emisión de Funciones IR en AArch64
+// EmisiÃ³n de Funciones IR en AArch64
 // -----------------------------------------------------------------------------
 
 type arm64FrameLayout struct {
@@ -1122,13 +1096,6 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 			}
 			return nil
 		}
-		if i.BuiltinID == "__joss_get_embedded_asset" && b.prog.Functions[i.BuiltinID] == nil {
-			b.emitLoadStringAddr(regX0, "")
-			if i.Dest != nil {
-				b.emitStoreTempReg(layout, regX0, i.Dest)
-			}
-			return nil
-		}
 		// Value-kind depends on the full array/map representation helpers emitted
 		// with the extended stdlib on ARM64, even though it is a native builtin.
 		if i.BuiltinID == "__joss_value_kind" || isExtendedStdlibCallee(i.BuiltinID) || !isNativeBuiltin(i.BuiltinID) {
@@ -1174,9 +1141,6 @@ func (b *ARM64Builder) emitInstruction(fn *ir.Function, layout *arm64FrameLayout
 		return fmt.Errorf("%s", analyzer.FormatCapabilityError("host service "+i.ClassName+"::"+i.MethodName))
 
 	case *ir.CallInst:
-		if i.Callee == "joss_register_embedded_asset_resolver" {
-			return nil
-		}
 		targetLabel, err := b.callTarget("direct", i.Callee, i.Args)
 		if err != nil {
 			return err
@@ -1399,9 +1363,6 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	if b.programUsesAny("joss_raw_map", "joss_raw_unmap", "joss_raw_zero", "joss_raw_copy") {
 		b.emitRawMemoryPrimitives()
 	}
-	if b.programUsesAny("joss_file_remove") {
-		b.emitFileRemove()
-	}
 	// Pass thread-local slots to the shared arena operations.
 	arenaArgs := func(op string) {
 		if op != "switch" {
@@ -1506,130 +1467,64 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 	b.emitLdr(regX21, regSP, 32)
 	b.emitEpilog(48)
 
-	indexedGC := hasProgramFunction(b.prog, "__joss_gc_mark_native")
-	if !indexedGC {
-		// __joss_gc_mark_ptr(x0 = candidate, x1 = depth)
-		b.defineLabel("__joss_gc_mark_ptr")
-		b.emitLoadImm64(regX2, 0x10000)
-		b.emitCmp(regX0, regX2)
-		b.emitBranchCond(condLT, ".arm_gc_mark_ret")
-		b.registers.write(&b.text, "arm64.LsrImm", regX16, regX0, 48) // lsr x16, x0, #48
-		b.emitCmp(regX16, regXZR)
-		b.emitBranchCond(condNE, ".arm_gc_mark_ret")
-		b.emitLoadDataAddr(regX3, dataOffGCHead)
-		b.emitLdr(regX2, regX3, 0)
-		b.defineLabel(".arm_gc_mark_find_loop")
-		b.emitCmp(regX2, regXZR)
-		b.emitBranchCond(condEQ, ".arm_gc_mark_ret")
-		b.emitAddImm(regX4, regX2, 24)
-		b.emitCmp(regX0, regX4)
-		b.emitBranchCond(condCC, ".arm_gc_mark_find_next")
-		b.emitLdr(regX5, regX2, 8)
-		b.emitAdd(regX5, regX4, regX5)
-		b.emitCmp(regX0, regX5)
-		b.emitBranchCond(condCS, ".arm_gc_mark_find_next")
-		b.emitLdr(regX6, regX2, 16)
-		b.emitLoadImm64(regX7, 1)
-		b.emitAndW(regX8, regX6, regX7)
-		b.emitCmp(regX8, regXZR)
-		b.emitBranchCond(condNE, ".arm_gc_mark_ret")
-		b.registers.write(&b.text, "arm64.Orr", regX6, regX6, regX7) // orr x6, x6, x7
-		b.emitStr(regX6, regX2, 16)
-		b.emitLoadImm64(regX7, nativeGCBytesFlag)
-		b.emitAndW(regX8, regX6, regX7)
-		b.emitCmp(regX8, regXZR)
-		b.emitBranchCond(condNE, ".arm_gc_mark_ret")
-		b.emitCmpImm(regX1, 24)
-		b.emitBranchCond(condCS, ".arm_gc_mark_ret")
-		b.emitProlog(48)
+	// A raw collection is linked only with the verified indexed marker.
+	if b.programUsesAny("joss_memory_gc_collect_raw") {
+		parkedGC := b.usesAsync
+		b.defineLabel("joss_memory_gc_collect_raw")
+		if parkedGC {
+			b.emitLoadDataAddr(regX1, dataOffGCWorkerFuture)
+			b.emitLdr(regX0, regX1, 0) // only the entry thread coordinates
+		} else {
+			b.emitLoadDataAddr(regX1, dataOffGCActiveThreads)
+			b.registers.write(&b.text, "arm64.Ldar", regX0, regX1) // ldar x0, [x1], acquiring published task results
+		}
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condNE, ".arm_gc_collect_unavailable")
+		b.emitLoadDataAddr(regX1, dataOffActiveArena)
+		b.emitLdr(regX0, regX1, 0)
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condNE, ".arm_gc_collect_unavailable")
+		b.emitLoadDataAddr(regX1, dataOffRequestState)
+		b.emitLdr(regX0, regX1, 0)
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condNE, ".arm_gc_collect_unavailable")
+		b.emitLoadDataAddr(regX1, dataOffGCCollecting)
+		b.emitLdr(regX0, regX1, 0)
+		b.emitCmp(regX0, regXZR)
+		b.emitBranchCond(condEQ, ".arm_gc_collect_go")
+		b.defineLabel(".arm_gc_collect_unavailable")
+		b.emitLoadImm64(regX0, 0)
+		b.emitRet(regX30)
+		b.defineLabel(".arm_gc_collect_go")
+		if parkedGC {
+			b.emitGCParkedLock(".arm_gc_collect_lock")
+			b.emitLoadDataAddr(regX1, dataOffGCActiveThreads)
+			b.registers.write(&b.text, "arm64.Ldar", regX0, regX1) // ldar x0, [x1]
+			b.emitLoadDataAddr(regX1, dataOffGCParkedCount)
+			b.emitLdr(regX2, regX1, 0)
+			b.emitCmp(regX0, regX2)
+			b.emitBranchCond(condEQ, ".arm_gc_collect_all_parked")
+			b.emitGCParkedUnlock()
+			b.emitBranch(".arm_gc_collect_unavailable")
+			b.defineLabel(".arm_gc_collect_all_parked")
+			b.emitLoadDataAddr(regX1, dataOffGCCollecting)
+		}
+		b.emitLoadImm64(regX2, 1)
+		b.emitStr(regX2, regX1, 0)
+		b.emitProlog(160)
 		b.emitStr(regX19, regSP, 16)
 		b.emitStr(regX20, regSP, 24)
 		b.emitStr(regX21, regSP, 32)
-		b.emitMovReg(regX19, regX4) // cur
-		b.emitMovReg(regX20, regX5) // end
-		b.emitAddImm(regX21, regX1, 1)
-		b.defineLabel(".arm_gc_mark_scan")
-		b.emitAddImm(regX3, regX19, 8)
-		b.emitCmp(regX3, regX20)
-		b.emitBranchCond(condHI, ".arm_gc_mark_scan_done")
-		b.emitLdr(regX0, regX19, 0)
-		b.emitMovReg(regX1, regX21)
-		b.emitCall("__joss_gc_mark_ptr")
-		b.emitAddImm(regX19, regX19, 8)
-		b.emitBranch(".arm_gc_mark_scan")
-		b.defineLabel(".arm_gc_mark_scan_done")
-		b.emitLdr(regX19, regSP, 16)
-		b.emitLdr(regX20, regSP, 24)
-		b.emitLdr(regX21, regSP, 32)
-		b.emitEpilog(48)
-		b.defineLabel(".arm_gc_mark_ret")
-		b.emitRet(regX30)
-		b.defineLabel(".arm_gc_mark_find_next")
-		b.emitLdr(regX2, regX2, 0)
-		b.emitBranch(".arm_gc_mark_find_loop")
-	}
-
-	// joss_memory_gc_collect_raw() -> x0 = freed count
-	parkedGC := b.usesAsync && indexedGC
-	pacingGC := hasProgramFunction(b.prog, "__joss_gc_pace_native")
-	b.defineLabel("joss_memory_gc_collect_raw")
-	if parkedGC {
-		b.emitLoadDataAddr(regX1, dataOffGCWorkerFuture)
-		b.emitLdr(regX0, regX1, 0) // only the entry thread coordinates
-	} else {
-		b.emitLoadDataAddr(regX1, dataOffGCActiveThreads)
-		b.registers.write(&b.text, "arm64.Ldar", regX0, regX1) // ldar x0, [x1], acquiring published task results
-	}
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condNE, ".arm_gc_collect_unavailable")
-	b.emitLoadDataAddr(regX1, dataOffActiveArena)
-	b.emitLdr(regX0, regX1, 0)
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condNE, ".arm_gc_collect_unavailable")
-	b.emitLoadDataAddr(regX1, dataOffRequestState)
-	b.emitLdr(regX0, regX1, 0)
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condNE, ".arm_gc_collect_unavailable")
-	b.emitLoadDataAddr(regX1, dataOffGCCollecting)
-	b.emitLdr(regX0, regX1, 0)
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_gc_collect_go")
-	b.defineLabel(".arm_gc_collect_unavailable")
-	b.emitLoadImm64(regX0, 0)
-	b.emitRet(regX30)
-	b.defineLabel(".arm_gc_collect_go")
-	if parkedGC {
-		b.emitGCParkedLock(".arm_gc_collect_lock")
-		b.emitLoadDataAddr(regX1, dataOffGCActiveThreads)
-		b.registers.write(&b.text, "arm64.Ldar", regX0, regX1) // ldar x0, [x1]
-		b.emitLoadDataAddr(regX1, dataOffGCParkedCount)
-		b.emitLdr(regX2, regX1, 0)
-		b.emitCmp(regX0, regX2)
-		b.emitBranchCond(condEQ, ".arm_gc_collect_all_parked")
-		b.emitGCParkedUnlock()
-		b.emitBranch(".arm_gc_collect_unavailable")
-		b.defineLabel(".arm_gc_collect_all_parked")
-		b.emitLoadDataAddr(regX1, dataOffGCCollecting)
-	}
-	b.emitLoadImm64(regX2, 1)
-	b.emitStr(regX2, regX1, 0)
-	b.emitProlog(160)
-	b.emitStr(regX19, regSP, 16)
-	b.emitStr(regX20, regSP, 24)
-	b.emitStr(regX21, regSP, 32)
-	b.emitStr(regX22, regSP, 40)
-	b.emitStr(regX23, regSP, 48)
-	b.emitStr(regX24, regSP, 56)
-	b.emitStr(regX25, regSP, 64)
-	b.emitStr(regX26, regSP, 72)
-	b.emitStr(regX27, regSP, 80)
-	b.emitStr(regX28, regSP, 88)
-	if pacingGC {
+		b.emitStr(regX22, regSP, 40)
+		b.emitStr(regX23, regSP, 48)
+		b.emitStr(regX24, regSP, 56)
+		b.emitStr(regX25, regSP, 64)
+		b.emitStr(regX26, regSP, 72)
+		b.emitStr(regX27, regSP, 80)
+		b.emitStr(regX28, regSP, 88)
 		b.emitCall(gcClockLabel)
 		b.emitLoadDataAddr(regX1, dataOffGCStartedNS)
 		b.emitStr(regX0, regX1, 0)
-	}
-	if indexedGC {
 		b.registers.write(&b.text, "arm64.AddImm", regX19, regSP, 0) // mov x19, sp
 		b.emitStr(regX19, regSP, 96)
 		b.emitLoadDataAddr(regX1, dataOffStackBottom)
@@ -1660,133 +1555,12 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 		b.emitCall("fn___joss_gc_mark_native")
 		b.emitCmp(regX0, regXZR)
 		b.emitBranchCond(condEQ, ".arm_gc_collect_abort")
-	} else {
-		// Scan stack [sp .. dataOffStackBottom]
-		b.registers.write(&b.text, "arm64.AddImm", regX19, regSP, 0) // mov x19, sp
-		b.emitLoadDataAddr(regX1, dataOffStackBottom)
-		b.emitLdr(regX20, regX1, 0)
-		b.defineLabel(".arm_gc_scan_stack")
-		b.emitCmp(regX19, regX20)
-		b.emitBranchCond(condCS, ".arm_gc_scan_globals")
-		b.emitLdr(regX0, regX19, 0)
-		b.emitLoadImm64(regX1, 0)
-		b.emitCall("__joss_gc_mark_ptr")
-		b.emitAddImm(regX19, regX19, 8)
-		b.emitBranch(".arm_gc_scan_stack")
-		b.defineLabel(".arm_gc_scan_globals")
-		b.emitLoadDataAddr(regX19, nativeGlobalDataStart)
-		b.emitLoadDataAddr(regX20, dataFixedSize)
-		b.defineLabel(".arm_gc_scan_global_loop")
-		b.emitCmp(regX19, regX20)
-		b.emitBranchCond(condCS, ".arm_gc_scan_rt")
-		b.emitLdr(regX0, regX19, 0)
-		b.emitLoadImm64(regX1, 0)
-		b.emitCall("__joss_gc_mark_ptr")
-		b.emitAddImm(regX19, regX19, 8)
-		b.emitBranch(".arm_gc_scan_global_loop")
-		b.defineLabel(".arm_gc_scan_rt")
-		for offset := dataOffTaskRoots; offset < dataOffTaskRootsEnd; offset += 8 {
-			b.emitLoadDataAddr(regX0, offset)
-			b.emitLdr(regX0, regX0, 0)
-			b.emitMovReg(regX1, regXZR)
-			b.emitCall("__joss_gc_mark_ptr")
-		}
-		b.emitLoadDataAddr(regX19, dataOffGranDBTables)
-		b.emitLoadDataAddr(regX20, dataOffGCThreadsStarted)
-		b.defineLabel(".arm_gc_scan_rt_loop")
-		b.emitCmp(regX19, regX20)
-		b.emitBranchCond(condCS, ".arm_gc_sweep")
-		b.emitLdr(regX0, regX19, 0)
-		b.emitLoadImm64(regX1, 0)
-		b.emitCall("__joss_gc_mark_ptr")
-		b.emitAddImm(regX19, regX19, 8)
-		b.emitBranch(".arm_gc_scan_rt_loop")
-	}
-
-	// Sweep: x19 = prev, x20 = cur, x21 = freedCount, x22 = nxt
-	b.defineLabel(".arm_gc_sweep")
-	b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
-	b.emitLdr(regX28, regX1, 0) // bytes before sweep
-	b.emitLoadImm64(regX19, 0)
-	b.emitLoadImm64(regX21, 0)
-	b.emitLoadDataAddr(regX1, dataOffGCHead)
-	b.emitLdr(regX20, regX1, 0)
-	b.defineLabel(".arm_gc_sweep_loop")
-	b.emitCmp(regX20, regXZR)
-	b.emitBranchCond(condEQ, ".arm_gc_sweep_done")
-	b.emitLdr(regX22, regX20, 0)
-	b.emitLdr(regX2, regX20, 16)
-	b.emitLoadImm64(regX3, 1)
-	b.emitAndW(regX4, regX2, regX3)
-	b.emitCmp(regX4, regXZR)
-	b.emitBranchCond(condEQ, ".arm_gc_sweep_unmarked")
-	b.emitLoadImm64(regX3, 0xFFFFFFFFFFFFFFFE)
-	b.registers.write(&b.text, "arm64.AndMask3FFFFFFFFFFFFFFE", regX2, regX2) // and x2, x2, #0x3FFFFFFFFFFFFFFE
-	b.emitStr(regX2, regX20, 16)
-	b.emitMovReg(regX19, regX20)
-	b.emitBranch(".arm_gc_sweep_next")
-	b.defineLabel(".arm_gc_sweep_unmarked")
-	b.emitCmp(regX19, regXZR)
-	b.emitBranchCond(condNE, ".arm_gc_sweep_unlink_prev")
-	b.emitLoadDataAddr(regX1, dataOffGCHead)
-	b.emitStr(regX22, regX1, 0)
-	b.emitBranch(".arm_gc_sweep_stats")
-	b.defineLabel(".arm_gc_sweep_unlink_prev")
-	b.emitStr(regX22, regX19, 0)
-	b.defineLabel(".arm_gc_sweep_stats")
-	b.emitAddImm(regX21, regX21, 1)
-	b.emitLoadDataAddr(regX1, dataOffGCObjectsLive)
-	b.emitLdr(regX3, regX1, 0)
-	b.emitSubImm(regX3, regX3, 1)
-	b.emitStr(regX3, regX1, 0)
-	b.emitLdr(regX4, regX20, 8)
-	b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
-	b.emitLdr(regX3, regX1, 0)
-	b.emitSub(regX3, regX3, regX4)
-	b.emitStr(regX3, regX1, 0)
-	b.emitLoadDataAddr(regX1, dataOffGCTotalFreed)
-	b.emitLdr(regX3, regX1, 0)
-	b.emitAdd(regX3, regX3, regX4)
-	b.emitStr(regX3, regX1, 0)
-	b.emitLdr(regX2, regX20, 16)
-	b.emitLoadImm64(regX3, 2)
-	b.emitAndW(regX5, regX2, regX3)
-	b.emitCmp(regX5, regXZR)
-	b.emitBranchCond(condEQ, ".arm_gc_sweep_freelist")
-	b.emitMovReg(regX0, regX20)
-	b.emitAddImm(regX23, regX4, 24)
-	b.emitMovReg(regX1, regX23)
-	b.emitCall("__joss_os_free_pages")
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_gc_sweep_next")
-	b.emitLoadDataAddr(regX1, dataOffGCBytesReserved)
-	b.emitLdr(regX2, regX1, 0)
-	b.emitSub(regX2, regX2, regX23)
-	b.emitStr(regX2, regX1, 0)
-	b.emitLoadDataAddr(regX1, dataOffGCBytesReleased)
-	b.emitLdr(regX2, regX1, 0)
-	b.emitAdd(regX2, regX2, regX23)
-	b.emitStr(regX2, regX1, 0)
-	b.emitBranch(".arm_gc_sweep_next")
-	b.defineLabel(".arm_gc_sweep_freelist")
-	b.emitLoadDataAddr(regX1, dataOffGCBytesReusable)
-	b.emitLdr(regX3, regX1, 0)
-	b.emitAdd(regX3, regX3, regX4)
-	b.emitStr(regX3, regX1, 0)
-	b.emitLoadDataAddr(regX1, dataOffGCFreeList)
-	b.emitLdr(regX3, regX1, 0)
-	b.emitStr(regX3, regX20, 0)
-	b.emitStr(regX20, regX1, 0)
-	b.defineLabel(".arm_gc_sweep_next")
-	b.emitMovReg(regX20, regX22)
-	b.emitBranch(".arm_gc_sweep_loop")
-
-	b.defineLabel(".arm_gc_sweep_done")
-	b.emitLoadDataAddr(regX1, dataOffGCCollections)
-	b.emitLdr(regX2, regX1, 0)
-	b.emitAddImm(regX2, regX2, 1)
-	b.emitStr(regX2, regX1, 0)
-	if pacingGC {
+		b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
+		b.emitLdr(regX28, regX1, 0) // bytes before sweep
+		b.emitLoadDataAddr(regX0, dataOffGCHead)
+		b.emitLoadDataAddr(regX1, dataOffGCBytesAllocated)
+		b.emitCall("fn___joss_managed_heap_sweep")
+		b.emitMovReg(regX21, regX0) // reclaimed objects
 		b.emitCall(gcHeadroomLabel)
 		b.emitLoadDataAddr(regX1, dataOffGCSystemHeadroom)
 		b.emitStr(regX0, regX1, 0)
@@ -1795,10 +1569,8 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 		b.emitLoadDataAddr(regX1, dataOffGCSampledAlloc)
 		b.emitStr(regX0, regX1, 0)
 		b.emitGCPauseCounters()
-	}
-	b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
-	b.emitLdr(regX0, regX1, 0)
-	if pacingGC {
+		b.emitLoadDataAddr(regX1, dataOffGCBytesLive)
+		b.emitLdr(regX0, regX1, 0)
 		b.emitMovReg(regX1, regX28)
 		b.emitLoadDataAddr(regX2, dataOffGCThreshold)
 		b.emitLdr(regX2, regX2, 0)
@@ -1806,51 +1578,51 @@ func (b *ARM64Builder) emitNativeMemoryHelpers() {
 		b.emitLdr(regX3, regX3, 0)
 		b.emitLoadDataAddr(regX4, dataOffGCStartedNS)
 		b.emitCall("fn___joss_gc_pace_native")
-	}
-	b.emitLoadDataAddr(regX1, dataOffGCThreshold)
-	b.emitStr(regX0, regX1, 0)
-	b.emitBranch(".arm_gc_collect_exit")
-	b.defineLabel(".arm_gc_collect_abort")
-	b.emitLoadImm64(regX21, 0)
-	b.defineLabel(".arm_gc_collect_exit")
-	b.emitLoadDataAddr(regX1, dataOffGCCollecting)
-	b.emitStr(regXZR, regX1, 0)
-	if parkedGC {
-		b.emitGCParkedUnlock()
-	}
-	b.emitMovReg(regX0, regX21)
-	b.emitLdr(regX19, regSP, 16)
-	b.emitLdr(regX20, regSP, 24)
-	b.emitLdr(regX21, regSP, 32)
-	b.emitLdr(regX22, regSP, 40)
-	b.emitLdr(regX23, regSP, 48)
-	b.emitLdr(regX24, regSP, 56)
-	b.emitLdr(regX25, regSP, 64)
-	b.emitLdr(regX26, regSP, 72)
-	b.emitLdr(regX27, regSP, 80)
-	b.emitLdr(regX28, regSP, 88)
-	b.emitEpilog(160)
+		b.emitLoadDataAddr(regX1, dataOffGCThreshold)
+		b.emitStr(regX0, regX1, 0)
+		b.emitBranch(".arm_gc_collect_exit")
+		b.defineLabel(".arm_gc_collect_abort")
+		b.emitLoadImm64(regX21, 0)
+		b.defineLabel(".arm_gc_collect_exit")
+		b.emitLoadDataAddr(regX1, dataOffGCCollecting)
+		b.emitStr(regXZR, regX1, 0)
+		if parkedGC {
+			b.emitGCParkedUnlock()
+		}
+		b.emitMovReg(regX0, regX21)
+		b.emitLdr(regX19, regSP, 16)
+		b.emitLdr(regX20, regSP, 24)
+		b.emitLdr(regX21, regSP, 32)
+		b.emitLdr(regX22, regSP, 40)
+		b.emitLdr(regX23, regSP, 48)
+		b.emitLdr(regX24, regSP, 56)
+		b.emitLdr(regX25, regSP, 64)
+		b.emitLdr(regX26, regSP, 72)
+		b.emitLdr(regX27, regSP, 80)
+		b.emitLdr(regX28, regSP, 88)
+		b.emitEpilog(160)
 
-	b.defineLabel("joss_memory_gc_stat_raw")
-	for idx := range nativeGCStatOffsets {
-		b.emitCmpImm(regX0, uint32(idx))
-		b.emitBranchCond(condEQ, fmt.Sprintf(".arm_gc_stat_%d", idx))
-	}
-	b.emitLoadImm64(regX0, 0)
-	b.emitRet(regX30)
-	for idx, offset := range nativeGCStatOffsets {
-		b.defineLabel(fmt.Sprintf(".arm_gc_stat_%d", idx))
-		b.emitLoadDataAddr(regX1, offset)
-		b.emitLdr(regX0, regX1, 0)
-		b.emitRet(regX30)
-	}
-	if pacingGC {
 		if b.target.OS == "darwin" {
 			b.emitDarwinGCClock()
 		} else {
 			b.emitARM64MonotonicClock(gcClockLabel)
 		}
 		b.emitGCSystemHeadroom()
+	}
+	if b.programUsesAny("joss_memory_gc_stat_raw") {
+		b.defineLabel("joss_memory_gc_stat_raw")
+		for idx := range nativeGCStatOffsets {
+			b.emitCmpImm(regX0, uint32(idx))
+			b.emitBranchCond(condEQ, fmt.Sprintf(".arm_gc_stat_%d", idx))
+		}
+		b.emitLoadImm64(regX0, 0)
+		b.emitRet(regX30)
+		for idx, offset := range nativeGCStatOffsets {
+			b.defineLabel(fmt.Sprintf(".arm_gc_stat_%d", idx))
+			b.emitLoadDataAddr(regX1, offset)
+			b.emitLdr(regX0, regX1, 0)
+			b.emitRet(regX30)
+		}
 	}
 
 	b.defineLabel("joss_memory_rss_raw")
@@ -2157,7 +1929,7 @@ func (b *ARM64Builder) emitTerminator(fn *ir.Function, layout *arm64FrameLayout,
 }
 
 // -----------------------------------------------------------------------------
-// Relocación y Emisión Final del Ejecutable (ELF64 / Mach-O ARM64)
+// RelocaciÃ³n y EmisiÃ³n Final del Ejecutable (ELF64 / Mach-O ARM64)
 // -----------------------------------------------------------------------------
 
 func (b *ARM64Builder) emitGranDBAndStdlibARM64() {
@@ -2232,7 +2004,7 @@ func (b *ARM64Builder) emitProgram(prog *ir.Program, jitMode bool) error {
 		return err
 	}
 
-	b.asmListing.WriteString(fmt.Sprintf("; Joss Self-Contained Native Compiler — AArch64 Machine Code Listing\n; Target: %s/%s\n\n", b.target.OS, b.target.Arch))
+	b.asmListing.WriteString(fmt.Sprintf("; Joss Self-Contained Native Compiler â€” AArch64 Machine Code Listing\n; Target: %s/%s\n\n", b.target.OS, b.target.Arch))
 
 	b.emitEntrypointAndRuntime(prog.Functions["main"] != nil)
 	if b.usesAsync {

@@ -12,7 +12,7 @@ func TestNativeFutureCancelLookup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lookup := strings.ReplaceAll(string(body), "__joss_future_for_cancel", "probe_future_for_cancel")
+	lookup := strings.ReplaceAll(string(body), "__joss_future_", "probe_future_")
 	source := lookup + `
 private func word(int $address): int {
     int $value = 0
@@ -59,6 +59,9 @@ put($cancelledPayload + 40, 1)
 put($candidate + 32, 3532)
 put($candidate + 40, 4545)
 
+print(probe_future_find($cancelledPayload, $head) == $cancelledPayload)
+print(probe_future_find($invalidPayload, $head) == 0)
+print(probe_future_find(4194304, $head) == 0)
 print(probe_future_for_cancel($payload, $head) == $payload)
 print(word($payload + 32) == 3232 && word($payload + 40) == 0)
 print(probe_future_for_cancel($candidate, $head) == 0)
@@ -80,7 +83,7 @@ JossOS::freeRaw($cancelledHeader)
 JossOS::freeRaw($candidate)
 `
 	out, stderr := compileAndRunNativeMemoryProbe(t, "<std/mem/future_cancel.joss>", source)
-	want := strings.Repeat("true ", 14)
+	want := strings.Repeat("true ", 17)
 	if strings.Join(strings.Fields(out), " ") != strings.TrimSpace(want) || stderr != "" {
 		t.Fatalf("future cancel stdout=%q stderr=%q", out, stderr)
 	}

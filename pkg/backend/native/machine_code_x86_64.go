@@ -71,7 +71,7 @@ const (
 )
 
 const nativeCallStackMaxFrames = 30
-const nativeGCFutureFlag = 4 // A dead Future may still own a joinable thread.
+const nativeGCFutureFlag = 4 // The shared cancellation lookup checks this GC header bit.
 const nativeGCBytesFlag = 8  // The payload contains bytes and no managed references.
 
 func closureEnvironment(fn *ir.Function) bool {
@@ -245,7 +245,7 @@ func (b *MachineCodeBuilder) emitSharedCode(prog *ir.Program) error {
 	if err := assignNativeGlobalOffsets(prog); err != nil {
 		return err
 	}
-	b.asmListing.WriteString(fmt.Sprintf("; Joss Self-Contained Native Compiler — %s Machine Code Listing\n; Target: %s/%s\n\n", b.target.Arch, b.target.OS, b.target.Arch))
+	b.asmListing.WriteString(fmt.Sprintf("; Joss Self-Contained Native Compiler â€” %s Machine Code Listing\n; Target: %s/%s\n\n", b.target.Arch, b.target.OS, b.target.Arch))
 
 	if err := b.validateProgramCalls(prog); err != nil {
 		return err
@@ -514,7 +514,6 @@ func (b *MachineCodeBuilder) hasNativeIntrinsic(className, methodName string) bo
 func isExtendedStdlibCallee(name string) bool {
 	switch name {
 	case "view", "__joss_get_embedded_asset",
-		"joss_register_embedded_asset_resolver",
 		"__joss_file_get_bytes",
 		"joss_map_key_at", "joss_map_val_at", "fn_joss_map_key_at", "fn_joss_map_val_at",
 		"__joss_db_query", "__joss_db_execute", "__joss_db_is_connected":
@@ -628,7 +627,7 @@ func (b *MachineCodeBuilder) validateProgramCalls(prog *ir.Program) error {
 		return nil
 	}
 	sort.Strings(gaps)
-	return fmt.Errorf("%s\n\nConstructos sin implementación nativa (AOT implementation gap): %s", analyzer.FormatCapabilityError(gaps[0]), strings.Join(gaps, ", "))
+	return fmt.Errorf("%s\n\nConstructos sin implementaciÃ³n nativa (AOT implementation gap): %s", analyzer.FormatCapabilityError(gaps[0]), strings.Join(gaps, ", "))
 }
 
 // isNativeBuiltin reports builtins the backend emits as real machine code.
@@ -1121,13 +1120,11 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 	// Worker completion publishes the result to all awaiters.
 	if b.hasRelocTarget("fn_async", "fn_await") {
 		publishCompletion := usesFutureCompletion(b.prog)
-		taskBytes := byte(futureCompleted)
-		if publishCompletion {
-			taskBytes = futureBytes
-			b.emitFutureAwait(b.programUsesAny("fn_cancel"))
+		if publishCompletion || b.programUsesAny("fn___joss_future_checked") {
+			b.emitFutureWaitLock()
 		}
-		if usesFutureIOCancellation(b.target, b.prog) {
-			taskBytes = futureIOBytes
+		if publishCompletion {
+			b.emitFutureAwait(b.programUsesAny("fn_cancel"))
 		}
 		b.emitFutureInvoke()
 		b.emitSchedulerPrimitives()
@@ -1136,37 +1133,19 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.defineLabel("fn_async")
 		b.emitX64MoveInt(x64RDX, 1)
 		b.emitMovDataRDX(dataOffGCThreadsStarted)
-		b.emitX64Register("Push", x64RBP)
-		b.emitX64Form("Mov", x64RBP, x64RSP)                                       // push rbp; mov rbp, rsp
-		b.emitX64Register("Push", x64RBX, x64R12)                                  // push rbx; push r12
-		b.emitX64Form("SubtractSmall", x64RSP, 64)                                 // sub rsp, 64
-		b.emitX64Form("Mov", x64RBX, x64RCX)                                       // mov rbx, rcx (fnPtr)
-		b.emitX64MoveInt(x64RCX, uint32(taskBytes))                                // mov ecx, taskBox size
-		b.emitCallLabel("__joss_gc_alloc")                                         // futures may be awaited after their creating request
-		b.emitX64Form("Mov", x64R12, x64RAX)                                       // mov r12, rax (taskBox)
-		b.emitX64Form("Or64StackOffset8", x64R12, 248, uint32(nativeGCFutureFlag)) // or qword ptr [r12 - 8], Future flag
-		b.emitX64Memory("Store", x64RBX, x64R12, 0)                                // mov [r12 + 0], rbx (fnPtr)
-		b.emitLeaRDXData(dataOffGCActiveThreads)
-		b.emitX64Form("AtomicIncrement64", x64RDX) // lock inc qword ptr [rdx] before starting the worker
-		b.emitMovRAXData(dataOffThreadContextKey)
-		b.emitX64Form("Test", x64RAX, x64RAX)
-		b.emitJeLabel(".async_start_failed")
-		b.emitMovX64(1, 12) // rcx = taskBox
-		b.emitCallLabel("__joss_sched_spawn")
-		b.emitX64Pair32("Test32", x64RAX, x64RAX)
-		b.emitJeLabel(".async_start_failed")
 		b.emitLeaRDXData(dataOffRequestState)
-		b.emitMovX64(1, 2)
-		b.emitCallLabel("fn___joss_request_publish")
-		b.emitX64Form("Mov", x64RAX, x64R12)  // mov rax, r12
-		b.emitX64Form("AddSmall", x64RSP, 64) // add rsp, 64
-		b.emitX64Register("Pop", x64R12, x64RBX, x64RBP)
-		b.emitX64Form("Return") // pop r12, rbx, rbp; ret
-		b.defineLabel(".async_start_failed")
+		b.emitX64MoveInt(x64R8, futureRecordBytes(b.target, b.prog))
+		b.emitJmpLabel("fn___joss_future_start")
+
+		b.defineLabel("joss_future_reserve")
 		b.emitLeaRDXData(dataOffGCActiveThreads)
-		b.emitX64Form("AtomicDecrement64", x64RDX) // undo the reservation
-		b.emitLeaRCXString(nativeThreadStartError)
-		b.emitCallLabel("__joss_rt_throw")
+		b.emitX64Form("AtomicIncrement64", x64RDX)
+		b.emitMovRAXData(dataOffThreadContextKey)
+		b.emitX64Form("Return")
+		b.defineLabel("joss_future_rollback")
+		b.emitLeaRDXData(dataOffGCActiveThreads)
+		b.emitX64Form("AtomicDecrement64", x64RDX)
+		b.emitX64Form("Return")
 
 		// fn_await(rcx = taskBox) -> rax = result
 		b.defineLabel("fn_await")
@@ -1177,10 +1156,7 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.emitX64Form("Mov", x64RBP, x64RSP)       // push rbp; mov rbp, rsp
 		b.emitX64Register("Push", x64RBX)          // push rbx
 		b.emitX64Form("SubtractSmall", x64RSP, 40) // sub rsp, 40
-		b.emitCallLabel("joss_unbox_value")
-		b.emitX64Form("Mov", x64RBX, x64RAX)  // mov rbx, rax (unboxed taskBox)
-		b.emitX64Form("Test", x64RBX, x64RBX) // test rbx, rbx
-		b.emitJeLabel(".await_ret_zero")
+		b.emitMovX64(3, 1)                         // validated Future
 		if publishCompletion {
 			b.emitMovX64(1, 3)
 			b.emitCallLabel("__joss_future_await_ready")
@@ -1196,10 +1172,6 @@ func (b *MachineCodeBuilder) emitExtendedRuntimeAndExceptions() {
 		b.emitCallLabel("__joss_rt_throw")
 		b.defineLabel(".await_value")
 		b.emitX64Memory("Load", x64RAX, x64RSP, 32)
-		b.emitJmpLabel(".await_epilogue")
-		b.defineLabel(".await_ret_zero")
-		b.emitX64Pair32("Xor32", x64RAX, x64RAX) // xor eax, eax
-		b.defineLabel(".await_epilogue")
 		b.emitX64Form("AddSmall", x64RSP, 40)
 		b.emitX64Register("Pop", x64RBX, x64RBP) // add rsp, 40; pop rbx; pop rbp
 		b.defineLabel(".await_ret_null")
@@ -1365,8 +1337,8 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 	// SSA Load Offset Forwarding:
 	// Si un TempValue es el resultado directo de un Load de un puntero local (alloca),
 	// alias su stack offset directamente al puntero para evitar escribir/leer en la pila,
-	// excepto si la instrucción inmediatamente siguiente escribe en el mismo puntero
-	// o si el resultado del Load es uno de los operandos de una llamada que después escribe en el mismo puntero.
+	// excepto si la instrucciÃ³n inmediatamente siguiente escribe en el mismo puntero
+	// o si el resultado del Load es uno de los operandos de una llamada que despuÃ©s escribe en el mismo puntero.
 	ptrWriteCount := make(map[int]int)
 	tempUseCount := make(map[int]int, fn.NextTempID)
 	var countBlockWritesAndUses func(blocks []*ir.BasicBlock)
@@ -1403,7 +1375,7 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 		for _, inst := range blk.Instructions {
 			if load, ok := inst.(*ir.LoadInst); ok {
 				if ptrTemp, isTemp := load.Ptr.(*ir.TempValue); isTemp && allocaTemps[ptrTemp.ID] {
-					// Solo aliasar punteros alloca que se escriben a lo sumo una vez (inicialización)
+					// Solo aliasar punteros alloca que se escriben a lo sumo una vez (inicializaciÃ³n)
 					if localOnly[ptrTemp.ID] && ptrWriteCount[ptrTemp.ID] <= 1 {
 						off := tempOffsets[ptrTemp.ID]
 						tempOffsets[load.Dest.ID] = off
@@ -1415,9 +1387,9 @@ func (b *MachineCodeBuilder) emitIRFunction(fn *ir.Function) error {
 	}
 
 	// SSA Store Forwarding:
-	// Si un TempValue es usado ÚNICAMENTE por una StoreInst inmediatamente siguiente en el mismo bloque,
+	// Si un TempValue es usado ÃšNICAMENTE por una StoreInst inmediatamente siguiente en el mismo bloque,
 	// alias su stack offset directamente al puntero destino para escribir el resultado directamente,
-	// siempre que ninguno de los operandos de la instrucción esté ya aliasado al mismo puntero destino.
+	// siempre que ninguno de los operandos de la instrucciÃ³n estÃ© ya aliasado al mismo puntero destino.
 
 	for _, blk := range fn.Blocks {
 		for idx, inst := range blk.Instructions {
@@ -1983,13 +1955,6 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 			}
 			return nil
 		}
-		if i.BuiltinID == "__joss_get_embedded_asset" && b.prog.Functions[i.BuiltinID] == nil {
-			b.emitLeaRAXString("")
-			if i.Dest != nil {
-				b.emitStoreTempFromRAX(layout, i.Dest)
-			}
-			return nil
-		}
 		fnLabel, err := b.callTarget("builtin", i.BuiltinID, i.Args)
 		if err != nil {
 			return err
@@ -2039,9 +2004,6 @@ func (b *MachineCodeBuilder) emitInstruction(fn *ir.Function, layout *fnFrameLay
 		return fmt.Errorf("%s", analyzer.FormatCapabilityError("host service "+i.ClassName+"::"+i.MethodName))
 
 	case *ir.CallInst:
-		if i.Callee == "joss_register_embedded_asset_resolver" {
-			return nil
-		}
 		fnLabel, err := b.callTarget("direct", i.Callee, i.Args)
 		if err != nil {
 			return err
@@ -2236,9 +2198,6 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	if b.programUsesAny("joss_raw_map", "joss_raw_unmap", "joss_raw_zero", "joss_raw_copy") {
 		b.emitRawMemoryPrimitives()
 	}
-	if b.programUsesAny("joss_file_remove") {
-		b.emitFileRemove()
-	}
 	// Pass thread-local slots to the shared arena operations.
 	arenaArgs := func(op string) {
 		if op != "switch" {
@@ -2354,63 +2313,10 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 	b.emitX64Register("Pop", x64R13, x64R12, x64RBX)
 	b.emitX64Form("Return")
 
-	indexedGC := hasProgramFunction(b.prog, "__joss_gc_mark_native")
-	if !indexedGC {
-		// __joss_gc_mark_ptr(rcx = candidate, rdx = depth)
-		b.defineLabel("__joss_gc_mark_ptr")
-		b.emitX64Form("Compare64Imm32", x64RCX, 0x400000) // cmp rcx, 0x400000
-		b.emitJlLabel(".gc_mark_ret")
-		b.emitX64Form("Mov", x64RAX, x64RCX)    // mov rax, rcx
-		b.emitX64Form("ShiftRight", x64RAX, 48) // shr rax, 48
-		b.emitX64Form("Test", x64RAX, x64RAX)   // test rax, rax
-		b.emitJneLabel(".gc_mark_ret")
-		b.emitMovRAXData(dataOffGCHead)
-		b.defineLabel(".gc_mark_find_loop")
-		b.emitX64Form("Test", x64RAX, x64RAX) // test rax, rax
-		b.emitJeLabel(".gc_mark_ret")
-		b.emitX64Memory("Address", x64R8, x64RAX, 24) // lea r8, [rax + 24]
-		b.emitX64Form("Compare", x64RCX, x64R8)       // cmp rcx, r8
-		b.emitJbLabel(".gc_mark_find_next")
-		b.emitX64Form("Mov", x64R9, x64R8)                    // mov r9, r8
-		b.emitX64Form("AddMemory64Offset8", x64R9, x64RAX, 8) // add r9, [rax + 8]
-		b.emitX64Form("Compare", x64RCX, x64R9)               // cmp rcx, r9
-		b.emitJaeLabel(".gc_mark_find_next")
-		b.emitX64Form("Test64Offset8", x64RAX, 16, 1) // test qword ptr [rax + 16], 1
-		b.emitJneLabel(".gc_mark_ret")
-		b.emitX64Form("Or64MemoryOffset8", x64RAX, 16, 1) // or qword ptr [rax + 16], 1
-		b.emitX64Form("Test64Offset8", x64RAX, 16, uint32(nativeGCBytesFlag))
-		b.emitJneLabel(".gc_mark_ret")
-		b.emitX64Form("Compare64Imm8", x64RDX, 24) // cmp rdx, 24
-		b.emitJaeLabel(".gc_mark_ret")
-		b.emitX64Register("Push", x64RBX, x64R12, x64R13) // push rbx; push r12; push r13
-		b.emitX64Form("SubtractSmall", x64RSP, 32)        // sub rsp, 32
-		b.emitX64Form("Mov", x64RBX, x64R8)               // mov rbx, r8 (cur)
-		b.emitX64Form("Mov", x64R12, x64R9)               // mov r12, r9 (end)
-		b.emitX64Memory("Address", x64R13, x64RDX, 1)     // lea r13, [rdx + 1]
-		b.defineLabel(".gc_mark_scan_children")
-		b.emitX64Memory("Address", x64RAX, x64RBX, 8) // lea rax, [rbx + 8]
-		b.emitX64Form("Compare", x64RAX, x64R12)      // cmp rax, r12
-		b.emitJaLabel(".gc_mark_scan_done")
-		b.emitX64Memory("Load", x64RCX, x64RBX, 0) // mov rcx, [rbx]
-		b.emitX64Form("Mov", x64RDX, x64R13)       // mov rdx, r13
-		b.emitCallLabel("__joss_gc_mark_ptr")
-		b.emitX64Form("AddSmall", x64RBX, 8) // add rbx, 8
-		b.emitJmpLabel(".gc_mark_scan_children")
-		b.defineLabel(".gc_mark_scan_done")
-		b.emitX64Form("AddSmall", x64RSP, 32)
-		b.emitX64Register("Pop", x64R13, x64R12, x64RBX)
-		b.defineLabel(".gc_mark_ret")
-		b.emitX64Form("Return")
-		b.defineLabel(".gc_mark_find_next")
-		b.emitX64Memory("Load", x64RAX, x64RAX, 0) // mov rax, [rax + 0]
-		b.emitJmpLabel(".gc_mark_find_loop")
-	}
-
-	// joss_memory_gc_collect_raw() -> rax = freed object count
-	if b.usesExtendedStdlib || b.programUsesAny("joss_memory_gc_collect_raw", "joss_memory_gc_stat_raw") {
+	// A raw collection is linked only with the verified indexed marker.
+	if b.programUsesAny("joss_memory_gc_collect_raw") {
+		parkedGC := b.usesAsync
 		const gcRootFrame = 0x78 // shadow space, two arguments, four root ranges, alignment
-		parkedGC := b.usesAsync && indexedGC
-		pacingGC := hasProgramFunction(b.prog, "__joss_gc_pace_native")
 		b.defineLabel("joss_memory_gc_collect_raw")
 		if parkedGC {
 			b.emitMovRAXData(dataOffGCWorkerFuture) // only the entry thread coordinates
@@ -2446,178 +2352,56 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitMovDataRDX(dataOffGCCollecting)
 		b.emitX64Register("Push", x64RBX, x64RBP, x64RSI, x64RDI, x64R12, x64R13, x64R14, x64R15) // 8 pushes
 		b.emitX64Form("Subtract64Imm8", x64RSP, uint32(gcRootFrame))
-		if pacingGC {
-			b.emitCallLabel(gcClockLabel)
-			b.emitMovDataRAX(dataOffGCStartedNS)
-		}
-		if indexedGC {
-			b.emitMovRAXData(dataOffGCParkedHead)
-			b.emitX64Memory("Store", x64RAX, x64RSP, 32) // argument 5, parked head
-			b.emitMovRAXData(dataOffGCParkedCount)
-			b.emitX64Memory("Store", x64RAX, x64RSP, 40) // argument 6, parked count
-			b.emitX64Memory("Store", x64RSP, x64RSP, 48) // stack low [rsp+48] = rsp
-			b.emitMovRAXData(dataOffStackBottom)
-			b.emitX64Memory("Store", x64RAX, x64RSP, 56) // stack high
-			b.emitLeaRDXData(nativeGlobalDataStart)
-			b.emitX64Memory("Store", x64RDX, x64RSP, 64)
-			b.emitLeaRDXData(dataFixedSize)
-			b.emitX64Memory("Store", x64RDX, x64RSP, 72)
-			b.emitLeaRDXData(dataOffGranDBTables)
-			b.emitX64Memory("Store", x64RDX, x64RSP, 80)
-			b.emitLeaRDXData(dataOffGCThreadsStarted)
-			b.emitX64Memory("Store", x64RDX, x64RSP, 88)
-			b.emitLeaRDXData(dataOffTaskRoots)
-			b.emitX64Memory("Store", x64RDX, x64RSP, 96)
-			b.emitLeaRDXData(dataOffTaskRootsEnd)
-			b.emitX64Memory("Store", x64RDX, x64RSP, 104)
-			b.emitMovRCXData(dataOffGCHead)
-			b.emitMovRDXData(dataOffGCObjectsLive)
-			b.emitX64Memory("Address", x64R8, x64RSP, 48) // lea r8, [rsp+48]
-			b.emitX64MoveInt(x64R9, 4)                    // mov r9d, 4 root ranges
-			b.emitCallLabel("fn___joss_gc_mark_native")
-			b.emitX64Form("Test", x64RAX, x64RAX)
-			b.emitJeLabel(".gc_collect_abort")
-		} else {
-			// Scan stack [rsp .. dataOffStackBottom]
-			b.emitX64Form("Mov", x64R12, x64RSP) // mov r12, rsp
-			b.emitMovRAXData(dataOffStackBottom)
-			b.emitX64Form("Mov", x64R13, x64RAX) // mov r13, rax
-			b.defineLabel(".gc_scan_stack_loop")
-			b.emitX64Form("Compare", x64R12, x64R13) // cmp r12, r13
-			b.emitJaeLabel(".gc_scan_globals")
-			b.emitX64Memory("Load", x64RCX, x64R12, 0) // mov rcx, [r12]
-			b.emitX64Pair32("Xor32", x64RDX, x64RDX)   // xor edx, edx
-			b.emitCallLabel("__joss_gc_mark_ptr")
-			b.emitX64Form("AddSmall", x64R12, 8) // add r12, 8
-			b.emitJmpLabel(".gc_scan_stack_loop")
-			// Scan global data [nativeGlobalDataStart .. dataFixedSize]
-			b.defineLabel(".gc_scan_globals")
-			b.emitLeaRDXData(nativeGlobalDataStart)
-			b.emitX64Form("Mov", x64R12, x64RDX) // mov r12, rdx
-			b.emitLeaRDXData(dataFixedSize)
-			b.emitX64Form("Mov", x64R13, x64RDX) // mov r13, rdx
-			b.defineLabel(".gc_scan_global_loop")
-			b.emitX64Form("Compare", x64R12, x64R13)
-			b.emitJaeLabel(".gc_scan_rt_roots")
-			b.emitX64Memory("Load", x64RCX, x64R12, 0)
-			b.emitX64Pair32("Xor32", x64RDX, x64RDX)
-			b.emitCallLabel("__joss_gc_mark_ptr")
-			b.emitX64Form("AddSmall", x64R12, 8)
-			b.emitJmpLabel(".gc_scan_global_loop")
-			b.defineLabel(".gc_scan_rt_roots")
-			for offset := dataOffTaskRoots; offset < dataOffTaskRootsEnd; offset += 8 {
-				b.emitMovRCXData(offset)
-				b.emitX64Pair32("Xor32", x64RDX, x64RDX)
-				b.emitCallLabel("__joss_gc_mark_ptr")
-			}
-			b.emitLeaRDXData(dataOffGranDBTables)
-			b.emitX64Form("Mov", x64R12, x64RDX)
-			b.emitLeaRDXData(dataOffGCThreadsStarted)
-			b.emitX64Form("Mov", x64R13, x64RDX)
-			b.defineLabel(".gc_scan_rt_loop")
-			b.emitX64Form("Compare", x64R12, x64R13)
-			b.emitJaeLabel(".gc_sweep_start")
-			b.emitX64Memory("Load", x64RCX, x64R12, 0)
-			b.emitX64Pair32("Xor32", x64RDX, x64RDX)
-			b.emitCallLabel("__joss_gc_mark_ptr")
-			b.emitX64Form("AddSmall", x64R12, 8)
-			b.emitJmpLabel(".gc_scan_rt_loop")
-		}
-
-		// Sweep phase: r12 = prev, rbx = cur, r13 = freedCount
-		b.defineLabel(".gc_sweep_start")
+		b.emitCallLabel(gcClockLabel)
+		b.emitMovDataRAX(dataOffGCStartedNS)
+		b.emitMovRAXData(dataOffGCParkedHead)
+		b.emitX64Memory("Store", x64RAX, x64RSP, 32) // argument 5, parked head
+		b.emitMovRAXData(dataOffGCParkedCount)
+		b.emitX64Memory("Store", x64RAX, x64RSP, 40) // argument 6, parked count
+		b.emitX64Memory("Store", x64RSP, x64RSP, 48) // stack low [rsp+48] = rsp
+		b.emitMovRAXData(dataOffStackBottom)
+		b.emitX64Memory("Store", x64RAX, x64RSP, 56) // stack high
+		b.emitLeaRDXData(nativeGlobalDataStart)
+		b.emitX64Memory("Store", x64RDX, x64RSP, 64)
+		b.emitLeaRDXData(dataFixedSize)
+		b.emitX64Memory("Store", x64RDX, x64RSP, 72)
+		b.emitLeaRDXData(dataOffGranDBTables)
+		b.emitX64Memory("Store", x64RDX, x64RSP, 80)
+		b.emitLeaRDXData(dataOffGCThreadsStarted)
+		b.emitX64Memory("Store", x64RDX, x64RSP, 88)
+		b.emitLeaRDXData(dataOffTaskRoots)
+		b.emitX64Memory("Store", x64RDX, x64RSP, 96)
+		b.emitLeaRDXData(dataOffTaskRootsEnd)
+		b.emitX64Memory("Store", x64RDX, x64RSP, 104)
+		b.emitMovRCXData(dataOffGCHead)
+		b.emitMovRDXData(dataOffGCObjectsLive)
+		b.emitX64Memory("Address", x64R8, x64RSP, 48) // lea r8, [rsp+48]
+		b.emitX64MoveInt(x64R9, 4)                    // mov r9d, 4 root ranges
+		b.emitCallLabel("fn___joss_gc_mark_native")
+		b.emitX64Form("Test", x64RAX, x64RAX)
+		b.emitJeLabel(".gc_collect_abort")
 		b.emitMovRAXData(dataOffGCBytesLive)
-		b.emitX64Form("Mov", x64R14, x64RAX)     // r14 = bytes before sweep
-		b.emitX64Pair32("Xor32", x64R12, x64R12) // xor r12d, r12d
-		b.emitX64Pair32("Xor32", x64R13, x64R13) // xor r13d, r13d
-		b.emitMovRAXData(dataOffGCHead)
-		b.emitX64Form("Mov", x64RBX, x64RAX) // mov rbx, rax
-		b.defineLabel(".gc_sweep_loop")
-		b.emitX64Form("Test", x64RBX, x64RBX)
-		b.emitJeLabel(".gc_sweep_done")
-		b.emitX64Memory("Load", x64RCX, x64RBX, 0)   // mov rcx, [rbx + 0] (nxt)
-		b.emitX64Memory("Store", x64RCX, x64RSP, 32) // mov [rsp+32], rcx
-		b.emitX64Form("Test64Offset8", x64RBX, 16, 1)
-		b.emitJeLabel(".gc_sweep_unmarked")
-		// Marked: clear bit 0, advance prev
-		b.emitX64Form("And64MemoryOffset8", x64RBX, 16, 254) // and qword ptr [rbx + 16], -2
-		b.emitX64Form("Mov", x64R12, x64RBX)                 // mov r12, rbx
-		b.emitJmpLabel(".gc_sweep_next")
-		b.defineLabel(".gc_sweep_unmarked")
-		b.emitX64Form("Mov", x64RDX, x64RCX)  // mov rdx, rcx (nxt)
-		b.emitX64Form("Test", x64R12, x64R12) // test r12, r12
-		b.emitJneLabel(".gc_sweep_unlink_prev")
-		b.emitMovDataRDX(dataOffGCHead)
-		b.emitJmpLabel(".gc_sweep_update_stats")
-		b.defineLabel(".gc_sweep_unlink_prev")
-		b.emitX64Memory("Store", x64RDX, x64R12, 0) // mov [r12 + 0], rdx
-		b.defineLabel(".gc_sweep_update_stats")
-		b.emitX64Form("Increment", x64R13) // inc r13 (freedCount++)
-		b.emitMovRAXData(dataOffGCObjectsLive)
-		b.emitX64Form("Decrement", x64RAX)
-		b.emitX64Form("Mov", x64RDX, x64RAX)
-		b.emitMovDataRDX(dataOffGCObjectsLive)
+		b.emitMovX64(14, 0) // bytes before sweep
+		b.emitLeaRDXData(dataOffGCHead)
+		b.emitMovX64(1, 2)
+		b.emitLeaRDXData(dataOffGCBytesAllocated)
+		b.emitCallLabel("fn___joss_managed_heap_sweep")
+		b.emitMovX64(13, 0) // reclaimed objects
+		b.emitCallLabel(gcHeadroomLabel)
+		b.emitMovDataRAX(dataOffGCSystemHeadroom)
+		b.emitMovRAXData(dataOffGCBytesAllocated)
+		b.emitMovDataRAX(dataOffGCSampledAlloc)
+		b.emitGCPauseCounters()
 		b.emitMovRAXData(dataOffGCBytesLive)
-		b.emitX64Form("SubtractFromMemory", x64RAX, x64RBX, 8) // sub rax, [rbx + 8]
-		b.emitX64Form("Mov", x64RDX, x64RAX)
-		b.emitMovDataRDX(dataOffGCBytesLive)
-		b.emitMovRAXData(dataOffGCTotalFreed)
-		b.emitX64Form("AddMemory64Offset8", x64RAX, x64RBX, 8) // add rax, [rbx + 8]
-		b.emitX64Form("Mov", x64RDX, x64RAX)
-		b.emitMovDataRDX(dataOffGCTotalFreed)
-		b.emitX64Form("Test64Offset8", x64RBX, 16, 2) // dedicated OS pages?
-		b.emitJeLabel(".gc_sweep_to_freelist")
-		b.emitX64Form("Mov", x64RCX, x64RBX)         // mov rcx, rbx
-		b.emitX64Memory("Load", x64RDX, x64RBX, 8)   // mov rdx, [rbx + 8]
-		b.emitX64Form("AddSmall", x64RDX, 24)        // add rdx, 24
-		b.emitX64Memory("Store", x64RDX, x64RSP, 80) // mov [rsp + 80], rdx
-		b.emitCallLabel("__joss_os_free_pages")
-		b.emitX64Pair32("Test32", x64RAX, x64RAX) // test eax, eax
-		b.emitJeLabel(".gc_sweep_next")
-		b.emitX64Memory("Load", x64RCX, x64RSP, 80) // mov rcx, [rsp + 80]
-		b.emitMovRDXData(dataOffGCBytesReserved)
-		b.emitX64Form("Subtract", x64RDX, x64RCX) // sub rdx, rcx
-		b.emitMovDataRDX(dataOffGCBytesReserved)
-		b.emitMovRDXData(dataOffGCBytesReleased)
-		b.emitX64Form("Add", x64RDX, x64RCX) // add rdx, rcx
-		b.emitMovDataRDX(dataOffGCBytesReleased)
-		b.emitJmpLabel(".gc_sweep_next")
-		b.defineLabel(".gc_sweep_to_freelist")
-		b.emitMovRDXData(dataOffGCBytesReusable)
-		b.emitX64Form("AddMemory64Offset8", x64RDX, x64RBX, 8) // add rdx, [rbx + 8]
-		b.emitMovDataRDX(dataOffGCBytesReusable)
-		b.emitMovRAXData(dataOffGCFreeList)
-		b.emitX64Memory("Store", x64RAX, x64RBX, 0) // mov [rbx + 0], rax
-		b.emitX64Form("Mov", x64RDX, x64RBX)        // mov rdx, rbx
-		b.emitMovDataRDX(dataOffGCFreeList)
-		b.defineLabel(".gc_sweep_next")
-		b.emitX64Memory("Load", x64RBX, x64RSP, 32) // mov rbx, [rsp+32]
-		b.emitJmpLabel(".gc_sweep_loop")
-
-		b.defineLabel(".gc_sweep_done")
-		b.emitMovRAXData(dataOffGCCollections)
-		b.emitX64Form("Increment", x64RAX)
-		b.emitX64Form("Mov", x64RDX, x64RAX)
-		b.emitMovDataRDX(dataOffGCCollections)
-		if pacingGC {
-			b.emitCallLabel(gcHeadroomLabel)
-			b.emitMovDataRAX(dataOffGCSystemHeadroom)
-			b.emitMovRAXData(dataOffGCBytesAllocated)
-			b.emitMovDataRAX(dataOffGCSampledAlloc)
-			b.emitGCPauseCounters()
-		}
-		b.emitMovRAXData(dataOffGCBytesLive)
-		if pacingGC {
-			b.emitLeaRDXData(dataOffGCStartedNS)
-			b.emitX64Memory("Store", x64RDX, x64RSP, 32) // fifth argument = pacing sample
-			b.emitX64Form("Mov", x64RCX, x64RAX)         // rcx = live
-			b.emitMovRAXData(dataOffGCThreshold)
-			b.emitX64Form("Mov", x64RDX, x64R14)
-			b.emitX64Form("Mov", x64R8, x64RAX) // rdx = before, r8 = previous goal
-			b.emitMovRAXData(dataOffPageBytes)
-			b.emitX64Form("Mov", x64R9, x64RAX) // mov r9, rax (allocator page size)
-			b.emitCallLabel("fn___joss_gc_pace_native")
-		}
+		b.emitLeaRDXData(dataOffGCStartedNS)
+		b.emitX64Memory("Store", x64RDX, x64RSP, 32) // fifth argument = pacing sample
+		b.emitX64Form("Mov", x64RCX, x64RAX)         // rcx = live
+		b.emitMovRAXData(dataOffGCThreshold)
+		b.emitX64Form("Mov", x64RDX, x64R14)
+		b.emitX64Form("Mov", x64R8, x64RAX) // rdx = before, r8 = previous goal
+		b.emitMovRAXData(dataOffPageBytes)
+		b.emitX64Form("Mov", x64R9, x64RAX) // mov r9, rax (allocator page size)
+		b.emitCallLabel("fn___joss_gc_pace_native")
 		b.emitX64Form("Mov", x64RDX, x64RAX)
 		b.emitMovDataRDX(dataOffGCThreshold)
 		b.emitJmpLabel(".gc_collect_exit")
@@ -2634,6 +2418,14 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 		b.emitX64Register("Pop", x64R15, x64R14, x64R13, x64R12, x64RDI, x64RSI, x64RBP, x64RBX)
 		b.emitX64Form("Return")
 
+		if b.target.OS == "darwin" {
+			b.emitDarwinGCClock()
+		} else {
+			b.emitX64MonotonicClock(gcClockLabel)
+		}
+		b.emitGCSystemHeadroom()
+	}
+	if b.programUsesAny("joss_memory_gc_stat_raw") {
 		// joss_memory_gc_stat_raw(rcx/rdi = idx) -> rax
 		b.defineLabel("joss_memory_gc_stat_raw")
 		if b.target.OS != "windows" {
@@ -2649,14 +2441,6 @@ func (b *MachineCodeBuilder) emitNativeMemoryHelpers() {
 			b.defineLabel(fmt.Sprintf(".gc_stat_%d", idx))
 			b.emitMovRAXData(offset)
 			b.emitX64Form("Return")
-		}
-		if pacingGC {
-			if b.target.OS == "darwin" {
-				b.emitDarwinGCClock()
-			} else {
-				b.emitX64MonotonicClock(gcClockLabel)
-			}
-			b.emitGCSystemHeadroom()
 		}
 	}
 

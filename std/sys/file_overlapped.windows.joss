@@ -1,0 +1,78 @@
+extern "win64" library "KERNEL32.dll" {
+private func __joss_win_CreateEventA(int $attributes, int $manual, int $initial, int $name): int
+private func __joss_win_SetFilePointerEx(int $handle, int $distance, int $position, int $method): int
+private func __joss_win_CancelIoEx(int $handle, int $overlapped): int
+}
+
+extern "C" library "" {
+private func joss_stream_register(int $token): int
+private func __joss_stream_overlapped_wait(int $record): int
+}
+
+// The first 40 bytes share the socket cancellation ABI: handle followed
+// by OVERLAPPED. The last 24 hold the stream tag, cursor and byte count.
+private func __joss_file_overlapped_begin(int $record, bool $write): int {
+    unsafe {
+        explicit * int $handle = $record
+        explicit * int $internal = $record + 8
+        explicit * int $high = $record + 16
+        explicit * int $offset = $record + 24
+        explicit * int $event = $record + 32
+        explicit * int $mode = $record + 40
+        explicit * int $cursor = $record + 48
+        explicit * int $count = $record + 56
+        (* $internal) = 0
+        (* $high) = 0
+        (* $offset) = 0
+        (* $count) = 0
+        (* $mode != 1) ? {
+            ($write && * $mode == 3) ? {
+                // An all-ones offset requests atomic append.
+                (* $offset) = - 1
+            } : {
+                guard (__joss_win_SetFilePointerEx(* $handle, 0, $record + 48, 1) != 0) : {
+                    return - 1
+                }
+                (* $offset) = * $cursor
+            }
+        }
+        check_cancellation()
+        (* $event) = __joss_win_CreateEventA(0, 1, 0, 0)
+        guard (* $event != 0) : {
+            return - 1
+        }
+    }
+    return 0
+}
+
+private func __joss_file_overlapped_complete(int $record, int $submitted, bool $write): int {
+    int $result = - 1
+    unsafe {
+        explicit * int $handle = $record
+        explicit * int $event = $record + 32
+        explicit * int $mode = $record + 40
+        explicit * int $cursor = $record + 48
+        // ERROR_IO_PENDING is a successful submission. Even a cancelled
+        // request owns the data buffer and event until completion.
+        ($submitted == 0 || $submitted == 997) ? {
+            int $registered = joss_stream_register($record)
+            ($registered == 0) ? {
+                __joss_win_CancelIoEx(* $handle, $record + 8)
+            }
+            $result = __joss_stream_overlapped_wait($record)
+            // A non-worker has no registration to withdraw.
+            ($registered == 1) ? {
+                joss_stream_register(0)
+            }
+            ($result > 0 && * $mode != 1) ? {
+                ($write && * $mode == 3) ? {
+                    __joss_win_SetFilePointerEx(* $handle, 0, 0, 2)
+                } : {
+                    __joss_win_SetFilePointerEx(* $handle, * $cursor + $result, 0, 0)
+                }
+            }
+        }
+        CloseHandle(* $event)
+    }
+    return $result
+}

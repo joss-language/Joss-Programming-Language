@@ -150,6 +150,24 @@ jobs:
           go test -count=1 -timeout 20m -v ./tests/native
           -run '^(TestDifferential_ValueWords|TestNativeManagedTypedAndMixedFields|TestDifferential_ClosuresAndIndirectCalls|TestDifferential_Exceptions_TryCatch|TestDifferential_CatchShadowing|TestDifferential_CaughtExceptionMethods|TestDifferential_ThrownScalarValues|TestNativeAsyncThrownScalarValues|TestNativeFileStreamsAndProcessWithoutLibc|TestNativeProcessWaitCancellation|TestNativeFileStreamCancellationPreservesHandleAndData|TestDifferential_HTTPParserStringPrimitives|TestNativeWebSocketConnectionCallbacks|TestNative_ParallelAsyncAwaitMatchesReference|TestNativePBKDF2FullDigest|TestPhase3_GranDBInMemoryStoreAndSeedTables|TestPhase3_SingleJossOwnerPolicyPropagation)$'
 
+      - name: Verify checked values and task lifetimes
+        if: "!cancelled()"
+        run: >-
+          go test -count=1 -timeout 20m -v ./tests/native
+          -run '^(TestDifferential_AwaitChecksDynamicValue|TestDifferential_AwaitRepeatedZeroAndThrownZero|TestDifferential_CancelWithoutWorker|TestNativeFutureCancelLookup|TestNativeHeapSweepRetainsFailedRelease|TestNative_MemoryWorkerCapacity|TestWorkerCapacitySamples|TestFutureLaunchRollback|TestSchedulerSubmissionProtocol)$'
+
+      - name: Verify file, process and socket events on the host
+        if: "!cancelled()"
+        run: >-
+          go test -count=1 -timeout 20m -v ./tests/native
+          -run '^(TestFutureIOStreamsAndProcessesMatrix|TestNativeProcessEventPriority|TestNativeDarwinFileAIOOwnership|TestNativeOverlappedFileCompletion|TestNativeExclusiveFilePublication|TestFilePublicationOwnersAcrossTargets|TestFileAndProcessImportsDoNotReserveUserNames|TestNativeProcessZeroExitType|TestProcessRunResultIR|TestNativeFileAndProcessWaitInterruption|TestPosixSocketEventLifetime|TestSocketRepeatedCancellationAndGC|TestWindowsTCPEventLifetime)$'
+
+      - name: Exercise HTTP routing, assets and WebSocket cleanup
+        if: "!cancelled()"
+        run: >-
+          go test -count=1 -timeout 20m -v ./tests/native
+          -run '^(TestDifferential_HeadRoute|TestDifferential_EmbeddedAssetTable|TestNativeCompiledRouteSelection|TestNativeRouteVerbBindings|TestNativeCompiledRouteOrderAcrossRequests|TestNativeRoutePolicyOwner|TestNativeWebSocketRegistrationCleanup|TestNativeRoutePolicyPropagation)$'
+
       - name: Check Darwin reconnect and authenticated TLS across repeated connections
         if: "!cancelled() && runner.os == 'macOS'"
         run: go test -count=3 -v ./tests/native -run '^(TestNativeSocketTCPReconnectsAfterRefusedConnections|TestDifferential_TLS13AuthenticatedSocket|TestDifferential_TLS12AuthenticatedSocket|TestDifferential_TLS12AESAuthenticatedSocket)$'

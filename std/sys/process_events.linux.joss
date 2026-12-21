@@ -1,0 +1,40 @@
+extern "C" library "" {
+private func joss_process_eventfd(): int
+private func joss_process_register(int $token): int
+private func joss_process_poll(int $records): int
+private func joss_process_close(int $fd): int
+}
+
+// A positive result asks the caller to transfer the PID to a reaper.
+// An unavailable pidfd or eventfd leaves wait4 in charge of this child.
+private func __joss_process_events(int $pid, int $records): int {
+    int $child = __joss_syscall(434, $pid, 0)
+    guard ($child >= 0) : {
+        return 0
+    }
+    int $cancelled = 1
+    unsafe {
+        int $event = joss_process_eventfd()
+        guard ($event >= 0) : {
+            joss_process_close($child)
+            return 0
+        }
+        (joss_process_register($event + 1) != 0) ? {
+            // pollfd is fd, events, revents. Subscribe to POLLIN for both.
+            explicit * int $process = $records
+            explicit * int $signal = $records + 8
+            (* $process) = 4294967296 + $child
+            (* $signal) = 4294967296 + $event
+            int $ready = joss_process_poll($records)
+            while ($ready == - 4) {
+                $ready = joss_process_poll($records)
+            }
+            // Completion wins a tie. A failed poll falls back to wait4.
+            $cancelled = ($ready > 0 && (* $process >> 48) == 0 && (* $signal >> 48) != 0) ? 1 : 0
+            joss_process_register(0)
+        }
+        joss_process_close($event)
+        joss_process_close($child)
+    }
+    return $cancelled
+}

@@ -1,11 +1,78 @@
 extern "win64" library "KERNEL32.dll" {
+private func __joss_win_GetSystemDirectoryA(int $path, int $capacity): int
+private func __joss_win_CreateProcessA(int $application, int $command, int $processSecurity, int $threadSecurity, int $inheritHandles, int $flags, int $environment, int $directory, int $startup, int $child): int
+private func __joss_win_GetExitCodeProcess(int $process, int $status): int
 private func GetEnvironmentVariableW(int $key, int $buffer, int $size): int
 private func WideCharToMultiByte(int $page, int $flags, int $input, int $count, int $output, int $capacity, int $defaultChar, int $usedDefault): int
 }
 
+extern "C" library "" {
+private func __joss_win_wait_process(int $process): int
+}
+
+public func __joss_process_command(string $command): string {
+    return "cmd.exe /d /s /c \"" . $command . "\""
+}
+
+// Keep the shell path, STARTUPINFOA, PROCESS_INFORMATION and exit DWORD
+// in one owned allocation. Both Win64 ABIs use the same structure layout.
+public func joss_process_run(int $command): int {
+    int $path = JossOS::allocRaw(400)
+    guard ($path != 0) : {
+        return - 1
+    }
+    defer {
+        JossOS::freeRaw($path)
+    }
+    int $length = 0
+    unsafe {
+        $length = __joss_win_GetSystemDirectoryA($path, 260)
+    }
+    // Pass an absolute application path. Never search the project or PATH
+    // for cmd.exe. Leave room for the eight-byte suffix and its terminator.
+    guard ($length > 0 && $length <= 251) : {
+        return - 1
+    }
+    JossOS::copyRaw($path + $length, __joss_view_base("\\cmd.exe"), 8)
+    JossOS::zeroRaw($path + $length + 8, 1)
+    int $startup = $path + 264
+    int $child = $startup + 104
+    int $exitCode = $child + 24
+    JossOS::zeroRaw($startup, 136)
+    __joss_mem_write_word($startup, 104)
+    int $started = 0
+    unsafe {
+        $started = __joss_win_CreateProcessA($path, $command, 0, 0, 1, 0, 0, 0, $startup, $child)
+    }
+    guard ($started != 0) : {
+        return - 1
+    }
+    int $process = __joss_mem_read_word($child)
+    int $thread = __joss_mem_read_word($child + 8)
+    int $wait = - 1
+    int $completed = 0
+    unsafe {
+        CloseHandle($thread)
+        $wait = __joss_win_wait_process($process)
+        ($wait == 0) ? {
+            $completed = __joss_win_GetExitCodeProcess($process, $exitCode)
+        }
+        CloseHandle($process)
+    }
+    // A cancelled wait releases our handles and lets the child finish.
+    ($wait == 1) ? {
+        return - 2147483649
+    }
+    guard ($completed != 0) : {
+        return - 1
+    }
+    int $code = __joss_mem_read_word($exitCode)
+    return $code > 2147483647 ? $code - 4294967296 : $code
+}
+
 // Windows stores the process environment in UTF-16. Match the UTF-8 bytes
 // used by the build host, including for non-ASCII encryption passwords.
-public func __joss_process_environment(string $key): string {
+public func __joss_process_environment(string $key) : string {
     guard ($key != "") : {
         return ""
     }

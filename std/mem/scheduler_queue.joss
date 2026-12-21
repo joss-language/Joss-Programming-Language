@@ -1,6 +1,6 @@
 // The scheduler holds its lock. Each slot points to a live task or zero.
 // The first word of a task control block holds its queue link.
-private func __joss_sched_queue_push(int $headSlot, int $tailSlot, int $task, int $workers): int {
+public func __joss_sched_queue_push(int $headSlot, int $tailSlot, int $task, int $workers): int {
     // A failed first launch returns the task stack to the pool. Never link it.
     guard ($workers > 0) : {
         return 0

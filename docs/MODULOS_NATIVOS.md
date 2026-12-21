@@ -184,7 +184,7 @@ Con `MEMORY_WARN_MB`, el servidor emite una advertencia al alcanzar el límite d
 | Firma | Contrato |
 |---|---|
 | `System::env(clave,[default])` | Valor de r.Env o default. |
-| `System::Run(comando,[arrayArgs])` | Ejecuta proceso externo y devuelve salida; exige ALLOW_SYSTEM_RUN=true/1. No evalúa código Joss. |
+| `System::Run(comando)` | En ejecución nativa, envía un comando de confianza al intérprete de órdenes y devuelve un `int`. Windows entrega el código de salida y POSIX el estado de espera sin convertir. Con `exit 7` son `7` y `1792` respectivamente. Un cero conserva el tipo entero en `mixed` y tras `await`. Un byte nulo en el comando produce `-1`. |
 | `System::load_driver(ruta,[nombre])` | Bool al cargar DLL/SO/dylib ABI C v1; depende de plataforma/build. |
 | `System::driver_call(nombre,metodo,[args])` | Resultado JSON decodificado, texto o null ante error. |
 | `System::log(mensaje)`, `sleep(segundos)`, `now([días])` | Log, espera entera y fecha textual delegada a `now("Y-m-d H:i:s", días)` de la biblioteca Joss. |

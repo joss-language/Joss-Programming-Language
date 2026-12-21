@@ -1,7 +1,16 @@
 extern "C" library "" {
 private func joss_future_publish(int $target): void
-private func joss_future_wait_lock(): void
+private func joss_future_wait_lock(): int
 private func joss_future_wait_unlock(): void
+}
+
+// A dynamic await returns null for non-Futures. No unboxing or access to
+// the candidate is safe before checking its identity and allocation kind.
+private func __joss_future_checked(int $candidate): int {
+    int $head = joss_future_wait_lock()
+    int $target = __joss_future_find($candidate, $head)
+    joss_future_wait_unlock()
+    return $target
 }
 
 // Only the worker writes these slots, before publishing completion. Store

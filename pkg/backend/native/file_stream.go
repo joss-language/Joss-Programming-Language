@@ -1,16 +1,10 @@
 package native
 
 import (
-	"fmt"
-
 	"github.com/jossecurity/joss/pkg/ir"
 )
 
-const (
-	winOverlappedDevice = 1
-	winOverlappedFile   = 2
-	winOverlappedAppend = 3
-)
+const winOverlappedFile = 2
 
 func usesFileCursorPermits(target Target, prog *ir.Program) bool {
 	return usesLinuxIOCancellation(target, prog) && programUsesAny(prog, "joss_file_ring_slot") ||
@@ -18,19 +12,9 @@ func usesFileCursorPermits(target Target, prog *ir.Program) bool {
 		usesDarwinFileAIO(target, prog)
 }
 
-type streamOpenMode struct {
-	linux, darwin, permissions uint32
-	windowsAccess, disposition uint32
-}
-
-// Mode indices match std/sys/os.joss. Append uses O_APPEND or FILE_APPEND_DATA
-// so concurrent writers append at the current end of the file.
-var streamOpenModes = [...]streamOpenMode{
-	{0, 0, 0, 0x80000000, 3},            // read, OPEN_EXISTING
-	{0x241, 0x601, 0666, 0x40000000, 2}, // write, CREATE_ALWAYS
-	{0x441, 0x209, 0666, 4, 4},          // append, OPEN_ALWAYS
-	{2, 2, 0, 0xC0000000, 3},            // read/write, OPEN_EXISTING
-	{0xC1, 0xA01, 0600, 0x40000000, 1},  // exclusive write, CREATE_NEW
+func usesFileTransferOwner(target Target, prog *ir.Program) bool {
+	return usesDarwinFileAIO(target, prog) ||
+		usesWindowsIOCancellation(target, prog) && programUsesAny(prog, "joss_stream_read", "joss_stream_write")
 }
 
 var streamOperations = [...]struct {
@@ -120,12 +104,7 @@ func (b *MachineCodeBuilder) emitNativeFileStreams() {
 		}
 		b.emitX64Form("Return")
 	}
-	if b.programUsesAny("joss_stream_open") {
-		b.emitStreamOpen()
-	}
-	if b.programUsesAny("joss_file_install_new") {
-		b.emitFileInstallNew()
-	}
+	b.emitStreamOpen()
 	for _, op := range streamOperations {
 		if !b.programUsesAny(op.name) {
 			continue
@@ -146,20 +125,17 @@ func (b *MachineCodeBuilder) emitNativeFileStreams() {
 			b.emitX64Form("Mov", x64RDX, x64R8)
 		}
 		b.emitX64Form("Decrement", x64RDI) // dec rdi (unpack fd)
-		b.defineLabel(op.name + "_call")
 		b.emitStreamSyscall(op.linuxAMD64, op.darwin)
 		if isStreamTransfer(op.windows) {
-			// EINTR leaves the transfer untouched. Retry before returning to Joss.
+			// Preserve the transferred count or return negative errno. XNU
+			// signals errors with carry, whereas Linux already negates errno.
 			if b.target.OS == "darwin" {
 				b.emitJaeLabel(op.name + "_done")
-				b.emitX64Form("Compare64Imm8", x64RAX, 4) // cmp rax, EINTR
-			} else {
-				b.emitX64Form("Test", x64RAX, x64RAX) // test rax, rax
-				b.emitJgeLabel(op.name + "_done")
-				b.emitX64Form("Compare64Imm8", x64RAX, 252) // cmp rax, -EINTR
+				b.emitX64Form("Negate", x64RAX)
+				b.defineLabel(op.name + "_done")
 			}
-			b.emitJeLabel(op.name + "_call")
-			b.emitJmpLabel(op.name + "_fail")
+			b.emitX64Form("Return")
+			continue
 		}
 		b.emitStreamResultBranches(op.name)
 	}
@@ -184,12 +160,7 @@ func (b *ARM64Builder) emitNativeFileStreams() {
 		}
 		b.emitRet(regX30)
 	}
-	if b.programUsesAny("joss_stream_open") {
-		b.emitStreamOpen()
-	}
-	if b.programUsesAny("joss_file_install_new") {
-		b.emitFileInstallNew()
-	}
+	b.emitStreamOpen()
 	for _, op := range streamOperations {
 		if !b.programUsesAny(op.name) {
 			continue
@@ -203,37 +174,22 @@ func (b *ARM64Builder) emitNativeFileStreams() {
 			b.emitNativeWaitSafepointArgs(op.name+"_wait", op.name+"_platform", 3)
 		}
 		b.emitSubImm(regX0, regX0, 1) // unpack fd
-		if isStreamTransfer(op.windows) {
-			b.emitMovReg(regX9, regX0)
-		}
-		b.defineLabel(op.name + "_call")
 		b.emitStreamSyscall(op.linuxARM64, op.darwin)
 		if isStreamTransfer(op.windows) {
 			if b.target.OS == "darwin" {
 				b.emitBranchCond(condCC, op.name+"_done")
-				b.emitCmpImm(regX0, 4) // EINTR
-			} else {
-				b.emitCmp(regX0, regXZR)
-				b.emitBranchCond(condGE, op.name+"_done")
-				b.emitLoadImm64(regX3, ^uint64(3)) // -EINTR
-				b.emitCmp(regX0, regX3)
+				b.emitSub(regX0, regXZR, regX0)
 			}
-			// x0 now holds the errno. Restore the fd before retrying.
-			b.emitBranchCond(condEQ, op.name+"_retry")
-			b.emitBranch(op.name + "_fail")
-		} else {
-			b.emitStreamErrorBranch(op.name + "_fail")
+			b.defineLabel(op.name + "_done")
+			b.emitRet(regX30)
+			continue
 		}
+		b.emitStreamErrorBranch(op.name + "_fail")
 		b.defineLabel(op.name + "_done")
 		b.emitRet(regX30)
 		b.defineLabel(op.name + "_fail")
 		b.emitLoadImm64(regX0, ^uint64(0))
 		b.emitRet(regX30)
-		if isStreamTransfer(op.windows) {
-			b.defineLabel(op.name + "_retry")
-			b.emitMovReg(regX0, regX9)
-			b.emitBranch(op.name + "_call")
-		}
 	}
 }
 
@@ -242,84 +198,36 @@ func isStreamTransfer(api string) bool {
 }
 
 func (b *ARM64Builder) emitStreamOpen() {
-	const name = "joss_stream_open"
-	b.defineLabel(name)
-	windows := b.target.OS == "windows"
-	cancellable := usesWindowsIOCancellation(b.target, b.prog)
-	if windows {
-		b.emitProlog(32)
-		b.emitStr(regX1, regSP, 16) // original mode
-	}
-	for index, mode := range streamOpenModes {
-		miss := fmt.Sprintf(".stream_open_mode_%d", index)
-		b.emitCmpImm(regX1, uint32(index))
-		b.emitBranchCond(condNE, miss)
-		if windows {
-			b.emitLoadImm64(regX1, uint64(mode.windowsAccess))
-			b.emitLoadImm64(regX4, uint64(mode.disposition))
-		} else {
-			flags := mode.linux | 0x80000 // O_CLOEXEC
-			if b.target.OS == "darwin" {
-				flags = mode.darwin | 0x1000000
+	if b.target.OS == "windows" {
+		if b.programUsesAny("joss_stream_overlapped_available") {
+			b.defineLabel("joss_stream_overlapped_available")
+			if usesWindowsIOCancellation(b.target, b.prog) {
+				b.emitLoadImm64(regX0, 1)
+			} else {
+				b.emitMovReg(regX0, regXZR)
 			}
-			b.emitLoadImm64(regX2, uint64(flags))
-			b.emitLoadImm64(regX3, uint64(mode.permissions))
+			b.emitRet(regX30)
 		}
-		b.emitBranch(".stream_open_call")
-		b.defineLabel(miss)
+		return
 	}
-	b.emitBranch(name + "_fail")
-	b.defineLabel(".stream_open_call")
-	if windows {
-		b.emitLoadImm64(regX2, 7) // share read/write/delete
-		b.emitMovReg(regX3, regXZR)
-		b.emitLoadImm64(regX5, 128) // FILE_ATTRIBUTE_NORMAL
-		if cancellable {
-			b.emitLoadImm64(regX5, 0x40000080) // FILE_FLAG_OVERLAPPED | FILE_ATTRIBUTE_NORMAL
-		}
-		b.emitMovReg(regX6, regXZR)
-		b.emitDynamicImportCall("KERNEL32.dll", "CreateFileA")
-		b.emitLoadImm64(regX1, ^uint64(0))
-		b.emitCmp(regX0, regX1)
-		b.emitBranchCond(condEQ, name+"_fail")
-		if cancellable {
-			b.emitStr(regX0, regSP, 24)
-			b.emitDynamicImportCall("KERNEL32.dll", "GetFileType")
-			b.emitCmpImm(regX0, 1) // FILE_TYPE_DISK
-			b.emitLdr(regX0, regSP, 24)
-			b.emitBranchCond(condNE, name+"_tag_device")
-			b.emitLdr(regX1, regSP, 16)
-			b.emitCmpImm(regX1, 2) // append mode
-			b.emitBranchCond(condEQ, name+"_tag_append")
-			b.emitAddImm(regX0, regX0, winOverlappedFile)
-			b.emitBranch(name + "_done")
-			b.defineLabel(name + "_tag_append")
-			b.emitAddImm(regX0, regX0, winOverlappedAppend)
-			b.emitBranch(name + "_done")
-			b.defineLabel(name + "_tag_device")
-			b.emitAddImm(regX0, regX0, winOverlappedDevice)
-		}
-		b.emitBranch(name + "_done")
-	} else {
-		b.emitMovReg(regX1, regX0)
-		directory := ^uint64(99) // AT_FDCWD = -100 on Linux
-		if b.target.OS == "darwin" {
-			directory = ^uint64(1) // -2 on Darwin
-		}
-		b.emitLoadImm64(regX0, directory)
-		b.emitStreamSyscall(56, 463) // SYS_openat
-		b.emitStreamErrorBranch(name + "_fail")
-		b.emitAddImm(regX0, regX0, 1) // reserve zero for failure
-		b.emitBranch(name + "_done")
+	if !b.programUsesAny("joss_stream_open_raw") {
+		return
 	}
-	b.defineLabel(name + "_fail")
-	b.emitMovReg(regX0, regXZR)
-	b.defineLabel(name + "_done")
-	if windows {
-		b.emitEpilog(32)
-	} else {
-		b.emitRet(regX30)
+	b.defineLabel("joss_stream_open_raw")
+	b.emitMovReg(regX3, regX2)
+	b.emitMovReg(regX2, regX1)
+	b.emitMovReg(regX1, regX0)
+	directory := ^uint64(99) // AT_FDCWD = -100 on Linux
+	if b.target.OS == "darwin" {
+		directory = ^uint64(1) // -2 on Darwin
 	}
+	b.emitLoadImm64(regX0, directory)
+	b.emitStreamSyscall(56, 463) // openat
+	b.emitStreamErrorBranch("joss_stream_open_raw_fail")
+	b.emitRet(regX30)
+	b.defineLabel("joss_stream_open_raw_fail")
+	b.emitLoadImm64(regX0, ^uint64(0))
+	b.emitRet(regX30)
 }
 
 func (b *ARM64Builder) emitWindowsStreamOperation(name, api string) {
@@ -386,84 +294,24 @@ func (b *ARM64Builder) emitStreamErrorBranch(fail string) {
 }
 
 func (b *MachineCodeBuilder) emitStreamOpen() {
-	const name = "joss_stream_open"
-	b.defineLabel(name)
-	windows := b.target.OS == "windows"
-	cancellable := usesWindowsIOCancellation(b.target, b.prog)
-	if windows {
-		b.emitX64Form("SubtractSmall", x64RSP, 72)
-		b.emitX64Memory("Store", x64RDX, x64RSP, 56) // original mode
-	}
-	for index, mode := range streamOpenModes {
-		miss := fmt.Sprintf(".stream_open_mode_%d", index)
-		if windows {
-			b.emitX64Form("Compare64Imm8", x64RDX, uint32(byte(index))) // cmp rdx, mode
-		} else {
-			b.emitX64Form("Compare64Imm8", x64RSI, uint32(byte(index))) // cmp rsi, mode
-		}
-		b.emitJneLabel(miss)
-		if windows {
-			b.emitX64MoveInt(x64RDX, mode.windowsAccess) // mov edx, access
-			b.emitX64MoveInt(x64R10, mode.disposition)   // mov r10d, disposition
-		} else {
-			flags := mode.linux | 0x80000 // O_CLOEXEC
-			if b.target.OS == "darwin" {
-				flags = mode.darwin | 0x1000000
+	if b.target.OS == "windows" {
+		if b.programUsesAny("joss_stream_overlapped_available") {
+			b.defineLabel("joss_stream_overlapped_available")
+			if usesWindowsIOCancellation(b.target, b.prog) {
+				b.emitX64MoveInt(x64RAX, 1)
+			} else {
+				b.emitX64Pair32("Xor32", x64RAX, x64RAX)
 			}
-			b.emitX64MoveInt(x64RSI, flags)            // mov esi, flags
-			b.emitX64MoveInt(x64RDX, mode.permissions) // mov edx, mode
+			b.emitX64Form("Return")
 		}
-		b.emitJmpLabel(".stream_open_call")
-		b.defineLabel(miss)
+		return
 	}
-	b.emitJmpLabel(name + "_fail")
-	b.defineLabel(".stream_open_call")
-	if windows {
-		b.emitX64Form("Write64MemoryStackOffset8", x64RSP, 40)
-		b.emitX64Form("Word32", 128) // FILE_ATTRIBUTE_NORMAL
-		if cancellable {
-			b.emitX64Form("Write64MemoryStackOffset8", x64RSP, 40)
-			b.emitX64Form("Word32", 0x40000080) // FILE_FLAG_OVERLAPPED | FILE_ATTRIBUTE_NORMAL
-		}
-		b.emitX64MoveInt(x64R8, 7)                   // mov r8d, share read/write/delete
-		b.emitX64Pair32("Xor32", x64R9, x64R9)       // xor r9d, r9d (security)
-		b.emitX64Memory("Store", x64R10, x64RSP, 32) // [rsp+32] = disposition
-		b.emitX64Form("Write64MemoryStackOffset8", x64RSP, 48)
-		b.emitX64Form("Word32", 0) // template = NULL
-		b.emitKernel32Call("CreateFileA")
-		b.emitX64Form("Compare64Imm8", x64RAX, 255) // cmp rax, INVALID_HANDLE_VALUE
-		b.emitJeLabel(name + "_fail")
-		if cancellable {
-			b.emitX64Memory("Store", x64RAX, x64RSP, 64)
-			b.emitMovX64(1, 0)
-			b.emitKernel32Call("GetFileType")
-			b.emitX64Form("Compare32Imm8", x64RAX, 1)
-			b.emitX64Memory("Load", x64RAX, x64RSP, 64) // FILE_TYPE_DISK
-			b.emitJneLabel(name + "_tag_device")
-			b.emitX64Form("Compare64MemoryStackOffset8", x64RSP, 56, 2) // append mode
-			b.emitJeLabel(name + "_tag_append")
-			b.emitX64Form("Add64Imm8", x64RAX, uint32(winOverlappedFile))
-			b.emitJmpLabel(name + "_done")
-			b.defineLabel(name + "_tag_append")
-			b.emitX64Form("Add64Imm8", x64RAX, uint32(winOverlappedAppend))
-			b.emitJmpLabel(name + "_done")
-			b.defineLabel(name + "_tag_device")
-			b.emitX64Form("Add64Imm8", x64RAX, uint32(winOverlappedDevice))
-		}
-		b.emitJmpLabel(name + "_done")
-	} else {
-		b.emitStreamSyscall(2, 5)
-		b.emitStreamErrorBranch(name + "_fail")
-		b.emitX64Form("Increment", x64RAX) // inc rax; reserve zero for failure
-		b.emitJmpLabel(name + "_done")
+	if !b.programUsesAny("joss_stream_open_raw") {
+		return
 	}
-	b.defineLabel(name + "_fail")
-	b.emitX64Pair32("Xor32", x64RAX, x64RAX) // xor eax, eax
-	b.defineLabel(name + "_done")
-	if windows {
-		b.emitX64Form("AddSmall", x64RSP, 72)
-	}
-	b.emitX64Form("Return")
+	b.defineLabel("joss_stream_open_raw")
+	b.emitStreamSyscall(2, 5) // open
+	b.emitStreamResultBranches("joss_stream_open_raw")
 }
 
 func (b *MachineCodeBuilder) emitWindowsStreamOperation(name, api string) {

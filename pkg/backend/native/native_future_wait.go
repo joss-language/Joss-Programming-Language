@@ -24,14 +24,6 @@ func (b *MachineCodeBuilder) emitFutureAwait(cancellable bool) {
 	b.emitX64Form("AddSmall", x64RSP, 64)
 	b.emitX64Register("Pop", x64RBX)
 	b.emitX64Form("Return")
-	b.defineLabel("joss_future_wait_lock")
-	b.emitFutureCancelLock(".future_wait")
-	b.emitX64Form("Return")
-	b.defineLabel("joss_future_wait_unlock")
-	b.emitLeaRDXData(dataOffGCAllocLock)
-	b.emitX64Form("Write32", x64RDX, 0)
-	b.emitX64Form("Return")
-
 	// Publish completion and retire the worker as one transition with
 	// respect to the collector. No Future access after releasing this lock.
 	b.defineLabel("joss_future_publish")
@@ -66,14 +58,6 @@ func (b *ARM64Builder) emitFutureAwait(cancellable bool) {
 	b.defineLabel(".arm_future_await_ready")
 	b.emitLdr(regX19, regSP, 16)
 	b.emitEpilog(64)
-	b.defineLabel("joss_future_wait_lock")
-	b.emitFutureCancelLock(".arm_future_wait")
-	b.emitRet(regX30)
-	b.defineLabel("joss_future_wait_unlock")
-	b.emitLoadDataAddr(regX1, dataOffGCAllocLock)
-	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1)
-	b.emitRet(regX30)
-
 	b.defineLabel("joss_future_publish")
 	b.emitGCParkedLock(".arm_future_publish_gc")
 	b.emitGCWorkerCountChange(".arm_future_retire", false)
@@ -81,5 +65,28 @@ func (b *ARM64Builder) emitFutureAwait(cancellable bool) {
 	b.emitAddImm(regX3, regX0, futureCompleted)
 	b.registers.write(&b.text, "arm64.Stlr", regX2, regX3)
 	b.emitGCParkedUnlock()
+	b.emitRet(regX30)
+}
+
+func (b *MachineCodeBuilder) emitFutureWaitLock() {
+	b.defineLabel("joss_future_wait_lock")
+	b.emitFutureCancelLock(".future_wait")
+	b.emitMovRAXData(dataOffGCHead)
+	b.emitX64Form("Return")
+	b.defineLabel("joss_future_wait_unlock")
+	b.emitLeaRDXData(dataOffGCAllocLock)
+	b.emitX64Form("Write32", x64RDX, 0)
+	b.emitX64Form("Return")
+}
+
+func (b *ARM64Builder) emitFutureWaitLock() {
+	b.defineLabel("joss_future_wait_lock")
+	b.emitFutureCancelLock(".arm_future_wait")
+	b.emitLoadDataAddr(regX0, dataOffGCHead)
+	b.emitLdr(regX0, regX0, 0)
+	b.emitRet(regX30)
+	b.defineLabel("joss_future_wait_unlock")
+	b.emitLoadDataAddr(regX1, dataOffGCAllocLock)
+	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1)
 	b.emitRet(regX30)
 }

@@ -48,6 +48,19 @@ func TestVerifyMalformedIR(t *testing.T) {
 		{"invalid store", "store incompatible", func(_ *Program, f *Function) {
 			f.EntryBlock.AddInstruction(&StoreInst{Ptr: f.AddParam("ptr", PtrType(TypeI64)), Val: NewConstString("x")})
 		}},
+		{"await missing", "await requiere un Future", func(_ *Program, f *Function) {
+			f.EntryBlock.AddInstruction(&CallBuiltinInst{BuiltinID: "await"})
+		}},
+		{"await untyped", "await requiere un Future", func(_ *Program, f *Function) {
+			f.EntryBlock.AddInstruction(&CallBuiltinInst{BuiltinID: "await", Args: []Value{f.AddParam("value", TypeMixed)}})
+		}},
+		{"await pointer", "await requiere un Future", func(_ *Program, f *Function) {
+			f.EntryBlock.AddInstruction(&CallBuiltinInst{BuiltinID: "await", Args: []Value{f.AddParam("ptr", PtrType(TypeI64))}})
+		}},
+		{"await extra", "await requiere un Future", func(_ *Program, f *Function) {
+			task := f.AddParam("task", PtrType(StructType("Future", nil)))
+			f.EntryBlock.AddInstruction(&CallBuiltinInst{BuiltinID: "await", Args: []Value{task, task}})
+		}},
 		{"invalid extern", "firma extern", func(_ *Program, f *Function) {
 			f.EntryBlock.AddInstruction(&ExternCallInst{Symbol: "x", ArgTypes: []Type{TypeI64}})
 		}},

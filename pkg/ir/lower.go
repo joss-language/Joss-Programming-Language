@@ -111,7 +111,9 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 		}
 		for _, stmt := range unit.Program.Statements {
 			if extStmt, ok := stmt.(*parser.ExternLibraryStatement); ok {
-				l.registerExternLibrary(extStmt)
+				if err := l.registerExternLibrary(unit, extStmt); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -201,7 +203,9 @@ func (l *Lowerer) LowerProgram(name string) (*Program, error) {
 					}
 				}
 			case *parser.ExternLibraryStatement:
-				l.registerExternLibrary(s)
+				if err := l.registerExternLibrary(unit, s); err != nil {
+					return nil, err
+				}
 			case *parser.InterfaceStatement, *parser.EnumStatement:
 				// Contratos nominales validados por frontend
 				continue
@@ -301,9 +305,9 @@ func (l *Lowerer) injectRuntimeShutdownCalls() {
 	}
 }
 
-func (l *Lowerer) registerExternLibrary(stmt *parser.ExternLibraryStatement) {
+func (l *Lowerer) registerExternLibrary(unit analyzer.SourceUnit, stmt *parser.ExternLibraryStatement) error {
 	if stmt == nil {
-		return
+		return nil
 	}
 	if stmt.LibraryPath != "" && l.prog != nil {
 		l.prog.AddExternLibrary(stmt.LibraryPath)
@@ -311,6 +315,10 @@ func (l *Lowerer) registerExternLibrary(stmt *parser.ExternLibraryStatement) {
 	for _, fn := range stmt.Functions {
 		if fn == nil || fn.Name == nil {
 			continue
+		}
+		symbol, err := externExportName(unit, stmt, fn)
+		if err != nil {
+			return err
 		}
 		retType := l.mapType(fn.ReturnType.Literal)
 		argTypes := make([]Type, 0, len(fn.Parameters))
@@ -322,13 +330,14 @@ func (l *Lowerer) registerExternLibrary(stmt *parser.ExternLibraryStatement) {
 			callingConv = "C"
 		}
 		l.externDecls[fn.Name.Value] = externDecl{
-			Symbol:      fn.Name.Value,
+			Symbol:      symbol,
 			RetType:     retType,
 			ArgTypes:    argTypes,
 			LibraryPath: stmt.LibraryPath,
 			CallingConv: callingConv,
 		}
 	}
+	return nil
 }
 
 func executableTopLevel(stmt parser.Statement) bool {
@@ -3357,14 +3366,15 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				retType = TypeDecimal
 			case "async":
 				retType = PtrType(StructType("Future", nil))
+				if l.futureReceivers == nil {
+					l.futureReceivers = make(map[*Type]Type)
+				}
+				l.futureReceivers[retType.Elem] = TypeMixed
 				// Each async expression has its own nominal type node. Copies
 				// and closure captures share it without changing the Future ABI.
 				if builtinCandidate && len(e.Arguments) == 1 && l.prep != nil && l.prep.Facts != nil {
 					sig := l.prep.Facts.InferredTypes[e.Arguments[0]]
 					if sig.Kind == typesystem.Callable && sig.Element != nil && sig.Element.Kind == typesystem.Class {
-						if l.futureReceivers == nil {
-							l.futureReceivers = make(map[*Type]Type)
-						}
 						l.futureReceivers[retType.Elem] = l.mapTypeSystemType(*sig.Element)
 					}
 				}
@@ -3457,6 +3467,21 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			dest = l.currentFn.NewTemp(retType, "call_ret")
 		}
 
+		if calleeName == "await" && (isBuiltin || (builtinCandidate && l.prog.Functions[calleeName] == nil)) {
+			// Only an unmodified async binding has a proven Future identity.
+			// A mixed scalar must retain its box until the heap lookup.
+			if len(args) != 1 {
+				return NewConstNull(TypeMixed), nil
+			}
+			candidate := args[0]
+			if _, known := l.futureReceivers[candidate.Type().Elem]; !known || candidate.Type().Kind != TypeKindPtr {
+				checked := l.currentFn.NewTemp(PtrType(StructType("Future", nil)), "checked_future")
+				l.currBlock.AddInstruction(&CallRuntimeInst{Dest: checked, Func: "fn___joss_future_checked", Args: []Value{l.boxIfMixed(candidate, TypeMixed)}})
+				candidate = checked
+			}
+			l.currBlock.AddInstruction(&CallBuiltinInst{Dest: dest, BuiltinID: calleeName, Args: []Value{candidate}})
+			return dest, nil
+		}
 		if isBuiltin {
 			unboxedArgs := make([]Value, len(args))
 			for idx, a := range args {
@@ -3627,7 +3652,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				l.currBlock.AddInstruction(&CallBuiltinInst{BuiltinID: calleeName, Args: args})
 			} else if builtinCandidate && l.prog.Functions[calleeName] == nil && (calleeName == "strlen" || calleeName == "count" || calleeName == "len" || calleeName == "array_push" || calleeName == "append" || calleeName == "to_string" ||
 				calleeName == "intval" || calleeName == "floatval" || calleeName == "boolval" || calleeName == "array_pop" ||
-				calleeName == "microtime" || calleeName == "array_fill" || calleeName == "file_get_contents" || calleeName == "explode" || calleeName == "async" || calleeName == "await" ||
+				calleeName == "microtime" || calleeName == "array_fill" || calleeName == "file_get_contents" || calleeName == "explode" || calleeName == "async" ||
 				calleeName == "str_contains" || calleeName == "contains" || calleeName == "map_delete") {
 				unboxedArgs := make([]Value, len(args))
 				for idx, a := range args {
@@ -5397,12 +5422,17 @@ func boxMixedResult(fn *Function, block *BasicBlock, val Value) Value {
 		return val
 	}
 	boxed := fn.NewTemp(TypeMixed, "boxed")
-	if val.Type().Kind == TypeKindDecimal {
-		block.AddInstruction(&MoveInst{Dest: boxed, Src: val})
-		return boxed
-	}
-	block.AddInstruction(&BoxValueInst{Dest: boxed, Val: val})
+	block.AddInstruction(scalarToMixed(boxed, val))
 	return boxed
+}
+
+// Decimals already use the boxed representation. Other scalar results
+// need their own tag before crossing a mixed ABI boundary.
+func scalarToMixed(dest *TempValue, val Value) Instruction {
+	if val.Type().Kind == TypeKindDecimal {
+		return &MoveInst{Dest: dest, Src: val}
+	}
+	return &BoxValueInst{Dest: dest, Val: val}
 }
 
 func (l *Lowerer) unboxIfMixed(val Value) Value {

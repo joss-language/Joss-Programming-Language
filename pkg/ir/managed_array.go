@@ -9,8 +9,10 @@ import (
 )
 
 const managedLeafSource = "<std/mem/managed_leaf.joss>"
+const pagesSource = "<std/mem/pages.joss>"
 const managedHeapSource = "<std/mem/managed_heap.joss>"
 const channelOwnerSource = "<std/mem/channel_owner.joss>"
+const futureStartSource = "<std/mem/future_start.joss>"
 const schedulerEventsSource = "<std/mem/scheduler_events.joss>"
 const managedObjectSource = "<std/mem/managed_object.joss>"
 const managedStringSource = "<std/mem/managed_string.joss>"
@@ -22,7 +24,7 @@ const managedArraySource = "<std/mem/managed_array.joss>"
 // Collection instructions need the same runtime even for clients that supply
 // verified IR directly. Keep its immutable declarations apart from user IR.
 var managedCollectionLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
-	return prepareByteLibrary("managed collections", managedArraySource, managedMapSource, managedClosureSource, managedBoxSource, managedStringSource, managedObjectSource, managedLeafSource, managedHeapSource, schedulerEventsSource, channelOwnerSource)
+	return prepareByteLibrary("managed collections", managedArraySource, managedMapSource, managedClosureSource, managedBoxSource, managedStringSource, managedObjectSource, managedLeafSource, pagesSource, managedHeapSource, schedulerEventsSource, channelOwnerSource, futureStartSource)
 })
 
 // EmitManagedCollections validates every reserved name and ABI before publishing
@@ -48,19 +50,24 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 	graph.LiveFiles[managedObjectSource] = true
 	graph.LiveFiles[managedLeafSource] = true
 	graph.LiveFiles[managedHeapSource] = true
+	graph.LiveFiles[pagesSource] = true
 	graph.LiveFiles[schedulerEventsSource] = true
 	graph.LiveFiles[channelOwnerSource] = true
+	graph.LiveFiles[futureStartSource] = true
 	entries := []struct {
 		name    string
 		aliases []string
 		args    int
 		result  Type
 	}{
+		{"__joss_managed_heap_sweep", nil, 2, TypeI64},
 		{"__joss_managed_heap_link", nil, 4, TypeVoid},
 		{"__joss_managed_request_take", nil, 2, TypeI64},
 		{"__joss_managed_heap_promote", nil, 3, TypeVoid},
 		{"__joss_managed_heap_allocate", nil, 4, TypeI64},
 		{"__joss_request_publish", nil, 1, TypeVoid},
+		{"__joss_future_start", nil, 3, TypeI64},
+		{"__joss_future_cancelled", nil, 0, TypeVoid},
 		{"__joss_channel_share", nil, 4, TypeBool},
 		{"__joss_channel_validate", []string{"joss_channel_is_valid"}, 1, TypeBool},
 		{"__joss_sched_event_pool", nil, 2, TypeI64},
@@ -129,6 +136,10 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 		{"__joss_managed_array_last", []string{"fn_array_pop"}, 1, TypeI64},
 	}
 	reserved := map[string]bool{"__joss_gc_alloc": true, "__joss_active_arena": true, "__joss_managed_alloc": true, "joss_raw_byte": true, "joss_unbox_value": true}
+	for _, name := range []string{"joss_future_reserve", "joss_future_rollback", "__joss_sched_spawn", "__joss_sched_start_worker", "__joss_sched_wake_one", "joss_sched_event_lock", "joss_sched_event_unlock", "joss_future_cancel_store", "joss_future_cancel_release",
+		"joss_native_worker_capacity", "joss_worker_capacity_publish", "joss_worker_active_cpus"} {
+		reserved[name] = true
+	}
 	reserved["__joss_os_alloc_pages"] = true
 	reserved["__joss_os_free_pages"] = true
 	for _, entry := range entries {
@@ -152,6 +163,8 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 		source := managedArraySource
 		if strings.HasPrefix(entry.name, "__joss_managed_heap_") || entry.name == "__joss_managed_request_take" || strings.HasPrefix(entry.name, "__joss_managed_arena_") {
 			source = managedHeapSource
+		} else if entry.name == "__joss_future_start" || entry.name == "__joss_future_cancelled" {
+			source = futureStartSource
 		} else if entry.name == "__joss_sched_event_pool" {
 			source = schedulerEventsSource
 		} else if entry.name == "__joss_request_publish" || entry.name == "__joss_channel_share" || entry.name == "__joss_channel_validate" {

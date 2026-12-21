@@ -1,139 +1,38 @@
 package native
 
-const (
-	winStreamMode   = winReadBuffer
-	winStreamCursor = winReadBufferPtr
-)
-
-// The stream registration uses the Windows socket cancellation record prefix.
-// Submit without holding the GC lock: even overlapped submission can block.
-// Recheck cancellation when registering the operation, and keep the event
-// and buffer valid until GetOverlappedResult reports completion.
+// The stack record has the WinSock cancellation prefix. The Joss owner
+// initializes it before submission, then drains the operation and releases
+// its event. Keep separate GC safepoints for submission and completion.
 func (b *MachineCodeBuilder) emitWindowsOverlappedStreamOperation(name, api string) {
-	const record = 64
+	const buffer, size, record, locals = 32, 40, 48, 120
+	var write uint32
+	if api == "WriteFile" {
+		write = 1
+	}
 	b.defineLabel(name + "_overlapped")
-	b.emitX64Register("Push", x64RBX)
-	b.emitX64Register("Push", x64R12)
-	b.emitX64Register("Push", x64R13)
-	b.emitX64Register("Push", x64R14)
-	b.emitX64Register("Push", x64R15)
-	b.emitX64Form("Subtract64Imm32", x64RSP, uint32(record+winReadBytes))
-	b.emitX64Memory("Address", x64R14, x64RSP, int32(record))     // r14 = record
-	b.emitX64Memory("Store", x64RCX, x64R14, 0)                   // handle
-	b.emitX64Memory("Store", x64R9, x64R14, int32(winStreamMode)) // handle tag
-	b.emitMovX64(12, 2)                                           // buffer
-	b.emitMovX64(13, 8)                                           // byte count
-	b.emitMovRAXData(dataOffGCWorkerFuture)
-	b.emitMovX64(3, 0)
-	for _, off := range []byte{winReadOverlapped, winReadOverlapped + 8, winReadOverlapped + 16, winReadFlags} {
-		b.emitX64Form("Write64At", x64R14, uint32(off), 0)
-	}
-	b.emitX64Form("Compare64MemoryOffset8", x64R14, uint32(winStreamMode), uint32(winOverlappedDevice))
-	b.emitJeLabel(name + "_overlapped_event")
-	if api == "WriteFile" {
-		b.emitX64Form("Compare64MemoryOffset8", x64R14, uint32(winStreamMode), uint32(winOverlappedAppend))
-		b.emitJneLabel(name + "_overlapped_get_cursor")
-		b.emitX64Form("Write64At", x64R14, uint32(winReadOverlapped+16), 0xffffffff) // append atomically
-		b.emitJmpLabel(name + "_overlapped_event")
-		b.defineLabel(name + "_overlapped_get_cursor")
-	}
-	b.emitX64Memory("Load", x64RCX, x64R14, 0)
-	b.emitX64Pair32("Xor32", x64RDX, x64RDX)
-	b.emitX64Memory("Address", x64R8, x64R14, int32(winStreamCursor))
-	b.emitX64MoveInt(x64R9, 1) // FILE_CURRENT
-	b.emitKernel32Call("SetFilePointerEx")
-	b.emitX64Pair32("Test32", x64RAX, x64RAX)
-	b.emitJeLabel(name + "_overlapped_return_failure")
-	b.emitX64Memory("Load", x64RAX, x64R14, int32(winStreamCursor))
-	b.emitX64Memory("Store", x64RAX, x64R14, int32(winReadOverlapped+16))
-	b.defineLabel(name + "_overlapped_event")
-	b.emitX64Pair32("Xor32", x64RCX, x64RCX)
-	b.emitX64MoveInt(x64RDX, 1)
-	b.emitX64Pair32("Xor32", x64R8, x64R8)
-	b.emitX64Pair32("Xor32", x64R9, x64R9)
-	b.emitKernel32Call("CreateEventW")
+	b.emitX64Form("SubtractSmall", x64RSP, locals)
+	b.emitX64Memory("Store", x64RDX, x64RSP, buffer)
+	b.emitX64Memory("Store", x64R8, x64RSP, size)
+	b.emitX64Memory("Store", x64RCX, x64RSP, record)
+	b.emitX64Memory("Store", x64R9, x64RSP, record+winReadBuffer)
+	b.emitX64Memory("Address", x64RCX, x64RSP, record)
+	b.emitX64MoveInt(x64RDX, write)
+	b.emitCallLabel("fn___joss_file_overlapped_begin")
 	b.emitX64Form("Test", x64RAX, x64RAX)
-	b.emitJeLabel(name + "_overlapped_return_failure")
-	b.emitX64Memory("Store", x64RAX, x64R14, int32(winReadEvent))
-	b.emitFutureCancelLock(name + "_submit")
-	b.emitX64Form("Test", x64RBX, x64RBX)
-	b.emitJeLabel(name + "_overlapped_submit")
-	b.emitX64Form("CompareAt", x64RBX, uint32(futureCancelOffset), 0)
-	b.emitJneLabel(name + "_overlapped_aborted")
-
-	b.defineLabel(name + "_overlapped_submit")
-	b.emitLeaRDXData(dataOffGCAllocLock)
-	b.emitX64Form("Write32", x64RDX, 0)
-	b.emitX64Memory("Address", x64R9, x64R14, int32(winReadOverlapped))
-	b.emitX64Memory("Load", x64RCX, x64R14, 0)
-	b.emitMovX64(2, 12)
-	b.emitMovX64(8, 13)
+	b.emitJneLabel(name + "_overlapped_return")
+	b.emitX64Memory("Load", x64RCX, x64RSP, record)
+	b.emitX64Memory("Load", x64RDX, x64RSP, buffer)
+	b.emitX64Memory("Load", x64R8, x64RSP, size)
+	b.emitX64Memory("Address", x64R9, x64RSP, record+winReadOverlapped)
 	b.emitCallLabel(name + "_kernel_submit")
-	b.emitX64Pair32("Test32", x64RAX, x64RAX)
-	b.emitJeLabel(name + "_overlapped_submitted")
-	b.emitX64Form("CompareAccumulator32", winIOPending)
-	b.emitJneLabel(name + "_overlapped_error")
-	b.defineLabel(name + "_overlapped_submitted")
-	b.emitFutureCancelLock(name + "_register")
-	b.emitX64Form("Test", x64RBX, x64RBX)
-	b.emitJeLabel(name + "_overlapped_wait")
-	b.emitMovX64(0, 14)
-	b.emitIOWaitUpdate("")
-	b.emitX64Form("Test", x64RAX, x64RAX)
-	b.emitJneLabel(name + "_overlapped_wait")
-	b.emitX64Memory("Load", x64RCX, x64R14, 0)
-	b.emitX64Memory("Address", x64RDX, x64R14, int32(winReadOverlapped))
-	b.emitKernel32Call("CancelIoEx")
-	b.defineLabel(name + "_overlapped_wait")
-	b.emitLeaRDXData(dataOffGCAllocLock)
-	b.emitX64Form("Write32", x64RDX, 0)
-	b.emitMovX64(1, 14)
-	b.emitCallLabel("__joss_stream_overlapped_wait")
-	b.emitMovX64(15, 0)
-	b.emitX64Form("Test", x64RBX, x64RBX)
-	b.emitJeLabel(name + "_overlapped_close")
-	b.emitFutureCancelLock(name + "_unlink")
-	b.emitIOWaitClear()
-	b.emitJmpLabel(name + "_overlapped_unlock")
-	b.defineLabel(name + "_overlapped_error")
-	b.emitX64Form("Set64", x64R15, 0xffffffff)
-	b.emitJmpLabel(name + "_overlapped_close")
-	b.defineLabel(name + "_overlapped_aborted")
-	b.emitX64Form("Set64", x64R15, ^uint32(winIOAborted-1))
-	b.defineLabel(name + "_overlapped_unlock")
-	b.emitLeaRDXData(dataOffGCAllocLock)
-	b.emitX64Form("Write32", x64RDX, 0)
-	b.defineLabel(name + "_overlapped_close")
-	b.emitX64Form("Test", x64R15, x64R15) // result > 0
-	b.emitJleLabel(name + "_overlapped_close_event")
-	b.emitX64Form("Compare64MemoryOffset8", x64R14, uint32(winStreamMode), uint32(winOverlappedDevice))
-	b.emitJeLabel(name + "_overlapped_close_event")
-	b.emitX64Memory("Load", x64RCX, x64R14, 0)
-	b.emitX64Pair32("Xor32", x64R8, x64R8) // handle, no output pointer
-	if api == "WriteFile" {
-		b.emitX64Form("Compare64MemoryOffset8", x64R14, uint32(winStreamMode), uint32(winOverlappedAppend))
-		b.emitJneLabel(name + "_overlapped_update_position")
-		b.emitX64Pair32("Xor32", x64RDX, x64RDX)
-		b.emitX64MoveInt(x64R9, 2) // FILE_END
-		b.emitJmpLabel(name + "_overlapped_set_cursor")
-		b.defineLabel(name + "_overlapped_update_position")
-	}
-	b.emitX64Memory("Load", x64RDX, x64R14, int32(winStreamCursor))
-	b.emitX64Form("Add", x64RDX, x64R15)
-	b.emitX64Pair32("Xor32", x64R9, x64R9) // FILE_BEGIN
-	b.defineLabel(name + "_overlapped_set_cursor")
-	b.emitKernel32Call("SetFilePointerEx")
-	b.defineLabel(name + "_overlapped_close_event")
-	b.emitX64Memory("Load", x64RCX, x64R14, int32(winReadEvent))
-	b.emitKernel32Call("CloseHandle")
-	b.emitMovX64(0, 15)
-	b.emitJmpLabel(name + "_overlapped_return")
-	b.defineLabel(name + "_overlapped_return_failure")
-	b.emitX64Form("Set64", x64RAX, 0xffffffff)
+	b.emitMovX64(2, 0)
+	b.emitX64Memory("Address", x64RCX, x64RSP, record)
+	b.emitX64MoveInt(x64R8, write)
+	b.emitCallLabel("fn___joss_file_overlapped_complete")
 	b.defineLabel(name + "_overlapped_return")
-	b.emitX64Form("Add64Imm32", x64RSP, record+winReadBytes)
-	b.emitX64Register("Pop", x64R15, x64R14, x64R13, x64R12, x64RBX)
+	b.emitX64Form("AddSmall", x64RSP, locals)
 	b.emitX64Form("Return")
+
 	b.emitNativeWaitSafepointArgs(name+"_kernel_submit", name+"_kernel_submit_platform", 4)
 	b.emitX64Form("Subtract64Imm8", x64RSP, 40)
 	b.emitX64Memory("Store", x64R9, x64RSP, 32)
@@ -150,6 +49,8 @@ func (b *MachineCodeBuilder) emitWindowsOverlappedStreamOperation(name, api stri
 	if _, emitted := b.labels["__joss_stream_overlapped_wait"]; emitted {
 		return
 	}
+	b.defineLabel("joss_stream_register")
+	b.emitFileProcessRegistration()
 	b.emitNativeWaitSafepoint("__joss_stream_overlapped_wait", ".stream_overlapped_wait_platform")
 	b.emitX64Register("Push", x64RBX)
 	b.emitX64Form("SubtractSmall", x64RSP, 32)
@@ -176,134 +77,34 @@ func (b *MachineCodeBuilder) emitWindowsOverlappedStreamOperation(name, api stri
 }
 
 func (b *ARM64Builder) emitWindowsOverlappedStreamOperation(name, api string) {
-	const record = 64
-	registers := [...]uint32{regX19, regX20, regX21, regX22, regX23}
+	const buffer, size, record, locals = 16, 24, 32, 96
+	var write uint64
+	if api == "WriteFile" {
+		write = 1
+	}
 	b.defineLabel(name + "_overlapped")
-	b.emitProlog(record + winReadBytes)
-	for i, reg := range registers {
-		b.emitStr(reg, regSP, uint32(16+i*8))
-	}
-	b.emitAddImm(regX22, regSP, record)
-	b.emitStr(regX0, regX22, winReadSocket)
-	b.emitStr(regX3, regX22, winStreamMode)
-	b.emitMovReg(regX20, regX1) // buffer
-	b.emitMovReg(regX21, regX2) // bytes
-	b.emitLoadDataAddr(regX19, dataOffGCWorkerFuture)
-	b.emitLdr(regX19, regX19, 0)
-	for _, off := range []uint32{winReadOverlapped, winReadOverlapped + 8, winReadOverlapped + 16, winReadFlags} {
-		b.emitStr(regXZR, regX22, off)
-	}
-	b.emitLdr(regX3, regX22, winStreamMode)
-	b.emitCmpImm(regX3, winOverlappedDevice)
-	b.emitBranchCond(condEQ, name+"_overlapped_event")
-	if api == "WriteFile" {
-		b.emitCmpImm(regX3, winOverlappedAppend)
-		b.emitBranchCond(condNE, name+"_overlapped_get_cursor")
-		b.emitLoadImm64(regX0, ^uint64(0))
-		b.emitStr(regX0, regX22, winReadOverlapped+16)
-		b.emitBranch(name + "_overlapped_event")
-		b.defineLabel(name + "_overlapped_get_cursor")
-	}
-	b.emitLdr(regX0, regX22, winReadSocket)
-	b.emitMovReg(regX1, regXZR)
-	b.emitAddImm(regX2, regX22, winStreamCursor)
-	b.emitLoadImm64(regX3, 1) // FILE_CURRENT
-	b.emitDynamicImportCall("KERNEL32.dll", "SetFilePointerEx")
+	b.emitProlog(locals)
+	b.emitStr(regX1, regSP, buffer)
+	b.emitStr(regX2, regSP, size)
+	b.emitStr(regX0, regSP, record)
+	b.emitStr(regX3, regSP, record+winReadBuffer)
+	b.emitAddImm(regX0, regSP, record)
+	b.emitLoadImm64(regX1, write)
+	b.emitCall("fn___joss_file_overlapped_begin")
 	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, name+"_overlapped_return_failure")
-	b.emitLdr(regX0, regX22, winStreamCursor)
-	b.emitStr(regX0, regX22, winReadOverlapped+16)
-	b.defineLabel(name + "_overlapped_event")
-	b.emitMovReg(regX0, regXZR)
-	b.emitLoadImm64(regX1, 1)
-	b.emitMovReg(regX2, regXZR)
-	b.emitMovReg(regX3, regXZR)
-	b.emitDynamicImportCall("KERNEL32.dll", "CreateEventW")
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, name+"_overlapped_return_failure")
-	b.emitStr(regX0, regX22, winReadEvent)
-	b.emitFutureCancelLock(name + "_submit")
-	b.emitCmp(regX19, regXZR)
-	b.emitBranchCond(condEQ, name+"_overlapped_submit")
-	b.emitLdr(regX0, regX19, futureCancelOffset)
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condNE, name+"_overlapped_aborted")
-
-	b.defineLabel(name + "_overlapped_submit")
-	b.emitLoadDataAddr(regX1, dataOffGCAllocLock)
-	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1) // stlr wzr,[x1]
-	b.emitLdr(regX0, regX22, winReadSocket)
-	b.emitMovReg(regX1, regX20)
-	b.emitMovReg(regX2, regX21)
-	b.emitAddImm(regX3, regX22, winReadOverlapped)
+	b.emitBranchCond(condNE, name+"_overlapped_return")
+	b.emitLdr(regX0, regSP, record)
+	b.emitLdr(regX1, regSP, buffer)
+	b.emitLdr(regX2, regSP, size)
+	b.emitAddImm(regX3, regSP, record+winReadOverlapped)
 	b.emitCall(name + "_kernel_submit")
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, name+"_overlapped_submitted")
-	b.emitCmpImm(regX0, winIOPending)
-	b.emitBranchCond(condNE, name+"_overlapped_error")
-	b.defineLabel(name + "_overlapped_submitted")
-	b.emitFutureCancelLock(name + "_register")
-	b.emitCmp(regX19, regXZR)
-	b.emitBranchCond(condEQ, name+"_overlapped_wait")
-	b.emitMovReg(regX3, regX22)
-	b.emitIOWaitUpdate(regX19, "")
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condNE, name+"_overlapped_wait")
-	b.emitLdr(regX0, regX22, winReadSocket)
-	b.emitAddImm(regX1, regX22, winReadOverlapped)
-	b.emitDynamicImportCall("KERNEL32.dll", "CancelIoEx")
-	b.defineLabel(name + "_overlapped_wait")
-	b.emitLoadDataAddr(regX1, dataOffGCAllocLock)
-	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1)
-	b.emitMovReg(regX0, regX22)
-	b.emitCall("__joss_stream_overlapped_wait")
-	b.emitMovReg(regX23, regX0)
-	b.emitCmp(regX19, regXZR)
-	b.emitBranchCond(condEQ, name+"_overlapped_close")
-	b.emitFutureCancelLock(name + "_unlink")
-	b.emitIOWaitClear(regX19)
-	b.emitBranch(name + "_overlapped_unlock")
-	b.defineLabel(name + "_overlapped_error")
-	b.emitLoadImm64(regX23, ^uint64(0))
-	b.emitBranch(name + "_overlapped_close")
-	b.defineLabel(name + "_overlapped_aborted")
-	b.emitLoadImm64(regX23, ^uint64(winIOAborted-1))
-	b.defineLabel(name + "_overlapped_unlock")
-	b.emitLoadDataAddr(regX1, dataOffGCAllocLock)
-	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1)
-	b.defineLabel(name + "_overlapped_close")
-	b.emitCmp(regX23, regXZR)
-	b.emitBranchCond(condLE, name+"_overlapped_close_event")
-	b.emitLdr(regX1, regX22, winStreamMode)
-	b.emitCmpImm(regX1, winOverlappedDevice)
-	b.emitBranchCond(condEQ, name+"_overlapped_close_event")
-	b.emitLdr(regX0, regX22, winReadSocket)
-	b.emitMovReg(regX2, regXZR)
-	if api == "WriteFile" {
-		b.emitCmpImm(regX1, winOverlappedAppend)
-		b.emitBranchCond(condNE, name+"_overlapped_update_position")
-		b.emitMovReg(regX1, regXZR)
-		b.emitLoadImm64(regX3, 2) // FILE_END
-		b.emitBranch(name + "_overlapped_set_cursor")
-		b.defineLabel(name + "_overlapped_update_position")
-	}
-	b.emitLdr(regX1, regX22, winStreamCursor)
-	b.emitAdd(regX1, regX1, regX23)
-	b.emitMovReg(regX3, regXZR) // FILE_BEGIN
-	b.defineLabel(name + "_overlapped_set_cursor")
-	b.emitDynamicImportCall("KERNEL32.dll", "SetFilePointerEx")
-	b.defineLabel(name + "_overlapped_close_event")
-	b.emitLdr(regX0, regX22, winReadEvent)
-	b.emitDynamicImportCall("KERNEL32.dll", "CloseHandle")
-	b.emitMovReg(regX0, regX23)
-	b.emitBranch(name + "_overlapped_return")
-	b.defineLabel(name + "_overlapped_return_failure")
-	b.emitLoadImm64(regX0, ^uint64(0))
+	b.emitMovReg(regX1, regX0)
+	b.emitAddImm(regX0, regSP, record)
+	b.emitLoadImm64(regX2, write)
+	b.emitCall("fn___joss_file_overlapped_complete")
 	b.defineLabel(name + "_overlapped_return")
-	for i, reg := range registers {
-		b.emitLdr(reg, regSP, uint32(16+i*8))
-	}
-	b.emitEpilog(record + winReadBytes)
+	b.emitEpilog(locals)
+
 	b.emitNativeWaitSafepointArgs(name+"_kernel_submit", name+"_kernel_submit_platform", 4)
 	b.emitProlog(16)
 	b.emitMovReg(regX4, regX3)
@@ -319,6 +120,8 @@ func (b *ARM64Builder) emitWindowsOverlappedStreamOperation(name, api string) {
 	if _, emitted := b.labels["__joss_stream_overlapped_wait"]; emitted {
 		return
 	}
+	b.defineLabel("joss_stream_register")
+	b.emitFileProcessRegistration()
 	b.emitNativeWaitSafepoint("__joss_stream_overlapped_wait", ".stream_overlapped_wait_platform")
 	b.emitProlog(32)
 	b.emitStr(regX19, regSP, 16)

@@ -1,0 +1,50 @@
+extern "C" library "" {
+private func joss_stream_register(int $token): int
+private func joss_file_aio_suspend(int $list): int
+private func joss_file_aio_result(int $block): int
+}
+
+// The caller lends an 80-byte aiocb followed by a one-element suspend
+// list. Its first four words already hold fd, position, buffer and size.
+// XNU uses the UNIX syscall class on x86-64 and plain numbers on ARM64.
+private func __joss_file_aio_wait(int $block, bool $write, int $syscallBase): int {
+    check_cancellation()
+    int $result = - 1
+    unsafe {
+        explicit * int $descriptor = $block
+        explicit * int $list = $block + 80
+        (* $list) = $block
+        int $offset = 32
+        while ($offset < 80) {
+            explicit * int $field = $block + $offset
+            (* $field) = 0
+            $offset = $offset + 8
+        }
+        int $submit = $syscallBase + ($write ? 319 : 318)
+        guard (__joss_syscall($submit, $block) == 0) : {
+            // Synchronous fallback is safe only before kernel ownership.
+            return - 2147483650
+        }
+        // Bit 62 distinguishes aiocb pointers from socket cancellation
+        // descriptors. Cancellation can arrive between submit and publish.
+        int $registered = joss_stream_register($block + 4611686018427387904)
+        ($registered == 0) ? {
+            __joss_syscall($syscallBase + 316, * $descriptor, $block)
+        }
+        int $status = 36
+        while ($status == 36) {
+            joss_file_aio_suspend($block + 80)
+            $status = __joss_syscall($syscallBase + 317, $block)
+        }
+        // Always consume the terminal result exactly once, even after
+        // cancellation. The stack and data buffer stay live until then.
+        $result = joss_file_aio_result($block)
+        ($registered != 0) ? {
+            joss_stream_register(0)
+        }
+        ($status == 89) ? {
+            return - 995
+        }
+    }
+    return $result
+}

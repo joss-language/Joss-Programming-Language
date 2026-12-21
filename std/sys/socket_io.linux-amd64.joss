@@ -27,3 +27,16 @@ private func __joss_linux_socket_error(int $fd, int $value, int $length): int {
     // SOL_SOCKET, SO_ERROR
     return __joss_syscall(55, $fd, 1, 4, $value, $length)
 }
+
+// eventfd2(EFD_CLOEXEC | EFD_NONBLOCK). The same fd serves both ends.
+private func __joss_platform_socket_event(int $pair): int {
+    int $fd = __joss_syscall(290, 0, 526336)
+    ($fd < 0) ? {
+        return - 1
+    }
+    unsafe {
+        explicit * int $slot = $pair
+        (* $slot) = $fd + ($fd << 32)
+    }
+    return 0
+}

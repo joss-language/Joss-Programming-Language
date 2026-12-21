@@ -77,8 +77,11 @@ var $child = async { return System::Run("exit 7") }
 cancel($child)
 try { print(await($child)) } catch ($err) { print($err) }
 `
-	for _, osName := range []string{"windows", "linux", "darwin"} {
+	for _, osName := range []string{"windows", "linux", "darwin", "android"} {
 		for _, arch := range []string{"amd64", "arm64"} {
+			if osName == "android" && arch != "arm64" {
+				continue
+			}
 			target := backend.Target{OS: osName, Arch: arch}
 			t.Run(target.DashString(), func(t *testing.T) {
 				prog := lowerTestProgram(t, source, "io_wait", target, true)
@@ -89,7 +92,7 @@ try { print(await($child)) } catch ($err) { print($err) }
 				if strings.Contains(listing, "__joss_future_join") || strings.Contains(listing, "__joss_future_wait_handle") {
 					t.Fatal("a pooled Future cannot own a joinable worker thread")
 				}
-				for _, fn := range []string{"__joss_future_for_cancel", "__joss_future_io_update", "__joss_sched_event_pool", "__joss_future_wait", "__joss_channel_wait_event", "__joss_future_subscribe", "__joss_future_unsubscribe", "__joss_future_notify", "__joss_future_read", "__joss_future_finish", "__joss_future_wait_update", "__joss_sched_queue_push", "__joss_sched_queue_pop", "__joss_sched_stack_pool", "__joss_sched_worker_action"} {
+				for _, fn := range []string{"__joss_worker_query", "__joss_worker_capacity", "__joss_future_cancel", "__joss_future_invalid", "__joss_future_cancelled", "__joss_future_for_cancel", "__joss_future_io_update", "__joss_sched_event_pool", "__joss_future_wait", "__joss_channel_wait_event", "__joss_future_subscribe", "__joss_future_unsubscribe", "__joss_future_notify", "__joss_future_start", "__joss_future_read", "__joss_future_finish", "__joss_future_wait_update", "__joss_sched_submit", "__joss_sched_queue_push", "__joss_sched_queue_pop", "__joss_sched_stack_pool", "__joss_sched_worker_action"} {
 					if !strings.Contains(listing, "fn_"+fn+":") {
 						t.Fatalf("missing Joss owner %s", fn)
 					}

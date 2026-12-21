@@ -1,0 +1,43 @@
+extern "C" library "" {
+private func __joss_sched_start_worker(): int
+private func __joss_sched_wake_one(): void
+}
+
+// Queue words: head, tail, live workers, idle workers. The caller owns
+// the task until publication. Never hold the queue lock while waking a
+// worker or querying the OS for process affinity.
+private func __joss_sched_submit(int $queue, int $task, int $capacity, int $semaphore): int {
+    int $published = 0
+    int $wake = 0
+    unsafe {
+        explicit * int $link = $task
+        explicit * int $status = $task + 40
+        (* $link) = 0
+        (* $status) = 0
+        explicit * int $live = $queue + 16
+        explicit * int $idle = $queue + 24
+        joss_sched_event_lock()
+        int $workers = * $live
+        int $action = __joss_sched_worker_action(* $idle, $workers, $capacity)
+        // A failed extra launch may still use the existing pool. A failed
+        // first launch must leave the queue untouched for the next caller.
+        ($action == 2 && __joss_sched_start_worker() != 0) ? {
+            $workers++
+            (* $live) = $workers
+        }
+        $published = __joss_sched_queue_push($queue, $queue + 8, $task, $workers)
+        ($published != 0 && $action == 1) ? {
+            $wake = 1
+            // A semaphore keeps the wake credit. A futex waiter accounts
+            // for its own departure when it reacquires the queue lock.
+            ($semaphore != 0) ? {
+                (* $idle) = * $idle - 1
+            }
+        }
+        joss_sched_event_unlock()
+    }
+    ($wake != 0) ? {
+        __joss_sched_wake_one()
+    }
+    return $published
+}

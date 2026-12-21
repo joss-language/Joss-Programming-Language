@@ -299,3 +299,32 @@ func TestMiddlewareRedirectCallbackIsCompilerOwned(t *testing.T) {
 		t.Fatalf("middleware callback = %v, want %s", call.Args[3], owner.Name)
 	}
 }
+
+func TestHostServiceScalarResultToMixed(t *testing.T) {
+	for _, typ := range []Type{TypeI64, TypeBool, TypeF64, TypeDecimal} {
+		t.Run(typ.String(), func(t *testing.T) {
+			caller := NewFunction("main", TypeMixed)
+			owner := NewFunction("__joss_host_Sample_read", typ)
+			dst := caller.NewTemp(TypeMixed, "result")
+			ins, ok := hostServiceOwnerCall(caller, owner, &CallHostServiceInst{Dest: dst})
+			if !ok || len(ins) != 2 {
+				t.Fatalf("missing typed call: %v", ins)
+			}
+			call, ok := ins[0].(*CallInst)
+			if !ok || call.Callee != owner.Name || !call.Dest.Type().Equal(typ) {
+				t.Fatalf("wrong result: %v", ins[0])
+			}
+			if typ.Equal(TypeDecimal) {
+				if m, ok := ins[1].(*MoveInst); !ok || m.Src != call.Dest || m.Dest != dst {
+					t.Fatal("decimal must retain its original box")
+				}
+			} else if b, ok := ins[1].(*BoxValueInst); !ok || b.Val != call.Dest || b.Dest != dst {
+				t.Fatalf("missing scalar box: %v", ins[1])
+			}
+			wrong := caller.NewTemp(TypeString, "wrong")
+			if _, ok := hostServiceOwnerCall(caller, owner, &CallHostServiceInst{Dest: wrong}); ok {
+				t.Fatal("accepted a scalar result as a string")
+			}
+		})
+	}
+}

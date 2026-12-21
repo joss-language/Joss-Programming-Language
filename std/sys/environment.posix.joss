@@ -2,6 +2,12 @@
 // the process lifetime (or the duration of a JIT invocation).
 extern "C" library "" {
 private func joss_process_envp(): int
+public func joss_process_run(int $command): int
+}
+
+// The shell receives the unmodified command as argv[2] after -c.
+public func __joss_process_command(string $command): string {
+    return $command
 }
 
 public func __joss_process_environment(string $key): string {

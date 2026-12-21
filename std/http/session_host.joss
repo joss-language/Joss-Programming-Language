@@ -1,3 +1,9 @@
+// WebSocket dispatch carries a socket in the request slot. Keep the
+// session but never expose that socket as a request map.
+private func __joss_http_bind_request(mixed $request, map $session, bool $websocket): void {
+    JossHTTPContext::bind($websocket ? null : $request, $session)
+}
+
 // Both slots are roots of the current task. Never publish a WebSocket as a map.
 public class JossHTTPContext {
     private static mixed $request = null

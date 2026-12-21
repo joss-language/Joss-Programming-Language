@@ -35,6 +35,55 @@ func TestFileBytesLinkage(t *testing.T) {
 	}
 }
 
+func TestFileReaderUsesTargetStreamABI(t *testing.T) {
+	for _, tc := range []struct{ os, arch, owner string }{
+		{"windows", "amd64", "windows"},
+		{"windows", "arm64", "windows"},
+		{"darwin", "amd64", "darwin"},
+		{"darwin", "arm64", "darwin"},
+		{"linux", "amd64", "linux"},
+		{"linux", "arm64", "linux"},
+		{"android", "arm64", "linux"},
+	} {
+		t.Run(tc.os+"-"+tc.arch, func(t *testing.T) {
+			p := NewProgram("direct")
+			linked, err := LinkFileReaderForTarget(p, false, tc.os, tc.arch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(p.Functions) != 0 {
+				t.Fatal("mutated input")
+			}
+			owners := map[string]string{
+				"joss_stream_open":         "file_open.windows.joss",
+				"__joss_stream_read_retry": "file_reader.joss",
+			}
+			if tc.os != "windows" {
+				owners["joss_stream_open"] = "file_open.posix.joss"
+				owners["__joss_file_open_flags"] = "file_open." + tc.owner + ".joss"
+			} else if linked.Functions["__joss_file_open_flags"] != nil {
+				t.Fatal("Windows retained POSIX open flags")
+			}
+			for name, owner := range owners {
+				fn := linked.Functions[name]
+				if fn == nil || fn.SourceFile != "<std/sys/"+owner+">" {
+					t.Fatalf("unexpected owner for %s", name)
+				}
+				for _, symbol := range []string{name, "fn_" + name} {
+					p.Functions[symbol] = NewFunction(symbol, TypeI64)
+					if _, err := LinkFileReaderForTarget(p, false, tc.os, tc.arch); err == nil {
+						t.Fatalf("accepted foreign %s", symbol)
+					}
+					delete(p.Functions, symbol)
+				}
+			}
+		})
+	}
+	if _, err := LinkFileReaderForTarget(NewProgram("bad"), false, "unknown", "arm64"); err == nil {
+		t.Fatal("unknown file ABI must fail")
+	}
+}
+
 func TestFileReaderLinksOnlyRequiredViews(t *testing.T) {
 	p, err := LinkFileReader(NewProgram("text"), false)
 	if err != nil {

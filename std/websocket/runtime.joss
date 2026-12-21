@@ -14,6 +14,24 @@ public func __joss_ws_dispatch(JossWsConnection $client): string {
     return ""
 }
 
+// Registration and the event loop share one owner. An unmatched upgrade
+// uses the same raw endpoint as a project without registered routes.
+private func __joss_ws_route_request(mixed $request, mixed $invokeRoute, int $row, string $path): string {
+    Socket $socket = $request
+    JossWsConnection $client = joss_ws_wrap($socket)
+    ($row >= 0) ? {
+        // A handler may subscribe before registration fails. The loop
+        // has not taken ownership yet, so release the connection here.
+        try {
+            $invokeRoute($row, $path, $client)
+        }  catch ($error) {
+            joss_ws_obj_close($client)
+            throw $error
+        }
+    }
+    return __joss_ws_dispatch($client)
+}
+
 public class JossWsConnection {
     public Socket $socket
     public mixed $messageHandler = null
@@ -24,7 +42,7 @@ public class JossWsConnection {
     public array<int> $message = []
     public bool $fragmented = false
 
-    public func Init(Socket $client): void {
+    public func Init(Socket $client) : void {
         $this->socket = $client
         $this->channels = []
     }

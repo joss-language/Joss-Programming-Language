@@ -317,6 +317,12 @@ func (v *IRVerifier) verifyInstruction(prog *Program, fn *Function, block *Basic
 			v.addError("try_catch en %s tiene nombre de variable catch vacío", block.Label)
 		}
 	case *CallBuiltinInst:
+		// The native wait routine dereferences its argument. Dynamic values
+		// must pass through the checked Future lookup during lowering.
+		if i.BuiltinID == "await" && (len(i.Args) != 1 || !validCallArgValue(i.Args[0]) ||
+			!i.Args[0].Type().Equal(PtrType(StructType("Future", nil)))) {
+			v.addError("await requiere un Future en @%s", fn.Name)
+		}
 		if i.BuiltinID == "" {
 			v.addError("call_builtin en %s tiene ID vacío", block.Label)
 		}

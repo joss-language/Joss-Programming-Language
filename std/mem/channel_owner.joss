@@ -1,6 +1,6 @@
 // Only an open request can transfer its pages to shared ownership.
 // A task start and a publishing channel operation use the same transition.
-private func __joss_request_publish(int $stateSlot): void {
+public func __joss_request_publish(int $stateSlot): void {
     unsafe {
         explicit * int $state = $stateSlot
         (* $state == 1) ? {

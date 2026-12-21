@@ -1,0 +1,39 @@
+extern "C" library "" {
+private func joss_future_reserve(): int
+private func joss_future_rollback(): void
+private func __joss_sched_spawn(int $target): int
+}
+
+// The acquire load stays on the fast path of the native checkpoint.
+private func __joss_future_cancelled(): void {
+    throw "ExecutionCancelled: task cancelled"
+}
+
+// A Future can outlive the request. The collector returns a fresh, zeroed
+// payload with only the page ownership flag set on dedicated allocations.
+// The worker can finish as soon as spawn publishes the task.
+private func __joss_future_start(int $closure, int $request, int $bytes): int {
+    int $target = __joss_gc_alloc($bytes)
+    guard ($target != 0) : {
+        throw "NativeTaskStartError: unable to start a native task"
+    }
+    unsafe {
+        explicit * int $flags = $target - 8
+        (* $flags) = (* $flags) + 4
+        explicit * int $entry = $target
+        (* $entry) = $closure
+    }
+    // Reserve a live worker before releasing the task to the queue. Only
+    // the caller of an unsuccessful launch can undo the reservation.
+    int $key = joss_future_reserve()
+    guard ($key != 0 && __joss_sched_spawn($target) != 0) : {
+        joss_future_rollback()
+        unsafe {
+            explicit * int $unused = $target
+            (* $unused) = 0
+        }
+        throw "NativeTaskStartError: unable to start a native task"
+    }
+    __joss_request_publish($request)
+    return $target
+}

@@ -1,8 +1,6 @@
-// The allocator lock protects the list and serializes cancellation.
-// Never dereference the supplied value. Compare it to a managed payload,
-// then check the allocation kind before reading any Future fields.
-// Return zero for invalid input, -1 for a repeated cancel, or a live Future.
-private func __joss_future_for_cancel(int $candidate, int $head): int {
+// The caller holds the allocator lock. Compare addresses before reading
+// any payload, including for a dynamic value that happens to be aligned.
+public func __joss_future_find(int $candidate, int $head): int {
     int $header = $head
     unsafe {
         while ($header != 0) {
@@ -12,10 +10,6 @@ private func __joss_future_for_cancel(int $candidate, int $head): int {
                 (__joss_bit_and(* $flags, 4) == 0) ? {
                     return 0
                 }
-                explicit * int $cancelled = $payload + 40
-                (* $cancelled != 0) ? {
-                    return - 1
-                }
                 return $payload
             }
             explicit * int $next = $header
@@ -23,4 +17,18 @@ private func __joss_future_for_cancel(int $candidate, int $head): int {
         }
     }
     return 0
+}
+
+// A cancelled Future is still awaitable. Only cancel suppresses a second wake.
+public func __joss_future_for_cancel(int $candidate, int $head) : int {
+    int $target = __joss_future_find($candidate, $head)
+    ($target != 0) ? {
+        unsafe {
+            explicit * int $cancelled = $target + 40
+            (* $cancelled != 0) ? {
+                return - 1
+            }
+        }
+    }
+    return $target
 }

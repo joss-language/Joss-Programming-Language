@@ -4,6 +4,12 @@ package native
 // emitted. They use the Joss calling convention even on System V.
 func isSocketPrimitive(symbol string) bool {
 	switch symbol {
+	case "__joss_socket_event_pair", "__joss_socket_event_close", "__joss_socket_event_update", "__joss_socket_event_cancelled":
+		return true
+	case "__joss_socket_wait_read", "__joss_win_socket_submit", "__joss_wait_windows_read":
+		return true
+	case "__joss_win_socket_check", "__joss_win_socket_update", "__joss_win_socket_send", "__joss_win_socket_connect", "__joss_socket_wait_accept":
+		return true
 	case "joss_tls_try_connect", "joss_tls_try_read", "joss_tls_try_write", "joss_tls_error", "joss_tls_connect", "fn___joss_listener_fd", "fn___joss_dial_fd", "joss_tls_open", "joss_tls_bind", "joss_tls_unload", "joss_socket_tls_read", "joss_socket_tls_send", "joss_socket_read_platform", "joss_socket_send_platform", "joss_socket_storage", "joss_socket_accept_fd", "joss_linux_socket_adopt", "joss_socket_type_id", "joss_socket_release", "joss_tls_shutdown", "joss_tls_free", "joss_tls_free_context",
 		"joss_dial_resolve", "joss_dial_next", "joss_dial_free", "joss_dial_open", "joss_dial_connect", "joss_dial_release",
 		"__joss_socket_accept_once", "__joss_socket_fcntl", "__joss_socket_close_fd", "__joss_socket_nonblock_mask", "__joss_socket_connect_once", "__joss_socket_error", "fn___joss_tls_step", "__joss_win_wait_multiple", "__joss_socket_recv_once", "__joss_socket_send_once", "__joss_darwin_send_raw", "__joss_socket_poll_once", "__joss_socket_alloc_receive_buffer", "__joss_socket_receive_into", "joss_listener_open", "joss_listener_bind", "joss_listener_start", "joss_listener_release":
@@ -30,16 +36,17 @@ func (b *MachineCodeBuilder) emitSocketReceiveWait() {
 	b.defineLabel("joss_socket_read_platform") // fd, buffer, size
 	if usesLinuxIOCancellation(b.target, b.prog) {
 		b.emitJmpLabel("__joss_socket_read_cancellable")
-		b.emitLinuxCancellableSocketRead()
-		b.emitLinuxCancellableSocketOps()
+		b.emitLinuxIOPoll()
+		b.emitPosixSocketOps()
 	} else if usesWindowsIOCancellation(b.target, b.prog) {
 		b.emitJmpLabel("__joss_socket_read_cancellable")
 		b.emitWindowsCancellableSocketRead()
 		b.emitWindowsCancellableSocketOps()
 	} else if usesDarwinIOCancellation(b.target, b.prog) {
 		b.emitJmpLabel("__joss_socket_read_cancellable")
-		b.emitDarwinCancellableSocketRead()
-		b.emitDarwinCancellableSocketOps()
+		b.emitDarwinSocketTransferPrimitives()
+		b.emitDarwinSocketModeOps()
+		b.emitPosixSocketOps()
 	} else {
 		b.emitJmpLabel("__joss_socket_wait_read")
 	}
@@ -75,16 +82,17 @@ func (b *ARM64Builder) emitSocketReceiveWait() {
 	b.defineLabel("joss_socket_read_platform") // fd, buffer, size
 	if usesLinuxIOCancellation(b.target, b.prog) {
 		b.emitBranch("__joss_socket_read_cancellable")
-		b.emitLinuxCancellableSocketRead()
-		b.emitLinuxCancellableSocketOps()
+		b.emitLinuxIOPoll()
+		b.emitPosixSocketOps()
 	} else if usesWindowsIOCancellation(b.target, b.prog) {
 		b.emitBranch("__joss_socket_read_cancellable")
 		b.emitWindowsCancellableSocketRead()
 		b.emitWindowsCancellableSocketOps()
 	} else if usesDarwinIOCancellation(b.target, b.prog) {
 		b.emitBranch("__joss_socket_read_cancellable")
-		b.emitDarwinCancellableSocketRead()
-		b.emitDarwinCancellableSocketOps()
+		b.emitDarwinSocketTransferPrimitives()
+		b.emitDarwinSocketModeOps()
+		b.emitPosixSocketOps()
 	} else {
 		b.emitBranch("__joss_socket_wait_read")
 	}
@@ -121,4 +129,40 @@ func defineCancellableTLS(label func(string)) {
 	label("joss_socket_tls_read")
 	label("joss_socket_tls_send")
 	label("__joss_socket_tls_op_cancellable")
+}
+
+// The worker and Future.cancel exchange the event token under one lock.
+func (b *MachineCodeBuilder) emitSocketEventPrimitives(check, update string) {
+	b.defineLabel(check)
+	b.emitX64Form("ReadRegister32Offset8", x64RAX, x64RCX, uint32(futureCancelOffset))
+	b.emitX64Form("Return")
+
+	// Transfer a token under the allocator lock shared with cancellation.
+	b.defineLabel(update)
+	b.emitX64Form("SubtractSmall", x64RSP, 40)
+	b.emitX64Form("Mov", x64R8, x64RDX)
+	b.emitFutureCancelLock(".socket_token")
+	b.emitX64Form("Mov", x64RDX, x64R8)
+	b.emitCallLabel("fn___joss_future_io_update")
+	b.emitLeaRDXData(dataOffGCAllocLock)
+	b.emitX64Form("Write32", x64RDX, 0)
+	b.emitX64Form("AddSmall", x64RSP, 40)
+	b.emitX64Form("Return")
+}
+
+func (b *ARM64Builder) emitSocketEventPrimitives(check, update string) {
+	b.defineLabel(check)
+	b.emitAddImm(regX0, regX0, futureCancelOffset)
+	b.registers.write(&b.text, "arm64.LdarW", regX0, regX0)
+	b.emitRet(regX30)
+
+	b.defineLabel(update)
+	b.emitProlog(16)
+	b.emitMovReg(regX4, regX1)
+	b.emitFutureCancelLock(".arm_socket_token")
+	b.emitMovReg(regX1, regX4)
+	b.emitCall("fn___joss_future_io_update")
+	b.emitLoadDataAddr(regX1, dataOffGCAllocLock)
+	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1)
+	b.emitEpilog(16)
 }

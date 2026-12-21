@@ -1,10 +1,5 @@
 // The runtime holds the allocation lock. This owner must never allocate
 // through the managed heap, box a value, run a callback or throw.
-extern "C" library "" {
-private func __joss_os_free_pages(int $base, int $size): int
-public func __joss_os_alloc_pages(int $bytes): int
-}
-
 // The fast allocation cursor lives in the thread's bounds until the next
 // observation or switch. Save it before changing the active arena.
 private func __joss_managed_arena_sync(int $active, int $bounds): int {
@@ -308,6 +303,71 @@ private func __joss_managed_heap_allocate(int $size, int $state, int $metrics, i
         __joss_managed_heap_link($block, $state, $metrics, $bytes)
     }
     return $block + 24
+}
+
+// Stop-the-world sweep for the allocator above. A link is either the
+// head slot or the first word of a surviving block. Read the successor
+// and payload size before unmapping or transferring a block to the pool.
+// On release failure the block stays linked and charged for a later retry.
+private func __joss_managed_heap_sweep(int $state, int $metrics) : int {
+    int $removed = 0
+    int $freed = 0
+    int $returned = 0
+    int $recycled = 0
+    unsafe {
+        explicit * int $head = $state
+        explicit * int $objects = $state + 8
+        explicit * int $live = $state + 16
+        explicit * int $total = $state + 32
+        explicit * int $cycles = $state + 40
+        explicit * int $pool = $state + 64
+        explicit * int $reserved = $metrics + 32
+        explicit * int $reusable = $metrics + 40
+        explicit * int $released = $metrics + 48
+        int $slot = $state
+        int $block = * $head
+        int $free = * $pool
+        while ($block != 0) {
+            explicit * int $next = $block
+            int $successor = * $next
+            explicit * int $bits = $block + 16
+            int $flags = * $bits
+            (__joss_bit_and($flags, 1) != 0) ? {
+                (* $bits) = $flags - 1
+                $slot = $block
+            } : {
+                explicit * int $size = $block + 8
+                int $bytes = * $size
+                (__joss_bit_and($flags, 2) != 0) ? {
+                    int $mapping = $bytes + 24
+                    (__joss_os_free_pages($block, $mapping) == 0) ? {
+                        $slot = $block
+                        $block = $successor
+                        continue
+                    }
+                    $returned = $returned + $mapping
+                } : {
+                    (* $next) = $free
+                    $free = $block
+                    $recycled = $recycled + $bytes
+                }
+                explicit * int $previous = $slot
+                (* $previous) = $successor
+                $freed = $freed + $bytes
+                $removed++
+            }
+            $block = $successor
+        }
+        (* $pool) = $free
+        (* $objects) = (* $objects) - $removed
+        (* $live) = (* $live) - $freed
+        (* $total) = (* $total) + $freed
+        (* $reserved) = (* $reserved) - $returned
+        (* $released) = (* $released) + $returned
+        (* $reusable) = (* $reusable) + $recycled
+        (* $cycles) = (* $cycles) + 1
+    }
+    return $removed
 }
 
 // All heap entries use the same payload accounting, including dedicated

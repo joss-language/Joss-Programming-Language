@@ -53,6 +53,7 @@ func (b *MachineCodeBuilder) emitNativeServer() {
 	}
 	if b.needsSocketRuntime() {
 		if usesLinuxIOCancellation(b.target, b.prog) || usesDarwinIOCancellation(b.target, b.prog) {
+			b.defineLabel("__joss_socket_event_close")
 			b.defineLabel("__joss_socket_close_fd")
 		}
 		b.defineLabel("joss_socket_release")

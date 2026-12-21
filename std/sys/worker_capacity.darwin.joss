@@ -1,0 +1,7 @@
+extern "C" library "" {
+private func joss_worker_active_cpus(): int
+}
+
+public func __joss_worker_query(int $page): int {
+    return joss_worker_active_cpus()
+}

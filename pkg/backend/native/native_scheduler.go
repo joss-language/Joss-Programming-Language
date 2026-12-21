@@ -50,10 +50,6 @@ const (
 
 	nativeTaskStackSize = 64 * 1024
 
-	// Return values of std/system/scheduler.joss.
-	schedulerWakeWorker  = 1
-	schedulerStartWorker = 2
-
 	// JossEvent (32 bytes, 8-byte aligned)
 	evState         = 0x00 // 0=unsignaled, 1=signaled, -1=entry OS thread, >1=TCB*
 	evOSEvent       = 0x08 // lazily created OS handle / futex word
@@ -328,57 +324,29 @@ func (b *MachineCodeBuilder) emitX64WorkerLoop() {
 	b.emitX64Form("Return")
 }
 
+// A semaphore retains an unconsumed wake credit. A Linux futex does not.
+func schedulerSemaphore(target Target) uint64 {
+	if target.OS == "windows" || target.OS == "darwin" {
+		return 1
+	}
+	return 0
+}
+
 // __joss_sched_enqueue(rcx = tcb)
 func (b *MachineCodeBuilder) emitX64SchedEnqueueAndSpawn() {
 	b.defineLabel("__joss_sched_enqueue")
-	b.emitX64Register("Push", x64RBX, x64R12)
-	b.emitX64Form("SubtractSmall", x64RSP, 40)
-	b.emitMovX64(3, 1) // rbx = tcb
-	b.emitX64Form("Write64", x64RBX, 0)
-	b.emitX64Form("Write64At", x64RBX, uint32(tcbStatus), uint32(taskStatusRunnable))
-	b.emitCallLabel("joss_native_worker_capacity") // outside the queue lock
-	b.emitMovX64(12, 0)
-	b.emitMovX64(1, 3)
-	b.emitSchedSpinLock(dataOffSchedLock, ".sched_enq")
-	b.emitMovRCXData(dataOffSchedIdleWorkers)
-	b.emitMovRAXData(dataOffSchedWorkerCount)
-	b.emitMovX64(2, 0)
-	b.emitMovX64(8, 12)
-	b.emitCallLabel("fn___joss_sched_worker_action")
-	b.emitMovX64(12, 0)
-	b.emitX64Form("Compare64Imm8", x64RAX, uint32(schedulerStartWorker))
-	b.emitJneLabel(".sched_publish")
-	// Keep the queue locked through startup. A reservation is not a live worker.
-	b.emitCallLabel("__joss_sched_start_worker")
-	b.emitX64Pair32("Test32", x64RAX, x64RAX)
-	b.emitJeLabel(".sched_publish")
-	b.emitMovRCXData(dataOffSchedWorkerCount)
-	b.emitX64Form("Increment", x64RCX)
-	b.emitMovDataRCX(dataOffSchedWorkerCount)
-	b.defineLabel(".sched_publish")
+	b.emitX64Register("Push", x64RBX)
+	b.emitX64Form("SubtractSmall", x64RSP, 32)
+	b.emitMovX64(3, 1)
+	b.emitCallLabel("joss_native_worker_capacity")
+	b.emitMovX64(8, 0)
 	b.emitLeaRDXData(dataOffSchedRunHead)
 	b.emitMovX64(1, 2)
-	b.emitLeaRDXData(dataOffSchedRunTail)
-	b.emitMovX64(8, 3)
-	b.emitMovRAXData(dataOffSchedWorkerCount)
-	b.emitMovX64(9, 0)
-	b.emitCallLabel("fn___joss_sched_queue_push")
-	b.emitX64Form("Compare64Imm8", x64R12, uint32(schedulerWakeWorker))
-	b.emitJneLabel(".sched_enq_unlock")
-	if b.target.OS == "windows" || b.target.OS == "darwin" {
-		b.emitMovRAXData(dataOffSchedIdleWorkers)
-		b.emitX64Form("Decrement", x64RAX)
-		b.emitMovDataRAX(dataOffSchedIdleWorkers)
-	}
-	b.emitSchedSpinUnlock(dataOffSchedLock)
-	b.emitCallLabel("__joss_sched_wake_one")
-	b.emitX64MoveInt(x64RAX, 1)
-	b.emitJmpLabel(".sched_enq_return")
-	b.defineLabel(".sched_enq_unlock")
-	b.emitSchedSpinUnlock(dataOffSchedLock)
-	b.defineLabel(".sched_enq_return")
-	b.emitX64Form("AddSmall", x64RSP, 40)
-	b.emitX64Register("Pop", x64R12, x64RBX)
+	b.emitMovX64(2, 3)
+	b.emitX64MoveInt(x64R9, uint32(schedulerSemaphore(b.target)))
+	b.emitCallLabel("fn___joss_sched_submit")
+	b.emitX64Form("AddSmall", x64RSP, 32)
+	b.emitX64Register("Pop", x64RBX)
 	b.emitX64Form("Return")
 
 	// __joss_sched_wake_one()
@@ -1325,55 +1293,14 @@ func (b *ARM64Builder) emitARM64SchedEnqueueAndSpawn() {
 	b.defineLabel("__joss_sched_enqueue")
 	b.emitProlog(32)
 	b.emitStr(regX19, regSP, 16)
-	b.emitStr(regX20, regSP, 24)
 	b.emitMovReg(regX19, regX0)
-	b.emitStr(regXZR, regX19, tcbNext)
-	b.emitLoadImm64(regX0, taskStatusRunnable)
-	b.emitStr(regX0, regX19, tcbStatus)
-	b.emitCall("joss_native_worker_capacity") // outside the queue lock
-	b.emitMovReg(regX20, regX0)
-	b.emitSchedSpinLock(dataOffSchedLock, ".arm_sched_enq")
-	b.emitLoadDataAddr(regX0, dataOffSchedIdleWorkers)
-	b.emitLdr(regX0, regX0, 0)
-	b.emitLoadDataAddr(regX1, dataOffSchedWorkerCount)
-	b.emitLdr(regX1, regX1, 0)
-	b.emitMovReg(regX2, regX20)
-	b.emitCall("fn___joss_sched_worker_action")
-	b.emitMovReg(regX20, regX0)
-	b.emitCmpImm(regX0, schedulerStartWorker)
-	b.emitBranchCond(condNE, ".arm_sched_publish")
-	// Same lock and publication protocol as the x86-64 adapter.
-	b.emitCall("__joss_sched_start_worker")
-	b.emitCmp(regX0, regXZR)
-	b.emitBranchCond(condEQ, ".arm_sched_publish")
-	b.emitLoadDataAddr(regX1, dataOffSchedWorkerCount)
-	b.emitLdr(regX2, regX1, 0)
-	b.emitAddImm(regX2, regX2, 1)
-	b.emitStr(regX2, regX1, 0)
-	b.defineLabel(".arm_sched_publish")
+	b.emitCall("joss_native_worker_capacity")
+	b.emitMovReg(regX2, regX0)
 	b.emitLoadDataAddr(regX0, dataOffSchedRunHead)
-	b.emitLoadDataAddr(regX1, dataOffSchedRunTail)
-	b.emitMovReg(regX2, regX19)
-	b.emitLoadDataAddr(regX3, dataOffSchedWorkerCount)
-	b.emitLdr(regX3, regX3, 0)
-	b.emitCall("fn___joss_sched_queue_push")
-	b.emitCmpImm(regX20, schedulerWakeWorker)
-	b.emitBranchCond(condNE, ".arm_sched_enq_unlock")
-	if b.target.OS == "windows" || b.target.OS == "darwin" {
-		b.emitLoadDataAddr(regX1, dataOffSchedIdleWorkers)
-		b.emitLdr(regX2, regX1, 0)
-		b.emitSubImm(regX2, regX2, 1)
-		b.emitStr(regX2, regX1, 0)
-	}
-	b.emitSchedSpinUnlock(dataOffSchedLock)
-	b.emitCall("__joss_sched_wake_one")
-	b.emitLoadImm64(regX0, 1)
-	b.emitBranch(".arm_sched_enq_return")
-	b.defineLabel(".arm_sched_enq_unlock")
-	b.emitSchedSpinUnlock(dataOffSchedLock)
-	b.defineLabel(".arm_sched_enq_return")
+	b.emitMovReg(regX1, regX19)
+	b.emitLoadImm64(regX3, schedulerSemaphore(b.target))
+	b.emitCall("fn___joss_sched_submit")
 	b.emitLdr(regX19, regSP, 16)
-	b.emitLdr(regX20, regSP, 24)
 	b.emitEpilog(32)
 
 	// __joss_sched_wake_one()

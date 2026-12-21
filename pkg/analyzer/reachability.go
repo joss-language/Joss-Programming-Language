@@ -297,6 +297,8 @@ func buildReachabilityGraph(prepared *PreparedProgram, opts ReachabilityOptions,
 		ctx.markFunctionLive("__joss_http_register_middleware")
 		ctx.markFunctionLive("__joss_http_middleware_names")
 		ctx.markFunctionLive("__joss_http_check_middleware")
+		ctx.markFunctionLive("__joss_http_route_request")
+		ctx.markFunctionLive("__joss_ws_route_request")
 		ctx.markFunctionLive("__joss_route_matches")
 		ctx.markFunctionLive("__joss_route_param")
 		ctx.markFunctionLive("__joss_http_redirect")
@@ -650,16 +652,21 @@ func (ctx *reachabilityContext) scanNode(node parser.Node) {
 	}
 }
 
+// SchedulerRuntimeRoots is also used during IR pruning. The native task
+// entry points and their verified ABI group must survive both passes.
+func SchedulerRuntimeRoots() [5]string {
+	return [5]string{"__joss_sched_submit", "__joss_sched_worker_action", "__joss_sched_queue_push", "__joss_sched_queue_pop", "__joss_sched_stack_pool"}
+}
+
 func (ctx *reachabilityContext) inspectCall(call *parser.CallExpression) {
 	if call == nil {
 		return
 	}
 	if identifier, ok := call.Function.(*parser.Identifier); ok {
 		if identifier.Value == "async" || identifier.Value == "await" {
-			ctx.markFunctionLive("__joss_sched_worker_action")
-			ctx.markFunctionLive("__joss_sched_queue_push")
-			ctx.markFunctionLive("__joss_sched_queue_pop")
-			ctx.markFunctionLive("__joss_sched_stack_pool")
+			for _, name := range SchedulerRuntimeRoots() {
+				ctx.markFunctionLive(name)
+			}
 		}
 		if identifier.Value == "__joss_http_check_middleware" {
 			ctx.markFunctionLive("__joss_http_redirect")

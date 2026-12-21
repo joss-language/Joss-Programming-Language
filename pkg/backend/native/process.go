@@ -9,9 +9,6 @@ import (
 	"github.com/jossecurity/joss/pkg/jit"
 )
 
-// Outside the range of both the POSIX wait status and Windows exit code.
-const processWaitCancelledBits = ^uint64(2147483648)
-
 func usesLinuxProcessCancellation(target Target, prog *ir.Program) bool {
 	return usesLinuxIOCancellation(target, prog) && programUsesAny(prog, "joss_process_run")
 }
@@ -22,6 +19,11 @@ func usesDarwinProcessCancellation(target Target, prog *ir.Program) bool {
 
 func usesLinkedProcessCancellation(target Target, prog *ir.Program) bool {
 	return usesLinuxProcessCancellation(target, prog) || usesDarwinProcessCancellation(target, prog)
+}
+
+func usesProcessEvents(target Target, prog *ir.Program) bool {
+	return usesLinkedProcessCancellation(target, prog) ||
+		usesWindowsIOCancellation(target, prog) && programUsesAny(prog, "__joss_win_wait_process")
 }
 
 func callNativeEntry(entry uintptr, inheritProcessEnv bool) (uintptr, error) {
@@ -48,14 +50,6 @@ func callNativeEntry(entry uintptr, inheritProcessEnv bool) (uintptr, error) {
 	return result, err
 }
 
-// The mode tells the Joss wrapper how to quote the command line.
-func processMode(target Target) uint32 {
-	if target.OS == "windows" {
-		return 1
-	}
-	return 0
-}
-
 func processShell(target Target) string {
 	if target.OS == "android" {
 		return "/system/bin/sh"
@@ -69,17 +63,14 @@ func (b *MachineCodeBuilder) emitNativeProcess() {
 		b.emitMovRAXData(dataOffProcessEnv)
 		b.emitX64Form("Return")
 	}
-	if !b.programUsesAny("joss_process_run", "joss_process_mode") {
+	if b.target.OS == "windows" {
+		if b.programUsesAny("__joss_win_wait_process") {
+			b.emitWindowsProcessWait()
+		}
 		return
 	}
-	b.defineLabel("joss_process_mode")
-	b.emitX64MoveInt(x64RAX, processMode(b.target)) // mov eax, mode
-	b.emitX64Form("Return")
-	b.defineLabel("joss_process_run")
-	switch b.target.OS {
-	case "windows":
-		b.emitWindowsProcess()
-	default:
+	if b.programUsesAny("joss_process_run") {
+		b.defineLabel("joss_process_run")
 		b.emitUnixProcess()
 	}
 }
@@ -109,29 +100,13 @@ func (b *MachineCodeBuilder) emitUnixProcess() {
 	if cancellable {
 		b.emitMovX64(1, 0)
 		b.emitCallLabel("__joss_unix_wait_process")
-		b.emitX64Pair32("Test32", x64RAX, x64RAX)
-		b.emitJeLabel(".process_unix_wait")
-		b.emitWideConstant(x64RAX, processWaitCancelledBits)
-		b.emitJmpLabel(".process_unix_done")
-	}
-	b.defineLabel(".process_unix_wait")
-	b.emitX64Memory("Load", x64RDI, x64RSP, 40)    // mov rdi, pid
-	b.emitX64Memory("Address", x64RSI, x64RSP, 48) // lea rsi, status
-	b.emitX64Pair32("Xor32", x64RDX, x64RDX)
-	b.emitX64Pair32("Xor32", x64R10, x64R10) // options = 0, rusage = NULL
-	b.emitStreamSyscall(61, 7)               // wait4
-	if b.target.OS == "darwin" {
-		b.emitJaeLabel(".process_unix_waited")
-		b.emitX64Form("Compare64Imm8", x64RAX, 4) // EINTR
+		b.emitMovX64(8, 0) // detached reaper owns the child
 	} else {
-		b.emitX64Form("Test", x64RAX, x64RAX)
-		b.emitJgeLabel(".process_unix_waited")
-		b.emitX64Form("Compare64Imm8", x64RAX, 252) // -EINTR
+		b.emitX64Pair32("Xor32", x64R8, x64R8)
 	}
-	b.emitJeLabel(".process_unix_wait")
-	b.emitJmpLabel(".process_unix_failure")
-	b.defineLabel(".process_unix_waited")
-	b.emitX64Form("ReadRegister32StackOffset8", x64RAX, x64RSP, 48) // return the POSIX wait status
+	b.emitX64Memory("Load", x64RCX, x64RSP, 40)
+	b.emitX64Memory("Address", x64RDX, x64RSP, 48)
+	b.emitCallLabel("fn___joss_process_wait")
 	b.emitJmpLabel(".process_unix_done")
 	b.defineLabel(".process_unix_child")
 	if b.isJITMode && (b.target.OS == "linux" || b.target.OS == "android") {
@@ -154,12 +129,28 @@ func (b *MachineCodeBuilder) emitUnixProcess() {
 	b.defineLabel(".process_unix_done")
 	b.emitX64Form("AddSmall", x64RSP, 56)
 	b.emitX64Form("Return")
+
+	// wait4(pid, status, 0, NULL). Convert XNU carry+errno to the Linux
+	// negative errno convention and publish roots around the blocking call.
+	b.defineLabel("joss_process_wait_raw")
+	if b.usesAsync {
+		b.emitX64Form("Mov", x64RCX, x64RDI)
+		b.emitX64Form("Mov", x64RDX, x64RSI)
+		b.emitNativeWaitSafepointArgs(".process_wait_park", ".process_wait_platform", 2)
+		b.emitX64Form("Mov", x64RDI, x64RCX)
+		b.emitX64Form("Mov", x64RSI, x64RDX)
+	}
+	b.emitX64Pair32("Xor32", x64RDX, x64RDX)
+	b.emitX64Pair32("Xor32", x64R10, x64R10)
+	b.emitStreamSyscall(61, 7)
+	if b.target.OS == "darwin" {
+		b.emitJaeLabel(".process_wait_return")
+		b.emitX64Form("Negate", x64RAX)
+		b.defineLabel(".process_wait_return")
+	}
+	b.emitX64Form("Return")
 	if cancellable {
-		if b.target.OS == "darwin" {
-			b.emitDarwinCancellableProcessWait()
-		} else {
-			b.emitLinuxCancellableProcessWait()
-		}
+		b.emitUnixCancellableProcessWait()
 	}
 }
 
@@ -170,17 +161,14 @@ func (b *ARM64Builder) emitNativeProcess() {
 		b.emitLdr(regX0, regX0, 0)
 		b.emitRet(regX30)
 	}
-	if !b.programUsesAny("joss_process_run", "joss_process_mode") {
+	if b.target.OS == "windows" {
+		if b.programUsesAny("__joss_win_wait_process") {
+			b.emitWindowsProcessWait()
+		}
 		return
 	}
-	b.defineLabel("joss_process_mode")
-	b.emitLoadImm64(regX0, uint64(processMode(b.target)))
-	b.emitRet(regX30)
-	b.defineLabel("joss_process_run")
-	switch b.target.OS {
-	case "windows":
-		b.emitWindowsProcess()
-	default:
+	if b.programUsesAny("joss_process_run") {
+		b.defineLabel("joss_process_run")
 		b.emitUnixProcess()
 	}
 }
@@ -213,34 +201,16 @@ func (b *ARM64Builder) emitUnixProcess() {
 		b.emitBranchCond(condEQ, ".process_unix_child")
 	}
 	b.emitStr(regX0, regSP, 56)
-	b.emitStr(regXZR, regSP, 64)
 	cancellable := usesLinkedProcessCancellation(b.target, b.prog)
 	if cancellable {
 		b.emitCall("__joss_unix_wait_process")
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condEQ, ".process_unix_wait")
-		b.emitLoadImm64(regX0, processWaitCancelledBits)
-		b.emitBranch(".process_unix_done")
+		b.emitMovReg(regX2, regX0)
+	} else {
+		b.emitMovReg(regX2, regXZR)
 	}
-	b.defineLabel(".process_unix_wait")
 	b.emitLdr(regX0, regSP, 56)
 	b.emitAddImm(regX1, regSP, 64)
-	b.emitMovReg(regX2, regXZR)
-	b.emitMovReg(regX3, regXZR)
-	b.emitStreamSyscall(260, 7) // wait4
-	if b.target.OS == "darwin" {
-		b.emitBranchCond(condCC, ".process_unix_waited")
-		b.emitCmpImm(regX0, 4) // EINTR
-	} else {
-		b.emitCmp(regX0, regXZR)
-		b.emitBranchCond(condGE, ".process_unix_waited")
-		b.emitLoadImm64(regX1, ^uint64(3))
-		b.emitCmp(regX0, regX1) // -EINTR
-	}
-	b.emitBranchCond(condEQ, ".process_unix_wait")
-	b.emitBranch(".process_unix_failure")
-	b.defineLabel(".process_unix_waited")
-	b.emitLdr(regX0, regSP, 64)
+	b.emitCall("fn___joss_process_wait")
 	b.emitBranch(".process_unix_done")
 	b.defineLabel(".process_unix_child")
 	if b.isJITMode && (b.target.OS == "linux" || b.target.OS == "android") {
@@ -262,11 +232,74 @@ func (b *ARM64Builder) emitUnixProcess() {
 	b.emitLoadImm64(regX0, ^uint64(0))
 	b.defineLabel(".process_unix_done")
 	b.emitEpilog(80)
-	if cancellable {
-		if b.target.OS == "darwin" {
-			b.emitDarwinCancellableProcessWait()
-		} else {
-			b.emitLinuxCancellableProcessWait()
-		}
+
+	b.emitNativeWaitSafepointArgs("joss_process_wait_raw", ".arm_process_wait_platform", 2)
+	b.emitMovReg(regX2, regXZR)
+	b.emitMovReg(regX3, regXZR)
+	b.emitStreamSyscall(260, 7)
+	if b.target.OS == "darwin" {
+		b.emitBranchCond(condCC, ".arm_process_wait_return")
+		b.emitSub(regX0, regXZR, regX0)
+		b.defineLabel(".arm_process_wait_return")
 	}
+	b.emitRet(regX30)
+	if cancellable {
+		b.emitUnixCancellableProcessWait()
+	}
+}
+
+// Publish or withdraw a live worker's I/O token under the Future lock.
+// The same C boundary serves process events and file completion events.
+// Return 2 when a foreground Windows caller has no worker registration,
+// 0 if cancellation won the race, and 1 for a successful update.
+func (b *MachineCodeBuilder) emitFileProcessRegistration() {
+	if _, emitted := b.labels[".file_process_register_entry"]; emitted {
+		b.emitJmpLabel(".file_process_register_entry")
+		return
+	}
+	b.defineLabel(".file_process_register_entry")
+	b.emitX64Form("SubtractSmall", x64RSP, 40)
+	if b.target.OS == "windows" {
+		b.emitX64Memory("Store", x64RCX, x64RSP, 32)
+	} else {
+		b.emitX64Memory("Store", x64RDI, x64RSP, 32)
+	}
+	b.emitMovRAXData(dataOffGCWorkerFuture)
+	b.emitMovX64(1, 0)
+	if b.target.OS == "windows" {
+		b.emitX64Form("Test", x64RCX, x64RCX)
+		b.emitX64MoveInt(x64RAX, 2)
+		b.emitJeLabel(".file_process_register_done")
+	}
+	b.emitFutureCancelLock(".file_process_register")
+	b.emitX64Memory("Load", x64RDX, x64RSP, 32)
+	b.emitCallLabel("fn___joss_future_io_update")
+	b.emitLeaRDXData(dataOffGCAllocLock)
+	b.emitX64Form("Write32", x64RDX, 0)
+	b.defineLabel(".file_process_register_done")
+	b.emitX64Form("AddSmall", x64RSP, 40)
+	b.emitX64Form("Return")
+}
+
+func (b *ARM64Builder) emitFileProcessRegistration() {
+	if _, emitted := b.labels[".arm_file_process_register_entry"]; emitted {
+		b.emitBranch(".arm_file_process_register_entry")
+		return
+	}
+	b.defineLabel(".arm_file_process_register_entry")
+	b.emitProlog(16)
+	b.emitMovReg(regX4, regX0)
+	b.emitLoadDataAddr(regX5, dataOffGCWorkerFuture)
+	b.emitLdr(regX5, regX5, 0)
+	if b.target.OS == "windows" {
+		b.emitLoadImm64(regX0, 2)
+		b.emitCmp(regX5, regXZR)
+		b.emitBranchCond(condEQ, ".arm_file_process_register_done")
+	}
+	b.emitFutureCancelLock(".arm_file_process_register")
+	b.emitMovReg(regX3, regX4)
+	b.emitIOWaitUpdate(regX5, "")
+	b.registers.write(&b.text, "arm64.StlrW", regXZR, regX1)
+	b.defineLabel(".arm_file_process_register_done")
+	b.emitEpilog(16)
 }

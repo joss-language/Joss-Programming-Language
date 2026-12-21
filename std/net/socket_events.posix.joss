@@ -1,0 +1,85 @@
+// Two pollfd words and one packed descriptor pair live in the caller's
+// frame. Linux uses one eventfd for both ends. Darwin uses a pipe.
+extern "C" library "" {
+private func __joss_socket_event_pair(int $pair): int
+private func __joss_socket_event_close(int $fd): int
+private func __joss_socket_event_update(int $future, int $token): int
+private func __joss_socket_event_cancelled(int $future): int
+}
+
+private func __joss_socket_release_event(int $pair): int {
+    int $reader = __joss_bit_and($pair, 4294967295)
+    int $writer = $pair >> 32
+    int $status = __joss_socket_event_close($reader)
+    ($reader != $writer) ? {
+        (__joss_socket_event_close($writer) != 0) ? {
+            return - 1
+        }
+    }
+    return $status
+}
+
+// Operation IDs 0..2 are TLS handshake/read/write. 3..6 are TCP
+// receive/send/accept/connect. A dial or handshake must unwind owned
+// resources before reporting cancellation. Never park inside publication.
+private func __joss_socket_watch(int $work, int $fd, int $operation, int $future) : int {
+    guard ($work != 0 && $future != 0 && $operation >= 0 && $operation <= 6) : {
+        return - 1
+    }
+    bool $dial = $operation == 0 || $operation == 6
+    (__joss_socket_event_cancelled($future) != 0) ? {
+        (!$dial) ? {
+            check_cancellation()
+        }
+        return - 2
+    }
+    (__joss_socket_event_pair($work + 16) < 0) ? {
+        ($operation == 3) ? {
+            throw "unable to allocate a socket cancellation event"
+        }
+        return - 1
+    }
+    int $pair = 0
+    unsafe {
+        explicit * int $slot = $work + 16
+        $pair = * $slot
+    }
+    // Reserve zero for an idle Future, including when the writer is fd 0.
+    (__joss_socket_event_update($future, ($pair >> 32) + 1) == 0) ? {
+        __joss_socket_release_event($pair)
+        (!$dial) ? {
+            check_cancellation()
+        }
+        return - 2
+    }
+    unsafe {
+        explicit * int $socket = $work
+        explicit * int $event = $work + 8
+        (* $event) = __joss_bit_and($pair, 4294967295) + (1 << 32)
+        // TLS chooses its own poll direction on each OpenSSL retry.
+        ($operation >= 3) ? {
+            int $events = ($operation == 3 || $operation == 5) ? 1 : 4
+            (* $socket) = $fd + ($events << 32)
+        } : {
+            (* $socket) = 0
+        }
+    }
+    return 0
+}
+
+// The caller invokes this once for each successfully published token.
+// A transfer may have overwritten the first pollfd with SO_ERROR. Only the
+// descriptor pair still owns the event when the worker leaves the wait.
+private func __joss_socket_unwatch(int $work, int $result, int $operation, int $future) : int {
+    __joss_socket_event_update($future, 0)
+    int $pair = 0
+    unsafe {
+        explicit * int $slot = $work + 16
+        $pair = * $slot
+    }
+    __joss_socket_release_event($pair)
+    ($operation != 0 && $operation != 6 && ($result == - 125 || $result == - 2)) ? {
+        check_cancellation()
+    }
+    return $result
+}

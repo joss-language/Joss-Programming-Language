@@ -112,9 +112,9 @@ func managedHeapProbeSource(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, body, ok := strings.Cut(string(data), "}")
-	if !ok {
-		t.Fatal("missing physical page mapping declaration")
+	body := string(data)
+	if !strings.Contains(body, "__joss_os_alloc_pages(") || !strings.Contains(body, "__joss_os_free_pages(") {
+		t.Fatal("missing physical page allocation or release in managed heap")
 	}
 	return strings.NewReplacer(
 		"__joss_managed_arena_sync", "probeSync",
@@ -131,6 +131,7 @@ func managedHeapProbeSource(t *testing.T) string {
 		"__joss_managed_arena_reset", "probeReset",
 		"__joss_os_free_pages", "probeFree",
 		"__joss_managed_heap_link", "probeLink",
+		"__joss_managed_heap_sweep", "probeSweep",
 		"__joss_managed_request_take", "probeTake",
 		"__joss_managed_heap_promote", "probePromote",
 		"__joss_managed_heap_allocate", "probeHeap",
@@ -392,5 +393,75 @@ func TestCheckedMemoryGrowthAcrossTargets(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// Use a real heap list and a simulated release that overwrites its header
+// on success. An unmap failure must retain the mapping for a later cycle.
+func TestNativeHeapSweepRetainsFailedRelease(t *testing.T) {
+	hook := "private func probeFree(int $base, int $bytes): int {"
+	src := managedHeapProbeSource(t)
+	if strings.Count(src, hook) != 1 {
+		t.Fatal("missing page release hook")
+	}
+	src = strings.Replace(src, hook, hook+`
+    guard ($bytes == 4096) : { throw "release size" }
+    (__joss_mem_read_word($base + 24) == 1) ? {
+        __joss_mem_write_word($base + 24, 0)
+        return 0
+    }
+`, 1) + `
+int $heap = JossOS::allocRaw(12288)
+int $metrics = $heap + 96
+int $pool = $heap + 192
+int $small = $heap + 256
+int $future = $heap + 320
+int $leaf = $heap + 464
+int $tail = $heap + 512
+int $large = $heap + 4096
+int $retry = $heap + 8192
+int $i = 0
+while ($i < 256) {
+    __joss_mem_write_word($heap + $i, 0)
+    $i = $i + 8
+}
+__joss_mem_write_word($heap + 64, $pool)
+__joss_mem_write_word($metrics + 32, 12288)
+__joss_mem_write_word($metrics + 40, 16)
+__joss_mem_write_word($metrics + 48, 4096)
+__joss_mem_write_word($tail + 16, 0)
+__joss_mem_write_word($retry + 16, 2)
+__joss_mem_write_word($retry + 24, 1)
+__joss_mem_write_word($leaf + 16, 9)
+__joss_mem_write_word($large + 16, 2)
+__joss_mem_write_word($large + 24, 0)
+__joss_mem_write_word($future + 16, 5)
+__joss_mem_write_word($small + 16, 0)
+probeLink($tail, $heap, $metrics, 24)
+probeLink($retry, $heap, $metrics, 4072)
+probeLink($leaf, $heap, $metrics, 16)
+probeLink($large, $heap, $metrics, 4072)
+probeLink($future, $heap, $metrics, 80)
+probeLink($small, $heap, $metrics, 16)
+echo (probeSweep($heap, $metrics) == 3)
+echo (__joss_mem_read_word($heap) == $future && __joss_mem_read_word($future) == $leaf && __joss_mem_read_word($leaf) == $retry && __joss_mem_read_word($retry) == 0)
+echo (__joss_mem_read_word($future + 16) == 4 && __joss_mem_read_word($leaf + 16) == 8)
+echo (__joss_mem_read_word($heap + 64) == $tail && __joss_mem_read_word($tail) == $small && __joss_mem_read_word($small) == $pool)
+echo (__joss_mem_read_word($heap + 8) == 3 && __joss_mem_read_word($heap + 16) == 4168 && __joss_mem_read_word($heap + 32) == 4112)
+echo (__joss_mem_read_word($metrics + 32) == 8192 && __joss_mem_read_word($metrics + 40) == 56 && __joss_mem_read_word($metrics + 48) == 8192)
+echo (__joss_mem_read_word($large) == 4096 && __joss_mem_read_word($retry + 24) == 0)
+__joss_mem_write_word($future + 16, 5)
+__joss_mem_write_word($leaf + 16, 9)
+echo (probeSweep($heap, $metrics) == 1)
+echo (__joss_mem_read_word($leaf) == 0 && __joss_mem_read_word($retry) == 4096)
+echo (__joss_mem_read_word($heap + 8) == 2 && __joss_mem_read_word($heap + 16) == 96 && __joss_mem_read_word($heap + 32) == 8184)
+echo (__joss_mem_read_word($metrics + 32) == 4096 && __joss_mem_read_word($metrics + 40) == 56 && __joss_mem_read_word($metrics + 48) == 12288)
+echo (__joss_mem_read_word($heap + 24) == 6 && __joss_mem_read_word($heap + 40) == 2 && __joss_mem_read_word($metrics) == 8280)
+echo (probeSweep($heap, $metrics) == 2 && probeSweep($heap, $metrics) == 0 && __joss_mem_read_word($heap) == 0)
+JossOS::freeRaw($heap)
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "<std/mem/managed_heap.joss>", src)
+	if out != strings.Repeat("true\n", 13) || stderr != "" {
+		t.Fatalf("sweep stdout=%q stderr=%q", out, stderr)
 	}
 }

@@ -350,6 +350,9 @@ print($v + $r1 + $r2)
 	if err != nil {
 		t.Fatalf("lower error: %v", err)
 	}
+	if submit := irProg.Functions["__joss_sched_submit"]; submit == nil || submit.SourceFile != "<std/mem/scheduler_submit.joss>" {
+		t.Fatal("async must retain Joss queue publication through lowering")
+	}
 	if policy := irProg.Functions["__joss_sched_worker_action"]; policy == nil || policy.SourceFile != "<std/system/scheduler.joss>" {
 		t.Fatal("async must retain the standard library worker policy through lowering")
 	}

@@ -1,10 +1,22 @@
 extern "C" library "" {
 public func joss_raw_zero(int $destination, int $size): void
-public func joss_stream_open(string $path, int $mode): int
 public func joss_stream_read(int $stream, int $buffer, int $bytes): int
 public func joss_stream_seek(int $stream, int $offset, int $whence): int
 public func joss_stream_close(int $stream): int
 private func joss_stream_extent(int $stream, int $offset, int $whence): int
+}
+
+// The OS reports EINTR without progress. Reissue exactly the same read
+// after checking cancellation. A short positive result belongs to the caller.
+public func __joss_stream_read_retry(int $stream, int $buffer, int $bytes): int {
+    int $count = - 4
+    while ($count == - 4) {
+        check_cancellation()
+        unsafe {
+            $count = joss_stream_read($stream, $buffer, $bytes)
+        }
+    }
+    return $count
 }
 
 // A successful read owns its entire payload. Keep the stream local until close.
@@ -58,13 +70,9 @@ private func __joss_read_open_file(int $stream): mixed {
     }
     int $done = 0
     while ($done < $size) {
-        check_cancellation()
         int $remaining = $size - $done
         int $chunk = $remaining > 1073741824 ? 1073741824 : $remaining
-        int $count = 0
-        unsafe {
-            $count = joss_stream_read($stream, $base + $done, $chunk)
-        }
+        int $count = __joss_stream_read_retry($stream, $base + $done, $chunk)
         ($count == - 995) ? {
             check_cancellation()
         }

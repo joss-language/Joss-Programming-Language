@@ -1,0 +1,28 @@
+extern "C" library "" {
+private func joss_process_wait_raw(int $pid, int $status): int
+}
+
+// The parent lends one aligned word for the four-byte POSIX wait status.
+// If cancellation transferred ownership to a reaper we must never wait
+// for the same PID again. The sentinel cannot be a signed Windows exit code.
+private func __joss_process_wait(int $pid, int $status, int $detached): int {
+    ($detached != 0) ? {
+        return - 2147483649
+    }
+    guard ($pid > 0 && $status != 0) : {
+        return - 1
+    }
+    int $result = - 1
+    unsafe {
+        explicit * int $slot = $status
+        (* $slot) = 0
+        int $child = joss_process_wait_raw($pid, $status)
+        while ($child == - 4) {
+            $child = joss_process_wait_raw($pid, $status)
+        }
+        ($child == $pid) ? {
+            $result = * $slot
+        }
+    }
+    return $result
+}

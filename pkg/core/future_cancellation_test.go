@@ -33,3 +33,13 @@ func TestFutureCancelPropagatesToForkedRuntime(t *testing.T) {
 		t.Fatal("cancelled future did not finish")
 	}
 }
+
+func TestAwaitNonFutureReturnsNull(t *testing.T) {
+	rt := NewRuntime()
+	defer rt.Free()
+	for _, candidate := range []any{nil, int64(42), int64(4194304), "not a task", false, []any{1}, map[string]any{"a": 1}} {
+		if got, handled := rt.callBuiltinAsync("await", []any{candidate}); !handled || got != nil {
+			t.Fatalf("await(%T) = %v, handled=%t", candidate, got, handled)
+		}
+	}
+}

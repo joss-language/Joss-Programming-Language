@@ -1,0 +1,5 @@
+// Physical OS page primitives for authorized runtime units only.
+extern "C" library "" {
+public func __joss_os_free_pages(int $base, int $size): int
+public func __joss_os_alloc_pages(int $bytes): int
+}
