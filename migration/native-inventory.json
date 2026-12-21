@@ -8086,17 +8086,14 @@
       "callers": [
         "native:Builder.emitBlocks",
         "native:Builder.emitCallLabel",
-        "native:Builder.emitJaLabel",
         "native:Builder.emitJaeLabel",
         "native:Builder.emitJbLabel",
         "native:Builder.emitJeLabel",
-        "native:Builder.emitJgLabel",
         "native:Builder.emitJgeLabel",
         "native:Builder.emitJlLabel",
         "native:Builder.emitJleLabel",
         "native:Builder.emitJmpLabel",
-        "native:Builder.emitJneLabel",
-        "native:Builder.emitJnsLabel"
+        "native:Builder.emitJneLabel"
       ],
       "variants": [
         {
@@ -12325,20 +12322,6 @@
         }
       ]
     },
-    "native:Builder.emitJaLabel": {
-      "family": "instructions",
-      "status": "pending",
-      "variants": [
-        {
-          "source": "pkg/backend/native/x86_64_ops.go:MachineCodeBuilder.emitJaLabel",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.branch"
-          ]
-        }
-      ]
-    },
     "native:Builder.emitJaeLabel": {
       "family": "instructions",
       "status": "pending",
@@ -12442,20 +12425,6 @@
       "variants": [
         {
           "source": "pkg/backend/native/x86_64_ops.go:MachineCodeBuilder.emitJeLabel",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.branch"
-          ]
-        }
-      ]
-    },
-    "native:Builder.emitJgLabel": {
-      "family": "instructions",
-      "status": "pending",
-      "variants": [
-        {
-          "source": "pkg/backend/native/x86_64_ops.go:MachineCodeBuilder.emitJgLabel",
           "platform": "any/amd64",
           "mode": "JIT+AOT",
           "calls": [
@@ -12641,20 +12610,6 @@
       "variants": [
         {
           "source": "pkg/backend/native/x86_64_ops.go:MachineCodeBuilder.emitJneLabel",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.branch"
-          ]
-        }
-      ]
-    },
-    "native:Builder.emitJnsLabel": {
-      "family": "instructions",
-      "status": "pending",
-      "variants": [
-        {
-          "source": "pkg/backend/native/x86_64_ops.go:MachineCodeBuilder.emitJnsLabel",
           "platform": "any/amd64",
           "mode": "JIT+AOT",
           "calls": [

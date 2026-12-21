@@ -142,6 +142,58 @@ public func main(): int {
 `,
 			wantExit: 6,
 		},
+		{
+			name: "ShiftsAndStrengthReduction",
+			source: `
+public func scale(int $x): int {
+	return ($x * 2) + ($x * 4);
+}
+
+public func main(): int {
+	return scale(7) + scale(5);
+}
+`,
+			wantExit: 72,
+		},
+		{
+			name: "BranchingAndNestedHelpers",
+			source: `
+public func clamp(int $v, int $lo, int $hi): int {
+	($v < $lo) ? {
+		return $lo;
+	}
+	($v > $hi) ? {
+		return $hi;
+	}
+	return $v;
+}
+
+public func main(): int {
+	return clamp(-5, 0, 10) + clamp(15, 0, 10) + clamp(7, 0, 10) + 25;
+}
+`,
+			wantExit: 42,
+		},
+		{
+			name: "NegativeNumbersAndComparisons",
+			source: `
+public func score(int $a, int $b): int {
+	int $s = 0;
+	($a < $b) ? { $s = $s + 1; }
+	($a <= $b) ? { $s = $s + 2; }
+	($b > $a) ? { $s = $s + 4; }
+	($b >= $a) ? { $s = $s + 8; }
+	($a != $b) ? { $s = $s + 16; }
+	($a == $a) ? { $s = $s + 32; }
+	return $s + ((-15) % 4 == -3 ? 1 : 0);
+}
+
+public func main(): int {
+	return score(-5, 3);
+}
+`,
+			wantExit: 64,
+		},
 	}
 
 	for _, tc := range cases {
@@ -241,6 +293,39 @@ public func main(): int {
 					t.Fatal("Mach-O missing __text section")
 				}
 				_ = f.Close()
+			}
+		})
+	}
+}
+
+func TestPhase51_DeclarativeISA_X86AndARM64ShiftAndCallVectors(t *testing.T) {
+	source := `
+public func helper(int $x): int {
+	return ($x * 4) + ($x * 2);
+}
+
+public func main(): int {
+	return helper(21);
+}
+`
+	targets := []backend.Target{
+		{OS: "linux", Arch: "amd64"},
+		{OS: "linux", Arch: "arm64"},
+		{OS: "windows", Arch: "amd64"},
+		{OS: "windows", Arch: "arm64"},
+		{OS: "darwin", Arch: "amd64"},
+		{OS: "darwin", Arch: "arm64"},
+	}
+	for _, tgt := range targets {
+		t.Run(tgt.OS+"_"+tgt.Arch, func(t *testing.T) {
+			p := lowerPhase50Source(t, source, tgt.OS, tgt.Arch)
+			joss := backend.NewJossNativeBackend(tgt, false)
+			img, err := joss.CompileJITWireImage(p)
+			if err != nil {
+				t.Fatalf("CompileJITWireImage(%s/%s) failed: %v", tgt.OS, tgt.Arch, err)
+			}
+			if len(img.Text) == 0 {
+				t.Fatalf("empty text image for %s/%s", tgt.OS, tgt.Arch)
 			}
 		})
 	}

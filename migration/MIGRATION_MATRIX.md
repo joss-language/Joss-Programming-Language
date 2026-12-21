@@ -5,12 +5,12 @@
 
 | Metric | Value |
 |---|---:|
-| Total tracked operations | 1357 |
+| Total tracked operations | 1354 |
 | Migrated operations | 2 |
 | Retired operations | 15 |
 | Partial operations | 386 |
-| Pending operations | 954 |
-| Verified completion (migrated + retired) | 1.25% |
+| Pending operations | 951 |
+| Verified completion (migrated + retired) | 1.26% |
 | Go selection call sites (`go_selection`) | 2412 |
 | Raw manual emission call sites (`manual_emission`) | 7 |
 | Remaining emission allowlist entries (`native-emission-limits.json`) | 7 |
@@ -24,7 +24,7 @@
 | `driver` | ABI | `5.2` | `std/compiler/native` | 47 | 0 | 0 | 0 | 47 | 9 | 4 | 37 | 151 | 0 | Select a supported destination and report unsupported targets explicitly |
 | `extern` | ABI | `5.2` | `std/compiler/native/abi` | 306 | 0 | 0 | 8 | 298 | 16 | 11 | 285 | 77 | 0 | Respect the declared external signature and target calling convention |
 | `image` | format | `5.2` | `std/compiler/native/formats` | 46 | 0 | 0 | 0 | 46 | 1 | 3 | 43 | 1 | 0 | Preserve the target image format, relocations, imports and entry point |
-| `instructions` | ISA | `5.1` | `std/compiler/native/isa` | 159 | 0 | 1 | 1 | 157 | 74 | 46 | 54 | 226 | 0 | Select valid encodings and resolve registers, branch ranges and stack offsets |
+| `instructions` | ISA | `5.1` | `std/compiler/native/isa` | 156 | 0 | 1 | 1 | 154 | 71 | 46 | 54 | 226 | 0 | Select valid encodings and resolve registers, branch ranges and stack offsets |
 | `ir` | semantics | `5.1` | `std/compiler/lower.joss` | 34 | 0 | 0 | 0 | 34 | 0 | 0 | 34 | 0 | 0 | Lower resolved calls and synthetic symbols using the shared verified program |
 | `jit` | ABI | `5.2` | `std/compiler/native/image` | 50 | 0 | 0 | 0 | 50 | 12 | 13 | 38 | 2 | 7 | Publish executable text separately from writable data and release it once |
 | `memory` | primitive | `3.2` | `std/mem` | 53 | 0 | 0 | 22 | 31 | 26 | 27 | 24 | 282 | 0 | Preserve ownership, bounds and live roots across allocation and collection |

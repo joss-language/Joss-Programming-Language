@@ -35,10 +35,7 @@ func (b *MachineCodeBuilder) emitJlLabel(target string)   { b.branch("condition"
 func (b *MachineCodeBuilder) emitJbLabel(target string)   { b.branch("condition", condCC, target) }
 func (b *MachineCodeBuilder) emitJgeLabel(target string)  { b.branch("condition", condGE, target) }
 func (b *MachineCodeBuilder) emitJaeLabel(target string)  { b.branch("condition", condCS, target) }
-func (b *MachineCodeBuilder) emitJaLabel(target string)   { b.branch("condition", condHI, target) }
 func (b *MachineCodeBuilder) emitJleLabel(target string)  { b.branch("condition", condLE, target) }
-func (b *MachineCodeBuilder) emitJgLabel(target string)   { b.branch("condition", condGT, target) }
-func (b *MachineCodeBuilder) emitJnsLabel(target string)  { b.branch("condition", condPL, target) }
 
 func (b *MachineCodeBuilder) emitLeaRAXLabel(target string) {
 	b.asmListing.WriteString(fmt.Sprintf("    lea rax, [rip + %s]\n", target))
