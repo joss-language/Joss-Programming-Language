@@ -43,9 +43,15 @@ func (l imageRelocations) resolve(r machineReloc, size, alignment int) (uint32, 
 	var target uint64
 	switch r.kind {
 	case relocTextLabel, relocBranch:
-		off, ok := l.labels[r.targetLabel]
-		if !ok {
-			return 0, fmt.Errorf("símbolo nativo no resuelto: %s", r.targetLabel)
+		var off int
+		if r.kind == relocTextLabel && r.targetLabel == "" {
+			off = int(r.targetOff)
+		} else {
+			var ok bool
+			off, ok = l.labels[r.targetLabel]
+			if !ok {
+				return 0, fmt.Errorf("símbolo nativo no resuelto: %s", r.targetLabel)
+			}
 		}
 		if off < 0 || off > size || off%alignment != 0 {
 			return 0, fmt.Errorf("invalid label %s at %d", r.targetLabel, off)

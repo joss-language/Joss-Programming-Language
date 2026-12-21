@@ -2,9 +2,11 @@ package native_test
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"debug/elf"
 	"debug/macho"
 	"debug/pe"
+	"encoding/binary"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -326,6 +328,121 @@ public func main(): int {
 			}
 			if len(img.Text) == 0 {
 				t.Fatalf("empty text image for %s/%s", tgt.OS, tgt.Arch)
+			}
+		})
+	}
+}
+
+func TestPhase51_MachOAdHocSignatureAndDyldInfo(t *testing.T) {
+	source := `
+public func main(): int {
+	return 42;
+}
+`
+	for _, arch := range []string{"amd64", "arm64"} {
+		t.Run("darwin_"+arch, func(t *testing.T) {
+			prog := lowerPhase50Source(t, source, "darwin", arch)
+			joss := backend.NewJossNativeBackend(backend.Target{OS: "darwin", Arch: arch}, false)
+			bin, _, err := joss.Compile(prog)
+			if err != nil {
+				t.Fatalf("Compile(darwin/%s) failed: %v", arch, err)
+			}
+			f, err := macho.NewFile(bytes.NewReader(bin))
+			if err != nil {
+				t.Fatalf("invalid Mach-O: %v", err)
+			}
+			_ = f.Close()
+
+			if len(bin) < 32 {
+				t.Fatalf("Mach-O too short: %d", len(bin))
+			}
+			ncmds := binary.LittleEndian.Uint32(bin[16:20])
+			off := uint32(32)
+			var hasDyldInfo, hasCodeSig bool
+			var sigOff, sigSize uint32
+			for i := uint32(0); i < ncmds; i++ {
+				if int(off+8) > len(bin) {
+					t.Fatalf("truncated load command %d at %d", i, off)
+				}
+				cmd := binary.LittleEndian.Uint32(bin[off : off+4])
+				cmdSize := binary.LittleEndian.Uint32(bin[off+4 : off+8])
+				if cmd == 0x80000022 { // LC_DYLD_INFO_ONLY
+					hasDyldInfo = true
+				}
+				if cmd == 0x1D { // LC_CODE_SIGNATURE
+					hasCodeSig = true
+					sigOff = binary.LittleEndian.Uint32(bin[off+8 : off+12])
+					sigSize = binary.LittleEndian.Uint32(bin[off+12 : off+16])
+				}
+				off += cmdSize
+			}
+			if !hasDyldInfo {
+				t.Fatalf("darwin/%s Mach-O missing LC_DYLD_INFO_ONLY", arch)
+			}
+			if !hasCodeSig || sigSize < 20+100 || int(sigOff+sigSize) > len(bin) {
+				t.Fatalf("darwin/%s Mach-O invalid LC_CODE_SIGNATURE (has=%v off=%d size=%d len=%d)", arch, hasCodeSig, sigOff, sigSize, len(bin))
+			}
+
+			sig := bin[sigOff : sigOff+sigSize]
+			cdOff := binary.BigEndian.Uint32(sig[16:20])
+			hashOff := binary.BigEndian.Uint32(sig[cdOff+16 : cdOff+20])
+			nCodeSlots := binary.BigEndian.Uint32(sig[cdOff+28 : cdOff+32])
+			codeLimit := binary.BigEndian.Uint32(sig[cdOff+32 : cdOff+36])
+			for slot := uint32(0); slot < nCodeSlots; slot++ {
+				start := slot * 4096
+				end := start + 4096
+				if end > codeLimit {
+					end = codeLimit
+				}
+				want := sha256.Sum256(bin[start:end])
+				gotStart := int(cdOff + hashOff + slot*32)
+				got := sig[gotStart : gotStart+32]
+				if !bytes.Equal(got, want[:]) {
+					t.Fatalf("darwin/%s CodeDirectory slot %d SHA-256 mismatch:\ngot:  %x\nwant: %x", arch, slot, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestPhase51_ARM64SeedDefersAbsoluteTextLabelRelocs(t *testing.T) {
+	source := `
+public class JossBackendMailbox {
+	public static int $mode = 0;
+	public static int $reqPtr = 0;
+	public static int $reqLen = 0;
+	public static int $outPtr = 0;
+	public static int $outCap = 0;
+	public static int $outLen = 0;
+	public static int $heldPtr = 0;
+	public static int $heldLen = 0;
+}
+
+public func main(): int {
+	try {
+		throw "boom";
+	} catch ($e) {
+		return JossBackendMailbox::$mode + 42;
+	}
+	return JossBackendMailbox::$reqPtr + JossBackendMailbox::$reqLen + JossBackendMailbox::$outPtr + JossBackendMailbox::$outCap + JossBackendMailbox::$outLen + JossBackendMailbox::$heldPtr + JossBackendMailbox::$heldLen;
+}
+`
+	for _, osName := range []string{"linux", "windows"} {
+		t.Run(osName+"_arm64", func(t *testing.T) {
+			prog := lowerPhase50Source(t, source, osName, "arm64")
+			payload, err := backend.EmitBackendSeedPayload(prog, backend.Target{OS: osName, Arch: "arm64"})
+			if err != nil {
+				t.Fatalf("EmitBackendSeedPayload(%s/arm64) failed: %v", osName, err)
+			}
+			foundDeferred := false
+			for _, pr := range payload.PendingRelocs {
+				if pr.Kind == 0 && pr.TargetLabel == "" && pr.TargetOff > 0 {
+					foundDeferred = true
+					break
+				}
+			}
+			if !foundDeferred {
+				t.Fatalf("expected deferred non-PIE ARM64 relocTextLabel in PendingRelocs for %s/arm64 (got %d pending relocs)", osName, len(payload.PendingRelocs))
 			}
 		})
 	}

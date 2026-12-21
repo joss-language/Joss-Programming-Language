@@ -92,8 +92,17 @@ func resolveLocalTextRelocsAndCaptureRest(text []byte, relocs []machineReloc, la
 	var textOnly []machineReloc
 	var pending []BackendSeedReloc
 	for _, r := range relocs {
-		if r.kind == relocTextLabel || r.kind == relocBranch {
+		if r.kind == relocBranch || (r.kind == relocTextLabel && (!arm64 || darwin)) {
 			textOnly = append(textOnly, r)
+		} else if r.kind == relocTextLabel && arm64 && !darwin {
+			off, ok := labels[r.targetLabel]
+			if !ok {
+				return nil, fmt.Errorf("símbolo nativo no resuelto: %s", r.targetLabel)
+			}
+			deferred := r
+			deferred.targetOff = uint32(off)
+			deferred.targetLabel = ""
+			pending = append(pending, capturePendingSeedReloc(deferred))
 		} else {
 			pending = append(pending, capturePendingSeedReloc(r))
 		}
