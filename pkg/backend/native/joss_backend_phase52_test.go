@@ -11,10 +11,47 @@ import (
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 )
 
-func TestPhase52a_SpaceshipAndFieldLayoutParity(t *testing.T) {
+func runPhase52ParityCases(t *testing.T, cases []struct {
+	name     string
+	source   string
+	wantExit int
+}) {
+	t.Helper()
 	host := backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			prog := lowerPhase50Source(t, tc.source, host.OS, host.Arch)
+			legacy := backend.SelectCodeEmitter(host, false)
+			joss := backend.NewJossNativeBackend(host, false)
 
-	cases := []struct {
+			legExit, legOut := runAOTAndCapture(t, tc.name+"_legacy", legacy, prog)
+			jossExit, jossOut := runAOTAndCapture(t, tc.name+"_joss", joss, prog)
+
+			if legExit != tc.wantExit || jossExit != tc.wantExit {
+				t.Fatalf("exit mismatch: want=%d legacy=%d joss=%d", tc.wantExit, legExit, jossExit)
+			}
+			if legOut != jossOut {
+				t.Fatalf("stdout mismatch: legacy=%q joss=%q", legOut, jossOut)
+			}
+
+			memExec, err := joss.CompileInMemory(prog)
+			if err != nil {
+				t.Fatalf("joss CompileInMemory failed: %v", err)
+			}
+			jitExit, err := memExec.Execute()
+			_ = memExec.Free()
+			if err != nil {
+				t.Fatalf("joss JIT Execute failed: %v", err)
+			}
+			if jitExit != tc.wantExit {
+				t.Fatalf("JIT exit mismatch: want=%d got=%d", tc.wantExit, jitExit)
+			}
+		})
+	}
+}
+
+func TestPhase52a_SpaceshipAndFieldLayoutParity(t *testing.T) {
+	runPhase52ParityCases(t, []struct {
 		name     string
 		source   string
 		wantExit int
@@ -52,41 +89,7 @@ public func main(): int {
 `,
 			wantExit: 42,
 		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if tc.name == "HeapClassObjectMethods" {
-				t.Skip("pending 5.2c fix: pure-Joss joss_obj_new object layout returns 0xC0000005 on Windows x64")
-			}
-			prog := lowerPhase50Source(t, tc.source, host.OS, host.Arch)
-			legacy := backend.SelectCodeEmitter(host, false)
-			joss := backend.NewJossNativeBackend(host, false)
-
-			legExit, legOut := runAOTAndCapture(t, tc.name+"_legacy", legacy, prog)
-			jossExit, jossOut := runAOTAndCapture(t, tc.name+"_joss", joss, prog)
-
-			if legExit != tc.wantExit || jossExit != tc.wantExit {
-				t.Fatalf("exit mismatch: want=%d legacy=%d joss=%d", tc.wantExit, legExit, jossExit)
-			}
-			if legOut != jossOut {
-				t.Fatalf("stdout mismatch: legacy=%q joss=%q", legOut, jossOut)
-			}
-
-			memExec, err := joss.CompileInMemory(prog)
-			if err != nil {
-				t.Fatalf("joss CompileInMemory failed: %v", err)
-			}
-			jitExit, err := memExec.Execute()
-			_ = memExec.Free()
-			if err != nil {
-				t.Fatalf("joss JIT Execute failed: %v", err)
-			}
-			if jitExit != tc.wantExit {
-				t.Fatalf("JIT exit mismatch: want=%d got=%d", tc.wantExit, jitExit)
-			}
-		})
-	}
+	})
 }
 
 func TestPhase52a_CrossTargetSpaceshipAndStructs(t *testing.T) {
@@ -148,9 +151,7 @@ public func main(): int {
 }
 
 func TestPhase52b_ExceptionsLocalNestedAndCrossFunctionParity(t *testing.T) {
-	host := backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}
-
-	cases := []struct {
+	runPhase52ParityCases(t, []struct {
 		name     string
 		source   string
 		wantExit int
@@ -227,47 +228,11 @@ public func main(): int {
 `,
 			wantExit: 42,
 		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if tc.name == "HeapClassObjectMethods" {
-				t.Skip("pending 5.2c fix: pure-Joss joss_obj_new object layout returns 0xC0000005 on Windows x64")
-			}
-			prog := lowerPhase50Source(t, tc.source, host.OS, host.Arch)
-			legacy := backend.SelectCodeEmitter(host, false)
-			joss := backend.NewJossNativeBackend(host, false)
-
-			legExit, legOut := runAOTAndCapture(t, tc.name+"_legacy", legacy, prog)
-			jossExit, jossOut := runAOTAndCapture(t, tc.name+"_joss", joss, prog)
-
-			if legExit != tc.wantExit || jossExit != tc.wantExit {
-				t.Fatalf("exit mismatch: want=%d legacy=%d joss=%d", tc.wantExit, legExit, jossExit)
-			}
-			if legOut != jossOut {
-				t.Fatalf("stdout mismatch: legacy=%q joss=%q", legOut, jossOut)
-			}
-
-			memExec, err := joss.CompileInMemory(prog)
-			if err != nil {
-				t.Fatalf("joss CompileInMemory failed: %v", err)
-			}
-			jitExit, err := memExec.Execute()
-			_ = memExec.Free()
-			if err != nil {
-				t.Fatalf("joss JIT Execute failed: %v", err)
-			}
-			if jitExit != tc.wantExit {
-				t.Fatalf("JIT exit mismatch: want=%d got=%d", tc.wantExit, jitExit)
-			}
-		})
-	}
+	})
 }
 
 func TestPhase52c_HeapObjectsAndBoxedThrowParity(t *testing.T) {
-	host := backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}
-
-	cases := []struct {
+	runPhase52ParityCases(t, []struct {
 		name     string
 		source   string
 		wantExit int
@@ -307,39 +272,41 @@ public func main(): int {
 `,
 			wantExit: 42,
 		},
+	})
+}
+
+func TestPhase52d_ArraysAndClosuresParity(t *testing.T) {
+	runPhase52ParityCases(t, []struct {
+		name     string
+		source   string
+		wantExit int
+	}{
+		{
+			name: "ArrayLiteralIndexAndMutate",
+			source: `
+public func main(): int {
+	array<int> $a = [10, 20, 30];
+	$a[1] = 25;
+	return $a[0] + $a[1] + $a[2] + count($a);
+}
+`,
+			wantExit: 68,
+		},
+		{
+			name: "ArraySumLoop",
+			source: `
+public func main(): int {
+	array<int> $a = [1, 2, 3, 4, 5, 6];
+	int $i = 0;
+	int $sum = 0;
+	while ($i < count($a)) {
+		$sum = $sum + $a[$i];
+		$i = $i + 1;
 	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if tc.name == "HeapClassObjectMethods" {
-				t.Skip("pending 5.2c fix: pure-Joss joss_obj_new object layout returns 0xC0000005 on Windows x64")
-			}
-			prog := lowerPhase50Source(t, tc.source, host.OS, host.Arch)
-			legacy := backend.SelectCodeEmitter(host, false)
-			joss := backend.NewJossNativeBackend(host, false)
-
-			legExit, legOut := runAOTAndCapture(t, tc.name+"_legacy", legacy, prog)
-			jossExit, jossOut := runAOTAndCapture(t, tc.name+"_joss", joss, prog)
-
-			if legExit != tc.wantExit || jossExit != tc.wantExit {
-				t.Fatalf("exit mismatch: want=%d legacy=%d joss=%d", tc.wantExit, legExit, jossExit)
-			}
-			if legOut != jossOut {
-				t.Fatalf("stdout mismatch: legacy=%q joss=%q", legOut, jossOut)
-			}
-
-			memExec, err := joss.CompileInMemory(prog)
-			if err != nil {
-				t.Fatalf("joss CompileInMemory failed: %v", err)
-			}
-			jitExit, err := memExec.Execute()
-			_ = memExec.Free()
-			if err != nil {
-				t.Fatalf("joss JIT Execute failed: %v", err)
-			}
-			if jitExit != tc.wantExit {
-				t.Fatalf("JIT exit mismatch: want=%d got=%d", tc.wantExit, jitExit)
-			}
-		})
-	}
+	return $sum;
+}
+`,
+			wantExit: 21,
+		},
+	})
 }
