@@ -489,11 +489,14 @@ int $bIdx = 0
 while ($bIdx < count($fn->blocks)) {
     NativeWireBlock $blk = $fn->blocks [$bIdx]
     foreach ($blk->insts as $inst) {
-        ($inst->opcode == "call" || $inst->opcode == "call_runtime" || $inst->opcode == "call_builtin" || $inst->opcode == "div" || $inst->opcode == "mod" || $inst->opcode == "shl" || $inst->opcode == "shr") ? {
+        ($inst->opcode == "call" || $inst->opcode == "call_indirect" || $inst->opcode == "extern_call" || $inst->opcode == "call_runtime" || $inst->opcode == "call_builtin" || $inst->opcode == "div" || $inst->opcode == "mod" || $inst->opcode == "shl" || $inst->opcode == "shr") ? {
             $hasCalls = true
         }
-        ($inst->opcode == "call" && count($inst->args) > $maxCallArgs) ? {
+        (($inst->opcode == "call" || $inst->opcode == "extern_call") && count($inst->args) > $maxCallArgs) ? {
             $maxCallArgs = count($inst->args)
+        }
+        ($inst->opcode == "call_indirect" && (count($inst->args) - 1) > $maxCallArgs) ? {
+            $maxCallArgs = count($inst->args) - 1
         }
         ($inst->opcode == "alloca") ? {
             int $slot = $this->alloc->allocSlot()
@@ -629,7 +632,7 @@ private func loadOperandInto(array<NativeMachineInstruction> $out, NativeWireOpe
         $out [] = mInst("mach.mov_imm", [mOpReg($targetReg), mOpImm(0)])
         return
     }
-    ($op->kind == 1) ? {
+    ($op->kind == 1 || $op->kind == 3) ? {
         $out [] = mInst("mach.mov_imm", [mOpReg($targetReg), mOpImm($op->intVal)])
         return
     }
@@ -642,6 +645,14 @@ private func loadOperandInto(array<NativeMachineInstruction> $out, NativeWireOpe
         $this->rodataCounter = $this->rodataCounter + 1
         $this->rodata->internString($lbl, $op->strVal)
         $out [] = mInst("mach.lea_rodata", [mOpReg($targetReg), mOpROData($lbl, 0)])
+        return
+    }
+    ($op->kind == 7) ? {
+        string $gk = "global::" . $op->strVal
+        guard (isset($this->dataOffsets [$gk])) : {
+            throw "JOSS-SEL-003: global no registrada: " . $op->strVal
+        }
+        $out [] = mInst("mach.lea_data", [mOpReg($targetReg), mOpData($gk, 0)])
         return
     }
     string $k = $this->operandKey($op)
@@ -734,6 +745,19 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         $out [] = mInst("mach.store_mem", [mOpReg($this->scratchB), mOpImm(0), mOpReg($this->scratchA)])
         return
     }
+    ($op == "load_u8") ? {
+        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+        int $dst = $this->resolveDestReg($inst->dest)
+        $out [] = mInst("mach.load_u8", [mOpReg($dst), mOpReg($this->scratchA), mOpImm(0)])
+        $this->storeRegIntoDest($out, $inst->dest, $dst)
+        return
+    }
+    ($op == "store_u8") ? {
+        $this->loadOperandInto($out, $inst->args [1], $this->scratchB)
+        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+        $out [] = mInst("mach.store_u8", [mOpReg($this->scratchB), mOpImm(0), mOpReg($this->scratchA)])
+        return
+    }
     ($op == "global_load") ? {
         string $gk = "global::" . $inst->callee
         guard (isset($this->dataOffsets [$gk])) : {
@@ -814,6 +838,48 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
         return
     }
+    ($op == "call_indirect") ? {
+        int $maxRegArgs = count($this->abi->argRegs)
+        int $total = count($inst->args) - 1
+        int $ai = $maxRegArgs
+        while ($ai < $total) {
+            $this->loadOperandInto($out, $inst->args [$ai + 1], $this->scratchA)
+            int $stOff = $this->abi->shadowSpace + (($ai - $maxRegArgs) * 8)
+            $out [] = mInst("mach.store_mem", [mOpReg($this->abi->stackReg), mOpImm($stOff), mOpReg($this->scratchA)])
+            $ai++
+        }
+        int $regLim = ($total < $maxRegArgs) ? $total : $maxRegArgs
+        int $ri = 0
+        while ($ri < $regLim) {
+            $this->loadOperandInto($out, $inst->args [$ri + 1], $this->abi->argRegs [$ri])
+            $ri++
+        }
+        $this->loadOperandInto($out, $inst->args [0], $this->scratchB)
+        $out [] = mInst("mach.call_reg", [mOpReg($this->scratchB)])
+        $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
+        return
+    }
+    ($op == "extern_call") ? {
+        $this->ensureImport($inst->extra, $inst->callee)
+        int $maxRegArgs = count($this->abi->argRegs)
+        int $total = count($inst->args)
+        int $ai = $maxRegArgs
+        while ($ai < $total) {
+            $this->loadOperandInto($out, $inst->args [$ai], $this->scratchA)
+            int $stOff = $this->abi->shadowSpace + (($ai - $maxRegArgs) * 8)
+            $out [] = mInst("mach.store_mem", [mOpReg($this->abi->stackReg), mOpImm($stOff), mOpReg($this->scratchA)])
+            $ai++
+        }
+        int $regLim = ($total < $maxRegArgs) ? $total : $maxRegArgs
+        int $ri = 0
+        while ($ri < $regLim) {
+            $this->loadOperandInto($out, $inst->args [$ri], $this->abi->argRegs [$ri])
+            $ri++
+        }
+        $out [] = mInst("mach.call_iat", [mOpIAT($inst->extra . "::" . $inst->callee)])
+        $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
+        return
+    }
     ($op == "call_runtime") ? {
         ($inst->callee == "print_string" || $inst->callee == "print_i64" || $inst->callee == "print_bool") ? {
             $this->needsPrint = true
@@ -828,7 +894,7 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         throw "JOSS-SEL-001: call_runtime no soportado en Fase 5.0: " . $inst->callee
     }
     ($op == "call_builtin") ? {
-        ($inst->callee == "__joss_bit_and" || $inst->callee == "__joss_bit_or" || $inst->callee == "__joss_bit_xor") ? {
+        ($inst->callee == "__joss_bit_and" || $inst->callee == "__joss_bit_or" || $inst->callee == "__joss_bit_xor" || $inst->callee == "__joss_bit_shl" || $inst->callee == "__joss_bit_shr") ? {
             string $mop = "mach.and"
             ($inst->callee == "__joss_bit_or") ? {
                 $mop = "mach.or"
@@ -836,10 +902,23 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
             ($inst->callee == "__joss_bit_xor") ? {
                 $mop = "mach.xor"
             }
+            ($inst->callee == "__joss_bit_shl") ? {
+                $mop = "mach.shl"
+            }
+            ($inst->callee == "__joss_bit_shr") ? {
+                $mop = "mach.shr"
+            }
             $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
             $this->loadOperandInto($out, $inst->args [1], $this->scratchB)
             int $dst = $this->resolveDestReg($inst->dest)
             $out [] = mInst($mop, [mOpReg($dst), mOpReg($this->scratchA), mOpReg($this->scratchB)])
+            $this->storeRegIntoDest($out, $inst->dest, $dst)
+            return
+        }
+        ($inst->callee == "__joss_bit_not") ? {
+            $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+            int $dst = $this->resolveDestReg($inst->dest)
+            $out [] = mInst("mach.not", [mOpReg($dst), mOpReg($this->scratchA)])
             $this->storeRegIntoDest($out, $inst->dest, $dst)
             return
         }
