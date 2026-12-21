@@ -218,7 +218,8 @@ public static func emit(NativePELayoutResult $pe, array<int>$textBytes, bool $gu
     $out->u32($secAlign)->u32($fileAlign)
     $out->u16(6)->u16(0)->u16(0)->u16(0)->u16(6)->u16(0)
     $out->u32(0)->u32($sizeOfImage)->u32($headersFileSize)->u32(0)
-    $out->u16($subsys)->u16(256)
+    int $dllChars = ($arch == "arm64") ? 352 : 256
+    $out->u16($subsys)->u16($dllChars)
     $out->u64(4194304)->u64(65536)->u64(16777216)->u64(65536)
     $out->u32(0)->u32(16)
 
