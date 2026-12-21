@@ -92,7 +92,7 @@ foreach ($fn->blocks as $blk) {
 }
 }
 
-private func verifyInstruction(string $arch, NativeMachineFunction $fn, string $blockLabel, NativeMachineInstruction $inst, map<string, bool> $labels, map<string, bool> $definedFuncs): void {
+private func verifyInstruction(string $arch, NativeMachineFunction $fn, string $blockLabel, NativeMachineInstruction $inst, map<string, bool> $labels, map<string, bool> $definedFuncs) : void {
     guard (nativeMachineIsValidOp($inst->op)) : {
         throw "JOSS-MACH-VER-010: opcode de máquina desconocido '" . $inst->op . "' en " . $fn->name . ":" . $blockLabel
     }

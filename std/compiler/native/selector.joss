@@ -354,9 +354,9 @@ private func buildUnboxValueHelper() : NativeMachineFunction {
     $passthrough [] = mInst("mach.epilogue", [])
 
     return new NativeMachineFunction("__joss_rt_unbox_value", $frameBytes, 4, [
-        new NativeMachineBlock("entry", $entry),
-        new NativeMachineBlock("unbox", $unbox),
-        new NativeMachineBlock("passthrough", $passthrough),
+    new NativeMachineBlock("entry", $entry),
+    new NativeMachineBlock("unbox", $unbox),
+    new NativeMachineBlock("passthrough", $passthrough),
     ])
 }
 
@@ -513,17 +513,17 @@ private func buildI64ToStrHelper() : NativeMachineFunction {
     $done [] = mInst("mach.epilogue", [])
 
     return new NativeMachineFunction("__joss_rt_i64_to_str", $frameBytes, 10, [
-        new NativeMachineBlock("entry", $entry),
-        new NativeMachineBlock("check_zero", $checkZero),
-        new NativeMachineBlock("zero_path", $zeroPath),
-        new NativeMachineBlock("check_neg", $checkNeg),
-        new NativeMachineBlock("neg_path", $negPath),
-        new NativeMachineBlock("digit_loop", $digitLoop),
-        new NativeMachineBlock("maybe_sign", $maybeSign),
-        new NativeMachineBlock("add_sign", $addSign),
-        new NativeMachineBlock("rev_setup", $revSetup),
-        new NativeMachineBlock("rev_loop", $revLoop),
-        new NativeMachineBlock("done", $done),
+    new NativeMachineBlock("entry", $entry),
+    new NativeMachineBlock("check_zero", $checkZero),
+    new NativeMachineBlock("zero_path", $zeroPath),
+    new NativeMachineBlock("check_neg", $checkNeg),
+    new NativeMachineBlock("neg_path", $negPath),
+    new NativeMachineBlock("digit_loop", $digitLoop),
+    new NativeMachineBlock("maybe_sign", $maybeSign),
+    new NativeMachineBlock("add_sign", $addSign),
+    new NativeMachineBlock("rev_setup", $revSetup),
+    new NativeMachineBlock("rev_loop", $revLoop),
+    new NativeMachineBlock("done", $done),
     ])
 }
 
