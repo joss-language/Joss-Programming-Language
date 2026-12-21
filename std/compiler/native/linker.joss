@@ -39,7 +39,7 @@ public class NativeImageLinker {
     array<NativeMachineReloc> $textRelocs = []
     array<NativeMachineReloc> $remaining = []
     foreach ($encoder->relocs as $rel) {
-        ($rel->kind == 1 || $rel->kind == 5 || $rel->kind == 6) ? {
+        ($rel->kind == 1 || $rel->kind == 5 || $rel->kind == 6 || $rel->kind == 10) ? {
             $textRelocs [] = $rel
         } : {
             $remaining [] = $rel

@@ -271,7 +271,7 @@ private func encodeX86(string $fnName, NativeMachineInstruction $inst) : void {
         $this->emitForm("amd64.StoreByte32Ext", [0, 11])
         return
     }
-    ($op == "mach.lea_rodata" || $op == "mach.lea_data" || $op == "mach.load_data" || $op == "mach.store_data") ? {
+    ($op == "mach.lea_rodata" || $op == "mach.lea_data" || $op == "mach.lea_label" || $op == "mach.load_data" || $op == "mach.store_data") ? {
         string $form = "amd64.AddressRelative"
         int $relKind = 2
         int $reg = $inst->operands [0]->reg
@@ -285,6 +285,11 @@ private func encodeX86(string $fnName, NativeMachineInstruction $inst) : void {
             $relKind = 3
             $sym = $inst->operands [1]->symbol
             $addend = $inst->operands [1]->imm
+        }
+        ($op == "mach.lea_label") ? {
+            $relKind = 1
+            $sym = $inst->operands [1]->symbol
+            $addend = 0
         }
         ($op == "mach.load_data") ? {
             $form = "amd64.LoadRelative"
@@ -440,6 +445,76 @@ private func encodeX86(string $fnName, NativeMachineInstruction $inst) : void {
         $this->emitForm("amd64.Compare", [$left, $right])
         string $setForm = nativeX86ConditionSetForm($inst->cond)
         $this->emitForm($setForm, [0])
+        $this->emitForm("amd64.ZeroExtendByte64Pair", [$dst, 0])
+        return
+    }
+    ($op == "mach.fadd" || $op == "mach.fsub" || $op == "mach.fmul" || $op == "mach.fdiv") ? {
+        int $dst = $inst->operands [0]->reg
+        int $left = $inst->operands [1]->reg
+        int $right = $inst->operands [2]->reg
+        string $fform = "amd64.AddDouble"
+        ($op == "mach.fsub") ? {
+            $fform = "amd64.SubDouble"
+        }
+        ($op == "mach.fmul") ? {
+            $fform = "amd64.MulDouble"
+        }
+        ($op == "mach.fdiv") ? {
+            $fform = "amd64.DivDouble"
+        }
+        $this->emitForm("amd64.ToVectorExtended", [0, $left])
+        $this->emitForm("amd64.ToVectorExtended", [1, $right])
+        $this->emitForm($fform, [0, 1])
+        $this->emitForm("amd64.FromVectorExtended", [0, $dst])
+        return
+    }
+    ($op == "mach.fneg") ? {
+        int $dst = $inst->operands [0]->reg
+        int $src = $inst->operands [1]->reg
+        ($dst != $src) ? {
+            $this->emitForm("amd64.Mov", [$dst, $src])
+        }
+        $this->emitForm("amd64.BitToggle", [$dst, 63])
+        return
+    }
+    ($op == "mach.i64_to_f64") ? {
+        int $dst = $inst->operands [0]->reg
+        int $src = $inst->operands [1]->reg
+        $this->emitForm("amd64.ToDoubleExtended", [0, $src])
+        $this->emitForm("amd64.FromVectorExtended", [0, $dst])
+        return
+    }
+    ($op == "mach.f64_to_i64") ? {
+        int $dst = $inst->operands [0]->reg
+        int $src = $inst->operands [1]->reg
+        $this->emitForm("amd64.ToVectorExtended", [0, $src])
+        $this->emitForm("amd64.TruncateDoubleExtended", [$dst, 0])
+        return
+    }
+    ($op == "mach.fcmp_set") ? {
+        int $dst = $inst->operands [0]->reg
+        int $left = $inst->operands [1]->reg
+        int $right = $inst->operands [2]->reg
+        $this->emitForm("amd64.ToVectorExtended", [0, $left])
+        $this->emitForm("amd64.ToVectorExtended", [1, $right])
+        $this->emitForm("amd64.UnorderedCompare", [0, 1])
+        string $fset = "amd64.SetEqual32"
+        ($inst->cond == 1) ? {
+            $fset = "amd64.SetNotEqual32"
+        }
+        ($inst->cond == 2) ? {
+            $fset = "amd64.SetCarry32"
+        }
+        ($inst->cond == 3) ? {
+            $fset = "amd64.SetBelowEqual32"
+        }
+        ($inst->cond == 4) ? {
+            $fset = "amd64.SetAbove32"
+        }
+        ($inst->cond == 5) ? {
+            $fset = "amd64.SetNoCarry32"
+        }
+        $this->emitForm($fset, [0])
         $this->emitForm("amd64.ZeroExtendByte64Pair", [$dst, 0])
         return
     }
@@ -608,7 +683,7 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
         $this->emitForm("arm64.Strb", [$inst->operands [1]->reg, $inst->operands [0]->reg, 0])
         return
     }
-    ($op == "mach.lea_rodata" || $op == "mach.lea_data" || $op == "mach.load_data" || $op == "mach.store_data") ? {
+    ($op == "mach.lea_rodata" || $op == "mach.lea_data" || $op == "mach.lea_label" || $op == "mach.load_data" || $op == "mach.store_data") ? {
         int $adrpOff = $this->text->len()
         ($op == "mach.lea_rodata") ? {
             int $dst = $inst->operands [0]->reg
@@ -626,6 +701,14 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
             $this->emitForm("arm64.Adrp", [$dst, 0])
             $this->emitForm("arm64.AddImm", [$dst, $dst, 0])
             $this->relocs [] = new NativeMachineReloc($adrpOff, 8, $sym, $add)
+            return
+        }
+        ($op == "mach.lea_label") ? {
+            int $dst = $inst->operands [0]->reg
+            string $sym = $inst->operands [1]->symbol
+            $this->emitForm("arm64.Adrp", [$dst, 0])
+            $this->emitForm("arm64.AddImm", [$dst, $dst, 0])
+            $this->relocs [] = new NativeMachineReloc($adrpOff, 10, $sym, 0)
             return
         }
         ($op == "mach.load_data") ? {
@@ -704,6 +787,59 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
         int $left = $inst->operands [1]->reg
         int $right = $inst->operands [2]->reg
         $this->emitForm("arm64.Cmp", [$left, $right])
+        int $condCode = nativeARM64ConditionCode($inst->cond)
+        $this->emitForm("arm64.Cset", [$dst, __joss_bit_xor($condCode, 1)])
+        return
+    }
+    ($op == "mach.fadd" || $op == "mach.fsub" || $op == "mach.fmul" || $op == "mach.fdiv") ? {
+        int $dst = $inst->operands [0]->reg
+        int $left = $inst->operands [1]->reg
+        int $right = $inst->operands [2]->reg
+        string $fform = "arm64.Fadd"
+        ($op == "mach.fsub") ? {
+            $fform = "arm64.Fsub"
+        }
+        ($op == "mach.fmul") ? {
+            $fform = "arm64.Fmul"
+        }
+        ($op == "mach.fdiv") ? {
+            $fform = "arm64.Fdiv"
+        }
+        $this->emitForm("arm64.FmovFromGen", [0, $left])
+        $this->emitForm("arm64.FmovFromGen", [1, $right])
+        $this->emitForm($fform, [0, 0, 1])
+        $this->emitForm("arm64.FmovToGen", [$dst, 0])
+        return
+    }
+    ($op == "mach.fneg") ? {
+        int $dst = $inst->operands [0]->reg
+        int $src = $inst->operands [1]->reg
+        $this->emitForm("arm64.FmovFromGen", [0, $src])
+        $this->emitForm("arm64.Fneg", [0, 0])
+        $this->emitForm("arm64.FmovToGen", [$dst, 0])
+        return
+    }
+    ($op == "mach.i64_to_f64") ? {
+        int $dst = $inst->operands [0]->reg
+        int $src = $inst->operands [1]->reg
+        $this->emitForm("arm64.Scvtf", [0, $src])
+        $this->emitForm("arm64.FmovToGen", [$dst, 0])
+        return
+    }
+    ($op == "mach.f64_to_i64") ? {
+        int $dst = $inst->operands [0]->reg
+        int $src = $inst->operands [1]->reg
+        $this->emitForm("arm64.FmovFromGen", [0, $src])
+        $this->emitForm("arm64.Fcvtzs", [$dst, 0])
+        return
+    }
+    ($op == "mach.fcmp_set") ? {
+        int $dst = $inst->operands [0]->reg
+        int $left = $inst->operands [1]->reg
+        int $right = $inst->operands [2]->reg
+        $this->emitForm("arm64.FmovFromGen", [0, $left])
+        $this->emitForm("arm64.FmovFromGen", [1, $right])
+        $this->emitForm("arm64.Fcmp", [0, 1])
         int $condCode = nativeARM64ConditionCode($inst->cond)
         $this->emitForm("arm64.Cset", [$dst, __joss_bit_xor($condCode, 1)])
         return

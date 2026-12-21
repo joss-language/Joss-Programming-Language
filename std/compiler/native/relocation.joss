@@ -65,7 +65,7 @@ public class NativeRelocationResolver {
                 int $cleared = $word - __joss_bit_and($word, $mask)
                 $text->patchU32($rel->offset, __joss_bit_or($cleared, $imm19 << 5))
             }
-            ($rel->kind == 7 || $rel->kind == 8 || $rel->kind == 9) ? {
+            ($rel->kind == 7 || $rel->kind == 8 || $rel->kind == 9 || $rel->kind == 10) ? {
                 int $targetVA = 0
                 ($rel->kind == 7) ? {
                     $targetVA = $baseAddr + $layout->rodataRVA + NativeRelocationResolver::lookupOffset($rodataOffsets, $rel->target, ".rodata") + $rel->addend
@@ -75,6 +75,12 @@ public class NativeRelocationResolver {
                 }
                 ($rel->kind == 9) ? {
                     $targetVA = $baseAddr + NativeRelocationResolver::lookupOffset($iatOffsets, $rel->target, "IAT/GOT") + $rel->addend
+                }
+                ($rel->kind == 10) ? {
+                    guard (isset($textSymbols [$rel->target])) : {
+                        throw "JOSS-REL-010: símbolo .text ARM64 ADRP no resuelto: " . $rel->target
+                    }
+                    $targetVA = $baseAddr + $layout->textRVA + $textSymbols [$rel->target] + $rel->addend
                 }
                 int $pcVA = $baseAddr + $layout->textRVA + $rel->offset
                 NativeRelocationResolver::patchARM64AdrpPair($text, $rel->offset, $pcVA, $targetVA)

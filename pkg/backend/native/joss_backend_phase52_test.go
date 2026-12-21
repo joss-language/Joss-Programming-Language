@@ -310,3 +310,253 @@ public func main(): int {
 		},
 	})
 }
+
+func TestPhase52e_ClosuresMapsAndStringsParity(t *testing.T) {
+	runPhase52ParityCases(t, []struct {
+		name     string
+		source   string
+		wantExit int
+	}{
+		{
+			name: "NonCapturingClosure",
+			source: `
+public func main(): int {
+	var $double = func(int $n): int {
+		return $n * 2;
+	};
+	return $double(21);
+}
+`,
+			wantExit: 42,
+		},
+		{
+			name: "CapturingClosureFactory",
+			source: `
+public func makeAdder(int $base): mixed {
+	return func(int $n): int {
+		return $base + $n;
+	};
+}
+
+public func main(): int {
+	var $add10 = makeAdder(10);
+	return $add10(15) + $add10(7);
+}
+`,
+			wantExit: 42,
+		},
+		{
+			name: "MapLiteralLookupUpdateAndInsert",
+			source: `
+public func main(): int {
+	map<string, int> $m = {"a": 10, "b": 20};
+	$m["a"] = 12;
+	$m["c"] = 10;
+	return $m["a"] + $m["b"] + $m["c"];
+}
+`,
+			wantExit: 42,
+		},
+		{
+			name: "StringPrintAndConcat",
+			source: `
+public func main(): int {
+	string $s = "hello" . " " . "joss";
+	print($s);
+	return 42;
+}
+`,
+			wantExit: 42,
+		},
+	})
+}
+
+func TestPhase52e_CrossTargetClosuresMapsAndStrings(t *testing.T) {
+	source := `
+public func makeAdder(int $base): mixed {
+	return func(int $n): int {
+		return $base + $n;
+	};
+}
+
+public func main(): int {
+	var $add = makeAdder(10);
+	map<string, int> $m = {"x": 20};
+	$m["y"] = 12;
+	return $add($m["x"]) + $m["y"];
+}
+`
+	targets := []backend.Target{
+		{OS: "windows", Arch: "amd64"},
+		{OS: "windows", Arch: "arm64"},
+		{OS: "linux", Arch: "amd64"},
+		{OS: "linux", Arch: "arm64"},
+		{OS: "darwin", Arch: "amd64"},
+		{OS: "darwin", Arch: "arm64"},
+		{OS: "android", Arch: "arm64"},
+	}
+
+	for _, tgt := range targets {
+		t.Run(tgt.OS+"_"+tgt.Arch, func(t *testing.T) {
+			prog := lowerPhase50Source(t, source, tgt.OS, tgt.Arch)
+			joss := backend.NewJossNativeBackend(tgt, false)
+			bin, _, err := joss.Compile(prog)
+			if err != nil {
+				t.Fatalf("Compile(%s/%s) failed: %v", tgt.OS, tgt.Arch, err)
+			}
+			switch tgt.OS {
+			case "windows":
+				f, err := pe.NewFile(bytes.NewReader(bin))
+				if err != nil {
+					t.Fatalf("invalid PE: %v", err)
+				}
+				_ = f.Close()
+			case "linux", "android":
+				f, err := elf.NewFile(bytes.NewReader(bin))
+				if err != nil {
+					t.Fatalf("invalid ELF: %v", err)
+				}
+				if len(f.Progs) == 0 {
+					t.Fatal("ELF missing PT_LOAD")
+				}
+				_ = f.Close()
+			case "darwin":
+				f, err := macho.NewFile(bytes.NewReader(bin))
+				if err != nil {
+					t.Fatalf("invalid Mach-O: %v", err)
+				}
+				_ = f.Close()
+			}
+		})
+	}
+}
+
+func TestPhase52f_FloatsStringsAndDeferParity(t *testing.T) {
+	runPhase52ParityCases(t, []struct {
+		name     string
+		source   string
+		wantExit int
+	}{
+		{
+			name: "FloatArithmeticAndCast",
+			source: `
+public func main(): int {
+	float $a = 3.5;
+	float $b = 2.0;
+	float $c = ($a + $b) * 4.0 - 1.0;
+	return intval($c * 2.0);
+}
+`,
+			wantExit: 42,
+		},
+		{
+			name: "FloatComparisons",
+			source: `
+public func main(): int {
+	float $x = 1.5;
+	float $y = 2.5;
+	int $score = 0;
+	($x < $y) ? { $score = $score + 1; }
+	($x <= $y) ? { $score = $score + 2; }
+	($y > $x) ? { $score = $score + 4; }
+	($y >= $y) ? { $score = $score + 8; }
+	($x == 1.5) ? { $score = $score + 16; }
+	($x != $y) ? { $score = $score + 11; }
+	return $score;
+}
+`,
+			wantExit: 42,
+		},
+		{
+			name: "StringEqualityAndOrdering",
+			source: `
+public func main(): int {
+	string $a = "he" . "llo";
+	string $b = "hello";
+	string $c = "world";
+	int $ok = 0;
+	($a == $b) ? { $ok = $ok + 20; }
+	($a != $c) ? { $ok = $ok + 22; }
+	return $ok;
+}
+`,
+			wantExit: 42,
+		},
+		{
+			name: "DeferNormalReturn",
+			source: `
+public class State {
+	public static int $acc = 0;
+}
+
+public func work(): int {
+	defer {
+		State::$acc = State::$acc + 12;
+	}
+	State::$acc = State::$acc + 30;
+	return State::$acc;
+}
+
+public func main(): int {
+	work();
+	return State::$acc;
+}
+`,
+			wantExit: 42,
+		},
+	})
+}
+
+func TestPhase52f_CrossTargetFloatsAndDefer(t *testing.T) {
+	source := `
+public func main(): int {
+	float $a = 3.5;
+	float $b = 2.0;
+	float $c = ($a + $b) * 4.0 - 1.0;
+	return intval($c * 2.0);
+}
+`
+	targets := []backend.Target{
+		{OS: "windows", Arch: "amd64"},
+		{OS: "windows", Arch: "arm64"},
+		{OS: "linux", Arch: "amd64"},
+		{OS: "linux", Arch: "arm64"},
+		{OS: "darwin", Arch: "amd64"},
+		{OS: "darwin", Arch: "arm64"},
+		{OS: "android", Arch: "arm64"},
+	}
+
+	for _, tgt := range targets {
+		t.Run(tgt.OS+"_"+tgt.Arch, func(t *testing.T) {
+			prog := lowerPhase50Source(t, source, tgt.OS, tgt.Arch)
+			joss := backend.NewJossNativeBackend(tgt, false)
+			bin, _, err := joss.Compile(prog)
+			if err != nil {
+				t.Fatalf("Compile(%s/%s) failed: %v", tgt.OS, tgt.Arch, err)
+			}
+			switch tgt.OS {
+			case "windows":
+				f, err := pe.NewFile(bytes.NewReader(bin))
+				if err != nil {
+					t.Fatalf("invalid PE: %v", err)
+				}
+				_ = f.Close()
+			case "linux", "android":
+				f, err := elf.NewFile(bytes.NewReader(bin))
+				if err != nil {
+					t.Fatalf("invalid ELF: %v", err)
+				}
+				if len(f.Progs) == 0 {
+					t.Fatal("ELF missing PT_LOAD")
+				}
+				_ = f.Close()
+			case "darwin":
+				f, err := macho.NewFile(bytes.NewReader(bin))
+				if err != nil {
+					t.Fatalf("invalid Mach-O: %v", err)
+				}
+				_ = f.Close()
+			}
+		})
+	}
+}

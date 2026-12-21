@@ -177,7 +177,7 @@ public class NativeBackendDriver {
             bool $bv = ($r->u8() != 0)
             return new NativeWireOperand(2, 0, $bv, "", - 1, $valType)
         }
-        ($kind == 4 || $kind == 5 || $kind == 7) ? {
+        ($kind == 4 || $kind == 5 || $kind == 7 || $kind == 8) ? {
             string $sv = $r->str()
             return new NativeWireOperand($kind, 0, false, $sv, - 1, $valType)
         }

@@ -16,7 +16,7 @@ public func nativeMachineIsValidOp(string $op): bool {
     ($op == "mach.load_mem" || $op == "mach.store_mem" || $op == "mach.load_u8" || $op == "mach.store_u8" || $op == "mach.align_stack") ? {
         return true
     }
-    ($op == "mach.lea_rodata" || $op == "mach.lea_data" || $op == "mach.load_data" || $op == "mach.store_data") ? {
+    ($op == "mach.lea_rodata" || $op == "mach.lea_data" || $op == "mach.lea_label" || $op == "mach.load_data" || $op == "mach.store_data") ? {
         return true
     }
     ($op == "mach.add" || $op == "mach.sub" || $op == "mach.mul" || $op == "mach.div" || $op == "mach.mod") ? {
@@ -26,6 +26,9 @@ public func nativeMachineIsValidOp(string $op): bool {
         return true
     }
     ($op == "mach.shl" || $op == "mach.shr" || $op == "mach.cmp_set") ? {
+        return true
+    }
+    ($op == "mach.fadd" || $op == "mach.fsub" || $op == "mach.fmul" || $op == "mach.fdiv" || $op == "mach.fneg" || $op == "mach.fcmp_set" || $op == "mach.i64_to_f64" || $op == "mach.f64_to_i64") ? {
         return true
     }
     ($op == "mach.jmp" || $op == "mach.jcc" || $op == "mach.cmp_imm_jcc") ? {
@@ -133,6 +136,15 @@ private func verifyInstruction(string $arch, NativeMachineFunction $fn, string $
         string $target = $inst->operands [2]->symbol
         guard (isset($labels [$target]) || isset($definedFuncs [$target])) : {
             throw "JOSS-MACH-VER-017: salto a etiqueta inexistente '" . $target . "' en " . $fn->name
+        }
+    }
+    ($inst->op == "mach.lea_label") ? {
+        guard (count($inst->operands) == 2 && $inst->operands [0]->kind == 1 && $inst->operands [1]->kind == 5) : {
+            throw "JOSS-MACH-VER-021: lea_label mal formado en " . $fn->name
+        }
+        string $target = $inst->operands [1]->symbol
+        guard (isset($labels [$target]) || isset($definedFuncs [$target])) : {
+            throw "JOSS-MACH-VER-022: lea_label a símbolo inexistente '" . $target . "' en " . $fn->name
         }
     }
     ($inst->op == "mach.call_label") ? {

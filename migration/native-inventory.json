@@ -20208,9 +20208,10 @@
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
+            "native:attachManagedRuntimeForWire",
             "native:encodeWireOperand",
             "native:flattenBlocksForWire",
-            "native:programHasThrow",
+            "native:functionsHaveThrow",
             "native:writeWireString"
           ]
         }
@@ -21010,12 +21011,29 @@
         }
       ]
     },
+    "native:attachManagedRuntimeForWire": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:EncodeJossBackendRequest"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:attachManagedRuntimeForWire",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:scanRefsInBlocks"
+          ]
+        }
+      ]
+    },
     "native:blocksHaveThrow": {
       "family": "instructions",
       "status": "pending",
       "callers": [
         "native:blocksHaveThrow",
-        "native:programHasThrow"
+        "native:functionsHaveThrow"
       ],
       "variants": [
         {
@@ -21137,7 +21155,9 @@
       "callers": [
         "native:Builder.emitBlocks",
         "native:Builder.emitInstruction",
-        "native:Builder.emitIntegerComparison"
+        "native:Builder.emitIntegerComparison",
+        "native:lowerOneWireInst",
+        "native:scanRefsInBlocks"
       ],
       "variants": [
         {
@@ -21181,7 +21201,8 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitInstruction",
-        "native:lowerOneWireInst"
+        "native:lowerOneWireInst",
+        "native:scanRefsInBlocks"
       ],
       "variants": [
         {
@@ -21337,6 +21358,23 @@
           "source": "pkg/backend/native/operand.go:fnFrameLayout.operands",
           "platform": "any/any",
           "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:functionsHaveThrow": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:EncodeJossBackendRequest"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:functionsHaveThrow",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:blocksHaveThrow"
+          ]
         }
       ]
     },
@@ -21797,6 +21835,7 @@
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
+            "native:compareStrings",
             "native:emitCollectionCalls",
             "native:hostServiceArguments",
             "native:jossHostServiceFunctionName",
@@ -22425,23 +22464,6 @@
         }
       ]
     },
-    "native:programHasThrow": {
-      "family": "instructions",
-      "status": "pending",
-      "callers": [
-        "native:EncodeJossBackendRequest"
-      ],
-      "variants": [
-        {
-          "source": "pkg/backend/native/joss_wire.go:programHasThrow",
-          "platform": "any/any",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:blocksHaveThrow"
-          ]
-        }
-      ]
-    },
     "native:programUsesAny": {
       "family": "driver",
       "status": "pending",
@@ -23006,6 +23028,27 @@
         }
       ]
     },
+    "native:scanRefsInBlocks": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:attachManagedRuntimeForWire",
+        "native:scanRefsInBlocks"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:scanRefsInBlocks",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:compareStrings",
+            "native:emitCollectionCalls",
+            "native:scanRefsInBlocks",
+            "native:selectField"
+          ]
+        }
+      ]
+    },
     "native:schedulerSemaphore": {
       "family": "tasks",
       "status": "pending",
@@ -23026,7 +23069,8 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitInstruction",
-        "native:lowerOneWireInst"
+        "native:lowerOneWireInst",
+        "native:scanRefsInBlocks"
       ],
       "variants": [
         {

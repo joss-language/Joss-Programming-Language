@@ -66,6 +66,7 @@ public bool $needsRawAlloc = false
 public bool $needsBoxRuntime = false
 public bool $needsObjRuntime = false
 public bool $needsArrRuntime = false
+public bool $needsI64ToStr = false
 public int $rodataCounter = 0
 public int $scratchA = 10
 public int $scratchB = 11
@@ -108,13 +109,16 @@ $this->needsRawAlloc = false
 $this->needsBoxRuntime = false
 $this->needsObjRuntime = false
 $this->needsArrRuntime = false
+$this->needsI64ToStr = false
 $this->rodataCounter = 0
 
-// Reservar ranuras fijas para Windows stdout handle / written y estado de excepciones
+// Reservar ranuras fijas para Windows stdout handle / written, excepciones y closures
 $this->dataOffsets ["__rt_win_stdout"] = 128
 $this->dataOffsets ["__rt_win_written"] = 136
 $this->dataOffsets ["__rt_exc_active"] = 144
 $this->dataOffsets ["__rt_exc_val"] = 152
+$this->dataOffsets ["__rt_closure_env"] = 160
+$this->dataOffsets ["__rt_closure_target"] = 168
 
 foreach ($prog->globals as $g) {
     $this->dataOffsets ["global::" . $g->name] = $this->nextDataOffset
@@ -172,6 +176,10 @@ foreach ($compiledFuncs as $cf) {
     $ordered [] = $this->buildArrPushI64Helper()
     $ordered [] = $this->buildArrGetI64Helper()
     $ordered [] = $this->buildArrSetI64Helper()
+}
+($this->needsI64ToStr) ? {
+    $this->needsRawAlloc = true
+    $ordered [] = $this->buildI64ToStrHelper()
 }
 ($this->needsRawAlloc) ? {
     $ordered [] = $this->buildRawAllocHelper()
@@ -317,12 +325,206 @@ private func buildBoxValueHelper() : NativeMachineFunction {
 }
 
 private func buildUnboxValueHelper() : NativeMachineFunction {
-    array<NativeMachineInstruction> $insts = []
+    array<NativeMachineInstruction> $entry = []
+    array<NativeMachineInstruction> $unbox = []
+    array<NativeMachineInstruction> $passthrough = []
     int $frameBytes = 32
-    $insts [] = mInst("mach.prologue", [mOpImm($frameBytes)])
-    $insts [] = mInst("mach.load_mem", [mOpReg($this->abi->returnReg), mOpReg($this->abi->argRegs [0]), mOpImm(8)])
-    $insts [] = mInst("mach.epilogue", [])
-    return new NativeMachineFunction("__joss_rt_unbox_value", $frameBytes, 4, [new NativeMachineBlock("entry", $insts)])
+    int $a0 = $this->abi->argRegs [0]
+    $entry [] = mInst("mach.prologue", [mOpImm($frameBytes)])
+    // If ptr < 4 MiB or ptr >= 256 TiB or not 8-byte aligned, return ptr unchanged.
+    $entry [] = mInst("mach.cmp_imm_jcc", [mOpReg($a0), mOpImm(4194304), mOpLabel("passthrough")], 64, 2)
+    $entry [] = mInst("mach.mov_imm", [mOpReg($this->scratchA), mOpImm(281474976710656)])
+    $entry [] = mInst("mach.cmp_set", [mOpReg($this->scratchB), mOpReg($a0), mOpReg($this->scratchA)], 64, 5)
+    $entry [] = mInst("mach.cmp_imm_jcc", [mOpReg($this->scratchB), mOpImm(0), mOpLabel("passthrough")], 64, 1)
+    $entry [] = mInst("mach.mov_imm", [mOpReg($this->scratchA), mOpImm(7)])
+    $entry [] = mInst("mach.and", [mOpReg($this->scratchB), mOpReg($a0), mOpReg($this->scratchA)])
+    $entry [] = mInst("mach.cmp_imm_jcc", [mOpReg($this->scratchB), mOpImm(0), mOpLabel("passthrough")], 64, 1)
+    // Check magic header range [-9110039102727651328 .. -9110039102727651317]
+    $entry [] = mInst("mach.load_mem", [mOpReg($this->scratchA), mOpReg($a0), mOpImm(0)])
+    $entry [] = mInst("mach.mov_imm", [mOpReg($this->scratchB), mOpImm(- 9110039102727651328)])
+    $entry [] = mInst("mach.sub", [mOpReg($this->scratchA), mOpReg($this->scratchA), mOpReg($this->scratchB)])
+    $entry [] = mInst("mach.cmp_imm_jcc", [mOpReg($this->scratchA), mOpImm(0), mOpLabel("passthrough")], 64, 2)
+    $entry [] = mInst("mach.cmp_imm_jcc", [mOpReg($this->scratchA), mOpImm(11), mOpLabel("passthrough")], 64, 4)
+    $entry [] = mInst("mach.jmp", [mOpLabel("unbox")])
+
+    $unbox [] = mInst("mach.load_mem", [mOpReg($this->abi->returnReg), mOpReg($a0), mOpImm(8)])
+    $unbox [] = mInst("mach.epilogue", [])
+
+    $passthrough [] = mInst("mach.mov_reg", [mOpReg($this->abi->returnReg), mOpReg($a0)])
+    $passthrough [] = mInst("mach.epilogue", [])
+
+    return new NativeMachineFunction("__joss_rt_unbox_value", $frameBytes, 4, [
+        new NativeMachineBlock("entry", $entry),
+        new NativeMachineBlock("unbox", $unbox),
+        new NativeMachineBlock("passthrough", $passthrough),
+    ])
+}
+
+private func buildI64ToStrHelper() : NativeMachineFunction {
+    // Converts signed 64-bit integer in arg0 to a NUL-terminated heap string.
+    // Slots: 8=val, 16=buf, 24=neg, 32=pos, 40=start, 48=i, 56=j, 64=tmp
+    int $frameBytes = 80
+    int $a0 = $this->abi->argRegs [0]
+    int $ret = $this->abi->returnReg
+    array<NativeMachineInstruction> $entry = []
+    array<NativeMachineInstruction> $checkZero = []
+    array<NativeMachineInstruction> $zeroPath = []
+    array<NativeMachineInstruction> $checkNeg = []
+    array<NativeMachineInstruction> $negPath = []
+    array<NativeMachineInstruction> $digitLoop = []
+    array<NativeMachineInstruction> $maybeSign = []
+    array<NativeMachineInstruction> $addSign = []
+    array<NativeMachineInstruction> $revSetup = []
+    array<NativeMachineInstruction> $revLoop = []
+    array<NativeMachineInstruction> $done = []
+
+    $entry [] = mInst("mach.prologue", [mOpImm($frameBytes)])
+    $entry [] = mInst("mach.store_slot", [mOpSlot(8), mOpReg($a0)])
+    $entry [] = mInst("mach.mov_imm", [mOpReg($a0), mOpImm(32)])
+    $entry [] = mInst("mach.call_label", [mOpLabel("__joss_rt_raw_alloc")])
+    $entry [] = mInst("mach.store_slot", [mOpSlot(16), mOpReg($ret)])
+    $entry [] = mInst("mach.mov_imm", [mOpReg($this->scratchA), mOpImm(0)])
+    $entry [] = mInst("mach.store_slot", [mOpSlot(24), mOpReg($this->scratchA)])
+    $entry [] = mInst("mach.store_slot", [mOpSlot(32), mOpReg($this->scratchA)])
+    // Handle INT64_MIN directly: -9223372036854775808
+    $entry [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(8)])
+    $entry [] = mInst("mach.mov_imm", [mOpReg($this->scratchB), mOpImm(- 9223372036854775807 - 1)])
+    $entry [] = mInst("mach.cmp_set", [mOpReg($this->scratchB), mOpReg($this->scratchA), mOpReg($this->scratchB)], 64, 0)
+    $entry [] = mInst("mach.cmp_imm_jcc", [mOpReg($this->scratchB), mOpImm(0), mOpLabel("check_zero")], 64, 0)
+    // Copy "-9223372036854775808\0" (21 bytes) by returning rodata address
+    $this->rodata->internString("__ro_min_i64_str", "-9223372036854775808")
+    $entry [] = mInst("mach.lea_rodata", [mOpReg($ret), mOpROData("__ro_min_i64_str", 0)])
+    $entry [] = mInst("mach.epilogue", [])
+
+    $checkZero [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(8)])
+    $checkZero [] = mInst("mach.cmp_imm_jcc", [mOpReg($this->scratchA), mOpImm(0), mOpLabel("zero_path")], 64, 0)
+    $checkZero [] = mInst("mach.jmp", [mOpLabel("check_neg")])
+
+    $zeroPath [] = mInst("mach.load_slot", [mOpReg($this->scratchB), mOpSlot(16)])
+    $zeroPath [] = mInst("mach.mov_imm", [mOpReg($this->scratchA), mOpImm(48)])
+    $zeroPath [] = mInst("mach.store_u8", [mOpReg($this->scratchB), mOpImm(0), mOpReg($this->scratchA)])
+    $zeroPath [] = mInst("mach.mov_imm", [mOpReg($this->scratchA), mOpImm(0)])
+    $zeroPath [] = mInst("mach.store_u8", [mOpReg($this->scratchB), mOpImm(1), mOpReg($this->scratchA)])
+    $zeroPath [] = mInst("mach.mov_reg", [mOpReg($ret), mOpReg($this->scratchB)])
+    $zeroPath [] = mInst("mach.epilogue", [])
+
+    $checkNeg [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(8)])
+    $checkNeg [] = mInst("mach.cmp_imm_jcc", [mOpReg($this->scratchA), mOpImm(0), mOpLabel("neg_path")], 64, 2)
+    $checkNeg [] = mInst("mach.jmp", [mOpLabel("digit_loop")])
+
+    $negPath [] = mInst("mach.mov_imm", [mOpReg($this->scratchA), mOpImm(1)])
+    $negPath [] = mInst("mach.store_slot", [mOpSlot(24), mOpReg($this->scratchA)])
+    $negPath [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(8)])
+    $negPath [] = mInst("mach.neg", [mOpReg($this->scratchA), mOpReg($this->scratchA)])
+    $negPath [] = mInst("mach.store_slot", [mOpSlot(8), mOpReg($this->scratchA)])
+    $negPath [] = mInst("mach.jmp", [mOpLabel("digit_loop")])
+
+    $digitLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(8)])
+    $digitLoop [] = mInst("mach.cmp_imm_jcc", [mOpReg($this->scratchA), mOpImm(0), mOpLabel("maybe_sign")], 64, 0)
+    $digitLoop [] = mInst("mach.mov_imm", [mOpReg($this->scratchB), mOpImm(10)])
+    $digitLoop [] = mInst("mach.mod", [mOpReg($this->scratchA), mOpReg($this->scratchA), mOpReg($this->scratchB)])
+    $digitLoop [] = mInst("mach.mov_imm", [mOpReg($this->scratchB), mOpImm(48)])
+    $digitLoop [] = mInst("mach.add", [mOpReg($this->scratchA), mOpReg($this->scratchA), mOpReg($this->scratchB)])
+    $digitLoop [] = mInst("mach.store_slot", [mOpSlot(64), mOpReg($this->scratchA)])
+    $digitLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchB), mOpSlot(16)])
+    $digitLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(32)])
+    $digitLoop [] = mInst("mach.add", [mOpReg($this->scratchB), mOpReg($this->scratchB), mOpReg($this->scratchA)])
+    $digitLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(64)])
+    $digitLoop [] = mInst("mach.store_u8", [mOpReg($this->scratchB), mOpImm(0), mOpReg($this->scratchA)])
+    // pos = pos + 1
+    $digitLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(32)])
+    $digitLoop [] = mInst("mach.mov_imm", [mOpReg($this->scratchB), mOpImm(1)])
+    $digitLoop [] = mInst("mach.add", [mOpReg($this->scratchA), mOpReg($this->scratchA), mOpReg($this->scratchB)])
+    $digitLoop [] = mInst("mach.store_slot", [mOpSlot(32), mOpReg($this->scratchA)])
+    // val = val / 10
+    $digitLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(8)])
+    $digitLoop [] = mInst("mach.mov_imm", [mOpReg($this->scratchB), mOpImm(10)])
+    $digitLoop [] = mInst("mach.div", [mOpReg($this->scratchA), mOpReg($this->scratchA), mOpReg($this->scratchB)])
+    $digitLoop [] = mInst("mach.store_slot", [mOpSlot(8), mOpReg($this->scratchA)])
+    $digitLoop [] = mInst("mach.jmp", [mOpLabel("digit_loop")])
+
+    $maybeSign [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(24)])
+    $maybeSign [] = mInst("mach.cmp_imm_jcc", [mOpReg($this->scratchA), mOpImm(0), mOpLabel("rev_setup")], 64, 0)
+    $maybeSign [] = mInst("mach.jmp", [mOpLabel("add_sign")])
+
+    $addSign [] = mInst("mach.load_slot", [mOpReg($this->scratchB), mOpSlot(16)])
+    $addSign [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(32)])
+    $addSign [] = mInst("mach.add", [mOpReg($this->scratchB), mOpReg($this->scratchB), mOpReg($this->scratchA)])
+    $addSign [] = mInst("mach.mov_imm", [mOpReg($this->scratchA), mOpImm(45)])
+    $addSign [] = mInst("mach.store_u8", [mOpReg($this->scratchB), mOpImm(0), mOpReg($this->scratchA)])
+    $addSign [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(32)])
+    $addSign [] = mInst("mach.mov_imm", [mOpReg($this->scratchB), mOpImm(1)])
+    $addSign [] = mInst("mach.add", [mOpReg($this->scratchA), mOpReg($this->scratchA), mOpReg($this->scratchB)])
+    $addSign [] = mInst("mach.store_slot", [mOpSlot(32), mOpReg($this->scratchA)])
+    $addSign [] = mInst("mach.jmp", [mOpLabel("rev_setup")])
+
+    $revSetup [] = mInst("mach.load_slot", [mOpReg($this->scratchB), mOpSlot(16)])
+    $revSetup [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(32)])
+    $revSetup [] = mInst("mach.add", [mOpReg($this->scratchB), mOpReg($this->scratchB), mOpReg($this->scratchA)])
+    $revSetup [] = mInst("mach.mov_imm", [mOpReg($this->scratchA), mOpImm(0)])
+    $revSetup [] = mInst("mach.store_u8", [mOpReg($this->scratchB), mOpImm(0), mOpReg($this->scratchA)])
+    // i = 0, j = pos - 1
+    $revSetup [] = mInst("mach.store_slot", [mOpSlot(48), mOpReg($this->scratchA)])
+    $revSetup [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(32)])
+    $revSetup [] = mInst("mach.mov_imm", [mOpReg($this->scratchB), mOpImm(1)])
+    $revSetup [] = mInst("mach.sub", [mOpReg($this->scratchA), mOpReg($this->scratchA), mOpReg($this->scratchB)])
+    $revSetup [] = mInst("mach.store_slot", [mOpSlot(56), mOpReg($this->scratchA)])
+    $revSetup [] = mInst("mach.jmp", [mOpLabel("rev_loop")])
+
+    $revLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(48)])
+    $revLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchB), mOpSlot(56)])
+    $revLoop [] = mInst("mach.cmp_set", [mOpReg($this->scratchA), mOpReg($this->scratchA), mOpReg($this->scratchB)], 64, 5)
+    $revLoop [] = mInst("mach.cmp_imm_jcc", [mOpReg($this->scratchA), mOpImm(0), mOpLabel("done")], 64, 1)
+    // tmp = buf[i]
+    $revLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchB), mOpSlot(16)])
+    $revLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(48)])
+    $revLoop [] = mInst("mach.add", [mOpReg($this->scratchB), mOpReg($this->scratchB), mOpReg($this->scratchA)])
+    $revLoop [] = mInst("mach.load_u8", [mOpReg($this->scratchA), mOpReg($this->scratchB), mOpImm(0)])
+    $revLoop [] = mInst("mach.store_slot", [mOpSlot(64), mOpReg($this->scratchA)])
+    // buf[i] = buf[j]
+    $revLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchB), mOpSlot(16)])
+    $revLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(56)])
+    $revLoop [] = mInst("mach.add", [mOpReg($this->scratchB), mOpReg($this->scratchB), mOpReg($this->scratchA)])
+    $revLoop [] = mInst("mach.load_u8", [mOpReg($this->scratchA), mOpReg($this->scratchB), mOpImm(0)])
+    $revLoop [] = mInst("mach.store_slot", [mOpSlot(40), mOpReg($this->scratchA)])
+    $revLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchB), mOpSlot(16)])
+    $revLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(48)])
+    $revLoop [] = mInst("mach.add", [mOpReg($this->scratchB), mOpReg($this->scratchB), mOpReg($this->scratchA)])
+    $revLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(40)])
+    $revLoop [] = mInst("mach.store_u8", [mOpReg($this->scratchB), mOpImm(0), mOpReg($this->scratchA)])
+    // buf[j] = tmp
+    $revLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchB), mOpSlot(16)])
+    $revLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(56)])
+    $revLoop [] = mInst("mach.add", [mOpReg($this->scratchB), mOpReg($this->scratchB), mOpReg($this->scratchA)])
+    $revLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(64)])
+    $revLoop [] = mInst("mach.store_u8", [mOpReg($this->scratchB), mOpImm(0), mOpReg($this->scratchA)])
+    // i++, j--
+    $revLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(48)])
+    $revLoop [] = mInst("mach.mov_imm", [mOpReg($this->scratchB), mOpImm(1)])
+    $revLoop [] = mInst("mach.add", [mOpReg($this->scratchA), mOpReg($this->scratchA), mOpReg($this->scratchB)])
+    $revLoop [] = mInst("mach.store_slot", [mOpSlot(48), mOpReg($this->scratchA)])
+    $revLoop [] = mInst("mach.load_slot", [mOpReg($this->scratchA), mOpSlot(56)])
+    $revLoop [] = mInst("mach.mov_imm", [mOpReg($this->scratchB), mOpImm(1)])
+    $revLoop [] = mInst("mach.sub", [mOpReg($this->scratchA), mOpReg($this->scratchA), mOpReg($this->scratchB)])
+    $revLoop [] = mInst("mach.store_slot", [mOpSlot(56), mOpReg($this->scratchA)])
+    $revLoop [] = mInst("mach.jmp", [mOpLabel("rev_loop")])
+
+    $done [] = mInst("mach.load_slot", [mOpReg($ret), mOpSlot(16)])
+    $done [] = mInst("mach.epilogue", [])
+
+    return new NativeMachineFunction("__joss_rt_i64_to_str", $frameBytes, 10, [
+        new NativeMachineBlock("entry", $entry),
+        new NativeMachineBlock("check_zero", $checkZero),
+        new NativeMachineBlock("zero_path", $zeroPath),
+        new NativeMachineBlock("check_neg", $checkNeg),
+        new NativeMachineBlock("neg_path", $negPath),
+        new NativeMachineBlock("digit_loop", $digitLoop),
+        new NativeMachineBlock("maybe_sign", $maybeSign),
+        new NativeMachineBlock("add_sign", $addSign),
+        new NativeMachineBlock("rev_setup", $revSetup),
+        new NativeMachineBlock("rev_loop", $revLoop),
+        new NativeMachineBlock("done", $done),
+    ])
 }
 
 private func buildArrNewHelper() : NativeMachineFunction {
@@ -866,6 +1068,10 @@ private func loadOperandInto(array<NativeMachineInstruction> $out, NativeWireOpe
         $out [] = mInst("mach.lea_data", [mOpReg($targetReg), mOpData($gk, 0)])
         return
     }
+    ($op->kind == 8) ? {
+        $out [] = mInst("mach.lea_label", [mOpReg($targetReg), mOpLabel("fn_" . $op->strVal)])
+        return
+    }
     string $k = $this->operandKey($op)
     guard ($k != "") : {
         throw "JOSS-SEL-002: operando IR no materializable (kind=" . strval($op->kind) . ")"
@@ -1011,10 +1217,42 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         $this->storeRegIntoDest($out, $inst->dest, $dst)
         return
     }
-    ($op == "neg" || $op == "not") ? {
+    ($op == "neg" || $op == "not" || $op == "fneg" || $op == "i64_to_f64" || $op == "f64_to_i64") ? {
         $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
         int $dst = $this->resolveDestReg($inst->dest)
         $out [] = mInst("mach." . $op, [mOpReg($dst), mOpReg($this->scratchA)])
+        $this->storeRegIntoDest($out, $inst->dest, $dst)
+        return
+    }
+    ($op == "fadd" || $op == "fsub" || $op == "fmul" || $op == "fdiv") ? {
+        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+        $this->loadOperandInto($out, $inst->args [1], $this->scratchB)
+        int $dst = $this->resolveDestReg($inst->dest)
+        $out [] = mInst("mach." . $op, [mOpReg($dst), mOpReg($this->scratchA), mOpReg($this->scratchB)])
+        $this->storeRegIntoDest($out, $inst->dest, $dst)
+        return
+    }
+    ($op == "fcmp_eq" || $op == "fcmp_ne" || $op == "fcmp_lt" || $op == "fcmp_le" || $op == "fcmp_gt" || $op == "fcmp_ge") ? {
+        int $cond = 0
+        ($op == "fcmp_ne") ? {
+            $cond = 1
+        }
+        ($op == "fcmp_lt") ? {
+            $cond = 2
+        }
+        ($op == "fcmp_le") ? {
+            $cond = 3
+        }
+        ($op == "fcmp_gt") ? {
+            $cond = 4
+        }
+        ($op == "fcmp_ge") ? {
+            $cond = 5
+        }
+        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+        $this->loadOperandInto($out, $inst->args [1], $this->scratchB)
+        int $dst = $this->resolveDestReg($inst->dest)
+        $out [] = mInst("mach.fcmp_set", [mOpReg($dst), mOpReg($this->scratchA), mOpReg($this->scratchB)], 64, $cond)
         $this->storeRegIntoDest($out, $inst->dest, $dst)
         return
     }
@@ -1079,6 +1317,13 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         return
     }
     ($op == "call_indirect") ? {
+        bool $useClosure = isset($this->definedFuncs ["__joss_managed_closure_prepare"])
+        ($useClosure) ? {
+            $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [0])
+            $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [1]), mOpData("__rt_closure_env", 0)])
+            $out [] = mInst("mach.call_label", [mOpLabel("fn___joss_managed_closure_prepare")])
+            $out [] = mInst("mach.store_data", [mOpData("__rt_closure_target", 0), mOpReg($this->abi->returnReg)])
+        }
         int $maxRegArgs = count($this->abi->argRegs)
         int $total = count($inst->args) - 1
         int $ai = $maxRegArgs
@@ -1094,16 +1339,41 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
             $this->loadOperandInto($out, $inst->args [$ri + 1], $this->abi->argRegs [$ri])
             $ri++
         }
-        $this->loadOperandInto($out, $inst->args [0], $this->scratchB)
+        ($useClosure) ? {
+            $out [] = mInst("mach.load_data", [mOpReg($this->scratchB), mOpData("__rt_closure_target", 0)])
+        } : {
+            $this->loadOperandInto($out, $inst->args [0], $this->scratchB)
+        }
         $out [] = mInst("mach.call_reg", [mOpReg($this->scratchB)])
         $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
         return
     }
     ($op == "extern_call") ? {
-        ($inst->extra == "" && $inst->callee == "joss_raw_map") ? {
+        ($inst->extra == "" && ($inst->callee == "joss_raw_map" || $inst->callee == "__joss_managed_alloc")) ? {
             $this->needsRawAlloc = true
             $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [0])
             $out [] = mInst("mach.call_label", [mOpLabel("__joss_rt_raw_alloc")])
+            $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
+            return
+        }
+        ($inst->extra == "" && $inst->callee == "joss_unbox_value") ? {
+            $this->needsBoxRuntime = true
+            $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [0])
+            $out [] = mInst("mach.call_label", [mOpLabel("__joss_rt_unbox_value")])
+            $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
+            return
+        }
+        ($inst->extra == "" && $inst->callee == "joss_raw_byte") ? {
+            $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+            int $dst = $this->resolveDestReg($inst->dest)
+            $out [] = mInst("mach.load_u8", [mOpReg($dst), mOpReg($this->scratchA), mOpImm(0)])
+            $this->storeRegIntoDest($out, $inst->dest, $dst)
+            return
+        }
+        ($inst->extra == "" && $inst->callee == "joss_i64_to_str") ? {
+            $this->needsI64ToStr = true
+            $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [0])
+            $out [] = mInst("mach.call_label", [mOpLabel("__joss_rt_i64_to_str")])
             $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
             return
         }
@@ -1156,6 +1426,26 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
                 $ri++
             }
             $out [] = mInst("mach.call_label", [mOpLabel("fn_" . $target)])
+            $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
+            return
+        }
+        ($inst->callee == "joss_closure_env_get") ? {
+            int $dst = $this->resolveDestReg($inst->dest)
+            $out [] = mInst("mach.load_data", [mOpReg($dst), mOpData("__rt_closure_env", 0)])
+            $this->storeRegIntoDest($out, $inst->dest, $dst)
+            return
+        }
+        ($inst->callee == "joss_raw_byte") ? {
+            $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+            int $dst = $this->resolveDestReg($inst->dest)
+            $out [] = mInst("mach.load_u8", [mOpReg($dst), mOpReg($this->scratchA), mOpImm(0)])
+            $this->storeRegIntoDest($out, $inst->dest, $dst)
+            return
+        }
+        ($inst->callee == "joss_i64_to_str") ? {
+            $this->needsI64ToStr = true
+            $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [0])
+            $out [] = mInst("mach.call_label", [mOpLabel("__joss_rt_i64_to_str")])
             $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
             return
         }
@@ -1237,6 +1527,13 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
             int $dst = $this->resolveDestReg($inst->dest)
             $out [] = mInst("mach.load_mem", [mOpReg($dst), mOpReg($this->scratchA), mOpImm(8)])
             $this->storeRegIntoDest($out, $inst->dest, $dst)
+            return
+        }
+        ($inst->callee == "intval") ? {
+            $this->needsBoxRuntime = true
+            $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [0])
+            $out [] = mInst("mach.call_label", [mOpLabel("__joss_rt_unbox_value")])
+            $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
             return
         }
         throw "JOSS-SEL-001: builtin no soportado en Fase 5.0: " . $inst->callee
