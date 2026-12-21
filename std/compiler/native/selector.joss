@@ -67,6 +67,7 @@ public int $scratchA = 10
 public int $scratchB = 11
 public map<string, bool> $definedFuncs = {
 }
+public bool $funcNeedsUnwind = false
 
 // Estado por función
 public NativeLinearScanAllocator $alloc = new NativeLinearScanAllocator(nativeSysVAMD64ABI("linux"))
@@ -101,9 +102,11 @@ $this->importSeen = {
 $this->needsPrint = false
 $this->rodataCounter = 0
 
-// Reservar ranuras fijas para Windows stdout handle / written si aplica
+// Reservar ranuras fijas para Windows stdout handle / written y estado de excepciones
 $this->dataOffsets ["__rt_win_stdout"] = 128
 $this->dataOffsets ["__rt_win_written"] = 136
+$this->dataOffsets ["__rt_exc_active"] = 144
+$this->dataOffsets ["__rt_exc_val"] = 152
 
 foreach ($prog->globals as $g) {
     $this->dataOffsets ["global::" . $g->name] = $this->nextDataOffset
@@ -179,6 +182,8 @@ private func buildStartFunction(bool $hasStaticInit, bool $hasUserMain) : Native
         }
     }
 
+    $insts [] = mInst("mach.mov_imm", [mOpReg($this->scratchA), mOpImm(0)])
+    $insts [] = mInst("mach.store_data", [mOpData("__rt_exc_active", 0), mOpReg($this->scratchA)])
     ($hasStaticInit) ? {
         $insts [] = mInst("mach.call_label", [mOpLabel("fn___joss_init_static_globals")])
     }
@@ -491,9 +496,13 @@ while ($pi < count($fn->paramNames)) {
 }
 
 int $bIdx = 0
+$this->funcNeedsUnwind = false
 while ($bIdx < count($fn->blocks)) {
     NativeWireBlock $blk = $fn->blocks [$bIdx]
     foreach ($blk->insts as $inst) {
+        (($inst->opcode == "throw" || $inst->opcode == "check_exc") && $inst->callee == "") ? {
+            $this->funcNeedsUnwind = true
+        }
         ($inst->opcode == "call" || $inst->opcode == "call_indirect" || $inst->opcode == "extern_call" || $inst->opcode == "call_runtime" || $inst->opcode == "call_builtin" || $inst->opcode == "div" || $inst->opcode == "mod" || $inst->opcode == "shl" || $inst->opcode == "shr" || $inst->opcode == "cmp_spaceship") ? {
             $hasCalls = true
         }
@@ -627,6 +636,18 @@ while ($bi < count($fn->blocks)) {
     $this->emitWireTerminator($minsts, $fn->name, $wb)
     $machBlocks [] = new NativeMachineBlock($wb->label, $minsts)
     $bi++
+}
+
+($this->funcNeedsUnwind) ? {
+    array<NativeMachineInstruction> $uinsts = []
+    int $ucsi = count($this->calleeSavedOrder) - 1
+    while ($ucsi >= 0) {
+        $uinsts [] = mInst("mach.load_slot", [mOpReg($this->calleeSavedOrder [$ucsi]), mOpSlot($this->calleeSaveSlots [$ucsi])])
+        $ucsi = $ucsi - 1
+    }
+    $uinsts [] = mInst("mach.mov_imm", [mOpReg($this->abi->returnReg), mOpImm(0)])
+    $uinsts [] = mInst("mach.epilogue", [])
+    $machBlocks [] = new NativeMachineBlock("__exc_unwind", $uinsts)
 }
 
 return new NativeMachineFunction("fn_" . $fn->name, $frameBytes, count($allKeys) + 16, $machBlocks)
@@ -979,7 +1000,41 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         }
         throw "JOSS-SEL-001: builtin no soportado en Fase 5.0: " . $inst->callee
     }
-    throw "JOSS-SEL-001: opcode IR no soportado en Fase 5.0: " . $op . " (" . $fnName . ")"
+    ($op == "throw") ? {
+        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+        $out [] = mInst("mach.store_data", [mOpData("__rt_exc_val", 0), mOpReg($this->scratchA)])
+        ($inst->callee != "") ? {
+            $out [] = mInst("mach.jmp", [mOpLabel($inst->callee)])
+        } : {
+            $out [] = mInst("mach.mov_imm", [mOpReg($this->scratchA), mOpImm(1)])
+            $out [] = mInst("mach.store_data", [mOpData("__rt_exc_active", 0), mOpReg($this->scratchA)])
+            $out [] = mInst("mach.jmp", [mOpLabel("__exc_unwind")])
+        }
+        return
+    }
+    ($op == "check_exc") ? {
+        $out [] = mInst("mach.load_data", [mOpReg($this->scratchA), mOpData("__rt_exc_active", 0)])
+        string $excTarget = ($inst->callee != "") ? $inst->callee : "__exc_unwind"
+        $out [] = mInst("mach.cmp_imm_jcc", [mOpReg($this->scratchA), mOpImm(0), mOpLabel($excTarget)], 64, 1)
+        return
+    }
+    ($op == "catch_load") ? {
+        $out [] = mInst("mach.mov_imm", [mOpReg($this->scratchA), mOpImm(0)])
+        $out [] = mInst("mach.store_data", [mOpData("__rt_exc_active", 0), mOpReg($this->scratchA)])
+        (count($inst->args) > 0) ? {
+            NativeWireOperand $ptrOp = $inst->args [0]
+            string $pk = $this->operandKey($ptrOp)
+            $out [] = mInst("mach.load_data", [mOpReg($this->scratchA), mOpData("__rt_exc_val", 0)])
+            (isset($this->allocaSlots [$pk])) ? {
+                $out [] = mInst("mach.store_slot", [mOpSlot($this->allocaSlots [$pk]), mOpReg($this->scratchA)])
+            } : {
+                $this->loadOperandInto($out, $ptrOp, $this->scratchB)
+                $out [] = mInst("mach.store_mem", [mOpReg($this->scratchB), mOpImm(0), mOpReg($this->scratchA)])
+            }
+        }
+        return
+    }
+    throw "JOSS-SEL-001: opcode IR no soportado en Fase 5.2: " . $op . " (" . $fnName . ")"
 }
 
 private func emitWireTerminator(array<NativeMachineInstruction> $out, string $fnName, NativeWireBlock $blk) : void {

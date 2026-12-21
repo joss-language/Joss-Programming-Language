@@ -20208,13 +20208,9 @@
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
-            "native:emitCollectionCalls",
             "native:encodeWireOperand",
-            "native:hostServiceArguments",
-            "native:jossHostServiceFunctionName",
-            "native:selectField",
-            "native:selectObjectAllocation",
-            "native:selectWordInstruction",
+            "native:flattenBlocksForWire",
+            "native:programHasThrow",
             "native:writeWireString"
           ]
         }
@@ -21014,6 +21010,24 @@
         }
       ]
     },
+    "native:blocksHaveThrow": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:blocksHaveThrow",
+        "native:programHasThrow"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:blocksHaveThrow",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:blocksHaveThrow"
+          ]
+        }
+      ]
+    },
     "native:buildAdHocSignature": {
       "family": "image",
       "status": "pending",
@@ -21167,7 +21181,7 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitInstruction",
-        "native:EncodeJossBackendRequest"
+        "native:lowerOneWireInst"
       ],
       "variants": [
         {
@@ -21296,6 +21310,25 @@
         }
       ]
     },
+    "native:flattenBlocksForWire": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:EncodeJossBackendRequest",
+        "native:flattenBlocksForWire"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:flattenBlocksForWire",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:flattenBlocksForWire",
+            "native:lowerOneWireInst"
+          ]
+        }
+      ]
+    },
     "native:fnFrameLayout.operands": {
       "family": "extern",
       "status": "pending",
@@ -21420,7 +21453,7 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitInstruction",
-        "native:EncodeJossBackendRequest"
+        "native:lowerOneWireInst"
       ],
       "variants": [
         {
@@ -21676,7 +21709,7 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitInstruction",
-        "native:EncodeJossBackendRequest"
+        "native:lowerOneWireInst"
       ],
       "variants": [
         {
@@ -21748,6 +21781,28 @@
           "dynamic": [
             "[]byte",
             "machineReloc.targetLabel(pr.TargetLabel)"
+          ]
+        }
+      ]
+    },
+    "native:lowerOneWireInst": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:flattenBlocksForWire"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:lowerOneWireInst",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:emitCollectionCalls",
+            "native:hostServiceArguments",
+            "native:jossHostServiceFunctionName",
+            "native:selectField",
+            "native:selectObjectAllocation",
+            "native:selectWordInstruction"
           ]
         }
       ]
@@ -22370,6 +22425,23 @@
         }
       ]
     },
+    "native:programHasThrow": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:EncodeJossBackendRequest"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:programHasThrow",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:blocksHaveThrow"
+          ]
+        }
+      ]
+    },
     "native:programUsesAny": {
       "family": "driver",
       "status": "pending",
@@ -22954,7 +23026,7 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitInstruction",
-        "native:EncodeJossBackendRequest"
+        "native:lowerOneWireInst"
       ],
       "variants": [
         {
@@ -22978,7 +23050,7 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitInstruction",
-        "native:EncodeJossBackendRequest"
+        "native:lowerOneWireInst"
       ],
       "variants": [
         {
@@ -22996,7 +23068,7 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitInstruction",
-        "native:EncodeJossBackendRequest"
+        "native:lowerOneWireInst"
       ],
       "variants": [
         {

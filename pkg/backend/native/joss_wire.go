@@ -112,6 +112,7 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 	if sinkMode != "aot" && sinkMode != "jit" {
 		return nil, fmt.Errorf("JOSS-WIRE-003: sinkMode inválido: %q", sinkMode)
 	}
+	trackExc := programHasThrow(prog)
 	var buf bytes.Buffer
 	buf.WriteString(jossWireReqMagic)
 	_ = binary.Write(&buf, binary.LittleEndian, uint32(jossWireVersion))
@@ -157,93 +158,21 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 			writeWireString(&buf, p.ValueType.String())
 		}
 
-		_ = binary.Write(&buf, binary.LittleEndian, uint32(len(fn.Blocks)))
-		for _, blk := range fn.Blocks {
-			writeWireString(&buf, blk.Label)
-			wireInsts := make([]ir.Instruction, 0, len(blk.Instructions))
-			for _, rawInst := range blk.Instructions {
-				switch concrete := rawInst.(type) {
-				case *ir.CastInst, *ir.BoxValueInst, *ir.UnboxValueInst:
-					if lowered, err := selectWordInstruction(rawInst); err == nil && lowered != nil {
-						wireInsts = append(wireInsts, lowered)
-					} else {
-						wireInsts = append(wireInsts, rawInst)
-					}
-				case *ir.NewObjectInst:
-					wireInsts = append(wireInsts, selectObjectAllocation(prog, concrete))
-				case *ir.NewArrayInst, *ir.NewMapInst, *ir.ArrayGetInst, *ir.ArraySetInst, *ir.MapGetInst, *ir.MapSetInst, *ir.MapDeleteInst:
-					if err := emitCollectionCalls(rawInst, func(c ir.Instruction) error {
-						wireInsts = append(wireInsts, c)
-						return nil
-					}); err != nil {
-						return nil, err
-					}
-				default:
-					wireInsts = append(wireInsts, rawInst)
-				}
-			}
-			_ = binary.Write(&buf, binary.LittleEndian, uint32(len(wireInsts)))
-			for _, inst := range wireInsts {
-				op := string(inst.Opcode())
-				dest := ""
-				destType := ""
-				if res := inst.Result(); res != nil {
-					dest = res.String()
-					destType = res.Type().String()
-				}
-				callee := ""
-				extra := ""
-				args := inst.Operands()
-				switch concrete := inst.(type) {
-				case *ir.CallInst:
-					op = "call"
-					callee = concrete.Callee
-				case *ir.CallBuiltinInst:
-					op = "call_builtin"
-					callee = concrete.BuiltinID
-				case *ir.CallRuntimeInst:
-					op = "call_runtime"
-					callee = concrete.Func
-				case *ir.CallIndirectInst:
-					op = "call_indirect"
-				case *ir.CallHostServiceInst:
-					op = "call"
-					callee = jossHostServiceFunctionName(prog, concrete.ClassName, concrete.MethodName)
-					args = hostServiceArguments(concrete)
-				case *ir.CallPrimitiveMethodInst:
-					op = "call_primitive"
-					callee = concrete.MethodName
-					if concrete.Recv != nil {
-						extra = concrete.Recv.Type().String()
-					}
-				case *ir.GlobalLoadInst:
-					callee = concrete.GlobalName
-				case *ir.GlobalStoreInst:
-					callee = concrete.GlobalName
-				case *ir.ExternCallInst:
-					callee = concrete.Symbol
-					extra = concrete.LibraryPath
-				case *ir.NewObjectInst:
-					callee = concrete.ClassName
-				case *ir.LoadFieldInst:
-					if fixedOffset, call := selectField(prog, concrete.Obj, concrete.FieldName, concrete.Dest, nil); call != nil {
-						op = "call_runtime"
-						callee = call.Func
-						args = call.Args
-					} else {
-						extra = strconv.Itoa(int(fixedOffset))
-					}
-				case *ir.StoreFieldInst:
-					if fixedOffset, call := selectField(prog, concrete.Obj, concrete.FieldName, nil, concrete.Val); call != nil {
-						op = "call_runtime"
-						callee = call.Func
-						args = call.Args
-					} else {
-						extra = strconv.Itoa(int(fixedOffset))
-					}
-				case *ir.CastInst:
-					extra = concrete.TargetType.String()
-				}
+		flatBlocks, err := flattenBlocksForWire(prog, fn.Blocks, "", "", trackExc)
+		if err != nil {
+			return nil, err
+		}
+		_ = binary.Write(&buf, binary.LittleEndian, uint32(len(flatBlocks)))
+		for _, fblk := range flatBlocks {
+			writeWireString(&buf, fblk.label)
+			_ = binary.Write(&buf, binary.LittleEndian, uint32(len(fblk.insts)))
+			for _, inst := range fblk.insts {
+				op := inst.op
+				dest := inst.dest
+				destType := inst.destType
+				callee := inst.callee
+				extra := inst.extra
+				args := inst.args
 				writeWireString(&buf, op)
 				writeWireString(&buf, dest)
 				writeWireString(&buf, destType)
@@ -257,20 +186,25 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 				}
 			}
 
-			if blk.Terminator == nil {
+			if fblk.forceJump != "" {
+				writeWireString(&buf, "jump")
+				_ = binary.Write(&buf, binary.LittleEndian, uint32(0))
+				_ = binary.Write(&buf, binary.LittleEndian, uint32(1))
+				writeWireString(&buf, fblk.forceJump)
+			} else if fblk.term == nil {
 				writeWireString(&buf, "unreachable")
 				_ = binary.Write(&buf, binary.LittleEndian, uint32(0))
 				_ = binary.Write(&buf, binary.LittleEndian, uint32(0))
 			} else {
-				writeWireString(&buf, string(blk.Terminator.Opcode()))
-				tOps := blk.Terminator.Operands()
+				writeWireString(&buf, string(fblk.term.Opcode()))
+				tOps := fblk.term.Operands()
 				_ = binary.Write(&buf, binary.LittleEndian, uint32(len(tOps)))
 				for _, to := range tOps {
 					if err := encodeWireOperand(&buf, to); err != nil {
 						return nil, err
 					}
 				}
-				succs := blk.Terminator.Successors()
+				succs := fblk.term.Successors()
 				_ = binary.Write(&buf, binary.LittleEndian, uint32(len(succs)))
 				for _, s := range succs {
 					lbl := ""
@@ -283,6 +217,206 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 		}
 	}
 	return buf.Bytes(), nil
+}
+
+type wireInstItem struct {
+	op       string
+	dest     string
+	destType string
+	callee   string
+	extra    string
+	args     []ir.Value
+}
+
+type wireFlatBlock struct {
+	label     string
+	insts     []wireInstItem
+	term      ir.Terminator
+	forceJump string
+}
+
+func blocksHaveThrow(blocks []*ir.BasicBlock) bool {
+	for _, blk := range blocks {
+		for _, inst := range blk.Instructions {
+			switch i := inst.(type) {
+			case *ir.ThrowInst:
+				return true
+			case *ir.TryCatchInst:
+				if blocksHaveThrow(i.TryBlocks) || blocksHaveThrow(i.CatchBlocks) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func programHasThrow(prog *ir.Program) bool {
+	for _, fn := range prog.Functions {
+		if blocksHaveThrow(fn.Blocks) {
+			return true
+		}
+	}
+	return false
+}
+
+func lowerOneWireInst(prog *ir.Program, rawInst ir.Instruction, catchLabel string, trackExc bool) ([]wireInstItem, error) {
+	var expanded []ir.Instruction
+	switch concrete := rawInst.(type) {
+	case *ir.ThrowInst:
+		return []wireInstItem{{op: "throw", callee: catchLabel, args: []ir.Value{concrete.Val}}}, nil
+	case *ir.CastInst, *ir.BoxValueInst, *ir.UnboxValueInst:
+		if lowered, err := selectWordInstruction(rawInst); err == nil && lowered != nil {
+			expanded = append(expanded, lowered)
+		} else {
+			expanded = append(expanded, rawInst)
+		}
+	case *ir.NewObjectInst:
+		expanded = append(expanded, selectObjectAllocation(prog, concrete))
+	case *ir.NewArrayInst, *ir.NewMapInst, *ir.ArrayGetInst, *ir.ArraySetInst, *ir.MapGetInst, *ir.MapSetInst, *ir.MapDeleteInst:
+		if err := emitCollectionCalls(rawInst, func(c ir.Instruction) error {
+			expanded = append(expanded, c)
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	default:
+		expanded = append(expanded, rawInst)
+	}
+
+	out := make([]wireInstItem, 0, len(expanded)+1)
+	for _, inst := range expanded {
+		item := wireInstItem{
+			op:   string(inst.Opcode()),
+			args: inst.Operands(),
+		}
+		if res := inst.Result(); res != nil {
+			item.dest = res.String()
+			item.destType = res.Type().String()
+		}
+		mayThrow := false
+		switch concrete := inst.(type) {
+		case *ir.CallInst:
+			item.op = "call"
+			item.callee = concrete.Callee
+			mayThrow = true
+		case *ir.CallBuiltinInst:
+			item.op = "call_builtin"
+			item.callee = concrete.BuiltinID
+		case *ir.CallRuntimeInst:
+			item.op = "call_runtime"
+			item.callee = concrete.Func
+			if concrete.Func != "print_string" && concrete.Func != "print_i64" && concrete.Func != "print_bool" {
+				mayThrow = true
+			}
+		case *ir.CallIndirectInst:
+			item.op = "call_indirect"
+			mayThrow = true
+		case *ir.CallHostServiceInst:
+			item.op = "call"
+			item.callee = jossHostServiceFunctionName(prog, concrete.ClassName, concrete.MethodName)
+			item.args = hostServiceArguments(concrete)
+			mayThrow = true
+		case *ir.CallPrimitiveMethodInst:
+			item.op = "call_primitive"
+			item.callee = concrete.MethodName
+			if concrete.Recv != nil {
+				item.extra = concrete.Recv.Type().String()
+			}
+		case *ir.GlobalLoadInst:
+			item.callee = concrete.GlobalName
+		case *ir.GlobalStoreInst:
+			item.callee = concrete.GlobalName
+		case *ir.ExternCallInst:
+			item.callee = concrete.Symbol
+			item.extra = concrete.LibraryPath
+		case *ir.NewObjectInst:
+			item.callee = concrete.ClassName
+		case *ir.LoadFieldInst:
+			if fixedOffset, call := selectField(prog, concrete.Obj, concrete.FieldName, concrete.Dest, nil); call != nil {
+				item.op = "call_runtime"
+				item.callee = call.Func
+				item.args = call.Args
+			} else {
+				item.extra = strconv.Itoa(int(fixedOffset))
+			}
+		case *ir.StoreFieldInst:
+			if fixedOffset, call := selectField(prog, concrete.Obj, concrete.FieldName, nil, concrete.Val); call != nil {
+				item.op = "call_runtime"
+				item.callee = call.Func
+				item.args = call.Args
+			} else {
+				item.extra = strconv.Itoa(int(fixedOffset))
+			}
+		case *ir.CastInst:
+			item.extra = concrete.TargetType.String()
+		}
+		out = append(out, item)
+		if trackExc && mayThrow {
+			out = append(out, wireInstItem{op: "check_exc", callee: catchLabel})
+		}
+	}
+	return out, nil
+}
+
+func flattenBlocksForWire(prog *ir.Program, blocks []*ir.BasicBlock, catchLabel string, fallthroughLabel string, trackExc bool) ([]wireFlatBlock, error) {
+	var out []wireFlatBlock
+	for _, blk := range blocks {
+		curLabel := blk.Label
+		var curInsts []wireInstItem
+		for _, rawInst := range blk.Instructions {
+			if tc, ok := rawInst.(*ir.TryCatchInst); ok {
+				catchLbl := fmt.Sprintf("__try_%d_catch", tc.ID)
+				endLbl := fmt.Sprintf("__try_%d_end", tc.ID)
+				tryEntry := endLbl
+				if len(tc.TryBlocks) > 0 {
+					tryEntry = tc.TryBlocks[0].Label
+				}
+				catchEntry := endLbl
+				if len(tc.CatchBlocks) > 0 {
+					catchEntry = tc.CatchBlocks[0].Label
+				}
+				out = append(out, wireFlatBlock{label: curLabel, insts: curInsts, forceJump: tryEntry})
+				curInsts = nil
+
+				tryFlat, err := flattenBlocksForWire(prog, tc.TryBlocks, catchLbl, endLbl, trackExc)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, tryFlat...)
+
+				var catchArgs []ir.Value
+				if tc.CatchVarPtr != nil {
+					catchArgs = []ir.Value{tc.CatchVarPtr}
+				}
+				out = append(out, wireFlatBlock{
+					label:     catchLbl,
+					insts:     []wireInstItem{{op: "catch_load", args: catchArgs}},
+					forceJump: catchEntry,
+				})
+
+				catchFlat, err := flattenBlocksForWire(prog, tc.CatchBlocks, catchLabel, endLbl, trackExc)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, catchFlat...)
+
+				curLabel = endLbl
+				continue
+			}
+			items, err := lowerOneWireInst(prog, rawInst, catchLabel, trackExc)
+			if err != nil {
+				return nil, err
+			}
+			curInsts = append(curInsts, items...)
+		}
+		fb := wireFlatBlock{label: curLabel, insts: curInsts, term: blk.Terminator}
+		if fb.term == nil && fallthroughLabel != "" {
+			fb.forceJump = fallthroughLabel
+		}
+		out = append(out, fb)
+	}
+	return out, nil
 }
 
 type wireByteReader struct {

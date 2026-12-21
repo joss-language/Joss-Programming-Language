@@ -143,3 +143,117 @@ public func main(): int {
 		})
 	}
 }
+
+func TestPhase52b_ExceptionsLocalNestedAndCrossFunctionParity(t *testing.T) {
+	host := backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}
+
+	cases := []struct {
+		name     string
+		source   string
+		wantExit int
+	}{
+		{
+			name: "LocalTryCatch",
+			source: `
+public func main(): int {
+	try {
+		throw "err";
+	} catch ($e) {
+		return 77;
+	}
+	return 0;
+}
+`,
+			wantExit: 77,
+		},
+		{
+			name: "NestedTryCatchAndRethrow",
+			source: `
+public func main(): int {
+	try {
+		try {
+			throw "inner";
+		} catch ($inner) {
+			throw "outer";
+		}
+	} catch ($outer) {
+		return 42;
+	}
+	return 0;
+}
+`,
+			wantExit: 42,
+		},
+		{
+			name: "CrossFunctionThrow",
+			source: `
+public func deep(int $x): int {
+	($x > 0) ? {
+		throw "deep";
+	}
+	return 1;
+}
+
+public func middle(int $x): int {
+	return deep($x) + 10;
+}
+
+public func main(): int {
+	try {
+		return middle(5);
+	} catch ($e) {
+		return 42;
+	}
+	return 0;
+}
+`,
+			wantExit: 42,
+		},
+		{
+			name: "NoThrowNormalPath",
+			source: `
+public func main(): int {
+	int $x = 0;
+	try {
+		$x = 20;
+	} catch ($e) {
+		$x = 99;
+	}
+	return $x + 22;
+}
+`,
+			wantExit: 42,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			prog := lowerPhase50Source(t, tc.source, host.OS, host.Arch)
+			legacy := backend.SelectCodeEmitter(host, false)
+			joss := backend.NewJossNativeBackend(host, false)
+
+			legExit, legOut := runAOTAndCapture(t, tc.name+"_legacy", legacy, prog)
+			jossExit, jossOut := runAOTAndCapture(t, tc.name+"_joss", joss, prog)
+
+			if legExit != tc.wantExit || jossExit != tc.wantExit {
+				t.Fatalf("exit mismatch: want=%d legacy=%d joss=%d", tc.wantExit, legExit, jossExit)
+			}
+			if legOut != jossOut {
+				t.Fatalf("stdout mismatch: legacy=%q joss=%q", legOut, jossOut)
+			}
+
+			memExec, err := joss.CompileInMemory(prog)
+			if err != nil {
+				t.Fatalf("joss CompileInMemory failed: %v", err)
+			}
+			jitExit, err := memExec.Execute()
+			_ = memExec.Free()
+			if err != nil {
+				t.Fatalf("joss JIT Execute failed: %v", err)
+			}
+			if jitExit != tc.wantExit {
+				t.Fatalf("JIT exit mismatch: want=%d got=%d", tc.wantExit, jitExit)
+			}
+		})
+	}
+}
