@@ -80,6 +80,7 @@ func TestArchitecture_Phase3NoRetiredRuntimeHelpers(t *testing.T) {
 		`defineLabel("fn___joss_db_set_table")`,
 		".rss_skip_f1",
 		".arm_rss_skip_f1",
+		"emitGCPauseCounters",
 	}
 	for _, path := range paths {
 		if strings.HasSuffix(path, "_test.go") {
@@ -94,6 +95,78 @@ func TestArchitecture_Phase3NoRetiredRuntimeHelpers(t *testing.T) {
 			if strings.Contains(src, symbol) {
 				t.Errorf("%s: retired Phase 3 helper/symbol %q must stay migrated to pure Joss", path, symbol)
 			}
+		}
+	}
+}
+
+func TestArchitecture_Phase35NoServicePolicyInNativeEmitters(t *testing.T) {
+	paths, err := filepath.Glob("../../pkg/backend/native/*.go")
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("native backend glob: %v", err)
+	}
+	forbiddenPolicy := []string{
+		"HTTP/1.1",
+		"Sec-WebSocket-Accept",
+		"Sec-WebSocket-Key",
+		"Content-Length:",
+		"Transfer-Encoding:",
+		"404 Not Found",
+		"200 OK",
+		"SELECT ",
+		"INSERT INTO",
+		"CREATE TABLE",
+	}
+	fs := token.NewFileSet()
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fs, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			lit, ok := n.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return true
+			}
+			value, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				return true
+			}
+			for _, bad := range forbiddenPolicy {
+				if strings.Contains(value, bad) {
+					t.Errorf("%s: service/protocol policy literal %q must live in pure Joss std/, not native emitters", fs.Position(lit.Pos()), bad)
+				}
+			}
+			return true
+		})
+	}
+
+	matrixRaw, err := os.ReadFile("../../migration/MIGRATION_MATRIX.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fam := range []string{"`database`", "`websocket`"} {
+		found := false
+		for _, line := range strings.Split(string(matrixRaw), "\n") {
+			if !strings.HasPrefix(line, "| "+fam+" |") {
+				continue
+			}
+			found = true
+			cols := strings.Split(line, "|")
+			// Columns: "", Family, Category, Phase, Destination, Total, Migrated, Retired, Partial, Pending, x86-64, AArch64, Shared/Other, Go Selection, Manual Emission, Contract, ""
+			if len(cols) < 16 {
+				t.Fatalf("unexpected MIGRATION_MATRIX row for %s: %s", fam, line)
+			}
+			goSel := strings.TrimSpace(cols[13])
+			manual := strings.TrimSpace(cols[14])
+			if goSel != "0" || manual != "0" {
+				t.Errorf("family %s must have 0 Go Selection and 0 Manual Emission in MIGRATION_MATRIX.md (got go_selection=%s manual=%s)", fam, goSel, manual)
+			}
+		}
+		if !found {
+			t.Errorf("missing family row %s in MIGRATION_MATRIX.md", fam)
 		}
 	}
 }
