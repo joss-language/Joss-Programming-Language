@@ -299,21 +299,37 @@ func scanRefsInBlocks(prog *ir.Program, blocks []*ir.BasicBlock, refs map[string
 				refs[concrete.Callee] = true
 			case *ir.CallRuntimeInst:
 				refs[concrete.Func] = true
+				switch concrete.Func {
+				case "is_map":
+					refs["joss_is_map"] = true
+					refs["fn_is_map"] = true
+				case "is_truthy":
+					refs["joss_is_truthy"] = true
+					refs["fn_is_truthy"] = true
+				case "str_concat":
+					refs["joss_str_concat"] = true
+					refs["fn_str_concat"] = true
+				case "joss_word_equal":
+					refs["joss_word_equal"] = true
+				}
 			case *ir.CallBuiltinInst:
 				refs[concrete.BuiltinID] = true
 				switch concrete.BuiltinID {
-				case "count", "len":
+				case "count", "len", "array_push", "append", "array_pop", "array_key_exists",
+					"is_array", "is_int", "is_map", "is_string", "__joss_value_kind",
+					"boolval", "strval", "__joss_binary_length", "__joss_byte_string":
 					refs["fn_"+concrete.BuiltinID] = true
 				case "strlen":
 					refs["__joss_rt_strlen"] = true
-				case "array_push", "append", "array_pop", "array_key_exists":
-					refs["fn_"+concrete.BuiltinID] = true
 				}
 			case *ir.CallIndirectInst:
 				refs["joss_closure_prepare_call"] = true
 			case *ir.ExternCallInst:
 				if concrete.LibraryPath == "" && concrete.Symbol != "" {
 					refs[concrete.Symbol] = true
+					if concrete.Symbol == "joss_storage_size" {
+						refs["__joss_rt_strlen"] = true
+					}
 				}
 			case *ir.BoxValueInst:
 				refs["joss_box_value"] = true
@@ -388,64 +404,75 @@ func attachManagedRuntimeForWire(prog *ir.Program, target Target) ([]*ir.Functio
 		return nil
 	}
 
-	if err := ir.EmitManagedCollections(prog, referenced, registerLabel, emitFn); err != nil {
-		return nil, nil, err
-	}
-	if err := ir.EmitCheckedDivision(prog, referenced, emitFn); err != nil {
-		return nil, nil, err
-	}
-	if err := ir.EmitValueWords(prog, referenced, registerLabel, emitFn); err != nil {
-		return nil, nil, err
-	}
-	if err := ir.EmitOrdinalFloat(prog, referenced, registerLabel, emitFn); err != nil {
-		return nil, nil, err
-	}
-	if err := ir.EmitTimers(prog, referenced("fn_sleep", "sleep"), referenced("fn_usleep", "usleep"), registerLabel, emitFn); err != nil {
-		return nil, nil, err
-	}
-	if err := ir.EmitClock(prog, target.OS, referenced("fn_time", "time"), referenced("fn_microtime", "microtime"), registerLabel, emitFn); err != nil {
-		return nil, nil, err
-	}
-	if referenced("joss_print_mixed", "joss_to_string", "fn_to_string", "fn_strval",
-		"joss_print_f64", "joss_print_bool", "joss_print_i64", "joss_print_string",
-		"fn_Console_error", "joss_str_concat_i64", "joss_f64_to_string",
-		"joss_i64_to_str", "fn_joss_i64_to_str", "joss_bool_to_str") {
-		if err := ir.EmitWordFormat(prog, referenced, registerLabel, emitFn); err != nil {
+	for iter := 0; iter < 4; iter++ {
+		before := len(managedFuncs)
+		if err := ir.EmitManagedCollections(prog, referenced, registerLabel, emitFn); err != nil {
 			return nil, nil, err
 		}
-		if referenced("__joss_panic_report", "__joss_panic_text") {
-			if err := ir.EmitPanicReport(prog, emitFn); err != nil {
-				return nil, nil, err
-			}
-		}
-		if referenced("__joss_console_string_payload") {
-			if err := ir.EmitConsolePayload(prog, emitFn); err != nil {
-				return nil, nil, err
-			}
-		}
-	}
-	if referenced("__joss_socket_listen", "__joss_socket_accept", "__joss_socket_send", "__joss_socket_receive", "__joss_socket_close", "__joss_tcp_connect", "__joss_tls_connect", "Socket::listen", "Socket::tcp") {
-		if err := ir.EmitSocketLifecycle(prog, referenced, registerLabel, emitFn); err != nil {
+		if err := ir.EmitCheckedDivision(prog, referenced, emitFn); err != nil {
 			return nil, nil, err
 		}
-		if target.OS == "windows" {
-			if err := ir.EmitWindowsSocketOperations(prog, target.Arch, emitFn); err != nil {
+		if err := ir.EmitValueWords(prog, referenced, registerLabel, emitFn); err != nil {
+			return nil, nil, err
+		}
+		if err := ir.EmitOrdinalFloat(prog, referenced, registerLabel, emitFn); err != nil {
+			return nil, nil, err
+		}
+		if referenced("joss_f64_to_string", "joss_f64_to_str", "fn_joss_f64_to_string") {
+			if err := ir.EmitFloatFormat(prog, registerLabel, emitFn); err != nil {
 				return nil, nil, err
 			}
-			if err := ir.EmitWindowsSocketTLS(prog, target.Arch, emitFn); err != nil {
+		}
+		if err := ir.EmitTimers(prog, referenced("fn_sleep", "sleep"), referenced("fn_usleep", "usleep"), registerLabel, emitFn); err != nil {
+			return nil, nil, err
+		}
+		if err := ir.EmitClock(prog, target.OS, referenced("fn_time", "time"), referenced("fn_microtime", "microtime"), registerLabel, emitFn); err != nil {
+			return nil, nil, err
+		}
+		if referenced("joss_print_mixed", "joss_to_string", "fn_to_string", "fn_strval",
+			"joss_print_f64", "joss_print_bool", "joss_print_i64", "joss_print_string",
+			"fn_Console_error", "joss_str_concat_i64", "joss_f64_to_string",
+			"joss_i64_to_str", "fn_joss_i64_to_str", "joss_bool_to_str") {
+			if err := ir.EmitWordFormat(prog, referenced, registerLabel, emitFn); err != nil {
 				return nil, nil, err
 			}
-		} else if target.OS == "darwin" {
-			if err := ir.EmitDarwinDial(prog, target.Arch, registerLabel, emitFn); err != nil {
+			if referenced("__joss_panic_report", "__joss_panic_text") {
+				if err := ir.EmitPanicReport(prog, emitFn); err != nil {
+					return nil, nil, err
+				}
+			}
+			if referenced("__joss_console_string_payload") {
+				if err := ir.EmitConsolePayload(prog, emitFn); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+		if referenced("__joss_socket_listen", "__joss_socket_accept", "__joss_socket_send", "__joss_socket_receive", "__joss_socket_close", "__joss_tcp_connect", "__joss_tls_connect", "Socket::listen", "Socket::tcp") {
+			if err := ir.EmitSocketLifecycle(prog, referenced, registerLabel, emitFn); err != nil {
 				return nil, nil, err
 			}
-			if err := ir.EmitSocketTransfer(prog, target.OS, target.Arch, registerLabel, emitFn); err != nil {
-				return nil, nil, err
+			if target.OS == "windows" {
+				if err := ir.EmitWindowsSocketOperations(prog, target.Arch, emitFn); err != nil {
+					return nil, nil, err
+				}
+				if err := ir.EmitWindowsSocketTLS(prog, target.Arch, emitFn); err != nil {
+					return nil, nil, err
+				}
+			} else if target.OS == "darwin" {
+				if err := ir.EmitDarwinDial(prog, target.Arch, registerLabel, emitFn); err != nil {
+					return nil, nil, err
+				}
+				if err := ir.EmitSocketTransfer(prog, target.OS, target.Arch, registerLabel, emitFn); err != nil {
+					return nil, nil, err
+				}
+			} else if target.OS == "linux" {
+				if err := ir.EmitSocketTransfer(prog, target.OS, target.Arch, registerLabel, emitFn); err != nil {
+					return nil, nil, err
+				}
 			}
-		} else if target.OS == "linux" {
-			if err := ir.EmitSocketTransfer(prog, target.OS, target.Arch, registerLabel, emitFn); err != nil {
-				return nil, nil, err
-			}
+		}
+		if len(managedFuncs) == before {
+			break
 		}
 	}
 	return managedFuncs, aliasToCanonical, nil
@@ -499,6 +526,12 @@ func lowerOneWireInst(prog *ir.Program, rawInst ir.Instruction, catchLabel strin
 		case *ir.CallBuiltinInst:
 			if concrete.BuiltinID == "intval" && len(concrete.Args) == 1 && concrete.Args[0].Type().Kind == ir.TypeKindF64 {
 				item.op = "f64_to_i64"
+			} else if concrete.BuiltinID == "floatval" && len(concrete.Args) == 1 {
+				if concrete.Args[0].Type().Kind == ir.TypeKindF64 {
+					item.op = "move"
+				} else {
+					item.op = "i64_to_f64"
+				}
 			} else if canonical, ok := aliasToCanonical[concrete.BuiltinID]; ok {
 				item.op = "call"
 				item.callee = canonical
@@ -522,6 +555,14 @@ func lowerOneWireInst(prog *ir.Program, rawInst ir.Instruction, catchLabel strin
 			}
 		case *ir.CallRuntimeInst:
 			if canonical, ok := aliasToCanonical[concrete.Func]; ok {
+				item.op = "call"
+				item.callee = canonical
+				mayThrow = true
+			} else if canonical, ok := aliasToCanonical["fn_"+concrete.Func]; ok {
+				item.op = "call"
+				item.callee = canonical
+				mayThrow = true
+			} else if canonical, ok := aliasToCanonical["joss_"+concrete.Func]; ok {
 				item.op = "call"
 				item.callee = canonical
 				mayThrow = true
@@ -551,6 +592,20 @@ func lowerOneWireInst(prog *ir.Program, rawInst ir.Instruction, catchLabel strin
 		case *ir.GlobalStoreInst:
 			item.callee = concrete.GlobalName
 		case *ir.ExternCallInst:
+			if concrete.LibraryPath == "" {
+				if canonical, ok := aliasToCanonical[concrete.Symbol]; ok {
+					item.op = "call"
+					item.callee = canonical
+					mayThrow = true
+					break
+				}
+				if canonical, ok := aliasToCanonical["fn_"+concrete.Symbol]; ok {
+					item.op = "call"
+					item.callee = canonical
+					mayThrow = true
+					break
+				}
+			}
 			item.callee = concrete.Symbol
 			item.extra = concrete.LibraryPath
 		case *ir.NewObjectInst:

@@ -73,7 +73,7 @@ private func emitForm(string $formName, array<int> $operands) : void {
             }
         }
         guard ($operand >= 0 && $operand <= $limit) : {
-            throw "JOSS-ENC-005: operando fuera de rango en " . $formName
+            throw "JOSS-ENC-005: operando fuera de rango en " . $formName . " (idx=" . strval($index) . " val=" . strval($operand) . " lim=" . strval($limit) . ")"
         }
         $index++
     }
@@ -248,7 +248,7 @@ private func encodeX86(string $fnName, NativeMachineInstruction $inst) : void {
     }
     ($op == "mach.store_u8") ? {
         int $base = $inst->operands [0]->reg
-        int $src = $inst->operands [1]->reg
+        int $src = (count($inst->operands) >= 3) ? $inst->operands [2]->reg : $inst->operands [1]->reg
         ($base == 0 && $src == 11) ? {
             $this->emitForm("amd64.Mov", [10, 0])
             $this->emitForm("amd64.Mov", [0, 11])
@@ -680,7 +680,8 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
         return
     }
     ($op == "mach.store_u8") ? {
-        $this->emitForm("arm64.Strb", [$inst->operands [1]->reg, $inst->operands [0]->reg, 0])
+        int $src = (count($inst->operands) >= 3) ? $inst->operands [2]->reg : $inst->operands [1]->reg
+        $this->emitForm("arm64.Strb", [$src, $inst->operands [0]->reg, 0])
         return
     }
     ($op == "mach.lea_rodata" || $op == "mach.lea_data" || $op == "mach.lea_label" || $op == "mach.load_data" || $op == "mach.store_data") ? {
