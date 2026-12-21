@@ -8,10 +8,10 @@
 | Total tracked operations | 1357 |
 | Migrated operations | 2 |
 | Retired operations | 15 |
-| Partial operations | 385 |
-| Pending operations | 955 |
+| Partial operations | 386 |
+| Pending operations | 954 |
 | Verified completion (migrated + retired) | 1.25% |
-| Go selection call sites (`go_selection`) | 2415 |
+| Go selection call sites (`go_selection`) | 2412 |
 | Raw manual emission call sites (`manual_emission`) | 7 |
 | Remaining emission allowlist entries (`native-emission-limits.json`) | 7 |
 
@@ -27,7 +27,7 @@
 | `instructions` | ISA | `5.1` | `std/compiler/native/isa` | 159 | 0 | 1 | 1 | 157 | 74 | 46 | 54 | 226 | 0 | Select valid encodings and resolve registers, branch ranges and stack offsets |
 | `ir` | semantics | `5.1` | `std/compiler/lower.joss` | 34 | 0 | 0 | 0 | 34 | 0 | 0 | 34 | 0 | 0 | Lower resolved calls and synthetic symbols using the shared verified program |
 | `jit` | ABI | `5.2` | `std/compiler/native/image` | 50 | 0 | 0 | 0 | 50 | 12 | 13 | 38 | 2 | 7 | Publish executable text separately from writable data and release it once |
-| `memory` | primitive | `3.2` | `std/mem` | 53 | 0 | 0 | 21 | 32 | 27 | 28 | 23 | 285 | 0 | Preserve ownership, bounds and live roots across allocation and collection |
+| `memory` | primitive | `3.2` | `std/mem` | 53 | 0 | 0 | 22 | 31 | 26 | 27 | 24 | 282 | 0 | Preserve ownership, bounds and live roots across allocation and collection |
 | `server` | service | `3.5` | `std/http` | 19 | 1 | 0 | 7 | 11 | 4 | 5 | 14 | 95 | 0 | Server::start dispatches to HttpServer::start with isolated request state |
 | `socket` | primitive | `3.5` | `std/net` | 101 | 0 | 1 | 53 | 47 | 65 | 67 | 31 | 362 | 0 | Bind the requested address, preserve partial I/O progress and propagate cancellation |
 | `system` | primitive | `3.5` | `std/sys` | 187 | 0 | 1 | 79 | 107 | 93 | 87 | 92 | 454 | 0 | Return platform results and errors through the common Joss policy |

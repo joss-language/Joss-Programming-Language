@@ -308,6 +308,7 @@ func buildReachabilityGraph(prepared *PreparedProgram, opts ReachabilityOptions,
 	}
 
 	ctx.markFunctionLive("__joss_gc_pace_native")
+	ctx.markFunctionLive("__joss_gc_record_pause")
 	ctx.markFunctionLive("__joss_memory_loop_poll")
 	// `json(...)` is lowered from a response-producing builtin after reachability
 	// pruning. Keep its pure-Joss policy owner even when parser call metadata is

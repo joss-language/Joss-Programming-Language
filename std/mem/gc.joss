@@ -347,6 +347,20 @@ public func __joss_gc_pace_native(int $liveBytes, int $before, int $oldGoal, int
     return __joss_gc_limit_goal($liveBytes, $room, $pageBytes)
 }
 
+// Allocation-free pause accounting for dataOffGCLastPauseNS (+0),
+// dataOffGCTotalPauseNS (+8) and dataOffGCMaxPauseNS (+16).
+public func __joss_gc_record_pause(int $pauses, int $startNS, int $endNS) : void {
+    (($startNS <= 0) || ($endNS <= $startNS)) ? {
+        return
+    }
+    int $pause = $endNS - $startNS
+    __joss_mem_write_word($pauses, $pause)
+    __joss_mem_write_word($pauses + 8, __joss_mem_read_word($pauses + 8) + $pause)
+    ($pause > __joss_mem_read_word($pauses + 16)) ? {
+        __joss_mem_write_word($pauses + 16, $pause)
+    }
+}
+
 // Canonical ownership decision for allocations outside an active arena.
 // Kept allocation-free because the runtime calls it from its allocation path.
 public func __joss_gc_should_manage(int $stackBottom, int $multithreaded, int $collecting) : int {

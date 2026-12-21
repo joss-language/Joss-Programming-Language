@@ -8175,7 +8175,6 @@
         "native:Builder.emitFutureWaitLock",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCParkedWorkers",
-        "native:Builder.emitGCPauseCounters",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitGranDBAndStdlibARM64",
         "native:Builder.emitIRFunction",
@@ -8767,7 +8766,6 @@
         "native:Builder.emitARM64SchedStackPool",
         "native:Builder.emitDarwinGCClock",
         "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitGCPauseCounters",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativePageSize",
@@ -9092,7 +9090,6 @@
         "native:Builder.emitFutureCancellation",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCParkedWorkers",
-        "native:Builder.emitGCPauseCounters",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitIOWaitUpdate",
         "native:Builder.emitLinuxFileRing",
@@ -9177,7 +9174,6 @@
         "native:Builder.emitExternCall",
         "native:Builder.emitFutureAwait",
         "native:Builder.emitFutureInvoke",
-        "native:Builder.emitGCPauseCounters",
         "native:Builder.emitIOWaitUpdate",
         "native:Builder.emitInstruction",
         "native:Builder.emitLinuxLibraryResolver",
@@ -9316,7 +9312,6 @@
         "native:Builder.emitFileProcessRegistration",
         "native:Builder.emitFutureAwait",
         "native:Builder.emitFutureInvoke",
-        "native:Builder.emitGCPauseCounters",
         "native:Builder.emitIOWaitUpdate",
         "native:Builder.emitInstruction",
         "native:Builder.emitLinuxLibraryResolver",
@@ -9661,7 +9656,6 @@
         "native:Builder.emitFutureCancellation",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCParkedWorkers",
-        "native:Builder.emitGCPauseCounters",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitIOWaitUpdate",
         "native:Builder.emitInstruction",
@@ -11769,55 +11763,6 @@
         }
       ]
     },
-    "native:Builder.emitGCPauseCounters": {
-      "family": "memory",
-      "status": "pending",
-      "callers": [
-        "native:Builder.emitNativeMemoryHelpers"
-      ],
-      "variants": [
-        {
-          "source": "pkg/backend/native/native_gc_timing.go:ARM64Builder.emitGCPauseCounters",
-          "platform": "any/arm64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.defineLabel",
-            "native:Builder.emitAdd",
-            "native:Builder.emitBranchCond",
-            "native:Builder.emitCall",
-            "native:Builder.emitCmp",
-            "native:Builder.emitLdr",
-            "native:Builder.emitLoadDataAddr",
-            "native:Builder.emitStr",
-            "native:Builder.emitSub"
-          ],
-          "dynamic": [
-            "emitCall(gcClockLabel)"
-          ]
-        },
-        {
-          "source": "pkg/backend/native/native_gc_timing.go:MachineCodeBuilder.emitGCPauseCounters",
-          "platform": "any/amd64",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:Builder.defineLabel",
-            "native:Builder.emitCallLabel",
-            "native:Builder.emitJaeLabel",
-            "native:Builder.emitJeLabel",
-            "native:Builder.emitMovDataRAX",
-            "native:Builder.emitMovDataRDX",
-            "native:Builder.emitMovRDXData",
-            "native:Builder.emitX64Form"
-          ],
-          "dynamic": [
-            "emitCallLabel(gcClockLabel)"
-          ],
-          "go_selection": {
-            "emitX64Form": 5
-          }
-        }
-      ]
-    },
     "native:Builder.emitGCSystemHeadroom": {
       "family": "memory",
       "status": "pending",
@@ -12402,7 +12347,6 @@
         "native:Builder.emitDarwinGCClock",
         "native:Builder.emitDarwinSocketModeOps",
         "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitGCPauseCounters",
         "native:Builder.emitNativeFileStreams",
         "native:Builder.emitNativeServer",
         "native:Builder.emitUnixCancellableProcessWait",
@@ -12460,7 +12404,6 @@
         "native:Builder.emitFutureCancellation",
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCParkedWorkers",
-        "native:Builder.emitGCPauseCounters",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitIOWaitUpdate",
         "native:Builder.emitLinuxFileRing",
@@ -12771,7 +12714,6 @@
         "native:Builder.emitFutureInvoke",
         "native:Builder.emitFutureWaitLock",
         "native:Builder.emitGCParkedWorkers",
-        "native:Builder.emitGCPauseCounters",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitInstruction",
         "native:Builder.emitLinuxFileRing",
@@ -13657,7 +13599,6 @@
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCParkedUnlock",
         "native:Builder.emitGCParkedWorkers",
-        "native:Builder.emitGCPauseCounters",
         "native:Builder.emitIOWaitUpdate",
         "native:Builder.emitInstruction",
         "native:Builder.emitJITAbortBoundary",
@@ -14038,7 +13979,6 @@
       "callers": [
         "native:Builder.emitDarwinGCClock",
         "native:Builder.emitEntrypointAndRuntime",
-        "native:Builder.emitGCPauseCounters",
         "native:Builder.emitInstruction",
         "native:Builder.emitJITAbortBoundary",
         "native:Builder.emitNativeMemoryHelpers",
@@ -14098,7 +14038,6 @@
       "callers": [
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
-        "native:Builder.emitGCPauseCounters",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativePageSize"
       ],
@@ -14220,7 +14159,6 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitFutureCancelRequest",
-        "native:Builder.emitGCPauseCounters",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitUnixProcess"
       ],
@@ -14755,7 +14693,6 @@
             "native:Builder.emitEpilog",
             "native:Builder.emitGCParkedLock",
             "native:Builder.emitGCParkedUnlock",
-            "native:Builder.emitGCPauseCounters",
             "native:Builder.emitGCSystemHeadroom",
             "native:Builder.emitLdr",
             "native:Builder.emitLinuxSocketAddressPrimitives",
@@ -14800,6 +14737,7 @@
             "__joss_rt_strlen",
             "fn___joss_gc_mark_native",
             "fn___joss_gc_pace_native",
+            "fn___joss_gc_record_pause",
             "fn___joss_managed_arena_detach",
             "fn___joss_managed_arena_finish",
             "fn___joss_managed_heap_allocate",
@@ -14840,7 +14778,6 @@
             "native:Builder.emitDesktopHost",
             "native:Builder.emitGCParkedLock",
             "native:Builder.emitGCParkedUnlock",
-            "native:Builder.emitGCPauseCounters",
             "native:Builder.emitGCSystemHeadroom",
             "native:Builder.emitJeLabel",
             "native:Builder.emitJlLabel",
@@ -14893,6 +14830,7 @@
             "__joss_rt_strlen",
             "fn___joss_gc_mark_native",
             "fn___joss_gc_pace_native",
+            "fn___joss_gc_record_pause",
             "fn___joss_managed_arena_detach",
             "fn___joss_managed_arena_finish",
             "fn___joss_managed_heap_allocate",
@@ -14908,7 +14846,7 @@
             "emitJmpLabel(\"fn___joss_managed_arena_\" + op)"
           ],
           "go_selection": {
-            "emitX64Form": 77,
+            "emitX64Form": 79,
             "emitX64Memory": 14,
             "emitX64MoveInt": 11,
             "emitX64Pair32": 16,
@@ -17013,7 +16951,6 @@
         "native:Builder.emitFutureAwait",
         "native:Builder.emitFutureInvoke",
         "native:Builder.emitGCParkedWorkers",
-        "native:Builder.emitGCPauseCounters",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitInstruction",
         "native:Builder.emitJITAbortBoundary",
@@ -17249,7 +17186,6 @@
         "native:Builder.emitDarwinSocketModeOps",
         "native:Builder.emitDarwinSocketPoll",
         "native:Builder.emitDarwinSocketTransferPrimitives",
-        "native:Builder.emitGCPauseCounters",
         "native:Builder.emitNativeFileStreams",
         "native:Builder.emitNativeMemoryHelpers",
         "native:Builder.emitNativeTime",
@@ -18988,7 +18924,6 @@
         "native:Builder.emitGCParkedLock",
         "native:Builder.emitGCParkedUnlock",
         "native:Builder.emitGCParkedWorkers",
-        "native:Builder.emitGCPauseCounters",
         "native:Builder.emitGCSystemHeadroom",
         "native:Builder.emitIOWaitUpdate",
         "native:Builder.emitInactiveFileIO",
@@ -26963,6 +26898,26 @@
           ],
           "labels": [
             "__joss_gc_park_worker"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_gc_record_pause": {
+      "family": "memory",
+      "status": "partial",
+      "callers": [
+        "native:Builder.emitNativeMemoryHelpers"
+      ],
+      "joss_owners": [
+        "std/mem/gc.joss:__joss_gc_record_pause"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/gc.joss:__joss_gc_record_pause",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_gc_record_pause"
           ]
         }
       ]

@@ -197,6 +197,7 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	"__joss_gc_trace":          domainGC,
 	"__joss_gc_allocate":       domainGC,
 	"__joss_gc_pace_native":    domainGC,
+	"__joss_gc_record_pause":   domainGC,
 
 	// arena: region/arena chunk management
 	"__joss_arena_new_chunk":  domainArena,

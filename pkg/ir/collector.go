@@ -10,6 +10,7 @@ func VerifyCollectorOwners(prog *Program) error {
 	for _, entry := range []runtimeEntry{
 		{"__joss_gc_mark_native", source, TypeBool, []Type{TypeI64, TypeI64, TypeI64, TypeI64, TypeI64, TypeI64}},
 		{"__joss_gc_pace_native", source, TypeI64, []Type{TypeI64, TypeI64, TypeI64, TypeI64, TypeI64}},
+		{"__joss_gc_record_pause", source, TypeVoid, []Type{TypeI64, TypeI64, TypeI64}},
 	} {
 		if prog == nil || prog.Functions["fn_"+entry.name] != nil || !entry.matches(prog.Functions[entry.name]) {
 			return fmt.Errorf("invalid or missing collector owner %s in %s", entry.name, source)
