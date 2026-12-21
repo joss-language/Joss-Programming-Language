@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 
 	"github.com/jossecurity/joss/pkg/ir"
 )
@@ -159,8 +160,30 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 		_ = binary.Write(&buf, binary.LittleEndian, uint32(len(fn.Blocks)))
 		for _, blk := range fn.Blocks {
 			writeWireString(&buf, blk.Label)
-			_ = binary.Write(&buf, binary.LittleEndian, uint32(len(blk.Instructions)))
-			for _, inst := range blk.Instructions {
+			wireInsts := make([]ir.Instruction, 0, len(blk.Instructions))
+			for _, rawInst := range blk.Instructions {
+				switch concrete := rawInst.(type) {
+				case *ir.CastInst, *ir.BoxValueInst, *ir.UnboxValueInst:
+					if lowered, err := selectWordInstruction(rawInst); err == nil && lowered != nil {
+						wireInsts = append(wireInsts, lowered)
+					} else {
+						wireInsts = append(wireInsts, rawInst)
+					}
+				case *ir.NewObjectInst:
+					wireInsts = append(wireInsts, selectObjectAllocation(prog, concrete))
+				case *ir.NewArrayInst, *ir.NewMapInst, *ir.ArrayGetInst, *ir.ArraySetInst, *ir.MapGetInst, *ir.MapSetInst, *ir.MapDeleteInst:
+					if err := emitCollectionCalls(rawInst, func(c ir.Instruction) error {
+						wireInsts = append(wireInsts, c)
+						return nil
+					}); err != nil {
+						return nil, err
+					}
+				default:
+					wireInsts = append(wireInsts, rawInst)
+				}
+			}
+			_ = binary.Write(&buf, binary.LittleEndian, uint32(len(wireInsts)))
+			for _, inst := range wireInsts {
 				op := string(inst.Opcode())
 				dest := ""
 				destType := ""
@@ -170,6 +193,7 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 				}
 				callee := ""
 				extra := ""
+				args := inst.Operands()
 				switch concrete := inst.(type) {
 				case *ir.CallInst:
 					op = "call"
@@ -182,6 +206,16 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 					callee = concrete.Func
 				case *ir.CallIndirectInst:
 					op = "call_indirect"
+				case *ir.CallHostServiceInst:
+					op = "call"
+					callee = jossHostServiceFunctionName(prog, concrete.ClassName, concrete.MethodName)
+					args = hostServiceArguments(concrete)
+				case *ir.CallPrimitiveMethodInst:
+					op = "call_primitive"
+					callee = concrete.MethodName
+					if concrete.Recv != nil {
+						extra = concrete.Recv.Type().String()
+					}
 				case *ir.GlobalLoadInst:
 					callee = concrete.GlobalName
 				case *ir.GlobalStoreInst:
@@ -192,9 +226,21 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 				case *ir.NewObjectInst:
 					callee = concrete.ClassName
 				case *ir.LoadFieldInst:
-					extra = concrete.FieldName
+					if fixedOffset, call := selectField(prog, concrete.Obj, concrete.FieldName, concrete.Dest, nil); call != nil {
+						op = "call_runtime"
+						callee = call.Func
+						args = call.Args
+					} else {
+						extra = strconv.Itoa(int(fixedOffset))
+					}
 				case *ir.StoreFieldInst:
-					extra = concrete.FieldName
+					if fixedOffset, call := selectField(prog, concrete.Obj, concrete.FieldName, nil, concrete.Val); call != nil {
+						op = "call_runtime"
+						callee = call.Func
+						args = call.Args
+					} else {
+						extra = strconv.Itoa(int(fixedOffset))
+					}
 				case *ir.CastInst:
 					extra = concrete.TargetType.String()
 				}
@@ -203,7 +249,6 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 				writeWireString(&buf, destType)
 				writeWireString(&buf, callee)
 				writeWireString(&buf, extra)
-				args := inst.Operands()
 				_ = binary.Write(&buf, binary.LittleEndian, uint32(len(args)))
 				for _, a := range args {
 					if err := encodeWireOperand(&buf, a); err != nil {

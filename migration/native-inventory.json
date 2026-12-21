@@ -20208,7 +20208,13 @@
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
+            "native:emitCollectionCalls",
             "native:encodeWireOperand",
+            "native:hostServiceArguments",
+            "native:jossHostServiceFunctionName",
+            "native:selectField",
+            "native:selectObjectAllocation",
+            "native:selectWordInstruction",
             "native:writeWireString"
           ]
         }
@@ -21160,7 +21166,8 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
-        "native:Builder.emitInstruction"
+        "native:Builder.emitInstruction",
+        "native:EncodeJossBackendRequest"
       ],
       "variants": [
         {
@@ -21412,7 +21419,8 @@
       "family": "extern",
       "status": "pending",
       "callers": [
-        "native:Builder.emitInstruction"
+        "native:Builder.emitInstruction",
+        "native:EncodeJossBackendRequest"
       ],
       "variants": [
         {
@@ -21667,7 +21675,8 @@
       "family": "driver",
       "status": "pending",
       "callers": [
-        "native:Builder.emitInstruction"
+        "native:Builder.emitInstruction",
+        "native:EncodeJossBackendRequest"
       ],
       "variants": [
         {
@@ -22944,7 +22953,8 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
-        "native:Builder.emitInstruction"
+        "native:Builder.emitInstruction",
+        "native:EncodeJossBackendRequest"
       ],
       "variants": [
         {
@@ -22967,7 +22977,8 @@
       "family": "memory",
       "status": "pending",
       "callers": [
-        "native:Builder.emitInstruction"
+        "native:Builder.emitInstruction",
+        "native:EncodeJossBackendRequest"
       ],
       "variants": [
         {
@@ -22984,7 +22995,8 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
-        "native:Builder.emitInstruction"
+        "native:Builder.emitInstruction",
+        "native:EncodeJossBackendRequest"
       ],
       "variants": [
         {

@@ -117,11 +117,11 @@ jobs:
         if: "!cancelled()"
         run: go test -count=1 -v ./pkg/ir ./pkg/jit
 
-      - name: Verify Phase 4 optimizer parity and Phase 5.0/5.1 pure-Joss backend on the host
+      - name: Verify Phase 4 optimizer parity and Phase 5.0/5.1/5.2 pure-Joss backend on the host
         if: "!cancelled()"
         run: >-
           go test -count=1 -v ./std/compiler/native &&
-          go test -count=1 -v ./pkg/backend/native -run '^(TestPhase50|TestPhase51)' &&
+          go test -count=1 -v ./pkg/backend/native -run '^(TestPhase50|TestPhase51|TestPhase52)' &&
           go test -count=1 -v ./tests/native -run '^(TestPhase4_OptimizationEquivalenceWithEffectsAndExceptions)$'
 
       - name: Exercise host arithmetic, comparisons and JIT entry points

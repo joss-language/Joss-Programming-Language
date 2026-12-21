@@ -65,6 +65,8 @@ public bool $needsPrint = false
 public int $rodataCounter = 0
 public int $scratchA = 10
 public int $scratchB = 11
+public map<string, bool> $definedFuncs = {
+}
 
 // Estado por función
 public NativeLinearScanAllocator $alloc = new NativeLinearScanAllocator(nativeSysVAMD64ABI("linux"))
@@ -110,7 +112,10 @@ foreach ($prog->globals as $g) {
 
 bool $hasStaticInit = false
 bool $hasUserMain = false
+$this->definedFuncs = {
+}
 foreach ($prog->functions as $fn) {
+    $this->definedFuncs [$fn->name] = true
     ($fn->name == "__joss_init_static_globals") ? {
         $hasStaticInit = true
     }
@@ -489,10 +494,10 @@ int $bIdx = 0
 while ($bIdx < count($fn->blocks)) {
     NativeWireBlock $blk = $fn->blocks [$bIdx]
     foreach ($blk->insts as $inst) {
-        ($inst->opcode == "call" || $inst->opcode == "call_indirect" || $inst->opcode == "extern_call" || $inst->opcode == "call_runtime" || $inst->opcode == "call_builtin" || $inst->opcode == "div" || $inst->opcode == "mod" || $inst->opcode == "shl" || $inst->opcode == "shr") ? {
+        ($inst->opcode == "call" || $inst->opcode == "call_indirect" || $inst->opcode == "extern_call" || $inst->opcode == "call_runtime" || $inst->opcode == "call_builtin" || $inst->opcode == "div" || $inst->opcode == "mod" || $inst->opcode == "shl" || $inst->opcode == "shr" || $inst->opcode == "cmp_spaceship") ? {
             $hasCalls = true
         }
-        (($inst->opcode == "call" || $inst->opcode == "extern_call") && count($inst->args) > $maxCallArgs) ? {
+        (($inst->opcode == "call" || $inst->opcode == "extern_call" || $inst->opcode == "call_runtime") && count($inst->args) > $maxCallArgs) ? {
             $maxCallArgs = count($inst->args)
         }
         ($inst->opcode == "call_indirect" && (count($inst->args) - 1) > $maxCallArgs) ? {
@@ -758,6 +763,21 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         $out [] = mInst("mach.store_u8", [mOpReg($this->scratchB), mOpImm(0), mOpReg($this->scratchA)])
         return
     }
+    ($op == "load_field") ? {
+        int $off = intval($inst->extra)
+        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+        int $dst = $this->resolveDestReg($inst->dest)
+        $out [] = mInst("mach.load_mem", [mOpReg($dst), mOpReg($this->scratchA), mOpImm($off)])
+        $this->storeRegIntoDest($out, $inst->dest, $dst)
+        return
+    }
+    ($op == "store_field") ? {
+        int $off = intval($inst->extra)
+        $this->loadOperandInto($out, $inst->args [0], $this->scratchB)
+        $this->loadOperandInto($out, $inst->args [1], $this->scratchA)
+        $out [] = mInst("mach.store_mem", [mOpReg($this->scratchB), mOpImm($off), mOpReg($this->scratchA)])
+        return
+    }
     ($op == "global_load") ? {
         string $gk = "global::" . $inst->callee
         guard (isset($this->dataOffsets [$gk])) : {
@@ -813,6 +833,20 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         $this->loadOperandInto($out, $inst->args [1], $this->scratchB)
         int $dst = $this->resolveDestReg($inst->dest)
         $out [] = mInst("mach.cmp_set", [mOpReg($dst), mOpReg($this->scratchA), mOpReg($this->scratchB)], 64, $cond)
+        $this->storeRegIntoDest($out, $inst->dest, $dst)
+        return
+    }
+    ($op == "cmp_spaceship") ? {
+        int $dst = $this->resolveDestReg($inst->dest)
+        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+        $this->loadOperandInto($out, $inst->args [1], $this->scratchB)
+        $out [] = mInst("mach.cmp_set", [mOpReg($this->scratchA), mOpReg($this->scratchA), mOpReg($this->scratchB)], 64, 4)
+        $out [] = mInst("mach.store_mem", [mOpReg($this->abi->stackReg), mOpImm(0), mOpReg($this->scratchA)])
+        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+        $this->loadOperandInto($out, $inst->args [1], $this->scratchB)
+        $out [] = mInst("mach.cmp_set", [mOpReg($this->scratchB), mOpReg($this->scratchA), mOpReg($this->scratchB)], 64, 2)
+        $out [] = mInst("mach.load_mem", [mOpReg($this->scratchA), mOpReg($this->abi->stackReg), mOpImm(0)])
+        $out [] = mInst("mach.sub", [mOpReg($dst), mOpReg($this->scratchA), mOpReg($this->scratchB)])
         $this->storeRegIntoDest($out, $inst->dest, $dst)
         return
     }
@@ -891,7 +925,28 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
             $out [] = mInst("mach.call_label", [mOpLabel($helper)])
             return
         }
-        throw "JOSS-SEL-001: call_runtime no soportado en Fase 5.0: " . $inst->callee
+        (isset($this->definedFuncs [$inst->callee]) || isset($this->definedFuncs ["__" . $inst->callee])) ? {
+            string $target = isset($this->definedFuncs [$inst->callee]) ? $inst->callee : ("__" . $inst->callee)
+            int $maxRegArgs = count($this->abi->argRegs)
+            int $total = count($inst->args)
+            int $ai = $maxRegArgs
+            while ($ai < $total) {
+                $this->loadOperandInto($out, $inst->args [$ai], $this->scratchA)
+                int $stOff = $this->abi->shadowSpace + (($ai - $maxRegArgs) * 8)
+                $out [] = mInst("mach.store_mem", [mOpReg($this->abi->stackReg), mOpImm($stOff), mOpReg($this->scratchA)])
+                $ai++
+            }
+            int $regLim = ($total < $maxRegArgs) ? $total : $maxRegArgs
+            int $ri = 0
+            while ($ri < $regLim) {
+                $this->loadOperandInto($out, $inst->args [$ri], $this->abi->argRegs [$ri])
+                $ri++
+            }
+            $out [] = mInst("mach.call_label", [mOpLabel("fn_" . $target)])
+            $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
+            return
+        }
+        throw "JOSS-SEL-001: call_runtime no soportado en Fase 5.2: " . $inst->callee
     }
     ($op == "call_builtin") ? {
         ($inst->callee == "__joss_bit_and" || $inst->callee == "__joss_bit_or" || $inst->callee == "__joss_bit_xor" || $inst->callee == "__joss_bit_shl" || $inst->callee == "__joss_bit_shr") ? {
