@@ -37,6 +37,7 @@
       "pkg/jit/allocator_darwin.go": 1,
       "pkg/jit/allocator_unix.go": 1,
       "pkg/jit/host_bridge.go": 1,
+      "pkg/jit/icache_linux_arm64.go": 1,
       "pkg/mobile/mobile_cgo.go": 1
     },
     "joss.extern": {
@@ -7114,18 +7115,7 @@
         {
           "source": "pkg/jit/executor_unix.go:CallFunc0",
           "platform": "unix/any",
-          "mode": "JIT",
-          "calls": [
-            "jit:callFunc0"
-          ]
-        },
-        {
-          "source": "pkg/jit/executor_unix_arm64.go:CallFunc0",
-          "platform": "unix/arm64",
-          "mode": "JIT",
-          "calls": [
-            "jit:callFunc0"
-          ]
+          "mode": "JIT"
         },
         {
           "source": "pkg/jit/executor_windows.go:CallFunc0",
@@ -7149,18 +7139,7 @@
         {
           "source": "pkg/jit/executor_unix.go:CallFunc1",
           "platform": "unix/any",
-          "mode": "JIT",
-          "calls": [
-            "jit:callFunc1"
-          ]
-        },
-        {
-          "source": "pkg/jit/executor_unix_arm64.go:CallFunc1",
-          "platform": "unix/arm64",
-          "mode": "JIT",
-          "calls": [
-            "jit:callFunc1"
-          ]
+          "mode": "JIT"
         },
         {
           "source": "pkg/jit/executor_windows.go:CallFunc1",
@@ -7181,18 +7160,7 @@
         {
           "source": "pkg/jit/executor_unix.go:CallFunc2",
           "platform": "unix/any",
-          "mode": "JIT",
-          "calls": [
-            "jit:callFunc2"
-          ]
-        },
-        {
-          "source": "pkg/jit/executor_unix_arm64.go:CallFunc2",
-          "platform": "unix/arm64",
-          "mode": "JIT",
-          "calls": [
-            "jit:callFunc2"
-          ]
+          "mode": "JIT"
         },
         {
           "source": "pkg/jit/executor_windows.go:CallFunc2",
@@ -7437,81 +7405,6 @@
         }
       ]
     },
-    "jit:callFunc0": {
-      "family": "jit",
-      "status": "pending",
-      "callers": [
-        "jit:CallFunc0"
-      ],
-      "variants": [
-        {
-          "source": "pkg/jit/call_unix_amd64.s:callFunc0",
-          "platform": "unix/amd64",
-          "mode": "JIT",
-          "emission": {
-            "TEXT": 1
-          }
-        },
-        {
-          "source": "pkg/jit/call_unix_arm64.s:callFunc0",
-          "platform": "unix/arm64",
-          "mode": "JIT",
-          "emission": {
-            "TEXT": 1
-          }
-        }
-      ]
-    },
-    "jit:callFunc1": {
-      "family": "jit",
-      "status": "pending",
-      "callers": [
-        "jit:CallFunc1"
-      ],
-      "variants": [
-        {
-          "source": "pkg/jit/call_unix_amd64.s:callFunc1",
-          "platform": "unix/amd64",
-          "mode": "JIT",
-          "emission": {
-            "TEXT": 1
-          }
-        },
-        {
-          "source": "pkg/jit/call_unix_arm64.s:callFunc1",
-          "platform": "unix/arm64",
-          "mode": "JIT",
-          "emission": {
-            "TEXT": 1
-          }
-        }
-      ]
-    },
-    "jit:callFunc2": {
-      "family": "jit",
-      "status": "pending",
-      "callers": [
-        "jit:CallFunc2"
-      ],
-      "variants": [
-        {
-          "source": "pkg/jit/call_unix_amd64.s:callFunc2",
-          "platform": "unix/amd64",
-          "mode": "JIT",
-          "emission": {
-            "TEXT": 1
-          }
-        },
-        {
-          "source": "pkg/jit/call_unix_arm64.s:callFunc2",
-          "platform": "unix/arm64",
-          "mode": "JIT",
-          "emission": {
-            "TEXT": 1
-          }
-        }
-      ]
-    },
     "jit:clearLastFileSizeAddress": {
       "family": "jit",
       "status": "pending",
@@ -7534,12 +7427,14 @@
       ],
       "variants": [
         {
-          "source": "pkg/jit/icache_unix_arm64.s:flushInstructionCache",
-          "platform": "unix/arm64",
-          "mode": "JIT",
-          "emission": {
-            "TEXT": 1
-          }
+          "source": "pkg/jit/icache_darwin_arm64.go:flushInstructionCache",
+          "platform": "darwin/arm64",
+          "mode": "JIT"
+        },
+        {
+          "source": "pkg/jit/icache_linux_arm64.go:flushInstructionCache",
+          "platform": "linux/arm64",
+          "mode": "JIT"
         },
         {
           "source": "pkg/jit/icache_unix_other.go:flushInstructionCache",
@@ -20239,6 +20134,7 @@
         "native:Target.DashString",
         "native:Target.String",
         "native:ValidateAOTCapabilitiesForBackend",
+        "native:loadOrInitHostSeedRuntime",
         "tester:Runner.runTestFile"
       ],
       "variants": [
@@ -20297,7 +20193,9 @@
           "mode": "AOT",
           "calls": [
             "native:JossNativeBackend.compileViaWire",
-            "native:SupportsNativeTarget"
+            "native:SupportsNativeTarget",
+            "native:linkImageLibraries",
+            "native:validateSharedBackendCapabilities"
           ]
         }
       ]
@@ -20315,9 +20213,11 @@
             "native:HostTarget",
             "native:JossNativeBackend.compileViaWire",
             "native:getPlatformIATPointers",
-            "native:jitImageLayout",
+            "native:jitImageLayoutWithData",
+            "native:linkImageLibraries",
             "native:resolveDynamicImportAddress",
-            "native:resolveJossJITRelocs"
+            "native:resolveJossJITRelocs",
+            "native:validateSharedBackendCapabilities"
           ],
           "dynamic": [
             "[]byte"
@@ -20351,7 +20251,7 @@
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
-            "native:jitImageLayout",
+            "native:jitImageLayoutWithData",
             "native:loadOrInitHostSeedRuntime"
           ],
           "dynamic": [
@@ -20466,8 +20366,7 @@
       "family": "driver",
       "status": "pending",
       "callers": [
-        "native:EmitBackendSeedPayload",
-        "native:SelectCodeEmitter"
+        "native:EmitBackendSeedPayload"
       ],
       "variants": [
         {
@@ -20483,6 +20382,9 @@
     "native:NewJossNativeBackend": {
       "family": "instructions",
       "status": "pending",
+      "callers": [
+        "native:SelectCodeEmitter"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/joss_backend.go:NewJossNativeBackend",
@@ -20495,8 +20397,7 @@
       "family": "driver",
       "status": "pending",
       "callers": [
-        "native:EmitBackendSeedPayload",
-        "native:SelectCodeEmitter"
+        "native:EmitBackendSeedPayload"
       ],
       "variants": [
         {
@@ -20726,8 +20627,7 @@
           "mode": "JIT+AOT",
           "calls": [
             "native:HostTarget",
-            "native:NewARM64Builder",
-            "native:NewMachineCodeBuilder",
+            "native:NewJossNativeBackend",
             "native:ResolveBuildTarget"
           ]
         }
@@ -21729,14 +21629,31 @@
       "family": "jit",
       "status": "pending",
       "callers": [
-        "native:Builder.CompileInMemory",
-        "native:JossNativeBackend.CompileInMemory",
-        "native:JossNativeBackend.CompileWireRaw",
-        "native:loadOrInitHostSeedRuntime"
+        "native:Builder.CompileInMemory"
       ],
       "variants": [
         {
           "source": "pkg/backend/native/jit_layout.go:jitImageLayout",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:jitImageLayoutWithData"
+          ]
+        }
+      ]
+    },
+    "native:jitImageLayoutWithData": {
+      "family": "jit",
+      "status": "pending",
+      "callers": [
+        "native:JossNativeBackend.CompileInMemory",
+        "native:JossNativeBackend.CompileWireRaw",
+        "native:jitImageLayout",
+        "native:loadOrInitHostSeedRuntime"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/jit_layout.go:jitImageLayoutWithData",
           "platform": "any/any",
           "mode": "JIT+AOT"
         }
@@ -21760,12 +21677,36 @@
         }
       ]
     },
+    "native:jossJITExecutable.Execute": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:jossJITExecutable.Execute",
+          "platform": "any/any",
+          "mode": "JIT"
+        }
+      ]
+    },
+    "native:jossJITExecutable.Free": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:jossJITExecutable.Free",
+          "platform": "any/any",
+          "mode": "JIT"
+        }
+      ]
+    },
     "native:linkImageLibraries": {
       "family": "image",
       "status": "pending",
       "callers": [
         "native:Builder.emitProgram",
         "native:Builder.emitSharedCode",
+        "native:JossNativeBackend.Compile",
+        "native:JossNativeBackend.CompileInMemory",
         "native:ValidateAOTCapabilitiesForBackend"
       ],
       "variants": [
@@ -21811,10 +21752,12 @@
           "mode": "JIT+AOT",
           "calls": [
             "jit:AllocateJITImage",
+            "native:HostTarget",
             "native:PEImportKey",
             "native:getPlatformIATPointers",
-            "native:jitImageLayout",
-            "native:resolveDynamicImportAddress"
+            "native:jitImageLayoutWithData",
+            "native:resolveDynamicImportAddress",
+            "native:resolveJossJITRelocs"
           ],
           "dynamic": [
             "[]byte",
@@ -22987,7 +22930,8 @@
       "family": "jit",
       "status": "pending",
       "callers": [
-        "native:JossNativeBackend.CompileInMemory"
+        "native:JossNativeBackend.CompileInMemory",
+        "native:loadOrInitHostSeedRuntime"
       ],
       "variants": [
         {
@@ -23473,7 +23417,9 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitProgram",
-        "native:Builder.emitSharedCode"
+        "native:Builder.emitSharedCode",
+        "native:JossNativeBackend.Compile",
+        "native:JossNativeBackend.CompileInMemory"
       ],
       "variants": [
         {
@@ -25196,6 +25142,8 @@
       "family": "values",
       "status": "partial",
       "callers": [
+        "std/compiler/native/instruction.joss:NativeByteBuffer_writeASCII",
+        "std/compiler/native/instruction.joss:NativeByteBuffer_writeFixedASCII",
         "std/database/mysql_prepared_wire.joss:JossMySQLPreparedWire_parameterType",
         "std/database/mysql_prepared_wire.joss:JossMySQLPreparedWire_writeParameter",
         "std/database/postgres_prepared_wire.joss:JossPostgresWire_binaryLength",
@@ -34381,6 +34329,7 @@
         "std/compiler/native/constants.joss:nativeARM64Constant",
         "std/compiler/native/encoder.joss:NativeDeclarativeEncoder_emitForm",
         "std/compiler/native/encoder.joss:NativeDeclarativeEncoder_encodeARM64",
+        "std/compiler/native/encoder.joss:NativeDeclarativeEncoder_encodeX86",
         "std/compiler/native/formats/elf.joss:NativeELFGenerator_emitDynamic",
         "std/compiler/native/formats/elf.joss:NativeELFGenerator_emitStatic",
         "std/compiler/native/formats/macho.joss:NativeMachOGenerator_buildBindInfo",
@@ -39638,6 +39587,8 @@
         "std/compiler/native/backend.joss:NativeBackendDriver_compileWireBytes",
         "std/compiler/native/backend.joss:NativeBackendDriver_readOperand",
         "std/compiler/native/backend.joss:NativeWireReader_ensure",
+        "std/compiler/native/encoder.joss:NativeDeclarativeEncoder_emitForm",
+        "std/compiler/native/encoder.joss:NativeDeclarativeEncoder_encodeARM64",
         "std/compiler/native/host/bridge.joss:__joss_backend_mailbox_run",
         "std/compiler/native/isa/aarch64.joss:nativeARM64ConditionCode",
         "std/compiler/native/isa/x86_64.joss:nativeX86ConditionJumpForm",

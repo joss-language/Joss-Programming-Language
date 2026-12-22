@@ -73,7 +73,7 @@ private func emitForm(string $formName, array<int> $operands) : void {
             }
         }
         guard ($operand >= 0 && $operand <= $limit) : {
-            throw "JOSS-ENC-005: operando fuera de rango en " . $formName
+            throw "JOSS-ENC-005: operando fuera de rango en " . $formName . " (idx=" . strval($index) . " val=" . strval($operand) . " lim=" . strval($limit) . ")"
         }
         $index++
     }
@@ -94,8 +94,15 @@ private func encodeInstruction(string $fnName, NativeMachineInstruction $inst): 
 }
 
 private func resolveBlockLabel(string $fnName, string $target) : string {
-    (str_contains($target, "::")) ? {
-        return $target
+    int $n = strlen($target)
+    int $i = 0
+    while ($i + 1 < $n) {
+        int $b0 = __joss_bit_and(__joss_string_byte_at($target, $i), 255)
+        int $b1 = __joss_bit_and(__joss_string_byte_at($target, $i + 1), 255)
+        ($b0 == 58 && $b1 == 58) ? {
+            return $target
+        }
+        $i++
     }
     return $fnName . "::" . $target
 }
@@ -248,7 +255,7 @@ private func encodeX86(string $fnName, NativeMachineInstruction $inst) : void {
     }
     ($op == "mach.store_u8") ? {
         int $base = $inst->operands [0]->reg
-        int $src = $inst->operands [1]->reg
+        int $src = (count($inst->operands) >= 3) ? $inst->operands [2]->reg : $inst->operands [1]->reg
         ($base == 0 && $src == 11) ? {
             $this->emitForm("amd64.Mov", [10, 0])
             $this->emitForm("amd64.Mov", [0, 11])
@@ -497,25 +504,43 @@ private func encodeX86(string $fnName, NativeMachineInstruction $inst) : void {
         int $right = $inst->operands [2]->reg
         $this->emitForm("amd64.ToVectorExtended", [0, $left])
         $this->emitForm("amd64.ToVectorExtended", [1, $right])
-        $this->emitForm("amd64.UnorderedCompare", [0, 1])
-        string $fset = "amd64.SetEqual32"
-        ($inst->cond == 1) ? {
-            $fset = "amd64.SetNotEqual32"
-        }
-        ($inst->cond == 2) ? {
-            $fset = "amd64.SetCarry32"
-        }
-        ($inst->cond == 3) ? {
-            $fset = "amd64.SetBelowEqual32"
-        }
         ($inst->cond == 4) ? {
-            $fset = "amd64.SetAbove32"
+            $this->emitForm("amd64.UnorderedCompare", [0, 1])
+            $this->emitForm("amd64.SetAbove32", [0])
+            $this->emitForm("amd64.ZeroExtendByte64Pair", [$dst, 0])
+            return
         }
         ($inst->cond == 5) ? {
-            $fset = "amd64.SetNoCarry32"
+            $this->emitForm("amd64.UnorderedCompare", [0, 1])
+            $this->emitForm("amd64.SetNoCarry32", [0])
+            $this->emitForm("amd64.ZeroExtendByte64Pair", [$dst, 0])
+            return
         }
-        $this->emitForm($fset, [0])
+        ($inst->cond == 2) ? {
+            $this->emitForm("amd64.UnorderedCompare", [1, 0])
+            $this->emitForm("amd64.SetAbove32", [0])
+            $this->emitForm("amd64.ZeroExtendByte64Pair", [$dst, 0])
+            return
+        }
+        ($inst->cond == 3) ? {
+            $this->emitForm("amd64.UnorderedCompare", [1, 0])
+            $this->emitForm("amd64.SetNoCarry32", [0])
+            $this->emitForm("amd64.ZeroExtendByte64Pair", [$dst, 0])
+            return
+        }
+        int $tmp = ($dst == 11) ? 0 : 11
+        $this->emitForm("amd64.UnorderedCompare", [0, 1])
+        $this->emitForm("amd64.SetNoCarry32", [0])
         $this->emitForm("amd64.ZeroExtendByte64Pair", [$dst, 0])
+        $this->emitForm("amd64.UnorderedCompare", [1, 0])
+        $this->emitForm("amd64.SetNoCarry32", [0])
+        $this->emitForm("amd64.ZeroExtendByte64Pair", [$tmp, 0])
+        $this->emitForm("amd64.And", [$dst, $tmp])
+        ($inst->cond == 1) ? {
+            $this->emitForm("amd64.Compare64Imm8", [$dst, 0])
+            $this->emitForm("amd64.SetEqual32", [0])
+            $this->emitForm("amd64.ZeroExtendByte64Pair", [$dst, 0])
+        }
         return
     }
     ($op == "mach.jmp") ? {
@@ -572,6 +597,22 @@ private func encodeX86(string $fnName, NativeMachineInstruction $inst) : void {
     }
     ($op == "mach.syscall") ? {
         $this->emitForm("amd64.Syscall", [])
+        return
+    }
+    ($op == "mach.atomic_xchg") ? {
+        int $dst = $inst->operands [0]->reg
+        int $addr = $inst->operands [1]->reg
+        int $val = $inst->operands [2]->reg
+        ($dst != $val) ? {
+            $this->emitForm("amd64.Mov", [$dst, $val])
+        }
+        $this->emitForm("amd64.Exchange64", [$dst, $addr])
+        return
+    }
+    ($op == "mach.atomic_store_rel") ? {
+        int $addr = $inst->operands [0]->reg
+        int $val = $inst->operands [1]->reg
+        $this->emitForm("amd64.Store", [$val, $addr])
         return
     }
     throw "JOSS-ENC-006: opcode x86-64 no soportado: " . $op
@@ -680,7 +721,8 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
         return
     }
     ($op == "mach.store_u8") ? {
-        $this->emitForm("arm64.Strb", [$inst->operands [1]->reg, $inst->operands [0]->reg, 0])
+        int $src = (count($inst->operands) >= 3) ? $inst->operands [2]->reg : $inst->operands [1]->reg
+        $this->emitForm("arm64.Strb", [$src, $inst->operands [0]->reg, 0])
         return
     }
     ($op == "mach.lea_rodata" || $op == "mach.lea_data" || $op == "mach.lea_label" || $op == "mach.load_data" || $op == "mach.store_data") ? {
@@ -896,6 +938,27 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
     ($op == "mach.syscall") ? {
         int $svcImm = (count($inst->operands) > 0) ? $inst->operands [0]->imm : 0
         $this->emitForm("arm64.Svc", [$svcImm])
+        return
+    }
+    ($op == "mach.atomic_xchg") ? {
+        int $dst = $inst->operands [0]->reg
+        int $addr = $inst->operands [1]->reg
+        int $val = $inst->operands [2]->reg
+        int $loopOff = $this->text->len()
+        string $loopLabel = $fnName . "::__xchg_" . strval($loopOff)
+        $this->symbols [$loopLabel] = $loopOff
+        $this->emitForm("arm64.Ldaxr", [$dst, $addr])
+        $this->emitForm("arm64.Stlxr", [17, $val, $addr])
+        $this->emitForm("arm64.CmpImm", [17, 0])
+        int $brOff = $this->text->len()
+        $this->emitForm("arm64.bcond", [1])
+        $this->relocs [] = new NativeMachineReloc($brOff, 6, $loopLabel, 0)
+        return
+    }
+    ($op == "mach.atomic_store_rel") ? {
+        int $addr = $inst->operands [0]->reg
+        int $val = $inst->operands [1]->reg
+        $this->emitForm("arm64.Stlr", [$val, $addr])
         return
     }
     throw "JOSS-ENC-007: opcode AArch64 no soportado: " . $op

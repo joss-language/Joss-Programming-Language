@@ -12,8 +12,8 @@
 | Pending operations | 957 |
 | Verified completion (migrated + retired) | 1.25% |
 | Go selection call sites (`go_selection`) | 2412 |
-| Raw manual emission call sites (`manual_emission`) | 7 |
-| Remaining emission allowlist entries (`native-emission-limits.json`) | 7 |
+| Raw manual emission call sites (`manual_emission`) | 0 |
+| Remaining emission allowlist entries (`native-emission-limits.json`) | 0 |
 
 ## Migration Matrix by Family
 
@@ -26,7 +26,7 @@
 | `image` | format | `5.2` | `std/compiler/native/formats` | 46 | 0 | 0 | 0 | 46 | 1 | 3 | 43 | 1 | 0 | Preserve the target image format, relocations, imports and entry point |
 | `instructions` | ISA | `5.1` | `std/compiler/native/isa` | 162 | 0 | 1 | 1 | 160 | 71 | 46 | 60 | 226 | 0 | Select valid encodings and resolve registers, branch ranges and stack offsets |
 | `ir` | semantics | `5.1` | `std/compiler/lower.joss` | 34 | 0 | 0 | 0 | 34 | 0 | 0 | 34 | 0 | 0 | Lower resolved calls and synthetic symbols using the shared verified program |
-| `jit` | ABI | `5.2` | `std/compiler/native/image` | 50 | 0 | 0 | 0 | 50 | 12 | 13 | 38 | 2 | 7 | Publish executable text separately from writable data and release it once |
+| `jit` | ABI | `5.2` | `std/compiler/native/image` | 50 | 0 | 0 | 0 | 50 | 9 | 7 | 41 | 2 | 0 | Publish executable text separately from writable data and release it once |
 | `memory` | primitive | `3.2` | `std/mem` | 53 | 0 | 0 | 22 | 31 | 26 | 27 | 24 | 282 | 0 | Preserve ownership, bounds and live roots across allocation and collection |
 | `server` | service | `3.5` | `std/http` | 19 | 1 | 0 | 7 | 11 | 4 | 5 | 14 | 95 | 0 | Server::start dispatches to HttpServer::start with isolated request state |
 | `socket` | primitive | `3.5` | `std/net` | 101 | 0 | 1 | 53 | 47 | 65 | 67 | 31 | 362 | 0 | Bind the requested address, preserve partial I/O progress and propagate cancellation |
@@ -39,20 +39,14 @@
 
 | Symbol | Budget |
 |---|---|
-| `pkg/jit/call_unix_amd64.s:callFunc0` | `TEXT=1` |
-| `pkg/jit/call_unix_amd64.s:callFunc1` | `TEXT=1` |
-| `pkg/jit/call_unix_amd64.s:callFunc2` | `TEXT=1` |
-| `pkg/jit/call_unix_arm64.s:callFunc0` | `TEXT=1` |
-| `pkg/jit/call_unix_arm64.s:callFunc1` | `TEXT=1` |
-| `pkg/jit/call_unix_arm64.s:callFunc2` | `TEXT=1` |
-| `pkg/jit/icache_unix_arm64.s:flushInstructionCache` | `TEXT=1` |
+| _(none)_ | 0 |
 
 ## Privilege Surface Summary
 
 | Privilege Kind | Tracked Sources | Total References |
 |---|---:|---:|
 | `go.plugin` | 27 | 27 |
-| `go.unsafe` | 8 | 8 |
+| `go.unsafe` | 9 | 9 |
 | `joss.extern` | 276 | 276 |
 | `joss.plugin` | 2 | 2 |
 | `joss.unsafe` | 196 | 284 |

@@ -37,6 +37,9 @@ public func nativeMachineIsValidOp(string $op): bool {
     ($op == "mach.call_label" || $op == "mach.call_reg" || $op == "mach.call_iat" || $op == "mach.syscall") ? {
         return true
     }
+    ($op == "mach.atomic_xchg" || $op == "mach.atomic_store_rel") ? {
+        return true
+    }
     return false
 }
 

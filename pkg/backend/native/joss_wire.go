@@ -7,6 +7,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/jossecurity/joss/pkg/ir"
 )
@@ -116,7 +117,7 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 	if sinkMode != "aot" && sinkMode != "jit" {
 		return nil, fmt.Errorf("JOSS-WIRE-003: sinkMode inválido: %q", sinkMode)
 	}
-	managedFuncs, aliasToCanonical, err := attachManagedRuntimeForWire(prog)
+	managedFuncs, aliasToCanonical, err := attachManagedRuntimeForWire(prog, target)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +176,7 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 			writeWireString(&buf, p.ValueType.String())
 		}
 
-		flatBlocks, err := flattenBlocksForWire(prog, fn.Blocks, "", "", trackExc, aliasToCanonical)
+		flatBlocks, err := flattenBlocksForWire(prog, fn, fn.Blocks, "", "", trackExc, aliasToCanonical)
 		if err != nil {
 			return nil, err
 		}
@@ -277,13 +278,16 @@ func functionsHaveThrow(funcs map[string]*ir.Function) bool {
 	return false
 }
 
-func scanRefsInBlocks(prog *ir.Program, blocks []*ir.BasicBlock, refs map[string]bool) {
+func scanRefsInBlocks(prog *ir.Program, fn *ir.Function, blocks []*ir.BasicBlock, refs map[string]bool) {
 	for _, blk := range blocks {
 		for _, rawInst := range blk.Instructions {
 			if tc, ok := rawInst.(*ir.TryCatchInst); ok {
-				scanRefsInBlocks(prog, tc.TryBlocks, refs)
-				scanRefsInBlocks(prog, tc.CatchBlocks, refs)
+				scanRefsInBlocks(prog, fn, tc.TryBlocks, refs)
+				scanRefsInBlocks(prog, fn, tc.CatchBlocks, refs)
 				continue
+			}
+			if fn != nil {
+				rawInst = ir.CheckedIntegerInstruction(fn, rawInst)
 			}
 			for _, op := range rawInst.Operands() {
 				if fp, ok := op.(*ir.ConstFnPtr); ok && fp.FnName != "" {
@@ -297,23 +301,59 @@ func scanRefsInBlocks(prog *ir.Program, blocks []*ir.BasicBlock, refs map[string
 				}
 			case *ir.CallInst:
 				refs[concrete.Callee] = true
+				refs["fn_"+concrete.Callee] = true
 			case *ir.CallRuntimeInst:
 				refs[concrete.Func] = true
+				refs["joss_"+concrete.Func] = true
+				refs["fn_"+concrete.Func] = true
+				switch concrete.Func {
+				case "is_map":
+					refs["joss_is_map"] = true
+					refs["fn_is_map"] = true
+				case "is_truthy":
+					refs["joss_is_truthy"] = true
+					refs["fn_is_truthy"] = true
+				case "str_concat":
+					refs["joss_str_concat"] = true
+					refs["fn_str_concat"] = true
+				case "joss_word_equal":
+					refs["joss_word_equal"] = true
+				}
 			case *ir.CallBuiltinInst:
 				refs[concrete.BuiltinID] = true
 				switch concrete.BuiltinID {
-				case "count", "len":
+				case "count", "len", "array_push", "append", "array_pop", "array_key_exists",
+					"is_array", "is_int", "is_map", "is_string", "__joss_value_kind",
+					"boolval", "strval", "__joss_binary_length", "__joss_byte_string":
 					refs["fn_"+concrete.BuiltinID] = true
 				case "strlen":
 					refs["__joss_rt_strlen"] = true
-				case "array_push", "append", "array_pop", "array_key_exists":
-					refs["fn_"+concrete.BuiltinID] = true
 				}
 			case *ir.CallIndirectInst:
 				refs["joss_closure_prepare_call"] = true
 			case *ir.ExternCallInst:
 				if concrete.LibraryPath == "" && concrete.Symbol != "" {
 					refs[concrete.Symbol] = true
+					switch concrete.Symbol {
+					case "joss_storage_size":
+						refs["__joss_rt_strlen"] = true
+					case "joss_req_arena_begin":
+						refs["__joss_managed_arena_begin"] = true
+					case "joss_req_arena_pause":
+						refs["__joss_managed_arena_pause"] = true
+					case "joss_req_arena_resume":
+						refs["__joss_managed_arena_resume"] = true
+					case "joss_req_arena_reset":
+						refs["__joss_managed_arena_reset"] = true
+					case "joss_memory_arena_used_raw":
+						refs["__joss_managed_arena_used"] = true
+					case "joss_owned_scope_begin":
+						refs["__joss_managed_arena_scope_begin"] = true
+					case "joss_owned_scope_end":
+						refs["__joss_managed_arena_scope_end"] = true
+					case "joss_owned_scope_destroy":
+						refs["__joss_managed_arena_scope_destroy"] = true
+					}
 				}
 			case *ir.BoxValueInst:
 				refs["joss_box_value"] = true
@@ -348,18 +388,19 @@ func scanRefsInBlocks(prog *ir.Program, blocks []*ir.BasicBlock, refs map[string
 	}
 }
 
-func attachManagedRuntimeForWire(prog *ir.Program) ([]*ir.Function, map[string]string, error) {
+func attachManagedRuntimeForWire(prog *ir.Program, target Target) ([]*ir.Function, map[string]string, error) {
 	refs := make(map[string]bool)
 	for _, fn := range prog.Functions {
-		scanRefsInBlocks(prog, fn.Blocks, refs)
+		scanRefsInBlocks(prog, fn, fn.Blocks, refs)
 	}
 	aliasToCanonical := make(map[string]string)
+	emittedNames := make(map[string]bool)
 	var pendingAliases []string
 	var managedFuncs []*ir.Function
 
 	referenced := func(names ...string) bool {
 		for _, n := range names {
-			if refs[n] {
+			if refs[n] || refs["fn_"+n] {
 				return true
 			}
 		}
@@ -369,23 +410,114 @@ func attachManagedRuntimeForWire(prog *ir.Program) ([]*ir.Function, map[string]s
 		pendingAliases = append(pendingAliases, alias)
 	}
 	emitFn := func(fn *ir.Function) error {
+		if fn == nil {
+			pendingAliases = nil
+			return nil
+		}
 		aliasToCanonical["fn_"+fn.Name] = fn.Name
 		for _, a := range pendingAliases {
 			aliasToCanonical[a] = fn.Name
 		}
 		pendingAliases = nil
+		if emittedNames[fn.Name] {
+			return nil
+		}
+		emittedNames[fn.Name] = true
 		managedFuncs = append(managedFuncs, fn)
-		scanRefsInBlocks(prog, fn.Blocks, refs)
+		scanRefsInBlocks(prog, fn, fn.Blocks, refs)
 		return nil
 	}
 
-	if err := ir.EmitManagedCollections(prog, referenced, registerLabel, emitFn); err != nil {
-		return nil, nil, err
+	for iter := 0; iter < 4; iter++ {
+		before := len(managedFuncs)
+		if err := ir.EmitManagedCollections(prog, referenced, registerLabel, emitFn); err != nil {
+			return nil, nil, err
+		}
+		if err := ir.EmitCheckedDivision(prog, referenced, emitFn); err != nil {
+			return nil, nil, err
+		}
+		if err := ir.EmitValueWords(prog, referenced, registerLabel, emitFn); err != nil {
+			return nil, nil, err
+		}
+		if err := ir.EmitOrdinalFloat(prog, referenced, registerLabel, emitFn); err != nil {
+			return nil, nil, err
+		}
+		if referenced("joss_f64_to_string", "joss_f64_to_str", "fn_joss_f64_to_string") {
+			if err := ir.EmitFloatFormat(prog, registerLabel, emitFn); err != nil {
+				return nil, nil, err
+			}
+		}
+		if err := ir.EmitTimers(prog, referenced("fn_sleep", "sleep"), referenced("fn_usleep", "usleep"), registerLabel, emitFn); err != nil {
+			return nil, nil, err
+		}
+		if err := ir.EmitClock(prog, target.OS, referenced("fn_time", "time"), referenced("fn_microtime", "microtime"), registerLabel, emitFn); err != nil {
+			return nil, nil, err
+		}
+		if referenced("joss_print_mixed", "joss_to_string", "fn_to_string", "fn_strval",
+			"joss_print_f64", "joss_print_bool", "joss_print_i64", "joss_print_string",
+			"fn_Console_error", "joss_str_concat_i64", "joss_f64_to_string",
+			"joss_i64_to_str", "fn_joss_i64_to_str", "joss_bool_to_str") {
+			if err := ir.EmitWordFormat(prog, referenced, registerLabel, emitFn); err != nil {
+				return nil, nil, err
+			}
+			if referenced("__joss_panic_report", "__joss_panic_text") {
+				if err := ir.EmitPanicReport(prog, emitFn); err != nil {
+					return nil, nil, err
+				}
+			}
+			if referenced("__joss_console_string_payload") {
+				if err := ir.EmitConsolePayload(prog, emitFn); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+		if referenced("__joss_socket_listen", "__joss_socket_accept", "__joss_socket_send", "__joss_socket_receive", "__joss_socket_close", "__joss_tcp_connect", "__joss_tls_connect", "Socket::listen", "Socket::tcp") {
+			if err := ir.EmitSocketLifecycle(prog, referenced, registerLabel, emitFn); err != nil {
+				return nil, nil, err
+			}
+			if target.OS == "windows" {
+				if err := ir.EmitWindowsSocketOperations(prog, target.Arch, emitFn); err != nil {
+					return nil, nil, err
+				}
+				if err := ir.EmitWindowsSocketTLS(prog, target.Arch, emitFn); err != nil {
+					return nil, nil, err
+				}
+			} else if target.OS == "darwin" {
+				if err := ir.EmitDarwinDial(prog, target.Arch, registerLabel, emitFn); err != nil {
+					return nil, nil, err
+				}
+				if err := ir.EmitSocketTransfer(prog, target.OS, target.Arch, registerLabel, emitFn); err != nil {
+					return nil, nil, err
+				}
+			} else if target.OS == "linux" {
+				if err := ir.EmitSocketTransfer(prog, target.OS, target.Arch, registerLabel, emitFn); err != nil {
+					return nil, nil, err
+				}
+			}
+		}
+		if len(managedFuncs) == before {
+			break
+		}
 	}
 	return managedFuncs, aliasToCanonical, nil
 }
 
-func lowerOneWireInst(prog *ir.Program, rawInst ir.Instruction, catchLabel string, trackExc bool, aliasToCanonical map[string]string) ([]wireInstItem, error) {
+var wireBuiltinOwnerAliases = map[string]string{
+	"base64_decode":       "__joss_base64url_decode_str",
+	"unlink":              "__joss_unlink",
+	"file_put_contents":   "__joss_file_put_contents",
+	"strtotime":           "__joss_strtotime",
+	"md5":                 "__joss_md5",
+	"json_decode":         "__joss_host_JSON_decode",
+	"json_encode":         "__joss_host_JSON_encode",
+	"cerr":                "Console_error",
+	"joss_dev_view_chunk": "__joss_dev_view_chunk",
+}
+
+func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction, catchLabel string, trackExc bool, aliasToCanonical map[string]string) ([]wireInstItem, error) {
+	if fn != nil {
+		rawInst = ir.CheckedIntegerInstruction(fn, rawInst)
+	}
 	var expanded []ir.Instruction
 	switch concrete := rawInst.(type) {
 	case *ir.ThrowInst:
@@ -433,6 +565,12 @@ func lowerOneWireInst(prog *ir.Program, rawInst ir.Instruction, catchLabel strin
 		case *ir.CallBuiltinInst:
 			if concrete.BuiltinID == "intval" && len(concrete.Args) == 1 && concrete.Args[0].Type().Kind == ir.TypeKindF64 {
 				item.op = "f64_to_i64"
+			} else if concrete.BuiltinID == "floatval" && len(concrete.Args) == 1 {
+				if concrete.Args[0].Type().Kind == ir.TypeKindF64 {
+					item.op = "move"
+				} else {
+					item.op = "i64_to_f64"
+				}
 			} else if canonical, ok := aliasToCanonical[concrete.BuiltinID]; ok {
 				item.op = "call"
 				item.callee = canonical
@@ -450,6 +588,22 @@ func lowerOneWireInst(prog *ir.Program, rawInst ir.Instruction, catchLabel strin
 					item.op = "call_builtin"
 					item.callee = concrete.BuiltinID
 				}
+			} else if prog.Functions[concrete.BuiltinID] != nil {
+				item.op = "call"
+				item.callee = concrete.BuiltinID
+				mayThrow = true
+			} else if trimmed := strings.TrimPrefix(concrete.BuiltinID, "fn_"); trimmed != concrete.BuiltinID && prog.Functions[trimmed] != nil {
+				item.op = "call"
+				item.callee = trimmed
+				mayThrow = true
+			} else if owner, ok := wireBuiltinOwnerAliases[concrete.BuiltinID]; ok && prog.Functions[owner] != nil {
+				item.op = "call"
+				item.callee = owner
+				mayThrow = true
+			} else if (concrete.BuiltinID == "floatval" || concrete.BuiltinID == "doubleval") && len(concrete.Args) == 1 && concrete.Args[0].Type().Kind == ir.TypeKindString && prog.Functions["__joss_parse_float"] != nil {
+				item.op = "call"
+				item.callee = "__joss_parse_float"
+				mayThrow = true
 			} else {
 				item.op = "call_builtin"
 				item.callee = concrete.BuiltinID
@@ -458,6 +612,22 @@ func lowerOneWireInst(prog *ir.Program, rawInst ir.Instruction, catchLabel strin
 			if canonical, ok := aliasToCanonical[concrete.Func]; ok {
 				item.op = "call"
 				item.callee = canonical
+				mayThrow = true
+			} else if canonical, ok := aliasToCanonical["fn_"+concrete.Func]; ok {
+				item.op = "call"
+				item.callee = canonical
+				mayThrow = true
+			} else if canonical, ok := aliasToCanonical["joss_"+concrete.Func]; ok {
+				item.op = "call"
+				item.callee = canonical
+				mayThrow = true
+			} else if prog.Functions[concrete.Func] != nil {
+				item.op = "call"
+				item.callee = concrete.Func
+				mayThrow = true
+			} else if owner, ok := wireBuiltinOwnerAliases[concrete.Func]; ok && prog.Functions[owner] != nil {
+				item.op = "call"
+				item.callee = owner
 				mayThrow = true
 			} else {
 				item.op = "call_runtime"
@@ -485,6 +655,34 @@ func lowerOneWireInst(prog *ir.Program, rawInst ir.Instruction, catchLabel strin
 		case *ir.GlobalStoreInst:
 			item.callee = concrete.GlobalName
 		case *ir.ExternCallInst:
+			if concrete.LibraryPath == "" {
+				if canonical, ok := aliasToCanonical[concrete.Symbol]; ok {
+					item.op = "call"
+					item.callee = canonical
+					mayThrow = true
+					break
+				}
+				if canonical, ok := aliasToCanonical["fn_"+concrete.Symbol]; ok {
+					item.op = "call"
+					item.callee = canonical
+					mayThrow = true
+					break
+				}
+				if trimmed := strings.TrimPrefix(concrete.Symbol, "fn_"); trimmed != concrete.Symbol {
+					if canonical, ok := aliasToCanonical[trimmed]; ok {
+						item.op = "call"
+						item.callee = canonical
+						mayThrow = true
+						break
+					}
+					if prog.Functions[trimmed] != nil {
+						item.op = "call"
+						item.callee = trimmed
+						mayThrow = true
+						break
+					}
+				}
+			}
 			item.callee = concrete.Symbol
 			item.extra = concrete.LibraryPath
 		case *ir.NewObjectInst:
@@ -558,7 +756,7 @@ func lowerOneWireInst(prog *ir.Program, rawInst ir.Instruction, catchLabel strin
 	return out, nil
 }
 
-func flattenBlocksForWire(prog *ir.Program, blocks []*ir.BasicBlock, catchLabel string, fallthroughLabel string, trackExc bool, aliasToCanonical map[string]string) ([]wireFlatBlock, error) {
+func flattenBlocksForWire(prog *ir.Program, fn *ir.Function, blocks []*ir.BasicBlock, catchLabel string, fallthroughLabel string, trackExc bool, aliasToCanonical map[string]string) ([]wireFlatBlock, error) {
 	var out []wireFlatBlock
 	for _, blk := range blocks {
 		curLabel := blk.Label
@@ -578,7 +776,7 @@ func flattenBlocksForWire(prog *ir.Program, blocks []*ir.BasicBlock, catchLabel 
 				out = append(out, wireFlatBlock{label: curLabel, insts: curInsts, forceJump: tryEntry})
 				curInsts = nil
 
-				tryFlat, err := flattenBlocksForWire(prog, tc.TryBlocks, catchLbl, endLbl, trackExc, aliasToCanonical)
+				tryFlat, err := flattenBlocksForWire(prog, fn, tc.TryBlocks, catchLbl, endLbl, trackExc, aliasToCanonical)
 				if err != nil {
 					return nil, err
 				}
@@ -594,7 +792,7 @@ func flattenBlocksForWire(prog *ir.Program, blocks []*ir.BasicBlock, catchLabel 
 					forceJump: catchEntry,
 				})
 
-				catchFlat, err := flattenBlocksForWire(prog, tc.CatchBlocks, catchLabel, endLbl, trackExc, aliasToCanonical)
+				catchFlat, err := flattenBlocksForWire(prog, fn, tc.CatchBlocks, catchLabel, endLbl, trackExc, aliasToCanonical)
 				if err != nil {
 					return nil, err
 				}
@@ -603,7 +801,7 @@ func flattenBlocksForWire(prog *ir.Program, blocks []*ir.BasicBlock, catchLabel 
 				curLabel = endLbl
 				continue
 			}
-			items, err := lowerOneWireInst(prog, rawInst, catchLabel, trackExc, aliasToCanonical)
+			items, err := lowerOneWireInst(prog, fn, rawInst, catchLabel, trackExc, aliasToCanonical)
 			if err != nil {
 				return nil, err
 			}

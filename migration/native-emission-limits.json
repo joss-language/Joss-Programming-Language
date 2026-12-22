@@ -1,9 +1,1 @@
-{
-  "pkg/jit/call_unix_amd64.s:callFunc0": {"TEXT": 1},
-  "pkg/jit/call_unix_amd64.s:callFunc1": {"TEXT": 1},
-  "pkg/jit/call_unix_amd64.s:callFunc2": {"TEXT": 1},
-  "pkg/jit/call_unix_arm64.s:callFunc0": {"TEXT": 1},
-  "pkg/jit/call_unix_arm64.s:callFunc1": {"TEXT": 1},
-  "pkg/jit/call_unix_arm64.s:callFunc2": {"TEXT": 1},
-  "pkg/jit/icache_unix_arm64.s:flushInstructionCache": {"TEXT": 1}
-}
+{}
