@@ -334,8 +334,25 @@ func scanRefsInBlocks(prog *ir.Program, fn *ir.Function, blocks []*ir.BasicBlock
 			case *ir.ExternCallInst:
 				if concrete.LibraryPath == "" && concrete.Symbol != "" {
 					refs[concrete.Symbol] = true
-					if concrete.Symbol == "joss_storage_size" {
+					switch concrete.Symbol {
+					case "joss_storage_size":
 						refs["__joss_rt_strlen"] = true
+					case "joss_req_arena_begin":
+						refs["__joss_managed_arena_begin"] = true
+					case "joss_req_arena_pause":
+						refs["__joss_managed_arena_pause"] = true
+					case "joss_req_arena_resume":
+						refs["__joss_managed_arena_resume"] = true
+					case "joss_req_arena_reset":
+						refs["__joss_managed_arena_reset"] = true
+					case "joss_memory_arena_used_raw":
+						refs["__joss_managed_arena_used"] = true
+					case "joss_owned_scope_begin":
+						refs["__joss_managed_arena_scope_begin"] = true
+					case "joss_owned_scope_end":
+						refs["__joss_managed_arena_scope_end"] = true
+					case "joss_owned_scope_destroy":
+						refs["__joss_managed_arena_scope_destroy"] = true
 					}
 				}
 			case *ir.BoxValueInst:

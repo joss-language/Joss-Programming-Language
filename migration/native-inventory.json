@@ -39588,6 +39588,7 @@
         "std/compiler/native/backend.joss:NativeBackendDriver_readOperand",
         "std/compiler/native/backend.joss:NativeWireReader_ensure",
         "std/compiler/native/encoder.joss:NativeDeclarativeEncoder_emitForm",
+        "std/compiler/native/encoder.joss:NativeDeclarativeEncoder_encodeARM64",
         "std/compiler/native/host/bridge.joss:__joss_backend_mailbox_run",
         "std/compiler/native/isa/aarch64.joss:nativeARM64ConditionCode",
         "std/compiler/native/isa/x86_64.joss:nativeX86ConditionJumpForm",
