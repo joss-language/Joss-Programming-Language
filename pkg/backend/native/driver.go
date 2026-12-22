@@ -79,11 +79,8 @@ func SelectCodeEmitter(target Target, guiMode bool) NativeCodeEmitter {
 		return &unsupportedCodeEmitter{target: target}
 	}
 	target = resolved
-	if target.Arch == "arm64" {
-		return NewARM64Builder(target, guiMode)
-	}
-	if target.Arch == "amd64" {
-		return NewMachineCodeBuilder(target, guiMode)
+	if target.Arch == "arm64" || target.Arch == "amd64" {
+		return NewJossNativeBackend(target, guiMode)
 	}
 	return &unsupportedCodeEmitter{target: target}
 }

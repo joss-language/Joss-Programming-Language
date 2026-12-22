@@ -20193,7 +20193,9 @@
           "mode": "AOT",
           "calls": [
             "native:JossNativeBackend.compileViaWire",
-            "native:SupportsNativeTarget"
+            "native:SupportsNativeTarget",
+            "native:linkImageLibraries",
+            "native:validateSharedBackendCapabilities"
           ]
         }
       ]
@@ -20212,8 +20214,10 @@
             "native:JossNativeBackend.compileViaWire",
             "native:getPlatformIATPointers",
             "native:jitImageLayoutWithData",
+            "native:linkImageLibraries",
             "native:resolveDynamicImportAddress",
-            "native:resolveJossJITRelocs"
+            "native:resolveJossJITRelocs",
+            "native:validateSharedBackendCapabilities"
           ],
           "dynamic": [
             "[]byte"
@@ -20362,8 +20366,7 @@
       "family": "driver",
       "status": "pending",
       "callers": [
-        "native:EmitBackendSeedPayload",
-        "native:SelectCodeEmitter"
+        "native:EmitBackendSeedPayload"
       ],
       "variants": [
         {
@@ -20379,6 +20382,9 @@
     "native:NewJossNativeBackend": {
       "family": "instructions",
       "status": "pending",
+      "callers": [
+        "native:SelectCodeEmitter"
+      ],
       "variants": [
         {
           "source": "pkg/backend/native/joss_backend.go:NewJossNativeBackend",
@@ -20391,8 +20397,7 @@
       "family": "driver",
       "status": "pending",
       "callers": [
-        "native:EmitBackendSeedPayload",
-        "native:SelectCodeEmitter"
+        "native:EmitBackendSeedPayload"
       ],
       "variants": [
         {
@@ -20622,8 +20627,7 @@
           "mode": "JIT+AOT",
           "calls": [
             "native:HostTarget",
-            "native:NewARM64Builder",
-            "native:NewMachineCodeBuilder",
+            "native:NewJossNativeBackend",
             "native:ResolveBuildTarget"
           ]
         }
@@ -21701,6 +21705,8 @@
       "callers": [
         "native:Builder.emitProgram",
         "native:Builder.emitSharedCode",
+        "native:JossNativeBackend.Compile",
+        "native:JossNativeBackend.CompileInMemory",
         "native:ValidateAOTCapabilitiesForBackend"
       ],
       "variants": [
@@ -23411,7 +23417,9 @@
       "status": "pending",
       "callers": [
         "native:Builder.emitProgram",
-        "native:Builder.emitSharedCode"
+        "native:Builder.emitSharedCode",
+        "native:JossNativeBackend.Compile",
+        "native:JossNativeBackend.CompileInMemory"
       ],
       "variants": [
         {

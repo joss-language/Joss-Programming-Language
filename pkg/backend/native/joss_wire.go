@@ -7,6 +7,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/jossecurity/joss/pkg/ir"
 )
@@ -175,7 +176,7 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 			writeWireString(&buf, p.ValueType.String())
 		}
 
-		flatBlocks, err := flattenBlocksForWire(prog, fn.Blocks, "", "", trackExc, aliasToCanonical)
+		flatBlocks, err := flattenBlocksForWire(prog, fn, fn.Blocks, "", "", trackExc, aliasToCanonical)
 		if err != nil {
 			return nil, err
 		}
@@ -277,13 +278,16 @@ func functionsHaveThrow(funcs map[string]*ir.Function) bool {
 	return false
 }
 
-func scanRefsInBlocks(prog *ir.Program, blocks []*ir.BasicBlock, refs map[string]bool) {
+func scanRefsInBlocks(prog *ir.Program, fn *ir.Function, blocks []*ir.BasicBlock, refs map[string]bool) {
 	for _, blk := range blocks {
 		for _, rawInst := range blk.Instructions {
 			if tc, ok := rawInst.(*ir.TryCatchInst); ok {
-				scanRefsInBlocks(prog, tc.TryBlocks, refs)
-				scanRefsInBlocks(prog, tc.CatchBlocks, refs)
+				scanRefsInBlocks(prog, fn, tc.TryBlocks, refs)
+				scanRefsInBlocks(prog, fn, tc.CatchBlocks, refs)
 				continue
+			}
+			if fn != nil {
+				rawInst = ir.CheckedIntegerInstruction(fn, rawInst)
 			}
 			for _, op := range rawInst.Operands() {
 				if fp, ok := op.(*ir.ConstFnPtr); ok && fp.FnName != "" {
@@ -297,8 +301,11 @@ func scanRefsInBlocks(prog *ir.Program, blocks []*ir.BasicBlock, refs map[string
 				}
 			case *ir.CallInst:
 				refs[concrete.Callee] = true
+				refs["fn_"+concrete.Callee] = true
 			case *ir.CallRuntimeInst:
 				refs[concrete.Func] = true
+				refs["joss_"+concrete.Func] = true
+				refs["fn_"+concrete.Func] = true
 				switch concrete.Func {
 				case "is_map":
 					refs["joss_is_map"] = true
@@ -367,7 +374,7 @@ func scanRefsInBlocks(prog *ir.Program, blocks []*ir.BasicBlock, refs map[string
 func attachManagedRuntimeForWire(prog *ir.Program, target Target) ([]*ir.Function, map[string]string, error) {
 	refs := make(map[string]bool)
 	for _, fn := range prog.Functions {
-		scanRefsInBlocks(prog, fn.Blocks, refs)
+		scanRefsInBlocks(prog, fn, fn.Blocks, refs)
 	}
 	aliasToCanonical := make(map[string]string)
 	emittedNames := make(map[string]bool)
@@ -400,7 +407,7 @@ func attachManagedRuntimeForWire(prog *ir.Program, target Target) ([]*ir.Functio
 		}
 		emittedNames[fn.Name] = true
 		managedFuncs = append(managedFuncs, fn)
-		scanRefsInBlocks(prog, fn.Blocks, refs)
+		scanRefsInBlocks(prog, fn, fn.Blocks, refs)
 		return nil
 	}
 
@@ -478,7 +485,10 @@ func attachManagedRuntimeForWire(prog *ir.Program, target Target) ([]*ir.Functio
 	return managedFuncs, aliasToCanonical, nil
 }
 
-func lowerOneWireInst(prog *ir.Program, rawInst ir.Instruction, catchLabel string, trackExc bool, aliasToCanonical map[string]string) ([]wireInstItem, error) {
+func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction, catchLabel string, trackExc bool, aliasToCanonical map[string]string) ([]wireInstItem, error) {
+	if fn != nil {
+		rawInst = ir.CheckedIntegerInstruction(fn, rawInst)
+	}
 	var expanded []ir.Instruction
 	switch concrete := rawInst.(type) {
 	case *ir.ThrowInst:
@@ -549,6 +559,14 @@ func lowerOneWireInst(prog *ir.Program, rawInst ir.Instruction, catchLabel strin
 					item.op = "call_builtin"
 					item.callee = concrete.BuiltinID
 				}
+			} else if prog.Functions[concrete.BuiltinID] != nil {
+				item.op = "call"
+				item.callee = concrete.BuiltinID
+				mayThrow = true
+			} else if trimmed := strings.TrimPrefix(concrete.BuiltinID, "fn_"); trimmed != concrete.BuiltinID && prog.Functions[trimmed] != nil {
+				item.op = "call"
+				item.callee = trimmed
+				mayThrow = true
 			} else {
 				item.op = "call_builtin"
 				item.callee = concrete.BuiltinID
@@ -565,6 +583,10 @@ func lowerOneWireInst(prog *ir.Program, rawInst ir.Instruction, catchLabel strin
 			} else if canonical, ok := aliasToCanonical["joss_"+concrete.Func]; ok {
 				item.op = "call"
 				item.callee = canonical
+				mayThrow = true
+			} else if prog.Functions[concrete.Func] != nil {
+				item.op = "call"
+				item.callee = concrete.Func
 				mayThrow = true
 			} else {
 				item.op = "call_runtime"
@@ -604,6 +626,20 @@ func lowerOneWireInst(prog *ir.Program, rawInst ir.Instruction, catchLabel strin
 					item.callee = canonical
 					mayThrow = true
 					break
+				}
+				if trimmed := strings.TrimPrefix(concrete.Symbol, "fn_"); trimmed != concrete.Symbol {
+					if canonical, ok := aliasToCanonical[trimmed]; ok {
+						item.op = "call"
+						item.callee = canonical
+						mayThrow = true
+						break
+					}
+					if prog.Functions[trimmed] != nil {
+						item.op = "call"
+						item.callee = trimmed
+						mayThrow = true
+						break
+					}
 				}
 			}
 			item.callee = concrete.Symbol
@@ -679,7 +715,7 @@ func lowerOneWireInst(prog *ir.Program, rawInst ir.Instruction, catchLabel strin
 	return out, nil
 }
 
-func flattenBlocksForWire(prog *ir.Program, blocks []*ir.BasicBlock, catchLabel string, fallthroughLabel string, trackExc bool, aliasToCanonical map[string]string) ([]wireFlatBlock, error) {
+func flattenBlocksForWire(prog *ir.Program, fn *ir.Function, blocks []*ir.BasicBlock, catchLabel string, fallthroughLabel string, trackExc bool, aliasToCanonical map[string]string) ([]wireFlatBlock, error) {
 	var out []wireFlatBlock
 	for _, blk := range blocks {
 		curLabel := blk.Label
@@ -699,7 +735,7 @@ func flattenBlocksForWire(prog *ir.Program, blocks []*ir.BasicBlock, catchLabel 
 				out = append(out, wireFlatBlock{label: curLabel, insts: curInsts, forceJump: tryEntry})
 				curInsts = nil
 
-				tryFlat, err := flattenBlocksForWire(prog, tc.TryBlocks, catchLbl, endLbl, trackExc, aliasToCanonical)
+				tryFlat, err := flattenBlocksForWire(prog, fn, tc.TryBlocks, catchLbl, endLbl, trackExc, aliasToCanonical)
 				if err != nil {
 					return nil, err
 				}
@@ -715,7 +751,7 @@ func flattenBlocksForWire(prog *ir.Program, blocks []*ir.BasicBlock, catchLabel 
 					forceJump: catchEntry,
 				})
 
-				catchFlat, err := flattenBlocksForWire(prog, tc.CatchBlocks, catchLabel, endLbl, trackExc, aliasToCanonical)
+				catchFlat, err := flattenBlocksForWire(prog, fn, tc.CatchBlocks, catchLabel, endLbl, trackExc, aliasToCanonical)
 				if err != nil {
 					return nil, err
 				}
@@ -724,7 +760,7 @@ func flattenBlocksForWire(prog *ir.Program, blocks []*ir.BasicBlock, catchLabel 
 				curLabel = endLbl
 				continue
 			}
-			items, err := lowerOneWireInst(prog, rawInst, catchLabel, trackExc, aliasToCanonical)
+			items, err := lowerOneWireInst(prog, fn, rawInst, catchLabel, trackExc, aliasToCanonical)
 			if err != nil {
 				return nil, err
 			}

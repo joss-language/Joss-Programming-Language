@@ -319,7 +319,14 @@ func (b *JossNativeBackend) Compile(prog *ir.Program) ([]byte, string, error) {
 	if !SupportsNativeTarget(b.target) {
 		return nil, "", fmt.Errorf("ERROR: native target not available (%s/%s)", b.target.OS, b.target.Arch)
 	}
-	img, err := b.compileViaWire(prog, "aot")
+	linked, err := linkImageLibraries(prog, b.target)
+	if err != nil {
+		return nil, "", err
+	}
+	if err := validateSharedBackendCapabilities(linked, b.target, false); err != nil {
+		return nil, "", err
+	}
+	img, err := b.compileViaWire(linked, "aot")
 	if err != nil {
 		return nil, "", err
 	}
@@ -339,7 +346,14 @@ func (b *JossNativeBackend) CompileInMemory(prog *ir.Program) (InMemoryExecutabl
 	if b.target != host {
 		return nil, fmt.Errorf("in-memory JIT requires host target %s (requested %s)", host, b.target)
 	}
-	img, err := b.compileViaWire(prog, "jit")
+	linked, err := linkImageLibraries(prog, b.target)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateSharedBackendCapabilities(linked, b.target, true); err != nil {
+		return nil, err
+	}
+	img, err := b.compileViaWire(linked, "jit")
 	if err != nil {
 		return nil, err
 	}
