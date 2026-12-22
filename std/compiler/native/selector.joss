@@ -1583,13 +1583,13 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
             $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
             return
         }
-        ($inst->extra == "" && ($inst->callee == "joss_stream_has_overlapped_cursor" || $inst->callee == "joss_stream_overlapped_available" || $inst->callee == "joss_stream_register" || $inst->callee == "joss_file_ring_page_bytes" || $inst->callee == "joss_file_ring_enter" || $inst->callee == "joss_file_ring_event" || $inst->callee == "joss_file_ring_load" || $inst->callee == "joss_file_ring_poll" || $inst->callee == "joss_file_ring_register" || $inst->callee == "joss_file_ring_setup" || $inst->callee == "joss_file_ring_slot" || $inst->callee == "joss_darwin_file_aio_active" || $inst->callee == "joss_darwin_file_aio_supported" || $inst->callee == "joss_darwin_file_aio_append" || $inst->callee == "joss_darwin_file_aio_transfer" || $inst->callee == "joss_owned_scope_begin" || $inst->callee == "joss_req_arena_begin")) ? {
+        ($inst->extra == "" && ($inst->callee == "joss_stream_has_overlapped_cursor" || $inst->callee == "joss_stream_overlapped_available" || $inst->callee == "joss_stream_register" || $inst->callee == "joss_file_ring_page_bytes" || $inst->callee == "joss_file_ring_enter" || $inst->callee == "joss_file_ring_event" || $inst->callee == "joss_file_ring_load" || $inst->callee == "joss_file_ring_load32" || $inst->callee == "joss_file_ring_poll" || $inst->callee == "joss_file_ring_register" || $inst->callee == "joss_file_ring_setup" || $inst->callee == "joss_file_ring_slot" || $inst->callee == "joss_darwin_file_aio_active" || $inst->callee == "joss_darwin_file_aio_supported" || $inst->callee == "joss_darwin_file_aio_append" || $inst->callee == "joss_darwin_file_aio_transfer" || $inst->callee == "joss_owned_scope_begin" || $inst->callee == "joss_req_arena_begin")) ? {
             int $dst = $this->resolveDestReg($inst->dest)
             $out [] = mInst("mach.mov_imm", [mOpReg($dst), mOpImm(0)])
             $this->storeRegIntoDest($out, $inst->dest, $dst)
             return
         }
-        ($inst->extra == "" && ($inst->callee == "joss_file_ring_store" || $inst->callee == "joss_owned_scope_end" || $inst->callee == "joss_owned_scope_destroy" || $inst->callee == "joss_req_arena_reset")) ? {
+        ($inst->extra == "" && ($inst->callee == "joss_file_ring_store" || $inst->callee == "joss_file_ring_store32" || $inst->callee == "joss_owned_scope_end" || $inst->callee == "joss_owned_scope_destroy" || $inst->callee == "joss_req_arena_reset")) ? {
             return
         }
         ($inst->extra == "" && $inst->callee == "joss_csprng_bytes") ? {

@@ -504,25 +504,43 @@ private func encodeX86(string $fnName, NativeMachineInstruction $inst) : void {
         int $right = $inst->operands [2]->reg
         $this->emitForm("amd64.ToVectorExtended", [0, $left])
         $this->emitForm("amd64.ToVectorExtended", [1, $right])
-        $this->emitForm("amd64.UnorderedCompare", [0, 1])
-        string $fset = "amd64.SetEqual32"
-        ($inst->cond == 1) ? {
-            $fset = "amd64.SetNotEqual32"
-        }
-        ($inst->cond == 2) ? {
-            $fset = "amd64.SetCarry32"
-        }
-        ($inst->cond == 3) ? {
-            $fset = "amd64.SetBelowEqual32"
-        }
         ($inst->cond == 4) ? {
-            $fset = "amd64.SetAbove32"
+            $this->emitForm("amd64.UnorderedCompare", [0, 1])
+            $this->emitForm("amd64.SetAbove32", [0])
+            $this->emitForm("amd64.ZeroExtendByte64Pair", [$dst, 0])
+            return
         }
         ($inst->cond == 5) ? {
-            $fset = "amd64.SetNoCarry32"
+            $this->emitForm("amd64.UnorderedCompare", [0, 1])
+            $this->emitForm("amd64.SetNoCarry32", [0])
+            $this->emitForm("amd64.ZeroExtendByte64Pair", [$dst, 0])
+            return
         }
-        $this->emitForm($fset, [0])
+        ($inst->cond == 2) ? {
+            $this->emitForm("amd64.UnorderedCompare", [1, 0])
+            $this->emitForm("amd64.SetAbove32", [0])
+            $this->emitForm("amd64.ZeroExtendByte64Pair", [$dst, 0])
+            return
+        }
+        ($inst->cond == 3) ? {
+            $this->emitForm("amd64.UnorderedCompare", [1, 0])
+            $this->emitForm("amd64.SetNoCarry32", [0])
+            $this->emitForm("amd64.ZeroExtendByte64Pair", [$dst, 0])
+            return
+        }
+        int $tmp = ($dst == 11) ? 0 : 11
+        $this->emitForm("amd64.UnorderedCompare", [0, 1])
+        $this->emitForm("amd64.SetNoCarry32", [0])
         $this->emitForm("amd64.ZeroExtendByte64Pair", [$dst, 0])
+        $this->emitForm("amd64.UnorderedCompare", [1, 0])
+        $this->emitForm("amd64.SetNoCarry32", [0])
+        $this->emitForm("amd64.ZeroExtendByte64Pair", [$tmp, 0])
+        $this->emitForm("amd64.And", [$dst, $tmp])
+        ($inst->cond == 1) ? {
+            $this->emitForm("amd64.Compare64Imm8", [$dst, 0])
+            $this->emitForm("amd64.SetEqual32", [0])
+            $this->emitForm("amd64.ZeroExtendByte64Pair", [$dst, 0])
+        }
         return
     }
     ($op == "mach.jmp") ? {
