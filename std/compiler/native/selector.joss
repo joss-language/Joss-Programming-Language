@@ -806,6 +806,8 @@ private func buildWriteRawHelper() : NativeMachineFunction {
         $insts [] = mInst("mach.mov_reg", [mOpReg($arg0), mOpReg(0)])
         $insts [] = mInst("mach.load_slot", [mOpReg($arg1), mOpSlot(8)])
         $insts [] = mInst("mach.load_slot", [mOpReg($this->abi->argRegs [2]), mOpSlot(16)])
+        $insts [] = mInst("mach.mov_imm", [mOpReg($this->scratchA), mOpImm(0)])
+        $insts [] = mInst("mach.store_slot", [mOpSlot(24), mOpReg($this->scratchA)])
         $insts [] = mInst("mach.addr_slot", [mOpReg($this->abi->argRegs [3]), mOpSlot(24)])
         ($isX64) ? {
             // 5o arg de WriteFile = NULL en [rsp+32]
@@ -815,6 +817,7 @@ private func buildWriteRawHelper() : NativeMachineFunction {
             $insts [] = mInst("mach.mov_imm", [mOpReg($this->abi->argRegs [4]), mOpImm(0)])
         }
         $insts [] = mInst("mach.call_iat", [mOpIAT("KERNEL32.dll::WriteFile")])
+        $insts [] = mInst("mach.load_slot", [mOpReg($this->abi->returnReg), mOpSlot(24)])
         $insts [] = mInst("mach.epilogue", [])
         return new NativeMachineFunction("__joss_rt_write_raw", $frameBytes, 8, [new NativeMachineBlock("entry", $insts)])
     }
@@ -1504,6 +1507,20 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         $this->storeRegIntoDest($out, $inst->dest, $dst)
         return
     }
+    ($op == "fcmp_spaceship") ? {
+        int $dst = $this->resolveDestReg($inst->dest)
+        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+        $this->loadOperandInto($out, $inst->args [1], $this->scratchB)
+        $out [] = mInst("mach.fcmp_set", [mOpReg($this->scratchA), mOpReg($this->scratchA), mOpReg($this->scratchB)], 64, 4)
+        $out [] = mInst("mach.store_mem", [mOpReg($this->abi->stackReg), mOpImm(0), mOpReg($this->scratchA)])
+        $this->loadOperandInto($out, $inst->args [1], $this->scratchA)
+        $this->loadOperandInto($out, $inst->args [0], $this->scratchB)
+        $out [] = mInst("mach.fcmp_set", [mOpReg($this->scratchB), mOpReg($this->scratchA), mOpReg($this->scratchB)], 64, 4)
+        $out [] = mInst("mach.load_mem", [mOpReg($this->scratchA), mOpReg($this->abi->stackReg), mOpImm(0)])
+        $out [] = mInst("mach.sub", [mOpReg($dst), mOpReg($this->scratchA), mOpReg($this->scratchB)])
+        $this->storeRegIntoDest($out, $inst->dest, $dst)
+        return
+    }
     ($op == "call") ? {
         int $maxRegArgs = count($this->abi->argRegs)
         int $total = count($inst->args)
@@ -1559,10 +1576,168 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         return
     }
     ($op == "extern_call") ? {
-        ($inst->extra == "" && ($inst->callee == "joss_raw_map" || $inst->callee == "__joss_managed_alloc" || $inst->callee == "__joss_os_alloc")) ? {
+        ($inst->extra == "" && ($inst->callee == "joss_raw_map" || $inst->callee == "__joss_managed_alloc" || $inst->callee == "__joss_os_alloc" || $inst->callee == "__joss_gc_alloc")) ? {
             $this->needsRawAlloc = true
             $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [0])
             $out [] = mInst("mach.call_label", [mOpLabel("__joss_rt_raw_alloc")])
+            $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
+            return
+        }
+        ($inst->extra == "" && ($inst->callee == "joss_stream_has_overlapped_cursor" || $inst->callee == "joss_stream_overlapped_available" || $inst->callee == "joss_stream_register" || $inst->callee == "joss_file_ring_page_bytes" || $inst->callee == "joss_darwin_file_aio_active")) ? {
+            int $dst = $this->resolveDestReg($inst->dest)
+            $out [] = mInst("mach.mov_imm", [mOpReg($dst), mOpImm(0)])
+            $this->storeRegIntoDest($out, $inst->dest, $dst)
+            return
+        }
+        ($inst->extra == "" && $inst->callee == "joss_csprng_bytes") ? {
+            $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [0])
+            $this->loadOperandInto($out, $inst->args [1], $this->abi->argRegs [1])
+            ($this->abi->os == "linux" || $this->abi->os == "android") ? {
+                $out [] = mInst("mach.mov_imm", [mOpReg($this->abi->argRegs [2]), mOpImm(0)])
+                ($this->abi->arch == "amd64") ? {
+                    $out [] = mInst("mach.mov_imm", [mOpReg(0), mOpImm(318)])
+                    $out [] = mInst("mach.syscall", [mOpImm(0)])
+                } : {
+                    $out [] = mInst("mach.mov_imm", [mOpReg(8), mOpImm(278)])
+                    $out [] = mInst("mach.syscall", [mOpImm(0)])
+                }
+                $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
+                return
+            }
+            ($this->abi->os == "darwin") ? {
+                $this->ensureImport("/usr/lib/libSystem.B.dylib", "arc4random_buf")
+                $out [] = mInst("mach.call_iat", [mOpIAT("/usr/lib/libSystem.B.dylib::arc4random_buf")])
+                $out [] = mInst("mach.mov_imm", [mOpReg($this->abi->returnReg), mOpImm(0)])
+                $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
+                return
+            }
+            $out [] = mInst("mach.mov_imm", [mOpReg($this->abi->returnReg), mOpImm(- 1)])
+            $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
+            return
+        }
+        ($inst->extra == "" && $inst->callee == "joss_stream_read_capacity") ? {
+            int $dst = $this->resolveDestReg($inst->dest)
+            $out [] = mInst("mach.mov_imm", [mOpReg($dst), mOpImm(65536)])
+            $this->storeRegIntoDest($out, $inst->dest, $dst)
+            return
+        }
+        ($inst->extra == "" && $inst->callee == "joss_stream_close") ? {
+            $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [0])
+            ($this->abi->usesWinAPI) ? {
+                $this->ensureImport("KERNEL32.dll", "CloseHandle")
+                $out [] = mInst("mach.call_iat", [mOpIAT("KERNEL32.dll::CloseHandle")])
+            } : {
+                ($this->abi->arch == "amd64") ? {
+                    int $sysClose = ($this->abi->os == "darwin") ? 33554438 : 3
+                    $out [] = mInst("mach.mov_imm", [mOpReg(0), mOpImm($sysClose)])
+                    $out [] = mInst("mach.syscall", [mOpImm(0)])
+                } : {
+                    int $sysReg = ($this->abi->os == "darwin") ? 16 : 8
+                    int $svcImm = ($this->abi->os == "darwin") ? 128 : 0
+                    int $sysClose = ($this->abi->os == "darwin") ? 6 : 57
+                    $out [] = mInst("mach.mov_imm", [mOpReg($sysReg), mOpImm($sysClose)])
+                    $out [] = mInst("mach.syscall", [mOpImm($svcImm)])
+                }
+            }
+            $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
+            return
+        }
+        ($inst->extra == "" && $inst->callee == "joss_stream_sync") ? {
+            $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [0])
+            ($this->abi->usesWinAPI) ? {
+                $this->ensureImport("KERNEL32.dll", "FlushFileBuffers")
+                $out [] = mInst("mach.call_iat", [mOpIAT("KERNEL32.dll::FlushFileBuffers")])
+            } : {
+                ($this->abi->arch == "amd64") ? {
+                    int $sysSync = ($this->abi->os == "darwin") ? 33554527 : 74
+                    $out [] = mInst("mach.mov_imm", [mOpReg(0), mOpImm($sysSync)])
+                    $out [] = mInst("mach.syscall", [mOpImm(0)])
+                } : {
+                    int $sysReg = ($this->abi->os == "darwin") ? 16 : 8
+                    int $svcImm = ($this->abi->os == "darwin") ? 128 : 0
+                    int $sysSync = ($this->abi->os == "darwin") ? 95 : 82
+                    $out [] = mInst("mach.mov_imm", [mOpReg($sysReg), mOpImm($sysSync)])
+                    $out [] = mInst("mach.syscall", [mOpImm($svcImm)])
+                }
+            }
+            $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
+            return
+        }
+        ($inst->extra == "" && ($inst->callee == "joss_stream_read" || $inst->callee == "joss_stream_write" || $inst->callee == "joss_stream_seek" || $inst->callee == "joss_stream_extent")) ? {
+            $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [0])
+            $this->loadOperandInto($out, $inst->args [1], $this->abi->argRegs [1])
+            $this->loadOperandInto($out, $inst->args [2], $this->abi->argRegs [2])
+            ($this->abi->usesWinAPI) ? {
+                int $dst = $this->resolveDestReg($inst->dest)
+                $out [] = mInst("mach.mov_imm", [mOpReg($dst), mOpImm(- 1)])
+                $this->storeRegIntoDest($out, $inst->dest, $dst)
+                return
+            }
+            ($this->abi->arch == "amd64") ? {
+                int $sysOp = 0
+                ($inst->callee == "joss_stream_read") ? {
+                    $sysOp = ($this->abi->os == "darwin") ? 33554435 : 0
+                }
+                ($inst->callee == "joss_stream_write") ? {
+                    $sysOp = ($this->abi->os == "darwin") ? 33554436 : 1
+                }
+                ($inst->callee == "joss_stream_seek" || $inst->callee == "joss_stream_extent") ? {
+                    $sysOp = ($this->abi->os == "darwin") ? 33554631 : 8
+                }
+                $out [] = mInst("mach.mov_imm", [mOpReg(0), mOpImm($sysOp)])
+                $out [] = mInst("mach.syscall", [mOpImm(0)])
+            } : {
+                int $sysReg = ($this->abi->os == "darwin") ? 16 : 8
+                int $svcImm = ($this->abi->os == "darwin") ? 128 : 0
+                int $sysOp = 63
+                ($inst->callee == "joss_stream_read") ? {
+                    $sysOp = ($this->abi->os == "darwin") ? 3 : 63
+                }
+                ($inst->callee == "joss_stream_write") ? {
+                    $sysOp = ($this->abi->os == "darwin") ? 4 : 64
+                }
+                ($inst->callee == "joss_stream_seek" || $inst->callee == "joss_stream_extent") ? {
+                    $sysOp = ($this->abi->os == "darwin") ? 199 : 62
+                }
+                $out [] = mInst("mach.mov_imm", [mOpReg($sysReg), mOpImm($sysOp)])
+                $out [] = mInst("mach.syscall", [mOpImm($svcImm)])
+            }
+            $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
+            return
+        }
+        ($inst->extra == "" && $inst->callee == "joss_stream_open_raw") ? {
+            ($this->abi->usesWinAPI) ? {
+                int $dst = $this->resolveDestReg($inst->dest)
+                $out [] = mInst("mach.mov_imm", [mOpReg($dst), mOpImm(- 1)])
+                $this->storeRegIntoDest($out, $inst->dest, $dst)
+                return
+            }
+            ($this->abi->os == "darwin") ? {
+                $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [0])
+                $this->loadOperandInto($out, $inst->args [1], $this->abi->argRegs [1])
+                $this->loadOperandInto($out, $inst->args [2], $this->abi->argRegs [2])
+                ($this->abi->arch == "amd64") ? {
+                    $out [] = mInst("mach.mov_imm", [mOpReg(0), mOpImm(33554437)])
+                    $out [] = mInst("mach.syscall", [mOpImm(0)])
+                } : {
+                    $out [] = mInst("mach.mov_imm", [mOpReg(16), mOpImm(5)])
+                    $out [] = mInst("mach.syscall", [mOpImm(128)])
+                }
+            } : {
+                $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [1])
+                $this->loadOperandInto($out, $inst->args [1], $this->abi->argRegs [2])
+                ($this->abi->arch == "amd64") ? {
+                    $this->loadOperandInto($out, $inst->args [2], 10)
+                    $out [] = mInst("mach.mov_imm", [mOpReg(7), mOpImm(- 100)])
+                    $out [] = mInst("mach.mov_imm", [mOpReg(0), mOpImm(257)])
+                    $out [] = mInst("mach.syscall", [mOpImm(0)])
+                } : {
+                    $this->loadOperandInto($out, $inst->args [2], 3)
+                    $out [] = mInst("mach.mov_imm", [mOpReg(0), mOpImm(- 100)])
+                    $out [] = mInst("mach.mov_imm", [mOpReg(8), mOpImm(56)])
+                    $out [] = mInst("mach.syscall", [mOpImm(0)])
+                }
+            }
             $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
             return
         }

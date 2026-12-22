@@ -485,6 +485,18 @@ func attachManagedRuntimeForWire(prog *ir.Program, target Target) ([]*ir.Functio
 	return managedFuncs, aliasToCanonical, nil
 }
 
+var wireBuiltinOwnerAliases = map[string]string{
+	"base64_decode":       "__joss_base64url_decode_str",
+	"unlink":              "__joss_unlink",
+	"file_put_contents":   "__joss_file_put_contents",
+	"strtotime":           "__joss_strtotime",
+	"md5":                 "__joss_md5",
+	"json_decode":         "__joss_host_JSON_decode",
+	"json_encode":         "__joss_host_JSON_encode",
+	"cerr":                "Console_error",
+	"joss_dev_view_chunk": "__joss_dev_view_chunk",
+}
+
 func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction, catchLabel string, trackExc bool, aliasToCanonical map[string]string) ([]wireInstItem, error) {
 	if fn != nil {
 		rawInst = ir.CheckedIntegerInstruction(fn, rawInst)
@@ -567,6 +579,14 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 				item.op = "call"
 				item.callee = trimmed
 				mayThrow = true
+			} else if owner, ok := wireBuiltinOwnerAliases[concrete.BuiltinID]; ok && prog.Functions[owner] != nil {
+				item.op = "call"
+				item.callee = owner
+				mayThrow = true
+			} else if (concrete.BuiltinID == "floatval" || concrete.BuiltinID == "doubleval") && len(concrete.Args) == 1 && concrete.Args[0].Type().Kind == ir.TypeKindString && prog.Functions["__joss_parse_float"] != nil {
+				item.op = "call"
+				item.callee = "__joss_parse_float"
+				mayThrow = true
 			} else {
 				item.op = "call_builtin"
 				item.callee = concrete.BuiltinID
@@ -587,6 +607,10 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 			} else if prog.Functions[concrete.Func] != nil {
 				item.op = "call"
 				item.callee = concrete.Func
+				mayThrow = true
+			} else if owner, ok := wireBuiltinOwnerAliases[concrete.Func]; ok && prog.Functions[owner] != nil {
+				item.op = "call"
+				item.callee = owner
 				mayThrow = true
 			} else {
 				item.op = "call_runtime"

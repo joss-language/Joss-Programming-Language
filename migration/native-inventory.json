@@ -25142,6 +25142,8 @@
       "family": "values",
       "status": "partial",
       "callers": [
+        "std/compiler/native/instruction.joss:NativeByteBuffer_writeASCII",
+        "std/compiler/native/instruction.joss:NativeByteBuffer_writeFixedASCII",
         "std/database/mysql_prepared_wire.joss:JossMySQLPreparedWire_parameterType",
         "std/database/mysql_prepared_wire.joss:JossMySQLPreparedWire_writeParameter",
         "std/database/postgres_prepared_wire.joss:JossPostgresWire_binaryLength",

@@ -126,7 +126,11 @@ foreach ($extraDLLOrder as $dllKey) {
     array<int>$hints = $extraHintRVAs [$dllKey]
     int $si = 0
     while ($si<count($syms)) {
-        $iatRVAs [$dllKey . "::" . $syms [$si]] = $rdataRVA + $rdata->len()
+        int $slotRVA = $rdataRVA + $rdata->len()
+        $iatRVAs [$dllKey . "::" . $syms [$si]] = $slotRVA
+        ($dllKey == "kernel32.dll") ? {
+            $iatRVAs ["KERNEL32.dll::" . $syms [$si]] = $slotRVA
+        }
         $rdata->u64($hints [$si])
         $si++
     }
