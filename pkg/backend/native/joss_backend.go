@@ -261,9 +261,9 @@ func (b *JossNativeBackend) CompileWireRaw(req []byte) ([]byte, error) {
 		return nil, err
 	}
 	if rc == 3 {
-		// Response exceeded initial outBuf; grow outBuf and flush held buffer from Joss.
-		if outLen == 0 || outLen > 256*1024*1024 {
-			return nil, fmt.Errorf("JOSS-BACKEND-EXEC-003: unreasonable response length %d", outLen)
+		// Response exceeded initial outBuf; grow outBuf dynamically to whatever the OS allows.
+		if outLen == 0 {
+			return nil, fmt.Errorf("JOSS-BACKEND-EXEC-003: empty response length on grow request")
 		}
 		rt.outBuf = make([]byte, outLen)
 		pinner.Pin(&rt.outBuf[0])

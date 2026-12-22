@@ -1610,7 +1610,31 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
             $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
             return
         }
-        ($inst->extra == "" && ($inst->callee == "fn_Mutex_lock" || $inst->callee == "fn_Mutex_unlock" || $inst->callee == "joss_sched_event_lock" || $inst->callee == "joss_sched_event_unlock" || $inst->callee == "joss_channel_event_signal" || $inst->callee == "joss_channel_event_wait" || $inst->callee == "joss_channel_event_register" || $inst->callee == "joss_channel_share_request")) ? {
+        ($inst->extra == "" && ($inst->callee == "fn_Mutex_lock" || $inst->callee == "fn_Mutex_unlock" || $inst->callee == "joss_sched_event_lock" || $inst->callee == "joss_sched_event_unlock" || $inst->callee == "joss_future_wait_unlock" || $inst->callee == "joss_channel_event_signal" || $inst->callee == "joss_channel_event_wait" || $inst->callee == "joss_channel_event_register" || $inst->callee == "joss_channel_share_request")) ? {
+            return
+        }
+        ($inst->extra == "" && $inst->callee == "joss_future_wait_lock") ? {
+            int $dst = $this->resolveDestReg($inst->dest)
+            $out [] = mInst("mach.mov_imm", [mOpReg($dst), mOpImm(0)])
+            $this->storeRegIntoDest($out, $inst->dest, $dst)
+            return
+        }
+        ($inst->extra == "" && $inst->callee == "joss_linux_socket_connect") ? {
+            $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [0])
+            $this->loadOperandInto($out, $inst->args [1], $this->abi->argRegs [1])
+            $this->loadOperandInto($out, $inst->args [2], $this->abi->argRegs [2])
+            ($this->abi->arch == "amd64") ? {
+                int $sysConn = ($this->abi->os == "darwin") ? 33554530 : 42
+                $out [] = mInst("mach.mov_imm", [mOpReg(0), mOpImm($sysConn)])
+                $out [] = mInst("mach.syscall", [mOpImm(0)])
+            } : {
+                int $sysReg = ($this->abi->os == "darwin") ? 16 : 8
+                int $svcImm = ($this->abi->os == "darwin") ? 128 : 0
+                int $sysConn = ($this->abi->os == "darwin") ? 98 : 203
+                $out [] = mInst("mach.mov_imm", [mOpReg($sysReg), mOpImm($sysConn)])
+                $out [] = mInst("mach.syscall", [mOpImm($svcImm)])
+            }
+            $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
             return
         }
         ($inst->extra == "" && ($inst->callee == "joss_channel_is_valid" || $inst->callee == "joss_channel_event_new")) ? {
