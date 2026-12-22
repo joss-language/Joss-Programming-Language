@@ -61,7 +61,11 @@ func loadOrInitHostSeedRuntime() (*jossHostSeedRuntime, error) {
 		return nil, err
 	}
 
-	rodataRVA, dataRVA, totalSize, err := jitImageLayout(len(art.Text), len(art.ROData), int(iatSlotCount), len(art.DynamicImports))
+	effData := dataFixedSize
+	if art.NativeJBC1 && art.DataSize > effData {
+		effData = art.DataSize
+	}
+	rodataRVA, dataRVA, totalSize, err := jitImageLayoutWithData(len(art.Text), len(art.ROData), int(effData), int(iatSlotCount), len(art.DynamicImports))
 	if err != nil {
 		cachedHostError = err
 		return nil, err
@@ -72,7 +76,7 @@ func loadOrInitHostSeedRuntime() (*jossHostSeedRuntime, error) {
 		return nil, err
 	}
 
-	iatBaseOff := dataFixedSize
+	iatBaseOff := effData
 	var iatRVAs [iatSlotCount]uint32
 	for idx := uint32(0); idx < uint32(iatSlotCount); idx++ {
 		iatRVAs[idx] = dataRVA + iatBaseOff + idx*8
@@ -83,42 +87,69 @@ func loadOrInitHostSeedRuntime() (*jossHostSeedRuntime, error) {
 		dynIATRVAs[PEImportKey(spec.DLL, spec.Symbol)] = dataRVA + dynIATBaseOff + uint32(idx*8)
 	}
 
-	pendingRelocs := make([]machineReloc, len(art.PendingRelocs))
-	for i, pr := range art.PendingRelocs {
-		var plan *leaf.ReferencePlan
-		if pr.RefOp != "" {
-			plan, err = leaf.Reference(pr.RefOp, uint32(pr.RefVariant))
-			if err != nil {
-				_ = block.Free()
-				cachedHostError = err
-				return nil, err
+	textCopy := append([]byte(nil), art.Text...)
+	if art.NativeJBC1 {
+		img := &JossBackendImageResult{
+			DataSize:      effData,
+			RODataOffsets: make(map[string]uint32, len(art.RODataOffsets)),
+			DataOffsets:   make(map[string]uint32, len(art.DataOffsets)),
+			Relocs:        make([]JossBackendReloc, len(art.JBC1Relocs)),
+			Imports:       make([]JossBackendImport, len(art.DynamicImports)),
+		}
+		for _, ro := range art.RODataOffsets {
+			img.RODataOffsets[ro.Name] = ro.Offset
+		}
+		for _, do := range art.DataOffsets {
+			img.DataOffsets[do.Name] = do.Offset
+		}
+		for i, rel := range art.JBC1Relocs {
+			img.Relocs[i] = JossBackendReloc{Offset: rel.Offset, Kind: rel.Kind, Target: rel.Target, Addend: rel.Addend}
+		}
+		for i, imp := range art.DynamicImports {
+			img.Imports[i] = JossBackendImport{Library: imp.DLL, Symbol: imp.Symbol}
+		}
+		if err := resolveJossJITRelocs(HostTarget(), textCopy, uint64(block.Addr), 0, rodataRVA, dataRVA, effData, img); err != nil {
+			_ = block.Free()
+			cachedHostError = fmt.Errorf("JOSS-BACKEND-INIT-002: relocate JBC1 JIT seed failed: %w", err)
+			return nil, err
+		}
+	} else {
+		pendingRelocs := make([]machineReloc, len(art.PendingRelocs))
+		for i, pr := range art.PendingRelocs {
+			var plan *leaf.ReferencePlan
+			if pr.RefOp != "" {
+				plan, err = leaf.Reference(pr.RefOp, uint32(pr.RefVariant))
+				if err != nil {
+					_ = block.Free()
+					cachedHostError = err
+					return nil, err
+				}
+			}
+			pendingRelocs[i] = machineReloc{
+				reference:     plan,
+				kind:          relocKind(pr.Kind),
+				patchOffset:   pr.PatchOffset,
+				targetLabel:   pr.TargetLabel,
+				targetOff:     pr.TargetOff,
+				iatSlot:       WinImportSlot(pr.IATSlot),
+				dynamicIATKey: pr.DynamicIATKey,
 			}
 		}
-		pendingRelocs[i] = machineReloc{
-			reference:     plan,
-			kind:          relocKind(pr.Kind),
-			patchOffset:   pr.PatchOffset,
-			targetLabel:   pr.TargetLabel,
-			targetOff:     pr.TargetOff,
-			iatSlot:       WinImportSlot(pr.IATSlot),
-			dynamicIATKey: pr.DynamicIATKey,
-		}
-	}
 
-	textCopy := append([]byte(nil), art.Text...)
-	if err := (imageRelocations{
-		text:    0,
-		rodata:  rodataRVA,
-		data:    dataRVA,
-		imports: dynIATRVAs,
-		iat:     iatRVAs[:],
-		arm64:   runtime.GOARCH == "arm64",
-		base:    uint64(block.Addr),
-		pie:     runtime.GOOS == "darwin",
-	}).apply(textCopy, pendingRelocs); err != nil {
-		_ = block.Free()
-		cachedHostError = fmt.Errorf("JOSS-BACKEND-INIT-002: relocate JIT seed failed: %w", err)
-		return nil, err
+		if err := (imageRelocations{
+			text:    0,
+			rodata:  rodataRVA,
+			data:    dataRVA,
+			imports: dynIATRVAs,
+			iat:     iatRVAs[:],
+			arm64:   runtime.GOARCH == "arm64",
+			base:    uint64(block.Addr),
+			pie:     runtime.GOOS == "darwin",
+		}).apply(textCopy, pendingRelocs); err != nil {
+			_ = block.Free()
+			cachedHostError = fmt.Errorf("JOSS-BACKEND-INIT-002: relocate JIT seed failed: %w", err)
+			return nil, err
+		}
 	}
 
 	fullImage := make([]byte, totalSize)
@@ -178,7 +209,11 @@ func (b *JossNativeBackend) CompileWireRaw(req []byte) ([]byte, error) {
 
 	// Find actual .data offset of the published JIT seed image (it differs from dataRVA when page size != 4096 or aligned past rodata).
 	roSpan := len(rt.art.ROData)
-	_, dataRVA, _, err := jitImageLayout(len(rt.art.Text), roSpan, int(iatSlotCount), len(rt.art.DynamicImports))
+	effData := dataFixedSize
+	if rt.art.NativeJBC1 && rt.art.DataSize > effData {
+		effData = rt.art.DataSize
+	}
+	_, dataRVA, _, err := jitImageLayoutWithData(len(rt.art.Text), roSpan, int(effData), int(iatSlotCount), len(rt.art.DynamicImports))
 	if err != nil {
 		return nil, err
 	}

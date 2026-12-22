@@ -20134,6 +20134,7 @@
         "native:Target.DashString",
         "native:Target.String",
         "native:ValidateAOTCapabilitiesForBackend",
+        "native:loadOrInitHostSeedRuntime",
         "tester:Runner.runTestFile"
       ],
       "variants": [
@@ -20246,7 +20247,7 @@
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
-            "native:jitImageLayout",
+            "native:jitImageLayoutWithData",
             "native:loadOrInitHostSeedRuntime"
           ],
           "dynamic": [
@@ -21624,9 +21625,7 @@
       "family": "jit",
       "status": "pending",
       "callers": [
-        "native:Builder.CompileInMemory",
-        "native:JossNativeBackend.CompileWireRaw",
-        "native:loadOrInitHostSeedRuntime"
+        "native:Builder.CompileInMemory"
       ],
       "variants": [
         {
@@ -21644,7 +21643,9 @@
       "status": "pending",
       "callers": [
         "native:JossNativeBackend.CompileInMemory",
-        "native:jitImageLayout"
+        "native:JossNativeBackend.CompileWireRaw",
+        "native:jitImageLayout",
+        "native:loadOrInitHostSeedRuntime"
       ],
       "variants": [
         {
@@ -21745,10 +21746,12 @@
           "mode": "JIT+AOT",
           "calls": [
             "jit:AllocateJITImage",
+            "native:HostTarget",
             "native:PEImportKey",
             "native:getPlatformIATPointers",
-            "native:jitImageLayout",
-            "native:resolveDynamicImportAddress"
+            "native:jitImageLayoutWithData",
+            "native:resolveDynamicImportAddress",
+            "native:resolveJossJITRelocs"
           ],
           "dynamic": [
             "[]byte",
@@ -22921,7 +22924,8 @@
       "family": "jit",
       "status": "pending",
       "callers": [
-        "native:JossNativeBackend.CompileInMemory"
+        "native:JossNativeBackend.CompileInMemory",
+        "native:loadOrInitHostSeedRuntime"
       ],
       "variants": [
         {

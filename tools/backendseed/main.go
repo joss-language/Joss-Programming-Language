@@ -13,6 +13,7 @@ import (
 	"go/format"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
 	native "github.com/jossecurity/joss/pkg/backend/native"
@@ -119,9 +120,114 @@ func encodeArtifactBytes(srcSHA string, p *native.BackendSeedPayload) ([]byte, s
 	return comp, sum, nil
 }
 
-func run(generate bool, check bool) error {
+func sortedOffsets(m map[string]uint32) []nativeleaf.BackendSeedOffset {
+	out := make([]nativeleaf.BackendSeedOffset, 0, len(m))
+	for k, v := range m {
+		out = append(out, nativeleaf.BackendSeedOffset{Name: k, Offset: v})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func encodeJBC1ArtifactBytes(srcSHA, osName, archName string, img *native.JossBackendImageResult) ([]byte, string, error) {
+	mailbox := func(name string) (int, error) {
+		key := "global::JossBackendMailbox::$" + name
+		off, ok := img.DataOffsets[key]
+		if !ok {
+			return 0, fmt.Errorf("missing mailbox offset %s in JBC1 seed (%s/%s)", key, osName, archName)
+		}
+		return int(off), nil
+	}
+	modeOff, err := mailbox("mode")
+	if err != nil {
+		return nil, "", err
+	}
+	reqPtrOff, err := mailbox("reqPtr")
+	if err != nil {
+		return nil, "", err
+	}
+	reqLenOff, err := mailbox("reqLen")
+	if err != nil {
+		return nil, "", err
+	}
+	outPtrOff, err := mailbox("outPtr")
+	if err != nil {
+		return nil, "", err
+	}
+	outCapOff, err := mailbox("outCap")
+	if err != nil {
+		return nil, "", err
+	}
+	outLenOff, err := mailbox("outLen")
+	if err != nil {
+		return nil, "", err
+	}
+	heldPtrOff, err := mailbox("heldPtr")
+	if err != nil {
+		return nil, "", err
+	}
+	heldLenOff, err := mailbox("heldLen")
+	if err != nil {
+		return nil, "", err
+	}
+
+	art := nativeleaf.BackendSeedArtifact{
+		SourceSHA:     srcSHA,
+		OS:            osName,
+		Arch:          archName,
+		NativeJBC1:    true,
+		DataSize:      img.DataSize,
+		Text:          img.Text,
+		ROData:        img.ROData,
+		RODataOffsets: sortedOffsets(img.RODataOffsets),
+		DataOffsets:   sortedOffsets(img.DataOffsets),
+		ModeOff:       modeOff,
+		ReqPtrOff:     reqPtrOff,
+		ReqLenOff:     reqLenOff,
+		OutPtrOff:     outPtrOff,
+		OutCapOff:     outCapOff,
+		OutLenOff:     outLenOff,
+		HeldPtrOff:    heldPtrOff,
+		HeldLenOff:    heldLenOff,
+	}
+	art.JBC1Relocs = make([]nativeleaf.BackendSeedJBC1Reloc, len(img.Relocs))
+	for i, r := range img.Relocs {
+		art.JBC1Relocs[i] = nativeleaf.BackendSeedJBC1Reloc{
+			Offset: r.Offset,
+			Kind:   r.Kind,
+			Target: r.Target,
+			Addend: r.Addend,
+		}
+	}
+	art.DynamicImports = make([]nativeleaf.BackendSeedImport, len(img.Imports))
+	for i, im := range img.Imports {
+		art.DynamicImports[i] = nativeleaf.BackendSeedImport{DLL: im.Library, Symbol: im.Symbol}
+	}
+
+	var gobBuf bytes.Buffer
+	if err := gob.NewEncoder(&gobBuf).Encode(&art); err != nil {
+		return nil, "", err
+	}
+	var zBuf bytes.Buffer
+	zw, err := zlib.NewWriterLevel(&zBuf, zlib.BestCompression)
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err := zw.Write(gobBuf.Bytes()); err != nil {
+		_ = zw.Close()
+		return nil, "", err
+	}
+	if err := zw.Close(); err != nil {
+		return nil, "", err
+	}
+	comp := zBuf.Bytes()
+	sum := fmt.Sprintf("%x", sha256.Sum256(comp))
+	return comp, sum, nil
+}
+
+func run(generate bool, check bool, self bool) error {
 	if !generate && !check {
-		return fmt.Errorf("usage: backendseed [--generate | --check]")
+		return fmt.Errorf("usage: backendseed [--generate | --check] [--self]")
 	}
 	srcSHA, err := nativeleaf.BackendSourceSHA()
 	if err != nil {
@@ -146,13 +252,27 @@ func run(generate bool, check bool) error {
 		if err != nil {
 			return err
 		}
-		payload, err := native.EmitBackendSeedPayload(tProg, native.Target{OS: tgt.OS, Arch: tgt.Arch})
-		if err != nil {
-			return fmt.Errorf("emit backend seed %s/%s: %w", tgt.OS, tgt.Arch, err)
-		}
-		comp, blobSHA, err := encodeArtifactBytes(srcSHA, payload)
-		if err != nil {
-			return err
+		var comp []byte
+		var blobSHA string
+		if self {
+			joss := native.NewJossNativeBackend(native.Target{OS: tgt.OS, Arch: tgt.Arch}, false)
+			img, err := joss.CompileJITWireImage(tProg)
+			if err != nil {
+				return fmt.Errorf("self-compile backend seed %s/%s: %w", tgt.OS, tgt.Arch, err)
+			}
+			comp, blobSHA, err = encodeJBC1ArtifactBytes(srcSHA, tgt.OS, tgt.Arch, img)
+			if err != nil {
+				return err
+			}
+		} else {
+			payload, err := native.EmitBackendSeedPayload(tProg, native.Target{OS: tgt.OS, Arch: tgt.Arch})
+			if err != nil {
+				return fmt.Errorf("emit backend seed %s/%s: %w", tgt.OS, tgt.Arch, err)
+			}
+			comp, blobSHA, err = encodeArtifactBytes(srcSHA, payload)
+			if err != nil {
+				return err
+			}
 		}
 		b64 := base64.StdEncoding.EncodeToString(comp)
 		code := fmt.Sprintf(`//go:build %s
@@ -187,8 +307,9 @@ func init() {
 func main() {
 	gen := flag.Bool("generate", false, "compile and regenerate compressed seed artifacts for all 6 host targets")
 	chk := flag.Bool("check", false, "verify all 6 checked-in backend seed files match current backend sources")
+	self := flag.Bool("self", false, "compile backend seeds through JossNativeBackend (pure-Joss JBC1 format)")
 	flag.Parse()
-	if err := run(*gen, *chk); err != nil {
+	if err := run(*gen, *chk, *self); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

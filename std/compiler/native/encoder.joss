@@ -94,8 +94,15 @@ private func encodeInstruction(string $fnName, NativeMachineInstruction $inst): 
 }
 
 private func resolveBlockLabel(string $fnName, string $target) : string {
-    (str_contains($target, "::")) ? {
-        return $target
+    int $n = strlen($target)
+    int $i = 0
+    while ($i + 1 < $n) {
+        int $b0 = __joss_bit_and(__joss_string_byte_at($target, $i), 255)
+        int $b1 = __joss_bit_and(__joss_string_byte_at($target, $i + 1), 255)
+        ($b0 == 58 && $b1 == 58) ? {
+            return $target
+        }
+        $i++
     }
     return $fnName . "::" . $target
 }

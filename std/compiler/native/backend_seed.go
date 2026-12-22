@@ -33,13 +33,32 @@ type BackendSeedImport struct {
 	Symbol string
 }
 
+// BackendSeedOffset stores a named section offset in sorted deterministic order.
+type BackendSeedOffset struct {
+	Name   string
+	Offset uint32
+}
+
+// BackendSeedJBC1Reloc stores a JBC1 relocation emitted by the pure-Joss native linker.
+type BackendSeedJBC1Reloc struct {
+	Offset uint32
+	Kind   uint32
+	Target string
+	Addend int64
+}
+
 // BackendSeedArtifact carries the verified compiled seed image for a single (GOOS, GOARCH) host.
 type BackendSeedArtifact struct {
 	SourceSHA      string
 	OS             string
 	Arch           string
+	NativeJBC1     bool
+	DataSize       uint32
 	Text           []byte
 	ROData         []byte
+	RODataOffsets  []BackendSeedOffset
+	DataOffsets    []BackendSeedOffset
+	JBC1Relocs     []BackendSeedJBC1Reloc
 	PendingRelocs  []BackendSeedReloc
 	DynamicImports []BackendSeedImport
 	ModeOff        int
