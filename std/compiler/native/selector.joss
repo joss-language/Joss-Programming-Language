@@ -1610,13 +1610,19 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
             $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
             return
         }
-        ($inst->extra == "" && ($inst->callee == "fn_Mutex_lock" || $inst->callee == "fn_Mutex_unlock" || $inst->callee == "joss_sched_event_lock" || $inst->callee == "joss_sched_event_unlock" || $inst->callee == "joss_future_wait_unlock" || $inst->callee == "joss_channel_event_signal" || $inst->callee == "joss_channel_event_wait" || $inst->callee == "joss_channel_event_register" || $inst->callee == "joss_channel_share_request")) ? {
+        ($inst->extra == "" && ($inst->callee == "fn_Mutex_lock" || $inst->callee == "fn_Mutex_unlock" || $inst->callee == "joss_sched_event_lock" || $inst->callee == "joss_sched_event_unlock" || $inst->callee == "joss_future_wait_unlock" || $inst->callee == "joss_req_arena_resume" || $inst->callee == "joss_channel_event_signal" || $inst->callee == "joss_channel_event_wait" || $inst->callee == "joss_channel_event_register" || $inst->callee == "joss_channel_share_request")) ? {
             return
         }
-        ($inst->extra == "" && $inst->callee == "joss_future_wait_lock") ? {
+        ($inst->extra == "" && ($inst->callee == "joss_future_wait_lock" || $inst->callee == "joss_req_arena_pause")) ? {
             int $dst = $this->resolveDestReg($inst->dest)
             $out [] = mInst("mach.mov_imm", [mOpReg($dst), mOpImm(0)])
             $this->storeRegIntoDest($out, $inst->dest, $dst)
+            return
+        }
+        ($inst->extra == "" && $inst->callee == "joss_future_publish") ? {
+            $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+            $out [] = mInst("mach.mov_imm", [mOpReg($this->scratchB), mOpImm(1)])
+            $out [] = mInst("mach.store_mem", [mOpReg($this->scratchA), mOpImm(56), mOpReg($this->scratchB)])
             return
         }
         ($inst->extra == "" && $inst->callee == "joss_linux_socket_connect") ? {
