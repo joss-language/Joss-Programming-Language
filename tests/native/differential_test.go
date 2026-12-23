@@ -139,6 +139,17 @@ func compileAndRunNativeWithUnits(t *testing.T, source string, name string, addi
 	return strings.TrimSpace(string(outBytes)), exitCode, nil
 }
 
+func TestDifferential_TypedMapOrder(t *testing.T) {
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), `
+map<string, int> $ints = {"large": 1000000, "zero": 0, "small": -5}
+map<string, float> $floats = {"high": 1.5, "low": -2.25}
+print($ints["large"] > $ints["zero"])
+print($ints["zero"] <= $ints["small"])
+print($floats["low"] < $floats["high"])
+print($floats["high"] >= $floats["high"])
+`, "true false true true")
+}
+
 func TestDifferential_FloatOrder(t *testing.T) {
 	const source = `public func order(float $left, float $right): int {
     return $left <=> $right
@@ -2789,6 +2800,43 @@ print(await($nullTask) === null)
 	}
 }
 
+func TestDifferential_ChannelRequestPublication(t *testing.T) {
+	const source = `
+private func publish(mixed $channel, int $id): void {
+    __joss_http_request_begin()
+    send($channel, "request:" . strval($id))
+    __joss_http_request_end()
+}
+var $buffer = make_chan(2)
+publish($buffer, 359)
+publish($buffer, 461)
+Memory::gcCollect()
+print(recv($buffer))
+print(recv($buffer))
+close($buffer)
+print(recv($buffer) === null)
+`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "request:359 request:461 true")
+}
+
+func TestDifferential_ChannelBufferedSelect(t *testing.T) {
+	const source = `
+var $buffer = make_chan(1)
+select {
+    case recv($buffer): print(false)
+    default: print(true)
+}
+select {
+    case send($buffer, 71): print(true)
+}
+select {
+    case $value = recv($buffer): print($value === 71)
+}
+close($buffer)
+`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true true true")
+}
+
 func TestDifferential_NativeChannelLifecycle(t *testing.T) {
 	const source = `
 private func publishRequestValue(mixed $channel, int $id): void {
@@ -4119,7 +4167,7 @@ func jitAndAOTStreams(t *testing.T, cli, dir string) (string, string) {
 		var out, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &stderr
 		if err := cmd.Run(); err != nil {
-			t.Fatalf("%v failed: %v\n%s\n%s", args, err, out.String(), stderr.String())
+			t.Fatalf("%v failed: %v (context %v)\nstdout=%q\nstderr=%q", cmd.Args, err, ctx.Err(), out.String(), stderr.String())
 		}
 		return out.String(), stderr.String()
 	}

@@ -64,11 +64,15 @@ public map<string, bool> $importSeen = {
 public bool $needsCancelCallback = false
 public bool $needsPrint = false
 public bool $needsRSS = false
+public bool $needsCollector = false
+public string $pluginDispatcher = ""
+public bool $needsHeap = false
 public bool $needsCapacity = false
 public bool $needsRawAlloc = false
 public bool $needsRawMem = false
 public bool $needsSpinLock = false
-public int $rodataCounter = 0
+public map<string, string> $literalLabels = {
+}
 public int $scratchA = 10
 public int $scratchB = 11
 public map<string, bool> $definedFuncs = {
@@ -108,11 +112,15 @@ $this->importSeen = {
 $this->needsCancelCallback = false
 $this->needsPrint = false
 $this->needsRSS = false
+$this->needsCollector = false
+$this->pluginDispatcher = ""
+$this->needsHeap = false
 $this->needsCapacity = false
 $this->needsRawAlloc = false
 $this->needsRawMem = false
 $this->needsSpinLock = false
-$this->rodataCounter = 0
+$this->literalLabels = {
+}
 
 // Reservar ranuras fijas para Windows stdout handle / written, excepciones, closures, locks y arenas reales
 $this->dataOffsets ["__rt_win_stdout"] = 128
@@ -121,17 +129,14 @@ $this->dataOffsets ["__rt_exc_active"] = 144
 $this->dataOffsets ["__rt_exc_val"] = 152
 $this->dataOffsets ["__rt_closure_env"] = 160
 $this->dataOffsets ["__rt_closure_target"] = 168
-$this->dataOffsets ["__rt_gc_stat_0"] = 192
-$this->dataOffsets ["__rt_gc_stat_1"] = 200
-$this->dataOffsets ["__rt_gc_stat_2"] = 208
-$this->dataOffsets ["__rt_gc_stat_3"] = 216
-$this->dataOffsets ["__rt_gc_stat_4"] = 224
-$this->dataOffsets ["__rt_gc_stat_5"] = 232
-$this->dataOffsets ["__rt_gc_stat_6"] = 240
-$this->dataOffsets ["__rt_gc_stat_7"] = 248
-$this->dataOffsets ["__rt_gc_lock"] = 256
+$this->dataOffsets ["__rt_stack_bottom"] = 192
+$this->dataOffsets ["__rt_heap_lock"] = 200
+$this->dataOffsets ["__rt_channel_select_lock"] = 256
 $this->dataOffsets ["__rt_sched_lock"] = 264
-$this->dataOffsets ["__rt_gc_head"] = 272
+// Keep both heap records beyond WSADATA and before the first static root.
+$this->dataOffsets ["__rt_gc_head"] = 1024
+$this->dataOffsets ["__rt_gc_metrics"] = 1120
+$this->dataOffsets ["__rt_static_roots"] = $this->nextDataOffset - 8
 $this->dataOffsets ["__rt_active_arena"] = 280
 $this->dataOffsets ["__rt_arena_bounds"] = 288
 $this->dataOffsets ["__rt_req_state"] = 304
@@ -140,6 +145,7 @@ $this->dataOffsets ["__rt_run_arena"] = 384
 $this->dataOffsets ["__rt_run_bounds"] = 416
 $this->dataOffsets ["__rt_worker_capacity"] = 432
 $this->dataOffsets ["__rt_capacity_lock"] = 440
+$this->dataOffsets ["__rt_worker_key"] = 448
 
 foreach ($prog->globals as $g) {
     $this->dataOffsets ["global::" . $g->name] = $this->nextDataOffset
@@ -160,6 +166,24 @@ foreach ($prog->functions as $fn) {
     }
 }
 
+// The dispatcher is a constant IR function reference. Bind it before
+// selecting any caller, independently of the serialization order.
+(isset($this->definedFuncs ["__joss_plugin_dispatch"])) ? {
+    foreach ($prog->functions as $entry) {
+        ($entry->name == "main" || $entry->name == "__joss_http_dispatch") ? {
+            foreach ($entry->blocks as $block) {
+                foreach ($block->insts as $registration) {
+                    ($registration->opcode == "call_runtime" && $registration->callee == "joss_register_plugin_dispatcher") ? {
+                        guard (count($registration->args) == 1 && $registration->args [0]->kind == 8 && $registration->args [0]->strVal == "__joss_plugin_dispatch") : {
+                            throw "JOSS-SEL-009: registro de plugins inválido"
+                        }
+                        $this->pluginDispatcher = $registration->args [0]->strVal
+                    }
+                }
+            }
+        }
+    }
+}
 array<NativeMachineFunction> $compiledFuncs = []
 foreach ($prog->functions as $fn) {
     $compiledFuncs [] = $this->selectFunction($fn)
@@ -186,6 +210,14 @@ foreach ($compiledFuncs as $cf) {
 ($this->needsRSS) ? {
     $ordered [] = NativeMetricsABI::resident($this)
 }
+($this->needsCollector) ? {
+    $ordered [] = NativeMetricsABI::collect($this)
+    $this->needsSpinLock = true
+}
+($this->needsHeap) ? {
+    $ordered [] = NativeMetricsABI::allocate($this)
+    $this->needsSpinLock = true
+}
 ($this->needsCapacity) ? {
     $ordered [] = NativeMetricsABI::workerCapacity($this)
     $this->needsSpinLock = true
@@ -196,17 +228,14 @@ foreach ($compiledFuncs as $cf) {
 }
 ($this->needsRawAlloc) ? {
     $ordered [] = $this->buildRawAllocHelper()
-    // Leaf allocations must see the same fallback arena as raw allocation.
-    // Only GC payloads have a writable flags word before their data.
+    // A null active arena selects a GC payload with a flags word.
     int $arenaReg = $this->abi->returnReg
     $ordered [] = new NativeMachineFunction("__joss_rt_current_arena", 16, 8, [
     new NativeMachineBlock("entry", [
     mInst("mach.prologue", [mOpImm(16)]),
     mInst("mach.load_data", [mOpReg($arenaReg), mOpData("__rt_active_arena", 0)]),
-    mInst("mach.cmp_imm_jcc", [mOpReg($arenaReg), mOpImm(0), mOpLabel("done")], 64, 1),
-    mInst("mach.lea_data", [mOpReg($arenaReg), mOpData("__rt_run_arena", 0)])
-    ]),
-    new NativeMachineBlock("done", [mInst("mach.epilogue", [])])
+    mInst("mach.epilogue", [])
+    ])
     ])
 }
 ($this->needsSpinLock) ? {
@@ -248,6 +277,9 @@ private func buildStartFunction(bool $hasStaticInit, bool $hasUserMain) : Native
 
     $insts [] = mInst("mach.mov_imm", [mOpReg($this->scratchA), mOpImm(0)])
     $insts [] = mInst("mach.store_data", [mOpData("__rt_exc_active", 0), mOpReg($this->scratchA)])
+    ($this->needsCollector) ? {
+        $insts [] = mInst("mach.store_data", [mOpData("__rt_stack_bottom", 0), mOpReg($this->abi->frameReg)])
+    }
     array<NativeMachineBlock> $blocks = []
     int $ret = $this->abi->returnReg
     ($this->needsRawAlloc) ? {
@@ -263,6 +295,15 @@ private func buildStartFunction(bool $hasStaticInit, bool $hasUserMain) : Native
         $insts [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [1]), mOpData("__rt_wsadata", 0)])
         $insts [] = mInst("mach.call_iat", [mOpIAT("ws2_32.dll::WSAStartup")])
         $insts [] = mInst("mach.cmp_imm_jcc", [mOpReg($ret), mOpImm(0), mOpLabel("wsa_failed")], 64, 1)
+    }
+    bool $scheduled = isset($this->definedFuncs ["__joss_sched_submit"])
+    ($scheduled) ? {
+        guard (isset($this->definedFuncs ["__joss_worker_key_new"]) && isset($this->definedFuncs ["__joss_worker_key_free"]) && isset($this->definedFuncs ["__joss_worker_cancel_address"])) : {
+            throw "JOSS-SEL-009: missing worker context functions"
+        }
+        $insts [] = mInst("mach.call_label", [mOpLabel("fn___joss_worker_key_new")])
+        $insts [] = mInst("mach.store_data", [mOpData("__rt_worker_key", 0), mOpReg($ret)])
+        $insts [] = mInst("mach.cmp_imm_jcc", [mOpReg($ret), mOpImm(0), mOpLabel("failed")], 64, 0)
     }
     ($hasStaticInit) ? {
         $insts [] = mInst("mach.call_label", [mOpLabel("fn___joss_init_static_globals")])
@@ -284,13 +325,39 @@ private func buildStartFunction(bool $hasStaticInit, bool $hasUserMain) : Native
     mInst("mach.mov_imm", [mOpReg($ret), mOpImm(1)])
     ])
     $insts = []
+    ($scheduled) ? {
+        int $keyResult = $isX64 ? 64 : 88
+        $insts [] = mInst("mach.store_slot", [mOpSlot($keyResult), mOpReg($ret)])
+        $insts [] = mInst("mach.load_data", [mOpReg($this->abi->argRegs [0]), mOpData("__rt_worker_key", 0)])
+        $insts [] = mInst("mach.call_label", [mOpLabel("fn___joss_worker_key_free")])
+        $insts [] = mInst("mach.cmp_imm_jcc", [mOpReg($ret), mOpImm(0), mOpLabel("key_failed")], 64, 0)
+        $insts [] = mInst("mach.load_slot", [mOpReg($ret), mOpSlot($keyResult)])
+        $insts [] = mInst("mach.jmp", [mOpLabel("cleanup")])
+        $blocks [] = new NativeMachineBlock("finish", $insts)
+        $blocks [] = new NativeMachineBlock("key_failed", [mInst("mach.mov_imm", [mOpReg($ret), mOpImm(1)])])
+        $insts = []
+    }
+    string $cleanup = $scheduled ? "cleanup" : "finish"
     ($this->needsRawAlloc) ? {
         int $resultSlot = $isX64 ? 64 : 88
         $insts [] = mInst("mach.store_slot", [mOpSlot($resultSlot), mOpReg($ret)])
         $insts [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [0]), mOpData("__rt_run_arena", 0)])
         $insts [] = mInst("mach.mov_imm", [mOpReg($this->abi->argRegs [1]), mOpImm(0)])
         $insts [] = mInst("mach.call_label", [mOpLabel("fn___joss_managed_arena_reset")])
+        ($this->needsHeap) ? {
+            $insts [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [0]), mOpData("__rt_gc_head", 0)])
+            $insts [] = mInst("mach.call_label", [mOpLabel("fn___joss_managed_heap_release")])
+            $insts [] = mInst("mach.cmp_imm_jcc", [mOpReg($ret), mOpImm(0), mOpLabel("release_failed")], 64, 0)
+        }
         $insts [] = mInst("mach.load_slot", [mOpReg($ret), mOpSlot($resultSlot)])
+    }
+    ($this->needsHeap) ? {
+        $insts [] = mInst("mach.jmp", [mOpLabel("released")])
+        $blocks [] = new NativeMachineBlock($cleanup, $insts)
+        $blocks [] = new NativeMachineBlock("release_failed", [
+        mInst("mach.mov_imm", [mOpReg($ret), mOpImm(1)])
+        ])
+        $insts = []
     }
 
     ($winsock) ? {
@@ -299,11 +366,11 @@ private func buildStartFunction(bool $hasStaticInit, bool $hasUserMain) : Native
         $insts [] = mInst("mach.call_iat", [mOpIAT("ws2_32.dll::WSACleanup")])
         $insts [] = mInst("mach.load_slot", [mOpReg($ret), mOpSlot($wsSlot)])
         $insts [] = mInst("mach.jmp", [mOpLabel("return_status")])
-        $blocks [] = new NativeMachineBlock("finish", $insts)
+        $blocks [] = new NativeMachineBlock($this->needsHeap ? "released" : $cleanup, $insts)
         $blocks [] = new NativeMachineBlock("wsa_failed", [mInst("mach.mov_imm", [mOpReg($ret), mOpImm(1)])])
         $insts = []
     }
-    string $exitBlock = $winsock ? "return_status" : "finish"
+    string $exitBlock = $winsock ? "return_status" : ($this->needsHeap ? "released" : $cleanup)
     ($isJIT || $this->abi->format == "macho") ? {
         ($isJIT) ? {
             int $ri = 0
@@ -761,9 +828,17 @@ public func loadOperandInto(array<NativeMachineInstruction> $out, NativeWireOper
         return
     }
     ($op->kind == 4) ? {
-        string $lbl = "__str_" . strval($this->rodataCounter)
-        $this->rodataCounter = $this->rodataCounter + 1
-        $this->rodata->internString($lbl, $op->strVal)
+        // Class headers and runtime validators compare the address of the
+        // same literal across functions. Assign labels in first-use order.
+        string $key = "literal:" . $op->strVal
+        string $lbl = ""
+        (isset($this->literalLabels [$key])) ? {
+            $lbl = $this->literalLabels [$key]
+        } : {
+            $lbl = "__str_" . strval(count($this->literalLabels))
+            $this->literalLabels [$key] = $lbl
+            $this->rodata->internString($lbl, $op->strVal)
+        }
         $out [] = mInst("mach.lea_rodata", [mOpReg($targetReg), mOpROData($lbl, 0)])
         return
     }
@@ -1048,6 +1123,16 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         return
     }
     ($op == "call") ? {
+        string $callee = $inst->callee
+        ($callee == "__joss_host_Plugin_call" || $callee == "Plugin_call") ? {
+            guard ($this->pluginDispatcher != "" && count($inst->args) >= 2 && count($inst->args) <= 3) : {
+                throw "JOSS-SEL-009: llamada sin registro válido de plugins"
+            }
+            $callee = $this->pluginDispatcher
+            (count($inst->args) == 2) ? {
+                $out [] = mInst("mach.mov_imm", [mOpReg($this->abi->argRegs [2]), mOpImm(0)])
+            }
+        }
         int $maxRegArgs = count($this->abi->argRegs)
         int $total = count($inst->args)
         // Overflow stack args primero en [sp + shadow + (idx - maxRegArgs)*8]
@@ -1065,7 +1150,7 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
             $this->loadOperandInto($out, $inst->args [$ri], $this->abi->argRegs [$ri])
             $ri++
         }
-        $out [] = mInst("mach.call_label", [mOpLabel("fn_" . $inst->callee)])
+        $out [] = mInst("mach.call_label", [mOpLabel("fn_" . $callee)])
         $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
         return
     }
@@ -1102,7 +1187,13 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         return
     }
     ($op == "extern_call") ? {
-        ($inst->extra == "" && $inst->callee == "joss_task_cancel_address" &&!isset($this->definedFuncs ["__joss_sched_submit"])) ? {
+        ($inst->extra == "" && $inst->callee == "joss_task_cancel_address") ? {
+            (isset($this->definedFuncs ["__joss_sched_submit"])) ? {
+                $out [] = mInst("mach.load_data", [mOpReg($this->abi->argRegs [0]), mOpData("__rt_worker_key", 0)])
+                $out [] = mInst("mach.call_label", [mOpLabel("fn___joss_worker_cancel_address")])
+                $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
+                return
+            }
             // A synchronous image has no current Future. SQLite must leave
             // the connection's existing progress handler untouched.
             int $dst = $this->resolveDestReg($inst->dest)
@@ -1219,7 +1310,19 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
             $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
             return
         }
-        ($inst->extra == "" && ($inst->callee == "joss_socket_storage" || $inst->callee == "__joss_managed_alloc" || $inst->callee == "__joss_os_alloc" || $inst->callee == "__joss_gc_alloc")) ? {
+        ($inst->extra == "" && ($inst->callee == "__joss_gc_alloc" || $inst->callee == "__joss_managed_alloc")) ? {
+            guard (isset($this->definedFuncs ["__joss_managed_heap_allocate"])) : {
+                throw "JOSS-SEL-009: falta __joss_managed_heap_allocate"
+            }
+            $this->needsHeap = true
+            $this->needsRawAlloc = true
+            $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [0])
+            $out [] = mInst("mach.mov_imm", [mOpReg($this->abi->argRegs [1]), mOpImm(($inst->callee == "__joss_managed_alloc") ? 1 : 0)])
+            $out [] = mInst("mach.call_label", [mOpLabel("__joss_rt_heap_alloc")])
+            $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
+            return
+        }
+        ($inst->extra == "" && ($inst->callee == "joss_socket_storage" || $inst->callee == "__joss_os_alloc")) ? {
             $this->needsRawAlloc = true
             $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [0])
             $out [] = mInst("mach.call_label", [mOpLabel("__joss_rt_raw_alloc")])
@@ -1249,7 +1352,11 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
             $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [0]), mOpData("__rt_req_arena", 0)])
             $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [1]), mOpData("__rt_active_arena", 0)])
             $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [2]), mOpData("__rt_arena_bounds", 0)])
-            $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [3]), mOpData("__rt_req_state", 0)])
+            ($inst->callee == "joss_req_arena_begin") ? {
+                $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [3]), mOpData("__rt_req_state", 0)])
+            } : {
+                $out [] = mInst("mach.mov_imm", [mOpReg($this->abi->argRegs [3]), mOpImm($this->abi->pageAlign)])
+            }
             $out [] = mInst("mach.call_label", [mOpLabel("fn_" . $target)])
             $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
             return
@@ -1278,12 +1385,32 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
             return
         }
         ($inst->extra == "" && $inst->callee == "joss_req_arena_reset") ? {
-            guard (isset($this->definedFuncs ["__joss_managed_arena_reset"])) : {
-                throw "JOSS-SEL-009: owner real de arena no enlazado: __joss_managed_arena_reset"
+            guard (isset($this->definedFuncs ["__joss_managed_arena_detach"]) && isset($this->definedFuncs ["__joss_managed_arena_finish"])) : {
+                throw "JOSS-SEL-009: faltan operaciones de cierre de arena"
             }
             $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [0]), mOpData("__rt_req_arena", 0)])
             $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [1]), mOpData("__rt_active_arena", 0)])
-            $out [] = mInst("mach.call_label", [mOpLabel("fn___joss_managed_arena_reset")])
+            $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [2]), mOpData("__rt_arena_bounds", 0)])
+            $out [] = mInst("mach.mov_imm", [mOpReg($this->abi->argRegs [3]), mOpImm(0)])
+            $out [] = mInst("mach.call_label", [mOpLabel("fn___joss_managed_arena_detach")])
+            guard (isset($this->definedFuncs ["__joss_managed_request_take"]) && isset($this->definedFuncs ["__joss_managed_heap_promote"])) : {
+                throw "JOSS-SEL-009: faltan operaciones de publicación de arena"
+            }
+            $this->needsSpinLock = true
+            $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [0]), mOpData("__rt_heap_lock", 0)])
+            $out [] = mInst("mach.call_label", [mOpLabel("__joss_rt_spin_lock")])
+            $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [0]), mOpData("__rt_req_state", 0)])
+            $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [1]), mOpData("__rt_req_arena", 0)])
+            $out [] = mInst("mach.call_label", [mOpLabel("fn___joss_managed_request_take")])
+            $out [] = mInst("mach.mov_reg", [mOpReg($this->abi->argRegs [0]), mOpReg($this->abi->returnReg)])
+            $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [1]), mOpData("__rt_gc_head", 0)])
+            $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [2]), mOpData("__rt_gc_metrics", 0)])
+            $out [] = mInst("mach.call_label", [mOpLabel("fn___joss_managed_heap_promote")])
+            $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [0]), mOpData("__rt_heap_lock", 0)])
+            $out [] = mInst("mach.call_label", [mOpLabel("__joss_rt_spin_unlock")])
+            $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [0]), mOpData("__rt_req_arena", 0)])
+            $out [] = mInst("mach.mov_imm", [mOpReg($this->abi->argRegs [1]), mOpImm($this->abi->pageAlign)])
+            $out [] = mInst("mach.call_label", [mOpLabel("fn___joss_managed_arena_finish")])
             return
         }
         ($inst->extra == "" && ($inst->callee == "joss_owned_scope_end" || $inst->callee == "joss_owned_scope_destroy")) ? {
@@ -1294,7 +1421,7 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
             $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [0]), mOpData("__rt_req_arena", 0)])
             $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [1]), mOpData("__rt_active_arena", 0)])
             $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [2]), mOpData("__rt_arena_bounds", 0)])
-            $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [3]), mOpData("__rt_req_state", 0)])
+            $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [3])
             $out [] = mInst("mach.call_label", [mOpLabel("fn_" . $target)])
             return
         }
@@ -1538,7 +1665,8 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         }
         ($inst->extra == "" && $inst->callee == "joss_future_wait_lock") ? {
             $this->needsSpinLock = true
-            $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [0]), mOpData("__rt_gc_lock", 0)])
+            // Future identity is checked against the live allocation list.
+            $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [0]), mOpData("__rt_heap_lock", 0)])
             $out [] = mInst("mach.call_label", [mOpLabel("__joss_rt_spin_lock")])
             int $dst = $this->resolveDestReg($inst->dest)
             $out [] = mInst("mach.load_data", [mOpReg($dst), mOpData("__rt_gc_head", 0)])
@@ -1547,14 +1675,17 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         }
         ($inst->extra == "" && $inst->callee == "joss_future_wait_unlock") ? {
             $this->needsSpinLock = true
-            $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [0]), mOpData("__rt_gc_lock", 0)])
+            $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [0]), mOpData("__rt_heap_lock", 0)])
             $out [] = mInst("mach.call_label", [mOpLabel("__joss_rt_spin_unlock")])
             return
         }
         ($inst->extra == "" && $inst->callee == "joss_future_publish") ? {
             $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+            // Publish the payload and failure before the completion flag.
+            $out [] = mInst("mach.mov_imm", [mOpReg($this->scratchB), mOpImm(56)])
+            $out [] = mInst("mach.add", [mOpReg($this->scratchA), mOpReg($this->scratchA), mOpReg($this->scratchB)])
             $out [] = mInst("mach.mov_imm", [mOpReg($this->scratchB), mOpImm(1)])
-            $out [] = mInst("mach.store_mem", [mOpReg($this->scratchA), mOpImm(56), mOpReg($this->scratchB)])
+            $out [] = mInst("mach.atomic_store_rel", [mOpReg($this->scratchA), mOpReg($this->scratchB)])
             return
         }
         ($inst->extra == "" && $inst->callee == "joss_linux_socket_connect") ? {
@@ -1577,33 +1708,42 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         }
 
         ($inst->extra == "" && $inst->callee == "joss_channel_lock_new") ? {
-            $this->needsRawAlloc = true
-            $out [] = mInst("mach.mov_imm", [mOpReg($this->abi->argRegs [0]), mOpImm(8)])
-            $out [] = mInst("mach.call_label", [mOpLabel("__joss_rt_raw_alloc")])
+            // Select must inspect all candidate queues under the same lock.
+            (isset($this->definedFuncs ["__joss_channel_select"])) ? {
+                $out [] = mInst("mach.lea_data", [mOpReg($this->abi->returnReg), mOpData("__rt_channel_select_lock", 0)])
+            } : {
+                guard (isset($this->definedFuncs ["__joss_mutex_new"])) : {
+                    throw "JOSS-SEL-009: missing channel mutex allocator"
+                }
+                $out [] = mInst("mach.call_label", [mOpLabel("fn___joss_mutex_new")])
+            }
             $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
             return
         }
         ($inst->extra == "" && $inst->callee == "joss_memory_gc_stat_raw") ? {
-            $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
-            $out [] = mInst("mach.lea_data", [mOpReg($this->scratchB), mOpData("__rt_gc_stat_0", 0)])
-            $out [] = mInst("mach.add", [mOpReg($this->scratchA), mOpReg($this->scratchA), mOpReg($this->scratchA)])
-            $out [] = mInst("mach.add", [mOpReg($this->scratchA), mOpReg($this->scratchA), mOpReg($this->scratchA)])
-            $out [] = mInst("mach.add", [mOpReg($this->scratchA), mOpReg($this->scratchA), mOpReg($this->scratchA)])
-            $out [] = mInst("mach.add", [mOpReg($this->scratchB), mOpReg($this->scratchB), mOpReg($this->scratchA)])
+            NativeWireOperand $index = $inst->args [0]
+            guard ($index->kind == 1 && $index->intVal >= 0 && $index->intVal < 19) : {
+                throw "JOSS-SEL-009: se requiere un índice constante válido de memoria"
+            }
             int $dst = $this->resolveDestReg($inst->dest)
-            $out [] = mInst("mach.load_mem", [mOpReg($dst), mOpReg($this->scratchB), mOpImm(0)])
+            int $stat = $index->intVal
+            ($stat == 12) ? {
+                $out [] = mInst("mach.mov_imm", [mOpReg($dst), mOpImm($this->abi->pageAlign)])
+            } : {
+                array<int> $offsets = [8, 16, 24, 32, 40, 48, 0, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120]
+                string $record = ($stat < 6) ? "__rt_gc_head" : "__rt_gc_metrics"
+                $out [] = mInst("mach.load_data", [mOpReg($dst), mOpData($record, $offsets [$stat])])
+            }
             $this->storeRegIntoDest($out, $inst->dest, $dst)
             return
         }
         ($inst->extra == "" && $inst->callee == "joss_memory_gc_collect_raw") ? {
-            (isset($this->definedFuncs ["__joss_managed_heap_sweep"])) ? {
-                $out [] = mInst("mach.call_label", [mOpLabel("fn___joss_managed_heap_sweep")])
-                $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
-            } : {
-                int $dst = $this->resolveDestReg($inst->dest)
-                $out [] = mInst("mach.mov_imm", [mOpReg($dst), mOpImm(0)])
-                $this->storeRegIntoDest($out, $inst->dest, $dst)
+            guard (isset($this->definedFuncs ["__joss_managed_heap_sweep"]) && isset($this->definedFuncs ["__joss_gc_mark_native"])) : {
+                throw "JOSS-SEL-009: faltan las funciones de marcado o barrido del GC"
             }
+            $this->needsCollector = true
+            $out [] = mInst("mach.call_label", [mOpLabel("__joss_rt_collect")])
+            $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
             return
         }
         ($inst->extra == "" && $inst->callee == "joss_memory_rss_raw") ? {
@@ -1686,6 +1826,12 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         return
     }
     ($op == "call_runtime") ? {
+        ($inst->callee == "joss_register_plugin_dispatcher") ? {
+            guard ($this->pluginDispatcher != "" && count($inst->args) == 1 && $inst->args [0]->kind == 8 && $inst->args [0]->strVal == $this->pluginDispatcher) : {
+                throw "JOSS-SEL-009: el registro no coincide con el despachador de plugins"
+            }
+            return
+        }
         (isset($this->definedFuncs [$inst->callee]) || isset($this->definedFuncs ["__" . $inst->callee])) ? {
             string $target = isset($this->definedFuncs [$inst->callee]) ? $inst->callee : ("__" . $inst->callee)
             int $maxRegArgs = count($this->abi->argRegs)

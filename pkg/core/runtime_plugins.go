@@ -390,8 +390,6 @@ func (r *Runtime) AutoloadPlugins(projectRoot string) {
 					if !strings.Contains(err.Error(), "ya registrado") {
 						fmt.Printf("[Plugin Autoload] Error cargando %s: %v\n", path, err)
 					}
-				} else {
-					fmt.Printf("[Plugin Autoload] Plugin cargado desde %s\n", path)
 				}
 			}
 			return nil

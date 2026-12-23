@@ -2049,6 +2049,20 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			return dest, nil
 		}
 
+		// Typed map reads retain their tags for null and identity tests. For
+		// ordering, compare scalar payloads instead of their storage addresses.
+		switch e.Operator {
+		case "<", "<=", ">", ">=", "<=>":
+			if left.Type().Kind == TypeKindMixed && right.Type().Kind == TypeKindMixed && l.prep != nil && l.prep.Facts != nil {
+				lt := l.prep.Facts.InferredTypes[e.Left]
+				rt := l.prep.Facts.InferredTypes[e.Right]
+				if lt.Kind == rt.Kind && (lt.Kind == typesystem.Int || lt.Kind == typesystem.Float) {
+					target := l.mapTypeSystemType(lt)
+					left = l.unboxIfTyped(left, target)
+					right = l.unboxIfTyped(right, target)
+				}
+			}
+		}
 		strictWithMixed := (e.Operator == "===" || e.Operator == "!==") &&
 			(left.Type().Kind == TypeKindMixed || right.Type().Kind == TypeKindMixed)
 		if !strictWithMixed && (left.Type().Kind == TypeKindDecimal || right.Type().Kind == TypeKindDecimal) {
@@ -3453,11 +3467,16 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		if builtinCandidate && calleeName == "intval" && len(args) == 1 && args[0].Type().IsInteger() {
 			return args[0], nil
 		}
-		if builtinCandidate && (calleeName == "strval" || calleeName == "to_string") && len(args) == 1 && args[0].Type().IsInteger() {
-			strDest := l.currentFn.NewTemp(TypeString, "i64_str")
+		if builtinCandidate && (calleeName == "strval" || calleeName == "to_string") && len(args) == 1 && (args[0].Type().IsInteger() || args[0].Type().Kind == TypeKindF64) {
+			// Preserve unboxed numeric types until the corresponding Joss formatter.
+			formatter := "joss_i64_to_str"
+			if args[0].Type().Kind == TypeKindF64 {
+				formatter = "joss_f64_to_string"
+			}
+			strDest := l.currentFn.NewTemp(TypeString, "number_str")
 			l.currBlock.AddInstruction(&CallRuntimeInst{
 				Dest: strDest,
-				Func: "joss_i64_to_str",
+				Func: formatter,
 				Args: []Value{args[0]},
 			})
 			return strDest, nil

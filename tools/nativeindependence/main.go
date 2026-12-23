@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"syscall"
+	"time"
 )
 
 func executable(name string) string {
@@ -32,7 +34,7 @@ func run(suites bool) (err error) {
 		return err
 	}
 	defer func() {
-		err = errors.Join(err, os.RemoveAll(dir))
+		err = errors.Join(err, removeTemporaryTree(dir))
 	}()
 	src := filepath.Join(dir, "src")
 	cache := filepath.Join(dir, "cache")
@@ -46,7 +48,12 @@ func run(suites bool) (err error) {
 	}
 	var suiteErr error
 	if suites {
-		suiteErr = runSuites(goCmd)
+		// A fixture error must not suppress the other suites or CLI probes.
+		fixtureErr := installFixturePlugins(filepath.Join(src, josSecurityDir))
+		if fixtureErr != nil {
+			fmt.Println("JosSecurity dependencies:", fixtureErr)
+		}
+		suiteErr = errors.Join(fixtureErr, runSuites(goCmd))
 	}
 	if err := isolateCLI(dir); err != nil {
 		return errors.Join(suiteErr, err)
@@ -54,9 +61,20 @@ func run(suites bool) (err error) {
 	return errors.Join(suiteErr, probe(dir, cli))
 }
 
+// Windows can briefly retain a handle to a Go cache directory after go test
+// exits. Retry only sharing violations and preserve any persistent error.
+func removeTemporaryTree(dir string) error {
+	err := os.RemoveAll(dir)
+	for delay := 50 * time.Millisecond; runtime.GOOS == "windows" && errors.Is(err, syscall.Errno(32)) && delay <= time.Second; delay *= 2 {
+		time.Sleep(delay)
+		err = os.RemoveAll(dir)
+	}
+	return err
+}
+
 func isolateCLI(dir string) error {
 	for _, folder := range []string{"src", "cache"} {
-		if err := os.RemoveAll(filepath.Join(dir, folder)); err != nil {
+		if err := removeTemporaryTree(filepath.Join(dir, folder)); err != nil {
 			return err
 		}
 	}

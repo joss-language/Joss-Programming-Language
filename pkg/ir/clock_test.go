@@ -2,6 +2,27 @@ package ir
 
 import "testing"
 
+func TestLocalOffsetClockIsolation(t *testing.T) {
+	for _, os := range []string{"windows", "linux", "android", "darwin"} {
+		t.Run(os, func(t *testing.T) {
+			var labels, owners []string
+			err := EmitClockOwners(NewProgram("offset"), os, false, false, true,
+				func(label string) { labels = append(labels, label) },
+				func(fn *Function) error {
+					owners = append(owners, fn.Name)
+					return nil
+				})
+			want := "__joss_posix_local_offset"
+			if os == "windows" {
+				want = "__joss_windows_local_offset"
+			}
+			if err != nil || len(labels) != 1 || labels[0] != "fn___joss_local_utc_offset" || len(owners) != 1 || owners[0] != want {
+				t.Fatal(err, labels, owners)
+			}
+		})
+	}
+}
+
 func TestWindowsClockIsolation(t *testing.T) {
 	for _, tc := range []struct {
 		seconds, precise bool

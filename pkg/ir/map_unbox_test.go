@@ -6,6 +6,46 @@ import (
 	"github.com/jossecurity/joss/pkg/ir"
 )
 
+func TestMapOrderUsesNumericPayloads(t *testing.T) {
+	prepared := preparedForPipeline(t, `
+public func compareInt(map<string, int> $values): bool {
+    return $values["left"] > $values["right"]
+}
+public func compareFloat(map<string, float> $values): bool {
+    return $values["left"] <= $values["right"]
+}
+public func main(): int {
+    map<string, int> $ints = {"left": 2, "right": 1}
+    map<string, float> $floats = {"left": -1.5, "right": 0.5}
+    return (compareInt($ints) && compareFloat($floats)) ? 0 : 1
+}
+`)
+	if prepared.HasErrors() {
+		t.Fatal(prepared.Diagnostics)
+	}
+	prog, err := ir.LowerAndVerify(prepared, "ordered_map", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, typ := range map[string]ir.Type{"compareInt": ir.TypeI64, "compareFloat": ir.TypeF64} {
+		found := false
+		fn := prog.Functions[name]
+		if fn == nil {
+			t.Fatalf("missing function %s", name)
+		}
+		for _, block := range fn.Blocks {
+			for _, inst := range block.Instructions {
+				if cmp, ok := inst.(*ir.CompareInst); ok && cmp.Left.Type().Equal(typ) && cmp.Right.Type().Equal(typ) {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("%s missing comparison of %s operands", name, typ)
+		}
+	}
+}
+
 func TestMapScalarBooleanLookupUsesMixedAndIsTruthy(t *testing.T) {
 	prepared := preparedForPipeline(t, `
 public func probeBool(bool $flag): int {

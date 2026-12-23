@@ -2,9 +2,44 @@
 // for both architectures. FILETIME occupies one aligned 64-bit word.
 extern "win64" library "KERNEL32.dll" {
 private func GetSystemTimeAsFileTime(explicit * int $ticks): void
+private func GetTimeZoneInformation(int $info): int
 }
 
-private func __joss_windows_time(): int {
+// TIME_ZONE_INFORMATION contains signed 32-bit biases in minutes.
+// The system selects StandardBias or DaylightBias for the current date.
+private func __joss_windows_local_offset(): int {
+    int $minutes = 0
+    unsafe {
+        int $info = __joss_os_alloc_pages(176)
+        guard ($info > 0) : {
+            throw "Windows timezone allocation failed"
+        }
+        int $zone = GetTimeZoneInformation($info)
+        explicit * int $base = $info
+        $minutes = __joss_bit_and(* $base, 4294967295)
+        ($minutes >= 2147483648) ? {
+            $minutes = $minutes - 4294967296
+        }
+        ($zone == 1 || $zone == 2) ? {
+            explicit * int $adjustment = $info + (($zone == 1) ? 80 : 168)
+            int $word = * $adjustment
+            ($zone == 1) ? {
+                $word = $word >> 32
+            }
+            int $extra = __joss_bit_and($word, 4294967295)
+            ($extra >= 2147483648) ? {
+                $extra = $extra - 4294967296
+            }
+            $minutes = $minutes + $extra
+        }
+        guard (__joss_os_free_pages($info, 176) == 0 && $zone >= 0 && $zone <= 2) : {
+            throw "Windows timezone conversion failed"
+        }
+    }
+    return - $minutes * 60
+}
+
+private func __joss_windows_time() : int {
     int $ticks = 0
     unsafe {
         explicit * int $sample = & $ticks
@@ -14,7 +49,7 @@ private func __joss_windows_time(): int {
     return intval(floatval($ticks >> 7) / 78125.0) - 11644473600
 }
 
-private func __joss_windows_microtime(bool $asFloat = true): float {
+private func __joss_windows_microtime(bool $asFloat = true) : float {
     int $ticks = 0
     unsafe {
         explicit * int $sample = & $ticks

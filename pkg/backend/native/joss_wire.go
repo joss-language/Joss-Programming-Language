@@ -352,7 +352,10 @@ func scanRefsInBlocks(prog *ir.Program, fn *ir.Function, blocks []*ir.BasicBlock
 					case "joss_req_arena_resume":
 						refs["__joss_managed_arena_resume"] = true
 					case "joss_req_arena_reset":
-						refs["__joss_managed_arena_reset"] = true
+						refs["__joss_managed_arena_detach"] = true
+						refs["__joss_managed_request_take"] = true
+						refs["__joss_managed_heap_promote"] = true
+						refs["__joss_managed_arena_finish"] = true
 					case "joss_memory_arena_used_raw":
 						refs["__joss_managed_arena_used"] = true
 					case "joss_owned_scope_begin":
@@ -441,7 +444,19 @@ func attachManagedRuntimeForWire(prog *ir.Program, target Target) ([]*ir.Functio
 		if referenced("joss_memory_rss_raw") && (target.OS == "linux" || target.OS == "android") {
 			refs["__joss_parse_statm_pages"] = true
 		}
-		if referenced("__joss_managed_alloc", "__joss_os_alloc", "__joss_gc_alloc", "joss_channel_lock_new") {
+		if referenced("joss_memory_gc_collect_raw") {
+			refs["__joss_managed_heap_sweep"] = true
+		}
+		if referenced("__joss_gc_alloc", "__joss_managed_alloc") {
+			refs["__joss_managed_heap_allocate"] = true
+			refs["__joss_managed_heap_release"] = true
+			refs["__joss_managed_arena_reset"] = true
+			refs["__joss_managed_arena_allocate"] = true
+		}
+		if referenced("joss_channel_lock_new") {
+			refs["__joss_mutex_new"] = true
+		}
+		if referenced("__joss_os_alloc") {
 			refs["__joss_managed_arena_allocate"] = true
 			refs["__joss_managed_arena_reset"] = true
 		}
@@ -468,7 +483,7 @@ func attachManagedRuntimeForWire(prog *ir.Program, target Target) ([]*ir.Functio
 		if err := ir.EmitTimers(prog, referenced("fn_sleep", "sleep"), referenced("fn_usleep", "usleep"), registerLabel, emitFn); err != nil {
 			return nil, nil, err
 		}
-		if err := ir.EmitClock(prog, target.OS, referenced("fn_time", "time"), referenced("fn_microtime", "microtime"), registerLabel, emitFn); err != nil {
+		if err := ir.EmitClockOwners(prog, target.OS, referenced("fn_time", "time"), referenced("fn_microtime", "microtime"), referenced("__joss_local_utc_offset"), registerLabel, emitFn); err != nil {
 			return nil, nil, err
 		}
 		if referenced("joss_print_mixed", "joss_to_string", "fn_to_string", "fn_strval",

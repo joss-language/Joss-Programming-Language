@@ -1,0 +1,49 @@
+extern "C" library "c" {
+private func pthread_key_create(explicit * int $key, int $destructor): int
+private func pthread_getspecific(int $key): int
+private func pthread_setspecific(int $key, int $value): int
+private func pthread_key_delete(int $key): int
+private func pthread_create(explicit * int $handle, int $attributes, int $entry, int $context): int
+private func pthread_join(int $handle, int $result): int
+}
+
+public func __joss_worker_launch(int $entry, int $context): int {
+    guard ($entry != 0 && $context != 0) : {
+        return 0
+    }
+    int $handle = 0
+    unsafe {
+        explicit * int $out = & $handle
+        (pthread_create($out, 0, $entry, $context) != 0) ? {
+            return 0
+        }
+    }
+    return $handle
+}
+
+public func __joss_worker_join(int $handle) : bool {
+    return $handle != 0 && pthread_join($handle, 0) == 0
+}
+
+// A zeroed word accommodates both 32-bit and 64-bit pthread_key_t.
+public func __joss_worker_key_new(): int {
+    int $key = 0
+    int $status = - 1
+    unsafe {
+        explicit * int $out = & $key
+        $status = pthread_key_create($out, 0)
+    }
+    return($status == 0) ? $key + 1 : 0
+}
+
+public func __joss_worker_context_set(int $key, int $context): bool {
+    return $key > 0 && pthread_setspecific($key - 1, $context) == 0
+}
+
+public func __joss_worker_context_get(int $key): int {
+    return($key > 0) ? pthread_getspecific($key - 1) : 0
+}
+
+public func __joss_worker_key_free(int $key): bool {
+    return $key > 0 && pthread_key_delete($key - 1) == 0
+}

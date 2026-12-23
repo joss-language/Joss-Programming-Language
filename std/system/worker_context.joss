@@ -1,0 +1,14 @@
+// A worker binds its active context for the lifetime of one task. The first
+// word points to the Future. The entry thread and idle workers have no task.
+public func __joss_worker_cancel_address(int $key): int {
+    int $context = __joss_worker_context_get($key)
+    guard ($context != 0) : {
+        return 0
+    }
+    int $future = 0
+    unsafe {
+        explicit * int $slot = $context
+        $future = * $slot
+    }
+    return($future != 0) ? $future + 40 : 0
+}

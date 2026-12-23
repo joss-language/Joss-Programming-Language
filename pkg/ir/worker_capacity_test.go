@@ -1,6 +1,35 @@
 package ir
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestWorkerContextOwners(t *testing.T) {
+	for target := range capacityLibraries {
+		osName, arch, _ := strings.Cut(target, "/")
+		p := NewProgram("context")
+		linked, err := LinkWorkerContext(p, osName, arch)
+		if err != nil {
+			t.Fatalf("%s: %v", target, err)
+		}
+		if len(p.Functions) != 0 || len(linked.Functions) != 7 {
+			t.Fatalf("%s: unexpected context functions", target)
+		}
+		if again, err := LinkWorkerContext(linked, osName, arch); err != nil || again != linked {
+			t.Fatalf("%s relink: %v", target, err)
+		}
+		if (osName == "windows") != strings.Contains(linked.Functions["__joss_worker_context_get"].SourceFile, ".windows.") {
+			t.Fatal(target)
+		}
+	}
+	if _, err := LinkWorkerContext(NewProgram("android"), "android", "arm64"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LinkWorkerContext(NewProgram("bad"), "android", "amd64"); err == nil {
+		t.Fatal("accepted unsupported target")
+	}
+}
 
 func TestWorkerCapacityOwners(t *testing.T) {
 	for _, target := range [][2]string{

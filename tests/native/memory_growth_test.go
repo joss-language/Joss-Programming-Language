@@ -132,6 +132,7 @@ func managedHeapProbeSource(t *testing.T) string {
 		"__joss_os_free_pages", "probeFree",
 		"__joss_managed_heap_link", "probeLink",
 		"__joss_managed_heap_sweep", "probeSweep",
+		"__joss_managed_heap_release", "probeReleaseHeap",
 		"__joss_managed_request_take", "probeTake",
 		"__joss_managed_heap_promote", "probePromote",
 		"__joss_managed_heap_allocate", "probeHeap",
@@ -143,9 +144,38 @@ private func failMapping(int $bytes): int { return 0 }
 private func probeFree(int $base, int $bytes): int {
     __joss_mem_write_word($base, $bytes)
     __joss_mem_write_word($base + 8, __joss_mem_read_word($base + 8) + 1)
-    return 1
+    // Match NativePageABI: zero means the mapping was released.
+    return 0
 }
 `
+}
+
+func TestNativeHeapReleaseIncludesRecycledSlabs(t *testing.T) {
+	source := managedHeapProbeSource(t) + `
+public func main(): int {
+    int $state = __joss_raw_allocate(88, 1)
+    int $first = __joss_raw_allocate(262144, 1)
+    int $second = __joss_raw_allocate(262144, 1)
+    int $large = __joss_raw_allocate(8192, 1)
+    guard ($state != 0 && $first != 0 && $second != 0 && $large != 0) : { return 1 }
+    __joss_mem_write_word($state, $large)
+    __joss_mem_write_word($large + 8, 8168)
+    __joss_mem_write_word($large + 16, 10)
+    __joss_mem_write_word($state + 64, $first)
+    __joss_mem_write_word($state + 80, $second + 262136)
+    __joss_mem_write_word($second + 262136, $first + 262136)
+    guard (probeReleaseHeap($state) == 1 && probeReleaseHeap($state) == 1) : { return 2 }
+    guard (__joss_mem_read_word($large) == 8192 && __joss_mem_read_word($large + 8) == 8169) : { return 3 }
+    guard (__joss_mem_read_word($first) == 262144 && __joss_mem_read_word($first + 8) == 1) : { return 4 }
+    guard (__joss_mem_read_word($second) == 262144 && __joss_mem_read_word($second + 8) == 1) : { return 5 }
+    guard (__joss_mem_read_word($state + 64) == 0 && __joss_mem_read_word($state + 80) == 0) : { return 6 }
+    __joss_raw_release($large)
+    __joss_raw_release($second)
+    __joss_raw_release($first)
+    __joss_raw_release($state)
+    return 0
+}`
+	assertNativeProbeSuccess(t, lowerTestProgram(t, source, "<std/mem/release_probe.joss>", backend.HostTarget(), true))
 }
 
 func TestNativeRequestArenaSwitch(t *testing.T) {
@@ -275,6 +305,93 @@ public func main(): int {
 	assertNativeProbeSuccess(t, lowerTestProgram(t, source, "<std/mem/reuse_probe.joss>", backend.HostTarget(), true))
 }
 
+func TestNativeWorkerThreadIsolation(t *testing.T) {
+	const source = `
+private func workerEntry(int $record): int {
+    guard ($record != 0) : { return 0 }
+    int $key = __joss_mem_read_word($record)
+    guard (__joss_worker_context_get($key) == 0) : { return 1 }
+    guard (__joss_worker_context_set($key, $record + 8)) : { return 2 }
+    int $cancel = __joss_worker_cancel_address($key)
+    guard (__joss_worker_context_set($key, 0)) : { return 3 }
+    __joss_mem_write_word($record + 16, $cancel)
+    return 0
+}
+public func main(): int {
+    int $key = __joss_worker_key_new()
+    int $record = __joss_raw_allocate(128, 1)
+    guard ($key > 0 && $record != 0) : { return 1 }
+    __joss_mem_write_word($record, $key)
+    __joss_mem_write_word($record + 8, $record + 24)
+    guard (__joss_worker_context_set($key, $record)) : { return 2 }
+    int $thread = __joss_worker_launch(workerEntry(0), $record)
+    guard ($thread != 0 && __joss_worker_join($thread)) : { return 3 }
+    guard (__joss_mem_read_word($record + 16) == $record + 64) : { return 4 }
+    guard (__joss_worker_context_get($key) == $record) : { return 5 }
+    guard (__joss_worker_context_set($key, 0) && __joss_worker_key_free($key)) : { return 6 }
+    __joss_raw_release($record)
+    return 0
+}`
+	prog := lowerTestProgram(t, source, "<std/mem/worker_thread_probe.joss>", backend.HostTarget(), true)
+	// The scheduler supplies a native entry address. Keep this out of the
+	// public language and bind the verified function symbol in test IR.
+	bound := 0
+	for _, block := range prog.Functions["main"].Blocks {
+		for _, inst := range block.Instructions {
+			if call, ok := inst.(*ir.CallInst); ok && call.Callee == "__joss_worker_launch" {
+				call.Args[0] = ir.NewConstFnPtr("workerEntry", ir.TypeI64)
+				bound++
+			}
+		}
+	}
+	if bound != 1 {
+		t.Fatalf("worker entry bindings: %d", bound)
+	}
+	if err := ir.NewVerifier().Verify(prog); err != nil {
+		t.Fatal(err)
+	}
+	assertNativeProbeSuccess(t, prog)
+}
+
+func TestNativeWorkerContextLifecycle(t *testing.T) {
+	const source = `
+public func main(): int {
+    guard (__joss_worker_context_get(0) == 0 && !__joss_worker_context_set(0, 123) && !__joss_worker_key_free(0)) : { return 1 }
+    int $key = __joss_worker_key_new()
+    guard ($key > 0 && __joss_worker_cancel_address($key) == 0) : { return 2 }
+    int $other = __joss_worker_key_new()
+    guard ($other > 0 && $other != $key) : { return 3 }
+    int $context = __joss_raw_allocate(96, 1)
+    guard ($context != 0) : { return 4 }
+    __joss_mem_write_word($context, $context + 8)
+    guard (__joss_worker_context_set($key, $context)) : { return 5 }
+    guard (__joss_worker_cancel_address($key) == $context + 48 && __joss_worker_cancel_address($other) == 0) : { return 6 }
+    guard (__joss_worker_context_set($key, 0) && __joss_worker_cancel_address($key) == 0) : { return 7 }
+    __joss_raw_release($context)
+    guard (__joss_worker_key_free($other) && __joss_worker_key_free($key)) : { return 8 }
+    return 0
+}`
+	assertNativeProbeSuccess(t, lowerTestProgram(t, source, "<std/mem/worker_context_probe.joss>", backend.HostTarget(), true))
+}
+
+func TestNativeClassTagLiteralIdentity(t *testing.T) {
+	const source = `
+private func classTag(): int {
+    int $tag = 0
+    unsafe { $tag = joss_storage_base("JossNativeChannel") }
+    return $tag
+}
+public func main(): int {
+    int $tag = classTag()
+    unsafe {
+        guard ($tag != 0 && $tag == joss_storage_base("JossNativeChannel")) : { return 1 }
+        guard ($tag != joss_storage_base("JossNativeChannelOther")) : { return 2 }
+    }
+    return 0
+}`
+	assertNativeProbeSuccess(t, lowerTestProgram(t, source, "<std/mem/class_tag_probe.joss>", backend.HostTarget(), true))
+}
+
 func TestNativeSharedRequestPromotion(t *testing.T) {
 	source := managedHeapProbeSource(t) + `
 public func main(): int {
@@ -300,7 +417,9 @@ public func main(): int {
     __joss_mem_write_word($b + 48, 8192)
     __joss_mem_write_word($b + 56, 123)
     __joss_mem_write_word($slot, 1)
-    guard (probeTake($slot, $arena) == 0 && __joss_mem_read_word($slot) == 0 && __joss_mem_read_word($arena) == $b + 24) : { return 2 }
+    int $privateArena = probeTake($slot, $arena)
+    probePromote($privateArena, $heap, $metrics)
+    guard ($privateArena == 0 && __joss_mem_read_word($slot) == 0 && __joss_mem_read_word($arena) == $b + 24) : { return 2 }
     __joss_mem_write_word($slot, 2)
     int $shared = probeTake($slot, $arena)
     guard ($shared == $arena && probeTake($slot, $arena) == 0) : { return 3 }
@@ -408,7 +527,7 @@ func TestNativeHeapSweepRetainsFailedRelease(t *testing.T) {
     guard ($bytes == 4096) : { throw "release size" }
     (__joss_mem_read_word($base + 24) == 1) ? {
         __joss_mem_write_word($base + 24, 0)
-        return 0
+        return -1
     }
 `, 1) + `
 int $heap = JossOS::allocRaw(12288)

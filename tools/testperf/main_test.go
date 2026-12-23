@@ -6,6 +6,20 @@ import (
 	"testing"
 )
 
+func TestInterruptedPackageReportsOnlyItsUnfinishedTests(t *testing.T) {
+	const events = `{"Action":"run","Package":"p/sub","Test":"TestOther"}
+{"Action":"run","Package":"p","Test":"TestSkip"}
+{"Action":"skip","Package":"p","Test":"TestSkip"}
+{"Action":"run","Package":"p","Test":"TestProbe"}
+{"Action":"output","Package":"p","Test":"TestProbe","Output":"panic: test timed out\n"}
+{"Action":"fail","Package":"p"}`
+	var out strings.Builder
+	_, err := collect(strings.NewReader(events), &out)
+	if err == nil || out.String() != "Unfinished test: p/TestProbe\npanic: test timed out\n" {
+		t.Fatalf("got %q, err %v", out.String(), err)
+	}
+}
+
 func TestAllSubtestsAndMedian(t *testing.T) {
 	const events = `{"Action":"pass","Package":"p","Test":"TestCodec/json","Elapsed":2.4}
 {"Action":"pass","Package":"p","Test":"TestCodec","Elapsed":3}

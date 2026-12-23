@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,6 +52,23 @@ func suiteInput(name string) bool {
 }
 
 var integrationTests = []string{
+	"TestNative_OwnedScopeRestoresRequestArena",
+	"TestNative_CacheSnapshotSurvivesRequestReset",
+	"TestNative_MemorySessionSnapshotsEvictLeastRecentlyUsed",
+	"TestNative_MemoryCollectionWaitsForActiveArena",
+	"TestNativeHeapReleaseIncludesRecycledSlabs",
+	"TestNativeClassTagLiteralIdentity",
+	"TestNativeSharedRequestPromotion",
+	"TestNativeHeapSweepRetainsFailedRelease",
+	"TestNative_RuntimeGCCollectsUnreachableCycleThroughJossTrace",
+	"TestNative_RuntimeGCReportsReservedReusableAndReleasedMemory",
+	"TestNative_RuntimeGCPreservesRegisteredStaticRootsThroughJossScanner",
+	"TestNativeFloatFormattingPreservesNumericType",
+	"TestDifferential_TypedMapOrder",
+	"TestNative_MemoryWorkerCapacity",
+	"TestNativeWorkerContextLifecycle",
+	"TestNativeWorkerThreadIsolation",
+	"TestNativeSystemNowUsesPureJossOwner",
 	"TestNativeWebApp_TutorialWeb_LiveHTTP",
 	"TestNativeWebSocketConnectionCallbacks",
 	"TestNative_PluginJPCompilationAndCall",
@@ -65,6 +81,8 @@ var integrationTests = []string{
 	"TestNative_GranDB_RealSQLiteCRUD",
 	"TestDifferential_PureJossAuthUnauthenticatedPolicies",
 	"TestNative_ParallelAsyncAwaitMatchesReference",
+	"TestDifferential_ChannelRequestPublication",
+	"TestDifferential_ChannelBufferedSelect",
 	"TestDifferential_NativeChannelLifecycle",
 }
 
@@ -118,8 +136,18 @@ func runSuites(goCmd goRunner) error {
 		fmt.Printf("clean suite %s %s\n", suite.pkg, suite.pattern)
 		cmd := goCmd("test", "-count=1", "-json", "-timeout=25m", "-run", suite.pattern, suite.pkg)
 		cmd.Stderr = os.Stderr
-		output, err := cmd.Output()
-		if result := errors.Join(err, suiteResults(bytes.NewReader(output), suite.required)); result != nil {
+		// Stream test names immediately so a blocked subprocess is visible in CI.
+		output, err := cmd.StdoutPipe()
+		if err != nil {
+			return errors.Join(errors.Join(failures...), err)
+		}
+		if err := cmd.Start(); err != nil {
+			return errors.Join(errors.Join(failures...), err)
+		}
+		report := suiteResults(output, suite.required)
+		// Drain any remaining input after a malformed event before waiting.
+		_, drainErr := io.Copy(io.Discard, output)
+		if result := errors.Join(report, drainErr, cmd.Wait()); result != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", suite.pkg, result))
 		}
 	}

@@ -71,6 +71,9 @@ jobs:
       - name: Check binary streams, environment, SQLite and listener cleanup
         if: ${{ !cancelled() }}
         run: go test -v -count=1 -timeout=15m ./tests/native ./cmd/joss -run '^Test(NativeBinaryStreams|Differential_FileBytes|WindowsEnvironmentLeafIsolation|Phase52EnvironmentAndTimer|Differential_TimerUnits|Native_GranDB_RealSQLiteCRUD|NativeSocketListenHonorsIPv4Host|NativeSocketListenReleasesFailedBindDescriptors|PrepareServerDatabaseDefaultsToSQLite)$'
+      - name: Check worker context and buffered channels independently of task launch
+        if: ${{ !cancelled() }}
+        run: go test -v -count=1 -timeout=5m ./tests/native -run '^Test(NativeWorkerContextLifecycle|NativeWorkerThreadIsolation|NativeClassTagLiteralIdentity|NativeSharedRequestPromotion|Differential_ChannelRequestPublication|Differential_ChannelBufferedSelect)$'
       - name: Check parallel tasks and channel lifecycle
         if: ${{ !cancelled() }}
         run: go test -v -count=1 -timeout=8m ./tests/native -run '^Test(Native_ParallelAsyncAwaitMatchesReference|Differential_NativeChannelLifecycle)$'

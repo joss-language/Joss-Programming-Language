@@ -238,14 +238,41 @@ func compileAndRunNativeMemoryProbe(t *testing.T, name, src string) (string, str
 	}); err != nil {
 		t.Fatalf("native build failed: %v\nIR:\n%s", err, irProg.Dump())
 	}
-	cmd := exec.Command(outPath)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, outPath)
+	cmd.WaitDelay = 2 * time.Second
 	var stdout, stderr strings.Builder
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			t.Fatalf("native memory probe %s exceeded 60s: %v", name, ctx.Err())
+		}
 		t.Fatalf("native execution failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
 	}
 	return stdout.String(), stderr.String()
+}
+
+func TestNative_OwnedScopeRestoresRequestArena(t *testing.T) {
+	const source = `
+joss_req_arena_begin()
+string $body = str_repeat("a", 1600)
+int $before = Memory::arenaUsed()
+int $scope = joss_owned_scope_begin()
+string $copy = str_repeat("b", 2300)
+int $during = Memory::arenaUsed()
+joss_owned_scope_end($scope)
+int $after = Memory::arenaUsed()
+joss_req_arena_reset()
+bool $retained = strlen($copy) == 2300 && $copy == str_repeat("b", 2300)
+joss_owned_scope_destroy($scope)
+print($scope != 0 && $before >= 1600 && $during >= 2300 && $before == $after && $retained && Memory::arenaUsed() == 0)
+`
+	out, stderr := compileAndRunNativeMemoryProbe(t, "<std/mem/owned_scope_probe.joss>", source)
+	if strings.TrimSpace(out) != "true" || stderr != "" {
+		t.Fatalf("request scope restoration failed: stdout=%q stderr=%q", out, stderr)
+	}
 }
 
 func TestNative_CacheSnapshotSurvivesRequestReset(t *testing.T) {

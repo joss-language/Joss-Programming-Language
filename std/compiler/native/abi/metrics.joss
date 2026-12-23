@@ -1,6 +1,103 @@
 // Consultas físicas que usan buffers de duración limitada al marco nativo.
 // El contrato de Memory::rss reserva cero para una muestra no disponible.
 public class NativeMetricsABI {
+    // Explicit GC allocations must survive the current request. Ordinary
+    // allocations use the active arena, or the shared heap outside a request.
+    public static func allocate(NativeIRSelector $selector): NativeMachineFunction {
+        NativeABIDescriptor $abi = $selector->abi
+        int $a0 = $abi->argRegs [0]
+        int $a1 = $abi->argRegs [1]
+        int $ret = $abi->returnReg
+        int $tmp = $selector->scratchA
+        return new NativeMachineFunction("__joss_rt_heap_alloc", 96, 8, [
+        new NativeMachineBlock("entry", [
+        mInst("mach.prologue", [mOpImm(96)]),
+        mInst("mach.cmp_imm_jcc", [mOpReg($a1), mOpImm(0), mOpLabel("heap")], 64, 0),
+        mInst("mach.load_data", [mOpReg($tmp), mOpData("__rt_active_arena", 0)]),
+        mInst("mach.cmp_imm_jcc", [mOpReg($tmp), mOpImm(0), mOpLabel("heap")], 64, 0),
+        mInst("mach.call_label", [mOpLabel("__joss_rt_raw_alloc")]),
+        mInst("mach.epilogue", [])
+        ]),
+        new NativeMachineBlock("heap", [
+        mInst("mach.store_slot", [mOpSlot(8), mOpReg($a0)]),
+        mInst("mach.lea_data", [mOpReg($a0), mOpData("__rt_heap_lock", 0)]),
+        mInst("mach.call_label", [mOpLabel("__joss_rt_spin_lock")]),
+        mInst("mach.load_slot", [mOpReg($a0), mOpSlot(8)]),
+        mInst("mach.lea_data", [mOpReg($a1), mOpData("__rt_gc_head", 0)]),
+        mInst("mach.lea_data", [mOpReg($abi->argRegs [2]), mOpData("__rt_gc_metrics", 0)]),
+        mInst("mach.mov_imm", [mOpReg($abi->argRegs [3]), mOpImm($abi->pageAlign)]),
+        mInst("mach.call_label", [mOpLabel("fn___joss_managed_heap_allocate")]),
+        mInst("mach.store_slot", [mOpSlot(8), mOpReg($ret)]),
+        mInst("mach.lea_data", [mOpReg($a0), mOpData("__rt_heap_lock", 0)]),
+        mInst("mach.call_label", [mOpLabel("__joss_rt_spin_unlock")]),
+        mInst("mach.load_slot", [mOpReg($ret), mOpSlot(8)]),
+        mInst("mach.epilogue", [])
+        ])
+        ])
+    }
+
+    public static func collect(NativeIRSelector $selector): NativeMachineFunction {
+        NativeABIDescriptor $abi = $selector->abi
+        int $a0 = $abi->argRegs [0]
+        int $a1 = $abi->argRegs [1]
+        int $ret = $abi->returnReg
+        int $tmp = $selector->scratchA
+        int $statics = $selector->nextDataOffset - $selector->dataOffsets ["__rt_static_roots"]
+        // Three aligned half-open ranges: caller stack, globals and runtime roots.
+        array<NativeMachineInstruction> $ops = [
+        mInst("mach.prologue", [mOpImm(128)]),
+        mInst("mach.load_data", [mOpReg($tmp), mOpData("__rt_active_arena", 0)]),
+        mInst("mach.cmp_imm_jcc", [mOpReg($tmp), mOpImm(0), mOpLabel("defer_gc")], 64, 1),
+        mInst("mach.lea_data", [mOpReg($a0), mOpData("__rt_heap_lock", 0)]),
+        mInst("mach.call_label", [mOpLabel("__joss_rt_spin_lock")]),
+        mInst("mach.store_slot", [mOpSlot(48), mOpReg($abi->frameReg)]),
+        mInst("mach.load_data", [mOpReg($tmp), mOpData("__rt_stack_bottom", 0)]),
+        mInst("mach.store_slot", [mOpSlot(40), mOpReg($tmp)]),
+        mInst("mach.lea_data", [mOpReg($tmp), mOpData("__rt_static_roots", 8)]),
+        mInst("mach.store_slot", [mOpSlot(32), mOpReg($tmp)]),
+        mInst("mach.lea_data", [mOpReg($tmp), mOpData("__rt_static_roots", $statics)]),
+        mInst("mach.store_slot", [mOpSlot(24), mOpReg($tmp)]),
+        mInst("mach.lea_data", [mOpReg($tmp), mOpData("__rt_exc_val", 0)]),
+        mInst("mach.store_slot", [mOpSlot(16), mOpReg($tmp)]),
+        mInst("mach.lea_data", [mOpReg($tmp), mOpData("__rt_closure_target", 8)]),
+        mInst("mach.store_slot", [mOpSlot(8), mOpReg($tmp)]),
+        mInst("mach.load_data", [mOpReg($a0), mOpData("__rt_gc_head", 0)]),
+        mInst("mach.load_data", [mOpReg($a1), mOpData("__rt_gc_head", 8)]),
+        mInst("mach.addr_slot", [mOpReg($abi->argRegs [2]), mOpSlot(48)]),
+        mInst("mach.mov_imm", [mOpReg($abi->argRegs [3]), mOpImm(3)])
+        ]
+        int $i = 4
+        while ($i < 6) {
+            ($i < count($abi->argRegs)) ? {
+                $ops [] = mInst("mach.mov_imm", [mOpReg($abi->argRegs [$i]), mOpImm(0)])
+            } : {
+                int $offset = $abi->shadowSpace + ($i - count($abi->argRegs)) * 8
+                $ops [] = mInst("mach.mov_imm", [mOpReg($tmp), mOpImm(0)])
+                $ops [] = mInst("mach.store_mem", [mOpReg($abi->stackReg), mOpImm($offset), mOpReg($tmp)])
+            }
+            $i++
+        }
+        $ops [] = mInst("mach.call_label", [mOpLabel("fn___joss_gc_mark_native")])
+        $ops [] = mInst("mach.cmp_imm_jcc", [mOpReg($ret), mOpImm(0), mOpLabel("unlock")], 64, 0)
+        $ops [] = mInst("mach.lea_data", [mOpReg($a0), mOpData("__rt_gc_head", 0)])
+        $ops [] = mInst("mach.lea_data", [mOpReg($a1), mOpData("__rt_gc_metrics", 0)])
+        $ops [] = mInst("mach.call_label", [mOpLabel("fn___joss_managed_heap_sweep")])
+        return new NativeMachineFunction("__joss_rt_collect", 128, 16, [
+        new NativeMachineBlock("entry", $ops),
+        new NativeMachineBlock("unlock", [
+        mInst("mach.store_slot", [mOpSlot(8), mOpReg($ret)]),
+        mInst("mach.lea_data", [mOpReg($a0), mOpData("__rt_heap_lock", 0)]),
+        mInst("mach.call_label", [mOpLabel("__joss_rt_spin_unlock")]),
+        mInst("mach.load_slot", [mOpReg($ret), mOpSlot(8)]),
+        mInst("mach.epilogue", [])
+        ]),
+        new NativeMachineBlock("defer_gc", [
+        mInst("mach.mov_imm", [mOpReg($ret), mOpImm(0)]),
+        mInst("mach.epilogue", [])
+        ])
+        ])
+    }
+
     public static func resident(NativeIRSelector $selector): NativeMachineFunction {
         NativeABIDescriptor $abi = $selector->abi
         int $a0 = $abi->argRegs [0]

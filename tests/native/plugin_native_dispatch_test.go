@@ -2,6 +2,8 @@ package native_test
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
 	"debug/elf"
 	"debug/pe"
 	"os"
@@ -27,15 +29,19 @@ func buildNativeTestJPArchive(t *testing.T, pluginName string, source string) []
 	if err != nil {
 		t.Fatalf("bytecode.Encode failed: %v", err)
 	}
-	jpBytes, err := pluginpkg.Build(pluginpkg.Metadata{
+	_, signingKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jpBytes, err := pluginpkg.BuildSigned(pluginpkg.Metadata{
 		Name:     pluginName,
 		Version:  "1.0.0",
 		Bytecode: "bytecode/main.jbc",
 	}, map[string][]byte{
 		"bytecode/main.jbc": bcBytes,
-	})
+	}, signingKey)
 	if err != nil {
-		t.Fatalf("pluginpkg.Build failed: %v", err)
+		t.Fatalf("pluginpkg.BuildSigned failed: %v", err)
 	}
 	return jpBytes
 }
@@ -184,5 +190,13 @@ public func main(): int {
 	want := "42\n22\n10\nHola Joss\nHola Native"
 	if got != want {
 		t.Fatalf("plugin binary stdout mismatch:\ngot:\n%s\nwant:\n%s\nbuild output:\n%s", got, want, string(buildOut))
+	}
+	jit := exec.Command(jossBin, "run", "main.joss")
+	jit.Dir = projectDir
+	var jitErr bytes.Buffer
+	jit.Stderr = &jitErr
+	jitOut, err := jit.Output()
+	if err != nil || jitErr.Len() != 0 || !bytes.Equal(jitOut, outBytes) {
+		t.Fatalf("plugin JIT/AOT mismatch: err=%v jit=%q stderr=%q isolated=%q", err, jitOut, jitErr.String(), outBytes)
 	}
 }

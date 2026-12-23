@@ -18,7 +18,8 @@ func collect(r io.Reader, out io.Writer) (map[string]float64, error) {
 	d := json.NewDecoder(r)
 	times := map[string]float64{}
 	failed := false
-	logs := map[string]string{}
+	type testID struct{ pkg, name string }
+	logs := map[testID]string{}
 	for {
 		var event struct {
 			Action, Package, Test, Output string
@@ -31,19 +32,31 @@ func collect(r io.Reader, out io.Writer) (map[string]float64, error) {
 		if err != nil {
 			return nil, err
 		}
+		key := testID{event.Package, event.Test}
 		switch event.Action {
+		case "run":
+			logs[key] = ""
+		case "skip":
+			delete(logs, key)
 		case "fail", "build-fail":
 			failed = true
-			key := event.Package + "/" + event.Test
 			fmt.Fprint(out, logs[key])
 			delete(logs, key)
+			// A package timeout can omit the final event for the active test.
+			if event.Test == "" {
+				for id, output := range logs {
+					if id.pkg == event.Package {
+						fmt.Fprintf(out, "Unfinished test: %s/%s\n%s", id.pkg, id.name, output)
+						delete(logs, id)
+					}
+				}
+			}
 		case "build-output":
 			fmt.Fprint(out, event.Output)
 		case "output":
 			if event.Test == "" {
 				fmt.Fprint(out, event.Output)
 			} else {
-				key := event.Package + "/" + event.Test
 				logs[key] += event.Output
 				if len(logs[key]) > 65536 {
 					logs[key] = logs[key][len(logs[key])-65536:]
@@ -52,7 +65,7 @@ func collect(r io.Reader, out io.Writer) (map[string]float64, error) {
 		case "pass":
 			if event.Test != "" {
 				times[event.Package+"/"+event.Test] = event.Elapsed
-				delete(logs, event.Package+"/"+event.Test)
+				delete(logs, key)
 			}
 		}
 	}

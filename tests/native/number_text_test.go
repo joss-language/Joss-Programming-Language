@@ -7,6 +7,18 @@ import (
 	"testing"
 )
 
+func TestNativeFloatFormattingPreservesNumericType(t *testing.T) {
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), `
+public func report(int $bytes): string {
+    float $mb = floatval($bytes) / 1048576.0
+    return strval($mb)
+}
+print(report(2621440))
+print(strval(-0.25))
+print(strval(42))
+`, "2.5000 -0.2500 42")
+}
+
 func TestPhase34FloatTruncation(t *testing.T) {
 	dir := t.TempDir()
 	source, err := os.ReadFile("testdata/phase3/truncation.joss")

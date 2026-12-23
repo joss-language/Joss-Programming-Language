@@ -61,6 +61,7 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 		result  Type
 	}{
 		{"__joss_managed_heap_sweep", nil, 2, TypeI64},
+		{"__joss_managed_heap_release", nil, 1, TypeI64},
 		{"__joss_managed_heap_link", nil, 4, TypeVoid},
 		{"__joss_managed_request_take", nil, 2, TypeI64},
 		{"__joss_managed_heap_promote", nil, 3, TypeVoid},

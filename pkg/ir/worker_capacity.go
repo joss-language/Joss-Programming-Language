@@ -11,9 +11,42 @@ import (
 
 const capacitySource = "<std/system/worker_capacity.joss>"
 
+const workerContextSource = "<std/system/worker_context.joss>"
+
+func workerContextPlatform(osName string) string {
+	if osName == "windows" {
+		return "<std/sys/worker_context.windows.joss>"
+	}
+	return "<std/sys/worker_context.posix.joss>"
+}
+
+func LinkWorkerContext(prog *Program, osName, arch string) (*Program, error) {
+	if osName == "android" && arch == "arm64" {
+		osName = "linux"
+	}
+	prepare := capacityLibraries[osName+"/"+arch]
+	if prepare == nil {
+		return nil, fmt.Errorf("unknown worker context target %s/%s", osName, arch)
+	}
+	source := workerContextPlatform(osName)
+	return linkRuntimeGroup(prog, prepare,
+		runtimeEntry{"__joss_worker_launch", source, TypeI64, []Type{TypeI64, TypeI64}},
+		runtimeEntry{"__joss_worker_join", source, TypeBool, []Type{TypeI64}},
+		runtimeEntry{"__joss_worker_key_new", source, TypeI64, nil},
+		runtimeEntry{"__joss_worker_key_free", source, TypeBool, []Type{TypeI64}},
+		runtimeEntry{"__joss_worker_context_set", source, TypeBool, []Type{TypeI64, TypeI64}},
+		runtimeEntry{"__joss_worker_context_get", source, TypeI64, []Type{TypeI64}},
+		runtimeEntry{"__joss_worker_cancel_address", workerContextSource, TypeI64, []Type{TypeI64}})
+}
+
 func newCapacityLibrary(osName, arch string) func() (*analyzer.PreparedProgram, error) {
 	return sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
 		paths := map[string]bool{capacitySource: true, "<std/sys/worker_capacity." + osName + ".joss>": true}
+		paths[workerContextSource] = true
+		paths[workerContextPlatform(osName)] = true
+		if osName == "windows" {
+			paths["<std/sys/win32.joss>"] = true
+		}
 		env := analyzer.NewEnvironment()
 		env.Builtins["__joss_bit_and"] = analyzer.Callable{Name: "__joss_bit_and", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
 		if osName == "linux" {

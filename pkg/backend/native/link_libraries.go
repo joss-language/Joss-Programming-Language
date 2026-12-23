@@ -212,6 +212,10 @@ func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[strin
 		if err != nil {
 			return nil, err
 		}
+		prog, err = ir.LinkWorkerContext(prog, target.OS, target.Arch)
+		if err != nil {
+			return nil, err
+		}
 		if programUsesAny(prog, "fn_sleep", "fn_usleep") {
 			prog, err = ir.LinkTaskTimer(prog)
 			if err != nil {

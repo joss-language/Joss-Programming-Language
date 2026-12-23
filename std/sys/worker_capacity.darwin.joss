@@ -1,7 +1,16 @@
-extern "C" library "" {
-private func joss_worker_active_cpus(): int
+extern "C" library "/usr/lib/libSystem.B.dylib" {
+private func sysctlbyname(string $name, explicit * int $result, explicit * int $size, int $newValue, int $newSize): int
 }
 
 public func __joss_worker_query(int $page): int {
-    return joss_worker_active_cpus()
+    int $active = 0
+    int $size = 4
+    unsafe {
+        explicit * int $value = & $active
+        explicit * int $length = & $size
+        guard (sysctlbyname("hw.activecpu", $value, $length, 0, 0) == 0 && $size == 4) : {
+            throw "Unable to read hw.activecpu"
+        }
+    }
+    return $active
 }

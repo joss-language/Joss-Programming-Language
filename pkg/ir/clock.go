@@ -18,28 +18,32 @@ var posixClockLibrary = clockLibrary(posixClockSource)
 func clockLibrary(source string) func() (*analyzer.PreparedProgram, error) {
 	return sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
 		env := analyzer.NewEnvironment()
-		for name, kind := range map[string]typesystem.Kind{"intval": typesystem.Int, "floatval": typesystem.Float} {
+		for name, kind := range map[string]typesystem.Kind{"intval": typesystem.Int, "floatval": typesystem.Float, "__joss_bit_and": typesystem.Int} {
 			env.Builtins[name] = analyzer.Callable{Name: name, ReturnType: typesystem.Type{Kind: kind}, Variadic: true}
 		}
-		paths := map[string]bool{source: true}
-		if source == posixClockSource {
-			paths[pagesSource] = true
-		}
+		paths := map[string]bool{source: true, pagesSource: true}
 		return prepareEmbeddedLibrary("system clock", paths, env)
 	})
 }
 
 // EmitClock also supplies the same owners for partial programs and direct IR.
 func EmitClock(prog *Program, os string, seconds, precise bool, label func(string), emit func(*Function) error) error {
-	if !seconds && !precise {
+	return EmitClockOwners(prog, os, seconds, precise, false, label, emit)
+}
+
+// EmitClockOwners also supplies the current UTC offset for native images.
+func EmitClockOwners(prog *Program, os string, seconds, precise, offset bool, label func(string), emit func(*Function) error) error {
+	if !seconds && !precise && !offset {
 		return nil
 	}
 	source, prepare, primitive := posixClockSource, posixClockLibrary, "joss_posix_clock"
 	timeOwner, instantOwner := "__joss_posix_time", "__joss_posix_microtime"
+	offsetOwner := "__joss_posix_local_offset"
 	switch os {
 	case "windows":
 		source, prepare, primitive = windowsClockSource, windowsClockLibrary, "joss_windows_clock_ticks"
 		timeOwner, instantOwner = "__joss_windows_time", "__joss_windows_microtime"
+		offsetOwner = "__joss_windows_local_offset"
 	case "darwin":
 		instantOwner = "__joss_darwin_microtime"
 	case "linux", "android":
@@ -60,7 +64,8 @@ func EmitClock(prog *Program, os string, seconds, precise bool, label func(strin
 	}{
 		{seconds, timeOwner, "time", TypeVoid, TypeI64},
 		{precise, instantOwner, "microtime", TypeBool, TypeF64},
-		{os != "windows", "__joss_posix_instant", "", TypeF64, TypeF64},
+		{offset, offsetOwner, "__joss_local_utc_offset", TypeVoid, TypeI64},
+		{os != "windows" && (seconds || precise), "__joss_posix_instant", "", TypeF64, TypeF64},
 	}
 	for _, entry := range owners {
 		if !entry.enabled {

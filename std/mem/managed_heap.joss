@@ -293,7 +293,10 @@ private func __joss_managed_heap_allocate(int $size, int $state, int $metrics, i
                         return 0
                     }
                     (* $reserved) = (* $reserved) + 262144
-                    (* $limit) = $block + 262144
+                    // The final word links slab limits. It is never payload.
+                    explicit * int $last = $block + 262144 - 8
+                    (* $last) = * $limit
+                    (* $limit) = $block + 262144 - 8
                 }
                 (* $current) = $block + 24 + $bytes
             }
@@ -303,6 +306,45 @@ private func __joss_managed_heap_allocate(int $size, int $state, int $metrics, i
         __joss_managed_heap_link($block, $state, $metrics, $bytes)
     }
     return $block + 24
+}
+
+// Called after the final user frame has returned. Large objects have
+// independent mappings. Recycled objects still belong to their slab.
+private func __joss_managed_heap_release(int $state) : int {
+    int $ok = 1
+    unsafe {
+        explicit * int $head = $state
+        explicit * int $limit = $state + 80
+        int $block = * $head
+        while ($block != 0) {
+            explicit * int $link = $block
+            int $next = * $link
+            explicit * int $flags = $block + 16
+            (__joss_bit_and(* $flags, 2) != 0) ? {
+                explicit * int $bytes = $block + 8
+                (__joss_os_free_pages($block, (* $bytes) + 24) != 0) ? {
+                    $ok = 0
+                }
+            }
+            $block = $next
+        }
+        int $end = * $limit
+        while ($end != 0) {
+            explicit * int $last = $end
+            int $previous = * $last
+            (__joss_os_free_pages($end + 8 - 262144, 262144) != 0) ? {
+                $ok = 0
+            }
+            $end = $previous
+        }
+        int $offset = 0
+        while ($offset <= 80) {
+            explicit * int $word = $state + $offset
+            (* $word) = 0
+            $offset = $offset + 8
+        }
+    }
+    return $ok
 }
 
 // Stop-the-world sweep for the allocator above. A link is either the
@@ -340,7 +382,7 @@ private func __joss_managed_heap_sweep(int $state, int $metrics) : int {
                 int $bytes = * $size
                 (__joss_bit_and($flags, 2) != 0) ? {
                     int $mapping = $bytes + 24
-                    (__joss_os_free_pages($block, $mapping) == 0) ? {
+                    (__joss_os_free_pages($block, $mapping) != 0) ? {
                         $slot = $block
                         $block = $successor
                         continue
@@ -408,6 +450,10 @@ private func __joss_managed_request_take(int $slot, int $arena) : int {
 // Under the allocation lock, turn reserved prefixes into heap headers in
 // place. Clear old links so unrelated pages are not retained by the payload.
 private func __joss_managed_heap_promote(int $arena, int $state, int $metrics) : void {
+    // A private request returned by request_take has no pages to transfer.
+    ($arena == 0) ? {
+        return
+    }
     unsafe {
         explicit * int $head = $arena
         explicit * int $current = $arena + 8
