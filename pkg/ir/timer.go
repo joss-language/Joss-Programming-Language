@@ -6,9 +6,20 @@ import (
 
 	"github.com/jossecurity/joss/pkg/analyzer"
 	"github.com/jossecurity/joss/pkg/typesystem"
+	"github.com/jossecurity/joss/std"
 )
 
 const timerSource = "<std/date/timer.joss>"
+
+const posixTimerSource = "<std/sys/timer.posix.joss>"
+
+var posixTimerLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
+	return prepareEmbeddedUnits("POSIX timer", map[string]bool{posixTimerSource: true, pagesSource: true}, analyzer.NewEnvironment(), std.GetStdlibUnitsForTarget("linux", "amd64"))
+})
+
+func LinkPOSIXTimer(prog *Program) (*Program, error) {
+	return linkRuntimeGroup(prog, posixTimerLibrary, runtimeEntry{"__joss_posix_timer_wait", posixTimerSource, TypeI64, []Type{TypeI64, TypeI64, TypeI64, TypeI64}})
+}
 
 var timerLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
 	env := analyzer.NewEnvironment()

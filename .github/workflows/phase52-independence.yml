@@ -70,7 +70,7 @@ jobs:
         run: go test -v -count=1 -timeout=8m ./pkg/backend/native -run '^Test(Phase52(Unix|Windows)ChannelSignalBeforeWait|Phase52WindowsSQLiteSystemImport|WireListenerLinksTransitiveOwners|JITImports.*)$'
       - name: Check binary streams, environment, SQLite and listener cleanup
         if: ${{ !cancelled() }}
-        run: go test -v -count=1 -timeout=15m ./tests/native ./cmd/joss -run '^Test(NativeBinaryStreams|Differential_FileBytes|WindowsEnvironmentLeafIsolation|Native_GranDB_RealSQLiteCRUD|NativeSocketListenHonorsIPv4Host|NativeSocketListenReleasesFailedBindDescriptors|PrepareServerDatabaseDefaultsToSQLite)$'
+        run: go test -v -count=1 -timeout=15m ./tests/native ./cmd/joss -run '^Test(NativeBinaryStreams|Differential_FileBytes|WindowsEnvironmentLeafIsolation|Phase52EnvironmentAndTimer|Differential_TimerUnits|Native_GranDB_RealSQLiteCRUD|NativeSocketListenHonorsIPv4Host|NativeSocketListenReleasesFailedBindDescriptors|PrepareServerDatabaseDefaultsToSQLite)$'
       - name: Check parallel tasks and channel lifecycle
         if: ${{ !cancelled() }}
         run: go test -v -count=1 -timeout=8m ./tests/native -run '^Test(Native_ParallelAsyncAwaitMatchesReference|Differential_NativeChannelLifecycle)$'

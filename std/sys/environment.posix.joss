@@ -1,7 +1,8 @@
-// The ABI supplies a null-terminated vector of C strings, valid for
-// the process lifetime (or the duration of a JIT invocation).
+extern "C" library "c" {
+private func getenv(int $name): int
+}
+
 extern "C" library "" {
-private func joss_process_envp(): int
 public func joss_process_run(int $command): int
 }
 
@@ -16,32 +17,26 @@ public func __joss_process_environment(string $key): string {
         return ""
     }
     int $name = __joss_view_base($key)
-    int $cursor = 0
+    // getenv expects exactly one NUL-terminated name. Reject embedded
+    // separators before looking up any prefix of the requested key.
+    int $i = 0
+    while ($i < $size) {
+        int $c = joss_raw_byte($name + $i)
+        ($c == 0 || $c == 61) ? {
+            return ""
+        }
+        $i++
+    }
+    int $start = 0
     unsafe {
-        $cursor = joss_process_envp()
+        $start = getenv($name)
     }
-    while ($cursor != 0) {
-        int $entry = __joss_mem_read_word($cursor)
-        ($entry == 0) ? {
-            break
-        }
-        $cursor = $cursor + 8
-        int $i = 0
-        while ($i < $size) {
-            int $c = joss_raw_byte($entry + $i)
-            ($c == 0 || $c == 61 || $c != joss_raw_byte($name + $i)) ? {
-                break
-            }
-            $i++
-        }
-        ($i == $size && joss_raw_byte($entry + $i) == 61) ? {
-            int $start = $entry + $i + 1
-            int $length = 0
-            while (joss_raw_byte($start + $length) != 0) {
-                $length++
-            }
-            return __joss_view_snapshot($start, $length)
-        }
+    ($start == 0) ? {
+        return ""
     }
-    return ""
+    int $length = 0
+    while (joss_raw_byte($start + $length) != 0) {
+        $length++
+    }
+    return __joss_view_snapshot($start, $length)
 }

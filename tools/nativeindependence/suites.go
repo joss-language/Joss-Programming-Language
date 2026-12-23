@@ -59,6 +59,7 @@ var integrationTests = []string{
 	"TestNativeJosSecurityFullProjectCompilationAndExecution",
 	"TestDifferential_FileBytes",
 	"TestNativeBinaryStreams",
+	"TestPhase52EnvironmentAndTimer",
 	"TestNativeSocketListenHonorsIPv4Host",
 	"TestNativeSocketListenReleasesFailedBindDescriptors",
 	"TestNative_GranDB_RealSQLiteCRUD",

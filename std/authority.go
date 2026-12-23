@@ -15,7 +15,7 @@ func needsRawMemory(module string) bool {
 		"system/worker_capacity.joss", "sys/worker_capacity.linux.joss", "sys/worker_capacity.windows.joss", "sys/worker_capacity.darwin.joss",
 		"sys/worker_capacity.linux-amd64.joss", "sys/worker_capacity.linux-arm64.joss",
 		"mem/scheduler_events.joss", "mem/channel_owner.joss",
-		"sys/channel_events.windows.joss", "sys/channel_events.posix.joss", "sys/process_events.windows.joss", "sys/process_events.linux.joss", "sys/process_events.darwin.joss", "sys/process_wait.posix.joss", "sys/file_overlapped.windows.joss", "sys/file_aio.darwin.joss", "sys/file_open.windows.joss", "sys/file_open.posix.joss", "sys/directory.posix.joss", "sys/file_control.darwin.joss", "sys/file_control.linux.joss", "sys/file_control.windows.joss",
+		"sys/timer.posix.joss", "sys/channel_events.windows.joss", "sys/channel_events.posix.joss", "sys/process_events.windows.joss", "sys/process_events.linux.joss", "sys/process_events.darwin.joss", "sys/process_wait.posix.joss", "sys/file_overlapped.windows.joss", "sys/file_aio.darwin.joss", "sys/file_open.windows.joss", "sys/file_open.posix.joss", "sys/directory.posix.joss", "sys/file_control.darwin.joss", "sys/file_control.linux.joss", "sys/file_control.windows.joss",
 		"sys/file_syscalls.darwin-amd64.joss", "sys/file_syscalls.darwin-arm64.joss",
 		"sys/file_syscalls.linux-amd64.joss", "sys/file_syscalls.linux-arm64.joss",
 		"sys/os.joss", "sys/file_reader.joss", "sys/environment.posix.joss", "sys/environment.windows.joss", "sys/tcp_address.linux.joss", "sys/linux.joss",

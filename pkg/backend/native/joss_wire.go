@@ -682,6 +682,10 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 			item.callee = concrete.GlobalName
 		case *ir.ExternCallInst:
 			if concrete.LibraryPath == "" {
+				if concrete.Symbol == "joss_timer_wait" && prog.Functions["__joss_posix_timer_wait"] != nil && prog.Functions["__joss_posix_timer_wait"].SourceFile == "<std/sys/timer.posix.joss>" {
+					item.op, item.callee, mayThrow = "call", "__joss_posix_timer_wait", true
+					break
+				}
 				if owner := posixStreamOwners[concrete.Symbol]; owner != "" && prog.Functions[owner] != nil && prog.Functions[owner] != fn && prog.Functions[owner].SourceFile == "<std/sys/file_reader.joss>" {
 					item.op, item.callee, mayThrow = "call", owner, true
 					break

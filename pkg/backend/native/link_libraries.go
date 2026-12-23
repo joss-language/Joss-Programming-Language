@@ -178,6 +178,12 @@ func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[strin
 		}
 		prog = linked
 	}
+	if target.OS != "windows" && !programUsesAny(prog, "fn_async", "fn_await") && programUsesAny(prog, "fn_sleep", "fn_usleep") {
+		prog, err = ir.LinkPOSIXTimer(prog)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if programUsesAny(prog, "fn_async", "fn_await", "joss_native_worker_capacity") {
 		prog, err = ir.LinkWorkerCapacity(prog, target.OS, target.Arch)
 		if err != nil {

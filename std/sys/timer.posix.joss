@@ -1,0 +1,36 @@
+extern "C" library "c" {
+private func nanosleep(int $request, int $remaining): int
+}
+
+// A synchronous POSIX wait owns two timespec records. An interrupted
+// wait returns its remainder to the existing chunk loop in std/date.
+private func __joss_posix_timer_wait(int $nanos, int $seconds, int $fraction, int $millis): int {
+    int $result = - 1
+    unsafe {
+        int $block = __joss_os_alloc_pages(32)
+        guard ($block > 0) : {
+            return - 1
+        }
+        explicit * int $sec = $block
+        explicit * int $nsec = $block + 8
+        explicit * int $left = $block + 16
+        explicit * int $rest = $block + 24
+        (* $sec) = $seconds
+        (* $nsec) = $fraction
+        (* $left) = - 1
+        (* $rest) = - 1
+        (nanosleep($block, $block + 16) == 0) ? {
+            $result = 0
+        } : {
+            int $s = * $left
+            int $ns = * $rest
+            ($s >= 0 && $s <= $seconds && $ns >= 0 && $ns < 1000000000) ? {
+                $result = $s * 1000000000 + $ns
+            }
+        }
+        (__joss_os_free_pages($block, 32) != 0) ? {
+            $result = - 1
+        }
+    }
+    return $result
+}
