@@ -52,6 +52,18 @@ func fileByteLibrary(osName, arch string) (*analyzer.PreparedProgram, error) {
 	return prepare()
 }
 
+func LinkPOSIXStreams(prog *Program, osName, arch string) (*Program, error) {
+	const source = "<std/sys/file_reader.joss>"
+	prepare := func() (*analyzer.PreparedProgram, error) { return fileByteLibrary(osName, arch) }
+	return linkRuntimeGroup(prog, prepare,
+		runtimeEntry{"__joss_file_posix_read", source, TypeI64, []Type{TypeI64, TypeI64, TypeI64}},
+		runtimeEntry{"__joss_file_posix_write", source, TypeI64, []Type{TypeI64, TypeI64, TypeI64}},
+		runtimeEntry{"__joss_file_posix_seek", source, TypeI64, []Type{TypeI64, TypeI64, TypeI64}},
+		runtimeEntry{"__joss_file_posix_sync", source, TypeI64, []Type{TypeI64}},
+		runtimeEntry{"__joss_file_posix_close", source, TypeI64, []Type{TypeI64}},
+	)
+}
+
 // LinkFileReader supplies the builtin and the TZif adapter with one Joss owner.
 // Link before capability selection so the storage externs remain visible.
 func LinkFileReader(prog *Program, bytes bool) (*Program, error) {

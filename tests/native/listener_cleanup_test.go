@@ -15,14 +15,14 @@ import (
 )
 
 func TestNativeSocketListenReleasesFailedBindDescriptors(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
-		t.Skip("the descriptor/handle cleanup probe supports Linux and Windows")
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		t.Skip("the descriptor/handle cleanup probe supports Linux, Darwin and Windows")
 	}
 	port := allocFreePort(t)
 	// Linux rejects a second listener on this active loopback port even
 	// with SO_REUSEADDR. Winsock may permit it, so use an unassigned address.
 	badHost, badPort := "127.0.0.1", port
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		badHost, badPort = unassignedIPv4(t), 0
 	}
 	exe := buildNativeTestServerExe(t, fmt.Sprintf(`
@@ -102,7 +102,7 @@ print("ACCEPTED")
 		t.Fatalf("failed-bind probe did not finish: %q (%v)", scanner.Text(), scanner.Err())
 	}
 	after := processDescriptorCount(t, cmd.Process.Pid)
-	if runtime.GOOS == "linux" && after > before {
+	if (runtime.GOOS == "linux" || runtime.GOOS == "darwin") && after > before {
 		t.Fatalf("failed binds leaked descriptors: before=%d after=%d", before, after)
 	}
 
@@ -147,6 +147,23 @@ func unassignedIPv4(t *testing.T) string {
 
 func processDescriptorCount(t *testing.T, pid int) int {
 	t.Helper()
+	if runtime.GOOS == "darwin" {
+		// macOS has no /proc. Ignore cwd, mapped files and other nonnumeric fields.
+		out, err := exec.Command("/usr/sbin/lsof", "-nP", "-p", fmt.Sprint(pid), "-Ff").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, field := range strings.Split(string(out), "\n") {
+			if len(field) > 1 && field[0] == 'f' && field[1] >= '0' && field[1] <= '9' {
+				count++
+			}
+		}
+		if count == 0 {
+			t.Fatal("no numeric descriptors reported for listener")
+		}
+		return count
+	}
 	if runtime.GOOS != "linux" {
 		t.Log("descriptor count skipped: /proc is unavailable")
 		return 0

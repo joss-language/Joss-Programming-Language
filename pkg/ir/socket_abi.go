@@ -118,6 +118,15 @@ func EmitSocketRuntime(prog *Program, osName, arch string, cancellable bool, ref
 		if len(selected) == 0 {
 			continue
 		}
+		if system && osName == "darwin" {
+			if graph.LiveFunctions["__joss_darwin_socket_fcntl"] {
+				graph.LiveFiles["<std/sys/file_syscalls.darwin-"+arch+".joss>"] = true
+				graph.LiveFunctions["__joss_file_syscall_fcntl"] = true
+			}
+			if graph.LiveFunctions["__joss_darwin_connect_once"] || graph.LiveFunctions["__joss_darwin_socket_poll"] || graph.LiveFunctions["__joss_darwin_socket_error"] {
+				graph.LiveFunctions["__joss_darwin_socket_result"] = true
+			}
+		}
 		owner := socketObjectLibrary
 		if system {
 			owner = prepare

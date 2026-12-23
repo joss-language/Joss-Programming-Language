@@ -24,11 +24,10 @@ private func __joss_darwin_send_once(int $fd, int $buffer, int $size): int {
 
 // libSystem exposes errors through a thread-local int. Socket wait owners
 // consume negative errno, including EINTR and EINPROGRESS, on both CPUs.
-extern "C" library "" {
+extern "C" library "c" {
 private func __joss_darwin_errno() : int
 private func __joss_darwin_socket_raw(int $family, int $kind, int $protocol) : int
 private func __joss_darwin_connect_raw(int $fd, int $address, int $length): int
-private func __joss_darwin_fcntl_raw(int $fd, int $command, int $flags): int
 private func __joss_darwin_poll_raw(int $fds, int $count, int $timeout): int
 private func __joss_darwin_getsockopt_raw(int $fd, int $level, int $option, int $value, int $length): int
 }
@@ -53,7 +52,7 @@ private func __joss_darwin_connect_once(int $fd, int $address, int $length): int
 }
 
 private func __joss_darwin_socket_fcntl(int $fd, int $command, int $flags): int {
-    return __joss_darwin_socket_result(__joss_darwin_fcntl_raw($fd, $command, $flags))
+    return __joss_file_syscall_fcntl($fd, $command, $flags)
 }
 
 private func __joss_darwin_socket_poll(int $fds): int {

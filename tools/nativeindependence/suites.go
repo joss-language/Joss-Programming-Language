@@ -17,6 +17,9 @@ const josSecurityDir = "ejemplos/Joss-Red-JosSecurity/"
 
 // Test fixtures are opt-in and never available to the final CLI probes.
 func suiteInput(name string) bool {
+	if name == "ejemplos/http-websocket/main.joss" {
+		return true
+	}
 	if !fs.ValidPath(name) || strings.Contains(name, "\\") {
 		return false
 	}
@@ -27,6 +30,7 @@ func suiteInput(name string) bool {
 			return true
 		case "pkg/backend/native":
 			return strings.HasPrefix(base, "joss_backend_phase5") || strings.HasPrefix(base, "phase52") ||
+				base == "joss_socket_wire_test.go" ||
 				base == "channel_events_windows_test.go" || base == "channel_events_unix_test.go" ||
 				strings.HasPrefix(base, "jit_imports_") || base == "joss_wire_decode_test.go"
 		case "std/compiler/native":
@@ -107,7 +111,7 @@ func runSuites(goCmd goRunner) error {
 		required     []string
 	}{
 		{"./std/compiler/native", "^Test(BackendDriverSource|DecodeBackendSeed.*|LoadBackendSeed.*)$", []string{"TestBackendDriverSource", "TestLoadBackendSeedValidatesEmbeddedRecord"}},
-		{"./pkg/backend/native", "^Test(Phase52.*|DecodeJossBackendResponse.*|JITImports.*)$", []string{"TestPhase52a_SpaceshipAndFieldLayoutParity", "TestPhase52g_SelfCompileProbe", "TestJITImportsPublishedSlots", eventTest}},
+		{"./pkg/backend/native", "^Test(Phase52.*|WireListenerLinksTransitiveOwners|DecodeJossBackendResponse.*|JITImports.*)$", []string{"TestPhase52a_SpaceshipAndFieldLayoutParity", "TestPhase52g_SelfCompileProbe", "TestJITImportsPublishedSlots", "TestWireListenerLinksTransitiveOwners", "TestPhase52POSIXStreamDescriptor", eventTest}},
 		{"./tests/native", "^(" + strings.Join(requiredNative, "|") + ")$", requiredNative},
 	} {
 		fmt.Printf("clean suite %s %s\n", suite.pkg, suite.pattern)

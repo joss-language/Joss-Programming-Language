@@ -6,8 +6,6 @@ private func joss_raw_unmap(int $base, int $size): void
 private func joss_raw_copy(int $destination, int $source, int $size): void
 private func joss_stream_has_overlapped_cursor(int $stream): bool
 private func joss_stream_read_capacity(): int
-private func joss_stream_write(int $stream, int $buffer, int $bytes): int
-private func joss_stream_sync(int $stream): int
 private func joss_file_ring_slot(): int
 private func joss_file_ring_page_bytes(): int
 private func joss_file_ring_setup(int $params): int

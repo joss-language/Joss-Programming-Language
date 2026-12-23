@@ -35,6 +35,10 @@ func socketTransferLibrary(osName, arch string) func() (*analyzer.PreparedProgra
 			env.Builtins["__joss_syscall"] = analyzer.Callable{Name: "__joss_syscall", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
 		} else {
 			paths["<std/sys/socket_io.darwin.joss>"] = true
+			paths["<std/sys/file_syscalls.darwin-"+arch+".joss>"] = true
+			paths["<std/mem/byte_view.joss>"] = true
+			env.Builtins["__joss_binary_length"] = analyzer.Callable{Name: "__joss_binary_length", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
+			env.Builtins["__joss_syscall"] = analyzer.Callable{Name: "__joss_syscall", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
 		}
 		return prepareEmbeddedUnits("socket transfer", paths, env, std.GetStdlibUnitsForTarget(osName, arch))
 	})

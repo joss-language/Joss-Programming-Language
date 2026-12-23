@@ -1,9 +1,53 @@
 extern "C" library "" {
 public func joss_raw_zero(int $destination, int $size): void
 public func joss_stream_read(int $stream, int $buffer, int $bytes): int
+public func joss_stream_write(int $stream, int $buffer, int $bytes): int
+public func joss_stream_sync(int $stream): int
 public func joss_stream_seek(int $stream, int $offset, int $whence): int
 public func joss_stream_close(int $stream): int
 private func joss_stream_extent(int $stream, int $offset, int $whence): int
+}
+
+// The POSIX open adapter reserves zero for failure. Decode its handle
+// exactly once, including when the operating system returned descriptor 0.
+private func __joss_file_posix_read(int $stream, int $buffer, int $size): int {
+    int $result = - 1
+    unsafe {
+        $result = joss_stream_read($stream - 1, $buffer, $size)
+    }
+    return $result
+}
+
+private func __joss_file_posix_write(int $stream, int $buffer, int $size): int {
+    int $result = - 1
+    unsafe {
+        $result = joss_stream_write($stream - 1, $buffer, $size)
+    }
+    return $result
+}
+
+private func __joss_file_posix_seek(int $stream, int $offset, int $whence): int {
+    int $result = - 1
+    unsafe {
+        $result = joss_stream_seek($stream - 1, $offset, $whence)
+    }
+    return $result
+}
+
+private func __joss_file_posix_sync(int $stream): int {
+    int $result = - 1
+    unsafe {
+        $result = joss_stream_sync($stream - 1)
+    }
+    return $result
+}
+
+private func __joss_file_posix_close(int $stream): int {
+    int $result = - 1
+    unsafe {
+        $result = joss_stream_close($stream - 1)
+    }
+    return $result
 }
 
 // The OS reports EINTR without progress. Reissue exactly the same read

@@ -87,7 +87,7 @@
       "std/database/sqlite_ffi.joss:sqlite3_prepare_v2": 1,
       "std/database/sqlite_ffi.joss:sqlite3_progress_handler": 1,
       "std/database/sqlite_ffi.joss:sqlite3_step": 1,
-      "std/date/posix_clock.joss:joss_posix_clock": 1,
+      "std/date/posix_clock.joss:clock_gettime": 1,
       "std/date/task_timer.joss:__joss_timer_cancel": 1,
       "std/date/task_timer.joss:__joss_timer_enqueue": 1,
       "std/date/timer.joss:joss_timer_wait": 1,
@@ -266,6 +266,8 @@
       "std/sys/file_reader.joss:joss_stream_extent": 1,
       "std/sys/file_reader.joss:joss_stream_read": 1,
       "std/sys/file_reader.joss:joss_stream_seek": 1,
+      "std/sys/file_reader.joss:joss_stream_sync": 1,
+      "std/sys/file_reader.joss:joss_stream_write": 1,
       "std/sys/os.joss:joss_darwin_file_aio_active": 1,
       "std/sys/os.joss:joss_darwin_file_aio_append": 1,
       "std/sys/os.joss:joss_darwin_file_aio_supported": 1,
@@ -284,8 +286,6 @@
       "std/sys/os.joss:joss_raw_unmap": 1,
       "std/sys/os.joss:joss_stream_has_overlapped_cursor": 1,
       "std/sys/os.joss:joss_stream_read_capacity": 1,
-      "std/sys/os.joss:joss_stream_sync": 1,
-      "std/sys/os.joss:joss_stream_write": 1,
       "std/sys/process_events.darwin.joss:joss_process_close": 1,
       "std/sys/process_events.darwin.joss:joss_process_eventfd": 1,
       "std/sys/process_events.darwin.joss:joss_process_poll": 1,
@@ -303,7 +303,6 @@
       "std/sys/readiness.windows.joss:WSAPoll": 1,
       "std/sys/socket_io.darwin.joss:__joss_darwin_connect_raw": 1,
       "std/sys/socket_io.darwin.joss:__joss_darwin_errno": 1,
-      "std/sys/socket_io.darwin.joss:__joss_darwin_fcntl_raw": 1,
       "std/sys/socket_io.darwin.joss:__joss_darwin_getsockopt_raw": 1,
       "std/sys/socket_io.darwin.joss:__joss_darwin_poll_raw": 1,
       "std/sys/socket_io.darwin.joss:__joss_darwin_send_raw": 1,
@@ -373,7 +372,6 @@
       "std/database/sqlite_ffi.joss:__joss_sqlite_schema_unlock": 1,
       "std/database/sqlite_ffi.joss:__joss_sqlite_step": 3,
       "std/date/posix_clock.joss:__joss_posix_instant": 1,
-      "std/date/posix_clock.joss:__joss_posix_time": 1,
       "std/date/task_timer.joss:__joss_task_delay": 2,
       "std/date/timer.joss:__joss_wait_nanos": 1,
       "std/date/timer_queue.joss:__joss_timer_insert": 1,
@@ -547,6 +545,11 @@
       "std/sys/file_overlapped.windows.joss:__joss_file_win_sync": 1,
       "std/sys/file_overlapped.windows.joss:__joss_file_win_write": 1,
       "std/sys/file_overlapped.windows.joss:__joss_file_win_write_task": 1,
+      "std/sys/file_reader.joss:__joss_file_posix_close": 1,
+      "std/sys/file_reader.joss:__joss_file_posix_read": 1,
+      "std/sys/file_reader.joss:__joss_file_posix_seek": 1,
+      "std/sys/file_reader.joss:__joss_file_posix_sync": 1,
+      "std/sys/file_reader.joss:__joss_file_posix_write": 1,
       "std/sys/file_reader.joss:__joss_read_contents": 3,
       "std/sys/file_reader.joss:__joss_read_open_file": 2,
       "std/sys/file_reader.joss:__joss_stream_read_retry": 1,
@@ -1816,7 +1819,8 @@
           "labels": [
             "__joss_darwin_connect_raw"
           ],
-          "abi": "C"
+          "abi": "C",
+          "library": "c"
         }
       ]
     },
@@ -1834,25 +1838,8 @@
           "labels": [
             "__joss_darwin_errno"
           ],
-          "abi": "C"
-        }
-      ]
-    },
-    "extern:__joss_darwin_fcntl_raw": {
-      "family": "extern",
-      "status": "pending",
-      "callers": [
-        "std/sys/socket_io.darwin.joss:__joss_darwin_socket_fcntl"
-      ],
-      "variants": [
-        {
-          "source": "std/sys/socket_io.darwin.joss:__joss_darwin_fcntl_raw",
-          "platform": "darwin/any",
-          "mode": "JIT+AOT",
-          "labels": [
-            "__joss_darwin_fcntl_raw"
-          ],
-          "abi": "C"
+          "abi": "C",
+          "library": "c"
         }
       ]
     },
@@ -1870,7 +1857,8 @@
           "labels": [
             "__joss_darwin_getsockopt_raw"
           ],
-          "abi": "C"
+          "abi": "C",
+          "library": "c"
         }
       ]
     },
@@ -1888,7 +1876,8 @@
           "labels": [
             "__joss_darwin_poll_raw"
           ],
-          "abi": "C"
+          "abi": "C",
+          "library": "c"
         }
       ]
     },
@@ -1924,7 +1913,8 @@
           "labels": [
             "__joss_darwin_socket_raw"
           ],
-          "abi": "C"
+          "abi": "C",
+          "library": "c"
         }
       ]
     },
@@ -2004,6 +1994,7 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/date/posix_clock.joss:__joss_posix_instant",
         "std/mem/managed_heap.joss:__joss_managed_arena_allocate",
         "std/mem/managed_heap.joss:__joss_managed_arena_scope_begin",
         "std/mem/managed_heap.joss:__joss_managed_heap_allocate",
@@ -2026,6 +2017,7 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/date/posix_clock.joss:__joss_posix_instant",
         "std/mem/managed_heap.joss:__joss_managed_arena_reset",
         "std/mem/managed_heap.joss:__joss_managed_arena_scope_destroy",
         "std/mem/managed_heap.joss:__joss_managed_heap_sweep",
@@ -3241,6 +3233,25 @@
           ],
           "abi": "win64",
           "library": "ws2_32.dll"
+        }
+      ]
+    },
+    "extern:clock_gettime": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/date/posix_clock.joss:__joss_posix_instant"
+      ],
+      "variants": [
+        {
+          "source": "std/date/posix_clock.joss:clock_gettime",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "clock_gettime"
+          ],
+          "abi": "C",
+          "library": "c"
         }
       ]
     },
@@ -4556,25 +4567,6 @@
         }
       ]
     },
-    "extern:joss_posix_clock": {
-      "family": "extern",
-      "status": "pending",
-      "callers": [
-        "std/date/posix_clock.joss:__joss_posix_instant",
-        "std/date/posix_clock.joss:__joss_posix_time"
-      ],
-      "variants": [
-        {
-          "source": "std/date/posix_clock.joss:joss_posix_clock",
-          "platform": "any/any",
-          "mode": "JIT+AOT",
-          "labels": [
-            "joss_posix_clock"
-          ],
-          "abi": "C"
-        }
-      ]
-    },
     "extern:joss_process_close": {
       "family": "extern",
       "status": "pending",
@@ -5264,6 +5256,7 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/sys/file_reader.joss:__joss_file_posix_close",
         "std/sys/file_reader.joss:__joss_read_contents",
         "std/sys/os.joss:JossOS_fcloseRaw",
         "std/sys/os.joss:__joss_linux_file_ring_cleanup",
@@ -5357,6 +5350,7 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/sys/file_reader.joss:__joss_file_posix_read",
         "std/sys/file_reader.joss:__joss_stream_read_retry"
       ],
       "variants": [
@@ -5421,6 +5415,7 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/sys/file_reader.joss:__joss_file_posix_seek",
         "std/sys/file_reader.joss:__joss_read_open_file",
         "std/sys/os.joss:__joss_stream_position"
       ],
@@ -5476,11 +5471,12 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/sys/file_reader.joss:__joss_file_posix_sync",
         "std/sys/os.joss:JossOS_syncRaw"
       ],
       "variants": [
         {
-          "source": "std/sys/os.joss:joss_stream_sync",
+          "source": "std/sys/file_reader.joss:joss_stream_sync",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "labels": [
@@ -5494,11 +5490,12 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/sys/file_reader.joss:__joss_file_posix_write",
         "std/sys/os.joss:__joss_stream_transfer"
       ],
       "variants": [
         {
-          "source": "std/sys/os.joss:joss_stream_write",
+          "source": "std/sys/file_reader.joss:joss_stream_write",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "labels": [
@@ -11133,6 +11130,7 @@
       "callers": [
         "native:Builder.emitProgram",
         "native:Builder.emitSharedCode",
+        "std/date/posix_clock.joss:__joss_posix_instant",
         "std/http/runtime_helpers.joss:__joss_http_serve_concurrent",
         "std/http/server.joss:HttpServer_delegate",
         "std/mem/box.joss:__joss_box_value",
@@ -15762,8 +15760,6 @@
       "callers": [
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitSharedCode",
-        "std/date/posix_clock.joss:__joss_posix_instant",
-        "std/date/posix_clock.joss:__joss_posix_time",
         "symbol:joss_posix_clock",
         "symbol:joss_windows_clock_ticks"
       ],
@@ -20929,7 +20925,8 @@
           "platform": "any/any",
           "mode": "JIT",
           "calls": [
-            "native:JossNativeBackend.compileViaWire"
+            "native:JossNativeBackend.compileViaWire",
+            "native:linkImageLibraries"
           ]
         }
       ]
@@ -22497,6 +22494,7 @@
         "native:EncodeSeedRequest",
         "native:JossNativeBackend.Compile",
         "native:JossNativeBackend.CompileInMemory",
+        "native:JossNativeBackend.CompileJITWireImage",
         "native:ValidateAOTCapabilitiesForBackend"
       ],
       "variants": [
@@ -30303,6 +30301,7 @@
         "native:Builder.emitARM64SchedStackPool",
         "native:Builder.emitRawMemoryPrimitives",
         "native:Builder.emitX64SchedStackPool",
+        "std/date/posix_clock.joss:__joss_posix_instant",
         "std/mem/managed_heap.joss:__joss_managed_arena_allocate",
         "std/mem/managed_heap.joss:__joss_managed_arena_scope_begin",
         "std/mem/managed_heap.joss:__joss_managed_heap_allocate",
@@ -30311,6 +30310,7 @@
         "symbol:__joss_managed_arena_allocate",
         "symbol:__joss_managed_arena_scope_begin",
         "symbol:__joss_managed_heap_allocate",
+        "symbol:__joss_posix_instant",
         "symbol:__joss_sched_event_pool"
       ],
       "variants": [
@@ -30377,13 +30377,15 @@
         "native:Builder.emitARM64SchedStackPool",
         "native:Builder.emitRawMemoryPrimitives",
         "native:Builder.emitX64SchedStackPool",
+        "std/date/posix_clock.joss:__joss_posix_instant",
         "std/mem/managed_heap.joss:__joss_managed_arena_reset",
         "std/mem/managed_heap.joss:__joss_managed_arena_scope_destroy",
         "std/mem/managed_heap.joss:__joss_managed_heap_sweep",
         "std/sys/worker_capacity.linux.joss:__joss_worker_query",
         "symbol:__joss_managed_arena_reset",
         "symbol:__joss_managed_arena_scope_destroy",
-        "symbol:__joss_managed_heap_sweep"
+        "symbol:__joss_managed_heap_sweep",
+        "symbol:__joss_posix_instant"
       ],
       "variants": [
         {
@@ -30642,9 +30644,12 @@
       "callers": [
         "std/date/posix_clock.joss:__joss_darwin_microtime",
         "std/date/posix_clock.joss:__joss_posix_microtime",
+        "std/date/posix_clock.joss:__joss_posix_time",
         "symbol:__joss_darwin_microtime",
         "symbol:__joss_posix_microtime",
-        "symbol:microtime"
+        "symbol:__joss_posix_time",
+        "symbol:microtime",
+        "symbol:time"
       ],
       "joss_owners": [
         "std/date/posix_clock.joss:__joss_posix_instant"
@@ -30659,7 +30664,9 @@
             "__joss_posix_instant"
           ],
           "references": [
-            "joss_posix_clock"
+            "__joss_os_alloc_pages",
+            "__joss_os_free_pages",
+            "clock_gettime"
           ]
         },
         {
@@ -30671,7 +30678,9 @@
             "__joss_posix_instant"
           ],
           "references": [
-            "joss_posix_clock"
+            "__joss_os_alloc_pages",
+            "__joss_os_free_pages",
+            "clock_gettime"
           ]
         },
         {
@@ -30683,7 +30692,9 @@
             "__joss_posix_instant"
           ],
           "references": [
-            "joss_posix_clock"
+            "__joss_os_alloc_pages",
+            "__joss_os_free_pages",
+            "clock_gettime"
           ]
         }
       ]
@@ -30737,7 +30748,7 @@
             "__joss_posix_time"
           ],
           "references": [
-            "joss_posix_clock"
+            "__joss_posix_instant"
           ]
         },
         {
@@ -30749,7 +30760,7 @@
             "__joss_posix_time"
           ],
           "references": [
-            "joss_posix_clock"
+            "__joss_posix_instant"
           ]
         },
         {
@@ -30761,7 +30772,7 @@
             "__joss_posix_time"
           ],
           "references": [
-            "joss_posix_clock"
+            "__joss_posix_instant"
           ]
         }
       ]
@@ -38418,13 +38429,6 @@
     "symbol:joss_posix_clock": {
       "family": "system",
       "status": "pending",
-      "callers": [
-        "std/date/posix_clock.joss:__joss_posix_instant",
-        "std/date/posix_clock.joss:__joss_posix_time",
-        "symbol:__joss_posix_instant",
-        "symbol:__joss_posix_time",
-        "symbol:time"
-      ],
       "variants": [
         {
           "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitNativeTime",
@@ -40885,7 +40889,7 @@
             "fn_time"
           ],
           "references": [
-            "joss_posix_clock"
+            "__joss_posix_instant"
           ]
         },
         {
@@ -40897,7 +40901,7 @@
             "fn_time"
           ],
           "references": [
-            "joss_posix_clock"
+            "__joss_posix_instant"
           ]
         },
         {
@@ -40909,7 +40913,7 @@
             "fn_time"
           ],
           "references": [
-            "joss_posix_clock"
+            "__joss_posix_instant"
           ]
         },
         {

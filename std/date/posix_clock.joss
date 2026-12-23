@@ -1,39 +1,44 @@
-// Both fields come from a single clock sample. The primitive writes the
-// fractional field only on success. Its address never leaves the call.
-extern "C" library "" {
-private func joss_posix_clock(explicit * int $fraction): int
+// All supported POSIX targets have two 64-bit fields in struct timespec.
+// CLOCK_REALTIME is zero on Linux, Android and Darwin.
+extern "C" library "c" {
+private func clock_gettime(int $clock, int $sample): int
 }
 
 private func __joss_posix_time(): int {
-    int $fraction = - 1
-    int $seconds = 0
-    unsafe {
-        explicit * int $out = & $fraction
-        $seconds = joss_posix_clock($out)
-    }
-    guard ($fraction >= 0) : {
-        throw "System clock unavailable"
-    }
-    return $seconds
+    return intval(__joss_posix_instant(0.0))
 }
 
 private func __joss_posix_instant(float $units): float {
-    int $fraction = - 1
     int $seconds = 0
+    int $fraction = - 1
     unsafe {
-        explicit * int $out = & $fraction
-        $seconds = joss_posix_clock($out)
+        int $sample = __joss_os_alloc_pages(16)
+        guard ($sample > 0) : {
+            throw "System clock allocation failed"
+        }
+        (clock_gettime(0, $sample) == 0) ? {
+            explicit * int $sec = $sample
+            explicit * int $nsec = $sample + 8
+            $seconds = * $sec
+            $fraction = * $nsec
+        }
+        guard (__joss_os_free_pages($sample, 16) == 0) : {
+            throw "System clock release failed"
+        }
     }
-    guard ($fraction >= 0 && floatval($fraction) < $units) : {
+    guard ($fraction >= 0 && $fraction < 1000000000) : {
         throw "System clock unavailable"
+    }
+    ($units == 0.0) ? {
+        return floatval($seconds)
     }
     return floatval($seconds) + floatval($fraction) / $units
 }
 
-private func __joss_posix_microtime(bool $asFloat = true): float {
+private func __joss_posix_microtime(bool $asFloat = true) : float {
     return __joss_posix_instant(1000000000.0)
 }
 
 private func __joss_darwin_microtime(bool $asFloat = true): float {
-    return __joss_posix_instant(1000000.0)
+    return __joss_posix_instant(1000000000.0)
 }

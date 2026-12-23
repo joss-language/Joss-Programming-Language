@@ -21,7 +21,11 @@ func clockLibrary(source string) func() (*analyzer.PreparedProgram, error) {
 		for name, kind := range map[string]typesystem.Kind{"intval": typesystem.Int, "floatval": typesystem.Float} {
 			env.Builtins[name] = analyzer.Callable{Name: name, ReturnType: typesystem.Type{Kind: kind}, Variadic: true}
 		}
-		return prepareEmbeddedLibrary("system clock", map[string]bool{source: true}, env)
+		paths := map[string]bool{source: true}
+		if source == posixClockSource {
+			paths[pagesSource] = true
+		}
+		return prepareEmbeddedLibrary("system clock", paths, env)
 	})
 }
 
@@ -56,7 +60,7 @@ func EmitClock(prog *Program, os string, seconds, precise bool, label func(strin
 	}{
 		{seconds, timeOwner, "time", TypeVoid, TypeI64},
 		{precise, instantOwner, "microtime", TypeBool, TypeF64},
-		{precise && os != "windows", "__joss_posix_instant", "", TypeF64, TypeF64},
+		{os != "windows", "__joss_posix_instant", "", TypeF64, TypeF64},
 	}
 	for _, entry := range owners {
 		if !entry.enabled {

@@ -297,7 +297,11 @@ func (b *JossNativeBackend) compileViaWire(prog *ir.Program, sinkMode string) (*
 // CompileJITWireImage compiles verified IR via the Joss wire contract in JIT mode and returns
 // the decoded section image before host memory allocation (used by backend verification tests).
 func (b *JossNativeBackend) CompileJITWireImage(prog *ir.Program) (*JossBackendImageResult, error) {
-	return b.compileViaWire(prog, "jit")
+	linked, err := linkImageLibraries(prog, b.target, b.seedTables)
+	if err != nil {
+		return nil, err
+	}
+	return b.compileViaWire(linked, "jit")
 }
 
 // Compile compiles verified IR into a standalone AOT executable produced completely by Joss.

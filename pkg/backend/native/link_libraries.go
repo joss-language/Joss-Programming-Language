@@ -235,8 +235,12 @@ func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[strin
 			return nil, err
 		}
 	}
-	if target.OS == "windows" && !usesWindowsIOCancellation(target, prog) && programUsesAny(prog, "joss_stream_read", "joss_stream_write", "joss_stream_seek", "joss_stream_extent", "joss_stream_sync", "joss_stream_close") {
-		prog, err = ir.LinkWindowsStreams(prog)
+	if !usesWindowsIOCancellation(target, prog) && programUsesAny(prog, "joss_stream_read", "joss_stream_write", "joss_stream_seek", "joss_stream_extent", "joss_stream_sync", "joss_stream_close") {
+		if target.OS == "windows" {
+			prog, err = ir.LinkWindowsStreams(prog)
+		} else {
+			prog, err = ir.LinkPOSIXStreams(prog, target.OS, target.Arch)
+		}
 		if err != nil {
 			return nil, err
 		}

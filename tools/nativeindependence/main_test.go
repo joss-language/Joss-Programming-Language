@@ -56,7 +56,7 @@ func TestCleanTree(t *testing.T) {
 	for _, name := range []string{
 		hostSeed(), compilerDir + "source_digest.go", compilerDir + "backend_seed.go", compilerDir + "isa/x86_64.joss",
 		nativeDir + "link_libraries.go", nativeDir + "joss_backend_phase52_test.go",
-		"tests/native/plugin_native_dispatch_test.go", "ejemplos/tutorial-web/main.joss",
+		"tests/native/plugin_native_dispatch_test.go", "ejemplos/tutorial-web/main.joss", "ejemplos/http-websocket/main.joss",
 	} {
 		data, err := os.ReadFile(filepath.Join(src, name))
 		if err != nil || len(data) == 0 {

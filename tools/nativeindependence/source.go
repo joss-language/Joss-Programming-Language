@@ -76,7 +76,7 @@ func sourceFile(name string) bool {
 func copySources(dst string, suites bool) error {
 	args := []string{"-c", "core.fsmonitor=false", "ls-files", "--cached", "-z", "--", "go.mod", "go.sum", "cmd/joss", "internal/sourceauth", "pkg", "std"}
 	if suites {
-		args = append(args, "tests/native", "ejemplos/tutorial-web")
+		args = append(args, "tests/native", "ejemplos/tutorial-web", "ejemplos/http-websocket/main.joss")
 	}
 	files, err := exec.Command("git", args...).Output()
 	if err != nil {

@@ -504,6 +504,15 @@ func attachManagedRuntimeForWire(prog *ir.Program, target Target) ([]*ir.Functio
 	return managedFuncs, aliasToCanonical, nil
 }
 
+var posixStreamOwners = map[string]string{
+	"joss_stream_read":   "__joss_file_posix_read",
+	"joss_stream_write":  "__joss_file_posix_write",
+	"joss_stream_seek":   "__joss_file_posix_seek",
+	"joss_stream_extent": "__joss_file_posix_seek",
+	"joss_stream_sync":   "__joss_file_posix_sync",
+	"joss_stream_close":  "__joss_file_posix_close",
+}
+
 var windowsStreamOwners = map[string]string{
 	"joss_stream_read":   "__joss_file_win_read_sync",
 	"joss_stream_write":  "__joss_file_win_write_sync",
@@ -673,6 +682,10 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 			item.callee = concrete.GlobalName
 		case *ir.ExternCallInst:
 			if concrete.LibraryPath == "" {
+				if owner := posixStreamOwners[concrete.Symbol]; owner != "" && prog.Functions[owner] != nil && prog.Functions[owner] != fn && prog.Functions[owner].SourceFile == "<std/sys/file_reader.joss>" {
+					item.op, item.callee, mayThrow = "call", owner, true
+					break
+				}
 				if owner := windowsStreamOwners[concrete.Symbol]; owner != "" && prog.Functions[owner] != nil && prog.Functions[owner].SourceFile == "<std/sys/file_overlapped.windows.joss>" {
 					item.op, item.callee, mayThrow = "call", owner, true
 					break
