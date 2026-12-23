@@ -407,16 +407,6 @@ func buildAdHocSignature(file []byte, codeLimit uint32, textSegSize uint64) []by
 	return out.Bytes()
 }
 
-func normalizeMachODylib(library string) string {
-	if library == "" || library == "c" || library == "libc" || library == "libSystem" || library == "/usr/lib/libSystem.B.dylib" {
-		return "/usr/lib/libSystem.B.dylib"
-	}
-	if library == "sqlite3" || library == "libsqlite3" {
-		return "/usr/lib/libsqlite3.dylib"
-	}
-	return library
-}
-
 func appendMachOULEB(dst []byte, value uint64) []byte {
 	for {
 		part := byte(value & 0x7f)

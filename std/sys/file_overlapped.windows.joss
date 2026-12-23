@@ -2,15 +2,164 @@ extern "win64" library "KERNEL32.dll" {
 private func __joss_win_CreateEventA(int $attributes, int $manual, int $initial, int $name): int
 private func __joss_win_SetFilePointerEx(int $handle, int $distance, int $position, int $method): int
 private func __joss_win_CancelIoEx(int $handle, int $overlapped): int
+private func ReadFile(int $handle, int $buffer, int $size, explicit * int $done, int $overlapped): int
+private func WriteFile(int $handle, int $buffer, int $size, explicit * int $done, int $overlapped): int
+private func GetOverlappedResult(int $handle, int $overlapped, int $done, int $wait): int
+private func GetFileSizeEx(int $handle, explicit * int $size): int
+private func SetFilePointerEx(int $handle, int $distance, explicit * int $position, int $method): int
+private func FlushFileBuffers(int $handle): int
+}
+
+// Synchronous handles are untagged. The last Win32 argument must be
+// null so ReadFile and WriteFile report the completed byte count.
+private func __joss_file_win_read_sync(int $stream, int $buffer, int $bytes): int {
+    return __joss_file_win_read($stream, $buffer, $bytes, 0)
+}
+
+private func __joss_file_win_write_sync(int $stream, int $buffer, int $bytes): int {
+    return __joss_file_win_write($stream, $buffer, $bytes, 0)
+}
+
+private func __joss_file_win_size(int $stream, int $offset, int $whence): int {
+    guard ($offset == 0 && $whence == 2) : {
+        return - 1
+    }
+    return __joss_file_win_extent($stream)
 }
 
 extern "C" library "" {
 private func joss_stream_register(int $token): int
 private func __joss_stream_overlapped_wait(int $record): int
+private func joss_stream_submit_read(int $handle, int $buffer, int $bytes, int $overlapped): int
+private func joss_stream_submit_write(int $handle, int $buffer, int $bytes, int $overlapped): int
 }
 
-// The first 40 bytes share the socket cancellation ABI: handle followed
-// by OVERLAPPED. The last 24 hold the stream tag, cursor and byte count.
+private func __joss_file_win_read(int $handle, int $buffer, int $bytes, int $overlapped): int {
+    int $done = 0
+    int $result = - 1
+    unsafe {
+        explicit * int $count = & $done
+        int $ok = ReadFile($handle, $buffer, $bytes, $count, $overlapped)
+        ($overlapped != 0) ? {
+            $result = $ok != 0 ? 0 : GetLastError()
+        } : {
+            $result = $ok != 0 ? $done : - 1
+        }
+    }
+    return $result
+}
+
+private func __joss_file_win_write(int $handle, int $buffer, int $bytes, int $overlapped): int {
+    int $done = 0
+    int $result = - 1
+    unsafe {
+        explicit * int $count = & $done
+        int $ok = WriteFile($handle, $buffer, $bytes, $count, $overlapped)
+        ($overlapped != 0) ? {
+            $result = $ok != 0 ? 0 : GetLastError()
+        } : {
+            $result = $ok != 0 ? $done : - 1
+        }
+    }
+    return $result
+}
+
+private func __joss_file_win_seek(int $stream, int $distance, int $method): int {
+    int $position = 0
+    int $result = - 1
+    unsafe {
+        explicit * int $output = & $position
+        int $ok = SetFilePointerEx(__joss_bit_and($stream, - 4), $distance, $output, $method)
+        $result = $ok != 0 ? $position : - 1
+    }
+    return $result
+}
+
+private func __joss_file_win_extent(int $stream): int {
+    int $size = 0
+    int $result = - 1
+    unsafe {
+        explicit * int $output = & $size
+        int $ok = GetFileSizeEx(__joss_bit_and($stream, - 4), $output)
+        $result = $ok != 0 ? $size : - 1
+    }
+    return $result
+}
+
+private func __joss_file_win_sync(int $stream): int {
+    int $result = - 1
+    unsafe {
+        $result = FlushFileBuffers(__joss_bit_and($stream, - 4)) != 0 ? 0 : - 1
+    }
+    return $result
+}
+
+private func __joss_file_win_close(int $stream): int {
+    int $result = - 1
+    unsafe {
+        $result = CloseHandle(__joss_bit_and($stream, - 4)) != 0 ? 0 : - 1
+    }
+    return $result
+}
+
+private func __joss_file_win_result(int $record): int {
+    int $result = - 1
+    unsafe {
+        explicit * int $handle = $record
+        explicit * int $count = $record + 56
+        (GetOverlappedResult(* $handle, $record + 8, $record + 56, 1) != 0) ? {
+            $result = * $count
+        } : {
+            $result = GetLastError() == 995 ? - 995 : - 1
+        }
+    }
+    return $result
+}
+
+private func __joss_file_win_begin(int $stream, int $record, bool $write): int {
+    unsafe {
+        explicit * int $handle = $record
+        explicit * int $mode = $record + 40
+        (* $handle) = __joss_bit_and($stream, - 4)
+        (* $mode) = __joss_bit_and($stream, 3)
+        (* $mode == 0) ? {
+            return 0
+        }
+    }
+    guard (__joss_file_overlapped_begin($record, $write) == 0) : {
+        return - 1
+    }
+    return $record + 8
+}
+
+private func __joss_file_win_read_task(int $stream, int $buffer, int $bytes, int $record): int {
+    int $overlapped = __joss_file_win_begin($stream, $record, false)
+    guard ($overlapped >= 0) : {
+        return - 1
+    }
+    int $result = - 1
+    unsafe {
+        explicit * int $handle = $record
+        int $submitted = joss_stream_submit_read(* $handle, $buffer, $bytes, $overlapped)
+        $result = $overlapped == 0 ? $submitted : __joss_file_overlapped_complete($record, $submitted, false)
+    }
+    return $result
+}
+
+private func __joss_file_win_write_task(int $stream, int $buffer, int $bytes, int $record): int {
+    int $overlapped = __joss_file_win_begin($stream, $record, true)
+    guard ($overlapped >= 0) : {
+        return - 1
+    }
+    int $result = - 1
+    unsafe {
+        explicit * int $handle = $record
+        int $submitted = joss_stream_submit_write(* $handle, $buffer, $bytes, $overlapped)
+        $result = $overlapped == 0 ? $submitted : __joss_file_overlapped_complete($record, $submitted, true)
+    }
+    return $result
+}
+
 private func __joss_file_overlapped_begin(int $record, bool $write): int {
     unsafe {
         explicit * int $handle = $record
@@ -27,7 +176,6 @@ private func __joss_file_overlapped_begin(int $record, bool $write): int {
         (* $count) = 0
         (* $mode != 1) ? {
             ($write && * $mode == 3) ? {
-                // An all-ones offset requests atomic append.
                 (* $offset) = - 1
             } : {
                 guard (__joss_win_SetFilePointerEx(* $handle, 0, $record + 48, 1) != 0) : {
@@ -52,15 +200,12 @@ private func __joss_file_overlapped_complete(int $record, int $submitted, bool $
         explicit * int $event = $record + 32
         explicit * int $mode = $record + 40
         explicit * int $cursor = $record + 48
-        // ERROR_IO_PENDING is a successful submission. Even a cancelled
-        // request owns the data buffer and event until completion.
         ($submitted == 0 || $submitted == 997) ? {
             int $registered = joss_stream_register($record)
             ($registered == 0) ? {
                 __joss_win_CancelIoEx(* $handle, $record + 8)
             }
             $result = __joss_stream_overlapped_wait($record)
-            // A non-worker has no registration to withdraw.
             ($registered == 1) ? {
                 joss_stream_register(0)
             }

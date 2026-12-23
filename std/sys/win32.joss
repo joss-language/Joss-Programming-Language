@@ -7,6 +7,7 @@ public func GetProcessHeap(): int
 public func HeapAlloc(int $heap, int $flags, int $bytes): int
 public func HeapFree(int $heap, int $flags, int $ptr): int
 public func CloseHandle(int $handle): int
+public func GetLastError(): int
 }
 
 extern "win64" library "ws2_32.dll" {

@@ -31,6 +31,7 @@ func socketTransferLibrary(osName, arch string) func() (*analyzer.PreparedProgra
 		env.Builtins["__joss_bit_and"] = analyzer.Callable{Name: "__joss_bit_and", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
 		if osName == "linux" {
 			paths["<std/sys/socket_io.linux-"+arch+".joss>"] = true
+			paths["<std/sys/tcp_syscalls.linux-"+arch+".joss>"] = true
 			env.Builtins["__joss_syscall"] = analyzer.Callable{Name: "__joss_syscall", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
 		} else {
 			paths["<std/sys/socket_io.darwin.joss>"] = true

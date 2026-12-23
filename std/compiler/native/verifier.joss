@@ -37,7 +37,7 @@ public func nativeMachineIsValidOp(string $op): bool {
     ($op == "mach.call_label" || $op == "mach.call_reg" || $op == "mach.call_iat" || $op == "mach.syscall") ? {
         return true
     }
-    ($op == "mach.atomic_xchg" || $op == "mach.atomic_store_rel") ? {
+    ($op == "mach.atomic_load_i32_arg" || $op == "mach.atomic_xchg" || $op == "mach.atomic_store_rel") ? {
         return true
     }
     return false
@@ -121,6 +121,11 @@ private func verifyInstruction(string $arch, NativeMachineFunction $fn, string $
             guard ($op->offset > 0 && ($op->offset % 8) == 0 && $op->offset <= $fn->frameBytes) : {
                 throw "JOSS-MACH-VER-015: slot de pila inválido " . strval($op->offset) . " (frameBytes=" . strval($fn->frameBytes) . ") en " . $fn->name
             }
+        }
+    }
+    ($inst->op == "mach.atomic_load_i32_arg") ? {
+        guard (count($inst->operands) == 2 && $inst->operands [0]->kind == 1 && $inst->operands [1]->kind == 1 && $inst->operands [0]->reg == 0 && ($inst->operands [1]->reg == 0 || $inst->operands [1]->reg == 1 || $inst->operands [1]->reg == 7)) : {
+            throw "JOSS-MACH-VER-023: invalid callback registers"
         }
     }
     ($inst->op == "mach.jmp" || $inst->op == "mach.jcc") ? {

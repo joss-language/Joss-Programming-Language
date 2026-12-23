@@ -371,3 +371,234 @@ private func __joss_tls_step(int $socket, int $address, int $size, int $operatio
     }
     return - 1
 }
+
+// Native socket ABI. These private imports are bound only in this embedded
+// unit. In particular recv/send must never resolve to channel builtins.
+extern "C" library "" {
+private func __joss_sock_getaddrinfo(string $host, string $service, int $hints, int $result) : int
+private func __joss_sock_freeaddrinfo(int $head) : void
+private func __joss_sock_socket(int $family, int $kind, int $protocol) : int
+private func __joss_sock_connect(int $fd, int $address, int $length) : int
+private func __joss_sock_close(int $fd) : int
+private func __joss_sock_bind(int $fd, int $address, int $length) : int
+private func __joss_sock_listen(int $fd, int $backlog) : int
+private func __joss_sock_setsockopt(int $fd, int $level, int $option, int $value, int $length) : int
+private func __joss_sock_accept(int $fd, int $address, int $length): int
+private func __joss_sock_recv(int $fd, int $address, int $size, int $flags): int
+private func __joss_sock_send(int $fd, int $address, int $size, int $flags): int
+private func fn___joss_socket_connect_wait(int $fds, int $address, int $length, int $inProgress): int
+}
+
+private func __joss_socket_class_id(): int {
+    return joss_storage_base("Socket")
+}
+
+// All supported 64-bit ABIs have a 48-byte addrinfo. The final word
+// belongs to the caller, not to the resolver. Only the returned list escapes.
+private func __joss_socket_resolve(string $host, string $service): int {
+    int $base = __joss_alloc_leaf_bytes(56)
+    guard ($base != 0) : {
+        return 0
+    }
+    int $result = 0
+    unsafe {
+        explicit * int $flags = $base
+        explicit * int $transport = $base + 8
+        explicit * int $length = $base + 16
+        explicit * int $first = $base + 24
+        explicit * int $second = $base + 32
+        explicit * int $next = $base + 40
+        explicit * int $head = $base + 48
+        (* $flags) = 0
+        (* $transport) = 1 + (6 << 32)
+        (* $length) = 0
+        (* $first) = 0
+        (* $second) = 0
+        (* $next) = 0
+        (* $head) = 0
+        int $status = __joss_sock_getaddrinfo($host, $service, $base, $base + 48)
+        guard (__joss_bit_and($status, 4294967295) == 0) : {
+            return 0
+        }
+        $result = * $head
+    }
+    return $result
+}
+
+private func __joss_socket_next_address(int $node): int {
+    int $result = 0
+    unsafe {
+        explicit * int $next = $node + 40
+        $result = * $next
+    }
+    return $result
+}
+
+private func __joss_socket_free_addresses(int $head): void {
+    unsafe {
+        __joss_sock_freeaddrinfo($head)
+    }
+}
+
+// A SOCKET is UINT_PTR. Truncating it to the int returned by BSD socket()
+// would discard valid handle bits on Windows.
+private func __joss_socket_open_address(int $node): int {
+    int $fd = - 1
+    unsafe {
+        explicit * int $flags = $node
+        explicit * int $transport = $node + 8
+        $fd = __joss_sock_socket(* $flags >> 32, __joss_bit_and(* $transport, 4294967295), * $transport >> 32)
+    }
+    return $fd
+}
+
+// glibc places ai_addr before ai_canonname. Winsock, Darwin and Bionic
+// reverse these pointers. socklen_t occupies the low 32 bits at offset 16.
+private func __joss_socket_connect_glibc(int $fd, int $node): int {
+    return __joss_socket_connect_address($fd, $node, 24)
+}
+
+private func __joss_socket_connect_bsd(int $fd, int $node): int {
+    return __joss_socket_connect_address($fd, $node, 32)
+}
+
+private func __joss_socket_connect_address(int $fd, int $node, int $offset): int {
+    int $status = - 1
+    unsafe {
+        explicit * int $address = $node + $offset
+        explicit * int $length = $node + 16
+        $status = __joss_sock_connect($fd, * $address, __joss_bit_and(* $length, 4294967295))
+    }
+    return($status << 32) >> 32
+}
+
+// The second pollfd is disabled in a synchronous Darwin dial. The same
+// owner restores O_NONBLOCK and validates SO_ERROR for worker connects.
+private func __joss_socket_darwin_dial(int $fd, int $address, int $length): int {
+    int $fds = __joss_alloc_leaf_bytes(16)
+    guard ($fds != 0) : {
+        return - 1
+    }
+    int $status = - 1
+    unsafe {
+        explicit * int $socket = $fds
+        explicit * int $event = $fds + 8
+        (* $socket) = $fd + (4 << 32)
+        (* $event) = 4294967295
+        $status = fn___joss_socket_connect_wait($fds, $address, $length, 36)
+    }
+    return $status
+}
+
+private func __joss_socket_close_descriptor(int $fd): int {
+    int $status = - 1
+    unsafe {
+        $status = __joss_sock_close($fd)
+    }
+    return($status << 32) >> 32
+}
+
+private func __joss_socket_enable_option(int $fd, int $level, int $option): int {
+    int $one = __joss_alloc_leaf_bytes(8)
+    guard ($one != 0) : {
+        return - 1
+    }
+    int $status = - 1
+    unsafe {
+        explicit * int $value = $one
+        (* $value) = 1
+        $status = __joss_sock_setsockopt($fd, $level, $option, $one, 4)
+    }
+    return($status << 32) >> 32
+}
+
+private func __joss_socket_listener_linux(): int {
+    return __joss_socket_listener_open(1, 2)
+}
+
+private func __joss_socket_listener_bsd(): int {
+    return __joss_socket_listener_open(65535, 4)
+}
+
+// SOL_SOCKET and SO_REUSEADDR differ on Linux and BSD/Winsock.
+private func __joss_socket_listener_open(int $level, int $reuse): int {
+    int $fd = - 1
+    unsafe {
+        $fd = __joss_sock_socket(2, 1, 6)
+    }
+    ($fd >= 0 && __joss_socket_enable_option($fd, $level, $reuse) != 0) ? {
+        __joss_socket_close_descriptor($fd)
+        return - 1
+    }
+    return $fd
+}
+
+private func __joss_socket_bind_ipv4(int $fd, int $endpoint) : int {
+    return __joss_socket_bind_address($fd, $endpoint, 2)
+}
+
+private func __joss_socket_bind_darwin(int $fd, int $endpoint): int {
+    // sin_len (16), then sin_family (AF_INET).
+    return __joss_socket_bind_address($fd, $endpoint, 528)
+}
+
+private func __joss_socket_bind_address(int $fd, int $endpoint, int $header): int {
+    int $address = __joss_alloc_leaf_bytes(16)
+    guard ($address != 0) : {
+        return - 1
+    }
+    int $status = - 1
+    unsafe {
+        explicit * int $start = $address
+        explicit * int $zero = $address + 8
+        (* $start) = ($endpoint << 16) + $header
+        (* $zero) = 0
+        $status = __joss_sock_bind($fd, $address, 16)
+    }
+    return($status << 32) >> 32
+}
+
+private func __joss_socket_listen_descriptor(int $fd, int $backlog): int {
+    int $status = - 1
+    unsafe {
+        $status = __joss_sock_listen($fd, $backlog)
+    }
+    return($status << 32) >> 32
+}
+
+private func __joss_socket_accept_descriptor(int $fd): int {
+    int $client = - 1
+    unsafe {
+        $client = __joss_sock_accept($fd, 0, 0)
+    }
+    return $client
+}
+
+// Darwin requires SO_NOSIGPIPE on the new descriptor. Both socket and
+// accept return a signed C int, unlike Winsock's pointer-sized SOCKET.
+private func __joss_socket_darwin_accept(int $fd): int {
+    int $client = (__joss_socket_accept_descriptor($fd) << 32) >> 32
+    ($client >= 0 && __joss_socket_enable_option($client, 65535, 4130) != 0) ? {
+        __joss_socket_close_descriptor($client)
+        return - 1
+    }
+    return $client
+}
+
+// A single transfer uses the checked int32 byte limit of the Socket owner.
+// In particular SOCKET_ERROR (0xffffffff) must not become 4294967295.
+private func __joss_socket_receive_descriptor(int $fd, int $address, int $size) : int {
+    int $result = - 1
+    unsafe {
+        $result = __joss_sock_recv($fd, $address, $size, 0)
+    }
+    return($result << 32) >> 32
+}
+
+private func __joss_socket_send_descriptor(int $fd, int $address, int $size): int {
+    int $result = - 1
+    unsafe {
+        $result = __joss_sock_send($fd, $address, $size, 0)
+    }
+    return($result << 32) >> 32
+}

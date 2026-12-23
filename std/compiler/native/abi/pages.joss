@@ -1,0 +1,66 @@
+// Primitivas físicas de páginas. Las arenas, los tamaños y las listas de
+// bloques pertenecen a std/mem/managed_heap.joss.
+public class NativePageABI {
+    public static func emit(NativeIRSelector $selector, array<NativeMachineInstruction> $out, bool $release): void {
+        NativeABIDescriptor $abi = $selector->abi
+        int $a0 = $abi->argRegs [0]
+        int $a1 = $abi->argRegs [1]
+        int $a2 = $abi->argRegs [2]
+        int $a3 = $abi->argRegs [3]
+        int $ret = $abi->returnReg
+        ($abi->usesWinAPI) ? {
+            ($release) ? {
+                $selector->ensureImport("KERNEL32.dll", "VirtualFree")
+                $out [] = mInst("mach.mov_imm", [mOpReg($a1), mOpImm(0)])
+                $out [] = mInst("mach.mov_imm", [mOpReg($a2), mOpImm(32768)])
+                $out [] = mInst("mach.call_iat", [mOpIAT("KERNEL32.dll::VirtualFree")])
+                // VirtualFree devuelve BOOL. La convención interna es cero al liberar.
+                $out [] = mInst("mach.mov_imm", [mOpReg($selector->scratchA), mOpImm(0)])
+                $out [] = mInst("mach.cmp_set", [mOpReg($ret), mOpReg($ret), mOpReg($selector->scratchA)], 64, 0)
+            } : {
+                $selector->ensureImport("KERNEL32.dll", "VirtualAlloc")
+                $out [] = mInst("mach.mov_reg", [mOpReg($a1), mOpReg($a0)])
+                $out [] = mInst("mach.mov_imm", [mOpReg($a0), mOpImm(0)])
+                // MEM_TOP_DOWN evita las direcciones bajas reservadas para
+                // escalares por el ABI de palabras de std/mem/value_words.
+                $out [] = mInst("mach.mov_imm", [mOpReg($a2), mOpImm(1060864)])
+                $out [] = mInst("mach.mov_imm", [mOpReg($a3), mOpImm(4)])
+                $out [] = mInst("mach.call_iat", [mOpIAT("KERNEL32.dll::VirtualAlloc")])
+            }
+            return
+        }
+
+        bool $x86 = $abi->arch == "amd64"
+        bool $darwin = $abi->os == "darwin"
+        (!$release) ? {
+            int $flags = $darwin ? 4098 : 34
+            int $fourth = ($x86 &&!$darwin) ? 10 : $a3
+            int $a4 = $abi->argRegs [4]
+            int $a5 = $abi->argRegs [5]
+            $out [] = mInst("mach.mov_reg", [mOpReg($a1), mOpReg($a0)])
+            $out [] = mInst("mach.mov_imm", [mOpReg($a0), mOpImm(0)])
+            $out [] = mInst("mach.mov_imm", [mOpReg($a2), mOpImm(3)])
+            $out [] = mInst("mach.mov_imm", [mOpReg($fourth), mOpImm($flags)])
+            $out [] = mInst("mach.mov_imm", [mOpReg($a4), mOpImm(- 1)])
+            $out [] = mInst("mach.mov_imm", [mOpReg($a5), mOpImm(0)])
+        }
+        $darwin ? {
+            string $api = $release ? "munmap" : "mmap"
+            $selector->ensureImport($abi->defaultImportLib, $api)
+            $out [] = mInst("mach.call_iat", [mOpIAT($abi->defaultImportLib . "::" . $api)])
+        } : {
+            int $number = $release ? ($x86 ? 11 : 215) : ($x86 ? 9 : 222)
+            $out [] = mInst("mach.mov_imm", [mOpReg($x86 ? 0 : 8), mOpImm($number)])
+            $out [] = mInst("mach.syscall", [mOpImm(0)])
+        }
+        (!$release) ? {
+            // Un fallo de mmap es negativo. El contrato del asignador usa cero.
+            int $mask = $selector->scratchB
+            int $shift = $selector->scratchA
+            $out [] = mInst("mach.mov_imm", [mOpReg($shift), mOpImm(63)])
+            $out [] = mInst("mach.shr", [mOpReg($mask), mOpReg($ret), mOpReg($shift)])
+            $out [] = mInst("mach.not", [mOpReg($mask), mOpReg($mask)])
+            $out [] = mInst("mach.and", [mOpReg($ret), mOpReg($ret), mOpReg($mask)])
+        }
+    }
+}

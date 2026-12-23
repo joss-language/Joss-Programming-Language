@@ -5,10 +5,11 @@ public class NativeRelocationResolver {
         int $baseAddr = ($imageBaseOverride >= 0) ? $imageBaseOverride : $layout->baseAddr
         foreach ($relocs as $rel) {
             ($rel->kind == 1) ? {
-                guard (isset($textSymbols [$rel->target])) : {
+                guard (array_key_exists($rel->target, $textSymbols)) : {
                     throw "JOSS-REL-001: símbolo .text no resuelto: " . $rel->target
                 }
-                int $targetVA = $baseAddr + $layout->textRVA + $textSymbols [$rel->target] + $rel->addend
+                int $textOffset = $textSymbols [$rel->target]
+                int $targetVA = $baseAddr + $layout->textRVA + $textOffset + $rel->addend
                 int $nextIP = $baseAddr + $layout->textRVA + $rel->offset + 4
                 int $disp = $targetVA - $nextIP
                 NativeRelocationResolver::checkRel32Range($disp, $rel->target)
@@ -39,10 +40,11 @@ public class NativeRelocationResolver {
                 $text->patchU32($rel->offset, $disp)
             }
             ($rel->kind == 5) ? {
-                guard (isset($textSymbols [$rel->target])) : {
+                guard (array_key_exists($rel->target, $textSymbols)) : {
                     throw "JOSS-REL-002: destino ARM64 b/bl no resuelto: " . $rel->target
                 }
-                int $byteDelta = ($textSymbols [$rel->target] + $rel->addend) - $rel->offset
+                int $textOffset = $textSymbols [$rel->target]
+                int $byteDelta = ($textOffset + $rel->addend) - $rel->offset
                 guard (($byteDelta % 4) == 0 && $byteDelta >= - 134217728 && $byteDelta <= 134217724) : {
                     throw "JOSS-REL-003: salto ARM64 b26 fuera de rango hacia " . $rel->target
                 }
@@ -52,10 +54,11 @@ public class NativeRelocationResolver {
                 $text->patchU32($rel->offset, __joss_bit_or($cleared, $imm26))
             }
             ($rel->kind == 6) ? {
-                guard (isset($textSymbols [$rel->target])) : {
+                guard (array_key_exists($rel->target, $textSymbols)) : {
                     throw "JOSS-REL-004: destino ARM64 b.cond no resuelto: " . $rel->target
                 }
-                int $byteDelta = ($textSymbols [$rel->target] + $rel->addend) - $rel->offset
+                int $textOffset = $textSymbols [$rel->target]
+                int $byteDelta = ($textOffset + $rel->addend) - $rel->offset
                 guard (($byteDelta % 4) == 0 && $byteDelta >= - 1048576 && $byteDelta <= 1048572) : {
                     throw "JOSS-REL-005: salto condicional ARM64 fuera de rango hacia " . $rel->target
                 }
@@ -77,10 +80,11 @@ public class NativeRelocationResolver {
                     $targetVA = $baseAddr + NativeRelocationResolver::lookupOffset($iatOffsets, $rel->target, "IAT/GOT") + $rel->addend
                 }
                 ($rel->kind == 10) ? {
-                    guard (isset($textSymbols [$rel->target])) : {
+                    guard (array_key_exists($rel->target, $textSymbols)) : {
                         throw "JOSS-REL-010: símbolo .text ARM64 ADRP no resuelto: " . $rel->target
                     }
-                    $targetVA = $baseAddr + $layout->textRVA + $textSymbols [$rel->target] + $rel->addend
+                    int $textOffset = $textSymbols [$rel->target]
+                    $targetVA = $baseAddr + $layout->textRVA + $textOffset + $rel->addend
                 }
                 int $pcVA = $baseAddr + $layout->textRVA + $rel->offset
                 NativeRelocationResolver::patchARM64AdrpPair($text, $rel->offset, $pcVA, $targetVA)
@@ -89,10 +93,11 @@ public class NativeRelocationResolver {
     }
 
     private static func lookupOffset(map<string, int> $tbl, string $target, string $secName) : int {
-        guard (isset($tbl [$target])) : {
+        guard (array_key_exists($target, $tbl)) : {
             throw "JOSS-REL-006: símbolo en " . $secName . " no encontrado: " . $target
         }
-        return $tbl [$target]
+        int $offset = $tbl [$target]
+        return $offset
     }
 
     private static func checkRel32Range(int $disp, string $target) : void {

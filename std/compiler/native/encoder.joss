@@ -2,6 +2,7 @@
 // Utiliza exclusivamente formas registradas en isa/*.joss.
 public class NativeDeclarativeEncoder {
     public string $arch = "amd64"
+    public bool $probeStack = false
     public map<string, NativeRegisterForm> $forms = {
 }
 public NativeByteBuffer $text = new NativeByteBuffer()
@@ -9,8 +10,9 @@ public array<NativeMachineReloc> $relocs = []
 public map<string, int> $symbols = {
 }
 
-Init(string $arch) {
+Init(string $arch, bool $probeStack = false) {
     $this->arch = $arch
+    $this->probeStack = $probeStack
     ($arch == "amd64") ? {
         $this->forms = nativeX86BuildFormMap()
     } : {
@@ -33,7 +35,7 @@ public func encodeFunction(NativeMachineFunction $fn): void {
     foreach ($fn->blocks as $blk) {
         string $fullLabel = $fn->name . "::" . $blk->label
         $this->symbols [$fullLabel] = $this->text->len()
-        (!isset($this->symbols [$blk->label])) ? {
+        (!array_key_exists($blk->label, $this->symbols)) ? {
             $this->symbols [$blk->label] = $this->text->len()
         }
         foreach ($blk->instructions as $inst) {
@@ -113,6 +115,13 @@ private func encodeX86(string $fnName, NativeMachineInstruction $inst) : void {
         int $frameBytes = $inst->operands [0]->imm
         $this->emitForm("amd64.PushLow", [5])
         $this->emitForm("amd64.Mov", [5, 4])
+        // En Windows el crecimiento de la pila avanza al tocar la página
+        // de guarda. RBP ya apunta al marco y los argumentos siguen vivos.
+        while ($this->probeStack && $frameBytes >= 4096) {
+            $this->emitForm("amd64.Subtract64Imm32", [4, 4096])
+            $this->emitForm("amd64.StoreStackOffset32", [5, 4, 0])
+            $frameBytes = $frameBytes - 4096
+        }
         ($frameBytes > 0) ? {
             ($frameBytes <= 127) ? {
                 $this->emitForm("amd64.Subtract64Imm8", [4, $frameBytes])
@@ -167,6 +176,10 @@ private func encodeX86(string $fnName, NativeMachineInstruction $inst) : void {
         }
         ($imm == 0) ? {
             $this->emitForm("amd64.Xor32Ext", [$dst, $dst])
+            return
+        }
+        ($imm > 0 && $imm <= 4294967295) ? {
+            $this->emitForm($dst < 8 ? "amd64.MoveInt" : "amd64.MoveIntExt", [$dst, $imm])
             return
         }
         int $lo = __joss_bit_and($imm, 4294967295)
@@ -599,6 +612,10 @@ private func encodeX86(string $fnName, NativeMachineInstruction $inst) : void {
         $this->emitForm("amd64.Syscall", [])
         return
     }
+    ($op == "mach.atomic_load_i32_arg") ? {
+        $this->emitForm("amd64.ReadRegister32", [$inst->operands [0]->reg, $inst->operands [1]->reg])
+        return
+    }
     ($op == "mach.atomic_xchg") ? {
         int $dst = $inst->operands [0]->reg
         int $addr = $inst->operands [1]->reg
@@ -629,6 +646,9 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
             int $chunk = ($remaining > 4080) ? 4080 : $remaining
             $this->emitForm("arm64.SubImm", [31, 31, $chunk])
             $remaining = $remaining - $chunk
+            ($this->probeStack && $remaining > 0) ? {
+                $this->emitForm("arm64.Str", [31, 31, 0])
+            }
         }
         return
     }
@@ -938,6 +958,10 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
     ($op == "mach.syscall") ? {
         int $svcImm = (count($inst->operands) > 0) ? $inst->operands [0]->imm : 0
         $this->emitForm("arm64.Svc", [$svcImm])
+        return
+    }
+    ($op == "mach.atomic_load_i32_arg") ? {
+        $this->emitForm("arm64.LdarW", [$inst->operands [0]->reg, $inst->operands [1]->reg])
         return
     }
     ($op == "mach.atomic_xchg") ? {

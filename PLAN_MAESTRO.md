@@ -28,13 +28,15 @@
 | 4 | Optimización medida y verificada | Verificada en escritorio, Android físico pendiente |
 | 5 | Backend tipado, tablas y arranque reproducible | Verificada en escritorio, Android físico pendiente |
 | 5.1 | Infraestructura e instrucciones fundamentales en Joss | Verificada en escritorio, Android físico pendiente |
-| 5.2 | Cobertura completa y construcción independiente | En curso (5.2a verificada en escritorio) |
+| 5.2 | Cobertura completa y construcción independiente | En curso. Punto fijo y listener probados en Windows AMD64 |
 | 6 | Cero emisión manual o ASM heredado | Pendiente |
 | 7 | Joss se compila a sí mismo | Pendiente |
 
 Estados admitidos: pendiente, en curso, bloqueada, verificada. Para marcar una fase verificada, adjuntar resultados de sus criterios y de la validación transversal. Una plataforma omitida o una prueba saltada quedan pendientes.
 
 ### Último relevo
+
+- **5.2 en curso** · En Windows AMD64 pasaron `TestWireListenerLinksTransitiveOwners`, `TestNativeSocketListenHonorsIPv4Host` y `TestNativeSocketListenReleasesFailedBindDescriptors`. El último omite el recuento de descriptores sin /proc. El bootstrap externo reprodujo la imagen del host y generó seis imágenes de escritorio. La ejecución en los demás hosts sigue pendiente. GranDB superó las pruebas en memoria y de CRUD en SQLite real en Windows AMD64. Pasó la prueba de aislamiento del entorno en JIT y AOT. La prueba de señal previa a la espera pasó en JIT y AOT sobre Windows AMD64, Linux AMD64 en WSL y Linux ARM64 en hardware. En Windows AMD64 pasó `TestPrepareServerDatabaseDefaultsToSQLite` tras enlazar los adaptadores de archivo síncronos de Joss. Pasaron los ocho comandos básicos de `go run ./tools/nativeindependence` en Windows AMD64, sin incluir las suites de integración. Completar el contexto por hilo para `joss_task_cancel_address`, el arranque de workers desde Joss y ejecutar la matriz de [independencia](PLAN_FASE_5_2.md) antes de avanzar a 6.
 
 - **450 · Cierre de 3.1** · `27eaf3a8` superó la [matriz 7/7](https://github.com/joss-language/Joss-Programming-Language/actions/runs/49932315237) y la [CI general 12/12](https://github.com/joss-language/Joss-Programming-Language/actions/runs/49932315078). Los seis casos de [Android](https://github.com/joss-language/Joss-Programming-Language/actions/runs/49932315237/artifacts/17061426046) pasaron por ADB en API 37 arm64-v8a, incluidos `timer`, `growth`, `transfer` y `buffer`. Pasaron la suite local, carreras, documentación, extensión y comprobaciones específicas de reloj y espera. La validación local se solapó con los últimos ajustes. Actions comprobó la revisión publicada.
 - **451 · Fase 3.2** · `std/mem/managed_heap.joss` sustituye las decisiones de reserva duplicadas en los emisores para arenas, lista de bloques libres, páginas dedicadas y contadores. Quedan en el adaptador el estado del hilo, el bloqueo y las páginas físicas. El inventario baja de 3764 a 3634 selecciones Go. Las siete rutinas ASM siguen pendientes. En Windows AMD64 pasaron `TestNativeMemoryMapFailurePreservesState`, `TestNativeCheckedMemoryGrowth`, `TestManagedHeapRecordABI`, los controles de privilegios, IR, backend, inventario, arquitectura y std. Verificar las otras CPU, la suite completa, los efectos en rendimiento y el nuevo paquete Android antes de cerrar.

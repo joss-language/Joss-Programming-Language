@@ -1,0 +1,108 @@
+// Consultas físicas que usan buffers de duración limitada al marco nativo.
+// El contrato de Memory::rss reserva cero para una muestra no disponible.
+public class NativeMetricsABI {
+    public static func resident(NativeIRSelector $selector): NativeMachineFunction {
+        NativeABIDescriptor $abi = $selector->abi
+        int $a0 = $abi->argRegs [0]
+        int $a1 = $abi->argRegs [1]
+        int $a2 = $abi->argRegs [2]
+        int $a3 = $abi->argRegs [3]
+        int $ret = $abi->returnReg
+        bool $amd = $abi->arch == "amd64"
+        int $frame = 192
+        array<NativeMachineInstruction> $ops = [mInst("mach.prologue", [mOpImm($frame)])]
+        ($abi->usesWinAPI) ? {
+            $selector->ensureImport("KERNEL32.dll", "K32GetProcessMemoryInfo")
+            $ops [] = mInst("mach.mov_imm", [mOpReg($a0), mOpImm(- 1)])
+            $ops [] = mInst("mach.addr_slot", [mOpReg($a1), mOpSlot(128)])
+            $ops [] = mInst("mach.mov_imm", [mOpReg($a2), mOpImm(72)])
+            $ops [] = mInst("mach.store_slot", [mOpSlot(128), mOpReg($a2)])
+            $ops [] = mInst("mach.call_iat", [mOpIAT("KERNEL32.dll::K32GetProcessMemoryInfo")])
+            $ops [] = mInst("mach.cmp_imm_jcc", [mOpReg($ret), mOpImm(0), mOpLabel("unavailable")], 64, 0)
+            // PROCESS_MEMORY_COUNTERS.WorkingSetSize
+            $ops [] = mInst("mach.load_slot", [mOpReg($ret), mOpSlot(112)])
+        }
+        : ($abi->os == "darwin") ? {
+            int $sys = $amd ? 0 : 16
+            int $svc = $amd ? 0 : 128
+            int $unix = $amd ? 33554432 : 0
+            $ops [] = mInst("mach.mov_imm", [mOpReg($sys), mOpImm($unix + 20)])
+            $ops [] = mInst("mach.syscall", [mOpImm($svc)])
+            $ops [] = mInst("mach.mov_reg", [mOpReg($a1), mOpReg($ret)])
+            $ops [] = mInst("mach.mov_imm", [mOpReg($a0), mOpImm(2)])
+            $ops [] = mInst("mach.mov_imm", [mOpReg($a2), mOpImm(4)])
+            $ops [] = mInst("mach.mov_imm", [mOpReg($amd ? 10 : $a3), mOpImm(0)])
+            $ops [] = mInst("mach.addr_slot", [mOpReg($abi->argRegs [4]), mOpSlot(128)])
+            $ops [] = mInst("mach.mov_imm", [mOpReg($abi->argRegs [5]), mOpImm(96)])
+            $ops [] = mInst("mach.mov_imm", [mOpReg($sys), mOpImm($unix + 336)])
+            $ops [] = mInst("mach.syscall", [mOpImm($svc)])
+            $ops [] = mInst("mach.cmp_imm_jcc", [mOpReg($ret), mOpImm(96), mOpLabel("unavailable")], 64, 1)
+            // PROC_PIDTASKINFO.pti_resident_size
+            $ops [] = mInst("mach.load_slot", [mOpReg($ret), mOpSlot(120)])
+        } : {
+            int $sys = $amd ? 0 : 8
+            $selector->rodata->internString("__ro_statm", "/proc/self/statm")
+            $ops [] = mInst("mach.mov_imm", [mOpReg($a0), mOpImm(- 100)])
+            $ops [] = mInst("mach.lea_rodata", [mOpReg($a1), mOpROData("__ro_statm", 0)])
+            $ops [] = mInst("mach.mov_imm", [mOpReg($a2), mOpImm(0)])
+            $ops [] = mInst("mach.mov_imm", [mOpReg($amd ? 10 : $a3), mOpImm(0)])
+            $ops [] = mInst("mach.mov_imm", [mOpReg($sys), mOpImm($amd ? 257 : 56)])
+            $ops [] = mInst("mach.syscall", [mOpImm(0)])
+            $ops [] = mInst("mach.cmp_imm_jcc", [mOpReg($ret), mOpImm(0), mOpLabel("unavailable")], 64, 2)
+            $ops [] = mInst("mach.store_slot", [mOpSlot(8), mOpReg($ret)])
+            $ops [] = mInst("mach.mov_reg", [mOpReg($a0), mOpReg($ret)])
+            $ops [] = mInst("mach.addr_slot", [mOpReg($a1), mOpSlot(144)])
+            $ops [] = mInst("mach.mov_imm", [mOpReg($a2), mOpImm(128)])
+            $ops [] = mInst("mach.mov_imm", [mOpReg($sys), mOpImm($amd ? 0 : 63)])
+            $ops [] = mInst("mach.syscall", [mOpImm(0)])
+            $ops [] = mInst("mach.store_slot", [mOpSlot(16), mOpReg($ret)])
+            $ops [] = mInst("mach.load_slot", [mOpReg($a0), mOpSlot(8)])
+            $ops [] = mInst("mach.mov_imm", [mOpReg($sys), mOpImm($amd ? 3 : 57)])
+            $ops [] = mInst("mach.syscall", [mOpImm(0)])
+            $ops [] = mInst("mach.addr_slot", [mOpReg($a0), mOpSlot(144)])
+            $ops [] = mInst("mach.load_slot", [mOpReg($a1), mOpSlot(16)])
+            $ops [] = mInst("mach.call_label", [mOpLabel("fn___joss_parse_statm_pages")])
+            $ops [] = mInst("mach.mov_imm", [mOpReg($selector->scratchA), mOpImm($abi->pageAlign)])
+            $ops [] = mInst("mach.mul", [mOpReg($ret), mOpReg($ret), mOpReg($selector->scratchA)])
+        }
+        $ops [] = mInst("mach.epilogue", [])
+        return new NativeMachineFunction("__joss_rt_rss", $frame, 8, [
+        new NativeMachineBlock("entry", $ops),
+        new NativeMachineBlock("unavailable", [
+        mInst("mach.mov_imm", [mOpReg($ret), mOpImm(0)]),
+        mInst("mach.epilogue", [])
+        ])
+        ])
+    }
+
+    // Cero consulta la caché. La primera muestra válida la publica bajo el
+    // mismo bloqueo de adquisición/liberación en las dos arquitecturas.
+    public static func workerCapacity(NativeIRSelector $selector): NativeMachineFunction {
+        int $a0 = $selector->abi->argRegs [0]
+        int $ret = $selector->abi->returnReg
+        int $tmp = $selector->scratchA
+        int $frame = 64
+        return new NativeMachineFunction("__joss_rt_worker_capacity", $frame, 8, [
+        new NativeMachineBlock("entry", [
+        mInst("mach.prologue", [mOpImm($frame)]),
+        mInst("mach.store_slot", [mOpSlot(8), mOpReg($a0)]),
+        mInst("mach.lea_data", [mOpReg($a0), mOpData("__rt_capacity_lock", 0)]),
+        mInst("mach.call_label", [mOpLabel("__joss_rt_spin_lock")]),
+        mInst("mach.load_data", [mOpReg($tmp), mOpData("__rt_worker_capacity", 0)]),
+        mInst("mach.cmp_imm_jcc", [mOpReg($tmp), mOpImm(0), mOpLabel("unlock")], 64, 1),
+        mInst("mach.load_slot", [mOpReg($tmp), mOpSlot(8)]),
+        mInst("mach.store_data", [mOpData("__rt_worker_capacity", 0), mOpReg($tmp)])
+        ]),
+        new NativeMachineBlock("unlock", [
+        mInst("mach.store_slot", [mOpSlot(8), mOpReg($tmp)]),
+        mInst("mach.lea_data", [mOpReg($a0), mOpData("__rt_capacity_lock", 0)]),
+        mInst("mach.call_label", [mOpLabel("__joss_rt_spin_unlock")]),
+        mInst("mach.load_slot", [mOpReg($ret), mOpSlot(8)]),
+        mInst("mach.cmp_imm_jcc", [mOpReg($ret), mOpImm(0), mOpLabel("return")], 64, 1),
+        mInst("mach.mov_imm", [mOpReg($a0), mOpImm($selector->abi->pageAlign)]),
+        mInst("mach.call_label", [mOpLabel("fn___joss_worker_capacity")])
+        ]),
+        new NativeMachineBlock("return", [mInst("mach.epilogue", [])])
+        ])
+    }
+}

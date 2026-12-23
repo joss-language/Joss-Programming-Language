@@ -1,0 +1,122 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"runtime"
+	"strings"
+)
+
+const josSecurityDir = "ejemplos/Joss-Red-JosSecurity/"
+
+// Test fixtures are opt-in and never available to the final CLI probes.
+func suiteInput(name string) bool {
+	if !fs.ValidPath(name) || strings.Contains(name, "\\") {
+		return false
+	}
+	if strings.HasSuffix(name, "_test.go") {
+		base := path.Base(name)
+		switch path.Dir(name) {
+		case "tests/native":
+			return true
+		case "pkg/backend/native":
+			return strings.HasPrefix(base, "joss_backend_phase5") || strings.HasPrefix(base, "phase52") ||
+				base == "channel_events_windows_test.go" || base == "channel_events_unix_test.go" ||
+				strings.HasPrefix(base, "jit_imports_") || base == "joss_wire_decode_test.go"
+		case "std/compiler/native":
+			return base == "backend_seed_test.go"
+		}
+	}
+	if strings.HasPrefix(name, "ejemplos/tutorial-web/") || strings.HasPrefix(name, josSecurityDir) {
+		switch strings.ToLower(path.Base(name)) {
+		case "env.joss", ".env", "env.enc", ".env.enc":
+			return false
+		case "joss.lock":
+			return true
+		}
+		switch path.Ext(name) {
+		case ".joss", ".yaml", ".html", ".md", ".json", ".css", ".scss", ".js", ".arb", ".png", ".webp", ".svg", ".gif":
+			return true
+		}
+	}
+	return false
+}
+
+var integrationTests = []string{
+	"TestNativeWebApp_TutorialWeb_LiveHTTP",
+	"TestNativeWebSocketConnectionCallbacks",
+	"TestNative_PluginJPCompilationAndCall",
+	"TestNativeJosSecurityFullProjectCompilationAndExecution",
+	"TestDifferential_FileBytes",
+	"TestNativeBinaryStreams",
+	"TestNativeSocketListenHonorsIPv4Host",
+	"TestNativeSocketListenReleasesFailedBindDescriptors",
+	"TestNative_GranDB_RealSQLiteCRUD",
+	"TestDifferential_PureJossAuthUnauthenticatedPolicies",
+	"TestNative_ParallelAsyncAwaitMatchesReference",
+	"TestDifferential_NativeChannelLifecycle",
+}
+
+// go test exits successfully on skipped or unmatched tests. Require evidence
+// for every named integration test and reject skips, including subtests.
+func suiteResults(data io.Reader, required []string) error {
+	decoder := json.NewDecoder(data)
+	passed := map[string]bool{}
+	var failures []error
+	for {
+		var event struct{ Action, Test, Output string }
+		if err := decoder.Decode(&event); err == io.EOF {
+			break
+		} else if err != nil {
+			return err
+		}
+		fmt.Print(event.Output)
+		switch event.Action {
+		case "pass":
+			if event.Test != "" {
+				passed[event.Test] = true
+			}
+		case "fail", "skip":
+			failures = append(failures, fmt.Errorf("%s: %s", event.Test, event.Action))
+		}
+	}
+	for _, name := range required {
+		if !passed[name] {
+			failures = append(failures, fmt.Errorf("no passing result for %s", name))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func runSuites(goCmd goRunner) error {
+	requiredNative := append([]string(nil), integrationTests...)
+	eventTest := "TestPhase52UnixChannelSignalBeforeWait"
+	if runtime.GOOS == "windows" {
+		eventTest = "TestPhase52WindowsChannelSignalBeforeWait"
+		requiredNative = append(requiredNative, "TestWindowsEnvironmentLeafIsolation")
+	}
+	var failures []error
+	for _, suite := range []struct {
+		pkg, pattern string
+		required     []string
+	}{
+		{"./std/compiler/native", "^Test(BackendDriverSource|DecodeBackendSeed.*|LoadBackendSeed.*)$", []string{"TestBackendDriverSource", "TestLoadBackendSeedValidatesEmbeddedRecord"}},
+		{"./pkg/backend/native", "^Test(Phase52.*|DecodeJossBackendResponse.*|JITImports.*)$", []string{"TestPhase52a_SpaceshipAndFieldLayoutParity", "TestPhase52g_SelfCompileProbe", "TestJITImportsPublishedSlots", eventTest}},
+		{"./tests/native", "^(" + strings.Join(requiredNative, "|") + ")$", requiredNative},
+	} {
+		fmt.Printf("clean suite %s %s\n", suite.pkg, suite.pattern)
+		cmd := goCmd("test", "-count=1", "-json", "-timeout=25m", "-run", suite.pattern, suite.pkg)
+		cmd.Stderr = os.Stderr
+		output, err := cmd.Output()
+		if result := errors.Join(err, suiteResults(bytes.NewReader(output), suite.required)); result != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", suite.pkg, result))
+		}
+	}
+	return errors.Join(failures...)
+}

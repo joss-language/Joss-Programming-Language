@@ -1,5 +1,15 @@
 // Generador de ejecutables ELF64 en Joss puro para Linux (amd64/arm64) y Android (arm64).
 
+struct NativeELFLayoutResult {
+    NativeSectionLayout layout,
+    map<string, int> slots,
+    array<int> headers,
+    int interpRVA,
+    array<int> metadata,
+    int dynamicRVA,
+    array<int> dynamicBytes
+}
+
 public class NativeELFGenerator {
     public static func emitStatic(NativeSectionLayout $layout, array<int> $textBytes, array<int> $rodataBytes, int $dataSize, string $arch): array<int> {
         int $eMachine = ($arch == "arm64") ? 183 : 62
@@ -64,10 +74,16 @@ public class NativeELFGenerator {
         (count($imports) == 0) ? {
             return NativeELFGenerator::emitStatic($layout, $textBytes, $rodataBytes, $dataSize, $arch)
         }
+        NativeELFLayoutResult $plan = NativeELFGenerator::prepareDynamic($layout, count($rodataBytes), $dataSize, $imports, $os, $arch)
+        return NativeELFGenerator::emitPrepared($plan, $textBytes, $rodataBytes)
+    }
+
+    // La tabla de símbolos fija simultáneamente el orden de RELA y de la GOT.
+    public static func prepareDynamic(NativeSectionLayout $layout, int $roLen, int $dataSize, array<NativeImportEntry> $imports, string $os, string $arch) : NativeELFLayoutResult {
         bool $isARM64 = ($arch == "arm64")
         int $eMachine = $isARM64 ? 183 : 62
-        int $pageAlign = 4096
-        int $elfBaseAddr = 4194304
+        int $pageAlign = $layout->pageAlign
+        int $elfBaseAddr = ($os == "android") ? 0 : $layout->baseAddr
         int $relocType = $isARM64 ? 1025 : 6
         string $interpStr = "/lib64/ld-linux-x86-64.so.2"
         ($isARM64) ? {
@@ -78,7 +94,7 @@ public class NativeELFGenerator {
         map<string, bool> $libSeen = {
     }
     array<string> $syms = []
-    map<string, bool> $symSeen = {
+    map<string, int> $symIndex = {
 }
 foreach ($imports as $imp) {
     string $lib = $imp->library
@@ -89,8 +105,11 @@ foreach ($imports as $imp) {
         $libSeen [$lib] = true
         $libs [] = $lib
     }
-    ($imp->symbol != "" &&!isset($symSeen [$imp->symbol])) ? {
-        $symSeen [$imp->symbol] = true
+    guard ($imp->symbol != "") : {
+        throw "JOSS-ELF-001: símbolo ELF vacío"
+    }
+    (!array_key_exists($imp->symbol, $symIndex)) ? {
+        $symIndex [$imp->symbol] = count($syms)
         $syms [] = $imp->symbol
     }
 }
@@ -135,24 +154,25 @@ while ($hi < $numSyms) {
 }
 
 int $interpBytesLen = strlen($interpStr) + 1
-int $metaBaseRVA = nativeAlignUp($layout->rodataRVA + count($rodataBytes) + 16, 16)
-int $interpRVA = $metaBaseRVA
+int $interpRVA = nativeAlignUp($layout->rodataRVA + $roLen + 16, 16)
 int $dynstrRVA = nativeAlignUp($interpRVA + $interpBytesLen, 8)
 int $dynsymRVA = nativeAlignUp($dynstrRVA + $dynstr->len(), 8)
 int $hashRVA = nativeAlignUp($dynsymRVA + $dynsym->len(), 8)
 int $relaRVA = nativeAlignUp($hashRVA + $elfHash->len(), 8)
 int $relaSize = $numSyms * 24
-int $dynamicRVA = nativeAlignUp($relaRVA + $relaSize, 8)
-int $dynamicSize = (count($libs) + 10) * 16
-int $rxEndRVA = $dynamicRVA + $dynamicSize
-
-int $dataRVA = $layout->dataRVA
-int $minDataRVA = nativeAlignUp($rxEndRVA, $pageAlign)
-($dataRVA < $minDataRVA) ? {
-    $dataRVA = $minDataRVA
+int $rxEndRVA = $relaRVA + $relaSize
+int $dataRVA = nativeAlignUp($rxEndRVA, $pageAlign)
+($dataRVA < $layout->dataRVA) ? {
+    $dataRVA = $layout->dataRVA
 }
 int $gotRVA = $dataRVA + nativeAlignUp($dataSize, 8)
-int $totalDataSize = ($gotRVA - $dataRVA) + ($numSyms * 8)
+map<string, int> $slots = {
+}
+foreach ($imports as $imp) {
+    int $slot = $gotRVA + $symIndex [$imp->symbol] * 8
+    $slots [$imp->symbol] = $slot
+    $slots [$imp->library . "::" . $imp->symbol] = $slot
+}
 
 NativeByteBuffer $rela = new NativeByteBuffer()
 int $si = 0
@@ -165,6 +185,8 @@ while ($si < $numSyms) {
     $si++
 }
 
+// El cargador puede ajustar .dynamic. Debe quedar dentro del PT_LOAD RW.
+int $dynamicRVA = $gotRVA + $numSyms * 8
 NativeByteBuffer $dynamic = new NativeByteBuffer()
 foreach ($libNameOff as $lOff) {
     $dynamic->u64(1)
@@ -179,31 +201,36 @@ $dynamic->u64(9)->u64(24)
 $dynamic->u64(10)->u64($dynstr->len())
 $dynamic->u64(11)->u64(24)
 $dynamic->u64(0)->u64(0)
+int $totalDataSize = $dynamicRVA + $dynamic->len() - $dataRVA
+NativeSectionLayout $resolved = new NativeSectionLayout("elf", $pageAlign, $layout->fileAlign, $elfBaseAddr, $layout->textRVA, $layout->rodataRVA, $dataRVA, $dataRVA + $totalDataSize, $layout->textSize, $roLen, $totalDataSize, $layout->rodataFileOffset, $dataRVA)
 
 NativeByteBuffer $out = new NativeByteBuffer()
 $out->appendBytes([127, 69, 76, 70, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-$out->u16(2)->u16($eMachine)->u32(1)
+$out->u16(($os == "android") ? 3 : 2)->u16($eMachine)->u32(1)
 $out->u64($elfBaseAddr + $layout->textRVA)
 $out->u64(64)->u64(0)->u32(0)->u16(64)->u16(56)->u16(4)->u16(0)->u16(0)->u16(0)
-
-// PHDR 0: PT_LOAD (RX)
-$out->u32(1)->u32(5)->u64(0)->u64($elfBaseAddr)->u64($elfBaseAddr)->u64($rxEndRVA)->u64($rxEndRVA)->u64($pageAlign)
-// PHDR 1: PT_LOAD (RW)
-$out->u32(1)->u32(6)->u64($dataRVA)->u64($elfBaseAddr + $dataRVA)->u64($elfBaseAddr + $dataRVA)->u64($totalDataSize)->u64($totalDataSize)->u64($pageAlign)
-// PHDR 2: PT_INTERP
+// PT_INTERP precede a los dos PT_LOAD, seguidos de PT_DYNAMIC.
 $out->u32(3)->u32(4)->u64($interpRVA)->u64($elfBaseAddr + $interpRVA)->u64($elfBaseAddr + $interpRVA)->u64($interpBytesLen)->u64($interpBytesLen)->u64(1)
-// PHDR 3: PT_DYNAMIC
+$out->u32(1)->u32(5)->u64(0)->u64($elfBaseAddr)->u64($elfBaseAddr)->u64($rxEndRVA)->u64($rxEndRVA)->u64($pageAlign)
+$out->u32(1)->u32(6)->u64($dataRVA)->u64($elfBaseAddr + $dataRVA)->u64($elfBaseAddr + $dataRVA)->u64($totalDataSize)->u64($totalDataSize)->u64($pageAlign)
 $out->u32(2)->u32(6)->u64($dynamicRVA)->u64($elfBaseAddr + $dynamicRVA)->u64($elfBaseAddr + $dynamicRVA)->u64($dynamic->len())->u64($dynamic->len())->u64(8)
 
-$out->padTo($layout->textRVA, 0)->appendBytes($textBytes)
-$out->padTo($layout->rodataRVA, 0)->appendBytes($rodataBytes)
-$out->padTo($interpRVA, 0)->writeASCII($interpStr, true)
-$out->padTo($dynstrRVA, 0)->appendBytes($dynstr->bytes)
-$out->padTo($dynsymRVA, 0)->appendBytes($dynsym->bytes)
-$out->padTo($hashRVA, 0)->appendBytes($elfHash->bytes)
-$out->padTo($relaRVA, 0)->appendBytes($rela->bytes)
-$out->padTo($dynamicRVA, 0)->appendBytes($dynamic->bytes)
-$out->padTo($dataRVA, 0)->pad($totalDataSize, 0)
-return $out->bytes
+NativeByteBuffer $meta = new NativeByteBuffer()
+$meta->writeASCII($interpStr, true)
+$meta->padTo($dynstrRVA - $interpRVA, 0)->appendBytes($dynstr->bytes)
+$meta->padTo($dynsymRVA - $interpRVA, 0)->appendBytes($dynsym->bytes)
+$meta->padTo($hashRVA - $interpRVA, 0)->appendBytes($elfHash->bytes)
+$meta->padTo($relaRVA - $interpRVA, 0)->appendBytes($rela->bytes)
+return new NativeELFLayoutResult($resolved, $slots, $out->bytes, $interpRVA, $meta->bytes, $dynamicRVA, $dynamic->bytes)
+}
+
+public static func emitPrepared(NativeELFLayoutResult $plan, array<int> $textBytes, array<int> $rodataBytes) : array<int> {
+    NativeByteBuffer $out = new NativeByteBuffer()
+    $out->appendBytes($plan->headers)
+    $out->padTo($plan->layout->textRVA, 0)->appendBytes($textBytes)
+    $out->padTo($plan->layout->rodataRVA, 0)->appendBytes($rodataBytes)
+    $out->padTo($plan->interpRVA, 0)->appendBytes($plan->metadata)
+    $out->padTo($plan->dynamicRVA, 0)->appendBytes($plan->dynamicBytes)
+    return $out->bytes
 }
 }

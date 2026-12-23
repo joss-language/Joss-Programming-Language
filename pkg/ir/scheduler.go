@@ -5,6 +5,7 @@ import (
 
 	"github.com/jossecurity/joss/pkg/analyzer"
 	"github.com/jossecurity/joss/pkg/typesystem"
+	"github.com/jossecurity/joss/std"
 )
 
 const schedulerSubmitSource = "<std/mem/scheduler_submit.joss>"
@@ -31,6 +32,13 @@ func LinkScheduler(prog *Program) (*Program, error) {
 	return linkRuntimeGroup(queue, futureWaitLibrary,
 		runtimeEntry{"__joss_future_finish", futureWaitSource, TypeVoid, []Type{TypeI64, TypeI64, TypeI64}},
 		runtimeEntry{"__joss_future_read", futureWaitSource, TypeI64, []Type{TypeI64, TypeI64}},
+	)
+}
+
+func LinkChannelRegistration(prog *Program) (*Program, error) {
+	return linkRuntimeGroup(prog, futureWaitLibrary,
+		runtimeEntry{"__joss_channel_event_register", futureWaitSource, TypeBool, []Type{TypeI64}},
+		runtimeEntry{"__joss_future_wait_update", futureWaitSource, TypeI64, []Type{TypeI64, TypeI64}},
 	)
 }
 
@@ -104,4 +112,36 @@ func LinkFutureWait(prog *Program, completion, registration bool) (*Program, err
 		entries = append(entries, runtimeEntry{"__joss_future_wait_update", futureWaitSource, TypeI64, []Type{TypeI64, TypeI64}})
 	}
 	return linkRuntimeGroup(prog, futureWaitLibrary, entries...)
+}
+
+func channelEventLibrary(osName, source string) func() (*analyzer.PreparedProgram, error) {
+	return sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
+		paths := map[string]bool{source: true}
+		env := analyzer.NewEnvironment()
+		if osName == "windows" {
+			paths["<std/sys/win32.joss>"] = true
+		} else {
+			env.Builtins["__joss_bit_and"] = analyzer.Callable{Name: "__joss_bit_and", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
+		}
+		return prepareEmbeddedUnits("channel events", paths, env, std.GetStdlibUnitsForTarget(osName, "amd64"))
+	})
+}
+
+const windowsEventSource = "<std/sys/channel_events.windows.joss>"
+const posixEventSource = "<std/sys/channel_events.posix.joss>"
+
+var windowsEvents = channelEventLibrary("windows", windowsEventSource)
+var posixEvents = channelEventLibrary("linux", posixEventSource)
+
+func LinkChannelEvents(prog *Program, osName string) (*Program, error) {
+	source, prepare := posixEventSource, posixEvents
+	if osName == "windows" {
+		source, prepare = windowsEventSource, windowsEvents
+	}
+	return linkRuntimeGroup(prog, prepare,
+		runtimeEntry{"__joss_channel_event_new", source, TypeI64, nil},
+		runtimeEntry{"__joss_channel_event_wait", source, TypeVoid, []Type{TypeI64}},
+		runtimeEntry{"__joss_channel_event_signal", source, TypeVoid, []Type{TypeI64}},
+		runtimeEntry{"__joss_channel_event_destroy", source, TypeVoid, []Type{TypeI64}},
+	)
 }

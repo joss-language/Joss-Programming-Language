@@ -23,8 +23,9 @@ public class NativeRodataPool {
 public array<string> $labels = []
 
 public func intern(string $label, array<int> $rawBytes, bool $nulTerminate = true): int {
-    (isset($this->offsets [$label])) ? {
-        return $this->offsets [$label]
+    (array_key_exists($label, $this->offsets)) ? {
+        int $offset = $this->offsets [$label]
+        return $offset
     }
     int $off = $this->buf->len()
     $this->offsets [$label] = $off
@@ -37,8 +38,9 @@ public func intern(string $label, array<int> $rawBytes, bool $nulTerminate = tru
 }
 
 public func internString(string $label, string $text) : int {
-    (isset($this->offsets [$label])) ? {
-        return $this->offsets [$label]
+    (array_key_exists($label, $this->offsets)) ? {
+        int $offset = $this->offsets [$label]
+        return $offset
     }
     int $off = $this->buf->len()
     $this->offsets [$label] = $off
@@ -86,6 +88,10 @@ public class NativeLayoutCalculator {
 
     public static func computeForJIT(NativeABIDescriptor $abi, int $textSize, int $rodataSize, int $dataBytes) : NativeSectionLayout {
         int $pageAlign = $abi->pageAlign
+        // Mantener separadas las protecciones RX/R/RW incluso con páginas de 64 KiB.
+        ($abi->arch == "arm64" && ($abi->os == "linux" || $abi->os == "android")) ? {
+            $pageAlign = 65536
+        }
         int $textRVA = 0
         int $rodataRVA = nativeAlignUp($textSize, $pageAlign)
         ($rodataRVA == 0) ? {

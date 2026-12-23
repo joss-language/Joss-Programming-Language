@@ -4,7 +4,6 @@ package nativeleaf
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"embed"
 	"encoding/base64"
 	"fmt"
@@ -16,15 +15,6 @@ import (
 
 //go:embed addresses.joss arithmetic.joss blocks.joss call_targets.joss choices.joss comparisons.joss constants.joss contract.joss encoding.joss frames.joss operands.joss references.joss values.joss isa/address.joss isa/context.joss isa/forms.joss isa/immediates.joss isa/indexed.joss isa/integer.joss isa/operations.joss isa/registers.joss isa/transfer.joss
 var sources embed.FS
-
-// CanonicalSource matches the LF representation of Joss files in Git.
-// Use these same bytes for both compilation and the seed fingerprint.
-func CanonicalSource(b []byte) []byte {
-	if !bytes.Contains(b, []byte("\r\n")) {
-		return b
-	}
-	return bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
-}
 
 func Source() ([]byte, error) {
 	var out bytes.Buffer
@@ -44,8 +34,6 @@ func Source() ([]byte, error) {
 }
 
 var artifact struct{ Source, Payload, Encoded, Reference, Driver string }
-
-func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
 type fragment struct{ size, base, operand, source, bits, dest uint64 }
 type plan []fragment

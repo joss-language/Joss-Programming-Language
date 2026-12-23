@@ -7,7 +7,6 @@ private func __joss_win_MoveFileExA(string $source, string $destination, int $fl
 private func SetFileInformationByHandle(int $handle, int $kind, int $value, int $bytes): int
 private func LockFileEx(int $handle, int $flags, int $reserved, int $lengthLow, int $lengthHigh, int $overlapped): int
 private func UnlockFileEx(int $handle, int $reserved, int $lengthLow, int $lengthHigh, int $overlapped): int
-private func GetLastError(): int
 }
 
 public func __joss_file_remove(string $path): int {

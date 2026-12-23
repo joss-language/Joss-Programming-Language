@@ -405,7 +405,7 @@ public func main(): int {
 	}
 }
 
-func TestPhase51_ARM64SeedDefersAbsoluteTextLabelRelocs(t *testing.T) {
+func TestPhase51_ARM64SeedUsesPositionIndependentTextLabels(t *testing.T) {
 	source := `
 public class JossBackendMailbox {
 	public static int $mode = 0;
@@ -430,19 +430,36 @@ public func main(): int {
 	for _, osName := range []string{"linux", "windows"} {
 		t.Run(osName+"_arm64", func(t *testing.T) {
 			prog := lowerPhase50Source(t, source, osName, "arm64")
-			payload, err := backend.EmitBackendSeedPayload(prog, backend.Target{OS: osName, Arch: "arm64"})
+			backend.StripMailboxStaticInit(prog)
+			emitter := backend.NewJossNativeBackend(backend.Target{OS: osName, Arch: "arm64"}, false)
+			img, err := emitter.CompileJITWireImage(prog)
 			if err != nil {
-				t.Fatalf("EmitBackendSeedPayload(%s/arm64) failed: %v", osName, err)
+				t.Fatal(err)
 			}
-			foundDeferred := false
-			for _, pr := range payload.PendingRelocs {
-				if pr.Kind == 0 && pr.TargetLabel == "" && pr.TargetOff > 0 {
-					foundDeferred = true
-					break
+			if img.Format != "jit" || len(img.Relocs) != 0 || len(img.Text) == 0 || len(img.Text)%4 != 0 || img.TextRVA != 0 {
+				t.Fatalf("expected fully linked ARM64 JIT image, got %q, %d relocations, %d bytes", img.Format, len(img.Relocs), len(img.Text))
+			}
+			// Verify every B/BL target stays inside .text after rebasing.
+			branches := 0
+			for pc := 0; pc < len(img.Text); pc += 4 {
+				word := binary.LittleEndian.Uint32(img.Text[pc:])
+				if word&0x7c000000 != 0x14000000 {
+					continue
 				}
+				target := pc + int(int32(word<<6)>>4)
+				if target < 0 || target >= len(img.Text) {
+					t.Fatalf("branch at %#x leaves image: %#x", pc, target)
+				}
+				branches++
 			}
-			if !foundDeferred {
-				t.Fatalf("expected deferred non-PIE ARM64 relocTextLabel in PendingRelocs for %s/arm64 (got %d pending relocs)", osName, len(payload.PendingRelocs))
+			if branches == 0 {
+				t.Fatal("missing internal transfers for handler and entry")
+			}
+			for _, name := range []string{"mode", "reqPtr", "reqLen", "outPtr", "outCap", "outLen", "heldPtr", "heldLen"} {
+				off, ok := img.DataOffsets["global::JossBackendMailbox::$"+name]
+				if !ok || off%8 != 0 || uint64(off)+8 > uint64(img.DataSize) {
+					t.Fatalf("invalid mailbox offset %s: %d", name, off)
+				}
 			}
 		})
 	}

@@ -81,8 +81,10 @@ func TestPhase52g_SelfCompileProbe(t *testing.T) {
 	joss := backend.NewJossNativeBackend(host, false)
 	img, err := joss.CompileJITWireImage(irProg)
 	if err != nil {
-		t.Logf("PROBE RESULT: %v", err)
-		return
+		t.Fatalf("self-compile backend on %s: %v", host, err)
+	}
+	if img.Format != "jit" || len(img.Text) == 0 || len(img.Relocs) != 0 || len(img.ExecutableBytes) != 0 {
+		t.Fatalf("expected a fully linked position-independent JIT image for %s", host)
 	}
 	t.Logf("SELF-COMPILE SUCCEEDED: text=%d rodata=%d data=%d relocs=%d imports=%d",
 		len(img.Text), len(img.ROData), img.DataSize, len(img.Relocs), len(img.Imports))

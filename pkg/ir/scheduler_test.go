@@ -33,6 +33,31 @@ func TestSchedulerDirectIR(t *testing.T) {
 	}
 }
 
+func TestChannelEventOwners(t *testing.T) {
+	for _, osName := range []string{"windows", "darwin", "linux", "android"} {
+		source := posixEventSource
+		if osName == "windows" {
+			source = windowsEventSource
+		}
+		prog := NewProgram("events")
+		linked, err := LinkChannelEvents(prog, osName)
+		if err != nil {
+			t.Fatal(osName, err)
+		}
+		if len(linked.Functions) != 4 || len(prog.Functions) != 0 {
+			t.Fatal("unexpected event linkage", osName)
+		}
+		for _, fn := range linked.Functions {
+			if fn.SourceFile != source {
+				t.Fatal(osName, fn.SourceFile)
+			}
+		}
+		if _, err := LinkChannelRegistration(linked); err != nil {
+			t.Fatal(osName, err)
+		}
+	}
+}
+
 func TestFutureCancelOwner(t *testing.T) {
 	p := NewProgram("cancel")
 	linked, err := LinkFutureCancellation(p)

@@ -17,161 +17,80 @@ public class NativePEGenerator {
         int $textRVA = 4096
         int $rdataRVA = nativeAlignUp($textRVA + $textLen, $secAlign)
 
-        array<string> $k32Funcs = ["GetStdHandle", "WriteFile", "GetProcessHeap", "HeapAlloc", "ExitProcess", "LoadLibraryA", "GetProcAddress"]
-        map<string, bool> $k32Builtin = {
+        // Las DLL no distinguen mayúsculas. Los nombres exportados sí.
+        array<string> $kernel = ["GetStdHandle", "WriteFile", "GetProcessHeap", "HeapAlloc", "ExitProcess", "LoadLibraryA", "GetProcAddress"]
+        array<string> $dlls = ["kernel32.dll"]
+        map<string, array<string >> $byDLL = {
     }
-    foreach ($k32Funcs as $kf) {
-        $k32Builtin [$kf] = true
-    }
-
-    array<string> $extraDLLOrder = []
-    map<string, array<string >> $extraByDLL = {
+    $byDLL ["kernel32.dll"] = $kernel
+    map<string, bool>$seen = {
 }
-map<string, bool>$extraSymSeen = {
+foreach ($kernel as $name) {
+    $seen ["kernel32.dll::" . $name] = true
 }
+int $slotCount = count($kernel) + 1
 foreach ($extraImports as $imp) {
-    string $dll = trim($imp->library)
+    string $dll = strtolower(trim($imp->library))
     string $sym = trim($imp->symbol)
-    ($dll != "" && $sym != "") ? {
-        string $low = strtolower($dll)
-        bool $skipK32 = ($low == "kernel32.dll" && isset($k32Builtin [$sym]))
-        (!$skipK32) ? {
-            (!isset($extraByDLL [$low])) ? {
-                $extraDLLOrder [] = $low
-                $extraByDLL [$low] = []
-            }
-            string $k = $low . "::" . $sym
-            (!isset($extraSymSeen [$k])) ? {
-                $extraSymSeen [$k] = true
-                array<string>$curList = $extraByDLL [$low]
-                $curList [] = $sym
-                $extraByDLL [$low] = $curList
-            }
-        }
+    guard ($dll != "" && $sym != "") : {
+        throw "JOSS-PE-001: import PE sin biblioteca o símbolo"
+    }
+    (!array_key_exists($dll, $byDLL)) ? {
+        $dlls [] = $dll
+        $byDLL [$dll] = []
+        $slotCount++
+    }
+    string $key = $dll . "::" . $sym
+    (!isset($seen [$key])) ? {
+        $seen [$key] = true
+        array<string>$names = $byDLL [$dll]
+        $names [] = $sym
+        $byDLL [$dll] = $names
+        $slotCount++
     }
 }
 
-int $baseIATSlots = 8
-int $totalIATBytes = $baseIATSlots * 8
-foreach ($extraDLLOrder as $dllKey) {
-    $totalIATBytes = $totalIATBytes + ((count($extraByDLL [$dllKey]) + 1) * 8)
-}
-int $idtOffset = $totalIATBytes
-int $idtSize = (1 + count($extraDLLOrder) + 1) * 20
-int $iltOffset = $idtOffset + $idtSize
-int $strOffset = $iltOffset + $totalIATBytes
-
-NativeByteBuffer $tail = new NativeByteBuffer()
-int $dll1NameRVA = $rdataRVA + $strOffset
-$tail->writeASCII("KERNEL32.dll", true)
-(($tail->len() % 2) != 0) ? {
-    $tail->u8(0)
-}
-
-array<int>$k32HintRVAs = []
-foreach ($k32Funcs as $kf) {
-    (($tail->len() % 2) != 0) ? {
-        $tail->u8(0)
-    }
-    $k32HintRVAs [] = $rdataRVA + $strOffset + $tail->len()
-    $tail->u16(0)
-    $tail->writeASCII($kf, true)
-}
-
-array<int>$extraDLLNameRVAs = []
-map<string, array<int >> $extraHintRVAs = {
-}
-foreach ($extraDLLOrder as $dllKey) {
-    (($tail->len() % 2) != 0) ? {
-        $tail->u8(0)
-    }
-    $extraDLLNameRVAs [] = $rdataRVA + $strOffset + $tail->len()
-    $tail->writeASCII($dllKey, true)
-    array<int>$hints = []
-    foreach ($extraByDLL [$dllKey] as $sym) {
-        (($tail->len() % 2) != 0) ? {
-            $tail->u8(0)
-        }
-        $hints [] = $rdataRVA + $strOffset + $tail->len()
-        $tail->u16(0)
-        $tail->writeASCII($sym, true)
-    }
-    $extraHintRVAs [$dllKey] = $hints
-}
-while (($tail->len() % 8) != 0) {
-    $tail->u8(0)
-}
-
-int $rodataOffset = $strOffset + $tail->len()
-int $rodataRVA = $rdataRVA + $rodataOffset
-
-NativeByteBuffer $rdata = new NativeByteBuffer()
+// La IAT y la ILT contienen los mismos RVA de IMAGE_IMPORT_BY_NAME.
+// Cada descriptor mide 20 bytes, por lo que la ILT puede necesitar relleno.
+int $iatSize = $slotCount * 8
+int $idtOffset = $iatSize
+int $idtSize = (count($dlls) + 1) * 20
+int $iltOffset = nativeAlignUp($idtOffset + $idtSize, 8)
+int $strOffset = $iltOffset + $iatSize
+NativeByteBuffer $thunks = new NativeByteBuffer()
+NativeByteBuffer $descriptors = new NativeByteBuffer()
+NativeByteBuffer $strings = new NativeByteBuffer()
 map<string, int>$iatRVAs = {
 }
-
-// 1. IAT blocks
-int $ki = 0
-while ($ki<count($k32Funcs)) {
-    int $slotRVA = $rdataRVA + ($ki * 8)
-    $iatRVAs ["KERNEL32.dll::" . $k32Funcs [$ki]] = $slotRVA
-    $rdata->u64($k32HintRVAs [$ki])
-    $ki++
-}
-$rdata->u64(0)
-
-array<int>$extraIATOffsets = []
-foreach ($extraDLLOrder as $dllKey) {
-    $extraIATOffsets [] = $rdata->len()
-    array<string>$syms = $extraByDLL [$dllKey]
-    array<int>$hints = $extraHintRVAs [$dllKey]
-    int $si = 0
-    while ($si<count($syms)) {
-        int $slotRVA = $rdataRVA + $rdata->len()
-        $iatRVAs [$dllKey . "::" . $syms [$si]] = $slotRVA
-        ($dllKey == "kernel32.dll") ? {
-            $iatRVAs ["KERNEL32.dll::" . $syms [$si]] = $slotRVA
+foreach ($dlls as $lib) {
+    int $firstThunk = $rdataRVA + $thunks->len()
+    $descriptors->u32($firstThunk + $iltOffset)->u32(0)->u32(0)
+    $descriptors->u32($rdataRVA + $strOffset + $strings->len())->u32($firstThunk)
+    $strings->writeASCII(($lib == "kernel32.dll") ? "KERNEL32.dll" : $lib, true)
+    foreach ($byDLL [$lib] as $symbol) {
+        int $slot = $rdataRVA + $thunks->len()
+        $iatRVAs [$lib . "::" . $symbol] = $slot
+        ($lib == "kernel32.dll") ? {
+            $iatRVAs ["KERNEL32.dll::" . $symbol] = $slot
         }
-        $rdata->u64($hints [$si])
-        $si++
+        $strings->padTo(nativeAlignUp($strings->len(), 2), 0)
+        $thunks->u64($rdataRVA + $strOffset + $strings->len())
+        $strings->u16(0)->writeASCII($symbol, true)
     }
-    $rdata->u64(0)
+    $thunks->u64(0)
+}
+$descriptors->pad(20, 0)
+foreach ($extraImports as $imp) {
+    string $canonical = strtolower(trim($imp->library)) . "::" . trim($imp->symbol)
+    $iatRVAs [$imp->library . "::" . $imp->symbol] = $iatRVAs [$canonical]
 }
 
-// 2. Import Directory Table (IDT)
-$rdata->u32($rdataRVA + $iltOffset)
-$rdata->u32(0)
-$rdata->u32(0)
-$rdata->u32($dll1NameRVA)
-$rdata->u32($rdataRVA)
-
-int $curILTOff = $iltOffset + ($baseIATSlots * 8)
-int $gi = 0
-while ($gi<count($extraDLLOrder)) {
-    string $dllKey = $extraDLLOrder [$gi]
-    $rdata->u32($rdataRVA + $curILTOff)
-    $rdata->u32(0)
-    $rdata->u32(0)
-    $rdata->u32($extraDLLNameRVAs [$gi])
-    $rdata->u32($rdataRVA + $extraIATOffsets [$gi])
-    $curILTOff = $curILTOff + ((count($extraByDLL [$dllKey]) + 1) * 8)
-    $gi++
-}
-$rdata->pad(20, 0)
-
-// 3. ILT blocks
-foreach ($k32HintRVAs as $h) {
-    $rdata->u64($h)
-}
-$rdata->u64(0)
-foreach ($extraDLLOrder as $dllKey) {
-    foreach ($extraHintRVAs [$dllKey] as $h) {
-        $rdata->u64($h)
-    }
-    $rdata->u64(0)
-}
-
-// 4. Strings & rodata pool
-$rdata->appendBytes($tail->bytes)
+NativeByteBuffer $rdata = new NativeByteBuffer()
+$rdata->appendBytes($thunks->bytes)->appendBytes($descriptors->bytes)
+$rdata->padTo($iltOffset, 0)->appendBytes($thunks->bytes)->appendBytes($strings->bytes)
+$rdata->padTo(nativeAlignUp($rdata->len(), 8), 0)
+int $rodataOffset = $rdata->len()
+int $rodataRVA = $rdataRVA + $rodataOffset
 (count($rodata)>0) ? {
     $rdata->appendBytes($rodata)
 } : {
@@ -181,8 +100,9 @@ $rdata->appendBytes($tail->bytes)
 int $dataRVA = nativeAlignUp($rdataRVA + $rdata->len(), $secAlign)
 int $normDataSize = ($dataSize<4096) ? 4096 : nativeAlignUp($dataSize, 16)
 int $imageSize = nativeAlignUp($dataRVA + $normDataSize, $secAlign)
-NativeSectionLayout $secLayout = new NativeSectionLayout("pe", $secAlign, $fileAlign, 5368709120, $textRVA, $rodataRVA, $dataRVA, $imageSize, $textLen, $rdata->len(), $normDataSize, 512 + nativeAlignUp($textLen, $fileAlign), 512 + nativeAlignUp($textLen, $fileAlign) + nativeAlignUp($rdata->len(), $fileAlign))
-return new NativePELayoutResult($secLayout, $rdata->bytes, $iatRVAs, $idtOffset, $idtSize, 0, $totalIATBytes)
+int $rdataFile = 512 + nativeAlignUp($textLen, $fileAlign)
+NativeSectionLayout $secLayout = new NativeSectionLayout("pe", $secAlign, $fileAlign, 5368709120, $textRVA, $rodataRVA, $dataRVA, $imageSize, $textLen, count($rodata), $normDataSize, $rdataFile + $rodataOffset, $rdataFile + nativeAlignUp($rdata->len(), $fileAlign))
+return new NativePELayoutResult($secLayout, $rdata->bytes, $iatRVAs, $idtOffset, $idtSize, 0, $iatSize)
 }
 
 public static func emit(NativePELayoutResult $pe, array<int>$textBytes, bool $guiSubsystem, string $arch) : array<int> {

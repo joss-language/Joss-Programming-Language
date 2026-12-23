@@ -12,11 +12,6 @@ func usesFileCursorPermits(target Target, prog *ir.Program) bool {
 		usesDarwinFileAIO(target, prog)
 }
 
-func usesFileTransferOwner(target Target, prog *ir.Program) bool {
-	return usesDarwinFileAIO(target, prog) ||
-		usesWindowsIOCancellation(target, prog) && programUsesAny(prog, "joss_stream_read", "joss_stream_write")
-}
-
 var streamOperations = [...]struct {
 	name                   string
 	windows                string

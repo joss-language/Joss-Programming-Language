@@ -65,7 +65,6 @@
       "std/auth/rsa_native.joss:PEM_read_bio_PrivateKey": 1,
       "std/auth/rsa_native.joss:_strdup": 1,
       "std/database/sqlite_ffi.joss:joss_atomic_i32_load_callback": 1,
-      "std/database/sqlite_ffi.joss:joss_task_cancel_address": 1,
       "std/database/sqlite_ffi.joss:sqlite3_bind_blob": 1,
       "std/database/sqlite_ffi.joss:sqlite3_bind_int64": 1,
       "std/database/sqlite_ffi.joss:sqlite3_bind_null": 1,
@@ -92,7 +91,7 @@
       "std/date/task_timer.joss:__joss_timer_cancel": 1,
       "std/date/task_timer.joss:__joss_timer_enqueue": 1,
       "std/date/timer.joss:joss_timer_wait": 1,
-      "std/date/windows_clock.joss:joss_windows_clock_ticks": 1,
+      "std/date/windows_clock.joss:GetSystemTimeAsFileTime": 1,
       "std/http/runtime_helpers.joss:joss_req_arena_begin": 1,
       "std/http/runtime_helpers.joss:joss_req_arena_reset": 1,
       "std/http/server.joss:joss_desktop_mode_raw": 1,
@@ -172,8 +171,20 @@
       "std/net/socket_events.windows.joss:__joss_win_socket_send": 1,
       "std/net/socket_events.windows.joss:__joss_win_socket_submit": 1,
       "std/net/socket_events.windows.joss:__joss_win_socket_update": 1,
+      "std/net/socket_object.joss:__joss_sock_accept": 1,
+      "std/net/socket_object.joss:__joss_sock_bind": 1,
+      "std/net/socket_object.joss:__joss_sock_close": 1,
+      "std/net/socket_object.joss:__joss_sock_connect": 1,
+      "std/net/socket_object.joss:__joss_sock_freeaddrinfo": 1,
+      "std/net/socket_object.joss:__joss_sock_getaddrinfo": 1,
+      "std/net/socket_object.joss:__joss_sock_listen": 1,
+      "std/net/socket_object.joss:__joss_sock_recv": 1,
+      "std/net/socket_object.joss:__joss_sock_send": 1,
+      "std/net/socket_object.joss:__joss_sock_setsockopt": 1,
+      "std/net/socket_object.joss:__joss_sock_socket": 1,
       "std/net/socket_object.joss:fn___joss_dial_fd": 1,
       "std/net/socket_object.joss:fn___joss_listener_fd": 1,
+      "std/net/socket_object.joss:fn___joss_socket_connect_wait": 1,
       "std/net/socket_object.joss:joss_socket_accept_fd": 1,
       "std/net/socket_object.joss:joss_socket_read_platform": 1,
       "std/net/socket_object.joss:joss_socket_release": 1,
@@ -206,6 +217,13 @@
       "std/net/socket_tls.windows.joss:__joss_win_wait_multiple": 1,
       "std/net/socket_transfer.joss:__joss_socket_recv_once": 1,
       "std/net/socket_transfer.joss:__joss_socket_send_once": 1,
+      "std/sys/channel_events.posix.joss:close": 1,
+      "std/sys/channel_events.posix.joss:pipe": 1,
+      "std/sys/channel_events.posix.joss:poll": 1,
+      "std/sys/channel_events.posix.joss:write": 1,
+      "std/sys/channel_events.windows.joss:CreateEventW": 1,
+      "std/sys/channel_events.windows.joss:SetEvent": 1,
+      "std/sys/channel_events.windows.joss:WaitForSingleObject": 1,
       "std/sys/cpu.windows.joss:GetProcessTimes": 1,
       "std/sys/environment.posix.joss:joss_process_envp": 1,
       "std/sys/environment.posix.joss:joss_process_run": 1,
@@ -220,7 +238,6 @@
       "std/sys/file_aio.darwin.joss:joss_stream_register": 1,
       "std/sys/file_control.windows.joss:CreateDirectoryW": 1,
       "std/sys/file_control.windows.joss:GetFileAttributesW": 1,
-      "std/sys/file_control.windows.joss:GetLastError": 1,
       "std/sys/file_control.windows.joss:LockFileEx": 1,
       "std/sys/file_control.windows.joss:MultiByteToWideChar": 1,
       "std/sys/file_control.windows.joss:SetFileInformationByHandle": 1,
@@ -231,11 +248,19 @@
       "std/sys/file_open.windows.joss:__joss_win_CreateFileA": 1,
       "std/sys/file_open.windows.joss:__joss_win_GetFileType": 1,
       "std/sys/file_open.windows.joss:joss_stream_overlapped_available": 1,
+      "std/sys/file_overlapped.windows.joss:FlushFileBuffers": 1,
+      "std/sys/file_overlapped.windows.joss:GetFileSizeEx": 1,
+      "std/sys/file_overlapped.windows.joss:GetOverlappedResult": 1,
+      "std/sys/file_overlapped.windows.joss:ReadFile": 1,
+      "std/sys/file_overlapped.windows.joss:SetFilePointerEx": 1,
+      "std/sys/file_overlapped.windows.joss:WriteFile": 1,
       "std/sys/file_overlapped.windows.joss:__joss_stream_overlapped_wait": 1,
       "std/sys/file_overlapped.windows.joss:__joss_win_CancelIoEx": 1,
       "std/sys/file_overlapped.windows.joss:__joss_win_CreateEventA": 1,
       "std/sys/file_overlapped.windows.joss:__joss_win_SetFilePointerEx": 1,
       "std/sys/file_overlapped.windows.joss:joss_stream_register": 1,
+      "std/sys/file_overlapped.windows.joss:joss_stream_submit_read": 1,
+      "std/sys/file_overlapped.windows.joss:joss_stream_submit_write": 1,
       "std/sys/file_reader.joss:joss_raw_zero": 1,
       "std/sys/file_reader.joss:joss_stream_close": 1,
       "std/sys/file_reader.joss:joss_stream_extent": 1,
@@ -276,12 +301,19 @@
       "std/sys/process_events.windows.joss:joss_process_register": 1,
       "std/sys/process_wait.posix.joss:joss_process_wait_raw": 1,
       "std/sys/readiness.windows.joss:WSAPoll": 1,
+      "std/sys/socket_io.darwin.joss:__joss_darwin_connect_raw": 1,
+      "std/sys/socket_io.darwin.joss:__joss_darwin_errno": 1,
+      "std/sys/socket_io.darwin.joss:__joss_darwin_fcntl_raw": 1,
+      "std/sys/socket_io.darwin.joss:__joss_darwin_getsockopt_raw": 1,
+      "std/sys/socket_io.darwin.joss:__joss_darwin_poll_raw": 1,
       "std/sys/socket_io.darwin.joss:__joss_darwin_send_raw": 1,
+      "std/sys/socket_io.darwin.joss:__joss_darwin_socket_raw": 1,
       "std/sys/tcp_address.linux.joss:joss_linux_socket_adopt": 1,
       "std/sys/tcp_address.linux.joss:joss_linux_socket_connect": 1,
       "std/sys/win32.joss:BCryptGenRandom": 1,
       "std/sys/win32.joss:CloseHandle": 1,
       "std/sys/win32.joss:GetCurrentProcessId": 1,
+      "std/sys/win32.joss:GetLastError": 1,
       "std/sys/win32.joss:GetProcessHeap": 1,
       "std/sys/win32.joss:GetTickCount64": 1,
       "std/sys/win32.joss:HeapAlloc": 1,
@@ -316,6 +348,7 @@
       "std/system/events.joss:joss_channel_event_register": 1,
       "std/system/events.joss:joss_channel_event_signal": 1,
       "std/system/events.joss:joss_channel_event_wait": 1,
+      "std/system/events.joss:joss_task_cancel_address": 1,
       "std/system/worker_capacity.joss:joss_worker_capacity_publish": 1
     },
     "joss.plugin": {
@@ -359,6 +392,7 @@
       "std/mem/future_control.joss:__joss_future_cancel": 1,
       "std/mem/future_io.joss:__joss_future_io_update": 1,
       "std/mem/future_start.joss:__joss_future_start": 2,
+      "std/mem/future_wait.joss:__joss_channel_event_register": 1,
       "std/mem/future_wait.joss:__joss_future_finish": 1,
       "std/mem/future_wait.joss:__joss_future_notify": 1,
       "std/mem/future_wait.joss:__joss_future_read": 1,
@@ -450,11 +484,25 @@
       "std/net/socket_object.joss:__joss_close_tls_socket": 2,
       "std/net/socket_object.joss:__joss_dispose_socket": 4,
       "std/net/socket_object.joss:__joss_listen_socket": 1,
+      "std/net/socket_object.joss:__joss_socket_accept_descriptor": 1,
       "std/net/socket_object.joss:__joss_socket_address": 1,
       "std/net/socket_object.joss:__joss_socket_adopt_fd": 3,
+      "std/net/socket_object.joss:__joss_socket_bind_address": 1,
+      "std/net/socket_object.joss:__joss_socket_close_descriptor": 1,
+      "std/net/socket_object.joss:__joss_socket_connect_address": 1,
+      "std/net/socket_object.joss:__joss_socket_darwin_dial": 1,
+      "std/net/socket_object.joss:__joss_socket_enable_option": 1,
+      "std/net/socket_object.joss:__joss_socket_free_addresses": 1,
       "std/net/socket_object.joss:__joss_socket_io_address": 1,
+      "std/net/socket_object.joss:__joss_socket_listen_descriptor": 1,
+      "std/net/socket_object.joss:__joss_socket_listener_open": 1,
+      "std/net/socket_object.joss:__joss_socket_next_address": 1,
+      "std/net/socket_object.joss:__joss_socket_open_address": 1,
       "std/net/socket_object.joss:__joss_socket_read_checked": 1,
+      "std/net/socket_object.joss:__joss_socket_receive_descriptor": 1,
+      "std/net/socket_object.joss:__joss_socket_resolve": 1,
       "std/net/socket_object.joss:__joss_socket_send_checked": 1,
+      "std/net/socket_object.joss:__joss_socket_send_descriptor": 1,
       "std/net/socket_object.joss:__joss_tcp_socket": 1,
       "std/net/socket_object.joss:__joss_tls_handshake": 1,
       "std/net/socket_object.joss:__joss_tls_socket": 2,
@@ -464,6 +512,14 @@
       "std/net/socket_tls.posix.joss:__joss_socket_tls_wait": 1,
       "std/net/socket_tls.windows.joss:__joss_socket_tls_wait": 1,
       "std/net/socket_transfer.joss:__joss_socket_transfer": 1,
+      "std/sys/channel_events.posix.joss:__joss_channel_event_destroy": 1,
+      "std/sys/channel_events.posix.joss:__joss_channel_event_new": 1,
+      "std/sys/channel_events.posix.joss:__joss_channel_event_signal": 1,
+      "std/sys/channel_events.posix.joss:__joss_channel_event_wait": 1,
+      "std/sys/channel_events.windows.joss:__joss_channel_event_destroy": 1,
+      "std/sys/channel_events.windows.joss:__joss_channel_event_new": 1,
+      "std/sys/channel_events.windows.joss:__joss_channel_event_signal": 1,
+      "std/sys/channel_events.windows.joss:__joss_channel_event_wait": 1,
       "std/sys/cpu.windows.joss:__joss_cpu_micros": 1,
       "std/sys/environment.posix.joss:__joss_process_environment": 1,
       "std/sys/environment.windows.joss:__joss_process_environment": 1,
@@ -481,6 +537,16 @@
       "std/sys/file_open.windows.joss:joss_stream_open": 1,
       "std/sys/file_overlapped.windows.joss:__joss_file_overlapped_begin": 1,
       "std/sys/file_overlapped.windows.joss:__joss_file_overlapped_complete": 1,
+      "std/sys/file_overlapped.windows.joss:__joss_file_win_begin": 1,
+      "std/sys/file_overlapped.windows.joss:__joss_file_win_close": 1,
+      "std/sys/file_overlapped.windows.joss:__joss_file_win_extent": 1,
+      "std/sys/file_overlapped.windows.joss:__joss_file_win_read": 1,
+      "std/sys/file_overlapped.windows.joss:__joss_file_win_read_task": 1,
+      "std/sys/file_overlapped.windows.joss:__joss_file_win_result": 1,
+      "std/sys/file_overlapped.windows.joss:__joss_file_win_seek": 1,
+      "std/sys/file_overlapped.windows.joss:__joss_file_win_sync": 1,
+      "std/sys/file_overlapped.windows.joss:__joss_file_win_write": 1,
+      "std/sys/file_overlapped.windows.joss:__joss_file_win_write_task": 1,
       "std/sys/file_reader.joss:__joss_read_contents": 3,
       "std/sys/file_reader.joss:__joss_read_open_file": 2,
       "std/sys/file_reader.joss:__joss_stream_read_retry": 1,
@@ -508,6 +574,7 @@
       "std/sys/process_events.windows.joss:__joss_process_events": 1,
       "std/sys/process_wait.posix.joss:__joss_process_wait": 1,
       "std/sys/readiness.windows.joss:__joss_ready_wait": 1,
+      "std/sys/socket_io.darwin.joss:__joss_darwin_socket_result": 1,
       "std/sys/socket_io.linux-amd64.joss:__joss_platform_socket_event": 1,
       "std/sys/socket_io.linux-arm64.joss:__joss_platform_socket_event": 1,
       "std/sys/tcp_address.linux.joss:JossLinuxTCP_connectBytes": 2,
@@ -747,8 +814,10 @@
         "std/net/socket_events.windows.joss:__joss_socket_unwatch",
         "std/net/socket_events.windows.joss:__joss_socket_watch",
         "std/net/socket_events.windows.joss:__joss_win_socket_read",
+        "std/sys/channel_events.windows.joss:__joss_channel_event_destroy",
         "std/sys/environment.windows.joss:joss_process_run",
-        "std/sys/file_overlapped.windows.joss:__joss_file_overlapped_complete"
+        "std/sys/file_overlapped.windows.joss:__joss_file_overlapped_complete",
+        "std/sys/file_overlapped.windows.joss:__joss_file_win_close"
       ],
       "variants": [
         {
@@ -776,6 +845,25 @@
           "mode": "JIT+AOT",
           "labels": [
             "CreateDirectoryW"
+          ],
+          "abi": "win64",
+          "library": "KERNEL32.dll"
+        }
+      ]
+    },
+    "extern:CreateEventW": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/channel_events.windows.joss:__joss_channel_event_new"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/channel_events.windows.joss:CreateEventW",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "CreateEventW"
           ],
           "abi": "win64",
           "library": "KERNEL32.dll"
@@ -1124,6 +1212,25 @@
         }
       ]
     },
+    "extern:FlushFileBuffers": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/file_overlapped.windows.joss:__joss_file_win_sync"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/file_overlapped.windows.joss:FlushFileBuffers",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "FlushFileBuffers"
+          ],
+          "abi": "win64",
+          "library": "KERNEL32.dll"
+        }
+      ]
+    },
     "extern:GetCurrentProcessId": {
       "family": "extern",
       "status": "pending",
@@ -1181,19 +1288,60 @@
         }
       ]
     },
+    "extern:GetFileSizeEx": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/file_overlapped.windows.joss:__joss_file_win_extent"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/file_overlapped.windows.joss:GetFileSizeEx",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "GetFileSizeEx"
+          ],
+          "abi": "win64",
+          "library": "KERNEL32.dll"
+        }
+      ]
+    },
     "extern:GetLastError": {
       "family": "extern",
       "status": "pending",
       "callers": [
-        "std/sys/file_control.windows.joss:__joss_file_range_lock"
+        "std/sys/file_control.windows.joss:__joss_file_range_lock",
+        "std/sys/file_overlapped.windows.joss:__joss_file_win_read",
+        "std/sys/file_overlapped.windows.joss:__joss_file_win_result",
+        "std/sys/file_overlapped.windows.joss:__joss_file_win_write"
       ],
       "variants": [
         {
-          "source": "std/sys/file_control.windows.joss:GetLastError",
-          "platform": "windows/any",
+          "source": "std/sys/win32.joss:GetLastError",
+          "platform": "any/any",
           "mode": "JIT+AOT",
           "labels": [
             "GetLastError"
+          ],
+          "abi": "win64",
+          "library": "KERNEL32.dll"
+        }
+      ]
+    },
+    "extern:GetOverlappedResult": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/file_overlapped.windows.joss:__joss_file_win_result"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/file_overlapped.windows.joss:GetOverlappedResult",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "GetOverlappedResult"
           ],
           "abi": "win64",
           "library": "KERNEL32.dll"
@@ -1233,6 +1381,26 @@
           "mode": "JIT+AOT",
           "labels": [
             "GetProcessTimes"
+          ],
+          "abi": "win64",
+          "library": "KERNEL32.dll"
+        }
+      ]
+    },
+    "extern:GetSystemTimeAsFileTime": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/date/windows_clock.joss:__joss_windows_microtime",
+        "std/date/windows_clock.joss:__joss_windows_time"
+      ],
+      "variants": [
+        {
+          "source": "std/date/windows_clock.joss:GetSystemTimeAsFileTime",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "GetSystemTimeAsFileTime"
           ],
           "abi": "win64",
           "library": "KERNEL32.dll"
@@ -1353,6 +1521,44 @@
         }
       ]
     },
+    "extern:ReadFile": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/file_overlapped.windows.joss:__joss_file_win_read"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/file_overlapped.windows.joss:ReadFile",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "ReadFile"
+          ],
+          "abi": "win64",
+          "library": "KERNEL32.dll"
+        }
+      ]
+    },
+    "extern:SetEvent": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/channel_events.windows.joss:__joss_channel_event_signal"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/channel_events.windows.joss:SetEvent",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "SetEvent"
+          ],
+          "abi": "win64",
+          "library": "KERNEL32.dll"
+        }
+      ]
+    },
     "extern:SetFileInformationByHandle": {
       "family": "extern",
       "status": "pending",
@@ -1366,6 +1572,25 @@
           "mode": "JIT+AOT",
           "labels": [
             "SetFileInformationByHandle"
+          ],
+          "abi": "win64",
+          "library": "KERNEL32.dll"
+        }
+      ]
+    },
+    "extern:SetFilePointerEx": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/file_overlapped.windows.joss:__joss_file_win_seek"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/file_overlapped.windows.joss:SetFilePointerEx",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "SetFilePointerEx"
           ],
           "abi": "win64",
           "library": "KERNEL32.dll"
@@ -1461,6 +1686,25 @@
         }
       ]
     },
+    "extern:WaitForSingleObject": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/channel_events.windows.joss:__joss_channel_event_wait"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/channel_events.windows.joss:WaitForSingleObject",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "WaitForSingleObject"
+          ],
+          "abi": "win64",
+          "library": "KERNEL32.dll"
+        }
+      ]
+    },
     "extern:WideCharToMultiByte": {
       "family": "extern",
       "status": "pending",
@@ -1474,6 +1718,25 @@
           "mode": "JIT+AOT",
           "labels": [
             "WideCharToMultiByte"
+          ],
+          "abi": "win64",
+          "library": "KERNEL32.dll"
+        }
+      ]
+    },
+    "extern:WriteFile": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/file_overlapped.windows.joss:__joss_file_win_write"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/file_overlapped.windows.joss:WriteFile",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "WriteFile"
           ],
           "abi": "win64",
           "library": "KERNEL32.dll"
@@ -1502,6 +1765,10 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/net/socket_object.joss:__joss_socket_bind_address",
+        "std/net/socket_object.joss:__joss_socket_darwin_dial",
+        "std/net/socket_object.joss:__joss_socket_enable_option",
+        "std/net/socket_object.joss:__joss_socket_resolve",
         "std/sys/environment.windows.joss:__joss_process_environment",
         "std/system/environment.joss:JossEnvironment_readCandidate"
       ],
@@ -1535,6 +1802,96 @@
         }
       ]
     },
+    "extern:__joss_darwin_connect_raw": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/socket_io.darwin.joss:__joss_darwin_connect_once"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/socket_io.darwin.joss:__joss_darwin_connect_raw",
+          "platform": "darwin/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_darwin_connect_raw"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_darwin_errno": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/socket_io.darwin.joss:__joss_darwin_socket_result"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/socket_io.darwin.joss:__joss_darwin_errno",
+          "platform": "darwin/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_darwin_errno"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_darwin_fcntl_raw": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/socket_io.darwin.joss:__joss_darwin_socket_fcntl"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/socket_io.darwin.joss:__joss_darwin_fcntl_raw",
+          "platform": "darwin/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_darwin_fcntl_raw"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_darwin_getsockopt_raw": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/socket_io.darwin.joss:__joss_darwin_socket_error"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/socket_io.darwin.joss:__joss_darwin_getsockopt_raw",
+          "platform": "darwin/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_darwin_getsockopt_raw"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_darwin_poll_raw": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/socket_io.darwin.joss:__joss_darwin_socket_poll"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/socket_io.darwin.joss:__joss_darwin_poll_raw",
+          "platform": "darwin/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_darwin_poll_raw"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
     "extern:__joss_darwin_send_raw": {
       "family": "extern",
       "status": "pending",
@@ -1548,6 +1905,24 @@
           "mode": "JIT+AOT",
           "labels": [
             "__joss_darwin_send_raw"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_darwin_socket_raw": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/socket_io.darwin.joss:__joss_darwin_socket_open"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/socket_io.darwin.joss:__joss_darwin_socket_raw",
+          "platform": "darwin/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_darwin_socket_raw"
           ],
           "abi": "C"
         }
@@ -1755,6 +2130,205 @@
           "mode": "JIT+AOT",
           "labels": [
             "__joss_sched_wake_one"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_sock_accept": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/net/socket_object.joss:__joss_socket_accept_descriptor"
+      ],
+      "variants": [
+        {
+          "source": "std/net/socket_object.joss:__joss_sock_accept",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_sock_accept"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_sock_bind": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/net/socket_object.joss:__joss_socket_bind_address"
+      ],
+      "variants": [
+        {
+          "source": "std/net/socket_object.joss:__joss_sock_bind",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_sock_bind"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_sock_close": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/net/socket_object.joss:__joss_socket_close_descriptor"
+      ],
+      "variants": [
+        {
+          "source": "std/net/socket_object.joss:__joss_sock_close",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_sock_close"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_sock_connect": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/net/socket_object.joss:__joss_socket_connect_address"
+      ],
+      "variants": [
+        {
+          "source": "std/net/socket_object.joss:__joss_sock_connect",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_sock_connect"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_sock_freeaddrinfo": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/net/socket_object.joss:__joss_socket_free_addresses"
+      ],
+      "variants": [
+        {
+          "source": "std/net/socket_object.joss:__joss_sock_freeaddrinfo",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_sock_freeaddrinfo"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_sock_getaddrinfo": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/net/socket_object.joss:__joss_socket_resolve"
+      ],
+      "variants": [
+        {
+          "source": "std/net/socket_object.joss:__joss_sock_getaddrinfo",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_sock_getaddrinfo"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_sock_listen": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/net/socket_object.joss:__joss_socket_listen_descriptor"
+      ],
+      "variants": [
+        {
+          "source": "std/net/socket_object.joss:__joss_sock_listen",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_sock_listen"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_sock_recv": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/net/socket_object.joss:__joss_socket_receive_descriptor"
+      ],
+      "variants": [
+        {
+          "source": "std/net/socket_object.joss:__joss_sock_recv",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_sock_recv"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_sock_send": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/net/socket_object.joss:__joss_socket_send_descriptor"
+      ],
+      "variants": [
+        {
+          "source": "std/net/socket_object.joss:__joss_sock_send",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_sock_send"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_sock_setsockopt": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/net/socket_object.joss:__joss_socket_enable_option"
+      ],
+      "variants": [
+        {
+          "source": "std/net/socket_object.joss:__joss_sock_setsockopt",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_sock_setsockopt"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_sock_socket": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/net/socket_object.joss:__joss_socket_listener_open",
+        "std/net/socket_object.joss:__joss_socket_open_address"
+      ],
+      "variants": [
+        {
+          "source": "std/net/socket_object.joss:__joss_sock_socket",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_sock_socket"
           ],
           "abi": "C"
         }
@@ -2670,6 +3244,25 @@
         }
       ]
     },
+    "extern:close": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/channel_events.posix.joss:__joss_channel_event_destroy"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/channel_events.posix.joss:close",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "close"
+          ],
+          "abi": "C",
+          "library": "c"
+        }
+      ]
+    },
     "extern:closesocket": {
       "family": "extern",
       "status": "pending",
@@ -2846,6 +3439,24 @@
           "mode": "JIT+AOT",
           "labels": [
             "fn___joss_listener_fd"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:fn___joss_socket_connect_wait": {
+      "family": "extern",
+      "status": "partial",
+      "joss_owners": [
+        "std/net/socket_connect.joss:__joss_socket_connect_wait"
+      ],
+      "variants": [
+        {
+          "source": "std/net/socket_object.joss:fn___joss_socket_connect_wait",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "fn___joss_socket_connect_wait"
           ],
           "abi": "C"
         }
@@ -3617,6 +4228,7 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/mem/future_wait.joss:__joss_channel_event_register",
         "std/mem/future_wait.joss:__joss_future_checked",
         "std/mem/future_wait.joss:__joss_future_notify",
         "std/mem/future_wait.joss:__joss_future_wait"
@@ -3637,6 +4249,7 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/mem/future_wait.joss:__joss_channel_event_register",
         "std/mem/future_wait.joss:__joss_future_checked",
         "std/mem/future_wait.joss:__joss_future_notify",
         "std/mem/future_wait.joss:__joss_future_wait"
@@ -4612,7 +5225,8 @@
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
         "std/mem/managed_object.joss:__joss_managed_object_text",
         "std/mem/word_format.joss:__joss_panic_report",
-        "std/mem/word_format.joss:__joss_panic_text"
+        "std/mem/word_format.joss:__joss_panic_text",
+        "std/net/socket_object.joss:__joss_socket_class_id"
       ],
       "variants": [
         {
@@ -4822,6 +5436,42 @@
         }
       ]
     },
+    "extern:joss_stream_submit_read": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/file_overlapped.windows.joss:__joss_file_win_read_task"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/file_overlapped.windows.joss:joss_stream_submit_read",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "joss_stream_submit_read"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:joss_stream_submit_write": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/file_overlapped.windows.joss:__joss_file_win_write_task"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/file_overlapped.windows.joss:joss_stream_submit_write",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "joss_stream_submit_write"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
     "extern:joss_stream_sync": {
       "family": "extern",
       "status": "pending",
@@ -4862,11 +5512,12 @@
       "family": "extern",
       "status": "pending",
       "callers": [
-        "std/database/sqlite_ffi.joss:__joss_sqlite_step"
+        "std/database/sqlite_ffi.joss:__joss_sqlite_step",
+        "std/mem/future_wait.joss:__joss_channel_event_register"
       ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:joss_task_cancel_address",
+          "source": "std/system/events.joss:joss_task_cancel_address",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "labels": [
@@ -5267,25 +5918,6 @@
         }
       ]
     },
-    "extern:joss_windows_clock_ticks": {
-      "family": "extern",
-      "status": "pending",
-      "callers": [
-        "std/date/windows_clock.joss:__joss_windows_microtime",
-        "std/date/windows_clock.joss:__joss_windows_time"
-      ],
-      "variants": [
-        {
-          "source": "std/date/windows_clock.joss:joss_windows_clock_ticks",
-          "platform": "windows/any",
-          "mode": "JIT+AOT",
-          "labels": [
-            "joss_windows_clock_ticks"
-          ],
-          "abi": "C"
-        }
-      ]
-    },
     "extern:joss_worker_active_cpus": {
       "family": "extern",
       "status": "pending",
@@ -5335,6 +5967,44 @@
           ],
           "abi": "win64",
           "library": "ws2_32.dll"
+        }
+      ]
+    },
+    "extern:pipe": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/channel_events.posix.joss:__joss_channel_event_new"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/channel_events.posix.joss:pipe",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "pipe"
+          ],
+          "abi": "C",
+          "library": "c"
+        }
+      ]
+    },
+    "extern:poll": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/channel_events.posix.joss:__joss_channel_event_wait"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/channel_events.posix.joss:poll",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "poll"
+          ],
+          "abi": "C",
+          "library": "c"
         }
       ]
     },
@@ -5849,6 +6519,25 @@
             "strcmp"
           ],
           "abi": "C"
+        }
+      ]
+    },
+    "extern:write": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/channel_events.posix.joss:__joss_channel_event_signal"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/channel_events.posix.joss:write",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "write"
+          ],
+          "abi": "C",
+          "library": "c"
         }
       ]
     },
@@ -7085,8 +7774,7 @@
       "callers": [
         "jit:AllocateExecutable",
         "native:Builder.CompileInMemory",
-        "native:JossNativeBackend.CompileInMemory",
-        "native:loadOrInitHostSeedRuntime"
+        "native:publishJossImage"
       ],
       "variants": [
         {
@@ -11451,6 +12139,7 @@
       "callers": [
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
+        "std/mem/future_wait.joss:__joss_channel_event_register",
         "std/mem/future_wait.joss:__joss_future_checked",
         "std/mem/future_wait.joss:__joss_future_notify",
         "std/mem/future_wait.joss:__joss_future_wait",
@@ -14499,6 +15188,7 @@
         "std/mem/managed_object.joss:__joss_managed_object_text",
         "std/mem/word_format.joss:__joss_panic_report",
         "std/mem/word_format.joss:__joss_panic_text",
+        "std/net/socket_object.joss:__joss_socket_class_id",
         "std/system/cache.joss:JossCache_flush",
         "std/system/cache.joss:JossCache_forget",
         "std/system/cache.joss:JossCache_put",
@@ -15074,8 +15764,6 @@
         "native:Builder.emitSharedCode",
         "std/date/posix_clock.joss:__joss_posix_instant",
         "std/date/posix_clock.joss:__joss_posix_time",
-        "std/date/windows_clock.joss:__joss_windows_microtime",
-        "std/date/windows_clock.joss:__joss_windows_time",
         "symbol:joss_posix_clock",
         "symbol:joss_windows_clock_ticks"
       ],
@@ -17265,6 +17953,7 @@
       "callers": [
         "native:Builder.emitNativeMemoryHelpers",
         "std/database/sqlite_ffi.joss:__joss_sqlite_step",
+        "std/mem/future_wait.joss:__joss_channel_event_register",
         "symbol:__joss_atomic_i32_load_callback",
         "symbol:joss_atomic_i32_load_callback",
         "symbol:joss_task_cancel_address"
@@ -19942,6 +20631,23 @@
         }
       ]
     },
+    "native:CompileBootstrapRequest": {
+      "family": "server",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:CompileBootstrapRequest",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:newHostSeedRuntime"
+          ],
+          "dynamic": [
+            "func() {\n\terr = errors.Join(err, rt.block.Free())\n}"
+          ]
+        }
+      ]
+    },
     "native:DecodeJossBackendResponse": {
       "family": "instructions",
       "status": "pending",
@@ -19953,25 +20659,6 @@
           "source": "pkg/backend/native/joss_wire.go:DecodeJossBackendResponse",
           "platform": "any/any",
           "mode": "JIT+AOT",
-          "dynamic": [
-            "[]byte"
-          ]
-        }
-      ]
-    },
-    "native:EmitBackendSeedPayload": {
-      "family": "instructions",
-      "status": "pending",
-      "variants": [
-        {
-          "source": "pkg/backend/native/seed_export.go:EmitBackendSeedPayload",
-          "platform": "any/any",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:NewARM64Builder",
-            "native:NewMachineCodeBuilder",
-            "native:resolveLocalTextRelocsAndCaptureRest"
-          ],
           "dynamic": [
             "[]byte"
           ]
@@ -20095,6 +20782,7 @@
       "family": "server",
       "status": "pending",
       "callers": [
+        "native:EncodeSeedRequest",
         "native:JossNativeBackend.compileViaWire"
       ],
       "variants": [
@@ -20108,6 +20796,21 @@
             "native:flattenBlocksForWire",
             "native:functionsHaveThrow",
             "native:writeWireString"
+          ]
+        }
+      ]
+    },
+    "native:EncodeSeedRequest": {
+      "family": "server",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/seed_export.go:EncodeSeedRequest",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:EncodeJossBackendRequest",
+            "native:linkImageLibraries"
           ]
         }
       ]
@@ -20134,7 +20837,6 @@
         "native:Target.DashString",
         "native:Target.String",
         "native:ValidateAOTCapabilitiesForBackend",
-        "native:loadOrInitHostSeedRuntime",
         "tester:Runner.runTestFile"
       ],
       "variants": [
@@ -20209,18 +20911,11 @@
           "platform": "any/any",
           "mode": "JIT",
           "calls": [
-            "jit:AllocateJITImage",
             "native:HostTarget",
             "native:JossNativeBackend.compileViaWire",
-            "native:getPlatformIATPointers",
-            "native:jitImageLayoutWithData",
             "native:linkImageLibraries",
-            "native:resolveDynamicImportAddress",
-            "native:resolveJossJITRelocs",
+            "native:publishJossImage",
             "native:validateSharedBackendCapabilities"
-          ],
-          "dynamic": [
-            "[]byte"
           ]
         }
       ]
@@ -20251,11 +20946,7 @@
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
-            "native:jitImageLayoutWithData",
             "native:loadOrInitHostSeedRuntime"
-          ],
-          "dynamic": [
-            "[]byte"
           ]
         }
       ]
@@ -20365,9 +21056,6 @@
     "native:NewARM64Builder": {
       "family": "driver",
       "status": "pending",
-      "callers": [
-        "native:EmitBackendSeedPayload"
-      ],
       "variants": [
         {
           "source": "pkg/backend/native/machine_code_aarch64.go:NewARM64Builder",
@@ -20396,9 +21084,6 @@
     "native:NewMachineCodeBuilder": {
       "family": "driver",
       "status": "pending",
-      "callers": [
-        "native:EmitBackendSeedPayload"
-      ],
       "variants": [
         {
           "source": "pkg/backend/native/machine_code_x86_64.go:NewMachineCodeBuilder",
@@ -20430,7 +21115,6 @@
         "native:PrepareMachOLayoutWithImportsForArch",
         "native:PreparePERDataWithImports",
         "native:buildMachOBindInfo",
-        "native:loadOrInitHostSeedRuntime",
         "native:nativeImage.registerDynamicImport"
       ],
       "variants": [
@@ -20726,8 +21410,8 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/machine_code_x86_64.go:SupportsNativeTarget",
-          "platform": "any/amd64",
+          "source": "pkg/backend/native/host_contract.go:SupportsNativeTarget",
+          "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
             "native:HostTarget",
@@ -20946,6 +21630,23 @@
         }
       ]
     },
+    "native:boxWordTag": {
+      "family": "values",
+      "status": "pending",
+      "callers": [
+        "native:selectWordInstruction"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/value_instructions.go:boxWordTag",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:fieldEncoding"
+          ]
+        }
+      ]
+    },
     "native:buildAdHocSignature": {
       "family": "image",
       "status": "pending",
@@ -21006,20 +21707,6 @@
         }
       ]
     },
-    "native:capturePendingSeedReloc": {
-      "family": "image",
-      "status": "pending",
-      "callers": [
-        "native:resolveLocalTextRelocsAndCaptureRest"
-      ],
-      "variants": [
-        {
-          "source": "pkg/backend/native/seed_export.go:capturePendingSeedReloc",
-          "platform": "any/any",
-          "mode": "JIT+AOT"
-        }
-      ]
-    },
     "native:cleanName": {
       "family": "instructions",
       "status": "pending",
@@ -21032,6 +21719,25 @@
           "source": "pkg/backend/native/machine_code_x86_64.go:cleanName",
           "platform": "any/amd64",
           "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:closeJITLibrary": {
+      "family": "jit",
+      "status": "pending",
+      "callers": [
+        "native:jossJITImage.Free"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/jit_imports_unix.go:closeJITLibrary",
+          "platform": "unix/any",
+          "mode": "JIT"
+        },
+        {
+          "source": "pkg/backend/native/jit_imports_windows.go:closeJITLibrary",
+          "platform": "windows/any",
+          "mode": "JIT"
         }
       ]
     },
@@ -21221,6 +21927,7 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
+        "native:boxWordTag",
         "native:selectField"
       ],
       "variants": [
@@ -21329,9 +22036,7 @@
       "family": "extern",
       "status": "pending",
       "callers": [
-        "native:Builder.CompileInMemory",
-        "native:JossNativeBackend.CompileInMemory",
-        "native:loadOrInitHostSeedRuntime"
+        "native:Builder.CompileInMemory"
       ],
       "variants": [
         {
@@ -21340,7 +22045,7 @@
           "mode": "JIT+AOT"
         },
         {
-          "source": "pkg/backend/native/jit_procs_windows.go:getPlatformIATPointers",
+          "source": "pkg/backend/native/legacy_iat_windows.go:getPlatformIATPointers",
           "platform": "windows/any",
           "mode": "JIT+AOT"
         }
@@ -21441,6 +22146,24 @@
           "source": "pkg/backend/native/file_stream.go:inactiveFileIO",
           "platform": "any/any",
           "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:indexImageCalls": {
+      "family": "image",
+      "status": "pending",
+      "callers": [
+        "native:linkImageLibraries",
+        "native:nativeImage.indexCalls"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/link_libraries.go:indexImageCalls",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:visitImageCalls"
+          ]
         }
       ]
     },
@@ -21591,8 +22314,8 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/machine_code_x86_64.go:isSupportedHostService",
-          "platform": "any/amd64",
+          "source": "pkg/backend/native/host_contract.go:isSupportedHostService",
+          "platform": "any/any",
           "mode": "JIT+AOT"
         }
       ]
@@ -21646,10 +22369,7 @@
       "family": "jit",
       "status": "pending",
       "callers": [
-        "native:JossNativeBackend.CompileInMemory",
-        "native:JossNativeBackend.CompileWireRaw",
-        "native:jitImageLayout",
-        "native:loadOrInitHostSeedRuntime"
+        "native:jitImageLayout"
       ],
       "variants": [
         {
@@ -21659,12 +22379,51 @@
         }
       ]
     },
+    "native:jitLibraryKey": {
+      "family": "jit",
+      "status": "pending",
+      "callers": [
+        "native:jossJITImage.bindImports",
+        "native:openJITLibrary"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/jit_imports_unix.go:jitLibraryKey",
+          "platform": "unix/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:normalizeMachODylib"
+          ]
+        },
+        {
+          "source": "pkg/backend/native/jit_imports_windows.go:jitLibraryKey",
+          "platform": "windows/any",
+          "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:jossHostSeedRuntime.compile": {
+      "family": "driver",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:jossHostSeedRuntime.compile",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "dynamic": [
+            "[]byte",
+            "func() {\n\tfor _, off := range []int{rt.art.ReqPtrOff, rt.art.ReqLenOff, rt.art.OutPtrOff, rt.art.OutCapOff, rt.art.OutLenOff, rt.art.ModeOff} {\n\t\tif clearErr := writeMailbox(off, 0); clearErr != nil \u0026\u0026 err == nil {\n\t\t\terr = clearErr\n\t\t}\n\t}\n}"
+          ]
+        }
+      ]
+    },
     "native:jossHostServiceFunctionName": {
       "family": "driver",
       "status": "pending",
       "callers": [
         "native:Builder.emitInstruction",
-        "native:lowerOneWireInst"
+        "native:lowerOneWireInst",
+        "native:scanRefsInBlocks"
       ],
       "variants": [
         {
@@ -21699,28 +22458,61 @@
         }
       ]
     },
+    "native:jossJITImage.Free": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/jit_imports.go:jossJITImage.Free",
+          "platform": "any/any",
+          "mode": "JIT",
+          "calls": [
+            "native:closeJITLibrary"
+          ]
+        }
+      ]
+    },
+    "native:jossJITImage.bindImports": {
+      "family": "jit",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/jit_imports.go:jossJITImage.bindImports",
+          "platform": "any/any",
+          "mode": "JIT",
+          "calls": [
+            "native:jitLibraryKey",
+            "native:lookupJITSymbol",
+            "native:openJITLibrary"
+          ]
+        }
+      ]
+    },
     "native:linkImageLibraries": {
       "family": "image",
       "status": "pending",
       "callers": [
         "native:Builder.emitProgram",
         "native:Builder.emitSharedCode",
+        "native:EncodeSeedRequest",
         "native:JossNativeBackend.Compile",
         "native:JossNativeBackend.CompileInMemory",
         "native:ValidateAOTCapabilitiesForBackend"
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/image_symbols.go:linkImageLibraries",
+          "source": "pkg/backend/native/link_libraries.go:linkImageLibraries",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
+            "native:indexImageCalls",
             "native:numericTextUses",
             "native:programUsesAny",
             "native:usesFileTransferOwner",
             "native:usesFutureCompletion",
             "native:usesFutureIOCancellation",
-            "native:usesProcessEvents"
+            "native:usesProcessEvents",
+            "native:usesWindowsIOCancellation"
           ]
         }
       ]
@@ -21751,18 +22543,27 @@
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
-            "jit:AllocateJITImage",
-            "native:HostTarget",
-            "native:PEImportKey",
-            "native:getPlatformIATPointers",
-            "native:jitImageLayoutWithData",
-            "native:resolveDynamicImportAddress",
-            "native:resolveJossJITRelocs"
-          ],
-          "dynamic": [
-            "[]byte",
-            "machineReloc.targetLabel(pr.TargetLabel)"
+            "native:newHostSeedRuntime"
           ]
+        }
+      ]
+    },
+    "native:lookupJITSymbol": {
+      "family": "jit",
+      "status": "pending",
+      "callers": [
+        "native:jossJITImage.bindImports"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/jit_imports_unix.go:lookupJITSymbol",
+          "platform": "unix/any",
+          "mode": "JIT"
+        },
+        {
+          "source": "pkg/backend/native/jit_imports_windows.go:lookupJITSymbol",
+          "platform": "windows/any",
+          "mode": "JIT"
         }
       ]
     },
@@ -21770,7 +22571,8 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
-        "native:flattenBlocksForWire"
+        "native:flattenBlocksForWire",
+        "native:lowerOneWireInst"
       ],
       "variants": [
         {
@@ -21782,6 +22584,7 @@
             "native:emitCollectionCalls",
             "native:hostServiceArguments",
             "native:jossHostServiceFunctionName",
+            "native:lowerOneWireInst",
             "native:selectField",
             "native:selectObjectAllocation",
             "native:selectWordInstruction"
@@ -22050,7 +22853,7 @@
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
-            "native:visitImageCalls"
+            "native:indexImageCalls"
           ]
         }
       ]
@@ -22225,6 +23028,24 @@
         }
       ]
     },
+    "native:newHostSeedRuntime": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:CompileBootstrapRequest",
+        "native:loadOrInitHostSeedRuntime"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:newHostSeedRuntime",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:publishJossImage"
+          ]
+        }
+      ]
+    },
     "native:newNativeImage": {
       "family": "image",
       "status": "pending",
@@ -22247,13 +23068,14 @@
         "native:Builder.emitDynamicImportCall",
         "native:Builder.emitPlatformImportCall",
         "native:emitMachO64Executable",
+        "native:jitLibraryKey",
         "native:resolveDynamicImportAddress"
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/macho_emitter.go:normalizeMachODylib",
+          "source": "pkg/backend/native/host_contract.go:normalizeMachODylib",
           "platform": "any/any",
-          "mode": "AOT"
+          "mode": "JIT+AOT"
         }
       ]
     },
@@ -22297,9 +23119,31 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/image_symbols.go:numericTextUses",
+          "source": "pkg/backend/native/link_libraries.go:numericTextUses",
           "platform": "any/any",
           "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:openJITLibrary": {
+      "family": "jit",
+      "status": "pending",
+      "callers": [
+        "native:jossJITImage.bindImports"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/jit_imports_unix.go:openJITLibrary",
+          "platform": "unix/any",
+          "mode": "JIT",
+          "calls": [
+            "native:jitLibraryKey"
+          ]
+        },
+        {
+          "source": "pkg/backend/native/jit_imports_windows.go:openJITLibrary",
+          "platform": "windows/any",
+          "mode": "JIT"
         }
       ]
     },
@@ -22425,11 +23269,32 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/image_symbols.go:programUsesAny",
+          "source": "pkg/backend/native/link_libraries.go:programUsesAny",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
             "native:visitImageCalls"
+          ]
+        }
+      ]
+    },
+    "native:publishJossImage": {
+      "family": "image",
+      "status": "pending",
+      "callers": [
+        "native:JossNativeBackend.CompileInMemory",
+        "native:newHostSeedRuntime"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_backend.go:publishJossImage",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "jit:AllocateJITImage"
+          ],
+          "dynamic": [
+            "func() {\n\tif err != nil {\n\t\terr = errors.Join(err, block.Free())\n\t}\n}"
           ]
         }
       ]
@@ -22901,9 +23766,7 @@
       "family": "extern",
       "status": "pending",
       "callers": [
-        "native:Builder.CompileInMemory",
-        "native:JossNativeBackend.CompileInMemory",
-        "native:loadOrInitHostSeedRuntime"
+        "native:Builder.CompileInMemory"
       ],
       "variants": [
         {
@@ -22926,35 +23789,17 @@
         }
       ]
     },
-    "native:resolveJossJITRelocs": {
-      "family": "jit",
+    "native:sameWordRepresentation": {
+      "family": "instructions",
       "status": "pending",
       "callers": [
-        "native:JossNativeBackend.CompileInMemory",
-        "native:loadOrInitHostSeedRuntime"
+        "native:selectWordInstruction"
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/joss_backend.go:resolveJossJITRelocs",
+          "source": "pkg/backend/native/value_instructions.go:sameWordRepresentation",
           "platform": "any/any",
-          "mode": "JIT"
-        }
-      ]
-    },
-    "native:resolveLocalTextRelocsAndCaptureRest": {
-      "family": "image",
-      "status": "pending",
-      "callers": [
-        "native:EmitBackendSeedPayload"
-      ],
-      "variants": [
-        {
-          "source": "pkg/backend/native/seed_export.go:resolveLocalTextRelocsAndCaptureRest",
-          "platform": "any/any",
-          "mode": "JIT+AOT",
-          "calls": [
-            "native:capturePendingSeedReloc"
-          ]
+          "mode": "JIT+AOT"
         }
       ]
     },
@@ -22987,6 +23832,7 @@
           "calls": [
             "native:compareStrings",
             "native:emitCollectionCalls",
+            "native:jossHostServiceFunctionName",
             "native:scanRefsInBlocks",
             "native:selectField"
           ]
@@ -23064,7 +23910,8 @@
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
-            "native:wordKind"
+            "native:boxWordTag",
+            "native:sameWordRepresentation"
           ],
           "references": [
             "joss_box_value",
@@ -23141,7 +23988,7 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/native_future.go:usesCancellableTasks",
+          "source": "pkg/backend/native/link_libraries.go:usesCancellableTasks",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
@@ -23161,7 +24008,7 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/file_stream_darwin_aio.go:usesDarwinFileAIO",
+          "source": "pkg/backend/native/link_libraries.go:usesDarwinFileAIO",
           "platform": "darwin/any",
           "mode": "JIT+AOT",
           "calls": [
@@ -23185,7 +24032,7 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/native_future.go:usesDarwinIOCancellation",
+          "source": "pkg/backend/native/link_libraries.go:usesDarwinIOCancellation",
           "platform": "darwin/any",
           "mode": "JIT+AOT",
           "calls": [
@@ -23203,7 +24050,7 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/process.go:usesDarwinProcessCancellation",
+          "source": "pkg/backend/native/link_libraries.go:usesDarwinProcessCancellation",
           "platform": "darwin/any",
           "mode": "JIT+AOT",
           "calls": [
@@ -23241,7 +24088,7 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/file_stream.go:usesFileTransferOwner",
+          "source": "pkg/backend/native/link_libraries.go:usesFileTransferOwner",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
@@ -23266,7 +24113,7 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/native_future.go:usesFutureCompletion",
+          "source": "pkg/backend/native/link_libraries.go:usesFutureCompletion",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
@@ -23291,7 +24138,7 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/native_future.go:usesFutureIOCancellation",
+          "source": "pkg/backend/native/link_libraries.go:usesFutureIOCancellation",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
@@ -23312,7 +24159,7 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/process.go:usesLinkedProcessCancellation",
+          "source": "pkg/backend/native/link_libraries.go:usesLinkedProcessCancellation",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
@@ -23339,7 +24186,7 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/native_future.go:usesLinuxIOCancellation",
+          "source": "pkg/backend/native/link_libraries.go:usesLinuxIOCancellation",
           "platform": "linux/any",
           "mode": "JIT+AOT",
           "calls": [
@@ -23357,7 +24204,7 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/process.go:usesLinuxProcessCancellation",
+          "source": "pkg/backend/native/link_libraries.go:usesLinuxProcessCancellation",
           "platform": "linux/any",
           "mode": "JIT+AOT",
           "calls": [
@@ -23375,7 +24222,7 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/process.go:usesProcessEvents",
+          "source": "pkg/backend/native/link_libraries.go:usesProcessEvents",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
@@ -23396,6 +24243,7 @@
         "native:Builder.emitStreamOpen",
         "native:Builder.emitWindowsProcessWait",
         "native:Builder.emitWindowsStreamOperation",
+        "native:linkImageLibraries",
         "native:usesFileCursorPermits",
         "native:usesFileTransferOwner",
         "native:usesFutureIOCancellation",
@@ -23403,7 +24251,7 @@
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/native_future.go:usesWindowsIOCancellation",
+          "source": "pkg/backend/native/link_libraries.go:usesWindowsIOCancellation",
           "platform": "windows/any",
           "mode": "JIT+AOT",
           "calls": [
@@ -23472,12 +24320,23 @@
       "family": "image",
       "status": "pending",
       "callers": [
-        "native:nativeImage.indexCalls",
+        "native:indexImageCalls",
         "native:programUsesAny"
       ],
       "variants": [
         {
-          "source": "pkg/backend/native/image_symbols.go:visitImageCalls",
+          "source": "pkg/backend/native/link_libraries.go:visitImageCalls",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:wireByteReader.endResponse": {
+      "family": "instructions",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:wireByteReader.endResponse",
           "platform": "any/any",
           "mode": "JIT+AOT"
         }
@@ -23502,6 +24361,7 @@
       "status": "pending",
       "callers": [
         "native:wireByteReader.i64",
+        "native:wireByteReader.responseBytes",
         "native:wireByteReader.str",
         "native:wireByteReader.u32",
         "native:wireByteReader.u8"
@@ -23511,6 +24371,74 @@
           "source": "pkg/backend/native/joss_wire.go:wireByteReader.readBytes",
           "platform": "any/any",
           "mode": "JIT+AOT"
+        }
+      ]
+    },
+    "native:wireByteReader.responseBytes": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:wireByteReader.responseString"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:wireByteReader.responseBytes",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:wireByteReader.readBytes",
+            "native:wireByteReader.u32"
+          ]
+        }
+      ]
+    },
+    "native:wireByteReader.responseCount": {
+      "family": "instructions",
+      "status": "pending",
+      "callers": [
+        "native:wireByteReader.responseOffsets"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:wireByteReader.responseCount",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:wireByteReader.u32"
+          ]
+        }
+      ]
+    },
+    "native:wireByteReader.responseOffsets": {
+      "family": "instructions",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:wireByteReader.responseOffsets",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:wireByteReader.responseCount",
+            "native:wireByteReader.responseString",
+            "native:wireByteReader.u32"
+          ]
+        }
+      ]
+    },
+    "native:wireByteReader.responseString": {
+      "family": "values",
+      "status": "pending",
+      "callers": [
+        "native:wireByteReader.responseOffsets"
+      ],
+      "variants": [
+        {
+          "source": "pkg/backend/native/joss_wire.go:wireByteReader.responseString",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "native:wireByteReader.responseBytes"
+          ]
         }
       ]
     },
@@ -23533,6 +24461,9 @@
       "family": "instructions",
       "status": "pending",
       "callers": [
+        "native:wireByteReader.responseBytes",
+        "native:wireByteReader.responseCount",
+        "native:wireByteReader.responseOffsets",
         "native:wireByteReader.str"
       ],
       "variants": [
@@ -23557,20 +24488,6 @@
           "calls": [
             "native:wireByteReader.readBytes"
           ]
-        }
-      ]
-    },
-    "native:wordKind": {
-      "family": "instructions",
-      "status": "pending",
-      "callers": [
-        "native:selectWordInstruction"
-      ],
-      "variants": [
-        {
-          "source": "pkg/backend/native/value_instructions.go:wordKind",
-          "platform": "any/any",
-          "mode": "JIT+AOT"
         }
       ]
     },
@@ -24909,6 +25826,10 @@
       "family": "values",
       "status": "partial",
       "callers": [
+        "std/net/socket_object.joss:__joss_socket_bind_address",
+        "std/net/socket_object.joss:__joss_socket_darwin_dial",
+        "std/net/socket_object.joss:__joss_socket_enable_option",
+        "std/net/socket_object.joss:__joss_socket_resolve",
         "std/sys/environment.windows.joss:__joss_process_environment",
         "std/system/environment.joss:JossEnvironment_readCandidate"
       ],
@@ -26352,7 +27273,8 @@
       "family": "system",
       "status": "partial",
       "callers": [
-        "native:Builder.emitWindowsOverlappedStreamOperation"
+        "native:Builder.emitWindowsOverlappedStreamOperation",
+        "std/sys/file_overlapped.windows.joss:__joss_file_win_begin"
       ],
       "joss_owners": [
         "std/sys/file_overlapped.windows.joss:__joss_file_overlapped_begin"
@@ -26372,7 +27294,9 @@
       "family": "system",
       "status": "partial",
       "callers": [
-        "native:Builder.emitWindowsOverlappedStreamOperation"
+        "native:Builder.emitWindowsOverlappedStreamOperation",
+        "std/sys/file_overlapped.windows.joss:__joss_file_win_read_task",
+        "std/sys/file_overlapped.windows.joss:__joss_file_win_write_task"
       ],
       "joss_owners": [
         "std/sys/file_overlapped.windows.joss:__joss_file_overlapped_complete"
@@ -26803,7 +27727,8 @@
       "family": "tasks",
       "status": "partial",
       "callers": [
-        "native:Builder.emitChannelCancelRegistration"
+        "native:Builder.emitChannelCancelRegistration",
+        "std/mem/future_wait.joss:__joss_channel_event_register"
       ],
       "joss_owners": [
         "std/mem/future_wait.joss:__joss_future_wait_update"
@@ -33381,7 +34306,7 @@
             "__joss_windows_microtime"
           ],
           "references": [
-            "joss_windows_clock_ticks"
+            "GetSystemTimeAsFileTime"
           ]
         }
       ]
@@ -33402,7 +34327,7 @@
             "__joss_windows_time"
           ],
           "references": [
-            "joss_windows_clock_ticks"
+            "GetSystemTimeAsFileTime"
           ]
         }
       ]
@@ -33779,6 +34704,15 @@
         "ir:Lowerer.lowerIsset",
         "std/auth/x509_extensions.joss:JossX509Extensions_Init",
         "std/compiler/autodp.joss:__joss_autodp_probe",
+        "std/compiler/native/encoder.joss:NativeDeclarativeEncoder_encodeFunction",
+        "std/compiler/native/formats/elf.joss:NativeELFGenerator_prepareDynamic",
+        "std/compiler/native/formats/macho.joss:NativeMachOGenerator_buildBindInfo",
+        "std/compiler/native/formats/pe.joss:NativePEGenerator_prepareLayout",
+        "std/compiler/native/layout.joss:NativeRodataPool_intern",
+        "std/compiler/native/layout.joss:NativeRodataPool_internString",
+        "std/compiler/native/relocation.joss:NativeRelocationResolver_lookupOffset",
+        "std/compiler/native/relocation.joss:NativeRelocationResolver_resolve",
+        "std/compiler/native/selector.joss:NativeIRSelector_selectFunction",
         "std/database/catalog.joss:JossDatabaseCatalog_copyOrder",
         "std/database/copy_source.joss:JossDatabaseCopySource_readPage",
         "std/database/copy_target.joss:JossDatabaseCopyTarget_writePage",
@@ -34135,7 +35069,8 @@
       "family": "socket",
       "status": "partial",
       "callers": [
-        "native:nativeImage.needsSocketClose"
+        "native:nativeImage.needsSocketClose",
+        "std/sys/channel_events.posix.joss:__joss_channel_event_destroy"
       ],
       "joss_owners": [
         "std/net/socket_object.joss:__joss_close_tls_socket"
@@ -34332,6 +35267,7 @@
         "std/compiler/native/encoder.joss:NativeDeclarativeEncoder_encodeX86",
         "std/compiler/native/formats/elf.joss:NativeELFGenerator_emitDynamic",
         "std/compiler/native/formats/elf.joss:NativeELFGenerator_emitStatic",
+        "std/compiler/native/formats/elf.joss:NativeELFGenerator_prepareDynamic",
         "std/compiler/native/formats/macho.joss:NativeMachOGenerator_buildBindInfo",
         "std/compiler/native/formats/macho.joss:NativeMachOGenerator_emit",
         "std/compiler/native/formats/pe.joss:NativePEGenerator_emit",
@@ -34343,7 +35279,6 @@
         "std/compiler/native/instruction.joss:NativeByteBuffer_padTo",
         "std/compiler/native/instruction.joss:NativeByteBuffer_patchU32",
         "std/compiler/native/instruction.joss:NativeByteBuffer_readU32",
-        "std/compiler/native/linker.joss:NativeImageLinker_computeDynamicELFSlots",
         "std/compiler/native/linker.joss:NativeImageLinker_computeMachOSlots",
         "std/compiler/native/linker.joss:NativeImageLinker_link",
         "std/compiler/native/references.joss:nativeReferencePlans",
@@ -36463,6 +37398,7 @@
       "family": "tasks",
       "status": "pending",
       "callers": [
+        "std/mem/future_wait.joss:__joss_channel_event_register",
         "std/mem/future_wait.joss:__joss_future_checked",
         "std/mem/future_wait.joss:__joss_future_notify",
         "std/mem/future_wait.joss:__joss_future_wait"
@@ -36496,6 +37432,7 @@
       "family": "tasks",
       "status": "pending",
       "callers": [
+        "std/mem/future_wait.joss:__joss_channel_event_register",
         "std/mem/future_wait.joss:__joss_future_checked",
         "std/mem/future_wait.joss:__joss_future_notify",
         "std/mem/future_wait.joss:__joss_future_wait"
@@ -38660,6 +39597,7 @@
         "std/mem/managed_object.joss:__joss_managed_object_text",
         "std/mem/word_format.joss:__joss_panic_report",
         "std/mem/word_format.joss:__joss_panic_text",
+        "std/net/socket_object.joss:__joss_socket_class_id",
         "symbol:__joss_channel_validate",
         "symbol:__joss_managed_object_exception",
         "symbol:__joss_managed_object_read_text",
@@ -38975,7 +39913,8 @@
       "family": "tasks",
       "status": "pending",
       "callers": [
-        "std/database/sqlite_ffi.joss:__joss_sqlite_step"
+        "std/database/sqlite_ffi.joss:__joss_sqlite_step",
+        "std/mem/future_wait.joss:__joss_channel_event_register"
       ],
       "variants": [
         {
@@ -39185,14 +40124,6 @@
     "symbol:joss_windows_clock_ticks": {
       "family": "system",
       "status": "pending",
-      "callers": [
-        "std/date/windows_clock.joss:__joss_windows_microtime",
-        "std/date/windows_clock.joss:__joss_windows_time",
-        "symbol:__joss_windows_microtime",
-        "symbol:__joss_windows_time",
-        "symbol:microtime",
-        "symbol:time"
-      ],
       "variants": [
         {
           "source": "pkg/backend/native/machine_code_aarch64.go:ARM64Builder.emitNativeTime",
@@ -39454,7 +40385,7 @@
             "fn_microtime"
           ],
           "references": [
-            "joss_windows_clock_ticks"
+            "GetSystemTimeAsFileTime"
           ]
         }
       ]
@@ -39990,7 +40921,7 @@
             "fn_time"
           ],
           "references": [
-            "joss_windows_clock_ticks"
+            "GetSystemTimeAsFileTime"
           ]
         }
       ]

@@ -134,6 +134,13 @@ public class NativeByteBuffer {
         return $this
     }
 
+    // En JBC1 el tamaño se mide en bytes UTF-8, también para diagnósticos.
+    public func wireString(string $text): NativeByteBuffer {
+        int $prefix = $this->len()
+        $this->u32(0)->writeASCII($text)
+        return $this->patchU32($prefix, $this->len() - $prefix - 4)
+    }
+
     public func writeASCII(string $text, bool $nulTerminate = false): NativeByteBuffer {
         int $binLen = __joss_binary_length($text)
         ($binLen >= 0) ? {
@@ -179,7 +186,7 @@ public func mOpNone() : NativeMachineOperand {
     return new NativeMachineOperand(0, - 1, 0, "", 0, - 1)
 }
 
-public func mOpReg(int $reg): NativeMachineOperand {
+public func mOpReg(int $reg) : NativeMachineOperand {
     return new NativeMachineOperand(1, $reg, 0, "", 0, - 1)
 }
 

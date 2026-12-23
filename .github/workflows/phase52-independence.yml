@@ -1,0 +1,79 @@
+name: Phase 5.2 native independence
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  independence:
+    name: Independent JIT and AOT (${{ matrix.host }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { host: linux/amd64, runner: ubuntu-latest }
+          - { host: linux/arm64, runner: ubuntu-24.04-arm }
+          - { host: windows/amd64, runner: windows-latest }
+          - { host: windows/arm64, runner: windows-11-arm }
+          - { host: darwin/amd64, runner: macos-15-intel }
+          - { host: darwin/arm64, runner: macos-15 }
+    env:
+      GOWORK: "off"
+      GOENV: "off"
+      GOTOOLCHAIN: local
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out the declared JosSecurity fixture
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.PHASE52_JOSSECURITY_REPOSITORY != '' && vars.PHASE52_JOSSECURITY_SHA != ''
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ vars.PHASE52_JOSSECURITY_REPOSITORY }}
+          ref: ${{ vars.PHASE52_JOSSECURITY_SHA }}
+          token: ${{ secrets.PHASE52_JOSSECURITY_READ_TOKEN }}
+          path: ejemplos/Joss-Red-JosSecurity
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify execution host and revision
+        shell: bash
+        env:
+          FIXTURE_SHA: ${{ vars.PHASE52_JOSSECURITY_SHA }}
+        run: |
+          git rev-parse HEAD
+          go version
+          test "$(go env GOHOSTOS)/$(go env GOHOSTARCH)" = "${{ matrix.host }}"
+          test "$(go env GOOS)/$(go env GOARCH)" = "${{ matrix.host }}"
+          if [[ -d ejemplos/Joss-Red-JosSecurity/.git ]]; then
+            test "$(git -C ejemplos/Joss-Red-JosSecurity rev-parse HEAD)" = "$FIXTURE_SHA"
+          else
+            echo "::warning::Missing PHASE52_JOSSECURITY_REPOSITORY or PHASE52_JOSSECURITY_SHA. The required JosSecurity test cannot pass without this fixture."
+          fi
+      - name: Test independence checks
+        run: go test -count=1 ./tools/nativeindependence ./tools/backendseed ./pkg/ir
+      - name: Verify pinned JBC1 seeds
+        if: ${{ !cancelled() }}
+        run: go run ./tools/backendseed --check
+      - name: Exercise JIT and AOT events and platform imports
+        if: ${{ !cancelled() }}
+        run: go test -v -count=1 -timeout=8m ./pkg/backend/native -run '^Test(Phase52(Unix|Windows)ChannelSignalBeforeWait|Phase52WindowsSQLiteSystemImport|WireListenerLinksTransitiveOwners|JITImports.*)$'
+      - name: Check binary streams, environment, SQLite and listener cleanup
+        if: ${{ !cancelled() }}
+        run: go test -v -count=1 -timeout=15m ./tests/native ./cmd/joss -run '^Test(NativeBinaryStreams|Differential_FileBytes|WindowsEnvironmentLeafIsolation|Native_GranDB_RealSQLiteCRUD|NativeSocketListenHonorsIPv4Host|NativeSocketListenReleasesFailedBindDescriptors|PrepareServerDatabaseDefaultsToSQLite)$'
+      - name: Check parallel tasks and channel lifecycle
+        if: ${{ !cancelled() }}
+        run: go test -v -count=1 -timeout=8m ./tests/native -run '^Test(Native_ParallelAsyncAwaitMatchesReference|Differential_NativeChannelLifecycle)$'
+      - name: Build without legacy emitters and exercise isolated CLI
+        if: ${{ !cancelled() }}
+        run: go run ./tools/nativeindependence -suites

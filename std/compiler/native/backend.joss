@@ -79,7 +79,11 @@ public class NativeBackendDriver {
         string $targetOS = $r->str()
         string $targetArch = $r->str()
         string $sinkMode = $r->str()
-        bool $guiMode = ($r->u8() != 0)
+        int $gui = $r->u8()
+        guard ($gui <= 1) : {
+            throw "JOSS-WIRE-003: indicador GUI inválido"
+        }
+        bool $guiMode = ($gui == 1)
         guard ($sinkMode == "aot" || $sinkMode == "jit") : {
             throw "JOSS-WIRE-003: sinkMode inválido: " . $sinkMode
         }
@@ -155,6 +159,9 @@ public class NativeBackendDriver {
             $fi++
         }
 
+        guard ($r->pos == count($req)) : {
+            throw "JOSS-WIRE-002: bytes sobrantes en solicitud JNB1"
+        }
         NativeWireProgram $prog = new NativeWireProgram($globals, $functions)
         NativeABIDescriptor $abi = selectNativeABI($targetOS, $targetArch)
         NativeIRSelector $sel = new NativeIRSelector($abi, $sinkMode)
@@ -174,7 +181,11 @@ public class NativeBackendDriver {
             return new NativeWireOperand($kind, $iv, false, "", - 1, $valType)
         }
         ($kind == 2) ? {
-            bool $bv = ($r->u8() != 0)
+            int $bit = $r->u8()
+            guard ($bit <= 1) : {
+                throw "JOSS-WIRE-004: booleano inválido"
+            }
+            bool $bv = ($bit == 1)
             return new NativeWireOperand(2, 0, $bv, "", - 1, $valType)
         }
         ($kind == 4 || $kind == 5 || $kind == 7 || $kind == 8) ? {
@@ -192,14 +203,14 @@ public class NativeBackendDriver {
     public static func encodeErrorResponse(string $errMsg) : array<int> {
         NativeByteBuffer $out = new NativeByteBuffer()
         $out->appendBytes([74, 66, 67, 49])->u32(1)->u8(1)
-        $out->u32(strlen($errMsg))->writeASCII($errMsg, false)
+        $out->wireString($errMsg)
         return $out->bytes
     }
 
     private static func encodeSuccessResponse(NativeBackendImage $img) : array<int> {
         NativeByteBuffer $out = new NativeByteBuffer()
         $out->appendBytes([74, 66, 67, 49])->u32(1)->u8(0)
-        $out->u32(strlen($img->format))->writeASCII($img->format, false)
+        $out->wireString($img->format)
         $out->u32($img->layout->textRVA)->u32($img->layout->rodataRVA)->u32($img->layout->dataRVA)
         $out->u32($img->dataSize)->u32($img->layout->pageAlign)
 
@@ -207,24 +218,25 @@ public class NativeBackendDriver {
         $out->u32(count($img->rodata))->appendBytes($img->rodata)
 
         $out->u32(count($img->dataOffsets))
-        foreach ($img->dataOffsets as $dName => $dOff) {
-            $out->u32(strlen($dName))->writeASCII($dName, false)->u32($dOff)
+        foreach ($img->dataOffsets as $dName => $dataValue) {
+            int $dOff = $img->dataOffsets [$dName]
+            $out->wireString($dName)->u32($dOff)
         }
 
         $out->u32(count($img->rodataOffsets))
-        foreach ($img->rodataOffsets as $rName => $rOff) {
-            $out->u32(strlen($rName))->writeASCII($rName, false)->u32($rOff)
+        foreach ($img->rodataOffsets as $rName => $rodataValue) {
+            int $rOff = $img->rodataOffsets [$rName]
+            $out->wireString($rName)->u32($rOff)
         }
 
         $out->u32(count($img->relocs))
         foreach ($img->relocs as $rel) {
-            $out->u32($rel->offset)->u32($rel->kind)->u32(strlen($rel->target))->writeASCII($rel->target, false)->u64($rel->addend)
+            $out->u32($rel->offset)->u32($rel->kind)->wireString($rel->target)->u64($rel->addend)
         }
 
         $out->u32(count($img->imports))
         foreach ($img->imports as $imp) {
-            $out->u32(strlen($imp->library))->writeASCII($imp->library, false)
-            $out->u32(strlen($imp->symbol))->writeASCII($imp->symbol, false)
+            $out->wireString($imp->library)->wireString($imp->symbol)
             $out->u32($imp->dataSlotOffset)
         }
 

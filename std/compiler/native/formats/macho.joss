@@ -13,7 +13,8 @@ public class NativeMachOGenerator {
         ($textSegSize < $minTextSeg) ? {
             $textSegSize = $minTextSeg
         }
-        int $dataSegSize = nativeAlignUp($dataSize, $pageAlign)
+        // Los enlaces no perezosos se escriben en __DATA, antes de __LINKEDIT.
+        int $dataSegSize = nativeAlignUp(nativeAlignUp($dataSize, 8) + count($imports) * 8, $pageAlign)
         ($dataSegSize < $pageAlign) ? {
             $dataSegSize = $pageAlign
         }
@@ -37,7 +38,7 @@ foreach ($imports as $imp) {
     }
 }
 
-NativeByteBuffer $bindInfo = NativeMachOGenerator::buildBindInfo($layout, $imports, $iatOffsets, $dylibOrdinals)
+NativeByteBuffer $bindInfo = NativeMachOGenerator::buildBindInfo($layout, $imports, $iatOffsets, $dylibOrdinals, $dataSize, $dataSegSize)
 int $totalDylibCmdSize = 0
 foreach ($dylibs as $d) {
     $totalDylibCmdSize = $totalDylibCmdSize + nativeAlignUp(24 + strlen($d) + 1, 8)
@@ -49,6 +50,9 @@ int $linkEditSize = ($signatureOff - $linkEditFileOff) + $signatureSize
 
 int $ncmds = 8 + count($dylibs)
 int $sizeofcmds = 72 + 152 + 152 + $dylinkerCmdSize + $totalDylibCmdSize + 24 + 72 + 48 + 16
+guard (32 + $sizeofcmds <= $layout->textRVA) : {
+    throw "JOSS-MACHO-001: los comandos de carga invaden __text"
+}
 
 NativeByteBuffer $out = new NativeByteBuffer()
 // 1. Cabecera Mach-O 64 (32 bytes)
@@ -61,7 +65,7 @@ $out->u64(0)->u64($baseAddr)->u64(0)->u64(0)->u32(0)->u32(0)->u32(0)->u32(0)
 
 // 3. LC_SEGMENT_64 __TEXT + __text section
 $out->u32(25)->u32(152)->writeFixedASCII("__TEXT", 16)
-$out->u64($baseAddr)->u64($textSegSize)->u64(0)->u64($textSegSize)->u32(7)->u32(5)->u32(1)->u32(0)
+$out->u64($baseAddr)->u64($textSegSize)->u64(0)->u64($textSegSize)->u32(5)->u32(5)->u32(1)->u32(0)
 $out->writeFixedASCII("__text", 16)->writeFixedASCII("__TEXT", 16)
 $out->u64($baseAddr + $layout->textRVA)->u64(count($textBytes))->u32($layout->textRVA)->u32(4)
 $out->u32(0)->u32(0)->u32(2147484672)->u32(0)->u32(0)->u32(0)
@@ -114,6 +118,9 @@ $out->padTo($textSegSize, 0)->pad($dataSegSize, 0)
 }
 $out->padTo($signatureOff, 0)
 array<int> $sigBytes = NativeMachOGenerator::buildAdHocSignature($out->bytes, $signatureOff, $textSegSize)
+guard (count($sigBytes) == $signatureSize) : {
+    throw "JOSS-MACHO-002: tamaño de firma distinto de LC_CODE_SIGNATURE"
+}
 $out->appendBytes($sigBytes)
 return $out->bytes
 }
@@ -143,7 +150,7 @@ private static func appendULEB(NativeByteBuffer $buf, int $val) : void {
     }
 }
 
-private static func buildBindInfo(NativeSectionLayout $layout, array<NativeImportEntry> $imports, map<string, int> $iatOffsets, map<string, int> $ordinals) : NativeByteBuffer {
+private static func buildBindInfo(NativeSectionLayout $layout, array<NativeImportEntry> $imports, map<string, int> $iatOffsets, map<string, int> $ordinals, int $dataSize, int $dataSegSize) : NativeByteBuffer {
     NativeByteBuffer $bind = new NativeByteBuffer()
     (count($imports) == 0) ? {
         return $bind
@@ -159,22 +166,33 @@ private static func buildBindInfo(NativeSectionLayout $layout, array<NativeImpor
         }
         $bind->u8(64)->writeASCII("_" . $imp->symbol, true)->u8(81)->u8(114)
         string $k = $imp->library . "::" . $imp->symbol
-        int $slotVA = isset($iatOffsets [$k]) ? $iatOffsets [$k] : $imp->dataSlotOffset
-        NativeMachOGenerator::appendULEB($bind, $slotVA - $layout->dataRVA)
+        guard ($imp->symbol != "" && array_key_exists($k, $iatOffsets)) : {
+            throw "JOSS-MACHO-003: importación sin enlace: " . $k
+        }
+        int $iatSlot = $iatOffsets [$k]
+        int $offset = $iatSlot - $layout->dataRVA
+        guard ($offset >= $dataSize && $offset <= $dataSegSize - 8 && ($offset % 8) == 0) : {
+            throw "JOSS-MACHO-004: puntero de importación fuera de la GOT: " . $k
+        }
+        NativeMachOGenerator::appendULEB($bind, $offset)
         $bind->u8(144)
     }
     $bind->u8(0)
     return $bind
 }
 
-private static func adHocSignatureSize(int $codeLimit) : int {
-    int $codeSlots = intval(($codeLimit + 4095) / 4096)
-    return 20 + 100 + ($codeSlots * 32)
+// CodeDirectory siempre firma bloques de 4 KiB, también en Apple Silicon.
+private static func codeSlots(int $codeLimit): int {
+    return($codeLimit + 4095) >> 12
 }
 
-private static func buildAdHocSignature(array<int> $fileBytes, int $codeLimit, int $textSegSize) : array<int> {
+private static func adHocSignatureSize(int $codeLimit): int {
+    return 20 + 100 + (NativeMachOGenerator::codeSlots($codeLimit) * 32)
+}
+
+private static func buildAdHocSignature(array<int> $fileBytes, int $codeLimit, int $textSegSize): array<int> {
     int $hashOffset = 100
-    int $codeSlots = intval(($codeLimit + 4095) / 4096)
+    int $codeSlots = NativeMachOGenerator::codeSlots($codeLimit)
     int $cdSize = $hashOffset + ($codeSlots * 32)
     int $totalSize = 20 + $cdSize
 

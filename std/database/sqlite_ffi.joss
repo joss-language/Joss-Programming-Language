@@ -25,7 +25,6 @@ private func sqlite3_progress_handler(int $db, int $instructions, int $callback,
 }
 
 extern "C" library "" {
-private func joss_task_cancel_address(): int
 private func joss_atomic_i32_load_callback(): int
 }
 

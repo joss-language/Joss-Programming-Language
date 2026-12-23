@@ -1,0 +1,37 @@
+// El compilador de referencia proporciona E/S de texto. La codificación
+// hexadecimal conserva el paquete JNB1 y la respuesta JBC1 byte a byte.
+public func main(): int {
+    string $input = strval(file_get_contents("request.hex"))
+    int $size = strlen($input)
+    guard ($size > 0 && $size % 2 == 0) : {
+        throw "JOSS-SEED: solicitud vacía o truncada"
+    }
+    array<int> $request = []
+    int $i = 0
+    while ($i < $size) {
+        int $high = __joss_hex_nibble(__joss_string_byte_at($input, $i))
+        int $low = __joss_hex_nibble(__joss_string_byte_at($input, $i + 1))
+        guard ($high >= 0 && $low >= 0) : {
+            throw "JOSS-SEED: solicitud inválida"
+        }
+        $request [] = ($high << 4) + $low
+        $i = $i + 2
+    }
+    array<int> $result = NativeBackendDriver::compileWireBytes($request)
+    const string $alphabet = "0123456789abcdef"
+    array<string> $digits = []
+    int $d = 0
+    while ($d < 16) {
+        $digits [] = substr($alphabet, $d, 1)
+        $d++
+    }
+    array<string> $output = []
+    foreach ($result as $value) {
+        $output [] = $digits [__joss_bit_and($value >> 4, 15)]
+        $output [] = $digits [__joss_bit_and($value, 15)]
+    }
+    guard (file_put_contents("response.hex", implode("", $output))) : {
+        throw "JOSS-SEED: error al escribir respuesta"
+    }
+    return 0
+}

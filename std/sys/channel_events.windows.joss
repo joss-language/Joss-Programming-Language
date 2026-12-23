@@ -1,0 +1,38 @@
+// Each waiter owns a manual-reset event until it has withdrawn all links.
+extern "win64" library "KERNEL32.dll" {
+private func CreateEventW(int $attributes, int $manualReset, int $initial, int $name): int
+private func WaitForSingleObject(int $handle, int $milliseconds): int
+private func SetEvent(int $handle): int
+}
+
+private func __joss_channel_event_new(): int {
+    int $event = 0
+    unsafe {
+        $event = CreateEventW(0, 1, 0, 0)
+    }
+    return $event
+}
+
+private func __joss_channel_event_wait(int $event): void {
+    unsafe {
+        (WaitForSingleObject($event, 4294967295) != 0) ? {
+            throw "NativeEventError: wait failed"
+        }
+    }
+}
+
+private func __joss_channel_event_signal(int $event) : void {
+    unsafe {
+        (SetEvent($event) == 0) ? {
+            throw "NativeEventError: signal failed"
+        }
+    }
+}
+
+private func __joss_channel_event_destroy(int $event) : void {
+    unsafe {
+        (CloseHandle($event) == 0) ? {
+            throw "NativeEventError: close failed"
+        }
+    }
+}

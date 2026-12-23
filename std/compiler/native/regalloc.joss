@@ -81,47 +81,38 @@ public func allocate(array<NativeLiveRange> $ranges, bool $calleeSavedOnly) : vo
     }
 
     array<NativeLiveRange> $active = []
-    map<string, int> $activeReg = {
-}
-map<string, bool> $freeReg = {
-}
-foreach ($pool as $r) {
-    $freeReg [strval($r)] = true
-}
 
-foreach ($sorted as $cur) {
-    // Expirar intervalos terminados antes de cur.startPos
-    array<NativeLiveRange> $kept = []
-    foreach ($active as $act) {
-        ($act->endPos < $cur->startPos) ? {
-            int $rFreed = $activeReg [strval($act->vreg)]
-            $freeReg [strval($rFreed)] = true
+    foreach ($sorted as $cur) {
+        // Expirar intervalos terminados antes de cur.startPos
+        array<NativeLiveRange> $kept = []
+        int $occupied = 0
+        foreach ($active as $act) {
+            ($act->endPos >= $cur->startPos) ? {
+                NativeVRegLocation $assigned = $this->getLocation($act->vreg)
+                $occupied = __joss_bit_or($occupied, 1 << $assigned->reg)
+                $kept [] = $act
+            }
+        }
+        $active = $kept
+
+        int $chosen = - 1
+        foreach ($pool as $cand) {
+            ($chosen < 0 && __joss_bit_and($occupied, 1 << $cand) == 0) ? {
+                $chosen = $cand
+            }
+        }
+        ($chosen >= 0) ? {
+            $active [] = $cur
+            $this->locations [strval($cur->vreg)] = new NativeVRegLocation($cur->vreg, true, $chosen, 0)
+            $this->recordIfCalleeSaved($chosen)
         } : {
-            $kept [] = $act
+            int $slot = $this->nextSlotOffset
+            $this->nextSlotOffset = $this->nextSlotOffset + 8
+            $this->locations [strval($cur->vreg)] = new NativeVRegLocation($cur->vreg, false, - 1, $slot)
         }
     }
-    $active = $kept
-
-    int $chosen = - 1
-    foreach ($pool as $cand) {
-        ($chosen < 0 && $freeReg [strval($cand)]) ? {
-            $chosen = $cand
-        }
-    }
-    ($chosen >= 0) ? {
-        $freeReg [strval($chosen)] = false
-        $active [] = $cur
-        $activeReg [strval($cur->vreg)] = $chosen
-        $this->locations [strval($cur->vreg)] = new NativeVRegLocation($cur->vreg, true, $chosen, 0)
-        $this->recordIfCalleeSaved($chosen)
-    } : {
-        int $slot = $this->nextSlotOffset
-        $this->nextSlotOffset = $this->nextSlotOffset + 8
-        $this->locations [strval($cur->vreg)] = new NativeVRegLocation($cur->vreg, false, - 1, $slot)
-    }
-}
-int $saveBytes = count($this->usedCalleeSaved) * 8
-$this->frameBytes = nativeAlignUp($this->nextSlotOffset + $saveBytes + $this->abi->shadowSpace + 16, 16)
+    int $saveBytes = count($this->usedCalleeSaved) * 8
+    $this->frameBytes = nativeAlignUp($this->nextSlotOffset + $saveBytes + $this->abi->shadowSpace + 16, 16)
 }
 
 public func getLocation(int $vreg) : NativeVRegLocation {

@@ -157,15 +157,6 @@ func (b *MachineCodeBuilder) UsesExtendedStdlib() bool {
 	return b.usesExtendedStdlib
 }
 
-// SupportsNativeTarget returns true if the integrated native code generator supports the target OS/Arch.
-func SupportsNativeTarget(t Target) bool {
-	if t.OS == "" && t.Arch == "" {
-		t = HostTarget()
-	}
-	capability, ok := LookupTargetCapabilities(t)
-	return ok && capability.AOT
-}
-
 // Compile translates an *ir.Program into a complete standalone executable binary image ([]byte)
 // and a human-readable native assembly listing.
 func (b *MachineCodeBuilder) Compile(prog *ir.Program) ([]byte, string, error) {
@@ -447,32 +438,6 @@ func (b *MachineCodeBuilder) CompileInMemory(prog *ir.Program) (InMemoryExecutab
 		DataArea:          fullImage[dataRVA:],
 		inheritProcessEnv: b.usesProcessEnvironment(),
 	}, nil
-}
-
-// isSupportedHostService reports host-service calls with a concrete AOT implementation.
-func isSupportedHostService(target Target, className, methodName string) bool {
-	if className != "Socket" {
-		return false
-	}
-	switch methodName {
-	case "tcp", "tls":
-		if target.Arch == "amd64" {
-			return target.OS == "windows" || target.OS == "linux" || target.OS == "darwin"
-		}
-		return target.Arch == "arm64" && (target.OS == "windows" || target.OS == "linux" || target.OS == "darwin" || target.OS == "android")
-	case "listen", "accept", "close":
-	default:
-		return false
-	}
-	// Socket intrinsics use Winsock on Windows and platform syscalls/libc on Unix.
-	switch target.Arch {
-	case "amd64":
-		return target.OS == "windows" || target.OS == "linux" || target.OS == "android" || target.OS == "darwin"
-	case "arm64":
-		return target.OS == "windows" || target.OS == "linux" || target.OS == "android" || target.OS == "darwin"
-	default:
-		return false
-	}
 }
 
 func (b *MachineCodeBuilder) hostServiceAvailable(className, methodName string) bool {

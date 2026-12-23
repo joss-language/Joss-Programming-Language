@@ -40,3 +40,30 @@ private func __joss_platform_socket_event(int $pair): int {
     }
     return 0
 }
+
+// Blocking descriptor operations. The cancellable single attempts above
+// retain MSG_DONTWAIT and the shared wait loops in std/net.
+private func __joss_linux_socket_open(int $family, int $kind, int $protocol) : int {
+    return __joss_syscall(198, $family, $kind, $protocol)
+}
+
+private func __joss_linux_socket_bind(int $fd, int $address, int $length): int {
+    return __joss_syscall(200, $fd, $address, $length)
+}
+
+private func __joss_linux_socket_listen(int $fd, int $backlog): int {
+    return __joss_syscall(201, $fd, $backlog)
+}
+
+private func __joss_linux_socket_option(int $fd, int $level, int $option, int $value, int $length): int {
+    return __joss_syscall(208, $fd, $level, $option, $value, $length)
+}
+
+private func __joss_linux_socket_receive(int $fd, int $address, int $size): int {
+    return __joss_syscall(207, $fd, $address, $size, 0, 0, 0)
+}
+
+private func __joss_linux_socket_send(int $fd, int $address, int $size): int {
+    // MSG_NOSIGNAL leaves EPIPE in the ordinary error path.
+    return __joss_syscall(206, $fd, $address, $size, 16384, 0, 0)
+}

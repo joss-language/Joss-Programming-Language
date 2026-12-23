@@ -138,3 +138,19 @@ private func __joss_future_wait_update(int $future, int $event) : int {
     }
     return $running
 }
+
+// A synchronous caller has no cancellation slot. Workers publish and
+// withdraw their event under the same lock used by cancellation.
+private func __joss_channel_event_register(int $event): bool {
+    int $slot = 0
+    unsafe {
+        $slot = joss_task_cancel_address()
+    }
+    ($slot == 0) ? {
+        return true
+    }
+    joss_future_wait_lock()
+    int $running = __joss_future_wait_update($slot - 40, $event)
+    joss_future_wait_unlock()
+    return $running != 0
+}

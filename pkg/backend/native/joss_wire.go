@@ -299,6 +299,8 @@ func scanRefsInBlocks(prog *ir.Program, fn *ir.Function, blocks []*ir.BasicBlock
 				if compareStrings(concrete) {
 					refs["__joss_rt_strcmp"] = true
 				}
+			case *ir.CallHostServiceInst:
+				refs["fn_"+jossHostServiceFunctionName(prog, concrete.ClassName, concrete.MethodName)] = true
 			case *ir.CallInst:
 				refs[concrete.Callee] = true
 				refs["fn_"+concrete.Callee] = true
@@ -321,9 +323,12 @@ func scanRefsInBlocks(prog *ir.Program, fn *ir.Function, blocks []*ir.BasicBlock
 				}
 			case *ir.CallBuiltinInst:
 				refs[concrete.BuiltinID] = true
+				if alias := wireBuiltinOwnerAliases[concrete.BuiltinID]; alias != "" {
+					refs["fn_"+alias] = true
+				}
 				switch concrete.BuiltinID {
 				case "count", "len", "array_push", "append", "array_pop", "array_key_exists",
-					"is_array", "is_int", "is_map", "is_string", "__joss_value_kind",
+					"is_array", "is_int", "is_integer", "is_float", "is_double", "is_null", "is_map", "is_string", "__joss_value_kind",
 					"boolval", "strval", "__joss_binary_length", "__joss_byte_string":
 					refs["fn_"+concrete.BuiltinID] = true
 				case "strlen":
@@ -335,6 +340,9 @@ func scanRefsInBlocks(prog *ir.Program, fn *ir.Function, blocks []*ir.BasicBlock
 				if concrete.LibraryPath == "" && concrete.Symbol != "" {
 					refs[concrete.Symbol] = true
 					switch concrete.Symbol {
+					case "joss_channel_share_request":
+						refs["__joss_channel_share"] = true
+						refs["__joss_request_publish"] = true
 					case "joss_storage_size":
 						refs["__joss_rt_strlen"] = true
 					case "joss_req_arena_begin":
@@ -428,8 +436,18 @@ func attachManagedRuntimeForWire(prog *ir.Program, target Target) ([]*ir.Functio
 		return nil
 	}
 
-	for iter := 0; iter < 4; iter++ {
-		before := len(managedFuncs)
+	for {
+		before, refCount := len(managedFuncs), len(refs)
+		if referenced("joss_memory_rss_raw") && (target.OS == "linux" || target.OS == "android") {
+			refs["__joss_parse_statm_pages"] = true
+		}
+		if referenced("__joss_managed_alloc", "__joss_os_alloc", "__joss_gc_alloc", "joss_channel_lock_new") {
+			refs["__joss_managed_arena_allocate"] = true
+			refs["__joss_managed_arena_reset"] = true
+		}
+		if referenced("__joss_alloc_leaf_bytes", "__joss_alloc_leaf_text", "__joss_socket_alloc_receive_buffer") {
+			refs["__joss_managed_leaf_bytes"] = true
+		}
 		if err := ir.EmitManagedCollections(prog, referenced, registerLabel, emitFn); err != nil {
 			return nil, nil, err
 		}
@@ -471,35 +489,28 @@ func attachManagedRuntimeForWire(prog *ir.Program, target Target) ([]*ir.Functio
 				}
 			}
 		}
-		if referenced("__joss_socket_listen", "__joss_socket_accept", "__joss_socket_send", "__joss_socket_receive", "__joss_socket_close", "__joss_tcp_connect", "__joss_tls_connect", "Socket::listen", "Socket::tcp") {
-			if err := ir.EmitSocketLifecycle(prog, referenced, registerLabel, emitFn); err != nil {
-				return nil, nil, err
-			}
-			if target.OS == "windows" {
-				if err := ir.EmitWindowsSocketOperations(prog, target.Arch, emitFn); err != nil {
-					return nil, nil, err
-				}
-				if err := ir.EmitWindowsSocketTLS(prog, target.Arch, emitFn); err != nil {
-					return nil, nil, err
-				}
-			} else if target.OS == "darwin" {
-				if err := ir.EmitDarwinDial(prog, target.Arch, registerLabel, emitFn); err != nil {
-					return nil, nil, err
-				}
-				if err := ir.EmitSocketTransfer(prog, target.OS, target.Arch, registerLabel, emitFn); err != nil {
-					return nil, nil, err
-				}
-			} else if target.OS == "linux" {
-				if err := ir.EmitSocketTransfer(prog, target.OS, target.Arch, registerLabel, emitFn); err != nil {
-					return nil, nil, err
-				}
-			}
+		if err := ir.EmitSocketRuntime(prog, target.OS, target.Arch, referenced("async"), referenced, registerLabel, emitFn); err != nil {
+			return nil, nil, err
 		}
-		if len(managedFuncs) == before {
+		if len(managedFuncs) == before && len(refs) == refCount {
 			break
 		}
 	}
+	for builtin, owner := range wireBuiltinOwnerAliases {
+		if canonical, ok := aliasToCanonical["fn_"+owner]; ok {
+			aliasToCanonical[builtin] = canonical
+		}
+	}
 	return managedFuncs, aliasToCanonical, nil
+}
+
+var windowsStreamOwners = map[string]string{
+	"joss_stream_read":   "__joss_file_win_read_sync",
+	"joss_stream_write":  "__joss_file_win_write_sync",
+	"joss_stream_seek":   "__joss_file_win_seek",
+	"joss_stream_extent": "__joss_file_win_size",
+	"joss_stream_sync":   "__joss_file_win_sync",
+	"joss_stream_close":  "__joss_file_win_close",
 }
 
 var wireBuiltinOwnerAliases = map[string]string{
@@ -565,6 +576,8 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 		case *ir.CallBuiltinInst:
 			if concrete.BuiltinID == "intval" && len(concrete.Args) == 1 && concrete.Args[0].Type().Kind == ir.TypeKindF64 {
 				item.op = "f64_to_i64"
+			} else if concrete.BuiltinID == "intval" && len(concrete.Args) == 1 && (concrete.Args[0].Type().IsInteger() || concrete.Args[0].Type().Kind == ir.TypeKindBool) {
+				item.op = "move"
 			} else if concrete.BuiltinID == "floatval" && len(concrete.Args) == 1 {
 				if concrete.Args[0].Type().Kind == ir.TypeKindF64 {
 					item.op = "move"
@@ -609,6 +622,7 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 				item.callee = concrete.BuiltinID
 			}
 		case *ir.CallRuntimeInst:
+
 			if canonical, ok := aliasToCanonical[concrete.Func]; ok {
 				item.op = "call"
 				item.callee = canonical
@@ -642,6 +656,9 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 		case *ir.CallHostServiceInst:
 			item.op = "call"
 			item.callee = jossHostServiceFunctionName(prog, concrete.ClassName, concrete.MethodName)
+			if owner, ok := aliasToCanonical["fn_"+item.callee]; ok {
+				item.callee = owner
+			}
 			item.args = hostServiceArguments(concrete)
 			mayThrow = true
 		case *ir.CallPrimitiveMethodInst:
@@ -656,6 +673,17 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 			item.callee = concrete.GlobalName
 		case *ir.ExternCallInst:
 			if concrete.LibraryPath == "" {
+				if owner := windowsStreamOwners[concrete.Symbol]; owner != "" && prog.Functions[owner] != nil && prog.Functions[owner].SourceFile == "<std/sys/file_overlapped.windows.joss>" {
+					item.op, item.callee, mayThrow = "call", owner, true
+					break
+				}
+				if strings.HasPrefix(concrete.Symbol, "joss_channel_event_") {
+					owner := "__" + concrete.Symbol
+					if prog.Functions[owner] != nil {
+						item.op, item.callee, mayThrow = "call", owner, true
+						break
+					}
+				}
 				if canonical, ok := aliasToCanonical[concrete.Symbol]; ok {
 					item.op = "call"
 					item.callee = canonical
@@ -689,17 +717,13 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 			item.callee = concrete.ClassName
 		case *ir.LoadFieldInst:
 			if fixedOffset, call := selectField(prog, concrete.Obj, concrete.FieldName, concrete.Dest, nil); call != nil {
-				item.op = "call_runtime"
-				item.callee = call.Func
-				item.args = call.Args
+				return lowerOneWireInst(prog, fn, call, catchLabel, trackExc, aliasToCanonical)
 			} else {
 				item.extra = strconv.Itoa(int(fixedOffset))
 			}
 		case *ir.StoreFieldInst:
 			if fixedOffset, call := selectField(prog, concrete.Obj, concrete.FieldName, nil, concrete.Val); call != nil {
-				item.op = "call_runtime"
-				item.callee = call.Func
-				item.args = call.Args
+				return lowerOneWireInst(prog, fn, call, catchLabel, trackExc, aliasToCanonical)
 			} else {
 				item.extra = strconv.Itoa(int(fixedOffset))
 			}
@@ -887,20 +911,33 @@ func DecodeJossBackendResponse(raw []byte) (*JossBackendImageResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if status != 0 {
-		msg, err := r.str()
+	switch status {
+	case 0:
+		// NativeBackendDriver.encodeSuccessResponse
+	case 1:
+		msg, err := r.responseString()
 		if err != nil {
 			return nil, err
 		}
+		if err := r.endResponse(); err != nil {
+			return nil, err
+		}
+		if msg == "" {
+			return nil, fmt.Errorf("JOSS-WIRE-008: respuesta JBC1 de error sin mensaje")
+		}
 		return nil, fmt.Errorf("%s", msg)
+	default:
+		return nil, fmt.Errorf("JOSS-WIRE-008: estado JBC1 inválido %d", status)
 	}
 
-	res := &JossBackendImageResult{
-		DataOffsets:   make(map[string]uint32),
-		RODataOffsets: make(map[string]uint32),
-	}
-	if res.Format, err = r.str(); err != nil {
+	res := &JossBackendImageResult{}
+	if res.Format, err = r.responseString(); err != nil {
 		return nil, err
+	}
+	switch res.Format {
+	case "jit", "elf", "pe", "macho":
+	default:
+		return nil, fmt.Errorf("JOSS-WIRE-008: formato JBC1 inválido %.32q", res.Format)
 	}
 	if res.TextRVA, err = r.u32(); err != nil {
 		return nil, err
@@ -918,59 +955,24 @@ func DecodeJossBackendResponse(raw []byte) (*JossBackendImageResult, error) {
 		return nil, err
 	}
 
-	textLen, err := r.u32()
+	tb, err := r.responseBytes()
 	if err != nil {
 		return nil, err
 	}
-	tb, err := r.readBytes(int(textLen))
+	rb, err := r.responseBytes()
 	if err != nil {
 		return nil, err
-	}
-	res.Text = append([]byte(nil), tb...)
-
-	roLen, err := r.u32()
-	if err != nil {
-		return nil, err
-	}
-	rb, err := r.readBytes(int(roLen))
-	if err != nil {
-		return nil, err
-	}
-	res.ROData = append([]byte(nil), rb...)
-
-	numDataOff, err := r.u32()
-	if err != nil {
-		return nil, err
-	}
-	for i := uint32(0); i < numDataOff; i++ {
-		k, err := r.str()
-		if err != nil {
-			return nil, err
-		}
-		v, err := r.u32()
-		if err != nil {
-			return nil, err
-		}
-		res.DataOffsets[k] = v
 	}
 
-	numROOff, err := r.u32()
-	if err != nil {
+	// Each remaining table and the executable have a four-byte length prefix.
+	if res.DataOffsets, err = r.responseOffsets("data", 4*4); err != nil {
 		return nil, err
 	}
-	for i := uint32(0); i < numROOff; i++ {
-		k, err := r.str()
-		if err != nil {
-			return nil, err
-		}
-		v, err := r.u32()
-		if err != nil {
-			return nil, err
-		}
-		res.RODataOffsets[k] = v
+	if res.RODataOffsets, err = r.responseOffsets("rodata", 3*4); err != nil {
+		return nil, err
 	}
 
-	numRelocs, err := r.u32()
+	numRelocs, err := r.responseCount("relocs", 4+4+4+8, 2*4)
 	if err != nil {
 		return nil, err
 	}
@@ -984,7 +986,7 @@ func DecodeJossBackendResponse(raw []byte) (*JossBackendImageResult, error) {
 		if err != nil {
 			return nil, err
 		}
-		target, err := r.str()
+		target, err := r.responseString()
 		if err != nil {
 			return nil, err
 		}
@@ -995,17 +997,19 @@ func DecodeJossBackendResponse(raw []byte) (*JossBackendImageResult, error) {
 		res.Relocs[i] = JossBackendReloc{Offset: off, Kind: kind, Target: target, Addend: addend}
 	}
 
-	numImports, err := r.u32()
+	numImports, err := r.responseCount("imports", 4+4+4, 4)
 	if err != nil {
 		return nil, err
 	}
 	res.Imports = make([]JossBackendImport, numImports)
+	type importKey struct{ library, symbol string }
+	seen := make(map[importKey]bool)
 	for i := uint32(0); i < numImports; i++ {
-		lib, err := r.str()
+		lib, err := r.responseString()
 		if err != nil {
 			return nil, err
 		}
-		sym, err := r.str()
+		sym, err := r.responseString()
 		if err != nil {
 			return nil, err
 		}
@@ -1013,17 +1017,82 @@ func DecodeJossBackendResponse(raw []byte) (*JossBackendImageResult, error) {
 		if err != nil {
 			return nil, err
 		}
+		key := importKey{lib, sym}
+		if seen[key] {
+			return nil, fmt.Errorf("JOSS-WIRE-008: importación JBC1 duplicada en índice %d", i)
+		}
+		seen[key] = true
 		res.Imports[i] = JossBackendImport{Library: lib, Symbol: sym, DataSlotOffset: slot}
 	}
 
-	exeLen, err := r.u32()
+	eb, err := r.responseBytes()
 	if err != nil {
 		return nil, err
 	}
-	eb, err := r.readBytes(int(exeLen))
-	if err != nil {
+	if err := r.endResponse(); err != nil {
 		return nil, err
 	}
+	res.Text = append([]byte(nil), tb...)
+	res.ROData = append([]byte(nil), rb...)
 	res.ExecutableBytes = append([]byte(nil), eb...)
 	return res, nil
+}
+
+func (r *wireByteReader) responseBytes() ([]byte, error) {
+	n, err := r.u32()
+	if err != nil {
+		return nil, err
+	}
+	// Check before converting to int or adding to the cursor, even on 32-bit hosts.
+	if uint64(n) > uint64(len(r.data)-r.pos) {
+		return nil, fmt.Errorf("JOSS-WIRE-007: respuesta JBC1 truncada en offset %d (longitud %d)", r.pos, n)
+	}
+	return r.readBytes(int(n))
+}
+
+func (r *wireByteReader) responseString() (string, error) {
+	b, err := r.responseBytes()
+	return string(b), err
+}
+
+func (r *wireByteReader) responseCount(table string, minEntry, tail uint64) (uint32, error) {
+	n, err := r.u32()
+	if err != nil {
+		return 0, err
+	}
+	// Include every fixed field and string prefix before allocating from a wire count.
+	if uint64(n)*minEntry+tail > uint64(len(r.data)-r.pos) {
+		return 0, fmt.Errorf("JOSS-WIRE-007: respuesta JBC1 truncada en offset %d (conteo de %s: %d)", r.pos-4, table, n)
+	}
+	return n, nil
+}
+
+func (r *wireByteReader) responseOffsets(table string, tail uint64) (map[string]uint32, error) {
+	n, err := r.responseCount(table, 4+4, tail)
+	if err != nil {
+		return nil, err
+	}
+	offsets := make(map[string]uint32)
+	for i := uint32(0); i < n; i++ {
+		name, err := r.responseString()
+		if err != nil {
+			return nil, err
+		}
+		offset, err := r.u32()
+		if err != nil {
+			return nil, err
+		}
+		if _, exists := offsets[name]; exists {
+			return nil, fmt.Errorf("JOSS-WIRE-008: clave JBC1 duplicada en %s, índice %d", table, i)
+		}
+		offsets[name] = offset
+	}
+	return offsets, nil
+}
+
+func (r *wireByteReader) endResponse() error {
+	if remaining := len(r.data) - r.pos; remaining != 0 {
+		return fmt.Errorf("JOSS-WIRE-008: %d bytes sobrantes en respuesta JBC1 en offset %d", remaining, r.pos)
+	}
+	return nil
 }

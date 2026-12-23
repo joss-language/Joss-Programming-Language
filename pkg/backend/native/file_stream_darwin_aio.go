@@ -1,14 +1,8 @@
 package native
 
-import "github.com/jossecurity/joss/pkg/ir"
-
 var darwinAIOExports = [...]string{
 	"joss_darwin_file_aio_supported", "joss_darwin_file_aio_active",
 	"joss_darwin_file_aio_append", "joss_darwin_file_aio_transfer",
-}
-
-func usesDarwinFileAIO(target Target, prog *ir.Program) bool {
-	return usesDarwinIOCancellation(target, prog) && programUsesAny(prog, "joss_darwin_file_aio_transfer")
 }
 
 func (b *MachineCodeBuilder) emitDarwinFileAIO() {

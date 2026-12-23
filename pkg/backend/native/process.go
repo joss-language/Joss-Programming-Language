@@ -5,26 +5,8 @@ import (
 	"runtime"
 	"unsafe"
 
-	"github.com/jossecurity/joss/pkg/ir"
 	"github.com/jossecurity/joss/pkg/jit"
 )
-
-func usesLinuxProcessCancellation(target Target, prog *ir.Program) bool {
-	return usesLinuxIOCancellation(target, prog) && programUsesAny(prog, "joss_process_run")
-}
-
-func usesDarwinProcessCancellation(target Target, prog *ir.Program) bool {
-	return usesDarwinIOCancellation(target, prog) && programUsesAny(prog, "joss_process_run")
-}
-
-func usesLinkedProcessCancellation(target Target, prog *ir.Program) bool {
-	return usesLinuxProcessCancellation(target, prog) || usesDarwinProcessCancellation(target, prog)
-}
-
-func usesProcessEvents(target Target, prog *ir.Program) bool {
-	return usesLinkedProcessCancellation(target, prog) ||
-		usesWindowsIOCancellation(target, prog) && programUsesAny(prog, "__joss_win_wait_process")
-}
 
 func callNativeEntry(entry uintptr, inheritProcessEnv bool) (uintptr, error) {
 	originalMask, restoreMask, err := maskJITChildSignal()

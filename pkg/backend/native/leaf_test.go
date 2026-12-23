@@ -2,12 +2,38 @@ package native
 
 import (
 	"bytes"
+	"debug/elf"
 	"errors"
-	"github.com/jossecurity/joss/pkg/ir"
 	"io"
 	"strings"
 	"testing"
+
+	"github.com/jossecurity/joss/pkg/ir"
 )
+
+func requireJossELF(t *testing.T, arch string, p *ir.Program) {
+	t.Helper()
+	target := Target{OS: "linux", Arch: arch}
+	payload, trace, err := SelectCodeEmitter(target, false).Compile(p)
+	if err != nil || !strings.Contains(trace, "Joss Native Backend (linux/"+arch+", format=elf)") {
+		t.Fatalf("AOT trace %q or image missing: %v", trace, err)
+	}
+	image, err := elf.NewFile(bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer image.Close()
+	want := map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64}[arch]
+	if image.Machine != want || image.Class != elf.ELFCLASS64 {
+		t.Fatalf("wrong ELF header: %v", image.FileHeader)
+	}
+	for _, seg := range image.Progs {
+		if seg.Type == elf.PT_LOAD && seg.Flags&elf.PF_X != 0 && seg.Flags&elf.PF_W == 0 && image.Entry >= seg.Vaddr && image.Entry-seg.Vaddr < seg.Filesz {
+			return
+		}
+	}
+	t.Fatalf("entry %#x outside executable read-only segments", image.Entry)
+}
 
 func leafProgram() *ir.Program {
 	p := ir.NewProgram("test")
@@ -20,11 +46,7 @@ func leafProgram() *ir.Program {
 func TestJossSeedLeafJITAndAOT(t *testing.T) {
 	for _, arch := range []string{"amd64", "arm64"} {
 		t.Run(arch, func(t *testing.T) {
-			target := Target{OS: "linux", Arch: arch}
-			payload, trace, err := SelectCodeEmitter(target, false).Compile(leafProgram())
-			if err != nil || len(payload) == 0 || !strings.Contains(trace, "Joss leaf v1 main return i64 42") {
-				t.Fatalf("AOT trace or image missing: %v", err)
-			}
+			requireJossELF(t, arch, leafProgram())
 		})
 	}
 	emitter := SelectCodeEmitter(HostTarget(), false)
@@ -33,16 +55,6 @@ func TestJossSeedLeafJITAndAOT(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer exe.Free()
-	var trace string
-	switch b := emitter.(type) {
-	case *MachineCodeBuilder:
-		trace = b.asmListing.String()
-	case *ARM64Builder:
-		trace = b.asmListing.String()
-	}
-	if !strings.Contains(trace, "Joss leaf v1 main return i64 42") {
-		t.Fatal("JIT did not use the selected Joss image")
-	}
 	n, err := exe.Execute()
 	if err != nil || n != 42 {
 		t.Fatalf("JIT returned %d, %v", n, err)
@@ -94,8 +106,11 @@ func TestJossSeedLeafInternalArguments(t *testing.T) {
 			main.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: dest})
 			prog.AddFunction(main)
 			for _, arch := range []string{"amd64", "arm64"} {
-				_, trace, err := SelectCodeEmitter(Target{OS: "linux", Arch: arch}, false).Compile(prog)
-				if err != nil || !strings.Contains(trace, "Joss leaf v1 calculate param_"+tc.name+" ") {
+				requireJossELF(t, arch, prog)
+				// Keep the scalar emitter's trace contract isolated from product dispatch.
+				var trace bytes.Buffer
+				selected, err := emitSeedLeaf(Target{OS: "linux", Arch: arch}, fn, io.Discard, &trace)
+				if err != nil || !selected || !strings.Contains(trace.String(), "Joss leaf v1 calculate param_"+tc.name+" ") {
 					t.Fatalf("%s: missing leaf or compile error: %v", arch, err)
 				}
 			}

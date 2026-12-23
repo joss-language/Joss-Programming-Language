@@ -29,30 +29,6 @@ func futureRecordBytes(target Target, prog *ir.Program) uint32 {
 	return futureCompleted
 }
 
-func usesFutureCompletion(prog *ir.Program) bool {
-	return programUsesAny(prog, "fn_async") && programUsesAny(prog, "fn_await")
-}
-
-func usesCancellableTasks(prog *ir.Program) bool {
-	return programUsesAny(prog, "fn_async") && programUsesAny(prog, "fn_cancel")
-}
-
-func usesLinuxIOCancellation(target Target, prog *ir.Program) bool {
-	return (target.OS == "linux" || target.OS == "android") && usesCancellableTasks(prog)
-}
-
-func usesWindowsIOCancellation(target Target, prog *ir.Program) bool {
-	return target.OS == "windows" && usesCancellableTasks(prog)
-}
-
-func usesDarwinIOCancellation(target Target, prog *ir.Program) bool {
-	return target.OS == "darwin" && usesCancellableTasks(prog)
-}
-
-func usesFutureIOCancellation(target Target, prog *ir.Program) bool {
-	return usesLinuxIOCancellation(target, prog) || usesWindowsIOCancellation(target, prog) || usesDarwinIOCancellation(target, prog)
-}
-
 // Compare the argument with managed allocation addresses before dereferencing
 // it. A numeric value passed through mixed must never become a write address.
 // A lookup holds the allocator lock and runs without parking the current task.

@@ -1,0 +1,51 @@
+// One waiter owns both descriptors. Keep the byte in the pipe so that a
+// signal before registration and a second observation both see readiness.
+// The supported little-endian ABIs pack the two int32 descriptors in a word.
+extern "C" library "c" {
+private func pipe(explicit * int $pair): int
+private func poll(explicit * int $record, int $count, int $timeout): int
+private func write(int $fd, explicit * int $data, int $bytes): int
+private func close(int $fd): int
+}
+
+private func __joss_channel_event_new(): int {
+    int $pair = 0
+    unsafe {
+        explicit * int $out = & $pair
+        (pipe($out) != 0) ? {
+            return 0
+        }
+    }
+    return $pair
+}
+
+private func __joss_channel_event_wait(int $event) : void {
+    // pollfd = int32 fd, int16 POLLIN, int16 revents.
+    int $record = (__joss_bit_and($event, 4294967295)) + 4294967296
+    unsafe {
+        explicit * int $entry = & $record
+        (poll($entry, 1, - 1) != 1 || (__joss_bit_and($record >> 48, 1)) == 0) ? {
+            throw "NativeEventError: wait failed"
+        }
+    }
+}
+
+private func __joss_channel_event_signal(int $event) : void {
+    int $value = 1
+    unsafe {
+        explicit * int $data = & $value
+        (write($event >> 32, $data, 1) != 1) ? {
+            throw "NativeEventError: signal failed"
+        }
+    }
+}
+
+private func __joss_channel_event_destroy(int $event) : void {
+    unsafe {
+        int $writer = close($event >> 32)
+        int $reader = close(__joss_bit_and($event, 4294967295))
+        ($reader != 0 || $writer != 0) ? {
+            throw "NativeEventError: close failed"
+        }
+    }
+}

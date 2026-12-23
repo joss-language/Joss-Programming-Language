@@ -7,14 +7,45 @@ import (
 
 	"github.com/jossecurity/joss/pkg/ir"
 	"github.com/jossecurity/joss/pkg/typesystem"
-	leaf "github.com/jossecurity/joss/std/compiler/native"
 )
 
-func wordKind(t ir.Type) string {
-	if t.IsInteger() {
-		return "integer"
+// Only representation-preserving casts cross the wire as a single word.
+// Numeric conversions keep their own IR opcode.
+func sameWordRepresentation(src, dst ir.Type) bool {
+	if src.Kind == ir.TypeKindArray {
+		return dst.Kind == ir.TypeKindArray && dst.Elem == nil
 	}
-	return string(t.Kind)
+	if src.Kind == ir.TypeKindPtr || src.Kind == ir.TypeKindMixed {
+		src, dst = dst, src
+	}
+	switch dst.Kind {
+	case ir.TypeKindPtr:
+		return src.IsInteger() || src.Kind == ir.TypeKindString || src.Kind == ir.TypeKindMixed || src.Kind == ir.TypeKindPtr
+	case ir.TypeKindMixed:
+		return src.IsInteger() || src.Kind == ir.TypeKindString || src.Kind == ir.TypeKindPtr
+	}
+	return false
+}
+
+// Scalar payloads use the same ABI tags as managed fields. The pointer
+// representation additionally distinguishes null and boxed decimal parts.
+func boxWordTag(src, dst ir.Type) (int64, error) {
+	if src.Kind == ir.TypeKindPtr {
+		null := src.Elem != nil && src.Elem.Kind == ir.TypeKindVoid
+		switch {
+		case dst.Kind == ir.TypeKindMixed && null:
+			return 0, nil
+		case dst.Kind == ir.TypeKindMixed:
+			return 5, nil
+		case dst.Kind == ir.TypeKindDecimal && !null:
+			return 10, nil
+		}
+	} else if dst.Kind == ir.TypeKindMixed {
+		if tag := fieldEncoding(typesystem.Kind(src.Kind)); tag >= 1 && tag <= 4 {
+			return int64(tag), nil
+		}
+	}
+	return 0, fmt.Errorf("unsupported native box from %s to %s", src, dst)
 }
 
 // Selection happens after SSA optimization and never mutates the original IR.
@@ -22,21 +53,12 @@ func wordKind(t ir.Type) string {
 func selectWordInstruction(inst ir.Instruction) (ir.Instruction, error) {
 	switch i := inst.(type) {
 	case *ir.CastInst:
-		dst := wordKind(i.TargetType)
-		if i.TargetType.Kind == ir.TypeKindArray && i.TargetType.Elem != nil {
-			dst = "typed-array"
-		}
-		if _, err := leaf.WordRule("cast", wordKind(i.Val.Type()), dst); err != nil {
-			return nil, err
+		if !sameWordRepresentation(i.Val.Type(), i.TargetType) {
+			return nil, fmt.Errorf("unsupported native cast from %s to %s", i.Val.Type(), i.TargetType)
 		}
 		return &ir.MoveInst{Dest: i.Dest, Src: i.Val}, nil
 	case *ir.BoxValueInst:
-		t := i.Val.Type()
-		src := wordKind(t)
-		if t.Kind == ir.TypeKindPtr && t.Elem != nil && t.Elem.Kind == ir.TypeKindVoid {
-			src = "null"
-		}
-		tag, err := leaf.WordRule("box", src, wordKind(i.Dest.Type()))
+		tag, err := boxWordTag(i.Val.Type(), i.Dest.Type())
 		if err != nil {
 			return nil, err
 		}
