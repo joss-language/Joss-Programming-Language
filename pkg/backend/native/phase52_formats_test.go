@@ -67,6 +67,65 @@ print($pe->iatRVAs ["Kernel32.DLL::ExitProcess"])
 print($pe->iatRVAs ["USER32.DLL::MessageBoxA"])
 print($pe->layout->rodataRVA % 8)
 `
+	if got, want := runFormatProbe(t, src), "65536\n131072\n65536\n131072\n16384\n32768\n8192\n12288\n8192\n12288\n16384\n16384\n8224\n8256\n0\n"; got != want {
+		t.Fatalf("layout probe = %q, want %q", got, want)
+	}
+}
+
+// Check actual encodings against an equivalent address, without embedding
+// any ARM64 instruction bytes. After an external adjustment the original
+// frame pointer must still identify the slot.
+func TestPhase52Arm64StackAddresses(t *testing.T) {
+	const src = `
+private func probe(int $frame, int $slot, bool $adjust, bool $reference, bool $scaled): array<int> {
+    array<NativeMachineInstruction> $ops = [mInst("mach.prologue", [mOpImm($frame)])]
+    ($adjust) ? {
+        $ops [] = mInst("mach.extern_stack", [mOpImm(-32)])
+    }
+    (!$reference) ? {
+        $ops [] = mInst("mach.store_slot", [mOpSlot($slot), mOpReg(19)])
+        $ops [] = mInst("mach.load_slot", [mOpReg(20), mOpSlot($slot)])
+    } : ($scaled) ? {
+        $ops [] = mInst("mach.store_mem", [mOpReg(31), mOpImm($frame - $slot), mOpReg(19)])
+        $ops [] = mInst("mach.load_mem", [mOpReg(20), mOpReg(31), mOpImm($frame - $slot)])
+    } : {
+        $ops [] = mInst("mach.addr_slot", [mOpReg(16), mOpSlot($slot)])
+        $ops [] = mInst("mach.store_mem", [mOpReg(16), mOpImm(0), mOpReg(19)])
+        $ops [] = mInst("mach.addr_slot", [mOpReg(16), mOpSlot($slot)])
+        $ops [] = mInst("mach.load_mem", [mOpReg(20), mOpReg(16), mOpImm(0)])
+    }
+    ($adjust) ? {
+        $ops [] = mInst("mach.extern_stack", [mOpImm(32)])
+    }
+    $ops [] = mInst("mach.epilogue", [])
+    NativeDeclarativeEncoder $encoder = new NativeDeclarativeEncoder("arm64")
+    $encoder->encodeFunction(new NativeMachineFunction("frame", $frame, $frame >> 3, [new NativeMachineBlock("entry", $ops)]))
+    return $encoder->text->bytes
+}
+private func same(int $frame, int $slot, bool $adjust, bool $scaled): bool {
+    array<int> $a = probe($frame, $slot, $adjust, false, $scaled)
+    array<int> $b = probe($frame, $slot, $adjust, true, $scaled)
+    guard (count($a) > 0 && count($a) == count($b)) : { return false }
+    int $i = 0
+    while ($i < count($a)) {
+        guard ($a[$i] == $b[$i]) : { return false }
+        $i++
+    }
+    return true
+}
+print(same(96, 96, false, true))
+print(same(32768, 8, false, true))
+print(same(32784, 16, false, false))
+print(same(96, 8, true, false))
+print(same(8192, 4096, true, false))
+`
+	if got, want := runFormatProbe(t, src), "true\ntrue\ntrue\ntrue\ntrue\n"; got != want {
+		t.Fatalf("stack probe = %q, want %q", got, want)
+	}
+}
+
+func runFormatProbe(t *testing.T, src string) string {
+	t.Helper()
 	p := parser.NewParser(parser.NewLexer(src))
 	units := []analyzer.SourceUnit{{Path: "formats_probe.joss", Program: p.ParseProgram()}}
 	if len(p.Errors()) != 0 {
@@ -85,7 +144,5 @@ print($pe->layout->rodataRVA % 8)
 	if code != 0 {
 		t.Fatalf("layout probe exit = %d, output = %q", code, got)
 	}
-	if want := "65536\n131072\n65536\n131072\n16384\n32768\n8192\n12288\n8192\n12288\n16384\n16384\n8224\n8256\n0\n"; got != want {
-		t.Fatalf("layout probe = %q, want %q", got, want)
-	}
+	return got
 }

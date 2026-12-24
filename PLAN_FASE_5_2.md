@@ -19,6 +19,12 @@ Este plan busca demostrar que el backend nativo escrito en Joss puede compilar y
 - **Peticiones y tareas**. Un resultado o una excepción de un `Future` podía apuntar a páginas de una petición ya liberada. El trabajador transfiere su propiedad al montón antes de reutilizar la arena. Una prueba adicional comprueba dos lectores, una petición posterior y la recolección. Al suspender una tarea, una palabra sin inicializar conservaba una cadena descartada de 2 MiB. El selector limpia los espacios reutilizados al entrar en la función, antes de guardar las variables vivas.
 - **Pruebas por destino**. El tutorial HTTP reutilizaba el adaptador de sockets AMD64 al comprobar ARM64. Ahora prepara el proyecto por destino. La prueba de archivos de Windows comprueba también la dirección que recibe la operación de cursor. Pasaron los ocho casos dirigidos de memoria, archivos, WebSocket y tutorial en Windows AMD64 y Linux AMD64 bajo WSL. En ambos sistemas se conservó el límite original de ocho segundos para aceptar la primera conexión.
 
+### Selección de registros y accesos a la pila
+
+Sobre `de8533af`, el selector Joss lee los operandos que ya están en registros sin copiarlos a un temporal. Conserva la materialización para direcciones, literales, valores en la pila y argumentos que la ABI requiere en un registro concreto. En ARM64, mientras el marco sea fijo, los accesos que caben en el desplazamiento de la instrucción usan directamente el puntero de pila. Una llamada que ajusta la pila obliga a usar el puntero de marco. La prueba compara estas dos formas con direcciones equivalentes, sin introducir instrucciones en Go.
+
+Se alternaron seis compilaciones por variante y modo con solicitudes JNB1 fijas del ejemplo WebSocket en Windows AMD64. La mediana del backend JIT bajó de 2,96 a 2,60 s. La AOT bajó de 3,24 a 2,72 s. El ELF de Linux ARM64 de la misma aplicación pasó de 1.515.920 a 1.270.160 bytes tras optimizar los accesos a la pila. Ambos ELF pasaron las pruebas de conexión bajo QEMU. Con las imágenes regeneradas, la suite de Windows completó `run` en 5,91 s y `build` en 6,00 s. Estas dos últimas duraciones incluyen la prueba del servidor.
+
 ### Reproducción desde la raíz
 
 Usar la revisión fijada de JosSecurity en `ejemplos/Joss-Red-JosSecurity` y el ejecutable externo cuya identidad verifica `migration/native-reference.json`. En PowerShell, definir `$ref` con su ruta. El destino de `-out` debe ser nuevo. Para verificar únicamente el producto con su imagen declarada, omitir `-bootstrap-reference $ref`.

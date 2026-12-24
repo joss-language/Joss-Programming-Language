@@ -897,17 +897,42 @@ return new NativeMachineFunction("fn_" . $fn->name, $frameBytes, count($ranges) 
 }
 
 public func loadOperandInto(array<NativeMachineInstruction> $out, NativeWireOperand $op, int $targetReg) : void {
+    int $reg = $this->readOperandReg($out, $op, $targetReg)
+    ($reg != $targetReg) ? {
+        $out [] = mInst("mach.mov_reg", [mOpReg($targetReg), mOpReg($reg)])
+    }
+}
+
+// A read-only input can stay in its assigned register. Only literals,
+// addresses and spilled values need the caller's temporary register.
+private func readOperandReg(array<NativeMachineInstruction> $out, NativeWireOperand $op, int $targetReg) : int {
+    ($op->kind == 5 || $op->kind == 6) ? {
+        int $number = $this->operandNumber($op)
+        guard ($number != 0) : {
+            throw "JOSS-SEL-002: operando IR no materializable (kind=" . strval($op->kind) . ")"
+        }
+        ($number < 0) ? {
+            $out [] = mInst("mach.addr_slot", [mOpReg($targetReg), mOpSlot(- $number)])
+            return $targetReg
+        }
+        NativeVRegLocation $loc = $this->alloc->getLocation($number - 1)
+        ($loc->inReg) ? {
+            return $loc->reg
+        }
+        $out [] = mInst("mach.load_slot", [mOpReg($targetReg), mOpSlot($loc->slotOffset)])
+        return $targetReg
+    }
     ($op->kind == 0) ? {
         $out [] = mInst("mach.mov_imm", [mOpReg($targetReg), mOpImm(0)])
-        return
+        return $targetReg
     }
     ($op->kind == 1 || $op->kind == 3) ? {
         $out [] = mInst("mach.mov_imm", [mOpReg($targetReg), mOpImm($op->intVal)])
-        return
+        return $targetReg
     }
     ($op->kind == 2) ? {
         $out [] = mInst("mach.mov_imm", [mOpReg($targetReg), mOpImm($op->boolVal ? 1 : 0)])
-        return
+        return $targetReg
     }
     ($op->kind == 4) ? {
         // Class headers and runtime validators compare the address of the
@@ -922,7 +947,7 @@ public func loadOperandInto(array<NativeMachineInstruction> $out, NativeWireOper
             $this->rodata->internString($lbl, $op->strVal)
         }
         $out [] = mInst("mach.lea_rodata", [mOpReg($targetReg), mOpROData($lbl, 0)])
-        return
+        return $targetReg
     }
     ($op->kind == 7) ? {
         string $gk = "global::" . $op->strVal
@@ -930,28 +955,13 @@ public func loadOperandInto(array<NativeMachineInstruction> $out, NativeWireOper
             throw "JOSS-SEL-003: global no registrada: " . $op->strVal
         }
         $out [] = mInst("mach.lea_data", [mOpReg($targetReg), mOpData($gk, 0)])
-        return
+        return $targetReg
     }
     ($op->kind == 8) ? {
         $out [] = mInst("mach.lea_label", [mOpReg($targetReg), mOpLabel("fn_" . $op->strVal)])
-        return
+        return $targetReg
     }
-    int $number = $this->operandNumber($op)
-    guard ($number != 0) : {
-        throw "JOSS-SEL-002: operando IR no materializable (kind=" . strval($op->kind) . ")"
-    }
-    ($number < 0) ? {
-        $out [] = mInst("mach.addr_slot", [mOpReg($targetReg), mOpSlot(- $number)])
-        return
-    }
-    NativeVRegLocation $loc = $this->alloc->getLocation($number - 1)
-    $loc->inReg ? {
-        ($loc->reg != $targetReg) ? {
-            $out [] = mInst("mach.mov_reg", [mOpReg($targetReg), mOpReg($loc->reg)])
-        }
-    } : {
-        $out [] = mInst("mach.load_slot", [mOpReg($targetReg), mOpSlot($loc->slotOffset)])
-    }
+    throw "JOSS-SEL-002: operando IR no materializable (kind=" . strval($op->kind) . ")"
 }
 
 public func storeRegIntoDest(array<NativeMachineInstruction> $out, string $destName, int $srcReg) : void {
@@ -1248,9 +1258,9 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
             $this->storeRegIntoDest($out, $inst->dest, $dst)
             return
         }
-        $this->loadOperandInto($out, $ptrOp, $this->scratchA)
+        int $base = $this->readOperandReg($out, $ptrOp, $this->scratchA)
         int $dst = $this->resolveDestReg($inst->dest)
-        $out [] = mInst("mach.load_mem", [mOpReg($dst), mOpReg($this->scratchA), mOpImm(0)])
+        $out [] = mInst("mach.load_mem", [mOpReg($dst), mOpReg($base), mOpImm(0)])
         $this->storeRegIntoDest($out, $inst->dest, $dst)
         return
     }
@@ -1259,41 +1269,41 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         NativeWireOperand $ptrOp = $inst->args [1]
         int $slot = - $this->operandNumber($ptrOp)
         ($slot > 0) ? {
-            $this->loadOperandInto($out, $valOp, $this->scratchA)
-            $out [] = mInst("mach.store_slot", [mOpSlot($slot), mOpReg($this->scratchA)])
+            int $value = $this->readOperandReg($out, $valOp, $this->scratchA)
+            $out [] = mInst("mach.store_slot", [mOpSlot($slot), mOpReg($value)])
             return
         }
-        $this->loadOperandInto($out, $ptrOp, $this->scratchB)
-        $this->loadOperandInto($out, $valOp, $this->scratchA)
-        $out [] = mInst("mach.store_mem", [mOpReg($this->scratchB), mOpImm(0), mOpReg($this->scratchA)])
+        int $base = $this->readOperandReg($out, $ptrOp, $this->scratchB)
+        int $value = $this->readOperandReg($out, $valOp, $this->scratchA)
+        $out [] = mInst("mach.store_mem", [mOpReg($base), mOpImm(0), mOpReg($value)])
         return
     }
     ($op == "load_u8") ? {
-        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+        int $base = $this->readOperandReg($out, $inst->args [0], $this->scratchA)
         int $dst = $this->resolveDestReg($inst->dest)
-        $out [] = mInst("mach.load_u8", [mOpReg($dst), mOpReg($this->scratchA), mOpImm(0)])
+        $out [] = mInst("mach.load_u8", [mOpReg($dst), mOpReg($base), mOpImm(0)])
         $this->storeRegIntoDest($out, $inst->dest, $dst)
         return
     }
     ($op == "store_u8") ? {
-        $this->loadOperandInto($out, $inst->args [1], $this->scratchB)
-        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
-        $out [] = mInst("mach.store_u8", [mOpReg($this->scratchB), mOpImm(0), mOpReg($this->scratchA)])
+        int $base = $this->readOperandReg($out, $inst->args [1], $this->scratchB)
+        int $value = $this->readOperandReg($out, $inst->args [0], $this->scratchA)
+        $out [] = mInst("mach.store_u8", [mOpReg($base), mOpImm(0), mOpReg($value)])
         return
     }
     ($op == "load_field") ? {
         int $off = $this->parseDecimalInt($inst->extra)
-        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+        int $base = $this->readOperandReg($out, $inst->args [0], $this->scratchA)
         int $dst = $this->resolveDestReg($inst->dest)
-        $out [] = mInst("mach.load_mem", [mOpReg($dst), mOpReg($this->scratchA), mOpImm($off)])
+        $out [] = mInst("mach.load_mem", [mOpReg($dst), mOpReg($base), mOpImm($off)])
         $this->storeRegIntoDest($out, $inst->dest, $dst)
         return
     }
     ($op == "store_field") ? {
         int $off = $this->parseDecimalInt($inst->extra)
-        $this->loadOperandInto($out, $inst->args [1], $this->scratchB)
-        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
-        $out [] = mInst("mach.store_mem", [mOpReg($this->scratchB), mOpImm($off), mOpReg($this->scratchA)])
+        int $base = $this->readOperandReg($out, $inst->args [1], $this->scratchB)
+        int $value = $this->readOperandReg($out, $inst->args [0], $this->scratchA)
+        $out [] = mInst("mach.store_mem", [mOpReg($base), mOpImm($off), mOpReg($value)])
         return
     }
     ($op == "global_load") ? {
@@ -1330,33 +1340,33 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         return
     }
     ($op == "add" || $op == "sub" || $op == "mul" || $op == "div" || $op == "mod" || $op == "and" || $op == "or" || $op == "xor" || $op == "shl" || $op == "shr") ? {
-        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
-        $this->loadOperandInto($out, $inst->args [1], $this->scratchB)
+        int $left = $this->readOperandReg($out, $inst->args [0], $this->scratchA)
+        int $right = $this->readOperandReg($out, $inst->args [1], $this->scratchB)
         int $dst = $this->resolveDestReg($inst->dest)
-        $out [] = mInst("mach." . $op, [mOpReg($dst), mOpReg($this->scratchA), mOpReg($this->scratchB)])
+        $out [] = mInst("mach." . $op, [mOpReg($dst), mOpReg($left), mOpReg($right)])
         $this->storeRegIntoDest($out, $inst->dest, $dst)
         return
     }
     ($op == "not") ? {
-        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+        int $left = $this->readOperandReg($out, $inst->args [0], $this->scratchA)
         $out [] = mInst("mach.mov_imm", [mOpReg($this->scratchB), mOpImm(0)])
         int $dst = $this->resolveDestReg($inst->dest)
-        $out [] = mInst("mach.cmp_set", [mOpReg($dst), mOpReg($this->scratchA), mOpReg($this->scratchB)], 64, 0)
+        $out [] = mInst("mach.cmp_set", [mOpReg($dst), mOpReg($left), mOpReg($this->scratchB)], 64, 0)
         $this->storeRegIntoDest($out, $inst->dest, $dst)
         return
     }
     ($op == "neg" || $op == "fneg" || $op == "i64_to_f64" || $op == "f64_to_i64") ? {
-        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
+        int $left = $this->readOperandReg($out, $inst->args [0], $this->scratchA)
         int $dst = $this->resolveDestReg($inst->dest)
-        $out [] = mInst("mach." . $op, [mOpReg($dst), mOpReg($this->scratchA)])
+        $out [] = mInst("mach." . $op, [mOpReg($dst), mOpReg($left)])
         $this->storeRegIntoDest($out, $inst->dest, $dst)
         return
     }
     ($op == "fadd" || $op == "fsub" || $op == "fmul" || $op == "fdiv") ? {
-        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
-        $this->loadOperandInto($out, $inst->args [1], $this->scratchB)
+        int $left = $this->readOperandReg($out, $inst->args [0], $this->scratchA)
+        int $right = $this->readOperandReg($out, $inst->args [1], $this->scratchB)
         int $dst = $this->resolveDestReg($inst->dest)
-        $out [] = mInst("mach." . $op, [mOpReg($dst), mOpReg($this->scratchA), mOpReg($this->scratchB)])
+        $out [] = mInst("mach." . $op, [mOpReg($dst), mOpReg($left), mOpReg($right)])
         $this->storeRegIntoDest($out, $inst->dest, $dst)
         return
     }
@@ -1377,10 +1387,10 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         ($op == "fcmp_ge") ? {
             $cond = 5
         }
-        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
-        $this->loadOperandInto($out, $inst->args [1], $this->scratchB)
+        int $left = $this->readOperandReg($out, $inst->args [0], $this->scratchA)
+        int $right = $this->readOperandReg($out, $inst->args [1], $this->scratchB)
         int $dst = $this->resolveDestReg($inst->dest)
-        $out [] = mInst("mach.fcmp_set", [mOpReg($dst), mOpReg($this->scratchA), mOpReg($this->scratchB)], 64, $cond)
+        $out [] = mInst("mach.fcmp_set", [mOpReg($dst), mOpReg($left), mOpReg($right)], 64, $cond)
         $this->storeRegIntoDest($out, $inst->dest, $dst)
         return
     }
@@ -1401,10 +1411,10 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         ($op == "cmp_ge") ? {
             $cond = 5
         }
-        $this->loadOperandInto($out, $inst->args [0], $this->scratchA)
-        $this->loadOperandInto($out, $inst->args [1], $this->scratchB)
+        int $left = $this->readOperandReg($out, $inst->args [0], $this->scratchA)
+        int $right = $this->readOperandReg($out, $inst->args [1], $this->scratchB)
         int $dst = $this->resolveDestReg($inst->dest)
-        $out [] = mInst("mach.cmp_set", [mOpReg($dst), mOpReg($this->scratchA), mOpReg($this->scratchB)], 64, $cond)
+        $out [] = mInst("mach.cmp_set", [mOpReg($dst), mOpReg($left), mOpReg($right)], 64, $cond)
         $this->storeRegIntoDest($out, $inst->dest, $dst)
         return
     }

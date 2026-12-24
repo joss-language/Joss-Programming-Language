@@ -14,6 +14,7 @@ struct NativeEncodingPlan {
 public class NativeDeclarativeEncoder {
     public string $arch = "amd64"
     public bool $probeStack = false
+    private int $fixedArm64Frame = - 1
     private map<string, NativeEncodingPlan> $forms = {
 }
 public NativeByteBuffer $text = new NativeByteBuffer()
@@ -60,6 +61,7 @@ public func encodeProgram(array<NativeMachineFunction> $functions) : void {
 }
 
 public func encodeFunction(NativeMachineFunction $fn): void {
+    $this->fixedArm64Frame = - 1
     $this->symbols [$fn->name] = $this->text->len()
     // Scope local labels before encoding, including forward branches. A
     // second function can use the same block names without sharing offsets.
@@ -700,6 +702,7 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
     string $op = $inst->op
     ($op == "mach.prologue") ? {
         int $frameBytes = $inst->operands [0]->imm
+        $this->fixedArm64Frame = $frameBytes
         $this->emit1("arm64.SaveFrame", 126)
         $this->emit3("arm64.AddImm", 29, 31, 0)
         int $remaining = $frameBytes
@@ -724,12 +727,14 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
         return
     }
     ($op == "mach.save_callee") ? {
+        $this->fixedArm64Frame = - 1
         int $r = $inst->operands [0]->reg
         $this->emit3("arm64.SubImm", 31, 31, 16)
         $this->emit3("arm64.Str", $r, 31, 0)
         return
     }
     ($op == "mach.restore_callee") ? {
+        $this->fixedArm64Frame = - 1
         int $r = $inst->operands [0]->reg
         $this->emit3("arm64.Ldr", $r, 31, 0)
         $this->emit3("arm64.AddImm", 31, 31, 16)
@@ -750,22 +755,19 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
     ($op == "mach.load_slot") ? {
         int $dst = $inst->operands [0]->reg
         int $slot = $inst->operands [1]->offset
-        $this->emitArm64SlotBase($slot)
-        $this->emit3("arm64.Ldr", $dst, 16, 0)
+        $this->emitArm64SlotTransfer("arm64.Ldr", $dst, $slot)
         return
     }
     ($op == "mach.store_slot") ? {
         int $slot = $inst->operands [0]->offset
         int $src = $inst->operands [1]->reg
-        $this->emitArm64SlotBase($slot)
-        $this->emit3("arm64.Str", $src, 16, 0)
+        $this->emitArm64SlotTransfer("arm64.Str", $src, $slot)
         return
     }
     ($op == "mach.addr_slot") ? {
         int $dst = $inst->operands [0]->reg
         int $slot = $inst->operands [1]->offset
-        $this->emitArm64SlotBase($slot)
-        $this->emit2("arm64.MovReg", $dst, 16)
+        $this->emitArm64SlotBase($slot, $dst)
         return
     }
     ($op == "mach.load_mem") ? {
@@ -1017,6 +1019,7 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
         return
     }
     ($op == "mach.extern_stack") ? {
+        $this->fixedArm64Frame = - 1
         int $size = $inst->operands [0]->imm
         $this->emit3($size < 0 ? "arm64.SubImm" : "arm64.AddImm", 31, 31, $size < 0 ? 0 - $size : $size)
         return
@@ -1066,13 +1069,26 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
     throw "JOSS-ENC-007: opcode AArch64 no soportado: " . $op
 }
 
-private func emitArm64SlotBase(int $slot) : void {
-    ($slot <= 4095) ? {
-        $this->emit3("arm64.SubImm", 16, 29, $slot)
+// FP - slot equals SP + frameSize - slot while SP stays fixed. A
+// dynamic adjustment disables the shortcut for the rest of this function.
+private func emitArm64SlotTransfer(string $form, int $reg, int $slot) : void {
+    int $offset = $this->fixedArm64Frame - $slot
+    (nativeARM64FitsImm12Scaled($offset)) ? {
+        $this->emit3($form, $reg, 31, $offset >> 3)
+        return
+    }
+    int $base = ($reg == 16) ? 17 : 16
+    $this->emitArm64SlotBase($slot, $base)
+    $this->emit3($form, $reg, $base, 0)
+}
+
+private func emitArm64SlotBase(int $slot, int $dst) : void {
+    ($slot <= 4095 && $dst != 31) ? {
+        $this->emit3("arm64.SubImm", $dst, 29, $slot)
         return
     }
     $this->emitArm64MovImm(16, $slot)
-    $this->emit3("arm64.Sub", 16, 29, 16)
+    $this->emit3("arm64.Sub", $dst, 29, 16)
 }
 
 private func emitArm64MovImm(int $dst, int $imm) : void {

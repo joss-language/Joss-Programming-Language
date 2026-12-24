@@ -145,13 +145,14 @@ func runSuites(goCmd goRunner) error {
 	}{
 		{"./std/compiler/native", "^Test(BackendDriverSource|DecodeBackendSeed.*|LoadBackendSeed.*)$", []string{"TestBackendDriverSource", "TestLoadBackendSeedValidatesEmbeddedRecord"}},
 		{"./pkg/backend/native", "^Test(Phase52.*|WireListenerLinksTransitiveOwners|WireDirectCallNames|DecodeJossBackendResponse.*|JITImports.*)$", []string{
+			"TestPhase52Arm64StackAddresses",
 			"TestPhase52SyscallRegisterWindow",
+			"TestPhase52a_SpaceshipAndFieldLayoutParity",
 			"TestPhase52b_ExceptionsLocalNestedAndCrossFunctionParity",
 			"TestPhase52c_HeapObjectsAndBoxedThrowParity",
 			"TestPhase52d_ArraysAndClosuresParity",
 			"TestPhase52e_ClosuresMapsAndStringsParity",
 			"TestPhase52f_FloatsStringsAndDeferParity",
-			"TestPhase52a_SpaceshipAndFieldLayoutParity",
 			"TestPhase52g_SelfCompileProbe",
 			"TestPhase52LargeLiteralBytes",
 			"TestPhase52ExecutableOnlyMatchesTrace",
