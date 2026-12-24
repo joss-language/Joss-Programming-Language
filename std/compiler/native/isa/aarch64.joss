@@ -51,6 +51,18 @@ public func nativeARM64ConditionCode(int $cond): int {
     throw "JOSS-ISA-ARM64-001: condición AArch64 inválida: " . strval($cond)
 }
 
+// FCMP sets V and C for unordered operands. Signed LT and LE would
+// accept those flags. LO and LS exclude NaN in either operand.
+public func nativeARM64FloatConditionCode(int $cond) : int {
+    ($cond == 2) ? {
+        return 3
+    }
+    ($cond == 3) ? {
+        return 9
+    }
+    return nativeARM64ConditionCode($cond)
+}
+
 public func nativeARM64FitsImm12Scaled(int $byteOffset) : bool {
     return $byteOffset >= 0 && ($byteOffset % 8) == 0 && intval($byteOffset / 8) <= 4095
 }

@@ -67,8 +67,18 @@ func TestTaskTimerLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Functions) != 0 || len(linked.Functions) != 4 || linked.Functions["__joss_timer_insert"] == nil || linked.Functions["__joss_timer_remove"] == nil || linked.Functions["__joss_timer_take_due"] == nil || linked.Functions["__joss_task_delay"] == nil {
+	if len(p.Functions) != 0 || len(linked.Functions) != 6 || linked.Functions["__joss_timer_insert"] == nil || linked.Functions["__joss_timer_remove"] == nil || linked.Functions["__joss_timer_take_due"] == nil || linked.Functions["__joss_task_delay"] == nil {
 		t.Fatal("incorrect task timer linkage")
+	}
+	for _, name := range []string{"__joss_worker_delay", "__joss_entry_wait"} {
+		if f := linked.Functions[name]; f == nil || f.SourceFile != workerDelaySource || len(f.Params) != 4 {
+			t.Fatalf("missing timer dispatch ABI for %s", name)
+		}
+		forged := NewProgram("spoof")
+		forged.AddFunction(NewFunction(name, TypeI64))
+		if _, err := LinkTaskTimer(forged); err == nil {
+			t.Fatalf("accepted forged %s", name)
+		}
 	}
 	if again, err := LinkTaskTimer(linked); err != nil || again != linked {
 		t.Fatalf("task timer relink: %v", err)

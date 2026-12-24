@@ -49,8 +49,7 @@ private func __joss_darwin_socket_result(int $word): int {
     int $result = ($word << 32) >> 32
     ($result == - 1) ? {
         unsafe {
-            explicit * int $code = __joss_darwin_errno()
-            $result = - __joss_bit_and(* $code, 4294967295)
+            $result = - __joss_mem_read_u32_le(__joss_darwin_errno())
         }
     }
     return $result

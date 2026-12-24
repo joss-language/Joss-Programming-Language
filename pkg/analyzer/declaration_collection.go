@@ -17,6 +17,13 @@ func (a *Analyzer) collectDeclarations(units []SourceUnit) {
 		for _, statement := range unit.Program.Statements {
 			switch node := statement.(type) {
 			case *parser.MethodStatement:
+				// The Linux adapter resolves SQLite lazily in Joss. Its public
+				// C signatures retain the same direct, unsafe-only call contract
+				// as the external declarations on the other hosts.
+				if unit.Path == "<std/sys/sqlite.linux.joss>" && node.Name != nil &&
+					strings.HasPrefix(node.Name.Value, "sqlite3_") && unit.Authority.AllowsRaw(unit.Path, unit.Program) {
+					a.externs[node.Name.Value] = false
+				}
 				a.declareFunction(node, unit.Path)
 			case *parser.ExternLibraryStatement:
 				internal := node.LibraryPath == ""

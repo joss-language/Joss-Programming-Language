@@ -1,0 +1,243 @@
+// Keep the optional SQLite provider out of DT_NEEDED. Only this trusted
+// unit may invoke a symbol, and every call site fixes its name and ABI.
+extern "C" library "c" {
+private func __joss_linux_sqlite_dlopen(string $name, int $mode): int
+private func __joss_linux_sqlite_dlsym(int $lib, string $name): int
+private func __joss_linux_sqlite_dlclose(int $lib): int
+}
+extern "C" library "" {
+private func __joss_sqlite_invoke(int $entry, int $a, int $b, int $c, int $d, int $e): int
+}
+
+// A single process-lifetime reference covers connections owned by any
+// worker. The lock only protects the handle, never the dynamic loader.
+private class __JossSQLiteProvider {
+    private static int $module = 0
+
+    public static func address(string $symbol): int {
+        int $lib = 0
+        unsafe {
+            joss_sched_event_lock()
+            $lib = __JossSQLiteProvider::$module
+            joss_sched_event_unlock()
+        }
+        ($lib == 0) ? {
+            int $opened = __joss_linux_sqlite_dlopen("libsqlite3.so.0", 2)
+            guard ($opened != 0) : {
+                throw "SQLite: unable to load libsqlite3.so.0"
+            }
+            unsafe {
+                joss_sched_event_lock()
+                $lib = __JossSQLiteProvider::$module
+                ($lib == 0) ? {
+                    __JossSQLiteProvider::$module = $opened
+                }
+                joss_sched_event_unlock()
+            }
+            ($lib == 0) ? {
+                $lib = $opened
+            } : {
+                guard (__joss_linux_sqlite_dlclose($opened) == 0) : {
+                    throw "SQLite: unable to release duplicate provider reference"
+                }
+            }
+        }
+        int $entry = __joss_linux_sqlite_dlsym($lib, $symbol)
+        guard ($entry != 0) : {
+            throw "SQLite: missing symbol " . $symbol
+        }
+        return $entry
+    }
+}
+
+public func sqlite3_open(string $filename, int $ppDb): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_open")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, __joss_view_base($filename), $ppDb, 0, 0, 0)
+    }
+    return $result
+}
+
+public func sqlite3_open_v2(string $filename, int $ppDb, int $flags, int $vfs): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_open_v2")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, __joss_view_base($filename), $ppDb, $flags, $vfs, 0)
+    }
+    return $result
+}
+
+public func sqlite3_close(int $db): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_close")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $db, 0, 0, 0, 0)
+    }
+    return $result
+}
+
+public func sqlite3_prepare_v2(int $db, string $sql, int $nByte, int $ppStmt, int $pzTail): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_prepare_v2")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $db, __joss_view_base($sql), $nByte, $ppStmt, $pzTail)
+    }
+    return $result
+}
+
+public func sqlite3_step(int $stmt): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_step")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $stmt, 0, 0, 0, 0)
+    }
+    return $result
+}
+
+public func sqlite3_column_count(int $stmt): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_column_count")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $stmt, 0, 0, 0, 0)
+    }
+    return $result
+}
+
+public func sqlite3_column_name(int $stmt, int $iCol): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_column_name")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $stmt, $iCol, 0, 0, 0)
+    }
+    return $result
+}
+
+public func sqlite3_column_type(int $stmt, int $iCol): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_column_type")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $stmt, $iCol, 0, 0, 0)
+    }
+    return $result
+}
+
+public func sqlite3_column_int64(int $stmt, int $iCol): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_column_int64")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $stmt, $iCol, 0, 0, 0)
+    }
+    return $result
+}
+
+public func sqlite3_column_text(int $stmt, int $iCol): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_column_text")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $stmt, $iCol, 0, 0, 0)
+    }
+    return $result
+}
+
+public func sqlite3_bind_null(int $stmt, int $idx): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_bind_null")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $stmt, $idx, 0, 0, 0)
+    }
+    return $result
+}
+
+public func sqlite3_bind_int64(int $stmt, int $idx, int $val): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_bind_int64")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $stmt, $idx, $val, 0, 0)
+    }
+    return $result
+}
+
+public func sqlite3_bind_text(int $stmt, int $idx, string $val, int $nByte, int $destructor): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_bind_text")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $stmt, $idx, __joss_view_base($val), $nByte, $destructor)
+    }
+    return $result
+}
+
+public func sqlite3_bind_blob(int $stmt, int $idx, int $data, int $length, int $destructor): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_bind_blob")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $stmt, $idx, $data, $length, $destructor)
+    }
+    return $result
+}
+
+public func sqlite3_finalize(int $stmt): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_finalize")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $stmt, 0, 0, 0, 0)
+    }
+    return $result
+}
+
+public func sqlite3_changes(int $db): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_changes")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $db, 0, 0, 0, 0)
+    }
+    return $result
+}
+
+public func sqlite3_errmsg(int $db): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_errmsg")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $db, 0, 0, 0, 0)
+    }
+    return $result
+}
+
+public func sqlite3_get_autocommit(int $db): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_get_autocommit")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $db, 0, 0, 0, 0)
+    }
+    return $result
+}
+
+public func sqlite3_db_mutex(int $db): int {
+    int $entry = __JossSQLiteProvider::address("sqlite3_db_mutex")
+    int $result = 0
+    unsafe {
+        $result = __joss_sqlite_invoke($entry, $db, 0, 0, 0, 0)
+    }
+    return $result
+}
+
+public func sqlite3_mutex_enter(int $mutex): void {
+    int $entry = __JossSQLiteProvider::address("sqlite3_mutex_enter")
+    unsafe {
+        __joss_sqlite_invoke($entry, $mutex, 0, 0, 0, 0)
+    }
+}
+
+public func sqlite3_mutex_leave(int $mutex): void {
+    int $entry = __JossSQLiteProvider::address("sqlite3_mutex_leave")
+    unsafe {
+        __joss_sqlite_invoke($entry, $mutex, 0, 0, 0, 0)
+    }
+}
+
+public func sqlite3_progress_handler(int $db, int $instructions, int $callback, int $data): void {
+    int $entry = __JossSQLiteProvider::address("sqlite3_progress_handler")
+    unsafe {
+        __joss_sqlite_invoke($entry, $db, $instructions, $callback, $data, 0)
+    }
+}

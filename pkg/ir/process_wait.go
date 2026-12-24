@@ -69,7 +69,9 @@ func LinkPOSIXProcessLaunch(prog *Program, osName, arch string, cancellable bool
 	}
 	entries = append(entries, runtimeEntry{"__joss_process_wait_raw", source, TypeI64, []Type{TypeI64, TypeI64}})
 	if osName == "darwin" {
-		entries = append(entries, runtimeEntry{"__joss_darwin_process_error", source, TypeI64, nil})
+		entries = append(entries,
+			runtimeEntry{"__joss_darwin_process_error", source, TypeI64, nil},
+			runtimeEntry{"__joss_mem_read_u32_le", "<std/mem/byte_view.joss>", TypeI64, []Type{TypeI64}})
 	}
 	if cancellable {
 		platform := processTaskSource(osName)

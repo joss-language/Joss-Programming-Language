@@ -5,11 +5,11 @@
 
 | Metric | Value |
 |---|---:|
-| Total tracked operations | 1476 |
+| Total tracked operations | 1480 |
 | Migrated operations | 2 |
 | Retired operations | 15 |
-| Partial operations | 398 |
-| Pending operations | 1061 |
+| Partial operations | 420 |
+| Pending operations | 1043 |
 | Verified completion (migrated + retired) | 1.15% |
 | Go selection call sites (`go_selection`) | 2412 |
 | Raw manual emission call sites (`manual_emission`) | 0 |
@@ -22,7 +22,7 @@
 | `byte` | primitive | `3.3` | `std/mem` | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | Distinguish byte offsets from characters and preserve embedded zeros and internal sentinels |
 | `database` | service | `3.5` | `std/database` | 12 | 0 | 0 | 10 | 2 | 3 | 1 | 11 | 0 | 0 | Preserve database dispatch, bindings and native CRUD effects |
 | `driver` | ABI | `5.2` | `std/compiler/native` | 49 | 0 | 0 | 0 | 49 | 7 | 4 | 41 | 151 | 0 | Select a supported destination and report unsupported targets explicitly |
-| `extern` | ABI | `5.2` | `std/compiler/native/abi` | 402 | 0 | 0 | 18 | 384 | 16 | 11 | 381 | 77 | 0 | Respect the declared external signature and target calling convention |
+| `extern` | ABI | `5.2` | `std/compiler/native/abi` | 406 | 0 | 0 | 40 | 366 | 16 | 11 | 385 | 77 | 0 | Respect the declared external signature and target calling convention |
 | `image` | format | `5.2` | `std/compiler/native/formats` | 46 | 0 | 0 | 0 | 46 | 1 | 3 | 43 | 1 | 0 | Preserve the target image format, relocations, imports and entry point |
 | `instructions` | ISA | `5.1` | `std/compiler/native/isa` | 167 | 0 | 1 | 1 | 165 | 71 | 46 | 65 | 226 | 0 | Select valid encodings and resolve registers, branch ranges and stack offsets |
 | `ir` | semantics | `5.1` | `std/compiler/lower.joss` | 34 | 0 | 0 | 0 | 34 | 0 | 0 | 34 | 0 | 0 | Lower resolved calls and synthetic symbols using the shared verified program |
@@ -47,6 +47,6 @@
 |---|---:|---:|
 | `go.plugin` | 27 | 27 |
 | `go.unsafe` | 8 | 8 |
-| `joss.extern` | 372 | 372 |
+| `joss.extern` | 376 | 376 |
 | `joss.plugin` | 2 | 2 |
-| `joss.unsafe` | 296 | 381 |
+| `joss.unsafe` | 320 | 406 |

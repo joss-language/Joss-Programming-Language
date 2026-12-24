@@ -1021,8 +1021,11 @@ private func parseDecimalInt(string $s) : int {
 }
 
 private func isWaitCall(string $fnName, string $callee) : bool {
-    bool $wait = $callee == "__joss_channel_event_wait" || $callee == "__joss_worker_tcp_wait" || $callee == "__joss_file_win_result" || $callee == "__joss_socket_poll" || $callee == "__joss_process_wait" || $callee == "__joss_process_wait_one" || $callee == "__joss_process_poll" || $callee == "__joss_file_ring_enter" || $callee == "__joss_file_aio_suspend"
-    return $wait && isset($this->definedFuncs ["__joss_task_park"]) && $fnName != "__joss_pool_wait" && $fnName != "__joss_pool_start"
+    bool $wait = $callee == "__joss_entry_wait" || $callee == "__joss_channel_event_wait" || $callee == "__joss_worker_tcp_wait" || $callee == "__joss_file_win_result" || $callee == "__joss_socket_poll" || $callee == "__joss_process_wait" || $callee == "__joss_process_wait_one" || $callee == "__joss_process_poll" || $callee == "__joss_file_ring_enter" || $callee == "__joss_file_aio_suspend"
+    // A non-seekable stream can block in read or write when io_uring or
+    // Darwin AIO is unavailable. Keep its caller's live homes visible too.
+    bool $stream = $callee == "__joss_file_posix_read" || $callee == "__joss_file_posix_write" || $callee == "__joss_file_posix_sync"
+    return($wait || $stream) && isset($this->definedFuncs ["__joss_task_park"]) && $fnName != "__joss_pool_wait" && $fnName != "__joss_pool_start"
 }
 
 private func initializeScannedFrame(array<NativeMachineInstruction> $out, int $frameBytes) : void {
@@ -1068,6 +1071,13 @@ private func workerSlot(array<NativeMachineInstruction> $out, string $fallback, 
 // At +512 a worker owns the same arena layout as the entry thread.
 // The bounds, publication word and request header must always move together.
 // The scratch register holding the base is live only until the next call.
+// POSIX streams reserve negative results for errors. XNU reports a
+// positive errno with carry set, unlike Linux's signed syscall result.
+private func streamSyscall(int $svc) : NativeMachineInstruction {
+    string $op = ($this->abi->os == "darwin") ? "mach.darwin_stream_syscall" : "mach.syscall"
+    return mInst($op, [mOpImm($svc)])
+}
+
 private func arenaBase(array<NativeMachineInstruction> $out) : void {
     (isset($this->definedFuncs ["__joss_sched_submit"])) ? {
         $this->workerSlot($out, "__rt_active_arena", 512)
@@ -1543,12 +1553,12 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
             $out [] = mInst("mach.call_label", [mOpLabel("fn___joss_task_cancel_release")])
             return
         }
-        // Trusted OpenSSL owners check each fixed symbol before dispatch.
-        // POSIX uses five register arguments for EVP, TLS uses four.
-        ($inst->extra == "" && ($inst->callee == "__joss_ssl_invoke" || $inst->callee == "__joss_crypto_invoke")) ? {
+        // Trusted library owners resolve fixed symbols before dispatch.
+        // EVP and SQLite use five register arguments, TLS uses four.
+        ($inst->extra == "" && ($inst->callee == "__joss_ssl_invoke" || $inst->callee == "__joss_crypto_invoke" || $inst->callee == "__joss_sqlite_invoke")) ? {
             int $words = $inst->callee == "__joss_ssl_invoke" ? 4 : 5
             guard (count($inst->args) == $words + 1 && $words <= count($this->abi->argRegs)) : {
-                throw "JOSS-SEL-009: invalid OpenSSL callback ABI"
+                throw "JOSS-SEL-009: invalid library callback ABI"
             }
             int $index = 0
             while ($index < $words) {
@@ -1615,12 +1625,6 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
             int $dst = $this->resolveDestReg($inst->dest)
             $out [] = mInst("mach.lea_label", [mOpReg($dst), mOpLabel("fn___joss_timer_service")])
             $this->storeRegIntoDest($out, $inst->dest, $dst)
-            return
-        }
-        ($inst->extra == "" && $inst->callee == "joss_timer_wait" && isset($this->definedFuncs ["__joss_task_delay"])) ? {
-            $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [0])
-            $out [] = mInst("mach.call_label", [mOpLabel("fn___joss_task_delay")])
-            $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
             return
         }
         ($inst->extra == "" && ($inst->callee == "__joss_timer_enqueue" || $inst->callee == "__joss_timer_cancel")) ? {
@@ -1748,7 +1752,7 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
             $out [] = mInst("mach.call_reg", [mOpReg($this->scratchB)])
             return
         }
-        ($inst->extra == "" && $inst->callee == "joss_timer_wait" && $this->abi->usesWinAPI &&!isset($this->definedFuncs ["__joss_sched_submit"])) ? {
+        ($inst->extra == "" && $inst->callee == "joss_timer_wait" && $this->abi->usesWinAPI) ? {
             $this->ensureImport("KERNEL32.dll", "Sleep")
             $this->loadOperandInto($out, $inst->args [3], $this->abi->argRegs [0])
             $out [] = mInst("mach.call_iat", [mOpIAT("KERNEL32.dll::Sleep")])
@@ -1977,13 +1981,13 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
                 ($this->abi->arch == "amd64") ? {
                     int $sysClose = ($this->abi->os == "darwin") ? 33554438 : 3
                     $out [] = mInst("mach.mov_imm", [mOpReg(0), mOpImm($sysClose)])
-                    $out [] = mInst("mach.syscall", [mOpImm(0)])
+                    $out [] = $this->streamSyscall(0)
                 } : {
                     int $sysReg = ($this->abi->os == "darwin") ? 16 : 8
                     int $svcImm = ($this->abi->os == "darwin") ? 128 : 0
                     int $sysClose = ($this->abi->os == "darwin") ? 6 : 57
                     $out [] = mInst("mach.mov_imm", [mOpReg($sysReg), mOpImm($sysClose)])
-                    $out [] = mInst("mach.syscall", [mOpImm($svcImm)])
+                    $out [] = $this->streamSyscall($svcImm)
                 }
             }
             $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
@@ -1998,13 +2002,13 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
                 ($this->abi->arch == "amd64") ? {
                     int $sysSync = ($this->abi->os == "darwin") ? 33554527 : 74
                     $out [] = mInst("mach.mov_imm", [mOpReg(0), mOpImm($sysSync)])
-                    $out [] = mInst("mach.syscall", [mOpImm(0)])
+                    $out [] = $this->streamSyscall(0)
                 } : {
                     int $sysReg = ($this->abi->os == "darwin") ? 16 : 8
                     int $svcImm = ($this->abi->os == "darwin") ? 128 : 0
                     int $sysSync = ($this->abi->os == "darwin") ? 95 : 82
                     $out [] = mInst("mach.mov_imm", [mOpReg($sysReg), mOpImm($sysSync)])
-                    $out [] = mInst("mach.syscall", [mOpImm($svcImm)])
+                    $out [] = $this->streamSyscall($svcImm)
                 }
             }
             $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
@@ -2032,7 +2036,7 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
                     $sysOp = ($this->abi->os == "darwin") ? 33554631 : 8
                 }
                 $out [] = mInst("mach.mov_imm", [mOpReg(0), mOpImm($sysOp)])
-                $out [] = mInst("mach.syscall", [mOpImm(0)])
+                $out [] = $this->streamSyscall(0)
             } : {
                 int $sysReg = ($this->abi->os == "darwin") ? 16 : 8
                 int $svcImm = ($this->abi->os == "darwin") ? 128 : 0
@@ -2047,7 +2051,7 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
                     $sysOp = ($this->abi->os == "darwin") ? 199 : 62
                 }
                 $out [] = mInst("mach.mov_imm", [mOpReg($sysReg), mOpImm($sysOp)])
-                $out [] = mInst("mach.syscall", [mOpImm($svcImm)])
+                $out [] = $this->streamSyscall($svcImm)
             }
             $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
             return
@@ -2065,10 +2069,10 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
                 $this->loadOperandInto($out, $inst->args [2], $this->abi->argRegs [2])
                 ($this->abi->arch == "amd64") ? {
                     $out [] = mInst("mach.mov_imm", [mOpReg(0), mOpImm(33554437)])
-                    $out [] = mInst("mach.syscall", [mOpImm(0)])
+                    $out [] = $this->streamSyscall(0)
                 } : {
                     $out [] = mInst("mach.mov_imm", [mOpReg(16), mOpImm(5)])
-                    $out [] = mInst("mach.syscall", [mOpImm(128)])
+                    $out [] = $this->streamSyscall(128)
                 }
             } : {
                 $this->loadOperandInto($out, $inst->args [0], $this->abi->argRegs [1])
@@ -2077,12 +2081,12 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
                     $this->loadOperandInto($out, $inst->args [2], 10)
                     $out [] = mInst("mach.mov_imm", [mOpReg(7), mOpImm(- 100)])
                     $out [] = mInst("mach.mov_imm", [mOpReg(0), mOpImm(257)])
-                    $out [] = mInst("mach.syscall", [mOpImm(0)])
+                    $out [] = $this->streamSyscall(0)
                 } : {
                     $this->loadOperandInto($out, $inst->args [2], 3)
                     $out [] = mInst("mach.mov_imm", [mOpReg(0), mOpImm(- 100)])
                     $out [] = mInst("mach.mov_imm", [mOpReg(8), mOpImm(56)])
-                    $out [] = mInst("mach.syscall", [mOpImm(0)])
+                    $out [] = $this->streamSyscall(0)
                 }
             }
             $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)

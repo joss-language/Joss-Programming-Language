@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -30,6 +31,7 @@ func GetStdlibUnits() []semanticanalyzer.SourceUnit {
 // GetStdlibUnitsForTarget selects platform modules before semantic analysis.
 // Modules in std/sys, std/net and std/auth may end in .os.joss or .os-arch.joss.
 // A .posix.joss module is shared by Linux, Android and Darwin.
+// A + list such as .darwin+windows.joss shares one declaration across those hosts.
 func GetStdlibUnitsForTarget(osName, arch string) []semanticanalyzer.SourceUnit {
 	stdlibUnitsOnce.Do(func() {
 		// Keep the embedded filesystem's traversal order. Declaration and
@@ -75,7 +77,7 @@ func GetStdlibUnitsForTarget(osName, arch string) []semanticanalyzer.SourceUnit 
 			base := strings.TrimSuffix(unit.Path, ".joss>")
 			suffix := strings.TrimPrefix(filepath.Ext(base), ".")
 			posix := suffix == "posix" && (targetOS == "linux" || targetOS == "android" || targetOS == "darwin")
-			if !posix && suffix != "" && suffix != targetOS && suffix != targetOS+"-"+arch {
+			if !posix && suffix != "" && suffix != targetOS+"-"+arch && !slices.Contains(strings.Split(suffix, "+"), targetOS) {
 				continue
 			}
 		}

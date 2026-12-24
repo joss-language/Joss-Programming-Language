@@ -104,6 +104,9 @@ var integrationTests = []string{
 	"TestPhase0_NoBuildTimeEnvSecretEmbedding",
 	"TestNative_EncryptedEnvironmentStartup",
 	"TestPhase52EnvironmentAndTimer",
+	"TestDifferential_MissingFileIsNotAStream",
+	"TestNativeLargeFrameArguments",
+	"TestCleanEnvironment001_JossBuildWithoutGoGCCClangMSVC",
 	"TestNativeSocketListenHonorsIPv4Host",
 	"TestNativeSocketListenReleasesFailedBindDescriptors",
 	"TestNative_GranDB_RealSQLiteCRUD",
@@ -175,6 +178,11 @@ func writeSuiteResults(data io.Reader, required []string, log io.Writer) error {
 
 func runSuites(goCmd goRunner) error {
 	requiredNative := append([]string(nil), integrationTests...)
+	if runtime.GOOS == "linux" {
+		requiredNative = append(requiredNative,
+			"TestNative_AggressivePruning_CLIAndSQLiteDependencies",
+			"TestNativeFileStreamPublishesRootsWhileBlocked")
+	}
 	eventTest := "TestPhase52UnixChannelSignalBeforeWait"
 	if runtime.GOOS == "windows" {
 		eventTest = "TestPhase52WindowsChannelSignalBeforeWait"

@@ -45,12 +45,16 @@ func LinkPOSIXTimer(prog *Program, osName, arch string) (*Program, error) {
 		runtimeEntry{"__joss_timer_sleep", timerSleepSource(osName), TypeI64, []Type{TypeI64, TypeI64}})
 }
 
-var timerLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
+func timerEnvironment() analyzer.Environment {
 	env := analyzer.NewEnvironment()
 	for name, kind := range map[string]typesystem.Kind{"is_float": typesystem.Bool, "is_int": typesystem.Bool, "intval": typesystem.Int, "floatval": typesystem.Float} {
 		env.Builtins[name] = analyzer.Callable{Name: name, ReturnType: typesystem.Type{Kind: kind}, Variadic: true}
 	}
-	return prepareEmbeddedLibrary("timer", map[string]bool{timerSource: true}, env)
+	return env
+}
+
+var timerLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
+	return prepareEmbeddedLibrary("timer", map[string]bool{timerSource: true}, timerEnvironment())
 })
 
 // EmitTimers resolves the time units once in Joss, even for direct IR inputs.
@@ -147,9 +151,10 @@ func LinkWorkerTimer(prog *Program, osName, arch string) (*Program, error) {
 }
 
 const taskTimerSource = "<std/date/task_timer.joss>"
+const workerDelaySource = "<std/date/worker_delay.joss>"
 
 var taskTimerLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
-	return prepareEmbeddedLibrary("task timer", map[string]bool{taskTimerSource: true, timerQueueSource: true, "<std/system/events.joss>": true}, analyzer.NewEnvironment())
+	return prepareEmbeddedLibrary("task timer", map[string]bool{timerSource: true, taskTimerSource: true, workerDelaySource: true, timerQueueSource: true, "<std/system/events.joss>": true}, timerEnvironment())
 })
 
 // LinkTaskTimer retains the event owner only for a program that can park a
@@ -162,5 +167,8 @@ func LinkTaskTimer(prog *Program) (*Program, error) {
 		}
 		prog = linked
 	}
-	return linkRuntimeFunction(prog, "__joss_task_delay", taskTimerSource, taskTimerLibrary, TypeI64, TypeI64)
+	return linkRuntimeGroup(prog, taskTimerLibrary,
+		runtimeEntry{"__joss_task_delay", taskTimerSource, TypeI64, []Type{TypeI64}},
+		runtimeEntry{"__joss_worker_delay", workerDelaySource, TypeI64, []Type{TypeI64, TypeI64, TypeI64, TypeI64}},
+		runtimeEntry{"__joss_entry_wait", workerDelaySource, TypeI64, []Type{TypeI64, TypeI64, TypeI64, TypeI64}})
 }

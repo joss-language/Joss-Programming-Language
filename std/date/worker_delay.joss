@@ -1,0 +1,18 @@
+// A program may use async while its entry thread still sleeps synchronously.
+// Only a running Future owns a cancellation slot and a scheduler timer record.
+private func __joss_worker_delay(int $nanos, int $seconds, int $remainder, int $millis): int {
+    (joss_task_cancel_address() != 0) ? {
+        return __joss_task_delay($nanos)
+    }
+    return __joss_entry_wait($nanos, $seconds, $remainder, $millis)
+}
+
+// Keep this call separate so the runtime publishes the entry thread's roots
+// only while the platform is waiting. Task events park their own worker.
+private func __joss_entry_wait(int $nanos, int $seconds, int $remainder, int $millis) : int {
+    int $status = 0
+    unsafe {
+        $status = joss_timer_wait($nanos, $seconds, $remainder, $millis)
+    }
+    return $status
+}

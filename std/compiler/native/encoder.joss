@@ -667,8 +667,17 @@ private func encodeX86(NativeMachineInstruction $inst) : void {
         $this->emit2("amd64.FromVectorExtended", 0, $inst->operands [0]->reg)
         return
     }
-    ($op == "mach.syscall") ? {
+    ($op == "mach.syscall" || $op == "mach.darwin_stream_syscall") ? {
         $this->emit0("amd64.Syscall")
+        ($op == "mach.darwin_stream_syscall") ? {
+            // RCX is clobbered by syscall. Turn carry into a mask and
+            // compute (result xor mask) - mask, preserving success.
+            $this->emit1("amd64.SetCarry32", 1)
+            $this->emit2("amd64.ZeroExtendByte64Pair", 1, 1)
+            $this->emit1("amd64.Negate", 1)
+            $this->emit2("amd64.Xor", 0, 1)
+            $this->emit2("amd64.Subtract", 0, 1)
+        }
         return
     }
     ($op == "mach.atomic_load_i32_arg") ? {
@@ -777,9 +786,8 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
         (nativeARM64FitsImm12Scaled($off)) ? {
             $this->emit3("arm64.Ldr", $dst, $base, $off >> 3)
         } : {
-            $this->emitArm64MovImm(16, $off)
-            $this->emit3("arm64.Add", 16, $base, 16)
-            $this->emit3("arm64.Ldr", $dst, 16, 0)
+            int $address = $this->emitArm64Address($base, $off, - 1)
+            $this->emit3("arm64.Ldr", $dst, $address, 0)
         }
         return
     }
@@ -790,9 +798,8 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
         (nativeARM64FitsImm12Scaled($off)) ? {
             $this->emit3("arm64.Str", $src, $base, $off >> 3)
         } : {
-            $this->emitArm64MovImm(16, $off)
-            $this->emit3("arm64.Add", 16, $base, 16)
-            $this->emit3("arm64.Str", $src, 16, 0)
+            int $address = $this->emitArm64Address($base, $off, $src)
+            $this->emit3("arm64.Str", $src, $address, 0)
         }
         return
     }
@@ -965,7 +972,7 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
         $this->emit2("arm64.FmovFromGen", 0, $left)
         $this->emit2("arm64.FmovFromGen", 1, $right)
         $this->emit2("arm64.Fcmp", 0, 1)
-        int $condCode = nativeARM64ConditionCode($inst->cond)
+        int $condCode = nativeARM64FloatConditionCode($inst->cond)
         $this->emit2("arm64.Cset", $dst, __joss_bit_xor($condCode, 1))
         return
     }
@@ -1032,9 +1039,15 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
         $this->emit2("arm64.FmovToGen", $inst->operands [0]->reg, 0)
         return
     }
-    ($op == "mach.syscall") ? {
+    ($op == "mach.syscall" || $op == "mach.darwin_stream_syscall") ? {
         int $svcImm = (count($inst->operands) > 0) ? $inst->operands [0]->imm : 0
         $this->emit1("arm64.Svc", $svcImm)
+        ($op == "mach.darwin_stream_syscall") ? {
+            // SUB leaves NZCV intact. CS selects -errno in the syscall
+            // scratch register, CC keeps the original result in X0.
+            $this->emit3("arm64.Sub", 16, 31, 0)
+            $this->emit4("arm64.Csel", 0, 16, 0, 2)
+        }
         return
     }
     ($op == "mach.atomic_load_i32_arg") ? {
@@ -1071,6 +1084,18 @@ private func encodeARM64(string $fnName, NativeMachineInstruction $inst) : void 
 
 // FP - slot equals SP + frameSize - slot while SP stays fixed. A
 // dynamic adjustment disables the shortcut for the rest of this function.
+// Extended ADD interprets register 31 as SP. Shifted ADD would use
+// the zero register and address the bottom of the process instead.
+private func emitArm64Address(int $base, int $offset, int $preserve) : int {
+    int $scratch = ($base == 17 || $preserve == 17) ? 16 : 17
+    guard ($scratch != $base && $scratch != $preserve) : {
+        throw "JOSS-ENC-001: no free AArch64 address register"
+    }
+    $this->emitArm64MovImm($scratch, $offset)
+    $this->emit3("arm64.AddExtended", $scratch, $base, $scratch)
+    return $scratch
+}
+
 private func emitArm64SlotTransfer(string $form, int $reg, int $slot) : void {
     int $offset = $this->fixedArm64Frame - $slot
     (nativeARM64FitsImm12Scaled($offset)) ? {
@@ -1087,8 +1112,10 @@ private func emitArm64SlotBase(int $slot, int $dst) : void {
         $this->emit3("arm64.SubImm", $dst, 29, $slot)
         return
     }
-    $this->emitArm64MovImm(16, $slot)
-    $this->emit3("arm64.Sub", $dst, 29, 16)
+    // If X16 carries a value to spill, materialize the offset in X17.
+    int $scratch = ($dst == 17) ? 17 : 16
+    $this->emitArm64MovImm($scratch, $slot)
+    $this->emit3("arm64.SubExtended", $dst, 29, $scratch)
 }
 
 private func emitArm64MovImm(int $dst, int $imm) : void {

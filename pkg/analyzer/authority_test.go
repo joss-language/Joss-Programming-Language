@@ -43,6 +43,38 @@ func TestMemoryAuthorityIsLocalToEmbeddedUnit(t *testing.T) {
 	}
 }
 
+func TestSQLiteAdapterPreservesExternAuthority(t *testing.T) {
+	unit := func(path, code string) SourceUnit {
+		t.Helper()
+		p := parser.NewParser(parser.NewLexer(code))
+		u := SourceUnit{Path: path, Program: p.ParseProgram()}
+		if len(p.Errors()) > 0 {
+			t.Fatal(p.Errors())
+		}
+		return u
+	}
+	for _, provider := range []SourceUnit{
+		unit("<std/sys/sqlite.linux.joss>", `public func sqlite3_close(int $db): int { return $db }`),
+		unit("<std/sys/sqlite.darwin+windows.joss>", `extern "C" library "sqlite3" { public func sqlite3_close(int $db): int; }`),
+	} {
+		provider.Authority = sourceauth.Embedded(provider.Path, provider.Program, true)
+		for _, tc := range []struct {
+			body   string
+			reject bool
+		}{
+			{"sqlite3_close(0)", true},
+			{"unsafe { sqlite3_close(0) }", false},
+			{"unsafe { var $fn = sqlite3_close }", true},
+		} {
+			caller := unit("app.joss", "public func invoke(): void { "+tc.body+" }")
+			ds := Analyze([]SourceUnit{provider, caller}, NewEnvironment())
+			if hasCode(ds, "JOSS-MEM-004") != tc.reject {
+				t.Errorf("%s, %s: %v", provider.Path, tc.body, ds)
+			}
+		}
+	}
+}
+
 func TestMemoryAuthorityRequiresDirectUnsafeExternCall(t *testing.T) {
 	const header = `extern "C" library "sample" { public func probe(): int; }
  public func invoke(): void { `

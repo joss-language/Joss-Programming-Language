@@ -27,6 +27,15 @@ public func __joss_view_size(string $owner): int {
     return joss_storage_size($owner)
 }
 
+// C int fields are four bytes wide even when their address is not aligned
+// for a native word. Read exactly the published bytes, never the next field.
+public func __joss_mem_read_u32_le(int $address): int {
+    guard ($address >= 4096 && $address < 281474976710653) : {
+        throw "JOSS-MEM-007: invalid 32-bit address"
+    }
+    return joss_raw_byte($address) + (joss_raw_byte($address + 1) << 8) + (joss_raw_byte($address + 2) << 16) + (joss_raw_byte($address + 3) << 24)
+}
+
 // Internal sentinel contract. String indexing uses its own Unicode semantics.
 public func __joss_view_byte(string $owner, int $index): int {
     guard ($index >= 0 && $index < joss_storage_size($owner)) : {

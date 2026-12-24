@@ -55,28 +55,6 @@
       "std/auth/rsa_native.windows.joss:CryptStringToBinaryA": 1,
       "std/auth/rsa_native.windows.joss:_strdup": 1,
       "std/database/sqlite_ffi.joss:joss_atomic_i32_load_callback": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_bind_blob": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_bind_int64": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_bind_null": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_bind_text": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_changes": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_close": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_column_count": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_column_int64": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_column_name": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_column_text": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_column_type": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_db_mutex": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_errmsg": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_finalize": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_get_autocommit": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_mutex_enter": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_mutex_leave": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_open": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_open_v2": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_prepare_v2": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_progress_handler": 1,
-      "std/database/sqlite_ffi.joss:sqlite3_step": 1,
       "std/date/posix_clock.joss:clock_gettime": 1,
       "std/date/posix_clock.joss:localtime_r": 1,
       "std/date/task_timer.joss:__joss_timer_cancel": 1,
@@ -345,6 +323,32 @@
       "std/sys/socket_io.darwin.joss:__joss_darwin_sendto_raw": 1,
       "std/sys/socket_io.darwin.joss:__joss_darwin_setsockopt_raw": 1,
       "std/sys/socket_io.darwin.joss:__joss_darwin_socket_raw": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_bind_blob": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_bind_int64": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_bind_null": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_bind_text": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_changes": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_close": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_column_count": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_column_int64": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_column_name": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_column_text": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_column_type": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_db_mutex": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_errmsg": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_finalize": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_get_autocommit": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_mutex_enter": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_mutex_leave": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_open": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_open_v2": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_prepare_v2": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_progress_handler": 1,
+      "std/sys/sqlite.darwin+windows.joss:sqlite3_step": 1,
+      "std/sys/sqlite.linux.joss:__joss_linux_sqlite_dlclose": 1,
+      "std/sys/sqlite.linux.joss:__joss_linux_sqlite_dlopen": 1,
+      "std/sys/sqlite.linux.joss:__joss_linux_sqlite_dlsym": 1,
+      "std/sys/sqlite.linux.joss:__joss_sqlite_invoke": 1,
       "std/sys/tcp_address.linux.joss:joss_linux_socket_adopt": 1,
       "std/sys/tcp_address.linux.joss:joss_linux_socket_connect": 1,
       "std/sys/timer.darwin.joss:nanosleep": 1,
@@ -445,6 +449,7 @@
       "std/date/windows_clock.joss:__joss_windows_local_offset": 1,
       "std/date/windows_clock.joss:__joss_windows_microtime": 1,
       "std/date/windows_clock.joss:__joss_windows_time": 1,
+      "std/date/worker_delay.joss:__joss_entry_wait": 1,
       "std/math/integer_value.joss:__joss_integer_value": 1,
       "std/mem/box.joss:__joss_box_value": 1,
       "std/mem/byte_view.joss:__joss_mem_read_word": 1,
@@ -684,6 +689,29 @@
       "std/sys/socket_io.darwin.joss:__joss_darwin_socket_result": 1,
       "std/sys/socket_io.linux-amd64.joss:__joss_platform_socket_event": 1,
       "std/sys/socket_io.linux-arm64.joss:__joss_platform_socket_event": 1,
+      "std/sys/sqlite.linux.joss:__JossSQLiteProvider_address": 2,
+      "std/sys/sqlite.linux.joss:sqlite3_bind_blob": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_bind_int64": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_bind_null": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_bind_text": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_changes": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_close": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_column_count": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_column_int64": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_column_name": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_column_text": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_column_type": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_db_mutex": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_errmsg": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_finalize": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_get_autocommit": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_mutex_enter": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_mutex_leave": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_open": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_open_v2": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_prepare_v2": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_progress_handler": 1,
+      "std/sys/sqlite.linux.joss:sqlite3_step": 1,
       "std/sys/tcp_address.linux.joss:JossLinuxTCP_connectBytes": 2,
       "std/sys/timer.darwin.joss:__joss_timer_sleep": 1,
       "std/sys/timer.posix.joss:__joss_posix_timer_wait": 1,
@@ -2502,6 +2530,63 @@
         }
       ]
     },
+    "extern:__joss_linux_sqlite_dlclose": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/sqlite.linux.joss:__JossSQLiteProvider_address"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/sqlite.linux.joss:__joss_linux_sqlite_dlclose",
+          "platform": "linux/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_linux_sqlite_dlclose"
+          ],
+          "abi": "C",
+          "library": "c"
+        }
+      ]
+    },
+    "extern:__joss_linux_sqlite_dlopen": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/sqlite.linux.joss:__JossSQLiteProvider_address"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/sqlite.linux.joss:__joss_linux_sqlite_dlopen",
+          "platform": "linux/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_linux_sqlite_dlopen"
+          ],
+          "abi": "C",
+          "library": "c"
+        }
+      ]
+    },
+    "extern:__joss_linux_sqlite_dlsym": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/sqlite.linux.joss:__JossSQLiteProvider_address"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/sqlite.linux.joss:__joss_linux_sqlite_dlsym",
+          "platform": "linux/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_linux_sqlite_dlsym"
+          ],
+          "abi": "C",
+          "library": "c"
+        }
+      ]
+    },
     "extern:__joss_managed_alloc": {
       "family": "extern",
       "status": "pending",
@@ -3207,6 +3292,45 @@
           "mode": "JIT+AOT",
           "labels": [
             "__joss_socket_wait_read"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:__joss_sqlite_invoke": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/sqlite.linux.joss:sqlite3_bind_blob",
+        "std/sys/sqlite.linux.joss:sqlite3_bind_int64",
+        "std/sys/sqlite.linux.joss:sqlite3_bind_null",
+        "std/sys/sqlite.linux.joss:sqlite3_bind_text",
+        "std/sys/sqlite.linux.joss:sqlite3_changes",
+        "std/sys/sqlite.linux.joss:sqlite3_close",
+        "std/sys/sqlite.linux.joss:sqlite3_column_count",
+        "std/sys/sqlite.linux.joss:sqlite3_column_int64",
+        "std/sys/sqlite.linux.joss:sqlite3_column_name",
+        "std/sys/sqlite.linux.joss:sqlite3_column_text",
+        "std/sys/sqlite.linux.joss:sqlite3_column_type",
+        "std/sys/sqlite.linux.joss:sqlite3_db_mutex",
+        "std/sys/sqlite.linux.joss:sqlite3_errmsg",
+        "std/sys/sqlite.linux.joss:sqlite3_finalize",
+        "std/sys/sqlite.linux.joss:sqlite3_get_autocommit",
+        "std/sys/sqlite.linux.joss:sqlite3_mutex_enter",
+        "std/sys/sqlite.linux.joss:sqlite3_mutex_leave",
+        "std/sys/sqlite.linux.joss:sqlite3_open",
+        "std/sys/sqlite.linux.joss:sqlite3_open_v2",
+        "std/sys/sqlite.linux.joss:sqlite3_prepare_v2",
+        "std/sys/sqlite.linux.joss:sqlite3_progress_handler",
+        "std/sys/sqlite.linux.joss:sqlite3_step"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/sqlite.linux.joss:__joss_sqlite_invoke",
+          "platform": "linux/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_sqlite_invoke"
           ],
           "abi": "C"
         }
@@ -5984,6 +6108,7 @@
         "std/auth/rsa_native.windows.joss:__joss_rsa_extract_pkcs1_from_pkcs8",
         "std/database/sqlite_ffi.joss:__joss_cstr_to_string",
         "std/mem/buffer.joss:JossBuffer_get",
+        "std/mem/byte_view.joss:__joss_mem_read_u32_le",
         "std/mem/byte_view.joss:__joss_view_byte",
         "std/mem/byte_view.joss:__joss_view_bytes",
         "std/mem/byte_view.joss:__joss_view_has_nul",
@@ -6207,6 +6332,7 @@
       "callers": [
         "std/mem/scheduler_events.joss:__joss_sched_event_pool",
         "std/mem/scheduler_submit.joss:__joss_sched_submit",
+        "std/sys/sqlite.linux.joss:__JossSQLiteProvider_address",
         "std/system/worker_pool.joss:__joss_pool_stop",
         "std/system/worker_pool.joss:__joss_pool_wait",
         "std/system/worker_pool.joss:__joss_pool_wake",
@@ -6235,6 +6361,7 @@
       "callers": [
         "std/mem/scheduler_events.joss:__joss_sched_event_pool",
         "std/mem/scheduler_submit.joss:__joss_sched_submit",
+        "std/sys/sqlite.linux.joss:__JossSQLiteProvider_address",
         "std/system/worker_pool.joss:__joss_pool_stop",
         "std/system/worker_pool.joss:__joss_pool_wait",
         "std/system/worker_pool.joss:__joss_pool_wake",
@@ -6712,6 +6839,7 @@
       "status": "pending",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_step",
+        "std/date/worker_delay.joss:__joss_worker_delay",
         "std/mem/future_wait.joss:__joss_channel_event_register",
         "std/net/socket_events.posix.joss:__joss_worker_tcp_dispatch",
         "std/net/socket_events.windows.joss:__joss_worker_tcp_cancelled",
@@ -6759,7 +6887,8 @@
       "family": "extern",
       "status": "pending",
       "callers": [
-        "std/date/timer.joss:__joss_wait_nanos"
+        "std/date/timer.joss:__joss_wait_nanos",
+        "std/date/worker_delay.joss:__joss_entry_wait"
       ],
       "variants": [
         {
@@ -7539,14 +7668,17 @@
     },
     "extern:sqlite3_bind_blob": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_bind_blob_hex"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_bind_blob"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_bind_blob",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_bind_blob",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_bind_blob"
@@ -7558,14 +7690,17 @@
     },
     "extern:sqlite3_bind_int64": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_db_bind_params"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_bind_int64"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_bind_int64",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_bind_int64",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_bind_int64"
@@ -7577,14 +7712,17 @@
     },
     "extern:sqlite3_bind_null": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_db_bind_params"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_bind_null"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_bind_null",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_bind_null",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_bind_null"
@@ -7596,14 +7734,17 @@
     },
     "extern:sqlite3_bind_text": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_db_bind_params"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_bind_text"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_bind_text",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_bind_text",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_bind_text"
@@ -7615,14 +7756,17 @@
     },
     "extern:sqlite3_changes": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_execute_handle"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_changes"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_changes",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_changes",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_changes"
@@ -7634,16 +7778,19 @@
     },
     "extern:sqlite3_close": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/db_native.joss:JossDbState_finishRequest",
         "std/database/sqlite_ffi.joss:__joss_host_SQLite_close",
         "std/database/sqlite_ffi.joss:__joss_sqlite_open"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_close"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_close",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_close",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_close"
@@ -7655,14 +7802,17 @@
     },
     "extern:sqlite3_column_count": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_query_handle"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_column_count"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_column_count",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_column_count",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_column_count"
@@ -7674,14 +7824,17 @@
     },
     "extern:sqlite3_column_int64": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_query_handle"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_column_int64"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_column_int64",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_column_int64",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_column_int64"
@@ -7693,14 +7846,17 @@
     },
     "extern:sqlite3_column_name": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_query_handle"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_column_name"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_column_name",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_column_name",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_column_name"
@@ -7712,14 +7868,17 @@
     },
     "extern:sqlite3_column_text": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_query_handle"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_column_text"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_column_text",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_column_text",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_column_text"
@@ -7731,14 +7890,17 @@
     },
     "extern:sqlite3_column_type": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_query_handle"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_column_type"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_column_type",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_column_type",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_column_type"
@@ -7750,16 +7912,19 @@
     },
     "extern:sqlite3_db_mutex": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_schema_cleanup",
         "std/database/sqlite_ffi.joss:__joss_sqlite_schema_lock",
         "std/database/sqlite_ffi.joss:__joss_sqlite_step"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_db_mutex"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_db_mutex",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_db_mutex",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_db_mutex"
@@ -7771,14 +7936,17 @@
     },
     "extern:sqlite3_errmsg": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_fail"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_errmsg"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_errmsg",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_errmsg",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_errmsg"
@@ -7790,15 +7958,18 @@
     },
     "extern:sqlite3_finalize": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_execute_handle",
         "std/database/sqlite_ffi.joss:__joss_sqlite_query_handle"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_finalize"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_finalize",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_finalize",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_finalize"
@@ -7810,14 +7981,17 @@
     },
     "extern:sqlite3_get_autocommit": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_schema_lock"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_get_autocommit"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_get_autocommit",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_get_autocommit",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_get_autocommit"
@@ -7829,15 +8003,18 @@
     },
     "extern:sqlite3_mutex_enter": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_schema_lock",
         "std/database/sqlite_ffi.joss:__joss_sqlite_step"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_mutex_enter"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_mutex_enter",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_mutex_enter",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_mutex_enter"
@@ -7849,16 +8026,19 @@
     },
     "extern:sqlite3_mutex_leave": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_schema_cleanup",
         "std/database/sqlite_ffi.joss:__joss_sqlite_schema_unlock",
         "std/database/sqlite_ffi.joss:__joss_sqlite_step"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_mutex_leave"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_mutex_leave",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_mutex_leave",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_mutex_leave"
@@ -7870,11 +8050,14 @@
     },
     "extern:sqlite3_open": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_open"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_open",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_open",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_open"
@@ -7886,14 +8069,17 @@
     },
     "extern:sqlite3_open_v2": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_open"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_open_v2"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_open_v2",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_open_v2",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_open_v2"
@@ -7905,15 +8091,18 @@
     },
     "extern:sqlite3_prepare_v2": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_execute_handle",
         "std/database/sqlite_ffi.joss:__joss_sqlite_query_handle"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_prepare_v2"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_prepare_v2",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_prepare_v2",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_prepare_v2"
@@ -7925,14 +8114,17 @@
     },
     "extern:sqlite3_progress_handler": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_step"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_progress_handler"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_progress_handler",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_progress_handler",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_progress_handler"
@@ -7944,14 +8136,17 @@
     },
     "extern:sqlite3_step": {
       "family": "extern",
-      "status": "pending",
+      "status": "partial",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_step"
       ],
+      "joss_owners": [
+        "std/sys/sqlite.linux.joss:sqlite3_step"
+      ],
       "variants": [
         {
-          "source": "std/database/sqlite_ffi.joss:sqlite3_step",
-          "platform": "any/any",
+          "source": "std/sys/sqlite.darwin+windows.joss:sqlite3_step",
+          "platform": "windows/any",
           "mode": "JIT+AOT",
           "labels": [
             "sqlite3_step"
@@ -10353,6 +10548,7 @@
         "std/net/socket_events.posix.joss:__joss_worker_tcp_dispatch",
         "std/sys/process_events.windows.joss:__joss_process_close",
         "std/sys/process_events.windows.joss:__joss_process_eventfd",
+        "std/sys/sqlite.linux.joss:__JossSQLiteProvider_address",
         "std/system/channel.joss:JossNativeChannel_selectOperation",
         "std/system/channel.joss:JossNativeChannel_signal",
         "std/system/channel.joss:JossNativeChannel_wait",
@@ -19488,6 +19684,7 @@
       "callers": [
         "native:Builder.emitNativeMemoryHelpers",
         "std/database/sqlite_ffi.joss:__joss_sqlite_step",
+        "std/date/worker_delay.joss:__joss_worker_delay",
         "std/mem/future_wait.joss:__joss_channel_event_register",
         "std/net/socket_events.posix.joss:__joss_worker_tcp_dispatch",
         "std/net/socket_events.windows.joss:__joss_worker_tcp_cancelled",
@@ -20870,6 +21067,7 @@
         "std/net/socket_events.posix.joss:__joss_worker_tcp_dispatch",
         "std/sys/process_events.windows.joss:__joss_process_close",
         "std/sys/process_events.windows.joss:__joss_process_eventfd",
+        "std/sys/sqlite.linux.joss:__JossSQLiteProvider_address",
         "std/system/channel.joss:JossNativeChannel_selectOperation",
         "std/system/channel.joss:JossNativeChannel_signal",
         "std/system/channel.joss:JossNativeChannel_wait",
@@ -35071,7 +35269,8 @@
       "family": "tasks",
       "status": "partial",
       "callers": [
-        "native:Builder.emitTaskTimerEntry"
+        "native:Builder.emitTaskTimerEntry",
+        "std/date/worker_delay.joss:__joss_worker_delay"
       ],
       "joss_owners": [
         "std/date/task_timer.joss:__joss_task_delay"
@@ -41003,6 +41202,7 @@
       "callers": [
         "std/mem/scheduler_events.joss:__joss_sched_event_pool",
         "std/mem/scheduler_submit.joss:__joss_sched_submit",
+        "std/sys/sqlite.linux.joss:__JossSQLiteProvider_address",
         "std/system/worker_pool.joss:__joss_pool_stop",
         "std/system/worker_pool.joss:__joss_pool_wait",
         "std/system/worker_pool.joss:__joss_pool_wake",
@@ -41045,6 +41245,7 @@
       "callers": [
         "std/mem/scheduler_events.joss:__joss_sched_event_pool",
         "std/mem/scheduler_submit.joss:__joss_sched_submit",
+        "std/sys/sqlite.linux.joss:__JossSQLiteProvider_address",
         "std/system/worker_pool.joss:__joss_pool_stop",
         "std/system/worker_pool.joss:__joss_pool_wait",
         "std/system/worker_pool.joss:__joss_pool_wake",
@@ -41695,6 +41896,7 @@
       "status": "pending",
       "callers": [
         "std/database/sqlite_ffi.joss:__joss_sqlite_step",
+        "std/date/worker_delay.joss:__joss_worker_delay",
         "std/mem/future_wait.joss:__joss_channel_event_register",
         "std/net/socket_events.posix.joss:__joss_worker_tcp_dispatch",
         "std/net/socket_events.windows.joss:__joss_worker_tcp_cancelled",

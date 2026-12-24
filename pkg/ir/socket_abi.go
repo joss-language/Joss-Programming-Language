@@ -161,6 +161,8 @@ func EmitSocketRuntime(prog *Program, osName, arch string, cancellable bool, ref
 			}
 			if graph.LiveFunctions["__joss_darwin_connect_once"] || graph.LiveFunctions["__joss_darwin_socket_poll"] || graph.LiveFunctions["__joss_darwin_socket_error"] {
 				graph.LiveFunctions["__joss_darwin_socket_result"] = true
+				graph.LiveFiles["<std/mem/byte_view.joss>"] = true
+				graph.LiveFunctions["__joss_mem_read_u32_le"] = true
 			}
 		}
 		owner := socketObjectLibrary
@@ -200,6 +202,8 @@ func EmitSocketRuntime(prog *Program, osName, arch string, cancellable bool, ref
 		// owners. Never reuse a different source unit or ABI.
 		shared := runtimeEntry{}
 		switch {
+		case osName == "darwin" && name == "__joss_mem_read_u32_le":
+			shared = runtimeEntry{name, "<std/mem/byte_view.joss>", TypeI64, []Type{TypeI64}}
 		case linux && name == "__joss_linux_tcp_close":
 			shared = runtimeEntry{name, f.SourceFile, TypeI64, []Type{TypeI64}}
 		case osName != "windows" && name == "__joss_ssl_address":

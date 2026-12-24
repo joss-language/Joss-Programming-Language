@@ -26,8 +26,7 @@ public func __joss_process_spawn(int $record): int {
 public func __joss_darwin_process_error() : int {
     int $result = - 1
     unsafe {
-        explicit * int $error = __joss_darwin_process_errno()
-        $result = 0 - __joss_bit_and(* $error, 4294967295)
+        $result = 0 - __joss_mem_read_u32_le(__joss_darwin_process_errno())
     }
     return $result
 }

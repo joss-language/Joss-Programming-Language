@@ -1,0 +1,25 @@
+// SQLite is provided by the operating system on these targets.
+extern "C" library "sqlite3" {
+public func sqlite3_open(string $filename, int $ppDb): int
+public func sqlite3_open_v2(string $filename, int $ppDb, int $flags, int $vfs): int
+public func sqlite3_close(int $db): int
+public func sqlite3_prepare_v2(int $db, string $sql, int $nByte, int $ppStmt, int $pzTail): int
+public func sqlite3_step(int $stmt): int
+public func sqlite3_column_count(int $stmt): int
+public func sqlite3_column_name(int $stmt, int $iCol): int
+public func sqlite3_column_type(int $stmt, int $iCol): int
+public func sqlite3_column_int64(int $stmt, int $iCol): int
+public func sqlite3_column_text(int $stmt, int $iCol): int
+public func sqlite3_bind_null(int $stmt, int $idx): int
+public func sqlite3_bind_int64(int $stmt, int $idx, int $val): int
+public func sqlite3_bind_text(int $stmt, int $idx, string $val, int $nByte, int $destructor): int
+public func sqlite3_bind_blob(int $stmt, int $idx, int $data, int $length, int $destructor): int
+public func sqlite3_finalize(int $stmt): int
+public func sqlite3_changes(int $db): int
+public func sqlite3_errmsg(int $db): int
+public func sqlite3_get_autocommit(int $db): int
+public func sqlite3_db_mutex(int $db): int
+public func sqlite3_mutex_enter(int $mutex): void
+public func sqlite3_mutex_leave(int $mutex): void
+public func sqlite3_progress_handler(int $db, int $instructions, int $callback, int $data): void
+}

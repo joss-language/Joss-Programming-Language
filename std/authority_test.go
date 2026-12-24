@@ -10,6 +10,29 @@ import (
 	"testing"
 )
 
+func TestSQLiteProviderIsUniquePerTarget(t *testing.T) {
+	for _, os := range []string{"linux", "windows", "darwin", "android"} {
+		want := "<std/sys/sqlite.linux.joss>"
+		if os == "windows" || os == "darwin" {
+			want = "<std/sys/sqlite.darwin+windows.joss>"
+		}
+		for _, arch := range []string{"amd64", "arm64"} {
+			if os == "android" && arch == "amd64" {
+				continue
+			}
+			var found []string
+			for _, u := range GetStdlibUnitsForTarget(os, arch) {
+				if strings.HasPrefix(u.Path, "<std/sys/sqlite.") {
+					found = append(found, u.Path)
+				}
+			}
+			if len(found) != 1 || found[0] != want {
+				t.Errorf("%s/%s loaded %v, expected exactly %s", os, arch, found, want)
+			}
+		}
+	}
+}
+
 func TestStdAuthorityAllowlistMatchesEmbeddedFS(t *testing.T) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "authority.go", nil, 0)

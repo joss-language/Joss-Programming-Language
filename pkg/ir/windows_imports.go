@@ -55,6 +55,12 @@ func externExportName(unit analyzer.SourceUnit, stmt *parser.ExternLibraryStatem
 	if unit.Path == "<std/sys/process_task.darwin.joss>" && unit.Authority.AllowsRaw(unit.Path, unit.Program) && stmt.LibraryPath == "c" && stmt.ABI == "C" && fn.Visibility == "private" && name == "__joss_darwin_close_queue" {
 		return "close", nil
 	}
+	if unit.Path == "<std/sys/sqlite.linux.joss>" && unit.Authority.AllowsRaw(unit.Path, unit.Program) && stmt.LibraryPath == "c" && stmt.ABI == "C" && fn.Visibility == "private" {
+		switch name {
+		case "__joss_linux_sqlite_dlopen", "__joss_linux_sqlite_dlsym", "__joss_linux_sqlite_dlclose":
+			return strings.TrimPrefix(name, "__joss_linux_sqlite_"), nil
+		}
+	}
 	if unit.Path == "<std/sys/process_launch.darwin.joss>" && unit.Authority.AllowsRaw(unit.Path, unit.Program) && stmt.LibraryPath == "c" && stmt.ABI == "C" && fn.Visibility == "private" {
 		switch name {
 		case "__joss_darwin_process_errno":

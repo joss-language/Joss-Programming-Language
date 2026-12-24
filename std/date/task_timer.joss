@@ -5,7 +5,7 @@ private func __joss_timer_enqueue(int $event, int $nanos): int
 private func __joss_timer_cancel(int $event): void
 }
 
-private func __joss_task_delay(int $nanos): int {
+public func __joss_task_delay(int $nanos): int {
     // Even a zero sleep is a cancellation checkpoint.
     guard (joss_channel_event_register(0)) : {
         throw "ExecutionCancelled: task cancelled"

@@ -183,7 +183,7 @@ func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[strin
 		}
 		prog = linked
 	}
-	if target.OS != "windows" && !programUsesAny(prog, "fn_async", "fn_await") && programUsesAny(prog, "fn_sleep", "fn_usleep") {
+	if target.OS != "windows" && programUsesAny(prog, "fn_sleep", "fn_usleep") {
 		prog, err = ir.LinkPOSIXTimer(prog, target.OS, target.Arch)
 		if err != nil {
 			return nil, err

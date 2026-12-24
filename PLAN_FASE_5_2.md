@@ -4,6 +4,22 @@ Este plan busca demostrar que el backend nativo escrito en Joss puede compilar y
 
 ## Candidata v3.6.8.7-beta.1 del 24 de diciembre de 2026
 
+### Compatibilidad de la candidata
+
+El [primer ensayo de independencia](https://github.com/josprox/Joss-Programming-Language/actions/runs/51667390577) pasó en Linux y Windows, en AMD64 y ARM64, sobre `4b8adb93`. Ambos macOS quedaron pendientes. [Memory Safety](https://github.com/josprox/Joss-Programming-Language/actions/runs/51667390620) y [CI](https://github.com/josprox/Joss-Programming-Language/actions/runs/51667390630) detectaron fallos adicionales. El trabajo de core de macOS ARM64 se canceló por falta de ejecutor. Esta incidencia de capacidad se contabiliza aparte de los fallos de ejecución.
+
+| Caso | Corrección y evidencia local |
+|---|---|
+| Pila ARM64 | La suma desplazada interpretaba el registro 31 como cero al rebasar los 4095 desplazamientos de ocho bytes. El codificador emplea la suma extendida con SP y conserva el registro con el argumento. En QEMU, el programa anterior terminó con señal 11. El nuevo devolvió `12340` y `12377` con 4130 argumentos en llamada directa y closure. En Ubuntu ARM64 físico coincidieron JIT y AOT. Pasaron las comparaciones con NaN y la prueba de direcciones de pila. |
+| CLI Linux | En arranque se admite un CLI estático o el cargador glibc de la arquitectura y únicamente `libc.so.6`, `libdl.so.2` y `libpthread.so.0`. La aplicación de control debe ser un ELF estático sin intérprete. Pasó en Ubuntu AMD64 sin compiladores en PATH. |
+| SQLite Linux | El adaptador Joss abre el proveedor al primer uso. Se verificó la ausencia de SQLite en DT_NEEDED, el diagnóstico al encontrar una biblioteca inválida, la copia de filas con rechazo de duplicados y la conservación de la configuración. La cancelación, reversión y posterior reutilización de conexión pasaron en Ubuntu AMD64 y ARM64. |
+| Esperas y archivos | El hilo principal usa la espera de plataforma y las tareas usan su temporizador cancelable. En Ubuntu AMD64 pasaron el reintento tras fallar un trabajador, la cancelación de TCP y la publicación de raíces durante una lectura de FIFO bloqueada. |
+| macOS | Las primitivas de archivos convierten el indicador de error de XNU en un resultado negativo. Las lecturas de errno usan cuatro bytes. Se exige abrir una ruta ausente, leer una existente y ejecutar la aplicación aislada también en Apple Silicon. Falta la verificación en los dos hosts macOS. |
+
+El compilador externo verificado volvió a producir el mismo resultado que la autocompilación del backend. Se regeneraron las seis imágenes y se comprobó el manifiesto con `go run ./tools/backendseed --check`. La distribución preliminar y el cierre de 5.2 se validan por separado.
+
+### Pruebas de aplicaciones
+
 La distribución preliminar sirve para probar aplicaciones de escritorio y servidor. El paso a 6 sigue condicionado a la matriz completa. La aplicación privada de integración se valida con datos sintéticos y una base aislada. No publicar código, respuestas ni datos de sesión del proyecto privado en los registros de Actions.
 
 | Caso | Resultado observado |

@@ -31,6 +31,7 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	"__joss_raw_release":                  domainMem,
 	"joss_raw_byte":                       domainMem,
 	"__joss_mem_read_word":                domainMem,
+	"__joss_mem_read_u32_le":              domainMem,
 	"__joss_mem_write_word":               domainMem,
 	"__joss_view_has_nul":                 domainMem,
 	"__joss_view_init_binary":             domainMem,
@@ -334,6 +335,18 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	"__joss_socket_tls_retry":             domainTLS,
 	"joss_socket_tls_send":                domainTLS,
 	"joss_socket_tls_read":                domainTLS,
+	"sqlite3_open_v2":                     domainMem,
+	"sqlite3_bind_blob":                   domainMem,
+	"sqlite3_errmsg":                      domainMem,
+	"sqlite3_get_autocommit":              domainMem,
+	"sqlite3_db_mutex":                    domainMem,
+	"sqlite3_mutex_enter":                 domainMem,
+	"sqlite3_mutex_leave":                 domainMem,
+	"sqlite3_progress_handler":            domainMem,
+	"__joss_sqlite_invoke":                domainMem,
+	"__joss_linux_sqlite_dlopen":          domainMem,
+	"__joss_linux_sqlite_dlsym":           domainMem,
+	"__joss_linux_sqlite_dlclose":         domainMem,
 	"__joss_ssl_invoke":                   domainTLS,
 	"__joss_crypto_invoke":                domainTLS,
 	"__joss_crypto_open":                  domainTLS,
@@ -503,6 +516,8 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	"__joss_timer_remove":      domainTimer,
 	"__joss_timer_take_due":    domainTimer,
 	"__joss_task_delay":        domainTimer,
+	"__joss_worker_delay":      domainTimer,
+	"__joss_entry_wait":        domainTimer,
 	"joss_windows_clock_ticks": domainTimer,
 
 	// process: low-level syscall and OS wait primitives
@@ -619,15 +634,17 @@ var internalPrivilegedMembers = map[string]privilegedDomain{
 	"JossOS::copyRaw":                    domainOS,
 	"JossOS::freadRaw":                   domainOS,
 	"JossOS::fwriteRaw":                  domainOS,
+	"__JossSQLiteProvider::address":      domainMem,
 	"JossNativeChannel::selectOperation": domainChannel,
 }
 
 // internalPrivilegedClasses is the canonical registry of raw-memory classes
 // whose direct instantiation is reserved for units authorized by sourceauth.Grant.
 var internalPrivilegedClasses = map[string]privilegedDomain{
-	"JossRegion":   domainArena,
-	"JossRawArena": domainArena,
-	"JossRawVec":   domainMem,
+	"__JossSQLiteProvider": domainMem,
+	"JossRegion":           domainArena,
+	"JossRawArena":         domainArena,
+	"JossRawVec":           domainMem,
 }
 
 func isInternalPrivilegedSymbol(name string) bool {

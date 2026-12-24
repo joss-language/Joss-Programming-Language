@@ -55,6 +55,7 @@ public class NativeMachineVerifier {
     "mach.extern_float_arg": 2,
     "mach.extern_float_result": 2,
     "mach.syscall": 1,
+    "mach.darwin_stream_syscall": 1,
     "mach.atomic_load_i32_arg": 2,
     "mach.atomic_store_i32_arg": 2,
     "mach.atomic_xchg": 1,

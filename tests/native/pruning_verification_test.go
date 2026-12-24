@@ -1,6 +1,7 @@
 package native_test
 
 import (
+	"debug/elf"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -186,6 +187,34 @@ print($row["name"]);
 	dbInfo, _ := os.Stat(dbBin)
 
 	if runtime.GOOS == "linux" {
+		// DT_NEEDED is authoritative even in a container without ldd.
+		image, err := elf.Open(dbBin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		libs, err := image.ImportedLibraries()
+		image.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, lib := range libs {
+			if strings.HasPrefix(lib, "libsqlite3") {
+				t.Fatalf("SQLite must load on demand, DT_NEEDED contains %q", lib)
+			}
+		}
+		// A broken optional provider must produce a Joss diagnostic at
+		// first use. A pure program must still start with that same path.
+		broken := t.TempDir()
+		if err := os.WriteFile(filepath.Join(broken, "libsqlite3.so.0"), []byte("invalid"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("LD_LIBRARY_PATH", broken)
+		if out, err := exec.Command(cliBin).CombinedOutput(); err != nil || string(out) != string(cliOut) {
+			t.Fatalf("pure program depends on SQLite: %v, %q", err, out)
+		}
+		if out, err := exec.Command(dbBin).CombinedOutput(); err == nil || !strings.Contains(string(out), "SQLite: unable to load libsqlite3.so.0") {
+			t.Fatalf("missing SQLite provider diagnostic: %v, %q", err, out)
+		}
 		if lddOut, lddErr := exec.Command("ldd", dbBin).CombinedOutput(); lddErr == nil {
 			lddStr := string(lddOut)
 			for _, forbidden := range []string{"libsqlite3", "libpq", "libmariadb", "libmysqlclient", "libodbc", "libcrypto"} {

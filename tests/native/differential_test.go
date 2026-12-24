@@ -4323,6 +4323,22 @@ func jitAndAOTStreams(t *testing.T, cli, dir string) (string, string) {
 	return aot, ae
 }
 
+func TestDifferential_MissingFileIsNotAStream(t *testing.T) {
+	// Darwin returns ENOENT (2) with carry set. Treating it as a valid
+	// descriptor would let the environment loader read and close stderr.
+	t.Setenv("JOSS_PHASE52_ABSENT_STREAM", "")
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), `
+int $missing = JossOS::fopenRaw("absent-directory/no-such-file", "r")
+print($missing)
+print(env("JOSS_PHASE52_ABSENT_STREAM", "fallback"))
+int $stream = JossOS::fopenRaw("main.joss", "r")
+guard ($stream != 0) : { throw "failed to open existing file" }
+print(JossOS::fseekRaw($stream, 1, 0))
+print(JossOS::ftellRaw($stream))
+JossOS::fcloseRaw($stream)
+`, "0 fallback 0 1")
+}
+
 func TestDifferential_ArithmeticPlans(t *testing.T) {
 	const source = `public func arithmeticInt(int $x, int $y): void {
  echo $x << $y

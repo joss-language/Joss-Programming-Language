@@ -1,7 +1,7 @@
 // The physical wait receives a scheduler duration, a POSIX timespec and
 // a finite Windows timeout. Only the active platform consumes its fields.
 extern "C" library "" {
-private func joss_timer_wait(int $nanos, int $seconds, int $remainder, int $millis): int
+public func joss_timer_wait(int $nanos, int $seconds, int $remainder, int $millis): int
 }
 
 private func __joss_wait_nanos(int $remaining): int {

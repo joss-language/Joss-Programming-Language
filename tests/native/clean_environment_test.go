@@ -19,6 +19,54 @@ import (
 	jossparser "github.com/jossecurity/joss/pkg/parser"
 )
 
+// Linux JIT uses the system loader and pthreads via purego. The host
+// adapter belongs to the bootstrap CLI only. The generated standalone
+// arithmetic program still has neither DT_NEEDED nor PT_INTERP.
+func assertBootstrapELF(t *testing.T, path string) {
+	t.Helper()
+	f, err := elf.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	libs, err := f.ImportedLibraries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(libs) == 0 {
+		assertStaticELF(t, path)
+		return
+	}
+	for _, lib := range libs {
+		switch lib {
+		case "libc.so.6", "libdl.so.2", "libpthread.so.0":
+		default:
+			t.Fatalf("unexpected Linux CLI dependency %q", lib)
+		}
+	}
+	loader := map[elf.Machine]string{
+		elf.EM_X86_64:  "/lib64/ld-linux-x86-64.so.2",
+		elf.EM_AARCH64: "/lib/ld-linux-aarch64.so.1",
+	}[f.Machine]
+	count := 0
+	for _, p := range f.Progs {
+		if p.Type != elf.PT_INTERP {
+			continue
+		}
+		count++
+		if loader == "" || p.Filesz != uint64(len(loader)+1) {
+			t.Fatalf("unexpected CLI loader for %s (%d bytes)", f.Machine, p.Filesz)
+		}
+		data := make([]byte, p.Filesz)
+		if _, err := p.ReadAt(data, 0); err != nil || string(data) != loader+"\x00" {
+			t.Fatalf("wrong CLI loader %q (%v)", data, err)
+		}
+	}
+	if count != 1 {
+		t.Fatalf("expected one Linux CLI loader, found %d", count)
+	}
+}
+
 // TestCleanEnvironment001_JossBuildWithoutGoGCCClangMSVC (JOSS-CLEAN-ENVIRONMENT-001)
 // prepares an isolated environment where Go, GCC, Clang, MSVC, MinGW, CMake, and Ninja
 // are NOT installed in PATH â€” only the `joss` binary exists â€” and verifies that
@@ -44,7 +92,7 @@ func TestCleanEnvironment001_JossBuildWithoutGoGCCClangMSVC(t *testing.T) {
 		t.Fatalf("failed to build joss CLI for clean environment test: %v\n%s", err, string(out))
 	}
 	if runtime.GOOS == "linux" {
-		assertStaticELF(t, jossBinPath)
+		assertBootstrapELF(t, jossBinPath)
 	}
 
 	// 2. Verify that in an environment with PATH=jossInstallDir, NO external compilers exist
@@ -119,6 +167,10 @@ echo "Hola Joss Standalone";
 		t.Fatalf("[JOSS-CLEAN-ENVIRONMENT-001] generated executable is empty")
 	}
 
+	if runtime.GOOS == "linux" {
+		assertStaticELF(t, expectedExe)
+	}
+
 	// 5. Copy `hello.exe` to a completely empty target machine directory (no Joss, no Go, no source files)
 	cleanRunDir := t.TempDir()
 	cleanRunExe := filepath.Join(cleanRunDir, filepath.Base(expectedExe))
@@ -130,13 +182,8 @@ echo "Hola Joss Standalone";
 		t.Fatalf("failed to copy hello executable to clean run dir: %v", err)
 	}
 
-	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
-		// Apple Silicon macOS kernel strictly requires Mach-O binaries to carry a valid
-		// code signature (SIGKILL on unsigned binaries). With PATH stripped of system
-		// linkers/codesign, we have verified zero-toolchain Mach-O emission above.
-		return
-	}
-
+	// The native Mach-O writer includes its own ad hoc signature. Apple
+	// Silicon must execute the copied binary under the same isolation.
 	runCmd := exec.Command(cleanRunExe)
 	runCmd.Dir = cleanRunDir
 	runCmd.Env = []string{
