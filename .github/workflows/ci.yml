@@ -272,8 +272,8 @@ jobs:
           -run
           '^(TestNative_MNSchedulerSleepingTasksReusePool|TestNative_MNSchedulerSuspensionPreservesTryCatchGCAndChannels|TestNative_MNSchedulerCompilesAllTargets|TestNative_MNScheduler256TasksJITCleanShutdown|TestNativeProcessWaitCancellation|TestNative_CancelBlockedTCPAccept|TestNative_CancelBlockedTCPSend|TestTaskTimerLifetime)$'
 
-      - name: Verify isolated phase suites without legacy emitters
-        run: go run ./tools/nativeindependence -suites
+      - name: Verify isolated CLI without legacy emitters
+        run: go run ./tools/nativeindependence
 
   summary:
     name: 📊 CI Executive Summary & Gate
