@@ -58,6 +58,11 @@ var integrationTests = []string{
 	"TestDifferential_NativeGCPauseMetrics",
 	"TestDifferential_AutomaticLoopGC",
 	"TestDifferential_ParkedExceptionLifetime",
+	"TestDifferential_ParkedStackHomes",
+	"TestDifferential_NativeFutureKeepsRequestResult",
+	"TestDifferential_NativeFutureRethrowsAtAwait",
+	"TestNative_HTTPPermitDoesNotPromoteTheRequestArena",
+	"TestNativeOverlappedFileCompletion",
 	"TestNative_OwnedScopeRestoresRequestArena",
 	"TestNative_CacheSnapshotSurvivesRequestReset",
 	"TestNative_MemorySessionSnapshotsEvictLeastRecentlyUsed",
@@ -139,7 +144,22 @@ func runSuites(goCmd goRunner) error {
 		required     []string
 	}{
 		{"./std/compiler/native", "^Test(BackendDriverSource|DecodeBackendSeed.*|LoadBackendSeed.*)$", []string{"TestBackendDriverSource", "TestLoadBackendSeedValidatesEmbeddedRecord"}},
-		{"./pkg/backend/native", "^Test(Phase52.*|WireListenerLinksTransitiveOwners|WireDirectCallNames|DecodeJossBackendResponse.*|JITImports.*)$", []string{"TestPhase52a_SpaceshipAndFieldLayoutParity", "TestPhase52g_SelfCompileProbe", "TestPhase52LargeLiteralBytes", "TestPhase52ExecutableOnlyMatchesTrace", "TestWireDirectCallNames", "TestJITImportsPublishedSlots", "TestJITImportsExternPID", "TestWireListenerLinksTransitiveOwners", "TestPhase52POSIXStreamDescriptor", eventTest}},
+		{"./pkg/backend/native", "^Test(Phase52.*|WireListenerLinksTransitiveOwners|WireDirectCallNames|DecodeJossBackendResponse.*|JITImports.*)$", []string{
+			"TestPhase52SyscallRegisterWindow",
+			"TestPhase52b_ExceptionsLocalNestedAndCrossFunctionParity",
+			"TestPhase52c_HeapObjectsAndBoxedThrowParity",
+			"TestPhase52d_ArraysAndClosuresParity",
+			"TestPhase52e_ClosuresMapsAndStringsParity",
+			"TestPhase52f_FloatsStringsAndDeferParity",
+			"TestPhase52a_SpaceshipAndFieldLayoutParity",
+			"TestPhase52g_SelfCompileProbe",
+			"TestPhase52LargeLiteralBytes",
+			"TestPhase52ExecutableOnlyMatchesTrace",
+			"TestWireDirectCallNames",
+			"TestJITImportsPublishedSlots",
+			"TestJITImportsExternPID",
+			"TestWireListenerLinksTransitiveOwners",
+			"TestPhase52POSIXStreamDescriptor", eventTest}},
 		{"./tests/native", "^(" + strings.Join(requiredNative, "|") + ")$", requiredNative},
 	} {
 		fmt.Printf("clean suite %s %s\n", suite.pkg, suite.pattern)

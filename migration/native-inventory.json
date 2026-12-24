@@ -407,6 +407,7 @@
       "std/system/worker_capacity.joss:joss_worker_capacity_publish": 1,
       "std/system/worker_tasks.joss:fn___joss_future_cancelled": 1,
       "std/system/worker_tasks.joss:fn___joss_managed_arena_reset": 1,
+      "std/system/worker_tasks.joss:fn___joss_request_publish": 1,
       "std/system/worker_tasks.joss:fn___joss_sched_event_pool": 1,
       "std/system/worker_tasks.joss:joss_worker_frame": 1,
       "std/system/worker_tasks.joss:joss_worker_invoke": 1,
@@ -4327,6 +4328,28 @@
           "mode": "JIT+AOT",
           "labels": [
             "fn___joss_process_wait"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:fn___joss_request_publish": {
+      "family": "extern",
+      "status": "partial",
+      "callers": [
+        "std/mem/channel_owner.joss:__joss_channel_share",
+        "std/mem/future_start.joss:__joss_future_start"
+      ],
+      "joss_owners": [
+        "std/mem/channel_owner.joss:__joss_request_publish"
+      ],
+      "variants": [
+        {
+          "source": "std/system/worker_tasks.joss:fn___joss_request_publish",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "fn___joss_request_publish"
           ],
           "abi": "C"
         }
@@ -36973,6 +36996,7 @@
         "std/compiler/native/selector.joss:NativeIRSelector_emitImportedCall",
         "std/compiler/native/selector.joss:NativeIRSelector_emitWireInst",
         "std/compiler/native/selector.joss:NativeIRSelector_emitWireTerminator",
+        "std/compiler/native/selector.joss:NativeIRSelector_initializeScannedFrame",
         "std/compiler/native/selector.joss:NativeIRSelector_loadOperandInto",
         "std/compiler/native/selector.joss:NativeIRSelector_recordRange",
         "std/compiler/native/selector.joss:NativeIRSelector_selectFunction",

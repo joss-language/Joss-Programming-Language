@@ -205,7 +205,15 @@ JossOS::freeRaw($block)
 }
 
 func TestNativeOverlappedFileCompletion(t *testing.T) {
-	body := filePolicyProbe(t, "file_overlapped.windows", "__joss_file_overlapped_begin", "__joss_file_overlapped_begin", "probeBegin", "__joss_file_overlapped_complete", "probeComplete", "__joss_win_CreateEventA", "probeEvent", "__joss_win_SetFilePointerEx", "probeCursor", "__joss_win_CancelIoEx", "probeCancel", "__joss_stream_overlapped_wait", "probeWait", "joss_stream_register", "probeRegister", "CloseHandle", "probeClose")
+	// A Joss test double cannot expose the raw pointer of a Win32 extern.
+	// Name its address inside the unsafe block and check the actual record slot.
+	body := filePolicyProbe(t, "file_overlapped.windows", "__joss_file_overlapped_begin",
+		"__joss_file_overlapped_begin", "probeBegin", "__joss_file_overlapped_complete", "probeComplete",
+		"__joss_win_CreateEventA", "probeEvent", "__joss_win_SetFilePointerEx", "probeCursor",
+		"explicit * int $cursor = $record + 48", "int $address = $record + 48\n        explicit * int $cursor = $address",
+		", $cursor, ", ", $address, ",
+		"__joss_win_CancelIoEx", "probeCancel", "__joss_stream_overlapped_wait", "probeWait",
+		"joss_stream_register", "probeRegister", "CloseHandle", "probeClose")
 	source := body + `
 public class OverlappedTrace {
     public static int $record = 0
@@ -220,7 +228,7 @@ private func probeEvent(int $a, int $manual, int $initial, int $name): int {
     return 8
 }
 private func probeCursor(int $handle, int $offset, int $output, int $method): int {
-    guard ($handle == 7) : { throw "invalid handle" }
+    guard ($handle == 7 && $output == OverlappedTrace::$record + 48) : { throw "invalid handle or cursor" }
     ($method == 1) ? {
         __joss_mem_write_word($output, 13)
     } : {

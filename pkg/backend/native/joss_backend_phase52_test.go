@@ -11,27 +11,30 @@ import (
 	backend "github.com/jossecurity/joss/pkg/backend/native"
 )
 
-func runPhase52ParityCases(t *testing.T, cases []struct {
-	name     string
-	source   string
-	wantExit int
-}) {
+type phase52ParityCase struct {
+	name       string
+	source     string
+	wantExit   int
+	wantStdout string
+}
+
+func runPhase52ParityCases(t *testing.T, cases []phase52ParityCase) {
 	t.Helper()
 	host := backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			prog := lowerPhase50Source(t, tc.source, host.OS, host.Arch)
-			legacy := backend.SelectCodeEmitter(host, false)
+			selected := backend.SelectCodeEmitter(host, false)
 			joss := backend.NewJossNativeBackend(host, false)
 
-			legExit, legOut := runAOTAndCapture(t, tc.name+"_legacy", legacy, prog)
+			selectedExit, selectedOut := runAOTAndCapture(t, tc.name+"_selected", selected, prog)
 			jossExit, jossOut := runAOTAndCapture(t, tc.name+"_joss", joss, prog)
 
-			if legExit != tc.wantExit || jossExit != tc.wantExit {
-				t.Fatalf("exit mismatch: want=%d legacy=%d joss=%d", tc.wantExit, legExit, jossExit)
+			if selectedExit != tc.wantExit || jossExit != tc.wantExit {
+				t.Fatalf("exit mismatch: want=%d selected=%d joss=%d", tc.wantExit, selectedExit, jossExit)
 			}
-			if legOut != jossOut {
-				t.Fatalf("stdout mismatch: legacy=%q joss=%q", legOut, jossOut)
+			if selectedOut != tc.wantStdout || jossOut != tc.wantStdout {
+				t.Fatalf("stdout mismatch: want=%q selected=%q joss=%q", tc.wantStdout, selectedOut, jossOut)
 			}
 
 			memExec, err := joss.CompileInMemory(prog)
@@ -51,11 +54,34 @@ func runPhase52ParityCases(t *testing.T, cases []struct {
 }
 
 func TestPhase52a_SpaceshipAndFieldLayoutParity(t *testing.T) {
-	runPhase52ParityCases(t, []struct {
-		name     string
-		source   string
-		wantExit int
-	}{
+	runPhase52ParityCases(t, []phase52ParityCase{
+		{
+			// Nine inputs exceed the register argument count on both CPUs.
+			// Use each operand again after an operation that needs scratch
+			// registers, including a write through a second object.
+			name: "ReadOnlySourcesAcrossStoresAndShifts",
+			source: `
+struct Values {
+    int x,
+    int y
+}
+public func combine(int $a, int $b, int $c, int $d, int $e, int $f, int $g, int $h, int $i): int {
+    Values $first = new Values($a, $b)
+    Values $second = new Values($c, $d)
+    $second->y = ($first->x - $first->y) << $e
+    $first->x = ($second->y >> $e) + ($g % $f)
+    guard ($second->x == $c && $first->y == $b && $first->x == 12 && $second->y == 40) : {
+        return 1
+    }
+    guard ($a + $b + $c + $d + $e + $f + $g + $h + $i == 78) : { return 2 }
+    return $first->x + $second->x + $h + $i
+}
+public func main(): int {
+    return combine(14, 4, 7, 11, 2, 5, 12, 10, 13)
+}
+`,
+			wantExit: 42,
+		},
 		{
 			name: "SpaceshipOperator",
 			source: `
@@ -151,11 +177,7 @@ public func main(): int {
 }
 
 func TestPhase52b_ExceptionsLocalNestedAndCrossFunctionParity(t *testing.T) {
-	runPhase52ParityCases(t, []struct {
-		name     string
-		source   string
-		wantExit int
-	}{
+	runPhase52ParityCases(t, []phase52ParityCase{
 		{
 			name: "LocalTryCatch",
 			source: `
@@ -232,11 +254,7 @@ public func main(): int {
 }
 
 func TestPhase52c_HeapObjectsAndBoxedThrowParity(t *testing.T) {
-	runPhase52ParityCases(t, []struct {
-		name     string
-		source   string
-		wantExit int
-	}{
+	runPhase52ParityCases(t, []phase52ParityCase{
 		{
 			name: "BoxedScalarThrow",
 			source: `
@@ -276,11 +294,7 @@ public func main(): int {
 }
 
 func TestPhase52d_ArraysAndClosuresParity(t *testing.T) {
-	runPhase52ParityCases(t, []struct {
-		name     string
-		source   string
-		wantExit int
-	}{
+	runPhase52ParityCases(t, []phase52ParityCase{
 		{
 			name: "ArrayLiteralIndexAndMutate",
 			source: `
@@ -312,11 +326,7 @@ public func main(): int {
 }
 
 func TestPhase52e_ClosuresMapsAndStringsParity(t *testing.T) {
-	runPhase52ParityCases(t, []struct {
-		name     string
-		source   string
-		wantExit int
-	}{
+	runPhase52ParityCases(t, []phase52ParityCase{
 		{
 			name: "NonCapturingClosure",
 			source: `
@@ -358,7 +368,8 @@ public func main(): int {
 			wantExit: 42,
 		},
 		{
-			name: "StringPrintAndConcat",
+			name:       "StringPrintAndConcat",
+			wantStdout: "hello joss\n",
 			source: `
 public func main(): int {
 	string $s = "hello" . " " . "joss";
@@ -432,11 +443,7 @@ public func main(): int {
 }
 
 func TestPhase52f_FloatsStringsAndDeferParity(t *testing.T) {
-	runPhase52ParityCases(t, []struct {
-		name     string
-		source   string
-		wantExit int
-	}{
+	runPhase52ParityCases(t, []phase52ParityCase{
 		{
 			name: "FloatArithmeticAndCast",
 			source: `

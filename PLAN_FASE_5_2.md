@@ -13,6 +13,12 @@ Este plan busca demostrar que el backend nativo escrito en Joss puede compilar y
 | Publicación JIT | Linux ARM64 usa la transición única de páginas anónimas privadas a RX. Darwin ARM64 exige el símbolo del sistema. | Cuatro pasadas de `./pkg/jit` por host en Windows AMD64, Linux AMD64 y Linux ARM64 bajo QEMU. Compilación cruzada de las pruebas para los otros tres hosts. |
 | Android ARM64 | La espera síncrona requería el cargador de Bionic. Se trasladó la llamada física a `std/sys/timer.linux.joss`. | QEMU en Linux ejecutó los ocho ELF sin intérprete. Pasaron límites, sistemas, temporizador, bytes, truncamiento, transferencia, crecimiento y búfer. Pendiente la prueba en Android. |
 
+### Fallos reproducidos después de la primera exportación
+
+- **Linux ARM64**. La primera conexión de WebSocket terminaba en una señal de segmentación. Los argumentos de `ppoll` ocupaban los mismos espacios de pila que dos registros preservados. El selector Joss coloca directamente los argumentos en los registros de la ABI y valida que haya un número de llamada y hasta seis argumentos. Pasaron la prueba de registros por JIT y AOT en Linux AMD64 y ARM64 emulado y la de conexiones WebSocket en ARM64 emulado con QEMU en 2,19 s.
+- **Peticiones y tareas**. Un resultado o una excepción de un `Future` podía apuntar a páginas de una petición ya liberada. El trabajador transfiere su propiedad al montón antes de reutilizar la arena. Una prueba adicional comprueba dos lectores, una petición posterior y la recolección. Al suspender una tarea, una palabra sin inicializar conservaba una cadena descartada de 2 MiB. El selector limpia los espacios reutilizados al entrar en la función, antes de guardar las variables vivas.
+- **Pruebas por destino**. El tutorial HTTP reutilizaba el adaptador de sockets AMD64 al comprobar ARM64. Ahora prepara el proyecto por destino. La prueba de archivos de Windows comprueba también la dirección que recibe la operación de cursor. Pasaron los ocho casos dirigidos de memoria, archivos, WebSocket y tutorial en Windows AMD64 y Linux AMD64 bajo WSL. En ambos sistemas se conservó el límite original de ocho segundos para aceptar la primera conexión.
+
 ### Reproducción desde la raíz
 
 Usar la revisión fijada de JosSecurity en `ejemplos/Joss-Red-JosSecurity` y el ejecutable externo cuya identidad verifica `migration/native-reference.json`. En PowerShell, definir `$ref` con su ruta. El destino de `-out` debe ser nuevo. Para verificar únicamente el producto con su imagen declarada, omitir `-bootstrap-reference $ref`.

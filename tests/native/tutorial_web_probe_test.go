@@ -97,38 +97,47 @@ func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 	defer os.Chdir(origWd)
 	defer os.RemoveAll(filepath.Join(webDir, "assets", ".joss_cache", "views"))
 
-	units, parseDiags := analyzer.LoadProject("main.joss", "app")
-	if len(parseDiags) > 0 {
-		t.Fatalf("parse diags: %v", parseDiags)
-	}
-	report := core.AnalyzeSourceUnits(units)
-	if report.HasErrors() {
-		t.Fatalf("analysis errors: %v", report.Diagnostics)
-	}
-	reach := analyzer.BuildReachabilityGraph(report.Prepared, analyzer.ReachabilityOptions{
-		Entrypoint: "main.joss",
-		RouteFiles: []string{"routes.joss", "api.joss"},
-	})
-	irProg, err := ir.LowerAndVerify(report.Prepared, "tutorial_web", reach)
-	if err != nil {
-		t.Fatalf("LowerAndVerify failed: %v", err)
-	}
-	if irProg.Functions["__joss_dev_view_chunk"] == nil {
-		t.Fatal("hot-reload build did not retain the Pure-Joss view chunk loader")
-	}
-	chunkPath := filepath.Join(webDir, "assets", ".joss_cache", "views", "welcome.0.chunk")
-	if chunk, readErr := os.ReadFile(chunkPath); readErr != nil || !bytes.Contains(chunk, []byte("<!DOCTYPE html>")) {
-		t.Fatalf("hot-reload static view chunk was not written correctly at %s (err=%v, bytes=%d)", chunkPath, readErr, len(chunk))
-	}
+	target := backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}
+	var irProg *ir.Program
+	// The standard library chooses system adapters during analysis. Compile
+	// each architecture from its own prepared program, just like joss build.
 	for _, arch := range []string{"amd64", "arm64"} {
-		if _, _, compileErr := backend.SelectCodeEmitter(backend.Target{OS: runtime.GOOS, Arch: arch}, false).Compile(irProg); compileErr != nil {
-			t.Fatalf("hot-reload view compilation failed for %s/%s: %v", runtime.GOOS, arch, compileErr)
+		candidate := backend.Target{OS: target.OS, Arch: arch}
+		units, parseDiags := analyzer.LoadProject("main.joss", "app")
+		if len(parseDiags) > 0 {
+			t.Fatalf("parse diags: %v", parseDiags)
+		}
+		report := core.AnalyzeSourceUnitsForTarget(units, candidate.OS, candidate.Arch)
+		if report.Prepared == nil || report.HasErrors() {
+			t.Fatalf("analysis errors for %s/%s: %v", candidate.OS, candidate.Arch, report.Diagnostics)
+		}
+		reach := analyzer.BuildReachabilityGraph(report.Prepared, analyzer.ReachabilityOptions{
+			Entrypoint: "main.joss",
+			RouteFiles: []string{"routes.joss", "api.joss"},
+		})
+		program, err := ir.LowerAndVerify(report.Prepared, "tutorial_web", reach)
+		if err != nil {
+			t.Fatalf("LowerAndVerify failed for %s/%s: %v", candidate.OS, candidate.Arch, err)
+		}
+		if program.Functions["__joss_dev_view_chunk"] == nil {
+			t.Fatal("hot-reload build did not retain the Pure-Joss view chunk loader")
+		}
+		chunkPath := filepath.Join(webDir, "assets", ".joss_cache", "views", "welcome.0.chunk")
+		if chunk, readErr := os.ReadFile(chunkPath); readErr != nil || !bytes.Contains(chunk, []byte("<!DOCTYPE html>")) {
+			t.Fatalf("hot-reload static view chunk was not written correctly at %s (err=%v, bytes=%d)", chunkPath, readErr, len(chunk))
+		}
+		if _, _, compileErr := backend.SelectCodeEmitter(candidate, false).Compile(program); compileErr != nil {
+			t.Fatalf("hot-reload view compilation failed for %s/%s: %v", candidate.OS, candidate.Arch, compileErr)
+		}
+		if candidate.Arch == target.Arch {
+			irProg = program
 		}
 	}
-
-	target := backend.Target{OS: runtime.GOOS, Arch: runtime.GOARCH}
+	if irProg == nil {
+		t.Fatalf("missing tutorial program for %s/%s", target.OS, target.Arch)
+	}
 	if err := backend.ValidateAOTCapabilitiesForBackend(irProg, target, backend.BackendAuto); err != nil {
-		t.Fatalf("ValidateAOTCapabilitiesForBackend(BackendLLVM) failed:\n%v", err)
+		t.Fatalf("ValidateAOTCapabilitiesForBackend(BackendAuto) failed:\n%v", err)
 	}
 
 	outExe := filepath.Join(t.TempDir(), "tutorial_web_native")
@@ -141,7 +150,7 @@ func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 		OutputPath: outExe,
 	})
 	if err != nil {
-		t.Fatalf("BuildProgram(BackendLLVM) failed:\n%v", err)
+		t.Fatalf("BuildProgram(BackendAuto) failed:\n%v", err)
 	}
 	t.Logf("Compiled standalone web app binary: %d bytes (zero Go runtime)", res.ExecutableSize)
 

@@ -540,6 +540,7 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	"fn___joss_file_aio_wait":           domainFile,
 	"fn___joss_future_cancelled":        domainScheduler,
 	"fn___joss_sched_event_pool":        domainScheduler,
+	"fn___joss_request_publish":         domainScheduler,
 	"fn___joss_managed_arena_reset":     domainScheduler,
 	"__joss_desktop_watch":              domainProcess,
 	"__joss_desktop_find_window":        domainProcess,

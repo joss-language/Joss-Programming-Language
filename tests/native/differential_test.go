@@ -3338,6 +3338,34 @@ func checkFutureLifetime(t *testing.T, source, want string) {
 	}
 }
 
+// A worker may finish with an open request. Both a second waiter and the
+// original caller must be able to traverse the result after arena reuse.
+func TestDifferential_NativeFutureKeepsRequestResult(t *testing.T) {
+	const source = `
+private func checkResult(mixed $task): bool {
+    mixed $value = await($task)
+    return $value["code"] === 42 && $value["body"] === str_repeat("result", 20000)
+}
+var $task = async {
+    __joss_http_request_begin()
+    string $body = str_repeat("result", 20000)
+    return {"code": 42, "body": $body}
+}
+var $other = async { return checkResult($task) }
+print(await($other) === true)
+var $reuse = async {
+    __joss_http_request_begin()
+    int $size = strlen(str_repeat("second", 20000))
+    __joss_http_request_end()
+    return $size
+}
+print(await($reuse) === 120000)
+Memory::gcCollect()
+print(checkResult($task))
+`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true true true")
+}
+
 func TestDifferential_NativeFutureRethrowsAtAwait(t *testing.T) {
 	const source = `
 private func observe(mixed $task): bool {

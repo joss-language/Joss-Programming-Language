@@ -3,6 +3,7 @@ private func joss_worker_invoke(int $closure, int $ctx): int
 private func joss_worker_frame(): int
 private func fn___joss_future_cancelled(): void
 private func fn___joss_sched_event_pool(int $head, int $record): int
+private func fn___joss_request_publish(int $stateSlot): void
 private func fn___joss_managed_arena_reset(int $arena, int $keepBytes): void
 }
 
@@ -161,6 +162,11 @@ private func __joss_task_run(int $ctx) : int {
                 }
                 explicit * int $request = $ctx + 536
                 (* $request != 0) ? {
+                    // A returned value or a caught exception can point inside
+                    // this request. Transfer its pages before reusing the worker.
+                    ($payload != 0) ? {
+                        fn___joss_request_publish($ctx + 536)
+                    }
                     joss_req_arena_reset()
                 }
                 (__joss_os_free_pages($record, 4096) != 0) ? {

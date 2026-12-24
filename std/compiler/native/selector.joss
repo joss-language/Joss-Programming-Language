@@ -735,6 +735,7 @@ $this->frameLine = ""
 bool $hasIndirect = false
 int $checks = 0
 bool $hasWait = false
+bool $forwardsTimer = false
 bool $workerCalls = isset($this->definedFuncs ["__joss_sched_submit"])
 while ($bIdx < count($fn->blocks)) {
     NativeWireBlock $blk = $fn->blocks [$bIdx]
@@ -748,6 +749,9 @@ while ($bIdx < count($fn->blocks)) {
         }
         (!$hasWait && $workerCalls && $inst->opcode == "call" && $this->isWaitCall($fn->name, $inst->callee)) ? {
             $hasWait = true
+        }
+        ($workerCalls && $inst->opcode == "extern_call" && $inst->callee == "joss_timer_wait") ? {
+            $forwardsTimer = true
         }
         ($inst->opcode == "call_indirect") ? {
             $hasIndirect = true
@@ -763,9 +767,6 @@ while ($bIdx < count($fn->blocks)) {
         }
         ($inst->opcode == "call_indirect" && (count($inst->args) - 1) > $maxCallArgs) ? {
             $maxCallArgs = count($inst->args) - 1
-        }
-        ($inst->opcode == "call_builtin" && $inst->callee == "__joss_syscall" && $maxCallArgs < 8) ? {
-            $maxCallArgs = 8
         }
         ($inst->opcode == "alloca") ? {
             int $slot = $this->alloc->allocSlot()
@@ -824,6 +825,12 @@ while ($bi < count($fn->blocks)) {
     array<NativeMachineInstruction> $minsts = []
     ($bi == 0) ? {
         $minsts [] = mInst("mach.prologue", [mOpImm($frameBytes)])
+        // The collector scans contiguous frames, including padding and
+        // outgoing arguments. A timer forwards to a wait in a child frame.
+        // Clear reused stack words before storing any live local or catch.
+        ($hasWait || $forwardsTimer || ($workerCalls && $fn->name == "main")) ? {
+            $this->initializeScannedFrame($minsts, $frameBytes)
+        }
         int $csi = 0
         while ($csi < count($this->calleeSavedOrder)) {
             $minsts [] = mInst("mach.store_slot", [mOpSlot($this->calleeSaveSlots [$csi]), mOpReg($this->calleeSavedOrder [$csi])])
@@ -1008,6 +1015,19 @@ private func isWaitCall(string $fnName, string $callee) : bool {
     return $wait && isset($this->definedFuncs ["__joss_task_park"]) && $fnName != "__joss_pool_wait" && $fnName != "__joss_pool_start"
 }
 
+private func initializeScannedFrame(array<NativeMachineInstruction> $out, int $frameBytes) : void {
+    int $afterSaves = $this->alloc->nextSlotOffset
+    int $firstSave = $afterSaves - count($this->calleeSaveSlots) * 8
+    $out [] = mInst("mach.mov_imm", [mOpReg($this->scratchA), mOpImm(0)])
+    int $slot = 8
+    while ($slot <= $frameBytes) {
+        ($slot < $firstSave || $slot >= $afterSaves) ? {
+            $out [] = mInst("mach.store_slot", [mOpSlot($slot), mOpReg($this->scratchA)])
+        }
+        $slot = $slot + 8
+    }
+}
+
 private func publishStack(array<NativeMachineInstruction> $out, bool $enter) : void {
     $out [] = mInst("mach.load_data", [mOpReg($this->abi->argRegs [0]), mOpData("__rt_worker_key", 0)])
     $out [] = mInst("mach.lea_data", [mOpReg($this->abi->argRegs [1]), mOpData("__rt_parked_head", 0)])
@@ -1021,7 +1041,7 @@ private func publishStack(array<NativeMachineInstruction> $out, bool $enter) : v
             $out [] = mInst("mach.store_slot", [mOpSlot($offset), mOpReg($reg)])
             $offset = $offset + 8
         }
-        $out [] = mInst("mach.addr_slot", [mOpReg($this->abi->argRegs [3]), mOpSlot($this->alloc->nextSlotOffset)])
+        $out [] = mInst("mach.addr_slot", [mOpReg($this->abi->argRegs [3]), mOpSlot($this->alloc->nextSlotOffset - 8)])
     } : {
         $out [] = mInst("mach.mov_imm", [mOpReg($this->abi->argRegs [3]), mOpImm(0)])
     }
@@ -2419,47 +2439,25 @@ private func emitWireInst(array<NativeMachineInstruction> $out, string $fnName, 
         }
         ($inst->callee == "__joss_syscall") ? {
             int $nArgs = count($inst->args)
-            guard ($nArgs >= 1) : {
-                throw "JOSS-SEL-008: __joss_syscall requiere al menos el número de syscall"
+            guard ($nArgs >= 1 && $nArgs <= 7 &&!$this->abi->usesWinAPI) : {
+                throw "JOSS-SEL-008: __joss_syscall requiere un destino POSIX, el número y hasta seis argumentos"
             }
-            int $si = 0
-            while ($si < $nArgs && $si < 7) {
-                $this->loadOperandInto($out, $inst->args [$si], $this->scratchA)
-                $out [] = mInst("mach.store_mem", [mOpReg($this->abi->stackReg), mOpImm($si * 8), mOpReg($this->scratchA)])
-                $si++
+            // Calls restrict live values to callee-saved registers or frame
+            // slots. Neither overlaps the syscall argument registers. Staging
+            // arguments at SP would overwrite the caller's saved registers.
+            bool $x64 = $this->abi->arch == "amd64"
+            array<int> $sysArgs = $x64 ? [7, 6, 2, 10, 8, 9] : [0, 1, 2, 3, 4, 5]
+            int $ri = 1
+            while ($ri < $nArgs) {
+                $this->loadOperandInto($out, $inst->args [$ri], $sysArgs [$ri - 1])
+                $ri++
             }
-            ($this->abi->arch == "amd64") ? {
-                ($nArgs >= 7) ? {
-                    $out [] = mInst("mach.load_mem", [mOpReg(9), mOpReg($this->abi->stackReg), mOpImm(48)])
-                }
-                ($nArgs >= 6) ? {
-                    $out [] = mInst("mach.load_mem", [mOpReg(8), mOpReg($this->abi->stackReg), mOpImm(40)])
-                }
-                ($nArgs >= 5) ? {
-                    $out [] = mInst("mach.load_mem", [mOpReg(10), mOpReg($this->abi->stackReg), mOpImm(32)])
-                }
-                ($nArgs >= 4) ? {
-                    $out [] = mInst("mach.load_mem", [mOpReg(2), mOpReg($this->abi->stackReg), mOpImm(24)])
-                }
-                ($nArgs >= 3) ? {
-                    $out [] = mInst("mach.load_mem", [mOpReg(6), mOpReg($this->abi->stackReg), mOpImm(16)])
-                }
-                ($nArgs >= 2) ? {
-                    $out [] = mInst("mach.load_mem", [mOpReg(7), mOpReg($this->abi->stackReg), mOpImm(8)])
-                }
-                $out [] = mInst("mach.load_mem", [mOpReg(0), mOpReg($this->abi->stackReg), mOpImm(0)])
-                $out [] = mInst("mach.syscall", [mOpImm(0)])
-            } : {
-                int $sysReg = ($this->abi->os == "darwin") ? 16 : 8
-                int $svcImm = ($this->abi->os == "darwin") ? 128 : 0
-                int $ri = 1
-                while ($ri < $nArgs && $ri < 7) {
-                    $out [] = mInst("mach.load_mem", [mOpReg($ri - 1), mOpReg($this->abi->stackReg), mOpImm($ri * 8)])
-                    $ri++
-                }
-                $out [] = mInst("mach.load_mem", [mOpReg($sysReg), mOpReg($this->abi->stackReg), mOpImm(0)])
-                $out [] = mInst("mach.syscall", [mOpImm($svcImm)])
-            }
+            // Slot addressing may use X16, the Darwin syscall number
+            // register. Load the number only after all other operands.
+            bool $darwinARM =!$x64 && $this->abi->os == "darwin"
+            int $sysReg = $x64 ? 0 : ($darwinARM ? 16 : 8)
+            $this->loadOperandInto($out, $inst->args [0], $sysReg)
+            $out [] = mInst("mach.syscall", [mOpImm($darwinARM ? 128 : 0)])
             $this->storeRegIntoDest($out, $inst->dest, $this->abi->returnReg)
             return
         }
