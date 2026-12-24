@@ -202,6 +202,9 @@
       "std/sys/channel_events.windows.joss:CreateEventW": 1,
       "std/sys/channel_events.windows.joss:SetEvent": 1,
       "std/sys/channel_events.windows.joss:WaitForSingleObject": 1,
+      "std/sys/channel_pipe.darwin.joss:__joss_darwin_event_errno": 1,
+      "std/sys/channel_pipe.darwin.joss:__joss_darwin_event_poll": 1,
+      "std/sys/channel_pipe.darwin.joss:__joss_darwin_event_write": 1,
       "std/sys/cpu.windows.joss:GetProcessTimes": 1,
       "std/sys/desktop.windows.joss:EnumWindows": 1,
       "std/sys/desktop.windows.joss:ExitProcess": 1,
@@ -408,6 +411,7 @@
       "std/system/events.joss:joss_channel_event_signal": 1,
       "std/system/events.joss:joss_channel_event_wait": 1,
       "std/system/events.joss:joss_task_cancel_address": 1,
+      "std/system/generator.joss:joss_generator_is_valid": 1,
       "std/system/worker_capacity.joss:joss_worker_capacity_publish": 1,
       "std/system/worker_tasks.joss:fn___joss_future_cancelled": 1,
       "std/system/worker_tasks.joss:fn___joss_managed_arena_reset": 1,
@@ -454,7 +458,7 @@
       "std/mem/box.joss:__joss_box_value": 1,
       "std/mem/byte_view.joss:__joss_mem_read_word": 1,
       "std/mem/byte_view.joss:__joss_mem_write_word": 1,
-      "std/mem/channel_owner.joss:__joss_channel_validate": 1,
+      "std/mem/channel_owner.joss:__joss_iterator_tag": 1,
       "std/mem/channel_owner.joss:__joss_request_publish": 1,
       "std/mem/future_cancel.joss:__joss_future_find": 1,
       "std/mem/future_cancel.joss:__joss_future_for_cancel": 1,
@@ -2320,6 +2324,64 @@
         }
       ]
     },
+    "extern:__joss_darwin_event_errno": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/channel_pipe.darwin.joss:__joss_pipe_wait",
+        "std/sys/channel_pipe.darwin.joss:__joss_pipe_write"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/channel_pipe.darwin.joss:__joss_darwin_event_errno",
+          "platform": "darwin/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_darwin_event_errno"
+          ],
+          "abi": "C",
+          "library": "c"
+        }
+      ]
+    },
+    "extern:__joss_darwin_event_poll": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/channel_pipe.darwin.joss:__joss_pipe_wait"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/channel_pipe.darwin.joss:__joss_darwin_event_poll",
+          "platform": "darwin/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_darwin_event_poll"
+          ],
+          "abi": "C",
+          "library": "c"
+        }
+      ]
+    },
+    "extern:__joss_darwin_event_write": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/channel_pipe.darwin.joss:__joss_pipe_write"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/channel_pipe.darwin.joss:__joss_darwin_event_write",
+          "platform": "darwin/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_darwin_event_write"
+          ],
+          "abi": "C",
+          "library": "c"
+        }
+      ]
+    },
     "extern:__joss_darwin_getsockopt_raw": {
       "family": "extern",
       "status": "pending",
@@ -4067,7 +4129,9 @@
       "family": "extern",
       "status": "pending",
       "callers": [
-        "std/sys/channel_events.posix.joss:__joss_channel_event_destroy"
+        "std/sys/channel_events.posix.joss:__joss_channel_event_destroy",
+        "std/system/generator.joss:JossGenerator_close",
+        "std/system/generator.joss:JossGenerator_produce"
       ],
       "variants": [
         {
@@ -5507,6 +5571,25 @@
         }
       ]
     },
+    "extern:joss_generator_is_valid": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/system/generator.joss:__joss_generator_checked",
+        "std/system/generator.joss:__joss_generator_iterable"
+      ],
+      "variants": [
+        {
+          "source": "std/system/generator.joss:joss_generator_is_valid",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "joss_generator_is_valid"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
     "extern:joss_i64_to_str": {
       "family": "extern",
       "status": "pending",
@@ -6538,6 +6621,7 @@
         "std/mem/byte_view.joss:__joss_view_base",
         "std/mem/byte_view.joss:__joss_view_storage",
         "std/mem/channel_owner.joss:__joss_channel_validate",
+        "std/mem/channel_owner.joss:__joss_generator_validate",
         "std/mem/managed_object.joss:__joss_managed_object_exception",
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
         "std/mem/managed_object.joss:__joss_managed_object_text",
@@ -7599,7 +7683,9 @@
       "status": "pending",
       "callers": [
         "std/http/runtime_helpers.joss:__joss_http_serve_concurrent",
-        "std/net/socket_events.windows.joss:__joss_worker_tcp_dispatch"
+        "std/net/socket_events.windows.joss:__joss_worker_tcp_dispatch",
+        "std/system/generator.joss:JossGenerator_next",
+        "std/system/generator.joss:JossGenerator_publish"
       ],
       "variants": [
         {
@@ -7619,7 +7705,9 @@
       "status": "pending",
       "callers": [
         "std/http/runtime_helpers.joss:__joss_http_serve_concurrent",
-        "std/net/socket_events.windows.joss:__joss_worker_tcp_send_once"
+        "std/net/socket_events.windows.joss:__joss_worker_tcp_send_once",
+        "std/system/generator.joss:JossGenerator_next",
+        "std/system/generator.joss:JossGenerator_publish"
       ],
       "variants": [
         {
@@ -8301,7 +8389,7 @@
       "status": "pending",
       "callers": [
         "ir:Lowerer.adaptMiddlewareCallback",
-        "ir:Lowerer.lowerClosureWithReceiver"
+        "ir:Lowerer.lowerClosureBody"
       ],
       "variants": [
         {
@@ -8489,7 +8577,7 @@
       "status": "pending",
       "callers": [
         "ir:Lowerer.lowerClassMethod",
-        "ir:Lowerer.lowerClosureWithReceiver",
+        "ir:Lowerer.lowerClosureBody",
         "ir:Lowerer.lowerMethod",
         "ir:Lowerer.synthesizeMainFunction"
       ],
@@ -8562,6 +8650,28 @@
         }
       ]
     },
+    "ir:Lowerer.lowerCallableBody": {
+      "family": "ir",
+      "status": "pending",
+      "callers": [
+        "ir:Lowerer.lowerClassMethod",
+        "ir:Lowerer.lowerClosureBody",
+        "ir:Lowerer.lowerMethod"
+      ],
+      "variants": [
+        {
+          "source": "pkg/ir/generator.go:Lowerer.lowerCallableBody",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "ir:Lowerer.lowerClosureBody"
+          ],
+          "references": [
+            "__joss_generator_create"
+          ]
+        }
+      ]
+    },
     "ir:Lowerer.lowerChannelSelect": {
       "family": "tasks",
       "status": "pending",
@@ -8597,7 +8707,8 @@
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
-            "ir:Lowerer.finishDefers"
+            "ir:Lowerer.finishDefers",
+            "ir:Lowerer.lowerCallableBody"
           ],
           "dynamic": [
             "NewFunction(mName)"
@@ -8605,20 +8716,21 @@
         }
       ]
     },
-    "ir:Lowerer.lowerClosureWithReceiver": {
+    "ir:Lowerer.lowerClosureBody": {
       "family": "ir",
       "status": "pending",
       "callers": [
-        "ir:Lowerer.lowerExpression"
+        "ir:Lowerer.lowerCallableBody"
       ],
       "variants": [
         {
-          "source": "pkg/ir/lower.go:Lowerer.lowerClosureWithReceiver",
+          "source": "pkg/ir/lower.go:Lowerer.lowerClosureBody",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
             "ir:Lowerer.allocateClosure",
-            "ir:Lowerer.finishDefers"
+            "ir:Lowerer.finishDefers",
+            "ir:Lowerer.lowerCallableBody"
           ],
           "references": [
             "joss_closure_env_get"
@@ -8653,13 +8765,13 @@
         "ir:Lowerer.lowerArgumentTail",
         "ir:Lowerer.lowerChannelSelect",
         "ir:Lowerer.lowerExpression",
-        "ir:Lowerer.lowerForeach",
         "ir:Lowerer.lowerIsset",
         "ir:Lowerer.lowerMiddlewareRegistration",
         "ir:Lowerer.lowerModelInstanceCall",
         "ir:Lowerer.lowerModelStaticCall",
         "ir:Lowerer.lowerStatement",
-        "ir:Lowerer.lowerStaticPropertyInitializer"
+        "ir:Lowerer.lowerStaticPropertyInitializer",
+        "ir:Lowerer.lowerYield"
       ],
       "variants": [
         {
@@ -8673,8 +8785,8 @@
             "ir:Lowerer.ensureBoolCond",
             "ir:Lowerer.ensureVirtualDispatchHelper",
             "ir:Lowerer.lowerClassMethod",
-            "ir:Lowerer.lowerClosureWithReceiver",
             "ir:Lowerer.lowerExpression",
+            "ir:Lowerer.lowerGeneratorMethod",
             "ir:Lowerer.lowerIsDecimal",
             "ir:Lowerer.lowerIsset",
             "ir:Lowerer.lowerMiddlewareRegistration",
@@ -8682,6 +8794,7 @@
             "ir:Lowerer.lowerModelStaticCall",
             "ir:Lowerer.lowerPlainInfix",
             "ir:Lowerer.lowerScalarMath",
+            "ir:Lowerer.lowerYield",
             "ir:Lowerer.promoteDecimal",
             "ir:Lowerer.unboxIfTyped"
           ],
@@ -8728,20 +8841,40 @@
         }
       ]
     },
-    "ir:Lowerer.lowerForeach": {
-      "family": "ir",
+    "ir:Lowerer.lowerForeachChannel": {
+      "family": "tasks",
       "status": "pending",
       "callers": [
-        "ir:Lowerer.lowerStatement"
+        "ir:Lowerer.lowerForeachValue"
       ],
       "variants": [
         {
-          "source": "pkg/ir/lower.go:Lowerer.lowerForeach",
+          "source": "pkg/ir/lower.go:Lowerer.lowerForeachChannel",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
-            "ir:Lowerer.lowerExpression",
+            "ir:Lowerer.unboxIfTyped"
+          ],
+          "references": [
+            "__joss_channel_next"
+          ]
+        }
+      ]
+    },
+    "ir:Lowerer.lowerForeachValue": {
+      "family": "values",
+      "status": "pending",
+      "callers": [
+        "ir:Lowerer.lowerGeneratorForeach"
+      ],
+      "variants": [
+        {
+          "source": "pkg/ir/lower.go:Lowerer.lowerForeachValue",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
             "ir:Lowerer.lowerForeachChannel",
+            "ir:Lowerer.lowerGeneratorStep",
             "ir:Lowerer.unboxIfTyped"
           ],
           "references": [
@@ -8755,22 +8888,60 @@
         }
       ]
     },
-    "ir:Lowerer.lowerForeachChannel": {
-      "family": "tasks",
+    "ir:Lowerer.lowerGeneratorForeach": {
+      "family": "ir",
+      "status": "pending",
+      "variants": [
+        {
+          "source": "pkg/ir/generator.go:Lowerer.lowerGeneratorForeach",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "ir:Lowerer.lowerForeachValue"
+          ],
+          "references": [
+            "__joss_generator_close",
+            "__joss_generator_iterable"
+          ]
+        }
+      ]
+    },
+    "ir:Lowerer.lowerGeneratorMethod": {
+      "family": "ir",
       "status": "pending",
       "callers": [
-        "ir:Lowerer.lowerForeach"
+        "ir:Lowerer.lowerExpression"
       ],
       "variants": [
         {
-          "source": "pkg/ir/lower.go:Lowerer.lowerForeachChannel",
+          "source": "pkg/ir/generator.go:Lowerer.lowerGeneratorMethod",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "dynamic": [
+            "CallInst.Callee(\"__joss_generator_\" + target)"
+          ]
+        }
+      ]
+    },
+    "ir:Lowerer.lowerGeneratorStep": {
+      "family": "ir",
+      "status": "pending",
+      "callers": [
+        "ir:Lowerer.lowerForeachValue"
+      ],
+      "variants": [
+        {
+          "source": "pkg/ir/generator.go:Lowerer.lowerGeneratorStep",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
             "ir:Lowerer.unboxIfTyped"
           ],
           "references": [
-            "__joss_channel_next"
+            "__joss_generator_advance"
+          ],
+          "dynamic": [
+            "CallInst.Callee(\"__joss_generator_\" + name)"
           ]
         }
       ]
@@ -8872,7 +9043,8 @@
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
-            "ir:Lowerer.finishDefers"
+            "ir:Lowerer.finishDefers",
+            "ir:Lowerer.lowerCallableBody"
           ],
           "dynamic": [
             "NewFunction(stmt.Name.Value)"
@@ -9146,7 +9318,6 @@
             "ir:Lowerer.lowerChannelSelect",
             "ir:Lowerer.lowerDefer",
             "ir:Lowerer.lowerExpression",
-            "ir:Lowerer.lowerForeach",
             "ir:Lowerer.lowerStatement",
             "ir:Lowerer.unboxIfTyped"
           ],
@@ -9180,6 +9351,26 @@
           ],
           "references": [
             "__joss_environment_boot"
+          ]
+        }
+      ]
+    },
+    "ir:Lowerer.lowerYield": {
+      "family": "ir",
+      "status": "pending",
+      "callers": [
+        "ir:Lowerer.lowerExpression"
+      ],
+      "variants": [
+        {
+          "source": "pkg/ir/generator.go:Lowerer.lowerYield",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "ir:Lowerer.lowerExpression"
+          ],
+          "references": [
+            "__joss_generator_emit"
           ]
         }
       ]
@@ -9341,8 +9532,9 @@
         "ir:Lowerer.convertMixedFloat",
         "ir:Lowerer.ensureVirtualDispatchHelper",
         "ir:Lowerer.lowerExpression",
-        "ir:Lowerer.lowerForeach",
         "ir:Lowerer.lowerForeachChannel",
+        "ir:Lowerer.lowerForeachValue",
+        "ir:Lowerer.lowerGeneratorStep",
         "ir:Lowerer.lowerStatement",
         "ir:Lowerer.promoteDecimal"
       ],
@@ -12881,6 +13073,8 @@
         "std/sys/worker_capacity.linux.joss:__joss_worker_query",
         "std/system/cron_scheduler.joss:JossCronScheduler_schedule",
         "std/system/cron_scheduler.joss:JossCronScheduler_shutdown",
+        "std/system/generator.joss:JossGenerator_close",
+        "std/system/generator.joss:JossGenerator_next",
         "std/system/worker_pool.joss:__joss_pool_start",
         "std/system/worker_pool.joss:__joss_pool_stop",
         "std/system/worker_tasks.joss:__joss_task_run",
@@ -13139,6 +13333,8 @@
         "std/mem/future_start.joss:__joss_future_start",
         "std/system/cron_scheduler.joss:JossCronScheduler_schedule",
         "std/system/cron_scheduler.joss:JossCronScheduler_shutdown",
+        "std/system/generator.joss:JossGenerator_close",
+        "std/system/generator.joss:JossGenerator_next",
         "symbol:async",
         "symbol:await",
         "symbol:joss_future_reserve",
@@ -16902,6 +17098,7 @@
         "std/mem/byte_view.joss:__joss_view_size",
         "std/mem/byte_view.joss:__joss_view_storage",
         "std/mem/channel_owner.joss:__joss_channel_validate",
+        "std/mem/channel_owner.joss:__joss_generator_validate",
         "std/mem/diagnostics.joss:__joss_host_Memory_arenaUsed",
         "std/mem/diagnostics.joss:__joss_host_Memory_gcCollect",
         "std/mem/diagnostics.joss:__joss_host_Memory_gcStats",
@@ -28141,7 +28338,7 @@
       "family": "tasks",
       "status": "partial",
       "callers": [
-        "ir:Lowerer.lowerForeach"
+        "ir:Lowerer.lowerForeachValue"
       ],
       "joss_owners": [
         "std/system/channel.joss:__joss_channel_iterable"
@@ -28258,6 +28455,7 @@
             "__joss_channel_validate"
           ],
           "references": [
+            "__joss_iterator_tag",
             "joss_storage_base"
           ]
         }
@@ -29748,6 +29946,128 @@
         }
       ]
     },
+    "symbol:__joss_generator_advance": {
+      "family": "system",
+      "status": "partial",
+      "callers": [
+        "ir:Lowerer.lowerGeneratorStep"
+      ],
+      "joss_owners": [
+        "std/system/generator.joss:__joss_generator_advance"
+      ],
+      "variants": [
+        {
+          "source": "std/system/generator.joss:__joss_generator_advance",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_generator_advance"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_generator_close": {
+      "family": "system",
+      "status": "partial",
+      "callers": [
+        "ir:Lowerer.lowerGeneratorForeach"
+      ],
+      "joss_owners": [
+        "std/system/generator.joss:__joss_generator_close"
+      ],
+      "variants": [
+        {
+          "source": "std/system/generator.joss:__joss_generator_close",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_generator_close"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_generator_create": {
+      "family": "system",
+      "status": "partial",
+      "callers": [
+        "ir:Lowerer.lowerCallableBody"
+      ],
+      "joss_owners": [
+        "std/system/generator.joss:__joss_generator_create"
+      ],
+      "variants": [
+        {
+          "source": "std/system/generator.joss:__joss_generator_create",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_generator_create"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_generator_emit": {
+      "family": "system",
+      "status": "partial",
+      "callers": [
+        "ir:Lowerer.lowerYield"
+      ],
+      "joss_owners": [
+        "std/system/generator.joss:__joss_generator_emit"
+      ],
+      "variants": [
+        {
+          "source": "std/system/generator.joss:__joss_generator_emit",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_generator_emit"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_generator_iterable": {
+      "family": "system",
+      "status": "partial",
+      "callers": [
+        "ir:Lowerer.lowerGeneratorForeach"
+      ],
+      "joss_owners": [
+        "std/system/generator.joss:__joss_generator_iterable"
+      ],
+      "variants": [
+        {
+          "source": "std/system/generator.joss:__joss_generator_iterable",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_generator_iterable"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_generator_validate": {
+      "family": "values",
+      "status": "partial",
+      "joss_owners": [
+        "std/mem/channel_owner.joss:__joss_generator_validate"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/channel_owner.joss:__joss_generator_validate",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_generator_validate"
+          ],
+          "references": [
+            "__joss_iterator_tag",
+            "joss_storage_base"
+          ]
+        }
+      ]
+    },
     "symbol:__joss_get_embedded_asset": {
       "family": "system",
       "status": "pending",
@@ -30057,6 +30377,32 @@
           ],
           "labels": [
             "__joss_init_static_globals"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_iterator_tag": {
+      "family": "values",
+      "status": "partial",
+      "callers": [
+        "std/mem/channel_owner.joss:__joss_channel_validate",
+        "std/mem/channel_owner.joss:__joss_generator_validate",
+        "symbol:__joss_channel_validate",
+        "symbol:__joss_generator_validate",
+        "symbol:joss_channel_is_valid",
+        "symbol:joss_generator_is_valid"
+      ],
+      "joss_owners": [
+        "std/mem/channel_owner.joss:__joss_iterator_tag"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/channel_owner.joss:__joss_iterator_tag",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_iterator_tag"
           ]
         }
       ]
@@ -36795,7 +37141,8 @@
         "native:Builder.emitSharedCode",
         "std/http/runtime_helpers.joss:__joss_http_serve_concurrent",
         "std/http/server.joss:HttpServer_delegate",
-        "std/system/cron_scheduler.joss:JossCronScheduler_schedule"
+        "std/system/cron_scheduler.joss:JossCronScheduler_schedule",
+        "std/system/generator.joss:JossGenerator_next"
       ],
       "variants": [
         {
@@ -36830,7 +37177,8 @@
         "native:Builder.emitExtendedRuntimeAndExceptions",
         "native:Builder.emitProgram",
         "native:Builder.emitSharedCode",
-        "std/system/cron_scheduler.joss:JossCronScheduler_shutdown"
+        "std/system/cron_scheduler.joss:JossCronScheduler_shutdown",
+        "std/system/generator.joss:JossGenerator_close"
       ],
       "variants": [
         {
@@ -36993,7 +37341,9 @@
       "status": "partial",
       "callers": [
         "native:nativeImage.needsSocketClose",
-        "std/sys/channel_events.posix.joss:__joss_channel_event_destroy"
+        "std/sys/channel_events.posix.joss:__joss_channel_event_destroy",
+        "std/system/generator.joss:JossGenerator_close",
+        "std/system/generator.joss:JossGenerator_produce"
       ],
       "joss_owners": [
         "std/net/socket_object.joss:__joss_close_tls_socket"
@@ -37021,7 +37371,7 @@
       "callers": [
         "ir:Lowerer.ensureBoolCond",
         "ir:Lowerer.finishDefers",
-        "ir:Lowerer.lowerForeach",
+        "ir:Lowerer.lowerForeachValue",
         "std/auth/aes128.joss:JossAES128_Init",
         "std/auth/aes128.joss:JossAESBlock_Init",
         "std/auth/aes128.joss:JossAESBlock_encrypt",
@@ -37590,7 +37940,7 @@
       "family": "values",
       "status": "partial",
       "callers": [
-        "ir:Lowerer.lowerForeach",
+        "ir:Lowerer.lowerForeachValue",
         "std/auth/crypto_host.joss:__joss_builtin_jwt_verify",
         "std/database/grandb_store.joss:__joss_grandb_ensure_store",
         "std/database/model_native.joss:Model_get",
@@ -38330,6 +38680,7 @@
             "joss_channel_is_valid"
           ],
           "references": [
+            "__joss_iterator_tag",
             "joss_storage_base"
           ]
         }
@@ -39429,6 +39780,32 @@
         }
       ]
     },
+    "symbol:joss_generator_is_valid": {
+      "family": "values",
+      "status": "partial",
+      "callers": [
+        "std/system/generator.joss:__joss_generator_checked",
+        "std/system/generator.joss:__joss_generator_iterable"
+      ],
+      "joss_owners": [
+        "std/mem/channel_owner.joss:__joss_generator_validate"
+      ],
+      "variants": [
+        {
+          "binding": "runtime",
+          "source": "std/mem/channel_owner.joss:__joss_generator_validate",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "joss_generator_is_valid"
+          ],
+          "references": [
+            "__joss_iterator_tag",
+            "joss_storage_base"
+          ]
+        }
+      ]
+    },
     "symbol:joss_i64_to_str": {
       "family": "values",
       "status": "partial",
@@ -39803,7 +40180,7 @@
       "family": "values",
       "status": "partial",
       "callers": [
-        "ir:Lowerer.lowerForeach"
+        "ir:Lowerer.lowerForeachValue"
       ],
       "joss_owners": [
         "std/mem/managed_map.joss:__joss_managed_map_key_at"
@@ -39830,7 +40207,7 @@
       "status": "partial",
       "callers": [
         "ir:Lowerer.ensureBoolCond",
-        "ir:Lowerer.lowerForeach"
+        "ir:Lowerer.lowerForeachValue"
       ],
       "joss_owners": [
         "std/mem/managed_map.joss:__joss_managed_map_length"
@@ -39928,7 +40305,7 @@
       "family": "values",
       "status": "partial",
       "callers": [
-        "ir:Lowerer.lowerForeach"
+        "ir:Lowerer.lowerForeachValue"
       ],
       "joss_owners": [
         "std/mem/managed_map.joss:__joss_managed_map_val_at"
@@ -41570,6 +41947,7 @@
         "std/mem/byte_view.joss:__joss_view_base",
         "std/mem/byte_view.joss:__joss_view_storage",
         "std/mem/channel_owner.joss:__joss_channel_validate",
+        "std/mem/channel_owner.joss:__joss_generator_validate",
         "std/mem/managed_object.joss:__joss_managed_object_exception",
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
         "std/mem/managed_object.joss:__joss_managed_object_text",
@@ -41581,12 +41959,14 @@
         "std/sys/desktop.windows.joss:__joss_desktop_open",
         "std/sys/process_launch.posix.joss:__joss_process_start",
         "symbol:__joss_channel_validate",
+        "symbol:__joss_generator_validate",
         "symbol:__joss_managed_object_exception",
         "symbol:__joss_managed_object_read_text",
         "symbol:__joss_managed_object_text",
         "symbol:__joss_view_storage",
         "symbol:joss_channel_is_valid",
         "symbol:joss_exception_receiver",
+        "symbol:joss_generator_is_valid",
         "symbol:joss_map_get_str",
         "symbol:joss_obj_get_field_str",
         "symbol:joss_obj_resolved_read_text"

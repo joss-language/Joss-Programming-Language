@@ -91,6 +91,32 @@ int $result = value()
 	}
 }
 
+func TestPrepareProgramSourceAndPlatformBuiltinPrecedence(t *testing.T) {
+	for _, tc := range []struct {
+		declaration, name string
+		kind              CallKind
+		result            typesystem.Kind
+	}{
+		{`public func values(int $n): mixed { yield $n }`, "values", CallKindFunction, typesystem.Mixed},
+		{`public func count(int $n): int { return $n }`, "count", CallKindFunction, typesystem.Int},
+		{`extern "C" library "sample" { public func close(int $fd): int; }`, "close", CallKindBuiltin, typesystem.Bool},
+	} {
+		p := parser.NewParser(parser.NewLexer(tc.declaration + "\nvar $result = " + tc.name + "(1)"))
+		program := p.ParseProgram()
+		if len(p.Errors()) != 0 {
+			t.Fatalf("parse %s: %v", tc.name, p.Errors())
+		}
+		env := NewEnvironment()
+		env.Builtins[tc.name] = Callable{Name: tc.name, ReturnType: typesystem.Type{Kind: typesystem.Bool}, Variadic: true}
+		prepared := PrepareProgram([]SourceUnit{{Path: "calls.joss", Program: program}}, env)
+		call := program.Statements[1].(*parser.LetStatement).Value.(*parser.CallExpression)
+		fact := prepared.Facts.ResolvedCalls[call]
+		if prepared.HasErrors() || fact.Kind != tc.kind || fact.ReturnType.Kind != tc.result {
+			t.Errorf("resolve %s: %+v, diagnostics %v", tc.name, fact, prepared.Diagnostics)
+		}
+	}
+}
+
 func TestPrepareProgramPreservesIntegerAbsReturnType(t *testing.T) {
 	p := parser.NewParser(parser.NewLexer(`var $value = abs(-42)`))
 	program := p.ParseProgram()

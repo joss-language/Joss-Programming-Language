@@ -20,14 +20,22 @@ private func __joss_channel_share(int $publish, int $stateSlot, int $request, in
     return true
 }
 
-private func __joss_channel_validate(int $channel) : bool {
-    guard ($channel >= 4194304 && $channel < 281474976710656 && $channel % 8 == 0) : {
+private func __joss_iterator_tag(int $address, int $owner) : bool {
+    guard ($address >= 4194304 && $address < 281474976710656 && $address % 8 == 0) : {
         return false
     }
     bool $valid = false
     unsafe {
-        explicit * int $tag = $channel
-        $valid = * $tag == joss_storage_base("JossNativeChannel")
+        explicit * int $tag = $address
+        $valid = * $tag == $owner
     }
     return $valid
+}
+
+private func __joss_channel_validate(int $channel): bool {
+    return __joss_iterator_tag($channel, joss_storage_base("JossNativeChannel"))
+}
+
+private func __joss_generator_validate(int $candidate): bool {
+    return __joss_iterator_tag($candidate, joss_storage_base("JossGenerator"))
 }

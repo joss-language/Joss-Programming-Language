@@ -5,12 +5,12 @@
 
 | Metric | Value |
 |---|---:|
-| Total tracked operations | 1480 |
+| Total tracked operations | 1497 |
 | Migrated operations | 2 |
 | Retired operations | 15 |
-| Partial operations | 420 |
-| Pending operations | 1043 |
-| Verified completion (migrated + retired) | 1.15% |
+| Partial operations | 428 |
+| Pending operations | 1052 |
+| Verified completion (migrated + retired) | 1.14% |
 | Go selection call sites (`go_selection`) | 2412 |
 | Raw manual emission call sites (`manual_emission`) | 0 |
 | Remaining emission allowlist entries (`native-emission-limits.json`) | 0 |
@@ -22,17 +22,17 @@
 | `byte` | primitive | `3.3` | `std/mem` | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | Distinguish byte offsets from characters and preserve embedded zeros and internal sentinels |
 | `database` | service | `3.5` | `std/database` | 12 | 0 | 0 | 10 | 2 | 3 | 1 | 11 | 0 | 0 | Preserve database dispatch, bindings and native CRUD effects |
 | `driver` | ABI | `5.2` | `std/compiler/native` | 49 | 0 | 0 | 0 | 49 | 7 | 4 | 41 | 151 | 0 | Select a supported destination and report unsupported targets explicitly |
-| `extern` | ABI | `5.2` | `std/compiler/native/abi` | 406 | 0 | 0 | 40 | 366 | 16 | 11 | 385 | 77 | 0 | Respect the declared external signature and target calling convention |
+| `extern` | ABI | `5.2` | `std/compiler/native/abi` | 410 | 0 | 0 | 40 | 370 | 16 | 11 | 389 | 77 | 0 | Respect the declared external signature and target calling convention |
 | `image` | format | `5.2` | `std/compiler/native/formats` | 46 | 0 | 0 | 0 | 46 | 1 | 3 | 43 | 1 | 0 | Preserve the target image format, relocations, imports and entry point |
 | `instructions` | ISA | `5.1` | `std/compiler/native/isa` | 167 | 0 | 1 | 1 | 165 | 71 | 46 | 65 | 226 | 0 | Select valid encodings and resolve registers, branch ranges and stack offsets |
-| `ir` | semantics | `5.1` | `std/compiler/lower.joss` | 34 | 0 | 0 | 0 | 34 | 0 | 0 | 34 | 0 | 0 | Lower resolved calls and synthetic symbols using the shared verified program |
+| `ir` | semantics | `5.1` | `std/compiler/lower.joss` | 38 | 0 | 0 | 0 | 38 | 0 | 0 | 38 | 0 | 0 | Lower resolved calls and synthetic symbols using the shared verified program |
 | `jit` | ABI | `5.2` | `std/compiler/native/image` | 55 | 0 | 0 | 0 | 55 | 9 | 6 | 46 | 2 | 0 | Publish executable text separately from writable data and release it once |
 | `memory` | primitive | `3.2` | `std/mem` | 55 | 0 | 0 | 23 | 32 | 26 | 27 | 26 | 282 | 0 | Preserve ownership, bounds and live roots across allocation and collection |
 | `server` | service | `3.5` | `std/http` | 22 | 1 | 0 | 7 | 14 | 4 | 5 | 17 | 95 | 0 | Server::start dispatches to HttpServer::start with isolated request state |
 | `socket` | primitive | `3.5` | `std/net` | 101 | 0 | 1 | 53 | 47 | 65 | 67 | 31 | 362 | 0 | Bind the requested address, preserve partial I/O progress and propagate cancellation |
-| `system` | primitive | `3.5` | `std/sys` | 188 | 0 | 1 | 80 | 107 | 93 | 87 | 93 | 454 | 0 | Return platform results and errors through the common Joss policy |
+| `system` | primitive | `3.5` | `std/sys` | 193 | 0 | 1 | 85 | 107 | 93 | 87 | 98 | 454 | 0 | Return platform results and errors through the common Joss policy |
 | `tasks` | service | `3.5` | `std/system` | 128 | 0 | 0 | 27 | 101 | 75 | 74 | 43 | 717 | 0 | Preserve task context, cancellation and result lifetime |
-| `values` | semantics | `3.4` | `std/mem` | 214 | 0 | 11 | 178 | 25 | 11 | 3 | 202 | 45 | 0 | Preserve value tags, conversions, comparisons and visible output |
+| `values` | semantics | `3.4` | `std/mem` | 218 | 0 | 11 | 181 | 26 | 11 | 3 | 206 | 45 | 0 | Preserve value tags, conversions, comparisons and visible output |
 | `websocket` | service | `3.5` | `std/websocket` | 2 | 1 | 0 | 1 | 0 | 0 | 0 | 2 | 0 | 0 | Transfer the upgraded socket once and preserve frame and callback order |
 
 ## Remaining Emission & Assembly Allowlist
@@ -47,6 +47,6 @@
 |---|---:|---:|
 | `go.plugin` | 27 | 27 |
 | `go.unsafe` | 8 | 8 |
-| `joss.extern` | 376 | 376 |
+| `joss.extern` | 380 | 380 |
 | `joss.plugin` | 2 | 2 |
 | `joss.unsafe` | 320 | 406 |

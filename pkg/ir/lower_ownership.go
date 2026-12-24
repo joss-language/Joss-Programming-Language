@@ -245,6 +245,10 @@ func (l *Lowerer) lowerResource(class, name string, stmts []parser.Statement, pa
 // callees. Save the pending transfer, leave the handler, perform the cleanup
 // once and resume the saved transfer. A throwing cleanup reaches its parent.
 func (l *Lowerer) lowerCleanupScope(stmts []parser.Statement, params []*parser.Parameter, cleanup func() error) error {
+	return l.lowerWithCleanup(func() error { return l.lowerStatements(stmts, params) }, cleanup)
+}
+
+func (l *Lowerer) lowerWithCleanup(lowerBody, cleanup func() error) error {
 	fn, outer := l.currentFn, l.currBlock
 	slot := func(t Type, name string) *TempValue {
 		ptr := fn.NewTemp(PtrType(t), name)
@@ -259,7 +263,7 @@ func (l *Lowerer) lowerCleanupScope(stmts []parser.Statement, params []*parser.P
 	l.currBlock = fn.NewBlock("cleanup_body")
 	previous := l.deferred.lexical
 	l.deferred.lexical = true
-	err := l.lowerStatements(stmts, params)
+	err := lowerBody()
 	l.deferred.lexical = previous
 	if err != nil {
 		return err

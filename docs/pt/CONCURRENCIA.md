@@ -273,13 +273,13 @@ recibido: listo
 
 ## 8. Funções geradoras e `yield`
 
-Uma **função geradora** permite produzir uma sequência de valores preguiçosamente (*lazy evaluation*) sob demanda, suspendendo sua execução após cada `yield` e retomando-a exatamente nesse ponto quando o próximo elemento for solicitado.
+Uma função com `yield` devolve um gerador. O corpo começa a executar quando `foreach` pede o primeiro elemento ou quando você chama `->next()`. Cada `yield` suspende a execução até o próximo pedido. Declare o retorno como `mixed` ou `JossGenerator` e passe os argumentos por valor.
 
-O Joss suporta:
-- `yield $valor`: Emite um valor.
-- `yield $clave => $valor`: Emite um par chave-valor.
-- Consumo direto mediante um laço `foreach`.
-- Inspeção manual mediante métodos da instância devolvida: `->current()`, `->next()`, `->key()`, `->valid()`.
+`yield $valor` atribui chaves inteiras a partir de zero. `yield $clave => $valor` preserva a chave explícita sem avançar o contador. Você também pode emitir `null`, `false` e `0`. Um `yield` sem valor emite `null`.
+
+Para percorrer o gerador manualmente, chame `->next()`, verifique `->valid()` e leia `->key()` e `->current()`. Antes do primeiro avanço e depois do último elemento, `->valid()` devolve `false`. Se interromper o percurso manual, chame `->close()`. É seguro repetir o fechamento.
+
+`foreach` fecha o gerador ao terminar, inclusive em caso de `break`, `return` ou exceção. O fechamento executa os blocos `defer` pendentes. Se o produtor lançar uma exceção, o consumidor a receberá ao pedir o elemento.
 
 <!-- joss-run: ["0: 10", "1: 20", "2: 30"] -->
 ```joss

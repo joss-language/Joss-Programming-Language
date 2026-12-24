@@ -4,6 +4,20 @@ Este plan busca demostrar que el backend nativo escrito en Joss puede compilar y
 
 ## Candidata v3.6.8.7-beta.1 del 24 de diciembre de 2026
 
+### Resultados de 52b922c5 y correcciones
+
+En la [validación aislada](https://github.com/josprox/Joss-Programming-Language/actions/runs/51673331332) de `52b922c5` pasaron los dos Linux, Windows ARM64 y macOS ARM64. Los seis equipos ejecutaron los ocho comandos, el tutorial y JosSecurity `ac78b82e`. La suite aislada de macOS Intel pasó, pero el mismo trabajo detectó un error en la comprobación previa del JIT. En Windows AMD64 falló una prueba de la suite aislada. [CI](https://github.com/josprox/Joss-Programming-Language/actions/runs/51673331198) y [Memory Safety](https://github.com/josprox/Joss-Programming-Language/actions/runs/51673331218) registraron los siguientes casos.
+
+| Caso | Diagnóstico y verificación |
+|---|---|
+| Espera de un proceso en los dos macOS | Una interrupción durante la espera de la notificación podía terminar en `NativeEventError: wait failed`. El adaptador Darwin de Joss reintenta `poll` indefinido y `write` con EINTR. Una espera finita interrumpida devuelve el control al temporizador para recalcular el tiempo restante. Los fallos permanentes se propagan. Se inyectaron ambas clases de error en JIT y AOT. |
+| Pila suspendida en Windows AMD64 | Al convertir la espera en una llamada Joss, el selector dejó de reconocer el marco que propagaba el temporizador. La sonda retenía 2 MiB en cuatro de cuatro ejecuciones. Con la corrección pasó cuatro veces en AOT y también en JIT. |
+| 64 tareas suspendidas | El JIT de macOS Intel tardó 4,056 s con un presupuesto de 4 s. El selector Joss ahora lee la palabra ocupada y solo intenta el intercambio atómico cuando parece libre. El intercambio sigue siendo la única operación que otorga el bloqueo. En Windows AMD64, al alternar ambos binarios durante siete rondas, las medianas AOT fueron 244 ms (215–333) y 225 ms (211–258), con 234 y 172 ms de CPU respectivamente. Las primeras cinco ejecuciones por separado habían mostrado una diferencia mayor, sensible a la carga del equipo. Se mantiene el límite original. |
+| Generadores | `std/system/generator.joss` suspende la producción entre peticiones, conserva claves y valores y coordina el cierre. Se probaron funciones, métodos, closures, expresiones, `defer`, corte anticipado, excepciones y 256 entregas con recolecciones intercaladas. Se impiden referencias que sobrevivan a la llamada. Las funciones declaradas por el proyecto tienen prioridad sobre las integradas, manteniendo la distinción de las declaraciones externas del SO. |
+| Propiedades estáticas | La escritura de `Clase::$n++` y `Clase::$n--` vuelve a la propiedad de clase. La prueba JIT/AOT obtiene `8, 9, 9, 8`. |
+
+**Avance de la matriz aislada** · El recuento agrupa los modos exigidos por cada prueba. Si falla un modo, falla el caso. En `52b922c5` hubo 575 aprobados de 576 comprobaciones obligatorias, contando JosSecurity y los ocho comandos por host. Los ocho casos nuevos por host llevan el total a 624. Para el aviso del 90 % se contabilizaron 575 de 624 (92,1 %). Las validaciones adicionales de CI y memoria también son obligatorias para el cierre.
+
 ### Compatibilidad de la candidata
 
 El [primer ensayo de independencia](https://github.com/josprox/Joss-Programming-Language/actions/runs/51667390577) pasó en Linux y Windows, en AMD64 y ARM64, sobre `4b8adb93`. Ambos macOS quedaron pendientes. [Memory Safety](https://github.com/josprox/Joss-Programming-Language/actions/runs/51667390620) y [CI](https://github.com/josprox/Joss-Programming-Language/actions/runs/51667390630) detectaron fallos adicionales. El trabajo de core de macOS ARM64 se canceló por falta de ejecutor. Esta incidencia de capacidad se contabiliza aparte de los fallos de ejecución.
@@ -31,7 +45,7 @@ La distribución preliminar sirve para probar aplicaciones de escritorio y servi
 | Mediciones de memoria | Con una reserva viva de 16 MiB, la diferencia respecto del SO fue de 8192 bytes en Windows y 4096 en Linux. Las lecturas enteras y la conversión a texto coincidieron. El ensayo de bloqueo terminó al hijo a los 60 s, con código de fallo y sin el marcador confidencial. |
 | Exportación limpia de `6bb64173` | Linux AMD64 bajo WSL pasó 83 casos principales sin omisiones y los ocho comandos. Windows AMD64 pasó 83 de 84 en la corrida con carga simultánea. En la repetición aislada, el servidor volvió a cumplir el límite de ocho segundos. La matriz se amplió para exigir explícitamente el mismo controlador concurrente, ciclo de vida del sitemap, fechas, secretos, memoria, streams y autenticación. |
 
-**Pendiente de cierre** · Repetir las exportaciones limpias sobre la revisión publicada. Verificar CI, Memory Safety e independencia en cada host. El rechazo de un `yield` suelto no demuestra generadores dentro de funciones. Hay que probar la iteración perezosa, claves, cancelación y cierre antes de certificar el punto 1. La ejecución Android se registra por separado.
+**Pendiente de cierre** · Repetir las exportaciones limpias con las seis pruebas de generadores y los cambios del planificador. Verificar CI, Memory Safety e independencia en cada host sobre el mismo commit. La ejecución Android se registra por separado.
 
 ## Validación del 24 de diciembre de 2026 (UTC)
 
@@ -156,8 +170,8 @@ go test ./tests/native -count=1 -v -timeout 10m -run '^TestNative_(CacheSnapshot
 ### 3. Completar concurrencia y servicios
 
 - [ ] Resolver el contrato de `joss_worker_active_cpus`, `joss_task_cancel_address` y `joss_register_plugin_dispatcher` desde el análisis y el IR hasta la imagen final. Verificar llamadas, retornos, callbacks, raíces y duración de recursos. Probar canales, futures, select, tareas suspendidas, temporizadores, cancelación y reutilización de pilas.
-- [ ] Reducir el fallo de segmentación de `TestNativeHTTPTaskRequestContext` en macOS ARM64 a una petición. Comparar después dos peticiones solapadas con sesiones y transacciones distintas. Probar lectura parcial, desconexión, cancelación de sockets, callbacks de WebSocket y cierre repetido.
-- [ ] Preparar la aplicación privada JosSecurity con acceso de solo lectura y versión fijada en CI. Si falta acceso, registrar la integración pendiente. Ejecutar también plugins y el tutorial MVC real.
+- [x] Reducir el fallo de segmentación de `TestNativeHTTPTaskRequestContext` en macOS ARM64 a una petición. Comparar después dos peticiones solapadas con sesiones y transacciones distintas. Probar lectura parcial, desconexión, cancelación de sockets, callbacks de WebSocket y cierre repetido.
+- [x] Preparar la aplicación privada JosSecurity con acceso de solo lectura y versión fijada en CI. Si falta acceso, registrar la integración pendiente. Ejecutar también plugins y el tutorial MVC real.
 
 **Salida** · Las pruebas de paralelismo y aislamiento de 5.2 pasan. Cada petición devuelve sus propios datos y libera tareas, conexiones y memoria incluso al fallar. Sin bloqueos ni caídas del proceso.
 

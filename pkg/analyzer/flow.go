@@ -42,37 +42,24 @@ func statementTerminatesCallable(statement parser.Statement) bool {
 	}
 }
 
-func hasYield(node interface{}) bool {
+// HasYield reports whether this callable suspends. A nested function
+// literal belongs to its own callable, never to the enclosing producer.
+func HasYield(body *parser.BlockStatement) bool {
+	return body != nil && hasYield(body)
+}
+
+func hasYield(node parser.Node) bool {
 	if node == nil {
 		return false
 	}
-	switch n := node.(type) {
-	case *parser.BlockStatement:
-		for _, stmt := range n.Statements {
-			if hasYield(stmt) {
-				return true
-			}
-		}
-	case *parser.ExpressionStatement:
-		return hasYield(n.Expression)
-	case *parser.YieldExpression:
+	if _, ok := node.(*parser.YieldExpression); ok {
 		return true
-	case *parser.WhileStatement:
-		return hasYield(n.Body)
-	case *parser.GuardStatement:
-		return hasYield(n.Body)
-	case *parser.DoWhileStatement:
-		return hasYield(n.Body)
-	case *parser.ForeachStatement:
-		return hasYield(n.Body)
-	case *parser.TryCatchStatement:
-		return hasYield(n.TryBlock) || hasYield(n.CatchBlock)
-	case *parser.TernaryExpression:
-		return hasYield(n.True) || hasYield(n.False)
-	case *parser.BlockExpression:
-		return hasYield(n.Block)
 	}
-	return false
+	found := false
+	parser.WalkBodyChildren(node, true, func(child parser.Node) {
+		found = found || hasYield(child)
+	})
+	return found
 }
 
 func blockTerminatesCallable(block *parser.BlockStatement) bool {

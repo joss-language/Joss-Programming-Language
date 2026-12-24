@@ -1,0 +1,34 @@
+// A Go-hosted JIT can receive signals while a child is exiting or a
+// worker is being preempted. Only EINTR permits repeating these calls.
+extern "C" library "c" {
+private func __joss_darwin_event_poll(int $record, int $count, int $timeout): int
+private func __joss_darwin_event_write(int $fd, int $data, int $bytes): int
+private func __joss_darwin_event_errno(): int
+}
+
+private func __joss_pipe_wait(int $record, int $count, int $timeout): int {
+    int $status = - 1
+    while (true) {
+        $status = (__joss_darwin_event_poll($record, $count, $timeout) << 32) >> 32
+        ($status >= 0 || __joss_mem_read_u32_le(__joss_darwin_event_errno()) != 4) ? {
+            break
+        }
+        // The timer service recomputes the remaining time from its
+        // monotonic deadline. Never restart a full finite timeout.
+        ($timeout >= 0) ? {
+            return 0
+        }
+    }
+    return $status
+}
+
+private func __joss_pipe_write(int $fd, int $data, int $bytes) : int {
+    int $written = - 1
+    while (true) {
+        $written = __joss_darwin_event_write($fd, $data, $bytes)
+        ($written >= 0 || __joss_mem_read_u32_le(__joss_darwin_event_errno()) != 4) ? {
+            break
+        }
+    }
+    return $written
+}

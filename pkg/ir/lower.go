@@ -425,7 +425,7 @@ func (l *Lowerer) lowerMethod(stmt *parser.MethodStatement) error {
 	}
 
 	if stmt.Body != nil {
-		if err := l.lowerStatements(stmt.Body.Statements, stmt.Parameters); err != nil {
+		if err := l.lowerCallableBody(stmt.Body, stmt.Parameters, false); err != nil {
 			return err
 		}
 	}
@@ -492,7 +492,7 @@ func (l *Lowerer) lowerClassMethod(className string, stmt *parser.MethodStatemen
 	}
 
 	if stmt.Body != nil {
-		if err := l.lowerStatements(stmt.Body.Statements, stmt.Parameters); err != nil {
+		if err := l.lowerCallableBody(stmt.Body, stmt.Parameters, false); err != nil {
 			return err
 		}
 	}
@@ -1097,6 +1097,13 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 		return err
 	}
 
+	if l.usesGenerators() && (iterVal.Type().Kind == TypeKindMixed || iterVal.Type().Equal(generatorType())) {
+		return l.lowerGeneratorForeach(s, iterVal)
+	}
+	return l.lowerForeachValue(s, iterVal, nil)
+}
+
+func (l *Lowerer) lowerForeachValue(s *parser.ForeachStatement, iterVal, isGenerator Value) error {
 	feID := l.foreachCounter
 	l.foreachCounter++
 
@@ -1125,6 +1132,17 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 			isChannel = channel
 			lengthReady = l.newDetachedBlock("foreach_length_ready_")
 		}
+		iterator := isChannel
+		if isGenerator != nil {
+			if isChannel != nil {
+				stream := l.currentFn.NewTemp(TypeBool, "foreach_is_stream")
+				l.currBlock.AddInstruction(&BinaryInst{Dest: stream, Op: OpOr, Left: isChannel, Right: isGenerator})
+				iterator = stream
+			} else {
+				iterator = isGenerator
+				lengthReady = l.newDetachedBlock("foreach_length_ready_")
+			}
+		}
 		isMapRtTemp := l.currentFn.NewTemp(TypeBool, fmt.Sprintf("fe_ismap_%d", feID))
 		isMapRt = isMapRtTemp
 		l.currBlock.AddInstruction(&CallRuntimeInst{
@@ -1137,7 +1155,7 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 		if lengthReady != nil {
 			l.currBlock.AddInstruction(&StoreInst{Val: NewConstInt(0, TypeI64), Ptr: lenPtr})
 			collection := l.currentFn.NewBlock("foreach_collection_length_")
-			l.currBlock.SetTerminator(&BranchTerminator{Cond: isChannel, TrueBlock: lengthReady, FalseBlock: collection})
+			l.currBlock.SetTerminator(&BranchTerminator{Cond: iterator, TrueBlock: lengthReady, FalseBlock: collection})
 			l.currBlock = collection
 		}
 
@@ -1245,8 +1263,13 @@ func (l *Lowerer) lowerForeach(s *parser.ForeachStatement) error {
 	curIdx := l.currentFn.NewTemp(TypeI64, fmt.Sprintf("fe_idx_%d", feID))
 	l.currBlock.AddInstruction(&LoadInst{Dest: curIdx, Ptr: idxPtr})
 	var channelBody *BasicBlock
-	if isChannel != nil {
+	if isChannel != nil || isGenerator != nil {
 		channelBody = l.newDetachedBlock("foreach_iteration_")
+	}
+	if isGenerator != nil {
+		l.lowerGeneratorStep(isGenerator, iterVal, valPtr, keyPtr, channelBody, afterBlock)
+	}
+	if isChannel != nil {
 		l.lowerForeachChannel(isChannel, iterVal, curIdx, valPtr, keyPtr, channelBody, afterBlock)
 	}
 	cmpTemp := l.currentFn.NewTemp(TypeBool, fmt.Sprintf("fe_cmp_%d", feID))
@@ -2150,13 +2173,21 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				l.writeCapture(varName, newVal)
 			}
 		} else if member, ok := e.Left.(*parser.MemberExpression); ok {
-			if objVal, err := l.lowerExpression(member.Left); err == nil {
-				l.currBlock.AddInstruction(&StoreFieldInst{
-					Val:       newVal,
-					Obj:       objVal,
-					FieldName: member.Property.Value,
-				})
+			if member.Token.Type == parser.DOUBLE_COLON {
+				if ident, named := member.Left.(*parser.Identifier); named {
+					if global := l.ensureStaticPropertyGlobal(ident.Value, member.Property.Value); global != nil {
+						value := l.unboxIfTyped(l.boxIfMixed(newVal, global.Type), global.Type)
+						l.currBlock.AddInstruction(&GlobalStoreInst{GlobalName: global.Name, Val: value})
+						return origVal, nil
+					}
+				}
+				return nil, fmt.Errorf("lowering: invalid static postfix target %s", member.String())
 			}
+			objVal, err := l.lowerExpression(member.Left)
+			if err != nil {
+				return nil, err
+			}
+			l.currBlock.AddInstruction(&StoreFieldInst{Val: newVal, Obj: objVal, FieldName: member.Property.Value})
 		}
 		return origVal, nil
 
@@ -2166,6 +2197,8 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		}
 		return NewConstInt(0, TypeI64), nil
 
+	case *parser.YieldExpression:
+		return l.lowerYield(e)
 	case *parser.FunctionLiteral:
 		return l.lowerFunctionLiteral(e, TypeUnknown, true)
 
@@ -2857,6 +2890,11 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			}
 		}
 
+		if receiverObj != nil && resolvedMethodStmt == nil && len(e.Arguments) == 0 {
+			if result, ok := l.lowerGeneratorMethod(receiverObj, calleeName); ok {
+				return result, nil
+			}
+		}
 		if receiverObj != nil && calleeName == "GranDB_table" {
 			if targetFn, _, mStmt, found := l.resolveClassMethod("GranDB", "setTable"); found {
 				calleeName = targetFn
@@ -3135,7 +3173,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		if source == nil {
 			source = sourceFunction
 		}
-		if source != nil && !isBuiltin && !isHost && !isPrimitive && !knownReturn {
+		if source != nil && !isBuiltin && !isHost && !isPrimitive && (!knownReturn || l.generatorBody(source.Body)) {
 			retType = l.inferMethodReturnType(source)
 		}
 		if requestSession {
@@ -3980,7 +4018,7 @@ func (l *Lowerer) closureCaptures(e *parser.FunctionLiteral, savedLocals map[str
 				}
 			}
 		default:
-			walkASTChildren(node, false, walk)
+			parser.WalkBodyChildren(node, false, walk)
 		}
 	}
 	walk(e)
@@ -3992,6 +4030,10 @@ func (l *Lowerer) lowerFunctionLiteral(e *parser.FunctionLiteral, resultABI Type
 }
 
 func (l *Lowerer) lowerClosureWithReceiver(e *parser.FunctionLiteral, resultABI Type, boxCaptureless bool, owner string) (Value, error) {
+	return l.lowerClosureBody(e, resultABI, boxCaptureless, owner, false)
+}
+
+func (l *Lowerer) lowerClosureBody(e *parser.FunctionLiteral, resultABI Type, boxCaptureless bool, owner string, producer bool) (Value, error) {
 	closureID := l.closureCounter
 	l.closureCounter++
 	closureName := fmt.Sprintf("__closure_%d", closureID)
@@ -4017,7 +4059,7 @@ func (l *Lowerer) lowerClosureWithReceiver(e *parser.FunctionLiteral, resultABI 
 	savedClosureCaptured := l.activeClosureCaptured
 	savedClosureEnv := l.activeClosureEnv
 	savedDeferred := l.deferred
-	l.deferred = deferState{}
+	l.deferred = deferState{lexical: producer}
 	defer func() { l.deferred = savedDeferred }()
 
 	fields := make(map[string]typesystem.Type)
@@ -4081,7 +4123,7 @@ func (l *Lowerer) lowerClosureWithReceiver(e *parser.FunctionLiteral, resultABI 
 	}
 
 	if e.Body != nil {
-		if err := l.lowerStatements(e.Body.Statements, e.Parameters); err != nil {
+		if err := l.lowerCallableBody(e.Body, e.Parameters, producer); err != nil {
 			l.currentFn = savedFn
 			l.currBlock = savedBlock
 			l.varLocals = savedLocals
@@ -4272,124 +4314,9 @@ func walkASTNode(node parser.Node, skipClosures bool, visit func(parser.Node)) {
 		return
 	}
 	visit(node)
-	walkASTChildren(node, skipClosures, func(child parser.Node) {
+	parser.WalkBodyChildren(node, skipClosures, func(child parser.Node) {
 		walkASTNode(child, skipClosures, visit)
 	})
-}
-
-func walkASTChildren(node parser.Node, skipClosures bool, walk func(parser.Node)) {
-	switch v := node.(type) {
-	case *parser.BlockStatement:
-		for _, s := range v.Statements {
-			walk(s)
-		}
-	case *parser.RegionStatement:
-		walk(v.Capacity)
-		if v.Body != nil {
-			walk(v.Body)
-		}
-	case *parser.DeferStatement:
-		walk(v.Body)
-	case *parser.ExpressionStatement:
-		walk(v.Expression)
-	case *parser.ReturnStatement:
-		walk(v.ReturnValue)
-	case *parser.LetStatement:
-		walk(v.Value)
-	case *parser.MultiLetStatement:
-		for _, d := range v.Declarations {
-			walk(d.Value)
-		}
-	case *parser.EchoStatement:
-		walk(v.Value)
-	case *parser.ThrowStatement:
-		walk(v.Value)
-	case *parser.GuardStatement:
-		walk(v.Condition)
-		walk(v.Body)
-	case *parser.AssignExpression:
-		walk(v.Left)
-		walk(v.Value)
-	case *parser.InfixExpression:
-		walk(v.Left)
-		walk(v.Right)
-	case *parser.PrefixExpression:
-		walk(v.Right)
-	case *parser.PostfixExpression:
-		walk(v.Left)
-	case *parser.BlockExpression:
-		walk(v.Block)
-	case *parser.TernaryExpression:
-		walk(v.Condition)
-		walk(v.True)
-		walk(v.False)
-	case *parser.CallExpression:
-		walk(v.Function)
-		for _, a := range v.Arguments {
-			walk(a)
-		}
-	case *parser.NewExpression:
-		for _, a := range v.Arguments {
-			walk(a)
-		}
-	case *parser.IssetExpression:
-		for _, a := range v.Arguments {
-			walk(a)
-		}
-	case *parser.EmptyExpression:
-		walk(v.Argument)
-	case *parser.IsExpression:
-		walk(v.Left)
-	case *parser.MatchExpression:
-		walk(v.Subject)
-		for _, arm := range v.Arms {
-			for _, k := range arm.Keys {
-				walk(k)
-			}
-			walk(arm.Value)
-		}
-	case *parser.MemberExpression:
-		walk(v.Left)
-	case *parser.IndexExpression:
-		walk(v.Left)
-		walk(v.Index)
-	case *parser.SpreadExpression:
-		walk(v.Expression)
-	case *parser.NamedArgument:
-		walk(v.Value)
-	case *parser.ReferenceExpression:
-		walk(v.Target)
-	case *parser.ArrayLiteral:
-		for _, el := range v.Elements {
-			walk(el)
-		}
-	case *parser.MapLiteral:
-		for k, val := range v.Pairs {
-			walk(k)
-			walk(val)
-		}
-	case *parser.WhileStatement:
-		walk(v.Condition)
-		walk(v.Body)
-	case *parser.DoWhileStatement:
-		walk(v.Body)
-		walk(v.Condition)
-	case *parser.ForeachStatement:
-		walk(v.Iterable)
-		walk(v.Body)
-	case *parser.SelectStatement:
-		for _, arm := range v.Cases {
-			walk(arm.Comm)
-			walk(arm.Body)
-		}
-	case *parser.TryCatchStatement:
-		walk(v.TryBlock)
-		walk(v.CatchBlock)
-	case *parser.FunctionLiteral:
-		if !skipClosures && v.Body != nil {
-			walk(v.Body)
-		}
-	}
 }
 
 func (l *Lowerer) inferMethodReturnType(stmt *parser.MethodStatement) Type {
@@ -4399,6 +4326,9 @@ func (l *Lowerer) inferMethodReturnType(stmt *parser.MethodStatement) Type {
 func (l *Lowerer) inferMethodReturnTypeVisited(stmt *parser.MethodStatement, visited map[*parser.MethodStatement]bool) Type {
 	if stmt == nil {
 		return TypeI64
+	}
+	if l.generatorBody(stmt.Body) {
+		return generatorType()
 	}
 	if lit := strings.TrimSpace(stmt.ReturnType.Literal); lit != "" {
 		return l.mapType(lit)

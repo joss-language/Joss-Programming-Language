@@ -488,7 +488,8 @@ private func buildRawAllocHelper() : NativeMachineFunction {
 }
 
 private func buildSpinLockHelper() : NativeMachineFunction {
-    // arg0 = lock pointer (8 bytes); acquires via real hardware atomic exchange
+    // The exchange alone grants ownership. While the word is busy, readers
+    // share its cache line instead of taking it away from the lock holder.
     int $frameBytes = 16
     int $a0 = $this->abi->argRegs [0]
     array<NativeMachineInstruction> $entry = [
@@ -496,6 +497,8 @@ private func buildSpinLockHelper() : NativeMachineFunction {
     mInst("mach.jmp", [mOpLabel("spin")])
     ]
     array<NativeMachineInstruction> $spin = [
+    mInst("mach.load_mem", [mOpReg($this->scratchA), mOpReg($a0), mOpImm(0)]),
+    mInst("mach.cmp_imm_jcc", [mOpReg($this->scratchA), mOpImm(0), mOpLabel("spin")], 64, 1),
     mInst("mach.mov_imm", [mOpReg($this->scratchB), mOpImm(1)]),
     mInst("mach.atomic_xchg", [mOpReg($this->scratchA), mOpReg($a0), mOpReg($this->scratchB)]),
     mInst("mach.cmp_imm_jcc", [mOpReg($this->scratchA), mOpImm(0), mOpLabel("spin")], 64, 1),
@@ -750,7 +753,9 @@ while ($bIdx < count($fn->blocks)) {
         (!$hasWait && $workerCalls && $inst->opcode == "call" && $this->isWaitCall($fn->name, $inst->callee)) ? {
             $hasWait = true
         }
-        ($workerCalls && $inst->opcode == "extern_call" && $inst->callee == "joss_timer_wait") ? {
+        // A worker timer is lowered to a Joss call before instruction
+        // selection. Its caller is still in the contiguous parked range.
+        ($workerCalls && (($inst->opcode == "extern_call" && $inst->callee == "joss_timer_wait") || ($inst->opcode == "call" && $inst->callee == "__joss_worker_delay"))) ? {
             $forwardsTimer = true
         }
         ($inst->opcode == "call_indirect") ? {

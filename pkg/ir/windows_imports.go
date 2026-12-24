@@ -52,6 +52,14 @@ var windowsImports = map[string]windowsImport{
 // immutable. A synthetic path alone cannot grant authority to an application.
 func externExportName(unit analyzer.SourceUnit, stmt *parser.ExternLibraryStatement, fn *parser.MethodStatement) (string, error) {
 	name := fn.Name.Value
+	if unit.Path == darwinPipeSource && unit.Authority.AllowsRaw(unit.Path, unit.Program) && stmt.LibraryPath == "c" && stmt.ABI == "C" && fn.Visibility == "private" {
+		switch name {
+		case "__joss_darwin_event_errno":
+			return "__error", nil
+		case "__joss_darwin_event_poll", "__joss_darwin_event_write":
+			return strings.TrimPrefix(name, "__joss_darwin_event_"), nil
+		}
+	}
 	if unit.Path == "<std/sys/process_task.darwin.joss>" && unit.Authority.AllowsRaw(unit.Path, unit.Program) && stmt.LibraryPath == "c" && stmt.ABI == "C" && fn.Visibility == "private" && name == "__joss_darwin_close_queue" {
 		return "close", nil
 	}

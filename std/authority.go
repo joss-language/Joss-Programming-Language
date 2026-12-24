@@ -22,7 +22,7 @@ func needsRawMemory(module string) bool {
 		"system/worker_capacity.joss", "sys/worker_capacity.linux.joss", "sys/worker_capacity.windows.joss", "sys/worker_capacity.darwin.joss",
 		"sys/worker_capacity.linux-amd64.joss", "sys/worker_capacity.linux-arm64.joss",
 		"mem/scheduler_events.joss", "mem/channel_owner.joss",
-		"sys/timer.posix.joss", "sys/timer.linux.joss", "sys/timer.darwin.joss", "sys/channel_events.windows.joss", "sys/channel_events.posix.joss", "sys/channel_pipe.linux.joss", "sys/process_events.windows.joss", "sys/process_events.linux.joss", "sys/process_events.darwin.joss", "sys/process_wait.posix.joss",
+		"sys/timer.posix.joss", "sys/timer.linux.joss", "sys/timer.darwin.joss", "sys/channel_events.windows.joss", "sys/channel_events.posix.joss", "sys/channel_pipe.linux.joss", "sys/channel_pipe.darwin.joss", "sys/process_events.windows.joss", "sys/process_events.linux.joss", "sys/process_events.darwin.joss", "sys/process_wait.posix.joss",
 		"sys/process_task.posix.joss", "sys/process_task.linux.joss", "sys/process_task.darwin.joss",
 		"sys/process_launch.posix.joss", "sys/process_launch.linux.joss", "sys/io_unavailable.joss", "sys/io_async.linux.joss", "sys/io_async.darwin.joss",
 		"sys/abi.posix.joss", "sys/entropy.linux.joss", "sys/entropy.darwin.joss", "sys/entropy.windows.joss", "sys/process_launch.darwin.joss", "sys/file_overlapped.windows.joss", "sys/file_aio.darwin.joss", "sys/file_open.windows.joss", "sys/file_open.posix.joss", "sys/directory.posix.joss", "sys/file_control.darwin.joss", "sys/file_control.linux.joss", "sys/file_control.windows.joss",
@@ -30,7 +30,7 @@ func needsRawMemory(module string) bool {
 		"sys/file_syscalls.linux-amd64.joss", "sys/file_syscalls.linux-arm64.joss",
 		"sys/desktop.windows.joss", "sys/os.joss", "sys/file_reader.joss", "sys/environment.posix.joss", "sys/environment.windows.joss", "sys/tcp_address.linux.joss", "sys/linux.joss",
 		"sys/tcp_syscalls.linux-amd64.joss", "sys/tcp_syscalls.linux-arm64.joss",
-		"system/cache.joss", "system/channel.joss", "system/events.joss", "system/io_streams.joss", "strings/utf8.joss",
+		"system/cache.joss", "system/channel.joss", "system/generator.joss", "system/events.joss", "system/io_streams.joss", "strings/utf8.joss",
 		"compiler/native/host/bridge.joss":
 		return true
 	}

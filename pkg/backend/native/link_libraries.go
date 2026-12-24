@@ -347,6 +347,11 @@ func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[strin
 			if err != nil {
 				return nil, err
 			}
+		} else if target.OS == "darwin" {
+			prog, err = ir.LinkDarwinPipe(prog)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	integer, floating := numericTextUses(prog)

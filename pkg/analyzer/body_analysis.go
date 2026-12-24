@@ -104,12 +104,25 @@ func (a *Analyzer) analyzeCallable(parameters []*parser.Parameter, body *parser.
 	a.inConstructor = inConstructor
 	defer func() { a.inConstructor = previousInConstructor }()
 	local := newScope(parent)
+	generator := HasYield(body)
+	if generator && returnType.Kind != typesystem.Unknown && !a.assignableExpression(returnType, typesystem.Type{Kind: typesystem.Class, Name: "JossGenerator"}, nil) {
+		a.add("JOSS-TYPE-008", diagnostics.SeverityError, a.file, body.Token,
+			fmt.Sprintf("A generator cannot return the declared type `%s`.", returnType.String()),
+			"A call to a generator produces a suspended iterator.",
+			"Declare the generator return type as mixed or JossGenerator.")
+	}
 	if className != "" {
 		local.put(&symbol{Name: "this", Type: typesystem.Type{Kind: typesystem.Class, Name: className}, Kind: symbolImplicit, Used: true, Synthetic: true})
 	}
 	for _, parameter := range parameters {
 		if parameter == nil || parameter.Name == nil {
 			continue
+		}
+		if generator && parameter.ByReference {
+			a.add("JOSS-REF-005", diagnostics.SeverityError, a.file, parameter.Name.Token,
+				fmt.Sprintf("A generator cannot retain reference parameter `$%s`.", parameter.Name.Value),
+				"The producer can run after the caller has released its temporary reference.",
+				"Pass the value by copy or yield the updated value.")
 		}
 		if parameter.ByReference && parameter.DefaultValue != nil {
 			a.add("JOSS-REF-006", diagnostics.SeverityError, a.file, parameter.Name.Token,

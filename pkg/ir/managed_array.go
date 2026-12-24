@@ -71,6 +71,8 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 		{"__joss_future_cancelled", nil, 0, TypeVoid},
 		{"__joss_channel_share", nil, 4, TypeBool},
 		{"__joss_channel_validate", []string{"joss_channel_is_valid"}, 1, TypeBool},
+		{"__joss_iterator_tag", nil, 2, TypeBool},
+		{"__joss_generator_validate", []string{"joss_generator_is_valid"}, 1, TypeBool},
 		{"__joss_sched_event_pool", nil, 2, TypeI64},
 		{"__joss_managed_arena_sync", nil, 2, TypeI64},
 		{"__joss_managed_arena_switch", nil, 3, TypeVoid},
@@ -168,7 +170,7 @@ func EmitManagedRuntime(prog *Program, referenced func(...string) bool, label fu
 			source = futureStartSource
 		} else if entry.name == "__joss_sched_event_pool" {
 			source = schedulerEventsSource
-		} else if entry.name == "__joss_request_publish" || entry.name == "__joss_channel_share" || entry.name == "__joss_channel_validate" {
+		} else if entry.name == "__joss_request_publish" || entry.name == "__joss_channel_share" || entry.name == "__joss_channel_validate" || entry.name == "__joss_iterator_tag" || entry.name == "__joss_generator_validate" {
 			source = channelOwnerSource
 		} else if entry.name == "__joss_managed_leaf_bytes" || entry.name == "__joss_bytes_new" || entry.name == "__joss_mutex_new" || entry.name == "__joss_parse_statm_pages" {
 			source = managedLeafSource

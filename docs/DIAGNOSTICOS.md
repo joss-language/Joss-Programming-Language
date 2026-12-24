@@ -104,6 +104,38 @@ Al capturar `throw new Exception("error", 77)`, puedes llamar a `$e->getMessage(
 | `JOSS-REF-005` | Referencias | Intento de almacenar, capturar en closure, retornar o hacer escapar una referencia. | Una referencia solo vive durante la llamada; para devolver datos usa `return`. |
 | `JOSS-REF-006` | Referencias | Parámetro `ref` declarado con un valor por defecto. | Los parámetros por referencia no admiten valores por defecto; quita el `= valor`. |
 
+### Parámetros y retorno de un generador
+
+El generador puede seguir activo cuando termine la llamada. Retener un parámetro `ref` produciría una referencia caducada (`JOSS-REF-005`).
+
+<!-- joss-error: JOSS-REF-005 -->
+```joss
+public func sequence(ref int $value): mixed {
+    yield $value
+}
+```
+
+El tipo de retorno describe el generador. Declarar `int` para un generador de enteros produce `JOSS-TYPE-008`.
+
+<!-- joss-error: JOSS-TYPE-008 -->
+```joss
+public func sequence(int $value): int {
+    yield $value
+}
+```
+
+Pasa el valor por copia y declara el retorno como `mixed` o `JossGenerator`.
+
+<!-- joss-run: ["7"] -->
+```joss
+public func sequence(int $value): mixed {
+    yield $value
+}
+foreach (sequence(7) as $item) {
+    print($item)
+}
+```
+
 ---
 
 ## 4. Control de flujo, linter y plantillas

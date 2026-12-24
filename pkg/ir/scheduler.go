@@ -130,6 +130,7 @@ func channelEventLibrary(osName, source string) func() (*analyzer.PreparedProgra
 const windowsEventSource = "<std/sys/channel_events.windows.joss>"
 const posixEventSource = "<std/sys/channel_events.posix.joss>"
 const linuxPipeSource = "<std/sys/channel_pipe.linux.joss>"
+const darwinPipeSource = "<std/sys/channel_pipe.darwin.joss>"
 const posixABISource = "<std/sys/abi.posix.joss>"
 
 var linuxPipeLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
@@ -145,6 +146,22 @@ func LinkLinuxPipe(prog *Program) (*Program, error) {
 		runtimeEntry{"__joss_pipe_write", linuxPipeSource, TypeI64, []Type{TypeI64, TypeI64, TypeI64}},
 		runtimeEntry{"__joss_pipe_close", linuxPipeSource, TypeI64, []Type{TypeI64}},
 	)
+}
+
+var darwinPipeLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
+	env := analyzer.NewEnvironment()
+	for _, name := range []string{"__joss_binary_length", "__joss_bit_and"} {
+		env.Builtins[name] = analyzer.Callable{Name: name, ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
+	}
+	paths := map[string]bool{darwinPipeSource: true, "<std/mem/byte_view.joss>": true}
+	return prepareEmbeddedUnits("Darwin channel pipe", paths, env, std.GetStdlibUnitsForTarget("darwin", "amd64"))
+})
+
+func LinkDarwinPipe(prog *Program) (*Program, error) {
+	return linkRuntimeGroup(prog, darwinPipeLibrary,
+		runtimeEntry{"__joss_pipe_wait", darwinPipeSource, TypeI64, []Type{TypeI64, TypeI64, TypeI64}},
+		runtimeEntry{"__joss_pipe_write", darwinPipeSource, TypeI64, []Type{TypeI64, TypeI64, TypeI64}},
+		runtimeEntry{"__joss_mem_read_u32_le", "<std/mem/byte_view.joss>", TypeI64, []Type{TypeI64}})
 }
 
 var windowsEvents = channelEventLibrary("windows", windowsEventSource)

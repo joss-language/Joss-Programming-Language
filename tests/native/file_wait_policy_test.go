@@ -7,6 +7,58 @@ import (
 	"testing"
 )
 
+// Exercise the real Darwin adapter even on a host without Darwin signals.
+// The finite wait must return to the timer service to recalculate its deadline.
+func TestNativeDarwinPipeInterruption(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "std", "sys", "channel_pipe.darwin.joss"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body, ok := strings.Cut(string(src), "}")
+	if !ok {
+		t.Fatal("missing Darwin pipe declarations")
+	}
+	body = strings.NewReplacer(
+		"__joss_pipe_wait", "waitEvent",
+		"__joss_pipe_write", "writeEvent",
+		"__joss_darwin_event_poll", "pollOnce",
+		"__joss_darwin_event_write", "writeOnce",
+		"__joss_mem_read_u32_le(__joss_darwin_event_errno())", "lastError()",
+	).Replace(body)
+	source := body + `
+public class WaitTrace {
+    public static int $polls = 0
+    public static int $writes = 0
+    public static int $error = 4
+}
+private func lastError(): int { return WaitTrace::$error }
+private func pollOnce(int $record, int $count, int $timeout): int {
+    WaitTrace::$polls++
+    guard ($record == 8 && $count == 1) : { throw "bad poll arguments" }
+    return WaitTrace::$polls < 3 ? 4294967295 : 1
+}
+private func writeOnce(int $fd, int $data, int $bytes): int {
+    WaitTrace::$writes++
+    guard ($fd == 7 && $data == 9 && $bytes == 1) : { throw "bad write arguments" }
+    return WaitTrace::$writes < 3 ? -1 : 1
+}
+print(waitEvent(8,1,-1))
+print(WaitTrace::$polls)
+print(writeEvent(7,9,1))
+print(WaitTrace::$writes)
+WaitTrace::$polls = 0
+print(waitEvent(8,1,10))
+print(WaitTrace::$polls)
+WaitTrace::$error = 9
+WaitTrace::$writes = 0
+print(waitEvent(8,1,-1))
+print(writeEvent(7,9,1))
+print(WaitTrace::$polls)
+print(WaitTrace::$writes)
+`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "1 3 1 3 0 1 -1 -1 2 1")
+}
+
 // Inject errors that regular files and short-lived children rarely produce.
 // The policy is the actual std source. Only the OS operations are simulated.
 func TestNativeFileAndProcessWaitInterruption(t *testing.T) {

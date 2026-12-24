@@ -104,6 +104,38 @@ When you catch `throw new Exception("error", 77)`, you can call `$e->getMessage(
 | `JOSS-REF-005` | References | Attempt to store, capture in a closure, return, or let a reference escape. | A reference only lives during the call; to return data use `return`. |
 | `JOSS-REF-006` | References | `ref` parameter declared with a default value. | Reference parameters do not accept default values; remove `= valor`. |
 
+### Generator parameters and return type
+
+A generator can outlive the call. Retaining a `ref` parameter would leave a dangling reference (`JOSS-REF-005`).
+
+<!-- joss-error: JOSS-REF-005 -->
+```joss
+public func sequence(ref int $value): mixed {
+    yield $value
+}
+```
+
+The return type describes the generator. Declaring `int` for a generator of integers triggers `JOSS-TYPE-008`.
+
+<!-- joss-error: JOSS-TYPE-008 -->
+```joss
+public func sequence(int $value): int {
+    yield $value
+}
+```
+
+Pass the argument by value and declare the return type as `mixed` or `JossGenerator`.
+
+<!-- joss-run: ["7"] -->
+```joss
+public func sequence(int $value): mixed {
+    yield $value
+}
+foreach (sequence(7) as $item) {
+    print($item)
+}
+```
+
 ---
 
 ## 4. Control flow, linter, and templates

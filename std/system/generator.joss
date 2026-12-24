@@ -1,0 +1,153 @@
+// A channel transports readiness independently of the yielded value.
+// In particular, null, false and zero are all valid items.
+extern "C" library "" {
+private func joss_generator_is_valid(mixed $candidate): bool
+}
+
+// A producer starts on the first next(). Publishing waits for demand before
+// the following statement can run. Only the consumer controls the lifetime.
+public class JossGenerator {
+    private mixed $body = null
+    private mixed $task = null
+    private mixed $ready = null
+    private mixed $demand = null
+    private mixed $item = null
+    private mixed $index = null
+    private int $sequence = 0
+    private bool $available = false
+    private bool $finished = false
+    private bool $advancing = false
+
+    Init(mixed $body) {
+        $this->body = $body
+    }
+
+    public func produce(): void {
+        mixed $ready = $this->ready
+        mixed $body = $this->body
+        try {
+            $body($this)
+        }  catch ($error) {
+            close($ready)
+            throw $error
+        }
+        close($ready)
+    }
+
+    public func publish(bool $keyed, mixed $key, mixed $value): bool {
+        ($keyed) ? {
+            $this->index = $key
+        } : {
+            $this->index = $this->sequence
+            $this->sequence++
+        }
+        $this->item = $value
+        mixed $demand = $this->demand
+        send($this->ready, true)
+        return recv($demand) === true
+    }
+
+    public func next(): void {
+        ($this->finished) ? {
+            return
+        }
+        guard (!$this->advancing) : {
+            throw "Generator: recursive next"
+        }
+        $this->advancing = true
+        $this->available = false
+        ($this->task == null) ? {
+            $this->ready = make_chan(1)
+            $this->demand = make_chan(1)
+            JossGenerator $source = $this
+            $this->task = async {
+                $source->produce()
+                return true
+            }
+        } : {
+            send($this->demand, true)
+        }
+        mixed $ready = recv($this->ready)
+        $this->advancing = false
+        ($ready === true) ? {
+            $this->available = true
+        } : {
+            $this->close()
+        }
+    }
+
+    public func valid(): bool {
+        return $this->available
+    }
+
+    public func current(): mixed {
+        return $this->item
+    }
+
+    public func key(): mixed {
+        return $this->index
+    }
+
+    public func close(): void {
+        ($this->finished) ? {
+            return
+        }
+        $this->finished = true
+        $this->available = false
+        mixed $task = $this->task
+        ($task != null) ? {
+            close($this->demand)
+        }
+        $this->task = null
+        $this->item = null
+        $this->index = null
+        $this->body = null
+        $this->ready = null
+        $this->demand = null
+        ($task != null) ? {
+            await($task)
+        }
+    }
+}
+
+public func __joss_generator_create(mixed $body) : JossGenerator {
+    return new JossGenerator($body)
+}
+
+public func __joss_generator_emit(JossGenerator $source, bool $keyed, mixed $key, mixed $value) : bool {
+    return $source->publish($keyed, $key, $value)
+}
+
+public func __joss_generator_iterable(mixed $value) : bool {
+    return joss_generator_is_valid($value)
+}
+
+private func __joss_generator_checked(mixed $value): JossGenerator {
+    guard (joss_generator_is_valid($value)) : {
+        throw "Generator: invalid iterator"
+    }
+    JossGenerator $source = $value
+    return $source
+}
+
+public func __joss_generator_advance(mixed $value): bool {
+    JossGenerator $source = __joss_generator_checked($value)
+    $source->next()
+    return $source->valid()
+}
+
+public func __joss_generator_valid(mixed $value): bool {
+    return __joss_generator_checked($value)->valid()
+}
+
+public func __joss_generator_current(mixed $value): mixed {
+    return __joss_generator_checked($value)->current()
+}
+
+public func __joss_generator_key(mixed $value): mixed {
+    return __joss_generator_checked($value)->key()
+}
+
+public func __joss_generator_close(mixed $value): void {
+    __joss_generator_checked($value)->close()
+}

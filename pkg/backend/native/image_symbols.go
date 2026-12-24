@@ -105,7 +105,7 @@ func internalRuntimeSymbol(symbol string) bool {
 		return true
 	case "joss_future_cancel_store", "joss_future_cancel_release", "joss_future_reserve", "joss_future_rollback", "__joss_sched_spawn":
 		return true
-	case "joss_channel_share_request", "joss_channel_is_valid", "joss_future_wait_lock", "joss_future_wait_unlock", "joss_future_publish":
+	case "joss_channel_share_request", "joss_channel_is_valid", "joss_generator_is_valid", "joss_future_wait_lock", "joss_future_wait_unlock", "joss_future_publish":
 		return true
 	case "__joss_os_alloc_pages", "__joss_os_free_pages":
 		return true

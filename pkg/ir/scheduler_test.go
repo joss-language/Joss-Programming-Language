@@ -58,6 +58,28 @@ func TestChannelEventOwners(t *testing.T) {
 	}
 }
 
+func TestDarwinPipeOwners(t *testing.T) {
+	prog := NewProgram("events")
+	linked, err := LinkDarwinPipe(prog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prog.Functions) != 0 || len(linked.Functions) != 3 {
+		t.Fatal("unexpected Darwin pipe linkage")
+	}
+	for _, name := range []string{"__joss_pipe_wait", "__joss_pipe_write"} {
+		fn := linked.Functions[name]
+		if fn == nil || fn.SourceFile != darwinPipeSource || len(fn.Params) != 3 {
+			t.Fatalf("unexpected Darwin pipe owner for %s", name)
+		}
+	}
+	bad := NewProgram("foreign")
+	bad.AddFunction(NewFunction("__joss_pipe_wait", TypeI64))
+	if _, err := LinkDarwinPipe(bad); err == nil {
+		t.Fatal("accepted foreign wait owner")
+	}
+}
+
 func TestFutureCancelOwner(t *testing.T) {
 	p := NewProgram("cancel")
 	linked, err := LinkFutureCancellation(p)

@@ -104,6 +104,38 @@ Ao capturar `throw new Exception("error", 77)`, você pode chamar `$e->getMessag
 | `JOSS-REF-005` | Referências | Tentativa de armazenar, capturar em closure, retornar ou fazer escapar uma referência. | Uma referência só vive durante a chamada; para devolver dados use `return`. |
 | `JOSS-REF-006` | Referências | Parâmetro `ref` declarado com um valor padrão. | Os parâmetros por referência não admitem valores padrão; remova o `= valor`. |
 
+### Parâmetros e retorno de um gerador
+
+Um gerador pode continuar ativo depois da chamada. Reter um parâmetro `ref` deixaria uma referência inválida (`JOSS-REF-005`).
+
+<!-- joss-error: JOSS-REF-005 -->
+```joss
+public func sequence(ref int $value): mixed {
+    yield $value
+}
+```
+
+O tipo de retorno descreve o gerador. Declarar `int` para um gerador de inteiros produz `JOSS-TYPE-008`.
+
+<!-- joss-error: JOSS-TYPE-008 -->
+```joss
+public func sequence(int $value): int {
+    yield $value
+}
+```
+
+Passe o argumento por valor e declare o retorno como `mixed` ou `JossGenerator`.
+
+<!-- joss-run: ["7"] -->
+```joss
+public func sequence(int $value): mixed {
+    yield $value
+}
+foreach (sequence(7) as $item) {
+    print($item)
+}
+```
+
 ---
 
 ## 4. Controle de fluxo, linter e templates

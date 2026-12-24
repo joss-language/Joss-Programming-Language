@@ -4323,6 +4323,171 @@ func jitAndAOTStreams(t *testing.T, cli, dir string) (string, string) {
 	return aot, ae
 }
 
+func TestDifferential_GeneratorIteration(t *testing.T) {
+	const source = `public func values(int $n): mixed {
+    int $i = 0
+    while ($i < $n) { yield $i * 3; $i++ }
+    yield "marker" => 21
+    yield 30
+}
+foreach (values(3) as $key => $value) {
+    print($key)
+    print($value)
+}
+`
+	const want = "0 0 1 3 2 6 marker 21 3 30"
+	out, ok, diagnostics := runInterpreterWithUnits(t, source, nil)
+	if !ok || diagnostics != "" || strings.Join(strings.Fields(out), " ") != want {
+		t.Errorf("core output=%q diagnostics=%s", out, diagnostics)
+	}
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, want)
+}
+
+func TestDifferential_GeneratorExpressions(t *testing.T) {
+	const source = `public func terms(): mixed {
+    var $pair = [(yield 11), (yield 13)]
+    print(intval($pair[0]) + intval($pair[1]))
+}
+public func cycle(): JossGenerator {
+    while ((yield true)) { break }
+}
+foreach (terms() as $term) { print($term) }
+foreach (cycle() as $flag) { print($flag) }
+`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "11 13 24 true")
+}
+
+func TestDifferential_GeneratorLifetime(t *testing.T) {
+	const source = `private func lazy(): mixed {
+    print("started")
+    defer { print("clean") }
+    yield null
+    yield "flag" => false
+    yield 0
+    yield
+    print("unreachable")
+}
+mixed $unused = lazy()
+$unused->close()
+var $g = lazy()
+print("created")
+print($g->valid())
+$g->next()
+print($g->valid())
+print($g->key())
+print($g->current() === null)
+$g->next()
+print($g->key())
+print($g->current() === false)
+$g->next()
+print($g->key())
+print($g->current() === 0)
+$g->next()
+print($g->current() === null)
+$g->close()
+$g->close()
+$g->next()
+print($g->valid())
+print($g->current() === null)
+print(Memory::gcStats()["active_threads"] == 0)
+`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "created false started true 0 true flag true 1 true true clean false true true")
+}
+
+func TestDifferential_GeneratorCleanup(t *testing.T) {
+	const source = `private func inner(int $n): mixed {
+    defer { print("inner") }
+    yield $n
+    throw "producer"
+}
+private func outer(int $n): mixed {
+    defer { print("outer") }
+    foreach (inner($n) as $j) { yield $j }
+}
+private func first(): mixed {
+    foreach (inner(7) as $v) { return $v }
+    return null
+}
+foreach (outer(12) as $value) { print($value); break }
+try {
+    foreach (inner(1) as $n) { print($n) }
+    print("unreachable")
+} catch ($ex) { print(strval($ex)) }
+try {
+    foreach (inner(2) as $m) { throw "consumer" }
+} catch ($bad) { print(strval($bad)) }
+print(first())
+print(Memory::gcStats()["active_threads"] == 0)
+`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "12 inner outer 1 inner producer inner consumer inner 7 true")
+}
+
+func TestDifferential_GeneratorCapturesAndMixedInputs(t *testing.T) {
+	const source = `private func itemKey(int $n): string { return "k" . $n }
+public class SequenceFixture {
+    public int $factor = 5
+    public func values(int $end): mixed {
+        int $i=0
+        while ($i < $end) {
+            yield itemKey($i) => $i * $this->factor
+            $i++
+        }
+    }
+}
+private func dump(mixed $data): void {
+    foreach ($data as $k => $v) {
+        ($v === 5) ? { continue }
+        print($k)
+        print($v)
+    }
+}
+var $object = new SequenceFixture()
+dump($object->values(3))
+int $captured = 41
+var $factory = func(int $increment): mixed {
+    yield $captured + $increment
+}
+dump($factory(1))
+dump([1,2])
+dump({"ok":3})
+var $ch = make_chan(2)
+send($ch,"chan")
+close($ch)
+dump($ch)
+`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "k0 0 k2 10 0 42 0 1 1 2 ok 3 0 chan")
+}
+
+func TestDifferential_GeneratorRetainsPublishedItems(t *testing.T) {
+	const source = `private func pairs(): mixed {
+    int $i = 0
+    while ($i < 256) {
+        yield [$i, $i + 1]
+        $i++
+    }
+}
+int $total = 0
+foreach (pairs() as $key => $pair) {
+    ($key % 31 == 0) ? { Memory::gcCollect() }
+    $total += intval($pair[1])
+}
+print($total)
+`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "32896")
+}
+
+func TestDifferential_StaticPostfixUsesPropertySlot(t *testing.T) {
+	const source = `public class StaticCount {
+    public static int $n = 8
+}
+print(StaticCount::$n++)
+print(StaticCount::$n)
+print(StaticCount::$n--)
+print(StaticCount::$n)
+`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "8 9 9 8")
+}
+
 func TestDifferential_MissingFileIsNotAStream(t *testing.T) {
 	// Darwin returns ENOENT (2) with carry set. Treating it as a valid
 	// descriptor would let the environment loader read and close stderr.

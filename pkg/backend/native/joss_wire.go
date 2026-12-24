@@ -835,6 +835,17 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 		case *ir.GlobalStoreInst:
 			item.callee = concrete.GlobalName
 		case *ir.ExternCallInst:
+			if concrete.LibraryPath == "c" && fn.SourceFile == "<std/sys/channel_events.posix.joss>" && prog.Functions["__joss_pipe_create"] == nil && (concrete.Symbol == "poll" || concrete.Symbol == "write") {
+				name := "__joss_pipe_wait"
+				if concrete.Symbol == "write" {
+					name = "__joss_pipe_write"
+				}
+				if f := prog.Functions[name]; f == nil || f.SourceFile != "<std/sys/channel_pipe.darwin.joss>" || len(f.Params) != len(item.args) {
+					return nil, fmt.Errorf("JOSS-WIRE-005: invalid Darwin pipe ABI for %s", concrete.Symbol)
+				}
+				item.op, item.callee, mayThrow = "call", name, true
+				break
+			}
 			if concrete.LibraryPath == "c" && fn.SourceFile == "<std/sys/channel_events.posix.joss>" && prog.Functions["__joss_pipe_create"] != nil && fn.Name != "__joss_worker_timeout" {
 				owner := map[string]string{"pipe": "__joss_pipe_create", "poll": "__joss_pipe_wait", "write": "__joss_pipe_write", "close": "__joss_pipe_close"}[concrete.Symbol]
 				if f := prog.Functions[owner]; f == nil || f.SourceFile != "<std/sys/channel_pipe.linux.joss>" || len(f.Params) != len(item.args) {

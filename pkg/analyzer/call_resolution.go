@@ -12,7 +12,11 @@ func (a *Analyzer) inferCall(call *parser.CallExpression, current *scope) typesy
 	a.checkMemoryAccess(call.Function, true)
 	if identifier, ok := call.Function.(*parser.Identifier); ok {
 		name := identifier.Value
-		if builtin, exists := a.environment.Builtins[name]; exists {
+		// A source function shadows the builtin, as in core and lowering.
+		// Raw platform imports (send/recv/close) are not source overrides.
+		function, declared := a.functions[name]
+		_, external := a.externs[name]
+		if builtin, exists := a.environment.Builtins[name]; exists && (!declared || external) {
 			if name == "len" || name == "count" {
 				if len(call.Arguments) != 1 {
 					a.callArityError(builtin, len(call.Arguments), identifier.Token)
@@ -62,7 +66,7 @@ func (a *Analyzer) inferCall(call *parser.CallExpression, current *scope) typesy
 			}
 			return returnType
 		}
-		if function, exists := a.functions[name]; exists {
+		if declared {
 			if function.callable.Visibility == "private" && function.file != a.file {
 				a.add("JOSS-ACCESS-001", diagnostics.SeverityError, a.file, identifier.Token,
 					fmt.Sprintf("Function `%s` is private to `%s`.", name, function.file),

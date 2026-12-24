@@ -480,6 +480,9 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	// channel: native channel events, locks, and select operations
 	"joss_channel_event_register": domainChannel,
 	"__joss_pipe_create":          domainChannel,
+	"__joss_darwin_event_poll":    domainChannel,
+	"__joss_darwin_event_write":   domainChannel,
+	"__joss_darwin_event_errno":   domainChannel,
 	"__joss_pipe_wait":            domainChannel,
 	"__joss_pipe_write":           domainChannel,
 	"__joss_pipe_close":           domainChannel,
@@ -491,6 +494,7 @@ var internalPrivilegedSymbols = map[string]privilegedDomain{
 	"__joss_channel_share":        domainChannel,
 	"__joss_channel_validate":     domainChannel,
 	"joss_channel_share_request":  domainChannel,
+	"joss_generator_is_valid":     domainChannel,
 	"joss_channel_is_valid":       domainChannel,
 	"joss_channel_lock_new":       domainChannel,
 	"__joss_channel_operation":    domainChannel,

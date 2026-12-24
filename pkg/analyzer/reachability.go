@@ -481,6 +481,14 @@ func (ctx *reachabilityContext) scanNode(node parser.Node) {
 		ctx.scanUsageReferences(node)
 	}
 	switch n := node.(type) {
+	case *parser.YieldExpression:
+		// A producer owns its key and value expressions, including calls
+		// that are reachable only after the consumer asks for an item.
+		ctx.scanNode(n.Key)
+		ctx.scanNode(n.Value)
+		for _, name := range []string{"create", "emit", "iterable", "advance", "valid", "current", "key", "close"} {
+			ctx.markFunctionLive("__joss_generator_" + name)
+		}
 	case *parser.DecimalLiteral:
 		ctx.graph.RuntimeCapabilities[CapDecimal] = true
 	case *parser.ExpressionStatement:
