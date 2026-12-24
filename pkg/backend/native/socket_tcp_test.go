@@ -72,10 +72,9 @@ func TestAMD64SocketTCPEmitsResolverAndConnectPerPlatform(t *testing.T) {
 			}
 		} else if target.OS == "linux" {
 			code := socketOwnerCode(t, img, "__joss_linux_connect_once")
-			// The declarative ABI stages the syscall number in the first
-			// outgoing slot and reloads it into RAX immediately before syscall.
-			if !bytes.Contains(code, []byte{0x41, 0xBA, 42, 0, 0, 0, 0x4c, 0x89, 0x94, 0x24, 0, 0, 0, 0}) ||
-				!bytes.Contains(code, []byte{0x48, 0x8b, 0x84, 0x24, 0, 0, 0, 0, 0x0f, 0x05}) {
+			// The selector loads the number directly into EAX after the
+			// arguments. Require mov eax, 42 and syscall to be adjacent.
+			if !bytes.Contains(code, []byte{0xb8, 42, 0, 0, 0, 0x0f, 0x05}) {
 				t.Error("linux-amd64 Socket::tcp missing connect syscall 42")
 			}
 		} else {
@@ -153,7 +152,9 @@ func TestARM64SocketTCPEmitsResolverAndConnectPerPlatform(t *testing.T) {
 			}
 		} else {
 			code := socketOwnerCode(t, img, "__joss_linux_connect_once")
-			if !bytes.Contains(code, []byte{0x6e, 0x19, 0x80, 0xd2}) || !bytes.Contains(code, []byte{0xe8, 3, 0x40, 0xf9, 1, 0, 0, 0xd4}) {
+			// mov x8, #203 immediately followed by svc #0. A reload from
+			// [sp] would alias the caller's saved registers on small frames.
+			if !bytes.Contains(code, []byte{0x68, 0x19, 0x80, 0xd2, 1, 0, 0, 0xd4}) {
 				t.Errorf("%s missing connect syscall 203 in x8", target)
 			}
 			if target.OS == "android" {

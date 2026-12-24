@@ -13,6 +13,7 @@ import (
 )
 
 const josSecurityDir = "ejemplos/Joss-Red-JosSecurity/"
+const josSecurityTest = "TestNativeJosSecurityFullProjectCompilationAndExecution"
 
 // Test fixtures are opt-in and never available to the final CLI probes.
 func suiteInput(name string) bool {
@@ -67,6 +68,9 @@ var integrationTests = []string{
 	"TestNative_CacheSnapshotSurvivesRequestReset",
 	"TestNative_MemorySessionSnapshotsEvictLeastRecentlyUsed",
 	"TestNative_MemoryCollectionWaitsForActiveArena",
+	"TestNative_MemoryWatchdogRearmsAfterRecovery",
+	"TestNative_SmallMapsUseSparseStorage",
+	"TestNative_MemoryDiagnosticsAndLeakGuard",
 	"TestNativeHeapReleaseIncludesRecycledSlabs",
 	"TestNativeClassTagLiteralIdentity",
 	"TestNativeSharedRequestPromotion",
@@ -81,16 +85,32 @@ var integrationTests = []string{
 	"TestNativeWorkerThreadIsolation",
 	"TestNativeWorkerPoolWakeAndShutdown",
 	"TestNativeSystemNowUsesPureJossOwner",
+	"TestDifferential_DateTimeZoneOffsets",
+	"TestNativeBuildRejectsRetiredBackends",
 	"TestNativeWebApp_TutorialWeb_LiveHTTP",
+	"TestNativeHTTPTaskRequestContext",
+	"TestNativeHTTPWorkersIsolateOverlappingRequests",
+	"TestNativeHTTPWorkersSeparateTransactions",
+	"TestNativeHTTPProgressWithPartialRequest",
+	"TestNativeHTTPConcurrentSameRouteWebSocketPublish",
+	"TestDifferential_SitemapRequestOwnership",
 	"TestNativeWebSocketConnectionCallbacks",
 	"TestNative_PluginJPCompilationAndCall",
-	"TestNativeJosSecurityFullProjectCompilationAndExecution",
+	josSecurityTest,
 	"TestDifferential_FileBytes",
 	"TestNativeBinaryStreams",
+	"TestDifferential_TCPLineFraming",
+	"TestDifferential_StreamReaderEOFAndBorrowedCursor",
+	"TestPhase0_NoBuildTimeEnvSecretEmbedding",
+	"TestNative_EncryptedEnvironmentStartup",
 	"TestPhase52EnvironmentAndTimer",
 	"TestNativeSocketListenHonorsIPv4Host",
 	"TestNativeSocketListenReleasesFailedBindDescriptors",
 	"TestNative_GranDB_RealSQLiteCRUD",
+	"TestNative_DBWireAuthAndReconnect",
+	"TestNativePBKDF2FullDigest",
+	"TestNative_AutoDynamicProgramming_Fib50AndGridPaths",
+	"TestDifferentialStructValueAndMutation",
 	"TestDifferential_PureJossAuthUnauthenticatedPolicies",
 	"TestNative_ParallelAsyncAwaitMatchesReference",
 	"TestDifferential_ChannelRequestPublication",
@@ -103,24 +123,46 @@ var integrationTests = []string{
 // go test exits successfully on skipped or unmatched tests. Require evidence
 // for every named integration test and reject skips, including subtests.
 func suiteResults(data io.Reader, required []string) error {
+	return writeSuiteResults(data, required, os.Stdout)
+}
+
+func writeSuiteResults(data io.Reader, required []string, log io.Writer) error {
 	decoder := json.NewDecoder(data)
 	passed := map[string]bool{}
 	var failures []error
 	for {
-		var event struct{ Action, Test, Output string }
+		var event struct {
+			Action, Test, Output string
+			Elapsed              float64
+		}
 		if err := decoder.Decode(&event); err == io.EOF {
 			break
 		} else if err != nil {
 			return err
 		}
-		fmt.Print(event.Output)
+		// Private fixture diagnostics may include source snippets, generated
+		// configuration or response bodies. Expose only the test verdict.
+		if event.Test == josSecurityTest || strings.HasPrefix(event.Test, josSecurityTest+"/") {
+			switch event.Action {
+			case "run":
+				fmt.Fprintf(log, "=== RUN   %s\n", josSecurityTest)
+			case "fail", "skip", "pass":
+				fmt.Fprintf(log, "--- %s: %s (%.2fs)\n", strings.ToUpper(event.Action), josSecurityTest, event.Elapsed)
+			}
+		} else {
+			fmt.Fprint(log, event.Output)
+		}
 		switch event.Action {
 		case "pass":
 			if event.Test != "" {
 				passed[event.Test] = true
 			}
 		case "fail", "skip":
-			failures = append(failures, fmt.Errorf("%s: %s", event.Test, event.Action))
+			name := event.Test
+			if strings.HasPrefix(name, josSecurityTest+"/") {
+				name = josSecurityTest
+			}
+			failures = append(failures, fmt.Errorf("%s: %s", name, event.Action))
 		}
 	}
 	for _, name := range required {

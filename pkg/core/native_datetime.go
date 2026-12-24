@@ -58,7 +58,8 @@ func (r *Runtime) executeDateTimeMethod(instance *Instance, method string, args 
 		if len(args) > 5 {
 			sec = toIntVal(args[5])
 		}
-		t := time.Date(y, time.Month(m), d, h, min, sec, 0, time.Local)
+		// Zone-less calendar values in std/date use UTC on every host.
+		t := time.Date(y, time.Month(m), d, h, min, sec, 0, time.UTC)
 		inst := &Instance{Class: r.Classes["DateTime"], Fields: make(map[string]interface{})}
 		inst.Fields["_time"] = t
 		return inst
@@ -82,7 +83,14 @@ func (r *Runtime) executeDateTimeMethod(instance *Instance, method string, args 
 			"15:04:05",
 		}
 		for _, l := range layouts {
-			parsed, err = time.ParseInLocation(l, str, time.Local)
+			parsed, err = time.ParseInLocation(l, str, time.UTC)
+			if err == nil && l == time.RFC3339 && !strings.HasSuffix(str, "Z") {
+				// Go normalizes values such as +12:60. Reject invalid offsets.
+				zone := str[len(str)-6:]
+				if zone[1:3] > "23" || zone[4:] > "59" {
+					err = fmt.Errorf("invalid UTC offset %s", zone)
+				}
+			}
 			if err == nil {
 				break
 			}

@@ -57,7 +57,7 @@ print("SHOWN:" . strval($win->isVisible()));
 $win->close();
 print("CLOSED:" . strval($win->isVisible()));
 `
-	wbRunCLISourceAcrossBackends(t, "window_gui_parity", src, []string{"llvm"}, []string{
+	wbRunCLISourceAcrossBackends(t, "window_gui_parity", src, []string{"native"}, []string{
 		"JOSS_GUI_HEADLESS=1",
 	})
 }

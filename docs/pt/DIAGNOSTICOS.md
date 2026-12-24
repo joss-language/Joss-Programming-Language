@@ -157,6 +157,10 @@ Com um limite de 80 %, o servidor informa ao aceitar conexões em janelas de pel
 - `JOSS-CPU-004` sinaliza possível espera ativa como `while (true) { continue; }`. Uma espera bloqueante como `while (true) { recv($canal); }` fica de fora.
 - `JOSS-CPU-005` avisa na mesma linha do método e caminho quando a CPU do processo chega a 100 ms, a duração chega a 500 ms ou as pausas do GC somam 50 ms. Mostra o componente dominante e separa leitura e escrita de JSON. Uma requisição de 5 ms com 100 % de CPU não gera aviso. A atribuição é indicativa e não identifica uma linha de código.
 
+### Seleção do backend
+
+`JOSS-EXEC-001` indica que a opção `--backend` foi repetida, está vazia ou recebeu um valor incompatível. Por exemplo, `joss build main.joss --backend=llvm` falha. Use `joss build main.joss --backend=native` ou deixe a CLI selecionar o backend com `auto`.
+
 ## 5. Erros aritméticos e indexação em tempo de execução
 
 | Código | Categoria | Operação inválida em Runtime | Como prevenir |

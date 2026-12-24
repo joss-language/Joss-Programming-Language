@@ -77,10 +77,17 @@ public func __joss_tcp_read_bytes(mixed $socket, int $n) : string {
 }
 
 public func __joss_tcp_read_line(mixed $socket) : string {
-    return __joss_tcp_read_bytes($socket, 4096)
+    ($socket == null) ? {
+        return ""
+    }
+    // A one-shot reader must leave the next line on the socket. Protocols
+    // that own a reader for the connection can safely read ahead.
+    Socket $sock = $socket
+    JossTCPBufferedReader $reader = new JossTCPBufferedReader($sock, 1)
+    return $reader->readLine()
 }
 
-public func __joss_tcp_read(mixed $socket, int $n = 4096): string {
+public func __joss_tcp_read(mixed $socket, int $n = 4096) : string {
     return __joss_tcp_read_bytes($socket, $n)
 }
 
@@ -139,25 +146,53 @@ public class JossTCPBufferedReader {
     private Socket $socket
     private array<int> $pending
     private int $offset
+    private int $chunkSize
 
-    public func Init(Socket $socket) : void {
+    public func Init(Socket $socket, int $chunkSize = 1024) : void {
         $this->socket = $socket
         $this->pending = []
         $this->offset = 0
+        $this->chunkSize = $chunkSize
+    }
+
+    private func fill() : bool {
+        ($this->offset == count($this->pending)) ? {
+            $this->pending = __joss_socket_recv_bytes($this->socket, $this->chunkSize)
+            $this->offset = 0
+        }
+        return count($this->pending) > 0
+    }
+
+    // Match the line builtin's byte limit and CR removal. A protocol that
+    // requires a complete reply must reject EOF and an unterminated line.
+    public func readLine(int $limit = 1048576, bool $requireLF = false) : string {
+        own < JossBuffer > $line = new JossBuffer(64)
+        int $left = $limit
+        while ($left > 0 && $this->fill()) {
+            array<int> $chunk = $this->pending
+            int $cursor = $this->offset
+            int $end = count($chunk)
+            while ($cursor < $end && $left > 0) {
+                int $byte = $chunk [$cursor]
+                $cursor++
+                $left--
+                ($byte == 10) ? {
+                    $this->offset = $cursor
+                    return $line->toString()
+                }
+                ($byte != 13) ? {
+                    $line->appendByte($byte)
+                }
+            }
+            $this->offset = $cursor
+        }
+        return $requireLF ? "" : $line->toString()
     }
 
     public func readExact(int $length) : array<int> {
         array<int> $result = []
-        while (count($result) < $length) {
+        while (count($result) < $length && $this->fill()) {
             int $cursor = $this->offset
-            ($cursor == count($this->pending)) ? {
-                $this->pending = __joss_socket_recv_bytes($this->socket, 1024)
-                $this->offset = 0
-                $cursor = 0
-                (count($this->pending) == 0) ? {
-                    break
-                }
-            }
             array<int> $chunk = $this->pending
             int $end = $cursor + ($length - count($result))
             ($end > count($chunk)) ? {

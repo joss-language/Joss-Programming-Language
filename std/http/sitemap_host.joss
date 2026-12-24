@@ -1,16 +1,46 @@
 // Canonical Sitemap XML/XSL generator written in pure Joss.
 
 public class __JossSitemapState {
-    public static array<map> $entries = []
-    public static array<string> $excludes = []
-    public static array<mixed> $providers = []
+    private static __JossSitemapState ? $defaults = null
+    public array<map> $entries = []
+    public array<string> $excludes = []
+    public array<mixed> $providers = []
+
+    // Registration at bootstrap is inherited by each request. Appending a
+    // URL, a pattern or a closure in a handler must only affect that request.
+    public static func current() : __JossSitemapState {
+        JossHttpRequestScope $request = JossHTTPContext::currentRequest()
+        guard ($request->isolated) : {
+            __JossSitemapState $base = __JossSitemapState::$defaults ?? new __JossSitemapState()
+            __JossSitemapState::$defaults = $base
+            return $base
+        }
+        __JossSitemapState $local = $request->sitemap ?? new __JossSitemapState()
+        ($request->sitemap == null) ? {
+            __JossSitemapState ? $initial = __JossSitemapState::$defaults
+            ($initial != null) ? {
+                foreach ($initial->entries as $entry) {
+                    $local->entries [] = $entry
+                }
+                foreach ($initial->excludes as $pattern) {
+                    $local->excludes [] = $pattern
+                }
+                foreach ($initial->providers as $provider) {
+                    $local->providers [] = $provider
+                }
+            }
+            $request->sitemap = $local
+        }
+        return $local
+    }
 }
 
-private func __joss_sitemap_excluded(string $loc): bool {
-    int $n = count(__JossSitemapState::$excludes)
+private func __joss_sitemap_excluded(string $loc) : bool {
+    __JossSitemapState $state = __JossSitemapState::current()
+    int $n = count($state->excludes)
     int $i = 0
     while ($i < $n) {
-        string $pat = __JossSitemapState::$excludes [$i]
+        string $pat = $state->excludes [$i]
         int $plen = strlen($pat)
         ($plen > 0) ? {
             (substr($pat, $plen - 1, 1) == "*") ? {
@@ -47,6 +77,7 @@ private func __joss_sitemap_format_entry(string $baseUrl, mixed $raw) : string {
         $loc = strval($raw)
     }
     ($loc == "" || __joss_sitemap_excluded($loc)) ? {
+        __JossSitemapState $state = __JossSitemapState::current()
         return ""
     }
     string $absolute = $loc
@@ -57,6 +88,7 @@ private func __joss_sitemap_format_entry(string $baseUrl, mixed $raw) : string {
 }
 
 public func __joss_host_Sitemap_add(mixed $loc, mixed $changefreq = null, mixed $priority = null) : void {
+    __JossSitemapState $state = __JossSitemapState::current()
     map $entry = {
 }
 (is_map($loc)) ? {
@@ -66,32 +98,35 @@ public func __joss_host_Sitemap_add(mixed $loc, mixed $changefreq = null, mixed 
     $entry ["changefreq"] = ($changefreq === null) ? "weekly" : strval($changefreq)
     $entry ["priority"] = ($priority === null) ? "0.8" : strval($priority)
 }
-__JossSitemapState::$entries [] = $entry
+$state->entries [] = $entry
 }
 
 public func __joss_host_Sitemap_provider(mixed $callback) : void {
+    __JossSitemapState $state = __JossSitemapState::current()
     ($callback !== null) ? {
-        __JossSitemapState::$providers [] = $callback
+        $state->providers [] = $callback
     }
 }
 
 public func __joss_host_Sitemap_exclude(mixed $paths) : void {
+    __JossSitemapState $state = __JossSitemapState::current()
     (is_array($paths)) ? {
         foreach ($paths as $path) {
             string $value = strval($path)
             ($value != "") ? {
-                __JossSitemapState::$excludes [] = $value
+                $state->excludes [] = $value
             }
         }
         return
     }
     string $value = strval($paths)
     ($value != "") ? {
-        __JossSitemapState::$excludes [] = $value
+        $state->excludes [] = $value
     }
 }
 
 public func __joss_host_Sitemap_generate(mixed $baseUrl = null) : string {
+    __JossSitemapState $state = __JossSitemapState::current()
     string $base = ($baseUrl === null) ? env("APP_URL", "http://localhost") : strval($baseUrl)
     ($base == "") ? {
         $base = "http://localhost"
@@ -102,13 +137,13 @@ public func __joss_host_Sitemap_generate(mixed $baseUrl = null) : string {
     "<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
     ]
 
-    foreach (__JossSitemapState::$entries as $entry) {
+    foreach ($state->entries as $entry) {
         string $row = __joss_sitemap_format_entry($base, $entry)
         ($row != "") ? {
             $chunks [] = $row
         }
     }
-    foreach (__JossSitemapState::$providers as $provider) {
+    foreach ($state->providers as $provider) {
         mixed $provided = $provider()
         (is_array($provided)) ? {
             foreach ($provided as $item) {
@@ -119,7 +154,7 @@ public func __joss_host_Sitemap_generate(mixed $baseUrl = null) : string {
             }
         }
     }
-    (count(__JossSitemapState::$entries) == 0 && count(__JossSitemapState::$providers) == 0) ? {
+    (count($state->entries) == 0 && count($state->providers) == 0) ? {
         array<string> $defaults = ["/", "/lenguaje", "/docs", "/blog", "/creador", "/catalogs", "/pub"]
         foreach ($defaults as $path) {
             string $row = __joss_sitemap_format_entry($base, $path)

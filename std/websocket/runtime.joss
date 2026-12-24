@@ -112,9 +112,10 @@ public func joss_ws_obj_on_close(JossWsConnection $ws, mixed $cb) : void {
     }
 }
 
-public func joss_ws_obj_subscribe(JossWsConnection $owner, string $channel) : void {
-    ($owner->closed) ? {
-        return
+public func joss_ws_obj_subscribe(JossWsConnection $owner, string $channel) : bool {
+    $channel = trim($channel)
+    ($owner->closed || $channel == "") ? {
+        return false
     }
     Socket $ws = $owner->socket
     (JossWsRuntimeState::$lock == 0) ? {
@@ -133,12 +134,33 @@ public func joss_ws_obj_subscribe(JossWsConnection $owner, string $channel) : vo
         $owner->channels [] = $channel
     }
     JossWsRuntimeState::$channels [$channel] = $subs
-    (isset(JossWsRuntimeState::$pending [$channel])) ? {
-        string $pendingMessage = strval(JossWsRuntimeState::$pending [$channel])
+    bool $hasPending = isset(JossWsRuntimeState::$pending [$channel])
+    string $pendingMessage = ""
+    ($hasPending) ? {
+        $pendingMessage = strval(JossWsRuntimeState::$pending [$channel])
         JossWsRuntimeState::$pending [$channel] = null
-        joss_ws_obj_send($owner, $pendingMessage)
     }
     fn_Mutex_unlock(JossWsRuntimeState::$lock)
+    // A slow connection must never hold the process-wide subscriptions lock.
+    return!$hasPending || joss_ws_obj_send($owner, $pendingMessage)
+}
+
+public func joss_ws_obj_unsubscribe(JossWsConnection $owner, string $channel) : bool {
+    $channel = trim($channel)
+    guard (!$owner->closed && $channel != "") : {
+        return false
+    }
+    __joss_host_WebSocket_unsubscribe($channel, $owner->socket)
+    // Only this peer's callback mutates its list. A subsequent subscribe
+    // must not accumulate a second cleanup entry for the same channel.
+    array $remaining = []
+    foreach ($owner->channels as $name) {
+        ($name != $channel) ? {
+            $remaining [] = $name
+        }
+    }
+    $owner->channels = $remaining
+    return true
 }
 
 private func __joss_ws_error(Socket $ws, int $status) : void {

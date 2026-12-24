@@ -232,6 +232,21 @@ func TestLinkedSymbols(t *testing.T) {
 	}
 }
 
+func TestPrivateFixtureOutputKeepsVerdicts(t *testing.T) {
+	for _, action := range []string{"pass", "fail", "skip"} {
+		input := `{"Action":"output","Test":"` + josSecurityTest + `","Output":"private-source"}
+{"Action":"output","Test":"` + josSecurityTest + `/private-path","Output":"private-response"}
+{"Action":"output","Test":"PublicTest","Output":"public-output"}
+{"Action":"` + action + `","Test":"` + josSecurityTest + `","Elapsed":1.25}`
+		var log strings.Builder
+		err := writeSuiteResults(strings.NewReader(input), []string{josSecurityTest}, &log)
+		if (err == nil) != (action == "pass") || strings.Contains(log.String(), "private-") ||
+			!strings.Contains(log.String(), "public-output") || !strings.Contains(log.String(), strings.ToUpper(action)+": "+josSecurityTest+" (1.25s)") {
+			t.Fatalf("unexpected fixture result for %s, error %v", action, err)
+		}
+	}
+}
+
 func TestRequiredSuiteEvidence(t *testing.T) {
 	const pass = `{"Action":"pass","Test":"TestProbe"}`
 	for _, data := range []string{"", `{"Action":"pass"}`, pass + `{"Action":"skip","Test":"TestProbe/sub"}`, pass + `{"Action":"fail","Test":"TestOther"}`, pass + "{", pass} {

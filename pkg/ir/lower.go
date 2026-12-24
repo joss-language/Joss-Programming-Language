@@ -3215,6 +3215,8 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 					target = "joss_ws_obj_on_close"
 				case "subscribe":
 					target = "joss_ws_obj_subscribe"
+				case "unsubscribe":
+					target = "joss_ws_obj_unsubscribe"
 				case "send":
 					target = "joss_ws_obj_send"
 				case "close":
@@ -3225,8 +3227,8 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 					l.currBlock.AddInstruction(&CastInst{Dest: owner, Val: receiverObj, TargetType: owner.Type()})
 					args[0] = owner
 					call := &CallInst{Callee: target, Args: args}
-					if method == "send" {
-						call.Dest = l.currentFn.NewTemp(TypeBool, "ws_sent")
+					if method == "send" || method == "subscribe" || method == "unsubscribe" {
+						call.Dest = l.currentFn.NewTemp(TypeBool, "ws_ok")
 					}
 					l.currBlock.AddInstruction(call)
 					if call.Dest == nil {

@@ -12,6 +12,38 @@ import (
 	"time"
 )
 
+func TestNativeBuildRejectsRetiredBackends(t *testing.T) {
+	cli := wbBuildJossCLI(t)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "main.joss"), []byte(`echo "ok"`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, flags := range [][]string{
+		{"--backend=llvm"}, {"--backend", "unknown"}, {"--backend="}, {"--backend"},
+		{"--backend=native", "--backend=llvm"}, {"--backend", "auto", "--backend=native"},
+	} {
+		t.Run(strings.Join(flags, "_"), func(t *testing.T) {
+			out := filepath.Join(dir, "rejected.exe")
+			cmd := exec.Command(cli, append([]string{"build", "main.joss", "-o", out}, flags...)...)
+			cmd.Dir = dir
+			data, err := cmd.CombinedOutput()
+			if err == nil || !bytes.Contains(data, []byte("JOSS-EXEC-001")) {
+				t.Fatalf("expected JOSS-EXEC-001 for %v, got %v\n%s", flags, err, data)
+			}
+			if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Fatalf("invalid backend produced output: %v", err)
+			}
+		})
+	}
+	exe, log, err := wbBuildWithCLI(t, dir, "main.joss", "explicit", "", "--backend", "native")
+	if err != nil {
+		t.Fatalf("valid backend: %v\n%s", err, log)
+	}
+	if got, err := exec.Command(exe).CombinedOutput(); err != nil || string(got) != "ok\n" {
+		t.Fatalf("valid backend output %q, err=%v", got, err)
+	}
+}
+
 func TestNative_FileExistsChecksPresentAndMissingPaths(t *testing.T) {
 	exe := buildNativeTestServerExe(t, `
 public func main(): int {
@@ -77,7 +109,7 @@ print(nivel1(-5))
 	}
 	binPath := filepath.Join(tmpDir, "trace_demo")
 
-	buildCmd := exec.Command(jossBin, "build", srcPath, "--backend=llvm", "--release", "-o", binPath)
+	buildCmd := exec.Command(jossBin, "build", srcPath, "--backend=native", "--release", "-o", binPath)
 	if out, err := buildCmd.CombinedOutput(); err != nil {
 		t.Fatalf("joss build failed: %v\n%s", err, string(out))
 	}
@@ -318,7 +350,7 @@ public func makeTree(int $item, int $depth): TreeNode {
 TreeNode $t = makeTree(0, 10)
 print("CHECK:" . strval($t->check()))
 `
-	wbRunCLISourceAcrossBackends(t, "nominal_tree", src, []string{"llvm"}, nil)
+	wbRunCLISourceAcrossBackends(t, "nominal_tree", src, []string{"native"}, nil)
 }
 
 func TestNative_MiniGCAutoReclaimsGarbageAndPreservesLongLivedRoot(t *testing.T) {
@@ -345,7 +377,7 @@ while ($i < 4000) {
 Node $child = $longLived->next
 print("GC_OK:" . strval($longLived->val) . ":" . strval($child->val) . ":" . strval($sum))
 `
-	wbRunCLISourceAcrossBackends(t, "mini_gc_cycles", src, []string{"llvm"}, nil)
+	wbRunCLISourceAcrossBackends(t, "mini_gc_cycles", src, []string{"native"}, nil)
 }
 
 func TestNative_ConsoleWriteFailure(t *testing.T) {

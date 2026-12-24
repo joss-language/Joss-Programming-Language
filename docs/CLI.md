@@ -32,6 +32,7 @@ joss update [-f|--canary|--stable]
 
 - `program start`: Compila e inicia la aplicación de escritorio. En Windows, las apps que arrancan con `Server::start()` escuchan en loopback y abren una ventana de Microsoft Edge en modo aplicación. Al cerrar esa ventana se detiene el servidor local. Los ejecutables generados con `joss build --gui` tienen el mismo ciclo de vida en Windows. Si ejecutaste `joss program start` desde una terminal, también puedes detenerlo con `q`.
 - `build [archivo.joss]`: Analiza el proyecto, baja el `PreparedProgram` al IR, verifica SSA y emite un ejecutable nativo (`pkg/backend/native`). El cargador de la plataforma resuelve las bibliotecas compartidas que use la aplicación.
+  - `--backend=native` y `--backend native` seleccionan el backend nativo. También se aceptan `auto` y `standalone`. Indica la opción una sola vez. Un valor vacío, desconocido o retirado detiene el build antes de crear el ejecutable.
   - El tamaño depende de las funciones alcanzables y el formato de destino.
   - Con `env.joss` o `.env`, incluye `env.enc` cifrado en el ejecutable. La clave externa es obligatoria al compilar y al arrancar. Consulta [Configuración](CONFIGURACION.md).
   - `-o <salida>`: Nombre o ruta personalizada del binario ejecutable final.

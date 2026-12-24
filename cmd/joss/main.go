@@ -543,7 +543,8 @@ func handleBuildCommand(args []string) {
 	release := true
 	debug := false
 	trace := false
-	backendName := "auto"
+	backend := native.BackendAuto
+	backendSet := false
 
 	enableGUI := false
 
@@ -559,6 +560,18 @@ func handleBuildCommand(args []string) {
 		} else if arg == "--target" && i+1 < len(remaining) {
 			targetStr = remaining[i+1]
 			i++
+		} else if arg == "--backend" || strings.HasPrefix(arg, "--backend=") {
+			value := strings.TrimPrefix(arg, "--backend=")
+			if arg == "--backend" && i+1 < len(remaining) {
+				i++
+				value = remaining[i]
+			}
+			kind, ok := parseBuildBackend(value)
+			if !ok || backendSet {
+				fmt.Fprintln(os.Stderr, "JOSS-EXEC-001:", i18n.Tr("buildInvalidOption"), "--backend=<auto|native|standalone>")
+				os.Exit(1)
+			}
+			backend, backendSet = kind, true
 		} else if arg == "--release" {
 			release = true
 		} else if arg == "--debug" {
@@ -587,7 +600,7 @@ func handleBuildCommand(args []string) {
 		}
 	}
 
-	if _, err := buildNativeProgram(filename, outExe, targetStr, release, debug, trace, enableGUI, backendName); err != nil {
+	if _, err := buildNativeProgram(filename, outExe, targetStr, release, debug, trace, enableGUI, backend); err != nil {
 		os.Exit(1)
 	}
 }
@@ -686,7 +699,16 @@ func autoDPDisabled() bool {
 	return os.Getenv("JOSS_DISABLE_AUTODP") == "1"
 }
 
-func buildNativeProgram(filename, outExe, targetStr string, release, debug, trace, enableGUI bool, backendName string) (string, error) {
+func parseBuildBackend(value string) (native.BackendKind, bool) {
+	switch kind := native.BackendKind(strings.ToLower(value)); kind {
+	case native.BackendAuto, native.BackendNative, native.BackendStandalone:
+		return kind, true
+	default:
+		return "", false
+	}
+}
+
+func buildNativeProgram(filename, outExe, targetStr string, release, debug, trace, enableGUI bool, bKind native.BackendKind) (string, error) {
 	if _, err := os.Stat(filename); os.IsNotExist(err) {
 		fmt.Printf("Error: archivo '%s' no encontrado.\n", filename)
 		return "", fmt.Errorf("archivo '%s' no encontrado", filename)
@@ -752,18 +774,6 @@ func buildNativeProgram(filename, outExe, targetStr string, release, debug, trac
 		fmt.Printf("Error de compilación nativa AOT: %v\n", err)
 		return "", fmt.Errorf("error preparando IR: %w", err)
 	}
-	bKind := native.BackendAuto
-	switch strings.ToLower(backendName) {
-	case "native":
-		bKind = native.BackendNative
-	case "llvm":
-		return "", fmt.Errorf("el backend externo 'llvm' fue retirado; usa 'native' o 'auto'")
-	case "standalone":
-		bKind = native.BackendStandalone
-	default:
-		bKind = native.BackendAuto
-	}
-
 	if err := native.ValidateAOTCapabilitiesForBackend(irProg, target, bKind); err != nil {
 		fmt.Printf("Error de capacidades AOT: %v\n", err)
 		return "", fmt.Errorf("capacidades AOT no disponibles: %w", err)

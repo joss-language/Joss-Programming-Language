@@ -297,6 +297,164 @@ func checkWebSocketServer(t *testing.T, server *exec.Cmd) {
 	}
 }
 
+// Both users POST to exactly the same synchronous handler. Keep the first
+// inside its handler until the second has received its response and both
+// subscribers have received their notifications. No timing race can pass
+// this check with serial dispatch.
+func TestNativeHTTPConcurrentSameRouteWebSocketPublish(t *testing.T) {
+	const source = `Router::ws("/chat/{room}", "ChatController@connect")
+Router::post("/api/notify", "ChatController@notify")
+
+public class ChatController {
+    public func connect(WebSocket $ws, string $room): void {
+        $ws->subscribe($room)
+        $ws->onClose(func(): void { file_put_contents("left.flag", "ok") })
+        $ws->onMessage(func(string $next): void {
+            guard ($ws->unsubscribe($room) && $ws->subscribe($next)) : {
+                throw "room change failed"
+            }
+            $ws->send("moved:" . $next)
+        })
+        $ws->send("ready:" . $room)
+    }
+
+    public func notify(): string {
+        (Request::input("message") == "first") ? {
+            file_put_contents("first.ready", "ok")
+            while (!file_exists("first.release")) { usleep(1000) }
+        }
+        string $room = strval(Request::input("room"))
+        string $message = strval(Request::input("message"))
+        int $sent = WebSocket::publish($room, $message)
+        return $message . ":" . strval($sent) . ":" . strval(WebSocket::subscriberCount($room))
+    }
+}
+public class Main { Init main() { Server::start() } }
+`
+	for _, mode := range []string{"run", "build"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "main.joss"), []byte(source), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var server *exec.Cmd
+			if mode == "run" {
+				server = exec.Command(wbBuildJossCLI(t), "run", "main.joss")
+			} else {
+				exe, out, err := wbBuildWithCLI(t, dir, "main.joss", "notify", "")
+				if err != nil {
+					t.Fatalf("build: %v\n%s", err, out)
+				}
+				server = exec.Command(exe)
+			}
+			server.Dir = dir
+			port := allocFreePort(t)
+			cmd, logs := startServerCommand(t, server, port, []string{"SESSION_DRIVER=memory"})
+			defer func() {
+				stopTestServer(t, cmd)
+				if t.Failed() {
+					t.Log(logs.String())
+				}
+			}()
+			checkConcurrentPublish(t, dir, fmt.Sprintf("127.0.0.1:%d", port))
+		})
+	}
+}
+
+func checkConcurrentPublish(t *testing.T, dir, addr string) {
+	t.Helper()
+	frame := func(reader *bufio.Reader, opcode byte, want string) {
+		t.Helper()
+		op, data, err := wsReadFrame(reader)
+		if err != nil || op != opcode || string(data) != want {
+			t.Fatalf("want frame %d %q, got %d %q, err=%v", opcode, want, op, data, err)
+		}
+	}
+	connect := func(room string) (net.Conn, *bufio.Reader) {
+		t.Helper()
+		conn, reader := wsHandshakeClient(t, addr, "/chat/"+room, "dGhlIHNhbXBsZSBub25jZQ==")
+		t.Cleanup(func() { _ = conn.Close() })
+		frame(reader, 1, "ready:"+room)
+		return conn, reader
+	}
+	waitFor := func(name string) {
+		t.Helper()
+		for deadline := time.Now().Add(4 * time.Second); ; {
+			if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("handler failed to reach %s", name)
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+	moving, a := connect("alpha")
+	leaving, b := connect("beta")
+	_, c := connect("beta")
+	client := &http.Client{Timeout: 7 * time.Second}
+	defer client.CloseIdleConnections()
+	notify := func(form string) string {
+		resp, err := client.Post("http://"+addr+"/api/notify", "application/x-www-form-urlencoded", strings.NewReader(form))
+		if err != nil {
+			return err.Error()
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			return fmt.Sprintf("status=%d body=%q err=%v", resp.StatusCode, body, err)
+		}
+		return string(body)
+	}
+	first := make(chan string, 1)
+	go func() { first <- notify("room=alpha&message=first") }()
+	waitFor("first.ready")
+	if got := notify("room=beta&message=second"); got != "second:2:2" {
+		t.Fatalf("second request while first is paused: %s", got)
+	}
+	frame(b, 1, "second")
+	frame(c, 1, "second")
+	select {
+	case got := <-first:
+		t.Fatalf("first request returned before release: %s", got)
+	default:
+	}
+	if err := os.WriteFile(filepath.Join(dir, "first.release"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-first; got != "first:1:1" {
+		t.Fatalf("first request after release: %s", got)
+	}
+	frame(a, 1, "first")
+	if err := wsWriteMaskedFrame(leaving, 8, nil); err != nil {
+		t.Fatal(err)
+	}
+	frame(b, 8, "")
+	waitFor("left.flag")
+	if got := notify("room=beta&message=third"); got != "third:1:1" {
+		t.Fatalf("post after close: %s", got)
+	}
+	frame(c, 1, "third")
+	if err := wsWriteMaskedFrame(moving, 1, []byte("beta")); err != nil {
+		t.Fatal(err)
+	}
+	frame(a, 1, "moved:beta")
+	if got := notify("room=beta&message=shared"); got != "shared:2:2" {
+		t.Fatalf("publish after resubscribe: %s", got)
+	}
+	frame(a, 1, "shared")
+	frame(c, 1, "shared")
+	_, fresh := connect("alpha")
+	if got := notify("room=alpha&message=private"); got != "private:1:1" {
+		t.Fatalf("old room still has a subscriber: %s", got)
+	}
+	frame(fresh, 1, "private")
+	if err := wsWriteMaskedFrame(moving, 9, []byte("check")); err != nil {
+		t.Fatal(err)
+	}
+	frame(a, 10, "check")
+}
+
 func TestNativeHTTPChunkBytes(t *testing.T) {
 	const source = `public func main(): int {
         string $text = __joss_http_decode_chunks("2;name=value\r\né\r\n4\r\n🍓\r\n0\r\nX-Trace: a\r\n\r\n")

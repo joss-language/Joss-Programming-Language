@@ -157,6 +157,10 @@ With an 80 % threshold, the server reports on accept in windows of at least five
 - `JOSS-CPU-004` flags potential busy waits like `while (true) { continue; }`. Blocking waits like `while (true) { recv($canal); }` are excluded.
 - `JOSS-CPU-005` warns alongside the method and path when process CPU reaches 100 ms, duration reaches 500 ms or GC pauses total 50 ms. It reports the dominant component and distinguishes JSON decoding from encoding. A 5 ms request at 100 % CPU does not trigger it. Attribution is indicative and does not identify a source line.
 
+### Selecting a backend
+
+`JOSS-EXEC-001` means that `--backend` was repeated, empty or set to an unsupported value. For example, `joss build main.joss --backend=llvm` fails. Use `joss build main.joss --backend=native` or let the CLI select the backend with `auto`.
+
 ## 5. Runtime arithmetic and indexing errors
 
 | Code | Category | Invalid operation at Runtime | How to prevent it |

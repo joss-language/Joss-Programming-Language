@@ -1,24 +1,40 @@
 // Canonical pure-Joss RFC 5321 SMTP wire client over micro-kernel __joss_tcp_*.
 // Replaces `fn_SmtpClient_send` and `fn_Mail_send` from `joss_session_rt.inc`.
 public class SmtpWire {
-    private static func readCode(mixed $fd): int {
-        string $line = __joss_tcp_read_line($fd)
-        int $guard = 0
-        while (strlen($line) >= 4 && substr($line, 3, 1) == "-" && $guard < 64) {
-            $line = __joss_tcp_read_line($fd)
-            $guard = $guard + 1
+    private static func readCode(JossTCPBufferedReader $reader): int {
+        int $expected = 0
+        int $remaining = 64
+        while ($remaining > 0) {
+            string $line = $reader->readLine(512, true)
+            int $length = strlen($line)
+            guard ($length >= 3) : {
+                return 0
+            }
+            array<int> $prefix = __joss_view_bytes(substr($line, 0, 4))
+            guard ($prefix [0] >= 50 && $prefix [0] <= 53 && $prefix [1] >= 48 && $prefix [1] <= 57 && $prefix [2] >= 48 && $prefix [2] <= 57) : {
+                return 0
+            }
+            int $code = ($prefix [0] - 48) * 100 + ($prefix [1] - 48) * 10 + ($prefix [2] - 48)
+            guard ($expected == 0 || $code == $expected) : {
+                return 0
+            }
+            ($length == 3 || $prefix [3] == 32) ? {
+                return $code
+            }
+            guard ($prefix [3] == 45) : {
+                return 0
+            }
+            $expected = $code
+            $remaining--
         }
-        (strlen($line) < 3) ? {
-            return 0
-        }
-        return intval(substr($line, 0, 3))
+        return 0
     }
 
-    private static func sendCmd(mixed $fd, string $cmd) : int {
+    private static func sendCmd(mixed $fd, JossTCPBufferedReader $reader, string $cmd): int {
         (__joss_tcp_write($fd, $cmd . "\r\n") < 0) ? {
             return 0
         }
-        return SmtpWire::readCode($fd)
+        return SmtpWire::readCode($reader)
     }
 
     public static func sendPlain(string $host, int $port, string $user, string $pass, string $from, string $to, string $subject, string $body, int $timeoutMs = 5000) : bool {
@@ -27,36 +43,39 @@ public class SmtpWire {
             return false
         }
         defer __joss_tcp_close($fd)
-        int $banner = SmtpWire::readCode($fd)
+        Socket $socket = $fd
+        JossTCPBufferedReader $reader = new JossTCPBufferedReader($socket)
+        int $banner = SmtpWire::readCode($reader)
         ($banner < 200 || $banner >= 400) ? {
             return false
         }
-        int $ehlo = SmtpWire::sendCmd($fd, "EHLO localhost")
+        int $ehlo = SmtpWire::sendCmd($fd, $reader, "EHLO localhost")
         ($ehlo < 200 || $ehlo >= 400) ? {
             return false
         }
         (strlen($user) > 0 && strlen($pass) > 0) ? {
-            int $auth = SmtpWire::sendCmd($fd, "AUTH LOGIN")
-            ($auth == 334) ? {
-                int $uResp = SmtpWire::sendCmd($fd, base64_encode($user))
-                ($uResp != 334) ? {
-                    return false
-                }
-                int $pResp = SmtpWire::sendCmd($fd, base64_encode($pass))
-                ($pResp < 200 || $pResp >= 300) ? {
-                    return false
-                }
+            int $auth = SmtpWire::sendCmd($fd, $reader, "AUTH LOGIN")
+            guard ($auth == 334) : {
+                return false
+            }
+            int $uResp = SmtpWire::sendCmd($fd, $reader, base64_encode($user))
+            ($uResp != 334) ? {
+                return false
+            }
+            int $pResp = SmtpWire::sendCmd($fd, $reader, base64_encode($pass))
+            ($pResp < 200 || $pResp >= 300) ? {
+                return false
             }
         }
-        int $mf = SmtpWire::sendCmd($fd, "MAIL FROM:<" . $from . ">")
+        int $mf = SmtpWire::sendCmd($fd, $reader, "MAIL FROM:<" . $from . ">")
         ($mf < 200 || $mf >= 300) ? {
             return false
         }
-        int $rcpt = SmtpWire::sendCmd($fd, "RCPT TO:<" . $to . ">")
+        int $rcpt = SmtpWire::sendCmd($fd, $reader, "RCPT TO:<" . $to . ">")
         ($rcpt < 200 || $rcpt >= 300) ? {
             return false
         }
-        int $dataCode = SmtpWire::sendCmd($fd, "DATA")
+        int $dataCode = SmtpWire::sendCmd($fd, $reader, "DATA")
         ($dataCode != 354) ? {
             return false
         }
@@ -64,8 +83,8 @@ public class SmtpWire {
         (__joss_tcp_write($fd, $msg) < 0) ? {
             return false
         }
-        int $okCode = SmtpWire::readCode($fd)
-        SmtpWire::sendCmd($fd, "QUIT")
+        int $okCode = SmtpWire::readCode($reader)
+        SmtpWire::sendCmd($fd, $reader, "QUIT")
         return $okCode >= 200 && $okCode < 300
     }
 }

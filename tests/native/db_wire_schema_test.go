@@ -2,11 +2,13 @@ package native_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
-	"crypto/md5"
+	"crypto/pbkdf2"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/binary"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
@@ -18,16 +20,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
-
-func startMockPGServer(t *testing.T, authMode string, user, pass string, dropFirstQuery bool) int {
-	return startMockPGServerWithQueryHandler(t, authMode, user, pass, dropFirstQuery, nil)
-}
 
 func startMockPGServerWithQueryHandler(
 	t *testing.T,
 	authMode string,
-	user, pass string,
+	pass string,
 	dropFirstQuery bool,
 	onQuery func(sql string) (cols []string, rows [][]string),
 ) int {
@@ -48,6 +47,7 @@ func startMockPGServerWithQueryHandler(
 			cid := connCount.Add(1)
 			go func(conn net.Conn, id int32) {
 				defer conn.Close()
+				_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
 				// Read StartupMessage
 				lenBuf := make([]byte, 4)
 				if _, err := io.ReadFull(conn, lenBuf); err != nil {
@@ -78,32 +78,9 @@ func startMockPGServerWithQueryHandler(
 
 				switch authMode {
 				case "md5":
-					salt := []byte{0x11, 0x22, 0x33, 0x44}
-					msg := make([]byte, 13)
-					msg[0] = 'R'
-					binary.BigEndian.PutUint32(msg[1:5], 12)
-					binary.BigEndian.PutUint32(msg[5:9], 5)
-					copy(msg[9:13], salt)
-					_, _ = conn.Write(msg)
-
-					hdr := make([]byte, 5)
-					if _, err := io.ReadFull(conn, hdr); err != nil || hdr[0] != 'p' {
-						return
-					}
-					plen := binary.BigEndian.Uint32(hdr[1:5])
-					pbody := make([]byte, plen-4)
-					if _, err := io.ReadFull(conn, pbody); err != nil {
-						return
-					}
-					inner := md5.Sum([]byte(pass + user))
-					innerHex := hex.EncodeToString(inner[:])
-					outer := md5.Sum(append([]byte(innerHex), salt...))
-					want := "md5" + hex.EncodeToString(outer[:])
-					got := strings.TrimRight(string(pbody), "\x00")
-					if got != want {
-						return
-					}
-
+					// An obsolete challenge must be rejected before sending any password.
+					_, _ = conn.Write([]byte{'R', 0, 0, 0, 12, 0, 0, 0, 5, 1, 2, 3, 4})
+					return
 				case "scram":
 					// Send AuthenticationSASL (10)
 					mech := "SCRAM-SHA-256\x00\x00"
@@ -120,12 +97,15 @@ func startMockPGServerWithQueryHandler(
 						return
 					}
 					plen := binary.BigEndian.Uint32(hdr[1:5])
+					if plen < 4 || plen > 4096 {
+						return
+					}
 					pbody := make([]byte, plen-4)
 					if _, err := io.ReadFull(conn, pbody); err != nil {
 						return
 					}
 					nul := strings.IndexByte(string(pbody), 0)
-					if nul < 0 || nul+5 > len(pbody) {
+					if nul < 0 || nul+5 > len(pbody) || string(pbody[:nul]) != "SCRAM-SHA-256" {
 						return
 					}
 					cFirst := string(pbody[nul+5:])
@@ -153,21 +133,25 @@ func startMockPGServerWithQueryHandler(
 						return
 					}
 					plen = binary.BigEndian.Uint32(hdr[1:5])
+					if plen < 4 || plen > 4096 {
+						return
+					}
 					pbody = make([]byte, plen-4)
 					if _, err := io.ReadFull(conn, pbody); err != nil {
 						return
 					}
 					// Compute ServerSignature for AuthenticationSASLFinal (12)
-					salted := pbkdf2SHA256([]byte(pass), salt, 4096, 32)
+					salted, err := pbkdf2.Key(sha256.New, pass, salt, 4096, 32)
+					if err != nil {
+						return
+					}
 					mac := hmac.New(sha256.New, salted)
 					mac.Write([]byte("Server Key"))
 					serverKey := mac.Sum(nil)
 					authMsg := cFirstBare + "," + sFirst + ",c=biws,r=" + sNonce
 					mac2 := hmac.New(sha256.New, serverKey)
 					mac2.Write([]byte(authMsg))
-					// Base64 encode
-					const b64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-					sig := encodeB64(mac2.Sum(nil), b64)
+					sig := base64.StdEncoding.EncodeToString(mac2.Sum(nil))
 					sFinal := "v=" + sig
 					finMsg := make([]byte, 9+len(sFinal))
 					finMsg[0] = 'R'
@@ -236,6 +220,9 @@ func startMockPGServerWithQueryHandler(
 						return
 					}
 					qlen := binary.BigEndian.Uint32(hdr[1:5])
+					if qlen < 4 || qlen > 1<<20 {
+						return
+					}
 					qbody := make([]byte, qlen-4)
 					if _, err := io.ReadFull(conn, qbody); err != nil {
 						return
@@ -327,97 +314,76 @@ func startMockPGServerWithQueryHandler(
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
-func pbkdf2SHA256(password, salt []byte, iter, keyLen int) []byte {
-	prf := func(k, d []byte) []byte {
-		h := hmac.New(sha256.New, k)
-		h.Write(d)
-		return h.Sum(nil)
+func mockPGEnv(port int, pass string) []string {
+	return []string{
+		"DB=pgsql", "DB_CONNECTION=pgsql", "DB_SSLMODE=disable",
+		"DB_HOST=127.0.0.1", fmt.Sprintf("DB_PORT=%d", port),
+		"DB_USERNAME=pguser", "DB_USER=pguser", "DB_PASSWORD=" + pass, "DB_PASS=" + pass,
+		"DB_DATABASE=appdb", "DB_NAME=appdb", "DB_PREFIX=",
 	}
-	numBlocks := (keyLen + 31) / 32
-	var dk []byte
-	for block := 1; block <= numBlocks; block++ {
-		u := make([]byte, len(salt)+4)
-		copy(u, salt)
-		binary.BigEndian.PutUint32(u[len(salt):], uint32(block))
-		u = prf(password, u)
-		t := make([]byte, len(u))
-		copy(t, u)
-		for i := 2; i <= iter; i++ {
-			u = prf(password, u)
-			for j := range t {
-				t[j] ^= u[j]
-			}
-		}
-		dk = append(dk, t...)
-	}
-	return dk[:keyLen]
 }
 
-func encodeB64(in []byte, tbl string) string {
-	var out strings.Builder
-	for i := 0; i < len(in); i += 3 {
-		v := uint32(in[i]) << 16
-		if i+1 < len(in) {
-			v |= uint32(in[i+1]) << 8
-		}
-		if i+2 < len(in) {
-			v |= uint32(in[i+2])
-		}
-		out.WriteByte(tbl[(v>>18)&0x3F])
-		out.WriteByte(tbl[(v>>12)&0x3F])
-		if i+1 < len(in) {
-			out.WriteByte(tbl[(v>>6)&0x3F])
-		} else {
-			out.WriteByte('=')
-		}
-		if i+2 < len(in) {
-			out.WriteByte(tbl[v&0x3F])
-		} else {
-			out.WriteByte('=')
-		}
+func runPGProbe(t *testing.T, exe string, port int, pass string) (string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe)
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(cmd.Environ(), mockPGEnv(port, pass)...)
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatal("PostgreSQL wire probe timed out")
 	}
-	return out.String()
+	return strings.TrimSpace(string(out)), err
 }
 
 func TestNative_DBWireAuthAndReconnect(t *testing.T) {
-	t.Skip("PostgreSQL pure-Joss driver pending implementation on native-full")
-
-	src := `
+	// A dropped operation has an unknown outcome. Fail that request, then
+	// reconnect in a fresh scope without replaying any previous statement.
+	const src = `
 public class Main {
 	Init main() {
+		JossDbState::$scope = new JossDatabaseScope()
+		bool $first = __joss_db_is_connected()
+		try {
+			__joss_db_query("SELECT 1 AS ok", [])
+			throw "query replayed"
+		} catch ($error) {
+			guard (str_contains(strval($error), "PostgreSQL: incomplete message header")) : {
+				throw $error
+			}
+		}
+		JossDbState::finishRequest()
+		JossDbState::$scope = new JossDatabaseScope()
 		bool $ok = __joss_db_is_connected()
 		var $rows = __joss_db_query("SELECT 1 AS ok", [])
-		print("CONN:" . strval($ok) . "|ROWS:" . strval(count($rows)))
+		print("CONN:" . strval($first && $ok) . "|ROWS:" . strval(count($rows)))
+		JossDbState::finishRequest()
 	}
 }
 `
 	exe := buildNativeTestServerExe(t, src, "pg_wire_test")
-
-	for _, mode := range []string{"md5", "scram"} {
-		t.Run("pg_"+mode+"_auth_and_reconnect", func(t *testing.T) {
-			port := startMockPGServer(t, mode, "pguser", "pgpass123", true)
-			cmd := exec.Command(exe)
-			cmd.Dir = t.TempDir()
-			cmd.Env = append(os.Environ(),
-				"DB=pgsql",
-				"DB_HOST=127.0.0.1",
-				fmt.Sprintf("DB_PORT=%d", port),
-				"DB_USERNAME=pguser",
-				"DB_PASSWORD=pgpass123",
-				"DB_DATABASE=appdb",
-			)
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("pg %s failed: %v\noutput:\n%s", mode, err, string(out))
-			}
-			if !strings.Contains(string(out), "CONN:true|ROWS:1") {
-				t.Fatalf("pg %s expected CONN:true|ROWS:1, got:\n%s", mode, string(out))
-			}
-		})
-	}
+	assertPureNativeBinaryWithoutGoOrTrailer(t, exe)
+	t.Run("reject_md5", func(t *testing.T) {
+		pass := rand.Text()
+		port := startMockPGServerWithQueryHandler(t, "md5", pass, false, nil)
+		out, err := runPGProbe(t, exe, port, pass)
+		if err == nil || !strings.Contains(out, "PostgreSQL: unexpected authentication message, expected code 10") {
+			t.Fatalf("MD5 challenge was not rejected: %v, output %q", err, out)
+		}
+	})
+	t.Run("scram_reconnect_next_request", func(t *testing.T) {
+		pass := rand.Text()
+		port := startMockPGServerWithQueryHandler(t, "scram", pass, true, nil)
+		out, err := runPGProbe(t, exe, port, pass)
+		if err != nil || out != "CONN:true|ROWS:1" {
+			t.Fatalf("SCRAM reconnect: %v, output %q", err, out)
+		}
+	})
 }
 
-func startMockPGSchemaServer(t *testing.T, user, pass string) (int, *[]string, *sync.Mutex) {
+func startMockPGSchemaServer(t *testing.T, pass string) (int, *[]string, *sync.Mutex) {
 	t.Helper()
 	var mu sync.Mutex
 	tables := map[string]map[string]bool{}
@@ -436,7 +402,7 @@ func startMockPGSchemaServer(t *testing.T, user, pass string) (int, *[]string, *
 		return rest[:end]
 	}
 
-	port := startMockPGServerWithQueryHandler(t, "md5", user, pass, false, func(sql string) ([]string, [][]string) {
+	port := startMockPGServerWithQueryHandler(t, "scram", pass, false, func(sql string) ([]string, [][]string) {
 		mu.Lock()
 		defer mu.Unlock()
 		sqlLog = append(sqlLog, sql)
@@ -628,10 +594,8 @@ public class Main {
 		}
 	})
 
-	t.Run("schema_ddl_c11_autowire_without_grandb_query", func(t *testing.T) {
-		t.Skip("PostgreSQL pure-Joss driver pending implementation on native-full")
-		// Compila con el flujo C11 nativo sin ninguna llamada previa a GranDB::query
-		// verificando joss_db_auto_register_schema en joss_db_rt.c sobre PG wire en cualquier OS.
+	t.Run("schema_ddl_postgres_without_grandb_query", func(t *testing.T) {
+		// The first schema call must open the configured database by itself.
 		schemaSrc := `
 public class Main {
 	Init main() {
@@ -662,26 +626,15 @@ public class Main {
 	}
 }
 `
-		schemaExe := buildNativeTestServerExe(t, schemaSrc, "schema_ddl_c11")
+		schemaExe := buildNativeTestServerExe(t, schemaSrc, "schema_ddl_postgres")
 		assertPureNativeBinaryWithoutGoOrTrailer(t, schemaExe)
 
-		port, sqlLog, mu := startMockPGSchemaServer(t, "pguser", "pgpass123")
-		cmd := exec.Command(schemaExe)
-		cmd.Dir = t.TempDir()
-		cmd.Env = append(os.Environ(),
-			"DB_CONNECTION=pgsql",
-			"DB_HOST=127.0.0.1",
-			fmt.Sprintf("DB_PORT=%d", port),
-			"DB_USERNAME=pguser",
-			"DB_PASSWORD=pgpass123",
-			"DB_DATABASE=appdb",
-			"DB_SSLMODE=disable",
-		)
-		outBytes, err := cmd.CombinedOutput()
+		pass := rand.Text()
+		port, sqlLog, mu := startMockPGSchemaServer(t, pass)
+		got, err := runPGProbe(t, schemaExe, port, pass)
 		if err != nil {
-			t.Fatalf("schema_ddl_c11 execution failed: %v\noutput:\n%s", err, string(outBytes))
+			t.Fatalf("schema_ddl_postgres execution failed: %v\noutput:\n%s", err, got)
 		}
-		got := strings.TrimSpace(string(outBytes))
 		if !strings.Contains(got, "BAD_IDENTIFIER:false") {
 			t.Fatalf("invalid identifier was accepted: %s", got)
 		}

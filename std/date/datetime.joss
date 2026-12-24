@@ -106,7 +106,51 @@ public func __joss_host_DateTime_create(int $year, int $month = 1, int $day = 1,
 }
 }
 
-public func __joss_host_DateTime_parse(string $text): map<string, int> {
+private func __joss_dt_zone_part(string $text, int $pos, int $limit): int {
+    int $a = __joss_string_byte_at($text, $pos) - 48
+    int $b = __joss_string_byte_at($text, $pos + 1) - 48
+    int $value = $a * 10 + $b
+    guard ($a >= 0 && $a <= 9 && $b >= 0 && $b <= 9 && $value <= $limit) : {
+        throw "DateTimeError: invalid UTC offset"
+    }
+    return $value
+}
+
+// Timestamps are stored in UTC seconds. Preserve a supplied civil offset
+// separately so formatting and arithmetic keep the caller's local date.
+private func __joss_dt_parse_offset(string $text, int $length): int {
+    guard ($length > 19 && substr($text, 10, 1) == "T") : {
+        return 0
+    }
+    int $at = 19
+    (substr($text, $at, 1) == ".") ? {
+        array<int> $bytes = __joss_view_bytes($text)
+        $at++
+        while ($at < $length) {
+            int $digit = $bytes [$at]
+            ($digit < 48 || $digit > 57) ? {
+                break
+            }
+            $at++
+        }
+        guard ($at > 20) : {
+            throw "DateTimeError: invalid fractional seconds"
+        }
+    }
+    ($at == $length || ($at + 1 == $length && substr($text, $at, 1) == "Z")) ? {
+        return 0
+    }
+    string $sign = substr($text, $at, 1)
+    guard ($length == $at + 6 && ($sign == "+" || $sign == "-") && substr($text, $at + 3, 1) == ":") : {
+        throw "DateTimeError: invalid UTC offset"
+    }
+    int $hours = __joss_dt_zone_part($text, $at + 1, 23)
+    int $minutes = __joss_dt_zone_part($text, $at + 4, 59)
+    int $seconds = $hours * 3600 + $minutes * 60
+    return($sign == "-") ? 0 - $seconds : $seconds
+}
+
+public func __joss_host_DateTime_parse(string $text) : map<string, int> {
     string $clean = trim($text)
     int $n = strlen($clean)
     array<int> $nums = [1970, 1, 1, 0, 0, 0]
@@ -133,7 +177,9 @@ public func __joss_host_DateTime_parse(string $text): map<string, int> {
     ($inNum && $idx < 6) ? {
         $nums [$idx] = $cur
     }
-    return {"ts" : __joss_dt_epoch_from_parts($nums [0], $nums [1], $nums [2], $nums [3], $nums [4], $nums [5]), "offset" : 0
+    int $offset = __joss_dt_parse_offset($clean, $n)
+    int $ts = __joss_dt_epoch_from_parts($nums [0], $nums [1], $nums [2], $nums [3], $nums [4], $nums [5])
+    return {"ts" : $ts - $offset, "offset" : $offset
 }
 }
 
@@ -149,10 +195,14 @@ public func __joss_host_DateTime_timestamp(mixed $dt): int {
 
 public func __joss_host_DateTime_iso(mixed $dt): string {
     int $ts = __joss_dt_ts($dt)
+    int $off = __joss_dt_offset($dt)
+    ($off != 0) ? {
+        return DateFormatter::formatEpoch("c", $ts, $off, DateFormatter::zoneName($off))
+    }
     return DateFormatter::formatEpoch("Y-m-d\\TH:i:s\\Z", $ts, 0, "UTC")
 }
 
-public func __joss_host_DateTime_year(mixed $dt): int {
+public func __joss_host_DateTime_year(mixed $dt) : int {
     var $p = __joss_dt_parts_from_epoch(__joss_dt_ts($dt), __joss_dt_offset($dt))
     return intval($p ["year"])
 }

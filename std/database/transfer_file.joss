@@ -132,7 +132,7 @@ private static func restoreFrames(map $file, string $driver) : int {
             $rows = []
         }
         ($kind === "end") ? {
-            guard (intval($frame ["count"]) == $total && __joss_host_StreamReader_readLine($file) == "") : {
+            guard (intval($frame ["count"]) == $total && __joss_host_StreamReader_readLine($file) === null) : {
                 throw "GranDB transfer row count or end marker is invalid"
             }
             break
@@ -225,8 +225,8 @@ private static func write(map $file, map $frame) : void {
 }
 
 private static func read(map $file) : map {
-    string $line = __joss_host_StreamReader_readLine($file)
-    guard (strlen($line) > 0) : {
+    string ? $line = __joss_host_StreamReader_readLine($file)
+    guard ($line !== null && strlen($line) > 0) : {
         throw "GranDB transfer ended before its final marker"
     }
     mixed $frame = json_decode($line)

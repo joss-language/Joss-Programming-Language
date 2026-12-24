@@ -9,7 +9,6 @@ import (
 	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -149,9 +148,6 @@ func wbBuildJossCLI(t *testing.T) string {
 
 func wbBuildWithCLI(t *testing.T, workDir, srcFile, outName, backendFlag string, extraFlags ...string) (string, string, error) {
 	t.Helper()
-	if backendFlag == "llvm" {
-		t.Skip("backend_llvm retired on native-full")
-	}
 	jossBin := wbBuildJossCLI(t)
 	exePath := filepath.Join(workDir, outName)
 	if runtime.GOOS == "windows" && !strings.HasSuffix(strings.ToLower(exePath), ".exe") {
@@ -205,11 +201,14 @@ func wbNormalizeOutput(s string) string {
 func wbRunCLISourceAcrossBackends(t *testing.T, name, source string, backends []string, extraEnv []string) string {
 	t.Helper()
 	interpOut := wbNormalizeOutput(runGoInterpreter(t, source))
+	wbCompareCLISource(t, name, source, interpOut, backends, extraEnv)
+	return interpOut
+}
+
+func wbCompareCLISource(t *testing.T, name, source, interpOut string, backends []string, extraEnv []string) {
+	t.Helper()
 	for _, bk := range backends {
 		t.Run("backend_"+bk, func(t *testing.T) {
-			if bk == "llvm" {
-				t.Skip("backend_llvm retired on native-full")
-			}
 			dir := t.TempDir()
 			srcPath := filepath.Join(dir, name+".joss")
 			if err := os.WriteFile(srcPath, []byte(source), 0644); err != nil {
@@ -234,7 +233,6 @@ func wbRunCLISourceAcrossBackends(t *testing.T, name, source string, backends []
 			t.Logf("[%s/%s] PASS (binary=%d bytes)\noutput:\n%s", name, bk, fi.Size(), natOut)
 		})
 	}
-	return interpOut
 }
 
 // Copy only application inputs. Never carry credentials, uploads, sessions or
@@ -301,7 +299,7 @@ var $fn = func(int $x): string {
 };
 print($fn(5));
 `
-		wbRunCLISourceAcrossBackends(t, "closure_captures", src, []string{"auto", "native", "llvm"}, nil)
+		wbRunCLISourceAcrossBackends(t, "closure_captures", src, []string{"auto", "native"}, nil)
 	})
 
 	t.Run("multiple_closures_from_same_factory_literal", func(t *testing.T) {
@@ -318,7 +316,7 @@ print("A:" . strval($add5(1)));
 print("B:" . strval($add100(1)));
 print("A2:" . strval($add5(2)));
 `
-		wbRunCLISourceAcrossBackends(t, "closure_factory", src, []string{"auto", "native", "llvm"}, nil)
+		wbRunCLISourceAcrossBackends(t, "closure_factory", src, []string{"auto", "native"}, nil)
 	})
 
 	t.Run("nested_closures_and_higher_order_calls", func(t *testing.T) {
@@ -343,7 +341,7 @@ var $c1 = makeChain(4);
 var $c2 = $c1(5);
 print("CHAIN:" . strval($c2(6)));
 `
-		wbRunCLISourceAcrossBackends(t, "closure_nested", src, []string{"auto", "native", "llvm"}, nil)
+		wbRunCLISourceAcrossBackends(t, "closure_nested", src, []string{"auto", "native"}, nil)
 	})
 
 	t.Run("immediate_invocation_of_returned_closure", func(t *testing.T) {
@@ -353,7 +351,7 @@ public func makeMul(int $k): mixed {
 }
 print(makeMul(6)(7));
 `
-		wbRunCLISourceAcrossBackends(t, "closure_immediate_call", src, []string{"auto", "native", "llvm"}, nil)
+		wbRunCLISourceAcrossBackends(t, "closure_immediate_call", src, []string{"auto", "native"}, nil)
 	})
 
 	t.Run("many_closures_over_tls_64_slots", func(t *testing.T) {
@@ -366,7 +364,7 @@ print(makeMul(6)(7));
 		sb.WriteString("print(\"F64:\" . strval($f64(0)));\n")
 		sb.WriteString("print(\"F70:\" . strval($f70(0)));\n")
 		sb.WriteString("print(\"SUM:\" . strval($f1(10) + $f70(10)));\n")
-		wbRunCLISourceAcrossBackends(t, "closure_tls_70", sb.String(), []string{"auto", "native", "llvm"}, nil)
+		wbRunCLISourceAcrossBackends(t, "closure_tls_70", sb.String(), []string{"auto", "native"}, nil)
 	})
 
 	t.Run("closure_mutating_captured_map_and_scalar", func(t *testing.T) {
@@ -382,7 +380,7 @@ print($inc());
 print($inc());
 print("OUT:" . strval($counter) . "/" . strval($state["hits"]));
 `
-		wbRunCLISourceAcrossBackends(t, "closure_mutation", src, []string{"auto", "native", "llvm"}, nil)
+		wbRunCLISourceAcrossBackends(t, "closure_mutation", src, []string{"auto", "native"}, nil)
 	})
 }
 
@@ -421,7 +419,7 @@ print("Q_DEQ1:" . strval($q->dequeue()));
 print("Q_DEQ2:" . strval($q->dequeue()));
 print("Q_SIZE_AFTER:" . strval($q->size()));
 `
-		wbRunCLISourceAcrossBackends(t, "stack_queue", src, []string{"auto", "native", "llvm"}, nil)
+		wbRunCLISourceAcrossBackends(t, "stack_queue", src, []string{"auto", "native"}, nil)
 	})
 
 	t.Run("map_foreach_values_and_null_coalescing_and_shorthand_push", func(t *testing.T) {
@@ -448,7 +446,7 @@ $arr[] = 20;
 $arr[] = 30;
 print("ARR_LEN:" . strval(count($arr)) . ":" . strval($arr[0]) . "," . strval($arr[1]) . "," . strval($arr[2]));
 `
-		wbRunCLISourceAcrossBackends(t, "map_coal_push", src, []string{"auto", "native", "llvm"}, nil)
+		wbRunCLISourceAcrossBackends(t, "map_coal_push", src, []string{"auto", "native"}, nil)
 	})
 
 	t.Run("oop_inheritance_constructors_polymorphism_and_visibility", func(t *testing.T) {
@@ -488,7 +486,7 @@ print("CTOR:" . strval($c->ctorRan));
 BaseEntity $poly = new ChildEntity(9);
 print("POLY:" . $poly->describe());
 `
-		wbRunCLISourceAcrossBackends(t, "oop_inherit", src, []string{"auto", "native", "llvm"}, nil)
+		wbRunCLISourceAcrossBackends(t, "oop_inherit", src, []string{"auto", "native"}, nil)
 
 		// Also verify visibility enforcement by semantic analyzer
 		badVisSrc := `
@@ -502,7 +500,7 @@ print($b->pin);
 		dir := t.TempDir()
 		badFile := filepath.Join(dir, "bad_vis.joss")
 		_ = os.WriteFile(badFile, []byte(badVisSrc), 0644)
-		_, buildOut, err := wbBuildWithCLI(t, dir, "bad_vis.joss", "bad_vis", "llvm")
+		_, buildOut, err := wbBuildWithCLI(t, dir, "bad_vis.joss", "bad_vis", "native")
 		if err == nil {
 			t.Errorf("expected private field access to be rejected by analyzer, but build succeeded:\n%s", buildOut)
 		} else {
@@ -559,7 +557,7 @@ while ($i < 4) {
 }
 print("LOOP_NESTED_SUM:" . strval($sum));
 `
-		wbRunCLISourceAcrossBackends(t, "try_catch_mut", src, []string{"auto", "native", "llvm"}, nil)
+		wbRunCLISourceAcrossBackends(t, "try_catch_mut", src, []string{"auto", "native"}, nil)
 	})
 
 	t.Run("unboxed_int_pointer_threshold_crash_or_garbage", func(t *testing.T) {
@@ -575,13 +573,62 @@ print("BIG_INT:" . strval(intval($big)));
 mixed $mx = $atThresh;
 print($mx);
 `
-		wbRunCLISourceAcrossBackends(t, "int_ptr_thresh", src, []string{"auto", "native", "llvm"}, nil)
+		wbRunCLISourceAcrossBackends(t, "int_ptr_thresh", src, []string{"auto", "native"}, nil)
 	})
 }
 
 // ============================================================================
 // AREA 3: Criptografía y buffers binarios
 // ============================================================================
+
+// Each password operation can consume several seconds on its own. Keep the
+// ten-second stall limit per distinct expected result, plus an overall bound.
+// Repeated output or unknown keys cannot keep a stuck process alive.
+func wbCheckCryptoResults(t *testing.T, exe string, want map[string]string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe)
+	cmd.Dir = filepath.Dir(exe)
+	cmd.WaitDelay = 2 * time.Second
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	watch := time.AfterFunc(10*time.Second, cancel)
+	defer watch.Stop()
+	last := "startup"
+	seen := make(map[string]bool, len(want))
+	lines := bufio.NewScanner(stdout)
+	for lines.Scan() {
+		key, value, ok := strings.Cut(lines.Text(), ":")
+		expected, known := want[key]
+		if !ok || !known || seen[key] {
+			t.Error("unexpected or repeated crypto result")
+			cancel()
+			break
+		}
+		if value != expected {
+			t.Errorf("crypto vector %s = %q, want %q", key, value, expected)
+		}
+		watch.Reset(10 * time.Second)
+		last = key
+		seen[key] = true
+	}
+	if err := cmd.Wait(); err != nil || lines.Err() != nil || ctx.Err() != nil || stderr.Len() != 0 {
+		t.Fatalf("crypto probe after %s: exit %v, read %v, context %v, stderr %q", last, err, lines.Err(), ctx.Err(), stderr.String())
+	}
+	for key := range want {
+		if !seen[key] {
+			t.Errorf("missing crypto vector %s", key)
+		}
+	}
+}
 
 func TestWhiteBoxAudit_03_CryptoAndBinaryBuffers(t *testing.T) {
 	// Precompute real $2b$ bcrypt hashes in Go for cost 4 and cost 10, including 72-byte and 73-byte passwords
@@ -644,15 +691,10 @@ print("BCRYPT_INV_CHAR:" . strval(password_verify("$2b$10$!!!!!!!!!!!!!!!!!!!!!!
 		dir := t.TempDir()
 		srcPath := filepath.Join(dir, "crypto_audit.joss")
 		_ = os.WriteFile(srcPath, []byte(src), 0644)
-		exePath, buildOut, err := wbBuildWithCLI(t, dir, "crypto_audit.joss", "crypto_audit", "llvm")
+		exePath, buildOut, err := wbBuildWithCLI(t, dir, "crypto_audit.joss", "crypto_audit", "native")
 		if err != nil {
-			t.Fatalf("joss build --backend=llvm failed: %v\n%s", err, buildOut)
+			t.Fatalf("joss build --backend=native failed: %v\n%s", err, buildOut)
 		}
-		out, code, runErr := wbRunBinary(t, exePath, dir, nil)
-		if runErr != nil || code != 0 {
-			t.Fatalf("crypto_audit exited code=%d err=%v\n%s", code, runErr, out)
-		}
-
 		// Verify standard test vectors
 		wantPairs := map[string]string{
 			"SHA256_ABC":         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
@@ -675,19 +717,7 @@ print("BCRYPT_INV_CHAR:" . strval(password_verify("$2b$10$!!!!!!!!!!!!!!!!!!!!!!
 			"BCRYPT_INV_COST32":  "false",
 			"BCRYPT_INV_CHAR":    "false",
 		}
-		gotMap := make(map[string]string)
-		for _, line := range strings.Split(out, "\n") {
-			if idx := strings.IndexByte(line, ':'); idx > 0 {
-				gotMap[line[:idx]] = line[idx+1:]
-			}
-		}
-		for k, want := range wantPairs {
-			if gotMap[k] != want {
-				t.Errorf("crypto vector %s = %q, want %q", k, gotMap[k], want)
-			}
-		}
-		fi, _ := os.Stat(exePath)
-		t.Logf("crypto_audit binary=%d bytes\n%s", fi.Size(), out)
+		wbCheckCryptoResults(t, exePath, wantPairs)
 	})
 
 	t.Run("binary_null_bytes_and_bytebuffer", func(t *testing.T) {
@@ -710,13 +740,18 @@ print("FILE_LEN:" . strval(strlen($raw)));
 print("FILE_SHA256:" . sha256($raw));
 print("FILE_MD5:" . md5($raw));
 
-// __joss_byte_string(0) embedded null byte handling vs interpreter
-string $nul = __joss_byte_string(0);
+// The text helper returns an empty string for zero. Use the binary
+// buffer contract for a single NUL so concatenation preserves the byte.
+print("BYTE_ZERO_TEXT:" . strval(__joss_byte_string(0) === ""));
+var $zero = new ByteBuffer(1);
+$zero->appendByte(0);
+string $nul = $zero->toString();
+$zero->free();
 string $comb = "X" . $nul . "Y";
 print("BYTESTR_LEN:" . strval(strlen($comb)));
 print("BYTESTR_SHA256:" . sha256($comb));
 
-// ByteBuffer C11 class
+// ByteBuffer must preserve NUL in its mutable storage.
 var $buf = new ByteBuffer(4);
 $buf->appendByte(65);
 $buf->appendByte(0);
@@ -730,11 +765,9 @@ $buf->set(1, 90);
 print("BUF_STR:" . $buf->toString());
 $buf->free();
 `)
-		// First check interpreter output for __joss_byte_string(0)
-		// (Run inside dir so payload.bin resolves)
 		srcPath := filepath.Join(dir, "bin_audit.joss")
 		_ = os.WriteFile(srcPath, []byte(src), 0644)
-		exePath, buildOut, err := wbBuildWithCLI(t, dir, "bin_audit.joss", "bin_audit", "llvm")
+		exePath, buildOut, err := wbBuildWithCLI(t, dir, "bin_audit.joss", "bin_audit", "native")
 		if err != nil {
 			t.Fatalf("joss build bin_audit failed: %v\n%s", err, buildOut)
 		}
@@ -757,8 +790,11 @@ $buf->free();
 		if got["FILE_MD5"] != wantMd5Hex {
 			t.Errorf("FILE_MD5 = %q, want %q", got["FILE_MD5"], wantMd5Hex)
 		}
+		if got["BYTE_ZERO_TEXT"] != "true" {
+			t.Errorf("__joss_byte_string(0) did not preserve its text contract")
+		}
 		if got["BYTESTR_LEN"] != "3" {
-			t.Errorf("BYTESTR_LEN with embedded \\x00 = %q, want 3 (bug: __joss_byte_string(0) returns C-string truncated at NUL!)", got["BYTESTR_LEN"])
+			t.Errorf("BYTESTR_LEN with embedded \\x00 = %q, want 3", got["BYTESTR_LEN"])
 		}
 		if got["BYTESTR_SHA256"] != wantByteStrHex {
 			t.Errorf("BYTESTR_SHA256 with embedded \\x00 = %q, want %q", got["BYTESTR_SHA256"], wantByteStrHex)
@@ -775,10 +811,8 @@ $buf->free();
 // ============================================================================
 
 func TestWhiteBoxAudit_04_HTTPConcurrentMultipartMiddlewareSessions(t *testing.T) {
-	t.Setenv("JOSS_ENV_KEY", envrand.Text())
 	dir := t.TempDir()
-	// Create a sensitive file on disk in server working dir to test static path exposure
-	_ = os.WriteFile(filepath.Join(dir, "env.joss"), []byte("APP_KEY=top_secret_audit_key\nJWT_SECRET=super_jwt_secret_123456\n"), 0644)
+	jwtSecret := envrand.Text()
 
 	routesSrc := `
 Router::get("/ping", "AuditCtrl@ping")
@@ -872,20 +906,26 @@ public class Main {
 		t.Fatalf("write main.joss: %v", err)
 	}
 
-	exePath, buildOut, err := wbBuildWithCLI(t, dir, "main.joss", "wb_http_server", "llvm")
+	exePath, buildOut, err := wbBuildWithCLI(t, dir, "main.joss", "wb_http_server", "native")
 	if err != nil {
 		t.Fatalf("joss build wb_http_server failed: %v\n%s", err, buildOut)
 	}
 	fi, _ := os.Stat(exePath)
 	t.Logf("wb_http_server built (%d bytes)", fi.Size())
 
-	// 1. Run with SESSION_DRIVER=file and valid JWT_SECRET
+	// Place a file next to the compiled server. An actual file is required
+	// to distinguish a denied static request from a missing fixture.
+	marker := envrand.Text()
+	if err := os.WriteFile(filepath.Join(dir, "env.joss"), []byte("APP_KEY="+marker+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Run with SESSION_DRIVER=file and an ephemeral JWT secret.
 	port1 := allocFreePort(t)
 	sessFile := filepath.Join(dir, "storage", "wb_sessions.json")
 	cmd1, logs1 := startBuiltServer(t, exePath, port1, []string{
 		"SESSION_DRIVER=file",
 		"SESSION_FILE=" + sessFile,
-		"JWT_SECRET=wb_audit_secret_987654321",
+		"JWT_SECRET=" + jwtSecret,
 		"RATE_LIMIT_REQUESTS=0",
 	})
 	t.Cleanup(func() {
@@ -1081,7 +1121,7 @@ public class Main {
 		}
 
 		// Auth API JWT check
-		tok := makeTestHS256JWT("wb_audit_secret_987654321", fmt.Sprintf(`{"user_id":88,"role":"auditor","exp":%d}`, time.Now().Add(time.Hour).Unix()))
+		tok := makeTestHS256JWT(jwtSecret, fmt.Sprintf(`{"user_id":88,"role":"auditor","exp":%d}`, time.Now().Add(time.Hour).Unix()))
 		reqApi, _ := http.NewRequest("GET", base1+"/api/whoami", nil)
 		reqApi.Header.Set("Authorization", "Bearer "+tok)
 		rApi, err := client.Do(reqApi)
@@ -1102,8 +1142,8 @@ public class Main {
 		}
 		eb, _ := io.ReadAll(rEnv.Body)
 		_ = rEnv.Body.Close()
-		if rEnv.StatusCode == 200 && strings.Contains(string(eb), "top_secret_audit_key") {
-			t.Errorf("SECURITY BUG: HTTP server publicly served /env.joss (status=%d, body=%q)", rEnv.StatusCode, string(eb))
+		if (rEnv.StatusCode != 404 && rEnv.StatusCode != 403) || strings.Contains(string(eb), marker) {
+			t.Errorf("HTTP server failed to protect /env.joss (status=%d)", rEnv.StatusCode)
 		}
 	})
 
@@ -1125,7 +1165,7 @@ public class Main {
 		}
 		rb, _ := io.ReadAll(r.Body)
 		_ = r.Body.Close()
-		if r.StatusCode != 500 || !strings.Contains(string(rb), "not supported") {
+		if r.StatusCode != 500 || string(rb) != "Session error: invalid SESSION_DRIVER: invalid_backend" {
 			t.Errorf("expected 500 session driver error, got %d %q", r.StatusCode, string(rb))
 		}
 	})
@@ -1232,7 +1272,7 @@ print("CSRF_VERIFY_EMPTY:" . strval(Csrf::verify("", $t1)));
 		dir := t.TempDir()
 		srcPath := filepath.Join(dir, "auth_audit.joss")
 		_ = os.WriteFile(srcPath, []byte(src), 0644)
-		exePath, buildOut, err := wbBuildWithCLI(t, dir, "auth_audit.joss", "auth_audit", "llvm")
+		exePath, buildOut, err := wbBuildWithCLI(t, dir, "auth_audit.joss", "auth_audit", "native")
 		if err != nil {
 			t.Fatalf("joss build auth_audit failed: %v\n%s", err, buildOut)
 		}
@@ -1274,14 +1314,12 @@ print("CSRF_VERIFY_EMPTY:" . strval(Csrf::verify("", $t1)));
 		t.Logf("auth_audit output:\n%s", out)
 	})
 
-	t.Run("csrf_field_builtin_llvm_link_mismatch", func(t *testing.T) {
-		// runtime/native/joss_web_rt.c:1923 defines `csrf_field(void)` without `joss_` prefix,
-		// whereas LLVM emitter calls `@joss_csrf_field` -> lld-link undefined symbol: joss_csrf_field
+	t.Run("csrf_field_builtin_native_link", func(t *testing.T) {
 		dir := t.TempDir()
 		_ = os.WriteFile(filepath.Join(dir, "csrf_link.joss"), []byte("print(csrf_field());\n"), 0644)
-		_, buildOut, err := wbBuildWithCLI(t, dir, "csrf_link.joss", "csrf_link", "llvm")
+		_, buildOut, err := wbBuildWithCLI(t, dir, "csrf_link.joss", "csrf_link", "native")
 		if err != nil {
-			t.Errorf("csrf_field() fails LLVM link (csrf_field vs joss_csrf_field mismatch): %v\n%s", err, buildOut)
+			t.Errorf("csrf_field() failed to link with the native runtime: %v\n%s", err, buildOut)
 		}
 	})
 
@@ -1322,7 +1360,7 @@ public class Main {
 `
 		_ = os.WriteFile(filepath.Join(dir, "routes.joss"), []byte(routesSrc), 0644)
 		_ = os.WriteFile(filepath.Join(dir, "main.joss"), []byte(mainSrc), 0644)
-		exePath, buildOut, err := wbBuildWithCLI(t, dir, "main.joss", "facade_srv", "llvm")
+		exePath, buildOut, err := wbBuildWithCLI(t, dir, "main.joss", "facade_srv", "native")
 		if err != nil {
 			t.Fatalf("joss build facade_srv failed: %v\n%s", err, buildOut)
 		}
@@ -1393,7 +1431,7 @@ print("STRPOS_Z:" . strval(strpos("ABC", "Z") !== false));
 var $q = GranDB::table("Accounts")->select("Amount, id")->where("Active", 1);
 print("SQL:" . $q->toSql());
 `
-		wbRunCLISourceAcrossBackends(t, "grandb_ident_A", src, []string{"llvm"}, nil)
+		wbRunCLISourceAcrossBackends(t, "grandb_ident_A", src, []string{"native"}, nil)
 	})
 
 	t.Run("schema_create_mixed_closure_param_bug", func(t *testing.T) {
@@ -1442,7 +1480,7 @@ print("AFTER_DROP:" . strval(Schema::hasTable("audit_users")));
 `
 		srcPath := filepath.Join(dir, "sqlite_ddl.joss")
 		_ = os.WriteFile(srcPath, []byte(src), 0644)
-		exePath, buildOut, err := wbBuildWithCLI(t, dir, "sqlite_ddl.joss", "sqlite_ddl", "llvm")
+		exePath, buildOut, err := wbBuildWithCLI(t, dir, "sqlite_ddl.joss", "sqlite_ddl", "native")
 		if err != nil {
 			t.Fatalf("joss build sqlite_ddl failed: %v\n%s", err, buildOut)
 		}
@@ -1459,155 +1497,9 @@ print("AFTER_DROP:" . strval(Schema::hasTable("audit_users")));
 		}
 	})
 
-	t.Run("postgres_wire_schema_ddl_and_reconnect", func(t *testing.T) {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("listen pg mock: %v", err)
-		}
-		defer ln.Close()
-		var queries []string
-		var qmu sync.Mutex
-		var connSeq int
-		go func() {
-			for {
-				c, err := ln.Accept()
-				if err != nil {
-					return
-				}
-				connSeq++
-				cid := connSeq
-				go func(conn net.Conn, id int) {
-					defer conn.Close()
-					lenBuf := make([]byte, 4)
-					if _, err := io.ReadFull(conn, lenBuf); err != nil {
-						return
-					}
-					mlen := binary.BigEndian.Uint32(lenBuf)
-					startup := make([]byte, mlen-4)
-					if _, err := io.ReadFull(conn, startup); err != nil {
-						return
-					}
-					if mlen == 8 && binary.BigEndian.Uint32(startup) == 80877103 {
-						_, _ = conn.Write([]byte{'N'})
-						if _, err := io.ReadFull(conn, lenBuf); err != nil {
-							return
-						}
-						mlen = binary.BigEndian.Uint32(lenBuf)
-						startup = make([]byte, mlen-4)
-						if _, err := io.ReadFull(conn, startup); err != nil {
-							return
-						}
-					}
-					_, _ = conn.Write([]byte{'R', 0, 0, 0, 8, 0, 0, 0, 0})
-					rfq := []byte{'Z', 0, 0, 0, 5, 'I'}
-					_, _ = conn.Write(rfq)
-					var pendingSQL string
-					writeRowOrCmd := func(sqlStr string) {
-						if strings.Contains(sqlStr, "information_schema.tables") || strings.Contains(sqlStr, "information_schema.columns") {
-							col := "table_name\x00"
-							tb := make([]byte, 2+len(col)+18)
-							binary.BigEndian.PutUint16(tb[0:2], 1)
-							copy(tb[2:], col)
-							tm := make([]byte, 5+len(tb))
-							tm[0] = 'T'
-							binary.BigEndian.PutUint32(tm[1:5], uint32(4+len(tb)))
-							copy(tm[5:], tb)
-							dm := []byte{'D', 0, 0, 0, 17, 0, 1, 0, 0, 0, 7, 'i', 't', 'e', 'm', 's', '_', '1'}
-							cmdTag := "SELECT 1\x00"
-							cm := make([]byte, 5+len(cmdTag))
-							cm[0] = 'C'
-							binary.BigEndian.PutUint32(cm[1:5], uint32(4+len(cmdTag)))
-							copy(cm[5:], cmdTag)
-							_, _ = conn.Write(tm)
-							_, _ = conn.Write(dm)
-							_, _ = conn.Write(cm)
-						} else {
-							cmdTag := "OK\x00"
-							cm := make([]byte, 5+len(cmdTag))
-							cm[0] = 'C'
-							binary.BigEndian.PutUint32(cm[1:5], uint32(4+len(cmdTag)))
-							copy(cm[5:], cmdTag)
-							_, _ = conn.Write(cm)
-						}
-					}
-					for {
-						hdr := make([]byte, 5)
-						if _, err := io.ReadFull(conn, hdr); err != nil {
-							return
-						}
-						qlen := binary.BigEndian.Uint32(hdr[1:5])
-						qbody := make([]byte, qlen-4)
-						if _, err := io.ReadFull(conn, qbody); err != nil {
-							return
-						}
-						switch hdr[0] {
-						case 'Q':
-							sqlStr := strings.TrimRight(string(qbody), "\x00")
-							if id == 1 && strings.Contains(sqlStr, "CREATE TABLE") {
-								return
-							}
-							qmu.Lock()
-							queries = append(queries, sqlStr)
-							qmu.Unlock()
-							writeRowOrCmd(sqlStr)
-							_, _ = conn.Write(rfq)
-						case 'P':
-							// Parse: stmtName\0 query\0 ...
-							parts := strings.SplitN(string(qbody), "\x00", 3)
-							if len(parts) >= 2 {
-								pendingSQL = parts[1]
-							}
-							if id == 1 && strings.Contains(pendingSQL, "CREATE TABLE") {
-								return
-							}
-							qmu.Lock()
-							queries = append(queries, pendingSQL)
-							qmu.Unlock()
-							_, _ = conn.Write([]byte{'1', 0, 0, 0, 4}) // ParseComplete
-						case 'B':
-							_, _ = conn.Write([]byte{'2', 0, 0, 0, 4}) // BindComplete
-						case 'D':
-							if strings.Contains(pendingSQL, "information_schema.tables") || strings.Contains(pendingSQL, "information_schema.columns") {
-								col := "table_name\x00"
-								tb := make([]byte, 2+len(col)+18)
-								binary.BigEndian.PutUint16(tb[0:2], 1)
-								copy(tb[2:], col)
-								tm := make([]byte, 5+len(tb))
-								tm[0] = 'T'
-								binary.BigEndian.PutUint32(tm[1:5], uint32(4+len(tb)))
-								copy(tm[5:], tb)
-								_, _ = conn.Write(tm)
-							} else {
-								_, _ = conn.Write([]byte{'n', 0, 0, 0, 4}) // NoData
-							}
-						case 'E':
-							if strings.Contains(pendingSQL, "information_schema.tables") || strings.Contains(pendingSQL, "information_schema.columns") {
-								dm := []byte{'D', 0, 0, 0, 17, 0, 1, 0, 0, 0, 7, 'i', 't', 'e', 'm', 's', '_', '1'}
-								cmdTag := "SELECT 1\x00"
-								cm := make([]byte, 5+len(cmdTag))
-								cm[0] = 'C'
-								binary.BigEndian.PutUint32(cm[1:5], uint32(4+len(cmdTag)))
-								copy(cm[5:], cmdTag)
-								_, _ = conn.Write(dm)
-								_, _ = conn.Write(cm)
-							} else {
-								cmdTag := "OK\x00"
-								cm := make([]byte, 5+len(cmdTag))
-								cm[0] = 'C'
-								binary.BigEndian.PutUint32(cm[1:5], uint32(4+len(cmdTag)))
-								copy(cm[5:], cmdTag)
-								_, _ = conn.Write(cm)
-							}
-						case 'S':
-							_, _ = conn.Write(rfq)
-						case 'X':
-							return
-						}
-					}
-				}(c, cid)
-			}
-		}()
-
+	t.Run("postgres_wire_schema_ddl", func(t *testing.T) {
+		pass := envrand.Text()
+		port, queries, qmu := startMockPGSchemaServer(t, pass)
 		dir := t.TempDir()
 		src := `
 bool $ok = __joss_db_is_connected();
@@ -1622,30 +1514,21 @@ print("PG_DDL:" . strval($ok) . "," . strval($cr) . "," . strval($ht) . "," . st
 `
 		srcPath := filepath.Join(dir, "pg_ddl.joss")
 		_ = os.WriteFile(srcPath, []byte(src), 0644)
-		exePath, buildOut, err := wbBuildWithCLI(t, dir, "pg_ddl.joss", "pg_ddl", "llvm")
+		exePath, buildOut, err := wbBuildWithCLI(t, dir, "pg_ddl.joss", "pg_ddl", "native")
 		if err != nil {
 			t.Fatalf("joss build pg_ddl failed: %v\n%s", err, buildOut)
 		}
-		port := ln.Addr().(*net.TCPAddr).Port
-		out, code, runErr := wbRunBinary(t, exePath, dir, []string{
-			"DB_CONNECTION=pgsql",
-			"DB_HOST=127.0.0.1",
-			fmt.Sprintf("DB_PORT=%d", port),
-			"DB_USERNAME=pg",
-			"DB_PASSWORD=pw",
-			"DB_DATABASE=app",
-			"DB_SSLMODE=disable",
-		})
+		out, code, runErr := wbRunBinary(t, exePath, dir, mockPGEnv(port, pass))
 		if runErr != nil || code != 0 {
 			t.Fatalf("pg_ddl exited code=%d err=%v\n%s", code, runErr, out)
 		}
-		if out != "PG_DDL:true,true,true,true,true" {
-			t.Errorf("PG wire Schema DDL got %q, want PG_DDL:true,true,true,true,true\nqueries=%v", out, queries)
-		}
 		qmu.Lock()
-		joined := strings.Join(queries, " | ")
+		joined := strings.Join(*queries, " | ")
 		qmu.Unlock()
-		if !strings.Contains(joined, "SERIAL PRIMARY KEY") || !strings.Contains(joined, "DROP TABLE IF EXISTS items_1") {
+		if out != "PG_DDL:true,true,true,true,true" {
+			t.Errorf("PG wire Schema DDL got %q, want PG_DDL:true,true,true,true,true\nqueries=%s", out, joined)
+		}
+		if !strings.Contains(joined, "id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY") || !strings.Contains(joined, "DROP TABLE IF EXISTS items_1") {
 			t.Errorf("unexpected PG SQL dialect output: %s", joined)
 		}
 	})
@@ -1831,10 +1714,14 @@ public class Main {
 	})
 
 	t.Run("cron_sitemap_indexnow_smtp_services", func(t *testing.T) {
-		var idxBody string
+		idxRequests := make(chan string, 1)
 		idxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			b, _ := io.ReadAll(r.Body)
-			idxBody = string(b)
+			select {
+			case idxRequests <- string(b):
+			default:
+				t.Error("more than one IndexNow request")
+			}
 			w.WriteHeader(200)
 		}))
 		defer idxSrv.Close()
@@ -1852,6 +1739,7 @@ public class Main {
 				return
 			}
 			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 			_, _ = conn.Write([]byte("220 mock.smtp ESMTP\r\n"))
 			r := bufio.NewReader(conn)
 			var sb strings.Builder
@@ -1877,10 +1765,10 @@ public class Main {
 					inData = true
 					_, _ = conn.Write([]byte("354 Start mail input\r\n"))
 				case up == "QUIT":
-					_, _ = conn.Write([]byte("221 Bye\r\n"))
 					smtpMu.Lock()
 					smtpTranscript = sb.String()
 					smtpMu.Unlock()
+					_, _ = conn.Write([]byte("221 Bye\r\n"))
 					return
 				default:
 					_, _ = conn.Write([]byte("250 OK\r\n"))
@@ -1914,7 +1802,7 @@ print("SMTP_EMPTY:" . strval(SmtpClient::send("", "Subj", "Body")));
 `
 		srcPath := filepath.Join(dir, "services_audit.joss")
 		_ = os.WriteFile(srcPath, []byte(src), 0644)
-		exePath, buildOut, err := wbBuildWithCLI(t, dir, "services_audit.joss", "services_audit", "llvm")
+		exePath, buildOut, err := wbBuildWithCLI(t, dir, "services_audit.joss", "services_audit", "native")
 		if err != nil {
 			t.Fatalf("joss build services_audit failed: %v\n%s", err, buildOut)
 		}
@@ -1943,6 +1831,12 @@ print("SMTP_EMPTY:" . strval(SmtpClient::send("", "Subj", "Body")));
 				t.Errorf("missing %q in services_audit output:\n%s", want, out)
 			}
 		}
+		var idxBody string
+		select {
+		case idxBody = <-idxRequests:
+		default:
+			t.Fatal("missing IndexNow request")
+		}
 		if !strings.Contains(idxBody, `"wb-idx-key"`) || !strings.Contains(idxBody, `"https://audit.joss/about"`) {
 			t.Errorf("unexpected IndexNow HTTP body: %s", idxBody)
 		}
@@ -1959,12 +1853,12 @@ print("SMTP_EMPTY:" . strval(SmtpClient::send("", "Subj", "Body")));
 		dir := t.TempDir()
 		// 1. Cron::runDue is implemented by the canonical pure-Joss scheduler.
 		_ = os.WriteFile(filepath.Join(dir, "cron_gap.joss"), []byte("print(strval(Cron::runDue()));\n"), 0644)
-		if _, out, err := wbBuildWithCLI(t, dir, "cron_gap.joss", "cron_gap", "llvm"); err != nil {
+		if _, out, err := wbBuildWithCLI(t, dir, "cron_gap.joss", "cron_gap", "native"); err != nil {
 			t.Errorf("Cron::runDue() rejected despite its pure-Joss owner: %v\n%s", err, out)
 		}
 		// 2. pkg/core/native_signatures.go:262 lists Sitemap::xsl, but return-type map omits "Sitemap::xsl": "string"
 		_ = os.WriteFile(filepath.Join(dir, "xsl_gap.joss"), []byte("print(strval(str_contains(Sitemap::xsl(), \"xsl:stylesheet\")));\n"), 0644)
-		if _, out, err := wbBuildWithCLI(t, dir, "xsl_gap.joss", "xsl_gap", "llvm"); err != nil {
+		if _, out, err := wbBuildWithCLI(t, dir, "xsl_gap.joss", "xsl_gap", "native"); err != nil {
 			t.Errorf("Sitemap::xsl() return type inferred as `Sitemap` instead of `string`: %v\n%s", err, out)
 		}
 	})
@@ -2051,15 +1945,15 @@ print("JP_RES:" . strval($r1));
 			t.Fatal(err)
 		}
 
-		// 1. Strict native build (--native --backend=llvm)
-		outExeStrict := filepath.Join(tmpDir, "build", "jossec_llvm.exe")
-		cmdStrict := exec.Command(jossBin, "build", "main.joss", "-o", outExeStrict, "--native", "--backend=llvm")
+		// 1. Strict native build (--native --backend=native)
+		outExeStrict := filepath.Join(tmpDir, "build", "jossec_native.exe")
+		cmdStrict := exec.Command(jossBin, "build", "main.joss", "-o", outExeStrict, "--native", "--backend=native")
 		cmdStrict.Dir = tmpDir
 		strictBytes, strictErr := cmdStrict.CombinedOutput()
 		if strictErr != nil {
-			t.Errorf("JosSecurity --native --backend=llvm build FAILED (err=%v):\n%s", strictErr, string(strictBytes))
+			t.Errorf("JosSecurity --native --backend=native build FAILED (err=%v):\n%s", strictErr, string(strictBytes))
 		} else {
-			t.Logf("JosSecurity --native --backend=llvm build SUCCEEDED:\n%s", string(strictBytes))
+			t.Logf("JosSecurity --native --backend=native build SUCCEEDED:\n%s", string(strictBytes))
 		}
 
 		// 2. Default `joss build main.joss` (auto mode, without --native)

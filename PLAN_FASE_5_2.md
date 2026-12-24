@@ -2,6 +2,21 @@
 
 Este plan busca demostrar que el backend nativo escrito en Joss puede compilar y ejecutar el producto sin depender funcionalmente del emisor manual de Go. La fase 6 solo comenzará después de superar esta puerta con evidencia reproducible de JIT, AOT, ABI, runtime y destinos soportados.
 
+## Candidata v3.6.8.7-beta.1 del 24 de diciembre de 2026
+
+La distribución preliminar sirve para probar aplicaciones de escritorio y servidor. El paso a 6 sigue condicionado a la matriz completa. La aplicación privada de integración se valida con datos sintéticos y una base aislada. No publicar código, respuestas ni datos de sesión del proyecto privado en los registros de Actions.
+
+| Caso | Resultado observado |
+|---|---|
+| Servidor Linux ARM64 de una CPU | Dos peticiones a la misma ruta sin `async`. Antes, la segunda agotaba el límite de cuatro segundos. Con dos tareas consumidoras y la misma capacidad del planificador, respondió mientras la primera seguía suspendida y publicó a los dos WebSockets del canal correcto. |
+| Estado de petición | Al añadir entradas a un mapa del sitio global desde un controlador, la expansión del arreglo podía conservar almacenamiento liberado. En Ubuntu ARM64, cuatro caídas en doce repeticiones y la misma posición en `__joss_managed_array_push` en tres trazas. El contexto de cada petición hereda la configuración de inicio y conserva entradas, exclusiones y proveedores propios. Pasaron veinte repeticiones del ejecutable cruzado y la regresión JIT/AOT de 24 reinicios. |
+| Aplicación real de prueba en Ubuntu ARM64 | El CLI nativo compiló la app en ocho segundos. Pasaron `run` y treinta ejecuciones del binario, con tres conexiones WebSocket, diez solicitudes HTTP concurrentes, paginación de dos usuarios, rechazo de versión obsoleta y nueva autenticación en una conexión. No se usaron servicios de producción. |
+| Servicios y CLI | Las pruebas de paridad que apuntaban al backend retirado ahora ejercitan Joss Native. Se corrigieron el fin de archivo, los cursores compartidos, la lectura de respuestas SMTP, las fechas con zona, las opciones del build y los casos de PostgreSQL. Pasaron los siete primeros grupos de auditoría en Windows AMD64, las comprobaciones de inventario, el análisis de bucles sin cambiar la referencia, catálogo, documentación, traducciones, arquitectura y pruebas de carrera. |
+| Mediciones de memoria | Con una reserva viva de 16 MiB, la diferencia respecto del SO fue de 8192 bytes en Windows y 4096 en Linux. Las lecturas enteras y la conversión a texto coincidieron. El ensayo de bloqueo terminó al hijo a los 60 s, con código de fallo y sin el marcador confidencial. |
+| Exportación limpia de `6bb64173` | Linux AMD64 bajo WSL pasó 83 casos principales sin omisiones y los ocho comandos. Windows AMD64 pasó 83 de 84 en la corrida con carga simultánea. En la repetición aislada, el servidor volvió a cumplir el límite de ocho segundos. La matriz se amplió para exigir explícitamente el mismo controlador concurrente, ciclo de vida del sitemap, fechas, secretos, memoria, streams y autenticación. |
+
+**Pendiente de cierre** · Repetir las exportaciones limpias sobre la revisión publicada. Verificar CI, Memory Safety e independencia en cada host. El rechazo de un `yield` suelto no demuestra generadores dentro de funciones. Hay que probar la iteración perezosa, claves, cancelación y cierre antes de certificar el punto 1. La ejecución Android se registra por separado.
+
 ## Validación del 24 de diciembre de 2026 (UTC)
 
 | Caso | Causa y corrección | Evidencia local |
@@ -98,7 +113,7 @@ Trabajar directamente en `main`. Implementar las reglas compartidas en Joss Nati
 
 ### 1. Identificar la operación que se detiene
 
-- [ ] Validar los cambios locales de `tools/testperf` y del límite por proceso en `tests/native/memory_leak_guard_test.go`. Simular un proceso detenido y comprobar que queda identificado, termina sin hijos pendientes y la prueba falla. Conservar la última operación y la traza sin registrar secretos.
+- [x] Validar los cambios locales de `tools/testperf` y del límite por proceso en `tests/native/memory_leak_guard_test.go`. Simular un proceso detenido y comprobar que queda identificado, termina sin hijos pendientes y la prueba falla. Conservar la última operación y la traza sin registrar secretos.
 - [x] Ejecutar primero en Windows AMD64, desde la raíz, y repetir en Linux. El límite de dos minutos incluye compilación y ejecución del paquete de prueba. La sonda tiene su propio límite de 60 s.
 
 ```powershell
@@ -106,7 +121,7 @@ go test ./tools/testperf -count=1
 go test ./tests/native -run '^TestNative_CacheSnapshotSurvivesRequestReset$' -count=1 -v -timeout 2m
 ```
 
-- [ ] Marcar temporalmente entrada y salida de cada operación en `std/system/cache.joss` y `std/http/runtime_helpers.joss`. En la primera petición guardar un mapa con claves largas y cerrar la petición. En la segunda, reservar memoria para forzar reutilización, recuperar «original», borrar la clave y comprobar su ausencia. Comparar JIT y AOT.
+- [x] Marcar temporalmente entrada y salida de cada operación en `std/system/cache.joss` y `std/http/runtime_helpers.joss`. En la primera petición guardar un mapa con claves largas y cerrar la petición. En la segunda, reservar memoria para forzar reutilización, recuperar «original», borrar la clave y comprobar su ausencia. Comparar JIT y AOT.
 - [x] Si se detiene antes de adquirir el mutex, comprobar inicialización, duración y desbloqueo. Si se detiene durante la copia, reducir a un escalar, una cadena y un mapa anidado. Si falla tras el reinicio, comprobar dueño de claves y valores y momento de liberación. Si solo falla en un modo, comparar IR verificado, llamadas y ABI. No atribuir los tiempos de CI a esta causa sin traza.
 
 **Salida** · Reproducción mínima con fallo antes del arreglo, prueba permanente y diez repeticiones consecutivas correctas después. Retirar las trazas temporales. Las repeticiones se proponen para detectar intermitencias.
@@ -114,7 +129,7 @@ go test ./tests/native -run '^TestNative_CacheSnapshotSurvivesRequestReset$' -co
 ### 2. Estabilizar memoria y sesiones
 
 - [x] Revisar en `std/mem` las raíces del GC, el aislamiento de arenas, la duración de los bloqueos y la destrucción única de cada copia. Comprobar que las sesiones conservan su contenido y expulsan la menos usada, que los mapas dispersos funcionan y que el GC espera al fin de la petición.
-- [ ] Comparar el RSS con la medición del SO y comprobar unidades, tipo de retorno y conversión a texto. Separar un fallo de medición de una fuga efectiva. Verificar el límite de crecimiento con solicitudes repetidas y el rearme de la alerta.
+- [x] Comparar el RSS con la medición del SO y comprobar unidades, tipo de retorno y conversión a texto. Separar un fallo de medición de una fuga efectiva. Verificar el límite de crecimiento con solicitudes repetidas y el rearme de la alerta.
 
 ```powershell
 go test ./tests/native -count=1 -v -timeout 10m -run '^TestNative_(CacheSnapshotSurvivesRequestReset|MemorySessionSnapshotsEvictLeastRecentlyUsed|MemoryCollectionWaitsForActiveArena|MemoryWatchdogRearmsAfterRecovery|SmallMapsUseSparseStorage|MemoryDiagnosticsAndLeakGuard)$'

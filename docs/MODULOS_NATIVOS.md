@@ -51,6 +51,10 @@ U+0000–U+001F sin escape dentro de strings JSON.
 | `DateInterval::days(n)`, `hours(n)`, ... | Intervalos de tiempo para aritmética sobre `DateTime`. |
 | `new Mutex()`, `new RWMutex()`, `new WaitGroup()` | Primitivas de sincronización concurrente seguras (`lock`, `unlock`, `add`, `done`, `wait`). |
 
+`FileStream::seek` devuelve la posición absoluta en bytes tras mover el cursor. Un lector o escritor abierto sobre un `FileStream` comparte ese cursor. Cerrar el adaptador deja abierto el archivo original. `readLine()` devuelve `""` para una línea vacía y `null` al llegar al final. Conserva el último renglón aunque falte el salto de línea.
+
+`DateTime::create` y `DateTime::parse` sin zona usan UTC. En una fecha ISO con `T`, el sufijo `Z` indica UTC y un desfase como `+05:30` o `-03:30` se conserva en `iso()` y en la aritmética. `timestamp()` representa el mismo instante en segundos Unix. `DateTime::now()` usa el desfase local.
+
 
 <!-- joss-run: ["abc", "1", "dos", "uno"] -->
 ```joss
@@ -100,6 +104,10 @@ $respuesta["success"] ? {
 `Http::request("QUERY", url, opciones)` si el servidor admite ese método.
 
 ## Servidor, petición y respuesta
+
+`Server::start()` atiende solicitudes de la misma ruta de forma concurrente sin exigir `async` en el controlador. Una segunda petición puede terminar mientras la primera espera. Con una sola CPU hay dos tareas de atención y el planificador alterna el trabajo cuando una se suspende. Si todas están ocupadas, la siguiente petición espera. Usa `async` para iniciar operaciones independientes dentro de una petición.
+
+Cada petición hereda las entradas, exclusiones y proveedores de `Sitemap` registrados al arrancar. Los cambios realizados en el controlador se descartan al finalizar. Un WebSocket se suscribe con `$ws->subscribe($canal)` y sale con `$ws->unsubscribe($canal)`. Un controlador HTTP del mismo proceso puede llamar a `WebSocket::publish($canal, $mensaje)` para avisar a esos suscriptores. Valida los permisos antes de suscribir o publicar.
 
 La tabla de conexiones HTTP y WebSocket crece bajo demanda, sin un máximo fijo de Joss. La memoria, los descriptores disponibles y los límites del sistema determinan la capacidad real. Un mensaje incompleto no ocupa un trabajador mientras espera datos. Las cabeceras HTTP admiten hasta 64 KiB y el cuerpo hasta 8 MiB. Las solicitudes incompletas vencen tras 30 segundos. Los controladores usan un grupo limitado de trabajadores. Cada petición HTTP o evento de WebSocket que utiliza GranDB abre su propia conexión bajo demanda y la cierra al terminar. Una transacción debe completarse dentro de ese evento. Para compartir datos entre peticiones con SQLite usa un archivo en disco. Cada conexión a `:memory:` crea una base independiente. Con `JOSS_HTTP_SERIAL=1` se procesan los eventos en serie.
 

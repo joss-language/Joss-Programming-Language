@@ -6,6 +6,22 @@ import (
 	"github.com/jossecurity/joss/pkg/backend/native"
 )
 
+func TestParseBuildBackend(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want native.BackendKind
+	}{
+		{"auto", native.BackendAuto}, {"native", native.BackendNative},
+		{"NATIVE", native.BackendNative}, {"standalone", native.BackendStandalone},
+		{"", ""}, {"llvm", ""}, {"go", ""}, {"nativ", ""}, {"--target", ""},
+	} {
+		kind, ok := parseBuildBackend(tc.name)
+		if kind != tc.want || ok != (tc.want != "") {
+			t.Errorf("parseBuildBackend(%q) = %q, %t, want %q", tc.name, kind, ok, tc.want)
+		}
+	}
+}
+
 func TestParseBuildTarget(t *testing.T) {
 	tests := []struct {
 		target   string

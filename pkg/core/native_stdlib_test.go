@@ -43,6 +43,33 @@ $fs->close();
 	}
 }
 
+func TestNativeDateTimeZoneOffsets(t *testing.T) {
+	r := executeCode(t, `
+$created = DateTime::create(2000, 1, 1);
+$plain = DateTime::parse("2000-01-01 00:00:00");
+$east = DateTime::parse("2000-01-01T05:30:00+05:30");
+$west = DateTime::parse("1999-12-31T20:30:00-03:30");
+$utc = $created->iso();
+$plainTs = $plain->timestamp();
+$eastTs = $east->timestamp();
+$westTs = $west->timestamp();
+$eastIso = $east->iso();
+$westIso = $west->iso();
+`)
+	for _, name := range []string{"plainTs", "eastTs", "westTs"} {
+		if got := r.Variables[name]; got != int64(946684800) {
+			t.Errorf("%s = %v, want 946684800", name, got)
+		}
+	}
+	for name, want := range map[string]string{
+		"utc": "2000-01-01T00:00:00Z", "eastIso": "2000-01-01T05:30:00+05:30", "westIso": "1999-12-31T20:30:00-03:30",
+	} {
+		if got := r.Variables[name]; got != want {
+			t.Errorf("%s = %v, want %s", name, got, want)
+		}
+	}
+}
+
 func TestNativeDateTime(t *testing.T) {
 	code := `
 $dt = DateTime::create(2026, 9, 21, 15, 30, 0);

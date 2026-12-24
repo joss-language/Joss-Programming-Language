@@ -4678,6 +4678,81 @@ echo empty(noValue())
 	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true false false true true false index true empty true")
 }
 
+func TestDifferential_StreamReaderEOFAndBorrowedCursor(t *testing.T) {
+	const source = `var $file = FileStream::open("records.bin", "w")
+var $writer = StreamWriter::open($file, false)
+print($writer->write("a\rb\r\n\nlast") === 10)
+$writer->flush()
+$writer->close()
+print($file->write("\r") === 1)
+$file->close()
+var $input = FileStream::open("records.bin", "r")
+var $reader = StreamReader::open($input)
+print($reader->readLine() === "a\rb")
+print($reader->readLine() === "")
+print($reader->readLine() === "last\r")
+print($reader->readLine() === null)
+print($reader->readLine() === null)
+$reader->close()
+print($input->seek(5, 0) === 5)
+print($input->seek(1, 1) === 6)
+print($input->seek(-5, 2) === 6)
+print($input->read(4) === "last")
+$input->close()
+file_put_contents("empty.txt", "")
+var $empty = StreamReader::open("empty.txt")
+print($empty->readLine() === null)
+$empty->close()`
+	assertManagedOutput(t, []byte(source), strings.Repeat("true\n", 12))
+}
+
+func TestDifferential_TCPLineFraming(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	done := make(chan error, 2)
+	go func() {
+		for i := 0; i < 2; i++ {
+			conn, err := ln.Accept()
+			if err != nil {
+				done <- err
+				return
+			}
+			// One write contains several replies. A two-byte buffer forces
+			// CRLF and data to cross reads even on a fast loopback socket.
+			_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+			_, err = conn.Write([]byte("one\r\ntwo\nabc\r\nx\r\nABtoo long\r\n"))
+			_ = conn.Close()
+			done <- err
+		}
+	}()
+	source := fmt.Sprintf(`mixed $fd = __joss_tcp_connect("127.0.0.1", %d)
+guard ($fd != null) : { throw "connect" }
+print(__joss_tcp_read_line($fd) === "one")
+print(__joss_tcp_read_line($fd) === "two")
+Socket $socket = $fd
+var $reader = new JossTCPBufferedReader($socket, 2)
+print($reader->readLine(5, true) === "abc")
+print($reader->readLine(3, true) === "x")
+array<int> $pair = $reader->readExact(2)
+print(count($pair) === 2 && $pair[0] === 65 && $pair[1] === 66)
+print($reader->readLine(3, true) === "")
+__joss_tcp_close($fd)`, ln.Addr().(*net.TCPAddr).Port)
+	assertManagedOutput(t, []byte(source), strings.Repeat("true\n", 6))
+	for i := 0; i < 2; i++ {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("TCP line probe did not finish")
+		}
+	}
+}
+
 func TestDifferential_FileBytes(t *testing.T) {
 	dir := t.TempDir()
 	for name, data := range map[string][]byte{"sample.bin": {65, 0, 66, 255}, "empty.bin": {}} {
@@ -5590,6 +5665,72 @@ public func main(): int {
 	cli := wbBuildJossCLI(t)
 	assertJITAndAOTOutput(t, cli, noTask, "true true true true true true true")
 	assertJITAndAOTOutput(t, cli, withTask, "true true true true true true")
+}
+
+// Route data and captured providers expire with the handler. Process-wide
+// defaults are readable again after a request excludes or appends a URL.
+func TestDifferential_SitemapRequestOwnership(t *testing.T) {
+	const source = `
+public func visit(int $n): void {
+    __joss_http_request_begin()
+    JossHTTPContext::bind({"user": $n}, {})
+    string $url = "/user-" . strval(Request::input("user"))
+    string $before = Sitemap::generate("https://example.test")
+    guard (str_contains($before, "/baseline") && !str_contains($before, "/user-") && !str_contains($before, "/private")) : {
+        throw "request inherited a previous change"
+    }
+    Sitemap::add($url, "daily", "0.7")
+    Sitemap::exclude("/baseline")
+    Sitemap::provider(func() { return ["/private" . $url] })
+    string $during = Sitemap::generate("https://example.test")
+    guard (!str_contains($during, "/baseline") && str_contains($during, ".test" . $url) && str_contains($during, "/private" . $url)) : {
+        throw "request-local entry or closure was lost"
+    }
+    __joss_http_request_end()
+}
+public func main(): int {
+    Sitemap::add("/baseline", "daily", "0.8")
+    Sitemap::exclude("/secret")
+    Sitemap::provider(func() { return ["/permanent", "/secret"] })
+    int $i = 0
+    while ($i < 24) {
+        visit($i)
+        $i++
+    }
+    string $xml = Sitemap::generate("https://example.test")
+    print(str_contains($xml, "/baseline"))
+    print(str_contains($xml, "/permanent"))
+    print(str_contains($xml, "/secret"))
+    print(str_contains($xml, "/user-"))
+    print(str_contains($xml, "/private"))
+    return 0
+}`
+	assertManagedOutput(t, []byte(source), "true\ntrue\nfalse\nfalse\nfalse\n")
+}
+
+func TestDifferential_DateTimeZoneOffsets(t *testing.T) {
+	const source = `
+var $created = DateTime::create(2000, 1, 1)
+echo $created->iso()
+foreach (["2000-01-01 00:00:00", "2000-01-01T00:00:00Z", "2000-01-01T05:30:00.500+05:30", "1999-12-31T20:30:00-03:30"] as $text) {
+    var $dt = DateTime::parse($text)
+    echo "|" . strval($dt->timestamp()) . ":" . $dt->iso()
+}
+var $later = DateTime::parse("1999-12-31T20:30:00-03:30")->add(DateInterval::hours(4))
+echo "|" . $later->iso()
+foreach (["+24:00", "-03:60", "+1a:00", "+0500", "-02:10x"] as $invalid) {
+    try {
+        var $bad = DateTime::parse("2000-01-01T00:00:00" . $invalid)
+        echo $bad->iso()
+    } catch ($error) {
+        echo "|invalid"
+    }
+}
+`
+	assertManagedOutput(t, []byte(source), "2000-01-01T00:00:00Z\n"+
+		"|946684800:2000-01-01T00:00:00Z\n|946684800:2000-01-01T00:00:00Z\n"+
+		"|946684800:2000-01-01T05:30:00+05:30\n|946684800:1999-12-31T20:30:00-03:30\n"+
+		"|2000-01-01T00:30:00-03:30\n"+strings.Repeat("|invalid\n", 5))
 }
 
 func TestDifferential_EmbeddedAssetTable(t *testing.T) {

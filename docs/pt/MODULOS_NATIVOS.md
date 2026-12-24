@@ -50,6 +50,10 @@ caracteres de controle U+0000–U+001F sem escape em strings JSON.
 | `DateTime::now()`, `parse(texto)`, `create(...)` | Datas e horas orientadas a objetos (`format`, `timestamp`, `iso`, `add`, `sub`, `diff`). |
 | `DateInterval::days(n)`, `hours(n)`, ... | Intervalos de tempo para operações aritméticas em `DateTime`. |
 | `new Mutex()`, `new RWMutex()`, `new WaitGroup()` | Primitivas de sincronização concorrente seguras (`lock`, `unlock`, `add`, `done`, `wait`). |<!-- joss-run: ["abc", "1", "dos", "uno"] -->
+
+`FileStream::seek` retorna a posição absoluta em bytes após mover o cursor. Um leitor ou gravador aberto sobre um `FileStream` compartilha o cursor. Fechar o adaptador mantém o arquivo original aberto. `readLine()` retorna `""` para uma linha vazia e `null` ao chegar ao fim do arquivo. Preserva a última linha mesmo sem uma quebra de linha.
+
+`DateTime::create` e `DateTime::parse` sem fuso usam UTC. Em uma data ISO com `T`, o sufixo `Z` indica UTC. Um deslocamento como `+05:30` ou `-03:30` é mantido por `iso()` e pelas operações com datas. `timestamp()` representa o mesmo instante em segundos Unix. `DateTime::now()` usa o deslocamento local.
 ```joss
 print(trim(" abc "))
 print(strpos("casa", "a"))
@@ -93,6 +97,10 @@ $respuesta["success"] ? {
 `Http::request("QUERY", url, opciones)` se o servidor suportar esse método.
 
 ## Servidor, solicitação e resposta
+
+`Server::start()` atende solicitações simultâneas à mesma rota sem exigir `async` no controlador. A segunda solicitação pode terminar enquanto a primeira aguarda. Com uma única CPU há duas tarefas de atendimento e o escalonador alterna o trabalho quando uma delas é suspensa. Se todas estiverem ocupadas, a próxima solicitação aguarda. Use `async` para iniciar operações independentes dentro de uma solicitação.
+
+Cada solicitação herda as entradas, exclusões e os provedores de `Sitemap` registrados na inicialização. As alterações feitas no controlador são descartadas ao final. Um WebSocket se inscreve com `$ws->subscribe($canal)` e sai com `$ws->unsubscribe($canal)`. Um controlador HTTP no mesmo processo pode chamar `WebSocket::publish($canal, $mensaje)` para avisar esses assinantes. Verifique as permissões antes de inscrever ou publicar.
 
 A tabela de conexões HTTP e WebSocket cresce sob demanda, sem um teto fixo do Joss. A memória, os descritores disponíveis e os limites do sistema determinam a capacidade real. Mensagens incompletas liberam os trabalhadores enquanto aguardam dados. Os cabeçalhos HTTP admitem até 64 KiB e o corpo até 8 MiB. Solicitações incompletas expiram após 30 segundos. Os controladores usam um grupo limitado de trabalhadores. Cada solicitação HTTP ou evento de WebSocket que usa GranDB abre uma conexão própria sob demanda e a fecha ao terminar. Conclua cada transação no mesmo evento. Use um arquivo para compartilhar dados SQLite entre solicitações. Cada conexão a `:memory:` cria um banco independente. Use `JOSS_HTTP_SERIAL=1` para processar eventos em série.
 

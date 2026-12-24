@@ -45,7 +45,7 @@ print("DIFF_REV:" . strval($diffRev->totalSeconds()));
 var $nowDt = DateTime::now();
 print("NOW_POS:" . strval($nowDt->timestamp() > 1700000000));
 `
-	wbRunCLISourceAcrossBackends(t, "datetime_interval_parity", src, []string{"llvm"}, nil)
+	wbRunCLISourceAcrossBackends(t, "datetime_interval_parity", src, []string{"native"}, nil)
 }
 
 func TestNativeParity_Phase2_StreamsAndFileStream(t *testing.T) {
@@ -77,6 +77,7 @@ while (true) {
 	($line == null) ? {
 		break;
 	}
+	guard ($idx < 3) : { throw "readLine did not return null at EOF" }
 	print("L" . strval($idx) . ":" . strval($line));
 	$idx++;
 }
@@ -106,7 +107,7 @@ print("FS_SR:" . strval($pos2) . "|" . $sr->readToEnd());
 $sr->close();
 $fr->close();
 `, p1, p2)
-	wbRunCLISourceAcrossBackends(t, "streams_parity", src, []string{"llvm"}, nil)
+	wbRunCLISourceAcrossBackends(t, "streams_parity", src, []string{"native"}, nil)
 }
 
 func TestNativeParity_Phase3_ZipExtract(t *testing.T) {
@@ -165,7 +166,7 @@ func TestNativeParity_Phase3_ZipExtract(t *testing.T) {
 		_ = f.Close()
 	}
 
-	src := fmt.Sprintf(`
+	const zipSource = `
 string $goodZip = %q;
 string $destGood = %q;
 string $slipZip = %q;
@@ -186,9 +187,18 @@ print("DEFLATED_HEAD:" . substr($def, 0, 24));
 
 bool $ok2 = Zip::extract($slipZip, $destSlip);
 print("OK2:" . strval($ok2));
-`, filepath.ToSlash(goodZip), filepath.ToSlash(destGood), filepath.ToSlash(slipZip), filepath.ToSlash(destSlip))
-
-	wbRunCLISourceAcrossBackends(t, "zip_extract_parity", src, []string{"llvm"}, nil)
+`
+	// Each implementation must extract into a fresh directory. Native ZIP
+	// rejects existing paths so earlier files cannot redirect extraction.
+	source := func(suffix string) string {
+		return fmt.Sprintf(zipSource, filepath.ToSlash(goodZip), filepath.ToSlash(destGood+suffix), filepath.ToSlash(slipZip), filepath.ToSlash(destSlip+suffix))
+	}
+	want := wbNormalizeOutput(runGoInterpreter(t, source("_reference")))
+	wbCompareCLISource(t, "zip_extract_parity", source("_native"), want, []string{"native"}, nil)
+	data, err := os.ReadFile(filepath.Join(destGood+"_native", "nested", "sub", "deflated.txt"))
+	if err != nil || string(data) != deflatedContent {
+		t.Fatalf("native ZIP output differs: %v, got %d bytes", err, len(data))
+	}
 
 	// Ensure Zip-Slip did NOT write escape.txt
 	if _, err := os.Stat(filepath.Join(dir, "escape.txt")); err == nil {
@@ -445,5 +455,5 @@ print("BO:" . Console::bold("strong"));
 print("CL:" . strval(strlen(Console::clear())));
 print("CO:" . Console::color("hi", "32"));
 `
-	wbRunCLISourceAcrossBackends(t, "console_colors_parity", src, []string{"llvm"}, nil)
+	wbRunCLISourceAcrossBackends(t, "console_colors_parity", src, []string{"native"}, nil)
 }

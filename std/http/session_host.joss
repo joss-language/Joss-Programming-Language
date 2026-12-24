@@ -4,13 +4,28 @@ private func __joss_http_bind_request(mixed $request, map $session, bool $websoc
     JossHTTPContext::bind($websocket ? null : $request, $session)
 }
 
+// Keep service state outside the user-controlled request map. The worker
+// already publishes the request slot as a root until clear() runs.
+public class JossHttpRequestScope {
+    public mixed $fields = null
+    public bool $isolated = false
+    public __JossSitemapState ? $sitemap = null
+}
+
 // Both slots are roots of the current task. Never publish a WebSocket as a map.
 public class JossHTTPContext {
-    private static mixed $request = null
+    private static JossHttpRequestScope ? $request = null
     private static mixed $session = null
 
-    public static func bind(mixed $request, map $session): void {
-        JossHTTPContext::$request = $request
+    public static func begin() : void {
+        JossHttpRequestScope $scope = new JossHttpRequestScope()
+        $scope->isolated = true
+        JossHTTPContext::$request = $scope
+    }
+
+    public static func bind(mixed $request, map $session) : void {
+        JossHttpRequestScope $scope = JossHTTPContext::currentRequest()
+        $scope->fields = $request
         JossHTTPContext::$session = $session
     }
 
@@ -19,9 +34,20 @@ public class JossHTTPContext {
         JossHTTPContext::$session = null
     }
 
-    public static func fields(): map {
-        return JossHTTPContext::$request ?? {
+    public static func currentRequest(): JossHttpRequestScope {
+        JossHttpRequestScope $scope = JossHTTPContext::$request ?? new JossHttpRequestScope()
+        JossHTTPContext::$request = $scope
+        return $scope
     }
+
+    public static func fields(): map {
+        JossHttpRequestScope ? $scope = JossHTTPContext::$request
+        guard ($scope != null) : {
+            return {
+        }
+    }
+    return $scope->fields ?? {
+}
 }
 
 public static func session(): map {
@@ -34,10 +60,14 @@ public static func currentSession(): mixed {
 }
 
 public static func input(string $key, mixed $fallback): mixed {
-    guard (JossHTTPContext::$request !== null) : {
+    JossHttpRequestScope ? $scope = JossHTTPContext::$request
+    guard ($scope != null) : {
         return $fallback
     }
-    map $fields = JossHTTPContext::$request
+    guard ($scope->fields !== null) : {
+        return $fallback
+    }
+    map $fields = $scope->fields
     ($key == "__joss_request_all_fields") ? {
         return $fields
     }

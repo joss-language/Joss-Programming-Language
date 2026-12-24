@@ -48,6 +48,10 @@ inside JSON strings.
 | `DateTime::now()`, `parse(texto)`, `create(...)` | Object-oriented dates and times (`format`, `timestamp`, `iso`, `add`, `sub`, `diff`). |
 | `DateInterval::days(n)`, `hours(n)`, ... | Time intervals for arithmetic operations on `DateTime`. |
 | `new Mutex()`, `new RWMutex()`, `new WaitGroup()` | Thread-safe concurrency synchronization primitives (`lock`, `unlock`, `add`, `done`, `wait`). |
+
+`FileStream::seek` returns the absolute byte position after moving the cursor. A reader or writer opened on a `FileStream` shares its cursor. Closing the adapter leaves the original file open. `readLine()` returns `""` for a blank line and `null` at end of file. It preserves a final line without a line break.
+
+`DateTime::create` and zone-less `DateTime::parse` use UTC. In an ISO date with `T`, the suffix `Z` denotes UTC. An offset such as `+05:30` or `-03:30` is preserved by `iso()` and date arithmetic. `timestamp()` represents the same instant in Unix seconds. `DateTime::now()` uses the local offset.
 <!-- joss-run: ["abc", "1", "dos", "uno"] -->
 ```joss
 print(trim(" abc "))
@@ -92,6 +96,10 @@ $respuesta["success"] ? {
 `Http::request("QUERY", url, opciones)` if the server supports that method.
 
 ## Server, request and response
+
+`Server::start()` handles concurrent requests to the same route without requiring `async` in the handler. A second request can complete while the first waits. With one CPU there are two serving tasks and the scheduler switches work when one suspends. If all tasks are busy, the next request waits. Use `async` to start independent operations within a request.
+
+Each request inherits the `Sitemap` entries, exclusions and providers registered at startup. The server discards changes made by the handler when the request ends. A WebSocket subscribes with `$ws->subscribe($canal)` and leaves with `$ws->unsubscribe($canal)`. An HTTP handler in the same process can call `WebSocket::publish($canal, $mensaje)` to notify those subscribers. Check permissions before subscribing or publishing.
 
 The HTTP and WebSocket connection table grows on demand without a fixed Joss cap. Memory, available descriptors and operating system limits determine actual capacity. Incomplete messages release workers while waiting for data. HTTP headers are limited to 64 KiB and bodies to 8 MiB. Incomplete requests expire after 30 seconds. Handlers use a bounded worker pool. Each HTTP request or WebSocket event using GranDB opens its own connection on demand and closes it when finished. Transactions must complete within that event. Use a file to share SQLite data across requests. Each `:memory:` connection creates a separate database. Set `JOSS_HTTP_SERIAL=1` to process events serially.
 

@@ -9853,6 +9853,7 @@
           "mode": "JIT+AOT",
           "calls": [
             "joss:buildNativeProgram",
+            "joss:parseBuildBackend",
             "native:ParseTarget"
           ]
         }
@@ -9872,6 +9873,20 @@
             "native:LookupTargetCapabilities",
             "native:ParseTarget"
           ]
+        }
+      ]
+    },
+    "joss:parseBuildBackend": {
+      "family": "driver",
+      "status": "pending",
+      "callers": [
+        "joss:handleBuildCommand"
+      ],
+      "variants": [
+        {
+          "source": "cmd/joss/main.go:parseBuildBackend",
+          "platform": "any/any",
+          "mode": "JIT+AOT"
         }
       ]
     },
@@ -37171,7 +37186,9 @@
         "std/mem/views.joss:JossIntView_get",
         "std/net/ip_address.joss:JossIPAddress_appendGroups",
         "std/net/ip_address.joss:JossIPAddress_ipv4",
+        "std/net/socket_native.joss:JossTCPBufferedReader_fill",
         "std/net/socket_native.joss:JossTCPBufferedReader_readExact",
+        "std/net/socket_native.joss:JossTCPBufferedReader_readLine",
         "std/net/socket_native.joss:__joss_socket_send_bytes",
         "std/net/socket_native.joss:__joss_tcp_read_byte_array",
         "std/storage/vfs.joss:JossVFS_count",
@@ -37414,7 +37431,8 @@
         "std/json/encoder.joss:JSONEncoder_encodeValue",
         "std/mem/diagnostics.joss:__joss_host_Memory_sizeOf",
         "std/mem/index_present.joss:__joss_index_present",
-        "std/system/cache.joss:JossCache_cloneValue"
+        "std/system/cache.joss:JossCache_cloneValue",
+        "std/system/io_streams.joss:__joss_open_stream_adapter"
       ],
       "joss_owners": [
         "std/mem/value_words.joss:__joss_word_is_map"
@@ -37495,7 +37513,8 @@
         "std/mem/diagnostics.joss:__joss_host_Memory_sizeOf",
         "std/mem/index_present.joss:__joss_index_present",
         "std/sys/os.joss:__joss_builtin_file_exists",
-        "std/system/cache.joss:JossCache_cloneValue"
+        "std/system/cache.joss:JossCache_cloneValue",
+        "std/system/io_streams.joss:__joss_open_stream_adapter"
       ],
       "joss_owners": [
         "std/mem/value_words.joss:__joss_word_is_string"
@@ -42564,6 +42583,7 @@
         "std/system/io_streams.joss:__joss_host_Process_start",
         "std/system/io_streams.joss:__joss_host_StreamReader_readLine",
         "std/system/io_streams.joss:__joss_host_StreamReader_readToEnd",
+        "std/system/io_streams.joss:__joss_open_stream_adapter",
         "std/system/redis_host.joss:__joss_host_Redis_set",
         "std/system/redis_host.joss:__joss_host_Redis_ttl",
         "std/system/redis_host.joss:__joss_redis_header",
