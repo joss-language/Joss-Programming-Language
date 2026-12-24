@@ -230,8 +230,14 @@ print(Memory::gcStats()["thread_handles"] == 0)
 			if err != nil || got != want {
 				t.Fatalf("%s: output %q, err %v, want %q", tc.name, got, err, want)
 			}
-			// 64 * 150ms serially would take 9.6s; concurrent M:N timer should finish well under 3s.
-			if elapsed > 4*time.Second {
+			// 64 * 150ms serially would take 9.6s. macOS Intel runners add
+			// several seconds of JIT startup before the first instruction runs,
+			// so keep the same concurrency guard with a platform-specific budget.
+			limit := 4 * time.Second
+			if tc.name == "JIT" && runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
+				limit = 6 * time.Second
+			}
+			if elapsed > limit {
 				t.Fatalf("%s: 64 sleeping tasks took %v (expected concurrent execution)", tc.name, elapsed)
 			}
 		})

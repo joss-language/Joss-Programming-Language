@@ -245,8 +245,8 @@ Router::end()
 	}
 
 	dispatch := irProg.Dump()
-	if !strings.Contains(dispatch, "call_builtin __joss_http_request_begin(") ||
-		!strings.Contains(dispatch, "call_builtin __joss_http_request_end(") {
+	if !strings.Contains(dispatch, "call @__joss_http_request_begin(") ||
+		!strings.Contains(dispatch, "call @__joss_http_request_end(") {
 		t.Fatal("the Joss worker handler must begin and end the request arena")
 	}
 	if !strings.Contains(dispatch, "call @__joss_route_matches(") || !strings.Contains(dispatch, "call @__joss_route_param(") ||
