@@ -1,0 +1,65 @@
+extern "C" library "" {
+private func fn___joss_process_events(int $pid, int $records): int
+private func fn___joss_worker_launch(int $entry, int $pid): int
+private func joss_process_reaper_entry(): int
+}
+
+extern "C" library "c" {
+private func pthread_detach(int $handle): int
+}
+
+// A detached waiter owns just the PID. It never borrows a worker's
+// stack, cancellation record or command after the Future has finished.
+private func __joss_process_reap(int $pid): int {
+    int $result = __joss_process_wait_raw($pid, 0)
+    while ($result == - 4) {
+        $result = __joss_process_wait_raw($pid, 0)
+    }
+    return $result
+}
+
+private func __joss_process_run_task(int $command): int {
+    int $record = __joss_alloc_leaf_bytes(96)
+    int $pid = __joss_process_start($command, $record)
+    guard ($pid > 0) : {
+        return - 1
+    }
+    int $status = $record + 32
+    int $detached = 0
+    unsafe {
+        (joss_task_cancel_address() != 0 && fn___joss_process_events($pid, $status) != 0) ? {
+            int $handle = fn___joss_worker_launch(joss_process_reaper_entry(), $pid)
+            ($handle != 0) ? {
+                (pthread_detach($handle) != 0) ? {
+                    throw "NativeProcessError: unable to detach child waiter"
+                }
+                $detached = 1
+            }
+        }
+    }
+    return fn___joss_process_wait($pid, $status, $detached)
+}
+
+// The cancellation lock protects the descriptor until withdrawal. Only
+// the first cancellation wakes the waiter and may use its signal storage.
+public func __joss_posix_io_register(int $token) : int {
+    int $slot = joss_task_cancel_address()
+    guard ($slot != 0) : {
+        return 0
+    }
+    joss_future_wait_lock()
+    int $registered = __joss_future_io_update($slot - 40, $token)
+    joss_future_wait_unlock()
+    return $registered
+}
+
+private func __joss_posix_io_release(int $token) : void {
+    int $status = 0
+    ($token != 0) ? {
+        $status = __joss_posix_io_signal($token)
+    }
+    joss_future_wait_unlock()
+    ($status != 0) ? {
+        throw "NativeProcessError: cancellation signal failed"
+    }
+}

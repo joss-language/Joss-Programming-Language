@@ -5,6 +5,15 @@ private func WaitForSingleObject(int $handle, int $milliseconds): int
 private func SetEvent(int $handle): int
 }
 
+public func __joss_worker_clock(int $sample): int {
+    return GetTickCount64() * 1000000
+}
+
+public func __joss_worker_timeout(int $event, int $ms): bool {
+    int $status = WaitForSingleObject($event, $ms)
+    return $status == 0 || $status == 258
+}
+
 private func __joss_channel_event_new(): int {
     int $event = 0
     unsafe {

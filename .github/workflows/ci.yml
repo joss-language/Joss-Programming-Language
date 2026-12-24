@@ -6,8 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -15,7 +14,7 @@ concurrency:
 
 jobs:
   quality:
-    name: 🔎 Static Checks, C11 & Analyze
+    name: 🔎 Static Checks & Analyze
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -26,18 +25,15 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Auto-format Go code
-        id: gofmt
+      - name: Verify Go formatting
         shell: bash
         run: |
-          unformatted=$(gofmt -l $(find cmd pkg tools tests -name '*.go' -type f))
-          if [ -n "$unformatted" ]; then
-            echo "Archivos sin formato detectados:"
-            echo "$unformatted"
-            gofmt -w $unformatted
-            echo "has_changes=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          set -eo pipefail
+          unformatted=$(git ls-files -z -- 'cmd/*.go' 'pkg/*.go' 'tools/*.go' 'tests/*.go' 'std/*.go' | xargs -0 gofmt -l)
+          if [[ -n "$unformatted" ]]; then
+            echo "::error::Se requiere gofmt en los archivos siguientes."
+            printf '%s\n' "$unformatted"
+            exit 1
           fi
 
       - name: Check generated language catalog
@@ -66,53 +62,27 @@ jobs:
           cd ejemplos/Joss-Red-JosSecurity
           "$RUNNER_TEMP/joss" analyze
 
-      - name: Create Pull Request with formatting fixes
-        if: steps.gofmt.outputs.has_changes == 'true' && github.event_name == 'push'
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: bash
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          branch="auto-gofmt-fixes"
-          git checkout -B "$branch"
-          git add -u
-          git commit -m "style: auto-format Go code with gofmt"
-          git push -f origin "$branch"
-          gh pr create --title "style: auto-format Go code with gofmt" \
-                       --body "Se detectaron archivos de código Go sin el formato canónico (gofmt). Se aplicó gofmt -w tras verificar que todas las pruebas pasaron exitosamente." \
-                       --base "${{ github.ref_name }}" \
-                       --head "$branch" || true
-
-      - name: Fail if formatting missing on Pull Request
-        if: steps.gofmt.outputs.has_changes == 'true' && github.event_name == 'pull_request'
-        shell: bash
-        run: |
-          echo "::error::Se detectaron archivos sin formato gofmt. Ejecuta 'gofmt -w <archivos>' en tu rama local."
-          exit 1
-
       - name: Publish Quality Summary
         if: always()
+        env:
+          QUALITY_STATUS: ${{ job.status }}
         shell: bash
         run: |
           {
-            echo "### 🔎 Static Checks, C11 & Analyze"
+            echo "### 🔎 Static Checks & Analyze"
             echo ""
-            echo "- **gofmt**: $( [ '${{ steps.gofmt.outputs.has_changes }}' = 'false' ] && echo '✅ Limpio' || echo '⚠️ Archivos formateados' )"
-            echo "- **Cataloggen & Docgen**: ✅ Sincronizados"
-            echo "- **go vet ./...**: ✅ Sin advertencias"
-            echo "- **C11 Native Runtime (\`-Wall -Wextra -Werror\`)**: ✅ 0 warnings + \`joss_rt_test\` PASS"
-            echo "- **\`joss analyze\` (testdata/analyzer-project)**: ✅ PASS"
+            echo "Formatting, catalogs, go vet, architecture and project analysis — $QUALITY_STATUS"
           } >> "$GITHUB_STEP_SUMMARY"
 
   test:
-    name: 🧪 Tests (${{ matrix.label }})
+    name: 🧪 Tests (${{ matrix.label }}, ${{ matrix.suite }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, windows-latest, macos-15]
+        suite: [core, native, parity]
         include:
           - label: Linux amd64
             os: ubuntu-latest
@@ -132,14 +102,15 @@ jobs:
           cache: true
 
       - name: Architectural Contract Gate
+        if: matrix.suite == 'core'
         run: go test -v -count=1 ./tests/architecture
 
       - name: Test native and legacy installer layouts
-        if: runner.os != 'Windows'
+        if: matrix.suite == 'core' && runner.os != 'Windows'
         run: bash install/test-install.sh
 
       - name: Test native and legacy Windows installer layouts
-        if: runner.os == 'Windows'
+        if: matrix.suite == 'core' && runner.os == 'Windows'
         shell: pwsh
         run: ./install/test-install.ps1
 
@@ -147,16 +118,34 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/joss-timings.json
-          key: timings-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: timings-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            timings-v1-${{ runner.os }}-${{ runner.arch }}-
+            timings-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-
 
+      # Native JIT and AOT tests share a package timeout. Run the two
+      # complementary sets on separate hosts without changing any test limit.
       - name: Full test suite
-        # Keep cold CLI builds from competing with timed migration checks on Windows.
         shell: bash
+        env:
+          SUITE: ${{ matrix.suite }}
         run: |
           set -eo pipefail
-          go test -json ${{ runner.os == 'Windows' && '-p 1' || '' }} -timeout 45m ./... |
+          case "$SUITE" in
+            core)
+              native=$(go list ./tests/native | tr -d '\r')
+              go list ./... | tr -d '\r' >"$RUNNER_TEMP/packages"
+              grep -Fxq "$native" "$RUNNER_TEMP/packages"
+              args=()
+              while IFS= read -r package; do
+                if [[ "$package" != "$native" ]]; then args+=("$package"); fi
+              done <"$RUNNER_TEMP/packages"
+              test "${#args[@]}" -gt 0
+              ;;
+            native) args=(-run '^TestNative' ./tests/native) ;;
+            parity) args=(-skip '^TestNative' ./tests/native) ;;
+            *) exit 1 ;;
+          esac
+          go test -json ${{ runner.os == 'Windows' && '-p 1' || '' }} -timeout 45m "${args[@]}" |
             go run ./tools/testperf "$RUNNER_TEMP/joss-timings.json"
 
       - name: Save successful main test timings
@@ -164,10 +153,10 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/joss-timings.json
-          key: timings-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: timings-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Race-sensitive core tests
-        if: ${{ matrix.run_race }}
+        if: matrix.suite == 'core' && matrix.run_race
         run: go test -race -timeout 25m ./pkg/parser ./pkg/typesystem ./pkg/analyzer ./pkg/core
 
   build:
@@ -271,9 +260,9 @@ jobs:
             echo ""
             echo "| Gate | Resultado |"
             echo "| :--- | :---: |"
-            echo "| **🔎 Static Checks, C11 & Analyze** | $(badge "$R_QUALITY") |"
+            echo "| **🔎 Static Checks & Analyze** | $(badge "$R_QUALITY") |"
             echo "| **🧪 Cross-OS Test Matrix (Linux / Windows / macOS)** | $(badge "$R_TEST") |"
-            echo "| **📦 6-Target Cross-Build (CLI + Runner)** | $(badge "$R_BUILD") |"
+            echo "| **📦 6-Target CLI Cross-Build** | $(badge "$R_BUILD") |"
             echo "| **🧩 VS Code Language Tooling & Audit** | $(badge "$R_VSCODE") |"
           } >> "$GITHUB_STEP_SUMMARY"
 

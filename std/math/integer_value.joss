@@ -27,6 +27,39 @@ private func __joss_integer_value(mixed $value): int {
     return 0
 }
 
+// Decimal operands take the exact decimal path before this call. Compare
+// two boxed integers without rounding them through a binary float.
+private func __joss_mixed_order(mixed $left, mixed $right) : int {
+    int $a = __joss_value_kind($left)
+    int $b = __joss_value_kind($right)
+    ($a == 0 || $b == 0) ? {
+        return $a <=> $b
+    }
+    ($a == 1 && $b == 1) ? {
+        int $x = $left
+        int $y = $right
+        return $x <=> $y
+    }
+    (($a == 1 || $a == 2) && ($b == 1 || $b == 2)) ? {
+        float $first = 0.0
+        float $second = 0.0
+        ($a == 1) ? {
+            int $integerLeft = $left
+            $first = floatval($integerLeft)
+        } : {
+            $first = $left
+        }
+        ($b == 1) ? {
+            int $integerRight = $right
+            $second = floatval($integerRight)
+        } : {
+            $second = $right
+        }
+        return $first <=> $second
+    }
+    return strval($left) <=> strval($right)
+}
+
 private func __joss_missing_decimal_integer(int $parts) : int {
     throw "JOSS-ARITH-001: integer conversion requires the decimal runtime"
 }

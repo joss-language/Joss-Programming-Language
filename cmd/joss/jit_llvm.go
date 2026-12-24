@@ -218,6 +218,8 @@ func releaseServerCompilerMemory() {
 
 func executeLinkedNativeJIT(cachePath string) (int, error) {
 	cmd := exec.Command(cachePath)
+	release := bindNativeChildLifetime(cmd)
+	defer release()
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin

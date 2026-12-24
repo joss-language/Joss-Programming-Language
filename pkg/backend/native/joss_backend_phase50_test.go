@@ -76,6 +76,9 @@ func TestPhase50_DeclarativeISAEncodingVectors(t *testing.T) {
 	f := ir.NewFunction("main", ir.TypeI64)
 	p.AddFunction(f)
 	f.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstInt(42, ir.TypeI64)})
+	wide := ir.NewFunction("wide", ir.TypeI64)
+	p.AddFunction(wide)
+	wide.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstInt(1<<32|42, ir.TypeI64)})
 	if err := ir.NewVerifier().Verify(p); err != nil {
 		t.Fatal(err)
 	}
@@ -90,9 +93,15 @@ func TestPhase50_DeclarativeISAEncodingVectors(t *testing.T) {
 	if !bytes.HasPrefix(img64.Text, wantPrologueX64) {
 		t.Fatalf("amd64 _start prologue mismatch: got %x, want prefix %x", img64.Text[:min(16, len(img64.Text))], wantPrologueX64)
 	}
-	wantRet42X64 := []byte{0x48, 0xB8, 0x2A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x89, 0xEC, 0x5D, 0xC3}
+	// A write to EAX zero-extends into RAX. The second literal requires
+	// MOVABS. Verify the entire encoding and epilogue in both cases.
+	wantRet42X64 := []byte{0xB8, 0x2A, 0x00, 0x00, 0x00, 0x48, 0x89, 0xEC, 0x5D, 0xC3}
 	if !bytes.Contains(img64.Text, wantRet42X64) {
-		t.Fatalf("amd64 text missing movabs rax,42 + epilogue vector %x in %x", wantRet42X64, img64.Text)
+		t.Fatalf("amd64 text missing mov eax,42 + epilogue vector %x in %x", wantRet42X64, img64.Text)
+	}
+	wantRetWide := []byte{0x48, 0xB8, 0x2A, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x48, 0x89, 0xEC, 0x5D, 0xC3}
+	if !bytes.Contains(img64.Text, wantRetWide) {
+		t.Fatalf("amd64 text missing movabs rax,0x10000002a + epilogue vector %x in %x", wantRetWide, img64.Text)
 	}
 
 	// 2. AArch64 declarative JIT vectors
@@ -108,6 +117,47 @@ func TestPhase50_DeclarativeISAEncodingVectors(t *testing.T) {
 	wantRet42ARM := []byte{0x40, 0x05, 0x80, 0xD2, 0xBF, 0x03, 0x00, 0x91, 0xFD, 0x7B, 0xC1, 0xA8, 0xC0, 0x03, 0x5F, 0xD6}
 	if !bytes.Contains(imgArm.Text, wantRet42ARM) {
 		t.Fatalf("arm64 text missing movz x0,#42 + epilogue vector %x in %x", wantRet42ARM, imgArm.Text)
+	}
+}
+
+// Real templates and assets can occupy hundreds of KiB. Recomputing the
+// length for every byte makes even a single such literal stall compilation.
+func TestPhase52LargeLiteralBytes(t *testing.T) {
+	large := strings.Repeat("vista-ñ-東京/", 16384)
+	p := ir.NewProgram("assets")
+	main := ir.NewFunction("main", ir.TypeI64)
+	main.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstInt(0, ir.TypeI64)})
+	p.AddFunction(main)
+	literals := map[string]string{"template": large, "asset": "left\x00right\xff", "other": "left\x00different"}
+	for name, literal := range literals {
+		fn := ir.NewFunction(name, ir.TypeString)
+		fn.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstString(literal)})
+		p.AddFunction(fn)
+	}
+	for _, arch := range []string{"amd64", "arm64"} {
+		b := backend.NewJossNativeBackend(backend.Target{OS: "linux", Arch: arch}, false)
+		img, err := b.CompileJITWireImage(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, literal := range literals {
+			if !bytes.Contains(img.ROData, []byte(literal+"\x00")) {
+				t.Errorf("%s: truncated or aliased %s (%d bytes)", arch, name, len(literal))
+			}
+		}
+	}
+}
+
+func TestNativeWireReaderTruncatedStrings(t *testing.T) {
+	b := backend.NewJossNativeBackend(backend.Target{OS: "linux", Arch: "amd64"}, false)
+	for _, suffix := range []string{"", "\x01", "\x01\x00\x00", "\xff\xff\xff\xff", "\x04\x00\x00\x00a\x00b"} {
+		raw, err := b.CompileWireRaw([]byte("JNB1\x01\x00\x00\x00" + suffix))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := backend.DecodeJossBackendResponse(raw); err == nil || !strings.Contains(err.Error(), "JOSS-WIRE-002") {
+			t.Fatalf("truncated length or payload %x: %v", suffix, err)
+		}
 	}
 }
 

@@ -1,3 +1,11 @@
+public func __joss_platform_would_block(): int {
+    return 35
+}
+
+public func __joss_platform_connect_pending(): int {
+    return 36
+}
+
 extern "C" library "" {
 private func __joss_darwin_send_raw(int $fd, int $buffer, int $size): int
 }
@@ -26,7 +34,12 @@ private func __joss_darwin_send_once(int $fd, int $buffer, int $size): int {
 // consume negative errno, including EINTR and EINPROGRESS, on both CPUs.
 extern "C" library "c" {
 private func __joss_darwin_errno() : int
-private func __joss_darwin_socket_raw(int $family, int $kind, int $protocol) : int
+private func __joss_darwin_recv_raw(int $fd, int $buffer, int $size, int $flags) : int
+private func __joss_darwin_sendto_raw(int $fd, int $buffer, int $size, int $flags, int $address, int $length): int
+private func __joss_darwin_accept_raw(int $fd, int $address, int $length): int
+private func __joss_darwin_setsockopt_raw(int $fd, int $level, int $option, explicit * int $value, int $length): int
+private func __joss_darwin_close_raw(int $fd): int
+private func __joss_darwin_socket_raw(int $family, int $kind, int $protocol): int
 private func __joss_darwin_connect_raw(int $fd, int $address, int $length): int
 private func __joss_darwin_poll_raw(int $fds, int $count, int $timeout): int
 private func __joss_darwin_getsockopt_raw(int $fd, int $level, int $option, int $value, int $length): int
@@ -43,11 +56,34 @@ private func __joss_darwin_socket_result(int $word): int {
     return $result
 }
 
+private func __joss_darwin_receive_once(int $fd, int $buffer, int $size) : int {
+    return __joss_darwin_socket_result(__joss_darwin_recv_raw($fd, $buffer, $size, 128))
+}
+
+private func __joss_darwin_send_buffer(int $fd, int $buffer, int $size): int {
+    return __joss_darwin_socket_result(__joss_darwin_sendto_raw($fd, $buffer, $size, 0, 0, 0))
+}
+
+private func __joss_darwin_accept_once(int $fd): int {
+    int $client = __joss_darwin_socket_result(__joss_darwin_accept_raw($fd, 0, 0))
+    ($client >= 0) ? {
+        int $one = 1
+        unsafe {
+            explicit * int $option = & $one
+            (__joss_darwin_setsockopt_raw($client, 65535, 4130, $option, 4) != 0) ? {
+                __joss_darwin_close_raw($client)
+                return - 1
+            }
+        }
+    }
+    return $client
+}
+
 private func __joss_darwin_socket_open(int $family, int $kind, int $protocol) : int {
     return(__joss_darwin_socket_raw($family, $kind, $protocol) << 32) >> 32
 }
 
-private func __joss_darwin_connect_once(int $fd, int $address, int $length): int {
+private func __joss_darwin_connect_once(int $fd, int $address, int $length) : int {
     return __joss_darwin_socket_result(__joss_darwin_connect_raw($fd, $address, $length))
 }
 

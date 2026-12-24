@@ -157,6 +157,19 @@ func EmitExceptionUnwind(prog *Program, emit func(*Function) error) error {
 	return emit(linked.Functions[name])
 }
 
+// EmitTracePush resolves the allocation-free owner used by Joss unwind edges.
+func EmitTracePush(prog *Program, emit func(*Function) error) error {
+	const name = "__joss_trace_push"
+	if prog.Functions[name] != nil || prog.Functions["fn_"+name] != nil {
+		return fmt.Errorf("reserved stack trace owner")
+	}
+	linked, err := linkRuntimeFunction(prog, name, wordFormatSource, wordFormatLibrary, TypeVoid, TypeI64, TypeI64)
+	if err != nil {
+		return err
+	}
+	return emit(linked.Functions[name])
+}
+
 // EmitPanicReport resolves the diagnostic path after all potential throw sites.
 func EmitPanicReport(prog *Program, emit func(*Function) error) error {
 	const name = "__joss_panic_text"

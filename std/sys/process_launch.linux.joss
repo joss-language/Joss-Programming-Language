@@ -1,0 +1,47 @@
+extern "C" library "" {
+private func joss_process_start_vector(): int
+private func joss_process_jit(): bool
+}
+
+// AOT enters with argc followed by argv, NULL and envp. The JIT host
+// supplies envp directly with its original thread signal mask one word
+// before it. Prepare everything before cloning the calling thread.
+public func __joss_process_spawn(int $record): int {
+    int $env = joss_process_start_vector()
+    guard ($env != 0) : {
+        return - 1
+    }
+    int $mask = 0
+    int $shell = 0
+    unsafe {
+        explicit * int $path = $record
+        $shell = * $path
+        (joss_process_jit()) ? {
+            $mask = $env - 8
+        } : {
+            explicit * int $argc = $env
+            $env = $env + ((* $argc) + 2) * 8
+        }
+    }
+    return __joss_process_clone($shell, $record, $env, $mask)
+}
+
+// clone(SIGCHLD) uses a separate address space. Prepare all ABI choices
+// before cloning. The child restores the mask and never enters the host.
+private func __joss_process_clone(int $shell, int $argv, int $env, int $mask): int {
+    bool $arm = joss_abi_arm64()
+    int $pid = __joss_syscall($arm ? 220 : 56, 17, 0, 0, 0, 0)
+    ($pid == 0) ? {
+        ($mask != 0) ? {
+            __joss_syscall($arm ? 135 : 14, 2, $mask, 0, 8)
+        }
+        __joss_syscall($arm ? 221 : 59, $shell, $argv, $env)
+        __joss_syscall($arm ? 93 : 60, 127)
+        throw "NativeProcessError: exit returned"
+    }
+    return $pid
+}
+
+public func __joss_process_wait_raw(int $pid, int $status) : int {
+    return __joss_syscall(joss_abi_arm64() ? 260 : 61, $pid, $status, 0, 0)
+}

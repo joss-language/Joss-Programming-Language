@@ -192,14 +192,16 @@ func TestELF64DynamicLinking_X86_64AndAArch64(t *testing.T) {
 	}
 }
 
-func TestUnixExternRequiresLinkedExecution(t *testing.T) {
+// The positive case in TestJITImportsExternPID resolves getpid in libc.
+// A missing library must not fall back to the process-wide getpid symbol.
+func TestUnixExternRejectsMissingLibrary(t *testing.T) {
 	host := HostTarget()
 	var library string
 	switch host.OS {
 	case "linux":
-		library = "libc.so.6"
+		library = "libjoss_nonexistent_fixture.so.0"
 	case "darwin":
-		library = "@rpath/libjoss_example.dylib"
+		library = "@rpath/libjoss_nonexistent_fixture.dylib"
 		address, err := resolveDynamicImportAddress("/usr/lib/libSystem.B.dylib", "dispatch_semaphore_create")
 		if err != nil || address == 0 {
 			t.Fatalf("macOS JIT could not resolve dispatch_semaphore_create: %v", err)
@@ -220,8 +222,8 @@ func TestUnixExternRequiresLinkedExecution(t *testing.T) {
 	if image != nil {
 		defer image.Free()
 	}
-	if err == nil || !strings.Contains(err.Error(), "JOSS-NATIVE-001: dynamic import getpid") {
-		t.Fatalf("CompileInMemory returned %v, want linked-execution diagnostic", err)
+	if image != nil || err == nil || !strings.Contains(err.Error(), "JOSS-JIT-IMAGE-007: load "+library+"::getpid") {
+		t.Fatalf("CompileInMemory returned image=%v, %v, want missing-library diagnostic", image != nil, err)
 	}
 }
 

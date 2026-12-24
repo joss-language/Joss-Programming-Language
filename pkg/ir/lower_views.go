@@ -401,6 +401,9 @@ func (l *Lowerer) PruneUnreachableFunctions() {
 	}
 	scheduler := analyzer.SchedulerRuntimeRoots()
 	roots = append(roots, scheduler[:]...)
+	// A closed runtime group can expose several independent ABI entrypoints.
+	// No user-level call is required to keep the native callback targets live.
+	roots = append(roots, l.runtimeRoots...)
 	for _, root := range roots {
 		if l.prog.Functions[root] != nil {
 			reachable[root] = true

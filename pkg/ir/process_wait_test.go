@@ -2,6 +2,57 @@ package ir
 
 import "testing"
 
+func TestPOSIXProcessLaunchOwners(t *testing.T) {
+	for _, target := range [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"android", "arm64"}, {"darwin", "amd64"}, {"darwin", "arm64"}} {
+		t.Run(target[0]+"-"+target[1], func(t *testing.T) {
+			p := NewProgram("process")
+			result, err := LinkPOSIXProcessLaunch(p, target[0], target[1], true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(p.Functions) != 0 || result.Functions["__joss_process_run"] == nil || result.Functions["__joss_process_wait_raw"] == nil {
+				t.Fatal("process launch did not preserve the input or link the full ABI")
+			}
+			for name := range result.Functions {
+				p.Functions[name] = NewFunction(name, TypeI64)
+				if _, err := LinkPOSIXProcessLaunch(p, target[0], target[1], true); err == nil {
+					t.Fatalf("accepted forged owner %s", name)
+				}
+				delete(p.Functions, name)
+			}
+		})
+	}
+}
+
+func TestWindowsProcessWaitOwners(t *testing.T) {
+	p := NewProgram("process")
+	sync, err := LinkWindowsProcessWait(p, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := sync.Functions["__joss_process_wait_one"]
+	if len(p.Functions) != 0 || len(sync.Functions) != 1 || one == nil || one.SourceFile != windowsProcessWaitSource {
+		t.Fatal("blocking wait pulled task dependencies or changed the input")
+	}
+	worker, err := LinkWindowsProcessWait(sync, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sync.Functions) != 1 || worker.Functions[one.Name] != one || worker.Functions["__joss_process_events"] == nil {
+		t.Fatal("task wait did not reuse the blocking owner and the process event policy")
+	}
+	for _, name := range []string{"__joss_process_wait_task", "__joss_process_eventfd", "__joss_process_register", "__joss_process_poll", "__joss_process_close"} {
+		if f := worker.Functions[name]; f == nil || f.SourceFile != windowsProcessWaitSource {
+			t.Fatalf("missing trusted owner %s", name)
+		}
+		p.Functions[name] = NewFunction(name, TypeI64)
+		if _, err := LinkWindowsProcessWait(p, true); err == nil {
+			t.Fatalf("accepted forged owner %s", name)
+		}
+		delete(p.Functions, name)
+	}
+}
+
 func TestProcessWaitOwner(t *testing.T) {
 	p := NewProgram("process")
 	linked, err := LinkProcessWait(p, "linux", "amd64")

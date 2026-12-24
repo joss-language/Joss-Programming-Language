@@ -42,7 +42,10 @@ func (m platformMapping) publish(codeSize, textEnd, dataOffset int) error {
 			return fmt.Errorf("mprotect JIT constants failed: %w", err)
 		}
 	}
-	flushInstructionCache(m.addr, uintptr(codeSize))
+	// Text is private, freshly allocated, and never reopened for writing.
+	// Linux arm64 synchronizes the instruction cache on the first executable
+	// mapping of these pages (arch/arm64/mm/flush.c, __sync_icache_dcache).
+	// This one-way transition must succeed before any entry is published.
 	if err := syscall.Mprotect(m.data[:textEnd], syscall.PROT_READ|syscall.PROT_EXEC); err != nil {
 		return fmt.Errorf("mprotect JIT text RX failed: %w", err)
 	}

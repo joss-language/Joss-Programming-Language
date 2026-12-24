@@ -13,12 +13,36 @@ const timerSource = "<std/date/timer.joss>"
 
 const posixTimerSource = "<std/sys/timer.posix.joss>"
 
-var posixTimerLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
-	return prepareEmbeddedUnits("POSIX timer", map[string]bool{posixTimerSource: true, pagesSource: true}, analyzer.NewEnvironment(), std.GetStdlibUnitsForTarget("linux", "amd64"))
-})
+func timerSleepSource(osName string) string { return "<std/sys/timer." + osName + ".joss>" }
 
-func LinkPOSIXTimer(prog *Program) (*Program, error) {
-	return linkRuntimeGroup(prog, posixTimerLibrary, runtimeEntry{"__joss_posix_timer_wait", posixTimerSource, TypeI64, []Type{TypeI64, TypeI64, TypeI64, TypeI64}})
+func posixTimerLibrary(osName string) func() (*analyzer.PreparedProgram, error) {
+	return sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
+		paths := map[string]bool{posixTimerSource: true, pagesSource: true, timerSleepSource(osName): true}
+		env := analyzer.NewEnvironment()
+		if osName == "linux" {
+			paths[posixABISource] = true
+			env.Builtins["__joss_syscall"] = analyzer.Callable{Name: "__joss_syscall", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
+		}
+		return prepareEmbeddedUnits("POSIX timer", paths, env, std.GetStdlibUnitsForTarget(osName, "amd64"))
+	})
+}
+
+var posixTimerLibraries = map[string]func() (*analyzer.PreparedProgram, error){
+	"linux":  posixTimerLibrary("linux"),
+	"darwin": posixTimerLibrary("darwin"),
+}
+
+func LinkPOSIXTimer(prog *Program, osName, arch string) (*Program, error) {
+	if osName == "android" && arch == "arm64" {
+		osName = "linux"
+	}
+	prepare := posixTimerLibraries[osName]
+	if prepare == nil || (arch != "amd64" && arch != "arm64") {
+		return nil, fmt.Errorf("no POSIX timer ABI for %s/%s", osName, arch)
+	}
+	return linkRuntimeGroup(prog, prepare,
+		runtimeEntry{"__joss_posix_timer_wait", posixTimerSource, TypeI64, []Type{TypeI64, TypeI64, TypeI64, TypeI64}},
+		runtimeEntry{"__joss_timer_sleep", timerSleepSource(osName), TypeI64, []Type{TypeI64, TypeI64}})
 }
 
 var timerLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
@@ -89,6 +113,39 @@ func EmitTimers(prog *Program, seconds, micros bool, label func(string), emit fu
 }
 
 const timerQueueSource = "<std/date/timer_queue.joss>"
+
+func LinkWorkerTimer(prog *Program, osName, arch string) (*Program, error) {
+	if osName == "android" && arch == "arm64" {
+		osName = "linux"
+	}
+	prepare := capacityLibraries[osName+"/"+arch]
+	if prepare == nil {
+		return nil, fmt.Errorf("unknown worker timer target %s/%s", osName, arch)
+	}
+	platform := workerContextPlatform(osName)
+	clock, event := platform, posixEventSource
+	if osName == "windows" {
+		clock, event = windowsEventSource, windowsEventSource
+	}
+	entries := []runtimeEntry{
+		{"__joss_timer_service", workerTimerSource, TypeI64, []Type{TypeI64}},
+		{"__joss_timer_add", workerTimerSource, TypeI64, []Type{TypeI64, TypeI64, TypeI64, TypeI64}},
+		{"__joss_timer_withdraw", workerTimerSource, TypeVoid, []Type{TypeI64, TypeI64}},
+		{"__joss_timer_stop", workerTimerSource, TypeBool, []Type{TypeI64}},
+		{"__joss_worker_clock", clock, TypeI64, []Type{TypeI64}},
+		{"__joss_worker_timeout", event, TypeBool, []Type{TypeI64, TypeI64}},
+		{"__joss_worker_launch", platform, TypeI64, []Type{TypeI64, TypeI64}},
+		{"__joss_worker_join", platform, TypeBool, []Type{TypeI64}},
+	}
+	if osName != "windows" {
+		entries = append(entries, runtimeEntry{"__joss_posix_monotonic", posixClockSource, TypeI64, []Type{TypeI64, TypeI64}})
+	}
+	for _, name := range []string{"__joss_timer_insert", "__joss_timer_remove", "__joss_timer_take_due"} {
+		entries = append(entries, runtimeEntry{name, timerQueueSource, TypeI64, []Type{TypeI64, TypeI64}})
+	}
+	return linkRuntimeGroup(prog, prepare, entries...)
+}
+
 const taskTimerSource = "<std/date/task_timer.joss>"
 
 var taskTimerLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {

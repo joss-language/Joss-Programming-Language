@@ -1,0 +1,28 @@
+private func __joss_process_eventfd(): int {
+    // EFD_CLOEXEC | EFD_NONBLOCK. A cancellation never waits under the lock.
+    return __joss_syscall(joss_abi_arm64() ? 19 : 290, 0, 526336)
+}
+
+private func __joss_process_register(int $token): int {
+    return __joss_posix_io_register($token)
+}
+
+private func __joss_process_poll(int $records): int {
+    return joss_abi_arm64() ? __joss_syscall(73, $records, 2, 0, 0, 8) : __joss_syscall(7, $records, 2, - 1)
+}
+
+private func __joss_process_close(int $fd): int {
+    return __joss_syscall(joss_abi_arm64() ? 57 : 3, $fd)
+}
+
+public func __joss_posix_io_signal(int $token): int {
+    int $word = 1
+    int $status = - 4
+    unsafe {
+        explicit * int $data = & $word
+        while ($status == - 4) {
+            $status = __joss_syscall(joss_abi_arm64() ? 64 : 1, $token - 1, $data, 8)
+        }
+    }
+    return $status == 8 ? 0 : - 1
+}

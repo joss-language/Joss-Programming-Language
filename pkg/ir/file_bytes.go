@@ -53,7 +53,7 @@ func fileByteLibrary(osName, arch string) (*analyzer.PreparedProgram, error) {
 }
 
 func LinkPOSIXStreams(prog *Program, osName, arch string) (*Program, error) {
-	const source = "<std/sys/file_reader.joss>"
+	const source = "<std/sys/file_open.posix.joss>"
 	prepare := func() (*analyzer.PreparedProgram, error) { return fileByteLibrary(osName, arch) }
 	return linkRuntimeGroup(prog, prepare,
 		runtimeEntry{"__joss_file_posix_read", source, TypeI64, []Type{TypeI64, TypeI64, TypeI64}},

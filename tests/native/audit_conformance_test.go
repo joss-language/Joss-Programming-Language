@@ -462,6 +462,8 @@ echo helper(8);
 	if err != nil {
 		t.Fatalf("peFile.ImportedSymbols() failed: %v", err)
 	}
+	// The PE bootstrap imports the kernel entry points below. The Joss
+	// allocator also requires the page pair. No CRT is needed here.
 	expectedImports := map[string]bool{
 		"GetStdHandle:KERNEL32.dll":   true,
 		"WriteFile:KERNEL32.dll":      true,
@@ -470,27 +472,17 @@ echo helper(8);
 		"HeapAlloc:KERNEL32.dll":      true,
 		"LoadLibraryA:KERNEL32.dll":   true,
 		"GetProcAddress:KERNEL32.dll": true,
+		"VirtualAlloc:KERNEL32.dll":   true,
+		"VirtualFree:KERNEL32.dll":    true,
 	}
-	allowedOSCRT := map[string]bool{
-		"malloc:ucrtbase.dll":        true,
-		"realloc:ucrtbase.dll":       true,
-		"free:ucrtbase.dll":          true,
-		"memset:ucrtbase.dll":        true,
-		"memcpy:ucrtbase.dll":        true,
-		"BCryptGenRandom:bcrypt.dll": true,
-	}
-	foundExpected := 0
 	for _, imp := range imports {
-		if expectedImports[imp] {
-			foundExpected++
-			continue
+		if !expectedImports[imp] {
+			t.Fatalf("unexpected or duplicate PE import %s in %v", imp, imports)
 		}
-		if !allowedOSCRT[imp] {
-			t.Fatalf("unexpected PE import: %s", imp)
-		}
+		delete(expectedImports, imp)
 	}
-	if foundExpected != len(expectedImports) {
-		t.Fatalf("expected all %d KERNEL32 imports, found %d in %v", len(expectedImports), foundExpected, imports)
+	if len(expectedImports) != 0 {
+		t.Fatalf("missing PE imports %v, got %v", expectedImports, imports)
 	}
 
 	// 2. Audit ELF64 (Linux amd64)

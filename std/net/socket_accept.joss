@@ -31,7 +31,7 @@ public func __joss_socket_mode(int $fd, int $enable): int {
 
 // The adapter owns the event until this returns. Do not throw across it.
 // Only transfer a client descriptor after both modes have been restored.
-private func __joss_socket_accept_wait(int $fds, int $wouldBlock) : int {
+public func __joss_socket_accept_wait(int $fds, int $wouldBlock) : int {
     int $fd = 0
     unsafe {
         explicit * int $listener = $fds

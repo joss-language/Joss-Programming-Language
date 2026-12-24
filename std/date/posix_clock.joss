@@ -5,9 +5,21 @@ private func clock_gettime(int $clock, int $sample): int
 private func localtime_r(int $seconds, int $local): int
 }
 
+public func __joss_posix_monotonic(int $clock, int $sample): int {
+    int $now = - 1
+    unsafe {
+        (clock_gettime($clock, $sample) == 0) ? {
+            explicit * int $seconds = $sample
+            explicit * int $nanos = $sample + 8
+            $now = * $seconds * 1000000000 + * $nanos
+        }
+    }
+    return $now
+}
+
 // Supported 64-bit POSIX ABIs place tm_gmtoff after nine int fields
 // and four bytes of padding. Keep the time_t and struct tm disjoint.
-private func __joss_posix_local_offset(): int {
+private func __joss_posix_local_offset() : int {
     int $offset = 0
     unsafe {
         int $sample = __joss_os_alloc_pages(80)

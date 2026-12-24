@@ -46,6 +46,68 @@ func TestProbeEnvironment(t *testing.T) {
 	}
 }
 
+func TestExportCLI(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "input"), filepath.Join(dir, "output")
+	data := []byte("Joss\x00native")
+	if err := os.WriteFile(src, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := exportCLI(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(src, []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := exportCLI(src, dst); !os.IsExist(err) {
+		t.Fatalf("replaced existing file: %v", err)
+	}
+	if got, err := os.ReadFile(dst); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("exported bytes: %x %v", got, err)
+	}
+}
+
+func TestEmissionInventoryBoundary(t *testing.T) {
+	t.Chdir(filepath.Join("..", ".."))
+	if err := verifyEmissionInventory(); err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range []string{"go_selection", "emission"} {
+		for _, source := range []string{"pkg/backend/native/driver.go:build", "pkg/jit/allocator_unix.go:publish", "tools/backendseed/main.go:run", "std/compiler/native/backend_seed_test.go:probe", "pkg/backend/native/machine_code_aarch64.go:emit"} {
+			input := fmt.Sprintf(`{"schema":1,"operations":{"test":{"variants":[{"source":%q,%q:{"call":1}}]}}}`, source, scope)
+			err := checkEmissionInventory(strings.NewReader(input))
+			if (err == nil) != strings.Contains(source, "machine_code_aarch64.go") {
+				t.Fatalf("unexpected %s decision for %s: %v", scope, source, err)
+			}
+		}
+	}
+	for _, raw := range []string{"", "{}", `{"schema":1,"operations":{}}`, `{"schema":1,"operations":{"test":{}}}{}`} {
+		if checkEmissionInventory(strings.NewReader(raw)) == nil {
+			t.Fatalf("accepted %q", raw)
+		}
+	}
+}
+
+func TestImageFreeBootstrapInputs(t *testing.T) {
+	for _, host := range bootstrapHosts() {
+		if !bootstrapSource(compilerDir+"image_"+host+".go") ||
+			bootstrapSource(compilerDir+"images/"+host+".jbc1.z") ||
+			bootstrapSource(compilerDir+"seed_backend_"+host+"_generated.go") {
+			t.Fatalf("mixed source and image for %s", host)
+		}
+	}
+	for _, file := range []string{manifest, "cmd/joss/main.go", nativeDir + "machine_code_x86_64.go", nativeDir + "machine_code_aarch64.go", compilerDir + "seed_generated.go", "tools/leafseed/main.go", "pkg/jit/entry.s"} {
+		if bootstrapSource(file) {
+			t.Errorf("unexpected bootstrap input %s", file)
+		}
+	}
+	for _, file := range bootstrapTools {
+		if !bootstrapSource(file) || sourceFile(file) {
+			t.Errorf("wrong bootstrap/tool ownership %s", file)
+		}
+	}
+}
+
 func TestCleanTree(t *testing.T) {
 	t.Chdir(filepath.Join("..", ".."))
 	dir := t.TempDir()
@@ -54,7 +116,7 @@ func TestCleanTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{
-		hostSeed(), compilerDir + "source_digest.go", compilerDir + "backend_seed.go", compilerDir + "isa/x86_64.joss",
+		hostImage(), hostBinding(), manifest, compilerDir + "image_manifest.go", compilerDir + "source_digest.go", compilerDir + "backend_seed.go", compilerDir + "isa/x86_64.joss",
 		nativeDir + "link_libraries.go", nativeDir + "joss_backend_phase52_test.go",
 		"tests/native/plugin_native_dispatch_test.go", "ejemplos/tutorial-web/main.joss", "ejemplos/http-websocket/main.joss",
 	} {
@@ -70,7 +132,8 @@ func TestCleanTree(t *testing.T) {
 	}
 	for _, name := range []string{
 		josSecurityDir + "env.joss", josSecurityDir + "config/ENV.joss", josSecurityDir + "database.sqlite",
-		"go.work", "cmd/joss/joss.exe", "pkg/jit/entry.s", "pkg/jit/block.syso", "tools/backendseed/main.go",
+		"go.work", "cmd/joss/joss.exe", "pkg/jit/entry.s", "pkg/jit/block.syso", "pkg/jit/icache_linux_arm64.go",
+		"pkg/jit/legacy_helper.go", "tools/backendseed/main.go",
 		nativeDir + "machine_code_x86_64.go", nativeDir + "machine_code_aarch64.go",
 		nativeDir + "native_scheduler.go", nativeDir + "native_image.go", nativeDir + "register_writer.go",
 		nativeDir + "legacy_iat_windows.go", nativeDir + "jit_procs_other.go", nativeDir + "leaf.go",
@@ -128,14 +191,21 @@ func TestDependencyGraphRejectsContamination(t *testing.T) {
 		{"object", func(d *dependency) { d.SysoFiles = []string{"hidden.syso"} }},
 		{"assembly", func(d *dependency) { d.SFiles = []string{"old.s"} }},
 		{"embed", func(d *dependency) { d.EmbedFiles = []string{"seed_generated.go"} }},
-		{"no host seed", func(d *dependency) { d.GoFiles = nil }},
+		{"no host binding", func(d *dependency) { d.GoFiles = nil }},
+		{"no image", func(d *dependency) { d.EmbedFiles = d.EmbedFiles[:1] }},
+		{"no manifest", func(d *dependency) { d.EmbedFiles = d.EmbedFiles[1:] }},
+		{"image used as source", func(d *dependency) { d.GoFiles = append(d.GoFiles, d.EmbedFiles[1]); d.EmbedFiles = d.EmbedFiles[:1] }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var graph bytes.Buffer
-			for name, file := range map[string]string{"cmd/joss": "main.go", "pkg/jit": "allocator.go", "pkg/backend/native": "driver.go", "std/compiler/native": filepath.Base(hostSeed())} {
+			for name, file := range map[string]string{"cmd/joss": "main.go", "pkg/jit": "allocator.go", "pkg/backend/native": "driver.go", "std/compiler/native": filepath.Base(hostBinding())} {
 				d := dependency{ImportPath: module + name, Dir: filepath.Join(root, name), GoFiles: []string{file}}
-				if name == "std/compiler/native" && tc.change != nil {
-					tc.change(&d)
+				if name == "std/compiler/native" {
+					d.GoFiles = append(d.GoFiles, "image_manifest.go")
+					d.EmbedFiles = []string{strings.TrimPrefix(manifest, compilerDir), strings.TrimPrefix(hostImage(), compilerDir)}
+					if tc.change != nil {
+						tc.change(&d)
+					}
 				}
 				if err := json.NewEncoder(&graph).Encode(d); err != nil {
 					t.Fatal(err)

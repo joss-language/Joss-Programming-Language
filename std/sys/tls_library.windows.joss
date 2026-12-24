@@ -1,0 +1,20 @@
+extern "win64" library "KERNEL32.dll" {
+private func LoadLibraryA(string $name): int
+private func GetProcAddress(int $lib, string $name): int
+private func FreeLibrary(int $lib): int
+}
+
+private func __joss_ssl_open(): int {
+    int $lib = LoadLibraryA(__joss_ssl_library_name())
+    return $lib != 0 ? $lib : LoadLibraryA("libssl-3.dll")
+}
+
+public func __joss_ssl_address(int $lib, string $name): int {
+    return GetProcAddress($lib, $name)
+}
+
+private func __joss_ssl_unload(int $lib): void {
+    (FreeLibrary($lib) == 0) ? {
+        throw "Unable to unload OpenSSL"
+    }
+}

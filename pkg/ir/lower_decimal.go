@@ -70,7 +70,7 @@ func (l *Lowerer) promoteDecimal(value Value) Value {
 	text := l.currentFn.NewTemp(TypeString, "decimal_integer_text")
 	l.currBlock.AddInstruction(&CallRuntimeInst{
 		Dest: text,
-		Func: "to_string",
+		Func: stringFormatter(value.Type()),
 		Args: []Value{value},
 	})
 	return l.emitDecimalCall("literal", TypeDecimal, text, NewConstInt(0, TypeI64))

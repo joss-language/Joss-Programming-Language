@@ -58,7 +58,7 @@ func linkRuntimeGroup(prog *Program, prepare func() (*analyzer.PreparedProgram, 
 	for _, entry := range entries {
 		graph.LiveFunctions[entry.name] = true
 	}
-	library, err := LowerAndVerify(prepared, entries[0].name, graph)
+	library, err := LowerAndVerify(prepared, entries[0].name, graph, PipelineOptions{runtimeRoots: slices.Sorted(maps.Keys(graph.LiveFunctions))})
 	if err != nil {
 		return nil, err
 	}

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -56,18 +57,21 @@ func checkGraph(src string, graph io.Reader) error {
 		if _, ok := required[name]; ok {
 			required[name] = true
 		}
-		seed := false
 		for _, file := range append(dep.GoFiles, dep.EmbedFiles...) {
 			input := name + "/" + filepath.ToSlash(file)
 			if !sourceFile(input) || strings.HasSuffix(file, "_test.go") {
 				return fmt.Errorf("undeclared dependency %s", input)
 			}
-			if input == hostSeed() {
-				seed = true
-			}
 		}
-		if name == "std/compiler/native" && !seed {
-			return fmt.Errorf("missing active host seed %s", hostSeed())
+		if name == "std/compiler/native" {
+			if !slices.Contains(dep.GoFiles, filepath.Base(hostBinding())) || !slices.Contains(dep.GoFiles, "image_manifest.go") {
+				return fmt.Errorf("missing active image binding %s", hostBinding())
+			}
+			for _, file := range []string{hostImage(), manifest} {
+				if !slices.Contains(dep.EmbedFiles, strings.TrimPrefix(file, compilerDir)) {
+					return fmt.Errorf("missing embedded JBC1 input %s", file)
+				}
+			}
 		}
 		if name == "pkg/backend/native" {
 			fmt.Printf("backend inputs: %v\n", dep.GoFiles)

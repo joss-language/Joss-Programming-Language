@@ -29,7 +29,7 @@ func suiteInput(name string) bool {
 			return true
 		case "pkg/backend/native":
 			return strings.HasPrefix(base, "joss_backend_phase5") || strings.HasPrefix(base, "phase52") ||
-				base == "joss_socket_wire_test.go" ||
+				base == "joss_socket_wire_test.go" || base == "joss_call_wire_test.go" ||
 				base == "channel_events_windows_test.go" || base == "channel_events_unix_test.go" ||
 				strings.HasPrefix(base, "jit_imports_") || base == "joss_wire_decode_test.go"
 		case "std/compiler/native":
@@ -52,6 +52,12 @@ func suiteInput(name string) bool {
 }
 
 var integrationTests = []string{
+	"TestDifferential_RegisterLifetimes",
+	"TestDifferential_BinaryMapKeys",
+	"TestDifferential_MixedOrderingAndBooleanText",
+	"TestDifferential_NativeGCPauseMetrics",
+	"TestDifferential_AutomaticLoopGC",
+	"TestDifferential_ParkedExceptionLifetime",
 	"TestNative_OwnedScopeRestoresRequestArena",
 	"TestNative_CacheSnapshotSurvivesRequestReset",
 	"TestNative_MemorySessionSnapshotsEvictLeastRecentlyUsed",
@@ -68,6 +74,7 @@ var integrationTests = []string{
 	"TestNative_MemoryWorkerCapacity",
 	"TestNativeWorkerContextLifecycle",
 	"TestNativeWorkerThreadIsolation",
+	"TestNativeWorkerPoolWakeAndShutdown",
 	"TestNativeSystemNowUsesPureJossOwner",
 	"TestNativeWebApp_TutorialWeb_LiveHTTP",
 	"TestNativeWebSocketConnectionCallbacks",
@@ -84,6 +91,8 @@ var integrationTests = []string{
 	"TestDifferential_ChannelRequestPublication",
 	"TestDifferential_ChannelBufferedSelect",
 	"TestDifferential_NativeChannelLifecycle",
+	"TestDifferential_NativeFutureCancellation",
+	"TestDifferential_ActiveTaskCount",
 }
 
 // go test exits successfully on skipped or unmatched tests. Require evidence
@@ -130,7 +139,7 @@ func runSuites(goCmd goRunner) error {
 		required     []string
 	}{
 		{"./std/compiler/native", "^Test(BackendDriverSource|DecodeBackendSeed.*|LoadBackendSeed.*)$", []string{"TestBackendDriverSource", "TestLoadBackendSeedValidatesEmbeddedRecord"}},
-		{"./pkg/backend/native", "^Test(Phase52.*|WireListenerLinksTransitiveOwners|DecodeJossBackendResponse.*|JITImports.*)$", []string{"TestPhase52a_SpaceshipAndFieldLayoutParity", "TestPhase52g_SelfCompileProbe", "TestJITImportsPublishedSlots", "TestWireListenerLinksTransitiveOwners", "TestPhase52POSIXStreamDescriptor", eventTest}},
+		{"./pkg/backend/native", "^Test(Phase52.*|WireListenerLinksTransitiveOwners|WireDirectCallNames|DecodeJossBackendResponse.*|JITImports.*)$", []string{"TestPhase52a_SpaceshipAndFieldLayoutParity", "TestPhase52g_SelfCompileProbe", "TestPhase52LargeLiteralBytes", "TestPhase52ExecutableOnlyMatchesTrace", "TestWireDirectCallNames", "TestJITImportsPublishedSlots", "TestJITImportsExternPID", "TestWireListenerLinksTransitiveOwners", "TestPhase52POSIXStreamDescriptor", eventTest}},
 		{"./tests/native", "^(" + strings.Join(requiredNative, "|") + ")$", requiredNative},
 	} {
 		fmt.Printf("clean suite %s %s\n", suite.pkg, suite.pattern)

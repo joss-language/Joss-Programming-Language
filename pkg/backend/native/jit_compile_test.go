@@ -170,7 +170,7 @@ func TestMachineCodeBuilder_CompileInMemory_HostBridgeService(t *testing.T) {
 	}
 }
 
-func TestMachineCodeBuilder_CompileInMemory_HttpJsonForeachWithOutboundSocket(t *testing.T) {
+func TestNative_CompileInMemory_HttpJsonForeachWithOutboundSocket(t *testing.T) {
 	if runtime.GOOS != "windows" || runtime.GOARCH != "amd64" {
 		t.Skip("JIT in-memory PE test is Windows x86_64 amd64 only")
 	}
@@ -221,8 +221,8 @@ func TestMachineCodeBuilder_CompileInMemory_HttpJsonForeachWithOutboundSocket(t 
 		t.Fatalf("lowering failed: %v", err)
 	}
 
-	builder := backend.NewMachineCodeBuilder(backend.HostTarget(), false)
-	jitExe, err := builder.CompileInMemory(irProg)
+	// Exercise the production image loader, including the Joss TCP owners.
+	jitExe, err := backend.SelectCodeEmitter(backend.HostTarget(), false).CompileInMemory(irProg)
 	if err != nil {
 		t.Fatalf("CompileInMemory failed with outbound Socket::tcp adapter: %v", err)
 	}

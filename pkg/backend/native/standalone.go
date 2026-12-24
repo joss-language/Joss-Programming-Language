@@ -19,7 +19,7 @@ func NewStandaloneBuilder() *StandaloneBuilder {
 // GenerateSource devuelve el listado nativo del host generado desde Joss IR
 // para inspección y auditoría de trazabilidad.
 func (b *StandaloneBuilder) GenerateSource(prog *ir.Program) string {
-	mc := emitterForBuild(BuildOptions{Target: HostTarget()})
+	mc := emitterForBuild(BuildOptions{Target: HostTarget(), Trace: true})
 	_, asmListing, err := mc.Compile(prog)
 	if err != nil {
 		return "; error generating assembly listing: " + err.Error()

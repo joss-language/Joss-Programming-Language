@@ -5,7 +5,6 @@ import (
 	"compress/zlib"
 	"crypto/sha256"
 	"embed"
-	"encoding/base64"
 	"encoding/gob"
 	"fmt"
 	"io/fs"
@@ -115,7 +114,7 @@ func compressSeed(t *testing.T, data []byte) []byte {
 func decodeTestSeed(t *testing.T, a BackendSeedArtifact) (*BackendSeedArtifact, error) {
 	t.Helper()
 	compressed := compressSeed(t, seedGob(t, &a))
-	return DecodeBackendSeed(a.OS, a.Arch, a.SourceSHA, digest(compressed), base64.StdEncoding.EncodeToString(compressed))
+	return DecodeBackendSeed(a.OS, a.Arch, a.SourceSHA, digest(compressed), compressed)
 }
 
 func TestDecodeBackendSeedPIC(t *testing.T) {
@@ -179,22 +178,21 @@ func TestDecodeBackendSeedEnvelope(t *testing.T) {
 	a := testBackendArtifact()
 	raw := seedGob(t, &a)
 	compressed := compressSeed(t, raw)
-	b64 := base64.StdEncoding.EncodeToString
-	reject := func(osName, arch, source, blob, encoded, code string) {
+	reject := func(osName, arch, source, blob string, encoded []byte, code string) {
 		t.Helper()
 		if got, err := DecodeBackendSeed(osName, arch, source, blob, encoded); got != nil || err == nil || !strings.Contains(err.Error(), code) {
 			t.Fatalf("expected %s, got %v", code, err)
 		}
 	}
 	sum := digest(compressed)
-	reject("android", a.Arch, a.SourceSHA, sum, b64(compressed), "JOSS-SEED-001")
-	reject(a.OS, a.Arch, "bad", sum, b64(compressed), "JOSS-SEED-002")
-	reject(a.OS, a.Arch, a.SourceSHA, sum, b64(compressed)+"\n", "JOSS-SEED-003")
-	reject(a.OS, a.Arch, a.SourceSHA, sum, "!", "JOSS-SEED-003")
-	reject(a.OS, a.Arch, a.SourceSHA, digest(raw), b64(compressed), "JOSS-SEED-004")
-	reject("linux", a.Arch, a.SourceSHA, sum, b64(compressed), "JOSS-SEED-008")
-	reject(a.OS, "arm64", a.SourceSHA, sum, b64(compressed), "JOSS-SEED-008")
-	reject(a.OS, a.Arch, digest(nil), sum, b64(compressed), "JOSS-SEED-008")
+	reject("android", a.Arch, a.SourceSHA, sum, compressed, "JOSS-SEED-001")
+	reject(a.OS, a.Arch, "bad", sum, compressed, "JOSS-SEED-002")
+	reject(a.OS, a.Arch, a.SourceSHA, sum, nil, "JOSS-SEED-003")
+	reject(a.OS, a.Arch, a.SourceSHA, sum, []byte{}, "JOSS-SEED-003")
+	reject(a.OS, a.Arch, a.SourceSHA, digest(raw), compressed, "JOSS-SEED-004")
+	reject("linux", a.Arch, a.SourceSHA, sum, compressed, "JOSS-SEED-008")
+	reject(a.OS, "arm64", a.SourceSHA, sum, compressed, "JOSS-SEED-008")
+	reject(a.OS, a.Arch, digest(nil), sum, compressed, "JOSS-SEED-008")
 	legacy := struct {
 		NativeJBC1    bool
 		PendingRelocs []int
@@ -210,7 +208,7 @@ func TestDecodeBackendSeedEnvelope(t *testing.T) {
 		{compressSeed(t, append(bytes.Clone(raw), 0)), "JOSS-SEED-007"},
 		{compressSeed(t, seedGob(t, legacy)), "JOSS-SEED-007"},
 	} {
-		reject(a.OS, a.Arch, a.SourceSHA, digest(tc.data), b64(tc.data), tc.code)
+		reject(a.OS, a.Arch, a.SourceSHA, digest(tc.data), tc.data, tc.code)
 	}
 }
 
@@ -221,29 +219,30 @@ func TestLoadBackendSeedValidatesEmbeddedRecord(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := a.OS + "/" + a.Arch
-	old, exists := registeredBackendSeeds[key]
-	t.Cleanup(func() {
-		if exists {
-			registeredBackendSeeds[key] = old
-		} else {
-			delete(registeredBackendSeeds, key)
-		}
-	})
 	compressed := compressSeed(t, seedGob(t, &a))
-	rec := embeddedBackendSeedRecord{a.OS, a.Arch, a.SourceSHA, digest(compressed), base64.StdEncoding.EncodeToString(compressed)}
-	registerBackendSeed(rec)
-	if got, err := LoadBackendSeed(a.OS, a.Arch); err != nil || !reflect.DeepEqual(got, &a) {
+	m := NewBackendManifest(a.SourceSHA)
+	for i := range m.Images {
+		m.Images[i].SHA256 = digest(compressed)
+	}
+	load := func() (*BackendSeedArtifact, error) {
+		raw, err := m.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return loadBackendImage(a.OS, a.Arch, raw, compressed)
+	}
+	if got, err := load(); err != nil || !reflect.DeepEqual(got, &a) {
 		t.Fatalf("load valid record: %v", err)
 	}
-	rec.SourceSHA = digest(nil)
-	registerBackendSeed(rec)
-	if _, err := LoadBackendSeed(a.OS, a.Arch); err == nil {
+	m.SourceSHA = digest(nil)
+	if _, err := load(); err == nil {
 		t.Fatal("accepted stale source")
 	}
-	rec.SourceSHA, rec.BlobSHA = a.SourceSHA, digest(nil)
-	registerBackendSeed(rec)
-	if _, err := LoadBackendSeed(a.OS, a.Arch); err == nil {
+	m.SourceSHA = a.SourceSHA
+	for i := range m.Images {
+		m.Images[i].SHA256 = digest(nil)
+	}
+	if _, err := load(); err == nil {
 		t.Fatal("accepted corrupt blob")
 	}
 }

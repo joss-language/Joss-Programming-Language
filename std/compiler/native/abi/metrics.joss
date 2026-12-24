@@ -9,15 +9,23 @@ public class NativeMetricsABI {
         int $a1 = $abi->argRegs [1]
         int $ret = $abi->returnReg
         int $tmp = $selector->scratchA
-        return new NativeMachineFunction("__joss_rt_heap_alloc", 96, 8, [
-        new NativeMachineBlock("entry", [
+        array<NativeMachineInstruction> $entry = [
         mInst("mach.prologue", [mOpImm(96)]),
-        mInst("mach.cmp_imm_jcc", [mOpReg($a1), mOpImm(0), mOpLabel("heap")], 64, 0),
-        mInst("mach.load_data", [mOpReg($tmp), mOpData("__rt_active_arena", 0)]),
-        mInst("mach.cmp_imm_jcc", [mOpReg($tmp), mOpImm(0), mOpLabel("heap")], 64, 0),
-        mInst("mach.call_label", [mOpLabel("__joss_rt_raw_alloc")]),
-        mInst("mach.epilogue", [])
-        ]),
+        mInst("mach.cmp_imm_jcc", [mOpReg($a1), mOpImm(0), mOpLabel("heap")], 64, 0)
+        ]
+        (isset($selector->definedFuncs ["__joss_sched_submit"])) ? {
+            $entry [] = mInst("mach.store_slot", [mOpSlot(8), mOpReg($a0)])
+            $entry [] = mInst("mach.call_label", [mOpLabel("__joss_rt_current_arena")])
+            $entry [] = mInst("mach.mov_reg", [mOpReg($tmp), mOpReg($ret)])
+            $entry [] = mInst("mach.load_slot", [mOpReg($a0), mOpSlot(8)])
+        } : {
+            $entry [] = mInst("mach.load_data", [mOpReg($tmp), mOpData("__rt_active_arena", 0)])
+        }
+        $entry [] = mInst("mach.cmp_imm_jcc", [mOpReg($tmp), mOpImm(0), mOpLabel("heap")], 64, 0)
+        $entry [] = mInst("mach.call_label", [mOpLabel("__joss_rt_raw_alloc")])
+        $entry [] = mInst("mach.epilogue", [])
+        return new NativeMachineFunction("__joss_rt_heap_alloc", 96, 8, [
+        new NativeMachineBlock("entry", $entry),
         new NativeMachineBlock("heap", [
         mInst("mach.store_slot", [mOpSlot(8), mOpReg($a0)]),
         mInst("mach.lea_data", [mOpReg($a0), mOpData("__rt_heap_lock", 0)]),
@@ -43,14 +51,34 @@ public class NativeMetricsABI {
         int $ret = $abi->returnReg
         int $tmp = $selector->scratchA
         int $statics = $selector->nextDataOffset - $selector->dataOffsets ["__rt_static_roots"]
-        // Three aligned half-open ranges: caller stack, globals and runtime roots.
-        array<NativeMachineInstruction> $ops = [
-        mInst("mach.prologue", [mOpImm(128)]),
+        // Live values can be kept solely in nonvolatile registers across
+        // a collection. Save them before the first call, below the three
+        // range pairs and above the outgoing arguments.
+        int $low = 48 + 8 * count($abi->calleeSavedRegs)
+        int $frame = nativeAlignUp($low + 48, 16)
+        array<NativeMachineInstruction> $ops = [mInst("mach.prologue", [mOpImm($frame)])]
+        int $slot = 48
+        foreach ($abi->calleeSavedRegs as $saved) {
+            $slot = $slot + 8
+            $ops [] = mInst("mach.store_slot", [mOpSlot($slot), mOpReg($saved)])
+        }
+        array<NativeMachineInstruction> $prepare = [
         mInst("mach.load_data", [mOpReg($tmp), mOpData("__rt_active_arena", 0)]),
         mInst("mach.cmp_imm_jcc", [mOpReg($tmp), mOpImm(0), mOpLabel("defer_gc")], 64, 1),
         mInst("mach.lea_data", [mOpReg($a0), mOpData("__rt_heap_lock", 0)]),
         mInst("mach.call_label", [mOpLabel("__joss_rt_spin_lock")]),
-        mInst("mach.store_slot", [mOpSlot(48), mOpReg($abi->frameReg)]),
+        // Only trace a complete snapshot. Runnable tasks still own private roots.
+        mInst("mach.load_data", [mOpReg($ret), mOpData("__rt_active_tasks", 0)]),
+        mInst("mach.load_data", [mOpReg($tmp), mOpData("__rt_gc_metrics", 64)]),
+        mInst("mach.sub", [mOpReg($ret), mOpReg($ret), mOpReg($tmp)]),
+        mInst("mach.cmp_imm_jcc", [mOpReg($ret), mOpImm(0), mOpLabel("tasks_live")], 64, 1),
+        mInst("mach.lea_data", [mOpReg($a0), mOpData("__rt_gc_head", 0)]),
+        mInst("mach.lea_data", [mOpReg($a1), mOpData("__rt_gc_metrics", 0)]),
+        mInst("mach.lea_data", [mOpReg($abi->argRegs [2]), mOpData("__rt_gc_sample", 0)]),
+        mInst("mach.mov_imm", [mOpReg($abi->argRegs [3]), mOpImm(0)]),
+        mInst("mach.call_label", [mOpLabel("fn___joss_gc_sample")]),
+        mInst("mach.addr_slot", [mOpReg($tmp), mOpSlot($low)]),
+        mInst("mach.store_slot", [mOpSlot(48), mOpReg($tmp)]),
         mInst("mach.load_data", [mOpReg($tmp), mOpData("__rt_stack_bottom", 0)]),
         mInst("mach.store_slot", [mOpSlot(40), mOpReg($tmp)]),
         mInst("mach.lea_data", [mOpReg($tmp), mOpData("__rt_static_roots", 8)]),
@@ -59,20 +87,25 @@ public class NativeMetricsABI {
         mInst("mach.store_slot", [mOpSlot(24), mOpReg($tmp)]),
         mInst("mach.lea_data", [mOpReg($tmp), mOpData("__rt_exc_val", 0)]),
         mInst("mach.store_slot", [mOpSlot(16), mOpReg($tmp)]),
-        mInst("mach.lea_data", [mOpReg($tmp), mOpData("__rt_closure_target", 8)]),
+        mInst("mach.lea_data", [mOpReg($tmp), mOpData("__rt_closure_env", 8)]),
         mInst("mach.store_slot", [mOpSlot(8), mOpReg($tmp)]),
         mInst("mach.load_data", [mOpReg($a0), mOpData("__rt_gc_head", 0)]),
         mInst("mach.load_data", [mOpReg($a1), mOpData("__rt_gc_head", 8)]),
         mInst("mach.addr_slot", [mOpReg($abi->argRegs [2]), mOpSlot(48)]),
         mInst("mach.mov_imm", [mOpReg($abi->argRegs [3]), mOpImm(3)])
         ]
+        foreach ($prepare as $operation) {
+            $ops [] = $operation
+        }
         int $i = 4
         while ($i < 6) {
+            string $source = ($i == 4) ? "__rt_parked_head" : "__rt_gc_metrics"
+            int $field = ($i == 4) ? 0 : 64
             ($i < count($abi->argRegs)) ? {
-                $ops [] = mInst("mach.mov_imm", [mOpReg($abi->argRegs [$i]), mOpImm(0)])
+                $ops [] = mInst("mach.load_data", [mOpReg($abi->argRegs [$i]), mOpData($source, $field)])
             } : {
                 int $offset = $abi->shadowSpace + ($i - count($abi->argRegs)) * 8
-                $ops [] = mInst("mach.mov_imm", [mOpReg($tmp), mOpImm(0)])
+                $ops [] = mInst("mach.load_data", [mOpReg($tmp), mOpData($source, $field)])
                 $ops [] = mInst("mach.store_mem", [mOpReg($abi->stackReg), mOpImm($offset), mOpReg($tmp)])
             }
             $i++
@@ -82,7 +115,14 @@ public class NativeMetricsABI {
         $ops [] = mInst("mach.lea_data", [mOpReg($a0), mOpData("__rt_gc_head", 0)])
         $ops [] = mInst("mach.lea_data", [mOpReg($a1), mOpData("__rt_gc_metrics", 0)])
         $ops [] = mInst("mach.call_label", [mOpLabel("fn___joss_managed_heap_sweep")])
-        return new NativeMachineFunction("__joss_rt_collect", 128, 16, [
+        $ops [] = mInst("mach.store_slot", [mOpSlot(8), mOpReg($ret)])
+        $ops [] = mInst("mach.lea_data", [mOpReg($a0), mOpData("__rt_gc_head", 0)])
+        $ops [] = mInst("mach.lea_data", [mOpReg($a1), mOpData("__rt_gc_metrics", 0)])
+        $ops [] = mInst("mach.lea_data", [mOpReg($abi->argRegs [2]), mOpData("__rt_gc_sample", 0)])
+        $ops [] = mInst("mach.mov_imm", [mOpReg($abi->argRegs [3]), mOpImm($abi->pageAlign)])
+        $ops [] = mInst("mach.call_label", [mOpLabel("fn___joss_gc_sample")])
+        $ops [] = mInst("mach.load_slot", [mOpReg($ret), mOpSlot(8)])
+        return new NativeMachineFunction("__joss_rt_collect", $frame, $frame >> 3, [
         new NativeMachineBlock("entry", $ops),
         new NativeMachineBlock("unlock", [
         mInst("mach.store_slot", [mOpSlot(8), mOpReg($ret)]),
@@ -90,6 +130,10 @@ public class NativeMetricsABI {
         mInst("mach.call_label", [mOpLabel("__joss_rt_spin_unlock")]),
         mInst("mach.load_slot", [mOpReg($ret), mOpSlot(8)]),
         mInst("mach.epilogue", [])
+        ]),
+        new NativeMachineBlock("tasks_live", [
+        mInst("mach.mov_imm", [mOpReg($ret), mOpImm(0)]),
+        mInst("mach.jmp", [mOpLabel("unlock")])
         ]),
         new NativeMachineBlock("defer_gc", [
         mInst("mach.mov_imm", [mOpReg($ret), mOpImm(0)]),

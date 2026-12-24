@@ -1,0 +1,44 @@
+extern "C" library "c" {
+private func __joss_darwin_posix_spawn_raw(int $pid, int $path, int $actions, int $attributes, int $argv, int $env): int
+private func __joss_darwin_waitpid_raw(int $pid, int $status, int $options): int
+private func __joss_darwin__NSGetEnviron_raw(): int
+private func __joss_darwin_process_errno(): int
+}
+
+public func __joss_process_spawn(int $record): int {
+    int $result = - 1
+    unsafe {
+        int $address = __joss_darwin__NSGetEnviron_raw()
+        guard ($address != 0) : {
+            return - 1
+        }
+        explicit * int $env = $address
+        explicit * int $path = $record
+        explicit * int $pid = $record + 32
+        (* $pid) = 0
+        (__joss_darwin_posix_spawn_raw($record + 32, * $path, 0, 0, $record, * $env) == 0) ? {
+            $result = * $pid
+        }
+    }
+    return $result
+}
+
+public func __joss_darwin_process_error() : int {
+    int $result = - 1
+    unsafe {
+        explicit * int $error = __joss_darwin_process_errno()
+        $result = 0 - __joss_bit_and(* $error, 4294967295)
+    }
+    return $result
+}
+
+public func __joss_process_wait_raw(int $pid, int $status): int {
+    int $result = - 1
+    unsafe {
+        $result = (__joss_darwin_waitpid_raw($pid, $status, 0) << 32) >> 32
+        ($result < 0) ? {
+            $result = __joss_darwin_process_error()
+        }
+    }
+    return $result
+}

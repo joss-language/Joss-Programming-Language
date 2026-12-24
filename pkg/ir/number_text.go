@@ -13,7 +13,7 @@ const numberSource = "<std/math/number_text.joss>"
 
 var numberLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
 	env := analyzer.NewEnvironment()
-	for name, kind := range map[string]typesystem.Kind{"__joss_value_kind": typesystem.Int, "intval": typesystem.Int, "floatval": typesystem.Float, "__joss_binary_length": typesystem.Int} {
+	for name, kind := range map[string]typesystem.Kind{"__joss_value_kind": typesystem.Int, "intval": typesystem.Int, "floatval": typesystem.Float, "strval": typesystem.String, "__joss_binary_length": typesystem.Int} {
 		env.Builtins[name] = analyzer.Callable{Name: name, ReturnType: typesystem.Type{Kind: kind}, Variadic: true}
 	}
 	return prepareEmbeddedLibrary("numeric text", map[string]bool{numberSource: true, "<std/math/integer_value.joss>": true, "<std/mem/byte_view.joss>": true}, env)
@@ -25,7 +25,8 @@ func LinkNumberText(prog *Program, integer, floating bool) (*Program, error) {
 	if prog == nil || prog.Functions == nil {
 		return nil, fmt.Errorf("missing numeric conversion program")
 	}
-	if !integer && !floating {
+	order := prog.RuntimeRequirements["mixed_order"]
+	if !integer && !floating && !order {
 		return prog, nil
 	}
 	prepared, err := numberLibrary()
@@ -37,6 +38,9 @@ func LinkNumberText(prog *Program, integer, floating bool) (*Program, error) {
 		graph.LiveFiles[unit.Path] = true
 	}
 	names := []string{"__joss_view_size", "__joss_view_byte", "__joss_view_base", "__joss_mem_read_word", "__joss_number_skip_space", "__joss_number_scale", "__joss_parse_float"}
+	if order {
+		names = append(names, "__joss_mixed_order")
+	}
 	if integer {
 		if prog.Functions["intval"] != nil || prog.Functions["fn_intval"] != nil || prog.Functions["fn___joss_decimal_to_int"] != nil {
 			return nil, fmt.Errorf("reserved integer conversion symbol")
@@ -71,6 +75,10 @@ func LinkNumberText(prog *Program, integer, floating bool) (*Program, error) {
 			}
 		}
 		switch name {
+		case "__joss_mixed_order":
+			if f.SourceFile != "<std/math/integer_value.joss>" || len(f.Params) != 2 || !f.Params[0].Type().Equal(TypeMixed) || !f.Params[1].Type().Equal(TypeMixed) || !f.ReturnType.Equal(TypeI64) {
+				return nil, fmt.Errorf("invalid mixed ordering ABI")
+			}
 		case "__joss_integer_value":
 			if f.SourceFile != "<std/math/integer_value.joss>" || len(f.Params) != 1 || !f.Params[0].Type().Equal(TypeMixed) || !f.ReturnType.Equal(TypeI64) {
 				return nil, fmt.Errorf("invalid integer conversion ABI")

@@ -63,7 +63,7 @@ func (g *verificationGraph) reachingLoads(nodes []*verificationNode) map[int]Val
 }
 
 func (g *verificationGraph) bufferIdentity(value Value, loads map[int]Value) (bufferOwner, bool) {
-	for depth := 0; depth <= len(g.defs); depth++ {
+	for depth := 0; depth <= g.defCount; depth++ {
 		switch x := value.(type) {
 		case *ParamValue:
 			return bufferOwner{id: x.Index, parameter: true}, true
@@ -72,7 +72,7 @@ func (g *verificationGraph) bufferIdentity(value Value, loads map[int]Value) (bu
 				value = prior
 				continue
 			}
-			def, ok := g.defs[x.ID]
+			def, ok := g.definition(x.ID)
 			if !ok || def.index < 0 {
 				return bufferOwner{}, false
 			}
@@ -115,7 +115,8 @@ func (g *verificationGraph) verifyBufferLifetime(nodes []*verificationNode) {
 		}
 		start := nodes[0]
 		if !owner.parameter {
-			start = g.defs[owner.id].node
+			def, _ := g.definition(owner.id)
+			start = def.node
 		}
 		// A fresh definition or a completed Init starts a new lifetime. Mark every
 		// incoming edge that can carry a live value, including loop back edges.
@@ -403,7 +404,7 @@ func (g *verificationGraph) verifyFieldOrigin(nodes []*verificationNode, n *veri
 		return
 	}
 	var origin Value = use.value
-	for depth := 0; depth <= len(g.defs); depth++ {
+	for depth := 0; depth <= g.defCount; depth++ {
 		temp, ok := origin.(*TempValue)
 		if !ok {
 			if origin.ValueKind() == ValueKindConst {
@@ -411,7 +412,7 @@ func (g *verificationGraph) verifyFieldOrigin(nodes []*verificationNode, n *veri
 			}
 			return
 		}
-		def, found := g.defs[temp.ID]
+		def, found := g.definition(temp.ID)
 		if !found || def.index < 0 {
 			return
 		}
@@ -468,7 +469,7 @@ func (g *verificationGraph) verifyAccessOrigin(nodes []*verificationNode, n *ver
 		return
 	}
 	var origin Value = use.value
-	for depth := 0; depth <= len(g.defs); depth++ {
+	for depth := 0; depth <= g.defCount; depth++ {
 		if nilIR(origin) || !validIRType(origin.Type()) {
 			g.v.addError("%s desde origen de puntero inválido en @%s", op, g.fn.Name)
 			return
@@ -481,7 +482,7 @@ func (g *verificationGraph) verifyAccessOrigin(nodes []*verificationNode, n *ver
 		if !ok {
 			return
 		}
-		def, found := g.defs[temp.ID]
+		def, found := g.definition(temp.ID)
 		if !found || def.index < 0 {
 			return
 		}

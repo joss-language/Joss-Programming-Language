@@ -1,0 +1,8 @@
+// CLOCK_MONOTONIC is 6 on Darwin. Reuse the POSIX owner of clock_gettime
+// and the Darwin owner of sysctlbyname without exposing their private FFI.
+private func __joss_gc_measure(int $scratch, int $pressure): int {
+    ($pressure == 0) ? {
+        return __joss_posix_monotonic(6, $scratch)
+    }
+    return __joss_darwin_gc_pressure($scratch)
+}

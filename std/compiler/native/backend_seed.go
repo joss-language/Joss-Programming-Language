@@ -5,12 +5,11 @@ import (
 	"compress/zlib"
 	"crypto/sha256"
 	"embed"
-	"encoding/base64"
 	"encoding/gob"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"io/fs"
+	"runtime"
 	"strings"
 )
 
@@ -73,19 +72,6 @@ func init() {
 	}
 }
 
-type embeddedBackendSeedRecord struct {
-	OS, Arch      string
-	SourceSHA     string
-	BlobSHA       string
-	CompressedB64 string
-}
-
-var registeredBackendSeeds = map[string]embeddedBackendSeedRecord{}
-
-func registerBackendSeed(rec embeddedBackendSeedRecord) {
-	registeredBackendSeeds[rec.OS+"/"+rec.Arch] = rec
-}
-
 func walkBackendSources(visit func(string, []byte)) error {
 	return fs.WalkDir(backendSources, ".", func(path string, d fs.DirEntry, err error) error {
 		// Only the separate scalar leaf driver uses NativeLeafForm.
@@ -129,43 +115,50 @@ func BackendSourceSHA() (string, error) {
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
-// LoadBackendSeed verifies the source digest and decompresses the compiled JIT seed for (osName, archName).
+// BackendImageEmbedded reports whether the current binary carries a packaged
+// host image. Generators built with jossbootstrap must not embed either file.
+func BackendImageEmbedded() bool { return hostManifest != nil || hostImage != nil }
+
 func LoadBackendSeed(osName, archName string) (*BackendSeedArtifact, error) {
-	key := osName + "/" + archName
-	rec, ok := registeredBackendSeeds[key]
-	if !ok {
-		return nil, fmt.Errorf("JOSS-SEED-001: backend seed not compiled for host %s", key)
+	if osName != runtime.GOOS || archName != runtime.GOARCH || !BackendImageEmbedded() {
+		return nil, fmt.Errorf("JOSS-SEED-001: backend image not compiled for host %s/%s", osName, archName)
+	}
+	return loadBackendImage(osName, archName, hostManifest, hostImage)
+}
+
+func loadBackendImage(osName, archName string, raw, compressed []byte) (*BackendSeedArtifact, error) {
+	m, err := ParseBackendManifest(raw)
+	if err != nil {
+		return nil, fmt.Errorf("JOSS-SEED-002: %w", err)
 	}
 	srcSHA, err := BackendSourceSHA()
 	if err != nil {
 		return nil, err
 	}
-	if srcSHA != rec.SourceSHA {
-		return nil, fmt.Errorf("JOSS-SEED-002: backend Joss sources changed (%s != %s); run go run ./tools/backendseed --generate", srcSHA, rec.SourceSHA)
+	if srcSHA != m.SourceSHA {
+		return nil, fmt.Errorf("JOSS-SEED-002: backend Joss sources changed (%s != %s); regenerate with -tags jossbootstrap and a pinned --compiler", srcSHA, m.SourceSHA)
 	}
-	return DecodeBackendSeed(osName, archName, srcSHA, rec.BlobSHA, rec.CompressedB64)
+	for _, entry := range m.Images {
+		if entry.OS == osName && entry.Arch == archName {
+			return DecodeBackendSeed(osName, archName, srcSHA, entry.SHA256, compressed)
+		}
+	}
+	return nil, fmt.Errorf("JOSS-SEED-001: unsupported backend host %s/%s", osName, archName)
 }
 
 // DecodeBackendSeed checks a single embedded or external seed against the
 // expected host and source fingerprint before it can be published as JIT code.
-func DecodeBackendSeed(osName, archName, srcSHA, blobSHA, compressedB64 string) (*BackendSeedArtifact, error) {
+func DecodeBackendSeed(osName, archName, srcSHA, blobSHA string, compressed []byte) (*BackendSeedArtifact, error) {
 	key := osName + "/" + archName
 	if (osName != "linux" && osName != "windows" && osName != "darwin") || (archName != "amd64" && archName != "arm64") {
 		return nil, fmt.Errorf("JOSS-SEED-001: unsupported backend seed host %s", key)
 	}
-	if len(srcSHA) != sha256.Size*2 || strings.ToLower(srcSHA) != srcSHA {
+	if !isImageDigest(srcSHA) {
 		return nil, fmt.Errorf("JOSS-SEED-002: invalid source fingerprint for %s", key)
 	}
-	if _, err := hex.DecodeString(srcSHA); err != nil {
-		return nil, fmt.Errorf("JOSS-SEED-002: invalid source fingerprint for %s: %w", key, err)
-	}
 	const maxSeedBytes = 64 << 20
-	if len(compressedB64) > base64.StdEncoding.EncodedLen(maxSeedBytes) || strings.ContainsAny(compressedB64, "\r\n") {
-		return nil, fmt.Errorf("JOSS-SEED-003: oversized or noncanonical seed base64 for %s", key)
-	}
-	compressed, err := base64.StdEncoding.Strict().DecodeString(compressedB64)
-	if err != nil {
-		return nil, fmt.Errorf("JOSS-SEED-003: invalid seed base64 for %s: %w", key, err)
+	if len(compressed) == 0 || len(compressed) > maxSeedBytes {
+		return nil, fmt.Errorf("JOSS-SEED-003: empty or oversized compressed image for %s", key)
 	}
 	if digest(compressed) != blobSHA {
 		return nil, fmt.Errorf("JOSS-SEED-004: corrupted seed checksum for %s", key)

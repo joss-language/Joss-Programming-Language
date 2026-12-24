@@ -129,6 +129,23 @@ func channelEventLibrary(osName, source string) func() (*analyzer.PreparedProgra
 
 const windowsEventSource = "<std/sys/channel_events.windows.joss>"
 const posixEventSource = "<std/sys/channel_events.posix.joss>"
+const linuxPipeSource = "<std/sys/channel_pipe.linux.joss>"
+const posixABISource = "<std/sys/abi.posix.joss>"
+
+var linuxPipeLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
+	env := analyzer.NewEnvironment()
+	env.Builtins["__joss_syscall"] = analyzer.Callable{Name: "__joss_syscall", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
+	return prepareEmbeddedUnits("Linux channel pipe", map[string]bool{linuxPipeSource: true, posixABISource: true}, env, std.GetStdlibUnitsForTarget("linux", "amd64"))
+})
+
+func LinkLinuxPipe(prog *Program) (*Program, error) {
+	return linkRuntimeGroup(prog, linuxPipeLibrary,
+		runtimeEntry{"__joss_pipe_create", linuxPipeSource, TypeI64, []Type{TypeI64}},
+		runtimeEntry{"__joss_pipe_wait", linuxPipeSource, TypeI64, []Type{TypeI64, TypeI64, TypeI64}},
+		runtimeEntry{"__joss_pipe_write", linuxPipeSource, TypeI64, []Type{TypeI64, TypeI64, TypeI64}},
+		runtimeEntry{"__joss_pipe_close", linuxPipeSource, TypeI64, []Type{TypeI64}},
+	)
+}
 
 var windowsEvents = channelEventLibrary("windows", windowsEventSource)
 var posixEvents = channelEventLibrary("linux", posixEventSource)

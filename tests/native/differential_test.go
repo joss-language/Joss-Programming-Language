@@ -150,6 +150,57 @@ print($floats["high"] >= $floats["high"])
 `, "true false true true")
 }
 
+// The bootstrap compiler writes bytes through a receiver, masking its second
+// argument before using the first. Both arguments must be live at entry.
+func TestDifferential_RegisterLifetimes(t *testing.T) {
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), `
+public class ByteSink {
+    public array<int> $bytes = []
+    public func append(int $value): ByteSink {
+        $this->bytes[] = __joss_bit_and($value, 255)
+        return $this
+    }
+}
+public func rolling(int $seed, int $steps): int {
+    int $result = $seed
+    int $i = 0
+    while ($i < $steps) {
+        ($i % 2 == 0) ? {
+            $result = $result + $i
+        } : {
+            $result = $result - $i
+        }
+        $i++
+    }
+    return $result + $seed
+}
+ByteSink $sink = new ByteSink()
+$sink->append(257)->append(511)
+print($sink->bytes[0])
+print($sink->bytes[1])
+print(rolling(20, 6))
+print(rolling(7, 5))
+`, "1 255 37 16")
+}
+
+func TestDifferential_BinaryMapKeys(t *testing.T) {
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), `
+map<string, int> $entries = {"left": 1}
+string $a = urldecode("left%00first")
+string $b = urldecode("left%00second")
+string $prefix = urldecode("left%00")
+$entries[$a] = 2
+$entries[$b] = 3
+$entries[$prefix] = 4
+$entries[urldecode("left%00first")] = 5
+print(count($entries))
+print($entries["left"])
+print($entries[$prefix])
+print($entries[$a])
+print($entries[urldecode("left%00second")])
+`, "4 1 4 5 3")
+}
+
 func TestDifferential_FloatOrder(t *testing.T) {
 	const source = `public func order(float $left, float $right): int {
     return $left <=> $right
@@ -2462,6 +2513,24 @@ func TestDifferential_NativeCaseConversion(t *testing.T) {
 	`)
 }
 
+func TestDifferential_MixedOrderingAndBooleanText(t *testing.T) {
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), `
+public func order(mixed $left, mixed $right): int {
+    return $left <=> $right
+}
+print(order(9007199254740993, 9007199254740992))
+print(order(7, 7))
+print(order(-2.5, -1))
+print(order(3, 1.25))
+print(order("zebra", "ant"))
+print(order("abc", "abc"))
+print(order(null, 1))
+print(order(null, null))
+print("ok=" . true)
+print(strval(false))
+`, "1 0 -1 1 1 0 -1 0 ok=true false")
+}
+
 func TestNativeMixedMapArithmeticAndComparison(t *testing.T) {
 	assertDifferential(t, "mixed_map_arithmetic_and_comparison", `
 		map<string, mixed> $m = {"page": 1, "total_pages": 1, "next": 2}
@@ -2932,6 +3001,52 @@ print(recv($persistent) === "request:359")
 			t.Fatalf("%v: output %q, error %v, want %q", cmd.Args, got, err, want)
 		}
 	}
+}
+
+func TestDifferential_WorkerNestedClosureIsolation(t *testing.T) {
+	const source = `
+private func evaluate(int $base): int {
+    var $inner = func(int $increment): int {
+        return $base + $increment
+    }
+    var $outer = func(): int {
+        int $sum = 0
+        int $i = 0
+        while ($i < 50) {
+            $sum = $sum + $inner($i)
+            $i = $i + 1
+        }
+        return $sum + $base
+    }
+    return $outer()
+}
+var $a = async { return evaluate(10) }
+var $b = async { return evaluate(100) }
+print(await($a))
+print(await($b))
+print(evaluate(1))
+`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "1735 6325 1276")
+}
+
+func TestDifferential_ActiveTaskCount(t *testing.T) {
+	const source = `
+var $ready = make_chan(1)
+var $release = make_chan(1)
+var $worker = async {
+    send($ready, true)
+    recv($release)
+    return true
+}
+recv($ready)
+var $busy = Memory::gcStats()
+print($busy["active_threads"] === 1)
+send($release, true)
+print(await($worker))
+var $idle = Memory::gcStats()
+print($idle["active_threads"] === 0)
+`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true true true")
 }
 
 func TestDifferential_NativeChannelForeach(t *testing.T) {

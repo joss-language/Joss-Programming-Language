@@ -72,6 +72,22 @@ func TestDecodeJossBackendResponseAOT(t *testing.T) {
 	}
 }
 
+func TestDecodeJossBackendResponseTextSymbols(t *testing.T) {
+	packet := func(fields ...any) []byte {
+		raw := jbc1AOT("elf")
+		raw[4] = 2
+		return append(raw, jbc1Packet(0, fields...)[9:]...)
+	}
+	got, err := backend.DecodeJossBackendResponse(packet(2, "fn_first", 0, "fn_last", 7))
+	if err != nil || !reflect.DeepEqual(got.TextSymbols, map[string]uint32{"fn_first": 0, "fn_last": 7}) {
+		t.Fatalf("unexpected text symbols: %+v, %v", got, err)
+	}
+	requireJBC1Error(t, packet(1, "fn"), "JOSS-WIRE-007")
+	requireJBC1Error(t, packet(1, "fn", 9), "JOSS-WIRE-008")
+	requireJBC1Error(t, packet(2, "fn", 0, "fn", 1), "JOSS-WIRE-008")
+	requireJBC1Error(t, packet(1, "fn\nother:", 0), "JOSS-WIRE-008")
+}
+
 func TestDecodeJossBackendResponseJIT(t *testing.T) {
 	raw := jbc1Packet(0, "jit", 0, 4096, 4096, 4112, 4096, "\xc3", "",
 		0, 0, 0, 2, "lib", "read", 4096, "lib", "write", 4104, "")

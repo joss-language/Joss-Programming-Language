@@ -32,6 +32,35 @@ func TestTimersIsolation(t *testing.T) {
 	}
 }
 
+func TestPOSIXTimerLibrary(t *testing.T) {
+	for _, tc := range []struct{ os, arch, platform string }{
+		{"linux", "amd64", "linux"}, {"linux", "arm64", "linux"}, {"android", "arm64", "linux"},
+		{"darwin", "amd64", "darwin"}, {"darwin", "arm64", "darwin"},
+	} {
+		t.Run(tc.os+"-"+tc.arch, func(t *testing.T) {
+			p := NewProgram("sync")
+			linked, err := LinkPOSIXTimer(p, tc.os, tc.arch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			owner := linked.Functions["__joss_timer_sleep"]
+			if len(p.Functions) != 0 || len(linked.Functions) != 2 || owner == nil || owner.SourceFile != timerSleepSource(tc.platform) {
+				t.Fatal("missing target-specific Joss wait or mutated caller")
+			}
+			if again, err := LinkPOSIXTimer(linked, tc.os, tc.arch); err != nil || again != linked {
+				t.Fatalf("timer relink: %v", err)
+			}
+			p.AddFunction(NewFunction("__joss_timer_sleep", TypeI64))
+			if _, err := LinkPOSIXTimer(p, tc.os, tc.arch); err == nil {
+				t.Fatal("accepted a timer without the trusted platform owner")
+			}
+		})
+	}
+	if _, err := LinkPOSIXTimer(NewProgram("invalid"), "android", "amd64"); err == nil {
+		t.Fatal("accepted an unsupported Android target")
+	}
+}
+
 func TestTaskTimerLibrary(t *testing.T) {
 	p := NewProgram("async")
 	linked, err := LinkTaskTimer(p)

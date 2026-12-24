@@ -1,0 +1,4 @@
+// Only capability probes may report an absent asynchronous adapter.
+private func __joss_file_unavailable(): int {
+    throw "NativeFileError: asynchronous file operation unavailable"
+}

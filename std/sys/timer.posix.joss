@@ -1,7 +1,3 @@
-extern "C" library "c" {
-private func nanosleep(int $request, int $remaining): int
-}
-
 // A synchronous POSIX wait owns two timespec records. An interrupted
 // wait returns its remainder to the existing chunk loop in std/date.
 private func __joss_posix_timer_wait(int $nanos, int $seconds, int $fraction, int $millis): int {
@@ -19,7 +15,7 @@ private func __joss_posix_timer_wait(int $nanos, int $seconds, int $fraction, in
         (* $nsec) = $fraction
         (* $left) = - 1
         (* $rest) = - 1
-        (nanosleep($block, $block + 16) == 0) ? {
+        (__joss_timer_sleep($block, $block + 16) == 0) ? {
             $result = 0
         } : {
             int $s = * $left

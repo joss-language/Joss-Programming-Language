@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"unsafe"
@@ -20,9 +21,10 @@ import (
 // Both AOT executables (Compile) and JIT executables (CompileInMemory) originate
 // from the same NativeBackendImage returned over versioned JNB1/JBC1 wire buffers.
 type JossNativeBackend struct {
-	target     Target
-	guiMode    bool
-	seedTables map[string][]map[string]string
+	executableOnly bool
+	target         Target
+	guiMode        bool
+	seedTables     map[string][]map[string]string
 }
 
 // NewJossNativeBackend creates a declarative Joss backend emitter for the requested target.
@@ -155,12 +157,12 @@ func loadOrInitHostSeedRuntime() (*jossHostSeedRuntime, error) {
 
 // CompileBootstrapRequest is used only by the seed generator. It never looks
 // at the installed seed. The verified temporary runtime cannot replace it.
-func CompileBootstrapRequest(req []byte, blobSHA, compressedB64 string) (response []byte, err error) {
+func CompileBootstrapRequest(req []byte, blobSHA string, compressed []byte) (response []byte, err error) {
 	srcSHA, err := leaf.BackendSourceSHA()
 	if err != nil {
 		return nil, err
 	}
-	art, err := leaf.DecodeBackendSeed(runtime.GOOS, runtime.GOARCH, srcSHA, blobSHA, compressedB64)
+	art, err := leaf.DecodeBackendSeed(runtime.GOOS, runtime.GOARCH, srcSHA, blobSHA, compressed)
 	if err != nil {
 		return nil, err
 	}
@@ -316,14 +318,38 @@ func (b *JossNativeBackend) Compile(prog *ir.Program) ([]byte, string, error) {
 	if err := validateSharedBackendCapabilities(linked, b.target, false); err != nil {
 		return nil, "", err
 	}
-	img, err := b.compileViaWire(linked, "aot")
+	mode := "aot"
+	if b.executableOnly {
+		mode = "aot-bin"
+	}
+	img, err := b.compileViaWire(linked, mode)
 	if err != nil {
 		return nil, "", err
 	}
 	if len(img.ExecutableBytes) == 0 {
 		return nil, "", fmt.Errorf("JOSS-BACKEND-002: empty AOT executable generated for %s", b.target)
 	}
-	return img.ExecutableBytes, fmt.Sprintf("; Compiled by Joss Native Backend (%s/%s, format=%s)\n", b.target.OS, b.target.Arch, img.Format), nil
+	if b.executableOnly {
+		return img.ExecutableBytes, "", nil
+	}
+	var listing strings.Builder
+	fmt.Fprintf(&listing, "; Compiled by Joss Native Backend (%s/%s, format=%s)\n", b.target.OS, b.target.Arch, img.Format)
+	fmt.Fprintf(&listing, "; Target: %s/%s\n", b.target.OS, b.target.Arch)
+	names := make([]string, 0, len(img.TextSymbols))
+	for name := range img.TextSymbols {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		// Local block labels are qualified with "::" in the relocation
+		// table. A colon in the listing terminates a symbol definition.
+		display := name
+		if owner, block, local := strings.Cut(name, "::"); local {
+			display = ".L" + owner + "." + strings.ReplaceAll(block, "::", ".")
+		}
+		fmt.Fprintf(&listing, "%s: ; .text+0x%x\n", display, img.TextSymbols[name])
+	}
+	return img.ExecutableBytes, listing.String(), nil
 }
 
 // CompileInMemory compiles verified IR using the exact same Joss pipeline in "jit" sink mode,
@@ -352,18 +378,23 @@ func (b *JossNativeBackend) CompileInMemory(prog *ir.Program) (InMemoryExecutabl
 	if err != nil {
 		return nil, err
 	}
-	return &jossJITExecutable{block: block}, nil
+	return &jossJITExecutable{block: block, inheritProcessEnv: b.target.OS == "linux" && linked.Functions["__joss_process_clone"] != nil}, nil
 }
 
 type jossJITExecutable struct {
-	block *jossJITImage
+	block             *jossJITImage
+	inheritProcessEnv bool
 }
 
 func (e *jossJITExecutable) Execute() (int, error) {
 	if e == nil || e.block == nil {
 		return 0, fmt.Errorf("JIT executable is nil or freed")
 	}
-	rc, err := e.block.WithEntry(jit.CallFunc0)
+	call := jit.CallFunc0
+	if e.inheritProcessEnv {
+		call = func(entry uintptr) (uintptr, error) { return callNativeEntry(entry, true) }
+	}
+	rc, err := e.block.WithEntry(call)
 	if err != nil {
 		return 0, err
 	}

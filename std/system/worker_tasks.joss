@@ -1,0 +1,225 @@
+extern "C" library "" {
+private func joss_worker_invoke(int $closure, int $ctx): int
+private func joss_worker_frame(): int
+private func fn___joss_future_cancelled(): void
+private func fn___joss_sched_event_pool(int $head, int $record): int
+private func fn___joss_managed_arena_reset(int $arena, int $keepBytes): void
+}
+
+private func __joss_task_checkpoint(): void {
+    int $slot = joss_task_cancel_address()
+    ($slot != 0) ? {
+        joss_future_wait_lock()
+        bool $cancelled = false
+        unsafe {
+            explicit * int $word = $slot
+            $cancelled = * $word != 0
+        }
+        joss_future_wait_unlock()
+        ($cancelled) ? {
+            fn___joss_future_cancelled()
+        }
+    }
+}
+
+private func __joss_task_cancel_release(int $token) : void {
+    joss_future_wait_unlock()
+    ($token != 0) ? {
+        throw "NativeWorkerError: missing I/O cancellation adapter"
+    }
+}
+
+// Publish a stable range only while a task is waiting. The allocator lock
+// prevents the collector from reading a stack after its owner resumes.
+private func __joss_task_park(int $key, int $head, int $count, int $frame) : void {
+    int $ctx = __joss_worker_context_get($key)
+    ($ctx == 0) ? {
+        return
+    }
+    unsafe {
+        explicit * int $current = $ctx
+        (* $current == 0) ? {
+            return
+        }
+        int $record = $ctx + 160
+        explicit * int $next = $record
+        explicit * int $low = $record + 8
+        explicit * int $future = $record + 24
+        explicit * int $contextLow = $record + 40
+        explicit * int $contextHigh = $record + 48
+        explicit * int $first = $head
+        explicit * int $size = $count
+        // While an arena is active the worker still has unpublished roots.
+        // It yields its execution slot but must keep collection deferred.
+        explicit * int $active = $ctx + 512
+        joss_future_wait_lock()
+        ($frame != 0 && * $active == 0) ? {
+            (* $low) = $frame
+            (* $future) = * $current
+            (* $contextLow) = $ctx + 56
+            (* $contextHigh) = $ctx + 152
+            (* $next) = * $first
+            (* $first) = $record
+            (* $size) = * $size + 1
+        }
+        : ($frame == 0) ? {
+            int $cursor = $head
+            while ($cursor != 0) {
+                explicit * int $link = $cursor
+                (* $link == $record) ? {
+                    (* $link) = * $next
+                    (* $next) = 0
+                    (* $size) = * $size - 1
+                    break
+                }
+                $cursor = * $link
+            }
+        }
+        joss_future_wait_unlock()
+        // Waiting on another Future or on an OS event must not consume the
+        // last execution slot. A submission can race with this handoff.
+        // Do not hold the allocator lock while launching the replacement.
+        explicit * int $owner = $ctx + 8
+        int $queue = * $owner
+        explicit * int $pending = $queue
+        explicit * int $available = $queue + 16
+        joss_sched_event_lock()
+        ($frame != 0) ? {
+            (* $available) = * $available - 1
+            (* $available == 0 && * $pending != 0 && __joss_sched_start_worker() != 0) ? {
+                (* $available) = 1
+            }
+        } : {
+            (* $available) = * $available + 1
+        }
+        joss_sched_event_unlock()
+    }
+}
+
+// Publication and rollback own the queue record exclusively until a worker
+// removes it. The Future itself is retained by the reservation.
+private func __joss_task_submit(int $queue, int $future, int $capacity) : int {
+    int $record = __joss_os_alloc_pages(4096)
+    guard ($record != 0) : {
+        return 0
+    }
+    unsafe {
+        explicit * int $slot = $record + 8
+        (* $slot) = $future
+    }
+    int $ok = __joss_sched_submit($queue, $record, $capacity, 0)
+    ($ok == 0 && __joss_os_free_pages($record, 4096) != 0) ? {
+        throw "NativeWorkerError: task rollback failed"
+    }
+    return $ok
+}
+
+private func __joss_task_run(int $ctx) : int {
+    unsafe {
+        explicit * int $current = $ctx
+        explicit * int $owner = $ctx + 8
+        explicit * int $key = $ctx + 16
+        explicit * int $failure = $ctx + 64
+        explicit * int $stackHigh = $ctx + 176
+        (* $stackHigh) = joss_worker_frame()
+        int $queue = * $owner
+        guard (__joss_pool_bind($ctx)) : {
+            return 1
+        }
+        while (true) {
+            joss_sched_event_lock()
+            int $record = __joss_sched_queue_pop($queue, $queue + 8)
+            joss_sched_event_unlock()
+            ($record == 0) ? {
+                (!__joss_pool_wait($ctx)) ? {
+                    break
+                }
+            } : {
+                explicit * int $slot = $record + 8
+                int $future = * $slot
+                (* $current) = $future
+                // TLS belongs to the worker, but these roots belong to the
+                // task. Neither errors nor HTTP state may cross a dequeue.
+                int $offset = 56
+                // The diagnostic buffer holds only immutable frame labels.
+                explicit * int $traceDepth = $ctx + 1024 + 240
+                (* $traceDepth) = 0
+                while ($offset < 152) {
+                    explicit * int $root = $ctx + $offset
+                    (* $root) = 0
+                    $offset = $offset + 8
+                }
+                explicit * int $closure = $future
+                int $payload = joss_worker_invoke(* $closure, $ctx)
+                explicit * int $pending = $ctx + 72
+                (* $pending != 0) ? {
+                    explicit * int $exception = $ctx + 80
+                    $payload = * $exception
+                    (* $exception) = 0
+                    (* $pending) = 0
+                    (* $failure) = 2
+                }
+                explicit * int $request = $ctx + 536
+                (* $request != 0) ? {
+                    joss_req_arena_reset()
+                }
+                (__joss_os_free_pages($record, 4096) != 0) ? {
+                    (* $failure) = 1
+                }
+                __joss_future_finish($future, $payload, * $failure)
+                (* $current) = 0
+                __joss_future_notify($future)
+            }
+        }
+        // The request may keep one page for reuse. Scratch pages live
+        // until shutdown because another task may still own a result.
+        fn___joss_managed_arena_reset($ctx + 544, 0)
+        fn___joss_managed_arena_reset($ctx + 616, 0)
+        guard (__joss_worker_context_set(* $key, 0)) : {
+            return 2
+        }
+    }
+    return 0
+}
+
+// A waiter owns its three-word subscription plus one output word. Read the
+// result only after the publisher's release and the event handshake.
+private func __joss_task_await(int $future, int $queue) : int {
+    ($future == 0) ? {
+        return 0
+    }
+    int $pool = $queue + 56
+    int $record = fn___joss_sched_event_pool($pool, 0)
+    guard ($record != 0) : {
+        throw "NativeWorkerError: cannot allocate wait record"
+    }
+    try {
+        __joss_future_wait($future, $record)
+        // A cancelled subscriber wakes before its target publishes a result.
+        // Unsubscribe first, then check this worker's own cancellation flag.
+        __joss_task_checkpoint()
+    }  catch ($error) {
+        fn___joss_sched_event_pool($pool, $record)
+        throw $error
+    }
+    int $status = __joss_future_read($future, $record + 24)
+    int $result = 0
+    mixed $exception = null
+    unsafe {
+        explicit * int $output = $record + 24
+        $result = * $output
+        // A failure carries an already boxed exception, including its tag.
+        ($status == 1) ? {
+            explicit * mixed $payload = $record + 24
+            $exception = * $payload
+        }
+    }
+    fn___joss_sched_event_pool($pool, $record)
+    ($status == 1) ? {
+        throw $exception
+    }
+    ($status != 0) ? {
+        throw "NativeWorkerError: task aborted"
+    }
+    return $result
+}

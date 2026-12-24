@@ -4,6 +4,10 @@
 
 ## Continuidad
 
+**Fase 5.2 en validación, 24 de diciembre de 2026 UTC.** El compilador externo verificado de `296cb7ae` reprodujo seis imágenes JBC1 y su manifiesto en una exportación sin imágenes de entrada ni emisores heredados. Se retiraron los seis `seed_backend_*_generated.go`. El CLI aislado pasó en Windows AMD64 los ocho comandos, JosSecurity, el tutorial HTTP y WebSocket. Véanse los comandos y tiempos en el [registro de 5.2](PLAN_FASE_5_2.md).
+
+Para continuar, contrastar la suite aislada con la matriz real de escritorio y los tres flujos de GitHub para el mismo commit. Los ocho ELF Android ARM64 pasaron bajo emulación en Linux. La ejecución en Android se registra por separado. No avanzar a 6 mientras falte evidencia de la puerta de escritorio.
+
 **Estado actual** · Fase 1 verificada en `327bc61e`, fase 2 en `f33e84c6` y 3.1 en `27eaf3a8`. 3.2 verificada en escritorio en `22f5b2b8`. 3.3 verificada en escritorio en `39dd32c7`. 3.4 verificada en escritorio en `792eed74`. 3.5 verificada en escritorio en `5bb7f256`. 4 verificada en escritorio en `6522c950`. 5.0 verificada en escritorio en `83eb9c83`. 5.1 verificada en escritorio (tras relevo 498). Fase activa 5.2. Las pruebas físicas de Android desde 3.2 se reservan para el final. La referencia congelada sigue en `296cb7ae`. El encargo actual llega hasta la fase 6 inclusive, en orden y con verificación antes de avanzar. La fase 7 queda fuera de este encargo. Conservar la referencia hasta demostrar las condiciones de retirada.
 
 **Decisión del proyecto** · Una mejora semántica se escribe una vez en Joss y llega a todas las arquitecturas. Al cerrar **3.5**, solo se permite emisión mecánica y el soporte mínimo de ejecución. Al cerrar **5.2**, se puede construir sin el emisor heredado. En **6** se elimina físicamente el 100 % de la emisión manual, incluidos auxiliares. En **7** se completa el autoalojamiento.
@@ -28,13 +32,17 @@
 | 4 | Optimización medida y verificada | Verificada en escritorio, Android físico pendiente |
 | 5 | Backend tipado, tablas y arranque reproducible | Verificada en escritorio, Android físico pendiente |
 | 5.1 | Infraestructura e instrucciones fundamentales en Joss | Verificada en escritorio, Android físico pendiente |
-| 5.2 | Cobertura completa y construcción independiente | En curso. Punto fijo y listener probados en Windows AMD64 |
+| 5.2 | Cobertura completa y construcción independiente | En validación. Árbol aislado en Windows AMD64 y ocho ELF ARM64 en QEMU. Pendiente la matriz de escritorio |
 | 6 | Cero emisión manual o ASM heredado | Pendiente |
 | 7 | Joss se compila a sí mismo | Pendiente |
 
 Estados admitidos: pendiente, en curso, bloqueada, verificada. Para marcar una fase verificada, adjuntar resultados de sus criterios y de la validación transversal. Una plataforma omitida o una prueba saltada quedan pendientes.
 
 ### Último relevo
+
+- **5.2 · 24 de diciembre de 2026 UTC** · La lectura de un literal de 174.605 bytes provocaba recorridos repetidos durante la compilación de JosSecurity. Una vista de bytes de duración acotada permite recorrerlo una vez. Pasó la compilación cruzada a los seis escritorios y respondió el servidor local. La ruta Joss de registros e imágenes AOT redujo el coste de arranque de WebSocket sin ampliar su plazo.
+- El inventario revisó 1.474 operaciones. Las 2.412 selecciones históricas en Go quedaron fuera del árbol admitido. Se retiró la rutina manual de caché de Linux ARM64. Las páginas privadas pasan una sola vez de escritura a ejecución. En macOS ARM64, la ausencia de `sys_icache_invalidate` impide publicar la imagen. Las pruebas de JIT se repiten cuatro veces por host.
+- Linux y Android comparten en Joss la espera síncrona del núcleo. macOS usa `nanosleep` de libSystem. Las pruebas de ELF verifican también que las sondas estáticas carezcan de intérprete y bibliotecas dinámicas.
 
 - **5.2 · 23 de diciembre de 2026 UTC** · En Windows AMD64 y Ubuntu WSL AMD64 pasaron diez repeticiones de la prueba de caché entre peticiones, las pruebas dirigidas de memoria y el reloj en JIT y AOT. En Windows AMD64 pasó además el plugin firmado en JIT y AOT. El [plan de recuperación](PLAN_FASE_5_2.md) registra el alcance y las pruebas pendientes. Verificar la transferencia de páginas compartidas al cerrar peticiones, el contexto de tareas por hilo y la suite sin emisor heredado antes de repetir la matriz.
 

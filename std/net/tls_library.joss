@@ -1,0 +1,145 @@
+// Only this trusted unit calls the fixed OpenSSL ABI. Resolve every
+// callback used after setup before acquiring a context or a session.
+extern "C" library "" {
+private func __joss_ssl_invoke(int $entry, int $a, int $b, int $c, int $d): int
+}
+
+private func __joss_ssl_bind(int $lib, int $socket): int {
+    guard ($lib != 0 && $socket != 0) : {
+        return 0
+    }
+    unsafe {
+        explicit * int $readSlot = $socket + 32
+        (* $readSlot) = __joss_ssl_address($lib, "SSL_read")
+        (* $readSlot == 0) ? {
+            return 0
+        }
+        explicit * int $writeSlot = $socket + 40
+        (* $writeSlot) = __joss_ssl_address($lib, "SSL_write")
+        (* $writeSlot == 0) ? {
+            return 0
+        }
+        explicit * int $shutdownSlot = $socket + 48
+        (* $shutdownSlot) = __joss_ssl_address($lib, "SSL_shutdown")
+        (* $shutdownSlot == 0) ? {
+            return 0
+        }
+        explicit * int $freeSlot = $socket + 56
+        (* $freeSlot) = __joss_ssl_address($lib, "SSL_free")
+        (* $freeSlot == 0) ? {
+            return 0
+        }
+        explicit * int $CTX_freeSlot = $socket + 64
+        (* $CTX_freeSlot) = __joss_ssl_address($lib, "SSL_CTX_free")
+        (* $CTX_freeSlot == 0) ? {
+            return 0
+        }
+        explicit * int $get_errorSlot = $socket + 72
+        (* $get_errorSlot) = __joss_ssl_address($lib, "SSL_get_error")
+        (* $get_errorSlot == 0) ? {
+            return 0
+        }
+        explicit * int $connectSlot = $socket + 88
+        (* $connectSlot) = __joss_ssl_address($lib, "SSL_connect")
+        (* $connectSlot == 0) ? {
+            return 0
+        }
+    }
+    return 1
+}
+
+private func __joss_ssl_method(int $lib) : int {
+    int $entry = __joss_ssl_address($lib, "TLS_client_method")
+    guard ($entry != 0) : {
+        return 0
+    }
+    int $result = 0
+    unsafe {
+        $result = __joss_ssl_invoke($entry, 0, 0, 0, 0)
+    }
+    return $result
+}
+
+private func __joss_ssl_context(int $lib, int $method) : int {
+    int $entry = __joss_ssl_address($lib, "SSL_CTX_new")
+    guard ($entry != 0) : {
+        return 0
+    }
+    int $result = 0
+    unsafe {
+        $result = __joss_ssl_invoke($entry, $method, 0, 0, 0)
+    }
+    return $result
+}
+
+private func __joss_ssl_trust(int $lib, int $context) : int {
+    int $entry = __joss_ssl_address($lib, "SSL_CTX_set_default_verify_paths")
+    guard ($entry != 0) : {
+        return 0
+    }
+    int $result = 0
+    unsafe {
+        $result = __joss_ssl_invoke($entry, $context, 0, 0, 0)
+    }
+    return($result << 32) >> 32
+}
+
+private func __joss_ssl_verify(int $lib, int $context, int $mode) : int {
+    int $entry = __joss_ssl_address($lib, "SSL_CTX_set_verify")
+    guard ($entry != 0) : {
+        return 0
+    }
+    unsafe {
+        // SSL_CTX_set_verify returns void. Only resolution has a status.
+        __joss_ssl_invoke($entry, $context, $mode, 0, 0)
+    }
+    return 1
+}
+
+private func __joss_ssl_session(int $lib, int $context): int {
+    int $entry = __joss_ssl_address($lib, "SSL_new")
+    guard ($entry != 0) : {
+        return 0
+    }
+    int $result = 0
+    unsafe {
+        $result = __joss_ssl_invoke($entry, $context, 0, 0, 0)
+    }
+    return $result
+}
+
+private func __joss_ssl_sni(int $lib, int $ssl, string $host): int {
+    int $entry = __joss_ssl_address($lib, "SSL_ctrl")
+    guard ($entry != 0) : {
+        return 0
+    }
+    int $result = 0
+    unsafe {
+        $result = __joss_ssl_invoke($entry, $ssl, 55, 0, joss_storage_base($host))
+    }
+    return $result
+}
+
+private func __joss_ssl_hostname(int $lib, int $ssl, string $host): int {
+    int $entry = __joss_ssl_address($lib, "SSL_set1_host")
+    guard ($entry != 0) : {
+        return 0
+    }
+    int $result = 0
+    unsafe {
+        $result = __joss_ssl_invoke($entry, $ssl, joss_storage_base($host), 0, 0)
+    }
+    return($result << 32) >> 32
+}
+
+private func __joss_ssl_fd(int $lib, int $ssl, int $descriptor): int {
+    int $entry = __joss_ssl_address($lib, "SSL_set_fd")
+    guard ($entry != 0) : {
+        return 0
+    }
+    int $result = 0
+    unsafe {
+        $result = __joss_ssl_invoke($entry, $ssl, $descriptor, 0, 0)
+    }
+    return($result << 32) >> 32
+}

@@ -1,0 +1,11 @@
+extern "C" library "c" {
+private func nanosleep(int $request, int $remaining): int
+}
+
+public func __joss_timer_sleep(int $request, int $remaining): int {
+    int $status = - 1
+    unsafe {
+        $status = nanosleep($request, $remaining)
+    }
+    return $status
+}

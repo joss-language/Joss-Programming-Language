@@ -25,6 +25,14 @@ public func __joss_worker_join(int $handle) : bool {
     return $handle != 0 && pthread_join($handle, 0) == 0
 }
 
+extern "C" library "" {
+private func joss_monotonic_clock_id(): int
+}
+
+public func __joss_worker_clock(int $sample): int {
+    return __joss_posix_monotonic(joss_monotonic_clock_id(), $sample)
+}
+
 // A zeroed word accommodates both 32-bit and 64-bit pthread_key_t.
 public func __joss_worker_key_new(): int {
     int $key = 0

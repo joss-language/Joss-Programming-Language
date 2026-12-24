@@ -12,6 +12,9 @@ import (
 const capacitySource = "<std/system/worker_capacity.joss>"
 
 const workerContextSource = "<std/system/worker_context.joss>"
+const workerPoolSource = "<std/system/worker_pool.joss>"
+const workerTasksSource = "<std/system/worker_tasks.joss>"
+const workerTimerSource = "<std/system/worker_timer.joss>"
 
 func workerContextPlatform(osName string) string {
 	if osName == "windows" {
@@ -30,12 +33,36 @@ func LinkWorkerContext(prog *Program, osName, arch string) (*Program, error) {
 	}
 	source := workerContextPlatform(osName)
 	return linkRuntimeGroup(prog, prepare,
+		runtimeEntry{"__joss_task_submit", workerTasksSource, TypeI64, []Type{TypeI64, TypeI64, TypeI64}},
+		runtimeEntry{"__joss_task_run", workerTasksSource, TypeI64, []Type{TypeI64}},
+		runtimeEntry{"__joss_task_checkpoint", workerTasksSource, TypeVoid, nil},
+		runtimeEntry{"__joss_task_cancel_release", workerTasksSource, TypeVoid, []Type{TypeI64}},
+		runtimeEntry{"__joss_task_park", workerTasksSource, TypeVoid, []Type{TypeI64, TypeI64, TypeI64, TypeI64}},
+		runtimeEntry{"__joss_task_await", workerTasksSource, TypeI64, []Type{TypeI64, TypeI64}},
+		runtimeEntry{"__joss_sched_submit", schedulerSubmitSource, TypeI64, []Type{TypeI64, TypeI64, TypeI64, TypeI64}},
+		runtimeEntry{"__joss_sched_queue_push", schedulerQueueSource, TypeI64, []Type{TypeI64, TypeI64, TypeI64, TypeI64}},
+		runtimeEntry{"__joss_sched_queue_pop", schedulerQueueSource, TypeI64, []Type{TypeI64, TypeI64}},
+		runtimeEntry{"__joss_sched_worker_action", schedulerPolicySource, TypeI64, []Type{TypeI64, TypeI64, TypeI64}},
+		runtimeEntry{"__joss_future_finish", futureWaitSource, TypeVoid, []Type{TypeI64, TypeI64, TypeI64}},
+		runtimeEntry{"__joss_future_read", futureWaitSource, TypeI64, []Type{TypeI64, TypeI64}},
+		runtimeEntry{"__joss_future_wait", futureWaitSource, TypeVoid, []Type{TypeI64, TypeI64}},
+		runtimeEntry{"__joss_channel_wait_event", "<std/system/events.joss>", TypeVoid, []Type{TypeI64}},
+		runtimeEntry{"__joss_future_subscribe", futureWaitSource, TypeI64, []Type{TypeI64, TypeI64}},
+		runtimeEntry{"__joss_future_unsubscribe", futureWaitSource, TypeVoid, []Type{TypeI64}},
+		runtimeEntry{"__joss_future_notify", futureWaitSource, TypeVoid, []Type{TypeI64}},
+		runtimeEntry{"__joss_pool_start", workerPoolSource, TypeI64, []Type{TypeI64, TypeI64, TypeI64}},
+		runtimeEntry{"__joss_pool_bind", workerPoolSource, TypeBool, []Type{TypeI64}},
+		runtimeEntry{"__joss_pool_stop", workerPoolSource, TypeBool, []Type{TypeI64}},
+		runtimeEntry{"__joss_pool_wait", workerPoolSource, TypeBool, []Type{TypeI64}},
+		runtimeEntry{"__joss_pool_signal", workerPoolSource, TypeBool, []Type{TypeI64}},
+		runtimeEntry{"__joss_pool_wake", workerPoolSource, TypeVoid, []Type{TypeI64}},
 		runtimeEntry{"__joss_worker_launch", source, TypeI64, []Type{TypeI64, TypeI64}},
 		runtimeEntry{"__joss_worker_join", source, TypeBool, []Type{TypeI64}},
 		runtimeEntry{"__joss_worker_key_new", source, TypeI64, nil},
 		runtimeEntry{"__joss_worker_key_free", source, TypeBool, []Type{TypeI64}},
 		runtimeEntry{"__joss_worker_context_set", source, TypeBool, []Type{TypeI64, TypeI64}},
 		runtimeEntry{"__joss_worker_context_get", source, TypeI64, []Type{TypeI64}},
+		runtimeEntry{"__joss_worker_slot", workerContextSource, TypeI64, []Type{TypeI64, TypeI64, TypeI64}},
 		runtimeEntry{"__joss_worker_cancel_address", workerContextSource, TypeI64, []Type{TypeI64}})
 }
 
@@ -43,15 +70,33 @@ func newCapacityLibrary(osName, arch string) func() (*analyzer.PreparedProgram, 
 	return sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
 		paths := map[string]bool{capacitySource: true, "<std/sys/worker_capacity." + osName + ".joss>": true}
 		paths[workerContextSource] = true
+		paths[workerPoolSource] = true
+		paths[workerTasksSource] = true
+		paths["<std/mem/request_arena.joss>"] = true
+		paths[workerTimerSource] = true
+		paths[timerQueueSource] = true
+		paths[schedulerSubmitSource] = true
+		paths[schedulerQueueSource] = true
+		paths[schedulerPolicySource] = true
+		paths[futureWaitSource] = true
+		paths[futureCancelSource] = true
+		paths[pagesSource] = true
+		paths[schedulerEventsSource] = true
+		paths["<std/system/events.joss>"] = true
 		paths[workerContextPlatform(osName)] = true
 		if osName == "windows" {
 			paths["<std/sys/win32.joss>"] = true
+			paths[windowsEventSource] = true
+		} else {
+			paths[posixEventSource] = true
+			paths[posixClockSource] = true
 		}
 		env := analyzer.NewEnvironment()
+		env.Builtins["intval"] = analyzer.Callable{Name: "intval", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
+		env.Builtins["floatval"] = analyzer.Callable{Name: "floatval", ReturnType: typesystem.Type{Kind: typesystem.Float}, Variadic: true}
 		env.Builtins["__joss_bit_and"] = analyzer.Callable{Name: "__joss_bit_and", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
 		if osName == "linux" {
 			paths["<std/sys/worker_capacity.linux-"+arch+".joss>"] = true
-			paths[pagesSource] = true
 			env.Builtins["__joss_syscall"] = analyzer.Callable{Name: "__joss_syscall", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
 		}
 		return prepareEmbeddedUnits("worker capacity", paths, env, std.GetStdlibUnitsForTarget(osName, arch))

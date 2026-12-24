@@ -28,7 +28,7 @@ func GetStdlibUnits() []semanticanalyzer.SourceUnit {
 }
 
 // GetStdlibUnitsForTarget selects platform modules before semantic analysis.
-// Platform modules in std/sys and std/net may end in .os.joss or .os-arch.joss.
+// Modules in std/sys, std/net and std/auth may end in .os.joss or .os-arch.joss.
 // A .posix.joss module is shared by Linux, Android and Darwin.
 func GetStdlibUnitsForTarget(osName, arch string) []semanticanalyzer.SourceUnit {
 	stdlibUnitsOnce.Do(func() {
@@ -67,7 +67,7 @@ func GetStdlibUnitsForTarget(osName, arch string) []semanticanalyzer.SourceUnit 
 	result := make([]semanticanalyzer.SourceUnit, 0, len(stdlibUnits))
 	for _, unit := range stdlibUnits {
 		systemModule := strings.HasPrefix(unit.Path, "<std/sys/")
-		if systemModule || strings.HasPrefix(unit.Path, "<std/net/") {
+		if systemModule || strings.HasPrefix(unit.Path, "<std/net/") || strings.HasPrefix(unit.Path, "<std/auth/") {
 			targetOS := osName
 			if systemModule && osName == "android" {
 				targetOS = "linux"

@@ -36,6 +36,11 @@ func collect(r io.Reader, out io.Writer) (map[string]float64, error) {
 		switch event.Action {
 		case "run":
 			logs[key] = ""
+			// Preserve the last operation in the job log even if a runner is
+			// stopped before the package can report a failure. No test output.
+			if strings.HasSuffix(event.Package, "/tests/native") && !strings.Contains(event.Test, "/") {
+				fmt.Fprintf(out, "Running %s\n", event.Test)
+			}
 		case "skip":
 			delete(logs, key)
 		case "fail", "build-fail":
@@ -68,6 +73,12 @@ func collect(r io.Reader, out io.Writer) (map[string]float64, error) {
 				delete(logs, key)
 			}
 		}
+	}
+	if !failed && len(logs) != 0 {
+		for id := range logs {
+			fmt.Fprintf(out, "Unfinished test: %s/%s\n", id.pkg, id.name)
+		}
+		return nil, fmt.Errorf("truncated test stream")
 	}
 	if failed || len(times) == 0 {
 		return nil, fmt.Errorf("unsuccessful or empty test stream")

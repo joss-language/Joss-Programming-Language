@@ -1,0 +1,11 @@
+extern "C" library "c" {
+private func arc4random_buf(int $out, int $size): void
+}
+
+private func __joss_csprng_fill(int $out, int $size): int {
+    guard ($out > 0 && $size > 0 && $size <= 4294967295) : {
+        return - 1
+    }
+    arc4random_buf($out, $size)
+    return 0
+}

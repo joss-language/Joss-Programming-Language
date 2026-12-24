@@ -5,7 +5,7 @@ private func __joss_socket_error(int $fd, int $value, int $length): int
 
 // Only the adapter owns the event. Cancellation must return through its
 // cleanup path before the caller may release the pending socket.
-private func __joss_socket_connect_wait(int $fds, int $address, int $length, int $inProgress): int {
+public func __joss_socket_connect_wait(int $fds, int $address, int $length, int $inProgress): int {
     guard ($fds != 0 && $address != 0 && $length > 0 && $length <= 4294967295) : {
         return - 1
     }

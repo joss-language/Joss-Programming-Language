@@ -33,13 +33,37 @@ type verificationGraph struct {
 	fn         *Function
 	active     map[*BasicBlock]*verificationNode
 	labels     map[string]bool
-	defs       map[int]verificationDef
+	defs       []verificationDef
+	sparse     map[int]verificationDef
+	defCount   int
 	hasRelease bool
 	localLoads map[int]Value
 }
 
 func newVerificationGraph(v *IRVerifier, prog *Program, fn *Function) *verificationGraph {
-	return &verificationGraph{v: v, prog: prog, fn: fn, active: make(map[*BasicBlock]*verificationNode), labels: make(map[string]bool), defs: make(map[int]verificationDef)}
+	// Lowering assigns dense temporary IDs. Bound the allocation by the
+	// actual input, since hand-built IR may use arbitrary (even huge) IDs.
+	count := 0
+	for _, b := range fn.Blocks {
+		if b != nil {
+			count += len(b.Instructions)
+		}
+	}
+	return &verificationGraph{
+		v: v, prog: prog, fn: fn,
+		active: make(map[*BasicBlock]*verificationNode, len(fn.Blocks)),
+		labels: make(map[string]bool, len(fn.Blocks)),
+		defs:   make([]verificationDef, min(max(fn.NextTempID, 0), count*2)),
+	}
+}
+
+func (g *verificationGraph) definition(id int) (verificationDef, bool) {
+	if uint(id) < uint(len(g.defs)) {
+		d := g.defs[id]
+		return d, d.node != nil
+	}
+	d, ok := g.sparse[id]
+	return d, ok
 }
 
 func (n *verificationNode) edge(to *verificationNode) {
@@ -54,11 +78,20 @@ func (g *verificationGraph) define(n *verificationNode, idx int, t *TempValue) {
 	if t == nil {
 		return
 	}
-	if _, found := g.defs[t.ID]; found || t.ID < 0 || !validIRType(t.Type()) {
+	if _, found := g.definition(t.ID); found || t.ID < 0 || !validIRType(t.Type()) {
 		g.v.addError("definición SSA duplicada o inválida de %s en @%s", t, g.fn.Name)
 		return
 	}
-	g.defs[t.ID] = verificationDef{n, idx, t}
+	d := verificationDef{n, idx, t}
+	if t.ID < len(g.defs) {
+		g.defs[t.ID] = d
+	} else {
+		if g.sparse == nil {
+			g.sparse = make(map[int]verificationDef)
+		}
+		g.sparse[t.ID] = d
+	}
+	g.defCount++
 }
 
 func (g *verificationGraph) use(n *verificationNode, idx int, val Value) {
@@ -83,13 +116,15 @@ func (g *verificationGraph) region(blocks []*BasicBlock, continuation *verificat
 		g.v.addError("región vacía en @%s", g.fn.Name)
 		return nil
 	}
-	for _, b := range blocks {
+	heads := make([]verificationNode, len(blocks))
+	for i, b := range blocks {
 		if b == nil || b.Label == "" || g.labels[b.Label] {
 			g.v.addError("bloque nil o con etiqueta inválida o duplicada en @%s", g.fn.Name)
 			return nil
 		}
 		g.labels[b.Label] = true
-		g.active[b] = &verificationNode{block: b, protected: protected}
+		heads[i] = verificationNode{block: b, protected: protected}
+		g.active[b] = &heads[i]
 	}
 	entry := g.active[blocks[0]]
 	g.define(entry, -1, exception)
@@ -163,7 +198,7 @@ func (g *verificationGraph) region(blocks []*BasicBlock, continuation *verificat
 // the CFG instead of keeping a full set of dominators per block.
 func (g *verificationGraph) verifyDominance() {
 	root := g.active[g.fn.EntryBlock]
-	var nodes []*verificationNode
+	nodes := make([]*verificationNode, 0, len(g.fn.Blocks))
 	var visit func(*verificationNode)
 	visit = func(n *verificationNode) {
 		if n.order != 0 {
@@ -212,7 +247,7 @@ func (g *verificationGraph) verifyDominance() {
 			g.v.addError("función @%s tiene retorno inválido en %s (%s frente a %s)", g.fn.Name, n.block.Label, g.fn.ReturnType.Kind, ret.Val.Type().Kind)
 		}
 		for _, use := range n.uses {
-			def, ok := g.defs[use.value.ID]
+			def, ok := g.definition(use.value.ID)
 			if !ok || !def.value.Type().Equal(use.value.Type()) {
 				g.v.addError("temporal %s sin definición compatible en %s de @%s", use.value, n.block.Label, g.fn.Name)
 				continue

@@ -1,0 +1,25 @@
+extern "C" library "c" {
+private func getpagesize(): int
+}
+
+private func __joss_file_ring_page_bytes(): int {
+    int $size = getpagesize()
+    guard ($size >= 4096 && $size <= 65536 && __joss_bit_and($size, $size - 1) == 0) : {
+        throw "NativeFileError: invalid kernel page size"
+    }
+    return $size
+}
+
+private func __joss_file_ring_setup(int $params): int {
+    // One submission for the operation and one for cancellation.
+    return __joss_syscall(425, 2, $params)
+}
+
+private func __joss_file_ring_enter(int $fd, int $submit, int $minimum): int {
+    int $flags = $minimum > 0 ? 1 : 0
+    return __joss_syscall(426, $fd, $submit, $minimum, $flags, 0, 0)
+}
+
+private func __joss_file_ring_register(int $event): bool {
+    return __joss_posix_io_register($event) != 0
+}

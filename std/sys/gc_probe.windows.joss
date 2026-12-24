@@ -1,0 +1,28 @@
+extern "win64" library "KERNEL32.dll" {
+private func QueryPerformanceCounter(int $ticks): int
+private func QueryPerformanceFrequency(int $frequency): int
+private func GlobalMemoryStatusEx(int $status): int
+}
+
+// Use the monotonic counter exported by KERNEL32 on both Windows targets.
+// The collector owns this scratch area and cannot allocate while sampling.
+private func __joss_gc_measure(int $scratch, int $pressure): int {
+    int $value = - 1
+    unsafe {
+        explicit * int $field = $scratch
+        ($pressure == 0) ? {
+            explicit * int $frequency = $scratch + 8
+            (QueryPerformanceFrequency($scratch + 8) != 0 && * $frequency > 0 && QueryPerformanceCounter($scratch) != 0) ? {
+                $value = intval(floatval(* $field) * 1000000000.0 / floatval(* $frequency))
+            }
+        } : {
+            (* $field) = 64
+            (GlobalMemoryStatusEx($scratch) != 0) ? {
+                explicit * int $physical = $scratch + 16
+                explicit * int $commit = $scratch + 32
+                $value = (* $physical < * $commit) ? * $physical : * $commit
+            }
+        }
+    }
+    return $value
+}

@@ -1,0 +1,4 @@
+// The compiler resolves the target CPU before emitting the image.
+extern "C" library "" {
+public func joss_abi_arm64(): bool
+}

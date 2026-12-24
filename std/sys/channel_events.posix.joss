@@ -8,6 +8,16 @@ private func write(int $fd, explicit * int $data, int $bytes): int
 private func close(int $fd): int
 }
 
+public func __joss_worker_timeout(int $event, int $ms): bool {
+    int $record = __joss_bit_and($event, 4294967295) + 4294967296
+    int $status = - 1
+    unsafe {
+        explicit * int $entry = & $record
+        $status = poll($entry, 1, $ms)
+    }
+    return $status == 0 || ($status == 1 && __joss_bit_and($record >> 48, 1) != 0)
+}
+
 private func __joss_channel_event_new(): int {
     int $pair = 0
     unsafe {

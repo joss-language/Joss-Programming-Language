@@ -75,19 +75,24 @@ public func __joss_backend_mailbox_run(): int {
 
     int $reqPtr = JossBackendMailbox::$reqPtr
     int $reqLen = JossBackendMailbox::$reqLen
+    // One arena owns the IR, instruction graph and transient buffers.
+    // Only host output or an independent raw mapping survives this call.
+    int $scope = joss_owned_scope_begin()
+    guard ($scope != 0) : {
+        JossBackendMailbox::$outLen = 0
+        return 2
+    }
+    defer {
+        joss_owned_scope_destroy($scope)
+    }
     array<int> $resp = []
     int $rc = 0
     try {
         guard ($reqPtr != 0 && $reqLen > 0) : {
             throw "JOSS-BRIDGE-001: buzón sin solicitud válida"
         }
-        array<int> $req = []
-        int $i = 0
-        while ($i < $reqLen) {
-            $req [] = joss_raw_byte($reqPtr + $i)
-            $i++
-        }
-        $resp = NativeBackendDriver::compileWireBytes($req)
+        string $req = __joss_view_snapshot($reqPtr, $reqLen)
+        $resp = NativeBackendDriver::compileWireBytes(new NativeWireBuffer($req, $reqLen))
     }  catch ($err) {
         $resp = NativeBackendDriver::encodeErrorResponse(strval($err))
         $rc = 1
@@ -109,4 +114,28 @@ public func __joss_backend_mailbox_run(): int {
     JossBackendMailbox::$heldPtr = $hold
     JossBackendMailbox::$heldLen = $respLen
     return 3
+}
+
+public class NativeWireBuffer {
+    private JossByteView $view
+
+    Init(string $bytes, int $size) {
+        $this->view = new JossByteView($bytes, 0, $size)
+    }
+
+    public static func fromString(string $bytes): NativeWireBuffer {
+        return new NativeWireBuffer($bytes, __joss_view_size($bytes))
+    }
+
+    public func len(): int {
+        return $this->view->len()
+    }
+
+    public func get(int $index): int {
+        return $this->view->get($index)
+    }
+
+    public func snapshot(int $start, int $size): string {
+        return $this->view->snapshot($start, $size)
+    }
 }

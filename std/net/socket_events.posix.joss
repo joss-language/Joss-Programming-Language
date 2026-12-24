@@ -1,3 +1,74 @@
+// Two pollfd entries live until the final nonblocking attempt. On the
+// entry thread fd -1 disables the cancellation entry. A worker registers
+// the same one-shot pipe used by channels, under the Future lock.
+private func __joss_worker_tcp_dispatch(int $fd, int $address, int $size, int $operation): int {
+    int $fds = __joss_alloc_leaf_bytes(16)
+    guard ($fds != 0) : {
+        return - 1
+    }
+    int $event = 0
+    int $reader = 4294967295
+    (joss_task_cancel_address() != 0) ? {
+        $event = joss_channel_event_new()
+        guard ($event != 0) : {
+            return - 1
+        }
+        (!joss_channel_event_register($event)) ? {
+            joss_channel_event_register(0)
+            joss_channel_event_destroy($event)
+            ($operation != 6 && $operation != 0) ? {
+                check_cancellation()
+            }
+            return - 2
+        }
+        $reader = __joss_bit_and($event, 4294967295) + (1 << 32)
+    }
+    unsafe {
+        explicit * int $socket = $fds
+        explicit * int $cancel = $fds + 8
+        int $direction = ($operation == 3 || $operation == 5) ? 1 : 4
+        (* $socket) = $operation < 3 ? 0 : $fd + ($direction << 32)
+        (* $cancel) = $reader
+    }
+    int $result = - 1
+    int $wouldBlock = __joss_platform_would_block()
+    ($operation < 3) ? {
+        $result = __joss_socket_tls_wait($fd, $address, $size, $operation, $fds)
+    }
+    : ($operation == 6) ? {
+        $result = __joss_socket_connect_wait($fds, $address, $size, __joss_platform_connect_pending())
+    }
+    : ($operation == 5) ? {
+        $result = __joss_socket_accept_wait($fds, $wouldBlock)
+    } : {
+        $result = __joss_socket_transfer($fds, $address, $size, $wouldBlock)
+    }
+    ($event != 0) ? {
+        joss_channel_event_register(0)
+        joss_channel_event_destroy($event)
+        ($operation != 0 && $operation != 6 && ($result == - 125 || $result == - 2)) ? {
+            check_cancellation()
+        }
+    }
+    return $result
+}
+
+private func __joss_worker_tcp_accept(int $fd) : int {
+    return __joss_worker_tcp_dispatch($fd, 0, 0, 5)
+}
+
+private func __joss_worker_tcp_connect(int $fd, int $address, int $length) : int {
+    return __joss_worker_tcp_dispatch($fd, $address, $length, 6)
+}
+
+private func __joss_worker_tcp_send(int $fd, int $address, int $length) : int {
+    return __joss_worker_tcp_dispatch($fd, $address, $length, 4)
+}
+
+private func __joss_worker_tcp_read(int $fd, int $address, int $length) : int {
+    return __joss_worker_tcp_dispatch($fd, $address, $length, 3)
+}
+
 // Two pollfd words and one packed descriptor pair live in the caller's
 // frame. Linux uses one eventfd for both ends. Darwin uses a pipe.
 extern "C" library "" {

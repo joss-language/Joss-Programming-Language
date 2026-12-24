@@ -35,15 +35,23 @@ jobs:
           cp ../phase3/{bytes,truncation}.{joss,stdout} .
           printf '%s\n' 'usleep(0)' 'usleep(500)' 'sleep(0.001)' 'print("timer")' >timer.joss
           printf 'timer\n' >timer.stdout
+          check_static_elf() {
+            readelf -h "$1" | grep -E 'Machine:.*AArch64'
+            readelf -l -d "$1" >"$RUNNER_TEMP/elf.txt"
+            if grep -E 'INTERP|\(NEEDED\)' "$RUNNER_TEMP/elf.txt"; then
+              echo "::error::$1 requires a dynamic loader or shared library"
+              exit 1
+            fi
+          }
           for name in limits systems timer bytes truncation; do
             "$RUNNER_TEMP/joss" build "$name.joss" --target android-arm64 -o "$name"
-            readelf -h "$name" | grep -E 'Machine:.*AArch64'
+            check_static_elf "$name"
             "./$name" >"$RUNNER_TEMP/actual.stdout" 2>"$RUNNER_TEMP/actual.stderr"
             test ! -s "$RUNNER_TEMP/actual.stderr"
             cmp "$name.stdout" "$RUNNER_TEMP/actual.stdout"
           done
           for name in transfer growth buffer; do
-            readelf -h "$name" | grep -E 'Machine:.*AArch64'
+            check_static_elf "$name"
             "./$name" >"$RUNNER_TEMP/actual.stdout" 2>"$RUNNER_TEMP/actual.stderr"
             test ! -s "$RUNNER_TEMP/actual.stderr"
             test ! -s "$RUNNER_TEMP/actual.stdout"

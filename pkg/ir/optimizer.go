@@ -1436,7 +1436,7 @@ func EliminateDeadFunctions(prog *Program) {
 func nativeCollectorHooks(symbol string) []string {
 	switch symbol {
 	case "joss_memory_gc_collect_raw":
-		return []string{"__joss_gc_mark_native", "__joss_gc_pace_native", "__joss_gc_record_pause"}
+		return []string{"__joss_gc_mark_native", "__joss_gc_pace_native", "__joss_gc_record_pause", "__joss_gc_sample"}
 	default:
 		return nil
 	}

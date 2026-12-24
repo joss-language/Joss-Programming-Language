@@ -17,6 +17,30 @@ import (
 	"github.com/jossecurity/joss/pkg/parser"
 )
 
+// Exercise both register banks against a real OS library. The integer after
+// a double occupies the second register on Win64 and the first on SysV and
+// AAPCS64. Feeding the returned double into a second call tests both directions.
+func TestNativeExternFloatingArguments(t *testing.T) {
+	abi, library := "C", "libm.so.6"
+	switch runtime.GOOS {
+	case "windows":
+		abi, library = "win64", "ucrtbase.dll"
+	case "darwin":
+		library = "/usr/lib/libSystem.B.dylib"
+	}
+	source := `extern "` + abi + `" library "` + library + `" {
+    public func ldexp(float $value, int $exponent): float
+    public func fmod(float $value, float $divisor): float
+}
+unsafe {
+    float $result = ldexp(1.3125, 5)
+    print($result == 42.0)
+    print(fmod($result, 4.5) == 1.5)
+}
+`
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "true true")
+}
+
 func TestNativeBackend_ExternWindowsDLLDirectCall(t *testing.T) {
 	const source = `
 extern "win64" library "KERNEL32.dll" {

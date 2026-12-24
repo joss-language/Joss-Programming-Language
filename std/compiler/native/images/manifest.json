@@ -1,0 +1,36 @@
+{
+  "format": "JBC1",
+  "source_sha256": "3486fe347a33067762fe88df25f3a6b629e27a19f6d6e29d7391090083f3b3a1",
+  "images": [
+    {
+      "os": "linux",
+      "arch": "amd64",
+      "sha256": "4ddf5fc2bb7e42978f6c8743627f7b1ca2d7e211d906afdd6ef0d1524b5e1ac7"
+    },
+    {
+      "os": "linux",
+      "arch": "arm64",
+      "sha256": "017fb0abab9a3eeb9d1b36b1767e71451ff4614ee6fbb4b311c97a94fd1eb027"
+    },
+    {
+      "os": "windows",
+      "arch": "amd64",
+      "sha256": "fbdb34fdd774e76ca678b3c69c644975f1e7b541bee9d7694ed1034aac4f39b9"
+    },
+    {
+      "os": "windows",
+      "arch": "arm64",
+      "sha256": "98f3b3b6853a90f5c72cdaa1a5058f405311e7378f69e11baee7f3daa306a6dc"
+    },
+    {
+      "os": "darwin",
+      "arch": "amd64",
+      "sha256": "6a0b7a1177b4f6f3ba31ffbd2477f37bc99cd80136c769bbec5a40ed712864f5"
+    },
+    {
+      "os": "darwin",
+      "arch": "arm64",
+      "sha256": "3c31a90438fe27db8a6696575a0c21109884208834cb5e1c52f74446783346f8"
+    }
+  ]
+}

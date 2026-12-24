@@ -204,7 +204,29 @@ private func __joss_unwind_exception(int $word, int $head, int $exception, int $
     return $frame
 }
 
-private func __joss_panic_report(int $word, int $frames, int $depth, int $capacity) : void {
+// Frames arrive innermost first, only while unwinding. Keep the outer
+// callers on overflow. The 30 pointers refer to read-only image strings.
+private func __joss_trace_push(int $frames, int $frame) : void {
+    unsafe {
+        explicit * int $depth = $frames + 240
+        int $i = * $depth
+        ($i < 30) ? {
+            (* $depth) = $i + 1
+        } : {
+            $i = 29
+        }
+        while ($i > 0) {
+            explicit * int $dst = $frames + $i * 8
+            explicit * int $src = $frames + $i * 8 - 8
+            (* $dst) = * $src
+            $i--
+        }
+        explicit * int $head = $frames
+        (* $head) = $frame
+    }
+}
+
+private func __joss_panic_report(int $word, int $frames, int $depth, int $capacity): void {
     int $message = __joss_display_word($word)
     ($message == 0) ? {
         $message = joss_storage_base("null")

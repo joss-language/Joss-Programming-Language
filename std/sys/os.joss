@@ -653,6 +653,11 @@ private func __joss_linux_file_ring_transfer(int $stream, int $buffer, int $byte
     guard ($state > 0) : {
         return - 2147483650
     }
+    // Do not leave a ring mapped on a pooled worker after a short read,
+    // failed registration, cancellation or exception.
+    defer {
+        __joss_linux_file_ring_cleanup()
+    }
     int $pollfds = $state + 32
     bool $registered = false
     unsafe {
@@ -731,13 +736,6 @@ private func __joss_linux_file_ring_transfer(int $stream, int $buffer, int $byte
                     }
                 }
             }
-        }
-    }
-    $cancelled ? {
-        __joss_linux_file_ring_cleanup()
-    } : {
-        unsafe {
-            joss_file_ring_register(0)
         }
     }
     ($result == - 95 || $result == - 22) ? {

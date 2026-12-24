@@ -1,0 +1,25 @@
+// clock_gettime(CLOCK_MONOTONIC) and sysinfo use the 64-bit Linux ABI.
+// The collector holds the allocator lock. Neither probe may allocate.
+private func __joss_gc_measure(int $scratch, int $pressure): int {
+    int $value = - 1
+    bool $arm = joss_abi_arm64()
+    unsafe {
+        ($pressure == 0) ? {
+            int $clock = $arm ? 113 : 228
+            (__joss_syscall($clock, 1, $scratch) == 0) ? {
+                explicit * int $seconds = $scratch
+                explicit * int $nanos = $scratch + 8
+                $value = * $seconds * 1000000000 + * $nanos
+            }
+        } : {
+            int $info = $arm ? 179 : 99
+            (__joss_syscall($info, $scratch) == 0) ? {
+                explicit * int $free = $scratch + 40
+                explicit * int $buffers = $scratch + 56
+                explicit * int $unit = $scratch + 104
+                $value = (* $free + * $buffers) * __joss_bit_and(* $unit, 4294967295)
+            }
+        }
+    }
+    return $value
+}

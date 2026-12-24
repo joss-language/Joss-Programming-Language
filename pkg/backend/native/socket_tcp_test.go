@@ -4,10 +4,44 @@ import (
 	"bytes"
 	"net"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/jossecurity/joss/pkg/ir"
 )
+
+// Inspect the resolved Joss function in the same image that produced the
+// executable. A matching instruction elsewhere in a large runtime is not proof.
+func socketImage(t *testing.T, program *ir.Program, target Target) *JossBackendImageResult {
+	t.Helper()
+	linked, err := linkImageLibraries(program, target)
+	if err != nil {
+		t.Fatal(target, err)
+	}
+	if err := validateSharedBackendCapabilities(linked, target, false); err != nil {
+		t.Fatal(target, err)
+	}
+	img, err := NewJossNativeBackend(target, false).compileViaWire(linked, "aot")
+	if err != nil || len(img.ExecutableBytes) == 0 {
+		t.Fatalf("%s socket image: %v", target, err)
+	}
+	return img
+}
+
+func socketOwnerCode(t *testing.T, img *JossBackendImageResult, name string) []byte {
+	t.Helper()
+	start, ok := img.TextSymbols["fn_"+name]
+	if !ok || int(start) >= len(img.Text) {
+		t.Fatalf("missing or invalid .text offset for %s", name)
+	}
+	end := uint32(len(img.Text))
+	for symbol, offset := range img.TextSymbols {
+		if offset > start && offset < end && strings.HasPrefix(symbol, "fn_") && !strings.Contains(symbol, "::") {
+			end = offset
+		}
+	}
+	return img.Text[start:end]
+}
 
 func TestAMD64SocketTCPEmitsResolverAndConnectPerPlatform(t *testing.T) {
 	program := ir.NewProgram("socket_tcp")
@@ -25,10 +59,8 @@ func TestAMD64SocketTCPEmitsResolverAndConnectPerPlatform(t *testing.T) {
 		{OS: "linux", Arch: "amd64"},
 		{OS: "darwin", Arch: "amd64"},
 	} {
-		binary, _, err := SelectCodeEmitter(target, false).Compile(program)
-		if err != nil {
-			t.Fatalf("compile %s Socket::tcp: %v", target, err)
-		}
+		img := socketImage(t, program, target)
+		binary := img.ExecutableBytes
 		for _, symbol := range []string{"getaddrinfo\x00", "freeaddrinfo\x00"} {
 			if !bytes.Contains(binary, []byte(symbol)) {
 				t.Errorf("%s binary missing %s import", target, symbol[:len(symbol)-1])
@@ -39,12 +71,17 @@ func TestAMD64SocketTCPEmitsResolverAndConnectPerPlatform(t *testing.T) {
 				t.Errorf("%s binary missing Winsock connect imports", target)
 			}
 		} else if target.OS == "linux" {
-			if !bytes.Contains(binary, []byte{0xB8, 0x2A, 0, 0, 0, 0x0F, 0x05}) {
-				t.Error("linux-amd64 Socket::tcp missing connect syscall")
+			code := socketOwnerCode(t, img, "__joss_linux_connect_once")
+			// The declarative ABI stages the syscall number in the first
+			// outgoing slot and reloads it into RAX immediately before syscall.
+			if !bytes.Contains(code, []byte{0x41, 0xBA, 42, 0, 0, 0, 0x4c, 0x89, 0x94, 0x24, 0, 0, 0, 0}) ||
+				!bytes.Contains(code, []byte{0x48, 0x8b, 0x84, 0x24, 0, 0, 0, 0, 0x0f, 0x05}) {
+				t.Error("linux-amd64 Socket::tcp missing connect syscall 42")
 			}
 		} else {
-			if !bytes.Contains(binary, []byte{0xB8, 0x62, 0, 0, 2, 0x0F, 0x05}) {
-				t.Error("darwin-amd64 Socket::tcp missing connect syscall")
+			socketOwnerCode(t, img, "__joss_darwin_connect_once")
+			if !bytes.Contains(binary, []byte("_connect\x00")) || !bytes.Contains(binary, []byte("___error\x00")) {
+				t.Error("darwin-amd64 Socket::tcp missing libc connect or errno")
 			}
 			if !bytes.Contains(binary, []byte("_getaddrinfo\x00")) || !bytes.Contains(binary, []byte("_freeaddrinfo\x00")) {
 				t.Error("darwin-amd64 Socket::tcp missing dyld resolver bindings")
@@ -96,30 +133,42 @@ func TestARM64SocketTCPEmitsResolverAndConnectPerPlatform(t *testing.T) {
 		{OS: "darwin", Arch: "arm64"},
 		{OS: "android", Arch: "arm64"},
 	} {
-		binary, listing, err := SelectCodeEmitter(target, false).Compile(program)
-		if err != nil {
-			t.Fatalf("compile %s Socket::tcp: %v", target, err)
-		}
+		img := socketImage(t, program, target)
+		binary := img.ExecutableBytes
 		for _, symbol := range []string{"getaddrinfo\x00", "freeaddrinfo\x00"} {
 			if !bytes.Contains(binary, []byte(symbol)) {
 				t.Errorf("%s binary missing %s import", target, symbol[:len(symbol)-1])
 			}
 		}
 		if target.OS == "windows" {
-			if !bytes.Contains(binary, []byte("connect\x00")) || bytes.Contains([]byte(listing), []byte("svc #0")) {
+			if !bytes.Contains(binary, []byte("connect\x00")) || bytes.Contains(socketOwnerCode(t, img, "__joss_socket_connect_address"), []byte{1, 0, 0, 0xd4}) {
 				t.Errorf("%s did not use a pure Winsock outbound path", target)
 			}
 		} else if target.OS == "darwin" {
-			if !bytes.Contains(binary, []byte("_getaddrinfo\x00")) || !bytes.Contains(binary, []byte("_freeaddrinfo\x00")) || !bytes.Contains([]byte(listing), []byte("svc #0x80")) {
-				t.Errorf("%s missing dyld resolver binding or Darwin connect syscall", target)
+			socketOwnerCode(t, img, "__joss_darwin_connect_once")
+			for _, sym := range []string{"_getaddrinfo", "_freeaddrinfo", "_connect", "___error"} {
+				if !bytes.Contains(binary, []byte(sym+"\x00")) {
+					t.Errorf("%s missing dyld binding for %s", target, sym)
+				}
 			}
-		} else if target.OS == "android" {
-			if !bytes.Contains(binary, []byte("libc.so\x00")) {
-				t.Error("android-arm64 Socket::tcp must bind Android libc.so")
+		} else {
+			code := socketOwnerCode(t, img, "__joss_linux_connect_once")
+			if !bytes.Contains(code, []byte{0x6e, 0x19, 0x80, 0xd2}) || !bytes.Contains(code, []byte{0xe8, 3, 0x40, 0xf9, 1, 0, 0, 0xd4}) {
+				t.Errorf("%s missing connect syscall 203 in x8", target)
 			}
-			// Android Bionic struct addrinfo places ai_addr at offset 32 (after ai_canonname).
-			if !bytes.Contains([]byte(listing), []byte("ldr x1, [x21, #32]")) {
-				t.Error("android-arm64 Socket::tcp must load ai_addr from offset 32")
+			if target.OS == "android" {
+				if !bytes.Contains(binary, []byte("libc.so\x00")) || bytes.Contains(binary, []byte("libc.so.6\x00")) ||
+					!bytes.Contains(binary, []byte("/system/bin/linker64\x00")) {
+					t.Error("android-arm64 Socket::tcp must bind Bionic and the Android loader")
+				}
+				// The BSD/Bionic owner supplies ai_addr offset 32 as the
+				// third argument (x2) to the shared address loader.
+				if !bytes.Contains(socketOwnerCode(t, img, "__joss_socket_connect_bsd"), []byte{2, 4, 0x80, 0xd2}) {
+					t.Error("android-arm64 Socket::tcp must load ai_addr from offset 32")
+				}
+				if _, found := img.TextSymbols["fn___joss_socket_connect_glibc"]; found {
+					t.Fatal("unexpected glibc address layout in Bionic image")
+				}
 			}
 		}
 	}

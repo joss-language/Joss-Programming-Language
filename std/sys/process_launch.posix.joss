@@ -1,0 +1,33 @@
+// The shell receives its own argv. The parent owns the command and the
+// argument words until spawn has copied them into the child.
+extern "C" library "" {
+public func fn___joss_process_wait(int $pid, int $status, int $detached): int
+private func joss_process_android(): bool
+}
+
+public func __joss_process_start(int $command, int $record): int {
+    guard ($record != 0 && $command != 0) : {
+        return - 1
+    }
+    string $path = joss_process_android() ? "/system/bin/sh" : "/bin/sh"
+    unsafe {
+        explicit * int $shell = $record
+        explicit * int $option = $record + 8
+        explicit * int $argument = $record + 16
+        explicit * int $end = $record + 24
+        (* $shell) = joss_storage_base($path)
+        (* $option) = joss_storage_base("-c")
+        (* $argument) = $command
+        (* $end) = 0
+    }
+    return __joss_process_spawn($record)
+}
+
+private func __joss_process_run(int $command): int {
+    int $record = __joss_alloc_leaf_bytes(40)
+    int $pid = __joss_process_start($command, $record)
+    guard ($pid > 0) : {
+        return - 1
+    }
+    return fn___joss_process_wait($pid, $record + 32, 0)
+}

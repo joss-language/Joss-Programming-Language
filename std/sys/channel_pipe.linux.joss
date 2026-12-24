@@ -1,0 +1,30 @@
+// Linux has native descriptors even in standalone images without libc.
+// These four adapters implement the POSIX pipe operations used by channels.
+private func __joss_pipe_create(int $pair): int {
+    // O_CLOEXEC prevents a shell started by another task from retaining
+    // either end of a waiter's pipe.
+    return __joss_syscall(joss_abi_arm64() ? 59 : 293, $pair, 524288)
+}
+
+private func __joss_pipe_wait(int $record, int $count, int $timeout): int {
+    guard ($count > 0 && $timeout == - 1) : {
+        throw "NativeEventError: invalid blocking poll arguments"
+    }
+    int $status = - 4
+    while ($status == - 4) {
+        $status = joss_abi_arm64() ? __joss_syscall(73, $record, $count, 0, 0, 8) : __joss_syscall(7, $record, $count, $timeout)
+    }
+    return $status
+}
+
+private func __joss_pipe_write(int $fd, int $data, int $bytes): int {
+    int $result = - 4
+    while ($result == - 4) {
+        $result = __joss_syscall(joss_abi_arm64() ? 64 : 1, $fd, $data, $bytes)
+    }
+    return $result
+}
+
+private func __joss_pipe_close(int $fd): int {
+    return __joss_syscall(joss_abi_arm64() ? 57 : 3, $fd)
+}

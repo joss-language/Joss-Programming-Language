@@ -1,0 +1,3 @@
+private func __joss_desktop_unavailable(string $arguments): bool {
+    throw "The desktop HTTP host requires Windows application mode"
+}

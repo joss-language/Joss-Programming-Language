@@ -5,7 +5,7 @@ private func __joss_socket_send_once(int $fd, int $buffer, int $size): int
 
 // The worker owns the buffer and both poll descriptors until it unlinks
 // the event. Report cancellation to the caller so it can clean up first.
-private func __joss_socket_transfer(int $fds, int $buffer, int $size, int $wouldBlock): int {
+public func __joss_socket_transfer(int $fds, int $buffer, int $size, int $wouldBlock): int {
     int $word = 0
     unsafe {
         explicit * int $socket = $fds

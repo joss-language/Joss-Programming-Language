@@ -1,33 +1,38 @@
 // Controlador principal del backend nativo en Joss puro (Wire v1 "JNB1" -> "JBC1").
 
 public class NativeWireReader {
-    public array<int> $data = []
+    // Keep the immutable byte owner alive for the entire decode. The
+    // mailbox can be unpinned as soon as compilation returns.
+    private NativeWireBuffer $data
+    private int $size = 0
     public int $pos = 0
 
-    Init(array<int> $data) {
+    Init(NativeWireBuffer $data) {
         $this->data = $data
+        $this->size = $data->len()
         $this->pos = 0
     }
 
     public func ensure(int $n): void {
-        guard ($n >= 0 && $this->pos + $n <= count($this->data)) : {
+        guard ($n >= 0 && $this->pos >= 0 && $this->pos <= $this->size && $n <= $this->size - $this->pos) : {
             throw "JOSS-WIRE-002: paquete IR truncado en offset " . strval($this->pos)
         }
     }
 
     public func u8(): int {
         $this->ensure(1)
-        int $v = __joss_bit_and($this->data [$this->pos], 255)
+        int $v = $this->data->get($this->pos)
         $this->pos = $this->pos + 1
         return $v
     }
 
     public func u32(): int {
         $this->ensure(4)
-        int $b0 = __joss_bit_and($this->data [$this->pos], 255)
-        int $b1 = __joss_bit_and($this->data [$this->pos + 1], 255)
-        int $b2 = __joss_bit_and($this->data [$this->pos + 2], 255)
-        int $b3 = __joss_bit_and($this->data [$this->pos + 3], 255)
+        int $p = $this->pos
+        int $b0 = $this->data->get($p)
+        int $b1 = $this->data->get($p + 1)
+        int $b2 = $this->data->get($p + 2)
+        int $b3 = $this->data->get($p + 3)
         $this->pos = $this->pos + 4
         return __joss_bit_or(__joss_bit_or($b0, $b1 << 8), __joss_bit_or($b2 << 16, $b3 << 24))
     }
@@ -45,23 +50,17 @@ public class NativeWireReader {
         guard ($len > 0) : {
             return ""
         }
-        // Decodificación ASCII/byte segura a string
-        array<string> $parts = []
-        int $i = 0
-        while ($i < $len) {
-            int $ch = __joss_bit_and($this->data [$this->pos + $i], 255)
-            $parts [] = chr($ch)
-            $i++
-        }
+        string $value = $this->data->snapshot($this->pos, $len)
         $this->pos = $this->pos + $len
-        return implode("", $parts)
+        return $value
     }
 }
 
 public class NativeBackendDriver {
-    public static func compileWireBytes(array<int> $req): array<int> {
+    public static func compileWireBytes(NativeWireBuffer $req): array<int> {
         NativeWireReader $r = new NativeWireReader($req)
-        guard (count($req) >= 8) : {
+        int $length = $req->len()
+        guard ($length >= 8) : {
             throw "JOSS-WIRE-001: cabecera wire demasiado corta"
         }
         int $m0 = $r->u8()
@@ -84,7 +83,7 @@ public class NativeBackendDriver {
             throw "JOSS-WIRE-003: indicador GUI inválido"
         }
         bool $guiMode = ($gui == 1)
-        guard ($sinkMode == "aot" || $sinkMode == "jit") : {
+        guard ($sinkMode == "aot" || $sinkMode == "aot-bin" || $sinkMode == "jit") : {
             throw "JOSS-WIRE-003: sinkMode inválido: " . $sinkMode
         }
 
@@ -108,7 +107,9 @@ public class NativeBackendDriver {
             array<string> $pNames = []
             int $pi = 0
             while ($pi < $numParams) {
-                $r->u32()
+                guard ($r->u32() == $pi) : {
+                    throw "JOSS-WIRE-004: índice de parámetro fuera de orden en " . $fnName
+                }
                 $pNames [] = $r->str()
                 $r->str()
                 $pi++
@@ -159,15 +160,16 @@ public class NativeBackendDriver {
             $fi++
         }
 
-        guard ($r->pos == count($req)) : {
+        guard ($r->pos == $length) : {
             throw "JOSS-WIRE-002: bytes sobrantes en solicitud JNB1"
         }
         NativeWireProgram $prog = new NativeWireProgram($globals, $functions)
         NativeABIDescriptor $abi = selectNativeABI($targetOS, $targetArch)
         NativeIRSelector $sel = new NativeIRSelector($abi, $sinkMode)
+        $sel->desktopMode = $guiMode && $abi->usesWinAPI
         NativeSelectorResult $selRes = $sel->selectProgram($prog)
         NativeBackendImage $img = NativeImageLinker::link($abi, $sinkMode, $guiMode, $selRes->functions, $selRes->rodataPool, $selRes->dataOffsets, $selRes->dataBytes, $selRes->imports)
-        return NativeBackendDriver::encodeSuccessResponse($img)
+        return NativeBackendDriver::encodeSuccessResponse($img, $sinkMode == "aot-bin")
     }
 
     private static func readOperand(NativeWireReader $r): NativeWireOperand {
@@ -207,12 +209,26 @@ public class NativeBackendDriver {
         return $out->bytes
     }
 
-    private static func encodeSuccessResponse(NativeBackendImage $img) : array<int> {
+    private static func encodeSuccessResponse(NativeBackendImage $img, bool $executableOnly) : array<int> {
         NativeByteBuffer $out = new NativeByteBuffer()
-        $out->appendBytes([74, 66, 67, 49])->u32(1)->u8(0)
+        int $version = ($img->format == "jit") ? 1 : 2
+        $out->appendBytes([74, 66, 67, 49])->u32($version)->u8(0)
         $out->wireString($img->format)
         $out->u32($img->layout->textRVA)->u32($img->layout->rodataRVA)->u32($img->layout->dataRVA)
         $out->u32($img->dataSize)->u32($img->layout->pageAlign)
+
+        // An ordinary build consumes only the linked image. Keep JBC1 v2
+        // framing, with empty section copies, offset tables, relocation
+        // records, import descriptions and symbol listing. All verification
+        // and linking above use exactly the same image as a traced build.
+        ($executableOnly) ? {
+            guard ($version == 2 && count($img->executableBytes) > 0) : {
+                throw "JOSS-WIRE-008: falta el ejecutable enlazado"
+            }
+            $out->u32(0)->u32(0)->u32(0)->u32(0)->u32(0)->u32(0)
+            $out->u32(count($img->executableBytes))->appendBytes($img->executableBytes)->u32(0)
+            return $out->bytes
+        }
 
         $out->u32(count($img->text))->appendBytes($img->text)
         $out->u32(count($img->rodata))->appendBytes($img->rodata)
@@ -241,6 +257,12 @@ public class NativeBackendDriver {
         }
 
         $out->u32(count($img->executableBytes))->appendBytes($img->executableBytes)
+        ($version == 2) ? {
+            $out->u32(count($img->textSymbols))
+            foreach ($img->textSymbols as $name => $offset) {
+                $out->wireString($name)->u32($img->textSymbols [$name])
+            }
+        }
         return $out->bytes
     }
 }

@@ -1,0 +1,98 @@
+extern "win64" library "SHELL32.dll" {
+private func ShellExecuteExA(int $info): int
+}
+
+extern "win64" library "KERNEL32.dll" {
+private func GetProcessId(int $handle): int
+private func RegisterWaitForSingleObject(int $registration, int $process, int $callback, int $state, int $timeout, int $flags): int
+private func ExitProcess(int $status): void
+}
+
+extern "win64" library "USER32.dll" {
+private func EnumWindows(int $callback, int $state): int
+private func GetWindowThreadProcessId(int $window, explicit * int $pid): int
+private func IsWindowVisible(int $window): int
+}
+
+extern "C" library "" {
+private func joss_desktop_watch_entry(): int
+private func joss_desktop_find_window_entry(): int
+}
+
+// These callbacks run on a Windows wait thread. Keep only raw words in its
+// process-lifetime state. No managed references cross this thread boundary.
+private func __joss_desktop_find_window(int $window, int $state): int {
+    unsafe {
+        explicit * int $pid = $state
+        explicit * int $observed = $state + 8
+        int $owner = 0
+        explicit * int $address = & $owner
+        (GetWindowThreadProcessId($window, $address) != 0 && $owner == * $pid && IsWindowVisible($window) != 0) ? {
+            (* $observed) = $window
+            return 0
+        }
+    }
+    return 1
+}
+
+private func __joss_desktop_watch(int $state, int $timedOut) : void {
+    unsafe {
+        // WAITORTIMERCALLBACK receives a BOOLEAN in the low byte.
+        (__joss_bit_and($timedOut, 255) == 0) ? {
+            ExitProcess(0)
+            return
+        }
+        explicit * int $pid = $state
+        explicit * int $observed = $state + 8
+        (* $observed == 0) ? {
+            EnumWindows(joss_desktop_find_window_entry(), $state)
+            return
+        }
+        // Edge can outlive its app window. Verify ownership on HWND reuse.
+        int $owner = 0
+        explicit * int $address = & $owner
+        (GetWindowThreadProcessId(* $observed, $address) == 0 || $owner != * $pid || IsWindowVisible(* $observed) == 0) ? {
+            ExitProcess(0)
+        }
+    }
+}
+
+// Both Win64 ABIs use a 112-byte SHELLEXECUTEINFOA. Launch via App Paths
+// with SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC, never through a shell.
+private func __joss_desktop_open(string $arguments) : bool {
+    unsafe {
+        int $heap = GetProcessHeap()
+        int $info = HeapAlloc($heap, 8, 112)
+        guard ($info != 0) : {
+            return false
+        }
+        explicit * int $header = $info
+        explicit * int $file = $info + 24
+        explicit * int $parameters = $info + 32
+        explicit * int $show = $info + 48
+        explicit * int $handle = $info + 104
+        (* $header) = 112 + (320 << 32)
+        (* $file) = joss_storage_base("msedge.exe")
+        (* $parameters) = joss_storage_base($arguments)
+        (* $show) = 1
+        int $opened = ShellExecuteExA($info)
+        int $process = * $handle
+        HeapFree($heap, 0, $info)
+        guard ($opened != 0 && $process != 0) : {
+            return false
+        }
+        int $pid = GetProcessId($process)
+        int $state = HeapAlloc($heap, 8, 24)
+        ($state != 0) ? {
+            explicit * int $id = $state
+            (* $id) = $pid
+            // WT_EXECUTEINWAITTHREAD serializes observations of this HWND.
+            ($pid != 0 && RegisterWaitForSingleObject($state + 16, $process, joss_desktop_watch_entry(), $state, 250, 4) != 0) ? {
+                return true
+            }
+            HeapFree($heap, 0, $state)
+        }
+        CloseHandle($process)
+    }
+    return false
+}

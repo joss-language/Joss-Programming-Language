@@ -21,6 +21,122 @@ private func __joss_win_socket_submit(int $future, int $work): int
 private func __joss_wait_windows_read(int $work): int
 }
 
+extern "win64" library "KERNEL32.dll" {
+private func WaitForMultipleObjects(int $count, int $handles, int $all, int $timeout): int
+}
+
+extern "win64" library "ws2_32.dll" {
+private func connect(int $fd, int $address, int $length): int
+}
+
+// The Future lock protects publication and withdrawal of the manual reset
+// event. A lost registration must be withdrawn before the owner closes it.
+private func __joss_worker_tcp_update(int $future, int $token): int {
+    ($future == 0 || joss_task_cancel_address() != $future + 40) ? {
+        return 0
+    }
+    ($token == 0) ? {
+        joss_channel_event_register(0)
+        return 1
+    }
+    (!joss_channel_event_register($token - 1)) ? {
+        joss_channel_event_register(0)
+        return 0
+    }
+    return 1
+}
+
+private func __joss_worker_tcp_cancelled(int $future) : int {
+    return(joss_task_cancel_address() == $future + 40 && joss_channel_event_register(0)) ? 0 : 1
+}
+
+private func __joss_worker_tcp_wait(int $handles) : int {
+    int $result = - 1
+    unsafe {
+        $result = WaitForMultipleObjects(2, $handles, 0, 4294967295)
+    }
+    return $result
+}
+
+private func __joss_worker_tcp_send_once(int $fd, int $address, int $length) : int {
+    int $result = - 1
+    unsafe {
+        $result = send($fd, $address, $length, 0)
+    }
+    return($result << 32) >> 32
+}
+
+private func __joss_worker_tcp_connect_once(int $fd, int $address, int $length): int {
+    int $result = - 1
+    unsafe {
+        $result = connect($fd, $address, $length)
+    }
+    return($result << 32) >> 32
+}
+
+private func __joss_worker_tls(int $socket, int $address, int $size, int $operation): int {
+    int $slot = joss_task_cancel_address()
+    ($slot == 0) ? {
+        return __joss_socket_tls_once($socket, $address, $size, $operation)
+    }
+    int $work = __joss_alloc_leaf_bytes(32)
+    guard ($work != 0) : {
+        return - 1
+    }
+    int $status = __joss_socket_watch($work, $socket, $operation, $slot - 40)
+    ($status != 0) ? {
+        return $status
+    }
+    int $result = __joss_socket_tls_retry($socket, $address, $size, $operation, $work)
+    return __joss_socket_unwatch($work, $result, $operation, $slot - 40)
+}
+
+// Only workers subscribe. Reuse the existing event owner for cleanup,
+// including restoration of blocking mode on newly accepted sockets.
+private func __joss_worker_tcp_dispatch(int $fd, int $address, int $length, int $op, int $kind) : int {
+    int $slot = joss_task_cancel_address()
+    ($slot == 0) ? {
+        unsafe {
+            ($op == 1) ? {
+                return accept($fd, 0, 0)
+            }
+            ($op == 2) ? {
+                return __joss_worker_tcp_connect_once($fd, $address, $length)
+            }
+            ($op == 3) ? {
+                return __joss_worker_tcp_send_once($fd, $address, $length)
+            }
+            return(recv($fd, $address, $length, 0) << 32) >> 32
+        }
+    }
+    int $work = __joss_alloc_leaf_bytes(32)
+    guard ($work != 0) : {
+        throw "Socket event allocation failed"
+    }
+    int $status = __joss_socket_watch($work, $fd, $kind, $slot - 40)
+    ($status != 0) ? {
+        return $status
+    }
+    int $result = __joss_win_socket_perform($fd, $address, $length, $op, $work)
+    return __joss_socket_unwatch($work, $result, $kind, $slot - 40)
+}
+
+private func __joss_worker_tcp_accept(int $fd) : int {
+    return __joss_worker_tcp_dispatch($fd, 0, 0, 1, 5)
+}
+
+private func __joss_worker_tcp_connect(int $fd, int $address, int $length) : int {
+    return __joss_worker_tcp_dispatch($fd, $address, $length, 2, 6)
+}
+
+private func __joss_worker_tcp_send(int $fd, int $address, int $length) : int {
+    return __joss_worker_tcp_dispatch($fd, $address, $length, 3, 4)
+}
+
+private func __joss_worker_tcp_read(int $fd, int $address, int $length) : int {
+    return __joss_worker_tcp_dispatch($fd, $address, $length, 4, 3)
+}
+
 // Detach the event before clearing FIONBIO. An accepted descriptor inherits
 // its listener's event selection and must be restored before being adopted.
 private func __joss_win_socket_restore(int $fd, int $scratch): int {
@@ -65,6 +181,9 @@ private func __joss_win_socket_perform(int $fd, int $address, int $size, int $op
             int $result = - 1
             ($operation == 1) ? {
                 $result = accept($fd, 0, 0)
+            }
+            : ($operation == 4) ? {
+                $result = __joss_socket_wait_read($fd, $address, $size)
             } : {
                 $result = __joss_win_socket_send($fd, $address, $size)
             }
@@ -84,11 +203,11 @@ private func __joss_win_socket_perform(int $fd, int $address, int $size, int $op
     return - 1
 }
 
-// Operations 0..2 are TLS handshake/read/write, 4..6 are TCP
+// Operations 0..2 are TLS handshake/read/write, 3 is TCP read, 4..6 are TCP
 // send/accept/connect. The first two words hold the wait handles, followed
 // by one word of scratch space and the subscribed descriptor.
 private func __joss_socket_watch(int $work, int $socket, int $operation, int $future) : int {
-    guard ($work != 0 && $future != 0 && $operation >= 0 && $operation <= 6 && $operation != 3) : {
+    guard ($work != 0 && $future != 0 && $operation >= 0 && $operation <= 6) : {
         return - 1
     }
     bool $dial = $operation == 0 || $operation == 6
@@ -139,7 +258,7 @@ private func __joss_socket_watch(int $work, int $socket, int $operation, int $fu
     }
     // TLS watches FD_READ | FD_WRITE | FD_CLOSE. TCP watches FD_ACCEPT |
     // FD_CLOSE, FD_CONNECT or FD_WRITE | FD_CLOSE.
-    int $mask = $tls ? 35 : ($operation == 5 ? 40 : ($operation == 6 ? 16 : 34))
+    int $mask = $tls ? 35 : ($operation == 5 ? 40 : ($operation == 6 ? 16 : ($operation == 3 ? 33 : 34)))
     (__joss_win_WSAEventSelect($fd, $net, $mask) != 0) ? {
         __joss_win_socket_update($future, 0)
         CloseHandle($cancel)

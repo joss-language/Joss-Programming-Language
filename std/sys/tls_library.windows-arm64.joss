@@ -1,0 +1,3 @@
+public func __joss_ssl_library_name(): string {
+    return "libssl-3-arm64.dll"
+}

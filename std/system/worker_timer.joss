@@ -1,0 +1,138 @@
+// One timer thread owns expiry for the entire pool. The scheduler lock
+// serializes insert, expiry and withdrawal. Each caller keeps its record
+// in the thread context until it has withdrawn its registration.
+extern "C" library "" {
+private func joss_timer_entry(): int
+}
+
+// State words: queue head, thread handle, wake event, stop, clock scratch.
+private func __joss_timer_service(int $state): int {
+    unsafe {
+        explicit * int $head = $state
+        explicit * int $wake = $state + 16
+        explicit * int $stop = $state + 24
+        while (true) {
+            joss_sched_event_lock()
+            (* $stop != 0) ? {
+                joss_sched_event_unlock()
+                break
+            }
+            int $now = __joss_worker_clock($state + 32)
+            int $due = __joss_timer_take_due($state, $now)
+            while ($due != 0) {
+                explicit * int $event = $due
+                joss_channel_event_signal(* $event)
+                $due = __joss_timer_take_due($state, $now)
+            }
+            int $ms = - 1
+            (* $head != 0) ? {
+                explicit * int $next = * $head + 24
+                int $remaining = * $next - $now
+                $ms = ($remaining > 2147483647000000) ? 2147483647 : intval(floatval($remaining + 999999) / 1000000.0)
+            }
+            int $change = * $wake
+            joss_sched_event_unlock()
+            bool $ok = __joss_worker_timeout($change, $ms)
+            int $fresh = joss_channel_event_new()
+            joss_sched_event_lock()
+            (* $wake) = $fresh
+            (!$ok || $fresh == 0) ? {
+                (* $stop) = 2
+                while (* $head != 0) {
+                    int $record = * $head
+                    __joss_timer_remove($record, $state)
+                    explicit * int $failed = $record + 8
+                    (* $failed) = 1
+                    explicit * int $notify = $record
+                    joss_channel_event_signal(* $notify)
+                }
+            }
+            joss_sched_event_unlock()
+            joss_channel_event_destroy($change)
+        }
+    }
+    return 0
+}
+
+private func __joss_timer_add(int $state, int $record, int $event, int $nanos) : int {
+    unsafe {
+        explicit * int $thread = $state + 8
+        explicit * int $wake = $state + 16
+        explicit * int $stop = $state + 24
+        explicit * int $notify = $record
+        explicit * int $failed = $record + 8
+        explicit * int $deadline = $record + 24
+        joss_sched_event_lock()
+        (* $stop != 0) ? {
+            joss_sched_event_unlock()
+            return 0
+        }
+        int $now = __joss_worker_clock($state + 32)
+        ($now < 0) ? {
+            joss_sched_event_unlock()
+            return 0
+        }
+        bool $start = * $thread == 0
+        ($start) ? {
+            (* $wake) = joss_channel_event_new()
+            (* $wake != 0) ? {
+                (* $thread) = __joss_worker_launch(joss_timer_entry(), $state)
+            }
+            (* $thread == 0) ? {
+                int $unused = * $wake
+                (* $wake) = 0
+                joss_sched_event_unlock()
+                ($unused != 0) ? {
+                    joss_channel_event_destroy($unused)
+                }
+                return 0
+            }
+        }
+        (* $notify) = $event
+        (* $failed) = 0
+        (* $deadline) = $now + $nanos
+        int $first = __joss_timer_insert($record, $state)
+        (!$start && $first != 0) ? {
+            joss_channel_event_signal(* $wake)
+        }
+        joss_sched_event_unlock()
+    }
+    return 1
+}
+
+private func __joss_timer_withdraw(int $state, int $record) : void {
+    unsafe {
+        explicit * int $failed = $record + 8
+        joss_sched_event_lock()
+        __joss_timer_remove($record, $state)
+        joss_sched_event_unlock()
+        (* $failed != 0) ? {
+            throw "NativeWorkerError: timer wait failed"
+        }
+    }
+}
+
+private func __joss_timer_stop(int $state) : bool {
+    bool $ok = true
+    unsafe {
+        explicit * int $thread = $state + 8
+        explicit * int $wake = $state + 16
+        explicit * int $stop = $state + 24
+        joss_sched_event_lock()
+        $ok = * $stop != 2
+        (* $stop) = 1
+        (* $wake != 0) ? {
+            joss_channel_event_signal(* $wake)
+        }
+        joss_sched_event_unlock()
+        (* $thread != 0 &&!__joss_worker_join(* $thread)) ? {
+            return false
+        }
+        (* $thread) = 0
+        (* $wake != 0) ? {
+            joss_channel_event_destroy(* $wake)
+        }
+        (* $wake) = 0
+    }
+    return $ok
+}

@@ -80,7 +80,7 @@ func EmitSocketRuntime(prog *Program, osName, arch string, cancellable bool, ref
 		platform = "linux"
 	}
 	prepare := socketTransferLibraries[platform+"/"+arch]
-	entries := socketABIEntries(osName, arch)
+	entries := socketABIEntries(osName, arch, cancellable)
 	var active []socketABIEntry
 	for _, entry := range entries {
 		if needs(entry.aliases...) {
@@ -93,10 +93,7 @@ func EmitSocketRuntime(prog *Program, osName, arch string, cancellable bool, ref
 	if prepare == nil || (osName == "android" && arch != "arm64") {
 		return fmt.Errorf("no socket ABI for %s/%s", osName, arch)
 	}
-	if cancellable && needs("joss_dial_connect", "joss_linux_socket_connect", "joss_socket_accept_fd", "joss_socket_read_platform", "joss_socket_send_platform") {
-		return fmt.Errorf("socket ABI %s/%s: cancellable I/O requires the worker and Future event adapters", osName, arch)
-	}
-	if osName == "darwin" && needs("joss_dial_connect") {
+	if !cancellable && osName == "darwin" && needs("joss_dial_connect") {
 		if err := EmitDarwinDial(prog, arch, mark, add); err != nil {
 			return err
 		}
@@ -117,6 +114,45 @@ func EmitSocketRuntime(prog *Program, osName, arch string, cancellable bool, ref
 		}
 		if len(selected) == 0 {
 			continue
+		}
+		if graph.LiveFunctions["__joss_ssl_open"] {
+			loader, candidates := tlsLibraryUnits(osName, arch)
+			graph.LiveFiles[loader] = true
+			graph.LiveFiles[candidates] = true
+			graph.LiveFunctions["__joss_ssl_library_name"] = true
+			graph.LiveFunctions["__joss_ssl_address"] = true
+		}
+		if graph.LiveFiles[socketWindowsEvents] {
+			if graph.LiveFunctions["__joss_worker_tls"] {
+				graph.LiveFiles[socketTLSSource] = true
+				graph.LiveFunctions["__joss_socket_tls_retry"] = true
+				graph.LiveFunctions["__joss_socket_tls_once"] = true
+			}
+			graph.LiveFiles[socketTLSWindows] = true
+			for _, entry := range entries {
+				if entry.source == socketWindowsEvents && strings.HasPrefix(entry.aliases[0], "__joss_win_") && !graph.LiveFunctions[entry.name] {
+					graph.LiveFunctions[entry.name] = true
+					selected = append(selected, entry)
+				}
+			}
+			for _, name := range []string{"__joss_worker_tcp_dispatch", "__joss_socket_watch", "__joss_socket_unwatch", "__joss_win_socket_perform", "__joss_win_socket_restore", "__joss_socket_tls_ready"} {
+				graph.LiveFunctions[name] = true
+			}
+		}
+		if graph.LiveFiles[socketPosixEvents] {
+			for _, entry := range entries {
+				if entry.source != socketObjectSource && strings.HasPrefix(entry.aliases[0], "__joss_socket_") && !graph.LiveFunctions[entry.name] {
+					graph.LiveFiles[entry.source] = true
+					graph.LiveFunctions[entry.name] = true
+					selected = append(selected, entry)
+				}
+			}
+			for _, path := range []string{socketTLSSource, socketTLSPosix, socketTransferSource, socketConnectSource, socketAcceptSource, socketPollSource} {
+				graph.LiveFiles[path] = true
+			}
+			for _, name := range []string{"__joss_socket_poll", "__joss_socket_accept_wait", "__joss_socket_transfer", "__joss_socket_mode", "__joss_socket_flags", "__joss_socket_connect_wait", "__joss_socket_tls_ready", "__joss_socket_tls_retry", "__joss_socket_tls_wait", "__joss_worker_tcp_dispatch", "__joss_platform_would_block", "__joss_platform_connect_pending"} {
+				graph.LiveFunctions[name] = true
+			}
 		}
 		if system && osName == "darwin" {
 			if graph.LiveFunctions["__joss_darwin_socket_fcntl"] {
@@ -160,9 +196,19 @@ func EmitSocketRuntime(prog *Program, osName, arch string, cancellable bool, ref
 		}
 	}
 	for name, f := range lib.Functions {
-		// Numeric Linux TCP can already have included the canonical close.
+		// Direct TCP and POSIX signing can already have linked these exact
+		// owners. Never reuse a different source unit or ABI.
+		shared := runtimeEntry{}
+		switch {
+		case linux && name == "__joss_linux_tcp_close":
+			shared = runtimeEntry{name, f.SourceFile, TypeI64, []Type{TypeI64}}
+		case osName != "windows" && name == "__joss_ssl_address":
+			shared = runtimeEntry{name, "<std/sys/tls_library.posix.joss>", TypeI64, []Type{TypeI64, TypeString}}
+		case osName != "windows" && name == "__joss_ssl_unload":
+			shared = runtimeEntry{name, "<std/sys/tls_library.posix.joss>", TypeVoid, []Type{TypeI64}}
+		}
 		if prog.Functions["fn_"+name] != nil || prog.Functions[name] != nil &&
-			!(linux && name == "__joss_linux_tcp_close" && (runtimeEntry{name, f.SourceFile, TypeI64, []Type{TypeI64}}).matches(prog.Functions[name])) {
+			(shared.name == "" || !shared.matches(f) || !shared.matches(prog.Functions[name])) {
 			return fmt.Errorf("reserved socket owner %s", name)
 		}
 		if err := bindSocketImports(f, osName); err != nil {
@@ -209,7 +255,7 @@ type socketABIEntry struct {
 	aliases []string
 }
 
-func socketABIEntries(osName, arch string) []socketABIEntry {
+func socketABIEntries(osName, arch string, cancellable bool) []socketABIEntry {
 	var entries []socketABIEntry
 	source := socketObjectSource
 	bind := func(name string, arity int, aliases ...string) {
@@ -223,6 +269,24 @@ func socketABIEntries(osName, arch string) []socketABIEntry {
 		socketABIEntry{runtimeEntry{"__joss_socket_resolve", source, TypeI64, []Type{TypeString, TypeString}}, []string{"joss_dial_resolve"}},
 		socketABIEntry{runtimeEntry{"__joss_socket_free_addresses", source, TypeVoid, []Type{TypeI64}}, []string{"joss_dial_free"}},
 	)
+	loader, _ := tlsLibraryUnits(osName, arch)
+	source = loader
+	bind("__joss_ssl_open", 0, "joss_tls_open")
+	entries = append(entries, socketABIEntry{runtimeEntry{"__joss_ssl_unload", source, TypeVoid, []Type{TypeI64}}, []string{"joss_tls_unload"}})
+	source = "<std/net/tls_library.joss>"
+	for _, op := range []string{"method", "context", "trust", "verify", "session", "fd", "bind", "sni", "hostname"} {
+		args := []Type{TypeI64, TypeI64}
+		switch op {
+		case "method":
+			args = args[:1]
+		case "verify", "fd":
+			args = append(args, TypeI64)
+		case "sni", "hostname":
+			args = append(args, TypeString)
+		}
+		entries = append(entries, socketABIEntry{runtimeEntry{"__joss_ssl_" + op, source, TypeI64, args}, []string{"joss_tls_" + op}})
+	}
+	source = socketObjectSource
 	bind("__joss_socket_class_id", 0, "joss_socket_type_id")
 	bind("__joss_socket_next_address", 1, "joss_dial_next")
 	bind("__joss_socket_open_address", 1, "joss_dial_open")
@@ -232,19 +296,48 @@ func socketABIEntries(osName, arch string) []socketABIEntry {
 		bind("__joss_socket_connect_bsd", 2, "joss_dial_connect")
 	}
 	if osName == "darwin" {
-		bind("__joss_socket_darwin_dial", 3, "__joss_sock_connect")
+		if !cancellable {
+			bind("__joss_socket_darwin_dial", 3, "__joss_sock_connect")
+			bind("__joss_socket_darwin_accept", 1, "joss_socket_accept_fd")
+		}
 		bind("__joss_socket_bind_darwin", 2, "joss_listener_bind")
-		bind("__joss_socket_darwin_accept", 1, "joss_socket_accept_fd")
 	} else {
 		bind("__joss_socket_bind_ipv4", 2, "joss_listener_bind")
 	}
 	release := []string{"joss_socket_release", "joss_dial_release", "joss_listener_release"}
+	if cancellable && osName != "windows" {
+		source = socketPosixEvents
+		bind("__joss_worker_tcp_dispatch", 4, "joss_socket_tls_read", "joss_socket_tls_send", "joss_tls_connect")
+		bind("__joss_worker_tcp_accept", 1, "joss_socket_accept_fd")
+		bind("__joss_worker_tcp_read", 3, "joss_socket_read_platform")
+		bind("__joss_worker_tcp_send", 3, "joss_socket_send_platform")
+		bind("__joss_worker_tcp_connect", 3, "__joss_sock_connect", "joss_linux_socket_connect")
+		source = socketObjectSource
+		release = append(release, "__joss_socket_close_fd")
+	}
 	if osName == "windows" || osName == "darwin" {
 		bind("__joss_socket_listener_bsd", 0, "joss_listener_open")
 		bind("__joss_socket_close_descriptor", 1, release...)
 		bind("__joss_socket_listen_descriptor", 2, "joss_listener_start")
-		bind("__joss_socket_receive_descriptor", 3, "joss_socket_read_platform")
-		bind("__joss_socket_send_descriptor", 3, "joss_socket_send_platform")
+		if osName == "windows" && cancellable {
+			bind("__joss_socket_receive_descriptor", 3, "__joss_socket_wait_read")
+			source = socketWindowsEvents
+			bind("__joss_worker_tls", 4, "joss_socket_tls_read", "joss_socket_tls_send", "joss_tls_connect")
+			bind("__joss_worker_tcp_accept", 1, "joss_socket_accept_fd")
+			bind("__joss_worker_tcp_read", 3, "joss_socket_read_platform")
+			bind("__joss_worker_tcp_send", 3, "joss_socket_send_platform")
+			bind("__joss_worker_tcp_connect", 3, "__joss_sock_connect")
+			bind("__joss_worker_tcp_wait", 1, "__joss_win_wait_multiple")
+			bind("__joss_worker_tcp_update", 2, "__joss_win_socket_update")
+			bind("__joss_worker_tcp_cancelled", 1, "__joss_win_socket_check")
+			bind("__joss_worker_tcp_send_once", 3, "__joss_win_socket_send")
+			bind("__joss_worker_tcp_connect_once", 3, "__joss_win_socket_connect")
+			return entries
+		}
+		if !cancellable {
+			bind("__joss_socket_receive_descriptor", 3, "joss_socket_read_platform")
+			bind("__joss_socket_send_descriptor", 3, "joss_socket_send_platform")
+		}
 		if osName == "windows" {
 			bind("__joss_socket_accept_descriptor", 1, "joss_socket_accept_fd")
 		} else {
@@ -254,18 +347,36 @@ func socketABIEntries(osName, arch string) []socketABIEntry {
 			bind("__joss_darwin_connect_once", 3, "__joss_socket_connect_once")
 			bind("__joss_darwin_socket_poll", 1, "__joss_socket_poll_once")
 			bind("__joss_darwin_socket_error", 3, "__joss_socket_error")
+			if cancellable {
+				bind("__joss_platform_nonblock_mask", 0, "__joss_socket_nonblock_mask")
+				bind("__joss_darwin_receive_once", 3, "__joss_socket_recv_once")
+				bind("__joss_darwin_send_once", 3, "__joss_socket_send_once")
+				bind("__joss_darwin_send_buffer", 3, "__joss_darwin_send_raw")
+				bind("__joss_darwin_accept_once", 1, "__joss_socket_accept_once")
+			}
 		}
 	} else {
 		bind("__joss_socket_listener_linux", 0, "joss_listener_open")
 		source = "<std/sys/socket_io.linux-" + arch + ".joss>"
 		bind("__joss_linux_socket_open", 3, "__joss_sock_socket")
-		bind("__joss_linux_connect_once", 3, "__joss_sock_connect", "joss_linux_socket_connect")
+		if cancellable {
+			bind("__joss_linux_connect_once", 3, "__joss_socket_connect_once")
+			bind("__joss_linux_socket_error", 3, "__joss_socket_error")
+			bind("__joss_linux_socket_fcntl", 3, "__joss_socket_fcntl")
+			bind("__joss_platform_nonblock_mask", 0, "__joss_socket_nonblock_mask")
+			bind("__joss_linux_socket_poll", 1, "__joss_socket_poll_once")
+			bind("__joss_linux_recv_once", 3, "__joss_socket_recv_once")
+			bind("__joss_linux_send_once", 3, "__joss_socket_send_once")
+			bind("__joss_linux_accept_once", 1, "__joss_socket_accept_once")
+		} else {
+			bind("__joss_linux_connect_once", 3, "__joss_sock_connect", "joss_linux_socket_connect")
+			bind("__joss_linux_accept_once", 1, "joss_socket_accept_fd")
+			bind("__joss_linux_socket_receive", 3, "joss_socket_read_platform")
+			bind("__joss_linux_socket_send", 3, "joss_socket_send_platform")
+		}
 		bind("__joss_linux_socket_bind", 3, "__joss_sock_bind")
 		bind("__joss_linux_socket_option", 5, "__joss_sock_setsockopt")
 		bind("__joss_linux_socket_listen", 2, "joss_listener_start")
-		bind("__joss_linux_accept_once", 1, "joss_socket_accept_fd")
-		bind("__joss_linux_socket_receive", 3, "joss_socket_read_platform")
-		bind("__joss_linux_socket_send", 3, "joss_socket_send_platform")
 		source = "<std/sys/tcp_syscalls.linux-" + arch + ".joss>"
 		bind("__joss_linux_tcp_close", 1, append(release, "__joss_sock_close")...)
 	}

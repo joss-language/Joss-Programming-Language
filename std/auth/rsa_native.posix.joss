@@ -1,0 +1,112 @@
+// OpenSSL is an optional host provider. Resolve all operations before
+// handing a key to it, and release every object before unloading the library.
+extern "C" library "" {
+private func __joss_crypto_invoke(int $entry, int $a, int $b, int $c, int $d, int $e): int
+}
+
+public func __joss_platform_rsa_sign(string $data, string $pemKey): string {
+    int $lib = __joss_crypto_open()
+    guard ($lib != 0) : {
+        throw "RSA: OpenSSL 3 signing provider is unavailable"
+    }
+    defer {
+        __joss_ssl_unload($lib)
+    }
+    int $bioNew = __joss_ssl_address($lib, "BIO_new_mem_buf")
+    int $bioFree = __joss_ssl_address($lib, "BIO_free")
+    int $parse = __joss_ssl_address($lib, "PEM_read_bio_PrivateKey")
+    int $id = __joss_ssl_address($lib, "EVP_PKEY_get_base_id")
+    int $keyFree = __joss_ssl_address($lib, "EVP_PKEY_free")
+    int $newContext = __joss_ssl_address($lib, "EVP_MD_CTX_new")
+    int $freeContext = __joss_ssl_address($lib, "EVP_MD_CTX_free")
+    int $sha = __joss_ssl_address($lib, "EVP_sha256")
+    int $init = __joss_ssl_address($lib, "EVP_DigestSignInit")
+    int $sign = __joss_ssl_address($lib, "EVP_DigestSign")
+    guard ($bioNew != 0 && $bioFree != 0 && $parse != 0 && $id != 0 && $keyFree != 0 && $newContext != 0 && $freeContext != 0 && $sha != 0 && $init != 0 && $sign != 0) : {
+        throw "RSA: incomplete OpenSSL 3 signing provider"
+    }
+    int $size = __joss_view_size($pemKey)
+    guard ($size > 0 && $size <= 2147483647) : {
+        return ""
+    }
+    int $key = 0
+    unsafe {
+        int $bio = __joss_crypto_invoke($bioNew, __joss_view_base($pemKey), $size, 0, 0, 0)
+        guard ($bio != 0) : {
+            return ""
+        }
+        $key = __joss_crypto_invoke($parse, $bio, 0, 0, joss_storage_base(""), 0)
+        __joss_crypto_invoke($bioFree, $bio, 0, 0, 0, 0)
+    }
+    guard ($key != 0) : {
+        return ""
+    }
+    string $result = ""
+    unsafe {
+        // EVP_PKEY_RSA selects PKCS#1 v1.5 for DigestSign.
+        (__joss_crypto_invoke($id, $key, 0, 0, 0, 0) == 6) ? {
+            int $context = __joss_crypto_invoke($newContext, 0, 0, 0, 0, 0)
+            ($context != 0) ? {
+                $result = __joss_rsa_evp_digest($data, $context, $key, $sha, $init, $sign)
+                __joss_crypto_invoke($freeContext, $context, 0, 0, 0, 0)
+            }
+        }
+        __joss_crypto_invoke($keyFree, $key, 0, 0, 0, 0)
+    }
+    return $result
+}
+
+private func __joss_rsa_evp_digest(string $data, int $context, int $key, int $sha, int $init, int $sign) : string {
+    int $status = 0
+    unsafe {
+        int $digest = __joss_crypto_invoke($sha, 0, 0, 0, 0, 0)
+        guard ($digest != 0) : {
+            return ""
+        }
+        $status = __joss_crypto_invoke($init, $context, 0, $digest, 0, $key)
+    }
+    guard ($status == 1) : {
+        return ""
+    }
+    int $dataLength = __joss_view_size($data)
+    int $dataBuffer = JossOS::allocRaw($dataLength)
+    int $lengthPointer = JossOS::allocRaw(8)
+    ($dataBuffer == 0 || $lengthPointer == 0) ? {
+        ($dataBuffer != 0) ? {
+            JossOS::freeRaw($dataBuffer)
+        }
+        ($lengthPointer != 0) ? {
+            JossOS::freeRaw($lengthPointer)
+        }
+        return ""
+    }
+    JossOS::copyRaw($dataBuffer, __joss_view_base($data), $dataLength)
+    __joss_mem_write_word($lengthPointer, 0)
+    unsafe {
+        $status = __joss_crypto_invoke($sign, $context, 0, $lengthPointer, $dataBuffer, $dataLength)
+    }
+    int $length = __joss_mem_read_word($lengthPointer)
+    string $result = ""
+    ($status == 1 && $length > 0 && $length <= 4096) ? {
+        int $signature = JossOS::allocRaw($length + 8)
+        ($signature != 0) ? {
+            unsafe {
+                $status = __joss_crypto_invoke($sign, $context, $signature, $lengthPointer, $dataBuffer, $dataLength)
+            }
+            int $written = __joss_mem_read_word($lengthPointer)
+            ($status == 1 && $written == $length) ? {
+                array<int> $bytes = []
+                int $i = 0
+                while ($i < $written) {
+                    $bytes [] = joss_raw_byte($signature + $i)
+                    $i = $i + 1
+                }
+                $result = __joss_rsa_b64_encode($bytes)
+            }
+            JossOS::freeRaw($signature)
+        }
+    }
+    JossOS::freeRaw($lengthPointer)
+    JossOS::freeRaw($dataBuffer)
+    return $result
+}

@@ -1,0 +1,6 @@
+// A request can end in its HTTP handler or during worker unwinding.
+// Both paths use the same publication and reset protocol.
+extern "C" library "" {
+public func joss_req_arena_begin(): int
+public func joss_req_arena_reset(): void
+}

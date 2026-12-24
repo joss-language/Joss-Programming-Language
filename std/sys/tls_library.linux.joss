@@ -1,0 +1,7 @@
+public func __joss_ssl_library_name(int $index): string {
+    return $index == 0 ? "libssl.so.3" : ($index == 1 ? "libssl.so.1.1" : "libssl.so")
+}
+
+public func __joss_crypto_library_name(int $index): string {
+    return $index == 0 ? "libcrypto.so.3" : "libcrypto.so"
+}

@@ -1,12 +1,11 @@
 extern "win64" library "KERNEL32.dll" {
 private func __joss_win_CreateEventA(int $attributes, int $manual, int $initial, int $name): int
-private func __joss_win_SetFilePointerEx(int $handle, int $distance, int $position, int $method): int
+private func __joss_win_SetFilePointerEx(int $handle, int $distance, explicit * int $position, int $method): int
 private func __joss_win_CancelIoEx(int $handle, int $overlapped): int
 private func ReadFile(int $handle, int $buffer, int $size, explicit * int $done, int $overlapped): int
 private func WriteFile(int $handle, int $buffer, int $size, explicit * int $done, int $overlapped): int
 private func GetOverlappedResult(int $handle, int $overlapped, int $done, int $wait): int
 private func GetFileSizeEx(int $handle, explicit * int $size): int
-private func SetFilePointerEx(int $handle, int $distance, explicit * int $position, int $method): int
 private func FlushFileBuffers(int $handle): int
 }
 
@@ -69,7 +68,7 @@ private func __joss_file_win_seek(int $stream, int $distance, int $method): int 
     int $result = - 1
     unsafe {
         explicit * int $output = & $position
-        int $ok = SetFilePointerEx(__joss_bit_and($stream, - 4), $distance, $output, $method)
+        int $ok = __joss_win_SetFilePointerEx(__joss_bit_and($stream, - 4), $distance, $output, $method)
         $result = $ok != 0 ? $position : - 1
     }
     return $result
@@ -160,6 +159,66 @@ private func __joss_file_win_write_task(int $stream, int $buffer, int $bytes, in
     return $result
 }
 
+private func __joss_file_win_register(int $record): int {
+    int $slot = joss_task_cancel_address()
+    ($slot == 0) ? {
+        return 1
+    }
+    joss_future_wait_lock()
+    int $registered = __joss_future_io_update($slot - 40, $record)
+    joss_future_wait_unlock()
+    return $registered
+}
+
+// Keep the record live under the Future lock until CancelIoEx returns.
+private func __joss_file_win_cancel(int $record) : void {
+    int $error = 0
+    ($record != 0) ? {
+        unsafe {
+            explicit * int $handle = $record
+            (__joss_win_CancelIoEx(* $handle, $record + 8) == 0) ? {
+                $error = GetLastError()
+            }
+        }
+    }
+    joss_future_wait_unlock()
+    // ERROR_NOT_FOUND means completion won the race.
+    ($error != 0 && $error != 1168) ? {
+        throw "CancelIoEx failed"
+    }
+}
+
+private func __joss_file_win_available() : bool {
+    return true
+}
+
+private func __joss_file_win_cursor(int $stream) : bool {
+    return __joss_bit_and($stream, 2) != 0
+}
+
+private func __joss_file_win_transfer(int $stream, int $buffer, int $bytes, bool $write) : int {
+    int $record = __joss_alloc_leaf_bytes(64)
+    guard ($record != 0) : {
+        throw "File transfer allocation failed"
+    }
+    int $result = - 1
+    ($write) ? {
+        $result = __joss_file_win_write_task($stream, $buffer, $bytes, $record)
+    } : {
+        $result = __joss_file_win_read_task($stream, $buffer, $bytes, $record)
+    }
+    check_cancellation()
+    return $result
+}
+
+private func __joss_file_win_receive(int $stream, int $buffer, int $bytes): int {
+    return __joss_file_win_transfer($stream, $buffer, $bytes, false)
+}
+
+private func __joss_file_win_send(int $stream, int $buffer, int $bytes): int {
+    return __joss_file_win_transfer($stream, $buffer, $bytes, true)
+}
+
 private func __joss_file_overlapped_begin(int $record, bool $write): int {
     unsafe {
         explicit * int $handle = $record
@@ -178,7 +237,7 @@ private func __joss_file_overlapped_begin(int $record, bool $write): int {
             ($write && * $mode == 3) ? {
                 (* $offset) = - 1
             } : {
-                guard (__joss_win_SetFilePointerEx(* $handle, 0, $record + 48, 1) != 0) : {
+                guard (__joss_win_SetFilePointerEx(* $handle, 0, $cursor, 1) != 0) : {
                     return - 1
                 }
                 (* $offset) = * $cursor
@@ -211,9 +270,13 @@ private func __joss_file_overlapped_complete(int $record, int $submitted, bool $
             }
             ($result > 0 && * $mode != 1) ? {
                 ($write && * $mode == 3) ? {
-                    __joss_win_SetFilePointerEx(* $handle, 0, 0, 2)
+                    (__joss_win_SetFilePointerEx(* $handle, 0, $cursor, 2) == 0) ? {
+                        $result = - 1
+                    }
                 } : {
-                    __joss_win_SetFilePointerEx(* $handle, * $cursor + $result, 0, 0)
+                    (__joss_win_SetFilePointerEx(* $handle, * $cursor + $result, $cursor, 0) == 0) ? {
+                        $result = - 1
+                    }
                 }
             }
         }

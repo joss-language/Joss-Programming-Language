@@ -1,11 +1,6 @@
 // Pure-Joss HTTP server runtime helpers (`std/http/runtime_helpers.joss`).
 // Replaces C11 `__joss_http_*`, `__joss_rate_limit_check`, `__joss_session_*`,
 // `__joss_jwt_parse_verified`, `__joss_socket_peer_ip`.
-extern "C" library "" {
-public func joss_req_arena_begin(): int
-public func joss_req_arena_reset(): void
-}
-
 public class JossRateLimiterState {
     public static map $buckets = {
 }

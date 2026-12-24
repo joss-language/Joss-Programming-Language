@@ -305,6 +305,55 @@ public func main(): int {
 	assertNativeProbeSuccess(t, lowerTestProgram(t, source, "<std/mem/reuse_probe.joss>", backend.HostTarget(), true))
 }
 
+func TestNativeWorkerPoolWakeAndShutdown(t *testing.T) {
+	// The first 64 bytes belong to the pool, including its free list at +56.
+	const source = `
+private func workerEntry(int $ctx): int {
+    guard ($ctx != 0) : { return 0 }
+    guard (__joss_pool_bind($ctx)) : { return 1 }
+    int $queue = __joss_mem_read_word($ctx + 8)
+    while (__joss_pool_wait($ctx)) {
+        joss_sched_event_lock()
+        __joss_mem_write_word($queue + 64, __joss_mem_read_word($queue + 64) + 1)
+        joss_sched_event_unlock()
+    }
+    return 0
+}
+private func allIdle(int $queue, int $expected): bool {
+    int $attempts = 0
+    while ($attempts < 2000) {
+        joss_sched_event_lock()
+        bool $ok = __joss_mem_read_word($queue + 24) == 2 && __joss_mem_read_word($queue + 64) == $expected
+        joss_sched_event_unlock()
+        ($ok) ? { return true }
+        usleep(1000)
+        $attempts++
+    }
+    return false
+}
+public func main(): int {
+    int $queue = __joss_os_alloc_pages(4096)
+    int $key = __joss_worker_key_new()
+    guard ($queue != 0 && $key > 0) : { return 1 }
+    int $started = 0
+    while ($started < 2) {
+        joss_sched_event_lock()
+        int $ok = __joss_pool_start($queue, workerEntry(0), $key)
+        joss_sched_event_unlock()
+        ($ok == 0) ? { break }
+        $started++
+    }
+    bool $ready = $started == 2 && allIdle($queue, 0)
+    ($ready) ? { __joss_pool_wake($queue) }
+    bool $woke = $ready && allIdle($queue, 1)
+    guard (__joss_pool_stop($queue)) : { return 2 }
+    guard (__joss_mem_read_word($queue + 24) == 0 && __joss_mem_read_word($queue + 32) == 0 && __joss_mem_read_word($queue + 40) == 0 && __joss_mem_read_word($queue + 56) == 0) : { return 3 }
+    guard (__joss_worker_key_free($key) && __joss_os_free_pages($queue, 4096) == 0) : { return 4 }
+    return $woke ? 0 : 5
+}`
+	assertWorkerEntry(t, source, "__joss_pool_start", 1)
+}
+
 func TestNativeWorkerThreadIsolation(t *testing.T) {
 	const source = `
 private func workerEntry(int $record): int {
@@ -332,14 +381,19 @@ public func main(): int {
     __joss_raw_release($record)
     return 0
 }`
+	assertWorkerEntry(t, source, "__joss_worker_launch", 0)
+}
+
+func assertWorkerEntry(t *testing.T, source, callee string, index int) {
+	t.Helper()
 	prog := lowerTestProgram(t, source, "<std/mem/worker_thread_probe.joss>", backend.HostTarget(), true)
 	// The scheduler supplies a native entry address. Keep this out of the
 	// public language and bind the verified function symbol in test IR.
 	bound := 0
 	for _, block := range prog.Functions["main"].Blocks {
 		for _, inst := range block.Instructions {
-			if call, ok := inst.(*ir.CallInst); ok && call.Callee == "__joss_worker_launch" {
-				call.Args[0] = ir.NewConstFnPtr("workerEntry", ir.TypeI64)
+			if call, ok := inst.(*ir.CallInst); ok && call.Callee == callee {
+				call.Args[index] = ir.NewConstFnPtr("workerEntry", ir.TypeI64)
 				bound++
 			}
 		}

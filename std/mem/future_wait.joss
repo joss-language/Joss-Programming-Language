@@ -1,7 +1,7 @@
 extern "C" library "" {
 private func joss_future_publish(int $target): void
-private func joss_future_wait_lock(): int
-private func joss_future_wait_unlock(): void
+public func joss_future_wait_lock(): int
+public func joss_future_wait_unlock(): void
 }
 
 // A dynamic await returns null for non-Futures. No unboxing or access to
@@ -16,7 +16,7 @@ private func __joss_future_checked(int $candidate): int {
 // Only the worker writes these slots, before publishing completion. Store
 // the raw result (including thrown values) before dropping the closure. The
 // result may itself own a captured object. Never allocate or park here.
-private func __joss_future_finish(int $target, int $payload, int $failure): void {
+public func __joss_future_finish(int $target, int $payload, int $failure): void {
     unsafe {
         explicit * int $closure = $target
         explicit * int $result = $target + 8
@@ -30,7 +30,7 @@ private func __joss_future_finish(int $target, int $payload, int $failure): void
 // Read only after completion. Each awaiter owns its output word on the
 // stack. Never clear or rebox the shared payload, even when it is zero.
 // Return the control transfer: 0 return, 1 rethrow, 2 propagate a runtime abort.
-private func __joss_future_read(int $target, int $output): int {
+public func __joss_future_read(int $target, int $output): int {
     int $failure = 0
     unsafe {
         explicit * int $result = $target + 8
@@ -47,7 +47,7 @@ private func __joss_future_read(int $target, int $output): int {
 
 // The target may finish between the acquire load and subscription.
 // Only list changes run under the allocation lock. Never park with it held.
-private func __joss_future_wait(int $target, int $record) : void {
+public func __joss_future_wait(int $target, int $record) : void {
     int $event = joss_channel_event_new()
     guard ($event != 0) : {
         throw "unable to allocate a task wait event"
@@ -110,7 +110,7 @@ private func __joss_future_unsubscribe(int $record) : void {
 // Waiters must reacquire the list lock before returning. Signal them
 // while the worker still protects the list, then publish for fast awaiters.
 // No allocations, suspension or target access after publication.
-private func __joss_future_notify(int $target) : void {
+public func __joss_future_notify(int $target) : void {
     joss_future_wait_lock()
     unsafe {
         explicit * int $head = $target + 64

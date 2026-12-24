@@ -1,3 +1,46 @@
+// The verified reference predates JossByteView. Only this external
+// driver receives the request as an array decoded from hexadecimal.
+public class NativeWireBuffer {
+    private array<int> $bytes = []
+
+    Init(array<int> $bytes) {
+        $this->bytes = $bytes
+    }
+
+    public static func fromString(string $text): NativeWireBuffer {
+        array<int> $bytes = []
+        int $limit = __joss_binary_length($text)
+        int $i = 0
+        while ($limit < 0 || $i < $limit) {
+            int $byte = __joss_bit_and(__joss_string_byte_at($text, $i), 255)
+            ($limit < 0 && $byte == 0) ? {
+                break
+            }
+            $bytes [] = $byte
+            $i++
+        }
+        return new NativeWireBuffer($bytes)
+    }
+
+    public func len() : int {
+        return count($this->bytes)
+    }
+
+    public func get(int $index): int {
+        return $this->bytes [$index]
+    }
+
+    public func snapshot(int $start, int $size): string {
+        array<string> $parts = []
+        int $i = 0
+        while ($i < $size) {
+            $parts [] = chr($this->bytes [$start + $i])
+            $i++
+        }
+        return implode("", $parts)
+    }
+}
+
 // El compilador de referencia proporciona E/S de texto. La codificación
 // hexadecimal conserva el paquete JNB1 y la respuesta JBC1 byte a byte.
 public func main(): int {
@@ -17,7 +60,7 @@ public func main(): int {
         $request [] = ($high << 4) + $low
         $i = $i + 2
     }
-    array<int> $result = NativeBackendDriver::compileWireBytes($request)
+    array<int> $result = NativeBackendDriver::compileWireBytes(new NativeWireBuffer($request))
     const string $alphabet = "0123456789abcdef"
     array<string> $digits = []
     int $d = 0

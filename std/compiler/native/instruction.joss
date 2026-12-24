@@ -142,24 +142,9 @@ public class NativeByteBuffer {
     }
 
     public func writeASCII(string $text, bool $nulTerminate = false): NativeByteBuffer {
-        int $binLen = __joss_binary_length($text)
-        ($binLen >= 0) ? {
-            int $i = 0
-            while ($i < $binLen) {
-                $this->bytes [] = __joss_bit_and(__joss_string_byte_at($text, $i), 255)
-                $i++
-            }
-        } : {
-            int $i = 0
-            while (true) {
-                int $b = __joss_bit_and(__joss_string_byte_at($text, $i), 255)
-                ($b == 0) ? {
-                    break
-                }
-                $this->bytes [] = $b
-                $i++
-            }
-        }
+        // Medir una vez, incluso para literales de varios MiB sin NUL.
+        NativeWireBuffer $view = NativeWireBuffer::fromString($text)
+        $this->writePrefix($view, $view->len())
         $nulTerminate ? {
             $this->bytes [] = 0
         }
@@ -167,26 +152,30 @@ public class NativeByteBuffer {
     }
 
     public func writeFixedASCII(string $text, int $width) : NativeByteBuffer {
-        int $binLen = __joss_binary_length($text)
-        int $n = ($binLen >= 0) ? $binLen : strlen($text)
+        NativeWireBuffer $view = NativeWireBuffer::fromString($text)
+        int $n = $view->len()
         int $limit = ($n < $width) ? $n : $width
-        int $i = 0
-        while ($i < $limit) {
-            $this->bytes [] = __joss_bit_and(__joss_string_byte_at($text, $i), 255)
-            $i++
-        }
+        $this->writePrefix($view, $limit)
         ($limit < $width) ? {
             $this->pad($width - $limit, 0)
         }
         return $this
     }
+
+    private func writePrefix(NativeWireBuffer $view, int $limit) : void {
+        int $i = 0
+        while ($i < $limit) {
+            $this->bytes [] = $view->get($i)
+            $i++
+        }
+    }
 }
 
-public func mOpNone() : NativeMachineOperand {
+public func mOpNone(): NativeMachineOperand {
     return new NativeMachineOperand(0, - 1, 0, "", 0, - 1)
 }
 
-public func mOpReg(int $reg) : NativeMachineOperand {
+public func mOpReg(int $reg): NativeMachineOperand {
     return new NativeMachineOperand(1, $reg, 0, "", 0, - 1)
 }
 

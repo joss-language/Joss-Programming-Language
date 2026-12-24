@@ -103,6 +103,9 @@ func (e *unsupportedCodeEmitter) SetSeedTables(map[string][]map[string]string) {
 // The listing, standalone API and CLI use the same target and seed tables.
 func emitterForBuild(opts BuildOptions) NativeCodeEmitter {
 	emitter := SelectCodeEmitter(opts.Target, opts.GUI)
+	if native, ok := emitter.(*JossNativeBackend); ok {
+		native.executableOnly = !opts.Trace
+	}
 	if len(opts.SeedTables) > 0 {
 		emitter.SetSeedTables(opts.SeedTables)
 	}

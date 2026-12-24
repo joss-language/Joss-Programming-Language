@@ -282,6 +282,35 @@ private func __joss_gc_scale(int $amount, int $weight, int $divisor) : int {
     return __joss_gc_quotient($amount * $weight, $divisor)
 }
 
+extern "C" library "" {
+private func joss_gc_measure(int $scratch, int $pressure) : int
+}
+
+// The allocator lock protects a single sample across mark and sweep.
+// Reserve the first 64 bytes for the pacing history, then the previous
+// live size and 112 bytes of aligned scratch for the platform queries.
+public func __joss_gc_sample(int $state, int $metrics, int $sample, int $page) : void {
+    int $scratch = $sample + 72
+    int $now = joss_gc_measure($scratch, 0)
+    int $live = __joss_mem_read_word($state + 16)
+    ($page == 0) ? {
+        __joss_mem_write_word($sample, $now)
+        __joss_mem_write_word($sample + 64, $live)
+        return
+    }
+    int $headroom = joss_gc_measure($scratch, 1)
+    __joss_mem_write_word($sample + 8, $now)
+    __joss_mem_write_word($sample + 16, __joss_mem_read_word($metrics))
+    __joss_mem_write_word($sample + 24, $headroom)
+    __joss_gc_record_pause($metrics + 80, __joss_mem_read_word($sample), $now)
+    int $before = __joss_mem_read_word($sample + 64)
+    int $goal = __joss_gc_pace_native($live, $before, __joss_mem_read_word($state + 48), $page, $sample)
+    __joss_mem_write_word($state + 48, $goal)
+    __joss_mem_write_word($metrics + 104, __joss_mem_read_word($sample + 48))
+    __joss_mem_write_word($metrics + 112, __joss_mem_read_word($sample + 56))
+    __joss_mem_write_word($metrics + 120, $headroom)
+}
+
 // Baseline policy for the first collection or when timing is unavailable.
 public func __joss_gc_next_threshold(int $liveBytes, int $before, int $oldGoal, int $pageBytes) : int {
     int $reclaimed = ($before > $liveBytes) ? $before - $liveBytes : 0

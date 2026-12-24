@@ -1,6 +1,12 @@
 // Canonical raw-memory policy used by the native ABI bridge before values are
 // wrapped by arenas, owned scopes or the Mini-GC. JossOS allocates and releases
 // memory using the backend's native page primitives.
+extern "C" library "" {
+public func joss_owned_scope_begin(): int
+public func joss_owned_scope_end(int $scope): void
+public func joss_owned_scope_destroy(int $scope): void
+}
+
 public func __joss_raw_allocate(int $bytes, int $zeroed): int {
     ($bytes < 0) ? {
         return 0

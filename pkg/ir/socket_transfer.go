@@ -19,16 +19,39 @@ const socketAcceptSource = "<std/net/socket_accept.joss>"
 const socketPollSource = "<std/net/socket_poll.joss>"
 const socketTransferSource = "<std/net/socket_transfer.joss>"
 
+func tlsLibraryUnits(osName, arch string) (string, string) {
+	if osName == "windows" {
+		return "<std/sys/tls_library.windows.joss>", "<std/sys/tls_library.windows-" + arch + ".joss>"
+	}
+	if osName == "android" {
+		osName = "linux"
+	}
+	return "<std/sys/tls_library.posix.joss>", "<std/sys/tls_library." + osName + ".joss>"
+}
+
 func socketTransferLibrary(osName, arch string) func() (*analyzer.PreparedProgram, error) {
 	return sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
 		paths := map[string]bool{socketPosixEvents: true, socketPollSource: true, socketTransferSource: true, socketAcceptSource: true, socketConnectSource: true, socketTLSSource: true, socketTLSPosix: true}
 		env := analyzer.NewEnvironment()
+		loader, candidates := tlsLibraryUnits(osName, arch)
+		addTLS := func() {
+			paths[loader] = true
+			paths[candidates] = true
+			paths["<std/net/tls_library.joss>"] = true
+		}
 		env.Builtins["check_cancellation"] = analyzer.Callable{Name: "check_cancellation", ReturnType: typesystem.Type{Kind: typesystem.Void}}
 		if osName == "windows" {
 			paths = map[string]bool{socketTLSSource: true, socketTLSWindows: true, socketWindowsEvents: true, "<std/sys/win32.joss>": true}
+			addTLS()
+			paths["<std/system/events.joss>"] = true
+			paths["<std/mem/byte_view.joss>"] = true
+			env.Builtins["__joss_binary_length"] = analyzer.Callable{Name: "__joss_binary_length", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
 			return prepareEmbeddedUnits("Windows socket operations", paths, env, std.GetStdlibUnitsForTarget(osName, arch))
 		}
 		env.Builtins["__joss_bit_and"] = analyzer.Callable{Name: "__joss_bit_and", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
+		paths["<std/system/events.joss>"] = true
+		paths["<std/mem/byte_view.joss>"] = true
+		env.Builtins["__joss_binary_length"] = analyzer.Callable{Name: "__joss_binary_length", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
 		if osName == "linux" {
 			paths["<std/sys/socket_io.linux-"+arch+".joss>"] = true
 			paths["<std/sys/tcp_syscalls.linux-"+arch+".joss>"] = true
@@ -40,6 +63,7 @@ func socketTransferLibrary(osName, arch string) func() (*analyzer.PreparedProgra
 			env.Builtins["__joss_binary_length"] = analyzer.Callable{Name: "__joss_binary_length", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
 			env.Builtins["__joss_syscall"] = analyzer.Callable{Name: "__joss_syscall", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
 		}
+		addTLS()
 		return prepareEmbeddedUnits("socket transfer", paths, env, std.GetStdlibUnitsForTarget(osName, arch))
 	})
 }

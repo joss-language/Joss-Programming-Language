@@ -1,0 +1,19 @@
+// getrandom returns bytes transferred, while the common ABI reports zero
+// only after all requested bytes have been supplied by the kernel.
+private func __joss_csprng_fill(int $out, int $size): int {
+    guard ($out > 0 && $size > 0 && $size <= 4294967295) : {
+        return - 1
+    }
+    int $number = joss_abi_arm64() ? 278 : 318
+    int $filled = 0
+    while ($filled < $size) {
+        int $n = __joss_syscall($number, $out + $filled, $size - $filled, 0)
+        ($n != - 4) ? {
+            guard ($n > 0 && $n <= $size - $filled) : {
+                return - 1
+            }
+            $filled = $filled + $n
+        }
+    }
+    return 0
+}

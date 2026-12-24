@@ -1,0 +1,5 @@
+// Linux and Android share the 64-bit timespec ABI. A synchronous timer
+// does not need a dynamic loader or a scheduler thread.
+public func __joss_timer_sleep(int $request, int $remaining): int {
+    return __joss_syscall(joss_abi_arm64() ? 101 : 35, $request, $remaining)
+}

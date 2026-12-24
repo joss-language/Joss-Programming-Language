@@ -56,6 +56,24 @@ while ($i < 6) {
 	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, "0 0 "+waited+"0 0 "+cancelled+"0 new 7 0 destroy 7 "+cancelled+waited+cancelled+"0 new unable to allocate a task wait event 0 new 7 add 7 13 0 destroy 7 unable to start task timer")
 }
 
+func TestSynchronousTimerStaticELF(t *testing.T) {
+	const source = "usleep(0)\nusleep(500)\nsleep(0.001)\nprint(\"timer\")"
+	for _, target := range []backend.Target{
+		{OS: "linux", Arch: "amd64"}, {OS: "linux", Arch: "arm64"}, {OS: "android", Arch: "arm64"},
+	} {
+		t.Run(target.DashString(), func(t *testing.T) {
+			program := lowerTestProgram(t, source, "sync_timer", target, true)
+			res, err := backend.BuildProgram(program, backend.BuildOptions{
+				Target: target, Backend: backend.BackendNative, OutputPath: filepath.Join(t.TempDir(), "timer"),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertStaticELF(t, res.OutputPath)
+		})
+	}
+}
+
 func TestTaskTimerTargetMatrix(t *testing.T) {
 	const source = `var $worker = async { usleep(1000) return 7 }
 cancel($worker)

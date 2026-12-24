@@ -27,6 +27,7 @@ type Lowerer struct {
 	hasMiddlewareRegistration      bool
 	prep                           *analyzer.PreparedProgram
 	reachGraph                     *analyzer.ReachabilityGraph
+	runtimeRoots                   []string
 	currentFn                      *Function
 	currBlock                      *BasicBlock
 	prog                           *Program
@@ -2026,7 +2027,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				convLeft := l.currentFn.NewTemp(TypeString, "tostr_l")
 				l.currBlock.AddInstruction(&CallRuntimeInst{
 					Dest: convLeft,
-					Func: "to_string",
+					Func: stringFormatter(left.Type()),
 					Args: []Value{left},
 				})
 				left = convLeft
@@ -2035,7 +2036,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				convRight := l.currentFn.NewTemp(TypeString, "tostr_r")
 				l.currBlock.AddInstruction(&CallRuntimeInst{
 					Dest: convRight,
-					Func: "to_string",
+					Func: stringFormatter(right.Type()),
 					Args: []Value{right},
 				})
 				right = convRight
@@ -3362,7 +3363,7 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 				convArg := l.currentFn.NewTemp(TypeString, "hesc_str")
 				l.currBlock.AddInstruction(&CallRuntimeInst{
 					Dest: convArg,
-					Func: "to_string",
+					Func: stringFormatter(args[0].Type()),
 					Args: []Value{args[0]},
 				})
 				args[0] = convArg
@@ -3467,12 +3468,8 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		if builtinCandidate && calleeName == "intval" && len(args) == 1 && args[0].Type().IsInteger() {
 			return args[0], nil
 		}
-		if builtinCandidate && (calleeName == "strval" || calleeName == "to_string") && len(args) == 1 && (args[0].Type().IsInteger() || args[0].Type().Kind == TypeKindF64) {
-			// Preserve unboxed numeric types until the corresponding Joss formatter.
-			formatter := "joss_i64_to_str"
-			if args[0].Type().Kind == TypeKindF64 {
-				formatter = "joss_f64_to_string"
-			}
+		if builtinCandidate && (calleeName == "strval" || calleeName == "to_string") && len(args) == 1 && stringFormatter(args[0].Type()) != "to_string" {
+			formatter := stringFormatter(args[0].Type())
 			strDest := l.currentFn.NewTemp(TypeString, "number_str")
 			l.currBlock.AddInstruction(&CallRuntimeInst{
 				Dest: strDest,
@@ -5268,6 +5265,16 @@ func (l *Lowerer) lowerPlainInfix(operator string, left, right Value) (Value, er
 			}
 			return equal, nil
 		}
+		if cmpLeft.Type().Kind == TypeKindMixed && cmpRight.Type().Kind == TypeKindMixed &&
+			(op == OpCmpLt || op == OpCmpLe || op == OpCmpGt || op == OpCmpGe || op == OpSpaceship) {
+			l.prog.RequireRuntime("mixed_order")
+			order := l.currentFn.NewTemp(TypeI64, "mixed_order")
+			l.currBlock.AddInstruction(&CallRuntimeInst{Dest: order, Func: "__joss_mixed_order", Args: []Value{cmpLeft, cmpRight}})
+			if op == OpSpaceship {
+				return order, nil
+			}
+			cmpLeft, cmpRight = order, NewConstInt(0, TypeI64)
+		}
 		// A boxed float carries IEEE bits. Decode its kind before numeric comparison.
 		if cmpLeft.Type().Kind == TypeKindMixed && cmpRight.Type().IsFloat() {
 			cmpLeft = l.convertMixedFloat(cmpLeft)
@@ -5334,6 +5341,21 @@ func (l *Lowerer) lowerPlainInfix(operator string, left, right Value) (Value, er
 			Right: right,
 		})
 		return dest, nil
+	}
+}
+
+// Preserve the static scalar kind up to the Joss formatter. An unboxed
+// boolean, float or large integer is not a tagged mixed word.
+func stringFormatter(t Type) string {
+	switch {
+	case t.Kind == TypeKindBool:
+		return "joss_bool_to_str"
+	case t.IsInteger():
+		return "joss_i64_to_str"
+	case t.Kind == TypeKindF64:
+		return "joss_f64_to_string"
+	default:
+		return "to_string"
 	}
 }
 

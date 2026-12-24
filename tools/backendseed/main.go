@@ -1,18 +1,14 @@
-// Command backendseed compiles the Phase 5.2 pure-Joss native backend seed into
-// compressed build-tagged Go files under std/compiler/native/ for all 6 host targets.
+// Command backendseed reproduces the six JBC1 host images with the Joss backend.
 package main
 
 import (
 	"bytes"
 	"compress/zlib"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/gob"
 	"flag"
 	"fmt"
-	"go/format"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -26,21 +22,22 @@ import (
 	nativeleaf "github.com/jossecurity/joss/std/compiler/native"
 )
 
+const compilerDir = "std/compiler/native/"
+const imageDir = compilerDir + "images/"
+const manifestFile = imageDir + "manifest.json"
+
 type seedTarget struct {
-	OS       string
-	Arch     string
-	BuildTag string
-	OutFile  string
+	OS, Arch, OutFile, Binding string
 }
 
-var seedTargets = []seedTarget{
-	{"linux", "amd64", "linux && amd64", "std/compiler/native/seed_backend_linux_amd64_generated.go"},
-	{"linux", "arm64", "linux && arm64", "std/compiler/native/seed_backend_linux_arm64_generated.go"},
-	{"windows", "amd64", "windows && amd64", "std/compiler/native/seed_backend_windows_amd64_generated.go"},
-	{"windows", "arm64", "windows && arm64", "std/compiler/native/seed_backend_windows_arm64_generated.go"},
-	{"darwin", "amd64", "darwin && amd64", "std/compiler/native/seed_backend_darwin_amd64_generated.go"},
-	{"darwin", "arm64", "darwin && arm64", "std/compiler/native/seed_backend_darwin_arm64_generated.go"},
-}
+var seedTargets = func() []seedTarget {
+	var targets []seedTarget
+	for _, record := range nativeleaf.NewBackendManifest("").Images {
+		stem := record.OS + "_" + record.Arch
+		targets = append(targets, seedTarget{record.OS, record.Arch, imageDir + stem + ".jbc1.z", compilerDir + "image_" + stem + ".go"})
+	}
+	return targets
+}()
 
 func compileSeedProgramForTarget(osName, archName string) (*ir.Program, error) {
 	const entrySource = `public func main(): int {
@@ -56,7 +53,11 @@ func compileSeedProgramForTarget(osName, archName string) (*ir.Program, error) {
 	// Keep unrelated application methods out of the compiler's reachability graph.
 	for _, unit := range std.GetStdlibUnitsForTarget(osName, archName) {
 		switch unit.Path {
-		case "<std/mem/byte_view.joss>", "<std/mem/buffer.joss>", "<std/mem/views.joss>",
+		case "<std/sys/file_overlapped.windows.joss>":
+			// Stream adapters are linked by the runtime. The compiler has no
+			// worker tasks and does not own asynchronous file operations.
+			continue
+		case "<std/mem/byte_view.joss>", "<std/mem/buffer.joss>", "<std/mem/views.joss>", "<std/mem/managed_string.joss>",
 			"<std/auth/crypto_host.joss>", "<std/strings/strings.joss>", "<std/strings/web_builtins.joss>", "<std/strings/utf8.joss>",
 			"<std/mem/raw.joss>", "<std/mem/managed_array.joss>", "<std/mem/managed_map.joss>", "<std/sys/os.joss>", "<std/sys/win32.joss>", "<std/sys/directory.posix.joss>":
 		default:
@@ -191,7 +192,10 @@ func encodeJBC1ArtifactBytes(srcSHA, osName, archName string, img *native.JossBa
 	return comp, sum, nil
 }
 
-type compiledSeed struct{ blobSHA, b64 string }
+type compiledSeed struct {
+	blobSHA    string
+	compressed []byte
+}
 
 func seedRequest(target native.Target) ([]byte, error) {
 	prog, err := compileSeedProgramForTarget(target.OS, target.Arch)
@@ -213,8 +217,8 @@ func seedFromResponse(srcSHA string, target native.Target, raw []byte) (compiled
 	if err != nil {
 		return compiledSeed{}, err
 	}
-	out := compiledSeed{blobSHA: digest, b64: base64.StdEncoding.EncodeToString(compressed)}
-	_, err = nativeleaf.DecodeBackendSeed(target.OS, target.Arch, srcSHA, out.blobSHA, out.b64)
+	out := compiledSeed{blobSHA: digest, compressed: compressed}
+	_, err = nativeleaf.DecodeBackendSeed(target.OS, target.Arch, srcSHA, out.blobSHA, out.compressed)
 	return out, err
 }
 
@@ -222,7 +226,7 @@ func (seed compiledSeed) compile(req []byte) ([]byte, error) {
 	if seed.blobSHA == "" {
 		return nil, fmt.Errorf("missing input seed")
 	}
-	return native.CompileBootstrapRequest(req, seed.blobSHA, seed.b64)
+	return native.CompileBootstrapRequest(req, seed.blobSHA, seed.compressed)
 }
 
 // The externally compiled driver may produce only the temporary host seed.
@@ -234,22 +238,19 @@ func selfHostedSeed(compiler, srcSHA string) (compiledSeed, error) {
 	if err != nil {
 		return compiledSeed{}, err
 	}
-	var response []byte
-	if compiler != "" {
-		response, err = externalBootstrap(compiler, request)
-		if err != nil {
-			return compiledSeed{}, err
-		}
-		var initial compiledSeed
-		initial, err = seedFromResponse(srcSHA, host, response)
-		if err != nil {
-			return compiledSeed{}, fmt.Errorf("reference driver output: %w", err)
-		}
-		fmt.Fprintf(os.Stderr, "bootstrap host %s: %s\n", host, initial.blobSHA)
-		response, err = initial.compile(request)
-	} else {
-		response, err = native.NewJossNativeBackend(host, false).CompileWireRaw(request)
+	if compiler == "" {
+		return compiledSeed{}, fmt.Errorf("a pinned --compiler is required for bootstrap")
 	}
+	response, err := externalBootstrap(compiler, request)
+	if err != nil {
+		return compiledSeed{}, err
+	}
+	initial, err := seedFromResponse(srcSHA, host, response)
+	if err != nil {
+		return compiledSeed{}, fmt.Errorf("reference driver output: %w", err)
+	}
+	fmt.Fprintf(os.Stderr, "bootstrap host %s: %s\n", host, initial.blobSHA)
+	response, err = initial.compile(request)
 	if err != nil {
 		return compiledSeed{}, err
 	}
@@ -266,16 +267,16 @@ func selfHostedSeed(compiler, srcSHA string) (compiledSeed, error) {
 	if err != nil {
 		return compiledSeed{}, fmt.Errorf("replay: %w", err)
 	}
-	if first != second {
+	if first.blobSHA != second.blobSHA || !bytes.Equal(first.compressed, second.compressed) {
 		return compiledSeed{}, fmt.Errorf("non-reproducible JBC1 host seed: %s != %s", first.blobSHA, second.blobSHA)
 	}
 	fmt.Fprintln(os.Stderr, "fixed point verified")
 	return second, nil
 }
 
-func run(generate, check bool, compiler string) error {
-	if generate == check || check && compiler != "" {
-		return fmt.Errorf("usage: backendseed --check | --generate [--compiler <pinned-reference>]")
+func run(generate, reproduce, check bool, compiler string) error {
+	if (generate && reproduce) || ((generate || reproduce) == check) || check != (compiler == "") {
+		return fmt.Errorf("usage: backendseed --check | go run -tags jossbootstrap ./tools/backendseed (--generate | --reproduce) --compiler <pinned-reference>")
 	}
 	srcSHA, err := nativeleaf.BackendSourceSHA()
 	if err != nil {
@@ -284,10 +285,17 @@ func run(generate, check bool, compiler string) error {
 	if check {
 		return checkSeeds(srcSHA)
 	}
+	if nativeleaf.BackendImageEmbedded() {
+		return fmt.Errorf("rebuild with -tags jossbootstrap to exclude all packaged images")
+	}
+	if err := checkBindings(); err != nil {
+		return err
+	}
 	hostSeed, err := selfHostedSeed(compiler, srcSHA)
 	if err != nil {
 		return err
 	}
+	manifest := nativeleaf.NewBackendManifest(srcSHA)
 	files := make([][]byte, len(seedTargets))
 	for i, tgt := range seedTargets {
 		target := native.Target{OS: tgt.OS, Arch: tgt.Arch}
@@ -307,45 +315,23 @@ func run(generate, check bool, compiler string) error {
 			}
 		}
 		fmt.Fprintf(os.Stderr, "%s: %s\n", target, result.blobSHA)
-		code := fmt.Sprintf(`//go:build %s
-
-// Code generated by go run ./tools/backendseed --generate. DO NOT EDIT.
-package nativeleaf
-
-func init() {
-	registerBackendSeed(embeddedBackendSeedRecord{
-		OS:            %q,
-		Arch:          %q,
-		SourceSHA:     %q,
-		BlobSHA:       %q,
-		CompressedB64: %q,
-	})
-}
-`, tgt.BuildTag, tgt.OS, tgt.Arch, srcSHA, result.blobSHA, result.b64)
-		formatted, err := format.Source([]byte(code))
-		if err != nil {
-			return fmt.Errorf("format %s: %w", tgt.OutFile, err)
-		}
-		files[i] = formatted
+		manifest.Images[i].SHA256 = result.blobSHA
+		files[i] = result.compressed
 	}
-	for i, tgt := range seedTargets {
-		if err := os.MkdirAll(filepath.Dir(tgt.OutFile), 0755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(tgt.OutFile, files[i], 0644); err != nil {
-			return err
-		}
-	}
-	return checkSeeds(srcSHA)
+	return publishImages(manifest, files, reproduce)
 }
 
 func main() {
-	gen := flag.Bool("generate", false, "regenerate all 6 seeds with the self-hosted Joss compiler")
+	gen := flag.Bool("generate", false, "publish all six self-hosted JBC1 images")
+	replay := flag.Bool("reproduce", false, "regenerate in memory and compare all shipped bytes without writing")
 	chk := flag.Bool("check", false, "verify the complete set of checked-in JBC1 images")
 	compiler := flag.String("compiler", "", "one-time bootstrap from a pinned external Joss executable")
-	flag.Bool("self", false, "deprecated: regeneration is always self-hosted")
 	flag.Parse()
-	if err := run(*gen, *chk, *compiler); err != nil {
+	if flag.NArg() != 0 {
+		flag.Usage()
+		os.Exit(2)
+	}
+	if err := run(*gen, *replay, *chk, *compiler); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

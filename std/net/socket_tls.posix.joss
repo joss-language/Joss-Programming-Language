@@ -12,7 +12,7 @@ public func __joss_socket_tls_ready(int $socket, int $fds, int $events): int {
     return __joss_socket_poll($fds)
 }
 
-private func __joss_socket_tls_wait(int $socket, int $address, int $size, int $operation, int $fds): int {
+public func __joss_socket_tls_wait(int $socket, int $address, int $size, int $operation, int $fds): int {
     guard ($socket != 0 && $fds != 0 && $operation >= 0 && $operation <= 2) : {
         return - 1
     }

@@ -1,6 +1,7 @@
 package native
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
@@ -47,10 +48,28 @@ func TestSocketWorkerEventLinkage(t *testing.T) {
 						}
 					}
 				}
-				check(worker, "fn___joss_socket_watch", "fn___joss_socket_unwatch")
-				check(worker && target.OS == "windows", "fn___joss_win_socket_read", "fn___joss_win_socket_dispatch", "__joss_win_socket_submit")
-				check(worker && target.OS != "windows", "fn___joss_socket_release_event", "__joss_socket_event_pair", "__joss_socket_event_update", "__joss_socket_event_close")
-				check(worker && (target.OS == "linux" || target.OS == "android"), "fn___joss_platform_socket_event")
+				check(worker, "fn___joss_worker_tcp_dispatch", "fn___joss_worker_tcp_connect", "fn___joss_future_wait_update")
+				check(worker && target.OS == "windows", "fn___joss_socket_watch", "fn___joss_socket_unwatch",
+					"fn___joss_win_socket_perform", "fn___joss_win_socket_restore", "fn___joss_worker_tcp_wait",
+					"fn___joss_worker_tcp_update", "fn___joss_worker_tcp_connect_once")
+				if target.OS == "windows" && worker {
+					for _, name := range []string{"WSAEventSelect", "WaitForMultipleObjects", "ioctlsocket", "recv", "WSAGetLastError"} {
+						if !bytes.Contains(binary, []byte(name+"\x00")) {
+							t.Errorf("missing worker socket import %s", name)
+						}
+					}
+				}
+				if target.OS != "windows" {
+					// POSIX sockets now share the channel event lifecycle, including
+					// unregister on either cancellation or normal completion.
+					check(worker, "fn___joss_channel_event_new", "fn___joss_channel_event_register",
+						"fn___joss_channel_event_destroy", "fn___joss_channel_event_signal")
+					// A synchronous Darwin connect also waits for EINPROGRESS,
+					// without acquiring a worker event.
+					check(worker || target.OS == "darwin", "fn___joss_socket_poll")
+					check(target.OS == "darwin", "fn___joss_darwin_socket_poll")
+					check(worker && target.OS != "darwin", "fn___joss_linux_socket_poll")
+				}
 			}
 		})
 	}

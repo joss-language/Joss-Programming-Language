@@ -10,7 +10,9 @@ private func __joss_managed_array_new(int $requested): int {
     guard ($requested >= 0 && $requested <= 1152921504606846967) : {
         throw "JOSS-MEM-007: invalid array capacity"
     }
-    int $capacity = ($requested < 64) ? 64 : $requested
+    // Most short-lived operand and argument arrays contain one to four
+    // words. Larger arrays still reserve their known length and grow by two.
+    int $capacity = ($requested < 4) ? 4 : $requested
     int $header = __joss_managed_alloc(32)
     guard ($header != 0) : {
         throw "JOSS-MEM-007: unable to allocate array header"

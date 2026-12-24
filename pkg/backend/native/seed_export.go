@@ -1,6 +1,7 @@
 package native
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/jossecurity/joss/pkg/ir"
@@ -15,7 +16,19 @@ func EncodeSeedRequest(prog *ir.Program, target Target) ([]byte, error) {
 	if err := ir.NewVerifier().Verify(linked); err != nil {
 		return nil, err
 	}
-	return EncodeJossBackendRequest(linked, target, "jit", false)
+	return encodeJossBackendRequest(linked, target, "jit", false, checkSeedSymbol)
+}
+
+// The selector must know the names of application services. Those string
+// literals are data. Reject actual calls, definitions and function references
+// after the transitive runtime owners have been selected.
+func checkSeedSymbol(symbol string) error {
+	for _, service := range []string{"joss_channel_event_signal", "joss_channel_event_wait", "__joss_sched_start_worker"} {
+		if strings.Contains(symbol, service) {
+			return fmt.Errorf("JOSS-SEED-004: compiler request retained application service %s", symbol)
+		}
+	}
+	return nil
 }
 
 // StripMailboxStaticInit removes zero-initializations for JossBackendMailbox::$* from

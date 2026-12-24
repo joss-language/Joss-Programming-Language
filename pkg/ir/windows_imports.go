@@ -38,23 +38,37 @@ var windowsImports = map[string]windowsImport{
 	"__joss_win_CreateFileA":      {"<std/sys/file_open.windows.joss>", winKernel, []string{"string", "int", "int", "int", "int", "int", "int"}},
 	"__joss_win_GetFileType":      {"<std/sys/file_open.windows.joss>", winKernel, []string{"int"}},
 	"__joss_win_CreateEventA":     {"<std/sys/file_overlapped.windows.joss>", winKernel, []string{"int", "int", "int", "int"}},
-	"__joss_win_SetFilePointerEx": {"<std/sys/file_overlapped.windows.joss>", winKernel, []string{"int", "int", "int", "int"}},
+	"__joss_win_SetFilePointerEx": {"<std/sys/file_overlapped.windows.joss>", winKernel, []string{"int", "int", "explicit *int", "int"}},
 	"__joss_win_CancelIoEx":       {"<std/sys/file_overlapped.windows.joss>", winKernel, []string{"int", "int"}},
 
-	"__joss_win_GetSystemDirectoryA": {"<std/sys/environment.windows.joss>", winKernel, []string{"int", "int"}},
-	"__joss_win_CreateProcessA":      {"<std/sys/environment.windows.joss>", winKernel, []string{"int", "int", "int", "int", "int", "int", "int", "int", "int", "int"}},
-	"__joss_win_GetExitCodeProcess":  {"<std/sys/environment.windows.joss>", winKernel, []string{"int", "int"}},
+	"__joss_win_GetSystemDirectoryA":    {"<std/sys/environment.windows.joss>", winKernel, []string{"int", "int"}},
+	"__joss_win_CreateProcessA":         {"<std/sys/environment.windows.joss>", winKernel, []string{"int", "int", "int", "int", "int", "int", "int", "int", "int", "int"}},
+	"__joss_win_GetExitCodeProcess":     {"<std/sys/environment.windows.joss>", winKernel, []string{"int", "int"}},
+	"__joss_win_WaitForSingleObject":    {windowsProcessWaitSource, winKernel, []string{"int", "int"}},
+	"__joss_win_WaitForMultipleObjects": {windowsProcessWaitSource, winKernel, []string{"int", "int", "int", "int"}},
 }
 
 // Resolve before lowering calls, leaving the source AST and PreparedProgram
 // immutable. A synthetic path alone cannot grant authority to an application.
 func externExportName(unit analyzer.SourceUnit, stmt *parser.ExternLibraryStatement, fn *parser.MethodStatement) (string, error) {
 	name := fn.Name.Value
+	if unit.Path == "<std/sys/process_task.darwin.joss>" && unit.Authority.AllowsRaw(unit.Path, unit.Program) && stmt.LibraryPath == "c" && stmt.ABI == "C" && fn.Visibility == "private" && name == "__joss_darwin_close_queue" {
+		return "close", nil
+	}
+	if unit.Path == "<std/sys/process_launch.darwin.joss>" && unit.Authority.AllowsRaw(unit.Path, unit.Program) && stmt.LibraryPath == "c" && stmt.ABI == "C" && fn.Visibility == "private" {
+		switch name {
+		case "__joss_darwin_process_errno":
+			return "__error", nil
+		case "__joss_darwin_posix_spawn_raw", "__joss_darwin_waitpid_raw", "__joss_darwin__NSGetEnviron_raw":
+			return strings.TrimSuffix(strings.TrimPrefix(name, "__joss_darwin_"), "_raw"), nil
+		}
+	}
 	if unit.Path == "<std/sys/socket_io.darwin.joss>" && unit.Authority.AllowsRaw(unit.Path, unit.Program) && stmt.LibraryPath == "c" && stmt.ABI == "C" && fn.Visibility == "private" {
 		switch name {
 		case "__joss_darwin_errno":
 			return "__error", nil
-		case "__joss_darwin_socket_raw", "__joss_darwin_connect_raw", "__joss_darwin_poll_raw", "__joss_darwin_getsockopt_raw":
+		case "__joss_darwin_socket_raw", "__joss_darwin_connect_raw", "__joss_darwin_poll_raw", "__joss_darwin_getsockopt_raw",
+			"__joss_darwin_recv_raw", "__joss_darwin_sendto_raw", "__joss_darwin_accept_raw", "__joss_darwin_setsockopt_raw", "__joss_darwin_close_raw":
 			return strings.TrimSuffix(strings.TrimPrefix(name, "__joss_darwin_"), "_raw"), nil
 		}
 	}

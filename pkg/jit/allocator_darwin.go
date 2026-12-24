@@ -5,6 +5,7 @@ package jit
 import (
 	"encoding/binary"
 	"fmt"
+	"runtime"
 	"syscall"
 	"unsafe"
 )
@@ -46,7 +47,11 @@ func (m platformMapping) publish(codeSize, textEnd, dataOffset int) error {
 			return fmt.Errorf("mprotect JIT constants failed: %w", err)
 		}
 	}
-	flushInstructionCache(m.addr, uintptr(codeSize))
+	if runtime.GOARCH == "arm64" {
+		if err := invalidateDarwinText(m.addr, uintptr(codeSize)); err != nil {
+			return err
+		}
+	}
 	if err := syscall.Mprotect(m.data[:textEnd], syscall.PROT_READ|syscall.PROT_EXEC); err != nil {
 		return fmt.Errorf("mprotect JIT text RX failed: %w", err)
 	}

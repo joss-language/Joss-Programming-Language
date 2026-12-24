@@ -1,3 +1,47 @@
+extern "win64" library "KERNEL32.dll" {
+private func __joss_win_WaitForSingleObject(int $handle, int $timeout): int
+private func __joss_win_WaitForMultipleObjects(int $count, int $handles, int $all, int $timeout): int
+}
+
+private func __joss_process_wait_one(int $process, int $records): int {
+    int $status = - 1
+    unsafe {
+        $status = __joss_win_WaitForSingleObject($process, 4294967295)
+    }
+    return $status
+}
+
+private func __joss_process_wait_task(int $process, int $records): int {
+    (joss_task_cancel_address() == 0) ? {
+        return __joss_process_wait_one($process, $records)
+    }
+    return __joss_process_events($process, $records)
+}
+
+private func __joss_process_eventfd() : int {
+    return joss_channel_event_new()
+}
+
+// The process policy tags the event with its low bit. Future subscriptions
+// use the untagged handle and withdraw it under the same lock as cancel().
+private func __joss_process_register(int $token): int {
+    int $event = $token == 0 ? 0 : $token - 1
+    return joss_channel_event_register($event) ? 1 : 0
+}
+
+private func __joss_process_poll(int $records): int {
+    int $status = - 1
+    unsafe {
+        $status = __joss_win_WaitForMultipleObjects(2, $records, 0, 4294967295)
+    }
+    return $status
+}
+
+private func __joss_process_close(int $event): int {
+    joss_channel_event_destroy($event)
+    return 0
+}
+
 extern "C" library "" {
 private func joss_process_eventfd(): int
 private func joss_process_register(int $token): int

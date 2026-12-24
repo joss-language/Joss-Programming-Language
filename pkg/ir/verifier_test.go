@@ -8,6 +8,26 @@ import (
 	"github.com/jossecurity/joss/pkg/typesystem"
 )
 
+func TestVerifySparseTemporaryIDs(t *testing.T) {
+	p := NewProgram("sparse")
+	fn := NewFunction("main", TypeI64)
+	first := fn.NewTemp(TypeI64, "first")
+	last := fn.NewTemp(TypeI64, "last")
+	last.ID = math.MaxInt - 1
+	fn.NextTempID = math.MaxInt
+	fn.EntryBlock.AddInstruction(&MoveInst{Dest: first, Src: NewConstInt(42, TypeI64)})
+	fn.EntryBlock.AddInstruction(&MoveInst{Dest: last, Src: first})
+	fn.EntryBlock.SetTerminator(&ReturnTerminator{Val: last})
+	p.AddFunction(fn)
+	if err := NewVerifier().Verify(p); err != nil {
+		t.Fatal(err)
+	}
+	fn.EntryBlock.AddInstruction(&MoveInst{Dest: last, Src: first})
+	if err := NewVerifier().Verify(p); err == nil || !strings.Contains(err.Error(), "duplicada") {
+		t.Fatalf("sparse duplicate was not rejected: %v", err)
+	}
+}
+
 func TestVerifyMalformedIR(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string

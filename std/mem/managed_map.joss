@@ -1,5 +1,5 @@
 // Stable header [JOSSMAP!, count, capacity, data]. The arena or collector
-// owns both blocks. Keys are live C strings, values are opaque words.
+// owns both blocks. Keys are text or tagged byte strings, values are opaque words.
 private func __joss_managed_map_new(): int {
     int $header = __joss_managed_alloc(32)
     guard ($header != 0) : {
@@ -41,22 +41,11 @@ private func __joss_managed_map_len(int $map): int {
 }
 
 private func __joss_managed_map_compare(int $left, int $right): int {
-    ($left == $right) ? {
-        return 0
-    }
-    int $a = joss_raw_byte($left)
-    int $b = joss_raw_byte($right)
-    while ($a == $b && $a != 0) {
-        $left++
-        $right++
-        $a = joss_raw_byte($left)
-        $b = joss_raw_byte($right)
-    }
-    return $a - $b
+    return __joss_managed_string_compare($left, $right)
 }
 
 // A miss encodes the insertion point as -(index + 1).
-private func __joss_managed_map_find(int $map, int $key, int $used) : int {
+private func __joss_managed_map_find(int $map, int $key, int $used): int {
     guard ($used > 0 && $key >= 4194304 && $key < 281474976710656) : {
         return - 1
     }
@@ -114,11 +103,20 @@ private func __joss_managed_map_val_at(int $map, int $index): int {
 
 public func __joss_managed_map_get(int $map, int $key): int {
     $key = joss_unbox_value($key)
+    $map = joss_unbox_value($map)
     int $index = __joss_managed_map_find($map, $key, __joss_managed_map_len($map))
     ($index < 0) ? {
         return 0
     }
-    return __joss_managed_map_val_at($map, $index)
+    // The lookup already verified the header, capacity and index. No
+    // allocation or mutation can invalidate the slot between these reads.
+    int $value = 0
+    unsafe {
+        explicit * int $data = $map + 24
+        explicit * int $slot = * $data + $index * 16 + 8
+        $value = * $slot
+    }
+    return $value
 }
 
 private func __joss_managed_map_has(int $key, int $map) : int {

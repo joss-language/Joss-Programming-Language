@@ -20,6 +20,7 @@ func (e *PipelineError) Error() string {
 func (e *PipelineError) Unwrap() error { return e.Err }
 
 type PipelineOptions struct {
+	runtimeRoots                   []string
 	EncryptedEnvironment           []byte
 	DisableComplexityOptimizations bool
 	DisableAutoDP                  bool
@@ -35,6 +36,7 @@ func LowerAndVerify(prepared *analyzer.PreparedProgram, name string, reachabilit
 
 	lowerer := NewLowerer(prepared, reachability)
 	if len(options) != 0 {
+		lowerer.runtimeRoots = options[0].runtimeRoots
 		lowerer.disableComplexityOptimizations = options[0].DisableComplexityOptimizations
 		lowerer.disableAutoDP = options[0].DisableAutoDP
 		lowerer.encryptedEnvironment = options[0].EncryptedEnvironment
@@ -63,6 +65,9 @@ func verifyAndOptimize(program *Program, optimize, complexity bool) error {
 		if err := optimizeProgram(program, complexity); err != nil {
 			return &PipelineError{Stage: "post-optimization verification", Err: err}
 		}
+		// The final pruning checkpoint verifies the entire resulting IR,
+		// including dominance. Nothing mutates it between that check and here.
+		return nil
 	}
 	if err := verifier.Verify(program); err != nil {
 		return &PipelineError{Stage: "verification", Err: err}

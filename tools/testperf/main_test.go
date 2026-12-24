@@ -20,6 +20,24 @@ func TestInterruptedPackageReportsOnlyItsUnfinishedTests(t *testing.T) {
 	}
 }
 
+func TestNativeProgressSurvivesTruncatedStream(t *testing.T) {
+	const events = `{"Action":"pass","Package":"p","Test":"TestDone"}
+{"Action":"run","Package":"p/tests/native","Test":"TestSocket"}
+{"Action":"run","Package":"p/tests/native","Test":"TestSocket/reader"}
+{"Action":"output","Package":"p/tests/native","Test":"TestSocket/reader","Output":"private payload"}
+{"Action":"pass","Package":"p/tests/native","Test":"TestSocket/reader"}`
+	var out strings.Builder
+	_, err := collect(strings.NewReader(events), &out)
+	if err == nil || out.String() != "Running TestSocket\nUnfinished test: p/tests/native/TestSocket\n" {
+		t.Fatalf("truncated stream: %q, %v", out.String(), err)
+	}
+	out.Reset()
+	complete := events + "\n" + `{"Action":"pass","Package":"p/tests/native","Test":"TestSocket"}`
+	if _, err := collect(strings.NewReader(complete), &out); err != nil || out.String() != "Running TestSocket\n" {
+		t.Fatalf("normal completion: %q, %v", out.String(), err)
+	}
+}
+
 func TestAllSubtestsAndMedian(t *testing.T) {
 	const events = `{"Action":"pass","Package":"p","Test":"TestCodec/json","Elapsed":2.4}
 {"Action":"pass","Package":"p","Test":"TestCodec","Elapsed":3}

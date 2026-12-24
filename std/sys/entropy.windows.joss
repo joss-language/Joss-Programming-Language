@@ -1,0 +1,6 @@
+private func __joss_csprng_fill(int $out, int $size): int {
+    guard ($out > 0 && $size > 0 && $size <= 4294967295) : {
+        return - 1
+    }
+    return BCryptGenRandom(0, $out, $size, 2)
+}

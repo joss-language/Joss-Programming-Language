@@ -3,9 +3,11 @@
 package main
 
 import (
+	"crypto/sha256"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -20,8 +22,11 @@ func executable(name string) string {
 	return name
 }
 
-func run(suites bool) (err error) {
+func run(suites bool, reference, output string) (err error) {
 	fmt.Printf("phase 5.2 host %s/%s %s\n", runtime.GOOS, runtime.GOARCH, runtime.Version())
+	if err := verifyEmissionInventory(); err != nil {
+		return err
+	}
 	base, err := filepath.Abs("build")
 	if err != nil {
 		return err
@@ -36,6 +41,11 @@ func run(suites bool) (err error) {
 	defer func() {
 		err = errors.Join(err, removeTemporaryTree(dir))
 	}()
+	if reference != "" {
+		if err := reproduceBootstrap(dir, reference); err != nil {
+			return err
+		}
+	}
 	src := filepath.Join(dir, "src")
 	cache := filepath.Join(dir, "cache")
 	cli := filepath.Join(dir, executable("joss"))
@@ -58,7 +68,34 @@ func run(suites bool) (err error) {
 	if err := isolateCLI(dir); err != nil {
 		return errors.Join(suiteErr, err)
 	}
-	return errors.Join(suiteErr, probe(dir, cli))
+	if err := errors.Join(suiteErr, probe(dir, cli)); err != nil {
+		return err
+	}
+	if output != "" {
+		return exportCLI(cli, output)
+	}
+	return nil
+}
+
+// Export only the isolated, tested executable. Never replace an existing
+// installation or keep a partial file after a failed write.
+func exportCLI(cli, output string) error {
+	src, err := os.Open(cli)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(output, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0700)
+	if err != nil {
+		return err
+	}
+	hash := sha256.New()
+	_, copyErr := io.Copy(io.MultiWriter(dst, hash), src)
+	if err := errors.Join(copyErr, dst.Close()); err != nil {
+		return errors.Join(err, os.Remove(output))
+	}
+	fmt.Printf("isolated CLI: %s, SHA-256 %x\n", output, hash.Sum(nil))
+	return nil
 }
 
 // Windows can briefly retain a handle to a Go cache directory after go test
@@ -90,13 +127,15 @@ func isolateCLI(dir string) error {
 }
 
 func main() {
+	reference := flag.String("bootstrap-reference", "", "rebuild the six JBC1 images from a pinned external Joss in a separate image-free tree")
 	suites := flag.Bool("suites", false, "also run phase 5.2 and native integration tests in the clean tree before removing sources")
+	output := flag.String("out", "", "save the CLI to a new file only after the requested checks pass")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := run(*suites); err != nil {
+	if err := run(*suites, *reference, *output); err != nil {
 		fmt.Fprintln(os.Stderr, "nativeindependence:", err)
 		os.Exit(1)
 	}

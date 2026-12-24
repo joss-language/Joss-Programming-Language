@@ -114,7 +114,7 @@ func TestWindowsSocketImportVisibility(t *testing.T) {
 	var units []analyzer.SourceUnit
 	for _, unit := range std.GetStdlibUnitsForTarget("windows", "amd64") {
 		switch unit.Path {
-		case socketWindowsEvents, socketTLSWindows, socketTLSSource, "<std/sys/win32.joss>":
+		case socketWindowsEvents, socketTLSWindows, socketTLSSource, "<std/sys/win32.joss>", "<std/system/events.joss>", "<std/mem/byte_view.joss>":
 			units = append(units, unit)
 		}
 	}
@@ -127,6 +127,7 @@ func TestWindowsSocketImportVisibility(t *testing.T) {
 		}
 		env := analyzer.NewEnvironment()
 		env.Builtins["check_cancellation"] = analyzer.Callable{Name: "check_cancellation", ReturnType: typesystem.Type{Kind: typesystem.Void}}
+		env.Builtins["__joss_binary_length"] = analyzer.Callable{Name: "__joss_binary_length", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
 		return analyzer.PrepareProgram(append(units, app), env)
 	}
 	for name, imp := range windowsImports {

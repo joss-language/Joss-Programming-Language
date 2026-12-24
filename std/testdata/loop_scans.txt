@@ -48,10 +48,7 @@
 <std/compiler/native.joss>.MachOContainer.emitPrintAndExit substr 1
 <std/compiler/native.joss>.PEContainer.emitFileAndArgvProbe substr 2
 <std/compiler/native.joss>.PEContainer.emitPrintAndExit substr 1
-<std/compiler/native/encoder.joss>.NativeDeclarativeEncoder.resolveBlockLabel __joss_string_byte_at 2
 <std/compiler/native/formats/macho.joss>.NativeMachOGenerator.emit strlen 3
-<std/compiler/native/instruction.joss>.NativeByteBuffer.writeASCII __joss_string_byte_at 2
-<std/compiler/native/instruction.joss>.NativeByteBuffer.writeFixedASCII __joss_string_byte_at 1
 <std/compiler/native/selector.joss>.NativeIRSelector.parseDecimalInt __joss_string_byte_at 1
 <std/database/blueprint.joss>.__joss_host_Schema_table strlen 2
 <std/database/blueprint.joss>.__joss_schema_create strlen 1

@@ -13,11 +13,32 @@ func TestWorkerContextOwners(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", target, err)
 		}
-		if len(p.Functions) != 0 || len(linked.Functions) != 7 {
+		if len(p.Functions) != 0 || len(linked.Functions) != 31 {
 			t.Fatalf("%s: unexpected context functions", target)
+		}
+		for name, source := range map[string]string{
+			"__joss_task_run":      workerTasksSource,
+			"__joss_pool_start":    workerPoolSource,
+			"__joss_pool_stop":     workerPoolSource,
+			"__joss_sched_submit":  schedulerSubmitSource,
+			"__joss_future_notify": futureWaitSource,
+		} {
+			if f := linked.Functions[name]; f == nil || f.SourceFile != source {
+				t.Fatalf("%s: lost runtime entry %s from %s", target, name, source)
+			}
+			for _, symbol := range []string{name, "fn_" + name} {
+				forged := NewProgram("forged")
+				forged.Functions[symbol] = NewFunction(symbol, TypeI64)
+				if _, err := LinkWorkerContext(forged, osName, arch); err == nil {
+					t.Fatalf("%s accepted forged worker entry %s", target, symbol)
+				}
+			}
 		}
 		if again, err := LinkWorkerContext(linked, osName, arch); err != nil || again != linked {
 			t.Fatalf("%s relink: %v", target, err)
+		}
+		if timers, err := LinkWorkerTimer(linked, osName, arch); err != nil || timers.Functions["__joss_timer_service"] == nil {
+			t.Fatalf("%s timer: %v", target, err)
 		}
 		if (osName == "windows") != strings.Contains(linked.Functions["__joss_worker_context_get"].SourceFile, ".windows.") {
 			t.Fatal(target)

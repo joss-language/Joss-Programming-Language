@@ -1,0 +1,56 @@
+extern "C" library "c" {
+private func kqueue(): int
+private func kevent(int $queue, int $changes, int $count, int $records, int $limit, int $timeout): int
+private func __joss_darwin_close_queue(int $fd): int
+}
+
+extern "C" library "" {
+private func fn___joss_process_signal(int $token, int $record): int
+}
+
+private func __joss_process_eventfd(): int {
+    return(kqueue() << 32) >> 32
+}
+
+private func __joss_process_register(int $token): int {
+    ($token == 0) ? {
+        return __joss_posix_io_register(0)
+    }
+    // Prepare the NOTE_TRIGGER record before acquiring the Future lock.
+    int $record = __joss_alloc_leaf_bytes(40)
+    guard ($record != 0) : {
+        throw "NativeProcessError: unavailable notification storage"
+    }
+    unsafe {
+        explicit * int $id = $record
+        (* $id) = $token
+    }
+    return __joss_posix_io_register($record)
+}
+
+private func __joss_process_subscribe(int $queue, int $records, int $count): int {
+    int $result = (kevent($queue, $records, $count, 0, 0, 0) << 32) >> 32
+    return $result < 0 ? __joss_darwin_process_error() : $result
+}
+
+private func __joss_process_poll(int $queue, int $records): int {
+    int $result = (kevent($queue, 0, 0, $records, 2, 0) << 32) >> 32
+    return $result < 0 ? __joss_darwin_process_error() : $result
+}
+
+private func __joss_process_close(int $fd): int {
+    return __joss_darwin_close_queue($fd)
+}
+
+public func __joss_posix_io_signal(int $record): int {
+    ($record >= 4611686018427387904) ? {
+        __joss_file_aio_cancel($record)
+        return 0
+    }
+    int $status = - 1
+    unsafe {
+        explicit * int $token = $record
+        $status = fn___joss_process_signal(* $token, $record + 8)
+    }
+    return $status
+}

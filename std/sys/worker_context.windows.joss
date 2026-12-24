@@ -1,6 +1,7 @@
 extern "win64" library "KERNEL32.dll" {
 private func TlsAlloc(): int
 private func TlsGetValue(int $key): int
+private func SetLastError(int $code): void
 private func TlsSetValue(int $key, int $value): int
 private func TlsFree(int $key): int
 private func CreateThread(int $attributes, int $stack, int $entry, int $context, int $flags, int $id): int
@@ -32,7 +33,15 @@ public func __joss_worker_context_set(int $key, int $context): bool {
 }
 
 public func __joss_worker_context_get(int $key): int {
-    return($key > 0) ? TlsGetValue($key - 1) : 0
+    guard ($key > 0) : {
+        return 0
+    }
+    // Successful TlsGetValue clears the thread error. Exception checks
+    // must not discard a pending Winsock or file error between calls.
+    int $error = GetLastError()
+    int $context = TlsGetValue($key - 1)
+    SetLastError($error)
+    return $context
 }
 
 public func __joss_worker_key_free(int $key): bool {

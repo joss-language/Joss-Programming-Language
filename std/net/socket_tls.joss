@@ -2,6 +2,10 @@ extern "C" library "" {
 private func fn___joss_tls_step(int $socket, int $address, int $size, int $operation): int
 }
 
+public func __joss_socket_tls_once(int $socket, int $address, int $size, int $operation): int {
+    return fn___joss_tls_step($socket, $address, $size, $operation)
+}
+
 // Retry only WANT_READ and WANT_WRITE. The adapter keeps both the socket
 // and the buffer alive across waits and owns the cancellation resource.
 public func __joss_socket_tls_retry(int $socket, int $address, int $size, int $operation, int $fds): int {

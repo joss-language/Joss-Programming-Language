@@ -39,7 +39,8 @@ jobs:
         with:
           repository: ${{ vars.PHASE52_JOSSECURITY_REPOSITORY }}
           ref: ${{ vars.PHASE52_JOSSECURITY_SHA }}
-          token: ${{ secrets.PHASE52_JOSSECURITY_READ_TOKEN }}
+          ssh-key: ${{ secrets.PHASE52_JOSSECURITY_DEPLOY_KEY }}
+          ssh-strict: true
           path: ejemplos/Joss-Red-JosSecurity
           persist-credentials: false
       - uses: actions/setup-go@v5
@@ -62,21 +63,45 @@ jobs:
           fi
       - name: Test independence checks
         run: go test -count=1 ./tools/nativeindependence ./tools/backendseed ./pkg/ir
-      - name: Verify pinned JBC1 seeds
+      - name: Exercise JIT page permissions, code publication and release
+        if: ${{ !cancelled() }}
+        run: go test -count=4 -timeout=3m ./pkg/jit
+      - name: Verify pinned JBC1 images
         if: ${{ !cancelled() }}
         run: go run ./tools/backendseed --check
       - name: Exercise JIT and AOT events and platform imports
         if: ${{ !cancelled() }}
         run: go test -v -count=1 -timeout=8m ./pkg/backend/native -run '^Test(Phase52(Unix|Windows)ChannelSignalBeforeWait|Phase52WindowsSQLiteSystemImport|WireListenerLinksTransitiveOwners|JITImports.*)$'
+      - name: Check register lifetimes, executable parity and FFI argument placement
+        if: ${{ !cancelled() }}
+        run: go test -v -count=1 -timeout=5m ./pkg/backend/native ./tests/native -run '^Test(Phase52ExecutableOnlyMatchesTrace|Differential_RegisterLifetimes|Differential_MixedOrderingAndBooleanText|NativeExternFloatingArguments|SysVExternClassifiesRegistersAndSpillsOverflowArgs|AAPCS64ExternClassifiesRegistersAndSpillsOverflowArgs)$'
       - name: Check binary streams, environment, SQLite and listener cleanup
         if: ${{ !cancelled() }}
         run: go test -v -count=1 -timeout=15m ./tests/native ./cmd/joss -run '^Test(NativeBinaryStreams|Differential_FileBytes|WindowsEnvironmentLeafIsolation|Phase52EnvironmentAndTimer|Differential_TimerUnits|Native_GranDB_RealSQLiteCRUD|NativeSocketListenHonorsIPv4Host|NativeSocketListenReleasesFailedBindDescriptors|PrepareServerDatabaseDefaultsToSQLite)$'
       - name: Check worker context and buffered channels independently of task launch
         if: ${{ !cancelled() }}
-        run: go test -v -count=1 -timeout=5m ./tests/native -run '^Test(NativeWorkerContextLifecycle|NativeWorkerThreadIsolation|NativeClassTagLiteralIdentity|NativeSharedRequestPromotion|Differential_ChannelRequestPublication|Differential_ChannelBufferedSelect)$'
+        run: go test -v -count=1 -timeout=5m ./tests/native -run '^Test(NativeWorkerContextLifecycle|NativeWorkerThreadIsolation|NativeWorkerPoolWakeAndShutdown|NativeClassTagLiteralIdentity|NativeSharedRequestPromotion|Differential_ChannelRequestPublication|Differential_ChannelBufferedSelect)$'
       - name: Check parallel tasks and channel lifecycle
         if: ${{ !cancelled() }}
-        run: go test -v -count=1 -timeout=8m ./tests/native -run '^Test(Native_ParallelAsyncAwaitMatchesReference|Differential_NativeChannelLifecycle)$'
+        run: go test -v -count=1 -timeout=8m ./tests/native -run '^Test(Native_ParallelAsyncAwaitMatchesReference|Differential_NativeChannelLifecycle|Differential_NativeChannelSelect|Differential_ActiveTaskCount|Differential_CancelWithoutWorker|Differential_NativeFutureCancellation|Native_ConcurrentAwaitSharesFutureResult|TaskTimerLifetime)$'
+      - name: Verify linked child cleanup on Linux
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: go test -count=1 -timeout=1m ./cmd/joss -run '^TestNativeChildExitsWithLauncher$'
+      - name: Verify worker socket bindings and file owners
+        if: ${{ !cancelled() }}
+        run: go test -count=1 ./pkg/ir -run '^Test(WorkerSocketBindings|WindowsTaskStreamOwners|WorkerContextOwners)$'
+      - name: Cancel blocked socket operations
+        if: ${{ !cancelled() }}
+        run: go test -v -count=1 -timeout=5m ./tests/native -run '^TestNative_CancelBlockedTCP(Accept|Send)$'
+      - name: Verify connection reuse, TLS cancellation and file cleanup
+        if: ${{ !cancelled() }}
+        run: go test -v -count=1 -timeout=5m ./tests/native -run '^Test(Native_CancelBlocked(TCPRead|TLSRead|TLSHandshake)|NativeFileStreamCancellationPreservesHandleAndData|NativeProcessWaitCancellation)$'
+      - name: Check cold WebSocket startup and recoverable exceptions
+        if: ${{ !cancelled() }}
+        run: go test -v -count=1 -timeout=6m ./tests/native -run '^Test(NativeWebSocketConnectionCallbacks|NativeSharedTraceParity|Native_UncaughtThrowExitParity|Differential_ParkedExceptionLifetime)$'
+      - name: Check emitted timer symbols across all targets
+        if: ${{ !cancelled() && matrix.host == 'linux/amd64' }}
+        run: go test -v -count=1 -timeout=5m ./tests/native -run '^Test(TaskTimerTargetMatrix|SynchronousTimerStaticELF)$'
       - name: Build without legacy emitters and exercise isolated CLI
         if: ${{ !cancelled() }}
         run: go run ./tools/nativeindependence -suites

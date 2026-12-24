@@ -16,7 +16,7 @@ public func __joss_sched_queue_push(int $headSlot, int $tailSlot, int $task, int
     return 1
 }
 
-private func __joss_sched_queue_pop(int $headSlot, int $tailSlot): int {
+public func __joss_sched_queue_pop(int $headSlot, int $tailSlot): int {
     int $first = 0
     unsafe {
         explicit * int $head = $headSlot

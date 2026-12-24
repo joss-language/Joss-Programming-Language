@@ -1,12 +1,12 @@
 extern "C" library "" {
-private func __joss_sched_start_worker(): int
+public func __joss_sched_start_worker(): int
 private func __joss_sched_wake_one(): void
 }
 
-// Queue words: head, tail, live workers, idle workers. The caller owns
+// Queue words: head, tail, non-parked workers, idle workers. The caller owns
 // the task until publication. Never hold the queue lock while waking a
 // worker or querying the OS for process affinity.
-private func __joss_sched_submit(int $queue, int $task, int $capacity, int $semaphore): int {
+public func __joss_sched_submit(int $queue, int $task, int $capacity, int $semaphore): int {
     int $published = 0
     int $wake = 0
     unsafe {

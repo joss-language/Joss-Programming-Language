@@ -22,10 +22,21 @@ unsafe {
     } catch ($e) {
         print(str_contains(strval($e), "asynchronous file operation unavailable"))
     }
+    try {
+        print(joss_file_ring_load32(0))
+    } catch ($e) {
+        print(str_contains(strval($e), "asynchronous file operation unavailable"))
+    }
+    try {
+        joss_file_ring_store32(0, 1)
+        print(false)
+    } catch ($e) {
+        print(str_contains(strval($e), "asynchronous file operation unavailable"))
+    }
 }
 `
 	out, stderr := compileAndRunNativeMemoryProbe(t, "<std/sys/os.joss>", source)
-	if strings.Join(strings.Fields(out), " ") != "true true true true true true" || stderr != "" {
+	if strings.Join(strings.Fields(out), " ") != "true true true true true true true true" || stderr != "" {
 		t.Fatalf("inactive file I/O stdout=%q stderr=%q", out, stderr)
 	}
 }

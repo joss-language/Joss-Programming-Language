@@ -2,9 +2,6 @@
 // C only switches the thread-local arena context; ownership, TTL, cloning,
 // locking and deterministic snapshot destruction are controlled here.
 extern "C" library "" {
-public func joss_owned_scope_begin(): int
-public func joss_owned_scope_end(int $scope): void
-public func joss_owned_scope_destroy(int $scope): void
 public func joss_req_arena_pause(): bool
 public func joss_req_arena_resume(bool $previous): void
 public func fn_Mutex_new(): int

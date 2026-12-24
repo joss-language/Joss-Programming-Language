@@ -1,0 +1,65 @@
+extern "C" library "" {
+private func fn___joss_file_aio_wait(int $block, bool $write, int $syscallBase): int
+}
+
+extern "C" library "c" {
+private func aio_return(int $block): int
+}
+
+private func __joss_file_aio_active(): bool {
+    return joss_task_cancel_address() != 0
+}
+
+private func __joss_file_aio_append(int $stream): bool {
+    int $base = joss_abi_arm64() ? 0 : 33554432
+    int $flags = __joss_syscall($base + 92, $stream - 1, 3, 0)
+    return $flags >= 0 && __joss_bit_and($flags, 8) != 0
+}
+
+private func __joss_file_aio_transfer(int $fd, int $position, int $buffer, int $size, bool $write): int {
+    int $block = __joss_alloc_leaf_bytes(88)
+    guard ($block != 0) : {
+        throw "NativeFileError: cannot allocate asynchronous transfer"
+    }
+    unsafe {
+        explicit * int $descriptor = $block
+        explicit * int $offset = $block + 8
+        explicit * int $data = $block + 16
+        explicit * int $length = $block + 24
+        (* $descriptor) = $fd
+        (* $offset) = $position
+        (* $data) = $buffer
+        (* $length) = $size
+    }
+    return fn___joss_file_aio_wait($block, $write, joss_abi_arm64() ? 0 : 33554432)
+}
+
+private func __joss_file_aio_suspend(int $list): int {
+    int $base = joss_abi_arm64() ? 0 : 33554432
+    return __joss_syscall($base + 315, $list, 1, 0)
+}
+
+// The libc entry preserves the distinction between a short transfer
+// and an error indicated by the carry flag on both Darwin ABIs.
+private func __joss_file_aio_result(int $block): int {
+    return aio_return($block)
+}
+
+public func __joss_file_aio_cancel(int $record): void {
+    int $block = $record - 4611686018427387904
+    int $base = joss_abi_arm64() ? 0 : 33554432
+    unsafe {
+        explicit * int $descriptor = $block
+        __joss_syscall($base + 316, * $descriptor, $block)
+    }
+}
+
+private func __joss_file_aio_release(int $token): void {
+    ($token >= 4611686018427387904) ? {
+        __joss_file_aio_cancel($token)
+    }
+    joss_future_wait_unlock()
+    ($token != 0 && $token < 4611686018427387904) ? {
+        throw "NativeFileError: invalid asynchronous cancellation record"
+    }
+}

@@ -7,7 +7,7 @@ private func WideCharToMultiByte(int $page, int $flags, int $input, int $count, 
 }
 
 extern "C" library "" {
-private func __joss_win_wait_process(int $process): int
+private func __joss_win_wait_process(int $process, int $records): int
 }
 
 public func __joss_process_command(string $command): string {
@@ -53,7 +53,9 @@ public func joss_process_run(int $command): int {
     int $completed = 0
     unsafe {
         CloseHandle($thread)
-        $wait = __joss_win_wait_process($process)
+        // CreateProcessA has consumed the path. Reuse its first two aligned
+        // words for the process and cancellation handles until the wait ends.
+        $wait = __joss_win_wait_process($process, $path)
         ($wait == 0) ? {
             $completed = __joss_win_GetExitCodeProcess($process, $exitCode)
         }

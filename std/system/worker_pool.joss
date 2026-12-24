@@ -1,0 +1,187 @@
+// The queue starts with the four words used by scheduler_submit. The next
+// four words own the workers, idle list, shutdown flag and wait record pool. Contexts
+// remain allocated until their OS thread has joined.
+// Caller holds the scheduler lock. A worker must acquire it before dequeue.
+public func __joss_pool_start(int $queue, int $entry, int $key): int {
+    guard ($queue != 0 && $entry != 0 && $key > 0) : {
+        return 0
+    }
+    unsafe {
+        explicit * int $stop = $queue + 48
+        (* $stop != 0) ? {
+            return 0
+        }
+        int $started = joss_channel_event_new()
+        guard ($started != 0) : {
+            return 0
+        }
+        int $ctx = __joss_os_alloc_pages(4096)
+        guard ($ctx != 0) : {
+            joss_channel_event_destroy($started)
+            return 0
+        }
+        // The active Future occupies offset zero.
+        explicit * int $owner = $ctx + 8
+        explicit * int $tls = $ctx + 16
+        explicit * int $handle = $ctx + 24
+        explicit * int $next = $ctx + 32
+        explicit * int $workers = $queue + 32
+        explicit * int $ready = $ctx + 352
+        explicit * int $status = $ctx + 360
+        (* $ready) = $started
+        (* $owner) = $queue
+        (* $tls) = $key
+        int $thread = __joss_worker_launch($entry, $ctx)
+        ($thread != 0) ? {
+            joss_channel_event_wait($started)
+        }
+        joss_channel_event_destroy($started)
+        guard ($thread != 0 && * $status == 1) : {
+            ($thread != 0 &&!__joss_worker_join($thread)) ? {
+                throw "NativeWorkerError: could not join rejected worker"
+            }
+            (__joss_os_free_pages($ctx, 4096) != 0) ? {
+                throw "NativeWorkerError: unable to release failed launch"
+            }
+            return 0
+        }
+        (* $handle) = $thread
+        (* $next) = * $workers
+        (* $workers) = $ctx
+    }
+    return 1
+}
+
+// The submitter still holds the scheduler lock. Signal readiness before
+// entering any queue operation so failed TLS setup cannot strand a Future.
+public func __joss_pool_bind(int $ctx) : bool {
+    bool $bound = false
+    unsafe {
+        explicit * int $key = $ctx + 16
+        explicit * int $ready = $ctx + 352
+        explicit * int $status = $ctx + 360
+        $bound = __joss_worker_context_set(* $key, $ctx)
+        (* $status) = $bound ? 1 : - 1
+        joss_channel_event_signal(* $ready)
+    }
+    return $bound
+}
+
+// Check the queue again under the lock. A publisher can race with event
+// allocation. In that case no subscription or wake credit is needed.
+public func __joss_pool_wait(int $ctx) : bool {
+    int $event = joss_channel_event_new()
+    guard ($event != 0) : {
+        throw "NativeWorkerError: unable to allocate wake event"
+    }
+    bool $wait = false
+    bool $again = false
+    unsafe {
+        explicit * int $owner = $ctx + 8
+        int $queue = * $owner
+        explicit * int $pending = $queue
+        explicit * int $idle = $queue + 24
+        explicit * int $head = $queue + 40
+        explicit * int $stop = $queue + 48
+        explicit * int $link = $ctx + 40
+        explicit * int $wake = $ctx + 48
+        joss_sched_event_lock()
+        $again = * $pending != 0 || * $stop == 0
+        ($again && * $pending == 0) ? {
+            (* $wake) = $event
+            (* $link) = * $head
+            (* $head) = $ctx
+            (* $idle) = * $idle + 1
+            $wait = true
+        }
+        joss_sched_event_unlock()
+        ($wait) ? {
+            joss_channel_event_wait($event)
+            // The signaler releases the lock after finishing with the event.
+            joss_sched_event_lock()
+            (* $wake) = 0
+            joss_sched_event_unlock()
+        }
+    }
+    joss_channel_event_destroy($event)
+    return $again
+}
+
+// Caller holds the scheduler lock. Only removal transfers the wake credit.
+private func __joss_pool_signal(int $queue) : bool {
+    unsafe {
+        explicit * int $head = $queue + 40
+        int $ctx = * $head
+        guard ($ctx != 0) : {
+            return false
+        }
+        explicit * int $idle = $queue + 24
+        explicit * int $link = $ctx + 40
+        explicit * int $wake = $ctx + 48
+        (* $head) = * $link
+        (* $link) = 0
+        (* $idle) = * $idle - 1
+        joss_channel_event_signal(* $wake)
+    }
+    return true
+}
+
+public func __joss_pool_wake(int $queue): void {
+    joss_sched_event_lock()
+    __joss_pool_signal($queue)
+    joss_sched_event_unlock()
+}
+
+// One shutdown owner. Never wait for a worker while holding the queue lock.
+public func __joss_pool_stop(int $queue): bool {
+    bool $ok = true
+    unsafe {
+        explicit * int $stop = $queue + 48
+        explicit * int $workers = $queue + 32
+        explicit * int $live = $queue + 16
+        joss_sched_event_lock()
+        (* $stop) = 1
+        while (__joss_pool_signal($queue)) {
+            // Drain the idle list before joining the first worker.
+        }
+        joss_sched_event_unlock()
+        while (* $workers != 0) {
+            int $ctx = * $workers
+            explicit * int $next = $ctx + 32
+            explicit * int $handle = $ctx + 24
+            guard (__joss_worker_join(* $handle)) : {
+                return false
+            }
+            (* $workers) = * $next
+            (__joss_os_free_pages($ctx, 4096) != 0) ? {
+                $ok = false
+            }
+        }
+        (* $live) = 0
+        // Only after every worker has joined are all 32-byte wait records
+        // back on the free list. Collect the page heads before unmapping:
+        // the next record can be on a page visited earlier in this walk.
+        explicit * int $free = $queue + 56
+        int $record = * $free
+        (* $free) = 0
+        int $pages = 0
+        while ($record != 0) {
+            explicit * int $link = $record
+            int $following = * $link
+            (__joss_bit_and($record, 4095) == 0) ? {
+                (* $link) = $pages
+                $pages = $record
+            }
+            $record = $following
+        }
+        while ($pages != 0) {
+            int $page = $pages
+            explicit * int $link = $page
+            $pages = * $link
+            (__joss_os_free_pages($page, 4096) != 0) ? {
+                $ok = false
+            }
+        }
+    }
+    return $ok
+}

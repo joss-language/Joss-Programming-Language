@@ -150,6 +150,11 @@ func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[strin
 		if err := ir.VerifyCollectorOwners(prog); err != nil {
 			return nil, err
 		}
+		withProbe, err := ir.LinkCollectorProbe(prog, target.OS)
+		if err != nil {
+			return nil, err
+		}
+		prog = withProbe
 	}
 	calls, _ := indexImageCalls(prog)
 	linked, err := ir.LinkScalarMath(prog, func(names ...string) bool {
@@ -179,7 +184,7 @@ func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[strin
 		prog = linked
 	}
 	if target.OS != "windows" && !programUsesAny(prog, "fn_async", "fn_await") && programUsesAny(prog, "fn_sleep", "fn_usleep") {
-		prog, err = ir.LinkPOSIXTimer(prog)
+		prog, err = ir.LinkPOSIXTimer(prog, target.OS, target.Arch)
 		if err != nil {
 			return nil, err
 		}
@@ -221,6 +226,10 @@ func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[strin
 			if err != nil {
 				return nil, err
 			}
+			prog, err = ir.LinkWorkerTimer(prog, target.OS, target.Arch)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	if programUsesAny(prog, "Socket_tcp", "fn_Socket_tcp", "Socket_tls", "fn_Socket_tls") {
@@ -255,8 +264,32 @@ func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[strin
 			return nil, err
 		}
 	}
+	if programUsesAny(prog, "joss_file_ring_slot", "joss_file_ring_event", "joss_file_ring_setup", "joss_file_ring_enter", "joss_file_ring_register", "joss_file_ring_poll", "joss_file_ring_load32", "joss_file_ring_store32", "joss_darwin_file_aio_append", "joss_darwin_file_aio_transfer") {
+		prog, err = ir.LinkInactiveFileIO(prog)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if (usesLinuxIOCancellation(target, prog) && programUsesAny(prog, "joss_file_ring_slot")) || usesDarwinFileAIO(target, prog) {
+		prog, err = ir.LinkPOSIXTaskStreams(prog, target.OS, target.Arch)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if usesFileTransferOwner(target, prog) {
+		if target.OS == "windows" {
+			prog, err = ir.LinkWindowsTaskStreams(prog)
+			if err != nil {
+				return nil, err
+			}
+		}
 		prog, err = ir.LinkFileTransfer(prog, target.OS, target.Arch)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if programUsesAny(prog, "joss_csprng_bytes") {
+		prog, err = ir.LinkEntropy(prog, target.OS, target.Arch)
 		if err != nil {
 			return nil, err
 		}
@@ -266,8 +299,17 @@ func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[strin
 		if err != nil {
 			return nil, err
 		}
+		prog, err = ir.LinkPOSIXProcessLaunch(prog, target.OS, target.Arch, usesLinkedProcessCancellation(target, prog))
+		if err != nil {
+			return nil, err
+		}
 	}
-	if usesProcessEvents(target, prog) {
+	if target.OS == "windows" && programUsesAny(prog, "__joss_win_wait_process") {
+		prog, err = ir.LinkWindowsProcessWait(prog, usesWindowsIOCancellation(target, prog))
+		if err != nil {
+			return nil, err
+		}
+	} else if usesProcessEvents(target, prog) {
 		prog, err = ir.LinkProcessEvents(prog, target.OS, target.Arch)
 		if err != nil {
 			return nil, err
@@ -299,6 +341,12 @@ func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[strin
 		prog, err = ir.LinkChannelEvents(prog, target.OS)
 		if err != nil {
 			return nil, err
+		}
+		if target.OS == "linux" || target.OS == "android" {
+			prog, err = ir.LinkLinuxPipe(prog)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 	integer, floating := numericTextUses(prog)

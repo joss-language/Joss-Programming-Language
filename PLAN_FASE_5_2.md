@@ -2,13 +2,60 @@
 
 Este plan busca demostrar que el backend nativo escrito en Joss puede compilar y ejecutar el producto sin depender funcionalmente del emisor manual de Go. La fase 6 solo comenzará después de superar esta puerta con evidencia reproducible de JIT, AOT, ABI, runtime y destinos soportados.
 
-## Relevo del 23 de diciembre de 2026 (UTC)
+## Validación del 24 de diciembre de 2026 (UTC)
+
+| Caso | Causa y corrección | Evidencia local |
+|---|---|---|
+| JosSecurity `ac78b82e` | El acceso por byte repetía la medición de una cadena de 174.605 bytes. El lector JNB1 usa una vista y el compilador libera el ámbito al finalizar. | En el árbol aislado de Windows AMD64, seis compilaciones, inspección y HTTP local pasaron en 173,41 s. La compilación cruzada no acredita la ejecución en los otros cinco hosts. |
+| WebSocket | El selector usa índices para parámetros y registros. La salida AOT omite la traza cuando solo se pide el ejecutable. | En la misma entrada de 6.301.704 bytes, la mediana de cuatro compilaciones del backend bajó de 3,98 a 3,33 s con idénticos bytes. La prueba real de conexiones y cierre pasó en ambos modos con el plazo original. |
+| Memoria y sesiones | El destino indirecto y el entorno de captura se conservan durante el cambio de tarea. | Diez pasadas de `TestNative_CacheSnapshotSurvivesRequestReset` por host en Windows AMD64 y Ubuntu AMD64 bajo WSL. |
+| Independencia | La exportación de arranque excluye las imágenes de entrada. La del producto admite la imagen de su host y una lista explícita de archivos del backend y del JIT. | Las seis imágenes y el manifiesto se reprodujeron byte a byte. El primer pase aislado de esta revisión en Windows AMD64 completó 77 pruebas principales, 182 con subpruebas, sin omisiones. Los ocho comandos funcionaron tras retirar fuentes, imágenes en disco y caché de Go. |
+| Publicación JIT | Linux ARM64 usa la transición única de páginas anónimas privadas a RX. Darwin ARM64 exige el símbolo del sistema. | Cuatro pasadas de `./pkg/jit` por host en Windows AMD64, Linux AMD64 y Linux ARM64 bajo QEMU. Compilación cruzada de las pruebas para los otros tres hosts. |
+| Android ARM64 | La espera síncrona requería el cargador de Bionic. Se trasladó la llamada física a `std/sys/timer.linux.joss`. | QEMU en Linux ejecutó los ocho ELF sin intérprete. Pasaron límites, sistemas, temporizador, bytes, truncamiento, transferencia, crecimiento y búfer. Pendiente la prueba en Android. |
+
+### Reproducción desde la raíz
+
+Usar la revisión fijada de JosSecurity en `ejemplos/Joss-Red-JosSecurity` y el ejecutable externo cuya identidad verifica `migration/native-reference.json`. En PowerShell, definir `$ref` con su ruta. El destino de `-out` debe ser nuevo. Para verificar únicamente el producto con su imagen declarada, omitir `-bootstrap-reference $ref`.
+
+```powershell
+go run ./tools/backendseed --check
+go run ./tools/nativeinventory --check
+go run ./tools/nativeinventory --matrix --check
+go run ./tools/nativeindependence -bootstrap-reference $ref -suites -out "$env:TEMP\joss-52.exe"
+go test -count=4 ./pkg/jit
+go test -count=10 -timeout=5m ./tests/native -run '^TestNative_CacheSnapshotSurvivesRequestReset$'
+go test -count=1 ./tests/native -run '^Test(SynchronousTimerStaticELF|TaskTimerTargetMatrix)$'
+```
+
+La CI general separa el paquete nativo con dos filtros complementarios sobre `^TestNative`. En Windows se enumeraron 225 pruebas con ese prefijo y otras 269. Los demás paquetes pasan completos. El registro identifica la última prueba iniciada y falla si termina con casos abiertos. La verificación de independencia rechaza las pruebas obligatorias omitidas o ausentes.
+
+**Pendiente** · Validar los seis hosts de escritorio y los tres flujos en la misma revisión de `main`. Retirar al terminar la credencial temporal de lectura de JosSecurity y el secreto de Actions. La retirada física del resto del emisor inactivo pertenece a la fase 6.
+
+## Historial del 23 de diciembre de 2026 (UTC)
 
 En `4b8b0ab0`, [CI](https://github.com/josprox/Joss-Programming-Language/actions/runs/51227808534) pasó seis compilaciones cruzadas. El paquete `tests/native` registró 2700 s en macOS ARM64 y Linux AMD64. Se canceló la ejecución mientras Windows seguía en pruebas. El registro no identifica qué prueba quedó activa. [Independencia](https://github.com/josprox/Joss-Programming-Language/actions/runs/51227755565) y [Memory Safety](https://github.com/josprox/Joss-Programming-Language/actions/runs/51227813416) fallaron. Sigue abierta la fase 5.2.
 
 En Windows AMD64, con un límite local de 60 s para cada ejecutable de las sondas de memoria, `TestNative_CacheSnapshotSurvivesRequestReset` agotó el plazo. También fallaron sesiones, recolección con arena activa, mapas dispersos y diagnóstico de memoria. Pasaron el rearme del watchdog y `go test ./tools/testperf -count=1`. El siguiente paso es aislar la operación bloqueada entre el guardado y la recuperación de la caché a través del reinicio de petición y repetir estas pruebas antes de volver a ejecutar la matriz. Falta verificar si la causa coincide en los runners.
 
 ### Avance local sobre 4b8b0ab0
+
+#### Relevo tras d150e68f
+
+**Última comprobación web**. Con el lector nuevo, el tutorial detectó `fn_fn_Model_registerClass`. El emisor recibía una etiqueta ya prefijada para una función declarada en IR. Tras resolver el nombre antes de la selección, pasó `TestNativeWebApp_TutorialWeb_LiveHTTP` en 61,57 s con compilación Windows AMD64 y ARM64 y ejecución AMD64. Pasaron `TestWireDirectCallNames`, `TestWireListenerLinksTransitiveOwners`, el aislamiento de closures y las cancelaciones de lectura y envío. WebSocket pasó en build y al compilar para Linux ARM64. En run agotó el plazo de 8 s. La corrida previa de JosSecurity agotó el límite de 12 min del grupo dentro de la llamada al backend. Repetir por separado con el nuevo lector.
+
+En Windows AMD64 pasaron la cancelación de lectura, aceptación y envío TCP, el cierre de eventos y la prueba de archivos con E/S superpuesta. WebSocket pasó como ejecutable y por compilación cruzada Linux ARM64. En modo `run` superó el límite de arranque. JosSecurity alcanzó la compilación Windows AMD64 sin completar el primer destino en cinco minutos.
+
+El lector JNB1 conserva una vista de bytes de la solicitud y copia solo las cadenas leídas. El adaptador del compilador externo anterior a JossByteView queda en `tools/backendseed/testdata/bootstrap.joss`. El compilador de referencia y la autocompilación Windows AMD64 coincidieron en `3579dce47f4ca1368cae7bc6483d7d5a70c084ff4a48f094bc9aaf2a9a221ad1`. Pasaron la generación de seis destinos, `backendseed --check`, `TestNativeWireReaderTruncatedStrings`, `TestPhase50_NegativeVerifierAndWireValidation` y las pruebas de decodificación JBC1. Sigue pendiente medir el arranque web con este lector.
+
+Con el destino de las llamadas indirectas en la pila y el entorno de captura por trabajador, Windows AMD64 pasó `TestDifferential_WorkerNestedClosureIsolation`, lectura y envío TCP cancelables en ambos modos y WebSocket en AOT. WebSocket también compiló para Linux ARM64. En Windows, `run` superó el plazo de ocho segundos para abrir el puerto. La captura del error de Winsock se conserva al consultar TLS. Pasaron por separado la aceptación cancelable y la recolección durante la aceptación y la lectura.
+
+En Ubuntu AMD64 bajo WSL pasaron el ciclo de vida de canales, la cuenta de tareas, la duración del temporizador y el envío TCP en ambos modos. Lectura y aceptación TCP pasaron en AOT. Repetir `run`, la espera compartida, la cancelación y la selección de canales sin regenerar en paralelo. El proceso enlazado que sobrevivía al CLI retenía la tubería de salida. Pasó `TestNativeChildExitsWithLauncher` tras asociar su vida al hilo lanzador en Linux.
+
+En Windows AMD64 pasaron `TestDifferential_NativeChannelLifecycle`, `TestDifferential_ActiveTaskCount`, `TestDifferential_CancelWithoutWorker`, `TestDifferential_AwaitPreservesStrictResultTypes`, `TestDifferential_NativeFutureCancellation`, `TestNative_ConcurrentAwaitSharesFutureResult` y `TestTaskTimerLifetime`. La excepción del trabajador conserva su etiqueta original mediante una lectura `explicit * mixed`. Cada suscriptor comprueba su propia cancelación después de retirar el registro de espera.
+
+JBC1 v2 devuelve los símbolos reales de texto de AOT. El lector conserva v1 y rechaza símbolos inválidos. Pasaron `TestDecodeJossBackendResponse*` y `TestTaskTimerTargetMatrix` para Windows, Linux y macOS en AMD64 y ARM64, además de Android ARM64. La matriz inspecciona la compilación. No ejecuta los siete binarios.
+
+La revisión posterior del selector para esperas de E/S reprodujo el punto fijo Windows AMD64 `385784592fe3d755df817673351fb2fe5bf9870149cede9e9bc5a9d30f792034`. Pasó `TestWorkerSocketBindings` en los siete destinos. Falta ejecutar las pruebas TCP, verificar la recuperación del GC y repetir las suites de aislamiento y CI antes de avanzar. El límite de cuatro segundos de las 64 tareas se mantiene.
 
 La traza de Windows AMD64 mostró que el primer guardado recibía un ámbito nulo y la lectura siguiente se detenía al adquirir el mutex. El selector pasaba la dirección del estado en lugar del tamaño de página o del ámbito solicitado. Además el mutex se asignaba en la arena de la petición. Se separaron las asignaciones del heap y la arena y se conectó el cierre de la petición con las funciones de Joss. La causa de los tiempos agotados de la ejecución remota anterior sigue sin traza concluyente.
 
@@ -25,9 +72,11 @@ La traza de Windows AMD64 mostró que el primer guardado recibía un ámbito nul
 
 La herramienta de independencia muestra el nombre de cada prueba al arrancar. Las pruebas de canales separan la publicación entre peticiones y la selección con búfer de la prueba integral con tareas suspendidas. Una prueba omitida o ausente impide certificar la suite.
 
-La primera ejecución aislada de esta revisión falló en tareas paralelas, canales con tareas, WebSocket, tutorial HTTP y JosSecurity. Para reproducir JosSecurity, `-suites` descarga las dependencias de prueba desde las publicaciones de GitHub de joss-language en el árbol temporal. Comprueba el SHA-256 y la clave de firma de `joss.lock`, la firma Ed25519 y el nombre antes de escribir cada paquete. No se copian plugins locales. Las cuatro descargas se verificaron con `JOSS_TEST_FIXTURE_DOWNLOADS=1` y `go test ./tools/nativeindependence -count=1`. Falta volver a ejecutar el proyecto aislado.
+La primera ejecución aislada de esta revisión falló en tareas paralelas, canales con tareas, WebSocket, tutorial HTTP y JosSecurity. Para reproducir JosSecurity, `-suites` descarga las dependencias de prueba desde las publicaciones de GitHub de joss-language en el árbol temporal. Comprueba el SHA-256 y la clave de firma de `joss.lock`, la firma Ed25519 y el nombre antes de escribir cada paquete. No se copian plugins locales. Las cuatro descargas se verificaron con `JOSS_TEST_FIXTURE_DOWNLOADS=1` y `go test ./tools/nativeindependence -count=1`. En la segunda ejecución aislada, en `d150e68f`, JosSecurity ya superó el análisis semántico. Su compilación se detuvo al enlazar la E/S cancelable, igual que HTTP y WebSocket. Pasaron las suites del backend y del arranque, se retiraron las fuentes y la caché y se ejecutaron las pruebas del CLI aislado.
 
-La regeneración usa el ejecutable de referencia verificado de `296cb7ae` y comprueba el punto fijo. Los archivos generados actuales siguen siendo artefactos de transición. No se ha certificado una compilación aislada independiente ni se ha alcanzado el umbral del 90 %.
+Tras ese commit, Windows AMD64 y Ubuntu WSL AMD64 pasaron `TestNative_ParallelAsyncAwaitMatchesReference`, `TestDifferential_NativeChannelForeach`, `TestNativeWorkerPoolWakeAndShutdown`, `TestFutureLaunchRollback` y `TestSchedulerSubmissionProtocol`. La imagen Windows AMD64 reprodujo el hash `03b2033998a86a1ff988f3a50fdf45ec83224079fad3635549dd0a89f0f1fbc7`. En los dos hosts fallaron el ciclo de vida de canales, la selección concurrente y la reutilización de hilos con tareas dormidas al faltar `__joss_timer_enqueue`. Verificar la nueva cola de temporizadores y las raíces de tareas suspendidas antes de repetir la suite aislada.
+
+En ese momento todavía faltaban la exportación sin imágenes de entrada y las pruebas aisladas. Los resultados posteriores figuran al inicio de este registro.
 
 ## Plan de recuperación de 5.2
 
@@ -38,7 +87,7 @@ Trabajar directamente en `main`. Implementar las reglas compartidas en Joss Nati
 ### 1. Identificar la operación que se detiene
 
 - [ ] Validar los cambios locales de `tools/testperf` y del límite por proceso en `tests/native/memory_leak_guard_test.go`. Simular un proceso detenido y comprobar que queda identificado, termina sin hijos pendientes y la prueba falla. Conservar la última operación y la traza sin registrar secretos.
-- [ ] Ejecutar primero en Windows AMD64, desde la raíz, y repetir en Linux. El límite de dos minutos incluye compilación y ejecución del paquete de prueba. La sonda tiene su propio límite de 60 s.
+- [x] Ejecutar primero en Windows AMD64, desde la raíz, y repetir en Linux. El límite de dos minutos incluye compilación y ejecución del paquete de prueba. La sonda tiene su propio límite de 60 s.
 
 ```powershell
 go test ./tools/testperf -count=1
@@ -46,13 +95,13 @@ go test ./tests/native -run '^TestNative_CacheSnapshotSurvivesRequestReset$' -co
 ```
 
 - [ ] Marcar temporalmente entrada y salida de cada operación en `std/system/cache.joss` y `std/http/runtime_helpers.joss`. En la primera petición guardar un mapa con claves largas y cerrar la petición. En la segunda, reservar memoria para forzar reutilización, recuperar «original», borrar la clave y comprobar su ausencia. Comparar JIT y AOT.
-- [ ] Si se detiene antes de adquirir el mutex, comprobar inicialización, duración y desbloqueo. Si se detiene durante la copia, reducir a un escalar, una cadena y un mapa anidado. Si falla tras el reinicio, comprobar dueño de claves y valores y momento de liberación. Si solo falla en un modo, comparar IR verificado, llamadas y ABI. No atribuir los tiempos de CI a esta causa sin traza.
+- [x] Si se detiene antes de adquirir el mutex, comprobar inicialización, duración y desbloqueo. Si se detiene durante la copia, reducir a un escalar, una cadena y un mapa anidado. Si falla tras el reinicio, comprobar dueño de claves y valores y momento de liberación. Si solo falla en un modo, comparar IR verificado, llamadas y ABI. No atribuir los tiempos de CI a esta causa sin traza.
 
 **Salida** · Reproducción mínima con fallo antes del arreglo, prueba permanente y diez repeticiones consecutivas correctas después. Retirar las trazas temporales. Las repeticiones se proponen para detectar intermitencias.
 
 ### 2. Estabilizar memoria y sesiones
 
-- [ ] Revisar en `std/mem` las raíces del GC, el aislamiento de arenas, la duración de los bloqueos y la destrucción única de cada copia. Comprobar que las sesiones conservan su contenido y expulsan la menos usada, que los mapas dispersos funcionan y que el GC espera al fin de la petición.
+- [x] Revisar en `std/mem` las raíces del GC, el aislamiento de arenas, la duración de los bloqueos y la destrucción única de cada copia. Comprobar que las sesiones conservan su contenido y expulsan la menos usada, que los mapas dispersos funcionan y que el GC espera al fin de la petición.
 - [ ] Comparar el RSS con la medición del SO y comprobar unidades, tipo de retorno y conversión a texto. Separar un fallo de medición de una fuga efectiva. Verificar el límite de crecimiento con solicitudes repetidas y el rearme de la alerta.
 
 ```powershell
@@ -81,7 +130,7 @@ go test ./tests/native -count=1 -v -timeout 10m -run '^TestNative_(CacheSnapshot
 
 ### 5. Demostrar independencia y cerrar
 
-- [ ] Revisar desde el inicio la disponibilidad, versión, hash y comando del compilador Joss externo. Usarlo solo para arrancar. Regenerar la semilla con el backend Joss, comparar resultados reproducibles y retirar las semillas anteriores. Verificar la procedencia de cada artefacto.
+- [x] Revisar desde el inicio la disponibilidad, versión, hash y comando del compilador Joss externo. Usarlo solo para arrancar. Regenerar la semilla con el backend Joss, comparar resultados reproducibles y retirar las semillas anteriores. Verificar la procedencia de cada artefacto.
 - [ ] Completar el inventario de IR, optimizador, excepciones, closures, generadores, servicios y auxiliares físicos. Comprobar una imagen común para JIT y AOT. Construir desde una exportación temporal limpia del mismo commit, sin emisores heredados, ASM manual, cachés previas ni binarios locales. Retirar la semilla de arranque antes de ejecutar el CLI.
 - [ ] Ejecutar todos los comandos y suites del criterio de cierre, incluida seguridad de claves y autenticación. Aplicar la validación completa de [AGENTS.md](AGENTS.md), con Go antes de npm. Avisar cuando exista una beta independiente reproducible. La beta por sí sola no acredita el cierre.
 - [ ] Revisar el diff y publicar en `main` tras la validación local. Identificar los flujos iniciados por el push antes de lanzar cualquiera manualmente. Usar `gh run watch ID --compact --exit-status --interval 60` para esperar cada resultado. Ante un fallo, guardar el registro, reproducir localmente y corregir antes de repetir. Evitar duplicar ejecuciones o ampliar tiempos para ocultar bloqueos.
@@ -99,7 +148,7 @@ go test ./tests/native -count=1 -v -timeout 10m -run '^TestNative_(CacheSnapshot
 - Añadir una construcción de independencia que excluya físicamente emisores heredados y pruebe todos los comandos requeridos.
 - Actualizar la matriz de migración y el relevo con evidencia, bloqueos y destinos realmente ejecutados.
 
-## Hallazgos iniciales
+## Hallazgos iniciales del diagnóstico, anteriores a la validación
 
 - `SelectCodeEmitter` ya selecciona `NewJossNativeBackend`.
 - `EmitBackendSeedPayload` todavía llama a `NewMachineCodeBuilder` y `NewARM64Builder`; esta es la dependencia funcional crítica.
@@ -123,9 +172,9 @@ go test ./tests/native -count=1 -v -timeout 10m -run '^TestNative_(CacheSnapshot
 - El adaptador Go conservará únicamente la integración de proceso, memoria ejecutable, carga de imagen y recursos del host permitidos por 5.2.
 - La construcción de independencia eliminará físicamente los emisores heredados durante la compilación y ejecutará el CLI usando solo la imagen Joss integrada.
 
-## Bloqueo de bootstrap
+## Arranque reproducible
 
-La decisión de eliminar también las semillas actuales deja un ciclo de arranque abierto. Se resolverá con un compilador Joss externo verificado que produzca una primera semilla, y después se comprobará que el backend Joss puede regenerarse a sí mismo sin volver a usar ese compilador ni los emisores heredados.
+El ciclo de arranque quedó resuelto para el host de referencia. `go run -tags jossbootstrap ./tools/backendseed --generate --compiler $ref` parte sin las imágenes anteriores, verifica el compilador externo y exige que el backend Joss vuelva a producir la misma imagen. Usar `--reproduce` en lugar de `--generate` para comparar sin escribir. Los registros del manifiesto vinculan cada imagen con el código fuente y su destino.
 
 ## Secuencia propuesta
 
@@ -143,7 +192,7 @@ Cada paso se cierra con evidencia antes de abrir el siguiente. Una prueba omitid
 
 No declarar 5.2 verificada hasta que una construcción limpia, sin los emisores heredados disponibles, ejecute `run`, `build`, `server`, `program`, `test`, `eval`, `repl` y `emit-ir`, además de las suites de tutoriales, plugins, JosSecurity, almacenamiento, autenticación y concurrencia, con paridad JIT/AOT y evidencia por destino.
 
-## Estado de implementación
+## Historial de implementación anterior al 24 de diciembre
 
 - `tools/backendseed` ya no selecciona `EmitBackendSeedPayload`; la regeneración oficial intenta usar exclusivamente `CompileJITWireImage` y JBC1.
 - La prueba de hoja `TestJossSeedLeafJITAndAOT` fue adaptada al contrato `JossNativeBackend` y pasa en la ejecución local.

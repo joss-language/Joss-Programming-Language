@@ -1,0 +1,28 @@
+extern "C" library "c" {
+private func dlopen(string $name, int $mode): int
+private func dlsym(int $lib, string $name): int
+private func dlclose(int $lib): int
+}
+
+private func __joss_ssl_open(): int {
+    int $lib = dlopen(__joss_ssl_library_name(0), 2)
+    ($lib == 0) ? {
+        $lib = dlopen(__joss_ssl_library_name(1), 2)
+    }
+    return $lib != 0 ? $lib : dlopen(__joss_ssl_library_name(2), 2)
+}
+
+public func __joss_ssl_address(int $lib, string $name) : int {
+    return dlsym($lib, $name)
+}
+
+public func __joss_crypto_open(): int {
+    int $lib = dlopen(__joss_crypto_library_name(0), 2)
+    return $lib != 0 ? $lib : dlopen(__joss_crypto_library_name(1), 2)
+}
+
+public func __joss_ssl_unload(int $lib): void {
+    (dlclose($lib) != 0) ? {
+        throw "Unable to unload OpenSSL"
+    }
+}

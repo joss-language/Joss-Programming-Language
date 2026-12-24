@@ -92,6 +92,19 @@ try { print(await($child)) } catch ($err) { print($err) }
 				if strings.Contains(listing, "__joss_future_join") || strings.Contains(listing, "__joss_future_wait_handle") {
 					t.Fatal("a pooled Future cannot own a joinable worker thread")
 				}
+				checkIOEventOwners(t, listing, target, true)
+				for owner, active := range map[string]bool{
+					"__joss_file_ring_setup":   osName == "linux" || osName == "android",
+					"__joss_file_aio_transfer": osName == "darwin",
+					"__joss_process_run_task":  osName != "windows",
+					"__joss_posix_io_release":  osName != "windows",
+					"__joss_process_wait_task": osName == "windows",
+				} {
+					count := strings.Count(listing, "fn_"+owner+":")
+					if active && count != 1 || !active && count != 0 {
+						t.Errorf("unexpected %s definitions=%d, active=%t", owner, count, active)
+					}
+				}
 				for _, fn := range []string{"__joss_worker_query", "__joss_worker_capacity", "__joss_future_cancel", "__joss_future_invalid", "__joss_future_cancelled", "__joss_future_for_cancel", "__joss_future_io_update", "__joss_sched_event_pool", "__joss_future_wait", "__joss_channel_wait_event", "__joss_future_subscribe", "__joss_future_unsubscribe", "__joss_future_notify", "__joss_future_start", "__joss_future_read", "__joss_future_finish", "__joss_future_wait_update", "__joss_sched_submit", "__joss_sched_queue_push", "__joss_sched_queue_pop", "__joss_sched_stack_pool", "__joss_sched_worker_action"} {
 					if !strings.Contains(listing, "fn_"+fn+":") {
 						t.Fatalf("missing Joss owner %s", fn)

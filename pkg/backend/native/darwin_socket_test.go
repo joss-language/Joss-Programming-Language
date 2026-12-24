@@ -23,12 +23,12 @@ func TestDarwinDialWithoutWorkerUsesConnectWait(t *testing.T) {
 		if err != nil {
 			t.Fatal(target, err)
 		}
-		for _, symbol := range []string{"fn___joss_socket_connect_wait:", "__joss_socket_connect_once:", "__joss_socket_error:", "__joss_socket_poll_once:"} {
+		for _, symbol := range []string{"fn___joss_socket_connect_wait:", "fn___joss_darwin_connect_once:", "fn___joss_darwin_socket_error:", "fn___joss_darwin_socket_poll:"} {
 			if strings.Count(listing, symbol) != 1 {
 				t.Errorf("%s missing or duplicate %s", target, symbol)
 			}
 		}
-		if strings.Contains(listing, "__joss_socket_connect_cancellable:") {
+		if strings.Contains(listing, "fn___joss_worker_tcp_connect:") || strings.Contains(listing, "fn___joss_socket_connect_cancellable:") {
 			t.Fatalf("%s linked cancellation for a synchronous dial", target)
 		}
 	}
@@ -41,32 +41,29 @@ func TestDarwinAMD64ServerUsesDarwinSocketABI(t *testing.T) {
 		ClassName: "Socket", MethodName: "listen",
 		Args: []ir.Value{ir.NewConstString("0.0.0.0"), ir.NewConstInt(8080, ir.TypeI64)},
 	})
+	main.EntryBlock.AddInstruction(&ir.CallHostServiceInst{
+		ClassName: "Socket", MethodName: "accept", Args: []ir.Value{ir.NewConstInt(0, ir.TypeI64)},
+	})
+	ioArgs := []ir.Value{ir.NewConstInt(0, ir.TypeI64), ir.NewConstInt(0, ir.TypeI64), ir.NewConstInt(32, ir.TypeI64)}
+	main.EntryBlock.AddInstruction(&ir.ExternCallInst{Symbol: "__joss_socket_receive_into", CallingConv: "c", RetType: ir.TypeI64, Args: ioArgs})
+	main.EntryBlock.AddInstruction(&ir.CallBuiltinInst{BuiltinID: "__joss_socket_send_raw", Args: ioArgs})
 	main.EntryBlock.SetTerminator(&ir.ReturnTerminator{Val: ir.NewConstInt(0, ir.TypeI64)})
 	program.AddFunction(main)
-
-	binary, _, err := SelectCodeEmitter(Target{OS: "darwin", Arch: "amd64"}, false).Compile(program)
-	if err != nil {
-		t.Fatalf("compile Darwin AMD64: %v", err)
-	}
-
-	// mov eax, Darwin syscall; syscall. These cover socket, bind, listen,
-	// accept, read, write and close. Linux numbers must not leak into this path.
-	for name, opcode := range map[string][]byte{
-		"socket": {0xB8, 0x61, 0x00, 0x00, 0x02, 0x0F, 0x05},
-		"bind":   {0xB8, 0x68, 0x00, 0x00, 0x02, 0x0F, 0x05},
-		"listen": {0xB8, 0x6A, 0x00, 0x00, 0x02, 0x0F, 0x05},
-		"accept": {0xB8, 0x1E, 0x00, 0x00, 0x02, 0x0F, 0x05},
-		"read":   {0xB8, 0x03, 0x00, 0x00, 0x02, 0x0F, 0x05},
-		"write":  {0xB8, 0x04, 0x00, 0x00, 0x02, 0x0F, 0x05},
-		"close":  {0xB8, 0x06, 0x00, 0x00, 0x02, 0x0F, 0x05},
-	} {
-		if !bytes.Contains(binary, opcode) {
-			t.Errorf("Darwin AMD64 server is missing %s syscall opcode", name)
+	img := socketImage(t, program, Target{OS: "darwin", Arch: "amd64"})
+	// The POSIX Joss owners use libSystem to obtain a stable errno on Darwin.
+	for _, symbol := range []string{"socket", "bind", "listen", "accept", "recv", "send", "close"} {
+		if !bytes.Contains(img.ExecutableBytes, []byte("_"+symbol+"\x00")) {
+			t.Errorf("Darwin AMD64 missing libSystem binding for %s", symbol)
 		}
 	}
-	// The bind adapter places sockaddr_in immediately after the shadow area at [rsp+32].
-	if !bytes.Contains(binary, []byte{0x66, 0xC7, 0x44, 0x24, 0x20, 0x10, 0x02}) {
+	// sin_len=16 and AF_INET=2 are passed together as the third argument
+	// of the shared sockaddr_in constructor (EDX, little endian).
+	code := socketOwnerCode(t, img, "__joss_socket_bind_darwin")
+	if !bytes.Contains(code, []byte{0xba, 0x10, 0x02, 0, 0, 0xe8}) {
 		t.Error("Darwin AMD64 sockaddr_in is missing sin_len=16 and AF_INET=2")
+	}
+	if _, ok := img.TextSymbols["fn___joss_socket_bind_ipv4"]; ok {
+		t.Error("Darwin AMD64 linked the Linux sockaddr_in layout")
 	}
 }
 
@@ -140,24 +137,27 @@ func TestSocketIOCancellationCompilesAcrossAllTargets(t *testing.T) {
 			if err != nil {
 				t.Fatalf("compile %s: %v", target, err)
 			}
-			for _, symbol := range []string{
-				"fn___joss_socket_poll:", "__joss_socket_poll_once:", "fn___joss_socket_transfer:",
-				"__joss_socket_recv_once:", "__joss_socket_send_once:", "fn___joss_socket_accept_wait:",
-				"__joss_socket_nonblock_mask:", "__joss_socket_accept_once:", "__joss_socket_fcntl:",
-				"__joss_socket_close_fd:", "fn___joss_socket_connect_wait:", "__joss_socket_connect_once:",
-				"__joss_socket_error:",
-			} {
-				want := 1
-				if target.OS == "windows" {
-					want = 0
+			owners := []string{"socket_tls_retry", "socket_tls_ready", "future_for_cancel", "future_wait_update", "tcp_socket", "listen_socket", "tls_socket", "tls_handshake", "tls_step", "close_tls_socket",
+				"worker_tcp_read", "worker_tcp_send", "worker_tcp_accept", "worker_tcp_connect", "worker_tcp_dispatch"}
+			posix := []string{"socket_poll", "socket_transfer", "socket_accept_wait", "socket_connect_wait", "socket_tls_wait", "platform_nonblock_mask"}
+			switch target.OS {
+			case "windows":
+				owners = append(owners, "worker_tls", "socket_tls_once", "socket_watch", "socket_unwatch", "win_socket_perform", "win_socket_restore", "socket_close_descriptor")
+				for _, name := range posix {
+					if strings.Contains(listing, "fn___joss_"+name+":") {
+						t.Errorf("Windows retained POSIX owner %s", name)
+					}
 				}
-				if got := strings.Count(listing, symbol); got != want {
-					t.Errorf("%s has %d definitions of %s, want %d", target, got, symbol, want)
-				}
+			case "darwin":
+				owners = append(owners, posix...)
+				owners = append(owners, "darwin_socket_poll", "darwin_receive_once", "darwin_send_once", "darwin_accept_once", "darwin_socket_fcntl", "socket_close_descriptor", "darwin_connect_once", "darwin_socket_error")
+			default:
+				owners = append(owners, posix...)
+				owners = append(owners, "linux_socket_poll", "linux_recv_once", "linux_send_once", "linux_accept_once", "linux_socket_fcntl", "linux_tcp_close", "linux_connect_once", "linux_socket_error")
 			}
-			for _, owner := range []string{"__joss_socket_tls_wait", "__joss_socket_tls_retry", "__joss_socket_tls_ready", "__joss_future_for_cancel", "__joss_future_io_update", "__joss_tcp_socket", "__joss_listen_socket", "__joss_tls_socket", "__joss_tls_handshake", "__joss_tls_step", "__joss_close_tls_socket"} {
-				if strings.Count(listing, "fn_"+owner+":") != 1 {
-					t.Errorf("%s missing Joss socket owner %s", target, owner)
+			for _, owner := range owners {
+				if got := strings.Count(listing, "fn___joss_"+owner+":"); got != 1 {
+					t.Errorf("%s has %d definitions of Joss owner %s, want 1", target, got, owner)
 				}
 			}
 			if len(binary) == 0 {

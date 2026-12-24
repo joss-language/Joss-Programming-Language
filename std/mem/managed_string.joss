@@ -166,25 +166,26 @@ public func __joss_managed_string_compare(int $left, int $right) : int {
     guard ($left >= 4194304 && $left < 281474976710656 && $right >= 4194304 && $right < 281474976710656) : {
         return 1
     }
-    (__joss_managed_string_binary($left) || __joss_managed_string_binary($right)) ? {
+    int $first = joss_raw_byte($left)
+    int $second = joss_raw_byte($right)
+    // All native targets are little endian. A leading 8 can be text, so
+    // verify the complete tag before treating the word as a byte view.
+    (($first == 8 && __joss_managed_string_binary($left)) || ($second == 8 && __joss_managed_string_binary($right))) ? {
         int $size = __joss_managed_string_length($left)
-        ($size != __joss_managed_string_length($right)) ? {
-            return 1
-        }
+        int $other = __joss_managed_string_length($right)
+        int $end = $size < $other ? $size : $other
         int $a = __joss_managed_string_data($left)
         int $b = __joss_managed_string_data($right)
         int $index = 0
-        while ($index < $size) {
+        while ($index < $end) {
             int $diff = joss_raw_byte($a + $index) - joss_raw_byte($b + $index)
             ($diff != 0) ? {
                 return $diff
             }
             $index++
         }
-        return 0
+        return $size - $other
     }
-    int $first = joss_raw_byte($left)
-    int $second = joss_raw_byte($right)
     while ($first == $second && $first != 0) {
         $left++
         $right++

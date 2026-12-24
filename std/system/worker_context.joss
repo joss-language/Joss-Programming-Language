@@ -1,3 +1,10 @@
+// The entry thread keeps its static slots. Worker state is private to the
+// selected context even when the parent resumes during the callback.
+public func __joss_worker_slot(int $key, int $fallback, int $offset): int {
+    int $ctx = __joss_worker_context_get($key)
+    return($ctx == 0) ? $fallback : $ctx + $offset
+}
+
 // A worker binds its active context for the lifetime of one task. The first
 // word points to the Future. The entry thread and idle workers have no task.
 public func __joss_worker_cancel_address(int $key): int {

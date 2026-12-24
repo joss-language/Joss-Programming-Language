@@ -48,6 +48,7 @@ type JossBackendImageResult struct {
 	Relocs          []JossBackendReloc
 	Imports         []JossBackendImport
 	ExecutableBytes []byte
+	TextSymbols     map[string]uint32
 }
 
 func writeWireString(buf *bytes.Buffer, s string) {
@@ -55,7 +56,7 @@ func writeWireString(buf *bytes.Buffer, s string) {
 	buf.WriteString(s)
 }
 
-func encodeWireOperand(buf *bytes.Buffer, val ir.Value) error {
+func encodeWireOperand(buf *bytes.Buffer, val ir.Value, checkSymbol func(string) error) error {
 	if val == nil {
 		buf.WriteByte(0)
 		writeWireString(buf, "null")
@@ -100,6 +101,11 @@ func encodeWireOperand(buf *bytes.Buffer, val ir.Value) error {
 		writeWireString(buf, valType)
 		writeWireString(buf, v.Name)
 	case *ir.ConstFnPtr:
+		if checkSymbol != nil {
+			if err := checkSymbol(v.FnName); err != nil {
+				return err
+			}
+		}
 		buf.WriteByte(8)
 		writeWireString(buf, valType)
 		writeWireString(buf, v.FnName)
@@ -111,11 +117,22 @@ func encodeWireOperand(buf *bytes.Buffer, val ir.Value) error {
 
 // EncodeJossBackendRequest serializes a verified *ir.Program and build target into a versioned JNB1 packet.
 func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, guiMode bool) ([]byte, error) {
+	return encodeJossBackendRequest(prog, target, sinkMode, guiMode, nil)
+}
+
+func encodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, guiMode bool, checkSymbol func(string) error) ([]byte, error) {
 	if prog == nil {
 		return nil, fmt.Errorf("JOSS-WIRE-006: programa IR nulo")
 	}
-	if sinkMode != "aot" && sinkMode != "jit" {
+	if sinkMode != "aot" && sinkMode != "aot-bin" && sinkMode != "jit" {
 		return nil, fmt.Errorf("JOSS-WIRE-003: sinkMode inválido: %q", sinkMode)
+	}
+	if programUsesAny(prog, "joss_desktop_open_raw") {
+		linked, err := ir.LinkDesktop(prog, target.OS == "windows" && guiMode)
+		if err != nil {
+			return nil, err
+		}
+		prog = linked
 	}
 	managedFuncs, aliasToCanonical, err := attachManagedRuntimeForWire(prog, target)
 	if err != nil {
@@ -163,6 +180,11 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 	_ = binary.Write(&buf, binary.LittleEndian, uint32(len(fNames)))
 	for _, fName := range fNames {
 		fn := allFuncs[fName]
+		if checkSymbol != nil {
+			if err := checkSymbol(fn.Name); err != nil {
+				return nil, err
+			}
+		}
 		writeWireString(&buf, fn.Name)
 		retType := fn.ReturnType.String()
 		if retType == "" {
@@ -180,6 +202,18 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 		if err != nil {
 			return nil, err
 		}
+		if trackExc && len(flatBlocks) != 0 && fn.SourceFile != "" {
+			// Pass source metadata only. The Joss selector constructs the frame
+			// and emits it exclusively on the exceptional path.
+			file := fn.SourceFile
+			if strings.HasPrefix(file, "<std/") {
+				file = strings.TrimSuffix(file, ">")
+			}
+			file = file[strings.LastIndexAny(file, "/\\")+1:]
+			source := wireInstItem{op: "source", destType: strconv.Itoa(fn.SourceLine), extra: file}
+			source.callee = fn.Attributes["source_function"]
+			flatBlocks[0].insts = append([]wireInstItem{source}, flatBlocks[0].insts...)
+		}
 		_ = binary.Write(&buf, binary.LittleEndian, uint32(len(flatBlocks)))
 		for _, fblk := range flatBlocks {
 			writeWireString(&buf, fblk.label)
@@ -189,6 +223,11 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 				dest := inst.dest
 				destType := inst.destType
 				callee := inst.callee
+				if checkSymbol != nil && callee != "" {
+					if err := checkSymbol(callee); err != nil {
+						return nil, err
+					}
+				}
 				extra := inst.extra
 				args := inst.args
 				writeWireString(&buf, op)
@@ -198,7 +237,7 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 				writeWireString(&buf, extra)
 				_ = binary.Write(&buf, binary.LittleEndian, uint32(len(args)))
 				for _, a := range args {
-					if err := encodeWireOperand(&buf, a); err != nil {
+					if err := encodeWireOperand(&buf, a, checkSymbol); err != nil {
 						return nil, err
 					}
 				}
@@ -218,7 +257,7 @@ func EncodeJossBackendRequest(prog *ir.Program, target Target, sinkMode string, 
 				tOps := fblk.term.Operands()
 				_ = binary.Write(&buf, binary.LittleEndian, uint32(len(tOps)))
 				for _, to := range tOps {
-					if err := encodeWireOperand(&buf, to); err != nil {
+					if err := encodeWireOperand(&buf, to, checkSymbol); err != nil {
 						return nil, err
 					}
 				}
@@ -278,6 +317,15 @@ func functionsHaveThrow(funcs map[string]*ir.Function) bool {
 	return false
 }
 
+func wireStringComparison(c *ir.CompareInst) bool {
+	if compareStrings(c) {
+		return true
+	}
+	_, leftNull := c.Left.(*ir.ConstNull)
+	_, rightNull := c.Right.(*ir.ConstNull)
+	return !leftNull && !rightNull && c.Left.Type().Kind == ir.TypeKindString && c.Right.Type().Kind == ir.TypeKindString
+}
+
 func scanRefsInBlocks(prog *ir.Program, fn *ir.Function, blocks []*ir.BasicBlock, refs map[string]bool) {
 	for _, blk := range blocks {
 		for _, rawInst := range blk.Instructions {
@@ -296,7 +344,7 @@ func scanRefsInBlocks(prog *ir.Program, fn *ir.Function, blocks []*ir.BasicBlock
 			}
 			switch concrete := rawInst.(type) {
 			case *ir.CompareInst:
-				if compareStrings(concrete) {
+				if wireStringComparison(concrete) {
 					refs["__joss_rt_strcmp"] = true
 				}
 			case *ir.CallHostServiceInst:
@@ -343,6 +391,10 @@ func scanRefsInBlocks(prog *ir.Program, fn *ir.Function, blocks []*ir.BasicBlock
 					case "joss_channel_share_request":
 						refs["__joss_channel_share"] = true
 						refs["__joss_request_publish"] = true
+					case "joss_worker_invoke":
+						// The worker calls the closure indirectly even if this
+						// program contains only a dynamic await, without async.
+						refs["joss_closure_prepare_call"] = true
 					case "joss_storage_size":
 						refs["__joss_rt_strlen"] = true
 					case "joss_req_arena_begin":
@@ -401,10 +453,58 @@ func scanRefsInBlocks(prog *ir.Program, fn *ir.Function, blocks []*ir.BasicBlock
 
 func attachManagedRuntimeForWire(prog *ir.Program, target Target) ([]*ir.Function, map[string]string, error) {
 	refs := make(map[string]bool)
+	if functionsHaveThrow(prog.Functions) {
+		refs["__joss_panic_report"] = true
+	}
 	for _, fn := range prog.Functions {
 		scanRefsInBlocks(prog, fn, fn.Blocks, refs)
 	}
 	aliasToCanonical := make(map[string]string)
+	if refs["joss_desktop_open_raw"] {
+		owner := "__joss_desktop_unavailable"
+		if prog.Functions["__joss_desktop_open"] != nil {
+			owner = "__joss_desktop_open"
+		}
+		aliasToCanonical["joss_desktop_open_raw"] = owner
+	}
+	if f := prog.Functions["__joss_gc_measure"]; f != nil && strings.HasPrefix(f.SourceFile, "<std/sys/gc_probe.") {
+		aliasToCanonical["joss_gc_measure"] = f.Name
+	}
+	if ring := prog.Functions["__joss_file_ring_setup"]; ring != nil && ring.SourceFile == "<std/sys/io_async.linux.joss>" {
+		for _, name := range []string{"joss_file_ring_page_bytes", "joss_file_ring_setup", "joss_file_ring_enter", "joss_file_ring_register"} {
+			aliasToCanonical[name] = "__" + name
+		}
+		aliasToCanonical["joss_file_ring_event"] = "__joss_process_eventfd"
+		aliasToCanonical["joss_file_ring_poll"] = "__joss_process_poll"
+		aliasToCanonical["joss_future_cancel_release"] = "__joss_posix_io_release"
+	}
+	if aio := prog.Functions["__joss_file_aio_transfer"]; aio != nil && aio.SourceFile == "<std/sys/io_async.darwin.joss>" {
+		for _, name := range []string{"active", "append", "transfer"} {
+			aliasToCanonical["joss_darwin_file_aio_"+name] = "__joss_file_aio_" + name
+		}
+		aliasToCanonical["joss_file_aio_suspend"] = "__joss_file_aio_suspend"
+		aliasToCanonical["joss_file_aio_result"] = "__joss_file_aio_result"
+		aliasToCanonical["joss_stream_register"] = "__joss_posix_io_register"
+		aliasToCanonical["joss_future_cancel_release"] = "__joss_file_aio_release"
+	}
+	if f := prog.Functions["__joss_csprng_fill"]; f != nil && strings.HasPrefix(f.SourceFile, "<std/sys/entropy.") {
+		aliasToCanonical["joss_csprng_bytes"] = f.Name
+	}
+	if f := prog.Functions["__joss_process_run"]; f != nil && f.SourceFile == "<std/sys/process_launch.posix.joss>" {
+		aliasToCanonical["joss_process_run"] = f.Name
+		if entry := prog.Functions["__joss_process_run_task"]; entry != nil && entry.SourceFile == "<std/sys/process_task.posix.joss>" {
+			aliasToCanonical["joss_process_run"] = entry.Name
+			aliasToCanonical["joss_future_cancel_release"] = "__joss_posix_io_release"
+			for _, name := range []string{"joss_process_eventfd", "joss_process_register", "joss_process_poll", "joss_process_close", "joss_process_subscribe"} {
+				if prog.Functions["__"+name] != nil {
+					aliasToCanonical[name] = "__" + name
+				}
+			}
+		}
+		if wait := prog.Functions["__joss_process_wait_raw"]; wait != nil && strings.HasPrefix(wait.SourceFile, "<std/sys/process_launch.") {
+			aliasToCanonical["joss_process_wait_raw"] = wait.Name
+		}
+	}
 	emittedNames := make(map[string]bool)
 	var pendingAliases []string
 	var managedFuncs []*ir.Function
@@ -435,12 +535,20 @@ func attachManagedRuntimeForWire(prog *ir.Program, target Target) ([]*ir.Functio
 		}
 		emittedNames[fn.Name] = true
 		managedFuncs = append(managedFuncs, fn)
+		if !refs["__joss_panic_report"] && blocksHaveThrow(fn.Blocks) {
+			refs["__joss_panic_report"] = true
+		}
 		scanRefsInBlocks(prog, fn, fn.Blocks, refs)
 		return nil
 	}
 
 	for {
 		before, refCount := len(managedFuncs), len(refs)
+		if referenced("async") {
+			refs["__joss_future_start"] = true
+			refs["__joss_request_publish"] = true
+			refs["__joss_managed_closure_prepare"] = true
+		}
 		if referenced("joss_memory_rss_raw") && (target.OS == "linux" || target.OS == "android") {
 			refs["__joss_parse_statm_pages"] = true
 		}
@@ -486,14 +594,17 @@ func attachManagedRuntimeForWire(prog *ir.Program, target Target) ([]*ir.Functio
 		if err := ir.EmitClockOwners(prog, target.OS, referenced("fn_time", "time"), referenced("fn_microtime", "microtime"), referenced("__joss_local_utc_offset"), registerLabel, emitFn); err != nil {
 			return nil, nil, err
 		}
-		if referenced("joss_print_mixed", "joss_to_string", "fn_to_string", "fn_strval",
+		if referenced("__joss_panic_report", "__joss_panic_text", "joss_print_mixed", "joss_to_string", "fn_to_string", "fn_strval",
 			"joss_print_f64", "joss_print_bool", "joss_print_i64", "joss_print_string",
 			"fn_Console_error", "joss_str_concat_i64", "joss_f64_to_string",
 			"joss_i64_to_str", "fn_joss_i64_to_str", "joss_bool_to_str") {
 			if err := ir.EmitWordFormat(prog, referenced, registerLabel, emitFn); err != nil {
 				return nil, nil, err
 			}
-			if referenced("__joss_panic_report", "__joss_panic_text") {
+			if referenced("__joss_panic_report", "__joss_panic_text") && !emittedNames["__joss_trace_push"] {
+				if err := ir.EmitTracePush(prog, emitFn); err != nil {
+					return nil, nil, err
+				}
 				if err := ir.EmitPanicReport(prog, emitFn); err != nil {
 					return nil, nil, err
 				}
@@ -528,6 +639,18 @@ var posixStreamOwners = map[string]string{
 	"joss_stream_close":  "__joss_file_posix_close",
 }
 
+var windowsTaskStreamOwners = map[string]string{
+	"joss_stream_read":                  "__joss_file_win_receive",
+	"joss_stream_write":                 "__joss_file_win_send",
+	"joss_stream_submit_read":           "__joss_file_win_read",
+	"joss_stream_submit_write":          "__joss_file_win_write",
+	"joss_stream_register":              "__joss_file_win_register",
+	"joss_future_cancel_release":        "__joss_file_win_cancel",
+	"__joss_stream_overlapped_wait":     "__joss_file_win_result",
+	"joss_stream_overlapped_available":  "__joss_file_win_available",
+	"joss_stream_has_overlapped_cursor": "__joss_file_win_cursor",
+}
+
 var windowsStreamOwners = map[string]string{
 	"joss_stream_read":   "__joss_file_win_read_sync",
 	"joss_stream_write":  "__joss_file_win_write_sync",
@@ -556,7 +679,7 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 	var expanded []ir.Instruction
 	switch concrete := rawInst.(type) {
 	case *ir.ThrowInst:
-		return []wireInstItem{{op: "throw", callee: catchLabel, args: []ir.Value{concrete.Val}}}, nil
+		return []wireInstItem{{op: "throw", callee: catchLabel, extra: strconv.Itoa(concrete.SourceLine), args: []ir.Value{concrete.Val}}}, nil
 	case *ir.CastInst, *ir.BoxValueInst, *ir.UnboxValueInst:
 		if lowered, err := selectWordInstruction(rawInst); err == nil && lowered != nil {
 			expanded = append(expanded, lowered)
@@ -589,12 +712,16 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 		mayThrow := false
 		switch concrete := inst.(type) {
 		case *ir.CallInst:
-			if canonical, ok := aliasToCanonical[concrete.Callee]; ok {
-				item.op = "call"
-				item.callee = canonical
-			} else {
-				item.op = "call"
-				item.callee = concrete.Callee
+			item.op = "call"
+			item.callee = concrete.Callee
+			// Synthesized calls may carry a machine label. The selector
+			// prefixes IR names itself. Preserve exact declarations first.
+			if prog.Functions[concrete.Callee] == nil {
+				if canonical, ok := aliasToCanonical[concrete.Callee]; ok {
+					item.callee = canonical
+				} else if name, prefixed := strings.CutPrefix(concrete.Callee, "fn_"); prefixed && prog.Functions[name] != nil {
+					item.callee = name
+				}
 			}
 			mayThrow = true
 		case *ir.CallBuiltinInst:
@@ -602,7 +729,7 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 				item.op = "f64_to_i64"
 			} else if concrete.BuiltinID == "intval" && len(concrete.Args) == 1 && (concrete.Args[0].Type().IsInteger() || concrete.Args[0].Type().Kind == ir.TypeKindBool) {
 				item.op = "move"
-			} else if concrete.BuiltinID == "floatval" && len(concrete.Args) == 1 {
+			} else if (concrete.BuiltinID == "floatval" || concrete.BuiltinID == "doubleval") && len(concrete.Args) == 1 && concrete.Args[0].Type().Kind != ir.TypeKindString {
 				if concrete.Args[0].Type().Kind == ir.TypeKindF64 {
 					item.op = "move"
 				} else {
@@ -644,10 +771,18 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 			} else {
 				item.op = "call_builtin"
 				item.callee = concrete.BuiltinID
+				switch concrete.BuiltinID {
+				case "async", "await", "cancel", "check_cancellation":
+					mayThrow = true
+				}
 			}
 		case *ir.CallRuntimeInst:
-
-			if canonical, ok := aliasToCanonical[concrete.Func]; ok {
+			if concrete.Func == "joss_raw_map" || concrete.Func == "joss_raw_unmap" {
+				if len(concrete.Args) != 1 && concrete.Func == "joss_raw_map" || len(concrete.Args) != 2 && concrete.Func == "joss_raw_unmap" {
+					return nil, fmt.Errorf("JOSS-WIRE-005: invalid page mapping ABI for %s", concrete.Func)
+				}
+				item.op, item.callee = "extern_call", concrete.Func
+			} else if canonical, ok := aliasToCanonical[concrete.Func]; ok {
 				item.op = "call"
 				item.callee = canonical
 				mayThrow = true
@@ -663,10 +798,14 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 				item.op = "call"
 				item.callee = concrete.Func
 				mayThrow = true
+			} else if concrete.Func == "fn___joss_future_checked" && prog.Functions["__joss_future_checked"] != nil {
+				item.op, item.callee, mayThrow = "call", "__joss_future_checked", true
 			} else if owner, ok := wireBuiltinOwnerAliases[concrete.Func]; ok && prog.Functions[owner] != nil {
 				item.op = "call"
 				item.callee = owner
 				mayThrow = true
+			} else if concrete.Func == "joss_dev_view_chunk" {
+				return nil, fmt.Errorf("JOSS-WIRE-005: missing __joss_dev_view_chunk owner in %s", fn.Name)
 			} else {
 				item.op = "call_runtime"
 				item.callee = concrete.Func
@@ -696,12 +835,50 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 		case *ir.GlobalStoreInst:
 			item.callee = concrete.GlobalName
 		case *ir.ExternCallInst:
+			if concrete.LibraryPath == "c" && fn.SourceFile == "<std/sys/channel_events.posix.joss>" && prog.Functions["__joss_pipe_create"] != nil && fn.Name != "__joss_worker_timeout" {
+				owner := map[string]string{"pipe": "__joss_pipe_create", "poll": "__joss_pipe_wait", "write": "__joss_pipe_write", "close": "__joss_pipe_close"}[concrete.Symbol]
+				if f := prog.Functions[owner]; f == nil || f.SourceFile != "<std/sys/channel_pipe.linux.joss>" || len(f.Params) != len(item.args) {
+					return nil, fmt.Errorf("JOSS-WIRE-005: invalid channel pipe ABI for %s", concrete.Symbol)
+				}
+				item.op, item.callee, mayThrow = "call", owner, true
+				break
+			}
 			if concrete.LibraryPath == "" {
-				if concrete.Symbol == "joss_timer_wait" && prog.Functions["__joss_posix_timer_wait"] != nil && prog.Functions["__joss_posix_timer_wait"].SourceFile == "<std/sys/timer.posix.joss>" {
+				if concrete.Symbol == "__joss_win_wait_process" {
+					owner := "__joss_process_wait_one"
+					if prog.Functions["__joss_process_wait_task"] != nil {
+						owner = "__joss_process_wait_task"
+					}
+					if fn.SourceFile != "<std/sys/environment.windows.joss>" || len(concrete.Args) != 2 || prog.Functions[owner] == nil || prog.Functions[owner].SourceFile != "<std/sys/process_events.windows.joss>" {
+						return nil, fmt.Errorf("JOSS-WIRE-005: invalid Windows process wait owner or ABI in %s", fn.Name)
+					}
+					item.op, item.callee, mayThrow = "call", owner, true
+					break
+				}
+				if fn.SourceFile == "<std/sys/process_events.windows.joss>" {
+					owner := "__" + concrete.Symbol
+					if f := prog.Functions[owner]; f != nil && f.SourceFile == "<std/sys/process_events.windows.joss>" && len(f.Params) == len(concrete.Args) {
+						item.op, item.callee, mayThrow = "call", owner, true
+						break
+					}
+				}
+				if concrete.Symbol == "__joss_ssl_invoke" && (fn.SourceFile != "<std/net/tls_library.joss>" || len(concrete.Args) != 5) {
+					return nil, fmt.Errorf("JOSS-WIRE-005: invalid OpenSSL call owner or ABI in %s", fn.Name)
+				}
+				if concrete.Symbol == "__joss_crypto_invoke" && (fn.SourceFile != "<std/auth/rsa_native.posix.joss>" || len(concrete.Args) != 6) {
+					return nil, fmt.Errorf("JOSS-WIRE-005: invalid EVP call owner or ABI in %s", fn.Name)
+				}
+				if concrete.Symbol == "joss_timer_wait" && prog.Functions["__joss_task_delay"] != nil {
+					mayThrow = true
+				} else if concrete.Symbol == "joss_timer_wait" && prog.Functions["__joss_posix_timer_wait"] != nil && prog.Functions["__joss_posix_timer_wait"].SourceFile == "<std/sys/timer.posix.joss>" {
 					item.op, item.callee, mayThrow = "call", "__joss_posix_timer_wait", true
 					break
 				}
-				if owner := posixStreamOwners[concrete.Symbol]; owner != "" && prog.Functions[owner] != nil && prog.Functions[owner] != fn && prog.Functions[owner].SourceFile == "<std/sys/file_reader.joss>" {
+				if owner := posixStreamOwners[concrete.Symbol]; owner != "" && prog.Functions[owner] != nil && prog.Functions[owner] != fn && prog.Functions[owner].SourceFile == "<std/sys/file_open.posix.joss>" {
+					item.op, item.callee, mayThrow = "call", owner, true
+					break
+				}
+				if owner := windowsTaskStreamOwners[concrete.Symbol]; owner != "" && prog.Functions[owner] != nil && prog.Functions[owner].SourceFile == "<std/sys/file_overlapped.windows.joss>" {
 					item.op, item.callee, mayThrow = "call", owner, true
 					break
 				}
@@ -721,6 +898,22 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 					item.callee = canonical
 					mayThrow = true
 					break
+				}
+				if unavailable := prog.Functions["__joss_file_unavailable"]; unavailable != nil && unavailable.SourceFile == "<std/sys/io_unavailable.joss>" {
+					switch concrete.Symbol {
+					case "joss_file_ring_load32", "joss_file_ring_store32":
+						if prog.Functions["__joss_file_ring_setup"] != nil {
+							break
+						}
+						fallthrough
+					case "joss_file_ring_setup", "joss_file_ring_enter", "joss_file_ring_event", "joss_file_ring_register", "joss_file_ring_poll", "joss_darwin_file_aio_append", "joss_darwin_file_aio_transfer":
+						// The inactive owner always throws. The operands were already
+						// evaluated in IR and it does not consume their raw addresses.
+						item.op, item.callee, item.args, mayThrow = "call", unavailable.Name, nil, true
+					}
+					if item.callee == unavailable.Name {
+						break
+					}
 				}
 				if canonical, ok := aliasToCanonical["fn_"+concrete.Symbol]; ok {
 					item.op = "call"
@@ -777,7 +970,7 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 				item.op = "fneg"
 			}
 		case *ir.CompareInst:
-			if compareStrings(concrete) {
+			if wireStringComparison(concrete) {
 				if canonical, ok := aliasToCanonical["__joss_rt_strcmp"]; ok {
 					out = append(out, wireInstItem{
 						op:       "call",
@@ -936,7 +1129,7 @@ func DecodeJossBackendResponse(raw []byte) (*JossBackendImageResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if ver != jossWireVersion {
+	if ver != jossWireVersion && ver != 2 {
 		return nil, fmt.Errorf("JOSS-WIRE-008: versión JBC1 no soportada %d", ver)
 	}
 	status, err := r.u8()
@@ -1060,6 +1253,19 @@ func DecodeJossBackendResponse(raw []byte) (*JossBackendImageResult, error) {
 	eb, err := r.responseBytes()
 	if err != nil {
 		return nil, err
+	}
+	if ver == 2 {
+		if res.Format == "jit" {
+			return nil, fmt.Errorf("JOSS-WIRE-008: JBC1 v2 requiere una imagen AOT")
+		}
+		if res.TextSymbols, err = r.responseOffsets("text", 0); err != nil {
+			return nil, err
+		}
+		for name, off := range res.TextSymbols {
+			if uint64(off) > uint64(len(tb)) || name == "" || strings.ContainsAny(name, "\r\n\x00") {
+				return nil, fmt.Errorf("JOSS-WIRE-008: símbolo de texto inválido")
+			}
+		}
 	}
 	if err := r.endResponse(); err != nil {
 		return nil, err

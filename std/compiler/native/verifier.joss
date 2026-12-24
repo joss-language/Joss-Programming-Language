@@ -1,73 +1,94 @@
 // Verificador de código máquina tipado previo a la codificación declarativa.
 
-public func nativeMachineIsValidOp(string $op): bool {
-    ($op == "mach.prologue" || $op == "mach.epilogue" || $op == "mach.ret") ? {
-        return true
-    }
-    ($op == "mach.save_callee" || $op == "mach.restore_callee") ? {
-        return true
-    }
-    ($op == "mach.mov_reg" || $op == "mach.mov_imm") ? {
-        return true
-    }
-    ($op == "mach.load_slot" || $op == "mach.store_slot" || $op == "mach.addr_slot") ? {
-        return true
-    }
-    ($op == "mach.load_mem" || $op == "mach.store_mem" || $op == "mach.load_u8" || $op == "mach.store_u8" || $op == "mach.align_stack") ? {
-        return true
-    }
-    ($op == "mach.lea_rodata" || $op == "mach.lea_data" || $op == "mach.lea_label" || $op == "mach.load_data" || $op == "mach.store_data") ? {
-        return true
-    }
-    ($op == "mach.add" || $op == "mach.sub" || $op == "mach.mul" || $op == "mach.div" || $op == "mach.mod") ? {
-        return true
-    }
-    ($op == "mach.neg" || $op == "mach.not" || $op == "mach.and" || $op == "mach.or" || $op == "mach.xor") ? {
-        return true
-    }
-    ($op == "mach.shl" || $op == "mach.shr" || $op == "mach.cmp_set") ? {
-        return true
-    }
-    ($op == "mach.fadd" || $op == "mach.fsub" || $op == "mach.fmul" || $op == "mach.fdiv" || $op == "mach.fneg" || $op == "mach.fcmp_set" || $op == "mach.i64_to_f64" || $op == "mach.f64_to_i64") ? {
-        return true
-    }
-    ($op == "mach.jmp" || $op == "mach.jcc" || $op == "mach.cmp_imm_jcc") ? {
-        return true
-    }
-    ($op == "mach.call_label" || $op == "mach.call_reg" || $op == "mach.call_iat" || $op == "mach.syscall") ? {
-        return true
-    }
-    ($op == "mach.atomic_load_i32_arg" || $op == "mach.atomic_xchg" || $op == "mach.atomic_store_rel") ? {
-        return true
-    }
-    return false
-}
-
 public class NativeMachineVerifier {
-    public func verifyFunctions(string $arch, array<NativeMachineFunction> $functions) : void {
-        guard ($arch == "amd64" || $arch == "arm64") : {
-            throw "JOSS-MACH-VER-001: arquitectura no soportada por verificador de máquina: " . $arch
-        }
-        guard (count($functions) > 0) : {
-            throw "JOSS-MACH-VER-002: el programa de máquina no contiene funciones"
-        }
-        map<string, bool> $definedFuncs = {
-    }
-    foreach ($functions as $fn) {
-        guard ($fn->name != "") : {
-            throw "JOSS-MACH-VER-003: función de máquina sin nombre"
-        }
-        guard (!isset($definedFuncs [$fn->name])) : {
-            throw "JOSS-MACH-VER-004: función de máquina duplicada: " . $fn->name
-        }
-        $definedFuncs [$fn->name] = true
-    }
-    foreach ($functions as $fn) {
-        $this->verifyFunction($arch, $fn, $definedFuncs)
-    }
+    // 1 requiere las comprobaciones comunes. 2 requiere además validar
+    // la forma del callback o resolver el destino en el ámbito correcto.
+    private map<string, int> $opcodes = {
+    "mach.prologue": 1,
+    "mach.epilogue": 1,
+    "mach.ret": 1,
+    "mach.save_callee": 1,
+    "mach.restore_callee": 1,
+    "mach.mov_reg": 1,
+    "mach.mov_imm": 1,
+    "mach.load_slot": 1,
+    "mach.store_slot": 1,
+    "mach.addr_slot": 1,
+    "mach.load_mem": 1,
+    "mach.store_mem": 1,
+    "mach.load_u8": 1,
+    "mach.store_u8": 1,
+    "mach.align_stack": 1,
+    "mach.lea_rodata": 1,
+    "mach.lea_data": 1,
+    "mach.lea_label": 2,
+    "mach.load_data": 1,
+    "mach.store_data": 1,
+    "mach.add": 1,
+    "mach.sub": 1,
+    "mach.mul": 1,
+    "mach.div": 1,
+    "mach.mod": 1,
+    "mach.neg": 1,
+    "mach.not": 1,
+    "mach.and": 1,
+    "mach.or": 1,
+    "mach.xor": 1,
+    "mach.shl": 1,
+    "mach.shr": 1,
+    "mach.cmp_set": 1,
+    "mach.fadd": 1,
+    "mach.fsub": 1,
+    "mach.fmul": 1,
+    "mach.fdiv": 1,
+    "mach.fneg": 1,
+    "mach.fcmp_set": 1,
+    "mach.i64_to_f64": 1,
+    "mach.f64_to_i64": 1,
+    "mach.jmp": 2,
+    "mach.jcc": 2,
+    "mach.cmp_imm_jcc": 2,
+    "mach.call_label": 2,
+    "mach.call_reg": 1,
+    "mach.call_iat": 1,
+    "mach.extern_stack": 2,
+    "mach.extern_float_arg": 2,
+    "mach.extern_float_result": 2,
+    "mach.syscall": 1,
+    "mach.atomic_load_i32_arg": 2,
+    "mach.atomic_store_i32_arg": 2,
+    "mach.atomic_xchg": 1,
+    "mach.atomic_store_rel": 1
 }
 
-private func verifyFunction(string $arch, NativeMachineFunction $fn, map<string, bool> $definedFuncs) : void {
+public func isValidOp(string $op): bool {
+    return isset($this->opcodes [$op])
+}
+
+public func verifyFunctions(string $arch, array<NativeMachineFunction> $functions): void {
+    guard ($arch == "amd64" || $arch == "arm64") : {
+        throw "JOSS-MACH-VER-001: arquitectura no soportada por verificador de máquina: " . $arch
+    }
+    guard (count($functions) > 0) : {
+        throw "JOSS-MACH-VER-002: el programa de máquina no contiene funciones"
+    }
+    map<string, bool> $definedFuncs = {
+}
+foreach ($functions as $fn) {
+    guard ($fn->name != "") : {
+        throw "JOSS-MACH-VER-003: función de máquina sin nombre"
+    }
+    guard (!isset($definedFuncs [$fn->name])) : {
+        throw "JOSS-MACH-VER-004: función de máquina duplicada: " . $fn->name
+    }
+    $definedFuncs [$fn->name] = true
+}
+foreach ($functions as $fn) {
+    $this->verifyFunction($arch, $fn, $definedFuncs)
+}
+}
+
+private func verifyFunction(string $arch, NativeMachineFunction $fn, map<string, bool> $definedFuncs): void {
     guard ($fn->frameBytes >= 0 && ($fn->frameBytes % 16) == 0) : {
         throw "JOSS-MACH-VER-005: frame no alineado a 16 bytes en " . $fn->name
     }
@@ -95,8 +116,9 @@ foreach ($fn->blocks as $blk) {
 }
 }
 
-private func verifyInstruction(string $arch, NativeMachineFunction $fn, string $blockLabel, NativeMachineInstruction $inst, map<string, bool> $labels, map<string, bool> $definedFuncs) : void {
-    guard (nativeMachineIsValidOp($inst->op)) : {
+private func verifyInstruction(string $arch, NativeMachineFunction $fn, string $blockLabel, NativeMachineInstruction $inst, map<string, bool> $labels, map<string, bool> $definedFuncs): void {
+    int $kind = $this->opcodes [$inst->op]
+    guard ($kind == 1 || $kind == 2) : {
         throw "JOSS-MACH-VER-010: opcode de máquina desconocido '" . $inst->op . "' en " . $fn->name . ":" . $blockLabel
     }
     guard ($inst->width == 8 || $inst->width == 32 || $inst->width == 64) : {
@@ -121,6 +143,38 @@ private func verifyInstruction(string $arch, NativeMachineFunction $fn, string $
             guard ($op->offset > 0 && ($op->offset % 8) == 0 && $op->offset <= $fn->frameBytes) : {
                 throw "JOSS-MACH-VER-015: slot de pila inválido " . strval($op->offset) . " (frameBytes=" . strval($fn->frameBytes) . ") en " . $fn->name
             }
+        }
+    }
+    ($kind == 1) ? {
+        return
+    }
+    ($inst->op == "mach.extern_stack") ? {
+        guard (count($inst->operands) == 1 && $inst->operands [0]->kind == 2) : {
+            throw "JOSS-MACH-VER-024: falta el ajuste de pila de una llamada externa"
+        }
+        int $size = $inst->operands [0]->imm
+        guard ($size != 0 && $size >= - 4080 && $size <= 4080 && $size % 16 == 0) : {
+            throw "JOSS-MACH-VER-024: ajuste de pila externo fuera de rango o sin alinear"
+        }
+    }
+    ($inst->op == "mach.extern_float_arg") ? {
+        guard (count($inst->operands) == 2 && $inst->operands [0]->kind == 1 && $inst->operands [0]->reg < 8 && $inst->operands [1]->kind == 1) : {
+            throw "JOSS-MACH-VER-025: registro de argumento externo f64 inválido"
+        }
+    }
+    ($inst->op == "mach.extern_float_result") ? {
+        guard (count($inst->operands) == 1 && $inst->operands [0]->kind == 1 && $inst->operands [0]->reg == 0) : {
+            throw "JOSS-MACH-VER-026: registro de retorno externo f64 inválido"
+        }
+    }
+    ($inst->op == "mach.atomic_store_i32_arg") ? {
+        guard (count($inst->operands) == 2 && $inst->operands [0]->kind == 1 && $inst->operands [1]->kind == 1) : {
+            throw "JOSS-MACH-VER-023: invalid release store operands"
+        }
+        int $address = $inst->operands [0]->reg
+        int $value = $inst->operands [1]->reg
+        guard (($address == 7 && $value == 6) || ($address == 0 && $value == 1)) : {
+            throw "JOSS-MACH-VER-023: invalid release store registers"
         }
     }
     ($inst->op == "mach.atomic_load_i32_arg") ? {
@@ -165,4 +219,9 @@ private func verifyInstruction(string $arch, NativeMachineFunction $fn, string $
         }
     }
 }
+}
+
+public func nativeMachineIsValidOp(string $op): bool {
+    NativeMachineVerifier $verifier = new NativeMachineVerifier()
+    return $verifier->isValidOp($op)
 }

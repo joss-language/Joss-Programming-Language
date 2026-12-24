@@ -1,3 +1,15 @@
+public func __joss_platform_would_block(): int {
+    return 11
+}
+
+public func __joss_platform_connect_pending(): int {
+    return 115
+}
+
+private func __joss_linux_socket_poll(int $fds): int {
+    return __joss_syscall(7, $fds, 2, - 1)
+}
+
 // MSG_DONTWAIT applies to a single call, including shared descriptors.
 private func __joss_linux_recv_once(int $fd, int $buffer, int $size): int {
     return __joss_syscall(45, $fd, $buffer, $size, 64, 0, 0)
