@@ -10,6 +10,10 @@ La exportación limpia de independencia en Windows AMD64 terminó correctamente 
 
 El commit `742009345a694227f7b6a3f16ecc6e202466f550` tiene el gate de fase 5.2, el CI general y Memory Safety en verde en GitHub. La matriz cubrió Linux AMD64, Linux ARM64, Windows AMD64, Windows ARM64, macOS AMD64 y macOS ARM64. El smoke de Android ARM64 produjo el ELF estático esperado bajo Linux. Android físico queda como validación posterior y no se presenta como evidencia de escritorio.
 
+### Validación física Android ARM64
+
+El 25 de diciembre de 2026 se ejecutó la batería Android en un dispositivo físico `24117RN76L`, ABI `arm64-v8a`, API 37, sin emulador. Las ocho imágenes AOT estáticas producidas por `joss build --target android-arm64` pasaron `limits`, `systems`, `timer`, `bytes`, `truncation`, `transfer`, `growth` y `buffer`, con las salidas esperadas y código de salida cero. Los SHA-256 locales y remotos coincidieron para cada imagen. El directorio temporal `/data/local/tmp/joss-phase52` fue eliminado después de la prueba.
+
 ### Resultados de 52b922c5 y correcciones
 
 En la [validación aislada](https://github.com/josprox/Joss-Programming-Language/actions/runs/51673331332) de `52b922c5` pasaron los dos Linux, Windows ARM64 y macOS ARM64. Los seis equipos ejecutaron los ocho comandos, el tutorial y JosSecurity `ac78b82e`. La suite aislada de macOS Intel pasó, pero el mismo trabajo detectó un error en la comprobación previa del JIT. En Windows AMD64 falló una prueba de la suite aislada. [CI](https://github.com/josprox/Joss-Programming-Language/actions/runs/51673331198) y [Memory Safety](https://github.com/josprox/Joss-Programming-Language/actions/runs/51673331218) registraron los siguientes casos.
