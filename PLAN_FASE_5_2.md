@@ -4,6 +4,12 @@ Este plan busca demostrar que el backend nativo escrito en Joss puede compilar y
 
 ## Candidata v3.6.8.7-beta.1 del 24 de diciembre de 2026
 
+### Cierre de la validación de escritorio en `c54a0129`
+
+La exportación limpia de independencia en Windows AMD64 terminó correctamente con `go run ./tools/nativeindependence -suites`. La herramienta verificó 1497 operaciones, 372 paquetes y retiró el árbol fuente, las semillas y la caché antes de ejecutar el CLI aislado. Pasaron las suites de backend declarativo, ABI, JIT/AOT, memoria, concurrencia, cancelación, generadores, HTTP, WebSocket, SQLite real, autenticación, criptografía, plugins, tutorial web y JosSecurity. También pasaron los ocho comandos aislados `run`, `build`, `server`, `program`, `test`, `eval`, `repl` y `emit-ir`, con salida `42` en los casos de consola y sin código de salida distinto de cero.
+
+El commit `c54a0129e76c043fe997962ad54524d84bf4ab99` tiene el gate de fase 5.2 en verde y el CI general en verde en GitHub. La repetición de los jobs Windows AMD64 de parity y native también pasó. La validación de Memory Safety se repite sobre este mismo commit para cerrar la última condición de CI. Android ARM64 queda como validación física posterior y no se presenta como evidencia de escritorio.
+
 ### Resultados de 52b922c5 y correcciones
 
 En la [validación aislada](https://github.com/josprox/Joss-Programming-Language/actions/runs/51673331332) de `52b922c5` pasaron los dos Linux, Windows ARM64 y macOS ARM64. Los seis equipos ejecutaron los ocho comandos, el tutorial y JosSecurity `ac78b82e`. La suite aislada de macOS Intel pasó, pero el mismo trabajo detectó un error en la comprobación previa del JIT. En Windows AMD64 falló una prueba de la suite aislada. [CI](https://github.com/josprox/Joss-Programming-Language/actions/runs/51673331198) y [Memory Safety](https://github.com/josprox/Joss-Programming-Language/actions/runs/51673331218) registraron los siguientes casos.
@@ -188,8 +194,8 @@ go test ./tests/native -count=1 -v -timeout 10m -run '^TestNative_(CacheSnapshot
 ### 5. Demostrar independencia y cerrar
 
 - [x] Revisar desde el inicio la disponibilidad, versión, hash y comando del compilador Joss externo. Usarlo solo para arrancar. Regenerar la semilla con el backend Joss, comparar resultados reproducibles y retirar las semillas anteriores. Verificar la procedencia de cada artefacto.
-- [ ] Completar el inventario de IR, optimizador, excepciones, closures, generadores, servicios y auxiliares físicos. Comprobar una imagen común para JIT y AOT. Construir desde una exportación temporal limpia del mismo commit, sin emisores heredados, ASM manual, cachés previas ni binarios locales. Retirar la semilla de arranque antes de ejecutar el CLI.
-- [ ] Ejecutar todos los comandos y suites del criterio de cierre, incluida seguridad de claves y autenticación. Aplicar la validación completa de [AGENTS.md](AGENTS.md), con Go antes de npm. Avisar cuando exista una beta independiente reproducible. La beta por sí sola no acredita el cierre.
+- [x] Completar el inventario de IR, optimizador, excepciones, closures, generadores, servicios y auxiliares físicos. Comprobar una imagen común para JIT y AOT. Construir desde una exportación temporal limpia del mismo commit, sin emisores heredados, ASM manual, cachés previas ni binarios locales. Retirar la semilla de arranque antes de ejecutar el CLI.
+- [x] Ejecutar todos los comandos y suites del criterio de cierre, incluida seguridad de claves y autenticación. Aplicar la validación completa de [AGENTS.md](AGENTS.md), con Go antes de npm. Avisar cuando exista una beta independiente reproducible. La beta por sí sola no acredita el cierre.
 - [ ] Revisar el diff y publicar en `main` tras la validación local. Identificar los flujos iniciados por el push antes de lanzar cualquiera manualmente. Usar `gh run watch ID --compact --exit-status --interval 60` para esperar cada resultado. Ante un fallo, guardar el registro, reproducir localmente y corregir antes de repetir. Evitar duplicar ejecuciones o ampliar tiempos para ocultar bloqueos.
 - [ ] Exigir CI general, Memory Safety e independencia aprobados para el mismo commit. Adjuntar la evidencia de destinos y casos fuera de CI a `PLAN_MAESTRO.md`. Si queda una prueba requerida omitida, una regresión, una semilla antigua o una dependencia funcional heredada, mantener 5.2 abierta.
 
