@@ -4,11 +4,11 @@ Este plan busca demostrar que el backend nativo escrito en Joss puede compilar y
 
 ## Candidata v3.6.8.7-beta.1 del 24 de diciembre de 2026
 
-### Cierre de la validación de escritorio en `c54a0129`
+### Cierre verificado de la validación de escritorio en `74200934`
 
 La exportación limpia de independencia en Windows AMD64 terminó correctamente con `go run ./tools/nativeindependence -suites`. La herramienta verificó 1497 operaciones, 372 paquetes y retiró el árbol fuente, las semillas y la caché antes de ejecutar el CLI aislado. Pasaron las suites de backend declarativo, ABI, JIT/AOT, memoria, concurrencia, cancelación, generadores, HTTP, WebSocket, SQLite real, autenticación, criptografía, plugins, tutorial web y JosSecurity. También pasaron los ocho comandos aislados `run`, `build`, `server`, `program`, `test`, `eval`, `repl` y `emit-ir`, con salida `42` en los casos de consola y sin código de salida distinto de cero.
 
-El commit `c54a0129e76c043fe997962ad54524d84bf4ab99` tiene el gate de fase 5.2 en verde y el CI general en verde en GitHub. La repetición de los jobs Windows AMD64 de parity y native también pasó. La validación de Memory Safety se repite sobre este mismo commit para cerrar la última condición de CI. Android ARM64 queda como validación física posterior y no se presenta como evidencia de escritorio.
+El commit `742009345a694227f7b6a3f16ecc6e202466f550` tiene el gate de fase 5.2, el CI general y Memory Safety en verde en GitHub. La matriz cubrió Linux AMD64, Linux ARM64, Windows AMD64, Windows ARM64, macOS AMD64 y macOS ARM64. El smoke de Android ARM64 produjo el ELF estático esperado bajo Linux. Android físico queda como validación posterior y no se presenta como evidencia de escritorio.
 
 ### Resultados de 52b922c5 y correcciones
 
@@ -196,8 +196,8 @@ go test ./tests/native -count=1 -v -timeout 10m -run '^TestNative_(CacheSnapshot
 - [x] Revisar desde el inicio la disponibilidad, versión, hash y comando del compilador Joss externo. Usarlo solo para arrancar. Regenerar la semilla con el backend Joss, comparar resultados reproducibles y retirar las semillas anteriores. Verificar la procedencia de cada artefacto.
 - [x] Completar el inventario de IR, optimizador, excepciones, closures, generadores, servicios y auxiliares físicos. Comprobar una imagen común para JIT y AOT. Construir desde una exportación temporal limpia del mismo commit, sin emisores heredados, ASM manual, cachés previas ni binarios locales. Retirar la semilla de arranque antes de ejecutar el CLI.
 - [x] Ejecutar todos los comandos y suites del criterio de cierre, incluida seguridad de claves y autenticación. Aplicar la validación completa de [AGENTS.md](AGENTS.md), con Go antes de npm. Avisar cuando exista una beta independiente reproducible. La beta por sí sola no acredita el cierre.
-- [ ] Revisar el diff y publicar en `main` tras la validación local. Identificar los flujos iniciados por el push antes de lanzar cualquiera manualmente. Usar `gh run watch ID --compact --exit-status --interval 60` para esperar cada resultado. Ante un fallo, guardar el registro, reproducir localmente y corregir antes de repetir. Evitar duplicar ejecuciones o ampliar tiempos para ocultar bloqueos.
-- [ ] Exigir CI general, Memory Safety e independencia aprobados para el mismo commit. Adjuntar la evidencia de destinos y casos fuera de CI a `PLAN_MAESTRO.md`. Si queda una prueba requerida omitida, una regresión, una semilla antigua o una dependencia funcional heredada, mantener 5.2 abierta.
+- [x] Revisar el diff y publicar en `main` tras la validación local. Identificar los flujos iniciados por el push antes de lanzar cualquiera manualmente. Usar `gh run watch ID --compact --exit-status --interval 60` para esperar cada resultado. Ante un fallo, guardar el registro, reproducir localmente y corregir antes de repetir. Evitar duplicar ejecuciones o ampliar tiempos para ocultar bloqueos.
+- [x] Exigir CI general, Memory Safety e independencia aprobados para el mismo commit. Adjuntar la evidencia de destinos y casos fuera de CI a `PLAN_MAESTRO.md`. Si queda una prueba requerida omitida, una regresión, una semilla antigua o una dependencia funcional heredada, mantener 5.2 abierta.
 
 **Seguimiento** · Registrar por cada bloque el caso fallido, causa comprobada, arreglo, prueba y enlace al resultado. Para el aviso del 90 % se propone contar los casos obligatorios aprobados sobre la matriz completa fijada al inicio, con una fila por caso, destino y modo aplicable. Los pendientes y omitidos no suman. Pasar a la fase 6 solo al cumplir todos los criterios.
 

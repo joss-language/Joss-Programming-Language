@@ -4,7 +4,7 @@
 
 ## Continuidad
 
-**Fase 5.2 en cierre de validación de escritorio, 25 de diciembre de 2026 UTC.** El compilador externo verificado de `296cb7ae` reprodujo seis imágenes JBC1 y su manifiesto en una exportación sin imágenes de entrada ni emisores heredados. Se retiraron los seis `seed_backend_*_generated.go`. En `c54a0129` la exportación limpia completa de Windows AMD64 pasó las suites de backend, runtime, memoria, concurrencia, HTTP, WebSocket, SQLite, autenticación, plugins, tutorial web y JosSecurity, además de los ocho comandos aislados del CLI. El gate de fase 5.2 y el CI general pasaron en GitHub. Falta solo confirmar el reintento de Memory Safety para este mismo commit y registrar Android por separado. Véanse los comandos y tiempos en el [registro de 5.2](PLAN_FASE_5_2.md).
+**Fase 5.2 verificada en escritorio, 25 de diciembre de 2026 UTC.** El compilador externo verificado de `296cb7ae` reprodujo seis imágenes JBC1 y su manifiesto en una exportación sin imágenes de entrada ni emisores heredados. Se retiraron los seis `seed_backend_*_generated.go`. En `74200934` la exportación limpia completa de Windows AMD64 pasó las suites de backend, runtime, memoria, concurrencia, HTTP, WebSocket, SQLite, autenticación, plugins, tutorial web y JosSecurity, además de los ocho comandos aislados del CLI. El gate de fase 5.2, el CI general y Memory Safety pasaron en GitHub para los seis destinos de escritorio. Android ARM64 pasó el smoke estático bajo Linux y queda pendiente solo la ejecución física. Véanse los comandos y tiempos en el [registro de 5.2](PLAN_FASE_5_2.md).
 
 **Candidata v3.6.8.7-beta.1** · En Ubuntu ARM64 de una CPU se reprodujeron y corrigieron la espera de una segunda solicitud al mismo controlador y una caída al reutilizar el mapa del sitio. El compilador ARM64 ejecutó una aplicación real con HTTP, dos rutas WebSocket y SQLite aislado. `run` y treinta repeticiones AOT pasaron. Los detalles y límites están en el registro de la fase.
 
@@ -36,7 +36,7 @@ Para continuar, contrastar la suite aislada con la matriz real de escritorio y l
 | 4 | Optimización medida y verificada | Verificada en escritorio, Android físico pendiente |
 | 5 | Backend tipado, tablas y arranque reproducible | Verificada en escritorio, Android físico pendiente |
 | 5.1 | Infraestructura e instrucciones fundamentales en Joss | Verificada en escritorio, Android físico pendiente |
-| 5.2 | Cobertura completa y construcción independiente | Cierre de escritorio pendiente de confirmación final de Memory Safety. Android físico se registra aparte |
+| 5.2 | Cobertura completa y construcción independiente | Verificada en escritorio. Android físico se registra aparte |
 | 6 | Cero emisión manual o ASM heredado | Pendiente |
 | 7 | Joss se compila a sí mismo | Pendiente |
 
