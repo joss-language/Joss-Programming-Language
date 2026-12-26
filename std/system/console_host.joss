@@ -46,7 +46,7 @@ public func __joss_host_Console_clear(): string {
 public func __joss_host_Console_color(mixed $text, mixed $code): string {
     string $codeStr = ($code == null) ? "" : strval($code)
     (strlen($codeStr) == 0) ? {
-        return($text == null) ? "" : strval($text)
+        return ($text == null) ? "" : strval($text)
     }
     string $prefix = "\x1b[" . $codeStr . "m"
     return __joss_console_wrap_ansi($prefix, $text)

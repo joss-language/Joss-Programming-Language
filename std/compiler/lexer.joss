@@ -19,13 +19,13 @@ Init(string $source) {
     $this->source = $source
     array<string> $symbols = ["!==", "===", "<=>", "...", "?->", "??=", "==", "!=", "<=", ">=", "<<", ">>", "&&", "||", "++", "--", "..", "->", "::", "|>", "??", "=>", "+=", "-=", "*=", "/=", "=", "+", "-", "!", "*", "&", "/", "%", "<", ">", ",", ";", ":", "?", "(", ")", "{", "}", "[", "]", ".", "|", "$"]
     foreach ($symbols as $symbol) {
-        $this->symbolMap [$symbol] = true
+        $this->symbolMap[$symbol] = true
     }
     foreach ($this->canonicalKeywords() as $kw) {
-        $this->keywordMap [$kw] = true
+        $this->keywordMap[$kw] = true
     }
     foreach ($this->canonicalRemovedKeywords() as $rw) {
-        $this->removedKeywordMap [$rw] = true
+        $this->removedKeywordMap[$rw] = true
     }
 }
 
@@ -220,15 +220,15 @@ private func skipBlockComment(): void {
 private func scanSymbol(string $char, string $pair): string {
     // Maximal munch. Reuse the lookahead already read for comments.
     string $candidate = substr($this->source, $this->cursor, 3)
-    (isset($this->symbolMap [$candidate])) ? {
+    (isset($this->symbolMap[$candidate])) ? {
         $this->advance(strlen($candidate))
         return $candidate
     }
-    (isset($this->symbolMap [$pair])) ? {
+    (isset($this->symbolMap[$pair])) ? {
         $this->advance(strlen($pair))
         return $pair
     }
-    (isset($this->symbolMap [$char])) ? {
+    (isset($this->symbolMap[$char])) ? {
         $this->advance(1)
         return $char
     }
@@ -246,10 +246,10 @@ private func canonicalRemovedKeywords() : array<string> {
 }
 
 private func isKeyword(string $lexeme) : bool {
-    return isset($this->keywordMap [$lexeme])
+    return isset($this->keywordMap[$lexeme])
 }
 
 private func isRemovedKeyword(string $lexeme): bool {
-    return isset($this->removedKeywordMap [$lexeme])
+    return isset($this->removedKeywordMap[$lexeme])
 }
 }

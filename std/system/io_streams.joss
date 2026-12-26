@@ -19,7 +19,7 @@ public func __joss_host_FileStream_open(string $path, string $mode = "r"): map {
     try {
         JossNativeChannel $cursor = new JossNativeChannel(1)
         $cursor->sendPermit()
-        $stream ["cursorPermit"] = $cursor
+        $stream["cursorPermit"] = $cursor
     }  catch ($failure) {
         JossOS::fcloseRaw($fp)
         throw $failure
@@ -29,7 +29,7 @@ return $stream
 }
 
 private func __joss_with_stream_cursor(JossNativeChannel $permit, mixed $operation, bool $closing = false) : mixed {
-    (!$closing ||!$permit->tryReceivePermit()) ? {
+    (!$closing || !$permit->tryReceivePermit()) ? {
         $permit->receivePermit()
     }
     mixed $result = null
@@ -44,7 +44,7 @@ private func __joss_with_stream_cursor(JossNativeChannel $permit, mixed $operati
 }
 
 public func __joss_host_FileStream_read(map $stream, int $bytes) : string {
-    JossNativeChannel ? $permit = $stream ["cursorPermit"]
+    JossNativeChannel? $permit = $stream["cursorPermit"]
     ($permit != null) ? {
         return strval(__joss_with_stream_cursor($permit, func() : string {
             return __joss_read_stream($stream, $bytes)
@@ -53,9 +53,9 @@ public func __joss_host_FileStream_read(map $stream, int $bytes) : string {
     return __joss_read_stream($stream, $bytes)
 }
 
-private func __joss_read_stream(map $stream, int $bytes) : string {
+private func __joss_read_stream(map $stream, int $bytes): string {
     check_cancellation()
-    int $fp = isset($stream ["handle"]) ? intval($stream ["handle"]) : 0
+    int $fp = isset($stream["handle"]) ? intval($stream["handle"]) : 0
     guard ($fp != 0 && $bytes > 0) : {
         return ""
     }
@@ -74,7 +74,7 @@ private func __joss_read_stream(map $stream, int $bytes) : string {
 }
 
 public func __joss_host_FileStream_write(map $stream, string $data) : int {
-    JossNativeChannel ? $permit = $stream ["cursorPermit"]
+    JossNativeChannel? $permit = $stream["cursorPermit"]
     ($permit != null) ? {
         return intval(__joss_with_stream_cursor($permit, func() : int {
             return __joss_write_stream($stream, $data)
@@ -83,13 +83,13 @@ public func __joss_host_FileStream_write(map $stream, string $data) : int {
     return __joss_write_stream($stream, $data)
 }
 
-public func __joss_stream_byte_length(string $data) : int {
+public func __joss_stream_byte_length(string $data): int {
     return __joss_view_size($data)
 }
 
 private func __joss_write_stream(map $stream, string $data): int {
     check_cancellation()
-    int $fp = isset($stream ["handle"]) ? intval($stream ["handle"]) : 0
+    int $fp = isset($stream["handle"]) ? intval($stream["handle"]) : 0
     int $len = __joss_stream_byte_length($data)
     guard ($fp != 0 && $len > 0) : {
         return 0
@@ -107,7 +107,7 @@ private func __joss_write_stream(map $stream, string $data): int {
 }
 
 public func __joss_host_FileStream_seek(map $stream, int $offset, int $whence = 0): int {
-    JossNativeChannel ? $permit = $stream ["cursorPermit"]
+    JossNativeChannel? $permit = $stream["cursorPermit"]
     ($permit != null) ? {
         return intval(__joss_with_stream_cursor($permit, func() : int {
             return __joss_seek_stream($stream, $offset, $whence)
@@ -116,8 +116,8 @@ public func __joss_host_FileStream_seek(map $stream, int $offset, int $whence = 
     return __joss_seek_stream($stream, $offset, $whence)
 }
 
-private func __joss_seek_stream(map $stream, int $offset, int $whence) : int {
-    int $fp = isset($stream ["handle"]) ? intval($stream ["handle"]) : 0
+private func __joss_seek_stream(map $stream, int $offset, int $whence): int {
+    int $fp = isset($stream["handle"]) ? intval($stream["handle"]) : 0
     guard ($fp != 0 && JossOS::fseekRaw($fp, $offset, $whence) == 0) : {
         throw "IOError: FileStream::seek failed"
     }
@@ -130,7 +130,7 @@ private func __joss_seek_stream(map $stream, int $offset, int $whence) : int {
 }
 
 public func __joss_host_FileStream_size(map $stream): int {
-    JossNativeChannel ? $permit = $stream ["cursorPermit"]
+    JossNativeChannel? $permit = $stream["cursorPermit"]
     ($permit != null) ? {
         return intval(__joss_with_stream_cursor($permit, func() : int {
             return __joss_stream_size($stream)
@@ -139,8 +139,8 @@ public func __joss_host_FileStream_size(map $stream): int {
     return __joss_stream_size($stream)
 }
 
-private func __joss_stream_size(map $stream) : int {
-    int $fp = isset($stream ["handle"]) ? intval($stream ["handle"]) : 0
+private func __joss_stream_size(map $stream): int {
+    int $fp = isset($stream["handle"]) ? intval($stream["handle"]) : 0
     guard ($fp != 0) : {
         return 0
     }
@@ -150,11 +150,11 @@ private func __joss_stream_size(map $stream) : int {
     ($cur >= 0) ? {
         JossOS::fseekRaw($fp, $cur, 0)
     }
-    return($sz >= 0) ? $sz : 0
+    return ($sz >= 0) ? $sz : 0
 }
 
 public func __joss_host_FileStream_flush(map $stream) : bool {
-    int $fp = isset($stream ["handle"]) ? intval($stream ["handle"]) : 0
+    int $fp = isset($stream["handle"]) ? intval($stream["handle"]) : 0
     guard ($fp != 0) : {
         return false
     }
@@ -162,7 +162,7 @@ public func __joss_host_FileStream_flush(map $stream) : bool {
 }
 
 public func __joss_host_FileStream_close(map $stream): bool {
-    JossNativeChannel ? $permit = $stream ["cursorPermit"]
+    JossNativeChannel? $permit = $stream["cursorPermit"]
     ($permit != null) ? {
         mixed $closed = __joss_with_stream_cursor($permit, func() : bool {
             return __joss_close_stream($stream)
@@ -172,13 +172,13 @@ public func __joss_host_FileStream_close(map $stream): bool {
     return __joss_close_stream($stream)
 }
 
-private func __joss_close_stream(map $stream) : bool {
-    int $fp = isset($stream ["handle"]) ? intval($stream ["handle"]) : 0
+private func __joss_close_stream(map $stream): bool {
+    int $fp = isset($stream["handle"]) ? intval($stream["handle"]) : 0
     guard ($fp != 0) : {
         return false
     }
     int $rc = JossOS::fcloseRaw($fp)
-    $stream ["handle"] = 0
+    $stream["handle"] = 0
     return $rc == 0
 }
 
@@ -187,7 +187,7 @@ private func __joss_close_stream(map $stream) : bool {
 private func __joss_open_stream_adapter(mixed $source, string $mode): map {
     (is_map($source)) ? {
         map $file = $source
-        guard (isset($file ["handle"]) && intval($file ["handle"]) != 0) : {
+        guard (isset($file["handle"]) && intval($file["handle"]) != 0) : {
             throw "IOError: stream is closed"
         }
         return {"borrowed": $file
@@ -197,22 +197,22 @@ guard (is_string($source)) : {
     throw "IOError: a path or an open FileStream is required"
 }
 map $owned = __joss_host_FileStream_open(strval($source), $mode)
-guard (intval($owned ["handle"]) != 0) : {
+guard (intval($owned["handle"]) != 0) : {
     throw "IOError: unable to open stream"
 }
 return $owned
 }
 
 private func __joss_stream_file(map $adapter): map {
-    (isset($adapter ["borrowed"])) ? {
-        return $adapter ["borrowed"]
+    (isset($adapter["borrowed"])) ? {
+        return $adapter["borrowed"]
     }
     return $adapter
 }
 
 private func __joss_close_stream_adapter(map $adapter) : bool {
-    (isset($adapter ["borrowed"])) ? {
-        $adapter ["borrowed"] = null
+    (isset($adapter["borrowed"])) ? {
+        $adapter["borrowed"] = null
         return true
     }
     return __joss_host_FileStream_close($adapter)
@@ -222,11 +222,11 @@ public func __joss_host_StreamReader_open(mixed $source) : map {
     return __joss_open_stream_adapter($source, "r")
 }
 
-public func __joss_host_StreamReader_readLine(map $reader): string ? {
+public func __joss_host_StreamReader_readLine(map $reader): string? {
     map $stream = __joss_stream_file($reader)
-    JossNativeChannel ? $permit = $stream ["cursorPermit"]
+    JossNativeChannel? $permit = $stream["cursorPermit"]
     ($permit != null) ? {
-        mixed $value = __joss_with_stream_cursor($permit, func() : string ? {
+        mixed $value = __joss_with_stream_cursor($permit, func() : string? {
             return __joss_read_stream_line($stream, true)
         })
         ($value === null) ? {
@@ -237,13 +237,13 @@ public func __joss_host_StreamReader_readLine(map $reader): string ? {
     return __joss_read_stream_line($stream)
 }
 
-private func __joss_read_stream_line(map $stream, bool $buffered = false) : string ? {
+private func __joss_read_stream_line(map $stream, bool $buffered = false) : string? {
     check_cancellation()
-    int $fp = isset($stream ["handle"]) ? intval($stream ["handle"]) : 0
+    int $fp = isset($stream["handle"]) ? intval($stream["handle"]) : 0
     guard ($fp != 0) : {
         return null
     }
-    own < JossBuffer > $line = new JossBuffer()
+    own<JossBuffer> $line = new JossBuffer()
     // Read ahead only while holding the seekable stream's cursor permit.
     int $capacity = $buffered ? JossOS::fileStreamReadCapacity() : 1
     int $buf = JossOS::allocRaw($capacity + 7)
@@ -297,12 +297,12 @@ private func __joss_read_stream_line(map $stream, bool $buffered = false) : stri
 public func __joss_host_StreamReader_readToEnd(map $reader) : string {
     check_cancellation()
     map $stream = __joss_stream_file($reader)
-    guard (isset($stream ["handle"]) && intval($stream ["handle"]) != 0) : {
+    guard (isset($stream["handle"]) && intval($stream["handle"]) != 0) : {
         return ""
     }
     int $sz = __joss_host_FileStream_size($stream)
     ($sz <= 0) ? {
-        string $p = isset($stream ["path"]) ? strval($stream ["path"]) : ""
+        string $p = isset($stream["path"]) ? strval($stream["path"]) : ""
         (strlen($p) > 0 && file_exists($p)) ? {
             return strval(file_get_contents($p))
         }
@@ -343,38 +343,38 @@ public func __joss_host_System_Run(string $command) : int {
     return JossOS::systemRaw($command)
 }
 
-public func __joss_host_Process_constructor(string $command) : map {
-    return {"command" : $command, "pid": 0, "exit_code": - 1, "running": false
+public func __joss_host_Process_constructor(string $command): map {
+    return {"command": $command, "pid": 0, "exit_code": - 1, "running": false
 }
 }
 
 public func __joss_host_Process_start(map $proc): bool {
-    string $cmd = isset($proc ["command"]) ? strval($proc ["command"]) : ""
+    string $cmd = isset($proc["command"]) ? strval($proc["command"]) : ""
     guard (strlen($cmd) > 0) : {
         return false
     }
     int $code = JossOS::systemRaw($cmd)
-    $proc ["exit_code"] = $code
-    $proc ["running"] = false
+    $proc["exit_code"] = $code
+    $proc["running"] = false
     return $code == 0
 }
 
 public func __joss_host_Process_wait(map $proc): int {
-    return isset($proc ["exit_code"]) ? intval($proc ["exit_code"]) : 0
+    return isset($proc["exit_code"]) ? intval($proc["exit_code"]) : 0
 }
 
 public func __joss_host_Process_kill(map $proc): bool {
-    $proc ["running"] = false
+    $proc["running"] = false
     return true
 }
 
 public func __joss_host_Process_pid(map $proc): int {
-    return isset($proc ["pid"]) ? intval($proc ["pid"]) : 0
+    return isset($proc["pid"]) ? intval($proc["pid"]) : 0
 }
 
 public func __joss_file_put_contents(string $path, string $data): bool {
     map $sw = __joss_host_FileStream_open($path, "w")
-    int $fp = isset($sw ["handle"]) ? intval($sw ["handle"]) : 0
+    int $fp = isset($sw["handle"]) ? intval($sw["handle"]) : 0
     guard ($fp != 0) : {
         return false
     }

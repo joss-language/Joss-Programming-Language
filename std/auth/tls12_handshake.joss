@@ -85,7 +85,7 @@ public class JossTLS12Handshake {
                 }
                 $pointFormats = true
             } : {
-                guard ($type == 0 &&!$serverName && $length == 0) : {
+                guard ($type == 0 && !$serverName && $length == 0) : {
                     throw "Unexpected TLS 1.2 ServerHello extension"
                 }
                 $serverName = true
@@ -127,7 +127,7 @@ public class JossTLS12Handshake {
             guard ($length > 0 && $length <= $total - $offset) : {
                 throw "Truncated TLS 1.2 certificate"
             }
-            $certificates [] = new JossX509RSA($message->slice($offset, $length))
+            $certificates[] = new JossX509RSA($message->slice($offset, $length))
             $offset += $length
         }
         return $certificates
@@ -179,7 +179,7 @@ public class JossTLS12Handshake {
     public static func clientKey(array<int> $key): JossBytes {
         array<int> $body = [count($key)]
         foreach ($key as $byte) {
-            $body [] = $byte
+            $body[] = $byte
         }
         return self::message(16, $body)
     }

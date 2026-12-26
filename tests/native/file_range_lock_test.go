@@ -99,7 +99,7 @@ func runRangeLockReference(t *testing.T, mode string) {
 		"JOSS_LOCK_READY="+ready,
 		"JOSS_LOCK_RELEASE="+release,
 		"JOSS_LOCK_DONE="+done,
-		"DB_CONNECTION=sqlite", "DB_DATABASE="+dbPath)
+		"DB=sqlite", "DB_PATH="+dbPath)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

@@ -75,7 +75,7 @@ public class Mime {
         guard ($len > 1) : {
             return "application/octet-stream"
         }
-        string $ext = $parts [$len - 1]
+        string $ext = $parts[$len - 1]
         return Mime::type($ext)
     }
 

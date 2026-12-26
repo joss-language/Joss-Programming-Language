@@ -31,7 +31,7 @@ public class JossPostgresScram {
 }
 
 public static func continue(string $password, map $initial, string $serverFirst): map {
-    guard ($initial ["mechanism"] == self::mechanism()) : {
+    guard ($initial["mechanism"] == self::mechanism()) : {
         throw "PostgreSQL SCRAM mechanism downgrade rejected"
     }
     guard (strlen($password) > 0) : {
@@ -41,12 +41,12 @@ public static func continue(string $password, map $initial, string $serverFirst)
     guard (count($attrs) == 3 && array_key_exists("r", $attrs) && array_key_exists("s", $attrs) && array_key_exists("i", $attrs)) : {
         throw "PostgreSQL SCRAM server-first attributes are invalid"
     }
-    string $nonce = $attrs ["r"]
-    string $clientNonce = $initial ["clientNonce"]
+    string $nonce = $attrs["r"]
+    string $clientNonce = $initial["clientNonce"]
     guard (strlen($nonce) > strlen($clientNonce) && substr($nonce, 0, strlen($clientNonce)) == $clientNonce) : {
         throw "PostgreSQL SCRAM server nonce does not extend the client nonce"
     }
-    string $saltText = $attrs ["s"]
+    string $saltText = $attrs["s"]
     guard (strlen($saltText) > 0) : {
         throw "PostgreSQL SCRAM server salt is empty"
     }
@@ -54,14 +54,14 @@ public static func continue(string $password, map $initial, string $serverFirst)
     guard (count($salt) > 0) : {
         throw "PostgreSQL SCRAM server salt is invalid"
     }
-    int $iterations = self::parseIterations($attrs ["i"])
+    int $iterations = self::parseIterations($attrs["i"])
     // PostgreSQL requires at least 4096. The upper bound protects a
     // request from turning a client worker into an unbounded CPU loop.
     guard ($iterations >= 4096 && $iterations <= 1000000) : {
         throw "PostgreSQL SCRAM iteration count is outside the safe range"
     }
     string $withoutProof = "c=biws,r=" . $nonce
-    string $authMessage = $initial ["clientFirstBare"] . "," . $serverFirst . "," . $withoutProof
+    string $authMessage = $initial["clientFirstBare"] . "," . $serverFirst . "," . $withoutProof
     array<int> $passBytes = self::stringBytes($password)
     foreach ($passBytes as $byte) {
         guard ($byte >= 32 && $byte <= 126) : {
@@ -77,7 +77,7 @@ public static func continue(string $password, map $initial, string $serverFirst)
     array<int> $serverSignature = __joss_hmac_sha256_bytes($serverKey, self::stringBytes($authMessage))
     string $expected = self::base64Encode($serverSignature)
     JossPostgresScramState $state = new JossPostgresScramState(
-    $initial ["username"], $clientNonce, $initial ["clientFirstBare"], $serverFirst,
+    $initial["username"], $clientNonce, $initial["clientFirstBare"], $serverFirst,
     $withoutProof, $expected
     )
     return {"state": $state, "clientFinal": $withoutProof . ",p=" . self::base64Encode($proof)
@@ -92,10 +92,10 @@ public static func verifyServerFinal(JossPostgresScramState $state, string $serv
     guard (!array_key_exists("e", $attrs)) : {
         throw "PostgreSQL SCRAM server returned an authentication error"
     }
-    guard (array_key_exists("v", $attrs) && $attrs ["v"] != "") : {
+    guard (array_key_exists("v", $attrs) && $attrs["v"] != "") : {
         throw "PostgreSQL SCRAM server-final message has no verifier"
     }
-    return self::constantTimeEqual($attrs ["v"], $state->expectedServerSignature)
+    return self::constantTimeEqual($attrs["v"], $state->expectedServerSignature)
 }
 
 private static func normalizeUsername(string $username): string {
@@ -155,7 +155,7 @@ foreach ($parts as $part) {
     guard ($key == "r" || $key == "s" || $key == "i" || $key == "v" || $key == "e") : {
         throw "PostgreSQL SCRAM attribute is not supported"
     }
-    $attrs [$key] = $value
+    $attrs[$key] = $value
 }
 return $attrs
 }
@@ -184,7 +184,7 @@ private static func stringBytes(string $value): array<int> {
     array<int> $bytes = []
     int $i = 0
     while ($i < strlen($value)) {
-        $bytes [] = __joss_bit_and(__joss_string_byte_at($value, $i), 255)
+        $bytes[] = __joss_bit_and(__joss_string_byte_at($value, $i), 255)
         $i++
     }
     return $bytes
@@ -197,7 +197,7 @@ private static func xorBytes(array<int> $left, array<int> $right): array<int> {
     array<int> $out = []
     int $i = 0
     while ($i < count($left)) {
-        $out [] = __joss_bit_xor($left [$i], $right [$i])
+        $out[] = __joss_bit_xor($left[$i], $right[$i])
         $i++
     }
     return $out
@@ -208,11 +208,11 @@ private static func base64Encode(array<int> $bytes): string {
     string $out = ""
     int $i = 0
     while ($i < count($bytes)) {
-        int $b0 = $bytes [$i]
+        int $b0 = $bytes[$i]
         int $has1 = ($i + 1 < count($bytes)) ? 1 : 0
         int $has2 = ($i + 2 < count($bytes)) ? 1 : 0
-        int $b1 = $has1 == 1 ? $bytes [$i + 1] : 0
-        int $b2 = $has2 == 1 ? $bytes [$i + 2] : 0
+        int $b1 = $has1 == 1 ? $bytes[$i + 1] : 0
+        int $b2 = $has2 == 1 ? $bytes[$i + 2] : 0
         int $value = ($b0 * 65536) + ($b1 * 256) + $b2
         $out = $out . substr($table, intval($value / 262144) % 64, 1) . substr($table, intval($value / 4096) % 64, 1)
         $out = $out . ($has1 == 1 ? substr($table, intval($value / 64) % 64, 1) : "=")
@@ -252,15 +252,15 @@ private static func base64Decode(string $text) : array<int> {
         int $b = self::base64Value(__joss_string_byte_at($text, $i + 1))
         int $c = __joss_string_byte_at($text, $i + 2) == 61 ? - 1 : self::base64Value(__joss_string_byte_at($text, $i + 2))
         int $d = __joss_string_byte_at($text, $i + 3) == 61 ? - 1 : self::base64Value(__joss_string_byte_at($text, $i + 3))
-        guard ($a >= 0 && $b >= 0 &&!($c < 0 && $d >= 0)) : {
+        guard ($a >= 0 && $b >= 0 && !($c < 0 && $d >= 0)) : {
             throw "Invalid PostgreSQL SCRAM base64 salt"
         }
-        $out [] = __joss_bit_or($a << 2, $b >> 4)
+        $out[] = __joss_bit_or($a << 2, $b >> 4)
         ($c >= 0) ? {
-            $out [] = __joss_bit_or($b << 4, $c >> 2)
+            $out[] = __joss_bit_or($b << 4, $c >> 2)
         }
         ($d >= 0) ? {
-            $out [] = __joss_bit_or($c << 6, $d)
+            $out[] = __joss_bit_or($c << 6, $d)
         }
         $i = $i + 4
     }

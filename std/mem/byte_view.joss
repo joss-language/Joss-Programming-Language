@@ -61,7 +61,7 @@ public func __joss_view_bytes(string $owner) : array<int> {
     int $base = __joss_view_base($owner)
     int $i = 0
     while ($i < $length) {
-        $bytes [] = joss_raw_byte($base + $i)
+        $bytes[] = joss_raw_byte($base + $i)
         $i++
     }
     return $bytes

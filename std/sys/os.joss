@@ -145,7 +145,7 @@ public class JossOS {
     }
 
     public static func fseekRaw(int $stream, int $offset, int $whence): int {
-        return(__joss_stream_position($stream, $offset, $whence) >= 0) ? 0 : - 1
+        return (__joss_stream_position($stream, $offset, $whence) >= 0) ? 0 : - 1
     }
 
     public static func ftellRaw(int $stream): int {
@@ -154,7 +154,7 @@ public class JossOS {
 
     public static func fflushRaw(int $stream): int {
         // I/O is unbuffered at this layer, so there are no pending writes.
-        return($stream != 0) ? 0 : - 1
+        return ($stream != 0) ? 0 : - 1
     }
 
     // Adjust the size of an open writable file without changing its cursor.
@@ -352,7 +352,7 @@ public class JossOS {
         string $parent = ""
         int $index = 0
         while ($index + 1 < count($parts)) {
-            $parent = $parent . $parts [$index] . "/"
+            $parent = $parent . $parts[$index] . "/"
             $index++
         }
         int $dir = self::fopenRaw(($parent == "") ? "." : $parent, "rb")
@@ -523,7 +523,7 @@ private func __joss_darwin_file_transfer(int $stream, int $buffer, int $bytes, b
         $kernelUpdatesPosition = $write && joss_darwin_file_aio_append($stream)
         $result = joss_darwin_file_aio_transfer($stream - 1, $position, $buffer, $bytes, $write)
     }
-    ($result > 0 &&!$kernelUpdatesPosition) ? {
+    ($result > 0 && !$kernelUpdatesPosition) ? {
         __joss_stream_position($stream, $position + $result, 0)
     }
     return $result
@@ -741,7 +741,7 @@ private func __joss_linux_file_ring_transfer(int $stream, int $buffer, int $byte
     ($result == - 95 || $result == - 22) ? {
         return - 2147483650
     }
-    return($result == - 125) ? - 995 : $result
+    return ($result == - 125) ? - 995 : $result
 }
 
 // mkdir follows the core MkdirAll contract. Check the final component first

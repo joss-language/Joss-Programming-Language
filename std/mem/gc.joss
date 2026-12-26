@@ -63,7 +63,7 @@ public func hasLeakTrend(): bool {
 public func computeNextThreshold(int $liveBefore, int $liveAfter): int {
     int $maxInt = 9223372036854775807
     ($this->gogc < 0) ? {
-        return($this->softMemLimit > 0) ? $this->softMemLimit : $maxInt
+        return ($this->softMemLimit > 0) ? $this->softMemLimit : $maxInt
     }
     int $safeLive = ($liveAfter > 0) ? $liveAfter : 0
     int $delta = 0
@@ -115,7 +115,7 @@ public func alloc(int $bytes) : int {
         return 0
     }
     JossOS::zeroRaw($ptr, $sz)
-    $this->ptrIndex [strval($ptr)] = count($this->ptrs) + 1
+    $this->ptrIndex[strval($ptr)] = count($this->ptrs) + 1
     array_push($this->ptrs, $ptr)
     array_push($this->sizes, $sz)
     array_push($this->marks, 0)
@@ -135,7 +135,7 @@ public func removeRoot(int $ptr) : void {
     int $rn = count($this->roots)
     int $i = 0
     while ($i < $rn) {
-        int $cur = intval($this->roots [$i])
+        int $cur = intval($this->roots[$i])
         ($cur != $ptr) ? {
             array_push($kept, $cur)
         }
@@ -149,15 +149,15 @@ public func addEdge(int $parent, int $child) : void {
         return
     }
     string $pkey = strval($parent)
-    array<int> $list = isset($this->edges [$pkey]) ? $this->edges [$pkey] : []
+    array<int> $list = isset($this->edges[$pkey]) ? $this->edges[$pkey] : []
     array_push($list, $child)
-    $this->edges [$pkey] = $list
+    $this->edges[$pkey] = $list
 }
 
 public func clearEdges(int $parent) : void {
     string $pkey = strval($parent)
-    (isset($this->edges [$pkey])) ? {
-        $this->edges [$pkey] = []
+    (isset($this->edges[$pkey])) ? {
+        $this->edges[$pkey] = []
     }
 }
 
@@ -168,20 +168,20 @@ public func markPtr(int $ptr) : void {
     array<int> $worklist = [$ptr]
     int $wi = 0
     while ($wi < count($worklist)) {
-        int $cur = intval($worklist [$wi])
+        int $cur = intval($worklist[$wi])
         $wi = $wi + 1
         string $ckey = strval($cur)
-        int $rawIdx = isset($this->ptrIndex [$ckey]) ? intval($this->ptrIndex [$ckey]) : 0
+        int $rawIdx = isset($this->ptrIndex[$ckey]) ? intval($this->ptrIndex[$ckey]) : 0
         ($rawIdx > 0) ? {
             int $idx = $rawIdx - 1
-            (intval($this->marks [$idx]) == 0) ? {
-                $this->marks [$idx] = 1
-                (isset($this->edges [$ckey])) ? {
-                    array<int> $children = $this->edges [$ckey]
+            (intval($this->marks[$idx]) == 0) ? {
+                $this->marks[$idx] = 1
+                (isset($this->edges[$ckey])) ? {
+                    array<int> $children = $this->edges[$ckey]
                     int $ci = 0
                     int $cn = count($children)
                     while ($ci < $cn) {
-                        array_push($worklist, intval($children [$ci]))
+                        array_push($worklist, intval($children[$ci]))
                         $ci = $ci + 1
                     }
                 }
@@ -195,14 +195,14 @@ public func collect() : int {
     int $n = count($this->ptrs)
     int $i = 0
     while ($i < $n) {
-        $this->marks [$i] = 0
+        $this->marks[$i] = 0
         $i = $i + 1
     }
 
     int $rn = count($this->roots)
     int $r = 0
     while ($r < $rn) {
-        $this->markPtr(intval($this->roots [$r]))
+        $this->markPtr(intval($this->roots[$r]))
         $r = $r + 1
     }
 
@@ -215,19 +215,19 @@ int $freed = 0
 int $newBytes = 0
 $i = 0
 while ($i < $n) {
-    int $p = intval($this->ptrs [$i])
-    int $s = intval($this->sizes [$i])
-    int $m = intval($this->marks [$i])
+    int $p = intval($this->ptrs[$i])
+    int $s = intval($this->sizes[$i])
+    int $m = intval($this->marks[$i])
     ($m == 1) ? {
-        $newIndex [strval($p)] = count($keptPtrs) + 1
+        $newIndex[strval($p)] = count($keptPtrs) + 1
         array_push($keptPtrs, $p)
         array_push($keptSizes, $s)
         array_push($keptMarks, 0)
         $newBytes = $newBytes + $s
     } : {
         string $pkey = strval($p)
-        (isset($this->edges [$pkey])) ? {
-            $this->edges [$pkey] = []
+        (isset($this->edges[$pkey])) ? {
+            $this->edges[$pkey] = []
         }
         JossOS::freeRaw($p)
         $freed = $freed + 1
@@ -253,7 +253,7 @@ return $freed
 }
 
 public func assertZeroLeaks() : bool {
-    return($this->bytesLive == 0) && (count($this->ptrs) == 0) && ($this->totalAllocs == $this->totalFreed)
+    return ($this->bytesLive == 0) && (count($this->ptrs) == 0) && ($this->totalAllocs == $this->totalFreed)
 }
 
 public func liveCount() : int {
@@ -427,7 +427,7 @@ public func __joss_gc_should_collect(int $bytesLive, int $threshold, int $collec
     (($collecting != 0) || ($multithreaded != 0)) ? {
         return 0
     }
-    return($bytesLive >= $threshold) ? 1 : 0
+    return ($bytesLive >= $threshold) ? 1 : 0
 }
 
 // The machine-code allocator stores next, payload bytes and allocation flags
@@ -536,7 +536,7 @@ public func __joss_gc_mark_native(int $head, int $count, int $ranges, int $range
         int $high = __joss_mem_read_word($worker + 16)
         int $contextLow = __joss_mem_read_word($worker + 40)
         int $contextHigh = __joss_mem_read_word($worker + 48)
-        ($low == 0 || $high == $low ||!__joss_gc_root_range_valid($low, $high) ||!__joss_gc_root_range_valid($contextLow, $contextHigh)) ? {
+        ($low == 0 || $high == $low || !__joss_gc_root_range_valid($low, $high) || !__joss_gc_root_range_valid($contextLow, $contextHigh)) ? {
             return false
         }
         $worker = __joss_mem_read_word($worker)

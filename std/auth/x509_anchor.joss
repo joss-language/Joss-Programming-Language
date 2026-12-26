@@ -41,24 +41,24 @@ public class JossX509Anchor {
     }
 
     private static func writeGroup(JossBytes $out, array<int> $group) : bool {
-        guard ($group [0] >= 0 && $group [1] >= 0 &&!($group [2] < 0 && $group [3] >= 0)) : {
+        guard ($group[0] >= 0 && $group[1] >= 0 && !($group[2] < 0 && $group[3] >= 0)) : {
             throw "Invalid base64 padding in X.509 trust anchor"
         }
-        $out->writeU8(($group [0] << 2) + ($group [1] >> 4))
-        ($group [2] < 0) ? {
-            guard (__joss_bit_and($group [1], 15) == 0) : {
+        $out->writeU8(($group[0] << 2) + ($group[1] >> 4))
+        ($group[2] < 0) ? {
+            guard (__joss_bit_and($group[1], 15) == 0) : {
                 throw "Invalid base64 trailing bits in X.509 trust anchor"
             }
             return true
         }
-        $out->writeU8(($group [1] << 4) + ($group [2] >> 2))
-        ($group [3] < 0) ? {
-            guard (__joss_bit_and($group [2], 3) == 0) : {
+        $out->writeU8(($group[1] << 4) + ($group[2] >> 2))
+        ($group[3] < 0) ? {
+            guard (__joss_bit_and($group[2], 3) == 0) : {
                 throw "Invalid base64 trailing bits in X.509 trust anchor"
             }
             return true
         }
-        $out->writeU8(($group [2] << 6) + $group [3])
+        $out->writeU8(($group[2] << 6) + $group[3])
         return false
     }
 
@@ -88,7 +88,7 @@ public class JossX509Anchor {
             guard (!$padding) : {
                 throw "X.509 trust anchor has data after base64 padding"
             }
-            $group [] = self::base64($byte)
+            $group[] = self::base64($byte)
             (count($group) == 4) ? {
                 $padding = self::writeGroup($der, $group)
                 $group = []

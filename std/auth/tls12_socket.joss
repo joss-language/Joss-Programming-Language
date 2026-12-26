@@ -40,33 +40,33 @@ public class JossTLS12Socket {
         while (count($result) < $length) {
             ($this->offset == count($this->pending)) ? {
                 array<int> $header = $this->readTCP(8)
-                int $size = ($header [2] << 8) + $header [3]
-                guard (($header [0] == 18 || $header [0] == 4) && $size > 8) : {
+                int $size = ($header[2] << 8) + $header[3]
+                guard (($header[0] == 18 || $header[0] == 4) && $size > 8) : {
                     throw "Invalid TDS PRELOGIN packet in TLS handshake"
                 }
                 $this->pending = $this->readTCP($size - 8)
                 $this->offset = 0
             }
             int $offset = $this->offset
-            $result [] = $this->pending [$offset]
+            $result[] = $this->pending[$offset]
             $this->offset = $offset + 1
         }
         return $result
     }
 
     private func readExact(int $length): array<int> {
-        return($this->wrapped) ? $this->readWrapped($length) : $this->readTCP($length)
+        return ($this->wrapped) ? $this->readWrapped($length) : $this->readTCP($length)
     }
 
     public func readRecord(): array<int> {
         array<int> $header = $this->readExact(5)
-        int $type = $header [0]
-        int $size = ($header [3] << 8) + $header [4]
-        guard ($header [1] == 3 && $header [2] == 3 && $type >= 20 && $type <= 23 && $size > 0 && $size <= 16408) : {
+        int $type = $header[0]
+        int $size = ($header[3] << 8) + $header[4]
+        guard ($header[1] == 3 && $header[2] == 3 && $type >= 20 && $type <= 23 && $size > 0 && $size <= 16408) : {
             throw "Invalid TLS 1.2 record type, version or length"
         }
         foreach ($this->readExact($size) as $byte) {
-            $header [] = $byte
+            $header[] = $byte
         }
         return $header
     }
@@ -92,7 +92,7 @@ public class JossTLS12Socket {
             array<int> $packet = [18, ($size == $remaining) ? 1 : 0, $length >> 8, __joss_bit_and($length, 255), 0, 0, $packetId, 0]
             int $end = $offset + $size
             while ($offset < $end) {
-                $packet [] = $record [$offset]
+                $packet[] = $record[$offset]
                 $offset++
             }
             $this->writeTCP($packet)
@@ -107,7 +107,7 @@ public class JossTLS12Socket {
         }
         array<int> $record = [$type, 3, $first ? 1 : 3, $length >> 8, __joss_bit_and($length, 255)]
         foreach ($payload as $byte) {
-            $record [] = $byte
+            $record[] = $byte
         }
         return $record
     }

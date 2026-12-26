@@ -5,11 +5,11 @@ public class JossTestRunner {
         int $passed = 0
         int $failed = 0
         foreach ($cases as $tc) {
-            string $name = strval($tc ["name"] ?? "")
-            ($filter != "" &&!str_contains($name, $filter)) ? {
+            string $name = strval($tc["name"] ?? "")
+            ($filter != "" && !str_contains($name, $filter)) ? {
             } : {
                 $total = $total + 1
-                bool $ok = ($tc ["ok"] == true)
+                bool $ok = ($tc["ok"] == true)
                 ($ok) ? {
                     $passed = $passed + 1
                 } : {

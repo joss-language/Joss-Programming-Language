@@ -29,7 +29,7 @@ private static func validId(string $id, string $prefix): bool {
         int $b = __joss_string_byte_at($id, $i)
         bool $isDigit = ($b >= 48 && $b <= 57)
         bool $isLowerHex = ($b >= 97 && $b <= 102)
-        (!$isDigit &&!$isLowerHex) ? {
+        (!$isDigit && !$isLowerHex) ? {
             return false
         }
         $i++
@@ -61,7 +61,7 @@ foreach ($pairs as $idx => $pair) {
         ($eq > 0) ? {
             string $name = trim(substr($trimmed, 0, $eq))
             string $val = trim(substr($trimmed, intval($eq) + 1))
-            $cookies [$name] = $val
+            $cookies[$name] = $val
         }
     }
 }
@@ -82,7 +82,7 @@ public static func startHttp(string $cookieHeader) : Session {
 
 private static func open(string $cookieHeader, bool $httpDatabase) : Session {
     var $cookies = Session::parseCookies($cookieHeader)
-    mixed $sessionCookie = $cookies ["joss_session"] ?? $cookies ["JOSS_SESSION"] ?? ""
+    mixed $sessionCookie = $cookies["joss_session"] ?? $cookies["JOSS_SESSION"] ?? ""
     string $sid = strval($sessionCookie)
     bool $database = __joss_effective_session_driver("file") == "database"
 
@@ -101,8 +101,8 @@ private static func open(string $cookieHeader, bool $httpDatabase) : Session {
     guard (strlen(__joss_session_last_error()) == 0) : {
         return $sess
     }
-    bool $newToken = strval($sess->data ["csrf_token"] ?? "") == ""
-    ($httpDatabase && ($newToken || intval($sess->data ["user_id"] ?? 0) <= 0)) ? {
+    bool $newToken = strval($sess->data["csrf_token"] ?? "") == ""
+    ($httpDatabase && ($newToken || intval($sess->data["user_id"] ?? 0) <= 0)) ? {
         $sess->replacedStaleCookie = strlen($sid) > 0
         $sess->data = {
     }
@@ -123,8 +123,8 @@ return $sess
 }
 
 private func setCsrf(string $token) : void {
-    $this->data ["csrf_token"] = $token
-    $this->data ["_token"] = $token
+    $this->data["csrf_token"] = $token
+    $this->data["_token"] = $token
 }
 
 private func newGuestId() : void {
@@ -140,7 +140,7 @@ public func saveHttp(bool $isApi) : bool {
     ($isApi && $guestId) ? {
         return true
     }
-    (intval($this->data ["user_id"] ?? 0) > 0) ? {
+    (intval($this->data["user_id"] ?? 0) > 0) ? {
         ($guestId) ? {
             JossSessionRuntimeState::forgetMemory($this->id)
             $this->id = Session::generateId()
@@ -153,7 +153,7 @@ public func saveHttp(bool $isApi) : bool {
         $this->newGuestId()
     }
     int $entries = count($this->data)
-    ($entries == 0 || ($entries == 2 && isset($this->data ["csrf_token"]) && isset($this->data ["_token"]))) ? {
+    ($entries == 0 || ($entries == 2 && isset($this->data["csrf_token"]) && isset($this->data["_token"]))) ? {
         JossSessionRuntimeState::forgetMemory($this->id)
         return true
     }
@@ -166,27 +166,27 @@ public func getId() : string {
 }
 
 public func get(string $key, mixed $defaultValue = null) : mixed {
-    return(isset($this->data [$key])) ? $this->data [$key] : $defaultValue
+    return (isset($this->data[$key])) ? $this->data[$key] : $defaultValue
 }
 
 public func put(string $key, mixed $value) : void {
-    $this->data [$key] = $value
+    $this->data[$key] = $value
     (!$this->httpDatabase) ? {
         __joss_session_save($this->id, $this->data)
     }
 }
 
 public func has(string $key) : bool {
-    return isset($this->data [$key])
+    return isset($this->data[$key])
 }
 
 public func forget(string $key) : void {
-    (isset($this->data [$key])) ? {
+    (isset($this->data[$key])) ? {
         var $cleaned = {
     }
     foreach ($this->data as $k => $v) {
         ($k != $key) ? {
-            $cleaned [$k] = $v
+            $cleaned[$k] = $v
         }
     }
     $this->data = $cleaned
@@ -241,5 +241,5 @@ public func __joss_effective_session_driver(string $argDriver) : string {
         return $envDrv
     }
     string $driver = strtolower(trim($argDriver))
-    return(strlen($driver) > 0) ? $driver : "file"
+    return (strlen($driver) > 0) ? $driver : "file"
 }

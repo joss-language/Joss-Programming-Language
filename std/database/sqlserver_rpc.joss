@@ -11,7 +11,7 @@ public class JossSqlServerRpc {
         string $declaration = ""
         int $index = 0
         while ($index < $count) {
-            mixed $value = $bindings [$index]
+            mixed $value = $bindings[$index]
             string $name = "@p" . strval($index + 1)
             string $type = self::declarationType($value)
             ($index > 0) ? {
@@ -29,7 +29,7 @@ public class JossSqlServerRpc {
         self::parameter($body, "@params", $declaration, 4)
         $index = 0
         while ($index < $count) {
-            self::parameter($body, "@p" . strval($index + 1), $bindings [$index], __joss_value_kind($bindings [$index]))
+            self::parameter($body, "@p" . strval($index + 1), $bindings[$index], __joss_value_kind($bindings[$index]))
             $index++
         }
         // The transport fragments requests above the negotiated packet size.

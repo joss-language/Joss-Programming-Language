@@ -10,17 +10,17 @@ public class JossMySQLPreparedResults {
     public static func decodeColumn(JossBytes $packet): JossMySQLColumn {
         int $offset = 0
         map $catalog = self::readLengthBytes($packet, $offset)
-        $offset = $catalog ["next"]
+        $offset = $catalog["next"]
         map $schema = self::readLengthBytes($packet, $offset)
-        $offset = $schema ["next"]
+        $offset = $schema["next"]
         map $table = self::readLengthBytes($packet, $offset)
-        $offset = $table ["next"]
+        $offset = $table["next"]
         map $orgTable = self::readLengthBytes($packet, $offset)
-        $offset = $orgTable ["next"]
+        $offset = $orgTable["next"]
         map $name = self::readLengthBytes($packet, $offset)
-        $offset = $name ["next"]
+        $offset = $name["next"]
         map $orgName = self::readLengthBytes($packet, $offset)
-        $offset = $orgName ["next"]
+        $offset = $orgName["next"]
         guard ($offset + 13 <= $packet->len()) : {
             throw "Invalid MySQL column definition: truncated fixed fields"
         }
@@ -34,7 +34,7 @@ public class JossMySQLPreparedResults {
         int $type = $packet->readU8($offset + 6)
         int $flags = $packet->readU16LE($offset + 7)
         int $decimals = $packet->readU8($offset + 9)
-        return new JossMySQLColumn(__joss_db_bytes_text($name ["value"]), $type, $flags, $charset, $decimals, $length)
+        return new JossMySQLColumn(__joss_db_bytes_text($name["value"]), $type, $flags, $charset, $decimals, $length)
     }
 
     public static func decodeRow(JossBytes $packet, array $columns): map {
@@ -51,17 +51,17 @@ public class JossMySQLPreparedResults {
     int $offset = 1 + $bitmapBytes
     int $index = 0
     while ($index < $count) {
-        JossMySQLColumn $column = $columns [$index]
+        JossMySQLColumn $column = $columns[$index]
         string $name = $column->name
         int $bitmapIndex = ($index + 2) >> 3
         int $bitmapBit = 1 << (($index + 2) % 8)
         bool $isNull = __joss_bit_and($packet->readU8(1 + $bitmapIndex), $bitmapBit) != 0
         ($isNull) ? {
-            $result [$name] = null
+            $result[$name] = null
         } : {
             map $decoded = self::readValue($packet, $offset, $column)
-            $offset = $decoded ["next"]
-            $result [$name] = $decoded ["value"]
+            $offset = $decoded["next"]
+            $result[$name] = $decoded["value"]
         }
         $index++
     }
@@ -90,13 +90,13 @@ public static func decodeInsertId(JossBytes $packet, int $offset): mixed {
         ($high >= 2147483648) ? {
             return strval(decimal($high) * 4294967296 + $low)
         }
-        return($high * 4294967296) + $low
+        return ($high * 4294967296) + $low
     }
     map $value = self::readLength($packet, $offset)
-    guard (!$value ["isNull"]) : {
+    guard (!$value["isNull"]) : {
         throw "MySQL generated key is invalid"
     }
-    return $value ["value"]
+    return $value["value"]
 }
 
 private static func readLength(JossBytes $packet, int $offset): map {
@@ -144,12 +144,12 @@ return {"value": $low, "next": $offset + 9, "isNull": false
 
 private static func readLengthBytes(JossBytes $packet, int $offset): map {
     map $length = self::readLength($packet, $offset)
-    guard (!$length ["isNull"]) : {
-        return {"value": new JossBytes(), "next": $length ["next"]
+    guard (!$length["isNull"]) : {
+        return {"value": new JossBytes(), "next": $length["next"]
     }
 }
-int $size = $length ["value"]
-int $start = $length ["next"]
+int $size = $length["value"]
+int $start = $length["next"]
 guard ($start + $size <= $packet->len()) : {
     throw "Invalid MySQL length-encoded value: truncated payload"
 }
@@ -188,7 +188,7 @@ private static func readValue(JossBytes $packet, int $offset, JossMySQLColumn $c
         ($column->charset == 63 && ($type == 15 || ($type >= 249 && $type <= 254))) ? {
             return $text
         }
-        return {"value" : __joss_db_bytes_text($text ["value"]), "next" : $text ["next"]
+        return {"value" : __joss_db_bytes_text($text["value"]), "next" : $text["next"]
     }
 }
 throw "Unsupported MySQL binary result type: " . strval($type)

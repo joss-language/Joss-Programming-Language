@@ -1,11 +1,11 @@
 // Pure-Joss declarative language catalog (Fase 23 / Fase C foundation).
 public class JossCatalog {
     public static func primitiveTypes(): array<string> {
-        return ["int", "float", "decimal", "bool", "string", "array", "map", "void", "mixed", "null"]
+        return["int", "float", "decimal", "bool", "string", "array", "map", "void", "mixed", "null"]
     }
 
     public static func coreKeywords(): array<string> {
-        return [
+        return[
         "public", "private", "protected", "static", "class", "extends", "implements",
         "interface", "abstract", "enum", "record", "struct", "unsafe", "func", "Init", "var", "const",
         "return", "guard", "while", "foreach", "as", "match", "try", "catch",

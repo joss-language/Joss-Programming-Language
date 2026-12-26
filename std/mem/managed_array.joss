@@ -155,7 +155,7 @@ private func __joss_managed_array_get(int $receiver, int $key, int $dynamic, int
             $value = * $slot
         }
     }
-    return($value == 0) ? $missing : $value
+    return ($value == 0) ? $missing : $value
 }
 
 private func __joss_managed_array_set(int $receiver, int $key, int $value, int $dynamic): void {

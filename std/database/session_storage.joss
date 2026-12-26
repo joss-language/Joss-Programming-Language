@@ -23,7 +23,7 @@ public class JossDatabaseSessions {
         guard (is_map($row)) : {
             return ""
         }
-        return strval($row ["payload"] ?? "")
+        return strval($row["payload"] ?? "")
     }
 
     public static func write(string $id, string $payload, int $now, int $ttl): bool {

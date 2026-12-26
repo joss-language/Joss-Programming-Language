@@ -97,12 +97,12 @@ public func __joss_utf8_strpos(string $haystack, string $needle) : mixed {
     while ($i < $width) {
         int $next = joss_raw_byte($pattern + $i)
         while ($matched > 0 && $next != joss_raw_byte($pattern + $matched)) {
-            $matched = $prefix [$matched - 1]
+            $matched = $prefix[$matched - 1]
         }
         ($next == joss_raw_byte($pattern + $matched)) ? {
             $matched++
         }
-        $prefix [] = $matched
+        $prefix[] = $matched
         $i++
     }
     int $base = __joss_view_base($haystack)
@@ -113,7 +113,7 @@ public func __joss_utf8_strpos(string $haystack, string $needle) : mixed {
     while ($i < $size) {
         int $byte = joss_raw_byte($base + $i)
         while ($matched > 0 && $byte != joss_raw_byte($pattern + $matched)) {
-            $matched = $prefix [$matched - 1]
+            $matched = $prefix[$matched - 1]
         }
         ($byte == joss_raw_byte($pattern + $matched)) ? {
             $matched++
@@ -136,7 +136,7 @@ private func __joss_ascii_case(mixed $value, int $low, int $delta) : string {
     string $source = ($value == null) ? "" : strval($value)
     int $size = __joss_view_size($source)
     int $base = __joss_view_base($source)
-    own < JossBuffer > $buffer = new JossBuffer($size)
+    own<JossBuffer> $buffer = new JossBuffer($size)
     int $index = 0
     while ($index < $size) {
         int $byte = joss_raw_byte($base + $index)
@@ -163,13 +163,13 @@ public func __joss_utf8_scalar_bytes(int $codepoint) : array<int> {
         throw "Invalid Unicode scalar"
     }
     ($codepoint <= 127) ? {
-        return [$codepoint]
+        return[$codepoint]
     }
     ($codepoint <= 2047) ? {
-        return [192 + intval($codepoint / 64), 128 + ($codepoint % 64)]
+        return[192 + intval($codepoint / 64), 128 + ($codepoint % 64)]
     }
     ($codepoint <= 65535) ? {
-        return [224 + intval($codepoint / 4096), 128 + (intval($codepoint / 64) % 64), 128 + ($codepoint % 64)]
+        return[224 + intval($codepoint / 4096), 128 + (intval($codepoint / 64) % 64), 128 + ($codepoint % 64)]
     }
-    return [240 + intval($codepoint / 262144), 128 + (intval($codepoint / 4096) % 64), 128 + (intval($codepoint / 64) % 64), 128 + ($codepoint % 64)]
+    return[240 + intval($codepoint / 262144), 128 + (intval($codepoint / 4096) % 64), 128 + (intval($codepoint / 64) % 64), 128 + ($codepoint % 64)]
 }

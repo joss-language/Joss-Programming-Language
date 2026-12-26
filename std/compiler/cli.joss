@@ -46,7 +46,7 @@ public class SelfHostedCLI {
         }
         int $i = 0
         while ($i < count($b1)) {
-            ($b1 [$i] != $b2 [$i]) ? {
+            ($b1[$i] != $b2[$i]) ? {
                 $this->error = "diferencia de bytes en offset " . strval($i)
                 return false
             }
@@ -62,7 +62,7 @@ public class SelfHostedCLI {
         }
         ($command == "check") ? {
             $this->compileDeterministicIR($source, "cli")
-            return($this->error == "") ? "ok" : $this->error
+            return ($this->error == "") ? "ok" : $this->error
         }
         ($command == "build") ? {
             bool $ok = $this->compileDeterministicBinary($source, $format, $architecture)
@@ -118,19 +118,19 @@ public class SelfHostedCLI {
             return false
         }
         ($format == "pe") ? {
-            ($bin2 [0] != 77 || $bin2 [1] != 90) ? {
+            ($bin2[0] != 77 || $bin2[1] != 90) ? {
                 $this->error = "cabecera PE inválida en stage2"
                 return false
             }
         } : {
-            ($bin2 [0] != 127 || $bin2 [1] != 69 || $bin2 [2] != 76 || $bin2 [3] != 70) ? {
+            ($bin2[0] != 127 || $bin2[1] != 69 || $bin2[2] != 76 || $bin2[3] != 70) ? {
                 $this->error = "cabecera ELF inválida en stage2"
                 return false
             }
         }
         int $i = 0
         while ($i < count($bin2)) {
-            ($bin2 [$i] != $bin3 [$i]) ? {
+            ($bin2[$i] != $bin3[$i]) ? {
                 $this->error = "stage2 != stage3 en offset " . strval($i)
                 return false
             }

@@ -610,6 +610,11 @@ func (a *Analyzer) inferInfix(expression *parser.InfixExpression, current *scope
 			return typesystem.Type{Kind: typesystem.Int}
 		}
 		return typesystem.Type{Kind: typesystem.Unknown}
+	case "&":
+		if left.IsFixedInteger() && left.Kind == right.Kind || left.Kind == typesystem.Int && right.Kind == typesystem.Int {
+			return typesystem.Type{Kind: typesystem.Int}
+		}
+		return typesystem.Type{Kind: typesystem.Unknown}
 	case "<<", ">>", "|>":
 		return typesystem.Type{Kind: typesystem.Unknown}
 	default:

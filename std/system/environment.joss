@@ -98,7 +98,7 @@ private class JossEnvironment {
                 continue
             }
             string $value = trim(substr($text, $at + 1))
-            $values [$name] = trim(trim($value, "\""), "'")
+            $values[$name] = trim(trim($value, "\""), "'")
         }
         JossEnvironment::$values = $values
         JossEnvironment::$ready = true
@@ -111,9 +111,9 @@ private class JossEnvironment {
         }
         JossEnvironment::initialize()
         (array_key_exists($key, JossEnvironment::$values)) ? {
-            return strval(JossEnvironment::$values [$key])
+            return strval(JossEnvironment::$values[$key])
         }
-        return($fallback == null) ? "" : strval($fallback)
+        return ($fallback == null) ? "" : strval($fallback)
     }
 }
 

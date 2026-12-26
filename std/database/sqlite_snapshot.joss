@@ -30,7 +30,7 @@ public class JossSQLiteSnapshot {
     public func readRows(string $name): array<map> {
         array<JossSQLiteField> $table = $this->tableFields($name)
         map $schema = self::parseTableSchema($table)
-        array<JossSQLiteColumn> $columns = $schema ["columns"]
+        array<JossSQLiteColumn> $columns = $schema["columns"]
         foreach ($columns as $column) {
             guard (!$column->virtual) : {
                 throw "SQLite named rows cannot evaluate virtual generated columns"
@@ -39,7 +39,7 @@ public class JossSQLiteSnapshot {
         array<mixed> $storageRows = JossSQLiteBTree::scanPages($this->pages, self::tableRoot($table))
         array<map> $result = []
         foreach ($storageRows as $record) {
-            array<JossSQLiteField> $fields = $record ["fields"]
+            array<JossSQLiteField> $fields = $record["fields"]
             guard (count($fields) <= count($columns)) : {
                 throw "SQLite named row has more stored fields than declared columns"
             }
@@ -47,27 +47,27 @@ public class JossSQLiteSnapshot {
         }
         int $index = 0
         while ($index < count($columns)) {
-            JossSQLiteColumn $column = $columns [$index]
+            JossSQLiteColumn $column = $columns[$index]
             ($index >= count($fields)) ? {
                 guard (!$column->rowidAlias) : {
                     throw "SQLite rowid alias is missing its storage field"
                 }
-                $row [$column->name] = JossSQLiteSchemaReader::omittedValue($column)
+                $row[$column->name] = JossSQLiteSchemaReader::omittedValue($column)
                 $index++
                 continue
             }
-            JossSQLiteField $field = $fields [$index]
+            JossSQLiteField $field = $fields[$index]
             ($column->rowidAlias) ? {
                 guard ($field->serialType == 0) : {
                     throw "SQLite rowid alias must have a NULL storage field"
                 }
-                $row [$column->name] = $record ["rowid"]
+                $row[$column->name] = $record["rowid"]
             } : {
-                $row [$column->name] = $field->value
+                $row[$column->name] = $field->value
             }
             $index++
         }
-        $result [] = $row
+        $result[] = $row
     }
     return $result
 }
@@ -79,10 +79,10 @@ public func schema(string $name): map {
 }
 
 private static func parseTableSchema(array<JossSQLiteField> $fields): map {
-    guard (is_string($fields [4]->value)) : {
+    guard (is_string($fields[4]->value)) : {
         throw "SQLite schema SQL definition is not text"
     }
-    return JossSQLiteSchemaReader::parse(strval($fields [4]->value))
+    return JossSQLiteSchemaReader::parse(strval($fields[4]->value))
 }
 
 private func rootPage(string $name): int {
@@ -90,7 +90,7 @@ private func rootPage(string $name): int {
 }
 
 private static func tableRoot(array<JossSQLiteField> $fields): int {
-    int $root = intval($fields [3]->value)
+    int $root = intval($fields[3]->value)
     guard ($root > 1) : {
         throw "SQLite snapshot requires a stored rowid table"
     }
@@ -101,11 +101,11 @@ private func tableFields(string $name): array<JossSQLiteField> {
     string $key = strtolower($name)
     array<mixed> $schema = JossSQLiteBTree::scanPages($this->pages, 1)
     foreach ($schema as $entry) {
-        array<JossSQLiteField> $fields = $entry ["fields"]
+        array<JossSQLiteField> $fields = $entry["fields"]
         guard (count($fields) == 5) : {
             throw "SQLite schema entry has an invalid field count"
         }
-        ($fields [0]->value === "table" && strtolower(strval($fields [1]->value)) == $key) ? {
+        ($fields[0]->value === "table" && strtolower(strval($fields[1]->value)) == $key) ? {
             return $fields
         }
     }
@@ -117,7 +117,7 @@ private static func checkSidecars(string $path, string $walPath) : void {
         throw "SQLite snapshot has a journal or WAL sidecar"
     }
     ($walPath == "") ? {
-        guard (!file_exists($path . "-wal") &&!file_exists($path . "-shm")) : {
+        guard (!file_exists($path . "-wal") && !file_exists($path . "-shm")) : {
             throw "SQLite snapshot has a journal or WAL sidecar"
         }
     }

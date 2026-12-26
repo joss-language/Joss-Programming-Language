@@ -15,10 +15,10 @@ public class JossDatabaseCopySource {
     foreach ($columns as $column) {
         string $name = self::quote($column->name, $driver)
         ($column->primaryPosition > 0) ? {
-            $key [strval($column->primaryPosition)] = $name
+            $key[strval($column->primaryPosition)] = $name
         }
         (!$column->generated) ? {
-            $fields [] = self::projection($column, $name, $driver) . " AS " . $name
+            $fields[] = self::projection($column, $name, $driver) . " AS " . $name
         }
     }
     guard (count($key) > 0 && count($fields) > 0) : {
@@ -30,7 +30,7 @@ public class JossDatabaseCopySource {
         guard (array_key_exists(strval($position), $key)) : {
             throw "GranDB found a noncontiguous primary key in " . $table
         }
-        $order [] = $key [strval($position)]
+        $order[] = $key[strval($position)]
         $position++
     }
     string $sql = "SELECT " . implode(", ", $fields) . " FROM " . self::quote($table, $driver) . " ORDER BY " . implode(", ", $order)
@@ -52,7 +52,7 @@ public static func binary(string $typeName, string $driver) : bool {
 private static func baseType(string $typeName) : string {
     string $name = strtolower($typeName)
     mixed $parameters = strpos($name, "(")
-    return($parameters === false) ? $name : substr($name, 0, intval($parameters))
+    return ($parameters === false) ? $name : substr($name, 0, intval($parameters))
 }
 
 public static func quote(string $id, string $driver): string {

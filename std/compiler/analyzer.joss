@@ -63,15 +63,15 @@ public class CompilerAnalyzer {
                 (CompilerTypeSystem::isRemovedAlias($stmt->declaredType)) ? {
                     $prepared->diagnostics->addError("JOSS-TYPE-009", $file, $stmt->line, $stmt->column, "Alias de tipo retirado: " . $stmt->declaredType)
                 }
-                ($stmt->declaredType != "" && count($stmt->exprs) > 0 && $stmt->exprs [0]->inferredType != "") ? {
-                    (!CompilerTypeSystem::isAssignable($stmt->declaredType, $stmt->exprs [0]->inferredType)) ? {
+                ($stmt->declaredType != "" && count($stmt->exprs) > 0 && $stmt->exprs[0]->inferredType != "") ? {
+                    (!CompilerTypeSystem::isAssignable($stmt->declaredType, $stmt->exprs[0]->inferredType)) ? {
                         $prepared->diagnostics->addError("JOSS-TYPE-008", $file, $stmt->line, $stmt->column, "Tipo incompatible en declaración de $" . $stmt->name)
                     }
                 }
                 $prepared->addSymbol($stmt->name, $stmt->declaredType, $stmt->isConst, "var")
             }
-            ($stmt->kind == "return" && $expectedReturn != "" && count($stmt->exprs) > 0 && $stmt->exprs [0]->inferredType != "") ? {
-                (!CompilerTypeSystem::isAssignable($expectedReturn, $stmt->exprs [0]->inferredType)) ? {
+            ($stmt->kind == "return" && $expectedReturn != "" && count($stmt->exprs) > 0 && $stmt->exprs[0]->inferredType != "") ? {
+                (!CompilerTypeSystem::isAssignable($expectedReturn, $stmt->exprs[0]->inferredType)) ? {
                     $prepared->diagnostics->addError("JOSS-TYPE-008", $file, $stmt->line, $stmt->column, "Tipo de retorno incompatible: se esperaba " . $expectedReturn)
                 }
             }

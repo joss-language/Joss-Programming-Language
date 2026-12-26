@@ -20,7 +20,7 @@ public static func isolate(string $route, int $port): void {
     guard ($port > 0 && $port <= 65535) : {
         throw "Invalid HTTP worker port"
     }
-    HttpServer::$isolated [$route] = $port
+    HttpServer::$isolated[$route] = $port
 }
 
 private static func delegate(Socket $client, string $raw): bool {
@@ -32,9 +32,9 @@ private static func delegate(Socket $client, string $raw): bool {
     guard (count($parts) >= 3) : {
         return false
     }
-    var $path = explode("?", strval($parts [1]))
-    string $key = strval($parts [0]) . " " . strval($path [0])
-    int $port = intval(HttpServer::$isolated [$key] ?? 0)
+    var $path = explode("?", strval($parts[1]))
+    string $key = strval($parts[0]) . " " . strval($path[0])
+    int $port = intval(HttpServer::$isolated[$key] ?? 0)
     guard ($port > 0) : {
         return false
     }
@@ -227,7 +227,7 @@ private static func readHttpRequest(Socket $client, string $request) : string {
     int $allocs = joss_memory_gc_stat_raw(2) - $gcAllocs
     string $metrics = CPUWatch::requestMetrics($start, $cpu, $rss, $pause)
     $metrics = $metrics . " [gc_runs=" . strval($runs) . " gc_pause_ns=" . strval($pause) . " allocs=" . strval($allocs) . "]"
-    JossRequestMetrics ? $trace = JossRequestMetrics::$active
+    JossRequestMetrics? $trace = JossRequestMetrics::$active
     ($trace != null) ? {
         $trace->setGC($runs, $pause, $allocs)
         $metrics = $metrics . $trace->report()
@@ -280,35 +280,35 @@ private static func prepareResponse(mixed $raw, mixed $client, string $peerIp) :
         return "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
     }
 
-    var $reqLine = explode(" ", $lines [0])
+    var $reqLine = explode(" ", $lines[0])
     guard (count($reqLine) >= 2) : {
         return "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
     }
 
-    string $_method = $reqLine [0]
-    string $path = $reqLine [1]
+    string $_method = $reqLine[0]
+    string $path = $reqLine[1]
     var $requestData = HttpRequestParser::parse($rawText)
     mixed $qPos = strpos($path, "?")
     ($qPos !== false && intval($qPos) >= 0) ? {
         $path = substr($path, 0, intval($qPos))
     }
 
-    var $headers = $requestData ["_headers"] ?? {
+    var $headers = $requestData["_headers"] ?? {
 }
 // Only apply an IP quota when the application explicitly sets one.
 string $trustProxy = strtolower(trim(env("TRUST_PROXY", "true")))
-string $xff = ($trustProxy != "false" && $trustProxy != "0") ? strval($headers ["x-forwarded-for"] ?? "") : ""
+string $xff = ($trustProxy != "false" && $trustProxy != "0") ? strval($headers["x-forwarded-for"] ?? "") : ""
 string $clientIp = $peerIp
 (strlen($xff) > 0) ? {
     var $xffParts = explode(",", $xff)
-    (count($xffParts) > 0 && strlen(trim(strval($xffParts [0]))) > 0) ? {
-        $clientIp = trim(strval($xffParts [0]))
+    (count($xffParts) > 0 && strlen(trim(strval($xffParts[0]))) > 0) ? {
+        $clientIp = trim(strval($xffParts[0]))
     }
 }
 (strlen($clientIp) == 0) ? {
     $clientIp = "127.0.0.1"
 }
-$requestData ["_ip"] = $clientIp
+$requestData["_ip"] = $clientIp
 
 string $rlMaxStr = env("RATE_LIMIT_REQUESTS", "0")
 string $rlWinStr = env("RATE_LIMIT_WINDOW_SECONDS", "60")
@@ -321,8 +321,8 @@ int $rlWin = intval($rlWinStr)
     }
 }
 
-var $upgradeHeader = strval($headers ["upgrade"] ?? "")
-var $connectionHeader = strval($headers ["connection"] ?? "")
+var $upgradeHeader = strval($headers["upgrade"] ?? "")
+var $connectionHeader = strval($headers["connection"] ?? "")
 (WebSocketProtocol::isUpgradeRequest($upgradeHeader, $connectionHeader)) ? {
     string $failure = __joss_ws_upgrade($client, $_method, $headers)
     ($failure != "") ? {
@@ -380,7 +380,7 @@ bool $isLegacyPublicPrefix = (str_starts_with($path, "/public/") || $path == "/p
 
 // 1. Static assets embedded directly in the standalone executable binary (.rodata)
 // In Hot-Reload dev mode, prefer live disk assets so CSS/SCSS/JS updates apply instantly without recompiling.
-(!$unsafeStatic &&!$isLegacyPublicPrefix &&!$isHotReload) ? {
+(!$unsafeStatic && !$isLegacyPublicPrefix && !$isHotReload) ? {
     var $embedded = __joss_get_embedded_asset($path)
     guard ($embedded == "" || $embedded == null) : {
         var $mime = Mime::fromPath($path)
@@ -414,7 +414,7 @@ var $staticMime = ""
             $staticMime = Mime::fromPath($filePath)
         }
     }
-    (!$foundStatic &&!str_starts_with($filePath, "assets/")) ? {
+    (!$foundStatic && !str_starts_with($filePath, "assets/")) ? {
         var $publicFile = "public/" . $filePath
         (file_exists($publicFile)) ? {
             $foundStatic = true
@@ -436,7 +436,7 @@ guard (!$foundStatic) : {
 }
 
 // Fallback to embedded static assets in Hot-Reload mode if not present on disk
-(!$unsafeStatic &&!$isLegacyPublicPrefix && $isHotReload) ? {
+(!$unsafeStatic && !$isLegacyPublicPrefix && $isHotReload) ? {
     var $embeddedDev = __joss_get_embedded_asset($path)
     guard ($embeddedDev == "" || $embeddedDev == null) : {
         var $mimeDev = Mime::fromPath($path)
@@ -444,14 +444,14 @@ guard (!$foundStatic) : {
     }
 }
 
-string $ctHeader = strtolower(strval($headers ["content-type"] ?? ""))
+string $ctHeader = strtolower(strval($headers["content-type"] ?? ""))
 (str_contains($ctHeader, "multipart/form-data")) ? {
     __joss_http_parse_multipart($raw, $requestData)
-    $requestData ["_ip"] = $clientIp
+    $requestData["_ip"] = $clientIp
 }
 
 // CORS Preflight (OPTIONS)
-string $originHeader = strval($headers ["origin"] ?? "")
+string $originHeader = strval($headers["origin"] ?? "")
 string $corsAllowed = trim(env("CORS_WEB", ""))
 bool $corsMatch = ($corsAllowed == "*") || (strlen($originHeader) > 0 && str_contains($corsAllowed, $originHeader))
 ($_method == "OPTIONS" && $corsMatch) ? {
@@ -460,7 +460,7 @@ bool $corsMatch = ($corsAllowed == "*") || (strlen($originHeader) > 0 && str_con
     return "HTTP/1.1 204 No Content\r\nAccess-Control-Allow-Origin: " . $allowOrigin . "\r\n" . $credHdr . "Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-CSRF-Token, X-Requested-With\r\nAccess-Control-Max-Age: 86400\r\nConnection: close\r\n\r\n"
 }
 
-string $cookieHeader = strval($headers ["cookie"] ?? "")
+string $cookieHeader = strval($headers["cookie"] ?? "")
 Session $webSession = new Session()
 try {
     $webSession = Session::startHttp($cookieHeader)
@@ -472,7 +472,7 @@ string $sessLoadErr = __joss_session_last_error()
 (strlen($sessLoadErr) > 0) ? {
     return "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\nSession error: " . $sessLoadErr
 }
-array $prevFlashKeys = isset($webSession->data ["_flash_keys"]) && is_array($webSession->data ["_flash_keys"]) ? $webSession->data ["_flash_keys"] : []
+array $prevFlashKeys = isset($webSession->data["_flash_keys"]) && is_array($webSession->data["_flash_keys"]) ? $webSession->data["_flash_keys"] : []
 JossSessionRuntimeState::$flash = {
 }
 
@@ -482,36 +482,36 @@ bool $clearStaleJwtCookie = $webSession->replacedStaleCookie
     map $freshCookies = {
 }
 array<string> $cookiePairs = []
-foreach ($requestData ["_cookies"] as $name => $value) {
+foreach ($requestData["_cookies"] as $name => $value) {
     ($name != "joss_session" && $name != "JOSS_SESSION" && $name != "joss_token") ? {
-        $freshCookies [$name] = $value
-        $cookiePairs [] = strval($name) . "=" . strval($value)
+        $freshCookies[$name] = $value
+        $cookiePairs[] = strval($name) . "=" . strval($value)
     }
 }
-$requestData ["_cookies"] = $freshCookies
-$headers ["cookie"] = implode("; ", $cookiePairs)
+$requestData["_cookies"] = $freshCookies
+$headers["cookie"] = implode("; ", $cookiePairs)
 }
 string $existingUid = strval($webSession->get("user_id", ""))
 (!$clearStaleJwtCookie && (strlen($existingUid) == 0 || $existingUid == "0")) ? {
-    var $reqCookies = $requestData ["_cookies"] ?? {
+    var $reqCookies = $requestData["_cookies"] ?? {
 }
-string $jwtCookie = strval($reqCookies ["joss_token"] ?? "")
+string $jwtCookie = strval($reqCookies["joss_token"] ?? "")
 (strlen($jwtCookie) > 0) ? {
     string $jwtSecret = env("JWT_SECRET", env("APP_KEY", ""))
     var $claims = __joss_jwt_parse_verified($jwtCookie, $jwtSecret)
     ($claims != null) ? {
-        string $cUid = strval($claims ["user_id"] ?? ($claims ["sub"] ?? ""))
+        string $cUid = strval($claims["user_id"] ?? ($claims["sub"] ?? ""))
         (strlen($cUid) > 0 && $cUid != "0") ? {
             $webSession->put("user_id", $cUid)
-            string $cEmail = strval($claims ["email"] ?? "")
+            string $cEmail = strval($claims["email"] ?? "")
             (strlen($cEmail) > 0) ? {
                 $webSession->put("user_email", $cEmail)
             }
-            string $cName = strval($claims ["name"] ?? "")
+            string $cName = strval($claims["name"] ?? "")
             (strlen($cName) > 0) ? {
                 $webSession->put("user_name", $cName)
             }
-            string $cRole = strval($claims ["role"] ?? "")
+            string $cRole = strval($claims["role"] ?? "")
             (strlen($cRole) > 0) ? {
                 $webSession->put("user_role", $cRole)
             }
@@ -538,15 +538,15 @@ bool $deceptionEnabled = ($deceptionEnv != "false" && $deceptionEnv != "0" && $d
 // Automatic CSRF verification for state-changing web requests
 bool $isStateChanging = ($_method == "POST" || $_method == "PUT" || $_method == "PATCH" || $_method == "DELETE")
 bool $isApiRoute = str_starts_with($path, "/api/")
-($isStateChanging &&!$isApiRoute) ? {
+($isStateChanging && !$isApiRoute) ? {
     string $sessCsrf = strval($webSession->get("csrf_token", ""))
     (strlen($sessCsrf) == 0) ? {
         $sessCsrf = strval($webSession->get("_csrf_token", ""))
     }
     (strlen($sessCsrf) > 0) ? {
-        string $reqCsrf = strval($requestData ["_token"] ?? "")
+        string $reqCsrf = strval($requestData["_token"] ?? "")
         (strlen($reqCsrf) == 0) ? {
-            $reqCsrf = strval($headers ["x-csrf-token"] ?? "")
+            $reqCsrf = strval($headers["x-csrf-token"] ?? "")
         }
         (!Csrf::verify($reqCsrf, $sessCsrf)) ? {
             string $csrfReason = (strlen($reqCsrf) == 0) ? "token _token/X-CSRF-TOKEN ausente en la solicitud" : "el token _token enviado no coincide con csrf_token de la sesión"
@@ -574,7 +574,7 @@ try {
 }  catch ($e) {
     $dispatchErr = strval($e)
 }
-array $tmpUploads = isset($requestData ["_tmp_uploads"]) ? $requestData ["_tmp_uploads"] : []
+array $tmpUploads = isset($requestData["_tmp_uploads"]) ? $requestData["_tmp_uploads"] : []
 foreach ($tmpUploads as $tmpUploadPath) {
     unlink(strval($tmpUploadPath))
 }
@@ -596,11 +596,11 @@ guard ($dispatched == "" || $dispatched == null) : {
     array $newFlashKeys = []
     foreach (JossSessionRuntimeState::$flash as $fk => $fv) {
         string $fks = strval($fk)
-        $webSession->data [$fks] = $fv
-        $newFlashKeys [] = $fks
+        $webSession->data[$fks] = $fv
+        $newFlashKeys[] = $fks
     }
     (count($newFlashKeys) > 0) ? {
-        $webSession->data ["_flash_keys"] = $newFlashKeys
+        $webSession->data["_flash_keys"] = $newFlashKeys
     }
     JossSessionRuntimeState::$flash = {
 }
@@ -627,33 +627,33 @@ string $respStr = ($dispatchIsHttp) ? strval($dispatched) : ("HTTP/1.1 200 OK\r\
 array<string> $extraHeaders = []
 ($corsMatch) ? {
     string $allowOrigin = ($corsAllowed == "*") ? "*" : $originHeader
-    $extraHeaders [] = "Access-Control-Allow-Origin: " . $allowOrigin
+    $extraHeaders[] = "Access-Control-Allow-Origin: " . $allowOrigin
     ($corsAllowed != "*") ? {
-        $extraHeaders [] = "Access-Control-Allow-Credentials: true"
+        $extraHeaders[] = "Access-Control-Allow-Credentials: true"
     }
 }
-$extraHeaders [] = "X-Content-Type-Options: nosniff"
-$extraHeaders [] = "X-Frame-Options: DENY"
-$extraHeaders [] = "X-XSS-Protection: 1; mode=block"
-$extraHeaders [] = "Referrer-Policy: strict-origin-when-cross-origin"
-string $xfProto = strtolower(trim(strval($headers ["x-forwarded-proto"] ?? "")))
+$extraHeaders[] = "X-Content-Type-Options: nosniff"
+$extraHeaders[] = "X-Frame-Options: DENY"
+$extraHeaders[] = "X-XSS-Protection: 1; mode=block"
+$extraHeaders[] = "Referrer-Policy: strict-origin-when-cross-origin"
+string $xfProto = strtolower(trim(strval($headers["x-forwarded-proto"] ?? "")))
 ($xfProto == "https") ? {
-    $extraHeaders [] = "Strict-Transport-Security: max-age=31536000; includeSubDomains"
+    $extraHeaders[] = "Strict-Transport-Security: max-age=31536000; includeSubDomains"
 }
 string $respHeaders = $respStr
 mixed $hdrSep = strpos($respStr, "\r\n\r\n")
 ($hdrSep !== false && intval($hdrSep) >= 0) ? {
     $respHeaders = substr($respStr, 0, intval($hdrSep))
 }
-(str_contains($respHeaders, "Content-Type: text/html") &&!str_contains($respHeaders, "Cache-Control:")) ? {
-    $extraHeaders [] = "Cache-Control: no-store, no-cache, must-revalidate"
+(str_contains($respHeaders, "Content-Type: text/html") && !str_contains($respHeaders, "Cache-Control:")) ? {
+    $extraHeaders[] = "Cache-Control: no-store, no-cache, must-revalidate"
 }
-($clearStaleJwtCookie &&!str_contains($respHeaders, "Set-Cookie: joss_token=")) ? {
+($clearStaleJwtCookie && !str_contains($respHeaders, "Set-Cookie: joss_token=")) ? {
     $respStr = __joss_host_WebResponse_withCookie($respStr, "joss_token", "")
 }
 string $sessionCookie = $webSession->getCookieHeader()
 (strlen($sessionCookie) > 0) ? {
-    $extraHeaders [] = $sessionCookie
+    $extraHeaders[] = $sessionCookie
 }
 return __joss_http_inject_header($respStr, implode("\r\n", $extraHeaders))
 }
@@ -706,7 +706,7 @@ private static func renderCustomErrorOr(int $code, string $statusText, string $f
 private static func staticCacheHeader(string $path) : string {
     var $parts = explode(".", $path)
     (count($parts) > 1) ? {
-        string $ext = strtolower(trim(strval($parts [count($parts) - 1])))
+        string $ext = strtolower(trim(strval($parts[count($parts) - 1])))
         (Mime::isCacheable($ext)) ? {
             return "public, max-age=86400"
         }
@@ -722,26 +722,26 @@ private static func isJsonRequest(string $path, map $headers) : bool {
     (str_starts_with($path, "/api/")) ? {
         return true
     }
-    string $accept = strtolower(strval($headers ["accept"] ?? ""))
+    string $accept = strtolower(strval($headers["accept"] ?? ""))
     return str_contains($accept, "application/json")
 }
 
 private static func isUnsafeStaticPath(string $path) : bool {
     string $lower = strtolower(trim($path))
-    guard (!str_contains($lower, "..") &&!str_contains($lower, "\\") &&!str_contains($lower, "%2e") &&!str_contains($lower, "%5c") &&!str_contains($lower, "%00")) : {
+    guard (!str_contains($lower, "..") && !str_contains($lower, "\\") && !str_contains($lower, "%2e") && !str_contains($lower, "%5c") && !str_contains($lower, "%00")) : {
         return true
     }
     string $clean = (str_starts_with($lower, "/")) ? substr($lower, 1, strlen($lower) - 1) : $lower
     guard ($clean != "") : {
         return false
     }
-    guard (!str_starts_with($clean, ".") &&!str_contains($lower, "/.") &&!str_starts_with($clean, "__joss_")) : {
+    guard (!str_starts_with($clean, ".") && !str_contains($lower, "/.") && !str_starts_with($clean, "__joss_")) : {
         return true
     }
-    guard ($clean != "joss.yaml" &&!str_ends_with($clean, "/joss.yaml")) : {
+    guard ($clean != "joss.yaml" && !str_ends_with($clean, "/joss.yaml")) : {
         return true
     }
-    guard (!str_ends_with($clean, ".joss") &&!str_ends_with($clean, ".scss") &&!str_ends_with($clean, ".jbc") &&!str_ends_with($clean, ".jp") &&!str_ends_with($clean, ".env") &&!str_ends_with($clean, ".yaml") &&!str_ends_with($clean, ".yml") &&!str_ends_with($clean, ".sqlite") &&!str_ends_with($clean, ".sqlite3") &&!str_ends_with($clean, ".db") &&!str_ends_with($clean, ".lock")) : {
+    guard (!str_ends_with($clean, ".joss") && !str_ends_with($clean, ".scss") && !str_ends_with($clean, ".jbc") && !str_ends_with($clean, ".jp") && !str_ends_with($clean, ".env") && !str_ends_with($clean, ".yaml") && !str_ends_with($clean, ".yml") && !str_ends_with($clean, ".sqlite") && !str_ends_with($clean, ".sqlite3") && !str_ends_with($clean, ".db") && !str_ends_with($clean, ".lock")) : {
         return true
     }
     return false
@@ -759,12 +759,12 @@ private static func writeLog(string $rawReq, string $response, string $metrics, 
         $reqFirst = substr($rawReq, 0, intval($reqEnd))
     }
     var $reqParts = explode(" ", trim($reqFirst))
-    string $rawMethod = (count($reqParts) >= 1 && strlen(trim(strval($reqParts [0]))) > 0) ? strval($reqParts [0]) : "REQ"
+    string $rawMethod = (count($reqParts) >= 1 && strlen(trim(strval($reqParts[0]))) > 0) ? strval($reqParts[0]) : "REQ"
     string $method = $rawMethod
-    string $path = (count($reqParts) >= 2) ? strval($reqParts [1]) : "/"
+    string $path = (count($reqParts) >= 2) ? strval($reqParts[1]) : "/"
     var $pathParts = explode("?", $path)
     (count($pathParts) > 0) ? {
-        $path = strval($pathParts [0])
+        $path = strval($pathParts[0])
     }
 
     // Omitir endpoints internos de hot-reload para no saturar la consola
@@ -773,7 +773,7 @@ private static func writeLog(string $rawReq, string $response, string $metrics, 
     }
 
     bool $verbose = (env("JOSS_VERBOSE_METRICS") == "1")
-    JossRequestMetrics ? $sample = JossRequestMetrics::$active
+    JossRequestMetrics? $sample = JossRequestMetrics::$active
     string $summary = $rawMethod
     ($sample != null) ? {
         ($metrics != "") ? {
@@ -795,12 +795,12 @@ private static func writeLog(string $rawReq, string $response, string $metrics, 
     string $statusReason = ""
     var $statusParts = explode(" ", trim($statusLine))
     (count($statusParts) >= 2) ? {
-        int $parsed = intval($statusParts [1])
+        int $parsed = intval($statusParts[1])
         ($parsed >= 100 && $parsed <= 599) ? {
             $statusCode = $parsed
         }
         (count($statusParts) >= 3) ? {
-            int $reasonPos = strlen(strval($statusParts [0])) + 1 + strlen(strval($statusParts [1])) + 1
+            int $reasonPos = strlen(strval($statusParts[0])) + 1 + strlen(strval($statusParts[1])) + 1
             ($reasonPos < strlen($statusLine)) ? {
                 $statusReason = trim(substr($statusLine, $reasonPos))
             }

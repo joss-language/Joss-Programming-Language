@@ -362,6 +362,7 @@
       "std/sys/tls_library.windows.joss:CertEnumCertificatesInStore": 1,
       "std/sys/tls_library.windows.joss:CertOpenSystemStoreA": 1,
       "std/sys/tls_library.windows.joss:FreeLibrary": 1,
+      "std/sys/tls_library.windows.joss:GetEnvironmentVariableA": 1,
       "std/sys/tls_library.windows.joss:GetProcAddress": 1,
       "std/sys/tls_library.windows.joss:LoadLibraryA": 1,
       "std/sys/win32.joss:BCryptGenRandom": 1,
@@ -1376,6 +1377,25 @@
           "mode": "JIT+AOT",
           "labels": [
             "GetCurrentProcessId"
+          ],
+          "abi": "win64",
+          "library": "KERNEL32.dll"
+        }
+      ]
+    },
+    "extern:GetEnvironmentVariableA": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/tls_library.windows.joss:__joss_system_cert_store_open"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/tls_library.windows.joss:GetEnvironmentVariableA",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "GetEnvironmentVariableA"
           ],
           "abi": "win64",
           "library": "KERNEL32.dll"

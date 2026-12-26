@@ -1,7 +1,7 @@
 // Pure-Joss DateTime & DateInterval implementation (`std/date/datetime.joss`).
 // Replaces C11 DateTime/DateInterval helpers in `joss_builtins_rt.inc`.
 public func __joss_dt_is_leap(int $y): bool {
-    return(($y % 4 == 0) && ($y % 100 != 0)) || ($y % 400 == 0)
+    return (($y % 4 == 0) && ($y % 100 != 0)) || ($y % 400 == 0)
 }
 
 public func __joss_dt_days_in_month(int $y, int $m): int {
@@ -35,7 +35,7 @@ public func __joss_dt_epoch_from_parts(int $year, int $month, int $day, int $hou
         $m = $m + 1
     }
     $days = $days + ($day - 1)
-    return($days * 86400) + ($hour * 3600) + ($minute * 60) + $second
+    return ($days * 86400) + ($hour * 3600) + ($minute * 60) + $second
 }
 
 public func __joss_dt_parts_from_epoch(int $ts, int $offset) : map<string, int> {
@@ -82,15 +82,15 @@ public func __joss_dt_parts_from_epoch(int $ts, int $offset) : map<string, int> 
 }
 
 public func __joss_dt_ts(mixed $dt): int {
-    (is_map($dt) && isset($dt ["ts"])) ? {
-        return intval($dt ["ts"])
+    (is_map($dt) && isset($dt["ts"])) ? {
+        return intval($dt["ts"])
     }
     return intval($dt)
 }
 
 public func __joss_dt_offset(mixed $dt) : int {
-    (is_map($dt) && isset($dt ["offset"])) ? {
-        return intval($dt ["offset"])
+    (is_map($dt) && isset($dt["offset"])) ? {
+        return intval($dt["offset"])
     }
     return 0
 }
@@ -127,7 +127,7 @@ private func __joss_dt_parse_offset(string $text, int $length): int {
         array<int> $bytes = __joss_view_bytes($text)
         $at++
         while ($at < $length) {
-            int $digit = $bytes [$at]
+            int $digit = $bytes[$at]
             ($digit < 48 || $digit > 57) ? {
                 break
             }
@@ -147,7 +147,7 @@ private func __joss_dt_parse_offset(string $text, int $length): int {
     int $hours = __joss_dt_zone_part($text, $at + 1, 23)
     int $minutes = __joss_dt_zone_part($text, $at + 4, 59)
     int $seconds = $hours * 3600 + $minutes * 60
-    return($sign == "-") ? 0 - $seconds : $seconds
+    return ($sign == "-") ? 0 - $seconds : $seconds
 }
 
 public func __joss_host_DateTime_parse(string $text) : map<string, int> {
@@ -166,7 +166,7 @@ public func __joss_host_DateTime_parse(string $text) : map<string, int> {
             $inNum = true
         } : {
             ($inNum) ? {
-                $nums [$idx] = $cur
+                $nums[$idx] = $cur
                 $idx = $idx + 1
                 $cur = 0
                 $inNum = false
@@ -175,10 +175,10 @@ public func __joss_host_DateTime_parse(string $text) : map<string, int> {
         $i = $i + 1
     }
     ($inNum && $idx < 6) ? {
-        $nums [$idx] = $cur
+        $nums[$idx] = $cur
     }
     int $offset = __joss_dt_parse_offset($clean, $n)
-    int $ts = __joss_dt_epoch_from_parts($nums [0], $nums [1], $nums [2], $nums [3], $nums [4], $nums [5])
+    int $ts = __joss_dt_epoch_from_parts($nums[0], $nums[1], $nums[2], $nums[3], $nums[4], $nums[5])
     return {"ts" : $ts - $offset, "offset" : $offset
 }
 }
@@ -204,42 +204,42 @@ public func __joss_host_DateTime_iso(mixed $dt): string {
 
 public func __joss_host_DateTime_year(mixed $dt) : int {
     var $p = __joss_dt_parts_from_epoch(__joss_dt_ts($dt), __joss_dt_offset($dt))
-    return intval($p ["year"])
+    return intval($p["year"])
 }
 
 public func __joss_host_DateTime_month(mixed $dt): int {
     var $p = __joss_dt_parts_from_epoch(__joss_dt_ts($dt), __joss_dt_offset($dt))
-    return intval($p ["month"])
+    return intval($p["month"])
 }
 
 public func __joss_host_DateTime_day(mixed $dt): int {
     var $p = __joss_dt_parts_from_epoch(__joss_dt_ts($dt), __joss_dt_offset($dt))
-    return intval($p ["day"])
+    return intval($p["day"])
 }
 
 public func __joss_host_DateTime_hour(mixed $dt): int {
     var $p = __joss_dt_parts_from_epoch(__joss_dt_ts($dt), __joss_dt_offset($dt))
-    return intval($p ["hour"])
+    return intval($p["hour"])
 }
 
 public func __joss_host_DateTime_minute(mixed $dt): int {
     var $p = __joss_dt_parts_from_epoch(__joss_dt_ts($dt), __joss_dt_offset($dt))
-    return intval($p ["minute"])
+    return intval($p["minute"])
 }
 
 public func __joss_host_DateTime_second(mixed $dt): int {
     var $p = __joss_dt_parts_from_epoch(__joss_dt_ts($dt), __joss_dt_offset($dt))
-    return intval($p ["second"])
+    return intval($p["second"])
 }
 
 public func __joss_host_DateTime_add(mixed $dt, mixed $interval): map<string, int> {
-    int $secs = (is_map($interval) && isset($interval ["seconds"])) ? intval($interval ["seconds"]) : intval($interval)
+    int $secs = (is_map($interval) && isset($interval["seconds"])) ? intval($interval["seconds"]) : intval($interval)
     return {"ts": __joss_dt_ts($dt) + $secs, "offset": __joss_dt_offset($dt)
 }
 }
 
 public func __joss_host_DateTime_sub(mixed $dt, mixed $interval): map<string, int> {
-    int $secs = (is_map($interval) && isset($interval ["seconds"])) ? intval($interval ["seconds"]) : intval($interval)
+    int $secs = (is_map($interval) && isset($interval["seconds"])) ? intval($interval["seconds"]) : intval($interval)
     return {"ts": __joss_dt_ts($dt) - $secs, "offset": __joss_dt_offset($dt)
 }
 }
@@ -274,23 +274,23 @@ public func __joss_host_DateInterval_seconds(int $n): map<string, int> {
 }
 
 public func __joss_host_DateInterval_totalSeconds(mixed $iv): int {
-    return(is_map($iv) && isset($iv ["seconds"])) ? intval($iv ["seconds"]) : intval($iv)
+    return (is_map($iv) && isset($iv["seconds"])) ? intval($iv["seconds"]) : intval($iv)
 }
 
 public func __joss_strtotime(string $text): int {
     map<string, int> $dt = __joss_host_DateTime_parse($text)
-    return intval($dt ["ts"])
+    return intval($dt["ts"])
 }
 
 public func __joss_builtin_gmdate(string $fmt = "D, d M Y H:i:s", int $ts = 0): string {
     int $t = ($ts <= 0) ? time() : $ts
     map<string, int> $p = __joss_dt_parts_from_epoch($t, 0)
-    int $y = $p ["year"]
-    int $m = $p ["month"]
-    int $d = $p ["day"]
-    int $h = $p ["hour"]
-    int $mi = $p ["minute"]
-    int $s = $p ["second"]
+    int $y = $p["year"]
+    int $m = $p["month"]
+    int $d = $p["day"]
+    int $h = $p["hour"]
+    int $mi = $p["minute"]
+    int $s = $p["second"]
     // Day of week: 1970-01-01 was Thursday (4). 0=Sun..6=Sat
     int $days = intval($t / 86400)
     ($t < 0 && ($t % 86400) != 0) ? {
@@ -299,8 +299,8 @@ public func __joss_builtin_gmdate(string $fmt = "D, d M Y H:i:s", int $ts = 0): 
     int $dow = (($days + 4) % 7 + 7) % 7
     array<string> $dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     array<string> $monNames = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-    string $dayName = ($dow >= 0 && $dow < 7) ? $dayNames [$dow] : "Thu"
-    string $monName = ($m >= 1 && $m <= 12) ? $monNames [$m] : "Jan"
+    string $dayName = ($dow >= 0 && $dow < 7) ? $dayNames[$dow] : "Thu"
+    string $monName = ($m >= 1 && $m <= 12) ? $monNames[$m] : "Jan"
     string $yStr = strval($y)
     string $mStr = ($m < 10) ? ("0" . strval($m)) : strval($m)
     string $dStr = ($d < 10) ? ("0" . strval($d)) : strval($d)

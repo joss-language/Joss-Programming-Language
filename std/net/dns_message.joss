@@ -77,16 +77,16 @@ public class JossDNSMessage {
             int $recordKind = $packet->readU16BE($header)
             ($recordKind == 5) ? {
                 JossDNSName $alias = self::readName($packet, $data, $offset)
-                guard ($alias->value != "" && $alias->end == $offset && (!isset($aliases [$owner->value]) || $aliases [$owner->value] == $alias->value)) : {
+                guard ($alias->value != "" && $alias->end == $offset && (!isset($aliases[$owner->value]) || $aliases[$owner->value] == $alias->value)) : {
                     throw "DNS reply contains an invalid or conflicting alias"
                 }
-                $aliases [$owner->value] = $alias->value
+                $aliases[$owner->value] = $alias->value
             }
             : ($recordKind == $kind) ? {
                 guard ($size == $width) : {
                     throw "DNS reply has an invalid address length"
                 }
-                $candidates [] = new JossDNSAddressRecord($owner->value, $data)
+                $candidates[] = new JossDNSAddressRecord($owner->value, $data)
             }
         }
         $index++
@@ -97,18 +97,18 @@ public class JossDNSMessage {
     string $canonical = $name
     map<string, bool> $seen = {
 }
-while (isset($aliases [$canonical])) {
-    guard (!isset($seen [$canonical])) : {
+while (isset($aliases[$canonical])) {
+    guard (!isset($seen[$canonical])) : {
         throw "DNS reply contains a circular alias"
     }
-    $seen [$canonical] = true
-    $canonical = $aliases [$canonical]
+    $seen[$canonical] = true
+    $canonical = $aliases[$canonical]
 }
 array<JossDNSAddress> $addresses = []
 foreach ($candidates as $record) {
     ($record->owner == $canonical) ? {
         JossBytes $address = $packet->slice($record->offset, $width)
-        $addresses [] = new JossDNSAddress($address->data)
+        $addresses[] = new JossDNSAddress($address->data)
     }
 }
 return new JossDNSReply($code, false, $canonical, $addresses)
@@ -142,7 +142,7 @@ private static func questionName(string $host, int $kind, int $id) : string {
 }
 
 private static func hostByte(int $byte): bool {
-    return($byte >= 65 && $byte <= 90) || ($byte >= 97 && $byte <= 122) || ($byte >= 48 && $byte <= 57) || $byte == 45 || $byte == 95
+    return ($byte >= 65 && $byte <= 90) || ($byte >= 97 && $byte <= 122) || ($byte >= 48 && $byte <= 57) || $byte == 45 || $byte == 95
 }
 
 private static func readName(JossBytes $packet, int $start, int $limit): JossDNSName {

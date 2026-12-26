@@ -9,21 +9,21 @@ private func __joss_http_bind_request(mixed $request, map $session, bool $websoc
 public class JossHttpRequestScope {
     public mixed $fields = null
     public bool $isolated = false
-    public __JossSitemapState ? $sitemap = null
+    public __JossSitemapState? $sitemap = null
 }
 
 // Both slots are roots of the current task. Never publish a WebSocket as a map.
 public class JossHTTPContext {
-    private static JossHttpRequestScope ? $request = null
+    private static JossHttpRequestScope? $request = null
     private static mixed $session = null
 
-    public static func begin() : void {
+    public static func begin(): void {
         JossHttpRequestScope $scope = new JossHttpRequestScope()
         $scope->isolated = true
         JossHTTPContext::$request = $scope
     }
 
-    public static func bind(mixed $request, map $session) : void {
+    public static func bind(mixed $request, map $session): void {
         JossHttpRequestScope $scope = JossHTTPContext::currentRequest()
         $scope->fields = $request
         JossHTTPContext::$session = $session
@@ -41,7 +41,7 @@ public class JossHTTPContext {
     }
 
     public static func fields(): map {
-        JossHttpRequestScope ? $scope = JossHTTPContext::$request
+        JossHttpRequestScope? $scope = JossHTTPContext::$request
         guard ($scope != null) : {
             return {
         }
@@ -60,7 +60,7 @@ public static func currentSession(): mixed {
 }
 
 public static func input(string $key, mixed $fallback): mixed {
-    JossHttpRequestScope ? $scope = JossHTTPContext::$request
+    JossHttpRequestScope? $scope = JossHTTPContext::$request
     guard ($scope != null) : {
         return $fallback
     }
@@ -71,28 +71,28 @@ public static func input(string $key, mixed $fallback): mixed {
     ($key == "__joss_request_all_fields") ? {
         return $fields
     }
-    return array_key_exists($key, $fields) ? $fields [$key] : $fallback
+    return array_key_exists($key, $fields) ? $fields[$key] : $fallback
 }
 }
 
 // Static Session host-service policy is expressed in Joss. The HTTP lowering
 // supplies request-local session data as an ordinary argument.
 private func __joss_host_Session_get(map $requestSession, string $key, mixed $defaultValue = null) : mixed {
-    return($requestSession != null && isset($requestSession [$key])) ? $requestSession [$key] : $defaultValue
+    return ($requestSession != null && isset($requestSession[$key])) ? $requestSession[$key] : $defaultValue
 }
 
 private func __joss_host_Session_put(map $requestSession, string $key, mixed $value): void {
     ($requestSession != null) ? {
-        $requestSession [$key] = $value
+        $requestSession[$key] = $value
     }
 }
 
 private func __joss_host_Session_has(map $requestSession, string $key) : bool {
-    return $requestSession != null && isset($requestSession [$key])
+    return $requestSession != null && isset($requestSession[$key])
 }
 
 private func __joss_host_Session_forget(map $requestSession, string $key): void {
-    ($requestSession != null && isset($requestSession [$key])) ? {
+    ($requestSession != null && isset($requestSession[$key])) ? {
         map_delete($requestSession, $key)
     }
 }

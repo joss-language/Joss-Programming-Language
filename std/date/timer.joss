@@ -36,7 +36,7 @@ private func __joss_delay_nanos(mixed $amount, int $scale, int $limit) : int {
             return 0
         }
         float $nanos = $value * floatval($scale)
-        return($nanos >= 9223372036854775808.0) ? 9223372036854775807 : intval($nanos)
+        return ($nanos >= 9223372036854775808.0) ? 9223372036854775807 : intval($nanos)
     }
     guard (is_int($amount)) : {
         return 0
@@ -45,7 +45,7 @@ private func __joss_delay_nanos(mixed $amount, int $scale, int $limit) : int {
     ($n <= 0) ? {
         return 0
     }
-    return($n > $limit) ? 9223372036854775807 : $n * $scale
+    return ($n > $limit) ? 9223372036854775807 : $n * $scale
 }
 
 private func __joss_sleep_seconds(mixed $seconds) : mixed {

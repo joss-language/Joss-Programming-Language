@@ -228,9 +228,9 @@ print(GranDB::table("products")->where("name", "ShouldRollback")->exists());
 GranDB::table("products")->deleteAll();
 print(GranDB::table("products")->count());
 `
-	t.Setenv("DB_CONNECTION", "sqlite")
-	t.Setenv("DB_DATABASE", dbFile)
-	nativeOut := runNativeLLVM(t, "grandb_extended", source, []string{"DB_CONNECTION=sqlite", "DB_DATABASE=" + dbFile})
+	t.Setenv("DB", "sqlite")
+	t.Setenv("DB_PATH", dbFile)
+	nativeOut := runNativeLLVM(t, "grandb_extended", source, []string{"DB=sqlite", "DB_PATH=" + dbFile})
 	expected := strings.Join([]string{
 		"50",
 		"2",
@@ -261,10 +261,10 @@ func TestNative_EjemploTestNativoSuite(t *testing.T) {
 		t.Fatalf("read %s: %v", suitePath, err)
 	}
 	dbFile := filepath.Join(t.TempDir(), "suite.sqlite")
-	t.Setenv("DB_CONNECTION", "sqlite")
-	t.Setenv("DB_DATABASE", dbFile)
+	t.Setenv("DB", "sqlite")
+	t.Setenv("DB_PATH", dbFile)
 
-	out := runNativeLLVM(t, "test_nativo_suite", string(data), []string{"DB_CONNECTION=sqlite", "DB_DATABASE=" + dbFile})
+	out := runNativeLLVM(t, "test_nativo_suite", string(data), []string{"DB=sqlite", "DB_PATH=" + dbFile})
 	for _, want := range []string{"9227465", "500500", "2001000", "287082", "10", "rollback_ok", "=== SUITE COMPLETADA ==="} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("expected %q in output, got:\n%s", want, out)

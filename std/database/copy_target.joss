@@ -18,11 +18,11 @@ public class JossDatabaseCopyTarget {
             ($column->generated || ($driver == "sqlsrv" && strtolower($column->typeName) == "timestamp")) ? {
                 continue
             }
-            $writable [] = $column
-            $fields [] = JossDatabaseCopySource::quote($column->name, $driver)
+            $writable[] = $column
+            $fields[] = JossDatabaseCopySource::quote($column->name, $driver)
             bool $binary = JossDatabaseCopySource::binary($column->typeName, $driver)
-            $binaryColumns [] = $binary
-            $parameters [] = $binary ? self::binaryParameter($driver) : "?"
+            $binaryColumns[] = $binary
+            $parameters[] = $binary ? self::binaryParameter($driver) : "?"
             $identityInsert = $identityInsert || ($driver == "sqlsrv" && $column->identity)
         }
         guard (count($writable) > 0) : {
@@ -48,11 +48,11 @@ public class JossDatabaseCopyTarget {
                     guard (array_key_exists($column->name, $row)) : {
                         throw "GranDB migration row is missing the destination column " . $column->name
                     }
-                    mixed $value = $row [$column->name]
+                    mixed $value = $row[$column->name]
                     guard ($value === null || is_string($value)) : {
                         throw "GranDB migration values must be text, hex or NULL"
                     }
-                    $values [] = self::binding($column->typeName, $value, $driver)
+                    $values[] = self::binding($column->typeName, $value, $driver)
                 }
                 int $affected = 0
                 ($driver == "sqlite") ? {
@@ -85,10 +85,10 @@ public class JossDatabaseCopyTarget {
             }
             string $quotedColumn = JossDatabaseCopySource::quote($columnSpec->name, "postgres")
             array $sequences = __joss_db_query("SELECT pg_get_serial_sequence(?, ?) AS name", [$quotedTable, $columnSpec->name])
-            (count($sequences) == 0 || $sequences [0] ["name"] === null) ? {
+            (count($sequences) == 0 || $sequences[0]["name"] === null) ? {
                 continue
             }
-            string $name = strval($sequences [0] ["name"])
+            string $name = strval($sequences[0]["name"])
             string $sql = "WITH state AS (SELECT seqrelid, seqincrement, pg_sequence_last_value(seqrelid) AS last_used FROM pg_catalog.pg_sequence WHERE seqrelid = CAST(? AS regclass)), "
             $sql = $sql . "bounds AS (SELECT CASE WHEN seqincrement > 0 THEN (SELECT MAX(" . $quotedColumn . ") FROM " . $quotedTable . ") ELSE (SELECT MIN(" . $quotedColumn . ") FROM " . $quotedTable . ") END AS edge, state.* FROM state) "
             $sql = $sql . "SELECT CASE WHEN edge IS NOT NULL AND (last_used IS NULL OR (seqincrement > 0 AND edge > last_used) OR (seqincrement < 0 AND edge < last_used)) THEN setval(seqrelid, edge, true) ELSE 0 END AS advanced FROM bounds"

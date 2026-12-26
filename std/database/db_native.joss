@@ -23,7 +23,7 @@ public class JossDbState {
     public static JossDatabaseScope|null $scope = null
 
     public static func finishRequest(): void {
-        JossDatabaseScope ? $scope = JossDbState::$scope
+        JossDatabaseScope? $scope = JossDbState::$scope
         guard ($scope != null) : {
             return
         }
@@ -33,15 +33,15 @@ public class JossDbState {
                 sqlite3_close($scope->dbHandle)
             }
         }
-        JossDatabaseTransport ? $mysql = $scope->mysqlFd
+        JossDatabaseTransport? $mysql = $scope->mysqlFd
         ($mysql != null) ? {
             $mysql->close()
         }
-        JossDatabaseTransport ? $pg = $scope->pgSocket
+        JossDatabaseTransport? $pg = $scope->pgSocket
         ($pg != null) ? {
             $pg->close()
         }
-        JossDatabaseTransport ? $tds = $scope->tdsSocket
+        JossDatabaseTransport? $tds = $scope->tdsSocket
         ($tds != null) ? {
             $tds->close()
         }
@@ -53,17 +53,17 @@ public class JossDbState {
     public static string $driver = ""
 
     public static func driver() : string {
-        JossDatabaseScope ? $scope = JossDbState::$scope
+        JossDatabaseScope? $scope = JossDbState::$scope
         return $scope != null ? $scope->driver : JossDbState::$driver
     }
 
     public static func dbHandle() : int {
-        JossDatabaseScope ? $scope = JossDbState::$scope
+        JossDatabaseScope? $scope = JossDbState::$scope
         return $scope != null ? $scope->dbHandle : JossDbState::$dbHandle
     }
 
     public static func selectDriver(string $driver) : void {
-        JossDatabaseScope ? $scope = JossDbState::$scope
+        JossDatabaseScope? $scope = JossDbState::$scope
         ($scope != null) ? {
             $scope->driver = $driver
         } : {
@@ -72,7 +72,7 @@ public class JossDbState {
     }
 
     public static func setConnected(bool $connected) : void {
-        JossDatabaseScope ? $scope = JossDbState::$scope
+        JossDatabaseScope? $scope = JossDbState::$scope
         ($scope != null) ? {
             $scope->connected = $connected
         } : {
@@ -80,8 +80,8 @@ public class JossDbState {
         }
     }
 
-    public static func openSQLite(string $path) : bool {
-        JossDatabaseScope ? $dbScope = JossDbState::$scope
+    public static func openSQLite(string $path): bool {
+        JossDatabaseScope? $dbScope = JossDbState::$scope
         ($dbScope != null) ? {
             $dbScope->initialized = true
         } : {
@@ -89,14 +89,14 @@ public class JossDbState {
         }
         JossDbState::selectDriver("sqlite")
         JossDbState::setConnected(__joss_sqlite_open_default($path))
-        return($dbScope != null ? $dbScope->connected : JossDbState::$connected)
+        return ($dbScope != null ? $dbScope->connected : JossDbState::$connected)
     }
 }
 
-private func __joss_db_ensure_connected() : bool {
-    JossDatabaseScope ? $dbScope = JossDbState::$scope
+private func __joss_db_ensure_connected(): bool {
+    JossDatabaseScope? $dbScope = JossDbState::$scope
     (($dbScope != null ? $dbScope->initialized : JossDbState::$initialized)) ? {
-        return($dbScope != null ? $dbScope->connected : JossDbState::$connected)
+        return ($dbScope != null ? $dbScope->connected : JossDbState::$connected)
     }
     ($dbScope != null) ? {
         $dbScope->initialized = true
@@ -119,7 +119,7 @@ private func __joss_db_ensure_connected() : bool {
         string $pass = env("DB_PASS", "")
         string $dbName = env("DB_NAME", "")
         JossDbState::setConnected(__joss_mysql_connect($host, $user, $pass, $dbName))
-        return($dbScope != null ? $dbScope->connected : JossDbState::$connected)
+        return ($dbScope != null ? $dbScope->connected : JossDbState::$connected)
     }
     ($drv == "postgres") ? {
         JossDbState::selectDriver("postgres")
@@ -128,7 +128,7 @@ private func __joss_db_ensure_connected() : bool {
         string $password = env("DB_PASS", "")
         string $database = env("DB_NAME", $user)
         JossDbState::setConnected(__joss_postgres_connect($host, $user, $password, $database))
-        return($dbScope != null ? $dbScope->connected : JossDbState::$connected)
+        return ($dbScope != null ? $dbScope->connected : JossDbState::$connected)
     }
     ($drv == "sqlsrv") ? {
         JossDbState::selectDriver("sqlsrv")
@@ -137,12 +137,12 @@ private func __joss_db_ensure_connected() : bool {
         string $password = env("DB_PASS", "")
         string $database = env("DB_NAME", "master")
         JossDbState::setConnected(__joss_sqlserver_connect($host, $user, $password, $database))
-        return($dbScope != null ? $dbScope->connected : JossDbState::$connected)
+        return ($dbScope != null ? $dbScope->connected : JossDbState::$connected)
     }
     (($drv == "sqlite") && strlen($dbPath) > 0) ? {
         return JossDbState::openSQLite($dbPath)
     }
-    return($dbScope != null ? $dbScope->connected : JossDbState::$connected)
+    return ($dbScope != null ? $dbScope->connected : JossDbState::$connected)
 }
 
 public func __joss_db_is_connected() : bool {
@@ -150,7 +150,7 @@ public func __joss_db_is_connected() : bool {
 }
 
 public func __joss_db_query(string $sql, array $bindings = []) : array {
-    JossRequestMetrics ? $trace = JossRequestMetrics::$active
+    JossRequestMetrics? $trace = JossRequestMetrics::$active
     ($trace == null) ? {
         return __joss_db_query_impl($sql, $bindings)
     }
@@ -169,7 +169,7 @@ public func __joss_db_query(string $sql, array $bindings = []) : array {
 
 private func __joss_db_query_impl(string $sql, array $bindings = []) : array {
     guard (__joss_db_ensure_connected()) : {
-        return []
+        return[]
     }
     (JossDbState::driver() == "mysql") ? {
         return __joss_mysql_query($sql, $bindings)
@@ -184,7 +184,7 @@ private func __joss_db_query_impl(string $sql, array $bindings = []) : array {
 }
 
 public func __joss_db_execute(string $sql, array $bindings = [], bool $interruptible = true) : int {
-    JossRequestMetrics ? $trace = JossRequestMetrics::$active
+    JossRequestMetrics? $trace = JossRequestMetrics::$active
     ($trace == null) ? {
         return __joss_db_execute_impl($sql, $bindings, $interruptible)
     }

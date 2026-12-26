@@ -10,17 +10,17 @@ public class JossSQLiteRecord {
             throw "SQLite record is empty"
         }
         map $header = JossSQLiteFormat::readVarint($record, 0)
-        int $headerSize = $header ["value"]
-        guard ($headerSize >= $header ["next"] && $headerSize <= $record->len()) : {
+        int $headerSize = $header["value"]
+        guard ($headerSize >= $header["next"] && $headerSize <= $record->len()) : {
             throw "SQLite record header size is invalid"
         }
         array<int> $serials = []
-        int $cursor = $header ["next"]
+        int $cursor = $header["next"]
         while ($cursor < $headerSize) {
             map $serial = JossSQLiteFormat::readVarint($record, $cursor, false, $headerSize)
-            int $serialType = intval($serial ["value"])
-            $serials [] = $serialType
-            $cursor = $serial ["next"]
+            int $serialType = intval($serial["value"])
+            $serials[] = $serialType
+            $cursor = $serial["next"]
         }
         guard ($cursor == $headerSize) : {
             throw "SQLite record serial header is truncated"
@@ -29,8 +29,8 @@ public class JossSQLiteRecord {
         int $payload = $headerSize
         foreach ($serials as $serialType) {
             map $field = self::readField($record, $payload, $serialType)
-            $payload = $field ["next"]
-            $fields [] = new JossSQLiteField($serialType, $field ["value"])
+            $payload = $field["next"]
+            $fields[] = new JossSQLiteField($serialType, $field["value"])
         }
         guard ($payload == $record->len()) : {
             throw "SQLite record payload has trailing bytes"

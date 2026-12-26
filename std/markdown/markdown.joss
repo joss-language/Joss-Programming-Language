@@ -44,7 +44,7 @@ public class Markdown {
 
         int $idx = 0
         while ($idx < $total) {
-            string $line = strval($lines [$idx])
+            string $line = strval($lines[$idx])
             string $trimmed = trim($line)
             int $tlen = strlen($trimmed)
 
@@ -67,7 +67,7 @@ public class Markdown {
                     string $lang = trim(substr($trimmed, 3, $tlen - 3))
                     var $langParts = explode(" ", $lang)
                     (count($langParts) > 0) ? {
-                        $lang = trim(strval($langParts [0]))
+                        $lang = trim(strval($langParts[0]))
                     }
                     (strlen($lang) > 0) ? {
                         array_push($out, "<pre><code class=\"language-" . Markdown::escapeAttr($lang) . "\">")
@@ -116,7 +116,7 @@ public class Markdown {
             // 4. GFM Tables: header line with '|' followed by valid separator line
             bool $handledTable = false
             (Markdown::hasUnescapedPipe($line) && ($idx + 1) < $total) ? {
-                string $sepLine = strval($lines [$idx + 1])
+                string $sepLine = strval($lines[$idx + 1])
                 var $aligns = Markdown::parseTableSeparator($sepLine)
                 (count($aligns) > 0) ? {
                     ($listMode == 1) ? {
@@ -140,8 +140,8 @@ public class Markdown {
                     array_push($out, "<table>\n<thead>\n<tr>")
                     int $c = 0
                     while ($c < $colCount) {
-                        string $cellVal = ($c < $hdrCount) ? strval($hdrCells [$c]) : ""
-                        string $al = ($c < $sepCount) ? strval($aligns [$c]) : ""
+                        string $cellVal = ($c < $hdrCount) ? strval($hdrCells[$c]) : ""
+                        string $al = ($c < $sepCount) ? strval($aligns[$c]) : ""
                         array_push($out, Markdown::renderTableCell("th", $al, $cellVal))
                         $c++
                     }
@@ -149,9 +149,9 @@ public class Markdown {
 
                     $idx = $idx + 2
                     while ($idx < $total) {
-                        string $rowLine = strval($lines [$idx])
+                        string $rowLine = strval($lines[$idx])
                         string $rowTrim = trim($rowLine)
-                        (strlen($rowTrim) == 0 ||!Markdown::hasUnescapedPipe($rowLine)) ? {
+                        (strlen($rowTrim) == 0 || !Markdown::hasUnescapedPipe($rowLine)) ? {
                             break
                         }
                         var $rowCells = Markdown::splitTableRow($rowLine)
@@ -159,8 +159,8 @@ public class Markdown {
                         array_push($out, "<tr>")
                         int $rc = 0
                         while ($rc < $colCount) {
-                            string $rVal = ($rc < $rowCount) ? strval($rowCells [$rc]) : ""
-                            string $ral = ($rc < $sepCount) ? strval($aligns [$rc]) : ""
+                            string $rVal = ($rc < $rowCount) ? strval($rowCells[$rc]) : ""
+                            string $ral = ($rc < $sepCount) ? strval($aligns[$rc]) : ""
                             array_push($out, Markdown::renderTableCell("td", $ral, $rVal))
                             $rc++
                         }
@@ -332,7 +332,7 @@ public class Markdown {
                 continue
             }
             ($b == 96) ? {
-                $inTicks =!$inTicks
+                $inTicks = !$inTicks
                 $i++
                 $b = __joss_string_byte_at($line, $i)
                 continue
@@ -372,7 +372,7 @@ public class Markdown {
                 continue
             }
             ($ch == "`") ? {
-                $inTicks =!$inTicks
+                $inTicks = !$inTicks
                 $i++
                 continue
             }
@@ -399,7 +399,7 @@ public class Markdown {
         array<string> $aligns = []
         int $i = 0
         while ($i < $cnt) {
-            string $cell = trim(strval($cells [$i]))
+            string $cell = trim(strval($cells[$i]))
             int $cl = strlen($cell)
             guard ($cl > 0) : {
                 return $none

@@ -3,12 +3,12 @@
 // rest of the Joss runtime.
 public class JossSqlServerState {
     public static JossDatabaseTransport|null $socket = null
-    public static JossNativeChannel ? $wirePermit = null
+    public static JossNativeChannel? $wirePermit = null
     public static int $transactionLow = 0
     public static int $transactionHigh = 0
 }
 
-private func __joss_tds_read(JossDatabaseTransport $socket) : JossBytes {
+private func __joss_tds_read(JossDatabaseTransport $socket): JossBytes {
     array<int> $header = $socket->read(8)
     guard (count($header) == 8) : {
         throw "SQL Server: incomplete TDS header"
@@ -77,17 +77,17 @@ private func __joss_tds_send(JossDatabaseTransport $socket, JossBytes $packet): 
 
 private func __joss_tds_require_no_encryption(JossBytes $packet): void {
     map $prelogin = JossSqlServerWire::decodePrelogin($packet)
-    int $mode = $prelogin ["encryption"]
+    int $mode = $prelogin["encryption"]
     guard ($mode == 2) : {
         throw "SQL Server: the server requires TLS for TDS"
     }
 }
 
 private func __joss_tds_check_result(map $result): void {
-    array $errors = $result ["errors"]
+    array $errors = $result["errors"]
     (count($errors) > 0) ? {
-        map $reason = $errors [0]
-        throw "SQL Server (" . strval($reason ["number"]) . "): " . strval($reason ["message"])
+        map $reason = $errors[0]
+        throw "SQL Server (" . strval($reason["number"]) . "): " . strval($reason["message"])
     }
 }
 
@@ -100,7 +100,7 @@ private func __joss_tds_login(JossDatabaseTransport $socket, string $host, strin
     } : {
         ($anchor !== null) ? {
             map $response = JossSqlServerWire::decodePrelogin($prelogin)
-            int $mode = $response ["encryption"]
+            int $mode = $response["encryption"]
             guard ($mode == 1 || $mode == 3) : {
                 throw "SQL Server: server declined TLS"
             }
@@ -112,7 +112,7 @@ private func __joss_tds_login(JossDatabaseTransport $socket, string $host, strin
     __joss_tds_send($socket, JossSqlServerWire::login7($user, $password, $database, "joss", $host))
     map $result = JossSqlServerResults::decode(__joss_tds_reply($socket))
     __joss_tds_check_result($result)
-    guard ($result ["loginOk"] === true) : {
+    guard ($result["loginOk"] === true) : {
         throw "SQL Server: login did not complete"
     }
 }
@@ -124,7 +124,7 @@ private func __joss_tds_permit(): JossNativeChannel {
 }
 
 public func __joss_sqlserver_connect(string $address, string $user, string $password, string $database): bool {
-    JossDatabaseScope ? $dbScope = JossDbState::$scope
+    JossDatabaseScope? $dbScope = JossDbState::$scope
     JossDatabaseEndpoint $endpoint = __joss_database_endpoint("SQL Server", $address, "1433", "")
     string $host = $endpoint->host
     int $port = $endpoint->port
@@ -175,7 +175,7 @@ public func __joss_sqlserver_connect(string $address, string $user, string $pass
 }
 
 private func __joss_tds_exchange(JossDatabaseTransport $socket, JossBytes $packet): map {
-    JossDatabaseScope ? $dbScope = JossDbState::$scope
+    JossDatabaseScope? $dbScope = JossDbState::$scope
     int $kind = $packet->readU8(0)
     guard (($kind == 1 || $kind == 3) && $packet->len() >= 30 && $packet->readU32LE(8) == 22) : {
         throw "SQL Server: invalid request transaction header"
@@ -188,11 +188,11 @@ private func __joss_tds_exchange(JossDatabaseTransport $socket, JossBytes $packe
     }
     __joss_tds_send($socket, $packet)
     map $result = JossSqlServerResults::decode(__joss_tds_reply($socket))
-    array $changes = $result ["envChanges"]
+    array $changes = $result["envChanges"]
     foreach ($changes as $change) {
-        int $type = $change ["type"]
+        int $type = $change["type"]
         ($type == 8 || $type == 9 || $type == 10) ? {
-            JossBytes $value = $change ["new"]
+            JossBytes $value = $change["new"]
             guard ($value->len() == 0 || $value->len() == 8) : {
                 throw "SQL Server: invalid transaction descriptor"
             }
@@ -212,8 +212,8 @@ private func __joss_tds_exchange(JossDatabaseTransport $socket, JossBytes $packe
 }
 
 private func __joss_sqlserver_request(JossBytes $packet): map {
-    JossDatabaseScope ? $dbScope = JossDbState::$scope
-    JossNativeChannel ? $permit = ($dbScope != null ? $dbScope->tdsWirePermit : JossSqlServerState::$wirePermit)
+    JossDatabaseScope? $dbScope = JossDbState::$scope
+    JossNativeChannel? $permit = ($dbScope != null ? $dbScope->tdsWirePermit : JossSqlServerState::$wirePermit)
     guard ($permit != null) : {
         throw "SQL Server: connection is unavailable"
     }
@@ -251,23 +251,23 @@ private func __joss_tds_request_packet(string $sql, array $bindings): JossBytes 
 
 public func __joss_sqlserver_query(string $sql, array $bindings) : array {
     map $result = __joss_sqlserver_request(__joss_tds_request_packet($sql, $bindings))
-    return $result ["rows"]
+    return $result["rows"]
 }
 
 public func __joss_sqlserver_execute(string $sql, array $bindings): int {
     map $result = __joss_sqlserver_request(__joss_tds_request_packet($sql, $bindings))
-    return intval($result ["affected"])
+    return intval($result["affected"])
 }
 
 public func __joss_sqlserver_read_insert_key(string $table, string $key, string $head, string $values, array $bindings): mixed {
     string $projection = "SELECT " . $key . " FROM " . $table
     array $shape = __joss_sqlserver_query("SELECT system_type_name AS key_type FROM sys.dm_exec_describe_first_result_set(?, NULL, 0) WHERE column_ordinal=1", [$projection])
-    guard (count($shape) == 1 && $shape [0] ["key_type"] !== null) : {
+    guard (count($shape) == 1 && $shape[0]["key_type"] !== null) : {
         throw "SQL Server could not determine the requested key type"
     }
     // SQL Server supplies the native system type; only scalar type tokens
     // and size/precision syntax can participate in the declaration.
-    string $kind = strval($shape [0] ["key_type"])
+    string $kind = strval($shape[0]["key_type"])
     int $i = 0
     while ($i < strlen($kind)) {
         int $byte = __joss_string_byte_at($kind, $i)
@@ -278,10 +278,10 @@ public func __joss_sqlserver_read_insert_key(string $table, string $key, string 
     }
     string $sql = "DECLARE @joss_returning TABLE (joss_insert_key " . $kind . "); " . $head . " OUTPUT INSERTED." . $key . " INTO @joss_returning (joss_insert_key)" . $values . "; SELECT joss_insert_key FROM @joss_returning"
     map $result = __joss_sqlserver_request(JossSqlServerRpc::execute($sql, $bindings))
-    array $rows = $result ["rows"]
+    array $rows = $result["rows"]
     int $count = count($rows)
     ($count == 0) ? {
         return null
     }
-    return $rows [$count - 1] ["joss_insert_key"]
+    return $rows[$count - 1]["joss_insert_key"]
 }

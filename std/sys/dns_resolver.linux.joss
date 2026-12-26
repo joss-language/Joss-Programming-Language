@@ -57,7 +57,7 @@ public class JossLinuxDNS {
             guard ($byte != 0) : {
                 throw "DNS configuration contains a NUL byte"
             }
-            $characters [] = chr($byte)
+            $characters[] = chr($byte)
         }
         return implode("", $characters)
     }
@@ -82,8 +82,8 @@ public class JossLinuxDNS {
         ($reply->code != 0 || count($addresses) > 0 || $current == $canonical) ? {
             return $reply
         }
-        $visited [$current] = true
-        guard (!isset($visited [$canonical])) : {
+        $visited[$current] = true
+        guard (!isset($visited[$canonical])) : {
             throw "DNS lookup encountered a circular alias"
         }
         $name = $canonical
@@ -94,7 +94,7 @@ public class JossLinuxDNS {
 
 private static func exchange(string $name, int $kind, string $server, int $port, int $timeoutMs) : JossDNSReply {
     array<int> $random = __joss_csprng_read32()
-    int $id = $random [0] * 256 + $random [1]
+    int $id = $random[0] * 256 + $random[1]
     JossBytes $question = JossDNSMessage::query($name, $kind, $id)
     JossBytes $frame = new JossBytes()
     $frame->writeU16BE($question->len())
@@ -114,7 +114,7 @@ private static func exchange(string $name, int $kind, string $server, int $port,
     guard (count($prefix) == 2) : {
         throw "DNS TCP reply is missing its length"
     }
-    int $size = $prefix [0] * 256 + $prefix [1]
+    int $size = $prefix[0] * 256 + $prefix[1]
     guard ($size >= 12) : {
         throw "DNS TCP reply is shorter than its header"
     }

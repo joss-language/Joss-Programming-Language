@@ -6,8 +6,8 @@ public record JossSQLiteWALCommit(int $end, int $pages)
 public class JossSQLiteWAL {
     public static func apply(JossBytes $base, JossBytes $wal, int $maxBytes): JossBytes {
         map $header = JossSQLiteFormat::parseHeader($base)
-        int $pageSize = intval($header ["pageSize"])
-        guard (intval($header ["readVersion"]) == 2 && intval($header ["writeVersion"]) == 2 && $base->len() % $pageSize == 0) : {
+        int $pageSize = intval($header["pageSize"])
+        guard (intval($header["readVersion"]) == 2 && intval($header["writeVersion"]) == 2 && $base->len() % $pageSize == 0) : {
             throw "SQLite WAL replay requires a complete WAL-mode database image"
         }
         guard ($maxBytes >= $base->len()) : {
@@ -33,7 +33,7 @@ public class JossSQLiteWAL {
     while ($frame < $commit->end) {
         int $page = $wal->readU32BE($frame)
         ($page <= $commit->pages) ? {
-            $positions [strval($page)] = $frame + 24
+            $positions[strval($page)] = $frame + 24
         }
         $frame = $frame + 24 + $pageSize
     }
@@ -43,8 +43,8 @@ public class JossSQLiteWAL {
     while ($page <= $commit->pages) {
         string $key = strval($page)
         int $offset = ($page - 1) * $pageSize
-        (isset($positions [$key])) ? {
-            self::appendPage($image, $wal, intval($positions [$key]), $pageSize)
+        (isset($positions[$key])) ? {
+            self::appendPage($image, $wal, intval($positions[$key]), $pageSize)
         } : {
             guard ($offset + $pageSize <= $base->len()) : {
                 throw "SQLite WAL commit references a page missing from both files"

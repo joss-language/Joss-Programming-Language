@@ -29,7 +29,7 @@ public class JossPostgresWire {
         while ($index < $count) {
             // BYTEA has OID 17 even when the SQL does not cast the binding.
             // PostgreSQL continues inferring the types of text parameters.
-            $body->writeU32BE(self::binaryLength($bindings [$index]) >= 0 ? 17 : 0)
+            $body->writeU32BE(self::binaryLength($bindings[$index]) >= 0 ? 17 : 0)
             $index++
         }
         return self::frame(80, $body)
@@ -47,7 +47,7 @@ public class JossPostgresWire {
             bool $hasBinary = false
             int $formatIndex = 0
             while ($formatIndex < $count) {
-                mixed $candidate = $bindings [$formatIndex]
+                mixed $candidate = $bindings[$formatIndex]
                 bool $binary = self::binaryLength($candidate) >= 0
                 $hasBinary = $hasBinary || $binary
                 $formatIndex++
@@ -56,7 +56,7 @@ public class JossPostgresWire {
                 $body->writeU16BE($count)
                 $formatIndex = 0
                 while ($formatIndex < $count) {
-                    mixed $candidate = $bindings [$formatIndex]
+                    mixed $candidate = $bindings[$formatIndex]
                     $body->writeU16BE(self::binaryLength($candidate) >= 0 ? 1 : 0)
                     $formatIndex++
                 }
@@ -70,7 +70,7 @@ public class JossPostgresWire {
         $body->writeU16BE($count)
         int $index = 0
         while ($index < $count) {
-            mixed $value = $bindings [$index]
+            mixed $value = $bindings[$index]
             ($value === null) ? {
                 $body->writeU32BE(4294967295)
             } : {
@@ -120,11 +120,11 @@ public class JossPostgresWire {
 
     public static func extended(string $sql, array $bindings = []): array<JossBytes> {
         array<JossBytes> $frames = []
-        $frames [] = self::parse($sql, "", $bindings)
-        $frames [] = self::bind($bindings)
-        $frames [] = self::describe()
-        $frames [] = self::execute()
-        $frames [] = self::sync()
+        $frames[] = self::parse($sql, "", $bindings)
+        $frames[] = self::bind($bindings)
+        $frames[] = self::describe()
+        $frames[] = self::execute()
+        $frames[] = self::sync()
         return $frames
     }
 
@@ -134,8 +134,8 @@ public class JossPostgresWire {
     public static func encodeExtended(string $sql, array $bindings = [], bool $ordinaryBackslashEscapes = false): JossBytes {
         self::validateParameterCount(count($bindings))
         map $rewritten = self::rewritePlaceholders($sql, $ordinaryBackslashEscapes)
-        int $markers = $rewritten ["markers"]
-        bool $explicit = $rewritten ["explicit"]
+        int $markers = $rewritten["markers"]
+        bool $explicit = $rewritten["explicit"]
         ($explicit) ? {
             guard ($markers == count($bindings)) : {
                 throw "PostgreSQL prepared query parameter arity mismatch"
@@ -146,7 +146,7 @@ public class JossPostgresWire {
             }
         }
         var $out = new JossBytes()
-        array<JossBytes> $frames = self::extended($rewritten ["sql"], $bindings)
+        array<JossBytes> $frames = self::extended($rewritten["sql"], $bindings)
         foreach ($frames as $frame) {
             foreach ($frame->data as $byte) {
                 $out->writeU8($byte)
@@ -300,10 +300,10 @@ public class JossPostgresWire {
                 }
                 : ($ch == 36) ? {
                     map $tag = self::dollarDelimiter($sql, $i)
-                    ($tag ["value"] != "") ? {
-                        $dollarTag = $tag ["value"]
+                    ($tag["value"] != "") ? {
+                        $dollarTag = $tag["value"]
                         $out = $out . $dollarTag
-                        $i = $tag ["next"]
+                        $i = $tag["next"]
                         $state = 5
                     } : {
                         int $digit = ($i + 1 < $length) ? __joss_string_byte_at($sql, $i + 1) : - 1
@@ -355,7 +355,7 @@ private static func hasEscapePrefix(string $sql, int $quote): bool {
         return true
     }
     int $previous = __joss_string_byte_at($sql, $quote - 2)
-    return!self::dollarTagChar($previous) && $previous != 36 && $previous < 128
+    return !self::dollarTagChar($previous) && $previous != 36 && $previous < 128
 }
 
 // PostgreSQL preserves the escape mode of a literal continued after a newline.
@@ -398,7 +398,7 @@ return {"value": "", "next": $start
 }
 
 private static func dollarTagChar(int $ch): bool {
-    return(($ch >= 65 && $ch <= 90) || ($ch >= 97 && $ch <= 122) || ($ch >= 48 && $ch <= 57) || $ch == 95)
+    return (($ch >= 65 && $ch <= 90) || ($ch >= 97 && $ch <= 122) || ($ch >= 48 && $ch <= 57) || $ch == 95)
 }
 
 // Decodes a complete RowDescription ('T' + length + body).
@@ -416,12 +416,12 @@ public static func decodeRowDescription(JossBytes $packet): array<JossPgColumn> 
     int $index = 0
     while ($index < $count) {
         map $name = self::readCString($packet, $offset)
-        $offset = $name ["next"]
+        $offset = $name["next"]
         guard ($offset + 18 <= $packet->len()) : {
             throw "Truncated PostgreSQL RowDescription column"
         }
-        $columns [] = new JossPgColumn(
-        __joss_db_bytes_text($name ["value"]),
+        $columns[] = new JossPgColumn(
+        __joss_db_bytes_text($name["value"]),
         $packet->readU32BE($offset),
         $packet->readU16BE($offset + 4),
         $packet->readU32BE($offset + 6),
@@ -450,13 +450,13 @@ public static func decodeParameterStatus(JossBytes $packet): map {
         throw "Invalid PostgreSQL ParameterStatus length"
     }
     map $name = self::readCString($packet, 5)
-    map $value = self::readCString($packet, intval($name ["next"]))
-    guard (intval($value ["next"]) == $packet->len()) : {
+    map $value = self::readCString($packet, intval($name["next"]))
+    guard (intval($value["next"]) == $packet->len()) : {
         throw "Unexpected bytes after PostgreSQL ParameterStatus"
     }
     return {
-    "name": __joss_db_bytes_text($name ["value"]),
-    "value": __joss_db_bytes_text($value ["value"])
+    "name": __joss_db_bytes_text($name["value"]),
+    "value": __joss_db_bytes_text($value["value"])
 }
 }
 
@@ -482,18 +482,18 @@ while ($index < $count) {
     }
     int $size = $packet->readU32BE($offset)
     $offset = $offset + 4
-    string $name = $columns [$index]->name
+    string $name = $columns[$index]->name
     ($size == 4294967295) ? {
-        $row [$name] = null
+        $row[$name] = null
     } : {
         guard ($size <= $packet->len() - $offset) : {
             throw "Invalid PostgreSQL DataRow field length"
         }
         string $text = __joss_db_bytes_text($packet->slice($offset, $size))
-        ($columns [$index]->typeOid == 17) ? {
-            $row [$name] = self::decodeBytea($packet->slice($offset, $size))
+        ($columns[$index]->typeOid == 17) ? {
+            $row[$name] = self::decodeBytea($packet->slice($offset, $size))
         } : {
-            $row [$name] = self::decodeScalar($text, $columns [$index]->typeOid)
+            $row[$name] = self::decodeScalar($text, $columns[$index]->typeOid)
         }
         $offset = $offset + $size
     }
@@ -613,16 +613,16 @@ while ($offset < $packet->len() && $packet->readU8($offset) != 0) {
     int $kind = $packet->readU8($offset)
     $offset++
     map $value = self::readCString($packet, $offset)
-    $offset = $value ["next"]
-    $fields [chr($kind)] = __joss_db_bytes_text($value ["value"])
+    $offset = $value["next"]
+    $fields[chr($kind)] = __joss_db_bytes_text($value["value"])
 }
-return {"code": $fields ["C"], "message": $fields ["M"], "fields": $fields
+return {"code": $fields["C"], "message": $fields["M"], "fields": $fields
 }
 }
 
 public static func decodeErrorMessage(JossBytes $packet): string {
     map $error = self::decodeError($packet)
-    return "PostgreSQL (" . strval($error ["code"]) . "): " . strval($error ["message"])
+    return "PostgreSQL (" . strval($error["code"]) . "): " . strval($error["message"])
 }
 
 public static func decodeAffected(JossBytes $packet): int {
@@ -634,9 +634,9 @@ public static func decodeAffected(JossBytes $packet): int {
         throw "Invalid PostgreSQL CommandComplete length"
     }
     map $tag = self::readCString($packet, 5)
-    string $command = __joss_db_bytes_text($tag ["value"])
+    string $command = __joss_db_bytes_text($tag["value"])
     array<string> $parts = explode(" ", $command)
-    string $tail = $parts [count($parts) - 1]
+    string $tail = $parts[count($parts) - 1]
     int $tailLength = strlen($tail)
     int $offset = 0
     int $rows = 0

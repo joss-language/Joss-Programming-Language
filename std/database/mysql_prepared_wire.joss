@@ -50,7 +50,7 @@ public class JossMySQLPreparedWire {
         var $values = new JossBytes()
         $index = 0
         while ($index < $total) {
-            mixed $value = $bindings [$index]
+            mixed $value = $bindings[$index]
             int $kind = __joss_value_kind($value)
             int $type = self::parameterType($value, $kind)
             $packet->writeU8($type)

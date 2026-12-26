@@ -469,7 +469,7 @@ private func __joss_socket_connect_address(int $fd, int $node, int $offset): int
         explicit * int $length = $node + 16
         $status = __joss_sock_connect($fd, * $address, __joss_bit_and(* $length, 4294967295))
     }
-    return($status << 32) >> 32
+    return ($status << 32) >> 32
 }
 
 // The second pollfd is disabled in a synchronous Darwin dial. The same
@@ -495,7 +495,7 @@ private func __joss_socket_close_descriptor(int $fd): int {
     unsafe {
         $status = __joss_sock_close($fd)
     }
-    return($status << 32) >> 32
+    return ($status << 32) >> 32
 }
 
 private func __joss_socket_enable_option(int $fd, int $level, int $option): int {
@@ -509,7 +509,7 @@ private func __joss_socket_enable_option(int $fd, int $level, int $option): int 
         (* $value) = 1
         $status = __joss_sock_setsockopt($fd, $level, $option, $one, 4)
     }
-    return($status << 32) >> 32
+    return ($status << 32) >> 32
 }
 
 private func __joss_socket_listener_linux(): int {
@@ -555,7 +555,7 @@ private func __joss_socket_bind_address(int $fd, int $endpoint, int $header): in
         (* $zero) = 0
         $status = __joss_sock_bind($fd, $address, 16)
     }
-    return($status << 32) >> 32
+    return ($status << 32) >> 32
 }
 
 private func __joss_socket_listen_descriptor(int $fd, int $backlog): int {
@@ -563,7 +563,7 @@ private func __joss_socket_listen_descriptor(int $fd, int $backlog): int {
     unsafe {
         $status = __joss_sock_listen($fd, $backlog)
     }
-    return($status << 32) >> 32
+    return ($status << 32) >> 32
 }
 
 private func __joss_socket_accept_descriptor(int $fd): int {
@@ -592,7 +592,7 @@ private func __joss_socket_receive_descriptor(int $fd, int $address, int $size) 
     unsafe {
         $result = __joss_sock_recv($fd, $address, $size, 0)
     }
-    return($result << 32) >> 32
+    return ($result << 32) >> 32
 }
 
 private func __joss_socket_send_descriptor(int $fd, int $address, int $size): int {
@@ -600,5 +600,5 @@ private func __joss_socket_send_descriptor(int $fd, int $address, int $size): in
     unsafe {
         $result = __joss_sock_send($fd, $address, $size, 0)
     }
-    return($result << 32) >> 32
+    return ($result << 32) >> 32
 }

@@ -6,41 +6,41 @@ public static map $resets = {
 
 public static func check(string $key, int $maxAttempts = 60, int $decaySeconds = 60): bool {
     int $now = time()
-    (isset(RateLimiter::$resets [$key])) ? {
-        int $resetTime = intval(RateLimiter::$resets [$key])
+    (isset(RateLimiter::$resets[$key])) ? {
+        int $resetTime = intval(RateLimiter::$resets[$key])
         ($now > $resetTime) ? {
-            RateLimiter::$attempts [$key] = 0
-            RateLimiter::$resets [$key] = $now + $decaySeconds
+            RateLimiter::$attempts[$key] = 0
+            RateLimiter::$resets[$key] = $now + $decaySeconds
         }
     } : {
-        RateLimiter::$attempts [$key] = 0
-        RateLimiter::$resets [$key] = $now + $decaySeconds
+        RateLimiter::$attempts[$key] = 0
+        RateLimiter::$resets[$key] = $now + $decaySeconds
     }
 
-    int $current = (isset(RateLimiter::$attempts [$key])) ? intval(RateLimiter::$attempts [$key]) : 0
+    int $current = (isset(RateLimiter::$attempts[$key])) ? intval(RateLimiter::$attempts[$key]) : 0
     return $current < $maxAttempts
 }
 
 public static func hit(string $key, int $decaySeconds = 60) : void {
     int $now = time()
-    (!isset(RateLimiter::$resets [$key]) || $now > intval(RateLimiter::$resets [$key])) ? {
-        RateLimiter::$resets [$key] = $now + $decaySeconds
-        RateLimiter::$attempts [$key] = 1
+    (!isset(RateLimiter::$resets[$key]) || $now > intval(RateLimiter::$resets[$key])) ? {
+        RateLimiter::$resets[$key] = $now + $decaySeconds
+        RateLimiter::$attempts[$key] = 1
     } : {
-        int $current = (isset(RateLimiter::$attempts [$key])) ? intval(RateLimiter::$attempts [$key]) : 0
-        RateLimiter::$attempts [$key] = $current + 1
+        int $current = (isset(RateLimiter::$attempts[$key])) ? intval(RateLimiter::$attempts[$key]) : 0
+        RateLimiter::$attempts[$key] = $current + 1
     }
 }
 
 public static func remaining(string $key, int $maxAttempts = 60): int {
-    int $current = (isset(RateLimiter::$attempts [$key])) ? intval(RateLimiter::$attempts [$key]) : 0
+    int $current = (isset(RateLimiter::$attempts[$key])) ? intval(RateLimiter::$attempts[$key]) : 0
     int $rem = $maxAttempts - $current
-    return($rem < 0) ? 0 : $rem
+    return ($rem < 0) ? 0 : $rem
 }
 
 public static func reset(string $key): void {
-    RateLimiter::$attempts [$key] = 0
-    RateLimiter::$resets [$key] = 0
+    RateLimiter::$attempts[$key] = 0
+    RateLimiter::$resets[$key] = 0
 }
 
 public static func response429(int $retryAfter = 60): string {

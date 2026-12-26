@@ -9,7 +9,7 @@ private func fn___joss_process_signal(int $token, int $record): int
 }
 
 private func __joss_process_eventfd(): int {
-    return(kqueue() << 32) >> 32
+    return (kqueue() << 32) >> 32
 }
 
 private func __joss_process_register(int $token): int {

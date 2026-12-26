@@ -98,7 +98,7 @@ private func __joss_rsa_evp_digest(string $data, int $context, int $key, int $sh
                 array<int> $bytes = []
                 int $i = 0
                 while ($i < $written) {
-                    $bytes [] = joss_raw_byte($signature + $i)
+                    $bytes[] = joss_raw_byte($signature + $i)
                     $i = $i + 1
                 }
                 $result = __joss_rsa_b64_encode($bytes)

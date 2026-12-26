@@ -98,24 +98,24 @@ public static func format(string $source) : string {
     int $idx = 0
     int $total = count($rawLines)
     while ($idx < $total) {
-        string $trimmed = JossFormatter::trimLeftSpaces(JossFormatter::trimRightSpaces($rawLines [$idx]))
+        string $trimmed = JossFormatter::trimLeftSpaces(JossFormatter::trimRightSpaces($rawLines[$idx]))
         ($trimmed == "") ? {
             (count($outLines) > 0) ? {
                 $pendingBlank = true
             }
         } : {
             ($pendingBlank) ? {
-                $outLines [] = ""
+                $outLines[] = ""
                 $pendingBlank = false
             }
             map<string, int> $braces = JossFormatter::countBraceDelta($trimmed)
-            int $lead = $braces ["leading_close"]
+            int $lead = $braces["leading_close"]
             int $lineIndent = $indent - $lead
             ($lineIndent < 0) ? {
                 $lineIndent = 0
             }
-            $outLines [] = JossFormatter::repeatSpaces($lineIndent) . $trimmed
-            $indent = $indent + $braces ["delta"]
+            $outLines[] = JossFormatter::repeatSpaces($lineIndent) . $trimmed
+            $indent = $indent + $braces["delta"]
             ($indent < 0) ? {
                 $indent = 0
             }

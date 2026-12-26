@@ -8,8 +8,8 @@ public func __joss_sqlserver_quote_identifier(string $name): string {
 }
 
 public func __joss_sqlserver_column_definition(map $column): string {
-    string $name = __joss_sqlserver_quote_identifier(strval($column ["name"]))
-    string $type = strtoupper(strval($column ["type"]))
+    string $name = __joss_sqlserver_quote_identifier(strval($column["name"]))
+    string $type = strtoupper(strval($column["type"]))
     guard (strlen($name) > 0 && strlen($type) > 0) : {
         return ""
     }
@@ -40,19 +40,19 @@ public func __joss_sqlserver_column_definition(map $column): string {
         $type = "N" . $type
     }
     string $definition = $name . " " . $type
-    bool $isPk = isset($column ["pk"]) && $column ["pk"] === true
-    (!$isPk && isset($column ["nullable"]) && $column ["nullable"] === true) ? {
+    bool $isPk = isset($column["pk"]) && $column["pk"] === true
+    (!$isPk && isset($column["nullable"]) && $column["nullable"] === true) ? {
         $definition = $definition . " NULL"
     }
     : (!$isPk) ? {
         $definition = $definition . " NOT NULL"
     } : {
     }
-    (isset($column ["unique"]) && $column ["unique"] === true) ? {
+    (isset($column["unique"]) && $column["unique"] === true) ? {
         $definition = $definition . " UNIQUE"
     }
-    (isset($column ["has_default"]) && $column ["has_default"] === true) ? {
-        $definition = $definition . " DEFAULT " . strval($column ["default_val"])
+    (isset($column["has_default"]) && $column["has_default"] === true) ? {
+        $definition = $definition . " DEFAULT " . strval($column["default_val"])
     }
     return $definition
 }
@@ -68,14 +68,14 @@ public func __joss_sqlserver_create_table_sql(string $table, array $columns, arr
         guard (strlen($definition) > 0) : {
             return ""
         }
-        $definitions [] = $definition
+        $definitions[] = $definition
     }
     foreach ($keys as $key) {
         string $definition = __joss_schema_foreign_definition($key)
         guard (strlen($definition) > 0) : {
             return ""
         }
-        $definitions [] = $definition
+        $definitions[] = $definition
     }
     return "IF OBJECT_ID(N'" . str_replace("'", "''", $table) . "', N'U') IS NULL CREATE TABLE " . $quoted . " (" . implode(", ", $definitions) . ")"
 }

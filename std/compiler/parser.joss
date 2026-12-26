@@ -102,7 +102,7 @@ foreach ($this->parsedFunctions as $pf) {
     ASTFuncDecl $fnDecl = new ASTFuncDecl($pf->name, $pf->returnType, "public")
     int $pi = 0
     while ($pi < count($pf->paramNames)) {
-        $fnDecl->params = array_push($fnDecl->params, new ASTParam($pf->paramTypes [$pi], $pf->paramNames [$pi]))
+        $fnDecl->params = array_push($fnDecl->params, new ASTParam($pf->paramTypes[$pi], $pf->paramNames[$pi]))
         $pi = $pi + 1
     }
     $this->ast->addFunction($fnDecl)
@@ -112,7 +112,7 @@ foreach ($this->parsedClasses as $pc) {
 }
 int $index = 0
 while ($index < count($this->tokens)) {
-    CompilerToken $token = $this->tokens [$index]
+    CompilerToken $token = $this->tokens[$index]
     ($token->lexeme == "if" || $token->lexeme == "else" || $token->lexeme == "elif" || $token->lexeme == "switch") ? {
         $this->error = "if/else no es sintaxis de Joss"
         return 0
@@ -121,7 +121,7 @@ while ($index < count($this->tokens)) {
         $this->error = "control de flujo iterativo requiere lowering CFG"
         return 0
     }
-    (($token->kind == "identifier") && $index + 1 < count($this->tokens) && $this->tokens [$index + 1]->lexeme == "(" && ($index == 0 || ($this->tokens [$index - 1]->lexeme != "new" && $this->tokens [$index - 1]->lexeme != "->" && $this->tokens [$index - 1]->lexeme != "::"))) ? {
+    (($token->kind == "identifier") && $index + 1 < count($this->tokens) && $this->tokens[$index + 1]->lexeme == "(" && ($index == 0 || ($this->tokens[$index - 1]->lexeme != "new" && $this->tokens[$index - 1]->lexeme != "->" && $this->tokens[$index - 1]->lexeme != "::"))) ? {
         (!$this->isKnownCallable($token->lexeme)) ? {
             $this->error = "llamadas a funciones requieren lowering de call"
             return 0
@@ -131,23 +131,23 @@ while ($index < count($this->tokens)) {
         $this->lastEvaluatedValue = $this->parseTryCatchReturn($index)
         return $this->lastEvaluatedValue
     }
-    ($token->lexeme == "(" && ($index == 0 || $this->tokens [$index - 1]->lexeme == ";" || $this->tokens [$index - 1]->lexeme == "}")) ? {
+    ($token->lexeme == "(" && ($index == 0 || $this->tokens[$index - 1]->lexeme == ";" || $this->tokens[$index - 1]->lexeme == "}")) ? {
         $this->lastEvaluatedValue = $this->parseBlockConditional($index)
         return $this->lastEvaluatedValue
     }
     ($token->lexeme == "class" || $token->lexeme == "func") ? {
         int $skip = $index + 1
-        while ($skip < count($this->tokens) && $this->tokens [$skip]->lexeme != "{") {
+        while ($skip < count($this->tokens) && $this->tokens[$skip]->lexeme != "{") {
             $skip = $skip + 1
         }
-        ($skip < count($this->tokens) && $this->tokens [$skip]->lexeme == "{") ? {
+        ($skip < count($this->tokens) && $this->tokens[$skip]->lexeme == "{") ? {
             $skip = $skip + 1
             int $fDepth = 1
             while ($skip < count($this->tokens) && $fDepth > 0) {
-                ($this->tokens [$skip]->lexeme == "{") ? {
+                ($this->tokens[$skip]->lexeme == "{") ? {
                     $fDepth = $fDepth + 1
                 }
-                ($this->tokens [$skip]->lexeme == "}") ? {
+                ($this->tokens[$skip]->lexeme == "}") ? {
                     $fDepth = $fDepth - 1
                 }
                 $skip = $skip + 1
@@ -205,7 +205,7 @@ public func seedSlotLocal(string $name, string $typeName) : void {
 }
 
 private func addLocalSlot(string $name, int $val, string $typeName, string $operand, bool $isConst) : void {
-    $this->localIndexMap [$name] = count($this->localNames) + 1
+    $this->localIndexMap[$name] = count($this->localNames) + 1
     $this->localNames = array_push($this->localNames, $name)
     $this->localValues = array_push($this->localValues, $val)
     $this->localTypes = array_push($this->localTypes, $typeName)
@@ -219,7 +219,7 @@ private func parseExpression(int $minimumPrecedence) : int {
         return 0
     }
     while ($this->expressionCursor < count($this->tokens)) {
-        CompilerToken $operator = $this->tokens [$this->expressionCursor]
+        CompilerToken $operator = $this->tokens[$this->expressionCursor]
         int $precedence = $this->precedence($operator->lexeme)
         ($precedence < $minimumPrecedence) ? {
             break
@@ -297,12 +297,12 @@ private func parseExpression(int $minimumPrecedence) : int {
             return 0
         }
     }
-    ($minimumPrecedence <= 1 && $this->expressionCursor < count($this->tokens) && $this->tokens [$this->expressionCursor]->lexeme == "?") ? {
+    ($minimumPrecedence <= 1 && $this->expressionCursor < count($this->tokens) && $this->tokens[$this->expressionCursor]->lexeme == "?") ? {
         string $condition = $this->lastOperand
         $this->expressionCursor = $this->expressionCursor + 1
         int $whenTrue = $this->parseExpression(0)
         string $trueOperand = $this->lastOperand
-        ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != ":") ? {
+        ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != ":") ? {
             $this->error = "ternario sin ':'"
             return 0
         }
@@ -314,7 +314,7 @@ private func parseExpression(int $minimumPrecedence) : int {
         $this->operations = array_push($this->operations, $operation)
         $this->nextOperation = $this->nextOperation + 1
         $this->lastOperand = $resultOperand
-        return($left != 0) ? $whenTrue : $whenFalse
+        return ($left != 0) ? $whenTrue : $whenFalse
     }
     return $left
 }
@@ -324,7 +324,7 @@ private func parsePrimary() : int {
         $this->error = "return requiere un entero"
         return 0
     }
-    CompilerToken $token = $this->tokens [$this->expressionCursor]
+    CompilerToken $token = $this->tokens[$this->expressionCursor]
     (($token->kind == "float") || ($token->kind == "decimal")) ? {
         $this->error = "literal decimal no soportado por el frontend escalar"
         return 0
@@ -351,7 +351,7 @@ private func parsePrimary() : int {
         $this->nextOperation = $this->nextOperation + 1
         $this->lastOperand = $resultOperand
         $this->lastValueType = "bool"
-        return($value == 0) ? 1 : 0
+        return ($value == 0) ? 1 : 0
     }
     ($token->kind == "number") ? {
         $this->expressionCursor = $this->expressionCursor + 1
@@ -407,12 +407,12 @@ private func parsePrimary() : int {
     ($token->lexeme == "{") ? {
         return $this->parseMapLiteral()
     }
-    ($token->kind == "identifier" && $this->expressionCursor + 3 < count($this->tokens) && $this->tokens [$this->expressionCursor + 1]->lexeme == "::" && $this->tokens [$this->expressionCursor + 2]->kind == "identifier" && $this->tokens [$this->expressionCursor + 3]->lexeme == "(") ? {
-        string $staticTarget = $token->lexeme . "__" . $this->tokens [$this->expressionCursor + 2]->lexeme
+    ($token->kind == "identifier" && $this->expressionCursor + 3 < count($this->tokens) && $this->tokens[$this->expressionCursor + 1]->lexeme == "::" && $this->tokens[$this->expressionCursor + 2]->kind == "identifier" && $this->tokens[$this->expressionCursor + 3]->lexeme == "(") ? {
+        string $staticTarget = $token->lexeme . "__" . $this->tokens[$this->expressionCursor + 2]->lexeme
         $this->expressionCursor = $this->expressionCursor + 4
         return $this->parseCallArguments("@" . $staticTarget)
     }
-    ($token->kind == "identifier" && $this->expressionCursor + 1 < count($this->tokens) && $this->tokens [$this->expressionCursor + 1]->lexeme == "(") ? {
+    ($token->kind == "identifier" && $this->expressionCursor + 1 < count($this->tokens) && $this->tokens[$this->expressionCursor + 1]->lexeme == "(") ? {
         (!$this->isKnownCallable($token->lexeme)) ? {
             $this->error = "llamadas a funciones requieren lowering de call"
             return 0
@@ -426,19 +426,19 @@ private func parsePrimary() : int {
             $this->error = "variable incompleta"
             return 0
         }
-        string $name = $this->tokens [$this->expressionCursor + 1]->lexeme
+        string $name = $this->tokens[$this->expressionCursor + 1]->lexeme
         $this->expressionCursor = $this->expressionCursor + 2
         (!$this->hasLocal($name)) ? {
             $this->error = "variable no definida: $" . $name
             return 0
         }
-        ($this->expressionCursor < count($this->tokens) && $this->tokens [$this->expressionCursor]->lexeme == "->") ? {
+        ($this->expressionCursor < count($this->tokens) && $this->tokens[$this->expressionCursor]->lexeme == "->") ? {
             $this->expressionCursor = $this->expressionCursor + 1
             ($this->expressionCursor >= count($this->tokens)) ? {
                 $this->error = "miembro esperado tras '->'"
                 return 0
             }
-            string $memberName = $this->tokens [$this->expressionCursor]->lexeme
+            string $memberName = $this->tokens[$this->expressionCursor]->lexeme
             $this->expressionCursor = $this->expressionCursor + 1
             string $objOp = $this->lookupLocalOperand($name)
             ($this->useSlotLoads) ? {
@@ -447,7 +447,7 @@ private func parsePrimary() : int {
                 $this->nextOperation = $this->nextOperation + 1
                 $objOp = $objLoadOp
             }
-            ($this->expressionCursor < count($this->tokens) && $this->tokens [$this->expressionCursor]->lexeme == "(") ? {
+            ($this->expressionCursor < count($this->tokens) && $this->tokens[$this->expressionCursor]->lexeme == "(") ? {
                 string $clsName = ($name == "this") ? $this->currentClassName : $this->lookupLocalType($name)
                 $this->expressionCursor = $this->expressionCursor + 1
                 return $this->parseCallArguments("@" . $clsName . "__" . $memberName, [$objOp])
@@ -459,7 +459,7 @@ private func parsePrimary() : int {
             $this->lastValueType = "int"
             return 0
         }
-        ($this->expressionCursor < count($this->tokens) && $this->tokens [$this->expressionCursor]->lexeme == "[") ? {
+        ($this->expressionCursor < count($this->tokens) && $this->tokens[$this->expressionCursor]->lexeme == "[") ? {
             $this->expressionCursor = $this->expressionCursor + 1
             string $arrOp = $this->lookupLocalOperand($name)
             ($this->useSlotLoads) ? {
@@ -473,7 +473,7 @@ private func parsePrimary() : int {
                 return 0
             }
             string $idxOp = (count($this->operations) > 0) ? $this->lastOperand : strval($idxVal)
-            ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != "]") ? {
+            ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != "]") ? {
                 $this->error = "índice sin cerrar ']'"
                 return 0
             }
@@ -486,7 +486,7 @@ private func parsePrimary() : int {
             $this->lastValueType = "int"
             return 0
         }
-        ($this->expressionCursor < count($this->tokens) && $this->tokens [$this->expressionCursor]->lexeme == "(" && $this->lookupLocalType($name) == "func") ? {
+        ($this->expressionCursor < count($this->tokens) && $this->tokens[$this->expressionCursor]->lexeme == "(" && $this->lookupLocalType($name) == "func") ? {
             $this->expressionCursor = $this->expressionCursor + 1
             return $this->parseCallArguments("@" . $name)
         }
@@ -506,7 +506,7 @@ private func parsePrimary() : int {
     ($token->lexeme == "(") ? {
         $this->expressionCursor = $this->expressionCursor + 1
         int $value = $this->parseExpression(0)
-        ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != ")") ? {
+        ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != ")") ? {
             $this->error = "paréntesis sin cerrar"
             return 0
         }
@@ -553,22 +553,22 @@ private func parseBlockConditional(int $startIndex) : int {
         return 0
     }
     string $conditionOperand = $this->lastOperand
-    ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != ")") ? {
+    ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != ")") ? {
         $this->error = "condicional requiere ')'"
         return 0
     }
     $cursor = $this->expressionCursor + 1
-    ($cursor >= count($this->tokens) || $this->tokens [$cursor]->lexeme != "?") ? {
+    ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "?") ? {
         $this->error = "condicional requiere '?'"
         return 0
     }
     $cursor = $cursor + 1
-    ($cursor >= count($this->tokens) || $this->tokens [$cursor]->lexeme != "{") ? {
+    ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "{") ? {
         $this->error = "condicional requiere '{'"
         return 0
     }
     $cursor = $cursor + 1
-    ($cursor >= count($this->tokens) || $this->tokens [$cursor]->lexeme != "return") ? {
+    ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "return") ? {
         $this->error = "condicional requiere return verdadero"
         return 0
     }
@@ -579,12 +579,12 @@ private func parseBlockConditional(int $startIndex) : int {
     }
     string $trueOperand = $this->lastOperand
     string $trueType = $this->lastValueType
-    ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != "}") ? {
+    ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != "}") ? {
         $this->error = "bloque condicional sin cerrar"
         return 0
     }
     $cursor = $this->expressionCursor + 1
-    ($cursor >= count($this->tokens) || $this->tokens [$cursor]->lexeme != ":") ? {
+    ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != ":") ? {
         $this->error = "condicional requiere ':'"
         return 0
     }
@@ -592,7 +592,7 @@ private func parseBlockConditional(int $startIndex) : int {
     int $falseValue = 0
     string $falseOperand = ""
     string $falseType = "int"
-    ($cursor < count($this->tokens) && $this->tokens [$cursor]->lexeme == "(") ? {
+    ($cursor < count($this->tokens) && $this->tokens[$cursor]->lexeme == "(") ? {
         $falseValue = $this->parseBlockConditional($cursor)
         ($this->error != "") ? {
             return 0
@@ -600,12 +600,12 @@ private func parseBlockConditional(int $startIndex) : int {
         $falseOperand = $this->lastOperand
         $falseType = $this->lastValueType
     } : {
-        ($cursor >= count($this->tokens) || $this->tokens [$cursor]->lexeme != "{") ? {
+        ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "{") ? {
             $this->error = "rama falsa requiere '{'"
             return 0
         }
         $cursor = $cursor + 1
-        ($cursor >= count($this->tokens) || $this->tokens [$cursor]->lexeme != "return") ? {
+        ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "return") ? {
             $this->error = "rama falsa requiere return"
             return 0
         }
@@ -616,7 +616,7 @@ private func parseBlockConditional(int $startIndex) : int {
         }
         $falseOperand = $this->lastOperand
         $falseType = $this->lastValueType
-        ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != "}") ? {
+        ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != "}") ? {
             $this->error = "bloque falso sin cerrar"
             return 0
         }
@@ -627,21 +627,21 @@ private func parseBlockConditional(int $startIndex) : int {
     $this->nextOperation = $this->nextOperation + 1
     $this->lastOperand = $resultOperand
     $this->lastValueType = ($trueType == "bool" && $falseType == "bool") ? "bool" : "int"
-    return($conditionValue != 0) ? $trueValue : $falseValue
+    return ($conditionValue != 0) ? $trueValue : $falseValue
 }
 
 private func parseNewObjectExpression() : int {
     $this->expressionCursor = $this->expressionCursor + 1
-    ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->kind != "identifier") ? {
+    ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->kind != "identifier") ? {
         $this->error = "new requiere nombre de clase"
         return 0
     }
-    string $clsName = $this->tokens [$this->expressionCursor]->lexeme
+    string $clsName = $this->tokens[$this->expressionCursor]->lexeme
     $this->expressionCursor = $this->expressionCursor + 1
     string $objOp = "%t" . strval($this->nextOperation)
     $this->operations = array_push($this->operations, new CompilerExpressionOp("new_obj", $objOp, $clsName, ""))
     $this->nextOperation = $this->nextOperation + 1
-    ($this->expressionCursor < count($this->tokens) && $this->tokens [$this->expressionCursor]->lexeme == "(") ? {
+    ($this->expressionCursor < count($this->tokens) && $this->tokens[$this->expressionCursor]->lexeme == "(") ? {
         $this->expressionCursor = $this->expressionCursor + 1
         string $initMethod = $clsName . "__Init"
         ($this->isKnownCallable($initMethod)) ? {
@@ -650,7 +650,7 @@ private func parseNewObjectExpression() : int {
                 return 0
             }
         } : {
-            ($this->expressionCursor < count($this->tokens) && $this->tokens [$this->expressionCursor]->lexeme == ")") ? {
+            ($this->expressionCursor < count($this->tokens) && $this->tokens[$this->expressionCursor]->lexeme == ")") ? {
                 $this->expressionCursor = $this->expressionCursor + 1
             }
         }
@@ -665,21 +665,21 @@ private func parseCallArguments(string $callee, array<string> $prefixArgs = []) 
     foreach ($prefixArgs as $pArg) {
         $argOperands = array_push($argOperands, $pArg)
     }
-    ($this->expressionCursor < count($this->tokens) && $this->tokens [$this->expressionCursor]->lexeme != ")") ? {
+    ($this->expressionCursor < count($this->tokens) && $this->tokens[$this->expressionCursor]->lexeme != ")") ? {
         while ($this->expressionCursor < count($this->tokens)) {
             $this->parseExpression(0)
             ($this->error != "") ? {
                 return 0
             }
             $argOperands = array_push($argOperands, $this->lastOperand)
-            ($this->expressionCursor < count($this->tokens) && $this->tokens [$this->expressionCursor]->lexeme == ",") ? {
+            ($this->expressionCursor < count($this->tokens) && $this->tokens[$this->expressionCursor]->lexeme == ",") ? {
                 $this->expressionCursor = $this->expressionCursor + 1
                 continue
             }
             break
         }
     }
-    ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != ")") ? {
+    ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != ")") ? {
         $this->error = "llamada sin ')'"
         return 0
     }
@@ -688,8 +688,8 @@ private func parseCallArguments(string $callee, array<string> $prefixArgs = []) 
         string $fnTarget = substr($callee, 1, strlen($callee) - 1)
         foreach ($this->parsedFunctions as $pf) {
             ($pf->name == $fnTarget) ? {
-                while (count($argOperands) < count($pf->paramDefaults) && $pf->paramDefaults [count($argOperands)] != "") {
-                    $argOperands = array_push($argOperands, $pf->paramDefaults [count($argOperands)])
+                while (count($argOperands) < count($pf->paramDefaults) && $pf->paramDefaults[count($argOperands)] != "") {
+                    $argOperands = array_push($argOperands, $pf->paramDefaults[count($argOperands)])
                 }
                 break
             }
@@ -707,7 +707,7 @@ private func parseCallArguments(string $callee, array<string> $prefixArgs = []) 
 
 private func parseMatchExpression() : int {
     $this->expressionCursor = $this->expressionCursor + 1
-    ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != "(") ? {
+    ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != "(") ? {
         $this->error = "match requiere '('"
         return 0
     }
@@ -717,12 +717,12 @@ private func parseMatchExpression() : int {
         return 0
     }
     string $subjectOp = $this->lastOperand
-    ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != ")") ? {
+    ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != ")") ? {
         $this->error = "match requiere ')'"
         return 0
     }
     $this->expressionCursor = $this->expressionCursor + 1
-    ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != "{") ? {
+    ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != "{") ? {
         $this->error = "match requiere '{'"
         return 0
     }
@@ -735,11 +735,11 @@ private func parseMatchExpression() : int {
     int $defaultVal = 0
     string $defaultOp = "0"
     string $armType = "int"
-    while ($this->expressionCursor < count($this->tokens) && $this->tokens [$this->expressionCursor]->lexeme != "}") {
-        CompilerToken $armTok = $this->tokens [$this->expressionCursor]
+    while ($this->expressionCursor < count($this->tokens) && $this->tokens[$this->expressionCursor]->lexeme != "}") {
+        CompilerToken $armTok = $this->tokens[$this->expressionCursor]
         ($armTok->lexeme == "default") ? {
             $this->expressionCursor = $this->expressionCursor + 1
-            ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != "=>") ? {
+            ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != "=>") ? {
                 $this->error = "match default requiere '=>'"
                 return 0
             }
@@ -757,7 +757,7 @@ private func parseMatchExpression() : int {
                 return 0
             }
             string $pOp = $this->lastOperand
-            ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != "=>") ? {
+            ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != "=>") ? {
                 $this->error = "match requiere '=>'"
                 return 0
             }
@@ -773,11 +773,11 @@ private func parseMatchExpression() : int {
             $armVals = array_push($armVals, $aVal)
             $armOps = array_push($armOps, $aOp)
         }
-        ($this->expressionCursor < count($this->tokens) && ($this->tokens [$this->expressionCursor]->lexeme == "," || $this->tokens [$this->expressionCursor]->lexeme == ";")) ? {
+        ($this->expressionCursor < count($this->tokens) && ($this->tokens[$this->expressionCursor]->lexeme == "," || $this->tokens[$this->expressionCursor]->lexeme == ";")) ? {
             $this->expressionCursor = $this->expressionCursor + 1
         }
     }
-    ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != "}") ? {
+    ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != "}") ? {
         $this->error = "match sin cerrar '}'"
         return 0
     }
@@ -787,14 +787,14 @@ private func parseMatchExpression() : int {
     int $i = count($patOps) - 1
     while ($i >= 0) {
         string $cmpOp = "%t" . strval($this->nextOperation)
-        $this->operations = array_push($this->operations, new CompilerExpressionOp("eq", $cmpOp, $subjectOp, $patOps [$i]))
+        $this->operations = array_push($this->operations, new CompilerExpressionOp("eq", $cmpOp, $subjectOp, $patOps[$i]))
         $this->nextOperation = $this->nextOperation + 1
         string $selOp = "%t" . strval($this->nextOperation)
-        $this->operations = array_push($this->operations, new CompilerExpressionOp("select", $selOp, $cmpOp, $armOps [$i], $accOp))
+        $this->operations = array_push($this->operations, new CompilerExpressionOp("select", $selOp, $cmpOp, $armOps[$i], $accOp))
         $this->nextOperation = $this->nextOperation + 1
         $accOp = $selOp
-        ($subjectVal == $patVals [$i]) ? {
-            $accVal = $armVals [$i]
+        ($subjectVal == $patVals[$i]) ? {
+            $accVal = $armVals[$i]
         }
         $i = $i - 1
     }
@@ -806,7 +806,7 @@ private func parseMatchExpression() : int {
 private func parseArrayLiteral() : int {
     $this->expressionCursor = $this->expressionCursor + 1
     array<string> $elemOps = []
-    ($this->expressionCursor < count($this->tokens) && $this->tokens [$this->expressionCursor]->lexeme != "]") ? {
+    ($this->expressionCursor < count($this->tokens) && $this->tokens[$this->expressionCursor]->lexeme != "]") ? {
         while ($this->expressionCursor < count($this->tokens)) {
             int $ev = $this->parseExpression(0)
             ($this->error != "") ? {
@@ -814,14 +814,14 @@ private func parseArrayLiteral() : int {
             }
             string $eOp = (count($this->operations) > 0) ? $this->lastOperand : strval($ev)
             $elemOps = array_push($elemOps, $eOp)
-            ($this->expressionCursor < count($this->tokens) && $this->tokens [$this->expressionCursor]->lexeme == ",") ? {
+            ($this->expressionCursor < count($this->tokens) && $this->tokens[$this->expressionCursor]->lexeme == ",") ? {
                 $this->expressionCursor = $this->expressionCursor + 1
                 continue
             }
             break
         }
     }
-    ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != "]") ? {
+    ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != "]") ? {
         $this->error = "array literal sin cerrar ']'"
         return 0
     }
@@ -855,10 +855,10 @@ private func isKnownCallable(string $name) : bool {
 private func collectScalarDeclarations() : void {
     int $index = 0
     while ($index + 3 < count($this->tokens)) {
-        CompilerToken $type = $this->tokens [$index]
-        CompilerToken $dollar = $this->tokens [$index + 1]
-        CompilerToken $name = $this->tokens [$index + 2]
-        CompilerToken $equals = $this->tokens [$index + 3]
+        CompilerToken $type = $this->tokens[$index]
+        CompilerToken $dollar = $this->tokens[$index + 1]
+        CompilerToken $name = $this->tokens[$index + 2]
+        CompilerToken $equals = $this->tokens[$index + 3]
         ($type->lexeme == "public" && $index + 2 < count($this->tokens) && $dollar->lexeme == "class" && $name->kind == "identifier") ? {
             $index = $this->parseClassDeclaration($index + 2)
             ($this->error != "") ? {
@@ -873,7 +873,7 @@ private func collectScalarDeclarations() : void {
             }
             continue
         }
-        ($this->useSlotLoads && $type->lexeme == "$" && $dollar->lexeme == "this" && $name->lexeme == "->" && $index + 5 < count($this->tokens) && $this->tokens [$index + 4]->lexeme == "=") ? {
+        ($this->useSlotLoads && $type->lexeme == "$" && $dollar->lexeme == "this" && $name->lexeme == "->" && $index + 5 < count($this->tokens) && $this->tokens[$index + 4]->lexeme == "=") ? {
             string $fieldTarget = $equals->lexeme
             string $thisLoadOp = "%t" . strval($this->nextOperation)
             $this->operations = array_push($this->operations, new CompilerExpressionOp("load", $thisLoadOp, "$this", ""))
@@ -888,8 +888,8 @@ private func collectScalarDeclarations() : void {
             $index = $this->expressionCursor
             continue
         }
-        ($type->lexeme == "map" && $index + 9 < count($this->tokens) && $dollar->lexeme == "<" && $this->tokens [$index + 5]->lexeme == ">" && $this->tokens [$index + 6]->lexeme == "$" && $this->tokens [$index + 7]->kind == "identifier" && $this->tokens [$index + 8]->lexeme == "=") ? {
-            string $mapLocalName = $this->tokens [$index + 7]->lexeme
+        ($type->lexeme == "map" && $index + 9 < count($this->tokens) && $dollar->lexeme == "<" && $this->tokens[$index + 5]->lexeme == ">" && $this->tokens[$index + 6]->lexeme == "$" && $this->tokens[$index + 7]->kind == "identifier" && $this->tokens[$index + 8]->lexeme == "=") ? {
+            string $mapLocalName = $this->tokens[$index + 7]->lexeme
             $this->expressionCursor = $index + 9
             int $mapVal = $this->parseExpression(0)
             ($this->error != "") ? {
@@ -899,7 +899,7 @@ private func collectScalarDeclarations() : void {
             $index = $this->expressionCursor
             continue
         }
-        ($type->lexeme == "$" && $dollar->kind == "identifier" && $name->lexeme == "[" && $index + 5 < count($this->tokens) && $this->tokens [$index + 4]->lexeme == "]" && $this->tokens [$index + 5]->lexeme == "=" && $this->hasLocal($dollar->lexeme) && $this->lookupLocalType($dollar->lexeme) == "map") ? {
+        ($type->lexeme == "$" && $dollar->kind == "identifier" && $name->lexeme == "[" && $index + 5 < count($this->tokens) && $this->tokens[$index + 4]->lexeme == "]" && $this->tokens[$index + 5]->lexeme == "=" && $this->hasLocal($dollar->lexeme) && $this->lookupLocalType($dollar->lexeme) == "map") ? {
             string $mapTarget = $dollar->lexeme
             $this->expressionCursor = $index + 3
             $this->parseExpression(0)
@@ -907,7 +907,7 @@ private func collectScalarDeclarations() : void {
                 return
             }
             string $kOp = $this->lastOperand
-            ($this->expressionCursor + 1 >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != "]" || $this->tokens [$this->expressionCursor + 1]->lexeme != "=") ? {
+            ($this->expressionCursor + 1 >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != "]" || $this->tokens[$this->expressionCursor + 1]->lexeme != "=") ? {
                 $this->error = "asignación de mapa inválida"
                 return
             }
@@ -921,8 +921,8 @@ private func collectScalarDeclarations() : void {
             $index = $this->expressionCursor
             continue
         }
-        (($type->lexeme == "int" || $type->lexeme == "bool" || $type->lexeme == "string") && $index + 5 < count($this->tokens) && $dollar->lexeme == "|" && $name->lexeme == "null" && $equals->lexeme == "$" && $this->tokens [$index + 4]->kind == "identifier" && $this->tokens [$index + 5]->lexeme == "=") ? {
-            string $nulName = $this->tokens [$index + 4]->lexeme
+        (($type->lexeme == "int" || $type->lexeme == "bool" || $type->lexeme == "string") && $index + 5 < count($this->tokens) && $dollar->lexeme == "|" && $name->lexeme == "null" && $equals->lexeme == "$" && $this->tokens[$index + 4]->kind == "identifier" && $this->tokens[$index + 5]->lexeme == "=") ? {
+            string $nulName = $this->tokens[$index + 4]->lexeme
             $this->expressionCursor = $index + 6
             int $nulVal = $this->parseExpression(0)
             ($this->error != "") ? {
@@ -932,7 +932,7 @@ private func collectScalarDeclarations() : void {
             $index = $this->expressionCursor
             continue
         }
-        ($type->lexeme == "var" && $dollar->lexeme == "$" && $name->kind == "identifier" && $equals->lexeme == "=" && $index + 4 < count($this->tokens) && $this->tokens [$index + 4]->lexeme == "func") ? {
+        ($type->lexeme == "var" && $dollar->lexeme == "$" && $name->kind == "identifier" && $equals->lexeme == "=" && $index + 4 < count($this->tokens) && $this->tokens[$index + 4]->lexeme == "func") ? {
             int $afterFunc = $this->parseFunctionSignatureAndBody($name->lexeme, $index + 4)
             ($this->error != "") ? {
                 return
@@ -941,8 +941,8 @@ private func collectScalarDeclarations() : void {
             $index = $afterFunc
             continue
         }
-        ($type->lexeme == "array" && $index + 6 < count($this->tokens) && $dollar->lexeme == "<" && $equals->lexeme == ">" && $this->tokens [$index + 4]->lexeme == "$" && $this->tokens [$index + 5]->kind == "identifier" && $this->tokens [$index + 6]->lexeme == "=") ? {
-            string $arrLocalName = $this->tokens [$index + 5]->lexeme
+        ($type->lexeme == "array" && $index + 6 < count($this->tokens) && $dollar->lexeme == "<" && $equals->lexeme == ">" && $this->tokens[$index + 4]->lexeme == "$" && $this->tokens[$index + 5]->kind == "identifier" && $this->tokens[$index + 6]->lexeme == "=") ? {
+            string $arrLocalName = $this->tokens[$index + 5]->lexeme
             $this->expressionCursor = $index + 7
             int $arrVal = $this->parseExpression(0)
             ($this->error != "") ? {
@@ -988,10 +988,10 @@ private func collectScalarDeclarations() : void {
             continue
         }
         ($type->lexeme == "const" && $index + 5 < count($this->tokens)) ? {
-            CompilerToken $constType = $this->tokens [$index + 1]
-            CompilerToken $constDollar = $this->tokens [$index + 2]
-            CompilerToken $constName = $this->tokens [$index + 3]
-            CompilerToken $constEquals = $this->tokens [$index + 4]
+            CompilerToken $constType = $this->tokens[$index + 1]
+            CompilerToken $constDollar = $this->tokens[$index + 2]
+            CompilerToken $constName = $this->tokens[$index + 3]
+            CompilerToken $constEquals = $this->tokens[$index + 4]
             (($constType->lexeme == "int" || $constType->lexeme == "bool") && $constDollar->lexeme == "$" && $constName->kind == "identifier" && $constEquals->lexeme == "=") ? {
                 $this->expressionCursor = $index + 5
                 int $constantValue = $this->parseExpression(0)
@@ -1010,7 +1010,7 @@ private func collectScalarDeclarations() : void {
         bool $isAssignment = $type->lexeme == "$" && $dollar->kind == "identifier" && $name->lexeme == "=" && $this->hasLocal($dollar->lexeme)
         $isAssignment ? {
             int $localIndex = $this->findLocal($dollar->lexeme)
-            ($localIndex >= 0 && $this->localConst [$localIndex]) ? {
+            ($localIndex >= 0 && $this->localConst[$localIndex]) ? {
                 $this->error = "no se puede reasignar la constante " . $dollar->lexeme
                 return
             }
@@ -1026,8 +1026,8 @@ private func collectScalarDeclarations() : void {
             }
             string $assignedOperand = $this->lastOperand
             ($localIndex >= 0) ? {
-                $this->localValues [$localIndex] = $assignedValue
-                $this->localOperands [$localIndex] = $assignedOperand
+                $this->localValues[$localIndex] = $assignedValue
+                $this->localOperands[$localIndex] = $assignedOperand
             }
             $index = $this->expressionCursor
             continue
@@ -1046,17 +1046,17 @@ private func hasParsedClass(string $name) : bool {
 }
 
 private func parseClassDeclaration(int $nameIndex) : int {
-    string $clsName = $this->tokens [$nameIndex]->lexeme
+    string $clsName = $this->tokens[$nameIndex]->lexeme
     int $cursor = $nameIndex + 1
-    ($cursor >= count($this->tokens) || $this->tokens [$cursor]->lexeme != "{") ? {
+    ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "{") ? {
         $this->error = "class requiere '{'"
         return $cursor
     }
     $cursor = $cursor + 1
     CompilerParsedClass $cls = new CompilerParsedClass($clsName)
     bool $pendingStatic = false
-    while ($cursor < count($this->tokens) && $this->tokens [$cursor]->lexeme != "}") {
-        string $tokLex = $this->tokens [$cursor]->lexeme
+    while ($cursor < count($this->tokens) && $this->tokens[$cursor]->lexeme != "}") {
+        string $tokLex = $this->tokens[$cursor]->lexeme
         ($tokLex == "public" || $tokLex == "private" || $tokLex == "protected") ? {
             $cursor = $cursor + 1
             continue
@@ -1074,13 +1074,13 @@ private func parseClassDeclaration(int $nameIndex) : int {
                 return $cursor
             }
             (count($this->parsedFunctions) > $beforeCount) ? {
-                CompilerParsedFunc $initFn = $this->parsedFunctions [count($this->parsedFunctions) - 1]
+                CompilerParsedFunc $initFn = $this->parsedFunctions[count($this->parsedFunctions) - 1]
                 array<string> $newPNames = ["this"]
                 array<string> $newPTypes = ["int"]
                 int $pi = 0
                 while ($pi < count($initFn->paramNames)) {
-                    $newPNames = array_push($newPNames, $initFn->paramNames [$pi])
-                    $newPTypes = array_push($newPTypes, $initFn->paramTypes [$pi])
+                    $newPNames = array_push($newPNames, $initFn->paramNames[$pi])
+                    $newPTypes = array_push($newPTypes, $initFn->paramTypes[$pi])
                     $pi = $pi + 1
                 }
                 $initFn->paramNames = $newPNames
@@ -1089,15 +1089,15 @@ private func parseClassDeclaration(int $nameIndex) : int {
             }
             continue
         }
-        ($tokLex == "func" && $cursor + 1 < count($this->tokens) && $this->tokens [$cursor + 1]->kind == "identifier") ? {
-            string $mName = $this->tokens [$cursor + 1]->lexeme
+        ($tokLex == "func" && $cursor + 1 < count($this->tokens) && $this->tokens[$cursor + 1]->kind == "identifier") ? {
+            string $mName = $this->tokens[$cursor + 1]->lexeme
             int $beforeCount = count($this->parsedFunctions)
             $cursor = $this->parseFunctionSignatureAndBody($clsName . "__" . $mName, $cursor + 1)
             ($this->error != "") ? {
                 return $cursor
             }
             (count($this->parsedFunctions) > $beforeCount) ? {
-                CompilerParsedFunc $mFn = $this->parsedFunctions [count($this->parsedFunctions) - 1]
+                CompilerParsedFunc $mFn = $this->parsedFunctions[count($this->parsedFunctions) - 1]
                 $mFn->isStatic = $pendingStatic
                 (!$pendingStatic) ? {
                     array<string> $newPNames = ["this"]
@@ -1105,9 +1105,9 @@ private func parseClassDeclaration(int $nameIndex) : int {
                     array<string> $newPDefs = [""]
                     int $pi = 0
                     while ($pi < count($mFn->paramNames)) {
-                        $newPNames = array_push($newPNames, $mFn->paramNames [$pi])
-                        $newPTypes = array_push($newPTypes, $mFn->paramTypes [$pi])
-                        $newPDefs = array_push($newPDefs, $mFn->paramDefaults [$pi])
+                        $newPNames = array_push($newPNames, $mFn->paramNames[$pi])
+                        $newPTypes = array_push($newPTypes, $mFn->paramTypes[$pi])
+                        $newPDefs = array_push($newPDefs, $mFn->paramDefaults[$pi])
                         $pi = $pi + 1
                     }
                     $mFn->paramNames = $newPNames
@@ -1119,15 +1119,15 @@ private func parseClassDeclaration(int $nameIndex) : int {
             $pendingStatic = false
             continue
         }
-        ($cursor + 2 < count($this->tokens) && $this->tokens [$cursor + 1]->lexeme == "$" && $this->tokens [$cursor + 2]->kind == "identifier") ? {
+        ($cursor + 2 < count($this->tokens) && $this->tokens[$cursor + 1]->lexeme == "$" && $this->tokens[$cursor + 2]->kind == "identifier") ? {
             $cls->fieldTypes = array_push($cls->fieldTypes, $tokLex)
-            $cls->fieldNames = array_push($cls->fieldNames, $this->tokens [$cursor + 2]->lexeme)
+            $cls->fieldNames = array_push($cls->fieldNames, $this->tokens[$cursor + 2]->lexeme)
             $cursor = $cursor + 3
             continue
         }
         $cursor = $cursor + 1
     }
-    ($cursor >= count($this->tokens) || $this->tokens [$cursor]->lexeme != "}") ? {
+    ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "}") ? {
         $this->error = "class sin cerrar: " . $clsName
         return $cursor
     }
@@ -1137,42 +1137,42 @@ private func parseClassDeclaration(int $nameIndex) : int {
 
 private func parseFunctionSignatureAndBody(string $fnName, int $funcIndex) : int {
     int $cursor = $funcIndex + 1
-    ($cursor >= count($this->tokens) || $this->tokens [$cursor]->lexeme != "(") ? {
+    ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "(") ? {
         $this->error = "func requiere '('"
         return $cursor
     }
     $cursor = $cursor + 1
     CompilerParsedFunc $parsedFn = new CompilerParsedFunc($fnName, "int")
-    while ($cursor < count($this->tokens) && $this->tokens [$cursor]->lexeme != ")") {
-        string $pType = $this->tokens [$cursor]->lexeme
-        ($cursor + 2 >= count($this->tokens) || $this->tokens [$cursor + 1]->lexeme != "$") ? {
+    while ($cursor < count($this->tokens) && $this->tokens[$cursor]->lexeme != ")") {
+        string $pType = $this->tokens[$cursor]->lexeme
+        ($cursor + 2 >= count($this->tokens) || $this->tokens[$cursor + 1]->lexeme != "$") ? {
             $this->error = "parámetro inválido en func " . $fnName
             return $cursor
         }
-        string $pName = $this->tokens [$cursor + 2]->lexeme
+        string $pName = $this->tokens[$cursor + 2]->lexeme
         $parsedFn->paramTypes = array_push($parsedFn->paramTypes, $pType)
         $parsedFn->paramNames = array_push($parsedFn->paramNames, $pName)
         $cursor = $cursor + 3
         string $defVal = ""
-        ($cursor + 1 < count($this->tokens) && $this->tokens [$cursor]->lexeme == "=") ? {
-            $defVal = $this->tokens [$cursor + 1]->lexeme
+        ($cursor + 1 < count($this->tokens) && $this->tokens[$cursor]->lexeme == "=") ? {
+            $defVal = $this->tokens[$cursor + 1]->lexeme
             $cursor = $cursor + 2
         }
         $parsedFn->paramDefaults = array_push($parsedFn->paramDefaults, $defVal)
-        ($cursor < count($this->tokens) && $this->tokens [$cursor]->lexeme == ",") ? {
+        ($cursor < count($this->tokens) && $this->tokens[$cursor]->lexeme == ",") ? {
             $cursor = $cursor + 1
         }
     }
-    ($cursor >= count($this->tokens) || $this->tokens [$cursor]->lexeme != ")") ? {
+    ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != ")") ? {
         $this->error = "parámetros sin cerrar en func " . $fnName
         return $cursor
     }
     $cursor = $cursor + 1
-    ($cursor + 1 < count($this->tokens) && $this->tokens [$cursor]->lexeme == ":") ? {
-        $parsedFn->returnType = $this->tokens [$cursor + 1]->lexeme
+    ($cursor + 1 < count($this->tokens) && $this->tokens[$cursor]->lexeme == ":") ? {
+        $parsedFn->returnType = $this->tokens[$cursor + 1]->lexeme
         $cursor = $cursor + 2
     }
-    ($cursor >= count($this->tokens) || $this->tokens [$cursor]->lexeme != "{") ? {
+    ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "{") ? {
         $this->error = "func requiere '{'"
         return $cursor
     }
@@ -1180,7 +1180,7 @@ private func parseFunctionSignatureAndBody(string $fnName, int $funcIndex) : int
     int $depth = 1
     array<CompilerToken> $body = []
     while ($cursor < count($this->tokens) && $depth > 0) {
-        CompilerToken $tok = $this->tokens [$cursor]
+        CompilerToken $tok = $this->tokens[$cursor]
         ($tok->lexeme == "{") ? {
             $depth = $depth + 1
         }
@@ -1206,14 +1206,14 @@ private func parseFunctionSignatureAndBody(string $fnName, int $funcIndex) : int
 private func parseMapLiteral() : int {
     $this->expressionCursor = $this->expressionCursor + 1
     array<string> $pairOps = []
-    ($this->expressionCursor < count($this->tokens) && $this->tokens [$this->expressionCursor]->lexeme != "}") ? {
+    ($this->expressionCursor < count($this->tokens) && $this->tokens[$this->expressionCursor]->lexeme != "}") ? {
         while ($this->expressionCursor < count($this->tokens)) {
             $this->parseExpression(0)
             ($this->error != "") ? {
                 return 0
             }
             string $kOp = $this->lastOperand
-            ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != ":") ? {
+            ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != ":") ? {
                 $this->error = "mapa requiere ':'"
                 return 0
             }
@@ -1225,14 +1225,14 @@ private func parseMapLiteral() : int {
             string $vOp = (count($this->operations) > 0) ? $this->lastOperand : strval($vv)
             $pairOps = array_push($pairOps, $kOp)
             $pairOps = array_push($pairOps, $vOp)
-            ($this->expressionCursor < count($this->tokens) && $this->tokens [$this->expressionCursor]->lexeme == ",") ? {
+            ($this->expressionCursor < count($this->tokens) && $this->tokens[$this->expressionCursor]->lexeme == ",") ? {
                 $this->expressionCursor = $this->expressionCursor + 1
                 continue
             }
             break
         }
     }
-    ($this->expressionCursor >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != "}") ? {
+    ($this->expressionCursor >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != "}") ? {
         $this->error = "mapa sin cerrar '}'"
         return 0
     }
@@ -1249,12 +1249,12 @@ private func parseMapLiteral() : int {
 
 private func parseIssetMapExpression() : int {
     $this->expressionCursor = $this->expressionCursor + 1
-    ($this->expressionCursor + 5 >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != "(" || $this->tokens [$this->expressionCursor + 1]->lexeme != "$") ? {
+    ($this->expressionCursor + 5 >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != "(" || $this->tokens[$this->expressionCursor + 1]->lexeme != "$") ? {
         $this->error = "isset requiere ($var[key])"
         return 0
     }
-    string $mName = $this->tokens [$this->expressionCursor + 2]->lexeme
-    ($this->tokens [$this->expressionCursor + 3]->lexeme != "[") ? {
+    string $mName = $this->tokens[$this->expressionCursor + 2]->lexeme
+    ($this->tokens[$this->expressionCursor + 3]->lexeme != "[") ? {
         $this->error = "isset requiere '['"
         return 0
     }
@@ -1264,7 +1264,7 @@ private func parseIssetMapExpression() : int {
         return 0
     }
     string $kOp = $this->lastOperand
-    ($this->expressionCursor + 1 >= count($this->tokens) || $this->tokens [$this->expressionCursor]->lexeme != "]" || $this->tokens [$this->expressionCursor + 1]->lexeme != ")") ? {
+    ($this->expressionCursor + 1 >= count($this->tokens) || $this->tokens[$this->expressionCursor]->lexeme != "]" || $this->tokens[$this->expressionCursor + 1]->lexeme != ")") ? {
         $this->error = "isset sin cerrar '])'"
         return 0
     }
@@ -1279,7 +1279,7 @@ private func parseIssetMapExpression() : int {
 
 private func parseTryCatchReturn(int $tryIndex) : int {
     int $cursor = $tryIndex + 1
-    ($cursor >= count($this->tokens) || $this->tokens [$cursor]->lexeme != "{") ? {
+    ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "{") ? {
         $this->error = "try requiere '{'"
         return 0
     }
@@ -1288,7 +1288,7 @@ private func parseTryCatchReturn(int $tryIndex) : int {
     int $throwExprCursor = - 1
     int $tryRetCursor = - 1
     while ($cursor < count($this->tokens) && $depth > 0) {
-        string $lx = $this->tokens [$cursor]->lexeme
+        string $lx = $this->tokens[$cursor]->lexeme
         ($lx == "{") ? {
             $depth = $depth + 1
         }
@@ -1307,31 +1307,31 @@ private func parseTryCatchReturn(int $tryIndex) : int {
         }
         $cursor = $cursor + 1
     }
-    ($cursor >= count($this->tokens) || $this->tokens [$cursor]->lexeme != "catch") ? {
+    ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "catch") ? {
         $this->error = "try requiere catch"
         return 0
     }
     $cursor = $cursor + 1
-    ($cursor >= count($this->tokens) || $this->tokens [$cursor]->lexeme != "(") ? {
+    ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "(") ? {
         $this->error = "catch requiere '('"
         return 0
     }
     $cursor = $cursor + 1
-    ($cursor < count($this->tokens) && $this->tokens [$cursor]->lexeme != "$") ? {
+    ($cursor < count($this->tokens) && $this->tokens[$cursor]->lexeme != "$") ? {
         $cursor = $cursor + 1
     }
-    ($cursor + 2 >= count($this->tokens) || $this->tokens [$cursor]->lexeme != "$") ? {
+    ($cursor + 2 >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "$") ? {
         $this->error = "catch requiere variable"
         return 0
     }
-    string $catchVar = $this->tokens [$cursor + 1]->lexeme
+    string $catchVar = $this->tokens[$cursor + 1]->lexeme
     $cursor = $cursor + 2
-    ($cursor >= count($this->tokens) || $this->tokens [$cursor]->lexeme != ")") ? {
+    ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != ")") ? {
         $this->error = "catch requiere ')'"
         return 0
     }
     $cursor = $cursor + 1
-    ($cursor >= count($this->tokens) || $this->tokens [$cursor]->lexeme != "{") ? {
+    ($cursor >= count($this->tokens) || $this->tokens[$cursor]->lexeme != "{") ? {
         $this->error = "catch requiere '{'"
         return 0
     }
@@ -1339,7 +1339,7 @@ private func parseTryCatchReturn(int $tryIndex) : int {
     int $catchRetCursor = - 1
     int $cDepth = 1
     while ($cursor < count($this->tokens) && $cDepth > 0) {
-        string $cx = $this->tokens [$cursor]->lexeme
+        string $cx = $this->tokens[$cursor]->lexeme
         ($cx == "{") ? {
             $cDepth = $cDepth + 1
         }
@@ -1379,7 +1379,7 @@ private func parseTryCatchReturn(int $tryIndex) : int {
 private func lookupLocal(string $name) : int {
     int $idx = $this->findLocal($name)
     ($idx >= 0) ? {
-        return $this->localValues [$idx]
+        return $this->localValues[$idx]
     }
     return 0
 }
@@ -1391,7 +1391,7 @@ private func hasLocal(string $name) : bool {
 private func lookupLocalType(string $name) : string {
     int $idx = $this->findLocal($name)
     ($idx >= 0) ? {
-        return $this->localTypes [$idx]
+        return $this->localTypes[$idx]
     }
     return "int"
 }
@@ -1399,13 +1399,13 @@ private func lookupLocalType(string $name) : string {
 private func lookupLocalOperand(string $name) : string {
     int $idx = $this->findLocal($name)
     ($idx >= 0) ? {
-        return $this->localOperands [$idx]
+        return $this->localOperands[$idx]
     }
     return "0"
 }
 
 private func findLocal(string $name) : int {
-    int $raw = isset($this->localIndexMap [$name]) ? intval($this->localIndexMap [$name]) : 0
+    int $raw = isset($this->localIndexMap[$name]) ? intval($this->localIndexMap[$name]) : 0
     ($raw > 0) ? {
         return $raw - 1
     }

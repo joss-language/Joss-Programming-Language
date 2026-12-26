@@ -24,13 +24,13 @@ public class JossCronScheduler {
         ($weekday < 0) ? {
             $weekday = $weekday + 7
         }
-        return [intval($clock [0]), intval($clock [1]), intval($clock [2]), intval($clock [3]), $weekday, intval($timestamp / 60)]
+        return[intval($clock[0]), intval($clock[1]), intval($clock[2]), intval($clock[3]), $weekday, intval($timestamp / 60)]
     }
 
     private static func isRunning() : bool {
         int $lock = JossCronScheduler::lockHandle()
         fn_Mutex_lock($lock)
-        bool $running =!JossCronScheduler::$stopping
+        bool $running = !JossCronScheduler::$stopping
         fn_Mutex_unlock($lock)
         return $running
     }
@@ -43,15 +43,15 @@ public class JossCronScheduler {
         int $index = 0
         int $total = count(JossCronScheduler::$jobs)
         while ($index < $total) {
-            mixed $job = JossCronScheduler::$jobs [$index]
-            string $expr = strval($job ["expr"])
-            string $lastMinute = strval($job ["last_minute"])
-            string $minuteKey = strval($parts [5])
-            bool $matches = CronExpr::matches($expr, $parts [0], $parts [1], $parts [2], $parts [3], $parts [4])
+            mixed $job = JossCronScheduler::$jobs[$index]
+            string $expr = strval($job["expr"])
+            string $lastMinute = strval($job["last_minute"])
+            string $minuteKey = strval($parts[5])
+            bool $matches = CronExpr::matches($expr, $parts[0], $parts[1], $parts[2], $parts[3], $parts[4])
             ($matches && ($force || $lastMinute != $minuteKey)) ? {
-                $job ["last_minute"] = $minuteKey
-                JossCronScheduler::$jobs [$index] = $job
-                $due [] = $job ["callback"]
+                $job["last_minute"] = $minuteKey
+                JossCronScheduler::$jobs[$index] = $job
+                $due[] = $job["callback"]
             }
             $index++
         }
@@ -89,10 +89,10 @@ public class JossCronScheduler {
             fn_Mutex_unlock($lock)
             return false
         }
-        JossCronScheduler::$jobs [] = {"expr" : $expr, "callback" : $callback, "last_minute": ""
+        JossCronScheduler::$jobs[] = {"expr" : $expr, "callback" : $callback, "last_minute": ""
     }
-    JossCronScheduler::$exprs [] = $expr
-    bool $startTicker =!JossCronScheduler::$tickerStarted
+    JossCronScheduler::$exprs[] = $expr
+    bool $startTicker = !JossCronScheduler::$tickerStarted
     ($startTicker) ? {
         JossCronScheduler::$tickerStarted = true
     }
@@ -142,7 +142,7 @@ public func __joss_host_Cron_runDue() : int {
 }
 
 public func __joss_cron_run_scoped(mixed $callback): void {
-    bool $ownsArena =!__joss_arena_is_active()
+    bool $ownsArena = !__joss_arena_is_active()
     bool $previousArena = false
     ($ownsArena) ? {
         __joss_http_request_begin()

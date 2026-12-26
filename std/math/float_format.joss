@@ -46,28 +46,28 @@ private func __joss_format_wide_f64(float $magnitude) : string {
     int $whole = intval($magnitude)
     array<int> $limbs = []
     while ($whole > 0) {
-        $limbs [] = $whole % 1000000000
+        $limbs[] = $whole % 1000000000
         $whole = intval(floatval($whole) / 1000000000.0)
     }
     while ($shifts > 0) {
         int $carry = 0
         int $i = 0
         while ($i < count($limbs)) {
-            int $digit = $limbs [$i] * 2 + $carry
+            int $digit = $limbs[$i] * 2 + $carry
             $carry = $digit >= $base ? 1 : 0
-            $limbs [$i] = $digit - $carry * $base
+            $limbs[$i] = $digit - $carry * $base
             $i++
         }
         ($carry != 0) ? {
-            $limbs [] = $carry
+            $limbs[] = $carry
         }
         $shifts--
     }
     int $last = count($limbs) - 1
-    string $text = strval($limbs [$last])
+    string $text = strval($limbs[$last])
     while ($last > 0) {
         $last--
-        int $limb = $limbs [$last]
+        int $limb = $limbs[$last]
         string $part = strval($limb)
         int $minimum = 100000000
         while ($minimum > 1 && $limb < $minimum) {

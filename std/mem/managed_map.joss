@@ -234,7 +234,7 @@ private func __joss_managed_map_has(int $key, int $map) : int {
     $key = joss_unbox_value($key)
     $map = joss_unbox_value($map)
     int $index = __joss_managed_map_find($map, $key, __joss_managed_map_len($map))
-    return($index >= 0) ? 1 : 0
+    return ($index >= 0) ? 1 : 0
 }
 
 // The caller validated count and capacity. Leave room for allocator metadata.

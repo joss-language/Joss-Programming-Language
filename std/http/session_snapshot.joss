@@ -16,7 +16,7 @@ public class JossSessionSnapshot {
         map<string, int> $state = {"offset": 0
     }
     mixed $value = self::decodeValue($source, $state, strlen($source), 0)
-    guard (is_map($value) && $state ["offset"] == strlen($source)) : {
+    guard (is_map($value) && $state["offset"] == strlen($source)) : {
         throw "invalid database session snapshot"
     }
     return $value
@@ -52,14 +52,14 @@ private static func encodeValue(mixed $value, int $depth): string {
     array<string> $parts = []
     (is_array($value)) ? {
         foreach ($value as $item) {
-            $parts [] = self::encodeValue($item, $depth + 1)
+            $parts[] = self::encodeValue($item, $depth + 1)
         }
         return self::frame("a", implode("", $parts))
     }
     (is_map($value)) ? {
         foreach ($value as $key => $item) {
-            $parts [] = self::encodeValue($key, $depth + 1)
-            $parts [] = self::encodeValue($item, $depth + 1)
+            $parts[] = self::encodeValue($key, $depth + 1)
+            $parts[] = self::encodeValue($item, $depth + 1)
         }
         return self::frame("m", implode("", $parts))
     }
@@ -67,7 +67,7 @@ private static func encodeValue(mixed $value, int $depth): string {
 }
 
 private static func decodeValue(string $source, map<string, int> $state, int $limit, int $depth) : mixed {
-    int $offset = $state ["offset"]
+    int $offset = $state["offset"]
     guard ($depth <= 32 && $offset < $limit) : {
         throw "invalid database session snapshot"
     }
@@ -91,26 +91,26 @@ private static func decodeValue(string $source, map<string, int> $state, int $li
         throw "truncated database session snapshot"
     }
     ($kind == "a" || $kind == "m") ? {
-        $state ["offset"] = $start
+        $state["offset"] = $start
         ($kind == "a") ? {
             array $items = []
-            while ($state ["offset"] < $end) {
-                $items [] = self::decodeValue($source, $state, $end, $depth + 1)
+            while ($state["offset"] < $end) {
+                $items[] = self::decodeValue($source, $state, $end, $depth + 1)
             }
             return $items
         }
         map $items = {
     }
-    while ($state ["offset"] < $end) {
+    while ($state["offset"] < $end) {
         mixed $key = self::decodeValue($source, $state, $end, $depth + 1)
         guard (is_int($key) || is_string($key)) : {
             throw "invalid database session map key"
         }
-        $items [$key] = self::decodeValue($source, $state, $end, $depth + 1)
+        $items[$key] = self::decodeValue($source, $state, $end, $depth + 1)
     }
     return $items
 }
-$state ["offset"] = $end
+$state["offset"] = $end
 string $body = substr($source, $start, $size)
 match ($kind) {
     "n" => {

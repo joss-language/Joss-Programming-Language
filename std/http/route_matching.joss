@@ -13,7 +13,7 @@ private func __joss_route_placeholder_end(string $pattern, int $index): int {
         $index = $index + 1
         $b = __joss_string_byte_at($pattern, $index)
     }
-    return($b == 125) ? $index + 1 : $index
+    return ($b == 125) ? $index + 1 : $index
 }
 
 public func __joss_route_matches(string $path, string $pattern): bool {
@@ -58,7 +58,7 @@ public func __joss_route_param(string $path, string $pattern, int $target) : str
                 array<string> $seg = []
                 int $k = $pathIndex
                 while ($k < $end) {
-                    $seg [] = __joss_byte_string(__joss_string_byte_at($path, $k))
+                    $seg[] = __joss_byte_string(__joss_string_byte_at($path, $k))
                     $k = $k + 1
                 }
                 return implode("", $seg)

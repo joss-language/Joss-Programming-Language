@@ -10,28 +10,28 @@ public class JossIPAddress {
     private static func ipv4(string $address) : array<int> {
         array<string> $labels = explode(".", $address)
         guard (count($labels) == 4) : {
-            return []
+            return[]
         }
         array<int> $octets = []
         foreach ($labels as $label) {
             int $length = strlen($label)
             guard ($length >= 1 && $length <= 3 && ($length == 1 || __joss_string_byte_at($label, 0) != 48)) : {
-                return []
+                return[]
             }
             int $number = 0
             int $index = 0
             while ($index < $length) {
                 int $digit = __joss_string_byte_at($label, $index) - 48
                 guard ($digit >= 0 && $digit <= 9) : {
-                    return []
+                    return[]
                 }
                 $number = $number * 10 + $digit
                 $index++
             }
             guard ($number <= 255) : {
-                return []
+                return[]
             }
-            $octets [] = $number
+            $octets[] = $number
         }
         return $octets
     }
@@ -41,7 +41,7 @@ public class JossIPAddress {
         JossBytes $result = new JossBytes()
         ($compressed === false) ? {
             guard (self::appendGroups($result, $address, true) && $result->len() == 16) : {
-                return []
+                return[]
             }
             return $result->data
         }
@@ -50,11 +50,11 @@ public class JossIPAddress {
         string $suffix = substr($address, $position + 2)
         JossBytes $tail = new JossBytes()
         guard (self::appendGroups($result, $prefix, false) && self::appendGroups($tail, $suffix, true)) : {
-            return []
+            return[]
         }
         int $missing = 16 - $result->len() - $tail->len()
         guard ($missing >= 2) : {
-            return []
+            return[]
         }
         while ($missing > 0) {
             $result->writeU8(0)
@@ -70,7 +70,7 @@ public class JossIPAddress {
         ($text == "") ? {
             return true
         }
-        guard (!str_starts_with($text, ":") &&!str_ends_with($text, ":") &&!str_contains($text, "::")) : {
+        guard (!str_starts_with($text, ":") && !str_ends_with($text, ":") && !str_contains($text, "::")) : {
             return false
         }
         array<string> $groups = explode(":", $text)

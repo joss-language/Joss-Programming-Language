@@ -60,10 +60,10 @@ public static func prelogin(int $encryption = 0): JossBytes {
 
 public static func decodePrelogin(JossBytes $packet): map {
     map $header = self::decodeHeader($packet)
-    guard ($header ["type"] == 4 || $header ["type"] == 18) : {
+    guard ($header["type"] == 4 || $header["type"] == 18) : {
         throw "Invalid SQL Server PRELOGIN response type"
     }
-    JossBytes $body = $header ["payload"]
+    JossBytes $body = $header["payload"]
     int $offset = 0
     int $encryption = - 1
     JossBytes $version = new JossBytes()
@@ -95,7 +95,7 @@ public static func decodePrelogin(JossBytes $packet): map {
     guard ($encryption >= 0) : {
         throw "SQL Server PRELOGIN omitted encryption state"
     }
-    return {"encryption": $encryption, "version": $version, "packetId": $header ["packetId"]
+    return {"encryption": $encryption, "version": $version, "packetId": $header["packetId"]
 }
 }
 
@@ -240,7 +240,7 @@ public static func encodeUtf16(string $value): JossBytes {
             $cp = (($b0 - 240) * 262144) + ((__joss_string_byte_at($value, $i + 1) - 128) * 4096) + ((__joss_string_byte_at($value, $i + 2) - 128) * 64) + (__joss_string_byte_at($value, $i + 3) - 128)
             $width = 4
         }
-        guard ($cp >= 0 && $cp <= 1114111 &&!($cp >= 55296 && $cp <= 57343)) : {
+        guard ($cp >= 0 && $cp <= 1114111 && !($cp >= 55296 && $cp <= 57343)) : {
             throw "Invalid Unicode scalar for SQL Server"
         }
         ($cp <= 65535) ? {

@@ -8,14 +8,14 @@ public class JossSqlServerResults {
     public static func decode(JossBytes $payload): map {
         map<string, mixed> $result = {
     }
-    $result ["loginOk"] = false
-    $result ["errors"] = []
-    $result ["infos"] = []
-    $result ["returnStatuses"] = []
-    $result ["envChanges"] = []
-    $result ["rows"] = []
-    $result ["columns"] = []
-    $result ["affected"] = 0
+    $result["loginOk"] = false
+    $result["errors"] = []
+    $result["infos"] = []
+    $result["returnStatuses"] = []
+    $result["envChanges"] = []
+    $result["rows"] = []
+    $result["columns"] = []
+    $result["affected"] = 0
     array<JossSqlServerColumn> $columns = []
     int $offset = 0
     while ($offset < $payload->len()) {
@@ -23,30 +23,30 @@ public class JossSqlServerResults {
         $offset++
         ($token == 173) ? {
             map $login = self::loginAck($payload, $offset)
-            $offset = $login ["next"]
-            $result ["loginOk"] = true
+            $offset = $login["next"]
+            $result["loginOk"] = true
         }
         : ($token == 170) ? {
             map $error = self::error($payload, $offset)
-            $offset = $error ["next"]
-            $result ["errors"] [] = $error ["value"]
+            $offset = $error["next"]
+            $result["errors"][] = $error["value"]
         }
         : ($token == 171) ? {
             map $info = self::error($payload, $offset)
-            $offset = $info ["next"]
-            $result ["infos"] [] = $info ["value"]
+            $offset = $info["next"]
+            $result["infos"][] = $info["value"]
         }
         : ($token == 121) ? {
             guard ($offset + 4 <= $payload->len()) : {
                 throw "Truncated SQL Server RETURNSTATUS token"
             }
-            $result ["returnStatuses"] [] = $payload->readU32LE($offset)
+            $result["returnStatuses"][] = $payload->readU32LE($offset)
             $offset = $offset + 4
         }
         : ($token == 227) ? {
             map $change = self::envChange($payload, $offset)
-            $offset = $change ["next"]
-            $result ["envChanges"] [] = $change ["value"]
+            $offset = $change["next"]
+            $result["envChanges"][] = $change["value"]
         }
         : ($token == 169) ? {
             guard ($offset + 2 <= $payload->len()) : {
@@ -60,29 +60,29 @@ public class JossSqlServerResults {
         }
         : ($token == 129) ? {
             map $metadata = self::metadata($payload, $offset)
-            $offset = $metadata ["next"]
-            $columns = $metadata ["columns"]
-            $result ["columns"] = $columns
+            $offset = $metadata["next"]
+            $columns = $metadata["columns"]
+            $result["columns"] = $columns
         }
         : ($token == 209 || $token == 210) ? {
             map $row = self::row($payload, $offset, $columns, $token == 210)
-            $offset = $row ["next"]
-            $result ["rows"] [] = $row ["value"]
+            $offset = $row["next"]
+            $result["rows"][] = $row["value"]
         }
         : ($token == 253 || $token == 254 || $token == 255) ? {
             map $done = self::done($payload, $offset)
-            $offset = $done ["next"]
-            $result ["done"] = $done ["value"]
-            (__joss_bit_and(intval($done ["value"] ["status"]), 16) != 0) ? {
-                $result ["affected"] = $done ["value"] ["rowCount"]
+            $offset = $done["next"]
+            $result["done"] = $done["value"]
+            (__joss_bit_and(intval($done["value"]["status"]), 16) != 0) ? {
+                $result["affected"] = $done["value"]["rowCount"]
             }
-            $result ["doneCount"] = ($result ["doneCount"] == null) ? 1 : $result ["doneCount"] + 1
-            $result ["finalDone"] = __joss_bit_and(intval($done ["value"] ["status"]), 1) == 0
+            $result["doneCount"] = ($result["doneCount"] == null) ? 1 : $result["doneCount"] + 1
+            $result["finalDone"] = __joss_bit_and(intval($done["value"]["status"]), 1) == 0
         } : {
             throw "Unsupported SQL Server TDS token: " . strval($token)
         }
     }
-    guard ($result ["doneCount"] != null && $result ["finalDone"] == true) : {
+    guard ($result["doneCount"] != null && $result["finalDone"] == true) : {
         throw "SQL Server TDS response did not end with a final DONE token"
     }
     return $result
@@ -137,7 +137,7 @@ private static func envChange(JossBytes $payload, int $offset): map {
     int $kind = $payload->readU8($start)
     map<string, mixed> $descriptor = {
 }
-$descriptor ["type"] = $kind
+$descriptor["type"] = $kind
 ($kind == 8 || $kind == 9 || $kind == 10) ? {
     guard ($start + 1 < $start + $size) : {
         throw "Truncated SQL Server transaction ENVCHANGE"
@@ -156,8 +156,8 @@ $descriptor ["type"] = $kind
     guard ($oldStart + $oldLength <= $start + $size) : {
         throw "Invalid SQL Server transaction ENVCHANGE old descriptor"
     }
-    $descriptor ["new"] = $payload->slice($newStart, $newLength)
-    $descriptor ["old"] = $payload->slice($oldStart, $oldLength)
+    $descriptor["new"] = $payload->slice($newStart, $newLength)
+    $descriptor["old"] = $payload->slice($oldStart, $oldLength)
 }
 return {"value": $descriptor, "next": $start + $size
 }
@@ -262,7 +262,7 @@ private static func metadata(JossBytes $payload, int $offset): map {
         }
         string $name = self::utf16($payload, $cursor, $nameLength * 2)
         $cursor = $cursor + ($nameLength * 2)
-        $columns [] = new JossSqlServerColumn($name, $type, $width, $scale, $variable, __joss_bit_and($flags, 1) != 0)
+        $columns[] = new JossSqlServerColumn($name, $type, $width, $scale, $variable, __joss_bit_and($flags, 1) != 0)
         $i++
     }
     return {"columns": $columns, "next": $cursor
@@ -279,7 +279,7 @@ guard ($offset + $bitmapBytes <= $payload->len()) : {
 int $cursor = $offset + $bitmapBytes
 int $index = 0
 while ($index < count($columns)) {
-    JossSqlServerColumn $column = $columns [$index]
+    JossSqlServerColumn $column = $columns[$index]
     bool $isNull = false
     ($nullBitmap) ? {
         int $byteIndex = intval($index / 8)
@@ -287,11 +287,11 @@ while ($index < count($columns)) {
         $isNull = __joss_bit_and($payload->readU8($offset + $byteIndex), $bit) != 0
     }
     ($isNull) ? {
-        $result [$column->name] = null
+        $result[$column->name] = null
     } : {
         map $value = self::value($payload, $cursor, $column)
-        $cursor = $value ["next"]
-        $result [$column->name] = $value ["value"]
+        $cursor = $value["next"]
+        $result[$column->name] = $value["value"]
     }
     $index++
 }
@@ -527,25 +527,25 @@ private static func decimal(JossBytes $payload, int $offset, int $size, int $sca
         int $carry = $payload->readU8($i)
         int $j = count($digits) - 1
         while ($j >= 0) {
-            int $value = ($digits [$j] * 256) + $carry
-            $digits [$j] = $value % 10
+            int $value = ($digits[$j] * 256) + $carry
+            $digits[$j] = $value % 10
             $carry = intval($value / 10)
             $j--
         }
         while ($carry > 0) {
             array<int> $prefix = []
             while ($carry > 0) {
-                $prefix [] = $carry % 10
+                $prefix[] = $carry % 10
                 $carry = intval($carry / 10)
             }
             array<int> $nextDigits = []
             int $p = count($prefix) - 1
             while ($p >= 0) {
-                $nextDigits [] = $prefix [$p]
+                $nextDigits[] = $prefix[$p]
                 $p--
             }
             foreach ($digits as $digit) {
-                $nextDigits [] = $digit
+                $nextDigits[] = $digit
             }
             $digits = $nextDigits
         }
@@ -587,7 +587,7 @@ private static func utf16(JossBytes $payload, int $offset, int $bytes): string {
     guard ($bytes % 2 == 0 && $offset + $bytes <= $payload->len()) : {
         throw "Invalid SQL Server UTF-16 value"
     }
-    own < JossBuffer > $out = new JossBuffer($bytes)
+    own<JossBuffer> $out = new JossBuffer($bytes)
     int $i = $offset
     while ($i < $offset + $bytes) {
         int $unit = $payload->readU16LE($i)
@@ -622,7 +622,7 @@ private static func asciiBytes(JossBytes $payload, int $offset, int $bytes): str
     guard ($offset + $bytes <= $payload->len()) : {
         throw "Truncated SQL Server VARCHAR value"
     }
-    own < JossBuffer > $out = new JossBuffer($bytes)
+    own<JossBuffer> $out = new JossBuffer($bytes)
     int $i = $offset
     while ($i < $offset + $bytes) {
         int $byte = $payload->readU8($i)

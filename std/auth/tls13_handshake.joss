@@ -46,7 +46,7 @@ public class JossTLS13Messages {
 
 public class JossTLS13Handshake {
     public static func readU24(JossBytes $bytes, int $offset): int {
-        return($bytes->readU8($offset) << 16) + $bytes->readU16BE($offset + 1)
+        return ($bytes->readU8($offset) << 16) + $bytes->readU16BE($offset + 1)
     }
 
     public static func encryptedExtensions(JossBytes $message): void {
@@ -73,7 +73,7 @@ public class JossTLS13Handshake {
                 }
                 $sni = true
             } : {
-                guard ($type == 10 &&!$groups && $length >= 4 && $length % 2 == 0 && $message->readU16BE($offset) == $length - 2) : {
+                guard ($type == 10 && !$groups && $length >= 4 && $length % 2 == 0 && $message->readU16BE($offset) == $length - 2) : {
                     throw "Unexpected TLS EncryptedExtensions entry"
                 }
                 $groups = true
@@ -128,7 +128,7 @@ public class JossTLS13Handshake {
             guard ($length > 0 && $length <= $total - $offset - 2) : {
                 throw "Truncated TLS Certificate entry"
             }
-            $certificates [] = new JossX509RSA($message->slice($offset, $length))
+            $certificates[] = new JossX509RSA($message->slice($offset, $length))
             $offset += $length
             guard ($message->readU16BE($offset) == 0) : {
                 throw "TLS certificate extension was not negotiated"
@@ -150,7 +150,7 @@ public class JossTLS13Handshake {
     public static func finished(array<int> $secret, array<int> $hash): array<int> {
         array<int> $message = [20, 0, 0, 32]
         foreach (JossTLS13KeySchedule::finished($secret, $hash) as $byte) {
-            $message [] = $byte
+            $message[] = $byte
         }
         return $message
     }

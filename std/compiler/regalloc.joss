@@ -51,64 +51,64 @@ public static func paramRegisterAArch64(int $index) : int {
 }
 
 public func allocateSlot(string $name) : int {
-    (isset($this->slotMap [$name])) ? {
-        return $this->slotMap [$name]
+    (isset($this->slotMap[$name])) ? {
+        return $this->slotMap[$name]
     }
     int $offset = $this->nextOffset
     $this->nextOffset = $this->nextOffset + 8
-    $this->slotMap [$name] = $offset
+    $this->slotMap[$name] = $offset
     return $offset
 }
 
 public func slotOffset(string $name) : int {
-    (isset($this->slotMap [$name])) ? {
-        return $this->slotMap [$name]
+    (isset($this->slotMap[$name])) ? {
+        return $this->slotMap[$name]
     }
     return 0
 }
 
 public func allocateRegister(string $name, bool $isArm) : int {
-    (isset($this->regMap [$name])) ? {
-        return $this->regMap [$name]
+    (isset($this->regMap[$name])) ? {
+        return $this->regMap[$name]
     }
     $isArm ? {
         (count($this->freeArmRegs) > 0) ? {
-            int $reg = $this->freeArmRegs [0]
+            int $reg = $this->freeArmRegs[0]
             array<int> $rest = []
             int $i = 1
             while ($i < count($this->freeArmRegs)) {
-                $rest = array_push($rest, $this->freeArmRegs [$i])
+                $rest = array_push($rest, $this->freeArmRegs[$i])
                 $i = $i + 1
             }
             $this->freeArmRegs = $rest
-            $this->regMap [$name] = $reg
+            $this->regMap[$name] = $reg
             $this->regAllocCount = $this->regAllocCount + 1
             return $reg
         }
     } : {
         (count($this->freeX86Regs) > 0) ? {
-            int $reg = $this->freeX86Regs [0]
+            int $reg = $this->freeX86Regs[0]
             array<int> $rest = []
             int $i = 1
             while ($i < count($this->freeX86Regs)) {
-                $rest = array_push($rest, $this->freeX86Regs [$i])
+                $rest = array_push($rest, $this->freeX86Regs[$i])
                 $i = $i + 1
             }
             $this->freeX86Regs = $rest
-            $this->regMap [$name] = $reg
+            $this->regMap[$name] = $reg
             $this->regAllocCount = $this->regAllocCount + 1
             return $reg
         }
     }
     $this->spillCount = $this->spillCount + 1
     $this->allocateSlot($name)
-    $this->regMap [$name] = - 1
+    $this->regMap[$name] = - 1
     return - 1
 }
 
 public func registerOf(string $name) : int {
-    (isset($this->regMap [$name])) ? {
-        return $this->regMap [$name]
+    (isset($this->regMap[$name])) ? {
+        return $this->regMap[$name]
     }
     return - 1
 }
@@ -171,18 +171,18 @@ public class NativeOptimizer {
         array<IRInstruction> $newInsts = []
         foreach ($block->instructions as $inst) {
             ($inst->opcode == "const_int" && count($inst->operands) == 1 && $inst->result != "") ? {
-                $constInts [$inst->result] = intval($inst->operands [0])
+                $constInts[$inst->result] = intval($inst->operands[0])
                 $newInsts = array_push($newInsts, $inst)
                 continue
             }
             bool $isBin = ($inst->opcode == "add" || $inst->opcode == "sub" || $inst->opcode == "mul" || $inst->opcode == "div" || $inst->opcode == "mod" || $inst->opcode == "shl" || $inst->opcode == "shr")
             ($isBin && count($inst->operands) == 2 && $inst->result != "") ? {
-                string $lhs = strval($inst->operands [0])
-                string $rhs = strval($inst->operands [1])
-                bool $hasL = isset($constInts [$lhs]) || NativeOptimizer::isImmOperand($lhs)
-                bool $hasR = isset($constInts [$rhs]) || NativeOptimizer::isImmOperand($rhs)
-                int $valL = isset($constInts [$lhs]) ? $constInts [$lhs] : intval($lhs)
-                int $valR = isset($constInts [$rhs]) ? $constInts [$rhs] : intval($rhs)
+                string $lhs = strval($inst->operands[0])
+                string $rhs = strval($inst->operands[1])
+                bool $hasL = isset($constInts[$lhs]) || NativeOptimizer::isImmOperand($lhs)
+                bool $hasR = isset($constInts[$rhs]) || NativeOptimizer::isImmOperand($rhs)
+                int $valL = isset($constInts[$lhs]) ? $constInts[$lhs] : intval($lhs)
+                int $valR = isset($constInts[$rhs]) ? $constInts[$rhs] : intval($rhs)
                 ($hasL && $hasR) ? {
                     int $a = $valL
                     int $b = $valR
@@ -230,7 +230,7 @@ public class NativeOptimizer {
                     $canFold ? {
                         $inst->opcode = "const_int"
                         $inst->operands = [$res]
-                        $constInts [$inst->result] = $res
+                        $constInts[$inst->result] = $res
                         $this->foldedCount = $this->foldedCount + 1
                         $newInsts = array_push($newInsts, $inst)
                         continue
@@ -242,7 +242,7 @@ public class NativeOptimizer {
                         string $shiftTmp = "%__opt_sh_" . strval($synthIdx)
                         $synthIdx = $synthIdx + 1
                         $newInsts = array_push($newInsts, new IRInstruction("const_int", $shiftTmp, [$shift]))
-                        $constInts [$shiftTmp] = $shift
+                        $constInts[$shiftTmp] = $shift
                         $inst->opcode = "shl"
                         $inst->operands = [$lhs, $shiftTmp]
                         $this->strengthReducedCount = $this->strengthReducedCount + 1
@@ -254,7 +254,7 @@ public class NativeOptimizer {
                     ($hasL) ? {
                         $inst->opcode = "const_int"
                         $inst->operands = [$valL]
-                        $constInts [$inst->result] = $valL
+                        $constInts[$inst->result] = $valL
                     }
                     $this->foldedCount = $this->foldedCount + 1
                     $newInsts = array_push($newInsts, $inst)
@@ -264,7 +264,7 @@ public class NativeOptimizer {
                     ($hasL) ? {
                         $inst->opcode = "const_int"
                         $inst->operands = [$valL]
-                        $constInts [$inst->result] = $valL
+                        $constInts[$inst->result] = $valL
                     }
                     $this->foldedCount = $this->foldedCount + 1
                     $newInsts = array_push($newInsts, $inst)

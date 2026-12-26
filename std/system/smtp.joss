@@ -11,17 +11,17 @@ public class SmtpWire {
                 return 0
             }
             array<int> $prefix = __joss_view_bytes(substr($line, 0, 4))
-            guard ($prefix [0] >= 50 && $prefix [0] <= 53 && $prefix [1] >= 48 && $prefix [1] <= 57 && $prefix [2] >= 48 && $prefix [2] <= 57) : {
+            guard ($prefix[0] >= 50 && $prefix[0] <= 53 && $prefix[1] >= 48 && $prefix[1] <= 57 && $prefix[2] >= 48 && $prefix[2] <= 57) : {
                 return 0
             }
-            int $code = ($prefix [0] - 48) * 100 + ($prefix [1] - 48) * 10 + ($prefix [2] - 48)
+            int $code = ($prefix[0] - 48) * 100 + ($prefix[1] - 48) * 10 + ($prefix[2] - 48)
             guard ($expected == 0 || $code == $expected) : {
                 return 0
             }
-            ($length == 3 || $prefix [3] == 32) ? {
+            ($length == 3 || $prefix[3] == 32) ? {
                 return $code
             }
-            guard ($prefix [3] == 45) : {
+            guard ($prefix[3] == 45) : {
                 return 0
             }
             $expected = $code

@@ -7,9 +7,9 @@ public func __joss_rsa_b64_encode(array<int> $bytes): string {
     int $n = count($bytes)
     int $i = 0
     while ($i < $n) {
-        int $b0 = $bytes [$i]
-        int $b1 = ($i + 1 < $n) ? $bytes [$i + 1] : 0
-        int $b2 = ($i + 2 < $n) ? $bytes [$i + 2] : 0
+        int $b0 = $bytes[$i]
+        int $b1 = ($i + 1 < $n) ? $bytes[$i + 1] : 0
+        int $b2 = ($i + 2 < $n) ? $bytes[$i + 2] : 0
         int $c0 = __joss_bit_and($b0 >> 2, 63)
         int $c1 = __joss_bit_or((__joss_bit_and($b0, 3) << 4), __joss_bit_and($b1 >> 4, 15))
         int $c2 = __joss_bit_or((__joss_bit_and($b1, 15) << 2), __joss_bit_and($b2 >> 6, 3))

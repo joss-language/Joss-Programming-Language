@@ -15,7 +15,7 @@ public class JossCollectionHelpers {
         int $n = count($items)
         int $i = 0
         while ($i < $n) {
-            (strval($items [$i]) == $needle) ? {
+            (strval($items[$i]) == $needle) ? {
                 return true
             }
             $i = $i + 1
@@ -31,7 +31,7 @@ public class JossCollectionHelpers {
             ($i > 0) ? {
                 $out = $out . $sep
             }
-            $out = $out . strval($items [$i])
+            $out = $out . strval($items[$i])
             $i = $i + 1
         }
         return $out

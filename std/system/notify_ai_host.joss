@@ -30,7 +30,7 @@ public func __joss_host_Notify_registerDevice(string $userId, string $token): bo
     (strlen($userId) == 0 || strlen($token) == 0) ? {
         return false
     }
-    __JossNotifyState::$devices [$userId] = $token
+    __JossNotifyState::$devices[$userId] = $token
     return true
 }
 
@@ -38,8 +38,8 @@ public func __joss_host_Notify_unregisterDevice(string $userId) : bool {
     (strlen($userId) == 0) ? {
         return false
     }
-    (isset(__JossNotifyState::$devices [$userId])) ? {
-        __JossNotifyState::$devices [$userId] = ""
+    (isset(__JossNotifyState::$devices[$userId])) ? {
+        __JossNotifyState::$devices[$userId] = ""
         return true
     }
     return false
@@ -47,17 +47,17 @@ public func __joss_host_Notify_unregisterDevice(string $userId) : bool {
 
 public func __joss_host_Notify_pendingMessages(string $userId) : array {
     (strlen($userId) == 0) ? {
-        return []
+        return[]
     }
-    (isset(__JossNotifyState::$pending [$userId])) ? {
-        return __JossNotifyState::$pending [$userId]
+    (isset(__JossNotifyState::$pending[$userId])) ? {
+        return __JossNotifyState::$pending[$userId]
     }
-    return []
+    return[]
 }
 
 public func __joss_host_Notify_acknowledge(string $userId, string $msgId = "") : bool {
-    (strlen($userId) > 0 && isset(__JossNotifyState::$pending [$userId])) ? {
-        __JossNotifyState::$pending [$userId] = []
+    (strlen($userId) > 0 && isset(__JossNotifyState::$pending[$userId])) ? {
+        __JossNotifyState::$pending[$userId] = []
     }
     return true
 }

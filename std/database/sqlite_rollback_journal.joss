@@ -9,9 +9,9 @@ public class JossSQLiteRollbackJournal {
             throw "SQLite rollback source exceeds the configured limit or reaches the locking page"
         }
         map $header = JossSQLiteFormat::parseHeader($original)
-        int $pageSize = $header ["pageSize"]
+        int $pageSize = $header["pageSize"]
         int $length = $original->len()
-        guard ($header ["readVersion"] == 1 && $header ["writeVersion"] == 1 && $length >= $pageSize && $length % $pageSize == 0) : {
+        guard ($header["readVersion"] == 1 && $header["writeVersion"] == 1 && $length >= $pageSize && $length % $pageSize == 0) : {
             throw "SQLite rollback encoding requires a complete rollback-mode database image"
         }
         int $pages = intval($length / $pageSize)
@@ -20,7 +20,7 @@ public class JossSQLiteRollbackJournal {
         }
 
         array<int> $random = __joss_csprng_read32()
-        int $nonce = ($random [0] * 16777216) + ($random [1] * 65536) + ($random [2] * 256) + $random [3]
+        int $nonce = ($random[0] * 16777216) + ($random[1] * 65536) + ($random[2] * 256) + $random[3]
         JossBytes $journal = new JossBytes()
         $journal->writeU32BE(3654616569)
         $journal->writeU32BE(547447767)
@@ -65,14 +65,14 @@ public class JossSQLiteRollbackJournal {
 
     private static func commitWithLock(int $database, string $path, JossBytes $expected, JossBytes $replacement, int $maxBytes): void {
         string $journalPath = $path . "-journal"
-        guard (!file_exists($journalPath) &&!file_exists($path . "-wal") &&!file_exists($path . "-shm")) : {
+        guard (!file_exists($journalPath) && !file_exists($path . "-wal") && !file_exists($path . "-shm")) : {
             throw "SQLite image commit requires a rollback-mode database without sidecars"
         }
         map $original = JossSQLiteFormat::parseHeader($expected)
-        int $pageSize = $original ["pageSize"]
+        int $pageSize = $original["pageSize"]
         map $next = JossSQLiteFormat::parseHeader($replacement)
         int $length = $replacement->len()
-        guard ($length >= $pageSize && $length <= $maxBytes && $length <= 1073741824 && $length % $pageSize == 0 && $next ["pageSize"] == $pageSize && $next ["readVersion"] == 1 && $next ["writeVersion"] == 1 && $next ["reserved"] == $original ["reserved"] && $next ["encoding"] == $original ["encoding"]) : {
+        guard ($length >= $pageSize && $length <= $maxBytes && $length <= 1073741824 && $length % $pageSize == 0 && $next["pageSize"] == $pageSize && $next["readVersion"] == 1 && $next["writeVersion"] == 1 && $next["reserved"] == $original["reserved"] && $next["encoding"] == $original["encoding"]) : {
             throw "SQLite replacement image has an incompatible layout or size"
         }
 
@@ -139,8 +139,8 @@ public class JossSQLiteRollbackJournal {
         int $page = 1
         while ($page <= $pages) {
             string $key = strval($page)
-            (isset($positions [$key])) ? {
-                self::appendPage($image, $journal, intval($positions [$key]), $pageSize)
+            (isset($positions[$key])) ? {
+                self::appendPage($image, $journal, intval($positions[$key]), $pageSize)
             } : {
                 int $start = ($page - 1) * $pageSize
                 guard ($start + $pageSize <= $base->len()) : {
@@ -216,7 +216,7 @@ public class JossSQLiteRollbackJournal {
         map $positions = $plan->positions
         int $missing = intval($base->fileSize / $pageSize) + 1
         while ($missing <= $plan->pageCount) {
-            guard (isset($positions [strval($missing)])) : {
+            guard (isset($positions[strval($missing)])) : {
                 throw "SQLite rollback image is missing an original page"
             }
             $missing++
@@ -227,8 +227,8 @@ public class JossSQLiteRollbackJournal {
         int $page = 1
         while ($page <= $plan->pageCount) {
             string $key = strval($page)
-            (isset($positions [$key])) ? {
-                int $start = intval($positions [$key])
+            (isset($positions[$key])) ? {
+                int $start = intval($positions[$key])
                 JossBytes $bytes = $journal->slice($start, $pageSize)
                 JossOS::writeStreamAtRaw($database, ($page - 1) * $pageSize, $bytes)
             }
@@ -267,8 +267,8 @@ public class JossSQLiteRollbackJournal {
 
         map<string, int> $positions = self::readRecords($journal, $pageSize, $sectorSize, $pages)
         JossBytes $originalHeader = $headerBytes
-        (isset($positions ["1"])) ? {
-            $originalHeader = $journal->slice(intval($positions ["1"]), 100)
+        (isset($positions["1"])) ? {
+            $originalHeader = $journal->slice(intval($positions["1"]), 100)
         }
         self::validateRestoredHeader($originalHeader, $pageSize)
         return new JossSQLiteRollbackPlan($pageSize, $pages, $positions)
@@ -276,7 +276,7 @@ public class JossSQLiteRollbackJournal {
 
     private static func validateRestoredHeader(JossBytes $image, int $pageSize) : void {
         map $restored = JossSQLiteFormat::parseHeader($image)
-        guard ($restored ["pageSize"] == $pageSize && $restored ["readVersion"] == 1 && $restored ["writeVersion"] == 1) : {
+        guard ($restored["pageSize"] == $pageSize && $restored["readVersion"] == 1 && $restored["writeVersion"] == 1) : {
             throw "SQLite rollback replay produced an inconsistent database header"
         }
     }
@@ -315,13 +315,13 @@ public class JossSQLiteRollbackJournal {
             int $page = $journal->readU32BE($record)
             int $start = $record + 4
             string $key = strval($page)
-            guard ($page > 0 && $page <= $pages &&!isset($positions [$key])) : {
+            guard ($page > 0 && $page <= $pages && !isset($positions[$key])) : {
                 throw "SQLite rollback journal record has an invalid or duplicate page number"
             }
             guard (self::pageChecksum($journal, $start, $pageSize, $nonce) == $journal->readU32BE($start + $pageSize)) : {
                 throw "SQLite rollback journal record checksum is invalid"
             }
-            $positions [$key] = $start
+            $positions[$key] = $start
             $record = $record + $recordSize
         }
 

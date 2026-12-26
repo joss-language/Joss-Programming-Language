@@ -10,7 +10,7 @@ public class JossStringBuilder {
     }
 
     public func append(string $s): void {
-        $this->parts [] = $s
+        $this->parts[] = $s
         $this->count = $this->count + 1
     }
 

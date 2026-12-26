@@ -7,7 +7,7 @@ public class CronExpr {
             $normalized = str_replace("  ", " ", $normalized)
         }
         string $alias = strtolower($normalized)
-        return($alias == "hourly" || $alias == "@hourly") ? "0 * * * *" : ($alias == "daily" || $alias == "@daily") ? "0 0 * * *" : ($alias == "weekly" || $alias == "@weekly") ? "0 0 * * 0" : ($alias == "monthly" || $alias == "@monthly") ? "0 0 1 * *" : ($alias == "yearly" || $alias == "@yearly" || $alias == "@annually") ? "0 0 1 1 *" : $normalized
+        return ($alias == "hourly" || $alias == "@hourly") ? "0 * * * *" : ($alias == "daily" || $alias == "@daily") ? "0 0 * * *" : ($alias == "weekly" || $alias == "@weekly") ? "0 0 * * 0" : ($alias == "monthly" || $alias == "@monthly") ? "0 0 1 * *" : ($alias == "yearly" || $alias == "@yearly" || $alias == "@annually") ? "0 0 1 1 *" : $normalized
     }
 
     private static func validField(string $field): bool {
@@ -37,7 +37,7 @@ public class CronExpr {
                     int $didx = intval($dash)
                     string $low = substr($range, 0, $didx)
                     string $high = substr($range, $didx + 1, strlen($range) - $didx - 1)
-                    (!is_numeric($low) ||!is_numeric($high) || intval($low) > intval($high)) ? {
+                    (!is_numeric($low) || !is_numeric($high) || intval($low) > intval($high)) ? {
                         return false
                     }
                 } : {
@@ -59,7 +59,7 @@ public class CronExpr {
         int $n = count($parts)
         int $i = 0
         while ($i < $n) {
-            string $part = trim(strval($parts [$i]))
+            string $part = trim(strval($parts[$i]))
             int $step = 1
             string $range = $part
             var $slash = strpos($part, "/")
@@ -100,11 +100,11 @@ public class CronExpr {
         (count($fields) != 5) ? {
             return false
         }
-        bool $mOk = CronExpr::matchField(strval($fields [0]), $minute)
-        bool $hOk = CronExpr::matchField(strval($fields [1]), $hour)
-        bool $dOk = CronExpr::matchField(strval($fields [2]), $day)
-        bool $moOk = CronExpr::matchField(strval($fields [3]), $month)
-        bool $wOk = CronExpr::matchField(strval($fields [4]), $dow)
+        bool $mOk = CronExpr::matchField(strval($fields[0]), $minute)
+        bool $hOk = CronExpr::matchField(strval($fields[1]), $hour)
+        bool $dOk = CronExpr::matchField(strval($fields[2]), $day)
+        bool $moOk = CronExpr::matchField(strval($fields[3]), $month)
+        bool $wOk = CronExpr::matchField(strval($fields[4]), $dow)
         return $mOk && $hOk && $dOk && $moOk && $wOk
     }
 

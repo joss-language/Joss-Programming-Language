@@ -188,11 +188,11 @@ JossDatabaseSessions::initialize()
 	if err := os.WriteFile(main, []byte(source), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(work, "env.joss"), []byte("DB=sqlite\nDB_DATABASE=sessions.sqlite\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(work, "env.joss"), []byte("DB=sqlite\nDB_PATH=sessions.sqlite\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("DB", "sqlite")
-	t.Setenv("DB_DATABASE", filepath.Join(work, "sessions.sqlite"))
+	t.Setenv("DB_PATH", filepath.Join(work, "sessions.sqlite"))
 	t.Setenv("SESSION_DRIVER", "file")
 	jit := exec.Command(wbBuildJossCLI(t), "run", main)
 	jit.Dir = work
@@ -233,11 +233,11 @@ Server::start()
 	if err := os.WriteFile(filepath.Join(work, "routes.joss"), []byte("Router::get(\"/\", \"SessionProbe@show\")\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(work, "env.joss"), []byte("DB=sqlite\nDB_DATABASE=sessions.sqlite\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(work, "env.joss"), []byte("DB=sqlite\nDB_PATH=sessions.sqlite\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("DB", "sqlite")
-	t.Setenv("DB_DATABASE", filepath.Join(work, "sessions.sqlite"))
+	t.Setenv("DB_PATH", filepath.Join(work, "sessions.sqlite"))
 	binary, buildOutput, err := wbBuildWithCLI(t, work, main, "session_server", "native")
 	if err != nil {
 		t.Fatalf("AOT build: %v\n%s", err, buildOutput)
@@ -312,7 +312,7 @@ Server::start()
 	main := filepath.Join(work, "main.joss")
 	for name, content := range map[string]string{
 		"main.joss": source,
-		"env.joss":  "DB=sqlite\nDB_DATABASE=sessions.sqlite\n",
+		"env.joss":  "DB=sqlite\nDB_PATH=sessions.sqlite\n",
 		"routes.joss": `
 Router::get("/", "SessionProbe@show")
 Router::post("/challenge", "SessionProbe@challenge")
@@ -325,7 +325,7 @@ Router::post("/logout", "SessionProbe@logout")
 		}
 	}
 	t.Setenv("DB", "sqlite")
-	t.Setenv("DB_DATABASE", filepath.Join(work, "sessions.sqlite"))
+	t.Setenv("DB_PATH", filepath.Join(work, "sessions.sqlite"))
 	binary, buildOutput, err := wbBuildWithCLI(t, work, main, "session_lifecycle", "native")
 	if err != nil {
 		t.Fatalf("AOT build: %v\n%s", err, buildOutput)

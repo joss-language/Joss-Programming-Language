@@ -2,6 +2,7 @@ extern "win64" library "KERNEL32.dll" {
 private func LoadLibraryA(string $name): int
 private func GetProcAddress(int $lib, string $name): int
 private func FreeLibrary(int $lib): int
+private func GetEnvironmentVariableA(string $name, int $buffer, int $size): int
 }
 
 extern "win64" library "crypt32.dll" {
@@ -37,6 +38,9 @@ public func __joss_ssl_address(int $lib, string $name) : int {
 }
 
 public func __joss_system_cert_store_open() : int {
+    (GetEnvironmentVariableA("SSL_CERT_FILE", 0, 0) > 0 || GetEnvironmentVariableA("SSL_CERT_DIR", 0, 0) > 0) ? {
+        return 0
+    }
     return CertOpenSystemStoreA(0, "ROOT")
 }
 

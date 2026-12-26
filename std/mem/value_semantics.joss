@@ -28,7 +28,7 @@ public func __joss_builtin_strict_equal(mixed $left, mixed $right): bool {
         }
         int $index = 0
         while ($index < count($left)) {
-            (!__joss_builtin_strict_equal($left [$index], $right [$index])) ? {
+            (!__joss_builtin_strict_equal($left[$index], $right[$index])) ? {
                 return false
             }
             $index = $index + 1
@@ -43,7 +43,7 @@ public func __joss_builtin_strict_equal(mixed $left, mixed $right): bool {
             (!array_key_exists($key, $right)) ? {
                 return false
             }
-            (!__joss_builtin_strict_equal($value, $right [$key])) ? {
+            (!__joss_builtin_strict_equal($value, $right[$key])) ? {
                 return false
             }
         }

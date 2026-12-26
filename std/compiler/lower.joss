@@ -16,7 +16,7 @@ public class IRLowerer {
         }
 
         IRFunction $main = new IRFunction("main", "int")
-        IRBlock $entry = $main->blocks [0]
+        IRBlock $entry = $main->blocks[0]
         ($parser->lastValueType == "bool") ? {
             $main->returnType = "bool"
         }
@@ -31,7 +31,7 @@ public class IRLowerer {
 
         $this->emitOperationsToBlock($entry, $parser->operations)
         (count($parser->operations) > 0) ? {
-            CompilerExpressionOp $lastOperation = $parser->operations [count($parser->operations) - 1]
+            CompilerExpressionOp $lastOperation = $parser->operations[count($parser->operations) - 1]
             $entry->terminate("return", [$lastOperation->result])
         } : {
             $entry->terminate("return", [$parser->lastEvaluatedValue])
@@ -48,8 +48,8 @@ public class IRLowerer {
         $subParser->useSlotLoads = true
         int $pIdx = 0
         while ($pIdx < count($pf->paramNames)) {
-            $irFn->addParameter("$" . $pf->paramNames [$pIdx], $pf->paramTypes [$pIdx])
-            $subParser->seedSlotLocal($pf->paramNames [$pIdx], $pf->paramTypes [$pIdx])
+            $irFn->addParameter("$" . $pf->paramNames[$pIdx], $pf->paramTypes[$pIdx])
+            $subParser->seedSlotLocal($pf->paramNames[$pIdx], $pf->paramTypes[$pIdx])
             $pIdx = $pIdx + 1
         }
         int $retVal = $subParser->parseReturnValue()
@@ -57,7 +57,7 @@ public class IRLowerer {
             $this->error = $subParser->error
             return $irFn
         }
-        IRBlock $entry = $irFn->blocks [0]
+        IRBlock $entry = $irFn->blocks[0]
         $this->emitOperationsToBlock($entry, $subParser->operations)
         bool $hasReturnValue = false
         foreach ($pf->bodyTokens as $bt) {
@@ -76,7 +76,7 @@ public class IRLowerer {
 
     private func lowerWhileCFG(array<CompilerToken> $tokens, int $whileIdx, IRProgram $program) : IRProgram {
         IRFunction $main = new IRFunction("main", "int")
-        IRBlock $entry = $main->blocks [0]
+        IRBlock $entry = $main->blocks[0]
         IRBlock $condBlock = $main->newBlock("while_cond")
         IRBlock $bodyBlock = $main->newBlock("while_body")
         IRBlock $exitBlock = $main->newBlock("while_exit")
@@ -87,7 +87,7 @@ public class IRLowerer {
 
         int $idx = 0
         while ($idx < $whileIdx) {
-            CompilerToken $t0 = $tokens [$idx]
+            CompilerToken $t0 = $tokens[$idx]
             ($t0->lexeme == "if" || $t0->lexeme == "else" || $t0->lexeme == "elif" || $t0->lexeme == "switch") ? {
                 $this->error = "if/else no es sintaxis de Joss"
                 return $program
@@ -96,8 +96,8 @@ public class IRLowerer {
                 $this->error = "control de flujo iterativo requiere lowering CFG"
                 return $program
             }
-            (($t0->lexeme == "int" || $t0->lexeme == "bool" || $t0->lexeme == "var") && $idx + 3 < $whileIdx && $tokens [$idx + 1]->lexeme == "$" && $tokens [$idx + 2]->kind == "identifier" && $tokens [$idx + 3]->lexeme == "=") ? {
-                string $vName = $tokens [$idx + 2]->lexeme
+            (($t0->lexeme == "int" || $t0->lexeme == "bool" || $t0->lexeme == "var") && $idx + 3 < $whileIdx && $tokens[$idx + 1]->lexeme == "$" && $tokens[$idx + 2]->kind == "identifier" && $tokens[$idx + 3]->lexeme == "=") ? {
+                string $vName = $tokens[$idx + 2]->lexeme
                 int $initVal = $exprParser->parseExpressionAt($idx + 4, $opCounter)
                 ($exprParser->error != "") ? {
                     $this->error = $exprParser->error
@@ -117,7 +117,7 @@ public class IRLowerer {
         $entry->terminate("jump", [$condBlock->label])
 
         int $cIdx = $whileIdx + 1
-        ($cIdx >= count($tokens) || $tokens [$cIdx]->lexeme != "(") ? {
+        ($cIdx >= count($tokens) || $tokens[$cIdx]->lexeme != "(") ? {
             $this->error = "while requiere '('"
             return $program
         }
@@ -130,13 +130,13 @@ public class IRLowerer {
         string $condOp = $exprParser->lastOperandText()
         $opCounter = $exprParser->nextOperationIndex()
         $cIdx = $exprParser->currentExpressionCursor()
-        ($cIdx >= count($tokens) || $tokens [$cIdx]->lexeme != ")") ? {
+        ($cIdx >= count($tokens) || $tokens[$cIdx]->lexeme != ")") ? {
             $this->error = "while requiere ')'"
             return $program
         }
         $condBlock->terminate("branch", [$condOp, $bodyBlock->label, $exitBlock->label])
         $cIdx = $cIdx + 1
-        ($cIdx >= count($tokens) || $tokens [$cIdx]->lexeme != "{") ? {
+        ($cIdx >= count($tokens) || $tokens[$cIdx]->lexeme != "{") ? {
             $this->error = "while requiere '{'"
             return $program
         }
@@ -144,12 +144,12 @@ public class IRLowerer {
 
         IRBlock $curBody = $bodyBlock
         int $guardNum = 0
-        while ($cIdx < count($tokens) && $tokens [$cIdx]->lexeme != "}") {
-            ($tokens [$cIdx]->lexeme == ";") ? {
+        while ($cIdx < count($tokens) && $tokens[$cIdx]->lexeme != "}") {
+            ($tokens[$cIdx]->lexeme == ";") ? {
                 $cIdx = $cIdx + 1
                 continue
             }
-            ($tokens [$cIdx]->lexeme == "(") ? {
+            ($tokens[$cIdx]->lexeme == "(") ? {
                 int $gVal = $exprParser->parseExpressionAt($cIdx + 1, $opCounter)
                 ($exprParser->error != "") ? {
                     $this->error = $exprParser->error
@@ -159,20 +159,20 @@ public class IRLowerer {
                 string $gOp = (count($exprParser->operations) > 0) ? $exprParser->lastOperandText() : strval($gVal)
                 $opCounter = $exprParser->nextOperationIndex()
                 $cIdx = $exprParser->currentExpressionCursor()
-                ($cIdx + 3 >= count($tokens) || $tokens [$cIdx]->lexeme != ")" || $tokens [$cIdx + 1]->lexeme != "?" || $tokens [$cIdx + 2]->lexeme != "{") ? {
+                ($cIdx + 3 >= count($tokens) || $tokens[$cIdx]->lexeme != ")" || $tokens[$cIdx + 1]->lexeme != "?" || $tokens[$cIdx + 2]->lexeme != "{") ? {
                     $this->error = "guardia en bucle inválida"
                     return $program
                 }
-                string $ctrlKw = $tokens [$cIdx + 3]->lexeme
+                string $ctrlKw = $tokens[$cIdx + 3]->lexeme
                 ($ctrlKw != "break" && $ctrlKw != "continue") ? {
                     $this->error = "solo break/continue soportado en guardia de bucle"
                     return $program
                 }
                 int $afterGuard = $cIdx + 4
-                ($afterGuard < count($tokens) && $tokens [$afterGuard]->lexeme == ";") ? {
+                ($afterGuard < count($tokens) && $tokens[$afterGuard]->lexeme == ";") ? {
                     $afterGuard = $afterGuard + 1
                 }
-                ($afterGuard >= count($tokens) || $tokens [$afterGuard]->lexeme != "}") ? {
+                ($afterGuard >= count($tokens) || $tokens[$afterGuard]->lexeme != "}") ? {
                     $this->error = "guardia sin cerrar '}'"
                     return $program
                 }
@@ -184,8 +184,8 @@ public class IRLowerer {
                 $cIdx = $afterGuard + 1
                 continue
             }
-            ($tokens [$cIdx]->lexeme == "$" && $cIdx + 2 < count($tokens) && $tokens [$cIdx + 1]->kind == "identifier" && $tokens [$cIdx + 2]->lexeme == "=") ? {
-                string $targetName = $tokens [$cIdx + 1]->lexeme
+            ($tokens[$cIdx]->lexeme == "$" && $cIdx + 2 < count($tokens) && $tokens[$cIdx + 1]->kind == "identifier" && $tokens[$cIdx + 2]->lexeme == "=") ? {
+                string $targetName = $tokens[$cIdx + 1]->lexeme
                 int $rhsVal = $exprParser->parseExpressionAt($cIdx + 3, $opCounter)
                 ($exprParser->error != "") ? {
                     $this->error = $exprParser->error
@@ -201,14 +201,14 @@ public class IRLowerer {
             $this->error = "sentencia no soportada en cuerpo while"
             return $program
         }
-        ($cIdx >= count($tokens) || $tokens [$cIdx]->lexeme != "}") ? {
+        ($cIdx >= count($tokens) || $tokens[$cIdx]->lexeme != "}") ? {
             $this->error = "while sin cerrar '}'"
             return $program
         }
         $curBody->terminate("jump", [$condBlock->label])
         $cIdx = $cIdx + 1
 
-        while ($cIdx < count($tokens) && $tokens [$cIdx]->lexeme != "return") {
+        while ($cIdx < count($tokens) && $tokens[$cIdx]->lexeme != "return") {
             $cIdx = $cIdx + 1
         }
         ($cIdx >= count($tokens)) ? {
@@ -231,7 +231,7 @@ public class IRLowerer {
 
     private func lowerForeachCFG(array<CompilerToken> $tokens, int $foreachIdx, IRProgram $program) : IRProgram {
         IRFunction $main = new IRFunction("main", "int")
-        IRBlock $entry = $main->blocks [0]
+        IRBlock $entry = $main->blocks[0]
         IRBlock $condBlock = $main->newBlock("foreach_cond")
         IRBlock $bodyBlock = $main->newBlock("foreach_body")
         IRBlock $stepBlock = $main->newBlock("foreach_step")
@@ -243,9 +243,9 @@ public class IRLowerer {
 
         int $idx = 0
         while ($idx < $foreachIdx) {
-            CompilerToken $t0 = $tokens [$idx]
-            ($t0->lexeme == "array" && $idx + 6 < $foreachIdx && $tokens [$idx + 1]->lexeme == "<" && $tokens [$idx + 3]->lexeme == ">" && $tokens [$idx + 4]->lexeme == "$" && $tokens [$idx + 5]->kind == "identifier" && $tokens [$idx + 6]->lexeme == "=") ? {
-                string $arrName = $tokens [$idx + 5]->lexeme
+            CompilerToken $t0 = $tokens[$idx]
+            ($t0->lexeme == "array" && $idx + 6 < $foreachIdx && $tokens[$idx + 1]->lexeme == "<" && $tokens[$idx + 3]->lexeme == ">" && $tokens[$idx + 4]->lexeme == "$" && $tokens[$idx + 5]->kind == "identifier" && $tokens[$idx + 6]->lexeme == "=") ? {
+                string $arrName = $tokens[$idx + 5]->lexeme
                 int $arrVal = $exprParser->parseExpressionAt($idx + 7, $opCounter)
                 ($exprParser->error != "") ? {
                     $this->error = $exprParser->error
@@ -259,8 +259,8 @@ public class IRLowerer {
                 $idx = $exprParser->currentExpressionCursor()
                 continue
             }
-            (($t0->lexeme == "int" || $t0->lexeme == "bool" || $t0->lexeme == "var") && $idx + 3 < $foreachIdx && $tokens [$idx + 1]->lexeme == "$" && $tokens [$idx + 2]->kind == "identifier" && $tokens [$idx + 3]->lexeme == "=") ? {
-                string $vName = $tokens [$idx + 2]->lexeme
+            (($t0->lexeme == "int" || $t0->lexeme == "bool" || $t0->lexeme == "var") && $idx + 3 < $foreachIdx && $tokens[$idx + 1]->lexeme == "$" && $tokens[$idx + 2]->kind == "identifier" && $tokens[$idx + 3]->lexeme == "=") ? {
+                string $vName = $tokens[$idx + 2]->lexeme
                 int $initVal = $exprParser->parseExpressionAt($idx + 4, $opCounter)
                 ($exprParser->error != "") ? {
                     $this->error = $exprParser->error
@@ -280,12 +280,12 @@ public class IRLowerer {
 
         // foreach ($arr as $item)
         int $cIdx = $foreachIdx + 1
-        ($cIdx + 6 >= count($tokens) || $tokens [$cIdx]->lexeme != "(" || $tokens [$cIdx + 1]->lexeme != "$" || $tokens [$cIdx + 3]->lexeme != "as" || $tokens [$cIdx + 4]->lexeme != "$" || $tokens [$cIdx + 6]->lexeme != ")") ? {
+        ($cIdx + 6 >= count($tokens) || $tokens[$cIdx]->lexeme != "(" || $tokens[$cIdx + 1]->lexeme != "$" || $tokens[$cIdx + 3]->lexeme != "as" || $tokens[$cIdx + 4]->lexeme != "$" || $tokens[$cIdx + 6]->lexeme != ")") ? {
             $this->error = "sintaxis foreach inválida"
             return $program
         }
-        string $arrVar = $tokens [$cIdx + 2]->lexeme
-        string $itemVar = $tokens [$cIdx + 5]->lexeme
+        string $arrVar = $tokens[$cIdx + 2]->lexeme
+        string $itemVar = $tokens[$cIdx + 5]->lexeme
         $exprParser->seedSlotLocal($itemVar, "int")
         $entry->add("store", "", ["$__idx", "0"])
         $entry->terminate("jump", [$condBlock->label])
@@ -316,18 +316,18 @@ public class IRLowerer {
         $bodyBlock->add("store", "", ["$" . $itemVar, $itemOp])
 
         $cIdx = $cIdx + 7
-        ($cIdx >= count($tokens) || $tokens [$cIdx]->lexeme != "{") ? {
+        ($cIdx >= count($tokens) || $tokens[$cIdx]->lexeme != "{") ? {
             $this->error = "foreach requiere '{'"
             return $program
         }
         $cIdx = $cIdx + 1
-        while ($cIdx < count($tokens) && $tokens [$cIdx]->lexeme != "}") {
-            ($tokens [$cIdx]->lexeme == ";") ? {
+        while ($cIdx < count($tokens) && $tokens[$cIdx]->lexeme != "}") {
+            ($tokens[$cIdx]->lexeme == ";") ? {
                 $cIdx = $cIdx + 1
                 continue
             }
-            ($tokens [$cIdx]->lexeme == "$" && $cIdx + 2 < count($tokens) && $tokens [$cIdx + 1]->kind == "identifier" && $tokens [$cIdx + 2]->lexeme == "=") ? {
-                string $targetName = $tokens [$cIdx + 1]->lexeme
+            ($tokens[$cIdx]->lexeme == "$" && $cIdx + 2 < count($tokens) && $tokens[$cIdx + 1]->kind == "identifier" && $tokens[$cIdx + 2]->lexeme == "=") ? {
+                string $targetName = $tokens[$cIdx + 1]->lexeme
                 int $rhsVal = $exprParser->parseExpressionAt($cIdx + 3, $opCounter)
                 ($exprParser->error != "") ? {
                     $this->error = $exprParser->error
@@ -343,7 +343,7 @@ public class IRLowerer {
             $this->error = "sentencia no soportada en cuerpo foreach"
             return $program
         }
-        ($cIdx >= count($tokens) || $tokens [$cIdx]->lexeme != "}") ? {
+        ($cIdx >= count($tokens) || $tokens[$cIdx]->lexeme != "}") ? {
             $this->error = "foreach sin cerrar '}'"
             return $program
         }
@@ -359,7 +359,7 @@ public class IRLowerer {
         $stepBlock->add("store", "", ["$__idx", $nextIdxOp])
         $stepBlock->terminate("jump", [$condBlock->label])
 
-        while ($cIdx < count($tokens) && $tokens [$cIdx]->lexeme != "return") {
+        while ($cIdx < count($tokens) && $tokens[$cIdx]->lexeme != "return") {
             $cIdx = $cIdx + 1
         }
         ($cIdx >= count($tokens)) ? {
@@ -383,7 +383,7 @@ public class IRLowerer {
     private func findKeywordIndex(array<CompilerToken> $tokens, string $kw) : int {
         int $i = 0
         while ($i < count($tokens)) {
-            ($tokens [$i]->kind == "keyword" && $tokens [$i]->lexeme == $kw) ? {
+            ($tokens[$i]->kind == "keyword" && $tokens[$i]->lexeme == $kw) ? {
                 return $i
             }
             $i = $i + 1

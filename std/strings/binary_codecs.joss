@@ -3,8 +3,8 @@ public func __joss_builtin_rawurlencode(mixed $v): string {
     string $s = ($v == null) ? "" : strval($v)
     string $hex = "0123456789ABCDEF"
     int $size = __joss_view_size($s)
-    slice < u8 > $input = new JossByteView($s, 0, $size)
-    own < JossBuffer > $out = new JossBuffer($size)
+    slice<u8> $input = new JossByteView($s, 0, $size)
+    own<JossBuffer> $out = new JossBuffer($size)
     int $i = 0
     while ($i < $size) {
         int $c = $input->get($i)
@@ -31,8 +31,8 @@ public func __joss_builtin_base64_encode(string $s): string {
     string $tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     // Padding depends on the number of input bytes, including zero octets.
     int $size = __joss_view_size($s)
-    slice < u8 > $input = new JossByteView($s, 0, $size)
-    own < JossBuffer > $out = new JossBuffer($size)
+    slice<u8> $input = new JossByteView($s, 0, $size)
+    own<JossBuffer> $out = new JossBuffer($size)
     int $i = 0
     while ($i < $size) {
         int $b0 = $input->get($i)

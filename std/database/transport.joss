@@ -20,8 +20,8 @@ public func __joss_database_endpoint(string $engine, string $address, string $de
     } : {
         array<string> $parts = explode(":", $host)
         (count($parts) == 2) ? {
-            $host = $parts [0]
-            $portText = $parts [1]
+            $host = $parts[0]
+            $portText = $parts[1]
         }
         : (count($parts) > 2) ? {
             guard (count(JossIPAddress::parse($host)) == 16) : {
@@ -33,7 +33,7 @@ public func __joss_database_endpoint(string $engine, string $address, string $de
         $host = $emptyHost
     }
     int $port = intval($portText)
-    guard ($host != "" &&!str_contains($host, "[") &&!str_contains($host, "]") && $port > 0 && $port <= 65535 && strval($port) == $portText) : {
+    guard ($host != "" && !str_contains($host, "[") && !str_contains($host, "]") && $port > 0 && $port <= 65535 && strval($port) == $portText) : {
         throw $engine . ": invalid host or port"
     }
     return new JossDatabaseEndpoint($host, $port)

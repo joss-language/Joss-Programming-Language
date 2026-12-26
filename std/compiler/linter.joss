@@ -49,8 +49,8 @@ public class JossLinter {
         int $i = 0
         while ($i + $wn <= $n) {
             (substr($code, $i, $wn) == $word) ? {
-                bool $leftOk = ($i == 0) ||!JossLinter::isIdentChar(substr($code, $i - 1, 1))
-                bool $rightOk = ($i + $wn == $n) ||!JossLinter::isIdentChar(substr($code, $i + $wn, 1))
+                bool $leftOk = ($i == 0) || !JossLinter::isIdentChar(substr($code, $i - 1, 1))
+                bool $rightOk = ($i + $wn == $n) || !JossLinter::isIdentChar(substr($code, $i + $wn, 1))
                 ($leftOk && $rightOk) ? {
                     return true
                 }
@@ -68,10 +68,10 @@ public class JossLinter {
         int $total = count($lines)
         while ($i<$total) {
             int $lineNo = $i + 1
-            string $code = trim(JossLinter::stripStringsAndComments($lines [$i]))
+            string $code = trim(JossLinter::stripStringsAndComments($lines[$i]))
             ($code != "") ? {
                 (JossLinter::hasWord($code, "let")) ? {
-                    $diags [] = {
+                    $diags[] = {
                     "file" : $path,
                     "line" : $lineNo,
                     "code" : "JOSS-LINT-001",
@@ -80,7 +80,7 @@ public class JossLinter {
                 }
             }
             (str_contains($code, "Init constructor")) ? {
-                $diags [] = {
+                $diags[] = {
                 "file" : $path,
                 "line" : $lineNo,
                 "code" : "JOSS-LINT-004",
@@ -89,7 +89,7 @@ public class JossLinter {
             }
         }
         (str_starts_with($code, "class ") || str_starts_with($code, "func ")) ? {
-            $diags [] = {
+            $diags[] = {
             "file" : $path,
             "line": $lineNo,
             "code": "JOSS-LINT-003",

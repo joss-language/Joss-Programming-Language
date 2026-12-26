@@ -24,5 +24,5 @@ public func __joss_file_range_lock(int $stream, int $offset, int $length, int $o
     ($status == 0) ? {
         return 0
     }
-    return($operation != 0 && ($status == 35 || $status == 13)) ? 1 : - 1
+    return ($operation != 0 && ($status == 35 || $status == 13)) ? 1 : - 1
 }

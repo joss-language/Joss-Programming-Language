@@ -67,7 +67,7 @@ public func __joss_socket_endpoint(string $host, string $port): int {
     guard ($address >= 0) : {
         return - 1
     }
-    return($address << 16) + (($number % 256) << 8) + ($number >> 8)
+    return ($address << 16) + (($number % 256) << 8) + ($number >> 8)
 }
 
 // Descriptor zero is valid on POSIX. Ownership transfers to the Socket only

@@ -37,7 +37,7 @@ public func __joss_pool_start(int $queue, int $entry, int $key): int {
         }
         joss_channel_event_destroy($started)
         guard ($thread != 0 && * $status == 1) : {
-            ($thread != 0 &&!__joss_worker_join($thread)) ? {
+            ($thread != 0 && !__joss_worker_join($thread)) ? {
                 throw "NativeWorkerError: could not join rejected worker"
             }
             (__joss_os_free_pages($ctx, 4096) != 0) ? {

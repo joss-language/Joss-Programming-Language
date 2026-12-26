@@ -9,7 +9,7 @@ private func __joss_sanitize_view_chunk_key(string $viewKey): string {
         $safe = $safe . ($allowed ? $ch : "_")
         $i = $i + 1
     }
-    return(strlen($safe) > 0) ? $safe : "view"
+    return (strlen($safe) > 0) ? $safe : "view"
 }
 
 public func __joss_dev_view_chunk(string $viewKey, int $index): string {
@@ -19,7 +19,7 @@ public func __joss_dev_view_chunk(string $viewKey, int $index): string {
     string $safeKey = __joss_sanitize_view_chunk_key($viewKey)
     string $path = "assets/.joss_cache/views/" . $safeKey . "." . $index . ".chunk"
     mixed $content = file_get_contents($path)
-    return($content == null) ? "" : strval($content)
+    return ($content == null) ? "" : strval($content)
 }
 
 public class JossViewTemplate {
@@ -40,9 +40,9 @@ public class JossViewTemplate {
                 foreach ($known as $dir) {
                     int $dn = strlen($dir)
                     ($i + $dn <= $n && substr($template, $i, $dn) == $dir) ? {
-                        bool $boundaryOk = ($i + $dn == $n) ||!JossViewTemplate::isIdentChar(substr($template, $i + $dn, 1))
+                        bool $boundaryOk = ($i + $dn == $n) || !JossViewTemplate::isIdentChar(substr($template, $i + $dn, 1))
                         ($boundaryOk) ? {
-                            $found [] = $dir
+                            $found[] = $dir
                         }
                     }
                 }
@@ -74,7 +74,7 @@ public class JossViewTemplate {
             }
             int $bodyLen = intval($endPos)
             string $body = substr($out, $bodyStart, $bodyLen)
-            bool $truthy = isset($data [$key]) && boolval($data [$key])
+            bool $truthy = isset($data[$key]) && boolval($data[$key])
             string $replacement = $truthy ? $body : ""
             $out = substr($out, 0, $start) . $replacement . substr($out, $bodyStart + $bodyLen + 6)
         }

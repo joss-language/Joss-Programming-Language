@@ -28,8 +28,8 @@ public func str_replace(string $search, string $replacement, string $subject) : 
     ($searchLength == 0) ? {
         array<string> $pieces = [$replacement]
         while ($cursor < $subjectLength) {
-            $pieces [] = substr($subject, $cursor, 1)
-            $pieces [] = $replacement
+            $pieces[] = substr($subject, $cursor, 1)
+            $pieces[] = $replacement
             $cursor = $cursor + 1
         }
         return implode("", $pieces)
@@ -42,18 +42,18 @@ public func str_replace(string $search, string $replacement, string $subject) : 
 
     array<string> $chunks = []
     int $firstIdx = intval($firstHit)
-    $chunks [] = substr($subject, 0, $firstIdx)
+    $chunks[] = substr($subject, 0, $firstIdx)
     $cursor = $firstIdx + $searchLength
 
     while ($cursor <= $subjectLength) {
         string $remaining = substr($subject, $cursor)
         mixed $relative = strpos($remaining, $search)
         ($relative === false) ? {
-            $chunks [] = $remaining
+            $chunks[] = $remaining
             $cursor = $subjectLength + 1
         } : {
             int $matchIndex = intval($relative)
-            $chunks [] = substr($remaining, 0, $matchIndex)
+            $chunks[] = substr($remaining, 0, $matchIndex)
             $cursor = $cursor + $matchIndex + $searchLength
         }
     }
@@ -69,12 +69,12 @@ public func explode(string $separator, string $subject) : array<string> {
 
     ($separatorLength == 0) ? {
         ($subjectLength == 0) ? {
-            return []
+            return[]
         }
         var $characters = [substr($subjectText, 0, 1)]
         int $cursor = 1
         while ($cursor < $subjectLength) {
-            $characters [] = substr($subjectText, $cursor, 1)
+            $characters[] = substr($subjectText, $cursor, 1)
             $cursor = $cursor + 1
         }
         return $characters
@@ -109,10 +109,10 @@ public func explode(string $separator, string $subject) : array<string> {
             }
         }
         ($matchIndex < 0) ? {
-            $parts [] = $remaining
+            $parts[] = $remaining
             $cursor = $subjectLength + 1
         } : {
-            $parts [] = substr($remaining, 0, $matchIndex)
+            $parts[] = substr($remaining, 0, $matchIndex)
             $cursor = $cursor + $matchIndex + $separatorLength
         }
     }
@@ -125,12 +125,12 @@ public func implode(string $separator, array<mixed> $parts) : string {
         return ""
     }
     ($length == 1) ? {
-        return strval($parts [0])
+        return strval($parts[0])
     }
     array<string> $layer = []
     int $index = 0
     while ($index < $length) {
-        $layer [] = strval($parts [$index])
+        $layer[] = strval($parts[$index])
         $index = $index + 1
     }
     while (count($layer) > 1) {
@@ -139,15 +139,15 @@ public func implode(string $separator, array<mixed> $parts) : string {
         int $j = 0
         while ($j < $n) {
             (($j + 1) < $n) ? {
-                $next [] = $layer [$j] . $separator . $layer [$j + 1]
+                $next[] = $layer[$j] . $separator . $layer[$j + 1]
             } : {
-                $next [] = $layer [$j]
+                $next[] = $layer[$j]
             }
             $j = $j + 2
         }
         $layer = $next
     }
-    return $layer [0]
+    return $layer[0]
 }
 
 public func str_repeat(string $text, int $count) : string {
@@ -180,7 +180,7 @@ public func str_random(int $length = 16) : string {
         while ($index < $length) {
             $state = (($state * 1103515245) + 12345) % 2147483647
             int $alphabetIndex = $state % 62
-            $result = $result . $alphabet [$alphabetIndex]
+            $result = $result . $alphabet[$alphabetIndex]
             $index = $index + 1
         }
     }

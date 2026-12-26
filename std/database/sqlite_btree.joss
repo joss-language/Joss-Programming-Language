@@ -21,10 +21,10 @@ public class JossSQLiteBTree {
             throw "SQLite rowid lookup reached a page outside the image"
         }
         string $key = strval($page)
-        guard (!isset($visited [$key])) : {
+        guard (!isset($visited[$key])) : {
             throw "SQLite B-tree contains a page cycle"
         }
-        $visited [$key] = true
+        $visited[$key] = true
         JossBytes $bytes = $pages->readPage($page)
         int $base = ($page == 1) ? 100 : 0
         int $type = $bytes->readU8($base)
@@ -46,10 +46,10 @@ public class JossSQLiteBTree {
             int $rowidOffset = $cell + 4
             (!$interior) ? {
                 map $size = JossSQLiteFormat::readVarint($bytes, $cell, false, $end)
-                $rowidOffset = $size ["next"]
+                $rowidOffset = $size["next"]
             }
             map $value = JossSQLiteFormat::readVarint($bytes, $rowidOffset, true, $end)
-            int $candidate = $value ["value"]
+            int $candidate = $value["value"]
             ($candidate < $rowid) ? {
                 $low = $middle + 1
             } : {
@@ -72,8 +72,8 @@ public class JossSQLiteBTree {
             }
             int $cell = self::cellOffset($bytes, $pointers, $contentStart, $end, $low)
             map $payload = JossSQLiteFormat::readVarint($bytes, $cell, false, $end)
-            map $value = JossSQLiteFormat::readVarint($bytes, intval($payload ["next"]), true, $end)
-            guard (intval($value ["value"]) == $rowid) : {
+            map $value = JossSQLiteFormat::readVarint($bytes, intval($payload["next"]), true, $end)
+            guard (intval($value["value"]) == $rowid) : {
                 return null
             }
             return self::decodeLeafRecord($pages, $bytes, $page, $payload, $value)
@@ -97,13 +97,13 @@ public static func scanPages(JossSQLitePages $pages, int $rootPage): array<mixed
 array<mixed> $rows = []
 int $head = 0
 while ($head < count($pending)) {
-    int $page = $pending [$head]
+    int $page = $pending[$head]
     $head++
     string $key = strval($page)
-    guard (!isset($visited [$key])) : {
+    guard (!isset($visited[$key])) : {
         throw "SQLite B-tree contains a page cycle"
     }
-    $visited [$key] = true
+    $visited[$key] = true
     JossBytes $bytes = $pages->readPage($page)
     int $base = ($page == 1) ? 100 : 0
     int $type = $bytes->readU8($base)
@@ -128,11 +128,11 @@ while ($head < count($pending)) {
             guard ($child > 0 && $child <= $pageCount) : {
                 throw "SQLite interior child page is outside the image"
             }
-            $pending [] = $child
+            $pending[] = $child
         } : {
             map $payload = JossSQLiteFormat::readVarint($bytes, $cell, false, $end)
-            map $rowid = JossSQLiteFormat::readVarint($bytes, intval($payload ["next"]), true, $end)
-            $rows [] = self::decodeLeafRecord($pages, $bytes, $page, $payload, $rowid)
+            map $rowid = JossSQLiteFormat::readVarint($bytes, intval($payload["next"]), true, $end)
+            $rows[] = self::decodeLeafRecord($pages, $bytes, $page, $payload, $rowid)
         }
         $i++
     }
@@ -141,7 +141,7 @@ while ($head < count($pending)) {
         guard ($right > 0 && $right <= $pageCount) : {
             throw "SQLite rightmost child page is outside the image"
         }
-        $pending [] = $right
+        $pending[] = $right
     }
 }
 return $rows
@@ -157,8 +157,8 @@ private static func cellOffset(JossBytes $bytes, int $pointers, int $contentStar
 
 private static func decodeLeafRecord(JossSQLitePages $pages, JossBytes $bytes, int $page, map $payloadVarint, map $rowidVarint): map {
     int $usable = $pages->usableSize()
-    int $length = $payloadVarint ["value"]
-    int $start = $rowidVarint ["next"]
+    int $length = $payloadVarint["value"]
+    int $start = $rowidVarint["next"]
     guard ($length >= 0 && $length <= $pages->pageCount() * $pages->pageSize()) : {
         throw "SQLite row payload length is outside the image"
     }
@@ -171,8 +171,8 @@ private static func decodeLeafRecord(JossSQLitePages $pages, JossBytes $bytes, i
         self::appendOverflow($pages, $payload, $bytes->readU32BE($start + $local), $length - $local)
     }
     map $record = JossSQLiteRecord::decode($payload)
-    $record ["rowid"] = $rowidVarint ["value"]
-    $record ["page"] = $page
+    $record["rowid"] = $rowidVarint["value"]
+    $record["page"] = $page
     return $record
 }
 
@@ -186,10 +186,10 @@ while ($remaining > 0) {
         throw "SQLite overflow page is outside the image"
     }
     string $key = strval($overflow)
-    guard (!isset($seen [$key])) : {
+    guard (!isset($seen[$key])) : {
         throw "SQLite overflow chain contains a cycle"
     }
-    $seen [$key] = true
+    $seen[$key] = true
     JossBytes $bytes = $pages->readPage($overflow)
     int $chunk = min($remaining, $capacity)
     int $index = 0

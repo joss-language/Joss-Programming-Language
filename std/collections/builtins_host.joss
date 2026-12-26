@@ -25,11 +25,11 @@ public func __joss_builtin_is_numeric(mixed $v): bool {
             $seenDigit = true
             continue
         }
-        ($ch == "." &&!$seenDot &&!$seenExponent) ? {
+        ($ch == "." && !$seenDot && !$seenExponent) ? {
             $seenDot = true
             continue
         }
-        (($ch == "e" || $ch == "E") && $seenDigit &&!$seenExponent) ? {
+        (($ch == "e" || $ch == "E") && $seenDigit && !$seenExponent) ? {
             $seenExponent = true
             $seenDigit = false
             string $sign = substr($s, $i, 1)
@@ -51,7 +51,7 @@ public func __joss_builtin_in_array(mixed $needle, mixed $haystack) : bool {
     string $ns = strval($needle)
     int $i = 0
     while ($i < $n) {
-        (strval($haystack [$i]) == $ns) ? {
+        (strval($haystack[$i]) == $ns) ? {
             return true
         }
         $i = $i + 1
@@ -89,12 +89,12 @@ public func __joss_builtin_array_fill(mixed $offset, mixed $amount, mixed $value
     }
     int $i = 0
     while ($i < $start) {
-        $result [] = null
+        $result[] = null
         $i++
     }
     int $end = $start + $size
     while ($i < $end) {
-        $result [] = $value
+        $result[] = $value
         $i++
     }
     return $result

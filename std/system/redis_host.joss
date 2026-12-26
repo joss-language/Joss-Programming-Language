@@ -100,7 +100,7 @@ private func __joss_redis_request(array<string> $args, bool $session) : string|n
     string $pass = __JossRedisState::$pass
     int $db = __JossRedisState::$db
     string $user = ""
-    ($session ||!__JossRedisState::$manual) ? {
+    ($session || !__JossRedisState::$manual) ? {
         $host = trim(env("REDIS_HOST", "127.0.0.1"))
         ($host == "") ? {
             $host = "127.0.0.1"
@@ -123,9 +123,9 @@ private func __joss_redis_request(array<string> $args, bool $session) : string|n
     ($pass != "") ? {
         array<string> $auth = ["AUTH"]
         ($user != "") ? {
-            $auth [] = $user
+            $auth[] = $user
         }
-        $auth [] = $pass
+        $auth[] = $pass
         (__joss_redis_header($fd, $auth) != "+OK") ? {
             return null
         }
@@ -134,7 +134,7 @@ private func __joss_redis_request(array<string> $args, bool $session) : string|n
         return null
     }
     string $line = __joss_redis_header($fd, $args)
-    ($args [0] == "GET") ? {
+    ($args[0] == "GET") ? {
         ($session && $line == "$-1") ? {
             return ""
         }
@@ -180,8 +180,8 @@ public func __joss_host_Redis_set(string $key, mixed $value, int $ttlSeconds = 0
     }
     array<string> $args = ["SET", $key, strval($value)]
     ($ttlSeconds > 0) ? {
-        $args [] = "EX"
-        $args [] = strval($ttlSeconds)
+        $args[] = "EX"
+        $args[] = strval($ttlSeconds)
     }
     return __joss_redis_request($args, false) == "+OK"
 }

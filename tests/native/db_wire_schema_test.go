@@ -316,10 +316,10 @@ func startMockPGServerWithQueryHandler(
 
 func mockPGEnv(port int, pass string) []string {
 	return []string{
-		"DB=pgsql", "DB_CONNECTION=pgsql", "DB_SSLMODE=disable",
+		"DB=pgsql", "DB_SSLMODE=disable",
 		"DB_HOST=127.0.0.1", fmt.Sprintf("DB_PORT=%d", port),
-		"DB_USERNAME=pguser", "DB_USER=pguser", "DB_PASSWORD=" + pass, "DB_PASS=" + pass,
-		"DB_DATABASE=appdb", "DB_NAME=appdb", "DB_PREFIX=",
+		"DB_USER=pguser", "DB_PASS=" + pass,
+		"DB_NAME=appdb", "PREFIX=",
 	}
 }
 

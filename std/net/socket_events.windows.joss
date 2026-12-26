@@ -47,7 +47,7 @@ private func __joss_worker_tcp_update(int $future, int $token): int {
 }
 
 private func __joss_worker_tcp_cancelled(int $future) : int {
-    return(joss_task_cancel_address() == $future + 40 && joss_channel_event_register(0)) ? 0 : 1
+    return (joss_task_cancel_address() == $future + 40 && joss_channel_event_register(0)) ? 0 : 1
 }
 
 private func __joss_worker_tcp_wait(int $handles) : int {
@@ -63,7 +63,7 @@ private func __joss_worker_tcp_send_once(int $fd, int $address, int $length) : i
     unsafe {
         $result = send($fd, $address, $length, 0)
     }
-    return($result << 32) >> 32
+    return ($result << 32) >> 32
 }
 
 private func __joss_worker_tcp_connect_once(int $fd, int $address, int $length): int {
@@ -71,7 +71,7 @@ private func __joss_worker_tcp_connect_once(int $fd, int $address, int $length):
     unsafe {
         $result = connect($fd, $address, $length)
     }
-    return($result << 32) >> 32
+    return ($result << 32) >> 32
 }
 
 private func __joss_worker_tls(int $socket, int $address, int $size, int $operation): int {
@@ -106,7 +106,7 @@ private func __joss_worker_tcp_dispatch(int $fd, int $address, int $length, int 
             ($op == 3) ? {
                 return __joss_worker_tcp_send_once($fd, $address, $length)
             }
-            return(recv($fd, $address, $length, 0) << 32) >> 32
+            return (recv($fd, $address, $length, 0) << 32) >> 32
         }
     }
     int $work = __joss_alloc_leaf_bytes(32)

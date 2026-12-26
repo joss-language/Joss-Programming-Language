@@ -149,10 +149,10 @@ public func __joss_parse_float(string $text) : float {
                 $power = $power + 1
             }
         } : {
-            ($byte == 46 &&!$point) ? {
+            ($byte == 46 && !$point) ? {
                 $point = true
             } : {
-                ($byte != 95 ||!$previousDigit || $i + 1 >= $end) ? {
+                ($byte != 95 || !$previousDigit || $i + 1 >= $end) ? {
                     break
                 }
                 int $next = __joss_view_byte($text, $i + 1)

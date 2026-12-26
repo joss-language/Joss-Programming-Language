@@ -33,14 +33,14 @@ public class JossMemDiagnostics {
             return false
         }
         bool $above = ($rss >> 20) >= $limitMiB
-        bool $crossed = $above &&!JossMemDiagnostics::$rssWarningActive
+        bool $crossed = $above && !JossMemDiagnostics::$rssWarningActive
         JossMemDiagnostics::$rssWarningActive = $above
         return $crossed
     }
 
     public static func watchTrimLimit(int $rss, int $limitMiB) : bool {
         bool $above = $limitMiB > 0 && ($rss >> 20) >= $limitMiB
-        bool $crossed = $above &&!JossMemDiagnostics::$rssTrimActive
+        bool $crossed = $above && !JossMemDiagnostics::$rssTrimActive
         JossMemDiagnostics::$rssTrimActive = $above
         return $crossed
     }
@@ -132,9 +132,9 @@ public func __joss_host_Memory_sizeOf(mixed $value): int {
 
 public func __joss_host_Memory_snapshot() : map<string, int> {
     var $st = Memory::gcStats()
-    int $gcBytes = isset($st ["bytes_live"]) ? intval($st ["bytes_live"]) : 0
-    int $gcObjs = isset($st ["objects_live"]) ? intval($st ["objects_live"]) : 0
-    int $gcRuns = isset($st ["collections"]) ? intval($st ["collections"]) : 0
+    int $gcBytes = isset($st["bytes_live"]) ? intval($st["bytes_live"]) : 0
+    int $gcObjs = isset($st["objects_live"]) ? intval($st["objects_live"]) : 0
+    int $gcRuns = isset($st["collections"]) ? intval($st["collections"]) : 0
     return {
     "rss_bytes" : Memory::rss(),
     "arena_bytes" : Memory::arenaUsed(),
@@ -145,20 +145,20 @@ public func __joss_host_Memory_snapshot() : map<string, int> {
 }
 
 public func __joss_memory_rss_delta(int $before, int $current): int {
-    return($before > 0 && $current > 0) ? $current - $before : 0
+    return ($before > 0 && $current > 0) ? $current - $before : 0
 }
 
 public func __joss_host_Memory_diff(map<string, int> $before): map<string, int> {
     var $now = __joss_host_Memory_snapshot()
-    int $bRss = isset($before ["rss_bytes"]) ? intval($before ["rss_bytes"]) : 0
-    int $bArena = isset($before ["arena_bytes"]) ? intval($before ["arena_bytes"]) : 0
-    int $bGcb = isset($before ["gc_bytes_live"]) ? intval($before ["gc_bytes_live"]) : 0
-    int $bGco = isset($before ["gc_objects_live"]) ? intval($before ["gc_objects_live"]) : 0
+    int $bRss = isset($before["rss_bytes"]) ? intval($before["rss_bytes"]) : 0
+    int $bArena = isset($before["arena_bytes"]) ? intval($before["arena_bytes"]) : 0
+    int $bGcb = isset($before["gc_bytes_live"]) ? intval($before["gc_bytes_live"]) : 0
+    int $bGco = isset($before["gc_objects_live"]) ? intval($before["gc_objects_live"]) : 0
     return {
-    "rss_delta": __joss_memory_rss_delta($bRss, intval($now ["rss_bytes"])),
-    "arena_delta": intval($now ["arena_bytes"]) - $bArena,
-    "gc_bytes_delta": intval($now ["gc_bytes_live"]) - $bGcb,
-    "gc_objects_delta": intval($now ["gc_objects_live"]) - $bGco
+    "rss_delta": __joss_memory_rss_delta($bRss, intval($now["rss_bytes"])),
+    "arena_delta": intval($now["arena_bytes"]) - $bArena,
+    "gc_bytes_delta": intval($now["gc_bytes_live"]) - $bGcb,
+    "gc_objects_delta": intval($now["gc_objects_live"]) - $bGco
 }
 }
 
@@ -166,9 +166,9 @@ public func __joss_host_Memory_report(): string {
     var $st = Memory::gcStats()
     int $rss = Memory::rss()
     int $arena = Memory::arenaUsed()
-    int $gcObjs = isset($st ["objects_live"]) ? intval($st ["objects_live"]) : 0
-    int $gcBytes = isset($st ["bytes_live"]) ? intval($st ["bytes_live"]) : 0
-    int $gcRuns = isset($st ["collections"]) ? intval($st ["collections"]) : 0
+    int $gcObjs = isset($st["objects_live"]) ? intval($st["objects_live"]) : 0
+    int $gcBytes = isset($st["bytes_live"]) ? intval($st["bytes_live"]) : 0
+    int $gcRuns = isset($st["collections"]) ? intval($st["collections"]) : 0
     float $rssMb = floatval($rss) / 1048576.0
     float $arenaKb = floatval($arena) / 1024.0
     float $gcKb = floatval($gcBytes) / 1024.0
@@ -176,13 +176,13 @@ public func __joss_host_Memory_report(): string {
 }
 
 public func __joss_host_Memory_checkGrowth(map<string, int> $before, int $maxDeltaBytes, string $label = "memory_check"): bool {
-    int $bRss = isset($before ["rss_bytes"]) ? intval($before ["rss_bytes"]) : 0
-    int $bArena = isset($before ["arena_bytes"]) ? intval($before ["arena_bytes"]) : 0
-    int $bGcb = isset($before ["gc_bytes_live"]) ? intval($before ["gc_bytes_live"]) : 0
+    int $bRss = isset($before["rss_bytes"]) ? intval($before["rss_bytes"]) : 0
+    int $bArena = isset($before["arena_bytes"]) ? intval($before["arena_bytes"]) : 0
+    int $bGcb = isset($before["gc_bytes_live"]) ? intval($before["gc_bytes_live"]) : 0
     int $rssDelta = __joss_memory_rss_delta($bRss, Memory::rss())
     int $arenaDelta = Memory::arenaUsed() - $bArena
     var $st = Memory::gcStats()
-    int $gcLive = isset($st ["bytes_live"]) ? intval($st ["bytes_live"]) : 0
+    int $gcLive = isset($st["bytes_live"]) ? intval($st["bytes_live"]) : 0
     int $gcDelta = $gcLive - $bGcb
     (($rssDelta > $maxDeltaBytes) || ($gcDelta > $maxDeltaBytes)) ? {
         cerr("Advertencia ⚠️ se ha detectado falla en la memoria (" . $label . ") en [RSS: " . strval(intval($rssDelta / 1024)) . " KB | GC live: " . strval(intval($gcDelta / 1024)) . " KB | Arena: " . strval(intval($arenaDelta / 1024)) . " KB | Limite: " . strval(intval($maxDeltaBytes / 1024)) . " KB], se está detectando un crecimiento.")

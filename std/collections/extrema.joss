@@ -1,7 +1,7 @@
 // Preserve the original value and type when two arguments compare equal.
 private func __joss_extreme_less(mixed $left, mixed $right): bool {
     (is_null($left)) ? {
-        return!is_null($right)
+        return !is_null($right)
     }
     (is_null($right)) ? {
         return false
@@ -35,11 +35,11 @@ public func __joss_extreme(mixed $items, bool $maximum) : mixed {
     guard (is_array($items) && count($items) > 0) : {
         return $items
     }
-    mixed $best = $items [0]
+    mixed $best = $items[0]
     int $n = count($items)
     int $i = 1
     while ($i < $n) {
-        mixed $next = $items [$i]
+        mixed $next = $items[$i]
         bool $replace = $maximum ? __joss_extreme_less($best, $next) : __joss_extreme_less($next, $best)
         ($replace) ? {
             $best = $next
@@ -54,10 +54,10 @@ public func __joss_extreme_int(array<int> $items, bool $maximum) : mixed {
     guard ($n > 0) : {
         return $items
     }
-    int $best = $items [0]
+    int $best = $items[0]
     int $i = 1
     while ($i < $n) {
-        int $next = $items [$i]
+        int $next = $items[$i]
         (($maximum && $best < $next) || (!$maximum && $next < $best)) ? {
             $best = $next
         }
@@ -71,10 +71,10 @@ public func __joss_extreme_float(array<float> $items, bool $maximum) : mixed {
     guard ($n > 0) : {
         return $items
     }
-    float $best = $items [0]
+    float $best = $items[0]
     int $i = 1
     while ($i < $n) {
-        float $next = $items [$i]
+        float $next = $items[$i]
         (($maximum && $best < $next) || (!$maximum && $next < $best)) ? {
             $best = $next
         }
@@ -88,11 +88,11 @@ public func __joss_extreme_bool(array<bool> $items, bool $maximum) : mixed {
     guard ($n > 0) : {
         return $items
     }
-    bool $best = $items [0]
+    bool $best = $items[0]
     int $i = 1
     while ($i < $n) {
-        bool $next = $items [$i]
-        (($maximum &&!$best && $next) || (!$maximum && $best &&!$next)) ? {
+        bool $next = $items[$i]
+        (($maximum && !$best && $next) || (!$maximum && $best && !$next)) ? {
             $best = $next
         }
         $i++

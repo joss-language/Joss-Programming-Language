@@ -142,7 +142,7 @@ print("HIDDEN_OMITTED:" . strval(!array_key_exists("email", $m)) . "|HAS_NAME:" 
 	}
 
 	cmd := exec.Command(outExe)
-	cmd.Env = append(os.Environ(), "DB_CONNECTION=sqlite", "DB_DATABASE="+dbFileNative)
+	cmd.Env = append(os.Environ(), "DB=sqlite", "DB_PATH="+dbFileNative)
 	nativeRaw, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("native binary failed: %v\noutput:\n%s", err, string(nativeRaw))

@@ -1,7 +1,7 @@
 public func __joss_crud_columns(string $table): array<map> {
     array<map> $columns = []
     foreach (JossDatabaseCatalog::columns($table) as $column) {
-        $columns [] = {"Name": $column->name, "Type": $column->typeName
+        $columns[] = {"Name": $column->name, "Type": $column->typeName
     }
 }
 return $columns

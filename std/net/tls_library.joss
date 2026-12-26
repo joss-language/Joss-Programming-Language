@@ -122,15 +122,15 @@ private func __joss_ssl_load_system_store(int $lib, int $context) : int {
             while ($certCtx != 0) {
                 explicit * int $encPtr = $certCtx
                 int $encRaw = * $encPtr
-                int $encType = ($encRaw << 48) >> 48
+                int $encType = $encRaw & 65535
                 int $derAddr = $certCtx + 8
                 explicit * int $derPtr = $derAddr
                 int $derBase = * $derPtr
                 int $lenAddr = $certCtx + 16
                 explicit * int $lenPtr = $lenAddr
                 int $lenRaw = * $lenPtr
-                int $derLen = ($lenRaw << 32) >> 32
-                (($encType % 2) != 0 && $derBase != 0 && $derLen > 0) ? {
+                int $derLen = $lenRaw & 4294967295
+                (($encType & 1) != 0 && $derBase != 0 && $derLen > 0) ? {
                     explicit * int $ppinPtr = $ppin
                     (* $ppinPtr) = $derBase
                     int $x509 = __joss_ssl_invoke($d2iX509, 0, $ppin, $derLen, 0)
@@ -198,7 +198,7 @@ private func __joss_ssl_hostname(int $lib, int $ssl, string $host): int {
     unsafe {
         $result = __joss_ssl_invoke($entry, $ssl, joss_storage_base($host), 0, 0)
     }
-    return($result << 32) >> 32
+    return ($result << 32) >> 32
 }
 
 private func __joss_ssl_fd(int $lib, int $ssl, int $descriptor): int {
@@ -210,5 +210,5 @@ private func __joss_ssl_fd(int $lib, int $ssl, int $descriptor): int {
     unsafe {
         $result = __joss_ssl_invoke($entry, $ssl, $descriptor, 0, 0)
     }
-    return($result << 32) >> 32
+    return ($result << 32) >> 32
 }

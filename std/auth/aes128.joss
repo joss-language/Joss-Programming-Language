@@ -67,15 +67,15 @@ public class JossAESBlock {
             guard ($byte >= 0 && $byte <= 255) : {
                 throw "Invalid AES key byte"
             }
-            $keys [] = $byte
+            $keys[] = $byte
         }
         int $roundConstant = 1
         int $offset = $width
         while ($offset < $expanded) {
-            int $a = $keys [$offset - 4]
-            int $b = $keys [$offset - 3]
-            int $c = $keys [$offset - 2]
-            int $d = $keys [$offset - 1]
+            int $a = $keys[$offset - 4]
+            int $b = $keys[$offset - 3]
+            int $c = $keys[$offset - 2]
+            int $d = $keys[$offset - 1]
             ($offset % $width == 0) ? {
                 int $previous = $a
                 $a = __joss_bit_xor(self::subByte($b), $roundConstant)
@@ -91,10 +91,10 @@ public class JossAESBlock {
                 $d = self::subByte($d)
             }
             int $back = $offset - $width
-            $keys [] = __joss_bit_xor($keys [$back], $a)
-            $keys [] = __joss_bit_xor($keys [$back + 1], $b)
-            $keys [] = __joss_bit_xor($keys [$back + 2], $c)
-            $keys [] = __joss_bit_xor($keys [$back + 3], $d)
+            $keys[] = __joss_bit_xor($keys[$back], $a)
+            $keys[] = __joss_bit_xor($keys[$back + 1], $b)
+            $keys[] = __joss_bit_xor($keys[$back + 2], $c)
+            $keys[] = __joss_bit_xor($keys[$back + 3], $d)
             $offset += 4
         }
         $this->keys = $keys
@@ -103,15 +103,15 @@ public class JossAESBlock {
     private static func mixColumns(array<int> $block) : void {
         int $offset = 0
         while ($offset < 16) {
-            int $a = $block [$offset]
-            int $b = $block [$offset + 1]
-            int $c = $block [$offset + 2]
-            int $d = $block [$offset + 3]
+            int $a = $block[$offset]
+            int $b = $block[$offset + 1]
+            int $c = $block[$offset + 2]
+            int $d = $block[$offset + 3]
             int $total = __joss_bit_xor(__joss_bit_xor($a, $b), __joss_bit_xor($c, $d))
-            $block [$offset] = __joss_bit_xor(__joss_bit_xor($a, $total), self::xtime(__joss_bit_xor($a, $b)))
-            $block [$offset + 1] = __joss_bit_xor(__joss_bit_xor($b, $total), self::xtime(__joss_bit_xor($b, $c)))
-            $block [$offset + 2] = __joss_bit_xor(__joss_bit_xor($c, $total), self::xtime(__joss_bit_xor($c, $d)))
-            $block [$offset + 3] = __joss_bit_xor(__joss_bit_xor($d, $total), self::xtime(__joss_bit_xor($d, $a)))
+            $block[$offset] = __joss_bit_xor(__joss_bit_xor($a, $total), self::xtime(__joss_bit_xor($a, $b)))
+            $block[$offset + 1] = __joss_bit_xor(__joss_bit_xor($b, $total), self::xtime(__joss_bit_xor($b, $c)))
+            $block[$offset + 2] = __joss_bit_xor(__joss_bit_xor($c, $total), self::xtime(__joss_bit_xor($c, $d)))
+            $block[$offset + 3] = __joss_bit_xor(__joss_bit_xor($d, $total), self::xtime(__joss_bit_xor($d, $a)))
             $offset += 4
         }
     }
@@ -124,11 +124,11 @@ public class JossAESBlock {
         array<int> $keys = $this->keys
         int $i = 0
         while ($i < 16) {
-            int $byte = $input [$i]
+            int $byte = $input[$i]
             guard ($byte >= 0 && $byte <= 255) : {
                 throw "Invalid AES input byte"
             }
-            $state [] = __joss_bit_xor($byte, $keys [$i])
+            $state[] = __joss_bit_xor($byte, $keys[$i])
             $i++
         }
         array<int> $shift = [0, 5, 10, 15, 4, 9, 14, 3, 8, 13, 2, 7, 12, 1, 6, 11]
@@ -137,7 +137,7 @@ public class JossAESBlock {
             array<int> $next = []
             $i = 0
             while ($i < 16) {
-                $next [] = self::subByte($state [$shift [$i]])
+                $next[] = self::subByte($state[$shift[$i]])
                 $i++
             }
             ($round < $this->rounds) ? {
@@ -145,7 +145,7 @@ public class JossAESBlock {
             }
             $i = 0
             while ($i < 16) {
-                $next [$i] = __joss_bit_xor($next [$i], $keys [$round * 16 + $i])
+                $next[$i] = __joss_bit_xor($next[$i], $keys[$round * 16 + $i])
                 $i++
             }
             $state = $next

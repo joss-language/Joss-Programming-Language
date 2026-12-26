@@ -16,11 +16,11 @@ public class JossP256 {
         int $presence = 0
         int $i = 31
         while ($i >= 0) {
-            int $byte = $scalar [$i]
+            int $byte = $scalar[$i]
             guard ($byte >= 0 && $byte <= 255) : {
                 return false
             }
-            $borrow = ($byte - $order [$i] + $borrow) >> 8
+            $borrow = ($byte - $order[$i] + $borrow) >> 8
             $presence = __joss_bit_or($presence, $byte)
             $i--
         }
@@ -83,7 +83,7 @@ public class JossP256 {
         JossP256Point $base2 = self::doubled($base)
         int $i = 0
         while ($i < 256) {
-            int $bit = __joss_bit_and($scalar [$i >> 3] >> (7 - $i % 8), 1)
+            int $bit = __joss_bit_and($scalar[$i >> 3] >> (7 - $i % 8), 1)
             JossP256Point $twice = self::doubled($point)
             $point = self::select($twice, self::addAffine($twice, $base, $base2), 0 - $bit)
             $i++
@@ -97,7 +97,7 @@ public class JossP256 {
     }
 
     private static func decode(array<int> $publicKey): JossP256Point {
-        guard (count($publicKey) == 65 && $publicKey [0] == 4) : {
+        guard (count($publicKey) == 65 && $publicKey[0] == 4) : {
             throw "P-256 requires an uncompressed peer point"
         }
         array<int> $x = JossP256Field::decode($publicKey, 1)
@@ -115,10 +115,10 @@ public class JossP256 {
         JossP256Point $point = self::multiply($scalar, new JossP256Point(JossP256::$baseX, JossP256::$baseY, JossP256Field::one()))
         array<int> $output = [4]
         foreach (JossP256Field::encode($point->x) as $byte) {
-            $output [] = $byte
+            $output[] = $byte
         }
         foreach (JossP256Field::encode($point->y) as $byte) {
-            $output [] = $byte
+            $output[] = $byte
         }
         return $output
     }

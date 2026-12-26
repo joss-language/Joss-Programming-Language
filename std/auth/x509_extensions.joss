@@ -117,13 +117,13 @@ public class JossX509Extensions {
                         $text = $text . chr($byte)
                         $index++
                     }
-                    $this->dns [] = $text
+                    $this->dns[] = $text
                 }
                 135 => {
                     guard ($length == 4 || $length == 16) : {
                         throw "Invalid X.509 IP address length"
                     }
-                    $this->addresses [] = $value->slice($name->value, $length)
+                    $this->addresses[] = $value->slice($name->value, $length)
                 }
                 default => {
                     guard (!$critical) : {
@@ -177,7 +177,7 @@ public class JossX509Extensions {
         }
         JossDERReader $wrapped = $body->children($body->require(163))
         JossDERReader $extensions = $wrapped->children($wrapped->require(48))
-        guard ($wrapped->done() && $body->done() &&!$extensions->done()) : {
+        guard ($wrapped->done() && $body->done() && !$extensions->done()) : {
             throw "Invalid X.509 extension list"
         }
         map<string, bool> $seen = {
@@ -188,7 +188,7 @@ public class JossX509Extensions {
         guard (!array_key_exists($type, $seen)) : {
             throw "Duplicate X.509 certificate extension " . $type
         }
-        $seen [$type] = true
+        $seen[$type] = true
         bool $critical = false
         ($extension->peek() == 1) ? {
             $critical = self::readBoolean($bytes, $extension)

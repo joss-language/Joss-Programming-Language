@@ -41,7 +41,7 @@ public class JossX509Identity {
             return false
         }
         array<string> $labels = explode(".", $host)
-        string $top = $labels [count($labels) - 1]
+        string $top = $labels[count($labels) - 1]
         bool $numeric = true
         int $i = 0
         while ($i < strlen($top)) {
@@ -128,7 +128,7 @@ public class JossX509Identity {
         }
         int $i = 0
         while ($i < count($ip)) {
-            guard ($address->readU8($i) == $ip [$i]) : {
+            guard ($address->readU8($i) == $ip[$i]) : {
                 return false
             }
             $i++

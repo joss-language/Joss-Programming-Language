@@ -23,7 +23,7 @@ public class JossBytes {
         ($b < 0) ? {
             $b = $b + 256
         }
-        $this->data [] = $b
+        $this->data[] = $b
         $this->len = $this->len + 1
     }
 
@@ -35,7 +35,7 @@ public class JossBytes {
         ($b < 0) ? {
             $b = $b + 256
         }
-        $this->data [$offset] = $b
+        $this->data[$offset] = $b
     }
 
     public func writeU16BE(int $v) : void {
@@ -66,13 +66,13 @@ public class JossBytes {
         ($offset < 0 || $offset >= $this->len) ? {
             return 0
         }
-        return $this->data [$offset]
+        return $this->data[$offset]
     }
 
     public func readU16BE(int $offset) : int {
         int $b0 = $this->readU8($offset)
         int $b1 = $this->readU8($offset + 1)
-        return($b0 * 256) + $b1
+        return ($b0 * 256) + $b1
     }
 
     public func readU16LE(int $offset): int {
@@ -86,7 +86,7 @@ public class JossBytes {
         int $b1 = $this->readU8($offset + 1)
         int $b2 = $this->readU8($offset + 2)
         int $b3 = $this->readU8($offset + 3)
-        return($b0 * 16777216) + ($b1 * 65536) + ($b2 * 256) + $b3
+        return ($b0 * 16777216) + ($b1 * 65536) + ($b2 * 256) + $b3
     }
 
     public func readU32LE(int $offset): int {
@@ -104,7 +104,7 @@ public class JossBytes {
         }
         int $i = ($from > 0) ? $from : 0
         while ($i < $this->len) {
-            ($this->data [$i] == $target) ? {
+            ($this->data[$i] == $target) ? {
                 return $i
             }
             $i = $i + 1
@@ -121,7 +121,7 @@ public class JossBytes {
         int $remaining = $this->len - $i
         int $end = ($length >= $remaining) ? $this->len : ($i + $length)
         while ($i < $end) {
-            $out->writeU8($this->data [$i])
+            $out->writeU8($this->data[$i])
             $i = $i + 1
         }
         return $out

@@ -1,7 +1,7 @@
 // RFC 8439 ChaCha20 with a 96-bit nonce and a 32-bit block counter.
 public class JossChaCha20 {
     private static func word(array<int> $bytes, int $index): int {
-        return $bytes [$index] + ($bytes [$index + 1] << 8) + ($bytes [$index + 2] << 16) + ($bytes [$index + 3] << 24)
+        return $bytes[$index] + ($bytes[$index + 1] << 8) + ($bytes[$index + 2] << 16) + ($bytes[$index + 3] << 24)
     }
 
     private static func rotate(int $value, int $shift): int {
@@ -9,20 +9,20 @@ public class JossChaCha20 {
     }
 
     private static func quarter(array<int> $state, int $a, int $b, int $c, int $d): void {
-        $state [$a] = __joss_bit_and($state [$a] + $state [$b], 4294967295)
-        $state [$d] = self::rotate(__joss_bit_xor($state [$d], $state [$a]), 16)
-        $state [$c] = __joss_bit_and($state [$c] + $state [$d], 4294967295)
-        $state [$b] = self::rotate(__joss_bit_xor($state [$b], $state [$c]), 12)
-        $state [$a] = __joss_bit_and($state [$a] + $state [$b], 4294967295)
-        $state [$d] = self::rotate(__joss_bit_xor($state [$d], $state [$a]), 8)
-        $state [$c] = __joss_bit_and($state [$c] + $state [$d], 4294967295)
-        $state [$b] = self::rotate(__joss_bit_xor($state [$b], $state [$c]), 7)
+        $state[$a] = __joss_bit_and($state[$a] + $state[$b], 4294967295)
+        $state[$d] = self::rotate(__joss_bit_xor($state[$d], $state[$a]), 16)
+        $state[$c] = __joss_bit_and($state[$c] + $state[$d], 4294967295)
+        $state[$b] = self::rotate(__joss_bit_xor($state[$b], $state[$c]), 12)
+        $state[$a] = __joss_bit_and($state[$a] + $state[$b], 4294967295)
+        $state[$d] = self::rotate(__joss_bit_xor($state[$d], $state[$a]), 8)
+        $state[$c] = __joss_bit_and($state[$c] + $state[$d], 4294967295)
+        $state[$b] = self::rotate(__joss_bit_xor($state[$b], $state[$c]), 7)
     }
 
     private static func block(array<int> $initial): array<int> {
         array<int> $state = []
         foreach ($initial as $word) {
-            $state [] = $word
+            $state[] = $word
         }
         int $round = 0
         while ($round < 10) {
@@ -39,11 +39,11 @@ public class JossChaCha20 {
         array<int> $bytes = []
         int $index = 0
         while ($index < 16) {
-            int $word = __joss_bit_and($state [$index] + $initial [$index], 4294967295)
-            $bytes [] = __joss_bit_and($word, 255)
-            $bytes [] = __joss_bit_and($word >> 8, 255)
-            $bytes [] = __joss_bit_and($word >> 16, 255)
-            $bytes [] = $word >> 24
+            int $word = __joss_bit_and($state[$index] + $initial[$index], 4294967295)
+            $bytes[] = __joss_bit_and($word, 255)
+            $bytes[] = __joss_bit_and($word >> 8, 255)
+            $bytes[] = __joss_bit_and($word >> 16, 255)
+            $bytes[] = $word >> 24
             $index++
         }
         return $bytes
@@ -70,13 +70,13 @@ public class JossChaCha20 {
         array<int> $state = [1634760805, 857760878, 2036477234, 1797285236]
         int $offset = 0
         while ($offset < 32) {
-            $state [] = self::word($key, $offset)
+            $state[] = self::word($key, $offset)
             $offset += 4
         }
-        $state [] = $counter
-        $state [] = self::word($nonce, 0)
-        $state [] = self::word($nonce, 4)
-        $state [] = self::word($nonce, 8)
+        $state[] = $counter
+        $state[] = self::word($nonce, 0)
+        $state[] = self::word($nonce, 4)
+        $state[] = self::word($nonce, 8)
 
         array<int> $output = []
         $offset = 0
@@ -84,15 +84,15 @@ public class JossChaCha20 {
             array<int> $stream = self::block($state)
             int $index = 0
             while ($index < 64 && $offset < $length) {
-                int $byte = $input [$offset]
+                int $byte = $input[$offset]
                 guard ($byte >= 0 && $byte <= 255) : {
                     throw "Invalid ChaCha20 input byte"
                 }
-                $output [] = __joss_bit_xor($byte, $stream [$index])
+                $output[] = __joss_bit_xor($byte, $stream[$index])
                 $index++
                 $offset++
             }
-            $state [12] = $state [12] + 1
+            $state[12] = $state[12] + 1
         }
         return $output
     }

@@ -24,16 +24,16 @@ public class JossTLS12Connection {
     private func message(JossTLS13Messages $messages, int $expected = - 1): JossBytes {
         while (!$messages->ready()) {
             array<int> $record = $this->io->readRecord()
-            ($record [0] == 21 && count($record) == 7) ? {
-                throw "TLS 1.2 peer sent handshake alert " . strval($record [6])
+            ($record[0] == 21 && count($record) == 7) ? {
+                throw "TLS 1.2 peer sent handshake alert " . strval($record[6])
             }
-            guard ($record [0] == 22) : {
+            guard ($record[0] == 22) : {
                 throw "Expected a plaintext TLS 1.2 handshake record"
             }
             array<int> $bytes = []
             int $index = 5
             while ($index < count($record)) {
-                $bytes [] = $record [$index]
+                $bytes[] = $record[$index]
                 $index++
             }
             $messages->append($bytes)
@@ -47,7 +47,7 @@ public class JossTLS12Connection {
 
     private static func appendTranscript(array<int> $transcript, JossBytes $message): void {
         foreach ($message->data as $byte) {
-            $transcript [] = $byte
+            $transcript[] = $byte
         }
     }
 
@@ -86,14 +86,14 @@ public class JossTLS12Connection {
             self::appendTranscript($transcript, $emptyCertificate)
         }
         array<int> $scalar = __joss_csprng_read32()
-        while ($peer->group == 23 &&!JossP256::validScalar($scalar)) {
+        while ($peer->group == 23 && !JossP256::validScalar($scalar)) {
             $scalar = __joss_csprng_read32()
         }
         array<int> $public = ($peer->group == 29) ? JossX25519::publicKey($scalar) : JossP256::publicKey($scalar)
         array<int> $shared = ($peer->group == 29) ? JossX25519::sharedSecret($scalar, $peer->key) : JossP256::sharedSecret($scalar, $peer->key)
         JossBytes $clientKey = JossTLS12Handshake::clientKey($public)
         foreach (JossTLS12Socket::plain(22, $clientKey->data) as $byte) {
-            $flight [] = $byte
+            $flight[] = $byte
         }
         self::appendTranscript($transcript, $clientKey)
         JossTLS12Keys $keys = new JossTLS12Keys($shared, __joss_sha256_bytes($transcript))
@@ -101,17 +101,17 @@ public class JossTLS12Connection {
         $this->tx = new JossTLS12RecordCipher($traffic->clientKey, $traffic->clientIV)
         $this->rx = new JossTLS12RecordCipher($traffic->serverKey, $traffic->serverIV)
         foreach (JossTLS12Socket::plain(20, [1]) as $byte) {
-            $flight [] = $byte
+            $flight[] = $byte
         }
         JossBytes $finished = JossTLS12Handshake::message(20, $keys->finished(false, __joss_sha256_bytes($transcript)))
         foreach ($this->tx->seal(22, $finished->data) as $byte) {
-            $flight [] = $byte
+            $flight[] = $byte
         }
         $this->io->writeClientFlight($flight)
         self::appendTranscript($transcript, $finished)
 
         array<int> $change = $this->io->readRecord()
-        guard (count($change) == 6 && $change [0] == 20 && $change [5] == 1) : {
+        guard (count($change) == 6 && $change[0] == 20 && $change[5] == 1) : {
             throw "Expected TLS 1.2 ChangeCipherSpec"
         }
         JossTLS12Plaintext $verified = $this->rx->open($this->io->readRecord())
@@ -132,7 +132,7 @@ public class JossTLS12Connection {
         defer joss_req_arena_resume($previousArena)
         array<int> $saved = []
         foreach ($received as $byte) {
-            $saved [] = $byte
+            $saved[] = $byte
         }
         $this->pending = $saved
         $this->offset = 0
@@ -151,7 +151,7 @@ public class JossTLS12Connection {
                 JossTLS12Plaintext $next = $this->rx->open($this->io->readRecord())
                 ($next->type == 21) ? {
                     $this->close()
-                    guard (count($next->content) == 2 && $next->content [1] == 0) : {
+                    guard (count($next->content) == 2 && $next->content[1] == 0) : {
                         throw "TLS 1.2 peer sent an alert"
                     }
                     break
@@ -165,7 +165,7 @@ public class JossTLS12Connection {
                 }
             }
             int $offset = $this->offset
-            $output [] = $this->pending [$offset]
+            $output[] = $this->pending[$offset]
             $this->offset = $offset + 1
         }
         return $output
@@ -179,7 +179,7 @@ public class JossTLS12Connection {
         while ($offset < count($data)) {
             array<int> $fragment = []
             while ($offset < count($data) && count($fragment) < 16384) {
-                $fragment [] = $data [$offset]
+                $fragment[] = $data[$offset]
                 $offset++
             }
             $this->io->writeRecord($this->tx->seal(23, $fragment))

@@ -9,7 +9,7 @@ public class JossZipArchive {
     private array<int> $crcTable = []
 
     public static func extractSelected(string $path, string $dest, array<string> $allowed): bool {
-        guard ($path != "" && $dest != "" &&!file_exists($dest)) : {
+        guard ($path != "" && $dest != "" && !file_exists($dest)) : {
             return false
         }
         try {
@@ -60,14 +60,14 @@ public class JossZipArchive {
                 $v = ($v % 2 == 1) ? __joss_bit_xor($v >> 1, 3988292384) : ($v >> 1)
                 $i++
             }
-            $this->crcTable [] = $v
+            $this->crcTable[] = $v
             $n++
         }
         int $crc = 4294967295
         int $pos = 0
         while ($pos < $size) {
             int $index = __joss_bit_xor($crc % 256, $data->get($pos))
-            $crc = __joss_bit_xor($crc >> 8, $this->crcTable [$index])
+            $crc = __joss_bit_xor($crc >> 8, $this->crcTable[$index])
             $pos++
         }
         return __joss_bit_xor($crc, 4294967295)
@@ -104,8 +104,8 @@ public class JossZipArchive {
     }
     int $digit = 0
     while ($digit < 10) {
-        $reserved ["com" . strval($digit)] = true
-        $reserved ["lpt" . strval($digit)] = true
+        $reserved["com" . strval($digit)] = true
+        $reserved["lpt" . strval($digit)] = true
         $digit++
     }
     int $total = 0
@@ -138,18 +138,18 @@ public class JossZipArchive {
         }
         ($selected) ? {
             int $kind = $this->u16($dir, $at + 40) >> 12
-            guard (($kind == 0 || $kind == 4 || $kind == 8) &&!str_starts_with($name, "/") &&!str_contains($name, "//")) : {
+            guard (($kind == 0 || $kind == 4 || $kind == 8) && !str_starts_with($name, "/") && !str_contains($name, "//")) : {
                 return false
             }
             string $target = $dest
             foreach (explode("/", $name) as $part) {
-                guard ($part != "." && $part != ".." &&!str_ends_with($part, " ") &&!str_ends_with($part, ".")) : {
+                guard ($part != "." && $part != ".." && !str_ends_with($part, " ") && !str_ends_with($part, ".")) : {
                     return false
                 }
                 ($part != "") ? {
                     var $parts = explode(".", strtolower($part))
-                    string $baseName = trim(strval($parts [0] ?? ""))
-                    guard (!isset($reserved [$baseName])) : {
+                    string $baseName = trim(strval($parts[0] ?? ""))
+                    guard (!isset($reserved[$baseName])) : {
                         return false
                     }
                     guard (mkdir($target, 448, true)) : {
@@ -165,7 +165,7 @@ public class JossZipArchive {
             } : {
                 int $bytes = $this->u32($dir, $at + 24)
                 $total = $total + $bytes
-                guard ($bytes <= 134217728 && $total <= 536870912 &&!file_exists($target)) : {
+                guard ($bytes <= 134217728 && $total <= 536870912 && !file_exists($target)) : {
                     return false
                 }
                 guard ($this->entry($file, $dir, $at, $target, $start, $bytes)) : {
@@ -221,7 +221,7 @@ private func entry(map $file, JossBuffer $dir, int $at, string $target, int $end
         return false
     }
     map $sink = __joss_host_FileStream_open($target, "wb")
-    guard (intval($sink ["handle"] ?? 0) != 0) : {
+    guard (intval($sink["handle"] ?? 0) != 0) : {
         return false
     }
     int $sent = __joss_host_FileStream_write($sink, $out->toString())

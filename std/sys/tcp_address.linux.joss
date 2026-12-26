@@ -79,7 +79,7 @@ public class JossLinuxTCP {
         int $word = 0
         int $index = 0
         while ($index < $width) {
-            $word = __joss_bit_or($word, $address [$start + $index] << ($index * 8))
+            $word = __joss_bit_or($word, $address[$start + $index] << ($index * 8))
             $index++
         }
         return $word

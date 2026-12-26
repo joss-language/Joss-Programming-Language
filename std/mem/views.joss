@@ -24,7 +24,7 @@ public class JossIntView {
     public func get(int $index): int {
         __joss_view_range($this->length, $index, 1)
         __joss_view_range(count($this->owner), $this->start, $this->length)
-        return $this->owner [$this->start + $index]
+        return $this->owner[$this->start + $index]
     }
 
     public func subview(int $start, int $length): JossIntView {

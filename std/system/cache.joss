@@ -36,7 +36,7 @@ private static func cloneValue(mixed $value) : mixed {
     (is_array($value)) ? {
         array $copy = []
         foreach ($value as $item) {
-            $copy [] = JossCache::cloneValue($item)
+            $copy[] = JossCache::cloneValue($item)
         }
         return $copy
     }
@@ -46,7 +46,7 @@ private static func cloneValue(mixed $value) : mixed {
     foreach ($value as $key => $item) {
         string $textKey = strval($key)
         string $ownedKey = substr($textKey, 0, strlen($textKey))
-        $copy [$ownedKey] = JossCache::cloneValue($item)
+        $copy[$ownedKey] = JossCache::cloneValue($item)
     }
     return $copy
 }
@@ -67,7 +67,7 @@ return substr($scalar, 0, strlen($scalar))
 }
 
 private static func removeLocked(string $key) : void {
-    int $owner = JossCache::$owners [$key] ?? 0
+    int $owner = JossCache::$owners[$key] ?? 0
     map_delete(JossCache::$store, $key)
     map_delete(JossCache::$expiry, $key)
     map_delete(JossCache::$owners, $key)
@@ -77,10 +77,10 @@ private static func removeLocked(string $key) : void {
 }
 
 private static func hasLocked(string $key) : bool {
-    (!isset(JossCache::$store [$key])) ? {
+    (!isset(JossCache::$store[$key])) ? {
         return false
     }
-    int $expiresAt = JossCache::$expiry [$key] ?? 0
+    int $expiresAt = JossCache::$expiry[$key] ?? 0
     (($expiresAt > 0) && (time() > $expiresAt)) ? {
         JossCache::removeLocked($key)
         return false
@@ -101,9 +101,9 @@ public static func put(string $key, mixed $value, int $ttlSeconds = 0) : bool {
     joss_owned_scope_end($scope)
     bool $previous = joss_req_arena_pause()
     JossCache::removeLocked($key)
-    JossCache::$store [$ownedKey] = $snapshot
-    JossCache::$expiry [$ownedKey] = ($ttlSeconds > 0) ? time() + $ttlSeconds : 0
-    JossCache::$owners [$ownedKey] = $scope
+    JossCache::$store[$ownedKey] = $snapshot
+    JossCache::$expiry[$ownedKey] = ($ttlSeconds > 0) ? time() + $ttlSeconds : 0
+    JossCache::$owners[$ownedKey] = $scope
     joss_req_arena_resume($previous)
     fn_Mutex_unlock($lock)
     return true
@@ -112,7 +112,7 @@ public static func put(string $key, mixed $value, int $ttlSeconds = 0) : bool {
 public static func get(string $key, mixed $defaultValue = null) : mixed {
     int $lock = JossCache::lockHandle()
     fn_Mutex_lock($lock)
-    mixed $result = JossCache::hasLocked($key) ? JossCache::cloneValue(JossCache::$store [$key]) : $defaultValue
+    mixed $result = JossCache::hasLocked($key) ? JossCache::cloneValue(JossCache::$store[$key]) : $defaultValue
     fn_Mutex_unlock($lock)
     return $result
 }

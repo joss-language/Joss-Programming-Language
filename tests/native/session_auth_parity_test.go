@@ -597,10 +597,8 @@ public class Main {
 		cmd := exec.Command(authExe)
 		cmd.Env = append(os.Environ(),
 			"DB=sqlite",
-			"DB_DATABASE="+dbPath,
 			"DB_PATH="+dbPath,
 			"PREFIX=js_",
-			"DB_PREFIX=js_",
 			"JWT_SECRET=espiral3-super-secret-jwt-key-123456",
 			"GITHUB_CLIENT_ID=gh_cid",
 			"GITHUB_CLIENT_SECRET=gh_csec",

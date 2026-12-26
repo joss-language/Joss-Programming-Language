@@ -8,7 +8,7 @@ public class HttpRequestParser {
         }
         bool $transportField = $key == "_path" || $key == "_query" || $key == "_body" || $key == "_error"
         bool $runtimeField = $key == "_ip" || $key == "_tmp_uploads"
-        return!$transportField &&!$runtimeField &&!__joss_host_Request_isInternalField($key)
+        return !$transportField && !$runtimeField && !__joss_host_Request_isInternalField($key)
     }
 
     public static func parse(string $raw) : map {
@@ -28,35 +28,35 @@ public class HttpRequestParser {
 
     mixed $headerEnd = strpos($raw, "\r\n\r\n")
     guard ($headerEnd !== false) : {
-        $request ["_error"] = "malformed_request"
+        $request["_error"] = "malformed_request"
         return $request
     }
 
     int $headerEndIndex = intval($headerEnd)
     string $head = substr($raw, 0, $headerEndIndex)
     string $body = substr($raw, $headerEndIndex + 4)
-    $request ["_body"] = $body
+    $request["_body"] = $body
     var $lines = explode("\r\n", $head)
     guard (count($lines) > 0) : {
-        $request ["_error"] = "missing_request_line"
+        $request["_error"] = "missing_request_line"
         return $request
     }
 
-    var $parts = explode(" ", trim($lines [0]))
+    var $parts = explode(" ", trim($lines[0]))
     guard (count($parts) >= 2) : {
-        $request ["_error"] = "malformed_request_line"
+        $request["_error"] = "malformed_request_line"
         return $request
     }
 
-    $request ["_method"] = strtoupper(trim($parts [0]))
-    string $target = trim($parts [1])
+    $request["_method"] = strtoupper(trim($parts[0]))
+    string $target = trim($parts[1])
     mixed $queryStart = strpos($target, "?")
     ($queryStart !== false) ? {
         int $queryStartIndex = intval($queryStart)
-        $request ["_path"] = substr($target, 0, $queryStartIndex)
-        $request ["_query"] = substr($target, $queryStartIndex + 1)
+        $request["_path"] = substr($target, 0, $queryStartIndex)
+        $request["_query"] = substr($target, $queryStartIndex + 1)
     } : {
-        $request ["_path"] = $target
+        $request["_path"] = $target
     }
 
     var $headers = {
@@ -66,21 +66,21 @@ var $cookies = {
 }
 int $lineIndex = 1
 while ($lineIndex < count($lines)) {
-    string $line = trim($lines [$lineIndex])
+    string $line = trim($lines[$lineIndex])
     mixed $colon = strpos($line, ":")
     ($colon !== false && intval($colon) > 0) ? {
         int $colonIndex = intval($colon)
         string $name = strtolower(trim(substr($line, 0, $colonIndex)))
         string $value = trim(substr($line, $colonIndex + 1))
-        $headers [$name] = $value
+        $headers[$name] = $value
         ($name == "host") ? {
-            $request ["_host"] = $value
+            $request["_host"] = $value
         }
         ($name == "x-forwarded-proto") ? {
-            $request ["_scheme"] = strtolower($value)
+            $request["_scheme"] = strtolower($value)
         }
         ($name == "referer") ? {
-            $request ["_referer"] = $value
+            $request["_referer"] = $value
         }
         ($name == "cookie") ? {
             var $cookiePairs = explode(";", $value)
@@ -90,7 +90,7 @@ while ($lineIndex < count($lines)) {
                     int $equalsIndex = intval($equals)
                     string $cookieName = trim(substr($cookiePair, 0, $equalsIndex))
                     string $cookieValue = trim(substr($cookiePair, $equalsIndex + 1))
-                    $cookies [$cookieName] = $cookieValue
+                    $cookies[$cookieName] = $cookieValue
                 }
             }
         }
@@ -98,10 +98,10 @@ while ($lineIndex < count($lines)) {
     $lineIndex++
 }
 
-$request ["_headers"] = $headers
-$request ["_cookies"] = $cookies
+$request["_headers"] = $headers
+$request["_cookies"] = $cookies
 
-var $queryPairs = explode("&", $request ["_query"])
+var $queryPairs = explode("&", $request["_query"])
 foreach ($queryPairs as $queryPair) {
     mixed $equals = strpos($queryPair, "=")
     ($equals !== false) ? {
@@ -109,19 +109,19 @@ foreach ($queryPairs as $queryPair) {
         string $key = urldecode(substr($queryPair, 0, $equalsIndex))
         string $value = urldecode(substr($queryPair, $equalsIndex + 1))
         (HttpRequestParser::acceptsField($key)) ? {
-            $request [$key] = $value
+            $request[$key] = $value
         }
     }
 }
 
-string $contentType = strtolower($headers ["content-type"] ?? "")
+string $contentType = strtolower($headers["content-type"] ?? "")
 (str_contains($contentType, "application/json")) ? {
     var $jsonPayload = json_decode($body)
     (is_array($jsonPayload) || is_map($jsonPayload)) ? {
         foreach ($jsonPayload as $key => $value) {
             string $name = strval($key)
             (HttpRequestParser::acceptsField($name)) ? {
-                $request [$name] = $value
+                $request[$name] = $value
             }
         }
     }
@@ -136,7 +136,7 @@ string $contentType = strtolower($headers ["content-type"] ?? "")
             string $key = urldecode(substr($formPair, 0, $equalsIndex))
             string $value = urldecode(substr($formPair, $equalsIndex + 1))
             (HttpRequestParser::acceptsField($key)) ? {
-                $request [$key] = $value
+                $request[$key] = $value
             }
         }
     }
@@ -178,7 +178,7 @@ public func __joss_host_Request_root() : string {
 public func __joss_host_Request_cookie(string $key, mixed $defaultValue = "") : mixed {
     map $cookies = Request::input("_cookies", {
 })
-return $cookies [$key] ?? $defaultValue
+return $cookies[$key] ?? $defaultValue
 }
 
 public func __joss_host_Request_header(string $key) : string {
@@ -189,7 +189,7 @@ public func __joss_host_Request_header(string $key) : string {
     map $headers = Request::input("_headers", {
 })
 string $normalized = strtolower($key)
-mixed $normalizedValue = $headers [$normalized] ?? null
+mixed $normalizedValue = $headers[$normalized] ?? null
 ($normalizedValue !== null) ? {
     return strval($normalizedValue)
 }
@@ -204,7 +204,7 @@ return ""
 public func __joss_host_Request_method() : string {
     mixed $missing = "__JOSS_REQUEST_CONTEXT_MISSING__"
     mixed $method = Request::input("_method", $missing)
-    return($method == $missing) ? "GET" : strval($method)
+    return ($method == $missing) ? "GET" : strval($method)
 }
 
 public func __joss_host_Request_isMethod(string $expected) : bool {
@@ -231,7 +231,7 @@ public func __joss_host_Request_path() : string {
         return strval($url)
     }
     mixed $uri = Request::input("_uri", "")
-    return(strval($uri) != "") ? strval($uri) : "/"
+    return (strval($uri) != "") ? strval($uri) : "/"
 }
 
 public func __joss_host_Request_url() : string {
@@ -261,7 +261,7 @@ public func __joss_host_Request_useragent() : string {
 public func __joss_host_Request_bearerToken() : string {
     mixed $header = Request::header("Authorization")
     string $value = strval($header ?? "")
-    return(str_starts_with($value, "Bearer ")) ? substr($value, 7) : ((str_starts_with($value, "bearer ")) ? substr($value, 7) : "")
+    return (str_starts_with($value, "Bearer ")) ? substr($value, 7) : ((str_starts_with($value, "bearer ")) ? substr($value, 7) : "")
 }
 
 public func __joss_host_Request_bearertoken() : string {
@@ -276,7 +276,7 @@ public func __joss_host_Request_has(string $key) : bool {
 public func __joss_host_Request_file(string $key) : mixed {
     map $files = Request::input("_files", {
 })
-return $files [$key] ?? null
+return $files[$key] ?? null
 }
 
 public func __joss_host_Request_hasFile(string $key) : bool {
@@ -298,7 +298,7 @@ map $result = {
 }
 foreach ($fields as $key => $value) {
     (__joss_host_Request_isInternalField(strval($key)) == false) ? {
-        $result [$key] = $value
+        $result[$key] = $value
     }
 }
 return $result
@@ -309,15 +309,15 @@ public func __joss_host_Request_except(mixed $excludedKeys) : map {
     map $excluded = {
 }
 foreach ($excludedKeys as $key) {
-    $excluded [strval($key)] = true
+    $excluded[strval($key)] = true
 }
 map $result = {
 }
 foreach ($fields as $key => $value) {
-    ($excluded [strval($key)] ?? false) ? {
+    ($excluded[strval($key)] ?? false) ? {
         continue
     }
-    $result [$key] = $value
+    $result[$key] = $value
 }
 return $result
 }

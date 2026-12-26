@@ -17,6 +17,8 @@ func (r *Runtime) evaluateNumericInfix(expression *parser.InfixExpression, left,
 		switch expression.Operator {
 		// Match the low six count bits and signed right shift of both
 		// native 64-bit targets. Stream operators were handled earlier.
+		case "&":
+			return leftInteger & rightInteger, true
 		case "<<":
 			return leftInteger << (uint64(rightInteger) & 63), true
 		case ">>":

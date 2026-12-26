@@ -357,7 +357,7 @@ public class JossDecimalArithmetic {
     }
 
     public static func add(JossDecimalParts $left, JossDecimalParts $right, bool $subtract) : JossDecimalParts {
-        int $scale = $left->scale > $right->scale ? $left->scale : $right->scale
+        int $scale = $left->scale > $right->scale? $left->scale : $right->scale
         string $a = $left->digits == "0" ? "0" : $left->digits . JossDecimalArithmetic::zeros($scale - $left->scale)
         string $b = $right->digits == "0" ? "0" : $right->digits . JossDecimalArithmetic::zeros($scale - $right->scale)
         bool $negative = $left->negative
@@ -386,7 +386,7 @@ public class JossDecimalArithmetic {
         array<int> $columns = []
         int $i = 0
         while ($i < $size) {
-            $columns [] = 0
+            $columns[] = 0
             $i = $i + 1
         }
         $i = $aLength - 1
@@ -396,10 +396,10 @@ public class JossDecimalArithmetic {
             while ($j >= 0) {
                 int $b = __joss_string_byte_at($right->digits, $j) - 48
                 int $slot = $i + $j + 1
-                int $column = $columns [$slot] + $a * $b
+                int $column = $columns[$slot] + $a * $b
                 int $digit = $column % 10
-                $columns [$slot] = $digit
-                $columns [$slot - 1] = $columns [$slot - 1] + intval(($column - $digit) / 10)
+                $columns[$slot] = $digit
+                $columns[$slot - 1] = $columns[$slot - 1] + intval(($column - $digit) / 10)
                 $j = $j - 1
             }
             $i = $i - 1
@@ -447,7 +447,7 @@ public class JossDecimalArithmetic {
             $i = $i + 1
         }
         ($remainderOnly) ? {
-            int $remainderScale = $left->scale > $right->scale ? $left->scale : $right->scale
+            int $remainderScale = $left->scale > $right->scale? $left->scale : $right->scale
             return JossDecimalArithmetic::normalize($remainder, $remainderScale, $left->negative)
         }
         $quotient = JossDecimalArithmetic::cleanMagnitude($quotient)

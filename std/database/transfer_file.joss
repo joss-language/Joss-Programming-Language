@@ -17,7 +17,7 @@ public class JossDatabaseTransfer {
         array<string> $tables = []
         foreach (JossDatabaseCatalog::tables() as $table) {
             ($table != $prefix . "migration" && $table != $prefix . "cron") ? {
-                $tables [] = $table
+                $tables[] = $table
             }
         }
         foreach (JossDatabaseCatalog::copyOrder($tables) as $table) {
@@ -26,7 +26,7 @@ public class JossDatabaseTransfer {
         }
         foreach ($columns as $column) {
             (!$column->generated) ? {
-                $binaryColumns [$column->name] = JossDatabaseCopySource::binary($column->typeName, $driver)
+                $binaryColumns[$column->name] = JossDatabaseCopySource::binary($column->typeName, $driver)
             }
         }
         self::write($file, {"kind" : "table", "name" : $table, "binary": $binaryColumns
@@ -75,8 +75,8 @@ public static func restoreSnapshot(string $path): int {
     bool $transaction = false
     try {
         map $header = self::read($file)
-        string $format = strval($header ["kind"])
-        int $version = intval($header ["version"])
+        string $format = strval($header["kind"])
+        int $version = intval($header["version"])
         guard ($format == "grandb-copy") : {
             throw "GranDB transfer format is not supported"
         }
@@ -107,12 +107,12 @@ private static func restoreFrames(map $file, string $driver) : int {
     array<string> $tables = []
     while (true) {
         map $frame = self::read($file)
-        mixed $kind = $frame ["kind"]
+        mixed $kind = $frame["kind"]
         ($kind === "row") ? {
             guard (strlen($table) > 0) : {
                 throw "GranDB transfer row arrived before a table"
             }
-            mixed $values = $frame ["values"]
+            mixed $values = $frame["values"]
             guard (is_map($values)) : {
                 throw "GranDB transfer row values must be a map for table " . $table . " (kind " . strval(__joss_value_kind($values)) . ")"
             }
@@ -120,7 +120,7 @@ private static func restoreFrames(map $file, string $driver) : int {
                 $total++
                 continue
             }
-            $rows [] = $values
+            $rows[] = $values
             (count($rows) == 32) ? {
                 $total = $total + JossDatabaseCopyTarget::writePage($table, $columns, $rows)
                 $rows = []
@@ -132,19 +132,19 @@ private static func restoreFrames(map $file, string $driver) : int {
             $rows = []
         }
         ($kind === "end") ? {
-            guard (intval($frame ["count"]) == $total && __joss_host_StreamReader_readLine($file) === null) : {
+            guard (intval($frame["count"]) == $total && __joss_host_StreamReader_readLine($file) === null) : {
                 throw "GranDB transfer row count or end marker is invalid"
             }
             break
         }
-        guard ($kind === "table" && is_string($frame ["name"])) : {
+        guard ($kind === "table" && is_string($frame["name"])) : {
             throw "GranDB transfer frame is invalid"
         }
-        $table = strval($frame ["name"])
-        $tables [] = $table
+        $table = strval($frame["name"])
+        $tables[] = $table
         JossDatabaseCopySource::quote($table, $driver)
         $columns = JossDatabaseCatalog::columns($table)
-        self::checkColumns($table, $columns, $frame ["binary"], $driver)
+        self::checkColumns($table, $columns, $frame["binary"], $driver)
     }
     ($driver == "postgres") ? {
         foreach ($tables as $imported) {
@@ -158,8 +158,8 @@ private static func isExistingFrameworkSeed(string $table, array<JossDatabaseCol
     guard ($table == __joss_schema_prefixed_table("roles") && count($columns) == 2) : {
         return false
     }
-    string $id = strval($row ["id"])
-    string $name = strval($row ["name"])
+    string $id = strval($row["id"])
+    string $name = strval($row["name"])
     guard (($id == "1" && $name == "admin") || ($id == "2" && $name == "client")) : {
         return false
     }
@@ -177,7 +177,7 @@ private static func checkColumns(string $table, array<JossDatabaseColumn> $colum
             continue
         }
         bool $targetBinary = JossDatabaseCopySource::binary($column->typeName, $driver)
-        guard (array_key_exists($column->name, $types) && $types [$column->name] === $targetBinary) : {
+        guard (array_key_exists($column->name, $types) && $types[$column->name] === $targetBinary) : {
             throw "GranDB transfer found an incompatible destination column: " . $table . "." . $column->name
         }
         $checked++
@@ -225,7 +225,7 @@ private static func write(map $file, map $frame) : void {
 }
 
 private static func read(map $file) : map {
-    string ? $line = __joss_host_StreamReader_readLine($file)
+    string? $line = __joss_host_StreamReader_readLine($file)
     guard ($line !== null && strlen($line) > 0) : {
         throw "GranDB transfer ended before its final marker"
     }

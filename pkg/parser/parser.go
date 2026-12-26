@@ -43,6 +43,7 @@ var precedences = map[TokenType]int{
 	SLASH:                PRODUCT,
 	ASTERISK:             PRODUCT,
 	PERCENT:              PRODUCT,
+	AMPERSAND:            PRODUCT,
 	AND:                  LOGICAL_AND,
 	OR:                   LOGICAL_OR,
 	LT:                   LESSGREATER,
@@ -129,6 +130,7 @@ func NewParser(l *Lexer) *Parser {
 	p.registerInfix(SLASH, p.parseInfixExpression)
 	p.registerInfix(ASTERISK, p.parseInfixExpression)
 	p.registerInfix(PERCENT, p.parseInfixExpression)
+	p.registerInfix(AMPERSAND, p.parseInfixExpression)
 	p.registerInfix(AND, p.parseInfixExpression)
 	p.registerInfix(OR, p.parseInfixExpression)
 	p.registerInfix(LT, p.parseInfixExpression)

@@ -228,9 +228,10 @@ func (f *Formatter) formatTokens() string {
 			continue
 		}
 
-		// Track ternaries
+		// Track ternaries (skip nullable type suffixes like `User? $u` or `func f(): string? {`)
+		isNullableQ := tok.Kind == TokDelimiter && tok.Text == "?" && isNullableQuestion(f.prevTok, f.peek())
 		wasInTernary := ternaryPending > 0
-		if tok.Kind == TokDelimiter && tok.Text == "?" {
+		if tok.Kind == TokDelimiter && tok.Text == "?" && !isNullableQ {
 			ternaryPending++
 		}
 		if tok.Kind == TokDelimiter && tok.Text == ":" && ternaryPending > 0 {
@@ -247,9 +248,9 @@ func (f *Formatter) formatTokens() string {
 		// Ensure indentation at start of line
 		f.writeIndent(tok)
 
-		// Generic bracket tracking: array<int>, map<string, User>
+		// Generic bracket tracking: array<int>, map<string, User>, own<JossBuffer>, slice<u8>
 		if tok.Kind == TokOperator && tok.Text == "<" {
-			if f.prevTok.Kind == TokIdent && (f.prevTok.Text == "array" || f.prevTok.Text == "map") {
+			if f.prevTok.Kind == TokIdent && isGenericTypeName(f.prevTok.Text) {
 				inGenericBrackets++
 				f.out.WriteString("<")
 				f.tokensOnLine++
@@ -310,6 +311,34 @@ func (f *Formatter) isBlockOpen(tok Token) bool {
 	return parser.IsDeclarationKeyword(f.prevTok.Text) || f.prevTok.Kind == TokIdent
 }
 
+func isGenericTypeName(name string) bool {
+	switch name {
+	case "array", "map", "own", "slice", "Future", "Channel", "Result", "Option", "Box":
+		return true
+	default:
+		return false
+	}
+}
+
+func isNullableQuestion(prev, next Token) bool {
+	if prev.Kind != TokIdent || parser.IsControlKeyword(prev.Text) {
+		return false
+	}
+	if prev.Text == "true" || prev.Text == "false" || prev.Text == "null" {
+		return false
+	}
+	if next.Kind == TokVar {
+		return true
+	}
+	if next.Kind == TokDelimiter {
+		switch next.Text {
+		case ",", ")", ";", ">", "{":
+			return true
+		}
+	}
+	return false
+}
+
 func shouldSpaceBefore(curr, prev, next Token, inGenerics int, inTernary bool) bool {
 	if prev.Kind == TokDelimiter {
 		if prev.Text == "(" || prev.Text == "[" || prev.Text == "{" {
@@ -323,12 +352,17 @@ func shouldSpaceBefore(curr, prev, next Token, inGenerics int, inTernary bool) b
 	if curr.Kind == TokDelimiter {
 		if curr.Text == "(" {
 			if prev.Kind == TokIdent {
-				if parser.IsControlKeyword(prev.Text) || prev.Text == "if" {
+				if parser.IsControlKeyword(prev.Text) || prev.Text == "if" || prev.Text == "return" {
 					return true
 				}
 				return false
 			}
 			if prev.Kind == TokVar {
+				return false
+			}
+		}
+		if curr.Text == "[" {
+			if prev.Kind == TokVar || prev.Kind == TokIdent || (prev.Kind == TokDelimiter && (prev.Text == "]" || prev.Text == ")")) {
 				return false
 			}
 		}
@@ -351,6 +385,9 @@ func shouldSpaceBefore(curr, prev, next Token, inGenerics int, inTernary bool) b
 			return true
 		}
 		if curr.Text == "?" {
+			if isNullableQuestion(prev, next) {
+				return false
+			}
 			return true
 		}
 	}
@@ -364,7 +401,13 @@ func shouldSpaceBefore(curr, prev, next Token, inGenerics int, inTernary bool) b
 			return false
 		}
 		if curr.Text == "!" {
-			return false
+			if prev.Kind == TokDelimiter && (prev.Text == "(" || prev.Text == "[" || prev.Text == "{") {
+				return false
+			}
+			if prev.Kind == TokOperator && prev.Text == "!" {
+				return false
+			}
+			return true
 		}
 		// Type union: User|null, string|int
 		if curr.Text == "|" && prev.Kind == TokIdent && next.Kind == TokIdent {

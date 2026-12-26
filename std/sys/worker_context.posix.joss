@@ -41,7 +41,7 @@ public func __joss_worker_key_new(): int {
         explicit * int $out = & $key
         $status = pthread_key_create($out, 0)
     }
-    return($status == 0) ? $key + 1 : 0
+    return ($status == 0) ? $key + 1 : 0
 }
 
 public func __joss_worker_context_set(int $key, int $context): bool {
@@ -49,7 +49,7 @@ public func __joss_worker_context_set(int $key, int $context): bool {
 }
 
 public func __joss_worker_context_get(int $key): int {
-    return($key > 0) ? pthread_getspecific($key - 1) : 0
+    return ($key > 0) ? pthread_getspecific($key - 1) : 0
 }
 
 public func __joss_worker_key_free(int $key): bool {

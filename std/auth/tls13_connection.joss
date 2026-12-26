@@ -43,7 +43,7 @@ public class JossTLS13Connection {
 
     private static func appendTranscript(array<int> $transcript, JossBytes $message): void {
         foreach ($message->data as $byte) {
-            $transcript [] = $byte
+            $transcript[] = $byte
         }
     }
 
@@ -102,7 +102,7 @@ public class JossTLS13Connection {
             array<int> $emptyCertificate = [11, 0, 0, 4, 0, 0, 0, 0]
             $this->io->writeEncrypted($clientCipher, 22, $emptyCertificate)
             foreach ($emptyCertificate as $byte) {
-                $transcript [] = $byte
+                $transcript[] = $byte
             }
             $hash = __joss_sha256_bytes($transcript)
         }
@@ -155,16 +155,16 @@ public class JossTLS13Connection {
             }
             ($record->type == 21) ? {
                 $this->close()
-                guard (count($record->content) == 2 && $record->content [1] == 0) : {
+                guard (count($record->content) == 2 && $record->content[1] == 0) : {
                     throw "TLS peer sent an alert"
                 }
-                return []
+                return[]
             }
             (count($record->content) > 0) ? {
                 return $record->content
             }
         }
-        return []
+        return[]
     }
 
     private func storePending(array<int> $received) : void {
@@ -172,7 +172,7 @@ public class JossTLS13Connection {
         defer joss_req_arena_resume($previousArena)
         array<int> $retained = []
         foreach ($received as $byte) {
-            $retained [] = $byte
+            $retained[] = $byte
         }
         $this->pending = $retained
         $this->pendingOffset = 0
@@ -191,7 +191,7 @@ public class JossTLS13Connection {
                 }
             }
             int $offset = $this->pendingOffset
-            $output [] = $this->pending [$offset]
+            $output[] = $this->pending[$offset]
             $this->pendingOffset = $offset + 1
         }
         return $output
@@ -205,7 +205,7 @@ public class JossTLS13Connection {
         while ($offset < count($data)) {
             array<int> $fragment = []
             while ($offset < count($data) && count($fragment) < 16384) {
-                $fragment [] = $data [$offset]
+                $fragment[] = $data[$offset]
                 $offset++
             }
             $this->io->writeEncrypted($this->tx, 23, $fragment)

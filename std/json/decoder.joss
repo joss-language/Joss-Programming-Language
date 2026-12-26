@@ -2,7 +2,7 @@
 // the same parser and value construction rules.
 public class JSONDecoder {
     public static func decode(string $source): mixed {
-        JossRequestMetrics ? $trace = JossRequestMetrics::$active
+        JossRequestMetrics? $trace = JossRequestMetrics::$active
         ($trace == null) ? {
             return JSONDecoder::decodeInput($source, false)
         }
@@ -18,7 +18,7 @@ public class JSONDecoder {
 
     // Preserve trim's outer ASCII whitespace set. Inside JSON only the four
     // JSON whitespace bytes are permitted. All positions are byte offsets.
-    private static func outerSpace(int $b) : bool {
+    private static func outerSpace(int $b): bool {
         return $b == 32 || ($b >= 9 && $b <= 13)
     }
 
@@ -42,7 +42,7 @@ public class JSONDecoder {
     }
     mixed $value = JSONDecoder::parseValue($input, $state, $length)
     JSONDecoder::skipWhitespace($input, $state, $length)
-    ($state ["invalid"] == true || intval($state ["index"]) != $length) ? {
+    ($state["invalid"] == true || intval($state["index"]) != $length) ? {
         return null
     }
     ($verify) ? {
@@ -52,7 +52,7 @@ public class JSONDecoder {
 }
 
 private static func skipWhitespace(JossByteView $source, map $state, int $length) : void {
-    int $idx = intval($state ["index"])
+    int $idx = intval($state["index"])
     while ($idx < $length) {
         int $b = $source->byteOrZero($idx)
         ($b == 32 || $b == 9 || $b == 13 || $b == 10) ? {
@@ -61,14 +61,14 @@ private static func skipWhitespace(JossByteView $source, map $state, int $length
             break
         }
     }
-    $state ["index"] = $idx
+    $state["index"] = $idx
 }
 
 private static func parseValue(JossByteView $source, map $state, int $length) : mixed {
     JSONDecoder::skipWhitespace($source, $state, $length)
-    int $index = intval($state ["index"])
+    int $index = intval($state["index"])
     ($index >= $length) ? {
-        $state ["invalid"] = true
+        $state["invalid"] = true
         return null
     }
     int $b = $source->byteOrZero($index)
@@ -94,104 +94,104 @@ private static func parseValue(JossByteView $source, map $state, int $length) : 
 }
 
 private static func parseLiteral(JossByteView $source, map $state, int $length, string $literal, mixed $value) : mixed {
-    int $index = intval($state ["index"])
+    int $index = intval($state["index"])
     int $literalLength = strlen($literal)
     ($index + $literalLength > $length) ? {
-        $state ["invalid"] = true
+        $state["invalid"] = true
         return null
     }
     int $i = 0
     while ($i < $literalLength) {
         ($source->byteOrZero($index + $i) != __joss_string_byte_at($literal, $i)) ? {
-            $state ["invalid"] = true
+            $state["invalid"] = true
             return null
         }
         $i = $i + 1
     }
-    $state ["index"] = $index + $literalLength
+    $state["index"] = $index + $literalLength
     return $value
 }
 
 private static func parseObject(JossByteView $source, map $state, int $length) : mixed {
-    $state ["index"] = intval($state ["index"]) + 1
+    $state["index"] = intval($state["index"]) + 1
     JSONDecoder::skipWhitespace($source, $state, $length)
     map $result = {
 }
-($source->byteOrZero(intval($state ["index"])) == 125) ? {
-    $state ["index"] = intval($state ["index"]) + 1
+($source->byteOrZero(intval($state["index"])) == 125) ? {
+    $state["index"] = intval($state["index"]) + 1
     return $result
 }
 
-while (intval($state ["index"]) < $length && $state ["invalid"] != true) {
+while (intval($state["index"]) < $length && $state["invalid"] != true) {
     mixed $keyValue = JSONDecoder::parseString($source, $state, $length)
     ($keyValue === null) ? {
-        $state ["invalid"] = true
+        $state["invalid"] = true
         return null
     }
     JSONDecoder::skipWhitespace($source, $state, $length)
-    ($source->byteOrZero(intval($state ["index"])) != 58) ? {
-        $state ["invalid"] = true
+    ($source->byteOrZero(intval($state["index"])) != 58) ? {
+        $state["invalid"] = true
         return null
     }
-    $state ["index"] = intval($state ["index"]) + 1
+    $state["index"] = intval($state["index"]) + 1
     mixed $value = JSONDecoder::parseValue($source, $state, $length)
-    ($state ["invalid"] == true) ? {
+    ($state["invalid"] == true) ? {
         return null
     }
-    $result [strval($keyValue)] = $value
+    $result[strval($keyValue)] = $value
     JSONDecoder::skipWhitespace($source, $state, $length)
-    int $sep = $source->byteOrZero(intval($state ["index"]))
+    int $sep = $source->byteOrZero(intval($state["index"]))
     ($sep == 125) ? {
-        $state ["index"] = intval($state ["index"]) + 1
+        $state["index"] = intval($state["index"]) + 1
         return $result
     }
     ($sep != 44) ? {
-        $state ["invalid"] = true
+        $state["invalid"] = true
         return null
     }
-    $state ["index"] = intval($state ["index"]) + 1
+    $state["index"] = intval($state["index"]) + 1
     JSONDecoder::skipWhitespace($source, $state, $length)
 }
-$state ["invalid"] = true
+$state["invalid"] = true
 return null
 }
 
 private static func parseArray(JossByteView $source, map $state, int $length) : mixed {
-    $state ["index"] = intval($state ["index"]) + 1
+    $state["index"] = intval($state["index"]) + 1
     JSONDecoder::skipWhitespace($source, $state, $length)
     array<mixed> $result = []
-    ($source->byteOrZero(intval($state ["index"])) == 93) ? {
-        $state ["index"] = intval($state ["index"]) + 1
+    ($source->byteOrZero(intval($state["index"])) == 93) ? {
+        $state["index"] = intval($state["index"]) + 1
         return $result
     }
 
-    while (intval($state ["index"]) < $length && $state ["invalid"] != true) {
+    while (intval($state["index"]) < $length && $state["invalid"] != true) {
         mixed $value = JSONDecoder::parseValue($source, $state, $length)
-        ($state ["invalid"] == true) ? {
+        ($state["invalid"] == true) ? {
             return null
         }
-        $result [] = $value
+        $result[] = $value
         JSONDecoder::skipWhitespace($source, $state, $length)
-        int $sep = $source->byteOrZero(intval($state ["index"]))
+        int $sep = $source->byteOrZero(intval($state["index"]))
         ($sep == 93) ? {
-            $state ["index"] = intval($state ["index"]) + 1
+            $state["index"] = intval($state["index"]) + 1
             return $result
         }
         ($sep != 44) ? {
-            $state ["invalid"] = true
+            $state["invalid"] = true
             return null
         }
-        $state ["index"] = intval($state ["index"]) + 1
+        $state["index"] = intval($state["index"]) + 1
         JSONDecoder::skipWhitespace($source, $state, $length)
     }
-    $state ["invalid"] = true
+    $state["invalid"] = true
     return null
 }
 
 private static func parseString(JossByteView $source, map $state, int $length) : mixed {
-    int $idx = intval($state ["index"])
+    int $idx = intval($state["index"])
     ($source->byteOrZero($idx) != 34) ? {
-        $state ["invalid"] = true
+        $state["invalid"] = true
         return null
     }
     $idx = $idx + 1
@@ -200,11 +200,11 @@ private static func parseString(JossByteView $source, map $state, int $length) :
     while ($idx < $length) {
         int $next = $source->byteOrZero($idx)
         ($next == 34) ? {
-            $state ["index"] = $idx + 1
+            $state["index"] = $idx + 1
             return $source->snapshot($start, $idx - $start)
         }
         ($next < 32) ? {
-            $state ["invalid"] = true
+            $state["invalid"] = true
             return null
         }
         ($next == 92) ? {
@@ -223,16 +223,16 @@ private static func parseString(JossByteView $source, map $state, int $length) :
         int $b = $source->byteOrZero($idx)
         $idx = $idx + 1
         ($b == 34) ? {
-            $state ["index"] = $idx
+            $state["index"] = $idx
             return $out->toString()
         }
         ($b < 32) ? {
-            $state ["invalid"] = true
+            $state["invalid"] = true
             return null
         }
         ($b == 92) ? {
             ($idx >= $length) ? {
-                $state ["invalid"] = true
+                $state["invalid"] = true
                 return null
             }
             int $esc = $source->byteOrZero($idx)
@@ -262,29 +262,29 @@ private static func parseString(JossByteView $source, map $state, int $length) :
                                             $out->appendString("\t")
                                         } : {
                                             ($esc == 117) ? {
-                                                $state ["index"] = $idx
+                                                $state["index"] = $idx
                                                 int $codepoint = JSONDecoder::parseHex4($source, $state, $length)
                                                 ($codepoint < 0) ? {
-                                                    $state ["invalid"] = true
+                                                    $state["invalid"] = true
                                                     return null
                                                 }
-                                                $idx = intval($state ["index"])
+                                                $idx = intval($state["index"])
                                                 ($codepoint >= 55296 && $codepoint <= 56319) ? {
                                                     ($idx + 1 >= $length || $source->byteOrZero($idx) != 92 || $source->byteOrZero($idx + 1) != 117) ? {
-                                                        $state ["invalid"] = true
+                                                        $state["invalid"] = true
                                                         return null
                                                     }
-                                                    $state ["index"] = $idx + 2
+                                                    $state["index"] = $idx + 2
                                                     int $low = JSONDecoder::parseHex4($source, $state, $length)
                                                     ($low < 56320 || $low > 57343) ? {
-                                                        $state ["invalid"] = true
+                                                        $state["invalid"] = true
                                                         return null
                                                     }
-                                                    $idx = intval($state ["index"])
+                                                    $idx = intval($state["index"])
                                                     $codepoint = 65536 + (($codepoint - 55296) * 1024) + ($low - 56320)
                                                 } : {
                                                     ($codepoint >= 56320 && $codepoint <= 57343) ? {
-                                                        $state ["invalid"] = true
+                                                        $state["invalid"] = true
                                                         return null
                                                     }
                                                 }
@@ -292,7 +292,7 @@ private static func parseString(JossByteView $source, map $state, int $length) :
                                                     $out->appendByte($octet)
                                                 }
                                             } : {
-                                                $state ["invalid"] = true
+                                                $state["invalid"] = true
                                                 return null
                                             }
                                         }
@@ -307,14 +307,14 @@ private static func parseString(JossByteView $source, map $state, int $length) :
             $out->appendByte($b)
         }
     }
-    $state ["invalid"] = true
+    $state["invalid"] = true
     return null
 }
 
 private static func parseHex4(JossByteView $source, map $state, int $length) : int {
     int $value = 0
     int $digit = 0
-    int $idx = intval($state ["index"])
+    int $idx = intval($state["index"])
     while ($digit < 4) {
         ($idx >= $length) ? {
             return - 1
@@ -328,7 +328,7 @@ private static func parseHex4(JossByteView $source, map $state, int $length) : i
         $idx = $idx + 1
         $digit = $digit + 1
     }
-    $state ["index"] = $idx
+    $state["index"] = $idx
     return $value
 }
 
@@ -346,7 +346,7 @@ private static func hexDigitByte(int $b) : int {
 }
 
 private static func parseNumber(JossByteView $source, map $state, int $length) : mixed {
-    int $index = intval($state ["index"])
+    int $index = intval($state["index"])
     int $start = $index
     bool $negative = false
     ($source->byteOrZero($index) == 45) ? {
@@ -354,12 +354,12 @@ private static func parseNumber(JossByteView $source, map $state, int $length) :
         $index = $index + 1
     }
     ($index >= $length) ? {
-        $state ["invalid"] = true
+        $state["invalid"] = true
         return null
     }
     int $firstValue = JSONDecoder::decimalDigitByte($source->byteOrZero($index))
     ($firstValue < 0) ? {
-        $state ["invalid"] = true
+        $state["invalid"] = true
         return null
     }
     float $value = 0.0
@@ -378,7 +378,7 @@ private static func parseNumber(JossByteView $source, map $state, int $length) :
         $integerStart = $start + 1
     }
     ($integerDigits > 1 && $source->byteOrZero($integerStart) == 48) ? {
-        $state ["invalid"] = true
+        $state["invalid"] = true
         return null
     }
     int $fractionDigits = 0
@@ -397,7 +397,7 @@ private static func parseNumber(JossByteView $source, map $state, int $length) :
         }
         $fractionDigits = $index - $fractionStart
         ($fractionDigits == 0) ? {
-            $state ["invalid"] = true
+            $state["invalid"] = true
             return null
         }
     }
@@ -424,7 +424,7 @@ private static func parseNumber(JossByteView $source, map $state, int $length) :
             $exponentDigits = $exponentDigits + 1
         }
         ($exponentDigits == 0) ? {
-            $state ["invalid"] = true
+            $state["invalid"] = true
             return null
         }
         ($exponentNegative) ? {
@@ -432,7 +432,7 @@ private static func parseNumber(JossByteView $source, map $state, int $length) :
         }
     }
     ($index == $start || $exponent > 308 || $exponent < - 324) ? {
-        $state ["invalid"] = true
+        $state["invalid"] = true
         return null
     }
     ($exponent != 0) ? {
@@ -454,7 +454,7 @@ private static func parseNumber(JossByteView $source, map $state, int $length) :
     ($negative) ? {
         $value = 0.0 - $value
     }
-    $state ["index"] = $index
+    $state["index"] = $index
     return $value
 }
 

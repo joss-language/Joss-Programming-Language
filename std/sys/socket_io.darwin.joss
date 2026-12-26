@@ -79,7 +79,7 @@ private func __joss_darwin_accept_once(int $fd): int {
 }
 
 private func __joss_darwin_socket_open(int $family, int $kind, int $protocol) : int {
-    return(__joss_darwin_socket_raw($family, $kind, $protocol) << 32) >> 32
+    return (__joss_darwin_socket_raw($family, $kind, $protocol) << 32) >> 32
 }
 
 private func __joss_darwin_connect_once(int $fd, int $address, int $length) : int {

@@ -8,7 +8,7 @@ public static int $lock = 0
 }
 
 public class JossSessionRuntimeState {
-    public static JossNativeChannel ? $fileGate = null
+    public static JossNativeChannel? $fileGate = null
     private static map $snapshots = {
 }
 private static map<string, int> $lastUse = {
@@ -19,7 +19,7 @@ public static string $lastError = ""
 public static string $activeCsrf = ""
 public static int $lock = 0
 
-private static func sessionLock() : int {
+private static func sessionLock(): int {
     (JossSessionRuntimeState::$lock == 0) ? {
         JossSessionRuntimeState::$lock = fn_Mutex_new()
     }
@@ -27,8 +27,8 @@ private static func sessionLock() : int {
 }
 
 private static func dropSnapshot(string $id) : void {
-    map $snapshot = JossSessionRuntimeState::$snapshots [$id]
-    int $scope = intval($snapshot ["owner"])
+    map $snapshot = JossSessionRuntimeState::$snapshots[$id]
+    int $scope = intval($snapshot["owner"])
     map_delete(JossSessionRuntimeState::$lastUse, $id)
     map_delete(JossSessionRuntimeState::$snapshots, $id)
     joss_owned_scope_destroy($scope)
@@ -36,24 +36,24 @@ private static func dropSnapshot(string $id) : void {
 
 private static func touchSnapshot(string $ownedId): void {
     JossSessionRuntimeState::$touch = JossSessionRuntimeState::$touch + 1
-    JossSessionRuntimeState::$lastUse [$ownedId] = JossSessionRuntimeState::$touch
+    JossSessionRuntimeState::$lastUse[$ownedId] = JossSessionRuntimeState::$touch
 }
 
 public static func loadMemory(string $id): map {
     int $lock = JossSessionRuntimeState::sessionLock()
     fn_Mutex_lock($lock)
     string $serialized = ""
-    (isset(JossSessionRuntimeState::$snapshots [$id])) ? {
-        map $snapshot = JossSessionRuntimeState::$snapshots [$id]
+    (isset(JossSessionRuntimeState::$snapshots[$id])) ? {
+        map $snapshot = JossSessionRuntimeState::$snapshots[$id]
         bool $previous = joss_req_arena_pause()
-        (intval($snapshot ["expires"]) <= time()) ? {
+        (intval($snapshot["expires"]) <= time()) ? {
             JossSessionRuntimeState::dropSnapshot($id)
         } : {
-            JossSessionRuntimeState::touchSnapshot(strval($snapshot ["id"]))
+            JossSessionRuntimeState::touchSnapshot(strval($snapshot["id"]))
         }
         joss_req_arena_resume($previous)
-        (isset(JossSessionRuntimeState::$snapshots [$id])) ? {
-            string $ownedJson = strval($snapshot ["json"])
+        (isset(JossSessionRuntimeState::$snapshots[$id])) ? {
+            string $ownedJson = strval($snapshot["json"])
             $serialized = substr($ownedJson, 0, strlen($ownedJson))
         }
     }
@@ -70,7 +70,7 @@ return is_map($value) ? $value : {
 public static func forgetMemory(string $id) : void {
     int $lock = JossSessionRuntimeState::sessionLock()
     fn_Mutex_lock($lock)
-    (isset(JossSessionRuntimeState::$snapshots [$id])) ? {
+    (isset(JossSessionRuntimeState::$snapshots[$id])) ? {
         JossSessionRuntimeState::dropSnapshot($id)
     }
     fn_Mutex_unlock($lock)
@@ -98,7 +98,7 @@ public static func saveMemory(string $id, string $serialized, int $ttlOverride =
 joss_owned_scope_end($scope)
 
 bool $previous = joss_req_arena_pause()
-(isset(JossSessionRuntimeState::$snapshots [$id])) ? {
+(isset(JossSessionRuntimeState::$snapshots[$id])) ? {
     JossSessionRuntimeState::dropSnapshot($id)
 }
 while (count(JossSessionRuntimeState::$snapshots) >= $maxEntries) {
@@ -115,7 +115,7 @@ while (count(JossSessionRuntimeState::$snapshots) >= $maxEntries) {
     }
     JossSessionRuntimeState::dropSnapshot($oldest)
 }
-JossSessionRuntimeState::$snapshots [$ownedId] = $snapshot
+JossSessionRuntimeState::$snapshots[$ownedId] = $snapshot
 JossSessionRuntimeState::touchSnapshot($ownedId)
 joss_req_arena_resume($previous)
 fn_Mutex_unlock($lock)
@@ -128,11 +128,11 @@ public func __joss_flash_put(string $key, string $val) : void {
         JossSessionRuntimeState::$flash = {
     }
 }
-JossSessionRuntimeState::$flash [$key] = $val
+JossSessionRuntimeState::$flash[$key] = $val
 }
 
 public func __joss_flash_get(string $key, string $defaultVal = "") : string {
-    return isset(JossSessionRuntimeState::$flash [$key]) ? strval(JossSessionRuntimeState::$flash [$key]) : $defaultVal
+    return isset(JossSessionRuntimeState::$flash[$key]) ? strval(JossSessionRuntimeState::$flash[$key]) : $defaultVal
 }
 
 private func joss_http_clear_context() : void {
@@ -159,21 +159,21 @@ public func __joss_http_request_end(): void {
 // transit, or owned by one worker. Never poll a socket being read elsewhere.
 public class JossHttpPeer {
     public Socket $socket
-    public JossWsConnection ? $ws = null
+    public JossWsConnection? $ws = null
     public string $raw = ""
     private int $expected = - 1
     private int $received = 0
     private array<string> $chunks = []
     public int $since = 0
 
-    public func Init(Socket $socket, JossWsConnection ? $ws = null) : void {
+    public func Init(Socket $socket, JossWsConnection? $ws = null): void {
         $this->socket = $socket
         $this->ws = $ws
         $this->since = time()
     }
 
-    public func dispose() : void {
-        JossWsConnection ? $owner = $this->ws
+    public func dispose(): void {
+        JossWsConnection? $owner = $this->ws
         ($owner != null) ? {
             joss_ws_obj_close($owner)
         } : {
@@ -183,7 +183,7 @@ public class JossHttpPeer {
 
     // Return true only for a complete HTTP request. Close on EOF, invalid
     // length or excessive headers. Count octets rather than Unicode scalars.
-    public func readPart() : bool {
+    public func readPart(): bool {
         int $limit = $this->expected < 0 ? 8192 : 65536
         string $chunk = $this->socket->receive($limit)
         int $got = __joss_stream_byte_length($chunk)
@@ -200,11 +200,11 @@ public class JossHttpPeer {
                 return false
             }
         } : {
-            $this->chunks [] = $chunk
+            $this->chunks[] = $chunk
         }
         ($this->expected >= 0 && $this->received >= $this->expected) ? {
             (count($this->chunks) > 0) ? {
-                own < JossBuffer > $body = new JossBuffer($this->received)
+                own<JossBuffer> $body = new JossBuffer($this->received)
                 $body->appendString($this->raw)
                 foreach ($this->chunks as $part) {
                     $body->appendString($part)
@@ -224,7 +224,7 @@ public class JossHttpPeer {
             JossDbState::finishRequest()
         }
         try {
-            JossWsConnection ? $owner = $this->ws
+            JossWsConnection? $owner = $this->ws
             ($owner != null) ? {
                 (__joss_ws_read_ready($owner)) ? {
                     JossHttpInbox::watch($this)
@@ -254,7 +254,7 @@ public class JossHttpPeer {
 public class JossHttpInbox {
     public static bool $enabled = false
     private static int $mutex = 0
-    private static JossChannelQueue ? $queue = null
+    private static JossChannelQueue? $queue = null
 
     public static func begin() : void {
         JossHttpInbox::$mutex = fn_Mutex_new()
@@ -265,7 +265,7 @@ public class JossHttpInbox {
     public static func watch(JossHttpPeer $peer) : void {
         JossChannelEntry $entry = new JossChannelEntry()
         $entry->value = $peer
-        JossChannelQueue ? $queue = JossHttpInbox::$queue
+        JossChannelQueue? $queue = JossHttpInbox::$queue
         guard ($queue != null) : {
             throw "HTTP inbox is not initialized"
         }
@@ -274,13 +274,13 @@ public class JossHttpInbox {
         fn_Mutex_unlock(JossHttpInbox::$mutex)
     }
 
-    public static func pop() : mixed {
-        JossChannelQueue ? $queue = JossHttpInbox::$queue
+    public static func pop(): mixed {
+        JossChannelQueue? $queue = JossHttpInbox::$queue
         guard ($queue != null) : {
             throw "HTTP inbox is not initialized"
         }
         fn_Mutex_lock(JossHttpInbox::$mutex)
-        JossChannelEntry ? $entry = $queue->shift()
+        JossChannelEntry? $entry = $queue->shift()
         fn_Mutex_unlock(JossHttpInbox::$mutex)
         guard ($entry != null) : {
             return null
@@ -289,7 +289,7 @@ public class JossHttpInbox {
     }
 }
 
-public func __joss_http_serve_concurrent(Socket $server, mixed $handler, bool $spawnWorkers = true, bool $buffered = false) : void {
+public func __joss_http_serve_concurrent(Socket $server, mixed $handler, bool $spawnWorkers = true, bool $buffered = false): void {
     int $stride = __joss_ready_stride()
     int $capacity = 32
     int $bytes = ($capacity + 1) * $stride
@@ -376,9 +376,9 @@ public func __joss_http_serve_concurrent(Socket $server, mixed $handler, bool $s
             }
             $active++
             ($active == count($peers)) ? {
-                $peers [] = $peer
+                $peers[] = $peer
             } : {
-                $peers [$active] = $peer
+                $peers[$active] = $peer
             }
             __joss_ready_set($base, $stride, $active, $peer->socket)
         }
@@ -401,14 +401,14 @@ public func __joss_http_serve_concurrent(Socket $server, mixed $handler, bool $s
         while ($index > 0 && ($expire || $events > 0)) {
             bool $ready = __joss_ready_event($base, $stride, $index)
             ($ready || $expire) ? {
-                JossHttpPeer $nextPeer = $peers [$index]
+                JossHttpPeer $nextPeer = $peers[$index]
                 ($ready || ($nextPeer->ws == null && $now - $nextPeer->since > 30)) ? {
                     ($index != $active) ? {
-                        JossHttpPeer $tail = $peers [$active]
-                        $peers [$index] = $tail
+                        JossHttpPeer $tail = $peers[$active]
+                        $peers[$index] = $tail
                         __joss_ready_set($base, $stride, $index, $tail->socket)
                     }
-                    $peers [$active] = null
+                    $peers[$active] = null
                     $active--
                     (!$ready) ? {
                         $nextPeer->dispose()
@@ -453,7 +453,7 @@ public func __joss_http_read_request(Socket $client) : string {
         ($chunkLen == 0) ? {
             return ""
         }
-        $parts [] = $chunk
+        $parts[] = $chunk
         $size = $size + $chunkLen
         ($expected < 0) ? {
             string $preview = (count($parts) == 1) ? $chunk : implode("", $parts)
@@ -466,7 +466,7 @@ public func __joss_http_read_request(Socket $client) : string {
             }
         }
         : (($size >= $expected) ? {
-            return(count($parts) == 1) ? $chunk : implode("", $parts)
+            return (count($parts) == 1) ? $chunk : implode("", $parts)
         })
     }
     return ""
@@ -507,9 +507,9 @@ public func __joss_http_parse_multipart(string $raw, map $reqData) : void {
         return
     }
     string $delimiter = "--" . $boundary
-    map $files = isset($reqData ["_files"]) ? $reqData ["_files"] : {
+    map $files = isset($reqData["_files"]) ? $reqData["_files"] : {
     }
-    array $tmpUploads = isset($reqData ["_tmp_uploads"]) ? $reqData ["_tmp_uploads"] : []
+    array $tmpUploads = isset($reqData["_tmp_uploads"]) ? $reqData["_tmp_uploads"] : []
     var $partPos = strpos($body, $delimiter)
     while ($partPos !== false) {
         int $partStart = intval($partPos) + strlen($delimiter)
@@ -560,19 +560,19 @@ public func __joss_http_parse_multipart(string $raw, map $reqData) : void {
                     string $tmpRoot = env("TEMP", env("TMPDIR", "."))
                     string $tmpPath = $tmpRoot . "/joss_upload_" . sha256($fieldName . "_" . $fileName . "_" . strval(time()) . "_" . strval(rand())) . ".tmp"
                     (file_put_contents($tmpPath, $pBody)) ? {
-                        $files [$fieldName] = {"name" : $fileName, "type" : $contentType, "size" : strlen($pBody), "path" : $tmpPath, "error" : 0
+                        $files[$fieldName] = {"name" : $fileName, "type" : $contentType, "size" : strlen($pBody), "path" : $tmpPath, "error" : 0
                     }
-                    $tmpUploads [] = $tmpPath
+                    $tmpUploads[] = $tmpPath
                 }
             } : {
-                $reqData [$fieldName] = $pBody
+                $reqData[$fieldName] = $pBody
             }
         }
     }
     $partPos = $partStart + intval($nextRel)
 }
-$reqData ["_files"] = $files
-$reqData ["_tmp_uploads"] = $tmpUploads
+$reqData["_files"] = $files
+$reqData["_tmp_uploads"] = $tmpUploads
 }
 
 public func __joss_rate_limit_check(string $ip, int $maxReq, int $windowSec) : int {
@@ -585,31 +585,31 @@ public func __joss_rate_limit_check(string $ip, int $maxReq, int $windowSec) : i
         JossRateLimiterState::$lock = fn_Mutex_new()
     }
     fn_Mutex_lock(JossRateLimiterState::$lock)
-    bool $knownClient = isset(JossRateLimiterState::$buckets [$ip])
+    bool $knownClient = isset(JossRateLimiterState::$buckets[$ip])
     int $cnt = 1
     bool $prevArena = joss_req_arena_pause()
     $knownClient ? {
-        map $entry = JossRateLimiterState::$buckets [$ip]
-        int $resetAt = intval($entry ["reset"])
+        map $entry = JossRateLimiterState::$buckets[$ip]
+        int $resetAt = intval($entry["reset"])
         ($now >= $resetAt) ? {
-            $entry ["reset"] = $now + $win
+            $entry["reset"] = $now + $win
         } : {
-            $cnt = intval($entry ["count"]) + 1
+            $cnt = intval($entry["count"]) + 1
         }
-        $entry ["count"] = $cnt
+        $entry["count"] = $cnt
     } : {
         (count(JossRateLimiterState::$buckets) >= 4096) ? {
             map $kept = {
         }
         foreach (JossRateLimiterState::$buckets as $bk => $bv) {
-            (intval($bv ["reset"]) > $now) ? {
-                $kept [strval($bk)] = $bv
+            (intval($bv["reset"]) > $now) ? {
+                $kept[strval($bk)] = $bv
             }
         }
         JossRateLimiterState::$buckets = $kept
     }
     string $ipOwned = substr($ip, 0, strlen($ip))
-    JossRateLimiterState::$buckets [$ipOwned] = {"count" : $cnt, "reset" : $now + $win
+    JossRateLimiterState::$buckets[$ipOwned] = {"count" : $cnt, "reset" : $now + $win
 }
 }
 joss_req_arena_resume($prevArena)
@@ -634,7 +634,7 @@ private func __joss_ensure_parent_dir(string $filePath) : void {
     string $cur = ""
     int $i = 0
     while ($i < $n - 1) {
-        string $seg = $parts [$i]
+        string $seg = $parts[$i]
         ($i == 0 && strlen($seg) == 0) ? {
             $cur = "/"
         }
@@ -646,7 +646,7 @@ private func __joss_ensure_parent_dir(string $filePath) : void {
         } : {
             $cur = $cur . "/" . $seg
         }
-        (strlen($cur) > 0 && $cur != "/" &&!str_ends_with($cur, ":")) ? {
+        (strlen($cur) > 0 && $cur != "/" && !str_ends_with($cur, ":")) ? {
             mkdir($cur)
         }
         $i = $i + 1
@@ -711,7 +711,7 @@ return __joss_session_load_file($id)
 // Serialize the file operation (including shared SESSION_FILE updates),
 // never the user handler. Always release the permit on exceptions.
 private func __joss_session_load_file(string $id) : map {
-    JossNativeChannel ? $gate = JossSessionRuntimeState::$fileGate
+    JossNativeChannel? $gate = JossSessionRuntimeState::$fileGate
     ($gate != null) ? {
         $gate->receivePermit()
     }
@@ -725,8 +725,8 @@ private func __joss_session_load_file(string $id) : map {
         (file_exists($sessFile)) ? {
             var $rawAll = file_get_contents($sessFile)
             var $decAll = json_decode(strval($rawAll))
-            (is_map($decAll) && isset($decAll [$id]) && is_map($decAll [$id])) ? {
-                return $decAll [$id]
+            (is_map($decAll) && isset($decAll[$id]) && is_map($decAll[$id])) ? {
+                return $decAll[$id]
             }
         }
         return {
@@ -791,7 +791,7 @@ public func __joss_session_save(string $id, mixed $driverOrData, mixed $maybeDat
 }
 
 private func __joss_session_save_file(string $id, map $data) : bool {
-    JossNativeChannel ? $gate = JossSessionRuntimeState::$fileGate
+    JossNativeChannel? $gate = JossSessionRuntimeState::$fileGate
     ($gate != null) ? {
         $gate->receivePermit()
     }
@@ -812,7 +812,7 @@ private func __joss_session_save_file(string $id, map $data) : bool {
             $all = $decAll
         }
     }
-    $all [$id] = $data
+    $all[$id] = $data
     file_put_contents($sessFile, json_encode($all))
     return true
 }
@@ -831,7 +831,7 @@ public func __joss_jwt_parse_verified(string $token, string $secret) : mixed {
     guard (count($parts) == 3) : {
         return null
     }
-    return json_decode(__joss_base64url_decode_str(strval($parts [1])))
+    return json_decode(__joss_base64url_decode_str(strval($parts[1])))
 }
 
 // An empty string asks HttpServer to continue its normal unmatched-route
@@ -863,13 +863,13 @@ public static func register(string $name, mixed $handler) : int {
     guard (strlen($name) > 0 && $handler != null) : {
         throw "Invalid HTTP middleware registration"
     }
-    (!isset(JossMiddlewareRegistry::$handlers [$name])) ? {
+    (!isset(JossMiddlewareRegistry::$handlers[$name])) ? {
         (strlen(JossMiddlewareRegistry::$names) > 0) ? {
             JossMiddlewareRegistry::$names = JossMiddlewareRegistry::$names . ", "
         }
         JossMiddlewareRegistry::$names = JossMiddlewareRegistry::$names . $name
     }
-    JossMiddlewareRegistry::$handlers [$name] = $handler
+    JossMiddlewareRegistry::$handlers[$name] = $handler
     return 1
 }
 
@@ -878,7 +878,7 @@ public static func names() : string {
 }
 
 public static func invoke(string $name) : string {
-    mixed $callback = JossMiddlewareRegistry::$handlers [$name] ?? null
+    mixed $callback = JossMiddlewareRegistry::$handlers[$name] ?? null
     guard ($callback != null) : {
         throw "Unregistered HTTP middleware: " . $name
     }
@@ -913,13 +913,13 @@ public func __joss_http_check_middleware(string $name, map $req, map $sess) : st
             array<string> $parts = explode(",", $spec)
             int $maxRequests = 60
             int $windowSeconds = 60
-            (count($parts) >= 1 && intval(trim($parts [0])) > 0) ? {
-                $maxRequests = intval(trim($parts [0]))
+            (count($parts) >= 1 && intval(trim($parts[0])) > 0) ? {
+                $maxRequests = intval(trim($parts[0]))
             }
-            (count($parts) >= 2 && intval(trim($parts [1])) > 0) ? {
-                $windowSeconds = intval(trim($parts [1]))
+            (count($parts) >= 2 && intval(trim($parts[1])) > 0) ? {
+                $windowSeconds = intval(trim($parts[1]))
             }
-            string $ip = strval($req ["_ip"] ?? "127.0.0.1")
+            string $ip = strval($req["_ip"] ?? "127.0.0.1")
             (strlen($ip) == 0) ? {
                 $ip = "127.0.0.1"
             }
@@ -932,38 +932,38 @@ public func __joss_http_check_middleware(string $name, map $req, map $sess) : st
             }
         }
         : ($middleware == "auth") ? {
-            int $authenticatedUserId = intval($sess ["user_id"] ?? 0)
+            int $authenticatedUserId = intval($sess["user_id"] ?? 0)
             ($authenticatedUserId <= 0) ? {
                 return "HTTP/1.1 302 Found\r\nLocation: /login\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             }
             // JSON-backed sessions decode numbers as decimal. Restore the
             // canonical integer identity before the controller observes it.
-            $sess ["user_id"] = $authenticatedUserId
+            $sess["user_id"] = $authenticatedUserId
         }
         : ($middleware == "guest") ? {
-            (intval($sess ["user_id"] ?? 0) > 0) ? {
+            (intval($sess["user_id"] ?? 0) > 0) ? {
                 return "HTTP/1.1 302 Found\r\nLocation: /dashboard\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             }
         }
         : ($middleware == "admin") ? {
-            (strval($sess ["user_role"] ?? "") != "admin") ? {
+            (strval($sess["user_role"] ?? "") != "admin") ? {
                 return "HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             }
         }
         : ($middleware == "auth_api") ? {
-            map $headers = is_map($req ["_headers"] ?? null) ? $req ["_headers"] : {
+            map $headers = is_map($req["_headers"] ?? null) ? $req["_headers"] : {
             }
-            map $cookies = is_map($req ["_cookies"] ?? null) ? $req ["_cookies"] : {
+            map $cookies = is_map($req["_cookies"] ?? null) ? $req["_cookies"] : {
             }
-            string $token = strval($headers ["authorization"] ?? "")
+            string $token = strval($headers["authorization"] ?? "")
             (str_starts_with($token, "Bearer ")) ? {
                 $token = substr($token, 7)
             }
             (strlen($token) == 0) ? {
-                $token = strval($cookies ["joss_token"] ?? "")
+                $token = strval($cookies["joss_token"] ?? "")
             }
             (strlen($token) == 0) ? {
-                $token = strval($sess ["user_token"] ?? "")
+                $token = strval($sess["user_token"] ?? "")
             }
             (strlen($token) == 0) ? {
                 return "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json; charset=utf-8\r\nConnection: close\r\n\r\n{\"error\":\"Unauthorized: Missing Token\"}"
@@ -974,11 +974,11 @@ public func __joss_http_check_middleware(string $name, map $req, map $sess) : st
                 return "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json; charset=utf-8\r\nConnection: close\r\n\r\n{\"error\":\"Unauthorized: Invalid Token\"}"
             }
             map $claims = $claimsValue
-            $sess ["user_id"] = intval($claims ["user_id"] ?? ($claims ["sub"] ?? 0))
-            $sess ["user_email"] = strval($claims ["email"] ?? "")
-            $sess ["user_name"] = strval($claims ["name"] ?? "")
-            $sess ["user_role"] = strval($claims ["role"] ?? "")
-            $sess ["user_token"] = $token
+            $sess["user_id"] = intval($claims["user_id"] ?? ($claims["sub"] ?? 0))
+            $sess["user_email"] = strval($claims["email"] ?? "")
+            $sess["user_name"] = strval($claims["name"] ?? "")
+            $sess["user_role"] = strval($claims["role"] ?? "")
+            $sess["user_token"] = $token
         } : {
             string $response = JossMiddlewareRegistry::invoke($middleware)
             (strlen($response) > 0) ? {
@@ -1022,5 +1022,5 @@ private func __joss_ready_set(int $base, int $stride, int $index, Socket $socket
 
 private func __joss_ready_event(int $base, int $stride, int $index) : bool {
     int $word = __joss_mem_read_word($base + ($index + 1) * $stride - 8)
-    return($stride == 16 ? ($word >> 16) : ($word >> 48)) != 0
+    return ($stride == 16 ? ($word >> 16) : ($word >> 48)) != 0
 }

@@ -48,11 +48,11 @@ private func __joss_ws_nonce(string $key): bool {
 }
 
 public func __joss_ws_upgrade(mixed $client, string $method, map $headers): string {
-    string $key = trim(strval($headers ["sec-websocket-key"] ?? ""))
+    string $key = trim(strval($headers["sec-websocket-key"] ?? ""))
     guard ($client != null && $method == "GET" && __joss_ws_nonce($key)) : {
         return "HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n"
     }
-    guard (trim(strval($headers ["sec-websocket-version"] ?? "")) == "13") : {
+    guard (trim(strval($headers["sec-websocket-version"] ?? "")) == "13") : {
         return "HTTP/1.1 426 Upgrade Required\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nConnection: close\r\n\r\n"
     }
     Socket $socket = $client
@@ -67,25 +67,25 @@ public func __joss_ws_frame_bytes(int $firstByte, array<int> $bytes): array<int>
     int $n = count($bytes)
     array<int> $wire = [$firstByte]
     ($n <= 125) ? {
-        $wire [] = $n
+        $wire[] = $n
     } : {
         int $width = ($n <= 65535) ? 2 : 8
-        $wire [] = ($width == 2) ? 126 : 127
+        $wire[] = ($width == 2) ? 126 : 127
         while ($width > 0) {
             $width--
-            $wire [] = __joss_bit_and($n >> ($width * 8), 255)
+            $wire[] = __joss_bit_and($n >> ($width * 8), 255)
         }
     }
     int $i = 0
     while ($i < $n) {
-        $wire [] = $bytes [$i]
+        $wire[] = $bytes[$i]
         $i++
     }
     return $wire
 }
 
 public func __joss_ws_bytes_string(array<int> $bytes): string {
-    own < JossBuffer > $buffer = new JossBuffer(count($bytes))
+    own<JossBuffer> $buffer = new JossBuffer(count($bytes))
     foreach ($bytes as $byte) {
         $buffer->appendByte($byte)
     }
@@ -97,24 +97,24 @@ public class WebSocketHub {
 }
 
 public static func subscribe(string $channel, string $connId): void {
-    var $subscribers = WebSocketHub::$channels [$channel] ?? []
-    $subscribers [] = $connId
-    WebSocketHub::$channels [$channel] = $subscribers
+    var $subscribers = WebSocketHub::$channels[$channel] ?? []
+    $subscribers[] = $connId
+    WebSocketHub::$channels[$channel] = $subscribers
 }
 
 public static func unsubscribe(string $channel, string $connId): void {
-    var $subscribers = WebSocketHub::$channels [$channel] ?? []
+    var $subscribers = WebSocketHub::$channels[$channel] ?? []
     var $updated = []
     foreach ($subscribers as $sub) {
         ($sub != $connId) ? {
-            $updated [] = $sub
+            $updated[] = $sub
         }
     }
-    WebSocketHub::$channels [$channel] = $updated
+    WebSocketHub::$channels[$channel] = $updated
 }
 
 public static func getSubscribers(string $channel) : array {
-    return WebSocketHub::$channels [$channel] ?? []
+    return WebSocketHub::$channels[$channel] ?? []
 }
 
 public static func subscriberCount(string $channel): int {

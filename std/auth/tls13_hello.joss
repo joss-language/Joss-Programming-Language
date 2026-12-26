@@ -43,7 +43,7 @@ public class JossTLS13Hello {
     }
 
     public static func client(string $serverName, array<int> $random, array<int> $session, array<int> $keyShare, array<int> $p256 = []): JossBytes {
-        guard (count($random) == 32 && count($session) <= 32 && count($keyShare) == 32 && (count($p256) == 0 || (count($p256) == 65 && $p256 [0] == 4))) : {
+        guard (count($random) == 32 && count($session) <= 32 && count($keyShare) == 32 && (count($p256) == 0 || (count($p256) == 65 && $p256[0] == 4))) : {
             throw "Invalid TLS ClientHello random, session ID, or X25519 key share"
         }
         JossBytes $versions = new JossBytes()
@@ -93,7 +93,7 @@ public class JossTLS13Hello {
         int $difference = 0
         int $i = 0
         while ($i < 32) {
-            $difference = __joss_bit_or($difference, __joss_bit_xor($message->readU8(6 + $i), $retry [$i]))
+            $difference = __joss_bit_or($difference, __joss_bit_xor($message->readU8(6 + $i), $retry[$i]))
             $i++
         }
         guard ($difference != 0) : {
@@ -117,7 +117,7 @@ public class JossTLS13Hello {
         }
         int $i = 0
         while ($i < $sessionLength) {
-            guard ($message->readU8(39 + $i) == $session [$i]) : {
+            guard ($message->readU8(39 + $i) == $session[$i]) : {
                 throw "TLS ServerHello session ID did not match ClientHello"
             }
             $i++

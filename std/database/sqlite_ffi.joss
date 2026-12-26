@@ -89,7 +89,7 @@ private func __joss_sqlite_bind_blob_hex(int $stmt, int $index, string $hex) : i
 private func __joss_db_bind_params(int $stmt, array $bindings, array<bool> $binaryColumns = []) : bool {
     int $i = 0
     while ($i < count($bindings)) {
-        mixed $val = $bindings [$i]
+        mixed $val = $bindings[$i]
         int $idx = $i + 1
         int $status = 0
         ($val === null) ? {
@@ -97,7 +97,7 @@ private func __joss_db_bind_params(int $stmt, array $bindings, array<bool> $bina
                 $status = sqlite3_bind_null($stmt, $idx)
             }
         }
-        : ($i < count($binaryColumns) && $binaryColumns [$i]) ? {
+        : ($i < count($binaryColumns) && $binaryColumns[$i]) ? {
             $status = __joss_sqlite_bind_blob_hex($stmt, $idx, strval($val))
         }
         : (is_int($val) || $val === true || $val === false) ? {
@@ -160,14 +160,14 @@ private func __joss_sqlite_step(int $db, int $stmt, bool $interruptible = true):
 
 private func __joss_sqlite_query_handle(int $dbHandle, string $sql, array $bindings = [], bool $checked = false) : array {
     guard ($dbHandle != 0) : {
-        return []
+        return[]
     }
     int $ppStmt = JossOS::allocRaw(8)
     guard ($ppStmt != 0) : {
         $checked ? {
             throw "SQLite: no se pudo reservar memoria para la consulta"
         }
-        return []
+        return[]
     }
     __joss_mem_write_word($ppStmt, 0)
     int $rc = 1
@@ -180,7 +180,7 @@ private func __joss_sqlite_query_handle(int $dbHandle, string $sql, array $bindi
         $checked ? {
             __joss_sqlite_fail($dbHandle)
         }
-        return []
+        return[]
     }
     guard (__joss_db_bind_params($stmt, $bindings)) : {
         unsafe {
@@ -189,7 +189,7 @@ private func __joss_sqlite_query_handle(int $dbHandle, string $sql, array $bindi
         $checked ? {
             throw "SQLite: could not bind query parameters"
         }
-        return []
+        return[]
     }
     array $rows = []
     int $step = 0
@@ -214,25 +214,25 @@ private func __joss_sqlite_query_handle(int $dbHandle, string $sql, array $bindi
         }
         string $colName = __joss_cstr_to_string($namePtr)
         ($ctype == 5) ? {
-            $row [$colName] = null
+            $row[$colName] = null
         } : {
             ($ctype == 1) ? {
                 int $iv = 0
                 unsafe {
                     $iv = sqlite3_column_int64($stmt, $c)
                 }
-                $row [$colName] = $iv
+                $row[$colName] = $iv
             } : {
                 int $txtPtr = 0
                 unsafe {
                     $txtPtr = sqlite3_column_text($stmt, $c)
                 }
-                $row [$colName] = __joss_cstr_to_string($txtPtr)
+                $row[$colName] = __joss_cstr_to_string($txtPtr)
             }
         }
         $c = $c + 1
     }
-    $rows [] = $row
+    $rows[] = $row
 }
 unsafe {
     sqlite3_finalize($stmt)
@@ -300,7 +300,7 @@ private func __joss_sqlite_execute_handle(int $dbHandle, string $sql, array $bin
 }
 
 public func __joss_sqlite_open_default(string $path) : bool {
-    JossDatabaseScope ? $dbScope = JossDbState::$scope
+    JossDatabaseScope? $dbScope = JossDbState::$scope
     ($dbScope != null) ? {
         $dbScope->dbHandle = __joss_sqlite_open($path)
     } : {
@@ -347,7 +347,7 @@ private func __joss_sqlite_schema_unlock(int $mutex) : void {
     }
 }
 
-public func __joss_sqlite_schema_query(int $db, string $sql, array $bindings = []) : array {
+public func __joss_sqlite_schema_query(int $db, string $sql, array $bindings = []): array {
     return __joss_sqlite_query_handle($db, $sql, $bindings, true)
 }
 
@@ -374,7 +374,7 @@ public func __joss_host_SQLite_open(mixed $self, string $path) : bool {
     int $h = __joss_sqlite_open($path)
     ($h != 0) ? {
         ($self != null) ? {
-            $self ["__sqlite_db"] = $h
+            $self["__sqlite_db"] = $h
         }
         return true
     }
@@ -382,15 +382,15 @@ public func __joss_host_SQLite_open(mixed $self, string $path) : bool {
 }
 
 public func __joss_host_SQLite_query(mixed $self, string $sql, array $bindings = []) : array {
-    int $h = ($self != null) ? intval($self ["__sqlite_db"] ?? 0) : 0
+    int $h = ($self != null) ? intval($self["__sqlite_db"] ?? 0) : 0
     guard ($h != 0) : {
-        return []
+        return[]
     }
     return __joss_sqlite_query_handle($h, $sql, $bindings)
 }
 
 public func __joss_host_SQLite_execute(mixed $self, string $sql, array $bindings = []) : int {
-    int $h = ($self != null) ? intval($self ["__sqlite_db"] ?? 0) : 0
+    int $h = ($self != null) ? intval($self["__sqlite_db"] ?? 0) : 0
     guard ($h != 0) : {
         return 0
     }
@@ -398,7 +398,7 @@ public func __joss_host_SQLite_execute(mixed $self, string $sql, array $bindings
 }
 
 public func __joss_host_SQLite_close(mixed $self): bool {
-    int $h = ($self != null) ? intval($self ["__sqlite_db"] ?? 0) : 0
+    int $h = ($self != null) ? intval($self["__sqlite_db"] ?? 0) : 0
     guard ($h != 0) : {
         return false
     }
@@ -406,7 +406,7 @@ public func __joss_host_SQLite_close(mixed $self): bool {
         sqlite3_close($h)
     }
     ($self != null) ? {
-        $self ["__sqlite_db"] = 0
+        $self["__sqlite_db"] = 0
     }
     return true
 }

@@ -8,13 +8,13 @@ private class JossZipTree {
     public func Init(): void {
         int $i = 0
         while ($i < 16) {
-            $this->counts [] = 0
-            $this->offsets [] = 0
+            $this->counts[] = 0
+            $this->offsets[] = 0
             $i++
         }
         $i = 0
         while ($i < 288) {
-            $this->symbols [] = 0
+            $this->symbols[] = 0
             $i++
         }
     }
@@ -22,38 +22,38 @@ private class JossZipTree {
     public func build(array<int> $lens, int $start, int $size, bool $codes): bool {
         int $i = 0
         while ($i < 16) {
-            $this->counts [$i] = 0
+            $this->counts[$i] = 0
             $i++
         }
         $i = 0
         while ($i < $size) {
-            int $width = $lens [$start + $i]
-            $this->counts [$width] = $this->counts [$width] + 1
+            int $width = $lens[$start + $i]
+            $this->counts[$width] = $this->counts[$width] + 1
             $i++
         }
         int $left = 1
         int $index = 0
         $i = 1
         while ($i <= 15) {
-            $left = $left * 2 - $this->counts [$i]
+            $left = $left * 2 - $this->counts[$i]
             ($left < 0) ? {
                 return false
             }
-            $this->offsets [$i] = $index
-            $index = $index + $this->counts [$i]
+            $this->offsets[$i] = $index
+            $index = $index + $this->counts[$i]
             $i++
         }
         // Only the one-symbol tree and an unused distance alphabet may be incomplete.
-        ($left != 0 && ($codes || $index != $this->counts [1])) ? {
+        ($left != 0 && ($codes || $index != $this->counts[1])) ? {
             return false
         }
         $i = 0
         while ($i < $size) {
-            int $bits = $lens [$start + $i]
+            int $bits = $lens[$start + $i]
             ($bits > 0) ? {
-                int $at = $this->offsets [$bits]
-                $this->symbols [$at] = $i
-                $this->offsets [$bits] = $at + 1
+                int $at = $this->offsets[$bits]
+                $this->symbols[$at] = $i
+                $this->offsets[$bits] = $at + 1
             }
             $i++
         }
@@ -71,7 +71,7 @@ private class JossZipInflater {
     public func Init() : void {
         int $i = 0
         while ($i < 320) {
-            $this->lens [] = 0
+            $this->lens[] = 0
             $i++
         }
     }
@@ -80,7 +80,7 @@ private class JossZipInflater {
     // two lookahead bytes are always readable. Never consume past end.
     private func peek() : int {
         int $p = $this->pos >> 3
-        return($this->input->get($p) + ($this->input->get($p + 1) << 8) + ($this->input->get($p + 2) << 16)) >> ($this->pos % 8)
+        return ($this->input->get($p) + ($this->input->get($p + 1) << 8) + ($this->input->get($p + 2) << 16)) >> ($this->pos % 8)
     }
 
     private func bits(int $n) : int {
@@ -99,10 +99,10 @@ private class JossZipInflater {
         int $i = 1
         while ($i <= 15) {
             $code = $code * 2 + __joss_bit_and($word, 1)
-            int $n = $tree->counts [$i]
+            int $n = $tree->counts[$i]
             ($code < $n && $this->pos + $i <= $this->end) ? {
                 $this->pos = $this->pos + $i
-                return $tree->symbols [$offset + $code]
+                return $tree->symbols[$offset + $code]
             }
             ($code < $n) ? {
                 break
@@ -129,7 +129,7 @@ private class JossZipInflater {
                 ($i >= 144 && $i < 256) ? {
                     $width = 9
                 }
-                $this->lens [$i] = $width
+                $this->lens[$i] = $width
                 $i++
             }
             return $lit->build($this->lens, 0, 288, false) && $dist->build($this->lens, 288, 32, false)
@@ -141,8 +141,8 @@ private class JossZipInflater {
             return false
         }
         while ($i < 19) {
-            int $slot = $this->order [$i]
-            $this->lens [$slot] = $i < $nc ? $this->bits(3) : 0
+            int $slot = $this->order[$i]
+            $this->lens[$slot] = $i < $nc ? $this->bits(3) : 0
             $i++
         }
         (!$lit->build($this->lens, 0, 19, true)) ? {
@@ -156,7 +156,7 @@ private class JossZipInflater {
                 ($i == 0) ? {
                     return false
                 }
-                $v = $this->lens [$i - 1]
+                $v = $this->lens[$i - 1]
                 $repeat = $this->bits(2) + 3
             }
             ($v == 17) ? {
@@ -171,12 +171,12 @@ private class JossZipInflater {
                 return false
             }
             while ($repeat > 0) {
-                $this->lens [$i] = $v
+                $this->lens[$i] = $v
                 $i++
                 $repeat--
             }
         }
-        return $this->lens [256] != 0 && $lit->build($this->lens, 0, $nl, false) && $dist->build($this->lens, $nl, $nd, false)
+        return $this->lens[256] != 0 && $lit->build($this->lens, 0, $nl, false) && $dist->build($this->lens, $nl, $nd, false)
     }
 
     // Caller owns both buffers and supplies two lookahead bytes.
@@ -204,7 +204,7 @@ private class JossZipInflater {
                 $used = $used + $raw
                 continue
             }
-            ($kind == 3 ||!$this->trees($kind, $lit, $dist)) ? {
+            ($kind == 3 || !$this->trees($kind, $lit, $dist)) ? {
                 return false
             }
             while (true) {

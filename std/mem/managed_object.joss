@@ -211,7 +211,7 @@ private func __joss_managed_object_slot(int $receiver, int $rows): int {
             guard ($offset != 0) : {
                 throw "JOSS-MEM-007: unknown struct field"
             }
-            return($offset << 4) + $encoding
+            return ($offset << 4) + $encoding
         }
         $rows++
     }

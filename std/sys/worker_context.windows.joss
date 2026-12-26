@@ -25,7 +25,7 @@ public func __joss_worker_join(int $handle): bool {
 // Zero is a valid OS index. Reserve zero in the runtime for failed setup.
 public func __joss_worker_key_new(): int {
     int $key = TlsAlloc()
-    return($key == 4294967295 || $key == - 1) ? 0 : $key + 1
+    return ($key == 4294967295 || $key == - 1) ? 0 : $key + 1
 }
 
 public func __joss_worker_context_set(int $key, int $context): bool {

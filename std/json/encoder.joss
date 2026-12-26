@@ -71,24 +71,24 @@ public class JSONEncoder {
         (is_array($value)) ? {
             array<string> $parts = []
             foreach ($value as $item) {
-                $parts [] = JSONEncoder::encodeValue($item)
+                $parts[] = JSONEncoder::encodeValue($item)
             }
             return "[" . implode(",", $parts) . "]"
         }
         (is_map($value)) ? {
             array<string> $keys = []
             foreach ($value as $key => $item) {
-                $keys [] = strval($key)
+                $keys[] = strval($key)
             }
             int $kn = count($keys)
             int $ki = 0
             while ($ki < $kn) {
                 int $kj = $ki + 1
                 while ($kj < $kn) {
-                    ($keys [$kj] < $keys [$ki]) ? {
-                        string $tmp = $keys [$ki]
-                        $keys [$ki] = $keys [$kj]
-                        $keys [$kj] = $tmp
+                    ($keys[$kj] < $keys[$ki]) ? {
+                        string $tmp = $keys[$ki]
+                        $keys[$ki] = $keys[$kj]
+                        $keys[$kj] = $tmp
                     }
                     $kj = $kj + 1
                 }
@@ -96,7 +96,7 @@ public class JSONEncoder {
             }
             array<string> $parts = []
             foreach ($keys as $k) {
-                $parts [] = JSONEncoder::escape($k) . ":" . JSONEncoder::encodeValue($value [$k])
+                $parts[] = JSONEncoder::escape($k) . ":" . JSONEncoder::encodeValue($value[$k])
             }
             return "{" . implode(",", $parts) . "}"
         }
@@ -126,7 +126,7 @@ public class JSONEncoder {
     }
 
     public static func encode(mixed $value) : string {
-        JossRequestMetrics ? $trace = JossRequestMetrics::$active
+        JossRequestMetrics? $trace = JossRequestMetrics::$active
         ($trace == null) ? {
             return JSONEncoder::encodeValue($value)
         }

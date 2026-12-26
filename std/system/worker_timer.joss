@@ -125,7 +125,7 @@ private func __joss_timer_stop(int $state) : bool {
             joss_channel_event_signal(* $wake)
         }
         joss_sched_event_unlock()
-        (* $thread != 0 &&!__joss_worker_join(* $thread)) ? {
+        (* $thread != 0 && !__joss_worker_join(* $thread)) ? {
             return false
         }
         (* $thread) = 0

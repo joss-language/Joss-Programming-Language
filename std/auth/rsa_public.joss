@@ -4,7 +4,7 @@ public class JossRsaPublic {
     private static func append(array<int> $dst, array<int> $src): array<int> {
         int $i = 0
         while ($i < count($src)) {
-            $dst [] = __joss_bit_and($src [$i], 255)
+            $dst[] = __joss_bit_and($src[$i], 255)
             $i = $i + 1
         }
         return $dst
@@ -15,10 +15,10 @@ public class JossRsaPublic {
             return $ch - 48
         }
         ($ch >= 65 && $ch <= 70) ? {
-            return($ch - 65) + 10
+            return ($ch - 65) + 10
         }
         ($ch >= 97 && $ch <= 102) ? {
-            return($ch - 97) + 10
+            return ($ch - 97) + 10
         }
         return - 1
     }
@@ -32,7 +32,7 @@ public class JossRsaPublic {
             guard ($hi >= 0 && $lo >= 0) : {
                 throw "RSA-OAEP received invalid hexadecimal data"
             }
-            $out [] = __joss_bit_or($hi << 4, $lo)
+            $out[] = __joss_bit_or($hi << 4, $lo)
             $i = $i + 2
         }
         return $out
@@ -48,7 +48,7 @@ public class JossRsaPublic {
         array<int> $seed = []
         int $i = 0
         while ($i < 20) {
-            $seed [] = $raw [$i]
+            $seed[] = $raw[$i]
             $i = $i + 1
         }
         return $seed
@@ -62,17 +62,17 @@ public class JossRsaPublic {
         int $counter = 0
         while (count($mask) < $length) {
             array<int> $input = self::append([], $seed)
-            $input [] = __joss_bit_and($counter >> 24, 255)
-            $input [] = __joss_bit_and($counter >> 16, 255)
-            $input [] = __joss_bit_and($counter >> 8, 255)
-            $input [] = __joss_bit_and($counter, 255)
+            $input[] = __joss_bit_and($counter >> 24, 255)
+            $input[] = __joss_bit_and($counter >> 16, 255)
+            $input[] = __joss_bit_and($counter >> 8, 255)
+            $input[] = __joss_bit_and($counter, 255)
             $mask = self::append($mask, __joss_sha1_bytes($input))
             $counter = $counter + 1
         }
         array<int> $out = []
         int $i = 0
         while ($i < $length) {
-            $out [] = $mask [$i]
+            $out[] = $mask[$i]
             $i = $i + 1
         }
         return $out
@@ -92,7 +92,7 @@ public class JossRsaPublic {
         }
         int $seedIndex = 0
         while ($seedIndex < $hashLength) {
-            guard ($seed [$seedIndex] >= 0 && $seed [$seedIndex] <= 255) : {
+            guard ($seed[$seedIndex] >= 0 && $seed[$seedIndex] <= 255) : {
                 throw "RSA-OAEP seed contains an invalid byte"
             }
             $seedIndex = $seedIndex + 1
@@ -106,24 +106,24 @@ public class JossRsaPublic {
         int $padding = $modulusBytes - count($message) - (2 * $hashLength) - 2
         int $i = 0
         while ($i < $padding) {
-            $db [] = 0
+            $db[] = 0
             $i = $i + 1
         }
-        $db [] = 1
+        $db[] = 1
         $db = self::append($db, $message)
 
         array<int> $dbMask = self::mgf1Sha1($seed, $modulusBytes - $hashLength - 1)
         array<int> $maskedDb = []
         $i = 0
         while ($i < count($db)) {
-            $maskedDb [] = __joss_bit_xor($db [$i], $dbMask [$i])
+            $maskedDb[] = __joss_bit_xor($db[$i], $dbMask[$i])
             $i = $i + 1
         }
         array<int> $seedMask = self::mgf1Sha1($maskedDb, $hashLength)
         array<int> $maskedSeed = []
         $i = 0
         while ($i < $hashLength) {
-            $maskedSeed [] = __joss_bit_xor($seed [$i], $seedMask [$i])
+            $maskedSeed[] = __joss_bit_xor($seed[$i], $seedMask[$i])
             $i = $i + 1
         }
 
@@ -149,8 +149,8 @@ public class JossRsaPublic {
         int $borrow = 0
         int $i = 0
         while ($i < 128) {
-            int $value = $a [$i] - $n [$i] - $borrow
-            $difference [] = __joss_bit_and($value, 65535)
+            int $value = $a[$i] - $n[$i] - $borrow
+            $difference[] = __joss_bit_and($value, 65535)
             $borrow = __joss_bit_and($value, 65536) >> 16
             $i++
         }
@@ -158,7 +158,7 @@ public class JossRsaPublic {
         int $mask = 65535 * __joss_bit_or($carry, 1 - $borrow)
         $i = 0
         while ($i < 128) {
-            $a [$i] = __joss_bit_and($difference [$i], $mask) + __joss_bit_and($a [$i], 65535 - $mask)
+            $a[$i] = __joss_bit_and($difference[$i], $mask) + __joss_bit_and($a[$i], 65535 - $mask)
             $i++
         }
         return $a
@@ -168,7 +168,7 @@ public class JossRsaPublic {
         array<int> $t = []
         int $z = 0
         while ($z < 257) {
-            $t [] = 0;
+            $t[] = 0;
             $z = $z + 1
         }
         int $i = 0
@@ -177,15 +177,15 @@ public class JossRsaPublic {
             int $j = 0
             while ($j < 128) {
                 int $k = $i + $j
-                int $v = $t [$k] + $a [$i] * $b [$j] + $carry
-                $t [$k] = __joss_bit_and($v, 65535)
+                int $v = $t[$k] + $a[$i] * $b[$j] + $carry
+                $t[$k] = __joss_bit_and($v, 65535)
                 $carry = $v >> 16
                 $j = $j + 1
             }
             int $k = $i + 128
             while ($k < 257) {
-                int $v = $t [$k] + $carry;
-                $t [$k] = __joss_bit_and($v, 65535);
+                int $v = $t[$k] + $carry;
+                $t[$k] = __joss_bit_and($v, 65535);
                 $carry = $v >> 16;
                 $k = $k + 1
             }
@@ -193,20 +193,20 @@ public class JossRsaPublic {
         }
         $i = 0
         while ($i < 128) {
-            int $m = __joss_bit_and($t [$i] * $nInv, 65535)
+            int $m = __joss_bit_and($t[$i] * $nInv, 65535)
             int $carry = 0
             int $j = 0
             while ($j < 128) {
                 int $k = $i + $j
-                int $v = $t [$k] + $m * $n [$j] + $carry
-                $t [$k] = __joss_bit_and($v, 65535)
+                int $v = $t[$k] + $m * $n[$j] + $carry
+                $t[$k] = __joss_bit_and($v, 65535)
                 $carry = $v >> 16
                 $j = $j + 1
             }
             int $k = $i + 128
             while ($k < 257) {
-                int $v = $t [$k] + $carry;
-                $t [$k] = __joss_bit_and($v, 65535);
+                int $v = $t[$k] + $carry;
+                $t[$k] = __joss_bit_and($v, 65535);
                 $carry = $v >> 16;
                 $k = $k + 1
             }
@@ -215,10 +215,10 @@ public class JossRsaPublic {
         array<int> $out = []
         $i = 0
         while ($i < 128) {
-            $out [] = $t [$i + 128];
+            $out[] = $t[$i + 128];
             $i = $i + 1
         }
-        return self::montNormalize($out, $t [256], $n)
+        return self::montNormalize($out, $t[256], $n)
     }
 
     private static func montAdd(array<int> $a, array<int> $b, array<int> $n): array<int> {
@@ -226,8 +226,8 @@ public class JossRsaPublic {
         int $carry = 0
         int $i = 0
         while ($i < 128) {
-            int $v = $a [$i] + $b [$i] + $carry;
-            $out [] = __joss_bit_and($v, 65535);
+            int $v = $a[$i] + $b[$i] + $carry;
+            $out[] = __joss_bit_and($v, 65535);
             $carry = $v >> 16;
             $i = $i + 1
         }
@@ -238,7 +238,7 @@ public class JossRsaPublic {
         array<int> $r = [1]
         int $i = 1
         while ($i < 128) {
-            $r [] = 0;
+            $r[] = 0;
             $i = $i + 1
         }
         $i = 0
@@ -254,7 +254,7 @@ public class JossRsaPublic {
             throw "RSA-2048 modulus must contain exactly 512 hexadecimal characters"
         }
         array<int> $raw = self::hexBytes($hex)
-        guard (count($raw) == 256 && $raw [0] >= 128 && (__joss_bit_and($raw [255], 1) == 1)) : {
+        guard (count($raw) == 256 && $raw[0] >= 128 && (__joss_bit_and($raw[255], 1) == 1)) : {
             throw "RSA modulus must be odd and exactly 2048 bits"
         }
         return self::rsa2048Limbs($raw)
@@ -264,7 +264,7 @@ public class JossRsaPublic {
         array<int> $limbs = []
         int $index = 254
         while ($index >= 0) {
-            $limbs [] = $raw [$index] * 256 + $raw [$index + 1]
+            $limbs[] = $raw[$index] * 256 + $raw[$index + 1]
             $index -= 2
         }
         return $limbs
@@ -274,15 +274,15 @@ public class JossRsaPublic {
         array<int> $out = []
         int $i = 127
         while ($i >= 0) {
-            $out [] = __joss_bit_and($v [$i] >> 8, 255);
-            $out [] = __joss_bit_and($v [$i], 255);
+            $out[] = __joss_bit_and($v[$i] >> 8, 255);
+            $out[] = __joss_bit_and($v[$i], 255);
             $i = $i - 1
         }
         return $out
     }
 
     private static func rsaPublicExponent(array<int> $encoded, array<int> $modulus): array<int> {
-        int $nInv = self::montInv16($modulus [0])
+        int $nInv = self::montInv16($modulus[0])
         array<int> $r = self::montOne($modulus)
         array<int> $r2 = $r
         int $i = 0
@@ -292,7 +292,7 @@ public class JossRsaPublic {
         }
         array<int> $one = [1]
         while (count($one) < 128) {
-            $one [] = 0
+            $one[] = 0
         }
         array<int> $base = self::montMul($encoded, $r2, $modulus, $nInv)
         array<int> $result = $base
@@ -328,13 +328,13 @@ public class JossRsaPublic {
     // The verifier accepts a 2048-bit modulus with public exponent 65537.
     public static func verifyPSSSHA256(array<int> $message, array<int> $signature, array<int> $modulus): bool {
         array<int> $encoded = self::recoverSignature($signature, $modulus)
-        guard (count($encoded) == 256 && $encoded [0] < 128 && $encoded [255] == 188) : {
+        guard (count($encoded) == 256 && $encoded[0] < 128 && $encoded[255] == 188) : {
             return false
         }
         array<int> $hash = []
         int $index = 223
         while ($index < 255) {
-            $hash [] = $encoded [$index]
+            $hash[] = $encoded[$index]
             $index++
         }
         array<int> $mask = self::mgf1Sha256($hash, 223)
@@ -343,21 +343,21 @@ public class JossRsaPublic {
         int $difference = 0
         $index = 0
         while ($index < 223) {
-            int $byte = __joss_bit_xor($encoded [$index], $mask [$index])
+            int $byte = __joss_bit_xor($encoded[$index], $mask[$index])
             ($index == 0) ? {
                 $byte = __joss_bit_and($byte, 127)
             }
             ($index < 191) ? {
                 $difference = __joss_bit_or($difference, __joss_bit_xor($byte, ($index == 190) ? 1 : 0))
             } : {
-                $input [] = $byte
+                $input[] = $byte
             }
             $index++
         }
         array<int> $expected = __joss_sha256_bytes($input)
         $index = 0
         while ($index < 32) {
-            $difference = __joss_bit_or($difference, __joss_bit_xor($hash [$index], $expected [$index]))
+            $difference = __joss_bit_or($difference, __joss_bit_xor($hash[$index], $expected[$index]))
             $index++
         }
         return $difference == 0
@@ -365,22 +365,22 @@ public class JossRsaPublic {
 
     public static func verifyPKCS1SHA256(array<int> $message, array<int> $signature, array<int> $modulus) : bool {
         array<int> $encoded = self::recoverSignature($signature, $modulus)
-        guard (count($encoded) == 256 && $encoded [0] == 0 && $encoded [1] == 1) : {
+        guard (count($encoded) == 256 && $encoded[0] == 0 && $encoded[1] == 1) : {
             return false
         }
         // DER DigestInfo prefix for SHA-256.
         array<int> $prefix = [48, 49, 48, 13, 6, 9, 96, 134, 72, 1, 101, 3, 4, 2, 1, 5, 0, 4, 32]
         array<int> $expected = self::append($prefix, __joss_sha256_bytes($message))
         int $separator = 255 - count($expected)
-        int $difference = $encoded [$separator]
+        int $difference = $encoded[$separator]
         int $index = 2
         while ($index < $separator) {
-            $difference = __joss_bit_or($difference, __joss_bit_xor($encoded [$index], 255))
+            $difference = __joss_bit_or($difference, __joss_bit_xor($encoded[$index], 255))
             $index++
         }
         $index = 0
         while ($index < count($expected)) {
-            $difference = __joss_bit_or($difference, __joss_bit_xor($encoded [$separator + 1 + $index], $expected [$index]))
+            $difference = __joss_bit_or($difference, __joss_bit_xor($encoded[$separator + 1 + $index], $expected[$index]))
             $index++
         }
         return $difference == 0
@@ -391,14 +391,14 @@ public class JossRsaPublic {
         int $counter = 0
         while (count($output) < $length) {
             array<int> $input = self::append([], $hash)
-            $input [] = __joss_bit_and($counter >> 24, 255)
-            $input [] = __joss_bit_and($counter >> 16, 255)
-            $input [] = __joss_bit_and($counter >> 8, 255)
-            $input [] = __joss_bit_and($counter, 255)
+            $input[] = __joss_bit_and($counter >> 24, 255)
+            $input[] = __joss_bit_and($counter >> 16, 255)
+            $input[] = __joss_bit_and($counter >> 8, 255)
+            $input[] = __joss_bit_and($counter, 255)
             array<int> $block = __joss_sha256_bytes($input)
             int $index = 0
             while ($index < 32 && count($output) < $length) {
-                $output [] = $block [$index]
+                $output[] = $block[$index]
                 $index++
             }
             $counter++
@@ -407,16 +407,16 @@ public class JossRsaPublic {
     }
 
     private static func recoverSignature(array<int> $signature, array<int> $modulus): array<int> {
-        guard (count($signature) == 256 && count($modulus) == 256 && $modulus [0] >= 128 && __joss_bit_and($modulus [255], 1) == 1) : {
-            return []
+        guard (count($signature) == 256 && count($modulus) == 256 && $modulus[0] >= 128 && __joss_bit_and($modulus[255], 1) == 1) : {
+            return[]
         }
         int $index = 0
         int $order = 0
         while ($index < 256) {
-            int $s = $signature [$index]
-            int $m = $modulus [$index]
+            int $s = $signature[$index]
+            int $m = $modulus[$index]
             guard ($s >= 0 && $s <= 255 && $m >= 0 && $m <= 255) : {
-                return []
+                return[]
             }
             ($order == 0) ? {
                 $order = $s - $m
@@ -424,7 +424,7 @@ public class JossRsaPublic {
             $index++
         }
         guard ($order < 0) : {
-            return []
+            return[]
         }
         return self::rsa2048Bytes(self::rsaPublicExponent(self::rsa2048Limbs($signature), self::rsa2048Limbs($modulus)))
     }

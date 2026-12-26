@@ -298,3 +298,49 @@ func TestFormatterRealProjectFiles(t *testing.T) {
 	}
 	t.Logf("Successfully formatted and verified %d files from Joss-Red-JosSecurity", count)
 }
+
+func TestFormatterNullableGenericsNegationAndIndexing(t *testing.T) {
+	input := `public class Box {
+    public static User ? $current = null;
+    public func read(slice < u8 > $data, own < Buffer > $buf): string ? {
+        (!isset($data [0])&&!empty($buf)) ? {
+            return($data [0]);
+        } : {
+            return null;
+        }
+    }
+    public func after(): int {
+        return 1;
+    }
+}`
+	expected := `public class Box {
+    public static User? $current = null;
+
+    public func read(slice<u8> $data, own<Buffer> $buf): string? {
+        (!isset($data[0]) && !empty($buf)) ? {
+            return ($data[0]);
+        } : {
+            return null;
+        }
+    }
+
+    public func after(): int {
+        return 1;
+    }
+}
+`
+	got, err := FormatSource(input)
+	if err != nil {
+		t.Fatalf("format error: %v", err)
+	}
+	if got != expected {
+		t.Fatalf("formatting mismatch:\nGot:\n%s\nWant:\n%s", got, expected)
+	}
+	second, err := FormatSource(got)
+	if err != nil {
+		t.Fatalf("second pass error: %v", err)
+	}
+	if second != got {
+		t.Fatalf("not idempotent:\nFirst:\n%s\nSecond:\n%s", got, second)
+	}
+}

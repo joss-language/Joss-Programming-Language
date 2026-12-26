@@ -13,7 +13,7 @@ public class JossTLS13KeySchedule {
         array<int> $zero = []
         int $index = 0
         while ($index < 32) {
-            $zero [] = 0
+            $zero[] = 0
             $index++
         }
         array<int> $emptyHash = __joss_sha256_bytes($empty)
@@ -58,7 +58,7 @@ public class JossTLS13KeySchedule {
         int $difference = 0
         int $index = 0
         while ($index < 32) {
-            $difference = __joss_bit_or($difference, __joss_bit_xor($verifyData [$index], $expected [$index]))
+            $difference = __joss_bit_or($difference, __joss_bit_xor($verifyData[$index], $expected[$index]))
             $index++
         }
         guard ($difference == 0) : {

@@ -27,21 +27,21 @@ public func __joss_schema_prefixed_table(string $table): string {
         return ""
     }
     string $prefix = env("PREFIX", "")
-    (strlen($prefix) > 0 &&!str_starts_with($table, $prefix)) ? {
+    (strlen($prefix) > 0 && !str_starts_with($table, $prefix)) ? {
         return $prefix . $table
     }
     return $table
 }
 
 public func __joss_schema_after_clause(string $column) : string {
-    (__joss_schema_dialect() == "mysql" &&!str_contains($column, ".") && __joss_schema_valid_identifier($column)) ? {
+    (__joss_schema_dialect() == "mysql" && !str_contains($column, ".") && __joss_schema_valid_identifier($column)) ? {
         return " AFTER `" . $column . "`"
     }
     return ""
 }
 
 private func __joss_schema_quote_column(string $name, string $dialect) : string {
-    guard (__joss_schema_valid_identifier($name) &&!str_contains($name, ".")) : {
+    guard (__joss_schema_valid_identifier($name) && !str_contains($name, ".")) : {
         return ""
     }
     ($dialect == "mysql") ? {
@@ -59,23 +59,23 @@ private func __joss_schema_foreign_columns(mixed $input, string $dialect) : arra
     foreach ($columns as $column) {
         string $name = __joss_schema_quote_column(strval($column), $dialect)
         guard (strlen($name) > 0) : {
-            return []
+            return[]
         }
-        $quoted [] = $name
+        $quoted[] = $name
     }
     return $quoted
 }
 
 public func __joss_schema_foreign_definition(map $key): string {
     string $dialect = __joss_schema_dialect()
-    array<string> $columns = __joss_schema_foreign_columns($key ["columns"], $dialect)
-    array<string> $references = __joss_schema_foreign_columns($key ["references"], $dialect)
-    string $table = __joss_schema_quote_column(__joss_schema_prefixed_table(strval($key ["table"])), $dialect)
+    array<string> $columns = __joss_schema_foreign_columns($key["columns"], $dialect)
+    array<string> $references = __joss_schema_foreign_columns($key["references"], $dialect)
+    string $table = __joss_schema_quote_column(__joss_schema_prefixed_table(strval($key["table"])), $dialect)
     guard (count($columns) > 0 && count($columns) == count($references) && strlen($table) > 0) : {
         return ""
     }
     string $definition = "FOREIGN KEY (" . implode(", ", $columns) . ") REFERENCES " . $table . " (" . implode(", ", $references) . ")"
-    string $name = strval($key ["name"])
+    string $name = strval($key["name"])
     (strlen($name) > 0) ? {
         string $quoted = __joss_schema_quote_column($name, $dialect)
         guard (strlen($quoted) > 0) : {
@@ -83,7 +83,7 @@ public func __joss_schema_foreign_definition(map $key): string {
         }
         $definition = "CONSTRAINT " . $quoted . " " . $definition
     }
-    string $action = strtoupper(trim(strval($key ["on_delete"])))
+    string $action = strtoupper(trim(strval($key["on_delete"])))
     ($dialect == "sqlsrv" && $action == "RESTRICT") ? {
         $action = "NO ACTION"
     }
@@ -103,7 +103,7 @@ public func __joss_mysql_add_schema_foreign_keys(string $table, array $keys) : b
     }
     foreach ($keys as $entry) {
         map $key = $entry
-        string $name = strval($key ["name"])
+        string $name = strval($key["name"])
         (strlen($name) > 0 && __joss_host_Schema_hasForeign($table, $name)) ? {
             continue
         }
@@ -112,7 +112,7 @@ public func __joss_mysql_add_schema_foreign_keys(string $table, array $keys) : b
             return false
         }
         __joss_db_execute("ALTER TABLE " . $quotedTable . " ADD " . $definition, [])
-        (strlen($name) > 0 &&!__joss_host_Schema_hasForeign($table, $name)) ? {
+        (strlen($name) > 0 && !__joss_host_Schema_hasForeign($table, $name)) ? {
             throw "MySQL no pudo agregar la clave foránea " . $name . " a " . $table
         }
     }
@@ -138,14 +138,14 @@ private func __joss_schema_valid_identifier(string $value): bool {
             $start = true
         } : {
             bool $letter = str_contains("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_", $part)
-            (!$letter && ($start ||!str_contains("0123456789", $part))) ? {
+            (!$letter && ($start || !str_contains("0123456789", $part))) ? {
                 return false
             }
             $start = false
         }
         $i = $i + 1
     }
-    return!$start
+    return !$start
 }
 
 public func __joss_host_Schema_drop(string $table) : bool {
@@ -180,7 +180,7 @@ public func __joss_host_Schema_rename(string $from, string $to) : bool {
     }
     string $f = __joss_schema_prefixed_table($from)
     string $t = __joss_schema_prefixed_table($to)
-    (!__joss_schema_valid_identifier($f) ||!__joss_schema_valid_identifier($t)) ? {
+    (!__joss_schema_valid_identifier($f) || !__joss_schema_valid_identifier($t)) ? {
         return false
     }
     return __joss_db_execute(__joss_schema_rename_sql($f, $t, __joss_schema_dialect()), []) >= 0
@@ -205,7 +205,7 @@ public func __joss_schema_change_prefix(string $old, string $next) : int {
     map<string, bool> $exists = {
 }
 foreach ($tables as $table) {
-    $exists [strtolower($table)] = true
+    $exists[strtolower($table)] = true
 }
 array<string> $renames = []
 foreach ($tables as $from) {
@@ -217,7 +217,7 @@ foreach ($tables as $from) {
         guard (!array_key_exists(strtolower($to), $exists)) : {
             throw "GranDB table already exists: " . $to
         }
-        $renames [] = ($driver == "mysql") ? $from . " TO " . $to : __joss_schema_rename_sql($from, $to, $driver)
+        $renames[] = ($driver == "mysql") ? $from . " TO " . $to : __joss_schema_rename_sql($from, $to, $driver)
     }
 }
 (count($renames) == 0) ? {
@@ -279,8 +279,8 @@ public func __joss_host_Schema_hasColumn(string $table, string $column) : bool {
         int $n = count($rows)
         int $i = 0
         while ($i < $n) {
-            mixed $r = $rows [$i]
-            (is_map($r) && strval($r ["name"]) == $column) ? {
+            mixed $r = $rows[$i]
+            (is_map($r) && strval($r["name"]) == $column) ? {
                 return true
             }
             $i = $i + 1
@@ -306,11 +306,11 @@ public func __joss_host_Schema_hasForeign(string $table, string $constraintName)
         (count($rows) == 0) ? {
             return false
         }
-        mixed $r = $rows [0]
+        mixed $r = $rows[0]
         (!is_map($r)) ? {
             return false
         }
-        string $def = strval($r ["sql"])
+        string $def = strval($r["sql"])
         (strlen($def) == 0) ? {
             return false
         }

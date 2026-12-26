@@ -9,7 +9,7 @@ public class SelfHostedCompiler {
         IRProgram $program = $frontend->compile($source, "selfhost")
         ($frontend->error != "") ? {
             $this->error = $frontend->error
-            return []
+            return[]
         }
         NativeCodegen $codegen = new NativeCodegen()
         string $normalized = strtolower($format)

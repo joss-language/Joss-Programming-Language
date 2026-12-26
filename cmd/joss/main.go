@@ -121,7 +121,7 @@ func main() {
 		} else {
 			fmt.Printf("%s joss program start\n", i18n.Tr("cliUsageLabel"))
 		}
-	case "format":
+	case "format", "fmt":
 		handleFormatCommand(os.Args[2:])
 	case "lint":
 		handleLintCommand(os.Args[2:])

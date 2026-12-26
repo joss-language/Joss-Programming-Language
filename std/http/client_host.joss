@@ -1,7 +1,7 @@
 // Canonical HTTP client policy written in pure Joss. Platform adapters expose
 // only Socket transport primitives; HTTP parsing and request construction stay here.
 public func __joss_host_Http_request(string $method, string $url, mixed $bodyOrOpts = "", mixed $headers = null): map {
-    JossRequestMetrics ? $trace = JossRequestMetrics::$active
+    JossRequestMetrics? $trace = JossRequestMetrics::$active
     ($trace == null) ? {
         return __joss_host_Http_request_impl($method, $url, $bodyOrOpts, $headers)
     }
@@ -25,37 +25,37 @@ private func __joss_host_Http_request_impl(string $method, string $url, mixed $b
 }
 (is_map($headers)) ? {
     foreach ($headers as $hk0 => $hv0) {
-        $hdrs [strval($hk0)] = strval($hv0)
+        $hdrs[strval($hk0)] = strval($hv0)
     }
 }
 (is_map($bodyOrOpts)) ? {
-    (isset($bodyOrOpts ["headers"]) && is_map($bodyOrOpts ["headers"])) ? {
-        foreach ($bodyOrOpts ["headers"] as $hk1 => $hv1) {
-            $hdrs [strval($hk1)] = strval($hv1)
+    (isset($bodyOrOpts["headers"]) && is_map($bodyOrOpts["headers"])) ? {
+        foreach ($bodyOrOpts["headers"] as $hk1 => $hv1) {
+            $hdrs[strval($hk1)] = strval($hv1)
         }
     }
-    (isset($bodyOrOpts ["body"])) ? {
-        $body = strval($bodyOrOpts ["body"])
+    (isset($bodyOrOpts["body"])) ? {
+        $body = strval($bodyOrOpts["body"])
     } : {
-        (isset($bodyOrOpts ["form"])) ? {
-            var $formVal = $bodyOrOpts ["form"]
+        (isset($bodyOrOpts["form"])) ? {
+            var $formVal = $bodyOrOpts["form"]
             (is_map($formVal)) ? {
                 array<string> $pairs = []
                 foreach ($formVal as $fk => $fv) {
-                    $pairs [] = urlencode(strval($fk)) . "=" . urlencode(strval($fv))
+                    $pairs[] = urlencode(strval($fk)) . "=" . urlencode(strval($fv))
                 }
                 $body = implode("&", $pairs)
             } : {
                 $body = strval($formVal)
             }
-            (!isset($hdrs ["Content-Type"]) &&!isset($hdrs ["content-type"])) ? {
-                $hdrs ["Content-Type"] = "application/x-www-form-urlencoded"
+            (!isset($hdrs["Content-Type"]) && !isset($hdrs["content-type"])) ? {
+                $hdrs["Content-Type"] = "application/x-www-form-urlencoded"
             }
         } : {
-            (isset($bodyOrOpts ["json"])) ? {
-                $body = is_string($bodyOrOpts ["json"]) ? strval($bodyOrOpts ["json"]) : json_encode($bodyOrOpts ["json"])
-                (!isset($hdrs ["Content-Type"]) &&!isset($hdrs ["content-type"])) ? {
-                    $hdrs ["Content-Type"] = "application/json"
+            (isset($bodyOrOpts["json"])) ? {
+                $body = is_string($bodyOrOpts["json"]) ? strval($bodyOrOpts["json"]) : json_encode($bodyOrOpts["json"])
+                (!isset($hdrs["Content-Type"]) && !isset($hdrs["content-type"])) ? {
+                    $hdrs["Content-Type"] = "application/json"
                 }
             }
         }
@@ -87,14 +87,14 @@ int $colonIdx = ($colonPos === false) ? - 1 : intval($colonPos)
     $port = intval(substr($hostPort, $colonIdx + 1))
 }
 guard (strlen($host) > 0) : {
-    return {"status" : 0, "body" : "", "headers" : {
+    return {"status" : 0, "body": "", "headers" : {
     }, "error": "empty host"
 }
 }
 var $sock = $isHttps ? Socket::tls($host, strval($port)) : Socket::tcp($host, strval($port))
 guard ($sock != null) : {
     return {"status": 0, "body": "", "headers" : {
-    }, "error": $isHttps ? "TLS transport adapter unavailable for this target" : "connect failed"
+    }, "error": $isHttps ? ("TLS connection failed for " . $host . ":" . strval($port) . " (check OpenSSL library, system CA store, or certificate)") : ("connect failed for " . $host . ":" . strval($port))
 }
 }
 string $authority = $hostPort
@@ -120,7 +120,7 @@ $req = $req . "\r\n" . $body
     }, "error": "HTTP request write failed"
 }
 }
-own < JossBuffer > $received = new JossBuffer(4096)
+own<JossBuffer> $received = new JossBuffer(4096)
 while (true) {
     string $chunk = strval($sock->receive(32768))
     int $bytes = __joss_view_size($chunk)
@@ -145,7 +145,7 @@ int $firstNl = ($nlPos === false) ? - 1 : intval($nlPos)
 string $statusLine = ($firstNl >= 0) ? substr($hdrBlock, 0, $firstNl) : $hdrBlock
 var $sp = explode(" ", trim($statusLine))
 (count($sp) >= 2) ? {
-    $status = intval($sp [1])
+    $status = intval($sp[1])
 }
 map $respHeaders = {
 }
@@ -161,7 +161,7 @@ bool $isChunked = false
                 int $ci = intval($cPos)
                 string $hKey = strtolower(trim(substr($cleanLine, 0, $ci)))
                 string $hVal = trim(substr($cleanLine, $ci + 1))
-                $respHeaders [$hKey] = $hVal
+                $respHeaders[$hKey] = $hVal
                 ($hKey == "transfer-encoding" && strpos(strtolower($hVal), "chunked") !== false) ? {
                     $isChunked = true
                 }
@@ -180,8 +180,8 @@ return {"status" : $status, "success" : ($status >= 200 && $status < 300), "body
 // Consume each header and payload once and reject incomplete responses.
 public func __joss_http_decode_chunks(string $body) : string {
     int $size = __joss_view_size($body)
-    slice < u8 > $data = new JossByteView($body, 0, $size)
-    own < JossBuffer > $output = new JossBuffer(64)
+    slice<u8> $data = new JossByteView($body, 0, $size)
+    own<JossBuffer> $output = new JossBuffer(64)
     int $pos = 0
     while ($pos < $size) {
         int $start = $pos
@@ -252,16 +252,16 @@ public func __joss_http_decode_chunks(string $body) : string {
 
 public func __joss_host_Http_get(string $url, mixed $headers = null) : string {
     mixed $res = Http::request("GET", $url, "", $headers)
-    (is_map($res) && isset($res ["body"])) ? {
-        return strval($res ["body"])
+    (is_map($res) && isset($res["body"])) ? {
+        return strval($res["body"])
     }
     return ""
 }
 
 public func __joss_host_Http_post(string $url, string $body = "", mixed $headers = null) : string {
     mixed $res = Http::request("POST", $url, $body, $headers)
-    (is_map($res) && isset($res ["body"])) ? {
-        return strval($res ["body"])
+    (is_map($res) && isset($res["body"])) ? {
+        return strval($res["body"])
     }
     return ""
 }
@@ -284,17 +284,17 @@ public func __joss_host_Http_json(mixed $method, mixed $url, mixed $payload = nu
 (is_map($headers)) ? {
     $requestHeaders = $headers
 }
-(!isset($requestHeaders ["Content-Type"]) &&!isset($requestHeaders ["content-type"])) ? {
-    $requestHeaders ["Content-Type"] = "application/json"
+(!isset($requestHeaders["Content-Type"]) && !isset($requestHeaders["content-type"])) ? {
+    $requestHeaders["Content-Type"] = "application/json"
 }
-(!isset($requestHeaders ["Accept"]) &&!isset($requestHeaders ["accept"])) ? {
-    $requestHeaders ["Accept"] = "application/json"
+(!isset($requestHeaders["Accept"]) && !isset($requestHeaders["accept"])) ? {
+    $requestHeaders["Accept"] = "application/json"
 }
 mixed $response = Http::request($verb, $target, $body, $requestHeaders)
-(!is_map($response) ||!isset($response ["body"])) ? {
+(!is_map($response) || !isset($response["body"])) ? {
     return null
 }
-string $responseBody = strval($response ["body"])
+string $responseBody = strval($response["body"])
 ($responseBody == "") ? {
     return null
 }

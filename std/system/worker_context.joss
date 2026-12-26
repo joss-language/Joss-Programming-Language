@@ -2,7 +2,7 @@
 // selected context even when the parent resumes during the callback.
 public func __joss_worker_slot(int $key, int $fallback, int $offset): int {
     int $ctx = __joss_worker_context_get($key)
-    return($ctx == 0) ? $fallback : $ctx + $offset
+    return ($ctx == 0) ? $fallback : $ctx + $offset
 }
 
 // A worker binds its active context for the lifetime of one task. The first
@@ -17,5 +17,5 @@ public func __joss_worker_cancel_address(int $key): int {
         explicit * int $slot = $context
         $future = * $slot
     }
-    return($future != 0) ? $future + 40 : 0
+    return ($future != 0) ? $future + 40 : 0
 }

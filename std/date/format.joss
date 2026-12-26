@@ -1,11 +1,11 @@
 // Date formatting and Gregorian calendar conversion implemented in Joss.
 public class DateFormatter {
     private static func pad2(int $value): string {
-        return($value < 10) ? "0" . strval($value) : strval($value)
+        return ($value < 10) ? "0" . strval($value) : strval($value)
     }
 
     private static func leap(int $year): bool {
-        return($year % 4 == 0 && $year % 100 != 0) || $year % 400 == 0
+        return ($year % 4 == 0 && $year % 100 != 0) || $year % 400 == 0
     }
 
     private static func formatOffset(int $offset, string $separator): string {
@@ -17,7 +17,7 @@ public class DateFormatter {
     }
 
     public static func zoneName(int $offset): string {
-        return($offset == 0) ? "UTC" : "UTC" . DateFormatter::formatOffset($offset, ":")
+        return ($offset == 0) ? "UTC" : "UTC" . DateFormatter::formatOffset($offset, ":")
     }
 
     public static func formatEpoch(string $format, int $timestamp, int $offset, string $timezoneName = "UTC"): string {
@@ -49,8 +49,8 @@ public class DateFormatter {
         array<string> $weekdayLong = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
         array<string> $weekdayShort = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
         int $month = 0
-        while ($month < 11 && $days >= $monthDays [$month]) {
-            $days = $days - $monthDays [$month]
+        while ($month < 11 && $days >= $monthDays[$month]) {
+            $days = $days - $monthDays[$month]
             $month = $month + 1
         }
         int $day = $days + 1
@@ -94,10 +94,10 @@ public class DateFormatter {
                 $result = $result . strval($month + 1)
             }
             : ($token == "F") ? {
-                $result = $result . $monthLong [$month]
+                $result = $result . $monthLong[$month]
             }
             : ($token == "M") ? {
-                $result = $result . $monthShort [$month]
+                $result = $result . $monthShort[$month]
             }
             : ($token == "d") ? {
                 $result = $result . DateFormatter::pad2($day)
@@ -106,10 +106,10 @@ public class DateFormatter {
                 $result = $result . strval($day)
             }
             : ($token == "D") ? {
-                $result = $result . $weekdayShort [$weekdayIndex]
+                $result = $result . $weekdayShort[$weekdayIndex]
             }
             : ($token == "l") ? {
-                $result = $result . $weekdayLong [$weekdayIndex]
+                $result = $result . $weekdayLong[$weekdayIndex]
             }
             : ($token == "H") ? {
                 $result = $result . DateFormatter::pad2($hour)
@@ -139,7 +139,7 @@ public class DateFormatter {
                 $result = $result . strval($year) . "-" . DateFormatter::pad2($month + 1) . "-" . DateFormatter::pad2($day) . "T" . DateFormatter::pad2($hour) . ":" . DateFormatter::pad2($minute) . ":" . DateFormatter::pad2($second) . DateFormatter::formatOffset($offset, ":")
             }
             : ($token == "r") ? {
-                $result = $result . $weekdayShort [$weekdayIndex] . ", " . DateFormatter::pad2($day) . " " . $monthShort [$month] . " " . strval($year) . " " . DateFormatter::pad2($hour) . ":" . DateFormatter::pad2($minute) . ":" . DateFormatter::pad2($second) . " " . DateFormatter::formatOffset($offset, "")
+                $result = $result . $weekdayShort[$weekdayIndex] . ", " . DateFormatter::pad2($day) . " " . $monthShort[$month] . " " . strval($year) . " " . DateFormatter::pad2($hour) . ":" . DateFormatter::pad2($minute) . ":" . DateFormatter::pad2($second) . " " . DateFormatter::formatOffset($offset, "")
             }
             : ($token == "U") ? {
                 $result = $result . strval($timestamp)

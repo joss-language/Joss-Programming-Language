@@ -9,9 +9,9 @@ public record JossSQLiteImageChild(int $page, int $largestRowid)
 public class JossSQLiteImageWriter {
     public static func saveNew(string $path, JossBytes $image): void {
         map $header = JossSQLiteFormat::parseHeader($image)
-        int $pageSize = intval($header ["pageSize"])
+        int $pageSize = intval($header["pageSize"])
         int $pageCount = $image->readU32BE(28)
-        guard ($pageCount >= 2 && $image->len() == $pageCount * $pageSize && intval($header ["writeVersion"]) == 1) : {
+        guard ($pageCount >= 2 && $image->len() == $pageCount * $pageSize && intval($header["writeVersion"]) == 1) : {
             throw "SQLite image is incomplete or requires a write-ahead log"
         }
         JossOS::installFileNew($path, $image)
@@ -35,17 +35,17 @@ public class JossSQLiteImageWriter {
     }
     int $index = 0
     while ($index < count($tables)) {
-        JossSQLiteImageTable $definition = $tables [$index]
+        JossSQLiteImageTable $definition = $tables[$index]
         string $name = $definition->name
         string $key = strtolower($name)
-        guard (!str_starts_with($key, "sqlite_") &&!isset($seen [$key])) : {
+        guard (!str_starts_with($key, "sqlite_") && !isset($seen[$key])) : {
             throw "SQLite table name is reserved or duplicated"
         }
-        $seen [$key] = true
+        $seen[$key] = true
         string $sql = self::createTableSQL($name, $definition->columns, $definition->types)
         int $root = self::allocatePage($image, $pageSize)
         self::writeRows($image, $pageSize, $root, $definition->rows, count($definition->columns) - 1)
-        $schema [] = new JossSQLiteImageRow(count($schema) + 1, ["table", $name, $name, $root, $sql])
+        $schema[] = new JossSQLiteImageRow(count($schema) + 1, ["table", $name, $name, $root, $sql])
         $index++
     }
     self::writeRows($image, $pageSize, 1, $schema, 5)
@@ -72,7 +72,7 @@ private static func writeRows(JossBytes $image, int $pageSize, int $root, array<
             // An INTEGER PRIMARY KEY alias has a NULL field on disk.
             $storage = [null]
             foreach ($values as $value) {
-                $storage [] = $value
+                $storage[] = $value
             }
         }
         JossBytes $record = JossSQLiteRecordWriter::encode($storage)
@@ -81,11 +81,11 @@ private static func writeRows(JossBytes $image, int $pageSize, int $root, array<
         ($used + $space > $pageSize) ? {
             int $page = self::allocatePage($image, $pageSize)
             self::writePage($image, $pageSize, $page, $cells, 0)
-            $children [] = new JossSQLiteImageChild($page, $previous)
+            $children[] = new JossSQLiteImageChild($page, $previous)
             $cells = []
             $used = 8
         }
-        $cells [] = $cell
+        $cells[] = $cell
         $used = $used + $space
         $previous = $row->rowid
         $first = false
@@ -97,7 +97,7 @@ private static func writeRows(JossBytes $image, int $pageSize, int $root, array<
     }
     int $page = self::allocatePage($image, $pageSize)
     self::writePage($image, $pageSize, $page, $cells, 0)
-    $children [] = new JossSQLiteImageChild($page, $previous)
+    $children[] = new JossSQLiteImageChild($page, $previous)
     self::writeInteriorLevels($image, $pageSize, $root, $rootSpace, $children)
 }
 
@@ -122,7 +122,7 @@ private static func writeInteriorLevels(JossBytes $image, int $pageSize, int $ro
             int $used = 12
             array<JossBytes> $cells = []
             while ($right + 1 < $childCount) {
-                JossSQLiteImageChild $child = $children [$right]
+                JossSQLiteImageChild $child = $children[$right]
                 JossBytes $cell = self::interiorCell($child)
                 int $space = 2 + $cell->len()
                 ($used + $space > $rootSpace) ? {
@@ -130,24 +130,24 @@ private static func writeInteriorLevels(JossBytes $image, int $pageSize, int $ro
                 }
                 ($right + 3 == $childCount) ? {
                     // End this group here if the final two children cannot both fit.
-                    JossSQLiteImageChild $next = $children [$right + 1]
+                    JossSQLiteImageChild $next = $children[$right + 1]
                     JossBytes $nextCell = self::interiorCell($next)
                     ($used + $space + 2 + $nextCell->len() > $rootSpace) ? {
                         break
                     }
                 }
-                $cells [] = $cell
+                $cells[] = $cell
                 $used = $used + $space
                 $right++
             }
-            JossSQLiteImageChild $last = $children [$right]
+            JossSQLiteImageChild $last = $children[$right]
             ($start == 0 && $right + 1 == $childCount) ? {
                 self::writePage($image, $pageSize, $root, $cells, $last->page)
                 return
             }
             int $page = self::allocatePage($image, $pageSize)
             self::writePage($image, $pageSize, $page, $cells, $last->page)
-            $parents [] = new JossSQLiteImageChild($page, $last->largestRowid)
+            $parents[] = new JossSQLiteImageChild($page, $last->largestRowid)
             $start = $right + 1
         }
         $children = $parents
@@ -170,23 +170,23 @@ private static func quoteIdentifier(string $name) : string {
 
 private static func createTableSQL(string $name, array<string> $columns, array<string> $types) : string {
     int $count = count($columns)
-    guard ($count > 0 && $count == count($types) && $types [0] == "INTEGER") : {
+    guard ($count > 0 && $count == count($types) && $types[0] == "INTEGER") : {
         throw "SQLite image requires an INTEGER PRIMARY KEY as the first column"
     }
     string $sql = "CREATE TABLE " . JossSQLiteImageWriter::quoteIdentifier($name) . " ("
-    $sql = $sql . JossSQLiteImageWriter::quoteIdentifier($columns [0]) . " INTEGER PRIMARY KEY"
+    $sql = $sql . JossSQLiteImageWriter::quoteIdentifier($columns[0]) . " INTEGER PRIMARY KEY"
     map<string, bool> $seen = {
 }
-$seen [strtolower($columns [0])] = true
+$seen[strtolower($columns[0])] = true
 int $i = 1
 while ($i < $count) {
-    string $column = $columns [$i]
+    string $column = $columns[$i]
     string $key = strtolower($column)
-    guard (!isset($seen [$key])) : {
+    guard (!isset($seen[$key])) : {
         throw "SQLite image has duplicate column names"
     }
-    $seen [$key] = true
-    string $type = $types [$i]
+    $seen[$key] = true
+    string $type = $types[$i]
     guard ($type == "INTEGER" || $type == "TEXT" || $type == "BLOB" || $type == "REAL" || $type == "NUMERIC") : {
         throw "SQLite image writer received an unsupported column type"
     }

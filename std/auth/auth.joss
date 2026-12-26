@@ -13,7 +13,7 @@ public class AuthLoginResult {
     }
 
     public func onSuccess(mixed $callback): AuthLoginResult {
-        ($this->success &&!$this->requires_2fa) ? {
+        ($this->success && !$this->requires_2fa) ? {
             $this->_response = $callback($this->jwt)
         }
         return $this
@@ -43,39 +43,39 @@ public class AuthLoginResult {
 public func __joss_host_Auth_enabledSocialProviders(): array<string> {
     array<string> $enabled = []
     (trim(env("GOOGLE_CLIENT_ID")) != "" && trim(env("GOOGLE_CLIENT_SECRET")) != "") ? {
-        $enabled [] = "google"
+        $enabled[] = "google"
     }
     (trim(env("APPLE_CLIENT_ID")) != "" && trim(env("APPLE_CLIENT_SECRET")) != "") ? {
-        $enabled [] = "apple"
+        $enabled[] = "apple"
     }
     (trim(env("FACEBOOK_CLIENT_ID")) != "" && trim(env("FACEBOOK_CLIENT_SECRET")) != "") ? {
-        $enabled [] = "facebook"
+        $enabled[] = "facebook"
     }
     string $xClientId = trim(env("X_CLIENT_ID"))
     string $xClientSecret = trim(env("X_CLIENT_SECRET"))
     ($xClientId != "" && $xClientSecret != "") ? {
-        $enabled [] = "x"
+        $enabled[] = "x"
     }
     (trim(env("GITHUB_CLIENT_ID")) != "" && trim(env("GITHUB_CLIENT_SECRET")) != "") ? {
-        $enabled [] = "github"
+        $enabled[] = "github"
     }
     (trim(env("TWITCH_CLIENT_ID")) != "" && trim(env("TWITCH_CLIENT_SECRET")) != "") ? {
-        $enabled [] = "twitch"
+        $enabled[] = "twitch"
     }
     (trim(env("YAHOO_CLIENT_ID")) != "" && trim(env("YAHOO_CLIENT_SECRET")) != "") ? {
-        $enabled [] = "yahoo"
+        $enabled[] = "yahoo"
     }
     (trim(env("MICROSOFT_CLIENT_ID")) != "" && trim(env("MICROSOFT_CLIENT_SECRET")) != "") ? {
-        $enabled [] = "microsoft"
+        $enabled[] = "microsoft"
     }
     return $enabled
 }
 
 public class Auth {
     public static func create(map $data) : mixed {
-        string $email = strtolower(trim(strval($data ["email"] ?? "")))
-        string $password = strval($data ["password"] ?? "")
-        string $username = trim(strval($data ["username"] ?? ""))
+        string $email = strtolower(trim(strval($data["email"] ?? "")))
+        string $password = strval($data["password"] ?? "")
+        string $username = trim(strval($data["username"] ?? ""))
         (!Auth::databaseReady()) ? {
             return false
         }
@@ -107,10 +107,10 @@ public class Auth {
         map $user = {
         "user_token" : $token,
         "username" : $username,
-        "first_name" : trim(strval($data ["first_name"] ?? "")),
-        "last_name" : trim(strval($data ["last_name"] ?? "")),
+        "first_name" : trim(strval($data["first_name"] ?? "")),
+        "last_name" : trim(strval($data["last_name"] ?? "")),
         "email" : $email,
-        "phone" : trim(strval($data ["phone"] ?? "")),
+        "phone" : trim(strval($data["phone"] ?? "")),
         "password" : Auth::hash($password),
         "role_id" : $roleId,
         "token_expires_at" : $expires,
@@ -135,25 +135,25 @@ public static func attempt(mixed $emailInput, mixed $passwordInput) : mixed {
             ->where("email", $email)
             ->first()
         bool $userFound = $user !== null
-        bool $accountVerified = $userFound && intval($user ["verificado"] ?? 0) == 1
+        bool $accountVerified = $userFound && intval($user["verificado"] ?? 0) == 1
         bool $passwordMatches = false
         ($userFound && $accountVerified) ? {
-            $passwordMatches = Auth::verifyHash(strval($user ["password"] ?? ""), $password)
+            $passwordMatches = Auth::verifyHash(strval($user["password"] ?? ""), $password)
         }
         print("[AuthTrace] userFound=" . $userFound . ", verified=" . $accountVerified . ", passwordMatches=" . $passwordMatches)
         ($userFound && $accountVerified && $passwordMatches) ? {
-            mixed $userId = $user ["id"]
-            mixed $role = GranDB::table("roles")->select("name")->where("id", $user ["role_id"] ?? 0)->first()
-            string $roleName = strval($role ["name"] ?? "")
+            mixed $userId = $user["id"]
+            mixed $role = GranDB::table("roles")->select("name")->where("id", $user["role_id"] ?? 0)->first()
+            string $roleName = strval($role["name"] ?? "")
             Session::put("user_id", $userId)
-            Session::put("user_token", $user ["user_token"] ?? "")
-            Session::put("user_name", $user ["username"] ?? "")
+            Session::put("user_token", $user["user_token"] ?? "")
+            Session::put("user_name", $user["username"] ?? "")
             Session::put("user_email", $email)
             Session::put("user_role", $roleName)
             Session::put("last_login_at", now())
             GranDB::table("users")->where("id", $userId)->update( {"last_login_at" : now()
         })
-        $result = Auth::issueToken($userId, $email, strval($user ["username"] ?? ""), $roleName)
+        $result = Auth::issueToken($userId, $email, strval($user["username"] ?? ""), $roleName)
         print("[AuthTrace] access token issuance completed")
     }
 } : {
@@ -177,14 +177,14 @@ public static func login(mixed $emailInput, mixed $passwordInput) : AuthLoginRes
         // Resolve the authenticated account even when login is called without
         // an HTTP session. MFA must be checked against a valid account ID.
         mixed $account = GranDB::table("users")->select("id")->where("email", $email)->first()
-        int $accountId = intval($account ["id"] ?? 0)
+        int $accountId = intval($account["id"] ?? 0)
         ($accountId <= 0) ? {
             $result->success = false
             return $result
         }
         $result->user_id = $accountId
         map $mfa = Auth::prepareLogin2FA($result->user_id, $email)
-        bool $req2fa = ($mfa != null && ($mfa ["requires_2fa"] ?? false))
+        bool $req2fa = ($mfa != null && ($mfa["requires_2fa"] ?? false))
         print("[AuthTrace] 2FA check; userId=" . strval($result->user_id) . ", requires_2fa=" . $req2fa)
         ($req2fa) ? {
             $result->requires_2fa = true
@@ -212,8 +212,8 @@ public static func forgotPassword(mixed $emailInput) : mixed {
                 ->where("used", 0)
                 ->orderByDesc("id")
                 ->first()
-            ($existing !== null && strtotime($existing ["expires_at"] ?? "") > time()) ? {
-                $result = strval($existing ["token"])
+            ($existing !== null && strtotime($existing["expires_at"] ?? "") > time()) ? {
+                $result = strval($existing["token"])
             } : {
                 string $token = UUID::generate()
                 string $expires = date("Y-m-d H:i:s", time() + 3600)
@@ -246,7 +246,7 @@ public static func resetPassword(mixed $tokenInput, mixed $passwordInput) : mixe
         } : {
             mixed $reset = GranDB::table("password_resets")->where("token", $token)->first()
             ($reset !== null) ? {
-                (intval($reset ["used"] ?? 0) == 1) ? {
+                (intval($reset["used"] ?? 0) == 1) ? {
                     $result = "used_token"
                 } : {
                     mixed $passwordHash = Auth::hash($password)
@@ -272,7 +272,7 @@ public static func check() : bool {
 }
 
 public static func guest() : bool {
-    return!Auth::check()
+    return !Auth::check()
 }
 
 public static func logout() : bool {
@@ -352,7 +352,7 @@ return $updated > 0
 }
 
 public static func refresh(string $token) : mixed {
-    ($token == "" ||!jwt_verify($token, Auth::jwtSecret())) ? {
+    ($token == "" || !jwt_verify($token, Auth::jwtSecret())) ? {
         return false
     }
     int $now = time()
@@ -362,7 +362,7 @@ return jwt_sign($payload, Auth::jwtSecret())
 }
 
 public static func update(mixed $userId, map $data): bool {
-    ($userId == null ||!Auth::databaseReady()) ? {
+    ($userId == null || !Auth::databaseReady()) ? {
         return false
     }
     int $updated = GranDB::table("users")->where("id", $userId)->update($data)
@@ -370,7 +370,7 @@ public static func update(mixed $userId, map $data): bool {
 }
 
 public static func delete(mixed $userId) : bool {
-    ($userId == null ||!Auth::databaseReady()) ? {
+    ($userId == null || !Auth::databaseReady()) ? {
         return false
     }
     int $deleted = GranDB::table("users")->where("id", $userId)->delete()
@@ -393,7 +393,7 @@ public static func prepareLogin2FA(mixed $userId, string $email): map {
             ->where("is_active", 1)
             ->first()
         ($mfa !== null) ? {
-            return {"requires_2fa" : true, "method" : strval($mfa ["method_type"] ?? "totp"), "user_id": $userId, "email": $email
+            return {"requires_2fa" : true, "method" : strval($mfa["method_type"] ?? "totp"), "user_id": $userId, "email": $email
         }
     }
 }
@@ -402,7 +402,7 @@ return {"requires_2fa": false, "user_id": $userId, "email": $email
 }
 
 public static func complete2FA(mixed $userId): mixed {
-    ($userId == null ||!Auth::databaseReady()) ? {
+    ($userId == null || !Auth::databaseReady()) ? {
         return false
     }
     mixed $user = GranDB::table("users")
@@ -412,25 +412,25 @@ public static func complete2FA(mixed $userId): mixed {
     ($user === null) ? {
         return false
     }
-    mixed $role = GranDB::table("roles")->select("name")->where("id", $user ["role_id"] ?? 0)->first()
-    string $roleName = strval($role ["name"] ?? "")
-    Session::put("user_id", $user ["id"])
-    Session::put("user_token", $user ["user_token"] ?? "")
-    Session::put("user_name", $user ["username"] ?? "")
-    Session::put("user_email", $user ["email"] ?? "")
+    mixed $role = GranDB::table("roles")->select("name")->where("id", $user["role_id"] ?? 0)->first()
+    string $roleName = strval($role["name"] ?? "")
+    Session::put("user_id", $user["id"])
+    Session::put("user_token", $user["user_token"] ?? "")
+    Session::put("user_name", $user["username"] ?? "")
+    Session::put("user_email", $user["email"] ?? "")
     Session::put("user_role", $roleName)
-    return Auth::issueToken($user ["id"], strval($user ["email"] ?? ""), strval($user ["username"] ?? ""), $roleName)
+    return Auth::issueToken($user["id"], strval($user["email"] ?? ""), strval($user["username"] ?? ""), $roleName)
 }
 
 public static func claimPasswordReset(string $token, string $newHash) : string {
-    ($token == "" ||!Auth::databaseReady()) ? {
+    ($token == "" || !Auth::databaseReady()) ? {
         return "database_error"
     }
     mixed $reset = GranDB::table("password_resets")->where("token", $token)->first()
     ($reset == null) ? {
         return "invalid_token"
     }
-    string $email = strval($reset ["email"] ?? "")
+    string $email = strval($reset["email"] ?? "")
     GranDB::table("users")->where("email", $email)->update( {"password" : $newHash
 })
 GranDB::table("password_resets")->where("token", $token)->update( {"used" : 1
@@ -439,7 +439,7 @@ return "ok"
 }
 
 public static func resendVerification(string $email) : mixed {
-    ($email == "" ||!Auth::databaseReady()) ? {
+    ($email == "" || !Auth::databaseReady()) ? {
         return false
     }
     string $token = UUID::generate()
@@ -452,14 +452,14 @@ return false
 }
 
 public static func verificationStatus(string $email) : string {
-    ($email == "" ||!Auth::databaseReady()) ? {
+    ($email == "" || !Auth::databaseReady()) ? {
         return "unknown"
     }
     mixed $u = GranDB::table("users")->select("verificado")->where("email", $email)->first()
     ($u == null) ? {
         return "not_found"
     }
-    (intval($u ["verificado"] ?? 0) == 1) ? {
+    (intval($u["verificado"] ?? 0) == 1) ? {
         return "verified"
     }
     return "unverified"
@@ -478,14 +478,14 @@ public static func verify2FAChallenge(string $token, string $code) : mixed {
     ($claims == null) ? {
         return false
     }
-    (strval($claims ["token_type"] ?? "") != "mfa_challenge") ? {
+    (strval($claims["token_type"] ?? "") != "mfa_challenge") ? {
         return false
     }
-    int $userId = intval($claims ["user_id"] ?? ($claims ["sub"] ?? 0))
+    int $userId = intval($claims["user_id"] ?? ($claims["sub"] ?? 0))
     ($userId <= 0) ? {
         return false
     }
-    string $jti = trim(strval($claims ["jti"] ?? ""))
+    string $jti = trim(strval($claims["jti"] ?? ""))
     ($jti == "" || Cache::has("mfa_jti:" . $jti)) ? {
         return false
     }
@@ -603,8 +603,8 @@ public static func socialCallback(mixed $provider, mixed $code, mixed $redirectU
     "Content-Type" : "application/x-www-form-urlencoded",
     "User-Agent" : "Joss-Language-Auth"
 })
-mixed $tokJson = json_decode(strval($tokResp ["body"] ?? ""))
-string $accessToken = ($tokJson != null) ? strval($tokJson ["access_token"] ?? "") : ""
+mixed $tokJson = json_decode(strval($tokResp["body"] ?? ""))
+string $accessToken = ($tokJson != null) ? strval($tokJson["access_token"] ?? "") : ""
 ($accessToken == "") ? {
     $res->error = "No se pudo obtener access_token de " . $norm
     return $res
@@ -614,8 +614,8 @@ mixed $uResp = Http::request("GET", $userUrl, "", {
 "User-Agent" : "Joss-Language-Auth",
 "Accept" : "application/json"
 })
-mixed $uData = json_decode(strval($uResp ["body"] ?? ""))
-string $provUid = ($uData != null) ? trim(strval($uData ["sub"] ?? ($uData ["id"] ?? ""))) : ""
+mixed $uData = json_decode(strval($uResp["body"] ?? ""))
+string $provUid = ($uData != null) ? trim(strval($uData["sub"] ?? ($uData["id"] ?? ""))) : ""
 (str_ends_with($provUid, ".0000")) ? {
     $provUid = substr($provUid, 0, strlen($provUid) - 5)
 }
@@ -623,18 +623,18 @@ string $provUid = ($uData != null) ? trim(strval($uData ["sub"] ?? ($uData ["id"
     $res->error = "No se pudo obtener ID de usuario de " . $norm
     return $res
 }
-string $uEmail = strtolower(trim(strval($uData ["email"] ?? ($uData ["mail"] ?? ""))))
+string $uEmail = strtolower(trim(strval($uData["email"] ?? ($uData["mail"] ?? ""))))
 ($uEmail == "" && $norm == "github") ? {
     mixed $emResp = Http::request("GET", "https://api.github.com/user/emails", "", {
     "Authorization" : "Bearer " . $accessToken,
     "User-Agent" : "Joss-Language-Auth",
     "Accept" : "application/json"
 })
-mixed $emList = json_decode(strval($emResp ["body"] ?? ""))
+mixed $emList = json_decode(strval($emResp["body"] ?? ""))
 (is_array($emList)) ? {
     foreach ($emList as $emItem) {
-        string $cand = strtolower(trim(strval($emItem ["email"] ?? "")))
-        bool $isPrim = ($emItem ["primary"] ?? false) == true
+        string $cand = strtolower(trim(strval($emItem["email"] ?? "")))
+        bool $isPrim = ($emItem["primary"] ?? false) == true
         ($cand != "" && ($isPrim || $uEmail == "")) ? {
             $uEmail = $cand
         }
@@ -644,7 +644,7 @@ mixed $emList = json_decode(strval($emResp ["body"] ?? ""))
 ($uEmail == "") ? {
     $uEmail = $norm . "_" . $provUid . "@social.joss.local"
 }
-string $uName = trim(strval($uData ["name"] ?? ($uData ["login"] ?? ("user_" . $provUid))))
+string $uName = trim(strval($uData["name"] ?? ($uData["login"] ?? ("user_" . $provUid))))
 (!Auth::databaseReady()) ? {
     $res->error = "Base de datos no disponible"
     return $res
@@ -658,7 +658,7 @@ mixed $existingSocial = GranDB::table("user_social_accounts")
     ->first()
 int $targetUserId = 0
 ($existingSocial !== null) ? {
-    $targetUserId = intval($existingSocial ["user_id"] ?? 0)
+    $targetUserId = intval($existingSocial["user_id"] ?? 0)
     ($alreadyLoggedIn && $currentSessionUid > 0 && $targetUserId != $currentSessionUid) ? {
         $res->error = "Esta cuenta de " . $norm . " ya está vinculada a otro usuario."
         return $res
@@ -671,7 +671,7 @@ int $targetUserId = 0
     } : {
         mixed $byEmail = GranDB::table("users")->select("id")->where("email", $uEmail)->first()
         ($byEmail !== null) ? {
-            $targetUserId = intval($byEmail ["id"] ?? 0)
+            $targetUserId = intval($byEmail["id"] ?? 0)
             print("[SocialTrace] Matched existing user by email; provider=" . $norm . ", email=" . $uEmail . ", user_id=" . strval($targetUserId))
         } : {
             string $uTok = UUID::generate()
@@ -688,7 +688,7 @@ int $targetUserId = 0
         })
         mixed $created = GranDB::table("users")->select("id")->where("email", $uEmail)->first()
         ($created !== null) ? {
-            $targetUserId = intval($created ["id"] ?? 0)
+            $targetUserId = intval($created["id"] ?? 0)
         }
         print("[SocialTrace] Created new social user; provider=" . $norm . ", email=" . $uEmail . ", user_id=" . strval($targetUserId))
     }
@@ -698,7 +698,7 @@ int $targetUserId = 0
     "user_id" : $targetUserId,
     "provider" : $norm,
     "provider_user_id" : $provUid,
-    "avatar" : strval($uData ["avatar_url"] ?? ($uData ["picture"] ?? ""))
+    "avatar" : strval($uData["avatar_url"] ?? ($uData["picture"] ?? ""))
 })
 print("[SocialTrace] Saved social link row; provider=" . $norm . ", provUid=" . $provUid . ", user_id=" . strval($targetUserId) . ", inserted=" . strval($linked))
 }
@@ -714,7 +714,7 @@ $res->jwt = $jwt
 $res->success = is_string($jwt) && $jwt != ""
 (!$alreadyLoggedIn) ? {
     map $mfa = Auth::prepareLogin2FA($targetUserId, $uEmail)
-    ($mfa != null && ($mfa ["requires_2fa"] ?? false)) ? {
+    ($mfa != null && ($mfa["requires_2fa"] ?? false)) ? {
         $res->requires_2fa = true
         Session::forget("user_id")
         Session::forget("user_token")

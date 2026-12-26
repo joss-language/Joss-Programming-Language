@@ -2,13 +2,13 @@
 // transition selection and UTC-offset semantics stay in the Standard Library.
 public class TimeZoneRules {
     private static func u32(array<int> $bytes, int $offset): int {
-        return(((($bytes [$offset] * 256 + $bytes [$offset + 1]) * 256 + $bytes [$offset + 2]) * 256) + $bytes [$offset + 3])
+        return (((($bytes[$offset] * 256 + $bytes[$offset + 1]) * 256 + $bytes[$offset + 2]) * 256) + $bytes[$offset + 3])
     }
 
     private static func transition(array<int> $bytes, int $offset, int $width): int {
         ($width == 4) ? {
             int $value = TimeZoneRules::u32($bytes, $offset)
-            return($value >= 2147483648) ? $value - 4294967296 : $value
+            return ($value >= 2147483648) ? $value - 4294967296 : $value
         }
         int $high = TimeZoneRules::u32($bytes, $offset)
         // Sign-extend the high word before scaling. A negative pre-epoch
@@ -27,13 +27,13 @@ public class TimeZoneRules {
         ($length < 44) ? {
             return 0
         }
-        ($bytes [0] != 84 || $bytes [1] != 90 || $bytes [2] != 105 || $bytes [3] != 102) ? {
+        ($bytes[0] != 84 || $bytes[1] != 90 || $bytes[2] != 105 || $bytes[3] != 102) ? {
             return 0
         }
 
         int $header = 0
         int $width = 4
-        ($bytes [4] == 50 || $bytes [4] == 51 || $bytes [4] == 52) ? {
+        ($bytes[4] == 50 || $bytes[4] == 51 || $bytes[4] == 52) ? {
             int $firstTime = TimeZoneRules::u32($bytes, 32)
             int $firstType = TimeZoneRules::u32($bytes, 36)
             int $firstChar = TimeZoneRules::u32($bytes, 40)
@@ -73,7 +73,7 @@ public class TimeZoneRules {
             (TimeZoneRules::transition($bytes, $at, $width) > $timestamp) ? {
                 break
             }
-            $typeIndex = $bytes [$indexesStart + $i]
+            $typeIndex = $bytes[$indexesStart + $i]
             $i = $i + 1
         }
         ($typeIndex >= $typeCount) ? {
@@ -81,17 +81,17 @@ public class TimeZoneRules {
         }
 
         int $rawOffset = TimeZoneRules::u32($bytes, $typesStart + $typeIndex * 6)
-        return($rawOffset >= 2147483648) ? $rawOffset - 4294967296 : $rawOffset
+        return ($rawOffset >= 2147483648) ? $rawOffset - 4294967296 : $rawOffset
     }
 
     public static func abbreviation(array<int> $bytes, int $timestamp) : string {
         int $length = count($bytes)
-        ($length < 44 || $bytes [0] != 84 || $bytes [1] != 90 || $bytes [2] != 105 || $bytes [3] != 102) ? {
+        ($length < 44 || $bytes[0] != 84 || $bytes[1] != 90 || $bytes[2] != 105 || $bytes[3] != 102) ? {
             return "UTC"
         }
         int $header = 0
         int $width = 4
-        ($bytes [4] == 50 || $bytes [4] == 51 || $bytes [4] == 52) ? {
+        ($bytes[4] == 50 || $bytes[4] == 51 || $bytes[4] == 52) ? {
             int $firstBlock = TimeZoneRules::u32($bytes, 32) * 5 + TimeZoneRules::u32($bytes, 36) * 6 + TimeZoneRules::u32($bytes, 40) + TimeZoneRules::u32($bytes, 28) * 8 + TimeZoneRules::u32($bytes, 24) + TimeZoneRules::u32($bytes, 20)
             $header = 44 + $firstBlock
             $width = 8
@@ -118,25 +118,25 @@ public class TimeZoneRules {
             (TimeZoneRules::transition($bytes, $timesStart + $i * $width, $width) > $timestamp) ? {
                 break
             }
-            $typeIndex = $bytes [$indexesStart + $i]
+            $typeIndex = $bytes[$indexesStart + $i]
             $i = $i + 1
         }
         ($typeIndex >= $typeCount) ? {
             return "UTC"
         }
-        int $nameIndex = $bytes [$typesStart + $typeIndex * 6 + 5]
+        int $nameIndex = $bytes[$typesStart + $typeIndex * 6 + 5]
         ($nameIndex >= $charCount) ? {
             return "UTC"
         }
         string $name = ""
         while ($nameIndex < $charCount) {
-            int $value = $bytes [$charsStart + $nameIndex]
+            int $value = $bytes[$charsStart + $nameIndex]
             ($value == 0) ? {
                 break
             }
             $name = $name . __joss_byte_string($value)
             $nameIndex = $nameIndex + 1
         }
-        return($name == "") ? "UTC" : $name
+        return ($name == "") ? "UTC" : $name
     }
 }

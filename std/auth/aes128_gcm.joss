@@ -28,28 +28,28 @@ public class JossAESGCM {
     }
 
     private static func zeroBlock(): array<int> {
-        return [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        return[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     }
 
     private static func multiply(array<int> $block, array<int> $key): array<int> {
         array<int> $product = self::zeroBlock()
         array<int> $value = []
         foreach ($key as $byte) {
-            $value [] = $byte
+            $value[] = $byte
         }
         int $bit = 0
         while ($bit < 128) {
-            int $mask = 0 - __joss_bit_and($block [$bit >> 3] >> (7 - $bit % 8), 1)
+            int $mask = 0 - __joss_bit_and($block[$bit >> 3] >> (7 - $bit % 8), 1)
             int $carry = 0
             int $i = 0
             while ($i < 16) {
-                int $current = $value [$i]
-                $product [$i] = __joss_bit_xor($product [$i], __joss_bit_and($current, $mask))
-                $value [$i] = ($current >> 1) + $carry
+                int $current = $value[$i]
+                $product[$i] = __joss_bit_xor($product[$i], __joss_bit_and($current, $mask))
+                $value[$i] = ($current >> 1) + $carry
                 $carry = __joss_bit_and($current, 1) << 7
                 $i++
             }
-            $value [0] = __joss_bit_xor($value [0], __joss_bit_and(225, 0 - ($carry >> 7)))
+            $value[0] = __joss_bit_xor($value[0], __joss_bit_and(225, 0 - ($carry >> 7)))
             $bit++
         }
         return $product
@@ -60,7 +60,7 @@ public class JossAESGCM {
         while ($offset < count($bytes)) {
             int $i = 0
             while ($i < 16 && $offset < count($bytes)) {
-                $previous [$i] = __joss_bit_xor($previous [$i], $bytes [$offset])
+                $previous[$i] = __joss_bit_xor($previous[$i], $bytes[$offset])
                 $offset++
                 $i++
             }
@@ -78,12 +78,12 @@ public class JossAESGCM {
             guard ($byte >= 0 && $byte <= 255) : {
                 throw "Invalid AES-GCM nonce byte"
             }
-            $counter [] = $byte
+            $counter[] = $byte
         }
-        $counter [] = 0
-        $counter [] = 0
-        $counter [] = 0
-        $counter [] = 1
+        $counter[] = 0
+        $counter[] = 0
+        $counter[] = 0
+        $counter[] = 1
         return $counter
     }
 
@@ -96,19 +96,19 @@ public class JossAESGCM {
         int $offset = 0
         while ($offset < count($input)) {
             int $i = 15
-            while ($counter [$i] == 255) {
-                $counter [$i] = 0
+            while ($counter[$i] == 255) {
+                $counter[$i] = 0
                 $i--
             }
-            $counter [$i] = $counter [$i] + 1
+            $counter[$i] = $counter[$i] + 1
             array<int> $stream = $this->aes->encrypt($counter)
             $i = 0
             while ($i < 16 && $offset < count($input)) {
-                int $byte = $input [$offset]
+                int $byte = $input[$offset]
                 guard ($byte >= 0 && $byte <= 255) : {
                     throw "Invalid AES-GCM input byte"
                 }
-                $output [] = __joss_bit_xor($byte, $stream [$i])
+                $output[] = __joss_bit_xor($byte, $stream[$i])
                 $offset++
                 $i++
             }
@@ -134,15 +134,15 @@ public class JossAESGCM {
         int $i = 0
         while ($i < 8) {
             int $shift = 56 - 8 * $i
-            $state [$i] = __joss_bit_xor($state [$i], __joss_bit_and($aadBits >> $shift, 255))
-            $state [$i + 8] = __joss_bit_xor($state [$i + 8], __joss_bit_and($cipherBits >> $shift, 255))
+            $state[$i] = __joss_bit_xor($state[$i], __joss_bit_and($aadBits >> $shift, 255))
+            $state[$i + 8] = __joss_bit_xor($state[$i + 8], __joss_bit_and($cipherBits >> $shift, 255))
             $i++
         }
         $state = self::multiply($state, $this->hashKey)
         array<int> $mask = $this->aes->encrypt(self::counter($nonce))
         $i = 0
         while ($i < 16) {
-            $state [$i] = __joss_bit_xor($state [$i], $mask [$i])
+            $state[$i] = __joss_bit_xor($state[$i], $mask[$i])
             $i++
         }
         return $state
@@ -151,7 +151,7 @@ public class JossAESGCM {
     public func seal(array<int> $nonce, array<int> $aad, array<int> $plaintext): array<int> {
         array<int> $ciphertext = $this->crypt($nonce, $plaintext)
         foreach ($this->tag($nonce, $aad, $ciphertext) as $byte) {
-            $ciphertext [] = $byte
+            $ciphertext[] = $byte
         }
         return $ciphertext
     }
@@ -164,14 +164,14 @@ public class JossAESGCM {
         array<int> $ciphertext = []
         int $i = 0
         while ($i < $length) {
-            $ciphertext [] = $sealed [$i]
+            $ciphertext[] = $sealed[$i]
             $i++
         }
         array<int> $tag = $this->tag($nonce, $aad, $ciphertext)
         int $difference = 0
         $i = 0
         while ($i < 16) {
-            $difference = __joss_bit_or($difference, __joss_bit_xor($tag [$i], $sealed [$length + $i]))
+            $difference = __joss_bit_or($difference, __joss_bit_xor($tag[$i], $sealed[$length + $i]))
             $i++
         }
         guard ($difference == 0) : {

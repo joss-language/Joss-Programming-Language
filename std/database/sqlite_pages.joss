@@ -21,14 +21,14 @@ public class JossSQLitePages {
             throw "SQLite pages require a database image"
         }
         map $header = JossSQLiteFormat::parseHeader($image)
-        int $pageSize = $header ["pageSize"]
+        int $pageSize = $header["pageSize"]
         guard ($image->len() % $pageSize == 0) : {
             throw "SQLite image is not aligned to complete pages"
         }
         $this->size = $pageSize
         $this->count = intval($image->len() / $pageSize)
-        $this->usable = $pageSize - intval($header ["reserved"])
-        $this->textEncoding = intval($header ["encoding"])
+        $this->usable = $pageSize - intval($header["reserved"])
+        $this->textEncoding = intval($header["encoding"])
     }
 
     public func pageSize(): int {

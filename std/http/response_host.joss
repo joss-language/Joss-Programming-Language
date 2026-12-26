@@ -28,7 +28,7 @@ public class JossResponseEvents {
         ($this->closed) ? {
             return false
         }
-        $this->events [] = "data: " . JSON::stringify($value) . "\n\n"
+        $this->events[] = "data: " . JSON::stringify($value) . "\n\n"
         return true
     }
 
@@ -57,7 +57,7 @@ public func __joss_host_Response_redirect(mixed $url, int $status = 302): WebRes
 public func __joss_host_Response_back(): WebResponse {
     map $headers = Request::input("_headers", {
 })
-return redirect($headers ["referer"] ?? "/", 302)
+return redirect($headers["referer"] ?? "/", 302)
 }
 
 public func __joss_builtin_back(): mixed {
@@ -146,13 +146,13 @@ public func __joss_builtin_response(mixed $body, mixed $status = 200, mixed $con
     bool $hasType = false
     foreach ($headers as $key => $value) {
         string $name = strval($key)
-        $merged [$name] = $value
+        $merged[$name] = $value
         (strtolower($name) == "content-type" && $value != null) ? {
             $hasType = true
         }
     }
     (!$hasType) ? {
-        $merged ["Content-Type"] = $type
+        $merged["Content-Type"] = $type
     }
     return __joss_http_raw($body, $status, $merged)
 }
@@ -185,5 +185,5 @@ public func __joss_host_WebResponse_with(mixed $response, mixed $key, mixed $val
     ($name != "") ? {
         __joss_flash_put($name, ($value == null) ? "" : strval($value))
     }
-    return($response == null) ? "" : strval($response)
+    return ($response == null) ? "" : strval($response)
 }

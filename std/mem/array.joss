@@ -118,13 +118,13 @@ private func __joss_array_pushed(array<mixed> $source, array<mixed> $values) : a
     int $i = 0
     int $length = count($source)
     while ($i < $length) {
-        $result [] = $source [$i]
+        $result[] = $source[$i]
         $i++
     }
     $i = 0
     $length = count($values)
     while ($i < $length) {
-        $result [] = $values [$i]
+        $result[] = $values[$i]
         $i++
     }
     return $result

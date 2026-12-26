@@ -27,14 +27,14 @@ return JossGranDBStore::$tables
 private func __joss_grandb_store_get(string $tableName) : array {
     map $tables = __joss_grandb_ensure_store()
     (!array_key_exists($tableName, $tables)) ? {
-        $tables [$tableName] = []
+        $tables[$tableName] = []
     }
-    mixed $rows = $tables [$tableName]
+    mixed $rows = $tables[$tableName]
     return is_array($rows) ? $rows : []
 }
 
 private func __joss_grandb_store_set(string $tableName, array $rows) : bool {
     map $tables = __joss_grandb_ensure_store()
-    $tables [$tableName] = $rows
+    $tables[$tableName] = $rows
     return true
 }

@@ -40,12 +40,12 @@ public class JossDbWire {
             int $length = $packet->readU32BE($offset)
             $offset = $offset + 4
             ($length == 4294967295) ? {
-                $values [] = null
+                $values[] = null
             } : {
                 guard ($length <= $size - $offset) : {
                     throw "Invalid PostgreSQL DataRow field length"
                 }
-                $values [] = $packet->slice($offset, $length)
+                $values[] = $packet->slice($offset, $length)
                 $offset = $offset + $length
             }
             $field++
@@ -90,7 +90,7 @@ public class JossDbWire {
 
 // Length-prefixed text may contain zero bytes.
 public func __joss_db_bytes_text(JossBytes $bytes) : string {
-    own < JossBuffer > $out = new JossBuffer($bytes->len())
+    own<JossBuffer> $out = new JossBuffer($bytes->len())
     int $index = 0
     while ($index < $bytes->len()) {
         $out->appendByte($bytes->readU8($index))

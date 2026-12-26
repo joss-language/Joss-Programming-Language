@@ -75,7 +75,7 @@ public func __joss_file_range_lock(int $stream, int $offset, int $length, int $o
     ($ok != 0) ? {
         return 0
     }
-    return($operation != 0 && $error == 33) ? 1 : - 1
+    return ($operation != 0 && $error == 33) ? 1 : - 1
 }
 
 public func __joss_directory_normalize(string $name) : string {

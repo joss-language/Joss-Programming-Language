@@ -13,7 +13,7 @@ public class JossDatabaseCatalog {
         }
         array<string> $tables = []
         foreach (__joss_db_query($sql) as $row) {
-            $tables [] = strval($row ["table_name"])
+            $tables[] = strval($row["table_name"])
         }
         return $tables
     }
@@ -29,7 +29,7 @@ public class JossDatabaseCatalog {
         }
         array<JossDatabaseColumn> $columns = []
         foreach (__joss_db_query($sql, [$table]) as $row) {
-            $columns [] = new JossDatabaseColumn(strval($row ["name"]), strval($row ["column_type"]), intval($row ["primary_position"]), intval($row ["identity_column"]) == 1, intval($row ["generated_column"]) == 1)
+            $columns[] = new JossDatabaseColumn(strval($row["name"]), strval($row["column_type"]), intval($row["primary_position"]), intval($row["identity_column"]) == 1, intval($row["generated_column"]) == 1)
         }
         return $columns
     }
@@ -45,7 +45,7 @@ public class JossDatabaseCatalog {
         }
         array<string> $parents = []
         foreach (__joss_db_query($sql, [$table]) as $row) {
-            $parents [] = strval($row ["table_name"])
+            $parents[] = strval($row["table_name"])
         }
         return $parents
     }
@@ -56,8 +56,8 @@ public class JossDatabaseCatalog {
     map<string, array<string >> $dependencies = {
 }
 foreach ($tables as $table) {
-    $inScope [$table] = true
-    $dependencies [$table] = self::foreignTables($table)
+    $inScope[$table] = true
+    $dependencies[$table] = self::foreignTables($table)
 }
 array<string>$order = []
 map<string, bool>$scheduled = {
@@ -69,15 +69,15 @@ while (count($order)<count($tables)) {
             continue
         }
         bool $ready = true
-        array<string>$parents = $dependencies [$table]
+        array<string>$parents = $dependencies[$table]
         foreach ($parents as $parent) {
-            (array_key_exists($parent, $inScope) &&!array_key_exists($parent, $scheduled)) ? {
+            (array_key_exists($parent, $inScope) && !array_key_exists($parent, $scheduled)) ? {
                 $ready = false
             }
         }
         ($ready) ? {
-            $order [] = $table
-            $scheduled [$table] = true
+            $order[] = $table
+            $scheduled[$table] = true
         }
     }
     guard (count($order)>$before) : {

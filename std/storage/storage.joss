@@ -79,12 +79,12 @@ public class OCIStorage {
     "headers": $headers,
     "timeout": 30
 })
-($res && isset($res ["status"]) && intval($res ["status"]) == 200) ? {
-    return $res ["body"] ?? null
+($res && isset($res["status"]) && intval($res["status"]) == 200) ? {
+    return $res["body"] ?? null
 } : {
 }
-var $status = ($res && isset($res ["status"])) ? intval($res ["status"]) : 0
-var $reqErr = ($res && isset($res ["error"])) ? strval($res ["error"]) : ""
+var $status = ($res && isset($res["status"])) ? intval($res["status"]) : 0
+var $reqErr = ($res && isset($res["error"])) ? strval($res["error"]) : ""
 print("[Storage OCI Error] operation=get user_id=" . strval($userId) . " object=" . strval($objectPath) . " http_status=" . $status . ($reqErr != "" ? (" error=" . $reqErr) : "") . " reason=object_request_failed\n")
 return null
 }
@@ -144,10 +144,13 @@ var $res = Http::request("PUT", $url, {
 "body": $contentStr,
 "timeout": 60
 })
-($res && isset($res ["status"]) && (intval($res ["status"]) == 200 || intval($res ["status"]) == 201)) ? {
+($res && isset($res["status"]) && (intval($res["status"]) == 200 || intval($res["status"]) == 201)) ? {
     return true
 } : {
 }
+var $putStatus = ($res && isset($res["status"])) ? intval($res["status"]) : 0
+var $putErr = ($res && isset($res["error"])) ? strval($res["error"]) : ""
+print("[Storage OCI Error] operation=put user_id=" . strval($userId) . " object=" . strval($objectPath) . " http_status=" . $putStatus . ($putErr != "" ? (" error=" . $putErr) : "") . " reason=object_request_failed\n")
 return false
 }
 
@@ -197,10 +200,13 @@ var $res = Http::request("DELETE", $url, {
 "headers": $headers,
 "timeout": 30
 })
-($res && isset($res ["status"]) && (intval($res ["status"]) == 200 || intval($res ["status"]) == 204)) ? {
+($res && isset($res["status"]) && (intval($res["status"]) == 200 || intval($res["status"]) == 204)) ? {
     return true
 } : {
 }
+var $delStatus = ($res && isset($res["status"])) ? intval($res["status"]) : 0
+var $delErr = ($res && isset($res["error"])) ? strval($res["error"]) : ""
+print("[Storage OCI Error] operation=delete user_id=" . strval($userId) . " object=" . strval($objectPath) . " http_status=" . $delStatus . ($delErr != "" ? (" error=" . $delErr) : "") . " reason=object_request_failed\n")
 return false
 }
 
@@ -372,7 +378,7 @@ public class Storage {
 
     public static func exists(mixed $path): bool {
         var $content = Storage::get($path)
-        return($content != null)
+        return ($content != null)
     }
 
     public static func delete(mixed $path): bool {

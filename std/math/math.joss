@@ -2,11 +2,11 @@
 // Rutinas matemáticas puras en lenguaje Joss
 public class MathUtils {
     public static func clamp(int $val, int $min, int $max): int {
-        return($val < $min) ? $min : (($val > $max) ? $max : $val)
+        return ($val < $min) ? $min : (($val > $max) ? $max : $val)
     }
 
     public static func sign(int $n): int {
-        return($n > 0) ? 1 : (($n < 0) ? - 1 : 0)
+        return ($n > 0) ? 1 : (($n < 0) ? - 1 : 0)
     }
 
     public static func gcd(int $a, int $b): int {
@@ -43,11 +43,11 @@ public class MathUtils {
     }
 
     public static func isEven(int $n): bool {
-        return($n % 2) == 0
+        return ($n % 2) == 0
     }
 
     public static func isOdd(int $n): bool {
-        return($n % 2) != 0
+        return ($n % 2) != 0
     }
 }
 
@@ -59,7 +59,7 @@ public func __joss_host_Math_ceil(float $value): float {
     }
     int $truncated = intval($value)
     float $truncatedFloat = floatval($truncated)
-    return($value > $truncatedFloat) ? floatval($truncated + 1) : $truncatedFloat
+    return ($value > $truncatedFloat) ? floatval($truncated + 1) : $truncatedFloat
 }
 
 public func __joss_host_Math_floor(float $value) : float {
@@ -68,7 +68,7 @@ public func __joss_host_Math_floor(float $value) : float {
     }
     int $truncated = intval($value)
     float $truncatedFloat = floatval($truncated)
-    return($value < $truncatedFloat) ? floatval($truncated - 1) : $truncatedFloat
+    return ($value < $truncatedFloat) ? floatval($truncated - 1) : $truncatedFloat
 }
 
 public func __joss_host_Math_round(float $value) : float {
@@ -135,21 +135,21 @@ private func __joss_round_integer(mixed $value, bool $up) : int {
     guard ($number >= - 9223372036854775808.0 && $number < 9223372036854775808.0) : {
         throw "JOSS-ARITH-001: rounded result outside int range"
     }
-    return($up) ? intval(__joss_host_Math_ceil($number)) : intval(__joss_host_Math_floor($number))
+    return ($up) ? intval(__joss_host_Math_ceil($number)) : intval(__joss_host_Math_floor($number))
 }
 
 public func __joss_host_Math_abs(float $value) : float {
     ($value == 0.0) ? {
         return 0.0
     }
-    return($value < 0.0) ? (0.0 - $value) : $value
+    return ($value < 0.0) ? (0.0 - $value) : $value
 }
 
 private func __joss_abs_int(int $value) : int {
     ($value == - 9223372036854775807 - 1) ? {
         throw "JOSS-ARITH-001: integer magnitude exceeds int range"
     }
-    return($value < 0) ? - $value : $value
+    return ($value < 0) ? - $value : $value
 }
 
 private func __joss_abs_mixed(mixed $value) : mixed {
@@ -165,17 +165,17 @@ private func __joss_abs_mixed(mixed $value) : mixed {
 }
 
 private func __joss_min_int(int $a, int $b) : int {
-    return($b < $a) ? $b : $a
+    return ($b < $a) ? $b : $a
 }
 
 private func __joss_max_int(int $a, int $b) : int {
-    return($b > $a) ? $b : $a
+    return ($b > $a) ? $b : $a
 }
 
 private func __joss_min_float(float $a, float $b) : float {
-    return($b < $a) ? $b : $a
+    return ($b < $a) ? $b : $a
 }
 
 private func __joss_max_float(float $a, float $b) : float {
-    return($b > $a) ? $b : $a
+    return ($b > $a) ? $b : $a
 }

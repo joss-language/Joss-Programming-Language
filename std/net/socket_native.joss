@@ -62,7 +62,7 @@ public func __joss_native_Socket_receive(Socket $socket, int $maxBytes) : string
 
 public func __joss_socket_recv_bytes(mixed $socket, int $maxBytes) : array<int> {
     ($socket == null) ? {
-        return []
+        return[]
     }
     Socket $sock = $socket
     return __joss_view_bytes($sock->receive($maxBytes))
@@ -111,10 +111,10 @@ public func __joss_socket_send_bytes(mixed $socket, array<int> $bytes): int {
     ($socket == null) ? {
         return - 1
     }
-    own < JossBuffer > $buffer = new JossBuffer($length)
+    own<JossBuffer> $buffer = new JossBuffer($length)
     int $index = 0
     while ($index < $length) {
-        $buffer->appendByte($bytes [$index])
+        $buffer->appendByte($bytes[$index])
         $index++
     }
     return __joss_tcp_write($socket, $buffer->toString())
@@ -133,7 +133,7 @@ public func __joss_tcp_read_byte_array(mixed $socket, int $n) : array<int> {
         }
         int $i = 0
         while ($i < $got) {
-            $out [] = intval($chunk [$i])
+            $out[] = intval($chunk[$i])
             $i = $i + 1
         }
     }
@@ -166,14 +166,14 @@ public class JossTCPBufferedReader {
     // Match the line builtin's byte limit and CR removal. A protocol that
     // requires a complete reply must reject EOF and an unterminated line.
     public func readLine(int $limit = 1048576, bool $requireLF = false) : string {
-        own < JossBuffer > $line = new JossBuffer(64)
+        own<JossBuffer> $line = new JossBuffer(64)
         int $left = $limit
         while ($left > 0 && $this->fill()) {
             array<int> $chunk = $this->pending
             int $cursor = $this->offset
             int $end = count($chunk)
             while ($cursor < $end && $left > 0) {
-                int $byte = $chunk [$cursor]
+                int $byte = $chunk[$cursor]
                 $cursor++
                 $left--
                 ($byte == 10) ? {
@@ -199,7 +199,7 @@ public class JossTCPBufferedReader {
                 $end = count($chunk)
             }
             while ($cursor < $end) {
-                $result [] = $chunk [$cursor]
+                $result[] = $chunk[$cursor]
                 $cursor++
             }
             $this->offset = $cursor

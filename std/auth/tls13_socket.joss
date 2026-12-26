@@ -19,9 +19,9 @@ public class JossTLS13Socket {
 
     public func readRecord(): array<int> {
         array<int> $header = $this->readExact(5)
-        int $type = $header [0]
-        int $size = ($header [3] << 8) + $header [4]
-        guard ($header [1] == 3 && $header [2] == 3 && $type >= 20 && $type <= 23) : {
+        int $type = $header[0]
+        int $size = ($header[3] << 8) + $header[4]
+        guard ($header[1] == 3 && $header[2] == 3 && $type >= 20 && $type <= 23) : {
             throw "Invalid TLS record type or legacy version"
         }
         int $limit = ($type == 23) ? 16640 : 16384
@@ -30,7 +30,7 @@ public class JossTLS13Socket {
         }
         array<int> $body = $this->readExact($size)
         foreach ($body as $byte) {
-            $header [] = $byte
+            $header[] = $byte
         }
         return $header
     }
@@ -48,7 +48,7 @@ public class JossTLS13Socket {
         }
         array<int> $record = [22, 3, 1, $size >> 8, __joss_bit_and($size, 255)]
         foreach ($hello->data as $byte) {
-            $record [] = $byte
+            $record[] = $byte
         }
         $this->writeAll($record)
     }
@@ -58,15 +58,15 @@ public class JossTLS13Socket {
         int $size = 0
         while ($size == 0 || $message->len() < $size) {
             array<int> $record = $this->readRecord()
-            ($record [0] == 21 && count($record) == 7) ? {
-                throw "TLS peer rejected ClientHello with alert " . strval($record [6])
+            ($record[0] == 21 && count($record) == 7) ? {
+                throw "TLS peer rejected ClientHello with alert " . strval($record[6])
             }
-            guard ($record [0] == 22) : {
+            guard ($record[0] == 22) : {
                 throw "Expected a plaintext TLS ServerHello record"
             }
             int $i = 5
             while ($i < count($record)) {
-                $message->writeU8($record [$i])
+                $message->writeU8($record[$i])
                 $i++
             }
             ($size == 0 && $message->len() >= 4) ? {
@@ -89,8 +89,8 @@ public class JossTLS13Socket {
 
     public func readHandshake(JossTLS13RecordCipher $cipher): JossTLS13Plaintext {
         array<int> $record = $this->readRecord()
-        ($record [0] == 20) ? {
-            guard (count($record) == 6 && $record [5] == 1) : {
+        ($record[0] == 20) ? {
+            guard (count($record) == 6 && $record[5] == 1) : {
                 throw "Invalid TLS 1.3 dummy ChangeCipherSpec"
             }
             $record = $this->readRecord()

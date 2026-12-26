@@ -5,15 +5,15 @@ public class JossWsHub {
 }
 
 public static func publish(string $channel, string $message): void {
-    JossWsHub::$channels [$channel] = $message
+    JossWsHub::$channels[$channel] = $message
 }
 
 public static func lastMessage(string $channel): string {
-    return isset(JossWsHub::$channels [$channel]) ? strval(JossWsHub::$channels [$channel]) : ""
+    return isset(JossWsHub::$channels[$channel]) ? strval(JossWsHub::$channels[$channel]) : ""
 }
 
 public static func hasChannel(string $channel): bool {
-    return isset(JossWsHub::$channels [$channel])
+    return isset(JossWsHub::$channels[$channel])
 }
 
 public static func clear(): void {

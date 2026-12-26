@@ -31,7 +31,7 @@ public class CompilerFrontend {
         CompilerAnalyzer $analyzer = new CompilerAnalyzer()
         PreparedProgram $prepared = $analyzer->analyze($parser->ast, $moduleName . ".joss")
         ($prepared->hasErrors()) ? {
-            $this->error = $prepared->diagnostics->items [0]->format()
+            $this->error = $prepared->diagnostics->items[0]->format()
             return new IRProgram($moduleName)
         }
 
@@ -52,7 +52,7 @@ public class CompilerFrontend {
     private func findKeywordIndex(array<CompilerToken> $tokens, string $kw) : int {
         int $i = 0
         while ($i < count($tokens)) {
-            ($tokens [$i]->kind == "keyword" && $tokens [$i]->lexeme == $kw) ? {
+            ($tokens[$i]->kind == "keyword" && $tokens[$i]->lexeme == $kw) ? {
                 return $i
             }
             $i = $i + 1

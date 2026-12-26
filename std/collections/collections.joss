@@ -4,7 +4,7 @@ public class Stack {
 
     public func push(mixed $item): void {
         ($this->top < count($this->items)) ? {
-            $this->items [$this->top] = $item
+            $this->items[$this->top] = $item
         } : {
             $this->items = array_push($this->items, $item)
         }
@@ -17,7 +17,7 @@ public class Stack {
         } : {
         }
         $this->top = $this->top - 1
-        return $this->items [$this->top]
+        return $this->items[$this->top]
     }
 
     public func peek(): mixed {
@@ -25,7 +25,7 @@ public class Stack {
             return null
         } : {
         }
-        return $this->items [$this->top - 1]
+        return $this->items[$this->top - 1]
     }
 
     public func size(): int {
@@ -50,13 +50,13 @@ public class Queue {
         ($this->head >= $n) ? {
             return null
         }
-        var $first = $this->items [$this->head]
+        var $first = $this->items[$this->head]
         $this->head = $this->head + 1
         ($this->head >= 64 && ($this->head * 2) >= $n) ? {
             array<mixed> $next = []
             int $i = $this->head
             while ($i < $n) {
-                $next = array_push($next, $this->items [$i])
+                $next = array_push($next, $this->items[$i])
                 $i = $i + 1
             }
             $this->items = $next
@@ -70,12 +70,12 @@ public class Queue {
         ($this->head >= $n) ? {
             return null
         }
-        return $this->items [$this->head]
+        return $this->items[$this->head]
     }
 
     public func size() : int {
         int $rem = count($this->items) - $this->head
-        return($rem > 0) ? $rem : 0
+        return ($rem > 0) ? $rem : 0
     }
 
     public func isEmpty() : bool {

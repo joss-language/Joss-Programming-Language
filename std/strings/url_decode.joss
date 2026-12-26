@@ -17,16 +17,16 @@ private func __joss_url_decode(mixed $value, bool $query) : string {
     string $source = ($value == null) ? "" : strval($value)
     array<int> $data = __joss_view_bytes($source)
     int $size = count($data)
-    own < JossBuffer > $buffer = new JossBuffer($size)
+    own<JossBuffer> $buffer = new JossBuffer($size)
     int $i = 0
     while ($i < $size) {
-        int $byte = $data [$i]
+        int $byte = $data[$i]
         ($byte == 37) ? {
             guard ($size - $i >= 3) : {
                 return $source
             }
-            int $high = __joss_hex_val($data [$i + 1])
-            int $low = __joss_hex_val($data [$i + 2])
+            int $high = __joss_hex_val($data[$i + 1])
+            int $low = __joss_hex_val($data[$i + 2])
             guard ($high >= 0 && $low >= 0) : {
                 return $source
             }

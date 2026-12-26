@@ -16,9 +16,9 @@ public class CPUWatch {
         $this->stamp = time()
         $this->connections = 0
         var $initial = Memory::gcStats()
-        $this->runs = intval($initial ["collections"])
-        $this->allocations = intval($initial ["total_allocs"])
-        $this->pause = intval($initial ["total_pause_ns"])
+        $this->runs = intval($initial["collections"])
+        $this->allocations = intval($initial["total_allocs"])
+        $this->pause = intval($initial["total_pause_ns"])
         ($this->previous < 0) ? {
             cerr("[JOSS-CPU-003] CPU time unavailable")
         } : {
@@ -38,7 +38,7 @@ public class CPUWatch {
             $percent = $elapsed > 0 ? strval(intval(($used / $elapsed) * 100.0)) : "n/a"
             $usage = "cpu_us=" . strval($used) . " cpu_pct=" . $percent
         }
-        JossRequestMetrics ? $trace = JossRequestMetrics::$active
+        JossRequestMetrics? $trace = JossRequestMetrics::$active
         ($trace != null) ? {
             string $cpuLabel = $percent == "n/a" ? $percent : $percent . "%"
             string $rssLabel = $after > 0 ? strval(intval(($after + 524288) / 1048576)) . " MiB" : "n/a"
@@ -119,9 +119,9 @@ public class CPUWatch {
             $this->previous = $current
             $this->connections = 0
             var $metrics = Memory::gcStats()
-            int $runs = intval($metrics ["collections"])
-            int $allocs = intval($metrics ["total_allocs"])
-            int $pause = intval($metrics ["total_pause_ns"])
+            int $runs = intval($metrics["collections"])
+            int $allocs = intval($metrics["total_allocs"])
+            int $pause = intval($metrics["total_pause_ns"])
             string $gc = " gc_runs=" . strval($runs - $this->runs) . " allocs=" . strval($allocs - $this->allocations) . " gc_pause_ns=" . strval($pause - $this->pause)
             $this->runs = $runs
             $this->allocations = $allocs
@@ -143,7 +143,7 @@ public class CPUWatch {
 
 // A task root for one HTTP request. No SQL text, URLs, payloads or headers.
 public class JossRequestMetrics {
-    public static JossRequestMetrics ? $active = null
+    public static JossRequestMetrics? $active = null
     public string $summary = ""
     public string $warning = ""
     public string $warningCode = ""
@@ -187,7 +187,7 @@ public class JossRequestMetrics {
     }
 
     public static func collecting() : void {
-        JossRequestMetrics ? $trace = JossRequestMetrics::$active
+        JossRequestMetrics? $trace = JossRequestMetrics::$active
         ($trace != null) ? {
             $trace->gcAttempts = $trace->gcAttempts + 1
         }
@@ -266,25 +266,25 @@ public class JossRequestMetrics {
     public func anomalyReasons(int $statusCode, bool $writeFailed) : array<string> {
         array<string> $reasons = []
         ($statusCode >= 500) ? {
-            $reasons [] = "server_error"
+            $reasons[] = "server_error"
         }
         ($writeFailed) ? {
-            $reasons [] = "write_failed"
+            $reasons[] = "write_failed"
         }
         ($this->cpuUs >= 100000) ? {
-            $reasons [] = "high_cpu"
+            $reasons[] = "high_cpu"
         }
         ($this->wallUs >= 500000) ? {
-            $reasons [] = "slow_wall"
+            $reasons[] = "slow_wall"
         }
         ($this->gcPauseNs >= 20000000) ? {
-            $reasons [] = "gc_pause"
+            $reasons[] = "gc_pause"
         }
         ($this->rssDelta >= 2097152) ? {
-            $reasons [] = "rss_spike"
+            $reasons[] = "rss_spike"
         }
         ($this->gcAttempts > 0 && $this->gcRuns == 0 && $this->rssDelta > 0) ? {
-            $reasons [] = "gc_no_reclaim"
+            $reasons[] = "gc_no_reclaim"
         }
         return $reasons
     }
@@ -337,8 +337,8 @@ public class JossRequestMetrics {
         "gc" : {
         "runs" : $this->gcRuns,
         "attempts" : $this->gcAttempts,
-        "pause_ms" : $pauseMs,
-        "allocs" : $this->gcAllocs
+        "pause_ms": $pauseMs,
+        "allocs": $this->gcAllocs
     },
     "sql" : {
     "count": $this->sqlCount,
@@ -358,7 +358,7 @@ public class JossRequestMetrics {
 }
 }
 ($detail != "") ? {
-    $payload ["detail"] = $detail
+    $payload["detail"] = $detail
 }
 return json_encode($payload)
 }

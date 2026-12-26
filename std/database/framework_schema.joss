@@ -15,13 +15,13 @@ public class FrameworkSchema {
     int $expectedRows = - 1
     int $readRows = 0
     foreach (__joss_db_query($sql) as $row) {
-        int $ledgerCount = intval($row ["ledger_count"] ?? - 1)
+        int $ledgerCount = intval($row["ledger_count"] ?? - 1)
         ($ledgerCount >= 0) ? {
             $expectedRows = $ledgerCount
         } : {
             $readRows++
-            $applied [strval($row ["migration"])] = true
-            int $batch = intval($row ["batch"])
+            $applied[strval($row["migration"])] = true
+            int $batch = intval($row["batch"])
             ($batch >= $nextBatch) ? {
                 $nextBatch = $batch + 1
             }

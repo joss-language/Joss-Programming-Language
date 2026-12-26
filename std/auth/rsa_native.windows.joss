@@ -100,8 +100,8 @@ public func __joss_platform_rsa_sign(string $data, string $pemKey): string {
     int $pkcs1Len = $derLen
     (str_contains($pemKey, "BEGIN PRIVATE KEY")) ? {
         map $ex = __joss_rsa_extract_pkcs1_from_pkcs8($derBuf, $derLen)
-        $pkcs1Ptr = intval($ex ["ptr"])
-        $pkcs1Len = intval($ex ["len"])
+        $pkcs1Ptr = intval($ex["ptr"])
+        $pkcs1Len = intval($ex["len"])
         guard ($pkcs1Ptr != 0 && $pkcs1Len > 0) : {
             JossOS::freeRaw($derBuf)
             JossOS::freeRaw($derLenPtr)
@@ -212,7 +212,7 @@ public func __joss_platform_rsa_sign(string $data, string $pemKey): string {
             array<int> $beBytes = []
             int $si = $sigLen - 1
             while ($si >= 0) {
-                $beBytes [] = joss_raw_byte($sigBuf + $si)
+                $beBytes[] = joss_raw_byte($sigBuf + $si)
                 $si = $si - 1
             }
             $result = __joss_rsa_b64_encode($beBytes)

@@ -1453,7 +1453,7 @@ print(strval(decimal("0.1") + 0.2m));
 		if err != nil {
 			t.Fatalf("Schema::create with func(mixed $t) failed to build: %v\n%s", err, buildOut)
 		}
-		env := []string{"DB_CONNECTION=sqlite", "DB_DATABASE=" + filepath.Join(dir, "mix.sqlite")}
+		env := []string{"DB=sqlite", "DB_PATH=" + filepath.Join(dir, "mix.sqlite")}
 		out, code, err := wbRunBinary(t, exePath, dir, env)
 		if err != nil || code != 0 || out != "true\ntrue\n0.3" {
 			t.Fatalf("mixed Blueprint execution: exit %d, error %v, output %q", code, err, out)
@@ -1485,8 +1485,8 @@ print("AFTER_DROP:" . strval(Schema::hasTable("audit_users")));
 			t.Fatalf("joss build sqlite_ddl failed: %v\n%s", err, buildOut)
 		}
 		out, code, runErr := wbRunBinary(t, exePath, dir, []string{
-			"DB_CONNECTION=sqlite",
-			"DB_DATABASE=" + dbPath,
+			"DB=sqlite",
+			"DB_PATH=" + dbPath,
 		})
 		if runErr != nil || code != 0 {
 			t.Fatalf("sqlite_ddl exited code=%d err=%v\n%s", code, runErr, out)

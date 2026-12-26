@@ -8,7 +8,7 @@ public class JossTLS12Keys {
         array<int> $slice = []
         int $index = $offset
         while ($index < $offset + $length) {
-            $slice [] = $data [$index]
+            $slice[] = $data[$index]
             $index++
         }
         return $slice
@@ -21,11 +21,11 @@ public class JossTLS12Keys {
         array<int> $context = []
         int $index = 0
         while ($index < strlen($label)) {
-            $context [] = __joss_string_byte_at($label, $index)
+            $context[] = __joss_string_byte_at($label, $index)
             $index++
         }
         foreach ($seed as $byte) {
-            $context [] = $byte
+            $context[] = $byte
         }
         array<int> $a = $context
         array<int> $output = []
@@ -33,12 +33,12 @@ public class JossTLS12Keys {
             $a = __joss_hmac_sha256_bytes($secret, $a)
             array<int> $input = self::bytes($a, 0, 32)
             foreach ($context as $byte) {
-                $input [] = $byte
+                $input[] = $byte
             }
             array<int> $block = __joss_hmac_sha256_bytes($secret, $input)
             $index = 0
             while ($index < 32 && count($output) < $length) {
-                $output [] = $block [$index]
+                $output[] = $block[$index]
                 $index++
             }
         }
@@ -58,7 +58,7 @@ public class JossTLS12Keys {
         }
         array<int> $seed = self::bytes($serverRandom, 0, 32)
         foreach ($clientRandom as $byte) {
-            $seed [] = $byte
+            $seed[] = $byte
         }
         ($suite == 49199) ? {
             array<int> $aes = self::prf($this->master, "key expansion", $seed, 40)
@@ -86,7 +86,7 @@ public class JossTLS12Keys {
         int $difference = 0
         int $index = 0
         while ($index < 12) {
-            $difference = __joss_bit_or($difference, __joss_bit_xor($verifyData [$index], $expected [$index]))
+            $difference = __joss_bit_or($difference, __joss_bit_xor($verifyData[$index], $expected[$index]))
             $index++
         }
         guard ($difference == 0) : {

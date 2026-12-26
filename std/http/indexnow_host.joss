@@ -18,13 +18,13 @@ public func __joss_host_IndexNow_submit(mixed $urls): bool {
     (str_contains($host, "://")) ? {
         array $sp = explode("://", $host)
         (count($sp) > 1) ? {
-            $host = strval($sp [1])
+            $host = strval($sp[1])
         }
     }
     (str_contains($host, "/")) ? {
         array $hp = explode("/", $host)
         (count($hp) > 0) ? {
-            $host = strval($hp [0])
+            $host = strval($hp[0])
         }
     }
     map $payload = {
@@ -38,7 +38,7 @@ map $headers = {
 string $bodyJson = json_encode($payload)
 mixed $resp = Http::request("POST", $endpoint, $bodyJson, $headers)
 (is_map($resp)) ? {
-    int $st = intval($resp ["status"])
+    int $st = intval($resp["status"])
     return $st >= 200 && $st < 300
 }
 return false

@@ -15,16 +15,16 @@ public class JossHKDF {
         while (count($output) < $length) {
             array<int> $message = []
             foreach ($previous as $byte) {
-                $message [] = $byte
+                $message[] = $byte
             }
             foreach ($info as $byte) {
-                $message [] = $byte
+                $message[] = $byte
             }
-            $message [] = $counter
+            $message[] = $counter
             $previous = __joss_hmac_sha256_bytes($key, $message)
             int $index = 0
             while ($index < 32 && count($output) < $length) {
-                $output [] = $previous [$index]
+                $output[] = $previous[$index]
                 $index++
             }
             $counter++
@@ -42,12 +42,12 @@ public class JossHKDF {
         array<int> $info = [$length >> 8, __joss_bit_and($length, 255), $labelLength]
         int $index = 0
         while ($index < $labelLength) {
-            $info [] = __joss_string_byte_at($full, $index)
+            $info[] = __joss_string_byte_at($full, $index)
             $index++
         }
-        $info [] = $contextLength
+        $info[] = $contextLength
         foreach ($context as $byte) {
-            $info [] = $byte
+            $info[] = $byte
         }
         return self::expand($key, $info, $length)
     }
