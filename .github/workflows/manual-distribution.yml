@@ -41,8 +41,13 @@ on:
         required: true
         default: true
         type: boolean
+      reuse_run_id:
+        description: "♻️ Opcional: ID de un run previo para omitir build/smoke y ejecutar solo publicación (etapa 4)"
+        required: false
+        type: string
 
 permissions:
+  actions: read
   contents: write
 
 concurrency:
@@ -55,6 +60,7 @@ jobs:
   # =========================================================================
   preflight:
     name: 🔎 1. Pre-flight & Quality Gate
+    if: ${{ inputs.reuse_run_id == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     outputs:
@@ -406,27 +412,102 @@ jobs:
     needs: [preflight, build-core, build-vscode, smoke-test]
     if: >-
       always() &&
-      needs.preflight.result == 'success' &&
-      needs.build-core.result == 'success' &&
-      (needs.build-vscode.result == 'success' || needs.build-vscode.result == 'skipped') &&
-      (needs.smoke-test.result == 'success' || needs.smoke-test.result == 'skipped')
+      (
+        inputs.reuse_run_id != '' ||
+        (
+          needs.preflight.result == 'success' &&
+          needs.build-core.result == 'success' &&
+          (needs.build-vscode.result == 'success' || needs.build-vscode.result == 'skipped') &&
+          (needs.smoke-test.result == 'success' || needs.smoke-test.result == 'skipped')
+        )
+      )
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: 📥 Checkout version metadata (reuse mode)
+        if: ${{ inputs.reuse_run_id != '' }}
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          fetch-tags: false
+          sparse-checkout: |
+            std/cli/version.joss
+
+      - name: 🏷️ Resolve publish metadata
+        id: pub_meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REUSE_RUN_ID: ${{ inputs.reuse_run_id }}
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          PREFLIGHT_TAG: ${{ needs.preflight.outputs.tag }}
+          PREFLIGHT_SHORT_SHA: ${{ needs.preflight.outputs.short_sha }}
+        run: |
+          if [ -n "$REUSE_RUN_ID" ]; then
+            if [ -n "$INPUT_RELEASE_TAG" ]; then
+              tag="$INPUT_RELEASE_TAG"
+            else
+              raw_ver=$(sed -nE 's/^[[:space:]]*public[[:space:]]+static[[:space:]]+string[[:space:]]+\$version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' std/cli/version.joss)
+              if [ -z "$raw_ver" ]; then
+                echo "::error::No se pudo leer la versión de std/cli/version.joss"
+                exit 1
+              fi
+              if [[ "$raw_ver" == v* || "$raw_ver" == V* ]]; then
+                tag="$raw_ver"
+              else
+                tag="v${raw_ver}"
+              fi
+            fi
+            target_sha=$(gh api "repos/$GH_REPO/actions/runs/$REUSE_RUN_ID" --jq '.head_sha')
+            if [ -z "$target_sha" ] || [ "$target_sha" = "null" ]; then
+              echo "::error::No se pudo obtener head_sha del run $REUSE_RUN_ID"
+              exit 1
+            fi
+            short_sha="${target_sha:0:8}"
+            echo "♻️ Modo reutilización: run=$REUSE_RUN_ID, tag=$tag, target_sha=$target_sha"
+          else
+            tag="$PREFLIGHT_TAG"
+            short_sha="$PREFLIGHT_SHORT_SHA"
+            target_sha="$GITHUB_SHA"
+          fi
+
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
+          echo "target_sha=$target_sha" >> "$GITHUB_OUTPUT"
+
+      - name: 📥 Download unified distribution bundle (reuse mode)
+        if: ${{ inputs.reuse_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: joss-distribution-${{ steps.pub_meta.outputs.tag }}
+          run-id: ${{ inputs.reuse_run_id }}
+          github-token: ${{ github.token }}
+          path: dist
+
+      - name: 🔐 Verify reused bundle SHA-256 checksums
+        if: ${{ inputs.reuse_run_id != '' }}
+        shell: bash
+        run: |
+          echo "==> Cryptographic verification (sha256sum -c)"
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+
       - name: 📥 Download core packages
+        if: ${{ inputs.reuse_run_id == '' }}
         uses: actions/download-artifact@v4
         with:
           name: dist-core-packages
           path: dist
 
       - name: 📥 Download VS Code packages
-        if: ${{ needs.build-vscode.result == 'success' }}
+        if: ${{ inputs.reuse_run_id == '' && needs.build-vscode.result == 'success' }}
         uses: actions/download-artifact@v4
         with:
           name: dist-vscode-package
           path: dist
 
       - name: 🔐 Generate unified manifest & verify SHA-256 checksums
+        if: ${{ inputs.reuse_run_id == '' }}
         id: manifest
         shell: bash
         env:
@@ -495,6 +576,7 @@ jobs:
           echo "total_mb=$total_mb" >> "$GITHUB_OUTPUT"
 
       - name: 📤 Upload unified distribution bundle
+        if: ${{ inputs.reuse_run_id == '' }}
         uses: actions/upload-artifact@v4
         with:
           name: joss-distribution-${{ needs.preflight.outputs.tag }}
@@ -509,9 +591,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          RELEASE_TAG: ${{ steps.pub_meta.outputs.tag }}
           RELEASE_TYPE: ${{ inputs.release_type }}
-          SHORT_SHA: ${{ needs.preflight.outputs.short_sha }}
+          SHORT_SHA: ${{ steps.pub_meta.outputs.short_sha }}
+          TARGET_SHA: ${{ steps.pub_meta.outputs.target_sha }}
         run: |
           mapfile -t FILES < <(find dist -maxdepth 1 -type f | sort)
           if [ "${#FILES[@]}" -eq 0 ]; then
@@ -520,12 +603,23 @@ jobs:
           fi
 
           git check-ref-format "refs/tags/$RELEASE_TAG"
+          release_exists=false
+          if gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+            release_exists=true
+          elif gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name' | grep -Fqx -- "$RELEASE_TAG"; then
+            release_exists=true
+          fi
+
           tag_refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$RELEASE_TAG" --jq '.[].ref')
           if grep -Fqx -- "refs/tags/$RELEASE_TAG" <<< "$tag_refs"; then
             tagged_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq '.sha')
-            if [ "$tagged_sha" != "$GITHUB_SHA" ]; then
-              echo "::error::La etiqueta $RELEASE_TAG apunta a $tagged_sha. El workflow compiló $GITHUB_SHA."
-              exit 1
+            if [ "$tagged_sha" != "$TARGET_SHA" ]; then
+              if [ "$release_exists" = "true" ]; then
+                echo "::error::La etiqueta $RELEASE_TAG ya tiene un draft/prerelease/release y apunta a $tagged_sha. El workflow compiló $TARGET_SHA."
+                exit 1
+              fi
+              echo "♻️ Etiqueta activa $RELEASE_TAG sin draft, prerelease ni release (apuntaba a $tagged_sha). Reutilizándola y reapuntando a $TARGET_SHA..."
+              gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$RELEASE_TAG" -f sha="$TARGET_SHA" -F force=true >/dev/null
             fi
           fi
 
@@ -548,10 +642,10 @@ jobs:
           ---
           EOF
 
-          if gh release view "$RELEASE_TAG" --repo "$GH_REPO" >/dev/null 2>&1; then
+          if [ "$release_exists" = "true" ]; then
             echo "🔄 Actualizando release existente '$RELEASE_TAG'..."
             gh release upload "$RELEASE_TAG" "${FILES[@]}" --repo "$GH_REPO" --clobber
-            edit_args=(release edit "$RELEASE_TAG" --repo "$GH_REPO" --target "$GITHUB_SHA")
+            edit_args=(release edit "$RELEASE_TAG" --repo "$GH_REPO" --target "$TARGET_SHA")
             if [ "$RELEASE_TYPE" = "draft" ]; then
               edit_args+=(--draft=true --prerelease=false)
             elif [ "$RELEASE_TYPE" = "prerelease" ]; then
@@ -562,7 +656,7 @@ jobs:
             gh "${edit_args[@]}"
           else
             echo "🎉 Creando nueva release '$RELEASE_TAG' ($RELEASE_TYPE)..."
-            create_args=(release create "$RELEASE_TAG" --repo "$GH_REPO" --target "$GITHUB_SHA" --title "Joss $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release_header.md" --generate-notes)
+            create_args=(release create "$RELEASE_TAG" --repo "$GH_REPO" --target "$TARGET_SHA" --title "Joss $RELEASE_TAG" --notes-file "$RUNNER_TEMP/release_header.md" --generate-notes)
             if [ "$RELEASE_TYPE" = "draft" ]; then
               create_args+=(--draft)
             elif [ "$RELEASE_TYPE" = "prerelease" ]; then
@@ -574,8 +668,8 @@ jobs:
 
           if [ "$RELEASE_TYPE" != "draft" ]; then
             tagged_sha=$(gh api "repos/$GH_REPO/commits/$RELEASE_TAG" --jq '.sha')
-            if [ "$tagged_sha" != "$GITHUB_SHA" ]; then
-              echo "::error::La etiqueta publicada $RELEASE_TAG apunta a $tagged_sha. Se esperaba $GITHUB_SHA."
+            if [ "$tagged_sha" != "$TARGET_SHA" ]; then
+              echo "::error::La etiqueta publicada $RELEASE_TAG apunta a $tagged_sha. Se esperaba $TARGET_SHA."
               exit 1
             fi
           fi
@@ -587,10 +681,11 @@ jobs:
       - name: 📊 Executive Release Dashboard
         shell: bash
         env:
-          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          RELEASE_TAG: ${{ steps.pub_meta.outputs.tag }}
           RELEASE_TYPE: ${{ inputs.release_type }}
           RELEASE_URL: ${{ steps.release.outputs.release_url }}
           VALIDATION_MODE: ${{ inputs.validation_mode }}
+          REUSE_RUN_ID: ${{ inputs.reuse_run_id }}
           BUILD_TIME: ${{ needs.build-core.outputs.build_time_min }}
           VSCODE_STATUS: ${{ needs.build-vscode.result }}
           SMOKE_STATUS: ${{ needs.smoke-test.result }}
@@ -600,17 +695,24 @@ jobs:
             echo ""
             echo "| Etapa | Estado | Detalle |"
             echo "| :--- | :---: | :--- |"
-            echo "| **1. Pre-flight & Quality Gate** | ✅ | Cataloggen, Docgen, \`go vet\`, Zero Rust/C11, Architecture Gate |"
-            echo "| **2a. Core Multi-Platform Build** | ✅ | Windows, Linux, macOS, Android, Mobile SDK (${BUILD_TIME} min) |"
-            if [ "$VSCODE_STATUS" = "success" ]; then
-              echo "| **2b. VS Code Extension (.vsix)** | ✅ | Empaquetado y auditado (\`npm audit\`) |"
+            if [ -n "$REUSE_RUN_ID" ]; then
+              echo "| **1. Pre-flight & Quality Gate** | ♻️ | Reutilizado desde run \`${REUSE_RUN_ID}\` |"
+              echo "| **2a. Core Multi-Platform Build** | ♻️ | Reutilizado desde run \`${REUSE_RUN_ID}\` |"
+              echo "| **2b. VS Code Extension (.vsix)** | ♻️ | Reutilizado desde run \`${REUSE_RUN_ID}\` |"
+              echo "| **3. Cross-OS Smoke Tests** | ♻️ | Reutilizado desde run \`${REUSE_RUN_ID}\` |"
             else
-              echo "| **2b. VS Code Extension (.vsix)** | ⏭️ | Omitido por configuración |"
-            fi
-            if [ "$SMOKE_STATUS" = "success" ]; then
-              echo "| **3. Cross-OS Smoke Tests** | ✅ | Linux amd64, Windows amd64, macOS arm64 verificados |"
-            else
-              echo "| **3. Cross-OS Smoke Tests** | ⏭️ | Omitido por configuración |"
+              echo "| **1. Pre-flight & Quality Gate** | ✅ | Cataloggen, Docgen, \`go vet\`, Zero Rust/C11, Architecture Gate |"
+              echo "| **2a. Core Multi-Platform Build** | ✅ | Windows, Linux, macOS, Android, Mobile SDK (${BUILD_TIME} min) |"
+              if [ "$VSCODE_STATUS" = "success" ]; then
+                echo "| **2b. VS Code Extension (.vsix)** | ✅ | Empaquetado y auditado (\`npm audit\`) |"
+              else
+                echo "| **2b. VS Code Extension (.vsix)** | ⏭️ | Omitido por configuración |"
+              fi
+              if [ "$SMOKE_STATUS" = "success" ]; then
+                echo "| **3. Cross-OS Smoke Tests** | ✅ | Linux amd64, Windows amd64, macOS arm64 verificados |"
+              else
+                echo "| **3. Cross-OS Smoke Tests** | ⏭️ | Omitido por configuración |"
+              fi
             fi
             echo "| **4. Checksums & Release** | ✅ | \`sha256sum -c\` verificado · Tipo: \`${RELEASE_TYPE}\` · Modo: \`${VALIDATION_MODE}\` |"
             echo ""
