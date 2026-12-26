@@ -182,7 +182,7 @@ Router::get("/reader", "Ledger@reader")
 		t.Fatalf("%v %s", err, out)
 	}
 	port := allocFreePort(t)
-	cmd, logs := startBuiltServer(t, exe, port, []string{"SESSION_DRIVER=memory", "DB_CONNECTION=sqlite", "DB_DRIVER=sqlite", "DB_DATABASE=" + filepath.Join(dir, "ledger.sqlite")})
+	cmd, logs := startBuiltServer(t, exe, port, []string{"SESSION_DRIVER=memory", "DB=sqlite", "DB_PATH=" + filepath.Join(dir, "ledger.sqlite")})
 	defer func() {
 		stopTestServer(t, cmd)
 		if t.Failed() {

@@ -139,9 +139,9 @@ print(fib(28));
 	}
 
 	// 2. GranDB can use SQLite without requiring the loader to open it at startup.
-	t.Setenv("DB_CONNECTION", "sqlite")
+	t.Setenv("DB", "sqlite")
 	dbPath := filepath.Join(tmpDir, "pruned.sqlite")
-	t.Setenv("DB_DATABASE", dbPath)
+	t.Setenv("DB_PATH", dbPath)
 
 	dbSrc := `
 __joss_db_execute("CREATE TABLE items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)", []);

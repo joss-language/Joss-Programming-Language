@@ -216,7 +216,7 @@ print("NATIVE_CHANGE_DB_OK")
 	}
 	envFile := filepath.Join(dir, "env.joss")
 	cfg, err := os.ReadFile(envFile)
-	if err != nil || !strings.Contains(string(cfg), "DB_DATABASE=target.sqlite\n") {
+	if err != nil || !strings.Contains(string(cfg), "DB_PATH=target.sqlite\n") {
 		t.Fatalf("successful migration did not select the destination: %v", err)
 	}
 	bad := strings.Replace(string(cfg), "DEST_DB_PATH=target.sqlite", "DEST_DB_PATH=source.sqlite", 1)

@@ -774,7 +774,7 @@ private static func writeLog(string $rawReq, string $response, string $metrics, 
 
     bool $verbose = (env("JOSS_VERBOSE_METRICS") == "1")
     JossRequestMetrics ? $sample = JossRequestMetrics::$active
-    string $summary = "[Metodo: " . $rawMethod . "]"
+    string $summary = $rawMethod
     ($sample != null) ? {
         ($metrics != "") ? {
             $summary = "[Metodo: " . $rawMethod . "] " . $sample->summary

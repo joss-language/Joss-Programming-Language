@@ -136,7 +136,7 @@ guard ($copied == 3 && count($target) == 3 && $target[0]["amount"] === $firstPag
 	}
 
 	cmd := exec.Command(outExe)
-	cmd.Env = append(os.Environ(), "DB_CONNECTION=sqlite", "DB_DATABASE="+dbFile)
+	cmd.Env = append(os.Environ(), "DB=sqlite", "DB_PATH="+dbFile)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("running grandb_sqlite_bin failed: %v\n%s", err, string(out))
