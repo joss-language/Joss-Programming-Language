@@ -31,7 +31,11 @@ public class JossArena {
         (count($this->chunks) > 0) ? {
             $this->destroy()
         }
-        $this->capacity = ($capacity >= 4096) ? $capacity : 4096
+        int $cap = ($capacity >= 4096) ? $capacity : 4096
+        ($cap > 1073741824) ? {
+            $cap = 1073741824
+        }
+        $this->capacity = $cap
         $this->used = 0
         $this->lastError = ""
     }
@@ -40,7 +44,7 @@ public class JossArena {
         $this->maxBytes = ($limit > 0) ? $limit : 0
     }
 
-    private func alloc(int $bytes): int {
+    private func alloc(int $bytes) : int {
         $this->lastError = ""
         (($bytes < 0) || ($bytes > 1073741824)) ? {
             $this->lastError = "JOSS-MEM-007: tamaño de asignación inválido en arena"
@@ -325,21 +329,45 @@ public class JossRegion {
 }
 
 // Runtime arena ABI, implemented in Joss over native raw allocation.
-// Layout (64-bit words): arena=[head, defaultCap], chunk=[next, used, cap, data...].
+// Layout (64-bit words): arena=[head, defaultCap], chunk=[next, used, cap, data..., canary].
 // These functions deliberately allocate no Joss objects, so the native runtime
 // can call them while an arena is already active without allocator recursion.
+private func __joss_arena_canary_value(int $chunk, int $capacity) : int {
+    return $chunk + $capacity + 5935243140066847981
+}
+
+private func __joss_arena_verify_chunk(int $chunk): bool {
+    ($chunk == 0) ? {
+        return true
+    }
+    int $used = __joss_mem_read_word($chunk + 8)
+    int $capacity = __joss_mem_read_word($chunk + 16)
+    ($used < 0 || $capacity <= 0 || $capacity > 9223372036854775759 || $used > $capacity) ? {
+        cerr("JOSS-MEM-CORRUPT: metadatos de chunk de arena invalidos")
+        return false
+    }
+    int $expected = __joss_arena_canary_value($chunk, $capacity)
+    int $actual = __joss_mem_read_word($chunk + 24 + $capacity)
+    ($actual != $expected) ? {
+        cerr("JOSS-MEM-CORRUPT: canary de arena alterado (posible desbordamiento de buffer)")
+        return false
+    }
+    return true
+}
+
 public func __joss_arena_new_chunk(int $capacity) : int {
-    // The chunk and the raw allocator add 24 and 16 bytes respectively.
-    guard ($capacity > 0 && $capacity <= 9223372036854775767) : {
+    // The chunk adds 24-byte header + 8-byte footer canary; raw allocator adds 16 bytes.
+    guard ($capacity > 0 && $capacity <= 9223372036854775759) : {
         return 0
     }
-    int $chunk = JossOS::allocRaw(24 + $capacity)
+    int $chunk = JossOS::allocRaw(32 + $capacity)
     ($chunk == 0) ? {
         return 0
     }
     __joss_mem_write_word($chunk, 0)
     __joss_mem_write_word($chunk + 8, 0)
     __joss_mem_write_word($chunk + 16, $capacity)
+    __joss_mem_write_word($chunk + 24 + $capacity, __joss_arena_canary_value($chunk, $capacity))
     return $chunk
 }
 
@@ -361,12 +389,15 @@ public func __joss_arena_create(int $initialCapacity) : int {
 
 public func __joss_arena_alloc(int $arena, int $bytes) : int {
     // Reject impossible rounded capacities before adding the padding.
-    ($arena == 0 || $bytes < 0 || $bytes > 9223372036854775760) ? {
+    ($arena == 0 || $bytes < 0 || $bytes > 9223372036854775752) ? {
         return 0
     }
     int $requested = ($bytes > 0) ? $bytes : 8
     int $aligned = (($requested + 7) >> 3) << 3
     int $head = __joss_mem_read_word($arena)
+    ($head != 0 &&!__joss_arena_verify_chunk($head)) ? {
+        return 0
+    }
     int $used = ($head != 0) ? __joss_mem_read_word($head + 8) : 0
     int $capacity = ($head != 0) ? __joss_mem_read_word($head + 16) : 0
     (($head == 0) || ($aligned > $capacity - $used)) ? {
@@ -393,7 +424,11 @@ public func __joss_arena_bytes_used(int $arena) : int {
     int $total = 0
     int $chunk = __joss_mem_read_word($arena)
     while ($chunk != 0) {
-        $total = $total + __joss_mem_read_word($chunk + 8)
+        (!__joss_arena_verify_chunk($chunk)) ? {
+            return $total
+        }
+        int $used = __joss_mem_read_word($chunk + 8)
+        $total = $total + $used
         $chunk = __joss_mem_read_word($chunk)
     }
     return $total
@@ -410,9 +445,13 @@ public func __joss_arena_reset(int $arena) : int {
         __joss_mem_write_word($arena, $fresh)
         return 0
     }
+    (!__joss_arena_verify_chunk($head)) ? {
+        return - 1
+    }
     int $chunk = __joss_mem_read_word($head)
     while ($chunk != 0) {
         int $next = __joss_mem_read_word($chunk)
+        __joss_arena_verify_chunk($chunk)
         JossOS::freeRaw($chunk)
         $chunk = $next
     }
@@ -428,7 +467,13 @@ public func __joss_arena_reset(int $arena) : int {
     }
     __joss_mem_write_word($head, 0)
     __joss_mem_write_word($head + 8, 0)
-    JossOS::zeroRaw($head + 24, $used)
+    ($used > 0 && $used <= $capacity) ? {
+        JossOS::zeroRaw($head + 24, $used)
+    }
+    : (($used > $capacity && $capacity > 0) ? {
+        JossOS::zeroRaw($head + 24, $capacity)
+    })
+    __joss_mem_write_word($head + 24 + $capacity, __joss_arena_canary_value($head, $capacity))
     return 0
 }
 
@@ -439,6 +484,7 @@ public func __joss_arena_destroy(int $arena) : void {
     int $chunk = __joss_mem_read_word($arena)
     while ($chunk != 0) {
         int $next = __joss_mem_read_word($chunk)
+        __joss_arena_verify_chunk($chunk)
         JossOS::freeRaw($chunk)
         $chunk = $next
     }

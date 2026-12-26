@@ -44,31 +44,142 @@ private func __joss_managed_map_compare(int $left, int $right): int {
     return __joss_managed_string_compare($left, $right)
 }
 
-// A miss encodes the insertion point as -(index + 1).
-private func __joss_managed_map_find(int $map, int $key, int $used): int {
+// Bounded O(1) hash (first 32 + last 32 bytes + length) to resist HashDoS on large keys.
+private func __joss_managed_map_hash(int $key): int {
+    int $len = __joss_managed_string_length($key)
+    int $data = __joss_managed_string_data($key)
+    int $h = 1469598103934665603 + $len
+    int $head = ($len < 32) ? $len : 32
+    int $i = 0
+    while ($i < $head) {
+        $h = ($h * 1099511628211) + joss_raw_byte($data + $i)
+        $i++
+    }
+    ($len > 32) ? {
+        int $start = $len - 32
+        ($start < 32) ? {
+            $start = 32
+        }
+        $i = $start
+        while ($i < $len) {
+            $h = ($h * 1099511628211) + joss_raw_byte($data + $i)
+            $i++
+        }
+    }
+    return $h
+}
+
+private func __joss_managed_map_hash_find(int $base, int $cap, int $key) : int {
+    int $slots = $cap * 2
+    int $mask = $slots - 1
+    int $table = $base + ($cap * 16)
+    int $idx = __joss_bit_and(__joss_managed_map_hash($key), $mask)
+    int $probes = 0
+    unsafe {
+        while ($probes < $slots) {
+            explicit * int $slotPtr = $table + ($idx * 8)
+            int $entryTag = * $slotPtr
+            ($entryTag == 0) ? {
+                return - 1
+            }
+            ($entryTag > 0) ? {
+                int $entryIdx = $entryTag - 1
+                explicit * int $candKey = $base + ($entryIdx * 16)
+                (__joss_managed_map_compare(* $candKey, $key) == 0) ? {
+                    return $entryIdx
+                }
+            }
+            $idx = __joss_bit_and($idx + 1, $mask)
+            $probes++
+        }
+    }
+    return - 1
+}
+
+private func __joss_managed_map_hash_insert_slot(int $base, int $cap, int $key, int $entryIdx) : void {
+    int $slots = $cap * 2
+    int $mask = $slots - 1
+    int $table = $base + ($cap * 16)
+    int $idx = __joss_bit_and(__joss_managed_map_hash($key), $mask)
+    int $probes = 0
+    unsafe {
+        while ($probes < $slots) {
+            explicit * int $slotPtr = $table + ($idx * 8)
+            int $entryTag = * $slotPtr
+            ($entryTag <= 0) ? {
+                (* $slotPtr) = $entryIdx + 1
+                return
+            }
+            $idx = __joss_bit_and($idx + 1, $mask)
+            $probes++
+        }
+    }
+}
+
+private func __joss_managed_map_hash_slot_of(int $base, int $cap, int $key) : int {
+    int $slots = $cap * 2
+    int $mask = $slots - 1
+    int $table = $base + ($cap * 16)
+    int $idx = __joss_bit_and(__joss_managed_map_hash($key), $mask)
+    int $probes = 0
+    unsafe {
+        while ($probes < $slots) {
+            explicit * int $slotPtr = $table + ($idx * 8)
+            int $entryTag = * $slotPtr
+            ($entryTag == 0) ? {
+                return - 1
+            }
+            ($entryTag > 0) ? {
+                int $entryIdx = $entryTag - 1
+                explicit * int $candKey = $base + ($entryIdx * 16)
+                (__joss_managed_map_compare(* $candKey, $key) == 0) ? {
+                    return $idx
+                }
+            }
+            $idx = __joss_bit_and($idx + 1, $mask)
+            $probes++
+        }
+    }
+    return - 1
+}
+
+// A miss encodes the insertion point as -(index + 1) for small sorted maps, or -1 for hash maps.
+private func __joss_managed_map_find(int $map, int $key, int $used) : int {
     guard ($used > 0 && $key >= 4194304 && $key < 281474976710656) : {
         return - 1
     }
-    int $low = 0
-    int $high = $used
+    int $found = - 1
     unsafe {
+        explicit * int $capPtr = $map + 16
+        int $cap = * $capPtr
         explicit * int $data = $map + 24
         int $base = * $data
-        while ($low < $high) {
-            int $mid = ($low + $high) >> 1
-            explicit * int $candidate = $base + $mid * 16
-            int $order = __joss_managed_map_compare(* $candidate, $key)
-            ($order == 0) ? {
-                return $mid
+        ($cap > 16) ? {
+            $found = __joss_managed_map_hash_find($base, $cap, $key)
+        } : {
+            int $low = 0
+            int $high = $used
+            while ($low < $high) {
+                int $mid = ($low + $high) >> 1
+                explicit * int $candidate = $base + $mid * 16
+                int $order = __joss_managed_map_compare(* $candidate, $key)
+                ($order == 0) ? {
+                    $found = $mid
+                    $low = $high
+                    break
+                }
+                ($order < 0) ? {
+                    $low = $mid + 1
+                } : {
+                    $high = $mid
+                }
             }
-            ($order < 0) ? {
-                $low = $mid + 1
-            } : {
-                $high = $mid
+            ($found < 0) ? {
+                $found = - 1 - $low
             }
         }
     }
-    return - 1 - $low
+    return $found
 }
 
 private func __joss_managed_map_key_at(int $map, int $index) : int {
@@ -86,7 +197,7 @@ private func __joss_managed_map_key_at(int $map, int $index) : int {
     return $key
 }
 
-private func __joss_managed_map_val_at(int $map, int $index): int {
+private func __joss_managed_map_val_at(int $map, int $index) : int {
     $map = joss_unbox_value($map)
     guard ($index >= 0 && $index < __joss_managed_map_len($map)) : {
         return 0
@@ -101,7 +212,7 @@ private func __joss_managed_map_val_at(int $map, int $index): int {
     return $value
 }
 
-public func __joss_managed_map_get(int $map, int $key): int {
+public func __joss_managed_map_get(int $map, int $key) : int {
     $key = joss_unbox_value($key)
     $map = joss_unbox_value($map)
     int $index = __joss_managed_map_find($map, $key, __joss_managed_map_len($map))
@@ -127,8 +238,8 @@ private func __joss_managed_map_has(int $key, int $map) : int {
 }
 
 // The caller validated count and capacity. Leave room for allocator metadata.
-private func __joss_managed_map_reserve(int $map, int $used): int {
-    guard ($used < 576460752303423483) : {
+private func __joss_managed_map_reserve(int $map, int $used) : int {
+    guard ($used < 288230376151711740) : {
         throw "JOSS-MEM-007: map capacity exceeded"
     }
     int $items = 0
@@ -140,10 +251,11 @@ private func __joss_managed_map_reserve(int $map, int $used): int {
             return $old
         }
         int $next = ($used == 0) ? 8 : $used * 2
-        ($next > 576460752303423483) ? {
-            $next = 576460752303423483
+        ($next > 288230376151711740) ? {
+            $next = 288230376151711740
         }
-        $items = __joss_managed_alloc($next * 16)
+        int $bytes = ($next > 16) ? ($next * 32) : ($next * 16)
+        $items = __joss_managed_alloc($bytes)
         guard ($items != 0) : {
             throw "JOSS-MEM-007: unable to grow map"
         }
@@ -154,6 +266,14 @@ private func __joss_managed_map_reserve(int $map, int $used): int {
             (* $dst) = * $src
             $offset = $offset + 8
         }
+        ($next > 16) ? {
+            int $i = 0
+            while ($i < $used) {
+                explicit * int $kPtr = $items + ($i * 16)
+                __joss_managed_map_hash_insert_slot($items, $next, * $kPtr, $i)
+                $i++
+            }
+        }
         (* $data) = $items
         (* $capacity) = $next
     }
@@ -161,6 +281,7 @@ private func __joss_managed_map_reserve(int $map, int $used): int {
 }
 
 public func __joss_managed_map_set(int $map, int $key, int $value) : void {
+    $map = joss_unbox_value($map)
     $key = joss_unbox_value($key)
     guard ($map >= 4194304 && $map < 281474976710656 && $key >= 4194304 && $key < 281474976710656) : {
         return
@@ -173,14 +294,26 @@ public func __joss_managed_map_set(int $map, int $key, int $value) : void {
         int $used = __joss_managed_map_len($map)
         int $index = __joss_managed_map_find($map, $key, $used)
         explicit * int $data = $map + 24
+        explicit * int $capPtr = $map + 16
         int $base = * $data
         ($index >= 0) ? {
             explicit * int $existing = $base + $index * 16 + 8
             (* $existing) = $value
             return
         }
-        $index = - 1 - $index
         $base = __joss_managed_map_reserve($map, $used)
+        int $cap = * $capPtr
+        ($cap > 16) ? {
+            explicit * int $keySlot = $base + $used * 16
+            explicit * int $valueSlot = $base + $used * 16 + 8
+            explicit * int $count = $map + 8
+            (* $keySlot) = $key
+            (* $valueSlot) = $value
+            (* $count) = $used + 1
+            __joss_managed_map_hash_insert_slot($base, $cap, $key, $used)
+            return
+        }
+        $index = - 1 - $index
         int $offset = $used * 16
         while ($offset > $index * 16) {
             $offset = $offset - 8
@@ -206,8 +339,41 @@ private func __joss_managed_map_delete(int $map, int $key) : void {
         return
     }
     unsafe {
+        explicit * int $capPtr = $map + 16
+        int $cap = * $capPtr
         explicit * int $data = $map + 24
         int $base = * $data
+        ($cap > 16) ? {
+            int $delSlot = __joss_managed_map_hash_slot_of($base, $cap, $key)
+            int $table = $base + ($cap * 16)
+            int $lastIdx = $used - 1
+            ($index < $lastIdx) ? {
+                explicit * int $srcKey = $base + ($lastIdx * 16)
+                explicit * int $srcVal = $base + ($lastIdx * 16) + 8
+                int $movedKey = * $srcKey
+                int $movedVal = * $srcVal
+                int $movedSlot = __joss_managed_map_hash_slot_of($base, $cap, $movedKey)
+                explicit * int $dstKey = $base + ($index * 16)
+                explicit * int $dstVal = $base + ($index * 16) + 8
+                (* $dstKey) = $movedKey
+                (* $dstVal) = $movedVal
+                ($movedSlot >= 0) ? {
+                    explicit * int $mSlotPtr = $table + ($movedSlot * 8)
+                    (* $mSlotPtr) = $index + 1
+                }
+            }
+            ($delSlot >= 0) ? {
+                explicit * int $dSlotPtr = $table + ($delSlot * 8)
+                (* $dSlotPtr) = - 1
+            }
+            explicit * int $lastKey = $base + ($lastIdx * 16)
+            explicit * int $lastVal = $base + ($lastIdx * 16) + 8
+            explicit * int $count = $map + 8
+            (* $lastKey) = 0
+            (* $lastVal) = 0
+            (* $count) = $lastIdx
+            return
+        }
         int $offset = $index * 16
         int $end = ($used - 1) * 16
         while ($offset < $end) {

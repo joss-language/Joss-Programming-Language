@@ -119,10 +119,13 @@ func BuildProgram(prog *ir.Program, opts BuildOptions) (*BuildResult, error) {
 		return nil, fmt.Errorf("build native: programa IR nulo")
 	}
 
-	// 1. Verificación de la IR
-	verifier := ir.NewVerifier()
-	if err := verifier.Verify(prog); err != nil {
-		return nil, fmt.Errorf("verificación de IR fallida: %w", err)
+	// 1. Verificación de la IR (si aún no fue verificada por el pipeline)
+	if !prog.Verified {
+		verifier := ir.NewVerifier()
+		if err := verifier.Verify(prog); err != nil {
+			return nil, fmt.Errorf("verificación de IR fallida: %w", err)
+		}
+		prog.Verified = true
 	}
 
 	// 2. Resolver target y rutas de salida

@@ -138,7 +138,7 @@ public func joss_ws_obj_subscribe(JossWsConnection $owner, string $channel) : bo
     string $pendingMessage = ""
     ($hasPending) ? {
         $pendingMessage = strval(JossWsRuntimeState::$pending [$channel])
-        JossWsRuntimeState::$pending [$channel] = null
+        map_delete(JossWsRuntimeState::$pending, $channel)
     }
     fn_Mutex_unlock(JossWsRuntimeState::$lock)
     // A slow connection must never hold the process-wide subscriptions lock.
@@ -376,9 +376,11 @@ public func __joss_host_WebSocket_publish(string $channel, string $msg) : int {
         return 1
     }
     fn_Mutex_unlock(JossWsRuntimeState::$lock)
+    array<int> $wire = __joss_ws_frame_bytes(129, __joss_view_bytes($msg))
+    int $wireLen = count($wire)
     int $sent = 0
     foreach ($subs as $ws) {
-        (__joss_ws_send_frame($ws, 129, $msg)) ? {
+        ($ws != null && __joss_tcp_write_byte_array($ws, $wire) == $wireLen) ? {
             $sent++
         }
     }

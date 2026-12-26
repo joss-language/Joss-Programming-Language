@@ -136,6 +136,7 @@ type Program struct {
 	ClassLayouts        map[string]*ClassLayout
 	RuntimeRequirements map[string]bool
 	ExternLibraries     []string
+	Verified            bool
 }
 
 func NewProgram(name string) *Program {
@@ -163,6 +164,7 @@ func (p *Program) AddExternLibrary(libPath string) {
 
 func (p *Program) AddFunction(fn *Function) {
 	p.Functions[fn.Name] = fn
+	p.Verified = false
 }
 
 func (p *Program) AddGlobal(name string, t Type, init Value, isConst bool) *GlobalVar {
@@ -173,6 +175,7 @@ func (p *Program) AddGlobal(name string, t Type, init Value, isConst bool) *Glob
 		IsConst: isConst,
 	}
 	p.Globals[name] = g
+	p.Verified = false
 	return g
 }
 

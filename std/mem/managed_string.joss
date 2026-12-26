@@ -36,7 +36,7 @@ private func __joss_managed_string_binary_length(int $word): int {
     return $length
 }
 
-private func __joss_managed_string_length(int $word): int {
+public func __joss_managed_string_length(int $word): int {
     guard ($word >= 4194304 && $word < 281474976710656) : {
         return 0
     }
@@ -51,7 +51,7 @@ private func __joss_managed_string_length(int $word): int {
     return $cursor - $word
 }
 
-private func __joss_managed_string_data(int $word) : int {
+public func __joss_managed_string_data(int $word) : int {
     (__joss_managed_string_binary($word)) ? {
         unsafe {
             explicit * int $data = $word + 8
@@ -114,9 +114,15 @@ private func __joss_managed_string_copy(int $dst, int $src, int $size) : void {
 private func __joss_managed_string_concat(int $left, int $right) : int {
     int $a = __joss_managed_string_length($left)
     int $b = __joss_managed_string_length($right)
+    guard ($a >= 0 && $b >= 0 && $a <= (9223372036854775807 - $b)) : {
+        throw "JOSS-MEM-007: string concatenation length overflow"
+    }
     int $bytes = $a + $b
     bool $binary = __joss_managed_string_binary($left) || __joss_managed_string_binary($right)
     int $prefix = $binary ? 24 : 0
+    guard ($bytes <= (9223372036854775807 - $prefix - 8)) : {
+        throw "JOSS-MEM-007: string concatenation allocation overflow"
+    }
     int $owner = __joss_managed_alloc($prefix + $bytes + 8)
     guard ($owner != 0) : {
         throw "JOSS-MEM-007: unable to allocate joined string"
@@ -155,16 +161,16 @@ private func __joss_managed_string_byte(int $value) : int {
     return $owner
 }
 
-private func __joss_managed_string_append_int(int $left, int $right) : int {
+private func __joss_managed_string_append_int(int $left, int $right): int {
     return __joss_managed_string_concat($left, joss_i64_to_str($right))
 }
 
-public func __joss_managed_string_compare(int $left, int $right) : int {
+public func __joss_managed_string_compare(int $left, int $right): int {
     ($left == $right) ? {
         return 0
     }
     guard ($left >= 4194304 && $left < 281474976710656 && $right >= 4194304 && $right < 281474976710656) : {
-        return 1
+        return($left < $right) ? - 1 : 1
     }
     int $first = joss_raw_byte($left)
     int $second = joss_raw_byte($right)

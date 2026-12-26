@@ -257,7 +257,7 @@ private func __joss_managed_heap_allocate(int $size, int $state, int $metrics, i
             $flags = 2
         } : {
             int $link = $state + 64
-            int $steps = 16
+            int $steps = 64
             while ($steps > 0) {
                 explicit * int $slot = $link
                 int $candidate = * $slot
@@ -389,6 +389,15 @@ private func __joss_managed_heap_sweep(int $state, int $metrics) : int {
                     }
                     $returned = $returned + $mapping
                 } : {
+                    ($bytes >= 0 && $bytes <= 262144) ? {
+                        int $zCursor = $block + 24
+                        int $zEnd = $zCursor + $bytes
+                        while ($zCursor + 8 <= $zEnd) {
+                            explicit * int $zWord = $zCursor
+                            (* $zWord) = 0
+                            $zCursor = $zCursor + 8
+                        }
+                    }
                     (* $next) = $free
                     $free = $block
                     $recycled = $recycled + $bytes
@@ -502,6 +511,10 @@ private func __joss_managed_arena_reset(int $arena, int $keepSize) : void {
                 explicit * int $used = $chunk + 16
                 int $cursor = $chunk + 32
                 int $limit = * $used
+                int $maxLimit = $chunk + $total - 24
+                ($limit > $maxLimit) ? {
+                    $limit = $maxLimit
+                }
                 (* $used) = $cursor
                 while ($cursor < $limit) {
                     explicit * int $word = $cursor

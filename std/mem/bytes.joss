@@ -115,10 +115,11 @@ public class JossBytes {
     public func slice(int $start, int $length) : JossBytes {
         var $out = new JossBytes()
         int $i = ($start > 0) ? $start : 0
-        int $end = $i + $length
-        ($end > $this->len) ? {
-            $end = $this->len
+        ($length <= 0 || $i >= $this->len) ? {
+            return $out
         }
+        int $remaining = $this->len - $i
+        int $end = ($length >= $remaining) ? $this->len : ($i + $length)
         while ($i < $end) {
             $out->writeU8($this->data [$i])
             $i = $i + 1

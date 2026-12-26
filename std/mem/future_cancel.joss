@@ -1,6 +1,9 @@
 // The caller holds the allocator lock. Compare addresses before reading
 // any payload, including for a dynamic value that happens to be aligned.
 public func __joss_future_find(int $candidate, int $head): int {
+    guard ($candidate >= 4194304 && $candidate < 281474976710656 && ($candidate % 8) == 0) : {
+        return 0
+    }
     int $header = $head
     unsafe {
         while ($header != 0) {

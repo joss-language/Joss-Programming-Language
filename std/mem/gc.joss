@@ -61,12 +61,22 @@ public func hasLeakTrend(): bool {
 }
 
 public func computeNextThreshold(int $liveBefore, int $liveAfter): int {
+    int $maxInt = 9223372036854775807
     ($this->gogc < 0) ? {
-        return($this->softMemLimit > 0) ? $this->softMemLimit : 9223372036854775807
+        return($this->softMemLimit > 0) ? $this->softMemLimit : $maxInt
     }
-    int $target = $liveAfter + intval(($liveAfter * $this->gogc) / 100)
-    (($liveBefore > 0) && (($liveAfter * 4) < $liveBefore)) ? {
-        int $tight = $liveAfter + intval($liveAfter / 4)
+    int $safeLive = ($liveAfter > 0) ? $liveAfter : 0
+    int $delta = 0
+    ($this->gogc == 100) ? {
+        $delta = $safeLive
+    }
+    : (($this->gogc > 0 && $safeLive > 0) ? {
+        int $scaled = ($safeLive > 92233720368547758 && $this->gogc >= 100) ? ($maxInt - $safeLive) : (intval(($safeLive * $this->gogc) / 100))
+        $delta = ($scaled > 0) ? $scaled : 0
+    })
+    int $target = ($safeLive > ($maxInt - $delta)) ? $maxInt : ($safeLive + $delta)
+    (($liveBefore > 0) && ($safeLive < ($maxInt >> 2)) && (($safeLive * 4) < $liveBefore)) ? {
+        int $tight = $safeLive + ($safeLive >> 2)
         ($tight < $target) ? {
             $target = $tight
         }
@@ -75,7 +85,7 @@ public func computeNextThreshold(int $liveBefore, int $liveAfter): int {
         $target = 2097152
     }
     (($this->softMemLimit > 0) && ($target > $this->softMemLimit)) ? {
-        int $floorLimit = $liveAfter + 65536
+        int $floorLimit = ($safeLive > ($maxInt - 65536)) ? $maxInt : ($safeLive + 65536)
         $target = ($floorLimit < $this->softMemLimit) ? $this->softMemLimit : $floorLimit
     }
     return $target
@@ -88,6 +98,11 @@ public func alloc(int $bytes) : int {
         return 0
     }
     int $sz = ($bytes > 0) ? $bytes : 16
+    int $maxInt = 9223372036854775807
+    ($this->bytesLive > ($maxInt - $sz)) ? {
+        $this->lastError = "JOSS-MEM-007: overflow de contabilidad en JossGC"
+        return 0
+    }
     (($this->thresholdBytes > 0) && (($this->bytesLive + $sz) >= $this->thresholdBytes)) ? {
         $this->collect()
     }
@@ -142,7 +157,7 @@ public func addEdge(int $parent, int $child) : void {
 public func clearEdges(int $parent) : void {
     string $pkey = strval($parent)
     (isset($this->edges [$pkey])) ? {
-        $this->edges [$pkey] = []
+        map_delete($this->edges, $pkey)
     }
 }
 
@@ -212,7 +227,7 @@ while ($i < $n) {
     } : {
         string $pkey = strval($p)
         (isset($this->edges [$pkey])) ? {
-            $this->edges [$pkey] = []
+            map_delete($this->edges, $pkey)
         }
         JossOS::freeRaw($p)
         $freed = $freed + 1
@@ -694,7 +709,8 @@ public func __joss_gc_mark_candidate(int $head, int $candidate) : int {
 public func __joss_gc_scan_range(int $head, int $start, int $end) : int {
     int $low = ($start <= $end) ? $start : $end
     int $high = ($start <= $end) ? $end : $start
-    (($high - $low) > 16777216) ? {
+    int $span = $high - $low
+    ($span <= 0 || $span > 268435456) ? {
         return 0
     }
     int $remainder = $low % 8
@@ -704,8 +720,14 @@ public func __joss_gc_scan_range(int $head, int $start, int $end) : int {
     $high = $high - ($high % 8)
     int $marked = 0
     while (($low + 8) <= $high) {
-        $marked = $marked + __joss_gc_mark_candidate($head, __joss_mem_read_word($low))
-        $low = $low + 8
+        int $chunkEnd = $low + 1048576
+        ($chunkEnd > $high) ? {
+            $chunkEnd = $high
+        }
+        while (($low + 8) <= $chunkEnd) {
+            $marked = $marked + __joss_gc_mark_candidate($head, __joss_mem_read_word($low))
+            $low = $low + 8
+        }
     }
     return $marked
 }
@@ -811,6 +833,9 @@ public func __joss_gc_trace(int $head) : int {
 
 public func __joss_gc_allocate(int $kind, int $payloadBytes, int $headSlot, int $objectsLiveSlot, int $bytesLiveSlot, int $totalAllocsSlot) : int {
     int $size = ($payloadBytes > 0) ? $payloadBytes : 1
+    ($size > (9223372036854775807 - 24)) ? {
+        return 0
+    }
     int $total = 24 + $size
     int $header = JossOS::allocRaw($total)
     ($header == 0) ? {

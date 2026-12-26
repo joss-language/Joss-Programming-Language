@@ -32,6 +32,9 @@ public func __joss_raw_resize(int $ptr, int $oldBytes, int $newBytes) : int {
     (($ptr != 0) && ($copyBytes > 0)) ? {
         JossOS::copyRaw($next, $ptr, $copyBytes)
     }
+    ($size > $copyBytes) ? {
+        JossOS::zeroRaw($next + $copyBytes, $size - $copyBytes)
+    }
     ($ptr != 0) ? {
         JossOS::freeRaw($ptr)
     }

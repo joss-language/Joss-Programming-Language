@@ -2,6 +2,7 @@ package ir
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/jossecurity/joss/pkg/analyzer"
 	"github.com/jossecurity/joss/pkg/typesystem"
@@ -18,7 +19,17 @@ func optimizeProgram(prog *Program, optimizeComplexity bool) error {
 	if prog == nil {
 		return nil
 	}
+	verifyEachPass := os.Getenv("JOSS_VERIFY_IR_PASSES") == "1"
 	checkpoint := func(pass string) error {
+		if !verifyEachPass {
+			return nil
+		}
+		if err := NewVerifier().Verify(prog); err != nil {
+			return fmt.Errorf("verificación posterior a %s: %w", pass, err)
+		}
+		return nil
+	}
+	finalCheckpoint := func(pass string) error {
 		if err := NewVerifier().Verify(prog); err != nil {
 			return fmt.Errorf("verificación posterior a %s: %w", pass, err)
 		}
@@ -107,7 +118,7 @@ func optimizeProgram(prog *Program, optimizeComplexity bool) error {
 
 	// Pase 6: Eliminación de funciones y variables globales inalcanzables (Dead Function Elimination)
 	EliminateDeadFunctions(prog)
-	return checkpoint("poda de funciones")
+	return finalCheckpoint("poda de funciones")
 }
 
 type inlineCandidate struct {

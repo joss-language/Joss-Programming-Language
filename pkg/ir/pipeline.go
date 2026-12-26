@@ -67,10 +67,12 @@ func verifyAndOptimize(program *Program, optimize, complexity bool) error {
 		}
 		// The final pruning checkpoint verifies the entire resulting IR,
 		// including dominance. Nothing mutates it between that check and here.
+		program.Verified = true
 		return nil
 	}
 	if err := verifier.Verify(program); err != nil {
 		return &PipelineError{Stage: "verification", Err: err}
 	}
+	program.Verified = true
 	return nil
 }

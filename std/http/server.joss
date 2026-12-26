@@ -638,20 +638,21 @@ string $respStr = ($dispatchIsHttp) ? strval($dispatched) : ("HTTP/1.1 200 OK\r\
     string $hrScript = HttpServer::hotReloadScript($hrUrl)
     $respStr = str_replace("</body>", $hrScript . "</body>", $respStr)
 }
+array<string> $extraHeaders = []
 ($corsMatch) ? {
     string $allowOrigin = ($corsAllowed == "*") ? "*" : $originHeader
-    $respStr = __joss_http_inject_header($respStr, "Access-Control-Allow-Origin: " . $allowOrigin)
+    $extraHeaders [] = "Access-Control-Allow-Origin: " . $allowOrigin
     ($corsAllowed != "*") ? {
-        $respStr = __joss_http_inject_header($respStr, "Access-Control-Allow-Credentials: true")
+        $extraHeaders [] = "Access-Control-Allow-Credentials: true"
     }
 }
-$respStr = __joss_http_inject_header($respStr, "X-Content-Type-Options: nosniff")
-$respStr = __joss_http_inject_header($respStr, "X-Frame-Options: DENY")
-$respStr = __joss_http_inject_header($respStr, "X-XSS-Protection: 1; mode=block")
-$respStr = __joss_http_inject_header($respStr, "Referrer-Policy: strict-origin-when-cross-origin")
+$extraHeaders [] = "X-Content-Type-Options: nosniff"
+$extraHeaders [] = "X-Frame-Options: DENY"
+$extraHeaders [] = "X-XSS-Protection: 1; mode=block"
+$extraHeaders [] = "Referrer-Policy: strict-origin-when-cross-origin"
 string $xfProto = strtolower(trim(strval($headers ["x-forwarded-proto"] ?? "")))
 ($xfProto == "https") ? {
-    $respStr = __joss_http_inject_header($respStr, "Strict-Transport-Security: max-age=31536000; includeSubDomains")
+    $extraHeaders [] = "Strict-Transport-Security: max-age=31536000; includeSubDomains"
 }
 string $respHeaders = $respStr
 mixed $hdrSep = strpos($respStr, "\r\n\r\n")
@@ -659,12 +660,16 @@ mixed $hdrSep = strpos($respStr, "\r\n\r\n")
     $respHeaders = substr($respStr, 0, intval($hdrSep))
 }
 (str_contains($respHeaders, "Content-Type: text/html") &&!str_contains($respHeaders, "Cache-Control:")) ? {
-    $respStr = __joss_http_inject_header($respStr, "Cache-Control: no-store, no-cache, must-revalidate")
+    $extraHeaders [] = "Cache-Control: no-store, no-cache, must-revalidate"
 }
 ($clearStaleJwtCookie &&!str_contains($respHeaders, "Set-Cookie: joss_token=")) ? {
     $respStr = __joss_host_WebResponse_withCookie($respStr, "joss_token", "")
 }
-return __joss_http_inject_header($respStr, $webSession->getCookieHeader())
+string $sessionCookie = $webSession->getCookieHeader()
+(strlen($sessionCookie) > 0) ? {
+    $extraHeaders [] = $sessionCookie
+}
+return __joss_http_inject_header($respStr, implode("\r\n", $extraHeaders))
 }
 
 ($wantsJson) ? {

@@ -155,6 +155,8 @@ func (b *MachineCodeBuilder) emitGCParkedWorkers() {
 	b.emitLeaRDXData(dataOffGCParkedHead)
 	b.defineLabel(".gc_unpark_find")
 	b.emitX64Memory("Load", x64RAX, x64RDX, 0)
+	b.emitX64Form("Test", x64RAX, x64RAX)
+	b.emitJeLabel(".gc_unpark_missing")
 	b.emitX64Form("Compare", x64RAX, x64RCX) // current = *link, compare with record
 	b.emitJeLabel(".gc_unpark_unlink")
 	b.emitX64Form("Mov", x64RDX, x64RAX) // link = &current.next
@@ -164,6 +166,7 @@ func (b *MachineCodeBuilder) emitGCParkedWorkers() {
 	b.emitX64Memory("Store", x64RAX, x64RDX, 0) // *link = record.next
 	b.emitLeaRDXData(dataOffGCParkedCount)
 	b.emitX64Form("AtomicDecrement64", x64RDX)
+	b.defineLabel(".gc_unpark_missing")
 	b.emitGCParkedUnlock()
 	b.defineLabel(".gc_unpark_ret")
 	b.emitX64Form("Return")
@@ -251,6 +254,8 @@ func (b *ARM64Builder) emitGCParkedWorkers() {
 	b.emitLoadDataAddr(regX1, dataOffGCParkedHead)
 	b.defineLabel(".arm_gc_unpark_find")
 	b.emitLdr(regX2, regX1, 0)
+	b.emitCmp(regX2, regXZR)
+	b.emitBranchCond(condEQ, ".arm_gc_unpark_missing")
 	b.emitCmp(regX2, regX0)
 	b.emitBranchCond(condEQ, ".arm_gc_unpark_unlink")
 	b.emitMovReg(regX1, regX2) // link = &current.next
@@ -259,6 +264,7 @@ func (b *ARM64Builder) emitGCParkedWorkers() {
 	b.emitLdr(regX2, regX0, parkedNext)
 	b.emitStr(regX2, regX1, 0)
 	b.emitAtomicCountChange(dataOffGCParkedCount, ".arm_gc_unpark_count", false)
+	b.defineLabel(".arm_gc_unpark_missing")
 	b.emitGCParkedUnlock()
 	b.defineLabel(".arm_gc_unpark_ret")
 	b.emitRet(regX30)

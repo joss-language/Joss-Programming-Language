@@ -375,7 +375,7 @@ func (b *ARM64Builder) emitEntrypointAndRuntime(hasUserMain bool) {
 	if b.target.OS == "windows" {
 		b.emitMovReg(regX1, regX0)
 		b.emitLoadImm64(regX0, 0)
-		b.emitLoadImm64(regX2, 0x3000)
+		b.emitLoadImm64(regX2, 0x103000)
 		b.emitLoadImm64(regX3, 0x04)
 		b.emitDynamicImportCall("KERNEL32.dll", "VirtualAlloc")
 	} else if b.target.OS == "darwin" {

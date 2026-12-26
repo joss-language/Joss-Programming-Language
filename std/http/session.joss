@@ -26,7 +26,10 @@ private static func validId(string $id, string $prefix): bool {
     }
     int $i = 3
     while ($i < 35) {
-        (!str_contains("0123456789abcdef", substr($id, $i, 1))) ? {
+        int $b = __joss_string_byte_at($id, $i)
+        bool $isDigit = ($b >= 48 && $b <= 57)
+        bool $isLowerHex = ($b >= 97 && $b <= 102)
+        (!$isDigit &&!$isLowerHex) ? {
             return false
         }
         $i++
@@ -179,18 +182,11 @@ public func has(string $key) : bool {
 
 public func forget(string $key) : void {
     (isset($this->data [$key])) ? {
-        var $cleaned = {
-    }
-    foreach ($this->data as $k => $v) {
-        ($k != $key) ? {
-            $cleaned [$k] = $v
+        map_delete($this->data, $key)
+        (!$this->httpDatabase) ? {
+            __joss_session_save($this->id, $this->data)
         }
     }
-    $this->data = $cleaned
-    (!$this->httpDatabase) ? {
-        __joss_session_save($this->id, $this->data)
-    }
-}
 }
 
 public func flush() : void {

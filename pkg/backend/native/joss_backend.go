@@ -282,8 +282,11 @@ func (b *JossNativeBackend) compileViaWire(prog *ir.Program, sinkMode string) (*
 	if prog == nil {
 		return nil, fmt.Errorf("JOSS-BACKEND-001: nil IR program")
 	}
-	if err := ir.NewVerifier().Verify(prog); err != nil {
-		return nil, fmt.Errorf("backend nativo Joss: IR no verificado: %w", err)
+	if !prog.Verified {
+		if err := ir.NewVerifier().Verify(prog); err != nil {
+			return nil, fmt.Errorf("backend nativo Joss: IR no verificado: %w", err)
+		}
+		prog.Verified = true
 	}
 	req, err := EncodeJossBackendRequest(prog, b.target, sinkMode, b.guiMode)
 	if err != nil {

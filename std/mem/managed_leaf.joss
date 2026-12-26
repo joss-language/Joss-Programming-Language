@@ -82,6 +82,9 @@ private func __joss_parse_statm_pages(int $buf, int $length): int {
         ($d < 0 || $d > 9) ? {
             break
         }
+        ($pages > 922337203685477580 || ($pages == 922337203685477580 && $d > 7)) ? {
+            return 0
+        }
         $pages = ($pages * 10) + $d
         $i++
     }

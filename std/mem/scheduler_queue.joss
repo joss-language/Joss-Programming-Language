@@ -2,7 +2,7 @@
 // The first word of a task control block holds its queue link.
 public func __joss_sched_queue_push(int $headSlot, int $tailSlot, int $task, int $workers): int {
     // A failed first launch returns the task stack to the pool. Never link it.
-    guard ($workers > 0) : {
+    guard ($workers > 0 && $task != 0) : {
         return 0
     }
     unsafe {
