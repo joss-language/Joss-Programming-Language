@@ -18,6 +18,7 @@ public class JossMemDiagnostics {
     public static bool $envCached = false
     public static int $cachedTrimMb = 0
     public static int $cachedWarnMb = 0
+    public static bool $cachedProfileEnabled = false
 
     public static func assertZeroLeaks(JossGC $gc, JossArena $arena): bool {
         return $gc->assertZeroLeaks() && ($arena->bytesUsed() == 0) && ($arena->chunkCount() == 0)
@@ -242,6 +243,7 @@ public func __joss_memory_watchdog_tick() : void {
     (!JossMemDiagnostics::$envCached) ? {
         JossMemDiagnostics::$cachedTrimMb = intval(env("MEMORY_AUTO_TRIM_MB", "0"))
         JossMemDiagnostics::$cachedWarnMb = intval(env("MEMORY_WARN_MB", "0"))
+        JossMemDiagnostics::$cachedProfileEnabled = (env("JOSS_MEM_PROFILE", "0") == "1")
         JossMemDiagnostics::$envCached = true
     }
     int $trimMb = JossMemDiagnostics::$cachedTrimMb
@@ -270,6 +272,12 @@ public func __joss_memory_watchdog_tick() : void {
         ($postSpikeDrop && $rss > 0) ? {
             JossMemDiagnostics::$peakRss = $rss
         }
+    }
+    (JossMemDiagnostics::$cachedProfileEnabled) ? {
+        int $reusableBytes = joss_memory_gc_stat_raw(8)
+        int $collections = joss_memory_gc_stat_raw(4)
+        int $maxPauseUs = joss_memory_gc_stat_raw(15) >> 10
+        cerr("[MEM-PROFILE] RSS: " . strval($rss >> 20) . " MiB | live: " . strval($liveBytes >> 10) . " KiB | reserved: " . strval($reservedBytes >> 20) . " MiB | reusable: " . strval($reusableBytes >> 10) . " KiB | objs: " . strval($liveObjects) . " | GC runs: " . strval($collections) . " | maxPause: " . strval($maxPauseUs) . " us | arena: " . strval($arenaBytes >> 10) . " KiB")
     }
     (JossMemDiagnostics::watchRssLimit($rss, $warnMb)) ? {
         cerr("Advertencia: RSS supera el límite de memoria configurado [RSS: " . strval($rss >> 20) . " MiB | Límite: " . strval($warnMb) . " MiB | Arena: " . strval($arenaBytes >> 10) . " KiB]")

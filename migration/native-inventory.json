@@ -31490,6 +31490,7 @@
           ],
           "references": [
             "__joss_managed_map_find",
+            "__joss_managed_map_hash_insert_slot",
             "__joss_managed_map_hash_slot_of",
             "__joss_managed_map_len",
             "joss_unbox_value"
@@ -31647,10 +31648,13 @@
       "family": "values",
       "status": "partial",
       "callers": [
+        "std/mem/managed_map.joss:__joss_managed_map_delete",
         "std/mem/managed_map.joss:__joss_managed_map_reserve",
         "std/mem/managed_map.joss:__joss_managed_map_set",
+        "symbol:__joss_managed_map_delete",
         "symbol:__joss_managed_map_reserve",
-        "symbol:__joss_managed_map_set"
+        "symbol:__joss_managed_map_set",
+        "symbol:joss_map_delete_i64"
       ],
       "joss_owners": [
         "std/mem/managed_map.joss:__joss_managed_map_hash_insert_slot"
@@ -40279,6 +40283,7 @@
           ],
           "references": [
             "__joss_managed_map_find",
+            "__joss_managed_map_hash_insert_slot",
             "__joss_managed_map_hash_slot_of",
             "__joss_managed_map_len",
             "joss_unbox_value"

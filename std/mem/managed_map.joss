@@ -366,6 +366,30 @@ private func __joss_managed_map_delete(int $map, int $key) : void {
                 explicit * int $dSlotPtr = $table + ($delSlot * 8)
                 (* $dSlotPtr) = - 1
             }
+            ($lastIdx == 0) ? {
+                int $zi = 0
+                int $zSlots = $cap * 2
+                while ($zi < $zSlots) {
+                    explicit * int $zSlot = $table + ($zi * 8)
+                    (* $zSlot) = 0
+                    $zi++
+                }
+            }
+            : (($lastIdx == ($cap >> 2)) ? {
+                int $zi = 0
+                int $zSlots = $cap * 2
+                while ($zi < $zSlots) {
+                    explicit * int $zSlot = $table + ($zi * 8)
+                    (* $zSlot) = 0
+                    $zi++
+                }
+                int $ri = 0
+                while ($ri < $lastIdx) {
+                    explicit * int $rk = $base + ($ri * 16)
+                    __joss_managed_map_hash_insert_slot($base, $cap, * $rk, $ri)
+                    $ri++
+                }
+            })
             explicit * int $lastKey = $base + ($lastIdx * 16)
             explicit * int $lastVal = $base + ($lastIdx * 16) + 8
             explicit * int $count = $map + 8
