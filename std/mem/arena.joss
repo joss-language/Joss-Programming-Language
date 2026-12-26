@@ -254,6 +254,39 @@ public class JossArena {
         $this->firstDirtyEnd = 0
     }
 
+    public func verifyIntegrity() : bool {
+        int $nc = count($this->chunks)
+        ($nc != count($this->chunkCaps) || $nc != count($this->chunkUsed)) ? {
+            $this->lastError = "JOSS-MEM-CORRUPT: listas internas de JossArena desincronizadas"
+            cerr($this->lastError)
+            return false
+        }
+        ($this->used < 0) ? {
+            $this->lastError = "JOSS-MEM-CORRUPT: bytes usados negativos en JossArena"
+            cerr($this->lastError)
+            return false
+        }
+        int $sumUsed = 0
+        int $i = 0
+        while ($i < $nc) {
+            int $cu = intval($this->chunkUsed [$i])
+            int $cc = intval($this->chunkCaps [$i])
+            ($cu < 0 || $cc <= 0 || $cu > $cc) ? {
+                $this->lastError = "JOSS-MEM-CORRUPT: rango de chunk invalido en JossArena"
+                cerr($this->lastError)
+                return false
+            }
+            $sumUsed = $sumUsed + $cu
+            $i = $i + 1
+        }
+        ($sumUsed != $this->used) ? {
+            $this->lastError = "JOSS-MEM-CORRUPT: contabilidad inconsistente en JossArena"
+            cerr($this->lastError)
+            return false
+        }
+        return true
+    }
+
     public static func withScope(int $capacity, int $maxBytes, mixed $callback) : mixed {
         JossArena $arena = new JossArena($capacity)
         $arena->setMaxBytes($maxBytes)
@@ -298,11 +331,11 @@ public class JossRegion {
         return $handle
     }
 
-    public func isHandleValid(ArenaHandle $handle): bool {
+    public func isHandleValid(ArenaHandle $handle) : bool {
         return $this->active && $this->arena->isHandleValid($handle)
     }
 
-    public func writeWord(ArenaHandle $handle, int $offset, int $value): bool {
+    public func writeWord(ArenaHandle $handle, int $offset, int $value) : bool {
         guard ($this->active && $this->arena->writeWord($handle, $offset, $value)) : {
             throw "JOSS-MEM-003: invalid region write"
         }
@@ -488,6 +521,8 @@ public func __joss_arena_destroy(int $arena) : void {
         JossOS::freeRaw($chunk)
         $chunk = $next
     }
+    __joss_mem_write_word($arena, 0)
+    __joss_mem_write_word($arena + 8, 0)
     JossOS::freeRaw($arena)
 }
 

@@ -252,7 +252,18 @@ public func __joss_memory_watchdog_tick() : void {
     ($trendTrim) ? {
         cerr("Advertencia watchdog: crecimiento sostenido de RSS detectado (" . strval(JossMemDiagnostics::$consecutiveRssGrowth) . " ciclos consecutivos, RSS: " . strval($rss >> 20) . " MiB, Pico: " . strval(JossMemDiagnostics::$peakRss >> 20) . " MiB). Ejecutando recoleccion preventiva.")
     }
-    ($trendTrim || $postSpikeDrop || $explicitTrim) ? {
+    int $liveObjects = joss_memory_gc_stat_raw(0)
+    int $liveBytes = joss_memory_gc_stat_raw(1)
+    int $reservedBytes = joss_memory_gc_stat_raw(7)
+    int $arenaBytes = joss_memory_arena_used_raw()
+    ($liveObjects < 0 || $liveBytes < 0 || $arenaBytes < 0) ? {
+        cerr("JOSS-MEM-CORRUPT: contadores de memoria negativos detectados [objs: " . strval($liveObjects) . " | live: " . strval($liveBytes) . " | arena: " . strval($arenaBytes) . "]")
+    }
+    bool $fragmented = ($reservedBytes > 16777216 && $liveBytes >= 0 && ($liveBytes < ($reservedBytes >> 2)))
+    ($fragmented) ? {
+        cerr("Advertencia watchdog: alta fragmentacion de heap detectada [live: " . strval($liveBytes >> 20) . " MiB | reserved: " . strval($reservedBytes >> 20) . " MiB]. Ejecutando compactacion/GC.")
+    }
+    ($trendTrim || $postSpikeDrop || $explicitTrim || $fragmented) ? {
         JossRequestMetrics::collecting()
         joss_memory_gc_collect_raw()
         $rss = joss_memory_rss_raw()
@@ -261,6 +272,18 @@ public func __joss_memory_watchdog_tick() : void {
         }
     }
     (JossMemDiagnostics::watchRssLimit($rss, $warnMb)) ? {
-        cerr("Advertencia: RSS supera el límite de memoria configurado [RSS: " . strval($rss >> 20) . " MiB | Límite: " . strval($warnMb) . " MiB | Arena: " . strval(joss_memory_arena_used_raw() >> 10) . " KiB]")
+        cerr("Advertencia: RSS supera el límite de memoria configurado [RSS: " . strval($rss >> 20) . " MiB | Límite: " . strval($warnMb) . " MiB | Arena: " . strval($arenaBytes >> 10) . " KiB]")
     }
+}
+
+public func __joss_memory_check_integrity() : bool {
+    int $objs = joss_memory_gc_stat_raw(0)
+    int $live = joss_memory_gc_stat_raw(1)
+    int $allocs = joss_memory_gc_stat_raw(2)
+    int $arena = joss_memory_arena_used_raw()
+    ($objs < 0 || $live < 0 || $allocs < 0 || $arena < 0 || $objs > $allocs) ? {
+        cerr("JOSS-MEM-CORRUPT: integridad de memoria fallida [objs=" . strval($objs) . " allocs=" . strval($allocs) . " live=" . strval($live) . " arena=" . strval($arena) . "]")
+        return false
+    }
+    return true
 }

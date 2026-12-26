@@ -5724,6 +5724,7 @@
       "status": "pending",
       "callers": [
         "std/mem/diagnostics.joss:__joss_host_Memory_arenaUsed",
+        "std/mem/diagnostics.joss:__joss_memory_check_integrity",
         "std/mem/diagnostics.joss:__joss_memory_watchdog_tick"
       ],
       "variants": [
@@ -5769,8 +5770,10 @@
         "std/http/server.joss:HttpServer_readHttpRequest",
         "std/mem/diagnostics.joss:__joss_host_Memory_gcStats",
         "std/mem/diagnostics.joss:__joss_host_Memory_trim",
+        "std/mem/diagnostics.joss:__joss_memory_check_integrity",
         "std/mem/diagnostics.joss:__joss_memory_collect_if_due",
-        "std/mem/diagnostics.joss:__joss_memory_loop_poll"
+        "std/mem/diagnostics.joss:__joss_memory_loop_poll",
+        "std/mem/diagnostics.joss:__joss_memory_watchdog_tick"
       ],
       "variants": [
         {
@@ -17125,6 +17128,7 @@
         "std/mem/diagnostics.joss:__joss_host_Memory_gcStats",
         "std/mem/diagnostics.joss:__joss_host_Memory_rss",
         "std/mem/diagnostics.joss:__joss_host_Memory_trim",
+        "std/mem/diagnostics.joss:__joss_memory_check_integrity",
         "std/mem/diagnostics.joss:__joss_memory_collect_if_due",
         "std/mem/diagnostics.joss:__joss_memory_loop_poll",
         "std/mem/diagnostics.joss:__joss_memory_watchdog_tick",
@@ -37870,6 +37874,7 @@
         "std/mem/arena.joss:JossArena_destroy",
         "std/mem/arena.joss:JossArena_issuedSlot",
         "std/mem/arena.joss:JossArena_reset",
+        "std/mem/arena.joss:JossArena_verifyIntegrity",
         "std/mem/array.joss:__joss_array_pushed",
         "std/mem/diagnostics.joss:__joss_host_Memory_sizeOf",
         "std/mem/gc.joss:JossGC_alloc",
@@ -40482,6 +40487,7 @@
       "status": "pending",
       "callers": [
         "std/mem/diagnostics.joss:__joss_host_Memory_arenaUsed",
+        "std/mem/diagnostics.joss:__joss_memory_check_integrity",
         "std/mem/diagnostics.joss:__joss_memory_watchdog_tick"
       ],
       "variants": [
@@ -40553,8 +40559,10 @@
         "std/http/server.joss:HttpServer_readHttpRequest",
         "std/mem/diagnostics.joss:__joss_host_Memory_gcStats",
         "std/mem/diagnostics.joss:__joss_host_Memory_trim",
+        "std/mem/diagnostics.joss:__joss_memory_check_integrity",
         "std/mem/diagnostics.joss:__joss_memory_collect_if_due",
-        "std/mem/diagnostics.joss:__joss_memory_loop_poll"
+        "std/mem/diagnostics.joss:__joss_memory_loop_poll",
+        "std/mem/diagnostics.joss:__joss_memory_watchdog_tick"
       ],
       "variants": [
         {
@@ -43268,6 +43276,7 @@
         "std/mem/diagnostics.joss:__joss_host_Memory_checkGrowth",
         "std/mem/diagnostics.joss:__joss_host_Memory_report",
         "std/mem/diagnostics.joss:__joss_host_Memory_sizeOf",
+        "std/mem/diagnostics.joss:__joss_memory_check_integrity",
         "std/mem/diagnostics.joss:__joss_memory_watchdog_tick",
         "std/mem/gc.joss:JossGC_addEdge",
         "std/mem/gc.joss:JossGC_alloc",
