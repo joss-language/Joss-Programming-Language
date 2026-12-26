@@ -26,14 +26,12 @@ func TestAuthEnabledSocialProvidersUsesJossInInterpreterAndNative(t *testing.T) 
 		t.Setenv(key, "")
 	}
 	for key, value := range map[string]string{
-		"GOOGLE_CLIENT_ID":      "google-id",
-		"GOOGLE_CLIENT_SECRET":  "google-secret",
-		"X_CLIENT_ID":           "",
-		"X_CLIENT_SECRET":       "",
-		"TWITTER_CLIENT_ID":     "twitter-id",
-		"TWITTER_CLIENT_SECRET": "twitter-secret",
-		"GITHUB_CLIENT_ID":      "partial-id",
-		"GITHUB_CLIENT_SECRET":  "",
+		"GOOGLE_CLIENT_ID":     "google-id",
+		"GOOGLE_CLIENT_SECRET": "google-secret",
+		"X_CLIENT_ID":          "x-id",
+		"X_CLIENT_SECRET":      "x-secret",
+		"GITHUB_CLIENT_ID":     "partial-id",
+		"GITHUB_CLIENT_SECRET": "",
 	} {
 		t.Setenv(key, value)
 	}

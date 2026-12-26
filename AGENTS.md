@@ -5,7 +5,7 @@
 - Los agentes trabajan directamente en `main`. No crees ni uses ramas secundarias para desarrollar cambios. Reserva `build/` para artefactos descartables y mantén las copias de trabajo fuera de esa carpeta.
 - Revisa el estado y los diffs de Git, incluidos los cambios preparados. Preserva trabajo ajeno.
 - Lee `docs/ARQUITECTURA.md`, `docs/SISTEMA_TIPOS.md`, `docs/DIAGNOSTICOS.md`, `docs/DOCUMENTATION_AUDIT.md` y las pruebas del subsistema. Verifica parser, tipos, analizador y core. El código y las pruebas ejecutadas determinan el comportamiento real.
-- Para la migración, lee **Continuidad**, la fase activa y **Validación transversal** de [PLAN_MAESTRO.md](PLAN_MAESTRO.md). Actualiza el relevo con evidencia, bloqueos y siguiente paso. Distingue diseño previsto de soporte comprobado.
+- Para la migración, lee **Continuidad**, la fase activa y **Validación transversal** de [planes/PLAN_MAESTRO.md](planes/PLAN_MAESTRO.md). Actualiza el relevo con evidencia, bloqueos y siguiente paso. Distingue diseño previsto de soporte comprobado.
 
 ## 2. Arquitectura
 

@@ -1467,7 +1467,7 @@ func verifySQLiteImageWriter(t *testing.T, writer, verifier, writerMarker, refer
 		if err := os.WriteFile(db, image, 0600); err != nil {
 			t.Fatal(err)
 		}
-		env := []string{"DB=sqlite", "DB_DATABASE=" + db}
+		env := []string{"DB=sqlite", "DB_PATH=" + db}
 		if got := run(env, joss, "run", verify); got != referenceMarker {
 			t.Fatalf("SQLite reference output %q", got)
 		}
