@@ -138,7 +138,7 @@ public func joss_ws_obj_subscribe(JossWsConnection $owner, string $channel) : bo
     string $pendingMessage = ""
     ($hasPending) ? {
         $pendingMessage = strval(JossWsRuntimeState::$pending [$channel])
-        map_delete(JossWsRuntimeState::$pending, $channel)
+        JossWsRuntimeState::$pending [$channel] = null
     }
     fn_Mutex_unlock(JossWsRuntimeState::$lock)
     // A slow connection must never hold the process-wide subscriptions lock.

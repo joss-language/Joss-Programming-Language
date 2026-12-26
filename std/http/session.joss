@@ -182,11 +182,18 @@ public func has(string $key) : bool {
 
 public func forget(string $key) : void {
     (isset($this->data [$key])) ? {
-        map_delete($this->data, $key)
-        (!$this->httpDatabase) ? {
-            __joss_session_save($this->id, $this->data)
+        var $cleaned = {
+    }
+    foreach ($this->data as $k => $v) {
+        ($k != $key) ? {
+            $cleaned [$k] = $v
         }
     }
+    $this->data = $cleaned
+    (!$this->httpDatabase) ? {
+        __joss_session_save($this->id, $this->data)
+    }
+}
 }
 
 public func flush() : void {

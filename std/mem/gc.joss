@@ -157,7 +157,7 @@ public func addEdge(int $parent, int $child) : void {
 public func clearEdges(int $parent) : void {
     string $pkey = strval($parent)
     (isset($this->edges [$pkey])) ? {
-        map_delete($this->edges, $pkey)
+        $this->edges [$pkey] = []
     }
 }
 
@@ -227,7 +227,7 @@ while ($i < $n) {
     } : {
         string $pkey = strval($p)
         (isset($this->edges [$pkey])) ? {
-            map_delete($this->edges, $pkey)
+            $this->edges [$pkey] = []
         }
         JossOS::freeRaw($p)
         $freed = $freed + 1

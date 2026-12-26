@@ -109,7 +109,11 @@ func frameworkSchemaCachePath() (string, bool) {
 		return "", false
 	}
 	sum := sha256.Sum256([]byte(fmt.Sprintf("framework-schema-v1|%s|%d|%d|%s|%s", exe, info.Size(), info.ModTime().UnixNano(), runtime.GOOS, runtime.GOARCH)))
-	cacheDir := filepath.Join(os.TempDir(), "joss-jit-cache")
+	cacheBase, err := os.UserCacheDir()
+	if err != nil || cacheBase == "" {
+		return "", false
+	}
+	cacheDir := filepath.Join(cacheBase, "joss", "schema-cache")
 	if err := os.MkdirAll(cacheDir, 0o700); err != nil {
 		return "", false
 	}

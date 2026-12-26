@@ -55,7 +55,13 @@ public func __joss_route_param(string $path, string $pattern, int $target) : str
         ($pb == 123) ? {
             int $end = __joss_route_segment_end($path, $pathIndex)
             ($parameter == $target) ? {
-                return substr($path, $pathIndex, $end - $pathIndex)
+                array<string> $seg = []
+                int $k = $pathIndex
+                while ($k < $end) {
+                    $seg [] = __joss_byte_string(__joss_string_byte_at($path, $k))
+                    $k = $k + 1
+                }
+                return implode("", $seg)
             }
             $parameter = $parameter + 1
             $pathIndex = $end

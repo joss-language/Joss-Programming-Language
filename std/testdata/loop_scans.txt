@@ -140,7 +140,7 @@
 <std/http/server.joss>.HttpServer.expectedRequestBytes substr 1
 <std/http/session.joss>.Session.parseCookies strlen 1
 <std/http/session.joss>.Session.parseCookies substr 2
-<std/http/session.joss>.Session.validId substr 1
+<std/http/session.joss>.Session.validId __joss_string_byte_at 1
 <std/http/session_snapshot.joss>.JossSessionSnapshot.decodeValue __joss_string_byte_at 1
 <std/http/session_snapshot.joss>.JossSessionSnapshot.decodeValue substr 1
 <std/http/sitemap_host.joss>.__joss_sitemap_excluded strlen 2

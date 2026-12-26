@@ -599,19 +599,18 @@ public func __joss_rate_limit_check(string $ip, int $maxReq, int $windowSec) : i
         $entry ["count"] = $cnt
     } : {
         (count(JossRateLimiterState::$buckets) >= 4096) ? {
-            array<string> $expired = []
-            foreach (JossRateLimiterState::$buckets as $bk => $bv) {
-                (intval($bv ["reset"]) <= $now) ? {
-                    $expired [] = strval($bk)
-                }
-            }
-            foreach ($expired as $ek) {
-                map_delete(JossRateLimiterState::$buckets, $ek)
+            map $kept = {
+        }
+        foreach (JossRateLimiterState::$buckets as $bk => $bv) {
+            (intval($bv ["reset"]) > $now) ? {
+                $kept [strval($bk)] = $bv
             }
         }
-        string $ipOwned = substr($ip, 0, strlen($ip))
-        JossRateLimiterState::$buckets [$ipOwned] = {"count" : $cnt, "reset" : $now + $win
+        JossRateLimiterState::$buckets = $kept
     }
+    string $ipOwned = substr($ip, 0, strlen($ip))
+    JossRateLimiterState::$buckets [$ipOwned] = {"count" : $cnt, "reset" : $now + $win
+}
 }
 joss_req_arena_resume($prevArena)
 fn_Mutex_unlock(JossRateLimiterState::$lock)

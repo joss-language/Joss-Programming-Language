@@ -75,14 +75,12 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   test:
-    name: 🧪 Tests (${{ matrix.label }}, ${{ matrix.suite }})
+    name: 🧪 Tests (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 75
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-15]
-        suite: [core, native, parity]
         include:
           - label: Linux amd64
             os: ubuntu-latest
@@ -102,15 +100,14 @@ jobs:
           cache: true
 
       - name: Architectural Contract Gate
-        if: matrix.suite == 'core'
         run: go test -v -count=1 ./tests/architecture
 
       - name: Test native and legacy installer layouts
-        if: matrix.suite == 'core' && runner.os != 'Windows'
+        if: runner.os != 'Windows'
         run: bash install/test-install.sh
 
       - name: Test native and legacy Windows installer layouts
-        if: matrix.suite == 'core' && runner.os == 'Windows'
+        if: runner.os == 'Windows'
         shell: pwsh
         run: ./install/test-install.ps1
 
@@ -118,73 +115,51 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/joss-timings.json
-          key: timings-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: timings-v3-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            timings-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-
+            timings-v3-${{ runner.os }}-${{ runner.arch }}-
 
-      # Native JIT and AOT tests share a package timeout. Run the two
-      # complementary sets on separate hosts without changing any test limit.
-      - name: Full test suite
+      - name: Core, native and parity test suites
         shell: bash
-        env:
-          SUITE: ${{ matrix.suite }}
         run: |
           set -eo pipefail
-          case "$SUITE" in
-            core)
-              native=$(go list ./tests/native | tr -d '\r')
-              go list ./... | tr -d '\r' >"$RUNNER_TEMP/packages"
-              grep -Fxq "$native" "$RUNNER_TEMP/packages"
-              args=()
-              while IFS= read -r package; do
-                if [[ "$package" != "$native" ]]; then args+=("$package"); fi
-              done <"$RUNNER_TEMP/packages"
-              test "${#args[@]}" -gt 0
-              ;;
-            native) args=(-run '^TestNative' ./tests/native) ;;
-            parity) args=(-skip '^TestNative' ./tests/native) ;;
-            *) exit 1 ;;
-          esac
-          go test -json ${{ runner.os == 'Windows' && '-p 1' || '' }} -timeout 45m "${args[@]}" |
-            go run ./tools/testperf "$RUNNER_TEMP/joss-timings.json"
+          native=$(go list ./tests/native | tr -d '\r')
+          go list ./... | tr -d '\r' >"$RUNNER_TEMP/packages"
+          grep -Fxq "$native" "$RUNNER_TEMP/packages"
+          core_args=()
+          while IFS= read -r package; do
+            if [[ "$package" != "$native" ]]; then core_args+=("$package"); fi
+          done <"$RUNNER_TEMP/packages"
+          test "${#core_args[@]}" -gt 0
+          p_flag="${{ runner.os == 'Windows' && '-p 1' || '' }}"
+
+          echo "::group::Suite: core"
+          go test -json $p_flag -timeout 45m "${core_args[@]}" | go run ./tools/testperf "$RUNNER_TEMP/joss-timings.json"
+          echo "::endgroup::"
+
+          echo "::group::Suite: native"
+          go test -json $p_flag -timeout 45m -run '^TestNative' ./tests/native | go run ./tools/testperf "$RUNNER_TEMP/joss-timings.json"
+          echo "::endgroup::"
+
+          echo "::group::Suite: parity"
+          go test -json $p_flag -timeout 45m -skip '^TestNative' ./tests/native | go run ./tools/testperf "$RUNNER_TEMP/joss-timings.json"
+          echo "::endgroup::"
 
       - name: Save successful main test timings
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/joss-timings.json
-          key: timings-v2-${{ runner.os }}-${{ runner.arch }}-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: timings-v3-${{ runner.os }}-${{ runner.arch }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Race-sensitive core tests
-        if: matrix.suite == 'core' && matrix.run_race
+        if: matrix.run_race
         run: go test -race -timeout 25m ./pkg/parser ./pkg/typesystem ./pkg/analyzer ./pkg/core
 
   build:
-    name: 📦 Cross-Build (${{ matrix.goos }}-${{ matrix.goarch }})
+    name: 📦 6-Target CLI Cross-Build
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-            ext: ""
-          - goos: linux
-            goarch: arm64
-            ext: ""
-          - goos: windows
-            goarch: amd64
-            ext: ".exe"
-          - goos: windows
-            goarch: arm64
-            ext: ".exe"
-          - goos: darwin
-            goarch: amd64
-            ext: ""
-          - goos: darwin
-            goarch: arm64
-            ext: ""
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -193,22 +168,30 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Compile packages for ${{ matrix.goos }}/${{ matrix.goarch }}
+      - name: Compile all 6 GOOS/GOARCH targets
         shell: bash
         env:
           CGO_ENABLED: "0"
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
         run: |
-          go build ./...
+          set -eo pipefail
           mkdir -p "$RUNNER_TEMP/out"
-          joss_bin="$RUNNER_TEMP/out/joss-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}"
-          go build -trimpath -o "$joss_bin" ./cmd/joss
+          echo "### 📦 6-Target CLI Cross-Build" >> "$GITHUB_STEP_SUMMARY"
+          for spec in \
+            "linux amd64 " \
+            "linux arm64 " \
+            "windows amd64 .exe" \
+            "windows arm64 .exe" \
+            "darwin amd64 " \
+            "darwin arm64 "; do
+            read -r goos goarch ext <<< "$spec"
+            echo "::group::Build ${goos}/${goarch}"
+            GOOS="$goos" GOARCH="$goarch" go build ./...
+            joss_bin="$RUNNER_TEMP/out/joss-${goos}-${goarch}${ext}"
+            GOOS="$goos" GOARCH="$goarch" go build -trimpath -o "$joss_bin" ./cmd/joss
+            echo "- \`${goos}/${goarch}\`: **$(du -h "$joss_bin" | cut -f1)**" >> "$GITHUB_STEP_SUMMARY"
+            echo "::endgroup::"
+          done
           ls -lh "$RUNNER_TEMP/out/"
-          {
-            echo "### 📦 Cross-Build \`${{ matrix.goos }}/${{ matrix.goarch }}\`"
-            echo "- \`joss\`: **$(du -h "$joss_bin" | cut -f1)**"
-          } >> "$GITHUB_STEP_SUMMARY"
 
   vscode:
     name: 🧩 VS Code Language Tooling
