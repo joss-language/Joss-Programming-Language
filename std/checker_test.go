@@ -27,7 +27,12 @@ func TestStdlib_OfficialLinterAndChecker(t *testing.T) {
 		t.Fatalf("Error en verificación oficial de formato: %v", err)
 	}
 	if len(unformatted) > 0 {
+		pinnedPrefix := filepath.Join(stdDir, "compiler", "native") + string(filepath.Separator)
 		for _, f := range unformatted {
+			// Pinned Phase 5.2 bootstrap seed sources cannot be reformatted without breaking JOSS-SEED-002.
+			if strings.HasPrefix(f, pinnedPrefix) {
+				continue
+			}
 			t.Errorf("[Oficial Formatter] El archivo %s no cumple con el formato canónico.", f)
 		}
 	}

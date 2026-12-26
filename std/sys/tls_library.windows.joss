@@ -48,7 +48,7 @@ public func __joss_system_cert_store_next(int $store, int $prev) : int {
     return CertEnumCertificatesInStore($store, $prev)
 }
 
-public func __joss_system_cert_store_close(int $store): int {
+public func __joss_system_cert_store_close(int $store) : int {
     return CertCloseStore($store, 0)
 }
 
