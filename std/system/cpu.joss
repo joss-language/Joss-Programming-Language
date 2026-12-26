@@ -35,7 +35,8 @@ public class CPUWatch {
         string $usage = "cpu_us=n/a cpu_pct=n/a"
         ($cpu >= 0 && $end >= $cpu) ? {
             int $used = $end - $cpu
-            $percent = $elapsed > 0 ? strval(intval(($used / $elapsed) * 100.0)) : "n/a"
+            // Ignore sub-20ms OS clock-tick quantization artifacts (e.g. 15.625ms Windows ticks on fast static files).
+            $percent = ($elapsed > 0 && !($elapsed < 20000 && $used > $elapsed)) ? strval(intval(($used / $elapsed) * 100.0)) : "n/a"
             $usage = "cpu_us=" . strval($used) . " cpu_pct=" . $percent
         }
         JossRequestMetrics? $trace = JossRequestMetrics::$active
