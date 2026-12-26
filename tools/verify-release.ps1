@@ -123,7 +123,8 @@ try {
         $targetName = if ($goos -eq 'windows') { 'joss.exe' } else { 'joss' }
         $oldGOOS, $oldGOARCH, $oldCGO = $env:GOOS, $env:GOARCH, $env:CGO_ENABLED
         try {
-            $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = $goos, $goarch, '0'
+            $buildGOOS = if ($goos -eq 'android') { 'linux' } else { $goos }
+            $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = $buildGOOS, $goarch, '0'
             Invoke-Checked "Joss $goos-$goarch" {
                 go build -trimpath -o (Join-Path $targetDir $targetName) ./cmd/joss
             }

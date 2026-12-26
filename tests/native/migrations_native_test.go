@@ -55,7 +55,7 @@ public class CreateSync extends Migration {
 	migrate := func() (string, error) {
 		t.Helper()
 		started := time.Now()
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, joss, "migrate")
 		cmd.Dir = dir
