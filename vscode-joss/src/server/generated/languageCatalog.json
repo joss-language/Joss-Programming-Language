@@ -26,6 +26,7 @@
     "false",
     "foreach",
     "func",
+    "go",
     "guard",
     "implements",
     "instanceof",

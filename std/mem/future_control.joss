@@ -1,6 +1,9 @@
 extern "C" library "" {
 private func joss_future_cancel_store(int $slot): void
 private func joss_future_cancel_release(int $token): void
+private func joss_to_string(int $word): int
+private func joss_future_stderr_write(int $fd, int $address, int $length): int
+private func joss_future_strlen(int $text): int
 }
 
 private func __joss_future_invalid(): void {
@@ -33,4 +36,90 @@ private func __joss_future_cancel(int $candidate, int $head): void {
         }
     }
     joss_future_cancel_release($token)
+}
+
+// Never throw or allocate while reporting detached task failures to stderr.
+private func __joss_future_write_stderr(int $address, int $length) : void {
+    int $cursor = $address
+    int $remaining = $length
+    while ($remaining > 0) {
+        int $written = joss_future_stderr_write(2, $cursor, $remaining)
+        guard ($written > 0 && $written <= $remaining) : {
+            return
+        }
+        $cursor = $cursor + $written
+        $remaining = $remaining - $written
+    }
+}
+
+public func __joss_future_report_aborted() : void {
+    __joss_future_write_stderr(joss_storage_base("[JOSS-TASK-ERR] task aborted\n"), 29)
+}
+
+public func __joss_future_report_detached(int $errWord): void {
+    int $message = 0
+    ($errWord == 0) ? {
+        $message = joss_storage_base("unknown error")
+    } : {
+        $message = joss_to_string($errWord)
+    }
+    ($message == 0) ? {
+        $message = joss_storage_base("unknown error")
+    }
+    int $length = joss_future_strlen($message)
+    ($length <= 0) ? {
+        $message = joss_storage_base("unknown error")
+        $length = 13
+    }
+    int $payload = $message
+    (($message % 8) == 0) ? {
+        unsafe {
+            explicit * int $header = $message
+            ((* $header) == - 9110039102727651320) ? {
+                explicit * int $data = $message + 8
+                $payload = * $data
+            }
+        }
+    }
+    __joss_future_write_stderr(joss_storage_base("[JOSS-TASK-ERR] "), 16)
+    __joss_future_write_stderr($payload, $length)
+    __joss_future_write_stderr(joss_storage_base("\n"), 1)
+}
+
+// Mark a Future as detached under the allocator lock. If it has already
+// completed, clear the retained payload and report any failure after unlocking.
+public func __joss_future_detach(int $target) : void {
+    guard ($target != 0) : {
+        return
+    }
+    joss_future_wait_lock()
+    int $completed = 0
+    int $status = 0
+    int $payload = 0
+    unsafe {
+        explicit * int $doneSlot = $target + 56
+        $completed = * $doneSlot
+        ($completed == 0) ? {
+            explicit * int $detachedSlot = $target + 16
+            (* $detachedSlot) = 1
+        } : {
+            explicit * int $statusSlot = $target + 24
+            explicit * int $payloadSlot = $target + 8
+            $status = * $statusSlot
+            $payload = * $payloadSlot
+            (* $payloadSlot) = 0
+            (* $statusSlot) = 0
+        }
+    }
+    joss_future_wait_unlock()
+    guard ($completed != 0) : {
+        return
+    }
+    ($status == 2) ? {
+        __joss_future_report_detached($payload)
+        return
+    }
+    ($status == 1) ? {
+        __joss_future_report_aborted()
+    }
 }

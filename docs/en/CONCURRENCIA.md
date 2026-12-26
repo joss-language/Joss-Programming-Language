@@ -75,6 +75,31 @@ Preparando resultado
 > [!NOTE]
 > In Joss, `await` is a language keyword and unary expression: you can write either `await($futuro)` or `await $futuro`. Furthermore, it can be used anywhere in the code (at the top level or inside any function) without forcing you to mark your functions as `async func`.
 
+### 2.1 Launching tasks with `go`: fire-and-forget and `Future` handle
+
+The **`go`** keyword provides concise syntax for starting concurrent tasks from a call (`go fn(...)`, `go $obj->metodo(...)`, `go Clase::metodo(...)`) or a block (`go { ... }`):
+
+- **Fire-and-forget mode**: when `go` appears as a discarded statement, the task runs in the background. If it throws an uncaught exception, the runtime logs it to `stderr` with the `[JOSS-TASK-ERR]` prefix without terminating the main program.
+- **Capturable `Future` handle**: when `go` is used as an expression (`var $t = go compute(21)`), it returns a `Future` that you can collect with `await $t`, `await($t)`, or `$t->wait()`, and cancel with `cancel($t)`.
+- **Safe transfer (`move`)**: a `go` task cannot capture `ref`, active loans, raw pointers `*T`, or unmoved `own<T>` variables (`JOSS-MEM-SEND-001`). Transfer ownership explicitly with `move`:
+
+<!-- joss-check: requiere ejecución concurrente nativa -->
+```joss
+public func compute(int $n): int {
+    return $n * 2
+}
+
+public func consume(own<int> $value): void {
+    print($value)
+}
+
+var $t = go compute(21)
+print(await $t)
+
+own<int> $owner = 42
+go consume(move $owner)
+```
+
 ---
 
 ## 3. True Parallel Execution: Launch First, Await Later

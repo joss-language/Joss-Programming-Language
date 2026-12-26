@@ -414,6 +414,13 @@ func (r *Runtime) executeStatement(stmt parser.Statement) interface{} {
 			}
 		}
 	case *parser.ExpressionStatement:
+		if s.Token.Type == parser.GO {
+			val := r.evaluateExpression(s.Expression)
+			if future, ok := val.(*Future); ok {
+				future.Detach(r.ErrorOutput())
+			}
+			return nil
+		}
 		switch expr := s.Expression.(type) {
 		case *parser.PostfixExpression:
 			if r.executePostfixStatement(expr) {

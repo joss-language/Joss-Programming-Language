@@ -11,6 +11,8 @@ private func __joss_future_cancelled(): void {
 
 // A Future can outlive the request. The collector returns a fresh, zeroed
 // payload with only the page ownership flag set on dedicated allocations.
+// Offset +16 of the 80-byte Future record holds the detached flag
+// (0 = capturable/awaitable, 1 = detached; zero-initialized by __joss_gc_alloc).
 // The worker can finish as soon as spawn publishes the task.
 private func __joss_future_start(int $closure, int $request, int $bytes): int {
     int $target = __joss_gc_alloc($bytes)

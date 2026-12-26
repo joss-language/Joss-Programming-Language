@@ -175,18 +175,41 @@ func (a *Analyzer) inferExpressionNode(expression parser.Expression, current *sc
 		a.checkRawMemoryReference(node)
 		return a.inferMember(node, current)
 	case *parser.MoveExpression:
+		member, isMember := node.Target.(*parser.MemberExpression)
+		isFieldMove := isMember && member.Property != nil && member.Token.Type != parser.DOUBLE_COLON && !member.NullSafe
 		previous := a.movingOwner
 		a.movingOwner = node.Target
-		source := a.inferExpression(node.Target, current)
+		var source typesystem.Type
+		if isFieldMove {
+			a.checkRawMemoryReference(member)
+			source = a.inferMember(member, current)
+			if a.facts != nil {
+				a.facts.InferredTypes[member] = source
+			}
+		} else {
+			source = a.inferExpression(node.Target, current)
+		}
 		a.movingOwner = previous
-		if _, ok := node.Target.(*parser.Identifier); !ok {
-			a.addMemDiag(a.file, node.Token, "JOSS-MEM-002", "move requiere una variable propietaria.", "Usa una variable local own<T>.")
+		if _, ok := node.Target.(*parser.Identifier); !ok && !isFieldMove {
+			a.addMemDiag(a.file, node.Token, "JOSS-MEM-002", "move requiere una variable propietaria.", "Usa una variable local own<T> o un campo de objeto.")
 		}
 		if ownsResource(source) {
 			return source
 		}
 		if source.Kind == typesystem.Own && source.Element != nil {
 			return *source.Element
+		}
+		if isFieldMove {
+			receiverType := a.memberReceiverType(member, current)
+			if receiverType.Kind == typesystem.Own || receiverType.Kind == typesystem.Class || receiverType.Kind == typesystem.Object {
+				if id, ok := member.Left.(*parser.Identifier); ok {
+					if binding, found := current.resolve(cleanName(id.Value)); found && binding.Constant {
+						a.addMemDiag(a.file, node.Token, "JOSS-MEM-002", "No se puede mover un campo de una variable constante.", "Usa una variable mutable para transferir campos.")
+						return typesystem.Type{Kind: typesystem.Unknown}
+					}
+				}
+				return source
+			}
 		}
 		a.addMemDiag(a.file, node.Token, "JOSS-MEM-002", "Solo se puede transferir un propietario activo con move.", "Declara el origen como own<T> y muévelo una vez.")
 		return typesystem.Type{Kind: typesystem.Unknown}

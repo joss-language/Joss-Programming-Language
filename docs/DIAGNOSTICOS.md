@@ -82,6 +82,9 @@ A diferencia de los mensajes de error genéricos de herramientas antiguas, cada 
 | `JOSS-MEM-009` | Memoria | Acceso tras liberar | `$b->free() → $b->appendByte(1)` | `$b->appendByte(1) → $b->free()` |
 | `JOSS-MEM-010` | Memoria | Una ruta puede omitir la limpieza | `($ok) ? { $b->free() }` | `defer { $b->free() }` |
 | `JOSS-MEM-011` | Memoria | Puntero nulo | `$p = null → * $p` | `$p = &$n → * $p` |
+| `JOSS-MEM-SEND-001` | Memoria | Una tarea `go` intenta capturar o usar un `ref`, un préstamo o vista activa, un puntero crudo `*T` o un `own<T>` sin `move`. | `own<int> $a = 1; go { print($a) }` | Copiar el valor antes de lanzar `go` o transferir la propiedad explícitamente con `go consume(move $a)`. |
+| `JOSS-MEM-LIFE-001` | Memoria | Un préstamo o vista (`JossByteView`, `JossIntView` o `subview`) sobre una variable local escapa mediante `return` o se asigna a una variable de un ámbito exterior. | `string $local = "abc"; return new JossByteView($local, 0, 1)` | Usar la vista dentro del ámbito de su propietario, devolver una vista de un parámetro o retornar una copia independiente. |
+| `JOSS-MEM-UNSAFE-001` | Memoria | Un puntero crudo `*T` escapa fuera de su bloque `unsafe` mediante `return`, `throw`, propiedad estática/global, campo, contenedor, variable exterior, closure o tarea `go`. | `unsafe { int $x = 1; explicit *int $p = &$x; return $p }` | Desreferenciar y copiar el valor dentro de `unsafe { ... }` o utilizar `own<T>` / `ref`. |
 | `JOSS-BINARY-001` | Memoria | Cero usado como terminador de datos decodificados | `while (__joss_string_byte_at($data, $i) != 0)` | `while ($i < strlen($data))` |
 | `JOSS-BINARY-002` | Memoria | Conversión que puede perder un byte cero | `chr(__joss_string_byte_at($data, $i))` | `$b->appendByte(__joss_string_byte_at($data, $i))` |
 | `JOSS-ACCESS-001` | Visibilidad | Se intenta usar una clase o función declarada como `private` desde otro archivo. | Llamar a una función privada de otro archivo. | Declarar la función o clase como `public` si debe ser compartida en el proyecto. |
@@ -404,6 +407,87 @@ public func nombre(Usuario|null $usuario): string {
 	return $usuario == null ? "sin usuario" : $usuario->nombre
 }
 print(nombre(null))
+```
+
+---
+
+### Captura no transferible en tarea `go` (`JOSS-MEM-SEND-001`)
+
+<!-- joss-error: JOSS-MEM-SEND-001 -->
+```joss-invalid
+public func f(): void {
+    own<int> $owner = 42
+    go {
+        print($owner)
+    }
+}
+```
+
+Caso corregido transfiriendo la propiedad con `move`:
+
+<!-- joss-check: transferencia válida con move hacia tarea go -->
+```joss
+public func consume(own<int> $value): void {
+    print($value)
+}
+
+public func f(): void {
+    own<int> $owner = 42
+    go consume(move $owner)
+}
+```
+
+---
+
+### Escape de vida útil de préstamo o vista (`JOSS-MEM-LIFE-001`)
+
+<!-- joss-error: JOSS-MEM-LIFE-001 -->
+```joss-invalid
+public func f(): mixed {
+    string $local = "abc"
+    return new JossByteView($local, 0, 1)
+}
+```
+
+Caso corregido devolviendo una copia independiente:
+
+<!-- joss-check: retorno seguro de copia independiente -->
+```joss
+public func f(): string {
+    string $local = "abc"
+    return substr($local, 0, 1)
+}
+```
+
+---
+
+### Escape de puntero crudo fuera de `unsafe` (`JOSS-MEM-UNSAFE-001`)
+
+<!-- joss-error: JOSS-MEM-UNSAFE-001 -->
+```joss-invalid
+public func f(): mixed {
+    unsafe {
+        int $x = 1
+        explicit *int $p = &$x
+        return $p
+    }
+}
+```
+
+Caso corregido desreferenciando y devolviendo el valor dentro de `unsafe`:
+
+<!-- joss-check: uso seguro de puntero crudo sin escape -->
+```joss
+public func f(): int {
+    int $out = 0
+    unsafe {
+        int $x = 1
+        explicit *int $p = &$x
+        (*$p) = 42
+        $out = *$p
+    }
+    return $out
+}
 ```
 
 ---

@@ -5940,3 +5940,74 @@ func TestDifferential_EmbeddedAssetTable(t *testing.T) {
 		}
 	}
 }
+
+func TestDifferential_OwnershipDropOnAllExits(t *testing.T) {
+	const source = `public class DropToken {
+    public string $id = ""
+    public func Init(string $id): void {
+        $this->id = $id
+    }
+    public func free(): void {
+        print("free:" . $this->id)
+    }
+}
+
+public func exitReturn(): string {
+    own<DropToken> $first = new DropToken("r1")
+    own<DropToken> $second = new DropToken("r2")
+    print("body:return")
+    return "ok"
+}
+
+public func exitThrow(): void {
+    own<DropToken> $first = new DropToken("t1")
+    own<DropToken> $second = new DropToken("t2")
+    print("body:throw")
+    throw "boom"
+}
+
+public func exitBreak(): void {
+    int $i = 0
+    while ($i < 3) {
+        $i++
+        own<DropToken> $outer = new DropToken("b" . strval($i) . "a")
+        own<DropToken> $inner = new DropToken("b" . strval($i) . "b")
+        ($i == 2) ? {
+            print("hit:break")
+            break
+        }
+        print("step:break:" . strval($i))
+    }
+    print("after:break")
+}
+
+public func exitContinue(): void {
+    int $i = 0
+    while ($i < 3) {
+        $i++
+        own<DropToken> $outer = new DropToken("c" . strval($i) . "a")
+        own<DropToken> $inner = new DropToken("c" . strval($i) . "b")
+        ($i == 2) ? {
+            print("hit:continue")
+            continue
+        }
+        print("step:continue:" . strval($i))
+    }
+    print("after:continue")
+}
+
+public func main(): int {
+    print("ret:" . exitReturn())
+    try {
+        exitThrow()
+    } catch ($err) {
+        print("caught:" . strval($err))
+    }
+    exitBreak()
+    exitContinue()
+    return 0
+}
+`
+	const want = "body:return free:r2 free:r1 ret:ok body:throw free:t2 free:t1 caught:boom step:break:1 free:b1b free:b1a hit:break free:b2b free:b2a after:break step:continue:1 free:c1b free:c1a hit:continue free:c2b free:c2a step:continue:3 free:c3b free:c3a after:continue"
+	assertJITAndAOTOutput(t, wbBuildJossCLI(t), source, want)
+}

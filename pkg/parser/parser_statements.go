@@ -253,6 +253,9 @@ func (p *Parser) parseStatementInternal() Statement {
 	if p.curToken.Type == ASYNC {
 		return p.parseAsyncStatement()
 	}
+	if p.curToken.Type == GO {
+		return p.parseGoStatement()
+	}
 	if p.curToken.Type == SELECT {
 		return p.parseSelectStatement()
 	}
@@ -1432,6 +1435,18 @@ func (p *Parser) parseAsyncStatement() Statement {
 		Arguments: []Expression{exp},
 	}
 	return &ExpressionStatement{Token: tok, Expression: call}
+}
+
+func (p *Parser) parseGoStatement() Statement {
+	tok := p.curToken
+	expr := p.parseGoExpression()
+	if expr == nil {
+		return nil
+	}
+	if p.peekToken.Type == SEMICOLON || p.peekToken.Type == NEWLINE {
+		p.nextToken()
+	}
+	return &ExpressionStatement{Token: tok, Expression: expr}
 }
 
 func (p *Parser) parseTypeParameterList() []*Identifier {

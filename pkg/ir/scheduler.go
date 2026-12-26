@@ -48,7 +48,8 @@ const futureCancelSource = "<std/mem/future_cancel.joss>"
 var futureCancelLibrary = sync.OnceValues(func() (*analyzer.PreparedProgram, error) {
 	env := analyzer.NewEnvironment()
 	env.Builtins["__joss_bit_and"] = analyzer.Callable{Name: "__joss_bit_and", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
-	return prepareEmbeddedLibrary("future cancellation", map[string]bool{futureCancelSource: true, futureControlSource: true, "<std/system/events.joss>": true}, env)
+	env.Builtins["__joss_binary_length"] = analyzer.Callable{Name: "__joss_binary_length", ReturnType: typesystem.Type{Kind: typesystem.Int}, Variadic: true}
+	return prepareEmbeddedLibrary("future cancellation", map[string]bool{futureCancelSource: true, futureControlSource: true, futureWaitSource: true, "<std/mem/byte_view.joss>": true, "<std/system/events.joss>": true}, env)
 })
 
 func LinkFutureCancellation(prog *Program) (*Program, error) {
@@ -76,6 +77,24 @@ func LinkFutureCancelRequest(prog *Program, tasks bool) (*Program, error) {
 		)
 	}
 	return linkRuntimeGroup(prog, futureCancelLibrary, entries...)
+}
+
+// LinkFutureDetached links detached Future teardown and stderr reporting owners.
+func LinkFutureDetached(prog *Program) (*Program, error) {
+	return linkRuntimeGroup(prog, futureCancelLibrary,
+		runtimeEntry{"__joss_future_detach", futureControlSource, TypeVoid, []Type{TypeI64}},
+		runtimeEntry{"__joss_future_report_detached", futureControlSource, TypeVoid, []Type{TypeI64}},
+		runtimeEntry{"__joss_future_report_aborted", futureControlSource, TypeVoid, nil},
+		runtimeEntry{"__joss_future_write_stderr", futureControlSource, TypeVoid, []Type{TypeI64, TypeI64}},
+	)
+}
+
+// LinkFutureAbortReport links only the allocation-free runtime-abort stderr writer.
+func LinkFutureAbortReport(prog *Program) (*Program, error) {
+	return linkRuntimeGroup(prog, futureCancelLibrary,
+		runtimeEntry{"__joss_future_report_aborted", futureControlSource, TypeVoid, nil},
+		runtimeEntry{"__joss_future_write_stderr", futureControlSource, TypeVoid, []Type{TypeI64, TypeI64}},
+	)
 }
 
 const futureIOSource = "<std/mem/future_io.joss>"

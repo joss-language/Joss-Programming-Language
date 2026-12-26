@@ -397,6 +397,10 @@ func scanRefsInBlocks(prog *ir.Program, fn *ir.Function, blocks []*ir.BasicBlock
 						refs["joss_closure_prepare_call"] = true
 					case "joss_storage_size":
 						refs["__joss_rt_strlen"] = true
+					case "joss_future_strlen":
+						refs["__joss_rt_strlen"] = true
+					case "joss_future_stderr_write":
+						refs["__joss_os_write"] = true
 					case "joss_req_arena_begin":
 						refs["__joss_managed_arena_begin"] = true
 					case "joss_req_arena_pause":
@@ -798,8 +802,8 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 				item.op = "call"
 				item.callee = concrete.Func
 				mayThrow = true
-			} else if concrete.Func == "fn___joss_future_checked" && prog.Functions["__joss_future_checked"] != nil {
-				item.op, item.callee, mayThrow = "call", "__joss_future_checked", true
+			} else if (concrete.Func == "fn___joss_future_checked" || concrete.Func == "fn___joss_future_detach" || concrete.Func == "fn___joss_future_report_detached" || concrete.Func == "fn___joss_future_report_aborted") && prog.Functions[strings.TrimPrefix(concrete.Func, "fn_")] != nil {
+				item.op, item.callee, mayThrow = "call", strings.TrimPrefix(concrete.Func, "fn_"), true
 			} else if owner, ok := wireBuiltinOwnerAliases[concrete.Func]; ok && prog.Functions[owner] != nil {
 				item.op = "call"
 				item.callee = owner
@@ -855,6 +859,17 @@ func lowerOneWireInst(prog *ir.Program, fn *ir.Function, rawInst ir.Instruction,
 				break
 			}
 			if concrete.LibraryPath == "" {
+				if concrete.Symbol == "joss_future_stderr_write" {
+					item.op, item.callee, item.extra = "extern_call", "__joss_os_write", ""
+					break
+				}
+				if concrete.Symbol == "joss_future_strlen" {
+					if canonical, ok := aliasToCanonical["__joss_rt_strlen"]; ok {
+						item.op, item.callee, mayThrow = "call", canonical, true
+						break
+					}
+					return nil, fmt.Errorf("JOSS-WIRE-005: missing __joss_rt_strlen owner in %s", fn.Name)
+				}
 				if concrete.Symbol == "__joss_win_wait_process" {
 					owner := "__joss_process_wait_one"
 					if prog.Functions["__joss_process_wait_task"] != nil {

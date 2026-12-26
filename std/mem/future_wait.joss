@@ -2,6 +2,7 @@ extern "C" library "" {
 private func joss_future_publish(int $target): void
 public func joss_future_wait_lock(): int
 public func joss_future_wait_unlock(): void
+private func fn___joss_future_report_aborted(): void
 }
 
 // A dynamic await returns null for non-Futures. No unboxing or access to
@@ -111,8 +112,18 @@ private func __joss_future_unsubscribe(int $record) : void {
 // while the worker still protects the list, then publish for fast awaiters.
 // No allocations, suspension or target access after publication.
 public func __joss_future_notify(int $target) : void {
+    int $detached = 0
+    int $status = 0
     joss_future_wait_lock()
     unsafe {
+        explicit * int $detachedSlot = $target + 16
+        $detached = * $detachedSlot
+        ($detached != 0) ? {
+            explicit * int $result = $target + 8
+            explicit * int $statusSlot = $target + 24
+            (* $result) = 0
+            $status = * $statusSlot
+        }
         explicit * int $head = $target + 64
         int $record = * $head
         while ($record != 0) {
@@ -124,6 +135,9 @@ public func __joss_future_notify(int $target) : void {
     }
     joss_future_publish($target)
     joss_future_wait_unlock()
+    ($detached != 0 && $status == 1) ? {
+        fn___joss_future_report_aborted()
+    }
 }
 
 // Unlike I/O token withdrawal, unregistering a task wait is also a
@@ -141,7 +155,7 @@ private func __joss_future_wait_update(int $future, int $event) : int {
 
 // A synchronous caller has no cancellation slot. Workers publish and
 // withdraw their event under the same lock used by cancellation.
-private func __joss_channel_event_register(int $event): bool {
+private func __joss_channel_event_register(int $event) : bool {
     int $slot = 0
     unsafe {
         $slot = joss_task_cancel_address()

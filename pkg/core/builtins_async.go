@@ -2,6 +2,9 @@ package core
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"os"
 
 	"github.com/jossecurity/joss/pkg/diagnostics"
 	"github.com/jossecurity/joss/pkg/parser"
@@ -36,6 +39,25 @@ func (r *Runtime) callBuiltinAsync(name string, args []interface{}) (interface{}
 						}
 					}
 					newR.Free()
+					var detachedErr interface{}
+					var out io.Writer
+					future.mu.Lock()
+					future.finished = true
+					if future.detached {
+						if future.failure != nil {
+							detachedErr = future.failure
+							out = future.errOut
+						}
+						future.failure = nil
+						future.result = nil
+					}
+					future.mu.Unlock()
+					if detachedErr != nil {
+						if out == nil {
+							out = os.Stderr
+						}
+						fmt.Fprintf(out, "[JOSS-TASK-ERR] %v\n", formatTaskError(detachedErr))
+					}
 					close(future.done)
 				}()
 

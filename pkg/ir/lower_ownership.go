@@ -70,6 +70,95 @@ func (l *Lowerer) disarmMovedOwner(move *parser.MoveExpression) {
 	}
 }
 
+// Collect caller-owned slots moved directly inside a go task closure (without
+// descending into nested closures or shadowing declarations). Disarming must
+// happen only after async(...) succeeds so NativeTaskStartError preserves ownership.
+func (l *Lowerer) collectGoMovedOwnerSlots(fn *parser.FunctionLiteral) []Value {
+	if fn == nil || fn.Body == nil || len(l.deferred.owners) == 0 {
+		return nil
+	}
+	bound := make(map[string]bool)
+	for _, p := range fn.Parameters {
+		if p != nil && p.Name != nil {
+			bound[cleanVarName(p.Name.Value)] = true
+		}
+	}
+	seen := make(map[Value]bool)
+	var slots []Value
+	var walk func(node parser.Node)
+	walk = func(node parser.Node) {
+		if node == nil {
+			return
+		}
+		switch n := node.(type) {
+		case *parser.FunctionLiteral:
+			return
+		case *parser.LetStatement:
+			if n.Value != nil {
+				walk(n.Value)
+			}
+			if n.Name != nil {
+				bound[cleanVarName(n.Name.Value)] = true
+			}
+		case *parser.MultiLetStatement:
+			for _, d := range n.Declarations {
+				if d.Value != nil {
+					walk(d.Value)
+				}
+				if d.Name != nil {
+					bound[cleanVarName(d.Name.Value)] = true
+				}
+			}
+		case *parser.BlockStatement:
+			saved := maps.Clone(bound)
+			for _, stmt := range n.Statements {
+				walk(stmt)
+			}
+			bound = saved
+		case *parser.ForeachStatement:
+			walk(n.Iterable)
+			saved := maps.Clone(bound)
+			if n.Key != "" {
+				bound[cleanVarName(n.Key)] = true
+			}
+			if n.Value != "" {
+				bound[cleanVarName(n.Value)] = true
+			}
+			walk(n.Body)
+			bound = saved
+		case *parser.TryCatchStatement:
+			walk(n.TryBlock)
+			saved := maps.Clone(bound)
+			if n.CatchVar != "" {
+				bound[cleanVarName(n.CatchVar)] = true
+			}
+			walk(n.CatchBlock)
+			bound = saved
+		case *parser.MoveExpression:
+			if id, ok := n.Target.(*parser.Identifier); ok {
+				name := cleanVarName(id.Value)
+				if !bound[name] {
+					if slot := l.varLocals[name]; slot != nil && l.deferred.owners[slot] && !seen[slot] {
+						seen[slot] = true
+						slots = append(slots, slot)
+					}
+				}
+			}
+			walk(n.Target)
+		default:
+			parser.WalkBodyChildren(node, true, walk)
+		}
+	}
+	walk(fn.Body)
+	return slots
+}
+
+func (l *Lowerer) disarmMovedSlots(slots []Value) {
+	for _, slot := range slots {
+		l.currBlock.AddInstruction(&StoreInst{Ptr: slot, Val: NewConstNull(slot.Type().ElemType())})
+	}
+}
+
 // Until all arguments have been evaluated the callee has not taken ownership.
 // Protect each completed owner against a later argument throwing. Only the
 // exceptional edge releases it. On success the callee owns it, including

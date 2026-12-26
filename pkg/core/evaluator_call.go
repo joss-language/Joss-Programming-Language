@@ -125,6 +125,16 @@ func (r *Runtime) executeDirectMethodCall(member *parser.MemberExpression, argum
 		}
 	}
 	left := r.evaluateExpression(member.Left)
+	if future, ok := left.(*Future); ok && future != nil && len(arguments) == 0 && member.Property != nil {
+		switch member.Property.Value {
+		case "wait":
+			result, _ := r.callBuiltinAsync("await", []interface{}{future})
+			return result, true
+		case "cancel":
+			result, _ := r.callBuiltinAsync("cancel", []interface{}{future})
+			return result, true
+		}
+	}
 	instance, ok := left.(*Instance)
 	if !ok || instance == nil || instance.Class == nil || instance.Class.Name == nil {
 		return nil, false

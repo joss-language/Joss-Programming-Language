@@ -29,6 +29,7 @@ type manualResource struct {
 	token               parser.Token
 	status              manualStatus
 	freeLine            int
+	loopDepth           int
 	raw                 bool
 }
 type memVars = map[string]*memVarState
@@ -44,7 +45,7 @@ func (a *Analyzer) allocation(e parser.Expression, id *parser.Identifier) *manua
 	if id == nil {
 		return nil
 	}
-	r := &manualResource{token: id.Token, name: "$" + cleanName(id.Value), status: manualLive}
+	r := &manualResource{token: id.Token, name: "$" + cleanName(id.Value), status: manualLive, loopDepth: a.memLoopDepth}
 	switch n := e.(type) {
 	case *parser.NewExpression:
 		if n.Class == nil {
@@ -351,11 +352,34 @@ func noteEarlyExit(dst, branch *manualResource) {
 	}
 }
 
+func noteEarlyExitInLoop(dst, branch *manualResource, loopDepth int) {
+	if dst != nil && dst.loopDepth >= loopDepth {
+		noteEarlyExit(dst, branch)
+	}
+}
+
+func noteEarlyExitVars(vars memVars, loopOnly bool, loopDepth int) {
+	for _, st := range vars {
+		if st == nil || st.manual == nil {
+			continue
+		}
+		if loopOnly {
+			noteEarlyExitInLoop(st.manual, st.manual, loopDepth)
+		} else {
+			noteEarlyExit(st.manual, st.manual)
+		}
+	}
+}
+
 // A copied pointer retains the nullability of its source until reassigned.
-func pointerNullability(value parser.Expression, vars memVars) (definite, possible bool) {
+func pointerNullability(value parser.Expression, vars memVars, isRawPtr bool) (definite, possible bool) {
 	switch n := value.(type) {
 	case *parser.NullLiteral:
 		return true, true
+	case *parser.IntegerLiteral:
+		if isRawPtr && n.Value == 0 {
+			return true, true
+		}
 	case *parser.Identifier:
 		if st := vars[n.Value]; st != nil {
 			return st.nullPointer, st.maybeNull
@@ -363,6 +387,57 @@ func pointerNullability(value parser.Expression, vars memVars) (definite, possib
 	}
 	return false, false
 }
+
+func isNullSentinel(expr parser.Expression) bool {
+	switch n := expr.(type) {
+	case *parser.NullLiteral:
+		return true
+	case *parser.IntegerLiteral:
+		return n.Value == 0
+	}
+	return false
+}
+
+// refinePointerNullability narrows pointer nullability on branches guarded by
+// comparisons against 0 or null without altering raw allocation tracking.
+func refinePointerNullability(cond parser.Expression, yes, no memVars) {
+	cmp, ok := cond.(*parser.InfixExpression)
+	if !ok {
+		return
+	}
+	target, sentinel := cmp.Left, cmp.Right
+	if isNullSentinel(target) && !isNullSentinel(sentinel) {
+		target, sentinel = sentinel, target
+	}
+	if !isNullSentinel(sentinel) {
+		return
+	}
+	id, ok := target.(*parser.Identifier)
+	if !ok {
+		return
+	}
+	nonNull, isNull := yes, no
+	switch cmp.Operator {
+	case "!=", "!==":
+	case "==", "===":
+		nonNull, isNull = no, yes
+	default:
+		return
+	}
+	if nonNull != nil {
+		if st := nonNull[id.Value]; st != nil {
+			st.nullPointer = false
+			st.maybeNull = false
+		}
+	}
+	if isNull != nil {
+		if st := isNull[id.Value]; st != nil && st.checkedRawPtr {
+			st.nullPointer = true
+			st.maybeNull = true
+		}
+	}
+}
+
 func mergeNullability(dst, l, r *memVarState) {
 	dst.nullPointer = l.nullPointer && r.nullPointer
 	dst.maybeNull = l.maybeNull || r.maybeNull

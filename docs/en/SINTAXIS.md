@@ -13,7 +13,7 @@ Reserved words are obtained from `parser.KeywordNames()` (`pkg/parser/token.go`)
 
 ```text
 Init abstract as async await break case catch class const continue default defer do echo empty
-enum extends extern false foreach func guard implements instanceof interface is isset let match new nil null print private
+enum extends extern false foreach func go guard implements instanceof interface is isset let match new nil null print private
 protected public record ref return select static struct this throw true try unsafe while yield
 ```
 
@@ -186,6 +186,7 @@ body (function/loop) delimits a block.
 - When you throw an integer, a boolean, a `float` or a `decimal`, the handler receives the value with its original type. For example, `throw false` and `throw 0` remain distinct from `null` even after a rethrow.
 - `return [expresión]`: exits the callable.
 - `async { ... }`: creates a `Future`; collected with `await($futuro)` or `await $futuro`.
+- `go fn(...)`, `go { ... }`, `var $task = go fn(...)`: launches a concurrent background task; as a discarded statement (fire-and-forget) it reports uncaught exceptions to `stderr` with `[JOSS-TASK-ERR]`, and as an expression it returns a `Future` collectable with `await`, `->wait()`, or cancellable with `cancel`. Requires explicit `move` for `own<T>` and rejects `ref`, loans, and raw pointers (`JOSS-MEM-SEND-001`).
 - `select { case ... default: ... }`: multiplexing over channels.
 - `yield [clave =>] valor`: lazy emission in generator functions.
 - `Console::*`: native module for ANSI colors (`Console::green`, `Console::red`, `Console::bold`, etc.).

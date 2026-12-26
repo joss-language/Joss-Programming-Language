@@ -106,6 +106,7 @@ const (
 	MATCH      = "MATCH"
 	DEFAULT    = "DEFAULT"
 	ASYNC      = "ASYNC"
+	GO         = "GO"
 	DEFER      = "DEFER"
 	INTERFACE  = "INTERFACE"
 	IMPLEMENTS = "IMPLEMENTS"
@@ -177,6 +178,7 @@ var keywords = map[string]TokenType{
 	"match":      MATCH,
 	"default":    DEFAULT,
 	"async":      ASYNC,
+	"go":         GO,
 	"await":      AWAIT,
 	"record":     RECORD,
 	"struct":     STRUCT,

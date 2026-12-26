@@ -78,9 +78,13 @@
       "std/mem/diagnostics.joss:joss_native_worker_capacity": 1,
       "std/mem/future_control.joss:joss_future_cancel_release": 1,
       "std/mem/future_control.joss:joss_future_cancel_store": 1,
+      "std/mem/future_control.joss:joss_future_stderr_write": 1,
+      "std/mem/future_control.joss:joss_future_strlen": 1,
+      "std/mem/future_control.joss:joss_to_string": 1,
       "std/mem/future_start.joss:__joss_sched_spawn": 1,
       "std/mem/future_start.joss:joss_future_reserve": 1,
       "std/mem/future_start.joss:joss_future_rollback": 1,
+      "std/mem/future_wait.joss:fn___joss_future_report_aborted": 1,
       "std/mem/future_wait.joss:joss_future_publish": 1,
       "std/mem/future_wait.joss:joss_future_wait_lock": 1,
       "std/mem/future_wait.joss:joss_future_wait_unlock": 1,
@@ -467,6 +471,8 @@
       "std/mem/future_cancel.joss:__joss_future_find": 1,
       "std/mem/future_cancel.joss:__joss_future_for_cancel": 1,
       "std/mem/future_control.joss:__joss_future_cancel": 1,
+      "std/mem/future_control.joss:__joss_future_detach": 1,
+      "std/mem/future_control.joss:__joss_future_report_detached": 1,
       "std/mem/future_io.joss:__joss_future_io_update": 1,
       "std/mem/future_start.joss:__joss_future_start": 2,
       "std/mem/future_wait.joss:__joss_channel_event_register": 1,
@@ -4512,6 +4518,27 @@
         }
       ]
     },
+    "extern:fn___joss_future_report_aborted": {
+      "family": "extern",
+      "status": "partial",
+      "callers": [
+        "std/mem/future_control.joss:__joss_future_detach"
+      ],
+      "joss_owners": [
+        "std/mem/future_control.joss:__joss_future_report_aborted"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/future_wait.joss:fn___joss_future_report_aborted",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "fn___joss_future_report_aborted"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
     "extern:fn___joss_listener_fd": {
       "family": "extern",
       "status": "partial",
@@ -5589,10 +5616,47 @@
         }
       ]
     },
+    "extern:joss_future_stderr_write": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/mem/future_control.joss:__joss_future_write_stderr"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/future_control.joss:joss_future_stderr_write",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "joss_future_stderr_write"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:joss_future_strlen": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/mem/future_control.joss:__joss_future_report_detached"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/future_control.joss:joss_future_strlen",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "joss_future_strlen"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
     "extern:joss_future_wait_lock": {
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/mem/future_control.joss:__joss_future_detach",
         "std/mem/future_wait.joss:__joss_channel_event_register",
         "std/mem/future_wait.joss:__joss_future_checked",
         "std/mem/future_wait.joss:__joss_future_notify",
@@ -5618,6 +5682,7 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/mem/future_control.joss:__joss_future_detach",
         "std/mem/future_wait.joss:__joss_channel_event_register",
         "std/mem/future_wait.joss:__joss_future_checked",
         "std/mem/future_wait.joss:__joss_future_notify",
@@ -6716,6 +6781,8 @@
         "std/mem/byte_view.joss:__joss_view_storage",
         "std/mem/channel_owner.joss:__joss_channel_validate",
         "std/mem/channel_owner.joss:__joss_generator_validate",
+        "std/mem/future_control.joss:__joss_future_report_aborted",
+        "std/mem/future_control.joss:__joss_future_report_detached",
         "std/mem/managed_object.joss:__joss_managed_object_exception",
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
         "std/mem/managed_object.joss:__joss_managed_object_text",
@@ -7418,6 +7485,24 @@
           "mode": "JIT+AOT",
           "labels": [
             "joss_tls_verify"
+          ],
+          "abi": "C"
+        }
+      ]
+    },
+    "extern:joss_to_string": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/mem/future_control.joss:__joss_future_report_detached"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/future_control.joss:joss_to_string",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "joss_to_string"
           ],
           "abi": "C"
         }
@@ -8483,7 +8568,7 @@
       "status": "pending",
       "callers": [
         "ir:Lowerer.adaptMiddlewareCallback",
-        "ir:Lowerer.lowerClosureBody"
+        "ir:Lowerer.lowerClosureBodyWithCatch"
       ],
       "variants": [
         {
@@ -8671,7 +8756,7 @@
       "status": "pending",
       "callers": [
         "ir:Lowerer.lowerClassMethod",
-        "ir:Lowerer.lowerClosureBody",
+        "ir:Lowerer.lowerClosureBodyWithCatch",
         "ir:Lowerer.lowerMethod",
         "ir:Lowerer.synthesizeMainFunction"
       ],
@@ -8749,7 +8834,7 @@
       "status": "pending",
       "callers": [
         "ir:Lowerer.lowerClassMethod",
-        "ir:Lowerer.lowerClosureBody",
+        "ir:Lowerer.lowerClosureBodyWithCatch",
         "ir:Lowerer.lowerMethod"
       ],
       "variants": [
@@ -8757,9 +8842,6 @@
           "source": "pkg/ir/generator.go:Lowerer.lowerCallableBody",
           "platform": "any/any",
           "mode": "JIT+AOT",
-          "calls": [
-            "ir:Lowerer.lowerClosureBody"
-          ],
           "references": [
             "__joss_generator_create"
           ]
@@ -8810,15 +8892,15 @@
         }
       ]
     },
-    "ir:Lowerer.lowerClosureBody": {
+    "ir:Lowerer.lowerClosureBodyWithCatch": {
       "family": "ir",
       "status": "pending",
       "callers": [
-        "ir:Lowerer.lowerCallableBody"
+        "ir:Lowerer.lowerGoDetachedStatement"
       ],
       "variants": [
         {
-          "source": "pkg/ir/lower.go:Lowerer.lowerClosureBody",
+          "source": "pkg/ir/lower.go:Lowerer.lowerClosureBodyWithCatch",
           "platform": "any/any",
           "mode": "JIT+AOT",
           "calls": [
@@ -8827,6 +8909,7 @@
             "ir:Lowerer.lowerCallableBody"
           ],
           "references": [
+            "fn___joss_future_report_detached",
             "joss_closure_env_get"
           ],
           "dynamic": [
@@ -8859,6 +8942,7 @@
         "ir:Lowerer.lowerArgumentTail",
         "ir:Lowerer.lowerChannelSelect",
         "ir:Lowerer.lowerExpression",
+        "ir:Lowerer.lowerGoDetachedStatement",
         "ir:Lowerer.lowerIsset",
         "ir:Lowerer.lowerMiddlewareRegistration",
         "ir:Lowerer.lowerModelInstanceCall",
@@ -8901,6 +8985,8 @@
             "__joss_utf8_length",
             "__joss_view_byte",
             "array_push",
+            "await",
+            "cancel",
             "constructor",
             "fn_Model_getAttr",
             "fn_Model_newInstance",
@@ -9036,6 +9122,28 @@
           ],
           "dynamic": [
             "CallInst.Callee(\"__joss_generator_\" + name)"
+          ]
+        }
+      ]
+    },
+    "ir:Lowerer.lowerGoDetachedStatement": {
+      "family": "ir",
+      "status": "pending",
+      "callers": [
+        "ir:Lowerer.lowerStatement"
+      ],
+      "variants": [
+        {
+          "source": "pkg/ir/lower.go:Lowerer.lowerGoDetachedStatement",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "calls": [
+            "ir:Lowerer.lowerClosureBodyWithCatch",
+            "ir:Lowerer.lowerExpression"
+          ],
+          "references": [
+            "async",
+            "fn___joss_future_detach"
           ]
         }
       ]
@@ -9412,6 +9520,7 @@
             "ir:Lowerer.lowerChannelSelect",
             "ir:Lowerer.lowerDefer",
             "ir:Lowerer.lowerExpression",
+            "ir:Lowerer.lowerGoDetachedStatement",
             "ir:Lowerer.lowerStatement",
             "ir:Lowerer.unboxIfTyped"
           ],
@@ -14167,6 +14276,7 @@
       "callers": [
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
+        "std/mem/future_control.joss:__joss_future_detach",
         "std/mem/future_wait.joss:__joss_channel_event_register",
         "std/mem/future_wait.joss:__joss_future_checked",
         "std/mem/future_wait.joss:__joss_future_notify",
@@ -17219,6 +17329,8 @@
         "std/mem/diagnostics.joss:__joss_memory_collect_if_due",
         "std/mem/diagnostics.joss:__joss_memory_loop_poll",
         "std/mem/diagnostics.joss:__joss_memory_watchdog_tick",
+        "std/mem/future_control.joss:__joss_future_report_aborted",
+        "std/mem/future_control.joss:__joss_future_report_detached",
         "std/mem/future_start.joss:__joss_future_start",
         "std/mem/managed_heap.joss:__joss_managed_arena_allocate",
         "std/mem/managed_leaf.joss:__joss_managed_leaf_bytes",
@@ -29676,6 +29788,26 @@
         }
       ]
     },
+    "symbol:__joss_future_detach": {
+      "family": "tasks",
+      "status": "partial",
+      "callers": [
+        "ir:Lowerer.lowerGoDetachedStatement"
+      ],
+      "joss_owners": [
+        "std/mem/future_control.joss:__joss_future_detach"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/future_control.joss:__joss_future_detach",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_future_detach"
+          ]
+        }
+      ]
+    },
     "symbol:__joss_future_finish": {
       "family": "tasks",
       "status": "partial",
@@ -29816,6 +29948,27 @@
           "mode": "JIT+AOT",
           "labels": [
             "__joss_future_read"
+          ]
+        }
+      ]
+    },
+    "symbol:__joss_future_report_detached": {
+      "family": "tasks",
+      "status": "partial",
+      "callers": [
+        "ir:Lowerer.lowerClosureBodyWithCatch",
+        "std/mem/future_control.joss:__joss_future_detach"
+      ],
+      "joss_owners": [
+        "std/mem/future_control.joss:__joss_future_report_detached"
+      ],
+      "variants": [
+        {
+          "source": "std/mem/future_control.joss:__joss_future_report_detached",
+          "platform": "any/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "__joss_future_report_detached"
           ]
         }
       ]
@@ -37376,6 +37529,7 @@
       "family": "tasks",
       "status": "pending",
       "callers": [
+        "ir:Lowerer.lowerGoDetachedStatement",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
         "native:Builder.emitProgram",
@@ -37414,6 +37568,7 @@
       "family": "system",
       "status": "pending",
       "callers": [
+        "ir:Lowerer.lowerExpression",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
         "native:Builder.emitProgram",
@@ -37481,6 +37636,7 @@
       "family": "tasks",
       "status": "pending",
       "callers": [
+        "ir:Lowerer.lowerExpression",
         "native:Builder.emitEntrypointAndRuntime",
         "native:Builder.emitExtendedRuntimeAndExceptions",
         "native:Builder.emitFutureCancellation",
@@ -39950,6 +40106,7 @@
       "family": "tasks",
       "status": "pending",
       "callers": [
+        "std/mem/future_control.joss:__joss_future_detach",
         "std/mem/future_wait.joss:__joss_channel_event_register",
         "std/mem/future_wait.joss:__joss_future_checked",
         "std/mem/future_wait.joss:__joss_future_notify",
@@ -39988,6 +40145,7 @@
       "family": "tasks",
       "status": "pending",
       "callers": [
+        "std/mem/future_control.joss:__joss_future_detach",
         "std/mem/future_wait.joss:__joss_channel_event_register",
         "std/mem/future_wait.joss:__joss_future_checked",
         "std/mem/future_wait.joss:__joss_future_notify",
@@ -42199,6 +42357,8 @@
         "std/mem/byte_view.joss:__joss_view_storage",
         "std/mem/channel_owner.joss:__joss_channel_validate",
         "std/mem/channel_owner.joss:__joss_generator_validate",
+        "std/mem/future_control.joss:__joss_future_report_aborted",
+        "std/mem/future_control.joss:__joss_future_report_detached",
         "std/mem/managed_object.joss:__joss_managed_object_exception",
         "std/mem/managed_object.joss:__joss_managed_object_read_text",
         "std/mem/managed_object.joss:__joss_managed_object_text",
@@ -42667,6 +42827,9 @@
     "symbol:joss_to_string": {
       "family": "values",
       "status": "partial",
+      "callers": [
+        "std/mem/future_control.joss:__joss_future_report_detached"
+      ],
       "joss_owners": [
         "std/mem/word_format.joss:__joss_format_mixed"
       ],

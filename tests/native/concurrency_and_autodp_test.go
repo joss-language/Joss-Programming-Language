@@ -1,6 +1,7 @@
 package native_test
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -694,5 +695,133 @@ print($result == 42 && $joined["thread_handles"] == 0)
 	out, stderr := compileAndRunNativeMemoryProbe(t, "future_handle_lifetime", source)
 	if got := strings.Join(strings.Fields(out), " "); got != "true true true" {
 		t.Fatalf("expected collected and awaited futures to release native resources: stdout=%q stderr=%q", out, stderr)
+	}
+}
+
+func TestNative_GoKeywordFireAndForgetAndHandle(t *testing.T) {
+	source := `
+public class Worker {
+	public func notify(channel<string> $ch, string $msg): void {
+		send($ch, $msg)
+	}
+	public static func notifyStatic(channel<string> $ch, string $msg): void {
+		send($ch, $msg)
+	}
+}
+
+public func notify(channel<string> $ch, string $msg): void {
+	send($ch, $msg)
+}
+
+public func failingTask(channel<bool> $done): void {
+	send($done, true)
+	throw "boom-go"
+}
+
+public func compute(int $n): int {
+	return $n * 2
+}
+
+public func waiter(channel<int> $blockCh): int {
+	recv($blockCh)
+	return 99
+}
+
+public func consumeOwn(own<int> $v): int {
+	int $val = move $v
+	return $val
+}
+
+channel<string> $ch = make_chan(4)
+Worker $obj = new Worker()
+go notify($ch, "fn")
+go $obj->notify($ch, "obj")
+go Worker::notifyStatic($ch, "static")
+go {
+	send($ch, "blk")
+}
+
+int $i = 0
+while ($i < 4) {
+	print("MSG:" . strval(recv($ch)))
+	$i = $i + 1
+}
+
+channel<bool> $done = make_chan(1)
+go failingTask($done)
+recv($done)
+usleep(50000)
+print("alive")
+
+var $t1 = go compute(21)
+print("T1:" . strval(await $t1))
+
+var $t2 = go compute(10)
+print("T2:" . strval($t2->wait()))
+
+channel<int> $blockCh = make_chan()
+var $t3 = go waiter($blockCh)
+usleep(20000)
+cancel($t3)
+try {
+	$t3->wait()
+	print("CANCEL:MISS")
+} catch ($e) {
+	print("CANCEL:" . strval($e))
+}
+
+own<int> $x = 42
+var $t4 = go consumeOwn(move $x)
+print("T4:" . strval(await $t4))
+`
+	workDir := t.TempDir()
+	file := filepath.Join(workDir, "go_keyword.joss")
+	if err := os.WriteFile(file, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	binary, buildOut, err := wbBuildWithCLI(t, workDir, file, "go_keyword", "native")
+	if err != nil {
+		t.Fatalf("AOT build: %v\n%s", err, buildOut)
+	}
+	joss := wbBuildJossCLI(t)
+	runs := []struct {
+		name string
+		bin  string
+		args []string
+	}{
+		{name: "jit", bin: joss, args: []string{"run", file}},
+		{name: "aot", bin: binary, args: nil},
+	}
+	for _, run := range runs {
+		t.Run(run.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, run.bin, run.args...)
+			cmd.Dir = workDir
+			var stdoutBuf, stderrBuf bytes.Buffer
+			cmd.Stdout = &stdoutBuf
+			cmd.Stderr = &stderrBuf
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("%v: exit error %v (%v)\nstdout:\n%s\nstderr:\n%s", cmd.Args, err, ctx.Err(), stdoutBuf.String(), stderrBuf.String())
+			}
+			stdout := strings.ReplaceAll(stdoutBuf.String(), "\r\n", "\n")
+			stderr := strings.ReplaceAll(stderrBuf.String(), "\r\n", "\n")
+			for _, msg := range []string{"MSG:fn", "MSG:obj", "MSG:static", "MSG:blk"} {
+				if count := strings.Count(stdout, msg+"\n"); count != 1 {
+					t.Fatalf("expected %q exactly once in stdout, got %d\nstdout:\n%s\nstderr:\n%s", msg, count, stdout, stderr)
+				}
+			}
+			for _, want := range []string{"alive\n", "T1:42\n", "T2:20\n", "T4:42\n"} {
+				if !strings.Contains(stdout, want) {
+					t.Fatalf("expected %q in stdout\nstdout:\n%s\nstderr:\n%s", want, stdout, stderr)
+				}
+			}
+			if !strings.Contains(stdout, "CANCEL:") || !strings.Contains(stdout, "ExecutionCancelled") {
+				t.Fatalf("expected cancelled wait error in stdout\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+			}
+			if !strings.Contains(stderr, "[JOSS-TASK-ERR]") || !strings.Contains(stderr, "boom-go") {
+				t.Fatalf("expected [JOSS-TASK-ERR] and boom-go in stderr\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+			}
+		})
 	}
 }

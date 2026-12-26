@@ -202,6 +202,8 @@ func TestMemoryAuthorityRequiresDirectUnsafeExternCall(t *testing.T) {
 		`unsafe { __joss_future_finish(1, 2, 0) }`,
 		`unsafe { __joss_future_wait_update(1, 2) }`,
 		`unsafe { __joss_future_unsubscribe(1) }`,
+		`unsafe { __joss_future_detach(1) }`,
+		`unsafe { __joss_future_report_detached(1) }`,
 		`unsafe { joss_file_ring_register(1) }`,
 		`mixed $f = joss_file_ring_load32`,
 		`unsafe { joss_darwin_file_aio_transfer(1, 2, 3, 4, false) }`,

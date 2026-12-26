@@ -72,6 +72,7 @@ acceso        = expr ("->" | "?->" | "::") nombreMiembro ;
 indice        = expr "[" [expr] "]" ;
 nuevo         = "new" identificador ["<" tipo {"," tipo} ">"] "(" [argumentos] ")" ;
 asincrono     = "async" bloque ;
+go            = "go" ( llamada | bloque ) ;
 ```
 
 ## Restricciones que la notación no expresa
@@ -99,6 +100,7 @@ asincrono     = "async" bloque ;
   `..`, decremento postfix `--` y asignación nula coalescente `??=`.
 - `async expresión` todavía es una ruta del parser, con evaluación anticipada
   del argumento; `async(...)` se rechaza. La forma recomendada es el bloque `async { ... }`.
+- `go` requiere una llamada o un bloque (`go fn(...)` o `go { ... }`); `go(...)` se rechaza. Se desazucara en un `CallExpression` a `async` con `Token.Type == GO` (y `ExpressionStatement` con `Token.Type == GO` cuando aparece como sentencia).
 - Llamadas, arrays y firmas permiten comas finales. La continuidad de una
   expresión tras un salto se decide por `isExpressionContinuation`.
 
@@ -126,6 +128,7 @@ asincrono     = "async" bloque ;
 | Ciclos | `parseForeachStatement`, `parseWhileStatement`, `parseDoWhileStatement` | Sus nodos de sentencia |
 | Error | `parseTryCatchStatement`, `parseThrowStatement` | `TryCatchStatement`, `ThrowStatement` |
 | Async / Await | `parseAsyncExpression`, `parseAwaitExpression` | `CallExpression` a `async`, `PrefixExpression` / `CallExpression` |
+| Go | `parseGoExpression`, `parseGoStatement` | `CallExpression` a `async` (`Token.Type == GO`), `ExpressionStatement` (`Token.Type == GO`) |
 
 Los archivos son `pkg/parser/parser*.go`, `ast*.go`, `lexer.go` y `token.go`.
 Para añadir sintaxis, actualiza pruebas positivas y negativas antes de cambiar

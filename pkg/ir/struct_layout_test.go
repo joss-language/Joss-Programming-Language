@@ -110,20 +110,27 @@ func TestStructGuardPreservesRegionsAndInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := result.Functions[f.Name]
-	if g == f || len(g.Blocks) != 4 || len(f.Blocks) != 2 || len(tc.TryBlocks) != 1 || len(body.Instructions) != 1 || len(end.Instructions) != 1 {
+	if g == f || len(g.Blocks) != 6 || len(f.Blocks) != 2 || len(tc.TryBlocks) != 1 || len(body.Instructions) != 1 || len(end.Instructions) != 1 {
 		t.Fatal("guard missing or original modified")
 	}
 	guarded := g.EntryBlock.Instructions[0].(*TryCatchInst)
-	if len(guarded.TryBlocks) != 3 || guarded.TryBlocks[2].Terminator.(*JumpTerminator).Target != g.Blocks[1] {
+	if len(guarded.TryBlocks) != 5 || guarded.TryBlocks[4].Terminator.(*JumpTerminator).Target != g.Blocks[1] {
 		t.Fatal("wrong try continuation")
 	}
 	for _, region := range [][]*BasicBlock{guarded.TryBlocks, g.Blocks[1:]} {
-		br := region[0].Terminator.(*BranchTerminator)
-		if br.TrueBlock != region[2] || br.FalseBlock != region[1] {
-			t.Fatal("field access not dominated by guard")
+		nullBr := region[0].Terminator.(*BranchTerminator)
+		if nullBr.TrueBlock != region[2] || nullBr.FalseBlock != region[1] {
+			t.Fatal("field access not dominated by null guard")
 		}
-		if _, ok := br.FalseBlock.Instructions[0].(*ThrowInst); !ok {
-			t.Fatal("missing address failure")
+		if _, ok := nullBr.FalseBlock.Instructions[0].(*ThrowInst); !ok {
+			t.Fatal("missing null address failure")
+		}
+		alignBr := region[2].Terminator.(*BranchTerminator)
+		if alignBr.TrueBlock != region[4] || alignBr.FalseBlock != region[3] {
+			t.Fatal("field access not dominated by alignment guard")
+		}
+		if _, ok := alignBr.FalseBlock.Instructions[0].(*ThrowInst); !ok {
+			t.Fatal("missing alignment address failure")
 		}
 	}
 }

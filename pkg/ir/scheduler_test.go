@@ -228,3 +228,47 @@ func TestFutureCheckSharesValidatedLookup(t *testing.T) {
 		delete(empty.Functions, name)
 	}
 }
+
+func TestFutureDetachedOwners(t *testing.T) {
+	p := NewProgram("detached")
+	linked, err := LinkFutureDetached(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"__joss_future_detach",
+		"__joss_future_report_detached",
+		"__joss_future_report_aborted",
+		"__joss_future_write_stderr",
+	}
+	if len(p.Functions) != 0 || len(linked.Functions) != len(want) {
+		t.Fatalf("unexpected detached linkage: %v", linked.Functions)
+	}
+	if again, err := LinkFutureDetached(linked); err != nil || again != linked {
+		t.Fatalf("detached relink: %v", err)
+	}
+	abortOnly, err := LinkFutureAbortReport(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(abortOnly.Functions) != 2 {
+		t.Fatalf("unexpected abort-only linkage: %v", abortOnly.Functions)
+	}
+	combined, err := LinkFutureDetached(abortOnly)
+	if err != nil || len(combined.Functions) != len(want) || combined.Functions["__joss_future_report_aborted"] != abortOnly.Functions["__joss_future_report_aborted"] {
+		t.Fatalf("detached reuse of abort report failed: %v", err)
+	}
+	for _, name := range want {
+		fn := linked.Functions[name]
+		if fn == nil || fn.SourceFile != futureControlSource {
+			t.Fatalf("unexpected owner for %s: %v", name, fn)
+		}
+		for _, alias := range []string{name, "fn_" + name} {
+			p.Functions[alias] = NewFunction(alias, TypeI64)
+			if _, err := LinkFutureDetached(p); err == nil {
+				t.Fatalf("accepted forged %s", alias)
+			}
+			delete(p.Functions, alias)
+		}
+	}
+}

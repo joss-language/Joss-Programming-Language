@@ -1314,10 +1314,12 @@ public func __joss_open_environment(string $encoded, string $password) : string 
     array<int> $aad = []
     array<int> $plain = $gcm->open($nonce, $aad, $sealed)
     JossBuffer $buffer = new JossBuffer(count($plain) + 1)
+    defer {
+        $buffer->free()
+    }
     foreach ($plain as $value) {
         $buffer->appendByte($value)
     }
     string $text = $buffer->toString()
-    $buffer->free()
     return $text
 }

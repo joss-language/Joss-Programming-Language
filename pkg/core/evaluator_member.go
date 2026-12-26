@@ -350,6 +350,28 @@ func (r *Runtime) evaluateMember(me *parser.MemberExpression) interface{} {
 		}
 	}
 
+	// Support Future methods ($future->wait(), $future->cancel())
+	if future, ok := left.(*Future); ok && future != nil {
+		switch me.Property.Value {
+		case "wait":
+			return func(args []interface{}) interface{} {
+				if len(args) != 0 {
+					panic(&JossError{Type: "ArgumentError", Message: "Future::wait() no acepta argumentos", File: r.CurrentFile, Line: me.Property.Token.Line})
+				}
+				result, _ := r.callBuiltinAsync("await", []interface{}{future})
+				return result
+			}
+		case "cancel":
+			return func(args []interface{}) interface{} {
+				if len(args) != 0 {
+					panic(&JossError{Type: "ArgumentError", Message: "Future::cancel() no acepta argumentos", File: r.CurrentFile, Line: me.Property.Token.Line})
+				}
+				result, _ := r.callBuiltinAsync("cancel", []interface{}{future})
+				return result
+			}
+		}
+	}
+
 	instance, ok := left.(*Instance)
 	if !ok || instance == nil {
 		if ident, ok := me.Left.(*parser.Identifier); ok {

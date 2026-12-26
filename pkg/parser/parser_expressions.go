@@ -1070,7 +1070,7 @@ func isIdentifierOrKeyword(t TokenType) bool {
 	switch t {
 	case FUNCTION, VAR, TRUE, FALSE, RETURN, PRINT, ECHO, CLASS, STRUCT, INIT,
 		NEW, FOREACH, AS, THIS, ISSET, EMPTY, BREAK,
-		CONTINUE, WHILE, DO, TRY, CATCH, THROW, EXTENDS, IF, ELSE, MATCH, DEFAULT, ASYNC, AWAIT, RECORD,
+		CONTINUE, WHILE, DO, TRY, CATCH, THROW, EXTENDS, IF, ELSE, MATCH, DEFAULT, ASYNC, GO, AWAIT, RECORD,
 		INTERFACE, IMPLEMENTS, ABSTRACT, ENUM, CASE, IS, INSTANCEOF, SELECT, YIELD, UNSAFE:
 		return true
 	}
@@ -1104,6 +1104,50 @@ func (p *Parser) parseAsyncExpression() Expression {
 		Token:     Token{Type: IDENT, Literal: "async", Line: tok.Line},
 		Function:  &Identifier{Token: Token{Type: IDENT, Literal: "async", Line: tok.Line}, Value: "async"},
 		Arguments: []Expression{exp},
+	}
+}
+
+func (p *Parser) parseGoExpression() Expression {
+	tok := p.curToken
+	if p.peekToken.Type == LBRACE {
+		p.nextToken() // move to {
+		block := p.parseBlockStatement()
+		fn := &FunctionLiteral{
+			Token:      Token{Type: FUNCTION, Literal: "func", Line: tok.Line, Column: tok.Column},
+			Parameters: []*Parameter{},
+			Body:       block,
+		}
+		return &CallExpression{
+			Token:     tok,
+			Function:  &Identifier{Token: Token{Type: IDENT, Literal: "async", Line: tok.Line, Column: tok.Column}, Value: "async"},
+			Arguments: []Expression{fn},
+		}
+	}
+	if p.peekToken.Type == LPAREN {
+		p.addError(tok, "'go' requiere una llamada o un bloque 'go fn(...)' o 'go { ... }'; 'go(...)' no es válido.")
+		return nil
+	}
+	p.nextToken()
+	exp := p.parseExpression(LOWEST)
+	if exp == nil {
+		return nil
+	}
+	if _, ok := exp.(*CallExpression); !ok {
+		p.addError(tok, "'go' requiere una llamada a función o método, o un bloque 'go { ... }'.")
+		return nil
+	}
+	fn := &FunctionLiteral{
+		Token:      Token{Type: FUNCTION, Literal: "func", Line: tok.Line, Column: tok.Column},
+		Parameters: []*Parameter{},
+		Body: &BlockStatement{
+			Token:      tok,
+			Statements: []Statement{&ReturnStatement{Token: tok, ReturnValue: exp}},
+		},
+	}
+	return &CallExpression{
+		Token:     tok,
+		Function:  &Identifier{Token: Token{Type: IDENT, Literal: "async", Line: tok.Line, Column: tok.Column}, Value: "async"},
+		Arguments: []Expression{fn},
 	}
 }
 

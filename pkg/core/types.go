@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"sync"
@@ -332,10 +333,14 @@ type BoundMethod struct {
 
 // Future represents an asynchronous computation
 type Future struct {
-	done    chan bool
-	result  interface{}
-	failure interface{}
-	cancel  context.CancelFunc
+	done     chan bool
+	result   interface{}
+	failure  interface{}
+	cancel   context.CancelFunc
+	mu       sync.Mutex
+	detached bool
+	errOut   io.Writer
+	finished bool
 }
 
 // EnumValue represents an individual case instance of an enum
@@ -403,6 +408,38 @@ func (f *Future) Cancel() {
 	if f != nil && f.cancel != nil {
 		f.cancel()
 	}
+}
+
+func formatTaskError(errVal interface{}) string {
+	if errVal == nil {
+		return "unknown error"
+	}
+	return fmt.Sprintf("%v", errVal)
+}
+
+// Detach marks a Future as fire-and-forget so its failure is reported to errOut
+// and its retained payload is cleared once the task completes.
+func (f *Future) Detach(errOut io.Writer) {
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	if f.finished {
+		errVal := f.failure
+		f.failure = nil
+		f.result = nil
+		f.mu.Unlock()
+		if errVal != nil {
+			if errOut == nil {
+				errOut = os.Stderr
+			}
+			fmt.Fprintf(errOut, "[JOSS-TASK-ERR] %v\n", formatTaskError(errVal))
+		}
+		return
+	}
+	f.detached = true
+	f.errOut = errOut
+	f.mu.Unlock()
 }
 
 // Cout represents standard output stream

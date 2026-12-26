@@ -1,6 +1,6 @@
 # Plan en modo subagentes: `go`, propiedad/préstamo estilo Rust y `unsafe` verificado
 
-> **Estado:** Listo para ejecutar (sin iniciar)  
+> **Estado:** Completado  
 > **Coordinación:** `main` (sin ramas secundarias según `AGENTS.md`)  
 > **Tiempo estimado en modo subagentes:** ~5–9 horas efectivas (1 día enfocado)  
 > **Dependencias críticas:** No modificar `std/compiler/native/` (hash `JOSS-SEED-002`) y no ejecutar compilaciones/tests pesados en paralelo entre subagentes.
@@ -108,3 +108,13 @@ go run ./tools/docsi18n --check
 ## Prompt de arranque sugerido (para futura sesión)
 
 > Lee `AGENTS.md` y `planes/PLAN_OWNERSHIP_UNSAFE_GO.md`. Ejecuta la **Fase 1 (`go myFunction()`)** en `main` usando subagentes paralelos siguiendo estrictamente la tabla de exclusividad de archivos. No toques `std/compiler/native/`. Corre la puerta de salida antes de pasar a la Fase 2.
+
+---
+
+## Resumen de implementación (3 fases completadas)
+
+- **Fase 1 (`go` y seguridad de envío):** Implementación de la palabra clave `go` (modos *fire-and-forget* y handle capturable `Future`), gestión limpia de tareas descartadas en `std/mem/future_start.joss` y `std/mem/future_control.joss`, y diagnóstico `JOSS-MEM-SEND-001` contra captura de `ref`, préstamos o vistas activas, punteros crudos `*T` y `own<T>` sin `move`.
+- **Fase 2 (Propiedad, préstamos y RAII):** Endurecimiento de `pkg/analyzer/ownership.go` con no-escape de préstamos y vistas (`JOSS-MEM-LIFE-001`), seguimiento de movimientos parciales por campo (`movedFields`), bloqueo de mutación/transferencia bajo préstamo de lectura activo (`sharedLoanSource`) y verificación de liberación RAII en salidas tempranas (`return`, `throw`, `break`, `continue`).
+- **Fase 3 (`unsafe` verificado):** Mantenimiento de reglas de propiedad/préstamo y detección de escape de punteros crudos `*T` (`JOSS-MEM-UNSAFE-001`) en `pkg/analyzer/manual_memory.go` y `pkg/analyzer/ownership.go`, refinamiento de nulabilidad no-nula (`pointerNullability` / `refinePointerNullability`), separación de guardas IR `null_pointer_deref` y `unaligned_pointer_deref` en `pkg/ir/lower_pointer.go` (`JOSS-MEM-011`), pruebas en `pkg/analyzer/ownership_test.go` (`TestAnalyzer_CheckedUnsafeKeepsBorrowRules`) y `tests/native/checked_unsafe_test.go` (`TestNative_CheckedUnsafeSafeLoadStoreAndNullPanic`, `TestNative_CheckedUnsafeUnalignedPointerPanic`, `TestNative_StdMemAndNetContracts`), y documentación `es`/`en`/`pt` en `DIAGNOSTICOS.md`.
+- **Restricciones y cierre:** `std/compiler/native/**` no fue modificado (`JOSS-SEED-002` preservado). El cierre total en CI de GitHub queda pendiente hasta la verificación del push.
+

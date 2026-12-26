@@ -232,6 +232,17 @@ func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[strin
 			}
 		}
 	}
+	if programUsesAny(prog, "__joss_future_detach", "fn___joss_future_detach", "__joss_future_report_detached", "fn___joss_future_report_detached") {
+		prog, err = ir.LinkFutureDetached(prog)
+		if err != nil {
+			return nil, err
+		}
+	} else if programUsesAny(prog, "__joss_future_report_aborted", "fn___joss_future_report_aborted") {
+		prog, err = ir.LinkFutureAbortReport(prog)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if programUsesAny(prog, "Socket_tcp", "fn_Socket_tcp", "Socket_tls", "fn_Socket_tls") {
 		prog, err = ir.LinkDial(prog)
 		if err != nil {
@@ -363,7 +374,7 @@ func linkImageLibraries(prog *ir.Program, target Target, seedTables ...map[strin
 }
 
 func usesFutureCompletion(prog *ir.Program) bool {
-	return programUsesAny(prog, "fn_async") && programUsesAny(prog, "fn_await")
+	return programUsesAny(prog, "fn_async") && programUsesAny(prog, "fn_await", "__joss_future_detach", "fn___joss_future_detach")
 }
 
 func usesCancellableTasks(prog *ir.Program) bool {

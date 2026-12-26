@@ -755,6 +755,9 @@ func (l *Lowerer) lowerStatement(stmt parser.Statement) error {
 		return nil
 
 	case *parser.ExpressionStatement:
+		if s.Token.Type == parser.GO {
+			return l.lowerGoDetachedStatement(s)
+		}
 		if l.OptLevel > 0 {
 			if ternary, ok := s.Expression.(*parser.TernaryExpression); ok {
 				return l.lowerTernaryStatement(ternary)
@@ -2254,11 +2257,11 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		l.guardWordAddress(ptrVal, e.Token.Line)
 		elemT := TypeI64
 		if ptrVal.Type().Kind == TypeKindPtr && ptrVal.Type().Elem != nil {
 			elemT = *ptrVal.Type().Elem
 		}
+		l.guardTypedPointer(ptrVal, elemT, e.Token.Line)
 		dest := l.currentFn.NewTemp(elemT, "deref")
 		l.currBlock.AddInstruction(&LoadInst{Dest: dest, Ptr: ptrVal})
 		return dest, nil
@@ -2950,6 +2953,12 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 		if receiverObj != nil && (resolvedMethodStmt == nil || !resolvedMethodStmt.IsStatic) {
 			args = append(args, receiverObj)
 		}
+		var goMovedSlots []Value
+		if e.Token.Type == parser.GO && len(e.Arguments) == 1 {
+			if fn, ok := e.Arguments[0].(*parser.FunctionLiteral); ok {
+				goMovedSlots = l.collectGoMovedOwnerSlots(fn)
+			}
+		}
 		provided, err := l.lowerArguments(e.Arguments, calleeName == "async" && receiverObj == nil)
 		if err != nil {
 			return nil, err
@@ -3181,6 +3190,31 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			isBuiltin = false
 			isPrimitive = false
 			targetID = "Session::" + strings.TrimPrefix(calleeName, "Session_")
+		}
+
+		if member, ok := e.Function.(*parser.MemberExpression); ok && member.Property != nil && receiverObj != nil && len(e.Arguments) == 0 {
+			mName := member.Property.Value
+			if (mName == "wait" || mName == "cancel") && receiverObj.Type().Kind == TypeKindPtr && receiverObj.Type().Elem != nil {
+				futureType, knownFuture := l.futureReceivers[receiverObj.Type().Elem]
+				if receiverObj.Type().Elem.Name == "Future" || knownFuture {
+					if mName == "wait" {
+						candidate := receiverObj
+						waitRetType := TypeMixed
+						if knownFuture {
+							waitRetType = futureType
+						} else {
+							checked := l.currentFn.NewTemp(PtrType(StructType("Future", nil)), "checked_future")
+							l.currBlock.AddInstruction(&CallRuntimeInst{Dest: checked, Func: "fn___joss_future_checked", Args: []Value{l.boxIfMixed(candidate, TypeMixed)}})
+							candidate = checked
+						}
+						dest := l.currentFn.NewTemp(waitRetType, "call_ret")
+						l.currBlock.AddInstruction(&CallBuiltinInst{Dest: dest, BuiltinID: "await", Args: []Value{candidate}})
+						return dest, nil
+					}
+					l.currBlock.AddInstruction(&CallBuiltinInst{BuiltinID: "cancel", Args: []Value{receiverObj}})
+					return NewConstInt(0, TypeVoid), nil
+				}
+			}
 		}
 
 		isBlueprintCall := false
@@ -3585,6 +3619,9 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 					BuiltinID: calleeName,
 					Args:      unboxedArgs,
 				})
+				if len(goMovedSlots) > 0 && calleeName == "async" {
+					l.disarmMovedSlots(goMovedSlots)
+				}
 			}
 		} else if isPrimitive {
 			parts := strings.Split(targetID, "::")
@@ -3835,11 +3872,16 @@ func (l *Lowerer) lowerExpression(expr parser.Expression) (Value, error) {
 			if ptrErr != nil {
 				return nil, ptrErr
 			}
-			l.guardWordAddress(ptr, deref.Token.Line)
+			elemT := TypeI64
+			hasElem := ptr.Type().Kind == TypeKindPtr && ptr.Type().Elem != nil
+			if hasElem {
+				elemT = *ptr.Type().Elem
+			}
+			l.guardTypedPointer(ptr, elemT, deref.Token.Line)
 			storeVal := val
-			if ptr.Type().Kind == TypeKindPtr && ptr.Type().Elem != nil {
-				storeVal = l.boxIfMixed(storeVal, *ptr.Type().Elem)
-				storeVal = l.unboxIfTyped(storeVal, *ptr.Type().Elem)
+			if hasElem {
+				storeVal = l.boxIfMixed(storeVal, elemT)
+				storeVal = l.unboxIfTyped(storeVal, elemT)
 			}
 			l.currBlock.AddInstruction(&StoreInst{Val: storeVal, Ptr: ptr})
 			return val, nil
@@ -4033,7 +4075,50 @@ func (l *Lowerer) lowerClosureWithReceiver(e *parser.FunctionLiteral, resultABI 
 	return l.lowerClosureBody(e, resultABI, boxCaptureless, owner, false)
 }
 
+func (l *Lowerer) lowerGoDetachedStatement(s *parser.ExpressionStatement) error {
+	call, ok := s.Expression.(*parser.CallExpression)
+	if !ok || len(call.Arguments) != 1 {
+		_, err := l.lowerExpression(s.Expression)
+		return err
+	}
+	fn, ok := call.Arguments[0].(*parser.FunctionLiteral)
+	if !ok {
+		_, err := l.lowerExpression(s.Expression)
+		return err
+	}
+	if l.prog.RuntimeRequirements == nil {
+		l.prog.RuntimeRequirements = make(map[string]bool)
+	}
+	l.prog.RuntimeRequirements["mixed_throw"] = true
+	movedSlots := l.collectGoMovedOwnerSlots(fn)
+	closureVal, err := l.lowerClosureBodyWithCatch(fn, TypeMixed, false, "", false, true)
+	if err != nil {
+		return err
+	}
+	retType := PtrType(StructType("Future", nil))
+	if l.futureReceivers == nil {
+		l.futureReceivers = make(map[*Type]Type)
+	}
+	l.futureReceivers[retType.Elem] = TypeMixed
+	futureVal := l.currentFn.NewTemp(retType, "go_future")
+	l.currBlock.AddInstruction(&CallBuiltinInst{
+		Dest:      futureVal,
+		BuiltinID: "async",
+		Args:      []Value{closureVal},
+	})
+	l.disarmMovedSlots(movedSlots)
+	l.currBlock.AddInstruction(&CallRuntimeInst{
+		Func: "fn___joss_future_detach",
+		Args: []Value{futureVal},
+	})
+	return nil
+}
+
 func (l *Lowerer) lowerClosureBody(e *parser.FunctionLiteral, resultABI Type, boxCaptureless bool, owner string, producer bool) (Value, error) {
+	return l.lowerClosureBodyWithCatch(e, resultABI, boxCaptureless, owner, producer, false)
+}
+
+func (l *Lowerer) lowerClosureBodyWithCatch(e *parser.FunctionLiteral, resultABI Type, boxCaptureless bool, owner string, producer bool, catchDetached bool) (Value, error) {
 	closureID := l.closureCounter
 	l.closureCounter++
 	closureName := fmt.Sprintf("__closure_%d", closureID)
@@ -4123,7 +4208,40 @@ func (l *Lowerer) lowerClosureBody(e *parser.FunctionLiteral, resultABI Type, bo
 	}
 
 	if e.Body != nil {
-		if err := l.lowerCallableBody(e.Body, e.Parameters, producer); err != nil {
+		var bodyErr error
+		if catchDetached {
+			tcID := l.tryCatchCount
+			l.tryCatchCount++
+			entryBlock := l.currBlock
+			startTryIdx := len(fn.Blocks)
+			tryBlock := fn.NewBlock(fmt.Sprintf("go_try_%d", tcID))
+			l.currBlock = tryBlock
+			bodyErr = l.lowerCallableBody(e.Body, e.Parameters, producer)
+			if bodyErr == nil {
+				tryBlocks := l.finishTryCatchRegion(startTryIdx, fmt.Sprintf("go_try_exit_%d", tcID))
+				fn.Blocks = fn.Blocks[:startTryIdx]
+				catchVarPtr := fn.NewTemp(PtrType(TypeMixed), "__joss_go_err_ptr")
+				fn.EntryBlock.AddInstruction(&AllocaInst{Dest: catchVarPtr, AllocType: TypeMixed})
+				catchBlock := fn.NewBlock(fmt.Sprintf("go_catch_%d", tcID))
+				fn.Blocks = fn.Blocks[:startTryIdx]
+				errVal := fn.NewTemp(TypeMixed, "go_err")
+				catchBlock.AddInstruction(&LoadInst{Dest: errVal, Ptr: catchVarPtr})
+				catchBlock.AddInstruction(&CallRuntimeInst{Func: "fn___joss_future_report_detached", Args: []Value{errVal}})
+				catchBlock.SetTerminator(&ReturnTerminator{Val: NewConstNull(retType)})
+				entryBlock.AddInstruction(&TryCatchInst{
+					ID:          tcID,
+					TryBlocks:   tryBlocks,
+					CatchVar:    "__joss_go_err",
+					CatchVarPtr: catchVarPtr,
+					CatchBlocks: []*BasicBlock{catchBlock},
+				})
+				entryBlock.SetTerminator(&ReturnTerminator{Val: NewConstNull(retType)})
+				l.currBlock = entryBlock
+			}
+		} else {
+			bodyErr = l.lowerCallableBody(e.Body, e.Parameters, producer)
+		}
+		if bodyErr != nil {
 			l.currentFn = savedFn
 			l.currBlock = savedBlock
 			l.varLocals = savedLocals
@@ -4131,7 +4249,7 @@ func (l *Lowerer) lowerClosureBody(e *parser.FunctionLiteral, resultABI Type, bo
 			l.currentFnStmts = savedFnStmts
 			l.activeClosureCaptured = savedClosureCaptured
 			l.activeClosureEnv = savedClosureEnv
-			return nil, err
+			return nil, bodyErr
 		}
 	}
 

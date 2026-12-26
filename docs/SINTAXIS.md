@@ -13,7 +13,7 @@ Las palabras reservadas se obtienen de `parser.KeywordNames()` (`pkg/parser/toke
 
 ```text
 Init abstract as async await break case catch class const continue default defer do echo empty
-enum extends extern false foreach func guard implements instanceof interface is isset let match new nil null print private
+enum extends extern false foreach func go guard implements instanceof interface is isset let match new nil null print private
 protected public record ref return select static struct this throw true try unsafe while yield
 ```
 
@@ -187,6 +187,7 @@ cuerpo (función/ciclo) delimita un bloque.
 - Al lanzar un entero, un booleano, un `float` o un `decimal`, el manejador recibe el valor con su tipo original. Por ejemplo, `throw false` y `throw 0` se distinguen de `null` incluso después de relanzar el valor.
 - `return [expresión]`: sale del callable.
 - `async { ... }`: crea un `Future`; se recoge con `await($futuro)` o `await $futuro`.
+- `go fn(...)`, `go { ... }`, `var $task = go fn(...)`: lanza una tarea concurrente en segundo plano; como sentencia descartada (*fire-and-forget*) informa errores no capturados en `stderr` con `[JOSS-TASK-ERR]`, y como expresión devuelve un `Future` recogible con `await`, `->wait()` o cancelable con `cancel`. Exige `move` explícito para `own<T>` y rechaza `ref`, préstamos o punteros crudos (`JOSS-MEM-SEND-001`).
 - `select { case ... default: ... }`: multiplexación sobre canales.
 - `yield [clave =>] valor`: emisión perezosa en funciones generadoras.
 - `Console::*`: módulo nativo para colores ANSI (`Console::green`, `Console::red`, `Console::bold`, etc.).
