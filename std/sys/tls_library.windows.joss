@@ -4,16 +4,69 @@ private func GetProcAddress(int $lib, string $name): int
 private func FreeLibrary(int $lib): int
 }
 
-private func __joss_ssl_open(): int {
-    int $lib = LoadLibraryA(__joss_ssl_library_name())
-    return $lib != 0 ? $lib : LoadLibraryA("libssl-3.dll")
+extern "win64" library "crypt32.dll" {
+private func CertOpenSystemStoreA(int $hProv, string $szSubsystemProtocol): int
+private func CertEnumCertificatesInStore(int $hCertStore, int $pPrevCertContext): int
+private func CertCloseStore(int $hCertStore, int $dwFlags): int
 }
 
-public func __joss_ssl_address(int $lib, string $name): int {
+private func __joss_ssl_open(): int {
+    int $lib = LoadLibraryA(__joss_ssl_library_name(0))
+    ($lib == 0) ? {
+        $lib = LoadLibraryA(__joss_ssl_library_name(1))
+    }
+    ($lib == 0) ? {
+        $lib = LoadLibraryA(__joss_ssl_library_name(2))
+    }
+    return $lib != 0 ? $lib : LoadLibraryA(__joss_ssl_library_name(3))
+}
+
+public func __joss_crypto_open() : int {
+    int $lib = LoadLibraryA(__joss_crypto_library_name(0))
+    ($lib == 0) ? {
+        $lib = LoadLibraryA(__joss_crypto_library_name(1))
+    }
+    ($lib == 0) ? {
+        $lib = LoadLibraryA(__joss_crypto_library_name(2))
+    }
+    return $lib != 0 ? $lib : LoadLibraryA(__joss_crypto_library_name(3))
+}
+
+public func __joss_ssl_address(int $lib, string $name) : int {
     return GetProcAddress($lib, $name)
 }
 
-private func __joss_ssl_unload(int $lib): void {
+public func __joss_system_cert_store_open() : int {
+    return CertOpenSystemStoreA(0, "ROOT")
+}
+
+public func __joss_system_cert_store_next(int $store, int $prev) : int {
+    return CertEnumCertificatesInStore($store, $prev)
+}
+
+public func __joss_system_cert_store_close(int $store): int {
+    return CertCloseStore($store, 0)
+}
+
+public func __joss_system_cert_scratch_alloc(): int {
+    int $heap = GetProcessHeap()
+    guard ($heap != 0) : {
+        return 0
+    }
+    return HeapAlloc($heap, 8, 8)
+}
+
+public func __joss_system_cert_scratch_free(int $ptr): void {
+    guard ($ptr != 0) : {
+        return
+    }
+    int $heap = GetProcessHeap()
+    ($heap != 0) ? {
+        HeapFree($heap, 0, $ptr)
+    }
+}
+
+public func __joss_ssl_unload(int $lib) : void {
     (FreeLibrary($lib) == 0) ? {
         throw "Unable to unload OpenSSL"
     }

@@ -139,14 +139,9 @@ func ResolvePort(envMap map[string]string) string {
 	if val := os.Getenv("PORT"); val != "" {
 		return val
 	}
-	if val := os.Getenv("JOSS_PORT"); val != "" {
-		return val
-	}
 	if envMap != nil {
-		for _, key := range []string{"PORT", "JOSS_PORT", "APP_PORT", "SERVER_PORT"} {
-			if val, ok := envMap[key]; ok && val != "" {
-				return val
-			}
+		if val, ok := envMap["PORT"]; ok && val != "" {
+			return val
 		}
 	}
 	return "8000"

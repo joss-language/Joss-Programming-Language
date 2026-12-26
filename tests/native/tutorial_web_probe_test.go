@@ -159,7 +159,7 @@ func TestNativeWebApp_TutorialWeb_LiveHTTP(t *testing.T) {
 	cmd := exec.CommandContext(ctx, outExe)
 	port := strconv.Itoa(allocFreePort(t))
 	addr := net.JoinHostPort("127.0.0.1", port)
-	cmd.Env = append(os.Environ(), "HOST=127.0.0.1", "PORT="+port)
+	cmd.Env = append(os.Environ(), "HOST=127.0.0.1", "PORT="+port, "JOSS_VERBOSE_METRICS=1")
 	var outBuf bytes.Buffer
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &outBuf

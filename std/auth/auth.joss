@@ -53,10 +53,6 @@ public func __joss_host_Auth_enabledSocialProviders(): array<string> {
     }
     string $xClientId = trim(env("X_CLIENT_ID"))
     string $xClientSecret = trim(env("X_CLIENT_SECRET"))
-    ($xClientId == "") ? {
-        $xClientId = trim(env("TWITTER_CLIENT_ID"))
-        $xClientSecret = trim(env("TWITTER_CLIENT_SECRET"))
-    }
     ($xClientId != "" && $xClientSecret != "") ? {
         $enabled [] = "x"
     }
@@ -298,7 +294,7 @@ public static func databaseReady() : bool {
     return __joss_db_is_connected()
 }
 
-private static func jwtSecret() : string {
+private static func jwtSecret(): string {
     string $s = trim(env("JWT_SECRET"))
     ($s == "") ? {
         $s = trim(env("APP_KEY"))
@@ -506,7 +502,7 @@ public static func socialRedirect(mixed $provider, mixed $redirectUri = "", mixe
     string $clientId = trim(env($idKey, ""))
     ($norm == "x" || $norm == "twitter") ? {
         $norm = "x"
-        $clientId = trim(env("X_CLIENT_ID", env("TWITTER_CLIENT_ID", "")))
+        $clientId = trim(env("X_CLIENT_ID", ""))
     }
     ($clientId == "") ? {
         return ""
@@ -571,10 +567,6 @@ public static func socialCallback(mixed $provider, mixed $code, mixed $redirectU
     }
     string $clientId = trim(env(strtoupper($norm) . "_CLIENT_ID", ""))
     string $clientSecret = trim(env(strtoupper($norm) . "_CLIENT_SECRET", ""))
-    ($norm == "x" && $clientId == "") ? {
-        $clientId = trim(env("TWITTER_CLIENT_ID", ""))
-        $clientSecret = trim(env("TWITTER_CLIENT_SECRET", ""))
-    }
     ($clientId == "" || $clientSecret == "" || trim(strval($code)) == "") ? {
         $res->error = "Credenciales OAuth no configuradas para " . $norm
         return $res

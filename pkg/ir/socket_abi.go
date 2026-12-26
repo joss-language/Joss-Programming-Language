@@ -121,6 +121,14 @@ func EmitSocketRuntime(prog *Program, osName, arch string, cancellable bool, ref
 			graph.LiveFiles[candidates] = true
 			graph.LiveFunctions["__joss_ssl_library_name"] = true
 			graph.LiveFunctions["__joss_ssl_address"] = true
+			graph.LiveFunctions["__joss_ssl_load_system_store"] = true
+			graph.LiveFunctions["__joss_crypto_open"] = true
+			graph.LiveFunctions["__joss_crypto_library_name"] = true
+			graph.LiveFunctions["__joss_system_cert_store_open"] = true
+			graph.LiveFunctions["__joss_system_cert_store_next"] = true
+			graph.LiveFunctions["__joss_system_cert_store_close"] = true
+			graph.LiveFunctions["__joss_system_cert_scratch_alloc"] = true
+			graph.LiveFunctions["__joss_system_cert_scratch_free"] = true
 		}
 		if graph.LiveFiles[socketWindowsEvents] {
 			if graph.LiveFunctions["__joss_worker_tls"] {

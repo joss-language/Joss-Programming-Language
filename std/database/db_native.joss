@@ -104,7 +104,7 @@ private func __joss_db_ensure_connected() : bool {
         JossDbState::$initialized = true
     }
     string $drv = __joss_database_configured_dialect()
-    string $dbPath = env("DB_DATABASE", env("DB_PATH", ""))
+    string $dbPath = env("DB_PATH", "")
     (($drv == "" && strlen($dbPath) == 0 && file_exists("database.sqlite"))) ? {
         $drv = "sqlite"
         $dbPath = "database.sqlite"
@@ -115,27 +115,27 @@ private func __joss_db_ensure_connected() : bool {
     (($drv == "mysql")) ? {
         JossDbState::selectDriver("mysql")
         string $host = env("DB_HOST", "127.0.0.1")
-        string $user = env("DB_USER", env("DB_USERNAME", "root"))
-        string $pass = env("DB_PASS", env("DB_PASSWORD", ""))
-        string $dbName = env("DB_NAME", env("DB_DATABASE", ""))
+        string $user = env("DB_USER", "root")
+        string $pass = env("DB_PASS", "")
+        string $dbName = env("DB_NAME", "")
         JossDbState::setConnected(__joss_mysql_connect($host, $user, $pass, $dbName))
         return($dbScope != null ? $dbScope->connected : JossDbState::$connected)
     }
     ($drv == "postgres") ? {
         JossDbState::selectDriver("postgres")
         string $host = env("DB_HOST", "127.0.0.1")
-        string $user = env("DB_USER", env("DB_USERNAME", "postgres"))
-        string $password = env("DB_PASS", env("DB_PASSWORD", ""))
-        string $database = env("DB_NAME", env("DB_DATABASE", $user))
+        string $user = env("DB_USER", "postgres")
+        string $password = env("DB_PASS", "")
+        string $database = env("DB_NAME", $user)
         JossDbState::setConnected(__joss_postgres_connect($host, $user, $password, $database))
         return($dbScope != null ? $dbScope->connected : JossDbState::$connected)
     }
     ($drv == "sqlsrv") ? {
         JossDbState::selectDriver("sqlsrv")
         string $host = env("DB_HOST", "127.0.0.1")
-        string $user = env("DB_USER", env("DB_USERNAME", "sa"))
-        string $password = env("DB_PASS", env("DB_PASSWORD", ""))
-        string $database = env("DB_NAME", env("DB_DATABASE", "master"))
+        string $user = env("DB_USER", "sa")
+        string $password = env("DB_PASS", "")
+        string $database = env("DB_NAME", "master")
         JossDbState::setConnected(__joss_sqlserver_connect($host, $user, $password, $database))
         return($dbScope != null ? $dbScope->connected : JossDbState::$connected)
     }

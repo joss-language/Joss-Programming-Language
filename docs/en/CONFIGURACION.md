@@ -19,7 +19,7 @@ JWT_SECRET="secreto-largo-y-unico"
 APP_KEY="clave-larga-y-unica"
 ```
 
-`PREFIX` is the canonical key;`DB_PREFIX` is retained as an alias.
+`PREFIX` is the sole key for the table prefix. Retired aliases (`DB_PREFIX`, `DB_CONNECTION`, `DB_DRIVER`, `DB_MOTOR`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `DEBUG`, `CORS_ALLOWED_ORIGINS`, `SMTP_*`, `TWITTER_CLIENT_*`, `JOSS_PORT`, `HOST`, `JOSS_HOST`) are no longer accepted. The server bind host is chosen automatically (`127.0.0.1` in development/hot-reload/desktop and `0.0.0.0` in production/standalone).
 
 ## Databases
 
@@ -86,8 +86,28 @@ CORS_WEB="https://app.example.com"
 
 - `file` is the default session driver and persists reboots.`memory` is explicitly volatile.
 - `SESSION_DRIVER="redis"` stores web sessions in Redis instead of disk.
+- `SESSION_TTL_SECONDS`, `SESSION_GUEST_TTL_SECONDS`, `SESSION_MAX_ENTRIES`, and `SESSION_SECURE` control session expiration, in-memory entry limits, and the cookie `Secure` flag.
+- `JWT_TTL_SECONDS` sets JWT token expiration in seconds.
+- `TRUST_PROXY="true"` enables reading the real client IP from `X-Forwarded-For` behind a reverse proxy.
+- `JOSS_HTTP_WORKERS` sets the number of concurrent HTTP workers; `JOSS_HTTP_SERIAL="1"` forces serial request handling.
+- `JOSS_DEBUG_ROUTES="1"` prints detailed registered route information at startup.
 - TLS certificate and key must be configured together.
 - `CORS_WEB=*` allows any origin without credentials;a comma separated list creates an exact whitelist.
+
+## Observability and memory
+
+- `JOSS_VERBOSE_METRICS="1"`: always prints the full telemetry line (CPU/RAM/GC/SQL/HTTP) and periodic `[CPU]` windows even when there are no anomalies. Without it, logs stay compact and emit structured JSON automatically only on anomalies or `5xx` errors.
+- `JOSS_MEM_PROFILE="1"`: enables detailed memory profiling.
+- `MEMORY_WARN_MB`: MiB threshold for emitting memory usage warnings.
+- `MEMORY_AUTO_TRIM_MB`: MiB threshold for triggering automatic memory trimming.
+
+## Storage (OCI), Mail, OAuth, and IndexNow
+
+- **Storage**: `STORAGE` (`local` or `OCI`). For OCI Object Storage: `OCI_REGION`, `OCI_NAMESPACE`, `OCI_BUCKET_NAME`, `OCI_TENANCY_ID`, `OCI_USER_ID`, `OCI_FINGERPRINT`, `OCI_PRIVATE_KEY_PATH`, and `OCI_PUBLIC_URL`.
+- **Mail (SMTP)**: `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, and `MAIL_FROM_ADDRESS`.
+- **Social OAuth**: `GOOGLE_CLIENT_ID`, `GITHUB_CLIENT_ID`, `FACEBOOK_CLIENT_ID`, `APPLE_CLIENT_ID`, `MICROSOFT_CLIENT_ID`, `TWITCH_CLIENT_ID`, `YAHOO_CLIENT_ID`, `X_CLIENT_ID`, and their corresponding `*_CLIENT_SECRET` keys.
+- **IndexNow**: `INDEXNOW_KEY` and `INDEXNOW_ENDPOINT`.
+- **CLI and plugins**: `JOSS_LANG`, `JOSS_LOG_FILE`, `JOSS_PUB_CACHE_DIR`, `JOSS_PLUGINS_PATH`, and `PUB_REGISTRY_URL`.
 
 ## Redis and Distributed Cache
 

@@ -93,14 +93,8 @@ public func __joss_host_SmtpClient_send(string $to, string $subject, string $bod
     (strlen($to) == 0) ? {
         return false
     }
-    string $host = env("MAIL_HOST", "")
-    (strlen($host) == 0) ? {
-        $host = env("SMTP_HOST", "127.0.0.1")
-    }
-    string $portStr = env("MAIL_PORT", "")
-    (strlen($portStr) == 0) ? {
-        $portStr = env("SMTP_PORT", "25")
-    }
+    string $host = env("MAIL_HOST", "127.0.0.1")
+    string $portStr = env("MAIL_PORT", "25")
     int $port = intval($portStr)
     ($port <= 0) ? {
         $port = 25
@@ -110,13 +104,7 @@ public func __joss_host_SmtpClient_send(string $to, string $subject, string $bod
         $from = "noreply@joss.local"
     }
     string $user = env("MAIL_USERNAME", "")
-    (strlen($user) == 0) ? {
-        $user = env("SMTP_USER", "")
-    }
     string $pass = env("MAIL_PASSWORD", "")
-    (strlen($pass) == 0) ? {
-        $pass = env("SMTP_PASS", "")
-    }
     return SmtpWire::sendPlain($host, $port, $user, $pass, $from, $to, $subject, $body, 5000)
 }
 

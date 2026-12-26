@@ -37,22 +37,14 @@ func usesDefaultSQLite(values map[string]string) bool {
 		}
 		return strings.TrimSpace(values[key])
 	}
-	driver := ""
-	for _, key := range []string{"DB", "DB_MOTOR", "DB_CONNECTION", "DB_DRIVER"} {
-		if driver = strings.ToLower(get(key)); driver != "" {
-			break
-		}
-	}
+	driver := strings.ToLower(get("DB"))
 	if driver != "" && driver != "sqlite" && driver != "sqlite3" {
 		return false
 	}
 	if driver == "" && get("DB_HOST") != "" {
 		return false
 	}
-	path := get("DB_DATABASE")
-	if path == "" {
-		path = get("DB_PATH")
-	}
+	path := get("DB_PATH")
 	return path == "" || filepath.Clean(path) == sqliteDbFile
 }
 

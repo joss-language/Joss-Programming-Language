@@ -34,10 +34,10 @@ func changeConfiguredDatabase(target string, migrate bool) error {
 		return fmt.Errorf("leyendo la configuración de la base: %w", err)
 	}
 	source := readEnvFile(envFile)
-	current := databaseChangeDriver(firstConfigured(source, "DB", "DB_MOTOR", "DB_CONNECTION", "DB_DRIVER"))
+	current := databaseChangeDriver(firstConfigured(source, "DB"))
 	if current == "" {
 		current = "mysql"
-		if migrate || firstConfigured(source, "DB_DATABASE", "DB_PATH") != "" {
+		if migrate || firstConfigured(source, "DB_PATH") != "" {
 			current = "sqlite"
 		}
 	}
@@ -80,7 +80,7 @@ func changeConfiguredDatabase(target string, migrate bool) error {
 
 	fmt.Printf("%s: %s\n", i18n.Tr("dbOrigin"), current)
 	fmt.Printf("%s: %s\n", i18n.Tr("dbDestination"), target)
-	const exportSource = "print(\"JOSS_DB_TRANSFER_COUNT=\" . strval(JossDatabaseTransfer::writeSnapshot(env(\"JOSS_DB_TRANSFER_FILE\", \"\"), env(\"PREFIX\", env(\"DB_PREFIX\", \"\")))))"
+	const exportSource = "print(\"JOSS_DB_TRANSFER_COUNT=\" . strval(JossDatabaseTransfer::writeSnapshot(env(\"JOSS_DB_TRANSFER_FILE\", \"\"), env(\"PREFIX\", \"\"))))"
 	exported, err := runDatabaseTransfer("<change-db-export>", exportSource, source)
 	if err != nil {
 		return err
@@ -153,32 +153,19 @@ func firstConfigured(env map[string]string, keys ...string) string {
 func databaseDestinationEnv(source map[string]string, target string) (map[string]string, map[string]string) {
 	dest := maps.Clone(source)
 	updates := map[string]string{"DB": target}
-	for _, key := range []string{"DB_HOST", "DB_PORT", "DB_USER", "DB_USERNAME", "DB_PASS", "DB_PASSWORD", "DB_NAME", "DB_DATABASE", "DB_PATH", "DB_SSLMODE", "DB_SSLROOTCERT", "DB_ENCRYPT", "DB_MYSQL_RSA_MODULUS_FILE"} {
+	for _, key := range []string{"DB_HOST", "DB_PORT", "DB_USER", "DB_PASS", "DB_NAME", "DB_PATH", "DB_SSLMODE", "DB_SSLROOTCERT", "DB_ENCRYPT", "DB_MYSQL_RSA_MODULUS_FILE"} {
 		if value, ok := source["DEST_"+key]; ok {
 			updates[key] = value
 		}
 	}
-	if user := firstConfigured(updates, "DB_USER", "DB_USERNAME"); user != "" {
-		updates["DB_USER"] = user
-		updates["DB_USERNAME"] = user
-	}
-	for _, passwordKey := range []string{"DB_PASS", "DB_PASSWORD"} {
-		if password, ok := updates[passwordKey]; ok {
-			updates["DB_PASS"] = password
-			updates["DB_PASSWORD"] = password
-			break
-		}
-	}
 	if target == "sqlite" {
-		path := firstConfigured(updates, "DB_DATABASE", "DB_PATH", "DB_NAME")
+		path := firstConfigured(updates, "DB_PATH", "DB_NAME")
 		if path == "" {
 			path = "database.sqlite"
 		}
-		updates["DB_DATABASE"] = path
 		updates["DB_PATH"] = path
-	} else if name := firstConfigured(updates, "DB_NAME", "DB_DATABASE"); name != "" {
+	} else if name := firstConfigured(updates, "DB_NAME"); name != "" {
 		updates["DB_NAME"] = name
-		updates["DB_DATABASE"] = name
 	}
 	maps.Copy(dest, updates)
 	return dest, updates
@@ -187,7 +174,7 @@ func databaseDestinationEnv(source map[string]string, target string) (map[string
 func sameDatabaseDestination(source, destination map[string]string) bool {
 	if source["DB"] == "sqlite" {
 		abs := func(env map[string]string) string {
-			path := firstConfigured(env, "DB_DATABASE", "DB_PATH")
+			path := firstConfigured(env, "DB_PATH")
 			if path == "" {
 				path = "database.sqlite"
 			}
@@ -201,7 +188,7 @@ func sameDatabaseDestination(source, destination map[string]string) bool {
 	}
 	return source["DB_HOST"] == destination["DB_HOST"] &&
 		source["DB_PORT"] == destination["DB_PORT"] &&
-		firstConfigured(source, "DB_NAME", "DB_DATABASE") == firstConfigured(destination, "DB_NAME", "DB_DATABASE")
+		firstConfigured(source, "DB_NAME") == firstConfigured(destination, "DB_NAME")
 }
 
 func updateDatabaseEnv(path string, original []byte, values map[string]string) error {
@@ -268,9 +255,6 @@ func changeDatabasePrefix(newPrefix string) error {
 	envMap := readEnvFile(envFile)
 	currentPrefix := envMap["PREFIX"]
 	if currentPrefix == "" {
-		currentPrefix = envMap["DB_PREFIX"]
-	}
-	if currentPrefix == "" {
 		currentPrefix = "js_"
 	}
 	if currentPrefix == newPrefix {
@@ -303,10 +287,8 @@ func changeDatabasePrefix(newPrefix string) error {
 		return fmt.Errorf("GranDB no confirmó el cambio de prefijo")
 	}
 
-	for _, key := range []string{"PREFIX", "DB_PREFIX"} {
-		if err := core.UpdateEnvFile(envFile, key, newPrefix); err != nil {
-			return fmt.Errorf("las tablas se renombraron, pero falló la actualización de %s: %w", key, err)
-		}
+	if err := core.UpdateEnvFile(envFile, "PREFIX", newPrefix); err != nil {
+		return fmt.Errorf("las tablas se renombraron, pero falló la actualización de PREFIX: %w", err)
 	}
 	fmt.Println(i18n.Tr("dbUpdatingSourceCodePrefix"))
 	updateSourceCodePrefix(currentPrefix, newPrefix)

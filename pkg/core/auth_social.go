@@ -66,9 +66,6 @@ func (r *Runtime) GenerateSocialAuthURL(provider, redirectURI, state string) (st
 	norm := strings.ToLower(strings.TrimSpace(provider))
 	idKey, _ := getProviderEnvKeys(norm)
 	clientID := r.getEnvOrOs(idKey)
-	if norm == "x" && clientID == "" {
-		clientID = r.getEnvOrOs("TWITTER_CLIENT_ID")
-	}
 	if clientID == "" {
 		return "", fmt.Errorf("social auth error: %s credentials (client_id) not configured", norm)
 	}
@@ -146,10 +143,6 @@ func (r *Runtime) HandleSocialCallback(provider, code, redirectURI string) (*Ins
 	idKey, secKey := getProviderEnvKeys(norm)
 	clientID := r.getEnvOrOs(idKey)
 	clientSecret := r.getEnvOrOs(secKey)
-	if norm == "x" && clientID == "" {
-		clientID = r.getEnvOrOs("TWITTER_CLIENT_ID")
-		clientSecret = r.getEnvOrOs("TWITTER_CLIENT_SECRET")
-	}
 
 	if clientID == "" || clientSecret == "" {
 		return nil, fmt.Errorf("social auth credentials not configured for %s", norm)

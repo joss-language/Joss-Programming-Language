@@ -27,9 +27,6 @@ public func __joss_schema_prefixed_table(string $table): string {
         return ""
     }
     string $prefix = env("PREFIX", "")
-    (strlen($prefix) == 0) ? {
-        $prefix = env("DB_PREFIX", "")
-    }
     (strlen($prefix) > 0 &&!str_starts_with($table, $prefix)) ? {
         return $prefix . $table
     }
@@ -69,7 +66,7 @@ private func __joss_schema_foreign_columns(mixed $input, string $dialect) : arra
     return $quoted
 }
 
-public func __joss_schema_foreign_definition(map $key) : string {
+public func __joss_schema_foreign_definition(map $key): string {
     string $dialect = __joss_schema_dialect()
     array<string> $columns = __joss_schema_foreign_columns($key ["columns"], $dialect)
     array<string> $references = __joss_schema_foreign_columns($key ["references"], $dialect)

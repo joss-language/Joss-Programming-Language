@@ -69,7 +69,7 @@ public static func ensure(): void {
     guard (__joss_db_is_connected()) : {
         throw "framework schema requires an active database connection"
     }
-    string $prefix = env("PREFIX", env("DB_PREFIX", ""))
+    string $prefix = env("PREFIX", "")
     guard (__joss_schema_valid_prefix($prefix)) : {
         throw "invalid framework table prefix"
     }

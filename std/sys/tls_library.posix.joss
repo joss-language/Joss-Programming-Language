@@ -9,16 +9,47 @@ private func __joss_ssl_open(): int {
     ($lib == 0) ? {
         $lib = dlopen(__joss_ssl_library_name(1), 2)
     }
-    return $lib != 0 ? $lib : dlopen(__joss_ssl_library_name(2), 2)
+    ($lib == 0) ? {
+        $lib = dlopen(__joss_ssl_library_name(2), 2)
+    }
+    ($lib == 0) ? {
+        $lib = dlopen(__joss_ssl_library_name(3), 2)
+    }
+    return $lib != 0 ? $lib : dlopen(__joss_ssl_library_name(4), 2)
 }
 
 public func __joss_ssl_address(int $lib, string $name) : int {
     return dlsym($lib, $name)
 }
 
-public func __joss_crypto_open(): int {
+public func __joss_crypto_open() : int {
     int $lib = dlopen(__joss_crypto_library_name(0), 2)
-    return $lib != 0 ? $lib : dlopen(__joss_crypto_library_name(1), 2)
+    ($lib == 0) ? {
+        $lib = dlopen(__joss_crypto_library_name(1), 2)
+    }
+    ($lib == 0) ? {
+        $lib = dlopen(__joss_crypto_library_name(2), 2)
+    }
+    return $lib != 0 ? $lib : dlopen(__joss_crypto_library_name(3), 2)
+}
+
+public func __joss_system_cert_store_open() : int {
+    return 0
+}
+
+public func __joss_system_cert_store_next(int $store, int $prev) : int {
+    return 0
+}
+
+public func __joss_system_cert_store_close(int $store) : int {
+    return 0
+}
+
+public func __joss_system_cert_scratch_alloc(): int {
+    return 0
+}
+
+public func __joss_system_cert_scratch_free(int $ptr): void {
 }
 
 public func __joss_ssl_unload(int $lib): void {

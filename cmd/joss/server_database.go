@@ -26,16 +26,10 @@ func prepareServerDatabase() error {
 		return detected.Err
 	}
 	driver := strings.ToLower(strings.TrimSpace(detected.EnvMap["DB"]))
-	if driver == "" {
-		driver = strings.ToLower(strings.TrimSpace(detected.EnvMap["DB_CONNECTION"]))
-	}
 	if driver == "" && strings.TrimSpace(detected.EnvMap["DB_PATH"]) != "" {
 		driver = "sqlite"
 	}
 	if systemDriver := strings.ToLower(strings.TrimSpace(os.Getenv("DB"))); driver == "" && systemDriver != "" {
-		driver = systemDriver
-	}
-	if systemDriver := strings.ToLower(strings.TrimSpace(os.Getenv("DB_CONNECTION"))); driver == "" && systemDriver != "" {
 		driver = systemDriver
 	}
 	if driver == "" && strings.TrimSpace(os.Getenv("DB_PATH")) != "" {
@@ -54,11 +48,6 @@ func prepareServerDatabase() error {
 	if err := rt.LoadEnv(nil); err != nil {
 		return err
 	}
-	// The native schema treats unset or empty PREFIX as DB_PREFIX (or no prefix).
-	// Use that same effective value for the host connection and its migration log.
-	if rt.Env["PREFIX"] == "" {
-		rt.Env["PREFIX"] = rt.Env["DB_PREFIX"]
-	}
 	if driver == "sqlite" || driver == "sqlite3" {
 		rt.Env["DB"] = "sqlite"
 		if strings.TrimSpace(rt.Env["DB_PATH"]) == "" {
@@ -66,8 +55,6 @@ func prepareServerDatabase() error {
 		}
 	}
 	if configured := strings.ToLower(strings.TrimSpace(rt.Env["DB"])); configured != "" {
-		driver = configured
-	} else if configured = strings.ToLower(strings.TrimSpace(rt.Env["DB_CONNECTION"])); configured != "" {
 		driver = configured
 	}
 	switch driver {

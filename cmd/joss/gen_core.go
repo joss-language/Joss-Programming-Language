@@ -58,9 +58,6 @@ func loadEnvConfig() (string, string, string, string, string, string, string) {
 
 	prefix := config["PREFIX"]
 	if prefix == "" {
-		prefix = config["DB_PREFIX"]
-	}
-	if prefix == "" {
 		prefix = "js_" // Default
 	}
 

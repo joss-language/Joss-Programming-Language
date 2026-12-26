@@ -22,12 +22,8 @@ func TestPrepareServerDatabaseCreatesPersistentFrameworkSchema(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chdir(oldCWD) })
 
 	t.Setenv("DB", "sqlite")
-	t.Setenv("DB_CONNECTION", "")
-	t.Setenv("DB_DRIVER", "")
 	t.Setenv("DB_PATH", "database.sqlite")
-	t.Setenv("DB_DATABASE", "")
 	t.Setenv("PREFIX", "js_")
-	t.Setenv("DB_PREFIX", "js_")
 	env := `APP_ENV="testing"
 DB="sqlite"
 DB_PATH="database.sqlite"
@@ -111,7 +107,7 @@ func TestPrepareServerDatabaseDefaultsToSQLite(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(oldCWD) })
-	for _, key := range []string{"DB", "DB_CONNECTION", "DB_DRIVER", "DB_PATH", "DB_DATABASE", "DB_HOST", "PREFIX", "DB_PREFIX"} {
+	for _, key := range []string{"DB", "DB_PATH", "DB_HOST", "PREFIX"} {
 		t.Setenv(key, "")
 	}
 	if err := os.WriteFile(filepath.Join(project, "env.joss"), []byte("APP_ENV=\"testing\"\n"), 0o600); err != nil {
@@ -131,7 +127,6 @@ func TestMigrationBatchStopsAndResumes(t *testing.T) {
 	t.Setenv("DB", "sqlite")
 	t.Setenv("DB_PATH", "batch.sqlite")
 	t.Setenv("PREFIX", "")
-	t.Setenv("DB_PREFIX", "")
 	migrations := filepath.Join("app", "database", "migrations")
 	if err := os.MkdirAll(migrations, 0700); err != nil {
 		t.Fatal(err)

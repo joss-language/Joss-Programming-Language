@@ -141,7 +141,7 @@ func TestWebPortFromAuthenticatedEnvelope(t *testing.T) {
 }
 
 func TestBuildSQLiteSelection(t *testing.T) {
-	for _, key := range []string{"DB", "DB_CONNECTION", "DB_DRIVER", "DB_MOTOR", "DB_HOST", "DB_DATABASE", "DB_PATH"} {
+	for _, key := range []string{"DB", "DB_HOST", "DB_PATH"} {
 		t.Setenv(key, "")
 	}
 	for _, tc := range []struct {
@@ -149,8 +149,8 @@ func TestBuildSQLiteSelection(t *testing.T) {
 		include bool
 	}{
 		{"", true}, {"DB=sqlite3\nDB_PATH=./database.sqlite", true}, {"DB=sqlite\nDB_PATH=:memory:", false},
-		{"DB_DATABASE=elsewhere.sqlite", false}, {"DB_HOST=127.0.0.1", false}, {"DB=sqlite\nDB=mysql", false},
-		{"DB_MOTOR='PostgreSQL'", false}, {"DB_CONNECTION=sqlserver", false}, {"DB_DRIVER=pgx", false},
+		{"DB_PATH=elsewhere.sqlite", false}, {"DB_HOST=127.0.0.1", false}, {"DB=sqlite\nDB=mysql", false},
+		{"DB='PostgreSQL'", false}, {"DB=sqlserver", false}, {"DB=pgx", false},
 		{"DB=unknown", false}, {"DB=sqlite\nDB_HOST=localhost", true}, {"{\"DB\":\"mysql\"}", false},
 	} {
 		var m buildMetadata

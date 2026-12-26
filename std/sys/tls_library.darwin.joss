@@ -1,7 +1,7 @@
 public func __joss_ssl_library_name(int $index): string {
-    return $index == 0 ? "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib" : ($index == 1 ? "/usr/local/opt/openssl@3/lib/libssl.3.dylib" : "/usr/lib/libssl.dylib")
+    return $index == 0 ? "/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib" : ($index == 1 ? "/usr/local/opt/openssl@3/lib/libssl.3.dylib" : ($index == 2 ? "/opt/homebrew/opt/openssl@4/lib/libssl.4.dylib" : ($index == 3 ? "/usr/local/opt/openssl@4/lib/libssl.4.dylib" : "/usr/lib/libssl.dylib")))
 }
 
 public func __joss_crypto_library_name(int $index): string {
-    return $index == 0 ? "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib" : "/usr/local/opt/openssl@3/lib/libcrypto.3.dylib"
+    return $index == 0 ? "/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib" : ($index == 1 ? "/usr/local/opt/openssl@3/lib/libcrypto.3.dylib" : ($index == 2 ? "/opt/homebrew/opt/openssl@4/lib/libcrypto.4.dylib" : "/usr/local/opt/openssl@4/lib/libcrypto.4.dylib"))
 }

@@ -406,9 +406,6 @@ func (r *Runtime) dbPrefix() string {
 	if val, ok := r.Env["PREFIX"]; ok {
 		return val
 	}
-	if val, ok := r.Env["DB_PREFIX"]; ok {
-		return val
-	}
 	return "js_"
 }
 

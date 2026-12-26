@@ -358,6 +358,9 @@
       "std/sys/tls_library.posix.joss:dlclose": 1,
       "std/sys/tls_library.posix.joss:dlopen": 1,
       "std/sys/tls_library.posix.joss:dlsym": 1,
+      "std/sys/tls_library.windows.joss:CertCloseStore": 1,
+      "std/sys/tls_library.windows.joss:CertEnumCertificatesInStore": 1,
+      "std/sys/tls_library.windows.joss:CertOpenSystemStoreA": 1,
       "std/sys/tls_library.windows.joss:FreeLibrary": 1,
       "std/sys/tls_library.windows.joss:GetProcAddress": 1,
       "std/sys/tls_library.windows.joss:LoadLibraryA": 1,
@@ -600,6 +603,7 @@
       "std/net/tls_library.joss:__joss_ssl_context": 1,
       "std/net/tls_library.joss:__joss_ssl_fd": 1,
       "std/net/tls_library.joss:__joss_ssl_hostname": 1,
+      "std/net/tls_library.joss:__joss_ssl_load_system_store": 1,
       "std/net/tls_library.joss:__joss_ssl_method": 1,
       "std/net/tls_library.joss:__joss_ssl_session": 1,
       "std/net/tls_library.joss:__joss_ssl_sni": 1,
@@ -930,6 +934,63 @@
           ],
           "abi": "win64",
           "library": "bcrypt.dll"
+        }
+      ]
+    },
+    "extern:CertCloseStore": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/tls_library.windows.joss:__joss_system_cert_store_close"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/tls_library.windows.joss:CertCloseStore",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "CertCloseStore"
+          ],
+          "abi": "win64",
+          "library": "crypt32.dll"
+        }
+      ]
+    },
+    "extern:CertEnumCertificatesInStore": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/tls_library.windows.joss:__joss_system_cert_store_next"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/tls_library.windows.joss:CertEnumCertificatesInStore",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "CertEnumCertificatesInStore"
+          ],
+          "abi": "win64",
+          "library": "crypt32.dll"
+        }
+      ]
+    },
+    "extern:CertOpenSystemStoreA": {
+      "family": "extern",
+      "status": "pending",
+      "callers": [
+        "std/sys/tls_library.windows.joss:__joss_system_cert_store_open"
+      ],
+      "variants": [
+        {
+          "source": "std/sys/tls_library.windows.joss:CertOpenSystemStoreA",
+          "platform": "windows/any",
+          "mode": "JIT+AOT",
+          "labels": [
+            "CertOpenSystemStoreA"
+          ],
+          "abi": "win64",
+          "library": "crypt32.dll"
         }
       ]
     },
@@ -1445,6 +1506,8 @@
       "status": "pending",
       "callers": [
         "std/sys/desktop.windows.joss:__joss_desktop_open",
+        "std/sys/tls_library.windows.joss:__joss_system_cert_scratch_alloc",
+        "std/sys/tls_library.windows.joss:__joss_system_cert_scratch_free",
         "std/sys/win32.joss:JossWin32_allocZeroed",
         "std/sys/win32.joss:JossWin32_free"
       ],
@@ -1602,6 +1665,7 @@
       "status": "pending",
       "callers": [
         "std/sys/desktop.windows.joss:__joss_desktop_open",
+        "std/sys/tls_library.windows.joss:__joss_system_cert_scratch_alloc",
         "std/sys/win32.joss:JossWin32_allocZeroed"
       ],
       "variants": [
@@ -1622,6 +1686,7 @@
       "status": "pending",
       "callers": [
         "std/sys/desktop.windows.joss:__joss_desktop_open",
+        "std/sys/tls_library.windows.joss:__joss_system_cert_scratch_free",
         "std/sys/win32.joss:JossWin32_free"
       ],
       "variants": [
@@ -1661,6 +1726,7 @@
       "family": "extern",
       "status": "pending",
       "callers": [
+        "std/sys/tls_library.windows.joss:__joss_crypto_open",
         "std/sys/tls_library.windows.joss:__joss_ssl_open"
       ],
       "variants": [
@@ -3408,6 +3474,7 @@
         "std/net/tls_library.joss:__joss_ssl_context",
         "std/net/tls_library.joss:__joss_ssl_fd",
         "std/net/tls_library.joss:__joss_ssl_hostname",
+        "std/net/tls_library.joss:__joss_ssl_load_system_store",
         "std/net/tls_library.joss:__joss_ssl_method",
         "std/net/tls_library.joss:__joss_ssl_session",
         "std/net/tls_library.joss:__joss_ssl_sni",
@@ -37910,6 +37977,7 @@
         "std/sys/os.joss:JossOS_syncParentDirectory",
         "std/sys/tcp_address.linux.joss:JossLinuxTCP_connectBytes",
         "std/system/channel.joss:JossNativeChannel_selectOperation",
+        "std/system/cpu.joss:JossRequestMetrics_hasAnomaly",
         "std/system/cron_host.joss:CronExpr_isValid",
         "std/system/cron_host.joss:CronExpr_matchField",
         "std/system/cron_host.joss:CronExpr_matches",
@@ -43318,6 +43386,7 @@
         "std/system/cpu.joss:CPUWatch_accepted",
         "std/system/cpu.joss:CPUWatch_begin",
         "std/system/cpu.joss:CPUWatch_requestMetrics",
+        "std/system/cpu.joss:JossRequestMetrics_anomalyCode",
         "std/system/cpu.joss:JossRequestMetrics_explain",
         "std/system/cpu.joss:JossRequestMetrics_report",
         "std/system/cron_host.joss:CronExpr_isValid",

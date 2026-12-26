@@ -44,6 +44,7 @@ public class CPUWatch {
             string $rssLabel = $after > 0 ? strval(intval(($after + 524288) / 1048576)) . " MiB" : "n/a"
             $trace->summary = "[CPU: " . $cpuLabel . "] [RAM: " . $rssLabel . "]"
             int $cost = $cpu >= 0 && $end >= $cpu ? $end - $cpu : - 1
+            $trace->recordProcess($elapsed, $cost, $percent, $rss, $after)
             $usage = $usage . $trace->focus($elapsed, $cost, $pauseNs)
         }
         string $ram = "rss_bytes=n/a"
@@ -129,8 +130,11 @@ public class CPUWatch {
             ($used < 0) ? {
                 cerr("[JOSS-CPU-003] CPU time unavailable")
             } : {
-                string $label = $alert == "" ? "CPU" : $alert
-                cerr("[" . $label . "] cpu_pct=" . strval(intval($used / ($seconds * 10000))) . " seconds=" . strval($seconds) . " accepted=" . strval($count) . " us_per_accept=" . ($count > 0 ? strval(intval($used / $count)) : "n/a") . " baseline_us=" . strval($this->baseline) . " limit_pct=" . strval($limit) . $gc)
+                bool $verbose = (env("JOSS_VERBOSE_METRICS") == "1")
+                ($alert != "" || $verbose) ? {
+                    string $label = $alert == "" ? "CPU" : $alert
+                    cerr("[" . $label . "] cpu_pct=" . strval(intval($used / ($seconds * 10000))) . " seconds=" . strval($seconds) . " accepted=" . strval($count) . " us_per_accept=" . ($count > 0 ? strval(intval($used / $count)) : "n/a") . " baseline_us=" . strval($this->baseline) . " limit_pct=" . strval($limit) . $gc)
+                }
             }
         }
         $this->connections = $this->connections + 1
@@ -142,6 +146,18 @@ public class JossRequestMetrics {
     public static JossRequestMetrics ? $active = null
     public string $summary = ""
     public string $warning = ""
+    public string $warningCode = ""
+    public string $warningSummary = ""
+    private int $wallUs = 0
+    private int $cpuUs = 0
+    private string $cpuPct = "n/a"
+    private string $cpuFocus = "unknown"
+    private string $wallFocus = "unknown"
+    private int $rssAfter = 0
+    private int $rssDelta = 0
+    private int $gcRuns = 0
+    private int $gcPauseNs = 0
+    private int $gcAllocs = 0
     private int $sqlCount = 0
     private int $sqlWall = 0
     private int $sqlCPU = 0
@@ -155,6 +171,20 @@ public class JossRequestMetrics {
     private int $encodeCPU = 0
 
     private int $gcAttempts = 0
+
+    public func recordProcess(int $wall, int $cpu, string $cpuPct, int $rssBefore, int $rssAfter) : void {
+        $this->wallUs = $wall
+        $this->cpuUs = $cpu
+        $this->cpuPct = $cpuPct
+        $this->rssAfter = $rssAfter
+        $this->rssDelta = ($rssAfter > 0 && $rssBefore > 0) ? ($rssAfter - $rssBefore) : 0
+    }
+
+    public func setGC(int $runs, int $pauseNs, int $allocs) : void {
+        $this->gcRuns = $runs
+        $this->gcPauseNs = $pauseNs
+        $this->gcAllocs = $allocs
+    }
 
     public static func collecting() : void {
         JossRequestMetrics ? $trace = JossRequestMetrics::$active
@@ -227,52 +257,165 @@ public class JossRequestMetrics {
         : ($this->sqlCPU * 2 >= $cpu) ? {
             $work = "sql"
         }
+        $this->cpuFocus = $work
+        $this->wallFocus = $wait
         $this->warning = $this->explain($wall, $cpu, $pauseNs, $work, $wait)
         return " cpu_focus=" . $work . " wall_focus=" . $wait
     }
 
-    private func explain(int $wall, int $cpu, int $pauseNs, string $work, string $wait) : string {
-        // Ratios alone would flag fast requests that occupied a core briefly.
-        ($cpu < 100000 && $wall < 500000 && $pauseNs < 50000000) ? {
-            return ""
+    public func anomalyReasons(int $statusCode, bool $writeFailed) : array<string> {
+        array<string> $reasons = []
+        ($statusCode >= 500) ? {
+            $reasons [] = "server_error"
         }
-        string $message = "[JOSS-CPU-005] Advertencia"
-        ($cpu >= 100000) ? {
-            string $origin = "sin atribucion"
-            ($work == "json") ? {
-                $origin = "JSONDecoder::decode " . strval(intval($this->decodeCPU / 1000)) . " ms, JSONEncoder::encode " . strval(intval($this->encodeCPU / 1000)) . " ms"
-            }
-            : ($work == "sql") ? {
-                $origin = "GranDB SQL " . strval(intval($this->sqlCPU / 1000)) . " ms"
-            }
-            : ($work == "http") ? {
-                $origin = "HTTP externo " . strval(intval($this->httpCPU / 1000)) . " ms"
-            }
-            $message = $message . " [CPU proceso " . strval(intval($cpu / 1000)) . " ms, " . $origin . "]"
+        ($writeFailed) ? {
+            $reasons [] = "write_failed"
         }
-        ($wall >= 500000) ? {
-            string $source = "sin atribucion"
-            ($wait == "http") ? {
-                $source = "HTTP externo " . strval(intval($this->httpWall / 1000)) . " ms"
-            }
-            : ($wait == "sql") ? {
-                $source = "GranDB SQL " . strval(intval($this->sqlWall / 1000)) . " ms"
-            }
-            : ($wait == "gc") ? {
-                $source = "GC"
-            }
-            : ($cpu >= 100000 && $cpu * 2 >= $wall) ? {
-                $source = "CPU proceso"
-            }
-            $message = $message . " [duracion " . strval(intval($wall / 1000)) . " ms, " . $source . "]"
+        ($this->cpuUs >= 100000) ? {
+            $reasons [] = "high_cpu"
         }
-        ($pauseNs >= 50000000) ? {
-            $message = $message . " [pausa GC " . strval(intval($pauseNs / 1000000)) . " ms]"
+        ($this->wallUs >= 500000) ? {
+            $reasons [] = "slow_wall"
         }
-        return $message . " "
+        ($this->gcPauseNs >= 20000000) ? {
+            $reasons [] = "gc_pause"
+        }
+        ($this->rssDelta >= 2097152) ? {
+            $reasons [] = "rss_spike"
+        }
+        ($this->gcAttempts > 0 && $this->gcRuns == 0 && $this->rssDelta > 0) ? {
+            $reasons [] = "gc_no_reclaim"
+        }
+        return $reasons
     }
 
-    public func report() : string {
-        return " [gc_attempts=" . strval($this->gcAttempts) . " sql_count=" . strval($this->sqlCount) . " sql_us=" . strval($this->sqlWall) . " sql_cpu_us=" . strval($this->sqlCPU) . " sql_max_us=" . strval($this->sqlMax) . " http_count=" . strval($this->httpCount) . " http_us=" . strval($this->httpWall) . " http_cpu_us=" . strval($this->httpCPU) . " http_max_us=" . strval($this->httpMax) . " json_decode_cpu_us=" . strval($this->decodeCPU) . " json_encode_cpu_us=" . strval($this->encodeCPU) . "]"
+    public func hasAnomaly(int $statusCode, bool $writeFailed) : bool {
+        return count($this->anomalyReasons($statusCode, $writeFailed)) > 0
     }
+
+    public func anomalyCode(int $statusCode, bool $writeFailed) : string {
+        ($statusCode >= 500) ? {
+            return "JOSS-HTTP-" . strval($statusCode)
+        }
+        ($writeFailed) ? {
+            return "JOSS-HTTP-WRITE"
+        }
+        ($this->warningCode != "") ? {
+            return $this->warningCode
+        }
+        ($this->rssDelta >= 2097152 || ($this->gcAttempts > 0 && $this->gcRuns == 0 && $this->rssDelta > 0)) ? {
+            return "JOSS-MEM-SPIKE"
+        }
+        ($this->gcPauseNs >= 20000000) ? {
+            return "JOSS-GC-PAUSE"
+        }
+        return "JOSS-CPU-005"
+    }
+
+    public func anomalyJSON(int $statusCode, string $method, string $path, bool $writeFailed, string $detail = "") : string {
+        array<string> $reasons = $this->anomalyReasons($statusCode, $writeFailed)
+        string $code = $this->anomalyCode($statusCode, $writeFailed)
+        int $rssMib = $this->rssAfter > 0 ? intval(($this->rssAfter + 524288) / 1048576) : 0
+        int $rssDeltaKb = intval($this->rssDelta / 1024)
+        int $wallMs = $this->wallUs >= 0 ? intval($this->wallUs / 1000) : 0
+        int $cpuMs = $this->cpuUs >= 0 ? intval($this->cpuUs / 1000) : 0
+        int $pauseMs = $this->gcPauseNs >= 0 ? intval($this->gcPauseNs / 1000000) : 0
+        map $payload = {
+        "code" : $code,
+        "status" : $statusCode,
+        "method" : $method,
+        "path" : $path,
+        "reason" : $reasons,
+        "summary" : $this->warningSummary,
+        "wall_ms" : $wallMs,
+        "cpu_ms" : $cpuMs,
+        "cpu_pct" : $this->cpuPct,
+        "cpu_focus" : $this->cpuFocus,
+        "wall_focus" : $this->wallFocus,
+        "rss_mib" : $rssMib,
+        "rss_delta_kb" : $rssDeltaKb,
+        "gc" : {
+        "runs" : $this->gcRuns,
+        "attempts" : $this->gcAttempts,
+        "pause_ms" : $pauseMs,
+        "allocs" : $this->gcAllocs
+    },
+    "sql" : {
+    "count": $this->sqlCount,
+    "wall_ms": ($this->sqlWall >= 0 ? intval($this->sqlWall / 1000) : 0),
+    "cpu_ms": ($this->sqlCPU >= 0 ? intval($this->sqlCPU / 1000) : 0),
+    "max_ms": ($this->sqlMax >= 0 ? intval($this->sqlMax / 1000) : 0)
+},
+"http" : {
+"count": $this->httpCount,
+"wall_ms": ($this->httpWall >= 0 ? intval($this->httpWall / 1000) : 0),
+"cpu_ms": ($this->httpCPU >= 0 ? intval($this->httpCPU / 1000) : 0),
+"max_ms": ($this->httpMax >= 0 ? intval($this->httpMax / 1000) : 0)
+},
+"json" : {
+"decode_cpu_ms": ($this->decodeCPU >= 0 ? intval($this->decodeCPU / 1000) : 0),
+"encode_cpu_ms": ($this->encodeCPU >= 0 ? intval($this->encodeCPU / 1000) : 0)
+}
+}
+($detail != "") ? {
+    $payload ["detail"] = $detail
+}
+return json_encode($payload)
+}
+
+private func explain(int $wall, int $cpu, int $pauseNs, string $work, string $wait) : string {
+    // Ratios alone would flag fast requests that occupied a core briefly.
+    ($cpu < 100000 && $wall < 500000 && $pauseNs < 50000000) ? {
+        $this->warningCode = ""
+        $this->warningSummary = ""
+        return ""
+    }
+    $this->warningCode = "JOSS-CPU-005"
+    string $message = "[JOSS-CPU-005] Advertencia"
+    string $short = ""
+    ($cpu >= 100000) ? {
+        string $origin = "sin atribucion"
+        ($work == "json") ? {
+            $origin = "JSONDecoder::decode " . strval(intval($this->decodeCPU / 1000)) . " ms, JSONEncoder::encode " . strval(intval($this->encodeCPU / 1000)) . " ms"
+        }
+        : ($work == "sql") ? {
+            $origin = "GranDB SQL " . strval(intval($this->sqlCPU / 1000)) . " ms"
+        }
+        : ($work == "http") ? {
+            $origin = "HTTP externo " . strval(intval($this->httpCPU / 1000)) . " ms"
+        }
+        string $part = "CPU proceso " . strval(intval($cpu / 1000)) . " ms, " . $origin
+        $message = $message . " [" . $part . "]"
+        $short = $part
+    }
+    ($wall >= 500000) ? {
+        string $source = "sin atribucion"
+        ($wait == "http") ? {
+            $source = "HTTP externo " . strval(intval($this->httpWall / 1000)) . " ms"
+        }
+        : ($wait == "sql") ? {
+            $source = "GranDB SQL " . strval(intval($this->sqlWall / 1000)) . " ms"
+        }
+        : ($wait == "gc") ? {
+            $source = "GC"
+        }
+        : ($cpu >= 100000 && $cpu * 2 >= $wall) ? {
+            $source = "CPU proceso"
+        }
+        string $part = "duracion " . strval(intval($wall / 1000)) . " ms, " . $source
+        $message = $message . " [" . $part . "]"
+        $short = ($short == "") ? $part : ($short . "; " . $part)
+    }
+    ($pauseNs >= 50000000) ? {
+        string $part = "pausa GC " . strval(intval($pauseNs / 1000000)) . " ms"
+        $message = $message . " [" . $part . "]"
+        $short = ($short == "") ? $part : ($short . "; " . $part)
+    }
+    $this->warningSummary = $short
+    return $message . " "
+}
+
+public func report() : string {
+    return " [gc_attempts=" . strval($this->gcAttempts) . " sql_count=" . strval($this->sqlCount) . " sql_us=" . strval($this->sqlWall) . " sql_cpu_us=" . strval($this->sqlCPU) . " sql_max_us=" . strval($this->sqlMax) . " http_count=" . strval($this->httpCount) . " http_us=" . strval($this->httpWall) . " http_cpu_us=" . strval($this->httpCPU) . " http_max_us=" . strval($this->httpMax) . " json_decode_cpu_us=" . strval($this->decodeCPU) . " json_encode_cpu_us=" . strval($this->encodeCPU) . "]"
+}
 }

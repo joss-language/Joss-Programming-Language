@@ -81,7 +81,76 @@ private func __joss_ssl_trust(int $lib, int $context) : int {
     unsafe {
         $result = __joss_ssl_invoke($entry, $context, 0, 0, 0)
     }
-    return($result << 32) >> 32
+    int $status = ($result << 32) >> 32
+    int $sysStatus = __joss_ssl_load_system_store($lib, $context)
+    ($sysStatus > 0) ? {
+        return 1
+    }
+    return $status
+}
+
+private func __joss_ssl_load_system_store(int $lib, int $context) : int {
+    int $winStore = __joss_system_cert_store_open()
+    guard ($winStore != 0) : {
+        return 0
+    }
+    int $crypto = __joss_crypto_open()
+    guard ($crypto != 0) : {
+        __joss_system_cert_store_close($winStore)
+        return 0
+    }
+    int $getStore = __joss_ssl_address($lib, "SSL_CTX_get_cert_store")
+    int $addCert = __joss_ssl_address($crypto, "X509_STORE_add_cert")
+    int $d2iX509 = __joss_ssl_address($crypto, "d2i_X509")
+    int $freeX509 = __joss_ssl_address($crypto, "X509_free")
+    guard ($getStore != 0 && $addCert != 0 && $d2iX509 != 0 && $freeX509 != 0) : {
+        __joss_ssl_unload($crypto)
+        __joss_system_cert_store_close($winStore)
+        return 0
+    }
+    int $ppin = __joss_system_cert_scratch_alloc()
+    guard ($ppin != 0) : {
+        __joss_ssl_unload($crypto)
+        __joss_system_cert_store_close($winStore)
+        return 0
+    }
+    int $added = 0
+    unsafe {
+        int $x509Store = __joss_ssl_invoke($getStore, $context, 0, 0, 0)
+        ($x509Store != 0) ? {
+            int $certCtx = __joss_system_cert_store_next($winStore, 0)
+            while ($certCtx != 0) {
+                explicit * int $encPtr = $certCtx
+                int $encRaw = * $encPtr
+                int $encType = ($encRaw << 48) >> 48
+                int $derAddr = $certCtx + 8
+                explicit * int $derPtr = $derAddr
+                int $derBase = * $derPtr
+                int $lenAddr = $certCtx + 16
+                explicit * int $lenPtr = $lenAddr
+                int $lenRaw = * $lenPtr
+                int $derLen = ($lenRaw << 32) >> 32
+                (($encType % 2) != 0 && $derBase != 0 && $derLen > 0) ? {
+                    explicit * int $ppinPtr = $ppin
+                    (* $ppinPtr) = $derBase
+                    int $x509 = __joss_ssl_invoke($d2iX509, 0, $ppin, $derLen, 0)
+                    ($x509 != 0) ? {
+                        int $okRaw = __joss_ssl_invoke($addCert, $x509Store, $x509, 0, 0)
+                        int $ok = ($okRaw << 32) >> 32
+                        ($ok == 1) ? {
+                            $added = $added + 1
+                        }
+                        __joss_ssl_invoke($freeX509, $x509, 0, 0, 0)
+                    }
+                }
+                $certCtx = __joss_system_cert_store_next($winStore, $certCtx)
+            }
+        }
+    }
+    __joss_system_cert_scratch_free($ppin)
+    __joss_ssl_unload($crypto)
+    __joss_system_cert_store_close($winStore)
+    return $added > 0 ? 1 : 0
 }
 
 private func __joss_ssl_verify(int $lib, int $context, int $mode) : int {
@@ -96,7 +165,7 @@ private func __joss_ssl_verify(int $lib, int $context, int $mode) : int {
     return 1
 }
 
-private func __joss_ssl_session(int $lib, int $context): int {
+private func __joss_ssl_session(int $lib, int $context) : int {
     int $entry = __joss_ssl_address($lib, "SSL_new")
     guard ($entry != 0) : {
         return 0

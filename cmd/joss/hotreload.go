@@ -128,9 +128,6 @@ func resolveProjectPort() string {
 	if p := strings.TrimSpace(envRes.EnvMap["PORT"]); p != "" {
 		return p
 	}
-	if p := strings.TrimSpace(envRes.EnvMap["JOSS_PORT"]); p != "" {
-		return p
-	}
 	return "8000"
 }
 

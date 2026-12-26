@@ -35,10 +35,16 @@ func tlsLibraryCandidates(target Target) []string {
 		if target.Arch == "arm64" {
 			arch = "arm64"
 		}
-		return []string{"libssl-3-" + arch + ".dll", "libssl-3.dll"}
+		return []string{"libssl-3-" + arch + ".dll", "libssl-3.dll", "libssl-4-" + arch + ".dll", "libssl-4.dll"}
 	case "darwin":
-		return []string{"/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib", "/usr/local/opt/openssl@3/lib/libssl.3.dylib", "/usr/lib/libssl.dylib"}
+		return []string{
+			"/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib",
+			"/usr/local/opt/openssl@3/lib/libssl.3.dylib",
+			"/opt/homebrew/opt/openssl@4/lib/libssl.4.dylib",
+			"/usr/local/opt/openssl@4/lib/libssl.4.dylib",
+			"/usr/lib/libssl.dylib",
+		}
 	default:
-		return []string{"libssl.so.3", "libssl.so.1.1", "libssl.so"}
+		return []string{"libssl.so.3", "libssl.so.4", "libssl.so.1.1", "libssl.so"}
 	}
 }

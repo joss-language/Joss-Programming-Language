@@ -19,7 +19,7 @@ JWT_SECRET="secreto-largo-y-unico"
 APP_KEY="clave-larga-y-unica"
 ```
 
-`PREFIX` é a chave canônica; `DB_PREFIX` é mantido como um alias.
+`PREFIX` é a única chave para o prefixo de tabelas. Os aliases removidos (`DB_PREFIX`, `DB_CONNECTION`, `DB_DRIVER`, `DB_MOTOR`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, `DEBUG`, `CORS_ALLOWED_ORIGINS`, `SMTP_*`, `TWITTER_CLIENT_*`, `JOSS_PORT`, `HOST`, `JOSS_HOST`) não são mais aceitos. O host de bind do servidor é escolhido automaticamente (`127.0.0.1` em desenvolvimento/hot-reload/desktop e `0.0.0.0` em produção/standalone).
 
 ## Bancos de dados
 
@@ -86,8 +86,28 @@ CORS_WEB="https://app.example.com"
 
 - `file` é o driver de sessão padrão e persiste nas reinicializações. `memory` é explicitamente volátil.
 - `SESSION_DRIVER="redis"` armazena sessões da web no Redis em vez de disco.
+- `SESSION_TTL_SECONDS`, `SESSION_GUEST_TTL_SECONDS`, `SESSION_MAX_ENTRIES` e `SESSION_SECURE` controlam expiração, limite de entradas em memória e o atributo `Secure` do cookie.
+- `JWT_TTL_SECONDS` define a expiração de tokens JWT em segundos.
+- `TRUST_PROXY="true"` permite ler o IP real do cliente a partir de `X-Forwarded-For` atrás de um proxy reverso.
+- `JOSS_HTTP_WORKERS` define o número de workers HTTP concorrentes; `JOSS_HTTP_SERIAL="1"` força atendimento serial.
+- `JOSS_DEBUG_ROUTES="1"` imprime informações detalhadas das rotas registradas na inicialização.
 – O certificado TLS e a chave devem ser configurados juntos.
 - `CORS_WEB=*` permite qualquer origem sem credenciais; uma lista separada por vírgulas cria uma lista de permissões exata.
+
+## Observabilidade e memória
+
+- `JOSS_VERBOSE_METRICS="1"`: exibe sempre a linha completa de telemetria (CPU/RAM/GC/SQL/HTTP) e as janelas `[CPU]` mesmo sem anomalias. Sem essa variável, os logs permanecem compactos e emitem JSON estruturado automaticamente apenas em anomalias ou erros `5xx`.
+- `JOSS_MEM_PROFILE="1"`: ativa o perfilamento detalhado de memória.
+- `MEMORY_WARN_MB`: limite em MiB para emitir avisos de uso de memória.
+- `MEMORY_AUTO_TRIM_MB`: limite em MiB para acionar limpeza automática de memória.
+
+## Armazenamento (OCI), E-mail, OAuth e IndexNow
+
+- **Armazenamento**: `STORAGE` (`local` ou `OCI`). Para OCI Object Storage: `OCI_REGION`, `OCI_NAMESPACE`, `OCI_BUCKET_NAME`, `OCI_TENANCY_ID`, `OCI_USER_ID`, `OCI_FINGERPRINT`, `OCI_PRIVATE_KEY_PATH` e `OCI_PUBLIC_URL`.
+- **E-mail (SMTP)**: `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` e `MAIL_FROM_ADDRESS`.
+- **OAuth social**: `GOOGLE_CLIENT_ID`, `GITHUB_CLIENT_ID`, `FACEBOOK_CLIENT_ID`, `APPLE_CLIENT_ID`, `MICROSOFT_CLIENT_ID`, `TWITCH_CLIENT_ID`, `YAHOO_CLIENT_ID`, `X_CLIENT_ID` e suas respectivas chaves `*_CLIENT_SECRET`.
+- **IndexNow**: `INDEXNOW_KEY` e `INDEXNOW_ENDPOINT`.
+- **CLI e plugins**: `JOSS_LANG`, `JOSS_LOG_FILE`, `JOSS_PUB_CACHE_DIR`, `JOSS_PLUGINS_PATH` e `PUB_REGISTRY_URL`.
 
 ## Redis e cache distribuído
 

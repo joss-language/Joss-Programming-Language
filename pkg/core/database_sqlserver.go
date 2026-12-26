@@ -158,14 +158,7 @@ func openSQLServerDatabase(env map[string]string) (*sql.DB, error) {
 	}
 
 	password := strings.TrimSpace(env["DB_PASS"])
-	if password == "" {
-		password = strings.TrimSpace(env["DB_PASSWORD"])
-	}
-
 	dbName := strings.TrimSpace(env["DB_NAME"])
-	if dbName == "" {
-		dbName = strings.TrimSpace(env["DB_DATABASE"])
-	}
 
 	query := url.Values{}
 	if dbName != "" {

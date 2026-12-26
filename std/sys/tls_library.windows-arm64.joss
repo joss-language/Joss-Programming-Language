@@ -1,3 +1,7 @@
-public func __joss_ssl_library_name(): string {
-    return "libssl-3-arm64.dll"
+public func __joss_ssl_library_name(int $index): string {
+    return $index == 0 ? "libssl-3-arm64.dll" : ($index == 1 ? "libssl-3.dll" : ($index == 2 ? "libssl-4-arm64.dll" : "libssl-4.dll"))
+}
+
+public func __joss_crypto_library_name(int $index): string {
+    return $index == 0 ? "libcrypto-3-arm64.dll" : ($index == 1 ? "libcrypto-3.dll" : ($index == 2 ? "libcrypto-4-arm64.dll" : "libcrypto-4.dll"))
 }

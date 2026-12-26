@@ -84,7 +84,8 @@ public class OCIStorage {
 } : {
 }
 var $status = ($res && isset($res ["status"])) ? intval($res ["status"]) : 0
-print("[Storage OCI Error] operation=get user_id=" . strval($userId) . " object=" . strval($objectPath) . " http_status=" . $status . " reason=object_request_failed\n")
+var $reqErr = ($res && isset($res ["error"])) ? strval($res ["error"]) : ""
+print("[Storage OCI Error] operation=get user_id=" . strval($userId) . " object=" . strval($objectPath) . " http_status=" . $status . ($reqErr != "" ? (" error=" . $reqErr) : "") . " reason=object_request_failed\n")
 return null
 }
 

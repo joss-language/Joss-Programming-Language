@@ -111,17 +111,8 @@ public static func run(int $port) : void {
     string $startEnv = strtolower(trim(env("APP_ENV", "local")))
     bool $startProd = ($startEnv == "production" || $startEnv == "prod")
     bool $desktop = joss_desktop_mode_raw()
-    string $bindHost = trim(env("HOST", env("JOSS_HOST", "")))
-    (env("JOSS_SERVER_MODE", "") == "1") ? {
-        $bindHost = trim(env("JOSS_DEV_BIND", "127.0.0.1"))
-    }
-    (strlen($bindHost) == 0) ? {
-        bool $isDevWatch = (!$startProd) && (strlen(trim(env("JOSS_HOT_RELOAD_URL", ""))) > 0 || env("JOSS_SERVER_MODE", "") == "1")
-        $bindHost = ($isDevWatch) ? "127.0.0.1" : "0.0.0.0"
-    }
-    ($desktop) ? {
-        $bindHost = "127.0.0.1"
-    }
+    bool $isDevWatch = (!$startProd) && (strlen(trim(env("JOSS_HOT_RELOAD_URL", ""))) > 0 || env("JOSS_SERVER_MODE", "") == "1")
+    string $bindHost = ($desktop || $isDevWatch) ? "127.0.0.1" : "0.0.0.0"
 
     string $sessionDriver = __joss_effective_session_driver("file")
     var $server = Socket::listen($bindHost, "" . $port)
@@ -142,7 +133,7 @@ public static func run(int $port) : void {
     }
     print("[Server] Socket TCP enlazado con éxito en " . $bindHost . ":" . $port . ". Servidor listo para peticiones.\n")
 
-    string $startDebugVal = strtolower(trim(env("APP_DEBUG", env("DEBUG", ""))))
+    string $startDebugVal = strtolower(trim(env("APP_DEBUG", "")))
     bool $showStartupDebug = (!$startProd) || ($startDebugVal == "true" || $startDebugVal == "1")
     ($showStartupDebug) ? {
         string $decVal = strtolower(trim(env("SECURITY_DECEPTION", "")))
@@ -238,13 +229,14 @@ private static func readHttpRequest(Socket $client, string $request) : string {
     $metrics = $metrics . " [gc_runs=" . strval($runs) . " gc_pause_ns=" . strval($pause) . " allocs=" . strval($allocs) . "]"
     JossRequestMetrics ? $trace = JossRequestMetrics::$active
     ($trace != null) ? {
+        $trace->setGC($runs, $pause, $allocs)
         $metrics = $metrics . $trace->report()
     }
     ($websocket) ? {
-        HttpServer::writeLog($rawCheck, "HTTP/1.1 101 Switching Protocols\r\n\r\n", $metrics)
+        HttpServer::writeLog($rawCheck, "HTTP/1.1 101 Switching Protocols\r\n\r\n", $metrics, false)
         return HttpServer::webSocketPath($response)
     }
-    HttpServer::writeLog($rawCheck, $response, $failed ? $metrics . " [write_failed]" : $metrics)
+    HttpServer::writeLog($rawCheck, $response, $failed ? $metrics . " [write_failed]" : $metrics, $failed)
     ($failed) ? {
         throw "HTTP response write failed"
     }
@@ -458,12 +450,9 @@ string $ctHeader = strtolower(strval($headers ["content-type"] ?? ""))
     $requestData ["_ip"] = $clientIp
 }
 
-// CORS Preflight (OPTIONS) - supports both CORS_WEB (Go parity) and CORS_ALLOWED_ORIGINS
+// CORS Preflight (OPTIONS)
 string $originHeader = strval($headers ["origin"] ?? "")
 string $corsAllowed = trim(env("CORS_WEB", ""))
-(strlen($corsAllowed) == 0) ? {
-    $corsAllowed = trim(env("CORS_ALLOWED_ORIGINS", ""))
-}
 bool $corsMatch = ($corsAllowed == "*") || (strlen($originHeader) > 0 && str_contains($corsAllowed, $originHeader))
 ($_method == "OPTIONS" && $corsMatch) ? {
     string $allowOrigin = ($corsAllowed == "*") ? "*" : $originHeader
@@ -575,9 +564,6 @@ bool $isApiRoute = str_starts_with($path, "/api/")
 }
 
 string $appDebugEnv = strtolower(trim(env("APP_DEBUG", "")))
-(strlen($appDebugEnv) == 0) ? {
-    $appDebugEnv = strtolower(trim(env("DEBUG", "")))
-}
 bool $isDebug = (!$isProd) && ($appDebugEnv == "true" || $appDebugEnv == "1" || $appDebugEnv == "yes" || $appDebugEnv == "on")
 
 // Application Controller Routing via __joss_http_dispatch
@@ -765,7 +751,7 @@ public static func logResponse(string $rawReq, string $response) : void {
     HttpServer::writeLog($rawReq, $response, "")
 }
 
-private static func writeLog(string $rawReq, string $response, string $metrics) : void {
+private static func writeLog(string $rawReq, string $response, string $metrics, bool $writeFailed = false) : void {
     // 1. Extraer método y ruta desde la primera línea de la petición
     string $reqFirst = $rawReq
     mixed $reqEnd = strpos($rawReq, "\r\n")
@@ -773,7 +759,8 @@ private static func writeLog(string $rawReq, string $response, string $metrics) 
         $reqFirst = substr($rawReq, 0, intval($reqEnd))
     }
     var $reqParts = explode(" ", trim($reqFirst))
-    string $method = (count($reqParts) >= 1 && strlen(trim(strval($reqParts [0]))) > 0) ? strval($reqParts [0]) : "REQ"
+    string $rawMethod = (count($reqParts) >= 1 && strlen(trim(strval($reqParts [0]))) > 0) ? strval($reqParts [0]) : "REQ"
+    string $method = $rawMethod
     string $path = (count($reqParts) >= 2) ? strval($reqParts [1]) : "/"
     var $pathParts = explode("?", $path)
     (count($pathParts) > 0) ? {
@@ -785,10 +772,13 @@ private static func writeLog(string $rawReq, string $response, string $metrics) 
         return
     }
 
+    bool $verbose = (env("JOSS_VERBOSE_METRICS") == "1")
     JossRequestMetrics ? $sample = JossRequestMetrics::$active
+    string $summary = "[Metodo: " . $rawMethod . "]"
     ($sample != null) ? {
         ($metrics != "") ? {
-            $method = $sample->warning . "[Metodo: " . $method . "] " . $sample->summary
+            $summary = "[Metodo: " . $rawMethod . "] " . $sample->summary
+            $method = $verbose ? ($sample->warning . $summary) : $summary
         }
     }
 
@@ -817,9 +807,27 @@ private static func writeLog(string $rawReq, string $response, string $metrics) 
         }
     }
 
+    bool $anomaly = false
+    ($sample != null) ? {
+        ($metrics != "") ? {
+            $anomaly = $sample->hasAnomaly($statusCode, $writeFailed)
+        }
+    }
+
     // 3. Respuestas exitosas / redirecciones (2xx / 3xx)
     ($statusCode < 400) ? {
-        print("[Server] [status:" . strval($statusCode) . "] " . $method . " " . $path . $metrics)
+        ($verbose) ? {
+            print("[Server] [status:" . strval($statusCode) . "] " . $method . " " . $path . $metrics)
+            return
+        }
+        ($anomaly) ? {
+            ($sample != null) ? {
+                print("[Server] [status:" . strval($statusCode) . "] " . $summary . " " . $path)
+                print("  ⚠ [" . $sample->anomalyCode($statusCode, $writeFailed) . "] " . $sample->anomalyJSON($statusCode, $rawMethod, $path, $writeFailed))
+                return
+            }
+        }
+        print("[Server] [status:" . strval($statusCode) . "] " . $summary . " " . $path)
         return
     }
 
@@ -847,23 +855,46 @@ private static func writeLog(string $rawReq, string $response, string $metrics) 
         $detail = $statusReason
     }
 
-    // 5. Errores críticos 5xx: banner muy visible en consola
+    // 5. Errores críticos 5xx: banner muy visible en consola + JSON estructurado
     ($statusCode >= 500) ? {
         print("========================================================================")
-        print("🚨 [SERVER ERROR " . strval($statusCode) . "] [status:" . strval($statusCode) . "] " . $method . " " . $path . $metrics)
+        print("🚨 [SERVER ERROR " . strval($statusCode) . "] [status:" . strval($statusCode) . "] " . ($verbose ? $method : $summary) . " " . $path . ($verbose ? $metrics : ""))
         (strlen($detail) > 0) ? {
             print("⚠️  Detalle: [" . $detail . "]")
+        }
+        ($sample != null) ? {
+            ($metrics != "") ? {
+                print("  JSON: " . $sample->anomalyJSON($statusCode, $rawMethod, $path, $writeFailed, $detail))
+            }
         }
         print("========================================================================")
         return
     }
 
-    // 6. Errores de cliente 4xx: mostrar status + detalle + método + ruta
+    // 6. Errores de cliente 4xx: mostrar status + detalle + método + ruta (+ JSON si hay anomalía)
     (strlen($detail) > 0) ? {
-        print("[Server] [status:" . strval($statusCode) . "] [" . $detail . "] " . $method . " " . $path . $metrics)
+        ($verbose) ? {
+            print("[Server] [status:" . strval($statusCode) . "] [" . $detail . "] " . $method . " " . $path . $metrics)
+            return
+        }
+        print("[Server] [status:" . strval($statusCode) . "] [" . $detail . "] " . $summary . " " . $path)
+        ($anomaly) ? {
+            ($sample != null) ? {
+                print("  ⚠ [" . $sample->anomalyCode($statusCode, $writeFailed) . "] " . $sample->anomalyJSON($statusCode, $rawMethod, $path, $writeFailed, $detail))
+            }
+        }
         return
     }
-    print("[Server] [status:" . strval($statusCode) . "] " . $method . " " . $path . $metrics)
+    ($verbose) ? {
+        print("[Server] [status:" . strval($statusCode) . "] " . $method . " " . $path . $metrics)
+        return
+    }
+    print("[Server] [status:" . strval($statusCode) . "] " . $summary . " " . $path)
+    ($anomaly) ? {
+        ($sample != null) ? {
+            print("  ⚠ [" . $sample->anomalyCode($statusCode, $writeFailed) . "] " . $sample->anomalyJSON($statusCode, $rawMethod, $path, $writeFailed))
+        }
+    }
 }
 
 }
